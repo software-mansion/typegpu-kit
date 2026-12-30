@@ -1,5 +1,5 @@
 /** Most single clacks started a second. Denser clatter comes from the bed. */
-const SINGLES = 540;
+const SINGLES = 150;
 /** Seconds of the bed's loop, and the clacks a second mixed into it. */
 const BED = 2;
 const DENSITY = 1000;
@@ -96,6 +96,7 @@ export function createSound() {
   return {
     set muted(value: boolean) {
       muted = value;
+      if (!value && on?.context.state === 'suspended') void on.context.resume();
       on?.master.gain.setTargetAtTime(value ? 0 : 0.8, on.context.currentTime, 0.03);
     },
 
@@ -123,7 +124,7 @@ export function createSound() {
         source.buffer = clacks[Math.floor(Math.random() * VARIANTS)]!;
         source.playbackRate.value = 0.8 + Math.random() * 0.45;
         const gain = context.createGain();
-        gain.gain.value = (0.05 + 0.16 * Math.random() ** 2) / Math.sqrt(1 + rate / 2400);
+        gain.gain.value = (0.05 + 0.16 * Math.random() ** 2) / Math.sqrt(1 + rate / 900);
         const place = context.createStereoPanner();
         place.pan.value = Math.max(-1, Math.min(1, pan + (Math.random() - 0.5) * 0.8));
         source.connect(gain).connect(place).connect(dry);

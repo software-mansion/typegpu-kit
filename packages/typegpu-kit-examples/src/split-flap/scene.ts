@@ -32,6 +32,9 @@ export interface SceneOptions {
   readonly modules?: number;
 }
 
+/** How far the surface's shape may change before the board is laid out anew. */
+const GIVE = 0.08;
+
 /** A departures board whose falling flaps show its flights, and then the places they go. */
 export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const { modules = 3300 } = options;
@@ -47,7 +50,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const inter = root.add(text.font(root, options.font));
   const reel = createReel(root, inter);
-  const layout = { grid: gridFor(surface, modules) };
+  const layout = { grid: gridFor(surface, modules), aspect: surface.width / surface.height };
   const stage = createStage(root, () => layout.grid);
   const board = createBoard(root, reel, stage.scene);
   const shows = createShows(root, stage.scene, board.modules, () => layout.grid);
@@ -140,9 +143,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
     frame(frame: Frame) {
       if (screen.fit()) {
-        const grid = gridFor(surface, modules);
-        if (grid.columns !== layout.grid.columns || grid.rows !== layout.grid.rows) {
-          layout.grid = grid;
+        const aspect = surface.width / surface.height;
+        if (Math.abs(aspect / layout.aspect - 1) > GIVE) {
+          Object.assign(layout, { grid: gridFor(surface, modules), aspect });
           lay();
         }
       }

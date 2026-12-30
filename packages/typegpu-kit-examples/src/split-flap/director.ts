@@ -10,14 +10,22 @@ import { LASTS, type Shows } from './shows.ts';
 /** What departs in turn with hands off. */
 const PROGRAMME = [WHALE, PLANE, FACE];
 /** Seconds the flights stay before the first departure, and before every other. */
-const FIRST = 0.15;
-const BETWEEN = 2.7;
+const FIRST = 0.55;
+const BETWEEN = 3.8;
 /** Seconds without a touch until the programme goes on. */
 const PATIENCE = 6;
-/** World units across the close shot of a flight, which fits its destination. */
-const CLOSE = 16;
+/** World units across the close shot of a flight, which fits its destination and state. */
+const CLOSE = 26.5;
 /** Seconds that shot holds after a flight departs, for its row to be seen falling. */
-const HOLD = 0.4;
+const HOLD = 0.35;
+
+/** Where the face looks with hands off: down the destinations, then up at the visitor. */
+const READING = [
+  [-0.9, 0.55],
+  [-0.9, 0.1],
+  [-0.85, -0.4],
+  [0, 0],
+] as const;
 
 interface Parts {
   readonly board: SplitFlaps;
@@ -66,9 +74,9 @@ export function createDirector({ board, shows, view, surface, sound }: Parts) {
 
   const depart = (which: number, [x, y]: readonly [number, number]) => {
     board.send(x, y, which);
+    board.depart(which);
     if (which !== FLIGHTS) {
       shows.start(which, time);
-      board.depart(which);
       departed = true;
       turn = PROGRAMME.indexOf(which) + 1;
     }
@@ -116,8 +124,11 @@ export function createDirector({ board, shows, view, surface, sound }: Parts) {
     goal.distance = Math.exp(mix(Math.log(near), Math.log(far))) * zoomed;
     // A zoom keeps the point under the pointer where it is
     const closer = Math.max(1 - zoomed, 0);
-    const across = mix(x + 0.2, 0);
-    const up = mix(y - 0.4, (SIGN.up + SIGN.height / 2 - DROP) / 2 - 3.3);
+    const across = mix(Math.max(x + (wide > CLOSE * 2 ? 6.7 : 0), (close - wide) / 2), 0);
+    const up = mix(
+      Math.min(y - 4, rows / 2 + SIGN.up + 3 - (near * tan) / 2),
+      (SIGN.up + SIGN.height / 2 - DROP) / 2 - 3.3,
+    );
     goal.target[0] = across + (focus[0] - across) * closer;
     goal.target[1] = up + (focus[1] - up) * closer;
     goal.yaw = mix(-0.16, 0.05 * Math.sin(time * 0.21)) + parallax.x * 0.16;
@@ -147,33 +158,28 @@ export function createDirector({ board, shows, view, surface, sound }: Parts) {
       if (showing === FLIGHTS) {
         if (idle && since > (departed ? BETWEEN : FIRST)) next();
       } else if (since > LASTS[showing]!) {
-        if (showing === FACE) depart(FLIGHTS, [0, 0]);
-        showing = FLIGHTS;
-        began = time;
+        depart(FLIGHTS, shows.noseOf(showing));
         framed = upcoming();
       }
 
       let pulling = 0;
-      if (showing !== FLIGHTS) pulling = since > HOLD ? 1 / 1.7 : 0;
+      if (showing !== FLIGHTS) pulling = since > HOLD ? 1 / 1.1 : 0;
       else if (!idle) pulling = 1 / 1.4;
-      else if (since > 0.4) pulling = -1 / 2;
+      else if (since > 1.5) pulling = -1 / 2;
       back = Math.min(Math.max(back + dt * pulling, 0), 1);
       if (idle) zoomed += (1 - zoomed) * Math.min(dt * 1.5, 1);
       frameUp(dt);
 
       pointer.speed *= Math.exp(-dt * 4);
       board.breath.at = d.vec2f(...pointer.at);
+      board.breath.breadth = 1.2 + view.goal.distance * 0.055;
       board.breath.strength = pointer.over ? pointer.speed * draught : 0;
 
       // The face looks at the pointer, or searches the timetable for its gate
-      const searching = Math.floor(time * 0.3);
-      const wander = [
-        Math.sin(searching * 2.4) > 0 ? 0.85 : -0.85,
-        Math.sin(searching * 1.7 + 1) * 0.5,
-      ];
+      const [fx, fy] = shows.noseOf(FACE);
       const [gx, gy] = pointer.over
-        ? [pointer.at[0] / 14, pointer.at[1] / 12]
-        : (wander as [number, number]);
+        ? [(pointer.at[0] - fx) / 14, (pointer.at[1] - fy) / 12]
+        : READING[Math.floor(time / 2.2) % READING.length]!;
       const ease = Math.min(dt * 12, 1);
       shows.look.x += (Math.max(-1, Math.min(1, gx)) - shows.look.x) * ease;
       shows.look.y += (Math.max(-1, Math.min(1, gy)) - shows.look.y) * ease;

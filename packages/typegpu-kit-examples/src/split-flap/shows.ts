@@ -13,6 +13,8 @@ const LEAST_WIDE = 4.6;
 /** Seconds a scene runs ahead of the board, about what a reel takes to reach a new flap. */
 const LEAD = 0.42;
 const STEPS = 56;
+/** How near a surface counts as met, for each unit from the eye. */
+const NEAR = 0.0012;
 const FAR = 90;
 
 /** A subject's place, and which way its right, up and nose point. */
@@ -123,8 +125,8 @@ const whaleAt = (point: d.v3f) => {
   return opSmoothUnion(shape, hump, 0.25);
 };
 
-const EYES = d.vec3f(0.74, 0.3, 1.28);
-const EYEBALL = 0.5;
+const EYES = d.vec3f(0.8, 0.3, 1.2);
+const EYEBALL = 0.62;
 
 /** Its hair, a mop from the brow to behind the ears. */
 const hairAt = (p: d.v3f) => {
@@ -187,7 +189,7 @@ const faceAt = (p: d.v3f) => {
   shape = opSmoothUnion(shape, shoulders, 0.5);
   // Lids over the eyeballs, which follow its gaze
   const eye = s - EYES;
-  const open = 0.34 + staging.$.look.y * 0.06;
+  const open = 0.42 + staging.$.look.y * 0.06;
   const lid = std.max(std.abs(std.length(eye) - EYEBALL - 0.05) - 0.035, open - eye.y);
   shape = std.min(shape, hairAt(p));
   return std.min(std.min(shape, sdSphere(eye, EYEBALL)), lid);
@@ -250,7 +252,7 @@ const paintWhale = (point: d.v3f) => {
   const belly = 1 - std.smoothstep(-0.32, -0.02, p.y - std.max(p.z - 1.6, 0) * 0.12);
   let light = std.mix(0.5, 1, belly);
   const pleats = std.smoothstep(-0.1, 0.35, std.sin(std.atan2(p.x, -p.y) * 11));
-  if (p.z > -0.6 && p.z < 2.9 && p.x < 1.35) light *= std.mix(1, 0.02 + 0.98 * pleats, belly);
+  if (p.z > -0.6 && p.z < 2.9 && p.x < 1.35) light *= std.mix(1, 0.4 + 0.6 * pleats, belly);
   // Its long mouth ends below the eye
   const mouth = p.y + 0.16 - (p.z - 1.5) * 0.12;
   if (p.z > 1.5 && std.abs(mouth) < 0.075) light = 0;
@@ -274,7 +276,7 @@ const paintFace = (p: d.v3f) => {
   }
   if (std.length(eye) < EYEBALL + 0.09) return d.vec3f(0.12, 0, 0);
   // Brows and lips
-  if (s.y > 1.02 && s.y < 1.32 && s.z > 1.1 && s.x > 0.22 && s.x < 1.25) return d.vec3f(0.03, 0, 0);
+  if (s.y > 1.02 && s.y < 1.32 && s.z > 1.1 && s.x > 0.22 && s.x < 1.25) return d.vec3f(0.85, 1, 0);
   if (s.z > 1 && s.x < 0.78 && std.abs(s.y + 1.27) < 0.4) {
     if (std.abs(s.y + 1.27) < 0.13 - s.x * 0.06) return d.vec3f(0);
     const lips = std.length(d.vec2f(s.x / 0.66, (s.y + 1.27) / 0.33));
@@ -282,7 +284,7 @@ const paintFace = (p: d.v3f) => {
   }
   // A dark jacket over a pale collar
   if (s.y < -2.65 - s.x * 0.12) {
-    return d.vec3f(std.select(d.f32(0.1), d.f32(0.9), s.x < 1.15 + (s.y + 2.65) * 0.55), 0, 0);
+    return d.vec3f(std.select(d.f32(0.2), d.f32(1), s.x < 1.15 + (s.y + 2.65) * 0.55), 0, 0);
   }
   if (hairAt(p) < 0.012) {
     // Locks combed over from a parting
@@ -297,7 +299,7 @@ const KEY = d.vec3f(-0.48, 0.62, 0.62);
 const RIM = d.vec3f(0.7, 0.35, -0.62);
 
 /** Seconds each scene lasts. */
-export const LASTS = [0, 8, 7.6, 11] as const;
+export const LASTS = [0, 6.6, 7.4, 9.5] as const;
 /** Seconds into its scene the whale blows, and the drops it blows. */
 const BLOWS = 2.3;
 const DROPS = 40;
@@ -308,42 +310,32 @@ const DROPS = 40;
  */
 function posed(which: number, t: number, tall: boolean) {
   if (which === PLANE) {
-    // It takes off across the board, hangs a while as it banks, and climbs away
+    // It takes off across the board and hangs there, rolling from side to side
     const s = t / LASTS[PLANE];
     const coming = (1 - Math.min(s / 0.3, 1)) ** 2;
-    const going = Math.max(s - 0.7, 0) ** 2;
-    const climb = tall ? 0.75 : 0.2;
+    const climb = tall ? 0.6 : 0.2;
     return {
-      at: [
-        0.8 - s * 1.1 + coming * 15 - going * 190,
-        -0.5 + s * 0.6 - coming * (tall ? 12 : 5) + going * (tall ? 150 : 76),
-        -2.5,
-      ],
-      nose: [-1, climb + going * 1.6, 0.34],
-      bank: 0.34 + 0.2 * Math.sin(s * 6),
-      scale: tall ? 1.5 : 1.25,
+      at: [0.9 - s * 0.9 + coming * 15, -1 + s * 0.6 - coming * (tall ? 10 : 5), -2.5],
+      nose: [-1, climb, 0.34],
+      bank: 0.2 + 0.42 * Math.sin(s * 7),
+      scale: tall ? 1.35 : 1.45,
     };
   }
   if (which === WHALE) {
-    const gone = Math.max(t - 5.4, 0) ** 2;
-    const steep = tall ? 0.85 : 0;
+    const steep = tall ? 0.6 : 0;
     return {
-      at: [
-        0.7 - t * 0.12 - gone * 1.3,
-        (tall ? -1.4 : -0.55) + Math.sin(t * 0.7) * 0.1 + gone * steep * 1.3,
-        -1.6,
-      ],
+      at: [(tall ? 0.35 : 0.8) - t * 0.12, (tall ? -1.6 : -0.75) + Math.sin(t * 0.7) * 0.1, -1.6],
       nose: [-1, steep + 0.06 * Math.cos(t * 0.8), 0.46 + 0.12 * Math.sin(t * 0.6)],
       bank: -0.14 + 0.1 * Math.sin(t * 0.7),
-      scale: tall ? 1.55 : 1.3,
+      scale: 1.3,
     };
   }
   return {
-    at: [0, tall ? 1 : 0.22, -0.9],
+    at: [tall ? 0.3 : 2.05, tall ? 0.6 : 0.22, -0.9],
     // Its head keeps still, for the reels to settle: only the eyes and brows move
-    nose: [0.09, -0.02, 1],
+    nose: [tall ? 0.05 : -0.1, 0, 1],
     bank: 0.03,
-    scale: tall ? 1.6 : 1.12,
+    scale: tall ? 1.5 : 1.12,
   };
 }
 
@@ -382,17 +374,18 @@ export function createShows(
     scale: 1,
   }));
   const look = d.vec2f();
+  const half = d.vec2f(1);
   const since = [0, 0, 0, 0];
 
   /** How each drop of the whale's breath leaves: its velocity, when, and its radius. */
   const drops = root.createReadonly(
     d.arrayOf(d.vec4f, DROPS),
     Array.from({ length: DROPS }, (_, k) => {
-      // Spread evenly by the golden ratio, with the highest in the middle
-      const aside = ((k * 0.618) % 1) * 2 - 1;
+      // Spread evenly by the golden ratio, a jet at first and then a fountain
+      const aside = (((k * 0.618) % 1) * 2 - 1) * (0.25 + 0.75 * Math.sqrt(k / DROPS));
       const kick = 0.72 + 0.28 * ((k * 0.755) % 1);
       const high = 4.7 * kick * (1 - 0.3 * aside * aside);
-      return d.vec4f(aside * 2.3, high, (k / DROPS) * 1.2, 0.13 + 0.08 * ((k * 0.57) % 1));
+      return d.vec4f(aside * 2.3, high, (k / DROPS) * 1.6, 0.13 + 0.08 * ((k * 0.57) % 1));
     }),
   );
 
@@ -420,7 +413,8 @@ export function createShows(
         light = std.max(light, std.smoothstep(drop.w * 1.3, drop.w * 0.5, apart));
       }
     }
-    if (light < 0.15) return d.vec4f();
+    // What falls on its back stays there
+    if (light < 0.15 || (at.y < 0 && at.x > -2.4)) return d.vec4f();
     return d.vec4f(light, 1, 1, 1);
   };
 
@@ -448,7 +442,7 @@ export function createShows(
     for (let i = 0; i < STEPS; i++) {
       const apart = subjectAt(toLocal(origin + ray * far, which), which) * scale;
       closest = std.min(closest, apart / far);
-      if (apart < 0.004 * far * 0.3) {
+      if (apart < NEAR * far) {
         hit = true;
         break;
       }
@@ -472,7 +466,10 @@ export function createShows(
     } else {
       paint = paintFace(p);
     }
-    const key = std.saturate(std.dot(n, facing(std.normalize(KEY), which)) * 0.85 + 0.15);
+    let lamp = d.vec3f(KEY);
+    // The face holds still while its lamp goes round it
+    if (which === FACE) lamp.x = std.sin(staging.$.seconds * 0.5) * 0.9;
+    const key = std.saturate(std.dot(n, facing(std.normalize(lamp), which)) * 0.85 + 0.15);
     const rim = std.saturate(std.dot(n, facing(std.normalize(RIM), which)) + 0.1);
     const edge = std.pow(1 - std.saturate(std.dot(n, eye)), 3);
     const lit = paint.x * (0.14 + key * 0.95) + rim * 0.3 * paint.x + edge * 0.5;
@@ -487,6 +484,17 @@ export function createShows(
   return {
     look,
 
+    /** Where on the board, in its world units, the nose of a scene's subject is. */
+    noseOf(which: number): [number, number] {
+      const { at, nose, scale } = poses[which]!;
+      const { columns, rows } = grid();
+      const near = EYE / (EYE - at.z - nose.z * scale * 3);
+      return [
+        (((at.x + nose.x * scale * 3) * near) / half.x) * columns * 0.33,
+        (((at.y + nose.y * scale * 3) * near) / half.y) * rows * 0.5,
+      ];
+    },
+
     /** Starts a scene over, as a wave brings it. */
     start(which: number, time: number) {
       since[which] = time;
@@ -495,7 +503,8 @@ export function createShows(
     record(frame: Frame) {
       const { columns, rows } = grid();
       const aspect = (columns * 0.66) / rows;
-      const high = Math.max(HALF, LEAST_WIDE / aspect);
+      half.y = Math.max(HALF, LEAST_WIDE / aspect);
+      half.x = half.y * aspect;
       for (const which of [PLANE, WHALE, FACE]) {
         const t = frame.time - since[which]! + LEAD;
         const { at, nose, bank, scale } = posed(which, t, aspect < 1);
@@ -513,7 +522,7 @@ export function createShows(
       ) as [number, number, number];
       uniform.write({
         grid: d.vec2u(columns, rows),
-        half: d.vec2f(high * aspect, high),
+        half,
         seconds: frame.time + LEAD,
         look,
         spout: d.vec4f(...hole, frame.time - since[WHALE]! + LEAD - BLOWS),

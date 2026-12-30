@@ -43,8 +43,6 @@ const CROWD: readonly (readonly [x: number, z: number, height: number, kind: num
   [0.62, 29, 6.6, 3],
 ];
 
-// ---- People, as soft shapes a unit tall
-
 const limb = (p: d.v2f, a: d.v2f, b: d.v2f, ra: number, rb: number) => {
   'use gpu';
   const along = b - a;
@@ -115,7 +113,7 @@ export function createHall(
     if (inside > 0) return d.vec3f(0.01);
     const cell = ((at / half) * d.vec2f(0.5, -0.5) + 0.5) * hall.$.grid;
     const uv = std.clamp(cell, d.vec2f(0.5), hall.$.grid - 0.5) / d.vec2f(glowWide, glowHigh);
-    return std.textureSampleLevel(glow.$, sampler.$, uv, 0).xyz * 0.5 + 0.015;
+    return std.textureSampleLevel(glow.$, sampler.$, uv, 0).xyz * 0.36 + 0.015;
   };
 
   const wallAt = (at: d.v2f) => {

@@ -12,45 +12,40 @@ export interface Flight {
   readonly to: string;
   readonly gate: string;
   readonly status: string;
-  /** Whether its status is printed in amber. */
-  readonly called?: boolean;
-  /** The scene its departure shows. Default the next in turn. */
+  /** The scene its departure shows, for which its status is called in amber. */
   readonly show?: number;
 }
 
 const DEPARTURES: readonly Flight[] = [
-  { time: '05:55', number: 'ZZ 001', to: 'BACK TO BED', gate: 'A1', status: 'DELAYED 5 MINUTES' },
-  { time: '06:10', number: 'NO 404', to: 'NOWHERE', gate: '--', status: 'NOT FOUND' },
   {
-    time: '06:15',
-    number: 'UP 012',
-    to: 'ANYWHERE BUT HERE',
-    gate: 'B7',
-    status: 'BOARDING NOW',
-    called: true,
-    show: PLANE,
-  },
-  { time: '06:40', number: 'LT 007', to: 'LAST TUESDAY', gate: 'C3', status: 'ALREADY LEFT' },
-  {
-    time: '07:05',
+    time: '05:55',
     number: 'BL 052',
     to: 'INSIDE A WHALE',
     gate: '20',
     status: 'GATE OPEN',
-    called: true,
     show: WHALE,
   },
-  { time: '07:20', number: 'MD 075', to: 'MILDLY PARIS', gate: 'D4', status: 'CLOSE ENOUGH' },
-  { time: '07:35', number: 'EX 001', to: 'YOUR EX', gate: 'E9', status: 'DO NOT BOARD' },
   {
-    time: '08:00',
+    time: '06:10',
+    number: 'UP 012',
+    to: 'ANYWHERE BUT HERE',
+    gate: 'B7',
+    status: 'BOARDING NOW',
+    show: PLANE,
+  },
+  {
+    time: '06:15',
     number: 'WH 010',
     to: 'WHO IS LOOKING',
     gate: '??',
     status: 'LAST CALL',
-    called: true,
     show: FACE,
   },
+  { time: '06:40', number: 'ZZ 001', to: 'BACK TO BED', gate: 'A1', status: 'DELAYED 5 MINUTES' },
+  { time: '07:05', number: 'LT 007', to: 'LAST TUESDAY', gate: 'C3', status: 'ALREADY LEFT' },
+  { time: '07:20', number: 'MD 075', to: 'MILDLY PARIS', gate: 'D4', status: 'CLOSE ENOUGH' },
+  { time: '07:35', number: 'EX 001', to: 'YOUR EX', gate: 'E9', status: 'DO NOT BOARD' },
+  { time: '08:00', number: 'NO 404', to: 'NOWHERE', gate: '--', status: 'NOT FOUND' },
   { time: '08:25', number: 'MO 039', to: 'THE MOON, ONE WAY', gate: 'M1', status: 'BRING A COAT' },
   { time: '08:40', number: 'AT 009', to: 'ATLANTIS', gate: 'H2', status: 'LANDED, SANK' },
   {
@@ -96,7 +91,7 @@ const DEPARTURES: readonly Flight[] = [
 ];
 
 /** Columns of the wide board: where each field starts. */
-const COLUMNS = { time: 6, number: 16, to: 28, gate: 56, status: 65 };
+const COLUMNS = { time: 6, number: 16, to: 28, status: 53, gate: 76 };
 /** The narrow board gives a flight two lines, with the status under its destination. */
 const NARROW = { time: 2, to: 9, gate: 34 };
 /** Columns the wide layout needs. */
@@ -118,23 +113,32 @@ export interface Place {
   readonly lines: number;
 }
 
+/** A module's cell of the timetable, packed: its flap in the low byte, then these. */
+export const FIELD_BEFORE = 8;
+export const FIELD_AFTER = 16;
+/** Set where the flight now leaving is printed, which no scene covers. */
+export const PINNED = 1 << 24;
+
 /**
- * Sets the flights on a board: the flap each module should show, and where every flight is. The
- * flight that shows `departed` has left.
+ * Sets the flights on a board: what each module shows of the timetable, with how many modules of
+ * its field are before and after it, and where every flight is. The flights of the scenes in
+ * `departed` have left, and the flight of the scene `leaving` is called out in amber.
  */
 export function typeset(
   { columns, rows }: Grid,
-  departed: number,
+  departed: ReadonlySet<number>,
+  leaving: number,
 ): {
-  readonly flaps: Uint32Array;
+  readonly cells: Uint32Array;
   readonly places: readonly Place[];
 } {
-  const flaps = new Uint32Array(columns * rows).fill(flapOf(' '));
-  const print = (row: number, column: number, words: string, ink = CREAM) => {
-    for (const [k, character] of [...words].entries()) {
-      if (column + k < columns && row < rows) {
-        flaps[row * columns + column + k] = flapOf(character, ink);
-      }
+  const cells = new Uint32Array(columns * rows).fill(flapOf(' '));
+  const print = (row: number, column: number, words: string, ink = CREAM, pinned = 0) => {
+    if (row >= rows) return;
+    const shown = [...words].slice(0, columns - column);
+    for (const [k, character] of shown.entries()) {
+      const field = (k << FIELD_BEFORE) | ((shown.length - 1 - k) << FIELD_AFTER);
+      cells[row * columns + column + k] = flapOf(character, ink) | field | pinned;
     }
   };
   const places: Place[] = [];
@@ -145,24 +149,28 @@ export function typeset(
     print(NAMES, COLUMNS.time, 'TIME', AMBER);
     print(NAMES, COLUMNS.number, 'NO.', AMBER);
     print(NAMES, COLUMNS.to, 'DESTINATION', AMBER);
-    print(NAMES, COLUMNS.gate, 'GATE', AMBER);
     print(NAMES, COLUMNS.status, 'STATE', AMBER);
+    print(NAMES, COLUMNS.gate, 'GATE', AMBER);
   }
   for (const [i, flight] of DEPARTURES.entries()) {
     const row = (wide ? FIRST : 2) + i * each;
     if (row + each - 2 > last) break;
-    const gone = flight.show !== undefined && flight.show === departed;
+    const { show } = flight;
+    const gone = show !== undefined && departed.has(show);
+    const calling = show !== undefined && show === leaving;
     const status = gone ? 'DEPARTED' : flight.status;
-    const ink = flight.called && !gone ? AMBER : CREAM;
+    const ink = calling ? AMBER : CREAM;
+    const state = calling || (show !== undefined && !gone) ? AMBER : CREAM;
+    const pinned = calling ? PINNED : 0;
     const at = wide ? COLUMNS : NARROW;
-    print(row, at.time, flight.time);
-    print(row, at.to, flight.to);
+    print(row, at.time, flight.time, ink, pinned);
+    print(row, at.to, flight.to, ink, pinned);
     print(row, at.gate, flight.gate);
     if (wide) {
-      print(row, COLUMNS.number, flight.number);
-      print(row, COLUMNS.status, status, ink);
-    } else print(row + 1, NARROW.to, status, ink);
+      print(row, COLUMNS.number, flight.number, ink, pinned);
+      print(row, COLUMNS.status, status, state);
+    } else print(row + 1, NARROW.to, status, state, pinned);
     places.push({ flight, column: at.to, row, lines: wide ? 1 : 2 });
   }
-  return { flaps, places };
+  return { cells, places };
 }

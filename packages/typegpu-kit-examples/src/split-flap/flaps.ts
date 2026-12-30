@@ -177,7 +177,7 @@ export function createFlaps(
       const ahead = std.max(d.f32((m.goal + FLAPS - m.flap) % FLAPS), m.stir);
       // An amber flap that only passes by is over before it is seen, unless more follow
       const called = reel.inkOf(m.goal) === 2;
-      const blur = std.smoothstep(1.5, 5, ahead) * std.mix(0.85, 0.6, fine);
+      const blur = std.smoothstep(1.5, 5, ahead) * std.mix(0.72, 0.5, fine);
 
       if (v.part === EDGE) {
         const side = d.vec3f(0.16, 0.15, 0.13) * (0.3 + 0.7 * fine);
@@ -212,7 +212,7 @@ export function createFlaps(
       const q = std.abs(at) - CARD;
       const outside = std.max(q.x, q.y);
       let flap = m.flap;
-      if (upper && v.angle > 0.01 && v.angle < Math.PI / 2 + 1.6 && m.fall > 0) flap = next;
+      if (upper && v.angle > 0.01 && m.fall > 0) flap = next;
       if (upper && m.fall === 0 && m.lift > 0.01) flap = next;
       if (!upper && m.fall === 0 && m.rest < RATTLE) flap = (m.flap + FLAPS - 1) % FLAPS;
       let surface = printedAt(flap, at, pixel, std.select(d.f32(1), d.f32(0), upper), blur, called);
