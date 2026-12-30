@@ -51,7 +51,11 @@ export function createWebcam(
       // Its own surroundings set how bright a point counts, so a dim room still has a face in it
       const light = std.saturate(here + (here - round) * 2.2);
       // The room falls away from whoever sits in the middle of it
-      const focus = std.smoothstep(1.25, 0.6, std.length(at * d.vec2f(0.95, 0.8)));
+      const focus = std.smoothstep(
+        0.96,
+        0.34,
+        std.length((at + d.vec2f(0, 0.12)) * d.vec2f(0.95, 0.72)),
+      );
       const most = std.max(color.r, std.max(color.g, color.b));
       const detail = std.smoothstep(0.03, 0.09, std.abs(here - round));
       return Seen({
@@ -65,7 +69,10 @@ export function createWebcam(
   });
 
   const camera: Camera = {
-    attach: (source) => feed.attach(source),
+    attach(source) {
+      feed.attach(source);
+      if (!source) quiet = Infinity;
+    },
     get frames() {
       return feed.frames;
     },

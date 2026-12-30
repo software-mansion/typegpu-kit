@@ -28,6 +28,9 @@ const PITCH = 60;
 const CAPTION = 40;
 const CAPITAL = 0.66;
 
+/** Seconds a mic that was switched shows large. */
+const SWITCHED = 0.9;
+
 const DIM: Rgb = [0.17, 0.165, 0.21];
 
 const inside = (r: Rect, x: number, y: number) =>
@@ -50,6 +53,9 @@ const plate = (
   icon,
   size,
 });
+
+/** The colour of a muted mic, dark where red would be lost on a red tile. */
+const alarmOn = (who: number) => (CAST[who]!.paper[0] < 0.9 ? PAGE.alarm : PAGE.back);
 
 /** A tag's words, with whatever else there is to know of a member. */
 const tagOf = (call: Call, who: number) => {
@@ -114,8 +120,7 @@ export function createDesk(root: Scope, font: Font, page: TgpuUniform<typeof Pag
           PAGE.type,
         );
         const half = (words + high * 3) / 2;
-        // A red tag would be lost on a red tile
-        const color = muted && member.paper[0] < 0.9 ? PAGE.alarm : PAGE.back;
+        const color = muted ? alarmOn(who) : PAGE.back;
         list.push(
           plate(
             [x + half, y, half, high],
@@ -128,6 +133,26 @@ export function createDesk(root: Scope, font: Font, page: TgpuUniform<typeof Pag
         );
         return { x: x - 6 * unit, y: y - high * 1.4, w: half * 2 + 12 * unit, h: high * 2.8 };
       });
+
+      const { mic } = call;
+      const over = rects[mic.who];
+      if (over && (mic.stuck || mic.since < SWITCHED)) {
+        const off = call.people[mic.who]!.muted;
+        const r = Math.min(over.w, over.h) * 0.1 * (1 + 0.5 * Math.exp(-mic.since * 9));
+        const shake = mic.stuck ? Math.sin(mic.since * 55) * r * 0.16 : 0;
+        const [x, y] = [over.x + over.w * 0.86 + shake, over.y + over.h * 0.18];
+        const color = off ? alarmOn(mic.who) : PAGE.live;
+        const face = plate(
+          [x, y, r, r],
+          color,
+          off ? (color === PAGE.back ? PAGE.alarm : PAGE.type) : PAGE.back,
+          off ? MUTED : MIC,
+          r * 0.5,
+          true,
+        );
+        const shown = mic.stuck ? 1 : Math.min((SWITCHED - mic.since) * 6, 1);
+        list.push({ ...face, color: d.vec4f(...color, shown) });
+      }
 
       const bare = layout.foot < 40 * unit;
       const margin = 16 * unit;

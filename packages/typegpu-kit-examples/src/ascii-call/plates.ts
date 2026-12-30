@@ -21,7 +21,6 @@ export type PlateInput = d.InferInput<typeof Plate>;
 /** Plates there can be. */
 export const PLATES = 24;
 
-export const PLAIN = 0;
 export const MIC = 1;
 export const MUTED = 2;
 export const SCREEN = 3;

@@ -13,7 +13,18 @@ import type { Settings } from '../settings.ts';
 import { Glyph, measure, Shape } from './alphabet.ts';
 import { createAudio } from './audio.ts';
 import { createCall } from './call.ts';
-import { CAST, createLines, GERDA, GRUMBLE, MUTTER, PAGE, SHARE, YOU } from './cast.ts';
+import {
+  CAST,
+  createLines,
+  GERDA,
+  GRUMBLE,
+  MUTTER,
+  PAGE,
+  ROARS,
+  SHARE,
+  SHOUTS,
+  YOU,
+} from './cast.ts';
 import { Pose } from './clay.ts';
 import { createDesk } from './desk.ts';
 import { layOut, type Rect } from './layout.ts';
@@ -23,7 +34,7 @@ import { createScript, SCRIPTED } from './script.ts';
 import { createSeats, SCREEN } from './seats.ts';
 import { createShare } from './share.ts';
 import { createSheet } from './sheet.ts';
-import { createShout } from './shout.ts';
+import { createWords } from './words.ts';
 import { createPortrait, createStage } from './stage.ts';
 import { Cell, CELLS, Tiles } from './tiles.ts';
 import { createWebcam } from './webcam.ts';
@@ -34,8 +45,8 @@ const IDLE = 5;
 const AWAY = 2.6;
 /** The page while a screen is shared: its turn in radians, its zoom, and where it stands. */
 const SHARED = {
-  wide: { turn: 0.82, zoom: 0.48, at: 0.385, across: 0.59, down: 0.59 },
-  tall: { turn: 0.8, zoom: 0.5, at: 0.44, across: 0.62, down: 0.4 },
+  wide: { turn: 0.82, zoom: 0.46, at: 0.405, across: 0.575, down: 0.6 },
+  tall: { turn: 0.8, zoom: 0.48, at: 0.452, across: 0.74, down: 0.4 },
 };
 
 export interface SceneOptions {
@@ -51,8 +62,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const values = { size: 1, words: 1, edges: 1.6, detail: 0.6, relief: 0.35, sound: true };
 
   const lines = createLines();
-  const said = CAST.flatMap(({ replies }) => replies);
-  for (const line of [GRUMBLE, MUTTER, SHARE, ...SCRIPTED, ...said]) lines.place(line);
+  const replies = CAST.flatMap((member) => member.replies);
+  for (const line of [GRUMBLE, MUTTER, SHARE, ...SCRIPTED, ...replies]) lines.place(line);
 
   const measured = measure(options.font);
   const font = text.font(root, options.font);
@@ -70,32 +81,64 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let layout = layOut(CAST.length, GERDA, width, height, surface.pixelRatio);
   const rects: Rect[] = layout.tiles.map((rect) => ({ ...rect }));
 
+  /** Where a member's mouth is on the page, in pixels. */
+  const mouthOf = (who: number) => seats.mouth(call, who, rects[who]!);
+  /** A shout's way over the whole page, under the face of whoever shouts. */
+  const overPage = (who: number, word: string) => {
+    const start = mouthOf(who);
+    const rect = rects[who]!;
+    // Over the page, but on the one who shouts where the page is tall
+    const goal = [width / 2, layout.wide ? height * 0.66 : rect.y + rect.h * 0.7] as const;
+    const by = [(start[0] + goal[0]) / 2, (start[1] + goal[1]) / 2] as const;
+    const size = Math.min(height * 0.56, width / (word.length * 0.8));
+    return { loud: true, start, by, goal, size };
+  };
+  /** A spoken word's way out of the mouth, round and into the chest. */
+  const intoBody = (who: number, word: string) => {
+    const start = mouthOf(who);
+    const { h, w } = rects[who]!;
+    const { yaw, said } = call.people[who]!;
+    // A profile speaks ahead of it, a face to either side in turn
+    const profile = CAST[who]!.rest > 0.5;
+    const side = profile ? Math.sign(yaw) : said % 2 ? 1 : -1;
+    const [out, down] = profile ? [0.62, 0.34] : [0.75, 0.05];
+    const by = [start[0] + side * out * h, start[1] + down * h] as const;
+    const goal = [start[0] - (profile ? side * 0.42 * h : 0), start[1] + 0.5 * h] as const;
+    return { loud: false, start, by, goal, size: Math.min(h * 0.17, (w * 0.4) / word.length) };
+  };
+
   const call = createCall(
     {
       word(who, word) {
         const { muted } = call.people[who]!;
-        const { pitch, inks } = CAST[who]!;
-        if (word === 'ROAR!') {
+        const { pitch, paper } = CAST[who]!;
+        const shouted = !muted && SHOUTS.includes(word);
+        if (!shouted) {
+          audio.word(word, pitch, muted);
+        } else if (ROARS.includes(word)) {
           audio.roar();
           call.jolt(1);
           CAST.forEach((_, i) => {
-            if (i !== who) call.blow(i, seats.mouth(who));
+            if (i !== who) call.blow(i, mouthOf(who));
           });
-        } else if (word === 'HONK!') {
+        } else {
           audio.honk();
           call.jolt(0.4);
-        } else {
-          audio.word(word, pitch, muted);
         }
-        if (word === 'ROAR!' || word === 'HONK!') {
-          const [x, y] = seats.mouth(who);
-          const body = [inks[0].x, inks[0].y, inks[0].z];
-          const side = [inks[1].x, inks[1].y, inks[1].z];
-          const high = Math.min(height * 0.56, width / (word.length * 0.8));
-          // Over the page, but on the one who shouts where the page is tall
-          const across = layout.wide ? height * 0.66 : rects[who]!.y + rects[who]!.h / 2;
-          shout.shout(word, [x, y], [width / 2, across], high, body, side);
-        }
+        if (shouted) words.clear();
+        const flight = shouted ? overPage(who, word) : intoBody(who, word);
+        const [body, side] = CAST[who]!.inks;
+        words.fly(
+          word,
+          {
+            ...flight,
+            who,
+            color: [body.x, body.y, body.z],
+            side: [side.x, side.y, side.z],
+            rim: paper,
+          },
+          rects,
+        );
       },
       mute: (_, on) => audio.click(!on),
     },
@@ -117,12 +160,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const matcher = createMatcher(root, { tiles, cells, shapes, letters, stage, sampler });
 
   const desk = createDesk(root, font, page);
-  const shout = createShout(root, { glyphs, font, page, sampler });
+  const words = createWords(root, { glyphs, font, page, sampler });
   const canvas = passes.create(root, { color: screen.picture, clearColor: [...PAGE.back, 1] });
   canvas.add(
     createSheet({ tiles, cells, glyphs, font, page, sampler, count: () => seats.instances }),
     ...desk.drawings,
-    shout.drawing,
+    words.drawing,
   );
   const share = passes.create(root, {
     color: stage.ink,
@@ -186,7 +229,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let pointer: { x: number; y: number } | undefined;
   let hovered = -1;
   let alone = IDLE;
-  let idle = false;
+  let idle = true;
   /** Whose connection a drag is wrecking, and where it began. */
   let wrecked = { who: -1, from: 0 };
 
@@ -221,6 +264,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     // Nobody stays half formed once someone is there to look
     if (idle) {
       idle = false;
+      call.mic.stuck = false;
       call.gather();
     }
   };
@@ -260,7 +304,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         return;
       }
       if (hovered < 0) return;
-      if (call.hero >= 0) call.hero = hovered;
+      call.hero = hovered;
       call.reply(hovered);
     },
     drag(x, y, start) {
@@ -291,7 +335,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const [px, py] =
       pointer && !idle ? [pointer.x / width - 0.5, pointer.y / height - 0.5] : [0, 0];
     const still = 1 - Math.exp(-5 * dt);
-    const drift = pointer && !idle ? 0 : Math.sin((call.time * Math.PI) / 4) * 0.055;
+    const drift = pointer && !idle ? 0 : Math.sin((call.time * Math.PI) / 4) * 0.035;
     lean.yaw += (px * 0.26 + drift - lean.yaw) * still;
     lean.pitch += (py * 0.18 - lean.pitch) * still;
     const s = call.sharing;
@@ -345,7 +389,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         ...placed(placing),
         size: d.vec2f(width, height),
         scale: layout.unit,
-        time: call.time,
         relief: values.relief,
       });
       // The shared screen stands at the page's edge and faces the viewer however far that leans
@@ -373,7 +416,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         dt,
       );
       desk.lay(call, layout, rects, width, height);
-      shout.update(dt);
+      words.update(dt, rects);
 
       webcam.update(frame);
       if (webcam.live && !met) {

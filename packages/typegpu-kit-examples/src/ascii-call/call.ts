@@ -111,6 +111,8 @@ export function createCall(events: Events, random: () => number) {
     shared: false,
     /** Where a roar came from on the page, in pixels. */
     blast: [0, 0] as [number, number],
+    /** Whose mic to show large, for how long already, and whether it is stuck. */
+    mic: { who: -1, since: 0, stuck: false },
     /** Seconds since you left, or -1 while you are here. */
     left: -1,
   };
@@ -139,6 +141,7 @@ export function createCall(events: Events, random: () => number) {
     person.since = -1;
     person.line = on ? MUTTER : CAST[who]!.replies[0]!;
     person.reach = 0;
+    state.mic = { who, since: 0, stuck: false };
     events.mute?.(who, on);
   };
 
@@ -159,9 +162,18 @@ export function createCall(events: Events, random: () => number) {
       state.hero = who;
       state.speaker = -1;
     },
+    /** Has a member fight a mic that will not come on. */
+    fumble(who: number) {
+      state.mic = { who, since: 0, stuck: true };
+    },
     /** Blows a body's letters away from whoever roared. */
     blow(who: number, from: readonly [number, number]) {
       state.blast = [...from];
+      people[who]!.blown = 0;
+    },
+    /** Lets a body's letters go, for the next to begin. */
+    crumble(who: number) {
+      state.blast = [0, 0];
       people[who]!.blown = 0;
     },
     /** Sets how bad a connection is until it recovers, 0 to 1. */
@@ -217,6 +229,7 @@ export function createCall(events: Events, random: () => number) {
      */
     update(dt: number, watch: (who: number) => readonly [number, number]) {
       state.time += dt;
+      state.mic.since += dt;
       const { time } = state;
       state.shake *= Math.exp(-3.2 * dt);
       state.sharing =
@@ -252,7 +265,7 @@ export function createCall(events: Events, random: () => number) {
         person.slide += dt * (speaking ? 2.4 : who === FERN ? 0 : 0.12);
 
         // Whoever is late sees where the pointer was
-        const [x, y] = watch(who);
+        const [x, y] = who === FERN ? [0, 0] : watch(who);
         person.seen.push({ x, y, at: time });
         while (person.seen.length > 1 && person.seen[1]!.at <= time - member.late) {
           person.seen.shift();

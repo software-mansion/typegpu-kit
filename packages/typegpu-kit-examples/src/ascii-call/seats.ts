@@ -87,9 +87,8 @@ export function createSeats(
   poses: TgpuUniform<d.WgslArray<typeof Pose>>,
   lines: ReturnType<typeof createLines>,
 ) {
-  /** Each member's tile lift, and mouth on its tile in pixels. */
+  /** How far each member's tile is lifted. */
   const lifts = CAST.map(() => 0);
-  const mouths = CAST.map(() => [0, 0] as [number, number]);
   let instances = 0;
 
   /** Lays every tile out with cells `scale` as large as they should be, or not if they don't fit. */
@@ -120,6 +119,7 @@ export function createSeats(
       const cell = d.vec2f((rect.h / rows) * ASPECT, rect.h / rows);
       const columns = Math.ceil(rect.w / cell.x) + 1;
       const [w, h] = [(columns - 1) * TEXELS[0], rows * TEXELS[1]];
+      if (w > STAGE[0]) return undefined;
       if (penX + w > STAGE[0]) [penX, penY, shelf] = [0, penY + shelf, 0];
       stages[who] = d.vec4f(penX, penY, w, h);
       const tile = {
@@ -159,7 +159,6 @@ export function createSeats(
         const before = lines.place(person.before);
         const aspect = rect.w / rect.h;
         const mouth = mouthOf(who, aspect, call);
-        mouths[who] = [rect.x + mouth[0] * rect.h, rect.y + mouth[1] * rect.h];
         written.push({
           ...tile,
           slide: person.slide,
@@ -194,8 +193,11 @@ export function createSeats(
     get instances() {
       return instances;
     },
-    /** Where a member's words leave it, on the page in pixels. */
-    mouth: (who: number) => mouths[who]!,
+    /** Where words leave a member whose tile is `rect`, on the page in pixels. */
+    mouth(call: Call, who: number, rect: Rect): [number, number] {
+      const [x, y] = mouthOf(who, rect.w / rect.h, call);
+      return [rect.x + x * rect.h, rect.y + y * rect.h];
+    },
 
     /** Writes everyone's tile and pose, with cells `size` as large as usual. */
     write(call: Call, room: Room, size: number, dt: number) {

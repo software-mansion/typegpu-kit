@@ -1,6 +1,7 @@
 // The matcher: for every cell, the glyph whose ink is laid out most like the picture under it
 
 import { bindings, type Scope } from '@typegpu/kit';
+import { randf } from '@typegpu/noise';
 import {
   d,
   std,
@@ -68,19 +69,11 @@ export function createMatcher(
   };
 
   /**
-   * Whether the cell whose picture starts at `origin`, or whose quarter's does, holds more than one
-   * glyph can say: a feature, or an edge inside the body.
+   * Whether the cell whose picture starts at `start` holds more than one glyph can say: a feature,
+   * or an edge inside the body.
    */
-  const splitAt = (tile: d.InferGPU<typeof Tile>, origin: d.v2f, whole: boolean) => {
+  const splitAt = (tile: d.InferGPU<typeof Tile>, start: d.v2f) => {
     'use gpu';
-    let start = d.vec2f(origin);
-    if (!whole) {
-      // Quarters find the corner of the cell they are of
-      const pitch = d.vec2f(ACROSS, DOWN) * FINE;
-      const slid = d.vec2f(std.fract(tile.slide), 0);
-      const cell = std.floor((origin - tile.stage) / pitch + slid + 0.01);
-      start = tile.stage + (cell - slid) * pitch;
-    }
     const bounds = boundsOf(tile);
     let feature = d.f32(0);
     let solid = d.f32(AIR);
@@ -101,20 +94,10 @@ export function createMatcher(
     return solid > AIR / 2 && (feature > 0.8 || lightest - darkest > match.$.split);
   };
 
-  const matching = tgpu.computeFn({
-    workgroupSize: [WORKGROUP],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
+  /** Matches part `index` of a tile, counted from its first cell. */
+  const matchAt = (tile: d.InferGPU<typeof Tile>, index: number) => {
     'use gpu';
-    const instance = gid.x;
-    if (instance >= count.$) {
-      return;
-    }
-    const tile = tiles.$[tileAt(instance)];
-    if (instance === tile.first) {
-      return;
-    }
-    const index = instance - tile.first - 1;
+    const instance = tile.first + 1 + index;
     const spot = spotOf(tile, index);
     const corner = spot.corner;
     // A region's size in texels, of a whole cell or a quarter
@@ -141,7 +124,7 @@ export function createMatcher(
         brightest = std.max(brightest, seen.x);
       }
     }
-    if (brightest < FAINT || splitAt(tile, origin, whole) === whole) {
+    if (brightest < FAINT) {
       cells.$[instance] = Cell({ glyph: 0, tone: 0, ink: 0, height: 0 });
       return;
     }
@@ -210,6 +193,7 @@ export function createMatcher(
       first = d.u32(FIRST_MARK);
       last = d.u32(CANDIDATES.length);
     }
+    randf.seed(d.f32(spot.letter));
     let best = d.f32(1e3);
     let glyph = d.u32(0);
     for (let i = first; i < last; i++) {
@@ -227,6 +211,8 @@ export function createMatcher(
       if (!marks && i >= FIRST_MARK) {
         miss += match.$.foreign * 0.4;
       }
+      // A little chance keeps an edge from repeating one letter all along it
+      miss += randf.sample() * 0.7;
       if (shape.glyph === shown) {
         miss -= match.$.hold;
       }
@@ -266,6 +252,35 @@ export function createMatcher(
       ink: std.pack4x8unorm(d.vec4f(ink.rgb / sum, part)),
       height: height / std.max(total, 0.001),
     });
+  };
+
+  const matching = tgpu.computeFn({
+    workgroupSize: [WORKGROUP],
+    in: { gid: d.builtin.globalInvocationId },
+  })(({ gid }) => {
+    'use gpu';
+    const instance = gid.x;
+    if (instance >= count.$) {
+      return;
+    }
+    const tile = tiles.$[tileAt(instance)];
+    if (instance === tile.first) {
+      return;
+    }
+    // The invocation of a whole cell matches its quarters too, so that it splits only once
+    const index = instance - tile.first - 1;
+    if (index % PARTS !== 0) {
+      return;
+    }
+    const start = tile.stage + spotOf(tile, index).corner * d.vec2f(ACROSS, DOWN) * FINE;
+    const split = splitAt(tile, start);
+    for (let part = d.u32(0); part < PARTS; part++) {
+      if ((part === 0) === split) {
+        cells.$[instance + part] = Cell({ glyph: 0, tone: 0, ink: 0, height: 0 });
+      } else {
+        matchAt(tile, index + part);
+      }
+    }
   });
 
   const pipeline = root.pipe(shared.inject()).createComputePipeline({ compute: matching });

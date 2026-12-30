@@ -14,7 +14,6 @@ export const Page = d.struct({
   /** From the eye to the screen in pixels, and pixels per point. */
   eye: d.f32,
   scale: d.f32,
-  time: d.f32,
   /** How far letters stand out of their tiles, against the figures' own depth. */
   relief: d.f32,
 });

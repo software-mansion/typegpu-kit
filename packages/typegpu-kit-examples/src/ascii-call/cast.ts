@@ -78,7 +78,7 @@ export const CAST: readonly Member[] = [
       ink(0xfffcf2),
       ink(0xff8a14),
       ink(0xffffff),
-      ink(0x080b3a),
+      ink(0x02031a),
       ink(0xff4d74),
       ink(0xffd22e),
       ink(0xff8a14),
@@ -236,13 +236,17 @@ export const CAST: readonly Member[] = [
     late: 0,
     pitch: 190,
     pace: 2.6,
-    replies: ['HELLO, IT IS ME', 'I WAS ON MUTE', 'BYE. BYE BYE. BYE'],
+    replies: ['HELLO, IT IS ME', 'CAN ANYONE HEAR ME?', 'YOU ARE ALL ON MUTE!'],
   },
 ];
 
 /** What the call opens with, and what it says to whoever comes back to it. */
 export const OPENING = 'CAN YOU SEE ME?';
 export const BACK = 'OH. YOU ARE BACK.';
+
+/** Words that blow everyone else away, and words that shake the page. */
+export const ROARS = ['ROAR!', 'MUTE!'];
+export const SHOUTS = [...ROARS, 'HONK!'];
 
 /** What a muted member's words come out as. */
 export const GRUMBLE = '#%&@! ... ,,;; ?! *** ~~~ ##! ';
