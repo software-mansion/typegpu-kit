@@ -21,7 +21,7 @@ export function createShow(stage: Stage) {
   const moments: readonly (readonly [seconds: number, happens: () => void])[] = [
     [0.22, stage.wake],
     // The sheet turns its head
-    [1.3, () => mind.watch('reader')],
+    [1.45, () => mind.watch('reader')],
     [
       2.5,
       () => stage.hunt({ column: stage.budget().months, row: TOTALS - 7 }),

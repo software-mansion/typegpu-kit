@@ -142,7 +142,9 @@ export function createMind(events: {
     const target = watched === 'reader' ? head : watched;
     const [dx, dy] = [(target.x - head.x) / cat.scale, (head.y - target.y) / cat.scale];
     const hunting = mood === 'stalking' || mood === 'wiggling' || mood === 'leaping';
-    const depth = reader ? 1 : hunting ? 0.75 : 1.15;
+    // Both eyes show as they open, before the head they are in turns away
+    const opening = mood === 'waking' && since < 0.5;
+    const depth = reader ? 1 : opening ? 5 : hunting ? 0.75 : 1.15;
     const long = Math.hypot(dx, dy, depth);
     const want: Vec = [dx / long, dy / long + (reader ? 0.22 : 0.1), depth / long];
     let look = Math.atan2(want[2], want[0]);
@@ -379,7 +381,7 @@ export function createMind(events: {
       facing = way;
       stance.yaw = way > 0 ? 0.62 : Math.PI - 0.62;
       stance.crouch = 0.75;
-      stance.look = Math.PI / 2 - way * 0.7;
+      stance.look = Math.PI / 2 - way * 0.35;
       stance.nod = 0;
       cat.pupil = 0.24;
       cat.scale = full;
