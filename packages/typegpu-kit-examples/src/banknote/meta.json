@@ -2,7 +2,7 @@
   "title": "Banknote",
   "category": "techniques",
   "rarity": "epic",
-  "description": "A wallet balance as an engraved banknote of an invented currency, whose sitter, a toad in a powdered wig, minds what you spend. A distance field is marched once a pixel and inked only with lines: level sets of fields in the toad's own space, so the hatches turn, swell and sag with it, and split in two as the view nears to stay a constant distance apart on screen. Tone comes from their width and from up to three families crossing. The lacework is guilloche solved in closed form, whatever the number of threads.",
+  "description": "A wallet balance as an engraved banknote of an invented currency, whose sitter, a toad in a powdered wig, minds what you spend. A distance field is marched once a pixel and inked only with lines: level sets of fields in the toad's own space, so the hatches turn, swell and sag with it, and split in two as the view nears to stay a constant distance apart on screen. Tone comes from their width and from up to three families crossing. The lacework is guilloche solved in closed form, whatever the number of threads. Idea sparked by Rune Skovbo Johansen's Dither3D (https://github.com/runevision/Dither3D).",
   "line": "An engraved toad who turns his head, and judges your spending.",
   "order": 109,
   "hint": "tap to spend · DEPOSIT to make him proud · drag the dial to wind the balance · wheel to zoom into the lines",
