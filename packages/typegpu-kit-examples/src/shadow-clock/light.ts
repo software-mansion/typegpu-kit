@@ -85,7 +85,8 @@ export function createLight(root: TgpuRoot, look: { readonly $: d.Infer<typeof L
     }
     const held = std.textureSampleLevel(map.held.$, smooth.$, uv, 0).x;
     const outside = clip.w <= CLIP.near || std.any(std.gt(std.abs(at.xy), d.vec2f(1)));
-    return std.select(d.vec2f(lit / 4, held), d.vec2f(1, 0), outside);
+    // Steeper than the filter, so no dot grows along a shadow's edge
+    return std.select(d.vec2f(std.smoothstep(0.25, 0.75, lit / 4), held), d.vec2f(1, 0), outside);
   };
 
   /**

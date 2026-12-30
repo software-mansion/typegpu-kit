@@ -7,8 +7,8 @@ export type Point = readonly [x: number, y: number];
 export type Piece = readonly Point[];
 
 /** Pieces every digit is cut into, so any stone of one digit can serve in the next. */
-export const PIECES = 10;
-/** Stones of a clock face: four digits, and the colon's two dots. */
+export const PIECES = 11;
+/** Stones of a clock face: four digits and the colon's two dots. */
 export const STONES = 4 * PIECES + 2;
 
 /** Stroke width and corner cut in glyph units, where a glyph's strokes run from 0 to 1 by 0 to 2. */
@@ -16,16 +16,17 @@ const STROKE = 0.44;
 const CUT = 0.3;
 /** How far a piece runs under its neighbours, so no light leaks between two stones. */
 const OVERLAP = 0.06;
-/** Bend under which two runs count as one straight line. */
-const STRAIGHT = 1e-6;
-/** Longest a mitred corner may reach, in stroke half-widths. */
-const MITRE = 2.2;
 /** Glyph units from one digit's strokes to the next one's, and round the colon. */
 const ADVANCE = 1.72;
 const COLON = 1.2;
 /** Glyph units from one row to the next, when the hours stand on the minutes. */
 const ROW = 3.2;
 const DOT = 0.27;
+
+/** Where a stroke that runs off the bottom ends. */
+const END = STROKE / 2;
+/** How far in the 3 and the 8 narrow at the waist. */
+const WAIST = 0.12;
 
 const [L, R] = [CUT, 1 - CUT];
 /** Each digit's strokes: lines of points through the middle of the stroke. */
@@ -72,6 +73,7 @@ const GLYPHS: readonly (readonly Piece[])[] = [
       [L, 2],
       [R, 2],
       [1, 2 - CUT],
+      [1 - WAIST, 1.03],
       [1, CUT],
       [R, 0],
       [L, 0],
@@ -79,12 +81,12 @@ const GLYPHS: readonly (readonly Piece[])[] = [
     ],
     [
       [0.35, 1.03],
-      [1, 1.03],
+      [1 - WAIST, 1.03],
     ],
   ],
   [
     [
-      [0.74, 0],
+      [0.74, -END],
       [0.74, 2],
       [0, 0.62],
       [1.16, 0.62],
@@ -122,7 +124,7 @@ const GLYPHS: readonly (readonly Piece[])[] = [
     [
       [-0.04, 2],
       [1, 2],
-      [0.34, 0],
+      [0.24, -0.3],
     ],
   ],
   [
@@ -130,16 +132,18 @@ const GLYPHS: readonly (readonly Piece[])[] = [
       [L, 0],
       [R, 0],
       [1, CUT],
+      [1 - WAIST, 1.03],
       [1, 2 - CUT],
       [R, 2],
       [L, 2],
       [0, 2 - CUT],
+      [WAIST, 1.03],
       [0, CUT],
       [L, 0],
     ],
     [
-      [0, 1.03],
-      [1, 1.03],
+      [WAIST, 1.03],
+      [1 - WAIST, 1.03],
     ],
   ],
   [
@@ -177,7 +181,7 @@ function edge(line: Piece, i: number): Point {
   const b = after === undefined ? a : normal(i, after);
   const x = a[0] + b[0];
   const y = a[1] + b[1];
-  const reach = Math.min(2 / (x * x + y * y), MITRE / Math.hypot(x, y));
+  const reach = 2 / (x * x + y * y);
   return [(x * reach * STROKE) / 2, (y * reach * STROKE) / 2];
 }
 
@@ -219,27 +223,14 @@ function cut(line: Piece): Point[][] {
     const bend = (p: Point, q: Point, r: Point) =>
       (q[0] - p[0]) * (r[1] - q[1]) - (q[1] - p[1]) * (r[0] - q[0]);
     if (next) {
-      const way = bend(from, to, next);
-      if (way > -STRAIGHT) lap(right[1]!, to, next, right, true);
-      if (way < STRAIGHT) lap(left[0]!, to, next, left, false);
+      if (bend(from, to, next) > 0) lap(right[1]!, to, next, right, true);
+      else lap(left[0]!, to, next, left, false);
     }
     if (before) {
-      const way = bend(before, from, to);
-      if (way > -STRAIGHT) lap(right[0]!, from, before, right, false);
-      if (way < STRAIGHT) lap(left.at(-1)!, from, before, left, true);
+      if (bend(before, from, to) > 0) lap(right[0]!, from, before, right, false);
+      else lap(left.at(-1)!, from, before, left, true);
     }
     return [...right, ...left];
-  });
-}
-
-/** Cuts off what a piece has above `high` (`way` 1) or below it (`way` -1). */
-function trim(piece: Piece, high: number, way: 1 | -1): Point[] {
-  return piece.flatMap((from, i) => {
-    const to = piece[(i + 1) % piece.length]!;
-    const inside = (from[1] - high) * way <= 0;
-    const crosses = inside !== (to[1] - high) * way <= 0;
-    const t = (high - from[1]) / (to[1] - from[1]);
-    return [...(inside ? [from] : []), ...(crosses ? [between(from, to, t)] : [])];
   });
 }
 
@@ -247,29 +238,52 @@ const between = (a: Point, b: Point, t: number): Point => [
   a[0] + (b[0] - a[0]) * t,
   a[1] + (b[1] - a[1]) * t,
 ];
-/** Cuts the longest runs of the strokes in half until they make `PIECES` pieces. */
-function split(lines: readonly Piece[]): Piece[] {
-  const all = lines.map((line) => [...line]);
-  const runs = () => all.reduce((sum, line) => sum + line.length - 1, 0);
-  while (runs() < PIECES) {
-    let best = { line: 0, run: 0, length: 0 };
-    all.forEach((line, i) =>
-      line.slice(1).forEach((to, run) => {
-        const length = Math.hypot(to[0] - line[run]![0], to[1] - line[run]![1]);
-        if (length > best.length + 1e-6) best = { line: i, run, length };
-      }),
-    );
-    const line = all[best.line]!;
-    line.splice(best.run + 1, 0, between(line[best.run]!, line[best.run + 1]!, 0.5));
+/** Keeps the part of a piece where `x × nx + y × ny` is at most `most`. */
+function clip(piece: Piece, nx: number, ny: number, most: number): Point[] {
+  return piece.flatMap((from, i) => {
+    const to = piece[(i + 1) % piece.length]!;
+    const a = from[0] * nx + from[1] * ny - most;
+    const b = to[0] * nx + to[1] * ny - most;
+    return [
+      ...(a <= 0 ? [from] : []),
+      ...(a <= 0 !== b <= 0 ? [between(from, to, a / (a - b))] : []),
+    ];
+  });
+}
+
+/** The two corners of a piece farthest apart, and how far. */
+function span(piece: Piece) {
+  let widest = { x: 0, y: 0, middle: piece[0]!, length: 0 };
+  for (const from of piece) {
+    for (const to of piece) {
+      const [x, y] = [to[0] - from[0], to[1] - from[1]];
+      const length = Math.hypot(x, y);
+      if (length > widest.length + 1e-6) {
+        widest = { x: x / length, y: y / length, middle: between(from, to, 0.5), length };
+      }
+    }
   }
-  return all;
+  return widest;
+}
+
+/** Cuts the longest piece in two, across its length, until there are `PIECES`. */
+function split(whole: readonly Piece[]): Piece[] {
+  const pieces = [...whole];
+  while (pieces.length < PIECES) {
+    const lengths = pieces.map((piece) => span(piece).length);
+    const longest = lengths.indexOf(Math.max(...lengths));
+    const piece = pieces[longest]!;
+    const { x, y, middle } = span(piece);
+    const at = middle[0] * x + middle[1] * y;
+    const lap = OVERLAP / 2;
+    pieces.splice(longest, 1, clip(piece, x, y, at + lap), clip(piece, -x, -y, lap - at));
+  }
+  return pieces;
 }
 
 const TOP = 2 + STROKE / 2;
 const cuts = GLYPHS.map((lines) =>
-  split(lines)
-    .flatMap(cut)
-    .map((piece) => trim(trim(piece, TOP, 1), -STROKE / 2, -1)),
+  split(lines.flatMap(cut).map((piece) => clip(clip(piece, 0, 1, TOP), 0, -1, STROKE / 2))),
 );
 
 /** Where the time stands on the wall. */
@@ -288,7 +302,7 @@ export const sizeOf = (stacked: boolean): Point =>
     ? [ADVANCE + 1 + STROKE, ROW + 2 + STROKE]
     : [2 * ADVANCE + 2 * COLON + 1 + STROKE, 2 + STROKE];
 
-/** The 42 pieces of a time: ten for each digit in reading order, then the colon's two dots. */
+/** The pieces of a time: `PIECES` for each digit in reading order, then the colon's two dots. */
 export function piecesOf(hours: number, minutes: number, face: Face): Piece[] {
   const { stacked, scale, center } = face;
   const digits = [Math.floor(hours / 10), hours % 10, Math.floor(minutes / 10), minutes % 10];

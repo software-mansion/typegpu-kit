@@ -262,15 +262,15 @@ export function createSculpture(
         const slot = order[i]!;
         const piece = pieces[slot]!;
         const [x, y] = middleOf(piece);
-        // Neighbouring pieces keep apart along the light, three steps of ten or more
+        // Neighbouring pieces keep three steps or more apart along the light
         const step =
-          slot < 4 * PIECES ? ((slot % PIECES) * 3 + Math.floor(slot / PIECES) * 4) % 10 : 5;
+          slot < 4 * PIECES ? ((slot % PIECES) * 3 + Math.floor(slot / PIECES) * 4) % PIECES : 5;
         const share = shareOf(
           options.form,
           options.reach,
           (x - mx) / wide,
           (y - my) / high,
-          (step - 4.5) / 4.5,
+          (step * 2) / (PIECES - 1) - 1,
         );
         const at = i * CORNERS * 8 + CORNERS * 4;
         const center = carve(piece, sun, share, next, shapes, at, slot >= 4 * PIECES);
