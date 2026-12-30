@@ -19,7 +19,7 @@ const smooth = (t: number) => {
  * What happens on the market and to the landscape: the show it plays by itself, and what whoever
  * touches it does. Both go through the same orders.
  */
-export function createPlay(stage: StageView, market: Market) {
+export function createPlay(stage: StageView, market: Market, dive: (x: number, z: number) => void) {
   const { state } = stage;
   /** Seconds since someone touched it, or `Infinity` while the show runs. */
   let alone = Infinity;
@@ -88,7 +88,6 @@ export function createPlay(stage: StageView, market: Market) {
     announce('WHALE ALERT', 0, 2.2);
   };
 
-  const { layout } = stage;
   const at = (box: readonly [number, number, number, number], px = 0.5, py = 0.55) => ({
     x: (box[0] + box[2] * px) / stage.layout.width,
     y: (box[1] + box[3] * py) / stage.layout.height,
@@ -105,14 +104,16 @@ export function createPlay(stage: StageView, market: Market) {
       recover();
       state.support = SUPPORT;
       draining = false;
+      dive(0, 0);
     }],
     [0.55, () => {
       announce('BREAKOUT', 0, 1.8);
       tilt(true);
     }],
-    [1.05, () => {
+    [0.75, () => {
       flood = 1;
     }],
+    [2.75, () => dive(2.9, 1.5)],
     [3.0, () => {
       cursor.shown = 1;
       way = onSupport(SUPPORT);
@@ -226,8 +227,8 @@ export function createPlay(stage: StageView, market: Market) {
       const falling = crashed && lifted ? 1 : 0;
       state.crash = falling ? smooth((sinceCrash - 0.3) / 0.9) : ease(state.crash, 0, dt, 2.5);
       state.broken = falling ? smooth((sinceCrash - 0.42) / 0.16) : ease(state.broken, 0, dt, 5);
-      state.whaleUp = ease(state.whaleUp, whale, dt, whale ? 1.7 : 2.6);
-      if (whale === 0 && state.whaleUp < 0.02) state.whaleUp = 0;
+      state.whaleUp = ease(state.whaleUp, whale * (state.support + 0.12), dt, whale ? 1.5 : 3);
+      if (whale === 0 && state.whaleUp < 0.1) state.whaleUp = 0;
       if (whale > 0 && alone !== Infinity && sinceWhale > 7) whale = 0;
       state.support = ease(state.support, supportAim, dt, held && alone !== Infinity ? 40 : 3.2);
       const alarm = crashed && sinceCrash < 0.5 ? 1 : 0;
@@ -246,9 +247,9 @@ export function createPlay(stage: StageView, market: Market) {
       const springs: Pouring[] = [];
       if (flood > 0) {
         // The ridge at the back gives way over the valleys
-        springs.push({ x: -2.9, z: 7.1, radius: 0.75, rate: 9 * flood });
-        springs.push({ x: 2.4, z: 7.2, radius: 0.7, rate: 7 * flood });
-        springs.push({ x: -0.4, z: 6.9, radius: 0.4, rate: 5 * flood });
+        springs.push({ x: -3.1, z: 4.9, radius: 0.8, rate: 7 * flood });
+        springs.push({ x: 2.4, z: 5.2, radius: 0.75, rate: 6 * flood });
+        springs.push({ x: -3.6, z: 7, radius: 0.6, rate: 4 * flood });
       }
       bought = Math.max(bought - dt, 0);
       if (bought > 0) {
@@ -256,9 +257,8 @@ export function createPlay(stage: StageView, market: Market) {
         springs.push({ x: -2.9, z: 6.6, radius: 0.6, rate: 9 });
       }
       if (pouring) springs.push({ ...poured, rate: 17 });
-      return { springs: springs.slice(0, 5), keep: draining ? Math.exp(-dt * 0) * 0.955 : 1 };
+      return { springs: springs.slice(0, 5), keep: draining ? 0.955 : 1 };
     },
-    layout,
   };
 }
 

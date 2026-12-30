@@ -1,0 +1,181 @@
+import { type Frame, Particle, particles, readback } from '@typegpu/kit';
+import { randf } from '@typegpu/noise';
+import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import type { Skin } from './skin.ts';
+import { landAt, type StageView, WIDTH } from './stage.ts';
+import { STEP, type Water } from './water.ts';
+
+const CAPACITY = 6000;
+/** Columns of the rim and spots of the land tried for a drop, each step. */
+const TRIES = 192;
+/** Half of them for the rim. */
+const HALF_OF_THEM = 96;
+const GRAVITY = 9;
+/** Steps of a side of the square a thread of the gauge adds up. */
+const PATCH = 16;
+/** Parts of a cell's depth the gauge counts in. */
+const PARTS = 64;
+/** Litres in a cubic unit of water. */
+const LITRES = 42_000;
+
+/** Drops thrown up where water breaks, and the gauge that adds up all the water there is. */
+export function createSpray(root: TgpuRoot, stage: StageView, skin: Skin, water: Water, size: { columns: number; rows: number }) {
+  const { columns, rows } = size;
+  const flux = water.flux.createView(d.texture2d(d.f32));
+  const depth = water.depth.createView(d.texture2d(d.f32), { sampleType: 'unfilterable-float' });
+  const seed = root.createUniform(d.f32);
+  const counts = readback.counters(root, ['water', 'leaving'], { per: 'frame', hz: 12 });
+
+  const drops = particles.create(root, {
+    capacity: CAPACITY,
+    step: STEP,
+    camera: stage.camera,
+    settings: { gravity: [0, -GRAVITY, 0], drag: 0.35 },
+    blend: 'over',
+    label: 'spray',
+    // Streaks along their way
+    place: (drop, corner) => {
+      'use gpu';
+      const speed = std.length(drop.velocity.xy);
+      const along = d.vec2f(drop.velocity.xy) / std.max(speed, 0.01);
+      const across = d.vec2f(-along.y, along.x);
+      const long = drop.size * (0.5 + std.min(speed * 0.16, 1.3));
+      const off = along * corner.y * long + across * corner.x * drop.size * 0.42;
+      return drop.position + d.vec3f(off, 0);
+    },
+    shade: (drop, local) => {
+      'use gpu';
+      const disc = std.smoothstep(1, 0.45, std.length(local));
+      const left = std.saturate((1 - drop.age / drop.life) * 3);
+      const bright = 0.75 + 0.6 * std.smoothstep(0.5, 0, std.length(local - d.vec2f(-0.2, 0.3)));
+      const alpha = disc * left * drop.color.w;
+      return d.vec4f(drop.color.xyz * bright * alpha, alpha);
+    },
+  });
+
+  const toss = tgpu.computeFn({
+    workgroupSize: [64],
+    in: { gid: d.builtin.globalInvocationId },
+  })(({ gid }) => {
+    'use gpu';
+    if (gid.x >= TRIES) {
+      return;
+    }
+    randf.seed3(d.vec3f(d.f32(gid.x), seed.$, 3.7));
+    const spin = d.vec3f(randf.sample(), randf.sample(), randf.sample()) * 2 - 1;
+    const uv = d.vec2f(randf.sample(), randf.sample());
+    const small = randf.sample();
+    if (gid.x < HALF_OF_THEM) {
+      // Over the rim
+      const column = d.i32(uv.x * columns);
+      const out = std.textureLoad(flux.$, d.vec2i(column, 0), 0).z;
+      if (out < 0.12 || uv.y > out * 0.6) {
+        return;
+      }
+      const field = skin.load(d.vec2i(column, 0));
+      const x = (uv.x - 0.5) * WIDTH;
+      drops.emit(
+        Particle({
+          position: d.vec3f(x, field.x + field.y * (0.5 + 0.5 * small), 0.05),
+          age: 0,
+          velocity: d.vec3f(spin.x * 1.1, 0.6 + spin.y * 1.4, 0.8 + out * (0.4 + small)),
+          life: 0.7 + small * 0.8,
+          color: d.vec4f(0.7, 0.93, 1, 0.75),
+          size: 0.025 + small * small * 0.07,
+          seed: small,
+        }),
+      );
+      return;
+    }
+    const at = d.vec2f(uv.x, uv.y * uv.y);
+    const look = skin.skinAt(at);
+    if (look.x < 0.34 || look.z < 1.1) {
+      return;
+    }
+    const field = skin.fieldAt(at);
+    const spot = landAt(at);
+    drops.emit(
+      Particle({
+        position: d.vec3f(spot.x, field.x + field.y + 0.02, spot.y),
+        age: 0,
+        velocity: d.vec3f(field.z * 0.5 + spin.x * 0.6, 0.7 + small * 1.7, -field.w * 0.4),
+        life: 0.35 + small * 0.4,
+        color: d.vec4f(0.8, 0.96, 1, 0.6),
+        size: 0.02 + small * 0.04,
+        seed: small,
+      }),
+    );
+  });
+
+  const sums = tgpu.computeFn({
+    workgroupSize: [8, 8],
+    in: { gid: d.builtin.globalInvocationId },
+  })(({ gid }) => {
+    'use gpu';
+    let sum = d.f32(0);
+    let out = d.f32(0);
+    const from = d.vec2i(gid.xy) * PATCH;
+    for (let y = 0; y < PATCH; y++) {
+      for (let x = 0; x < PATCH; x++) {
+        const at = from + d.vec2i(x, y);
+        if (at.x < columns && at.y < rows) {
+          sum += std.textureLoad(depth.$, at, 0).x;
+          if (at.y === 0) {
+            out += std.textureLoad(flux.$, at, 0).z;
+          }
+        }
+      }
+    }
+    counts.add.water(d.u32(sum * PARTS));
+    counts.add.leaving(d.u32(out * PARTS));
+  });
+  const tossing = root.createComputePipeline({ compute: toss });
+  const adding = root.createComputePipeline({ compute: sums });
+  const cell = WIDTH / columns;
+
+  return {
+    drops,
+    /** Litres on the relief, as last measured, and the flow over the rim, in cubic units a second. */
+    read() {
+      const { latest } = counts;
+      if (!latest) return { litres: 0, leaving: 0 };
+      return {
+        litres: (latest.water / PARTS) * cell * cell * LITRES,
+        leaving: (latest.leaving / PARTS) * cell,
+      };
+    },
+    /** Spouts from the whale's back. */
+    spout(strength: number) {
+      const { whaleX, whaleUp } = stage.state;
+      if (whaleUp <= 0) return;
+      const count = Math.round(strength * 16);
+      if (count < 1) return;
+      drops.burst({
+        count,
+        position: [whaleX - 1.2, whaleUp + 1.05, -1.75],
+        area: [0.05, 0.02, 0.05],
+        velocity: [0, 4.4, 0.2],
+        scatter: [0.75, 0.9, 0.6],
+        life: 1.05,
+        size: 0.085,
+        variance: 0.4,
+        color: [0.85, 0.97, 1, 0.75],
+      });
+    },
+    step(pass: TgpuComputePass) {
+      tossing.with(pass).dispatchWorkgroups(Math.ceil(TRIES / 64));
+      drops.step(pass);
+    },
+    finish(pass: TgpuComputePass, frame: Frame, ahead: number, time: number) {
+      seed.write(time % 97);
+      adding
+        .with(pass)
+        .dispatchWorkgroups(Math.ceil(columns / PATCH / 8), Math.ceil(rows / PATCH / 8));
+      drops.spawn(pass, frame);
+      drops.compact(pass, ahead);
+    },
+    capture: (frame: Frame) => counts.capture(frame),
+  };
+}
+
+export type Spray = ReturnType<typeof createSpray>;

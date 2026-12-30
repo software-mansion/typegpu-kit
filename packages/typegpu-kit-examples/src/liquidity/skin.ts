@@ -7,7 +7,7 @@ const FORMAT = 'rgba16float';
 /** Way to the moon, which stands low behind the mountains. */
 export const MOON = std.normalize(d.vec3f(0.5, 0.62, -0.66));
 /** Seconds foam and wet rock last. */
-const FOAM_LIFE = 1.5;
+const FOAM_LIFE = 0.9;
 const WET_LIFE = 7;
 /** Steps towards the moon, and how far they reach in world units. */
 const MARCH = 26;
@@ -86,17 +86,22 @@ export function createSkin(root: TgpuRoot, stage: StageView, ground: Ground, wat
     const speed = std.clamp(flow / (2 * std.max(here.y, 0.012)), d.vec2f(-7), d.vec2f(7));
     std.textureStore(fieldOut.$, gid.xy, d.vec4f(here, speed));
 
+    const farLeft = load(at - d.vec2i(3, 0));
+    const farRight = load(at + d.vec2i(3, 0));
+    const farFront = load(at - d.vec2i(0, 3));
+    const farBack = load(at + d.vec2i(0, 3));
+
     // At a shore the surface runs on level, instead of up the rock
     const level = here.x + here.y;
-    const levelAt = (d.vec4f(left.x, right.x, front.x, back.x) + d.vec4f(left.y, right.y, front.y, back.y));
-    const wet = d.vec4f(left.y, right.y, front.y, back.y);
+    const wet = d.vec4f(farLeft.y, farRight.y, farFront.y, farBack.y);
+    const levelAt = d.vec4f(farLeft.x, farRight.x, farFront.x, farBack.x) + wet;
     const near = std.select(d.vec4f(level), levelAt, std.gt(wet, d.vec4f(0.004)));
     std.textureStore(
       slopeOut.$,
       gid.xy,
       d.vec4f(
-        near.y - near.x,
-        near.w - near.z,
+        (near.y - near.x) / 3,
+        (near.w - near.z) / 3,
         right.x - left.x,
         back.x - front.x,
       ) / (2 * cell),
@@ -128,10 +133,10 @@ export function createSkin(root: TgpuRoot, stage: StageView, ground: Ground, wat
     const tilt = std.textureLoad(slope.$, d.vec2i(gid.xy), 0);
     const steep = std.length(tilt.xy);
     const made =
-      std.saturate(meeting * 0.035 - 0.08) * std.saturate(speed) +
-      std.saturate((steep - 0.45) * 1.6) * std.saturate(speed * 0.7 - 0.35);
+      std.saturate(meeting * 0.02 - 0.12) * std.saturate(speed) +
+      std.saturate((steep - 0.8) * 0.5) * std.saturate(speed * 0.4 - 0.5);
     const deep = std.smoothstep(0.003, 0.03, here.y);
-    const foam = std.saturate(before.x * std.exp(-dt / FOAM_LIFE) + made * dt * 9) * deep;
+    const foam = std.saturate(before.x * std.exp(-dt / FOAM_LIFE) + made * dt * 5) * deep;
     const wet = std.max(rest.y * std.exp(-dt / WET_LIFE), std.saturate(here.y * 160));
     std.textureStore(spareOut.$, gid.xy, d.vec4f(foam, wet, speed, 1));
   });

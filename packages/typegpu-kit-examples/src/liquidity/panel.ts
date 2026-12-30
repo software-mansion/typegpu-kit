@@ -131,7 +131,7 @@ export function createPanel(root: TgpuRoot, stage: StageView, ground: Ground, fo
           const side = std.select(UP, DOWN, asks);
           const filled = std.step(size.x - book * gone * -1 - share * book * 0.9, p.x);
           const gap = std.step(0.08, std.fract(row));
-          colour = std.mix(colour, side, filled * gap * 0.16);
+          colour = std.mix(colour, side, filled * gap * 0.07);
         }
         alpha = d.f32(1);
       }
@@ -144,7 +144,7 @@ export function createPanel(root: TgpuRoot, stage: StageView, ground: Ground, fo
         const found = ground.candleAt(x);
         if (found.index >= 0 && p.y < plan.$.volume.y) {
           const candle = ground.candles.$[found.index];
-          const high = (plan.$.volume.y - plan.$.volume.x) * 0.84 * candle.volume;
+          const high = (plan.$.volume.y - plan.$.volume.x) * 0.62 * candle.volume;
           const bar = std.max(plan.$.volume.y - high - p.y, -found.inside / scale);
           colour = std.mix(colour, std.select(DOWN, UP, candle.way > 0) * 0.42, cover(bar, thin));
         }
@@ -252,7 +252,7 @@ export function createPanel(root: TgpuRoot, stage: StageView, ground: Ground, fo
     const second = tall ? header + 16 * unit : mid;
     const start = tall ? 16 * unit : 178 * unit;
     say(L.pair, 'PUDL / DRIP', 16 * unit);
-    put(L.pair, start, second, QUIET);
+    put(L.pair, start, second, hex('#aab6cc'));
     put(L.price, start + 108 * unit, second, INK);
     put(L.change, start + 108 * unit + 98 * unit, second, UP);
     say(L.liquidityName, 'Liquidity', 11 * unit, { align: 'right' });
@@ -350,7 +350,7 @@ export function createPanel(root: TgpuRoot, stage: StageView, ground: Ground, fo
       clock = 0;
       const change = (price + 1.2) / (opened + 1.2) - 1;
       say(L.price, quote(price), 21 * unit);
-      say(L.change, `${change < 0 ? '−' : '+'}${Math.abs(change * 100).toFixed(1)}%`, 15 * unit);
+      say(L.change, `${change < 0 ? '-' : '+'}${Math.abs(change * 100).toFixed(1)}%`, 15 * unit);
       words.labels.patch({ [L.change]: { color: d.vec4f(change < 0 ? DOWN : UP, 1) } });
       say(L.liquidity, `${Math.round(says.litres).toLocaleString('en-GB')} L`, 17 * unit, {
         align: 'right',

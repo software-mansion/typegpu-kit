@@ -80,8 +80,10 @@ export function createFalls(
     const wide = sheetAt(at + d.vec2f(0.09, 0)).x - sheetAt(at - d.vec2f(0.09, 0)).x;
     const close = sheetAt(at + d.vec2f(0.03, 0)).x - sheetAt(at - d.vec2f(0.03, 0)).x;
     const drift = std.clamp(wide * 7 - close * 9, -0.9, 0.9) + grain.y * 0.05;
-    const source = at + d.vec2f(-drift * dt, here.y * dt);
-    let before = sheetAt(source);
+    // The edge of a fall is as fast as what presses on it
+    const pace = std.max(here.y, sheetAt(at + d.vec2f(0, 0.1)).y);
+    const source = at + d.vec2f(-drift * dt, pace * dt);
+    const before = sheetAt(source);
 
     // The keys stand out of the glass and break the fall
     const onKey = std.step(start, at.x) * std.step(at.x, end);
@@ -96,16 +98,23 @@ export function createFalls(
     // What comes over the rim, from the solver's front row
     const column = d.i32(uv.x * ground.columns);
     const field = std.textureLoad(skin.field.$, d.vec2i(column, 0), 0);
-    let out = std.textureLoad(flux.$, d.vec2i(column, 0), 0).z;
-    out = (out + std.textureLoad(flux.$, d.vec2i(std.min(column + 1, ground.columns - 1), 0), 0).z) / 2;
+    // A sheet joins what comes through the gaps between candles
+    let out = d.f32(0);
+    let level = field.x + field.y;
+    for (let i = -4; i <= 4; i++) {
+      const beside = std.clamp(column + i * 5, 0, ground.columns - 1);
+      out += std.textureLoad(flux.$, d.vec2i(beside, 0), 0).z / 9;
+      const other = std.textureLoad(skin.field.$, d.vec2i(beside, 0), 0);
+      level = std.max(level, (other.x + other.y) * std.step(0.02, other.y));
+    }
     const rim = std.max(field.x, std.mix(uniform.$.support, 0, uniform.$.broken));
-    const crest = std.max(field.x + field.y, rim);
+    const crest = std.max(level, rim);
     let fresh = speed;
-    if (at.y <= crest + 0.02 && at.y >= rim - 0.12 && out > 0.0004) {
+    if (at.y <= crest + 0.02 && at.y >= crest - 0.16 && out > 0.0004) {
       const started = 0.9 + std.min(out, 3) * 0.6;
       thick = std.max(thick, std.min(out / started, 0.5) * (0.8 + grain.x * 0.9));
       fresh = started;
-      foam = std.max(foam, std.saturate(out * 0.9 - 0.15) * 0.8);
+      foam = std.max(foam, std.saturate(out * 0.35 - 0.2) * 0.6);
     } else if (at.y > crest + 0.03) {
       thick = d.f32(0);
       foam = d.f32(0);
@@ -172,7 +181,7 @@ export function createFalls(
       const deep = 1 - std.exp(-sheet.x * 7);
       let body = std.mix(d.vec3f(0.02, 0.5, 0.56), d.vec3f(0.01, 0.2, 0.34), deep);
       body *= 0.75 + n.y * 0.9 + grain.x * 0.5;
-      const lace = std.smoothstep(0.1, 0.62, sheet.z * 1.15 + strong * 0.22 + grain.x * 0.55 - fine.w * 0.9);
+      const lace = std.smoothstep(0.1, 0.62, sheet.z * 1.05 + strong * 0.12 + grain.x * 0.6 - fine.w * 1.1 - 0.1);
       const white = std.saturate(lace * (0.25 + strong));
       const light = LIGHT * (glint ** 60 * 2.4 + glint ** 9 * 0.16) + LIGHT * (1 - n.z) * 0.35;
 

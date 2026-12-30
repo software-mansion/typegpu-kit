@@ -12,7 +12,7 @@ export const hex = tgpu.comptime((code: string) => srgbToLinear(hexToRgb(code)))
  */
 export const WIDTH = 16;
 export const DEPTH = 8;
-export const FLARE = 0.05;
+export const FLARE = 0.082;
 /** How far back the candles reach. */
 export const CANDLE_DEPTH = 0.42;
 
@@ -41,10 +41,12 @@ export const Stage = d.struct({
   broken: d.f32,
   /** How far the crash has pulled the land down, 0 to 1. */
   crash: d.f32,
-  /** The whale: where it lies along the chart, and how far it has come up. */
+  /** The whale: where it lies along the chart, and the height of its middle, 0 while away. */
   whale: d.vec2f,
   /** Brightness of the support line while it is held or alarmed. */
   hot: d.f32,
+  /** The moon: world x and y in the plane of the chart, and its radius. */
+  moon: d.vec3f,
   /** Points per design point: the interface grows on large screens. */
   unit: d.f32,
 });
@@ -148,6 +150,7 @@ export function createStage(root: TgpuRoot, surface: Surface) {
     whaleX: 3.1,
     whaleUp: 0,
     hot: 0,
+    moon: [0, 0, 1] as [number, number, number],
   };
 
   return {
@@ -183,6 +186,13 @@ export function createStage(root: TgpuRoot, surface: Surface) {
       eye[0] = middle + sway[0] * lift;
       eye[1] = 2.2 + (rise - 2.2) * lift + sway[1] * lift;
       eye[2] = 1 / (1 / FLAT + (1 / NEAR - 1 / FLAT) * lift);
+      // It rises to stand on the right shoulder of the picture
+      const radius = (right - left) * (layout.tall ? 0.13 : 0.075);
+      state.moon = [
+        left + (right - left) * 0.72,
+        top * (layout.tall ? 0.74 : 0.8) - (1 - lift) * 5,
+        radius,
+      ];
       const near = eye[2] * 0.4;
       const shrink = near / eye[2];
       mat4.translation([-eye[0], -eye[1], -eye[2]], view);
@@ -211,6 +221,7 @@ export function createStage(root: TgpuRoot, surface: Surface) {
         crash: state.crash,
         whale: [state.whaleX, state.whaleUp],
         hot: state.hot,
+        moon: state.moon,
         unit: layout.unit,
       });
     },

@@ -2,7 +2,7 @@ import { d, std } from 'typegpu';
 import type { Ground } from './ground.ts';
 import { MOON, type Skin } from './skin.ts';
 import { CANDLE_DEPTH, DEPTH, DOWN, FLARE, gridAt, hex, type StageView, UP } from './stage.ts';
-import { onWhale, whaleMiddle, whaleTop } from './whale.ts';
+import { onWhale, whaleTop } from './whale.ts';
 
 const MOONLIGHT = d.vec3f(2.5, 2.15, 1.75);
 const SKYLIGHT = d.vec3f(0.223, 0.322, 0.484);
@@ -12,8 +12,8 @@ const SKIN = hex('#24425c');
 const BELLY = hex('#c9d6da');
 /** Colour water takes from light on its way through, a unit of depth. */
 const ABSORB = d.vec3f(2.1, 0.42, 0.3);
-const SHALLOW = d.vec3f(0.02, 0.62, 0.66);
-const DEEP = d.vec3f(0.004, 0.115, 0.235);
+const SHALLOW = d.vec3f(0.008, 0.5, 0.56);
+const DEEP = d.vec3f(0.002, 0.075, 0.19);
 const FOAM = d.vec3f(0.82, 0.96, 1.0);
 /** Steps through water to the ground, and along a reflection. */
 const THROUGH = 14;
@@ -29,7 +29,7 @@ export const skyAlong = (way: d.v3f) => {
   const up = std.saturate(way.y);
   let sky = std.mix(SKY_LOW * 0.75, SKY_HIGH, std.sqrt(up));
   const toMoon = std.saturate(std.dot(way, MOON));
-  sky += DUSK * (toMoon ** 6 * 0.4 + toMoon ** 60 * 1.2);
+  sky += DUSK * (toMoon ** 5 * 0.3 + std.smoothstep(0.975, 0.99, toMoon) * 1.6);
   return sky;
 };
 
@@ -85,12 +85,13 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
     }
     let shine = d.f32(0.12);
     let sharp = d.f32(24);
+    let most = d.f32(3);
 
     const whale = uniform.$.whale;
     const spot = d.vec2f(grid, back);
     if (whale.y > 0 && whaleTop(spot, whale) > p.y - 0.12) {
       const on = onWhale(spot, whale.x);
-      const above = p.y - whaleMiddle(whale.y);
+      const above = p.y - whale.y;
       const belly = std.smoothstep(0.32, 0.18, above + on.x * 0.25);
       const groove = std.smoothstep(0.25, 0.45, std.abs(std.fract(above * 9) - 0.5));
       base = std.mix(SKIN * (0.8 + grain.x * 0.5), BELLY * (1 - groove * 0.45), belly);
@@ -114,8 +115,9 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
       const down = std.max(ground.candles.$[found.index].top - p.y, 0);
       base = glass(found.index, found.inside, down) * 0.55;
       glow = base * 0.9;
-      shine = 0.8;
-      sharp = 90;
+      shine = 0.25;
+      sharp = 60;
+      most = 1;
     }
 
     base *= 1 - 0.5 * wet;
@@ -127,8 +129,8 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
     const sky = SKYLIGHT * (0.45 + 0.55 * n.y) * open;
     let colour = base * (MOONLIGHT * facing * lights.x + sky) + glow * (0.35 + 0.65 * open) * base * 6;
     colour += glow * 0.12 + SKYLIGHT * rim * 0.12 * open;
-    colour += MOONLIGHT * gleam * lights.x * (shine + wet * 0.9) * facing;
-    return colour;
+    colour += MOONLIGHT * gleam * lights.x * (shine + wet * 0.16) * facing;
+    return std.min(colour, d.vec3f(most));
   };
 
   /** What is seen from `p` in the water along `way`: the ground, through all the water before it. */
@@ -174,7 +176,7 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
     }
     const kept = std.exp(ABSORB * -far);
     const lit = 0.4 + 0.75 * lights.x;
-    const body = std.mix(SHALLOW, DEEP, 1 - std.exp(-far * 0.75)) * (1 - std.exp(-far * 1.9));
+    const body = std.mix(SHALLOW, DEEP, 1 - std.exp(-far * 1.15)) * (1 - std.exp(-far * 2.6));
     return d.vec4f(colour * kept + body * lit, far);
   };
 
@@ -229,7 +231,7 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
     const down = std.refract(toEye * -1, n, 1 / 1.33);
     const seen = through(p, down, toEye);
     const mirrored = mirror(p, std.reflect(toEye * -1, n));
-    let colour = std.mix(seen.xyz, mirrored, std.saturate(fresnel * 1.5));
+    let colour = std.mix(seen.xyz, mirrored, std.saturate(fresnel * 2.2));
 
     const lights = skin.lightAt(uv);
     const half = std.normalize(MOON + toEye);
@@ -239,7 +241,7 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
     // Foam breaks into lace as it thins
     const lace = std.mix(one.w, two.w, blend);
     const thick = look.x + std.smoothstep(0.05, 0.01, field.y) * std.saturate(speed * 0.5) * 0.5;
-    const foam = std.smoothstep(0, 0.35, thick * 1.25 - lace * 1.4 - 0.05);
+    const foam = std.smoothstep(0.02, 0.5, thick - lace * 1.5 - 0.06);
     colour = std.mix(colour, FOAM * (0.42 + 0.75 * lights.x), foam * 0.92);
     return colour;
   };

@@ -6,9 +6,6 @@ const WIDE = 0.92;
 const TALL = 1.1;
 /** How far back from the glass it lies. */
 const BACK = 1.75;
-/** Heights of its middle: under the floor, and stranded in the pool. */
-const HIDDEN = -2.2;
-const UP_TO = 1.75;
 
 /** Where a point of the land lies on the whale: along it from its head at -1, and across it. */
 export const onWhale = (at: d.v2f, x: number) => {
@@ -24,19 +21,17 @@ const girth = (s: number) => {
   return head * tail;
 };
 
-export const whaleMiddle = (up: number) => {
-  'use gpu';
-  return std.mix(HIDDEN, UP_TO, up);
-};
-
-/** Height of the whale's back over a point of the land, or far below where it is not. */
+/**
+ * Height of the whale's back over a point of the land, or far below where it is not. `whale` holds
+ * where it lies along the chart and the height of its middle, 0 while it is away.
+ */
 export const whaleTop = (at: d.v2f, whale: d.v2f) => {
   'use gpu';
   const p = onWhale(at, whale.x);
   if (whale.y <= 0 || std.abs(p.x) > 1.2 || std.abs(p.y) > 1.6) {
     return d.f32(-9);
   }
-  const middle = whaleMiddle(whale.y);
+  const middle = whale.y;
   let top = d.f32(-9);
   if (std.abs(p.x) < 1) {
     const full = girth(p.x);

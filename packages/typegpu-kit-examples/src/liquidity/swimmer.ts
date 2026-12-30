@@ -1,0 +1,198 @@
+import { cameras, passes, pipelines, text, type Font } from '@typegpu/kit';
+import { opSmoothUnion, sdCapsule, sdTorus } from '@typegpu/sdf';
+import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import type { Skin } from './skin.ts';
+import { DEPTH, hex, landAt, type StageView, WIDTH } from './stage.ts';
+
+/** Half the size of the picture, in world units, and how big the swimmer is in it. */
+const HALF = 0.46;
+const STEPS = 26;
+const RING = hex('#ff5fa2');
+const SKIN = hex('#f2b98a');
+const CAP = hex('#ffd23f');
+
+const Body = d.struct({
+  /** Place on the grid in world units, and height. */
+  at: d.vec2f,
+  height: d.f32,
+  /** Speed along the grid, and up. */
+  speed: d.vec2f,
+  rise: d.f32,
+  /** 1 while in the picture. */
+  here: d.f32,
+  turn: d.f32,
+});
+const Orders = d.struct({ drop: d.vec4f, dt: d.f32 });
+const Card = d.struct({ position: d.vec4f, local: d.vec2f });
+
+/** Someone in a rubber ring, buying the dip. The water carries them where it goes. */
+export function createSwimmer(root: TgpuRoot, stage: StageView, skin: Skin, font: Font) {
+  const { uniform } = stage;
+  const buffer = root.createBuffer(Body).$usage('storage');
+  const body = buffer.as('mutable');
+  const seen = buffer.as('readonly');
+  const orders = root.createUniform(Orders);
+  let drop: readonly [number, number] | undefined;
+
+  const float = tgpu.computeFn({ workgroupSize: [1] })(() => {
+    'use gpu';
+    const dt = orders.$.dt;
+    if (orders.$.drop.w > 0) {
+      body.$.at = orders.$.drop.xy;
+      body.$.height = d.f32(6);
+      body.$.speed = d.vec2f();
+      body.$.rise = 0;
+      body.$.here = orders.$.drop.z;
+    }
+    const uv = d.vec2f(body.$.at.x / WIDTH + 0.5, std.saturate(body.$.at.y / DEPTH));
+    const field = skin.fieldAt(uv);
+    const slope = skin.slopeAt(uv);
+    const level = field.x + field.y;
+    const afloat = std.saturate(field.y * 9);
+    if (body.$.at.y > 0) {
+      const push = (d.vec2f(field.z, field.w) - body.$.speed) * std.min(dt * 5 * afloat, 1);
+      body.$.speed += push - slope.xy * (2.4 * dt * afloat);
+      body.$.speed *= std.exp(-dt * (0.4 + (1 - afloat) * 5));
+      // Keeps off the glass, unless the water goes over it
+      if (body.$.at.y < 0.7 && uniform.$.broken < 0.5) {
+        body.$.speed.y += dt * 3;
+      }
+      const under = level + 0.02 - body.$.height;
+      body.$.rise += (std.select(d.f32(-8), under * 110, under > 0) - body.$.rise * 7) * dt;
+    } else {
+      body.$.rise -= dt * 9;
+    }
+    body.$.at += body.$.speed * dt;
+    body.$.height += body.$.rise * dt;
+    body.$.turn += (body.$.speed.x * 0.8 + 0.25) * dt;
+    if (body.$.height < -4) {
+      body.$.here = 0;
+    }
+  });
+  const floating = root.createComputePipeline({ compute: float });
+
+  const place = () => {
+    'use gpu';
+    const spot = landAt(d.vec2f(seen.$.at.x / WIDTH + 0.5, seen.$.at.y / DEPTH));
+    return d.vec3f(spot.x, seen.$.height, spot.y);
+  };
+
+  const near = (p: d.v3f) => {
+    'use gpu';
+    const ring = sdTorus(p, 0.62, 0.23);
+    const chest = sdCapsule(p, d.vec3f(0, -0.1, 0), d.vec3f(0, 0.42, 0), 0.26);
+    const head = std.length(p - d.vec3f(0, 0.95, 0.02)) - 0.31;
+    // One arm waves
+    const wave = std.sin(uniform.$.time * 7) * 0.18;
+    const arm = sdCapsule(p, d.vec3f(0.25, 0.42, 0), d.vec3f(0.68 + wave, 1.05, 0.05), 0.09);
+    const other = sdCapsule(p, d.vec3f(-0.25, 0.4, 0), d.vec3f(-0.62, 0.24, 0.3), 0.09);
+    const skinned = opSmoothUnion(std.min(chest, head), std.min(arm, other), 0.08);
+    return d.vec2f(std.min(ring, skinned), std.select(d.f32(1), d.f32(0), ring < skinned));
+  };
+
+  const figure = passes.drawing({
+    label: 'swimmer',
+    Vertex: Card,
+    blend: pipelines.blend.over,
+    draw: (pass) => pass.draw(6),
+    at: (vertex) => {
+      'use gpu';
+      const right = vertex === 1 || vertex === 3 || vertex === 4;
+      const high = vertex === 2 || vertex === 4 || vertex === 5;
+      const local = d.vec2f(
+        std.select(d.f32(-1), d.f32(1), right),
+        std.select(d.f32(-1), d.f32(1), high),
+      );
+      const world = place() + d.vec3f(local.x * HALF, (local.y + 0.36) * HALF, 0.3);
+      const clip = cameras.toClip(world);
+      if (seen.$.here <= 0) {
+        return Card({ position: d.vec4f(2, 2, 0, 1), local });
+      }
+      return Card({ position: clip, local });
+    },
+    pixelOf: ({ local }) => {
+      'use gpu';
+      // The view from above, tilted as the eye is
+      const c = d.f32(0.84);
+      const s = d.f32(0.54);
+      const ray = d.vec3f(0, -s, -c);
+      const up = d.vec3f(0, c, -s);
+      let far = d.f32(-1.6);
+      let least = d.f32(9);
+      const start = d.vec3f(local.x * 1.45, 0, 0) + up * (local.y * 1.45 + 0.42);
+      let p = d.vec3f();
+      for (let i = 0; i < STEPS; i++) {
+        p = start + ray * far;
+        const gap = near(p).x;
+        least = std.min(least, gap);
+        if (gap < 0.004) {
+          break;
+        }
+        far += gap;
+      }
+      const alpha = std.saturate(1 - least / 0.04);
+      if (alpha <= 0) {
+        return d.vec4f();
+      }
+      const e = 0.02;
+      const n = std.normalize(
+        d.vec3f(
+          near(p + d.vec3f(e, 0, 0)).x - near(p - d.vec3f(e, 0, 0)).x,
+          near(p + d.vec3f(0, e, 0)).x - near(p - d.vec3f(0, e, 0)).x,
+          0.0001 + near(p + d.vec3f(0, 0, e)).x - near(p - d.vec3f(0, 0, e)).x,
+        ),
+      );
+      const angle = std.atan2(p.z, p.x) + seen.$.turn;
+      const stripe = std.step(0.5, std.fract((angle / 6.2832) * 6));
+      let base = std.mix(RING, d.vec3f(0.95), stripe);
+      if (near(p).y > 0.5) {
+        base = std.mix(SKIN, CAP, std.step(1.02, p.y) * std.step(std.abs(p.x), 0.33));
+        const eyes = std.length(d.vec2f(std.abs(p.x) - 0.12, p.y - 0.95));
+        base = std.mix(base, d.vec3f(0.01), std.step(eyes, 0.05) * std.step(0, p.z));
+      }
+      const light = std.saturate(n.y * 0.55 + n.z * 0.4 + n.x * 0.15) * 1.1 + 0.28;
+      const rim = std.saturate(1 - n.z * 0.7 - n.y * 0.7) * 0.2;
+      return d.vec4f((base * light + d.vec3f(1, 0.85, 0.7) * rim) * alpha, alpha);
+    },
+  });
+
+  /** What they are doing, over their head. */
+  const words = text.create(root, font, {
+    capacity: 1,
+    length: 20,
+    label: 'order',
+    place: (_position, offset) => {
+      'use gpu';
+      const size = uniform.$.unit;
+      if (seen.$.here <= 0 || uniform.$.broken > 0.5) {
+        return d.vec4f(2, 2, 0, 1);
+      }
+      return text.pinned(place() + d.vec3f(0, 0.95, 0.3), offset * size);
+    },
+    shade: (fragment) => {
+      'use gpu';
+      const fill = std.saturate(fragment.distance + 0.5);
+      const alpha = std.saturate(fragment.round + 2.6) * 0.75;
+      return d.vec4f(d.vec3f(1) * fill, std.max(alpha, fill));
+    },
+  });
+  words.write(0, 'buying the dip', { em: 14.5, baseline: 'bottom' });
+
+  return {
+    figure,
+    words: words.drawing,
+    /** Lets the swimmer fall in at grid x and distance z. */
+    dropAt(x: number, z: number) {
+      drop = [x, z];
+    },
+    record(pass: TgpuComputePass, dt: number) {
+      const [x, z] = drop ?? [0, 0];
+      const there = z > 0 ? 1 : 0;
+      orders.write({ drop: d.vec4f(x, z, there, drop ? 1 : 0), dt: Math.min(dt, 1 / 30) });
+      drop = undefined;
+      floating.with(pass).dispatchWorkgroups(1);
+    },
+  };
+}
+
+export type Swimmer = ReturnType<typeof createSwimmer>;

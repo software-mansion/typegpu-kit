@@ -184,13 +184,13 @@ export function createGround(
 
     // Valleys wind on their way back, and what lies between them grows into peaks
     const price = priceAt(x + n.z * 2.6 * back);
-    const far = 0.75 + 3.6 * std.smoothstep(0.75, 2.5, price);
+    const far = 0.75 + 2.7 * std.smoothstep(0.75, 2.5, price);
     let land = std.mix(price - 0.18, far, std.smoothstep(1.2, 5.2, z));
-    land += z * 0.07 + z * z * 0.03;
-    const high = std.smoothstep(0.2, 2.2, land - z * z * 0.03 - 0.6);
-    land += (n.x - 0.45) * (0.3 + 1.7 * back) * (0.16 + high) + n.y * 0.12;
+    land += z * 0.1 + z * z * 0.014;
+    const high = std.smoothstep(0.2, 2.2, land - z * z * 0.014 - 0.7);
+    land += (n.x - 0.45) * (0.3 + 1.5 * back) * (0.16 + high) + n.y * 0.12;
     // The rim that nothing runs over
-    land += std.smoothstep(DEPTH - 0.5, DEPTH, z) * 1.5;
+    land += std.smoothstep(DEPTH - 0.4, DEPTH, z) * 0.7;
     // The market takes the land down with it, tilting it towards the viewer
     land = std.mix(land, land * 0.42 + z * 0.2 - 0.2, crash);
     // It comes up from the front to the back

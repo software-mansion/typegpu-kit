@@ -6,9 +6,13 @@ import { type StageView, WIDTH } from './stage.ts';
 export const STEP = 1 / 120;
 export const SUBSTEPS = 4;
 const DT = STEP / SUBSTEPS;
-const GRAVITY = 6.5;
+const GRAVITY = 9.5;
+/** Fastest that water runs, in world units a second. */
+const RUSH = 5.5;
 /** Depth below which a film sticks to the rock. */
 const FILM = 0.0006;
+/** Depth past which waves run no faster, which keeps the deep pools steady. */
+const FULL = 1;
 const SPRINGS = 5;
 
 /** A place where water comes out: grid x and z in world units, radius, and depth a second. */
@@ -67,9 +71,12 @@ export function createWater(root: TgpuRoot, stage: StageView, ground: Ground) {
   /** Flux to one side after a substep, from the fall of the surface towards it. */
   const pipe = (flux: number, fall: number, deep: number) => {
     'use gpu';
+    if (deep <= 0.0001) {
+      return d.f32(0);
+    }
     // Thin films drag along the rock, deep water hardly
     const drag = 1 / (1 + (DT * 0.09) / (deep * deep + 0.0009) + DT * 0.25);
-    return std.max((flux + DT * GRAVITY * deep * (fall / cell)) * drag, 0);
+    return std.clamp((flux + DT * GRAVITY * std.min(deep, FULL) * (fall / cell)) * drag, 0, deep * RUSH);
   };
 
   const surfaceAt = (at: d.v2i) => {
