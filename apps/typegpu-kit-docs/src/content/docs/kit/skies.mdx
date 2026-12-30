@@ -4,7 +4,9 @@ description: A clear sky with its sun by the hour, stars, a studio and a gradien
 modules: [kit/skies]
 ---
 
+import Hidden from '../../../components/album/Hidden.astro';
 import Rules from '../../../components/site/Rules.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 
 A sky is a `'use gpu'` function from a direction to the light arriving from it. `skies` has a clear sky, a studio, stars and the lighting's gradient, and `skies.background` draws any of them, or yours, behind a scene. [`environment`](/kit/environment/) bakes the same functions into reflections and soft light.
 
@@ -48,6 +50,16 @@ scene.add(skies.background(sky)); // after the opaque drawings
 </Rules>
 
 The sky takes 16 × 6 steps a pixel. Baked into an [environment](/kit/environment/), the background reads one texel instead. `skies.sky(dir, sunDir, intensity, ground, zenith)` gives the same light without a lighting.
+
+A sky of your own goes further. This row of windows computes six atmospheres at 11 km, each with its own sun, and lights the cabin with them.
+
+<Hidden card="window-seat">
+  <ExampleFigure
+    example="window-seat"
+    controls={['sun', 'haze']}
+    caption="Drag a shade, and drag inside a window to bank the plane: each sky's light slides along the seats. The sun slider raises and lowers all six suns."
+  />
+</Hidden>
 
 {/* words: atmosphere, atmospheric scattering, sunset, day and night, time of day, skybox */}
 
