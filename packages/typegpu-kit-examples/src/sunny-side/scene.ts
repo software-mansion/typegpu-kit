@@ -158,8 +158,7 @@ export async function createScene(
         audio.wake();
         view.rayAt(x, y, ray);
         if (cameras.hitHeight(ray, 0.12, at) && Math.hypot(at[0]!, at[2]!) < YOLK_REACH) {
-          timer.pierce();
-          audio.glug();
+          if (timer.pierce()) audio.glug();
         } else {
           timer.spit();
         }
@@ -206,7 +205,7 @@ export async function createScene(
 
       const compute = frame.encoder.beginComputePass();
       air.bake(compute, Math.sin(Math.atan2(moment.sun, 0.6) - 0.1));
-      if (moment.heat > 0) run.record(compute, dt);
+      if (moment.runs) run.record(compute, dt);
       white.record(compute);
       compute.end();
       const pass = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });

@@ -12,7 +12,7 @@ const SHADOWS = 512;
 const OUTLINE = { middle: d.vec2f(0.03, 0.2), radius: 0.79 };
 /** Puffs of cloud across a unit of floor, from the largest, and how tall each kind stands. */
 const PUFFS = { large: 3.6, middle: 8.5, small: 19, fine: 43 };
-const TALL = { large: 0.105, middle: 0.056, small: 0.024, fine: 0.0085 };
+const TALL = { large: 0.092, middle: 0.056, small: 0.024, fine: 0.0085 };
 /** Steps of a shadow from the sun to a texel. */
 const SHADOW_STEPS = 36;
 
@@ -139,7 +139,7 @@ export function createWhite(root: TgpuRoot, shot: TgpuUniform<typeof Shot>, run:
     const over = std.step(r, YOLK.radius * 0.995);
     const veil = std.max(flat, top + std.max(film, 0));
     // What ran out of the yolk lies on top, over the pan's floor too, and wears its way down
-    const poured = run.at(place);
+    const poured = run.smoothAt(place);
     // First the rim gives way before the wound, along one long crack and two that peter out
     const wander = place.x + std.sin(place.y * 8 + 0.9) * 0.07 + std.sin(place.y * 19) * 0.022;
     const long = std.abs(wander + place.y * 0.2 + 0.02) * 0.8;
@@ -153,13 +153,19 @@ export function createWhite(root: TgpuRoot, shot: TgpuUniform<typeof Shot>, run:
     // How much white the yolk's light has to cross to leave here
     const cloak = std.mix(1, std.saturate(film / 0.05), over);
     const shown = std.select(cover, cover * std.step(top + 0.0005, height), over > 0.5);
-    std.textureStore(bedWrite.$, gid.xy, d.vec4f(height * shown, 0, 0, 1));
+    // Iron is never quite level, so what runs onto it finds no perfect circle
+    const out = std.distance(place, PAN.middle);
+    const wall = std.max(0, out - PAN.floor + 0.02) * 1.5 + std.max(0, out - 0.88) * 0.12;
+    const seasoned = (1 - cover) * (0.012 + still.w * 0.05) + wall;
+    std.textureStore(bedWrite.$, gid.xy, d.vec4f(height * shown + seasoned, 0, 0, 1));
+    // What reached the iron stays there when the egg goes
+    const stuck = std.step(0.001, std.length(shot.$.carried.xyz)) * std.step(inside, 0);
     std.textureStore(
       relief.write.$,
       gid.xy,
       d.vec4f(
         std.min(height + poured.x, CEILING),
-        std.max(shown, std.smoothstep(0.0015, 0.003, poured.x)),
+        std.max(shown, std.smoothstep(0.0015, 0.003, poured.x) * (1 - stuck)),
         cloak,
         inside,
       ),
@@ -224,6 +230,12 @@ export function createWhite(root: TgpuRoot, shot: TgpuUniform<typeof Shot>, run:
     addressModeV: 'mirror-repeat',
   });
 
+  /** Over a place: the height the sun clears, the depth of that edge, and the height around. */
+  const shadeAt = (place: d.v2f) => {
+    'use gpu';
+    return std.textureSampleLevel(shade.read.$, smooth.$, mapUv(place), 0).xyz;
+  };
+
   return {
     at,
 
@@ -234,10 +246,13 @@ export function createWhite(root: TgpuRoot, shot: TgpuUniform<typeof Shot>, run:
       return shape.x * (0.35 + shape.y * 0.65);
     },
 
-    /** Over a place: the height the sun clears, the depth of that edge, and the height around. */
-    shadeAt: (place: d.v2f) => {
+    shadeAt,
+
+    /** Share of the sun that clears the clouds on its way to a point. */
+    clears: (point: d.v3f) => {
       'use gpu';
-      return std.textureSampleLevel(shade.read.$, smooth.$, mapUv(place), 0).xyz;
+      const over = shadeAt(point.xz);
+      return std.smoothstep(over.x - over.y, over.x + over.y, point.y);
     },
 
     record(pass: TgpuComputePass) {

@@ -51,6 +51,19 @@ export function createRun(root: TgpuRoot, shot: TgpuUniform<typeof Shot>) {
     return std.textureSampleLevel(now.read.$, smooth.$, mapUv(place), 0).xyz;
   };
 
+  /** The same without the grid's corners, for its shore. */
+  const smoothAt = (place: d.v2f) => {
+    'use gpu';
+    const e = REACH / SIZE;
+    return (
+      (at(place + d.vec2f(e, e * 0.4)) +
+        at(place + d.vec2f(-e * 0.4, e)) +
+        at(place - d.vec2f(e, e * 0.4)) +
+        at(place - d.vec2f(-e * 0.4, e))) *
+      0.25
+    );
+  };
+
   const build = (bed: Bed) => {
     const flow = tgpu.computeFn({
       workgroupSize: [WORKGROUP, WORKGROUP],
@@ -61,6 +74,8 @@ export function createRun(root: TgpuRoot, shot: TgpuUniform<typeof Shot>) {
       const place = ((d.vec2f(gid.xy) + 0.5) / SIZE - 0.5) * (2 * REACH) + PAN.middle;
       const here = std.textureLoad(layout.$.from, cell, 0);
       const level = bed(cell) + here.x;
+      // It sets as it cools
+      const runny = std.saturate(shot.$.heat * 1.8 - 0.8);
       let gain = d.f32(0);
       let youth = d.f32(here.y);
       for (const k of tgpu.unroll([0, 1, 2, 3])) {
@@ -69,7 +84,7 @@ export function createRun(root: TgpuRoot, shot: TgpuUniform<typeof Shot>) {
         const there = std.textureLoad(layout.$.from, next, 0);
         const other = bed(next) + there.x;
         const deep = std.select(here.x, there.x, other > level);
-        const moves = (other - level) * std.min(deep * FLOW.free, FLOW.most);
+        const moves = (other - level) * std.min(deep * FLOW.free, FLOW.most) * runny;
         const share = std.clamp(moves, -here.x * 0.24, there.x * 0.24);
         gain += share;
         if (share > 0.00004) {
@@ -95,6 +110,7 @@ export function createRun(root: TgpuRoot, shot: TgpuUniform<typeof Shot>) {
 
   return {
     at,
+    smoothAt,
 
     /** Lets it run over `bed`. Call once, before the pipelines compile. */
     over(bed: Bed) {

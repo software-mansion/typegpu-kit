@@ -18,11 +18,13 @@ const MARKS = [
 ] as const;
 
 /** Seconds of the loop that runs by itself, and where in it each scene starts. */
-const LOOP = { noon: 6.4, lift: 7.6, sets: 10, crack: 11.8, dark: 13.6, end: 15.8 };
+const LOOP = { noon: 6, lift: 6.3, sets: 8.3, set: 10, crack: 10.3, dark: 12, end: 14 };
 /** Seconds without a hand on the egg before the loop goes on. */
 const REST = 1.6;
 /** Seconds in which a cracked egg has run as far as it will. */
 const SETTLED = 4.4;
+/** Seconds after which a cracked egg lies in the pan with its yolk whole. */
+const LANDED = 1.3;
 /** Seconds in which a broken yolk runs out, and in which its light dies. */
 const BREAK = { run: 1.8, dies: 6.5 };
 
@@ -33,11 +35,11 @@ const smooth = (a: number, b: number, x: number) => {
 };
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 
-/** The sun's height at `t` seconds of the loop: slow while it is low, where the colours are. */
-const sunIn = (t: number) => {
+/** The sun's height at `t` seconds of the loop, which leaves the egg at `noon`. */
+const sunIn = (t: number, noon: number) => {
   if (t < LOOP.noon) return mix(0.012, SUN.hard, (t / LOOP.noon) ** 1.4);
-  if (t < LOOP.sets) return SUN.hard;
-  if (t < LOOP.crack) return mix(SUN.hard, SUN.night, smooth(LOOP.sets, LOOP.crack, t));
+  if (t < LOOP.sets) return noon;
+  if (t < LOOP.crack) return mix(noon, SUN.night, smooth(LOOP.sets, LOOP.set, t));
   return mix(SUN.night, 0.012, smooth(LOOP.dark - 1, LOOP.end + 0.2, t));
 };
 
@@ -58,9 +60,12 @@ export function reading(sun: number) {
 
 /** What the timer decides, without a GPU: the loop, the hand that drags the sun, the broken yolk. */
 export function createTimer() {
-  let t = 0.6;
-  let sun = sunIn(t);
-  let held: number | undefined;
+  let t = 0.4;
+  let noon: number = SUN.hard;
+  let sun = sunIn(t, noon);
+  let held = false;
+  /** Where the hand last left the sun. */
+  let goal = sun;
   let grabbed = { y: 0, sun: 0 };
   let resting = Infinity;
   let broken: number | undefined;
@@ -78,17 +83,20 @@ export function createTimer() {
     cracked = 0;
     spent = false;
     broken = undefined;
+    noon = SUN.hard;
   };
 
   /** Moves the loop to where it would have the sun at this height. */
   const rejoin = () => {
     if (sun > SUN.hard) {
+      // Burnt it stays, until the spatula has it
+      noon = sun;
       t = LOOP.lift - 0.4;
       return;
     }
     let best = 0;
     for (let s = 0; s < LOOP.noon; s += 0.05) {
-      if (Math.abs(sunIn(s) - sun) < Math.abs(sunIn(best) - sun)) best = s;
+      if (Math.abs(sunIn(s, noon) - sun) < Math.abs(sunIn(best, noon) - sun)) best = s;
     }
     t = best;
   };
@@ -100,24 +108,27 @@ export function createTimer() {
         if (!start) return;
         crack();
       }
-      if (start || held === undefined) {
+      if (start || !held) {
         grabbed = { y, sun };
       }
-      held = Math.min(SUN.burnt, Math.max(-0.06, grabbed.sun + (grabbed.y - y) * 0.95));
+      held = true;
+      goal = Math.min(SUN.burnt, Math.max(-0.06, grabbed.sun + (grabbed.y - y) * 0.95));
       resting = 0;
     },
 
     letGo() {
-      if (held === undefined) return;
-      held = undefined;
+      if (!held) return;
+      held = false;
       resting = 0;
     },
 
-    /** Breaks the yolk. */
+    /** Breaks the yolk, if there is a whole one to break. */
     pierce() {
-      if (broken !== undefined || spent || lifting > 0 || cracked >= 0) return;
+      const landed = cracked < 0 || cracked > LANDED;
+      if (broken !== undefined || spent || lifting > 0 || !landed) return false;
       broken = 0;
-      held = undefined;
+      held = false;
+      return true;
     },
 
     /** Oil spits for a moment. */
@@ -138,10 +149,10 @@ export function createTimer() {
           spent = true;
           t = LOOP.lift + 0.6;
         }
-      } else if (held !== undefined || resting < REST) {
-        if (held === undefined) resting += dt;
-        sun += ((held ?? sun) - sun) * (1 - Math.exp(-dt * 9));
-        if (held === undefined && resting >= REST) {
+      } else if (held || resting < REST) {
+        if (!held) resting += dt;
+        sun += (goal - sun) * (1 - Math.exp(-dt * 9));
+        if (!held && resting >= REST) {
           resting = Infinity;
           rejoin();
         }
@@ -150,7 +161,7 @@ export function createTimer() {
         t += dt;
         if (before < LOOP.crack && t >= LOOP.crack) crack();
         if (t >= LOOP.end) t -= LOOP.end;
-        sun += ((spent ? SUN.night : sunIn(t)) - sun) * (1 - Math.exp(-dt * 8));
+        sun += ((spent ? SUN.night : sunIn(t, noon)) - sun) * (1 - Math.exp(-dt * 8));
       }
 
       const free = broken === undefined && resting > REST;
@@ -182,6 +193,8 @@ export function createTimer() {
         venus: smooth(0.42, 0.58, sun),
         spit: Math.min(1, 0.25 + spatter + (sun > SUN.medium ? 0.25 : 0)),
         broken: spent || broken !== undefined,
+        /** Whether anything still runs. */
+        runs: broken !== undefined,
       };
     },
   };

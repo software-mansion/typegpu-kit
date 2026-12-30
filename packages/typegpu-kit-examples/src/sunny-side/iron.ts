@@ -61,7 +61,7 @@ export function createIron(shot: TgpuUniform<typeof Shot>) {
     const size = shot.$.blade;
     const p = pitched(point - pose.xyz, pose.w) / size;
     // Its front edge is thin, its corners round, and its back curls up into the handle
-    const bend = std.max(0, -p.z - 0.55);
+    const bend = std.max(0, -p.z - 1);
     const y = p.y - bend * bend * 0.8;
     const plan = box2(p.xz, BLADE.xz, 0.16);
     const cell = p.x - std.clamp(std.round(p.x / 0.4), -1, 1) * 0.4;
@@ -71,8 +71,8 @@ export function createIron(shot: TgpuUniform<typeof Shot>) {
       std.abs(y) - BLADE.y * std.mix(1, 0.3, std.saturate(p.z / 0.5 + 0.3)),
     );
     const stem = std.max(
-      std.length(d.vec2f(p.x, p.y - 0.05 - std.max(0, -p.z - 0.85) * 0.42)) - 0.1,
-      std.max(p.z + 0.8, -p.z - 16),
+      std.length(d.vec2f(p.x, p.y - 0.05 - std.max(0, -p.z - 1.02) * 0.5)) - 0.1,
+      std.max(p.z + 0.95, -p.z - 16),
     );
     return smin(blade, stem, 0.08) * 0.8 * size;
   };

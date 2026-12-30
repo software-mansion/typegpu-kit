@@ -22,10 +22,11 @@ export function filming({ sun, cracking, lifting, broken }: Moment, aspect: numb
   // A narrow screen steps back and widens until the pan fits
   const fov = aspect < 1.2 ? mix(1.15, 0.7, clamp01((aspect - 0.45) / 0.75)) : 0.7;
   const across = Math.tan(fov / 2) * aspect;
-  const fit = Math.max(1, mix(0.36, aspect < 1 ? 0.45 : 0.56, day) / across);
+  const fit = Math.max(1, mix(0.36, aspect < 1 ? 0.38 : 0.56, day) / across);
   // It bows to the spatula, to see it come over the horizon
   const bow = smooth(0, 0.3, lifting) * 0.16;
-  return { pitch: mix(0.3, 0.6, day) - bow, distance: mix(1.32, 2.75, day) * fit, fov };
+  const over = aspect < 1 ? 0.14 * day : 0;
+  return { pitch: mix(0.3, 0.6, day) + over - bow, distance: mix(1.32, 2.75, day) * fit, fov };
 }
 
 /** When the blade is under the egg, as a share of the lift. */
@@ -37,7 +38,7 @@ const LIFT = [
   { at: 0.45, pose: [0, 0.62, -1.5, -0.35, 0.9] },
   { at: UNDER, pose: [0, 0, 0.2, 0, 0.8] },
   { at: 0.74, pose: [0, 0.6, -0.5, -0.42, 0.8] },
-  { at: 1, pose: [0, -3.6, -5.2, -0.5, 0.8] },
+  { at: 1, pose: [0, -4.2, -5.2, 0.55, 0.8] },
 ] as const;
 
 /** Where the spatula is, and the egg once it lies on the blade. */
@@ -71,7 +72,8 @@ export function posing(
   const shells = cracking >= 0 && cracking < 1.8;
   // On the spatula the sun sets, and the yolk stays up
   const rise = moment.lifting > 0 ? Math.max(sun, SUN.medium) : sun;
-  const top = 0.27 * (1 - Math.exp(-(Math.max(rise, -0.05) + 0.12) / 0.15));
+  // A sliver behind the clouds at first, and clear of them all by morning
+  const top = mix(0.075, 0.24, smooth(-0.015, 0.1, rise));
   const cooked = 0.45 + 0.55 * smooth(0, 0.35, rise);
   return {
     sun,
