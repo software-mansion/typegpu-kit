@@ -150,12 +150,13 @@ export function createRelief(root: TgpuRoot, font: Font, sheet: SheetState) {
       }
 
       const type = std.textureLoad(setType.$, d.vec2i(uv * TEXELS), 0) - REACH;
-      const bevel = 3.5;
-      z += std.select(SMALL_TYPE, TALL_TYPE, at.y < form.$.headFoot) * shoulder(type.x, bevel);
+      z +=
+        std.select(SMALL_TYPE, TALL_TYPE, at.y < form.$.headFoot) *
+        std.smoothstep(-0.9, 1.6, type.x);
       z -= CUT * std.smoothstep(-0.5, 7, type.y);
       black = std.max(black, type.x + 0.8);
       // White type is cut into black
-      z -= 0.003 * shoulder(type.z, bevel);
+      z -= 0.003 * std.smoothstep(-0.9, 1.6, type.z);
       black = std.min(black, -type.z);
       accent = std.max(accent, type.w);
 

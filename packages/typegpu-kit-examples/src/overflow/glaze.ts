@@ -26,10 +26,11 @@ const SKY = d.vec3f(0.46, 0.53, 0.62);
 const TOP = 0.072;
 /** Highest thing that casts a shadow. */
 const CASTS = 0.05;
-/** Most of the relief lies between these heights, where a ray takes its finest steps. */
+/** Most of the relief lies between these heights, and the print under the middle one. */
 const UPPER = 0.018;
+const PRINT = 0.007;
 const LOWER = -0.034;
-const STEPS = 48;
+const STEPS = 50;
 const SHADOWS = 40;
 const WATER_IOR = 1.33;
 
@@ -164,9 +165,11 @@ export function createGlaze(
     let far = (-THICK - 0.001 - origin.z) / way.z;
     for (let i = 1; i <= STEPS; i++) {
       const k = d.f32(i);
-      let height = std.mix(TOP, UPPER, k / 9);
-      if (k > 9) height = std.mix(UPPER, LOWER, (k - 9) / 29);
-      if (k > 38) height = std.mix(LOWER, d.f32(-THICK - 0.001), (k - 38) / 10);
+      let height = std.mix(TOP, UPPER, k / 15);
+      if (k > 15) height = std.mix(UPPER, PRINT, (k - 15) / 7);
+      if (k > 22) height = std.mix(PRINT, d.f32(0), (k - 22) / 8);
+      if (k > 30) height = std.mix(d.f32(0), LOWER, (k - 30) / 14);
+      if (k > 44) height = std.mix(LOWER, d.f32(-THICK - 0.001), (k - 44) / 6);
       const t = (height - origin.z) / way.z;
       const p = origin + way * t;
       if (meets(p)) {
