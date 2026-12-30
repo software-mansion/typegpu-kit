@@ -56,10 +56,13 @@ export function createVerdict(root: TgpuRoot, font: Font) {
       return std.mix(light, color, std.select(d.f32(0), ink * now.share, inside));
     },
 
-    /** Letters the lines when they change. */
-    record(frame: Frame, standing: number, speed: number, best: number) {
+    /** Letters the lines when they change: only the speed while it is `waiting` for the coin. */
+    record(frame: Frame, standing: number, speed: number, best: number, waiting: boolean) {
       const record = best > 0 ? `, best ${best}/${PLAYERS}` : '';
-      const next = `${standing}/${PLAYERS}|still standing|${speed.toFixed(1)} m/s${record}`;
+      const fast = speed.toFixed(1);
+      const next = waiting
+        ? `${fast}|metres a second|wait for it…`
+        : `${standing}/${PLAYERS}|still standing|${fast} m/s${record}`;
       if (next === shown) return;
       shown = next;
       next

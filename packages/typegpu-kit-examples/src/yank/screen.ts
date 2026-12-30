@@ -19,7 +19,7 @@ const GAUGE = { z: 0.825, half: 0.36, top: 10 } as const;
 const TICKS = 40;
 
 /** Speeds the gauge marks: under the first everything rides along, over the second it holds. */
-export const PACE = { rides: 2, holds: 6 } as const;
+export const PACE = { rides: 2, holds: 6.5 } as const;
 
 const amber = d.vec3f(1, 0.5, 0.1);
 const green = d.vec3f(0.12, 0.9, 0.42);

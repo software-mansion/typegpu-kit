@@ -20,7 +20,7 @@ import type { Settings } from '../settings.ts';
 import { createAudio } from './audio.ts';
 import { createSolver } from './bodies.ts';
 import { createCloth } from './cloth.ts';
-import { createDirector } from './director.ts';
+import { createDirector, type Phase } from './director.ts';
 import { createFaces } from './faces.ts';
 import { createIcons } from './icons.ts';
 import { createLens } from './lens.ts';
@@ -61,7 +61,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const values = {
     fabric: 'silk' as Fabric,
     /** Speed of the idle hand's yank, in metres per second. */
-    pull: 6.5,
+    pull: 7.5,
     /** How fast time runs during a yank. */
     slow: 0.13,
     sound: 0.7,
@@ -92,6 +92,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const occlusion = ao.create(root, {
     camera: view,
     depth: early.depth,
+    slices: 3,
     settings: { radius: 0.11, power: 1.9 },
   });
 
@@ -143,16 +144,22 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     settings: { exposure: 0.92, glowIntensity: 0.1, vignette: 0.32 },
   });
 
-  const seen = readback.create(root, bodies.buffer, { hz: 60 });
-  const covering = readback.create(root, cloth.covering.buffer, { hz: 60 });
+  const seen = readback.batch(
+    root,
+    { bodies: bodies.buffer, covering: cloth.covering.buffer },
+    { hz: 60 },
+  );
   const sim = clock.fixedStep({ step: 1 / STEPS, maxSteps: 24 });
   const director = createDirector(values);
   const audio = createAudio();
+  root.add({ destroy: () => audio.close() });
   await root.compile();
 
   let fresh = true;
-  /** Where the coin is across the phone, in metres. */
-  let coinAt = 0;
+  /** What went on in the last frame. */
+  let was: Phase = 'rest';
+  /** Where the coin is on the phone. */
+  const coinAt: V3 = [0, 0, 0];
   let bare = false;
   /** Whether the coin has come to lie flat. */
   let lies = false;
@@ -208,8 +215,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     drag(x, y, start) {
       if (start) audio.wake();
       if (!reach(x, y)) return;
-      if (start) director.grab([...ray.origin], [...ray.direction], [...grip]);
-      else director.drag(grip);
+      const { origin, direction } = ray;
+      if (start) director.grab([...origin], [...direction], grip);
+      else director.drag([...origin], [...direction], grip);
     },
     end() {
       director.letGo();
@@ -238,10 +246,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       time += dt;
       shot.frameUp(surface.width / surface.height);
       const steps = sim.update(dt);
-      const told = director.phase === 'after';
       const { take, stack, turnedOver } = director.update(dt, steps / STEPS, bare, standing, lies);
       // A record stands once everything has stopped falling
-      if (told && director.phase !== 'after' && director.mine) best = Math.max(best, standing);
+      if (was === 'after' && director.phase !== was && director.mine) {
+        best = Math.max(best, standing);
+      }
+      was = director.phase;
       if (turnedOver) {
         wallpaper = (wallpaper + 1) % WALLPAPERS.length;
         dress();
@@ -250,9 +260,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       shot.film(move(), dt, coinAt);
       view.update(dt);
 
-      bare = (covering.take() ?? (bare ? 0 : PARTICLES)) < PARTICLES * BARE;
-      const latest = seen.take();
-      if (latest) coinAt = latest[COIN]!.position.x;
+      const news = seen.take();
+      const latest = news?.bodies;
+      if (news) {
+        bare = news.covering < PARTICLES * BARE;
+        const { position } = news.bodies[COIN]!;
+        coinAt[0] = position.x;
+        coinAt[2] = position.z;
+      }
       const { phase } = director;
       if (phase === 'rest') standing = PLAYERS;
       else if (latest && phase !== 'lift' && phase !== 'lay' && phase !== 'drop') {
@@ -280,7 +295,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const fabric = FABRICS[values.fabric];
       // Air rushes in under a sheet as it is laid
       gust.y = director.phase === 'lay' ? 0.5 : 0;
-      cloth.moment.write({
+      cloth.begin({
         hand: d.vec3f(...hand),
         dt: fresh ? 1 / STEPS : dtStep,
         pull: d.vec3f(
@@ -300,7 +315,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         twist: director.phase === 'whip' ? 1 : director.tiring ? -1 : 0,
         time,
       });
-      cloth.begin();
 
       const compute = frame.encoder.beginComputePass();
       if (fresh) {
@@ -330,7 +344,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const over = phase === 'after';
       lit += ((phase === 'lift' || phase === 'lay' ? 0.35 : 1) - lit) * clock.ease(dt, 4);
       shown += ((over ? 1 : 0) - shown) * clock.ease(dt, over ? 5 : 8);
-      if (over || fresh) verdict.record(frame, standing, director.speed, best);
+      if (over || fresh) verdict.record(frame, standing, director.speed, best, director.waiting);
       verdict.show(shown, shot.tall);
       fresh = false;
       touch.show(
@@ -352,9 +366,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       glow.record(frame);
       final.record(frame, surface.view(frame));
       seen.capture(frame);
-      covering.capture(frame);
     },
-
-    destroy: () => audio.close(),
   };
 }

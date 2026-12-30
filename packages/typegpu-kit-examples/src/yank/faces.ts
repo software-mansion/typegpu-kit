@@ -117,11 +117,7 @@ const mapsFace = (p: d.v2f) => {
   face = laid(face, bar(p, -0.75, 1.2, -0.25, -1.2, 0.09), cream, 0.3);
   face = laid(face, box(p, 0.95, -1.0, 0.75, 0.42, 0.1), d.vec3f(0.12, 0.5, 0.86), 0.2);
   const head = dot(p, 0.18, 0.3, 0.36);
-  const tail = std.max(
-    std.dot(std.abs(p - d.vec2f(0.18, -0.52)) * d.vec2f(1, -1), d.vec2f(0.86, 0.51)) +
-      std.min(p.y + 0.52, 0) * 1.02,
-    p.y - 0.12,
-  );
+  const tail = std.max(std.abs(p.x - 0.18) * 0.86 - (p.y + 0.52) * 0.51, p.y - 0.12);
   face = laid(face, std.min(head, tail), tomato, 1);
   return laid(face, dot(p, 0.18, 0.32, 0.14), cream, 0.5);
 };

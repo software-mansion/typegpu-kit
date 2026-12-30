@@ -29,7 +29,7 @@ const CAP = 4;
 const RINGS = ROD_RINGS + CAP * 2;
 
 /** Where it was ironed flat in its drawer: metres between its folds, and how far one softens. */
-const PRESSED = { every: d.vec2f(0.7, 0.8), soft: 0.014 };
+const PRESSED = { every: d.vec2f(0.7, 0.8), soft: 0.024 };
 
 /** How far the folds it was kept in tilt the cloth at a point of it. */
 const pressedAt = (at: d.v2f) => {
@@ -113,7 +113,7 @@ export function createVeil(root: TgpuRoot, cloth: Cloth, studio: Studio, print: 
       const ply = weft.at * fine;
       const twill = std.sin(ply.x + ply.y * 0.5) * near;
       const nap = std.sin(ply.y * 1.7 - ply.x * 0.3) * near;
-      const crease = pressedAt(weft.at) * 0.16;
+      const crease = pressedAt(weft.at) * 0.09;
       const normal = std.normalize(
         smooth * side + thread * (twill * 0.07 + crease.x) + cross * (nap * 0.05 + crease.y),
       );

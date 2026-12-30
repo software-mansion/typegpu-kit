@@ -39,6 +39,8 @@ export const Moment = d.struct({
   calm: d.f32,
   /** 1 while a yank may set the coin spinning, and -1 once the spin tires. */
   twist: d.f32,
+  /** 1 if the frame starts on an odd step. */
+  odd: d.u32,
 });
 
 export const Points = d.arrayOf(d.vec4f, PARTICLES);

@@ -76,7 +76,7 @@ export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) 
   const [main] = points;
 
   const hands = createHands(root, { main, velocities, holds, normals });
-  /** Counts the steps of a frame, as `tick` does on the GPU. */
+  /** 1 in every other step, which goes on from one frame to the next. */
   let odd = 0;
   const layers = createLayers(root, main);
   const straining = createStrain(root, points, { parted: layers.parted, tick, moment });
@@ -331,13 +331,13 @@ export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) 
     normals,
     covering,
     underfoot,
-    /** Seconds since the frame began at the step being run. */
+    /** Steps run since the frame began. */
     tick,
     ...hands,
 
-    /** Starts a frame's steps. */
-    begin() {
-      odd = 0;
+    /** Starts a frame's steps, under what `now` says. */
+    begin(now: Omit<d.InferInput<typeof Moment>, 'odd'>) {
+      moment.write({ ...now, odd });
       tick.write(0);
       covering.write(0);
     },
@@ -350,7 +350,8 @@ export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) 
       over(pass, mapping);
       between();
       // Folds drift slowly against each other, so every other step finds them
-      if (odd++ % 2 === 0 && folds) layers.part(pass);
+      if (odd === 0 && folds) layers.part(pass);
+      odd = 1 - odd;
       for (const strain of straining) over(pass, strain);
       over(pass, settling);
       pass.setPipeline(counting);

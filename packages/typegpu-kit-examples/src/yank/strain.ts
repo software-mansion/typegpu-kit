@@ -5,6 +5,11 @@ import { at, COLUMNS, kernelOf, Points, ROWS, SPACING, type Moment } from './wea
 
 /** The strides one step pulls taut, in particles, coarse first: long ones carry a yank across. */
 const STRIDES = [48, 16, 5, 1] as const;
+/**
+ * How much its threads give as it bends and shears, stiff and draped, in metres of stretch per newton
+ * for a particle of 1 kg. The stretch along them gives nothing.
+ */
+const GIVES = { shear: d.vec2f(0.56e-6, 3.9e-6), bend: d.vec2f(4.2e-6, 2.36e-5) };
 /** How far one pass moves a particle, over the mean of its corrections. At 1.55 hems buckle into shreds. */
 const RELAX = 1.2;
 
@@ -20,7 +25,11 @@ export function createStrain(
   },
 ) {
   const { parted, tick, moment } = given;
-  /** Pulls the cloth straight between particles `stride` apart, from one buffer into the other. */
+  /**
+   * Pulls the cloth straight between particles `stride` apart, from one buffer into the other. Each
+   * short step meets a constraint once, so its multiplier starts at 0 and the compliance over the
+   * step squared is all that softens it.
+   */
   return STRIDES.map((stride, pass) => {
     const from = points[pass % 2];
     const to = points[(pass + 1) % 2];
@@ -57,13 +66,15 @@ export function createStrain(
       sum += pulled(p, x, y - stride, rest, 0, press);
       sum += pulled(p, x, y + stride, rest, 0, press);
       if (stride === 1) {
-        const give = 1.2 * moment.$.drape + 0.2;
+        const drape = moment.$.drape;
+        const square = moment.$.dt * moment.$.dt;
+        const give = std.mix(GIVES.shear.x, GIVES.shear.y, drape) / square;
         const cross = rest * Math.SQRT2;
         sum += pulled(p, x - 1, y - 1, cross, give, 0.5);
         sum += pulled(p, x + 1, y - 1, cross, give, 0.5);
         sum += pulled(p, x - 1, y + 1, cross, give, 0.5);
         sum += pulled(p, x + 1, y + 1, cross, give, 0.5);
-        const bend = 7 * moment.$.drape + 1.5;
+        const bend = std.mix(GIVES.bend.x, GIVES.bend.y, drape) / square;
         sum += pulled(p, x - 3, y, rest * 3, bend, 1);
         sum += pulled(p, x + 3, y, rest * 3, bend, 1);
         sum += pulled(p, x, y - 3, rest * 3, bend, 1);
@@ -81,7 +92,8 @@ export function createStrain(
         next += around * (share * moment.$.body * p.w);
       }
       // Not while the cloth is being laid, so that no crumple holds itself shut
-      if (pass === 0 && tick.$ % 2 === 0 && moment.$.cling === 0) next += parted.$[i].xyz * p.w;
+      if (pass === 0 && (tick.$ + moment.$.odd) % 2 === 0 && moment.$.cling === 0)
+        next += parted.$[i].xyz * p.w;
       to.$[i] = d.vec4f(next, p.w);
     });
   });
