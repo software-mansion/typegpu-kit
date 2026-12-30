@@ -41,13 +41,14 @@ const SCRUB = { from: 12.6, until: 15.2 };
 const TEAR = { from: 26.7, until: 28.5 };
 /** Seconds into the scrub, and into the show it hauls to. */
 const HAULED: readonly (readonly [at: number, show: number])[] = [
-  [0, 5.2],
-  [0.25, 5.15],
-  [1, 2.3],
-  [1.3, 2.3],
-  [1.9, 4.4],
-  [2.15, 4.2],
-  [2.6, 5.4],
+  [0, 5.45],
+  [0.25, 5.3],
+  [0.65, 5.22],
+  [1.2, 2.3],
+  [1.45, 2.3],
+  [2, 4.6],
+  [2.25, 4.3],
+  [2.6, 5.6],
 ];
 const PRESSES: readonly (readonly [at: number, control: Control])[] = [
   [3.8, 'big'],
@@ -55,7 +56,6 @@ const PRESSES: readonly (readonly [at: number, control: Control])[] = [
   [10.4, 'big'],
   [23.3, 'nerds'],
   [24, 'next'],
-  [29.3, 'nerds'],
 ];
 const MARKS: readonly Mark[] = [
   { at: 0.1, to: velvet },
@@ -86,9 +86,7 @@ const MARKS: readonly Mark[] = [
   { at: 26.75, to: grabbed },
   { at: 27.45, to: heaved },
   { at: 28.5, to: heaved },
-  { at: 29.2, to: on('nerds') },
-  { at: 29.6, to: on('nerds') },
-  { at: 30.4, to: aside },
+  { at: 29.7, to: aside },
   { at: LENGTH - 0.9, to: aside },
   { at: LENGTH, to: velvet },
 ];

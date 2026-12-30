@@ -23,6 +23,10 @@ export function createHooks(sound: Heard) {
 
   return {
     lost,
+    /** The half that gives, or -1. */
+    get giving() {
+      return giving;
+    },
     /** Whether any of the velvet is down. */
     get down() {
       return lost[0] + lost[1] > 0;
@@ -35,7 +39,7 @@ export function createHooks(sound: Heard) {
     since: 0,
 
     give(half: 0 | 1) {
-      if (giving >= 0 || lost[half] > 0) return;
+      if (giving >= 0) return;
       giving = half;
       wait = 0;
     },
@@ -48,19 +52,24 @@ export function createHooks(sound: Heard) {
         lying = 0;
         if (!held) {
           giving = -1;
-        } else if (wait <= 0 && lost[giving]! < HOOKS - LAST) {
-          lost[giving]!++;
-          wait = GIVES;
-          sound.cue('pop', lost[giving]! / HOOKS);
+        } else if (lost[giving]! < HOOKS - LAST) {
+          for (; wait <= 0 && lost[giving]! < HOOKS - LAST; wait += GIVES) {
+            lost[giving]!++;
+            sound.cue('pop', lost[giving]! / HOOKS);
+          }
         }
         return;
       }
       if (!this.down) return;
       lying += hurried ? LEFT : dt;
-      if (lying < LEFT || wait > 0) return;
-      for (const half of [0, 1]) lost[half] = Math.max(0, lost[half]! - 1);
-      wait = MENDS;
-      sound.cue('hook', 1 - Math.max(...lost) / HOOKS);
+      if (lying < LEFT) {
+        wait = 0;
+        return;
+      }
+      for (; wait <= 0 && this.down; wait += MENDS) {
+        for (const half of [0, 1]) lost[half] = Math.max(0, lost[half]! - 1);
+        sound.cue('hook', 1 - Math.max(...lost) / HOOKS);
+      }
     },
   };
 }

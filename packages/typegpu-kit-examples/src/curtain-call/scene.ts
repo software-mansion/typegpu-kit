@@ -30,7 +30,7 @@ import { limbsOf } from './limbs.ts';
 import { captionOf } from './captions.ts';
 import { createLight } from './light.ts';
 import { mix } from './math.ts';
-import { castOff } from './offstage.ts';
+import { castOff, isStretched } from './offstage.ts';
 import { createPlayer, knobAt } from './player.ts';
 import { STEP } from './rig.ts';
 import { toStage, toWorld } from './staging.ts';
@@ -262,9 +262,11 @@ export async function createScene(
       );
       players.pose(cast);
 
+      // A stretched nose needs more of a gap than a nose does
+      const nosy = isStretched(state.beat);
       const [gapX, gapY] = toWorld(staging, [state.off.x, state.off.y, 0]);
       cloth.slide(layout, 0.085 - Math.max(0, state.hauled) * half * 0.36);
-      const strokes = director.alone ? state.cursor.at : state.pointer;
+      const strokes = director.alone && state.pointer[0] > 8 ? state.cursor.at : state.pointer;
       const moved = Math.hypot(strokes[0] - stroked[0], strokes[1] - stroked[1]);
       const brush = moved > 0 && moved < 1 ? Math.min(1, moved * 14) / moved : 0;
       cloth.rig.patch({
@@ -274,12 +276,18 @@ export async function createScene(
         gap: d.vec4f(
           gapX,
           gapY - 0.02,
-          staging.near * state.off.poke * (0.06 + state.off.peer * 0.19),
-          0.2 + state.off.peer * 0.12,
+          staging.near *
+            Math.max(
+              state.off.poke *
+                (nosy ? mix(0.13, 0.25, state.off.peer) : 0.06 + state.off.peer * 0.19),
+              state.off.wave * 0.27,
+            ),
+          0.2 + state.off.peer * 0.12 + state.off.wave * 0.3,
         ),
         hauled: d.vec2f(state.hauled),
         time,
         pulley: d.vec3f(half - 0.03, high * 0.1, -0.2),
+        side: state.side,
         hand: d.vec4f(...(state.grasping ? state.from : state.hand), state.grip),
         knob: d.vec4f(
           knobAt(layout, state.show / DURATION),
@@ -304,16 +312,20 @@ export async function createScene(
       stroked[0] = strokes[0];
       stroked[1] = strokes[1];
 
-      nerds += ((state.nerds ? 1 : 0) - nerds) * clock.ease(dt, 9);
+      // The dye comes back as the hooks give: what falls is velvet
+      nerds +=
+        ((state.nerds && state.torn[0] + state.torn[1] === 0 ? 1 : 0) - nerds) * clock.ease(dt, 6);
       const { off } = state;
       const ajar =
         state.playing ||
+        state.scrubbing ||
         state.grip > 0 ||
         state.hauled > 0.02 ||
         state.falling > 0.3 ||
         state.torn[0] + state.torn[1] > 0;
       const seen =
         state.playing ||
+        state.scrubbing ||
         state.changing ||
         state.falling > 0.02 ||
         state.grip > 0 ||

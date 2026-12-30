@@ -177,7 +177,14 @@ export function createCast(root: TgpuRoot) {
       std.min(limb(p, footL, footL + toe, 0.045, 0.04), limb(p, footR, footR + toe, 0.045, 0.04)),
       BLACK,
     );
-    near = nearer(near, std.min(std.length(p - l), std.length(p - r)) - 0.062, WHITE);
+    // Gloves, each with a thumb turned to the other
+    const thumb = him.side * 0.045 + d.vec3f(0, 0.038, 0.02);
+    const other = him.side * -0.045 + d.vec3f(0, 0.038, 0.02);
+    const gloves = std.min(
+      union(std.length(p - l) - 0.06, std.length(p - l - thumb) - 0.026, 0.012),
+      union(std.length(p - r) - 0.06, std.length(p - r - other) - 0.026, 0.012),
+    );
+    near = nearer(near, gloves, WHITE);
 
     // Bow tie
     const knot = p - him.chest - d.vec3f(0, 0.115, 0.115);
@@ -254,6 +261,11 @@ export function createCast(root: TgpuRoot) {
       std.min(limb(p, footL, footL + toe, 0.05, 0.042), limb(p, footR, footR + toe, 0.05, 0.042)),
       0.03,
     );
+    const legs = std.min(
+      limb(p, it.hips - it.side * 0.06, footL, 0.07, 0.045),
+      limb(p, it.hips + it.side * 0.06, footR, 0.07, 0.045),
+    );
+    fur = union(fur, legs, 0.03);
     const skull = std.length(local * d.vec3f(1, 1.02, 1.05)) - 0.135;
     const cheek = d.vec3f(std.abs(local.x) - 0.04, local.y + 0.045, local.z - 0.1);
     fur = union(fur, union(skull, std.length(cheek) - 0.052, 0.03), 0.04);
@@ -269,12 +281,17 @@ export function createCast(root: TgpuRoot) {
     const inR = limb(p, crown + it.side * 0.05 + fore, two + fore, 0.012, 0.027);
     const snout = std.length((local - d.vec3f(0, -0.012, 0.148)) * d.vec3f(0.8, 1.2, 1)) - 0.019;
     near = nearer(near, std.min(inL, inR, snout), PINK);
+    const pad = d.vec3f(0, 0.008, 0.032);
+    near = nearer(near, std.min(std.length(p - l - pad), std.length(p - r - pad)) - 0.024, PINK);
     const eye = d.vec3f(std.abs(local.x) - 0.056, local.y - 0.035, local.z - 0.103);
     near = nearer(near, std.length(eye) - 0.034, EYE);
     const teeth = std.abs(local - d.vec3f(0, -0.095, 0.132)) - d.vec3f(0.017, 0.02, 0.006);
     near = nearer(near, std.length(std.max(teeth, d.vec3f())) - 0.005, WHITE);
     // It takes his bow tie with the stage
-    const knot = (p - it.chest - d.vec3f(0, 0.1, 0.112)) * 0.74;
+    // Under his chin, wherever that is
+    const chin = it.head - it.chest;
+    const knot =
+      (p - it.chest - d.vec3f(0, std.min(chin.y - 0.13, 0.1), 0.112 + chin.z * 0.95)) * 0.74;
     const wing = d.vec3f(std.abs(knot.x) - 0.045, knot.yz);
     return nearer(
       near,

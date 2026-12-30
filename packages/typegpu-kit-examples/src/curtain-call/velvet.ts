@@ -213,15 +213,17 @@ export function createVelvet(root: TgpuRoot, cloth: Cloth, light: Light) {
       const smooth = std.normalize(normal + d.vec3f(0, 0, 1e-5));
       const face = smooth * std.select(d.f32(-1), d.f32(1), std.dot(smooth, eye) >= 0);
       const row = thread.y % ROWS;
+      // Where a pleat turns away, a sample may lie far past the thread it reads
+      const clear = std.saturate(open);
       const up = HEM - row;
       // Past the top edge, where a sample may lie, the row is one of the strands of the other half
       if (up < BRAID && up > -0.5) {
         const woven = braid(thread, up);
         const cord = std.normalize(face + d.vec3f(std.cos(thread.x * 2.4 + up * 2) * 0.5, 0.2, 0));
-        const bright = gold(world, cord, d.vec3f(0.7, 0.7, 0), open);
+        const bright = gold(world, cord, d.vec3f(0.7, 0.7, 0), clear);
         return d.vec4f(bright * std.mix(0.25, 1, woven.x), 1);
       }
-      return d.vec4f(pile(world, face, thread, nap, open, strain), 1);
+      return d.vec4f(pile(world, face, thread, nap, clear, strain), 1);
     },
   });
 

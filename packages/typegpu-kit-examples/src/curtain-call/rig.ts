@@ -52,6 +52,8 @@ export const Rig = d.struct({
   gap: d.vec4f,
   /** Where the hand holds the velvet, and how hard, from 0 to 1. */
   hand: d.vec4f,
+  /** The half the hand pulls at alone, 0 or 1, or -1 for every layer it took hold of. */
+  side: d.f32,
   /** The scrubber's knob, and 1 while its reels are locked. */
   knob: d.vec4f,
   /** Where the pointer strokes the pile in x and y, and which way. */

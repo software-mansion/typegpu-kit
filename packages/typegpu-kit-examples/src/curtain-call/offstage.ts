@@ -46,6 +46,9 @@ const ASIDE = 0.42;
 /** Beats at which the paws have stretched the magician's nose. */
 const STRETCHED = { from: 6.05, until: 7.35 };
 
+/** Whether a pause at `beat` leaves the magician with his nose stretched. */
+export const isStretched = (beat: number) => beat > STRETCHED.from && beat < STRETCHED.until;
+
 /** A performer behind the gap: a nose or two ears find a way out, then the face follows. */
 function lurking(
   figure: Figure,
@@ -107,11 +110,12 @@ function lurking(
   }
   if (off.seize > 0.01) {
     const { held } = off;
-    // They haul at it, one glove above the other
+    // They haul at its edge, one glove above the other, on whichever side it is pulled to
+    const way = Math.sign(held[0] - off.x) || 1;
     const heave = Math.sin(time * 34) * 0.012;
     it.hands = [
-      mix3(it.hands[0], add(held, -0.21 + heave, 0.06, 0.02), off.seize),
-      mix3(it.hands[1], add(held, -0.17 + heave, -0.08, 0.03), off.seize),
+      mix3(it.hands[0], add(held, way * (heave - 0.15), 0.075, 0.05), off.seize),
+      mix3(it.hands[1], add(held, way * (heave - 0.12), -0.06, 0.06), off.seize),
     ];
     it.chest[2] += 0.18 * off.seize;
     it.head[2] += 0.12 * off.seize;
@@ -125,8 +129,11 @@ export function castOff(beat: number, off: Offstage, clock: number): Cast {
   if (off.away <= 0) return cast;
   const back = ASIDE * off.away;
   if (beat < SWAP) {
-    const stretched = beat > STRETCHED.from && beat < STRETCHED.until;
-    return { ...cast, back, magician: lurking(cast.magician, off, clock, false, stretched) };
+    return {
+      ...cast,
+      back,
+      magician: lurking(cast.magician, off, clock, false, isStretched(beat)),
+    };
   }
   return { ...cast, back, rabbit: lurking(cast.rabbit, off, clock, true, false) };
 }

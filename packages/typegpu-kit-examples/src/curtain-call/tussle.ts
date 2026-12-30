@@ -13,7 +13,9 @@ const CURIOUS = 1.75;
 const NOTICE = 0.55;
 const SNATCH = 1.4;
 /** Seconds he tugs before it slips from the hand, and his nose stays caught after. */
-const TUG = 0.34;
+const TUG = 0.62;
+/** Seconds of those that neither gives, pulling. */
+const HOLDS = 0.3;
 const CAUGHT = 0.45;
 /** How far the velvet stretches before its hooks give, as a share of the window's half width. */
 const YANK = 0.62;
@@ -49,6 +51,7 @@ export function createTussle(state: State, sound: Heard) {
       state.from = [x, y, -0.16];
       state.grip = 1;
       state.grasping = true;
+      state.side = -1;
       snatched = false;
       tugging = 0;
       grasped[0] = x;
@@ -63,6 +66,7 @@ export function createTussle(state: State, sound: Heard) {
   const yanked = (layout: Layout) =>
     state.grip > 0 &&
     !state.playing &&
+    !state.scrubbing &&
     tugging <= 0 &&
     Math.hypot(state.hand[0] - grasped[0]!, state.hand[1] - grasped[1]!) > YANK * layout.window[0];
   const release = () => {
@@ -79,7 +83,7 @@ export function createTussle(state: State, sound: Heard) {
   /** Moves the performer behind the shut curtain, whom `time` keeps moving. */
   const lurk = (dt: number, time: number, layout: Layout, busy: boolean) => {
     const { off } = state;
-    const closed = !state.playing;
+    const closed = !state.playing && !state.scrubbing;
     if (shut < LANDS && shut + dt >= LANDS && state.hauled < 0.3) state.thud = 1;
     shut += dt;
     const bare = hooks.down;
@@ -101,7 +105,8 @@ export function createTussle(state: State, sound: Heard) {
     if (tugging > 0) {
       // Both gloves on it, he hauls the edge back where it hung
       tugging -= dt;
-      const pull = clock.ease(dt, 12);
+      const pull = tugging > TUG - HOLDS ? 0 : clock.ease(dt, 12);
+      state.hand[0] += Math.sin(time * 40) * 0.006;
       state.hand[0] += (grasped[0]! * 0.3 - state.hand[0]) * pull;
       state.hand[1] += (grasped[1]! - state.hand[1]) * pull;
       if (tugging <= 0) {
@@ -183,7 +188,10 @@ export function createTussle(state: State, sound: Heard) {
     /** `busy` while the set is being changed. */
     update(dt: number, time: number, layout: Layout, busy: boolean) {
       if (yanked(layout)) hooks.give(grasped[0]! > -0.06 ? 1 : 0);
-      hooks.update(dt, state.grip > 0, state.playing || busy);
+      hooks.update(dt, state.grip > 0, state.playing || state.scrubbing || busy);
+      if (hooks.giving >= 0) state.side = hooks.giving;
+      // The stats fall with it
+      if (hooks.since > 0.7) state.nerds = false;
       state.torn = [hooks.lost[0] / HOOKS, hooks.lost[1] / HOOKS];
       state.mending = hooks.mending;
       if (state.grip > 0) state.hand[2] += (0.05 - state.hand[2]) * clock.ease(dt, 5);

@@ -213,7 +213,7 @@ export function createStage(players: Players, light: Light) {
   };
 
   /** The set behind the cast: boards, backcloth and black wings. */
-  const set = (from: d.v3f, way: d.v3f) => {
+  const set = (from: d.v3f, way: d.v3f, hidden: boolean) => {
     'use gpu';
     const toBack = (BACK - from.z) / way.z;
     const toFloor = std.select(d.f32(1e3), (FLOOR - from.y) / way.y, way.y < -1e-4);
@@ -225,8 +225,12 @@ export function createStage(players: Players, light: Light) {
       const grain = 1 + perlin2d.sample(d.vec2f(p.x * 60, p.z * 5)) * 0.18;
       const wood = d.vec3f(0.36, 0.17, 0.065) * (tone * grain * std.smoothstep(0.5, 0.47, seam));
       // Dark where something stands on the boards
-      const clear = std.saturate(players.field(p + d.vec3f(0, 0.07, 0)).far / 0.075);
-      const lit = shadow(p) * std.mix(0.25, 1, clear);
+      let clear = d.f32(1);
+      let lit = d.f32(1);
+      if (!hidden) {
+        clear = std.saturate(players.field(p + d.vec3f(0, 0.07, 0)).far / 0.075);
+        lit = shadow(p) * std.mix(0.25, 1, clear);
+      }
       return d.vec4f(
         shade(p, d.vec3f(0, 1, 0), way * -1, wood * std.mix(0.45, 1, clear), d.f32(0), lit),
         toFloor,
@@ -235,7 +239,10 @@ export function createStage(players: Players, light: Light) {
     const p = from + way * toBack;
     const wings = std.smoothstep(1.35, 1.8, std.abs(p.x));
     const glow = std.mix(0.16, 1.15, mood.$.stage) * (0.55 + 0.6 * std.exp(-(p.y - FLOOR) * 1.5));
-    const lit = std.mix(0.55, 1, shadow(p));
+    let lit = d.f32(1);
+    if (!hidden) {
+      lit = std.mix(0.55, 1, shadow(p));
+    }
     return d.vec4f(night(p.xy) * (glow * lit * (1 - wings * 0.8)), toBack);
   };
 
@@ -296,7 +303,7 @@ export function createStage(players: Players, light: Light) {
       let color = d.vec3f();
       let deep = t;
       if (!hit) {
-        const back = set(eye, way);
+        const back = set(eye, way, hidden);
         color = d.vec3f(back.xyz);
         deep = std.max(back.w, (toGlass - CURTAIN / way.z) / near);
         t = grazed;

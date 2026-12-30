@@ -16,9 +16,9 @@ const LINES: readonly (readonly [number, string])[] = [
 
 /** The caption for what can be heard now. */
 export function captionOf(state: Director['state']) {
-  const { off, playing } = state;
+  const { off } = state;
   if (state.changing) return '[furniture being moved]';
-  if (!playing) {
+  if (!state.playing && !state.scrubbing) {
     if (state.mending) return '[hooks being counted]';
     if (off.wave > 0.4) return '[awkward silence]';
     if (off.fright > 0.4) return '[shriek]';

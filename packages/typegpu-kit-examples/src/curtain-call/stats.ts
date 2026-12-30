@@ -24,7 +24,7 @@ const spaced = (value: number) => String(value).replace(/\B(?=(\d{3})+$)/g, ' ')
 /** What the panel tells of a frame. */
 interface Now {
   readonly buffering: boolean;
-  /** Whether it came too late for the cloth to keep up. */
+  /** Whether it came later than the cloth can catch up with at once. */
   readonly late: boolean;
   /** Share of the hooks that hold. */
   readonly hooked: number;
@@ -78,7 +78,7 @@ export function createStats(root: TgpuRoot, font: Font, batches: number) {
   let shown = 0;
   let waited = PATIENCE;
   let frames = 0;
-  /** Frames so late that the cloth could not keep up with them. */
+  /** Frames later than the cloth can catch up with at once. */
   let late = 0;
   const style = { em: 0.054, leading: LEADING, align: 'left', baseline: 'middle' } as const;
 
@@ -125,9 +125,9 @@ export function createStats(root: TgpuRoot, font: Font, batches: number) {
           `${spaced(COUNT)} ${dye} threads`,
           `${spaced(SOLVER.constraints)} ways`,
           `XPBD, ${batches} batches x ${SOLVER.substeps} x ${SOLVER.rate} Hz`,
-          now.hooked < 1 ? 'yes' : 'blue to white, as it pulls',
+          now.hooked < 1 ? 'white: too much' : 'blue to white, as it pulls',
           `${Math.round(now.hooked * HOOKS * 2)} of ${HOOKS * 2}`,
-          `${rate} a second, ${late} dropped`,
+          `${rate} a second, ${late} late`,
           now.buffering ? 'someone is moving a table' : 'none',
         ].join('\n'),
         style,

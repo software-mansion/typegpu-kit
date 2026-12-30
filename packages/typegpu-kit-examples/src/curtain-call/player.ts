@@ -1,4 +1,5 @@
 import { cameras, passes } from '@typegpu/kit';
+import { randf } from '@typegpu/noise';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { box, TO_LAMP, WINDOW_CORNER, type Light } from './light.ts';
 import type { Layout } from './layout.ts';
@@ -157,8 +158,11 @@ export function createPlayer(root: TgpuRoot, light: Light) {
       const card = box(p - d.vec2f(0, middle), half, 0.085);
       const hole = box(p, mood.$.window, WINDOW_CORNER);
 
+      if (hole < -px * 2) return d.vec4f();
+
       // Turned from pixel to pixel, nine taps make one wide soft edge
-      const turn = std.fract(std.sin(std.dot(p, d.vec2f(1271, 3117))) * 4375.5) * Math.PI;
+      randf.seed2(p);
+      const turn = randf.sample() * Math.PI;
       const past = light.pastVelvet(d.vec3f(p, 0.004), d.vec3f(0, 0, 1), 9, turn);
       const lit = falls(p, past);
       // Down through amber, as a dimmed lamp goes

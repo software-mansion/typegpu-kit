@@ -155,16 +155,17 @@ export function createCloth(root: TgpuRoot) {
     }
 
     // A half that comes off its hooks leaves the other to swing back
-    const torn = std.select(rig.$.torn.yx, rig.$.torn, half === 0);
+    const torn = std.select(rig.$.torn.y, rig.$.torn.x, half === 0);
+    const chosen = rig.$.side < 0 || rig.$.side === d.f32(half);
     const grip = held.$[i];
-    if (rig.$.hand.w > 0 && grip.w > 0 && torn.y === 0) {
+    if (rig.$.hand.w > 0 && grip.w > 0 && chosen) {
       const wanted = rig.$.hand.xyz + grip.xyz;
       const pull = (wanted - point) * (0.3 * grip.w * rig.$.hand.w);
       point += pull * std.min(1, 0.02 / std.max(std.length(pull), 1e-5));
     }
 
-    // Each half's leading corner is tied to the scrubber's knob by a cord on a reel
-    if (c >= COLS - CORNER.cols && r <= HEM && r > HEM - CORNER.rows) {
+    // Each half's leading corner is tied to the scrubber's knob by a cord on a reel, till it falls
+    if (torn === 0 && c >= COLS - CORNER.cols && r <= HEM && r > HEM - CORNER.rows) {
       if (rig.$.knob.w < 0.5) {
         if (c === COLS - 1 && r === HEM) {
           reels.$[half] = std.distance(point, rig.$.knob.xyz) + 0.015;

@@ -71,6 +71,8 @@ const createState = () => ({
   grasping: false,
   /** Where the pointer strokes the pile. */
   pointer: [9, 9] as [number, number],
+  /** The half that comes off its hooks in the hand, 0 or 1, or -1. */
+  side: -1,
   cursor: { at: [0, 0] as [number, number], shown: 0, pressed: 0 },
   off: {
     away: 1,
@@ -123,12 +125,16 @@ export function createDirector(sound: Heard) {
     state.playing = true;
     sound.cue('open');
   };
-  const pause = () => {
-    if (!state.playing) return;
-    state.playing = false;
+  /** Lets go of the cords. */
+  const drop = () => {
     state.falling = 1;
     tussle.fell();
     sound.cue('shut');
+  };
+  const pause = () => {
+    if (!state.playing) return;
+    state.playing = false;
+    drop();
   };
   const rewind = () => {
     if (state.playing) pause();
@@ -185,8 +191,9 @@ export function createDirector(sound: Heard) {
       return Math.abs(y - layout.buttons) < 0.06 && from > -0.04 && from < VOLUME.length + 0.04;
     },
 
+    /** Strokes the pile, and lights a control. The demo plays on till something is pressed. */
     hover(layout: Layout, x: number, y: number) {
-      wake();
+      if (quiet < PATIENCE) quiet = 0;
       state.pointer = [x, y];
       const control = this.at(layout, x, y);
       state.over = control && control !== 'big' ? BUTTONS[control].index : -1;
@@ -222,6 +229,7 @@ export function createDirector(sound: Heard) {
       tussle.hold(x, y, start);
     },
     release() {
+      if (state.scrubbing && !state.playing) drop();
       state.scrubbing = false;
       tussle.release();
     },
@@ -272,7 +280,9 @@ export function createDirector(sound: Heard) {
       }
       last = state.beat;
 
-      if (state.playing) {
+      // A hand on the scrubber hauls the curtain up too, for as long as it holds on
+      const open = state.playing || state.scrubbing;
+      if (open) {
         // Nothing can be hauled that is not on its hooks
         state.hauled = haul.step(tussle.down ? 0 : 1, dt);
       } else {
@@ -282,17 +292,16 @@ export function createDirector(sound: Heard) {
         state.hauled = haul.value;
       }
       state.changing = changing > 0;
-      const { playing } = state;
-      state.house += ((playing ? 0 : 1) - state.house) * clock.ease(dt, playing ? 4.5 : 6);
+      state.house += ((open ? 0 : 1) - state.house) * clock.ease(dt, open ? 4.5 : 6);
       const working = tussle.light;
-      state.stage += ((playing ? 1 : working) - state.stage) * clock.ease(dt, playing ? 3.4 : 7);
+      state.stage += ((open ? 1 : working) - state.stage) * clock.ease(dt, open ? 3.4 : 7);
       state.gone +=
-        ((playing || changing > 0 || tussle.lively ? 1 : 0) - state.gone) *
-        clock.ease(dt, playing ? 13 : 7);
+        ((open || changing > 0 || tussle.lively ? 1 : 0) - state.gone) *
+        clock.ease(dt, open ? 13 : 7);
       state.knob += ((state.scrubbing ? 1.35 : 1) - state.knob) * clock.ease(dt, 14);
       state.snatched *= Math.exp(-dt * 3);
       state.thud *= Math.exp(-dt * 9);
-      state.falling = state.playing ? 0 : state.falling * Math.exp(-dt * 1.6);
+      state.falling = open ? 0 : state.falling * Math.exp(-dt * 1.6);
       if (state.falling < 0.05) state.falling = 0;
       if (changing > 0) state.falling = Math.max(state.falling, 0.5);
       tussle.update(dt, time, layout, changing > 0);
