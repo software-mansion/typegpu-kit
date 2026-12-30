@@ -2,7 +2,7 @@
   "title": "Milk sunset",
   "category": "simulations",
   "rarity": "legendary",
-  "description": "A glass, a torch and a drop of milk make a sunset, by the same scattering that colours the sky.",
+  "description": "A glass, a torch and a drop of milk make a sunset, by the same scattering that colours the sky. Method: after Wrenninge's octaves of scattering and Wyman, Sloan and Shirley's fit of the CIE colour curves (JCGT, 2013). Idea sparked by Maxime Heckel's article on rendering skies (https://blog.maximeheckel.com/posts/on-rendering-the-sky-sunsets-and-planets/).",
   "line": "A drop of milk turns a glass and a torch into a sunset.",
   "order": 142,
   "hint": "drag the torch round the glass · tap for a drop of milk · drag in the glass to stir",
