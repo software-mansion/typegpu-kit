@@ -2,7 +2,7 @@
   "title": "Rain check",
   "category": "simulations",
   "rarity": "legendary",
-  "description": "A calendar that can take a rain check. The week view is a tray, its days engraved in paper, and its meetings are soft blocks standing in their slots. Drag the cloud over it and it rains: water runs off the blocks, follows the lines between the days and pools in the free time, until the meetings float off and pour over the front edge. The water is a heightfield of 640 × 416 cells that push water to their neighbours through virtual pipes, so that no step makes or loses any, and a floating meeting presses on the cells under it, which lifts it, carries it and makes its wake.",
+  "description": "A calendar that can take a rain check. The week view is a tray, its days engraved in paper, and its meetings are soft blocks standing in their slots. Drag the cloud over it and it rains: water runs off the blocks, follows the lines between the days and pools in the free time, until the meetings float off and pour over the front edge. The water is a heightfield of 640 × 416 cells that push water to their neighbours through virtual pipes, so that no step makes or loses any, and a floating meeting presses on the cells under it, which lifts it, carries it and makes its wake. Method: after virtual pipes, as in Mei, Decaudin and Hu's GPU erosion paper (https://inria.hal.science/inria-00402079). Idea sparked by Cloudburst, a relief map to pour water on (https://tactile.earth/cloudburst/).",
   "line": "A busy week, a small cloud, and meetings that float away.",
   "order": 138,
   "hint": "drag the cloud over the week to rain on it · drag a meeting to pull it out · tap one to dunk it",
