@@ -14,7 +14,7 @@ import { createAudio } from './audio.ts';
 import { createIdle, LOOP, SITTING } from './idle.ts';
 import { Inks, PRINTINGS, type Printing } from './inks.ts';
 import { Layout } from './layout.ts';
-import { createLedger, MOST, signed, type Entry } from './ledger.ts';
+import { createLedger, HAT_BOUGHT, HAT_RETURNED, MOST, signed, type Entry } from './ledger.ts';
 import { createLettering } from './lettering.ts';
 import { createNote, DIAL, Print } from './note.ts';
 import { createNumerals } from './numerals.ts';
@@ -34,10 +34,12 @@ const TAU = Math.PI * 2;
 const PATIENCE = { hover: 3, entry: 8, gone: 1 };
 /** Radians a second the lace turns, by one of its repeats in a turn of the idle loop. */
 const DRIFT = TAU / 6 / LOOP;
-/** Seconds after money moves that the stamp comes down. */
-const VERDICT = 0.16;
+/** Seconds after money, or a hat, comes or goes that the stamp comes down. */
+const VERDICT = { money: 0.16, hat: 0.56 };
 /** Shares of the dial's radius: where a finger can wind it, and where it is too near the middle. */
 const [RIM, HUB] = [1.2, 0.2];
+/** The most radians a finger goes round the dial between two events. */
+const ACROSS = 2.2;
 /** How far round the sitter turns with nothing left, in radians. */
 const BACK = 2.75;
 /** Radians the note tilts at the edge of the view, sideways and up. */
@@ -104,9 +106,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   /** Whether someone moved money since the idle loop, not only looked. */
   let used = false;
   /** While the dial is in hand: the pointer's last angle round it, and the balance before. */
-  let winding: { angle: number; from: number; ended?: boolean } | undefined;
+  let winding: { angle?: number | undefined; from: number; ended?: boolean } | undefined;
   const pressed = [0, 0];
   let held = 0;
+  /** How much the arrows beside the dial's grip show. */
+  let hint = 1;
   let time = 0;
   let idling = true;
 
@@ -114,8 +118,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     lettering.enter(entry.item, signed(entry.amount));
     if (entry.amount === 0) return;
     sitter.notice(entry.amount);
-    stamp.strike(entry.amount < 0 ? 'DISAPPROVED' : 'MOST PLEASED', VERDICT);
-    stage.strike(VERDICT);
+    const hat = entry.item === HAT_BOUGHT;
+    if (hat) sitter.wear(true);
+    if (entry.item === HAT_RETURNED) sitter.wear(false);
+    // The hat lands first
+    const delay = hat ? VERDICT.hat : VERDICT.money;
+    stamp.strike(entry.amount < 0 ? 'DISAPPROVED' : 'MOST PLEASED', delay);
+    stage.strike(delay);
   };
   const rest = () => lettering.enter('SOLVENT, FOR NOW', '');
   rest();
@@ -147,13 +156,22 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     Object.assign(pointer, { x, y });
     wake(PATIENCE.hover);
   };
-  const angleAt = (x: number, y: number) => {
-    const { dial } = stage.layout;
+  /** What a point of the surface is over, and where it is round the dial. */
+  const under = (x: number, y: number) => {
     const [on, up] = stage.noteAt(x, y);
-    return {
-      angle: Math.atan2(up - dial.y, on - dial.x),
-      far: Math.hypot(up - dial.y, on - dial.x),
-    };
+    const { half, key, dial, dialRadius, spend: less, deposit: more } = stage.layout;
+    const onKey = (at: d.v2f) => Math.abs(on - at.x) < key.x && Math.abs(up - at.y) < key.y * 1.6;
+    const far = Math.hypot(up - dial.y, on - dial.x) / dialRadius;
+    const what = onKey(more)
+      ? 'deposit'
+      : onKey(less)
+        ? 'spend'
+        : far < RIM
+          ? 'dial'
+          : Math.abs(on) < half.x && Math.abs(up) < half.y
+            ? 'note'
+            : 'desk';
+    return { what, far, angle: Math.atan2(up - dial.y, on - dial.x) };
   };
 
   const pointing: Pointing = {
@@ -164,42 +182,39 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     },
     press(x, y) {
       touch(x, y);
-      const [on, up] = stage.noteAt(x, y);
-      const { half, key, dial, dialRadius } = stage.layout;
-      const onKey = (at: d.v2f) => Math.abs(on - at.x) < key.x && Math.abs(up - at.y) < key.y * 1.6;
-      if (onKey(stage.layout.deposit)) deposit();
-      else if (onKey(stage.layout.spend)) spend();
-      else if (Math.abs(on) > half.x || Math.abs(up) > half.y) return;
-      // The dial is for winding
-      else if (Math.hypot(on - dial.x, up - dial.y) > dialRadius * RIM) spend();
+      const { what } = under(x, y);
+      if (what === 'deposit') deposit();
+      else if (what === 'spend' || what === 'note') spend();
     },
     drag(x, y, start) {
       touch(x, y);
-      const { angle, far } = angleAt(x, y);
+      const { what, angle, far } = under(x, y);
       if (start) {
-        const near = far < stage.layout.dialRadius * RIM;
-        winding = near ? { angle, from: ledger.balance } : undefined;
+        winding = what === 'dial' ? { from: ledger.balance } : undefined;
+        if (winding && far > HUB) winding.angle = angle;
         return;
       }
       if (!winding) return;
-      const turned = winding.angle - angle;
-      winding.angle = angle;
-      // Across the middle, a small move is half a turn
-      if (far < stage.layout.dialRadius * HUB) return;
+      const turned = (winding.angle ?? angle) - angle;
+      const step = turned - Math.round(turned / TAU) * TAU;
+      winding.angle = far > HUB ? angle : undefined;
+      // Near the middle, or across it, a small move is half a turn
+      if (far < HUB || Math.abs(step) > ACROSS) return;
       used = true;
       wake(PATIENCE.entry);
-      ledger.wind((turned - Math.round(turned / TAU) * TAU) / DIAL.sweep);
+      ledger.wind(step / DIAL.sweep);
       const { balance } = ledger;
       const amount = balance - winding.from;
       lettering.enter(amount < 0 ? 'UNWOUND' : 'WOUND UP', signed(amount));
       const end = balance === 0 || balance === MOST;
       if (end && !winding.ended) {
-        stamp.strike(balance === 0 ? 'OVERDRAWN' : 'POND IS FULL', VERDICT);
-        stage.strike(VERDICT);
+        stamp.strike(balance === 0 ? 'OVERDRAWN' : 'POND IS FULL', VERDICT.money);
+        stage.strike(VERDICT.money);
         sitter.notice(balance === 0 ? -1 : 1);
         if (balance === 0) audio.spend();
         else audio.deposit();
       }
+      if (!end && winding.ended) stamp.lift();
       winding.ended = end;
     },
     end() {
@@ -210,9 +225,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       winding = undefined;
     },
     zoom(by) {
-      stage.zoom(by, stage.noteAt(pointer.x, pointer.y));
       used = true;
       wake(PATIENCE.entry);
+      stage.zoom(by, stage.noteAt(pointer.x, pointer.y));
     },
   };
 
@@ -226,6 +241,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       used = false;
       idle.restart();
       Object.assign(goal, { x: 0, y: 0, zoom: 1, tiltX: 0, tiltY: 0 });
+      sitter.wear(false);
       const short = ledger.balance < ledger.opening;
       const entry = ledger.returnHat();
       if (short) enter(entry);
@@ -250,6 +266,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       // Upright, the sitter is as wide as the view already
       const view = stage.layout.upright && (cue.view?.zoom ?? 1) < 2 ? undefined : cue.view;
       goal.zoom = view?.zoom ?? 1;
+      if (cue.fresh && goal.zoom > 2) stamp.lift();
       goal.x = view ? head.x + view.x : 0;
       goal.y = view ? head.y + view.y : 0;
       return;
@@ -310,7 +327,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       stage.update(dt, idling ? 4 : 7);
 
       const shown = ledger.roll(dt);
-      numerals.turn(dt, shown);
+      numerals.turn(dt, shown, ledger.aim);
       stamp.update(dt);
       if (!idling) audio.turn(shown);
       wish.wealth = shown / MOST;
@@ -320,12 +337,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       pressed[0]! *= fade;
       pressed[1]! *= fade;
       held += ((winding ? 1 : 0) - held) * (1 - fade);
+      const near = idling || under(pointer.x, pointer.y).what === 'dial';
+      hint += ((near && !winding ? 1 : 0) - hint) * (1 - fade);
       print.write({
         ...stage.axes,
         wound: shown / MOST,
         spin: (shown / MOST) * 5 + time * DRIFT,
         pressed: d.vec2f(pressed[0], pressed[1]),
         held,
+        hint,
       });
 
       plate.record(frame);

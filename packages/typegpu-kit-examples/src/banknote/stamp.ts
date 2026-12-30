@@ -88,9 +88,16 @@ export function createStamp(root: TgpuRoot, font: Font) {
       age = FALL - delay;
     },
 
+    /** Lets it fade, if it is down. */
+    lift() {
+      if (age > FALL) age = Math.max(age, FALL + STAY);
+    },
+
     update(dt: number) {
       if (age > FALL + STAY + FADE) return;
+      const still = age > FALL && age + dt < FALL + STAY;
       age += dt;
+      if (still) return;
       const fallen = Math.min(Math.max(age / FALL, 0), 1);
       now.size = 1 + (1 - fallen * fallen) * 1.1;
       now.shown =

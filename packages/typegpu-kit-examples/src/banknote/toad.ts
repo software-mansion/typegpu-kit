@@ -18,6 +18,8 @@ export const Pose = d.struct({
   gaze: d.vec2f,
   /** How far each eye looks out to its own side, in radians. */
   splay: d.f32,
+  /** How far the hat is above its place on the wig. Past `HATLESS` there is none. */
+  hat: d.f32,
   /** How much of the wig is cut away round the right eye, 0 to 1. */
   bared: d.f32,
   /** How far the lids of its right and left eye are closed. */
@@ -36,6 +38,12 @@ export const Pose = d.struct({
 const EYE = d.vec3f(0.57, 0.5, 0.3);
 const BALL = 0.28;
 const LID = 0.31;
+/** How far from an eye's middle its lids' inner side ends and their outer side begins. */
+export const LID_RIM = LID + 0.01;
+/** Height past which the hat is out of the picture. */
+export const HATLESS = 2;
+/** Where the hat sits on the wig, and the way it stands there. */
+const HAT = { at: d.vec3f(-0.45, 1.17, 0.02), up: std.normalize(d.vec3f(-0.38, 0.92, 0.08)) };
 /** The wig's rolls: the middle of the top one, the drop to the next, and their size. */
 const ROLL = { top: d.vec3f(1.03, 0.3, -0.3), drop: 0.42, radius: 0.205, half: 0.12 };
 /** Field units a roll's spiral gains a turn, a power of two so every level of lines closes. */
@@ -93,9 +101,30 @@ const tail = (w: d.v3f) => {
 /** The ribbon tied round the tail. */
 const bow = (w: d.v3f) => {
   'use gpu';
-  const m = d.vec3f(std.abs(w.x), w.y + 0.12, w.z + 1.16);
-  const loop = d.vec3f(m.x - 0.25, m.y - m.x * 0.28, m.z);
-  return std.min(ellipsoid(loop, d.vec3f(0.23, 0.13, 0.09)), sdSphere(m, 0.1)) * 0.9;
+  const m = d.vec3f(std.abs(w.x), w.y + 0.12, w.z + 1.13);
+  const wide = std.abs(m.y - m.x * 0.12) - 0.05 - m.x * 0.34;
+  const loop = std.max(std.abs(m.x - 0.21) - 0.17, wide, std.abs(m.z + m.x * 0.15) - 0.05);
+  // Two ends hang from the knot
+  const fallen = std.abs(m.x - 0.05 + m.y * 0.32) - 0.055;
+  const ends = std.max(fallen, std.abs(m.y + 0.26) - 0.24, std.abs(m.z + 0.02) - 0.025);
+  return std.min(loop, ends, sdSphere(m, 0.1)) * 0.8 - 0.012;
+};
+
+/** `w` on the hat: how high above its brim, and how far from its middle line. */
+const onHat = (w: d.v3f, lifted: number) => {
+  'use gpu';
+  const q = w - HAT.at;
+  const height = std.dot(q, HAT.up);
+  return d.vec2f(height - lifted, std.length(q - HAT.up * height));
+};
+
+/** A very small hat. */
+const hat = (w: d.v3f, lifted: number) => {
+  'use gpu';
+  const q = onHat(w, lifted);
+  const brim = std.max(std.abs(q.x) - 0.012, q.y - 0.28);
+  const crown = std.max(q.y - 0.15 - q.x * 0.1, std.abs(q.x - 0.18) - 0.18);
+  return std.min(brim, crown) * 0.95 - 0.012;
 };
 
 /** `w` from the middle of the nearest roll, as if on the right side. */
@@ -240,14 +269,14 @@ export function createToad(root: TgpuRoot) {
   /** Distance from `p` to the sitter. */
   const distance = (p: d.v3f) => {
     'use gpu';
-    let near = d.f32(1e3);
-    const above = std.length(p - d.vec3f(0, 0.1, -0.1)) - 1.75;
-    if (above > 0.3) {
-      near = above;
-    } else {
+    const w = toWig(p);
+    let near = std.length(p - d.vec3f(0, 0.1, -0.1)) - 1.65;
+    if (near < 0.3) {
       const h = toHead(p);
-      const w = toWig(p);
       near = std.min(skin(h), ball(h), lids(h), wig(h, w), rolls(w), bow(w));
+    }
+    if (pose.$.hat < HATLESS) {
+      near = std.min(near, hat(w, pose.$.hat));
     }
     const below = p.y + 0.6;
     if (below > 0.3) {
@@ -264,7 +293,16 @@ export function createToad(root: TgpuRoot) {
     const all = d.arrayOf(
       d.f32,
       8,
-    )([skin(h), ball(h), lids(h), wig(h, w), rolls(w), coat(p), lace(p), std.min(sash(p), bow(w))]);
+    )([
+      skin(h),
+      ball(h),
+      lids(h),
+      wig(h, w),
+      rolls(w),
+      coat(p),
+      lace(p),
+      std.min(sash(p), bow(w), hat(w, pose.$.hat)),
+    ]);
     let part = d.f32(0);
     let near = d.f32(1e3);
     let next = d.f32(1e3);
@@ -307,6 +345,11 @@ export function createToad(root: TgpuRoot) {
     'use gpu';
     if (part === PART.sash && p.y > -0.95) {
       const w = toWig(p);
+      const lifted = pose.$.hat;
+      if (hat(w, lifted) < bow(w)) {
+        const q = onHat(w, lifted);
+        return d.vec3f(q.x - q.y, w.x, w.z);
+      }
       return d.vec3f(w.x + w.y * 0.3, w.y, w.x - w.y);
     }
     if (part === PART.coat || part === PART.sash) {
@@ -352,7 +395,14 @@ export function createToad(root: TgpuRoot) {
     );
   };
 
-  return { pose, distance, partAt, grain, toHead, toEye, onEye, mouthAt };
+  /** How far `p` lies inside the band round the hat, below 0 off it. */
+  const inBand = (p: d.v3f) => {
+    'use gpu';
+    const q = onHat(toWig(p), pose.$.hat);
+    return std.min(0.055 - std.abs(q.x - 0.075), 0.24 - q.y);
+  };
+
+  return { pose, distance, inBand, partAt, grain, toHead, toEye, onEye, mouthAt };
 }
 
 export type Toad = ReturnType<typeof createToad>;

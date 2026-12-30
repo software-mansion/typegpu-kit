@@ -5,7 +5,7 @@ import { d, std, tgpu, type TgpuUniform } from 'typegpu';
 import { cover, hatch, over, stroke } from './engrave.ts';
 import type { Layout } from './layout.ts';
 import { reachPaper } from './paper.ts';
-import { PART, TURN, type Toad } from './toad.ts';
+import { LID_RIM, PART, TURN, type Toad } from './toad.ts';
 
 /** Red holds the first ink, green the second, blue where the sitter hides what is behind it. */
 export const PORTRAIT = { format: 'rgba8unorm', sampled: true } as const;
@@ -155,6 +155,11 @@ export function createPortrait(options: {
       light = std.max(light, 0.42);
     }
 
+    if (part === PART.sash && p.y > -0.95) {
+      // The hat and the bow are dyed deep
+      light *= 0.6;
+    }
+
     let solid = d.f32(0);
     let glint = d.f32(0);
     if (part === PART.eye) {
@@ -180,7 +185,8 @@ export function createPortrait(options: {
           std.normalize(d.vec3f(eye.x * std.sign(toad.toHead(p).x), eye.yz)),
         ),
       );
-      solid = std.smoothstep(0.75, 0.6, outward);
+      const within = std.length(eye) - LID_RIM;
+      solid = std.max(std.smoothstep(0.75, 0.6, outward), std.smoothstep(0.008, 0, within));
     }
     if (part === PART.skin) {
       // The mouth is cut as one line, broad in the middle
@@ -210,7 +216,8 @@ export function createPortrait(options: {
     ink = std.max(ink, outline, seam);
 
     if (part === PART.sash) {
-      return d.vec4f(std.max(outline, seam), ink, 1, 1);
+      const band = cover(toad.inBand(p) / reach);
+      return d.vec4f(std.max(outline, seam, band), ink * (1 - band), 1, 1);
     }
     return d.vec4f(ink, 0, 1, 1);
   };

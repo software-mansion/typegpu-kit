@@ -245,9 +245,9 @@ export function createNumerals(root: TgpuRoot, start: number) {
   return {
     balanceAt,
 
-    /** Turns the wheels toward the balance `shown`. */
-    turn(dt: number, shown: number) {
-      wheels.turn(dt, shown);
+    /** Turns the wheels toward the digits of `aim`, the way `shown` goes. */
+    turn(dt: number, shown: number, aim: number) {
+      if (!wheels.turn(dt, shown, aim)) return;
       turning.write(wheels.wheels.map(({ at, smear }) => d.vec4f(at, smear, 0, 0)));
     },
   };

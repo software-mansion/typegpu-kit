@@ -8,11 +8,16 @@ const HAT = 61_250;
 /** How far past either end the dial turns, so that an end is easy to hold. */
 const SLACK = 0.05 * MOST;
 /** Seconds the wheels take to an entry. */
-const ROLL = 0.95;
+const ROLL = 0.85;
+/** The share of that after which the wheels go for their last digits. */
+const SETTLE = 0.42;
+/** The entries that bring the sitter a hat and take it away. */
+export const HAT_BOUGHT = 'ONE VERY SMALL HAT';
+export const HAT_RETURNED = 'HAT RETURNED';
 
 /** Things a toad buys, and the most each costs as a share of the balance. */
 const WANTS: readonly (readonly [string, number])[] = [
-  ['ONE VERY SMALL HAT', 0.45],
+  [HAT_BOUGHT, 0.45],
   ['LILY PAD, POND VIEW', 0.5],
   ['FLIES, SINGLE ORIGIN', 0.3],
   ['A SECOND YACHT', 0.6],
@@ -23,7 +28,7 @@ const WANTS: readonly (readonly [string, number])[] = [
 const WINDFALLS = [
   'FOUND IN A SWAMP',
   'INHERITED ONE BOG',
-  'HAT RETURNED',
+  HAT_RETURNED,
   'INTEREST ON TADPOLES',
   'SOLD A PUDDLE',
 ];
@@ -66,13 +71,17 @@ export function createLedger() {
     get shown() {
       return shown;
     },
+    /** What the wheels turn toward: the balance on its way, then at its end. */
+    get aim() {
+      return rolled > ROLL * SETTLE ? balance : shown;
+    },
     get balance() {
       return balance;
     },
 
     /** The idle loop's two entries. */
-    buyHat: () => book('ONE VERY SMALL HAT', OPENING - HAT - balance),
-    returnHat: () => book('HAT RETURNED', OPENING - balance),
+    buyHat: () => book(HAT_BOUGHT, OPENING - HAT - balance),
+    returnHat: () => book(HAT_RETURNED, OPENING - balance),
 
     spend(): Entry {
       if (balance === 0) return { item: 'INSUFFICIENT FLIES', amount: 0 };

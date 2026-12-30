@@ -20,7 +20,7 @@ interface Cue extends Omit<Wish, 'wealth'> {
   readonly does?: 'buy' | 'return' | 'wink' | 'rest';
 }
 
-const GLARE = { x: -0.01, y: -0.08, zoom: 1.75 };
+const GLARE = { x: -0.04, y: -0.06, zoom: 1.6 };
 /** Close enough to an eye that new lines are cut between the old. */
 const EYE = { x: 0.35, y: 0.24, zoom: 6 };
 const PROUD = { yaw: 0.16, pitch: 0.12, lookX: -0.1, lookY: -0.16 };
@@ -29,20 +29,21 @@ const CUES: readonly Cue[] = [
   { at: 0, ...SITTING },
   // The eye finds you first, then the head comes round
   { at: 0.12, ...SITTING, lookX: 0.95 },
-  { at: 0.4, yaw: 0.04, pitch: 0, lookX: 0, lookY: 0 },
-  { at: 1.5, yaw: 0.04, pitch: 0, lookX: 0, lookY: 0, does: 'buy' },
-  { at: 1.7, yaw: -0.42, pitch: -0.08, lookX: -0.5, lookY: -0.1 },
+  { at: 0.35, yaw: 0.04, pitch: 0, lookX: 0, lookY: 0 },
+  // It looks up at the hat, and down at what is left
+  { at: 1.3, yaw: 0.02, pitch: 0.02, lookX: -0.2, lookY: 0.5, does: 'buy' },
+  { at: 1.85, yaw: -0.42, pitch: -0.08, lookX: -0.5, lookY: -0.1 },
   // The wig has dropped, and the eye it leaves turns from the dial to you
-  { at: 2.6, yaw: -0.3, pitch: -0.1, lookX: -0.55, lookY: -0.05, view: GLARE },
-  { at: 3.2, yaw: -0.26, pitch: -0.1, lookX: 0.26, lookY: 0.1, view: GLARE },
+  { at: 2.7, yaw: -0.3, pitch: -0.1, lookX: -0.55, lookY: -0.05, view: GLARE },
+  { at: 3.25, yaw: -0.26, pitch: -0.1, lookX: 0.26, lookY: 0.1, view: GLARE },
   { at: 4.3, yaw: -0.26, pitch: -0.1, lookX: 0.26, lookY: 0.1 },
-  { at: 4.7, yaw: -0.1, pitch: 0.02, lookX: 0, lookY: 0, does: 'return' },
-  { at: 5, ...PROUD },
-  { at: 5.45, ...PROUD, view: EYE },
-  { at: 6.05, ...PROUD, lookX: -0.26, view: EYE },
-  { at: 6.4, ...PROUD },
-  { at: 6.7, ...PROUD, does: 'wink' },
-  { at: 7.2, ...SITTING, does: 'rest' },
+  { at: 4.6, yaw: -0.1, pitch: 0.02, lookX: 0, lookY: 0, does: 'return' },
+  { at: 4.9, ...PROUD },
+  { at: 5.65, ...PROUD, view: EYE },
+  { at: 6.15, ...PROUD, lookX: -0.26, view: EYE },
+  { at: 6.5, ...PROUD },
+  { at: 6.8, ...PROUD, does: 'wink' },
+  { at: 7.25, ...SITTING, does: 'rest' },
 ];
 
 export function createIdle() {

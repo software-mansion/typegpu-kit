@@ -21,6 +21,8 @@ const FRAME = { inset: 0.075, half: 0.028 };
 /** Radius of the corner ornaments, and of the dial's grip as a share of the dial. */
 const CORNER = 0.085;
 const GRIP = 0.12;
+/** How far along the dial from its grip the arrows point, in the same units. */
+const ARROW = 0.24;
 /** How much of the first ink the stamp's own hides. */
 const CLEARED = 0.86;
 /** How far the desk lies below the note, and the lamp over it. */
@@ -38,6 +40,8 @@ export const Print = d.struct({
   /** How far each key is pressed, and how much the grip is in hand. */
   pressed: d.vec2f,
   held: d.f32,
+  /** How much the arrows either side of the grip show. */
+  hint: d.f32,
 });
 
 /** Fine threads in the paper, a few to a hand's breadth. */
@@ -170,8 +174,14 @@ export function createNote(options: {
       const turn = std.atan2(away.y, away.x) - at;
       const wedge = std.abs(turn - std.round(turn / TAU) * TAU) * std.length(away) - 0.03;
       const notch = std.max(pad, -wedge);
-      const clear = cover((0.035 - pad) / pixelR);
-      second = std.mix(second, cover(-notch / pixelR), clear);
+      // Arrows either way along the dial, on a patch of bare paper
+      const side = std.abs(std.round((angle - at) / TAU) * TAU - (angle - at)) * 0.915;
+      const off = std.abs(r - 0.915);
+      const patch = sdRoundedBox2d(d.vec2f(side, off), d.vec2f(ARROW + 0.055, 0.075), 0.07);
+      const arrow = std.max(std.abs(side + off - ARROW) * 0.71 - 0.011, off - 0.055);
+      const clear = std.max(cover((0.035 - pad) / pixelR), cover(-patch / pixelR) * print.$.hint);
+      const mark = std.max(cover(-notch / pixelR), cover(-arrow / pixelR) * print.$.hint);
+      second = std.mix(second, mark, clear);
       const vein = stroke(
         (std.abs(std.fract((turn / TAU) * 9) - 0.5) * std.length(away) * (TAU / 9)) / pixelR,
         0.7,

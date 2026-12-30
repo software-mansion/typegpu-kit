@@ -3,10 +3,13 @@
 import { clock } from '@typegpu/kit';
 import { d } from 'typegpu';
 import { LOOP } from './idle.ts';
-import type { Pose } from './toad.ts';
+import { HATLESS, type Pose } from './toad.ts';
 
 /** Radians a second of its breathing: three breaths to a turn of the idle loop. */
 const BREATH = (Math.PI * 2 * 3) / LOOP;
+
+/** The hat's fall: from how high, how fast it gathers speed and how much a bounce keeps. */
+const [DROP, GRAVITY, BOUNCE] = [1.4, 17, 0.36];
 
 /** What the scene tells the sitter to do; its springs do the moving. */
 export interface Wish {
@@ -70,6 +73,8 @@ export function createSitter(start: Wish) {
   let winked = 9;
   let nextBlink = 3;
   let time = 0;
+  /** Its hat: whether it has one, how high above the wig that is and how fast it rises. */
+  const hat = { worn: false, lifted: HATLESS, speed: 0 };
   /** Seconds the wig has been too big. */
   let loose = 0;
 
@@ -79,7 +84,14 @@ export function createSitter(start: Wish) {
       temper = amount > 0 ? 1 : -1;
       noticed = 0;
       blinked = -0.5;
-      nextBlink = amount > 0 ? 2.3 : 3.1;
+      nextBlink = 3.3;
+    },
+
+    /** Drops a hat on its wig, or whips it away. */
+    wear(worn: boolean) {
+      if (worn === hat.worn) return;
+      Object.assign(hat, { worn, speed: 0 });
+      if (worn) hat.lifted = DROP;
     },
 
     /** Shuts one eye at you. */
@@ -110,6 +122,13 @@ export function createSitter(start: Wish) {
       const mouth = smile.step(clamp((wish.wealth - 0.62) * 1.5 + temper * 0.9, -1.15, 0.85), dt);
       const breath = Math.sin(time * BREATH);
 
+      hat.speed += (hat.worn ? -GRAVITY : GRAVITY) * dt;
+      hat.lifted = Math.min(hat.lifted + hat.speed * dt, HATLESS);
+      if (hat.lifted < 0) {
+        hat.lifted = 0;
+        hat.speed = hat.speed < -1 ? hat.speed * -BOUNCE : 0;
+      }
+
       const turn = yaw.step(wish.yaw, dt);
       const lift = pitch.step(wish.pitch + proud * 0.16 - cross * 0.1, dt);
       const lean = -0.05 * turn + fallen * 0.04;
@@ -125,6 +144,7 @@ export function createSitter(start: Wish) {
         gaze: d.vec2f(lookRight, lookUp),
         // The eyes stand apart until they fix on you
         splay: mix(0.12, 0.36, smooth(0.15, 0.8, Math.abs(turn))),
+        hat: hat.lifted,
         bared: smooth(0.1, 0.7, fallen),
         lids: d.vec2f(
           Math.max(mix(shut, Math.min(shut + 0.26, 1), fallen), blinkAt(winked, 0.42)),
