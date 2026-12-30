@@ -52,6 +52,8 @@ function scripted(at: number) {
 export function createPlay(events: { shoot(): void; restart(): void }) {
   let grip: { on: 'sun' | 'dial' | 'shutter'; from: number; at: number } | undefined;
   let idle = PATIENCE + 1;
+  /** Seconds since the last picture. */
+  let rested = 1;
   /** Seconds into the show, below 0 while it winds back to noon. */
   let show = 0;
   let wound = NOON;
@@ -95,15 +97,21 @@ export function createPlay(events: { shoot(): void; restart(): void }) {
     press(view: View, x: number, y: number) {
       idle = 0;
       const { shutter } = view;
-      if (!grip && Math.hypot(x - shutter.x, y - shutter.y) < shutter.r + 16) events.shoot();
+      // Some hosts send a tap after the stroke that it was
+      const again = grip !== undefined || rested < 0.4;
+      if (!again && Math.hypot(x - shutter.x, y - shutter.y) < shutter.r + 16) events.shoot();
     },
     end() {
-      if (grip?.on === 'shutter') events.shoot();
+      if (grip?.on === 'shutter') {
+        events.shoot();
+        rested = 0;
+      }
       grip = undefined;
       idle = 0;
     },
     update(dt: number, view: View, pace: number) {
       const before = idle;
+      rested += dt;
       if (!grip) idle += dt;
       play.held = grip?.on === 'shutter' ? play.held + dt : 0;
       if (idle <= PATIENCE) {

@@ -4,7 +4,7 @@ import { d, std, type TgpuUniform } from 'typegpu';
 import type { Air } from './air.ts';
 import type { Bird, createBird } from './bird.ts';
 import type { createFar } from './far.ts';
-import { plumeAt, type Plume } from './plumes.ts';
+import { plumeAt, Plume } from './plumes.ts';
 
 /** The camera, which looks along -z with its lens shifted, so that upright things stay upright. */
 export const Shot = d.struct({
@@ -212,7 +212,7 @@ export function createStage(options: {
     const front = plume.tint * (light.sun * (std.saturate(facing) / Math.PI) + ambient(n) * 0.8);
     // Lit from behind, a feather glows, most of all in front of the sun
     const ahead = std.saturate(std.dot(direction, sun));
-    const lobe = 0.24 + 0.5 * std.pow(ahead, 6) + 1.1 * std.pow(ahead, 60);
+    const lobe = 0.26 + 0.26 * std.pow(ahead, 6) + 0.5 * std.pow(ahead, 60);
     const back =
       plume.tint *
       std.sqrt(plume.tint) *
@@ -229,19 +229,23 @@ export function createStage(options: {
     const solid = hit.t > 0 && hit.t < limit;
     const direct = std.select(d.f32(0.12), d.f32(1), fine);
     let color = d.vec3f(behind);
+    const plumes = d.arrayOf(Plume, 3)([
+      plumeAt(pose.$.fans[0], from, direction, soft, 1e-4),
+      plumeAt(pose.$.fans[1], from, direction, soft, 1e-4),
+      plumeAt(pose.$.fans[2], from, direction, soft, 1e-4),
+    ]);
     for (let pass = 0; pass < 2; pass++) {
       if (pass === 1 && !solid) {
         break;
       }
       for (let i = 0; i < 3; i++) {
-        const fan = pose.$.fans[i];
-        const plume = plumeAt(fan, from, direction, soft, 1e-4);
+        const plume = plumes[i];
         const inFront = solid && plume.t < hit.t;
         if (plume.cover <= 0 || plume.t < 0 || plume.t > limit || inFront !== (pass === 1)) {
           continue;
         }
         const lit =
-          featherLight(plume, fan.normal, direction) + plume.tint * flashOn(0.6 * direct, plume.t);
+          featherLight(plume, pose.$.fans[i].normal, direction) + plume.tint * flashOn(0.6 * direct, plume.t);
         const through = color * (plume.tint * plume.tint) * 0.3;
         color = std.mix(color, lit + through, plume.cover);
       }

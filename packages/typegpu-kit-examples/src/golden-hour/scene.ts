@@ -98,17 +98,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let view = viewOf(surface.width, surface.height);
   /** What is left of the flash, and how far the camera has closed in while the shutter is held. */
   let flash = 0;
+  /** Whether the frame that comes next is the picture. */
+  let taking = false;
   let zoom = 1;
   const shoot = () => {
-    const { angle } = play;
-    const height = Math.abs(Math.asin(view.sunAt(angle).y) * (180 / Math.PI));
-    prints.take(verdictOf(angle, sitter.blinks), [
-      `${clockOf(angle)}   sun ${height.toFixed(1)}`,
-      angle < 0 ? 'below' : 'up',
-    ]);
+    taking = true;
     audio.shutter();
-    // It fires by itself in the dark
-    flash = angle < 0 ? 1 : 0;
   };
   const play = createPlay({ shoot, restart: () => prints.clear() });
   sitter.onPose = (k) => audio.pose(k);
@@ -162,6 +157,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       sitter.update(dt, play.angle);
       const posed = sitter.pose();
       pose.write(posed);
+      if (taking) {
+        taking = false;
+        const { angle: at } = play;
+        const height = Math.abs(Math.asin(view.sunAt(at).y) * (180 / Math.PI));
+        prints.take(verdictOf(at, sitter.blinks), [
+          `${clockOf(at)}   sun ${height.toFixed(1)}`,
+          at < 0 ? 'below' : 'up',
+        ]);
+        // The flash fires by itself in the dark
+        flash = at < 0 ? 1 : 0;
+      }
       const sun = view.sunAt(play.angle);
       const { aspect, tan, shift, eye, pixel } = view;
       const ahead = Math.max(-sun.z, 1e-3) * tan;

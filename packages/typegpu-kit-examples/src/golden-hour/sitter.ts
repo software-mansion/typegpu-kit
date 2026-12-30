@@ -79,7 +79,7 @@ const PROUD: Pose = {
   kneeB: [0.27, 0.36, 0.16],
   footA: [-0.12, 0.03, 0],
   footB: [0.1, 0.06, 0.22],
-  face: [0.42, 0.05, 0.05, 0],
+  face: [0.36, 0.02, 0.05, 0],
   gaze: [-0.42, -0.05],
   tail: [1.55, 0.1],
   crest: [0.95, 0.25],
@@ -97,7 +97,7 @@ const GOLDS: readonly Pose[] = [
     handA: [-0.35, 0.74, 0.24],
     elbowB: [0.72, 1.36, 0.04],
     handB: [0.98, 1.72, 0.04],
-    face: [0.5, 0.3, 0, 0],
+    face: [0.4, 0.16, 0, 0],
     gaze: [0.4, 0],
   },
   // Too beautiful to bear
@@ -183,6 +183,10 @@ export function createSitter() {
   let time = 0;
   let blinking = 0;
   let nextBlink = 2;
+  let pose = 0;
+  /** 1 as it opens its eyes at the camera, below 0 as it lowers its lids. */
+  let glance = 0;
+  let glancing = 0;
 
   const sitter = {
     /** Called as it strikes a pose, with which one. */
@@ -200,11 +204,13 @@ export function createSitter() {
       if (mood === 'gold') {
         const before = Math.floor(gold / HOLD);
         gold = gold < 0 ? 0 : gold + dt;
-        const pose = Math.floor(gold / HOLD);
-        if (gold === 0 || pose !== before) sitter.onPose(pose);
-        goal = POSES.gold[pose % POSES.gold.length]!;
-        stiff = 170;
-        damp = 14;
+        const count = Math.floor(gold / HOLD);
+        if (gold === 0 || count !== before) sitter.onPose(count);
+        pose = count % POSES.gold.length;
+        goal = POSES.gold[pose]!;
+        // It snaps out of the heat, and moves from pose to pose with more grace
+        stiff = gold < 0.6 ? 430 : 150;
+        damp = gold < 0.6 ? 25 : 15;
       } else {
         gold = -1;
         // Between two moods it is in between
@@ -227,6 +233,11 @@ export function createSitter() {
           now[k]! += speed[k]! * step;
         }
       }
+      // A look at whoever holds the camera, and then the lids come down
+      const into = (gold % HOLD) / HOLD;
+      if (gold < 0 || pose === 2) glance = 0;
+      else glance = into > 0.22 && into < 0.55 ? 1 : into < 0.8 ? -0.7 : 0;
+      glancing += (glance - glancing) * (1 - Math.exp(-dt * 16));
       nextBlink -= dt;
       if (nextBlink < 0) nextBlink = 1.7 + (Math.sin(time * 37) + 1) * 0.9;
       blinking = Math.max(1 - Math.abs(nextBlink - 0.1) / 0.1, 0);
@@ -278,7 +289,7 @@ export function createSitter() {
         size: vec(size),
         bend: vec(at('bend')),
         head: vec(head),
-        lid: Math.min(Math.max(upper, blinking), 1),
+        lid: Math.min(Math.max(upper - glancing * 0.26, blinking), 1),
         low,
         beak: Math.max(beak, 0) * (1 + 0.25 * melt * Math.sin(time * 9)),
         melt: Math.max(melt, 0),

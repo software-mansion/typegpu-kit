@@ -6,9 +6,9 @@ const AWAY = 5.2;
 const EYE = 0.92;
 const TALLEST = 800;
 const NARROWEST = 520;
-/** The angle up to which the icon sits right on the sun. */
-const EXACT = 14;
-const TOP = 0.9;
+/** How high in the picture the icon still sits right on the sun, and where noon is. */
+const EXACT = 0.8;
+const TOP = 0.93;
 
 export type View = ReturnType<typeof viewOf>;
 
@@ -31,11 +31,11 @@ export function viewOf(width: number, height: number, zoom = 1) {
 
   const exact = (angle: number) =>
     Math.tan((angle * Math.PI) / 180) / Math.cos(azimuth) / tan + shift;
+  const highest = (Math.atan((EXACT - shift) * tan * Math.cos(azimuth)) * 180) / Math.PI;
   /** Height of the icon, from -1 to 1: on the sun while it is low, and squeezed in above that. */
   const rise = (angle: number) => {
-    if (angle > EXACT) {
-      const low = exact(EXACT);
-      return low + Math.max(TOP - low, 0.2) * ((angle - EXACT) / (NOON - EXACT)) ** 0.7;
+    if (angle > highest) {
+      return EXACT + (TOP - EXACT) * ((angle - highest) / (NOON - highest)) ** 0.7;
     }
     if (angle > 0) return exact(angle);
     const down = angle / NIGHT;

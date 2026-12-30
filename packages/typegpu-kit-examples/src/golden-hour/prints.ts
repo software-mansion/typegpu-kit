@@ -172,18 +172,18 @@ export function createPrints(root: TgpuRoot, font: Font, picture: Picture) {
         cell,
       });
       const { verdict, stamp } = waiting;
-      words.write(0, verdict, { em: 50, tracking: -0.02, align: 'left' });
-      const { width } = words.write(1, stamp[0], { em: 27, align: 'left' });
+      words.write(0, verdict, { em: 63, tracking: -0.03, align: 'left' });
+      const { width } = words.write(1, stamp[0], { em: 25, align: 'left' });
       // The font has no degree sign
       words.write(2, 'o', { em: 17, align: 'left' });
-      words.write(3, stamp[1], { em: 27, align: 'left' });
+      words.write(3, stamp[1], { em: 25, align: 'left' });
       const x = cell * CARD.x + MARGIN + 4;
       const color = d.vec4f(0.36, 0.31, 0.3, 1);
       words.labels.patch({
-        0: { position: [x, 553, 0], color: d.vec4f(0.05, 0.04, 0.05, 1) },
-        1: { position: [x, 602, 0], color },
-        2: { position: [x + width + 2, 594, 0], color },
-        3: { position: [x + width + 21, 602, 0], color },
+        0: { position: [x, 558, 0], color: d.vec4f(0.05, 0.04, 0.05, 1) },
+        1: { position: [x, 610, 0], color },
+        2: { position: [x + width + 2, 602, 0], color },
+        3: { position: [x + width + 20, 610, 0], color },
       });
       exposing.record(frame, { clear: false });
       waiting = undefined;

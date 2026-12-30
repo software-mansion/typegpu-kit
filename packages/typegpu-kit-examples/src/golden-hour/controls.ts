@@ -150,7 +150,7 @@ export function createControls(root: TgpuRoot, font: Font) {
     state,
     update(dt: number, view: View, play: ReturnType<typeof createPlay>, face: { x: number; y: number }, gold: boolean, asleep: boolean, points: number) {
       const near = (rate: number) => 1 - Math.exp(-dt * rate);
-      const follow = first ? 1 : near(9);
+      const follow = first ? 1 : near(gold ? 20 : 10);
       first = false;
       state.focus.x += (face.x - state.focus.x) * follow;
       state.focus.y += (face.y - state.focus.y) * follow;
@@ -220,7 +220,7 @@ export function createControls(root: TgpuRoot, font: Font) {
           0,
         );
         const seen = Math.min(t * 5, 1) * (1 - t) * 1.5 * state.asleep;
-        labels[CLOCK + 1 + k] = { position: place, color: d.vec4f(1, 0.94, 0.86, Math.min(seen, 1)) };
+        labels[CLOCK + 1 + k] = { position: place, color: d.vec4f(1, 0.66, 0.02, Math.min(seen * 1.6, 1)) };
       }
       words.labels.patch(labels);
     },

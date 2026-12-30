@@ -47,7 +47,7 @@ const smin = (a: number, b: number, k: number) => {
 const stick = (p: d.v3f, a: d.v3f, b: d.v3f, thick: number, thin: number) => {
   'use gpu';
   const along = b - a;
-  const h = std.saturate(std.dot(p - a, along) / std.dot(along, along));
+  const h = std.saturate(std.dot(p - a, along) / std.max(std.dot(along, along), 1e-8));
   return std.length(p - a - along * h) - std.mix(thick, thin, h);
 };
 

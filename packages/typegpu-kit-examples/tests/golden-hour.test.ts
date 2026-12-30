@@ -21,10 +21,12 @@ test('the little sun lies on the real one while it is in the picture', () => {
     [390, 844],
   ] as const) {
     const framed = viewOf(width, height);
-    const sun = framed.sunAt(6);
-    const at = framed.project(sun.x * 1e6, sun.y * 1e6, sun.z * 1e6);
-    expect(at.x).toBeCloseTo(framed.rail.x, 0);
-    expect(at.y).toBeCloseTo(framed.rail.yOf(6), 0);
+    for (const angle of [1, 6, 11, 15]) {
+      const sun = framed.sunAt(angle);
+      const at = framed.project(sun.x * 1e6, sun.y * 1e6, sun.z * 1e6);
+      expect(at.x).toBeCloseTo(framed.rail.x, 0);
+      expect(at.y).toBeCloseTo(framed.rail.yOf(angle), 0);
+    }
   }
 });
 
@@ -56,6 +58,8 @@ test('time waits while the shutter is held, and letting go takes one picture', (
   expect(play.held).toBeGreaterThan(3.9);
   play.press(view, x, y);
   play.end();
+  // As the native host orders them
+  play.press(view, x, y);
   expect(events.shoot).toHaveBeenCalledOnce();
 });
 

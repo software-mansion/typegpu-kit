@@ -13,7 +13,7 @@ import { createTables, LIFT, RINGS, TILE } from './tables.ts';
 
 const SEEN_SIZE = d.vec2f(128, 256);
 const SEEN_STEPS = 56;
-const LIGHT_STEPS = 24;
+const LIGHT_STEPS = 14;
 /** Directions round the horizon that light is gathered from. */
 const SPOKES = 12;
 /** The camera's key, and how far it follows the light: 1 would make every hour as bright. */

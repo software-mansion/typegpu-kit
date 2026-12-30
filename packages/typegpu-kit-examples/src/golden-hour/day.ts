@@ -42,7 +42,7 @@ export function moodAt(angle: number): Mood {
 export function verdictOf(angle: number, blink: boolean) {
   const mood = moodAt(angle);
   if (mood === 'gold') return blink ? 'Blinked.' : 'Perfect.';
-  return { harsh: 'Too harsh.', melted: 'Melted.', late: 'Just missed it.', asleep: 'Asleep.' }[
+  return { harsh: 'Too harsh.', melted: 'Melted.', late: 'Just missed it.', asleep: 'Do not disturb.' }[
     mood
   ];
 }
