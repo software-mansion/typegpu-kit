@@ -60,7 +60,7 @@ const engineSpace = (p: d.v3f, x: number) => {
 const engine = (q: d.v3f) => {
   'use gpu';
   const across = std.length(q.yz);
-  const along = (q.x - NACELLE.lip) / (NACELLE.end - NACELLE.lip);
+  const along = std.max((q.x - NACELLE.lip) / (NACELLE.end - NACELLE.lip), 0);
   // Fullest a third of the way back, with a rounded lip
   const body =
     NACELLE.radius * (1 - 0.32 * std.pow(std.abs(along - 0.3), 2) - 0.05 * std.exp(-along * 22));
@@ -233,6 +233,7 @@ export function createFittings(root: TgpuRoot) {
         const turn = std.atan2(q.y, q.x) + guest.$.fan;
         const blade = std.fract((turn / (2 * Math.PI)) * BLADES + r * 1.1);
         base = d.vec3f(0.05 + 0.2 * blade * blade) * std.smoothstep(0.75, 0.3, r);
+        base = std.mix(base, d.vec3f(0.12, 0.12, 0.14), std.smoothstep(0.17, 0.16, r));
         // The white swirl painted on a spinner
         const swirl = std.fract(turn / (2 * Math.PI) + r * 4);
         const paint =
@@ -246,7 +247,7 @@ export function createFittings(root: TgpuRoot) {
           std.abs(p.x - middle - 0.75),
           std.abs(std.fract(-p.z * 0.42) - 0.5) * 2,
         );
-        base *= 0.72 + 0.28 * std.smoothstep(0.004, 0.02, line);
+        base *= 0.36 + 0.14 * std.smoothstep(0.004, 0.02, line);
       }
       if (what === FUR) {
         base = std.mix(d.vec3f(0.085, 0.045, 0.12), d.vec3f(0.62, 0.36, 0.6), std.sqrt(rim) * 0.8);

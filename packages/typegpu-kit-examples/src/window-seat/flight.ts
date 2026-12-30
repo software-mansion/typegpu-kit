@@ -15,6 +15,7 @@ const SHOW = {
   back: 0.95,
   wave: 1.1,
   bank: 1.9,
+  bill: 2,
   buy: 3.3,
   hide: 5.9,
   peep: 6.6,
@@ -38,6 +39,8 @@ const VIEWS = [
   'SUNSET, BILLED BY THE SECOND',
   'SHARED WITH ONE OTHER PASSENGER',
 ];
+
+const nameOf = (index: number) => `${OFFERS[index]!.seat}  ${VIEWS[index]!}`;
 
 const smooth = (from: number, to: number, x: number) => {
   const t = Math.min(Math.max((x - from) / (to - from), 0), 1);
@@ -91,18 +94,21 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
       ? { x: -0.06, y: 0.13, height: Math.max(1.45, 2.95 / aspect), yaw: 0.2 }
       : {
           // A phone shows two windows at a time, so it walks the row
-          x: xOf(0) + (xOf(WINDOWS - 1) - xOf(0)) * smooth(SHOW.back, SHOW.buy, show),
+          x: xOf(0) + (xOf(WINDOWS - 1) - xOf(0)) * smooth(SHOW.back, SHOW.buy - 0.4, show),
           y: 0.06,
           height: 1.6,
           yaw: 0.24,
         };
   const seat = (index: number): Shot => ({ ...near(), x: xOf(index) + 0.02, yaw: 0.1 });
 
+  const price = (index: number) =>
+    OFFERS[index]!.price + (index === SUNSET ? Math.floor(meter * 3) * 7 : 0);
+
   const buy = (index: number) => {
     sold = index;
     parted.last = index;
     sale = 0;
-    words = 'WINDOW SEAT CONFIRMED';
+    words = `WINDOW SEAT CONFIRMED  $${price(index)}`;
     sounds.chime('buy');
   };
 
@@ -111,6 +117,7 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
     show += dt;
     const passed = (beat: number) => before <= beat && show > beat;
     if (before === 0) shades.set(DAWN, true);
+    if (passed(SHOW.bill)) words = nameOf(SUNSET);
     if (passed(SHOW.hide)) shades.set(DUSK, false);
     if (passed(SHOW.peep)) shades.set(DUSK, true);
     if (passed(SHOW.ajar)) shades.peek(DAWN, AJAR);
@@ -146,6 +153,9 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
     },
     /** Where window `index` is now. */
     windowX: (index: number) => xOf(index) + parted.slides[index > parted.last ? 1 : 0]!,
+    /** Where the plaque of seat `index` is now: the last one sold stays with its seat. */
+    plaqueX: (index: number) =>
+      index === parted.last ? xOf(index) : xOf(index) + parted.slides[index > parted.last ? 1 : 0]!,
     get sold() {
       return sold;
     },
@@ -162,8 +172,7 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
       return sale < SALE.end;
     },
     /** Euros a window costs by now: the sunset is billed as you watch it. */
-    price: (index: number) =>
-      OFFERS[index]!.price + (index === SUNSET ? Math.floor(meter * 3) * 7 : 0),
+    price,
     get time() {
       return time;
     },
@@ -176,7 +185,7 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
       return idle < PATIENCE;
     },
     tell(index: number) {
-      if (sale >= SALE.end) words = `${OFFERS[index]!.seat}  ${VIEWS[index]!}`;
+      if (sale >= SALE.end) words = nameOf(index);
     },
     buy,
     widen(by: number) {
@@ -231,7 +240,7 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
       roll.step(steer.roll + drift, dt);
       heading.step(steer.heading + Math.sin(time * 0.31) * 0.012, dt);
 
-      if (shades.isOpen(SUNSET)) meter += dt;
+      meter += dt * shades.openness(SUNSET);
       // Whoever is on the wing moves only while nobody can see
       const shut = shades.all[DUSK]!.edge <= SHUT + 0.002;
       if (shut && !guestShut) {
@@ -241,8 +250,11 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
       guestShut = shut;
 
       let to: Shot;
-      if (sale > SALE.slide * 0.6 && sale < SALE.end) to = seat(sold);
-      else if (idle < PATIENCE) to = chosen;
+      if (sale > SALE.slide * 0.6 && sale < SALE.end) {
+        // A narrow picture has no room for the joke and the neighbour, so it turns to each in time
+        const next = idle >= PATIENCE && aspect < 1 && show > SHOW.hide - 0.3;
+        to = seat(next ? DUSK : sold);
+      } else if (idle < PATIENCE) to = chosen;
       else to = show > SHOW.back && show < SHOW.buy + 1 ? wide() : near();
       const pace = clock.ease(dt, time < 0.01 ? 1e3 : idle < PATIENCE ? 7 : 2.6);
       const sway = Math.sin(time * 0.43) * 0.02;

@@ -42,6 +42,10 @@ export function createShades(clicked: (index: number, open: boolean, force: numb
       all[index]!.held = true;
       all[index]!.speed = 0;
     },
+    /** Lets go of a held shade without deciding where it runs. */
+    drop(index: number) {
+      all[index]!.held = false;
+    },
     /** Drags a held shade's edge to `edge` over `dt` seconds. */
     pull(index: number, edge: number, dt: number) {
       const shade = all[index]!;

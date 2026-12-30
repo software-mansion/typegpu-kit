@@ -12,7 +12,15 @@ export interface GlassOptions {
 
 /** What the pane adds in xyz, and the share of the view it lets by in w. */
 export function createGlass({ sample }: GlassOptions) {
-  return (q: d.v2f, sunSpot: d.v2f, sun: d.v3f, sky: d.v3f, frost: number, out: number) => {
+  return (
+    pane: number,
+    q: d.v2f,
+    sunSpot: d.v2f,
+    sun: d.v3f,
+    sky: d.v3f,
+    frost: number,
+    out: number,
+  ) => {
     'use gpu';
     const from = q - sunSpot;
     const away = std.length(from);
@@ -26,17 +34,16 @@ export function createGlass({ sample }: GlassOptions) {
     const veil = 1 / (1 + away * away * 34);
     let added = sun * (scratch * near * (0.2 + patch) * 0.13 + veil * 0.004);
 
-    // Frost feathers out of the hole and up from the bottom edge
+    // Frost grows from the hole and up from the bottom edge, in a shape of its own on each pane
     const r = std.length((q - d.vec2f(0, HOLE)) * d.vec2f(1, 1.15));
-    const spoke = std.atan2(q.y - HOLE, q.x);
     const feather =
-      sample(d.vec3f(spoke * 1.1, r * 1.6, 0.5)).x * 0.6 + sample(d.vec3f(q * 7, 0.1)).y * 0.55;
+      sample(d.vec3f(q * 3.1, pane * 0.17)).x * 0.75 + sample(d.vec3f(q * 9, pane * 0.31)).y * 0.4;
     const reach = 0.13 * frost;
     const grown = std.smoothstep(reach, reach * 0.12, r + (0.62 - feather) * 0.24 * frost);
     const rimmed =
       std.smoothstep(-0.075 * frost, 0, out + (feather - 0.72) * 0.11) *
       std.smoothstep(0.1, -0.28, q.y);
-    const crystal = 0.45 + 0.9 * sample(d.vec3f(q * 19, 0.8)).y;
+    const crystal = 0.35 + 1.1 * sample(d.vec3f(q * 23, 0.8)).y;
     const ice = std.saturate((grown + rimmed * 0.7) * crystal) * std.saturate(frost * 3);
     added += (std.min(sky, d.vec3f(0.2)) * 0.85 + sun * (0.02 + 0.09 * near)) * (ice * 0.62);
     let kept = 1 - ice * 0.72;

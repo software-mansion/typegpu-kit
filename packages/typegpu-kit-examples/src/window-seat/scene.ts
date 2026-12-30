@@ -40,9 +40,9 @@ const LETTER = 0.053;
 const SPEED = 0.9;
 /** Where the guest sits each time the shade opens: out on the wing, near, and at the glass. */
 const SEATS = [
-  { seat: [0, -0.42, -5], size: 1.15 },
+  { seat: [0, -0.33, -7.4], size: 0.92 },
   { seat: [0, -0.36, -1.9], size: 0.95 },
-  { seat: [0, -0.2, -0.5], size: 0.6 },
+  { seat: [-0.02, -0.31, -0.42], size: 0.68 },
 ] as const;
 
 /** Puts back the depth and colour AgX holds off, over its smooth roll into white. */
@@ -148,6 +148,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let flown = 0;
   let baked = false;
   let sunsMoved = true;
+  let shownSun = values.sun;
   let strike = 0;
   let strikes = 0;
   let nextStrike = 0.6;
@@ -212,7 +213,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       sound: {},
     },
     write() {
-      sunsMoved = true;
+      sunsMoved ||= values.sun !== shownSun;
       sounds.on = values.sound;
     },
   };
@@ -238,7 +239,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const eye = flight.shot.x - lean * (flight.shot.height / LENS);
       const inView = (window: number, away: number, share: number) => {
         const slope = (flight.windowX(window) - eye) / (flight.shot.height / LENS);
-        return Math.min(Math.max(slope * away * share, -1), 5);
+        return Math.min(Math.max(slope * away * share, -1), 6);
       };
       const wing = inView(DUSK, 5, 1);
       const along = inView(DUSK, -seat.seat[2], 1) + seat.seat[0];
@@ -249,7 +250,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         blink: Math.max(0, 1 - Math.abs((t % 3.7) - 3.55) * 12),
         wave: flight.stage === 0 ? 0.5 - 0.5 * Math.cos(Math.min((t % 6) * 1.5, Math.PI * 2)) : 0.9,
         swing: Math.sin(t * 9),
-        wing: wing + 0.35,
+        wing: flight.stage === 0 ? along - 0.5 : wing + 1.1,
         engine: inView(ENGINE, 4.4, 0.85) + 0.1,
         fan: -t * 9,
       });
@@ -296,9 +297,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           OFFERS.map((o) => ({ sun: sunOf(o.height + values.sun * 9, 0)[1], haze: o.haze })),
         );
         air.record(compute);
+        meter.record(compute);
         sunsMoved = false;
+        shownSun = values.sun;
       }
-      meter.record(compute);
       compute.end();
 
       const low = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.clouds.view } });

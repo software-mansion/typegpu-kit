@@ -1,7 +1,7 @@
 import type { cameras } from '@typegpu/kit';
 import type { Pointing } from '../contract.ts';
 import { WINDOWS } from './atmosphere.ts';
-import { HALF, PITCH, PLAQUE } from './shape.ts';
+import { HALF, PLAQUE } from './shape.ts';
 import type { Flight } from './flight.ts';
 import type { Sounds } from './audio.ts';
 import type { Shades } from './shades.ts';
@@ -16,13 +16,8 @@ type Grip =
   | { readonly kind: 'shade'; readonly index: number; readonly lead: number }
   | { readonly kind: 'plane' | 'wall'; x: number; y: number };
 
-const seatAt = (x: number) => {
-  const index = Math.floor(x / PITCH) + WINDOWS / 2;
-  return index < 0 || index >= WINDOWS ? -1 : index;
-};
-
 export interface TouchOptions {
-  readonly camera: cameras.CustomCamera;
+  readonly camera: Pick<cameras.CustomCamera, 'rayAt'>;
   readonly shades: Shades;
   readonly flight: Flight;
   readonly sounds: Sounds;
@@ -51,6 +46,14 @@ export function createTouch({ camera, shades, flight, sounds, aspect }: TouchOpt
     return -1;
   };
 
+  const onPlaque = (x: number, y: number) => {
+    if (Math.abs(y - PLAQUE.y) > PLAQUE.half.y + 0.02) return -1;
+    for (let i = 0; i < WINDOWS; i++) {
+      if (Math.abs(x - flight.plaqueX(i)) < PLAQUE.half.x + 0.02) return i;
+    }
+    return -1;
+  };
+
   const drop = () => {
     if (grip?.kind === 'shade') {
       shades.release(grip.index);
@@ -71,9 +74,12 @@ export function createTouch({ camera, shades, flight, sounds, aspect }: TouchOpt
       const [x, y] = onWall(px, py);
       sounds.open();
       flight.touch();
-      if (Math.abs(y - PLAQUE.y) < PLAQUE.half.y + 0.02) {
-        const seat = seatAt(x);
-        if (seat >= 0 && !flight.selling) flight.buy(seat);
+      // Hosts start a stroke before they know it is a tap, so its end must not move the shade
+      if (grip?.kind === 'shade') shades.drop(grip.index);
+      grip = undefined;
+      const seat = onPlaque(x, y);
+      if (seat >= 0) {
+        if (!flight.selling) flight.buy(seat);
         return;
       }
       const index = inWindow(x, y);

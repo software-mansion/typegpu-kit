@@ -79,7 +79,7 @@ export function createPicture(root: TgpuRoot, options: PictureOptions) {
     const clear = std.saturate(through / std.max(beyond, d.vec3f(1e-3)));
     if (index === AURORA) {
       const towns = std.smoothstep(0.48, 0.78, weather.sample(d.vec3f(flat.x, 5, flat.y) / 110).z);
-      const far = std.exp(-t * 0.0045);
+      const far = std.exp(-t * 0.0062);
       // Lamps on a grid that coarsens with distance and slant, so each stays a round pixel or two
       const wide = t * 0.0046;
       const size = std.exp2(std.floor(std.log2(d.vec2f(wide, wide / std.max(slant, 0.02)))));
@@ -157,8 +157,6 @@ export function createPicture(root: TgpuRoot, options: PictureOptions) {
     } else {
       const dark = std.saturate(1 - std.dot(color, d.vec3f(1.4)));
       color += star.xyz * (star.w * dark * dark * std.smoothstep(-0.03, 0.12, dir.y) * 1.3);
-      // Airglow: a thin green shell over the night's horizon
-      color += view.glow * (light.exposure * (0.25 + 1.1 * std.exp(-std.abs(dir.y - 0.02) * 24)));
       const side = std.normalize(std.cross(view.sun, d.vec3f(0, 1, 0)));
       const lift = std.cross(side, view.sun);
       const low = std.smoothstep(0.1, -0.02, view.sun.y);
@@ -170,6 +168,9 @@ export function createPicture(root: TgpuRoot, options: PictureOptions) {
         color += shown * ((0.45 + 0.55 * limb) * 9 * std.smoothstep(1.03, 0.97, r));
       }
     }
+    // Airglow: a thin green shell over the night's horizon, and the haze that hides the line
+    const shell = 0.25 + 1.1 * std.exp(-std.abs(dir.y - 0.02) * 24);
+    color += view.glow * (light.exposure * shell * std.smoothstep(-0.13, -0.05, dir.y));
     // Forward haze round the sun, wider than the tables resolve
     const near = std.saturate(std.dot(dir, view.sun));
     color +=
@@ -206,7 +207,15 @@ export function createPicture(root: TgpuRoot, options: PictureOptions) {
         ray.origin.xy - view.sunIn.xy * ((ray.origin.z - PANE) / view.sunIn.z) - d.vec2f(view.x, 0),
         view.sunIn.z < -0.03,
       );
-      const pane = glass(q, spot, light.sun, light.sky, room.cabin.$.frost, opening(q));
+      const pane = glass(
+        d.f32(index),
+        q,
+        spot,
+        light.sun,
+        light.sky,
+        room.cabin.$.frost,
+        opening(q),
+      );
       color = outside(index, uv, d.vec3f(q, PANE), ray.direction, starlight) * pane.w + pane.xyz;
       // The gap between the sheets darkens the view at its edge
       color *= std.mix(
