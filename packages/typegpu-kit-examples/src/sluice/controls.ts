@@ -13,16 +13,20 @@ const SLIDE = 11;
 /** Slider value under which every notch is behind the puck. */
 const SHUT = 0.08;
 /** Thirst of the stone in rows the water reaches, in rows it doesn't, and after a flood. */
-const THIRST = { fed: 1, cut: 9, after: 26 };
+const THIRST = { fed: 0.35, cut: 9, after: 26 };
 /** Seconds the dam stays open, and the page takes to dry behind the flood. */
 const FLOOD = { open: 0.95, over: 1.7, dry: 4.2 };
-/** Level of the reservoir over the stone, and in a flood, in page units. */
-const LEVEL = { calm: -0.045, flood: 0.17 };
+/**
+ * Level of the reservoir over the stone, in page units: behind a shut gate, which builds up a head,
+ * while it runs, and in a flood. `settles` is how fast it comes down once the gate opens.
+ */
+const LEVEL = { held: -0.035, runs: -0.076, flood: 0.17, settles: 0.3 };
 
 export function createControls() {
   const goals: Values = [...OPENING];
   const shown: Values = [...OPENING];
   let flooded = Infinity;
+  let level = LEVEL.held;
 
   /** Whether row `k` lets water through to its own channels. */
   const open = (k: number) =>
@@ -59,6 +63,8 @@ export function createControls() {
         const passes = k === REFRESH ? FLOOD.open : 0.45 + k * 0.28;
         if (before < passes && flooded >= passes) goals[k] = OPENING[k]!;
       }
+      const rest = goals[REFRESH] > 0.5 ? LEVEL.runs : LEVEL.held;
+      level += (rest - level) * clock.ease(dt, LEVEL.settles);
       const pull = clock.ease(dt, SLIDE);
       for (let k = 0; k < ROWS; k++) shown[k] = shown[k]! + (goals[k]! - shown[k]!) * pull;
     },
@@ -76,7 +82,7 @@ export function createControls() {
       return fed(k) ? THIRST.fed : THIRST.cut;
     },
     get level() {
-      return flooded < FLOOD.open ? LEVEL.flood : LEVEL.calm;
+      return flooded < FLOOD.open ? LEVEL.flood : level;
     },
   };
 }

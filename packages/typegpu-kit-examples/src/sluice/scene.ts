@@ -21,11 +21,12 @@ import type { Settings } from '../settings.ts';
 import { createAudio } from './audio.ts';
 import { createControls } from './controls.ts';
 import { createDirector } from './director.ts';
-import { createGauges } from './gauges.ts';
+import { createGarden } from './garden.ts';
+import { createGauges, POND } from './gauges.ts';
 import { createGrain } from './grain.ts';
 import { createGrowth } from './growth.ts';
 import { BASE, DROP, plan as planPage, ROWS, type Plan } from './layout.ts';
-import { createPlants } from './plants.ts';
+import { drawPlants } from './plants.ts';
 import { createProps } from './props.ts';
 import { createRelief } from './relief.ts';
 import { createStone } from './stone.ts';
@@ -84,7 +85,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const water = createWater(root, stone);
   const growth = createGrowth(root, stone, water);
   const relief = createRelief(root, { stone, growth, grain, seconds, fill });
-  const garden = createPlants(root, { stone, water, growth, seconds, fill });
+  const garden = createGarden(root, stone, water, growth);
+  const plants = drawPlants(stone, garden, seconds, fill);
   const props = createProps(root);
   const gauges = createGauges(root, stone, water);
   const audio = createAudio();
@@ -108,8 +110,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       label: 'page',
     })
     .pipe(fill);
-  scene.add(relief.drawing, ...garden.drawings, props.renderer, relief.table);
-  light.shadow!.add(relief.drawing, ...garden.drawings, props.renderer);
+  scene.add(relief.drawing, ...plants, props.renderer, relief.table);
+  light.shadow!.add(relief.drawing, ...plants, props.renderer);
   const glow = bloom.create(root, { source: screen.hdr, settings: { threshold: 1.1, knee: 0.4 } });
   const final = finish.create(root, {
     format: surface.format,
@@ -182,7 +184,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const ray = { origin: [0, 0, 0], direction: [0, 0, 0] };
   /** The place on the page under a point of the picture. */
   const under = (x: number, y: number) => {
-    view.rayAt(x * surface.width, y * surface.height, ray);
+    view.rayAt(x, y, ray);
     const hit = cameras.hitHeight(ray, BASE + DROP * 2, spot);
     return hit ? ([spot[0] + page.width / 2, spot[2] + page.height / 2] as const) : undefined;
   };
@@ -210,7 +212,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       screen.fit();
       fit();
       const steps = sim.update(frame.dt);
-      director.update(frame.dt);
+      director.update(frame.dt, gauges.at(POND) > 0.05);
       controls.update(frame.dt);
       seconds.write(sim.time);
 
@@ -226,7 +228,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         pucks,
         thirst,
         pour: director.pour,
-        level: controls.level * values.spring,
+        level: controls.level + (values.spring - 1) * 0.06,
         flood: controls.flooding ? 1 : 0,
       });
       growth.pace.write(
@@ -253,6 +255,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       for (let k = 0; k < ROWS; k++) running += Math.min(1, gauges.at(k) / 0.12) / ROWS;
       audio.follow(running, controls.flooding, values.sound);
       props.update(frame.dt, page, controls, gauges, sim.time);
+      view.goal.yaw = values.sway ? Math.sin(sim.time * 0.31) * 0.045 : 0;
       view.update(frame.dt);
       light.shadow!.record(frame);
       scene.record(frame);

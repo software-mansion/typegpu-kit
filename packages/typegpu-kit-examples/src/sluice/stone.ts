@@ -29,7 +29,7 @@ const WALL = 3.5;
 export const CORNER = 0.42;
 /** Depth of the title's letters and of the labels'. */
 const DEEP = 0.21;
-const SHALLOW = 0.145;
+const SHALLOW = 0.205;
 const LETTERS = 32;
 
 export const gridKernel = tgpu.computeFn({

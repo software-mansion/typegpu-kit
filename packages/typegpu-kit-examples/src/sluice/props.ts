@@ -1,11 +1,13 @@
-// What stands on the page and moves: the glazed pucks, and the plane
+// What stands on the page and moves: the glazed pucks, the plane and the frog
 
 import { instances, meshPool } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import { d, std, type TgpuRoot } from 'typegpu';
 import type { Controls } from './controls.ts';
-import type { Gauges } from './gauges.ts';
+import { POND, type Gauges } from './gauges.ts';
 import { AIRPLANE, ROWS, terraceOf, type Plan } from './layout.ts';
+import { createShapes } from './figure.ts';
+import { createFrog, FROG_PARTS } from './frog.ts';
 import { createPlane, PLANE_PARTS } from './plane.ts';
 
 const PORCELAIN = [0.8, 0.77, 0.7] as const;
@@ -29,16 +31,17 @@ const pebble = meshes.parametric(
 
 export function createProps(root: TgpuRoot) {
   const pool = meshPool.create(root);
-  const things = instances.create(root, pool, { capacity: ROWS + PLANE_PARTS });
+  const things = instances.create(root, pool, { capacity: ROWS + PLANE_PARTS + FROG_PARTS });
   const puck = pool.add(pebble);
   const pucks = Array.from({ length: ROWS }, () =>
     things.add(puck, { color: [...PORCELAIN], roughness: 0.14 }),
   );
-  const plane = createPlane(things, pool);
+  const shapes = createShapes(pool);
+  const plane = createPlane(things, shapes);
+  const frog = createFrog(things, shapes);
 
   return {
     renderer: things.renderer(),
-    plane,
     update(dt: number, plan: Plan, controls: Controls, gauges: Gauges, seconds: number) {
       pucks.forEach((id, k) => {
         const [x, y] = controls.puck(plan, k);
@@ -50,6 +53,7 @@ export function createProps(root: TgpuRoot) {
       });
       const flows = controls.fed(AIRPLANE) ? gauges.at(AIRPLANE) : 0;
       plane.update(dt, plan, flows, seconds);
+      frog.update(dt, plan, gauges.at(POND), seconds);
     },
   };
 }

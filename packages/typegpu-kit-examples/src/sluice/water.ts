@@ -19,8 +19,8 @@ const CAP = 0.24;
 /** Most of its water that a cell lets go in a step. */
 const YIELD = 0.85;
 /** Flow kept from step to step, and the depth at which the bed holds back half of it. */
-const GLIDE = 0.994;
-const CLING = 0.0016;
+const GLIDE = 0.996;
+const CLING = 0.0008;
 /** Depth a dry bed takes in a second, and the share it takes of what stands on it. */
 const SOAK = 0.0075;
 const SEEP = 0.05;

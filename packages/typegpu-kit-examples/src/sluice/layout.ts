@@ -40,7 +40,7 @@ export const Channel = d.struct({
 /** A carved trough or a raised plaque, with `depth` below 0. */
 export const Trough = d.struct({ center: d.vec2f, half: d.vec2f, radius: d.f32, depth: d.f32 });
 export const CHANNELS = 80;
-export const TROUGHS = 10;
+export const TROUGHS = 12;
 
 /** Height of the terrace of row `k`, at its middle. */
 export const terraceOf = (k: number) => BASE + DROP * (ROWS - 1 - k) - TILT / 2;
@@ -65,7 +65,7 @@ export const Page = d.struct({
   /** Middle and half size of the button in the header. */
   plaque: d.vec4f,
   /** Where the stream comes over each row's lip. */
-  lips: d.arrayOf(d.vec4f, ROWS),
+  lips: d.arrayOf(d.vec4f, ROWS + 1),
 });
 
 export type V2 = readonly [number, number];
@@ -103,17 +103,20 @@ export function plan(aspect: number, font: Font) {
   const header = mix(1.95, 2.1, wide);
   const row = (height - header - 0.32) / ROWS;
 
-  const spine = 0.29 * unit;
-  const thin = 0.14 * unit;
+  /** A phone's page is longer, so its stream is wider for its size. */
+  const stream = mix(1.25, 1, wide) * unit;
+  const spine = 0.29 * stream;
+  const thin = 0.14 * stream;
   /** Narrow sills at the lips hold the water back, so that a row fills before it spills. */
-  const sill = 0.25 * unit;
-  const shallow = 0.19;
-  const step = 0.19;
+  const sill = 0.34 * stream;
+  const shallow = 0.225;
+  const step = 0.12;
   const chute = 0.22;
   const channels: ChannelInput[] = [];
   const troughs: TroughInput[] = [];
   const texts: Written[] = [];
-  const cut = (half: number, ...points: V2[]) => dig(half, half === sill ? step : chute, points);
+  const cut = (half: number, ...points: V2[]) =>
+    dig(half, half === sill ? step : half === thin ? shallow + 0.015 : chute, points);
   const dig = (half: number, depth: number, points: readonly V2[]) => {
     for (let i = 1; i < points.length; i++) {
       const [a, b] = [points[i - 1]!, points[i]!];
@@ -162,8 +165,10 @@ export function plan(aspect: number, font: Font) {
   carve(TITLE, left - 0.02, shore, title);
   const canal = shore + 0.07 * title;
   dig(0.24 * unit, 0.29, [[left + 0.05, canal], [drops[0]!, canal]]);
-  dig(spine, 0.29, [[drops[0]!, canal], [drops[0]!, header + 0.1]]);
-  cut(spine, [drops[0]!, header], [drops[0]!, header + middle]);
+  const gate = 0.24 * stream;
+  dig(gate, 0.29, [[drops[0]!, canal], [drops[0]!, header - 0.32]]);
+  dig(gate, 0.115, [[drops[0]!, header - 0.32], [drops[0]!, header]]);
+  cut(gate, [drops[0]!, header + 0.05], [drops[0]!, header + middle]);
 
   const plaque = {
     label: wide > 0.45 ? 'Reset all settings' : 'Reset',
@@ -192,7 +197,7 @@ export function plan(aspect: number, font: Font) {
     const y = top + middle;
     const base = y + 0.36 * em;
     const under = base + 0.11 * unit;
-    const low = top + row - 0.36;
+    const low = top + row - 0.44;
     const x = drops[k]!;
     const next = k + 1 < ROWS ? drops[k + 1]! : width * 0.6;
     carve(LABELS[k]!, words, base, em);
@@ -213,7 +218,7 @@ export function plan(aspect: number, font: Font) {
         const at = mix(from + 0.42 * unit, to - 0.32 * unit, n / (NOTCHES - 1));
         cut(0.075 * unit, [at, y], [at, gutter]);
       }
-      cut(0.17 * unit, [slide.right - 0.2, gutter], [slide.left, gutter], [slide.left - 0.45, under]);
+      cut(0.19 * stream, [slide.right - 0.2, gutter], [slide.left, gutter], [slide.left - 0.45, under]);
       cut(thin, [slide.left - 0.45, under], [left, under]);
       cut(sill, [next, gutter], [next, top + row]);
       tracks.push({ from: [from, y], to: [to, y], radius: 0.29 * unit });
@@ -240,9 +245,9 @@ export function plan(aspect: number, font: Font) {
       const corner = x - segment.half - 0.3 * unit;
       cut(thin * 1.3, [x - segment.half + 0.1, y], [corner, under]);
       cut(thin, [corner, under], [left, under]);
-      cut(0.17 * unit, [x - segment.half * 0.62, y], [x - segment.half * 0.55, low], [next, low]);
+      cut(0.19 * stream, [x - segment.half * 0.62, y], [x - segment.half * 0.55, low], [next, low]);
       cut(sill, [next, low], [next, top + row]);
-      cut(0.17 * unit, [x + segment.half - 0.1, y], [next + 0.25 * unit, y + 0.05], [next, low]);
+      cut(0.19 * stream, [x + segment.half - 0.1, y], [next + 0.25 * unit, y + 0.05], [next, low]);
       const swing = 0.34 * unit;
       tracks.push({ from: [x - swing, y], to: [x + swing, y], radius: 0.26 * unit });
     } else {
@@ -271,13 +276,17 @@ export function plan(aspect: number, font: Font) {
       });
     }
   }
-  // A kerb where the stream turns hard before the volume trough
-  troughs.push({
-    center: d.vec2f(drops[1]!, topOf(VOLUME) - 0.075),
-    half: d.vec2f(0.55 * unit, 0.05),
-    radius: 0.045,
-    depth: -0.12,
-  });
+  // Kerbs along the lips where a full row would run over beside its sill
+  const kerb = (from: number, to: number, y: number, rise: number) => {
+    troughs.push({
+      center: d.vec2f((from + to) / 2, y),
+      half: d.vec2f((to - from) / 2, 0.05),
+      radius: 0.045,
+      depth: -rise,
+    });
+  };
+  kerb(drops[VOLUME]! + sill + 0.12, right + toggle.half, topOf(VOLUME) - 0.075, 0.12);
+  kerb(segment.x - segment.half, inlet - sill - 0.12, topOf(AIRPLANE) - 0.075, 0.08);
   // The last pond, and the way off the page
   const pond = { x: width * 0.6 - 0.1, y: height - 0.62, half: [1.05 * unit, 0.27] as V2 };
   troughs.push({
@@ -286,11 +295,15 @@ export function plan(aspect: number, font: Font) {
     radius: 0.26,
     depth: chute + 0.02,
   });
-  cut(spine, [pond.x + 0.1, pond.y], [pond.x + 0.1, height + 0.4]);
+  dig(sill, 0.095, [[pond.x + 0.1, pond.y + 0.1], [pond.x + 0.1, height + 0.4]]);
+  kerb(pond.x + 0.1 + sill + 0.12, right + toggle.half, height - 0.1, 0.06);
 
   const widest = words + 9.4 * em;
   /** Where the plane is parked: right of its label, or on a phone on the last lip. */
   const stand: V2 = [mix(width * 0.3, words + 8.6 * em, wide), topOf(AIRPLANE) + mix(row * 0.82, middle, wide)];
+  /** Where the lily pad floats, and where its frog waits for the water. */
+  const pad: V2 = [pond.x + 0.72 * unit, pond.y - 0.02];
+  const wait: V2 = [pond.x + 1.75 * unit, height - 0.2];
   /** Columns and rows of cells. */
   const cells = Math.sqrt(CELLS / (width * height));
   const grid = [Math.ceil(width * cells), Math.ceil(height * cells)] as const;
@@ -306,9 +319,9 @@ export function plan(aspect: number, font: Font) {
     troughs: troughs.length,
     clear: d.vec4f(left - 0.1, widest, middle - 0.5 * em, middle + 0.62 * em),
     plaque: d.vec4f(plaque.x, plaque.y, ...plaque.half),
-    lips: drops.map((x, k) => d.vec4f(x, topOf(k), 0, 0)),
+    lips: [...drops.map((x, k) => d.vec4f(x, topOf(k), 0, 0)), d.vec4f(...pad, 0, 0)],
   };
-  return { width, height, stand, grid, cells, header, row, unit, em, page, channels, troughs, texts, tracks, plaque, pond, topOf, middle, drops, wide };
+  return { width, height, stand, pad, wait, grid, cells, header, row, unit, em, page, channels, troughs, texts, tracks, plaque, pond, topOf, middle, drops, wide };
 }
 
 export type Plan = ReturnType<typeof plan>;

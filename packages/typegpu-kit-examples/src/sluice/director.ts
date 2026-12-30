@@ -10,6 +10,8 @@ const PLAY = { open: 0.55, quiet: [9.4, 10.6], loud: [12.2, 13.2], flood: 15.2, 
 const PATIENCE = 12;
 /** What the pointer pours: its radius on the page, and the depth it adds in a second. */
 const POUR = { radius: 0.3, rate: 1.1 };
+/** Longest it waits for the water to come down the page. */
+const LATEST = 14;
 const LOUD = 0.86;
 const QUIET = 0.12;
 
@@ -29,6 +31,8 @@ export function createDirector(controls: Controls, heard: Heard) {
   const pour = d.vec4f(0, 0, POUR.radius, 0);
   let time = 0;
   let idle = Infinity;
+  /** Seconds the play has waited for the water. */
+  let late = 0;
   let playing = true;
   let held: number | undefined;
 
@@ -96,7 +100,8 @@ export function createDirector(controls: Controls, heard: Heard) {
       held = undefined;
       pour.w = 0;
     },
-    update(dt: number) {
+    /** Moves on. The play waits for the water, which `arrived` in the last row. */
+    update(dt: number, arrived: boolean) {
       if (!playing) {
         if (held === undefined && pour.w === 0) idle += dt;
         if (idle < PATIENCE) return;
@@ -105,7 +110,10 @@ export function createDirector(controls: Controls, heard: Heard) {
         time = PLAY.flood - 0.01;
       }
       const before = time;
-      time += dt;
+      const waits = !arrived && controls.fed(AIRPLANE) && late < LATEST;
+      if (time + dt < PLAY.quiet[0] || !waits) time += dt;
+      else late += dt;
+      if (time < PLAY.open) late = 0;
       const at = (moment: number) => before < moment && time >= moment;
       if (at(PLAY.open)) controls.set(REFRESH, 1);
       if (time > PLAY.quiet[0] && time < PLAY.quiet[1]) {

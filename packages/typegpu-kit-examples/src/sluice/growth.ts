@@ -91,8 +91,10 @@ export function createGrowth(root: TgpuRoot, stone: Stone, water: Water) {
 
     let near = d.f32();
     let mossy = d.f32();
-    let highest = bed.$[i];
-    let lowest = bed.$[i];
+    let froth = d.f32();
+    const level = bed.$[i] + held;
+    let highest = level;
+    let lowest = level;
     for (let k = 0; k < 8; k++) {
       const there = at + RING.$[k]!;
       if (!inside(there)) {
@@ -102,8 +104,12 @@ export function createGrowth(root: TgpuRoot, stone: Stone, water: Water) {
       const step = std.select(d.f32(1), d.f32(1.414), k > 3);
       near = std.max(near, other.x - step * (FADE / page.$.cells) * reach * (1 + patchy * 0.9));
       mossy = std.max(mossy, other.y - step * 0.04);
-      highest = std.max(highest, bed.$[indexOf(there)]);
-      lowest = std.min(lowest, bed.$[indexOf(there)]);
+      froth += other.z / 8;
+      const water = depth.$[indexOf(there)];
+      if (water > FILM) {
+        highest = std.max(highest, bed.$[indexOf(there)] + water);
+        lowest = std.min(lowest, bed.$[indexOf(there)] + water);
+      }
     }
 
     const wet = std.smoothstep(0, FILM * 2, held);
@@ -113,7 +119,7 @@ export function createGrowth(root: TgpuRoot, stone: Stone, water: Water) {
     // Moss follows its neighbours, or starts from the water's edge
     const start = std.smoothstep(0.86, 0.97, damp);
     const drowned = std.smoothstep(0.02, 0.05, held);
-    const room = std.smoothstep(0.34, 0.75, damp + patchy * 0.24) * (1 - drowned);
+    const room = std.smoothstep(0.34, 0.75, damp + patchy * 0.24 - named * 0.3) * (1 - drowned);
     const goal = std.min(room, std.max(start, mossy + 0.02));
     let moss = was.y;
     if (goal > moss) {
@@ -130,9 +136,9 @@ export function createGrowth(root: TgpuRoot, stone: Stone, water: Water) {
     if (inside(from)) {
       foam = life.$[indexOf(from)].z;
     }
-    const fall = std.smoothstep(0.012, 0.045, highest - lowest) * std.step(0.0008, held);
-    const rush = std.smoothstep(1.6, 4.5, std.length(speed));
-    foam = std.max(foam * 0.962 - 0.002, rush * std.max(fall, 0.35) * wet);
+    const fall = std.smoothstep(0.01, 0.045, highest - lowest) * std.step(0.0008, held);
+    const rush = std.smoothstep(2, 6, std.length(speed));
+    foam = std.max(std.mix(foam, froth, 0.45) * 0.93 - 0.002, rush * std.max(fall, 0.12) * wet);
 
     const mud = std.max(was.w - CAKING * TICK * pace.$.y, damp);
     next.$[i] = d.vec4f(std.saturate(damp), std.saturate(moss), std.saturate(foam), mud);
