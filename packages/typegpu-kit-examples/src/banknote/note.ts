@@ -3,13 +3,15 @@
 import { cameras, passes, targets } from '@typegpu/kit';
 import { perlin2d, randf } from '@typegpu/noise';
 import { sdRoundedBox2d } from '@typegpu/sdf';
-import { d, std, tgpu, type TgpuUniform } from 'typegpu';
+import { d, std, type TgpuUniform } from 'typegpu';
 import { cover, hatch, over, stroke } from './engrave.ts';
 import { ring, weave } from './guilloche.ts';
 import type { Inks } from './inks.ts';
 import type { Layout } from './layout.ts';
 import type { Numerals } from './numerals.ts';
+import { reachPaper, riseAt } from './paper.ts';
 import type { Cut, PORTRAIT } from './portrait.ts';
+import type { Stamp } from './stamp.ts';
 
 const TAU = Math.PI * 2;
 /** The dial starts at its lower left and winds clockwise three quarters of a turn. */
@@ -31,6 +33,9 @@ export const Print = d.struct({
   /** Where the balance's wheels are, thousands first, and the units. */
   wheels: d.vec4f,
   units: d.f32,
+  /** How blurred each wheel is by its speed, from 0 to 1, in the same order. */
+  rush: d.vec4f,
+  unitsRush: d.f32,
   /** How far the dial is wound, from 0 to 1, and the turn of its lace in radians. */
   wound: d.f32,
   spin: d.f32,
@@ -40,10 +45,19 @@ export const Print = d.struct({
   time: d.f32,
 });
 
-/** How far the paper rises off its plane at `q`. */
-export const riseAt = (q: d.v2f) => {
+/** Fine threads in the paper, a few to a hand's breadth. */
+const fibreAt = (q: d.v2f, pixel: number) => {
   'use gpu';
-  return std.cos(q.x * 1.5 + q.y * 0.35 + 0.5) * 0.035 - 0.02;
+  const cell = std.floor(q * 5);
+  randf.seed2(cell + 17);
+  const middle = (cell + 0.25 + d.vec2f(randf.sample(), randf.sample()) * 0.5) / 5;
+  const angle = randf.sample() * TAU;
+  const way = d.vec2f(std.cos(angle), std.sin(angle));
+  const from = q - middle;
+  const along = std.dot(from, way);
+  const bend = (randf.sample() - 0.5) * 12;
+  const away = std.abs(from.x * way.y - from.y * way.x + bend * along * along);
+  return stroke(away / pixel, 0.55) * std.step(std.abs(along), 0.045);
 };
 
 /** Draws the desk, the note and all that is printed on it, over the whole pass. */
@@ -54,8 +68,9 @@ export function createNote(options: {
   inks: TgpuUniform<typeof Inks>;
   cut: TgpuUniform<typeof Cut>;
   numerals: Numerals;
+  stamp: Stamp;
 }) {
-  const { portrait, layout, print, inks, cut, numerals } = options;
+  const { portrait, layout, print, inks, cut, numerals, stamp } = options;
 
   /** A vector on the note, in the world's axes. */
   const toWorld = (v: d.v3f) => {
@@ -79,30 +94,10 @@ export function createNote(options: {
     return inks.$.desk * (fall + grain) * std.mix(0.32, 1, contact);
   };
 
-  /** Fine threads in the paper, a few to a hand's breadth. */
-  const fibreAt = (q: d.v2f, pixel: number) => {
-    'use gpu';
-    const cell = std.floor(q * 5);
-    randf.seed2(cell + 17);
-    const middle = (cell + 0.25 + d.vec2f(randf.sample(), randf.sample()) * 0.5) / 5;
-    const angle = randf.sample() * TAU;
-    const way = d.vec2f(std.cos(angle), std.sin(angle));
-    const from = q - middle;
-    const along = std.dot(from, way);
-    const bend = (randf.sample() - 0.5) * 12;
-    const away = std.abs(from.x * way.y - from.y * way.x + bend * along * along);
-    return stroke(away / pixel, 0.55) * std.step(std.abs(along), 0.045);
-  };
-
   const pixelOf = ({ uv }: { uv: d.v2f }) => {
     'use gpu';
     const ray = cameras.rayOf(cameras.current.$, d.vec2f(uv.x, 1 - uv.y) * 2 - 1);
-    // The paper is nearly flat, so stepping to its height at the last guess soon settles
-    let t = -ray.origin.z / ray.direction.z;
-    for (const _ of tgpu.unroll([0, 1, 2])) {
-      const guess = ray.origin.xy + ray.direction.xy * t;
-      t = (riseAt(guess) - ray.origin.z) / ray.direction.z;
-    }
+    const t = reachPaper(ray.origin, ray.direction);
     const q = ray.origin.xy + ray.direction.xy * t;
     const pixel = t * cut.$.pixel;
     const edge = sdRoundedBox2d(q, layout.$.half, 0.018) / pixel;
@@ -161,7 +156,7 @@ export function createNote(options: {
       const halo = std.smoothstep(1.13, 1.09, r);
       second *= 1 - halo;
       let lace = ring(r, spin, pixelR, 0.98, 0.1 * full, 18, 14, fine);
-      lace = over(lace, ring(r, -spin * 1, pixelR, 0.85, 0.085 * full, 24, 10, fine));
+      lace = over(lace, ring(r, -spin, pixelR, 0.85, 0.085 * full, 24, 10, fine));
       lace = over(lace, ring(r, spin, pixelR, 0.915, 0.17 * full, 9, 6, fine * 1.7));
       second = std.max(second, lace);
       const bare = stroke(std.abs(r - 0.915) / pixelR, 0.9);
@@ -230,8 +225,20 @@ export function createNote(options: {
     const on = fromDial / height;
     if (std.abs(on.y) < 0.8 && std.abs(on.x) < 2.2) {
       const px = height / pixel;
-      const face = numerals.balanceAt(on, print.$.wheels, print.$.units);
-      const cast = numerals.balanceAt(on + d.vec2f(-0.045, 0.05), print.$.wheels, print.$.units);
+      const face = numerals.balanceAt(
+        on,
+        print.$.wheels,
+        print.$.units,
+        print.$.rush,
+        print.$.unitsRush,
+      );
+      const cast = numerals.balanceAt(
+        on + d.vec2f(-0.045, 0.05),
+        print.$.wheels,
+        print.$.units,
+        print.$.rush,
+        print.$.unitsRush,
+      );
       const cleared = 1 - cover((face - 0.05) * px);
       second *= 1 - cleared;
       second = std.max(second, cover(-cast * px));
@@ -257,6 +264,10 @@ export function createNote(options: {
     first = std.max(first * (1 - cover(-plate)), stroke(std.abs(plate), 1.2));
     first = std.max(first, stroke(std.abs(plate + 5), 0.5));
     second *= 1 - cover(-plate);
+
+    const verdict = stamp.stampAt(q, pixel);
+    first *= 1 - verdict.x;
+    second = std.max(second * (1 - verdict.x), verdict.y);
 
     // Laid paper: faint wires, soft clouds, a few threads, and the lamp over its curl
     const wires = std.sin(q.y * 260) * 0.006 * std.smoothstep(0.012, 0.004, pixel);

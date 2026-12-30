@@ -2,9 +2,9 @@
 
 import type { Wish } from './sitter.ts';
 
-const LOOP = 8;
+export const LOOP = 8;
 /** The head in near profile, as portraits sit, toward the dial. */
-export const SITTING = { yaw: -1.36, pitch: 0.05, lookX: 0, lookY: 0 };
+export const SITTING = { yaw: -1.12, pitch: 0.05, lookX: 0, lookY: 0 };
 
 /** A cue: from `at` seconds on, the sitter's wish and how close the view is. */
 interface Cue extends Omit<Wish, 'wealth'> {
@@ -16,16 +16,15 @@ interface Cue extends Omit<Wish, 'wealth'> {
 const CUES: readonly Cue[] = [
   { at: 0, ...SITTING },
   // The eye finds you first, then the head comes round
-  { at: 0.35, ...SITTING, lookX: 0.95 },
-  { at: 0.6, yaw: 0.04, pitch: 0, lookX: 0, lookY: 0 },
-  { at: 1.35, yaw: 0.04, pitch: 0, lookX: 0, lookY: 0, close: true },
-  { at: 2.25, yaw: 0.04, pitch: 0, lookX: 0, lookY: 0 },
-  { at: 2.5, yaw: 0.04, pitch: 0, lookX: 0, lookY: 0, does: 'buy' },
-  { at: 2.65, yaw: -0.5, pitch: -0.08, lookX: -0.45, lookY: -0.1 },
-  { at: 3.5, yaw: 0.02, pitch: -0.12, lookX: 0, lookY: 0.12 },
-  { at: 5.3, yaw: -0.1, pitch: 0.02, lookX: 0, lookY: 0, does: 'return' },
-  { at: 5.6, yaw: 0.16, pitch: 0.12, lookX: -0.1, lookY: -0.16 },
-  { at: 7.05, ...SITTING },
+  { at: 0.25, ...SITTING, lookX: 0.95 },
+  { at: 0.55, yaw: 0.04, pitch: 0, lookX: 0, lookY: 0 },
+  { at: 1.9, yaw: 0.04, pitch: 0, lookX: 0, lookY: 0, does: 'buy' },
+  { at: 2.05, yaw: -0.42, pitch: -0.08, lookX: -0.5, lookY: -0.1 },
+  { at: 2.7, yaw: 0.02, pitch: -0.12, lookX: 0, lookY: 0.12, close: true },
+  { at: 4.75, yaw: 0.02, pitch: -0.12, lookX: 0, lookY: 0.12 },
+  { at: 5.2, yaw: -0.1, pitch: 0.02, lookX: 0, lookY: 0, does: 'return' },
+  { at: 5.5, yaw: 0.16, pitch: 0.12, lookX: -0.1, lookY: -0.16 },
+  { at: 7, ...SITTING },
 ];
 
 export function createIdle() {

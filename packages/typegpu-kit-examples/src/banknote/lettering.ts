@@ -4,19 +4,18 @@ import { cameras, text, type Font } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
 import type { Inks } from './inks.ts';
 import type { Placed } from './layout.ts';
-import { riseAt } from './note.ts';
+import { riseAt } from './paper.ts';
 
 /** The lines, by label. */
 const LINES = {
   bank: 0,
-  promise: 1,
-  heading: 2,
-  unit: 3,
-  item: 4,
-  amount: 5,
-  spend: 6,
-  deposit: 7,
-  sitter: 8,
+  heading: 1,
+  unit: 2,
+  item: 3,
+  amount: 4,
+  spend: 5,
+  deposit: 6,
+  sitter: 7,
 } as const;
 const LENGTH = 40;
 
@@ -31,6 +30,8 @@ const shade = (fragment: text.Fragment) => {
   const alpha = std.saturate(fragment.distance + 0.5) * fragment.color.w;
   return d.vec4f(fragment.color.xyz * alpha, alpha);
 };
+
+const at = (x: number, y: number) => ({ position: d.vec3f(x, y, 0) });
 
 /** The small print: who issued the note, what it is worth, the last entry and the keys. */
 export function createLettering(root: TgpuRoot, font: Font) {
@@ -67,16 +68,13 @@ export function createLettering(root: TgpuRoot, font: Font) {
       const { dial, dialRadius, numerals, half, oval, spend, deposit } = placed;
       const top = placed.upright ? dial.y + dialRadius + 0.14 : half.y - 0.225;
       write('bank', 'THE BANK OF LOWER PUDDLE', 0.07, 0.13, 1.42);
-      write('promise', '', 0.034, 0.16, 1.3);
       write('heading', 'YOU HAVE', 0.042, 0.2);
       write('unit', 'CROAKS', 0.064, 0.32);
       write('spend', 'SPEND', 0.058, 0.16);
       write('deposit', 'DEPOSIT', 0.058, 0.16);
       write('sitter', 'HIS MOISTNESS', 0.05, 0.2, 0.7);
-      const at = (x: number, y: number) => ({ position: d.vec3f(x, y, 0) });
       set.labels.patch({
         [LINES.bank]: at(dial.x, top),
-        [LINES.promise]: at(dial.x, top - 0.08),
         [LINES.heading]: at(dial.x, dial.y + numerals * 0.88),
         [LINES.unit]: at(dial.x, dial.y - numerals * 0.96),
         [LINES.item]: at(dial.x, dial.y - dialRadius * 0.81),
@@ -100,7 +98,6 @@ export function createLettering(root: TgpuRoot, font: Font) {
       const paper = { color: d.vec4f(inks.paper, 1) };
       set.labels.patch({
         [LINES.bank]: first,
-        [LINES.promise]: first,
         [LINES.heading]: first,
         [LINES.unit]: first,
         [LINES.item]: first,

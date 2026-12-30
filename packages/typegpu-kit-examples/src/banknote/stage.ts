@@ -17,6 +17,8 @@ export function createStage(root: TgpuRoot, size: SizeSource) {
   const now = { ...goal };
   let layout: Placed = layoutFor(size.width / size.height);
   let fitted = 0;
+  /** Seconds since something hit the paper. */
+  let struck = Infinity;
   const turn = mat4.identity();
   const ray = { origin: vec3.create(), direction: vec3.create() };
 
@@ -55,7 +57,14 @@ export function createStage(root: TgpuRoot, size: SizeSource) {
       goal.zoom = zoom;
     },
 
+    /** Shakes the paper, as a stamp does. */
+    strike() {
+      struck = 0;
+    },
+
     update(dt: number, rate = 6) {
+      struck += dt;
+      const shake = struck < 1 ? Math.exp(-struck * 9) * Math.sin(struck * 34) : 0;
       const ease = 1 - Math.exp(-rate * dt);
       for (const key of ['x', 'y', 'zoom', 'tiltX', 'tiltY'] as const) {
         now[key] += (goal[key] - now[key]) * ease;
@@ -64,10 +73,10 @@ export function createStage(root: TgpuRoot, size: SizeSource) {
       const spread = Math.tan(FOV / 2);
       const { half } = layout;
       const far = (Math.max(half.y, half.x / aspect) * ROOM) / spread;
-      const eye = [now.x, now.y, far / now.zoom + 0.0];
+      const eye = [now.x, now.y, far / now.zoom];
       mat4.identity(turn);
-      mat4.rotateX(turn, -now.tiltY, turn);
-      mat4.rotateY(turn, now.tiltX, turn);
+      mat4.rotateX(turn, -now.tiltY + shake * 0.045, turn);
+      mat4.rotateY(turn, now.tiltX - shake * 0.05, turn);
       this.axes.right = d.vec3f(turn[0]!, turn[1]!, turn[2]!);
       this.axes.up = d.vec3f(turn[4]!, turn[5]!, turn[6]!);
       this.axes.out = d.vec3f(turn[8]!, turn[9]!, turn[10]!);

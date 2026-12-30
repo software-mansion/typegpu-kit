@@ -31,6 +31,8 @@ export type Placed = d.InferInput<typeof Layout> & {
   readonly spend: d.v2f;
   readonly deposit: d.v2f;
   readonly key: d.v2f;
+  /** The middle of the stamp. */
+  readonly stamp: d.v2f;
   readonly upright: boolean;
 };
 
@@ -42,6 +44,7 @@ export function layoutFor(aspect: number): Placed {
     const dial = d.vec2f(-wide + 0.88, 0.0);
     return {
       upright: false,
+      stamp: d.vec2f(oval.x - 0.5, -0.36),
       half: d.vec2f(wide, 1),
       oval,
       sitter: d.vec3f(oval.x, 0.25, -0.12),
@@ -59,6 +62,7 @@ export function layoutFor(aspect: number): Placed {
   const dial = d.vec2f(0, -tall + 0.98);
   return {
     upright: true,
+    stamp: d.vec2f(-0.3, oval.y - 0.42),
     half: d.vec2f(1, tall),
     oval,
     sitter: d.vec3f(0, oval.y + 0.3, -0.12),

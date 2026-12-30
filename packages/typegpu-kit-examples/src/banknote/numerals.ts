@@ -186,9 +186,10 @@ export function createNumerals(root: TgpuRoot) {
 
   /**
    * Distance from `p` to the balance, in numeral heights from its middle. `wheels` gives where
-   * each wheel has turned to, the thousands first and the units in `units`.
+   * each wheel has turned to, the thousands first and the units in `units`, and `rush` and
+   * `unitsRush` how blurred each is.
    */
-  const balanceAt = (p: d.v2f, wheels: d.v4f, units: number) => {
+  const balanceAt = (p: d.v2f, wheels: d.v4f, units: number, rush: d.v4f, unitsRush: number) => {
     'use gpu';
     const x = p.x + WIDTH / 2;
     const split = PITCH * 2 - (PITCH - WIDE) / 2;
@@ -200,8 +201,10 @@ export function createNumerals(root: TgpuRoot) {
     const across = slid - wheel * PITCH;
 
     let turned = d.f32(units);
+    let blur = d.f32(unitsRush);
     if (wheel < 4) {
       turned = wheels[d.i32(wheel)];
+      blur = rush[d.i32(wheel)];
     }
     // Two numerals show while a wheel turns, 1.3 heights apart
     const row = std.floor(turned);
@@ -210,8 +213,14 @@ export function createNumerals(root: TgpuRoot) {
     const shown = std.select(d.f32(0), d.f32(1), near > 1.15);
     const digit = d.i32(row + shown) % 10;
     const numeral = shapeAt(d.f32(digit), d.vec2f(across, near - shown * 1.3));
+    // Too fast to read, a wheel is ruled down its length, as engravers draw speed
+    const from = across - WIDE / 2;
+    const rule = std.abs(std.fract(from * 9) - 0.5) / 9 - 0.028;
+    const ragged = std.abs(std.sin(std.floor(from * 9) * 2.7 + wheel * 1.9)) * 0.16;
+    const streaks = std.max(rule, std.abs(from) - 0.27);
+    const seen = std.select(numeral, std.max(streaks, std.abs(p.y) - 0.5 + ragged), blur > 0.5);
     // The window the wheels turn behind
-    return std.min(comma, std.max(numeral, std.abs(p.y) - 0.62));
+    return std.min(comma, std.max(seen, std.abs(p.y) - 0.62));
   };
 
   return { balanceAt };

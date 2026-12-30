@@ -35,7 +35,7 @@ const LID = 0.31;
 /** How far each eye looks out to its side at rest, in radians. */
 const SPLAY = 0.36;
 /** The wig's rolls: the middle of the top one, the drop to the next, and their size. */
-const ROLL = { top: d.vec3f(1.06, 0.3, -0.22), drop: 0.41, radius: 0.215, half: 0.2 };
+const ROLL = { top: d.vec3f(1.03, 0.3, -0.3), drop: 0.42, radius: 0.205, half: 0.12 };
 /** Field units a roll's spiral gains a turn, a power of two so every level of lines closes. */
 export const TURN = 0.5;
 const TAU = Math.PI * 2;
@@ -63,6 +63,44 @@ const ellipsoid = (p: d.v3f, radii: d.v3f) => {
 const inFrame = (p: d.v3f, right: d.v3f, up: d.v3f, forward: d.v3f) => {
   'use gpu';
   return d.vec3f(std.dot(p, right), std.dot(p, up), std.dot(p, forward));
+};
+
+/** `h` from the middle of the eye on its side, as if that were the right one. */
+const toEye = (h: d.v3f) => {
+  'use gpu';
+  return d.vec3f(std.abs(h.x), h.y, h.z) - EYE;
+};
+
+const hair = (w: d.v3f) => {
+  'use gpu';
+  // Waves pressed in with an iron, across the way it is combed
+  const wave = std.sin(std.length(w - d.vec3f(0, 0.1, 0.3)) * 26) * 0.016;
+  const crown = ellipsoid(w - d.vec3f(0, 0.36, -0.42), d.vec3f(1.04, 0.86, 0.74));
+  // Combed up high from the brow
+  const front = ellipsoid(w - d.vec3f(0, 0.84, -0.14), d.vec3f(0.84, 0.48, 0.44));
+  return opSmoothUnion(crown, front, 0.16) + wave;
+};
+
+/** `w` from the middle of the nearest roll, as if on the right side. */
+const toRoll = (w: d.v3f) => {
+  'use gpu';
+  const from = d.vec3f(std.abs(w.x), w.y, w.z) - ROLL.top;
+  const row = std.clamp(std.round(-from.y / ROLL.drop), 0, 2);
+  return from + d.vec3f(row * -0.03, row * ROLL.drop, 0);
+};
+
+/** How far round the knot of the cravat `p` lies, in radians from straight down. */
+const fan = (p: d.v3f) => {
+  'use gpu';
+  return std.atan2(p.x, -0.72 - p.y);
+};
+
+const rolls = (w: d.v3f) => {
+  'use gpu';
+  const q = toRoll(w);
+  const along = std.max(std.abs(q.z) - ROLL.half, 0);
+  const round = std.length(q.xy);
+  return std.length(d.vec2f(round, along)) - ROLL.radius;
 };
 
 /**
@@ -113,9 +151,9 @@ export function createToad(root: TgpuRoot) {
     }
 
     const line = mouthAt(h);
-    const open = std.smoothstep(0.98, 0.8, m.x / wide) * std.smoothstep(-0.1, 0.15, h.z);
+    const open = std.smoothstep(1.05, 0.55, m.x / wide) * std.smoothstep(-0.1, 0.15, h.z);
     const lips = std.exp(-line * line * 160) * 0.03;
-    shape += open * (std.exp(-line * line * 2600) * 0.07 - lips);
+    shape += open * (std.exp(-line * line * 1800) * 0.05 - lips);
     // Nostrils
     const nose = m - d.vec3f(0.12, 0.1, 0.9);
     shape += std.exp(-std.dot(nose, nose) * 700) * 0.06;
@@ -124,12 +162,6 @@ export function createToad(root: TgpuRoot) {
       shape -= std.exp(-std.dot(from, from) / (wart.w * wart.w * 0.55)) * wart.w * 0.8;
     }
     return shape;
-  };
-
-  /** `h` from the middle of the eye on its side, as if that were the right one. */
-  const toEye = (h: d.v3f) => {
-    'use gpu';
-    return d.vec3f(std.abs(h.x), h.y, h.z) - EYE;
   };
 
   const ball = (h: d.v3f) => {
@@ -150,32 +182,6 @@ export function createToad(root: TgpuRoot) {
     return std.max(std.abs(std.length(q) - LID) - 0.024, cut);
   };
 
-  const hair = (w: d.v3f) => {
-    'use gpu';
-    // Waves pressed in with an iron, across the way it is combed
-    const wave = std.sin(std.length(w - d.vec3f(0, 0.1, 0.3)) * 26) * 0.016;
-    const crown = ellipsoid(w - d.vec3f(0, 0.36, -0.42), d.vec3f(1.04, 0.86, 0.74));
-    // Combed up high from the brow
-    const front = ellipsoid(w - d.vec3f(0, 0.84, -0.14), d.vec3f(0.84, 0.48, 0.44));
-    return opSmoothUnion(crown, front, 0.16) + wave;
-  };
-
-  /** `w` from the middle of the nearest roll, as if on the right side. */
-  const toRoll = (w: d.v3f) => {
-    'use gpu';
-    const from = d.vec3f(std.abs(w.x), w.y, w.z) - ROLL.top;
-    const row = std.clamp(std.round(-from.y / ROLL.drop), 0, 2);
-    return from + d.vec3f(row * -0.03, row * ROLL.drop, 0);
-  };
-
-  const rolls = (w: d.v3f) => {
-    'use gpu';
-    const q = toRoll(w);
-    const along = std.max(std.abs(q.z) - ROLL.half, 0);
-    const round = std.length(q.xy);
-    return std.length(d.vec2f(round, along)) - ROLL.radius;
-  };
-
   const coat = (p: d.v3f) => {
     'use gpu';
     const g = pose.$.girth;
@@ -193,12 +199,6 @@ export function createToad(root: TgpuRoot) {
     'use gpu';
     const across = std.dot(p - d.vec3f(0, -1.9, 0), d.vec3f(0.66, 0.75, 0));
     return std.max(coat(p) - 0.035, std.abs(across) - 0.15);
-  };
-
-  /** How far round the knot of the cravat `p` lies, in radians from straight down. */
-  const fan = (p: d.v3f) => {
-    'use gpu';
-    return std.atan2(p.x, -0.72 - p.y);
   };
 
   const lace = (p: d.v3f) => {
@@ -314,12 +314,12 @@ export function createToad(root: TgpuRoot) {
       const q = toEye(h);
       return d.vec3f(std.atan2(q.y, q.z) * LID, q.x + q.y, q.x - q.y);
     }
-    const q = d.vec3f(std.abs(h.x) / pose.$.cheeks, h.y, h.z);
     // Lines round the muzzle, bowed over the cheeks
+    const q = d.vec3f(h.x / pose.$.cheeks, h.y, h.z);
     return d.vec3f(
-      std.dot(q, d.vec3f(-0.1, 0.9, 0.4)),
-      std.dot(q, d.vec3f(0.72, 0.5, -0.48)),
-      std.dot(q, d.vec3f(0.95, -0.25, 0.2)),
+      std.dot(q, d.vec3f(0, 0.91, 0.4)),
+      std.dot(q, d.vec3f(0.74, 0.55, -0.4)),
+      std.dot(q, d.vec3f(0.86, -0.45, 0.25)),
     );
   };
 

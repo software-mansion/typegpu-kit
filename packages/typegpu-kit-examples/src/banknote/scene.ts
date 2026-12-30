@@ -11,7 +11,7 @@ import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createAudio } from './audio.ts';
-import { createIdle, SITTING } from './idle.ts';
+import { createIdle, LOOP, SITTING } from './idle.ts';
 import { Inks, PRINTINGS, type Printing } from './inks.ts';
 import { Layout } from './layout.ts';
 import { createLedger, MOST, signed, wheelAt, type Entry } from './ledger.ts';
@@ -21,6 +21,7 @@ import { createNumerals } from './numerals.ts';
 import { createPortrait, Cut, PORTRAIT } from './portrait.ts';
 import { createSitter, type Wish } from './sitter.ts';
 import { createStage } from './stage.ts';
+import { createStamp } from './stamp.ts';
 import { createToad } from './toad.ts';
 
 export interface SceneOptions {
@@ -29,8 +30,12 @@ export interface SceneOptions {
 }
 
 const TAU = Math.PI * 2;
-/** Seconds the note waits, left alone, before its idle loop goes on. */
-const PATIENCE = 4;
+/** Seconds the note waits before its idle loop goes on: after a hover, and after an entry. */
+const PATIENCE = { hover: 3, entry: 8, gone: 1 };
+/** Radians a second the lace turns, by one of its repeats in a turn of the idle loop. */
+const DRIFT = TAU / 6 / LOOP;
+/** Digits a second past which a wheel blurs. */
+const BLUR = 26;
 /** Radians the note tilts at the edge of the view, sideways and up. */
 const TILT = [0.2, 0.15] as const;
 /** The view's short side the line spacing is given at, and the least it shrinks to below that. */
@@ -60,7 +65,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const plate = passes.create(root, { color: screen.portrait, camera: stage.camera });
   plate.add(createPortrait({ toad, layout, cut }));
 
-  const lettering = createLettering(root, text.font(root, options.font));
+  const font = text.font(root, options.font);
+  const lettering = createLettering(root, font);
+  const stamp = createStamp(root, font);
   const page = passes.create(root, {
     color: surface,
     camera: stage.camera,
@@ -74,8 +81,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       inks,
       cut,
       numerals: createNumerals(root),
+      stamp,
     }),
     lettering.drawing,
+    stamp.drawing,
   );
   await root.compile();
 
@@ -85,8 +94,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const wish: Wish = { ...SITTING, wealth: ledger.shown / MOST };
   const sitter = createSitter(wish);
 
-  /** The pointer on the surface, and seconds since it did anything. */
-  const pointer = { x: 0.5, y: 0.5, still: Infinity };
+  /** The pointer on the surface, and the seconds left until the idle loop takes over. */
+  const pointer = { x: 0.5, y: 0.5, rest: 0 };
+  /** Whether someone moved money since the idle loop, not only looked. */
+  let used = false;
   /** While the dial is in hand: the pointer's last angle round it, and the balance before. */
   let winding: { angle: number; from: number } | undefined;
   const pressed = [0, 0];
@@ -96,24 +107,36 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const enter = (entry: Entry) => {
     lettering.enter(entry.item, signed(entry.amount));
-    if (entry.amount !== 0) sitter.notice(entry.amount);
+    if (entry.amount === 0) return;
+    sitter.notice(entry.amount);
+    stamp.strike(entry.amount < 0 ? 'DISAPPROVED' : 'MOST PLEASED');
+    stage.strike();
   };
   lettering.enter('HAT RETURNED', signed(61_250));
 
+  /** Takes over from the idle loop. */
+  const wake = (rest: number) => {
+    pointer.rest = Math.max(pointer.rest, rest);
+    idling = false;
+  };
   const spend = () => {
+    used = true;
+    wake(PATIENCE.entry);
     pressed[0] = 1;
     enter(ledger.spend());
     audio.spend();
   };
   const deposit = () => {
+    used = true;
+    wake(PATIENCE.entry);
     pressed[1] = 1;
     enter(ledger.deposit());
     audio.deposit();
   };
 
   const touch = (x: number, y: number) => {
-    Object.assign(pointer, { x, y, still: 0 });
-    idling = false;
+    Object.assign(pointer, { x, y });
+    wake(PATIENCE.hover);
   };
   const angleAt = (x: number, y: number) => {
     const { dial } = stage.layout;
@@ -127,12 +150,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const pointing: Pointing = {
     move: touch,
     leave() {
-      pointer.still = Math.max(pointer.still, PATIENCE - 1);
+      // Touch screens send this after every tap, which must not hurry the toad
+      if (!used) pointer.rest = Math.min(pointer.rest, PATIENCE.gone);
     },
     press(x, y) {
       touch(x, y);
       const [on, up] = stage.noteAt(x, y);
-      const { deposit: key, key: half } = stage.layout;
+      const { deposit: key, key: half, half: sheet } = stage.layout;
+      if (Math.abs(on) > sheet.x || Math.abs(up) > sheet.y) return;
       if (Math.abs(on - key.x) < half.x && Math.abs(up - key.y) < half.y * 1.6) deposit();
       else spend();
     },
@@ -147,7 +172,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (!winding) return;
       const turned = winding.angle - angle;
       winding.angle = angle;
-      ledger.wind(((turned - Math.round(turned / TAU) * TAU) / DIAL.sweep) * 1);
+      used = true;
+      wake(PATIENCE.entry);
+      ledger.wind((turned - Math.round(turned / TAU) * TAU) / DIAL.sweep);
       const amount = ledger.balance - winding.from;
       lettering.enter(amount < 0 ? 'UNWOUND' : 'WOUND UP', signed(amount));
     },
@@ -160,8 +187,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     },
     zoom(by) {
       stage.zoom(by, stage.noteAt(pointer.x, pointer.y));
-      pointer.still = 0;
-      idling = false;
+      used = true;
+      wake(PATIENCE.entry);
     },
   };
 
@@ -169,9 +196,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const direct = (dt: number) => {
     const { goal } = stage;
     const { sitter: head } = stage.layout;
-    pointer.still += dt;
-    if (!idling && !winding && pointer.still > PATIENCE) {
+    pointer.rest -= dt;
+    if (!idling && !winding && pointer.rest < 0) {
       idling = true;
+      used = false;
       idle.restart();
       Object.assign(goal, { x: 0, y: 0, zoom: 1, tiltX: 0, tiltY: 0 });
       if (ledger.balance !== ledger.opening) enter(ledger.returnHat());
@@ -190,9 +218,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         enter(ledger.returnHat());
         pressed[1] = 1;
       }
-      goal.x = cue.close ? head.x * 0.62 : 0;
-      goal.y = cue.close ? head.y * 0.75 : 0;
-      goal.zoom = cue.close ? 1.7 : 1;
+      const { upright, half } = stage.layout;
+      goal.zoom = cue.close ? (upright ? 1.15 : 1.62) : 1;
+      goal.x = cue.close ? head.x + (upright ? 0.04 : -0.2) : 0;
+      goal.y = cue.close ? (upright ? half.y * (1 - 1 / goal.zoom) : head.y - 0.09) : 0;
       return;
     }
     const [on, up] = stage.noteAt(pointer.x, pointer.y);
@@ -216,6 +245,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const set = PRINTINGS[values.printing];
       inks.write(set);
       lettering.ink(set);
+      stamp.ink(set.second);
       audio.muted = !values.sound;
     },
     actions: { spend, deposit },
@@ -232,11 +262,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (stage.fit()) {
         layout.write(stage.layout);
         lettering.arrange(stage.layout);
+        stamp.arrange(stage.layout);
       }
       direct(dt);
       stage.update(dt, idling ? 4 : 7);
 
-      const shown = ledger.roll(dt, winding ? 30 : 5.5);
+      const before = ledger.shown;
+      const shown = ledger.roll(dt);
+      const speed = dt > 0 ? Math.abs(shown - before) / dt / BLUR : 0;
+      stamp.update(dt);
       audio.turn(shown);
       wish.wealth = shown / MOST;
       toad.pose.write(sitter.update(dt, wish));
@@ -255,8 +289,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         ...stage.axes,
         wheels: d.vec4f(wheelAt(shown, 4), wheelAt(shown, 3), wheelAt(shown, 2), wheelAt(shown, 1)),
         units: wheelAt(shown, 0),
+        rush: d.vec4f(speed / 1e4, speed / 1e3, speed / 100, speed / 10),
+        unitsRush: speed,
         wound: shown / MOST,
-        spin: (shown / MOST) * 5 + time * 0.03,
+        spin: (shown / MOST) * 5 + time * DRIFT,
         pressed: d.vec2f(pressed[0], pressed[1]),
         held,
         time,

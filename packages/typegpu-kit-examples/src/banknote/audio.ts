@@ -7,6 +7,8 @@ export function createAudio() {
   let hiss: AudioBuffer | undefined;
   let ticked = 0;
   let muted = false;
+  /** When the next tick may sound. */
+  let quiet = 0;
 
   /** Makes the context on the first press, when a browser allows it. */
   const open = () => {
@@ -95,6 +97,7 @@ export function createAudio() {
       if (!audio) return;
       const now = audio.currentTime + 0.01;
       rustle(audio, now, 0.35, 0.14, 2400);
+      tone(audio, now + 0.1, 92, 0.5, 0.16);
       croak(audio, now + 0.24, 74, 9, 0.72);
     },
 
@@ -107,7 +110,8 @@ export function createAudio() {
         tone(audio, now + i * 0.07, pitch, 0.13, 0.4);
         tone(audio, now + i * 0.07, pitch * 2.76, 0.05, 0.16);
       }
-      croak(audio, now + 0.2, 96, 11, 1.35);
+      tone(audio, now + 0.1, 92, 0.4, 0.16);
+      croak(audio, now + 0.24, 96, 11, 1.35);
     },
 
     /** A tick for each thousand the wheels pass, no faster than ears tell apart. */
@@ -119,13 +123,10 @@ export function createAudio() {
       }
       const now = context.currentTime;
       ticked = at;
-      if (now < (this.quiet ?? 0)) return;
-      this.quiet = now + 0.032;
+      if (now < quiet) return;
+      quiet = now + 0.032;
       rustle(context, now, 0.1, 0.022, 3200 + (at % 10) * 90);
     },
-    /** When the next tick may sound. */
-    quiet: 0 as number | undefined,
-
     destroy() {
       void context?.close();
       context = undefined;

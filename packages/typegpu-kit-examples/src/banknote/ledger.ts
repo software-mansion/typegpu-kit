@@ -5,6 +5,8 @@ export const MOST = 99_999;
 /** What the idle loop starts from, and what its hat costs. */
 const OPENING = 78_204;
 const HAT = 61_250;
+/** Seconds the wheels take to an entry. */
+const ROLL = 0.95;
 
 /** Things a toad buys, and the most each costs as a share of the balance. */
 const WANTS: readonly (readonly [string, number])[] = [
@@ -38,6 +40,9 @@ export const signed = (amount: number) =>
 export function createLedger() {
   let balance = OPENING;
   let shown = OPENING;
+  /** What the wheels roll from, and seconds since they began. */
+  let from = OPENING;
+  let rolled = ROLL;
   let bought = 0;
   let found = 0;
 
@@ -45,6 +50,8 @@ export function createLedger() {
     const next = Math.min(Math.max(balance + amount, 0), MOST);
     const moved = next - balance;
     balance = next;
+    from = shown;
+    rolled = 0;
     return { item, amount: moved };
   };
 
@@ -78,12 +85,14 @@ export function createLedger() {
     /** Winds the balance by a share of the dial, at once. */
     wind(share: number) {
       balance = Math.round(Math.min(Math.max(balance + share * MOST, 0), MOST));
+      from = balance;
     },
 
-    /** Rolls the wheels toward the balance, `rate` e-folds a second. */
-    roll(dt: number, rate: number) {
-      shown += (balance - shown) * (1 - Math.exp(-rate * dt));
-      if (Math.abs(balance - shown) < 0.6) shown = balance;
+    /** Rolls the wheels toward the balance, quick to start and slow to settle. */
+    roll(dt: number) {
+      rolled = Math.min(rolled + dt, ROLL);
+      const left = (1 - rolled / ROLL) ** 3;
+      shown = balance + (from - balance) * left;
       return shown;
     },
   };

@@ -2,7 +2,11 @@
 
 import { clock } from '@typegpu/kit';
 import { d } from 'typegpu';
+import { LOOP } from './idle.ts';
 import type { Pose } from './toad.ts';
+
+/** Radians a second of its breathing: three breaths to a turn of the idle loop. */
+const BREATH = (Math.PI * 2 * 3) / LOOP;
 
 /** What the scene tells the sitter to do; its springs do the moving. */
 export interface Wish {
@@ -41,9 +45,12 @@ function axes(yaw: number, pitch: number, roll: number) {
   return { right: turned(right, up, sr), up: turned(up, right, -sr), forward };
 }
 
+/** How far a blink `t` seconds old has the lids shut. */
+const blinkAt = (t: number) => (t < 0 || t > 0.24 ? 0 : Math.sin((t / 0.24) * Math.PI));
+
 export function createSitter(start: Wish) {
   const soft = { stiffness: 70, damping: 13 };
-  const yaw = clock.spring({ value: start.yaw, stiffness: 85, damping: 15 });
+  const yaw = clock.spring({ value: start.yaw, stiffness: 42, damping: 10.5 });
   const pitch = clock.spring({ value: start.pitch, ...soft });
   const lookX = clock.spring({ value: start.lookX, stiffness: 420, damping: 34 });
   const lookY = clock.spring({ value: start.lookY, stiffness: 420, damping: 34 });
@@ -64,15 +71,13 @@ export function createSitter(start: Wish) {
   /** Seconds the wig has been too big. */
   let loose = 0;
 
-  const blinkAt = (t: number) => (t < 0 || t > 0.24 ? 0 : Math.sin((t / 0.24) * Math.PI));
-
   return {
     /** Tells it that money came, above 0, or went. */
     notice(amount: number) {
       temper = amount > 0 ? 1 : -1;
       noticed = 0;
       blinked = -0.5;
-      nextBlink = 2.9;
+      nextBlink = amount > 0 ? 2.3 : 3.1;
     },
 
     update(dt: number, wish: Wish): d.InferInput<typeof Pose> {
@@ -93,7 +98,7 @@ export function createSitter(start: Wish) {
       const fallen = slip.step(big, dt);
       const full = throat.step(smooth(0.72, 1.05, wish.wealth) * 0.35 + proud * 1.35, dt);
       const mouth = smile.step(clamp((wish.wealth - 0.62) * 1.5 + temper * 0.9, -1.15, 0.85), dt);
-      const breath = Math.sin(time * 1.9);
+      const breath = Math.sin(time * BREATH);
 
       const turn = yaw.step(wish.yaw, dt);
       const lift = pitch.step(wish.pitch + proud * 0.16 - cross * 0.1, dt);
@@ -106,7 +111,7 @@ export function createSitter(start: Wish) {
       return {
         head: axes(turn, lift, lean),
         wig: axes(turn, lift, lean + fallen * 0.52),
-        wigAt: d.vec3f(0.12 * fallen, -0.12 * fallen, 0.4 * fallen),
+        wigAt: d.vec3f(0.12 * fallen, -0.12 * fallen, 0.44 * fallen),
         gaze: d.vec2f(lookRight, lookUp),
         lids: d.vec2f(shut, shut),
         girth: mix(0.6, 1.24, thin) + breath * 0.012,

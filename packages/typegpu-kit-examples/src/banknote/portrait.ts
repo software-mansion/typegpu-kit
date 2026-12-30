@@ -4,6 +4,7 @@ import { cameras, passes } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuUniform } from 'typegpu';
 import { cover, hatch, over, stroke } from './engrave.ts';
 import type { Layout } from './layout.ts';
+import { reachPaper } from './paper.ts';
 import { PART, TURN, type Toad } from './toad.ts';
 
 /** Red holds the first ink, green the second, blue where the sitter hides what is behind it. */
@@ -13,12 +14,14 @@ const STEPS = 72;
 /** Surface-hit tolerance and normal offset, in the sitter's units. */
 const HIT = 0.0015;
 const NORMAL_STEP = 0.004;
+/** The share of its spacing the finest line takes. */
+const FINEST = 0.2;
 /** A sphere round the sitter. */
 const BOUND = { middle: d.vec3f(0, -0.75, 0), radius: 2.75 };
 /** The lamp, high on the left. */
 const LAMP = std.normalize(d.vec3f(-0.62, 0.66, 0.62));
 /** How light each part is before the lamp, in the order of `PART`. */
-const TONES = [0.7, 1.1, 0.7, 1, 1, 0.24, 1.1, 0.6];
+const TONES = [0.7, 1.1, 0.7, 1, 1, 0.36, 1.1, 0.6];
 /** The least tone a part prints, in the same order: hair shows its strands in full light too. */
 const FLOORS = [0.04, 0.1, 0.1, 0.22, 0.2, 0, 0.1, 0.2];
 
@@ -81,7 +84,7 @@ export function createPortrait(options: {
     const toward = ray.direction;
 
     // The oval crops the coat; above its middle the sitter may outgrow it
-    const paper = ray.origin.xy + toward.xy * (-ray.origin.z / toward.z);
+    const paper = ray.origin.xy + toward.xy * reachPaper(ray.origin, toward);
     const fromOval = (paper - layout.$.oval.xy) / layout.$.oval.zw;
     if (fromOval.y < -0.1 && std.length(fromOval) > 1) {
       return d.vec4f();
@@ -127,7 +130,7 @@ export function createPortrait(options: {
     const normal = normalAt(p);
 
     // How far a step of one pixel right and up goes along the surface
-    const facing = std.min(std.dot(toward, normal), -0.16);
+    const facing = std.min(std.dot(toward, normal), -0.06);
     const reach = t * cut.$.pixel;
     const right = cameras.current.$.right * reach;
     const up = cameras.current.$.up * reach;
@@ -175,8 +178,8 @@ export function createPortrait(options: {
       // The mouth is cut as one line, broad in the middle
       const h = toad.toHead(p);
       const wide = std.abs(h.x) / toad.pose.$.cheeks;
-      const line = std.abs(toad.mouthAt(h)) - 0.02 * std.smoothstep(0.95, 0.3, wide) - 0.004;
-      if (h.z > 0 && wide < 0.93) {
+      const line = std.abs(toad.mouthAt(h)) - 0.024 * std.smoothstep(1, 0.4, wide);
+      if (h.z > 0 && wide < 1) {
         solid = cover(-line / reach);
       }
     }
@@ -187,7 +190,10 @@ export function createPortrait(options: {
     const first = std.smoothstep(0.02, 0.1, tone) * std.mix(0.12, 0.7, tone);
     const second = std.smoothstep(0.5, 0.9, tone) * 0.5;
     const third = std.smoothstep(0.76, 1, tone) * 0.45;
-    let ink = hatch(at.x, slope.x, spacing, first);
+    // A line can be cut only so fine. Lighter than that, it breaks into dashes, then dots
+    const dashed = std.saturate(first / FINEST);
+    let ink = hatch(at.x, slope.x, spacing, std.max(first, FINEST));
+    ink *= hatch(at.y, slope.y, spacing * 1.6, dashed);
     ink = over(ink, hatch(at.y, slope.y, spacing, second));
     ink = over(ink, hatch(at.z, slope.z, spacing, third));
     // A stroke where one part meets another
