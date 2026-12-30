@@ -48,9 +48,9 @@ const LENS = { fov: 0.36, pitch: 1.0 };
 /** Room left around the slab, as a share of the picture. */
 const MARGIN = 0.955;
 /** How far the camera comes in on the row it looks at, and turns to it. */
-const CLOSE = { in: 0.13, down: 0.4 };
-/** The same for the frog and its plane. */
-const FROG = { in: 0.4, down: 0.58 };
+const CLOSE = { in: 0.12, down: 0.3 };
+/** The same for the frog, with its label in the picture: `aside` is a share of the page. */
+const FROG = { in: 0.32, down: 0.7, aside: 0.09 };
 /** Change of shape that lays the page out again, and the seconds it has to last. */
 const RESHAPE = 0.06;
 const SETTLED = 0.25;
@@ -167,7 +167,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   /** Backs the camera away until every corner of the slab is in the picture. */
   const frameSlab = (aspect: number) => {
-    const { pitch, fov } = view.goal;
+    const { pitch, fov } = LENS;
     const [sin, cos] = [Math.sin(pitch), Math.cos(pitch)];
     const tall = Math.tan(fov / 2) * MARGIN;
 
@@ -192,6 +192,21 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     look();
     view.jump();
   };
+  /** What a visitor turned and zoomed the camera by, and what was last asked of it. */
+  const theirs = { yaw: 0, zoom: 1 };
+  const asked = { yaw: view.goal.yaw, distance: view.goal.distance };
+  /** Follows a visitor's turn of the camera, and lets go of it once the play goes on. */
+  const follow = (dt: number) => {
+    const [yaw, zoom] = [view.goal.yaw - asked.yaw, view.goal.distance / asked.distance];
+    if (Math.abs(yaw) > 1e-4 || Math.abs(zoom - 1) > 1e-4) director.touch();
+    theirs.yaw += yaw;
+    theirs.zoom *= zoom;
+    if (!director.playing) return;
+    const back = clock.ease(dt, 1.5);
+    theirs.yaw -= theirs.yaw * back;
+    theirs.zoom += (1 - theirs.zoom) * back;
+    view.goal.pitch += (LENS.pitch - view.goal.pitch) * back;
+  };
   /** Points the camera at the whole slab, or nearer to where the director looks. */
   const look = () => {
     const { close, frog, at } = director.shot;
@@ -202,15 +217,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       z + (at - page.height / 2 - z) * close * CLOSE.down,
     ];
     const [left, top] = page.stand;
-    const stand = [left - page.width / 2, BASE, top - page.height / 2] as const;
+    const stand = [left - page.width * (0.5 + FROG.aside), BASE, top - page.height / 2] as const;
     const share = frog * FROG.down;
     view.goal.target = [
       goal[0] + (stand[0] - goal[0]) * share,
       goal[1] + (stand[1] - goal[1]) * share,
       goal[2] + (stand[2] - goal[2]) * share,
     ];
-    view.goal.distance = whole.distance * (1 - close * CLOSE.in) * (1 - frog * FROG.in);
-    view.goal.yaw = values.sway ? Math.sin(sim.time * 0.31) * 0.045 : 0;
+    asked.distance = whole.distance * (1 - close * CLOSE.in) * (1 - frog * FROG.in) * theirs.zoom;
+    asked.yaw = (values.sway ? Math.sin(sim.time * 0.31) * 0.045 : 0) + theirs.yaw;
+    view.goal.distance = asked.distance;
+    view.goal.yaw = asked.yaw;
   };
   fit(0);
 
@@ -321,6 +338,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       for (let k = 0; k < ROWS; k++) running += Math.min(1, gauges.at(k) / 0.12) / ROWS;
       audio.follow(running, controls.flooding, values.sound);
       props.update(dt, page, controls, gauges, sim.time);
+      follow(frame.dt);
       look();
       view.update(frame.dt);
       light.shadow!.record(frame);

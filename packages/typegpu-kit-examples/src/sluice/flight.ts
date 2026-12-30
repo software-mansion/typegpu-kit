@@ -15,7 +15,7 @@ const GOLD: Triple = [0.9, 0.5, 0.06];
 
 /** The plane in units of its length. */
 const PLANE: readonly Part[] = [
-  { shape: 'pill', at: [0, 0, 0], scale: [0.36, 1, 0.3], lean: Math.PI / 2, color: RED },
+  { shape: 'pill', at: [0, 0, 0], scale: [0.38, 0.66, 0.32], lean: Math.PI / 2, color: RED },
   { shape: 'ball', at: [0, 0, -0.46], scale: [0.3, 0.28, 0.2], color: CREAM },
   { shape: 'ball', at: [0, 0.11, 0.1], scale: [0.34, 0.14, 0.36], color: INK },
   { shape: 'slab', at: [0, 0.03, -0.12], scale: [1.35, 0.055, 0.32], color: CREAM },
@@ -23,8 +23,8 @@ const PLANE: readonly Part[] = [
   { shape: 'slab', at: [0.52, 0.035, -0.12], scale: [0.16, 0.057, 0.325], color: RED },
   { shape: 'slab', at: [0, 0.03, 0.47], scale: [0.5, 0.045, 0.18], color: CREAM },
   { shape: 'slab', at: [0, 0.15, 0.49], scale: [0.045, 0.26, 0.17], color: RED },
-  { shape: 'slab', at: [0, 0, -0.585], scale: [0.62, 0.06, 0.02], color: INK, spins: true },
-  { shape: 'ball', at: [0, 0, -0.59], scale: [0.09, 0.09, 0.1], color: GOLD },
+  { shape: 'slab', at: [0, 0, -0.6], scale: [0.7, 0.075, 0.025], color: INK, spins: true },
+  { shape: 'ball', at: [0, 0, -0.6], scale: [0.13, 0.13, 0.14], color: GOLD },
   { shape: 'ball', at: [-0.2, -0.17, -0.18], scale: [0.07, 0.14, 0.14], color: INK },
   { shape: 'ball', at: [0.2, -0.17, -0.18], scale: [0.07, 0.14, 0.14], color: INK },
 ];

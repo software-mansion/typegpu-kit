@@ -22,9 +22,12 @@ import {
 const OPENS: readonly Cue[] = [
   { at: 0.7, row: REFRESH, value: 1 },
   { at: 1.9, row: NOTIFICATIONS, value: 1 },
-  { at: 3.5, row: AIRPLANE, value: 1 },
+  { at: 4.3, row: AIRPLANE, value: 1 },
 ];
-const TURNS: readonly Cue[] = [
+/** The volume turned up as the water reaches it, one notch after the other. */
+const SWELL = { over: [2.8, 4] as const, from: 0.12, to: 0.88 };
+const LONG: readonly Cue[] = [
+  ...OPENS,
   { at: 11.4, row: NOTIFICATIONS, value: 0 },
   { at: 13.4, row: APPEARANCE, value: 0 },
   { at: 14.6, row: NOTIFICATIONS, value: 1 },
@@ -34,13 +37,15 @@ interface Cue {
   readonly row: number;
   readonly value: number;
 }
-const FLOOD = { short: 11, long: 20.4, rests: 4.2 };
+const FLOOD = { short: 11, long: 20.4, rests: 5 };
+/** Seconds from the tap on the button until the dam breaks. */
+const CREAKS = 0.32;
 /** Where the play waits for the water to come down the page, and for how long at most. */
 const HOLD = { at: 7.6, longest: 14 };
 /** The camera's part: it comes to the first gate, follows the water down and draws back. */
-const SHOT = { near: [0.1, 0.75], down: [1.2, 4.8], far: [3.4, 5.6] } as const;
+const SHOT = { near: [0.1, 0.75], down: [1.2, 4.8], far: [3.6, 5.6] } as const;
 /** Its look at the frog, from when the water calls it. */
-const FROG = { near: [0, 0.7], far: [2.1, 3.1] } as const;
+const FROG = { near: [0, 0.45], far: [2.1, 3.1] } as const;
 /** Depth over the last lip that counts as arrived. */
 const FLOWS = 0.03;
 /** Seconds without a touch before the play goes on. */
@@ -48,7 +53,9 @@ const PATIENCE = 16;
 /** What the pointer pours: its radius on the page, and the depth it adds in a second. */
 const POUR = { radius: 0.34, rate: 1.7 };
 /** How far the pointer moves on a control before it slides it, in page units. */
-const GRIP = 0.12;
+const GRIP = 0.05;
+/** A toggle dragged less far than this, and let go where it was, was meant to flip. */
+const WOBBLE = 0.3;
 
 const ease = (time: number, [from, to]: readonly [number, number]) => {
   const x = Math.min(1, Math.max(0, (time - from) / (to - from)));
@@ -81,15 +88,18 @@ export function createDirector(controls: Controls, tapped: Tapped) {
   /** Seconds since the water came down the page in this round. */
   let arrived = 0;
   let playing = true;
-  /** Whether this round shows the volume and the orchard too. */
+  /** Whether this round goes on to the orchard. */
   let long = false;
   let held: number | undefined;
   let grabbed: V2 = [0, 0];
   let slid = false;
+  /** How far the pointer went from there, and the control's value before. */
+  let went = 0;
+  let was = 0;
+  /** Seconds until a tapped dam breaks. */
+  let breaking = Infinity;
   /** Whether the pointer went down on a control, which a tap works, and not on the stone. */
   let pressing = false;
-  /** Whether this stroke worked its control: some hosts press before its end, others after. */
-  let worked = false;
   /** How near the camera is to the rows and to the frog, and the row it looks at. */
   const shot = { close: 0, frog: 0, at: 0 };
 
@@ -104,7 +114,7 @@ export function createDirector(controls: Controls, tapped: Tapped) {
     else controls.set(k, (at[0] - from[0]) / (to[0] - from[0]));
   };
   const flood = (plan: Plan) => {
-    controls.reset();
+    breaking = CREAKS;
     tapped([plan.plaque.x, plan.plaque.y], -1);
   };
 
@@ -124,14 +134,18 @@ export function createDirector(controls: Controls, tapped: Tapped) {
   return {
     pour,
     shot,
+    /** Takes the page from the play until nobody has touched it for a while. */
+    touch,
+    get playing() {
+      return playing;
+    },
     reset() {
       touch();
       controls.reset();
     },
     press(plan: Plan, at: V2) {
       touch();
-      if (!worked) work(plan, at);
-      worked = true;
+      work(plan, at);
     },
     drag(plan: Plan, at: V2, start: boolean) {
       touch();
@@ -141,10 +155,12 @@ export function createDirector(controls: Controls, tapped: Tapped) {
         pressing = k !== undefined;
         grabbed = at;
         slid = false;
-        worked = false;
+        went = 0;
+        if (held !== undefined) was = controls.goals[held]!;
       }
       if (held !== undefined) {
-        slid ||= Math.hypot(at[0] - grabbed[0], at[1] - grabbed[1]) > GRIP;
+        went = Math.max(went, Math.hypot(at[0] - grabbed[0], at[1] - grabbed[1]));
+        slid ||= went > GRIP;
         if (slid) slide(plan, held, at);
       }
       if (pressing) return;
@@ -155,12 +171,14 @@ export function createDirector(controls: Controls, tapped: Tapped) {
     end(plan: Plan) {
       if (held !== undefined && slid) {
         // A toggle let go halfway falls to its nearer side
-        if (held !== VOLUME) controls.set(held, controls.goals[held]! > 0.5 ? 1 : 0);
+        if (held !== VOLUME) {
+          const nearer = controls.goals[held]! > 0.5 ? 1 : 0;
+          controls.set(
+            held,
+            held !== APPEARANCE && nearer === was && went < WOBBLE ? 1 - was : nearer,
+          );
+        }
         tapped(controls.puck(plan, held), held);
-        worked = true;
-      } else if (pressing && !worked) {
-        work(plan, grabbed);
-        worked = true;
       }
       held = undefined;
       pressing = false;
@@ -168,6 +186,11 @@ export function createDirector(controls: Controls, tapped: Tapped) {
     },
     /** Moves on. The play waits for the water, which runs `deep` over the last lip. */
     update(dt: number, plan: Plan, deep: number) {
+      breaking -= dt;
+      if (breaking <= 0) {
+        breaking = Infinity;
+        controls.reset();
+      }
       if (!playing) {
         const eased = clock.ease(dt, 4);
         shot.close -= shot.close * eased;
@@ -177,19 +200,23 @@ export function createDirector(controls: Controls, tapped: Tapped) {
         // A flood wipes what was left, unless one just did, and the play starts over
         playing = true;
         long = false;
-        late = HOLD.longest;
-        arrived = FROG.far[1];
-        time = controls.washed(PATIENCE + 1) ? 0 : FLOOD.short - 0.01;
+        const fresh = controls.washed(PATIENCE + 1);
+        time = fresh ? 0 : FLOOD.short - 0.01;
+        arrived = fresh ? 0 : FROG.far[1];
+        late = 0;
       }
       if (arrived > 0 || (time > OPENS[0]!.at && deep > FLOWS)) arrived += dt;
       const before = time;
       if (time + dt < HOLD.at || arrived > 0 || late >= HOLD.longest) time += dt;
       else late += dt;
 
-      for (const cue of long ? [...OPENS, ...TURNS] : OPENS) {
+      for (const cue of long ? LONG : OPENS) {
         if (before >= cue.at || time < cue.at) continue;
         controls.set(cue.row, cue.value);
         tapped(controls.puck(plan, cue.row), cue.row);
+      }
+      if (time > SWELL.over[0] && before < SWELL.over[1]) {
+        controls.set(VOLUME, SWELL.from + (SWELL.to - SWELL.from) * ease(time, SWELL.over));
       }
       const breaks = long ? FLOOD.long : FLOOD.short;
       if (before < breaks && time >= breaks) flood(plan);

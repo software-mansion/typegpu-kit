@@ -198,7 +198,7 @@ export function createRelief(root: TgpuRoot, options: ReliefOptions) {
     const row = d.u32(stone.rowAt(q.y));
     const awake = std.smoothstep(0.25, 0.75, drift.w);
     const glaze = GLAZED.$[row]!;
-    const dull = std.mix(CLAY, glaze, 0.72);
+    const dull = std.mix(CLAY, glaze, 0.5);
     const enamel = std.mix(std.mix(dull, glaze, awake), GLAZE, marks.y);
     color = std.mix(color, enamel, tile);
     rough = std.mix(rough, std.mix(d.f32(0.8), d.f32(0.16), awake), tile);
@@ -305,6 +305,7 @@ export function createRelief(root: TgpuRoot, options: ReliefOptions) {
       water +=
         d.vec3f(1, 0.93, 0.8) *
         ((glint * 9) / (1 + level)) *
+        std.mix(d.f32(0.3), d.f32(1), marks.z) *
         share *
         std.smoothstep(0.006, 0.03, deep);
 

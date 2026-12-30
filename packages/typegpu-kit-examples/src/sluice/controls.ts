@@ -6,8 +6,8 @@ import { APPEARANCE, REFRESH, ROWS, VOLUME, type Plan, type V2 } from './layout.
 /** Each control from 0, off or at its start, to 1. */
 type Values = [number, number, number, number, number];
 
-/** What the page opens with: every gate is shut, and the volume is up. */
-export const OPENING: Readonly<Values> = [0, 0, 0.86, 1, 0];
+/** What the page opens with: every gate is shut, and the volume is low. */
+export const OPENING: Readonly<Values> = [0, 0, 0.12, 1, 0];
 /** How fast pucks slide, per second. */
 const SLIDE = 11;
 /** Slider value under which every notch is behind the puck. */

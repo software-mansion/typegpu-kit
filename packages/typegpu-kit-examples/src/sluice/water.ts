@@ -112,7 +112,8 @@ export function createWater(root: TgpuRoot, stone: Stone) {
       dam = std.max(dam, std.step(std.max(away.x, away.y), 0) * paddle.w * 1.5);
     }
     height += dam * DAM;
-    if (outlineOf(p, page.$.size) > 0) {
+    // The outermost cells drain, so that water leaves over every edge alike
+    if (outlineOf(p, page.$.size) > -1 / page.$.cells) {
       height = VOID;
     }
     bed.$[i] = height;

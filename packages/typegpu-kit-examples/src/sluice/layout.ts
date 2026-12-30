@@ -210,7 +210,7 @@ export function plan(aspect: number, font: Font) {
     radius: plaque.half[1],
     depth: -0.075,
   });
-  const small = mix(0.3, 0.36, wide);
+  const small = mix(0.3, 0.39, wide);
   texts.push({
     text: plaque.label,
     x: plaque.x,

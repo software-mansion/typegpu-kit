@@ -7,8 +7,9 @@ import { ROWS } from './layout.ts';
 import type { Stone } from './stone.ts';
 import type { Water } from './water.ts';
 
-/** Cells across the lip that a gauge averages. */
-const SPAN = 9;
+/** Cells across the lip whose deepest one a gauge takes. */
+const MIDDLE = 4;
+const SPAN = 2 * MIDDLE + 1;
 
 export function createGauges(root: TgpuRoot, stone: Stone, water: Water) {
   const { page } = stone;
@@ -22,7 +23,7 @@ export function createGauges(root: TgpuRoot, stone: Stone, water: Water) {
     const lip = page.$.lips[gid.x]!;
     let deepest = d.f32();
     for (let k = 0; k < SPAN; k++) {
-      const at = d.vec2i(lip.xy * page.$.cells) + d.vec2i(k - 4, 0);
+      const at = d.vec2i(lip.xy * page.$.cells) + d.vec2i(k - MIDDLE, 0);
       if (water.inside(at)) {
         deepest = std.max(deepest, water.depth.$[water.indexOf(at)]);
       }

@@ -13,7 +13,7 @@ export const GRASS = 15_000;
 export const FLOWERS = 1100;
 /** Trees of the rows above the orchard, and of the rows it blossoms in. */
 const WILD = 9;
-const ORCHARD = 26;
+const ORCHARD = 34;
 export const TREES = WILD + ORCHARD;
 const ALL = GRASS + FLOWERS + TREES;
 const TAU = Math.PI * 2;

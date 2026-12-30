@@ -144,7 +144,7 @@ export function createGrowth(root: TgpuRoot, stone: Stone, water: Water) {
 
     const pour = water.controls.$.pour;
     const beat = std.abs(std.distance(p, pour.xy) - pour.z * 0.8) / (pour.z * 0.35);
-    const splash = std.smoothstep(1, 0.2, beat) * (0.35 + 0.5 * patchy);
+    const splash = std.smoothstep(1.2, 0.2, beat) * (0.62 + 0.5 * patchy);
     foam = std.max(foam, splash * std.step(0.001, pour.w));
 
     const mud = std.max(was.w - CAKING * TICK * pace.$.y, damp);
@@ -193,7 +193,7 @@ export function createGrowth(root: TgpuRoot, stone: Stone, water: Water) {
     }
     const over = std.clamp(level - rock.$[i].y, -0.06, 2);
     std.textureStore(surface.writing.$, gid.xy, d.vec4f(over, now.y, slope));
-    const speed = (velocityAt(at) * 60) / page.$.cells;
+    const speed = velocityAt(at) / TICK / page.$.cells;
     std.textureStore(drift.writing.$, gid.xy, d.vec4f(speed, now.z, now.x));
     std.textureStore(cake.writing.$, gid.xy, d.vec4f(now.w));
   });
