@@ -61,7 +61,8 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
   let helped = 0;
 
   const take = (at: Point) => {
-    if (pulls.flying.length === PULLS) return false;
+    // Holes stay until they bake over, so with every mark in use the pizza keeps its slices
+    if (pulls.flying.length === PULLS || holes[hole]!.baked < 1) return false;
     const { map, word } = view.sliceAt(at);
     const name = nameOf(word);
     const gone = holes.some(
@@ -154,7 +155,6 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
 
     frame(frame: Frame) {
       const { dt } = frame;
-      bill.lay(OUTER);
       if (view.idle) {
         untilNext -= dt;
         if (untilNext <= 0) {
@@ -166,6 +166,7 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
           turn++;
         }
       }
+      bill.lay(OUTER);
       const move = view.update(dt, values.wander);
       pulls.update(dt, move);
       for (const h of holes) {
