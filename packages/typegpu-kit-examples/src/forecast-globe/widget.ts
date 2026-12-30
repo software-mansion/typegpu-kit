@@ -23,7 +23,6 @@ const SPIN = 18;
 const DEGREE = { radius: 0.053, rise: -0.05, gap: 0.072 };
 
 const GlyphPoint = d.struct({ position: d.vec4f, local: d.vec2f, sign: d.u32 });
-const PAPER = d.vec4f(1, 1, 0, 1);
 
 /** The weather widget on the plinth: the day, the temperature, how it feels and a glyph. */
 export function createWidget(root: TgpuRoot, model: Model, font: Font) {
@@ -39,6 +38,13 @@ export function createWidget(root: TgpuRoot, model: Model, font: Font) {
     return cameras.toClip(world.xyz);
   };
 
+  /** Whether the new inks have reached the front, which its lines wait for together. */
+  const taken = () => {
+    'use gpu';
+    const front = parts.$[PART.plinth] * d.vec4f(0, PLINTH.y, FRONT, 1);
+    return std.step(0.5, model.takenAt(front.xyz));
+  };
+
   const lines = text.create(root, font, {
     capacity: LINES.length,
     length: 32,
@@ -46,10 +52,15 @@ export function createWidget(root: TgpuRoot, model: Model, font: Font) {
       'use gpu';
       return onFront(position.xy + offset);
     },
+    shade: (fragment) => {
+      'use gpu';
+      const cover = std.saturate(fragment.distance + 0.5);
+      return d.vec4f(cover, cover, cover * taken(), cover);
+    },
     label: 'widget lines',
   });
   LINES.forEach(({ x, y }, i) => {
-    lines.labels.patch({ [i]: { position: d.vec3f(x, y, 0), color: PAPER } });
+    lines.labels.patch({ [i]: { position: d.vec3f(x, y, 0), color: d.vec4f(1) } });
   });
 
   /** The glyph's distance at `p`, from -1 to 1 across it. */
@@ -123,7 +134,7 @@ export function createWidget(root: TgpuRoot, model: Model, font: Font) {
       const off = std.select(shapeAt(point.local, glyph.$.x), ring, point.sign === 1);
       const pixel = std.max(std.fwidth(point.local.y), 1e-5);
       const cover = std.saturate(0.5 - off / pixel);
-      return d.vec4f(cover, cover, 0, cover);
+      return d.vec4f(cover, cover, cover * taken(), cover);
     },
     blend: pipelines.blend.over,
   });

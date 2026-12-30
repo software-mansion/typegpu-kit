@@ -2,7 +2,7 @@ import { d, std, type TgpuRoot } from 'typegpu';
 
 /** Dots along a side of the pattern's tile, and texels along it. */
 const SIDE = 4;
-const TEXELS = 64;
+const TEXELS = 32;
 const DOTS = SIDE * SIDE;
 /** The order dots join in, by Bayer's matrix: the first 4 are the same grid at twice the spacing. */
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];

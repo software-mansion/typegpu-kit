@@ -65,6 +65,8 @@ export function createActors() {
   let yaw = -0.9;
   let clockwise = 0;
   let time = 0;
+  /** It looms as it tumbles past. */
+  let size = DOG;
 
   const hide = (part: number) => at(part).fill(0);
 
@@ -130,6 +132,7 @@ export function createActors() {
       else if (pose === 'shade') home = [-0.12, landAt(-0.12, 0.52) - 0.05 * DOG, 0.52];
       else home = [-0.1, landAt(-0.1, 0.52), 0.52];
       dog.step(dt, body, home);
+      size += (DOG * (body.whirl > LOOSE ? 1.35 : 1) - size) * Math.min(1, dt * 6);
       let apart = facing - yaw;
       apart -= Math.round(apart / TURN) * TURN;
       yaw += apart * Math.min(1, dt * 7);
@@ -160,10 +163,13 @@ export function createActors() {
       const lies = pose === 'shade' && !loose;
       const bob = pose === 'swim' && !loose ? Math.sin(time * 5) * 0.008 : 0;
       const p = vec3.create(dog.position[0], dog.position[1]! + bob, dog.position[2]);
-      set(body, PART.dogBody, p, yaw, dog, [DOG, DOG, DOG]);
+      if (flash > 0) {
+        // Bones are seen from the side, limbs out, wherever it was
+        vec3.lerp(p, [-0.05, -0.08, 0.45], 0.6, p);
+        set(body, PART.dogBody, p, -0.25, undefined, [1.9, 1.9, 1.9]);
+      } else set(body, PART.dogBody, p, yaw, dog, [size, size, size]);
       dogFrame.set(at(PART.dogBody));
-      const howl = pose === 'howl' && !loose ? 0.62 : 0;
-      const nod = howl + 0.05 * Math.sin(time * 2.1) + (swims ? 0.22 : 0) - (lies ? 0.12 : 0);
+      const nod = 0.05 * Math.sin(time * 2.1) + (swims ? 0.22 : 0) - (lies ? 0.12 : 0);
       if (flash > 0) {
         at(PART.bones).set(dogFrame);
         for (const part of [PART.dogBody, PART.dogHead, PART.dogTail, ...PART.dogLegs]) hide(part);

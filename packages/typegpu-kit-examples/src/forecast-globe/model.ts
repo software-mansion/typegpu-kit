@@ -32,6 +32,10 @@ export const Stage = d.struct({
   spacing: d.f32,
   whirl: d.f32,
   swimming: d.f32,
+  /** Where the globe hit the table, and how far the new inks have run from there. */
+  wave: d.vec4f,
+  /** Where the glass was last knocked, on its surface, and the seconds since. */
+  knock: d.vec4f,
 });
 export type StageValues = d.InferInput<typeof Stage>;
 
@@ -39,6 +43,8 @@ export type StageValues = d.InferInput<typeof Stage>;
 export const density = tgpu.accessor(d.f32, 1);
 
 const SHADOW = 1536;
+/** World units over which the new inks take the old ones' dots. */
+const FRONT = 1.5;
 /** Half the width of what the sun's view covers. */
 export const SUN_REACH = 2.5;
 
@@ -91,14 +97,14 @@ export function createModel(root: TgpuRoot, bytes: ArrayBuffer, count: number, d
   };
 
   /** The share of the sun that reaches `world`, from its shadow map. */
-  const sunlit = (world: d.v3f, normal: d.v3f) => {
+  const sunlit = (world: d.v3f, normal: d.v3f, soft: number) => {
     'use gpu';
     const clip = sunView.uniform.$.viewProjection * d.vec4f(world + normal * 0.012, 1);
     const uv = clip.xy * d.vec2f(0.5, -0.5) + 0.5;
     let lit = d.f32(0);
     for (const x of tgpu.unroll([-0.7, 0.7])) {
       for (const y of tgpu.unroll([-0.7, 0.7])) {
-        const tap = uv + d.vec2f(x, y) / SHADOW;
+        const tap = uv + d.vec2f(x, y) * (soft / SHADOW);
         lit += std.textureSampleCompareLevel(shade.map.$, compare.$, tap, clip.z - 0.0015);
       }
     }
@@ -122,6 +128,13 @@ export function createModel(root: TgpuRoot, bytes: ArrayBuffer, count: number, d
     const dx = std.dpdx(uv) * density.$;
     const dy = std.dpdy(uv) * density.$;
     return dither.paperAt(uv, dx, dy, brightness, stage.$.spacing, dark);
+  };
+
+  /** How far the new inks have taken `world`, from 0 to 1. */
+  const takenAt = (world: d.v3f) => {
+    'use gpu';
+    const wave = stage.$.wave;
+    return std.saturate((wave.w - std.length(world - wave.xyz)) / FRONT);
   };
 
   /** 1 where `world` lies between the eye and the glass. */
@@ -153,7 +166,10 @@ export function createModel(root: TgpuRoot, bytes: ArrayBuffer, count: number, d
       const sun = std.length(away - d.vec3f(0.5, 0.52, -0.6));
       bright += s.sunUp * 0.5 * std.exp(-sun * sun * 2.2);
     } else if (point.part === PART.table) {
-      bright = std.mix(0.16, 1, sunlit(point.world, normal) * throughGlass(point.world));
+      // A pool of light, with dots gathering away from it
+      const far = std.length(point.world - d.vec3f(0, -0.4, 0));
+      const pool = 1 - 0.2 * std.smoothstep(2.1, 5.2, far);
+      bright = pool * std.mix(0.16, 1, sunlit(point.world, normal, 5) * throughGlass(point.world));
     } else if (glow < -0.5) {
       bright = std.max(tone, s.lamps);
     } else if (glow < 0.5) {
@@ -161,20 +177,29 @@ export function createModel(root: TgpuRoot, bytes: ArrayBuffer, count: number, d
       const facing = std.dot(normal, s.up);
       const cover = point.material.y * s.snow * std.smoothstep(0.3, 0.55, facing);
       const surface = std.mix(base, 1, cover);
-      const direct = std.max(std.dot(normal, s.sun), 0) * sunlit(point.world, normal);
+      const direct = std.max(std.dot(normal, s.sun), 0) * sunlit(point.world, normal, 1);
       const light = s.ambient * (0.8 + 0.35 * normal.y) + s.direct * direct;
       const seen = surface * light * 1.16;
       // Pushed towards its two inks, so shapes part at a distance
       bright = std.mix(seen, std.smoothstep(0.06, 0.88, seen), 0.85);
     }
+    // Under water less light gets through, and the back is lost
+    if (point.part >= PART.town) {
+      const depth = std.smoothstep(0.7, -0.5, std.dot(away, s.near));
+      const under =
+        (1 - s.fog) * std.smoothstep(0.012, -0.012, height - s.level - std.dot(away.xz, s.slope));
+      bright = std.mix(bright, 0.3 - 0.12 * depth, under * (0.3 + 0.45 * depth));
+    }
     // The fog is thickest at the back, and hides outlines too
     if (point.part >= PART.town && point.part !== PART.sky) {
-      const deep = std.smoothstep(0.62, 0.1, std.dot(away, stage.$.near));
+      const deep = std.smoothstep(0.62, 0.1, std.dot(away, s.near));
       const low = std.smoothstep(s.level + 0.1, s.level - 0.06, height);
       bright = std.mix(bright, 1, s.fog * low * (0.35 + 0.65 * deep));
     }
     const dark = point.part === PART.sky || (tone >= 0 && tone < 0.45);
-    return d.vec4f(inkOf(point.uv, bright, dark), inFront(point.world), 0, 1);
+    // The new inks arrive dot by dot, on the same dots
+    const fresh = inkOf(point.uv, takenAt(point.world), true);
+    return d.vec4f(inkOf(point.uv, bright, dark), inFront(point.world), fresh, 1);
   };
 
   /** Draws the vertices from `first`, `length` of them. */
@@ -196,7 +221,7 @@ export function createModel(root: TgpuRoot, bytes: ArrayBuffer, count: number, d
     label: 'sun shadow',
   });
 
-  return { stage, parts, drawing, casting, sunView, shade, inkOf, sunlit };
+  return { stage, parts, drawing, casting, sunView, shade, inkOf, takenAt, sunlit };
 }
 
 export type Model = ReturnType<typeof createModel>;

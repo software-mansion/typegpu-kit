@@ -1,10 +1,11 @@
 import type { Body } from './globe.ts';
+import { TABLE } from './parts.ts';
 import { approach, forecasts, type Forecast, type Look } from './weather.ts';
 import type { createWidget } from './widget.ts';
 
 /** Seconds of a round while nobody touches it, and of the shake that starts it. */
-const ROUND = 5.6;
-const SHAKE = 1.15;
+const ROUND = 5.2;
+const SHAKE = 1.1;
 /** How stirred the liquid is before the forecast gives way, and before it may again. */
 const GIVES = 0.72;
 /** Seconds between forecasts while it is still being shaken. */
@@ -12,9 +13,12 @@ const AGAIN = 1.15;
 /** Seconds after a touch until it goes on by itself. */
 const PATIENCE = 5;
 /** Order of the rounds: indices of `forecasts`. */
-const ORDER = [1, 2, 0, 4, 3];
-/** Picture heights a second that new inks spread. */
-const SPREAD = 4.6;
+const ORDER = [1, 2, 4, 3, 0];
+/** World units a second that new inks spread, and where they stop counting. */
+const SPREAD = 6.5;
+const SPENT = 40;
+/** How far into the glass the camera goes by itself, from 0 to 1. */
+const PEEK = 0.86;
 
 interface Values {
   readonly restless: boolean;
@@ -36,12 +40,15 @@ export function createShow(body: Body, widget: ReturnType<typeof createWidget>, 
   /** Whether it has calmed, or been held on to for long enough, since the last change. */
   let ready = true;
   let holding = false;
+  let asked = false;
   const grip = { x: 0, y: 0 };
   const wanted = { x: 0, y: 0 };
   const lean = { x: 0, y: 0 };
   let userZoom = 0;
   let strike = 1.2;
   let sinceStrike = 9;
+  let strikes = 0;
+  let sinceLand = Infinity;
 
   /** Moves on to the next forecast, hidden by the blizzard. */
   const change = () => {
@@ -55,11 +62,14 @@ export function createShow(body: Body, widget: ReturnType<typeof createWidget>, 
   /** Prints it: the inks spread and the widget shows it. */
   const land = () => {
     pending = false;
+    sinceLand = 0;
     printed = shown;
     shown = forecast;
     show.spread = 0;
+    show.source[0] = body.centre[0]!;
     widget.show(forecast, take);
     strike = 0.55;
+    strikes = 0;
   };
 
   const show = {
@@ -69,7 +79,9 @@ export function createShow(body: Body, widget: ReturnType<typeof createWidget>, 
     get inks() {
       return [printed, shown] as const;
     },
-    spread: 9,
+    /** World units the new inks have run, and from where on the table. */
+    spread: SPENT,
+    source: [0, TABLE, 0.6],
     /** Above 0 while lightning strikes, 1 as it does. */
     flash: 0,
     /** Set in the frame lightning strikes. */
@@ -78,12 +90,8 @@ export function createShow(body: Body, widget: ReturnType<typeof createWidget>, 
     pitch: 0,
     /** How near the camera is, from 0 for the whole widget to 1 for a roof, and to what. */
     near: 0,
-    focus: [0.05, -0.2, 0],
     get forecast() {
       return forecast;
-    },
-    get touched() {
-      return holding;
     },
 
     lean(x: number, y: number) {
@@ -107,25 +115,29 @@ export function createShow(body: Body, widget: ReturnType<typeof createWidget>, 
     },
     tap(x: number) {
       alone = 0;
+      body.letGo();
       body.knock(x - body.centre[0]!);
     },
     zoom(by: number) {
       userZoom = Math.max(0, Math.min(1, userZoom - Math.log(by) * 0.7));
-      alone = Math.min(alone, 0);
+      alone = 0;
+      if (!holding) body.letGo();
     },
     /** Shakes it once, as it does by itself. */
     shake() {
       round = 0;
-      alone = PATIENCE;
+      asked = true;
     },
 
     /** Moves the hand that shakes it while nobody else does. */
     drive(dt: number) {
       if (holding) return;
       alone += dt;
-      if (alone < PATIENCE || !values.restless) {
-        if (alone >= PATIENCE) return;
+      const idle = alone >= PATIENCE && values.restless;
+      if (!idle && !asked) {
+        // It picks up again soon after its patience runs out
         round = ROUND - 0.4;
+        body.letGo();
         return;
       }
       round += dt;
@@ -137,44 +149,49 @@ export function createShow(body: Body, widget: ReturnType<typeof createWidget>, 
           0.5 *
           Math.sin(Math.min(t * 2.4, 1) * (Math.PI / 2));
         body.hold(swing, 0.27 * Math.min(1, t * 5) + 0.06 * Math.sin(round * 31));
-      } else body.letGo();
+      } else {
+        asked = false;
+        body.letGo();
+      }
     },
 
     /** Reacts to the step the globe just made. */
     felt(dt: number) {
       sinceChange += dt;
       if (body.whirl < GIVES / 2 || (holding && sinceChange > AGAIN)) ready = true;
-      if (body.whirl > GIVES && !pending && ready) change();
+      // Shaken on and on, it keeps changing its mind
+      if (body.whirl > GIVES && ready) change();
       if (pending) {
-        const calm = !body.held && (body.landed > 0.6 || !body.lifted);
-        if (calm || sinceChange > AGAIN * 0.8) land();
+        // The table prints it, or a hand that has stopped shaking
+        const down = !body.held && (body.landed > 0.6 || !body.lifted);
+        if (down || body.whirl < GIVES / 3) land();
       }
     },
 
-    update(dt: number) {
+    /** Moves on by `dt` seconds. `reach` holds the camera back, from 0 to 1, in a narrow picture. */
+    update(dt: number, reach: number) {
       show.time += dt;
       approach(look, forecast.look, 1 - Math.exp(-dt * 5.5));
-      if (pending || (body.whirl > GIVES && body.held)) widget.spin(dt, take);
+      if (pending) widget.spin(dt, take);
       else widget.settle(dt, shown.glyph);
-      show.spread += dt * SPREAD;
+      show.spread = Math.min(show.spread + dt * SPREAD, SPENT);
 
       sinceStrike += dt;
       show.struck = false;
       if (forecast.look.lamps > 0 && !pending) {
         strike -= dt;
         if (strike < 0) {
-          strike = 2.1 + 1.3 * Math.abs(Math.sin(show.time * 7.3));
+          strike = strikes++ % 2 ? 2.7 : 1.5;
           sinceStrike = 0;
           show.struck = true;
         }
       }
       show.flash = sinceStrike < 0.1 ? 1 : 0;
 
-      // It leans in for a look between two shakes, then out again before the next
-      const idle = alone >= PATIENCE && values.restless;
-      const t = round / ROUND;
-      const push = idle && next % 2 === 0 ? smooth(0.3, 0.52, t) * (1 - smooth(0.78, 0.97, t)) : 0;
-      const near = Math.max(userZoom, push * 0.72);
+      // It leans in for a look at what it got, then out again
+      sinceLand = holding ? Infinity : sinceLand + dt;
+      const push = smooth(1.1, 1.7, sinceLand) * (1 - smooth(3.1, 3.8, sinceLand));
+      const near = Math.max(userZoom, push * PEEK * reach);
       show.near += (near - show.near) * (1 - Math.exp(-dt * 6));
       const sway = Math.sin(show.time * 0.55) * 0.13;
       show.yaw += (sway - lean.x * 0.5 - show.yaw) * (1 - Math.exp(-dt * 4));

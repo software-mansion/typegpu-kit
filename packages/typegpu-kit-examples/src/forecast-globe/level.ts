@@ -89,7 +89,7 @@ export function createLevel(model: Model) {
       'use gpu';
       const slope = point.shape.xy - stage.$.slope;
       const normal = std.normalize(d.vec3f(-slope.x, 1, -slope.y));
-      const lit = std.mix(0.45, 1, model.sunlit(point.world, normal));
+      const lit = std.mix(0.45, 1, model.sunlit(point.world, normal, 1));
       const facing = std.dot(normal, stage.$.sun);
       const glint = std.smoothstep(0.88, 0.93, facing);
       const water = (0.5 + (facing - 0.8) * 1.7) * lit + glint * 0.5;
@@ -97,7 +97,8 @@ export function createLevel(model: Model) {
       // A line of foam where it meets the glass
       const edge = std.smoothstep(0.965, 0.985, point.rim) * (1 - stage.$.fog);
       const bright = std.saturate(std.mix(water, fog, stage.$.fog) + edge);
-      return d.vec4f(model.inkOf(point.uv, bright, false), 0, 0, 1);
+      const fresh = model.inkOf(point.uv, model.takenAt(point.world), true);
+      return d.vec4f(model.inkOf(point.uv, bright, false), 0, fresh, 1);
     },
   });
 }

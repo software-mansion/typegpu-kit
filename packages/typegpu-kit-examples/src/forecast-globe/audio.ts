@@ -28,6 +28,7 @@ export function createAudio() {
   let sloshTone: BiquadFilterNode;
   let noise: AudioBuffer;
   let on = true;
+  let frames = 0;
 
   /** Loops the noise through a filter into a gain that starts silent. */
   const bed = (audio: AudioContext, type: BiquadFilterType, frequency: number, q: number) => {
@@ -116,9 +117,9 @@ export function createAudio() {
       burst('lowpass', 130, 2.2, 2.4, 0.05);
       burst('lowpass', 420, 0.35, 0.7, 0.01);
     },
-    /** Follows the weather once a frame. */
+    /** Follows the weather; call it every frame, and every sixth counts. */
     follow(scene: Scene) {
-      if (!context) return;
+      if (!context || ++frames % 6) return;
       const now = context.currentTime;
       weather.gain.setTargetAtTime(scene.rain * 0.1 + scene.storm * 0.08, now, 0.25);
       slosh.gain.setTargetAtTime(Math.min(scene.whirl, 1) ** 2 * 0.3, now, 0.06);

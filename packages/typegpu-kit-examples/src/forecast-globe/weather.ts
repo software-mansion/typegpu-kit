@@ -28,7 +28,7 @@ export interface Look {
   melt: number;
 }
 
-export type Dog = 'stand' | 'howl' | 'swim' | 'roof' | 'shade';
+export type Dog = 'stand' | 'swim' | 'roof' | 'shade';
 
 export interface Forecast {
   readonly name: string;
@@ -83,7 +83,7 @@ export const forecasts: readonly Forecast[] = [
     feels: ['feels like regret', 'feels personal', 'feels like your fault'],
     ink: 0x25104d,
     paper: 0xffdc2e,
-    dog: 'howl',
+    dog: 'stand',
     glyph: GLYPH.storm,
     look: {
       sun: 0.62,
@@ -122,7 +122,7 @@ export const forecasts: readonly Forecast[] = [
       lamps: 0,
       level: -0.2,
       fog: 0,
-      flakes: 0.028,
+      flakes: 0.05,
       fall: 1.8,
       rain: 1,
       sunUp: 0,
@@ -135,8 +135,8 @@ export const forecasts: readonly Forecast[] = [
     name: 'Fog',
     temperature: '??',
     feels: ['feels like a rumour', 'church: unconfirmed', 'feels like nothing'],
-    ink: 0x5b3a52,
-    paper: 0xf0dfd6,
+    ink: 0x5c1a52,
+    paper: 0xf8c3d8,
     dog: 'roof',
     glyph: GLYPH.fog,
     look: {
@@ -147,7 +147,7 @@ export const forecasts: readonly Forecast[] = [
       ground: 0.7,
       snow: 0,
       lamps: 0,
-      level: 0,
+      level: -0.13,
       fog: 1,
       flakes: 0,
       fall: 0.1,

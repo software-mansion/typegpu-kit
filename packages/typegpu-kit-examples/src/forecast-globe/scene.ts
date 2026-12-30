@@ -25,7 +25,7 @@ import { createWidget } from './widget.ts';
 const HEIGHT = 800;
 const FOV = 0.46;
 /** World units from the eye to what it looks at when it is closest. */
-const NEAREST = 2.15;
+const NEAREST = 1.9;
 const PITCH = 0.15;
 /** World units the picture must show across and up, and the height of its middle. */
 const FRAME = { width: 2.7, height: 3.06, middle: -0.41 };
@@ -98,6 +98,7 @@ export async function createScene(
   });
   outside.add(model.drawing(plinth, build.count - plinth), ...widget.drawings);
   const glass = createGlass(root, {
+    model,
     outside: screen.outside,
     inside: screen.inside,
     format: surface.format,
@@ -138,7 +139,10 @@ export async function createScene(
   const projection = mat4.identity();
   const cropped = mat4.identity();
   const crops = mat4.identity();
-  const sunLook = mat4.lookAt(vec3.mulScalar(SUN, 6), [0, 0, 0], [0, 1, 0]);
+  model.sunView.write(
+    mat4.lookAt(vec3.mulScalar(SUN, 6), [0, 0, 0], [0, 1, 0]),
+    mat4.ortho(-SUN_REACH, SUN_REACH, -SUN_REACH, SUN_REACH, 1, 11),
+  );
   const up = vec3.create();
   const right = vec3.create();
   const back = vec3.create();
@@ -150,12 +154,22 @@ export async function createScene(
   // It opens in the middle of a shake
   let debt = 0.42;
   let distance = 8;
+  let drawn = false;
+  const watched = [0, -0.2];
+  /** Where the glass was last knocked, and the seconds since. */
+  const knocked = vec3.create(0, 0, 1);
+  let sinceKnock = 9;
 
   /** Turns a world direction into the globe's frame. */
   const intoGlobe = (v: ArrayLike<number>, out: Float32Array) =>
     vec3.set(vec3.dot(v, right), vec3.dot(v, up), vec3.dot(v, back), out);
 
-  const aim = () => {
+  const aim = (dt: number) => {
+    // The camera watches the dog
+    const [dogX = 0, dogY = 0] = actors.dog;
+    const follow = 1 - Math.exp(-dt * 3);
+    watched[0]! += (dogX * 0.75 + 0.06 - watched[0]!) * follow;
+    watched[1]! += (Math.min(dogY, 0) * 0.6 + 0.04 - watched[1]!) * follow;
     const aspect = surface.width / surface.height;
     const tall = Math.tan(FOV / 2);
     const far = Math.max(FRAME.height / 2 / tall, FRAME.width / 2 / (tall * aspect)) + 0.6;
@@ -166,7 +180,7 @@ export async function createScene(
     vec3.set(body.centre[0]! * 0.25, FRAME.middle + Math.max(body.centre[1]!, 0) * 0.6, 0, target);
     vec3.lerp(
       target,
-      [body.centre[0]! + show.focus[0]!, body.centre[1]! + show.focus[1]!, 0.1],
+      [body.centre[0]! + watched[0]!, body.centre[1]! + watched[1]!, 0.1],
       show.near,
       target,
     );
@@ -213,7 +227,11 @@ export async function createScene(
     press(x, y) {
       audio.wake();
       audio.clink(1);
-      show.tap(reachAt(x, y)[0]);
+      const at = reachAt(x, y);
+      const [px, py] = [at[0] - body.centre[0]!, at[1] - body.centre[1]!];
+      vec3.normalize([px, py, Math.sqrt(Math.max(1 - px * px - py * py, 0))], knocked);
+      sinceKnock = 0;
+      show.tap(at[0]);
     },
     drag(x, y, start) {
       audio.wake();
@@ -229,7 +247,9 @@ export async function createScene(
 
     frame(frame: Frame) {
       const dt = Math.min(frame.dt, 1 / 20);
-      show.update(dt);
+      // A tall picture has no room to go as near without cutting the widget off
+      const { width, height } = surface;
+      show.update(dt, Math.min(1, Math.max(0.35, (width / height) * 0.9)));
       debt += dt;
       while (debt >= STEP) {
         debt -= STEP;
@@ -241,19 +261,22 @@ export async function createScene(
           audio.clink(hard * 0.5);
         }
         show.felt(STEP);
-        actors.step(STEP, body, show.look, show.forecast.dog);
       }
       const { look } = show;
+      actors.step(dt, body, look, show.forecast.dog);
+      sinceKnock += dt;
       if (show.struck) audio.thunder();
       audio.follow({ whirl: body.whirl, rain: look.rain, storm: look.lamps });
-      aim();
+      aim(dt);
 
       const m = body.matrix;
       vec3.set(m[0]!, m[1]!, m[2]!, right);
       vec3.set(m[4]!, m[5]!, m[6]!, up);
       vec3.set(m[8]!, m[9]!, m[10]!, back);
-      if (dt > 0) vec3.scale(vec3.sub(body.centre, lastCentre, velocity), -0.6 / dt, velocity);
+      if (dt > 0 && drawn)
+        vec3.scale(vec3.sub(body.centre, lastCentre, velocity), -0.6 / dt, velocity);
       vec3.copy(body.centre, lastCentre);
+      drawn = true;
       intoGlobe([0, -1, 0], downhill);
       intoGlobe(velocity, dragged);
       vec3.normalize(vec3.sub(eye, body.centre, toEye), toEye);
@@ -280,13 +303,14 @@ export async function createScene(
         snow: look.snow,
         lamps: look.lamps,
         sunUp: look.sunUp,
-        spacing: values.dots * 5 * (Math.min(surface.height, surface.width * 1.25) / HEIGHT),
+        spacing: values.dots * 6.4 * (Math.min(surface.height, surface.width * 1.25) / HEIGHT),
         whirl: body.whirl,
         swimming: show.forecast.dog === 'swim' ? 1 : 0,
+        wave: d.vec4f(show.source[0]!, show.source[1]!, show.source[2]!, show.spread),
+        knock: d.vec4f(knocked[0]!, knocked[1]!, knocked[2]!, sinceKnock),
       });
-      const reach = SUN_REACH;
-      model.sunView.write(sunLook, mat4.ortho(-reach, reach, -reach, reach, 1, 11));
 
+      const stirred = Math.min(Math.max(body.whirl * 1.6 - 0.35, 0), 1);
       const compute = frame.encoder.beginComputePass();
       flakes.step(compute, {
         down: d.vec3f(downhill[0], downhill[1], downhill[2]),
@@ -296,8 +320,9 @@ export async function createScene(
         time: show.time,
         spin: body.spin,
         fall: look.fall,
-        rain: look.rain,
-        shown: look.flakes,
+        rain: look.rain * (1 - stirred),
+        // Every shake is a blizzard, whatever it settles as
+        shown: Math.max(look.flakes, stirred * 0.62),
         level: look.level,
       });
       compute.end();
@@ -311,12 +336,8 @@ export async function createScene(
         paper: linear(from.paper),
         nextInk: linear(to.ink),
         nextPaper: linear(to.paper),
-        aspect: surface.width / surface.height,
-        spread: show.spread,
         flash: show.flash > 0 && values.lightning ? 1 : 0,
         pixel: (2 * Math.tan(FOV / 2)) / surface.height,
-        centre: d.vec3f(body.centre[0], body.centre[1], body.centre[2]),
-        source: d.vec2f(0.5, 0.86),
       });
       glass.record(frame, surface.view(frame));
     },

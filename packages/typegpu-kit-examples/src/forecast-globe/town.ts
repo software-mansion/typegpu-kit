@@ -277,16 +277,31 @@ export function addPlinth(build: Builder) {
   build.cone(0.69, 0.615, 0.2, { tone: 0.42 }, place(0, top, 0), 64);
 }
 
+/** The table, which bends up into a wall behind. */
 export function addTable(build: Builder, y: number) {
   build.into(PART.table);
-  const far = 14;
-  build.face(
-    [
-      [-far, y, far],
-      [far, y, far],
-      [far, y, -far],
-      [-far, y, -far],
-    ],
+  const [near, back, bend, high, side] = [9, 3.2, 3, 8, 12];
+  const turn = bend * (Math.PI / 2);
+  const total = near + back + turn + high;
+  build.surface(
+    1,
+    40,
+    (u, v) => {
+      // Rows gather in the bend
+      const run =
+        v < 0.1
+          ? (v / 0.1) * (near + back)
+          : v > 0.9
+            ? total - ((1 - v) / 0.1) * high
+            : near + back + ((v - 0.1) / 0.8) * turn;
+      const angle = Math.min(Math.max(run - near - back, 0) / bend, Math.PI / 2);
+      const p = [
+        (u - 0.5) * 2 * side,
+        y + (1 - Math.cos(angle)) * bend + Math.max(run - near - back - turn, 0),
+        near - Math.min(run, near + back) - Math.sin(angle) * bend,
+      ];
+      return { p, n: [0, Math.cos(angle), Math.sin(angle)], uv: [p[0]!, run] };
+    },
     { tone: 1 },
   );
 }

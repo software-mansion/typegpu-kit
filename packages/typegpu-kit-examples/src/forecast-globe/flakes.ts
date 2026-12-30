@@ -36,7 +36,7 @@ export const Flow = d.struct({
 });
 export type FlowValues = d.InferInput<typeof Flow>;
 
-const FlakePoint = d.struct({ position: d.vec4f, local: d.vec2f, size: d.vec2f, line: d.f32 });
+const FlakePoint = d.struct({ position: d.vec4f, local: d.vec2f, size: d.vec2f, fresh: d.f32 });
 
 /** Rasterises what faces up between two vertices of the model into heights over the globe's floor. */
 function heightsOf(build: Builder, first: number, end: number) {
@@ -201,7 +201,7 @@ export function createFlakes(
       const along = std.select(d.vec2f(0, 1), seen / std.max(speed, 1e-4), speed > 1e-3);
       const size = std.select(
         d.vec2f(),
-        d.vec2f(flake.size * std.mix(1, 0.28, flow.$.rain), flake.size + streak) + 0.005,
+        d.vec2f(flake.size * std.mix(1, 0.2, flow.$.rain), flake.size + streak) + 0.0025,
         shown,
       );
       const offset = d.vec2f(along.y, -along.x) * (corner.x * size.x) + along * (corner.y * size.y);
@@ -209,18 +209,17 @@ export function createFlakes(
         position: cameras.toClip(world + eye.right * offset.x + eye.up * offset.y),
         local: corner * size,
         size,
-        line: 0.0052 * (1 - flake.resting) * (1 - 0.6 * flow.$.rain),
+        fresh: std.step(0.5, model.takenAt(world)),
       });
     },
     pixelOf: (point) => {
       'use gpu';
-      // A capsule of paper with a line of ink round it
+      // A capsule of paper
       const run = std.max(point.size.y - point.size.x, 0);
       const near = d.vec2f(point.local.x, point.local.y - std.clamp(point.local.y, -run, run));
       const off = std.length(near) - point.size.x;
       const pixel = std.max(std.fwidth(off), 1e-5);
-      const paper = std.saturate((-off - point.line) / pixel + 0.5);
-      return d.vec4f(paper, 0, 0, std.saturate(-off / pixel));
+      return d.vec4f(1, 0, point.fresh, std.saturate(-off / pixel));
     },
   });
 
