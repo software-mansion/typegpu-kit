@@ -149,9 +149,11 @@ export function createMechanism(listener: Listener) {
       goal = place + speed * 0.12 > 0.5 ? 1 : 0;
       held = undefined;
     },
+    /** Throws the ball at the other stop: other than it heads for, or than the show left it at. */
     flip() {
+      const from = idle > PATIENCE ? night : goal;
       touch();
-      goal = goal ? 0 : 1;
+      goal = from ? 0 : 1;
       held = undefined;
       speed += goal ? 0.7 : -0.7;
     },

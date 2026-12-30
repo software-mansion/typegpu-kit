@@ -43,6 +43,16 @@ it('flips on a tap anywhere, the ball included, and back on the next', () => {
   expect(hits).toEqual([1, 0]);
 });
 
+it('takes over from the show mid-roll, towards the side the switch has yet to reach', () => {
+  const { mechanism, run, tap } = switchgear();
+  run(0.5);
+  expect(mechanism.show).toBeGreaterThan(0);
+  tap();
+  expect(mechanism.show).toBeUndefined();
+  run(2);
+  expect(mechanism.night).toBe(1);
+});
+
 it('holds the ball halfway without latching, and falls to the nearer stop when let go', () => {
   const { mechanism, pointing, hits, run } = switchgear();
   pointing.drag(0.36, 0.45, true);
