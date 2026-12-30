@@ -14,7 +14,7 @@ exports[`classroom > compiles while loading, creates nothing and submits once in
 
 exports[`cloister > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `15`;
 
-exports[`crank-world > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `13`;
+exports[`crank-world > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `19`;
 
 exports[`dominoes > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `26`;
 
