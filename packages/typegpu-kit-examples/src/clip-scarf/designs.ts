@@ -1,15 +1,7 @@
 // What has been copied, as prints on silk. Each is drawn once into a layer of one texture, its
 // type set with the kit's text, so a card and the silk that comes out of it show the same thing
 
-import {
-  mipmaps,
-  passes,
-  targets,
-  text,
-  type Font,
-  type Frame,
-  type Scope,
-} from '@typegpu/kit';
+import { mipmaps, passes, targets, text, type Font, type Frame, type Scope } from '@typegpu/kit';
 import { hexToRgb, srgbToLinear } from '@typegpu/color';
 import { opSmoothUnion, sdBezier, sdDisk, sdLine, sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, tgpu } from 'typegpu';
@@ -30,11 +22,48 @@ export const hex = tgpu.comptime((value: string) => srgbToLinear(hexToRgb(value)
 
 /** Each print's ground, its hem and the thread that shows as the silk turns away. */
 const INKS = {
-  ground: ['#ee2a1f', '#1c3fe6', '#ffc21a', '#ffb28a', '#0b8f62', '#f0398b', '#2a1048', '#f7efe0', '#f4f1ec', '#fff6f2'],
-  hem: ['#ffb9a0', '#f7efe0', '#f0398b', '#17406b', '#f7efe0', '#ffd21f', '#7cf2c4', '#ee2a1f', '#1c3fe6', '#e3122d'],
-  weft: ['#ff7a3c', '#35b6ff', '#ff7e1d', '#ff6fae', '#b8e04a', '#ff9a5a', '#7a3df0', '#ffd9a8', '#a9c6ff', '#ffc4d2'],
+  ground: [
+    '#ee2a1f',
+    '#1c3fe6',
+    '#ffc21a',
+    '#ffb28a',
+    '#0b8f62',
+    '#f0398b',
+    '#2a1048',
+    '#f7efe0',
+    '#f4f1ec',
+    '#fff6f2',
+  ],
+  hem: [
+    '#ffb9a0',
+    '#f7efe0',
+    '#f0398b',
+    '#17406b',
+    '#f7efe0',
+    '#ffd21f',
+    '#7cf2c4',
+    '#ee2a1f',
+    '#1c3fe6',
+    '#e3122d',
+  ],
+  weft: [
+    '#ff7a3c',
+    '#35b6ff',
+    '#ff7e1d',
+    '#ff6fae',
+    '#b8e04a',
+    '#ff9a5a',
+    '#7a3df0',
+    '#ffd9a8',
+    '#a9c6ff',
+    '#ffc4d2',
+  ],
 };
-const table = (values: readonly string[]) => tgpu.const(d.arrayOf(d.vec3f, COUNT), values.map((value) => hex(value)));
+const table = (values: readonly string[]) =>
+  tgpu.const(
+    d.arrayOf(d.vec3f, COUNT),
+    values.map((value) => hex(value)),
+  );
 const grounds = table(INKS.ground);
 const hems = table(INKS.hem);
 /** The colour a print's silk turns to at a grazing angle. */
@@ -85,7 +114,11 @@ const photo = (p: d.v2f) => {
 const sticker = (p: d.v2f, ground: d.v3f) => {
   'use gpu';
   let face = sdDisk(p - d.vec2f(0, 0.16), 0.98);
-  face = opSmoothUnion(face, sdRoundedBox2d(p - d.vec2f(0.12, -0.82), d.vec2f(1.32, 0.1), 0.1), 0.34);
+  face = opSmoothUnion(
+    face,
+    sdRoundedBox2d(p - d.vec2f(0.12, -0.82), d.vec2f(1.32, 0.1), 0.1),
+    0.34,
+  );
   face = opSmoothUnion(face, sdDisk(p - d.vec2f(-1.36, -0.98), 0.1), 0.2);
   let color = std.mix(ground, WHITE, cover(face - 0.11));
   color = std.mix(color, hex('#ff5a2c'), cover(face));

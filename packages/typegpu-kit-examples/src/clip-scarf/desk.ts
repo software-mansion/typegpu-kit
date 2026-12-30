@@ -99,7 +99,10 @@ const wide: Layout = (() => {
 const tall: Layout = (() => {
   const paste = { x: -1.25, z: -5.6 };
   const undo = { x: 2.1, z: -5.1 };
-  const cards = CARDS.map((_, i) => ({ x: (i % 3) * 2.45 - 2.45, z: 4 + Math.floor(i / 3) * 2.75 }));
+  const cards = CARDS.map((_, i) => ({
+    x: (i % 3) * 2.45 - 2.45,
+    z: 4 + Math.floor(i / 3) * 2.75,
+  }));
   return {
     paste,
     undo,

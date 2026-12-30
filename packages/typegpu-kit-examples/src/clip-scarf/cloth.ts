@@ -23,6 +23,7 @@ import {
   SIDE,
   THICKNESS,
   WIDTH,
+  within,
 } from './silk.ts';
 
 export const STEP = 1 / 120;
@@ -102,13 +103,6 @@ export function createCloth(root: Scope, rope: Rope, desk: Desk) {
   const near = root.createBuffer(d.arrayOf(d.u32, NODES * NEAR)).$usage('storage');
   const nearOut = near.as('mutable');
   const nearIn = near.as('readonly');
-
-  const within = (p: d.v3f, anchor: d.v3f, most: number) => {
-    'use gpu';
-    const away = p - anchor;
-    const distance = std.length(away);
-    return anchor + away * std.min(1, most / std.max(distance, 1e-5));
-  };
 
   /** Ends a substep and begins the next: contacts and limits, then the velocity they leave. */
   const move = kernel(({ gid }) => {
@@ -252,8 +246,10 @@ export function createCloth(root: Scope, rope: Rope, desk: Desk) {
     const at = cellOf(node);
     const low = d.vec2u(std.max(at.x, 1) - 1, std.max(at.y, 1) - 1);
     const high = std.min(at + 1, d.vec2u(SIDE - 1));
-    const right = nowIn.$[first + at.y * SIDE + high.x].xyz - nowIn.$[first + at.y * SIDE + low.x].xyz;
-    const down = nowIn.$[first + high.y * SIDE + at.x].xyz - nowIn.$[first + low.y * SIDE + at.x].xyz;
+    const right =
+      nowIn.$[first + at.y * SIDE + high.x].xyz - nowIn.$[first + at.y * SIDE + low.x].xyz;
+    const down =
+      nowIn.$[first + high.y * SIDE + at.x].xyz - nowIn.$[first + low.y * SIDE + at.x].xyz;
     const face = std.cross(down, right);
     faceOut.$[node] = d.vec4f(face / std.max(std.length(face), 1e-6), loft(node));
   });
@@ -330,7 +326,10 @@ export function createCloth(root: Scope, rope: Rope, desk: Desk) {
       count += 1;
     }
     push *= 1.35 / std.max(count, 1.35);
-    pushes.$[node] = d.vec4f(push * std.min(1, (THICKNESS * 0.35) / std.max(std.length(push), 1e-6)), 0);
+    pushes.$[node] = d.vec4f(
+      push * std.min(1, (THICKNESS * 0.35) / std.max(std.length(push), 1e-6)),
+      0,
+    );
   });
 
   const moving = root.createComputePipeline({ compute: move });

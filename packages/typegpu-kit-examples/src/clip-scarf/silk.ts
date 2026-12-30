@@ -121,3 +121,11 @@ export const foldAt = (across: number) => {
   'use gpu';
   return d.vec3f(std.sin(across * FOLDS) * SLOT, 0, std.cos(across * FOLDS * 2) * 0.07);
 };
+
+/** Moves `p` towards `anchor` until it is at most `most` away. */
+export const within = (p: d.v3f, anchor: d.v3f, most: number) => {
+  'use gpu';
+  const away = p - anchor;
+  const distance = std.length(away);
+  return anchor + away * std.min(1, most / std.max(distance, 1e-5));
+};

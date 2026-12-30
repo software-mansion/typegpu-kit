@@ -19,6 +19,7 @@ import {
   STUB,
   TAIL,
   WIDTH,
+  within,
 } from './silk.ts';
 
 /** Designs the rope repeats, one per handkerchief. */
@@ -116,14 +117,6 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
   const slotOf = (n: number) => {
     'use gpu';
     return d.u32(n) % KNOTS;
-  };
-
-  /** Moves `p` towards `anchor` until it is at most `most` away. */
-  const within = (p: d.v3f, anchor: d.v3f, most: number) => {
-    'use gpu';
-    const away = p - anchor;
-    const distance = std.length(away);
-    return anchor + away * std.min(1, most / std.max(distance, 1e-5));
   };
 
   /** Mean of the silk gathered in a knot, at the `end` of handkerchief `slot`: 0 leads. */
@@ -247,7 +240,10 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
       excess = apart - std.max(out, 0.05);
       for (let n = grip - 1; n >= first; n--) {
         const k = slotOf(n);
-        rope.$.knots[k] = d.vec4f(within(rope.$.knots[k].xyz, rope.$.knots[slotOf(n + 1)].xyz, SPAN), 0);
+        rope.$.knots[k] = d.vec4f(
+          within(rope.$.knots[k].xyz, rope.$.knots[slotOf(n + 1)].xyz, SPAN),
+          0,
+        );
       }
     } else if (last >= first) {
       // Nobody holds it, so the knots share what they lack before the slot has its say
@@ -336,8 +332,8 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
       const design = designOf(n);
       const hank = list.$[slot];
       if (n > first) {
-        const from = lead - rope.$.knots[slotOf(n - 1)].xyz;
-        hank.axis = from * (1 / std.max(std.length(from), 1e-4));
+        const run = lead - rope.$.knots[slotOf(n - 1)].xyz;
+        hank.axis = run * (1 / std.max(std.length(run), 1e-4));
       } else {
         // The loose end has no knot
         hank.axis = d.vec3f();

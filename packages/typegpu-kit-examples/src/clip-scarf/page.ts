@@ -44,13 +44,38 @@ const Hand = d.struct({
   closed: d.f32,
 });
 
-export function createPage(root: Scope, desk: Desk, prints: Prints, font: Font) {
-  const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' });
+const cover = (distance: number, width: number) => {
+  'use gpu';
+  return std.saturate(0.5 - distance / std.max(width, 1e-5));
+};
 
-  const cover = (distance: number, width: number) => {
-    'use gpu';
-    return std.saturate(0.5 - distance / std.max(width, 1e-5));
-  };
+const capsule = (p: d.v2f, a: d.v2f, b: d.v2f, radius: number) => {
+  'use gpu';
+  return sdLine(p, a, b) - radius;
+};
+
+/** A gloved hand in points round its fingertips, open or closed on something. */
+const gloveOf = (at: d.v2f, closed: number) => {
+  'use gpu';
+  const p = at + d.vec2f(0, std.mix(-3, 1, closed));
+  const tip = std.mix(-9, 1, closed);
+  let shape = sdRoundedBox2d(p - d.vec2f(1, 14), d.vec2f(10, 9), d.f32(6));
+  shape = std.min(shape, capsule(p, d.vec2f(-6.5, 10), d.vec2f(-6.5, tip + 3), 3.4));
+  shape = std.min(shape, capsule(p, d.vec2f(-0.8, 10), d.vec2f(-0.8, tip), 3.4));
+  shape = std.min(shape, capsule(p, d.vec2f(5, 10), d.vec2f(5, tip + 1.5), 3.4));
+  shape = std.min(shape, capsule(p, d.vec2f(10, 12), d.vec2f(10, tip + 5), 3.1));
+  return std.min(
+    shape,
+    capsule(p, d.vec2f(-8, 17), d.vec2f(std.mix(-14, -10, closed), std.mix(8, 11, closed)), 3.2),
+  );
+};
+
+export function createPage(root: Scope, desk: Desk, prints: Prints, font: Font) {
+  const smooth = root.createSampler({
+    magFilter: 'linear',
+    minFilter: 'linear',
+    mipmapFilter: 'linear',
+  });
 
   const Ground = d.struct({ position: d.vec4f, world: d.vec3f });
   const paper = passes.drawing({
@@ -61,14 +86,20 @@ export function createPage(root: Scope, desk: Desk, prints: Prints, font: Font) 
       'use gpu';
       const right = vertexIndex === 1 || vertexIndex === 3 || vertexIndex === 4;
       const near = vertexIndex === 2 || vertexIndex === 4 || vertexIndex === 5;
-      const world = d.vec3f(std.select(d.f32(-1), d.f32(1), right), 0, std.select(d.f32(-1), d.f32(1), near)) * 40;
+      const world =
+        d.vec3f(std.select(d.f32(-1), d.f32(1), right), 0, std.select(d.f32(-1), d.f32(1), near)) *
+        40;
       return Ground({ position: cameras.toClip(world), world });
     },
     pixelOf: ({ world }) => {
       'use gpu';
-      const fibre = perlin2d.sample(world.xz * 9) * 0.5 + perlin2d.sample(world.xz * d.vec2f(31, 23)) * 0.5;
+      const fibre =
+        perlin2d.sample(world.xz * 9) * 0.5 + perlin2d.sample(world.xz * d.vec2f(31, 23)) * 0.5;
       const color = PAPER * (1 + fibre * 0.02);
-      return d.vec4f(shading.shade(materials.matte(color), shading.pointAt(world, d.vec3f(0, 1, 0))), 1);
+      return d.vec4f(
+        shading.shade(materials.matte(color), shading.pointAt(world, d.vec3f(0, 1, 0))),
+        1,
+      );
     },
   });
 
@@ -140,7 +171,10 @@ export function createPage(root: Scope, desk: Desk, prints: Prints, font: Font) 
         rim = cover(std.abs(slot - 0.035) - 0.035, pixel);
         const hole = cover(slot, pixel);
         const deep = std.smoothstep(-0.16, 0.12, at.y);
-        look = materials.glossy(std.mix(LACQUER, LINING * deep * 0.55, hole), std.mix(0.13, 0.7, hole));
+        look = materials.glossy(
+          std.mix(LACQUER, LINING * deep * 0.55, hole),
+          std.mix(0.13, 0.7, hole),
+        );
       } else {
         look = materials.glossy(CARD_PAPER, 0.4);
         // An arrow that turns back
@@ -196,11 +230,16 @@ export function createPage(root: Scope, desk: Desk, prints: Prints, font: Font) 
       'use gpu';
       const right = vertexIndex === 1 || vertexIndex === 3 || vertexIndex === 4;
       const low = vertexIndex === 2 || vertexIndex === 4 || vertexIndex === 5;
-      const at = d.vec2f(std.select(d.f32(-1), d.f32(1), right), std.select(d.f32(-1), d.f32(1), low)) * REACH;
+      const at =
+        d.vec2f(std.select(d.f32(-1), d.f32(1), right), std.select(d.f32(-1), d.f32(1), low)) *
+        REACH;
       const pixel = hand.$.at + at * hand.$.scale;
       const clip = (pixel / passes.viewport.$.size) * d.vec2f(2, -2) + d.vec2f(-1, 1);
       const shown = std.select(d.f32(-2), d.f32(0.5), hand.$.shown > 0.01);
-      return Glove({ position: d.vec4f(clip, std.saturate(shown), std.select(d.f32(-1), d.f32(1), shown > 0)), at });
+      return Glove({
+        position: d.vec4f(clip, std.saturate(shown), std.select(d.f32(-1), d.f32(1), shown > 0)),
+        at,
+      });
     },
     pixelOf: ({ at }) => {
       'use gpu';
@@ -218,23 +257,6 @@ export function createPage(root: Scope, desk: Desk, prints: Prints, font: Font) 
     },
     only: 'color',
   });
-
-  const capsule = (p: d.v2f, a: d.v2f, b: d.v2f, radius: number) => {
-    'use gpu';
-    return sdLine(p, a, b) - radius;
-  };
-  /** A gloved hand in points round its fingertips, open or closed on something. */
-  const gloveOf = (at: d.v2f, closed: number) => {
-    'use gpu';
-    const p = at + d.vec2f(0, std.mix(-3, 1, closed));
-    const tip = std.mix(-9, 1, closed);
-    let shape = sdRoundedBox2d(p - d.vec2f(1, 14), d.vec2f(10, 9), d.f32(6));
-    shape = std.min(shape, capsule(p, d.vec2f(-6.5, 10), d.vec2f(-6.5, tip + 3), 3.4));
-    shape = std.min(shape, capsule(p, d.vec2f(-0.8, 10), d.vec2f(-0.8, tip), 3.4));
-    shape = std.min(shape, capsule(p, d.vec2f(5, 10), d.vec2f(5, tip + 1.5), 3.4));
-    shape = std.min(shape, capsule(p, d.vec2f(10, 12), d.vec2f(10, tip + 5), 3.1));
-    return std.min(shape, capsule(p, d.vec2f(-8, 17), d.vec2f(std.mix(-14, -10, closed), std.mix(8, 11, closed)), 3.2));
-  };
 
   return {
     paper,

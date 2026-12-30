@@ -1,17 +1,21 @@
 // How the silk looks: a finer mesh laid through the simulated nodes, and satin shading with
 // anisotropic highlights, a second thread colour at grazing angles and light through the cloth
 
-import {
-  cameras,
-  environment,
-  passes,
-  shading,
-  type Scope,
-} from '@typegpu/kit';
+import { cameras, environment, passes, shading, type Scope } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass } from 'typegpu';
 import { BOXERS, cutBoxers, wefts, type Prints } from './designs.ts';
 import type { Rope } from './rope.ts';
-import { alongOf, fromLead, fromTrail, HANGING, HANKS, PER_HANK, ROPE, SIDE, WIDTH } from './silk.ts';
+import {
+  alongOf,
+  fromLead,
+  fromTrail,
+  HANGING,
+  HANKS,
+  PER_HANK,
+  ROPE,
+  SIDE,
+  WIDTH,
+} from './silk.ts';
 
 /** Vertices along a side: one at each node and one between each pair. */
 const FINE = SIDE * 2 - 1;
@@ -25,6 +29,33 @@ const Woven = d.struct({
   /** The thread's direction, along the print's x. */
   thread: d.vec3f,
 });
+
+/** Cubic B-spline weights at `t` past the second of four nodes, and their slope. */
+const weigh = (t: number) => {
+  'use gpu';
+  const u = 1 - t;
+  return (
+    d.vec4f(u * u * u, 3 * t * t * t - 6 * t * t + 4, 3 * u * u * u - 6 * u * u + 4, t * t * t) / 6
+  );
+};
+
+const slope = (t: number) => {
+  'use gpu';
+  const u = 1 - t;
+  return d.vec4f(-u * u, t * (3 * t - 4), u * (4 - 3 * u), t * t) * 0.5;
+};
+
+/** A point on an overhand knot's cord, drawn tight. */
+const cordAt = (t: number) => {
+  'use gpu';
+  return (
+    d.vec3f(
+      std.sin(t) + 2 * std.sin(2 * t),
+      std.sin(3 * t) * -1.15,
+      std.cos(t) - 2 * std.cos(2 * t),
+    ) * 0.058
+  );
+};
 
 export function createFabric(root: Scope, rope: Rope, prints: Prints) {
   const nodes = rope.now.as('readonly');
@@ -58,63 +89,50 @@ export function createFabric(root: Scope, rope: Rope, prints: Prints) {
     return p * 2 - nodes.$[first + back.y * SIDE + back.x].xyz;
   };
 
-  /** Cubic B-spline weights at `t` past the second of four nodes, and their slope. */
-  const weigh = (t: number) => {
-    'use gpu';
-    const u = 1 - t;
-    return d.vec4f(
-      u * u * u,
-      3 * t * t * t - 6 * t * t + 4,
-      3 * u * u * u - 6 * u * u + 4,
-      t * t * t,
-    ) / 6;
-  };
-  const slope = (t: number) => {
-    'use gpu';
-    const u = 1 - t;
-    return d.vec4f(-u * u, t * (3 * t - 4), u * (4 - 3 * u), t * t) * 0.5;
-  };
-
   const weave = tgpu.computeFn({
     workgroupSize: [64],
     in: { gid: d.builtin.globalInvocationId },
   })(({ gid }) => {
-      'use gpu';
-      if (gid.x >= HANKS * PER_FINE) return;
-      const slot = std.intdiv(gid.x, d.u32(PER_FINE));
-      const hank = hanks.$[slot];
-      const local = gid.x % PER_FINE;
-      const fine = d.vec2u(local % FINE, std.intdiv(local, d.u32(FINE)));
-      const rest = d.vec2f(fine) * (WIDTH / (FINE - 1));
-      const out = hank.reach - alongOf(rest, hank.kind).x;
-      if (hank.live === 0 || out < -0.4) {
-        // Off the picture: a sleeve full of silk costs nothing to draw
-        meshOut.$[gid.x] = Woven({ place: d.vec4f(0, -40, 0, -1), normal: d.vec3f(), thread: d.vec3f() });
-        return;
-      }
-      const base = d.vec2i(d.i32(fine.x >>> 1), d.i32(fine.y >>> 1));
-      const t = d.vec2f(d.f32(fine.x & 1), d.f32(fine.y & 1)) * 0.5;
-      const wx = weigh(t.x);
-      const wy = weigh(t.y);
-      const sx = slope(t.x);
-      const sy = slope(t.y);
-      let p = d.vec3f();
-      let across = d.vec3f();
-      let down = d.vec3f();
-      for (const j of std.range(4)) {
-        for (const i of std.range(4)) {
-          const q = nodeAt(d.i32(slot * PER_HANK), base.x + d.i32(i) - 1, base.y + d.i32(j) - 1);
-          p += q * (wx[i] * wy[j]);
-          across += q * (sx[i] * wy[j]);
-          down += q * (wx[i] * sy[j]);
-        }
-      }
-      const face = std.cross(down, across);
+    'use gpu';
+    if (gid.x >= HANKS * PER_FINE) return;
+    const slot = std.intdiv(gid.x, d.u32(PER_FINE));
+    const hank = hanks.$[slot];
+    const local = gid.x % PER_FINE;
+    const fine = d.vec2u(local % FINE, std.intdiv(local, d.u32(FINE)));
+    const rest = d.vec2f(fine) * (WIDTH / (FINE - 1));
+    const out = hank.reach - alongOf(rest, hank.kind).x;
+    if (hank.live === 0 || out < -0.4) {
+      // Off the picture: a sleeve full of silk costs nothing to draw
       meshOut.$[gid.x] = Woven({
-        place: d.vec4f(p, out),
-        normal: face / std.max(std.length(face), 1e-7),
-        thread: across / std.max(std.length(across), 1e-6),
+        place: d.vec4f(0, -40, 0, -1),
+        normal: d.vec3f(),
+        thread: d.vec3f(),
       });
+      return;
+    }
+    const base = d.vec2i(d.i32(fine.x >>> 1), d.i32(fine.y >>> 1));
+    const t = d.vec2f(d.f32(fine.x & 1), d.f32(fine.y & 1)) * 0.5;
+    const wx = weigh(t.x);
+    const wy = weigh(t.y);
+    const sx = slope(t.x);
+    const sy = slope(t.y);
+    let p = d.vec3f();
+    let across = d.vec3f();
+    let down = d.vec3f();
+    for (const j of std.range(4)) {
+      for (const i of std.range(4)) {
+        const q = nodeAt(d.i32(slot * PER_HANK), base.x + d.i32(i) - 1, base.y + d.i32(j) - 1);
+        p += q * (wx[i] * wy[j]);
+        across += q * (sx[i] * wy[j]);
+        down += q * (wx[i] * sy[j]);
+      }
+    }
+    const face = std.cross(down, across);
+    meshOut.$[gid.x] = Woven({
+      place: d.vec4f(p, out),
+      normal: face / std.max(std.length(face), 1e-7),
+      thread: across / std.max(std.length(across), 1e-6),
+    });
   });
   const weaving = root.createComputePipeline({ compute: weave });
 
@@ -185,14 +203,7 @@ export function createFabric(root: Scope, rope: Rope, prints: Prints) {
           ddy = dy.yx;
         }
       }
-      const print = std.textureSampleGrad(
-        prints.sheets.$,
-        smooth.$,
-        uv,
-        hank.design,
-        ddx,
-        ddy,
-      ).rgb;
+      const print = std.textureSampleGrad(prints.sheets.$, smooth.$, uv, hank.design, ddx, ddy).rgb;
 
       // Gathers run out from the knots, finer than the nodes can fold
       const rest = v.uv * WIDTH;
@@ -249,15 +260,6 @@ export function createFabric(root: Scope, rope: Rope, prints: Prints) {
   /** Steps along a knot's loop and round its cord. */
   const LOOP = 72;
   const ROUND = 10;
-  /** A point on an overhand knot's cord, drawn tight. */
-  const cordAt = (t: number) => {
-    'use gpu';
-    return d.vec3f(
-      std.sin(t) + 2 * std.sin(2 * t),
-      std.sin(3 * t) * -1.15,
-      std.cos(t) - 2 * std.cos(2 * t),
-    ) * 0.058;
-  };
   const knots = passes.drawing({
     label: 'knots',
     Vertex: Tied,

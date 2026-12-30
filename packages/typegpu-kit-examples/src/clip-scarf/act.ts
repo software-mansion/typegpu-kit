@@ -27,9 +27,12 @@ export interface Told {
   readonly strain: number;
 }
 
+/** The history in the order it comes out. */
+const whole = () => Array.from({ length: HISTORY }, (_, i) => PAST[i % PAST.length]!);
+
+const ease = (t: number) => t * t * (3 - 2 * t);
+
 export function createAct(desk: Desk, view: cameras.OrbitCamera) {
-  /** The history in the order it comes out. */
-  const whole = () => Array.from({ length: HISTORY }, (_, i) => PAST[i % PAST.length]!);
   let history = whole();
   const ghosts = coroutines.create();
   let performing: coroutines.Coroutine | undefined;
@@ -72,7 +75,6 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
     history = [...history.slice(0, next), copied, ...history.slice(next)].slice(0, HISTORY);
   };
 
-  const ease = (t: number) => t * t * (3 - 2 * t);
   function* move(to: Point, seconds: number, arc = 0, enough = () => false) {
     const from: Point = [...ghost.at];
     for (let t = 0; t < seconds && !enough();) {
@@ -282,13 +284,26 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
       }
       const start = pointer.start;
       pointer.start = false;
-      return { held, start, target, ray, undo: undoing > 0, close: !!played, most, home, copies, copied, card };
+      return {
+        held,
+        start,
+        target,
+        ray,
+        undo: undoing > 0,
+        close: !!played,
+        most,
+        home,
+        copies,
+        copied,
+        card,
+      };
     },
     /** Fills and empties the cards by what hangs on the rope. */
     cards(shown: number[], dt: number) {
       CARDS.forEach((design, i) => {
         let gone = 0;
-        for (let n = 0; n * SPAN < told.feed - STUB; n++) if (history[n % HISTORY] === design) gone = 1;
+        for (let n = 0; n * SPAN < told.feed - STUB; n++)
+          if (history[n % HISTORY] === design) gone = 1;
         shown[i]! += (gone - shown[i]!) * Math.min(1, dt * EMPTY);
         desk.show(i, shown[i]!);
       });
