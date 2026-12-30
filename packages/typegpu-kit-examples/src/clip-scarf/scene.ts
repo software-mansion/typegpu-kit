@@ -211,7 +211,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const latest = told.latest;
       if (latest) {
         act.tell(latest);
-        sounds.follow(latest.speed, latest.popped, act.embarrassing(latest.popped), values.sound ? 0.8 : 0);
+        sounds.follow(
+          latest.speed,
+          latest.popped,
+          act.embarrassing(latest.popped),
+          values.sound ? 0.8 : 0,
+        );
       }
       const wish = act.update(frame.dt, warm);
       act.cards(shown, frame.dt);

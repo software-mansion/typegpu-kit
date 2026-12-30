@@ -71,8 +71,24 @@ const captions = (cards: readonly Place[]): Line[] =>
     tone: 'faint',
   }));
 const buttons = (paste: Place, word: number, undo: Place): Line[] => [
-  { x: paste.x, z: paste.z + word, y: PASTE_HEIGHT, text: 'Paste', em: 0.72, tone: 'pale', on: CARDS.length },
-  { x: undo.x + 0.18, z: undo.z, y: UNDO_HEIGHT, text: 'Undo', em: 0.42, tone: 'ink', on: CARDS.length + 1 },
+  {
+    x: paste.x,
+    z: paste.z + word,
+    y: PASTE_HEIGHT,
+    text: 'Paste',
+    em: 0.72,
+    tone: 'pale',
+    on: CARDS.length,
+  },
+  {
+    x: undo.x + 0.18,
+    z: undo.z,
+    y: UNDO_HEIGHT,
+    text: 'Undo',
+    em: 0.42,
+    tone: 'ink',
+    on: CARDS.length + 1,
+  },
 ];
 
 const wide: Layout = (() => {

@@ -166,7 +166,7 @@ export function createTrick({ desk, feed, history, press, undo, copy, copying, r
     slot,
     *perform(warm: boolean): coroutines.Routine {
       // Whatever a visitor left out goes back in before the trick
-      while (!warm && !tidy()) yield* coroutines.nextFrame();
+      if (!warm) while (!tidy()) yield* coroutines.nextFrame();
       for (let first = warm; ; first = false) {
         const jam = history().indexOf(BOXERS);
         hand.most = jam * SPAN - 0.015;
