@@ -34,6 +34,10 @@ export const Shot = d.struct({
   whole: d.f32,
   /** Spatula: its middle, and the angle its blade is pitched by. */
   spatula: d.vec4f,
+  /** Size of the spatula, a mountain range's while it is far off. */
+  blade: d.f32,
+  /** How far the egg has been carried from its place in the pan, and its pitch. */
+  carried: d.vec4f,
   /** Shells: where they hang, and how far they have opened. */
   shells: d.vec4f,
   /** The raw egg falling out of them: its height and its size. */
@@ -45,6 +49,17 @@ export const Shot = d.struct({
   /** Share of the oil's droplets that fly. */
   spit: d.f32,
 });
+
+/** The middle of the egg, which the spatula carries it by. */
+export const EGG = d.vec3f(0, 0, 0.2);
+
+/** Turns a direction in the world to one in the frame of something pitched by `angle`. */
+export const pitched = (v: d.v3f, angle: number) => {
+  'use gpu';
+  const c = std.cos(angle);
+  const s = std.sin(angle);
+  return d.vec3f(v.x, v.y * c - v.z * s, v.y * s + v.z * c);
+};
 
 /** The sine of the sun's height, seen `away` from the yolk along the floor and `y` over it. */
 export const sunSine = (sun: number, y: number, away: number) => {

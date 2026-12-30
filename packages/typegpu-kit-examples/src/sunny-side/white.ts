@@ -117,7 +117,7 @@ export function createWhite(root: TgpuRoot, shot: TgpuUniform<typeof Shot>, run:
     const inside = OUTLINE.radius * spread * (1 + still.w) - away;
     // Lace: bubbles that burst in the thin crust and left pits
     const thin = 1 - std.smoothstep(0.02, 0.15, inside);
-    const holes = (1 - std.smoothstep(0.16, 0.34, still.z)) * thin * std.smoothstep(0.035, 0.06, inside);
+    const holes = (1 - std.smoothstep(0.1, 0.26, still.z)) * thin * std.smoothstep(0.035, 0.06, inside);
     const cover = std.smoothstep(0, 0.012, inside);
 
     const sheet = 0.026 * (1 - std.exp(-std.max(inside, 0) / 0.03));
@@ -137,27 +137,27 @@ export function createWhite(root: TgpuRoot, shot: TgpuUniform<typeof Shot>, run:
     const film = shot.$.film + (shape.x * 0.35 + (shape.z - 0.4) * 0.02) + (r / YOLK.radius) ** 6 * 0.02;
     const over = std.step(r, YOLK.radius * 0.995);
     const veil = std.max(flat, top + std.max(film, 0));
-    // Broken, it slumps where the yolk makes its way out
-    const wander = place.x + std.sin(place.y * 9 + 0.6) * 0.045 + std.sin(place.y * 21) * 0.016;
-    const ways = std.min(
-      std.abs(wander - place.y * 0.16) * 0.75,
-      std.min(std.abs(wander - place.y * 1.25) * 1.1, std.abs(wander + place.y * 0.72 - 0.03) * 0.95),
-    );
-    const way = (1 - std.smoothstep(0.02, 0.12, ways)) * std.smoothstep(0.05, 0.2, place.y);
-    const slump = std.saturate((1 - shot.$.whole) * 2.2) * way * 0.72;
+    // What ran out of the yolk lies on top, over the pan's floor too, and wears its way down
+    const poured = run.at(place);
+    // First the rim gives way before the wound, along one long crack and two that peter out
+    const wander = place.x + std.sin(place.y * 8 + 0.9) * 0.07 + std.sin(place.y * 19) * 0.022;
+    const long = std.abs(wander + place.y * 0.2 + 0.02) * 0.8;
+    const right = std.abs(wander - place.y * 1.05 + 0.06) + std.smoothstep(0.3, 0.5, place.y) * 0.2;
+    const left = std.abs(wander + place.y * 1.6 - 0.2) * 0.8 + std.smoothstep(0.22, 0.4, place.y) * 0.2;
+    const crack = std.min(long, std.min(right, left));
+    const gives = (1 - std.smoothstep(0.02, 0.13, crack)) * std.smoothstep(0.05, 0.2, place.y);
+    const slump = std.max(poured.z * 0.7, std.saturate((1 - shot.$.whole) * 1.8) * gives * 0.8);
     const height = std.mix(flat, veil, over) * cover * (1 - slump);
     // How much white the yolk's light has to cross to leave here
     const cloak = std.mix(1, std.saturate(film / 0.05), over);
     const shown = std.select(cover, cover * std.step(top + 0.0005, height), over > 0.5);
-    // What ran out of the yolk lies on top, over the pan's floor too
-    const poured = run.at(place).x;
     std.textureStore(bedWrite.$, gid.xy, d.vec4f(height * shown, 0, 0, 1));
     std.textureStore(
       relief.write.$,
       gid.xy,
       d.vec4f(
-        std.min(height + poured, CEILING),
-        std.max(shown, std.smoothstep(0.0015, 0.003, poured)),
+        std.min(height + poured.x, CEILING),
+        std.max(shown, std.smoothstep(0.0015, 0.003, poured.x)),
         cloak,
         inside,
       ),
@@ -213,6 +213,7 @@ export function createWhite(root: TgpuRoot, shot: TgpuUniform<typeof Shot>, run:
   const raisePipeline = root.createComputePipeline({ compute: raise });
   const castPipeline = root.createComputePipeline({ compute: cast });
   let baked = false;
+  let frames = 0;
 
   const tiled = root.createSampler({
     magFilter: 'linear',
@@ -245,8 +246,11 @@ export function createWhite(root: TgpuRoot, shot: TgpuUniform<typeof Shot>, run:
       }
       pass.setPipeline(raisePipeline);
       pass.dispatchWorkgroups(SIZE / WORKGROUP, SIZE / WORKGROUP);
-      pass.setPipeline(castPipeline);
-      pass.dispatchWorkgroups(SHADOWS / WORKGROUP, SHADOWS / WORKGROUP);
+      // Shadows this soft can lag by a frame
+      if (frames++ % 2 === 0) {
+        pass.setPipeline(castPipeline);
+        pass.dispatchWorkgroups(SHADOWS / WORKGROUP, SHADOWS / WORKGROUP);
+      }
     },
   };
 }

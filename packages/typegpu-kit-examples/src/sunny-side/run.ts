@@ -6,17 +6,18 @@ const FORMAT = 'rgba16float';
 export const RUN_SIZE = 128;
 const SIZE = RUN_SIZE;
 const WORKGROUP = 8;
-/** Steps a frame, an even number so that the newest state lands in the texture others read. */
-const STEPS = 20;
+/** Steps a second, and the share of its way that a channel is worn down in one. */
+const RATE = 1200;
+const WEAR = 0.006;
 /**
  * The most of a difference in level that flows in a step, below the quarter at which a grid starts
  * to ring, and how much of that a unit of depth sets free.
  */
 const FLOW = { most: 0.23, free: 16 };
 /** Yolk that wells up from the wound in a step, in units of floor. */
-const WELL = 0.0011;
+const WELL = 0.0017;
 /** Where the wound is, before the yolk's middle, and how wide. */
-const WOUND = { at: d.vec2f(0.03, YOLK.radius * 0.72), wide: 0.13 };
+const WOUND = { at: d.vec2f(-0.05, YOLK.radius * 0.72), wide: 0.13 };
 
 /** Height of the white under a cell of the grid. */
 export type Bed = (cell: d.v2i) => number;
@@ -45,10 +46,10 @@ export function createRun(root: TgpuRoot, shot: TgpuUniform<typeof Shot>) {
     into: { storageTexture: d.textureStorage2d(FORMAT, 'write-only') },
   });
 
-  /** Yolk that has run to a place: how deep it lies, and how long ago it came, in seconds. */
+  /** Yolk at a place: how deep it lies, how fresh it is, and how far it has worn the white down. */
   const at = (place: d.v2f) => {
     'use gpu';
-    return std.textureSampleLevel(now.read.$, smooth.$, mapUv(place), 0).xy;
+    return std.textureSampleLevel(now.read.$, smooth.$, mapUv(place), 0).xyz;
   };
 
   const build = (bed: Bed) => {
@@ -82,13 +83,15 @@ export function createRun(root: TgpuRoot, shot: TgpuUniform<typeof Shot>) {
         youth = 1;
       }
       const deep = std.max(0, here.x + gain + wells);
-      std.textureStore(layout.$.into, gid.xy, d.vec4f(deep, std.max(0, youth - 0.0005), 0, 1));
+      const worn = std.max(here.z, std.mix(here.z, std.smoothstep(0.002, 0.012, deep), WEAR));
+      std.textureStore(layout.$.into, gid.xy, d.vec4f(deep, std.max(0, youth - 0.0005), worn, 1));
     });
     return root.createComputePipeline({ compute: flow });
   };
 
   const there = root.createBindGroup(layout, { from: now.read, into: spare.write });
   const back = root.createBindGroup(layout, { from: spare.read, into: now.write });
+  let owed = 0;
   let pipeline: ReturnType<typeof build> | undefined;
 
   return {
@@ -99,9 +102,13 @@ export function createRun(root: TgpuRoot, shot: TgpuUniform<typeof Shot>) {
       pipeline = build(bed);
     },
 
-    record(pass: TgpuComputePass) {
+    record(pass: TgpuComputePass, dt: number) {
+      owed += dt * RATE;
+      // An even number, so that the newest state lands in the texture others read
+      const steps = 2 * Math.floor(owed / 2);
+      owed -= steps;
       pass.setPipeline(pipeline!);
-      for (let i = 0; i < STEPS; i++) {
+      for (let i = 0; i < steps; i++) {
         pass.setBindGroup(layout, i % 2 ? back : there);
         pass.dispatchWorkgroups(SIZE / WORKGROUP, SIZE / WORKGROUP);
       }

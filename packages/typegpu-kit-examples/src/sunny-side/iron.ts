@@ -1,5 +1,5 @@
 import { d, std, type TgpuUniform } from 'typegpu';
-import { PAN, Shot } from './shot.ts';
+import { PAN, pitched, Shot } from './shot.ts';
 
 /** Materials a ray can meet. */
 export const IRON = 0;
@@ -11,7 +11,7 @@ export const RAW = 3;
 const HANDLE = { turn: -0.62, length: 1.5, wide: 0.1, thick: 0.035, rise: 0.17 };
 const ALONG = d.vec2f(Math.cos(HANDLE.turn), Math.sin(HANDLE.turn));
 /** The spatula's blade: half its width, thickness and length, and its slots. */
-const BLADE = d.vec3f(1.6, 0.022, 0.95);
+const BLADE = d.vec3f(1.02, 0.015, 0.98);
 
 export const Hit = d.struct({ away: d.f32, kind: d.i32 });
 
@@ -58,22 +58,20 @@ export function createIron(shot: TgpuUniform<typeof Shot>) {
   const spatula = (point: d.v3f) => {
     'use gpu';
     const pose = shot.$.spatula;
-    const q = point - pose.xyz;
-    const c = std.cos(pose.w);
-    const s = std.sin(pose.w);
-    const p = d.vec3f(q.x, q.y * c - q.z * s, q.y * s + q.z * c);
+    const size = shot.$.blade;
+    const p = pitched(point - pose.xyz, pose.w) / size;
     // Its front edge is thin, its corners round, and its back curls up into the handle
     const bend = std.max(0, -p.z - 0.55);
     const y = p.y - bend * bend * 0.8;
     const plan = box2(p.xz, BLADE.xz, 0.16);
-    const cell = p.x - std.clamp(std.round(p.x / 0.5), -2, 2) * 0.5;
-    const slot = box2(d.vec2f(cell, p.z), d.vec2f(0.085, 0.55), 0.084);
+    const cell = p.x - std.clamp(std.round(p.x / 0.4), -1, 1) * 0.4;
+    const slot = box2(d.vec2f(cell, p.z), d.vec2f(0.07, 0.55), 0.069);
     const blade = std.max(std.max(plan, -slot), std.abs(y) - BLADE.y * std.mix(1, 0.3, std.saturate(p.z / 0.5 + 0.3)));
     const stem = std.max(
-      std.length(d.vec2f(p.x, p.y - 0.05 - std.max(0, -p.z - 0.85) * 0.3)) - 0.11,
+      std.length(d.vec2f(p.x, p.y - 0.05 - std.max(0, -p.z - 0.85) * 0.42)) - 0.1,
       std.max(p.z + 0.8, -p.z - 5),
     );
-    return smin(blade, stem, 0.08) * 0.8;
+    return smin(blade, stem, 0.08) * 0.8 * size;
   };
 
   /** Half a shell, open along a jagged edge. `side` is -1 for the left. */

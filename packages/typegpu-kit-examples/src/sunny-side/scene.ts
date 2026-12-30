@@ -10,7 +10,7 @@ import {
   type Scope,
   type Surface,
 } from '@typegpu/kit';
-import { d, std } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
 import type { Loaded } from '../assets.ts';
 import type { ExampleScene } from '../contract.ts';
 import type { Settings } from '../settings.ts';
@@ -50,7 +50,7 @@ export async function createScene(
     /** Haze in the air, as a multiple of a clear day's. */
     haze: 1,
     /** How far the crust browns. */
-    crispness: 0.75,
+    crispness: 0.9,
     glow: 0.1,
     sound: true,
   };
@@ -70,7 +70,7 @@ export async function createScene(
   });
   const shot = root.createUniform(Shot);
   const timer = createTimer();
-  const audio = createAudio();
+  const audio = root.add(createAudio());
 
   const air = createAtmosphere(root, { haze: values.haze, venus: 0 });
   const run = createRun(root, shot);
@@ -79,7 +79,7 @@ export async function createScene(
   const sign = createSign(root, text.font(root, options.font));
   const eye = finish.exposure(root, {
     source: screen.hdr,
-    settings: { key: 0.085, lowest: 0.03, highest: 30, rise: 1.8, fall: 10 },
+    settings: { key: 0.085, lowest: 0.03, highest: 20, rise: 1.8, fall: 10 },
   });
   const pan = createPan(root, {
     camera: view,
@@ -93,7 +93,19 @@ export async function createScene(
     exposure: eye,
   });
   const sparks = createSparks(root, { camera: view, format: HDR, shot, air });
-  const glow = bloom.create(root, { source: screen.hdr, settings: { threshold: 1.2 } });
+  // What glows is what the eye finds bright, at any hour
+  const bright = tgpu.fn(
+    [d.vec3f],
+    d.vec3f,
+  )((color) => {
+    'use gpu';
+    return bloom.threshold(color * finish.current.$) / finish.current.$;
+  });
+  const glow = bloom.create(root, {
+    source: screen.hdr,
+    bright: bright.pipe(eye.inject()),
+    settings: { threshold: 1.1 },
+  });
   const final = finish.create(root, {
     format: LDR,
     source: screen.hdr,
@@ -111,6 +123,7 @@ export async function createScene(
   await root.compile();
 
   let time = 0;
+  let placed = false;
   let egg = 0;
   let rung = false;
   let zoom = 1;
@@ -170,7 +183,8 @@ export async function createScene(
 
       const lens = filming(moment, surface.width / surface.height);
       Object.assign(view.goal, { pitch: lens.pitch, distance: lens.distance * zoom, fov: lens.fov });
-      if (time === dt) view.jump();
+      if (!placed) view.jump();
+      placed = true;
       view.update(dt);
       const { pitch, distance, target } = view.pose;
       const up = Math.sin(pitch) * distance + target[1] - PAN.height;
@@ -188,7 +202,7 @@ export async function createScene(
 
       const compute = frame.encoder.beginComputePass();
       air.bake(compute, Math.sin(Math.atan2(moment.sun, 0.6) - 0.1));
-      if (moment.heat > 0) run.record(compute);
+      if (moment.heat > 0) run.record(compute, dt);
       white.record(compute);
       compute.end();
       const pass = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
@@ -199,10 +213,6 @@ export async function createScene(
       eye.record(frame);
       final.record(frame.encoder, screen.ldr);
       smooth.record(frame.encoder, surface.view(frame));
-    },
-
-    destroy() {
-      audio.destroy();
     },
   };
 }
