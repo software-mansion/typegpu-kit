@@ -46,7 +46,8 @@ function axes(yaw: number, pitch: number, roll: number) {
 }
 
 /** How far a blink `t` seconds old has the lids shut. */
-const blinkAt = (t: number) => (t < 0 || t > 0.24 ? 0 : Math.sin((t / 0.24) * Math.PI));
+const blinkAt = (t: number, long = 0.24) =>
+  t < 0 || t > long ? 0 : Math.min(Math.sin((t / long) * Math.PI) * (long / 0.24), 1);
 
 export function createSitter(start: Wish) {
   const soft = { stiffness: 70, damping: 13 };
@@ -66,6 +67,7 @@ export function createSitter(start: Wish) {
   let noticed = 9;
   /** Seconds since the last blink began, and until the next one does. */
   let blinked = 9;
+  let winked = 9;
   let nextBlink = 3;
   let time = 0;
   /** Seconds the wig has been too big. */
@@ -80,10 +82,16 @@ export function createSitter(start: Wish) {
       nextBlink = amount > 0 ? 2.3 : 3.1;
     },
 
+    /** Shuts one eye at you. */
+    wink() {
+      winked = 0;
+    },
+
     update(dt: number, wish: Wish): d.InferInput<typeof Pose> {
       time += dt;
       blinked += dt;
       noticed += dt;
+      winked += dt;
       if ((nextBlink -= dt) < 0) {
         blinked = 0;
         nextBlink = 2.6 + Math.random() * 2.5;
@@ -94,7 +102,9 @@ export function createSitter(start: Wish) {
 
       const w = girth.step(wish.wealth, dt);
       loose = wish.wealth < 0.4 ? loose + dt : 0;
-      const big = smooth(0.42, 0.18, wish.wealth) * smooth(0.45, 0.5, loose);
+      // It sets its wig straight before it turns its back on you
+      const facing = Math.abs(wish.yaw) < 2 ? 1 : 0;
+      const big = smooth(0.42, 0.18, wish.wealth) * smooth(0.1, 0.18, loose) * facing;
       const fallen = slip.step(big, dt);
       const full = throat.step(smooth(0.72, 1.05, wish.wealth) * 0.35 + proud * 1.35, dt);
       const mouth = smile.step(clamp((wish.wealth - 0.62) * 1.5 + temper * 0.9, -1.15, 0.85), dt);
@@ -116,9 +126,12 @@ export function createSitter(start: Wish) {
         // The eyes stand apart until they fix on you
         splay: mix(0.12, 0.36, smooth(0.15, 0.8, Math.abs(turn))),
         bared: smooth(0.1, 0.7, fallen),
-        lids: d.vec2f(mix(shut, Math.min(shut + 0.26, 1), fallen), shut),
+        lids: d.vec2f(
+          Math.max(mix(shut, Math.min(shut + 0.26, 1), fallen), blinkAt(winked, 0.42)),
+          shut,
+        ),
         girth: mix(0.6, 1.24, thin) + breath * 0.012,
-        cheeks: mix(0.72, 1.12, thin) + proud * 0.12,
+        cheeks: mix(0.62, 1.12, thin) + proud * 0.12,
         throat: Math.max(full + breath * 0.02, -0.1),
         smile: mouth,
         scowl: cross * 0.55 + fallen * 0.22 - 0.1 + smooth(0.5, 0.1, wish.wealth) * 0.12,

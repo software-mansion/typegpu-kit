@@ -54,8 +54,9 @@ export const hatch = tgpu.fn(
   const pixels = period / std.max(perPixel, 1e-7);
   const old = std.abs(at - 2 * std.round(at * 0.5));
   const half = std.saturate(tone) / (2 - waning);
-  return std.max(
-    stroke(old * pixels, half * pixels),
-    stroke((1 - old) * pixels, half * (1 - waning) * pixels),
+  // Added, as in a full tone the two meet within a pixel
+  return std.min(
+    stroke(old * pixels, half * pixels) + stroke((1 - old) * pixels, half * (1 - waning) * pixels),
+    1,
   );
 });

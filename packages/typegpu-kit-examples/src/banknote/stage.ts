@@ -16,7 +16,7 @@ export function createStage(root: TgpuRoot, size: SizeSource) {
   const goal = { x: 0, y: 0, zoom: 1, tiltX: 0, tiltY: 0 };
   const now = { ...goal };
   let layout: Placed = layoutFor(size.width / size.height);
-  let fitted = 0;
+  const fitted = { width: 0, height: 0 };
   /** Seconds since something hit the paper. */
   let struck = Infinity;
   const turn = mat4.identity();
@@ -46,10 +46,10 @@ export function createStage(root: TgpuRoot, size: SizeSource) {
 
     /** Lays the note out again after a resize. Returns whether it did. */
     fit() {
-      const aspect = aspectOf();
-      if (aspect === fitted) return false;
-      fitted = aspect;
-      layout = layoutFor(aspect);
+      const { width, height } = size;
+      if (width === fitted.width && height === fitted.height) return false;
+      Object.assign(fitted, { width, height });
+      layout = layoutFor(aspectOf());
       return true;
     },
 
@@ -73,9 +73,10 @@ export function createStage(root: TgpuRoot, size: SizeSource) {
       struck += dt;
       const shake = struck > 0 && struck < 1 ? Math.exp(-struck * 9) * Math.sin(struck * 34) : 0;
       const ease = 1 - Math.exp(-rate * dt);
-      for (const key of ['x', 'y', 'zoom', 'tiltX', 'tiltY'] as const) {
+      for (const key of ['x', 'y', 'tiltX', 'tiltY'] as const) {
         now[key] += (goal[key] - now[key]) * ease;
       }
+      now.zoom *= (goal.zoom / now.zoom) ** ease;
       const aspect = aspectOf();
       const spread = Math.tan(FOV / 2);
       const far = farthest() / spread;

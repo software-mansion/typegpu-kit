@@ -38,6 +38,8 @@ const DRIFT = TAU / 6 / LOOP;
 const VERDICT = 0.16;
 /** Shares of the dial's radius: where a finger can wind it, and where it is too near the middle. */
 const [RIM, HUB] = [1.2, 0.2];
+/** How far round the sitter turns with nothing left, in radians. */
+const BACK = 2.75;
 /** Radians the note tilts at the edge of the view, sideways and up. */
 const TILT = [0.2, 0.15] as const;
 /** Pixels to a unit of the note the line spacing is given at, and the least it shrinks to below that. */
@@ -102,7 +104,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   /** Whether someone moved money since the idle loop, not only looked. */
   let used = false;
   /** While the dial is in hand: the pointer's last angle round it, and the balance before. */
-  let winding: { angle: number; from: number } | undefined;
+  let winding: { angle: number; from: number; ended?: boolean } | undefined;
   const pressed = [0, 0];
   let held = 0;
   let time = 0;
@@ -187,13 +189,23 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       used = true;
       wake(PATIENCE.entry);
       ledger.wind((turned - Math.round(turned / TAU) * TAU) / DIAL.sweep);
-      const amount = ledger.balance - winding.from;
+      const { balance } = ledger;
+      const amount = balance - winding.from;
       lettering.enter(amount < 0 ? 'UNWOUND' : 'WOUND UP', signed(amount));
+      const end = balance === 0 || balance === MOST;
+      if (end && !winding.ended) {
+        stamp.strike(balance === 0 ? 'OVERDRAWN' : 'POND IS FULL', VERDICT);
+        stage.strike(VERDICT);
+        sitter.notice(balance === 0 ? -1 : 1);
+        if (balance === 0) audio.spend();
+        else audio.deposit();
+      }
+      winding.ended = end;
     },
     end() {
       if (winding) {
         const amount = ledger.balance - winding.from;
-        if (Math.abs(amount) > MOST / 20) sitter.notice(amount);
+        if (Math.abs(amount) > MOST / 20 && !winding.ended) sitter.notice(amount);
       }
       winding = undefined;
     },
@@ -214,7 +226,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       used = false;
       idle.restart();
       Object.assign(goal, { x: 0, y: 0, zoom: 1, tiltX: 0, tiltY: 0 });
-      if (ledger.balance !== ledger.opening) enter(ledger.returnHat());
+      const short = ledger.balance < ledger.opening;
+      const entry = ledger.returnHat();
+      if (short) enter(entry);
+      else rest();
     }
     if (idling) {
       const cue = idle.update(dt);
@@ -222,6 +237,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       wish.pitch = cue.pitch;
       wish.lookX = cue.lookX;
       wish.lookY = cue.lookY;
+      if (cue.fresh && cue.does === 'wink') sitter.wink();
       if (cue.fresh && cue.does === 'buy') {
         enter(ledger.buyHat());
         pressed[0] = 1;
@@ -232,20 +248,30 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       }
       if (cue.fresh && cue.does === 'rest') rest();
       // Upright, the sitter is as wide as the view already
-      const close = cue.close && !stage.layout.upright;
-      goal.zoom = close ? 1.62 : 1;
-      goal.x = close ? head.x + 0.06 : 0;
-      goal.y = close ? head.y - 0.09 : 0;
+      const view = stage.layout.upright && (cue.view?.zoom ?? 1) < 2 ? undefined : cue.view;
+      goal.zoom = view?.zoom ?? 1;
+      goal.x = view ? head.x + view.x : 0;
+      goal.y = view ? head.y + view.y : 0;
       return;
     }
     const [on, up] = stage.noteAt(pointer.x, pointer.y);
-    wish.yaw = clamp((on - head.x) * 0.72, 1.15);
+    // Broke, he has nothing more to say to you
+    wish.yaw =
+      ledger.balance === 0 ? (wish.yaw < 0 ? -BACK : BACK) : clamp((on - head.x) * 0.72, 1.15);
     wish.pitch = clamp((up - head.y) * 0.4, 0.4);
     wish.lookX = clamp((on - head.x) * 0.45, 0.42);
     wish.lookY = clamp((up - head.y) * 0.35, 0.3);
     goal.tiltX = (pointer.x - 0.5) * 2 * TILT[0];
     goal.tiltY = (0.5 - pointer.y) * 2 * TILT[1];
   };
+
+  /** Sets how the lines are cut, by the settings and the size of the view. */
+  const engrave = () =>
+    cut.write({
+      spacing: values.spacing * Math.max(stage.unit / DRAWN_AT, FINEST),
+      weight: values.weight,
+      pixel: stage.pixel,
+    });
 
   const settings: Settings<typeof values> = {
     values,
@@ -261,6 +287,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       lettering.ink(set);
       stamp.ink(set.second);
       audio.muted = !values.sound;
+      engrave();
     },
     actions: { spend, deposit },
   };
@@ -277,6 +304,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         layout.write(stage.layout);
         lettering.arrange(stage.layout);
         stamp.arrange(stage.layout);
+        engrave();
       }
       direct(dt);
       stage.update(dt, idling ? 4 : 7);
@@ -284,7 +312,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const shown = ledger.roll(dt);
       numerals.turn(dt, shown);
       stamp.update(dt);
-      audio.turn(shown);
+      if (!idling) audio.turn(shown);
       wish.wealth = shown / MOST;
       toad.pose.write(sitter.update(dt, wish));
 
@@ -292,18 +320,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       pressed[0]! *= fade;
       pressed[1]! *= fade;
       held += ((winding ? 1 : 0) - held) * (1 - fade);
-      cut.write({
-        spacing: values.spacing * Math.max(stage.unit / DRAWN_AT, FINEST),
-        weight: values.weight,
-        pixel: stage.pixel,
-      });
       print.write({
         ...stage.axes,
         wound: shown / MOST,
         spin: (shown / MOST) * 5 + time * DRIFT,
         pressed: d.vec2f(pressed[0], pressed[1]),
         held,
-        time,
       });
 
       plate.record(frame);

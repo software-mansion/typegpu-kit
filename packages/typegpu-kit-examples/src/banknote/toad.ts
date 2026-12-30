@@ -83,6 +83,21 @@ const hair = (w: d.v3f) => {
   return opSmoothUnion(crown, front, 0.16) + wave;
 };
 
+/** The wig's tail, down the back of the neck. */
+const tail = (w: d.v3f) => {
+  'use gpu';
+  const wave = std.sin(w.y * 24) * 0.012;
+  return ellipsoid(w - d.vec3f(0, -0.46, -1.02), d.vec3f(0.17, 0.5, 0.16)) + wave;
+};
+
+/** The ribbon tied round the tail. */
+const bow = (w: d.v3f) => {
+  'use gpu';
+  const m = d.vec3f(std.abs(w.x), w.y + 0.12, w.z + 1.16);
+  const loop = d.vec3f(m.x - 0.25, m.y - m.x * 0.28, m.z);
+  return std.min(ellipsoid(loop, d.vec3f(0.23, 0.13, 0.09)), sdSphere(m, 0.1)) * 0.9;
+};
+
 /** `w` from the middle of the nearest roll, as if on the right side. */
 const toRoll = (w: d.v3f) => {
   'use gpu';
@@ -189,7 +204,7 @@ export function createToad(root: TgpuRoot) {
     'use gpu';
     const from = h - EYE - d.vec3f(0.1, 0.02, 0.42);
     const clear = 0.57 * pose.$.bared - std.length(from);
-    return std.max(hair(w), clear);
+    return std.min(-opSmoothUnion(-hair(w), -clear, 0.1), tail(w));
   };
 
   const coat = (p: d.v3f) => {
@@ -232,7 +247,7 @@ export function createToad(root: TgpuRoot) {
     } else {
       const h = toHead(p);
       const w = toWig(p);
-      near = std.min(skin(h), ball(h), lids(h), wig(h, w), rolls(w));
+      near = std.min(skin(h), ball(h), lids(h), wig(h, w), rolls(w), bow(w));
     }
     const below = p.y + 0.6;
     if (below > 0.3) {
@@ -249,7 +264,7 @@ export function createToad(root: TgpuRoot) {
     const all = d.arrayOf(
       d.f32,
       8,
-    )([skin(h), ball(h), lids(h), wig(h, w), rolls(w), coat(p), lace(p), sash(p)]);
+    )([skin(h), ball(h), lids(h), wig(h, w), rolls(w), coat(p), lace(p), std.min(sash(p), bow(w))]);
     let part = d.f32(0);
     let near = d.f32(1e3);
     let next = d.f32(1e3);
@@ -290,6 +305,10 @@ export function createToad(root: TgpuRoot) {
    */
   const grain = (part: number, p: d.v3f) => {
     'use gpu';
+    if (part === PART.sash && p.y > -0.95) {
+      const w = toWig(p);
+      return d.vec3f(w.x + w.y * 0.3, w.y, w.x - w.y);
+    }
     if (part === PART.coat || part === PART.sash) {
       const q = p / d.vec3f(pose.$.girth, 1, pose.$.girth);
       return d.vec3f(
@@ -322,7 +341,7 @@ export function createToad(root: TgpuRoot) {
     }
     if (part === PART.lid) {
       const q = toEye(h);
-      return d.vec3f(std.atan2(q.y, q.z) * LID, q.x + q.y, q.x - q.y);
+      return d.vec3f(q.y - q.z * 0.2, q.x + q.y, q.x - q.y);
     }
     // Lines round the muzzle, bowed over the cheeks
     const q = d.vec3f(h.x / pose.$.cheeks, h.y, h.z);

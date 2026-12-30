@@ -11,8 +11,9 @@ import { PART, TURN, type Toad } from './toad.ts';
 export const PORTRAIT = { format: 'rgba8unorm', sampled: true } as const;
 
 const STEPS = 72;
-/** Surface-hit tolerance and normal offset, in the sitter's units. */
+/** Surface-hit tolerance and normal offset, in the sitter's units. Up close a hit is within `NEAR_HIT` pixels. */
 const HIT = 0.0015;
+const NEAR_HIT = 0.35;
 const NORMAL_STEP = 0.004;
 /** The share of its spacing the finest line takes. */
 const FINEST = 0.2;
@@ -106,7 +107,7 @@ export function createPortrait(options: {
     let hit = false;
     for (let i = d.u32(0); i < STEPS; i++) {
       const near = toad.distance(origin + toward * t);
-      if (near < HIT) {
+      if (near < std.min(HIT, NEAR_HIT * t * cut.$.pixel)) {
         hit = true;
         break;
       }
@@ -155,14 +156,15 @@ export function createPortrait(options: {
     }
 
     let solid = d.f32(0);
+    let glint = d.f32(0);
     if (part === PART.eye) {
       const e = toad.onEye(toad.toHead(p));
       const wide = reach / 0.28;
       const pupil = (1 - std.length(e.xy / d.vec2f(0.44, 0.22))) * 0.22;
-      const glint = 0.1 - std.length(e.xy - d.vec2f(-0.2, 0.13));
       const rim = std.abs(std.length(e.xy) - 0.8);
       if (e.z > 0) {
-        solid = cover(pupil / wide) * (1 - cover(glint / wide));
+        solid = cover(pupil / wide);
+        glint = cover((0.1 - std.length(e.xy - d.vec2f(-0.2, 0.13))) / wide);
         solid = std.max(solid, stroke(rim / wide, 0.9 * cut.$.weight));
         light =
           std.clamp(light + 0.3, 0.72, 1.05) - 0.42 * std.smoothstep(0.82, 0.76, std.length(e.xy));
@@ -204,7 +206,8 @@ export function createPortrait(options: {
     ink = over(ink, hatch(at.z, slope.z, spacing, third));
     // A stroke where one part meets another
     const seam = stroke(nearest.y / reach, 1.1 * cut.$.weight);
-    ink = std.max(ink, solid, outline, seam);
+    ink = std.max(ink, solid) * (1 - glint);
+    ink = std.max(ink, outline, seam);
 
     if (part === PART.sash) {
       return d.vec4f(std.max(outline, seam), ink, 1, 1);

@@ -6,27 +6,43 @@ export const LOOP = 8;
 /** The head in near profile, as portraits sit, toward the dial. */
 export const SITTING = { yaw: -1.12, pitch: 0.05, lookX: 0, lookY: 0 };
 
+/** Where the view goes: a point from the middle of the sitter's head, on the note, and its zoom. */
+interface View {
+  readonly x: number;
+  readonly y: number;
+  readonly zoom: number;
+}
+
 /** A cue: from `at` seconds on, the sitter's wish and how close the view is. */
 interface Cue extends Omit<Wish, 'wealth'> {
   readonly at: number;
-  readonly close?: boolean;
-  readonly does?: 'buy' | 'return' | 'rest';
+  readonly view?: View;
+  readonly does?: 'buy' | 'return' | 'wink' | 'rest';
 }
+
+const GLARE = { x: -0.01, y: -0.08, zoom: 1.75 };
+/** Close enough to an eye that new lines are cut between the old. */
+const EYE = { x: 0.35, y: 0.24, zoom: 6 };
+const PROUD = { yaw: 0.16, pitch: 0.12, lookX: -0.1, lookY: -0.16 };
 
 const CUES: readonly Cue[] = [
   { at: 0, ...SITTING },
   // The eye finds you first, then the head comes round
-  { at: 0.25, ...SITTING, lookX: 0.95 },
-  { at: 0.55, yaw: 0.04, pitch: 0, lookX: 0, lookY: 0 },
-  { at: 1.55, yaw: 0.04, pitch: 0, lookX: 0, lookY: 0, does: 'buy' },
-  { at: 1.75, yaw: -0.42, pitch: -0.08, lookX: -0.5, lookY: -0.1 },
-  // The wig drops, and the eye it leaves turns from the dial to you
-  { at: 2.45, yaw: -0.3, pitch: -0.1, lookX: -0.55, lookY: -0.05, close: true },
-  { at: 3.15, yaw: -0.26, pitch: -0.1, lookX: 0.26, lookY: 0.1, close: true },
-  { at: 4.4, yaw: -0.26, pitch: -0.1, lookX: 0.26, lookY: 0.1 },
-  { at: 5, yaw: -0.1, pitch: 0.02, lookX: 0, lookY: 0, does: 'return' },
-  { at: 5.3, yaw: 0.16, pitch: 0.12, lookX: -0.1, lookY: -0.16 },
-  { at: 7, ...SITTING, does: 'rest' },
+  { at: 0.12, ...SITTING, lookX: 0.95 },
+  { at: 0.4, yaw: 0.04, pitch: 0, lookX: 0, lookY: 0 },
+  { at: 1.5, yaw: 0.04, pitch: 0, lookX: 0, lookY: 0, does: 'buy' },
+  { at: 1.7, yaw: -0.42, pitch: -0.08, lookX: -0.5, lookY: -0.1 },
+  // The wig has dropped, and the eye it leaves turns from the dial to you
+  { at: 2.6, yaw: -0.3, pitch: -0.1, lookX: -0.55, lookY: -0.05, view: GLARE },
+  { at: 3.2, yaw: -0.26, pitch: -0.1, lookX: 0.26, lookY: 0.1, view: GLARE },
+  { at: 4.3, yaw: -0.26, pitch: -0.1, lookX: 0.26, lookY: 0.1 },
+  { at: 4.7, yaw: -0.1, pitch: 0.02, lookX: 0, lookY: 0, does: 'return' },
+  { at: 5, ...PROUD },
+  { at: 5.45, ...PROUD, view: EYE },
+  { at: 6.05, ...PROUD, lookX: -0.26, view: EYE },
+  { at: 6.4, ...PROUD },
+  { at: 6.7, ...PROUD, does: 'wink' },
+  { at: 7.2, ...SITTING, does: 'rest' },
 ];
 
 export function createIdle() {

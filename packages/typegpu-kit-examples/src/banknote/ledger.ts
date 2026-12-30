@@ -5,6 +5,8 @@ export const MOST = 99_999;
 /** What the idle loop starts from, and what its hat costs. */
 const OPENING = 78_204;
 const HAT = 61_250;
+/** How far past either end the dial turns, so that an end is easy to hold. */
+const SLACK = 0.05 * MOST;
 /** Seconds the wheels take to an entry. */
 const ROLL = 0.95;
 
@@ -40,6 +42,8 @@ export const signed = (amount: number) =>
 export function createLedger() {
   let balance = OPENING;
   let shown = OPENING;
+  /** Where the dial is, up to `SLACK` past the balance's ends. */
+  let dial = OPENING;
   /** What the wheels roll from, and seconds since they began. */
   let from = OPENING;
   let rolled = ROLL;
@@ -50,6 +54,7 @@ export function createLedger() {
     const next = Math.min(Math.max(balance + amount, 0), MOST);
     const moved = next - balance;
     balance = next;
+    dial = next;
     from = shown;
     rolled = 0;
     return { item, amount: moved };
@@ -84,7 +89,8 @@ export function createLedger() {
 
     /** Winds the balance by a share of the dial, at once. */
     wind(share: number) {
-      balance = Math.round(Math.min(Math.max(balance + share * MOST, 0), MOST));
+      dial = Math.min(Math.max(dial + share * MOST, -SLACK), MOST + SLACK);
+      balance = Math.round(Math.min(Math.max(dial, 0), MOST));
       from = balance;
     },
 

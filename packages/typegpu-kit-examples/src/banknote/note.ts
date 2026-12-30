@@ -21,6 +21,8 @@ const FRAME = { inset: 0.075, half: 0.028 };
 /** Radius of the corner ornaments, and of the dial's grip as a share of the dial. */
 const CORNER = 0.085;
 const GRIP = 0.12;
+/** How much of the first ink the stamp's own hides. */
+const CLEARED = 0.86;
 /** How far the desk lies below the note, and the lamp over it. */
 const DESK = 0.22;
 const LAMP = std.normalize(d.vec3f(-0.4, 0.55, 0.9));
@@ -36,7 +38,6 @@ export const Print = d.struct({
   /** How far each key is pressed, and how much the grip is in hand. */
   pressed: d.vec2f,
   held: d.f32,
-  time: d.f32,
 });
 
 /** Fine threads in the paper, a few to a hand's breadth. */
@@ -248,7 +249,7 @@ export function createNote(options: {
     second *= 1 - cover(-plate);
 
     const verdict = stamp.stampAt(q, pixel);
-    first *= 1 - verdict.x;
+    first *= 1 - verdict.x * CLEARED;
     second = std.max(second * (1 - verdict.x), verdict.y);
 
     // Laid paper: faint wires, soft clouds, a few threads, and the lamp over its curl

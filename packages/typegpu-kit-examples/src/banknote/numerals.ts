@@ -231,13 +231,14 @@ export function createNumerals(root: TgpuRoot, start: number) {
     if (std.abs(smear) > 0.06) {
       // A turning numeral drags its ink behind it, in threads that thin as they trail
       const thread = (std.abs(std.fract(across * 13) - 0.5) - 0.5) / 13;
-      for (const k of std.range(1, 5)) {
-        const trail = d.f32(k) / 4;
+      for (const k of std.range(1, 7)) {
+        const trail = d.f32(k) / 6;
         const ghost = wheelAt(turned - smear * trail, across, p.y);
         seen = std.min(seen, std.max(ghost + 0.012, thread + 0.012 + trail * 0.02));
       }
     }
-    // The window the wheels turn behind
+    // The window the wheels turn behind, whose rims thin the ink
+    seen += std.smoothstep(0.5, 0.64, std.abs(p.y)) * 0.09;
     return std.min(comma, std.max(seen, std.abs(p.y) - 0.62));
   };
 
