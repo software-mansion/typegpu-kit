@@ -56,7 +56,7 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   spider: ['/kit/lighting/', 'Lighting', 'lamps, the sun and the sky'],
   stampede: ['/kit/machines/', 'State machines', 'states and the ways between them'],
   'star-map': ['/kit/picker/', 'Picker', 'what is under the pointer'],
-  'sunny-side': ['/kit/finish/#adapting-exposure', 'Final pass', 'eyes getting used to the light'],
+  'sunny-side': ['/kit/finish/#going-deeper', 'Final pass', 'eyes getting used to the light'],
   'survey-model': ['/kit/lines/', 'Lines', 'strokes with joins and caps'],
 };
 
