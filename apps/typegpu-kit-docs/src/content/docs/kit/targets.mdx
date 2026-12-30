@@ -6,6 +6,7 @@ modules: [kit/targets, kit/memo]
 
 import Bridge from '../../../components/site/Bridge.astro';
 import Deep from '../../../components/site/Deep.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import Hidden from '../../../components/album/Hidden.astro';
 import Module from '../../../components/site/Module.astro';
 import Rules from '../../../components/site/Rules.astro';
@@ -90,6 +91,14 @@ A set makes each texture when it is first read. When the source's size has chang
 
 - The source is any `SizeSource`: a [canvas surface](/kit/web/), a fixed-height getter, or a plain object, which makes a texture of your own to [draw into](/kit/passes/#drawing-into-your-own-texture).
 - `screen.destroy()`, or `using`, destroys the textures.
+
+<Hidden card="shell-fish">
+  <ExampleFigure
+    example="shell-fish"
+    controls={['matching', 'water']}
+    caption="Resize the page. The tank's HDR target follows the canvas, while the atlas its fish are drawn into, four by eight pixels a character, keeps its size."
+  />
+</Hidden>
 
 ## Resolution scale
 
