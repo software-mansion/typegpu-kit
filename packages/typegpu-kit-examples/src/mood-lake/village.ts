@@ -186,11 +186,11 @@ export function createVillage(
       const speed = std.length(it.velocity);
       if (speed > 0.015) {
         // Swept along, it lies across the stream and shows its sail
-        const swept = std.smoothstep(0.35, 0.8, speed);
+        const swept = std.max(std.smoothstep(0.35, 0.8, speed), own.spill);
         const across = d.vec2f(which * 2 - 1, 0.25);
         const ahead = std.normalize(it.velocity * d.vec2f(1, 0.35) + d.vec2f(1e-4, 0));
         const way = std.mix(ahead, across, swept);
-        const turned = std.mix(it.heading, way, std.min(STEP * (1 + speed * 8), 1));
+        const turned = std.mix(it.heading, way, std.min(STEP * (1 + speed * 8 + own.spill * 7), 1));
         it.heading = turned / std.max(std.length(turned), 1e-3);
       }
       const keel = d.vec2f(0.12 * it.heading.x, 0.3);
@@ -235,7 +235,8 @@ export function createVillage(
       const home = mouthAt(std.clamp(it.p.x / 0.62, -1, 1), own.mood);
       const lost =
         own.mood > 0.3 && std.dot(it.p, it.p) < 1 && std.abs(it.p.y - home.y) > home.z + 0.09;
-      if (lost || it.dry > STRANDED) {
+      const left = own.lift > 0.02 && std.dot(it.p, it.p) > 1;
+      if (lost || left || it.dry > STRANDED) {
         it.grown = std.max(it.grown - STEP * 2.5, 0);
       } else {
         it.grown = std.min(it.grown + STEP * 2, 1);

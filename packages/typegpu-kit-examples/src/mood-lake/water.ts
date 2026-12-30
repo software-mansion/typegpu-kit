@@ -23,6 +23,8 @@ const DT = STEP / SUBSTEPS;
  */
 const AHEAD = DT * 0.45;
 const WORKGROUP = 8;
+/** Where a face's top is read near its rim, inside the cells that already belong to the table. */
+export const WITHIN = 0.986;
 
 const GRAVITY = 4.2;
 /** Depth above which a deeper pipe carries no more, which bounds the fastest wave. */
@@ -35,9 +37,9 @@ const LOOKS = Array.from({ length: 12 }, (_, k) => {
 /** Drag per second on any flow, and what thin films add. */
 const DRAG = { deep: 0.8, film: 0.0055 };
 /** Depth that dry and wet ground hold before water starts to run, which gathers it in rivulets. */
-const HOLD = { dry: 0.003, wet: 0.0012, table: 0.014 };
-/** Depth lost each second: by films, by everything on the table, and by everything in the sun. */
-const LOSS = { film: 0.0007, table: 0.003, sun: 0.004 };
+const HOLD = { dry: 0.0035, wet: 0.0018, table: 0.014 };
+/** Depth lost each second: by films, by everything on the table, and by films in the sun. */
+const LOSS = { film: 0.0035, table: 0.0008, sun: 0.004 };
 /** The most that water carves, how fast, and how fast the ground heals. */
 const CARVE = { most: 0.01, rate: 0.3, heal: 0.12 };
 
@@ -145,9 +147,10 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
 
     // Films dry, and so does the table, at once under a face that leaves
     const depth = water.$[i]!;
-    const film = 1 - std.smoothstep(0.002, 0.006, depth);
+    const film = 1 - std.smoothstep(0.003, 0.008, depth);
     let loss = (LOSS.film + LOSS.sun * weather.$.sun) * film;
-    if (height <= 0) loss += LOSS.table + depth * (0.6 + 30 * std.step(0.02, faces.$[tile]!.lift));
+    if (height <= 0)
+      loss = LOSS.table + depth * (0.2 + weather.$.sun + 30 * std.step(0.02, faces.$[tile]!.lift));
     water.$[i] = std.max(depth - STEP * loss, 0);
   });
 
@@ -334,6 +337,15 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
   const driftView = drift.createView();
   const marksView = marks.createView();
 
+  const skinAt = (p: d.v2f, tile: number) => {
+    'use gpu';
+    return std.textureSampleLevel(skinView.$, smooth.$, uvOf(p, tile), 0);
+  };
+  const driftAt = (p: d.v2f, tile: number) => {
+    'use gpu';
+    return std.textureSampleLevel(driftView.$, smooth.$, uvOf(p, tile), 0);
+  };
+
   return {
     cells: CELLS,
     cell,
@@ -378,10 +390,7 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
     },
     indexOf,
     /** Ground height, water depth, wetness and foam at `p` of face `tile`. */
-    skinAt: (p: d.v2f, tile: number) => {
-      'use gpu';
-      return std.textureSampleLevel(skinView.$, smooth.$, uvOf(p, tile), 0);
-    },
+    skinAt,
     slopesAt: (p: d.v2f, tile: number) => {
       'use gpu';
       return std.textureSampleLevel(slopesView.$, smooth.$, uvOf(p, tile), 0);
@@ -391,9 +400,23 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
       'use gpu';
       return std.textureSampleLevel(marksView.$, smooth.$, uvOf(p, tile), 0);
     },
-    driftAt: (p: d.v2f, tile: number) => {
+    /** Water's velocity, open sky, and how the surface curves, at `p` of face `tile`. */
+    driftAt,
+    /** How much water runs over the rim towards `p`, evened out along it, and the height it leaves at. */
+    overRim: (p: d.v2f, tile: number) => {
       'use gpu';
-      return std.textureSampleLevel(driftView.$, smooth.$, uvOf(p, tile), 0);
+      const way = p / std.max(std.length(p), 1e-4);
+      const along = d.vec2f(-way.y, way.x);
+      let sum = d.f32(0);
+      let heights = d.f32(0);
+      for (let k = -3; k <= 3; k++) {
+        const at = std.normalize(way + along * (d.f32(k) * 0.02)) * WITHIN;
+        const skin = skinAt(at, tile);
+        const share = std.max(std.dot(driftAt(at, tile).xy, way), 0) * skin.y;
+        sum += share;
+        heights += share * (skin.x + skin.y);
+      }
+      return d.vec2f(sum / 7, heights / std.max(sum, 1e-6));
     },
   };
 }

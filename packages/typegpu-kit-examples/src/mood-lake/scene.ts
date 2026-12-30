@@ -19,10 +19,11 @@ import { createIslands, createTable, Groove } from './island.ts';
 import { createSounds } from './audio.ts';
 import { FOV, layoutFor, PITCH } from './layout.ts';
 import { ink, SUN } from './light.ts';
-import { BEHIND, createRain, DROPS } from './rain.ts';
+import { BEHIND, createRain, DROPS, WIDE } from './rain.ts';
 import { Face, FACES } from './relief.ts';
 import { button, cloud as cloudShape, pointer, sunSign } from './shapes.ts';
 import { createSky } from './sky.ts';
+import { createSpray } from './spray.ts';
 import { createStory } from './story.ts';
 import { createSurface } from './surface.ts';
 import { createToy, Stand } from './toys.ts';
@@ -56,9 +57,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const rain = createRain(root, faces, water);
   const top = createSurface(water, faces, time);
   const village = createVillage(root, faces, water, time);
-  const puffs = cloudShape();
+  const puffs = cloudShape(44, 80);
+  const puff = cloudShape(18, 32);
   let falling = 0;
-  const sky = createSky(root, { rain, faces, water, cloud: puffs, falling: () => falling });
+  const sky = createSky(root, { rain, faces, water, cloud: puffs, puff, falling: () => falling });
 
   const view = cameras.orbit(root, {
     size: surface,
@@ -125,9 +127,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       },
     });
   const signs = [
-    sign(puffs, -1, 0.13, d.vec3f(0.55, 0.68, 0.95)),
+    sign(puff, -1, 0.13, d.vec3f(0.55, 0.68, 0.95)),
     sign(sunSign(), 1, 0.13, d.vec3f(1)),
   ];
+
+  const spray = createSpray(root, { faces, water, clock: time });
 
   // The hand that shows the slider moves, while nobody else does
   const gesture = root.createUniform(d.vec4f);
@@ -178,7 +182,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     hand,
     title.drawing,
     sky.rainbow,
+    sky.feet,
     sky.drops,
+    spray.drops,
     sky.cloud,
   );
   light.shadow.add(islands, ...village.drawings, knob, ...signs, hand);
@@ -234,7 +240,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const pointing: Pointing = {
     move(x, y) {
-      const at = tableAt(x, y, 0.45);
+      const at = tableAt(x, y, 0.3);
       if (!at) return;
       story.touch();
       Object.assign(story.pointer, at, { over: true });
@@ -277,6 +283,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       Object.assign(story.pointer, at, { held: true });
     },
     end() {
+      // A phone allows sound from the end of a touch, not from its start
+      sounds.wake();
       Object.assign(story.pointer, { held: false, sliding: false });
     },
   };
@@ -300,6 +308,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let shown = story.wanted;
   let moved = 1;
   let arched = false;
+  let poured = false;
+  let sobbed = false;
   return {
     destroy: sounds.destroy,
     view,
@@ -318,8 +328,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const rush = Math.max(slosh, star.spill, Math.max(...star.tears) * star.soaked * 0.4);
       moved = star.mood;
       sounds.update(story.cloud.pour * Math.min(values.rain, 1), Math.min(rush, 1), values.sound);
+      if (star.spill > 0.5 && !poured) sounds.slide();
+      poured = star.spill > 0.5 || (poured && star.spill > 0.1);
+      if (story.sob > 0.5 && !sobbed) sounds.sob();
+      sobbed = story.sob > 0.3;
       if (story.rainbow > 0 && !arched) sounds.chime();
       arched = story.rainbow > 0;
+
+      spray.write(story.chosen(), star.spill > 0.02 || Math.max(...star.tears) > 0.2);
 
       const steps = sim.update(frame.dt);
       const { cloud } = story;
@@ -354,7 +370,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       falling = Math.ceil(pour * DROPS);
       rain.cloud.write({
         place: d.vec2f(cloud.x.value, cloud.z.value),
-        radius: 0.44,
+        radius: WIDE,
         pour,
         drop: 0.034 * Math.max(values.rain, 1),
         height: hang,
@@ -366,13 +382,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         story.sun * values.sun,
         started ? steps : 0,
       );
-      const puff = cloud.puff.value;
+      const swell = cloud.puff.value;
       const middle = layout.places[0]!;
       sky.weather.write({
         cloud: d.vec4f(cloud.x.value, hang, cloud.z.value - BEHIND, CLOUD.size),
         shape: d.vec4f(
-          2 - puff,
-          puff,
+          2 - swell,
+          swell,
           std.clamp(-cloud.x.velocity * 0.05, -0.35, 0.35),
           cloud.dark,
         ),

@@ -4,6 +4,8 @@ import { Face, FACES, eyeAt, reliefAt, type Faces } from './relief.ts';
 import { CORNER, type Water } from './water.ts';
 
 export const DROPS = 110;
+/** Half the width of the rain, in world units. */
+export const WIDE = 0.44;
 /** Seconds a drop takes from one fall to the next, of which it falls for the first part. */
 export const PERIOD = 0.62;
 export const FALLING = 0.55;

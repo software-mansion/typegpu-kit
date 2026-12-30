@@ -202,8 +202,11 @@ export function drop(): Corners {
   return into;
 }
 
-/** A cloud 2 wide: round puffs melted into one skin, standing on a flat belly. */
-export function cloud(): Corners {
+/**
+ * A cloud 2 wide: round puffs melted into one skin, standing on a flat belly. Its skin has `rings`
+ * from top to bottom of `sides` each.
+ */
+export function cloud(rings: number, sides: number): Corners {
   const puffs = [
     [0.02, 0.3, 0, 0.44],
     [-0.62, 0.0, 0.05, 0.3],
@@ -228,8 +231,6 @@ export function cloud(): Corners {
     const h = Math.max(k - Math.abs(round - belly), 0) / k;
     return Math.max(round, belly) + (h * h * k) / 4;
   };
-  const rings = 44;
-  const sides = 80;
   const spot = (i: number, j: number) => {
     const up = (i / rings) * Math.PI;
     const turn = (j / sides) * Math.PI * 2;

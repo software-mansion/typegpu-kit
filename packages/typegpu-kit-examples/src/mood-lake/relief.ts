@@ -37,14 +37,17 @@ const SLOPE = 0.2;
 const DOME = 0.05;
 const RIM = { from: 0.9, drop: 0.045 };
 
-const EYE = { x: 0.33, z: -0.25, rx: 0.135, rz: 0.18, depth: 0.15 };
+export const EYE = { x: 0.33, z: -0.25, rx: 0.135, rz: 0.18, depth: 0.15 };
 const BROW = { x: 0.35, z: -0.6, half: 0.2, width: 0.06, height: 0.075 };
 const MOUTH = { depth: 0.17, bank: 0.05, steps: 9 };
 /** Channels from the eyes to the mouth, and from the mouth's corners off the chin. */
 const TRACK = { width: 0.1, depth: 0.08 };
 const OUTLET = { width: 0.12, depth: 0.06 };
-/** The way out over the chin that a dropped lip opens: half its width, and its floor's two ends. */
-const SPOUT = { half: 0.34, from: 0.235, to: 0.15 };
+/**
+ * The way out over the chin that a dropped lip opens: half its width and its floor, each at the
+ * mouth and at the rim, where the banks are low.
+ */
+const SPOUT = { half: 0.34, end: 0.25, from: 0.235, to: 0.1 };
 
 /** What the ground is at a point: its height, and how much it belongs to each feature. */
 export const Relief = d.struct({
@@ -181,7 +184,8 @@ export const reliefAt = (p: d.v2f, own: d.InferGPU<typeof Face>) => {
     cut;
   // The lower lip drops, and the lake leaves over the chin at once
   const spout = std.mix(SPOUT.from, SPOUT.to, std.smoothstep(0.55, 1, p.y));
-  const dropped = std.exp(-((p.x / SPOUT.half) ** 4)) * std.smoothstep(0.42, 0.56, p.y) * own.spill;
+  const half = std.mix(SPOUT.half, SPOUT.end, std.smoothstep(0.6, 0.95, p.y));
+  const dropped = std.exp(-((p.x / half) ** 4)) * std.smoothstep(0.42, 0.56, p.y) * own.spill;
   const height = std.mix(whole, std.min(whole, spout), dropped);
   return Relief({ height, eye: crater, mouth, brow, track, lip });
 };

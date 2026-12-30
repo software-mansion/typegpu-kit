@@ -11,6 +11,10 @@ export interface Sounds {
   wake(): void;
   /** A rising chime for a rainbow. */
   chime(): void;
+  /** A whistle that slides down after a lake, and the plops of two boats. */
+  slide(): void;
+  /** One hiccup of a face that cries. */
+  sob(): void;
   /** A soft knock for a face that is chosen. */
   knock(): void;
   destroy(): void;
@@ -94,6 +98,15 @@ export function createSounds(): Sounds {
       for (const [k, step] of [0, 2, 3, 5, 7].entries()) {
         note(SCALE[step]!, SCALE[step]!, 0.09, 0.9, k * 0.09);
       }
+    },
+    slide() {
+      note(1180, 260, 0.1, 0.95);
+      for (const [k, pitch] of [300, 380].entries())
+        note(pitch, pitch * 1.9, 0.2, 0.13, 1.1 + k * 0.16);
+    },
+    sob() {
+      note(520, 760, 0.05, 0.09);
+      note(700, 390, 0.06, 0.24, 0.1);
     },
     knock() {
       note(210, 120, 0.3, 0.14);

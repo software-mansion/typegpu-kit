@@ -51,6 +51,8 @@ export function createSky(
     faces: Faces;
     water: Water;
     cloud: Corners;
+    /** A coarser cloud, for small ones. */
+    puff: Corners;
     /** How many drops are in the air this frame. */
     falling: () => number;
   },
@@ -177,5 +179,26 @@ export function createSky(
     },
   });
 
-  return { weather, cloud: cloudToy, drops, rainbow };
+  // A puff on each foot of the rainbow, there as soon as the bow is
+  const feet = createToy(root, {
+    label: 'puffs',
+    shape: options.puff,
+    count: 2,
+    stand: (i) => {
+      'use gpu';
+      const bow = weather.$.rainbow;
+      const hand = i === 0 ? d.f32(-1) : d.f32(1);
+      const there = i === 0 ? std.smoothstep(0, 0.12, bow.w) : std.smoothstep(0.86, 1, bow.w);
+      return Stand({
+        position: d.vec3f(bow.x + hand * bow.z * (1 - ARC.thick / 2), 0.12, bow.y + 0.03),
+        size: d.vec3f(0.17 * there),
+        forward: d.vec3f(0, 0, 1),
+        up: d.vec3f(0, 1, 0.1),
+        tint: d.vec3f(0.98, 0.98, 1),
+      });
+    },
+    gloss: 0.3,
+  });
+
+  return { weather, cloud: cloudToy, drops, rainbow, feet };
 }

@@ -1,7 +1,7 @@
 import { perlin2d } from '@typegpu/noise';
 import { d, std, type TgpuUniform } from 'typegpu';
 import { glint, ink, lightOn, studio } from './light.ts';
-import { eyeAt, type Faces } from './relief.ts';
+import { EYE, eyeAt, type Faces } from './relief.ts';
 import type { Water } from './water.ts';
 
 const PAINT = {
@@ -20,7 +20,7 @@ const SCATTER = ink('#1aa7f5');
 const DEEP = ink('#0a53d8');
 const FOAM = d.vec3f(0.95, 0.99, 1);
 /** Depth at which water covers its bed. */
-const SHORE = 0.0032;
+const SHORE = 0.0042;
 
 export const normalOf = (slope: d.v2f) => {
   'use gpu';
@@ -150,7 +150,12 @@ export function createSurface(water: Water, faces: Faces, clock: TgpuUniform<d.F
     const litBed = bed * lightOn(bedNormal, sun, open) * std.mix(1, caustic, cover);
     const sheen = here.z * 0.25 * (1 - cover);
     const dry = litBed + glint(groundNormal, view, d.f32(40)) * sun * (0.12 + sheen);
-    const eyed = std.smoothstep(0.2, 0.6, water.marksAt(p, tile).x);
+    // An eye stays dark all over while its lids are closing
+    const pupil = (p - eyeAt(std.sign(p.x + 1e-6), own.look)) / d.vec2f(EYE.rx, EYE.rz);
+    const eyed = std.max(
+      std.smoothstep(0.2, 0.6, water.marksAt(p, tile).x),
+      own.shut * std.smoothstep(1.4, 1.1, std.length(pupil)),
+    );
     // Foam in patches that the flow carries, two sets of them taking turns
     let patches = d.f32(0);
     for (let k = d.u32(0); k < 2; k++) {
@@ -178,7 +183,7 @@ export function createSurface(water: Water, faces: Faces, clock: TgpuUniform<d.F
       depth,
       sun,
       open,
-      std.max(foamy, seam) * cover,
+      std.max(foamy * (1 - eyed), seam) * cover,
       eyed,
     );
     // A bright spark in each eye, which its ripples shake
@@ -189,7 +194,7 @@ export function createSurface(water: Water, faces: Faces, clock: TgpuUniform<d.F
       std.smoothstep(1.1, 0.8, std.length(spark)),
       std.smoothstep(1.2, 0.7, std.length(second)) * 0.6,
     );
-    wet += d.vec3f(1.1) * (bright * eyed * (1 - own.shut));
+    wet += d.vec3f(1.1) * (bright * eyed * (1 - own.shut) ** 4);
     return std.mix(dry, wet, cover);
   };
 

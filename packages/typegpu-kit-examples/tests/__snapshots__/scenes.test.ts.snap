@@ -40,7 +40,7 @@ exports[`kinetic > compiles while loading, creates nothing and submits once in a
 
 exports[`lattice > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `18`;
 
-exports[`mood-lake > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `36`;
+exports[`mood-lake > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `38`;
 
 exports[`night-market > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `40`;
 

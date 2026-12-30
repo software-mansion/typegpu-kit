@@ -5,15 +5,13 @@ import { FACES, type Faces } from './relief.ts';
 import { coated, ink, lightOn, PINK, studio, sunAt } from './light.ts';
 import { throughCloud, type Weatherman } from './sky.ts';
 import { normalOf, waterOver, type Surfaces } from './surface.ts';
-import type { Water } from './water.ts';
+import { WITHIN, type Water } from './water.ts';
 
 /** Quads across an island's top, and the rows of its side. */
 const GRID = 176;
 const ROWS = 6;
 const TOP = (GRID + 1) ** 2;
 const AROUND = GRID * 4;
-/** Where the top is read near its rim, inside the cells that already belong to the table. */
-export const WITHIN = 0.986;
 
 const LAYERS = {
   turf: ink('#ffb51c'),
@@ -32,6 +30,8 @@ const Corner = d.struct({
   rise: d.vec2f,
   tile: d.u32,
   side: d.f32,
+  /** How much water falls down the side here, and the height it falls from. */
+  over: d.vec2f,
 });
 
 /** The corner of a square grid, from -1 to 1, moved onto a disc without bunching up. */
@@ -103,8 +103,9 @@ export function createIslands(
       const top = skin.x + skin.y;
       const rise = top * (1 - down);
       // Water that falls down the side stands off from it
-      const over = std.dot(water.driftAt(inner, instanceIndex).xy, p) * skin.y;
-      const off = 1 + side * std.smoothstep(0.003, 0.014, over) * std.sqrt(down) * 0.05;
+      let over = d.vec2f();
+      if (side > 0) over = water.overRim(p, instanceIndex);
+      const off = 1 + std.smoothstep(0.002, 0.016, over.x) * std.sqrt(down) * 0.06;
       const world = d.vec3f(
         own.place.x + p.x * off * own.size,
         rise * own.size + own.lift,
@@ -117,6 +118,7 @@ export function createIslands(
         rise: d.vec2f(rise, top),
         tile: instanceIndex,
         side,
+        over,
       });
     },
     pixelOf: (corner) => {
@@ -152,14 +154,15 @@ export function createIslands(
       const rock = coated(color * (1 + grain), corner.world, outward, view, sun, open, d.f32(0.25));
 
       // Where water runs over the rim it falls down the side
-      const flow = water.driftAt(at, corner.tile).xy;
-      const over = std.dot(flow, corner.p) * skin.y;
       const strand = perlin2d.sample(d.vec2f(turn * 13, corner.rise.x * 2.6 + clock.$ * 4));
       const fine = perlin2d.sample(d.vec2f(turn * 34, corner.rise.x * 5 + clock.$ * 7));
-      const sheet = std.smoothstep(0.002, 0.0045, over * (1 + strand * 1.2 + fine * 0.5));
+      const brink = corner.over.y + 0.012 - corner.rise.x;
+      const sheet =
+        std.smoothstep(0.003, 0.0045, corner.over.x * (1 + strand * 1.3 + fine * 0.9)) *
+        std.smoothstep(-0.006, 0.006, brink);
       // White where it breaks over the edge and where it lands
       const ends =
-        std.smoothstep(0.03, 0, level) * 0.25 +
+        std.smoothstep(0.03, 0, std.abs(brink)) * 0.25 +
         std.smoothstep(0.1, 0, corner.rise.x) * (0.55 + fine);
       const white = std.smoothstep(0.35, 0.6, strand * 0.8 + fine * 0.7 + 0.1 + ends);
       const bulge = std.normalize(outward + d.vec3f(strand * 0.4, fine * 0.2, 0));
