@@ -238,11 +238,11 @@ const leafAt = (vertex: d.Infer<typeof meshes.Vertex>) => {
 /** A coffee bush about one unit high: pairs of glossy leaves up a stem, and ripe cherries. */
 export const bush = () => {
   const leaf = meshes.map(
-    meshes.sphere({ radius: 0.5, segments: 10, rings: 5 }),
+    meshes.sphere({ radius: 0.5, segments: 7, rings: 4 }),
     meshes.Vertex,
     leafAt,
   );
-  const cherry = meshes.sphere({ radius: 0.075, segments: 10, rings: 7 });
+  const cherry = meshes.sphere({ radius: 0.085, segments: 8, rings: 5 });
   const parts = [
     placed(meshes.cylinder({ radius: 0.035, height: 0.85, radialSegments: 6 }), 'bark', {
       at: [0, 0.4, 0],

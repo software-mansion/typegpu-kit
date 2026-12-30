@@ -30,7 +30,8 @@ import { overRim, SUN } from './relief.ts';
 import { createSteam } from './steam.ts';
 import { createStream } from './stream.ts';
 import { createTaster, UNTASTED } from './taste.ts';
-import { createWater, STEP } from './water.ts';
+import { STEP } from './flow.ts';
+import { createWater } from './water.ts';
 
 export interface SceneOptions {
   /** The font of the read-outs. */
@@ -42,6 +43,8 @@ export interface SceneOptions {
 const FOV = 0.5;
 /** Height at which the pointer meets the brew, about where the lake stands. */
 const LAKE = 0.18;
+/** Height of the boatman's eyes over his keel. */
+const HEAD = 0.27;
 
 /**
  * Where the camera looks and from how far: the filter beside the type, or below it on a tall
@@ -55,7 +58,7 @@ const framing = (
   const mix = (far: number, close: number) => far + (close - far) * near;
   if (aspect < 1) {
     const distance = Math.min(11, mix(4.75, 3.2) / aspect);
-    return { x: mix(0, -0.2), z: mix(-0.46, -0.12), distance, pitch: mix(1, 0.86) };
+    return { x: mix(0, -0.2), z: mix(-0.7, -0.12), distance, pitch: mix(1, 0.86) };
   }
   const distance = mix(4.85, 2.9) * Math.max(1, 1.6 / aspect);
   // Beside the column of type on any wide screen
@@ -127,8 +130,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     .create(root, { color: screen.hdr, depth: screen.depth, camera: view, jitter: aa.jitter })
     .pipe(light.inject());
   const steam = createSteam(root, aa);
-  scene.add(picture.drawing, afloat.renderer, farm.renderer, stream.drawing, steam.drawing);
-  light.shadow.add(afloat.renderer, farm.renderer);
+  scene.add(picture.drawing, afloat.renderer, farm.drawing, stream.drawing, steam.drawing);
+  light.shadow.add(afloat.renderer, farm.drawing);
 
   const lens = dof.create(root, {
     source: aa,
@@ -149,10 +152,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   print.add(...page.drawings);
   await root.compile();
 
-  /** How far a point lies in front of the lens, along its axis. */
+  /** How far the head of a man in a boat lies in front of the lens, along its axis. */
   const depthOf = (point: d.v3f) => {
     const { target, distance, pitch } = view.pose;
-    const y = point.y - target[1];
+    const y = point.y + HEAD - target[1];
     const z = point.z - target[2];
     return distance - (y * Math.sin(pitch) + z * Math.cos(pitch));
   };
@@ -238,7 +241,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       sounds.update(now.landing, Math.min(1, now.grams / 240), gas, values.sound);
       picture.bubbling.write(values.bubbles);
       afloat.act.write({ time: sim.time, look: now.look, hat: now.hat, home: now.home });
-      farm.season.write({ ripe: now.ripe, dt, time: sim.time });
+      farm.update(now.ripe, dt, sim.time);
       lens.settings.patch({
         aperture: 0.09 * values.blur,
         focus: focus.step(depthOf(taster.reader.latest?.boatAt ?? UNTASTED.boatAt), dt),
@@ -256,9 +259,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const steps = sim.update(dt);
       for (let k = 0; k < steps; k++) {
         water.step(compute);
-        afloat.step(compute);
       }
       if (steps > 0) water.prepare(compute);
+      // What floats rides the water as it now stands
+      for (let k = 0; k < steps; k++) {
+        afloat.step(compute);
+      }
       afloat.prepare(compute);
       farm.grow(compute);
       const tastes = tasting.due(dt);

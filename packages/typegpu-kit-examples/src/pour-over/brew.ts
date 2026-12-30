@@ -1,5 +1,6 @@
 import type { Pointing } from '../contract.ts';
-import { noteOf, UNTASTED, type Note, type Report } from './taste.ts';
+import { UNTASTED, type Report } from './taste.ts';
+import { noteOf, type Note } from './verdict.ts';
 
 /** Grams the kettle pours in a second at full flow. */
 const GRAMS = 46;
@@ -23,9 +24,9 @@ type Stage = 'waiting' | 'brewing' | 'served' | 'dosing';
  * towards the house.
  */
 const recipe = (t: number) => {
-  if (t < 1.05) return undefined;
-  if (t < 2.2) {
-    const turn = 2.6 + (t - 1.05) * 4.4;
+  if (t < 1.25) return undefined;
+  if (t < 2.4) {
+    const turn = 2.6 + (t - 1.25) * 4.4;
     return {
       x: 0.12 + Math.cos(turn) * 0.13,
       z: 0.1 + Math.sin(turn) * 0.12,
@@ -33,9 +34,9 @@ const recipe = (t: number) => {
       slips: false,
     };
   }
-  if (t < 3.6) return undefined;
-  if (t < 7.7) {
-    const s = (t - 3.6) / 4.1;
+  if (t < 3.7) return undefined;
+  if (t < 7.8) {
+    const s = (t - 3.7) / 4.1;
     const turn = 0.6 - s * 9.2;
     const out = 0.2 + 0.34 * Math.sin(s * Math.PI * 0.95);
     return { x: Math.cos(turn) * out, z: Math.sin(turn) * out, flow: 1, slips: s > 0.72 };
@@ -68,6 +69,8 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
     /** Flow out of the kettle, and as it lands. */
     flow: 0,
     landing: 0,
+    /** Grams a second by the timer's own clock. */
+    rate: 0,
     /** Heights between which the falling stream shows. */
     front: HIGH,
     tail: -1,
@@ -85,6 +88,8 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
     /** Seconds since the note was served. */
     served: 0,
     playing: false,
+    /** Whether the stream has carried his house off. */
+    lost: false,
     /** Whether the lens is close on the boatman, while nothing pours. */
     close: true,
   };
@@ -100,6 +105,10 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
   let floated = false;
   let launched = false;
   let landed = false;
+  /** The flow that lands, before the hand's waver. */
+  let landing = 0;
+  /** What the stream had already hit when the player took over. */
+  let before = { house: 0, boat: 0 };
 
   const enter = (stage: Stage) => {
     now.stage = stage;
@@ -120,6 +129,7 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
         now.x = at[0];
         now.z = at[1];
       }
+      if (!now.playing) before = { house: report.houseStruck, boat: report.boatStruck };
       now.playing = true;
       held = [x, y];
     },
@@ -156,9 +166,9 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
         now.x = x;
         now.z = z;
       }
-      const before = now.flow;
+      const flowed = now.flow;
       now.flow = ease(now.flow, pours ? (mine?.flow ?? 1) : 0, dt / 0.16);
-      if (pours && before === 0) {
+      if (pours && flowed === 0) {
         now.front = HIGH;
         now.tail = HIGH;
         landed = false;
@@ -168,7 +178,11 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
       if (now.flow > 0) now.front = Math.max(-1, now.front - fall);
       if (!pours) now.tail = Math.max(-1, now.tail - fall);
       const lands = now.front <= 0.1 && now.tail > 0.1;
-      now.landing = ease(now.landing, lands ? 1 : 0, dt / 0.09);
+      landing = ease(landing, lands ? 1 : 0, dt / 0.09);
+      // No hand holds a kettle still
+      const waver = Math.sin(now.seconds * 7.3) * 0.06 + Math.sin(now.seconds * 3.1) * 0.08;
+      now.landing = landing * (0.92 + waver);
+      now.rate = (now.landing * GRAMS) / HASTE;
       if (lands && !landed) {
         landed = true;
         cue('land');
@@ -183,12 +197,12 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
       if (now.playing && now.stage === 'waiting' && !held && idle > 2.5) now.playing = false;
 
       // The boatman hears it coming
-      const alarmed = now.stage === 'brewing' || pours || own > 0.4;
+      const alarmed = now.stage === 'brewing' || pours || own > 0.3;
       now.look = ease(now.look, now.stage === 'waiting' && alarmed ? 1 : 0, dt / 0.22);
       now.hat = ease(
         now.hat,
-        alarmed && now.stage !== 'dosing' && own + now.seconds > 0.85 ? 1 : 0,
-        dt / 0.34,
+        alarmed && now.stage !== 'dosing' && own + now.seconds > 1.0 ? 1 : 0,
+        dt / 0.24,
       );
 
       if (now.stage === 'brewing') {
@@ -207,11 +221,21 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
         const rest = now.grams < 120 ? 4.5 : 1.6;
         const brewed = now.playing ? idle > rest : own > 8;
         if (brewed && (drained || idle > PATIENCE)) {
-          now.note = noteOf(report, now.grams, round, now.playing);
+          now.note = noteOf(
+            {
+              grams: now.grams,
+              uneven: report.uneven,
+              houseStruck: report.houseStruck - before.house,
+              boatStruck: report.boatStruck - before.boat,
+            },
+            round,
+            now.playing,
+          );
           enter('served');
           cue('serve');
         }
       }
+      now.lost = report.houseStruck > 0.1 && now.stage === 'brewing';
       if (now.stage === 'served') {
         now.served = since;
         now.ripe = Math.min(1, since / 1.5);
@@ -236,6 +260,7 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
           launched = false;
           now.playing = held !== undefined;
           report = UNTASTED;
+          before = { house: 0, boat: 0 };
           round++;
         }
       }

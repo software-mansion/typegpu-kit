@@ -1,6 +1,6 @@
-import { instances, materials, rows, type MeshPool } from '@typegpu/kit';
+import { instances, materials, rows, type Drawn, type MeshPool } from '@typegpu/kit';
 import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import { uvOf } from './relief.ts';
+import { hex, uvOf } from './relief.ts';
 import { bush, paintOf } from './shapes.ts';
 import type { Afloat } from './afloat.ts';
 import type { Water } from './water.ts';
@@ -15,15 +15,20 @@ const WITHERING = 0.35;
 /** What grows: from 0 to 1 as the bed has drained, and how fast time passes. */
 export const Season = d.struct({ ripe: d.f32, dt: d.f32, time: d.f32 });
 
+const STRAW = hex(0x8a6a35);
+
 const Bush = instances.define('Bush', {
   host: { seed: d.f32 },
-  device: { grown: d.f32 },
+  device: { grown: d.f32, health: d.f32 },
   transform: 'device',
   material: (pixel) => {
     'use gpu';
     const paint = paintOf(pixel.point.uv);
     const age = 0.75 + 0.5 * pixel.instance.seed;
-    return materials.glossy(paint.xyz * age, paint.w);
+    // Where the water rushed through or never came, they wither
+    const lively = std.smoothstep(0.35, 0.75, pixel.instance.health);
+    const dry = STRAW * (0.35 + 2.2 * std.dot(paint.xyz, d.vec3f(0.3, 0.5, 0.2)));
+    return materials.glossy(std.mix(dry, paint.xyz * age, lively), std.mix(0.9, paint.w, lively));
   },
 });
 
@@ -46,7 +51,13 @@ export function createFarm(root: TgpuRoot, pool: MeshPool, water: Water, afloat:
   const plants = instances.create(root, pool, { kind: Bush, capacity: MOST });
   const model = pool.add(bush());
   for (const [k, [x, z]] of planted().entries()) {
-    plants.add(model, { position: [x, 0, z], scale: [0, 0, 0], seed: (k * 0.618) % 1, grown: 0 });
+    plants.add(model, {
+      position: [x, 0, z],
+      scale: [0, 0, 0],
+      seed: (k * 0.618) % 1,
+      grown: 0,
+      health: 0,
+    });
   }
   const season = root.createUniform(Season, { ripe: 0, dt: 0, time: 0 });
   const bushes = plants.gpu;
@@ -60,7 +71,8 @@ export function createFarm(root: TgpuRoot, pool: MeshPool, water: Water, afloat:
     const past = water.pastAt(uv);
     const dt = season.$.dt;
     // Under a sip of water nothing grows, and where it all rushed through the good is gone
-    const fed = std.smoothstep(0.04, 0.1, past.w) * std.smoothstep(0.85, 0.55, past.y);
+    const health = std.smoothstep(0.22, 0.5, past.w) * std.smoothstep(1.45, 0.95, past.w);
+    const fed = std.smoothstep(0.04, 0.1, past.w) * std.smoothstep(1.7, 1.45, past.w);
     const shown = std.smoothstep(seed * 0.7, seed * 0.7 + 0.3, season.$.ripe) * fed;
     const aground = std.step(shape.y - shape.x, 0.012);
     // None come up through the boat or the house, wherever they went aground
@@ -73,10 +85,11 @@ export function createFarm(root: TgpuRoot, pool: MeshPool, water: Water, afloat:
       std.step(1, std.length(hull)) * std.step(0.25, std.length(row.position.xz - house.at));
     const goal = shown * aground * clear;
     const speed = std.select(dt / WITHERING, dt / GROWING, goal > row.grown);
+    if (goal > row.grown) row.health = health;
     row.grown += std.clamp(goal - row.grown, -speed, speed);
     // It overshoots as it unfolds
     const g = row.grown;
-    const size = g * (1 + std.sin(g * Math.PI) * 0.35) * (0.1 + seed * 0.06);
+    const size = g * (1 + std.sin(g * Math.PI) * 0.35) * (0.055 + 0.055 * row.health + seed * 0.06);
     row.scale = d.vec3f(size);
     row.position.y = shape.x - 0.004;
     const sway = std.sin(season.$.time * 1.7 + row.position.x * 6 + seed * 3) * 0.05;
@@ -84,10 +97,27 @@ export function createFarm(root: TgpuRoot, pool: MeshPool, water: Water, afloat:
     row.rotation = std.normalize(d.vec4f(sway, std.sin(turn), sway * 0.6, std.cos(turn)));
   });
 
+  /** Seconds since anything last grew: withered bushes are not drawn at all. */
+  let barren = Number.POSITIVE_INFINITY;
+  const renderer = plants.renderer();
+  const drawing = (pass: Parameters<typeof renderer>[0]): Drawn => {
+    const drawn = renderer(pass);
+    return {
+      ...drawn,
+      draw(commands, layer) {
+        if (barren < WITHERING * 2) drawn.draw(commands, layer);
+      },
+    };
+  };
+
   return {
-    season,
+    drawing,
     plants,
-    renderer: plants.renderer(),
+    /** Follows how `ripe` the farm is, from 0 to 1. */
+    update(ripe: number, dt: number, time: number) {
+      barren = ripe > 0 ? 0 : barren + dt;
+      season.write({ ripe, dt, time });
+    },
     grow(pass: TgpuComputePass) {
       growing.dispatch(pass);
     },

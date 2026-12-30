@@ -274,18 +274,18 @@ export function createPage(root: TgpuRoot, font: Font) {
       );
       print(
         'line',
-        served ? served.line : now.stage === 'waiting' ? 'Hold to pour.' : `of 240 g, 15 g dose`,
+        served?.line ?? (now.lost ? 'That was his house.' : 'of 240 g, 15 g dose'),
         left + 3 * u,
         page.line,
-        (served ? 21 : 17) * u,
+        (served || now.lost ? 21 : 17) * u,
         ratio,
-        served ? INK : FAINT,
+        served || now.lost ? INK : FAINT,
         { baseline: 'top', wrap: page.wide / ratio, leading: 1.35 },
       );
       print('flow', 'Flow', page.chart.x, page.rate, 14 * u, ratio, FAINT);
       print(
         'rate',
-        `${(now.landing * 6.2).toFixed(1)} g/s`,
+        `${now.rate.toFixed(1)} g/s`,
         page.chart.x + page.chart.wide,
         page.rate,
         14 * u,
@@ -305,9 +305,7 @@ export function createPage(root: TgpuRoot, font: Font) {
       const at = Math.floor(head);
       if (now.seconds === 0) flows.fill(0);
       if (now.stage === 'brewing') {
-        const wobble =
-          0.86 + Math.sin(now.seconds * 7.3) * 0.05 + Math.sin(now.seconds * 3.1) * 0.06;
-        flows[at] = now.landing * wobble;
+        flows[at] = now.landing * 0.94;
         flows[Math.min(SAMPLES - 1, at + 1)] = flows[at] ?? 0;
       }
       const key = `${head}|${width}|${height}|${shown}`;

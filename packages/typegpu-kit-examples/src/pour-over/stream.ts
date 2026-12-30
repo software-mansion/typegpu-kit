@@ -24,7 +24,8 @@ const Seen = d.struct({ color: d.vec4f, depth: d.f32 });
 export function createStream(root: TgpuRoot, water: Water, aa: Taa) {
   const stream = root.createUniform(Falling);
 
-  /** The rope of water where a ray passes nearest to it, as colour and the way there. */
+  /** The rope of water where a ray passes nearest to it, where across it, how it spreads, the height and
+   * the way there. */
   const ropeAt = (origin: d.v3f, direction: d.v3f) => {
     'use gpu';
     const none = d.vec4f(0, 0, 0, -1);
@@ -33,14 +34,17 @@ export function createStream(root: TgpuRoot, water: Water, aa: Taa) {
     const height = origin.y + direction.y * nearest;
     if (height < stream.$.front || height > stream.$.tail) return none;
     const time = stream.$.time;
+    // It spreads as it plunges in
+    const shape = water.shapeAt(uvOf(stream.$.at));
+    const flare = std.exp(-std.max(0, height - std.max(shape.x, shape.y)) / 0.03);
     const beads = std.sin(height * 15 + time * 29) * 0.09 + std.sin(height * 37 + time * 53) * 0.05;
     const neck = 1.3 - 0.25 * std.saturate(height);
-    const radius = RADIUS * std.sqrt(stream.$.flow) * (1 + beads) * neck;
+    const radius = RADIUS * std.sqrt(stream.$.flow) * (1 + beads) * neck * (1 + flare * 1.1);
     const side = from + direction.xz * nearest;
     const across = (side.x * direction.z - side.y * direction.x) / std.length(direction.xz);
     const x = across / std.max(radius, 0.0001);
     if (std.abs(x) >= 1) return none;
-    return d.vec4f(x, beads, height, nearest);
+    return d.vec4f(x, flare, height, nearest);
   };
 
   /** The nearest drop that a ray meets: which way it faces there, and how far off it is. */
@@ -106,6 +110,7 @@ export function createStream(root: TgpuRoot, water: Water, aa: Taa) {
           0.08 + dark * 0.92 + line * 0.18,
         );
       }
+      color *= 1 - std.max(0, rope.y) * 0.85;
       if (stream.$.front <= 0.1 && stream.$.tail > 0.1) {
         const drop = dropAt(origin, direction);
         if (drop.w > 0 && (along < 0 || drop.w < along)) {

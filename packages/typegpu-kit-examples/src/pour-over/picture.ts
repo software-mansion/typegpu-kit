@@ -53,7 +53,7 @@ const bubbleColor = (
   const shine =
     seenFrom(point, mirrored, 0.015) * (0.05 + rim * 0.5) + roomFrom(inner, 0.03) * 0.012;
   const skin = CREMA[0] * (0.05 + rim * 0.75) * (0.3 + sun * 0.9);
-  return behind * (1 - rim * 0.55) * 0.92 + shine * (0.45 + film) + skin;
+  return behind * (1 - rim * 0.55) * 0.92 + shine * (0.6 + film * d.vec3f(0.9, 0.6, 0.35)) + skin;
 };
 
 interface PictureOptions {
@@ -83,7 +83,9 @@ export function createPicture(
     // Grounds washed up the paper stick there, the biggest shards last
     const stuck = std.smoothstep(0.42, 0.7, water.pastAt(uv).x * (0.55 + grain * 0.7));
     const lift = std.mix(stuck * grain * 0.012, (grain - 0.4) * GRAIN * 0.85, bed);
-    return d.vec2f(std.max(paper, shape.x) + lift, shape.y);
+    // Grounds and water give way under the boat, or they would come through its floor
+    const under = std.smoothstep(0.01, -0.03, afloat.besideAt(place).x) * 0.05;
+    return d.vec2f(std.max(paper, shape.x) + lift - under, shape.y - under);
   };
 
   /** The way along a ray to the relief inside the filter. */
@@ -137,7 +139,7 @@ export function createPicture(
         const middle = (other + 0.25 + d.vec2f(randf.sample(), randf.sample()) * 0.5) / BUBBLES;
         const likely = randf.sample();
         const life = std.fract(stream.$.time * (0.3 + randf.sample() * 0.35) + randf.sample());
-        if (likely < chance && life < 0.95) {
+        if (likely < chance && life < 0.95 && afloat.besideAt(middle).x > 0.03) {
           const grown = std.smoothstep(0, 0.6, life);
           const radius = ((0.14 + 0.5 * likely * likely) * grown + 0.01) / BUBBLES;
           const shape = water.shapeAt(uvOf(middle));
