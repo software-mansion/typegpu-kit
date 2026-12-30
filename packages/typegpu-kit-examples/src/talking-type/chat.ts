@@ -138,11 +138,21 @@ export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: F
       lines.mark(row, PHRASE, pen, (i + 0.5 - keep.length / 2) * CELL.x);
       n++;
     }
+    // It leaves and comes back as one
+    const [row, last] = [sequence[first]!, sequence[first + keep.length - 1]!];
+    const [leave, back] = lines.timesOf(last);
+    for (let r = row; r <= last; r++) lines.time(r, leave, back);
     // A round letter from the middle of the answer, before the phrase or after it, is the eye
     let eye = string.indexOf('o', Math.floor(string.length / 2));
     if (eye >= first && eye < first + keep.length) eye = string.indexOf('o', first + keep.length);
     if (shows(topic)) lines.mark(sequence[eye]!, EYE);
-    return { characters: string.length, letters: count, phrase: [first, keep.length, shelf] };
+    return {
+      characters: string.length,
+      letters: count,
+      phrase: [first, keep.length, shelf],
+      /** Seconds until the last line has left. */
+      leaving: (line + 1) * NEXT + 0.1,
+    };
   };
 
   /** Lays the page out for its size, with `topic` asked and answered. */
@@ -280,7 +290,7 @@ export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: F
       const body = things[FIRST + bank]!;
       body.alpha = 0;
       const em = shape.label * unit * 1.12;
-      const { width } = set(ASKED[bank]!, QUESTION, question, {
+      set(ASKED[bank]!, QUESTION, question, {
         body: BOX,
         em,
         tone: INK,
@@ -288,7 +298,13 @@ export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: F
         top: -em * 0.61,
         born: (k) => from + k * each,
       });
-      return width;
+      // Where the caret goes after each character
+      let row = ASKED[bank]!;
+      let end = -box.half[0] + 26 * unit;
+      return Array.from(question, (character) => {
+        end = character === ' ' ? end + em * 0.26 : lines.endOf(row++);
+        return end + 3 * unit;
+      });
     },
 
     /** Sends what the box holds: its letters go up into a bubble, and the old question goes. */

@@ -15,9 +15,6 @@ const OUT = 11;
 const LED = 7;
 /** Seconds the creature is there before it is seen, more than the first answer takes to let go. */
 const AHEAD = 1.3;
-/** Seconds until all of its lines have left the bubble, and until it is the size of its note. */
-const LEAVING = 1.75;
-const TUCKED = 2.3;
 /** Seconds from the call until every letter is back, and what the page rests then. */
 const BACK = 2.5;
 const REST = 0.7;
@@ -36,14 +33,14 @@ export function createStory(chat: Chat, opening: number, begin: (topic: number) 
   let born = always;
   /** What to do next, in order. */
   let plan: { at: number; run: () => void }[] = [];
-  let length = { characters: 0, letters: 0, phrase: [0, 0, 0] };
+  let length = { characters: 0, letters: 0, phrase: [0, 0, 0], leaving: 1 };
   let composed = false;
   /** When the last touch was. */
   let touched = -NEVER;
   let waiting: number | undefined;
-  /** The question in the last bubble, and what is being typed: from when, for how long, how wide. */
+  /** The question in the last bubble, and what is being typed: from when, and where its letters end. */
   let asked = opening;
-  let typing = { from: NEVER, long: 1, width: 0 };
+  let typing: { from: number; ends: number[] } = { from: NEVER, ends: [] };
   /** The question on its way: being typed, or sent and not answered yet. */
   let coming: number | undefined;
 
@@ -84,8 +81,7 @@ export function createStory(chat: Chat, opening: number, begin: (topic: number) 
     const start = now + 0.35;
     const sent = start + question.length * TYPED + 0.28;
     later(now, () => {
-      const width = chat.write(question, start, TYPED);
-      typing = { from: start, long: question.length * TYPED, width };
+      typing = { from: start, ends: chat.write(question, start, TYPED) };
     });
     later(sent, () => {
       typing.from = NEVER;
@@ -168,13 +164,12 @@ export function createStory(chat: Chat, opening: number, begin: (topic: number) 
 
       const cursor = chat.things[CURSOR]!;
       const box = chat.things[BOX]!;
-      const typed = Math.min(1, Math.max(0, (now - typing.from) / typing.long)) * typing.width;
-      const x =
-        box.goal[0] - box.half[0] + 28 * chat.unit + typed + (typed > 0 ? 3 * chat.unit : 0);
-      cursor.goal = [x, box.goal[1]];
-      cursor.haste = 40;
-      const left = Math.min(1, Math.max(0, (now - freed - 0.25) / LEAVING)) * LINES;
-      const small = now > freed + TUCKED ? 1 : left;
+      const typed = Math.min(typing.ends.length - 1, Math.floor((now - typing.from) / TYPED));
+      const x = typing.ends[typed] ?? 28 * chat.unit - box.half[0];
+      cursor.goal = [box.goal[0] + x, box.goal[1]];
+      cursor.haste = 400;
+      const left = Math.min(1, Math.max(0, (now - freed - 0.25) / length.leaving)) * LINES;
+      const small = now > freed + length.leaving + 0.5 ? 1 : left;
       chat.things[ANSWER]!.tuck = now > freed && now < called ? small : 0;
       if (plan.length > 0) return false;
       if (waiting !== undefined && now >= freed) call();

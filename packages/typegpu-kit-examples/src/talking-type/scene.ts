@@ -227,7 +227,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         touch,
         pointer: d.vec2f(...pointer),
         blow,
-        flame: swim.flame,
+        breath: swim.breath,
+        side: swim.facing,
       });
       const steady = swim.turning ? 0 : 1;
       // Turned round, it is another outline, which the answer is set into afresh

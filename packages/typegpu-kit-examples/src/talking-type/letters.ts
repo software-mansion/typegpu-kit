@@ -39,6 +39,12 @@ const EYED = 3;
 /** Reach of the pointer and of a tap, in units. */
 const PARTED = 120;
 const BLOWN = 250;
+/** Seconds a dragon breathes, and a letter burns, and how far from its mouth it came, in em. */
+const BREATHING = 0.7;
+const BURNING = 0.75;
+const HEADED = 16;
+/** Where the mouth is from the eye, in em. */
+const MOUTH = d.vec2f(7, 4.6);
 /** Thickness added to letters as text, and in the creature's light and dark, in em. */
 const WEIGHT = { text: -0.011, light: 0, dark: 0.02 };
 const COLORS = {
@@ -146,22 +152,9 @@ export function createLetters(root: TgpuRoot, rows: Rows, options: LettersOption
       flight.loose = std.max(flight.loose, std.saturate(hit * 1.35));
     }
 
-    if (away && tale.$.flame !== 0 && letter.part === ANY) {
-      // A dragon's breath is the letters of its jaw
-      const side = std.sign(tale.$.flame);
-      const mouth = gazeAt() + turned(d.vec2f(7 * side, 3.5) * pose.$.em, pose.$.turn);
-      const from = std.distance(flight.at, mouth) / pose.$.em;
-      if (from < 9 && std.fract(luck * 97 + now * 13.7) < std.abs(tale.$.flame)) {
-        const way = turned(std.normalize(d.vec2f(side, 0.1 + aside * 0.24)), pose.$.turn);
-        flight.going += way * (1300 + 1700 * std.abs(roll)) * unit;
-        flight.spin += roll * 14;
-        flight.loose = 1;
-        flight.hue = 1;
-        flight.ink = 0.25;
-      }
-    }
-
-    const settled = std.smoothstep(0.05, 0.62 + luck * 0.1, out);
+    // The phrase goes as one sentence, so all of it goes alike
+    const whole = letter.part === PHRASE;
+    const settled = std.smoothstep(0.05, std.select(0.62 + luck * 0.1, 0.85, whole), out);
     const caught = std.smoothstep(0, 0.8, back);
     let goal = d.vec2f(home);
     // A held letter is carried by its body, and its speed is what it has beside that
@@ -171,6 +164,7 @@ export function createLetters(root: TgpuRoot, rows: Rows, options: LettersOption
     let pull = d.f32(26);
     let upright = d.f32(body.angle);
     let size = letter.em;
+    let hot = false;
     if (away) {
       const place = placeOf(places.$[gid.x]!, 0);
       goal = d.vec2f(place.at);
@@ -205,6 +199,26 @@ export function createLetters(root: TgpuRoot, rows: Rows, options: LettersOption
         size = pose.$.em * EYED * (1 - 0.75 * lid);
       }
       pull = std.mix(1.5, 18, settled) * (1 - 0.93 * flight.loose);
+      // A dragon breathes out letters from inside its head and neck, each once, in three streams
+      const lit = std.fract(luck * 31);
+      const burnt = tale.$.breath - std.fract(luck * 97) * BREATHING;
+      const mouth =
+        gazeAt() + turned(d.vec2f(MOUTH.x * tale.$.side, MOUTH.y) * pose.$.em, pose.$.turn);
+      const inner = cell.edge < 0.4 && std.distance(place.at, mouth) < HEADED * pose.$.em;
+      if (letter.part === ANY && inner && lit < 0.58 && burnt > 0 && burnt < BURNING) {
+        const stream = std.floor(roll * 1.5 + 0.5);
+        const curl =
+          std.sin(burnt * 11 + stream * 1.7 + tale.$.breath * 3) * 60 + stream * 85 + aside * 55;
+        const spread = std.smoothstep(0.02, BURNING, burnt);
+        const along = std.max(burnt - 0.08, 0) * (480 + 330 * std.fract(luck * 53));
+        const ahead = d.vec2f(along * tale.$.side, curl * spread) * unit;
+        goal = mouth + turned(ahead, pose.$.turn);
+        carried = d.vec2f();
+        pull = d.f32(20);
+        size = pose.$.em * (1 + 0.8 * spread);
+        flight.loose = 0.55;
+        hot = true;
+      }
     } else if (back > 0) {
       pull = std.mix(3.5, 21, caught);
     } else {
@@ -212,7 +226,7 @@ export function createLetters(root: TgpuRoot, rows: Rows, options: LettersOption
       const slack = std.smoothstep(-SLACK, 0, out);
       goal.y += slack ** 2 * 44 * unit;
       goal.x -= slack ** 3 * 14 * unit;
-      upright += slack ** 2 * 0.75;
+      if (!whole) upright += slack ** 2 * 0.75;
     }
     flight.was = d.vec2f(stood);
     flight.angle -= std.round((flight.angle - upright) / TAU) * TAU;
@@ -226,13 +240,14 @@ export function createLetters(root: TgpuRoot, rows: Rows, options: LettersOption
         // One wind for all of them, so words are carried off as ribbons that turn with it
         const p = flight.at / unit;
         const time = now - tale.$.freed;
-        const wind = d.vec2f(
+        let wind = d.vec2f(
           std.sin(p.y * 0.013 + time * 2.6) * 0.9,
           std.cos(p.x * 0.0105 - time * 2.2) - 0.75,
         );
+        if (whole) wind = d.vec2f(0.5, -0.8);
         const lifted = std.smoothstep(0, 0.2, out);
         push += wind * AIR * unit * free * lifted;
-        turning = -std.sin(p.x * 0.0105 - time * 2.2) * 2.2 * free * lifted;
+        if (!whole) turning = -std.sin(p.x * 0.0105 - time * 2.2) * 2.2 * free * lifted;
       }
       if (away && tale.$.touch > 0) {
         const gap = flight.at - tale.$.pointer;
@@ -264,10 +279,13 @@ export function createLetters(root: TgpuRoot, rows: Rows, options: LettersOption
     flight.tint += (part - flight.tint) * std.saturate(eased * 1.6);
     flight.size += (size - flight.size) * eased;
     if (away) {
-      const ink = std.select(cell.ink, d.f32(1), letter.part !== ANY);
-      const cooled = eased * 1.6 * (1 - 0.95 * flight.loose);
+      let ink = std.select(cell.ink, d.f32(1), letter.part !== ANY);
+      let hue = std.select(cell.hue, d.f32(0), letter.part !== ANY);
+      // Letters glow until they are on their way home
+      if (hot) ink = 0.2;
+      if (hot) hue = 1;
+      const cooled = eased * std.select(1.6 - 1.4 * flight.loose, d.f32(3), hot);
       flight.ink += (ink - flight.ink) * cooled;
-      const hue = std.select(cell.hue, d.f32(0), letter.part !== ANY);
       flight.hue += (hue - flight.hue) * cooled;
     }
     flight.shown = 1;

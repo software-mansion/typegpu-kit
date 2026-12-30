@@ -90,8 +90,9 @@ export const Tale = d.struct({
   pointer: d.vec2f,
   /** How hard a tap at the pointer scatters them in this frame. */
   blow: d.f32,
-  /** How hard a dragon breathes out letters in this frame, to its right or, below 0, its left. */
-  flame: d.f32,
+  /** Seconds since a dragon began to breathe fire, and whether to its right, 1, or its left, -1. */
+  breath: d.f32,
+  side: d.f32,
 });
 
 export const Palette = d.struct({ deep: d.vec3f, mid: d.vec3f, light: d.vec3f, accent: d.vec3f });

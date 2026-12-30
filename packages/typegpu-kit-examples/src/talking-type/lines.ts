@@ -76,11 +76,20 @@ export function createLines(rows: Rows, font: Font, longest: number) {
     /** Where letter `row` is held on its body, across and down in pixels. */
     homeOf: (row: number) => [floats[row * WORDS]!, floats[row * WORDS + 1]!] as const,
 
+    /** Where the ink of letter `row` ends to the right, in pixels from the middle of its body. */
+    endOf(row: number) {
+      const at = row * WORDS;
+      return floats[at]! + (font.advance(words[at + GLYPH]!) * floats[at + EM]!) / 2;
+    },
+
     /** Says how long after the answer's first letter `row` leaves its line, and how long back. */
     time(row: number, leave: number, back: number) {
       floats[row * WORDS + LEAVE] = leave;
       floats[row * WORDS + BACK] = back;
     },
+
+    /** What `time` said of letter `row`. */
+    timesOf: (row: number) => [floats[row * WORDS + LEAVE]!, floats[row * WORDS + BACK]!] as const,
 
     /** Says what letter `row` is in the creature, and its `pens`. */
     mark(row: number, part: number, pen = 0, cell = 0) {

@@ -295,9 +295,10 @@ const dragon = (p: d.v3f, stance: d.Infer<typeof Stance>) => {
   return best;
 };
 
-/** Where the eye that faces the reader is in the picture, for the two that have eyes in it. */
+/** Where the eye that faces the reader is in the picture, far off it for the two without one. */
 export const eyeAt = (stance: d.Infer<typeof Stance>) => {
   'use gpu';
+  if (stance.kind === JELLYFISH || stance.kind === HAND) return d.vec2f(1e3);
   const side = std.select(d.f32(-1), d.f32(1), std.cos(stance.yaw) > 0);
   let at = d.vec3f(0.62 + BEHIND, 0.14 + whaleBend(0.62, stance.stroke), 0.5 * side);
   if (stance.kind === DRAGON) at = d.vec3f(1.1 + 0.1 * LARGE, 0.08 + 0.09 * LARGE, 0.36 * side);
