@@ -1,19 +1,18 @@
 // What the cat does next: it wakes, watches, stalks, leaps and chews. Knows nothing of the GPU.
 
-import { mouthOf, pose, type Pose, type Stance, STEP, type Vec } from './pose.ts';
+import { type Box, clamp, createCat, ease, lookAt, type Point, seen, smooth } from './cat.ts';
+import { mouthOf, onPage, pose, type Stance, STEP } from './pose.ts';
 
-export interface Point {
-  readonly x: number;
-  readonly y: number;
-}
-export interface Box {
-  readonly left: number;
-  readonly top: number;
-  readonly right: number;
-  readonly bottom: number;
-}
-
-export type Mood = 'hidden' | 'waking' | 'watching' | 'stalking' | 'wiggling' | 'leaping' | 'chewing' | 'pacing' | 'leaving';
+export type Mood =
+  | 'hidden'
+  | 'waking'
+  | 'watching'
+  | 'stalking'
+  | 'wiggling'
+  | 'leaping'
+  | 'chewing'
+  | 'pacing'
+  | 'leaving';
 
 /** Units it walks a second, and the most it may turn in a second, in radians. */
 const WALK = 1.7;
@@ -25,27 +24,6 @@ const TIMES = { waking: 1.0, wiggling: 0.55, leaping: 0.34, chewing: 1.0, leavin
 /** Its heading as it faces right, a little towards the reader. */
 const ASIDE = 0.3;
 
-const ease = (dt: number, rate: number) => 1 - Math.exp(-dt * rate);
-const smooth = (t: number) => {
-  const s = Math.min(1, Math.max(0, t));
-  return s * s * (3 - 2 * s);
-};
-const clamp = (v: number, low: number, high: number) => Math.min(high, Math.max(low, v));
-
-export interface Cat {
-  readonly stance: Stance;
-  /** Where its feet are, and points to one of its units. */
-  x: number;
-  y: number;
-  scale: number;
-  /** How much of its body shows, and of its eyes. */
-  ink: number;
-  glow: number;
-  gaze: { x: number; y: number };
-  pupil: number;
-  pose: Pose;
-}
-
 /** A cat that lives in a page, in points. */
 export function createMind(events: {
   /** It bites its prey. */
@@ -56,35 +34,8 @@ export function createMind(events: {
   /** It walks into a wall of its cage. */
   bump(): void;
 }) {
-  const stance: Stance = {
-    yaw: 0.75,
-    gait: 0,
-    stride: 0,
-    crouch: 0.8,
-    sit: 0,
-    wiggle: 0,
-    leap: 0,
-    air: 0,
-    look: 1,
-    nod: 0,
-    tilt: 0,
-    jaw: 0,
-    eyes: 0,
-    belly: 0,
-    sway: 0,
-    lash: 0.5,
-  };
-  const cat: Cat = {
-    stance,
-    x: 0,
-    y: 0,
-    scale: 1,
-    ink: 0,
-    glow: 0,
-    gaze: { x: 0, y: 0 },
-    pupil: 0.5,
-    pose: pose(stance),
-  };
+  const cat = createCat();
+  const { stance } = cat;
   let mood: Mood = 'hidden';
   /** Seconds in the mood, and since it was made. */
   let since = 0;
@@ -108,13 +59,6 @@ export function createMind(events: {
     since = 0;
   };
 
-  /** Where on the page a point of the cat is, seen from the reader's side. */
-  const DOWN = 0.36;
-  const seen = (p: Vec): Point => ({
-    x: cat.x + p[0] * cat.scale,
-    y: cat.y - (p[1] * Math.cos(DOWN) - p[2] * Math.sin(DOWN)) * cat.scale,
-  });
-
   /** Where its feet are as it bites `prey` at the end of a leap. */
   const landingFor = (at: Point, way: number): Point => {
     const yaw = way > 0 ? ASIDE : Math.PI - ASIDE;
@@ -129,39 +73,8 @@ export function createMind(events: {
       nod: -0.25,
       tilt: 0,
     };
-    const mouth = mouthOf(pose(bite));
-    return {
-      x: at.x - mouth[0] * cat.scale,
-      y: at.y + (mouth[1] * Math.cos(DOWN) - mouth[2] * Math.sin(DOWN)) * cat.scale,
-    };
-  };
-
-  const lookAt = (dt: number) => {
-    const head = seen(cat.pose.head.at);
-    const reader = watched === 'reader';
-    const target = watched === 'reader' ? head : watched;
-    const [dx, dy] = [(target.x - head.x) / cat.scale, (head.y - target.y) / cat.scale];
-    const hunting = mood === 'stalking' || mood === 'wiggling' || mood === 'leaping';
-    // Both eyes show as they open, before the head they are in turns away
-    const opening = mood === 'waking' && since < 0.5;
-    const depth = reader ? 1 : opening ? 5 : hunting ? 0.75 : 1.15;
-    const long = Math.hypot(dx, dy, depth);
-    const want: Vec = [dx / long, dy / long + (reader ? 0.22 : 0.1), depth / long];
-    let look = Math.atan2(want[2], want[0]);
-    look = clamp(look, stance.yaw - 1.75, stance.yaw + 1.75);
-    const nod = clamp(Math.asin(clamp(want[1], -1, 1)), -0.7, 0.75);
-    // A head turns in one quick move, not at an even pace
-    const quick = ease(dt, reader ? 9 : 11);
-    stance.look += (look - stance.look) * quick;
-    stance.nod += (nod - stance.nod) * quick;
-    const { forward, right, up } = cat.pose.head;
-    const off = (axis: Vec) =>
-      (want[0] - forward[0]) * axis[0] +
-      (want[1] - forward[1]) * axis[1] +
-      (want[2] - forward[2]) * axis[2];
-    const sharp = ease(dt, 22);
-    cat.gaze.x += (clamp(off(right) * 1.1, -0.5, 0.5) - cat.gaze.x) * sharp;
-    cat.gaze.y += (clamp(off(up) * 0.8, -0.3, 0.3) - cat.gaze.y) * sharp;
+    const mouth = onPage(mouthOf(pose(bite)));
+    return { x: at.x - mouth.x * cat.scale, y: at.y + mouth.y * cat.scale };
   };
 
   /** The nearest place to `x` and `y` where it is inside its walls. */
@@ -261,7 +174,11 @@ export function createMind(events: {
         if (since === dt) facing = prey.x > middle() ? 1 : -1;
         const land = landingFor(prey, facing);
         const spot = kept(land.x - facing * LEAP * cat.scale, land.y);
-        const far = walk(spot, Math.hypot(spot.x - cat.x, spot.y - cat.y) > 2.5 * cat.scale ? RUSH : WALK, dt);
+        const far = walk(
+          spot,
+          Math.hypot(spot.x - cat.x, spot.y - cat.y) > 2.5 * cat.scale ? RUSH : WALK,
+          dt,
+        );
         crouch = 0.5;
         pupil = 0.8;
         lash = 0.35;
@@ -361,7 +278,10 @@ export function createMind(events: {
     }
     cat.pupil += (pupil - cat.pupil) * ease(dt, 12);
     cat.scale += (full - cat.scale) * ease(dt, 7);
-    lookAt(dt);
+    const hunting = mood === 'stalking' || mood === 'wiggling' || mood === 'leaping';
+    // Both eyes show as they open, before the head they are in turns away
+    const opening = mood === 'waking' && since < 0.5;
+    lookAt(cat, watched, watched === 'reader' ? 1 : opening ? 5 : hunting ? 0.75 : 1.15, dt);
     cat.pose = pose(stance);
   };
 
@@ -417,9 +337,7 @@ export function createMind(events: {
       walls = inside;
       if (mood === 'hidden') cat.scale = size;
     },
-    /** Where on the page its head is. */
-    headAt: () => seen(cat.pose.head.at),
-    mouthAt: () => seen(mouthOf(cat.pose)),
+    mouthAt: () => seen(cat, mouthOf(cat.pose)),
     update,
   };
 }

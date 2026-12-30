@@ -1,7 +1,7 @@
 import type { Font } from '@typegpu/kit';
 import type { TgpuRoot } from 'typegpu';
 import { FLAT } from './glyphs.ts';
-import type { Point } from './mind.ts';
+import type { Point } from './cat.ts';
 import { createSheetOfMarks } from './writing.ts';
 
 /** Most characters in the air at once. */
@@ -88,8 +88,7 @@ export function createCrumbs(root: TgpuRoot, font: Font) {
           if (crumb.age < home.wait) continue;
           const s = t * t * (3 - 2 * t);
           crumb.x = home.from.x + (home.to.x - home.from.x) * s;
-          crumb.y =
-            home.from.y + (home.to.y - home.from.y) * s - Math.sin(t * Math.PI) * 110;
+          crumb.y = home.from.y + (home.to.y - home.from.y) * s - Math.sin(t * Math.PI) * 110;
           size *= 1 + Math.sin(t * Math.PI) * 0.9;
         } else {
           crumb.vy += GRAVITY * dt;
@@ -114,3 +113,5 @@ export function createCrumbs(root: TgpuRoot, font: Font) {
 
 /** Seconds from sending a figure home until it lands. */
 export const HOME = FLIGHT;
+
+export type Crumbs = ReturnType<typeof createCrumbs>;

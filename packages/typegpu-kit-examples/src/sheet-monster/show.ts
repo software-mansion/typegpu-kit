@@ -22,10 +22,7 @@ export function createShow(stage: Stage) {
     [0.22, stage.wake],
     // The sheet turns its head
     [1.45, () => mind.watch('reader')],
-    [
-      2.5,
-      () => stage.hunt({ column: stage.budget().months, row: TOTALS - 7 }),
-    ],
+    [2.5, () => stage.hunt({ column: stage.budget().months, row: TOTALS - 7 })],
     [6.4, () => stage.hunt({ column: stage.budget().total, row: TOTALS })],
     [9.9, stage.undo],
     [10.5, () => mind.leave()],

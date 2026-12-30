@@ -106,15 +106,11 @@ export function createMatcher(
         const shape = shapes.$[glyphOf.$[which]];
         const pen = penOf(which, level.xy);
         for (let region = d.u32(0); region < COUNT; region++) {
-          const corner = d.vec2f(
-            d.f32(region % REGIONS.x),
-            d.f32(std.intdiv(region, REGIONS.x)),
-          );
+          const corner = d.vec2f(d.f32(region % REGIONS.x), d.f32(std.intdiv(region, REGIONS.x)));
           let sum = d.f32(0);
           for (let i = d.u32(0); i < FINE * FINE; i++) {
             const within = (d.vec2f(d.f32(i % FINE), d.f32(std.intdiv(i, FINE))) + 0.5) / FINE;
-            const point =
-              ((corner + within) * d.vec2f(PITCH, ROW)) / d.vec2f(REGIONS.x, REGIONS.y);
+            const point = ((corner + within) * d.vec2f(PITCH, ROW)) / d.vec2f(REGIONS.x, REGIONS.y);
             const em = ((point - pen) / level.xy) * d.vec2f(1, -1);
             const uv = (em - shape.plane.xw) / (shape.plane.zy - shape.plane.xw);
             const texel = std.textureSampleLevel(
@@ -151,8 +147,7 @@ export function createMatcher(
         for (let x = d.u32(0); x < TEXELS.x; x++) {
           const texel = std.textureLoad(picture.$, corner + d.vec2u(x, y), 0);
           const region =
-            std.intdiv(y * REGIONS.y, TEXELS.y) * REGIONS.x +
-            std.intdiv(x * REGIONS.x, TEXELS.x);
+            std.intdiv(y * REGIONS.y, TEXELS.y) * REGIONS.x + std.intdiv(x * REGIONS.x, TEXELS.x);
           // The sheet fills the eyes in itself, under faint figures
           const eye = texel.w > 0.5 && texel.w < 1.5;
           ink[region] += std.select(texel.x, texel.z * 0.14, eye);
@@ -242,8 +237,7 @@ export function createMatcher(
       let ask = Regions();
       for (let region = d.u32(0); region < COUNT; region++) {
         const pushed = std.pow(wanted[region] / most, CONTRAST) * most;
-        ask[std.intdiv(region, 4)][region % 4] =
-          std.mix(mean, pushed, page.$.shape) * FULL;
+        ask[std.intdiv(region, 4)][region % 4] = std.mix(mean, pushed, page.$.shape) * FULL;
       }
 
       let spread = d.f32(0);
@@ -299,7 +293,7 @@ export function createMatcher(
       mark.weight += (level.z - mark.weight) * quick;
       const tone = std.saturate(mean * 1.5 + 0.1);
       const ink = std.mix(std.mix(PALE, INK, tone), RED, std.saturate(cover.z * 2.5));
-      const presence = std.saturate(cover.w / std.max(cover.x, 0.01) * 4);
+      const presence = std.saturate((cover.w / std.max(cover.x, 0.01)) * 4);
       mark.color.rgb = d.vec3f(ink);
       mark.color.w += (presence - mark.color.w) * quick;
       mark.glyph = glyphOf.$[which];

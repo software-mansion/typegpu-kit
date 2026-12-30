@@ -90,21 +90,14 @@ export function createMembrane(
   const at = (p: d.v2f) => {
     'use gpu';
     const sheet = d.vec2f(page.$.slots) * d.vec2f(PITCH, ROW);
-    return std.textureSampleLevel(
-      skins.skin.$,
-      smooth.$,
-      (p - d.vec2f(LEFT, TOP)) / sheet,
-      0,
-    );
+    return std.textureSampleLevel(skins.skin.$, smooth.$, (p - d.vec2f(LEFT, TOP)) / sheet, 0);
   };
 
   /** How steeply the skin climbs, to the right and down, per point. */
   const slope = (p: d.v2f) => {
     'use gpu';
     const e = d.vec2f(4, 0);
-    return (
-      d.vec2f(at(p + e.xy).x - at(p - e.xy).x, at(p + e.yx).x - at(p - e.yx).x) / (2 * e.x)
-    );
+    return d.vec2f(at(p + e.xy).x - at(p - e.xy).x, at(p + e.yx).x - at(p - e.yx).x) / (2 * e.x);
   };
 
   const bend = (p: d.v2f) => {

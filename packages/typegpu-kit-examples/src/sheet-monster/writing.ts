@@ -197,7 +197,10 @@ export function writeBars(writing: Writing, page: PageSize, status: Status) {
     x = writing.set(item, x, menu, { ...flat, color: WHITE }) + 16;
   }
   const button = { ...flat, weight: BOLD, align: 'middle' } as const;
-  writing.set('Undo', page.width - 43, menu, { ...button, color: status.undo > 0.5 ? GREEN : WHITE });
+  writing.set('Undo', page.width - 43, menu, {
+    ...button,
+    color: status.undo > 0.5 ? GREEN : WHITE,
+  });
 
   const field = MENU + FORMULA / 2 + 4.3;
   writing.set(nameOf(status.cell), 42, field, { ...flat, color: TEXT, align: 'middle' });

@@ -50,6 +50,10 @@ export interface Pose {
 
 export const HEAD = 0.5;
 export const BONES = 32;
+/** How far the reader looks down on the ground it walks, in radians. */
+export const DOWN = 0.36;
+/** A point of the cat on the page, in its units from its feet: across and up. */
+export const onPage = (p: Vec) => ({ x: p[0], y: p[1] * Math.cos(DOWN) - p[2] * Math.sin(DOWN) });
 
 const add = (a: Vec, b: Vec): Vec => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const sub = (a: Vec, b: Vec): Vec => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];

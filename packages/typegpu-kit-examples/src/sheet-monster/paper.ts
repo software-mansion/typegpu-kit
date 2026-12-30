@@ -2,18 +2,7 @@ import { pipelines, type Inject } from '@typegpu/kit';
 import { sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, tgpu, type TgpuRenderCommands, type TgpuRoot, type TgpuUniform } from 'typegpu';
 import type { Creature } from './creature.ts';
-import {
-  EDGES,
-  FORMULA,
-  LEFT,
-  LETTERS,
-  MENU,
-  type Page,
-  PITCH,
-  ROW,
-  TABS,
-  TOP,
-} from './layout.ts';
+import { EDGES, FORMULA, LEFT, LETTERS, MENU, type Page, PITCH, ROW, TABS, TOP } from './layout.ts';
 import type { Membrane, Picture } from './membrane.ts';
 
 /** Quads across and down the bent sheet. */
@@ -50,6 +39,18 @@ export const Look = d.struct({
   undo: d.f32,
 });
 
+/** Coverage of a line `wide` points wide at `off` points from it, `soft` points to a pixel. */
+const stroke = (off: number, wide: number, soft: number) => {
+  'use gpu';
+  return std.saturate((std.max(d.f32(wide), soft) * 0.5 - std.abs(off)) / soft + 0.5);
+};
+
+const boxed = (p: d.v2f, range: d.v4f) => {
+  'use gpu';
+  const half = (range.zw - range.xy) / 2;
+  return sdRoundedBox2d(p - range.xy - half, half, 0);
+};
+
 /** Draws the sheet's paper and lines, what is selected on it, and the bars above and below. */
 export function createPaper(
   root: TgpuRoot,
@@ -80,18 +81,6 @@ export function createPaper(
     return { position: d.vec4f(clip, 0, 1), p };
   });
 
-  /** Coverage of a line `wide` points wide at `off` points from it, `soft` points to a pixel. */
-  const stroke = (off: number, wide: number, soft: number) => {
-    'use gpu';
-    return std.saturate((std.max(d.f32(wide), soft) * 0.5 - std.abs(off)) / soft + 0.5);
-  };
-
-  const boxed = (p: d.v2f, range: d.v4f) => {
-    'use gpu';
-    const half = (range.zw - range.xy) / 2;
-    return sdRoundedBox2d(p - range.xy - half, half, 0);
-  };
-
   const paper = tgpu.fragmentFn({ in: { p: d.vec2f }, out: d.vec4f })(({ p }) => {
     'use gpu';
     const soft = std.max(std.fwidth(p), d.vec2f(1e-3));
@@ -118,8 +107,7 @@ export function createPaper(
     }
 
     // The creature's eyes are cells that some rule has filled in
-    const uv =
-      (p - d.vec2f(LEFT, TOP)) / (d.vec2f(page.$.slots) * d.vec2f(PITCH, ROW));
+    const uv = (p - d.vec2f(LEFT, TOP)) / (d.vec2f(page.$.slots) * d.vec2f(PITCH, ROW));
     const part = std.textureSampleLevel(picture.$, smooth.$, uv, 0);
     if (inside && part.z > 0.01) {
       const around = std.textureGather(3, picture.$, smooth.$, uv);

@@ -56,8 +56,7 @@ export function letters(column: number): string {
 
 export const nameOf = ({ column, row }: Place) => `${letters(column)}${row + 1}`;
 
-const grouped = (value: number) =>
-  String(Math.round(value)).replace(/\B(?=(\d{3})+$)/g, ',');
+const grouped = (value: number) => String(Math.round(value)).replace(/\B(?=(\d{3})+$)/g, ',');
 
 const key = (column: number, row: number) => row * 64 + column;
 
@@ -149,9 +148,7 @@ export function createBudget(months: number) {
     valueOf,
     /** Whether there is a figure to eat. */
     edible: ({ column, row }: Place) =>
-      isSum(column, row)
-        ? !torn.has(key(column, row))
-        : (values.get(key(column, row)) ?? 0) !== 0,
+      isSum(column, row) ? !torn.has(key(column, row)) : (values.get(key(column, row)) ?? 0) !== 0,
     /** Text of the formula bar for a cell. */
     formula({ column, row }: Place) {
       if (isSum(column, row)) {

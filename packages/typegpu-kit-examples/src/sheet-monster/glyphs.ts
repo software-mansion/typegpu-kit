@@ -105,7 +105,11 @@ export function createPen(root: TgpuRoot, desk: Desk, marks: Marks) {
   });
 
   const fragment = tgpu.fragmentFn({
-    in: { uv: d.vec2f, color: d.interpolate('flat', d.vec4f), weight: d.interpolate('flat', d.f32) },
+    in: {
+      uv: d.vec2f,
+      color: d.interpolate('flat', d.vec4f),
+      weight: d.interpolate('flat', d.f32),
+    },
     out: d.vec4f,
   })(({ uv, color, weight }) => {
     'use gpu';
