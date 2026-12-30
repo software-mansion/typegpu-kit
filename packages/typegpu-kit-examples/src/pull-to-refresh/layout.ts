@@ -69,6 +69,8 @@ export const Pull = d.struct({
   /** Speed of the draught, and seconds since the start. */
   wind: d.f32,
   seconds: d.f32,
+  /** Scales the cloth's weight. */
+  weight: d.f32,
   /** Scales how far the knit gives. */
   give: d.f32,
 });

@@ -1,7 +1,8 @@
 import { shading } from '@typegpu/kit';
+import { sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std } from 'typegpu';
 import { hex } from './animals.ts';
-import { PAGE, type Cards } from './cards.ts';
+import { LABEL, PAGE, type Cards } from './cards.ts';
 import { BAR_FRONT, type Cloth } from './cloth.ts';
 import { animalOf, type Faces } from './faces.ts';
 import { POST } from './layout.ts';
@@ -23,6 +24,12 @@ const COTTON = hex('#2f5bea');
 /** The jersey the feed is printed on: its print, its knit, its hem and how it takes the light. */
 export function createFabric(cloth: Cloth, cards: Cards, faces: Faces) {
   const { plan } = cloth;
+
+  /** How far above the page's lower edge a place on it is. */
+  const hemOf = (print: d.v2f) => {
+    'use gpu';
+    return d.f32(plan.$.size.y - 1) * plan.$.spacing - plan.$.rolled - print.y;
+  };
 
   /** What is printed at a place on the page. */
   const printAt = (print: d.v2f, dx: d.v2f, dy: d.v2f) => {
@@ -47,6 +54,22 @@ export function createFabric(cloth: Cloth, cards: Cards, faces: Faces) {
     return faces.over(printed, p, pixel, d.i32(column), line);
   };
 
+  /** The care label under each column of posts, which reads right when the hem flips up. */
+  const sewnOn = (back: d.v3f, print: d.v2f, dx: d.v2f, dy: d.v2f) => {
+    'use gpu';
+    const step = plan.$.post + plan.$.gap;
+    const across = std.fract((print.x + plan.$.half - plan.$.gap) / step) * step;
+    const at = d.vec2f(across, hemOf(print)) / plan.$.post;
+    const flip = d.vec2f(1, -1) / plan.$.post;
+    const thin = std.max(std.length(dx), std.length(dy)) / plan.$.post;
+    const edge = sdRoundedBox2d(at - LABEL.middle, LABEL.half, 0.01);
+    let label = cards.sample(LABEL.layer, at, dx * flip, dy * flip);
+    const seam = std.abs(edge + 0.02) - 0.003;
+    const dash = std.step(0.4, std.fract((at.x + at.y) * 34));
+    label = std.mix(label, COTTON, std.saturate(0.5 - seam / thin) * dash);
+    return std.mix(back, label, std.saturate(0.5 - edge / thin));
+  };
+
   /** Lit colour of the page at a thread. */
   return (thread: d.Infer<typeof Thread>) => {
     'use gpu';
@@ -65,7 +88,8 @@ export function createFabric(cloth: Cloth, cards: Cards, faces: Faces) {
     const pull = std.saturate((std.max(thread.look.y, thread.look.z) - 1.12) * 0.75);
     color = std.mix(color, PAGE, pull * 0.42);
     if (behind) {
-      color = std.mix(PAGE * d.vec3f(0.86, 0.82, 0.78), color, 0.34);
+      color = std.mix(PAGE * d.vec3f(0.97, 0.94, 0.9), color, 0.34);
+      color = sewnOn(color, print, dx, dy);
     }
 
     // The knit: columns of interlocked Vs, faded out before they get finer than the pixels
@@ -80,7 +104,7 @@ export function createFabric(cloth: Cloth, cards: Cards, faces: Faces) {
     color *= 1 - seen * relief * (1 - depth);
 
     // The hem, folded over and sewn down
-    const lower = d.f32(plan.$.size.y - 1) * plan.$.spacing - plan.$.rolled - print.y;
+    const lower = hemOf(print);
     const side = plan.$.reach - std.abs(print.x);
     const edge = std.min(lower, side);
     const along = std.select(print.x, print.y, side < lower);
@@ -100,7 +124,7 @@ export function createFabric(cloth: Cloth, cards: Cards, faces: Faces) {
     const under = (1 - std.smoothstep(0.04, 0.05, below)) * std.step(thread.world.z, BAR_FRONT);
     const lit = std.mix(shading.sunShare(point), std.smoothstep(-0.02, 0.045, below), under);
     // A little light comes through from the other side
-    const lamp = (std.max(facing, 0) * lit) / HEAD_ON + std.max(-facing, 0) * 0.3;
+    const lamp = (std.max(facing, 0) * lit) / HEAD_ON + std.max(-facing, 0) * 0.6;
     const graze = 1 - std.saturate(std.dot(normal, point.view));
     const sheen = graze * graze * graze * (0.1 + 0.25 * lit) * thread.look.x;
     const open = thread.look.x;

@@ -11,7 +11,7 @@ const FOLLOW = { rate: 26, most: 16 };
 /** The roll holds up to a strain, then slips by the strain past it, per second. */
 const SLIP = { strain: 0.42, rate: 22, most: 7 };
 /** World units of page that have to come off the roll to refresh. */
-const ENOUGH = 0.34;
+const ENOUGH = 0.3;
 /** How dizzy a plain pull makes the animals, for a yank's 1. */
 const PLAIN = 0.42;
 /** Clicks the roll makes for each row of posts. */
@@ -21,13 +21,21 @@ const WIND = { stiffness: 420, damping: 17, kick: 2.6 };
 /** A finger moving down this fast as it lets go, in units per second, sets the roll spinning. */
 const YANK = { speed: 3.2, spin: 9, friction: 1.35, rows: 9 };
 /** Sideways pull that starts to take hooks off, as a share of the page's width, and all it takes. */
-const SIDEWAYS = { from: 0.2, over: 0.42, share: 0.72 };
+const SIDEWAYS = { from: 0.2, over: 0.42, share: 0.5 };
 /** Rows of posts, or height of the finger with this much page pulled out, past which every hook gives. */
-const TOO_FAR = { rows: 1.35, height: -0.68, least: 0.45 };
+const TOO_FAR = { rows: 1.35, height: -0.68, least: 0.38 };
 /** Seconds between hooks as they give, as they all give and the last one holds on, and as they are hooked back up. */
 const PACE = { pop: 0.055, off: 0.03, last: 0.32, zip: 0.05 };
 /** Seconds the page takes to fall out of view, the wall to load, and the pull of a fresh page. */
-const GONE = { fall: 0.6, load: 0.3, gravity: 26, most: 4.8, whip: 2.2, breath: 2.2 };
+const GONE = {
+  fall: 0.62,
+  load: 0.25,
+  weight: 2.4,
+  gravity: 26,
+  most: 4.8,
+  whip: 2.2,
+  breath: 2.2,
+};
 /** Seconds after the last touch from which the page is ironed flat, and how hard. */
 const IRON = { after: 1.1, over: 1.6, most: 5 };
 
@@ -88,6 +96,8 @@ export function createRig(
   /** Whether the finger goes more sideways than down, and whether the page is a new one. */
   let askew = false;
   let renewed = false;
+  /** Whether it has just been hooked back up. */
+  let mended = false;
   /** How wildly the page is flung, which makes its animals dizzy: less in a plain pull. */
   let whirl = 1;
   let poke: [number, number, number, number] = [0, 0, 0, 0];
@@ -241,6 +251,7 @@ export function createRig(
           mode = 'winding';
           goal = Math.round(fed / layout.pitch) * layout.pitch;
           spin = 0;
+          mended = true;
           happen('snap', 0.5);
         }
       }
@@ -321,6 +332,9 @@ export function createRig(
     get renewed() {
       return renewed;
     },
+    get mended() {
+      return mended;
+    },
     get whirl() {
       return whirl;
     },
@@ -338,7 +352,7 @@ export function createRig(
     /** Takes hold of the page, or as soon as there is one to hold. */
     grab(at: Aim, eye: ArrayLike<number>) {
       if (giving || mode === 'fallen' || mode === 'loading' || mode === 'fresh') return;
-      renewed = false;
+      renewed = mended = false;
       whirl = PLAIN;
       aim = at;
       const [x, y, z] = at(0);
@@ -374,6 +388,9 @@ export function createRig(
       giving = false;
       fed = fedFrom = goal = spin = hold = 0;
       origin = 0;
+      strain = 0;
+      whirl = PLAIN;
+      askew = renewed = mended = false;
       refit = true;
     },
     /** Advances `steps` steps of the clock and tells the cloth. */
@@ -386,7 +403,7 @@ export function createRig(
       brought = renewed ? 0 : brought + rows - was;
       if (mode === 'calm' && since > 3) {
         brought = 0;
-        renewed = false;
+        renewed = mended = false;
       }
       since += dt;
       breath = mode === 'fresh' ? GONE.breath : breath * Math.exp(-dt * 2);
@@ -410,6 +427,7 @@ export function createRig(
         // A fresh page comes down on a breath of air, which shapes its whip
         wind: wind + breath,
         seconds,
+        weight: mode === 'fallen' ? GONE.weight : 1,
         give: stretch,
       });
       from = [...hand];

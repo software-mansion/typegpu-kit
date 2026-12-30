@@ -10,6 +10,7 @@ const FORMAT = 'rgba8unorm-srgb';
 export const PAGE = hex('#f8f6f1');
 const INK = hex('#17131f');
 const QUIET = hex('#8a8494');
+const SATIN = hex('#ffffff');
 const HEART = hex('#ff3b5c');
 /** A portrait's corner, in post widths. */
 const CORNER = 0.055;
@@ -18,24 +19,21 @@ const NAME = { y: 0.99, em: 0.066 };
 const SAYS = { y: 1.062, em: 0.047 };
 /** Labels of a post: its name, its line and its hearts. */
 const LABELS = 3;
-const LIKES = [
-  '1.2k',
-  '803',
-  '4.4k',
-  '967',
-  '12k',
-  '2.1k',
-  '71',
-  '3',
-  '518',
-  '9.9k',
-  '640',
-  '2.7k',
-];
+/** The care label sewn to the page's back, one layer after the posts, in post widths. */
+export const LABEL = {
+  layer: ANIMALS.length,
+  middle: d.vec2f(0.5, 0.29),
+  half: d.vec2f(0.33, 0.185),
+  lines: [
+    { line: '100% XPBD', y: 0.235, em: 0.095 },
+    { line: 'made in TypeGPU', y: 0.325, em: 0.056 },
+    { line: 'do not pull', y: 0.415, em: 0.056 },
+  ],
+};
 
 /** Prints a post for each animal, once, into the layers of a texture with mip levels. */
 export function createCards(root: TgpuRoot, font: Font) {
-  const count: number = ANIMALS.length;
+  const count: number = ANIMALS.length + 1;
   const press = targets.create(root, SIZE, {
     posts: { format: FORMAT, layers: count, sampled: true },
   });
@@ -45,6 +43,9 @@ export function createCards(root: TgpuRoot, font: Font) {
     ...passes.fullScreen,
     pixelOf: ({ uv }) => {
       'use gpu';
+      if (passes.layer.$ === LABEL.layer) {
+        return d.vec4f(SATIN, 1);
+      }
       const at = uv * d.vec2f(1, POST.height);
       const p = d.vec2f(at.x * 2 - 1, POST.portrait - at.y * 2);
       const pixel = 1 / TEXELS;
@@ -76,15 +77,20 @@ export function createCards(root: TgpuRoot, font: Font) {
     },
   });
   const labels: Record<number, { position: d.v3f; color: d.v4f }> = {};
-  ANIMALS.forEach(({ name, says }, which) => {
+  ANIMALS.forEach(({ name, says, likes }, which) => {
     const first = which * LABELS;
     const left = { align: 'left', baseline: 'alphabetic' } as const;
     words.write(first, name, { em: NAME.em, ...left });
     words.write(first + 1, says, { em: SAYS.em, ...left });
-    words.write(first + 2, LIKES[which]!, { em: SAYS.em, align: 'right', baseline: 'alphabetic' });
+    words.write(first + 2, likes, { em: SAYS.em, align: 'right', baseline: 'alphabetic' });
     labels[first] = { position: d.vec3f(0.012, NAME.y, 0), color: d.vec4f(INK, 1) };
     labels[first + 1] = { position: d.vec3f(0.012, SAYS.y, 0), color: d.vec4f(QUIET, 1) };
     labels[first + 2] = { position: d.vec3f(0.915, NAME.y, 0), color: d.vec4f(INK, 1) };
+  });
+  LABEL.lines.forEach(({ line, y, em }, i) => {
+    const label = LABEL.layer * LABELS + i;
+    words.write(label, line, { em, baseline: 'alphabetic' });
+    labels[label] = { position: d.vec3f(0.5, y, 0), color: d.vec4f(INK, 1) };
   });
   words.labels.patch(labels);
   printing.add(paint, words.drawing);
@@ -106,7 +112,7 @@ export function createCards(root: TgpuRoot, font: Font) {
 
   return {
     /** Prints the posts. Call it once, after compiling. */
-    print() {
+    bake() {
       const encoder = root.createCommandEncoder();
       printing.record(encoder);
       encoder.submit();

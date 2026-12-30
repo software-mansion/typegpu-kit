@@ -8,10 +8,10 @@ export const LONGEST = 16;
 /** Which way a link holds the length between its ends. */
 export const HOLDS = { always: 0, stretched: 1, squeezed: 2 };
 
-/** A family of links: every particle and the one `reach` away, in two passes that share none. */
+/** A family of links: every particle and the one `reach` away, in two sweeps that share none. */
 export const Link = d.struct({
   reach: d.vec2i,
-  /** Which of the two passes. */
+  /** Which of the two sweeps. */
   odd: d.u32,
   /** One of `HOLDS`. */
   holds: d.u32,
@@ -20,7 +20,7 @@ export const Link = d.struct({
 
 /** The knit's links in the order they are solved. */
 export const LINKS = [
-  // Long links carry the pull across the page in one pass, short ones shape the folds
+  // Long links carry the pull across the page in one sweep, short ones shape the folds
   ...[LONGEST, 4].flatMap((stride) => [
     { reach: [0, stride], holds: HOLDS.stretched, give: 3 * stride * stride },
     { reach: [stride, 0], holds: HOLDS.stretched, give: 3 * stride * stride },

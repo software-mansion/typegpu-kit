@@ -1,7 +1,7 @@
 import { cameras, passes, pipelines, shading, text, type Font } from '@typegpu/kit';
 import { sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, type TgpuRoot } from 'typegpu';
-import { hex } from './animals.ts';
+import { ANIMALS, hex } from './animals.ts';
 import type { Cards } from './cards.ts';
 import { BAR_FRONT, WALL, type Cloth } from './cloth.ts';
 import type { Faces } from './faces.ts';
@@ -14,9 +14,14 @@ const WHITE = hex('#ffffff');
 const FIELD = hex('#efecf3');
 const INK = hex('#17131f');
 const COBALT = hex('#2f5bea');
+const RED = hex('#ff2f4a');
 /** The rounded lower edge of the app bar. */
 const LIP = 0.02;
 const LIP_STEPS = 6;
+/** Height of the bar's row above its edge. */
+const MIDDLE = 0.093;
+/** The animal signed in. */
+const OWNER = ANIMALS.findIndex(({ name }) => name === 'Damp Steve');
 /** Radius of the dot that shows a finger. */
 const DOT = 0.062;
 
@@ -30,6 +35,9 @@ const Bar = d.struct({
   finger: d.vec4f,
   /** 1 while the finger holds the page. */
   held: d.f32,
+  /** How hard the page is pulled, and 1 once that was too far. */
+  swell: d.f32,
+  alarm: d.f32,
   /** Light of the sweep over the empty wall. */
   loading: d.f32,
 });
@@ -61,6 +69,17 @@ const fieldOf = (half: number) => {
 export function createStage(root: TgpuRoot, cloth: Cloth, faces: Faces, cards: Cards, font: Font) {
   const { plan } = cloth;
   const bar = root.createUniform(Bar);
+
+  /** How much the field grows as the page is pulled, and how it shakes past the limit. */
+  const swellOf = () => {
+    'use gpu';
+    return 1 + 0.1 * bar.$.swell + 0.08 * bar.$.alarm;
+  };
+  const shakeAt = () => {
+    'use gpu';
+    const seconds = faces.notice.$.seconds;
+    return d.vec2f(std.sin(seconds * 71), std.sin(seconds * 53)) * (0.007 * bar.$.alarm);
+  };
 
   const wall = passes.drawing({
     Vertex: Solid,
@@ -122,7 +141,7 @@ export function createStage(root: TgpuRoot, cloth: Cloth, faces: Faces, cards: C
     pixelOf: ({ world, normal }) => {
       'use gpu';
       const thin = std.fwidth(world.x) + std.fwidth(world.y) * 0.5;
-      const at = d.vec2f(world.x, world.y - plan.$.slot - 0.093);
+      const at = d.vec2f(world.x, world.y - plan.$.slot - MIDDLE);
       let color = d.vec3f(WHITE);
 
       // The logo, a face of its own
@@ -136,12 +155,14 @@ export function createStage(root: TgpuRoot, cloth: Cloth, faces: Faces, cards: C
 
       // The field with the state of the pull, and a ring that fills up with it
       const wide = fieldOf(plan.$.half);
-      color = std.mix(color, FIELD, cover(sdRoundedBox2d(at, d.vec2f(wide, 0.049), 0.048), thin));
-      const ring = at + d.vec2f(wide - 0.052, 0);
+      const pill = (at - shakeAt()) / swellOf();
+      color = std.mix(color, FIELD, cover(sdRoundedBox2d(pill, d.vec2f(wide, 0.049), 0.048), thin));
+      const ring = pill + d.vec2f(wide - 0.052, 0);
       const angle = std.fract(std.atan2(ring.x, ring.y) / 6.2832 - bar.$.turn);
       const band = std.abs(std.length(ring) - 0.022) - 0.0045;
       color = std.mix(color, hex('#c9c3d6'), cover(band, thin));
-      color = std.mix(color, COBALT, cover(band, thin) * std.step(angle, bar.$.full));
+      const filled = std.mix(COBALT, RED, bar.$.alarm);
+      color = std.mix(color, filled, cover(band, thin) * std.step(angle, bar.$.full));
 
       // Whoever is signed in
       const own = at - d.vec2f(plan.$.half - plan.$.gap - 0.05, 0);
@@ -149,7 +170,7 @@ export function createStage(root: TgpuRoot, cloth: Cloth, faces: Faces, cards: C
       const step = d.vec2f(thin * 8.4, 0);
       color = std.mix(
         color,
-        cards.sample(11, shown, step, step.yx),
+        cards.sample(OWNER, shown, step, step.yx),
         cover(std.length(own) - 0.05, thin),
       );
       // The card has no eyes, which are drawn live; these two only smile back
@@ -167,9 +188,14 @@ export function createStage(root: TgpuRoot, cloth: Cloth, faces: Faces, cards: C
   const words = text.create(root, font, {
     capacity: 2,
     length: 24,
-    place: (position, offset) => {
+    place: (position, offset, glyph) => {
       'use gpu';
-      const world = d.vec3f(position.xy + offset, BAR_FRONT + 0.001);
+      let at = position.xy + offset;
+      if (glyph.label === 1) {
+        const middle = d.vec2f(0, plan.$.slot + MIDDLE);
+        at = (at - middle) * swellOf() + middle + shakeAt();
+      }
+      const world = d.vec3f(at, BAR_FRONT + 0.001);
       return cameras.toClip(world);
     },
   });
@@ -212,8 +238,8 @@ export function createStage(root: TgpuRoot, cloth: Cloth, faces: Faces, cards: C
     beamShadow,
     words: words.drawing,
     fit(layout: Layout) {
-      const y = layout.slot + 0.093;
-      const narrow = layout.half < 0.8;
+      const y = layout.slot + MIDDLE;
+      const narrow = layout.half < 1.1;
       words.write(0, narrow ? '' : 'fizzog', { em: 0.088, align: 'left', tracking: -0.02 });
       const wide = fieldOf(layout.half);
       words.labels.patch({
@@ -224,7 +250,7 @@ export function createStage(root: TgpuRoot, cloth: Cloth, faces: Faces, cards: C
     say(line: string) {
       if (line === shown) return;
       shown = line;
-      words.write(1, line, { em: 0.05, align: 'left' });
+      words.write(1, line, { em: 0.055, align: 'left' });
     },
   };
 }

@@ -45,7 +45,7 @@ const family = tgpu.bindGroupLayout({ link: { uniform: Link } });
 
 /**
  * A page of jersey, solved as particles and links with XPBD: small substeps, links coloured into
- * passes that share no particle, and long links that keep a long page from feeling like rubber.
+ * sweeps that share no particle, and long links that keep a long page from feeling like rubber.
  * It hangs from hooks at the app bar and comes off a roll behind it.
  */
 export function createCloth(root: TgpuRoot, layout: Layout) {
@@ -176,7 +176,7 @@ export function createCloth(root: TgpuRoot, layout: Layout) {
     const pressure = std.dot(normal, flow);
     velocity -= normal * (pressure * std.min(DRAG.normal * DT, 0.5));
     velocity *= 1 - DRAG.along * DT;
-    velocity.y -= GRAVITY * DT;
+    velocity.y -= GRAVITY * rig.$.weight * DT;
 
     let next = at + velocity * DT;
     next += (flatAt(gid.x, wound) - next) * std.min(rig.$.ironing * DT, 1);
@@ -192,7 +192,7 @@ export function createCloth(root: TgpuRoot, layout: Layout) {
   const solve = kernel(({ gid }) => {
     'use gpu';
     const link = family.$.link;
-    // Each pass takes every other run of `stride` particles along the link's main direction
+    // Each sweep takes every other run of `stride` particles along the link's main direction
     const stride = d.u32(std.max(link.reach.x, link.reach.y));
     let column = gid.x;
     let row = gid.y;
@@ -316,7 +316,7 @@ export function createCloth(root: TgpuRoot, layout: Layout) {
 
   const groups = (pairs: boolean) =>
     [
-      // A pass over pairs visits the first of each, padded by half a run of the longest link
+      // A sweep over pairs visits the first of each, padded by half a run of the longest link
       Math.ceil((shape.size.x + (pairs ? LONGEST : 0)) / GROUP),
       Math.ceil((shape.size.y + (pairs ? LONGEST : 0)) / GROUP),
     ] as const;
@@ -360,7 +360,7 @@ export function createCloth(root: TgpuRoot, layout: Layout) {
     before,
 
     /** Runs `steps` steps, with `between` after each. */
-    record(pass: TgpuComputePass, steps: number, between?: (pass: TgpuComputePass) => void) {
+    step(pass: TgpuComputePass, steps: number, between?: (pass: TgpuComputePass) => void) {
       const [across, down] = groups(false);
       if (rehooked) hooks.write(hooked);
       rehooked = false;

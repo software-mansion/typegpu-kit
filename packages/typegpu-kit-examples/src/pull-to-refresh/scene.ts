@@ -135,7 +135,7 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
   };
   fit();
   await root.compile();
-  cards.print();
+  cards.bake();
 
   const ray = { origin: [0, 0, 0], direction: [0, 0, 1] };
   const aimAt =
@@ -153,6 +153,9 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
   /** Seconds since someone last touched the page, who the show waits for. */
   let alone = Infinity;
   let hover: Aim | undefined;
+  /** Where the page's own finger is, while it shows itself. */
+  let own: Aim | undefined;
+  let refitted = true;
   /** How far the page is off the flat, which the view leans by. */
   let stir = 0;
   let shown = 0;
@@ -208,13 +211,16 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
     if (rig.giving) return 'Too far. TOO FAR.';
     if (rig.loose === 1) return 'Oh no.';
     if (rig.mode === 'fresh') return 'Unrolling a spare';
+    if (rig.mended) return 'There. Gently now.';
     if (rig.askew) return 'Down. Not sideways.';
     if (rig.renewed) return 'Good as new';
-    if (rig.loose > 0) return rig.mode === 'hanging' ? 'Hooking it back up' : 'Down. Not sideways.';
+    if (rig.mode === 'hanging') return 'Hooking it back up';
+    if (rig.loose > 0) return 'Down. Not sideways.';
     if (rig.mode === 'held') {
       if (rig.share > 1.05) return 'Easy now…';
       return !rig.enough ? 'Pull a little more' : 'Let go!';
     }
+    if (rig.mode === 'spinning' && came === 0) return 'Wheeeee';
     if (came > 0) return `${came} new ${came === 1 ? 'face' : 'faces'}`;
     return rig.since < 2.5 && rig.since > 0 && alone < 3 ? 'Nothing new' : 'Pull to refresh';
   };
@@ -234,6 +240,7 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
         rig.fit(layout);
         fit();
         show.restart();
+        refitted = true;
       }
 
       if (rig.holding && alone !== Infinity) alone = 0;
@@ -249,14 +256,15 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
         if (finger.left) rig.letGo();
         if (finger.shown > 0) {
           const at: Aim = (z) => [finger.x, finger.y, z];
-          hover = at;
+          own = at;
           if (finger.landed) rig.grab(at, eyeOf());
           else if (finger.holds && rig.holding) rig.drag(at);
         } else {
-          hover = undefined;
+          own = undefined;
         }
       } else {
         shown = 0;
+        own = undefined;
       }
 
       const steps = sim.update(dt);
@@ -271,12 +279,13 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
       view.goal.distance = DISTANCE * (1 + LEAN.back * stir);
       view.update(dt);
 
-      const looking = hover ?? (() => [0, 0, 1] as const);
+      const seen = own ?? hover;
+      const looking = seen ?? (() => [0, 0, 1] as const);
       const at = rig.holding ? ([hx, hy, hz] as const) : looking(0.25);
       const upwards = rig.giving || rig.mode === 'fallen';
       faces.notice.write({
         at: upwards ? [hx, layout.slot + 0.3, 0] : at,
-        drawn: values.faces && (hover || upwards || rig.holding) ? 1 : 0,
+        drawn: values.faces && (seen || upwards || rig.holding) ? 1 : 0,
         dt,
         seconds: sim.time,
         rows: rig.rows,
@@ -289,17 +298,19 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
       stage.bar.write({
         turn: rig.mode === 'loading' || rig.mode === 'fallen' ? sim.time * 1.6 : rig.share * 0.4,
         full,
-        gaze:
-          hover || rig.holding ? [Math.max(-1, Math.min(1, at[0] + layout.half)), -0.8] : [0, 0],
+        gaze: seen || rig.holding ? [Math.max(-1, Math.min(1, at[0] + layout.half)), -0.8] : [0, 0],
         held: rig.holding ? 1 : 0,
+        swell: rig.holding ? Math.min(rig.strain * 2, 1) : 0,
+        alarm: rig.giving || rig.loose === 1 ? 1 : 0,
         finger: rig.holding ? [hx, hy, hz + 0.03, shown] : [...looking(0.03), shown],
         loading: rig.mode === 'loading' || rig.mode === 'fallen' ? 1 : 0,
       });
 
       const compute = frame.encoder.beginComputePass();
-      if (steps > 0) grip.record(compute, layout);
-      cloth.record(compute, steps, rig.mode === 'calm' && rig.since > 3 ? undefined : layers.part);
-      page.measure(compute, layout);
+      if (steps > 0) grip.prepare(compute, layout);
+      cloth.step(compute, steps, rig.mode === 'calm' && rig.since > 3 ? undefined : layers.part);
+      if (steps > 0 || refitted) page.measure(compute, layout);
+      refitted = false;
       faces.feel(compute);
       compute.end();
       light.shadow.record(frame);

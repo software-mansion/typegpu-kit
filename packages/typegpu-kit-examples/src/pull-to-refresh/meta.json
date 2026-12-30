@@ -2,7 +2,7 @@
   "title": "Pull to refresh",
   "category": "simulations",
   "rarity": "legendary",
-  "description": "An app's photo feed, printed on 41 000 particles of jersey. Pull to refresh and the page stretches under your finger, the animals printed on it notice, and the next posts come off a roll behind the app bar; let go and the snap runs through the whole sheet. An XPBD solver takes four substeps in each step of 1/120 s: coloured passes of stretch, shear and bend links, long links that lock the knit before it turns to rubber, and a grid that keeps folds from passing through each other. Yank it to spin the roll, drag it sideways to pull it off its hooks, or pull too far and take the whole page down. The portraits are drawn in a shader, and their eyes read the stretch of the cloth beneath them.",
+  "description": "An app's photo feed, printed on up to 41 000 particles of jersey. Pull to refresh and the page stretches under your finger, the animals printed on it notice, and the next posts come off a roll behind the app bar; let go and the snap runs through the whole sheet. An XPBD solver takes four substeps in each step of 1/120 s: coloured sweeps of stretch, shear and bend links, long links that lock the knit before it turns to rubber, and a grid that keeps folds from passing through each other. Yank it to spin the roll, drag it sideways to pull it off its hooks, or pull too far and take the whole page down. The portraits are drawn in a shader, and their eyes read the stretch of the cloth beneath them.",
   "line": "A photo feed printed on stretchy jersey, solved with XPBD: pull to refresh, yank it, or tear the page down.",
   "order": 123,
   "hint": "pull down to refresh · yank it · drag sideways · pull too far",

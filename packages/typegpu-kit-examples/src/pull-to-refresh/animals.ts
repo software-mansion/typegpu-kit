@@ -303,18 +303,18 @@ const frog = (under: d.v3f, p: d.v2f, m: d.v2f) => {
 
 /** How an animal is seen: its name and line, and the colour behind it. */
 export const ANIMALS = [
-  { name: 'Biscuit', says: 'I did not ask for this', behind: '#2f5bea' },
-  { name: 'Night Shift', says: 'good morning', behind: '#ffb62e' },
-  { name: 'Barbara', says: 'felt cute, may delete', behind: '#7cc4ff' },
-  { name: 'Reginald', says: 'shaved this morning', behind: '#0d9a92' },
-  { name: 'Not Me', says: 'wrong bin, sorry', behind: '#ff7437' },
-  { name: 'Gill', says: 'still smiling', behind: '#0f6b50' },
-  { name: 'Kevin', says: 'passport photo', behind: '#c9adff' },
-  { name: 'Soon', says: 'posted on Tuesday', behind: '#9fd356' },
-  { name: 'Wanda', says: 'wait, who is this', behind: '#1b2f7d' },
-  { name: 'Gravy', says: 'is that a ball', behind: '#8fe3c5' },
-  { name: 'Paulina', says: 'it was windy', behind: '#ff5a5a' },
-  { name: 'Damp Steve', says: 'new haircut', behind: '#ff9cc4' },
+  { name: 'Biscuit', says: 'I did not ask for this', behind: '#2f5bea', likes: '1.2k' },
+  { name: 'Night Shift', says: 'good morning', behind: '#ffb62e', likes: '803' },
+  { name: 'Barbara', says: 'felt cute, may delete', behind: '#7cc4ff', likes: '4.4k' },
+  { name: 'Reginald', says: 'shaved this morning', behind: '#0d9a92', likes: '967' },
+  { name: 'Not Me', says: 'wrong bin, sorry', behind: '#ff7437', likes: '12k' },
+  { name: 'Gill', says: 'still smiling', behind: '#0f6b50', likes: '2.1k' },
+  { name: 'Kevin', says: 'passport photo', behind: '#c9adff', likes: '71' },
+  { name: 'Soon', says: 'posted on Tuesday', behind: '#9fd356', likes: '3' },
+  { name: 'Wanda', says: 'wait, who is this', behind: '#1b2f7d', likes: '518' },
+  { name: 'Gravy', says: 'is that a ball', behind: '#8fe3c5', likes: '9.9k' },
+  { name: 'Paulina', says: 'it was windy', behind: '#ff5a5a', likes: '640' },
+  { name: 'Damp Steve', says: 'new haircut', behind: '#ff9cc4', likes: '2.7k' },
 ] as const;
 
 const BEHIND = tgpu.const(

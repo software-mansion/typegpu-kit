@@ -18,21 +18,22 @@ interface Stroke {
 /** One round: a pull, one the wrong way, a yank, and a pull too far, which ends as it began. */
 const STROKES: readonly Stroke[] = [
   {
-    at: 0.9,
+    at: 1,
     land: [0, -0.13],
     stops: [
-      [0.7, -0.04, -0.68],
-      [1, -0.02, -0.79],
-      [1.4, -0.02, -0.8],
+      [0.65, -0.04, -0.62],
+      [0.8, -0.03, -0.64],
+      [1.25, -0.02, -0.86],
     ],
+    to: -0.6,
   },
   {
     at: 3.7,
     land: [-0.85, -0.13],
     stops: [
-      [0.7, 1.2, -0.12],
-      [1, 1.25, -0.15],
-      [1.3, 0.75, -0.3],
+      [0.7, 1.15, -0.1],
+      [0.95, 1.2, -0.12],
+      [1.2, 0.6, -0.2],
     ],
     flung: true,
   },
@@ -43,6 +44,7 @@ const STROKES: readonly Stroke[] = [
       [0.1, 0, -0.05],
       [0.32, 0.03, -0.96],
     ],
+    to: -0.66,
     flung: true,
   },
   {
@@ -93,7 +95,7 @@ export function createShow() {
           }
           before = stop;
         }
-        const scale = Math.min(1, layout.half / 1.6);
+        const scale = layout.half / 1.6;
         const top = eyes + land[1] * layout.post;
         const deep = to === undefined ? 1 : (to - top) / last[2];
         const holds = since >= 0 && since < last[0];
@@ -102,7 +104,7 @@ export function createShow() {
         down = holds;
         const shown = since < 0 ? 1 + since / APPEAR : 1 - Math.max(0, since - last[0]) / APPEAR;
         return {
-          x: middle + (land[0] * layout.post + x) * scale,
+          x: middle + land[0] * layout.post * Math.min(1, scale) + x * scale,
           y: Math.max(top + y * deep, -0.985),
           holds,
           landed,

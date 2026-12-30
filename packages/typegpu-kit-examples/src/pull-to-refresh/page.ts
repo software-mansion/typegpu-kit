@@ -34,10 +34,13 @@ export function createPage(root: TgpuRoot, cloth: Cloth, layout: Layout) {
   const measured = looks.as('mutable');
   const read = looks.as('readonly');
   const indices = root.createBuffer(d.arrayOf(d.u32, CAPACITY * 6)).$usage('index');
+  const corners = new Uint32Array(CAPACITY * 6);
   let count = 0;
+  let shape = '';
 
   const fit = ({ size }: Layout) => {
-    const corners = new Uint32Array(CAPACITY * 6);
+    if (shape === `${size.x} ${size.y}`) return;
+    shape = `${size.x} ${size.y}`;
     count = 0;
     for (let row = 0; row < size.y - 1; row++) {
       for (let column = 0; column < size.x - 1; column++) {
@@ -101,7 +104,7 @@ export function createPage(root: TgpuRoot, cloth: Cloth, layout: Layout) {
       near(c - 1, r - 1) + near(c + 1, r - 1) + near(c - 1, r + 1) + near(c + 1, r + 1);
     const step = plan.$.spacing;
     measured.$[gid.y * plan.$.size.x + gid.x] = Look({
-      world: at / 4 + beside / 8 + corners / 16,
+      world: at / 4 + beside / 8 + diagonal / 16,
       normal,
       open: std.exp(-shut * 3.4),
       stretch: d.vec2f(std.length(across), std.length(down)) / (step * 8),
@@ -127,7 +130,7 @@ export function createPage(root: TgpuRoot, cloth: Cloth, layout: Layout) {
     });
   };
 
-  const shape = {
+  const threads = {
     indices,
     Vertex: Thread,
     at,
@@ -136,10 +139,10 @@ export function createPage(root: TgpuRoot, cloth: Cloth, layout: Layout) {
   return {
     fit,
     /** Casts the page's shadow. */
-    shadow: passes.drawing({ ...shape, label: 'page shadow' }),
+    shadow: passes.drawing({ ...threads, label: 'page shadow' }),
     /** The page in the colours `pixelOf` gives. */
     drawing: (pixelOf: (thread: d.Infer<typeof Thread>) => d.v4f) =>
-      passes.drawing({ ...shape, pixelOf, label: 'page' }),
+      passes.drawing({ ...threads, pixelOf, label: 'page' }),
     measure(pass: TgpuComputePass, { size }: Layout) {
       measuring.with(pass).dispatchWorkgroups(Math.ceil(size.x / 8), Math.ceil(size.y / 8));
     },

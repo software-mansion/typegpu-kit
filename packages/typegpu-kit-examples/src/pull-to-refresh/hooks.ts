@@ -7,9 +7,11 @@ const HOOKS = 13;
 /** The hooks at the app bar, each of which holds a run of the cloth's columns. */
 export function createHooks(cloth: Cloth, happen: (what: 'hook' | 'pop', how: number) => void) {
   const attached = Array<boolean>(HOOKS).fill(true);
+  let holding = HOOKS;
 
   const set = (hook: number, on: boolean, across: number) => {
     attached[hook] = on;
+    holding += on ? 1 : -1;
     for (let column = 0; column < across; column++) {
       if (Math.floor((column / across) * HOOKS) === hook) cloth.hook(column, on);
     }
@@ -19,16 +21,17 @@ export function createHooks(cloth: Cloth, happen: (what: 'hook' | 'pop', how: nu
   return {
     /** Share of the hooks that are off. */
     get loose() {
-      return attached.filter((on) => !on).length / HOOKS;
+      return 1 - holding / HOOKS;
     },
     /** Whether one hook is all that holds the page. */
     get last() {
-      return attached.filter(Boolean).length === 1;
+      return holding === 1;
     },
     /** Puts every hook back at once. */
     reset() {
       for (let column = 0; column < ACROSS; column++) cloth.hook(column, true);
       attached.fill(true);
+      holding = HOOKS;
     },
     /** Takes off the next hook on the side the finger leaves, `side` being the way it goes. */
     pop(side: number, across: number) {
