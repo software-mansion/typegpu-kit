@@ -1,7 +1,7 @@
 import type { cameras } from '@typegpu/kit';
 import type { Pointing } from '../contract.ts';
 import { WINDOWS } from './atmosphere.ts';
-import { HALF, PITCH, PLAQUE } from './cabin.ts';
+import { HALF, PITCH, PLAQUE } from './shape.ts';
 import type { Flight } from './flight.ts';
 import type { Sounds } from './audio.ts';
 import type { Shades } from './shades.ts';
@@ -15,6 +15,11 @@ const STEER = { heading: 1.3, roll: 1.1 };
 type Grip =
   | { readonly kind: 'shade'; readonly index: number; readonly lead: number }
   | { readonly kind: 'plane' | 'wall'; x: number; y: number };
+
+const seatAt = (x: number) => {
+  const index = Math.floor(x / PITCH) + WINDOWS / 2;
+  return index < 0 || index >= WINDOWS ? -1 : index;
+};
 
 export interface TouchOptions {
   readonly camera: cameras.CustomCamera;
@@ -37,10 +42,6 @@ export function createTouch({ camera, shades, flight, sounds, aspect }: TouchOpt
     camera.rayAt(x, y, ray);
     const t = -ray.origin[2]! / Math.min(ray.direction[2]!, -1e-3);
     return [ray.origin[0]! + ray.direction[0]! * t, ray.origin[1]! + ray.direction[1]! * t];
-  };
-  const seatAt = (x: number) => {
-    const index = Math.floor(x / PITCH) + WINDOWS / 2;
-    return index < 0 || index >= WINDOWS ? -1 : index;
   };
   const inWindow = (x: number, y: number) => {
     if (Math.abs(y) > HALF.y + 0.03) return -1;

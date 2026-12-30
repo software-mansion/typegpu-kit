@@ -70,7 +70,7 @@ export const keepsake = (q: d.v2f) => {
 
   const bit = d.vec2f(std.abs(flat.x) - 0.108, flat.y - 0.155);
   const strip = sdRoundedBox2d(
-    d.vec2f(bit.x + bit.y, bit.y - bit.x) * 0.7071,
+    d.vec2f(bit.x + bit.y, bit.y - bit.x) * Math.SQRT1_2,
     d.vec2f(0.013, 0.032),
     0.001,
   );

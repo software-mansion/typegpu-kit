@@ -1,5 +1,5 @@
 import { WINDOWS } from './atmosphere.ts';
-import { OPEN, SHUT } from './cabin.ts';
+import { OPEN, SHUT } from './shape.ts';
 
 /** How hard a let-go shade runs to its stop, and how much of its speed the rails take. */
 const PULL = 420;

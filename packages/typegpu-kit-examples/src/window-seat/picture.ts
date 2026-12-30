@@ -2,7 +2,8 @@ import { bindings, cameras, skies } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { common, d, std, tgpu, type TgpuRenderCommands, type TgpuRoot } from 'typegpu';
 import { CRUISE, EARTH, toSphere, type Atmosphere } from './atmosphere.ts';
-import { opening, PANE, type Room } from './cabin.ts';
+import { type Room } from './cabin.ts';
+import { opening, PANE } from './shape.ts';
 import type { Fittings } from './fittings.ts';
 import { createGlass } from './glass.ts';
 import { AURORA, outOf, STORM, type Light, type Meter, type View } from './views.ts';
@@ -14,6 +15,11 @@ const DISC = 0.0165;
 /** How much of its height the air's bending leaves a sun on the horizon. */
 const SQUASH = 0.78;
 const PI = Math.PI;
+
+const rayAt = (uv: d.v2f) => {
+  'use gpu';
+  return cameras.rayOf(cameras.current.$, d.vec2f(uv.x * 2 - 1, 1 - uv.y * 2));
+};
 
 export interface PictureOptions {
   readonly air: Atmosphere;
@@ -35,11 +41,6 @@ export function createPicture(root: TgpuRoot, options: PictureOptions) {
   const { views, lights } = meter;
   const glass = createGlass({ sample: weather.sample });
   const starAt = skies.stars({ cells: 150, chance: 0.2, size: 0.62 });
-
-  const rayAt = (uv: d.v2f) => {
-    'use gpu';
-    return cameras.rayOf(cameras.current.$, d.vec2f(uv.x * 2 - 1, 1 - uv.y * 2));
-  };
 
   const drawClouds = tgpu.fragmentFn({
     in: { uv: d.vec2f, at: d.builtin.position },

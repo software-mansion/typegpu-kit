@@ -107,11 +107,11 @@ export function createSounds() {
       });
     },
     /** How fast a held shade runs on its rails, and how much of the sky is let in. */
-    update(speed: number, open: number) {
+    update(speed: number, light: number) {
       if (!context || !rail || !rush) return;
       const now = context.currentTime;
       rail.gain.setTargetAtTime(Math.min(Math.abs(speed) * 0.16, 0.22), now, 0.02);
-      rush.gain.setTargetAtTime(HUM * (1 + open * 0.5), now, 0.3);
+      rush.gain.setTargetAtTime(HUM * (1 + light * 0.5), now, 0.3);
     },
     destroy() {
       void context?.close();

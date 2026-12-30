@@ -1,6 +1,6 @@
 import { clock } from '@typegpu/kit';
 import { WINDOWS } from './atmosphere.ts';
-import { PITCH, SHUT } from './cabin.ts';
+import { PITCH, SHUT } from './shape.ts';
 import type { Shades } from './shades.ts';
 import { DAWN, DUSK, OFFERS, SUNSET } from './views.ts';
 

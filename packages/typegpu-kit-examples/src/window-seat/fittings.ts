@@ -113,8 +113,11 @@ export function createFittings(root: TgpuRoot) {
     const c = std.cos(lean);
     const s = std.sin(lean);
     const h = d.vec3f(q.x * c - q.z * s, q.y - 0.5, q.x * s + q.z * c);
+    // Fur in two sizes of tuft, combed downwards
+    const comb = d.vec3f(q.x * 46, q.y * 21 + std.abs(q.x) * 30, q.z * 46);
     const tuft =
-      std.sin(q.x * 41 + q.y * 9) * std.sin(q.y * 37 + q.z * 11) * std.sin(q.z * 43) * 0.012;
+      std.sin(comb.x + std.sin(comb.y * 1.7) * 1.6) * std.sin(comb.y) * std.sin(comb.z) * 0.006 +
+      std.sin(comb.x * 2.7) * std.sin(comb.y * 1.9 + comb.x) * 0.0028;
     let body = std.length(q * d.vec3f(1, 0.82, 1) - d.vec3f(0, 0.09, 0)) - 0.3;
     body = opSmoothUnion(body, std.length(h * d.vec3f(0.94, 1.08, 1)) - 0.29, 0.1);
     const side = d.vec3f(std.abs(h.x), h.y, h.z);
@@ -246,7 +249,7 @@ export function createFittings(root: TgpuRoot) {
         base *= 0.72 + 0.28 * std.smoothstep(0.004, 0.02, line);
       }
       if (what === FUR) {
-        base = std.mix(d.vec3f(0.07, 0.035, 0.09), d.vec3f(0.3, 0.12, 0.2), rim);
+        base = std.mix(d.vec3f(0.085, 0.045, 0.12), d.vec3f(0.62, 0.36, 0.6), std.sqrt(rim) * 0.8);
         shine = 0.05;
       }
       if (what === PALE) base = d.vec3f(0.9, 0.82, 0.7);

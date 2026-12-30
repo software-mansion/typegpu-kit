@@ -29,6 +29,52 @@ const phase = (mu: number, g: number) => {
   return (1 - g2) / (4 * PI * std.pow(std.max(1 + g2 - 2 * g * mu, 1e-4), 1.5));
 };
 
+/** One minus the distance to the nearest of a point a cell, over `cells` cells that wrap. */
+const billow = (p: d.v3f, cells: number) => {
+  'use gpu';
+  const at = p * cells;
+  const cell = std.floor(at);
+  let near = d.f32(1);
+  for (let k = d.u32(0); k < 27; k++) {
+    const step = d.vec3f(d.f32(k % 3), d.f32(std.intdiv(k, 3) % 3), d.f32(std.intdiv(k, 9))) - 1;
+    const home = cell + step;
+    const wrapped = home - std.floor(home / cells) * cells;
+    randf.seed3(wrapped + cells * 7.31);
+    const point = d.vec3f(randf.sample(), randf.sample(), randf.sample());
+    near = std.min(near, std.length(home + point - at));
+  }
+  return 1 - near;
+};
+
+/** Smooth noise between random values at the corners of `cells` cells that wrap. */
+const swell = (p: d.v3f, cells: number) => {
+  'use gpu';
+  const at = p * cells;
+  const cell = std.floor(at);
+  const f = at - cell;
+  const w = f * f * (3 - f * 2);
+  let sum = d.f32(0);
+  for (let k = d.u32(0); k < 8; k++) {
+    const corner = d.vec3f(d.f32(k & 1), d.f32((k >>> 1) & 1), d.f32((k >>> 2) & 1));
+    const home = cell + corner;
+    randf.seed3(home - std.floor(home / cells) * cells + cells * 3.17);
+    const near = std.mix(1 - w, w, corner);
+    sum += randf.sample() * near.x * near.y * near.z;
+  }
+  return sum;
+};
+
+const ripple = (p: d.v3f, cells: number) => {
+  'use gpu';
+  return (swell(p, cells) * 4 + swell(p, cells * 2) * 2 + swell(p, cells * 4)) / 7;
+};
+
+/** Height over the sea `t` kilometres along `dir`, which the planet curves away under. */
+const heightAt = (dir: d.v3f, t: number) => {
+  'use gpu';
+  return CRUISE + dir.y * t + (t * t * (1 - dir.y * dir.y)) / (2 * EARTH);
+};
+
 export type Weather = ReturnType<typeof createWeather>;
 
 /** Clouds, a storm and an aurora, marched through a small tiling noise baked once. */
@@ -45,46 +91,6 @@ export function createWeather(root: TgpuRoot, air: Atmosphere) {
     addressModeV: 'repeat',
     addressModeW: 'repeat',
   });
-
-  /** One minus the distance to the nearest of a point a cell, over `cells` cells that wrap. */
-  const billow = (p: d.v3f, cells: number) => {
-    'use gpu';
-    const at = p * cells;
-    const cell = std.floor(at);
-    let near = d.f32(1);
-    for (let k = d.u32(0); k < 27; k++) {
-      const step = d.vec3f(d.f32(k % 3), d.f32(std.intdiv(k, 3) % 3), d.f32(std.intdiv(k, 9))) - 1;
-      const home = cell + step;
-      const wrapped = home - std.floor(home / cells) * cells;
-      randf.seed3(wrapped + cells * 7.31);
-      const point = d.vec3f(randf.sample(), randf.sample(), randf.sample());
-      near = std.min(near, std.length(home + point - at));
-    }
-    return 1 - near;
-  };
-
-  /** Smooth noise between random values at the corners of `cells` cells that wrap. */
-  const swell = (p: d.v3f, cells: number) => {
-    'use gpu';
-    const at = p * cells;
-    const cell = std.floor(at);
-    const f = at - cell;
-    const w = f * f * (3 - f * 2);
-    let sum = d.f32(0);
-    for (let k = d.u32(0); k < 8; k++) {
-      const corner = d.vec3f(d.f32(k & 1), d.f32((k >>> 1) & 1), d.f32((k >>> 2) & 1));
-      const home = cell + corner;
-      randf.seed3(home - std.floor(home / cells) * cells + cells * 3.17);
-      const near = std.mix(1 - w, w, corner);
-      sum += randf.sample() * near.x * near.y * near.z;
-    }
-    return sum;
-  };
-
-  const ripple = (p: d.v3f, cells: number) => {
-    'use gpu';
-    return (swell(p, cells) * 4 + swell(p, cells * 2) * 2 + swell(p, cells * 4)) / 7;
-  };
 
   const bakeNoise = tgpu.computeFn({
     workgroupSize: [4, 4, 4],
@@ -139,12 +145,6 @@ export function createWeather(root: TgpuRoot, air: Atmosphere) {
       }
     }
     return density;
-  };
-
-  /** Height over the sea `t` kilometres along `dir`, which the planet curves away under. */
-  const heightAt = (dir: d.v3f, t: number) => {
-    'use gpu';
-    return CRUISE + dir.y * t + (t * t * (1 - dir.y * dir.y)) / (2 * EARTH);
   };
 
   const clouds = (

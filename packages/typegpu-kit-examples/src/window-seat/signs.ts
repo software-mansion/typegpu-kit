@@ -1,7 +1,7 @@
 import { passes, targets, text, type Font, type Frame } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { WINDOWS } from './atmosphere.ts';
-import { PLAQUE, SIGN_WIDTH, STRIP } from './cabin.ts';
+import { PLAQUE, SIGN_WIDTH, STRIP } from './shape.ts';
 import { OFFERS } from './views.ts';
 
 /** The sheet the cabin's lettering is printed on, in texels: the strip's line, then six plaques. */
@@ -18,6 +18,12 @@ const FIT = Math.min(1, ROWS / 2 / CARD.height);
 const WHITE = [1, 0, 0, 1] as const;
 const AMBER = [0, 1, 0, 1] as const;
 
+/** Upper left corner of a window's plaque on the sheet. */
+const cornerOf = (index: number) => ({
+  x: (index % 3) * CARD.width,
+  y: TOP + Math.floor(index / 3) * CARD.height * FIT,
+});
+
 export type SignPainter = ReturnType<typeof createSigns>;
 
 /** Prints the strip's line and the plaques into a sheet the cabin reads, when a word changes. */
@@ -33,10 +39,6 @@ export function createSigns(root: TgpuRoot, font: Font) {
   const pass = passes.create(root, { color: sheet.ink });
   pass.add(line.drawing, cards.drawing);
 
-  const cornerOf = (index: number) => ({
-    x: (index % 3) * CARD.width,
-    y: TOP + Math.floor(index / 3) * CARD.height * FIT,
-  });
   OFFERS.forEach((offer, i) => {
     const { x, y } = cornerOf(i);
     const middle = y + CARD.height * FIT * 0.5;
