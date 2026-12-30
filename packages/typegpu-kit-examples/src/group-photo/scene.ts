@@ -57,7 +57,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     at.pixelRatio = pixelRatio;
     at.width = width;
     at.height = height;
-    at.radius = Math.min(height * 0.39, width * 0.455);
+    at.radius = Math.min(height * 0.382, width * 0.455);
     const em = at.radius * 0.128;
     const block = at.radius * 2 + em * 4;
     at.x = width / 2;
@@ -123,7 +123,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         middle: d.vec2f(at.x, at.y),
         radius: at.radius,
         point: surface.pixelRatio,
-        gaze: d.vec2f(crowd.gaze.x, crowd.gaze.y),
+        gaze: d.vec2f(crowd.gaze.x, crowd.gaze.y + crowd.hop),
         time: frame.time % 3600,
         endless: d.vec2f(...at.sign),
         sign: at.em * 0.56 * 1.3,

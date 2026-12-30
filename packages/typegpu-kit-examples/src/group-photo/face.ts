@@ -121,7 +121,7 @@ const frontHair = (p: d.v2f, style: number, side: number) => {
   const x = p.x * side;
   if (style === BALD) return d.f32(9);
   if (style === SHORT) return std.max(cap, 0.27 + 0.32 * x * x - 0.2 * x - p.y);
-  if (style === BOB) return std.max(cap, 0.24 + 0.05 * std.cos(p.x * 6) - p.y);
+  if (style === BOB) return std.max(cap, 0.3 + 0.05 * std.cos(p.x * 6) - p.y);
   if (style === LONG) return std.max(cap, (0.56 - 0.62 * std.abs(x - 0.12) - p.y) * 0.85);
   if (style === CURLS) return std.max(cap, 0.36 + 0.03 * std.cos(p.x * 22) - p.y);
   if (style === BUN) return std.max(cap, 0.42 - 0.5 * p.x * p.x - p.y);

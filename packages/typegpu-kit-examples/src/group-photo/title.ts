@@ -8,7 +8,7 @@ const MEMBERS = 'members, all online';
 const NEWS: Record<Mood, string> = {
   calm: 'say something nice',
   yawn: 'a yawn is going around…',
-  laugh: 'somebody told the joke again…',
+  laugh: "who didn't laugh?",
   love: 'somebody is in love…',
   gasp: 'somebody saw the ending…',
   sulk: 'somebody was left on read…',

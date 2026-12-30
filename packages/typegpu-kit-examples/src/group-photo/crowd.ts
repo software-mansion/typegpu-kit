@@ -19,17 +19,19 @@ const REACH = 0.93;
 const REST = 3;
 /** The idle loop: a mood every so many seconds, and the order they come in. */
 const EVERY = 4.2;
-const ORDER: readonly Mood[] = ['yawn', 'laugh', 'gasp', 'love'];
+const ORDER: readonly Mood[] = ['yawn', 'laugh', 'love', 'gasp'];
 /** Seconds into the first yawn that the scene opens. */
 const OPENING = 0.65;
 /** Seconds until the second mood, sooner than the rest, to show how one overruns another. */
 const SECOND = 2.6;
 /** Seconds into a mood that the photo lunges on to new faces, for how long and how much faster. */
 const LUNGE = { after: 2.1, lasts: 1.2, faster: 3.2 };
-/** Seconds until a mood has passed everyone in sight. */
-const PASSED = 6.5;
+/** Hyperbolic distance after which a mood has passed everyone in sight. */
+const PASSED = 11;
+/** Seconds the bee hops for when a mood starts, and how high. */
+const HOP = { lasts: 0.32, high: 0.09 };
 /** How far above the pointer the bee hovers, so that neither hides a face. */
-const ABOVE = 0.15;
+const ABOVE = 0.19;
 /** Hyperbolic distance a second the photo drifts, and how fast a throw dies down, per second. */
 const DRIFT = 0.34;
 const DRAG = 2.1;
@@ -109,10 +111,15 @@ export function createCrowd(values: { readonly drift: number; readonly contagion
     /** The mood going round. */
     get mood(): Mood {
       const last = waves.at(-1);
-      return last && last.age < PASSED ? MOODS[last.mood]! : 'calm';
+      return last && last.age * last.speed < PASSED ? MOODS[last.mood]! : 'calm';
     },
     /** Where everyone looks, on the disk. */
     gaze,
+    /** How high the bee is in the hop it does as a mood starts. */
+    get hop() {
+      const into = (waves.at(-1)?.age ?? HOP.lasts) / HOP.lasts;
+      return into < 1 ? HOP.high * Math.sin(into * Math.PI) : 0;
+    },
     /** The waves, oldest first, with their sources on the screen's disk. */
     waves: () => {
       const back = inverse(place.view);
@@ -123,7 +130,9 @@ export function createCrowd(values: { readonly drift: number; readonly contagion
     tap(at: Point, mood?: Mood) {
       if (Math.hypot(...at) > 0.985) return undefined;
       touched = time;
+      // A tap ends as a drag does, and the little it moved is no throw
       thrown = undefined;
+      held = undefined;
       const started = mood ?? following();
       start(started, at);
       return started;
@@ -133,6 +142,7 @@ export function createCrowd(values: { readonly drift: number; readonly contagion
       if (at) touched = time;
     },
     grab(at: Point) {
+      if (Math.hypot(...at) > 1) return;
       held = within(at, REACH);
       thrown = undefined;
       speed = [0, 0];

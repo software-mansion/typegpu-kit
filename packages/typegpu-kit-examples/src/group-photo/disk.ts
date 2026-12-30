@@ -20,9 +20,10 @@ export const INRADIUS = SINH_IN / (COSH_IN + 1);
 const MOST = 9;
 
 /**
- * Members are told apart exactly, however far the photo is dragged, by the middle of their tile as
- * a hyperboloid vector over the integers modulo this prime, where 2 has a square root. Floating
- * point would run out of digits after a few dozen tiles.
+ * Members are told apart by the middle of their tile as a hyperboloid vector over the integers
+ * modulo this prime, where 2 has a square root. However far the photo is dragged and by any way
+ * round, a tile keeps its number without rounding, where floating point would run out of digits
+ * after a few dozen tiles. There are about a hundred million numbers to go round.
  */
 const PRIME = 10007;
 
