@@ -79,20 +79,18 @@ const LUMPS: readonly Lump[] = [
   blade([0.2, 1.62, 0.4], [0.36, 2.42, 0.2], { wide: 0.1, thick: 0.075 }, [0.15, 0, 1], 0.04, true),
 ];
 
-/** Solid ink on the form: two eyes and a nose, as spots of a radius. */
+/** Solid ink on the form, as spots of a radius: the eyes, then the nose. */
 const SPOTS: readonly { readonly at: Vec; readonly radius: number }[] = [
   { at: [0.29, 1.3, 0.745], radius: 0.095 },
   { at: [-0.29, 1.3, 0.745], radius: 0.095 },
   { at: [0, 1.185, 0.9], radius: 0.055 },
 ];
 
-/** The height of the eyes' middle, half their height, and a height between them and the nose. */
-export const EYES = { y: 1.28, half: 0.1, low: 1.2 };
+/** The height of the eyes' middle, and half their height. */
+export const EYES = { y: 1.28, half: 0.1 };
 
 /** The box the form fills, with room for a cell around it. */
 export const BOUNDS = { low: [-1.02, -0.1, -1.28], high: [0.86, 2.62, 1.02] } as const;
-/** The form's height, and the middle that the camera looks at. */
-export const HEIGHT = 2.5;
 
 /** Distance to the form on the CPU, for its mesh and for taps. */
 export function distanceAt(x: number, y: number, z: number): number {
@@ -172,6 +170,18 @@ export const outward = (p: d.v3f) => {
       e.yxy * distanceTo(p + e.yxy) +
       e.xxx * distanceTo(p + e.xxx),
   );
+};
+
+/** The eye that `p` is in, 1 or 2, or 0 outside both. */
+export const eyeAt = (p: d.v3f) => {
+  'use gpu';
+  for (const i of std.range(2)) {
+    const spot = spots.$[i];
+    if (std.distance(p, spot.xyz) < spot.w) {
+      return d.u32(i + 1);
+    }
+  }
+  return d.u32(0);
 };
 
 /** How much solid ink covers the form at `p`, 0 to 1, with a glint left open in each eye. */

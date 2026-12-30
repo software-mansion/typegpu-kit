@@ -2,7 +2,7 @@ import { grid, lists, rows } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { Dot, formTone, Look, measure, paperTone, turned, unturned } from './dots.ts';
-import { distanceTo, EYES, outward } from './form.ts';
+import { distanceTo, outward } from './form.ts';
 
 /** Seconds a simulation step. */
 export const STEP = 1 / 120;
@@ -29,11 +29,15 @@ const LATE = 1.5;
 const DARKEST = 1.7;
 /** Seconds the eyes stay after a tap, with nothing around them. */
 export const STARE = 1.95;
+/** Seconds between one eye's drop and the other's. */
+const WINK = 0.16;
+/** The part of the beads under a tap that stay, and the pace at which the others burst off. */
+const BURST = { from: 0.6, pace: 2.6 };
 /** The height on the form where its ears begin. */
 const EARS = 1.62;
 /** The height of its chin, and the part of the beads above it that roll about, at what pace. */
 const HEAD = 0.98;
-const ROLLING = 0.24;
+const ROLLING = { face: 0.03, ears: 0.24 };
 const ROLL = 0.11;
 
 const GOLDEN = 0.618034;
@@ -193,11 +197,18 @@ export function createBeads(root: TgpuRoot, { places, look, touch, struck, place
       if (touch.$.kind === SPILL) {
         if (bead.state === PRINTED) {
           bead.release = now + far / SHOCK + luck * 0.1;
-          // The eyes stay behind for a look at what happened
-          if (dotsIn.$[i].paint > 0.5 && home.y > EYES.low) {
-            bead.release = now + STARE + luck * 0.12;
-          }
           bead.velocity = throwing + normal * (0.25 + 0.5 * luck);
+          // Some under the finger fly off far ahead of the rest
+          if (hit > 0 && luck > BURST.from) {
+            bead.release = now;
+            bead.velocity += (normal + randf.inUnitSphere()) * (BURST.pace * luck);
+          }
+          // The eyes stay behind for a look at what happened, then pop off one after the other
+          const eye = dotsIn.$[i].eye;
+          if (eye > 0) {
+            bead.release = now + STARE + WINK * d.f32(eye - 1) + luck * 0.08;
+            bead.velocity = normal * (1 + luck);
+          }
         } else {
           bead.velocity += throwing;
           bead.release = std.select(bead.release, now, hit > 0);
@@ -228,7 +239,8 @@ export function createBeads(root: TgpuRoot, { places, look, touch, struck, place
         if (high > EARS && luck < 0.4) {
           bead.release += 0.4 + luck * 4.5;
         }
-        if (high > HEAD && luck < std.select(ROLLING * 0.25, ROLLING, high > EARS)) {
+        const rolling = std.select(ROLLING.face, ROLLING.ears, high > EARS);
+        if (dotsIn.$[i].paper === 0 && dotsIn.$[i].paint === 0 && high > HEAD && luck < rolling) {
           bead.release = bead.wake;
         }
         bead.state = BLANK;
@@ -286,6 +298,10 @@ export function createBeads(root: TgpuRoot, { places, look, touch, struck, place
     const size = look.$.bead * (1 - VARIED + 2 * VARIED * kind);
     bead.radius += (size - bead.radius) * (1 - std.exp(-STEP * 9));
     if (look.$.time < bead.release) {
+      if (dotsIn.$[i].paper === 1) {
+        bead.position.y = bead.radius * bead.round;
+        return bead;
+      }
       const skin = unturned(bead.position, look.$.turn);
       const up = turned(outward(skin), look.$.turn);
       const down = up * up.y - d.vec3f(0, 1, 0);

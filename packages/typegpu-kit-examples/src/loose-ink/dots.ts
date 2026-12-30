@@ -1,5 +1,5 @@
 import { d, std } from 'typegpu';
-import { EYES, distanceTo, outward, paintAt } from './form.ts';
+import { EYES, distanceTo, eyeAt, outward, paintAt } from './form.ts';
 import type { Patch } from './points.ts';
 
 /** The paper that takes the form's shadow, away from the light. */
@@ -19,6 +19,8 @@ export const Dot = d.struct({
   /** Solid ink there, such as an eye's, 0 to 1. */
   paint: d.f32,
   paper: d.u32,
+  /** The eye it is in, 1 or 2, or 0. */
+  eye: d.u32,
 });
 
 /** What the dots read each frame. */
@@ -85,6 +87,7 @@ export const measure = (place: d.v4f, rank: number) => {
     open,
     paint: paintAt(home) * std.step(place.w, 0.5),
     paper: d.u32(place.w),
+    eye: eyeAt(home),
   });
 };
 
@@ -125,7 +128,7 @@ export const formTone = (look: Look, dot: d.Infer<typeof Dot>, home: d.v3f, norm
   ink = std.max(ink, edge * edge * edge * 0.62);
   ink = std.saturate(ink * look.depth);
   const lid = std.abs(dot.home.y - EYES.y);
-  const shut = dot.home.y > EYES.low && lid > EYES.half * (1 - look.blink) + 0.02;
+  const shut = dot.eye > 0 && lid > EYES.half * (1 - look.blink) + 0.02;
   const paint = std.select(dot.paint, 0, shut);
   if (look.chalk > 0.5) {
     return (

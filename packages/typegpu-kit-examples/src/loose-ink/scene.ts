@@ -39,7 +39,7 @@ const NARROW = 0.72;
 /** A loose bead's radius beside its printed dot's. */
 const SWELL = 1.85;
 /** Seconds the beads lie in the show. */
-const REST = 2.4;
+const REST = 3.1;
 /** When the eyes blink at a tap, as a part of the time they stay. */
 const LOOK = 0.55;
 /** Seconds without a touch before the show goes on. */
@@ -47,6 +47,13 @@ const PATIENCE = 7;
 /** Reach of a tap's blow and of a rub, in world units. */
 const BLOW = 0.6;
 const RUBBER = 0.15;
+/** How far from the form's axis a stroke on the paper still ploughs the heap. */
+const HEAPED = 1.9;
+/** Reach of a stroke through the heap, and its height over the paper, in world units. */
+const PLOUGH = 0.36;
+const DEEP = 0.16;
+/** How far a stroke goes before it rubs, as a part of the picture, so that a tap doesn't. */
+const SLOP = 0.012;
 /** The longest a frame counts for, in seconds, as for the simulation's steps. */
 const LONGEST = 1 / 15;
 /** The form's turn as the show begins, in radians. */
@@ -146,8 +153,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let pending: d.InferInput<typeof Touch> | undefined;
 
   const ray = { origin: [0, 0, 0] as Point, direction: [0, 0, 0] as Point };
-  /** The place a point of the picture shows, on the form or the paper. */
-  const hit = (x: number, y: number): { at: Vec; form: boolean } | undefined => {
+  /** The place a point of the picture shows, on the form or `high` over the paper. */
+  const hit = (x: number, y: number, high = 0): { at: Vec; form: boolean } | undefined => {
     view.rayAt(x, y, ray);
     const [ox, oy, oz] = ray.origin;
     const [dx, dy, dz] = ray.direction;
@@ -157,12 +164,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const [px, py, pz] = [ox + dx * far, oy + dy * far, oz + dz * far];
       const gap = distanceAt(c * px - s * pz, py, c * pz + s * px);
       if (gap < 0.004) return { at: [px, py, pz], form: true };
-      if (py < 0) break;
+      if (py < high) break;
       far += Math.max(gap * 0.8, 0.004);
     }
     if (dy > -0.02) return undefined;
-    const down = -oy / dy;
-    return { at: [ox + dx * down, 0, oz + dz * down], form: false };
+    const down = (high - oy) / dy;
+    return { at: [ox + dx * down, high, oz + dz * down], form: false };
   };
 
   const spill = (x: number, y: number, rest: number) => {
@@ -185,21 +192,34 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   /** The last place of a stroke that rubs, or `turn` for one that turns the form. */
   let stroke: Vec | 'turn' | undefined;
   let last = { x: 0, y: 0 };
+  /** Where a stroke went down, until it has moved. */
+  let still: { x: number; y: number } | undefined;
   const rub = (x: number, y: number, start: boolean) => {
-    const found = hit(x, y);
-    if (start) stroke = found && (found.form || sim.time < spilled) ? found.at : 'turn';
+    const found = hit(x, y, sim.time < spilled ? DEEP : 0);
+    if (start) {
+      const heaped = found && sim.time < spilled && Math.hypot(found.at[0], found.at[2]) < HEAPED;
+      stroke = found && (found.form || heaped) ? found.at : 'turn';
+      still = { x, y };
+    }
+    if (still && Math.hypot(x - still.x, y - still.y) < SLOP) return;
+    still = undefined;
     if (stroke === 'turn' || !stroke || !found) return;
     const by = found.at.map((v, n) => v - (stroke as Vec)[n]!);
-    const pace = Math.min(20, 0.9 / Math.max(Math.hypot(...by), 1e-3));
+    const pace = Math.min(20, (found.form ? 0.9 : 3) / Math.max(Math.hypot(...by), 1e-3));
     const [dx, , dz] = ray.direction;
     pending = {
       // Carries on from a move that no frame has drawn yet
       start: pending?.kind === RUB ? pending.start : d.vec3f(...stroke),
       end: d.vec3f(...found.at),
       kind: RUB,
-      reach: found.form ? RUBBER : RUBBER * 2,
-      blow: 0.4,
-      push: d.vec3f(by[0] * pace - dx * 0.4, by[1] * pace + 0.3, by[2] * pace - dz * 0.4),
+      reach: found.form ? RUBBER : PLOUGH,
+      // Beads in the heap splash up and to the sides, which opens a furrow
+      blow: found.form ? 0.4 : 2.4,
+      push: d.vec3f(
+        by[0] * pace - dx * 0.4,
+        by[1] * pace + (found.form ? 0.3 : 1.8),
+        by[2] * pace - dz * 0.4,
+      ),
       hold: 0.8,
     };
     spilled = Math.max(spilled, sim.time + 1.8);

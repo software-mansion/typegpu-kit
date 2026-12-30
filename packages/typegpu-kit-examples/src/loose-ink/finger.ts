@@ -98,15 +98,17 @@ export function createFinger(root: TgpuRoot, colours: Colours) {
 export interface Act {
   readonly at: Vec;
   readonly tap?: boolean;
-  readonly rub?: 'start' | 'on' | 'end';
+  readonly rub?: 'start' | 'on' | 'end' | undefined;
 }
 
 const TAP = 0.3;
+/** The hand's sweep through the heap, along the paper from right to left. */
+const SWEEP = { from: 2.6, for: 0.75, right: 1.5, left: -1.4, y: 0.16, z: 0.98 };
 /** The rub: when it starts, how long it takes, and its zigzag's middle, height and width. */
-const RUBBING = { from: 7.9, for: 1.7, x: 0.4, top: 1.0, bottom: 0.3, wide: 0.34, turns: 2.5 };
+const RUBBING = { from: 8.4, for: 1.35, x: 0.4, top: 1.0, bottom: 0.3, wide: 0.34, turns: 2.5 };
 /** Seconds the show takes, and where it picks up again after a visitor leaves. */
-export const SHOW = 12.2;
-export const RESUME = 5.2;
+export const SHOW = 12.4;
+export const RESUME = 5.8;
 
 const ease = (t: number) => {
   const x = Math.min(1, Math.max(0, t));
@@ -131,16 +133,17 @@ const NOSE: Vec = [0, 1.17, 0.92];
 const KEYS = [
   { at: 0, turn: 0, near: 1, x: 0.08, y: 1.06, pitch: 0.21 },
   { at: 1.1, turn: 0.02, near: 1.05, x: 0.06, y: 1.04, pitch: 0.2 },
-  { at: 2.7, turn: 0.1, near: 0.84, x: 0, y: 0.86, pitch: 0.15 },
-  { at: 5.0, turn: 0.35, near: 0.98, x: 0.04, y: 1.05, pitch: 0.19 },
-  { at: 6.6, turn: 0.86, near: 0.46, x: 0.2, y: 1.3, pitch: 0.16 },
-  { at: 7.9, turn: -0.38, near: 0.92, x: 0.14, y: 1.06, pitch: 0.21 },
-  { at: 9.8, turn: -0.4, near: 0.92, x: 0.14, y: 1.06, pitch: 0.21 },
-  { at: 11.6, turn: 0, near: 1, x: 0.08, y: 1.06, pitch: 0.21 },
+  { at: 2.5, turn: 0.1, near: 0.88, x: 0, y: 0.84, pitch: 0.2 },
+  { at: 3.5, turn: 0.12, near: 0.88, x: 0, y: 0.84, pitch: 0.24 },
+  { at: 5.6, turn: 0.35, near: 0.98, x: 0.04, y: 1.05, pitch: 0.19 },
+  { at: 7.2, turn: 0.86, near: 0.46, x: 0.2, y: 1.3, pitch: 0.16 },
+  { at: 8.4, turn: -0.38, near: 0.92, x: 0.14, y: 1.06, pitch: 0.21 },
+  { at: 9.95, turn: -0.4, near: 0.92, x: 0.14, y: 1.06, pitch: 0.21 },
+  { at: 11.7, turn: 0, near: 1, x: 0.08, y: 1.06, pitch: 0.21 },
   { at: SHOW, turn: 0, near: 1, x: 0.08, y: 1.06, pitch: 0.21 },
 ];
 type Pose = Omit<(typeof KEYS)[number], 'at'>;
-const BLINKS = [5.6, 7.3, 11.75];
+const BLINKS = [6.2, 7.9, 11.95];
 /** Seconds the eyes take to shut and open. */
 const BLINK = 0.32;
 
@@ -182,19 +185,25 @@ export function act(before: number, now: number, turn: number): Act | undefined 
     nose[1] + up - away * 2.4,
     nose[2],
   ];
-  if (now < 1.4) {
+  if (now < 1.2) {
     const up = -0.13 * (1 - ease(now / TAP));
-    return { at: leaving(ease((now - 0.55) / 0.85), up), tap: passed(TAP) };
+    return { at: leaving(ease((now - 0.4) / 0.7), up), tap: passed(TAP) };
+  }
+  const touching = ({ from, for: long }: { from: number; for: number }): Act['rub'] => {
+    if (passed(from)) return 'start';
+    if (passed(from + long)) return 'end';
+    return now > from && now < from + long ? 'on' : undefined;
+  };
+  const swept = (now - SWEEP.from) / SWEEP.for;
+  if (swept > -0.6 && swept < 1.6) {
+    const x = SWEEP.right + (SWEEP.left - SWEEP.right) * swept;
+    return { at: [x, SWEEP.y, SWEEP.z], rub: touching(SWEEP) };
   }
   const { from: start, for: long } = RUBBING;
   if (now > start - 0.9 && now < start + long + 0.8) {
     const on = zigzag(Math.min(1, Math.max(0, (now - start) / long)));
     const away = ease((start - now) / 0.9) + ease((now - start - long) / 0.8);
-    const rub = passed(start) ? 'start' : passed(start + long) ? 'end' : 'on';
-    return {
-      at: [on.x + away * 1.2, on.y - away * 1.6, 0.4],
-      ...(now >= start && now <= start + long + 0.1 && { rub }),
-    };
+    return { at: [on.x + away * 1.2, on.y - away * 1.6, 0.4], rub: touching(RUBBING) };
   }
   if (now > SHOW - 1.1) return { at: leaving(1 - ease((now - SHOW + 1.1) / 1.05), -0.13) };
   return undefined;

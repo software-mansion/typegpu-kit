@@ -15,7 +15,7 @@ const BeadVertex = d.struct({
 const Skin = d.struct({ position: d.vec4f });
 
 export interface Options {
-  readonly beads: Beads;
+  readonly beads: Pick<Beads, 'shown' | 'bead' | 'normalOf'>;
   readonly look: { readonly $: Look };
   readonly colours: { readonly $: { readonly ink: d.v3f; readonly paper: d.v3f } };
   readonly triangles: Float32Array;
