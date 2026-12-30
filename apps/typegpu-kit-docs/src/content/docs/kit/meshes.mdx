@@ -4,6 +4,7 @@ description: Boxes, planes, spheres and other shapes, computed in the vertex sha
 modules: [kit/meshes, kit/meshPool]
 ---
 
+import Hidden from '../../../components/album/Hidden.astro';
 import Bridge from '../../../components/site/Bridge.astro';
 import Deep from '../../../components/site/Deep.astro';
 import Module from '../../../components/site/Module.astro';
@@ -78,7 +79,9 @@ const mushroom = meshes.concat(
 
 A **mesh pool** stores vertices in shared storage buffers and indices in one index buffer, so one pipeline draws any mesh by its range without rebinding. [Instances](/kit/instances/) and [your own shaders](#in-your-own-shaders) draw from it.
 
-<MeshPool says="A mesh pool appends each shape or glTF model into contiguous vertex and index ranges inside one shared pair of GPU buffers, which it sizes when the first pipeline compiles." />
+<Hidden card="crank-world">
+  <MeshPool says="A mesh pool appends each shape or glTF model into contiguous vertex and index ranges inside one shared pair of GPU buffers, which it sizes when the first pipeline compiles." />
+</Hidden>
 
 `add` takes a shape or a model and returns a `Model`, which [instances](/kit/instances/) place. Its `meshes`, one per material, hold their pool `index` and ranges `firstIndex`, `indexCount`, `baseVertex` and `vertexCount`. Models cannot be removed.
 
