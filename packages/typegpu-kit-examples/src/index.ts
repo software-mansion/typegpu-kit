@@ -54,6 +54,7 @@ import spider from './spider/meta.json';
 import stampede from './stampede/meta.json';
 import starMap from './star-map/meta.json';
 import surveyModel from './survey-model/meta.json';
+import voiceCanyon from './voice-canyon/meta.json';
 
 /** The gallery's sections, in order. */
 export const categories = [
@@ -251,6 +252,9 @@ const list: Example[] = [
   example('open-roads', openRoads, () => import('./open-roads/scene.ts'), {
     assets: () => import('./open-roads/assets.ts'),
     ui: openRoadsUi,
+  }),
+  example('voice-canyon', voiceCanyon, () => import('./voice-canyon/scene.ts'), {
+    assets: () => import('./voice-canyon/assets.ts'),
   }),
 ];
 // Hermes lacks `toSorted`

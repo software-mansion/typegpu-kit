@@ -1,0 +1,99 @@
+// Spray, thrown up wherever the simulated water falls, with the rainbow the low sun draws in it
+
+import { cameras, Particle, particles } from '@typegpu/kit';
+import { randf } from '@typegpu/noise';
+import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { CELLS, FALLS, SIZE, uvOf, xAt } from './layout.ts';
+import type { Light } from './light.ts';
+import type { Water } from './water.ts';
+
+const TRIES = 192;
+const CAPACITY = 2048;
+/** Width of the rainbow's bands, in radians, and how much of it the spray shows. */
+const BOW = { band: 0.0062, strength: 0.6 };
+
+const Fall = d.struct({ x: d.f32, drop: d.f32 });
+const Air = d.struct({ time: d.f32, amount: d.f32, bow: d.f32 });
+
+export function createSpray(
+  root: TgpuRoot,
+  options: { step: number; water: Water; light: Light },
+) {
+  const { step, water, light } = options;
+  const air = root.createUniform(Air);
+  const falls = root.createReadonly(
+    d.arrayOf(Fall, FALLS.length),
+    FALLS.map(({ s, drop }) => ({ x: xAt(s), drop })),
+  );
+  const river = water.river.createView(d.texture2d(d.f32));
+  const face = water.face.createView(d.texture2d(d.f32));
+
+  const mist = particles.create(root, {
+    capacity: CAPACITY,
+    step,
+    blend: 'over',
+    label: 'spray',
+    settings: { gravity: [0, -0.5, 0], drag: 2.2 },
+    shade: (puff, local, pixel) => {
+      'use gpu';
+      const age = puff.age / puff.life;
+      const soft = std.saturate(1 - std.length(local));
+      const alpha = soft * soft * puff.color.w * std.smoothstep(0, 0.15, age) * (1 - age);
+      const eye = cameras.current.$.position;
+      const ray = std.normalize(pixel.world - eye);
+      const off = std.acos(std.clamp(-std.dot(ray, light.sun.$.direction), -1, 1)) - air.$.bow;
+      const bands = (d.vec3f(off) - d.vec3f(1.6, 0, -1.6) * BOW.band) / BOW.band;
+      const bow = std.exp(bands * bands * -0.7) * BOW.strength;
+      const color = light.sun.$.color * 0.5 + light.sun.$.sky * 0.9;
+      return d.vec4f((color + bow) * alpha, alpha);
+    },
+  });
+
+  const throwing = root.createComputePipeline({
+    compute: tgpu.computeFn({
+      workgroupSize: [64],
+      in: { gid: d.builtin.globalInvocationId },
+    })(function throwSpray({ gid }) {
+      'use gpu';
+      randf.seed2(d.vec2f(d.f32(gid.x), air.$.time));
+      const fall = falls.$[gid.x % FALLS.length];
+      const p = d.vec2f(
+        fall.x + randf.normal(0.06, 0.12),
+        (randf.sample() - 0.5) * SIZE.z,
+      );
+      const cell = d.vec2u(std.saturate(uvOf(p)) * d.vec2f(CELLS.x - 1, CELLS.z - 1));
+      const flow = std.textureLoad(river.$, cell, 0);
+      const speed = std.length(flow.yz);
+      if (flow.x < 0.012 || flow.w * speed * fall.drop * air.$.amount < randf.sample() * 0.3) {
+        return;
+      }
+      const level = std.textureLoad(face.$, cell, 0).x;
+      mist.emit(
+        Particle({
+          position: d.vec3f(p.x, level + 0.03, p.y),
+          age: 0,
+          velocity: d.vec3f(
+            flow.y * 0.2 + randf.normal(0, 0.3),
+            0.35 + randf.sample() * 1.9 * fall.drop + randf.sample() * 0.3,
+            flow.z * 0.2 + randf.normal(0, 0.12),
+          ),
+          life: 0.7 + randf.sample() * 1.1,
+          color: d.vec4f(1, 1, 1, 0.13),
+          size: 0.2 + randf.sample() * 0.5,
+          seed: randf.sample(),
+        }),
+      );
+    }),
+  });
+
+  return {
+    air,
+    system: mist,
+    /** Throws spray where the falls run; `spawn` it, step and compact it as any particles. */
+    record(pass: TgpuComputePass) {
+      throwing.with(pass).dispatchWorkgroups(Math.ceil(TRIES / 64));
+    },
+  };
+}
+
+export type Spray = ReturnType<typeof createSpray>;

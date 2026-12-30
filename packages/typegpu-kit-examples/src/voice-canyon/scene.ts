@@ -1,0 +1,332 @@
+import {
+  bloom,
+  cameras,
+  clock,
+  finish,
+  passes,
+  targets,
+  text,
+  tone,
+  type Baked,
+  type Frame,
+  type Scope,
+  type Surface,
+} from '@typegpu/kit';
+import { d } from 'typegpu';
+import type { Pointing } from '../contract.ts';
+import type { Settings } from '../settings.ts';
+import { createBlock, gridIndices } from './block.ts';
+import { createCloud } from './cloud.ts';
+import { ANSWER, FLAT, riverAt, SPRING, xAt } from './layout.ts';
+import { createDrop } from './drop.ts';
+import { createLight } from './light.ts';
+import { createRelief } from './relief.ts';
+import { createRiver } from './river.ts';
+import { createRock } from './rock.ts';
+import { cloudAt, createShow, shotAt, smooth } from './show.ts';
+import { createSpray } from './spray.ts';
+import { BOTTOM, createThread, SLIDE } from './thread.ts';
+import { loudnessAt, stamp } from './voice.ts';
+import { createWater, STEP } from './water.ts';
+
+const HDR = 'rgba16float';
+const DEPTH = 'depth24plus';
+const SAMPLES = 4;
+const FOV = 0.42;
+/** Half the width of the chat, seen straight on: at least the bubbles, wider on wide screens. */
+const FLAT_HALF = { tall: 5.35, wide: 6.9 };
+/** Height at which the pointer meets the open canyon. */
+const TOUCH = 1.5;
+
+/** The highest fall, which holds the rainbow. */
+const FALL = { x: xAt(0.765), y: riverAt(xAt(0.79)).bed, z: riverAt(xAt(0.77)).middle };
+
+/** `by` in front of `point`, towards the eye. */
+const before = (
+  [x, y, z]: readonly [number, number, number],
+  { yaw, pitch }: { readonly yaw: number; readonly pitch: number },
+  by: number,
+): readonly [number, number, number] => [
+  x + Math.sin(yaw) * Math.cos(pitch) * by,
+  y + Math.sin(pitch) * by,
+  z + Math.cos(yaw) * Math.cos(pitch) * by,
+];
+
+export interface SceneOptions {
+  /** The font of the chat. */
+  readonly font: Baked;
+}
+
+/**
+ * A voice message whose waveform is a canyon. The playhead is a storm cloud, and the water it
+ * rains runs through what was said, down to the one word that was asked for.
+ */
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
+  const values = { speed: 1, rain: 1, sun: 33, sound: true };
+  const show = createShow();
+  const sim = clock.fixedStep({ step: STEP, maxSteps: 16 });
+
+  const screen = targets.create(root, surface, {
+    color: { format: HDR, samples: SAMPLES, transient: true },
+    depth: { format: DEPTH, samples: SAMPLES, transient: true },
+    hdr: { format: HDR, sampled: true },
+  });
+  const view = cameras.orbit(root, {
+    size: surface,
+    target: [0, 0, 0],
+    distance: 30,
+    pitch: Math.PI / 2 - 1e-3,
+    pitchRange: [0.1, Math.PI / 2 - 1e-3],
+    fov: FOV,
+    near: 1,
+    far: 200,
+    damping: Infinity,
+  });
+
+  const relief = createRelief(root);
+  const water = createWater(root, relief);
+  const light = createLight(root, relief);
+  const rock = createRock(root, relief);
+  const grid = gridIndices(root);
+  const block = createBlock(root, { relief, rock, light, water, grid });
+  const river = createRiver(root, { rock, light, water, block, grid });
+  const thread = createThread(root, text.font(root, options.font), { light, rock, block });
+  const cloud = createCloud(root, { light, block });
+
+  const drop = createDrop(root);
+  const puffs = clock.fixedStep({ step: 1 / 60 });
+  const spray = createSpray(root, { step: puffs.step, water, light });
+
+  const scene = passes.create(root, {
+    color: screen.color,
+    resolve: screen.hdr,
+    depth: screen.depth,
+    camera: view,
+  });
+  scene.add(
+    block.top,
+    block.side,
+    river.surface,
+    thread.sheet,
+    spray.system.drawing,
+    cloud.rain,
+    cloud.body,
+    drop.body,
+    thread.words,
+  );
+  const glow = bloom.create(root, {
+    source: screen.hdr,
+    settings: { threshold: 1.1, knee: 0.4 },
+  });
+  const final = finish.create(root, {
+    format: surface.format,
+    source: screen.hdr,
+    glow,
+    tone: tone.neutral,
+    settings: { vignette: 0, glowIntensity: 0.14 },
+  });
+  await root.compile();
+
+  let baked = false;
+  let casting = true;
+  let head = 0;
+  let lean = 0;
+  let flash = 0;
+  let splash = 0;
+  let sunAt = -1;
+
+  const settings: Settings<typeof values> = {
+    values,
+    knobs: {
+      speed: { label: 'how fast she talks', min: 0.4, max: 2, step: 0.1 },
+      rain: { min: 0, max: 3, step: 0.1 },
+      sun: { label: 'sun height (°)', min: 14, max: 70, step: 1 },
+      sound: {},
+    },
+    write() {
+      casting = true;
+    },
+  };
+
+  /** Where the pointer meets the chat, or the canyon once it has risen. */
+  const touch = (x: number, y: number): [number, number] => {
+    const ray = { origin: [0, 0, 0], direction: [0, 0, 0] };
+    view.rayAt(x, y, ray);
+    const at = (height: number) => {
+      const t = (height - ray.origin[1]!) / ray.direction[1]!;
+      return [ray.origin[0]! + ray.direction[0]! * t, ray.origin[2]! + ray.direction[2]! * t];
+    };
+    const high = at(TOUCH * show.open) as [number, number];
+    // Before the block's front, the pointer is on the chat
+    return high[1] > 2.4 ? (at(0) as [number, number]) : high;
+  };
+  const pointing: Pointing = {
+    press: (x, y) => show.press(...touch(x, y)),
+    drag: (x, y) => show.drag(touch(x, y)[0]),
+    end: () => show.release(),
+  };
+
+  return {
+    settings,
+    pointing,
+
+    frame(frame: Frame) {
+      const dt = Math.min(frame.dt, 1 / 15);
+      show.update(dt, { speed: values.speed });
+      const open = show.open;
+
+      // The camera, over the flat chat or over the canyon
+      const aspect = surface.width / surface.height;
+      const flatHalf = Math.max(FLAT_HALF.tall, Math.min(FLAT_HALF.wide, 4.22 * aspect));
+      const flatTall = flatHalf / aspect;
+      const shot = shotAt(show, aspect, flatHalf, BOTTOM - flatTall);
+      Object.assign(view.goal, {
+        yaw: shot.yaw,
+        pitch: shot.pitch,
+        distance: shot.halfWidth / (Math.tan(FOV / 2) * aspect),
+      });
+      view.goal.target = [...shot.target];
+      view.update(dt);
+
+      // Light turns from the flat white of a screen to a low sun
+      const height = (values.sun * Math.PI) / 180;
+      if (open !== sunAt || casting) {
+        sunAt = open;
+        casting = true;
+        const azimuth = 0.42;
+        light.direction = [
+          Math.cos(azimuth) * Math.cos(height),
+          Math.sin(height),
+          Math.sin(azimuth) * Math.cos(height),
+        ];
+        light.sun.write({
+          direction: d.vec3f(...light.direction),
+          color: d.vec3f(1.95, 1.33, 0.8),
+          sky: d.vec3f(0.17, 0.2, 0.36),
+          bounce: d.vec3f(0.2, 0.075, 0.04),
+          desert: smooth(open * 1.3),
+        });
+      }
+
+      // The cloud, its weather, and the drop that is the reply
+      const at = cloudAt(show.share, frame.time);
+      const pace = (at[0] - head) / Math.max(dt, 1e-3);
+      head = at[0];
+      lean += (Math.max(Math.min(pace * 0.16, 0.55), -0.55) - lean) * (1 - Math.exp(-dt * 5));
+      const loud = loudnessAt(show.share);
+      flash = Math.max(flash * Math.exp(-dt * 9), show.playing && loud > 0.86 ? 1 : 0);
+      const weather = show.weather();
+      const grown =
+        show.phase === 'playing' || show.phase === 'ended'
+          ? smooth((show.opened - 0.45) / 0.7) *
+            (show.phase === 'ended' ? 1 - smooth((show.since - 0.1) / 0.6) : 1)
+          : 0;
+      cloud.storm.write({
+        at: d.vec3f(at[0], at[1] * open, at[2]),
+        grown,
+        rain: Math.min(weather.rain * values.rain * 5, 1),
+        flash,
+        time: frame.time,
+        lean,
+      });
+      if (show.landed) splash = 0.05;
+      const spring = riverAt(SPRING.x);
+      water.weather.write({
+        rainAt: d.vec2f(at[0] - lean * 0.4, at[2]),
+        rain: weather.rain * values.rain * grown,
+        springAt: d.vec2f(SPRING.x, spring.middle),
+        spring: weather.spring * open,
+        dropAt: d.vec2f(ANSWER.x, ANSWER.z),
+        drop: splash * 60,
+        gravity: 14,
+        thirst: show.phase === 'folding' || show.phase === 'flat' ? 0.9 : 0.004,
+        time: frame.time,
+        dt,
+      });
+      splash = Math.max(splash - dt, 0);
+
+      block.look.write({
+        time: frame.time,
+        playing: show.playing ? 1 : 0,
+        pressed: d.vec2f(show.pressed[0], show.pressed[1]),
+        head: at[0],
+      });
+
+      const front = (x: number) => FLAT + (riverAt(x).lip + 0.27 - FLAT) * open;
+      const reply = show.phase === 'ended' && show.since > 1.55 ? smooth((show.since - 1.55) / 0.25) : 0;
+      thread.page.write({
+        half: flatHalf,
+        top: BOTTOM - 2 * flatTall,
+        slide: SLIDE * open,
+        reply,
+        time: frame.time,
+        recording: show.recording ? 1 : 0,
+      });
+      thread.line('status', show.recording ? 'recording audio…' : 'online', {
+        em: 0.23,
+        color: d.vec4f(0.33, 0.17, 0.11, 1),
+      });
+      thread.line('chip', show.speed > 1 ? '2x' : '1x', {
+        em: 0.25,
+        align: 'center',
+        color: d.vec4f(1, 0.97, 0.9, 1),
+      });
+      thread.line('length', '4:37', {
+        em: 0.27,
+        align: 'right',
+        color: d.vec4f(0.25, 0.1, 0.06, 1),
+      });
+      thread.line('timer', stamp(show.share), {
+        em: 0.34,
+        align: 'center',
+        color: d.vec4f(0.12, 0.045, 0.03, 1),
+      });
+      const towards = before([0, 0, 0], shot, 1);
+      const sunny = light.direction;
+      // The bow stands where its fall is, whatever the real angle: 42° would miss it
+      const eye = towards.map((each, i) => view.goal.target[i]! + each * view.goal.distance);
+      const from = [FALL.x - eye[0]!, FALL.y + 0.42 - eye[1]!, FALL.z - eye[2]!];
+      const long = Math.hypot(...from);
+      const facing = -(from[0]! * sunny[0]! + from[1]! * sunny[1]! + from[2]! * sunny[2]!) / long;
+      spray.air.write({
+        time: frame.time,
+        amount: open,
+        bow: Math.acos(Math.min(Math.max(facing, -1), 1)),
+      });
+
+      const fallen = drop.fall(show.reply);
+      thread.write({
+        half: flatHalf,
+        top: BOTTOM - 2 * flatTall,
+        open,
+        share: show.share,
+        recording: show.recording,
+        front,
+        timer: before(at, shot, 1.1),
+        timerShown: grown,
+        reply,
+        drop: fallen,
+      });
+
+      const compute = frame.encoder.beginComputePass();
+      if (!baked) rock.bake(compute);
+      if (!baked || show.rising) {
+        relief.raise(compute, show.risen);
+        casting = true;
+      }
+      baked = true;
+      water.step(compute, sim.update(dt));
+      spray.record(compute);
+      spray.system.spawn(compute, frame);
+      for (let steps = puffs.update(dt); steps > 0; steps--) spray.system.step(compute);
+      spray.system.compact(compute, puffs.ahead);
+      if (casting) light.cast(compute);
+      casting = false;
+      compute.end();
+
+      scene.record(frame);
+      glow.record(frame);
+      final.record(frame, surface.view(frame));
+    },
+  };
+}
