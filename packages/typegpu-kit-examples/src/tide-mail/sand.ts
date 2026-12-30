@@ -1,11 +1,11 @@
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { FINER, type BeachParts, type Plan } from './beach.ts';
-import { LIFT } from './strokes.ts';
+import { LIFT, REST } from './strokes.ts';
 
 /** Seconds for the mirror on wet sand to dull. */
 const SHINE = 3.2;
 /** How steep sand stands before it slumps, as a height gained per metre. */
-const REPOSE = 1.05;
+const REPOSE = 1.35;
 const GROUP = 8;
 
 export const Weather = d.struct({
@@ -77,13 +77,14 @@ export function createSand(
     return wet * (0.06 + 0.94 * std.smoothstep(0.05, 0.75, std.length(water.zw)));
   };
 
-  /** Sand that crosses between two cells: carried by water, and slumping where too steep. */
-  const crossing = (drop: number, washed: number, cell: number) => {
+  /** Sand that `here` gains from a neighbour: carried by water, and slumping where too steep. */
+  const crossing = (here: number, there: number, washed: number, cell: number) => {
     'use gpu';
+    const drop = there - here;
     const steep = REPOSE * cell;
     const slumping = std.max(0, std.abs(drop) - steep) * std.sign(drop) * 0.12;
     // Four neighbours may not take more than a cell holds over them
-    const most = std.abs(drop) * 0.24;
+    const most = std.abs(drop) * 0.2;
     return std.clamp(drop * washed * weather.$.wash + slumping, -most, most);
   };
 
@@ -109,19 +110,22 @@ export function createSand(
 
     const washed = washing(cell);
     let height = here.x;
-    height += crossing(right - here.x, (washed + washing(cell + d.vec2i(1, 0))) * 0.5, wide);
-    height += crossing(left - here.x, (washed + washing(cell - d.vec2i(1, 0))) * 0.5, wide);
-    height += crossing(above - here.x, (washed + washing(cell + d.vec2i(0, 1))) * 0.5, wide);
-    height += crossing(below - here.x, (washed + washing(cell - d.vec2i(0, 1))) * 0.5, wide);
+    height += crossing(here.x, right, (washed + washing(cell + d.vec2i(1, 0))) * 0.5, wide);
+    height += crossing(here.x, left, (washed + washing(cell - d.vec2i(1, 0))) * 0.5, wide);
+    height += crossing(here.x, above, (washed + washing(cell + d.vec2i(0, 1))) * 0.5, wide);
+    height += crossing(here.x, below, (washed + washing(cell - d.vec2i(0, 1))) * 0.5, wide);
     // The sea spreads what it carries evenly, which fills what is left
     height *= std.exp(-washed * weather.$.wash * 1.6 * weather.$.step);
+    // A strong wave soaks what stands high, and leaves no wall behind
+    const proud = std.smoothstep(0.008, 0.02, height) * std.smoothstep(0.15, 0.5, weather.$.wash);
+    height *= std.exp(-proud * 1.8 * weather.$.step);
 
     const marks = std.textureLoad(options.pressed.$, cell, 0);
     // A finger turns up damp sand
     let damp = d.f32(0);
     let smoothed = here.w * std.exp(-washed * weather.$.step * 0.8);
     if (marks.z > 0) {
-      const target = marks.z - LIFT;
+      const target = marks.z - REST;
       height = std.mix(
         std.max(height, target),
         std.mix(height, target, marks.w),
@@ -188,6 +192,9 @@ export function createSand(
       const spare = height + far * rise - there;
       lit = std.min(lit, std.saturate(0.5 + spare / (0.0009 + far * 0.05)));
       far += 0.0028 + d.f32(i) * 0.0009;
+      if (lit <= 0) {
+        break;
+      }
     }
 
     let hidden = d.f32(0);

@@ -5,12 +5,14 @@ import type { BeachParts } from './beach.ts';
 import type { EveningParts } from './evening.ts';
 
 /** Metres of half the crab's back, and of the shell's radius. */
-const CRAB = 0.06;
-const SHELL = 0.029;
-/** Metres of ground round each that its drawing covers, for its shadow. */
-const ROOM = { crab: 0.37, shell: 0.08 };
+const CRAB = 0.084;
+const SHELL = 0.036;
+/** Metres of ground round each that its drawing covers, beside its shadow. */
+const ROOM = { crab: 0.27, shell: 0.085 };
 /** Metres over the beach that everything stays under. */
-const TALL = 0.14;
+const TALL = 0.2;
+/** The longest shadow drawn, in metres. */
+const SHADOW = 0.75;
 const CORAL = d.vec3f(0.78, 0.13, 0.035);
 const CREAM = d.vec3f(0.9, 0.66, 0.5);
 
@@ -135,23 +137,18 @@ export function createCrab(root: TgpuRoot, beach: BeachParts, evening: EveningPa
       at: (index, instance) => {
         'use gpu';
         const corner = d.vec2f(d.f32(index & 1), d.f32(index >>> 1)) * 2 - 1;
-        const middle = std.select(state.$.shell, state.$.at, instance === 0);
+        const alone = instance === 1;
+        const sun = evening.uniform.$.sun;
+        // As far over from the sun as the tallest part's shadow falls
+        const top = std.select(d.f32(TALL * 0.85), d.f32(SHELL * 0.7), alone);
+        const thrown = std.normalize(sun.xy) * -std.min((top * std.length(sun.xy)) / sun.z, SHADOW);
+        const middle = std.select(state.$.at, state.$.shell, alone) + thrown * 0.5;
         // One quad holds both while the crab carries the shell
         const near =
-          std.length(state.$.shell - state.$.at) < ROOM.crab * 0.6 && state.$.shown.x > 0.5;
-        const shown = std.select(
-          state.$.shown.y > 0.5 && !near,
-          state.$.shown.x > 0.5,
-          instance === 0,
-        );
-        const p =
-          middle +
-          corner *
-            std.select(
-              d.f32(0),
-              std.select(d.f32(ROOM.shell), d.f32(ROOM.crab), instance === 0),
-              shown,
-            );
+          std.length(state.$.shell - state.$.at) < ROOM.crab * 0.8 && state.$.shown.x > 0.5;
+        const shown = std.select(state.$.shown.y > 0.5 && !near, state.$.shown.x > 0.5, !alone);
+        const room = std.select(d.f32(ROOM.crab), d.f32(ROOM.shell), alone) + std.abs(thrown) * 0.5;
+        const p = middle + corner * std.select(d.vec2f(), room, shown);
         return Vertex({ position: beach.project(d.vec3f(p, 0)), p });
       },
       pixelOf: ({ p }) => {
@@ -185,10 +182,10 @@ export function createCrab(root: TgpuRoot, beach: BeachParts, evening: EveningPa
         // Toward the sun, for the shadow on the crab and on the sand
         let lit = d.f32(1);
         let along = d.f32(0.003);
-        for (const _ of std.range(0, 26)) {
+        for (const _ of std.range(0, 30)) {
           const spare = scene(at + sun * along).far;
           lit = std.min(lit, std.saturate(0.5 + (spare / along) * 9));
-          along += std.clamp(spare, 0.0016, 0.02);
+          along += std.clamp(spare, 0.0022, 0.05);
           // In full shadow, or past everything that could throw one
           if (lit <= 0 || at.z + sun.z * along > TALL) {
             break;

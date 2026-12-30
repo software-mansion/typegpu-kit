@@ -8,15 +8,15 @@ export const GRAVITY = 13;
 const BED_DRAG = 0.012;
 const FILM_DRAG = 5e-6;
 /** How much of its neighbours' speed deeper water takes on each substep, which stills short ripples. */
-const EVEN = 0.09;
+const EVEN = 0.14;
 /** Depth in metres below which water does not flow. */
 const DRY = 2e-5;
 /** Metres a second that sand drinks. */
 const DRINK = 0.0007;
 /** Metres of the grid's sea edge that waves are pushed from. */
 const PADDLE = 0.2;
-/** Seconds foam lasts on water and on sand. */
-const FOAM = { water: 0.8, sand: 0.3 };
+/** Seconds foam lasts on thin water, on deeper water and on sand. */
+const FOAM = { water: 0.85, deep: 0.32, sand: 0.3 };
 /** Seconds between resets of each of the two drifts that carry the foam's pattern. */
 export const DRIFT = 2.1;
 const GROUP = 8;
@@ -151,8 +151,9 @@ export function createSea(
     const near = 1 - std.saturate((p.y - beach.uniform.$.origin.y) / PADDLE);
     const uneven =
       1 +
-      0.2 * std.sin(p.x * 2.7 + swell.$.phase) +
-      0.14 * std.sin(p.x * 6.3 - swell.$.phase * 1.7);
+      0.24 * std.sin(p.x * 2.7 + swell.$.phase) +
+      0.2 * std.sin(p.x * 6.3 - swell.$.phase * 1.7) +
+      0.12 * std.sin(p.x * 13.1 + swell.$.phase * 2.3);
     const level = swell.$.level * uneven;
     depth = std.mix(depth, std.max(0, level - bed), near * near);
     speed.y = std.mix(speed.y, swell.$.push * uneven, near * near);
@@ -176,8 +177,10 @@ export function createSea(
     }
     const dt = swell.$.dt;
     const per = dt / beach.uniform.$.cell;
+    const evened =
+      EVEN * std.smoothstep(0.004, 0.014, deep) + 0.1 * std.smoothstep(0.03, 0.06, deep);
     const pushed =
-      std.mix(speed, around, EVEN * std.smoothstep(0.004, 0.014, deep)) -
+      std.mix(speed, around, evened) -
       per * (speed * along + across * beside) -
       per * GRAVITY * (b.x + b.w - a.x - a.w);
     const drag =
@@ -283,7 +286,7 @@ export function createSea(
     const p = middle(cell);
     const wide = beach.uniform.$.cell;
 
-    const base = std.max(0, beach.bed(p));
+    const base = beach.bed(p) + beach.sunk(p);
     let level = d.f32(0);
     let weights = d.f32(0);
     for (const y of std.range(-1, 2)) {
@@ -319,7 +322,9 @@ export function createSea(
       (front * 9 +
         std.smoothstep(6, 26, squeeze) * std.smoothstep(0.004, 0.012, here.x) * 6 +
         edge * std.smoothstep(0.3, 0.9, speed.y) * 3);
-    const lasting = std.mix(d.f32(FOAM.sand), d.f32(FOAM.water), wet);
+    // Deep water behind the front swallows its foam
+    const kept = std.mix(d.f32(FOAM.water), d.f32(FOAM.deep), std.smoothstep(0.01, 0.026, here.x));
+    const lasting = std.mix(d.f32(FOAM.sand), kept, wet);
     let foam = old.x * std.exp(-step / lasting);
     foam += (1 - foam) * (1 - std.exp(-churn * step));
     // Sand the water has stirred up, and lets fall as it slows

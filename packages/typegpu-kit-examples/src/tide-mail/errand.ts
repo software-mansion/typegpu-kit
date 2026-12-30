@@ -7,7 +7,7 @@ import { KIND, type Mark } from './strokes.ts';
 type Point = readonly [number, number];
 
 /** Metres a second it scuttles, and flees. */
-const PACE = 0.75;
+const PACE = 0.85;
 const FLIGHT = 1.05;
 /** Seconds of standing still over the shell. */
 const PAUSE = 0.75;
@@ -15,13 +15,9 @@ const PAUSE = 0.75;
 const FRIGHT = 0.34;
 /** Metres between the marks its feet leave, and how far to its sides. */
 const STEP = 0.05;
-const SPREAD = 0.13;
+const SPREAD = 0.18;
 
-export function createErrand(events: {
-  press(mark: Mark): void;
-  /** It has the shell and leaves with it. */
-  taken(): void;
-}) {
+export function createErrand(events: { press(mark: Mark): void }) {
   let at: Point = [9, 9];
   let shell: Point | undefined;
   let goal: Point | undefined;
@@ -40,6 +36,14 @@ export function createErrand(events: {
     place(point: Point | undefined) {
       // One on its way out with the last shell keeps it
       if (carrying && goal && !point) return;
+      // And one that came too late goes home without
+      if (goal && !point) {
+        shell = undefined;
+        pause = 0;
+        pace = FLIGHT;
+        goal = away;
+        return;
+      }
       shell = point;
       carrying = false;
       goal = undefined;
@@ -49,9 +53,9 @@ export function createErrand(events: {
     send(plan: Plan) {
       if (!shell) return;
       const edge = plan.halfWidthAt(shell[1]) + 0.3;
-      at = [edge, shell[1] - 0.16];
-      goal = [shell[0] + 0.01, shell[1] - 0.107];
-      away = [-edge - 0.1, shell[1] + 0.2];
+      at = [edge, shell[1] - 0.2];
+      goal = [shell[0] + 0.01, shell[1] - 0.15];
+      away = [-edge - 0.1, shell[1] + 0.16];
       pace = PACE;
     },
     /** A finger came down: a crab near it runs. */
@@ -71,7 +75,6 @@ export function createErrand(events: {
         cheer = Math.min(1, cheer + dt * 5);
         if (pause <= 0) {
           carrying = true;
-          events.taken();
           goal = away;
           pace = FLIGHT;
         }
@@ -93,17 +96,17 @@ export function createErrand(events: {
       const far = Math.min(left, pace * burst * dt);
       at = [at[0] + (x / left) * far, at[1] + (y / left) * far];
       facing = Math.atan2(y, x) + (x < 0 ? Math.PI : 0) + Math.sin(seconds * 3) * 0.08;
-      stride += far * 170;
+      stride += far * 125;
       walked += far;
       if (walked > STEP) {
         walked = 0;
         const side = Math.sin(stride) > 0 ? 1 : -1;
-        for (const back of [-0.03, 0.012]) {
-          const foot = d.vec2f(at[0] + back + side * 0.012, at[1] + side * SPREAD * 0.55 + back);
+        for (const back of [-0.042, 0.017]) {
+          const foot = d.vec2f(at[0] + back + side * 0.017, at[1] + side * SPREAD * 0.55 + back);
           events.press({
             a: foot,
             b: foot,
-            radius: 0.0065,
+            radius: 0.0075,
             depth: 0.0045,
             level: 0,
             kind: KIND.dent,
@@ -112,6 +115,11 @@ export function createErrand(events: {
           });
         }
       }
+    },
+
+    /** Where it is with the shell in its claw, if it has it. */
+    get carrier() {
+      return carrying && goal ? at : undefined;
     },
 
     /** Its feet on the sand, for the sound of them. */
@@ -123,7 +131,7 @@ export function createErrand(events: {
     get state() {
       // Over its right claw
       const [cos, sin] = [Math.cos(facing), Math.sin(facing)];
-      const claw: Point = [at[0] + cos * 0.062 - sin * 0.108, at[1] + sin * 0.062 + cos * 0.108];
+      const claw: Point = [at[0] + cos * 0.087 - sin * 0.151, at[1] + sin * 0.087 + cos * 0.151];
       const held = carrying && goal !== undefined;
       const lying = shell !== undefined && !carrying;
       const spot = held ? claw : (shell ?? [9, 9]);
@@ -132,7 +140,7 @@ export function createErrand(events: {
         facing,
         stride,
         shell: d.vec2f(...spot),
-        lift: held ? 0.088 : 0,
+        lift: held ? 0.123 : 0,
         turned: held ? facing : 0.5,
         shown: d.vec2f(goal ? 1 : 0, held || lying ? 1 : 0),
         cheer,

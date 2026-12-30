@@ -16,7 +16,7 @@ const REPLIES = {
 export type Reply = keyof typeof REPLIES;
 
 /** Height of a small letter, in metres, the most it grows to on a tall picture, and distance between lines. */
-const SMALL = { theirs: 0.05, mine: 0.105 };
+const SMALL = { theirs: 0.062, mine: 0.105 };
 const LARGEST = 1.45;
 const LEADING = 2.28;
 /** Metres of pad round a message, beside it and over and under it. */
@@ -24,7 +24,7 @@ const PADDING = { theirs: [0.055, 0.045], mine: [0.085, 0.06] } as const;
 /** Metres from the still sea to the thread's top on a wide picture, that waves are given for. */
 const FARTHEST = 1.1;
 /** Metres from a pad to the picture's edge, which its tail and moat reach into. */
-const EDGE = 0.12;
+const EDGE = 0.135;
 /** How far down a picture its header reaches, in shares of its height, or of its width if narrow. */
 const HEADER = { stacked: 0.19, narrow: 0.245, beside: 0.1 };
 /** Width over height under which messages break into more lines, and the header into two rows. */
@@ -39,25 +39,30 @@ const PEN = { theirs: 3.4, mine: 1.95, lift: 0.035 };
 const SCRIPT = {
   theirs: 0.2,
   /** One foot, then the other. */
-  feet: [1.3, 1.65],
-  mine: 2,
+  feet: [1.1, 1.4],
+  mine: 1.5,
+  /** By when the reply is down to its full stop. */
+  written: 4.4,
   /** Where the first telling starts, with everything before it already in the sand. */
-  opening: 3.5,
+  opening: 3.6,
   waves: [
-    { at: 4.35, reach: 0.4 },
-    { at: 8.4, reach: 0.7 },
-    { at: 11.4, reach: 1.35 },
+    { at: 3.8, reach: 0.42 },
+    { at: 7.3, reach: 0.7 },
+    { at: 9.9, reach: 1.35 },
   ],
-  crab: 14,
-  end: 17.4,
+  crab: 11.7,
+  /** The next question is written behind the crab's back. */
+  end: 14.2,
 };
+/** The most that a story takes longer on a tall picture, whose waves run farther. */
+const SLOWEST = 1.18;
 /** Seconds a pad takes to be smoothed out. */
 const SMOOTHING = 0.34;
 /** Seconds without a touch until the story starts over, and the visitor's own waves. */
 const PATIENCE = 9;
 /** Seconds without a touch until a wave clears the visitor's beach for it. */
 const CLEARING = 5;
-const VISITOR = { every: 4.4, reaches: [0.5, 0.75, 1.1] };
+const VISITOR = { every: 4.4, reaches: [0.2, 0.5, 0.9] };
 
 interface Bubble {
   readonly middle: readonly [number, number];
@@ -116,9 +121,10 @@ function layAt(plan: Plan, reply: Reply, scale: number) {
   const shape = plan.aspect < TALL ? 'tall' : 'wide';
   const mine = REPLIES[reply][shape];
   // The reply stands just over the reach of the still sea, and their question over it
-  const measured = layMessage(plan, mine, 'mine', 0, scale);
+  const near = plan.shore + 0.7;
+  const measured = layMessage(plan, mine, 'mine', near, scale);
   const top = plan.shore + 0.215 + measured.half[1] * 2;
-  const asked = layMessage(plan, ASKED[shape], 'theirs', 0, scale);
+  const asked = layMessage(plan, ASKED[shape], 'theirs', near, scale);
   const over = top + (plan.aspect < STACKED ? 0.1 : 0.055) + asked.half[1] * 2;
   return {
     mine: layMessage(plan, mine, 'mine', top, scale),
@@ -243,13 +249,15 @@ function foot(at: readonly [number, number], size: number, side: number): Mark[]
 
 export interface Events {
   press(mark: Mark): void;
-  /** Sends a wave that runs `reach` metres up from the still sea. */
-  wave(reach: number): void;
+  /** Sends a wave that runs `reach` metres up from the still sea, the story's own or a visitor's. */
+  wave(reach: number, told: boolean): void;
   /** The finger moved over the sand, for the sound of it. */
   scratch(speed: number): void;
   /** The reply is written, down to its full stop. */
   written(): void;
   crab(): void;
+  /** A visitor took over from the story. */
+  visit(): void;
   /** A telling began, the first or the next day's. */
   day(first: boolean): void;
 }
@@ -312,6 +320,7 @@ export function createTeller(thread: () => Thread, events: Events) {
       if (idle >= PATIENCE) {
         visitorNext = Math.min(2.2, visitorNext);
         visitorWave = 0;
+        events.visit();
       }
       idle = 0;
     },
@@ -330,16 +339,19 @@ export function createTeller(thread: () => Thread, events: Events) {
 
     step(dt: number) {
       if (idle < PATIENCE) {
-        // A sentence begun is finished, for the visitor to save
-        follow(dt, false);
+        // A thread begun is finished, for the visitor to save
+        if (time < SCRIPT.written) {
+          time += dt;
+          tell(dt, false);
+        } else follow(dt, false);
         const before = idle;
         idle += dt;
         visitorNext -= dt;
-        if (visitorNext <= 0 && idle < CLEARING) {
-          events.wave(VISITOR.reaches[visitorWave++ % VISITOR.reaches.length]!);
+        if (visitorNext <= 0 && idle < CLEARING - 1.5) {
+          events.wave(VISITOR.reaches[visitorWave++ % VISITOR.reaches.length]!, false);
           visitorNext = VISITOR.every;
         }
-        if (before < CLEARING && idle >= CLEARING) events.wave(SCRIPT.waves.at(-1)!.reach);
+        if (before < CLEARING && idle >= CLEARING) events.wave(SCRIPT.waves.at(-1)!.reach, true);
         if (idle >= PATIENCE) {
           restart();
           events.day(false);
@@ -349,9 +361,9 @@ export function createTeller(thread: () => Thread, events: Events) {
       time += dt;
       tell(dt, false);
       // Waves that run farther take longer to come and go
-      const pace = Math.sqrt(thread().farther);
+      const pace = Math.min(SLOWEST, Math.sqrt(thread().farther));
       const paced = (at: number) => SCRIPT.opening + (at - SCRIPT.opening) * pace;
-      for (const { at, reach } of SCRIPT.waves) if (passed(paced(at), dt)) events.wave(reach);
+      for (const { at, reach } of SCRIPT.waves) if (passed(paced(at), dt)) events.wave(reach, true);
       if (passed(paced(SCRIPT.crab), dt)) events.crab();
       if (time >= paced(SCRIPT.end)) {
         restart();

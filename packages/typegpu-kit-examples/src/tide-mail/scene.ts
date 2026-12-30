@@ -33,7 +33,7 @@ type Hand = 'write' | 'wall' | 'dig';
 /** What each way to touch the sand does: half the width it presses, and how deep or high. */
 const HANDS = {
   write: { radius: 0.0105, depth: 0.0132, kind: KIND.groove },
-  wall: { radius: 0.05, depth: 0.062, kind: KIND.wall },
+  wall: { radius: 0.054, depth: 0.068, kind: KIND.wall },
   dig: { radius: 0.03, depth: 0.022, kind: KIND.groove },
 } as const;
 
@@ -61,7 +61,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     sound: true,
   };
 
-  const sim = clock.fixedStep({ step: STEP });
+  const sim = clock.fixedStep({ step: STEP, maxSteps: 2 });
   const beach = createBeach(root);
   const bakes = createBakes(root);
   const evening = createEvening(root, bakes);
@@ -101,16 +101,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let scratch = 0;
   const errand = createErrand({
     press: (mark) => strokes.add(mark),
-    taken: () => chrome.deliver(),
   });
   const teller = createTeller(() => thread, {
     press: (mark) => strokes.add(mark),
-    wave(to) {
+    wave(to, told) {
       reach = to * values.sea * thread.farther;
       since = 0;
       phase += 1.9;
-      chrome.wave();
+      if (told) chrome.wave();
+      else chrome.spare();
     },
+    visit: () => chrome.visit(),
     scratch: () => (scratch = 0.55),
     written() {
       errand.place(thread.mine.stop);
@@ -140,7 +141,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   /** Keeps the sand through a small change of shape, as when a phone's address bar folds away. */
   const refit = () => {
-    if (Math.abs(Math.log(surface.width / surface.height / plan.aspect)) > 0.25) return begin();
+    if (Math.abs(Math.log(surface.width / surface.height / plan.aspect)) > 0.12) return begin();
     plan = reframe(plan, surface);
     beach.uniform.write(plan.uniform);
     chrome.fit(plan, thread);
@@ -184,6 +185,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       sand.step(pass);
       sea.step(pass, sand.standing);
     }
+    sand.light(pass);
+    chrome.gauge(pass, sand.standing);
     pass.end();
     fresh = 0;
   };
@@ -197,6 +200,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   });
   let last: readonly [number, number] | undefined;
   const pointing: Pointing = {
+    press(x, y) {
+      pointing.drag!(x, y, true);
+      pointing.end!();
+    },
     drag(x, y, start) {
       const at = plan.groundAt(x, y);
       if (start) {
@@ -265,13 +272,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         scratch,
         crab: errand.clicks,
       });
-      const pass = frame.encoder.beginComputePass();
-      sand.light(pass);
-      pass.end();
 
       shore.update();
       crab.state.write(errand.state);
-      chrome.update(frame.dt);
+      chrome.update(frame.dt, errand.carrier && plan.pictureAt(...errand.carrier));
       picture.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));

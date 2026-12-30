@@ -10,6 +10,8 @@ import { DRIFT, floating, type Sea } from './sea.ts';
 const DRY = d.vec3f(0.66, 0.43, 0.27);
 const WET = d.vec3f(0.066, 0.041, 0.037);
 const FOAM = d.vec3f(0.92, 0.88, 0.84);
+/** Light that comes through a wave. */
+const GLASS = d.vec3f(0.01, 0.1, 0.095);
 const SILT = d.vec3f(0.34, 0.22, 0.14);
 /** How fast water takes red, green and blue from light, per metre, exaggerated for its depth. */
 const ABSORB = d.vec3f(42, 10, 8);
@@ -95,7 +97,9 @@ export function createShore(options: {
     const normal = std.normalize(d.vec3f(-slope.x, -slope.y - SLOPE, 1));
     const shade = 1 + (grain.z - 0.5) * 1.5 * (1 - state.w * 0.35);
     const albedo = std.mix(DRY, WET, wet) * shade * (1 - state.w * 0.2 * (1 - wet));
-    const facing = std.saturate(std.dot(normal, evening.uniform.$.sun));
+    // Damp sand scatters, so a slope that faces the low sun never burns out
+    const straight = std.saturate(std.dot(normal, evening.uniform.$.sun));
+    const facing = (1.14 * straight) / (1 + 0.5 * straight);
     const spark = grain.w * sun * (1 - wet) * 1.6;
     // Light the lit sand throws back up warms the shade beside it
     const bounced =
@@ -160,7 +164,7 @@ export function createShore(options: {
 
     // Letters and moats, which hold still water and stay clear of foam
     const dent = std.max(
-      std.smoothstep(0.002, -0.004, state.x),
+      std.smoothstep(-0.0005, -0.004, state.x),
       std.smoothstep(0.985, 0.9, relief.y),
     );
     const hollow = dent * std.saturate(beach.bed(p) * 160);
@@ -187,7 +191,7 @@ export function createShore(options: {
       const lip = 0.5 * std.exp(-depth / 0.0008) * std.smoothstep(0.03, 0.3, steep);
       const rounded = (inward / std.max(steep, 1e-4)) * lip;
       // The level counts from the still sea past the shore, and from the sloping bed above it
-      const land = std.saturate(0.5 + beach.bed(p) / (SLOPE * wide * 2));
+      const land = beach.landed(p);
       const tilt = slope + ripple * lively + rounded + d.vec2f(0, SLOPE * land);
       const normal = std.normalize(d.vec3f(-tilt.x, -tilt.y, 1));
 
@@ -205,7 +209,8 @@ export function createShore(options: {
         floorLight.zw * 0.6,
         sun,
         0.4 + 0.6 * floorLight.y,
-        d.f32(1),
+        // Running water is full of light, and only a still film lets its sand look dark
+        std.mix(d.f32(0.97), d.f32(0.74), std.smoothstep(0.004, 0.02, depth)),
       );
       // The ripples gather sunlight into threads on the sand
       // Two sizes across each other hide that each repeats
@@ -214,16 +219,20 @@ export function createShore(options: {
         d.vec2f(under.x * 18 - under.y * 16, under.x * 16 + under.y * 18) + ripple * 0.2;
       const caustic =
         std.min(threads(along, time), threads(crossed, time * 0.8)) *
-        std.saturate(depth * 130 - 0.12);
+        std.saturate(depth * 60 - 0.2);
       seen *= 1 + caustic * std.exp(-depth * 22) * 5 * (0.2 + 0.8 * floorLight.x);
       const light = evening.uniform.$.sunlight * 0.12 + evening.uniform.$.skylight;
       seen *= std.exp(ABSORB * -depth);
       seen += evening.uniform.$.deep * light * (1 - std.exp(-depth * 24));
-      const murky = foam.y * (1 - std.exp(-depth * 90)) * 0.09;
+      // The low sun shines through the face that a wave turns away from it
+      const face = std.dot(slope + d.vec2f(0, SLOPE * land), evening.uniform.$.sun.xy);
+      const away = std.saturate((face - 0.034) * 3.4);
+      seen += GLASS * evening.uniform.$.sunlight * away * std.saturate(depth * 50);
+      const murky = foam.y * (1 - std.exp(-depth * 90)) * 0.05;
       seen = std.mix(seen, SILT * light * 1.3, murky);
 
       // A thin film over open sand mirrors no less than the wet sand it leaves
-      const thin = 1 - std.smoothstep(0.003, 0.015, depth);
+      const thin = 1 - std.smoothstep(0.006, 0.032, depth);
       seen = std.mix(seen, film, sheen * thin * (1 - hollow));
       const facing = std.saturate(std.dot(normal, toEye));
       // Only water that stands still in a hollow turns into a mirror; a film shows its sand

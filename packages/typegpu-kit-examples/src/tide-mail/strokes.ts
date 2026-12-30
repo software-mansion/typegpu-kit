@@ -9,6 +9,8 @@ import type { BeachParts } from './beach.ts';
 
 /** Heights are stored over this, so that 0 means nothing pressed there. */
 export const LIFT = 0.1;
+/** The same for pads and walls, small so that half floats hold a pad's slope without steps. */
+export const REST = 0.007;
 /** The most marks one frame presses, enough for a whole thread. */
 const MOST = 4096;
 
@@ -134,17 +136,17 @@ export function createStrokes(
       const flat = std.smoothstep(0.008, -0.004, far);
       return d.vec4f(
         cut,
-        std.select(d.f32(0), LIFT + mark.level + (mark.a.y - p.y) * mark.lean, flat > 0),
+        std.select(d.f32(0), REST + mark.level + (mark.a.y - p.y) * mark.lean, flat > 0),
         flat,
       );
     }
     const far = segment(p, mark.a, mark.b) / mark.radius + crumb * 0.085;
     if (mark.kind === KIND.wall) {
       // Heaped by hand: lumps along it, and a foot that has slid
-      const heap = perlin2d.sample(p * 17) * 0.24 + perlin2d.sample(askew * 29) * 0.07;
-      const near = std.max(0, far + heap);
-      const height = mark.level + mark.depth * (1 + heap) * std.exp(-near * near * 1.6);
-      return d.vec4f(0, 0, std.select(d.f32(0), LIFT + height, far < 2), 0);
+      const heap = perlin2d.sample(p * 13) * 0.2 + perlin2d.sample(askew * 29) * 0.09;
+      const near = std.max(0, far + heap * 0.8);
+      const height = mark.level + mark.depth * (1 + heap) * std.exp(-near * near * 1.5);
+      return d.vec4f(0, 0, std.select(d.f32(0), REST + height, far < 2.2), 0);
     }
     const ridge = std.select(std.min(mark.depth * 0.42, 0.0052), d.f32(0), mark.kind === KIND.dent);
     const cut = groove(std.max(far, 0), mark.level, mark.depth, ridge * (1 + crumb * 0.8));
