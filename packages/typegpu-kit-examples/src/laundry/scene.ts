@@ -70,7 +70,7 @@ export async function createScene(
   const noise = perlin2d.staticCache({ root, size: d.vec2u(128) });
   const wind = createWind(root);
   const cloth = createCloth(root, { pieces: PIECES, pattern, wind });
-  const sound = createSound();
+  const sound = root.add(createSound());
   const washing = createWashing(cloth, pattern, layout, sound);
   const font = text.font(root, options.font);
   const prints = createPrints(root, font);
@@ -240,7 +240,6 @@ export async function createScene(
   return {
     settings,
     pointing,
-    destroy: () => sound.destroy(),
 
     frame(frame: Frame) {
       time += frame.dt;
@@ -248,6 +247,7 @@ export async function createScene(
       if (next !== layout) {
         layout = next;
         washing.arrange(next);
+        if (values.quiet) washing.takeIn();
         settled = false;
         arrange();
       }
@@ -277,7 +277,7 @@ export async function createScene(
         toward: d.vec3f(...(day.ray.direction as [number, number, number])),
         walls: layout.walls - 0.08,
       });
-      fabric.write(time);
+      fabric.write(time, day.mood.spinner);
       drops.write(washing.garments.map((g) => (g.state === 'away' ? 0 : g.wet)));
       fittings.write();
       const { bird, awake } = day.mood;

@@ -17,7 +17,7 @@ const INDOORS = 1.15;
 const HAUL = 3.1;
 const FAR = -500;
 /** How far to the left of the camera the last piece of a gust passes, in metres. */
-const PASSING = 1.15;
+const PASSING = 0.85;
 /** How far the cloth's edge stands above its line, in metres. */
 const ABOVE = 0.03;
 
@@ -75,6 +75,20 @@ const setState = (g: Garment, state: State) => {
   g.since = 0;
 };
 
+/** How a flying piece lies: facing the street, rolling as it goes. */
+const lieOf = (g: Garment, i: number) => {
+  const t = g.since;
+  const lens = g.way === 'lens';
+  const roll = lens ? 0.3 + t * 0.12 : g.side * (0.25 + t * 0.35) + Math.sin(i * 2.4) * 0.3;
+  const turn = lens ? -0.2 : Math.sin(t * 2.2 + i) * 0.45;
+  const tilt = lens ? -0.35 : -0.25 + Math.sin(t * 1.7 + i * 2) * 0.3;
+  const [cr, sr] = [Math.cos(roll), Math.sin(roll)];
+  return {
+    right: d.vec3f(cr * Math.cos(turn), sr, -cr * Math.sin(turn)),
+    up: d.vec3f(-sr, cr * Math.cos(tilt), Math.sin(tilt)),
+  };
+};
+
 export function createWashing(cloth: Cloth, pattern: Pattern, layout: Layout, events: Events) {
   let arranged = layout;
   let ropes = createRopes(layout.ropes);
@@ -129,10 +143,15 @@ export function createWashing(cloth: Cloth, pattern: Pattern, layout: Layout, ev
     if (peg.holds === 0) return;
     peg.holds = 0;
     ropes.knock(g.rope, peg.position.x, -0.5, 0.2);
+    const first = g.popping.length === PIECES[garments.indexOf(g)]!.pegs.length - 1;
     events.pop(peg.position.x / arranged.walls);
     loose.push({
       at: d.vec3f(peg.position),
-      speed: d.vec3f(g.side * 0.8 + Math.sin(k * 3 + g.first) * 0.9, 2.6 + (k % 2), 1.4),
+      speed: d.vec3f(
+        g.side * 0.8 + Math.sin(k * 3 + g.first) * 0.9,
+        2.6 + (k % 2),
+        first ? 3.1 : 1.3,
+      ),
       turn: 0,
       left: 1.6,
     });
@@ -224,7 +243,10 @@ export function createWashing(cloth: Cloth, pattern: Pattern, layout: Layout, ev
           g.speed += (Math.sign(left) * most - g.speed) * Math.min(dt * 11, 1);
           const moving = Math.abs(left) > 0.03;
           g.x += g.speed * dt;
-          if (moving && Math.abs(g.goal - g.x) <= 0.03) events.land(g.x / arranged.walls, g.wet);
+          if (moving && Math.abs(g.goal - g.x) <= 0.03) {
+            events.land(g.x / arranged.walls, g.wet);
+            ropes.knock(g.rope, g.x, 0.5 + g.wet, 0);
+          }
           g.wet = Math.max(g.wet - dt / DRYING, 0);
           if (g.x < -arranged.walls - INDOORS - 0.9 && g.goal < g.x + 0.1) washing.vanish(i);
         }
@@ -290,6 +312,7 @@ export function createWashing(cloth: Cloth, pattern: Pattern, layout: Layout, ev
             fresh,
             gravity: g.state === 'away' ? 0 : flying ? 0.25 : 1,
             carry: flying ? carryOf(g, i, eye) : d.vec4f(),
+            ...lieOf(g, i),
             slack: piece.slack,
             sail: g.state === 'away' ? 0 : (piece.layers === 2 ? (flying ? 0.5 : 1.1) : 1.7) / heft,
             drag: g.state === 'away' ? 20 : 0.35 / heft + 0.12,
@@ -312,16 +335,16 @@ export function createWashing(cloth: Cloth, pattern: Pattern, layout: Layout, ev
     const from = arranged.places[i]![1];
     if (g.way === 'lens') {
       // Past the camera's shoulder, close enough to feel, leaving the street in sight
-      const rise = 0.4 + Math.max(t - 0.55, 0) * 9;
+      const rise = 0.9 + Math.max(t - 0.6, 0) * 8;
       return d.vec4f((eye.x - PASSING - from) * 1.5, rise, 2.6 + t * 9, 6);
     }
     const spin = Math.sin(t * 5 + i * 2);
     // Up between the houses, then away over the roofs
     return d.vec4f(
       g.side * 0.7 - from * 0.45 + spin * 0.9,
-      2.7 + t * 1.7 + Math.cos(t * 4 + i) * 0.7,
-      -0.8 - t * 3.2,
-      2 + Math.min(t, 1) * 1.2,
+      1.9 + t * 1.5 + Math.cos(t * 4 + i) * 0.5,
+      -0.7 - t * 2.2,
+      3,
     );
   };
 

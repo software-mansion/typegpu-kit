@@ -220,7 +220,12 @@ export function createAnimals(pool: meshPool.MeshPool, street: Street) {
       const lift = mood.wind * 0.9;
       set.write(ids.tail, {
         position: [x - 0.345, y + 0.085, z],
-        rotation: [Math.sin(lift / 2), 0, Math.sin(swing / 2), Math.cos(swing / 2)],
+        rotation: [
+          Math.sin(lift / 2) * Math.cos(swing / 2),
+          -Math.sin(lift / 2) * Math.sin(swing / 2),
+          Math.cos(lift / 2) * Math.sin(swing / 2),
+          Math.cos(lift / 2) * Math.cos(swing / 2),
+        ],
       });
       const open = mood.awake;
       const [ex, ey] = [x + HEAD[0] + 0.048, y + HEAD[1] + 0.024];

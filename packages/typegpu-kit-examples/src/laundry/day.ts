@@ -13,7 +13,12 @@ const SHEET = 2;
 const SOCK = 4;
 /** Seconds of the day that plays by itself, and when each part of it begins. */
 const DAY = 13.4;
-const AT = { swipe: 1.5, next: 1.95, gust: 4.7, haul: 8.1 };
+const AT = { swipe: 1.4, next: 2.1, gust: 4.8 };
+/**
+ * Seconds after a gust begins: the camera goes to the sock left behind, its spinner stalls, starts
+ * again and wakes the cat, and everything is hauled back.
+ */
+const CLEARED = { look: 2.05, stall: 2.6, start: 3.25, haul: 4.2 };
 /** Seconds without a touch before the day goes on by itself. */
 const REST = 6;
 /** Seconds a gust takes to build, to blow and to die down. */
@@ -36,7 +41,9 @@ export function createDay(options: { washing: Washing; wind: Wind; sound: Sound;
   let clock = 0;
   let untouched = REST + 1;
   let gusting = -1;
+  let cleared = -1;
   let scattered = 0;
+  let spinner = 0;
   let awake = 0;
   let glance = 0;
   let bird = { away: 0, x: 0, y: 0, z: 0 };
@@ -68,14 +75,14 @@ export function createDay(options: { washing: Washing; wind: Wind; sound: Sound;
   const gust = () => {
     if (gusting >= 0) return;
     gusting = 0;
-    scattered = 0;
+    cleared = 0;
     const { walls } = washing.layout;
     for (const [i, g] of garments.entries()) {
       if (g.state !== 'hung' || i === SOCK || i === held) continue;
       const across = (g.x + walls) / (walls * 2);
       const final = i === SHEET;
       const way: Way = final ? 'lens' : 'roofs';
-      washing.unpeg(i, 1, way, final ? 1.25 : 0.3 + across * 0.95, final ? 0.02 : 0.09);
+      washing.unpeg(i, 1, way, final ? 1.05 : 0.3 + across * 0.8, final ? 0.02 : 0.09);
     }
     startle();
   };
@@ -121,25 +128,45 @@ export function createDay(options: { washing: Washing; wind: Wind; sound: Sound;
     return found;
   };
 
+  /** What a swipe does, when the wind plays it: a tug at one shoulder, then peg by peg. */
+  const flick = () => {
+    const { rope, x } = garments[jersey]!;
+    const line = washing.ropes.at(rope, x);
+    wind.state.puffAt = d.vec3f(x - 0.3, line.y - 0.4, line.z);
+    puffed.x = 11;
+    puffed.y = 5;
+    puffed.z = 7;
+    washing.unpeg(jersey, 1, 'roofs', 0.12, 0.26);
+  };
+
   const go = (dt: number) => {
     untouched += dt;
     const before = clock;
     if (values.quiet !== quiet) {
       quiet = values.quiet;
+      cleared = -1;
       if (quiet) washing.takeIn();
       else haulAll(0);
+    }
+    if (cleared >= 0) {
+      const then = cleared;
+      cleared += dt;
+      if (then < CLEARED.start && cleared >= CLEARED.start) glance = 1.1;
+      if (cleared > CLEARED.haul) {
+        cleared = -1;
+        haulAll(0.55);
+      }
     }
     if (untouched > REST && !quiet) {
       const past = (at: number) => before < at && clock >= at;
       clock += dt;
-      if (past(AT.swipe) && isOut(jersey)) washing.unpeg(jersey, 1, 'roofs', 0, 0.2);
+      if (past(AT.swipe) && isOut(jersey)) flick();
       if (past(AT.next)) ring();
       if (past(AT.gust)) gust();
-      if (past(AT.haul)) haulAll(0.55);
       if (clock > DAY) clock = 0;
-    } else if (!quiet) {
+    } else if (!quiet && cleared < 0) {
       // While someone plays, what they swiped away comes back after a while
-      clock = AT.haul - 0.5;
+      clock = DAY - 5;
       returning = garments.some(
         (g, i) => i > NEXT && g.state === 'away' && !washing.layout.idle.includes(i),
       )
@@ -169,13 +196,12 @@ export function createDay(options: { washing: Washing; wind: Wind; sound: Sound;
     },
     get shot(): Shot {
       const { open, wide, sock } = washing.layout.shots;
+      if (cleared > CLEARED.look && isOut(SOCK)) return sock;
       if (untouched < REST) return wide;
-      if (clock < AT.swipe + 0.3 || clock > DAY - 1.6) return open;
-      if (clock > AT.gust + 2 && clock < AT.haul + 0.3) return sock;
-      return wide;
+      return clock < AT.swipe + 0.5 || clock > DAY - 1.6 ? open : wide;
     },
     get mood() {
-      return { awake, bird };
+      return { awake, bird, spinner };
     },
     begin() {
       for (const i of PIECES.keys()) if (i !== NEXT) washing.place(i);
@@ -279,9 +305,8 @@ export function createDay(options: { washing: Washing; wind: Wind; sound: Sound;
         wind.state.puff[axis] = puffed[axis];
       }
 
-      // The gust wakes the cat for a look at what is left
-      const since = untouched > REST ? clock - AT.gust : -1;
-      if (since > 2.3 && since < 3.4) glance = Math.max(glance, 0.1);
+      const stalled = cleared > CLEARED.stall && cleared < CLEARED.start;
+      spinner += stalled ? 0 : dt * (cleared > CLEARED.start ? 2.2 : 0.9);
       glance = Math.max(glance - dt, 0);
       awake += ((glance > 0 ? 1 : 0) - awake) * Math.min(dt * 9, 1);
       fly(dt);

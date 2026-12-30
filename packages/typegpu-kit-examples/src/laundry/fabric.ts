@@ -41,6 +41,8 @@ export function createFabric(
     .$usage('index');
   const looks = root.createUniform(d.arrayOf(Look, PIECES.length));
   const seconds = root.createUniform(d.f32);
+  /** Turns the sock's spinner has made. */
+  const spinner = root.createUniform(d.f32);
   const smooth = root.createSampler({
     magFilter: 'linear',
     minFilter: 'linear',
@@ -85,7 +87,7 @@ export function createFabric(
       const cell = std.floor(p * 5.4) + 0.5;
       const ring = std.length(cell) / 5.4;
       const on = std.step(0.66, ring) * std.step(ring, 1.06);
-      const turn = std.fract(std.atan2(cell.y, cell.x) / (Math.PI * 2) + seconds.$ * 0.9);
+      const turn = std.fract(std.atan2(cell.y, cell.x) / (Math.PI * 2) + spinner.$);
       return d.vec2f(on, std.floor(turn * 8) / 8);
     }
     if (cut === CUT.scarf) {
@@ -209,8 +211,9 @@ export function createFabric(
     drawing: passes.drawing({ ...shape, pixelOf: clothOf, alphaToCoverage: true, label: 'cloth' }),
     /** What casts the shadow: the same cloth, cut out of the depth alone. */
     caster: passes.drawing({ ...shape, cutout: isCut, only: 'depth', label: 'cloth shadow' }),
-    write(time: number) {
+    write(time: number, turns: number) {
       seconds.write(time);
+      spinner.write(turns % 1);
       looks.write(
         PIECES.map(({ width, height, thin, cut, layers }, i) => ({
           width,

@@ -27,6 +27,9 @@ export const Motion = d.struct({
   drag: d.f32,
   /** How hard the air in a sewn piece pushes its layers apart, in metres per second squared. */
   puff: d.f32,
+  /** The way a piece in the air lies: along its width, and up its height. */
+  right: d.vec3f,
+  up: d.vec3f,
   /** The particle at its middle. */
   middle: d.u32,
   /** 1 while it passes through a window. */

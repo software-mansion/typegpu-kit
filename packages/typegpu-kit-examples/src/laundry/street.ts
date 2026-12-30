@@ -4,7 +4,7 @@
 import { instances, type meshPool } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import { mulberry32 } from 'math/random';
-import { type d, type TgpuRoot } from 'typegpu';
+import { d, type TgpuRoot } from 'typegpu';
 import { hexToLinearRgb } from './colours.ts';
 import { FINISH, Stone } from './stone.ts';
 
@@ -36,7 +36,7 @@ const LEFT: readonly House[] = [
   { from: -14, to: -22, back: 0.3, top: 5.4, coat: '#d9826a', shutters: '#2f7a66' },
 ];
 const RIGHT: readonly House[] = [
-  { from: 5, to: -3.1, back: 0, top: 4.0, coat: '#d96f5b', shutters: '#dfe8dc' },
+  { from: 5, to: -3.1, back: 0, top: 4.0, coat: '#86b9bd', shutters: '#f1ead6' },
   { from: -3.1, to: -7.4, back: 0.45, top: 2.75, coat: '#f2c777', shutters: '#2d6f8e' },
   { from: -7.4, to: -13, back: 0.1, top: 2.7, coat: '#e79a57', shutters: '#2f7a66' },
   { from: -13, to: -22, back: 0.5, top: 3.3, coat: '#efc9a4', shutters: '#a3463a' },
@@ -61,9 +61,9 @@ type Doors = readonly (readonly [y: number, z: number])[];
 
 /** Where bougainvillea grows: its middle along the street, its top, how far it hangs, its leaves. */
 const BUSHES = [
-  [-2.6, 4.05, 2.4, 900],
-  [-1.3, 4.05, 0.8, 380],
-  [0.35, 4.0, 2.5, 500],
+  [-2.6, 4.05, 2.4, 1500],
+  [-1.3, 4.05, 0.8, 600],
+  [0.35, 4.0, 2.5, 900],
 ] as const;
 /** Patches of flowers among the leaves. */
 const patch = (y: number, z: number) => Math.sin(y * 5.1 + z * 3) * Math.sin(z * 7.3) * 0.5 + 0.5;
@@ -79,8 +79,9 @@ export function createStreet(root: TgpuRoot, { pool, doors }: StreetOptions) {
   const random = () => mulberry32.sample(seed);
   const box = pool.add(meshes.box({ width: 1, height: 1, depth: 1 }));
   const rod = pool.add(meshes.cylinder({ radius: 0.5, height: 1, radialSegments: 14 }));
+  const petals = pool.add(meshes.icosphere({ radius: 0.5, segments: 1 }));
   const ball = pool.add(meshes.icosphere({ radius: 0.5, segments: 3 }));
-  const set = instances.create(root, pool, { kind: Stone, capacity: 6400 });
+  const set = instances.create(root, pool, { kind: Stone, capacity: 8000 });
   type Model = typeof box;
 
   /** What moves with a wall as the street gets wider: its id, side and distance past the wall. */
@@ -127,7 +128,7 @@ export function createStreet(root: TgpuRoot, { pool, doors }: StreetOptions) {
   const sprig = (side: number, at: Vec3, size: number, paint: d.v3f) => {
     const [a, b, c, e] = [random() - 0.5, random() - 0.5, random() - 0.5, random() - 0.5];
     const long = Math.hypot(a, b, c, e);
-    add(ball, side, at, [0.1 * size, 0.016, 0.075 * size], paint, FINISH.leaf, [
+    add(petals, side, at, [0.1 * size, 0.022, 0.075 * size], paint, FINISH.leaf, [
       a / long,
       b / long,
       c / long,
@@ -270,7 +271,10 @@ export function createStreet(root: TgpuRoot, { pool, doors }: StreetOptions) {
       ];
       const colours = patch(at[1], at[2]) + random() * 0.8 > 0.55 ? BRACTS : LEAVES;
       const paint = colours[Math.floor(random() * colours.length)]!;
-      sprig(1, at, 0.7 + random() * 0.6, paint);
+      // Deeper in the bush it is darker
+      const shade = 0.45 + 0.75 * Math.min(-at[0] / 0.28, 1) + random() * 0.15;
+      const deep = d.vec3f(paint.x * shade, paint.y * shade, paint.z * shade);
+      sprig(1, at, 0.5 + random() * 0.4, deep);
     }
   }
 

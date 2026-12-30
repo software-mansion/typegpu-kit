@@ -108,7 +108,7 @@ export function createSound(): Sound {
     land(side, wet) {
       if (!ready()) return;
       burst(260 - wet * 90, 0.8, voice(side, 0.5, 0.012, 0.22));
-      burst(1400, 0.7, voice(side, 0.1 * wet, 0.01, 0.16, 0.03));
+      if (wet > 0.01) burst(1400, 0.7, voice(side, 0.1 * wet, 0.01, 0.16, 0.03));
     },
     squeak(side, speed) {
       if (!ready() || context!.currentTime - squeaked < 0.23) return;

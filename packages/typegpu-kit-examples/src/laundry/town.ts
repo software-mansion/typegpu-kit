@@ -17,9 +17,13 @@ const COATS = ['#efc08a', '#e89c7c', '#f3d8ae', '#dcab93', '#f0bd7d', '#f6e7cf']
 const TILES = ['#c4643a', '#b5552f', '#d07a4a', '#a94f33'].map(rgb);
 const SHUTTERS = ['#2a7568', '#35618f', '#b2503f'].map(rgb);
 const TRIM = rgb('#f3e3c6');
+const CYPRESS = rgb('#1c6b45');
 const DARK = rgb('#3a2826');
 /** Turns a cylinder of three sides so one lies flat and its axis runs across the street. */
 const ACROSS: [number, number, number, number] = [0, 0, Math.SQRT1_2, Math.SQRT1_2];
+const UPRIGHT: [number, number, number, number] = [0, 0, 0, 1];
+const FACING: [number, number, number, number] = [Math.SQRT1_2, 0, 0, Math.SQRT1_2];
+const ALONG: [number, number, number, number] = [-Math.SQRT1_2, 0, 0, Math.SQRT1_2];
 /** Where the bell tower stands. */
 const TOWER = { x: -1.5, z: -33 };
 
@@ -36,12 +40,15 @@ export function createTown(pool: meshPool.MeshPool, street: Street, random: () =
       color: coat,
       finish: FINISH.plaster,
     });
-    // A prism on its side, its ridge across the street so that a slope of tiles faces it
-    const rise = deep * 0.4;
+    // A prism on its side, its ridge along the street or across it
+    const across = random() < 0.55;
+    const rise = (across ? deep : wide) * 0.4;
     set.add(gable, {
       position: [x, top + rise / 3, z],
-      rotation: ACROSS,
-      scale: [(rise * 2) / 3, wide * 1.06, (deep * 1.16) / Math.sqrt(3)],
+      rotation: across ? ACROSS : ALONG,
+      scale: across
+        ? [(rise * 2) / 3, wide * 1.06, (deep * 1.16) / Math.sqrt(3)]
+        : [(wide * 1.16) / Math.sqrt(3), deep * 1.08, (rise * 2) / 3],
       color: pick(TILES),
       finish: FINISH.roof,
     });
@@ -82,9 +89,29 @@ export function createTown(pool: meshPool.MeshPool, street: Street, random: () =
     }
   }
 
-  const part = (model: typeof box, y: number, scale: Vec3, coat: Rgb, dx = 0, dz = 0) => {
+  for (let i = 0; i < 26; i++) {
+    const high = 2.4 + random() * 1.8;
+    const wide = 0.7 + random() * 0.4;
+    set.add(ball, {
+      position: [random() * 18 - 9, -5.1 + high * 0.3, -21.4 - random() * 24],
+      scale: [wide, high, wide],
+      color: CYPRESS,
+      finish: FINISH.plaster,
+    });
+  }
+
+  const part = (
+    model: typeof box,
+    y: number,
+    scale: Vec3,
+    coat: Rgb,
+    dx = 0,
+    dz = 0,
+    rotation = UPRIGHT,
+  ) => {
     set.add(model, {
       position: [TOWER.x + dx, y, TOWER.z + dz],
+      rotation,
       scale: [...scale] as [number, number, number],
       color: coat,
       finish: FINISH.plaster,
@@ -93,8 +120,12 @@ export function createTown(pool: meshPool.MeshPool, street: Street, random: () =
   const STONE = rgb('#f1cf9b');
   part(box, -0.5, [2.1, 14, 2.1], STONE);
   for (const y of [2.2, 6.6]) part(box, y, [2.4, 0.22, 2.4], TRIM);
-  part(box, 4.6, [0.62, 1.7, 0.1], DARK, 0, 1.03);
-  part(rod, 5.45, [0.62, 0.1, 0.62], DARK, 0, 0.8);
+  // The clock, at two minutes past six
+  part(rod, 3.3, [1.5, 0.08, 1.5], DARK, 0, 1.04, FACING);
+  part(rod, 3.3, [1.34, 0.12, 1.34], TRIM, 0, 1.05, FACING);
+  part(box, 3.05, [0.08, 0.5, 0.05], DARK, 0, 1.12);
+  part(box, 3.58, [0.06, 0.58, 0.05], DARK, 0.03, 1.12);
+  part(box, 5.4, [0.5, 1.2, 0.1], DARK, 0, 1.03);
   for (const x of [-1, 1]) {
     for (const z of [-1, 1]) part(box, 7.6, [0.42, 1.9, 0.42], STONE, x * 0.82, z * 0.82);
   }

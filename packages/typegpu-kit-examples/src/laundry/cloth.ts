@@ -21,7 +21,7 @@ const FASTEST = 16;
 const GRIP = 0.09;
 const GRAVITY = 9.8;
 /** How fast a piece carried off by the wind opens, per second. */
-const SPREAD = 2.4;
+const SPREAD = 4;
 
 const Span = tgpu.bindGroupLayout({ span: { uniform: d.vec2u } });
 
@@ -152,8 +152,10 @@ export function createCloth(
     // The push grows with the square of the wind, as a sail's does, and stays stable at any speed
     v += n * (facing * (1 - std.exp(-motion.sail * std.abs(facing) * H)));
     v += rushing * (1 - std.exp(-motion.drag * H));
-    // The wind that takes a piece spreads it, so it sails rather than balls up
-    const spread = (here - middles.$[thread.piece].xyz) * SPREAD;
+    // The wind that takes a piece spreads it, so its message flies along rather than balls up
+    const off = thread.uv - threads.$[motion.middle].uv;
+    const lies = motion.right * off.x + motion.up * off.y;
+    const spread = (lies - (here - middles.$[thread.piece].xyz)) * SPREAD;
     v += (motion.carry.xyz + spread - v) * (1 - std.exp(-motion.carry.w * H));
     v += n * (thread.side * motion.puff * H);
     const worn = motion.origin + d.vec3f(thread.uv, 0) - here;

@@ -24,7 +24,7 @@ export const cover = (distance: number) => {
 /** A knitted stitch, a V: its shade in x and its height in y. */
 export const knit = (q: d.v2f) => {
   'use gpu';
-  const x = std.abs(q.x - 0.5);
+  const x = std.abs(std.fract(q.x) - 0.5);
   const y = std.fract(q.y + x * 1.1);
   const leg = std.abs(x - 0.25) / 0.25;
   const round = std.saturate(1 - leg * leg);
@@ -40,6 +40,7 @@ const heart = (p: d.v2f) => {
   return std.min(body, tip);
 };
 
+const MINT = hexToLinearRgb('#a9dccb');
 const YELLOW = hexToLinearRgb('#ffc22e');
 export const CREAM = hexToLinearRgb('#fdf3df');
 const BLUE = hexToLinearRgb('#17306b');
@@ -91,7 +92,7 @@ export const towelDye = (uv: d.v2f) => {
   const loops = 0.88 + grain(uv * 130) * 0.2;
   const v = -uv.y;
   let dye = std.select(WHITE, SEA, std.fract(uv.x / 0.172 + 0.25) < 0.5);
-  const block = box(uv + d.vec2f(0, 0.63), d.vec2f(0.4, 0.23), 0.02);
+  const block = box(uv + d.vec2f(0, 0.47), d.vec2f(0.4, 0.23), 0.02);
   dye = std.mix(dye, CORAL, cover(block));
   const bands = std.min(std.abs(v - 0.12), std.abs(v - 1.18)) - 0.02;
   dye = std.mix(dye, CORAL, cover(bands));
@@ -122,7 +123,7 @@ export const linenDye = (uv: d.v2f, piece: number) => {
     return d.vec4f(std.mix(WHITE, RED, check * 0.42), 0.1);
   }
   if (piece === 9) {
-    return d.vec4f(YELLOW * 1, 0.1);
+    return d.vec4f(MINT * 1, 0.1);
   }
   if (piece === 10) {
     return d.vec4f(std.mix(WHITE, SEA, stripe), 0.1);

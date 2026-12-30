@@ -49,15 +49,15 @@ const jersey = (piece: number): readonly Print[] => [
 const LABELS = [
   { piece: 2, at: [-0.62, -1.19], size: 2.3, words: 'NONNA 2 min', hue: '#d64a3a' },
   { piece: 3, at: [-0.055, -0.068], size: 1.45, words: 'DIARY now', hue: '#2f7de1' },
-  { piece: 6, at: [-0.08, -1.05], size: 1.95, words: 'LIDO now', hue: '#f2784b' },
+  { piece: 6, at: [-0.08, -0.86], size: 1.95, words: 'LIDO now', hue: '#f2784b' },
   { piece: 7, at: [-0.07, -0.6], size: 1.75, words: 'SNOOZY 7:10', hue: '#6a5acd' },
 ] as const;
 
 const PRINTS: readonly Print[] = [
   { piece: 3, words: 'DAILY BRIEF', at: [0, -0.2], em: 0.098, color: '#c22a2f', tracking: 0.01 },
   { piece: 3, words: 'IN 5 MIN', at: [0, -0.305], em: 0.08, color: '#c22a2f', tracking: 0.03 },
-  { piece: 6, words: 'RESERVED', at: [0, -0.52], em: 0.142, color: '#ffffff', tracking: 0.02 },
-  { piece: 6, words: '06:02', at: [0, -0.72], em: 0.25, color: '#ffffff' },
+  { piece: 6, words: 'RESERVED', at: [0, -0.36], em: 0.142, color: '#ffffff', tracking: 0.02 },
+  { piece: 6, words: '06:02', at: [0, -0.56], em: 0.25, color: '#ffffff' },
   { piece: 7, words: '4h 12m', at: [0, -0.27], em: 0.215, color: '#4b3f9e', tracking: -0.01 },
   { piece: 7, words: 'NEW LOW', at: [0, -0.45], em: 0.09, color: '#4b3f9e', tracking: 0.18 },
   ...LABELS.map(({ piece, at: [u, v], size, words }): Print => {

@@ -124,7 +124,11 @@ export function createFittings(
       color: [0.02, 0.022, 0.026],
     });
     write(i, sign.words);
-    return { sign, rim: plate(0.05, WHITE), face: plate(0.02, BLUE), bar };
+    const hooks = [-1, 1].map((end) => ({
+      end,
+      id: set.add(rod, { scale: [0.012, 0.09, 0.012], color: [0.02, 0.022, 0.026] }),
+    }));
+    return { sign, hooks, rim: plate(0.05, WHITE), face: plate(0.02, BLUE), bar };
   });
 
   return {
@@ -140,11 +144,15 @@ export function createFittings(
     hangSigns({ x, y, z }: Layout['signs']) {
       lettering.labels.patch(
         Object.fromEntries(
-          hung.map(({ sign, rim, face, bar }, i) => {
+          hung.map(({ sign, hooks, rim, face, bar }, i) => {
             const at = sign.side * x;
             set.write(rim, { position: [at, y, z] });
             set.write(face, { position: [at, y, z + 0.004] });
             set.write(bar, { position: [at + sign.side * 0.25, y + sign.height / 2 + 0.09, z] });
+            for (const { end, id } of hooks) {
+              const across = at + end * sign.width * 0.4;
+              set.write(id, { position: [across, y + sign.height / 2 + 0.055, z] });
+            }
             return [i, { position: d.vec3f(at, y, z + 0.022), color: d.vec4f(WHITE, 1) }];
           }),
         ),

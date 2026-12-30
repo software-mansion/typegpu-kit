@@ -91,6 +91,8 @@ export function tailor(pieces: readonly Piece[]): Pattern {
     const across = width / (columns - 1);
     const down = height / (rows - 1);
     const place = (x: number, y: number) => [x * across - width / 2, -y * down] as const;
+    // Coarse cloth has no particle within a jaw's width
+    const hold = Math.max(JAW, spacing * 0.8);
     const grids: Int32Array[] = [];
     const start = particles.length;
 
@@ -114,7 +116,7 @@ export function tailor(pieces: readonly Piece[]): Pattern {
           const self = at(x, y);
           if (self < 0) continue;
           const [u, v] = place(x, y);
-          const held = piece.pegs.findIndex(([pu, pv]) => Math.hypot(u - pu, v - pv) < JAW);
+          const held = piece.pegs.findIndex(([pu, pv]) => Math.hypot(u - pu, v - pv) < hold);
           const or = (i: number) => (i < 0 ? self : i);
           particles.push({
             uv: [u, v],
