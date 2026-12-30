@@ -14,10 +14,13 @@ const REACH = BEAD * 12.5;
 /** The distance two dots keep, as a share of `REACH`. */
 const NEAR = 0.155;
 /** Pull at a taste of 1 and push of two dots on top of each other. */
-const PULL = 1.6;
+const PULL = 2.1;
 const PUSH = 15;
 /** Neighbours at which pulls start to share, so that bodies keep their dots side by side. */
 const FULL = 20;
+/** Neighbours at which pulls weaken further, and at which they stop, so that no body is crushed. */
+const PACKED = 190;
+const CRUSHED = 460;
 /** Seconds in which drag halves a dot's speed. */
 const HALVING = 0.045;
 /** The same for a dot just thrown from its badge. */
@@ -228,7 +231,9 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
     }
     // A dot just thrown flies over everything before it feels anything
     const awake = std.smoothstep(0.15, 0.5, dot.tint + will.$.alone);
-    push += pull * PULL * (FULL / std.max(FULL, d.f32(close))) * will.$.energy * awake;
+    const crowd = d.f32(close);
+    const share = (FULL / std.max(FULL, crowd)) * std.smoothstep(CRUSHED, PACKED, crowd);
+    push += pull * PULL * share * will.$.energy * awake;
 
     // A finger feeds them or frightens them
     const finger = will.$.finger - dot.position;
@@ -289,7 +294,7 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
     if (will.$.alone + will.$.colony > 0) dot.tint = BORN;
     else dot.tint = std.min(1, dot.tint + STEP * (0.5 + 0.7 * randf.sample()));
     dots.$[i] = Dot(dot);
-    std.atomicMax(tally.$.crowd, (d.u32(d.f32(std.min(close, 400)) * awake) << 13) | i);
+    std.atomicMax(tally.$.crowd, (d.u32(std.min(crowd, 400) * awake) << 13) | i);
   });
 
   /** Splits every living dot in two. */
@@ -333,7 +338,7 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
     const sum = d.vec2f(d.f32(std.atomicLoad(tally.$.x)), d.f32(std.atomicLoad(tally.$.y)));
     eye.mass = std.mix(eye.mass, mass, 0.06);
     const best = std.atomicLoad(tally.$.crowd);
-    const crowd = d.f32(best >>> 13);
+    const most = d.f32(best >>> 13);
     const settled = mass > FEWEST && will.$.reading + will.$.colony === 0;
     if (will.$.alone > 0) {
       // The last dot has a face of its own
@@ -341,14 +346,14 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
       eye.position = d.vec2f(last.position);
       if (last.size > GIANT * 0.7) eye.open = std.min(1, eye.open + 0.06);
       else eye.open = 0;
-    } else if (settled && mass > crowd * 0.5) {
+    } else if (settled && mass > most * 0.5) {
       const move = (sum / FIXED / mass) * 0.12;
       eye.velocity = std.mix(eye.velocity, move, 0.2);
       eye.position += eye.velocity;
       eye.open = std.min(1, eye.open + 0.03);
     } else {
       eye.open = std.max(0, eye.open - 0.08);
-      if (eye.open === 0 && crowd > FEWEST) {
+      if (eye.open === 0 && most > FEWEST) {
         eye.position = d.vec2f(dots.$[best & 8191].position);
         eye.velocity = d.vec2f();
       }

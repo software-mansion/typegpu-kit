@@ -9,12 +9,12 @@ import { KINDS } from './species.ts';
 type Picture = TgpuTexture & SampledFlag;
 
 /** How firmly touching dots keep apart: they merge over about `ln 2 / FIRM` of a dot's height. */
-const FIRM = 6.5;
+const FIRM = 7.5;
 /** How far past its radius a dot's dome is drawn, so that domes merge. */
 const SPREAD = 1.36;
 /** The width of a badge's rounded edge, and how far it rises above the dots. */
 const BEVEL = BEAD * 2.1;
-const PROUD = 1.55;
+const PROUD = 1.4;
 /** The widest dome whose shape the light follows, in half dots. */
 const WIDEST = 3;
 /** A dot's soft shadow: its radius in dots, and how far it falls right and down. */
@@ -216,10 +216,12 @@ export function createSkin(
       if (cover <= 0) return d.vec4f(color, 1);
 
       const paint = sample.xyz / sample.w;
-      // On a dome of any size the normal leans by the root of what is missing from its height;
-      // between domes the slope says how much of that is left
+      // On a dome of any size the normal leans by the root of what is missing from its height.
+      // Where domes press into each other, the slope alone tells them apart
       const steep = std.length(slope);
-      const lean = std.min(std.sqrt(std.saturate(1 - height)), steep * BEAD * WIDEST * sharp.$.pixels);
+      const apart = steep * BEAD * sharp.$.pixels;
+      const whole = std.min(std.sqrt(std.saturate(1 - height)), apart * WIDEST);
+      const lean = std.max(whole, std.min(apart * 0.85, 0.92));
       const n = d.vec3f((slope / std.max(steep, 1e-5)) * -lean, std.sqrt(std.max(1 - lean * lean, 0)));
       const lit = std.max(std.dot(n, LIGHT), 0);
       const away = 1 - n.z;
@@ -228,8 +230,8 @@ export function createSkin(
       skin += paint * std.saturate(std.dot(n.xy, d.vec2f(0.5, 0.8))) * away * 0.55;
       // A window's reflection, crisp, and the wallpaper at grazing angles
       const mirror = n * 2 * n.z - d.vec3f(0, 0, 1);
-      const pane = std.abs(mirror.xy - d.vec2f(-0.44, -0.56)) - d.vec2f(0.24, 0.18);
-      const window = std.smoothstep(0.1, -0.05, std.max(pane.x, pane.y)) * std.smoothstep(0.62, 0.7, n.z);
+      const pane = std.length((mirror.xy - d.vec2f(-0.4, -0.58)) / d.vec2f(0.36, 0.27));
+      const window = std.smoothstep(1.1, 0.7, pane) * std.smoothstep(0.55, 0.7, n.z);
       skin += d.vec3f(1, 0.97, 0.94) * window * 0.72;
       skin = std.mix(skin, under, 0.22 * away * away);
       color = std.mix(color, skin, cover);
