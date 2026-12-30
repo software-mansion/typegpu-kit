@@ -94,6 +94,13 @@ export function createAudio() {
       }
     },
     empty: (now) => tone('sine', now, 1.1, 0.16, 220, 146.8).connect(master!),
+    out: (now) => {
+      hiss(now, 0.03, 0.5, 3000, 1800);
+      tone('sine', now, 0.5, 0.2, 130, 41).connect(master!);
+    },
+    burst: (now) => {
+      for (let k = 0; k < 9; k++) hiss(now + k * 0.055, 0.05, 0.3 - k * 0.028, 1900, 900);
+    },
     curtain: (now) => hiss(now, 0.55, 0.45, 900, 2400),
   };
 

@@ -28,8 +28,10 @@ export const Room = d.struct({
   exposure: d.f32,
   /** The rim's own light as the charge runs out. */
   ember: d.vec3f,
-  /** The spark of the plug going home, from 1 to 0. */
+  /** The plug's own light: a glimmer on its way, and 1 as it goes home. */
   spark: d.f32,
+  /** The whole rim's red pulse on the last per cent. */
+  alarm: d.f32,
   /** The number's paint, and how much of it glows by itself. */
   paint: d.vec4f,
   /** The number's corner on the wall, and its height. */

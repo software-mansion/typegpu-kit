@@ -80,6 +80,10 @@ export function createSurface(inside: Inside) {
       d.vec3f(0.13, 0.012, 0.008),
       std.smoothstep(edge.x, edge.y, hat) * shown,
     );
+    // Drapes tied to the sides
+    const drape = std.abs(pane.x) - 0.8 + 0.12 * std.sin((pane.y + 1) * 1.4);
+    const pleats = 0.75 + 0.25 * std.sin(pane.x * 44);
+    color = std.mix(color, d.vec3f(0.5, 0.2, 0.09) * pleats, std.smoothstep(-0.015, 0.015, drape));
     // A sash with its bar above everybody's head
     return color * std.smoothstep(0.02, 0.04, std.abs(pane.y - 0.78));
   };
@@ -133,8 +137,14 @@ export function createSurface(inside: Inside) {
       if (q.z > HALF.z - 0.03) {
         const pane = (q.xy - WINDOW) / PANE;
         if (std.max(std.abs(pane.x), std.abs(pane.y)) < 1) {
-          albedo = d.vec3f(0.02);
-          shine = 1;
+          const drape = std.abs(pane.x) - 0.8 + 0.12 * std.sin((pane.y + 1) * 1.4);
+          const bar = std.min(std.abs(pane.y - 0.78) - 0.03, -drape);
+          albedo = std.mix(
+            d.vec3f(0.02),
+            d.vec3f(0.62, 0.52, 0.4) * (0.75 + 0.25 * std.sin(pane.x * 44)),
+            std.smoothstep(-0.015, 0.015, drape),
+          );
+          shine = std.smoothstep(0.015, -0.015, -bar);
           glow = lamp * windowAt(pane);
         }
         const door = std.abs(q.xy - DOORWAY) - DOOR_HALF;
@@ -170,9 +180,11 @@ export function createSurface(inside: Inside) {
       normal = std.normalize(normal + d.vec3f(leaf, -leaf * 0.5, leaf * 0.6) * 0.9);
       through = 0.8;
     } else if (kind === JUMPER) {
-      albedo = d.vec3f(0.72, 0.075, 0.045);
+      albedo = d.vec3f(0.85, 0.085, 0.045);
+      through = 1;
     } else if (kind === SKIN) {
-      albedo = d.vec3f(0.6, 0.36, 0.24);
+      albedo = d.vec3f(0.7, 0.42, 0.28);
+      through = 0.6;
     }
 
     // Eyes lose colour in the dark, and blue last
@@ -189,10 +201,12 @@ export function createSurface(inside: Inside) {
     const direct = light * shadow * (std.max(facing, 0) * 0.42 + back);
     const ambient = skyLight(normal) * 1.5;
     const occluded = 0.45 + 0.55 * std.saturate(things(p + normal * 0.35).distance / 0.35);
-    let color = albedo * (direct + ambient * occluded) + glow;
+    // Somebody small has to be seen against the sun
+    const seen = std.select(d.f32(1), 2.2, kind === JUMPER || kind === SKIN);
+    let color = albedo * (direct + ambient * occluded * seen) + glow;
     const mirrored = std.reflect(ray, normal);
     const edge = std.pow(1 - std.saturate(-std.dot(ray, normal)), 4);
-    const rim = std.select(edge * 0.05, 0.12 + edge * 0.6, shine > 0.5);
+    const rim = std.select(edge * 0.05, 0.42 + edge * 0.5, shine > 0.5);
     color +=
       atmosphere.skyRadiance(
         std.normalize(d.vec3f(mirrored.x, std.abs(mirrored.y) + 0.05, mirrored.z)),

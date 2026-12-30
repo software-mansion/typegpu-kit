@@ -97,7 +97,7 @@ export function createRoom(root: Scope, options: RoomOptions) {
     }
     // The spark at the terminal as the plug goes home
     if (room.$.spark > 0.002) {
-      const away = c + d.vec3f(OUTER.x + 0.02, 0, 0.35) - p;
+      const away = room.$.plug + d.vec3f(-0.44, 0, 0.35) - p;
       const square = std.dot(away, away);
       const meets = std.saturate((std.dot(normal, away) / std.sqrt(square) + 0.2) / 1.2);
       sum += d.vec3f(1, 0.93, 0.8) * ((meets * room.$.spark * 5) / (square + 0.08));
@@ -274,6 +274,7 @@ export function createRoom(root: Scope, options: RoomOptions) {
   /** Looks into the glass: the picture, bent at the rim, and the light the rim carries. */
   const batteryAt = (p: d.v3f, ray: d.v3f) => {
     'use gpu';
+    const c = centre();
     const normal = glassNormal(p);
     const into = std.refract(ray, normal, 1 / 1.42);
     const t = (BACK - p.z) / std.min(into.z, -0.05);
@@ -298,16 +299,23 @@ export function createRoom(root: Scope, options: RoomOptions) {
     const core = std.exp(-((depth - 0.5) ** 2) * 26);
     const carried = pipe.$ * ((lit * (0.24 + 1.5 * core) + hot * (0.5 + 1.6 * core)) * flow);
     const glint = std.smoothstep(0.62, 0.8, normal.y) * std.smoothstep(0.97, 0.86, normal.y);
-    const flare = std.exp(-std.length(p.xy - d.vec2f(OUTER.x, 0)) * 1.1) * room.$.spark * 3.2;
+    const flare =
+      std.exp(-std.length(p - (room.$.plug - c + d.vec3f(-0.4, 0, 0.3))) * 1.1) *
+      room.$.spark *
+      3.2;
+    const alarm = d.vec3f(1, 0.1, 0.03) * (room.$.alarm * (0.08 + 0.9 * core));
     const rim =
       bent * (0.12 + 0.34 * normal.z) * (0.6 + 0.4 * lit) +
       bodyOf * 0.1 +
       carried +
+      alarm +
       (bounce.$ * 2.4 + 0.015) * glint +
       d.vec3f(1, 0.86, 0.66) * (flare * (0.12 + 1.5 * core * core));
     const outside = std.smoothstep(-texel, texel, pane);
     color = std.mix(color, bodyOf * 0.3, outside);
     color = std.mix(color, rim, std.smoothstep(-texel, texel, front));
+    // The glass darkens towards its outline, which keeps it on a bright wall
+    color *= 1 - 0.55 * std.smoothstep(0.55, 0.05, normal.z) * std.smoothstep(0, texel, front);
     // A dark seam where the cavity meets the glass, and a lit lip under it
     color *= 1 - 0.55 * std.smoothstep(0.022, 0.004, std.abs(front));
     color +=
@@ -326,7 +334,8 @@ export function createRoom(root: Scope, options: RoomOptions) {
     const eye = room.$.eye;
     const sun = options.sunlight() * room.$.exposure;
     sunbeam.$ = sun * 0.3;
-    pipe.$ = sun * 0.26 + room.$.ember;
+    const carried = sun * 0.26;
+    pipe.$ = carried / (1 + 0.45 * std.max(carried.x, carried.z)) + room.$.ember;
     bounce.$ = roomLight();
 
     const floor = -eye.y / std.min(ray.y, -1e-4);

@@ -2,9 +2,9 @@
 // touches anything
 
 import { chargeAlong, clamp, smooth } from './day.ts';
-import { HELD } from './flock.ts';
+import { BURST, GATHER, HELD } from './flock.ts';
 
-export type Cue = 'grab' | 'clunk' | 'pull' | 'dawn' | 'empty' | 'curtain';
+export type Cue = 'grab' | 'clunk' | 'pull' | 'dawn' | 'empty' | 'curtain' | 'out' | 'burst';
 
 /** The plug's middle in the room: at rest on the table, and pushed home on the terminal. */
 export const REST = [2.9, 0.36, 0.62] as const;
@@ -25,12 +25,16 @@ const DRAIN = [
 ] as const;
 /** The charge that is warned about, and the charge the picture opens on. */
 const WARNING = 20;
+/** The charge that sends for the birds, who need `GATHER` seconds before it is 20. */
+const SENT = 30.5;
 export const START = 11;
 /** Seconds at 1% before the plug comes, of the plug's way in, at 100%, and after a touch. */
 export const BREATH = 3.1;
 const APPROACH = 1.15;
 const NOON = 1.3;
 const PATIENCE = 3.5;
+/** How far into the plug's way in the lamp goes out. */
+export const LAMP_OUT = 0.26;
 /** Steps a second of the springs, which a slow frame divides into. */
 const RATE = 240;
 /** Seconds from empty to full. */
@@ -54,10 +58,14 @@ export function createStory(say: (cue: Cue) => void) {
   let charge = 100;
   /** Seconds left of the warning, while the charge stands still. */
   let warning = 0;
+  /** Seconds into the birds' flight, or -1. */
+  let flight = -1;
   let plugged = false;
   let held: 'sun' | 'plug' | undefined;
   /** Where the hand holds the plug, on the battery's plane. */
   const hand = [0, 0];
+  /** From the pointer to the plug's middle, as it was grabbed. */
+  const grip = [0, 0];
   /** Let go close enough for the terminal to take the plug. */
   let homing = false;
   let quiet = PATIENCE;
@@ -75,7 +83,13 @@ export function createStory(say: (cue: Cue) => void) {
 
   /** How far from home the hand is. */
   const away = () => Math.hypot(hand[0]! - HOME[0], hand[1]! - HOME[1]);
+  /** Lets the birds go: they burst if they spelled the word, and never came if not. */
+  const dismiss = () => {
+    warning = 0;
+    if (flight < GATHER + HELD) flight = flight < GATHER ? -1 : GATHER + HELD;
+  };
   const connect = () => {
+    dismiss();
     plugged = true;
     since = 0;
     climb = 0;
@@ -127,6 +141,10 @@ export function createStory(say: (cue: Cue) => void) {
     get approach() {
       return coming < 0 ? 0 : clamp(coming / APPROACH, 0, 1);
     },
+    /** Seconds since the birds set out, or below 0. */
+    get flight() {
+      return flight;
+    },
     get shove() {
       return shove;
     },
@@ -137,22 +155,24 @@ export function createStory(say: (cue: Cue) => void) {
     grabPlug(x: number, y: number) {
       held = 'plug';
       coming = -1;
-      hand[0] = x;
-      hand[1] = y;
+      grip[0] = plug[0] - x;
+      grip[1] = plug[1] - y;
+      hand[0] = plug[0];
+      hand[1] = plug[1];
       say('grab');
     },
     /** Moves the sun to `along` the picture, from 0 to 1. */
     grabSun(along: number) {
       held = 'sun';
       charge = chargeAlong(along);
-      warning = 0;
+      dismiss();
       coming = -1;
-      empty = 0;
+      if (charge > 1) empty = 0;
     },
     drag(x: number, y: number, along: number) {
       if (held === 'sun') charge = chargeAlong(along);
-      hand[0] = x;
-      hand[1] = y;
+      hand[0] = x + grip[0]!;
+      hand[1] = y + grip[1]!;
     },
     drop() {
       // Charging goes on from where the sun was let go
@@ -163,8 +183,11 @@ export function createStory(say: (cue: Cue) => void) {
     },
 
     update(dt: number) {
-      const step = Math.min(dt, 1 / 30);
       since += dt;
+      if (flight >= 0) {
+        flight = warning > 0 ? GATHER + HELD - warning : flight + dt;
+        if (flight > GATHER + HELD + BURST) flight = -1;
+      }
       quiet = held ? 0 : quiet + dt;
 
       if (held !== 'sun') {
@@ -172,10 +195,13 @@ export function createStory(say: (cue: Cue) => void) {
           climb += dt;
           const t = smooth(0.12, DAWN, climb);
           charge = Math.max(charge, from + (100 - from) * t);
-        } else if (warning > 0) warning -= dt;
-        else {
+        } else if (warning > 0) {
+          warning -= dt;
+          if (warning <= 0) say('burst');
+        } else {
           const next = Math.max(1, charge - drainAt(charge) * dt);
           const warned = charge > WARNING && next <= WARNING;
+          if (charge > SENT && next <= SENT) flight = 0;
           if (warned) warning = HELD;
           charge = warned ? WARNING : next;
         }
@@ -197,17 +223,19 @@ export function createStory(say: (cue: Cue) => void) {
           0.35 * (1 - near),
         ];
         to[0] = Math.max(to[0]!, HOME[0]);
-        spring(to, plugged ? 900 : 260, step);
+        spring(to, plugged ? 900 : 260, dt);
         if (!plugged && Math.hypot(plug[0] - HOME[0], plug[1] - HOME[1]) < 0.07) connect();
       } else if (plugged) {
-        spring(HOME, 900, step);
+        spring(HOME, 900, dt);
         if (full > NOON && quiet > PATIENCE) release();
       } else if (homing) {
-        spring(HOME, 320, step);
+        spring(HOME, 320, dt);
         if (Math.hypot(plug[0] - HOME[0], plug[1] - HOME[1]) < 0.05) connect();
       } else if (coming >= 0) {
+        const before = coming / APPROACH;
         coming += dt;
         const t = clamp(coming / APPROACH, 0, 1);
+        if (before < LAMP_OUT && t >= LAMP_OUT) say('out');
         const lift = smooth(0, 0.55, t);
         const push = smooth(0.5, 1, t) ** 1.6;
         const back = REST[0] + 0.12;
@@ -217,14 +245,14 @@ export function createStory(say: (cue: Cue) => void) {
         plug[2] = REST[2] + (HOME[2] - REST[2]) * lift;
         if (t >= 1) connect();
       } else {
-        spring(REST, 60, step);
+        spring(REST, 60, dt);
         if (empty > BREATH && quiet > PATIENCE) coming = 0;
       }
 
-      const steps = Math.ceil(step * RATE);
+      const steps = Math.ceil(dt * RATE);
       for (let k = 0; k < steps; k++) {
-        shoving += ((-shove * 420 - shoving * 17) * step) / steps;
-        shove += (shoving * step) / steps;
+        shoving += ((-shove * 420 - shoving * 17) * dt) / steps;
+        shove += (shoving * dt) / steps;
       }
     },
   };

@@ -52,7 +52,8 @@ export function createAloft({ world, joints, birds, skyLight }: Inside) {
         std.smoothstep(0.03, -0.03, cloth),
       );
     }
-    if (world.$.formed >= 0) {
+    const box = world.$.flock;
+    if (world.$.formed >= 0 && std.all(std.gt(view, box.xy)) && std.all(std.lt(view, box.zw))) {
       let wings = d.f32(1);
       for (let i = d.u32(0); i < BIRDS; i++) {
         const bird = birds.$[i];
@@ -60,7 +61,7 @@ export function createAloft({ world, joints, birds, skyLight }: Inside) {
         const span = std.abs(q.x);
         wings = std.min(
           wings,
-          std.max(std.abs(q.y - span * bird.z) - 0.0125 * (1 - span / 0.033), span - 0.0315),
+          std.max(std.abs(q.y - span * bird.z) - 0.0155 * (1 - span / 0.031), span - 0.0275),
         );
       }
       result = std.mix(result, sky * 0.035, std.smoothstep(0.0012, -0.0012, wings));

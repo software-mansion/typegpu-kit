@@ -16,7 +16,7 @@ export const DOOR = [3.7, -7.25] as const;
 export const TREE = [-1.35, -7.9] as const;
 export const SWING = { x: -2.65, z: -7.55, height: 3.15, rope: 2.35 } as const;
 /** Half the way between the swing's ropes, across and in depth. */
-export const APART = [0.2, 0.16] as const;
+export const APART = [0.36, 0.05] as const;
 const MEADOW = [0.2, -7.0] as const;
 const LOOKOUT = [0.1, -7.1] as const;
 const JUMP = [0.0, -6.5] as const;
@@ -83,7 +83,7 @@ export function createLife() {
       }[doing] as readonly [number, number];
 
       const away = Math.hypot(to[0] - x, to[1] - z);
-      const falling = charge < last - 0.02 ? 1 : 0;
+      const falling = dt > 0 && (last - charge) / dt > 1 ? 1 : 0;
       last = charge;
       // Nobody leaves the house before the light has reached it
       const waiting = dawning && since < 0.55;
@@ -115,7 +115,7 @@ export function createLife() {
             top + down[1] * along + down[0] * across,
           ] as const;
         // Leaning back with the legs out on the way forward, tucked in on the way back
-        const kick = Math.cos(now * 2.05) * -0.5;
+        const kick = Math.cos(now * 2.05) * -0.75;
         const seat = at(SWING.rope - 0.2, 0.02);
         const chest = at(SWING.rope - 0.52, 0.12 + kick * 0.16);
         const head = at(SWING.rope - 0.84, 0.13 + kick * 0.28);

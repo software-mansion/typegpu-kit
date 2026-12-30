@@ -21,6 +21,8 @@ export const World = d.struct({
   swing: d.f32,
   /** How well the birds spell their word, and below 0 with none about. */
   formed: d.f32,
+  /** The least and the most of the birds' places. */
+  flock: d.vec4f,
 });
 
 export const EYE = d.vec3f(0.05, 1.5, -2);

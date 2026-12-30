@@ -151,11 +151,11 @@ export function createHill({ world, joints }: Inside) {
     const seat = HOOK + d.vec3f(std.sin(angle), -std.cos(angle), 0) * SWING.rope;
     const apart = d.vec3f(APART[0], 0, APART[1]);
     const ropes = std.min(
-      sdCapsule(p, HOOK + apart, seat + apart, 0.016),
-      sdCapsule(p, HOOK - apart, seat - apart, 0.016),
+      sdCapsule(p, HOOK + apart, seat + apart, 0.02),
+      sdCapsule(p, HOOK - apart, seat - apart, 0.02),
     );
     hit = closer(hit, ropes, DARK);
-    hit = closer(hit, sdCapsule(p, seat + apart * 1.5, seat - apart * 1.5, 0.06), ROOF);
+    hit = closer(hit, sdBox3d(p - seat, d.vec3f(0.46, 0.045, 0.17)), ROOF);
     return hit;
   };
 
