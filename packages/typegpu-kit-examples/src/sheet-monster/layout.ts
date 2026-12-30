@@ -1,7 +1,10 @@
 import type { Surface } from '@typegpu/kit';
 import { d } from 'typegpu';
 
-// The page is laid out in points, 1280 by 800 of them in a picture of that shape
+// The page is laid out in points, the same number of them in a picture of any shape
+
+/** Points on a page at 100%, 880 by 550: a budget large enough to read on a phone. */
+const AREA = 880 * 550;
 
 /** A character's slot in the sheet, in points: figures and the creature share these slots. */
 export const PITCH = 8;
@@ -23,8 +26,10 @@ export const REGIONS = { x: 3, y: 4 };
 export const TEXELS = { x: 6, y: 12 };
 /** Most slots a page shows. */
 export const SLOTS = 1 << 14;
-/** Most columns that begin on a page, one a slot at worst. */
-export const EDGES = 512;
+/** Most slots across a page. */
+export const ACROSS = 512;
+/** Cells across and down that may have a fill. */
+export const FILLED = 64;
 
 /** The page as shaders read it. */
 export const Page = d.struct({
@@ -46,7 +51,7 @@ export const Page = d.struct({
 /** The page's size in points for a surface: the same area in every shape, less as it zooms in. */
 export function pageOf(surface: Pick<Surface, 'width' | 'height'>, zoom: number) {
   const { width, height } = surface;
-  const pixels = Math.sqrt((width * height) / (1280 * 800)) * zoom;
+  const pixels = Math.sqrt((width * height) / AREA) * zoom;
   const page = { width: width / pixels, height: height / pixels };
   const across = Math.ceil((page.width - LEFT) / PITCH);
   const down = Math.ceil((page.height - TOP - TABS) / ROW);

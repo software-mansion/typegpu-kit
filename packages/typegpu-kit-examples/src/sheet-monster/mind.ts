@@ -20,7 +20,7 @@ const RUSH = 3.4;
 /** Units before its prey that it leaps from. */
 const LEAP = 1.15;
 /** Seconds of each part of a hunt. */
-const TIMES = { waking: 1.0, wiggling: 0.55, leaping: 0.34, chewing: 1.0, leaving: 1.0 };
+const TIMES = { waking: 1.45, wiggling: 0.55, leaping: 0.38, chewing: 1.0, leaving: 1.0 };
 /** Its heading as it faces right, a little towards the reader. */
 const ASIDE = 0.3;
 
@@ -69,7 +69,7 @@ export function createMind(events: {
       crouch: 0.35,
       air: 0,
       wiggle: 0,
-      look: way > 0 ? 0.35 : Math.PI - 0.35,
+      look: way > 0 ? 0.78 : Math.PI - 0.78,
       nod: -0.25,
       tilt: 0,
     };
@@ -81,11 +81,11 @@ export function createMind(events: {
   const kept = (x: number, y: number): Point => {
     if (!walls) return { x, y };
     const middle = (walls.left + walls.right) / 2;
-    const room = Math.min(1.35 * cat.scale, (walls.right - walls.left) / 2);
+    const room = Math.min(1.65 * cat.scale, (walls.right - walls.left) / 2);
     const lowest = walls.bottom - 0.16 * cat.scale;
     return {
       x: room < 1 ? middle : clamp(x, walls.left + room, walls.right - room),
-      y: clamp(y, Math.min(walls.top + 1.75 * cat.scale, lowest), lowest),
+      y: clamp(y, Math.min(walls.top + 2.05 * cat.scale, lowest), lowest),
     };
   };
   /** The middle of where it may go: it comes at its prey from there, so that all of it shows. */
@@ -125,14 +125,18 @@ export function createMind(events: {
       case 'hidden':
         cat.ink = 0;
         cat.glow = 0;
+        cat.lit = 0;
         lids = 0;
         break;
       case 'waking': {
-        // Two cells light up and blink before there is a cat around them
-        cat.glow = 1;
-        lids = since < 0.42 ? 1 : since < 0.56 ? 0 : 1;
-        cat.ink = smooth((since - 0.5) / 0.55);
-        crouch = 0.75 - 0.6 * smooth((since - 0.5) / 0.7);
+        // Two cells light up, blink and grow round before there is a cat around them
+        cat.lit = 1 - smooth((since - 1.12) / 0.08);
+        cat.slit = smooth((since - 0.2) / 0.12);
+        cat.round = smooth((since - 0.72) / 0.32);
+        cat.glow = smooth((since - 1.04) / 0.08);
+        lids = since > 0.52 && since < 0.62 ? 0 : 1;
+        cat.ink = smooth((since - 0.85) / 0.5);
+        crouch = 0.75 - 0.6 * smooth((since - 0.9) / 0.6);
         pupil = 0.24;
         if (since > TIMES.waking) go('watching');
         break;
@@ -140,6 +144,7 @@ export function createMind(events: {
       case 'watching':
         cat.ink += (1 - cat.ink) * ease(dt, 8);
         cat.glow = 1;
+        cat.lit = 0;
         pupil = watched === 'reader' ? 0.72 : 0.6;
         tilt = watched === 'reader' ? 0.24 * smooth((since - 0.35) / 0.4) : 0;
         crouch = 0.14;
@@ -279,9 +284,7 @@ export function createMind(events: {
     cat.pupil += (pupil - cat.pupil) * ease(dt, 12);
     cat.scale += (full - cat.scale) * ease(dt, 7);
     const hunting = mood === 'stalking' || mood === 'wiggling' || mood === 'leaping';
-    // Both eyes show as they open, before the head they are in turns away
-    const opening = mood === 'waking' && since < 0.5;
-    lookAt(cat, watched, watched === 'reader' ? 1 : opening ? 5 : hunting ? 0.75 : 1.15, dt);
+    lookAt(cat, watched, watched === 'reader' ? 1 : hunting ? 0.75 : 1.15, dt);
     cat.pose = pose(stance);
   };
 
@@ -301,7 +304,8 @@ export function createMind(events: {
       facing = way;
       stance.yaw = way > 0 ? 0.62 : Math.PI - 0.62;
       stance.crouch = 0.75;
-      stance.look = Math.PI / 2 - way * 0.35;
+      stance.eyes = 1;
+      stance.look = Math.PI / 2 - way * 0.5;
       stance.nod = 0;
       cat.pupil = 0.24;
       cat.scale = full;

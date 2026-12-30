@@ -199,7 +199,7 @@ export function createCreature(root: TgpuRoot, page: TgpuUniform<typeof Page>) {
 
   return {
     /** Sets the pose, with the feet at `x` and `y` points on the page. */
-    set(
+    write(
       posed: Pose,
       stance: Stance,
       shown: {

@@ -1,6 +1,6 @@
 // The cat as the page sees it: where it is, how much of it shows and what it looks at
 
-import { onPage, pose, type Pose, type Stance, type Vec } from './pose.ts';
+import { HEAD, onPage, pose, type Pose, type Stance, type Vec } from './pose.ts';
 
 export interface Point {
   readonly x: number;
@@ -29,6 +29,15 @@ export interface Cat {
   /** How much of its body shows, and of its eyes. */
   ink: number;
   glow: number;
+  /**
+   * Before it has eyes, two cells of the sheet stand in for them: how much of those shows, how open
+   * their slits are, and how far they have become round eyes.
+   */
+  lit: number;
+  slit: number;
+  round: number;
+  /** Where on the page it looks, and its pupils from straight ahead. */
+  focus: Point;
   gaze: { x: number; y: number };
   pupil: number;
   pose: Pose;
@@ -61,6 +70,10 @@ export function createCat(): Cat {
     scale: 1,
     ink: 0,
     glow: 0,
+    lit: 0,
+    slit: 0,
+    round: 0,
+    focus: { x: 0, y: 0 },
     gaze: { x: 0, y: 0 },
     pupil: 0.5,
     pose: pose(stance),
@@ -73,17 +86,36 @@ export const seen = (cat: Cat, p: Vec): Point => {
   return { x: cat.x + x * cat.scale, y: cat.y - y * cat.scale };
 };
 
+/** The middles of its eyes on the page, from left to right, and how big they are. */
+export function eyesOf(cat: Cat) {
+  const { at: middle, forward, up, right } = cat.pose.head;
+  const eye = (side: number) =>
+    seen(
+      cat,
+      [0, 1, 2].map(
+        (n) => middle[n]! + (forward[n]! * 0.76 + up[n]! * 0.12 + right[n]! * side) * HEAD,
+      ) as unknown as Vec,
+    );
+  const [near, far] = [eye(-0.4), eye(0.4)];
+  const at: [Point, Point] = near.x < far.x ? [near, far] : [far, near];
+  return { at, size: 0.28 * HEAD * cat.scale };
+}
+
+/** The least that its head turns from the page's plane: both eyes always show. */
+const ASIDE = 0.78;
+
 /** Turns its head and pupils to a point of the page `depth` units in front of it, or to the reader. */
 export function lookAt(cat: Cat, at: Point | 'reader', depth: number, dt: number) {
   const { stance } = cat;
   const head = seen(cat, cat.pose.head.at);
   const reader = at === 'reader';
   const target = at === 'reader' ? head : at;
+  cat.focus = target;
   const [dx, dy] = [(target.x - head.x) / cat.scale, (head.y - target.y) / cat.scale];
   const long = Math.hypot(dx, dy, depth);
   const want: Vec = [dx / long, dy / long + (reader ? 0.22 : 0.1), depth / long];
   let look = Math.atan2(want[2], want[0]);
-  look = clamp(look, stance.yaw - 1.75, stance.yaw + 1.75);
+  look = clamp(look, ASIDE, Math.PI - ASIDE);
   const nod = clamp(Math.asin(clamp(want[1], -1, 1)), -0.7, 0.75);
   // A head turns in one quick move, not at an even pace
   const quick = ease(dt, reader ? 9 : 11);

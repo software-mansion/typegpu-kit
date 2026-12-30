@@ -3,20 +3,18 @@
 import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { createSound } from './audio.ts';
-import { createBudget, type Place, TOTALS } from './budget.ts';
-import type { Point } from './cat.ts';
+import { createBudget, type Place } from './budget.ts';
+import { eyesOf, type Point } from './cat.ts';
 import { type Crumbs, HOME } from './crumbs.ts';
 import { LEFT, MENU, type PageSize, PITCH, ROW, TABS, TOP } from './layout.ts';
 import { createMind } from './mind.ts';
-import { createShow } from './show.ts';
-import { columnsOf, monthsFor } from './writing.ts';
+import { createShow, type Spot } from './show.ts';
+import { columnsOf, linesFor, monthsFor } from './writing.ts';
 
 /** The cell that is selected as the file opens. */
-const HOME_CELL: Place = { column: 5, row: 9 };
+const HOME_CELL: Place = { column: 2, row: 9 };
 /** Figures a click types into an empty cell. */
 const TREATS = [9_999, 404, 1_250, 88, 5_318, 777, 42_000];
-/** Points down the page that the cat wakes at, over the figures of a tall page. */
-const GROUND = TOP + (TOTALS + 8) * ROW;
 /** Seconds without a touch before the show goes on, and seconds a cage holds. */
 const PATIENCE = 6;
 const HOLD = 8;
@@ -37,8 +35,8 @@ interface Stage {
 export function createLife({ size, crumbs, sound, settings }: Stage) {
   /** Points to a unit of the cat, whose head and body fill most of the page. */
   const grown = () =>
-    Math.min(size.width / (size.width < size.height ? 3.7 : 4.6), size.height / 3.3);
-  let budget = createBudget(monthsFor(size));
+    Math.min(size.width / (size.width < size.height ? 3.3 : 4.6), size.height / 3.3);
+  let budget = createBudget(monthsFor(size), linesFor(size));
   let columns = columnsOf(size, budget.months);
   let selected: Range = { from: HOME_CELL, to: HOME_CELL };
   /** The sheet no longer says what the budget does. */
@@ -53,6 +51,11 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
   let idle = Infinity;
   let resting = 0;
   let hovered: Place | undefined;
+  /** The show's pointer, and how much of it shows. */
+  let hand = { x: 0, y: 0, pressed: 0 };
+  let handed = 1;
+  /** The two cells that stand in for the cat's eyes as it wakes. */
+  let lights: [Point, Point] | undefined;
   /** The cage's cells and how long it has held. */
   let cage: { range: Range; held: number } | undefined;
   let caged = 0;
@@ -83,7 +86,11 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
       if (!hunted) return;
       const text = budget.eat(hunted) ?? '0';
       eaten.push({ place: hunted, text });
-      crumbs.burst(text + text.slice(0, 4), at, { red: text.length > 7 });
+      const all = hunted.column === budget.total && hunted.row === budget.totals;
+      crumbs.burst(all ? text + text + text : text + text.slice(0, 4), at, {
+        red: all,
+        em: all ? 30 : 17,
+      });
       hunted = undefined;
       dirty = true;
       sound.bite();
@@ -114,9 +121,13 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
   const free = () => {
     if (!cage) return;
     const box = boxOf(cage.range);
-    for (let k = 0; k <= 8; k++) {
-      const at = { x: box.x + ((box.z - box.x) * k) / 8, y: box.y + (box.w - box.y) * 0.5 };
-      crumbs.burst('||/', at, { em: 30, wide: 40 });
+    // Each bar breaks where it stood
+    for (const start of columns) {
+      const x = LEFT + start * PITCH;
+      if (x < box.x || x > box.z) continue;
+      for (let y = box.y + ROW; y < box.w; y += ROW * 3) {
+        crumbs.burst('|', { x, y }, { em: 26, wide: 6 });
+      }
     }
     cage = undefined;
     mind.fit(grown(), size.width);
@@ -137,20 +148,63 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
     if (eaten.length > 0) sound.undo();
     eaten = [];
   };
-  const wake = (at?: Point) => {
-    const right = !at || at.x > size.width * 0.42;
+  const wake = (at: Point) => {
+    const right = at.x > size.width * 0.42;
+    const ground = TOP + (budget.totals + 5.5) * ROW;
     mind.wake(
-      { x: size.width * (right ? 0.44 : 0.56), y: Math.min(size.height * 0.85, GROUND) },
+      { x: size.width * (right ? 0.44 : 0.56), y: Math.min(size.height * 0.88, ground) },
       right ? 1 : -1,
     );
-    mind.watch(at ?? { x: size.width * 0.96, y: size.height * 0.62 });
+    mind.watch(at);
+    lights = undefined;
   };
-  const show = createShow({ mind, budget: () => budget, wake: () => wake(), hunt, undo });
+
+  /** Where the show's pointer goes, wherever that is on a page of this size. */
+  const figure = () => ({ column: budget.months, row: budget.totals - 4 });
+  const total = () => ({ column: budget.total, row: budget.totals });
+  const spot = (name: Spot): Point => {
+    const { width, height } = size;
+    if (name === 'figure' || name === 'total') {
+      const { x, y } = figureAt(name === 'figure' ? figure() : total());
+      return { x: x - 6, y: y + 2 };
+    }
+    if (name === 'undo') return { x: width - 46, y: MENU / 2 };
+    const [x, y] = {
+      start: [0.42, 0.9],
+      aside: [0.93, 0.42],
+      clear: [0.8, 0.2],
+      high: [0.7, 0.14],
+    }[name]!;
+    return { x: width * x!, y: height * y! };
+  };
+  /** The figure that the show types, as the budget has it. */
+  let typed = '';
+  const show = createShow({
+    mind,
+    spot,
+    open() {
+      budget.undo();
+      typed = String(budget.valueOf(figure().column, figure().row));
+      budget.type(figure(), 0);
+      select(HOME_CELL, HOME_CELL);
+    },
+    type(digits) {
+      budget.type(figure(), Number(typed.slice(0, digits)));
+      dirty = true;
+    },
+    select(name) {
+      const place = name === 'figure' ? figure() : total();
+      select(place, place);
+    },
+    wake: () => wake({ x: hand.x, y: hand.y }),
+    hunt: (name) => hunt(name === 'figure' ? figure() : total()),
+    undo,
+  });
 
   /** Lays out a page of a new size, with a new budget on it. */
   const fit = (next: PageSize) => {
     size = next;
-    budget = createBudget(monthsFor(size));
+    budget = createBudget(monthsFor(size), linesFor(size));
     columns = columnsOf(size, budget.months);
     eaten = [];
     hunted = undefined;
@@ -191,8 +245,8 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
       select(at, at);
       sound.key();
       if (mind.mood === 'hidden') wake({ x: x * size.width, y: y * size.height });
-      if (at.column === 0) return;
       if (!budget.edible(at)) {
+        if (!budget.open(at)) return;
         budget.type(at, TREATS[(at.row * 5 + at.column) % TREATS.length]!);
         crumbs.burst('+', figureAt(at));
       }
@@ -223,7 +277,7 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
       const [wide, high] = [box.z - box.x, box.w - box.y];
       hunted = undefined;
       mind.calm();
-      const fitting = Math.min(grown(), wide / 3.3, high / 2.25);
+      const fitting = Math.min(grown(), wide / 3.6, high / 2.4);
       mind.fit(fitting, size.width, { left: box.x, top: box.y, right: box.z, bottom: box.w });
       if (mind.mood === 'hidden') wake({ x: (box.x + box.z) / 2, y: box.w });
       mind.watch('reader');
@@ -231,6 +285,32 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
     },
   };
   let showing = true;
+
+  /** The cells or the eyes they turn into, with the middle and half the size of each. */
+  const standIns = () => {
+    const eyes = eyesOf(cat);
+    const apart = 5 * PITCH;
+    if (!lights) {
+      const left = eyes.at[0];
+      const from = cellAt(left.x / size.width, left.y / size.height) ?? HOME_CELL;
+      const to = { ...from, column: from.column + 1 };
+      const middle = (place: Place) => {
+        const box = boxOf({ from: place, to: place });
+        return { x: box.z - apart, y: (box.y + box.w) / 2 };
+      };
+      lights = [middle(from), middle(to)];
+    }
+    const { round } = cat;
+    return lights.map((cell, k) => {
+      const eye = eyes.at[k]!;
+      return d.vec4f(
+        cell.x + (eye.x - cell.x) * round,
+        cell.y + (eye.y - cell.y) * round,
+        apart + (eyes.size - apart) * round,
+        (ROW / 2 + (eyes.size - ROW / 2) * round) * Math.max(0.06, cat.stance.eyes),
+      );
+    });
+  };
 
   return {
     cat,
@@ -254,6 +334,11 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
     get cage() {
       return { box: cage && boxOf(cage.range), shut: caged < 0.01 ? 0 : caged };
     },
+    /** The show's pointer, and how much of it shows. */
+    get hand() {
+      return { ...hand, shown: handed };
+    },
+    standIns,
     /** How pressed the undo button is. */
     get pressed() {
       return pressed;
@@ -277,7 +362,8 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
         }
         if (mind.mood === 'hidden' || showing) {
           showing = true;
-          show.update(dt);
+          hand = show.update(dt);
+          hovered = cellAt(hand.x / size.width, hand.y / size.height);
         }
       } else {
         showing = false;
@@ -294,6 +380,8 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
       caged += ((cage ? 1 : 0) - caged) * (1 - Math.exp(-dt * 16));
       mind.update(dt);
       crumbs.update(dt);
+      handed += ((idle > PATIENCE ? 1 : 0) - handed) * (1 - Math.exp(-dt * 14));
+      sound.hush(idle > PATIENCE);
       landing -= dt;
       if (landing < 0) {
         landing = Infinity;

@@ -5,10 +5,11 @@ export function createSound() {
   let context: AudioContext | undefined;
   let out: GainNode | undefined;
   let hiss: AudioBuffer | undefined;
+  let hushed = false;
 
   /** A burst of noise through a band around `pitch`. */
   const noise = (pitch: number, long: number, loud: number, later = 0, narrow = 1.2) => {
-    if (!context || !out || !hiss || context.state !== 'running') return;
+    if (hushed || !context || !out || !hiss || context.state !== 'running') return;
     const at = context.currentTime + later;
     const source = context.createBufferSource();
     source.buffer = hiss;
@@ -24,7 +25,7 @@ export function createSound() {
     source.start(at, Math.random() * 0.5, long + 0.05);
   };
   const tone = (from: number, to: number, long: number, loud: number, later = 0) => {
-    if (!context || !out || context.state !== 'running') return;
+    if (hushed || !context || !out || context.state !== 'running') return;
     const at = context.currentTime + later;
     const voice = context.createOscillator();
     voice.type = 'triangle';
@@ -57,6 +58,10 @@ export function createSound() {
         for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
       }
       if (context.state === 'suspended') void context.resume();
+    },
+    /** Whether it keeps quiet, as it does while nobody plays. */
+    hush(quiet: boolean) {
+      hushed = quiet;
     },
     /** A key pressed, as a figure is typed. */
     key() {

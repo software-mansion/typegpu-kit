@@ -1,6 +1,6 @@
 import type { Font } from '@typegpu/kit';
 import { d, type TgpuRoot } from 'typegpu';
-import { type Budget, letters, nameOf, type Place, type Shown } from './budget.ts';
+import { type Budget, LENGTHS, letters, nameOf, type Place, type Shown } from './budget.ts';
 import { FIGURE, FLAT, Mark, type Marks, WORD } from './glyphs.ts';
 import {
   FORMULA,
@@ -46,6 +46,10 @@ const STYLES: Record<Shown['style'], { color: Rgb; weight: number; em: number }>
 /** The months a page has room for beside the items and totals. */
 export const monthsFor = ({ across }: PageSize) =>
   Math.max(2, Math.min(12, Math.floor((across - WIDTHS.items - WIDTHS.total) / WIDTHS.month)));
+
+/** The lines a page has room for, with rows to spare for paws. */
+export const linesFor = ({ down }: PageSize) =>
+  Math.max(LENGTHS.min, Math.min(LENGTHS.max, down - 10));
 
 /** Where each column begins, in slots, to past the page's right. */
 export function columnsOf({ across }: PageSize, months: number) {
@@ -103,6 +107,8 @@ export function createSheetOfMarks(root: TgpuRoot, font: Font, capacity: number)
     set(text: string, x: number, y: number, style: Style) {
       const { color, weight, em, kind, align = 'left' } = style;
       let pen = x - widthOf(text) * em * (align === 'right' ? 1 : align === 'middle' ? 0.5 : 0);
+      let place = kind;
+      if (kind === FIGURE) place = WORD;
       for (const character of text) {
         const code = character.codePointAt(0)!;
         const glyph = font.glyphOf(code);
@@ -116,16 +122,20 @@ export function createSheetOfMarks(root: TgpuRoot, font: Font, capacity: number)
           floats[at + 7] = em;
           floats[at + 8] = weight;
           whole[at + 9] = glyph;
-          whole[at + 10] = kind;
+          whole[at + 10] = place;
           floats[at + 11] = 0;
           count++;
         }
+        // Only what follows a figure's first digit may turn into another: none starts with 0
+        place = kind;
         pen += advance * em;
       }
       return pen;
     },
-    upload() {
-      marks.write(bytes);
+    /** Uploads what was set since it was cleared. */
+    flush() {
+      const used = count * d.sizeOf(Mark);
+      if (used > 0) marks.write(bytes.slice(0, used), { endOffset: used });
     },
   };
 }
@@ -175,7 +185,7 @@ export function writeSheet(
       weight: on ? BOLD : REGULAR,
     });
   }
-  writing.upload();
+  writing.flush();
 }
 
 /** What the bars around the sheet say. */
@@ -212,5 +222,5 @@ export function writeBars(writing: Writing, page: PageSize, status: Status) {
   const next = writing.set('Sheet2', 156, foot, { ...flat, color: SOFT });
   if (page.width > 620) writing.set('do not open', next + 24, foot, { ...flat, color: SOFT });
   writing.set(status.says, page.width - 12, foot, { ...flat, color: SOFT, align: 'right' });
-  writing.upload();
+  writing.flush();
 }

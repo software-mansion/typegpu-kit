@@ -80,6 +80,8 @@ export function createMatcher(
   const slots = root.createMutable(d.arrayOf(Slot, SLOTS));
   /** The candidate each slot shows, plus 1. */
   const shown = root.createMutable(d.arrayOf(d.u32, SLOTS));
+  /** Coverage of the whole slot by each glyph at each level. */
+  const covers = root.createMutable(d.arrayOf(d.f32, count));
   const marks: Marks = root.createBuffer(d.arrayOf(Mark, SLOTS)).$usage('storage');
   const drawn = marks.as('mutable');
 
@@ -105,6 +107,7 @@ export function createMatcher(
         const level = levels.$[gid.x % LEVELS.length];
         const shape = shapes.$[glyphOf.$[which]];
         const pen = penOf(which, level.xy);
+        let all = d.f32(0);
         for (let region = d.u32(0); region < COUNT; region++) {
           const corner = d.vec2f(d.f32(region % REGIONS.x), d.f32(std.intdiv(region, REGIONS.x)));
           let sum = d.f32(0);
@@ -124,7 +127,9 @@ export function createMatcher(
             sum += std.select(d.f32(0), std.saturate(edge * 24 + 0.5), inside);
           }
           coverage.$[gid.x][std.intdiv(region, 4)][region % 4] = sum / (FINE * FINE);
+          all += sum / (FINE * FINE * COUNT);
         }
+        covers.$[gid.x] = all;
       },
     ),
   });
@@ -193,6 +198,7 @@ export function createMatcher(
       const slot = gid.y * page.$.slots.x + gid.x;
       const cover = d.vec4f(slots.$[slot].cover);
       const quick = 1 - std.exp(-page.$.gap * 18);
+      const sudden = 1 - std.exp(-page.$.gap * 42);
       const mark = Mark(drawn.$[slot]);
       mark.fresh *= std.exp(-page.$.gap * 11);
       if (cover.x < TAKEN) {
@@ -258,14 +264,11 @@ export function createMatcher(
         for (let level = d.u32(0); level < LEVELS.length; level++) {
           const candidate = which * LEVELS.length + level;
           let cost = whim;
-          let covers = d.f32(0);
           for (let k = d.u32(0); k < VECTORS; k++) {
-            const has = coverage.$[candidate][k];
-            const off = ask[k] - has;
+            const off = ask[k] - coverage.$[candidate][k];
             cost += std.dot(off, off) * page.$.shape;
-            covers += std.dot(has, d.vec4f(1 / COUNT));
           }
-          const off = mean * FULL - covers;
+          const off = mean * FULL - covers.$[candidate];
           cost += off * off * std.mix(COUNT, 2, page.$.shape);
           if (before > 0 && std.intdiv(before - 1, LEVELS.length) === which) {
             cost -= LOYAL;
@@ -282,7 +285,7 @@ export function createMatcher(
       const changed = before === 0 || std.intdiv(before - 1, LEVELS.length) !== which;
       shown.$[slot] = best + 1;
       if (before === 0) {
-        mark.em = level.xy * 0.6;
+        mark.em = level.xy * 0.8;
         mark.weight = -0.03;
         mark.color.w = 0;
       }
@@ -295,7 +298,7 @@ export function createMatcher(
       const ink = std.mix(std.mix(PALE, INK, tone), RED, std.saturate(cover.z * 2.5));
       const presence = std.saturate((cover.w / std.max(cover.x, 0.01)) * 4);
       mark.color.rgb = d.vec3f(ink);
-      mark.color.w += (presence - mark.color.w) * quick;
+      mark.color.w += (presence - mark.color.w) * sudden;
       mark.glyph = glyphOf.$[which];
       mark.kind = std.select(d.u32(FLAT), d.u32(BODY), inked.$[which] === 1);
       if (inked.$[which] === 0) {
@@ -311,10 +314,11 @@ export function createMatcher(
     /** The characters each slot shows. */
     marks,
     /** Measures the font, once. */
-    begin(pass: TgpuComputePass) {
+    measure(pass: TgpuComputePass) {
       measureFont.with(pass).dispatchWorkgroups(Math.ceil(count / 16));
     },
-    record(pass: TgpuComputePass, across: number, down: number) {
+    /** Finds the character for each slot, in a compute pass. */
+    prepare(pass: TgpuComputePass, across: number, down: number) {
       const [x, y] = [Math.ceil(across / 8), Math.ceil(down / 8)];
       looked.bind(pass);
       measure.with(pass).dispatchWorkgroups(x, y);

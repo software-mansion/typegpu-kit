@@ -56,7 +56,7 @@ exports[`raymarch > compiles while loading, creates nothing and submits once in 
 
 exports[`robot-arm > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `37`;
 
-exports[`sheet-monster > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `13`;
+exports[`sheet-monster > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `14`;
 
 exports[`skeletons > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `53`;
 

@@ -2,13 +2,24 @@ import { pipelines, type Inject } from '@typegpu/kit';
 import { sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, tgpu, type TgpuRenderCommands, type TgpuRoot, type TgpuUniform } from 'typegpu';
 import type { Creature } from './creature.ts';
-import { EDGES, FORMULA, LEFT, LETTERS, MENU, type Page, PITCH, ROW, TABS, TOP } from './layout.ts';
+import {
+  ACROSS,
+  FILLED,
+  FORMULA,
+  LEFT,
+  LETTERS,
+  MENU,
+  type Page,
+  PITCH,
+  ROW,
+  TABS,
+  TOP,
+} from './layout.ts';
+import type { Fill } from './budget.ts';
 import type { Membrane, Picture } from './membrane.ts';
 
 /** Quads across and down the bent sheet. */
 const MESH = { x: 220, y: 130 };
-/** Most filled ranges of cells. */
-const FILLS = 10;
 
 /** Display colours of an office. */
 const WHITE = d.vec3f(1, 1, 1);
@@ -19,22 +30,33 @@ const CHROME = d.vec3f(0.945, 0.953, 0.96);
 const FIELD = d.vec3f(1, 1, 1);
 export const GREEN = d.vec3f(0.06, 0.48, 0.29);
 const SHADE = d.vec3f(0.3, 0.37, 0.46);
-/** The fill of a cell that conditional formatting marks. */
 const AMBER = d.vec3f(1, 0.8, 0.12);
 const INK = d.vec3f(0.055, 0.075, 0.1);
+/** The fills of cells, each by its number in the sheet's `fills`, after none. */
+const FILLS: Record<Fill, d.v3f> = {
+  head: d.vec3f(0.88, 0.94, 0.905),
+  total: d.vec3f(0.93, 0.945, 0.955),
+  bad: d.vec3f(1, 0.78, 0.8),
+};
+const KINDS = Object.keys(FILLS);
+/** The number that stands for a fill. */
+export const numberOf = (fill: Fill | undefined) => (fill ? KINDS.indexOf(fill) + 1 : 0);
 
 export const Look = d.struct({
-  /** Filled ranges as left, top, right and bottom in points, and their colours. */
-  ranges: d.arrayOf(d.vec4f, FILLS),
-  fills: d.arrayOf(d.vec4f, FILLS),
   /** The selected range, and the cell under the pointer. */
   selected: d.vec4f,
   hovered: d.vec4f,
   /** The cage, how firmly it is drawn, and how much its bars shake. */
   cage: d.vec4f,
   caged: d.f32,
-  /** How solid the selection's border is. */
-  picked: d.f32,
+  /** Two cells that stand in for eyes: the middle and half the size of each. */
+  eyes: d.arrayOf(d.vec4f, 2),
+  /** Where they look, from -1 to 1. */
+  gaze: d.f32,
+  /** How much of them shows, how open their slits are, and how far they are round. */
+  lit: d.f32,
+  slit: d.f32,
+  round: d.f32,
   /** How pressed the undo button looks. */
   undo: d.f32,
 });
@@ -65,8 +87,11 @@ export function createPaper(
 ) {
   const { page, membrane, picture, creature, fills, format } = options;
   const look = root.createUniform(Look);
-  /** Whether a column begins at each slot across. */
-  const edges = root.createReadonly(d.arrayOf(d.u32, EDGES));
+  /** Twice the column of each slot across, plus 1 where the column begins. */
+  const columns = root.createReadonly(d.arrayOf(d.u32, ACROSS));
+  /** The number of each cell's fill, a row at a time. */
+  const filling = root.createReadonly(d.arrayOf(d.u32, FILLED * FILLED));
+  const tints = tgpu.const(d.arrayOf(d.vec3f, KINDS.length), Object.values(FILLS));
   const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
 
   const sheet = tgpu.vertexFn({
@@ -81,6 +106,31 @@ export function createPaper(
     return { position: d.vec4f(clip, 0, 1), p };
   });
 
+  /** The light and the ink of the two cells that stand in for eyes. */
+  const cellsAt = (p: d.v2f, pixel: number) => {
+    'use gpu';
+    let light = d.f32(0);
+    let dark = d.f32(0);
+    for (const k of tgpu.unroll(std.range(2))) {
+      const eye = look.$.eyes[k];
+      const half = eye.zw;
+      const q = p - eye.xy;
+      const edge = sdRoundedBox2d(q, half, look.$.round * std.min(half.x, half.y));
+      const there = std.saturate(0.5 - edge / pixel);
+      const size = d.vec2f(half.y * std.mix(0.42, 0.24, look.$.round), half.y * 0.84);
+      const away =
+        (q - d.vec2f(look.$.gaze * std.mix(half.x * 0.6, half.x * 0.3, look.$.round), 0)) / size;
+      const slit = (std.length(away) - 1) * size.x;
+      const ink = std.max(
+        std.saturate(0.5 - slit / pixel) * look.$.slit,
+        std.saturate((edge + 2.6 * look.$.round) / pixel),
+      );
+      light += there * (1 - ink);
+      dark += there * ink;
+    }
+    return d.vec2f(light, dark);
+  };
+
   const paper = tgpu.fragmentFn({ in: { p: d.vec2f }, out: d.vec4f })(({ p }) => {
     'use gpu';
     const soft = std.max(std.fwidth(p), d.vec2f(1e-3));
@@ -91,11 +141,14 @@ export function createPaper(
     if (!inside) {
       color = d.vec3f(HEADER);
     }
-    for (let k = d.u32(0); k < FILLS; k++) {
-      const range = look.$.ranges[k];
-      if (p.x > range.x && p.y > range.y && p.x < range.z && p.y < range.w) {
-        const fill = look.$.fills[k];
-        color = std.mix(color, fill.xyz, fill.w);
+    if (inside) {
+      const slot = std.min(d.u32((p.x - LEFT) / PITCH), ACROSS - 1);
+      const cell = d.vec2u(columns.$[slot] >>> 1, d.u32((p.y - TOP) / ROW));
+      if (cell.x < FILLED && cell.y < FILLED) {
+        const fill = filling.$[cell.y * FILLED + cell.x];
+        if (fill > 0) {
+          color = d.vec3f(tints.$[fill - 1]);
+        }
       }
     }
     // The letters and numbers of what is selected
@@ -121,8 +174,8 @@ export function createPaper(
     // Lines
     const nearest = std.round((p.x - LEFT) / PITCH);
     let line = d.f32(0);
-    if (nearest >= 0 && nearest < EDGES) {
-      const begins = d.f32(edges.$[d.u32(nearest)]);
+    if (nearest >= 0 && nearest < ACROSS) {
+      const begins = d.f32(columns.$[d.u32(nearest)] & 1);
       line = begins * stroke(q.x - LEFT - nearest * PITCH, 1, soft.x);
     }
     const across = std.round((p.y - TOP) / ROW);
@@ -133,13 +186,18 @@ export function createPaper(
     const frame = std.max(stroke(q.x - LEFT, 1, soft.x), stroke(q.y - TOP, 1, soft.y));
     color = std.mix(color, HEADER_LINE, frame);
 
+    if (look.$.lit > 0) {
+      const eyes = cellsAt(p, std.max(soft.x, soft.y)) * look.$.lit;
+      color = color * (1 - eyes.x - eyes.y) + AMBER * eyes.x + INK * eyes.y;
+    }
+
     // Light from the top left over the stretched skin
     const skin = membrane.at(p);
     const slope = membrane.slope(p) * page.$.relief;
     const normal = std.normalize(d.vec3f(slope.x * -34, slope.y * -34, 1));
     const lit = std.dot(normal, std.normalize(d.vec3f(-0.42, -0.62, 0.9)));
     const flat = std.dot(d.vec3f(0, 0, 1), std.normalize(d.vec3f(-0.42, -0.62, 0.9)));
-    const dark = std.saturate((flat - lit) * 0.62) + 0.1 * std.saturate(skin.y * 1.4);
+    const dark = std.saturate((flat - lit) * 0.62) + 0.05 * std.saturate(skin.y * 1.4);
     color = std.mix(color, color * SHADE, std.saturate(dark));
     return d.vec4f(color, 1);
   });
@@ -158,12 +216,12 @@ export function createPaper(
     const several = std.step(ROW * 1.5, range.w - range.y);
     const wash = 0.09 * several * std.saturate(0.5 - off / pixel);
     color = d.vec4f(GREEN * wash, wash);
-    const border = stroke(off, 2, pixel) * look.$.picked;
+    const border = stroke(off, 2, pixel);
     color = color * (1 - border) + d.vec4f(GREEN * border, border);
     const corner = std.max(std.abs(p.x - range.z), std.abs(p.y - range.w));
-    const halo = std.saturate(0.5 - (corner - 4.2) / pixel) * look.$.picked;
+    const halo = std.saturate(0.5 - (corner - 4.2) / pixel);
     color = color * (1 - halo) + d.vec4f(halo);
-    const handle = std.saturate(0.5 - (corner - 3) / pixel) * look.$.picked;
+    const handle = std.saturate(0.5 - (corner - 3) / pixel);
     color = color * (1 - handle) + d.vec4f(GREEN * handle, handle);
     // The cell under the pointer
     const under = stroke(boxed(p, look.$.hovered), 1.25, pixel) * 0.5;
@@ -175,9 +233,9 @@ export function createPaper(
       const wall = boxed(p, cage);
       const nearest = std.round((p.x - LEFT) / PITCH);
       let bar = stroke(wall, 4.5, pixel);
-      if (wall < 0 && nearest >= 0 && nearest < EDGES) {
+      if (wall < 0 && nearest >= 0 && nearest < ACROSS) {
         // Half columns too: a whole one is wide enough to walk out through
-        const begins = d.f32(edges.$[d.u32(nearest)]);
+        const begins = d.f32(columns.$[d.u32(nearest)] & 1);
         bar = std.max(bar, begins * stroke(p.x - LEFT - nearest * PITCH, 3, soft.x));
       }
       bar *= look.$.caged;
@@ -256,7 +314,8 @@ export function createPaper(
 
   return {
     look,
-    edges,
+    columns,
+    filling,
     /** Draws the paper, before any figures. */
     under: (pass: TgpuRenderCommands) => under.with(pass).draw((MESH.x + 1) * 2, MESH.y),
     /** Draws what is selected and the cage, over the figures. */

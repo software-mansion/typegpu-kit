@@ -106,7 +106,7 @@ export function createCrumbs(root: TgpuRoot, font: Font) {
       }
       crumbs = crumbs.filter(({ age, home }) => age < (home ? home.wait + FLIGHT : LIFE));
       shown = writing.count > 0;
-      writing.upload();
+      writing.flush();
     },
   };
 }

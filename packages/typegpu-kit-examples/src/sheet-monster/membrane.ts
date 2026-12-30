@@ -103,7 +103,9 @@ export function createMembrane(
   const bend = (p: d.v2f) => {
     'use gpu';
     const lifted = d.vec2f(0, -RISE * at(p).x) - slope(p) * SWELL;
-    return p + lifted * page.$.relief;
+    // The letters and numbers around the cells are not part of the skin
+    const held = std.saturate((p - d.vec2f(LEFT, TOP)) / d.vec2f(PITCH * 3, ROW));
+    return p + lifted * page.$.relief * held.x * held.y;
   };
 
   return {

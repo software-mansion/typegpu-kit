@@ -77,9 +77,9 @@ export function createPen(root: TgpuRoot, desk: Desk, marks: Marks) {
     let glyph = d.u32(mark.glyph);
     if (mark.kind === WORD || mark.kind === FIGURE) {
       const near = over(mark.at + d.vec2f(mark.em.x * 0.3, -mark.em.y * 0.36));
-      color.w *= (1 - near.x) * (1 - 0.72 * near.y);
+      color.w *= (1 - near.x) * (1 - 0.4 * near.y);
       // Figures close to the creature are never sure of themselves
-      if (mark.kind === FIGURE && near.y > 0.12 && glyph >= digit && glyph < digit + 10) {
+      if (mark.kind === FIGURE && near.y > 0.4 && glyph >= digit && glyph < digit + 10) {
         const tick = std.floor(page.$.seconds * (3 + 9 * near.y) + d.f32(i) * 0.37);
         glyph = digit + (d.u32(tick * 7 + d.f32(i) * 3) % 10);
       }
