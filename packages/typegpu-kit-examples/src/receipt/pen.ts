@@ -3,7 +3,7 @@
 import type { Form, FormName } from './forms.ts';
 
 /** Floats per part: three axes, each with a value beside it, then the place and the sheet. */
-export const PART = 16;
+const FLOATS = 16;
 
 /** How a part is inked: shaded, in one flat tone, or as the stage it all stands on. */
 export const LOOKS = { shaded: 0, flat: 1, stage: 2 } as const;
@@ -26,9 +26,10 @@ export type Pen = ReturnType<typeof createPen>['pen'];
 /** Collects parts, up to `capacity`, and sorts them into one run per form. */
 export function createPen(forms: Record<FormName, Form>, capacity: number) {
   const names = Object.keys(forms) as FormName[];
-  const parts = new Float32Array(capacity * PART);
+  const kept = new Float64Array(12);
+  const parts = new Float32Array(capacity * FLOATS);
   const formOf = new Uint8Array(capacity);
-  const sorted = new Float32Array(capacity * PART);
+  const sorted = new Float32Array(capacity * FLOATS);
   let count = 0;
   let sheet = 0;
   /** Columns x, y, z and place of the pen's frame. */
@@ -96,7 +97,7 @@ export function createPen(forms: Record<FormName, Form>, capacity: number) {
     draw(form: FormName, x: number, y: number, z: number, ink: Ink = {}) {
       if (count === capacity) return pen;
       const { tone = 0.9, look = 'shaded' } = ink;
-      const o = count * PART;
+      const o = count * FLOATS;
       for (let k = 0; k < 3; k++) {
         parts[o + k] = frame[k]! * x;
         parts[o + 4 + k] = frame[3 + k]! * y;
@@ -119,7 +120,7 @@ export function createPen(forms: Record<FormName, Form>, capacity: number) {
       const length = Math.hypot(x, y, z);
       pen.ball(from, ink);
       if (length > 1e-5) {
-        const kept = frame.slice();
+        kept.set(frame);
         // The new y axis runs along the limb; x stays level
         const dy = [x / length, y / length, z / length];
         const side = Math.hypot(dy[2]!, dy[1]!) || 1;
@@ -171,7 +172,7 @@ export function createPen(forms: Record<FormName, Form>, capacity: number) {
         into[form]!.first = at;
         for (let k = start; k < count; k++) {
           if (formOf[k] !== form) continue;
-          sorted.set(parts.subarray(k * PART, (k + 1) * PART), at * PART);
+          sorted.set(parts.subarray(k * FLOATS, (k + 1) * FLOATS), at * FLOATS);
           at++;
         }
         into[form]!.count = at - into[form]!.first;

@@ -8,10 +8,14 @@ import { BAND, createSheet, LENGTH, type Sheet, type Vec3 } from './sheet.ts';
 const STEP = 1 / 120;
 /** Seconds the head takes for a pass. */
 const PASS = 0.082;
+/** Passes the show opens with, before the first print is done. */
+const OPENING = 5;
 /** Units of paper between the slot and the line below the head's. */
 const LEAD = 0.02;
 /** Seconds a finished print lies flat, and until its tear when nobody touches it. */
-const FLAT = 0.34;
+const FLAT = 0.5;
+/** Seconds after its room until a picture comes out of the paper. */
+const BEAT = 0.2;
 /** Seconds after the last touch until the printer carries on by itself. */
 const PATIENCE = 4;
 /** How far a hand must pull past the paper's reach to tear it. */
@@ -42,6 +46,13 @@ export interface Ticket {
   /** Whether its picture has woken, and how deep it is, on a spring. */
   open: boolean;
   readonly depth: clock.Spring;
+  /** How far it reaches out of the paper, a beat later. */
+  readonly reach: clock.Spring;
+  /** How hard it is pulled, from 0 to 1 as it tears. */
+  pull: number;
+  /** How loose things in it trail behind the paper's moves, and where the paper was. */
+  readonly sway: clock.Spring;
+  x: number;
   /** Where it flies when nobody holds it. */
   side: number;
   alive: boolean;
@@ -69,6 +80,10 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
     first: 0,
     open: false,
     depth: clock.spring({ stiffness: 150, damping: 13 }),
+    reach: clock.spring({ stiffness: 190, damping: 12 }),
+    pull: 0,
+    sway: clock.spring({ stiffness: 90, damping: 7 }),
+    x: 0,
     side: 1,
     alive: false,
   }));
@@ -104,8 +119,12 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
     ticket.finished = 0;
     ticket.torn = 0;
     ticket.open = false;
-    ticket.depth.value = 0;
-    ticket.depth.velocity = 0;
+    ticket.pull = 0;
+    ticket.x = 0;
+    for (const spring of [ticket.depth, ticket.reach, ticket.sway]) {
+      spring.value = 0;
+      spring.velocity = 0;
+    }
     ticket.alive = true;
     state.current = ticket;
     passes = -1;
@@ -185,6 +204,7 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
         }
         const wait = ticket.finished - FLAT - state.stay;
         if (wait > 0 && state.idle > PATIENCE && !state.held) tearItself(ticket, wait);
+        else if (pull && ticket !== state.held) sheet.state.grab = undefined;
       } else {
         const before = ticket.torn;
         ticket.torn += STEP;
@@ -194,21 +214,28 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
         // The next ticket starts once this one is clear of the blade
         if (before < 0.42 && ticket.torn >= 0.42 && ticket === state.current) load(state.next);
       }
-      const open = ticket.finished > FLAT;
+      const { grab } = sheet.state;
+      const free = ticket.torn > 0 && !grab;
+      // A ticket let go is a flat print again
+      const open = ticket.finished > FLAT && !free;
       if (open && !ticket.open) cue('open');
       ticket.open = open;
       ticket.depth.step(open ? 1 : 0, STEP);
+      ticket.reach.step(open && ticket.finished > FLAT + BEAT ? 1 : 0, STEP);
+      const pulled = grab && ticket.torn === 0 ? max(1 + (sheet.strain() - TEAR) / 0.34, 0) : 0;
+      ticket.pull += (min(pulled, 1) - ticket.pull) * clock.ease(STEP, 12);
 
-      const free = ticket.torn > 0 && !sheet.state.grab;
       const breeze = 0.05;
       const wind: Vec3 = [
-        state.gust[0] + sin(time * 0.7 + ticket.side) * breeze + (free ? ticket.side * 1.5 : 0),
-        state.gust[1] + (free ? 0.5 + sin(time * 3.1) * 0.8 : 0),
-        state.gust[2] + sin(time * 1.13) * breeze * 1.6 + (free ? cos(time * 2.3) * 1.2 + 0.4 : 0),
+        state.gust[0] + sin(time * 0.7 + ticket.side) * breeze + (free ? ticket.side * 2.6 : 0),
+        state.gust[1] + (free ? sin(time * 3.1) * 0.8 : 0),
+        state.gust[2] + sin(time * 1.13) * breeze * 1.6 + (free ? cos(time * 2.3) * 1.2 + 1.2 : 0),
       ];
-      sheet.step(STEP, wind, ticket.torn > 0 ? 1.1 : 1.5);
+      sheet.step(STEP, wind, free ? 2.2 : 1.5);
 
       const [x, y, z] = sheet.middle();
+      ticket.sway.step(min(max((ticket.x - x) / STEP, -1), 1), STEP);
+      ticket.x = x;
       if (ticket.torn > 1 && (abs(x) > 2.4 || y < -1.6 || y > 3 || z > 3.4 || z < -2.2)) {
         if (ticket !== state.held) ticket.alive = false;
       }
@@ -218,14 +245,13 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
     for (let k = 0; k < 3; k++) state.gust[k]! *= 0.965;
   };
 
-  /** Sets off with a ticket already printed. */
+  /** Sets off with a ticket nearly printed. */
   const begin = () => {
     load(opening);
     const ticket = state.current;
-    ticket.age = printing + 0.16;
-    ticket.sheet.state.feed = LENGTH;
+    ticket.age = printing - OPENING * PASS;
+    ticket.sheet.state.feed = feedAt(ticket.age);
     for (let k = 0; k < 240; k++) ticket.sheet.step(STEP, [0, 0, 0]);
-    ticket.finished = 0.01;
   };
   begin();
 

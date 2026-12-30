@@ -22,7 +22,8 @@ const LEAN = 0.4;
 /** Light that comes through from behind. */
 const THROUGH = 0.2;
 
-export const Sheet = d.struct({
+/** A sheet's paper, and what is on it. */
+export const Strip = d.struct({
   /** Units from the free end to the last row of the ticket. */
   length: d.f32,
   /** Units from the free end that are printed whole. */
@@ -30,8 +31,9 @@ export const Sheet = d.struct({
   /** Where the head is across the line below, and which way it runs: 1 to the right, 0 parked. */
   head: d.f32,
   way: d.f32,
-  /** How deep the picture is: 0 lies in the paper, 1 stands in its room. */
+  /** How deep the room behind the paper is, from 0 for a flat print, and what stands before it. */
   open: d.f32,
+  reach: d.f32,
   /** How much of the tick and the strike is drawn. */
   done: d.f32,
   /** Which task it shows. */
@@ -95,6 +97,9 @@ const teeth = (x: number) => {
   return std.abs(std.fract(x * 26) - 0.5) * 0.022;
 };
 
+/** Floats per sheet in `states`. */
+export const STATE = d.sizeOf(Strip) / 4;
+
 export type Paper = ReturnType<typeof createPaper>;
 
 export function createPaper(root: TgpuRoot, titles: readonly string[]) {
@@ -103,7 +108,7 @@ export function createPaper(root: TgpuRoot, titles: readonly string[]) {
     .$usage('storage')
     .$name('rows');
   const rows = rowBuffer.as('readonly');
-  const sheetBuffer = root.createBuffer(d.arrayOf(Sheet, SHEETS)).$usage('storage').$name('sheets');
+  const sheetBuffer = root.createBuffer(d.arrayOf(Strip, SHEETS)).$usage('storage').$name('sheets');
   const sheets = sheetBuffer.as('readonly');
   const pages = createTickets(root, titles).createView(d.texture2dArray(d.f32));
   const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
@@ -173,7 +178,7 @@ export function createPaper(root: TgpuRoot, titles: readonly string[]) {
   /** How much of what is `s` down and `x` across has been printed, 0 or 1. */
   const printedAt = (sheet: number, x: number, s: number) => {
     'use gpu';
-    const at = Sheet(sheets.$[sheet]);
+    const at = Strip(sheets.$[sheet]);
     if (s < at.printed) return d.f32(1);
     return std.select(d.f32(0), 1, s < at.printed + BAND && (at.head - x) * at.way > 0);
   };
@@ -181,7 +186,7 @@ export function createPaper(root: TgpuRoot, titles: readonly string[]) {
   const pixelOf = (pixel: d.Infer<typeof Vertex>) => {
     'use gpu';
     const at = pixel.at;
-    const sheet = Sheet(sheets.$[pixel.sheet]);
+    const sheet = Strip(sheets.$[pixel.sheet]);
     const view = std.normalize(cameras.current.$.position - pixel.world);
     const normal = std.normalize(pixel.out);
     const facing = std.dot(normal, view) > 0;
@@ -240,7 +245,7 @@ export function createPaper(root: TgpuRoot, titles: readonly string[]) {
     },
     cutout: (pixel) => {
       'use gpu';
-      const sheet = Sheet(sheets.$[pixel.sheet]);
+      const sheet = Strip(sheets.$[pixel.sheet]);
       if (pixel.at.y < teeth(pixel.at.x)) return true;
       return sheet.torn > 0.5 && pixel.at.y > sheet.length - 0.011 + teeth(pixel.at.x);
     },
@@ -254,7 +259,7 @@ export function createPaper(root: TgpuRoot, titles: readonly string[]) {
   });
 
   const points = new Float32Array(SHEETS * PADDED * 2 * 4);
-  const states = new Float32Array(SHEETS * 8);
+  const states = new Float32Array(SHEETS * STATE);
   /** Which sheets there are now. */
   const shown = Array.from({ length: SHEETS }, () => false);
 

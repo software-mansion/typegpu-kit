@@ -3,7 +3,7 @@
 import { cameras } from '@typegpu/kit';
 import { d, std, type TgpuBufferReadonly, type TgpuUniform } from 'typegpu';
 import { dots } from './dots.ts';
-import { INK, lit, Sheet, type Paper } from './paper.ts';
+import { INK, lit, Strip, type Paper } from './paper.ts';
 import { LOOKS } from './pen.ts';
 import { BACK, FLOOR } from './room.ts';
 import { WINDOW } from './ticket.ts';
@@ -95,16 +95,17 @@ export interface SolidOptions {
 export function createSolids(paper: Paper, { corners, parts, look }: SolidOptions) {
   const { near, sheets, printedAt } = paper;
 
-  /** How deep the picture on a sheet stands. */
-  const depthOf = (sheet: number) => {
+  /** How deep the picture on a sheet stands at `z`: behind the paper or before it. */
+  const depthOf = (sheet: number, z: number) => {
     'use gpu';
-    return SHUT + (1 - SHUT) * sheets.$[sheet].open;
+    const at = Strip(sheets.$[sheet]);
+    return SHUT + (1 - SHUT) * std.select(at.open, at.reach, z > 0);
   };
 
   /** Where a point of a picture is in the world. */
   const stand = (sheet: number, local: d.v3f) => {
     'use gpu';
-    const high = local.z * depthOf(sheet);
+    const high = local.z * depthOf(sheet, local.z);
     const spot = near(sheet, local.x, WINDOW.middle - local.y, high);
     return spot.position + spot.out * high;
   };
@@ -122,7 +123,7 @@ export function createSolids(paper: Paper, { corners, parts, look }: SolidOption
         part.y * (n.y / std.max(std.dot(part.y, part.y), 1e-12)) +
         part.z * (n.z / std.max(std.dot(part.z, part.z), 1e-12)),
     );
-    const depth = depthOf(sheet);
+    const depth = depthOf(sheet, local.z);
     const spot = near(sheet, local.x, WINDOW.middle - local.y, local.z * depth);
     const eye = std.length(cameras.current.$.position - spot.position);
     const wide = look.$.line * look.$.pixel * eye * lines;
@@ -175,7 +176,7 @@ export function createSolids(paper: Paper, { corners, parts, look }: SolidOption
   /** Whether a point stays in the window: it is past the paper, or its picture is still flat. */
   const kept = (pixel: d.Infer<typeof Vertex>) => {
     'use gpu';
-    return pixel.local.z < 0 || sheets.$[pixel.sheet].open < 0.02;
+    return pixel.local.z < 0 || sheets.$[pixel.sheet].reach < 0.02;
   };
 
   /** Drops a part's shadow on the stage, down to the floor or back to the wall. */
@@ -209,11 +210,11 @@ export function createSolids(paper: Paper, { corners, parts, look }: SolidOption
     const sheet = d.u32(part.sheet);
     const from = localOf(part, corners.$[vertexIndex].position);
     // Whiskers and other lines are too thin to shade the paper
-    const high = std.select(d.f32(-1), from.z * sheets.$[sheet].open, part.look === LOOKS.shaded);
+    const high = std.select(d.f32(-1), from.z * sheets.$[sheet].reach, part.look === LOOKS.shaded);
     const shift = LIGHT.xy * (std.max(high, 0) / LIGHT.z);
     const at = from.xy - shift;
     return Vertex({
-      position: cameras.toClip(stand(sheet, d.vec3f(at, 0.003 / depthOf(sheet)))),
+      position: cameras.toClip(stand(sheet, d.vec3f(at, 0.003 / depthOf(sheet, 1)))),
       local: d.vec3f(at, high),
       normal: d.vec3f(0, 0, 1),
       uv: at * GRAIN,
@@ -231,15 +232,18 @@ export function createSolids(paper: Paper, { corners, parts, look }: SolidOption
       pixel.local.z < 0.004 ||
       std.abs(pixel.local.x) > 0.5 ||
       s < 0 ||
-      s > Sheet(sheets.$[pixel.sheet]).length
+      s > Strip(sheets.$[pixel.sheet]).length
     );
   };
   const darken = (pixel: d.Infer<typeof Vertex>) => {
     'use gpu';
     const across = std.dpdx(pixel.uv);
     const down = std.dpdy(pixel.uv);
+    // Faint on the wall and on the title, which must stay easy to read
+    const depth = pixel.local.z;
+    const ink = 0.3 + 0.2 * std.smoothstep(-BACK, 0.12 - BACK, depth) * (1 - std.step(0, depth));
     const cover =
-      dots(pixel.uv, across, down, 0.56, look.$.spacing, look.$.stipple) *
+      dots(pixel.uv, across, down, ink, look.$.spacing, look.$.stipple) *
       printedAt(pixel.sheet, pixel.local.x, WINDOW.middle - pixel.local.y);
     return d.vec4f(std.mix(d.vec3f(1), INK, cover), 1);
   };

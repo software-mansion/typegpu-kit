@@ -24,6 +24,12 @@ export interface Mood {
   readonly time: number;
   /** Where the eye or the pointer is, from -1 to 1. */
   readonly look: readonly [number, number];
+  /** How hard the paper is pulled, from 0 to 1 as it tears. */
+  readonly pull: number;
+  /** 1 as it tears, then fading. */
+  readonly fright: number;
+  /** How far loose things trail behind the paper's moves to the right, from -1 to 1. */
+  readonly sway: number;
 }
 
 export type Draw = (pen: Pen, mood: Mood) => void;

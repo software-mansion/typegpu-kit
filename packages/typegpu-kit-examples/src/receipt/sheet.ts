@@ -337,6 +337,18 @@ export function createSheet() {
       }
     },
 
+    /** How much its middle turns its print toward an eye: 1 faces it, under 0 shows its back. */
+    facing(eye: Vec3) {
+      const row = Math.min(state.rows >> 1, state.rows - 1);
+      const n = row * 3;
+      const p = row * 6;
+      const x = eye[0] - (points[p]! + points[p + 3]!) / 2;
+      const y = eye[1] - (points[p + 1]! + points[p + 4]!) / 2;
+      const z = eye[2] - (points[p + 2]! + points[p + 5]!) / 2;
+      const toward = normals[n]! * x + normals[n + 1]! * y + normals[n + 2]! * z;
+      return toward / (Math.hypot(x, y, z) || 1);
+    },
+
     /** The middle of the paper, for telling when it has left the view. */
     middle: () => at(((state.rows - 1) * SPACING) / 2, 0),
   };

@@ -132,7 +132,8 @@ export function createForms() {
       along,
       (u, v) => {
         const [r, y] = profile(v);
-        const a = -u * Math.PI * 2;
+        // Its seam is at the back
+        const a = -(u + 0.25) * Math.PI * 2;
         return [Math.cos(a) * r, y, Math.sin(a) * r];
       },
       { uv: (u, v) => [u * Math.PI * 2, lengthAt(v)] },

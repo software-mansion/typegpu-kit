@@ -38,18 +38,18 @@ export function createPrinter(root: TgpuRoot) {
     meshes.roundedBox({ width: 1, height: 1, depth: 1, radius: 0.08, segments: 6 }),
   );
   const shell = pool.add(
-    meshes.roundedBox({ width: 1.72, height: 0.94, depth: 1.14, radius: 0.15, segments: 12 }),
+    meshes.roundedBox({ width: 1.72, height: 0.7, depth: 1.14, radius: 0.15, segments: 12 }),
   );
   const can = pool.add(meshes.cylinder({ radius: 1, height: 1, radialSegments: 48 }));
   const pill = pool.add(meshes.capsule({ radius: 0.27, height: 1.02, segments: 12 }));
   const ball = pool.add(meshes.sphere({ radius: 1, segments: 32, rings: 20 }));
 
   const backdrop = instances.create(root, pool, { kind: Backdrop, capacity: 2 });
-  backdrop.add(box, { position: [0, -1.46, 0], scale: [30, 1, 12], roughness: 0.9 });
+  backdrop.add(box, { position: [0, -1.22, 0], scale: [30, 1, 12], roughness: 0.9 });
   backdrop.add(box, { position: [0, 0, -2.6], scale: [30, 20, 1], roughness: 1 });
 
   const things = instances.create(root, pool, { capacity: 120 });
-  things.add(shell, { position: [0, -0.5, 0.04], color: SHELL, roughness: 0.42 });
+  things.add(shell, { position: [0, -0.38, 0.04], color: SHELL, roughness: 0.42 });
   // The drum the roll turns in, behind the slot
   things.add(pill, {
     position: [0, -0.1, -0.3],
@@ -104,6 +104,21 @@ export function createPrinter(root: TgpuRoot) {
       roughness: 0.8,
     });
   }
+  // Louvres down its front, over a cream band
+  for (let k = 0; k < 4; k++) {
+    things.add(box, {
+      position: [0, -0.24 - k * 0.06, 0.605],
+      scale: [1.02 - k * 0.05, 0.022, 0.02],
+      color: DARK,
+      roughness: 0.8,
+    });
+  }
+  things.add(box, {
+    position: [0, -0.55, 0.6],
+    scale: [1.46, 0.09, 0.03],
+    color: CREAM,
+    roughness: 0.4,
+  });
   const head = things.add(box, {
     position: [PARKED, HEAD, 0.06],
     scale: [0.13, 0.085, 0.07],

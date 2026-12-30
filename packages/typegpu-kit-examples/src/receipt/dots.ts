@@ -82,5 +82,7 @@ export const dots = (
   const slope = std.length(d.vec2f(std.dot(toward, across), std.dot(toward, down))) / cell;
   const pixel = std.max(slope, 1e-6);
   const covered = std.saturate(0.5 - gap / pixel) * std.saturate((size / pixel) * 1.6);
-  return std.mix(covered, 1, std.smoothstep(0.86, 0.95, tone));
+  const solid = std.mix(covered, 1, std.smoothstep(0.86, 0.95, tone));
+  // Nearly edge on, dots would smear into lines
+  return std.mix(solid, tone, std.smoothstep(7, 16, (wide * wide) / std.max(std.abs(area), 1e-14)));
 };

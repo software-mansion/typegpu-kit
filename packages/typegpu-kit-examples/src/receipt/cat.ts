@@ -5,7 +5,7 @@ import { BACK, cycle, FLOOR, smooth, stage, type Draw } from './room.ts';
 const { sin, max, abs } = Math;
 
 /** A cat that leans out of its picture to be fed. */
-export const cat: Draw = (pen, { time, look }) => {
+export const cat: Draw = (pen, { time, look, pull, fright, sway }) => {
   const fur = { tone: 0.42 };
   const white = { tone: 1.05 };
   const black = { tone: 0, look: 'flat' } as const;
@@ -22,15 +22,16 @@ export const cat: Draw = (pen, { time, look }) => {
   const breath = sin(time * 2.4) * 0.006;
   // It leans out of the frame to see who is there
   const out = smooth((time - 0.35) / 0.7);
-  const lean = 0.02 + out * 0.2 + sin(time * 1.3) * 0.03 * out;
+  const tense = max(pull, fright);
+  const lean = 0.02 + out * (0.2 - tense * 0.16) + sin(time * 1.3) * 0.03 * out * (1 - tense);
 
   // Tail, a chain that swishes
   pen.apart(() => {
     pen.move(0.15, FLOOR + 0.07, -0.36);
     for (let k = 0; k < 11; k++) {
-      const sway = sin(time * 2.6 - k * 0.42) * 0.028 * (k / 5);
-      pen.move(0.024 - k * 0.002 + sway * 0.6, 0.012 + k * 0.0052, sway * 0.4);
-      pen.ball(0.047 - k * 0.0014, k > 8 ? white : fur);
+      const swish = sin(time * 2.6 - k * 0.42) * 0.028 * (k / 5) + sway * 0.006 * k;
+      pen.move(0.024 - k * 0.002 + swish * 0.6, 0.012 + k * 0.0052, swish * 0.4);
+      pen.ball((0.047 - k * 0.0014) * (1 + tense * 0.35), k > 8 ? white : fur);
     }
   });
 
@@ -41,12 +42,12 @@ export const cat: Draw = (pen, { time, look }) => {
   });
 
   // Paws: one holds the frame, the other bats at whoever is looking
-  const bat = max(0, sin(time * 2.5 - 1.1)) ** 2;
+  const bat = max(0, sin(time * 2.5 - 1.1)) ** 2 * (1 - tense);
   for (const side of [-1, 1]) {
     pen.apart(() => {
       const up = side > 0 ? bat : 0;
       const paw = [
-        side * (0.15 + up * 0.05),
+        side * (0.15 + up * 0.05 + tense * 0.05),
         -0.385 + up * 0.3 + up * sin(time * 15) * 0.045,
         0.075 + up * 0.36,
       ] as const;
@@ -75,19 +76,27 @@ export const cat: Draw = (pen, { time, look }) => {
       .yaw(look[0] * 0.5)
       .pitch(look[1] * 0.28 + 0.06)
       .roll(sin(time * 1.1) * 0.09);
-    pen.draw('ball', 0.215, 0.172, 0.165, fur);
+    // Its poles are at the nose and the nape, so its fur runs back from the nose
+    pen.apart(() => pen.pitch(Math.PI / 2 + 0.3).draw('ball', 0.215, 0.165, 0.172, fur));
     for (const side of [-1, 1]) {
       const twitch = max(0, sin(time * 3.1 + side)) ** 12 * 0.25;
       pen.apart(() => {
-        pen.move(side * 0.125, 0.09, -0.01).roll(-side * (0.32 + twitch));
+        pen
+          .move(side * 0.125, 0.09, -0.01)
+          .roll(-side * (0.32 + twitch + tense * 0.75))
+          .pitch(-tense * 0.4);
         pen.draw('cone', 0.078, 0.155, 0.052, fur);
         pen.move(0, 0.012, 0.03).draw('cone', 0.044, 0.105, 0.03, white);
       });
       // Eyes that blink now and then
-      const shut = max(0, 1 - abs(cycle(time, 0.31, 0.3) - 0.5) * 34);
+      const shut = max(0, 1 - abs(cycle(time, 0.31, 0.3) - 0.5) * 34) * (1 - tense);
       pen.apart(() => {
         pen.move(side * 0.083, 0.018, 0.122);
-        pen.draw('ball', 0.056, 0.056 * (1 - shut) + 0.004, 0.034, { tone: 1, look: 'flat' });
+        const wide = 1 + tense * 0.2;
+        pen.draw('ball', 0.056 * wide, 0.056 * wide * (1 - shut) + 0.004, 0.034, {
+          tone: 1,
+          look: 'flat',
+        });
         pen.move(look[0] * 0.018, look[1] * -0.012, 0.022);
         pen.draw('ball', 0.03, 0.043 * (1 - shut) + 0.002, 0.02, black);
         pen.move(-0.01, 0.017, 0.014);
@@ -99,7 +108,7 @@ export const cat: Draw = (pen, { time, look }) => {
           pen.move(side * 0.07, -0.06 + row * 0.012, 0.15);
           pen.limb(
             side * 0.16,
-            row * 0.032 + sin(time * 5 + row) * 0.004,
+            row * 0.032 + sin(time * 5 + row) * 0.004 + side * sway * 0.03,
             0.03,
             0.0028,
             0.0018,
@@ -121,6 +130,6 @@ export const cat: Draw = (pen, { time, look }) => {
   // An empty bowl, tapped by nobody
   pen.apart(() => {
     pen.move(-0.32, FLOOR, -0.12).draw('can', 0.1, 0.062, 0.1, { tone: 0.8 });
-    pen.move(0, 0.06, 0).draw('can', 0.08, 0.006, 0.08, { tone: 0.05, look: 'flat' });
+    pen.move(0, 0.06, 0).draw('can', 0.08, 0.006, 0.08, { tone: 0, look: 'flat' });
   });
 };
