@@ -1,5 +1,5 @@
 import { cameras, images, passes } from '@typegpu/kit';
-import { perlin2d } from '@typegpu/noise';
+import { perlin2d, randf } from '@typegpu/noise';
 import { d, std, tgpu, type Configurable, type TgpuRoot } from 'typegpu';
 import { clearSky, skyOf, SUN } from './light.ts';
 
@@ -32,15 +32,37 @@ const sheet = (p: d.v2f) => {
   return std.saturate(bits * 1.5 + broad * 1.7 - 0.12);
 };
 
-/** Tops of the clouds banked along the horizon, in radians up, as rounded heaps. */
-const heaps = (across: number, seed: number, size: number) => {
+/** A heap of cloud at a point: distance to its outline, and the slope of the puff it is on. */
+const Puff = d.struct({ distance: d.f32, slope: d.vec2f });
+
+/** Clouds heaped from round puffs of three sizes on a level base, `size` radians to a puff. */
+const heap = (p: d.v2f, seed: number, size: number, tall: number) => {
   'use gpu';
-  const p = d.vec2f(across * size, seed);
-  const mass = std.max(perlin2d.sample(p * 0.45) + 0.28, 0);
-  const puff = 1 - std.abs(perlin2d.sample(p * 1.7 + 11));
-  const small = 1 - std.abs(perlin2d.sample(p * 5.1 + 23));
-  const tiny = 1 - std.abs(perlin2d.sample(p * 13.7 + 5));
-  return mass * (0.5 + puff * puff * 0.62 + small * small * 0.2 + tiny * tiny * 0.07);
+  let least = d.f32(9);
+  let slope = d.vec2f(0, 1);
+  let wide = d.f32(size);
+  for (let octave = 0; octave < 4; octave++) {
+    const cell = std.floor(p.x / wide);
+    for (let k = -2; k <= 2; k++) {
+      const id = cell + d.f32(k);
+      for (let deep = 0; deep < 3; deep++) {
+        randf.seed4(d.vec4f(id, seed, d.f32(octave), d.f32(deep)));
+        const across = (id + randf.sample()) * wide;
+        // Whole banks rise and leave gaps between them
+        const mass = std.saturate(perlin2d.sample(d.vec2f(across * 2.3 + seed * 3.7, seed)) * 1.5 + 0.42);
+        const radius = wide * (0.42 + 0.4 * randf.sample()) * std.sqrt(mass);
+        const height = tall * mass * std.sqrt(randf.sample()) * (0.72 + 0.12 * d.f32(octave));
+        const off = p - d.vec2f(across, height);
+        const distance = std.length(off) - radius;
+        if (distance < least) {
+          least = distance;
+          slope = off / std.max(radius, 1e-4);
+        }
+      }
+    }
+    wide *= 0.52;
+  }
+  return Puff({ distance: least, slope });
 };
 
 const painted = (direction: d.v3f, across: number, up: number) => {
@@ -60,23 +82,24 @@ const painted = (direction: d.v3f, across: number, up: number) => {
   color = std.mix(color, high, share * 0.82);
 
   // Heaped cloud along the horizon, three banks deep
+  const toSun = std.normalize(d.vec2f(std.atan2(SUN.x, -SUN.z) - across, SUN.y - up));
   for (let bank = 0; bank < 3; bank++) {
     const b = d.f32(bank);
-    const size = 3.1 + b * 1.5;
-    const base = 0.052 - b * 0.017;
-    const tall = 0.3 - b * 0.085;
-    const top = base + heaps(across + b * 1.7, b * 9.1 + 2.3, size) * tall;
-    const wisp = fbm(d.vec2f(across, up * 1.6) * (15 + b * 6), 4) * 0.02;
-    const inside = top + wisp - up;
-    const edge = 0.006 + 0.004 * b;
-    const cover = std.smoothstep(0, edge, inside) * std.smoothstep(base - 0.03, base + 0.012, up + wisp);
+    const base = 0.075 - b * 0.026;
+    const wisp = d.vec2f(fbm(d.vec2f(across, up) * 26 + b * 5, 4), fbm(d.vec2f(across, up) * 26 + b * 5 + 31, 4));
+    const p = d.vec2f(across, up - base) + wisp * 0.013;
+    const puff = heap(p, b * 9.1 + 4.3, 0.15 - b * 0.035, 0.17 - b * 0.04);
+    const blur = 0.004 + 0.002 * b;
+    const cover = std.smoothstep(blur, -blur, puff.distance) * std.smoothstep(-0.022, 0.012, p.y);
     if (cover <= 0) continue;
-    // Bright along the top and toward the sun, dim and blue in the belly
-    const rim = std.exp(-inside * 34);
-    const billow = fbm(d.vec2f(across * 9, up * 13) + b * 4, 5);
-    const lit = std.saturate(rim * 0.85 + billow * 0.75 + 0.12 + near * 0.35);
-    const body = std.mix(SHADE * std.mix(1, 1.35, b / 2), std.mix(d.vec3f(1.15, 0.78, 0.62), LIT, near), lit);
-    const air = std.mix(body, clearSky(direction), 0.16 + b * 0.2);
+    // Each puff is lit from the sun's side, gold on its rim and blue in its belly
+    const facing = std.dot(puff.slope, toSun) * 0.5 + 0.5;
+    const top = std.saturate(puff.slope.y * 0.5 + 0.5);
+    const rim = std.exp(puff.distance * 70) * (0.35 + near);
+    const lit = std.saturate(facing * 0.62 + top * 0.3 + rim - 0.18 + wisp.x * 0.5);
+    const gold = std.mix(d.vec3f(1.12, 0.74, 0.62), LIT * 1.1, near);
+    const body = std.mix(SHADE * std.mix(1.05, 1.4, b / 2), gold, lit);
+    const air = std.mix(body, clearSky(direction), 0.1 + b * 0.2);
     color = std.mix(color, air, cover * 0.96);
   }
   return color;

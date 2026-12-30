@@ -32,6 +32,7 @@ import { createSigns } from './signs.ts';
 import { createSim } from './sim.ts';
 import { createSky } from './sky.ts';
 import { createStory } from './story.ts';
+import { createTrees } from './trees.ts';
 import { createWindow } from './window.ts';
 
 const HDR = 'rgba16float';
@@ -74,6 +75,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const nylon = createNylon(root, fleet, entries.map(({ dye }) => dye));
   const cards = createCards(root, fleet, entries);
   const panel = createWindow(root);
+  const bin = createBin(root);
+  const trees = createTrees(root);
   const signs = createSigns(root, font, fleet, cards, entries);
   const overlay = createOverlay(root, font, surface);
   const scene = passes
@@ -89,7 +92,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   scene.add(
     sky.drawing,
     createLand(root),
-    createBin(root),
+    trees.drawing,
+    bin.drawing,
     panel.drawing,
     cards.drawing,
     nylon.canopies,
@@ -97,13 +101,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     ...signs.drawings,
   );
 
+  shade.pass.add(trees.shadow, bin.shadow, cards.shadow, nylon.shadows);
+
   const glow = bloom.create(root, { source: screen.hdr, settings: { threshold: 1.6 } });
   const final = finish.create(root, {
     format: surface.format,
     source: screen.hdr,
     tone: tone.aces,
     glow,
-    settings: { vignette: 0.2, glowIntensity: 0.14, exposure: 0.8 },
+    settings: { vignette: 0.2, glowIntensity: 0.14, exposure: 0.72 },
   });
   const bodies = readback.create(root, fleet.bodies);
   await root.compile();
@@ -154,7 +160,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       sound: {},
     },
   };
-  const bin = [0, 0, 0];
+  const foot = [0, 0, 0];
 
   let first = true;
   return {
@@ -195,7 +201,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
       sky.bake(frame.encoder);
       const compute = frame.encoder.beginComputePass();
-      for (let k = steps.update(dt); k > 0; k--) sim.step(compute, count);
+      for (let k = steps.update(dt) + (first ? 1 : 0); k > 0; k--) sim.step(compute, count);
       sim.dress(compute, count);
       compute.end();
       bodies.request();
@@ -205,8 +211,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-      view.projectAt([BIN.x, -0.4, BIN.z + BIN.foot], bin);
-      overlay.update(story.cursor, bin, 1);
+      view.projectAt([BIN.x, -0.4, BIN.z + BIN.foot], foot);
+      overlay.update(story.cursor, foot, 1);
       overlay.record(frame);
       first = false;
     },

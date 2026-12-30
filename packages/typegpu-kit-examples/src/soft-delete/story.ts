@@ -14,11 +14,11 @@ interface Shot {
   readonly pitch: number;
 }
 
-const HOME: Shot = { target: [0.2, 14.2, 8], distance: 28.4, yaw: 0, pitch: 0.18 };
-const CLOSE: Shot = { target: [4.6, 12.4, 7], distance: 16.5, yaw: 0.06, pitch: 0.06 };
-const WIDE: Shot = { target: [1.5, 11.6, -6], distance: 47, yaw: -0.05, pitch: 0.035 };
-const LEDGE: Shot = { target: [-7.6, 19.4, 9], distance: 17.5, yaw: -0.16, pitch: 0.03 };
-const LANDING: Shot = { target: [1, 7.5, -4], distance: 40, yaw: 0.1, pitch: 0.13 };
+const HOME: Shot = { target: [0.2, 30.85, 8], distance: 28.4, yaw: 0, pitch: 0.18 };
+const CLOSE: Shot = { target: [4.4, 29.2, 7.5], distance: 16.5, yaw: 0.05, pitch: 0.02 };
+const WIDE: Shot = { target: [3, 25.5, -6], distance: 52, yaw: -0.04, pitch: 0.02 };
+const LEDGE: Shot = { target: [-0.4, 32, 9], distance: 15, yaw: -0.12, pitch: 0.02 };
+const LANDING: Shot = { target: [6, 14, -26], distance: 58, yaw: 0.08, pitch: 0.06 };
 
 /** Each shot, when the camera starts for it, and how quickly it gets there. */
 const SHOTS: readonly (readonly [at: number, shot: Shot, rate: number])[] = [
@@ -41,30 +41,30 @@ const [SHY_X, SHY_Y] = cellAt(COWARD);
 
 /** Where the cursor is on the window's plane, and when. */
 const PATH: readonly (readonly [at: number, x: number, y: number])[] = [
-  [0, -0.6, 17.9],
-  [0.16, 0.9, 18.3],
-  [0.38, 3.1, 18],
-  [0.6, 3.6, 17.4],
-  [1.6, 3, 19],
-  [2.7, 0, 21],
+  [0, -0.6, 34.6],
+  [0.16, 0.9, 35],
+  [0.38, 3.1, 34.7],
+  [0.6, 3.6, 34],
+  [1.6, 3, 36],
+  [2.7, 0, 38],
   [3.1, ...button('all')],
   [3.45, ...button('all')],
   [3.7, ...button('bin')],
   [4.3, ...button('bin')],
-  [5.2, 3.4, 22],
-  [10.6, 0, 19],
+  [5.2, 3.4, 39],
+  [10.6, -4, 36],
   [11.3, SHY_X - 2.2, SHY_Y - 0.2],
   [11.55, SHY_X - 0.7, SHY_Y - 0.2],
   [11.9, SHY_X - 1.3, SHY_Y - 0.2],
   [12.15, SHY_X, SHY_Y - 0.2],
   [12.5, SHY_X - 0.5, SHY_Y - 0.2],
   [12.8, SHY_X + 1.9, SHY_Y - 0.2],
-  [14, SHY_X + 3, SHY_Y - 1.5],
-  [18.4, 3, 20],
+  [14, SHY_X + 3, SHY_Y + 1.5],
+  [18.4, 3, 37],
   [18.95, ...button('bin')],
   [19.6, ...button('bin')],
   [20.8, HERO_X, HERO_Y],
-  [END, -0.6, 17.9],
+  [END, -0.6, 34.6],
 ];
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;

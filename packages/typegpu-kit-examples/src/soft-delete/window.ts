@@ -128,7 +128,7 @@ export function createWindow(root: TgpuRoot) {
       color += CHOSEN * std.smoothstep(-0.7, 0, edge) * desk.$.welcome;
       const toward = std.normalize(world - eye);
       const sheen = skyOf.$(std.reflect(toward, d.vec3f(0, 0, 1)) * d.vec3f(1, 1, -1)) * 0.03;
-      return d.vec4f(color * 0.98 + sheen, 1);
+      return d.vec4f(color * 1.3 + sheen, 1);
     },
   });
   return { drawing, desk };

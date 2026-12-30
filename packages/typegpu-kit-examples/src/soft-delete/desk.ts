@@ -10,6 +10,8 @@ type Vec3 = [number, number, number];
 /** Seconds a file takes to fly back to its cell, and its canopy to fold away. */
 const RETURN = 0.85;
 const FOLDING = 0.75;
+/** Seconds before it opens that a canopy is laid in its pack. */
+const PACKING = 0.1;
 /** Seconds that a file from further down the list takes to come up in an empty cell. */
 const RISING = 0.3;
 
@@ -121,8 +123,10 @@ export function createDesk(
     fall,
     back,
     /** Takes a file off the page, or out of the air with its canopy as it is. */
-    lift(i: number) {
+    lift(i: number, at?: Vec3) {
       const file = files[i]!;
+      if (at) file.start = at;
+      else if (file.place === 'window') file.start = [...homes[i]!];
       file.place = 'hand';
       file.kick = [0, 0, 0];
       file.spin = [0, 0];
@@ -142,7 +146,7 @@ export function createDesk(
       const drop = (i: number, wait: number) => {
         const file = files[i]!;
         file.fallAt = time + wait;
-        file.kick = [(random() - 0.35) * 3.2, 0.6 + random() * 1.8, 1.2 + random() * 3];
+        file.kick = [(random() - 0.35) * 3.2, 0.6 + random() * 1.8, 2.4 + random() * 4.4];
         file.spin = [-1.2 - random() * 2.4, (random() - 0.5) * 2.4];
       };
       for (const i of chosen) {
@@ -165,6 +169,7 @@ export function createDesk(
     },
     undo() {
       coward.goal = 0;
+      coward.fear = 0;
       for (const [i, { place }] of files.entries()) {
         if (place === 'air' || place === 'hand') back(i, (i % CELLS) * 0.012 + random() * 0.2);
       }
@@ -173,11 +178,7 @@ export function createDesk(
     update(dt: number) {
       time += dt;
       const settle = (rate: number) => 1 - Math.exp(-dt * rate);
-      const alone = files.filter(({ place }, i) => i < CELLS && place === 'window').length;
-      if (coward.fear > 0) {
-        coward.fear = Math.min(coward.fear + dt * 1.6, 1);
-        if (files[COWARD]!.place === 'window' && coward.goal === 0 && alone > CELLS / 2) coward.fear = 0;
-      }
+      if (coward.fear > 0) coward.fear = Math.min(coward.fear + dt * 1.6, 1);
       coward.x += (coward.goal - coward.x) * settle(16);
 
       let count = 0;
@@ -200,6 +201,7 @@ export function createDesk(
           if (t > 0 && file.open) {
             file.open = false;
             file.foldedAt = time;
+            file.openAt = Infinity;
           }
           const s = ease(t);
           // Up in an arc, and in from the front of the window
@@ -210,6 +212,7 @@ export function createDesk(
           if (t >= 1) file.place = 'window';
         } else if (!waiting) {
           size = 1;
+          if (file.place === 'hand') for (const k of [0, 1, 2] as const) cell[k] = file.start[k];
         }
         if (i === COWARD && waiting) {
           const shake = coward.fear * (1 - 0.3 * Math.sin(time * 2.1));
@@ -234,7 +237,9 @@ export function createDesk(
         order.mass = entry.mass;
         order.size = entry.size;
         order.scale = file.scale;
-        if (file.open || time - file.foldedAt < FOLDING) live[count++] = i;
+        if (file.open || file.openAt - time < PACKING || time - file.foldedAt < FOLDING) {
+          live[count++] = i;
+        }
         moods[i]!.x = file.shine;
         if (i === COWARD) {
           moods[i]!.y = coward.fear;

@@ -88,7 +88,8 @@ export function createOverlay(root: TgpuRoot, font: Font, surface: Surface) {
       'use gpu';
       const ink = std.saturate(fragment.distance + 0.5) * fragment.color.w;
       if (fragment.label !== BIN_NAME) return d.vec4f(fragment.color.xyz * ink, ink);
-      const halo = std.saturate(fragment.round * 0.4 + 1.5) * 0.45 * fragment.color.w;
+      const halo =
+        std.smoothstep(-0.8, 0.3, fragment.round / std.max(fragment.reach, 1)) * 0.5 * fragment.color.w;
       return d.vec4f(fragment.color.xyz * ink, std.max(ink, halo));
     },
   });

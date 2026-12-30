@@ -5,6 +5,7 @@ import { d, std, tgpu, type TgpuReadonly, type TgpuRoot } from 'typegpu';
 import type { Fleet } from './canopy.ts';
 import { KINDS, type Entry } from './files.ts';
 import { BOUNCE, hazed, SKYLIGHT, SUN, SUNLIGHT } from './light.ts';
+import { FILTER } from './shade.ts';
 import { BACK, Corner, createShapes, EAR, EDGE, FLAP } from './shapes.ts';
 
 const rgb = (code: number) =>
@@ -157,30 +158,35 @@ export function createCards(root: TgpuRoot, fleet: Fleet, entries: readonly Entr
     return middle + right * at.x + up * at.y + ahead * at.z;
   };
 
-  const drawing = passes.drawing({
-    label: 'files',
+  const cardAt = (vertexIndex: number, file: number) => {
+    'use gpu';
+    const kind = kinds.$[file];
+    let shape = d.u32(0);
+    if (kind === FOLDER || kind === ZIP) shape = 1;
+    if (kind === PICTURE || kind === SONG) shape = 2;
+    const corner = Corner(mesh.$[shape * most + vertexIndex]);
+    const world = placed(file, corner.at);
+    const normal = placed(file, corner.at + corner.normal) - world;
+    const gone = order.$[file].scale < 0.01;
+    const clip = cameras.toClip(world);
+    return Card({
+      position: std.select(clip, d.vec4f(2, 2, 2, 1), gone),
+      world,
+      normal,
+      local: corner.at.xy,
+      face: corner.face,
+      file,
+    });
+  };
+
+  const parts = {
     Vertex: Card,
     interpolate: { face: 'flat', file: 'flat' },
-    at: (vertexIndex, file) => {
-      'use gpu';
-      const kind = kinds.$[file];
-      let shape = d.u32(0);
-      if (kind === FOLDER || kind === ZIP) shape = 1;
-      if (kind === PICTURE || kind === SONG) shape = 2;
-      const corner = Corner(mesh.$[shape * most + vertexIndex]);
-      const world = placed(file, corner.at);
-      const normal = placed(file, corner.at + corner.normal) - world;
-      const gone = order.$[file].scale < 0.01;
-      const clip = cameras.toClip(world);
-      return Card({
-        position: std.select(clip, d.vec4f(2, 2, 2, 1), gone),
-        world,
-        normal,
-        local: corner.at.xy,
-        face: corner.face,
-        file,
-      });
-    },
+    at: cardAt,
+  } as const;
+  const drawing = passes.drawing({
+    ...parts,
+    label: 'files',
     draw: (pass) => pass.draw(most, entries.length),
     pixelOf: ({ world, normal, local, face, file }) => {
       'use gpu';
@@ -212,7 +218,8 @@ export function createCards(root: TgpuRoot, fleet: Fleet, entries: readonly Entr
         albedo = std.select(PAPER * 0.72, d.vec3f(0.12, 0.6, 0.36), kind === SHEET);
         if (kind === CODE) albedo = NIGHT * 2.4;
       } else if (face === BACK) {
-        albedo = std.select(PAPER * 0.8, NIGHT * 1.3, kind === CODE);
+        // The back shows the same picture, so a file reads whichever way it turns
+        albedo = art(kind, local * d.vec2f(-1, 1), blur);
       } else if (face === EDGE && kind === CODE) {
         albedo = d.vec3f(NIGHT);
       }
@@ -225,11 +232,22 @@ export function createCards(root: TgpuRoot, fleet: Fleet, entries: readonly Entr
       const sheer = std.select(d.f32(0.3), 0.1, holds);
       const sun = SUNLIGHT * (std.saturate(lit) * 0.85 + std.saturate(-lit) * sheer);
       const aired = albedo * (sun + std.mix(BOUNCE, SKYLIGHT, up) * 1.05);
-      const screen = albedo * (0.98 + 0.05 * n.y);
+      const screen = albedo * (1.25 + 0.05 * n.y);
       const color = std.mix(hazed(aired, world, eye), screen, moods.$[file].x);
       return d.vec4f(color, 1);
     },
   });
 
-  return { drawing, placed, moods, most };
+  const shadow = passes.drawing({
+    ...parts,
+    label: 'shadows of files',
+    blend: FILTER,
+    draw: (pass) => pass.draw(most, entries.length),
+    pixelOf: () => {
+      'use gpu';
+      return d.vec4f(0.05, 0.05, 0.06, 1);
+    },
+  });
+
+  return { drawing, shadow, moods };
 }

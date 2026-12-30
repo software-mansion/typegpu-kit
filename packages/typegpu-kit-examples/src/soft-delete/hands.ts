@@ -14,11 +14,11 @@ const LIFT = 1.3;
 /** Speed of the air a stroke gives, as a share of the pointer's, its most, and how fast it dies. */
 const GUST = { stroke: 1.5, hover: 0.35, most: 15, settle: 1.9, reach: 4.2 };
 /** Where the air a stroke moves is, along the view. */
-const DEEP = 34;
+const DEEP = 42;
 /** Room round a file and a canopy that still counts as a hit. */
 const ROOM = { file: 1.35, canopy: 0.35 };
 /** How far the coward has to be pushed before it goes. */
-export const BRINK = 1.6;
+export const BRINK = 1.75;
 
 const dot = (a: ArrayLike<number>, b: ArrayLike<number>) => a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;
 
@@ -198,7 +198,7 @@ export function createHands(
       const toward = [0, 1, 2].map((k) => at[k]! - ray.origin[k]!) as Vec3;
       const far = Math.hypot(...toward);
       if (hand.file !== file) {
-        desk.lift(file);
+        desk.lift(file, [x, y - 0.7, WINDOW.z + LIFT]);
         take(file, false, far);
       }
       depth = far;
@@ -218,7 +218,7 @@ export function createHands(
       now += dt;
       const { coward } = desk;
       if (desk.files[COWARD]!.place === 'window' && coward.x > BRINK) {
-        desk.fall(COWARD, [4.5, 2.4, 1], [0.6, -2]);
+        desk.fall(COWARD, [2.6, 1.2, 0.6], [0.4, -1.4]);
         coward.goal = 0;
         coward.fear = 1;
       }

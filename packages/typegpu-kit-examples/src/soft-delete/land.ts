@@ -9,19 +9,19 @@ import { sunOn } from './shade.ts';
 /** Rings and spokes of the mesh, which fans out from below the camera. */
 const RINGS = 180;
 const SPOKES = 200;
-const HUB = [0, 44] as const;
+const HUB = [0, 62] as const;
 const NEAR = 6;
 const FAR = 2600;
 const SPREAD = 1.5;
 
 const rgb = (r: number, g: number, b: number) => srgbToLinear(d.vec3f(r, g, b));
-const GRASS = rgb(0.4, 0.56, 0.2);
-const MOWN = rgb(0.53, 0.66, 0.28);
-const WHEAT = rgb(0.86, 0.68, 0.32);
-const PLOUGHED = rgb(0.5, 0.36, 0.27);
-const CLOVER = rgb(0.33, 0.5, 0.27);
-const LAVENDER = rgb(0.56, 0.42, 0.66);
-const HEDGE = rgb(0.13, 0.24, 0.12);
+const GRASS = rgb(0.3, 0.43, 0.17);
+const MOWN = rgb(0.38, 0.5, 0.2);
+const WHEAT = rgb(0.72, 0.53, 0.25);
+const PLOUGHED = rgb(0.36, 0.25, 0.21);
+const CLOVER = rgb(0.2, 0.36, 0.2);
+const LAVENDER = rgb(0.42, 0.31, 0.53);
+const HEDGE = rgb(0.09, 0.17, 0.1);
 const CHALK = rgb(1, 0.97, 0.88);
 const TARGET = rgb(0.95, 0.27, 0.14);
 
@@ -128,16 +128,16 @@ export function createLand(root: TgpuRoot) {
       const rows = std.sin((p.x * std.cos(lean) + p.y * std.sin(lean)) * 2.1);
       crop *= 1 + rows * 0.16 * std.saturate(1.3 - wide * 1.1);
       crop = std.mix(crop, HEDGE, 1 - std.smoothstep(0.018, 0.03 + wide * 0.02, field.x));
-      const meadow = std.smoothstep(31, 33, away + tufts * 3 + patch * 9);
+      const meadow = std.smoothstep(47, 49, away + tufts * 3 + patch * 9);
       let albedo = std.mix(mown, crop, meadow);
       albedo *= 1 + blades * 0.35 + tufts * 0.2;
 
       // Rings painted on the grass, as skydivers land on
       const blur = wide * 0.7 + 0.04;
       const worn = 0.86 + 0.3 * tufts;
-      albedo = std.mix(albedo, CHALK, painted(away - 10.6, 0.55, blur) * worn);
-      albedo = std.mix(albedo, TARGET, painted(away - 6.9, 0.85, blur) * worn);
-      albedo = std.mix(albedo, CHALK, painted(away - 3.6, 0.8, blur) * worn);
+      albedo = std.mix(albedo, CHALK, painted(away - 19.5, 0.9, blur) * worn);
+      albedo = std.mix(albedo, TARGET, painted(away - 13, 1.5, blur) * worn);
+      albedo = std.mix(albedo, CHALK, painted(away - 6.8, 1.3, blur) * worn);
 
       let n = slopeAt(p.x, p.y);
       n = std.normalize(n + d.vec3f(tufts, 0, blades) * 0.22);

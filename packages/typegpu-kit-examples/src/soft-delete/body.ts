@@ -17,6 +17,7 @@ import {
   type Fleet,
 } from './canopy.ts';
 import { pushedOut } from './ground.ts';
+import { WINDOW } from './layout.ts';
 
 const DT = STEP / SUBSTEPS;
 const GRAIN = CLOTH / PARTICLES;
@@ -25,10 +26,10 @@ const WORKGROUP = 8;
 const QUARTER = AROUND / 4;
 const EIGHTH = AROUND / 8;
 /** Area of a file, square units. */
-const PAPER = 2.2;
+const PAPER = 0.95;
 const FASTEST = 40;
 /** Fastest the air carries a canopy sideways towards its landing. */
-const GLIDE = 3.4;
+const GLIDE = 4.6;
 
 const [LEFT, RIGHT, FOOT] = CORNERS;
 const HEAD = Math.hypot(LEFT[0] - RIGHT[0], LEFT[1] - RIGHT[1]);
@@ -95,9 +96,12 @@ export function createBodies(root: TgpuRoot, fleet: Fleet) {
       return;
     }
 
+    const fresh = b.mode !== FREE;
+    if (fresh) {
+      for (let c = 0; c < 3; c++) b.at[c] = parked(file, c);
+    }
     const middle = (b.at[0] + b.at[1] + b.at[2]) / 3;
     const n = std.normalize(std.cross(b.at[1] - b.at[0], b.at[0] - b.at[2]));
-    const fresh = b.mode !== FREE;
     b.mode = FREE;
     const wind = windAt(air.$, middle);
     // An open canopy shades its file from the wind of the fall
@@ -186,6 +190,9 @@ export function createBodies(root: TgpuRoot, fleet: Fleet) {
     const limit = std.min(1, GLIDE / std.max(quick, 1e-3));
     const aloft = std.select(d.f32(1), 0.15, b.landed > 0);
     b.steer = d.vec3f(glide.x, 0, glide.y) * (limit * aloft);
+    // Clear of the window first, then away over the land
+    const beside = std.max(std.abs(top.x - WINDOW.x) - WINDOW.width / 2, WINDOW.y - WINDOW.height / 2 - top.y);
+    if (top.z > WINDOW.z - 1 && beside < 3) b.steer.z = std.max(b.steer.z, 2.6);
 
     if (!open) {
       b.centre = d.vec3f(top);

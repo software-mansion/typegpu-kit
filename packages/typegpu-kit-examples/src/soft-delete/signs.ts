@@ -49,8 +49,9 @@ export function createSigns(
       const file = fragment.label;
       const ink = std.saturate(fragment.distance + 0.5);
       const parked = moods.$[file].x;
-      const landed = std.saturate(1 - body.$[file].landed * 1.5);
-      const halo = std.saturate(fragment.round * 0.5 + 1.6) * 0.42 * (1 - parked);
+      const far = std.length(cameras.current.$.position - body.$[file].at[2]);
+      const landed = std.saturate(1 - body.$[file].landed * 1.5) * std.smoothstep(31, 23, far);
+      const halo = std.smoothstep(-0.75, 0.2, fragment.round / std.max(fragment.reach, 1)) * 0.5 * (1 - parked);
       const color = std.mix(d.vec3f(1.5, 1.42, 1.3), INK, parked) * ink;
       const alpha = std.max(ink, halo) * std.max(landed, parked) * std.step(0.05, order.$[file].scale);
       return d.vec4f(color * alpha, alpha);

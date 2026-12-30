@@ -5,8 +5,8 @@ import { SUN } from './light.ts';
 
 /** Texels of the map, and the ground it covers: its middle and half its width and height as the sun sees it. */
 const SIZE = { width: 2048, height: 1024 };
-const MIDDLE = [-4, 0, -16];
-const HALF = { width: 62, height: 14 };
+const MIDDLE = [0, 0, -34];
+const HALF = { width: 92, height: 21 };
 
 /** The sunlight that reaches the ground, tinted by the nylon it came through. */
 export const sunOn = tgpu.slot<(world: d.v3f) => d.v3f>((_world: d.v3f) => {

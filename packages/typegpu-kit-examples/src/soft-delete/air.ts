@@ -21,9 +21,9 @@ const HALF = AROUND / 2;
 /** Speed limit of a particle, which no drag of the pointer passes. */
 const FASTEST = 45;
 /** Speed the vent leaves the pack with. */
-const PILOT = 7;
+const PILOT = 5;
 /** Seconds a canopy takes to fold away. */
-const STOWING = 0.4;
+const STOWING = 0.7;
 /** How far a held canopy gathers round the pointer, in particles. */
 const FISTFUL = 5;
 
@@ -85,7 +85,7 @@ export function createAir(root: TgpuRoot, fleet: Fleet) {
     let v = (p - before.$[base + k].xyz) / DT;
     if (speeds.$[base + k].w < 0.5) {
       // Fresh out of the pack, thrown up vent first
-      v = body.$[file].drift + body.$[file].axis * (PILOT * (1 - (0.8 * d.f32(r)) / RINGS));
+      v = body.$[file].drift + d.vec3f(0, PILOT * (1 - (0.8 * d.f32(r)) / RINGS), 0);
     }
     const n = normalOf(base, u, r);
     const steer = d.vec3f(body.$[file].steer);
@@ -101,8 +101,10 @@ export function createAir(root: TgpuRoot, fleet: Fleet) {
     // Drag may not turn the particle round within one substep
     const drag = std.min(0.5 * air.$.density * 1.1 * std.abs(into) * square * DT, 0.4) / DT;
     v += (n * (caught * square + into * drag) - d.vec3f(0, air.$.gravity, 0)) * DT;
-    // Threads rub on each other, so a flutter dies
-    v += (relative - n * into) * 0.12 * DT;
+    // Air rubs along the nylon, most while it streams folded behind its file
+    const along = relative - n * into;
+    const rub = 0.12 + (1 - fill) * (1 - fill) * 1.1 * std.length(along);
+    v += along * std.min(rub * DT, 0.4);
     const speed = std.length(v);
     v *= std.min(1, FASTEST / std.max(speed, 1e-4));
     speeds.$[base + k] = d.vec4f(v, 1);
@@ -146,7 +148,7 @@ export function createAir(root: TgpuRoot, fleet: Fleet) {
     if (order.$[file].open === 0) {
       // Folded away: drawn in fast when it was out, and carried in the pack
       const home = packed(file, u, r);
-      const close = std.select(d.f32(0.035), 1, body.$[file].stowed > STOWING);
+      const close = std.select(d.f32(0.014), 1, body.$[file].stowed > STOWING);
       position.$[i] = d.vec4f(std.mix(p, home, close), 0);
       before.$[i] = d.vec4f(position.$[i]);
       speeds.$[i] = d.vec4f(0);

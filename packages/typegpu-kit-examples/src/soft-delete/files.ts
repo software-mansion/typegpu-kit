@@ -51,18 +51,18 @@ const dyes: [d.v3f, d.v3f, number][] = [
 
 /** Files in the window, in rows, then those that follow them out. */
 const NAMES: readonly (readonly [string, Kind, number?, number?])[] = [
-  ['taxes', 'folder', 1.5],
+  ['gym.xls', 'sheet', 0.7],
   ['holiday.jpg', 'picture'],
   ['old_ideas', 'folder', 1.3],
   ['mixtape.mp3', 'song'],
   ['budget.xls', 'sheet'],
-  ['final_v7.doc', 'page'],
+  ['demo.wav', 'song'],
   ['bug.js', 'code', 0.7],
   ['node_modules', 'folder', 9, 0.42],
   ['cat_01.jpg', 'picture'],
   ['backup.zip', 'zip', 1.4],
   ['todo.txt', 'page', 0.7],
-  ['demo.wav', 'song'],
+  ['final_v7.doc', 'page'],
   ['resume_v3.doc', 'page'],
   ['cat_02.jpg', 'picture'],
   ['temp', 'folder', 1.2],
@@ -74,15 +74,15 @@ const NAMES: readonly (readonly [string, Kind, number?, number?])[] = [
   ['cat_03.jpg', 'picture'],
   ['ringtone.mp3', 'song', 0.8],
   ['legacy.php', 'code', 1.5],
-  ['gym.xls', 'sheet', 0.7],
+  ['taxes', 'folder', 1.5],
 ];
 const MORE: readonly Kind[] = ['page', 'picture', 'page', 'sheet', 'page', 'code', 'song', 'page'];
 
 /** The file the show opens with, the heavy one, the late one and the one that will not jump. */
-export const HERO = 5;
+export const HERO = 11;
 export const HEAVY = 7;
 export const LATE = 9;
-export const COWARD = 0;
+export const COWARD = 23;
 /** Files the window shows at once. */
 export const CELLS = NAMES.length;
 
@@ -98,20 +98,20 @@ export function createFiles(count: number): readonly Entry[] {
     ];
     const [first, second, pattern] = dyes[(i * 5 + (i > 11 ? 3 : 0)) % dyes.length]!;
     const angle = next() * Math.PI * 2;
-    const away = 5 + 24 * Math.sqrt(next());
+    const away = 8 + 27 * Math.sqrt(next());
     const hero = i === HERO;
     return {
       name,
       kind,
       mass,
       size: size ?? 0.86 + next() * 0.3,
-      delay: i === LATE ? 3.1 : i === HEAVY ? 0.9 : hero ? 0.62 : 0.55 + next() * 0.85,
+      delay: i === LATE ? 3.1 : i === HEAVY ? 0.9 : hero ? 0.62 : 0.5 + next() * 0.8,
       dye: hero
         ? { first: VERMILION, second: IVORY, pattern: 0, thick: 0 }
         : { first, second, pattern, thick: 0 },
       target: hero
         ? [BIN.x, BIN.z]
-        : [BIN.x - 6 + Math.cos(angle) * away * 1.25, BIN.z - 10 + Math.sin(angle) * away * 0.85],
+        : [BIN.x - 8 + Math.cos(angle) * away * 1.35, BIN.z + 2 + Math.sin(angle) * away],
     };
   });
 }

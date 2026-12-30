@@ -1,7 +1,7 @@
 import { CELLS, COWARD } from './files.ts';
 
 /** The window: its middle, its size and the plane its face stands in. */
-export const WINDOW = { x: -8.9, y: 19.35, width: 19.2, height: 12, z: 9, radius: 0.55 } as const;
+export const WINDOW = { x: -8.9, y: 36, width: 19.2, height: 12, z: 9, radius: 0.55 } as const;
 /** Heights of its title bar and its footer. */
 export const HEAD = 1.75;
 export const FOOT = 0.85;

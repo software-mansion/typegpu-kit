@@ -10,6 +10,7 @@ import {
   SEAMS,
   type Fleet,
 } from './canopy.ts';
+import { FILTER } from './shade.ts';
 import { BOUNCE, hazed, SKYLIGHT, SUN, SUNLIGHT } from './light.ts';
 
 /** What a canopy is sewn from: the colours of its two sets of panels, and their pattern. */
@@ -165,6 +166,24 @@ export function createNylon(root: TgpuRoot, fleet: Fleet, dyes: readonly d.Infer
     },
   });
 
+  /** The light a canopy lets through, tinted, as the land below it sees the sun. */
+  const shadows = passes.drawing({
+    label: 'light through canopies',
+    Vertex: Skin,
+    at: skinAt,
+    indices,
+    interpolate: { file: 'flat' },
+    blend: FILTER,
+    pixelOf: (skin: d.Infer<typeof Skin>) => {
+      'use gpu';
+      const tint = dyed(skin.file, skin.panel);
+      return d.vec4f(std.mix(tint, d.vec3f(1), 0.08) * 0.72, 1);
+    },
+    draw: (pass) => {
+      if (shown > 0) pass.drawIndexed(corners.length, shown);
+    },
+  });
+
   /** A point along a cord: straight when it pulls, and hanging in a loop when it is slack. */
   const along = (file: number, cord: number, t: number) => {
     'use gpu';
@@ -236,10 +255,7 @@ export function createNylon(root: TgpuRoot, fleet: Fleet, dyes: readonly d.Infer
   return {
     canopies,
     cords,
-    dyed,
-    skinAt,
-    indices,
-    corners: corners.length,
+    shadows,
     show(count: number) {
       shown = count;
     },
