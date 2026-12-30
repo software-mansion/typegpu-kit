@@ -96,14 +96,13 @@ export function createRelief(root: TgpuRoot) {
     const next = bar + std.select(d.f32(-1), d.f32(1), u > 0);
     const tall = loudOf(bar);
     const gap = std.min(tall, loudOf(next));
-    const inWave = std.smoothstep(-0.05, 0.1, p.x - WAVE.from) *
-      (1 - std.smoothstep(-0.1, 0.05, p.x - WAVE.to));
+    const inWave =
+      std.smoothstep(-0.05, 0.1, p.x - WAVE.from) * (1 - std.smoothstep(-0.1, 0.05, p.x - WAVE.to));
     const pillar = std.smoothstep(0.47, 0.27, std.abs(u) + fine * 0.03);
 
     const across = p.y - river.middle + rough * 0.05;
     const bank = std.abs(across) - river.half;
-    const bed =
-      down.bed + rough * 0.018 + std.smoothstep(-0.16, 0, bank) * 0.05 + fine * 0.006;
+    const bed = down.bed + rough * 0.018 + std.smoothstep(-0.16, 0, bank) * 0.05 + fine * 0.006;
 
     // Behind the river the bars stand as high as they are loud; the gaps are side slots
     const top = PLATEAU - 0.06 + 1.62 * tall + rough * 0.05;
@@ -121,7 +120,11 @@ export function createRelief(root: TgpuRoot) {
     const near = std.mix(down.lip + 0.31 + rough * 0.04 + fine * 0.008, ledged(low, p, 0.6), reach);
 
     const side = std.select(near, far, across < 0);
-    const cliff = std.smoothstep(-0.015, std.select(d.f32(0.1), d.f32(0.13), across < 0), bank + fine * 0.02);
+    const cliff = std.smoothstep(
+      -0.015,
+      std.select(d.f32(0.1), d.f32(0.13), across < 0),
+      bank + fine * 0.02,
+    );
     let height = std.mix(bed, side, cliff);
 
     // Boulders make the laugh a set of rapids
@@ -138,7 +141,10 @@ export function createRelief(root: TgpuRoot) {
 
     // A rounded brow round the cut keeps the water in
     const edge = -bubble(p);
-    height = std.max(height, std.min(height + 0.05, down.lip + 0.34) * std.smoothstep(0.2, 0.02, edge));
+    height = std.max(
+      height,
+      std.min(height + 0.02, down.lip + 0.34) * std.smoothstep(0.2, 0.02, edge),
+    );
     canyon.$[gid.y * CELLS.x + gid.x] = height;
   });
 
@@ -152,11 +158,7 @@ export function createRelief(root: TgpuRoot) {
     'use gpu';
     const along = std.clamp((x - WAVE.from) / PITCH + 0.5, 0, BARS + 1);
     const low = d.u32(std.min(along, BARS));
-    return std.mix(
-      barAt(low),
-      barAt(low + 1),
-      std.smoothstep(0.35, 0.65, along - d.f32(low)),
-    );
+    return std.mix(barAt(low), barAt(low + 1), std.smoothstep(0.35, 0.65, along - d.f32(low)));
   };
 
   const lift = cellKernel(function liftGround({ gid }) {

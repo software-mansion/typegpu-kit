@@ -244,7 +244,7 @@ export function shotAt(show: Show, aspect: number, flatHalf: number, flatMiddle:
   const tall = aspect < 1;
   const travel = smooth(show.share);
   const near = tall ? 5.6 : 10.6;
-  const far = tall ? 6.4 : 11.2;
+  const far = tall ? 6.4 : 11.6;
   const wide = near + (far - near) * smooth((show.share - 0.25) / 0.6);
   const calm = show.phase === 'ended' || show.phase === 'folding' ? show.calm : 0;
   const mix = (a: number, b: number) => a + (b - a) * open;
@@ -255,6 +255,10 @@ export function shotAt(show: Show, aspect: number, flatHalf: number, flatMiddle:
     halfWidth: half,
     yaw: mix(0, tall ? 0.42 : -0.14 + travel * 0.3),
     pitch: mix(Math.PI / 2 - 1e-3, (tall ? 0.78 : 0.68) + calm * 0.2),
-    target: [mix(0, follow), mix(0, 1.55), mix(flatMiddle, (tall ? 0 : 0.05) - calm * 0.7)] as const,
+    target: [
+      mix(0, follow),
+      mix(0, 1.55),
+      mix(flatMiddle, (tall ? 0 : 0.05) - calm * 0.7),
+    ] as const,
   };
 }

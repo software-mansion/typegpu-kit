@@ -15,6 +15,7 @@ import {
 import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
+import { createAudio } from './audio.ts';
 import { createBlock, gridIndices } from './block.ts';
 import { createCloud } from './cloud.ts';
 import { ANSWER, FLAT, riverAt, SPRING, xAt } from './layout.ts';
@@ -25,7 +26,7 @@ import { createRiver } from './river.ts';
 import { createRock } from './rock.ts';
 import { cloudAt, createShow, shotAt, smooth } from './show.ts';
 import { createSpray } from './spray.ts';
-import { BOTTOM, createThread, SLIDE } from './thread.ts';
+import { BOTTOM, createThread, pastAt, SLIDE } from './thread.ts';
 import { loudnessAt, stamp } from './voice.ts';
 import { createWater, STEP } from './water.ts';
 
@@ -135,6 +136,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let splash = 0;
   let sunAt = -1;
 
+  const audio = createAudio();
+  root.add(audio);
+
   const settings: Settings<typeof values> = {
     values,
     knobs: {
@@ -144,6 +148,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       sound: {},
     },
     write() {
+      audio.set(values.sound);
       casting = true;
     },
   };
@@ -161,8 +166,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     return high[1] > 2.4 ? (at(0) as [number, number]) : high;
   };
   const pointing: Pointing = {
-    press: (x, y) => show.press(...touch(x, y)),
-    drag: (x, y) => show.drag(touch(x, y)[0]),
+    press(x, y) {
+      audio.wake();
+      show.press(...touch(x, y));
+    },
+    drag(x, y) {
+      audio.wake();
+      show.drag(touch(x, y)[0]);
+    },
     end: () => show.release(),
   };
 
@@ -229,7 +240,18 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         time: frame.time,
         lean,
       });
-      if (show.landed) splash = 0.05;
+      if (show.landed) {
+        splash = 0.05;
+        audio.drop();
+      }
+      audio.hear({
+        share: show.share,
+        speaking: show.playing || show.held,
+        fast: show.speed > 1,
+        water: Math.min((weather.spring * open) / 6, 1),
+        rain: Math.min(weather.rain * values.rain * 4, 1) * grown,
+        rumble: show.rising ? 1 : 0,
+      });
       const spring = riverAt(SPRING.x);
       water.weather.write({
         rainAt: d.vec2f(at[0] - lean * 0.4, at[2]),
@@ -253,11 +275,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       });
 
       const front = (x: number) => FLAT + (riverAt(x).lip + 0.27 - FLAT) * open;
-      const reply = show.phase === 'ended' && show.since > 1.55 ? smooth((show.since - 1.55) / 0.25) : 0;
+      const reply =
+        show.phase === 'ended' && show.since > 1.55 ? smooth((show.since - 1.55) / 0.25) : 0;
       thread.page.write({
         half: flatHalf,
         top: BOTTOM - 2 * flatTall,
         slide: SLIDE * open,
+        past: pastAt(BOTTOM - 2 * flatTall),
         reply,
         time: frame.time,
         recording: show.recording ? 1 : 0,

@@ -88,8 +88,8 @@ export function createBlock(
     const pause = std.max(bars.x, bars.y);
     const icon = std.mix(edge, pause, look.$.playing) * PLAY.radius;
     marked = std.mix(marked, PAPER, std.saturate(0.5 - icon / pixel));
-    const c = std.abs(p - d.vec2f(CHIP.x, CHIP.z)) - CHIP.half * (1 - look.$.pressed.y * 0.1) +
-      CHIP.half.y;
+    const c =
+      std.abs(p - d.vec2f(CHIP.x, CHIP.z)) - CHIP.half * (1 - look.$.pressed.y * 0.1) + CHIP.half.y;
     const chip = std.length(std.max(c, d.vec2f())) - CHIP.half.y;
     return std.mix(marked, INK, std.saturate(0.5 - chip / pixel));
   };
@@ -116,7 +116,11 @@ export function createBlock(
       const found = landAt(world.xz);
       const tide = std.textureSampleLevel(face.$, linear.$, uvOf(world.xz), 0).w;
       const smooth = std.normalize(
-        d.vec3f(found.y, std.sqrt(std.max(1 - found.y * found.y - found.z * found.z, 0.0001)), found.z),
+        d.vec3f(
+          found.y,
+          std.sqrt(std.max(1 - found.y * found.y - found.z * found.z, 0.0001)),
+          found.z,
+        ),
       );
       const up = relief.risenAt(world.x);
       const rough = rock.topAt(world, smooth, found.w, tide, pixel);

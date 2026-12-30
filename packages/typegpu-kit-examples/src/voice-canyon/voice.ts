@@ -76,9 +76,9 @@ export const WORDS = {
   hi: { text: 'hi love', at: 0.065, tall: 0.34, said: 0.02 },
   erm: { text: 'erm', at: 0.185, tall: 0.13, said: 0.155 },
   linda: { text: 'so LINDA', at: 0.3, tall: 0.24, said: 0.24 },
-  laugh: { text: 'hahaha', at: 0.45, tall: 0.15, said: 0.43 },
-  anyway: { text: 'ANYWAY', at: 0.692, tall: 0.5, said: 0.7 },
-  seven: { text: 'seven.', at: 0.955, tall: 0.26, said: 0.925 },
+  laugh: { text: 'hahaha', at: 0.44, tall: 0.15, said: 0.43 },
+  anyway: { text: 'ANYWAY', at: 0.675, tall: 0.5, said: 0.7 },
+  seven: { text: 'seven.', at: 0.965, tall: 0.36, said: 0.925 },
 } as const satisfies Record<string, Word>;
 
 /** The syllable sounding at `s`, a share of the message, if one is. */

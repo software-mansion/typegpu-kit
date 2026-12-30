@@ -129,9 +129,7 @@ export function outline(points: number): d.v2f[] {
       if (bubble(p) < 0) inside = t;
       else outside = t;
     }
-    found.push(
-      d.vec2f(middle.x + (x - middle.x) * inside, middle.z + (z - middle.z) * inside),
-    );
+    found.push(d.vec2f(middle.x + (x - middle.x) * inside, middle.z + (z - middle.z) * inside));
   }
   return found;
 }

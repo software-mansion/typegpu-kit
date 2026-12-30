@@ -82,7 +82,7 @@ export function createWater(root: TgpuRoot, relief: Relief) {
     const drop =
       d.vec4f(level) -
       d.vec4f(levelAt(x - 1, z), levelAt(x + 1, z), levelAt(x, z - 1), levelAt(x, z + 1));
-    const pushed = std.min(drop, d.vec4f(held * 3)) * (weather.$.gravity * held * STEP) / CELL;
+    const pushed = (std.min(drop, d.vec4f(held * 3)) * (weather.$.gravity * held * STEP)) / CELL;
     const speed = std.length(flux.$[index].xz - flux.$[index].yw) / std.max(held, 0.004);
     const drag = 1 + STEP * (DRAG.still + (DRAG.bed * speed) / std.max(held, 0.006));
     let out = std.max((flux.$[index] + pushed) / drag, d.vec4f());
@@ -120,7 +120,8 @@ export function createWater(root: TgpuRoot, relief: Relief) {
     const splash = p - weather.$.dropAt;
     const landing = weather.$.drop * std.exp(-std.dot(splash, splash) / DROP_RADIUS ** 2);
     const drunk = weather.$.thirst / (1 + held * 40);
-    const next = held + (weather.$.rain * rained + weather.$.spring * sprung + landing - drunk) * STEP;
+    const next =
+      held + (weather.$.rain * rained + weather.$.spring * sprung + landing - drunk) * STEP;
     // Water at the bubble's edge falls off it
     depth.$[index] = std.select(d.f32(0), std.max(next, 0), bubble(p) < -CELL);
   });
@@ -156,10 +157,11 @@ export function createWater(root: TgpuRoot, relief: Relief) {
         const held = depth.$[index];
 
         const out = flux.$[index];
-        const flow = d.vec2f(
-          flux.$[w].y - out.x + out.y - flux.$[e].x,
-          flux.$[n].w - out.z + out.w - flux.$[s].z,
-        ) * 0.5;
+        const flow =
+          d.vec2f(
+            flux.$[w].y - out.x + out.y - flux.$[e].x,
+            flux.$[n].w - out.z + out.w - flux.$[s].z,
+          ) * 0.5;
         let velocity = flow / std.max(held, 0.006);
         velocity *= std.min(1, FASTEST / std.max(std.length(velocity), 1e-4));
 
@@ -167,23 +169,33 @@ export function createWater(root: TgpuRoot, relief: Relief) {
         const dt = weather.$.dt;
         const carried = recall(d.vec2f(gid.xy) - velocity * (dt / CELL));
         const here = before.$[index];
-        const steep = d.vec2f(
-          ground.$[w] + depth.$[w] - ground.$[e] - depth.$[e],
-          ground.$[n] + depth.$[n] - ground.$[s] - depth.$[s],
-        ) / (2 * CELL);
+        const steep =
+          d.vec2f(
+            ground.$[w] + depth.$[w] - ground.$[e] - depth.$[e],
+            ground.$[n] + depth.$[n] - ground.$[s] - depth.$[s],
+          ) /
+          (2 * CELL);
         const speed = std.length(velocity);
         const falling = std.saturate(std.dot(steep, velocity) * 0.35 - 0.35);
         const meeting = std.saturate(
-          ((flux.$[w].y + flux.$[e].x + flux.$[n].w + flux.$[s].z) -
-            (out.x + out.y + out.z + out.w)) * 3,
+          (flux.$[w].y +
+            flux.$[e].x +
+            flux.$[n].w +
+            flux.$[s].z -
+            (out.x + out.y + out.z + out.w)) *
+            3,
         );
-        const made = (falling * 9 + meeting * 5 + std.smoothstep(1.6, 3.4, speed) * 1.6) *
+        const made =
+          (falling * 9 + meeting * 5 + std.smoothstep(1.6, 3.4, speed) * 1.6) *
           std.smoothstep(0.008, 0.03, held);
         let foam = carried.x + (made * (1 - carried.x) - carried.x * 1.5) * dt;
         foam = std.select(d.f32(0), std.saturate(foam), held > 0.0015);
 
         const rained = std.exp(-std.dot(p - weather.$.rainAt, p - weather.$.rainAt) / 0.3);
-        const soaked = std.max(std.saturate(held * 260), std.saturate(weather.$.rain * rained * 12));
+        const soaked = std.max(
+          std.saturate(held * 260),
+          std.saturate(weather.$.rain * rained * 12),
+        );
         const damp = here.y + (std.max(soaked - here.y, 0) * 9 - here.y * 0.16) * dt;
         const tide = std.max(here.z - dt * 0.012, held);
         const silt = carried.w + (std.saturate(speed * 0.4) - carried.w) * std.min(dt * 1.5, 1);

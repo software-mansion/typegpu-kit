@@ -44,7 +44,8 @@ export function createRock(root: TgpuRoot, relief: Relief) {
     const broad =
       perlin2d.sample(p * 7) + perlin2d.sample(p * 15 + 3) * 0.5 + perlin2d.sample(p * 31) * 0.25;
     const fine = perlin2d.sample(p * 47 + 7) + perlin2d.sample(p * 93 + 2) * 0.6;
-    const beds = perlin2d.sample(d.vec2f(p.x * 2, p.y * 23)) +
+    const beds =
+      perlin2d.sample(d.vec2f(p.x * 2, p.y * 23)) +
       perlin2d.sample(d.vec2f(p.x * 5, p.y * 61)) * 0.6;
     const other = perlin2d.sample(p * 11 + 40) + perlin2d.sample(p * 23 + 50) * 0.5;
     std.textureStore(store.$, gid.xy, d.vec4f(broad, fine, beds, other));

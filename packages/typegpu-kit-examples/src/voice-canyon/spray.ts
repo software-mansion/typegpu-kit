@@ -15,10 +15,7 @@ const BOW = { band: 0.0062, strength: 0.6 };
 const Fall = d.struct({ x: d.f32, drop: d.f32 });
 const Air = d.struct({ time: d.f32, amount: d.f32, bow: d.f32 });
 
-export function createSpray(
-  root: TgpuRoot,
-  options: { step: number; water: Water; light: Light },
-) {
+export function createSpray(root: TgpuRoot, options: { step: number; water: Water; light: Light }) {
   const { step, water, light } = options;
   const air = root.createUniform(Air);
   const falls = root.createReadonly(
@@ -57,10 +54,7 @@ export function createSpray(
       'use gpu';
       randf.seed2(d.vec2f(d.f32(gid.x), air.$.time));
       const fall = falls.$[gid.x % FALLS.length];
-      const p = d.vec2f(
-        fall.x + randf.normal(0.06, 0.12),
-        (randf.sample() - 0.5) * SIZE.z,
-      );
+      const p = d.vec2f(fall.x + randf.normal(0.06, 0.12), (randf.sample() - 0.5) * SIZE.z);
       const cell = d.vec2u(std.saturate(uvOf(p)) * d.vec2f(CELLS.x - 1, CELLS.z - 1));
       const flow = std.textureLoad(river.$, cell, 0);
       const speed = std.length(flow.yz);
@@ -79,7 +73,7 @@ export function createSpray(
           ),
           life: 0.7 + randf.sample() * 1.1,
           color: d.vec4f(1, 1, 1, 0.13),
-          size: 0.2 + randf.sample() * 0.5,
+          size: 0.12 + (0.1 + randf.sample() * 0.75) * std.sqrt(fall.drop),
           seed: randf.sample(),
         }),
       );

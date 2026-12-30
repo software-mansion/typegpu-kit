@@ -31,7 +31,11 @@ export function createDrop(root: TgpuRoot) {
       const pixel = std.fwidth(bubble);
       // A glossy bead: bright where it turns to the sun, light through its foot
       const round = std.saturate(-bubble / 0.12);
-      const lamp = std.smoothstep(0.1, 0.02, std.length((local - d.vec2f(0.17, 0.16)) * d.vec2f(0.7, 1.4)));
+      const lamp = std.smoothstep(
+        0.1,
+        0.02,
+        std.length((local - d.vec2f(0.17, 0.16)) * d.vec2f(0.7, 1.4)),
+      );
       const rim = (1 - round) * std.smoothstep(0.1, -0.35, local.y);
       const color = MINE * (1.15 + rim * 2.2) + d.vec3f(1, 0.93, 0.8) * lamp * 0.75;
       return d.vec4f(color, std.saturate(0.5 - bubble / pixel));

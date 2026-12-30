@@ -59,7 +59,11 @@ export function createRiver(
       const cell = d.vec2u(index % CELLS.x, std.intdiv(index, CELLS.x));
       const held = std.textureLoad(river.$, cell, 0).x;
       const level = std.textureLoad(face.$, cell, 0).x;
-      const world = d.vec3f(p.x, level + std.select(d.f32(-0.01), d.f32(0.0015), held > 0.0004), p.y);
+      const world = d.vec3f(
+        p.x,
+        level + std.select(d.f32(-0.01), d.f32(0.0015), held > 0.0004),
+        p.y,
+      );
       return Vertex({ position: cameras.toClip(world), world });
     },
     cutout: ({ world }) => {
@@ -123,15 +127,14 @@ export function createRiver(
       const back = std.reflect(v * -1, normal);
       const up = std.normalize(d.vec3f(back.x, std.max(back.y, 0.05), back.z));
       let mirrored = skyAt(up);
-      let hit = false;
       for (let i = 1; i <= MIRROR.steps; i++) {
         const t = d.f32(i) / MIRROR.steps;
         const q = world + up * (MIRROR.far * t * t + 0.02);
         const h = block.landAt(q.xz).x;
-        if (!hit && h > q.y && bubble(q.xz) < 0) {
-          hit = true;
+        if (h > q.y && bubble(q.xz) < 0) {
           const wall = light.reaching(q, d.vec3f(0, 0, 1));
           mirrored = rock.bedsAt(q, pixel * 2) * light.falling(d.vec3f(-0.2, 0.1, 0.97), wall);
+          break;
         }
       }
       const facing = std.saturate(std.dot(normal, v));
@@ -144,8 +147,11 @@ export function createRiver(
         d.vec2f((world.x * 0.5 + world.z) * 1.7, world.y * 0.25 + block.look.$.time * 0.75),
       );
       const torn = std.mix(lace.y * 0.5 + lace.x * 0.3, comb.y * 0.75, steep) + 0.5;
-      const amount = std.saturate(flow.w * 0.86 + steep * std.smoothstep(0.004, 0.02, flow.x) * 0.55);
-      const foam = std.smoothstep(1 - amount, 1.42 - amount, torn) * std.smoothstep(0, 0.012, flow.x);
+      const amount = std.saturate(
+        flow.w * 0.86 + steep * std.smoothstep(0.004, 0.02, flow.x) * 0.55,
+      );
+      const foam =
+        std.smoothstep(1 - amount, 1.42 - amount, torn) * std.smoothstep(0, 0.012, flow.x);
       const froth = FOAM * white * std.mix(0.62, 1.12, std.smoothstep(0.2, 0.95, torn));
       color = std.mix(color, froth, foam);
 

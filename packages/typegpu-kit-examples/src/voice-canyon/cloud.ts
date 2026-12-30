@@ -53,7 +53,8 @@ export function createCloud(root: TgpuRoot, options: { light: Light; block: Bloc
     shape = smin(shape, puff(q, d.vec3f(0.7, -0.12, 0), 0.15));
     shape = smin(shape, puff(q, d.vec3f(-0.68, -0.13, 0.02), 0.14));
     const drift = d.vec3f(0, storm.$.time * -0.12, storm.$.time * 0.05);
-    const billow = std.abs(perlin3d.sample(q * 4.2 + drift + 6)) * 0.17 +
+    const billow =
+      std.abs(perlin3d.sample(q * 4.2 + drift + 6)) * 0.17 +
       std.abs(perlin3d.sample(q * 9.5 + drift * 1.7 + 9)) * 0.075;
     // The belly is level
     const belly = std.max(shape, -(q.y + 0.24)) + 0.06;
@@ -69,7 +70,8 @@ export function createCloud(root: TgpuRoot, options: { light: Light; block: Bloc
       'use gpu';
       const corner = d.vec2f(d.f32(index % 2), d.f32(std.intdiv(index + 1, 3) % 2)) * 2 - 1;
       const eye = cameras.current.$;
-      const world = storm.$.at +
+      const world =
+        storm.$.at +
         (eye.right * (corner.x * 1.25) + eye.up * (corner.y * 0.85)) * (storm.$.grown * SCALE);
       return Body({ position: cameras.toClip(world), world });
     },
@@ -102,7 +104,9 @@ export function createCloud(root: TgpuRoot, options: { light: Light; block: Bloc
           const above = std.smoothstep(-0.3, 0.35, p.y);
           const dark = std.mix(d.vec3f(0.13, 0.13, 0.21), light.sun.$.sky * 0.85 + 0.12, above);
           let here = light.sun.$.color * (lit * 0.55) + dark;
-          here += d.vec3f(1.6, 1.75, 2.4) * (storm.$.flash * std.exp(-std.length(p + d.vec3f(0.1, 0.12, 0)) * 4) * 3);
+          here +=
+            d.vec3f(1.6, 1.75, 2.4) *
+            (storm.$.flash * std.exp(-std.length(p + d.vec3f(0.1, 0.12, 0)) * 4) * 3);
           const kept = std.exp(-density * step * 17);
           color += here * (through * (1 - kept));
           through *= kept;
@@ -123,7 +127,7 @@ export function createCloud(root: TgpuRoot, options: { light: Light; block: Bloc
       'use gpu';
       const corner = d.vec2f(d.f32(index % 2), d.f32(std.intdiv(index + 1, 3) % 2)) * 2 - 1;
       const n = d.f32(instance);
-      const seed = std.fract(d.vec4f(n * 0.754877, n * 0.569840, n * 0.362437 + 0.2, n * 0.618034));
+      const seed = std.fract(d.vec4f(n * 0.754877, n * 0.56984, n * 0.362437 + 0.2, n * 0.618034));
       const angle = seed.x * 2 * Math.PI;
       const out = std.sqrt(seed.y);
       const fall = std.fract(storm.$.time * (1.5 + seed.z * 0.5) + seed.w);

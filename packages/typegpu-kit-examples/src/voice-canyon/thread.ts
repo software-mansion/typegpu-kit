@@ -53,6 +53,9 @@ const BUBBLES = [
   row(-14.16, 1.6, true),
   row(-15.36, 3.8, false, true, 0.5),
 ];
+/** Moves the older bubbles beyond the bar with her name where there is no room below it. */
+export const pastAt = (top: number) => (top + HEADER > -5 ? -3.3 - top : 0);
+
 const REPLY = row(2.3, 0.45, true);
 export const REPLY_AT = [REPLY.middle.x, REPLY.middle.y] as const;
 
@@ -62,6 +65,8 @@ const Page = d.struct({
   top: d.f32,
   /** How far the thread above has moved back to let the canyon rise. */
   slide: d.f32,
+  /** How far back the thread before the question lies. */
+  past: d.f32,
   /** How much of the reply's bubble shows. */
   reply: d.f32,
   time: d.f32,
@@ -120,7 +125,13 @@ export function createThread(
   }));
 
   /** A bubble's fill at `p` over `under`, in cream or teal, with the bars of a voice message. */
-  const bubbled = (under: d.v3f, p: d.v2f, each: d.Infer<typeof Bubble>, shown: number, pixel: number) => {
+  const bubbled = (
+    under: d.v3f,
+    p: d.v2f,
+    each: d.Infer<typeof Bubble>,
+    shown: number,
+    pixel: number,
+  ) => {
     'use gpu';
     const q = p - each.middle;
     const half = each.half * shown;
@@ -129,13 +140,18 @@ export function createThread(
     // It stands a little off the sheet, so the low sun gives it an edge and a shadow
     const sun = light.sun.$.direction;
     const cast = sdRoundedBox2d(
-      q + sun.xz * (FLAT * 0.55 / std.max(sun.y, 0.2)), half + 0.02, round,
+      q + sun.xz * ((FLAT * 0.55) / std.max(sun.y, 0.2)),
+      half + 0.02,
+      round,
     );
-    const shadow = std.smoothstep(0.06, -0.06, cast) * std.mix(0.12, 0.5, light.sun.$.desert) * shown;
+    const shadow =
+      std.smoothstep(0.06, -0.06, cast) * std.mix(0.12, 0.5, light.sun.$.desert) * shown;
     let color = under * (1 - shadow);
     let fill = std.mix(PAPER, MINE, each.mine);
     const bar = std.floor(q.x / 0.17);
-    const tall = 0.05 + 0.24 * std.abs(std.sin(bar * 2.3 + each.middle.y) * std.cos(bar * 0.71 + each.middle.y * 3));
+    const tall =
+      0.05 +
+      0.24 * std.abs(std.sin(bar * 2.3 + each.middle.y) * std.cos(bar * 0.71 + each.middle.y * 3));
     const across = q.x - (bar + 0.5) * 0.17;
     const ink = std.length(d.vec2f(across, std.max(std.abs(q.y) - tall, 0))) - 0.045;
     const wave = std.step(-half.x + 1.05, q.x) * std.step(q.x, half.x - 1.1);
@@ -169,7 +185,8 @@ export function createThread(
       const fine = rock.noise(p * 0.55);
       // Sand once the sun is low: wind ripples and drifts
       const drift = rock.noise(d.vec2f(p.x * 0.09 + p.y * 0.05, p.y * 0.16));
-      const waves = std.sin((p.y * 1.0 + p.x * 0.42 + drift.x * 0.5) * 15) * std.saturate(0.03 / pixel);
+      const waves =
+        std.sin((p.y * 1.0 + p.x * 0.42 + drift.x * 0.5) * 15) * std.saturate(0.03 / pixel);
       const normal = std.normalize(
         d.vec3f(fine.y * 0.05 + waves * 0.035 + drift.w * 0.1, 1, fine.x * 0.05 + waves * 0.085) *
           d.vec3f(desert, 1, desert),
@@ -177,7 +194,8 @@ export function createThread(
       let color = SHEET * (1 + (broad.x * 0.1 + fine.y * 0.05) * desert);
       const above = p + d.vec2f(0, page.$.slide);
       for (let i = d.u32(0); i < BUBBLES.length; i++) {
-        color = bubbled(color, above, bubbles.$[i], d.f32(1), pixel);
+        const past = std.select(page.$.past, 0, i === 0);
+        color = bubbled(color, above + d.vec2f(0, past), bubbles.$[i], d.f32(1), pixel);
       }
       color = bubbled(
         color,
@@ -195,7 +213,11 @@ export function createThread(
       color = std.mix(color, BAR, header);
       const face = above - d.vec2f(-page.$.half + 0.95, page.$.top + HEADER / 2);
       color = std.mix(color, INK, header * std.saturate(0.5 - (std.length(face) - 0.31) / pixel));
-      const field = sdRoundedBox2d(p - d.vec2f(0, BOTTOM - 0.5), d.vec2f(page.$.half - 0.6, 0.33), 0.33);
+      const field = sdRoundedBox2d(
+        p - d.vec2f(0, BOTTOM - 0.5),
+        d.vec2f(page.$.half - 0.6, 0.33),
+        0.33,
+      );
       color = std.mix(color, BAR, std.saturate(0.5 - field / pixel));
 
       const reach = light.reaching(world, d.vec3f(0, 1, 0));
@@ -203,7 +225,11 @@ export function createThread(
       const soft = std.smoothstep(0.1, -0.02, bubble(p - d.vec2f(0, 0.05))) * 0.16 * (1 - desert);
       // The desert falls away into dusk round the block
       const far = p / d.vec2f(9.5, 7.5);
-      const dusk = std.mix(d.vec3f(1), d.vec3f(0.42, 0.3, 0.36), std.smoothstep(0.55, 1.5, std.length(far)) * desert);
+      const dusk = std.mix(
+        d.vec3f(1),
+        d.vec3f(0.42, 0.3, 0.36),
+        std.smoothstep(0.55, 1.5, std.length(far)) * desert,
+      );
       return d.vec4f(color * light.falling(normal, reach) * dusk * (1 - soft), 1);
     },
   });
@@ -238,7 +264,7 @@ export function createThread(
       const lip = std.dot(slope, d.vec2f(0.55, 0.83)) * (1 - depth);
       const chalk = std.mix(d.vec3f(0.13, 0.035, 0.02), d.vec3f(1, 0.93, 0.8), note.said);
       const cut = chalk * lit * (1 - std.saturate(lip) * 0.65) + lit * std.saturate(-lip) * 0.4;
-      const alpha = inside * note.shown * std.mix(0.55, 1, note.said);
+      const alpha = inside * note.shown * std.mix(0.55, 1, std.min(note.said, 1));
       return d.vec4f(cut * alpha, alpha);
     }
     const world = note.place + d.vec3f(local.x, 0, -local.y);
@@ -250,7 +276,13 @@ export function createThread(
     return d.vec4f(fragment.color.xyz * lit * alpha, alpha);
   };
 
-  const set = text.create(root, font, { capacity: CAPACITY, length: LENGTH, place, shade, label: 'words' });
+  const set = text.create(root, font, {
+    capacity: CAPACITY,
+    length: LENGTH,
+    place,
+    shade,
+    label: 'words',
+  });
   const written: string[] = [];
   const line = (
     index: number,
@@ -283,7 +315,11 @@ export function createThread(
   }
   for (const [i, word] of words.entries()) {
     const index = LINES.length + i;
-    line(index, word.text, { em: word.tall / font.data.capHeight, align: 'center', tracking: -0.02 });
+    line(index, word.text, {
+      em: word.tall / font.data.capHeight,
+      align: 'center',
+      tracking: -0.02,
+    });
     kept[index]!.stands = CARVED;
   }
 
@@ -314,9 +350,10 @@ export function createThread(
       at('question').place = d.vec3f(BUBBLES[0]!.middle.x, 0, BUBBLES[0]!.middle.y - back);
       for (const [name, , bubble] of olds) {
         const { middle } = BUBBLES[bubble]!;
-        at(name).place = d.vec3f(middle.x, 0, middle.y - back);
+        const z = middle.y - pastAt(top);
+        at(name).place = d.vec3f(middle.x, 0, z - back);
         // Lines above the view's top would show through the bar with her name
-        at(name).shown = middle.y > top + HEADER + 0.3 ? 1 : 0;
+        at(name).shown = z > top + HEADER + 0.3 || z < top - 0.3 ? 1 : 0;
       }
       at('drop').shown = state.drop ? 1 : 0;
       if (state.drop) at('drop').place = d.vec3f(...state.drop);
@@ -337,7 +374,10 @@ export function createThread(
         note.place = d.vec3f(x, Math.max(face * 0.47, 0), 1.752);
         note.shown = open ** 3;
         const said = Math.min(Math.max((state.share - word.said) / 0.03, 0), 1);
-        note.said = said;
+        // The answer is left alone in the light
+        const last = i === words.length - 1;
+        const answered = Math.min(Math.max((state.share - WORDS.seven.said) / 0.05, 0), 1);
+        note.said = last ? said * 1.6 : said * (1 - answered * 0.75);
       }
       lines.write(kept);
     },
