@@ -24,7 +24,7 @@ import { createPicture } from './picture.ts';
 import { createShades } from './shades.ts';
 import { createSigns } from './signs.ts';
 import { createTouch } from './touch.ts';
-import { createMeter, DAWN, DUSK, ENGINE, OFFERS, STORM, sunOf } from './views.ts';
+import { createMeter, DAWN, DUSK, ENGINE, OFFERS, STORM, SUNSET, sunOf } from './views.ts';
 import { createWeather } from './weather.ts';
 
 const HDR = 'rgba16float';
@@ -39,9 +39,11 @@ const CLOUD_SCALE = 0.7;
 const LETTER = 0.053;
 /** Kilometres a second past the clouds, faster than life so they move. */
 const SPEED = 0.9;
+/** Degrees the sunset's sun sinks once it is sold. */
+const SINK = 2.2;
 /** Where the guest sits each time the shade opens: out on the wing, near, and at the glass. */
 const SEATS = [
-  { seat: [0, -0.33, -7.4], size: 0.92 },
+  { seat: [0, -0.36, -7.4], size: 0.78 },
   { seat: [0, -0.36, -1.9], size: 0.95 },
   { seat: [-0.02, -0.31, -0.42], size: 0.68 },
 ] as const;
@@ -71,7 +73,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     sun: 0,
     lamps: 0.65,
     haze: 1,
-    frost: 0.5,
+    frost: 0.35,
     sound: true,
   };
 
@@ -153,9 +155,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let baked = false;
   let sunsMoved = true;
   let shownSun = values.sun;
-  let bolt: [number, number] = [0, 0];
+  let shownSink = 0;
   /** What the eye has grown used to. */
   let used = 0.1;
+
+  /** Degrees the sun of window `index` stands over the horizontal by now. */
+  const heightOf = (index: number) =>
+    OFFERS[index]!.height + values.sun * 9 - (index === SUNSET ? flight.sunk * SINK : 0);
 
   /** Metres along the plane the eye's line through window `index` runs for each metre out. */
   const slopeOf = (index: number) => {
@@ -175,16 +181,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const right = d.vec3f(ch, 0, -sh);
     const up = d.vec3f(sh * sr, cr, ch * sr);
     const back = d.vec3f(sh * cr, -sr, ch * cr);
-    if (bolt[1] !== lightning.count) {
-      // A bolt stands where the storm's window shows it, a little to a side
-      const slope = slopeOf(STORM) + (((lightning.count * 0.618) % 1) - 0.5) * 0.05;
-      const ahead = back.z - right.z * slope;
-      bolt = [(right.x * slope - back.x) / ahead, lightning.count];
-    }
-    const { flash } = lightning;
+    const { flash, count } = lightning;
+    // A bolt stands in the middle of the storm's window, a little to a side
+    const slope = slopeOf(STORM) + (((count * 0.618) % 1) - 0.5) * 0.05;
+    const bolt = [(right.x * slope - back.x) / (back.z - right.z * slope), count] as const;
     meter.views.write(
       OFFERS.map((offer, i) => {
-        const sun = sunOf(offer.height + values.sun * 9, offer.azimuth);
+        const sun = sunOf(heightOf(i), offer.azimuth);
         const dot = (a: d.v3f) => a.x * sun[0] + a.y * sun[1] + a.z * sun[2];
         return {
           right,
@@ -234,7 +237,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       flight.update(dt, surface);
       flown += dt * SPEED;
       aim();
-      lightning.update(dt);
+      lightning.update(dt, flight.handled);
       writeViews();
 
       const lit = shades.all.reduce((sum, _, i) => sum + shades.openness(i) / WINDOWS, 0);
@@ -278,7 +281,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       for (let i = 0; i < WINDOWS; i++) signs.price(i, `$${flight.price(i)}`);
       signs.record(frame);
       const running = Math.max(...shades.all.map((shade) => Math.abs(shade.speed)));
-      sounds.update(running, lit);
+      sounds.update(running, lit, flight.handled);
 
       // The eye opens in the dark and closes a moment after the gold comes in
       let bright = 0.16;
@@ -287,21 +290,20 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       used += (bright - used) * (1 - Math.exp(-dt * (bright > used ? 1.7 : 1.1)));
       final.settings.patch({ exposure: 1.1 / Math.pow(used / 0.16, 0.42) });
 
-      if (sunsMoved) {
+      if (sunsMoved || shownSink !== flight.sunk) {
         const compute = frame.encoder.beginComputePass();
         if (!baked) {
           air.bake(compute);
           weather.bake(compute);
           baked = true;
         }
-        air.airs.write(
-          OFFERS.map((o) => ({ sun: sunOf(o.height + values.sun * 9, 0)[1], haze: o.haze })),
-        );
+        air.airs.write(OFFERS.map((o, i) => ({ sun: sunOf(heightOf(i), 0)[1], haze: o.haze })));
         air.record(compute);
         meter.record(compute);
         compute.end();
         sunsMoved = false;
         shownSun = values.sun;
+        shownSink = flight.sunk;
       }
 
       const low = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.clouds.view } });

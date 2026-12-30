@@ -4,7 +4,7 @@ import { createFlight } from '../src/window-seat/flight.ts';
 import { createShades } from '../src/window-seat/shades.ts';
 import { PITCH, PLAQUE } from '../src/window-seat/shape.ts';
 import { createTouch } from '../src/window-seat/touch.ts';
-import { AURORA, SUNSET } from '../src/window-seat/views.ts';
+import { AURORA, DUSK, SUNSET } from '../src/window-seat/views.ts';
 
 /** Where the point at `x` and `y` on the wall is in the picture. */
 const at = (x: number, y: number) => [(x + 2) / 4, (1 - y) / 2] as const;
@@ -70,6 +70,20 @@ describe('the show', () => {
     pass(9 + 1.9);
     expect(flight.handled).toBe(false);
     expect(flight.stage).toBe(0);
+  });
+});
+
+describe('the guest', () => {
+  it('comes one seat nearer each time its shade shuts, bounce and all', () => {
+    const { pointing, shades, flight, pass } = cabin();
+    pointing.press!(...at(0, -0.9));
+    for (const stage of [1, 2]) {
+      shades.set(DUSK, true);
+      pass(1);
+      shades.set(DUSK, false);
+      pass(1);
+      expect(flight.stage).toBe(stage);
+    }
   });
 });
 

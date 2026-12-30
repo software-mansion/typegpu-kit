@@ -90,11 +90,11 @@ export function createPicture(root: TgpuRoot, options: PictureOptions) {
       // Many faint lamps, a few bright ones
       const power = std.pow(randf.sample(), 3);
       const off = ((flat - (cell + lit) * size) * d.vec2f(1, slant)) / t;
-      const dot = std.smoothstep(0.0006 + 0.0008 * power, 0.0002, std.length(off));
+      const dot = std.smoothstep(0.0008 + 0.001 * power, 0.0003, std.length(off));
       const road = std.abs(weather.sample(d.vec3f(flat.x, 31, flat.y) / 160).z - 0.5);
       const lined = std.smoothstep(0.03, 0, road) * 0.5;
       const lamps =
-        dot * std.step(1 - towns * towns * 0.85 - lined * 0.5 - 0.01, spots) * (0.7 + 6 * power);
+        dot * std.step(1 - towns * towns * 0.85 - lined * 0.5 - 0.01, spots) * (0.9 + 7 * power);
       const warm = std.mix(d.vec3f(1, 0.5, 0.16), d.vec3f(1, 0.82, 0.55), spots);
       return (warm * lamps + d.vec3f(0.12, 0.05, 0.016) * (towns * towns + lined * 0.4)) * far;
     }

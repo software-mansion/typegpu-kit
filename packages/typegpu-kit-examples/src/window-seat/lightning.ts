@@ -7,17 +7,17 @@ const FLASHES = [
 
 export type Lightning = ReturnType<typeof createLightning>;
 
-/** Strikes that come in stutters: when somebody calls one, or by themselves. */
+/** Strikes that come in stutters: when somebody calls one, or by themselves if let. */
 export function createLightning(struck: () => void) {
   let since = 9;
-  let next = 1.4;
+  let wait = 1.4;
   let count = 0;
 
   const strike = () => {
     since = 0;
     count++;
     // Uneven gaps, the same each time the scene runs
-    next = 1.1 + ((count * 0.618) % 1) * 1.8;
+    wait = 1.1 + ((count * 0.618) % 1) * 1.8;
     struck();
   };
 
@@ -37,9 +37,12 @@ export function createLightning(struck: () => void) {
         1.2,
       );
     },
-    update(dt: number) {
+    /** `loose` lets the next one strike by itself. */
+    update(dt: number, loose: boolean) {
       since += dt;
-      if (since > next) strike();
+      if (!loose) return;
+      wait -= dt;
+      if (wait < 0) strike();
     },
   };
 }

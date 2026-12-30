@@ -40,7 +40,7 @@ export const OFFERS: readonly Offer[] = [
     height: 42,
     azimuth: -38,
     haze: 0.6,
-    key: 0.2,
+    key: 0.16,
     gain: 0.34,
     glow: [0, 0, 0],
     deck: [1, 3.4, 0.36, 10],

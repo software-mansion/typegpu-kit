@@ -19,18 +19,26 @@ const SHOW = {
   bill: 2,
   flash: 2.75,
   buy: 3.15,
+  turn: 3.15,
+  follow: Infinity,
+  sink: 4.7,
   hide: 6.4,
   peep: 7.1,
-  shut: 9,
-  ajar: 9.8,
-  end: 10.8,
+  shut: 8.5,
+  ajar: 9,
+  end: 9.7,
 };
+/** A narrow picture walks past the storm and the sunset sooner, and follows the sold window. */
+const NARROW: typeof SHOW = { ...SHOW, turn: 2.1, flash: 2.3, bill: 2.6, follow: 5.15, sink: 5.3 };
+/** Radians the plane turns for the sunset, which brings its sun to where its window goes. */
+const TURN = -0.52;
+const NARROW_TURN = -0.33;
 /** How far up the show leaves its first shade, so that gold shows from the first frame. */
 const AJAR = 0.3;
 /** Seconds after the last touch before the show takes over again. */
 const PATIENCE = 9;
 /** Beats of a sale: the wall slides, the small print appears, a drawing goes up, the bill runs on, and it is over. */
-const SALE = { slide: 0.75, print: 1.4, tape: 1.55, bill: 2.45, end: 5.4 };
+const SALE = { slide: 0.75, print: 1.4, tape: 1.55, bill: 2.45, end: 5.3 };
 
 const PROMPT = 'CHOOSE YOUR WINDOW SEAT';
 /** What the sign says of each window, and shorter for a narrow picture. */
@@ -41,6 +49,15 @@ const VIEWS = [
   ['LIGHT REFRESHMENT, SOME TURBULENCE', 'SOME TURBULENCE'],
   ['SUNSET, BILLED BY THE SECOND', 'BILLED BY THE SECOND'],
   ['SHARED WITH ONE OTHER PASSENGER', 'SEAT IS SHARED'],
+] as const;
+/** What the sign admits once a seat is sold. */
+const SMALL_PRINT = [
+  '*ENGINE SOLD SEPARATELY',
+  '*VIEW NOT AS PICTURED',
+  '*LIGHTS ARE EXTRA',
+  '*STORM NON-REFUNDABLE',
+  '*WINDOW NOT INCLUDED',
+  '*SEAT ALREADY TAKEN',
 ] as const;
 
 const smooth = (from: number, to: number, x: number) => {
@@ -85,10 +102,14 @@ export function createFlight(
   let time = 0;
   let meter = 0;
   let stage = 0;
+  /** How far the sunset's sun has gone under, 0 to 1. */
+  let sunk = 0;
   let guestShut = true;
   let aspect = 1.6;
   shades.all[DAWN]!.edge += (OPEN - SHUT) * AJAR;
   shades.peek(DAWN, AJAR);
+
+  const beats = () => (aspect < 1 ? NARROW : SHOW);
 
   const nameOf = (index: number) =>
     aspect < 1 ? VIEWS[index]![1] : `${OFFERS[index]!.seat}  ${VIEWS[index]![0]}`;
@@ -100,7 +121,7 @@ export function createFlight(
     yaw: 0.1,
   });
   const wide = (): Shot =>
-    aspect > 1
+    aspect >= 1
       ? { x: -0.06, y: 0.13, height: Math.max(1.45, 2.95 / aspect), yaw: 0.2 }
       : {
           // A phone shows two windows at a time, so it walks the row
@@ -132,8 +153,8 @@ export function createFlight(
     show += dt;
     const passed = (beat: number) => before <= beat && show > beat;
     if (before === 0) shades.set(DAWN, true);
-    if (passed(SHOW.bill)) say(nameOf(SUNSET));
-    if (passed(SHOW.flash)) strike();
+    if (passed(beats().bill)) say(nameOf(SUNSET));
+    if (passed(beats().flash)) strike();
     if (passed(SHOW.hide)) {
       shades.set(DUSK, false);
       if (aspect < 1) say(nameOf(DUSK));
@@ -151,8 +172,14 @@ export function createFlight(
     const banking =
       smooth(SHOW.bank, SHOW.bank + 0.5, show) * smooth(SHOW.buy + 0.6, SHOW.buy - 0.2, show);
     const turn = (show - SHOW.bank) * 3;
-    steer.roll = (Math.sin(turn) * 0.055 - 0.025) * banking;
-    steer.heading = Math.sin(turn * 0.8 + 0.4) * 0.1 * banking;
+    const turned =
+      smooth(beats().turn, beats().turn + 1.4, show) * smooth(SHOW.shut + 0.4, SHOW.shut - 1, show);
+    steer.roll = (Math.sin(turn) * 0.055 - 0.025) * banking + 0.12 * turned * (1 - turned);
+    steer.heading =
+      Math.sin(turn * 0.8 + 1.4) * 0.1 * banking + (aspect < 1 ? NARROW_TURN : TURN) * turned;
+    const { sink } = beats();
+    if (show > sink && show < sink + 1.2) sunk = smooth(sink, sink + 1.1, show);
+    if (passed(SHOW.shut + 0.45)) sunk = 0;
     if (show > SHOW.end) {
       show = 0;
       meter = 0;
@@ -196,6 +223,9 @@ export function createFlight(
     get selling() {
       return sale < SALE.end || slide.value > 0.01;
     },
+    get sunk() {
+      return sunk;
+    },
     /** Dollars a window costs by now: the sunset is billed as you watch it. */
     price,
     get time() {
@@ -238,7 +268,7 @@ export function createFlight(
         const before = sale;
         sale += dt;
         if (before < SALE.print && sale >= SALE.print) {
-          say('*WINDOW NOT INCLUDED');
+          say(SMALL_PRINT[sold]!);
           sounds.chime('print');
         }
         if (sold === SUNSET && before < SALE.bill && sale >= SALE.bill) say('STILL BILLING', sold);
@@ -259,6 +289,7 @@ export function createFlight(
       if (!steer.held && idle < PATIENCE) {
         steer.roll *= Math.exp(-dt * 0.7);
         steer.heading *= Math.exp(-dt * 0.35);
+        sunk = Math.max(sunk - dt * 0.4, 0);
       }
       const drift = Math.sin(time * 0.5) * 0.012;
       roll.step(steer.roll + drift, dt);
@@ -266,7 +297,9 @@ export function createFlight(
 
       meter += dt * shades.openness(SUNSET);
       // Whoever is on the wing moves only while nobody can see
-      const shut = shades.all[DUSK]!.edge <= SHUT + 0.002;
+      const { edge } = shades.all[DUSK]!;
+      // A shade bounces off its stop, which is not another look outside
+      const shut = edge <= SHUT + (guestShut ? 0.05 : 0.002);
       if (shut && !guestShut) {
         if (idle < PATIENCE) stage = (stage + 1) % 3;
         else stage = show < SHOW.shut ? 2 : 0;
@@ -275,14 +308,15 @@ export function createFlight(
 
       let to: Shot;
       if (sale > 0.12 && sale < SALE.end) {
-        // A narrow picture has no room for the joke and the neighbour, so it turns to each in time
-        const next = idle >= PATIENCE && aspect < 1 && show > SHOW.hide - 0.15;
-        to = seat(next ? DUSK : sold);
+        // A narrow picture has no room for the joke, the window and the neighbour at once
+        const alone = idle >= PATIENCE && aspect < 1;
+        to = seat(alone && show > SHOW.hide - 0.05 ? DUSK : sold);
+        if (alone && show > NARROW.follow && show < SHOW.hide - 0.05) to.x -= PITCH;
       } else if (idle < PATIENCE) to = chosen;
       else to = show > SHOW.back && show < SHOW.buy + 1 ? wide() : near();
       const pace = clock.ease(
         dt,
-        time < 0.01 ? 1e3 : idle < PATIENCE ? 7 : sale < SALE.end ? 4.2 : 2.6,
+        time < 0.01 ? 1e3 : idle < PATIENCE ? 7 : sale < SALE.end ? 4.2 : 3.2,
       );
       const sway = Math.sin(time * 0.43) * 0.02;
       shot.x += (to.x - shot.x) * pace;

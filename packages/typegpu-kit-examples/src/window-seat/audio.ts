@@ -30,7 +30,6 @@ export function createSounds() {
     });
     master = new GainNode(context, { gain: 0 });
     master.connect(limiter).connect(context.destination);
-    master.gain.setTargetAtTime(on ? LOUD : 0, context.currentTime, 0.4);
 
     noise = context.createBuffer(1, context.sampleRate * 3, context.sampleRate);
     const samples = noise.getChannelData(0);
@@ -93,7 +92,6 @@ export function createSounds() {
     open,
     set on(value: boolean) {
       on = value;
-      if (context && master) master.gain.setTargetAtTime(on ? LOUD : 0, context.currentTime, 0.08);
     },
     /** A shade met its stop: a plastic clack, lower when it shuts. */
     click(opened: boolean, force: number) {
@@ -107,6 +105,7 @@ export function createSounds() {
         Q: 1.4,
       });
       const gain = new GainNode(context, { gain: loud * 2.4 });
+      gain.gain.setValueAtTime(loud * 2.4, now);
       gain.gain.exponentialRampToValueAtTime(1e-3, now + 0.045);
       snap.connect(band).connect(gain).connect(master);
       snap.start(now, Math.random() * 2, 0.06);
@@ -130,10 +129,16 @@ export function createSounds() {
         strike(note * 2.01, now + i * 0.42, 0.05, 0.9, 'sine');
       });
     },
-    /** How fast a held shade runs on its rails, and how much of the sky is let in. */
-    update(speed: number, light: number) {
-      if (!context || !rail || !rush) return;
+    /**
+     * How fast a shade runs on its rails, how much of the sky is let in, and whether somebody has
+     * the cabin. Call it each frame: the sound fades by itself half a second after the last.
+     */
+    update(speed: number, light: number, awake: boolean) {
+      if (!context || !master || !rail || !rush) return;
       const now = context.currentTime;
+      master.gain.cancelScheduledValues(now);
+      master.gain.setTargetAtTime(on && awake ? LOUD : 0, now, 0.15);
+      master.gain.setTargetAtTime(0, now + 0.5, 0.15);
       rail.gain.setTargetAtTime(Math.min(Math.abs(speed) * 0.16, 0.22), now, 0.02);
       rush.gain.setTargetAtTime(HUM * (1 + light * 0.5), now, 0.3);
     },

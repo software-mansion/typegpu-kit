@@ -244,10 +244,10 @@ export function createWeather(root: TgpuRoot, air: Atmosphere) {
       const line = at.y / 230 + bend * 3 + fold * 0.8;
       const sheet = std.pow(1 - std.abs(std.fract(line) * 2 - 1), 14);
       const ray = sample(d.vec3f(at.x / 420 + fold * 0.25, 0.3, time * 0.02));
-      const rays = ray.x * (0.45 + 1.1 * ray.w);
+      const rays = ray.x * (0.35 + 1.4 * ray.w);
       const fade = std.exp(-up * 2.5) * std.smoothstep(0, 0.05, up);
       const tint = std.mix(LOWER, UPPER, std.smoothstep(0.18, 0.75, up));
-      color += tint * (sheet * fade * (0.25 + 1.6 * rays * rays));
+      color += tint * (sheet * fade * (0.16 + 2.3 * rays * rays * rays));
     }
     const veil = std.smoothstep(-0.02, 0.04, dir.y) * std.smoothstep(1.2, 0.3, dir.y);
     return d.vec4f((color * (veil * 17)) / CURTAIN.steps, 1);
