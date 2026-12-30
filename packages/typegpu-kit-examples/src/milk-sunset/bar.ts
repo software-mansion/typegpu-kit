@@ -1,5 +1,6 @@
 // The bar round the glass: bottles out of focus, a stone counter, two soft lamps and the torch
 
+import { randf } from '@typegpu/noise';
 import { sdCappedCylinder } from '@typegpu/sdf';
 import { d, std, tgpu, type TgpuUniform } from 'typegpu';
 import { LENS, REACH, type Noise, type World } from './glass.ts';
@@ -41,8 +42,8 @@ const shelves = (at: d.v2f, sharp: number) => {
 
   // Bottles before it, each a soft dark column with colour in its glass
   const row = at.x / 1.25 + std.sin(at.x * 0.9) * 0.22;
-  const cell = std.floor(row);
-  const seed = std.fract(std.sin(d.vec2f(cell, cell + 7) * 12.9898) * 43758.5);
+  randf.seed(std.floor(row));
+  const seed = d.vec2f(randf.sample(), randf.sample());
   const middle = (std.fract(row) - 0.5) / (0.7 + seed.y * 0.5);
   const tall = 3 + seed.x * 1.3;
   const neck = std.smoothstep(tall - 0.7, tall + 0.1, at.y) * 0.24;
