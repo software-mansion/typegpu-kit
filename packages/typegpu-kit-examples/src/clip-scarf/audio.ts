@@ -101,15 +101,16 @@ export function createSounds(): Sounds {
   return {
     wake,
     follow(speed, knots, tada, volume) {
+      const before = last;
+      last = knots;
       if (!context || !rush || !out) return;
       const now = context.currentTime;
       const share = Math.min(1, Math.abs(speed) / LOUD);
       out.gain.setTargetAtTime(volume, now, 0.03);
       rush.gain.gain.setTargetAtTime(share ** 1.4 * 0.3, now, 0.05);
       rush.filter.frequency.setTargetAtTime(700 + share * 3600, now, 0.05);
-      if (knots > last && tada) fanfare();
-      else if (knots !== last) pop(knots, knots > last);
-      last = knots;
+      if (knots > before && tada) fanfare();
+      else if (knots !== before) pop(knots, knots > before);
     },
     destroy() {
       void context?.close();

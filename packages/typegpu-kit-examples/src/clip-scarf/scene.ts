@@ -74,8 +74,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     // Leans in on what should not have come out
     const { focus } = act;
     const [x, , z] = desk.mouth;
-    const near = half > 5 ? [x + 3.7, z + 0.9] : [x + 2.1, z + 4];
-    const closer = half > 5 ? 0.34 : 0.2;
+    const near = half > 5 ? [x + 3.3, z + 0.9] : [x + 1.85, z + 4];
+    const closer = half > 5 ? 0.3 : 0.1;
     const to = (from: number, at: number) => from + (at - from) * focus;
     view.goal.distance = (half / (Math.tan(FOV / 2) * across)) * (1 - closer * focus);
     view.goal.target = [to(aim.x, near[0]!), 0, to(aim.z, near[1]!)];
@@ -196,7 +196,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       sounds.wake();
       act.drag(x, y, start);
     },
-    end: act.end,
+    end() {
+      // On touch, only a pointer that lifts may start the sound
+      sounds.wake();
+      act.end();
+    },
   } satisfies Pointing;
 
   return {
@@ -220,6 +224,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       }
       const wish = act.update(frame.dt, warm);
       act.cards(shown, frame.dt);
+      page.remark(act.staring);
       if (desk.flush()) page.place();
       const { ray, held, undo, start, ...rest } = wish;
       rope.hand.write({
@@ -237,9 +242,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
       const { ghost } = act;
       if (view.projectAt(ghost.at, tips)) {
+        const size = Math.min(surface.width, surface.height) / 800;
+        const blush = act.staring ? act.focus : 0;
+        // Its knees would knock if it had any
+        const tremble = Math.sin(time * 71) * blush * size * 1.6;
         page.hand.write({
-          at: d.vec2f(tips[0] * surface.width, tips[1] * surface.height),
-          scale: surface.pixelRatio * Math.max(1, surface.height / surface.pixelRatio / 900) * 1.15,
+          at: d.vec2f(tips[0] * surface.width + tremble, tips[1] * surface.height),
+          scale: size * 1.7,
+          blush,
           shown: ghost.shown,
           closed: wish.held ? 1 : 0,
         });

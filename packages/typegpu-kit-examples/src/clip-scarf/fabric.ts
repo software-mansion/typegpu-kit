@@ -308,7 +308,10 @@ export function createFabric(root: Scope, rope: Rope, prints: Prints) {
       let x = d.vec3f(hank.axis);
       const flat = std.length(x) < 0.5;
       if (flat) x = d.vec3f(1, 0, 0);
-      const z = std.normalize(std.cross(x, d.vec3f(0.01, 1, 0.02)));
+      const upright = std.abs(x.y) > 0.95;
+      const z = std.normalize(
+        std.cross(x, std.select(d.vec3f(0, 1, 0), d.vec3f(0, 0, 1), upright)),
+      );
       const y = std.cross(z, x);
       const size = std.select(std.saturate(hank.reach * 4 + 0.4), 0, flat || hank.reach < 0);
       const world = hank.lead + (x * local.x + y * local.y + z * local.z) * size;
@@ -327,8 +330,13 @@ export function createFabric(root: Scope, rope: Rope, prints: Prints) {
       const older = (v.hank + (ROPE - 1)) % ROPE;
       const mine = std.sin(v.along.x + 0.6) > 0;
       const design = std.select(hanks.$[older].design, hanks.$[v.hank].design, mine);
-      const uv = d.vec2f(0.16, 0.16 + 0.03 * std.sin(v.along.y));
-      const print = std.textureSampleLevel(prints.sheets.$, smooth.$, uv, design, 4).rgb;
+      const print = std.textureSampleLevel(
+        prints.sheets.$,
+        smooth.$,
+        d.vec2f(0.5, 0.24),
+        design,
+        6,
+      ).rgb;
       // Cloth twisted into a cord, its folds running round it
       const twist = v.along.y * 5 + v.along.x * 6;
       const crease = std.sin(twist);
@@ -344,7 +352,7 @@ export function createFabric(root: Scope, rope: Rope, prints: Prints) {
       const glint = std.saturate(std.dot(half, point.normal)) ** 14;
       color += std.mix(d.vec3f(1), print, 0.4) * light * (glint * 0.22 * look.$.sheen);
       color += print * environment.irradiance(point.normal) * 0.7;
-      return d.vec4f(color * (0.74 + 0.26 * crease), 1);
+      return d.vec4f(color * (0.84 + 0.16 * crease), 1);
     },
   });
 

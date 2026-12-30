@@ -5,6 +5,7 @@ import type { cameras, Scope } from '@typegpu/kit';
 import * as coroutines from '@typegpu/kit/coroutines';
 import { d } from 'typegpu';
 import { BOXERS, CARDS, COLOUR, PAST } from './designs.ts';
+import { LONGEST } from './cloth.ts';
 import type { Desk } from './desk.ts';
 import { HISTORY, tuckTime } from './rope.ts';
 import { SPAN, STUB } from './silk.ts';
@@ -17,6 +18,8 @@ const GULP = 0.22;
 const QUEUE = 6;
 /** How far the desk's cards take to empty and fill, per second. */
 const EMPTY = 7;
+/** How far the paste button gives way to a hard pull. */
+const GIVE = 0.3;
 /** More rope than anyone pulls. */
 const ENDLESS = 1e6;
 
@@ -97,6 +100,7 @@ export function createAct(root: Scope, desk: Desk, view: cameras.OrbitCamera) {
   let tossing: coroutines.Coroutine | undefined;
   let idle = Infinity;
   let focus = 0;
+  const lean: [number, number] = [0, 0];
 
   /** Where the performing hand shows: on the silk it holds, however far ahead it pulls. */
   const ghost = { at: [0, LIFT, 0] as Point, attached: 0, shown: 0 };
@@ -145,8 +149,7 @@ export function createAct(root: Scope, desk: Desk, view: cameras.OrbitCamera) {
     drag(x: number, y: number, start: boolean) {
       if (start) {
         const at = touch(x, y);
-        // A press on Undo counts even when the finger slips, and one on Paste takes what shows
-        if (at === desk.undo) return undo();
+        // One on Paste takes what shows, wherever it lies
         Object.assign(pointer, { start: true, held: true, onPaste: at === desk.paste });
         undoing = 0;
       }
@@ -171,9 +174,15 @@ export function createAct(root: Scope, desk: Desk, view: cameras.OrbitCamera) {
     },
     /** Whether knot `n` brings out what it should not. */
     embarrassing: (n: number) => history[n % HISTORY] === BOXERS,
+    /** Whether the hand is taking in what it pulled out. */
+    get staring() {
+      return hand.staring;
+    },
     ghost,
     /** Moves the act on by `dt` and returns what the rope's kernel should do. */
-    update(dt: number, warm: boolean) {
+    update(passed: number, warm: boolean) {
+      // A frame too long for the silk to keep up with is as short for the hand
+      const dt = Math.min(passed, LONGEST);
       idle += dt;
       if (!pointer.held && idle > REST && !performing) {
         hand.at = trick.slot();
@@ -206,8 +215,16 @@ export function createAct(root: Scope, desk: Desk, view: cameras.OrbitCamera) {
       }
       pressed.paste *= Math.exp(-dt * 7);
       pressed.undo *= Math.exp(-dt * 7);
-      desk.show(desk.paste, Math.max(pressed.paste, Math.min(1, told.strain * 0.8)));
+      desk.show(desk.paste, pressed.paste);
       desk.show(desk.undo, undoing > 0 ? 1 : pressed.undo);
+
+      // A rope that will not come drags the button along instead
+      const [mx, , mz] = desk.mouth;
+      const [px, , pz] = told.hold;
+      const pull = Math.min(told.strain, 1) / Math.max(Math.hypot(px - mx, pz - mz), 0.1);
+      lean[0] += ((px - mx) * pull * GIVE - lean[0]) * Math.min(1, dt * 25);
+      lean[1] += ((pz - mz) * pull * GIVE - lean[1]) * Math.min(1, dt * 25);
+      desk.lean(lean[0], lean[1]);
 
       const played = performing ?? tossing;
       const start = played ? hand.start : pointer.start;

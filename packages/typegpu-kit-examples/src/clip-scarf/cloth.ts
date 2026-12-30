@@ -29,10 +29,13 @@ import {
 
 export const STEP = 1 / 120;
 const SUBSTEPS = 4;
+/** Steps a frame takes at most, and the seconds they hold. */
+const STEPS = 4;
+export const LONGEST = STEP * STEPS;
 export const DT = STEP / SUBSTEPS;
 
 /** XPBD compliance, in world units per unit of force: along the threads, on the bias, and bent. */
-const COMPLIANCE = { thread: 0, bias: 6e-6, bend: 5e-5 };
+const COMPLIANCE = { thread: 0, bias: 6e-6, bend: 1.2e-4 };
 /** Air drag per second, across the silk and along it. */
 const DRAG = { across: 7, along: 0.9 };
 /** Pull of the air that fans flying silk open, in world units a second squared. */
@@ -282,14 +285,15 @@ export function createCloth(root: Scope, rope: Rope, desk: Desk) {
         const p = nowIn.$[i];
         // Silk in the sleeve waits apart, under a ceiling nothing visits
         if (p.w <= 0) {
-          const at = d.vec3f(d.f32(d.u32(i) % 180), 0, d.f32(std.intdiv(d.u32(i), d.u32(180))));
+          const row = std.intdiv(d.u32(i), d.u32(180));
+          const at = d.vec3f(d.f32(d.u32(i) % 180), -d.f32(row & 1), d.f32(row >>> 1));
           return ROOM.low + d.vec3f(0, ROOM.size.y, 0) + at * LOOK;
         }
         return d.vec3f(p.xyz);
       },
       itemOf: (i: number) => {
         'use gpu';
-        return d.vec4f(nowIn.$[i].xyz, std.bitcast(d.u32, d.f32)(i));
+        return d.vec4f(nowIn.$[i].xyz, d.f32(i));
       },
     },
   );
@@ -307,7 +311,7 @@ export function createCloth(root: Scope, rope: Rope, desk: Desk) {
       const walk = d.ref(cells.around(me.xyz));
       while (count < NEAR && cells.next(walk)) {
         const item = cells.neighbour(walk);
-        const other = std.bitcast(d.f32, d.u32)(item.w);
+        const other = d.u32(item.w);
         const away = item.xyz - me.xyz;
         if (std.dot(away, away) > LOOK * LOOK) continue;
         if (std.intdiv(other, d.u32(PER_HANK)) === mine) {
@@ -340,10 +344,18 @@ export function createCloth(root: Scope, rope: Rope, desk: Desk) {
       if (other === NOBODY) break;
       const q = nowIn.$[other].xyz;
       const away = p - q;
-      const distance = std.length(away);
-      const apart = THICKNESS * std.min(mine, faceIn.$[other].w);
-      if (distance >= apart || distance < 1e-6) continue;
-      const normal = away / distance;
+      const theirs = faceIn.$[other];
+      const apart = THICKNESS * std.min(mine, theirs.w);
+      let distance = std.length(away);
+      if (distance < 1e-6) continue;
+      let normal = away / distance;
+      // Over the middle of their threads, off the other layer's face rather than its nodes
+      const over = std.dot(away, theirs.xyz);
+      if (distance < GAP) {
+        distance = std.abs(over);
+        normal = theirs.xyz * std.select(d.f32(-1), d.f32(1), over >= 0);
+      }
+      if (distance >= apart) continue;
       const slide = moved - (q - wasIn.$[other].xyz);
       push += normal * ((apart - distance) * 0.5) - (slide - normal * std.dot(slide, normal)) * RUB;
       count += 1;
@@ -356,7 +368,14 @@ export function createCloth(root: Scope, rope: Rope, desk: Desk) {
       const away = p - knot.lead;
       const distance = std.length(away);
       const own = std.abs(knot.ordinal - ordinal) <= 1;
-      if (distance > KNOT || distance < 1e-5 || own || knot.reach < 0) continue;
+      if (
+        distance > KNOT ||
+        distance < 1e-5 ||
+        own ||
+        std.length(knot.axis) < 0.5 ||
+        knot.reach < 0
+      )
+        continue;
       push += (away / distance) * (KNOT - distance);
       count += 1;
     }
@@ -388,7 +407,7 @@ export function createCloth(root: Scope, rope: Rope, desk: Desk) {
 
   const perNode = Math.ceil(NODES / WORKGROUP);
   const perPatch = Math.ceil((PATCHES ** 2 * HANKS) / WORKGROUP);
-  const sim = clock.fixedStep({ step: STEP, maxSteps: 4 });
+  const sim = clock.fixedStep({ step: STEP, maxSteps: STEPS });
   let substep = 0;
 
   const step = (pass: TgpuComputePass) => {
@@ -407,8 +426,6 @@ export function createCloth(root: Scope, rope: Rope, desk: Desk) {
   };
 
   return {
-    sim,
-    faces,
     /** Picks what the pointer takes hold of, before the frame's steps. */
     pick(pass: TgpuComputePass) {
       rope.scoring.with(pass).dispatchWorkgroups(Math.ceil((ROPE * PER_HANK) / WORKGROUP));

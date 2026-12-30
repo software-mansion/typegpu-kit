@@ -96,21 +96,21 @@ export function createTrick({ desk, feed, history, press, undo, copy, copying, r
       }
       holding = false;
       const to = spot(k);
-      yield* move(to, k === 0 ? 1.45 : Math.max(0.5, 0.82 - k * 0.07), 0.35, stuck);
+      yield* move(to, k === 0 ? 1.2 : Math.max(0.5, 0.82 - k * 0.07), k === 0 ? 0.9 : 0.35, stuck);
       if (k === 0) {
         // A little slack, so the silks open and can be read
         yield* move(wide() ? [to[0] - 0.95, LIFT - 0.2, to[2]] : [to[0], LIFT, to[2] - 1.2], 0.3);
-        yield* wait(0.45);
+        yield* wait(0.6);
       }
       hand.closed = false;
       if (!stuck()) yield* move(slot(), k === 0 ? 0.34 : 0.26, 0.5);
     }
   }
 
-  /** A tug, a harder one from another side, and then with everything it has. */
+  /** A tug, and then with everything it has. */
   function* tug(jam: number): coroutines.Routine {
     const [x, , z] = desk.mouth;
-    const far: Point = wide() ? [x + 7.9, 2.2, z - 0.6] : [x + 5.2, 2.2, z + 2.7];
+    const far: Point = wide() ? [x + 7.9, 2.2, z - 0.6] : [x + 5.3, 2.5, z + 1.7];
     const reach = wide() ? 2.6 : 0.6;
     const along = (share: number, aside = 0, lift = 0): Point => [
       x + (far[0] - x) * share,
@@ -121,15 +121,9 @@ export function createTrick({ desk, feed, history, press, undo, copy, copying, r
     yield* move(along(taut * 0.6), 0.32, 0.4);
     grab(reach);
     yield* move(along(taut), 0.22);
-    for (const [further, aside, lift] of [
-      [0.05, 0.9, 0],
-      [0.12, -1.1, 0.7],
-    ] as const) {
-      yield* move(along(taut + further, aside, lift), 0.13);
-      yield* wait(0.18);
-      yield* move(along(taut - 0.06), 0.18);
-      yield* wait(0.07);
-    }
+    yield* move(along(taut + 0.08, 0.9), 0.13);
+    yield* wait(0.2);
+    yield* move(along(taut - 0.06), 0.18);
     const through = () => out() >= jam;
     hand.most = (jam + 1) * SPAN + (wide() ? 1.9 : 1);
     for (let k = 0; k < 12 && !through(); k++) {
@@ -139,7 +133,6 @@ export function createTrick({ desk, feed, history, press, undo, copy, copying, r
     hand.staring = true;
     yield* move(far, 0.45);
     yield* wait(1.15);
-    hand.staring = false;
   }
 
   /** Mortified, it bolts for Undo, and the last of the rope nearly takes it along. */
@@ -150,6 +143,7 @@ export function createTrick({ desk, feed, history, press, undo, copy, copying, r
     yield* move(button, 0.38, 0.2);
     press('undo');
     yield* wait(0.18);
+    hand.staring = false;
     undo();
     hand.most = Infinity;
     while (!tidy()) yield* coroutines.nextFrame();

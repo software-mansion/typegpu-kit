@@ -27,7 +27,7 @@ export const HISTORY = 40;
 const KNOTS = ROPE + 1;
 
 /** What the hand and the buttons ask for, written once a frame. */
-export const Hand = d.struct({
+export const Pull = d.struct({
   /** Where the held silk should go. */
   goal: d.vec3f,
   held: d.u32,
@@ -95,7 +95,7 @@ const JAM = 1.3;
 const FASTEST = 46;
 /** How fast the silk's goal follows the hand's, per second. */
 const FOLLOW = 70;
-const UNDO = { most: 74, gain: 105 };
+const REWIND = { most: 74, gain: 105 };
 const TUCK = { most: 17, gain: 30 };
 /** Rope wound in after a copy whose card lies `far` from the slot. */
 const wound = (far: number) => far + SPAN * 0.5 + 1.2;
@@ -104,7 +104,7 @@ export const tuckTime = (far: number) =>
   TUCK.most / TUCK.gain / 2 + (wound(far) + TAIL) / TUCK.most;
 
 export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
-  const hand = root.createUniform(Hand);
+  const hand = root.createUniform(Pull);
   const state = root.createBuffer(State).$usage('storage');
   const hanks = root.createBuffer(Hanks).$usage('storage');
   const now = root.createBuffer(Points).$usage('storage');
@@ -156,7 +156,7 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
     // The button winds the rope in, or lets it run on after a pull
     if (undo) {
       rope.$.worked = 0;
-      speed = std.max(std.min(speed, 0) - UNDO.gain * dt, -UNDO.most);
+      speed = std.max(std.min(speed, 0) - REWIND.gain * dt, -REWIND.most);
       feed += speed * dt;
       let home = d.f32(STUB);
       if (first > 0) home = d.f32(first) * SPAN - TAIL - 0.1;

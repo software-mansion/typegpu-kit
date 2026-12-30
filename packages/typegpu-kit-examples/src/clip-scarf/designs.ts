@@ -35,7 +35,7 @@ const INKS = {
     '#fff6f2',
   ],
   hem: [
-    '#ffb9a0',
+    '#7d0f1d',
     '#f7efe0',
     '#f0398b',
     '#17406b',
@@ -145,20 +145,20 @@ const boxers = (uv: d.v2f) => {
   'use gpu';
   const p = uv * WIDTH;
   // Rows of hearts, every other one shifted and turned a little
-  const cell = d.vec2f(0.68, 0.6);
+  const cell = d.vec2f(0.85, 0.72);
   const row = std.floor(p.y / cell.y);
   const x = p.x / cell.x + std.fract(row * 0.5);
   const q = d.vec2f(std.fract(x) - 0.5, 0.5 - std.fract(p.y / cell.y)) * cell;
-  let color = std.mix(d.vec3f(grounds.$[BOXERS]), hex('#e3122d'), cover(heart(q, 0.36)));
+  let color = std.mix(d.vec3f(grounds.$[BOXERS]), hex('#e3122d'), cover(heart(q, 0.47)));
   // The seam down the front, and the band
   const seam = std.abs(p.x - WIDTH / 2) - 0.02;
   color = std.mix(color, color * 0.72, cover(seam));
   const hem = std.abs(cutBoxers(uv) * WIDTH + 0.12) - 0.045;
   color = std.mix(color, hex('#e3122d'), cover(hem));
-  const band = 0.74;
+  const band = 0.86;
   const elastic = hex('#e3122d') * (0.82 + 0.18 * std.sin(p.x * 60));
   color = std.mix(color, elastic, cover(p.y - band));
-  return std.mix(color, WHITE, cover(std.abs(std.abs(p.y - band * 0.5) - 0.31) - 0.018));
+  return std.mix(color, WHITE, cover(std.abs(std.abs(p.y - band * 0.5) - 0.36) - 0.02));
 };
 
 const paint = (uv: d.v2f, design: number) => {
@@ -256,7 +256,7 @@ const TYPE: readonly [
   [OBJECT, '[object\nObject]', 0.72, '#7cf2c4', 0.12],
   [DRAFT, 'draft_final_\nFINAL_v7', 0.5, '#171430', 0.1],
   // Along the waistband, whose cloth is not turned
-  [BOXERS, 'TA-DA!  TA-DA!', 0.5, '#fffaf2', 0],
+  [BOXERS, 'TA-DA!', 0.72, '#fffaf2', 0],
 ];
 const GLYPHS = 24;
 
@@ -283,7 +283,7 @@ export function createPrints(root: Scope, font: Font) {
       'use gpu';
       let uv = clothOf(position.xy + offset);
       if (position.z > d.f32(BOXERS) - 0.5 && position.z < d.f32(BOXERS) + 0.5) {
-        uv = d.vec2f(0.5 + offset.x / WIDTH, (0.37 - offset.y) / WIDTH);
+        uv = d.vec2f(0.5 + offset.x / WIDTH, (0.43 - offset.y) / WIDTH);
       }
       const shown = d.u32(position.z + 0.5) === passes.layer.$;
       return d.vec4f(uv.x * 2 - 1, 1 - uv.y * 2, 0, std.select(d.f32(-1), d.f32(1), shown));

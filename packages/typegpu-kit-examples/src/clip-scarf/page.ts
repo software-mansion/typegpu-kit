@@ -6,7 +6,7 @@ import { perlin2d } from '@typegpu/noise';
 import { sdDisk, sdLine, sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std } from 'typegpu';
 import { clothOf, hex, type Prints } from './designs.ts';
-import { CARD, PASTE, type Desk } from './desk.ts';
+import { CARD, PASTE, SUBTITLE, type Desk } from './desk.ts';
 import { SLOT } from './silk.ts';
 
 const PAPER = hex('#efe6d8');
@@ -16,6 +16,7 @@ const LACQUER = hex('#0e0b12');
 const LINING = hex('#c1121f');
 const BRASS = hex('#e3b25a');
 const INK = hex('#1d1826');
+const BLUSH = hex('#ff9d9a');
 const TONES = {
   ink: d.vec4f(INK, 1),
   faint: d.vec4f(INK, 0.72),
@@ -35,13 +36,15 @@ const BEVEL = 0.07;
 const LINES = 24;
 const GLYPHS = 28;
 
-const Hand = d.struct({
+const Cursor = d.struct({
   /** The fingertips in pixels, and pixels per point. */
   at: d.vec2f,
   scale: d.f32,
   shown: d.f32,
   /** 1 while it holds on, 0 while open. */
   closed: d.f32,
+  /** From 0 to 1 as it takes in what it holds. */
+  blush: d.f32,
 });
 
 const cover = (distance: number, width: number) => {
@@ -198,32 +201,35 @@ export function createPage(root: Scope, desk: Desk, prints: Prints, font: Font) 
     const { lines } = desk.layout;
     const labels = Array.from({ length: LINES }, (_, i) => {
       const line = lines[i];
+      const shift = desk.shift(line?.on ?? 0);
       const top = line?.on === undefined ? (line?.y ?? 0) : desk.top(line.on);
       return {
-        position: d.vec3f(line?.x ?? 0, top + 0.008, line?.z ?? 0),
+        position: d.vec3f((line?.x ?? 0) + shift[0], top + 0.008, (line?.z ?? 0) + shift[1]),
         color: TONES[line?.tone ?? 'ink'],
       };
     });
     type.labels.write(labels);
   };
+  const write = (i: number, content?: string) => {
+    const line = desk.layout.lines[i];
+    type.write(i, content ?? line?.text ?? '', {
+      em: line?.em ?? 1,
+      align: line?.align ?? 'center',
+      leading: 1.02,
+      tracking: line && line.em > 1 ? -0.03 : 0,
+    });
+  };
+  let remarked = false;
   const set = () => {
-    const { lines } = desk.layout;
-    for (let i = 0; i < LINES; i++) {
-      const line = lines[i];
-      type.write(i, line?.text ?? '', {
-        em: line?.em ?? 1,
-        align: line?.align ?? 'center',
-        leading: 1.02,
-        tracking: line && line.em > 1 ? -0.03 : 0,
-      });
-    }
+    for (let i = 0; i < LINES; i++) write(i);
+    remarked = false;
     place();
   };
   set();
 
-  const hand = root.createUniform(Hand);
+  const hand = root.createUniform(Cursor);
   const Glove = d.struct({ position: d.vec4f, at: d.vec2f });
-  const REACH = 34;
+  const REACH = 46;
   const glove = passes.drawing({
     label: 'hand',
     Vertex: Glove,
@@ -257,9 +263,20 @@ export function createPage(root: Scope, desk: Desk, prints: Prints, font: Font) 
       const body = cover(glovedAt, width);
       const line = cover(std.abs(glovedAt) - 1.1, width);
       const dark = std.saturate(0.32 - shadow * 0.07) * 0.6;
-      const color = std.mix(d.vec3f(1.5), INK, line);
-      const alpha = std.max(std.max(body, line), dark) * hand.$.shown;
-      const ink = std.max(body, line) * hand.$.shown;
+      // Out of a black sleeve with a white shirt cuff
+      const p = at - d.vec2f(1, std.mix(3, -1, closed));
+      const cuff = sdRoundedBox2d(p - d.vec2f(0, 25), d.vec2f(9.5, 3), 1.6);
+      const sleeve = sdRoundedBox2d(p - d.vec2f(0, 36), d.vec2f(11.5, 9), 3);
+      const worn = std.min(cuff, sleeve);
+      const white = std.mix(d.vec3f(1.5), BLUSH, hand.$.blush * std.smoothstep(4, 20, p.y));
+      let color = std.mix(white, INK, line);
+      // The glove lies over the cuff, and the cuff over the sleeve
+      const under = std.saturate(1 - std.max(body, line));
+      const lined = std.max(cover(std.abs(cuff) - 0.9, width), 1 - cover(cuff, width));
+      color = std.mix(color, std.mix(d.vec3f(1.5), INK, lined), under);
+      const solid = std.max(std.max(body, line), cover(worn, width));
+      const alpha = std.max(solid, dark) * hand.$.shown;
+      const ink = solid * hand.$.shown;
       return d.vec4f(color * ink, alpha);
     },
     only: 'color',
@@ -274,6 +291,15 @@ export function createPage(root: Scope, desk: Desk, prints: Prints, font: Font) 
     /** Lays the type out again after the desk moved. */
     set,
     place,
+    /** Says how old the thing just pasted is, or the app's name again. */
+    remark(on: boolean) {
+      if (on === remarked) return;
+      remarked = on;
+      write(
+        desk.layout.lines.findIndex(({ text: is }) => is === SUBTITLE),
+        on ? 'Copied 11 years ago' : undefined,
+      );
+    },
   };
 }
 export type Page = ReturnType<typeof createPage>;

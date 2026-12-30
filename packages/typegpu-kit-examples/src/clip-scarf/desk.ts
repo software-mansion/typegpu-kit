@@ -60,6 +60,8 @@ export interface Layout {
   readonly pulls: readonly Place[];
 }
 
+/** Under the app's name, until something deserves a remark. */
+export const SUBTITLE = 'Clipboard';
 const NAMES = ['Colour', 'Message', 'Sticker', 'Photo', 'Table', 'Password'];
 const captions = (cards: readonly Place[]): Line[] =>
   cards.map(({ x, z }, i) => ({
@@ -105,19 +107,19 @@ const wide: Layout = (() => {
     aim: { x: 0, z: -0.15 },
     lines: [
       { x: -7.1, z: -4.3, text: 'Tuck', em: 0.78, tone: 'ink', align: 'left' },
-      { x: -5.05, z: -4.24, text: 'Clipboard', em: 0.36, tone: 'faint', align: 'left' },
+      { x: -5.05, z: -4.24, text: SUBTITLE, em: 0.36, tone: 'faint', align: 'left' },
       { x: -6.85, z: 1.92, text: 'Copied today', em: 0.3, tone: 'faint', align: 'left' },
       { x: -2.5, z: -1.6, text: 'Nothing up\nmy sleeve.', em: 1.75, tone: 'label', align: 'left' },
       ...captions(cards),
       ...buttons(paste, 0.47, undo),
     ],
     pulls: [
-      { x: 6.4, z: -2.2 },
-      { x: 4.6, z: 0.9 },
-      { x: 3.2, z: -3.2 },
-      { x: 5.4, z: -0.6 },
-      { x: 1.6, z: 0.8 },
-      { x: 4.8, z: -2.8 },
+      { x: 6.2, z: -2 },
+      { x: 5.6, z: 1 },
+      { x: 6.4, z: -1 },
+      { x: 5, z: 0.4 },
+      { x: 6.2, z: -2.8 },
+      { x: 5.2, z: 1.2 },
     ],
   };
 })();
@@ -140,7 +142,7 @@ const tall: Layout = (() => {
     aim: { x: 0, z: -0.3 },
     lines: [
       { x: -3.45, z: -8.1, text: 'Tuck', em: 0.78, tone: 'ink', align: 'left' },
-      { x: -1.4, z: -8.04, text: 'Clipboard', em: 0.36, tone: 'faint', align: 'left' },
+      { x: -1.4, z: -8.04, text: SUBTITLE, em: 0.36, tone: 'faint', align: 'left' },
       { x: -3.45, z: 2.35, text: 'Copied today', em: 0.3, tone: 'faint', align: 'left' },
       { x: -3.4, z: -1.1, text: 'Nothing up\nmy sleeve.', em: 1.3, tone: 'label', align: 'left' },
       ...captions(cards),
@@ -192,10 +194,14 @@ const blocksOf = (layout: Layout): d.InferInput<typeof Block>[] => [
   },
 ];
 
+const STILL: readonly [number, number] = [0, 0];
+
 export function createDesk(root: TgpuRoot, aspect: number) {
   let layout = layoutOf(aspect);
   let rows = blocksOf(layout);
   let changed = false;
+  /** How far the paste button gives way to a rope that will not come. */
+  let leant: [number, number] = [0, 0];
   const blocks = root.createUniform(d.arrayOf(Block, BLOCKS), rows);
 
   /** Share of its slide that silk loses on the desk per unit it presses in. */
@@ -257,7 +263,11 @@ export function createDesk(root: TgpuRoot, aspect: number) {
     },
     /** The slot's middle in the world. */
     get mouth(): [number, number, number] {
-      return [layout.paste.x, rows[CARDS.length]!.height - 0.02, layout.paste.z + layout.slot];
+      return [
+        layout.paste.x + leant[0],
+        rows[CARDS.length]!.height - 0.02,
+        layout.paste.z + layout.slot + leant[1],
+      ];
     },
     /** Lays the desk out for a new aspect ratio, and returns whether that moved anything. */
     fit(next: number) {
@@ -277,6 +287,15 @@ export function createDesk(root: TgpuRoot, aspect: number) {
       if (row.kind === PASTE) row.height = PASTE_HEIGHT * (1 - SINK.paste * gone);
       if (row.kind === UNDO) row.height = UNDO_HEIGHT * (1 - SINK.undo * gone);
     },
+    /** Drags the paste button along by a pull. */
+    lean(x: number, z: number) {
+      if (Math.hypot(x - leant[0], z - leant[1]) < 0.002) return;
+      leant = [x, z];
+      rows[CARDS.length]!.middle = [layout.paste.x + x, layout.paste.z + z];
+      changed = true;
+    },
+    /** Where block `at` has moved to from its place in the layout. */
+    shift: (at: number) => (at === CARDS.length ? leant : STILL),
     /** The height of block `at`'s top. */
     top: (at: number) => rows[at]!.height,
     /** Uploads what changed since the last frame, and returns whether anything did. */
