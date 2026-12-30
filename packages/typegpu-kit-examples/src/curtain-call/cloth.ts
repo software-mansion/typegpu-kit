@@ -92,7 +92,7 @@ export const threadAt = (c: number, r: number, half: number) => {
 };
 
 /** The row a half's cord is sewn to at column `c`. */
-const sewnRow = (c: number) => {
+export const cordRow = (c: number) => {
   'use gpu';
   return std.mix(SEWN.wall, SEWN.lead, d.f32(c) / (COLS - 1)) * HEM;
 };
@@ -257,7 +257,7 @@ export function createCloth(root: TgpuRoot) {
     }
 
     // The cord runs through rings sewn along a line, and bunches them at its pulley
-    const line = sewnRow(c);
+    const line = cordRow(c);
     const off = std.abs(d.f32(r) - line);
     if (haul > 0.001 && off < 1.5) {
       const pulley = d.vec3f(rig.$.pulley.x * side, rig.$.pulley.yz);
@@ -312,7 +312,7 @@ export function createCloth(root: TgpuRoot) {
     }
 
     // Nothing hangs lower than its own length of velvet
-    point = leash(point, pin, d.f32(r) * rig.$.spacing.y * 1.004, 1);
+    point = leash(point, pin, d.f32(r) * rig.$.spacing.y * 1.004, d.f32(1));
     now.$[i] = d.vec4f(point, here.w);
   });
 

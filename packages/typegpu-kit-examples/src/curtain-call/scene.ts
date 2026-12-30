@@ -5,23 +5,67 @@ import {
   finish,
   passes,
   targets,
+  text,
   tone,
   type Baked,
   type Frame,
   type Scope,
   type Surface,
 } from '@typegpu/kit';
-import { d, std } from 'typegpu';
-import type { Pointing } from '../contract.ts';
+import { srgbToLinear } from '@typegpu/color';
+import { d } from 'typegpu';
+import type { ExampleScene, Pointing } from '../contract.ts';
+import type { Settings } from '../settings.ts';
+import { castOff, DURATION, SWAP } from './act.ts';
+import { createAudio } from './audio.ts';
+import { createCast } from './cast.ts';
 import { createCloth, STEP } from './cloth.ts';
+import { createCords } from './cords.ts';
+import { createCursor } from './cursor.ts';
+import { createDirector } from './director.ts';
+import { createLabels } from './labels.ts';
 import { layoutFor } from './layout.ts';
+import { limbsOf } from './limbs.ts';
 import { createLight } from './light.ts';
+import { createPlayer, knobAt } from './player.ts';
+import { createStage } from './stage.ts';
 import { createVelvet } from './velvet.ts';
 
 const HDR = 'rgba16float';
+/** The lens: a long one, so the player stays square to the page. */
+const FOV = 0.4;
+/** Radians the view leans after the pointer, and how fast. */
+const LEAN = { yaw: 0.075, pitch: 0.045, rate: 3 };
+/** Velvet's dyes in display values. */
+const DYES = {
+  crimson: [0.66, 0.02, 0.09],
+  emerald: [0.0, 0.36, 0.24],
+  midnight: [0.1, 0.14, 0.56],
+  plum: [0.42, 0.06, 0.4],
+} satisfies Record<string, readonly [number, number, number]>;
+type Dye = keyof typeof DYES;
+/** Depth of the velvet's middle, which the hand and the pointer's strokes are read at. */
+const VELVET = -0.13;
 
-export async function createScene(root: Scope, surface: Surface, _: { readonly font: Baked }) {
-  const layout = layoutFor(surface.width / surface.height);
+export interface SceneOptions {
+  /** The font of the player's title and time, as `text.font` takes it. */
+  readonly font: Baked;
+}
+
+/** A video player whose video is a tiny show behind a velvet curtain that its controls haul. */
+export async function createScene(
+  root: Scope,
+  surface: Surface,
+  options: SceneOptions,
+): Promise<ExampleScene> {
+  const values = {
+    velvet: 'crimson' as Dye,
+    sheen: 1,
+    weight: 1,
+    draught: 0.35,
+    sound: true,
+  };
+  let layout = layoutFor(surface.width / surface.height);
   const screen = targets.create(root, surface, {
     scene: { format: HDR, samples: 4 },
     depth: { format: 'depth24plus', samples: 4 },
@@ -31,14 +75,25 @@ export async function createScene(root: Scope, surface: Surface, _: { readonly f
     size: surface,
     target: [0, layout.middle, 0],
     distance: 7,
-    pitch: 0.02,
-    fov: 0.4,
-    near: 1,
+    pitch: 0,
+    fov: FOV,
+    near: 2,
     far: 30,
+    damping: Infinity,
   });
+
+  const audio = createAudio();
+  const director = createDirector(audio);
   const light = createLight(root);
   const cloth = createCloth(root);
   const velvet = createVelvet(root, cloth, light);
+  const cords = createCords(cloth, velvet);
+  const players = createCast(root);
+  const stage = createStage(players, light);
+  const player = createPlayer(root, light);
+  const labels = createLabels(root, text.font(root, options.font), light);
+  const { pointer, cursor } = createCursor(root);
+
   const shadow = passes.create(root, {
     depth: light.map,
     camera: light.view,
@@ -50,62 +105,190 @@ export async function createScene(root: Scope, surface: Surface, _: { readonly f
     resolve: screen.hdr,
     depth: screen.depth,
     camera: view,
-    clearColor: [0.02, 0.05, 0.06, 1],
     shared: [light.map],
   });
-  scene.add(velvet.velvet, velvet.fringe);
-  const glow = bloom.create(root, { source: screen.hdr });
+  scene.add(velvet.velvet, velvet.fringe, cords, player.sheet, stage);
+  scene.add(player.beads, labels.drawing, cursor);
+  const glow = bloom.create(root, { source: screen.hdr, settings: { threshold: 1.1 } });
   const final = finish.create(root, {
     format: surface.format,
     source: screen.hdr,
     glow,
-    tone: tone.aces,
+    tone: tone.neutral,
+    settings: { vignette: 0.12, glowIntensity: 0.1 },
   });
   await root.compile();
+
   const sim = clock.fixedStep({ step: STEP });
   let time = 0;
   let hung = false;
-  const pointing: Pointing = {};
-  let hauled = 0;
+  const lean = { x: 0, y: 0, toX: 0, toY: 0 };
+  const stroked: [number, number] = [9, 9];
+
+  /** Frames the player in the view, whatever its shape. */
+  const fitView = () => {
+    const aspect = surface.width / surface.height;
+    const [wide, high] = layout.fit;
+    const height = Math.max(high, wide / aspect);
+    view.goal.distance = height / 2 / Math.tan(FOV / 2);
+    view.goal.target = [0, layout.middle, 0];
+  };
+
+  const settings: Settings<typeof values> = {
+    values,
+    knobs: {
+      velvet: { options: Object.keys(DYES) as Dye[] },
+      sheen: { min: 0, max: 2, step: 0.05 },
+      weight: { min: 0.3, max: 2.5, step: 0.05 },
+      draught: { min: 0, max: 2, step: 0.05 },
+      sound: {},
+    },
+    write() {
+      audio.on = values.sound;
+      light.mood.patch({ dye: srgbToLinear(d.vec3f(...DYES[values.velvet])), sheen: values.sheen });
+    },
+  };
+
+  /** What the stroke in progress moves. */
+  let holding: 'scrubber' | 'volume' | 'velvet' | undefined;
+  const ray = { origin: [0, 0, 0], direction: [0, 0, 1] };
+  /** Where the pointer meets the plane at depth `z`. */
+  const at = (x: number, y: number, z: number): [number, number] => {
+    view.rayAt(x, y, ray);
+    const t = (z - ray.origin[2]!) / ray.direction[2]!;
+    return [ray.origin[0]! + ray.direction[0]! * t, ray.origin[1]! + ray.direction[1]! * t];
+  };
+  const follow = (x: number, y: number) => {
+    lean.toX = x * 2 - 1;
+    lean.toY = y * 2 - 1;
+  };
+  const pointing: Pointing = {
+    move(x, y) {
+      follow(x, y);
+      const [px, py] = at(x, y, 0);
+      director.hover(layout, px, py);
+    },
+    leave() {
+      lean.toX = lean.toY = 0;
+      director.leave();
+    },
+    press(x, y) {
+      audio.wake();
+      const [px, py] = at(x, y, 0);
+      director.press(layout, px, py);
+    },
+    drag(x, y, start) {
+      audio.wake();
+      follow(x, y);
+      const [px, py] = at(x, y, 0);
+      if (start) {
+        if (director.onScrubber(layout, px, py)) holding = 'scrubber';
+        else if (director.onVolume(layout, px, py)) holding = 'volume';
+        else holding = 'velvet';
+      }
+      if (holding === 'scrubber') director.scrub(layout, px);
+      else if (holding === 'volume') director.turnVolume(layout, px);
+      else director.hold(...at(x, y, VELVET), start);
+    },
+    end() {
+      holding = undefined;
+      director.release();
+    },
+  };
+
   return {
+    settings,
     pointing,
+
     frame(frame: Frame) {
       const dt = Math.min(frame.dt, 0.1);
       time += dt;
+      const wanted = layoutFor(surface.width / surface.height);
+      if (wanted !== layout) {
+        layout = wanted;
+        hung = false;
+      }
+      fitView();
+      lean.x += (lean.toX - lean.x) * clock.ease(dt, LEAN.rate);
+      lean.y += (lean.toY - lean.y) * clock.ease(dt, LEAN.rate);
+      view.goal.yaw = (lean.x + Math.sin(time * 0.31) * 0.35) * LEAN.yaw;
+      view.goal.pitch = (lean.y * -1 + Math.sin(time * 0.23) * 0.3) * LEAN.pitch;
       view.update(dt);
-      const cycle = time % 8;
-      const goal = cycle > 1 && cycle < 5 ? 1 : 0;
-      hauled += (goal - hauled) * clock.ease(dt, goal ? 2 : 14);
-      cloth.slide(layout, 0.05 - hauled * 0.55);
+
+      director.update(dt, time, layout);
+      const { state } = director;
+      const [half, high] = layout.window;
+      const cast = castOff(state.show, state.off, time);
+      players.pose(cast);
+
+      cloth.slide(layout, 0.05 - Math.max(0, state.hauled) * half * 0.36);
+      const strokes = director.alone ? state.cursor.at : state.pointer;
+      const moved = Math.hypot(strokes[0] - stroked[0], strokes[1] - stroked[1]);
+      const brush = moved > 0 && moved < 1 ? Math.min(1, moved * 14) / moved : 0;
       cloth.rig.patch({
-        gravity: 5,
-        hauled: d.vec2f(hauled),
+        gravity: 5.2 * values.weight,
+        hauled: d.vec2f(state.hauled),
         time,
-        pulley: d.vec3f(layout.window[0] - 0.02, 0.1, -0.2),
+        pulley: d.vec3f(half - 0.03, high * 0.1, -0.2),
+        hand: d.vec4f(...state.hand, state.grip),
+        knob: d.vec4f(
+          knobAt(layout, state.show / DURATION), layout.scrubber, 0.035, state.scrubbing ? 1 : 0,
+        ),
+        stroke: d.vec4f(
+          ...strokes, (strokes[0] - stroked[0]) * brush, (strokes[1] - stroked[1]) * brush,
+        ),
+        draught: d.vec3f(0, 0, values.draught),
+        limbs: limbsOf(state.show < SWAP ? cast.magician : cast.rabbit, state.show >= SWAP),
       });
+      stroked[0] = strokes[0];
+      stroked[1] = strokes[1];
+
       light.mood.patch({
-        dye: d.vec3f(0.42, 0.006, 0.02),
-        house: 1 - hauled,
-        window: d.vec2f(...layout.window),
-        foot: hauled,
-        stage: hauled,
-        sheen: 1,
+        house: state.house,
+        stage: state.stage,
+        foot: Math.max(0, state.stage),
+        window: d.vec2f(half, high),
         time,
       });
+      player.controls.patch({
+        played: state.show / DURATION,
+        loaded: Math.min(1, state.show / DURATION + 0.22),
+        playing: state.playing ? 1 : 0,
+        volume: state.volume,
+        gone: state.gone,
+        over: state.over,
+        pressed: state.pressed,
+        knob: state.knob,
+      });
+      pointer.write({
+        at: d.vec3f(...state.cursor.at, 0.01),
+        shown: state.cursor.shown,
+        pressed: state.cursor.pressed,
+      });
+      labels.show(state.show);
+      audio.update(state, dt);
+
       const pass = frame.encoder.beginComputePass();
       if (!hung) {
         cloth.fit(layout);
+        player.fit(layout);
+        labels.fit(layout);
         cloth.hang(pass);
         hung = true;
       }
+      if (state.grasping) cloth.grasp(pass);
       for (let steps = sim.update(dt); steps > 0; steps--) cloth.step(pass);
       cloth.dress(pass);
       pass.end();
+
       shadow.record(frame);
       scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
     },
+
+    destroy() {
+      audio.close();
+    },
   };
 }
-void std;

@@ -245,3 +245,5 @@ export function createVelvet(root: TgpuRoot, cloth: Cloth, light: Light) {
 
   return { velvet, fringe, gold, count: COUNT };
 }
+
+export type Velvet = ReturnType<typeof createVelvet>;

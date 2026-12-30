@@ -1,0 +1,87 @@
+import { cameras, passes } from '@typegpu/kit';
+import { d, std } from 'typegpu';
+import { cordRow, threadAt, type Cloth } from './cloth.ts';
+import { COLS, HALVES, HEM } from './layout.ts';
+import type { Velvet } from './velvet.ts';
+
+/** Segments of a cord, and its radius in world units. */
+const SEGMENTS = 28;
+const RADIUS = 0.0085;
+/** Kinds of cord, one of each to a half: from the knob, from the pulley, and up from the pulley. */
+const KINDS = 3;
+
+const Cord = d.struct({
+  position: d.vec4f,
+  world: d.vec3f,
+  normal: d.vec3f,
+  right: d.vec3f,
+  along: d.vec3f,
+  across: d.f32,
+  length: d.f32,
+});
+
+/** The gilt cords: two from the scrubber's knob to the hems, and two that haul the velvet up. */
+export function createCords(cloth: Cloth, velvet: Velvet) {
+  const now = cloth.now.buffer.as('readonly');
+  const { rig } = cloth;
+
+  /** A point `t` of the way along cord `index`. */
+  const pointOf = (index: number, t: number) => {
+    'use gpu';
+    const half = index % HALVES;
+    const kind = std.intdiv(index, HALVES);
+    const side = std.select(d.f32(1), d.f32(-1), half === 0);
+    const pulley = d.vec3f(rig.$.pulley.x * side, rig.$.pulley.yz);
+    if (kind === 0) {
+      const hem = now.$[threadAt(COLS - 1, HEM, half)].xyz;
+      const knob = rig.$.knob.xyz;
+      const long = std.distance(hem, knob);
+      const sag = std.mix(0.13, 0.012, rig.$.knob.w) * std.min(long, 1);
+      const arc = 4 * t * (1 - t);
+      return std.mix(knob, hem, t) + d.vec3f(0, -sag * arc, 0.17 * arc);
+    }
+    if (kind === 1) {
+      const row = d.u32(cordRow(COLS - 1));
+      const lead = now.$[threadAt(COLS - 1, row, half)].xyz;
+      const arc = 4 * t * (1 - t);
+      const slack = std.saturate(1 - rig.$.hauled.x * 1.4) * 0.2;
+      return std.mix(pulley, lead, t) + d.vec3f(0, -slack * arc, 0.05 * arc - 0.03);
+    }
+    return pulley + d.vec3f(0, t * (rig.$.window.y + 0.1 - pulley.y), 0.02);
+  };
+
+  return passes.drawing({
+    label: 'cords',
+    draw: (pass) => pass.draw(SEGMENTS * 6, KINDS * HALVES),
+    Vertex: Cord,
+    at: (vertex, instance) => {
+      'use gpu';
+      const corner = vertex % 6;
+      const across = std.select(d.f32(-1), d.f32(1), corner === 1 || corner === 2 || corner === 4);
+      const low = std.select(d.u32(0), d.u32(1), corner >= 2 && corner !== 3);
+      const t = d.f32(std.intdiv(vertex, 6) + low) / SEGMENTS;
+      const here = pointOf(instance, t);
+      const along = std.normalize(pointOf(instance, t + 0.02) - pointOf(instance, t - 0.02));
+      const eye = std.normalize(cameras.current.$.position - here);
+      const right = std.normalize(std.cross(along, eye));
+      const world = here + right * (across * RADIUS);
+      return Cord({
+        position: cameras.toClip(world),
+        world,
+        normal: eye,
+        right,
+        along,
+        across,
+        length: t * std.distance(pointOf(instance, 0), pointOf(instance, 1)),
+      });
+    },
+    pixelOf: ({ world, normal, right, along, across, length }) => {
+      'use gpu';
+      const round = std.sqrt(std.max(1 - across * across, 0));
+      const twist = std.sin(length * 260 + across * 1.7);
+      const face = std.normalize(normal * round + right * (across + twist * 0.3) + along * (twist * 0.3));
+      const shade = std.mix(0.5, 1.15, round) * std.mix(0.6, 1.1, twist * 0.5 + 0.5);
+      return d.vec4f(velvet.gold(world, face, std.normalize(along + right * 0.5), 1) * shade, 1);
+    },
+  });
+}

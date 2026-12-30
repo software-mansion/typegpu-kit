@@ -1,0 +1,28 @@
+import { d } from 'typegpu';
+import type { Figure, V3 } from './act.ts';
+
+const at = (v: V3) => d.vec3f(...v);
+const from = (head: V3, v: V3) => d.vec3f(head[0] + v[0], head[1] + v[1], head[2] + v[2]);
+
+/** The parts of a performer that push the cloth, as the round cones `Limb` holds. */
+export function limbsOf(figure: Figure, rabbit: boolean) {
+  const { head, hips, chest, nose, ears, hands } = figure;
+  const body = { base: at(hips), baseRadius: 0.17, tip: at(chest), tipRadius: 0.13 };
+  const skull = { base: at(head), baseRadius: 0.15, tip: at(head), tipRadius: 0.15 };
+  if (rabbit) {
+    return [
+      body,
+      skull,
+      { base: at(head), baseRadius: 0.05, tip: from(head, ears[0]), tipRadius: 0.055 },
+      { base: at(head), baseRadius: 0.05, tip: from(head, ears[1]), tipRadius: 0.055 },
+      { base: at(chest), baseRadius: 0.05, tip: at(hands[1]), tipRadius: 0.06 },
+    ];
+  }
+  return [
+    body,
+    skull,
+    { base: at(head), baseRadius: 0.06, tip: from(head, nose), tipRadius: 0.068 },
+    { base: at(chest), baseRadius: 0.05, tip: at(hands[0]), tipRadius: 0.066 },
+    { base: at(chest), baseRadius: 0.05, tip: at(hands[1]), tipRadius: 0.066 },
+  ];
+}
