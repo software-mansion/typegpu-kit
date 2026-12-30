@@ -33,7 +33,10 @@ const STEPS = 60;
 /** Radii of the pixel's cone that count as a hit. */
 const HIT = 0.3;
 /** Shadow steps, their reach, and how sharp shadows are. */
-const SHADOW = { steps: 26, reach: 4.6, sharp: 7 };
+const SHADOW = { steps: 30, reach: 6.5 };
+/** The same on the marble and its niche, and on the wall. */
+const SOFT = 7;
+const HARD = 140;
 /** How deep the niche is, and the sphere it is a cap of. */
 const DEEP = 0.95;
 const BOWL = (RING * RING + DEEP * DEEP) / (2 * DEEP);
@@ -53,7 +56,7 @@ const Varying = d.struct({ position: d.vec4f, at: d.vec2f, index: d.u32 });
 /** How far a direction is off an eye's gaze, by the shape of its pupil. */
 const offGaze = (off: d.v3f, kind: d.v4f) => {
   'use gpu';
-  const slit = std.abs(off.x) * 2.1 + off.y * off.y * 1.1;
+  const slit = std.abs(off.x) * 1.7 + off.y * off.y * 1.1;
   const bar = std.abs(off.y) * 1.7 + off.x * off.x * 1.1;
   return std.length(off) * kind.x + slit * kind.y + bar * kind.z;
 };
@@ -72,14 +75,14 @@ export function createPrints(options: {
   );
 
   /** The light that gets past the bust to `p`. */
-  const lightAt = (p: d.v3f) => {
+  const lightAt = (p: d.v3f, sharp: number) => {
     'use gpu';
     let light = d.f32(1);
     let t = d.f32(0.05);
     for (let i = 0; i < SHADOW.steps; i++) {
       const near = bustAt(p + look.$.light * t).x;
-      light = std.min(light, 0.5 + (0.5 * near * SHADOW.sharp) / t);
-      t += std.clamp(near, 0.04, 0.5);
+      light = std.min(light, 0.5 + (0.5 * near * sharp) / t);
+      t += std.clamp(near, 0.04, 0.9);
       if (light < 0.01 || t > SHADOW.reach) {
         break;
       }
@@ -97,23 +100,23 @@ export function createPrints(options: {
   const marbleAt = (p: d.v3f, ray: d.v3f, pixel: number) => {
     'use gpu';
     const seen = bustAt(p);
-    const n = normalAt(p, 0.018);
+    const n = normalAt(p, 0.024);
     const h = headward(p);
     const facing = std.dot(n, look.$.light);
     let shade = d.f32(0);
     if (facing > 0) {
-      shade = lightAt(p + n * 0.02);
+      shade = lightAt(p + n * 0.02, d.f32(SOFT));
     }
 
     // A key light, what the room gives back, a rim from behind and the polish of the stone
     const key = std.saturate(facing) * shade * 1.05;
-    const fill = 0.1 + 0.1 * n.y + 0.08 * std.saturate(-n.x);
+    const fill = 0.12 + 0.1 * n.y + 0.08 * std.saturate(-n.x);
     const edge = 1 - std.saturate(-std.dot(n, ray));
     const rim = edge * edge * edge * std.saturate(n.x * 0.8 + 0.2) * 0.55;
     const glancing = std.saturate(std.dot(n, std.normalize(look.$.light - ray)));
     const polish = std.pow(glancing, 40) * shade * 0.35;
     const even = std.saturate((key + fill + rim) * std.mix(0.35, 1, seen.y) + polish);
-    const light = std.mix(even, std.smoothstep(0.02, 0.92, even), look.$.contrast);
+    const light = std.mix(even, std.smoothstep(0.02, 0.86, even), look.$.contrast);
 
     // The dots, held to the still marble the bent face came from
     const right = slid(d.vec3f(pixel, 0, 0), ray, n);
@@ -168,7 +171,7 @@ export function createPrints(options: {
     const out = p + look.$.light * (-p.z / look.$.light.z);
     const open = std.smoothstep(RING * 1.05, RING * 0.72, std.length(out.xy));
     let light = 0.05 + 0.62 * facing * open;
-    light *= 0.15 + 0.85 * lightAt(p + n * 0.03);
+    light *= 0.15 + 0.85 * lightAt(p + n * 0.03, d.f32(SOFT));
     const step = pixel * t;
     const right = slid(d.vec3f(step, 0, 0), ray, n);
     const down = slid(d.vec3f(0, -step, 0), ray, n);
@@ -219,8 +222,9 @@ export function createPrints(options: {
       // The wall, with the shadow of whoever leans out of it, and the highlight round the ring
       const p = d.vec3f(flat, 0);
       let shadow = d.f32(0);
-      if (b.shift.z > 0.05) {
-        const fall = 1 - lightAt(p + d.vec3f(0, 0, 0.03));
+      if (b.shift.z > 0.55) {
+        // From just past what still stands in the wall
+        const fall = (1 - lightAt(p + look.$.light * 0.9, d.f32(HARD))) * std.smoothstep(0.55, 1.1, b.shift.z);
         const grid = wrapped(d.vec3f(flat, 2.2), d.vec3f(1 / unit, 0, 0), d.vec3f(0, -1 / unit, 0));
         shadow = 1 - dotted(grid, 1 - 0.62 * fall, look.$.dot);
       }

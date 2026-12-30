@@ -75,13 +75,16 @@ export interface Events {
 }
 
 /** Head units from the wall to the plane the pointer moves in. */
-const NEAR = 1.7;
-/** The farthest a head turns and nods, and its eyes turn in it, in radians. */
-const YAW = 0.98;
-const PITCH = [-0.42, 0.46] as const;
-const EYES = 0.6;
+const NEAR = 2.8;
+/** The farthest a head turns and nods, in radians. */
+const YAW = 0.68;
+const PITCH = [-0.36, 0.38] as const;
+/** The farthest aside anyone looks, as a slope: past it, pupils would leave the reader's sight. */
+const ASIDE = 1.7;
+/** The eyes' reach to each side, down and up. */
+const EYES = { side: 0.48, down: 0.2, up: 0.34 };
 /** How much of the way a head turns; the eyes go the rest. */
-const SHARE = 0.78;
+const SHARE = 0.6;
 /** Seconds a pointer may rest before they lose interest, and before the wall runs its own. */
 const BORED = 2.4;
 const ALONE = 7;
@@ -283,6 +286,8 @@ export function createLife(tempers: readonly Temper[], events: Events, random = 
         dz = 0.9;
       }
 
+      dx = clamp(dx, -ASIDE * dz, ASIDE * dz);
+
       // What it is doing about the last tap
       let doing = m.reaction && act(m.reaction, time - m.reacted, m.side);
       if (m.reaction) {
@@ -312,10 +317,10 @@ export function createLife(tempers: readonly Temper[], events: Events, random = 
 
       // The head swings after what it watches, on a spring as heavy as it is
       const flat = Math.hypot(dx, dz);
-      const wantYaw = doing?.turn ? doing.turn[0] : clamp(Math.atan2(dx, dz) * SHARE, -YAW, YAW);
+      const wantYaw = doing?.turn ? doing.turn[0] : clamp(Math.atan2(dx, dz) * SHARE * 1.1, -YAW, YAW);
       const wantPitch = doing?.turn
         ? doing.turn[1]
-        : clamp(-Math.atan2(dy, flat) * SHARE * 0.9, PITCH[0], PITCH[1]);
+        : clamp(-Math.atan2(dy, flat) * SHARE, PITCH[0], PITCH[1]);
       const stiff = 150 - 95 * temper.weight;
       const drag = 2 * Math.sqrt(stiff) * (0.66 - 0.16 * temper.weight);
       // Small steps keep the spring steady when a frame is long
@@ -351,8 +356,9 @@ export function createLife(tempers: readonly Temper[], events: Events, random = 
       let ex = (cy * dx - sy * dz) / length;
       let ey = (sp * sy * dx + cp * dy + sp * cy * dz) / length;
       const ez = (cp * sy * dx - sp * dy + cp * cy * dz) / length;
-      const off = Math.atan2(Math.hypot(ex, ey), ez);
-      const kept = off > 1e-4 ? Math.sin(Math.min(off, EYES)) / Math.max(Math.hypot(ex, ey), 1e-4) : 1;
+      const { side, down, up } = EYES;
+      const reach = Math.hypot(ex / side, ey / (ey > 0 ? up : down));
+      const kept = 1 / Math.max(reach, ez > 0 ? 1 : 0.001);
       ex = ex * kept + m.flick[0];
       ey = ey * kept + m.flick[1];
       const snap = 1 - Math.exp(-34 * dt);

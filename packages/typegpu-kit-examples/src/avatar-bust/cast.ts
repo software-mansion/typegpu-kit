@@ -37,11 +37,15 @@ const mantled: Sculpt = (p) => {
 const furred: Sculpt = (p) => {
   'use gpu';
   const s = press(chest(p), limb(p, d.vec3f(0, -0.9, -0.05), d.vec3f(0, -1.7, 0.1), 0.5, 0.5), 0.2);
-  const row = p.y * 4.5 + p.x * 0.6;
+  const row = -p.y * 3.4 + p.x * 0.5;
   const level = std.floor(row);
-  const across = std.atan2(p.x, p.z + 0.5) * 4 + level * 0.5;
-  const tuft = lock(across) * (1 - std.fract(row));
-  return (s - 0.02 - 0.09 * tuft) * 0.75;
+  const down = row - level;
+  const across = std.atan2(p.x, p.z + 0.5) * 3 + level * 0.5;
+  // Each lock narrows to a tip that stands off the row under it
+  const aside = (std.fract(across) - 0.5) / (0.55 * std.sqrt(1.02 - down));
+  const tuft = std.sqrt(std.saturate(1 - aside * aside)) * (0.3 + 0.7 * down);
+  const grain = 0.2 * lock(aside * 1.5 + 0.5);
+  return (s - 0.01 - 0.12 * tuft * (1 - grain)) * 0.7;
 };
 
 /** A cuirass, its neckline and straps raised. */

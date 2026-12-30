@@ -101,7 +101,7 @@ export function createModel(
     const eye = Eyes.$[b.who];
     const mouth = Mouths.$[b.who];
     const q = d.vec3f(std.abs(h.x), h.y, h.z);
-    const lift = std.select(b.brows.x, b.brows.y, h.x >= 0);
+    const lift = std.mix(b.brows.x, b.brows.y, std.smoothstep(-0.16, 0.16, h.x));
     const aside = std.clamp((q.x - eye.x) / eye.w, -1, 1);
     const over = q - eye.xyz - d.vec3f(0, eye.w * 1.5, 0.15);
     const brow = (lift + b.lids.w * aside * eye.w * 0.5) * bell(over / (eye.w * 1.5));

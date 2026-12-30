@@ -127,12 +127,11 @@ const gorgonFace = modelFace({
 
 /** Each snake as four joints, from the scalp to its head. */
 const SNAKES: readonly (readonly [number, number, number])[][] = [
-  [[0.08, 0.8, 0.3], [0.16, 1.02, 0.5], [0.05, 1.14, 0.32], [0.2, 1.2, 0.14]],
-  [[0.26, 0.72, 0.4], [0.42, 0.96, 0.56], [0.36, 1.12, 0.3], [0.56, 1.18, 0.34]],
-  [[0.46, 0.6, 0.24], [0.72, 0.8, 0.4], [0.68, 0.96, 0.12], [0.92, 0.94, 0.26]],
-  [[0.6, 0.38, 0.12], [0.86, 0.44, 0.36], [0.92, 0.6, 0.1], [1.04, 0.44, 0.02]],
-  [[0.64, 0.12, 0.02], [0.92, 0.1, 0.26], [0.96, 0.22, -0.02], [1.06, 0, 0.1]],
-  [[0.62, -0.12, 0], [0.84, -0.3, 0.2], [0.76, -0.52, 0.02], [0.98, -0.62, 0.2]],
+  [[0.1, 0.84, 0.24], [0.3, 1.04, 0.42], [0.12, 1.2, 0.3], [0.26, 1.28, 0.44]],
+  [[0.42, 0.7, 0.2], [0.56, 0.96, 0.3], [0.72, 0.94, 0.1], [0.84, 1.1, 0.24]],
+  [[0.62, 0.36, 0.04], [0.82, 0.58, 0.2], [0.98, 0.48, 0], [1.04, 0.62, 0.16]],
+  [[0.66, 0.02, -0.02], [0.92, 0.12, 0.12], [0.86, -0.12, 0.2], [1.04, -0.14, 0.32]],
+  [[0.6, -0.24, -0.06], [0.78, -0.46, 0.08], [0.66, -0.66, 0.02], [0.86, -0.8, 0.16]],
 ];
 
 const gorgonHead: Sculpt = (p) => {
@@ -149,11 +148,13 @@ const gorgonHead: Sculpt = (p) => {
     const b = d.vec3f(snake[1]![0], snake[1]![1], snake[1]![2]);
     const c = d.vec3f(snake[2]![0], snake[2]![1], snake[2]![2]);
     const e = d.vec3f(snake[3]![0], snake[3]![1], snake[3]![2]);
-    let body = press(limb(p, a, b, 0.085, 0.07), limb(p, b, c, 0.07, 0.058), 0.05);
-    body = press(body, limb(p, c, e, 0.058, 0.05), 0.05);
-    const skull = egg(p, e, d.vec3f(0.12, 0.09, 0.14));
-    const sight = egg(p, e + d.vec3f(-0.02, 0.05, 0.1), d.vec3f(0.035, 0.035, 0.05));
-    nest = std.min(nest, carve(press(body, skull, 0.03), sight, 0.01));
+    let body = press(limb(p, a, b, 0.105, 0.09), limb(p, b, c, 0.09, 0.075), 0.05);
+    body = press(body, limb(p, c, e, 0.075, 0.06), 0.05);
+    // A flat head with a snout, and an eye drilled on each side
+    const snout = egg(p, e + d.vec3f(0.01, -0.02, 0.09), d.vec3f(0.075, 0.05, 0.1));
+    const skull = press(egg(p, e, d.vec3f(0.125, 0.085, 0.13)), snout, 0.04);
+    const o = d.vec3f(std.abs(p.x - e.x) - 0.075, p.y - e.y - 0.045, p.z - e.z - 0.07);
+    nest = std.min(nest, carve(press(body, skull, 0.03), std.length(o) - 0.034, 0.008));
   }
   s = press(s, nest, 0.02);
   // Two small fangs

@@ -51,7 +51,7 @@ export const wrapped = (p: d.v3f, right: d.v3f, down: d.v3f) => {
 /** How wide a dot is over the space between dots, at a brightness: its area, then filling in. */
 const fillOf = (light: number) => {
   'use gpu';
-  return std.sqrt(light / Math.PI) + 0.2 * std.smoothstep(0.6, 1, light);
+  return std.sqrt(light / Math.PI) + 0.155 * std.smoothstep(0.6, 1, light);
 };
 
 /**

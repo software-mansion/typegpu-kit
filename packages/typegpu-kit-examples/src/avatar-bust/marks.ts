@@ -18,7 +18,7 @@ export const Sneeze = d.struct({ at: d.vec2f, unit: d.f32, since: d.f32 });
 export const Ring = d.struct({ at: d.vec2f, radius: d.f32 });
 
 /** Grains a sneeze throws, how long they fly in seconds, and how fast they fall. */
-const GRAINS = 420;
+const GRAINS = 640;
 export const FLIGHT = 1.9;
 const GRAVITY = 5.2;
 const DRAG = 2.4;
@@ -138,7 +138,7 @@ export function createDust(options: {
         const ring = rings.$[i];
         tone = std.max(tone, std.step(std.distance(at, ring.at), ring.radius));
       }
-      const grown = std.saturate(t * 20) * std.saturate((life - t) * 4) * (0.8 + randf.sample());
+      const grown = std.saturate(t * 20) * std.saturate((life - t) * 4) * (0.9 + 1.1 * randf.sample());
       const local = (d.vec2f(d.f32(vertexIndex & 1), d.f32(vertexIndex >>> 1)) * 2 - 1) * 1.6;
       const clip = ((at + local * look.$.dot * grown) / look.$.size) * 2 - 1;
       return Grain({ position: d.vec4f(clip.x, -clip.y, 0, 1), local, tone });

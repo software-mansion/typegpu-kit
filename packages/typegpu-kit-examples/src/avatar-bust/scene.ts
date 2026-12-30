@@ -30,10 +30,12 @@ const SNEEZES = 3;
 /** How far a bust comes out of its ring at a full lean, in head units. */
 const OUT = 3.3;
 /** How far a quad draws round a resting ring, and round one leaning out, in head units. */
-const QUAD = { rest: 1.78, out: 4.6 };
+const QUAD = { rest: 1.78, out: 5.4 };
 /** Points across a badge, from its middle, and the cursor's height, against the ring's radius. */
 const BADGE = 0.115;
 const POINTER = 0.36;
+/** The lamp's height over the busts, in radians. */
+const RISE = 0.58;
 /** Lids when shut, in radians, where they meet the lower ones. */
 const SHUT = -0.34;
 
@@ -108,7 +110,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const { pixelRatio } = surface;
     layout = layOut(count, width, height, pixelRatio);
     const { ink, marble, wall, accent, present } = inks();
-    const [turn, rise] = [values.lamp * DEGREES, 0.64];
+    const [turn, rise] = [values.lamp * DEGREES, RISE];
     look.write({
       size: d.vec2f(width, height),
       scale: pixelRatio,
@@ -152,6 +154,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         const x = (inside(spot.x, width) / unit / swell) * Math.min(lean * 1.4, 1);
         const y = (-inside(spot.y, height) / unit / swell - 0.1) * Math.min(lean * 1.4, 1);
         const follow = gaze[1] * 0.45;
+        // One eye takes the higher of its two lids
+        const single = CAST[i]!.eye.at.x === 0;
+        const [lidL, lidR] = single
+          ? [Math.max(mood.lidL, mood.lidR), Math.max(mood.lidL, mood.lidR)]
+          : [mood.lidL, mood.lidR];
         const lid = (raised: number) => {
           const open = Math.min(temper.lids + raised + follow, 0.75);
           return Math.max(open + (SHUT - open) * m.blink, SHUT);
@@ -165,8 +172,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           front: d.vec4f(cp * sy, -sp, cp * cy, 0),
           gaze: d.vec4f(...gaze, temper.pupilSize * mood.pupil),
           lids: d.vec4f(
-            lid(mood.lidL),
-            lid(mood.lidR),
+            lid(lidL),
+            lid(lidR),
             temper.lower - mood.squint - follow * 0.4 - 0.08 * m.blink,
             mood.slant,
           ),
@@ -209,12 +216,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const busy = cursor.shown > 0 || life.attended;
     const line = busy
       ? hovered >= 0
-        ? `${count} members · all watching ${CAST[hovered]!.name}`
-        : `${count} members · ${watching} watching you`
-      : `${count} members · pretending not to look`;
+        ? `${count} members, ${watching - 1} watching ${CAST[hovered]!.name}`
+        : `${count} members, ${watching} watching you`
+      : `${count} members, pretending not to look`;
     labels.say(
       layout,
-      line.replaceAll('·', '-'),
+      line,
       members.map((m, i) => {
         if (m.says) return m.says;
         if (hovered === i) return 'yes?';
