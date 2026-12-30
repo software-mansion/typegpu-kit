@@ -4,7 +4,7 @@
 import { cameras } from '@typegpu/kit';
 
 /** How much of its distance the camera gives up, and seconds it takes to and from there. */
-const CLOSER = 0.48;
+const CLOSER = 0.42;
 const SECONDS = { closer: 0.8, back: 1.6 };
 /** The height of the caps that the finger meets, about. */
 const LEVEL = 1.6;
@@ -45,7 +45,10 @@ export function createGaze(view: cameras.OrbitCamera) {
       const near = 1 - CLOSER * lean;
       const [x, y, z] = stand.target;
       view.goal.distance = stand.distance * near;
-      view.goal.target = [focus.x + (x - focus.x) * near, y, focus.z + (z - focus.z) * near];
+      met[0] = focus.x + (x - focus.x) * near;
+      met[1] = y;
+      met[2] = focus.z + (z - focus.z) * near;
+      view.goal.target = met;
       view.jump();
     },
   };

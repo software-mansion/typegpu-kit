@@ -20,7 +20,7 @@ const FLATTEN = 9;
 /** Keys around a figure in the sea that are foam. */
 const LAP = 1.5;
 /** Keys the horse, the sea and the ground stand out at most. */
-const RELIEF = { figure: 3.5, sea: 0.85, breaker: 3, ground: 0.45 };
+const RELIEF = { figure: 3.5, sea: 0.85, breaker: 5.2, ground: 0.45 };
 
 const Figure = d.struct({
   height: d.f32,
@@ -116,7 +116,7 @@ export function createPicture(root: TgpuRoot, board: TgpuUniform<typeof Board>, 
     const wash = std.smoothstep(26, 5, past) * board.$.breaker;
     if (past < 4) tone = std.mix(tone, 0.12, board.$.breaker);
     const lip = past > 3.6 + froth * 2 && past < 7.4 + froth * 3;
-    if ((lip && board.$.breaker > 0.3) || froth * 0.9 + wash * 0.95 > 0.78 || sea > 1.32) {
+    if ((lip && board.$.breaker > 0.3) || froth * 0.9 + wash * 0.95 > 0.78 || sea > 1.12) {
       matter = Matter.foam;
       tone = 0.62 + froth * 0.7;
       height += 0.2;

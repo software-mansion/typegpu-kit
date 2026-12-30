@@ -182,7 +182,7 @@ export async function createScene(root: Scope, surface: Surface) {
       const aspect = surface.width / surface.height;
       show.update(dt, aspect, values.act);
       close = now.close;
-      gaze.follow(now.stand, finger, 1 - close, dt);
+      gaze.follow(now.stand, finger, (1 - close) * (1 - now.dive * 0.6), dt);
 
       const size = aspect >= 1 ? WIDE : TALL;
       board.write({
@@ -221,13 +221,13 @@ export async function createScene(root: Scope, surface: Surface) {
         });
       }
       picture.paint(compute, size);
-      touch.record(compute, view);
+      touch.record(compute, view, now.typist);
       keys.step(compute);
       compute.end();
-      if (values.sound) {
+      if (values.sound && audio.playing) {
         keys.moved.capture(frame);
         const strokes = keys.moved.take();
-        if (strokes) audio.crowd(strokes.strokes + strokes.typed * 9, dt);
+        if (strokes) audio.crowd(strokes.strokes + strokes.typed * 9);
       }
       if (tapped > 0) {
         tapped -= dt;

@@ -44,10 +44,10 @@ const step = (p: V3, angle: number, length: number): V3 => [
 /** Where the hooves struck since the last frame, in keys from the horse's middle. */
 export type Strike = (x: number, y: number) => void;
 
-/** Poses a horse at full gallop, `lift` keys out of the board, and calls `strike` for each hoof. */
 /** The stride at the start, which has the horse stretched out when the camera has risen. */
-const START = 0.44;
+const START = 0.79;
 
+/** Poses a horse at full gallop, `lift` keys out of the board, and calls `strike` for each hoof. */
 export function createHorse(bones: Bones, strike: Strike) {
   let stride = START;
 
@@ -86,10 +86,10 @@ export function createHorse(bones: Bones, strike: Strike) {
         const fold = phase > 0.5 ? Math.sin((phase - 0.5) * 2 * Math.PI) ** 1.4 : 0;
         const tone = leg.far ? FAR_TONE : 0;
         const hip = rock(leg.hip);
-        const upper = leg.hind ? 0.1 + swing * 0.78 : 0.08 + swing * 0.86;
+        const upper = leg.hind ? 0.08 + swing * 0.68 : 0.08 + swing * 0.86;
         const [l0, l1, l2] = leg.hind ? [0.72, 0.68, 0.32] : [0.76, 0.6, 0.28];
         // A hind leg's hock points back, and a foreleg's knee forward
-        const lower = leg.hind ? upper - 0.4 - fold * 0.8 : upper - 0.04 - fold * 1.45;
+        const lower = leg.hind ? upper - 0.4 - fold * 0.7 : upper - 0.04 - fold * 1.45;
         const foot = lower + (leg.hind ? 0.35 : 0.15) - fold * 0.6;
         const knee = step(hip, upper, l0);
         const ankle = step(knee, lower, l1);
@@ -103,8 +103,8 @@ export function createHorse(bones: Bones, strike: Strike) {
         if (Math.floor(last) !== Math.floor(t - DOWN)) strike(hoof[0] * SIZE, hoof[1] * SIZE);
       }
 
-      limb(rock([-1.06, 0.1, 0]), 0.52, rock([-0.45, 0.06, 0]), 0.4, body, 0.24, 0, lift);
-      limb(rock([-0.45, 0.06, 0]), 0.4, rock([0.92, 0.02, 0]), 0.52, body, 0.24, 0, lift);
+      limb(rock([-1.06, 0.1, 0]), 0.56, rock([-0.45, 0.04, 0]), 0.47, body, 0.24, 0, lift);
+      limb(rock([-0.45, 0.04, 0]), 0.47, rock([0.92, 0.02, 0]), 0.57, body, 0.24, 0, lift);
 
       // The neck stretches against the body's rocking
       const nod = -pitch * 0.9 + Math.sin(turn + 0.5) * 0.05;

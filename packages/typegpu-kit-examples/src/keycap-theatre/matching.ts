@@ -22,7 +22,7 @@ export const LEAST = 0.05;
 /** How far an engraved line is from its cap in lightness. */
 const LINE = 0.3;
 /** How much farther a glyph may be than the nearest one and still be chosen. */
-const TASTE = 0.9;
+const TASTE = 2;
 /** A legend stays until another is this much nearer. */
 const KEEP = 0.72;
 
@@ -52,16 +52,38 @@ export function createMatching(options: {
     'use gpu';
     const last = board.$.size * TEXELS + d.vec2i(TEXELS - 1, -1);
     const corner = d.vec2i(std.round((middle - d.vec2f(board.$.origin) - 0.5) * TEXELS));
+    /** Lightness and engraved lines, over each region and at each texel of the cell itself. */
+    const light = d.arrayOf(d.vec2f, RING * RING)();
+    const texels = d.arrayOf(d.vec3f, TEXELS * TEXELS)();
     const votes = d.arrayOf(d.f32, MATTERS)();
     const tones = d.arrayOf(d.f32, MATTERS)();
     let height = d.f32(0);
-    for (let i = d.u32(0); i < TEXELS * TEXELS; i++) {
-      const at = corner + d.vec2i(d.vec2u(i % TEXELS, std.intdiv(i, TEXELS)));
-      const texel = std.textureLoad(picture.view.$, std.clamp(at, d.vec2i(), last), 0);
-      const matter = d.u32(texel.x + 0.5);
-      votes[matter] += 1;
-      tones[matter] += texel.y;
-      height += texel.z;
+    let own = d.u32(0);
+    for (let r = d.u32(0); r < RING * RING; r++) {
+      const at = d.vec2i(d.i32(r % RING), d.i32(std.intdiv(r, RING))) - 1;
+      const inner = at.x >= 0 && at.y >= 0 && at.x < SIDE && at.y < SIDE;
+      for (let tap = d.u32(0); tap < TAPS * TAPS; tap++) {
+        const inside = d.vec2i(d.vec2u(tap % TAPS, std.intdiv(tap, TAPS)));
+        const spot = std.clamp(corner + at * TAPS + inside, d.vec2i(), last);
+        const texel = std.textureLoad(picture.view.$, spot, 0);
+        const kind = d.u32(texel.x + 0.5);
+        const along = std.saturate(texel.y) * 2;
+        const lower = d.u32(std.min(along, 1));
+        const color = std.mix(
+          palette.$.ramps[kind * 3 + lower],
+          palette.$.ramps[kind * 3 + lower + 1],
+          along - d.f32(lower),
+        );
+        const shade = lightnessOf(color);
+        light[r] += d.vec2f(shade, texel.w) / (TAPS * TAPS);
+        if (inner) {
+          votes[kind] += 1;
+          tones[kind] += texel.y;
+          height += texel.z;
+          texels[own] = d.vec3f(shade, texel.w, texel.x);
+          own++;
+        }
+      }
     }
     let matter = d.u32(0);
     for (let i = d.u32(1); i < MATTERS; i++) {
@@ -77,40 +99,21 @@ export function createMatching(options: {
 
     const way = std.select(d.f32(-1), d.f32(1), cap < 0.52);
 
-    // Lightness over the cap's in each region, and in the ring of regions around them
+    // Lines are cut dark into light caps and light into dark ones
     const over = d.arrayOf(d.f32, RING * RING)();
+    for (let r = d.u32(0); r < RING * RING; r++) {
+      over[r] = light[r].x - cap + light[r].y * way * LINE;
+    }
     let sum = d.f32(0);
     let strongest = d.f32(0);
     let other = matter;
-    for (let r = d.u32(0); r < RING * RING; r++) {
-      const at = d.vec2i(d.i32(r % RING), d.i32(std.intdiv(r, RING))) - 1;
-      let total = d.f32(0);
-      for (let tap = d.u32(0); tap < TAPS * TAPS; tap++) {
-        const inside = d.vec2i(d.vec2u(tap % TAPS, std.intdiv(tap, TAPS)));
-        const texel = std.textureLoad(
-          picture.view.$,
-          std.clamp(corner + at * TAPS + inside, d.vec2i(), last),
-          0,
-        );
-        const ramp = d.u32(texel.x + 0.5) * 3;
-        const along = std.saturate(texel.y) * 2;
-        const lower = d.u32(std.min(along, 1));
-        const color = std.mix(
-          palette.$.ramps[ramp + lower],
-          palette.$.ramps[ramp + lower + 1],
-          along - d.f32(lower),
-        );
-        // Lines are cut dark into light caps and light into dark ones
-        const apart = lightnessOf(color) - cap + texel.w * way * LINE;
-        total += apart;
-        const own = at.x >= 0 && at.y >= 0 && at.x < SIDE && at.y < SIDE;
-        if (own && std.abs(apart) > strongest) {
-          strongest = std.abs(apart);
-          other = d.u32(texel.x + 0.5);
-        }
-        if (own) sum += apart * std.abs(apart);
+    for (let i = d.u32(0); i < TEXELS * TEXELS; i++) {
+      const apart = texels[i].x - cap + texels[i].y * way * LINE;
+      sum += apart * std.abs(apart);
+      if (std.abs(apart) > strongest) {
+        strongest = std.abs(apart);
+        other = d.u32(texels[i].z + 0.5);
       }
-      over[r] = total / (TAPS * TAPS);
     }
 
     const found = Wanted();

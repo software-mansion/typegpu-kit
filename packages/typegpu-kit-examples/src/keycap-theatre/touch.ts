@@ -10,7 +10,10 @@ import type { Picture } from './picture.ts';
 const Pointer = d.struct({
   origin: d.vec3f,
   way: d.vec3f,
-  /** 0 with no pointer over the board, 1 for one that hovers and 2 for one that is down. */
+  /**
+   * 0 with no pointer over the board, 1 for one that hovers, 2 for one that is down, and 3 for
+   * something in the picture that types at `origin`.
+   */
   state: d.u32,
   /** Whether this is the first frame of a stroke, or of a hover. */
   fresh: d.u32,
@@ -29,11 +32,18 @@ export const Stroke = d.struct({
   age: d.f32,
 });
 
+/** Something in the picture that types: whether it does, and where on the board. */
+export interface Typist {
+  types: boolean;
+  x: number;
+  z: number;
+}
+
 type V3 = [number, number, number];
 
-const STEPS = 44;
+const STEPS = 64;
 /** The highest any cap may stand. */
-const HIGHEST = 9;
+const HIGHEST = 14;
 
 export function createTouch(
   root: TgpuRoot,
@@ -67,14 +77,14 @@ export function createTouch(
     const slope = ray.way.xz / ray.way.y;
     const over = ray.origin.xz - slope * ray.origin.y;
     let level = d.f32(CAP);
-    for (let i = d.u32(0); i < STEPS; i++) {
+    for (let i = d.u32(0); i < STEPS && ray.state < 3; i++) {
       const y = std.mix(d.f32(HIGHEST), 0, d.f32(i) / STEPS);
       if (heights.$[slotOf(cellAt(over + slope * y))] + CAP > y) {
         level = y;
         break;
       }
     }
-    const at = over + slope * level;
+    const at = std.select(over + slope * level, ray.origin.xz, ray.state === 3);
     if (ray.fresh === 1) {
       stroke.$.last = d.vec2f(at);
       if (ray.state === 2) {
@@ -85,7 +95,11 @@ export function createTouch(
       stroke.$.last = d.vec2f(before.here);
     }
     stroke.$.here = d.vec2f(at);
-    const texel = std.max(d.vec2i((at - d.vec2f(board.$.origin)) * TEXELS), d.vec2i());
+    const texel = std.clamp(
+      d.vec2i((at - d.vec2f(board.$.origin)) * TEXELS),
+      d.vec2i(),
+      board.$.size * TEXELS - 1,
+    );
     stroke.$.matter = d.u32(std.textureLoad(picture.view.$, texel, 0).x + 0.5);
   });
   const finding = root.createComputePipeline({ compute: find });
@@ -110,10 +124,19 @@ export function createTouch(
       place = undefined;
     },
 
-    /** Finds the keys for this frame, as `view` sees them. */
-    record(pass: TgpuComputePass, view: cameras.CpuView) {
-      written.state = place ? (down ? 2 : 1) : 0;
+    /**
+     * Finds the keys for this frame, as `view` sees them. While nobody points, `typist` is what in
+     * the picture types, if anything does.
+     */
+    record(pass: TgpuComputePass, view: cameras.CpuView, typist: Typist) {
+      const types = !place && typist.types;
+      written.state = place ? (down ? 2 : 1) : types ? 3 : 0;
       written.fresh = fresh ? 1 : 0;
+      fresh = !types;
+      if (types) {
+        ray.origin[0] = typist.x;
+        ray.origin[2] = typist.z;
+      }
       if (place) {
         view.rayAt(place[0], place[1], ray);
         fresh = false;

@@ -6,7 +6,7 @@ import { randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot, type TgpuUniform } from 'typegpu';
 import { Board, CAP, CAPACITY, middleOf } from './board.ts';
 import { Key, type Cells } from './cells.ts';
-import { COLUMNS, columnOf, homeKeys, ROWS } from './layout.ts';
+import { COLUMNS, columnOf, homeKeys, Plastic, ROWS } from './layout.ts';
 import { FULL, LEAST, Wanted, type Matching } from './matching.ts';
 import { lightnessOf, Matter, MATTERS, Palette } from './palette.ts';
 import { legendOf, type Legend } from './strokes.ts';
@@ -42,7 +42,7 @@ const FINGER = { radius: 1.05, travel: 0.42, trench: 3.4, hover: 2.4, stays: 3.2
 const RINGS = { speed: 15, length: 3.4, fade: 1.5 };
 
 /** How Enter lies in the open board: the keys it covers across, how much deeper it is, its height. */
-const ENTERED = { left: -2.125, right: 1.875, deeper: 1, height: 2.6, travel: 1.3 };
+const ENTERED = { left: -3.125, right: 2.875, deeper: 2, height: 2.8, travel: 1.5 };
 
 export function createKeys(
   root: TgpuRoot,
@@ -100,9 +100,8 @@ export function createKeys(
       const key = Key(keys.$[slot]);
       const open = openAt(middle);
 
-      // On the ordinary keyboard a key is as wide as its cap, or hidden under one that is wider
       const inside = middle - board.$.home;
-      const spot = d.vec2i(d.i32(std.floor(inside.x)), cell.y - d.i32(board.$.home.y));
+      const spot = cell - d.vec2i(board.$.home);
       let home = Home({ left: 0, right: 0, legend: -1, plastic: -1 });
       if (spot.x >= 0 && spot.x < COLUMNS && spot.y >= 0 && spot.y < ROWS) {
         home = Home(homes.$[spot.y * 16 + spot.x]);
@@ -113,7 +112,7 @@ export function createKeys(
       if (open > 0) {
         wanted = read(middle, key.worn);
       }
-      if (board.$.fresh > 0) {
+      if (board.$.fresh > 0 || open < 0.3) {
         key.typed = 0;
         key.dent = 0;
       }
@@ -136,7 +135,6 @@ export function createKeys(
         if (wanted.most > QUIET) {
           if (key.change >= 1) legend = nearestTo(wanted, key.legend, cell);
           shown = std.smoothstep(QUIET * 0.5, FULL * 0.45, wanted.most);
-          // Swell and grass stay quieter than an outline
           const calm = wanted.matter === Matter.water || wanted.matter === Matter.ground;
           if (calm && wanted.other === wanted.matter) shown *= 0.55;
         } else {
@@ -160,26 +158,13 @@ export function createKeys(
       const away = std.distance(middle, touching.last + way * along);
       let push = d.f32(0);
       if (touching.state === 2) {
-        const edge = (key.right - key.left) * 0.5 - 0.5;
-        const reached = std.max(std.abs(middle.x - (touching.last + way * along).x) - edge, 0);
-        const off = std.length(d.vec2f(reached, middle.y - (touching.last + way * along).y));
+        // From the cap itself, which on the ordinary keyboard may be wide or off its cell's middle
+        const point = touching.last + way * along - middle;
+        const across = std.max(point.x - (key.right - 0.5), key.left + 0.5 - point.x);
+        const off = std.length(d.vec2f(std.max(across, 0), point.y));
         if (off < FINGER.radius) {
           push = FINGER.travel * std.smoothstep(FINGER.radius, 0.35, off);
         }
-        if (open > 0.5 && isTyped(cell, middle, touching)) {
-          const place = letterOf(cell);
-          if (key.typed <= 0) {
-            key.glyph = glyphAt(touching.matter, place);
-            key.typed = FINGER.stays + d.f32(place) * FINGER.pace;
-            if (key.glyph !== GAP) {
-              key.speed -= STROKES.cap;
-              moved.add.typed(1);
-            }
-          } else {
-            key.typed = std.max(key.typed, FINGER.stays * 0.6);
-          }
-        }
-        // The trench has steep walls, and throws up a rim
         const depth = std.smoothstep(FINGER.trench, FINGER.trench * 0.5, away) * open;
         key.dent = std.max(key.dent, depth);
         const rim = (away - FINGER.trench - 0.9) / 1.1;
@@ -187,13 +172,31 @@ export function createKeys(
       } else if (touching.state === 1) {
         push = 0.1 * std.smoothstep(FINGER.hover, 0.2, away) * open;
       }
+      if (touching.state >= 2 && open > 0.5 && isTyped(cell, middle, touching)) {
+        const place = letterOf(cell);
+        if (key.typed <= 0) {
+          key.glyph = glyphAt(touching.matter, place);
+          key.typed = FINGER.stays + d.f32(place) * FINGER.pace;
+          if (key.glyph !== GAP) {
+            key.speed -= STROKES.cap;
+            moved.add.typed(1);
+          }
+        } else {
+          key.typed = std.max(key.typed, FINGER.stays * 0.6);
+        }
+      } else if (wanted.matter === Matter.foam && board.$.breaker > 0.3) {
+        // The breaker washes words away
+        key.typed = 0;
+      }
       const held = board.$.source - middle;
       const onEnter = held.x > key.left && held.x < key.right && std.abs(held.y) < 0.5;
       if (onEnter) push = std.max(push, board.$.pressing * FINGER.travel);
       key.dent *= std.exp(-dt * 0.9);
       if (key.dent < 0.004) key.dent = 0;
       key.typed = std.max(key.typed - dt, 0);
-      const typed = key.typed > 0 && key.typed <= FINGER.stays && key.glyph !== GAP;
+      const written = key.typed > 0 && key.typed <= FINGER.stays;
+      const typed = written && key.glyph !== GAP;
+      if (written) shown = 0;
       if (typed) {
         worn = WORN.typed;
         cap = d.vec3f(palette.$.typed);
@@ -232,8 +235,7 @@ export function createKeys(
         lean -= (out / std.max(far, 0.3)) * std.cos(phase) * fade * 0.16;
       }
 
-      // A great wave breaks into foam, and so does what a finger leaves in the sea
-      const wake = key.dent > 0.03 && key.dent < 0.42;
+      const wake = key.dent > 0.03 && key.dent < 0.72;
       if (wanted.matter === Matter.water && open > 0.5 && (crest > 0.42 || wake)) {
         if (!typed) {
           worn = Matter.foam * 3 + 2;
@@ -249,17 +251,16 @@ export function createKeys(
         held.y > -0.5 - ENTERED.deeper &&
         -held.x > ENTERED.left - 0.4 &&
         -held.x < ENTERED.right + 0.4;
-      const isEnter = home.plastic === 2 && covered;
+      const isEnter = home.plastic === Plastic.accent && covered;
       const enterAt = ENTERED.height - board.$.pressing * ENTERED.travel;
       if (isEnter && entering > 0.01) {
-        worn = WORN.plastic + 2;
-        cap = d.vec3f(palette.$.plastics[2]);
+        worn = WORN.plastic + Plastic.accent;
+        cap = d.vec3f(palette.$.plastics[Plastic.accent]);
         ink = d.vec3f(palette.$.pale);
         legend = d.u32(home.legend);
         shown = 1;
       }
 
-      // Another cap or legend takes a keystroke
       if (legend !== key.legend) {
         key.before = key.legend;
         key.legend = legend;
@@ -289,7 +290,6 @@ export function createKeys(
         rest = std.select(d.f32(REST.hidden), std.max(raised, enterAt + 0.3), finger);
       }
 
-      // Neighbours that stand at other heights lean the cap towards the slope between them
       const slope = heightAt(middle + d.vec2f(1, 0)) - heightAt(middle - d.vec2f(1, 0));
       lean.x += std.clamp(slope * board.$.relief * 0.045, -0.12, 0.12) * open;
 
@@ -310,7 +310,6 @@ export function createKeys(
         key.change = 1;
       }
 
-      // A wide cap comes apart into keys one wide
       let from = d.f32(-0.5);
       let to = d.f32(0.5);
       if (kept) {

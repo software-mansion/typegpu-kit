@@ -13,6 +13,7 @@ export function createAudio() {
   /** Strokes that have not sounded yet, and voices that may sound now. */
   let owed = 0;
   let budget = 0;
+  let counted = 0;
 
   const ready = () => context?.state === 'running';
 
@@ -52,6 +53,11 @@ export function createAudio() {
   };
 
   return {
+    /** Whether anything can be heard. */
+    get playing() {
+      return ready();
+    },
+
     /** Starts the sound, from a press or a drag, where there is any. */
     wake() {
       if (typeof AudioContext === 'undefined') return;
@@ -78,11 +84,13 @@ export function createAudio() {
       thock(loud, 0, 0.9 + Math.random() * 0.2);
     },
 
-    /** `strokes` more keys moved somewhere on the board, `dt` seconds after the last call. */
-    crowd(strokes: number, dt: number) {
+    /** `strokes` more keys moved somewhere on the board. */
+    crowd(strokes: number) {
       if (!ready()) return;
-      owed = Math.min(owed + strokes / STROKES_PER_VOICE, 14);
-      budget = Math.min(budget + dt * VOICES, 3);
+      const since = context!.currentTime - counted;
+      counted += since;
+      owed = Math.min(owed + strokes / STROKES_PER_VOICE, 5);
+      budget = Math.min(budget + since * VOICES, 3);
       while (owed >= 1 && budget >= 1) {
         owed--;
         budget--;
