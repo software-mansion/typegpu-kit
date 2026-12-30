@@ -5,7 +5,7 @@ import type { Settings } from '../settings.ts';
 import { createAudio } from './audio.ts';
 import { CREATURES } from './creatures.ts';
 import { createDirector, MARKS } from './director.ts';
-import { CELL, createFigures } from './figures.ts';
+import { createFigures } from './figures.ts';
 import { createInk } from './ink.ts';
 import { layPage } from './layout.ts';
 import { CHARACTERS, letterforms } from './letterforms.ts';
@@ -30,7 +30,7 @@ export async function createScene(root: Scope, surface: Surface) {
   const stage = createStage(root, surface);
   const sheet = createSheet(root);
   const figures = createFigures(root, sheet, CREATURES);
-  const matching = createMatching(root, font, figures, CELL);
+  const matching = createMatching(root, font, figures);
   const letters = createLetters(root, font, { sheet, figures, matching });
   const ink = createInk(root, sheet, MARKS);
   const pen = createPen(root, sheet);

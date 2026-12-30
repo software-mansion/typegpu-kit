@@ -31,12 +31,24 @@ const field = (p: d.v3f) => {
   const low = pose.$.b.w * 0.14;
   const two = d.vec3f(std.abs(p.x), p.y, p.z);
   let body = blob(p - d.vec3f(0, -0.46, -0.04), d.vec3f(0.36, 0.44, 0.32));
-  body = opSmoothUnion(body, blob(p - d.vec3f(0, -0.12 - low, 0.08), d.vec3f(0.25, 0.34, 0.22)), 0.14);
-  body = opSmoothUnion(body, blob(two - d.vec3f(0.29, -0.68, 0.06), d.vec3f(0.2, 0.22, 0.28)), 0.06);
+  body = opSmoothUnion(
+    body,
+    blob(p - d.vec3f(0, -0.12 - low, 0.08), d.vec3f(0.25, 0.34, 0.22)),
+    0.14,
+  );
+  body = opSmoothUnion(
+    body,
+    blob(two - d.vec3f(0.29, -0.68, 0.06), d.vec3f(0.2, 0.22, 0.28)),
+    0.06,
+  );
   body = opSmoothUnion(body, blob(two - d.vec3f(0.3, -0.86, 0.3), d.vec3f(0.12, 0.06, 0.16)), 0.04);
 
   // Front legs: one stands, the other reaches
-  body = opSmoothUnion(body, capsule(p, d.vec3f(-0.13, -0.25, 0.22), d.vec3f(-0.14, -0.84, 0.36), 0.105, 0.085), 0.05);
+  body = opSmoothUnion(
+    body,
+    capsule(p, d.vec3f(-0.13, -0.25, 0.22), d.vec3f(-0.14, -0.84, 0.36), 0.105, 0.085),
+    0.05,
+  );
   const paw = std.mix(d.vec3f(0.14, -0.84, 0.36), d.vec3f(pose.$.b.xy, 0.62), pose.$.b.z);
   const elbow = std.mix(d.vec3f(0.14, -0.5, 0.3), d.vec3f(0.3, -0.2, 0.5), pose.$.b.z);
   body = opSmoothUnion(body, capsule(p, d.vec3f(0.14, -0.2, 0.2), elbow, 0.105, 0.09), 0.05);
@@ -53,8 +65,16 @@ const field = (p: d.v3f) => {
   const q = inHead(p);
   const half = d.vec3f(std.abs(q.x), q.y, q.z);
   let head = blob(q, d.vec3f(0.345, 0.275, 0.26));
-  head = opSmoothUnion(head, blob(half - d.vec3f(0.17, -0.09, 0.08), d.vec3f(0.17, 0.14, 0.16)), 0.05);
-  head = opSmoothUnion(head, blob(half - d.vec3f(0.06, -0.12, 0.23), d.vec3f(0.095, 0.07, 0.08)), 0.03);
+  head = opSmoothUnion(
+    head,
+    blob(half - d.vec3f(0.17, -0.09, 0.08), d.vec3f(0.17, 0.14, 0.16)),
+    0.05,
+  );
+  head = opSmoothUnion(
+    head,
+    blob(half - d.vec3f(0.06, -0.12, 0.23), d.vec3f(0.095, 0.07, 0.08)),
+    0.03,
+  );
   // Ears stand like two As
   const ear = capsule(
     d.vec3f(half.x, half.y, half.z * 1.7),
@@ -92,7 +112,13 @@ const ink = (p: d.v3f, _normal: d.v3f, part: number) => {
     const blaze = std.smoothstep(0.01, -0.02, half.x - 0.03 - std.max(-0.02 - q.y, 0) * 1.5);
     dark = std.mix(dark, 0, blaze * std.smoothstep(0.05, 0.02, q.y) * std.smoothstep(0, 0.1, q.z));
     const inner = std.abs(half.x - 0.24 - (q.y - 0.24) * 0.22) - 0.055 + (q.y - 0.24) * 0.2;
-    dark = std.mix(dark, 0.25, std.smoothstep(0.01, -0.01, inner) * std.smoothstep(0.2, 0.24, q.y) * std.smoothstep(-0.05, 0, q.z));
+    dark = std.mix(
+      dark,
+      0.25,
+      std.smoothstep(0.01, -0.01, inner) *
+        std.smoothstep(0.2, 0.24, q.y) *
+        std.smoothstep(-0.05, 0, q.z),
+    );
     const mouth = std.abs(std.length(half - d.vec2f(0.05, -0.1)) - 0.05) - 0.008;
     const lip = std.smoothstep(0.008, 0, mouth) * std.smoothstep(-0.095, -0.11, q.y);
     dark = std.max(dark, lip * 0.9 * std.smoothstep(0.1, 0.2, q.z));

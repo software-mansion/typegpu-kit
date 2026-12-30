@@ -42,6 +42,22 @@ interface Playing {
 
 const ease = (t: number) => t * t * (3 - 2 * t);
 
+const along = (path: Path, t: number): [number, number] => {
+  const at = Math.min(Math.max(t, 0), 1) * (path.length - 1);
+  const i = Math.min(Math.floor(at), path.length - 2);
+  const [[ax, ay], [bx, by]] = [path[i]!, path[i + 1]!];
+  return [ax + (bx - ax) * (at - i), ay + (by - ay) * (at - i)];
+};
+
+const push = (at: [number, number], radius: number, height: number, kick: number): Push => ({
+  at,
+  radius,
+  height,
+  kick,
+});
+
+const fresh = () => ({ t: 0, past: new Set<number>(), crossed: false });
+
 export function createDirector(options: {
   readonly stage: Stage;
   readonly ink: Ink;
@@ -95,20 +111,12 @@ export function createDirector(options: {
     const flip = to[0] < from[0] - 0.01;
     return loopRound(flip ? to : from, flip ? from : to, page.grid.pitch * 0.72, word + 1);
   };
-  const along = (path: Path, t: number): [number, number] => {
-    const at = Math.min(Math.max(t, 0), 1) * (path.length - 1);
-    const i = Math.min(Math.floor(at), path.length - 2);
-    const [[ax, ay], [bx, by]] = [path[i]!, path[i + 1]!];
-    return [ax + (bx - ax) * (at - i), ay + (by - ay) * (at - i)];
-  };
-
   /** The page answers: the word's figure comes up from its loop. */
   const answer = (word: number) => {
     found[word] = true;
     release(found);
     const [from, to] = endsOf(word);
     const act = ACTS[WORDS[word]!];
-    const fresh = () => ({ t: 0, past: new Set<number>(), crossed: false });
     // A guest makes room first, then whoever has been up longest
     let slot = playing.findIndex((each) => !each);
     if (slot < 0) slot = playing.findIndex((each) => each!.guest);
@@ -116,7 +124,14 @@ export function createDirector(options: {
     const body = Object.assign(bodies[slot]!, rest());
     const heart: [number, number] = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
     body.heart = heart;
-    playing[slot] = { ...fresh(), word, play: act.play, long: act.long, done: act.done, guest: false };
+    playing[slot] = {
+      ...fresh(),
+      word,
+      play: act.play,
+      long: act.long,
+      done: act.done,
+      guest: false,
+    };
 
     const { friend, join } = act;
     const other = 1 - slot;
@@ -132,13 +147,6 @@ export function createDirector(options: {
       guest: true,
     };
   };
-
-  const push = (at: [number, number], radius: number, height: number, kick: number): Push => ({
-    at,
-    radius,
-    height,
-    kick,
-  });
 
   const act = (slot: number, dt: number) => {
     const now = playing[slot];

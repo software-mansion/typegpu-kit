@@ -98,7 +98,11 @@ export function createLetters(
       up = std.normalize(upOf(roll) + toward * slope.y);
       em = CELL_EM * std.mix(0.88, 1.06, std.saturate(cell.want * 1.6));
       right *= glyphs.$[print.glyph].narrow;
-      weight = std.clamp((cell.want - glyphs.$[print.glyph].mean) * 0.26 * tick.$.bold, -0.045, 0.1);
+      weight = std.clamp(
+        (cell.want - glyphs.$[print.glyph].mean) * 0.26 * tick.$.bold,
+        -0.045,
+        0.1,
+      );
       rate = d.f32(FLIGHT.out);
     }
 
@@ -113,7 +117,8 @@ export function createLetters(
       if (held === 0 && own.was > 0) {
         // Let go: thrown off like spray
         const angle = chance * Math.PI * 2;
-        own.velocity += d.vec3f(std.cos(angle), std.sin(angle), 0) * (1 + 3 * other) + d.vec3f(0, 0, 5 * other);
+        own.velocity +=
+          d.vec3f(std.cos(angle), std.sin(angle), 0) * (1 + 3 * other) + d.vec3f(0, 0, 5 * other);
       }
       if (own.was === 0) own.wet = 1;
       own.was = held;
@@ -123,7 +128,10 @@ export function createLetters(
     if (held > 0) rate *= 1 + FLIGHT.step * std.exp(-std.dot(own.off, own.off) * 1.5);
     own.velocity += (own.off * (-rate * rate) - own.velocity * (2 * rate * 0.86)) * dt;
     own.off += own.velocity * dt;
-    if (tick.$.start > 0 || std.dot(own.off, own.off) + std.dot(own.velocity, own.velocity) < 1e-7) {
+    if (
+      tick.$.start > 0 ||
+      std.dot(own.off, own.off) + std.dot(own.velocity, own.velocity) < 1e-7
+    ) {
       own.off = d.vec3f();
       own.velocity = d.vec3f();
     }
@@ -152,7 +160,11 @@ export function createLetters(
     own.away = std.select(d.f32(0), d.f32(1), held > 0 || far > 0.01);
     own.wet = std.select(std.max(own.wet - dt * 0.35, 0), std.max(own.wet, 1), own.away > 0.5);
     // Letters of words still to be found stay as black as they were
-    const paling = std.select(d.f32(0), tick.$.busy * 0.62, print.kind === LOOSE && print.kept === 0 && held === 0);
+    const paling = std.select(
+      d.f32(0),
+      tick.$.busy * 0.62,
+      print.kind === LOOSE && print.kept === 0 && held === 0,
+    );
     own.pale += (paling - own.pale) * (1 - std.exp(-dt * 3.5));
     moving.$[gid.x] = Moving(own);
   });
@@ -204,7 +216,8 @@ export function createLetters(
     const edge = edgeAt(vertex.uv) + vertex.weight;
     const cover = std.saturate(edge / pixel + 0.5);
     // Printed ink skips where the pulp is rough. Wet ink stands proud and catches the light
-    const rough = perlin2d.sample(vertex.world.xy * 38) * 0.5 + perlin2d.sample(vertex.world.xy * 11);
+    const rough =
+      perlin2d.sample(vertex.world.xy * 38) * 0.5 + perlin2d.sample(vertex.world.xy * 11);
     const worn = std.saturate(0.93 - std.max(rough - 0.25, 0) * 0.55);
     const step = 0.03 / size;
     const slope = d.vec2f(
@@ -212,8 +225,10 @@ export function createLetters(
       edgeAt(vertex.uv + d.vec2f(0, step.y)) - edgeAt(vertex.uv - d.vec2f(0, step.y)),
     );
     const round = std.smoothstep(0.1, 0.01, edge);
-    const gleam = std.pow(std.saturate(std.dot(slope / 0.06, d.vec2f(0.6, 0.8))), 3) * round * vertex.wet;
-    const color = std.mix(INK, d.vec3f(0.02, 0.018, 0.03), vertex.wet) + d.vec3f(0.36, 0.36, 0.42) * gleam;
+    const gleam =
+      std.pow(std.saturate(std.dot(slope / 0.06, d.vec2f(0.6, 0.8))), 3) * round * vertex.wet;
+    const color =
+      std.mix(INK, d.vec3f(0.02, 0.018, 0.03), vertex.wet) + d.vec3f(0.36, 0.36, 0.42) * gleam;
     const alpha = cover * std.mix(worn, 1, vertex.wet) * (1 - vertex.pale);
     // A sliver of bare paper keeps letters in the air apart from what is behind them
     const trap = std.saturate((edge + 0.06) / pixel + 0.5) * vertex.away * 0.55;

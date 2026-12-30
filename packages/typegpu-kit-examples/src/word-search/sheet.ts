@@ -65,7 +65,8 @@ export function createSheet(root: TgpuRoot) {
     const south = heights.$[at.x + std.max(at.y - 1, 0) * SIZE];
     const north = heights.$[at.x + std.min(at.y + 1, SIZE - 1) * SIZE];
     const cell = (half.$ * 2) / (SIZE - 1);
-    const bend = (west + east - 2 * h) / (cell.x * cell.x) + (south + north - 2 * h) / (cell.y * cell.y);
+    const bend =
+      (west + east - 2 * h) / (cell.x * cell.x) + (south + north - 2 * h) / (cell.y * cell.y);
     const p = positionOf(at.x, at.y);
     let held = d.f32(0);
     let kick = d.f32(0);
@@ -77,8 +78,7 @@ export function createSheet(root: TgpuRoot) {
       kick += push.kick * near;
     }
     const speed = speeds.$[i];
-    speeds.$[i] =
-      speed + (PACE * PACE * bend + STIFF * (held - h) + kick - LOSS * speed) * STEP;
+    speeds.$[i] = speed + (PACE * PACE * bend + STIFF * (held - h) + kick - LOSS * speed) * STEP;
   });
 
   const move = tgpu.computeFn({
@@ -157,14 +157,22 @@ export function createSheet(root: TgpuRoot) {
         perlin2d.sample(d.vec2f(p.x * 14 + p.y * 31, p.y * 70 - p.x * 40)) * 0.5;
       const speck = std.smoothstep(0.52, 0.7, perlin2d.sample(p * 21 + 7.3));
       let color = PAPER * (1 + fibre * 0.035 - speck * 0.09);
-      color = std.mix(color, d.vec3f(0.86, 0.77, 0.62), std.smoothstep(4, 11, std.length(p)) * 0.35);
+      color = std.mix(
+        color,
+        d.vec3f(0.86, 0.77, 0.62),
+        std.smoothstep(4, 11, std.length(p)) * 0.35,
+      );
       for (const k of tgpu.unroll(std.range(RULES))) {
         const rule = rules.$[k];
         const box = std.abs(p - rule.xy) - rule.zw * 0.5;
         const inked = std.saturate(0.5 - std.max(box.x, box.y) / pixel);
         color = std.mix(color, INK, inked * 0.86);
       }
-      const shade = std.mix(d.vec3f(0.47, 0.41, 0.4), d.vec3f(1.0, 0.985, 0.96), std.saturate(lit * 0.86));
+      const shade = std.mix(
+        d.vec3f(0.47, 0.41, 0.4),
+        d.vec3f(1.0, 0.985, 0.96),
+        std.saturate(lit * 0.86),
+      );
       const shine = std.saturate(lit - 1.12) * d.vec3f(0.5, 0.46, 0.36);
       return d.vec4f(color * shade * 1.07 + shine, 1);
     },

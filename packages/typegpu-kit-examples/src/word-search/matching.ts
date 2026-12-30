@@ -4,7 +4,7 @@
 import { randf } from '@typegpu/noise';
 import type { Font } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import { Cell, CELL_EM, CELLS, COLUMNS, ROWS, SLOTS, type FiguresOf } from './figures.ts';
+import { Cell, CELL, CELL_EM, CELLS, COLUMNS, ROWS, SLOTS, type FiguresOf } from './figures.ts';
 import { ALPHABET, CHARACTERS, letterforms } from './letterforms.ts';
 import { LETTERS, LOOSE, type Page } from './layout.ts';
 
@@ -43,7 +43,8 @@ export const Glyph = d.struct({
 });
 
 /** How much narrower than printed a letter `advance` em wide is set, to fit a cell. */
-const narrowed = (advance: number, cell: d.v2f) => Math.min((cell.x / CELL_EM) * (1.02 / advance), 1);
+const narrowed = (advance: number, cell: d.v2f) =>
+  Math.min((cell.x / CELL_EM) * (1.02 / advance), 1);
 
 /** The share of ink in each region of a cell, three across and four down, for each letter. */
 function coverages(cell: d.v2f) {
@@ -51,7 +52,7 @@ function coverages(cell: d.v2f) {
   for (const character of ALPHABET) {
     const drawn = letterforms.draw(character);
     const em = letterforms.emSize;
-    const regions = new Array<number>(12).fill(0);
+    const regions = Array.from({ length: 12 }, () => 0);
     const narrow = narrowed(drawn.advance / em, cell);
     const [width, height] = [(cell.x / CELL_EM / narrow) * em, (cell.y / CELL_EM) * em];
     for (let y = 0; y < drawn.height; y++) {
@@ -64,14 +65,17 @@ function coverages(cell: d.v2f) {
         regions[row * 3 + column]! += drawn.coverage[y * drawn.width + x]! / 255;
       }
     }
-    found.set(character, regions.map((ink) => ink / ((width * height) / 12)));
+    found.set(
+      character,
+      regions.map((ink) => ink / ((width * height) / 12)),
+    );
   }
   return found;
 }
 
-export function createMatching(root: TgpuRoot, font: Font, figures: FiguresOf, cell: d.v2f) {
+export function createMatching(root: TgpuRoot, font: Font, figures: FiguresOf) {
   const glyphs = root.createReadonly(d.arrayOf(Glyph, CHARACTERS.length + 1));
-  const inks = coverages(cell);
+  const inks = coverages(CELL);
   // As dark as the darkest letter makes any region
   const darkest = Math.max(...[...inks.values()].flat());
   const { width, height } = font.data.atlas;
@@ -82,7 +86,7 @@ export function createMatching(root: TgpuRoot, font: Font, figures: FiguresOf, c
       const plane = data?.plane ?? [0, 0, 0, 0];
       const atlas = data?.atlas ?? [0, 0, 0, 0];
       const middle = (data?.advance ?? 0) / 2;
-      const ink = (inks.get(character ?? '') ?? new Array<number>(12).fill(0)).map(
+      const ink = (inks.get(character ?? '') ?? Array.from({ length: 12 }, () => 0)).map(
         (share) => share / darkest,
       );
       return {
@@ -92,7 +96,7 @@ export function createMatching(root: TgpuRoot, font: Font, figures: FiguresOf, c
         b: d.vec4f(ink[4]!, ink[5]!, ink[6]!, ink[7]!),
         c: d.vec4f(ink[8]!, ink[9]!, ink[10]!, ink[11]!),
         mean: ink.reduce((sum, share) => sum + share, 0) / 12,
-        narrow: narrowed(data?.advance ?? 1, cell),
+        narrow: narrowed(data?.advance ?? 1, CELL),
       };
     }),
   );

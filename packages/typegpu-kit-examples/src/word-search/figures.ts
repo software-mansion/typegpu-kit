@@ -52,7 +52,14 @@ export interface Creature {
 }
 
 /** What rays found in a cell: ink by region, the paper it hides and where it is. */
-const Gathered = d.struct({ a: d.vec4f, b: d.vec4f, c: d.vec4f, z: d.f32, cover: d.f32, slope: d.vec2f });
+const Gathered = d.struct({
+  a: d.vec4f,
+  b: d.vec4f,
+  c: d.vec4f,
+  z: d.f32,
+  cover: d.f32,
+  slope: d.vec2f,
+});
 /** What a cell asks for: ink by region from the top left, and where its letter goes. */
 export const Cell = d.struct({
   a: d.vec4f,
@@ -159,12 +166,14 @@ export function createFigures(
       const tone = std.saturate(std.max(shaded, rim * 0.8));
       return d.vec4f(tone, 1, p.z * scale, 0);
     });
-    return root.createRenderPipeline({
-      vertex,
-      fragment,
-      targets: { format: 'rgba16float' },
-      primitive: { topology: 'triangle-strip' },
-    }).$name(label);
+    return root
+      .createRenderPipeline({
+        vertex,
+        fragment,
+        targets: { format: 'rgba16float' },
+        primitive: { topology: 'triangle-strip' },
+      })
+      .$name(label);
   };
   const casting = Object.fromEntries(
     Object.entries(creatures).map(([key, creature]) => [key, pipelineOf(creature, `cast ${key}`)]),
@@ -253,17 +262,18 @@ export function createFigures(
     }
     const want = sum / 12;
     const shift = (lean / std.max(sum, 0.2)) * (CELL / d.vec2f(3, 4)) * 0.45 * (1 - found.cover);
-    const middle = d.vec2f(
-      d.f32(cell.x) + 0.5 - COLUMNS / 2,
-      ROWS / 2 - d.f32(cell.y) - 0.5,
-    );
+    const middle = d.vec2f(d.f32(cell.x) + 0.5 - COLUMNS / 2, ROWS / 2 - d.f32(cell.y) - 0.5);
     const flat = middle * CELL + shift;
     const asks = figure.reach > 0 && want > 0.045;
     cells.$[index] = Cell({
       a: d.vec4f(ink[0], ink[1], ink[2], ink[3]),
       b: d.vec4f(ink[4], ink[5], ink[6], ink[7]),
       c: d.vec4f(ink[8], ink[9], ink[10], ink[11]),
-      at: figure.origin + acrossOf(figure.roll) * flat.x + upOf(figure.roll) * flat.y + toward * found.z,
+      at:
+        figure.origin +
+        acrossOf(figure.roll) * flat.x +
+        upOf(figure.roll) * flat.y +
+        toward * found.z,
       want: std.select(0, want, asks),
       slope: found.slope,
       best: 0,
@@ -288,8 +298,12 @@ export function createFigures(
       });
       pass.end();
       const compute = encoder.beginComputePass();
-      gathering.with(compute).dispatchWorkgroups(Math.ceil(COLUMNS / 8), Math.ceil((ROWS * SLOTS) / 8));
-      asking.with(compute).dispatchWorkgroups(Math.ceil(COLUMNS / 8), Math.ceil((ROWS * SLOTS) / 8));
+      gathering
+        .with(compute)
+        .dispatchWorkgroups(Math.ceil(COLUMNS / 8), Math.ceil((ROWS * SLOTS) / 8));
+      asking
+        .with(compute)
+        .dispatchWorkgroups(Math.ceil(COLUMNS / 8), Math.ceil((ROWS * SLOTS) / 8));
       compute.end();
     },
   };

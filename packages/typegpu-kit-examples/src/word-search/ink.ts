@@ -130,14 +130,23 @@ export function createInk(root: TgpuRoot, sheet: Sheet, count: number) {
       const at = a.xy + way * local.x + side * local.y;
       let position = cameras.toClip(sheet.place(at, 0.004));
       if (shown <= 0 || mark.alpha <= 0) position = d.vec4f(0, 0, 0, 1);
-      return Vertex({ position, local, along: long, widths: d.vec2f(a.z, end.z), alpha: mark.alpha, at });
+      return Vertex({
+        position,
+        local,
+        along: long,
+        widths: d.vec2f(a.z, end.z),
+        alpha: mark.alpha,
+        at,
+      });
     },
     pixelOf: (vertex) => {
       'use gpu';
       const h = std.saturate(vertex.local.x / std.max(vertex.along, 1e-4));
       const away = std.length(vertex.local - d.vec2f(h * vertex.along, 0));
       const pixel = std.max(std.fwidth(vertex.local.y), 1e-5);
-      const cover = std.saturate((std.mix(vertex.widths.x, vertex.widths.y, h) - away) / pixel + 0.5);
+      const cover = std.saturate(
+        (std.mix(vertex.widths.x, vertex.widths.y, h) - away) / pixel + 0.5,
+      );
       const pulp = perlin2d.sample(vertex.at * 30);
       const alpha = cover * vertex.alpha * (0.95 - 0.25 * std.saturate(pulp * 2 - 0.3));
       return d.vec4f(RED * alpha, alpha);

@@ -30,10 +30,18 @@ const field = (p: d.v3f) => {
   const beat = pose.$.a.z;
   // Head, girdle and tail stock
   let body = capsule(q, d.vec3f(0.62, 0.05, 0), d.vec3f(0.14, 0.05, 0), 0.19, 0.3);
-  body = opSmoothUnion(body, capsule(q, d.vec3f(0.14, 0.05, 0), d.vec3f(-0.4, 0.05, 0), 0.3, 0.14), 0.16);
+  body = opSmoothUnion(
+    body,
+    capsule(q, d.vec3f(0.14, 0.05, 0), d.vec3f(-0.4, 0.05, 0), 0.3, 0.14),
+    0.16,
+  );
   const stock = std.max(-q.x - 0.3, 0);
   const tail = d.vec3f(q.x, q.y - beat * stock * stock * 1.5, q.z);
-  body = opSmoothUnion(body, capsule(tail, d.vec3f(-0.4, 0.05, 0), d.vec3f(-0.8, 0.09, 0), 0.14, 0.045), 0.1);
+  body = opSmoothUnion(
+    body,
+    capsule(tail, d.vec3f(-0.4, 0.05, 0), d.vec3f(-0.8, 0.09, 0), 0.14, 0.045),
+    0.1,
+  );
   // The throat, full of water
   body = opSmoothUnion(body, blob(q - d.vec3f(0.42, -0.09, 0), d.vec3f(0.42, 0.23, 0.26)), 0.09);
   // A long flat upper jaw
@@ -45,7 +53,11 @@ const field = (p: d.v3f) => {
   const twist = spun(f.yz, 0.95);
   f = d.vec3f(f.x, twist);
   const side = std.abs(f.z);
-  const fluke = d.vec3f(f.x + side * 0.75 - side * side * 0.5 - 0.03, f.y - beat * 0.15, side - 0.2);
+  const fluke = d.vec3f(
+    f.x + side * 0.75 - side * side * 0.5 - 0.03,
+    f.y - beat * 0.15,
+    side - 0.2,
+  );
   let fins = blob(fluke, d.vec3f(std.max(0.135 - side * 0.12, 0.05), 0.034, 0.27));
   // Arms as long as a third of it, swept back
   const mirrored = d.vec3f(q.x, q.y, std.abs(q.z));
@@ -54,7 +66,10 @@ const field = (p: d.v3f) => {
   arm = d.vec3f(sweep, arm.z + sweep.x * 0.3);
   fins = std.min(fins, blob(arm - d.vec3f(-0.23, 0, 0), d.vec3f(0.29, 0.085, 0.04)));
 
-  let near = d.vec2f(opSmoothUnion(body, fins, 0.035), std.select(d.f32(BODY), d.f32(FIN), fins < body));
+  let near = d.vec2f(
+    opSmoothUnion(body, fins, 0.035),
+    std.select(d.f32(BODY), d.f32(FIN), fins < body),
+  );
   if (pose.$.b.y > 0) {
     let spout = d.f32(10);
     for (const i of tgpu.unroll(std.range(DROPS))) {
@@ -82,8 +97,7 @@ const ink = (p: d.v3f, _normal: d.v3f, part: number) => {
     return 0.8 - 0.7 * std.smoothstep(-0.5, -0.4, q.x) * std.smoothstep(-0.3, -0.42, q.y);
   }
   // Dark above, pale and pleated below a line that curls down from the jaw past the eye
-  const jaw =
-    0.0 - 0.13 * std.smoothstep(0.62, 0.36, q.x) + 0.05 * std.smoothstep(0.6, 0.9, q.x);
+  const jaw = 0.0 - 0.13 * std.smoothstep(0.62, 0.36, q.x) + 0.05 * std.smoothstep(0.6, 0.9, q.x);
   const belly = std.smoothstep(0.012, -0.02, q.y - jaw) * std.smoothstep(-0.55, -0.4, q.x);
   const around = std.atan2(q.y + 0.02, std.abs(q.z)) * 13;
   const pleat = std.smoothstep(0.2, 0.6, std.sin(around)) * std.smoothstep(-0.2, 0, q.x);

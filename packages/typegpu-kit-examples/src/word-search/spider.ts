@@ -47,11 +47,19 @@ const field = (from: d.v3f) => {
     const along = std.select(0.13 - (beat / 0.55) * 0.26, swing * 0.26 - 0.13, beat > 0.55);
     const raised = std.sin(swing * Math.PI) * 0.18;
     const rest = FEET.$[i];
-    const foot = d.vec3f(rest.x * std.mix(0.35, 1, stand), rest.y * std.mix(0.5, 1, stand) + along, raised);
+    const foot = d.vec3f(
+      rest.x * std.mix(0.35, 1, stand),
+      rest.y * std.mix(0.5, 1, stand) + along,
+      raised,
+    );
     const hip = d.vec3f(0.13, 0.2 - d.f32(i) * 0.085, stand * 0.24 + bob);
     const knee = d.vec3f(std.mix(hip.xy, foot.xy, 0.52), 0.52 * stand + raised * 0.7 + 0.06);
     const local = d.vec3f(std.abs(p.x), p.y, p.z);
-    legs = std.min(legs, capsule(local, hip, knee, 0.056, 0.064), capsule(local, knee, foot, 0.062, 0.036));
+    legs = std.min(
+      legs,
+      capsule(local, hip, knee, 0.056, 0.064),
+      capsule(local, knee, foot, 0.062, 0.036),
+    );
   }
   let near = d.vec2f(body, BODY);
   if (legs < body) near = d.vec2f(legs, LEG);

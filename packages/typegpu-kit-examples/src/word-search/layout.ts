@@ -71,9 +71,24 @@ const PRINT =
 
 /** Where the words go, as shares of the room they have, and the way each reads. */
 const PLACES = [
-  { WHALE: [0.36, 0.64, 1, 0], CAT: [0.86, 0.2, -1, 1], SPIDER: [0.14, 0.16, 0, 1], UMBRELLA: [0.2, 0.02, 1, 1], VOLCANO: [0.82, 0.93, -1, 0] },
-  { WHALE: [0.5, 0.42, 1, 0], CAT: [0.12, 0.82, 1, -1], SPIDER: [0.9, 0.5, 0, 1], UMBRELLA: [0.06, 0.1, 1, 1], VOLCANO: [0.3, 0.93, 1, 0] },
+  {
+    WHALE: [0.36, 0.64, 1, 0],
+    CAT: [0.86, 0.2, -1, 1],
+    SPIDER: [0.14, 0.16, 0, 1],
+    UMBRELLA: [0.2, 0.02, 1, 1],
+    VOLCANO: [0.82, 0.93, -1, 0],
+  },
+  {
+    WHALE: [0.5, 0.42, 1, 0],
+    CAT: [0.12, 0.82, 1, -1],
+    SPIDER: [0.9, 0.5, 0, 1],
+    UMBRELLA: [0.06, 0.1, 1, 1],
+    VOLCANO: [0.3, 0.93, 1, 0],
+  },
 ] as const satisfies readonly Record<Word, readonly [number, number, number, number]>[];
+
+const is = (cell: readonly [number, number], x: number, y: number) =>
+  cell[0] === x && cell[1] === y;
 
 /** A repeatable stream of numbers from 0 to 1, so a page is the same each time. */
 const stream = (seed: number) => {
@@ -183,7 +198,7 @@ export function layPage(font: text.Metrics, aspect: number, edition = 0): Page {
   }
 
   // The puzzle: the words first, the same letters as ever in the other cells
-  const cells = new Array<string | undefined>(columns * rows);
+  const cells = Array.from<string | undefined>({ length: columns * rows });
   const owner = new Int8Array(columns * rows).fill(-1);
   const places = PLACES[edition % PLACES.length]!;
   const words = WORDS.map((word, index): Placed => {
@@ -210,16 +225,16 @@ export function layPage(font: text.Metrics, aspect: number, edition = 0): Page {
     Array.from({ length: spare }, (_, i) => ALPHABET[i % ALPHABET.length]!),
     stream(977 + edition * 131),
   );
-  for (let i = 0; i < cells.length; i++) cells[i] ??= rest.pop() ?? ALPHABET[Math.floor(random() * 26)];
+  for (let i = 0; i < cells.length; i++)
+    cells[i] ??= rest.pop() ?? ALPHABET[Math.floor(random() * 26)];
 
   const middleOf = (column: number, row: number): [number, number] => [
     left + (column + 0.5) * pitch,
     top - (row + 0.5) * pitch,
   ];
   // Every edition lists its letters in one order, so each keeps its letter and only moves
-  const order = [...cells.keys()].sort((a, b) =>
-    cells[a]! < cells[b]! ? -1 : cells[a]! > cells[b]! ? 1 : a - b,
-  );
+  const order = [...cells.keys()];
+  order.sort((a, b) => (cells[a]! < cells[b]! ? -1 : cells[a]! > cells[b]! ? 1 : a - b));
   for (const at of order) {
     const [x, y] = middleOf(at % columns, Math.floor(at / columns));
     letters.push({
@@ -249,8 +264,6 @@ export function layPage(font: text.Metrics, aspect: number, edition = 0): Page {
     found(from, to) {
       return words.findIndex(({ column, row, dx, dy, length }) => {
         const [endX, endY] = [column + dx * (length - 1), row + dy * (length - 1)];
-        const is = (cell: readonly [number, number], x: number, y: number) =>
-          cell[0] === x && cell[1] === y;
         return (
           (is(from, column, row) && is(to, endX, endY)) ||
           (is(to, column, row) && is(from, endX, endY))

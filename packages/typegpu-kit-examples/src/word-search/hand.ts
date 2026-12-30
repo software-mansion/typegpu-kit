@@ -67,8 +67,10 @@ export function createHand() {
         }
       }
       const drag = loose > 0 ? 0 : 0.018;
-      const x = LEAN[0] + Math.sin(swirl * 1.3) * 0.03 - Math.max(Math.min(speed[0] * drag, 0.3), -0.3);
-      const y = LEAN[1] + Math.cos(swirl * 1.1) * 0.03 - Math.max(Math.min(speed[1] * drag, 0.3), -0.3);
+      const x =
+        LEAN[0] + Math.sin(swirl * 1.3) * 0.03 - Math.max(Math.min(speed[0] * drag, 0.3), -0.3);
+      const y =
+        LEAN[1] + Math.cos(swirl * 1.1) * 0.03 - Math.max(Math.min(speed[1] * drag, 0.3), -0.3);
       const z = LEAN[2];
       const [c, s] = [Math.cos(spin), Math.sin(spin)];
       const turned: Three = loose > 0 ? [x * c - z * s, y + 0.25 * s, x * s + z * c] : [x, y, z];

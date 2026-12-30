@@ -84,7 +84,8 @@ const ink = (p: d.v3f, normal: d.v3f, part: number) => {
     const run = std.min(pose.$.a.z * 0.45, 0.42 + 0.12 * d.f32(i)) * pose.$.a.y;
     lava = std.max(
       lava,
-      std.smoothstep(wide, wide * 0.6, std.abs(angle - way)) * std.smoothstep(run, run - 0.05, down),
+      std.smoothstep(wide, wide * 0.6, std.abs(angle - way)) *
+        std.smoothstep(run, run - 0.05, down),
     );
   }
   const rock = 0.72 + 0.28 * std.smoothstep(-0.3, 0.3, gully(q) * -1);

@@ -32,7 +32,13 @@ const profile = tgpu.const(
 );
 
 const Pose = d.struct({ tip: d.vec3f, size: d.f32, way: d.vec3f, shown: d.f32 });
-const Vertex = d.struct({ position: d.vec4f, normal: d.vec3f, world: d.vec3f, stuff: d.f32, along: d.f32 });
+const Vertex = d.struct({
+  position: d.vec4f,
+  normal: d.vec3f,
+  world: d.vec3f,
+  stuff: d.f32,
+  along: d.f32,
+});
 const Shade = d.struct({ position: d.vec4f, at: d.vec2f });
 
 export function createPen(root: TgpuRoot, sheet: Sheet) {

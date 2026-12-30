@@ -49,7 +49,13 @@ const field = (p: d.v3f) => {
     const column = std.floor(fall.x / lattice.x);
     const shifted = d.vec2f(fall.x, fall.y + std.fract(column * 0.618) * lattice.y * 3);
     const local = shifted - (std.floor(shifted / lattice) + 0.5) * lattice;
-    const drop = capsule(d.vec3f(local, p.z), d.vec3f(0, 0.09, 0), d.vec3f(0, -0.08, 0), 0.006, 0.026 * rain);
+    const drop = capsule(
+      d.vec3f(local, p.z),
+      d.vec3f(0, 0.09, 0),
+      d.vec3f(0, -0.08, 0),
+      0.006,
+      0.026 * rain,
+    );
     // Nothing falls through the cloth
     const dry = std.abs(p.x - std.sin(pose.$.a.z) * -0.4) - wide * 0.98;
     const shelter = std.max(-dry, p.y - 0.42);

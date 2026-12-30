@@ -3,7 +3,6 @@
 import type { Sound } from './audio.ts';
 import type { Page, Word } from './layout.ts';
 
-
 /** A figure as the CPU moves it. */
 export interface Body {
   origin: [number, number, number];
@@ -83,7 +82,12 @@ const whale: Act = {
     const y = clamp(hy, -1.6, 2) - 0.7 + 1.9 * arc;
     over(body, x, y, mix(-2.5, 2.3, arc ** 0.75));
     body.roll = mix(0.72, -0.72, u);
-    body.a = [mix(-0.62, 0.62, u), mix(0.1, 0.34, arc), Math.sin(t * 4.4) * 0.5, mix(-0.55, 0.3, u)];
+    body.a = [
+      mix(-0.62, 0.62, u),
+      mix(0.1, 0.34, arc),
+      Math.sin(t * 4.4) * 0.5,
+      mix(-0.55, 0.3, u),
+    ];
     body.b = [Math.sin(t * 2.6 + 0.6) * 0.35, 0, 0, 0];
 
     const rising = smooth(0, 0.25, t) * (1 - smooth(0.3, 0.6, t));
@@ -139,7 +143,12 @@ const cat: Act = {
       Math.sin(clamp((t - at) / long, 0, 1) * Math.PI) ** 0.7;
     const paw = Math.max(swipe(1.7, 0.5) * 0.8, swipe(2.45, 0.42), swipe(3.05, 0.5));
     const wag = Math.sin(t * 17) * 0.05 * paw;
-    body.b = [clamp(dx, 0.5, 0.74) + wag, clamp(dy + 0.36, -0.2, 0.3), paw, smooth(2.2, 2.4, t) * (1 - smooth(2.5, 2.6, t))];
+    body.b = [
+      clamp(dx, 0.5, 0.74) + wag,
+      clamp(dy + 0.36, -0.2, 0.3),
+      paw,
+      smooth(2.2, 2.4, t) * (1 - smooth(2.5, 2.6, t)),
+    ];
     hands.swell(x, y - 1.5, 2, smooth(0, 0.25, t) * (1 - smooth(0.45, 0.8, t)) * 0.9);
     hands.once(0, () => hands.sound('swell'));
     hands.once(0.4, () => {
@@ -224,7 +233,12 @@ const spider: Act = {
     }
     body.origin = [x, y, mix(-1.1, 0.05, up)];
     body.a = [body.a[0] + walked / (body.scale * 0.75), up, 0, 0];
-    hands.swell(x, y, 1.1, t < 0.7 ? 0.7 * smooth(0, 0.3, t) * (1 - smooth(0.4, 0.7, t)) : -0.12 * up);
+    hands.swell(
+      x,
+      y,
+      1.1,
+      t < 0.7 ? 0.7 * smooth(0, 0.3, t) * (1 - smooth(0.4, 0.7, t)) : -0.12 * up,
+    );
     hands.once(0, () => hands.sound('swell'));
     hands.once(0.35, () => {
       hands.kick(hx, hy, 0.9, 380);
@@ -244,11 +258,25 @@ const whaleBlows: Join = (body, t, page, _hands, lead) => {
   const { long } = ACTS.UMBRELLA;
   body.scale = page.upright ? 2.7 : 3.1;
   const up = above(t - 0.9, 0.9, long - 2.0, long - 1.1);
-  const x = clamp(lead.origin[0] - 0.3 * body.scale, body.scale - page.half[0], page.half[0] - body.scale);
-  over(body, x, 0.6 + body.scale * 0.45 - page.half[1] + Math.sin(t * 2.2) * 0.12, mix(-2.4, 1.1, up));
+  const x = clamp(
+    lead.origin[0] - 0.3 * body.scale,
+    body.scale - page.half[0],
+    page.half[0] - body.scale,
+  );
+  over(
+    body,
+    x,
+    0.6 + body.scale * 0.45 - page.half[1] + Math.sin(t * 2.2) * 0.12,
+    mix(-2.4, 1.1, up),
+  );
   body.roll = 0.12 + 0.06 * Math.sin(t * 1.9);
   body.a = [0.25 + 0.1 * Math.sin(t), 0.3, Math.sin(t * 4) * 0.6, -0.25];
-  body.b = [Math.sin(t * 3) * 0.4, smooth(1.9, 2.2, t) * (1 - smooth(long - 2.2, long - 1.8, t)), 0, 0];
+  body.b = [
+    Math.sin(t * 3) * 0.4,
+    smooth(1.9, 2.2, t) * (1 - smooth(long - 2.2, long - 1.8, t)),
+    0,
+    0,
+  ];
 };
 
 const umbrella: Act = {
@@ -261,7 +289,8 @@ const umbrella: Act = {
     const [halfX, halfY] = page.half;
     const { long } = umbrella;
     body.scale = page.upright ? 2.9 : 3.3;
-    const open = t < 0.75 ? 0.04 : 1 + 0.35 * Math.exp(-(t - 0.75) * 6) * -Math.cos((t - 0.75) * 17);
+    const open =
+      t < 0.75 ? 0.04 : 1 + 0.35 * Math.exp(-(t - 0.75) * 6) * -Math.cos((t - 0.75) * 17);
     const shut = smooth(long - 1.1, long - 0.75, t);
     const float = smooth(0.8, 2.6, t) * (1 - smooth(long - 1.5, long - 0.5, t));
     const x = clamp(hx, -halfX + body.scale + 0.4, halfX - body.scale - 0.2);
