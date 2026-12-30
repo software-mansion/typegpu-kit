@@ -6,5 +6,5 @@
   "line": "A to-do list that prints itself, on paper with rooms in it.",
   "order": 104,
   "hint": "move to look around · pull the paper to tear it off · wheel to zoom",
-  "poster": { "seconds": 2 }
+  "poster": { "seconds": 2.15 }
 }

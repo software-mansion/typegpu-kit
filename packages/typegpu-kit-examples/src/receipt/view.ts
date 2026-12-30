@@ -74,15 +74,17 @@ export function createView(root: Scope, surface: Surface, director: Director) {
     // While it prints, the view starts at the blade and backs off as the paper grows
     const grown =
       woken > 0 ? 1 : smooth(current.torn > 0 ? 1 : current.sheet.state.feed / 1.1 + lift);
+    // On a phone held upright the paper has no room to spare
+    const narrow = 1 - smooth((width / height - 0.6) / 0.6);
     const deepest = max(0.6, PAPER_WIDE / ((far * TALL * width) / height));
     const near =
-      (1 - ((1 - deepest) * dive + 0.24 * close) * mine) *
+      (1 - ((1 - deepest) * dive + 0.24 * (1 - 0.4 * narrow) * close) * mine) *
       (1 - 0.3 * (1 - grown) * mine) *
-      (1 + 0.2 * lift + 0.13 * knock * mine);
+      (1 + (0.2 + 0.22 * narrow) * lift + 0.13 * knock * mine);
     if (mine === 1) pointer.zoom += (1 - pointer.zoom) * clock.ease(dt, 0.8);
     goal.distance = far * near * pointer.zoom;
     const into = min(max(1 - near * pointer.zoom, 0) * 1.7, 1) * grown;
-    goal.target[0] = 0.06 * close * mine + 0.75 * aside;
+    goal.target[0] = 0.06 * close * mine + (0.75 + 0.35 * narrow) * aside;
     goal.target[1] =
       VIEW.middle +
       (PICTURE - VIEW.middle) * into -
