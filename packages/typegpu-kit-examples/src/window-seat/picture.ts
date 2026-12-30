@@ -78,23 +78,25 @@ export function createPicture(root: TgpuRoot, options: PictureOptions) {
     const beyond = air.transmittance(d.f32(EYE), std.max(-dir.y, 0.0));
     const clear = std.saturate(through / std.max(beyond, d.vec3f(1e-3)));
     if (index === AURORA) {
-      const towns = std.smoothstep(0.52, 0.74, weather.sample(d.vec3f(flat.x, 5, flat.y) / 230).z);
+      const towns = std.smoothstep(0.48, 0.78, weather.sample(d.vec3f(flat.x, 5, flat.y) / 110).z);
       const far = std.exp(-t * 0.0045);
       // Lamps on a grid that coarsens with distance and slant, so each stays a round pixel or two
-      const wide = t * 0.0062;
+      const wide = t * 0.0046;
       const size = std.exp2(std.floor(std.log2(d.vec2f(wide, wide / std.max(slant, 0.02)))));
       const cell = std.floor(flat / size);
       randf.seed2(cell + size * 3.7);
       const spots = randf.sample();
       const lit = d.vec2f(randf.sample(), randf.sample()) * 0.6 + 0.2;
+      // Many faint lamps, a few bright ones
+      const power = std.pow(randf.sample(), 3);
       const off = ((flat - (cell + lit) * size) * d.vec2f(1, slant)) / t;
-      const dot = std.smoothstep(0.0013, 0.0002, std.length(off));
+      const dot = std.smoothstep(0.0006 + 0.0008 * power, 0.0002, std.length(off));
       const road = std.abs(weather.sample(d.vec3f(flat.x, 31, flat.y) / 160).z - 0.5);
       const lined = std.smoothstep(0.03, 0, road) * 0.5;
       const lamps =
-        dot * std.step(1 - towns * 0.75 - lined * 1.2 - 0.012, spots) * (0.5 + spots) * 4.5;
+        dot * std.step(1 - towns * towns * 0.85 - lined * 0.5 - 0.01, spots) * (0.7 + 6 * power);
       const warm = std.mix(d.vec3f(1, 0.5, 0.16), d.vec3f(1, 0.82, 0.55), spots);
-      return (warm * lamps + d.vec3f(0.05, 0.022, 0.008) * (towns * towns + lined)) * far;
+      return (warm * lamps + d.vec3f(0.12, 0.05, 0.016) * (towns * towns + lined * 0.4)) * far;
     }
     const chop = weather.sample(d.vec3f(flat.x, 3, flat.y) / 7).w - 0.5;
     const half = std.normalize(view.sun - dir);
