@@ -4,10 +4,10 @@ import type { BeachParts } from './beach.ts';
 import type { EveningParts } from './evening.ts';
 
 /** Metres of half the crab's back, and of the shell's radius. */
-const CRAB = 0.033;
-const SHELL = 0.0205;
+const CRAB = 0.041;
+const SHELL = 0.023;
 /** Metres of ground round each that its drawing covers, for its shadow. */
-const ROOM = 0.2;
+const ROOM = 0.24;
 const CORAL = d.vec3f(0.78, 0.13, 0.035);
 const CREAM = d.vec3f(0.9, 0.66, 0.5);
 
@@ -141,8 +141,8 @@ export function createCrab(root: TgpuRoot, beach: BeachParts, evening: EveningPa
         'use gpu';
         const eye = d.vec3f(0, beach.uniform.$.eye);
         const ray = std.normalize(d.vec3f(p, 0) - eye);
-        const start = d.vec3f(p, 0) + ray * (0.07 / ray.z);
-        const length = 0.07 / -ray.z;
+        const start = d.vec3f(p, 0) + ray * (0.09 / ray.z);
+        const length = 0.09 / -ray.z;
         let far = d.f32(0);
         let hit = Hit({ far: 1, kind: 0 });
         let closest = d.f32(1);

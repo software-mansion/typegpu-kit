@@ -9,11 +9,11 @@ import { DRIFT, floating, type Sea } from './sea.ts';
 import type { Sand } from './sand.ts';
 
 const DRY = d.vec3f(0.66, 0.43, 0.27);
-const WET = d.vec3f(0.112, 0.064, 0.046);
-const FOAM = d.vec3f(0.86, 0.84, 0.82);
+const WET = d.vec3f(0.078, 0.047, 0.04);
+const FOAM = d.vec3f(0.92, 0.88, 0.84);
 const SILT = d.vec3f(0.34, 0.22, 0.14);
 /** How fast water takes red, green and blue from light, per metre, exaggerated for its depth. */
-const ABSORB = d.vec3f(34, 11, 9);
+const ABSORB = d.vec3f(42, 10, 8);
 
 /** Ripples per metre, along the shore and up it. */
 const RIPPLES = d.vec2f(24, 58);
@@ -39,7 +39,7 @@ export function createShore(options: {
 
   const laceAt = (p: d.v2f, level: number) => {
     'use gpu';
-    return std.textureSampleLevel(bakes.lace.$, bakes.smooth.$, p / LACE_METRES, level).xy;
+    return std.textureSampleLevel(bakes.lace.$, bakes.tiled.$, p / LACE_METRES, level).xyz;
   };
 
   /** The water at `uv` through a cubic B-spline, which rounds the grid's corners off. */
@@ -68,8 +68,8 @@ export function createShore(options: {
     'use gpu';
     const level = std.max(d.f32(0), std.log2((beach.uniform.$.pixel * 1024) / GRAIN_METRES));
     const grain = std.textureSampleLevel(bakes.grain.$, bakes.smooth.$, p / GRAIN_METRES, level);
-    const rough = (1 - state.w * 0.45) * (1 - wet * 0.45);
-    const slope = lean + (grain.xy - 0.5) * 1.5 * rough;
+    const rough = (1 - state.w * 0.3) * (1 - wet * 0.4);
+    const slope = lean + (grain.xy - 0.5) * 2.6 * rough;
     const normal = std.normalize(d.vec3f(-slope.x, -slope.y - SLOPE, 1));
     const shade = 1 + (grain.z - 0.5) * 1.5 * (1 - state.w * 0.35);
     const albedo = std.mix(DRY, WET, wet) * shade * (1 + state.w * 0.08);
@@ -149,20 +149,27 @@ export function createShore(options: {
       const focus = std.clamp(1 - bend * std.min(depth, 0.02) * 2.2, 0.45, 2.6);
       const sun = std.mix(floorLight.x, 0.7, std.saturate(depth * 45)) * focus;
       let seen = sandColor(under, floorState, floorLight.zw * 0.6, sun, 0.4 + 0.6 * floorLight.y, d.f32(1));
-      const web = 1 - std.abs(std.mix(first.x, next.x, second)) * 2.4;
-      const caustic = std.max(0, web) ** 4 * std.saturate(depth * 110) * std.exp(-depth * 26);
-      seen *= 1 + caustic * 1.5 * (0.25 + 0.75 * floorLight.x);
+      // The ripples gather sunlight into threads on the sand
+      const bent = under * 1.9 + ripple * 0.006;
+      const threads = std.min(
+        laceAt(bent + d.vec2f(time * 0.034, time * 0.021), d.f32(0)).z,
+        laceAt(bent * 1.23 + d.vec2f(0.3 - time * 0.029, time * 0.026), d.f32(0)).z,
+      );
+      const caustic = threads ** 2 * std.saturate(depth * 130 - 0.12) * std.exp(-depth * 24);
+      seen *= 1 + caustic * 9 * (0.2 + 0.8 * floorLight.x);
       const light = evening.uniform.$.sunlight * 0.12 + evening.uniform.$.skylight;
       seen *= std.exp(ABSORB * -depth);
       seen += evening.uniform.$.deep * light * (1 - std.exp(-depth * 24));
-      const murky = foam.y * (1 - std.exp(-depth * 90)) * 0.22;
+      const murky = foam.y * (1 - std.exp(-depth * 90)) * 0.09;
       seen = std.mix(seen, SILT * light * 1.3, murky);
 
       const facing = std.saturate(std.dot(normal, toEye));
       // Only water that stands still in a hollow turns into a mirror; a film shows its sand
       const still = 1 - std.smoothstep(0.03, 0.3, speed);
       const pooled = std.smoothstep(0.0012, 0.0042, depth) * (1 - std.smoothstep(0.014, 0.03, depth));
-      const mirror = 0.09 + 0.66 * still * pooled + (1 - 0.09) * (1 - facing) ** 4;
+      const dent = std.max(std.smoothstep(0.002, -0.004, state.x), std.smoothstep(0.985, 0.9, relief.y));
+      const hollow = dent * std.saturate(beach.bed(p) * 160);
+      const mirror = 0.05 + still * pooled * (0.08 + 0.66 * hollow) + 0.95 * (1 - facing) ** 4;
       const reflected = evening.sky(std.reflect(toEye * -1, normal), d.f32(0));
       let surface = std.mix(seen, reflected, std.saturate(mirror));
       const halfway = std.normalize(toEye + evening.uniform.$.sun);
@@ -193,10 +200,10 @@ export function createShore(options: {
       );
       const raised = std.mix(first.x, next.x, second) - behind;
       const lit =
-        evening.uniform.$.sunlight * std.saturate(0.12 + raised * 0.5) * (0.3 + 0.7 * relief.x) +
+        evening.uniform.$.sunlight * std.saturate(0.26 + raised * 0.8) * (0.3 + 0.7 * relief.x) +
         evening.uniform.$.skylight * 0.8;
       const body = 0.5 + 0.5 * froth;
-      color = std.mix(color, FOAM * lit * (0.7 + 0.3 * body), web * (0.45 + 0.5 * amount * body));
+      color = std.mix(color, FOAM * lit * (0.7 + 0.3 * body), web * (0.3 + 0.65 * amount * body));
     }
     return d.vec4f(color, 1);
   };

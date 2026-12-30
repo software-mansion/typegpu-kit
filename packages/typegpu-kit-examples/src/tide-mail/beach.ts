@@ -8,7 +8,7 @@ import { d, std, type TgpuRoot } from 'typegpu';
 export const FINER = 2;
 /** Height gained per metre up the beach, and per metre under the sea. */
 export const SLOPE = 0.046;
-const SEA_SLOPE = 0.095;
+const SEA_SLOPE = 0.13;
 
 /** Radians between straight down and where the camera looks, up the beach. */
 const TILT = 0.47;

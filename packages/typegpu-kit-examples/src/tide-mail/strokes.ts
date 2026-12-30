@@ -3,6 +3,7 @@
 
 import type { Frame } from '@typegpu/kit';
 import { sdRoundedBox2d } from '@typegpu/sdf';
+import { perlin2d } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { SLOPE, type BeachParts } from './beach.ts';
 
@@ -117,24 +118,26 @@ export function createStrokes(
   })(({ p, index }) => {
     'use gpu';
     const mark = marks.$[index];
+    // Damp sand breaks in crumbs, not along a line
+    const crumb = perlin2d.sample(p * 190) * 0.6 + perlin2d.sample(p * 83 + 9) * 0.7;
     if (mark.kind === KIND.pad) {
-      const far = bubble(p - mark.a, mark.b, mark.radius, mark.tail);
+      const far = bubble(p - mark.a, mark.b, mark.radius, mark.tail) + crumb * 0.0011;
       const cut = groove(
         std.abs(far - RIM.out) / RIM.radius,
         d.f32(0),
         RIM.depth,
-        RIM.ridge,
+        RIM.ridge * (1 + crumb * 0.7),
       );
       const flat = std.smoothstep(0.008, -0.004, far);
       return d.vec4f(cut, std.select(d.f32(0), LIFT + mark.level + (mark.a.y - p.y) * LEVELLED, flat > 0), flat);
     }
-    const far = segment(p, mark.a, mark.b) / mark.radius;
+    const far = segment(p, mark.a, mark.b) / mark.radius + crumb * 0.085;
     if (mark.kind === KIND.wall) {
       const height = mark.level + mark.depth * std.exp(-far * far * 1.6);
       return d.vec4f(0, 0, std.select(d.f32(0), LIFT + height, far < 2), 0);
     }
     const ridge = std.select(std.min(mark.depth * 0.42, 0.0052), d.f32(0), mark.kind === KIND.dent);
-    const cut = groove(far, mark.level, mark.depth, ridge);
+    const cut = groove(std.max(far, 0), mark.level, mark.depth, ridge * (1 + crumb * 0.8));
     return d.vec4f(cut.x, std.select(cut.y, d.f32(0), mark.kind === KIND.dent), 0, 0);
   });
 

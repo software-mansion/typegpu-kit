@@ -152,7 +152,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const turned = (offset: number) =>
       Math.floor(sim.time / DRIFT + offset) > Math.floor(before / DRIFT + offset) ? 0 : 1;
     sea.swell.write({ ...swellNow(), keep: d.vec2f(turned(0), turned(0.5)) });
-    sand.weather.patch({ fresh });
+    // Each wave that runs farther digs deeper
+    sand.weather.patch({ fresh, wash: 0.02 + 0.42 * reach * reach });
     strokes.record(frame);
     const pass = frame.encoder.beginComputePass();
     for (let i = 0; i < steps; i++) {
@@ -205,7 +206,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (key === 'reply') begin();
       const light = eveningAt(values.evening);
       evening.uniform.patch(light);
-      sand.weather.patch({ sun: light.sun, step: STEP, drying: values.drying, wash: 0.2 });
+      sand.weather.patch({ sun: light.sun, step: STEP, drying: values.drying });
     },
   };
   settings.write!();

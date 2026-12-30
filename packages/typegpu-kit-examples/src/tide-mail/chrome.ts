@@ -56,10 +56,10 @@ export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked) {
 
   const header = () => {
     const wide = surface.width / unit;
-    put(NAME, 'Mum', [34, 30], 27, 'left');
-    put(SEEN, 'last seen at low tide', [34, 60], 14.5, 'left');
-    put(DAY, DAYS[day % DAYS.length]!, [wide - 34, 30], 19, 'right');
-    put(NOTICE, WAVES[waves]!, [wide - 34, 60], 14.5, 'right');
+    put(NAME, 'Mum', [34, 30], 31, 'left');
+    put(SEEN, 'last seen at low tide', [34, 64], 17, 'left');
+    put(DAY, DAYS[day % DAYS.length]!, [wide - 34, 30], 22, 'right');
+    put(NOTICE, WAVES[waves]!, [wide - 34, 60], 17, 'right');
   };
 
   return {
@@ -82,7 +82,7 @@ export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked) {
     /** The words under the reply. */
     say(words: string) {
       status = words;
-      put(STATUS, words, spot, 15.5, 'right');
+      put(STATUS, words, spot, 17.5, 'right');
       shown = 0;
       color(STATUS, 0, paled);
     },

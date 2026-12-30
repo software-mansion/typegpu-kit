@@ -14,8 +14,8 @@ const PAUSE = 0.75;
 /** Metres of a finger that frighten it. */
 const FRIGHT = 0.34;
 /** Metres between the marks its feet leave, and how far to its sides. */
-const STEP = 0.026;
-const SPREAD = 0.066;
+const STEP = 0.032;
+const SPREAD = 0.08;
 
 export function createErrand(press: (mark: Mark) => void) {
   let at: Point = [9, 9];
@@ -42,7 +42,7 @@ export function createErrand(press: (mark: Mark) => void) {
       if (!shell) return;
       const edge = plan.halfWidthAt(shell[1]) + 0.2;
       at = [edge, shell[1] - 0.12];
-      goal = [shell[0] + 0.01, shell[1] - 0.052];
+      goal = [shell[0] + 0.01, shell[1] - 0.066];
       away = [-edge - 0.1, shell[1] + 0.2];
       pace = PACE;
     },
@@ -81,7 +81,7 @@ export function createErrand(press: (mark: Mark) => void) {
       const far = Math.min(left, pace * burst * dt);
       at = [at[0] + (x / left) * far, at[1] + (y / left) * far];
       facing = Math.atan2(y, x) + (x < 0 ? Math.PI : 0) + Math.sin(seconds * 3) * 0.08;
-      stride += far * 210;
+      stride += far * 170;
       walked += far;
       if (walked > STEP) {
         walked = 0;
@@ -96,8 +96,8 @@ export function createErrand(press: (mark: Mark) => void) {
     /** What to draw. */
     get state() {
       const claw: Point = [
-        at[0] - Math.sin(facing) * 0.058,
-        at[1] + Math.cos(facing) * 0.058,
+        at[0] - Math.sin(facing) * 0.07,
+        at[1] + Math.cos(facing) * 0.07,
       ];
       const held = carrying && goal !== undefined;
       const lying = shell !== undefined && !carrying;
@@ -107,7 +107,7 @@ export function createErrand(press: (mark: Mark) => void) {
         facing,
         stride,
         shell: d.vec2f(...spot),
-        lift: held ? 0.036 : 0,
+        lift: held ? 0.046 : 0,
         turned: held ? facing : 0.5,
         shown: d.vec2f(goal ? 1 : 0, held || lying ? 1 : 0),
         cheer,

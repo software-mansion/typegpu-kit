@@ -14,7 +14,7 @@ const DRINK = 0.0007;
 /** Metres of the grid's sea edge that waves are pushed from. */
 const PADDLE = 0.2;
 /** Seconds foam lasts on water and on sand. */
-const FOAM = { water: 0.95, sand: 0.4 };
+const FOAM = { water: 0.75, sand: 0.35 };
 /** Seconds between resets of each of the two drifts that carry the foam's pattern. */
 export const DRIFT = 2.6;
 const GROUP = 8;
@@ -306,7 +306,7 @@ export function createSea(
     const front = std.saturate(1.15 - weights / 12) * std.smoothstep(0.12, 0.5, fast);
     const churn =
       wet *
-      (front * 26 + std.smoothstep(4, 22, squeeze) * 9 + edge * std.smoothstep(0.3, 0.8, fast) * 11);
+      (front * 9 + std.smoothstep(6, 26, squeeze) * 6 + edge * std.smoothstep(0.4, 1, fast) * 3);
     const lasting = std.mix(d.f32(FOAM.sand), d.f32(FOAM.water), wet);
     let foam = old.x * std.exp(-step / lasting);
     foam += (1 - foam) * (1 - std.exp(-churn * step));

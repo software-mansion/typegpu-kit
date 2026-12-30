@@ -42,11 +42,11 @@ const HOURS: readonly Hour[] = [
   },
   {
     height: 15.5,
-    sunlight: [4.3, 2.35, 1.12],
-    skylight: [0.24, 0.24, 0.46],
-    low: [1.5, 0.74, 0.34],
-    high: [0.13, 0.19, 0.44],
-    cloud: [1.9, 0.9, 0.5],
+    sunlight: [3.9, 2.02, 0.92],
+    skylight: [0.19, 0.18, 0.38],
+    low: [1.35, 0.56, 0.2],
+    high: [0.16, 0.2, 0.46],
+    cloud: [2.3, 1.12, 0.52],
     deep: [0.004, 0.13, 0.17],
   },
   {
@@ -97,7 +97,7 @@ export function createEvening(root: TgpuRoot, bakes: Bakes) {
     const q = way.xy / (std.max(way.z, 0) + 0.35);
     const land = std.smoothstep(-0.2, 0.55, q.y - q.x * 0.2);
     const clear = std.mix(evening.$.high, evening.$.low, land);
-    const uv = q * d.vec2f(0.62, 0.75) + d.vec2f(evening.$.time * 0.0035 + 0.2, 0.31);
+    const uv = q * d.vec2f(1.1, 1.5) + d.vec2f(evening.$.time * 0.0035 + 0.2, 0.31);
     const cover = std.textureSampleLevel(bakes.clouds.$, bakes.smooth.$, uv, blur).x;
     const lit = evening.$.cloud * (0.42 + 0.58 * land);
     return std.mix(clear, lit, cover * 0.85);

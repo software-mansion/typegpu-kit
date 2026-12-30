@@ -12,8 +12,8 @@ export const LACE_METRES = 0.62;
 const CLOUDS = 512;
 const LEVELS = 6;
 
-/** Distance to the nearest and next nearest of points scattered one to a square. */
-const nearest = (p: d.v2f, seed: number) => {
+/** Distance to the nearest and next nearest of points scattered one to a square, over `span`. */
+const nearest = (p: d.v2f, span: number, seed: number) => {
   'use gpu';
   const square = std.floor(p);
   let first = d.f32(9);
@@ -21,7 +21,7 @@ const nearest = (p: d.v2f, seed: number) => {
   for (const y of std.range(-1, 2)) {
     for (const x of std.range(-1, 2)) {
       const at = square + d.vec2f(x, y);
-      randf.seed3(d.vec3f(at, seed));
+      randf.seed3(d.vec3f(at - std.floor(at / span) * span, seed));
       const far = std.length(at + d.vec2f(randf.sample(), randf.sample()) - p);
       if (far < first) {
         second = first;
@@ -48,7 +48,7 @@ const billows = (p: d.v2f) => {
   return sum;
 };
 
-/** Textures drawn once: the sand's grain, the foam's lace and the evening's clouds. */
+/** Textures drawn once: the sand's grain, the foam's lace and light under water, and clouds. */
 export function createBakes(root: TgpuRoot) {
   const make = (size: number, mipLevelCount: number) =>
     root
@@ -58,6 +58,7 @@ export function createBakes(root: TgpuRoot) {
   const laces = make(LACE, LEVELS);
   const clouds = make(CLOUDS, LEVELS);
   const smooth = images.sampler(root, { wrap: 'mirror-repeat' });
+  const tiled = images.sampler(root);
 
   /** Height of the grain at a texel: single grains over clumps. */
   const grainAt = (texel: d.v2f) => {
@@ -94,17 +95,22 @@ export function createBakes(root: TgpuRoot) {
     images.baker(root, laces, {
       texel: (uv) => {
         'use gpu';
-        const p = uv * 9;
-        const bend = d.vec2f(perlin2d.sample(p * 0.7), perlin2d.sample(p * 0.7 + 31)) * 0.7;
-        const large = nearest(p + bend, 1);
-        const small = nearest(p * 2.9 + bend * 2, 2);
-        const tiny = nearest(p * 7.3 + bend * 3, 5);
-        const web = 1 - std.smoothstep(0, 0.42, large.y - large.x);
-        const fine = 1 - std.smoothstep(0, 0.5, small.y - small.x);
+        // Every wave and lattice fits the texture whole, so its edges meet
+        const turn = uv * Math.PI * 2;
+        const bend =
+          d.vec2f(std.sin(turn.y * 2 + 1), std.sin(turn.x * 2 + 4)) * 0.022 +
+          d.vec2f(std.sin(turn.x * 5 + turn.y * 3), std.cos(turn.y * 4 - turn.x * 5)) * 0.011;
+        const p = uv + bend;
+        const large = nearest(p * 8, 8, 1);
+        const small = nearest(p * 23, 23, 2);
+        const tiny = nearest(p * 64, 64, 5);
+        const web = 1 - std.smoothstep(0, 0.34, large.y - large.x);
+        const fine = 1 - std.smoothstep(0, 0.42, small.y - small.x);
         const froth = 1 - std.smoothstep(0, 0.6, tiny.y - tiny.x);
-        const patch = 0.5 + 0.5 * perlin2d.sample(p * 0.45 + 7);
-        const cover = std.max(web, fine * (0.35 + 0.5 * patch)) * 0.82 + froth * 0.18;
-        return d.vec4f(std.saturate(cover), froth, 0, 1);
+        const patch = 0.5 + 0.5 * std.sin(turn.x * 2 - turn.y + 2) * std.sin(turn.y * 3 + turn.x);
+        const cover = std.max(web * (0.55 + 0.45 * patch), fine * (0.25 + 0.55 * patch)) * 0.8 + froth * 0.2;
+        const light = std.exp(-(large.y - large.x) * 5.5);
+        return d.vec4f(std.saturate(cover), froth, light, 1);
       },
     }),
     // Rows of small evening clouds
@@ -124,6 +130,8 @@ export function createBakes(root: TgpuRoot) {
   );
 
   return {
+    /** For the lace, which tiles, and for what does not. */
+    tiled,
     smooth,
     grain: grains.createView(d.texture2d(d.f32)),
     lace: laces.createView(d.texture2d(d.f32)),
