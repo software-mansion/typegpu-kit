@@ -33,6 +33,13 @@ const smooth = (from: number, to: number, x: number) => {
 const sizeOf = (megabytes: number) =>
   megabytes >= 1000 ? `${(megabytes / 1000).toFixed(1)}G` : `${megabytes}M`;
 
+const layout = (aspect: number) => {
+  const narrow = (aspect * 2 * 0.94) / FULL < 0.03;
+  const length = narrow ? NARROW : FULL;
+  const height = Math.min(CELL, ((aspect * 2 * 0.93) / length) * 2);
+  return { narrow, height, width: height / 2, left: -aspect + (narrow ? 0.05 : 0.085) };
+};
+
 export interface Room {
   /** Half the glass's width over half its height. */
   aspect: number;
@@ -55,13 +62,6 @@ export function createListing(terminal: Terminal, letters: Letters) {
   const fallen = new Map<FileKey, number>(keys.map((key) => [key, 0]));
   const at = { x: 0, y: 0, z: 0, turn: 0 };
   let cursor = { x: 0, y: 0, z: 0 };
-
-  const layout = (aspect: number) => {
-    const narrow = (aspect * 2 * 0.94) / FULL < 0.03;
-    const length = narrow ? NARROW : FULL;
-    const height = Math.min(CELL, ((aspect * 2 * 0.93) / length) * 2);
-    return { narrow, height, width: height / 2, left: -aspect + (narrow ? 0.05 : 0.085) };
-  };
 
   /** Rest of the letter in `row` and `column`, moved by the water. */
   const float = (room: Room, row: number, column: number, swimmers: readonly Swimmer[]) => {

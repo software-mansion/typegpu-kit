@@ -92,7 +92,9 @@ export function createStory(parts: {
       }
       return;
     }
-    const prey = tank.swimmers.findLast((each) => each.file === file && !each.eaten && each.out);
+    const prey = tank.swimmers
+      .filter((each) => each.file === file && !each.eaten && each.out)
+      .at(-1);
     if (prey) tank.chase(prey);
   };
 
@@ -110,7 +112,7 @@ export function createStory(parts: {
   };
 
   const command = (file: FileKey) => {
-    const school = tank.school.findLast((each) => !each.eaten);
+    const school = tank.school.filter((each) => !each.eaten).at(-1);
     const name = file === 'sardines' && school ? `sardines/${school.kind.name}` : files[file].name;
     terminal.answer = '';
     terminal.type(`rm ${name}`, () => remove(file));

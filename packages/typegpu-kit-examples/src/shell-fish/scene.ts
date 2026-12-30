@@ -54,7 +54,11 @@ export async function createScene(root: Scope, surface: Surface) {
   const cards = createCards(root, GRIDS, glyphOf);
   const matcher = createMatcher(root, cards, glyphs);
   const drawn = { cards, stage, format: HDR } as const;
-  const pictures = [createFish(root, drawn), createCritters(root, drawn), createScenery(root, drawn)];
+  const pictures = [
+    createFish(root, drawn),
+    createCritters(root, drawn),
+    createScenery(root, drawn),
+  ];
   const letters = createLetters(root, { stage, glyphs, format: HDR, capacity: LETTERS });
   const cells = createCells(root, { cards, stage, glyphs, format: HDR });
   const window = createWindow(root, { stage, format: HDR });
@@ -291,8 +295,8 @@ export async function createScene(root: Scope, surface: Surface) {
       if (wake > 0) {
         const shown = cards.states
           .map(({ shown: visible }, index) => ({ visible, index, depth: tank.depthOf(index) }))
-          .filter(({ visible }) => visible > 0)
-          .sort((a, b) => b.depth - a.depth);
+          .filter(({ visible }) => visible > 0);
+        shown.sort((a, b) => b.depth - a.depth);
         for (const { index, depth } of shown) {
           let end = from;
           while (end < letters.count && letters.depthAt(end) > depth) end++;

@@ -33,7 +33,14 @@ const Reading = d.struct({
 
 export function createMatcher(root: TgpuRoot, cards: Cards, glyphs: Glyphs) {
   const { count } = cards;
-  const look = root.createUniform(Look, { edge: 2.2, shape: 1.5, ink: 1, hold: 0.72, spread: 0.16, flat: 0 });
+  const look = root.createUniform(Look, {
+    edge: 2.2,
+    shape: 1.5,
+    ink: 1,
+    hold: 0.72,
+    spread: 0.16,
+    flat: 0,
+  });
   const readings = root.createMutable(d.arrayOf(Reading, count));
   const cells = cards.cells.as('mutable');
 
@@ -120,7 +127,10 @@ export function createMatcher(root: TgpuRoot, cards: Cards, glyphs: Glyphs) {
     let right = std.pow(self.right / bestRight, d.vec3f(look.$.edge)) * bestRight;
     const most = std.max(
       1e-4,
-      std.max(std.max(left.x, std.max(left.y, left.z)), std.max(right.x, std.max(right.y, right.z))),
+      std.max(
+        std.max(left.x, std.max(left.y, left.z)),
+        std.max(right.x, std.max(right.y, right.z)),
+      ),
     );
     left = std.pow(left / most, d.vec3f(look.$.shape)) * most;
     right = std.pow(right / most, d.vec3f(look.$.shape)) * most;

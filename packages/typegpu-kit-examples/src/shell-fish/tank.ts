@@ -347,7 +347,7 @@ export function createTank(cards: Cards, room: { aspect: number }) {
 
         if (self.eaten) {
           if (card.suck > 0) {
-            card.suck = Math.min(1.4, card.suck + dt * 1.25);
+            card.suck = Math.min(1.4, card.suck + dt * 1.7);
             Object.assign(card.mouth, mouthOf(tuna));
             if (card.suck >= 1.4) card.shown = 0;
           }
@@ -420,9 +420,11 @@ export function createTank(cards: Cards, room: { aspect: number }) {
           const [ox, oy] = [place.x - other.place.x, (place.y - other.place.y) * 1.8];
           const oz = place.z - other.place.z;
           const gap = Math.hypot(ox, oy, oz) + 1e-3;
-          const room_ = (size + other.kind.size * small) * (member >= 0 && other.file === 'sardines' ? 0.6 : 0.95);
-          if (gap > room_) continue;
-          const push = ((room_ - gap) / room_) * dt * 1.5;
+          const berth =
+            (size + other.kind.size * small) *
+            (member >= 0 && other.file === 'sardines' ? 0.6 : 0.95);
+          if (gap > berth) continue;
+          const push = ((berth - gap) / berth) * dt * 1.5;
           speed.x += (ox / gap) * push;
           speed.y += (oy / gap) * push * 1.4;
           speed.z += (oz / gap) * push;
@@ -448,8 +450,12 @@ export function createTank(cards: Cards, room: { aspect: number }) {
           if (gap < 0.16 + prey.card.size * 0.6 || since > 5) {
             prey.eaten = true;
             prey.card.suck = 0.01;
+            // Glides on while it swallows
+            self.facing = hunt!.facing;
+            self.goal.x = place.x + self.facing * 1.2;
+            self.goal.y = place.y + 0.15;
+            self.bored = 1.4;
             hunt = undefined;
-            self.bored = 0;
             events.meal?.({ prey, hunter: self });
           }
         } else {
@@ -459,9 +465,10 @@ export function createTank(cards: Cards, room: { aspect: number }) {
         // Heading, by the shorter way round, and leaning into a climb
         const rate = Math.hypot(speed.x, speed.y, speed.z);
         if (speed.x * self.facing < -0.05) self.facing *= -1;
-        const heading = hunting && hunt
-          ? Math.atan2(speed.z * 0.2, hunt.facing)
-          : Math.atan2(speed.z * 0.5, self.facing * (Math.abs(speed.x) + 0.14));
+        const heading =
+          hunting && hunt
+            ? Math.atan2(speed.z * 0.2, hunt.facing)
+            : Math.atan2(speed.z * 0.5, self.facing * (Math.abs(speed.x) + 0.14));
         let turn = heading - card.yaw;
         turn -= Math.round(turn / (Math.PI * 2)) * Math.PI * 2;
         const most = dt * (hunting || self.scared > 0 ? 9 : 5.5);

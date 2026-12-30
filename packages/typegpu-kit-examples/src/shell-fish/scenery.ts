@@ -75,9 +75,9 @@ export function createScenery(
     const rock = std.smoothstep(0.02, -0.02, point.y - hills);
     const depth = std.saturate((hills - point.y) * 1.6);
     const tone = perlin2d.sample(point.xy * d.vec2f(3.4, 4.6)) * 0.5 + 0.5;
-    const stage_ = stage.uniform.$;
-    const sea = stage_.beam * beams * beams * 0.2 + stage_.shallow * beams * 0.24;
-    const reef = std.mix(stage_.middle, stage_.shallow, 0.5) * (0.5 - depth * 0.42) * tone;
+    const self = stage.uniform.$;
+    const sea = self.beam * beams * beams * 0.2 + self.shallow * beams * 0.24;
+    const reef = std.mix(self.middle, self.shallow, 0.5) * (0.5 - depth * 0.42) * tone;
     return d.vec4f(std.mix(sea, reef, rock), 1);
   });
 

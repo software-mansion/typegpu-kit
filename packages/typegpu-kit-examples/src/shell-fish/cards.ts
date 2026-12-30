@@ -77,7 +77,8 @@ export function createCards(
 ) {
   // Shelves, tallest first
   const tiles: [number, number][] = grids.map(() => [0, 0]);
-  const order = grids.map((_, i) => i).sort((a, b) => grids[b]!.rows - grids[a]!.rows);
+  const order = grids.map((_, i) => i);
+  order.sort((a, b) => grids[b]!.rows - grids[a]!.rows);
   let [x, y, shelf] = [0, 0, 0];
   for (const i of order) {
     const { columns, rows } = grids[i]!;

@@ -68,7 +68,9 @@ export function createStage(root: TgpuRoot) {
     const time = uniform.$.time * 0.32;
     const bent = at + perlin2d.sample(at * 0.9 + time * 0.4) * 0.35;
     const a = std.saturate(1 - std.abs(perlin3d.sample(d.vec3f(bent * 1.5, time))) * 4.2);
-    const b = std.saturate(1 - std.abs(perlin3d.sample(d.vec3f(bent.yx * 2.3 + 5, time * 1.3))) * 4);
+    const b = std.saturate(
+      1 - std.abs(perlin3d.sample(d.vec3f(bent.yx * 2.3 + 5, time * 1.3))) * 4,
+    );
     return std.saturate(a * a * a + b * b * b * 0.6 + a * b * 0.5);
   };
 

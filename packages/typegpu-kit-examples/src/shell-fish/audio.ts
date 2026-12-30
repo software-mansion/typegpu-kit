@@ -57,7 +57,7 @@ export function createAudio() {
     key() {
       if (!context || context.currentTime - last < 0.03) return;
       last = context.currentTime;
-      tone(1500 + (last * 977) % 500, 700, 0.022, { gain: 0.035, type: 'triangle' });
+      tone(1500 + ((last * 977) % 500), 700, 0.022, { gain: 0.035, type: 'triangle' });
     },
     bubble,
     gulp() {

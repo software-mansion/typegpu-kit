@@ -84,9 +84,10 @@ export function createCells(
     const uv = input.texel / d.vec2f(std.textureDimensions(cards.picture.$));
     const picture = std.textureSampleLevel(cards.picture.$, smooth.$, uv, 0);
     const ink = glyphs.ink(input.glyph, input.cell, blur, 1.05) * input.ink.w;
-    const under = std.smoothstep(0.3, 0.7, picture.w) * input.ink.w * std.saturate(input.fill * 3.2);
-    const fill = (picture.xyz / std.max(picture.w, 1e-3)) * input.fill * input.light;
-    const body = std.mix(fill, input.haze.xyz * 0.62, input.haze.w);
+    const under =
+      std.smoothstep(0.3, 0.7, picture.w) * input.ink.w * std.saturate(input.fill * 3.2);
+    const tint = (picture.xyz / std.max(picture.w, 1e-3)) * input.fill * input.light;
+    const body = std.mix(tint, input.haze.xyz * 0.62, input.haze.w);
     const color = std.mix(input.ink.xyz * input.light, input.haze.xyz, input.haze.w);
     return d.vec4f(body * under * (1 - ink) + color * ink, under * (1 - ink) + ink);
   });

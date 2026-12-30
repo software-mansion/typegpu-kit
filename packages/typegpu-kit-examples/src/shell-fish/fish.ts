@@ -33,19 +33,19 @@ export const outward = (point: d.v3f, yaw: number) => {
   return inward(point, -yaw);
 };
 
+/** How far the stroke of the tail swings the spine aside at `x`. */
+const swung = (x: number, card: Card) => {
+  'use gpu';
+  const back = std.saturate((1 - x) * 0.5);
+  return std.sin(card.phase - back * 3.6) * back * (0.25 + back) * card.swing;
+};
+
 export function createFish(
   root: TgpuRoot,
   { cards, stage, format }: { cards: Cards; stage: Stage; format: GPUTextureFormat },
 ) {
   const species = root.createReadonly(d.arrayOf(Species, SPECIES.length), speciesTable());
   type Kind = d.InferGPU<typeof Species>;
-
-  /** How far the stroke of the tail swings the spine aside at `x`. */
-  const swung = (x: number, card: Card) => {
-    'use gpu';
-    const back = std.saturate((1 - x) * 0.5);
-    return std.sin(card.phase - back * 3.6) * back * (0.25 + back) * card.swing;
-  };
 
   /** Half the body's height at `x`, over its greatest. */
   const profile = (x: number, kind: Kind) => {
@@ -94,11 +94,7 @@ export function createFish(
 
     // A side fin that sculls
     const flap = 0.5 + std.sin(card.phase * 0.7) * 0.25;
-    const beside = d.vec3f(
-      p.x - 0.34,
-      p.y + kind.tall * 0.25,
-      std.abs(p.z) - half * flat * 0.92,
-    );
+    const beside = d.vec3f(p.x - 0.34, p.y + kind.tall * 0.25, std.abs(p.z) - half * flat * 0.92);
     const along = -beside.x * 0.82 - beside.y * 0.4 + beside.z * flap * 0.4;
     const off = d.vec3f(
       along - 0.13,

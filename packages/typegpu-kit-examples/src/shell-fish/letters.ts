@@ -126,7 +126,8 @@ export function createLetters(
       order.forEach((from, to) => {
         sorted.set(raw.subarray(from * FLOATS, (from + 1) * FLOATS), to * FLOATS);
       });
-      if (count > 0) buffer.write(sorted.subarray(0, count * FLOATS), { endOffset: count * FLOATS * 4 });
+      if (count > 0)
+        buffer.write(sorted.subarray(0, count * FLOATS), { endOffset: count * FLOATS * 4 });
     },
     get count() {
       return count;
