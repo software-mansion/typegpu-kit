@@ -74,6 +74,25 @@ export const whiskersAt = (q: d.v3f) => {
   return near;
 };
 
+/**
+ * Where the line towards the reader through `q` meets the flat disc of the nearest eye, across and
+ * up in that eye's radii: eyes stay round over the curves of a face.
+ */
+const inEye = (q: d.v3f, way: d.v3f) => {
+  'use gpu';
+  const flip = d.vec3f(1, 1, std.select(d.f32(-1), d.f32(1), q.z >= 0));
+  const near = q * flip;
+  const along = way * flip;
+  const facing = std.dot(along, EYE_WAY);
+  if (facing < 0.1) {
+    return d.vec2f(9);
+  }
+  const off = near + along * (std.dot(EYE_AT - near, EYE_WAY) / facing) - EYE_AT;
+  const across = std.normalize(d.vec3f(0, 0, 1) - EYE_WAY * EYE_WAY.z);
+  const up = std.normalize(d.vec3f(0, 1, 0) - EYE_WAY * EYE_WAY.y);
+  return d.vec2f(std.dot(off, across), std.dot(off, up)) / EYE_SIZE;
+};
+
 /** The head of a cat, in a space of its own: ahead, up and to its right, in heads. */
 export function createHead(cat: TgpuUniform<typeof Cat>) {
   /** A point in the head's space: ahead, up and to its right, in heads. */
@@ -108,25 +127,6 @@ export function createHead(cat: TgpuUniform<typeof Cat>) {
     const flat = std.length(d.vec3f(ear.x * 2.1, std.max(std.abs(ear.y - 0.39) - 0.39, 0), ear.z));
     near = melt(near, (flat - wide) * 0.5, 0.06);
     return near;
-  };
-
-  /**
-   * Where the line towards the reader through `q` meets the flat disc of the nearest eye, across and
-   * up in that eye's radii: eyes stay round over the curves of a face.
-   */
-  const inEye = (q: d.v3f, way: d.v3f) => {
-    'use gpu';
-    const flip = d.vec3f(1, 1, std.select(d.f32(-1), d.f32(1), q.z >= 0));
-    const near = q * flip;
-    const along = way * flip;
-    const facing = std.dot(along, EYE_WAY);
-    if (facing < 0.1) {
-      return d.vec2f(9);
-    }
-    const off = near + along * (std.dot(EYE_AT - near, EYE_WAY) / facing) - EYE_AT;
-    const across = std.normalize(d.vec3f(0, 0, 1) - EYE_WAY * EYE_WAY.z);
-    const up = std.normalize(d.vec3f(0, 1, 0) - EYE_WAY * EYE_WAY.y);
-    return d.vec2f(std.dot(off, across), std.dot(off, up)) / EYE_SIZE;
   };
 
   /** What is painted on the face at `q`, seen from `way`: its ink, and which part it is. */
