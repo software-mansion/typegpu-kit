@@ -27,7 +27,7 @@ it('allocates nothing after its first frame, however many fly and whoever plays'
 
   const counts = log.counts();
 
-  // The show lets go of its first file at 0.66 s
+  // The show lets go of its first file at 0.42 s
   await run(100);
   expect(await work(), 'passes and dispatches with a canopy out').toBeGreaterThan(idle);
   expect(log.counts()).toEqual(counts);
@@ -169,6 +169,30 @@ it('deletes only what is chosen, and the whole list when all of it is', () => {
   desk.discard();
   run(5);
   expect(desk.out, 'all but the coward').toBe(CELLS * 2 - 1);
+});
+
+it('keeps a file that is taken out of a wave and put back, and lets a second press call it off', () => {
+  const { desk, pointing, run } = desktop();
+  desk.chooseAll();
+  const { chosen } = desk.discard();
+  // The first column leaves last
+  const [x, y] = cellAt(0);
+  pointing.drag?.(x, y, true);
+  pointing.drag?.(x + 1, y, false);
+  pointing.end?.();
+  run(3);
+  expect(desk.files[0]!.place).toBe('window');
+  expect(desk.out).toBe(chosen.length - 1);
+
+  desk.undo();
+  run(3);
+  desk.chooseAll();
+  desk.discard();
+  expect(desk.discard().chosen, 'chosen by a second press').toEqual([]);
+  expect(desk.gone).toBe(chosen.length);
+  desk.undo();
+  run(3);
+  expect(desk.gone).toBe(0);
 });
 
 it('leaves the coward where it is when the show takes over from a person', () => {

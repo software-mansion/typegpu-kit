@@ -113,6 +113,13 @@ export const LATE = 9;
 export const COWARD = 23;
 /** One from the middle of the window. */
 export const MIDST = 16;
+/** How far below the top of a page of text the shoulders of other kinds are. */
+const SHOULDERS: Partial<Record<Kind, number>> = {
+  folder: 0.36,
+  zip: 0.36,
+  picture: 0.16,
+  song: 0.16,
+};
 /** Room round the bin that the others keep. */
 const CLEAR = 10;
 /** Files the window shows at once. */
@@ -135,16 +142,18 @@ export function createFiles(asked: number): readonly Entry[] {
     const behind = -28 + 52 * next();
     const z =
       Math.abs(x - BIN.x) < CLEAR ? Math.sign(behind) * Math.max(Math.abs(behind), CLEAR) : behind;
+    const bulk = i === HEAVY ? 1.5 : 1;
+    const tie = i === HEAVY ? 0.1 : (SHOULDERS[kind] ?? 0.18);
     return {
       name,
       kind,
       mass,
-      bulk: i === HEAVY ? 1.5 : 1,
+      bulk,
       size: size ?? 0.86 + next() * 0.3,
-      delay: i === LATE ? 3.1 : i === HEAVY ? 0.55 : hero ? 0.85 : 0.5 + next() * 0.8,
+      delay: i === LATE ? 3.1 : i === HEAVY ? 0.55 : hero ? 0.62 : 0.5 + next() * 0.8,
       dye: hero
-        ? { first: VERMILION, second: IVORY, pattern: 0, thick: 0 }
-        : { first, second, pattern, thick: 0 },
+        ? { first: VERMILION, second: IVORY, pattern: 0, tie }
+        : { first, second, pattern, tie },
       target: hero ? [BIN.x, BIN.z] : [x, BIN.z + z],
     };
   });

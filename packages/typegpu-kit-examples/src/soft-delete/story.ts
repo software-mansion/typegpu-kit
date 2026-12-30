@@ -37,7 +37,7 @@ const WIDE: Shot = {
   distance: 50,
   yaw: -0.06,
   pitch: -0.12,
-  aside: 5.2,
+  aside: 6.2,
   tall: 0.62,
 };
 const DRIFT: Shot = {
@@ -64,25 +64,25 @@ const LANDING: Shot = {
 /** Each shot, when the camera starts for it, and how quickly it gets there. */
 const SHOTS: readonly (readonly [at: number, shot: Shot, rate: number])[] = [
   [0, GRASP, 3],
-  [0.75, SNAP, 3.6],
-  [2.9, HOME, 3.6],
-  [3.75, PLUMMET, 6],
-  [6.35, HOME, 5.5],
-  [8.5, WIDE, 1.25],
-  [11, DRIFT, 0.9],
-  [13.9, FLOCK, 2.6],
-  [16.1, LEDGE, 2.8],
-  [19.3, PLUNGE, 3.4],
-  [22.6, LANDING, 1.6],
-  [24.1, HOME, 3],
+  [0.5, SNAP, 4],
+  [2.4, HOME, 3.6],
+  [3.25, PLUMMET, 6],
+  [5.85, HOME, 5.5],
+  [8, WIDE, 1.25],
+  [10.5, DRIFT, 0.9],
+  [13.4, FLOCK, 2.6],
+  [15.6, LEDGE, 2.8],
+  [18.8, PLUNGE, 3.4],
+  [24.2, LANDING, 1.6],
+  [25.7, HOME, 3],
 ];
-const END = 27.8;
+const END = 29.4;
 /** When the show goes on after a person leaves: it puts back what is out. */
-const AGAIN = 24.7;
+const AGAIN = 26.3;
 /** Seconds a person's own crowd is seen from below before the view sinks with it. */
 const CROWD = 4;
 /** When the show waits for the heavy one to hit the ground, how long it lies there, and the longest wait. */
-const IMPACT = { at: 6.1, lies: 0.75, most: 2.5 };
+const IMPACT = { at: 5.6, lies: 1, most: 2.5 };
 
 const button = (name: ButtonName): readonly [number, number] => [
   WINDOW.x + (BUTTONS[name][0] + BUTTONS[name][1]) / 2 + 0.3,
@@ -92,50 +92,70 @@ const [HERO_X, HERO_Y] = cellAt(HERO);
 const [BIG_X, BIG_Y] = cellAt(HEAVY);
 const [SHY_X, SHY_Y] = cellAt(COWARD);
 
+/** When it pinches the coward's canopy, and where it shakes it from where that was. */
+const PINCH = { comes: 20.3, takes: 20.9, lets: 22.7, goes: 23.2 } as const;
+const SHAKE: readonly (readonly [at: number, x: number, y: number])[] = [
+  [PINCH.comes, 5, 3],
+  [PINCH.takes, 0, 0.4],
+  [21.25, 3.4, -0.8],
+  [21.7, -2.8, -1.6],
+  [22.15, 2.6, 0.2],
+  [22.5, -1.2, -0.8],
+  [PINCH.lets, -0.6, -0.6],
+  [PINCH.goes, 3, 2.5],
+];
+
 /** What the cursor does, and when: it lets go, takes hold, presses and pushes. */
-const CUES = { drop: 0.66, take: 3, heave: 3.8, all: 7.45, bin: 8.05, undo: 25.5 } as const;
+const CUES = {
+  drop: 0.42,
+  take: 2.5,
+  heave: 3.3,
+  all: 6.95,
+  bin: 7.55,
+  lets: PINCH.lets,
+  undo: 27.1,
+} as const;
 /** When it pushes the coward, when that jumps back at it, and the last push. */
-const PUSH = [17.35, 17.62, 18.35] as const;
+const PUSH = [16.85, 17.12, 17.85] as const;
 
 /** Where the cursor is on the window's plane, and when. */
 const PATH: readonly (readonly [at: number, x: number, y: number])[] = [
   [0, HERO_X + 0.3, HERO_Y + 0.7],
-  [0.12, HERO_X + 0.4, HERO_Y + 0.9],
-  [0.55, 3.5, 35.1],
-  [0.66, 3.5, 35],
-  [0.95, 4.1, 34.2],
-  [2.3, BIG_X + 4, BIG_Y + 2],
-  [2.9, BIG_X + 0.2, BIG_Y + 0.4],
-  [3, BIG_X + 0.2, BIG_Y + 0.4],
-  [3.75, BIG_X + 1.6, 27.6],
-  [4.2, BIG_X + 2.6, 28.2],
-  [6.3, 0, 38],
-  [7.2, ...button('all')],
-  [7.6, ...button('all')],
-  [7.95, ...button('bin')],
-  [8.35, ...button('bin')],
-  [9.2, 3.4, 39],
-  [16.4, -4, 36],
-  [17.15, SHY_X - 2.2, SHY_Y - 0.2],
-  [17.5, SHY_X - 0.55, SHY_Y - 0.2],
-  [17.62, SHY_X - 0.6, SHY_Y - 0.2],
-  [17.8, SHY_X - 2.1, SHY_Y - 0.2],
-  [18.3, SHY_X - 2.2, SHY_Y - 0.2],
-  [18.62, SHY_X + 0.9, SHY_Y - 0.2],
-  [18.8, SHY_X + 1, SHY_Y - 0.2],
-  [19.8, SHY_X + 3, SHY_Y + 1.5],
-  [24.7, 3, 37],
-  [25.35, ...button('bin')],
-  [26, ...button('bin')],
-  [27.2, HERO_X, HERO_Y],
+  [0.05, HERO_X + 0.3, HERO_Y + 0.7],
+  [0.78, 5.4, 34.9],
+  [1.8, BIG_X + 4, BIG_Y + 2],
+  [2.4, BIG_X + 0.2, BIG_Y + 0.4],
+  [2.5, BIG_X + 0.2, BIG_Y + 0.4],
+  [3.25, BIG_X + 1.6, 27.6],
+  [3.7, BIG_X + 2.6, 28.2],
+  [5.8, 0, 38],
+  [6.7, ...button('all')],
+  [7.1, ...button('all')],
+  [7.45, ...button('bin')],
+  [7.85, ...button('bin')],
+  [8.7, 3.4, 39],
+  [15.9, -4, 36],
+  [16.65, SHY_X - 2.2, SHY_Y - 0.2],
+  [17, SHY_X - 0.55, SHY_Y - 0.2],
+  [17.12, SHY_X - 0.6, SHY_Y - 0.2],
+  [17.3, SHY_X - 2.1, SHY_Y - 0.2],
+  [17.8, SHY_X - 2.2, SHY_Y - 0.2],
+  [18.12, SHY_X + 0.9, SHY_Y - 0.2],
+  [18.3, SHY_X + 1, SHY_Y - 0.2],
+  [19.3, SHY_X + 3, SHY_Y + 1.5],
+  [26.3, 3, 37],
+  [26.95, ...button('bin')],
+  [27.6, ...button('bin')],
+  [28.8, HERO_X, HERO_Y],
   [END, HERO_X + 0.3, HERO_Y + 0.7],
 ];
 /** When the cursor is out of the picture. */
 const AWAY = [
-  [1.2, 2.3],
-  [4.4, 6.2],
-  [9, 16.4],
-  [19.6, 24.7],
+  [0.95, 1.8],
+  [3.9, 5.7],
+  [8.5, 15.9],
+  [19.1, 20.2],
+  [23.1, 26.3],
 ] as const;
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -155,6 +175,7 @@ export function createStory(
   let waited = 0;
   const done = new Set<string>();
   const point = [0, 0, 0];
+  const pinched: [number, number, number] = [0, 0, 0];
   let focus = -1;
   const cursor = { x: 0.5, y: 0.5, pressed: 0, shown: 1 };
 
@@ -165,13 +186,22 @@ export function createStory(
     then();
   };
 
-  const place = (): readonly [number, number] => {
-    const next = PATH.findIndex(([at]) => at > t);
-    if (next <= 0) return [PATH.at(-1)![1], PATH.at(-1)![2]];
-    const [a, ax, ay] = PATH[next - 1]!;
-    const [b, bx, by] = PATH[next]!;
+  /** Where a path is now, with a stop at each of its places. */
+  const along = (path: typeof PATH): readonly [number, number] => {
+    const next = path.findIndex(([at]) => at > t);
+    if (next <= 0) return [path.at(-1)![1], path.at(-1)![2]];
+    const [a, ax, ay] = path[next - 1]!;
+    const [b, bx, by] = path[next]!;
     const s = ease((t - a) / (b - a));
     return [mix(ax, bx, s), mix(ay, by, s)];
+  };
+  /** The place in the world the cursor pinches at, or where it is over the window. */
+  const place = (): readonly [number, number, number] => {
+    const body = t > PINCH.comes && t < PINCH.goes ? desk.body(COWARD) : undefined;
+    if (!body) return [...along(PATH), WINDOW.z + 0.4];
+    if (t < PINCH.takes) for (const k of [0, 1, 2] as const) pinched[k] = body.centre[k]!;
+    const [x, y] = along(SHAKE);
+    return [pinched[0] + x, pinched[1] + y, pinched[2]];
   };
 
   const film = (shot: Shot, aspect: number) => {
@@ -209,6 +239,7 @@ export function createStory(
       playing = false;
       hands.let(HERO);
       hands.let(HEAVY);
+      hands.release();
       desk.coward.goal = 0;
       cursor.shown = 0;
     },
@@ -217,7 +248,7 @@ export function createStory(
       playing = true;
       done.clear();
       t = AGAIN;
-      for (const name of ['drop', 'take', 'heave', 'all', 'bin']) done.add(name);
+      for (const name of ['drop', 'take', 'heave', 'all', 'bin', 'lets']) done.add(name);
     },
     /** Moves the show on by `dt` seconds and turns the view's goal to its shot. */
     update(dt: number, aspect: number) {
@@ -240,7 +271,7 @@ export function createStory(
         t -= END;
         done.clear();
       }
-      const [x, y] = place();
+      const [x, y, z] = place();
       let shot = SHOTS[0]!;
       for (const each of SHOTS) if (t >= each[0]) shot = each;
       film(shot[1], aspect);
@@ -260,13 +291,16 @@ export function createStory(
         const back = t > PUSH[1] && t < PUSH[2];
         coward.goal = back ? -0.75 : Math.max(coward.goal, x - SHY_X + 0.95, 0);
       }
+      const pinches = t > PINCH.takes && t < PINCH.lets && desk.files[COWARD]!.open;
+      if (pinches) hands.pinch(COWARD, [x, y, z]);
+      cue('lets', hands.release);
       cue('undo', act.undo);
       // At the cursor, down at the drop, and at the cursor again
       const down = t < 16.7 || (t > PUSH[1] + 0.12 && t < PUSH[2] - 0.28) || t > PUSH[2] + 0.4;
       coward.look = down ? [0.45, -0.9] : [-0.9, 0.1];
 
       const clicks = [CUES.all, CUES.bin, CUES.undo].some((at) => t > at - 0.06 && t < at + 0.14);
-      const holds = t < CUES.drop || (t > CUES.take && t < CUES.heave);
+      const holds = pinches || t < CUES.drop || (t > CUES.take && t < CUES.heave);
       cursor.pressed += ((clicks || holds ? 1 : 0) - cursor.pressed) * (1 - Math.exp(-dt * 40));
       const away = AWAY.some(([start, end]) => t > start && t < end);
       cursor.shown += ((away ? 0 : 1) - cursor.shown) * (1 - Math.exp(-dt * 9));
@@ -274,10 +308,10 @@ export function createStory(
     /** Finds the cursor in the picture, once the view has moved. */
     point() {
       if (!playing) return;
-      const [x, y] = place();
+      const [x, y, z] = place();
       point[0] = x;
       point[1] = y;
-      point[2] = WINDOW.z + 0.4;
+      point[2] = z;
       if (!view.projectAt(point, point)) return;
       cursor.x = point[0]!;
       cursor.y = point[1]!;

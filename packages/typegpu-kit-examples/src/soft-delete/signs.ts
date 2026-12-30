@@ -79,12 +79,12 @@ export function createSigns(
       // A name over the window keeps its dark ink while its file is carried across
       const foot = body.$[file].at[2];
       const before =
-        foot.x < RIGHT && foot.y > BOTTOM && foot.y < TOP && std.abs(foot.z - WINDOW.z) < 2;
+        foot.x < RIGHT && foot.y > BOTTOM && foot.y < TOP && std.abs(foot.z - WINDOW.z - 2.5) < 4.5;
       const shows = std.select(kept.$.others, 1, matters);
       const parked = std.max(moods.$[file].x, std.select(d.f32(0), shows, before));
       const far = std.length(cameras.current.$.position - body.$[file].at[2]);
       const aired =
-        std.saturate(1 - body.$[file].landed * 1.5) *
+        std.saturate(1 - body.$[file].landed * 6) *
         std.select(std.smoothstep(31, 23, far) * kept.$.others, 1, matters);
       const halo =
         std.smoothstep(-0.75, 0.2, fragment.round / std.max(fragment.reach, 1)) *

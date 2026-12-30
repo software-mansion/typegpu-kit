@@ -4,8 +4,11 @@ import { AROUND, CORD, flatRadius, PANEL, PARTICLES, RINGS, SEAMS, type Fleet } 
 import { FILTER, toShade } from './shade.ts';
 import { BOUNCE, hazed, SKYLIGHT, SUN, SUNLIGHT } from './light.ts';
 
-/** What a canopy is sewn from: the colours of its two sets of panels, and their pattern. */
-export const Dye = d.struct({ first: d.vec3f, pattern: d.u32, second: d.vec3f, thick: d.f32 });
+/**
+ * What a canopy is sewn from: the colours of its two sets of panels, and their pattern. Its cords are
+ * drawn from `tie` below the top of what hangs on them, where that has its shoulders.
+ */
+export const Dye = d.struct({ first: d.vec3f, pattern: d.u32, second: d.vec3f, tie: d.f32 });
 
 /** Points a cord is drawn through, and its half width in units. */
 const PIECES = 10;
@@ -197,7 +200,8 @@ export function createNylon(
       1,
       std.cos(((d.f32(cord) + 0.5) / SEAMS) * Math.PI * 2) > 0,
     );
-    const start = body.$[file].at[corner];
+    const down = body.$[file].at[2] - (body.$[file].at[0] + body.$[file].at[1]) * 0.5;
+    const start = body.$[file].at[corner] + std.normalize(down) * dye.$[file].tie;
     const length = std.length(end - start);
     const slack = std.max(CORD * std.sqrt(order.$[file].size) - length, 0);
     const sag = std.sqrt(slack * (length + slack) * 0.375);

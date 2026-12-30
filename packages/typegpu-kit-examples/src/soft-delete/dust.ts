@@ -7,7 +7,7 @@ import { BIN, heightAt } from './ground.ts';
 import { hazed, SKYLIGHT, SUN, SUNLIGHT } from './light.ts';
 
 /** Puffs a landing throws up, and the seconds they last. */
-const PUFFS = 18;
+const PUFFS = 40;
 const LASTS = 2.2;
 const EARTH = srgbToLinear(d.vec3f(0.74, 0.66, 0.5));
 
@@ -35,26 +35,27 @@ export function createDust(fleet: Fleet) {
       const heavy = std.sqrt(order.$[file].mass) - 0.35;
       const turn = (d.f32(puff) + randf.sample()) * ((Math.PI * 2) / PUFFS);
       const burst = 1 - std.exp(-age * 4.5);
-      const reach = (0.6 + 2.6 * randf.sample()) * heavy * burst * 1.6;
+      // Thrown out in a ring, so that what fell stays in sight
+      const reach = (0.5 + (1.5 + 1.5 * randf.sample()) * burst) * heavy * 1.7;
       const x = foot.x + std.cos(turn) * reach;
       const z = foot.z + std.sin(turn) * reach;
-      const lift = (0.2 + 1.3 * randf.sample() * burst) * heavy;
+      const lift = (0.15 + 0.7 * randf.sample() * burst) * heavy;
       const world = d.vec3f(x, heightAt(x, z) + lift, z);
-      const size = (0.35 + 0.75 * burst) * heavy * (0.6 + 0.6 * randf.sample());
+      const size = (0.45 + 0.9 * burst) * heavy * (0.6 + 0.6 * randf.sample());
       const at = world + (view.right * corner.x + view.up * corner.y) * size;
       return Puff({
         position: cameras.toClip(at),
         across: corner,
         world: at,
         alpha:
-          (1 - age) * (1 - age) * std.smoothstep(0, 0.07, age) * std.min(0.28 + heavy * 0.12, 0.55),
+          (1 - age) * (1 - age) * std.smoothstep(0, 0.07, age) * std.min(0.16 + heavy * 0.08, 0.34),
       });
     },
     pixelOf: ({ across, world, alpha }) => {
       'use gpu';
       const eye = cameras.current.$.position;
       const far = std.dot(across, across);
-      const cover = std.smoothstep(1, 0.1, far) * alpha;
+      const cover = std.saturate(1 - far) * std.saturate(1 - far) * alpha;
       const side = std.dot(
         cameras.current.$.right * across.x + cameras.current.$.up * across.y,
         SUN,

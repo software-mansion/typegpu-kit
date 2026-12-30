@@ -1,7 +1,7 @@
 import { srgbToLinear } from '@typegpu/color';
 import { cameras, passes } from '@typegpu/kit';
 import { mulberry32 } from 'math/random';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std, type TgpuRenderCommands, type TgpuRoot } from 'typegpu';
 import type { Fleet } from './canopy.ts';
 import { BIN, heightAt } from './ground.ts';
 import { BOUNCE, hazed, SKYLIGHT, SUN, SUNLIGHT } from './light.ts';
@@ -66,19 +66,25 @@ export function createTrees(root: TgpuRoot, { air }: Fleet) {
   }
   const rows = root.createReadonly(d.arrayOf(Tree, trees.length), trees);
 
+  const corners: number[] = [];
+  for (let low = 0; low < DOWN; low++) {
+    for (let turn = 0; turn < AROUND; turn++) {
+      const a = low * (AROUND + 1) + turn;
+      const b = a + AROUND + 1;
+      corners.push(a, b, a + 1, a + 1, b, b + 1);
+    }
+  }
+  const indices = root.createBuffer(d.arrayOf(d.u32, corners.length), corners).$usage('index');
+
   const parts = {
     Vertex: Leaf,
-    draw: (pass: { draw(vertices: number, instances: number): void }) =>
-      pass.draw(AROUND * DOWN * 6, COUNT),
+    indices,
+    draw: (pass: TgpuRenderCommands) => pass.drawIndexed(corners.length, COUNT),
     at: (vertexIndex: number, instanceIndex: number) => {
       'use gpu';
       const tree = Tree(rows.$[instanceIndex]);
-      const quad = std.intdiv(vertexIndex, d.u32(6));
-      const corner = vertexIndex % 6;
-      const right = std.select(d.u32(0), d.u32(1), corner === 2 || corner === 3 || corner === 5);
-      const low = std.select(d.u32(0), d.u32(1), corner === 1 || corner === 4 || corner === 5);
-      const turn = (d.f32((quad % AROUND) + right) / AROUND) * Math.PI * 2;
-      const fall = (d.f32(std.intdiv(quad, d.u32(AROUND)) + low) / DOWN) * Math.PI;
+      const turn = (d.f32(vertexIndex % (AROUND + 1)) / AROUND) * Math.PI * 2;
+      const fall = (d.f32(std.intdiv(vertexIndex, d.u32(AROUND + 1))) / DOWN) * Math.PI;
       const ball = d.vec3f(
         std.cos(turn) * std.sin(fall),
         std.cos(fall),

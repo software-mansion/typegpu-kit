@@ -47,6 +47,8 @@ const PATIENCE = 9;
 const KNOCK = 0.3;
 /** Seconds a lone canopy's snap is held for. */
 const HOLD = 0.06;
+/** Most steps in a frame; a slower device sees everything slower, and nothing out of step. */
+const MOST = 4;
 
 export interface SceneOptions {
   readonly font: Baked;
@@ -131,7 +133,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const random = mulberry32.create(4);
   const desk = createDesk(entries, fleet, cards, panel, () => mulberry32.sample(random));
-  const steps = clock.fixedStep({ step: STEP, maxSteps: 4 });
+  const steps = clock.fixedStep({ step: STEP, maxSteps: MOST });
   const air: d.Infer<typeof Air> = {
     wind: d.vec3f(),
     time: 0,
@@ -180,10 +182,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     overlay.say('Soft deleted', `${what}, deleted_at 18:42`);
   };
   const undo = () => {
-    const { out } = desk;
+    const { gone } = desk;
     desk.undo();
     audio.recall();
-    overlay.say('Restored', `${out} ${out === 1 ? 'file' : 'files'}, deleted_at null`);
+    overlay.say('Restored', `${gone} ${gone === 1 ? 'file' : 'files'}, deleted_at null`);
   };
   const push = (name: ButtonName) => {
     down[name] = 0.16;
@@ -192,7 +194,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const { chosen, shy } = desk.discard();
     if (chosen.length > 0) tell(chosen);
     else if (shy) overlay.say('Not deleted', `${entries[COWARD]!.name} would rather not`);
-    else if (desk.out > 0) undo();
+    else if (desk.gone > 0) undo();
   };
   const hands: Hands = createHands(view, desk, fleet, {
     stir() {
@@ -237,7 +239,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     pointing: hands.pointing,
 
     frame(frame: Frame) {
-      const passed = Math.min(frame.dt, 0.05);
+      const passed = Math.min(frame.dt, MOST * STEP);
       held -= passed;
       const dt = held > 0 ? passed * 0.12 : passed;
       const aspect = surface.width / surface.height;
@@ -248,7 +250,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       }
 
       // Nobody's files are called back while they fall
-      untouched = hands.busy || desk.falling ? 0 : untouched + passed;
+      untouched = hands.busy || desk.falling ? 0 : untouched + frame.dt;
       if (!story.playing && untouched > PATIENCE) story.resume();
       story.update(dt, aspect);
       if (first) view.jump();
@@ -266,7 +268,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       pressed.undo += ((offered ? 1 : 0) - pressed.undo) * (1 - Math.exp(-dt * 12));
       pressed.welcome += ((hands.carrying ? 0.35 : 0) - pressed.welcome) * (1 - Math.exp(-dt * 8));
       const blown = hands.update(passed, air);
-      const { awake, shown } = desk.update(dt, blown > WAKE, hands.held);
+      const { open, awake, shown } = desk.update(dt, blown > WAKE, hands.held);
       signs.show(desk.inside, offered);
       // In a crowd only the file that matters keeps its name
       const crowded = desk.out > FEW;
@@ -286,7 +288,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       sky.bake(frame.encoder);
       const compute = frame.encoder.beginComputePass();
       if (first) sim.warm(compute);
-      for (let k = steps.update(dt) + (first ? 1 : 0); k > 0; k--) sim.step(compute, awake);
+      for (let k = steps.update(dt) + (first ? 1 : 0); k > 0; k--) sim.step(compute, awake, open);
       sim.prepare(compute, awake);
       seeds.update(compute, view.goal.target, dt);
       compute.end();

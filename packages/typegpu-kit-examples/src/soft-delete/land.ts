@@ -15,6 +15,8 @@ const HUB = [0, 150] as const;
 const NEAR = 20;
 const FAR = 2600;
 const SPREAD = 1.5;
+/** Lavender grows only beyond this, or it would fill the foot of a tall picture. */
+const LILAC = 0;
 
 const rgb = (r: number, g: number, b: number) => srgbToLinear(d.vec3f(r, g, b));
 const GRASS = rgb(0.3, 0.43, 0.17);
@@ -34,6 +36,7 @@ const fieldAt = (p: d.v2f) => {
   'use gpu';
   const cell = std.floor(p);
   let least = d.f32(9);
+  let next = d.f32(9);
   let centre = d.vec2f(0);
   let id = d.vec2f(0);
   for (let y = -1; y <= 1; y++) {
@@ -47,29 +50,17 @@ const fieldAt = (p: d.v2f) => {
         std.abs(off.y) + std.abs(off.x) * 0.15,
       );
       if (far < least) {
+        next = least;
         least = far;
         centre = d.vec2f(c);
         id = d.vec2f(at);
+      } else {
+        next = std.min(next, far);
       }
     }
   }
-  let border = d.f32(9);
-  for (let y = -1; y <= 1; y++) {
-    for (let x = -1; x <= 1; x++) {
-      const at = cell + d.vec2f(d.f32(x), d.f32(y));
-      if (std.length(at - id) < 0.5) continue;
-      randf.seed2(at);
-      const c = at + 0.5 + (d.vec2f(randf.sample(), randf.sample()) - 0.5) * 0.75;
-      const off = p - c;
-      const far = std.max(
-        std.abs(off.x) * 0.9 + std.abs(off.y) * 0.25,
-        std.abs(off.y) + std.abs(off.x) * 0.15,
-      );
-      border = std.min(border, far - least);
-    }
-  }
   randf.seed2(id + 31);
-  return d.vec4f(border, randf.sample(), centre);
+  return d.vec4f(next - least, randf.sample(), centre);
 };
 
 /** Coverage of a line `half` units to each side, at `off` units from its middle. */
@@ -127,7 +118,7 @@ export function createLand(root: TgpuRoot, { air }: Fleet) {
         crop = d.vec3f(WHEAT);
       } else if (kind > 0.62) {
         crop = d.vec3f(PLOUGHED);
-      } else if (kind > 0.5) {
+      } else if (kind > 0.5 && p.y < LILAC) {
         crop = d.vec3f(LAVENDER);
       } else if (kind > 0.3) {
         crop = std.mix(WHEAT, GRASS, 0.5);

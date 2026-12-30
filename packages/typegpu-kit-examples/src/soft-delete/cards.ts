@@ -191,9 +191,17 @@ export function createCards(root: TgpuRoot, fleet: Fleet, entries: readonly Entr
     const right = std.normalize(b - a);
     const up = std.normalize(head - foot);
     const ahead = std.cross(right, up);
-    const at = local * order.$[file].scale;
-    // The corners stand 0.86 above the middle
-    const middle = head - up * (0.86 * order.$[file].scale);
+    // A heavy one is squashed as it hits the ground, and never quite recovers
+    const age = body.$[file].landed;
+    const hit = std.select(
+      d.f32(0),
+      0.18 + 0.42 * std.exp(-age * 5),
+      age > 0 && order.$[file].mass > 5,
+    );
+    const at = local * order.$[file].scale * d.vec3f(1 + hit * 0.6, 1 - hit, 1 + hit);
+    // The corners stand 0.86 above the middle, and what is squashed settles on its foot
+    const scale = order.$[file].scale;
+    const middle = head - up * (0.86 * std.min(scale, 1) + 0.66 * scale * hit);
     return middle + right * at.x + up * at.y + ahead * at.z;
   };
 

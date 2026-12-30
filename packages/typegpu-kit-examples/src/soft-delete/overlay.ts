@@ -90,8 +90,7 @@ export function createOverlay(root: TgpuRoot, font: Font, surface: Surface) {
       const y = position.y / screen.$.scale;
       const share = cover(y - BAR, 1 / screen.$.scale);
       const line = cover(std.abs(y - BAR) - 0.4, 1 / screen.$.scale);
-      const alpha = share * 0.96;
-      return d.vec4f(d.vec3f(1, 0.965, 0.91) * alpha * (1 - line * 0.25), alpha);
+      return d.vec4f(d.vec3f(1, 0.965, 0.91) * share * (1 - line * 0.25), share);
     },
   });
   const note = passes.drawing({

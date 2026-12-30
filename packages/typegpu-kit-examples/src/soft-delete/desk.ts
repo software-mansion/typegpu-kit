@@ -149,6 +149,10 @@ export function createDesk(
     see(bodies: readonly d.Infer<typeof Body>[] | undefined) {
       seen = bodies;
     },
+    /** Files that have left the window or are about to. */
+    get gone() {
+      return crowd();
+    },
     /** Files that are not in the window. */
     get out() {
       return count();
@@ -159,7 +163,9 @@ export function createDesk(
     },
     /** Whether files can be called back, or are on their way. */
     get away() {
-      return files.some(({ place }) => place === 'air' || place === 'back');
+      return files.some(
+        ({ place, fallAt }) => place === 'air' || place === 'back' || fallAt < Infinity,
+      );
     },
     get inside() {
       return files.reduce((sum, { place }) => sum + (place === 'window' ? 1 : 0), 0);
@@ -172,6 +178,7 @@ export function createDesk(
       if (at) file.start = at;
       else if (file.place === 'window') file.start = [...homes[i]!];
       file.place = 'hand';
+      file.fallAt = Infinity;
       if (!file.open) file.openAt = Infinity;
       file.kick = [0, 0, 0];
       file.spin = [0, 0];
@@ -184,7 +191,8 @@ export function createDesk(
     },
     chooseAll() {
       all = true;
-      for (const [i, file] of files.entries()) if (i < CELLS) file.choose = file.place === 'window';
+      for (const [i, file] of files.entries())
+        if (i < CELLS) file.choose = file.place === 'window' && file.fallAt === Infinity;
     },
     /** Drops the chosen files in a wave, and every file further down the list after the last cells. */
     discard() {
@@ -195,9 +203,10 @@ export function createDesk(
       const drop = (i: number, wait: number) => {
         const file = files[i]!;
         file.fallAt = time + wait;
+        file.choose = false;
         // Those at the right clear the way for the rest
         const side = (i % COLUMNS) / (COLUMNS - 1);
-        file.kick = [side * 11 - 2.5 + random() * 4, 0.8 + random() * 3.4, 1.8 + random() * 5.2];
+        file.kick = [side * 17 - 3.5 + random() * 4, 0.8 + random() * 3.4, 1.8 + random() * 5.2];
         file.spin = [-1.2 - random() * 2.4, (random() - 0.5) * 2.4];
       };
       for (const i of chosen) {
@@ -210,7 +219,7 @@ export function createDesk(
       }
       if (all) {
         for (let i = CELLS; i < files.length; i++) {
-          if (files[i]!.place !== 'window') continue;
+          if (files[i]!.place !== 'window' || files[i]!.fallAt < Infinity) continue;
           drop(i, 1.25 + waveAt(i) * 1.2 + random() * 0.8);
         }
       }
@@ -233,8 +242,8 @@ export function createDesk(
       }
     },
     /**
-     * Moves everything on by `dt` seconds and returns how many canopies are out, and how many of
-     * them move. One that has lain on the ground for a while rests unless it is `windy` or `held`.
+     * Moves everything on by `dt` seconds and returns how many canopies are open, how many
+     * move with those being packed or folded, and how many show. One that has lain on the ground for a while rests unless it is `windy` or `held`.
      */
     update(dt: number, windy: boolean, held: number) {
       time += dt;
@@ -243,6 +252,7 @@ export function createDesk(
       coward.x += (coward.goal - coward.x) * settle(16);
 
       let shown = 0;
+      const open: number[] = [];
       const awake: number[] = [];
       const asleep: number[] = [];
       for (const [i, file] of files.entries()) {
@@ -319,7 +329,12 @@ export function createDesk(
         order.size = entry.size;
         order.scale = file.scale;
         if (file.open || file.openAt - time < PACKING || time - file.foldedAt < FOLDING) {
-          (!windy && i !== held && (seen?.[i]?.landed ?? 0) > REST ? asleep : awake).push(i);
+          (!windy && i !== held && (seen?.[i]?.landed ?? 0) > REST
+            ? asleep
+            : file.open
+              ? open
+              : awake
+          ).push(i);
         }
         moods[i]!.x = file.shine;
         if (i === COWARD) {
@@ -335,12 +350,12 @@ export function createDesk(
         cell.x = file.chosen;
         cell.y = Math.max(here, more?.place === 'window' ? more.scale / ICON : 0, 0);
       }
-      for (const list of [awake, asleep]) for (const i of list) live[shown++] = i;
+      for (const list of [open, awake, asleep]) for (const i of list) live[shown++] = i;
       fleet.orders.write(orders);
       fleet.live.write(live);
       cards.moods.write(moods);
       panel.desk.write({ ...pressed, cells });
-      return { awake: awake.length, shown };
+      return { open: open.length, awake: open.length + awake.length, shown };
     },
   };
 }

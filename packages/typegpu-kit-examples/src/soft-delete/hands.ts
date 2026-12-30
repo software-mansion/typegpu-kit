@@ -63,11 +63,23 @@ export function createHands(
   let push = 0;
   let moved = -1;
   let now = 0;
+  /** Where a person's pointer is in the picture, while they stroke. */
+  let person: readonly [number, number] | undefined;
 
   const aim = (x: number, y: number) => {
     view.rayAt(x, y, ray);
     hand.start = d.vec3f(...ray.origin);
     hand.along = d.vec3f(...ray.direction);
+  };
+  /** Points the hand at a place in the world, as the show does, and returns how far it is. */
+  const reachFor = (at: Vec3) => {
+    view.rayAt(0, 0, ray);
+    const toward = [0, 1, 2].map((k) => at[k]! - ray.origin[k]!) as Vec3;
+    const far = Math.hypot(...toward);
+    hand.start = d.vec3f(...ray.origin);
+    hand.along = d.vec3f(toward[0] / far, toward[1] / far, toward[2] / far);
+    person = undefined;
+    return far;
   };
   /** The point of the ray at height `z` towards the viewer. */
   const onPlane = (z: number): Vec3 => {
@@ -181,6 +193,7 @@ export function createHands(
     },
     drag(x, y, start) {
       on.touch();
+      person = [x, y];
       if (!start) {
         if (stroke === 'air') return blow(x, y, GUST.stroke, false);
         aim(x, y);
@@ -249,18 +262,18 @@ export function createHands(
     },
     /** Holds a file at a place in the world, as the show's own cursor does. */
     carry(file: number, x: number, y: number) {
-      view.rayAt(0, 0, ray);
-      const at: Vec3 = [x, y, WINDOW.z + LIFT];
-      const toward = [0, 1, 2].map((k) => at[k]! - ray.origin[k]!) as Vec3;
-      const far = Math.hypot(...toward);
+      const far = reachFor([x, y, WINDOW.z + LIFT]);
       if (hand.file !== file) {
         desk.lift(file, [x, y - 0.7, WINDOW.z + LIFT]);
         take(file, false, far);
       }
       depth = far;
       toDepth = far;
-      hand.start = d.vec3f(...ray.origin);
-      hand.along = d.vec3f(toward[0] / far, toward[1] / far, toward[2] / far);
+    },
+    /** Pinches the canopy of a file at a place in the world. */
+    pinch(file: number, at: Vec3) {
+      const far = reachFor(at);
+      if (hand.file !== file) take(file, true, far);
     },
     /** Lets go of what the show carried. */
     let(file: number) {
@@ -274,6 +287,8 @@ export function createHands(
     /** Writes the hold and the gust for this frame, and returns the gust's speed. */
     update(dt: number, air: d.Infer<typeof Air>) {
       now += dt;
+      // What is held stays under the pointer while the view moves
+      if (person && (stroke === 'file' || stroke === 'cloth')) aim(...person);
       const { coward } = desk;
       if (stroke === 'shove') coward.look = [-0.9, 0.1];
       if (desk.files[COWARD]!.place === 'window' && coward.x > BRINK) {
