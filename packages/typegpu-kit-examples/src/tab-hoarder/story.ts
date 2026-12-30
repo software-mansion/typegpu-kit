@@ -3,7 +3,7 @@ import { CELLS, depth, KLEIN_X, KLEIN_Y, type Point } from './plane.ts';
 import { cell, neighbours, same, type Place, type Travel } from './travel.ts';
 
 /** Seconds of each beat. */
-const BEATS = { dwell: 0.95, close: 0.3, peace: 0.6, second: 0.28, open: 1.1 };
+const BEATS = { dwell: 0.95, close: 0.3, peace: 0.6, second: 0.28, open: 1.6 };
 /** How far neighbours close in, as a hyperbolic distance: most of the way, with room to read them. */
 const PULL = 0.5;
 /** Seconds without a touch before the story goes on by itself. */
@@ -187,6 +187,13 @@ export function createStory(
       const middle = depth(travel.where('goal'));
       if (middle < 0.45 || (near && middle < 2)) close(place);
       else enter('seek');
+    },
+    /** A tap on the pin: brings the page that plays to the middle. */
+    tapMusic() {
+      if (phase === 'close' || phase === 'peace') return;
+      if (phase === 'open') settle();
+      travel.mark('goal', travel.marked('music')!);
+      enter('seek');
     },
     /** Moves on by `dt`. */
     update(dt: number) {

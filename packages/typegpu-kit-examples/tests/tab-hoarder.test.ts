@@ -52,6 +52,16 @@ it('closes the tab in the middle on a click, as hosts send one', async () => {
   expect(closed()).toBe(1);
 });
 
+it('brings the page that plays to the middle on a tap of its pin', () => {
+  const travel = createTravel();
+  const story = createStory(travel, { speed: () => 1, gap: () => 0.03, onPop: () => {} });
+  story.touch();
+  story.tapMusic();
+  for (let i = 0; i < 3 * 60; i++) story.update(1 / 60);
+  expect(depth(travel.where('music'))).toBeLessThan(0.05);
+  expect(story.closed).toBe(0);
+});
+
 it('finds the music by itself, closes it for two more tabs, and hears it elsewhere', () => {
   const travel = createTravel();
   const story = createStory(travel, { speed: () => 1, gap: () => 0.03, onPop: () => {} });

@@ -3,7 +3,7 @@ import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createAudio } from './audio.ts';
-import { createDisk } from './disk.ts';
+import { createDisk, PIN } from './disk.ts';
 import { createHeadline, layoutOf } from './headline.ts';
 import { apply, carry, depth, inverse, type Point } from './plane.ts';
 import { printPages } from './sheet.ts';
@@ -66,7 +66,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       fling = undefined;
       const { middle, radius } = layoutOf(surface);
       const far = Math.hypot(x * surface.width - middle[0], y * surface.height - middle[1]);
-      if (far < radius) story.tap(inDisk(x, y, 0.995));
+      const [mx, my] = travel.where('music');
+      // The pin, a little larger than drawn, for a finger
+      const onPin =
+        Math.hypot(mx, my) > PIN.from &&
+        Math.hypot(
+          x * surface.width - middle[0] - mx * PIN.inset * radius,
+          y * surface.height - middle[1] + my * PIN.inset * radius,
+        ) <
+          (PIN.radius + 6) * surface.pixelRatio;
+      if (onPin) story.tapMusic();
+      else if (far < radius) story.tap(inDisk(x, y, 0.995));
     },
     drag(x, y, start) {
       audio.wake();

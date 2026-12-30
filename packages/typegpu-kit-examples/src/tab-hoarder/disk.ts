@@ -8,6 +8,9 @@ import { CELLS, KLEIN_X, KLEIN_Y } from './plane.ts';
 
 /** Reflections a pixel folds through at most; the picture has faded to its mean before that. */
 const FOLDS = 20;
+/** The pin on the music: its radius in points and how far in from the page's place it
+ * sits, and how far out the page is when it shows. */
+export const PIN = { radius: 19, inset: 0.95, from: 0.78 } as const;
 const EDGE = d.vec2f(KLEIN_X, KLEIN_Y);
 const LAST_LEVEL = 8;
 
@@ -141,19 +144,20 @@ export function createDisk(root: TgpuRoot, pages: Pages, format: GPUTextureForma
     if (playing) {
       // An equaliser over the page's foot, and a lime frame that still reads at the rim
       const bars = d.f32(9);
-      const across = (local.x / half.x) * 0.5 + 0.5;
+      const across = (local.x / (half.x - 0.05)) * 0.5 + 0.5;
       const bar = std.floor(across * bars);
       const wave =
         std.sin(view.$.time * (7 + bar * 1.3) + bar * 2.1) * std.sin(view.$.time * 3.1 + bar);
       const high = (0.1 + 0.2 * std.abs(wave) + 0.1 * beat) * view.$.loud;
       const from = d.vec2f(
-        ((std.fract(across * bars) - 0.5) / bars) * half.x * 2,
+        ((std.fract(across * bars) - 0.5) / bars) * (half.x - 0.05) * 2,
         local.y + half.y - 0.055 - high / 2,
       );
       const lit = std.saturate(0.5 - sdRoundedBox2d(from, d.vec2f(0.048, high / 2), 0.02) / width);
       const dim = std.smoothstep(0.1, -half.y, local.y) * 0.75 * view.$.loud;
       page = std.mix(page, INK, dim);
-      page = std.mix(page, LOUD, lit);
+      const counted = std.step(0, bar) * std.step(bar, bars - 1);
+      page = std.mix(page, LOUD, lit * counted);
       const frame = std.saturate(0.5 + (edge + 0.035) / width);
       page = std.mix(page, LOUD, frame * view.$.loud);
     }
@@ -213,7 +217,7 @@ export function createDisk(root: TgpuRoot, pages: Pages, format: GPUTextureForma
     let color = card(klein, foot, column2.xy);
 
     // Sound spreads in hyperbolic circles, which the disk also shows as circles
-    const far = distanceTo(at, view.$.music);
+    const far = distanceTo(z, view.$.music);
     const phase = std.fract(far * 0.62 - view.$.time * 0.9335) - 0.5;
     const ring =
       std.exp(-phase * phase * 420) * std.exp(-far * 0.22) * std.smoothstep(0.5, 1.1, far);
@@ -255,9 +259,9 @@ export function createDisk(root: TgpuRoot, pages: Pages, format: GPUTextureForma
       if (pinned > 0) {
         const beat = std.exp(-std.fract(view.$.time * 1.867) * 5);
         const spot =
-          d.vec2f(view.$.music.x, -view.$.music.y) * (view.$.radius * 0.95) + view.$.middle;
+          d.vec2f(view.$.music.x, -view.$.music.y) * (view.$.radius * PIN.inset) + view.$.middle;
         const q = (position - spot) / points / (1 + beat * 0.14) / std.max(pinned, 0.05);
-        const badge = std.length(q) - 19;
+        const badge = std.length(q) - PIN.radius;
         color = std.mix(color, INK, std.saturate(0.5 - (badge - 3) * points) * pinned);
         color = std.mix(color, LOUD, std.saturate(0.5 - badge * points) * pinned);
         const cone = std.max(
