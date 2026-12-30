@@ -1,6 +1,6 @@
 import { Body, FREE, HIDDEN, Order, PARKED, REST, type Fleet } from './canopy.ts';
 import type { createCards } from './cards.ts';
-import { CELLS, COWARD, type Entry } from './files.ts';
+import { CELLS, COWARD, HEAVY, type Entry } from './files.ts';
 import { BIN } from './ground.ts';
 import { cellAt, COLUMNS, ICON, ROWS } from './layout.ts';
 import type { createWindow } from './window.ts';
@@ -185,7 +185,7 @@ export function createDesk(
       file.choose = false;
     },
     choose(i: number, on = !files[i]!.choose) {
-      if (files[i]!.place !== 'window') return;
+      if (files[i]!.place !== 'window' || files[i]!.fallAt < Infinity) return;
       files[i]!.choose = on;
       all = false;
     },
@@ -229,7 +229,12 @@ export function createDesk(
       all = false;
       return { chosen: [...chosen.filter((i) => i !== COWARD), ...more], shy };
     },
-    undo() {
+    /** Whether the heavy file has hit the ground, from where only an undo of its own brings it back. */
+    get broken() {
+      return files[HEAVY]!.place === 'air' && (seen?.[HEAVY]?.landed ?? 0) > 0;
+    },
+    /** Calls back every file but `kept`. */
+    undo(kept = -1) {
       all = false;
       coward.goal = 0;
       coward.hung = 0;
@@ -237,6 +242,7 @@ export function createDesk(
       for (const [i, file] of files.entries()) {
         file.fallAt = Infinity;
         file.choose = false;
+        if (i === kept) continue;
         const { place } = file;
         if (place === 'air' || place === 'hand') back(i, (i % CELLS) * 0.012 + random() * 0.2);
       }

@@ -22,7 +22,7 @@ import { Air, STEP, WAKE } from './canopy.ts';
 import { createCards } from './cards.ts';
 import { createDesk, FEW } from './desk.ts';
 import { createDust } from './dust.ts';
-import { COWARD, createFiles } from './files.ts';
+import { COWARD, createFiles, HEAVY } from './files.ts';
 import { BIN } from './ground.ts';
 import { createHands, GUST, type Hands } from './hands.ts';
 import { createLand } from './land.ts';
@@ -35,6 +35,7 @@ import { createShade } from './shade.ts';
 import { createSigns } from './signs.ts';
 import { createSim } from './sim.ts';
 import { createSky } from './sky.ts';
+import { createSpill } from './spill.ts';
 import { createStory } from './story.ts';
 import { createTrees } from './trees.ts';
 import { createWindow } from './window.ts';
@@ -45,6 +46,8 @@ const FOV = 0.87;
 const PATIENCE = 9;
 /** Radians a second the hardest knock turns the view with. */
 const KNOCK = 0.3;
+/** What is in the heavy one. */
+const LOTS = '214,908 files';
 /** Seconds a lone canopy's snap is held for. */
 const HOLD = 0.06;
 /** Most steps in a frame; a slower device sees everything slower, and nothing out of step. */
@@ -113,6 +116,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     cards.drawing,
     nylon.canopies,
     nylon.cords,
+    createSpill(fleet),
     createDust(fleet),
     seeds.drawing,
     ...signs.drawings,
@@ -170,7 +174,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       audio.land(panOf(at), mass, strength, inBin);
       if (mass < 5) return;
       jolt = 1.8 * strength;
-      overlay.say('Hard deleted', `${entries[file]!.name}, 214,908 files`);
+      overlay.say('Hard deleted', `${entries[file]!.name}, ${LOTS}`);
     },
   });
 
@@ -182,10 +186,21 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     overlay.say('Soft deleted', `${what}, deleted_at 18:42`);
   };
   const undo = () => {
-    const { gone } = desk;
-    desk.undo();
+    const { gone, broken } = desk;
+    if (gone === 0) return;
     audio.recall();
-    overlay.say('Restored', `${gone} ${gone === 1 ? 'file' : 'files'}, deleted_at null`);
+    const heavy = entries[HEAVY]!.name;
+    if (!broken) {
+      desk.undo();
+      overlay.say('Restored', `${gone} ${gone === 1 ? 'file' : 'files'}, deleted_at null`);
+    } else if (gone > 1) {
+      // What was deleted hard stays where it is, until it is asked for by itself
+      desk.undo(HEAVY);
+      overlay.say('Restored', `${gone - 1} ${gone === 2 ? 'file' : 'files'}, not ${heavy}`);
+    } else {
+      desk.undo();
+      overlay.say('Reinstalled', `${heavy}, ${LOTS}`);
+    }
   };
   const push = (name: ButtonName) => {
     down[name] = 0.16;
@@ -203,8 +218,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     touch() {
       untouched = 0;
       story.stop();
-      // Only a press may start the sound, so it is on before this one ends
-      audio.on = values.sound;
+      // Only a press may start the sound, so a page nobody has touched is silent
       audio.wake();
     },
     push,
@@ -213,6 +227,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       audio.rustle(0.2);
       tell([file]);
     },
+    restore: (file) => overlay.say('Restored', `${entries[file]!.name}, deleted_at null`),
   });
   const story = createStory(view, desk, hands, {
     push,
@@ -279,7 +294,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       air.density = 0.45 * values.air;
       air.gravity = 10 * values.gravity;
       air.wind = d.vec3f(-values.wind, 0.25, -values.wind * 0.6);
-      audio.on = values.sound && !story.playing;
+      audio.on = values.sound;
       audio.blow(blown / GUST.most);
       fleet.air.write(air);
       // The first frame draws one folded away, so that its buffers are bound before one opens

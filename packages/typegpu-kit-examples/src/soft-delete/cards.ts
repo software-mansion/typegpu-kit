@@ -5,8 +5,8 @@ import { d, std, tgpu, type TgpuReadonly, type TgpuRoot } from 'typegpu';
 import type { Fleet } from './canopy.ts';
 import { KINDS, type Entry } from './files.ts';
 import { BOUNCE, hazed, SKYLIGHT, SUN, SUNLIGHT } from './light.ts';
-import { FILTER } from './shade.ts';
-import { BACK, Corner, createShapes, EAR, EDGE, FLAP } from './shapes.ts';
+import { FILTER, toShade } from './shade.ts';
+import { BACK, Corner, createShapes, EAR, EDGE, FLAP, FRONT, SHEETS } from './shapes.ts';
 
 const rgb = (code: number) =>
   srgbToLinear(d.vec3f((code >> 16) / 255, ((code >> 8) & 255) / 255, (code & 255) / 255));
@@ -191,18 +191,17 @@ export function createCards(root: TgpuRoot, fleet: Fleet, entries: readonly Entr
     const right = std.normalize(b - a);
     const up = std.normalize(head - foot);
     const ahead = std.cross(right, up);
-    // A heavy one is squashed as it hits the ground, and never quite recovers
+    // A heavy one is squashed on its foot as it hits the ground, and shudders there
     const age = body.$[file].landed;
-    const hit = std.select(
-      d.f32(0),
-      0.18 + 0.42 * std.exp(-age * 5),
-      age > 0 && order.$[file].mass > 5,
-    );
-    const at = local * order.$[file].scale * d.vec3f(1 + hit * 0.6, 1 - hit, 1 + hit);
-    // The corners stand 0.86 above the middle, and what is squashed settles on its foot
+    const heavy = age > 0 && order.$[file].mass > 5;
+    const hit = std.select(d.f32(0), 0.34 * std.exp(-age * 9), heavy);
+    const sway = std.select(d.f32(0), 0.3 * std.exp(-age * 3.4) * std.sin(age * 34), heavy);
     const scale = order.$[file].scale;
+    const at = local * scale * d.vec3f(1 + hit * 0.6, 1 - hit, 1 + hit);
+    // The corners stand 0.86 above the middle
     const middle = head - up * (0.86 * std.min(scale, 1) + 0.66 * scale * hit);
-    return middle + right * at.x + up * at.y + ahead * at.z;
+    const across = at.x + sway * (at.y + 0.66 * scale);
+    return middle + right * across + up * at.y + ahead * at.z;
   };
 
   const cardAt = (vertexIndex: number, file: number) => {
@@ -266,8 +265,8 @@ export function createCards(root: TgpuRoot, fleet: Fleet, entries: readonly Entr
           }
         }
         if (face === FLAP) albedo = eyes(albedo, local, moods.$[file], blur);
-        if (face === 5) albedo = d.vec3f(PAPER);
-      } else if (face === 0) {
+        if (face === SHEETS) albedo = d.vec3f(PAPER);
+      } else if (face === FRONT) {
         albedo = art(kind, local, blur);
       } else if (face === EAR) {
         albedo = std.select(PAPER * 0.72, d.vec3f(0.12, 0.6, 0.36), kind === SHEET);
@@ -297,6 +296,12 @@ export function createCards(root: TgpuRoot, fleet: Fleet, entries: readonly Entr
     ...parts,
     label: 'shadows of files',
     blend: FILTER,
+    at: (vertexIndex, file) => {
+      'use gpu';
+      const card = cardAt(vertexIndex, file);
+      if (order.$[file].scale >= 0.01) card.position = toShade(card.world);
+      return card;
+    },
     draw: (pass) => pass.draw(most, entries.length),
     pixelOf: () => {
       'use gpu';

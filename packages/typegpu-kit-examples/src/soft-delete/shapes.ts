@@ -10,6 +10,8 @@ export const BACK = 2;
 /** The folder's flap, and the dog-ear of a page. */
 export const FLAP = 3;
 export const EAR = 4;
+/** The papers in a folder. */
+export const SHEETS = 5;
 
 type Point = readonly [number, number];
 
@@ -104,7 +106,7 @@ export function createShapes() {
     [...slab(page, -0.035, 0.035), ...slab(fold, 0.035, 0.075, EAR)],
     [
       ...slab(plate, -0.12, -0.06),
-      ...slab(rounded(-0.78, -0.5, 0.78, 0.44, 0.04), -0.03, 0.02, FRONT + 5),
+      ...slab(rounded(-0.78, -0.5, 0.78, 0.44, 0.04), -0.03, 0.02, SHEETS),
       ...slab(rounded(-0.92, -0.68, 0.92, 0.34, 0.12), 0.07, 0.13, FLAP, 0.06),
     ],
     slab(rounded(-0.8, -0.72, 0.8, 0.72, 0.12), -0.05, 0.05),

@@ -43,6 +43,8 @@ export function createHands(
     push(button: ButtonName): void;
     pick(): void;
     drop(file: number): void;
+    /** Tells that a file out of the air was put back. */
+    restore(file: number): void;
   },
 ) {
   const ray = { origin: [0, 0, 0] as Vec3, direction: [0, 0, -1] as Vec3 };
@@ -138,8 +140,10 @@ export function createHands(
     if (stroke === 'file' && hand.file >= 0) {
       const point = onPlane(WINDOW.z + LIFT);
       const file = hand.file;
-      if (inWindow(point[0], point[1], -0.4)) desk.back(file);
-      else {
+      if (inWindow(point[0], point[1], -0.4)) {
+        desk.back(file);
+        if (!fresh) on.restore(file);
+      } else {
         desk.fall(file, [0, 0, 0], [0, 0]);
         if (fresh) on.drop(file);
       }

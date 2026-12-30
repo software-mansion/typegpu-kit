@@ -117,6 +117,14 @@ export function createWindow(root: TgpuRoot) {
         );
       }
 
+      // The list goes on below the cells
+      const bar = sdRoundedBox2d(
+        local - d.vec2f(w - 0.17, (FOOT - HEAD) / 2 + 2.1),
+        d.vec2f(0.07, 2.3),
+        0.07,
+      );
+      color = std.mix(color, DUST, cover(bar, blur) * 0.8);
+
       // Buttons, which sink as they are pressed
       const all = d.vec2f(
         local.x - (BUTTONS.all[0] + BUTTONS.all[1]) / 2,

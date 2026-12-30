@@ -9,7 +9,7 @@ import { hazed, SKYLIGHT, SUN, SUNLIGHT } from './light.ts';
 /** Puffs a landing throws up, and the seconds they last. */
 const PUFFS = 40;
 const LASTS = 2.2;
-const EARTH = srgbToLinear(d.vec3f(0.74, 0.66, 0.5));
+const EARTH = srgbToLinear(d.vec3f(0.86, 0.78, 0.62));
 
 const Puff = d.struct({ position: d.vec4f, across: d.vec2f, world: d.vec3f, alpha: d.f32 });
 
@@ -36,19 +36,19 @@ export function createDust(fleet: Fleet) {
       const turn = (d.f32(puff) + randf.sample()) * ((Math.PI * 2) / PUFFS);
       const burst = 1 - std.exp(-age * 4.5);
       // Thrown out in a ring, so that what fell stays in sight
-      const reach = (0.5 + (1.5 + 1.5 * randf.sample()) * burst) * heavy * 1.7;
+      const reach = (0.4 + (1 + 0.8 * randf.sample()) * burst) * heavy;
       const x = foot.x + std.cos(turn) * reach;
       const z = foot.z + std.sin(turn) * reach;
       const lift = (0.15 + 0.7 * randf.sample() * burst) * heavy;
       const world = d.vec3f(x, heightAt(x, z) + lift, z);
-      const size = (0.45 + 0.9 * burst) * heavy * (0.6 + 0.6 * randf.sample());
+      const size = (0.3 + 0.5 * burst) * heavy * (0.6 + 0.6 * randf.sample());
       const at = world + (view.right * corner.x + view.up * corner.y) * size;
       return Puff({
         position: cameras.toClip(at),
         across: corner,
         world: at,
         alpha:
-          (1 - age) * (1 - age) * std.smoothstep(0, 0.07, age) * std.min(0.16 + heavy * 0.08, 0.34),
+          (1 - age) * (1 - age) * std.smoothstep(0, 0.07, age) * std.min(0.14 + heavy * 0.05, 0.24),
       });
     },
     pixelOf: ({ across, world, alpha }) => {

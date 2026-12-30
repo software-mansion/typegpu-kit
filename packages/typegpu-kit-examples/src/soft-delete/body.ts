@@ -39,6 +39,9 @@ const PILOT = 2.2;
 /** Fastest a file springs back from the ground, and the seconds a blow takes. */
 const SPRING = 1.6;
 const BLOW = 0.12;
+/** Weight from which a file sticks in the ground, and how deep. */
+const STICKS = 5;
+const DEPTH = 0.8;
 /** Drag on a file in the hand, a second. */
 const STEADIED = 5;
 const FASTEST = 40;
@@ -210,8 +213,14 @@ export function createBodies(root: TgpuRoot, fleet: Fleet) {
     }
 
     let grounded = false;
+    const sticks = o.mass > STICKS && !held;
     for (let c = 0; c < 3; c++) {
-      const clear = pushedOut(b.at[c], 0.1);
+      if (sticks && b.landed > 0) {
+        // Stuck as it hit
+        b.at[c] = d.vec3f(b.was[c]);
+        continue;
+      }
+      const clear = pushedOut(b.at[c], std.select(d.f32(0.1), -DEPTH, sticks));
       const pressed = std.length(clear - b.at[c]);
       if (pressed > 0) {
         // The window it brushes past is no ground

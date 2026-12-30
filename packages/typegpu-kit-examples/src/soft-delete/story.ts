@@ -29,11 +29,10 @@ const HOME: Shot = {
   aside: 7,
   tall: 0.78,
 };
-const GRASP: Shot = { target: [1.6, 34.1, 8], distance: 20.5, yaw: 0.03, pitch: 0.1 };
 const SNAP: Shot = { file: HERO, target: [0.5, 1.1, 0], distance: 15.5, yaw: 0.05, pitch: 0.04 };
-const PLUMMET: Shot = { file: HEAVY, target: [0.8, 1.6, 0], distance: 18, yaw: 0.3, pitch: 0.24 };
+const PLUMMET: Shot = { file: HEAVY, target: [0.8, 2.5, 0], distance: 15, yaw: 0.3, pitch: 0.24 };
 const WIDE: Shot = {
-  target: [0, 30.5, 0],
+  target: [0, 32, 0],
   distance: 50,
   yaw: -0.06,
   pitch: -0.12,
@@ -63,8 +62,8 @@ const LANDING: Shot = {
 
 /** Each shot, when the camera starts for it, and how quickly it gets there. */
 const SHOTS: readonly (readonly [at: number, shot: Shot, rate: number])[] = [
-  [0, GRASP, 3],
-  [0.5, SNAP, 4],
+  [0, HOME, 3.6],
+  [0.36, SNAP, 4],
   [2.4, HOME, 3.6],
   [3.25, PLUMMET, 6],
   [5.85, HOME, 5.5],
@@ -76,7 +75,7 @@ const SHOTS: readonly (readonly [at: number, shot: Shot, rate: number])[] = [
   [24.2, LANDING, 1.6],
   [25.7, HOME, 3],
 ];
-const END = 29.4;
+const END = 30.4;
 /** When the show goes on after a person leaves: it puts back what is out. */
 const AGAIN = 26.3;
 /** Seconds a person's own crowd is seen from below before the view sinks with it. */
@@ -114,6 +113,7 @@ const CUES = {
   bin: 7.55,
   lets: PINCH.lets,
   undo: 27.1,
+  redo: 28.75,
 } as const;
 /** When it pushes the coward, when that jumps back at it, and the last push. */
 const PUSH = [16.85, 17.12, 17.85] as const;
@@ -145,8 +145,8 @@ const PATH: readonly (readonly [at: number, x: number, y: number])[] = [
   [19.3, SHY_X + 3, SHY_Y + 1.5],
   [26.3, 3, 37],
   [26.95, ...button('bin')],
-  [27.6, ...button('bin')],
-  [28.8, HERO_X, HERO_Y],
+  [28.9, ...button('bin')],
+  [29.8, HERO_X, HERO_Y],
   [END, HERO_X + 0.3, HERO_Y + 0.7],
 ];
 /** When the cursor is out of the picture. */
@@ -247,8 +247,12 @@ export function createStory(
     resume() {
       playing = true;
       done.clear();
-      t = AGAIN;
       for (const name of ['drop', 'take', 'heave', 'all', 'bin', 'lets']) done.add(name);
+      t = AGAIN;
+      if (desk.away) return;
+      desk.undo();
+      t = CUES.redo;
+      done.add('undo').add('redo');
     },
     /** Moves the show on by `dt` seconds and turns the view's goal to its shot. */
     update(dt: number, aspect: number) {
@@ -295,11 +299,14 @@ export function createStory(
       if (pinches) hands.pinch(COWARD, [x, y, z]);
       cue('lets', hands.release);
       cue('undo', act.undo);
+      cue('redo', act.undo);
       // At the cursor, down at the drop, and at the cursor again
       const down = t < 16.7 || (t > PUSH[1] + 0.12 && t < PUSH[2] - 0.28) || t > PUSH[2] + 0.4;
       coward.look = down ? [0.45, -0.9] : [-0.9, 0.1];
 
-      const clicks = [CUES.all, CUES.bin, CUES.undo].some((at) => t > at - 0.06 && t < at + 0.14);
+      const clicks = [CUES.all, CUES.bin, CUES.undo, CUES.redo].some(
+        (at) => t > at - 0.06 && t < at + 0.14,
+      );
       const holds = pinches || t < CUES.drop || (t > CUES.take && t < CUES.heave);
       cursor.pressed += ((clicks || holds ? 1 : 0) - cursor.pressed) * (1 - Math.exp(-dt * 40));
       const away = AWAY.some(([start, end]) => t > start && t < end);

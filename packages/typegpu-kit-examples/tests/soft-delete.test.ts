@@ -71,6 +71,7 @@ function desktop(count = 48) {
     push: (name) => pushed.push(name),
     pick() {},
     drop: (file) => dropped.push(file),
+    restore() {},
   });
   const air: d.Infer<typeof Air> = {
     wind: d.vec3f(),
