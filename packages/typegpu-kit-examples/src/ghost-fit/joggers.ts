@@ -63,7 +63,7 @@ export function joggers(tailor: Tailor) {
       ring,
       ...range(DOWN, (k) => {
         const t = (k + 1) / DOWN;
-        const y = mix(crotch - 0.02, 0.115, t);
+        const y = mix(crotch - 0.02, 0.08, t);
         const start = side > 0 ? -TAU / 4 : TAU / 4;
         return ring.map((_, c) => {
           const regular = start + (TAU * (c + 0.5)) / ring.length;
@@ -88,7 +88,7 @@ export function joggers(tailor: Tailor) {
       closed: true,
       tube: true,
       girth: (r) => (r > DOWN - 6 ? 0.27 : mix(0.6, 0.42, r / DOWN)),
-      drop: () => 0.0131,
+      drop: () => 0.0126,
       part: (r) => (r >= DOWN - 6 ? PART.band : PART.second),
     });
     return rows;

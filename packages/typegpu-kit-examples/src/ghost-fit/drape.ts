@@ -160,7 +160,28 @@ const ribs = (x: number, every: number) => {
   return std.cos((x / every) * Math.PI * 2) * (1 - std.smoothstep(0.25, 0.5, wide));
 };
 
-/** The light of cloth coloured `color` at a pixel, seen from outside or, at `inside` 1, from in it. */
+/** The maker's label: white satin, eight columns of the yoke wide, with a woven name across it. */
+const label = (uv: d.v2f) => {
+  'use gpu';
+  const u = std.fract((uv.x - 0.04) / 0.1);
+  const v = (uv.y - 0.02) / 0.03;
+  const letters = std.step(-0.25, std.sin(u * 95) + std.sin(u * 41) * 0.7);
+  const across = std.step(0.12, u) * std.step(u, 0.68);
+  const down = std.step(0.36, v) * std.step(v, 0.64);
+  return std.mix(d.vec3f(0.86, 0.84, 0.8), d.vec3f(0.03), letters * across * down);
+};
+
+/** How much of a point down a buttoned edge is button, four of them 13 cm apart. */
+const horn = (uv: d.v2f) => {
+  'use gpu';
+  const at = d.vec2f(uv.x - 0.021, (std.fract(uv.y / 0.13) - 0.4) * 0.13);
+  const soft = std.fwidth(uv.x) + 0.0002;
+  const round = 1 - std.smoothstep(0.012 - soft, 0.012 + soft, std.length(at));
+  const holes = std.smoothstep(0.0016, 0.0028, std.length(d.vec2f(std.abs(at.x) - 0.0036, at.y)));
+  return round * holes * std.step(uv.y, 0.55);
+};
+
+/** The light of the cloth at a pixel, seen from outside or, at `seen` 1, from in it. */
 const shaded = (vertex: d.Infer<typeof Vertex>, seen: number) => {
   'use gpu';
   const part = vertex.part % TUBE;
@@ -177,7 +198,7 @@ const shaded = (vertex: d.Infer<typeof Vertex>, seen: number) => {
 
   // Every texture's lines are taken here, before the parts branch
   const rib = ribs(vertex.uv.x, 0.0085);
-  const twill = ribs(vertex.uv.x + vertex.uv.y, 0.0042);
+  const twill = ribs(vertex.uv.x + vertex.uv.y, 0.008);
   const slub = perlin3d.sample(d.vec3f(vertex.uv * d.vec2f(260, 34), 1));
   const pucker = perlin3d.sample(d.vec3f(vertex.uv.x * 70, vertex.edge * 40, 5));
   const stitchWide = std.fwidth(vertex.edge);
@@ -196,6 +217,11 @@ const shaded = (vertex: d.Infer<typeof Vertex>, seen: number) => {
     relief = rib * 0.55;
     color *= 0.86 + rib * 0.1;
   }
+  if (part === PART.label && seen > 0.5) color = label(vertex.uv);
+  const button = std.select(d.f32(0), horn(vertex.uv), part === PART.placket && seen < 0.5);
+  color = std.mix(color, look.trim * 0.12 + 0.02, button);
+  // Velvet drinks the light that meets it head on
+  const pile = std.saturate(look.sheen - 1.5) * 0.6;
   if (vertex.edge < 0) color = std.mix(look.outer, look.trim, 0.5) * 0.9;
   // The hem's turned-up cloth pulls at its stitches, and lies thicker below them
   const nearHem = std.exp(-std.abs(vertex.edge - STITCHES) / 0.006) * (1 - inside);
@@ -225,6 +251,7 @@ const shaded = (vertex: d.Infer<typeof Vertex>, seen: number) => {
   const shade = std.pow(d.vec3f(open * ao), 1.15 - color * 0.75);
 
   const wrapped = std.saturate((toward + 0.18) / 1.18);
+  color *= 1 - pile * facing;
   let light = color * sun * wrapped;
   // Light through a thin cloth takes its colour twice
   light += color * std.sqrt(color) * sun * (std.saturate(-toward + 0.1) * look.through);
@@ -233,6 +260,7 @@ const shaded = (vertex: d.Infer<typeof Vertex>, seen: number) => {
   // Fibres standing off the cloth catch light at its outline (Estevez and Kulla's Charlie sheen,
   // simplified)
   const fuzz = graze * graze * graze * sheen;
+  light += button * std.pow(std.saturate(std.dot(normal, std.normalize(toSun + eye))), 40) * 0.5;
   light += (std.sqrt(color) * 0.6 + 0.12) * (bounce(normal) * shade + sun * 0.35) * fuzz;
 
   // A satin's floats gleam in long bands across the warp
@@ -246,7 +274,7 @@ const shaded = (vertex: d.Infer<typeof Vertex>, seen: number) => {
     const lobe = std.exp((-(th * th) / 0.1 - (bh * bh) / 0.018) / std.max(nh * nh, 0.01));
     const fresnel = 0.05 + 0.95 * std.pow(graze, 5);
     const tint = std.mix(std.pow(color, d.vec3f(0.62)), d.vec3f(1), 0.04 + fresnel * 0.4);
-    const amount = satin * (0.15 + fresnel * 0.5);
+    const amount = satin * (0.115 + fresnel * 0.4);
     light +=
       tint *
       (gleam * shade * amount * 1.7 + sun * (lobe * satin * 0.34 * std.saturate(toward * 4)));
@@ -267,7 +295,7 @@ const insideOf = (vertex: d.Infer<typeof Vertex>) => {
   return shaded(seen, std.select(d.f32(0), d.f32(1), turned));
 };
 
-/** Makes the drawings of every garment shown: `coats` for the scene, `solid` for depth alone. */
+/** Makes the drawings of every garment shown, `solid` for depth alone. */
 export function createDrapes(root: TgpuRoot) {
   type Hung = ReturnType<typeof hang>;
   const hung: Hung[] = [];

@@ -15,15 +15,15 @@ export const FABRICS = {
   },
   cotton: {
     hang: { stretch: 0, shear: 5e-7, fold: 4e-5, air: 4, damping: 1.4, friction: 0.28 },
-    shine: { thick: 0.0018, sheen: 0.55, satin: 0, through: 0.2, weave: 0.5 },
+    shine: { thick: 0.0018, sheen: 0.35, satin: 0, through: 0.2, weave: 0.9 },
   },
   jersey: {
     hang: { stretch: 6e-7, shear: 2e-6, fold: 9e-5, air: 2.2, damping: 1.8, friction: 0.3 },
-    shine: { thick: 0.0024, sheen: 0.8, satin: 0, through: 0.08, weave: 0.35 },
+    shine: { thick: 0.0024, sheen: 1, satin: 0, through: 0.08, weave: 0.45 },
   },
   velvet: {
     hang: { stretch: 0, shear: 9e-7, fold: 3e-5, air: 1.4, damping: 1.6, friction: 0.34 },
-    shine: { thick: 0.0028, sheen: 3.2, satin: 0, through: 0, weave: 0.1 },
+    shine: { thick: 0.0028, sheen: 4.2, satin: 0, through: 0, weave: 0.1 },
   },
 } as const satisfies Record<
   string,
@@ -68,10 +68,10 @@ export const COLOURS: Record<GarmentName, readonly Colourway[]> = {
   ],
   // The hoodie's lining, its ribs, then the joggers
   hoodie: [
-    way('Lime', '#c2e01c', '#f2f4dc', '#c9d3f2', '#c2e01c', '#9da3a8'),
-    way('Sky', '#6fb1ee', '#e8f2fb', '#f4d9c4', '#6fb1ee', '#2b3550'),
-    way('Marl', '#a7a6a4', '#e9e6e0', '#f0c9cf', '#a7a6a4', '#a7a6a4'),
-    way('Tomato', '#e2452c', '#f7e4da', '#bfe0d6', '#e2452c', '#2a2527'),
+    way('Lime', '#c2e01c', '#e4f07a', '#c9d3f2', '#c2e01c', '#9da3a8'),
+    way('Sky', '#6fb1ee', '#a9d6ff', '#f4d9c4', '#6fb1ee', '#2b3550'),
+    way('Marl', '#a7a6a4', '#cfc6bd', '#f0c9cf', '#a7a6a4', '#a7a6a4'),
+    way('Tomato', '#e2452c', '#ff9a7d', '#bfe0d6', '#e2452c', '#2a2527'),
   ],
   coat: [
     way('Camel', '#c08a4e', '#b9a2ee', '#d8d0f0', '#a87440'),

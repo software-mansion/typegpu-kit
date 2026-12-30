@@ -40,7 +40,7 @@ export const Orders = d
     /** How far the wearer has pulled the handful back to `home`. */
     tug: d.f32,
     home: d.vec3f,
-    /** 1 while the wearer's hands are for the cloth, and touch what else hangs clear of them. */
+    /** How firmly the wearer's hands smooth what else hangs clear of them. */
     hands: d.f32,
   })
   .$name('Orders');

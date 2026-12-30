@@ -103,7 +103,7 @@ export function walk(pose: Pose, cycles: number, back = false) {
   }
   // Over the leg that bears the weight: p 0.29 is the middle of the left one's stance
   const over = Math.cos((cycles - 0.29) * TAU);
-  set(pose.hips, over * 0.045, -0.032 + Math.cos((cycles - 0.29) * 2 * TAU) * 0.018, 0.01);
+  set(pose.hips, over * 0.055, -0.034 + Math.cos((cycles - 0.29) * 2 * TAU) * 0.024, 0.01);
   set(pose.tilt, 0.02, -swing * 0.16 - Math.cos(cycles * TAU) * 0.12, over * 0.13);
   set(pose.bend, -0.05, swing * 0.12 + Math.cos(cycles * TAU) * 0.26, -over * 0.15);
   set(pose.nod, 0, 0, 0);
@@ -153,7 +153,7 @@ export function smoothDown(pose: Pose, u: number) {
   const stroke = ((u * 2) % 1) * 1.15;
   const down = ramp(0.1, 0.8, stroke);
   const bow = ramp(0, 0.12, u) * (1 - ramp(0.86, 1, u));
-  pose.hands = down > 0 && down < 1 ? 1 : 0;
+  pose.hands = Math.sin(down * Math.PI);
   set(pose.hips, Math.sin(u * TAU) * 0.02, -0.03, -0.05 * bow);
   set(pose.tilt, 0.1 * bow, Math.sin(u * TAU * 2) * 0.1, 0);
   set(pose.bend, 0.24 * bow, 0, Math.sin(u * TAU) * 0.05);

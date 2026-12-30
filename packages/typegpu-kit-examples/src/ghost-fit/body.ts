@@ -159,7 +159,7 @@ export interface Pose {
   footR: Vec3;
   pitchL: number;
   pitchR: number;
-  /** How far the hands are for the cloth, from 0 to 1. */
+  /** How firmly the hands smooth the cloth, from 0 to 1. */
   hands: number;
   /** How full the lungs are, from -1 to 1. */
   breath: number;

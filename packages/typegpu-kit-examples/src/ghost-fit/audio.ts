@@ -111,7 +111,11 @@ export function createAudio() {
       const now = sounds.context.currentTime;
       const [bright, loud] = RUSTLE[fabric];
       const amount = Math.min(1, speed / 2.6) ** 1.6;
-      sounds.rustle.gain.setTargetAtTime(amount * loud * 0.32, now, 0.05);
+      // Dies away by itself should the next frame not come
+      const { gain } = sounds.rustle;
+      gain.cancelScheduledValues(now);
+      gain.setTargetAtTime(amount * loud * 0.32, now, 0.05);
+      gain.setTargetAtTime(0, now + 0.15, 0.08);
       sounds.tone.frequency.setTargetAtTime(bright * (0.7 + amount * 0.6), now, 0.08);
     },
     /** A foot nobody sees comes down. */
@@ -157,7 +161,9 @@ export function createEar(audio: Audio) {
       const [handL, handR, tilt, bend] = limbs.map((limb, i) =>
         vec3.distance(pose[limb], last[i]!),
       );
-      const turn = Math.abs(now[1] - place[1]) + (tilt! + bend!) * 0.7;
+      // Turned whole circles are taken off between acts
+      const by = now[1] - place[1];
+      const turn = Math.abs(Math.atan2(Math.sin(by), Math.cos(by))) + (tilt! + bend!) * 0.7;
       speed = Math.hypot(now[0] - place[0], now[2] - place[2]) + (handL! + handR!) * 0.5;
       speed = (speed + turn * SWING) / dt;
       if (pose.footL[1] < DOWN && last[4]![1] >= DOWN) audio.step();

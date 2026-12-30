@@ -12,6 +12,7 @@ import {
   range,
   settle,
   sleeve,
+  SLEEVE,
   smooth,
   TAU,
   TORSO,
@@ -21,6 +22,12 @@ import {
 } from './cut.ts';
 import { joggers } from './joggers.ts';
 import { createTailor, PART, type Pattern, type Tailor } from './pattern.ts';
+
+/** The maker's label, sewn into the middle of a yoke's back, whose front has `front` columns first. */
+const labelled = (r: number, c: number, front: number) => {
+  const middle = front + SLEEVE + FRONT / 2;
+  return r >= 2 && r < 5 && c >= middle - 4 && c < middle + 4 ? PART.label : PART.main;
+};
 
 /** Folds round a skirt as it is fitted. */
 const PLEATS = 13;
@@ -60,7 +67,7 @@ function dress(): Pattern {
     rows: top.points,
     closed: true,
     ease: cut.ease,
-    part: (r) => (r < 1 ? PART.trim : PART.main),
+    part: (r, c) => (r < 1 ? PART.trim : labelled(r, c, FRONT)),
   });
   hold(tailor, top.points.slice(0, 2), 1);
   const { body, sleeves } = part(tailor, top.points.at(-1)!, cut);
@@ -96,8 +103,8 @@ function dress(): Pattern {
     tailor.gusset(a, b, i);
     return [a, i];
   });
-  const LENGTH = 0.86;
-  const DOWN = 60;
+  const LENGTH = 1;
+  const DOWN = 68;
   const girth = (r: number) => 0.74 + TAU * 0.8 * (r / DOWN) * LENGTH;
   const skirt = [
     gathered,
@@ -128,10 +135,13 @@ function dress(): Pattern {
       });
     }),
   ];
+  hold(tailor, skirt.slice(1, 7), 0.25);
   clear(tailor, skirt.slice(2), true);
   tailor.panel({
     rows: skirt,
     closed: true,
+    // Its gathers ride over one another, and must not show the lining
+    tube: (r) => r < 12,
     girth,
     drop: () => LENGTH / DOWN,
   });
@@ -202,7 +212,12 @@ function hoodie(): Pattern {
     ease: 1.06,
   };
   const top = yoke(tailor, cut);
-  tailor.panel({ rows: top.points, closed: true, ease: cut.ease });
+  tailor.panel({
+    rows: top.points,
+    closed: true,
+    ease: cut.ease,
+    part: (r, c) => labelled(r, c, FRONT),
+  });
   hold(tailor, top.points.slice(0, 2), 0.8);
   const ring = top.points[0]!;
   const middle = FRONT / 2;
@@ -264,7 +279,12 @@ function coat(): Pattern {
     open: true,
   };
   const top = yoke(tailor, cut);
-  tailor.panel({ rows: top.points, closed: false, ease: cut.ease });
+  tailor.panel({
+    rows: top.points,
+    closed: false,
+    ease: cut.ease,
+    part: (r, c) => (c < 3 ? PART.placket : labelled(r, c, FRONT / 2)),
+  });
   hold(tailor, top.points.slice(0, 3), 0.8);
 
   // The collar stands up from the neck and folds down over the shoulders
@@ -279,7 +299,7 @@ function coat(): Pattern {
         const at = tailor.worn[i]!;
         const away = Math.hypot(at[0], at[2] + 0.015) || 1;
         const q = Math.abs((c + 0.5) / neck.length - 0.5) * 2;
-        const long = fold * (1 + 0.5 * smooth(0.75, 1, q));
+        const long = fold * (1 + 1.1 * smooth(0.8, 1, q));
         const flare = 1 + (long * 0.8 + (down > 0 ? 0.013 : 0.004)) / away;
         const y = at[1] + up - long * 0.75;
         const place: Vec3 = [at[0] * flare, y, (at[2] + 0.015) * flare - 0.015];
@@ -315,8 +335,10 @@ function coat(): Pattern {
   tailor.panel({
     rows: trunk,
     closed: false,
-    girth: (r) => mix(1.08, 1.42, r / ROWS),
+    // Taken in at the waist
+    girth: (r) => mix(1.08, 1.46, r / ROWS) - 0.13 * smooth(0, 14, r) * (1 - smooth(18, 34, r)),
     drop: () => LONG / ROWS,
+    part: (_, c) => (c < 3 ? PART.placket : PART.main),
   });
   clear(tailor, trunk.slice(ROWS / 2));
   const arms = sleeves.map(({ side, ring }) =>

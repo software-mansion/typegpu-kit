@@ -118,10 +118,14 @@ export function createWearer() {
       }
       queue.push(...acts);
     },
-    /** Walks home if away from it. */
+    /** Whether the wearer is out of the photograph. */
+    get away() {
+      return Math.hypot(goal.x - HOME.x, goal.z - HOME.z) > 0.05;
+    },
+    /** Drops what was planned, and walks home if away from it. */
     home() {
-      const away = Math.hypot(goal.x - HOME.x, goal.z - HOME.z);
-      this.perform(away > 0.05 ? [go(HOME, Math.max(0.7, away * 0.9), goal.z > HOME.z)] : []);
+      const far = Math.hypot(goal.x - HOME.x, goal.z - HOME.z);
+      this.perform(this.away ? [go(HOME, Math.max(0.7, far * 0.9), goal.z > HOME.z)] : []);
     },
 
     /** Moves on by `dt` seconds, minding `pull` while the cloth is held. */
@@ -186,8 +190,8 @@ function heed(goal: Pose, { taken, now, age }: Pull) {
   goal.hips[0] += lean * early * (high ? -0.03 : 0.07);
   goal.hips[2] += Math.max(-0.05, Math.min(0.06, drag[2] * 0.15)) * early;
   goal.bend[2] += lean * early * (high ? -0.2 : 0.17) * (1 + tugAt(age) * 0.6);
-  goal.bend[1] += side * seen * 0.35;
-  goal.bend[0] += seen * (high ? 0.02 : 0.16);
+  goal.bend[1] += side * seen * 0.5 - side * tugAt(age) * 0.35;
+  goal.bend[0] += seen * (high ? 0.02 : 0.2) - tugAt(age) * 0.12;
   goal.nod[1] += side * seen * 0.5;
   goal.nod[0] += seen * 0.35;
   const reach = ramp(REACH - 0.35, REACH, age);

@@ -10,9 +10,18 @@ type Kind = (typeof THREAD)[keyof typeof THREAD];
 
 /**
  * Which cloth a quad is cut from: the garment's own, its ribbed bands, a trim, the second piece and
- * its bands, or a collar that shows both its faces.
+ * its bands, a collar that shows both its faces, the maker's label inside, or a buttoned edge.
  */
-export const PART = { main: 0, rib: 1, trim: 2, second: 3, band: 4, collar: 5 } as const;
+export const PART = {
+  main: 0,
+  rib: 1,
+  trim: 2,
+  second: 3,
+  band: 4,
+  collar: 5,
+  label: 6,
+  placket: 7,
+} as const;
 export type Part = (typeof PART)[keyof typeof PART];
 /** Added to a part that is a sleeve or a leg, whose lining shows only at its end. */
 export const TUBE = 8;
@@ -28,9 +37,9 @@ export interface Panel {
   readonly drop?: (r: number) => number;
   /** Multiplies the lengths taken from the garment as worn. */
   readonly ease?: number;
-  readonly part?: Part | ((r: number) => Part);
-  /** Whether it is a sleeve or a leg. */
-  readonly tube?: boolean;
+  readonly part?: Part | ((r: number, c: number) => Part);
+  /** Whether row `r` is of a sleeve or a leg. */
+  readonly tube?: boolean | ((r: number) => boolean);
 }
 
 export interface Batch {
@@ -166,7 +175,10 @@ export function createTailor() {
           const [a, b, e, f] = [row[c]!, row[next]!, below[c]!, below[next]!];
           corners.push(a, b, e, f);
           cloth.push((c / spans) * width, v, ((c + 1) / spans) * width, v + tall);
-          parts.push((typeof part === 'function' ? part(r) : part) + (tube ? TUBE : 0));
+          parts.push(
+            (typeof part === 'function' ? part(r, c) : part) +
+              ((typeof tube === 'function' ? tube(r) : tube) ? TUBE : 0),
+          );
           const cut = girth && drop;
           const wide = (lengthOf(a, b) + lengthOf(e, f)) / 2;
           const slant = Math.hypot(wide, (lengthOf(a, e) + lengthOf(b, f)) / 2);

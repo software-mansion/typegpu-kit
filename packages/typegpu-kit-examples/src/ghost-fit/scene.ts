@@ -21,6 +21,7 @@ import type { assets } from './assets.ts';
 import { createAudio } from './audio.ts';
 import { createDrapes } from './drape.ts';
 import { COLOURS, FABRICS, type FabricName } from './fabrics.ts';
+import { GARMENTS, type GarmentName } from './garments.ts';
 import { MAX_TICKS } from './limbs.ts';
 import { createPage, SIZES, type SizeName } from './page.ts';
 import { createShow, TICK } from './show.ts';
@@ -66,7 +67,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const occlusion = ao.create(root, {
     camera: view,
     depth: screen.early,
-    settings: { radius: 0.16, power: 1.6 },
+    settings: { radius: 0.16, power: 2 },
   });
   const scene = passes
     .create(root, {
@@ -83,17 +84,24 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   await root.compile();
 
   const sim = clock.fixedStep({ step: TICK, maxSteps: MAX_TICKS });
-  let bag = 0;
   const paper = d.vec3f(COLOURS.dress[0]!.paper);
 
-  const values = { size: 'M' as SizeName, fabric: 'silk' as FabricName, fan: 0, sound: true };
+  const values = {
+    garment: 'dress' as GarmentName,
+    size: 'M' as SizeName,
+    fabric: 'silk' as FabricName,
+    fan: 0,
+    sound: true,
+  };
   show.onChange(() => {
+    values.garment = show.choice.garment;
     values.size = show.choice.size;
     values.fabric = show.choice.fabric;
   });
   const settings: Settings<typeof values> = {
     values,
     knobs: {
+      garment: { options: Object.keys(GARMENTS) as GarmentName[], live: true },
       size: { options: Object.keys(SIZES) as SizeName[], live: true },
       fabric: { options: Object.keys(FABRICS) as FabricName[], live: true },
       fan: { label: 'studio fan', min: 0, max: 6, step: 0.1 },
@@ -101,6 +109,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     },
     write(key) {
       if (key === 'sound') audio.set(values.sound);
+      if (key === 'garment') show.choose({ kind: 'garment', value: values.garment });
       if (key === 'size') show.choose({ kind: 'size', value: values.size });
       if (key === 'fabric') show.choose({ kind: 'fabric', value: values.fabric });
     },
@@ -114,11 +123,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   };
   const pointing: Pointing = {
     press(x, y) {
+      audio.wake();
       const tap = page.tapAt(x, y);
       if (!tap) return;
-      audio.wake();
       audio.tick();
-      if (tap.kind === 'bag') bag++;
       show.choose(tap);
     },
     drag(x, y, start) {
@@ -163,7 +171,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     pointing,
 
     frame(frame: Frame) {
-      page.lay(show.choice, bag);
+      page.lay(show.choice, show.bag, show.bare);
       frameUp();
       if (holding) {
         aim(...at);

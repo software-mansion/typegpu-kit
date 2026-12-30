@@ -6,15 +6,12 @@ import { vec3, type Vec3 } from 'math';
 import { d, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { createEar, type Audio } from './audio.ts';
 import { createBody } from './body.ts';
-import { createLoom, type Cloth } from './cloth.ts';
-import type { Orders } from './weave.ts';
 import type { createDrapes } from './drape.ts';
-import { CLOTH, COLOURS, FABRICS } from './fabrics.ts';
 import { GARMENTS, type GarmentName } from './garments.ts';
 import { createLimbs, MAX_TICKS } from './limbs.ts';
 import { groove, idle, lapels, mix, putOn, ramp, twirl, vogue } from './moves.ts';
 import { nearest } from './reach.ts';
-import { SIZES, type Choice, type SizeName, type Tap } from './page.ts';
+import type { SizeName, Tap } from './page.ts';
 import {
   act,
   createWearer,
@@ -27,84 +24,35 @@ import {
   type Act,
   type Pull,
 } from './wearer.ts';
+import { AWAY, createWardrobe, DRESSING, TO_BAG, type Hand } from './wardrobe.ts';
 
 /** Ticks a second, and the solver's steps in each. */
 export const TICK = 1 / 120;
 const SUBSTEPS = 5;
-/** Ticks a garment hangs before it is first seen. */
-const HANGING = 80;
 /** Seconds without a touch before nobody goes on with the show. */
 const PATIENCE = 6;
+/** Seconds the picture stands empty while a garment goes into the bag. */
+const BARE = 2.5;
 /** Seconds the reader can hold on before the cloth is pulled out of their hand. */
 const STAMINA = 3.4;
-/** How firmly necklines, waistbands and cuffs keep their place. */
-const HOLD = 0.09;
-/** Seconds to pull a garment on. */
-const DRESSING = 2.1;
-/** Metres above its place that a garment comes from. */
-const ABOVE = 2.1;
-/** Seconds the old garment lies on the floor, and how long it takes to be dragged away. */
-const LYING = 2.4;
-const DRAGGED = 1.5;
-/** Seconds until its bulk lands. */
-const LANDS = 0.5;
 /** Where the walk out of the picture ends. */
 const OUT = { x: 0.92, z: 1.15, turn: 0 };
-const OUT_TALL = { x: 0.1, z: 1.25, turn: -0.1 };
-
-interface Piece {
-  readonly name: GarmentName;
-  readonly cloth: Cloth;
-  readonly drawn: ReturnType<ReturnType<typeof createDrapes>['add']>;
-  state: 'away' | 'worn' | 'dropped';
-  /** Seconds in that state. */
-  age: number;
-  /** Seconds of dressing left. */
-  dressing: number;
-  /** The size as drawn, easing to the one chosen. */
-  girth: number;
-  length: number;
-  readonly where: Vec3;
-}
+const OUT_TALL = { x: 0, z: 1.95, turn: 0 };
 
 export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrapes>, audio: Audio) {
   const limbs = createLimbs(root, SUBSTEPS);
-  const loom = createLoom(root, limbs, TICK / SUBSTEPS);
   const body = createBody();
   const wearer = createWearer();
   const ear = createEar(audio);
-  const choice: Choice = { garment: 'dress', colour: 0, size: 'M', fabric: 'silk' };
+  const wardrobe = createWardrobe(root, limbs, TICK / SUBSTEPS, drapes, audio);
+  const { choice } = wardrobe;
 
-  const pieces = (Object.keys(GARMENTS) as GarmentName[]).map((name): Piece => {
-    const cloth = loom.sew(GARMENTS[name]());
-    return {
-      name,
-      cloth,
-      drawn: drapes.add(cloth),
-      state: name === choice.garment ? 'worn' : 'away',
-      age: 0,
-      dressing: 0,
-      girth: 1,
-      length: 1,
-      where: vec3.create(),
-    };
-  });
-  const pieceOf = (name: GarmentName) => pieces.find((piece) => piece.name === name)!;
-
-  /** Dresses a piece in the colour and cloth chosen. */
-  const dye = (piece: Piece) => {
-    const { outer, inner, trim, second } = COLOURS[piece.name][choice.colour]!;
-    const { hang, shine } = FABRICS[choice.fabric];
-    piece.cloth.fabric.write(hang);
-    piece.drawn.look.write({ ...shine, outer, inner, trim, second });
-  };
-  dye(pieceOf('dress'));
-
-  let warming = HANGING;
-  let time = 0;
+  let warm = false;
   let tall = false;
   let quiet = PATIENCE;
   let chapter = 0;
+  let bare = false;
+  let bag = 0;
   let changed: (() => void) | undefined;
   const out = () => (tall ? OUT_TALL : OUT);
 
@@ -113,32 +61,37 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
   let dragged = 0;
   const ray: cameras.CpuRay<Vec3> = { origin: vec3.create(), direction: vec3.create() };
 
-  /** Lets the garment worn fall, and pulls `name` on. */
-  const change = (name: GarmentName) => {
-    const old = pieceOf(choice.garment);
-    if (name === choice.garment && old.state === 'worn') return;
-    old.state = 'dropped';
-    old.age = 0;
-    vec3.set(old.where, wearer.pose.x, 0, wearer.pose.z);
-    choice.garment = name;
-    choice.colour = 0;
-    choice.fabric = CLOTH[name];
-    const next = pieceOf(name);
-    next.state = 'worn';
-    next.age = 0;
-    next.dressing = DRESSING + 0.35;
-    next.girth = SIZES[choice.size].girth;
-    next.length = SIZES[choice.size].length;
-    next.cloth.fit();
-    dye(next);
-    changed?.();
-  };
-  const changing = (name: GarmentName): Act =>
+  const pullingOn = (name: GarmentName, begin: () => void): Act =>
     act(
       DRESSING + 0.35,
-      (goal, u) => putOn(goal, ramp(0.14, 1, u) === 0 ? 0 : (u - 0.14) / 0.86),
-      () => change(name),
+      (goal, u) => putOn(goal, Math.max(0, (u - 0.14) / 0.86)),
+      () => {
+        begin();
+        wardrobe.wear(name);
+        changed?.();
+      },
     );
+  /** Lets what is worn fall, and pulls `name` on. */
+  const changing = (name: GarmentName) =>
+    pullingOn(name, () => {
+      if (name !== choice.garment) wardrobe.drop(wearer.pose, AWAY);
+    });
+  /** The garment worn goes into the bag, the picture stands empty, and nobody puts on another. */
+  const buying = (): Act[] => [
+    act(0.5, (goal) => putOn(goal, 0)),
+    act(
+      BARE,
+      (goal) => putOn(goal, 0),
+      () => {
+        wardrobe.drop(wearer.pose, TO_BAG);
+        bare = true;
+        bag++;
+        changed?.();
+      },
+    ),
+    pullingOn(choice.garment, () => (bare = false)),
+    ...thanks,
+  ];
   const sized = (size: SizeName, seconds: number): Act =>
     act(
       seconds,
@@ -159,6 +112,8 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
         changed?.();
       },
     );
+  /** Walks home first, if away. */
+  const homeward = () => (wearer.away ? [go(HOME, 1.4, true)] : []);
 
   /** What each garment is for, once it is out of the picture. */
   const turns: Record<GarmentName, () => Act[]> = {
@@ -175,15 +130,26 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
     ],
   };
   const outing = () => [
-    act(0.45, (goal) => idle(goal, 0)),
+    ...homeward(),
+    act(1.05, (goal, _u, t) => idle(goal, t * 0.8)),
     go(out(), 1.6),
     ...turns[choice.garment](),
     go(HOME, 1.45, true),
   ];
-  const fitting = () => [act(0.9, idle), sized('6XL', 2.2), sized('XS', 1.9), sized('M', 1.4)];
+  const fitting = () => [
+    ...homeward(),
+    act(0.9, idle),
+    sized('6XL', 2.2),
+    sized('XS', 1.9),
+    sized(choice.size, 1.4),
+  ];
   const swap = () => {
     const names = Object.keys(GARMENTS) as GarmentName[];
-    return [changing(names[(names.indexOf(choice.garment) + 1) % names.length]!), act(0.5, idle)];
+    return [
+      ...homeward(),
+      changing(names[(names.indexOf(choice.garment) + 1) % names.length]!),
+      act(0.5, idle),
+    ];
   };
   /** What nobody does with no one there. */
   const chapters: (() => Act[])[] = [outing, fitting, swap, outing, swap, outing, swap];
@@ -200,80 +166,15 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
     return vec3.set(from, from[0] + x, from[1], from[2] + z);
   };
 
-  const idleOrders = (): d.InferInput<typeof Orders> => ({
-    size: d.vec2f(1),
-    follow: 0,
-    hold: 0,
-    offset: d.vec3f(),
-    filled: 0,
-    wind: d.vec3f(),
-    grip: 0,
-    eye: d.vec3f(),
-    reach: 0,
-    along: d.vec3f(0, 0, -1),
-    tug: 0,
-    home: d.vec3f(),
-    hands: wearer.pose.hands,
-  });
-
-  const direct = (piece: Piece, dt: number, fan: number) => {
-    const orders = idleOrders();
-    const { girth, length } = SIZES[choice.size];
-    const by = 1 - Math.exp(-dt * 3.2);
-    if (piece.state === 'worn') {
-      piece.girth += (girth - piece.girth) * by;
-      piece.length += (length - piece.length) * by;
-    }
-    orders.size = d.vec2f(piece.girth, piece.length);
-    const gust = 0.75 + 0.35 * Math.sin(time * 2.3) + 0.2 * Math.sin(time * 5.1 + 1);
-    orders.wind = d.vec3f(fan * gust * 0.9, fan * gust * 0.35, -fan * gust * 0.5);
-
-    if (piece.state === 'worn') {
-      orders.hold = HOLD;
-      orders.filled = 1;
-      if (piece.dressing > 0) {
-        // Comes down over raised arms, then fills out with whoever is in it
-        const u = 1 - piece.dressing / DRESSING;
-        const down = ramp(0, 0.66, u);
-        orders.offset = d.vec3f(0, ABOVE * (1 - down) * (1 - down), 0);
-        orders.follow = mix(0.22, 0.012, ramp(0.35, 0.8, u)) * (1 - ramp(0.8, 0.96, u));
-        orders.filled = ramp(0.6, 0.84, u) * (1 + 0.07 * Math.sin(ramp(0.8, 1, u) * Math.PI));
-        orders.hold = HOLD * ramp(0.7, 0.9, u);
-        piece.dressing -= dt;
-      }
-      if (pull) {
-        orders.grip = 0.35 * ramp(0, 0.12, pull.age);
-        orders.eye = d.vec3f(...ray.origin);
-        orders.along = d.vec3f(...ray.direction);
-        orders.tug = tugAt(pull.age);
-        orders.home = d.vec3f(...outward(pull.home));
-      }
-    }
-    if (piece.state === 'dropped') {
-      // Nobody takes it by a sleeve and drags it off
-      const t = (piece.age - LYING) / DRAGGED;
-      if (t > 0) {
-        const at: Vec3 = [
-          piece.where[0] - 0.15 - 4.4 * t * t,
-          0.1 + 0.5 * ramp(0, 0.4, t),
-          piece.where[2] + 0.1,
-        ];
-        orders.grip = 0.3;
-        orders.eye = d.vec3f(...at);
-        orders.along = d.vec3f(0, 1, 0);
-        orders.reach = 0.001;
-      }
-      if (piece.age - dt <= LANDS && piece.age > LANDS) audio.fall();
-      if (piece.age - dt <= LYING && piece.age > LYING) {
-        orders.eye = d.vec3f(piece.where[0] - 0.2, 2, piece.where[2] + 0.1);
-        orders.along = d.vec3f(0, -1, 0);
-        piece.cloth.grab();
-      }
-      if (t > 1) piece.state = 'away';
-    }
-    piece.drawn.shown = piece.state !== 'away';
-    piece.cloth.orders.write(orders);
-  };
+  /** What the reader's hand does to the cloth. */
+  const hand = (): Hand | undefined =>
+    pull && {
+      grip: 0.35 * ramp(0, 0.12, pull.age),
+      eye: d.vec3f(...ray.origin),
+      along: d.vec3f(...ray.direction),
+      tug: tugAt(pull.age),
+      home: d.vec3f(...outward(pull.home)),
+    };
 
   const touch = () => {
     quiet = 0;
@@ -283,24 +184,35 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
   return {
     choice,
     ray,
+    /** Whether nobody has nothing on. */
+    get bare() {
+      return bare;
+    },
+    /** Garments in the bag. */
+    get bag() {
+      return bag;
+    },
 
     /** Calls `then` whenever the choice changes by itself. */
     onChange(then: () => void) {
       changed = then;
     },
-    dye: () => dye(pieceOf(choice.garment)),
 
     /** The reader chose something on the page. */
     choose(tap: Tap) {
       touch();
+      // Nothing to change while nobody has nothing on
+      if (bare) return;
       if (tap.kind === 'garment') {
-        if (tap.value !== choice.garment) wearer.perform([changing(tap.value)]);
+        if (tap.value === choice.garment) return;
+        wearer.home();
+        wearer.perform([changing(tap.value)], true);
         return;
       }
       if (tap.kind === 'colour') choice.colour = tap.value;
       else if (tap.kind === 'fabric') choice.fabric = tap.value;
       if (tap.kind === 'colour' || tap.kind === 'fabric') {
-        dye(pieceOf(choice.garment));
+        wardrobe.dye();
         wearer.home();
         wearer.perform([spin(1, 1.7, twirl)], true);
       }
@@ -309,7 +221,10 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
         wearer.home();
         wearer.perform([sized(tap.value, 1.7)], true);
       }
-      if (tap.kind === 'bag') wearer.perform(thanks);
+      if (tap.kind === 'bag' && wardrobe.worn) {
+        wearer.home();
+        wearer.perform(buying(), true);
+      }
       changed?.();
     },
 
@@ -317,14 +232,8 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
     hold(x: number) {
       touch();
       const at = vec3.create();
-      const near = nearest(
-        at,
-        body,
-        ray,
-        pieceOf(choice.garment).girth,
-        choice.garment === 'dress',
-      );
-      if (near < 0.035 && pieceOf(choice.garment).dressing <= 0) {
+      const { worn } = wardrobe;
+      if (worn && nearest(at, body, ray, worn.girth, worn.name === 'dress') < 0.035) {
         const taken = inward(at);
         pull = {
           taken,
@@ -333,7 +242,7 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
           before: vec3.clone(taken),
           age: 0,
         };
-        pieceOf(choice.garment).cloth.grab();
+        worn.cloth.grab();
         wearer.perform([]);
         return;
       }
@@ -373,7 +282,6 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
 
     /** Runs `ticks` ticks of the body and the cloth. */
     advance(pass: TgpuComputePass, ticks: number, dt: number, fan: number, narrow: boolean) {
-      time += dt;
       tall = narrow;
       quiet += dt;
       if (pull) {
@@ -392,7 +300,8 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
         body.pose(wearer.pose);
         limbs.write(body, k);
       }
-      if (warming) {
+      if (!warm) {
+        warm = true;
         body.pose(wearer.pose);
         for (let k = -1; k < MAX_TICKS; k++) limbs.write(body, k);
       }
@@ -401,20 +310,7 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
       if (pull) vec3.copy(pull.before, pull.now);
       audio.stir(ear(wearer.pose, dt) + hauled, choice.fabric);
 
-      for (const piece of pieces) {
-        piece.age += dt;
-        if (piece.state === 'away') {
-          piece.drawn.shown = false;
-          continue;
-        }
-        direct(piece, dt, fan);
-        for (let k = 0; k < (warming || 0); k++) piece.cloth.step(pass, 0);
-        // Dragged off, or smoothed by hand, cloth passes through itself, and so comes untangled
-        const loose = piece.state === 'dropped' ? piece.age > LYING : wearer.pose.hands > 0;
-        for (let k = 0; k < ticks; k++) piece.cloth.step(pass, k, !loose);
-        piece.cloth.settle(pass);
-      }
-      warming = 0;
+      wardrobe.advance(pass, wearer.pose, ticks, ticks * TICK, fan, hand());
     },
   };
 }

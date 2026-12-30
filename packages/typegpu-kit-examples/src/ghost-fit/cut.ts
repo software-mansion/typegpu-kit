@@ -10,7 +10,8 @@ export const DEGREES = Math.PI / 180;
 /** Columns across the front and the back. */
 export const FRONT = 40;
 /** Columns over each sleeve, and under each arm. */
-const [SLEEVE, UNDER] = [28, 8];
+export const SLEEVE = 28;
+const UNDER = 8;
 
 export const TORSO: readonly BoneName[] = ['pelvis', 'spine', 'chest'];
 const ARMS = {

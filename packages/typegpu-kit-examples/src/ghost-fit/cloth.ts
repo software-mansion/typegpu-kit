@@ -14,13 +14,15 @@ const PATCH = 0.014;
 const GRAVITY = 9.81;
 /** No point moves faster, in metres a second, however wild the drag. */
 const FASTEST = 9;
+/** Metres a second a point catches up with the fitting pose at most. */
+const CATCHING = 6;
+/** How firmly a smoothing hand brings cloth back to its cut. */
+const SMOOTHING = 0.012;
 /** Metres round the point grabbed that come along. */
 const HANDFUL = 0.075;
 /** Bits of a candidate's rank that name its point. */
 const POINT_BITS = 15;
 const POINT_MASK = 0x7fff;
-
-const Near = d.struct({ at: d.vec3f, id: d.u32 }).$name('Near');
 
 const byPoint = tgpu.computeFn({
   workgroupSize: [WORKGROUP],
@@ -51,15 +53,18 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
 
       const held = rest.edge.y;
       const holding = orders.hold * (0.4 + held * 0.6) * std.sign(held);
-      const follow = std.max(orders.follow, holding);
+      // Hands that smooth a skirt bring it back to how it was cut
+      const smoothed = orders.hands * std.saturate(rest.clear) * SMOOTHING;
+      const follow = std.max(std.max(orders.follow, holding), smoothed);
       if (follow > 0) {
         const fitted = worn(rest.worn.xyz, rest.bones, rest.weights) + orders.offset;
         const away = fitted - next;
         // The less firmly it is held the further it may stray, and in a size too large more so
         const stray = std.max((orders.size.x - 0.9) * 0.12, 0.002) / std.max(held, 0.01);
-        const slack = std.select(stray, d.f32(0), orders.follow > 0);
+        const slack = std.select(stray, d.f32(0), std.max(orders.follow, smoothed) > 0);
         const gap = std.length(away);
-        next += away * ((follow * std.max(gap - slack, 0)) / std.max(gap, 0.0001));
+        const by = std.min(follow * std.max(gap - slack, 0), CATCHING * step);
+        next += away * (by / std.max(gap, 0.0001));
       }
       const grip = taking.$.grips[i];
       if (grip.w > 0 && orders.grip > 0) {
@@ -215,14 +220,14 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
       low: d.vec3f(-1.3, -0.02, -1.2),
       size: d.vec3f(3.2, 2.2, 3.2),
       sight: 0.025,
-      item: Near,
+      item: d.u32,
       position: (i) => {
         'use gpu';
         return d.vec3f(cloth.$.points[i].xyz);
       },
       itemOf: (i) => {
         'use gpu';
-        return Near({ at: cloth.$.points[i].xyz, id: i });
+        return i;
       },
     },
   );
@@ -243,21 +248,22 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
       const near = d.ref(cells.around(at));
       while (cells.next(near)) {
         const other = cells.neighbour(near);
-        const away = at - other.at;
-        if (other.id === i || std.dot(away, away) > PATCH * PATCH + LAYER * LAYER) continue;
-        const out = motion.$.normals[other.id].xyz;
+        const beside = d.vec3f(cloth.$.points[other].xyz);
+        const away = at - beside;
+        if (other === i || std.dot(away, away) > PATCH * PATCH + LAYER * LAYER) continue;
+        const out = motion.$.normals[other].xyz;
         const over = std.dot(away, out);
         if (std.abs(over) >= layer || std.length(away - out * over) > PATCH) continue;
-        const beneath = cloth.$.rest[other.id].under;
+        const beneath = cloth.$.rest[other].under;
         let side = std.sign(over);
         if (beneath !== rest.under) {
           // Two pieces worn together keep their order, whichever side they are found on
           side = beneath - rest.under;
         } else {
           // Its own neighbours on the cutting table are no other layer, unless folded on to it
-          const beside = std.distance(rest.worn.xyz, cloth.$.rest[other.id].worn.xyz) < 0.02;
-          if (beside && std.dot(out, normal) > 0) continue;
-          if (std.any(std.eq(rest.around, d.vec4u(other.id)))) continue;
+          const sewn = std.distance(rest.worn.xyz, cloth.$.rest[other].worn.xyz) < 0.02;
+          if (sewn && std.dot(out, normal) > 0) continue;
+          if (std.any(std.eq(rest.around, d.vec4u(other)))) continue;
           // Lying in one plane and facing one way, it is the same sheet drawn together
           if (std.dot(out, normal) > 0.4 && std.abs(over) < layer * 0.4) continue;
         }
