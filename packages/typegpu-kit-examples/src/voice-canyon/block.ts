@@ -16,8 +16,8 @@ export const Look = d.struct({
   playing: d.f32,
   /** A press on the play button and on the chip, fading. */
   pressed: d.vec2f,
-  /** The playhead's place along x. */
-  head: d.f32,
+  /** Where the reply landed, and the seconds since. */
+  ring: d.vec3f,
 });
 
 /** The grid's triangles, which the rock and the water share. */

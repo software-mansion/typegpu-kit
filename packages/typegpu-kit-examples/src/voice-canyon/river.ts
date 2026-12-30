@@ -90,10 +90,19 @@ export function createRiver(
       );
       const ripple = ripplesAt(world.xz, flow.yz, 0.42);
       const small = ripplesAt(world.xz + 3, flow.yz, 0.9);
-      const deep = std.smoothstep(0.008, 0.09, flow.x);
+      const deep = std.smoothstep(0.02, 0.1, flow.x);
       const rough = (0.035 + std.min(speed, 2.5) * 0.11) * deep * std.saturate(0.03 / pixel);
       const chop = d.vec3f(ripple.y + small.x * 0.5, 0, ripple.w + small.y * 0.5) * rough;
-      const normal = std.normalize(smooth + chop);
+      // The reply's rings: the grid carries its wave, and this the finer ones round it
+      const landed = world.xz - block.look.$.ring.xy;
+      const age = block.look.$.ring.z;
+      const away = std.max(std.length(landed), 0.001);
+      const front =
+        std.smoothstep(0.02, -0.03, away - age * 0.62) * std.exp(-age * 1.5 - away * 1.2);
+      const rings = std.sin((away - age * 0.62) * 62) * front * std.step(age, 4);
+      const normal = std.normalize(
+        smooth + chop + d.vec3f(landed.x / away, 0, landed.y / away) * (rings * 0.5),
+      );
       const steep = 1 - std.smoothstep(0.45, 0.85, smooth.y);
 
       // Down to the bed, bent by the surface, and dimmed by the way there and back
@@ -115,13 +124,14 @@ export function createRiver(
       // Ripples gather the sun into a net on the bed
       const net = ripplesAt(bed.xz + 1.7, flow.yz * 0.8, 0.4);
       const caustic = std.pow(1 - std.saturate(std.abs(net.y + net.x * 0.4) * 1.6), 5);
-      const depth = std.smoothstep(0.004, 0.05, flow.x);
+      const depth = std.smoothstep(0.02, 0.07, flow.x);
       const dappled = light.falling(stone.normal, reach) * (0.85 + caustic * 1.5 * depth * reach.x);
       const kept = std.exp(ABSORB * -(way * 1.35));
       const white = light.falling(d.vec3f(0, 1, 0), reach);
       const silt = std.smoothstep(0.9, 2.6, speed) * 0.35;
       const body = std.mix(TEAL, MUD, silt) * white;
-      let color = stone.color * dappled * kept + body * (1 - std.exp(-way * 5.5)) * 0.75;
+      let color =
+        stone.color * dappled * kept + body * (1 - std.exp(-way * (1.2 + way * 34))) * 0.75;
 
       // The cliffs and the sky in the mirror
       const back = std.reflect(v * -1, normal);
@@ -148,7 +158,7 @@ export function createRiver(
       );
       const torn = std.mix(lace.y * 0.5 + lace.x * 0.3, comb.y * 0.75, steep) + 0.5;
       const amount = std.saturate(
-        flow.w * 0.86 + steep * std.smoothstep(0.004, 0.02, flow.x) * 0.55,
+        flow.w * 0.86 + steep * std.smoothstep(0.004, 0.02, flow.x) * 0.8,
       );
       const foam =
         std.smoothstep(1 - amount, 1.42 - amount, torn) * std.smoothstep(0, 0.012, flow.x);
@@ -158,10 +168,11 @@ export function createRiver(
       // Glints, and a bright line where the water meets the shore
       const h = std.normalize(v + light.sun.$.direction);
       const facet = std.saturate(std.dot(normal, h));
-      const glint = std.pow(facet, 420) * 9 + std.pow(facet, 60) * 0.35;
+      const glint =
+        std.pow(facet, 420) * 9 + std.pow(facet, 60) * 0.35 * std.smoothstep(0.01, 0.05, flow.x);
       const shore = 1 - std.smoothstep(SHORE, SHORE + 0.006, flow.x);
       color += light.sun.$.color * (glint * reach.x * (1 - foam));
-      color += white * (shore * 0.12);
+      color += white * (shore * 0.12 + std.max(rings, 0) * 0.55);
       return d.vec4f(color, 1);
     },
   });

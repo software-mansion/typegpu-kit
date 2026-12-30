@@ -5,6 +5,7 @@ import { randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { CELLS, FALLS, SIZE, uvOf, xAt } from './layout.ts';
 import type { Light } from './light.ts';
+import type { Rock } from './rock.ts';
 import type { Water } from './water.ts';
 
 const TRIES = 192;
@@ -15,8 +16,11 @@ const BOW = { band: 0.0062, strength: 0.6 };
 const Fall = d.struct({ x: d.f32, drop: d.f32 });
 const Air = d.struct({ time: d.f32, amount: d.f32, bow: d.f32 });
 
-export function createSpray(root: TgpuRoot, options: { step: number; water: Water; light: Light }) {
-  const { step, water, light } = options;
+export function createSpray(
+  root: TgpuRoot,
+  options: { step: number; water: Water; light: Light; rock: Rock },
+) {
+  const { step, water, light, rock } = options;
   const air = root.createUniform(Air);
   const falls = root.createReadonly(
     d.arrayOf(Fall, FALLS.length),
@@ -34,7 +38,8 @@ export function createSpray(root: TgpuRoot, options: { step: number; water: Wate
     shade: (puff, local, pixel) => {
       'use gpu';
       const age = puff.age / puff.life;
-      const soft = std.saturate(1 - std.length(local));
+      const wisp = rock.noise(local * 0.05 + puff.seed + d.vec2f(0, age * 0.03)).y;
+      const soft = std.saturate(1 - std.length(local) + wisp * 0.45);
       const alpha = soft * soft * puff.color.w * std.smoothstep(0, 0.15, age) * (1 - age);
       const eye = cameras.current.$.position;
       const ray = std.normalize(pixel.world - eye);
@@ -72,7 +77,7 @@ export function createSpray(root: TgpuRoot, options: { step: number; water: Wate
             flow.z * 0.2 + randf.normal(0, 0.12),
           ),
           life: 0.7 + randf.sample() * 1.1,
-          color: d.vec4f(1, 1, 1, 0.13),
+          color: d.vec4f(1, 1, 1, 0.06 + 0.07 * std.saturate(fall.drop * 1.4)),
           size: 0.12 + (0.1 + randf.sample() * 0.75) * std.sqrt(fall.drop),
           seed: randf.sample(),
         }),

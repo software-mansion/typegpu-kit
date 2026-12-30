@@ -96,7 +96,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const drop = createDrop(root);
   const puffs = clock.fixedStep({ step: 1 / 60 });
-  const spray = createSpray(root, { step: puffs.step, water, light });
+  const spray = createSpray(root, { step: puffs.step, water, light, rock });
 
   const scene = passes.create(root, {
     color: screen.color,
@@ -134,6 +134,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let lean = 0;
   let flash = 0;
   let splash = 0;
+  /** How much of the 2× flood runs, and a shake as it starts, and as the rock rises. */
+  let hurry = 0;
+  /** Seconds since the reply landed. */
+  let ring = 9;
+  let jolt = 0;
   let sunAt = -1;
 
   const audio = createAudio();
@@ -196,7 +201,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         pitch: shot.pitch,
         distance: shot.halfWidth / (Math.tan(FOV / 2) * aspect),
       });
-      view.goal.target = [...shot.target];
+      jolt *= Math.exp(-dt * 5);
+      const shake =
+        jolt + (show.rising && show.phase === 'playing' ? 0.45 * open * (1 - open) * 4 : 0);
+      const [tx, ty, tz] = shot.target;
+      view.goal.target = [
+        tx + Math.sin(frame.time * 71) * 0.045 * shake,
+        ty + Math.sin(frame.time * 93 + 1) * 0.06 * shake,
+        tz,
+      ];
       view.update(dt);
 
       // Light turns from the flat white of a screen to a low sun
@@ -227,6 +240,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const loud = loudnessAt(show.share);
       flash = Math.max(flash * Math.exp(-dt * 9), show.playing && loud > 0.86 ? 1 : 0);
       const weather = show.weather();
+      const fast = show.speed > 1 && show.playing ? 1 : 0;
+      if (fast > 0 && hurry < 0.02) jolt = 1;
+      hurry += (fast - hurry) * (1 - Math.exp(-dt * 6));
+      if (hurry < 1e-3) hurry = 0;
       const grown =
         show.phase === 'playing' || show.phase === 'ended'
           ? smooth((show.opened - 0.45) / 0.7) *
@@ -242,13 +259,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       });
       if (show.landed) {
         splash = 0.05;
+        ring = 0;
         audio.drop();
       }
       audio.hear({
         share: show.share,
         speaking: show.playing || show.held,
         fast: show.speed > 1,
-        water: Math.min((weather.spring * open) / 6, 1),
+        water: Math.min((weather.spring * open) / 2, 1),
         rain: Math.min(weather.rain * values.rain * 4, 1) * grown,
         rumble: show.rising ? 1 : 0,
       });
@@ -259,19 +277,20 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         springAt: d.vec2f(SPRING.x, spring.middle),
         spring: weather.spring * open,
         dropAt: d.vec2f(ANSWER.x, ANSWER.z),
-        drop: splash * 60,
-        gravity: 14,
+        drop: splash * 110,
+        gravity: 14 + 8 * hurry,
         thirst: show.phase === 'folding' || show.phase === 'flat' ? 0.9 : 0.004,
         time: frame.time,
         dt,
       });
       splash = Math.max(splash - dt, 0);
+      ring += dt;
 
       block.look.write({
         time: frame.time,
         playing: show.playing ? 1 : 0,
         pressed: d.vec2f(show.pressed[0], show.pressed[1]),
-        head: at[0],
+        ring: d.vec3f(ANSWER.x, ANSWER.z, ring),
       });
 
       const front = (x: number) => FLAT + (riverAt(x).lip + 0.27 - FLAT) * open;

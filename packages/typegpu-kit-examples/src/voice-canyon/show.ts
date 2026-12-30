@@ -126,11 +126,12 @@ export function createShow() {
       const wet = phase === 'playing' && opened > 0.5;
       const loud = loudnessAt(drawn);
       const rain = wet && (!paused || grabbed !== undefined) ? 0.06 + loud * 0.2 : 0;
-      const first = Math.exp(-(((opened - 1.15) / 0.55) ** 2)) * 4.5;
-      const flood = speed > 1 ? 4.2 : 1;
+      const first = Math.exp(-(((opened - 1.15) / 0.55) ** 2)) * 1.6;
+      const flood = speed > 1 ? 5.5 : 1;
       return {
         rain: rain * (speed > 1 ? 1.9 : 1),
-        spring: phase === 'playing' && opened > 0.35 ? (paused ? 0.7 : 1.3 * flood) + first : 0.25,
+        spring:
+          phase === 'playing' && opened > 0.35 ? (paused ? 0.25 : 0.46 * flood) + first : 0.08,
       };
     },
 

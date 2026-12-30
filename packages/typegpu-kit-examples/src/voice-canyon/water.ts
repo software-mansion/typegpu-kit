@@ -30,12 +30,14 @@ export const Weather = d.struct({
 const Memory = d.vec4f;
 
 const RAIN_RADIUS = 0.42;
-const SPRING_RADIUS = 0.12;
+const SPRING_RADIUS = 0.2;
 const DROP_RADIUS = 0.08;
 /** Friction of the bed, and the share of it that falls off with depth. */
-const DRAG = { still: 0.25, bed: 0.03 };
+const DRAG = { still: 0.7, bed: 0.03 };
 /** The fastest water goes, in units a second. */
 const FASTEST = 5;
+/** Waves run no faster than on water this deep, so a step stays stable under any flood. */
+const DEEPEST = 0.32;
 
 export function createWater(root: TgpuRoot, relief: Relief) {
   const { ground } = relief;
@@ -82,7 +84,9 @@ export function createWater(root: TgpuRoot, relief: Relief) {
     const drop =
       d.vec4f(level) -
       d.vec4f(levelAt(x - 1, z), levelAt(x + 1, z), levelAt(x, z - 1), levelAt(x, z + 1));
-    const pushed = (std.min(drop, d.vec4f(held * 3)) * (weather.$.gravity * held * STEP)) / CELL;
+    const pushed =
+      (std.min(drop, d.vec4f(held * 3)) * (weather.$.gravity * std.min(held, DEEPEST) * STEP)) /
+      CELL;
     const speed = std.length(flux.$[index].xz - flux.$[index].yw) / std.max(held, 0.004);
     const drag = 1 + STEP * (DRAG.still + (DRAG.bed * speed) / std.max(held, 0.006));
     let out = std.max((flux.$[index] + pushed) / drag, d.vec4f());
