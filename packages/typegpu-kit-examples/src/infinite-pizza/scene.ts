@@ -14,11 +14,11 @@ import { createView } from './view.ts';
 
 const HDR = 'rgba16float';
 /** Half a cut's width at rest, and what a fast drag adds, in hyperbolic length. */
-const CUT = 0.016;
-const PULLED_OPEN = 0.065;
+const CUT = 0.012;
+const PULLED_OPEN = 0.055;
 /** Seconds between slices taken by nobody in particular, and until the first. */
-const HELPING = 3.4;
-const FIRST = 1.1;
+const HELPING = 2.7;
+const FIRST = 0.45;
 /** Seconds a hole takes to bake over. */
 const BAKING = 1.6;
 
@@ -158,7 +158,7 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
         if (untilNext <= 0) {
           // Round the middle, a different way each time
           const angle = 2.2 + turn * 2.4;
-          untilNext = take([Math.cos(angle) * 0.36, Math.sin(angle) * 0.36]) ? HELPING : 0.2;
+          untilNext = take([Math.cos(angle) * 0.3, Math.sin(angle) * 0.3]) ? HELPING : 0.2;
           turn++;
         }
       }
@@ -166,7 +166,7 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
       pulls.update(dt, move);
       for (const h of holes) h.age += dt;
       const goal = Math.max(view.pace - 0.14, 0) * PULLED_OPEN * values.stretch;
-      open += (goal - open) * (1 - Math.exp(-dt * (goal > open ? 14 : 5)));
+      open += (goal - open) * (1 - Math.exp(-dt * (goal > open ? 14 : 9)));
 
       pizza.frame.write({
         centre: bill.centre,

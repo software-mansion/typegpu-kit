@@ -128,7 +128,7 @@ export const slice = (spot: d.Infer<typeof Spot>, foot: number, inner: number) =
   tint = std.mix(tint, SAUCE, std.smoothstep(-0.2, -0.52, melt) * 0.85);
   // Blisters brown where the cheese stands highest
   tint = std.mix(tint, TOASTED, std.smoothstep(0.22, 0.5, fine.x + broad.x * 0.35) * 0.8);
-  tint = std.mix(SAUCE, tint, std.smoothstep(0.015, 0.085, inner + grain * 0.03));
+  tint = std.mix(SAUCE, tint, std.smoothstep(0, 0.055, inner + grain * 0.03));
   let look = Look({
     color: tint * (1 + grain * 0.12),
     slope: broad.yz * 0.32 + fine.yz * 0.26,
@@ -149,7 +149,7 @@ export const slice = (spot: d.Infer<typeof Spot>, foot: number, inner: number) =
       look = pepperoni(look, offset(spot.at, SIDES.$[i]), foot, grain * 1.4 + fine.x);
     }
   }
-  const small = std.smoothstep(0.07, 0.3, foot);
+  const small = std.smoothstep(0.045, 0.2, foot);
   look.color = std.mix(look.color, FAR_AWAY, small);
   look.slope *= 1 - small;
   look.gloss *= 1 - small * 0.8;

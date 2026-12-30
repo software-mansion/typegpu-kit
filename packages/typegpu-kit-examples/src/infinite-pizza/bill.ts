@@ -92,8 +92,8 @@ export function createBill(root: TgpuRoot, font: Font, surface: Surface) {
     const big = em * 0.95;
     write(SLICES, 'slices.', left + big * 2.18, top, em);
     write(PRICE, '$0.00 each.', left, top + em * 1.12, em);
-    const small = em * 0.72;
-    const base = top + em * 2.45;
+    const small = em * 0.9;
+    const base = top + em * 2.55;
     const sign = small * 0.6;
     let x = left + sign * 2.25;
     const line = eaten > 0 ? `- ${eaten} =` : '';

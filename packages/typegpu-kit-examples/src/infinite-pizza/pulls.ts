@@ -13,13 +13,13 @@ import {
 } from './plane.ts';
 
 /** Slices in the air at once, and cheese strings from each. */
-export const PULLS = 3;
+export const PULLS = 5;
 export const STRINGS = 9;
 /** Seconds a slice hangs by its cheese, and in all. */
 const SNAP = 1.5;
 const LIFE = 2.6;
 /** How far the slice's inside reaches on screen once lifted, in disk radii. */
-const SIZE = 0.36;
+const SIZE = 0.4;
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const smooth = (t: number) => {
