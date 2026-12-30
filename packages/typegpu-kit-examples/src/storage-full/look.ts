@@ -8,7 +8,6 @@ import {
   KINDS,
   localOf,
   OTHER,
-  PACKED,
   PHOTO,
   SCREENSHOT,
   sdCase,
@@ -59,6 +58,8 @@ export const View = d.struct({
   gaze: d.vec2f,
   /** How open its eyes are. */
   open: d.f32,
+  /** How far its mouth falls open, from 0 to 1. */
+  awe: d.f32,
   gloss: d.f32,
   /** Turn and shake of the case. */
   tilt: d.f32,
@@ -124,9 +125,10 @@ export function createLook(root: TgpuRoot, packing: Packing) {
   const view = root.createUniform(View);
   const { step, items, hand } = packing;
 
+  /** Direction away from a file, taken wide so the corners of its outline round off inside it. */
   const slopeOf = (index: number, point: d.v2f) => {
     'use gpu';
-    const e = 0.0025;
+    const e = std.clamp(items.$[index].size * 0.34, 0.003, 0.06);
     const time = step.$.time;
     return (
       d.vec2f(
@@ -139,32 +141,56 @@ export function createLook(root: TgpuRoot, packing: Packing) {
     );
   };
 
-  /** Lights a plump surface: a soft key, sky from above, a window's reflection and a warm bounce. */
-  const plump = (base: d.v3f, normal: d.v3f, gloss: number) => {
+  /** Lights a plump surface, whose gloss may lean its own way, as `shine`: a soft key, sky from above, a window's reflection and a warm bounce. */
+  const plump = (base: d.v3f, normal: d.v3f, shine: d.v3f, gloss: number) => {
     'use gpu';
     const key = std.saturate(std.dot(normal, LIGHT) * 0.62 + 0.38);
     // Shade keeps the hue, as light through soft plastic does
     const shade = std.mix(base * base * 0.55 + base * 0.12, base * 1.06, key);
     const half = std.normalize(LIGHT + d.vec3f(0, 0, 1));
-    const spot = std.pow(std.saturate(std.dot(normal, half)), 70);
+    const spot = std.pow(std.saturate(std.dot(shine, half)), 70);
     const bounce = d.vec3f(1, 0.92, 0.85) * std.saturate(normal.y) * (1 - normal.z) * 0.16;
     // A softbox overhead, seen where the surface leans towards it
-    const box = d.vec2f(normal.x + 0.3, normal.y + 0.52);
+    const box = d.vec2f(shine.x + 0.3, shine.y + 0.52);
     const window = std.smoothstep(0.05, 0, sdRoundedBox2d(box, d.vec2f(0.17, 0.09), 0.05));
     const rim = std.pow(1 - normal.z, 3) * 0.12;
     return shade + bounce + (spot * 0.35 + window * 0.62 + rim) * gloss;
   };
 
-  /** A file's colour at a point `inside` its outline by that much, which leans `out` there. */
-  const skin = (index: number, point: d.v2f, inside: number, out: d.v2f, pixel: number) => {
+  const tube = (base: d.v3f, normal: d.v3f, gloss: number) => {
+    'use gpu';
+    return plump(base, normal, normal, gloss);
+  };
+
+  const raised = (tilt: d.v2f) => {
+    'use gpu';
+    const held = tilt * std.min(1, 0.95 / std.max(std.length(tilt), 1e-4));
+    return d.vec3f(held, std.sqrt(1 - std.dot(held, held)));
+  };
+
+  /**
+   * A file's colour at a point `own` inside its outline, which leans `out` there, and `contact`
+   * inside the seam with what presses on it, which leans `pressed`.
+   */
+  const skin = (
+    index: number,
+    point: d.v2f,
+    own: number,
+    out: d.v2f,
+    contact: number,
+    pressed: d.v2f,
+    pixel: number,
+  ) => {
     'use gpu';
     const kind = items.$[index].kind;
     const size = items.$[index].size;
     const seed = items.$[index].seed;
-    const round = std.clamp(size * 0.62, 0.012, 0.13);
-    const lean = 1 - std.saturate(inside / round);
-    const tilt = out * lean * 0.94;
-    const normal = d.vec3f(tilt, std.sqrt(std.max(1 - std.dot(tilt, tilt), 0.02)));
+    const round = std.clamp(size * 0.62, 0.012, 0.2);
+    const lean = out * (1 - std.saturate(own / round));
+    const pinch = 1 - std.saturate(contact / std.min(round * 0.55, 0.055));
+    const normal = raised(lean * 0.94 + pressed * pinch * pinch * 0.6);
+    const shine = raised(lean * 0.94);
+    const inside = std.min(own, contact);
     let base = COLORS.$[kind] * (0.93 + 0.14 * seed);
     let gloss = d.f32(view.$.gloss);
     const w = pixel / size;
@@ -183,14 +209,14 @@ export function createLook(root: TgpuRoot, packing: Packing) {
       base = std.mix(base, INK * 0.4, black);
       base = std.mix(base, WHITE, glint);
       const mouth = d.vec2f(q.x, q.y - 0.3);
-      base = std.mix(base, INK * 0.6, cover(sdRoundedBox2d(mouth, d.vec2f(0.12, 0.025), 0.025), w));
+      base = std.mix(base, INK * 0.6, cover(sdRoundedBox2d(mouth, std.mix(d.vec2f(0.12, 0.025), d.vec2f(0.085, 0.11), view.$.awe), 0.025 + view.$.awe * 0.055), w));
       gloss *= 1 - white * 0.8;
     } else {
       const mark = glyph(localOf(items.$[index], point), kind, seed, w);
       base = std.mix(base, WHITE, mark * 0.93);
     }
     const seam = std.smoothstep(-0.1, 0.42, inside / round);
-    return plump(base, normal, gloss) * std.mix(0.42, 1, seam);
+    return plump(base, normal, shine, gloss) * std.mix(0.42, 1, seam);
   };
 
   /** The case with everything in it, over the page. */
@@ -207,7 +233,7 @@ export function createLook(root: TgpuRoot, packing: Packing) {
     const grip = point + d.vec2f(0, bag.half.y * (1 + bag.bulge) + RIM + 0.05);
     const ring = std.abs(sdRoundedBox2d(grip, d.vec2f(0.27, 0.09), 0.075)) - 0.028;
     const ringLean = std.clamp(grip.y * 6, -0.7, 0.7);
-    const leather = plump(SHELL * 0.62, std.normalize(d.vec3f(0, ringLean, 0.8)), d.f32(0.6));
+    const leather = tube(SHELL * 0.62, std.normalize(d.vec3f(0, ringLean, 0.8)), d.f32(0.6));
     color = std.mix(color, leather, cover(ring, pixel));
 
     if (wall < RIM + pixel) {
@@ -220,19 +246,18 @@ export function createLook(root: TgpuRoot, packing: Packing) {
         (2 * e);
       // The rim is half a tube, with a zip's teeth along its inside
       const across = std.clamp((wall / RIM) * 2 - 1, -0.96, 0.96);
-      const tube = d.vec3f(out * across, std.sqrt(1 - across * across));
-      const rim = plump(SHELL, tube, d.f32(1));
+      const arch = d.vec3f(out * across, std.sqrt(1 - across * across));
+      const rim = tube(SHELL, arch, d.f32(1));
       color = std.mix(color, rim, cover(wall - RIM, pixel));
 
       // Latches on the front
       const latch = d.vec2f(std.abs(point.x) - bag.half.x * 0.56, wall - RIM * 0.55);
       const side = std.step(0, -point.y) * std.step(std.abs(latch.x), 0.2);
-      const plate = sdRoundedBox2d(latch, d.vec2f(0.085, 0.05), 0.022);
-      const metal = plump(
-        BRASS,
-        std.normalize(d.vec3f(0, latch.y * -9, 1)),
-        d.f32(1),
-      );
+      const plate = sdRoundedBox2d(latch, d.vec2f(0.085, 0.056), 0.024);
+      const press = std.normalize(d.vec3f(latch.x * 3, latch.y * 13, 1));
+      const slot = sdRoundedBox2d(latch, d.vec2f(0.012, 0.024), 0.01);
+      const metal = std.mix(tube(BRASS, press, d.f32(1)), INK, cover(slot, pixel));
+      color *= std.mix(1, std.smoothstep(-0.01, 0.03, plate), 0.55 * side);
       color = std.mix(color, metal, cover(plate, pixel) * side);
 
       // Quilted lining, darker under the rim
@@ -244,24 +269,20 @@ export function createLook(root: TgpuRoot, packing: Packing) {
       color = std.mix(color, cloth, cover(wall, pixel));
     }
 
-    const near = packing.nearest(point, 1);
+    const near = packing.nearest(point);
     if (near.a !== NONE) {
-      const packed = items.$[near.a].state === PACKED;
       const own = step.$.swell - near.da;
-      const shared = (near.db - near.da) * 0.5;
-      let inside = std.min(own, shared);
-      const edge = std.saturate((own - shared) / 0.012 + 0.5);
-      let out = slopeOf(near.a, point);
-      if (near.b !== NONE && edge > 0) {
-        out = std.mix(out, (out - slopeOf(near.b, point)) * 0.5, edge);
-      }
-      if (packed) inside = std.min(inside, -wall);
+      const contact = std.min((near.db - near.da) * 0.5, -wall);
+      const inside = std.min(own, contact);
       if (inside > -pixel) {
-        out /= std.max(std.length(out), 0.6);
-        color = std.mix(color, skin(near.a, point, inside, out, pixel), cover(-inside, pixel));
+        const out = slopeOf(near.a, point);
+        let pressed = d.vec2f(out);
+        if (near.b !== NONE) pressed = (out - slopeOf(near.b, point)) * 0.5;
+        const top = skin(near.a, point, own, out, contact, pressed, pixel);
+        color = std.mix(color, top, cover(-inside, pixel));
       }
       if (inside < pixel * 0.5 && wall < 0) {
-        const cast = packing.nearest(point - d.vec2f(0.012, 0.022), 0);
+        const cast = packing.nearest(point - d.vec2f(0.012, 0.022));
         const dark = 1 - std.smoothstep(-0.012, 0.03, cast.da);
         const tone = std.mix(WHITE, d.vec3f(0.5, 0.33, 0.33), dark * cover(inside, pixel));
         color *= tone;
@@ -285,12 +306,13 @@ export function createLook(root: TgpuRoot, packing: Packing) {
         const part = view.$.shares[k >>> 2][k & 3];
         if (share >= 0 && share < part) {
           fill = d.vec3f(COLORS.$[k]);
-          gap = std.min(share, part - share) * bar.z * 2;
+          gap = std.min(std.select(d.f32(9), share * bar.z * 2, k > 0), (part - share) * bar.z * 2);
+          if (at.x > bar.x + bar.z - 4) gap = 9;
         }
         share -= part;
       }
       const lean = std.clamp((at.y - bar.y) / bar.w, -0.95, 0.95);
-      const lit = plump(fill, d.vec3f(0, lean, std.sqrt(1 - lean * lean)), 0.7);
+      const lit = tube(fill, d.vec3f(0, lean, std.sqrt(1 - lean * lean)), 0.7);
       const cut = std.mix(WHITE, lit, std.smoothstep(0.4, 1.6, gap));
       color = std.mix(color, cut, cover(track, 1));
     }
@@ -304,30 +326,63 @@ export function createLook(root: TgpuRoot, packing: Packing) {
     return std.mix(color, blue, cover(pill, 1));
   };
 
-  const pixelOf = (corner: d.Infer<typeof passes.ScreenVertex>) => {
+  /** A page point in the case's frame, which turns and shakes. */
+  const pointOf = (at: d.v2f, pixel: number) => {
     'use gpu';
-    const position = corner.uv * view.$.size;
-    const pixel = 1 / view.$.scale;
     const c = std.cos(view.$.tilt);
     const s = std.sin(view.$.tilt);
-    const away = (position - view.$.centre) * pixel - view.$.shake;
-    const point = d.vec2f(c * away.x + s * away.y, c * away.y - s * away.x);
-    let color = suitcase(page(position), point, pixel);
+    const away = (at - view.$.centre) * pixel - view.$.shake;
+    return d.vec2f(c * away.x + s * away.y, c * away.y - s * away.x);
+  };
 
-    const held = hand.$[0];
-    if (held !== NONE) {
-      const time = step.$.time;
-      const drop = sdItem(items.$[held], point - d.vec2f(0.05, 0.1), time);
-      color *= std.mix(d.vec3f(0.5, 0.45, 0.55), WHITE, std.smoothstep(-0.08, 0.09, drop));
-      const distance = sdItem(items.$[held], point, time);
-      if (distance < pixel) {
-        const out = slopeOf(held, point);
-        const top = skin(held, point, -distance, out, pixel);
-        color = std.mix(color, top, cover(distance, pixel));
-      }
-    }
+  const pixelOf = (corner: d.Infer<typeof passes.ScreenVertex>) => {
+    'use gpu';
+    const at = corner.uv * view.$.size;
+    const pixel = 1 / view.$.scale;
+    const color = suitcase(page(at), pointOf(at, pixel), pixel);
     return d.vec4f(linearToSrgb(std.saturate(color)), 1);
   };
 
-  return { view, drawing: passes.drawing({ ...passes.fullScreen, pixelOf, only: 'color' }) };
+  /** Files in the air or in the hand, over the words, with their shadows, premultiplied. */
+  const airOf = (corner: d.Infer<typeof passes.ScreenVertex>) => {
+    'use gpu';
+    const pixel = 1 / view.$.scale;
+    const point = pointOf(corner.uv * view.$.size, pixel);
+    let index = hand.$[0];
+    let distance = d.f32(9);
+    let drop = d.f32(9);
+    if (index !== NONE) {
+      distance = sdItem(items.$[index], point, step.$.time);
+      drop = sdItem(items.$[index], point - d.vec2f(0.06, 0.12), step.$.time);
+    }
+    if (distance > pixel) {
+      const over = packing.topmost(point, pixel);
+      if (over.a !== NONE) {
+        index = over.a;
+        distance = over.da;
+      }
+    }
+    const under = packing.topmost(point - d.vec2f(0.04, 0.09), 0.05);
+    drop = std.min(drop, under.da);
+    const dark = (1 - std.smoothstep(-0.07, 0.05, drop)) * 0.34;
+    const shadow = d.vec4f(d.vec3f(0.09, 0.07, 0.2) * dark, dark);
+    if (index === NONE || distance > pixel) return shadow;
+    const top = skin(index, point, -distance, slopeOf(index, point), d.f32(9), d.vec2f(), pixel);
+    const alpha = cover(distance, pixel);
+    return d.vec4f(linearToSrgb(std.saturate(top)) * alpha, alpha) + shadow * (1 - alpha);
+  };
+
+  return {
+    view,
+    drawing: passes.drawing({ ...passes.fullScreen, pixelOf, only: 'color' }),
+    air: passes.drawing({
+      ...passes.fullScreen,
+      pixelOf: airOf,
+      only: 'color',
+      blend: {
+        color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
+        alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
+      },
+    }),
+  };
 }

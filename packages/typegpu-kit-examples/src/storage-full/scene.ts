@@ -2,16 +2,17 @@ import { clock, passes, text, type Frame, type Scope, type Surface } from '@type
 import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
+import { createAudio } from './audio.ts';
 import { KINDS } from './files.ts';
 import { createLook, RIM } from './look.ts';
 import { createPacking } from './packing.ts';
-import { createStory, SWEEP } from './story.ts';
+import { createStory, LAST, SWEEP, type Scene } from './story.ts';
 
 const STEP = 1 / 60;
 /** Steps before the first frame, which opens on a case already filling. */
-const HEAD_START = 70;
+const HEAD_START = 45;
 /** Room between the case and the screen's sides, as a share of its width. */
-const FILLED = 0.95;
+const FILLED = 0.93;
 const INK = d.vec4f(0.07, 0.11, 0.22, 1);
 const SOFT = d.vec4f(0.27, 0.35, 0.52, 1);
 const [TITLE, SHARE, STATUS, FREE] = [0, 1, 2, 3];
@@ -29,9 +30,15 @@ const percent = (share: number) => {
   return value >= 90 ? `${value.toFixed(1)}%` : `${value.toFixed(0)}%`;
 };
 
+const headline = (scene: Scene, share: number) => {
+  if ((scene === 'burst' || scene === 'alone') && share < 0.5) return 'Storage almost empty';
+  return share >= 1 ? 'Storage full' : 'Storage almost full';
+};
+
 /** A settings page whose storage is a suitcase: files pack into its last gap, then one more comes. */
 export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
-  const values = { pace: 1, gloss: 1 };
+  const values = { pace: 1, gloss: 1, sound: true };
+  const audio = root.add(createAudio({ on: () => values.sound }));
   const sim = clock.fixedStep({ step: STEP });
   const packing = createPacking(root);
   const look = createLook(root, packing);
@@ -42,7 +49,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     place: text.screen,
   });
   const screen = passes.create(root, { color: surface });
-  screen.add(look.drawing, words.drawing);
+  screen.add(look.drawing, words.drawing, look.air);
+  const settled = [look.drawing, words.drawing];
   await root.compile();
 
   const page = {
@@ -59,7 +67,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let pointer = d.vec2f(0, 0.3);
   let hovering = false;
   let pressed = 0;
+  let heard = 0;
+  let creaked = 0;
   let started = false;
+  /** Seconds left in which a thrown file may still fall. */
+  let falling = 0;
   const sizes = { title: 1, share: 1, status: 1, free: 1 };
 
   const write = (label: number, value: string, em: number, align: 'left' | 'right' | 'center') => {
@@ -75,7 +87,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const tall = height > width * 1.1;
     const u = tall ? Math.min(width / 390, height / 700) : Math.min(width / 1280, height / 800);
     const edge = (tall ? 20 : 46) * u;
-    const head = (tall ? 226 : 168) * u;
+    const head = (tall ? 224 : 168) * u;
     page.half = tall ? d.vec2f(0.92, 1.42) : d.vec2f(1.75, 0.74);
     const { half } = page;
     const room = height - head - (tall ? 24 : 26) * u;
@@ -93,10 +105,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     sizes.status = ((tall ? 15 : 20) * u) / ratio;
     sizes.free = ((tall ? 14 : 17) * u) / ratio;
     const pill = tall
-      ? d.vec4f(width - edge - 66 * u, 112 * u, 66 * u, 19 * u)
+      ? d.vec4f(width - edge - 59 * u, 151 * u, 59 * u, 17 * u)
       : d.vec4f(edge + 82 * u, 100 * u, 82 * u, 20 * u);
     page.button = pill;
-    const barY = (tall ? 182 : 146) * u;
+    const barY = (tall ? 190 : 146) * u;
     const place = (x: number, y: number, color: d.v4f) => ({ position: d.vec3f(x, y, 0), color });
     words.labels.patch({
       [TITLE]: place(edge, (tall ? 42 : 48) * u, INK),
@@ -139,6 +151,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       hovering = false;
     },
     press(x, y) {
+      audio.wake();
       if (onButton(x, y)) {
         pressed = 1;
         story.tidy();
@@ -151,6 +164,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     drag(x, y, start) {
       const point = worldAt(x, y);
       pointer = point;
+      if (start) audio.wake();
       if (start) story.grab(point);
       else story.carry(point);
     },
@@ -164,6 +178,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     knobs: {
       pace: { label: 'packing speed', min: 0.3, max: 2, step: 0.05 },
       gloss: { min: 0, max: 1.5, step: 0.05 },
+      sound: {},
     },
     readouts: { 'filled (measured)': () => percent(share) },
   };
@@ -174,6 +189,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
     frame(frame: Frame) {
       layout();
+      const { state } = story;
       const steps = sim.update(frame.dt);
       const counts = packing.counts.take();
       if (counts && counts[0]! > 0) {
@@ -181,9 +197,19 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         shares = Float32Array.from({ length: KINDS.length }, (_, k) => counts[2 + k]! / counts[0]!);
       }
 
-      const { state } = story;
       const runs = started ? Math.min(steps, 2) : HEAD_START;
+      const before = story.scene;
       if (steps > 0) story.update(steps * STEP, share);
+      if (story.scene !== before) {
+        if (story.scene === 'full' && before === 'last') audio.done();
+        if (story.scene === 'burst') audio.burst();
+      }
+      if (story.scene === 'fill' && state.births > 0 && share - heard > 0.0015) audio.pop(share);
+      if (story.scene === 'press' && sim.time - creaked > 0.13) {
+        creaked = sim.time;
+        audio.creak(state.over);
+      }
+      heard = share;
       if (runs > 0) {
         story.take();
         packing.step.patch({
@@ -191,7 +217,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           hand: state.hand,
           time: sim.time,
           dt: STEP,
-          gap: started ? state.gap : 0.045,
+          last: d.vec3f(LAST.x, LAST.y, state.last),
+          gap: started ? state.gap : 0.08,
           swell: state.swell,
           growth: started ? 1 : 2,
           order: state.order,
@@ -204,20 +231,23 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         for (let i = 0; i < (once ? 1 : runs); i++) packing.advance(compute);
         compute.end();
         packing.capture(frame);
-        state.sweep = SWEEP.none;
         started = true;
       }
 
+      falling = story.holding || state.sweep !== SWEEP.none ? 2.4 : falling - frame.dt;
+      if (runs > 0) state.sweep = SWEEP.none;
       pressed *= Math.exp(-frame.dt * 7);
       const time = sim.time;
       const wander = d.vec2f(Math.sin(time * 1.3) * 1.2, Math.sin(time * 0.9 + 1) * 0.6);
       let gaze = story.scene === 'arrive' || story.scene === 'press' ? state.hand : wander;
+      if (story.waiting) gaze = d.vec2f(LAST.x, LAST.y);
       if (hovering || story.holding) gaze = pointer;
       const { shake } = state;
       look.view.patch({
         pressed,
         gaze,
         open: state.open,
+        awe: state.awe,
         gloss: values.gloss,
         tilt: Math.sin(time * 71) * 0.006 * shake,
         shake: d.vec2f(Math.sin(time * 83) * 0.012 * shake, Math.sin(time * 97) * 0.01 * shake),
@@ -227,15 +257,18 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         ],
       });
 
-      const full = story.scene === 'full' || story.scene === 'arrive' || story.scene === 'press';
-      const shown = full && share > 0.98 ? 1 : share;
-      write(TITLE, shown >= 1 ? 'Storage full' : 'Storage almost full', sizes.title, 'left');
+      const { scene } = story;
+      const full = scene === 'full' || scene === 'press';
+      const shown = full && state.over > 0.01 ? 1 : share;
+      write(TITLE, headline(scene, shown), sizes.title, 'left');
       const over = state.over > 0.03 ? `${(100 + state.over * 13).toFixed(0)}%` : percent(shown);
-      write(SHARE, over, sizes.share, page.height > page.width * 1.1 ? 'left' : 'right');
+      write(SHARE, share > 0 ? over : '', sizes.share, page.height > page.width * 1.1 ? 'left' : 'right');
       write(STATUS, state.status, sizes.status, 'left');
       write(FREE, 'Free up space', sizes.free, 'center');
 
-      screen.record(frame);
+      // Nothing is in the air in most frames
+      const airborne = story.holding || !['fill', 'last', 'full'].includes(story.scene);
+      screen.record(frame, airborne || falling > 0 ? {} : { drawings: settled });
     },
   };
 }

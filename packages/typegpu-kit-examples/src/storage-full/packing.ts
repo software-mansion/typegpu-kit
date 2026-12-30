@@ -7,6 +7,7 @@ import {
   HELD,
   Item,
   KINDS,
+  LIKE,
   OTHER,
   PACKED,
   PHOTO,
@@ -57,7 +58,9 @@ export const Step = d.struct({
   /** How far every file swells over its outline to close what no file fits. */
   swell: d.f32,
   growth: d.f32,
-  /** 1 takes the file under the hand, 2 brings a new photo, 3 lets go, 4 adds a file there. */
+  /** Centre and radius of the one gap kept open for the last file, or a radius of 0. */
+  last: d.vec3f,
+  /** 1 takes the file under the hand, 2 brings a new photo, 3 lets go, 4 adds a file there, 5 a heart. */
   order: d.u32,
   /** 1 throws every file but the first out of the case, 2 deletes a few of the smallest. */
   sweep: d.u32,
@@ -92,21 +95,26 @@ export function createPacking(root: TgpuRoot) {
   const listed = tiles.as('readonly');
   const holding = hand.as('mutable');
 
-  /** The two files whose outlines are nearest to a point, over its tile's list. */
-  const nearest = (point: d.v2f, thrown: number) => {
+  /** Where the list of the tile under a point starts. */
+  const listAt = (point: d.v2f) => {
     'use gpu';
     const at = std.clamp(
       d.vec2i(std.floor((point - step.$.tileOrigin) / step.$.tile)),
       d.vec2i(0),
       d.vec2i(step.$.tileCount) - 1,
     );
-    const from = (d.u32(at.y) * step.$.tileCount.x + d.u32(at.x)) * LISTED;
+    return (d.u32(at.y) * step.$.tileCount.x + d.u32(at.x)) * LISTED;
+  };
+
+  /** The two packed files whose outlines are nearest to a point. */
+  const nearest = (point: d.v2f) => {
+    'use gpu';
+    const from = listAt(point);
     const found = Nearest({ a: NONE, b: NONE, da: 9, db: 9 });
     for (let k = d.u32(0); k < LISTED; k++) {
       const index = listed.$[from + k];
       if (index === NONE) break;
-      const state = still.$[index].state;
-      if (state === PACKED || (state === THROWN && thrown === 1)) {
+      if (still.$[index].state === PACKED) {
         const distance = sdItem(still.$[index], point, step.$.time);
         if (distance < found.da) {
           found.b = found.a;
@@ -117,6 +125,26 @@ export function createPacking(root: TgpuRoot) {
           found.b = index;
           found.db = distance;
         }
+      }
+    }
+    return found;
+  };
+
+  /** The topmost thrown file over a point and the distance to it, larger ones being nearer the eye. */
+  const topmost = (point: d.v2f, margin: number) => {
+    'use gpu';
+    const from = listAt(point);
+    const found = Nearest({ a: NONE, b: NONE, da: 9, db: 9 });
+    let largest = d.f32(0);
+    for (let k = d.u32(0); k < LISTED; k++) {
+      const index = listed.$[from + k];
+      if (index === NONE) break;
+      if (still.$[index].state !== THROWN || still.$[index].size <= largest) continue;
+      const distance = sdItem(still.$[index], point, step.$.time);
+      if (distance < margin) {
+        found.a = index;
+        found.da = distance;
+        largest = still.$[index].size;
       }
     }
     return found;
@@ -166,8 +194,9 @@ export function createPacking(root: TgpuRoot) {
       indices[k] = i;
       count = std.min(count + 1, d.u32(LISTED));
     }
-    // A file farther than the nearest by the tile's diagonal is nearest nowhere in it
-    const reach = distances[0] + step.$.tile * 1.5 + 0.05;
+    // A file farther than the nearest by the tile's diagonal is nearest nowhere in it. A little more
+    // keeps the seams the shading reads, and thrown ones overlap, so all over the tile stay
+    const reach = std.max(distances[0] + step.$.tile * 1.5 + 0.12, step.$.tile);
     for (let k = d.u32(0); k < LISTED; k++) {
       const kept = k < count && distances[k] < reach;
       listing.$[gid.x * LISTED + k] = std.select(d.u32(NONE), indices[k], kept);
@@ -191,7 +220,7 @@ export function createPacking(root: TgpuRoot) {
     if (gid.x >= step.$.cellCount.x || gid.y >= step.$.cellCount.y) return;
     const point = step.$.cellOrigin + (d.vec2f(gid.xy) + 0.5) * CELL;
     const wall = sdCase(point, step.$.bag);
-    const near = nearest(point, 0);
+    const near = nearest(point);
     if (wall > 0) {
       if (near.da < 0) {
         const e = CELL;
@@ -205,6 +234,12 @@ export function createPacking(root: TgpuRoot) {
       return;
     }
     std.atomicAdd(counting.$[0], 1);
+    const fromLast = point - step.$.last.xy;
+    const kept = std.length(fromLast) < step.$.last.z;
+    if (kept && near.da < 0) {
+      push(near.a, point, fromLast / std.max(std.length(fromLast), 1e-4));
+      std.atomicAdd(sums.$[near.a].overlap, 1);
+    }
     if (near.da < step.$.swell) {
       std.atomicAdd(counting.$[1], 1);
       std.atomicAdd(counting.$[2 + still.$[near.a].kind], 1);
@@ -214,7 +249,7 @@ export function createPacking(root: TgpuRoot) {
       push(near.b, point, away(near.a, point));
       std.atomicAdd(sums.$[near.a].overlap, 1);
       std.atomicAdd(sums.$[near.b].overlap, 1);
-    } else if (near.da > 0) {
+    } else if (near.da > 0 && !kept) {
       // An empty cell leans the nearest file into the gap
       if (near.da < 0.05) push(near.a, point, away(near.a, point) * 0.12);
       const depth = std.min(near.da, -wall);
@@ -254,7 +289,7 @@ export function createPacking(root: TgpuRoot) {
       item.velocity.y += dt * 2.2;
       item.position += item.velocity * dt;
       item.angle += item.spin * dt;
-      item.size *= 1 + dt * 0.9;
+      item.size *= 1 + dt * 0.55;
       if (item.age > 2.2) item.state = GONE;
     } else {
       // Contacts spread along the outline, whose length in cells is about 7 sizes
@@ -268,7 +303,7 @@ export function createPacking(root: TgpuRoot) {
       item.angle += item.spin;
       const rate = std.clamp(1 - pressure / 0.5, -1, 1) * step.$.growth;
       item.size += (item.size * 1.5 + 0.02) * rate * dt;
-      if (pressure < 0.2) item.goal *= 1 + dt * 0.12;
+      if (pressure < 0.2) item.goal = std.min(item.goal * (1 + dt * 0.12), std.max(item.goal, 0.34));
       item.size = std.clamp(item.size, 0.006, item.goal);
       item.pressure = std.mix(item.pressure, pressure, 0.2);
       if (sdCase(item.position, step.$.bag) > 0.12) item.state = THROWN;
@@ -286,7 +321,9 @@ export function createPacking(root: TgpuRoot) {
   // One thread hands out slots, so no two gaps take the same one
   const birthKernel = tgpu.computeFn({ workgroupSize: [1] })(() => {
     'use gpu';
-    randf.seed2(d.vec2f(step.$.time * 7.13, 0.37));
+    holding.$[1] += 1;
+    const turnOf = d.f32(holding.$[1] % 65536);
+    randf.seed2(d.vec2f(turnOf * 0.0137, 0.37));
     const point = d.vec2f(step.$.hand);
     const order = step.$.order;
 
@@ -332,7 +369,7 @@ export function createPacking(root: TgpuRoot) {
     }
 
     let slot = d.u32(1);
-    if (order === 2 || order === 4) {
+    if (order === 2 || order === 4 || order === 5) {
       while (slot < CAPACITY && moving.$[slot].state !== GONE) slot += 1;
       if (slot < CAPACITY) {
         const born = Item();
@@ -340,13 +377,19 @@ export function createPacking(root: TgpuRoot) {
         born.seed = randf.sample();
         born.angle = (randf.sample() - 0.5) * 0.5;
         born.kind = PHOTO;
-        born.size = 0.2;
-        born.goal = 0.2;
+        born.size = 0.34;
+        born.goal = 0.34;
         born.state = HELD;
         if (order === 4) {
           born.kind = d.u32(randf.sample() * 8) % 8;
           born.size = 0.05;
           born.goal = 0.12;
+          born.state = PACKED;
+        } else if (order === 5) {
+          born.kind = LIKE;
+          born.angle = 0;
+          born.size = 0.012;
+          born.goal = 0.09;
           born.state = PACKED;
         } else {
           holding.$[0] = slot;
@@ -389,6 +432,9 @@ export function createPacking(root: TgpuRoot) {
         d.f32(x * BLOCK + d.i32(inBlock % BLOCK)),
         d.f32(y * BLOCK + d.i32(std.intdiv(inBlock, BLOCK))),
       );
+      // Seeds of its own, as consecutive draws of one stream pair kinds with angles
+      randf.seed2(d.vec2f(d.f32(slot) * 0.731, turnOf * 0.0193));
+      randf.sample();
       const born = Item();
       born.position = step.$.cellOrigin + (cell + 0.5) * CELL;
       born.seed = randf.sample();
@@ -399,7 +445,7 @@ export function createPacking(root: TgpuRoot) {
       if (kind === OTHER && randf.sample() < 0.4) kind = PHOTO;
       born.kind = kind;
       born.size = std.min(radius * 0.35, 0.05);
-      born.goal = std.clamp(radius * 1.1, 0.02, 0.19) * (0.8 + randf.sample() * 0.4);
+      born.goal = std.clamp(radius * 1.15, 0.02, 0.24) * (0.75 + randf.sample() * 0.45);
       born.state = PACKED;
       moving.$[slot] = Item(born);
       births += 1;
@@ -441,6 +487,7 @@ export function createPacking(root: TgpuRoot) {
     items: still,
     hand: hand.as('readonly'),
     nearest,
+    topmost,
     counts: read,
 
     /** Lays the grids over a case of `half` size and a screen from `from` to `to`, in world units. */
