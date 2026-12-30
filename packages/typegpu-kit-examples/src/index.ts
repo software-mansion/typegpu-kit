@@ -44,6 +44,7 @@ import openRoads from './open-roads/meta.json';
 import { ui as openRoadsUi } from './open-roads/ui.ts';
 import quiverTrees from './quiver-trees/meta.json';
 import raymarch from './raymarch/meta.json';
+import receipt from './receipt/meta.json';
 import robotArm from './robot-arm/meta.json';
 import skeletons from './skeletons/meta.json';
 import slimeMould from './slime-mould/meta.json';
@@ -229,6 +230,7 @@ const list: Example[] = [
     assets: () => import('./quiver-trees/assets.ts'),
   }),
   example('raymarch', raymarch, () => import('./raymarch/scene.ts')),
+  example('receipt', receipt, () => import('./receipt/scene.ts')),
   example('robot-arm', robotArm, () => import('./robot-arm/scene.ts')),
   example('skeletons', skeletons, () => import('./skeletons/scene.ts'), {
     assets: () => import('./skeletons/assets.ts'),

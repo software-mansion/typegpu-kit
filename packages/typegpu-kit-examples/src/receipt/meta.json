@@ -1,0 +1,10 @@
+{
+  "title": "Receipt",
+  "category": "techniques",
+  "rarity": "epic",
+  "description": "A to-do list that prints itself. Each task comes out of a thermal printer with a flat 1-bit picture that turns out to be a room in the paper. Its shading is a surface-stable dither: the ink dots stay fixed to each form and split in two as you come closer, so they keep one size on screen. The paper is a small cloth simulation, and the pictures are meshes bent along its surface behind a stencil window. Pull the paper to tear a task off.",
+  "line": "A to-do list that prints itself, on paper with rooms in it.",
+  "order": 104,
+  "hint": "move to look around · pull the paper to tear it off · wheel to zoom",
+  "poster": { "seconds": 2 }
+}

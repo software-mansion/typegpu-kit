@@ -1,0 +1,283 @@
+// Runs the show: prints a ticket, wakes its picture, and tears it off by hand or by itself
+
+import { clock } from '@typegpu/kit';
+import { PARKED } from './printer.ts';
+import { TASKS } from './pictures.ts';
+import { BAND, createSheet, LENGTH, type Sheet, type Vec3 } from './sheet.ts';
+
+const STEP = 1 / 120;
+/** Seconds the head takes for a pass. */
+const PASS = 0.082;
+/** Units of paper between the slot and the line below the head's. */
+const LEAD = 0.02;
+/** Seconds a finished print lies flat, and until its tear when nobody touches it. */
+const FLAT = 0.34;
+/** Seconds after the last touch until the printer carries on by itself. */
+const PATIENCE = 4;
+/** How far a hand must pull past the paper's reach to tear it. */
+const TEAR = 0.13;
+/** Seconds the tear takes to run from one edge to the other. */
+const RIP = 0.11;
+/** Feed under which a ticket is too short to tear. */
+const SHORT = 0.3;
+
+const { sin, cos, min, max, abs, floor } = Math;
+const smooth = (t: number) => {
+  const s = min(max(t, 0), 1);
+  return s * s * (3 - 2 * s);
+};
+
+/** What the show does that can be heard. */
+export type Cue = 'pass' | 'open' | 'rip' | 'grab' | 'ding' | 'button';
+
+export interface Ticket {
+  readonly sheet: Sheet;
+  task: number;
+  /** Seconds since it began to print, since its print finished and since it was torn. */
+  age: number;
+  finished: number;
+  torn: number;
+  /** Which edge tears first. */
+  first: 0 | 1;
+  /** Whether its picture has woken, and how deep it is, on a spring. */
+  open: boolean;
+  readonly depth: clock.Spring;
+  /** Where it flies when nobody holds it. */
+  side: number;
+  alive: boolean;
+}
+
+export type Director = ReturnType<typeof createDirector>;
+
+export function createDirector(options: { slots: number; cue: (cue: Cue, at?: number) => void }) {
+  const { slots, cue } = options;
+  const sim = clock.fixedStep({ step: STEP, maxSteps: 8 });
+  const tickets = Array.from({ length: slots }, (): Ticket => ({
+    sheet: createSheet(),
+    task: 0,
+    age: 0,
+    finished: 0,
+    torn: 0,
+    first: 0,
+    open: false,
+    depth: clock.spring({ stiffness: 150, damping: 13 }),
+    side: 1,
+    alive: false,
+  }));
+
+  const state = {
+    /** Seconds of the show. */
+    time: 0,
+    /** Seconds a finished ticket stays before the printer tears it off itself. */
+    stay: 3.2,
+    /** Seconds since the last touch. */
+    idle: 1e3,
+    current: tickets[0]!,
+    /** The ticket a hand holds. */
+    held: undefined as Ticket | undefined,
+    head: PARKED,
+    pressed: 0,
+    /** Air the pointer stirs, fading. */
+    gust: [0, 0, 0] as [number, number, number],
+    next: 0,
+  };
+  let passes = -1;
+  let flights = 0;
+
+  const passesIn = Math.ceil((LENGTH - LEAD) / BAND - 1e-6);
+  const printing = passesIn * PASS;
+
+  const load = (task: number) => {
+    const ticket = tickets.find((each) => !each.alive);
+    if (!ticket) return;
+    ticket.sheet.reset();
+    ticket.task = task;
+    ticket.age = 0;
+    ticket.finished = 0;
+    ticket.torn = 0;
+    ticket.open = false;
+    ticket.depth.value = 0;
+    ticket.depth.velocity = 0;
+    ticket.alive = true;
+    state.current = ticket;
+    passes = -1;
+  };
+
+  /** Units of paper out of the slot `age` seconds into a print: a jerk for each pass. */
+  const feedAt = (age: number) => {
+    const at = age / PASS;
+    const pass = min(floor(at), passesIn);
+    const through = pass < passesIn ? smooth((at - pass) / 0.4) : 0;
+    const rest = smooth((age - printing) / 0.16);
+    return min((pass + through) * BAND + LEAD, LENGTH - 0.02) + rest * 0.02;
+  };
+
+  const tear = (ticket: Ticket, first: 0 | 1) => {
+    if (ticket.torn > 0 || ticket.sheet.state.feed < SHORT) return;
+    ticket.sheet.cut();
+    ticket.first = first;
+    ticket.torn = 1e-4;
+    ticket.side = first === 0 ? 1 : -1;
+    flights++;
+    const done = ticket.finished > 0;
+    state.next = done ? (ticket.task + 1) % TASKS.length : ticket.task;
+    cue('rip');
+  };
+
+  /** Pulls a finished ticket off along a path of its own. */
+  const tearItself = (ticket: Ticket, since: number) => {
+    const { sheet } = ticket;
+    const side = flights % 2 ? -1 : 1;
+    const grab = (sheet.state.grab ??= {
+      s: 0.2,
+      x: side * 0.38,
+      target: sheet.at(0.2, side * 0.38),
+      grip: 0.3,
+    });
+    const tug = smooth(since / 0.42);
+    const from = sheet.at(0.2, side * 0.38);
+    grab.target = [
+      from[0] + side * 0.05 * tug,
+      from[1] + 0.05 * tug,
+      from[2] + 0.055 * tug,
+    ];
+    if (since > 0.42) tear(ticket, side > 0 ? 1 : 0);
+  };
+
+  /** Where the hand nobody sees carries a torn ticket: up, out toward the eye and past it. */
+  const carry = (ticket: Ticket) => {
+    const { grab } = ticket.sheet.state;
+    if (!grab || ticket === state.held) return;
+    const t = ticket.torn;
+    if (t > 1.15) {
+      ticket.sheet.state.grab = undefined;
+      return;
+    }
+    const go = t * t;
+    const side = Math.sign(grab.x) || 1;
+    const speed = 1 / 120;
+    grab.target = [
+      grab.target[0] + side * (0.35 + go * 5.2) * speed,
+      grab.target[1] + (1.35 - t * 0.55) * speed,
+      grab.target[2] + (0.75 + go * 1.4) * speed,
+    ];
+  };
+
+  const step = () => {
+    const { time } = state;
+    for (const ticket of tickets) {
+      if (!ticket.alive) continue;
+      const { sheet } = ticket;
+      ticket.age += STEP;
+      if (ticket.torn === 0) {
+        sheet.state.feed = min(feedAt(ticket.age), LENGTH);
+        if (ticket.finished > 0 || ticket.age > printing + 0.16) {
+          if (ticket.finished === 0) cue('ding');
+          ticket.finished += STEP;
+        }
+        const pull = sheet.state.grab;
+        if (pull && ticket === state.held && sheet.strain() > TEAR) {
+          tear(ticket, pull.x < 0 ? 0 : 1);
+        }
+        const wait = ticket.finished - FLAT - state.stay;
+        if (wait > 0 && state.idle > PATIENCE && !state.held) tearItself(ticket, wait);
+      } else {
+        const before = ticket.torn;
+        ticket.torn += STEP;
+        sheet.release(ticket.first);
+        if (ticket.torn > RIP) sheet.release(ticket.first === 0 ? 1 : 0);
+        carry(ticket);
+        // The next ticket starts once this one is clear of the blade
+        if (before < 0.3 && ticket.torn >= 0.3 && ticket === state.current) load(state.next);
+      }
+      const open = ticket.finished > FLAT;
+      if (open && !ticket.open) cue('open');
+      ticket.open = open;
+      ticket.depth.step(open ? 1 : 0, STEP);
+
+      const free = ticket.torn > 0 && !sheet.state.grab;
+      const breeze = 0.05;
+      const wind: Vec3 = [
+        state.gust[0] + sin(time * 0.7 + ticket.side) * breeze + (free ? ticket.side * 1.5 : 0),
+        state.gust[1] + (free ? 0.5 + sin(time * 3.1) * 0.8 : 0),
+        state.gust[2] + sin(time * 1.13) * breeze * 1.6 + (free ? cos(time * 2.3) * 1.2 + 0.4 : 0),
+      ];
+      sheet.step(STEP, wind, ticket.torn > 0 ? 1.1 : 1.5);
+
+      const [x, y, z] = sheet.middle();
+      if (ticket.torn > 0.6 && (abs(x) > 2.4 || y < -1.6 || y > 3 || z > 3.4 || z < -2.2)) {
+        if (ticket !== state.held) ticket.alive = false;
+      }
+      if (ticket.torn > 7 && ticket !== state.held) ticket.alive = false;
+    }
+    if (!state.current.alive || (state.current.torn > 0.5 && state.current.alive)) load(state.next);
+    for (let k = 0; k < 3; k++) state.gust[k]! *= 0.965;
+  };
+
+  /** Sets off with a ticket already printed. */
+  const begin = () => {
+    load(0);
+    const ticket = state.current;
+    ticket.age = printing + 0.16;
+    ticket.sheet.state.feed = LENGTH;
+    for (let k = 0; k < 240; k++) ticket.sheet.step(STEP, [0, 0, 0]);
+    ticket.finished = 0.01;
+  };
+  begin();
+
+  return {
+    state,
+    tickets,
+    tear,
+
+    update(dt: number) {
+      state.idle += dt;
+      state.time += dt;
+      for (let steps = sim.update(dt); steps > 0; steps--) step();
+      const ticket = state.current;
+      const { age, torn } = ticket;
+      const busy = torn === 0 && age < printing;
+      if (busy) {
+        const at = age / PASS;
+        const pass = floor(at);
+        const run = smooth((at - pass - 0.12) / 0.88);
+        const way = pass % 2 ? 1 : -1;
+        state.head = -way * PARKED + way * 2 * PARKED * run;
+        if (pass !== passes) {
+          passes = pass;
+          cue('pass', way);
+        }
+      } else {
+        const home = Math.sign(state.head) * PARKED;
+        state.head += (home - state.head) * clock.ease(dt, 20);
+      }
+      state.pressed += (0 - state.pressed) * clock.ease(dt, 9);
+    },
+
+    /** Whether the head is at work. */
+    printing: () => state.current.torn === 0 && state.current.age < printing,
+
+    /** Units of a ticket that are printed whole, and which way the head runs. */
+    print(ticket: Ticket) {
+      if (ticket.age >= printing) return { printed: 9, way: 1 };
+      const pass = floor(ticket.age / PASS);
+      return { printed: pass * BAND, way: pass % 2 ? 1 : -1 };
+    },
+
+    /** Tears off whatever is there and prints the next task. */
+    skip() {
+      state.pressed = 1;
+      cue('button');
+      const ticket = state.current;
+      if (ticket.torn > 0) return;
+      if (ticket.sheet.state.feed < SHORT) return;
+      ticket.sheet.state.grab ??= {
+        s: 0.2,
+        x: flights % 2 ? -0.38 : 0.38,
+        target: ticket.sheet.at(0.2, flights % 2 ? -0.38 : 0.38),
+        grip: 0.3,
+      };
+      tear(ticket, flights % 2 ? 0 : 1);
+    },
+  };
+}
