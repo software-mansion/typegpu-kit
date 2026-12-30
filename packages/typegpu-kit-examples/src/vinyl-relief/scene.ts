@@ -8,15 +8,13 @@ import { createLand } from './land.ts';
 import { createNotes } from './notes.ts';
 import { createRig } from './rig.ts';
 import { createSheet } from './sheet.ts';
-import { createShots, layout, type Shot } from './shots.ts';
-import { createStage, LABEL, OUTER } from './stage.ts';
+import { createShots, type Shot } from './shots.ts';
+import { createStage, LABEL, OUTER, risenAt, shownAt } from './stage.ts';
 import { createStrip } from './strip.ts';
 import { createSun } from './sun.ts';
 import { createTown } from './town.ts';
 
 const SAMPLES = 4;
-/** Share of the relief that shows from above, where the record should look like one. */
-const PRESSED = 0.45;
 /** Radius a hand can still hold the record at, and the most it turns it in one move, in turns. */
 const HOLD = { reach: 1.25, most: 0.12 };
 /** Turns a stroke across the whole picture gives where the pointer misses the record. */
@@ -136,7 +134,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     },
   };
 
-  let time = 0;
   let shape = 0;
   let baked = false;
 
@@ -145,18 +142,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     pointing,
 
     frame(frame: Frame) {
-      time += frame.dt;
       const { width, height, pixelRatio } = surface;
       if (width / height !== shape) {
         shape = width / height;
-        const { title, strip: skyline } = layout(shape);
+        const { title, strip: skyline } = shots.fit(shape);
         sheet.set(title.left, title.top, title.em);
         strip.set(skyline.left, skyline.bottom, skyline.width, skyline.tall);
       }
       deck.update(frame.dt, values.speed);
       const { country } = shots;
-      const relief = land.height * values.relief * (PRESSED + (1 - PRESSED) * country);
-      const tip = deck.needle(relief);
+      const relief = land.height * values.relief;
+      const tip = deck.needle(relief * shownAt(risenAt(0, country)));
       const { pose, kick, strain } = deck;
       // Nobody asked for a scratch in the middle of the music
       if (
@@ -173,7 +169,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         spacing:
           values.dots *
           (Math.max(Math.min(width, height), PICTURE.least * pixelRatio) / PICTURE.side),
-        time: time % 600,
+        strain,
         played: deck.played,
         needle: d.vec3f(...tip),
         struck: deck.struck,

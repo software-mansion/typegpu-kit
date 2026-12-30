@@ -5,6 +5,7 @@
 import { cameras, images, passes } from '@typegpu/kit';
 import { perlin2d } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { dotsAt } from './dither.ts';
 import { COUNT, DIP, EIGHTHS, heights, ROAD_SHARE } from './score.ts';
 import {
   HEIGHT,
@@ -15,9 +16,9 @@ import {
   PAPER,
   PITCH,
   RED,
+  shownAt,
   THICKNESS,
-  WAVES,
-  type createStage,
+  type Stage,
 } from './stage.ts';
 
 /** Texels around the record and from the label to the rim. */
@@ -31,15 +32,15 @@ const PEAKS = 13;
 /** Half the width of the road, in grooves, and turns until what the needle played has faded. */
 const ROAD = 0.062;
 const PLAYED = 0.9;
-/** A beat's wave: world units an eighth it runs, its width, and how fast it fades. */
-const WAVE = { speed: 0.052, width: 0.017, fade: 0.55 };
+/** How much a scratch smears the dots along the grooves. */
+const SMEAR = 2.6;
 /** Steps towards the light, and how far the last one reaches. */
 const SHADE = { steps: 9, reach: 0.17 };
 /** Skylight on the slopes the sun leaves, from the side the camera is on. */
 const FILL = d.vec3f(0.36, 0.48, 0.8);
 const TURN = Math.PI * 2;
 
-export function createLand(root: TgpuRoot, stage: ReturnType<typeof createStage>) {
+export function createLand(root: TgpuRoot, stage: Stage) {
   const { now } = stage;
   const tune = root.createReadonly(d.arrayOf(d.vec2f, COUNT + 2), [
     ...heights.map(([height, held]) => d.vec2f(height, held)),
@@ -148,8 +149,8 @@ export function createLand(root: TgpuRoot, stage: ReturnType<typeof createStage>
       const across = ROWS.first + (d.f32(row) + d.f32(vertexIndex & 1)) / ROWS.each + turn;
       const r = std.clamp(OUTER - PITCH * across, LABEL, RIM);
       const angle = stage.angleOf(turn);
-      const height = read(turn, r).x * now.$.relief;
-      const world = d.vec3f(std.cos(angle) * r, height, std.sin(angle) * r);
+      const flat = d.vec2f(std.cos(angle), std.sin(angle)) * r;
+      const world = d.vec3f(flat.x, stage.raised(read(turn, r).x, flat), flat.y);
       return Vertex({ position: cameras.toClip(world), world, along: d.vec2f(turn, r) });
     },
     pixelOf: ({ world, along }) => {
@@ -159,7 +160,9 @@ export function createLand(root: TgpuRoot, stage: ReturnType<typeof createStage>
       const flat = world.xz;
       const out = flat / r;
       const round = d.vec2f(-out.y, out.x);
-      const slope = (out * land.y + round * land.z) * now.$.relief;
+      const risen = stage.risen(flat);
+      const tall = now.$.relief * shownAt(risen);
+      const slope = (out * land.y + round * land.z) * tall;
       const normal = std.normalize(d.vec3f(-slope.x, 1, -slope.y));
 
       const uv = stage.welded(flat);
@@ -173,7 +176,7 @@ export function createLand(root: TgpuRoot, stage: ReturnType<typeof createStage>
       for (const k of std.range(1, SHADE.steps + 1)) {
         const step = (d.f32(k) / SHADE.steps) ** 1.6 * SHADE.reach;
         const height = read(along.x - (toward.x * step) / (TURN * r), r + toward.y * step).x;
-        const over = height * now.$.relief - world.y - step * climb;
+        const over = height * tall - world.y - step * climb;
         lit = std.min(lit, 1 - std.saturate(over / (0.004 + step * 0.06)));
       }
       lit = std.min(lit, stage.underArm(world));
@@ -196,16 +199,11 @@ export function createLand(root: TgpuRoot, stage: ReturnType<typeof createStage>
       // Haze lies in the valleys far away
       const far = std.smoothstep(0.45, 1.9, distance) * now.$.country;
       const haze = std.saturate(far * (1.15 - 0.75 * std.saturate(land.x * 1.4)));
-      const tone = std.mix(std.mix(vinyl, country, now.$.country), 0.96, haze);
+      const grown = std.saturate(risen);
+      const tone = std.mix(std.mix(vinyl, country, grown), 0.96, haze);
 
       // Beats run out through the dots, which grow and shrink in place
-      let wave = d.f32(0);
-      for (const k of tgpu.unroll(std.range(WAVES))) {
-        const beat = now.$.waves[k]!;
-        const front = (std.distance(flat, beat.xy) - beat.z * WAVE.speed) / WAVE.width;
-        wave += beat.w * std.exp(-front * front - beat.z * WAVE.fade);
-      }
-      const beaten = std.mix(tone, 0.92, std.saturate(wave) * (0.35 + 0.5 * now.$.country));
+      const beaten = std.mix(tone, 0.92, stage.beats(flat) * (0.35 + 0.5 * grown));
 
       const width = std.fwidth(groove);
       const road =
@@ -216,12 +214,15 @@ export function createLand(root: TgpuRoot, stage: ReturnType<typeof createStage>
       // The road behind the needle is red, as far back as it is fresh
       const turns = std.floor((OUTER - r) / PITCH - along.x) + along.x;
       const since = now.$.played - turns;
+      // It starts before the first groove, so that the cover has its red line from the start
       const fresh = std.step(0, since) * std.step(since, PLAYED);
       // A note swells it behind the needle
       const struck = std.exp(-now.$.struck * 2.6);
       const wide = ROAD * (1.5 + 2.2 * struck * std.exp(-std.max(since, 0) * EIGHTHS * 1.4));
       const inked = std.saturate((wide - groove) / std.max(width, 1e-4) + 0.5) * fresh;
-      const color = std.mix(INK, PAPER, stage.dots(uv, dx, dy, beaten, 1));
+      // Under a scratching hand dots run along the grooves, and the country is a record again
+      const smear = (d.vec2f(-uv.y, uv.x) / r) * (SMEAR * now.$.strain);
+      const color = std.mix(INK, PAPER, dotsAt(uv, dx, dy, beaten, now.$.spacing, smear));
       return d.vec4f(std.mix(std.mix(color, PAPER, road), RED, inked), 1);
     },
     draw: (pass) => pass.draw((COLUMNS + 1) * 2, ROWS.grooves * ROWS.each),

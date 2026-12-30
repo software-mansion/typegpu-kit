@@ -5,7 +5,7 @@ import { cameras, type Surface } from '@typegpu/kit';
 import type { TgpuRoot } from 'typegpu';
 
 /** Seconds the camera takes from one shot to the other. */
-const FALL = 1.75;
+const FALL = 1.25;
 /** Seconds of each part of the show when nobody touches it. */
 const SHOW = { first: 0.35, country: 10, record: 2.4, scratch: 5.2 };
 /** Seconds after the last touch until the show goes on. */
@@ -22,7 +22,7 @@ const clamp = (t: number) => Math.min(1, Math.max(0, t));
 const TITLE = { width: 4.05, height: 2.95 };
 
 /** Where things lie on the desk in the album cover, for a picture of this shape. */
-export function layout(aspect: number) {
+function layout(aspect: number) {
   if (aspect > SQUARE) {
     const height = 2.34;
     const width = height * aspect;
@@ -75,11 +75,19 @@ export function createShots(root: TgpuRoot, surface: Surface) {
   let idle = Infinity;
   /** The needle's distance from the spindle, followed slowly. */
   let reach: number | undefined;
+  let aspect = 1;
+  let cover = layout(aspect);
 
   return {
     view,
     get country() {
       return smoother(fallen);
+    },
+    /** Where things lie in the album cover, in a picture of this shape. */
+    fit(shape: number) {
+      aspect = shape;
+      cover = layout(shape);
+      return cover;
     },
     /** Someone touched it: the show waits. */
     touch() {
@@ -119,8 +127,6 @@ export function createShots(root: TgpuRoot, surface: Surface) {
       const step = dt / FALL;
       fallen = goal > fallen ? Math.min(goal, fallen + step) : Math.max(goal, fallen - step);
 
-      const aspect = surface.width / surface.height;
-      const cover = layout(aspect);
       const q = smoother(fallen);
       const r = Math.hypot(needle[0], needle[2]);
       reach = reach === undefined ? r : reach + (r - reach) * Math.min(1, dt * 2);
@@ -131,12 +137,12 @@ export function createShots(root: TgpuRoot, surface: Surface) {
       const flat = cover.height / 2 / Math.tan(0.25);
       at.fov = lens;
       at.distance = Math.exp(mix(Math.log(flat), Math.log(mix(0.47, 0.56, narrow)), q));
-      at.pitch = mix(Math.PI / 2, mix(0.3, 0.15, narrow), q ** 0.8);
+      at.pitch = mix(Math.PI / 2, mix(0.3, 0.16, narrow), q ** 0.8);
       at.yaw = mix(0, mix(0.74, 0.86, narrow), q);
       at.target[0] = mix(cover.x, reach * 0.98 - mix(0.19, 0.1, narrow), q ** 0.7);
       // Halfway down a wide picture leans to the arm, so the traveller is in it all the way
       at.target[0] += 0.34 * Math.sin(Math.PI * q) * (1 - narrow);
-      at.target[1] = mix(0, mix(0.075, 0.12, narrow), q);
+      at.target[1] = mix(0, mix(0.075, 0.108, narrow), q);
       at.target[2] = mix(cover.z, reach * 0.2 + mix(0.06, 0.01, narrow), q ** 0.7);
       // A beat nudges the view, a scratch pulls it in on the needle and down to the road
       const near = SCRATCH.near * shaken.strain * q;

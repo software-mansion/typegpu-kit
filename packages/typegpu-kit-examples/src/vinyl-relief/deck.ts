@@ -2,7 +2,7 @@
 
 import { clock } from '@typegpu/kit';
 import { d } from 'typegpu';
-import { EIGHTHS, heightAt, hits, notes, ROAD_SHARE, TURN_SECONDS, TURNS } from './score.ts';
+import { COUNT, EIGHTHS, heightAt, hits, notes, ROAD_SHARE, TURN_SECONDS, TURNS } from './score.ts';
 import { NEEDLE, roadAt, WAVES } from './stage.ts';
 
 /** Seconds the motor needs to bring the record back to speed. */
@@ -13,6 +13,12 @@ const GRIP = 26;
 const SEEK = { rate: 5, lift: 0.09 };
 /** A record scratched by itself: seconds, seconds a stroke, and the pace it reaches. */
 const SHOW = { seconds: 2.2, stroke: 0.55, pace: 5.5 };
+
+/** For each eighth, the place in `events` of the last one struck by then, or -1. */
+const lastOf = (events: readonly { readonly at: number }[]) =>
+  Array.from({ length: COUNT }, (_, eighth) => events.findLastIndex(({ at }) => at <= eighth));
+const kicks = hits.filter(({ drum }) => drum === 'kick');
+const [lastNote, lastHit, lastKick] = [lastOf(notes), lastOf(hits), lastOf(kicks)];
 
 const wrapped = (turns: number) => ((turns % TURNS) + TURNS) % TURNS;
 
@@ -29,7 +35,12 @@ export function createDeck() {
   let wind = 1;
   let strain = 0;
 
-  const kicks = hits.filter(({ drum }) => drum === 'kick').map(({ at }) => at + 0.5);
+  /** Eighths since the needle was on top of the last of `events`, or many before the first. */
+  const since = (events: readonly { readonly at: number }[], last: readonly number[]) => {
+    const eighth = played * EIGHTHS - 0.5;
+    const event = events[last[Math.floor(eighth)] ?? -1];
+    return event ? eighth - event.at : 100;
+  };
   const waves = Array.from({ length: WAVES }, () => d.vec4f());
 
   return {
@@ -38,12 +49,6 @@ export function createDeck() {
     },
     get pace() {
       return pace;
-    },
-    get held() {
-      return held;
-    },
-    get showing() {
-      return show > 0;
     },
     /** Puts a hand on the record. */
     grab() {
@@ -113,16 +118,11 @@ export function createDeck() {
 
     /** Eighths since the needle struck a note, on top of its hill. */
     get struck() {
-      const eighth = played * EIGHTHS;
-      const last = notes.findLast(({ at }) => at + 0.5 <= eighth);
-      return last ? eighth - last.at - 0.5 : 100;
+      return since(notes, lastNote);
     },
     /** How hard the last kick still shakes, 0 to 1. */
     get kick() {
-      const eighth = played * EIGHTHS;
-      let last = Infinity;
-      for (const at of kicks) if (at <= eighth) last = eighth - at;
-      return Math.exp(-last * 2.2);
+      return Math.exp(-since(kicks, lastKick) * 2.2);
     },
     /**
      * The last beats, as waves running out over the land: each one's place in the world, its
@@ -130,7 +130,7 @@ export function createDeck() {
      */
     get waves() {
       const eighth = played * EIGHTHS;
-      const last = hits.findLastIndex(({ at }) => at + 0.5 <= eighth);
+      const last = lastHit[Math.floor(eighth - 0.5)] ?? -1;
       waves.forEach((wave, k) => {
         const hit = hits[last - k];
         if (!hit) {

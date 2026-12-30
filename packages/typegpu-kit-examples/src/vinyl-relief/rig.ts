@@ -4,7 +4,7 @@ import { cameras, passes } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { createScarf } from './scarf.ts';
 import { createSolids, faceOf, INKS, SolidVertex } from './solids.ts';
-import { INK, LIGHT, PAPER, PIVOT, RED, THICKNESS, type createStage } from './stage.ts';
+import { INK, LIGHT, PAPER, PIVOT, RED, THICKNESS, type Stage } from './stage.ts';
 
 /** What moves each solid. */
 const PARTS = { head: 0, arm: 1, base: 2, rider: 3 } as const;
@@ -13,7 +13,7 @@ const DECK = 0.047;
 /** The traveller's size, as a share of the one drawn in `build`. */
 const GROWN = 1.65;
 /** Height of the traveller's neck, before that. */
-const NECK = 0.0435;
+const NECK = 0.0425;
 /** Which way the traveller's scarf blows at pace 1, in the head's own coordinates: back and out. */
 const BLOWN = [-0.62, 0.2, 0.76] as const;
 /** Sine and cosine of the traveller's turn from sideways on the headshell. */
@@ -74,7 +74,7 @@ function build() {
 const aimed = ([ax, az]: readonly [number, number], x: number, y: number, z: number) =>
   [-az * x - ax * z, y, ax * x - az * z] as [number, number, number];
 
-export function createRig(root: TgpuRoot, stage: ReturnType<typeof createStage>) {
+export function createRig(root: TgpuRoot, stage: Stage) {
   const { now } = stage;
   const solids = build();
   const vertices = solids.upload(root);

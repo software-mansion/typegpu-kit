@@ -18,9 +18,9 @@ const ROWS = 4;
 const STEP = 1 / 120;
 const PASSES = 8;
 /** How fast the air carries the cloth along, a second, its speed at pace 1, and its weight. */
-const AIR = { drag: 9, speed: 0.75, weight: 0.42 };
+const AIR = { drag: 9, speed: 0.75, weight: 2.3 };
 /** Gusts across the wind: strength, and turns a second and along the scarf. */
-const GUST = { strength: 2.6, beat: 8.5, along: 0.62 };
+const GUST = { strength: 3.4, beat: 8.5, along: 0.62 };
 
 export function createScarf(root: TgpuRoot) {
   const chain = root.createReadonly(d.arrayOf(d.vec3f, LINKS + 1));

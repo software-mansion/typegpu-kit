@@ -7,7 +7,7 @@ import { mulberry32 } from 'math/random';
 import type { createLand } from './land.ts';
 import { COUNT, EIGHTHS, hits } from './score.ts';
 import { createSolids, faceOf, INKS, SolidVertex } from './solids.ts';
-import { INK, LIGHT, OUTER, PAPER, PITCH, RED, type createStage } from './stage.ts';
+import { INK, LIGHT, OUTER, PAPER, PITCH, RED, type Stage } from './stage.ts';
 
 const TREES = 2600;
 /** How high a house hops, in its own heights. */
@@ -23,11 +23,7 @@ const Thing = d.struct({
   eighth: d.f32,
 });
 
-export function createTown(
-  root: TgpuRoot,
-  stage: ReturnType<typeof createStage>,
-  land: ReturnType<typeof createLand>,
-) {
+export function createTown(root: TgpuRoot, stage: Stage, land: ReturnType<typeof createLand>) {
   const { now } = stage;
   const seed = mulberry32.create(7);
   const random = (low: number, high: number) => low + mulberry32.sample(seed) * (high - low);
@@ -74,13 +70,15 @@ export function createTown(
       const c = std.cos(heading);
       const s = std.sin(heading);
       const own = vertex.position * thing.size;
+      const flat = d.vec2f(std.cos(angle), std.sin(angle)) * r;
       const solid = own + vertex.out * outline * now.$.country;
-      const grown = solid * squash * std.saturate(now.$.country * 2.5);
-      const ground = land.read(turn, r).x * now.$.relief - thing.size * 0.12;
+      // It pops up as the land does
+      const grown = solid * squash * stage.risen(flat);
+      const ground = stage.raised(land.read(turn, r).x, flat) - thing.size * 0.12;
       const world = d.vec3f(
-        std.cos(angle) * r + grown.x * c - grown.z * s,
+        flat.x + grown.x * c - grown.z * s,
         ground + grown.y + hop * HOP * thing.size,
-        std.sin(angle) * r + grown.x * s + grown.z * c,
+        flat.y + grown.x * s + grown.z * c,
       );
       const n = vertex.normal;
       return Vertex({

@@ -4,13 +4,15 @@
 import { cameras, passes } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { EIGHTHS, heightAt, notes, ROAD_SHARE } from './score.ts';
-import { NEEDLE, PAPER, RED, roadAt, type createStage } from './stage.ts';
+import { NEEDLE, PAPER, RED, roadAt, type Stage } from './stage.ts';
 
 /** Half the height of a note, in world units. */
 const SIZE = 0.0145;
 /** Eighths until a note is gone, and its share of the land's speed. */
 const LIFE = 8;
 const DRIFT = 0.42;
+/** Eighths of the land behind the needle where a note comes out, clear of the cartridge. */
+const CLEAR = 0.2;
 /** How far above the road a note floats: the lowest, more for a high one, and by the end. */
 const FLOAT = { least: 0.022, pitch: 0.05, end: 0.045 };
 const TURN = Math.PI * 2;
@@ -33,7 +35,7 @@ const toLine = (p: d.v2f, a: d.v2f, b: d.v2f) => {
   return std.distance(p, a + along * t);
 };
 
-export function createNotes(root: TgpuRoot, stage: ReturnType<typeof createStage>) {
+export function createNotes(root: TgpuRoot, stage: Stage) {
   const { now } = stage;
   const rows = root.createReadonly(
     d.arrayOf(Row, notes.length),
@@ -57,18 +59,20 @@ export function createNotes(root: TgpuRoot, stage: ReturnType<typeof createStage
       );
       const own = (corner * 2 - 1) * 1.2;
       const age = now.$.played * EIGHTHS - row.at;
-      const alive = std.step(0, age) * std.step(age, LIFE) * std.saturate(now.$.country * 3 - 1.4);
+      const alive =
+        std.step(0.06, age) * std.step(age, LIFE) * std.saturate(now.$.country * 3 - 1.4);
       // Jumps out a little too big, and shrinks away at the end
       const jump = 1 - std.exp(-age * 5) * std.cos(age * 7);
       const size = alive * jump * (1 - std.smoothstep(LIFE - 2.5, LIFE, age)) * SIZE;
 
-      const angle = NEEDLE + (age / EIGHTHS) * TURN * DRIFT;
+      const angle = NEEDLE + ((age * DRIFT + CLEAR) / EIGHTHS) * TURN;
       const rise = 1 - std.exp(-age * 1.6);
+      const flat = d.vec2f(std.cos(angle), std.sin(angle)) * row.radius;
       const up =
-        row.height * ROAD_SHARE * now.$.relief +
+        stage.raised(row.height * ROAD_SHARE, flat) +
         rise * (FLOAT.least + FLOAT.pitch * row.height) +
         (FLOAT.end * age) / LIFE;
-      const middle = d.vec3f(std.cos(angle) * row.radius, up, std.sin(angle) * row.radius);
+      const middle = d.vec3f(flat.x, up, flat.y);
 
       // Faces the eye and rocks as it goes
       const view = std.normalize(cameras.current.$.position - middle);
@@ -83,7 +87,7 @@ export function createNotes(root: TgpuRoot, stage: ReturnType<typeof createStage
     },
     cutout: ({ own }) => {
       'use gpu';
-      return shapeOf(own) > 0.13;
+      return shapeOf(own) > 0.17;
     },
     pixelOf: ({ own, long }) => {
       'use gpu';

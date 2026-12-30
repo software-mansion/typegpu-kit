@@ -48,6 +48,8 @@ async function press(groove: number): Promise<Float32Array> {
     voice('sine', pitch, time, { length: rings, level: 0.2 });
     voice('triangle', pitch * 2, time, { length: rings * 0.35, level: 0.05 });
     voice('sine', pitch * 4, time, { length: 0.1, level: 0.035 });
+    // Overtones give a scratching hand something to tear
+    voice('sawtooth', pitch, time, { attack: 0.004, length: rings * 0.5, level: 0.03 });
   }
   for (let bar = first; bar < first + EIGHTHS; bar += 8) {
     const time = timeOf(bar);
@@ -82,6 +84,8 @@ async function press(groove: number): Promise<Float32Array> {
     brush.start(time, Math.random() * 0.5, 0.4);
   }
   const pressed = (await studio.startRendering()).getChannelData(0);
+  // The groove's own hiss, and dust
+  for (let i = 0; i < TURN_SECONDS * RATE; i++) pressed[i]! += (Math.random() * 2 - 1) * 0.009;
   for (let k = 0; k < TURN_SECONDS * 7; k++) {
     const at = Math.floor(Math.random() * TURN_SECONDS * RATE);
     const loud = Math.random() ** 3 * 0.12;
@@ -119,13 +123,16 @@ export function createNeedle(): Needle {
   /** Presses the side a groove at a time, the one under the needle first. */
   const cut = async (made: AudioContext) => {
     const length = SECONDS * RATE;
-    const side = new Float32Array(length);
-    sides = { ahead: made.createBuffer(1, length, RATE), back: made.createBuffer(1, length, RATE) };
-    /** Copies the samples from `from` to `to` into both directions. */
-    const copy = (from: number, to: number) => {
-      const part = side.slice(from, to);
-      sides?.ahead.copyToChannel(part, 0, from);
-      sides?.back.copyToChannel(part.toReversed(), 0, length - to);
+    const ahead = made.createBuffer(1, length, RATE);
+    const back = made.createBuffer(1, length, RATE);
+    sides = { ahead, back };
+    /** Adds samples from `from` on to both directions, over what the groove before left there. */
+    const add = (samples: Float32Array, from: number) => {
+      const part = new Float32Array(samples.length);
+      ahead.copyFromChannel(part, 0, from);
+      for (let i = 0; i < part.length; i++) part[i]! += samples[i]!;
+      ahead.copyToChannel(part, 0, from);
+      back.copyToChannel(part.toReversed(), 0, length - from - part.length);
     };
     while (ready.includes(false)) {
       let groove = under;
@@ -133,10 +140,8 @@ export function createNeedle(): Needle {
       const pressed = await press(groove);
       if (made.state === 'closed') return;
       const from = groove * TURN_SECONDS * RATE;
-      for (let i = 0; i < pressed.length; i++) side[(from + i) % length]! += pressed[i]!;
-      const to = from + pressed.length;
-      copy(from, Math.min(to, length));
-      if (to > length) copy(0, to - length);
+      add(pressed.subarray(0, length - from), from);
+      if (from + pressed.length > length) add(pressed.subarray(length - from), 0);
       ready[groove] = true;
     }
   };

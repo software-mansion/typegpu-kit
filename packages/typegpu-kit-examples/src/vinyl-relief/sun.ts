@@ -3,7 +3,7 @@
 
 import { cameras, passes, text, type Font } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
-import { INK, LABEL, PAPER, RED, type createStage } from './stage.ts';
+import { INK, LABEL, PAPER, RED, type Stage } from './stage.ts';
 
 const RINGS = 40;
 const SIDES = 96;
@@ -18,7 +18,7 @@ const LINES = [
   ['1 COUNTRY', 0.02, -0.128],
 ] as const;
 
-export function createSun(root: TgpuRoot, stage: ReturnType<typeof createStage>, font: Font) {
+export function createSun(root: TgpuRoot, stage: Stage, font: Font) {
   const { now } = stage;
 
   /** Height of the dome at a flat distance from its middle. */

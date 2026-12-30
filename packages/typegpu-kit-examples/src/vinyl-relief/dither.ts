@@ -17,12 +17,12 @@ const SPARSER = 0.22;
 /**
  * The share of a pixel that dots cover on a surface whose tone is `tone`, from 0 for none to 1 for
  * all. `uv` is the surface's own coordinates with derivatives `dx` and `dy`, and `spacing` the
- * pixels between dots at full tone.
+ * pixels between dots at full tone. `smear` stretches dots along its direction, by 1 and its length.
  */
 export const dotsAt = tgpu.fn(
-  [d.vec2f, d.vec2f, d.vec2f, d.f32, d.f32],
+  [d.vec2f, d.vec2f, d.vec2f, d.f32, d.f32, d.vec2f],
   d.f32,
-)((uv, dx, dy, tone, spacing) => {
+)((uv, dx, dy, tone, spacing, smear) => {
   'use gpu';
   // The most and the least the coordinates move in a pixel: the singular values of [dx dy]
   const sum = std.dot(dx, dx) + std.dot(dy, dy);
@@ -44,16 +44,21 @@ export const dotsAt = tgpu.fn(
   /** Radius in pixels of a round dot of the same area. */
   const round = (radius * cell) / std.sqrt(std.max(std.abs(area), 1e-14));
   const turn = std.select(d.f32(-1), d.f32(1), area > 0) / std.max(std.abs(area), 1e-14);
+  const drawn = std.length(smear);
+  const along = smear / std.max(drawn, 1e-5);
   let covered = d.f32(0);
   for (const k of tgpu.unroll(std.range(4))) {
     const grown = std.sqrt(std.saturate(count - k));
     const away = std.fract(at - DOTS[k]! + 0.5) - 0.5;
+    // A smeared dot is longer and as much thinner, so that it covers as much
+    const long = along * std.dot(away, along);
+    const off = (away - long * (drawn / (1 + drawn))) * std.sqrt(1 + drawn);
     // The same way in pixels, through the inverse of [dx dy]
     const pixels =
-      d.vec2f(dy.y * away.x - dy.x * away.y, dx.x * away.y - dx.y * away.x) * (cell * turn);
+      d.vec2f(dy.y * off.x - dy.x * off.y, dx.x * off.y - dx.y * off.x) * (cell * turn);
     const far = std.length(pixels);
     // A dot lies on the surface, but rounder than the surface shows it on a steep slope
-    const lying = std.length(away) / (radius * grown + 1e-5);
+    const lying = std.length(off) / (radius * grown + 1e-5);
     const facing = far / (round * grown + 1e-5);
     const out = std.max(lying ** (1 - ROUND) * facing ** ROUND, 1e-3);
     const edge = ((1 - out) / out) * std.max(far, 0.5);

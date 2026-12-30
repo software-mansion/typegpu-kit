@@ -5,7 +5,7 @@ import { cameras, passes, text, type Font } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
 import type { createLand } from './land.ts';
 import { EIGHTHS, TURN_SECONDS, TURNS } from './score.ts';
-import { INK, PAPER, RED, THICKNESS, type createStage } from './stage.ts';
+import { INK, PAPER, RED, THICKNESS, type Stage } from './stage.ts';
 
 /** Share of its place a bar fills, and the height of a rest. */
 const BAR = { wide: 0.62, least: 0.045 };
@@ -20,7 +20,7 @@ const Place = d.struct({
 
 export function createStrip(
   root: TgpuRoot,
-  stage: ReturnType<typeof createStage>,
+  stage: Stage,
   land: ReturnType<typeof createLand>,
   font: Font,
 ) {
@@ -55,7 +55,7 @@ export function createStrip(
     pixelOf: ({ shade }) => {
       'use gpu';
       const bar = std.mix(INK, RED, shade.x);
-      return d.vec4f(std.mix(bar, PAPER, std.smoothstep(0.2, 0.45, shade.y)), 1);
+      return d.vec4f(std.mix(bar, PAPER, std.smoothstep(0.06, 0.2, shade.y)), 1);
     },
     draw: (pass) => pass.draw(6, EIGHTHS),
   });

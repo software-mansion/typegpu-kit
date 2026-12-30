@@ -2,14 +2,14 @@
 
 import { cameras, passes, text, type Font } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
-import { INK, LABEL, LIGHT, PAPER, RED, THICKNESS, type createStage } from './stage.ts';
+import { INK, LABEL, LIGHT, PAPER, RED, THICKNESS, type Stage } from './stage.ts';
 
 const TITLE = ['HILLS', 'YOU CAN', 'HEAR'];
 /** Reach of the record's shadow on the desk. Beyond it paper is the sky. */
 const DESK = 1.35;
 const LEADING = 0.86;
 
-export function createSheet(root: TgpuRoot, stage: ReturnType<typeof createStage>, font: Font) {
+export function createSheet(root: TgpuRoot, stage: Stage, font: Font) {
   const Desk = d.struct({ position: d.vec4f, flat: d.vec2f });
   const desk = passes.drawing({
     label: 'desk',
@@ -59,7 +59,7 @@ export function createSheet(root: TgpuRoot, stage: ReturnType<typeof createStage
       const sun = std.normalize(d.vec3f(0, LABEL * 0.35, 0) - eye.position);
       const away = std.acos(std.clamp(std.dot(ray, sun), -1, 1));
       // From above the paper is bare
-      const high = std.smoothstep(-0.25, -0.02, ray.y) * country;
+      const high = std.smoothstep(-0.24, -0.06, ray.y) * country;
       const glow = std.saturate(1 - away / 1.05) ** 2.2 * 0.62 * high;
       const night = std.smoothstep(0.16, 0.75, ray.y) * 0.34 * high;
       const dx = std.dpdx(around);
