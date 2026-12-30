@@ -123,7 +123,7 @@ export function createAir(root: TgpuRoot) {
     const felt = luminance(sun) * (0.6 / Math.PI) + luminance(up) * share;
     lightIn.$ = Light({
       sun,
-      exposure: (KEY * std.pow(0.17, FOLLOW - 1)) / std.pow(felt + 2.5e-5, FOLLOW),
+      exposure: (KEY * std.pow(0.17, FOLLOW - 1)) / std.pow(felt + 1.5e-6, FOLLOW),
       up: up * share,
       down: down * share,
       near: near * share,

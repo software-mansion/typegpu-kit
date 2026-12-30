@@ -106,7 +106,7 @@ export function createControls(root: TgpuRoot, font: Font) {
 
       // The finger of the show
       const t = std.length(p - u.finger.xy);
-      const touch = (std.smoothstep(25, 24, t) * 0.24 + std.saturate(1 - std.abs(t - 24) / 1.4) * 0.6) * u.finger.z;
+      const touch = (std.smoothstep(31, 30, t) * 0.3 + std.saturate(1 - std.abs(t - 30) / 1.6) * 0.65) * u.finger.z;
       white = std.max(white, touch);
 
       const alpha = std.max(shade, std.max(ink, white));
@@ -176,11 +176,11 @@ export function createControls(root: TgpuRoot, font: Font) {
       });
       const fresh = sized !== size.x * scale + scale * 1e4;
       sized = size.x * scale + scale * 1e4;
-      if (fresh) HOURS.forEach((h, k) => words.write(k, String(h), { em: 12.5 * points }));
+      if (fresh) HOURS.forEach((h, k) => words.write(k, String(h), { em: 14 * points }));
       const now = clockOf(play.angle);
       if (fresh || now !== stamp) {
         stamp = now;
-        words.write(CLOCK, now, { em: 23 * points, tracking: -0.01 });
+        words.write(CLOCK, now, { em: 30 * points, tracking: -0.01 });
       }
       const labels: Record<number, { position: d.v3f; color: d.v4f }> = {};
       HOURS.forEach((h, k) => {
@@ -193,7 +193,7 @@ export function createControls(root: TgpuRoot, font: Font) {
         };
       });
       labels[CLOCK] = {
-        position: d.vec3f(dial.x * scale, (dial.y - 30) * scale, 0),
+        position: d.vec3f(dial.x * scale, (dial.y - 34) * scale, 0),
         color: gold ? d.vec4f(1, 0.66, 0.02, 1) : d.vec4f(1, 1, 1, 1),
       };
       words.labels.patch(labels);

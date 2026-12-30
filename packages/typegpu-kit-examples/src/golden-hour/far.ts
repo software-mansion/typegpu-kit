@@ -6,8 +6,8 @@ import { GROUND, miePhase } from './medium.ts';
 
 /** Sky radiance, exposed, that drowns the stars. */
 const DAZZLE = 0.02;
-/** Height of the ice clouds, in kilometres. */
-const CIRRUS = 9.5;
+/** Height of the thin clouds, in kilometres. */
+const CIRRUS = 4.2;
 const starAt = skies.stars({ cells: 70, chance: 0.22, size: 1.1 });
 
 const ridge = (x: number, seed: number) => {
@@ -40,7 +40,7 @@ export function createFar(air: Air) {
       return d.vec3f(sky);
     }
     const t = CIRRUS / (out + 0.02);
-    const p = d.vec2f(direction.x, direction.z) * t;
+    const p = d.vec2f(direction.x, direction.z) * (t * 2.3);
     const warp = perlin2d.sample(p * 0.021 + 3.7);
     const streak =
       perlin2d.sample(d.vec2f(p.x * 0.028 + warp * 0.9, p.y * 0.05 + 1.3)) +
@@ -52,7 +52,7 @@ export function createFar(air: Air) {
     // The sun sets later up there, and its last light comes from below
     const high = sun.y + (t * cosine) / GROUND;
     const lit =
-      air.sunAt(CIRRUS, high) * (0.07 + 0.5 * miePhase(cosine)) + air.manyAt(CIRRUS, high) * 1.4;
+      air.sunAt(CIRRUS, high) * (0.06 + 0.3 * miePhase(cosine)) + air.manyAt(CIRRUS, high) * 1.1;
     return std.mix(sky, sky * 0.55 + lit, cover);
   };
 

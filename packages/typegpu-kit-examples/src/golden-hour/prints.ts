@@ -74,7 +74,7 @@ export function createPrints(root: TgpuRoot, font: Font, picture: Picture) {
     }),
   );
   const words = text.create(root, font, {
-    capacity: 2,
+    capacity: 4,
     length: 32,
     label: 'print words',
     place: (position, offset) => {
@@ -142,13 +142,13 @@ export function createPrints(root: TgpuRoot, font: Font, picture: Picture) {
   }
   let taken: Taken[] = [];
   let count = 0;
-  let waiting: { verdict: string; stamp: string } | undefined;
+  let waiting: { verdict: string; stamp: readonly [string, string] } | undefined;
 
   return {
     drawing: table,
     shared: [sheet.cards] as const,
-    /** Takes a picture of the frame that is being drawn. */
-    take(verdict: string, stamp: string) {
+    /** Takes a picture of the frame that is being drawn, stamped with degrees and a word. */
+    take(verdict: string, stamp: readonly [string, string]) {
       waiting = { verdict, stamp };
     },
     /** Copies the viewfinder if a picture of it was asked for, and returns whether it did. */
@@ -164,11 +164,17 @@ export function createPrints(root: TgpuRoot, font: Font, picture: Picture) {
       });
       const { verdict, stamp } = waiting;
       words.write(0, verdict, { em: 50, tracking: -0.02, align: 'left' });
-      words.write(1, stamp, { em: 25, align: 'left' });
+      const { width } = words.write(1, stamp[0], { em: 27, align: 'left' });
+      // The font has no degree sign
+      words.write(2, 'o', { em: 17, align: 'left' });
+      words.write(3, stamp[1], { em: 27, align: 'left' });
       const x = cell * CARD.x + MARGIN + 4;
+      const color = d.vec4f(0.36, 0.31, 0.3, 1);
       words.labels.patch({
         0: { position: [x, 553, 0], color: d.vec4f(0.05, 0.04, 0.05, 1) },
-        1: { position: [x, 602, 0], color: d.vec4f(0.36, 0.31, 0.3, 1) },
+        1: { position: [x, 602, 0], color },
+        2: { position: [x + width + 2, 594, 0], color },
+        3: { position: [x + width + 21, 602, 0], color },
       });
       exposing.record(frame, { clear: false });
       waiting = undefined;

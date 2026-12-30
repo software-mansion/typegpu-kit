@@ -11,7 +11,7 @@ import {
   type Scope,
   type Surface,
 } from '@typegpu/kit';
-import { d } from 'typegpu';
+import { d, std } from 'typegpu';
 import type { Settings } from '../settings.ts';
 import { createAir } from './air.ts';
 import { createAudio } from './audio.ts';
@@ -32,15 +32,23 @@ export interface SceneOptions {
   readonly font: Baked;
 }
 
+/** The colours of a phone's portrait mode, a little fuller than life. */
+const rich = (color: d.v3f) => {
+  'use gpu';
+  const grey = std.dot(color, d.vec3f(0.2126, 0.7152, 0.0722));
+  return std.max(std.mix(d.vec3f(grey), color, 1.28), d.vec3f());
+};
+
 /** How far the camera opens beyond the light it meters, for the sun at an angle, as a factor. */
 function openAt(angle: number) {
   const stops: readonly (readonly [number, number])[] = [
-    [-13, 2.1],
-    [-7, 1.5],
-    [-3, 0.7],
-    [0, 0.6],
-    [5, 0.86],
-    [12, 0.95],
+    [-13, 0.62],
+    [-9, 0.62],
+    [-5, 0.45],
+    [-1.6, 0.36],
+    [0.6, 0.5],
+    [5, 0.68],
+    [12, 0.85],
     [30, 1],
   ];
   const k = stops.findIndex(([at]) => at > angle);
@@ -70,6 +78,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     source: screen.hdr,
     tone: tone.aces,
     glow,
+    grade: rich,
     settings: { vignette: 0.16, glowIntensity: 0.12 },
   });
   const smooth = post.fxaa(root, { format: surface.format, source: screen.ldr });
@@ -85,10 +94,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const play = createPlay(() => {
     const { angle } = play;
     const height = Math.abs(Math.asin(view.sunAt(angle).y) * (180 / Math.PI));
-    prints.take(
-      verdictOf(angle, sitter.blinks),
-      `${clockOf(angle)}   sun ${height.toFixed(1)}° ${angle < 0 ? 'below' : 'up'}`,
-    );
+    prints.take(verdictOf(angle, sitter.blinks), [
+      `${clockOf(angle)}   sun ${height.toFixed(1)}`,
+      angle < 0 ? 'below' : 'up',
+    ]);
     audio.shutter();
   });
   sitter.onPose = (k) => audio.pose(k);

@@ -27,7 +27,7 @@ export const Shot = d.struct({
 
 const REACH = 1.28;
 const MIDDLE = d.vec3f(0, 1.02, 0.1);
-const SALT = d.vec3f(0.8, 0.75, 0.7);
+const SALT = d.vec3f(0.84, 0.75, 0.7);
 
 const Hit = d.struct({ t: d.f32, gap: d.f32, near: d.vec3f });
 const Ground = d.struct({ albedo: d.vec3f, wet: d.f32, normal: d.vec3f });
@@ -129,6 +129,12 @@ export function createStage(options: {
     );
   };
 
+  /** Rises to 1 as the sun gets low, when a phone opens up the shade by itself. */
+  const evening = () => {
+    'use gpu';
+    return std.smoothstep(0.5, 0.12, air.sun().y);
+  };
+
   const featherLight = (plume: d.InferGPU<typeof Plume>, normal: d.v3f, direction: d.v3f) => {
     'use gpu';
     const light = air.light();
@@ -195,7 +201,7 @@ export function createStage(options: {
       // Light that bounces off the lit salt, and less of it near the sitter's own feet
       const low = std.saturate(p.y * 0.9);
       const closed = 0.5 + 0.5 * std.saturate(bird.gapAt(p + n * 0.12) / 0.12);
-      let lit = light.sun * shade * (wrap / Math.PI) + ambient(n) * closed * (0.75 + 0.25 * low);
+      let lit = light.sun * shade * (wrap / Math.PI) + ambient(n) * closed * ((0.75 + 0.25 * low) * std.mix(1, 2.3, evening()));
       // The light inside of thin feathers is warmer than on them
       lit *= std.mix(d.vec3f(1), d.vec3f(1.12, 0.94, 0.84), soften * 2 * (1 - std.abs(facing)));
       color = albedo * lit;
@@ -273,7 +279,7 @@ export function createStage(options: {
     const under = p - d.vec3f(c.x, 0, c.z);
     const covered = 1 - (0.5 * std.exp(-std.dot(under, under) * 2.6)) / (0.55 + c.y * 0.7);
     const facing = std.saturate(std.dot(ground.normal, sun));
-    let color = ground.albedo * (light.sun * open * (facing / Math.PI) + light.up * covered);
+    let color = ground.albedo * (light.sun * open * (facing / Math.PI) + light.up * covered * std.mix(1, 1.9, evening()));
     if (ground.wet > 0.01) {
       const wave = perlin2d.sampleWithGradient(p.xz * 3 + shot.$.time * 0.25).yz * 0.004;
       const n = std.normalize(d.vec3f(wave.x, 1, wave.y));

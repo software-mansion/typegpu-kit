@@ -72,6 +72,16 @@ const curve = (p: d.v3f, a: d.v3f, b: d.v3f, c: d.v3f, thick: number, thin: numb
   return std.length(p - at) - std.mix(thick, thin, t);
 };
 
+/** Distance to the tongue, in the head's space, which hangs out of a beak that gapes. */
+const tongue = (q: d.v3f, beak: number) => {
+  'use gpu';
+  const out = std.saturate(beak * 1.6 - 0.5);
+  const root = d.vec3f(0, -0.06, 0.2);
+  const middle = root + d.vec3f(0.012, -0.045, 0.13) * out;
+  const tip = middle + d.vec3f(0.03, -0.15, 0.03) * out;
+  return std.min(stick(q, root, middle, 0.03, 0.036), stick(q, middle, tip, 0.036, 0.042)) + 0.03 * (1 - out);
+};
+
 /** Distances to the feathers, the horn, the eyes and their lids. */
 export const Parts = d.struct({ down: d.f32, horn: d.f32, eye: d.f32, lid: d.f32 });
 
@@ -157,7 +167,7 @@ export function createBird(bird: TgpuUniform<typeof Bird>) {
       0.052,
       0.026,
     );
-    horn = std.min(horn, std.min(upper, lower));
+    horn = std.min(horn, std.min(std.min(upper, lower), tongue(q, b.beak)));
 
     const e = m - EYE;
     const eye = std.length(e) - EYE_SIZE;
@@ -219,6 +229,9 @@ export function createBird(bird: TgpuUniform<typeof Bird>) {
         return std.mix(d.vec3f(0.36, 0.12, 0.5), d.vec3f(0.02, 0.01, 0.03), lash);
       }
       if (parts.horn <= least) {
+        if (tongue(q, b.beak) <= parts.horn + 1e-4) {
+          return d.vec3f(0.95, 0.3, 0.4);
+        }
         const tip = std.smoothstep(0.35, 0.39, q.z) * std.step(std.length(q), 0.6);
         return std.mix(d.vec3f(0.95, 0.2, 0.08), d.vec3f(0.05, 0.03, 0.05), tip);
       }
