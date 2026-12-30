@@ -141,19 +141,32 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
     }),
   });
 
-  const facing = root.createComputePipeline({
-    compute: byPoint(({ gid }) => {
-      'use gpu';
-      const i = gid.x;
-      if (i >= std.arrayLength(cloth.$.points)) return;
-      const around = d.vec4u(cloth.$.rest[i].around);
-      const across = cloth.$.points[around.y].xyz - cloth.$.points[around.x].xyz;
-      const down = cloth.$.points[around.w].xyz - cloth.$.points[around.z].xyz;
-      const normal = std.cross(across, down);
-      const length = std.length(normal);
-      if (length > 1e-9) motion.$.normals[i] = d.vec4f(normal / length, 0);
-    }),
-  });
+  // Which way the cloth faces between each point's neighbours, or `smooth`, over two threads each
+  // way: gathers crumple from one thread to the next, which layers must feel and the eye must not
+  const facing = (smooth: boolean) =>
+    root.createComputePipeline({
+      compute: byPoint(({ gid }) => {
+        'use gpu';
+        const i = gid.x;
+        if (i >= std.arrayLength(cloth.$.points)) return;
+        const around = d.vec4u(cloth.$.rest[i].around);
+        let across = cloth.$.points[around.y].xyz - cloth.$.points[around.x].xyz;
+        let down = cloth.$.points[around.w].xyz - cloth.$.points[around.z].xyz;
+        if (smooth) {
+          const left = cloth.$.rest[around.x].around.x;
+          const right = cloth.$.rest[around.y].around.y;
+          const above = cloth.$.rest[around.z].around.z;
+          const below = cloth.$.rest[around.w].around.w;
+          across += (cloth.$.points[right].xyz - cloth.$.points[left].xyz) * 0.5;
+          down += (cloth.$.points[below].xyz - cloth.$.points[above].xyz) * 0.5;
+        }
+        const normal = std.cross(across, down);
+        const length = std.length(normal);
+        if (length > 1e-9) motion.$.normals[i] = d.vec4f(normal / length, 0);
+      }),
+    });
+  const feeling = facing(false);
+  const showing = facing(true);
 
   const fitting = root.createComputePipeline({
     compute: byPoint(({ gid }) => {
@@ -375,7 +388,7 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
           wanted = false;
         }
         if (layered) {
-          run(pass, facing);
+          run(pass, feeling);
           cells.sort(pass);
         }
         for (let k = 0; k < limbs.substeps; k++) {
@@ -394,7 +407,7 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
       settle(pass: TgpuComputePass) {
         pass.setBindGroup(group);
         pass.setBindGroup(moving);
-        run(pass, facing);
+        run(pass, showing);
       },
     };
   };

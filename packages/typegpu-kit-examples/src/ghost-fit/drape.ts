@@ -266,8 +266,12 @@ const shaded = (vertex: d.Infer<typeof Vertex>, seen: number) => {
   // One look at the shadow, from the side of the cloth the sun is on
   const toward = std.dot(normal, toSun);
   const sunny = std.select(normal * -1, normal, toward > 0);
-  const share = shading.sunShare(shading.pointAt(vertex.world + sunny * 0.004, sunny));
-  const sun = env.sunColor * (env.sunIntensity * share);
+  const lift = std.mix(d.f32(0.012), d.f32(0.004), std.saturate(std.abs(toward) * 2));
+  const share = shading.sunShare(shading.pointAt(vertex.world + sunny * lift, sunny));
+  // The shadow map's cloth is flat between its points, so the sun fades out before it turns away
+  const lit = share * std.smoothstep(0, 0.35, toward);
+  const beam = env.sunColor * env.sunIntensity;
+  const sun = beam * share;
 
   let open = std.exp((-std.max(vertex.edge, 0) * inside * 0.69) / DARKENING);
   open = std.mix(
@@ -283,7 +287,7 @@ const shaded = (vertex: d.Infer<typeof Vertex>, seen: number) => {
   color *= 1 - pile * facing;
   // Satin's long floats mirror what a plain weave would scatter
   color *= 1 - satin * 0.2;
-  let light = color * sun * wrapped;
+  let light = color * beam * (lit * wrapped);
   // Light through a thin cloth takes its colour twice
   light += color * std.sqrt(color) * sun * (std.saturate(-toward + 0.1) * look.through);
   light += color * bounce(normal) * shade;
@@ -313,8 +317,8 @@ const shaded = (vertex: d.Infer<typeof Vertex>, seen: number) => {
     const amount = satin * (0.115 + fresnel * 0.4);
     light +=
       tint *
-      (gleam * shade * std.mix(d.f32(0.4), d.f32(1), share) * amount * 2 +
-        sun * (lobe * satin * 0.4 * std.saturate(toward * 4)));
+      (gleam * shade * std.mix(d.f32(0.4), d.f32(1), lit) * amount * 2 +
+        sun * (lobe * satin * 0.4 * std.smoothstep(0, 0.35, toward)));
   }
   return d.vec4f(light, 1);
 };

@@ -207,6 +207,8 @@ export function createTailor() {
     /** Closes the gap where one row has more points than the one it is sewn to. */
     gusset(a: number, b: number, middle: number, part: Part = PART.main) {
       corners.push(a, b, middle, middle);
+      // Its cloth goes on up beside `a`, for its normal to match its neighbours'
+      around[middle * 4 + 2] = around[a * 4 + 2]!;
       cloth.push(0, 0, 0.01, 0.01);
       parts.push(part);
     },

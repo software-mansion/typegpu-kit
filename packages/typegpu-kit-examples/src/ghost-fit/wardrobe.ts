@@ -243,8 +243,8 @@ export function createWardrobe(
         if (piece.state !== 'away') {
           const lift = direct(piece, pose, dt, fan, hand);
           for (let k = 0; k < warming; k++) piece.cloth.step(pass, 0);
-          // Once landed, or smoothed by hand, cloth passes through itself, and so comes untangled
-          const loose = piece.state === 'dropped' ? piece.age > LANDS * 2 : pose.hands > 0;
+          // Dragged off, or smoothed by hand, cloth passes through itself, and so comes untangled
+          const loose = piece.state === 'dropped' ? piece.age > piece.way.after : pose.hands > 0;
           piece.drawn.casts = lift < CASTS;
           const layered = !loose && lift < LAYERED;
           for (let k = 0; k < ticks; k++) piece.cloth.step(pass, k, layered);
