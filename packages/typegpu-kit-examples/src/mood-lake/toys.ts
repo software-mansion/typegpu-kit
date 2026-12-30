@@ -41,7 +41,7 @@ export function createToy(root: TgpuRoot, options: ToyOptions) {
     at: (vertexIndex: number, instanceIndex: number) => {
       'use gpu';
       const corner = corners.$[vertexIndex]!;
-      const place = stand(instanceIndex);
+      const place = Stand(stand(instanceIndex));
       const up = std.normalize(place.up);
       const right = std.normalize(std.cross(up, place.forward));
       const ahead = std.cross(right, up);
@@ -49,8 +49,9 @@ export function createToy(root: TgpuRoot, options: ToyOptions) {
       const world = place.position + right * local.x + up * local.y + ahead * local.z;
       const bent = corner.normal / std.max(place.size, d.vec3f(1e-5));
       const normal = std.normalize(right * bent.x + up * bent.y + ahead * bent.z);
+      const hidden = place.size.y <= 0;
       return Corner({
-        position: cameras.toClip(world),
+        position: std.select(cameras.toClip(world), d.vec4f(0, 0, -1, 1), hidden),
         world,
         normal,
         color: corner.color * place.tint,

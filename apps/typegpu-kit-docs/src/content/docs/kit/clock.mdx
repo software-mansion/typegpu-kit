@@ -163,7 +163,8 @@ follow += (goal - follow) * clock.ease(frame.dt, 8);
 <Hidden card="mood-lake">
   <ExampleFigure
     example="mood-lake"
-    controls={['mood', 'rain', 'sun']}
+    controls={['mood', 'rain', 'sun', 'sound']}
+    values={{ sound: false }}
     says="A round yellow face is an island whose smile holds a lake. The mood slider moves its mouth, the cloud and the sun ease in and out, and the water spills when the smile turns down."
     caption="Drag the slider under the face. The rain, the sun, the brows and the tears each ease towards what the mood asks for, at a rate of their own."
   />

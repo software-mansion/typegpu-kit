@@ -19,9 +19,9 @@ import { createIslands, createTable, Groove } from './island.ts';
 import { createSounds } from './audio.ts';
 import { FOV, layoutFor, PITCH } from './layout.ts';
 import { ink, SUN } from './light.ts';
-import { createRain } from './rain.ts';
+import { BEHIND, createRain } from './rain.ts';
 import { Face, FACES } from './relief.ts';
-import { button, cloud as cloudShape, sunSign } from './shapes.ts';
+import { button, cloud as cloudShape, pointer, sunSign } from './shapes.ts';
 import { createSky } from './sky.ts';
 import { createStory } from './story.ts';
 import { createSurface } from './surface.ts';
@@ -31,9 +31,7 @@ import { createWater, STEP } from './water.ts';
 
 const HDR = 'rgba16float';
 /** The cloud's belly above the table, and half its width. */
-const CLOUD = { height: 1.62, size: 0.52 };
-/** Table units a second of a stroke that blows the cloud away. */
-const GUST = 9;
+const CLOUD = { height: 1.3, size: 0.47 };
 
 export interface SceneOptions {
   /** The title's font, as `text.font` takes it. */
@@ -58,7 +56,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const rain = createRain(root, faces, water);
   const top = createSurface(water, faces, time);
   const village = createVillage(root, faces, water, time);
-  const sky = createSky(root, { rain, faces, water });
+  const puffs = cloudShape();
+  const sky = createSky(root, { rain, faces, water, cloud: puffs });
 
   const view = cameras.orbit(root, {
     size: surface,
@@ -125,9 +124,28 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       },
     });
   const signs = [
-    sign(cloudShape(), -1, 0.13, d.vec3f(0.55, 0.68, 0.95)),
+    sign(puffs, -1, 0.13, d.vec3f(0.55, 0.68, 0.95)),
     sign(sunSign(), 1, 0.13, d.vec3f(1)),
   ];
+
+  // The hand that shows the slider moves, while nobody else does
+  const gesture = root.createUniform(d.vec4f);
+  const hand = createToy(root, {
+    label: 'hand',
+    shape: pointer(),
+    count: 1,
+    stand: (_i) => {
+      'use gpu';
+      const at = gesture.$;
+      return Stand({
+        position: at.xyz,
+        size: d.vec3f(0.23) * at.w,
+        forward: d.vec3f(0, 0, 1),
+        up: d.vec3f(0, 1, 0.5),
+        tint: d.vec3f(1),
+      });
+    },
+  });
 
   const sans = text.font(root, options.font);
   const title = text.create(root, sans, {
@@ -143,19 +161,26 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   });
   const plum = ink('#6b1236');
 
-  const islands = createIslands(root, { water, faces, surface: top, clock: time });
+  const islands = createIslands(root, {
+    water,
+    faces,
+    surface: top,
+    clock: time,
+    sky: sky.weather,
+  });
   scene.add(
     islands,
-    createTable({ water, faces, surface: top, groove }),
+    createTable({ water, faces, surface: top, groove, sky: sky.weather }),
     ...village.drawings,
     knob,
     ...signs,
+    hand,
     title.drawing,
     sky.rainbow,
     sky.drops,
     sky.cloud,
   );
-  light.shadow.add(islands, ...village.drawings, knob, ...signs, sky.rainbow);
+  light.shadow.add(islands, ...village.drawings, knob, ...signs, hand);
 
   const glow = bloom.create(root, { source: screen.hdr, settings: { threshold: 1.1, knee: 0.4 } });
   const final = finish.create(root, {
@@ -192,8 +217,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     view.rayAt(x, y, ray);
     return cameras.hitHeight(ray, height, spot) ? { x: spot[0]!, z: spot[2]! } : undefined;
   };
-  let sliding = false;
-  let last = { x: 0, z: 0, time: 0 };
 
   const slide = (x: number) => {
     const { x: middle, half } = layout.slider;
@@ -234,25 +257,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       story.touch();
       if (start) sounds.wake();
       const low = tableAt(x, y, 0);
-      if (start) sliding = low !== undefined && near(low);
-      if (sliding) {
+      if (start) story.pointer.sliding = low !== undefined && near(low);
+      if (story.pointer.sliding) {
         if (low) slide(low.x);
         return;
       }
       const at = tableAt(x, y, 0.45);
       if (!at) return;
       Object.assign(story.pointer, at, { held: true });
-      const since = story.time - last.time;
-      if (start || since > 0.2) last = { ...at, time: story.time };
-      else if (since > 0.05) {
-        const speed = (at.x - last.x) / since;
-        if (Math.hypot(speed, (at.z - last.z) / since) > GUST) story.blow(Math.sign(speed));
-        last = { ...at, time: story.time };
-      }
     },
     end() {
-      sliding = false;
-      story.pointer.held = false;
+      Object.assign(story.pointer, { held: false, sliding: false });
     },
   };
 
@@ -288,9 +303,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       shown += (story.wanted - shown) * clock.ease(frame.dt, 9);
 
       // Land that moves pushes water about
-      const mood = story.people[story.chosen()]!.mood;
-      const rush = frame.dt > 0 ? Math.abs(mood - moved) / frame.dt : 0;
-      moved = mood;
+      const star = story.people[story.chosen()]!;
+      const slosh = frame.dt > 0 ? Math.abs(star.mood - moved) / frame.dt : 0;
+      const rush = Math.max(slosh, star.spill, Math.max(...star.tears) * star.soaked * 0.4);
+      moved = star.mood;
       sounds.update(story.cloud.pour * Math.min(values.rain, 1), Math.min(rush, 1), values.sound);
       if (story.rainbow > 0 && !arched) sounds.chime();
       arched = story.rainbow > 0;
@@ -305,34 +321,51 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           look: d.vec2f(...one.look),
           shut: one.shut,
           frown: one.frown,
-          tears: one.tears,
+          tears: d.vec2f(...one.tears),
           lift: one.lift,
+          spill: one.spill,
         })),
       );
       const { slider } = layout;
       groove.write({ place: d.vec2f(slider.x, slider.z), half: slider.half, at: shown });
+      const { hand: guide } = story;
+      const away = 1 - guide.near;
+      gesture.write(
+        d.vec4f(
+          slider.x + shown * slider.half + 0.03 + away * 0.25,
+          0.16 + (1 - guide.grip) * 0.14,
+          slider.z + 0.02 + away * 0.3,
+          guide.shown < 0.02 ? 0 : guide.shown,
+        ),
+      );
       time.write(sim.time);
       const hang = CLOUD.height + Math.sin(story.time * 1.3) * 0.03;
       rain.cloud.write({
         place: d.vec2f(cloud.x.value, cloud.z.value),
         radius: 0.44,
         pour: cloud.pour,
-        drop: 0.026 * values.rain,
+        drop: 0.017 * values.rain,
         height: hang,
         time: sim.time,
+        span: steps * STEP,
       });
-      water.weather.write({ sun: story.sun * values.sun, time: sim.time });
+      water.prepare(started ? story.awake() : [0, 1, 2], story.sun * values.sun, !started);
       const puff = cloud.puff.value;
       const middle = layout.places[0]!;
       sky.weather.write({
-        cloud: d.vec4f(cloud.x.value, hang, cloud.z.value, CLOUD.size),
+        cloud: d.vec4f(cloud.x.value, hang, cloud.z.value - BEHIND, CLOUD.size),
         shape: d.vec4f(
           2 - puff,
           puff,
           std.clamp(-cloud.x.velocity * 0.05, -0.35, 0.35),
           cloud.dark,
         ),
-        rainbow: d.vec4f(middle.x, middle.z - middle.size * 1.0, middle.size * 1.1, story.rainbow),
+        rainbow: d.vec4f(
+          middle.x,
+          middle.z - middle.size * 0.05,
+          middle.size * 1.25,
+          story.rainbow,
+        ),
       });
 
       const pass = frame.encoder.beginComputePass();
@@ -345,8 +378,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         rain.flood(pass);
         water.still(pass);
       }
+      if (steps > 0) rain.record(pass);
       for (let i = 0; i < steps; i++) {
-        water.step(pass, rain.record);
+        water.step(pass);
         village.step(pass);
       }
       pass.end();

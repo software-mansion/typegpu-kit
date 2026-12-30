@@ -314,3 +314,30 @@ export function sunSign(): Corners {
   }
   return into;
 }
+
+/** A pointer 1 tall, its tip at the origin, lying flat. */
+export function pointer(): Corners {
+  const into: Corners = [];
+  const outline = [
+    [0, 0],
+    [0, 0.95],
+    [0.21, 0.76],
+    [0.35, 1.08],
+    [0.51, 1.01],
+    [0.37, 0.7],
+    [0.66, 0.68],
+  ] as const;
+  const [cx, cz] = [0.24, 0.62];
+  for (const [grown, y, color] of [
+    [1.2, 0, ink('#6b1236')],
+    [1, 0.03, vec(1, 1, 1)],
+  ] as const) {
+    const ring = outline.map(([x, z]) =>
+      vec(cx + (x - cx) * grown, y, cz + (z - cz) * (grown * 0.96 + 0.04)),
+    );
+    for (const [k, a] of ring.entries()) {
+      face(into, [vec(cx, y, cz), a, ring[(k + 1) % ring.length]!], color);
+    }
+  }
+  return into;
+}

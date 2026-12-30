@@ -20,10 +20,12 @@ export const Face = d.struct({
   shut: d.f32,
   /** How far its brows are drawn down, or lifted below 0. */
   frown: d.f32,
-  /** How deep tears have cut their way down its cheeks, from 0 to 1. */
-  tears: d.align(16, d.f32),
+  /** How deep tears have cut their way down its left and right cheek, from 0 to 1. */
+  tears: d.align(16, d.vec2f),
   /** How far it is off the table while it changes places, in world units. */
   lift: d.f32,
+  /** How far its lower lip drops to let a lake out, from 0 to 1. */
+  spill: d.f32,
 });
 
 /** Every face, for shaders. */
@@ -39,8 +41,10 @@ const EYE = { x: 0.33, z: -0.25, rx: 0.135, rz: 0.18, depth: 0.15 };
 const BROW = { x: 0.35, z: -0.6, half: 0.2, width: 0.06, height: 0.075 };
 const MOUTH = { depth: 0.17, bank: 0.05, steps: 9 };
 /** Channels from the eyes to the mouth, and from the mouth's corners off the chin. */
-const TRACK = { width: 0.085, depth: 0.05 };
-const OUTLET = { width: 0.07, depth: 0.105 };
+const TRACK = { width: 0.1, depth: 0.08 };
+const OUTLET = { width: 0.12, depth: 0.06 };
+/** The way out over the chin that a dropped lip opens: half its width, and its floor's two ends. */
+const SPOUT = { half: 0.34, from: 0.235, to: 0.15 };
 
 /** What the ground is at a point: its height, and how much it belongs to each feature. */
 export const Relief = d.struct({
@@ -67,7 +71,7 @@ export const mouthAt = (t: number, mood: number) => {
   const bend = t * t;
   const sad = 0.3 + 0.27 * bend;
   const glad = 0.54 - 0.4 * bend;
-  const thick = std.mix(0.06, 0.155, joy * joy) * std.sqrt(std.max(1 - bend * 0.96, 0));
+  const thick = std.mix(0.1, 0.155, joy * joy) * std.sqrt(std.max(1 - bend * 0.96, 0));
   return d.vec3f(t * reach, std.mix(sad, glad, joy), thick);
 };
 
@@ -104,6 +108,7 @@ export const reliefAt = (p: d.v2f, own: d.InferGPU<typeof Face>) => {
   const joy = joyOf(mood);
   const sorrow = 1 - std.smoothstep(0.1, 0.45, joy);
   const radius = std.length(p);
+  const tears = p.x < 0 ? own.tears.x : own.tears.y;
   const side = p.x < 0 ? d.f32(-1) : d.f32(1);
   const q = d.vec2f(std.abs(p.x), p.y);
 
@@ -135,13 +140,13 @@ export const reliefAt = (p: d.v2f, own: d.InferGPU<typeof Face>) => {
     alongSegment(q, under, cheek).x,
     alongSegment(q, cheek, corner.xy - d.vec2f(0.02, 0.02)).x,
   );
-  const track = (1 - std.smoothstep(0.004, TRACK.width, run)) * own.tears;
+  const track = (1 - std.smoothstep(0.004, TRACK.width, run)) * tears;
   const chin = alongSegment(q, corner.xy, d.vec2f(corner.x * 0.98, 1.02));
   const outlet = (1 - std.smoothstep(OUTLET.width * 0.35, OUTLET.width, chin.x)) * sorrow;
 
   // Lids: a low wall round each eye, open only where its tears run
   const lid =
-    std.exp(-(((inEye - 1.4) / 0.24) ** 2)) * 0.034 * std.smoothstep(0.075, 0.15, run) * own.tears;
+    std.exp(-(((inEye - 1.4) / 0.24) ** 2)) * 0.034 * std.smoothstep(0.075, 0.15, run) * tears;
 
   // Brows: ridges that tilt and lift with the mood
   let ridge = d.f32(9);
@@ -155,11 +160,8 @@ export const reliefAt = (p: d.v2f, own: d.InferGPU<typeof Face>) => {
 
   const rolled = std.smoothstep(RIM.from, 1, radius);
   const base = CHIN + SLOPE * (1 - p.y) + DOME * (1 - radius * radius) - RIM.drop * rolled * rolled;
-  const cut = std.max(
-    mouth * std.mix(0.085, MOUTH.depth, joy),
-    outlet * std.mix(OUTLET.depth, 0.085, chin.y),
-  );
-  const height =
+  const cut = std.max(mouth * std.mix(0.125, MOUTH.depth, joy), outlet * OUTLET.depth);
+  const whole =
     base +
     bank * (1 - rolled) +
     lid +
@@ -169,7 +171,11 @@ export const reliefAt = (p: d.v2f, own: d.InferGPU<typeof Face>) => {
       track * TRACK.depth * (1 + 0.5 * std.smoothstep(2.4, 1.2, inEye)),
     ) -
     cut;
-  return Relief({ height, eye: crater, mouth, brow, track: std.max(track, outlet), lip });
+  // The lower lip drops, and the lake leaves over the chin at once
+  const spout = std.mix(SPOUT.from, SPOUT.to, std.smoothstep(0.55, 1, p.y));
+  const dropped = std.exp(-((p.x / SPOUT.half) ** 4)) * std.smoothstep(0.42, 0.56, p.y) * own.spill;
+  const height = std.mix(whole, std.min(whole, spout), dropped);
+  return Relief({ height, eye: crater, mouth, brow, track, lip });
 };
 
 /** Fine unevenness that makes water choose its way. */

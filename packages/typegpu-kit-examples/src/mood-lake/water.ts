@@ -19,7 +19,7 @@ const SUBSTEPS = 4;
 const DT = STEP / SUBSTEPS;
 /**
  * Seconds ahead that flow answers to, which works as viscosity. With `s` the squared wave speed in
- * cells a substep times 8, steps stay stable while `s (1 + 2 AHEAD / DT)` is below 4: 3.8 here.
+ * cells a substep times 8, steps stay stable while `s (1 + 2 AHEAD / DT)` is below 4.
  */
 const AHEAD = DT * 0.45;
 const WORKGROUP = 8;
@@ -27,6 +27,11 @@ const WORKGROUP = 8;
 const GRAVITY = 4.2;
 /** Depth above which a deeper pipe carries no more, which bounds the fastest wave. */
 const PIPE = 0.075;
+/** Places around a cell, in the face's units, where higher ground would hide the sky. */
+const LOOKS = Array.from({ length: 12 }, (_, k) => {
+  const reach = 0.02 + (0.15 * (k + 1)) / 12;
+  return d.vec2f(Math.cos(k * 2.4) * reach, Math.sin(k * 2.4) * reach);
+});
 /** Drag per second on any flow, and what thin films add. */
 const DRAG = { deep: 0.45, film: 0.0035 };
 /** Depth that dry and wet ground hold before water starts to run, which gathers it in rivulets. */
@@ -39,12 +44,14 @@ const CARVE = { most: 0.01, rate: 0.3, heal: 0.12 };
 export const Weather = d.struct({
   /** From 0 to 1, how strongly the sun dries. */
   sun: d.f32,
-  /** Seconds simulated. */
-  time: d.f32,
+  /** Which quarter of the cells looks up at the sky this step, or 4 for all. */
+  turn: d.u32,
+  /** The faces simulated, first ones first. */
+  awake: d.vec4u,
 });
 
 /** What water left behind in a cell. */
-const Trace = d.struct({ wet: d.f32, foam: d.f32, carved: d.f32, spare: d.f32 });
+const Trace = d.struct({ wet: d.f32, foam: d.f32, carved: d.f32, open: d.f32 });
 
 /**
  * Water on the faces, as virtual pipes: every cell pushes flow into its four neighbours by the
@@ -53,6 +60,10 @@ const Trace = d.struct({ wet: d.f32, foam: d.f32, carved: d.f32, spare: d.f32 })
 export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
   const CELLS = cells;
   const cell = SPAN / CELLS;
+  // Fine cells carry shallower waves, which keeps steps stable
+  const most = (3.8 * cell * cell) / (8 * GRAVITY * DT * DT * (1 + (2 * AHEAD) / DT));
+  const pipe = Math.min(PIPE, most);
+  const looks = tgpu.const(d.arrayOf(d.vec2f, LOOKS.length), LOOKS);
   const total = CELLS * CELLS * FACES;
   const weather = root.createUniform(Weather);
   const ground = root.createMutable(d.arrayOf(d.f32, total));
@@ -103,25 +114,40 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
     return at.x >= 0 && at.y >= 0 && at.x < CELLS && at.y < CELLS;
   };
 
-  /** Shapes the ground to each face's mood, less what water carved. */
+  /** Shapes the ground to each face's mood, less what water carved, and dries it. */
   const shape = each(({ gid }) => {
     'use gpu';
     const at = d.vec2i(gid.xy);
-    const i = indexOf(at, gid.z);
+    const tile = weather.$.awake[gid.z]!;
+    const i = indexOf(at, tile);
     const p = placeOf(at);
     let height = d.f32(0);
     if (std.dot(p, p) < 1) {
-      const relief = reliefAt(p, Face(faces.$[gid.z]!));
-      height = relief.height + roughAt(p) - traces.$[i]!.carved;
+      const relief = reliefAt(p, Face(faces.$[tile]!));
+      const carved =
+        traces.$[i]!.carved * 0.5 +
+        (traces.$[indexOf(at - d.vec2i(1, 0), tile)]!.carved +
+          traces.$[indexOf(at + d.vec2i(1, 0), tile)]!.carved +
+          traces.$[indexOf(at - d.vec2i(0, 1), tile)]!.carved +
+          traces.$[indexOf(at + d.vec2i(0, 1), tile)]!.carved) *
+          0.125;
+      height = relief.height + roughAt(p) - carved;
       const beach = std.smoothstep(0.075, 0.03, std.abs(relief.lip - 0.015) + roughAt(p * 3));
       const sand = std.max(beach * 0.85, relief.track * 0.55);
       std.textureStore(
         marksOut.$,
-        d.vec2i(at.x + d.i32(gid.z * CELLS), at.y),
+        d.vec2i(at.x + d.i32(tile * CELLS), at.y),
         d.vec4f(relief.eye, relief.mouth, relief.brow, sand),
       );
     }
     ground.$[i] = height;
+
+    // Films dry, and so does the table, at once under a face that leaves
+    const depth = water.$[i]!;
+    const film = 1 - std.smoothstep(0.002, 0.006, depth);
+    let loss = (LOSS.film + LOSS.sun * weather.$.sun) * film;
+    if (height <= 0) loss += LOSS.table + depth * (0.6 + 30 * std.step(0.02, faces.$[tile]!.lift));
+    water.$[i] = std.max(depth - STEP * loss, 0);
   });
 
   /** What a cell clings to before the rest of its water runs. */
@@ -138,7 +164,8 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
   const push = each(({ gid }) => {
     'use gpu';
     const at = d.vec2i(gid.xy);
-    const i = indexOf(at, gid.z);
+    const tile = weather.$.awake[gid.z]!;
+    const i = indexOf(at, tile);
     const depth = water.$[i]!;
     // Pushing against where a surface is heading calms ripples as short as a cell
     const surface = ground.$[i]! + depth + rising.$[i]! * AHEAD;
@@ -155,14 +182,14 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
       let carried = loose;
       let coming = d.f32(0);
       if (within(there)) {
-        const j = indexOf(there, gid.z);
+        const j = indexOf(there, tile);
         level = ground.$[j]! + water.$[j]! + rising.$[j]! * AHEAD;
         coming = before.$[j]![back]!;
         if (level > surface) {
           carried = std.max(water.$[j]! - holdOf(j), 0);
         }
       }
-      const pull = (DT * GRAVITY * std.min(carried, PIPE)) / (cell * cell);
+      const pull = (DT * GRAVITY * std.min(carried, pipe)) / (cell * cell);
       const drag = std.exp(-DT * (DRAG.deep + DRAG.film / (carried + 0.0012)));
       out[k] = std.max((old[k]! - coming) * drag + pull * (surface - level), 0);
     }
@@ -180,13 +207,14 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
   const settle = each(({ gid }) => {
     'use gpu';
     const at = d.vec2i(gid.xy);
-    const i = indexOf(at, gid.z);
+    const tile = weather.$.awake[gid.z]!;
+    const i = indexOf(at, tile);
     const out = after.$[i]!;
     const arriving =
-      flowOf(at - d.vec2i(1, 0), gid.z).x +
-      flowOf(at + d.vec2i(1, 0), gid.z).y +
-      flowOf(at - d.vec2i(0, 1), gid.z).z +
-      flowOf(at + d.vec2i(0, 1), gid.z).w;
+      flowOf(at - d.vec2i(1, 0), tile).x +
+      flowOf(at + d.vec2i(1, 0), tile).y +
+      flowOf(at - d.vec2i(0, 1), tile).z +
+      flowOf(at + d.vec2i(0, 1), tile).w;
     const leaving = out.x + out.y + out.z + out.w;
     rising.$[i] = arriving - leaving;
     water.$[i] = std.max(water.$[i] + (arriving - leaving) * DT, 0);
@@ -196,7 +224,8 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
   const weave = each(({ gid }) => {
     'use gpu';
     const at = d.vec2i(gid.xy);
-    const i = indexOf(at, gid.z);
+    const tile = weather.$.awake[gid.z]!;
+    const i = indexOf(at, tile);
     const bed = ground.$[i];
     const onTable = bed <= 0;
     let depth = water.$[i];
@@ -204,10 +233,10 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
 
     const right = d.vec2i(1, 0);
     const down = d.vec2i(0, 1);
-    const west = flowOf(at - right, gid.z);
-    const east = flowOf(at + right, gid.z);
-    const north = flowOf(at - down, gid.z);
-    const south = flowOf(at + down, gid.z);
+    const west = flowOf(at - right, tile);
+    const east = flowOf(at + right, tile);
+    const north = flowOf(at - down, tile);
+    const south = flowOf(at + down, tile);
     const out = after.$[i]!;
     const through =
       d.vec2f(west.x - out.y + out.x - east.y, north.z - out.w + out.z - south.w) * (cell / 2);
@@ -215,37 +244,21 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
     const speed = std.length(velocity);
 
     const sun = weather.$.sun;
-    const film = 1 - std.smoothstep(0.002, 0.006, depth);
-    depth -=
-      STEP *
-      (LOSS.film * film +
-        (LOSS.table + depth * 0.6) * std.select(d.f32(0), 1, onTable) +
-        LOSS.sun * sun * film);
-    depth = std.max(depth, 0);
-    water.$[i] = depth;
-
     const covered = std.smoothstep(0.0006, 0.002, depth);
     trace.wet = std.max(trace.wet - STEP * (0.12 + sun * 0.4), covered);
     const churn = std.smoothstep(0.35, 1.1, speed) * std.smoothstep(0.0015, 0.006, depth) * covered;
     trace.foam = std.max(trace.foam * std.exp(-STEP * 1.8), churn);
     const biting = std.smoothstep(0.15, 0.8, speed) * covered * std.select(d.f32(1), 0, onTable);
-    const around =
-      traces.$[indexOf(at - right, gid.z)]!.carved +
-      traces.$[indexOf(at + right, gid.z)]!.carved +
-      traces.$[indexOf(at - down, gid.z)]!.carved +
-      traces.$[indexOf(at + down, gid.z)]!.carved;
     trace.carved = std.clamp(
-      std.mix(trace.carved, around / 4, 0.5) +
-        STEP * (biting * CARVE.rate * 0.05 - CARVE.heal * CARVE.most * (1 - covered)),
+      trace.carved + STEP * (biting * CARVE.rate * 0.05 - CARVE.heal * CARVE.most * (1 - covered)),
       0,
       CARVE.most,
     );
-    traces.$[i] = Trace(trace);
 
-    const l = indexOf(at - right, gid.z);
-    const r = indexOf(at + right, gid.z);
-    const u = indexOf(at - down, gid.z);
-    const b = indexOf(at + down, gid.z);
+    const l = indexOf(at - right, tile);
+    const r = indexOf(at + right, tile);
+    const u = indexOf(at - down, tile);
+    const b = indexOf(at + down, tile);
     const beds = d.vec4f(ground.$[l], ground.$[r], ground.$[u], ground.$[b]);
     const depths = d.vec4f(water.$[l], water.$[r], water.$[u], water.$[b]);
     // The teeth a cell leaves along a steep shore are smoothed away, for the eye alone
@@ -256,7 +269,7 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
     const surface = bed + depth;
     // Dry ground beside water keeps its shore flat, instead of climbing the bank
     const level = std.select(d.vec4f(surface), beds + depths, std.gt(depths, d.vec4f(0.0012)));
-    const texel = d.vec2i(at.x + d.i32(gid.z * CELLS), at.y);
+    const texel = d.vec2i(at.x + d.i32(tile * CELLS), at.y);
     std.textureStore(skinOut.$, texel, d.vec4f(bed, depth, trace.wet, trace.foam));
     std.textureStore(
       slopesOut.$,
@@ -267,22 +280,21 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
       ),
     );
 
-    // The share of the sky that higher ground around hides
-    let hidden = d.f32(0);
-    for (let k = d.u32(0); k < 12; k++) {
-      const turn = d.f32(k) * 2.4 + d.f32((gid.x * 7 + gid.y * 13) % 8) * 0.3;
-      const reach = (d.f32(k) + 1) / 12;
-      const off = d.vec2f(std.cos(turn), std.sin(turn)) * (0.02 + 0.15 * reach);
-      const j = indexOf(at + d.vec2i(off / cell), gid.z);
-      hidden += std.saturate((ground.$[j] + water.$[j] - surface) / std.length(off) - 0.1);
+    // The share of the sky that higher ground around leaves open, a quarter of the cells a step
+    const turn = weather.$.turn;
+    if (turn > 3 || (gid.x & 1) + 2 * (gid.y & 1) === turn) {
+      let hidden = d.f32(0);
+      for (let k = d.u32(0); k < LOOKS.length; k++) {
+        const off = looks.$[k]!;
+        const j = indexOf(at + d.vec2i(off / cell), tile);
+        hidden += std.saturate((ground.$[j]! + water.$[j]! - surface) / std.length(off) - 0.1);
+      }
+      trace.open = std.saturate(1 - hidden / 9);
     }
+    traces.$[i] = Trace(trace);
     const curve =
       depths.x + depths.y + depths.z + depths.w + beds.x + beds.y + beds.z + beds.w - 4 * surface;
-    std.textureStore(
-      driftOut.$,
-      texel,
-      d.vec4f(velocity, std.saturate(1 - hidden / 9), curve / cell),
-    );
+    std.textureStore(driftOut.$, texel, d.vec4f(velocity, trace.open, curve / cell));
   });
 
   const filled = root.pipe(noise.inject());
@@ -301,8 +313,10 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
   const weaving = filled.with(after, flows[0]!).createComputePipeline({ compute: weave });
 
   const groups = Math.ceil(CELLS / WORKGROUP);
+  let awake = FACES;
+  let turn = 0;
   const run = (pass: TgpuComputePass, kernel: TgpuComputePipeline) => {
-    kernel.with(pass).dispatchWorkgroups(groups, groups, FACES);
+    kernel.with(pass).dispatchWorkgroups(groups, groups, awake);
   };
 
   const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
@@ -320,20 +334,35 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
   return {
     cells: CELLS,
     cell,
-    weather,
+    /** Runs a kernel of workgroups of 8 by 8 over every cell of the faces awake. */
+    run,
+    /** Which face a kernel's third index means. */
+    tileOf: (z: number) => {
+      'use gpu';
+      return weather.$.awake[z]!;
+    },
     ground,
     water,
     traces,
     noise,
+    /** Sets which faces' water moves until the next call, and how strongly the sun dries. */
+    prepare(tiles: readonly number[], sun: number, all: boolean) {
+      awake = tiles.length;
+      turn = (turn + 1) % 4;
+      weather.write({
+        sun,
+        turn: all ? 4 : turn,
+        awake: d.vec4u(tiles[0] ?? 0, tiles[1] ?? 0, tiles[2] ?? 0, 0),
+      });
+    },
     /** Shapes the ground and writes what drawings and boats read, without a step of time. */
     still(pass: TgpuComputePass) {
       run(pass, shaping);
       run(pass, weaving);
     },
-    /** Steps everything by `STEP` seconds. Rain falls through `rain`, between shaping and flow. */
-    step(pass: TgpuComputePass, rain: (pass: TgpuComputePass) => void) {
+    /** Steps the faces awake by `STEP` seconds. */
+    step(pass: TgpuComputePass) {
       run(pass, shaping);
-      rain(pass);
       for (let i = 0; i < SUBSTEPS; i++) {
         const way = ways[i % 2]!;
         run(pass, way.push);

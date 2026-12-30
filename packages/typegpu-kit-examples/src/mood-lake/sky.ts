@@ -1,10 +1,11 @@
 import { cameras, passes } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
-import { ink, painted } from './light.ts';
-import { DROPS, FALLING, phaseOf, scatter, type Rain } from './rain.ts';
+import { PITCH } from './layout.ts';
+import { ink, painted, SUN } from './light.ts';
+import { BEHIND, DROPS, FALLING, phaseOf, type Rain } from './rain.ts';
 import { FACES, type Faces } from './relief.ts';
-import { cloud, drop } from './shapes.ts';
+import { drop, type Corners } from './shapes.ts';
 import { createToy, Stand } from './toys.ts';
 import type { Water } from './water.ts';
 
@@ -18,7 +19,14 @@ export const Weatherman = d.struct({
 });
 
 const BANDS = ['#ff4d4d', '#ff9a2e', '#ffd93b', '#4fcf6b', '#3f9bff', '#a066f0'].map(ink);
-const ARC = { steps: 72, thick: 0.2, deep: 0.07, height: 0.66 };
+/** The rainbow's band as a share of its radius, how deep it is cut, and its way up. */
+const ARC = {
+  steps: 72,
+  thick: 0.17,
+  deep: 0.03,
+  up: d.vec3f(0, Math.cos(PITCH), -Math.sin(PITCH)),
+};
+const FACING = d.vec3f(0, Math.sin(PITCH), Math.cos(PITCH));
 
 const Bow = d.struct({
   position: d.vec4f,
@@ -27,14 +35,25 @@ const Bow = d.struct({
   band: d.f32,
 });
 
+/** How much of the sun the cloud lets through to a point: soft, unlike the shadows of toys. */
+export const throughCloud = (cloud: d.v4f, world: d.v3f) => {
+  'use gpu';
+  const under = cloud.xz - (SUN.xz / SUN.y) * std.max(cloud.y - world.y, 0);
+  const off = (world.xz - under) / (d.vec2f(1.15, 0.8) * cloud.w);
+  return 1 - 0.42 * std.exp(-std.dot(off, off));
+};
+
 /** The cloud, the rain that falls from it and the rainbow after it. */
-export function createSky(root: TgpuRoot, options: { rain: Rain; faces: Faces; water: Water }) {
+export function createSky(
+  root: TgpuRoot,
+  options: { rain: Rain; faces: Faces; water: Water; cloud: Corners },
+) {
   const { rain, faces, water } = options;
   const weather = root.createUniform(Weatherman);
 
   const cloudToy = createToy(root, {
     label: 'cloud',
-    shape: cloud(),
+    shape: options.cloud,
     count: 1,
     stand: (_i) => {
       'use gpu';
@@ -60,8 +79,9 @@ export function createSky(root: TgpuRoot, options: { rain: Rain; faces: Faces; w
       const phase = phaseOf(i, sky.time);
       // Each fall ends as its splash lands in the water
       const fallen = std.fract(phase) / FALLING;
-      const off = scatter(i, std.floor(phase));
-      const land = sky.place + off * sky.radius;
+      const land = rain.placeOf(d.u32(i), std.floor(phase));
+      const belly = sky.place - d.vec2f(0, BEHIND);
+      const from = std.mix(belly, land, std.min((sky.radius * 0.8) / std.distance(belly, land), 1));
       let floor = d.f32(0);
       for (let tile = d.u32(0); tile < FACES; tile++) {
         const own = faces.$[tile]!;
@@ -74,9 +94,11 @@ export function createSky(root: TgpuRoot, options: { rain: Rain; faces: Faces; w
       randf.seed2(d.vec2f(d.f32(i), 7));
       const shown = d.f32(i) < sky.pour * DROPS && fallen < 1;
       const size = std.select(d.f32(0), 0.105 + randf.sample() * 0.03, shown);
-      const height = std.mix(sky.height, floor, fallen * (0.55 + 0.45 * fallen));
+      const down = fallen * (0.55 + 0.45 * fallen);
+      const height = std.mix(sky.height, floor, down);
+      const at = std.mix(from, land, down);
       return Stand({
-        position: d.vec3f(land.x, height, land.y),
+        position: d.vec3f(at.x, height, at.y),
         size: d.vec3f(0.62, 1, 0.62) * size,
         forward: d.vec3f(0, 0, 1),
         up: d.vec3f(0, 1, 0),
@@ -112,12 +134,11 @@ export function createSky(root: TgpuRoot, options: { rain: Rain; faces: Faces; w
       const turn = Math.PI * (1 - along);
       const ray = d.vec2f(std.cos(turn), std.sin(turn));
       const radius = bow.z * (1 - ARC.thick * (1 - edge.x));
-      const world = d.vec3f(
-        bow.x + ray.x * radius,
-        ray.y * radius * ARC.height,
-        bow.y - (edge.y - 0.5) * ARC.deep * 2,
-      );
-      const normal = d.vec3f(ray.x * out.x, ray.y * out.x, out.y);
+      const world =
+        d.vec3f(bow.x + ray.x * radius, 0.05, bow.y) +
+        ARC.up * (ray.y * radius) +
+        FACING * ((0.5 - edge.y) * ARC.deep * 2);
+      const normal = (d.vec3f(ray.x, 0, 0) + ARC.up * ray.y) * out.x + FACING * out.y;
       return Bow({ position: cameras.toClip(world), world, normal, band: 1 - edge.x });
     },
     pixelOf: (at) => {

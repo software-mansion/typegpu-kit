@@ -54,7 +54,28 @@ export const glint = (normal: d.v3f, view: d.v3f, sharp: number) => {
   return SUNLIGHT * std.saturate(std.dot(normal, half)) ** sharp;
 };
 
-/** A painted wooden thing with a satin coat. */
+/** A painted wooden thing with a satin coat, where `sun` of the sun and `open` of the sky reach. */
+export const coated = (
+  color: d.v3f,
+  world: d.v3f,
+  normal: d.v3f,
+  view: d.v3f,
+  sun: number,
+  open: number,
+  gloss: number,
+) => {
+  'use gpu';
+  const facing = std.saturate(std.dot(normal, view));
+  const fresnel = 0.03 + 0.4 * (1 - facing) ** 5;
+  const mirrored = std.reflect(view * -1, normal);
+  return (
+    color * lightOn(normal, sun, open) +
+    glint(normal, view, d.f32(60)) * (sun * gloss * 0.5) +
+    std.min(studio(world, mirrored), d.vec3f(2)) * (fresnel * gloss * open)
+  );
+};
+
+/** A painted thing in whatever shadow falls on it. */
 export const painted = (
   color: d.v3f,
   world: d.v3f,
@@ -64,13 +85,5 @@ export const painted = (
   gloss: number,
 ) => {
   'use gpu';
-  const sun = sunAt(world, normal);
-  const facing = std.saturate(std.dot(normal, view));
-  const fresnel = 0.03 + 0.4 * (1 - facing) ** 5;
-  const mirrored = std.reflect(view * -1, normal);
-  return (
-    color * lightOn(normal, sun, open) +
-    glint(normal, view, d.f32(60)) * (sun * gloss * 0.5) +
-    std.min(studio(world, mirrored), d.vec3f(2)) * (fresnel * gloss * open)
-  );
+  return coated(color, world, normal, view, sunAt(world, normal), open, gloss);
 };

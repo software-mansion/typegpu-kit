@@ -5,6 +5,13 @@ import { FACES } from './relief.ts';
 /** Seconds the scene tells its own story before it starts over, and before it takes over again. */
 export const LOOP = 15;
 const PATIENCE = 5;
+/** World units a second of a stroke that blows the cloud away. */
+const GUST = 6;
+/** Seconds a face's water moves after its land came to rest. */
+const SETTLES = 3;
+/** Where in the loop the face turns sad, and where it cheers up. */
+const SADDENS = 0.9;
+const CHEERS = 6.4;
 /** The fastest a face changes its mind, in moods a second: land moves slowly. */
 const DRIFT = 1.5;
 
@@ -19,10 +26,16 @@ export interface Person {
   frown: number;
   /** Height off the table. */
   lift: number;
-  /** How deep tears have cut its cheeks. */
-  tears: number;
+  /** How deep tears have cut its left and right cheek. */
+  tears: [number, number];
   /** How wet the last seconds were, from 0 to 1. */
   soaked: number;
+  /** How far its lower lip drops, which lets a lake out. */
+  spill: number;
+  /** Seconds its water still moves once nothing else does. */
+  restless: number;
+  /** What its shape was when it last moved. */
+  held: number[];
 }
 
 export interface Pointer {
@@ -31,6 +44,17 @@ export interface Pointer {
   z: number;
   over: boolean;
   held: boolean;
+  /** Whether it holds the slider. */
+  sliding: boolean;
+}
+
+/** The hand that shows how, when nobody plays. */
+export interface Hand {
+  /** From 0, away, to 1, at the knob. */
+  near: number;
+  /** From 0, hidden, to 1. */
+  shown: number;
+  grip: number;
 }
 
 const ramp = (from: number, to: number, t: number) => {
@@ -50,8 +74,11 @@ export function createStory(layout: () => Layout) {
     shut: 0,
     frown: 0,
     lift: 0,
-    tears: 0,
+    tears: [0, 0],
     soaked: 0,
+    spill: 0,
+    restless: SETTLES,
+    held: [],
   }));
   const wanted = people.map((person) => person.mood);
   /** Which place each face has: 0 for the chosen one's. */
@@ -63,11 +90,18 @@ export function createStory(layout: () => Layout) {
     dark: 0,
     puff: clock.spring({ stiffness: 90, damping: 9, value: 1 }),
   };
-  const pointer: Pointer = { x: 0, z: 0, over: false, held: false };
+  const pointer: Pointer = { x: 0, z: 0, over: false, held: false, sliding: false };
+  const hand: Hand = { near: 0, shown: 0, grip: 0 };
+  /** Where the pointer was a frame ago, and how fast it moves. */
+  let before: { x: number; z: number } | undefined;
+  const stroke = { x: 0, z: 0 };
+  /** Which way the wind took the cloud. */
+  let wind = [1, 0];
   let sun = 0;
   let bow = 0;
   let time = 0;
   let idle = PATIENCE;
+  let telling = true;
   let chapter = 0;
   /** Seconds the cloud stays blown away. */
   let gone = 0;
@@ -82,6 +116,7 @@ export function createStory(layout: () => Layout) {
     people,
     cloud,
     pointer,
+    hand,
     chosen,
     faceAt,
     get sun() {
@@ -104,7 +139,7 @@ export function createStory(layout: () => Layout) {
     /** Someone plays: the story waits. */
     touch() {
       idle = 0;
-      chapter = 0;
+      telling = false;
     },
     feel(mood: number) {
       wanted[chosen()] = Math.min(Math.max(mood, -1), 1);
@@ -113,44 +148,82 @@ export function createStory(layout: () => Layout) {
       const at = place[i]!;
       place[chosen()] = at;
       place[i] = 0;
+      grieved = 0;
     },
-    /** Blows the cloud off the table. */
-    blow(way: number) {
-      gone = 2.6;
-      cloud.x.velocity = way * 14;
-      cloud.puff.velocity = 6;
+    /** The faces whose water moves. The others wait as they are. */
+    awake() {
+      return people.flatMap((one, i) => (one.restless > 0 ? [i] : []));
     },
     update(dt: number) {
       time += dt;
-      idle += pointer.held ? 0 : dt;
+      idle += pointer.held || pointer.sliding ? 0 : dt;
+      if (pointer.held && before && dt > 0) {
+        const quick = clock.ease(dt, 30);
+        stroke.x += ((pointer.x - before.x) / dt - stroke.x) * quick;
+        stroke.z += ((pointer.z - before.z) / dt - stroke.z) * quick;
+        const speed = Math.hypot(stroke.x, stroke.z);
+        if (gone <= 0 && speed > GUST) {
+          wind = [stroke.x / speed, stroke.z / speed];
+          gone = 2.6;
+          cloud.x.velocity = wind[0]! * 14;
+          cloud.z.velocity = wind[1]! * 14;
+          cloud.puff.velocity = 6;
+        }
+      } else {
+        stroke.x = 0;
+        stroke.z = 0;
+      }
+      before = pointer.held ? { x: pointer.x, z: pointer.z } : undefined;
       const hero = chosen();
       const table = layout();
       let goal: [number, number] = [pointer.x, pointer.z];
       let pour = 0;
       let shine = 0;
 
+      let showing = 0;
+      let gripping = 0;
       if (idle >= PATIENCE) {
+        // Goes on from the mood it was left in
+        if (!telling) {
+          telling = true;
+          chapter = wanted[hero]! > 0 ? CHEERS : SADDENS + 1;
+        }
         const t = chapter;
         chapter = (chapter + dt) % LOOP;
         const at = people[hero]!;
-        wanted[hero] = t < 0.9 || t > 6.4 ? 1 : -1;
+        wanted[hero] = t < SADDENS || t > CHEERS ? 1 : -1;
         // The cloud drifts in, cries with the face until the smile is full, and leaves
-        const away = t > 11;
-        goal = away ? [at.x + 4.2, at.z - 1.2] : [at.x, at.z - 0.3];
-        pour = away || t < 1.6 ? 0 : 1;
+        const away = t > 10.4;
+        goal = away ? [at.x + 4.2, at.z - 1.2] : [at.x, at.z - 0.18 * at.size];
+        pour = away || t < 1.9 ? 0 : 1;
         shine = away ? 1 : 0;
+        for (const pull of [SADDENS, CHEERS]) {
+          showing = Math.max(
+            showing,
+            ramp(pull - 0.9, pull - 0.4, t) - ramp(pull + 0.8, pull + 1.3, t),
+          );
+          gripping = Math.max(
+            gripping,
+            ramp(pull - 0.25, pull, t) - ramp(pull + 0.6, pull + 0.8, t),
+          );
+        }
       } else if (gone > 0) {
         gone -= dt;
-        goal = [people[hero]!.x + 5 * Math.sign(cloud.x.value || 1), -1];
+        goal = [people[hero]!.x + 5 * wind[0]!, people[hero]!.z + 5 * wind[1]!];
         shine = 1;
       } else if (pointer.over || pointer.held) {
         const under = faceAt(cloud.x.value, cloud.z.value);
         hovered = under >= 0 ? hovered + dt : 0;
         pour = pointer.held ? 1 : hovered > 0.35 ? 0.5 : 0;
+        shine = 1 - pour;
       } else {
         goal = [cloud.x.value, cloud.z.value];
         shine = 0.6;
       }
+
+      hand.shown += (showing - hand.shown) * clock.ease(dt, 14);
+      hand.near = showing;
+      hand.grip = gripping;
 
       cloud.x.step(goal[0], dt);
       cloud.z.step(goal[1], dt);
@@ -159,7 +232,14 @@ export function createStory(layout: () => Layout) {
       cloud.dark += (pour - cloud.dark) * clock.ease(dt, 3);
       sun += (shine - sun) * clock.ease(dt, 1.5);
 
+      const star = people[hero]!;
+      const worry = star.mood < 0 ? star.soaked : 0;
+      const cheer = bow > 0.5 ? 1 : 0;
       for (const [i, one] of people.entries()) {
+        // Those who wait feel with the chosen one, as far as it empties no lake
+        const waits = i !== hero;
+        const swing = waits && Math.abs(wanted[i]!) < 0.4 ? cheer * 0.4 - worry * 0.45 : 0;
+        const mind = wanted[i]! + swing;
         const seat = table.places[place[i]!]!;
         const ease = clock.ease(dt, 5);
         one.x += (seat.x - one.x) * ease;
@@ -167,18 +247,27 @@ export function createStory(layout: () => Layout) {
         one.size += (seat.size - one.size) * ease;
         // The smaller one hops over the other on its way
         const left = Math.hypot(seat.x - one.x, seat.z - one.z);
-        const hop = place[i] === 0 && left > 0.03 ? Math.min(left, 0.9) : 0;
+        const skip =
+          waits && cheer ? Math.abs(Math.sin(time * 7 + i)) * 0.09 * (1 - ramp(0.99, 1, bow)) : 0;
+        const hop = left > 0.03 ? Math.min(left, 0.9) * (waits ? 0.35 : 1) : skip;
         one.lift += (hop - one.lift) * clock.ease(dt, hop > one.lift ? 14 : 9);
-        const most = DRIFT * dt;
-        one.mood += Math.min(Math.max((wanted[i]! - one.mood) * dt * 5, -most), most);
+        // A lip that drops goes ahead of the mouth, so that the lake leaves over the chin
+        const spills = mind < one.mood - 0.12 && one.mood > -0.3 && wanted[i]! < 0.6 ? 1 : 0;
+        one.spill += (spills - one.spill) * clock.ease(dt, spills ? 9 : 2.5);
+        const most = DRIFT * dt * (spills ? 0.35 + 0.65 * ramp(0.75, 0.2, one.mood) : 1);
+        one.mood += Math.min(Math.max((mind - one.mood) * dt * 5, -most), most);
 
         const dx = (cloud.x.value - one.x) / one.size;
         const dz = (cloud.z.value - one.z) / one.size;
         const far = Math.hypot(dx, dz);
         const rained = far < 1.2 ? cloud.pour : 0;
         one.soaked += (rained - one.soaked) * clock.ease(dt, 1.2);
-        const sorrow = one.soaked > 0.25 && (one.mood < 0 || one.tears > 0.5) ? 1 : 0;
-        one.tears += (sorrow - one.tears) * clock.ease(dt, sorrow ? 1.5 : 0.5);
+        for (const [k, side] of [-1, 1].entries()) {
+          const cut = one.tears[k]!;
+          const wet = one.soaked > 0.25 && dx * side > -0.24;
+          const cries = wet && (one.mood < 0 || cut > 0.5) ? 1 : 0;
+          one.tears[k] = cut + (cries - cut) * clock.ease(dt, cries ? 1.8 : 0.5);
+        }
         const gaze = Math.min(1 / Math.max(far, 0.4), 1) * 0.8;
         const turn = clock.ease(dt, 6);
         one.look[0] += (dx * gaze - one.look[0]) * turn;
@@ -191,9 +280,17 @@ export function createStory(layout: () => Layout) {
         const beat = (time * 0.62) % 1;
         const sob =
           one.soaked * ramp(-0.3, -0.8, one.mood) * (ramp(0.4, 0.66, beat) - ramp(0.7, 1, beat));
-        const shut = Math.max(blink * (1 - one.soaked), sob * 0.45);
+        const shut = Math.max(blink * (1 - one.soaked), sob * 0.28);
         one.shut += (shut - one.shut) * clock.ease(dt, 24);
-        one.frown += (one.soaked * 0.5 + sob * 0.7 - one.frown) * clock.ease(dt, 8);
+        one.frown +=
+          (one.soaked * 0.5 + sob * 0.7 + (waits ? worry * 0.9 : 0) - one.frown) *
+          clock.ease(dt, 8);
+
+        const shape = [one.mood, one.shut, one.frown, one.spill, ...one.look, ...one.tears];
+        const stirred = shape.some((value, k) => Math.abs(value - (one.held[k] ?? 9)) > 0.006);
+        if (stirred) one.held = shape;
+        const busy = stirred || rained > 0.02 || one.soaked > 0.05 || left > 0.01 || !waits;
+        one.restless = busy ? SETTLES : one.restless - dt;
       }
 
       // A rainbow for the one that was sad

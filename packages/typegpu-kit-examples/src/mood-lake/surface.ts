@@ -1,6 +1,6 @@
 import { perlin2d } from '@typegpu/noise';
 import { d, std, type TgpuUniform } from 'typegpu';
-import { glint, ink, lightOn, studio, sunAt } from './light.ts';
+import { glint, ink, lightOn, studio } from './light.ts';
 import { eyeAt, type Faces } from './relief.ts';
 import type { Water } from './water.ts';
 
@@ -46,10 +46,10 @@ export const waterOver = (
   const facing = std.saturate(std.dot(normal, view));
   const path = depth * (1 + 0.6 * (1 - facing)) + 0.002;
   const through = std.exp(ABSORB * -path);
-  const murk = 1 - std.exp(-path * 110);
+  const murk = 1 - std.exp(-path * 260);
   const light = lightOn(normal, sun, open);
-  const body = std.mix(SCATTER, DEEP, std.smoothstep(0.02, 0.16, path)) * std.mix(1, 0.25, dark);
-  let color = std.mix(bed * through, body * light, murk * std.mix(0.9, 0.75, dark));
+  const body = std.mix(SCATTER, DEEP, std.smoothstep(0.02, 0.16, path)) * std.mix(1, 0.14, dark);
+  let color = std.mix(bed * through, body * light, murk * std.mix(0.94, 0.8, dark));
   color = std.mix(color, FOAM * light, foam);
   const fresnel = 0.03 + 0.97 * (1 - facing) ** 5;
   const mirrored = std.reflect(view * -1, normal);
@@ -67,15 +67,15 @@ export const waterOver = (
  */
 export function createSurface(water: Water, faces: Faces, clock: TgpuUniform<d.F32>) {
   /** The colour of an island's dry ground at `p`. */
-  const paintAt = (p: d.v2f, tile: number, height: number, wet: number) => {
+  const paintAt = (p: d.v2f, tile: number, height: number, wet: number, steep: number) => {
     'use gpu';
     const marks = water.marksAt(p, tile);
     const grain = perlin2d.sample(p * 31) * 0.05 + perlin2d.sample(p * 90) * 0.035;
     let color = std.mix(PAINT.low, PAINT.high, std.smoothstep(0.34, 0.72, height + grain * 0.6));
     // Printed contour lines
     const step = height / 0.045;
-    const line = std.abs(std.fract(step) - 0.5) / std.max(std.fwidth(step), 0.02);
-    color = std.mix(color, PAINT.line, (1 - std.smoothstep(0.4, 1.4, line)) * 0.3);
+    const line = std.abs(std.fract(step) - 0.5) / std.max(steep / 0.045, 0.02);
+    color = std.mix(color, PAINT.line, (1 - std.smoothstep(0.5, 1.5, line)) * 0.5);
     const cheek = d.vec2f(std.abs(p.x) - 0.74, p.y - 0.12) / d.vec2f(0.15, 0.13);
     color = std.mix(color, PAINT.blush, std.exp(-(std.dot(cheek, cheek) ** 2)) * 0.55);
     color = std.mix(color, PAINT.brow, std.smoothstep(0.35, 0.55, marks.z + grain) * 0.95);
@@ -106,17 +106,33 @@ export function createSurface(water: Water, faces: Faces, clock: TgpuUniform<d.F
     );
   };
 
-  /** An island's top at `p`, whose place in the world is `world`. */
-  const topAt = (p: d.v2f, tile: number, world: d.v3f, view: d.v3f) => {
+  /**
+   * An island's top at `p`, whose place in the world is `world`, from what `skinAt` says there and
+   * how much of that changes from pixel to pixel.
+   */
+  const topAt = (
+    p: d.v2f,
+    tile: number,
+    world: d.v3f,
+    view: d.v3f,
+    here: d.v4f,
+    change: d.v4f,
+    sun: number,
+  ) => {
     'use gpu';
-    const here = water.skinAt(p, tile);
     const slopes = water.slopesAt(p, tile);
     const drift = water.driftAt(p, tile);
     const depth = here.y;
-    const soft = std.fwidth(depth) + 0.0002;
+    const soft = change.y + 0.0002;
     const cover = std.smoothstep(SHORE - soft, SHORE + soft, depth);
 
     const groundNormal = normalOf(slopes.xy);
+    const open = drift.z;
+    if (cover <= 0.001) {
+      const ground = paintAt(p, tile, here.x, here.z, change.x);
+      const shine = glint(groundNormal, view, d.f32(40)) * sun * (0.12 + here.z * 0.25);
+      return ground * lightOn(groundNormal, sun, open) + shine;
+    }
     const own = faces.$[tile]!;
     const ripple = ripplesAt(p, drift.xy, depth);
     const surfaceNormal = normalOf(std.clamp(slopes.zw, d.vec2f(-1.2), d.vec2f(1.2)) + ripple);
@@ -124,11 +140,9 @@ export function createSurface(water: Water, faces: Faces, clock: TgpuUniform<d.F
     const under = p + (bent.xz / std.max(-bent.y, 0.2)) * (depth * cover);
     const bedSkin = water.skinAt(under, tile);
     const bedNormal = normalOf(std.mix(slopes.xy, water.slopesAt(under, tile).xy, cover));
-    const bed = paintAt(under, tile, bedSkin.x, bedSkin.z);
+    const bed = paintAt(under, tile, bedSkin.x, bedSkin.z, change.x);
 
     const normal = std.normalize(std.mix(groundNormal, surfaceNormal, cover));
-    const sun = sunAt(world, d.vec3f(0, 1, 0));
-    const open = drift.z;
     // Light gathers where the surface curves up between ripples
     const wave = perlin2d.sample(under * 19 + ripple * 6 + clock.$ * 0.35);
     const web = std.saturate(1 - std.abs(wave) * 5) ** 2;
@@ -137,18 +151,36 @@ export function createSurface(water: Water, faces: Faces, clock: TgpuUniform<d.F
     const sheen = here.z * 0.25 * (1 - cover);
     const dry = litBed + glint(groundNormal, view, d.f32(40)) * sun * (0.12 + sheen);
     const eyed = std.smoothstep(0.2, 0.6, water.marksAt(p, tile).x);
-    // Foam drawn out into threads along the flow
-    const speed = std.length(drift.xy) + 1e-4;
-    const ahead = drift.xy / speed;
-    const thread = d.vec2f(
-      std.dot(p, ahead) * 7 - (clock.$ % 64) * 4,
-      std.dot(p, d.vec2f(-ahead.y, ahead.x)) * 38,
-    );
+    // Foam in patches that the flow carries, two sets of them taking turns
+    let patches = d.f32(0);
+    for (let k = d.u32(0); k < 2; k++) {
+      const phase = std.fract(clock.$ * 1.7 + d.f32(k) * 0.5);
+      const q = p - drift.xy * ((phase - 0.5) * 0.55);
+      const weight = 1 - std.abs(phase * 2 - 1);
+      patches += perlin2d.sample(q * d.vec2f(24, 13) + d.f32(k) * 31) * weight;
+    }
     const foamy =
-      std.saturate(here.w * 0.9 - 0.3 + perlin2d.sample(thread) * 0.7) *
+      std.smoothstep(0.02, 0.34, patches * 1.3 + here.w * 0.34 - 0.2) *
       std.smoothstep(0.1, 0.5, here.w) *
       0.75;
-    let wet = waterOver(world, litBed, normal, view, depth, sun, open, foamy * cover, eyed);
+    // A white seam where water ends, on its steep edge alone
+    const brink = std.length(slopes.zw - slopes.xy);
+    const seam =
+      std.smoothstep(SHORE * 3, SHORE * 1.4, depth) *
+      std.smoothstep(0.12, 0.4, brink) *
+      (1 - eyed) *
+      0.8;
+    let wet = waterOver(
+      world,
+      litBed,
+      normal,
+      view,
+      depth,
+      sun,
+      open,
+      std.max(foamy, seam) * cover,
+      eyed,
+    );
     // A bright spark in each eye, which its ripples shake
     const eye = eyeAt(std.sign(p.x + 1e-6), own.look);
     const spark = (p - eye + d.vec2f(0.035, 0.065) + ripple * 0.12) / d.vec2f(0.036, 0.044);

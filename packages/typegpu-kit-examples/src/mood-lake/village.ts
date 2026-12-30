@@ -32,7 +32,18 @@ export function createVillage(
   water: Water,
   time: { readonly $: number },
 ) {
-  const boats = root.createMutable(d.arrayOf(Boat, FLEET));
+  const boats = root.createMutable(
+    d.arrayOf(Boat, FLEET),
+    Array.from({ length: FLEET }, () => ({
+      p: d.vec2f(),
+      velocity: d.vec2f(),
+      heading: d.vec2f(1, 0),
+      grown: 0,
+      dry: 9,
+      up: d.vec3f(0, 1, 0),
+      height: 0,
+    })),
+  );
   const sailors = boats.buffer.as('readonly');
 
   const placed = (tile: number, p: d.v2f, height: number) => {
@@ -127,7 +138,7 @@ export function createVillage(
     // Boats tack to and fro between the corners of the mouth
     const t = std.sin(time.$ * 0.55 + which * 2.6 + d.f32(tile)) * 0.5;
     const course = mouthAt(t, own.mood);
-    const berth = mouthAt((which - 0.5) * 0.5, own.mood);
+    const berth = mouthAt((which - 0.5) * 0.9, own.mood);
 
     const skin = water.skinAt(it.p, tile);
     const deep = skin.y;
@@ -166,7 +177,8 @@ export function createVillage(
       const turned = std.mix(it.heading, it.velocity / speed, std.min(STEP * (1 + speed * 8), 1));
       it.heading = turned / std.max(std.length(turned), 1e-3);
     }
-    const lean = floating ? slope.zw * 0.8 : slope.xy + d.vec2f(it.heading.y, -it.heading.x) * 0.45;
+    const tilt = floating ? slope.zw * 0.8 : slope.xy + d.vec2f(it.heading.y, -it.heading.x) * 0.45;
+    const lean = std.clamp(tilt, d.vec2f(-0.5), d.vec2f(0.5));
     const rock = std.sin(time.$ * 2.3 + which * 2) * 0.06;
     const up = d.vec3f(-lean.x + rock * it.heading.y, 1, -lean.y - rock * it.heading.x);
     it.up = std.normalize(std.mix(it.up, std.normalize(up), 0.12));
