@@ -23,6 +23,7 @@ import turntable from './turntable/meta.json';
 import { ui as turntableUi } from './turntable/ui.ts';
 import plume from './plume/meta.json';
 import { ui as plumeUi } from './plume/ui.ts';
+import beaverBar from './beaver-bar/meta.json';
 import benthos from './benthos/meta.json';
 import dominoes from './dominoes/meta.json';
 import { ui as dominoesUi } from './dominoes/ui.ts';
@@ -196,6 +197,9 @@ const list: Example[] = [
     ui: blockfallUi,
   }),
   example('censer', censer, () => import('./censer/scene.ts')),
+  example('beaver-bar', beaverBar, () => import('./beaver-bar/scene.ts'), {
+    assets: () => import('./beaver-bar/assets.ts'),
+  }),
   example('benthos', benthos, () => import('./benthos/scene.ts')),
   example('dominoes', dominoes, () => import('./dominoes/scene.ts'), {
     ui: dominoesUi,

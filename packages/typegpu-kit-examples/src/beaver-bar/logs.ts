@@ -1,0 +1,187 @@
+// The logs: in the beaver's paws, in the dam, under your pointer or afloat
+
+import { d } from 'typegpu';
+import { quat, vec3, type Quat } from 'wgpu-matrix';
+import type { Id, Models } from './models.ts';
+import { DAM, DEPTH } from './relief.ts';
+import { LOGS, type Water } from './water.ts';
+
+type Vec3 = [number, number, number];
+type State = 'gone' | 'held' | 'set' | 'pulled' | 'loose';
+
+/** Where each course of the dam lies: height over the bed, radius, length and a slight tilt. */
+const COURSES = [
+  { up: 0.1, radius: 0.118, length: 1.02, yaw: 0.04, roll: 0.015, z: 0.05 },
+  { up: 0.285, radius: 0.1, length: 1.12, yaw: -0.07, roll: -0.035, z: 0.035 },
+  { up: 0.445, radius: 0.086, length: 0.98, yaw: 0.09, roll: 0.045, z: 0.055 },
+] as const;
+export const SLOTS = COURSES.length;
+const GRAVITY = 7;
+
+export interface Log {
+  readonly id: Id;
+  readonly radius: number;
+  readonly length: number;
+  /** Its course in the dam. */
+  slot: number;
+  state: State;
+  position: Vec3;
+  velocity: Vec3;
+  /** Turns about y and z, and how fast. */
+  yaw: number;
+  roll: number;
+  spin: number;
+  /** How far it shows, from 0 to 1. */
+  grown: number;
+}
+
+export function createLogs(models: Models, water: Water, height: (x: number, z: number) => number) {
+  const bed = height(DAM.x, DAM.z + 0.05);
+  // Two logs a course, so one can be on its way while the other floats off
+  const logs: Log[] = Array.from({ length: LOGS }, (_, k) => {
+    const slot = k % SLOTS;
+    const { radius, length } = COURSES[slot]!;
+    return {
+      id: models.addLog(radius, length, (k * 0.37) % 1),
+      radius,
+      length,
+      slot,
+      state: 'gone',
+      position: [0, -9, 0],
+      velocity: [0, 0, 0],
+      yaw: 0,
+      roll: 0,
+      spin: 0,
+      grown: 1,
+    };
+  });
+  const along = (log: Log): Vec3 => {
+    const c = Math.cos(log.roll);
+    return [Math.cos(log.yaw) * c, Math.sin(log.roll), -Math.sin(log.yaw) * c];
+  };
+  const turned = (log: Log): Quat =>
+    quat.mul(
+      quat.fromEuler(0, log.yaw, log.roll, 'xyz'),
+      quat.fromEuler(0, 0, -Math.PI / 2, 'xyz'),
+    );
+  let shake = 0;
+  let time = 0;
+
+  const courseAt = (slot: number): Vec3 => {
+    const { up, z } = COURSES[slot]!;
+    return [DAM.x, bed + up, DAM.z + z];
+  };
+
+  return {
+    all: logs,
+    bed,
+    courseAt,
+    along,
+    /** The log standing in a course of the dam. */
+    inCourse: (slot: number) => logs.find((log) => log.state === 'set' && log.slot === slot),
+    get standing() {
+      return logs.filter((log) => log.state === 'set').length;
+    },
+    /** How hard the dam trembles, from 0 to 1. */
+    tremble(amount: number) {
+      shake = amount;
+    },
+
+    /** A fresh log for the lowest empty course, in the paws. */
+    take(slot: number): Log {
+      const log =
+        logs.find((each) => each.slot === slot && each.state === 'gone') ??
+        logs.find((each) => each.slot === slot && each.state !== 'set')!;
+      log.state = 'held';
+      log.yaw = 0;
+      log.roll = 0;
+      log.spin = 0;
+      return log;
+    },
+    hold(log: Log, position: ArrayLike<number>, roll: number, yaw: number) {
+      log.position = [position[0]!, position[1]!, position[2]!];
+      log.roll = roll;
+      log.yaw = yaw;
+    },
+    set(log: Log) {
+      const { yaw, roll } = COURSES[log.slot]!;
+      log.state = 'set';
+      log.position = courseAt(log.slot);
+      log.yaw = yaw;
+      log.roll = roll;
+    },
+    free(log: Log, velocity: Vec3, spin: number) {
+      log.state = 'loose';
+      log.velocity = velocity;
+      log.spin = spin;
+    },
+    clear() {
+      for (const log of logs) if (log.state !== 'held') log.state = 'gone';
+    },
+
+    /** Moves loose logs on: on the water at `level` where it runs, down where it doesn't. */
+    update(dt: number, level: (x: number, z: number) => number, speed: number) {
+      time += dt;
+      for (const log of logs) {
+        const { position: p, velocity: v } = log;
+        if (log.state === 'loose') {
+          const over = Math.abs(p[2]) < DEPTH / 2 + 0.22 && Math.abs(p[0]) < 5;
+          const floor = over ? level(p[0], p[2]) + log.radius * 0.35 : -99;
+          v[1] -= GRAVITY * dt;
+          for (let k = 0; k < 3; k++) p[k]! += v[k]! * dt;
+          if (p[1] < floor) {
+            p[1] += (floor - p[1]) * Math.min(dt * 18, 1);
+            v[1] = Math.max(v[1], 0) + (floor - p[1]) * 6;
+            // The current takes it down the middle of the last stretch
+            const ease = Math.min(dt * 5, 1);
+            v[0] += ((DAM.x - p[0]) * 1.6 - v[0]) * ease;
+            v[2] += (speed - v[2]) * ease;
+            log.spin *= 1 - ease * 0.5;
+          }
+          log.yaw += log.spin * dt;
+          log.roll += log.spin * 0.45 * dt;
+          if (p[1] < -4) log.state = 'gone';
+        }
+        if (log.state === 'gone') p[1] = -9;
+        const jolt = log.state === 'set' ? shake * Math.sin(time * 61 + log.slot * 2) * 0.012 : 0;
+        models.placeLog(log.id, [p[0], p[1] + jolt, p[2] + jolt * 0.7], turned(log));
+      }
+
+      water.logs.write(
+        logs.map((log) => {
+          const way = along(log);
+          const half = log.length / 2;
+          const [x, y, z] = log.position;
+          return {
+            start: d.vec4f(x - way[0] * half, y - way[1] * half, z - way[2] * half, log.radius),
+            end: d.vec4f(x + way[0] * half, y + way[1] * half, z + way[2] * half, log.state === 'set' ? 1 : 0),
+          };
+        }),
+      );
+    },
+
+    /** The standing log a ray passes nearest to, within `reach` of its bark. */
+    under(origin: ArrayLike<number>, direction: ArrayLike<number>, reach: number): Log | undefined {
+      let found: Log | undefined;
+      let nearest = reach;
+      for (const log of logs) {
+        if (log.state !== 'set') continue;
+        const way = along(log);
+        for (let k = -8; k <= 8; k++) {
+          const t = (k / 16) * log.length;
+          const at = [log.position[0] + way[0] * t, log.position[1] + way[1] * t, log.position[2] + way[2] * t];
+          const to = vec3.sub(at, origin as Vec3);
+          const ahead = vec3.dot(to, direction as Vec3);
+          const off = Math.sqrt(Math.max(vec3.dot(to, to) - ahead * ahead, 0)) - log.radius;
+          if (off < nearest) {
+            nearest = off;
+            found = log;
+          }
+        }
+      }
+      return found;
+    },
+  };
+}
+
+export type Logs = ReturnType<typeof createLogs>;
