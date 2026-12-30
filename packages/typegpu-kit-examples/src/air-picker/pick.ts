@@ -1,6 +1,5 @@
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot, type TgpuUniform } from 'typegpu';
 import type { createField } from './field.ts';
-import { ramp } from './layout.ts';
 import { GREEN } from './mix.ts';
 import type { Sheet } from './sheet.ts';
 import { BEADS } from './story.ts';
@@ -19,9 +18,9 @@ export function createPick(
   const picking = root.createComputePipeline({
     compute: tgpu.computeFn({ workgroupSize: [1] })(() => {
       'use gpu';
-      // From the green rim until its bead lands, the loupe is the dropper and holds it
+      // Once the loupe is on the green rim it is the dropper
       const color = std.saturate(seen(sheet.$.dropper, d.f32(1)));
-      colors.$[0] = d.vec4f(std.mix(color, GREEN, ramp(0.3, 0.9, sheet.$.held.w)), 1);
+      colors.$[0] = d.vec4f(std.select(color, GREEN, sheet.$.held.w > 0.5), 1);
       for (let i = 0; i < BEADS; i++) {
         const taken = sheet.$.taken[i];
         if (taken.z > 0.5) {

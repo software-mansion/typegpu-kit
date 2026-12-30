@@ -19,15 +19,16 @@ export const Sheet = d.struct({
   /** The sun's angle over the horizon in radians, and the eye's height in kilometres. */
   rise: d.f32,
   height: d.f32,
-  /** How open the loupe is, and how green the rim. */
+  /** How open the loupe is, how green the rim, and what is left of its time from 1 to 0. */
   loupe: d.f32,
   green: d.f32,
+  left: d.f32,
   /** The loupe in the field: its middle, its radius now and its radius once open. */
   glass: d.vec4f,
   dropper: d.vec2f,
   /**
    * How far each strip's knob is along, with the full stop's radius last; which one is held, with
-   * how far the picked colour is the green's last.
+   * 1 last while the picked colour is the green.
    */
   knobs: d.vec4f,
   held: d.vec4f,

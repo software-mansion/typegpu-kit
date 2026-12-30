@@ -6,9 +6,6 @@ import { develop, GREEN, type Mix } from './mix.ts';
 import type { Sheet } from './sheet.ts';
 import { SPLIT } from './story.ts';
 
-/** The units of the loupe's cells. */
-const CELL = 13;
-
 /** The square: the sky, its sun as the handle, the sea, and the loupe over the last rim. */
 export function createField(tables: AirTables, mix: Mix, sheet: TgpuUniform<typeof Sheet>) {
   const mixed = mix.mixed;
@@ -69,7 +66,11 @@ export function createField(tables: AirTables, mix: Mix, sheet: TgpuUniform<type
     const sliver = std.saturate(disc.y - disc.x);
     // Yellow stands between the red's edge and the green
     const yellow = std.mix(mixed.$.sun, GREEN, 0.4);
-    const parting = std.mix(yellow, GREEN, ramp(1.01, 1.07, disc.z));
+    // Hottest where it meets the sea, as light is and a flat ink is not
+    const sea = ((HORIZON - sheet.$.sun.y) * field.y) / sheet.$.disc;
+    const heat = std.length(d.vec2f(offset.x * 2.6, (offset.y - sea) * 5));
+    const core = std.mix(GREEN, d.vec3f(0.45, 1, 0.5), std.exp(heat * heat * -1.6) * 0.5);
+    const parting = std.mix(yellow, core, ramp(1.01, 1.07, disc.z));
     return std.mix(body, parting, sliver);
   });
 
@@ -107,7 +108,7 @@ export function createField(tables: AirTables, mix: Mix, sheet: TgpuUniform<type
     color = std.mix(
       color,
       GREEN,
-      lit * sheet.$.green * 0.3 * ramp(0.05, 0.4, facing) * ramp(0.9, 0, deep),
+      lit * sheet.$.green * 0.8 * ramp(0.55, 0.9, facing) * ramp(0.9, 0, deep),
     );
 
     // From high up the sea is a floor under haze
@@ -167,13 +168,15 @@ export function createField(tables: AirTables, mix: Mix, sheet: TgpuUniform<type
           (horizon + (from - d.vec2f(0, glass.w * LOW)) / CLOSER) / field,
           d.f32(CLOSER),
         );
-        const cell = std.abs(std.fract(from / CELL) - 0.5);
-        const line = ramp(0.5 - 0.09, 0.5, std.max(cell.x, cell.y));
-        closeUp = std.mix(closeUp, d.vec3f(1), line * 0.09 * std.step(from.y, glass.w * LOW));
+        // Glass is darker towards its rim
+        closeUp *= 1 - ramp(0.45, 1.05, std.length(from) / glass.w) * d.vec3f(0.3, 0.42, 0.3);
         color = std.mix(color, closeUp, ramp(px, -px, edge) * shown);
       }
       const rim = std.abs(edge + 1.5);
-      color = std.mix(color, d.vec3f(1), ramp(2 + px, 2 - px, rim) * shown);
+      // The rim runs out with the green, from the top round
+      const round = std.atan2(from.x, from.y) / (2 * Math.PI) + 0.5;
+      const lit = std.mix(0.3, 1, std.step(1 - sheet.$.left, round));
+      color = std.mix(color, d.vec3f(1), ramp(2 + px, 2 - px, rim) * shown * lit);
     }
     return color;
   };

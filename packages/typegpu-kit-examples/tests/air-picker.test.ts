@@ -77,10 +77,11 @@ describe('air picker', () => {
     story.press(...at(0.2, 0.3));
     run(1);
     expect(story.pins.map(({ want }) => want)).toEqual([1, 0, 0, 0, 0]);
-    run(9);
+    run(7.5);
     expect(story.pins[0]!.want).toBe(0);
+    // The hand's own bead is in the air as they come back
     story.move(...at(0.2, 0.3));
-    run(0.1);
+    run(1);
     expect(story.pins.map(({ want }) => want)).toEqual([1, 0, 0, 0, 0]);
   });
 });

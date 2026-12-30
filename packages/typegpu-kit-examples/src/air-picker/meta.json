@@ -5,6 +5,6 @@
   "description": "A colour picker that mixes air instead of paint. Its field is a sky computed on the GPU, and its round handle is the sun: drag it down and the day turns gold, red and blue, the shadows on the page grow, and a poster beside it wears the five colours of that sky. The strips are dust, ozone and altitude. Tap the field to drop a bead of sky into the palette. The one green in the air is the green flash, the sun's last rim split by refraction. It is drawn larger than life here and lasts less than two seconds.",
   "line": "A colour picker whose field is a computed sky and whose handle is the sun.",
   "order": 149,
-  "poster": { "seconds": 2.5 },
+  "poster": { "seconds": 3.7 },
   "hint": "drag the sun · tap for a bead of sky · catch the green"
 }

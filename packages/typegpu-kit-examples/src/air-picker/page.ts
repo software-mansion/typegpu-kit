@@ -181,7 +181,9 @@ export function createPage(
     const poster = d.vec4f(sheet.$.poster);
     const onPanel = boxAt(p, panel, ROUND);
     const onPoster = boxAt(p, poster, 3);
-    let color = d.vec3f(mixed.$.paper);
+    // For as long as it lasts, the page is in its light
+    const lit = tone.luminance(mixed.$.paper) * std.mix(d.vec3f(1), GREEN, 0.5) * 1.5;
+    let color = std.mix(mixed.$.paper, lit, sheet.$.green * 0.45);
     if (onPanel > -1 && onPoster > -1) {
       const shadow = std.max(shadowOf(p, panel, d.f32(ROUND)), shadowOf(p, poster, d.f32(3)));
       color = std.mix(color, mixed.$.shade, shadow);
@@ -266,7 +268,7 @@ export function createPage(
           const glint = std.length(off / bead.z - d.vec2f(-0.32, -0.42));
           drop += d.vec3f(ramp(0.2, 0.08, glint) * 0.5);
           const cast = ramp(1.5, 0.6, std.length((off - d.vec2f(0, bead.z * 0.35)) / bead.z));
-          color = over(color, d.vec3f(0), cast * 0.18);
+          color = over(color, d.vec3f(0), cast * 0.1);
           color = over(color, std.saturate(drop), body);
         }
       }
@@ -284,7 +286,7 @@ export function createPage(
         } else {
           // A fingertip on a phone
           const tip = std.length(q) - 24 + hand.w * 4;
-          color = over(color, d.vec3f(1), ramp(px, -px, tip) * 0.26 * hand.z);
+          color = over(color, d.vec3f(1), ramp(px, -px, tip) * 0.12 * hand.z);
           color = over(color, d.vec3f(1), ramp(0.6 + px, 0.6 - px, std.abs(tip)) * 0.5 * hand.z);
         }
       }

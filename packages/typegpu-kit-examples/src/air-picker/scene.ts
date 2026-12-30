@@ -58,7 +58,7 @@ export async function createScene(
     stopRadius = stop.r;
     layout = { ...next, stop: stop.at };
     const [x, y] = stop.at;
-    note = next.upright ? [x - 22, y + 27, 316, 72] : [x + 14, y - 45, 224, 50];
+    note = next.upright ? [x - 22, y + 27, 316, 72] : [x + 18, y - 45, 221, 50];
     answer = next.upright ? [x + 22, y + 109, 272, 72] : [x + 32, y + 13, 206, 50];
   };
 
@@ -152,6 +152,7 @@ export async function createScene(
         height: above,
         loupe: story.loupe,
         green: story.green,
+        left: story.left,
         glass: d.vec4f(...story.glass),
         dropper: d.vec2f(dropper.u, dropper.v),
         knobs: d.vec4f(
@@ -160,7 +161,7 @@ export async function createScene(
           Math.sqrt(air.altitude / MOST.altitude),
           stopRadius,
         ),
-        held: d.vec4f(story.held[0]!, story.held[1]!, story.held[2]!, story.chosen),
+        held: d.vec4f(story.held[0]!, story.held[1]!, story.held[2]!, story.chosen ? 1 : 0),
         stop: d.vec4f(...layout.stop, dot.size, dot.on ? Math.min(dot.since / 0.7, 1) % 1 : 0),
         note: d.vec4f(...note),
         answer: d.vec4f(...answer),
