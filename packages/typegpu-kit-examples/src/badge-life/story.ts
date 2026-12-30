@@ -14,8 +14,8 @@ const PATIENCE = 7;
 /** How fast the wave that reads spreads. */
 const WAVE = 0.62;
 /** Seconds the last dot waits, and between two divisions at first and at last. */
-const WAIT = 2.1;
-const DIVIDE = [0.42, 0.2] as const;
+const WAIT = 2.8;
+const DIVIDE = [0.36, 0.22] as const;
 /** Seconds a called badge pulls, and holds what it swallowed. */
 const CALL = 1.5;
 const HOLD = 0.5;
@@ -45,6 +45,8 @@ export function createStory({ life, plan, values, sounds, shuffle }: StoryOption
   let total = 0;
   let changed = false;
   let living = 1;
+  /** Whether every dot is back. */
+  let grownUp = false;
   let nextDivision = 0;
   let parents = 0;
   const finger = { at: d.vec2f(), pull: 0, near: false };
@@ -141,9 +143,12 @@ export function createStory({ life, plan, values, sounds, shuffle }: StoryOption
         if (time > WAIT) {
           enter('dividing');
           living = 1;
+          grownUp = false;
           nextDivision = 0.1;
           shuffle();
         }
+      } else if (grownUp) {
+        if (time > nextDivision + 0.5) enter('living');
       } else if (time > nextDivision) {
         parents = living;
         living = Math.min(living * 2, DOTS);
@@ -151,7 +156,7 @@ export function createStory({ life, plan, values, sounds, shuffle }: StoryOption
         const grown = Math.log2(living) / Math.log2(DOTS);
         nextDivision = time + DIVIDE[0] + (DIVIDE[1] - DIVIDE[0]) * grown;
         sounds.divide(grown);
-        if (living >= DOTS) enter('living');
+        if (living >= DOTS) grownUp = true;
       }
 
       if (call.app < APPS.length) {
@@ -177,6 +182,7 @@ export function createStory({ life, plan, values, sounds, shuffle }: StoryOption
         parents,
         living,
         alone: act === 'alone' ? 1 : 0,
+        colony: act === 'dividing' ? 1 : 0,
         energy: values.energy,
         tick: (total * 61.7) % 977,
       });

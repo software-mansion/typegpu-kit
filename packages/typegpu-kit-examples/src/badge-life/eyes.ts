@@ -9,7 +9,7 @@ const PUPIL = hex(0x0f1418);
 /** An eye's radius on the smallest and the largest body, and on the last dot. */
 const SMALL = 0.0098;
 const LARGE = 0.0165;
-const LONE = 0.0062;
+const LONE = 0.0092;
 /** Half the distance between the eyes, and the quad round them, in eye radii. */
 const APART = 1.02;
 const QUAD = d.vec2f(3, 2);

@@ -15,6 +15,8 @@ const SPREAD = 1.36;
 /** The width of a badge's rounded edge, and how far it rises above the dots. */
 const BEVEL = BEAD * 2.1;
 const PROUD = 1.55;
+/** The widest dome whose shape the light follows, in half dots. */
+const WIDEST = 3;
 /** A dot's soft shadow: its radius in dots, and how far it falls right and down. */
 const SHADOW = 3.4;
 const CAST = d.vec2f(0.35, 1.15);
@@ -53,7 +55,7 @@ const cornerOf = (vertex: number) => {
  */
 export function createSkin(
   root: TgpuRoot,
-  { toClip }: BoardGpu,
+  { board, toClip }: BoardGpu,
   options: {
     readonly life: Life;
     readonly badges: TgpuReadonly<d.WgslArray<typeof Badge>>;
@@ -64,7 +66,7 @@ export function createSkin(
   },
 ) {
   const { life, sharp, home, field, shade } = options;
-  const { dots, kinds } = life;
+  const { dots, kinds, will } = life;
   const { badges } = options;
   const colors = root.createReadonly(
     d.arrayOf(d.vec4f, KINDS.length),
@@ -76,7 +78,7 @@ export function createSkin(
     'use gpu';
     const dot = dots.$[i];
     const kind = colors.$[kinds.$[i]];
-    let color = std.mix(RED, kind.xyz, std.smoothstep(0.35, 0.8, dot.tint));
+    let color = std.mix(RED, kind.xyz, std.smoothstep(0.55, 0.95, dot.tint));
     if (dot.state === 3) color = std.mix(STALE, color, dot.size * 0.5);
     return d.vec4f(color, BEAD * std.mix(1.08, kind.w, dot.tint) * dot.size);
   };
@@ -196,6 +198,12 @@ export function createSkin(
       const glow = cast.xyz / std.max(cast.w, 1e-3);
       let color = under * (1 - dark * d.vec3f(0.66, 0.58, 0.52)) + glow * under * dark * 0.16;
 
+      // The wave that reads wipes the glass with light
+      const point = (uv * 2 - 1) * board.$.half;
+      const crest = std.length(point - will.$.wave) - will.$.radius;
+      const sheen = std.exp(-std.abs(crest) * 60) + 0.5 * std.smoothstep(-0.2, 0, crest) * std.step(crest, 0);
+      color += (d.vec3f(0.5) - color * 0.25) * sheen * will.$.reading * 0.75;
+
       const sample = std.textureLoad(Layers.$.field, at, 0);
       if (sample.w < 1e-3) return d.vec4f(color, 1);
       const height = heightAt(at);
@@ -208,9 +216,11 @@ export function createSkin(
       if (cover <= 0) return d.vec4f(color, 1);
 
       const paint = sample.xyz / sample.w;
-      const radius = BEAD * sharp.$.pixels;
-      const rise = std.sqrt(std.max(height, 0.004));
-      const n = std.normalize(d.vec3f(slope * radius * -0.5, rise));
+      // On a dome of any size the normal leans by the root of what is missing from its height;
+      // between domes the slope says how much of that is left
+      const steep = std.length(slope);
+      const lean = std.min(std.sqrt(std.saturate(1 - height)), steep * BEAD * WIDEST * sharp.$.pixels);
+      const n = d.vec3f((slope / std.max(steep, 1e-5)) * -lean, std.sqrt(std.max(1 - lean * lean, 0)));
       const lit = std.max(std.dot(n, LIGHT), 0);
       const away = 1 - n.z;
       let skin = paint * (0.5 + 0.68 * lit);
@@ -218,8 +228,8 @@ export function createSkin(
       skin += paint * std.saturate(std.dot(n.xy, d.vec2f(0.5, 0.8))) * away * 0.55;
       // A window's reflection, crisp, and the wallpaper at grazing angles
       const mirror = n * 2 * n.z - d.vec3f(0, 0, 1);
-      const pane = std.abs(mirror.xy - d.vec2f(-0.5, -0.66)) - d.vec2f(0.26, 0.2);
-      const window = std.smoothstep(0.12, -0.05, std.max(pane.x, pane.y)) * std.step(0, mirror.z + 0.4);
+      const pane = std.abs(mirror.xy - d.vec2f(-0.44, -0.56)) - d.vec2f(0.24, 0.18);
+      const window = std.smoothstep(0.1, -0.05, std.max(pane.x, pane.y)) * std.smoothstep(0.62, 0.7, n.z);
       skin += d.vec3f(1, 0.97, 0.94) * window * 0.72;
       skin = std.mix(skin, under, 0.22 * away * away);
       color = std.mix(color, skin, cover);
