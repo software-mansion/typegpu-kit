@@ -2,9 +2,9 @@
   "title": "Mood lake",
   "category": "simulations",
   "rarity": "epic",
-  "description": "A daily mood picker whose round yellow faces are islands. Each one is a real relief: the smile is a valley, the eyes are craters and the brows are ridges of pines. Water runs over it as virtual pipes on a grid of 576×576 cells a face, four steps a frame, so whatever shape the mood gives the land decides where the water goes. A smile fills into a lake with boats. Pull the mouth down and the lake spills over the edge; hold the cloud over the sad face and its eyes brim over, two rivers cut down its cheeks and fall off the chin. Lift the mouth again and the same tears become the lake, with a rainbow over whoever was sad.",
+  "description": "A daily mood picker whose round yellow faces are islands. Each one is a real relief: the smile is a valley, the eyes are craters and the brows are ridges of pines. Water runs over it as virtual pipes on a grid of 576×576 cells a face, four flow steps to each 1/60 of a second, so whatever shape the mood gives the land decides where the water goes. A smile fills into a lake with boats. Pull the mouth down and the lake spills over the edge; hold the cloud over the sad face and its eyes brim over, two rivers cut down its cheeks and fall off the chin. Lift the mouth again and the same tears become the lake, with a rainbow over whoever was sad.",
   "line": "A smile holds a lake. Pull it into a frown and it spills.",
   "order": 135,
   "hint": "drag the slider · hold to rain · flick the cloud away · tap a small face",
-  "poster": { "seconds": 9.2 }
+  "poster": { "seconds": 5 }
 }

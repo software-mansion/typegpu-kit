@@ -46,7 +46,14 @@ export const throughCloud = (cloud: d.v4f, world: d.v3f) => {
 /** The cloud, the rain that falls from it and the rainbow after it. */
 export function createSky(
   root: TgpuRoot,
-  options: { rain: Rain; faces: Faces; water: Water; cloud: Corners },
+  options: {
+    rain: Rain;
+    faces: Faces;
+    water: Water;
+    cloud: Corners;
+    /** How many drops are in the air this frame. */
+    falling: () => number;
+  },
 ) {
   const { rain, faces, water } = options;
   const weather = root.createUniform(Weatherman);
@@ -72,13 +79,23 @@ export function createSky(
   const drops = createToy(root, {
     label: 'rain',
     shape: drop(),
-    count: DROPS,
+    count: options.falling,
     stand: (i) => {
       'use gpu';
       const sky = rain.cloud.$;
       const phase = phaseOf(i, sky.time);
       // Each fall ends as its splash lands in the water
       const fallen = std.fract(phase) / FALLING;
+      const hidden = fallen >= 1 || d.f32(i) >= sky.pour * DROPS;
+      if (hidden) {
+        return Stand({
+          position: d.vec3f(),
+          size: d.vec3f(),
+          forward: d.vec3f(0, 0, 1),
+          up: d.vec3f(0, 1, 0),
+          tint: d.vec3f(1),
+        });
+      }
       const land = rain.placeOf(d.u32(i), std.floor(phase));
       const belly = sky.place - d.vec2f(0, BEHIND);
       const from = std.mix(belly, land, std.min((sky.radius * 0.8) / std.distance(belly, land), 1));
@@ -92,8 +109,7 @@ export function createSky(
         }
       }
       randf.seed2(d.vec2f(d.f32(i), 7));
-      const shown = d.f32(i) < sky.pour * DROPS && fallen < 1;
-      const size = std.select(d.f32(0), 0.105 + randf.sample() * 0.03, shown);
+      const size = 0.12 + randf.sample() * 0.04;
       const down = fallen * (0.55 + 0.45 * fallen);
       const height = std.mix(sky.height, floor, down);
       const at = std.mix(from, land, down);

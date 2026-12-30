@@ -33,7 +33,7 @@ const LOOKS = Array.from({ length: 12 }, (_, k) => {
   return d.vec2f(Math.cos(k * 2.4) * reach, Math.sin(k * 2.4) * reach);
 });
 /** Drag per second on any flow, and what thin films add. */
-const DRAG = { deep: 0.45, film: 0.0035 };
+const DRAG = { deep: 0.8, film: 0.0055 };
 /** Depth that dry and wet ground hold before water starts to run, which gathers it in rivulets. */
 const HOLD = { dry: 0.003, wet: 0.0012, table: 0.014 };
 /** Depth lost each second: by films, by everything on the table, and by everything in the sun. */
@@ -58,7 +58,8 @@ const Trace = d.struct({ wet: d.f32, foam: d.f32, carved: d.f32, open: d.f32 });
  * difference of their surfaces, never more than it holds, so none is made or lost on the way.
  */
 export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
-  const CELLS = cells;
+  // Whole workgroups, so that no kernel runs past an edge
+  const CELLS = Math.ceil(cells / WORKGROUP) * WORKGROUP;
   const cell = SPAN / CELLS;
   // Fine cells carry shallower waves, which keeps steps stable
   const most = (3.8 * cell * cell) / (8 * GRAVITY * DT * DT * (1 + (2 * AHEAD) / DT));
@@ -261,7 +262,9 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
     const b = indexOf(at + down, tile);
     const beds = d.vec4f(ground.$[l], ground.$[r], ground.$[u], ground.$[b]);
     const depths = d.vec4f(water.$[l], water.$[r], water.$[u], water.$[b]);
-    // The teeth a cell leaves along a steep shore are smoothed away, for the eye alone
+    // Thin water ends in teeth a cell wide, which are smoothed away for the eye alone
+    const around = (depths.x + depths.y + depths.z + depths.w) / 4;
+    depth = std.mix(depth, around, 0.5 * std.smoothstep(0.045, 0.02, std.max(depth, around)));
     const drops = std.select(d.vec4f(depth), depths, std.gt(depths, d.vec4f(0.0012)));
     if (depth > 0.0012) {
       depth = std.mix(depth, std.dot(drops, d.vec4f(0.25)), 0.6);
@@ -345,13 +348,16 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
     water,
     traces,
     noise,
-    /** Sets which faces' water moves until the next call, and how strongly the sun dries. */
-    prepare(tiles: readonly number[], sun: number, all: boolean) {
+    /**
+     * Sets which faces' water moves in the next `steps`, and how strongly the sun dries. Without
+     * steps, the next pass writes every cell's sky.
+     */
+    prepare(tiles: readonly number[], sun: number, steps: number) {
       awake = tiles.length;
-      turn = (turn + 1) % 4;
+      if (steps > 0) turn = (turn + 1) % 4;
       weather.write({
         sun,
-        turn: all ? 4 : turn,
+        turn: steps > 0 ? turn : 4,
         awake: d.vec4u(tiles[0] ?? 0, tiles[1] ?? 0, tiles[2] ?? 0, 0),
       });
     },

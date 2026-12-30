@@ -24,7 +24,8 @@ const Corner = d.struct({
 interface ToyOptions {
   readonly label: string;
   readonly shape: Corners;
-  readonly count: number;
+  /** How many to draw, or a function that says so each frame. */
+  readonly count: number | (() => number);
   /** 'use gpu'. Places copy `i`. A size of 0 hides it. */
   readonly stand: (i: number) => d.Infer<typeof Stand>;
   /** Default 0.8. */
@@ -66,7 +67,8 @@ export function createToy(root: TgpuRoot, options: ToyOptions) {
       return d.vec4f(painted(corner.color, corner.world, normal, view, open, gloss), 1);
     },
     draw(pass) {
-      pass.draw(shape.length, count);
+      const copies = typeof count === 'number' ? count : count();
+      if (copies > 0) pass.draw(shape.length, copies);
     },
   });
 }

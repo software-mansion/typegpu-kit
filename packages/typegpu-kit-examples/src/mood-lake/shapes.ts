@@ -143,8 +143,8 @@ const beam = (t: number) =>
 /** A sailing boat 1 long, its bow towards +z and its waterline at 0. */
 export function boat(): Corners {
   const into: Corners = [];
-  const hull = ink('#e63b2e');
-  const deck = ink('#ffe3a8');
+  const hull = ink('#fff6e6');
+  const deck = ink('#ffe2b0');
   const ribs = 9;
   const at = (i: number, side: number, up: number) => {
     const t = i / ribs;
@@ -168,8 +168,8 @@ export function boat(): Corners {
     6,
   );
   // The sail bellies out to one side, seen from both
-  const sail = ink('#ffffff');
-  const stripe = ink('#2f8df0');
+  const sail = ink('#ee2f2a');
+  const stripe = ink('#fff6e6');
   const cloth = (t: number, u: number) =>
     vec(0.1 * Math.sin(u * Math.PI) * (1 - t) + 0.02, 0.26 + t * 0.84, -0.02 - u * 0.5 * (1 - t));
   for (let i = 0; i < 5; i++) {

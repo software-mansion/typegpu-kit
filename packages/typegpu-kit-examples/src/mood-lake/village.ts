@@ -9,10 +9,12 @@ import { STEP, type Water } from './water.ts';
 const PINES = 6;
 const BOATS = 2;
 const FLEET = BOATS * FACES;
-const BOAT_SIZE = 0.3;
+const BOAT_SIZE = 0.36;
 /** Depth a boat needs to float, and seconds it lies dry before it is put away. */
 const DRAUGHT = 0.02;
-const STRANDED = 0.9;
+const STRANDED = 9;
+/** Seconds a boat takes to leap back into the lake, and how high it goes. */
+const LEAP = { time: 0.9, height: 0.6 };
 
 const Boat = d.struct({
   p: d.vec2f,
@@ -23,6 +25,9 @@ const Boat = d.struct({
   dry: d.f32,
   up: d.vec3f,
   height: d.f32,
+  /** Where it leaps back from, and how far it is, from 0, afloat or ashore, to 1. */
+  shore: d.vec2f,
+  leap: d.f32,
 });
 
 /** What lives on the faces: pines for brows, a house for a nose, and boats on every smile. */
@@ -34,14 +39,17 @@ export function createVillage(
 ) {
   const boats = root.createMutable(
     d.arrayOf(Boat, FLEET),
-    Array.from({ length: FLEET }, () => ({
-      p: d.vec2f(),
+    // Both sail from the start, where there is a lake
+    Array.from({ length: FLEET }, (_, i) => ({
+      p: d.vec2f((i % BOATS) * 0.5 - 0.25, 0.5),
       velocity: d.vec2f(),
-      heading: d.vec2f(1, 0),
-      grown: 0,
+      heading: d.vec2f((i % BOATS) * 2 - 1, 0.3),
+      grown: i < BOATS || i >= BOATS * 2 ? 1 : 0,
       dry: 9,
       up: d.vec3f(0, 1, 0),
-      height: 0,
+      height: 0.38,
+      shore: d.vec2f(),
+      leap: 0,
     })),
   );
   const sailors = boats.buffer.as('readonly');
@@ -118,7 +126,8 @@ export function createVillage(
         position: placed(tile, it.p, it.height),
         size: d.vec3f(size * own.size * it.grown),
         forward: d.vec3f(it.heading.x, 0, it.heading.y),
-        up: d.vec3f(it.up),
+        // Masts lean back a little, which shows their sails to a camera this high
+        up: it.up - d.vec3f(0, 0, 0.3),
         tint: d.vec3f(1),
       });
     },
@@ -130,90 +139,129 @@ export function createVillage(
     in: { gid: d.builtin.globalInvocationId },
   })(({ gid }) => {
     'use gpu';
-    const tile = std.intdiv(gid.x, d.u32(BOATS));
+    const tile = gid.x;
     const own = Face(faces.$[tile]!);
-    const it = Boat(boats.$[gid.x]!);
-    const which = d.f32(gid.x % BOATS);
+    // One after the other, since each minds where its mate is
+    for (let n = d.u32(0); n < BOATS; n++) {
+      const it = Boat(boats.$[tile * BOATS + n]!);
+      const which = d.f32(n);
 
-    // Boats tack to and fro between the corners of the mouth
-    const t = std.sin(time.$ * 0.55 + which * 2.6 + d.f32(tile)) * 0.5;
-    const course = mouthAt(t, own.mood);
-    const berth = mouthAt((which - 0.5) * 0.9, own.mood);
+      // Boats tack to and fro between the corners of the mouth
+      const t = std.sin(time.$ * 0.55 + which * 2.6 + d.f32(tile)) * 0.5;
+      const course = mouthAt(t, own.mood);
+      const berth = mouthAt((which - 0.5) * 0.9, own.mood);
 
-    const skin = water.skinAt(it.p, tile);
-    const deep = skin.y;
-    const drift = water.driftAt(it.p, tile).xy;
-    const slope = water.slopesAt(it.p, tile);
-    const floating = deep > DRAUGHT;
-    if (floating) {
-      it.dry = 0;
-      const toward = course.xy + d.vec2f(0, course.z * 0.4) - it.p;
-      const sails = std.smoothstep(0, 0.5, own.mood);
-      it.velocity += toward * (STEP * 1.6 * sails);
-      it.velocity += (drift - it.velocity) * std.min(STEP * (1.2 + std.length(drift) * 9), 1);
-      // Away from the shallows
-      const reach = 0.075;
-      const shore = d.vec2f(
-        water.skinAt(it.p + d.vec2f(reach, 0), tile).y -
-          water.skinAt(it.p - d.vec2f(reach, 0), tile).y,
-        water.skinAt(it.p + d.vec2f(0, reach), tile).y -
-          water.skinAt(it.p - d.vec2f(0, reach), tile).y,
-      );
-      it.velocity += shore * (STEP * 9 * sails);
-      // And from its mate
-      const apart = it.p - boats.$[tile * BOATS + ((gid.x + 1) % BOATS)]!.p;
-      const gap = std.length(apart) + 1e-4;
-      it.velocity += (apart / gap) * (STEP * 3 * std.smoothstep(0.34, 0.12, gap));
-    } else {
-      it.dry += STEP;
-      it.velocity -= slope.xy * (STEP * 1.6 * std.step(0.0025, deep));
-      it.velocity *= std.exp(-STEP * 5);
-    }
-    it.p += it.velocity * STEP;
-    it.p = std.clamp(it.p, d.vec2f(-1.25, -1), d.vec2f(1.25, 1.5));
-
-    const speed = std.length(it.velocity);
-    if (speed > 0.015) {
-      const turned = std.mix(it.heading, it.velocity / speed, std.min(STEP * (1 + speed * 8), 1));
-      it.heading = turned / std.max(std.length(turned), 1e-3);
-    }
-    const tilt = floating ? slope.zw * 0.8 : slope.xy + d.vec2f(it.heading.y, -it.heading.x) * 0.45;
-    const lean = std.clamp(tilt, d.vec2f(-0.5), d.vec2f(0.5));
-    const rock = std.sin(time.$ * 2.3 + which * 2) * 0.06;
-    const up = d.vec3f(-lean.x + rock * it.heading.y, 1, -lean.y - rock * it.heading.x);
-    it.up = std.normalize(std.mix(it.up, std.normalize(up), 0.12));
-    const lies = skin.x + std.max(deep, 0.022);
-    it.height = std.mix(it.height, lies, std.select(d.f32(0.3), 1, it.grown < 0.02));
-
-    // A stranded boat is put away, and set out again once the lake is back
-    const home = mouthAt(std.clamp(it.p.x / 0.62, -1, 1), own.mood);
-    const lost = own.mood > 0.3 && std.abs(it.p.y - home.y) > home.z + 0.09;
-    if (lost || it.dry > STRANDED || it.p.y > 1.14) {
-      it.grown = std.max(it.grown - STEP * 2.5, 0);
-    } else {
-      it.grown = std.min(it.grown + STEP * 2, 1);
-    }
-    if (it.grown <= 0) {
-      const ready =
-        own.mood > 0.2 && water.skinAt(berth.xy + d.vec2f(0, berth.z * 0.5), tile).y > 0.05;
-      it.dry = 9;
-      if (ready) {
-        it.p = berth.xy + d.vec2f(0, berth.z * 0.5);
-        it.velocity = d.vec2f();
-        it.heading = d.vec2f(which * 2 - 1, 0.2);
+      const skin = water.skinAt(it.p, tile);
+      const deep = skin.y;
+      const drift = water.driftAt(it.p, tile).xy;
+      const slope = water.slopesAt(it.p, tile);
+      const floating = deep > DRAUGHT;
+      if (floating) {
         it.dry = 0;
-        it.up = d.vec3f(0, 1, 0);
-        it.grown = 0.001;
+        const toward = course.xy + d.vec2f(0, course.z * 0.4) - it.p;
+        const sails = std.smoothstep(0, 0.5, own.mood);
+        it.velocity += toward * (STEP * 1.6 * sails);
+        it.velocity += (drift - it.velocity) * std.min(STEP * (1.2 + std.length(drift) * 9), 1);
+        // Away from the shallows
+        const reach = 0.075;
+        const shore = d.vec2f(
+          water.skinAt(it.p + d.vec2f(reach, 0), tile).y -
+            water.skinAt(it.p - d.vec2f(reach, 0), tile).y,
+          water.skinAt(it.p + d.vec2f(0, reach), tile).y -
+            water.skinAt(it.p - d.vec2f(0, reach), tile).y,
+        );
+        it.velocity += shore * (STEP * 9 * sails);
+        // And from its mate
+        const apart = it.p - boats.$[tile * BOATS + ((n + 1) % BOATS)]!.p;
+        const gap = std.length(apart) + 1e-4;
+        it.velocity += (apart / gap) * (STEP * 3 * std.smoothstep(0.42, 0.16, gap));
+      } else {
+        it.dry += STEP;
+        it.velocity -= slope.xy * (STEP * 1.6 * std.step(0.0025, deep));
+        it.velocity *= std.exp(-STEP * 5);
       }
+      it.p += it.velocity * STEP;
+      it.p = std.clamp(it.p, d.vec2f(-1.25, -1), d.vec2f(1.25, 1.09));
+
+      const speed = std.length(it.velocity);
+      if (speed > 0.015) {
+        // Swept along, it lies across the stream and shows its sail
+        const swept = std.smoothstep(0.35, 0.8, speed);
+        const across = d.vec2f(which * 2 - 1, 0.25);
+        const ahead = std.normalize(it.velocity * d.vec2f(1, 0.35) + d.vec2f(1e-4, 0));
+        const way = std.mix(ahead, across, swept);
+        const turned = std.mix(it.heading, way, std.min(STEP * (1 + speed * 8), 1));
+        it.heading = turned / std.max(std.length(turned), 1e-3);
+      }
+      const keel = d.vec2f(0.12 * it.heading.x, 0.3);
+      const onTable = std.dot(it.p, it.p) > 1;
+      const ashore = std.select(slope.xy + keel, keel, onTable);
+      const tilt = std.select(ashore, slope.zw * std.select(d.f32(0.8), 0.15, onTable), floating);
+      const lean = std.clamp(tilt, d.vec2f(-0.5), d.vec2f(0.5));
+      // Over the edge it tips after the water
+      const tips = std.smoothstep(0.9, 1, it.p.y) * std.smoothstep(1.12, 1.04, it.p.y);
+      const rock = std.sin(time.$ * 2.3 + which * 2) * 0.06;
+      const up = d.vec3f(
+        -lean.x + rock * it.heading.y,
+        1,
+        -lean.y - rock * it.heading.x + tips * 0.9,
+      );
+      it.up = std.normalize(std.mix(it.up, std.normalize(up), 0.12));
+      const lies = skin.x + std.max(deep, 0.022);
+      it.height = std.mix(it.height, lies, std.select(d.f32(0.3), 1, it.grown < 0.02));
+
+      // Back into the lake once it is deep enough, in one leap
+      const port = berth.xy + d.vec2f(0, berth.z * 0.4);
+      const harbour = water.skinAt(port, tile);
+      const deepens = own.mood > 0.6 && harbour.y > 0.07;
+      if (it.leap > 0 || (deepens && std.dot(it.p, it.p) > 1 && it.grown > 0.5)) {
+        if (it.leap === 0) it.shore = d.vec2f(it.p);
+        it.leap += STEP / LEAP.time;
+        const eased = std.smoothstep(0, 1, it.leap);
+        it.p = std.mix(it.shore, port, eased);
+        it.height =
+          std.mix(0.03, harbour.x + harbour.y, eased) +
+          std.sin(std.min(it.leap, 1) * Math.PI) * LEAP.height;
+        it.up = std.normalize(d.vec3f(0, 1, std.cos(it.leap * Math.PI) * 0.7));
+        it.velocity = d.vec2f();
+        it.dry = 0;
+        it.grown = 1;
+        if (it.leap >= 1) it.leap = 0;
+        boats.$[tile * BOATS + n] = Boat(it);
+        continue;
+      }
+
+      // A stranded boat is put away, and set out again once the lake is back
+      const home = mouthAt(std.clamp(it.p.x / 0.62, -1, 1), own.mood);
+      const lost =
+        own.mood > 0.3 && std.dot(it.p, it.p) < 1 && std.abs(it.p.y - home.y) > home.z + 0.09;
+      if (lost || it.dry > STRANDED) {
+        it.grown = std.max(it.grown - STEP * 2.5, 0);
+      } else {
+        it.grown = std.min(it.grown + STEP * 2, 1);
+      }
+      if (it.grown <= 0) {
+        const ready =
+          own.mood > 0.2 && water.skinAt(berth.xy + d.vec2f(0, berth.z * 0.5), tile).y > 0.05;
+        it.dry = 9;
+        if (ready) {
+          it.p = berth.xy + d.vec2f(0, berth.z * 0.5);
+          it.velocity = d.vec2f();
+          it.heading = d.vec2f(which * 2 - 1, 0.2);
+          it.dry = 0;
+          it.up = d.vec3f(0, 1, 0);
+          it.grown = 0.001;
+        }
+      }
+      boats.$[tile * BOATS + n] = Boat(it);
     }
-    boats.$[gid.x] = Boat(it);
   });
   const sailing = root.createComputePipeline({ compute: sail });
 
   return {
     drawings: [pines, houses, fleet],
     step(pass: TgpuComputePass) {
-      sailing.with(pass).dispatchWorkgroups(FLEET);
+      sailing.with(pass).dispatchWorkgroups(FACES);
     },
   };
 }

@@ -3,7 +3,7 @@ import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { Face, FACES, eyeAt, reliefAt, type Faces } from './relief.ts';
 import { CORNER, type Water } from './water.ts';
 
-export const DROPS = 220;
+export const DROPS = 110;
 /** Seconds a drop takes from one fall to the next, of which it falls for the first part. */
 export const PERIOD = 0.62;
 export const FALLING = 0.55;
@@ -17,7 +17,7 @@ const DRUNK = 0.005;
 const BRIMMING = 0.8;
 /** Of every four drops over an eye, how many it draws, and how wide they fall in it. */
 const DRAWN = 3;
-const AIM = 0.085;
+const AIM = 0.1;
 /** The most drops that land in one frame. */
 const LANDED = 32;
 

@@ -71,7 +71,13 @@ export const mouthAt = (t: number, mood: number) => {
   const bend = t * t;
   const sad = 0.3 + 0.27 * bend;
   const glad = 0.54 - 0.4 * bend;
-  const thick = std.mix(0.1, 0.155, joy * joy) * std.sqrt(std.max(1 - bend * 0.96, 0));
+  // Shut to a line when it feels nothing, open when it laughs or cries
+  const gape = std.select(
+    0.075 * std.smoothstep(0.15, 0.7, -mood),
+    0.12 * std.smoothstep(0.15, 0.9, mood),
+    mood > 0,
+  );
+  const thick = (0.035 + gape) * std.sqrt(std.max(1 - bend * 0.96, 0));
   return d.vec3f(t * reach, std.mix(sad, glad, joy), thick);
 };
 
@@ -136,9 +142,11 @@ export const reliefAt = (p: d.v2f, own: d.InferGPU<typeof Face>) => {
   const corner = mouthAt(d.f32(1), mood);
   const under = d.vec2f(EYE.x + 0.05, EYE.z + EYE.rz * 0.62);
   const cheek = d.vec2f(EYE.x + 0.2, 0.1);
+  const lower = alongSegment(q, cheek, corner.xy - d.vec2f(0.02, 0.02));
   const run = std.min(
     alongSegment(q, under, cheek).x,
-    alongSegment(q, cheek, corner.xy - d.vec2f(0.02, 0.02)).x,
+    // Wider and wider, to take in what gathers at its front
+    lower.x - 0.045 * lower.y,
   );
   const track = (1 - std.smoothstep(0.004, TRACK.width, run)) * tears;
   const chin = alongSegment(q, corner.xy, d.vec2f(corner.x * 0.98, 1.02));

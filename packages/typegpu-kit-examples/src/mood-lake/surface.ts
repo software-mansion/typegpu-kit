@@ -55,9 +55,9 @@ export const waterOver = (
   const mirrored = std.reflect(view * -1, normal);
   return (
     color +
-    studio(world, mirrored) * (fresnel * open * (1 - dark * 0.9)) +
-    glint(normal, view, d.f32(420)) * (sun * 5) +
-    glint(normal, view, d.f32(50)) * (sun * 0.12)
+    studio(world, mirrored) * (fresnel * open * (1 - dark)) +
+    glint(normal, view, d.f32(420)) * (sun * 5 * (1 - dark)) +
+    glint(normal, view, d.f32(50)) * (sun * 0.12 * (1 - dark))
   );
 };
 
@@ -183,8 +183,8 @@ export function createSurface(water: Water, faces: Faces, clock: TgpuUniform<d.F
     );
     // A bright spark in each eye, which its ripples shake
     const eye = eyeAt(std.sign(p.x + 1e-6), own.look);
-    const spark = (p - eye + d.vec2f(0.035, 0.065) + ripple * 0.12) / d.vec2f(0.036, 0.044);
-    const second = (p - eye - d.vec2f(0.04, 0.05) + ripple * 0.12) / d.vec2f(0.017, 0.02);
+    const spark = (p - eye + d.vec2f(0.035, 0.065) + ripple * 0.03) / d.vec2f(0.036, 0.044);
+    const second = (p - eye - d.vec2f(0.04, 0.05) + ripple * 0.03) / d.vec2f(0.017, 0.02);
     const bright = std.max(
       std.smoothstep(1.1, 0.8, std.length(spark)),
       std.smoothstep(1.2, 0.7, std.length(second)) * 0.6,

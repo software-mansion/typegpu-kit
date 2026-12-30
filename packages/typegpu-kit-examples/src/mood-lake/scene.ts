@@ -19,7 +19,7 @@ import { createIslands, createTable, Groove } from './island.ts';
 import { createSounds } from './audio.ts';
 import { FOV, layoutFor, PITCH } from './layout.ts';
 import { ink, SUN } from './light.ts';
-import { BEHIND, createRain } from './rain.ts';
+import { BEHIND, createRain, DROPS } from './rain.ts';
 import { Face, FACES } from './relief.ts';
 import { button, cloud as cloudShape, pointer, sunSign } from './shapes.ts';
 import { createSky } from './sky.ts';
@@ -57,7 +57,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const top = createSurface(water, faces, time);
   const village = createVillage(root, faces, water, time);
   const puffs = cloudShape();
-  const sky = createSky(root, { rain, faces, water, cloud: puffs });
+  let falling = 0;
+  const sky = createSky(root, { rain, faces, water, cloud: puffs, falling: () => falling });
 
   const view = cameras.orbit(root, {
     size: surface,
@@ -139,7 +140,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const at = gesture.$;
       return Stand({
         position: at.xyz,
-        size: d.vec3f(0.23) * at.w,
+        size: d.vec3f(0.24) * at.w,
         forward: d.vec3f(0, 0, 1),
         up: d.vec3f(0, 1, 0.5),
         tint: d.vec3f(1),
@@ -170,7 +171,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   });
   scene.add(
     islands,
-    createTable({ water, faces, surface: top, groove, sky: sky.weather }),
+    createTable({ water, faces, surface: top, groove, sky: sky.weather, clock: time }),
     ...village.drawings,
     knob,
     ...signs,
@@ -218,6 +219,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     return cameras.hitHeight(ray, height, spot) ? { x: spot[0]!, z: spot[2]! } : undefined;
   };
 
+  /** Where the last drag was. */
+  let grabbed = { x: 0, z: 0 };
+
   const slide = (x: number) => {
     const { x: middle, half } = layout.slider;
     story.feel((x - middle) / half);
@@ -264,6 +268,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       }
       const at = tableAt(x, y, 0.45);
       if (!at) return;
+      const { dragged } = story.pointer;
+      if (!start) {
+        dragged[0] += at.x - grabbed.x;
+        dragged[1] += at.z - grabbed.z;
+      }
+      grabbed = at;
       Object.assign(story.pointer, at, { held: true });
     },
     end() {
@@ -298,7 +308,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     frame(frame: Frame) {
       if (screen.fit()) lay();
       view.update(frame.dt);
-      story.update(frame.dt);
+      story.update(frame.dt, values.rain);
       values.mood = story.wanted;
       shown += (story.wanted - shown) * clock.ease(frame.dt, 9);
 
@@ -340,16 +350,22 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       );
       time.write(sim.time);
       const hang = CLOUD.height + Math.sin(story.time * 1.3) * 0.03;
+      const pour = cloud.pour * Math.min(values.rain, 1);
+      falling = Math.ceil(pour * DROPS);
       rain.cloud.write({
         place: d.vec2f(cloud.x.value, cloud.z.value),
         radius: 0.44,
-        pour: cloud.pour,
-        drop: 0.017 * values.rain,
+        pour,
+        drop: 0.034 * Math.max(values.rain, 1),
         height: hang,
         time: sim.time,
         span: steps * STEP,
       });
-      water.prepare(started ? story.awake() : [0, 1, 2], story.sun * values.sun, !started);
+      water.prepare(
+        started ? story.awake() : [0, 1, 2],
+        story.sun * values.sun,
+        started ? steps : 0,
+      );
       const puff = cloud.puff.value;
       const middle = layout.places[0]!;
       sky.weather.write({
@@ -362,7 +378,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         ),
         rainbow: d.vec4f(
           middle.x,
-          middle.z - middle.size * 0.05,
+          middle.z - middle.size * 0.12,
           middle.size * 1.25,
           story.rainbow,
         ),

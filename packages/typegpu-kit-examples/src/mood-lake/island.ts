@@ -154,16 +154,18 @@ export function createIslands(
       // Where water runs over the rim it falls down the side
       const flow = water.driftAt(at, corner.tile).xy;
       const over = std.dot(flow, corner.p) * skin.y;
-      const strand = perlin2d.sample(d.vec2f(turn * 30, corner.rise.x * 2.2 + clock.$ * 5));
-      const fine = perlin2d.sample(d.vec2f(turn * 75, corner.rise.x * 4 + clock.$ * 9));
+      const strand = perlin2d.sample(d.vec2f(turn * 13, corner.rise.x * 2.6 + clock.$ * 4));
+      const fine = perlin2d.sample(d.vec2f(turn * 34, corner.rise.x * 5 + clock.$ * 7));
       const sheet = std.smoothstep(0.002, 0.0045, over * (1 + strand * 1.2 + fine * 0.5));
       // White where it breaks over the edge and where it lands
       const ends =
-        std.smoothstep(0.06, 0, level) * 0.5 + std.smoothstep(0.09, 0, corner.rise.x) * 0.9;
-      const white = std.smoothstep(0.35, 0.6, strand * 0.9 + fine * 0.5 + 0.12 + ends);
+        std.smoothstep(0.03, 0, level) * 0.25 +
+        std.smoothstep(0.1, 0, corner.rise.x) * (0.55 + fine);
+      const white = std.smoothstep(0.35, 0.6, strand * 0.8 + fine * 0.7 + 0.1 + ends);
       const bulge = std.normalize(outward + d.vec3f(strand * 0.4, fine * 0.2, 0));
       const falling =
-        std.mix(FALL, d.vec3f(0.95, 0.99, 1), white * 0.85) * lightOn(bulge, sun, d.f32(1)) +
+        std.mix(FALL, d.vec3f(0.95, 0.99, 1), white * 0.85) *
+          lightOn(std.normalize(bulge + d.vec3f(0, 1.1, 0)), std.max(sun, 0.75), d.f32(1)) +
         std.min(studio(corner.world, std.reflect(view * -1, bulge)), d.vec3f(2)) * 0.06;
       return d.vec4f(std.mix(rock, falling, sheet), 1);
     },
@@ -186,8 +188,9 @@ export function createTable(options: {
   surface: Surfaces;
   groove: TgpuUniform<typeof Groove>;
   sky: TgpuUniform<typeof Weatherman>;
+  clock: TgpuUniform<d.F32>;
 }) {
-  const { water, faces, surface, groove, sky } = options;
+  const { water, faces, surface, groove, sky, clock } = options;
   const Spot = d.struct({ position: d.vec4f, world: d.vec3f });
   return passes.drawing({
     label: 'table',
@@ -208,6 +211,7 @@ export function createTable(options: {
       let wet = d.f32(0);
       let slope = d.vec2f();
       let flow = d.vec2f();
+      let foam = d.f32(0);
       for (let i = d.u32(0); i < FACES; i++) {
         const own = faces.$[i]!;
         const p = (world.xz - own.place) / own.size;
@@ -216,13 +220,21 @@ export function createTable(options: {
         const there = water.skinAt(p, i);
         // Fades out before the simulated square ends
         const far =
+          std.smoothstep(1.3, 1.16, std.length(p * d.vec2f(0.66, 1))) *
           std.smoothstep(1.34, 1.2, std.abs(p.x)) *
-          std.smoothstep(1.3, 1.16, p.y) *
           std.smoothstep(0.02, 0, own.lift);
         const deep = there.y * far * std.step(1.0, std.length(p));
         if (deep > depth) {
           depth = deep;
           wet = there.z;
+          // It breaks up where it lands
+          const landing =
+            std.smoothstep(1.13, 1.0, std.length(p)) * std.smoothstep(0.1, 0.6, there.w);
+          foam = std.smoothstep(
+            0.1,
+            0.4,
+            landing + perlin2d.sample(p * 22 + d.vec2f(0, -clock.$ * 3)) * 0.7 - 0.3,
+          );
           slope = water.slopesAt(p, i).zw;
           flow = water.driftAt(p, i).xy;
         }
@@ -260,8 +272,9 @@ export function createTable(options: {
       const normal = normalOf(std.clamp(slope, d.vec2f(-0.8), d.vec2f(0.8)) + ripple);
       const seam =
         std.smoothstep(0.95, 0.4, cover) * std.smoothstep(0.06, 0.2, std.length(slope)) * 0.7;
+      const white = std.max(seam, foam);
       const deep = depth + 0.012;
-      const puddle = waterOver(world, base, normal, view, deep, sun, open, seam, d.f32(0));
+      const puddle = waterOver(world, base, normal, view, deep, sun, open, white, d.f32(0));
       return d.vec4f(std.mix(base, puddle, cover), 1);
     },
     draw(pass) {

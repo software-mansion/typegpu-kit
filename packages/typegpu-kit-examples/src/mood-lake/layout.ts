@@ -24,8 +24,8 @@ export const PITCH = 1.0;
 export function layoutFor(aspect: number): Layout {
   const wide = aspect > 1.05;
   // World units the view must show across and down the table
-  const across = wide ? 4.5 : 2.42;
-  const down = wide ? 3.7 : 5.5;
+  const across = wide ? 4.5 : 2.72;
+  const down = wide ? 3.74 : 5.5;
   const tall = Math.max(across / aspect, down * Math.sin(PITCH));
   const distance = tall / 2 / Math.tan(FOV / 2) + 0.3;
   if (wide) {
@@ -35,9 +35,9 @@ export function layoutFor(aspect: number): Layout {
         { x: -1.66, z: 0.72, size: 0.46 },
         { x: 1.9, z: 0.62, size: 0.46 },
       ].slice(0, FACES),
-      slider: { x: 0.12, z: 1.53, half: 0.72 },
+      slider: { x: 0.12, z: 1.62, half: 0.72 },
       title: { x: -2.3, z: -1.44, em: 0.23, text: 'How are\nyou today?', align: 'left' },
-      target: [0.1, 0.1, 0.1],
+      target: [0.1, 0.1, 0.13],
       distance,
     };
   }
@@ -47,7 +47,7 @@ export function layoutFor(aspect: number): Layout {
       { x: -0.6, z: -1.62, size: 0.42 },
       { x: 0.6, z: -1.62, size: 0.42 },
     ].slice(0, FACES),
-    slider: { x: 0, z: 2.1, half: 0.66 },
+    slider: { x: 0, z: 2.15, half: 0.74 },
     title: { x: 0, z: -2.72, em: 0.25, text: 'How are you today?', align: 'center' },
     target: [0, 0.1, -0.12],
     distance,
