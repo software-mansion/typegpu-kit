@@ -22,7 +22,7 @@ export function createField(tables: AirTables, mix: Mix, sheet: TgpuUniform<type
     const low = ramp(0.22, 0, sheet.$.rise);
     const flat = 1 + low * 0.16 + low * ramp(0.2, 1, at.y) * 0.22;
     const near = std.length(d.vec2f(at.x, at.y * flat));
-    const parted = SPLIT * ramp(1.6, 0.7, sheet.$.rim);
+    const parted = SPLIT * ramp(0.95, 0.5, sheet.$.rim);
     const bent = std.length(d.vec2f(at.x, (at.y - parted) * flat));
     const red = ramp(1 + soft, 1 - soft, bent);
     const green = ramp(1 + soft, 1 - soft, near);
@@ -44,7 +44,7 @@ export function createField(tables: AirTables, mix: Mix, sheet: TgpuUniform<type
     const far = std.length(offset);
     const up = std.saturate(sheet.$.rim * 0.5);
     const hot = tables.sunSeen();
-    light += (hot * up * 0.9) / (1 + far * far * 0.55) / std.max(mixed.$.exposure * 0.32, 1);
+    light += (hot * up * 0.7) / (1 + far * far * 0.55) / std.max(mixed.$.exposure * 0.32, 1);
 
     let color = develop(light, mixed.$.exposure);
     const night = ramp(-0.07, -0.16, sheet.$.rise) * ramp(HORIZON, 0.3, at.y);
@@ -56,15 +56,18 @@ export function createField(tables: AirTables, mix: Mix, sheet: TgpuUniform<type
       const star = d.vec2f(randf.sample(), randf.sample()) * 0.6 + 0.2;
       const size = randf.sample();
       const near = std.length(std.fract(place) - star) / 0.15;
-      const seen = ramp(0.3 + size * 0.7, 0, near) * std.step(0.86, size);
-      color += seen * dark * (size - 0.8) * 5;
+      const seen = ramp(0.3 + size * 0.7, 0, near) * std.step(0.91, size);
+      color += seen * dark * (size - 0.86) * 7;
     }
 
     const soft = 0.9 / (sheet.$.disc * sheet.$.unit * closer);
     const disc = discAt(offset, soft);
     // Red and green part at the rim; the blue was scattered away long before
     const split = d.vec3f(disc.x, std.max(disc.x, disc.y), disc.x);
-    const body = std.mix(color, mixed.$.sun, split);
+    // The limb is dimmer and redder than the middle
+    const limb =
+      1 - ramp(0.2, 1.05, far) * d.vec3f(0, 0.3, 0.75) * std.saturate(1 - sheet.$.rise * 4);
+    const body = std.mix(color, mixed.$.sun * limb, split);
     const sliver = std.saturate(disc.y - disc.x);
     // Yellow stands between the red's edge and the green
     const yellow = std.mix(mixed.$.sun, mixed.$.flash, 0.4);
@@ -97,7 +100,10 @@ export function createField(tables: AirTables, mix: Mix, sheet: TgpuUniform<type
     const up = std.saturate(sheet.$.rim * 0.7);
     const fade = std.mix(1, 0.75, deep);
     let color = develop(light, mixed.$.exposure);
-    color = std.mix(color, mixed.$.sun, lit * up * fade);
+    // A low sun's path is redder than its middle
+    const path =
+      mixed.$.sun * std.mix(d.vec3f(1), d.vec3f(1, 0.72, 0.42), ramp(0.3, 0.02, sheet.$.rise));
+    color = std.mix(color, path, lit * up * fade);
     color = std.mix(color, mixed.$.flash, lit * sheet.$.green * 0.8 * ramp(0.9, 0, deep));
 
     // From high up the sea is a floor under haze

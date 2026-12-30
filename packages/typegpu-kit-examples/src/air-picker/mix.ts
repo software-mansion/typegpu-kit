@@ -60,7 +60,7 @@ export const develop = tgpu.fn(
   const most = std.max(std.max(light.x, std.max(light.y, light.z)), 1e-9);
   const kept = (light / most) * (1 - std.exp(-most * exposure));
   const shown = std.mix(1 - std.exp(light * -exposure), kept, 0.5);
-  return std.saturate(std.mix(d.vec3f(tone.luminance(shown)), shown, 1.16));
+  return std.saturate(std.mix(d.vec3f(tone.luminance(shown)), shown, 1.2));
 });
 
 /** The ink nearest `wish` with a contrast of at least 4.8 on `ground`. */
@@ -112,7 +112,8 @@ export function createMix(root: TgpuRoot, tables: AirTables) {
 
     const seen = tables.sunSeen();
     const hot = seen / std.max(std.max(seen.x, std.max(seen.y, seen.z)), 1e-6);
-    mixed.$.sun = develop(std.pow(hot, d.vec3f(1.2)), 7);
+    // Brighter than anything the film holds, so it burns to white from its middle colour
+    mixed.$.sun = 1 - std.exp((hot + d.vec3f(0, 0.02, 0.035)) * -11);
     // What is left of the last rim once its red has set: green near 520 nm, as sRGB shows it. The
     // blue that stands higher still was scattered out on the way
     mixed.$.flash = develop(d.vec3f(0, 1, 0.1), 2.4) * d.vec3f(0, 1, 1);

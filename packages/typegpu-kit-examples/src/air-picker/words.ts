@@ -37,6 +37,9 @@ const LABELS = {
 } as const;
 type Label = keyof typeof LABELS;
 const NAMES = Object.keys(LABELS) as Label[];
+const OPEN = NAMES.indexOf('open');
+/** Em from the label's anchor. */
+const BURR = d.vec2f(1.676, -0.5);
 const INK_OF = NAMES.map((name) => d.vec2f(LABELS[name][0], LABELS[name][1]));
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -95,8 +98,17 @@ export function createWords(
     shade: (fragment) => {
       'use gpu';
       // The plain distance holds the sharp one near it, which has specks at the title's size
-      const slack = std.max(1.5, fragment.reach * 0.2);
-      const edge = std.clamp(fragment.distance, fragment.round - slack, fragment.round + slack);
+      const slack = std.max(0.5, fragment.reach * 0.06);
+      let edge = std.clamp(fragment.distance, fragment.round - slack, fragment.round + slack);
+      // The atlas has a burr under the bar of the title's e
+      const at = fragment.local;
+      if (
+        fragment.label === OPEN &&
+        std.abs(at.x - BURR.x) < 0.045 &&
+        std.abs(at.y - BURR.y) < 0.03
+      ) {
+        edge = std.min(edge, (at.y - BURR.y) * fragment.reach * 10);
+      }
       const ink = inks.$[fragment.label];
       const row = d.u32(ink.x);
       let color = d.vec3f(mixed.$.panel);

@@ -7,6 +7,7 @@ modules: [kit/text, kit/fontBaker]
 import Hidden from '../../../components/album/Hidden.astro';
 import Module from '../../../components/site/Module.astro';
 import Rules from '../../../components/site/Rules.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import Text from '../../../components/viz/Text.astro';
 import { TabItem, Tabs } from '@astrojs/starlight/components';
 
@@ -235,6 +236,14 @@ const [width, height] = [panel.width, panel.height]; // in points, as em is
 A custom `place` is a `'use gpu'` function of `position`, `offset` and a `text.Placed`: `label`, `glyph`, `pen` and `em`. Read sizes from `passes.viewport.$` and the camera from `cameras.current.$`, and [fill](/concepts/connecting-modules/) other modules on it, as in `place: tgpu.fn(wobble).pipe(noise.inject())`. To make a rising "+1" swell, multiply the offset by a scale read from a buffer by `label`, which the kernel moving it can write.
 
 ## Shading
+
+<Hidden card="air-picker">
+  <ExampleFigure
+    example="air-picker"
+    controls={['dust', 'ozone', 'altitude']}
+    caption="Drag the sun down the square. The labels' `shade` reads its ink from a storage buffer, where a kernel picks one that contrasts with the sky's colours."
+  />
+</Hidden>
 
 `shade(fragment)` returns premultiplied colour from a `text.Fragment`: the label's `color` and `label`, the `glyph` index, `local` position from the anchor in em with y up, `distance` to the sharp edge in screen pixels, positive inside, `round` to a rounded edge from the fourth channel, and `reach`, how far both distances go, pixels per em over 10 with the shipped bake. A two-pixel outline, narrower where the atlas doesn't reach:
 
