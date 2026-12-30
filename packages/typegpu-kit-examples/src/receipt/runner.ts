@@ -41,10 +41,10 @@ export const run: Draw = (pen, { time, pull, done }) => {
   pen.apart(() => {
     const bounce = abs(sin(step)) * 0.035;
     pen
-      .move(-0.03, FLOOR + 0.27 + bounce, -0.12)
+      .move(-0.03, FLOOR + 0.24 + bounce, -0.12)
       .yaw(-0.55)
       .roll(pull * sin(time * 17) * 0.16)
-      .scale(1.12);
+      .scale(0.98);
     // x runs ahead
     pen.apart(() => pen.draw('ball', 0.062, 0.05, 0.072, kit));
     pen.apart(() => {
@@ -102,7 +102,7 @@ export const run: Draw = (pen, { time, pull, done }) => {
   if (done === 0) return;
   for (const side of [-1, 1]) {
     pen.apart(() => {
-      pen.move(0.02, FLOOR + 0.42, 0.06).yaw(side > 0 ? 0 : Math.PI);
+      pen.move(0.02, FLOOR + 0.38, 0.06).yaw(side > 0 ? 0 : Math.PI);
       for (let k = 0; k < 9; k++) {
         const wave = sin(time * 13 - k * 0.9) * 0.02 * k ** 0.5;
         pen.move(0.05, wave - done * 0.004 * k, 0);

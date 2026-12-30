@@ -3,6 +3,7 @@
 import { clock } from '@typegpu/kit';
 import { PARKED } from './printer.ts';
 import { TASKS } from './pictures.ts';
+import { smooth } from './room.ts';
 import { BAND, createSheet, LENGTH, type Sheet, type Vec3 } from './sheet.ts';
 
 const STEP = 1 / 120;
@@ -24,17 +25,15 @@ const TEAR = 0.11;
 const RIP = 0.22;
 /** Seconds after a tear until the next ticket prints, once this one is clear of the blade. */
 const NEXT = 0.6;
+/** Seconds after a tear until the pen ticks the task off. */
+export const TICK = 0.08;
 /** Feed under which a ticket is too short to tear. */
 const SHORT = 0.3;
 
 const { sin, cos, min, max, abs, floor } = Math;
-const smooth = (t: number) => {
-  const s = min(max(t, 0), 1);
-  return s * s * (3 - 2 * s);
-};
 
 /** What the show does that can be heard. */
-export type Cue = 'pass' | 'open' | 'rip' | 'grab' | 'ding' | 'button';
+export type Cue = 'pass' | 'open' | 'rip' | 'grab' | 'ding' | 'tick' | 'button';
 
 export interface Ticket {
   readonly sheet: Sheet;
@@ -186,12 +185,12 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
     const { grab } = ticket.sheet.state;
     if (!grab || ticket === state.held) return;
     const t = ticket.torn;
-    if (t > 1.95) {
+    if (t > 2.3) {
       ticket.sheet.state.grab = undefined;
       return;
     }
     // Held up for a moment while the pen strikes it out, then away
-    const go = max(t - 1.25, 0) * 2;
+    const go = max(t - 1.6, 0) * 2;
     const side = Math.sign(grab.x) || 1;
     grab.target = [
       grab.target[0] + side * (0.12 + go * go * 9) * STEP,
@@ -225,6 +224,7 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
         sheet.release(ticket.first);
         if (ticket.torn > RIP) sheet.release(ticket.first === 0 ? 1 : 0);
         carry(ticket);
+        if (before < TICK && ticket.torn >= TICK && ticket.finished > 0) cue('tick');
         // The next ticket starts once this one is clear of the blade
         if (before < NEXT && ticket.torn >= NEXT && ticket === state.current) load(state.next);
       }
@@ -261,7 +261,7 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
 
   /** Sets off with a ticket nearly printed. */
   const begin = () => {
-    load(opening % TASKS.length);
+    load(((floor(opening) % TASKS.length) + TASKS.length) % TASKS.length);
     const ticket = state.current;
     ticket.age = printing - OPENING * PASS;
     ticket.sheet.state.feed = feedAt(ticket.age);

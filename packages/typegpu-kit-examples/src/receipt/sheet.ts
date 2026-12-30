@@ -360,7 +360,8 @@ export function createSheet() {
       for (let k = 0; k < PADDED; k++) {
         const row = Math.min(Math.max(k - 1, 0), last);
         const past = k - 1 - row;
-        const inner = past < 0 ? row + 1 : row - 1;
+        // The row it is drawn on from, always one there is
+        const inner = past < 0 ? 1 : last - 1;
         for (let column = 0; column < 2; column++) {
           const i = (row * 2 + column) * 3;
           const j = (inner * 2 + column) * 3;
@@ -371,7 +372,7 @@ export function createSheet() {
               // Creases of a single row come from the solver, not from paper
               value += (points[i - 6 + axis]! + points[i + 6 + axis]! - 2 * value) / 4;
             }
-            out[o + axis] = past === 0 ? value : 2 * value - points[j + axis]!;
+            out[o + axis] = value + (value - points[j + axis]!) * Math.abs(past);
           }
         }
       }

@@ -28,7 +28,7 @@ const plant: Draw = (pen, { time, pull, done, sway }) => {
         const stir = sin(time * 1.7 + k * 1.9) * 0.05 + sway * 0.3 * sin(around);
         const sag = (1 - perk) * 0.5 + pull * 0.35;
         const tilt = (inner ? 0.22 : 0.72) + sag + stir;
-        const size = (inner ? 0.4 : 0.37) * (0.95 + 0.17 * perk);
+        const size = inner ? 0.4 : 0.37;
         const stem = inner ? 0.12 : 0.08;
         pen.yaw(around).pitch(tilt * 0.55);
         pen.limb(0, stem, 0, 0.011, 0.009, { tone: 0.35 });
@@ -36,6 +36,7 @@ const plant: Draw = (pen, { time, pull, done, sway }) => {
         pen.pitch(tilt * 0.6);
         pen
           .yaw(Math.PI)
+          .scale(0.95 + 0.17 * perk)
           .draw('leaf', size, size, size, { tone: k % 2 ? 0.7 : 0.95, look: 'light' });
       });
     }
@@ -43,18 +44,20 @@ const plant: Draw = (pen, { time, pull, done, sway }) => {
     const open = smooth((done - 0.5) / 0.4);
     if (open === 0) return;
     pen
-      .move(0.02, 0, 0.05)
+      .move(-0.02, 0, 0.05)
+      .roll(0.28)
       .pitch(0.5)
-      .limb(0, 0.36 * open, 0, 0.013, 0.011, { tone: 0.35 });
+      .limb(0, 0.38 * open, 0, 0.013, 0.011, { tone: 0.35 });
     // Its face turns up to whoever looks
-    pen.pitch(-0.85);
+    pen.pitch(-0.85).scale(max(open, 0.01));
+
     for (let k = 0; k < 7; k++) {
       pen.apart(() => {
-        pen.roll((k / 7) * TAU).move(0, 0.1 * open, 0);
-        pen.draw('ball', 0.055 * open, 0.082 * open, 0.018, { tone: 1.1, look: 'light' });
+        pen.roll((k / 7) * TAU).move(0, 0.1, 0);
+        pen.draw('ball', 0.055, 0.082, 0.018, { tone: 1.1, look: 'light' });
       });
     }
-    pen.move(0, 0, 0.012).draw('ball', 0.045 * open, 0.045 * open, 0.026, { tone: 0.35 });
+    pen.move(0, 0, 0.012).draw('ball', 0.052, 0.052, 0.03, { tone: 0.12 });
   });
 
   // The can, tipping in from the right, its rose out of the frame
@@ -86,7 +89,7 @@ const plant: Draw = (pen, { time, pull, done, sway }) => {
       pen.move(0.005 - fall * 0.06 + spread * 0.07, 0.175 - fall * fall * 0.33, 0.06 - fall * 0.14);
       pen.move(0, 0, spread * 0.06);
       const r = 0.021 * smooth(fall * 8) * (1 - smooth(fall * 8 - 7));
-      pen.draw('drop', r, r * 1.1, r, { tone: 1, look: 'light' });
+      pen.scale(r).draw('drop', 1, 1.1, 1, { tone: 1, look: 'light' });
     });
   }
 };
@@ -152,6 +155,7 @@ const mum: Draw = (pen, { time, pull, done, sway }) => {
     const side = k % 2 ? 1 : -1;
     const rise = done > 0 ? min(max(done - (k % 4) * 0.06, 0) / 1.3, 1) : cycle(time, 0.34, k / 2);
     const size = 0.07 * smooth(rise * 6) * (1 - smooth(rise * 5 - 4)) * (1 + (k % 3) * 0.2);
+    if (size < 0.004) continue;
     const out = 1 - (1 - rise) ** 2;
     const across = done > 0 ? 0.08 + ((k * 5) % 6) * 0.075 : 0.18;
     pen.apart(() => {
@@ -160,17 +164,22 @@ const mum: Draw = (pen, { time, pull, done, sway }) => {
         -0.04 + out * (0.2 + ((k * 7) % 5) * 0.06),
         -0.1 + out * 0.42,
       );
-      heart(pen.yaw(sin(time * 1.6 + k) * 0.5).roll(side * -0.2), size);
+      pen
+        .yaw(sin(time * 1.6 + k) * 0.5)
+        .roll(side * -0.2)
+        .scale(size);
+      heart(pen);
     });
   }
 };
 
-function heart(pen: Pen, size: number) {
+/** A heart of radius about 1. */
+function heart(pen: Pen) {
   const red = { tone: 0.5, look: 'light' } as const;
   for (const side of [-1, 1]) {
     pen.apart(() => {
-      pen.move(side * size * 0.42, size * 0.3, 0).roll(-side * 0.72);
-      pen.draw('ball', size * 0.6, size, size * 0.5, red);
+      pen.move(side * 0.42, 0.3, 0).roll(-side * 0.72);
+      pen.draw('ball', 0.6, 1, 0.5, red);
     });
   }
 }
@@ -251,8 +260,9 @@ const coffee: Draw = (pen, { time, pull, done, sway }) => {
     pen.apart(() => {
       const drift = sin(t * 6 + puff * 2.4) * 0.07 + sway * t * 0.2;
       pen.move(-0.02 + drift, -0.02 + t * 0.62, -0.2 + t * t * 0.5).yaw(time * 0.4 + puff * 2);
+      pen.scale(size);
       for (const [x, y, z, r] of CLOUD) {
-        pen.apart(() => pen.move(x * size, y * size, z * size).ball(r * size, vapour));
+        pen.apart(() => pen.move(x, y, z).ball(r, vapour));
       }
     });
   }
@@ -260,12 +270,14 @@ const coffee: Draw = (pen, { time, pull, done, sway }) => {
 
 export interface Task {
   readonly title: string;
+  /** Seconds after it wakes when something in it lands on the glass. */
+  readonly hit?: number;
   readonly draw: Draw;
 }
 
 /** The to-do list, in the order it prints. */
 export const TASKS: readonly Task[] = [
-  { title: 'FEED THE CAT', draw: cat },
+  { title: 'FEED THE CAT', draw: cat, hit: 1.56 },
   { title: 'WATER THE PLANT', draw: plant },
   { title: 'CALL MUM', draw: mum },
   { title: 'MAKE COFFEE', draw: coffee },

@@ -4,7 +4,7 @@
 import type { Cue } from './director.ts';
 
 /** Peak loudness of each cue. */
-const LOUD = { pass: 0.05, open: 0.16, rip: 0.3, grab: 0.08, ding: 0.12, button: 0.16 };
+const LOUD = { pass: 0.05, open: 0.16, rip: 0.3, grab: 0.08, ding: 0.12, tick: 0.09, button: 0.16 };
 
 export function createAudio(on: () => boolean) {
   let context: AudioContext | undefined;
@@ -94,12 +94,17 @@ export function createAudio(on: () => boolean) {
       for (let k = 0; k < 9; k++) {
         hiss(loud * (0.5 + 0.5 * Math.random()), 0.06, 1800 + k * 330, 3600 + k * 260, {
           q: 0.8,
-          after: k * 0.014,
+          after: k * 0.024,
         });
       }
-      hiss(loud * 0.35, 0.5, 2600, 500, { attack: 0.03, after: 0.1 });
+      hiss(loud * 0.35, 0.5, 2600, 500, { attack: 0.03, after: 0.18 });
     } else if (cue === 'grab') {
       hiss(loud, 0.09, 3200, 1500, { q: 0.7 });
+    } else if (cue === 'tick') {
+      // Two short strokes for the tick, then the long one
+      hiss(loud, 0.07, 2400, 3300, { q: 2, attack: 0.02 });
+      hiss(loud, 0.09, 3000, 4200, { q: 2, attack: 0.02, after: 0.08 });
+      hiss(loud, 0.24, 2600, 3900, { q: 2, attack: 0.05, after: 0.23, pan: 0.2 });
     } else if (cue === 'ding') {
       tone('sine', loud, 0.9, 1318, 1315);
       tone('sine', loud * 0.4, 0.6, 2637, 2630);

@@ -41,7 +41,8 @@ export const Part = d.struct({
   y: d.vec3f,
   look: d.f32,
   z: d.vec3f,
-  spare: d.f32,
+  /** Its size as it was drawn, over its size now. */
+  rest: d.f32,
   place: d.vec3f,
   sheet: d.f32,
 });
@@ -131,7 +132,7 @@ export function createSolids(paper: Paper, { corners, parts, look }: SolidOption
       spot.position +
       spot.out * (local.z * depth) +
       (spot.right * normal.x + spot.up * normal.y + spot.out * (normal.z * depth)) * wide;
-    const size = d.vec3f(std.length(part.x), std.length(part.y), std.length(part.z));
+    const size = d.vec3f(std.length(part.x), std.length(part.y), std.length(part.z)) * part.rest;
     let uv =
       d.vec2f(corner.u * size[d.u32(corner.axes.x)], corner.v * size[d.u32(corner.axes.y)]) * GRAIN;
     if (part.look === LOOKS.stage) uv = d.vec2f(local.x, local.y - local.z) * GRAIN;

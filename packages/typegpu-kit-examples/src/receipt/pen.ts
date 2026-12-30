@@ -4,6 +4,8 @@ import type { Form, FormName } from './forms.ts';
 
 /** Floats per part: three axes, each with a value beside it, then the place and the sheet. */
 const FLOATS = 16;
+/** Where a frame keeps its scale, after its axes and its place. */
+const SCALE = 12;
 
 /**
  * How a part is inked: shaded, in one flat tone, as the stage it all stands on, or `light`, shaded
@@ -29,14 +31,14 @@ export type Pen = ReturnType<typeof createPen>['pen'];
 /** Collects parts, up to `capacity`, and sorts them into one run per form. */
 export function createPen(forms: Record<FormName, Form>, capacity: number) {
   const names = Object.keys(forms) as FormName[];
-  const kept = new Float64Array(12);
+  const kept = new Float64Array(SCALE + 1);
   const parts = new Float32Array(capacity * FLOATS);
   const formOf = new Uint8Array(capacity);
   const sorted = new Float32Array(capacity * FLOATS);
   let count = 0;
   let sheet = 0;
   /** Columns x, y, z and place of the pen's frame. */
-  let frame = new Float64Array(12);
+  let frame = new Float64Array(SCALE + 1);
   const stack: Float64Array[] = [];
   let depth = 0;
 
@@ -57,12 +59,12 @@ export function createPen(forms: Record<FormName, Form>, capacity: number) {
       sheet = on;
       depth = 0;
       frame.fill(0);
-      frame[0] = frame[4] = frame[8] = 1;
+      frame[0] = frame[4] = frame[8] = frame[SCALE] = 1;
     },
 
     /** Runs `draw` and puts the pen back where it was. */
     apart(draw: () => void) {
-      stack[depth] ??= new Float64Array(12);
+      stack[depth] ??= new Float64Array(SCALE + 1);
       stack[depth]!.set(frame);
       depth++;
       draw();
@@ -91,8 +93,10 @@ export function createPen(forms: Record<FormName, Form>, capacity: number) {
       return pen;
     },
 
+    /** Scales what is drawn next, whose dots grow with it instead of sliding. */
     scale(by: number) {
       for (let k = 0; k < 9; k++) frame[k]! *= by;
+      frame[SCALE]! *= by;
       return pen;
     },
 
@@ -109,7 +113,7 @@ export function createPen(forms: Record<FormName, Form>, capacity: number) {
       }
       parts[o + 3] = tone;
       parts[o + 7] = LOOKS[look];
-      parts[o + 11] = 0;
+      parts[o + 11] = 1 / Math.max(frame[SCALE]!, 1e-3);
       parts[o + 15] = sheet;
       formOf[count] = names.indexOf(form);
       count++;
