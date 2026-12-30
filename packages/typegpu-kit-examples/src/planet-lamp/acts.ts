@@ -1,8 +1,7 @@
 import { PLANETS } from './planets.ts';
 
 const TAU = Math.PI * 2;
-/** Seconds the cat leaves each planet on, and when in them its paw lands. */
-const CYCLE = 4.6;
+/** Seconds before its paw lands that the cat stirs. */
 const SWAT = 1.25;
 /** Seconds without a touch before the cat takes over again. */
 const PATIENCE = 5;
@@ -26,7 +25,7 @@ const STUTTER = [
 type Point = readonly [number, number, number];
 /** Where the paw rests, winds up, lands and follows through. */
 const REST: Point = [-1.5, 0.15, 0.02];
-const WIND: Point = [-1.12, 2.12, 0.3];
+const WIND: Point = [-1.14, 1.98, 0.32];
 const LAND: Point = [-1.02, 1.72, 0.52];
 const THROUGH: Point = [-0.62, 1.55, 1];
 /** The head asleep and awake: its place, turn and nod. */
@@ -69,10 +68,9 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
   let spinTo = 0;
   let held = false;
   let pulled = 0;
-  let sun = PLANETS[0]!.show[0];
+  let sun = mix(...PLANETS[0]!.show, 0.8);
   let goal = sun;
   let quiet = Infinity;
-  let clock = 0;
   /** Seconds from the paw's landing; it swats once as this passes 0. */
   let swat = -SWAT;
   let time = 0;
@@ -83,7 +81,6 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
   let rocking = 0;
 
   const change = (to: number, way: number) => {
-    if (to === planet && changing > TURNING) return;
     next = to;
     changing = 0;
     spinFrom = spin;
@@ -96,6 +93,7 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
     spin: 0,
     sun,
     power: 1,
+    inner: 1,
     paw: REST,
     head: ASLEEP as readonly number[],
     eyes: [0, 0] as [number, number],
@@ -154,15 +152,13 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
       quiet += dt;
       const idle = show && quiet > PATIENCE;
       if (idle) {
-        clock += dt;
-        if (swat > CYCLE - SWAT) swat = -SWAT;
-        const [from, to] = PLANETS[planet]!.show;
+        const {
+          show: [from, to],
+          stay,
+        } = PLANETS[planet]!;
+        if (swat > stay - SWAT) swat = -SWAT;
         // The sun sinks from one swat to the next
-        const gone = swat < 0 ? CYCLE - SWAT + swat + SWAT : swat;
-        goal =
-          clock < CYCLE && planet === 0
-            ? mix(from, to, swat < 0 ? 0.3 : 0)
-            : mix(from, to, smooth(gone / CYCLE));
+        goal = mix(from, to, smooth((swat < 0 ? stay + swat : swat) / stay));
       }
       const last = swat;
       swat += dt;
@@ -185,8 +181,9 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
       if (changing < TURNING) {
         spin = mix(spinFrom, spinTo, 1 - (1 - changing / TURNING) ** 3);
       } else {
+        // A whole turn is no turn
+        if (was < TURNING) spin = 0;
         spin = held ? pulled : spin * Math.exp(-dt * 9);
-        if (Math.abs(spin) > Math.PI * 1.5) spin = 0;
       }
       sun += (goal - sun) * (1 - Math.exp(-dt * 9));
 
@@ -194,7 +191,7 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
       if (changing < 1) {
         for (const [at, level] of STUTTER) if (changing >= at) power = level;
         if (changing > 0.42) power = 1 + 0.3 * Math.exp(-(changing - 0.42) * 7);
-      } else if (Math.abs(spin) > 0.25) {
+      } else if (held && Math.abs(spin) > 0.25) {
         // A bulb half unscrewed
         const loose = Math.sin(spin * 23) + Math.sin(spin * 37 + 1);
         power = loose > 0.7 ? 0.25 : 1.1;
@@ -209,6 +206,8 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
       state.spin = spin;
       state.sun = sun;
       state.power = power;
+      // The world stays lit while it turns, so the change shows
+      state.inner = changing < TURNING ? Math.max(power, 1.3) : Math.max(power, 0.55);
       paw = between(paw, pawAt(swat), 1 - Math.exp(-dt * 34));
       state.paw = paw;
       state.head = ASLEEP.map((value, i) => mix(value, AWAKE[i]!, awake));

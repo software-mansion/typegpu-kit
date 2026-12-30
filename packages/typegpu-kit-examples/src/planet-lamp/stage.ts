@@ -22,6 +22,10 @@ export const Stage = d.struct({
   time: d.f32,
   /** How bright the lamp burns, 1 when steady. */
   power: d.f32,
+  /** The same for the world in the globe, which never goes quite dark. */
+  inner: d.f32,
+  /** How evenly the lamp lights the room: 1 throws no shadow. */
+  even: d.f32,
   /** Turn of the world inside the globe, in radians, and its planet. */
   spin: d.f32,
   planet: d.i32,

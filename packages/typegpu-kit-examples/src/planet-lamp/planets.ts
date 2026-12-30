@@ -38,6 +38,11 @@ export interface Planet {
   readonly radii: readonly [number, number];
   /** The second sun's turn and rise from the first, in radians. */
   readonly beside: readonly [number, number];
+  /** Seconds the cat leaves it on. */
+  readonly stay: number;
+  /** How bright its lamp is in the room, and how evenly: 1 throws no shadow, as under cloud. */
+  readonly bright: number;
+  readonly even: number;
   /** The chip's disc: its lit and its shaded colour, linear. */
   readonly swatch: readonly [readonly number[], readonly number[]];
   /** The height of the sun the idle show starts from and sinks to, in radians. */
@@ -76,11 +81,14 @@ export const PLANETS: readonly Planet[] = [
     suns: [[20, 20, 20], DARK],
     radii: [0.085, 0],
     beside: [0, 0],
+    stay: 4.6,
+    bright: 1,
+    even: 0,
     swatch: [
       [0.12, 0.4, 0.85],
       [0.95, 0.42, 0.12],
     ],
-    show: [0.075, -0.012],
+    show: [0.085, 0],
   },
   {
     name: 'Mars',
@@ -95,18 +103,21 @@ export const PLANETS: readonly Planet[] = [
       gas: [0.00006, 0.00015, 0.00037],
       dust: [0.034, 0.0255, 0.021],
       dustLoss: [0.0006, 0.007, 0.0105],
-      forward: [0.62, 0.74, 0.9],
+      forward: [0.62, 0.73, 0.875],
       layer: [0, 0, 0],
       albedo: [0.32, 0.16, 0.08],
     },
     suns: [[20, 20, 20], DARK],
     radii: [0.062, 0],
     beside: [0, 0],
+    stay: 4.6,
+    bright: 1,
+    even: 0,
     swatch: [
       [0.85, 0.27, 0.09],
       [0.12, 0.34, 0.85],
     ],
-    show: [0.16, 0.03],
+    show: [0.1, 0.025],
   },
   {
     name: 'Twin Suns',
@@ -131,6 +142,9 @@ export const PLANETS: readonly Planet[] = [
     ],
     radii: [0.1, 0.17],
     beside: [-0.72, 0.09],
+    stay: 4.6,
+    bright: 1,
+    even: 0,
     swatch: [
       [0.1, 0.75, 0.85],
       [0.9, 0.12, 0.45],
@@ -157,6 +171,9 @@ export const PLANETS: readonly Planet[] = [
     suns: [[20, 20, 20], DARK],
     radii: [0.07, 0],
     beside: [0, 0],
+    stay: 3.4,
+    bright: 0.5,
+    even: 0.35,
     swatch: [
       [0.95, 0.45, 0.06],
       [0.4, 0.12, 0.02],
@@ -174,7 +191,7 @@ export const PLANETS: readonly Planet[] = [
       layerMiddle: 0,
       layerWidth: 1,
       gas: [0.006, 0.014, 0.034],
-      dust: [0.09, 0.088, 0.06],
+      dust: [0.09, 0.081, 0.056],
       dustLoss: [0.0005, 0.013, 0.04],
       forward: [0.76, 0.75, 0.72],
       layer: [0, 0, 0],
@@ -183,6 +200,9 @@ export const PLANETS: readonly Planet[] = [
     suns: [[24, 24, 24], DARK],
     radii: [0.09, 0],
     beside: [0, 0],
+    stay: 3.4,
+    bright: 1,
+    even: 0.8,
     swatch: [
       [0.95, 0.8, 0.32],
       [0.75, 0.42, 0.08],
@@ -190,3 +210,7 @@ export const PLANETS: readonly Planet[] = [
     show: [0.3, 0.1],
   },
 ];
+
+const at = (name: string) => PLANETS.findIndex((planet) => planet.name === name);
+/** The planets whose land has its own shape, by their place in `PLANETS`. */
+export const [EARTH, MARS, TWIN, TITAN] = [at('Earth'), at('Mars'), at('Twin Suns'), at('Titan')];

@@ -79,14 +79,14 @@ export function createCat(stage: TgpuUniform<typeof Stage>) {
     const hand = stage.$.paw;
     // The elbow sags below a bent arm
     const middle = (SHOULDER + hand) * 0.5;
-    const slack = std.max(0.75 - std.length(hand - SHOULDER) * 0.5, 0);
-    const elbow = middle + d.vec3f(0, -0.35 * slack, 0.3 * slack);
+    const slack = std.max(1.02 - std.length(hand - SHOULDER) * 0.5, 0);
+    const elbow = middle + d.vec3f(0.12 * slack, -0.42 * slack, 0.45 * slack);
     let shape = opSmoothUnion(
-      taper(p, SHOULDER, elbow, 0.25, 0.18),
-      taper(p, elbow, hand, 0.17, 0.14),
+      taper(p, SHOULDER, elbow, 0.27, 0.165),
+      taper(p, elbow, hand, 0.165, 0.12),
       0.08,
     );
-    shape = opSmoothUnion(shape, ellipsoid(p - hand, d.vec3f(0.2, 0.17, 0.2)), 0.08);
+    shape = opSmoothUnion(shape, ellipsoid(p - hand, d.vec3f(0.215, 0.185, 0.21)), 0.07);
     return shape;
   };
 

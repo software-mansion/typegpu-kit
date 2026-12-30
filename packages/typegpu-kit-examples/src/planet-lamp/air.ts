@@ -17,7 +17,7 @@ const SUM = d.vec2u(48, 20);
 /** How tightly the light of a sun's glow is gathered round it. */
 const GLOW = 36;
 /** A bulb's own touch: how far its colours stand from grey, 1 as summed. */
-const VIVID = 1.4;
+const VIVID = 1.6;
 /** The room light the camera settles on, and how much of a change it takes out. */
 const KEY = 0.42;
 const ADAPTED = 0.82;

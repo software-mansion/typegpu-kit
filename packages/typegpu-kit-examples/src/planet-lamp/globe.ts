@@ -1,7 +1,8 @@
 import { perlin2d } from '@typegpu/noise';
 import { d, std, type TgpuUniform } from 'typegpu';
 import { luminance, type SkyTables } from './air.ts';
-import { EARTH, LANDER, MARS, TITAN, TWIN, type Land } from './land.ts';
+import { LANDER, type Land } from './land.ts';
+import { EARTH, MARS, TITAN, TWIN } from './planets.ts';
 import { GLOBE, HORIZON, RADIUS, SKY_RISE, type Stage } from './stage.ts';
 
 /** Tallest land above the horizon's level, in globe units. */
@@ -292,7 +293,7 @@ export function createGlobe(options: {
     // Bright glows keep their colour, as film does
     const shown = light * air.lamp.$.seen;
     const level = luminance(shown);
-    return shown / (1 + level * 0.5) + d.vec3f(1, 0.12, 0.06) * glow;
+    return shown / (1 + level * 0.8) + d.vec3f(1, 0.12, 0.06) * glow;
   };
 
   return {

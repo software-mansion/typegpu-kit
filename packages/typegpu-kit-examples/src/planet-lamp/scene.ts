@@ -26,12 +26,17 @@ import { GLOBE, Stage } from './stage.ts';
 
 const HDR = 'rgba16float';
 const LDR = 'rgba8unorm';
+/** Most pixels the room is marched at; a larger surface scales it up under a sharp app. */
+const MOST = 1920 * 1200;
 /** Where the eye stands and looks, and half the view's height at one unit ahead. */
 const EYE = [0.1, 2.7, 6.9] as const;
 const TARGET = [0.02, 1.36, 0] as const;
 const LENS = 0.33;
 /** Least width in view at the globe, so a phone sees the lamp and the cat's face. */
-const WIDTH = 4.2;
+const WIDTH = 4.5;
+/** A ball round the cat, for taps. */
+const CAT_AT = d.vec3f(-2.2, 0.85, -0.6);
+const CAT_ROUND = 1.25;
 /** Radians the world turns for a swipe across the whole surface. */
 const SWIPE = 5;
 
@@ -60,7 +65,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
   const land = createLand(root, stage);
   const globe = createGlobe({ stage, air, land });
   const room = createRoom(stage);
-  const look = createLook(root, { stage, air, globe, room, format: HDR });
+  const look = createLook({ stage, air, globe, room });
   const sounds = root.add(createSounds());
   let fresh = true;
   const acts = createActs({
@@ -72,10 +77,14 @@ export async function createScene(root: Scope, surface: Surface, options: Option
     click: () => sounds.click(),
   });
 
-  const screen = targets.create(root, surface, {
-    hdr: { format: HDR, sampled: true },
-    ldr: { format: LDR, sampled: true },
-  });
+  const screen = targets.create(
+    root,
+    surface,
+    { hdr: { format: HDR, sampled: true }, ldr: { format: LDR, sampled: true } },
+    { resolution: () => Math.min(1, Math.sqrt(MOST / (surface.width * surface.height))) },
+  );
+  const bedroom = passes.create(root, { color: screen.hdr });
+  bedroom.add(look);
   const glow = bloom.create(root, { source: screen.hdr, settings: { threshold: 0.9, knee: 0.7 } });
   const final = finish.create(root, {
     format: LDR,
@@ -92,6 +101,8 @@ export async function createScene(root: Scope, surface: Surface, options: Option
 
   /** The eye leans towards the pointer, or drifts while nobody touches it. */
   const lean = { x: 0, y: 0, toX: 0, toY: 0 };
+  /** The view as last written, for taps. */
+  const shot = { eye: d.vec3f(), right: d.vec3f(), up: d.vec3f(), ahead: d.vec3f(0, 0, -1) };
 
   const write = (dt: number) => {
     const { state } = acts;
@@ -114,28 +125,35 @@ export async function createScene(root: Scope, surface: Surface, options: Option
     const aspect = surface.width / surface.height;
     const back = Math.max(1, WIDTH / (2 * LENS * aspect * EYE[2]));
     const eye = d.vec3f(EYE[0] + x, TARGET[1] + (EYE[1] - TARGET[1] + y) * back, EYE[2] * back);
-    const ahead = [TARGET[0] - eye.x - (back - 1) * 0.35, TARGET[1] - eye.y, TARGET[2] - eye.z];
+    const ahead = [
+      TARGET[0] - eye.x - (back - 1) * 0.45,
+      TARGET[1] + (back - 1) * 0.75 - eye.y,
+      TARGET[2] - eye.z,
+    ];
     const far = Math.hypot(...ahead);
     const [ax, ay, az] = ahead.map((value) => value / far) as [number, number, number];
     const flat = Math.hypot(ax, az);
     const right = d.vec3f(-az / flat, 0, ax / flat);
+    shot.eye = eye;
+    shot.right = right;
+    shot.up = d.vec3f(-right.z * ay, right.z * ax - right.x * az, right.x * ay);
+    shot.ahead = d.vec3f(ax, ay, az);
     /** A sun low in the globe lights the room from low, so shadows climb the walls. */
     const lampAt = (turn: number, rise: number) =>
       d.vec3f(
-        GLOBE.x + state.rock * GLOBE.y + Math.sin(turn + state.spin) * 0.75,
+        GLOBE.x + state.rock * GLOBE.y + Math.sin(turn + state.spin) * 0.6,
         GLOBE.y + Math.min(Math.max(-0.35 + rise * 2.4, -0.55), 0.7),
-        GLOBE.z + 0.35 + Math.cos(turn + state.spin) * 0.6,
+        GLOBE.z + 0.3 + Math.cos(turn + state.spin) * 0.5,
       );
     const [hx, hy, hz, turn, nod] = state.head as [number, number, number, number, number];
     stage.write({
-      eye,
-      right,
-      up: d.vec3f(-right.z * ay, right.z * ax - right.x * az, right.x * ay),
-      ahead: d.vec3f(ax, ay, az),
+      ...shot,
       lens: d.vec2f(LENS * aspect, LENS),
       near: eye.z - 2.2,
       time: state.time,
-      power: state.power * values.exposure,
+      power: state.power * values.exposure * planet.bright,
+      inner: state.inner * values.exposure,
+      even: planet.even,
       spin: state.spin,
       planet: state.planet,
       rock: state.rock,
@@ -156,6 +174,16 @@ export async function createScene(root: Scope, surface: Surface, options: Option
     });
   };
 
+  /** Whether a point on the surface lies over a ball in the room. */
+  const near = (x: number, y: number, at: d.v3f, radius: number) => {
+    const { eye, right, up, ahead } = shot;
+    const [vx, vy, vz] = [at.x - eye.x, at.y - eye.y, at.z - eye.z];
+    const along = (way: d.v3f) => vx * way.x + vy * way.y + vz * way.z;
+    const depth = along(ahead) * LENS;
+    const across = (x * 2 - 1) * (surface.width / surface.height) - along(right) / depth;
+    return Math.hypot(across, 1 - y * 2 - along(up) / depth) < radius / depth;
+  };
+
   let stroke: 'dim' | 'swipe' | 'sun' | undefined;
   let begun = { x: 0, y: 0, level: 0 };
   const pointing: Pointing = {
@@ -172,8 +200,8 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       const part = panel.at(x, y);
       if (part?.kind === 'tile') acts.choose(part.index);
       else if (part) acts.dim(panel.levelAt(y));
-      else if (x < 0.36) acts.poke();
-      else acts.step(1);
+      else if (near(x, y, CAT_AT, CAT_ROUND)) acts.poke();
+      else if (near(x, y, GLOBE, 1.1)) acts.step(1);
     },
     drag(x, y, start) {
       acts.touch();
@@ -230,9 +258,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
 
       air.record(frame);
       land.record(frame);
-      const pass = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
-      look.draw(pass);
-      pass.end();
+      bedroom.record(frame);
       glow.record(frame);
       final.record(frame.encoder, screen.ldr);
       smooth.record(frame.encoder, surface.view(frame));

@@ -131,17 +131,17 @@ export function createRoom(stage: TgpuUniform<typeof Stage>) {
     'use gpu';
     if (kind === FUR) return d.vec4f(cat.paint(p), 0.9);
     if (kind === TABLE) {
-      const flow = perlin2d.sample(p.xz * d.vec2f(0.5, 2.2));
-      const ring = std.sin((p.z * 7 + flow * 5) * 2.2) * 0.5 + 0.5;
+      const flow = perlin2d.sample(p.xz * d.vec2f(0.35, 1.6));
+      const ring = std.sin((p.z * 5 + flow * 2.4) * 3.1) * 0.5 + 0.5;
       const pore = perlin2d.sample(p.xz * d.vec2f(5, 90)) * 0.5 + 0.5;
       const wood = std.mix(
         d.vec3f(0.26, 0.135, 0.07),
         d.vec3f(0.43, 0.25, 0.14),
-        ring * 0.55 + pore * 0.3,
+        ring * 0.26 + pore * 0.4,
       );
       return d.vec4f(wood, 0.28 + pore * 0.14);
     }
-    if (kind === BRASS) return d.vec4f(0.6, 0.36, 0.13, 0.2);
+    if (kind === BRASS) return d.vec4f(0.5, 0.26, 0.07, 0.2);
     if (kind === LEAF) {
       const vein = perlin3d.sample(p * 5) * 0.4;
       return d.vec4f(d.vec3f(0.12, 0.3, 0.13) * (1 + vein), 0.45);

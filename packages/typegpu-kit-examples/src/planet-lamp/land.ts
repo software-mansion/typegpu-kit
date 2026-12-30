@@ -1,10 +1,9 @@
 import type { Frame } from '@typegpu/kit';
 import { perlin2d } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuRoot, type TgpuUniform } from 'typegpu';
+import { EARTH, MARS, TITAN, TWIN } from './planets.ts';
 import type { Stage } from './stage.ts';
 
-/** Planets by their place in `PLANETS`, for shaders. */
-export const [EARTH, MARS, TWIN, TITAN] = [0, 1, 2, 3];
 /** Where the lander stands, on its flat patch. */
 export const LANDER = d.vec2f(0.3, 0.36);
 const SIZE = 384;

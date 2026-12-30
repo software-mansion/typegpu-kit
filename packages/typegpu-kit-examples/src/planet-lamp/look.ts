@@ -1,13 +1,6 @@
+import { passes } from '@typegpu/kit';
 import { perlin3d } from '@typegpu/noise';
-import {
-  common,
-  d,
-  std,
-  tgpu,
-  type TgpuRenderCommands,
-  type TgpuRoot,
-  type TgpuUniform,
-} from 'typegpu';
+import { d, std, type TgpuUniform } from 'typegpu';
 import type { SkyTables } from './air.ts';
 import type { Globe } from './globe.ts';
 import { BRASS, FUR, LEAF, TABLE, WALLS, type Room } from './room.ts';
@@ -26,17 +19,13 @@ const FILL = 0.75;
 const NIGHT = d.vec3f(0.0035, 0.005, 0.0105);
 
 /** Ray-marches the room by the light of the globe, and looks into the globe itself. */
-export function createLook(
-  root: TgpuRoot,
-  options: {
-    stage: TgpuUniform<typeof Stage>;
-    air: SkyTables;
-    globe: Globe;
-    room: Room;
-    format: GPUTextureFormat;
-  },
-) {
-  const { stage, air, globe, room, format } = options;
+export function createLook(options: {
+  stage: TgpuUniform<typeof Stage>;
+  air: SkyTables;
+  globe: Globe;
+  room: Room;
+}) {
+  const { stage, air, globe, room } = options;
 
   const normalAt = (p: d.v3f) => {
     'use gpu';
@@ -98,12 +87,15 @@ export function createLook(
     const facing = std.saturate((std.dot(n, l) + wrap) / (1 + wrap));
     const back = std.select(d.f32(0), std.saturate(-std.dot(n, l)) * 0.45, kind === LEAF);
     if (facing + back <= 0) return d.vec3f();
-    const shade = reaching(p + n * 0.012, sun);
-    const fall = 1 / (0.75 + far2 * 0.27);
+    const shade = std.mix(reaching(p + n * 0.012, sun), 0.75, stage.$.even);
+    const fall = 1 / (1.05 + far2 * 0.24);
     const half = std.normalize(l + eye);
     const tight = std.exp2(10 - paint.w * 9);
     const gloss =
       std.pow(std.saturate(std.dot(n, half)), tight) * (1 - paint.w) * (tight * 0.02 + 0.05);
+    // Metal tints what it mirrors, and scatters little
+    const matte = std.select(d.f32(1), 0.4, kind === BRASS);
+    const shine = std.select(d.vec3f(gloss), paint.xyz * gloss * 2, kind === BRASS);
     // Fur glows where light grazes it
     const rim = std.select(
       d.f32(0),
@@ -112,12 +104,12 @@ export function createLook(
     );
     return (
       color *
-      (paint.xyz * (facing + back + rim * std.saturate(facing + 0.3)) + gloss * facing) *
+      (paint.xyz * ((facing + back) * matte + rim * std.saturate(facing + 0.3)) + shine * facing) *
       (shade * fall * KEY)
     );
   };
 
-  const fragment = tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })(({ uv }) => {
+  const pixelOf = ({ uv }: { readonly uv: d.v2f }) => {
     'use gpu';
     const at = d.vec2f(uv.x * 2 - 1, 1 - uv.y * 2) * stage.$.lens;
     const eye = stage.$.eye;
@@ -151,7 +143,7 @@ export function createLook(
     if (glass > 0 && !solid) {
       const enter = (eye + ray * glass - globe.globeAt()) / RADIUS;
       const edge = 1 - std.saturate(-std.dot(enter, ray));
-      let light = globe.inside(enter, ray) * std.min(stage.$.power, 1.6);
+      let light = globe.inside(enter, ray) * stage.$.inner;
       // Thick glass at the rim, and the dark room mirrored in it
       const rim = std.pow(edge, 5);
       light *= 1 - rim * 0.65;
@@ -229,18 +221,7 @@ export function createLook(
     const reach = std.atan2(t - along, miss) + std.atan2(along, miss);
     light += (key + key2 + mean) * ((0.005 * reach) / std.max(miss, 0.8));
     return d.vec4f(light, 1);
-  });
-
-  const pipeline = root.createRenderPipeline({
-    vertex: common.fullScreenTriangle,
-    fragment,
-    targets: { format },
-  });
-
-  return {
-    draw(pass: TgpuRenderCommands) {
-      pass.setPipeline(pipeline);
-      pass.draw(3);
-    },
   };
+
+  return passes.drawing({ ...passes.fullScreen, label: 'bedroom', pixelOf });
 }
