@@ -8,7 +8,9 @@ import { distanceTo, outward } from './form.ts';
 export const STEP = 1 / 120;
 /** The largest bead's diameter, which is the neighbour grid's cell. */
 const CELL = 0.036;
-export const BIGGEST = CELL / 2;
+/** Beads differ in size by this part either way. */
+const VARIED = 0.2;
+export const BIGGEST = CELL / 2 / (1 + VARIED);
 /** The box in which beads push each other: the paper around the form, as high as a heap gets. */
 const HEAP = { low: d.vec3f(-3.2, 0, -2.8), size: d.vec3f(6.4, 0.72, 5.6) };
 
@@ -27,6 +29,10 @@ const LATE = 1.5;
 const DARKEST = 1.7;
 /** The height on the form where its ears begin. */
 const EARS = 1.62;
+/** The height of its chin, and the part of the beads above it that roll about, at what pace. */
+const HEAD = 0.98;
+const ROLLING = 0.14;
+const ROLL = 0.11;
 
 const GOLDEN = 0.618034;
 /** The part of the beads that cling to the form and run down it, and how slowly. */
@@ -207,9 +213,14 @@ export function createBeads(root: TgpuRoot, { places, look, touch, struck, place
       bead.round = 0;
       if (bead.release > 0 && now >= bead.release) {
         bead.release = now + 0.07 + luck * 0.1;
-        // Some on the ears keep their hold and drop one by one, tracing them a while longer
-        if (dotsIn.$[i].home.y > EARS && luck < 0.4) {
+        // Some on the head keep their hold and drop one by one, and a few roll over it until the
+        // rest are back, so that the blank form still shows
+        const high = dotsIn.$[i].home.y;
+        if (high > EARS && luck < 0.4) {
           bead.release += 0.4 + luck * 4.5;
+        }
+        if (high > HEAD && luck < std.select(ROLLING * 0.5, ROLLING, high > EARS)) {
+          bead.release = bead.wake;
         }
         bead.state = BLANK;
         if (bead.radius > bead.print * 0.3 && bead.radius > look.$.bead * 0.12) {
@@ -263,10 +274,14 @@ export function createBeads(root: TgpuRoot, { places, look, touch, struck, place
     bead.round += (1 - bead.round) * (1 - std.exp(-STEP * 9));
     // Beads of several sizes heap up without falling into rows
     const kind = std.fract(d.f32(i) * GOLDEN);
-    const size = look.$.bead * (0.8 + 0.4 * kind);
+    const size = look.$.bead * (1 - VARIED + 2 * VARIED * kind);
     bead.radius += (size - bead.radius) * (1 - std.exp(-STEP * 9));
     if (look.$.time < bead.release) {
-      bead.position = homeOf(i) + normalOf(i) * (bead.radius * bead.round);
+      const skin = unturned(bead.position, look.$.turn);
+      const up = turned(outward(skin), look.$.turn);
+      const down = up * up.y - d.vec3f(0, 1, 0);
+      bead.position += up * (bead.radius * bead.round - distanceTo(skin));
+      bead.position += down * (ROLL * (0.4 + kind) * bead.round * STEP);
       return bead;
     }
     let velocity = bead.velocity - d.vec3f(0, GRAVITY * STEP, 0);

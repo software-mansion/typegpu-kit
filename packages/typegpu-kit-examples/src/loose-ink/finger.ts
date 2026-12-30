@@ -103,9 +103,9 @@ export interface Act {
 
 const TAP = 0.3;
 /** The rub: when it starts, how long it takes, and its zigzag's middle, height and width. */
-const RUBBING = { from: 9.1, for: 2.2, x: 0.4, top: 1.0, bottom: 0.3, wide: 0.34, turns: 2.5 };
+const RUBBING = { from: 8.5, for: 1.9, x: 0.4, top: 1.0, bottom: 0.3, wide: 0.34, turns: 2.5 };
 /** Seconds the show takes, and where it picks up again after a visitor leaves. */
-export const SHOW = 13.2;
+export const SHOW = 14.6;
 export const RESUME = 5.6;
 
 const ease = (t: number) => {
@@ -127,14 +127,15 @@ const NOSE: Vec = [0, 1.17, 0.92];
 /** The form's turn past its first, the camera's part of its distance and the eyelids, by second. */
 const KEYS = [
   { at: 0, turn: 0, near: 1 },
-  { at: 2.6, turn: 0.08, near: 1 },
-  { at: 5.5, turn: 0.35, near: 0.96 },
-  { at: 7.4, turn: 1.0, near: 0.58 },
-  { at: 9.0, turn: -0.38, near: 0.84 },
-  { at: 11.3, turn: -0.42, near: 0.84 },
+  { at: 1.7, turn: 0.04, near: 1.1 },
+  { at: 5.3, turn: 0.35, near: 1 },
+  { at: 7.0, turn: 1.0, near: 0.62 },
+  { at: 8.4, turn: -0.38, near: 0.86 },
+  { at: 10.5, turn: -0.42, near: 0.86 },
+  { at: 13.4, turn: 0, near: 1 },
   { at: SHOW, turn: 0, near: 1 },
 ];
-const BLINKS = [6.6, 8.4, 12.3];
+const BLINKS = [6.3, 7.9, 14.1];
 
 /** The pose of the form and the camera `now` seconds into the show. */
 export function pose(now: number) {

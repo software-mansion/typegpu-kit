@@ -36,7 +36,7 @@ const DISTANCE = 7;
 const LEVEL = 1.06;
 const PITCH = 0.21;
 /** Below this width to height, the camera steps back to keep the heap in view. */
-const NARROW = 1.02;
+const NARROW = 0.76;
 /** A loose bead's radius beside its printed dot's. */
 const SWELL = 1.55;
 /** Seconds without a touch before the show goes on. */
@@ -44,6 +44,8 @@ const PATIENCE = 7;
 /** Reach of a tap's blow and of a rub, in world units. */
 const BLOW = 0.6;
 const RUBBER = 0.15;
+/** The longest a frame counts for, in seconds, as for the simulation's steps. */
+const LONGEST = 1 / 15;
 /** The form's turn as the show begins, in radians. */
 const START = -0.42;
 
@@ -131,6 +133,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let idle = Infinity;
   /** How far back a narrow picture puts the camera, 1 in a wide one. */
   let fitted = 1;
+  /** Where the show put the camera, to notice that a visitor moved it. */
+  const placed = { distance: view.goal.distance, pitch: PITCH, yaw: 0 };
   /** Whether the show moves the camera, until a visitor touches. */
   let directed = true;
   /** When the last beads start back. */
@@ -184,14 +188,16 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const pace = Math.min(20, 0.9 / Math.max(Math.hypot(...by), 1e-3));
     const [dx, , dz] = ray.direction;
     pending = {
-      start: d.vec3f(...stroke),
+      // Carries on from a move that no frame has drawn yet
+      start: pending?.kind === RUB ? pending.start : d.vec3f(...stroke),
       end: d.vec3f(...found.at),
       kind: RUB,
       reach: found.form ? RUBBER : RUBBER * 2,
       blow: 0.4,
       push: d.vec3f(by[0] * pace - dx * 0.4, by[1] * pace + 0.3, by[2] * pace - dz * 0.4),
-      hold: 1.1,
+      hold: 0.8,
     };
+    spilled = Math.max(spilled, sim.time + 1.8);
     stroke = found.at;
   };
 
@@ -250,11 +256,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     turn += (off - Math.round(off / TAU) * TAU) * clock.ease(dt, 6);
     // A visitor's own zoom and angle stay until the hand is back at the nose
     if (before > shown) directed = true;
+    else if (view.goal.distance !== placed.distance || view.goal.yaw !== 0) directed = false;
     if (directed) {
-      view.goal.distance = DISTANCE * fitted * goal.near;
-      view.goal.target[1] = LEVEL + (1 - goal.near) * 0.45;
-      view.goal.pitch = PITCH;
-      view.goal.yaw = 0;
+      placed.distance = DISTANCE * fitted * goal.near;
+      Object.assign(view.goal, placed);
+      view.goal.target[1] = LEVEL + (1 - goal.near) * 0.55;
     }
     const now = act(before, shown, turn);
     const at: number[] = [0, 0, 0];
@@ -276,6 +282,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     if (back === fitted) return back;
     view.goal.distance *= back / fitted;
     fitted = back;
+    placed.distance = view.goal.distance;
     view.jump();
     return back;
   };
@@ -286,7 +293,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     pointing,
 
     frame(frame: Frame) {
-      const { dt } = frame;
+      // A late frame slows the show down as much as the beads
+      const dt = Math.min(frame.dt, LONGEST);
       idle += dt;
       if (stroke === 'turn' && dt > 0) spin += (dragged / dt - spin) * 0.4;
       else spin *= Math.exp(-dt * 2.5);
@@ -340,8 +348,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       for (let k = 0; k < steps; k++) beads.step(compute);
       compute.end();
       counts.capture(frame);
-      const heard = values.sound ? counts.take() : undefined;
-      if (heard) {
+      const heard = counts.take();
+      if (heard && values.sound) {
         sound.fall(heard.struck);
         sound.place(heard.placed, Math.min(1, Math.max(0, (sim.time - spilled + 2) / 3)));
       }

@@ -128,7 +128,9 @@ export const formTone = (look: Look, dot: d.Infer<typeof Dot>, home: d.v3f, norm
   const shut = dot.home.y > EYES.low && lid > EYES.half * (1 - look.blink) + 0.014;
   const paint = std.select(dot.paint, 0, shut);
   if (look.chalk > 0.5) {
-    return std.saturate(std.max(light * light * 0.85 * look.depth, edge * edge * 0.3)) * (1 - paint);
+    return (
+      std.saturate(std.max(light * light * 0.85 * look.depth, edge * edge * 0.3)) * (1 - paint)
+    );
   }
   return std.max(ink, paint);
 };
