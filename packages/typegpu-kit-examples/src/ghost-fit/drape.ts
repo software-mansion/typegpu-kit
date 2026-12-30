@@ -107,7 +107,6 @@ const face = (side: 1 | -1, pieces: number) => (vertexIndex: number, instanceInd
     onto(flat, pe, ne),
     at,
   );
-  const world = std.mix(flat, curved, CURVE) + normal * (drape.$.look.thick * side);
   const above = std.mix(
     drape.$.rest[corners.x].edge.x,
     drape.$.rest[corners.y].edge.x,
@@ -118,13 +117,17 @@ const face = (side: 1 | -1, pieces: number) => (vertexIndex: number, instanceInd
     drape.$.rest[corners.w].edge.x,
     at.x,
   );
+  const edge = std.mix(above, below, at.y);
+  // Two faces only near an opening, where its thickness shows
+  const thick = drape.$.look.thick * (1 - std.smoothstep(0.01, 0.03, edge));
+  const world = std.mix(flat, curved, CURVE) + normal * (thick * side);
   return Vertex({
     position: cameras.toClip(world),
     world,
     normal: normal * side,
     warp: std.mix(pc - pa, pe - pb, at.x) + d.vec3f(0, -1e-6, 0),
     uv: std.mix(quad.cloth.xy, quad.cloth.zw, at),
-    edge: std.mix(above, below, at.y),
+    edge,
     part: quad.part,
   });
 };
@@ -231,7 +234,7 @@ const shaded = (vertex: d.Infer<typeof Vertex>, inside: number) => {
   // A satin's floats gleam in long bands across the warp
   if (look.satin > 0) {
     const turned = std.reflect(eye * -1, std.normalize(normal + warp * (slub * 0.02)));
-    const gleam = softboxes(turned, 0.24) * 0.75 + softboxes(turned, 0.6) * 0.55;
+    const gleam = softboxes(turned, 0.2) * 0.8 + softboxes(turned, 0.6) * 0.3;
     const halfway = std.normalize(toSun + eye);
     const th = std.dot(warp, halfway);
     const bh = std.dot(weft, halfway);
@@ -240,7 +243,7 @@ const shaded = (vertex: d.Infer<typeof Vertex>, inside: number) => {
     const fresnel = 0.05 + 0.95 * std.pow(graze, 5);
     const tint = std.mix(std.sqrt(color), d.vec3f(1), 0.22 + fresnel * 0.4);
     const amount = satin * (0.16 + fresnel * 0.5);
-    light += tint * (gleam * shade * amount * 2.1 + sun * (lobe * satin * 0.34 * std.saturate(toward * 4)));
+    light += tint * (gleam * shade * amount * 1.7 + sun * (lobe * satin * 0.34 * std.saturate(toward * 4)));
   }
   return d.vec4f(light, 1);
 };

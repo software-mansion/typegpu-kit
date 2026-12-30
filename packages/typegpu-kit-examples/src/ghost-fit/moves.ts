@@ -49,7 +49,7 @@ function hang(pose: Pose, t: number) {
 }
 /** A hand on the hip of `side`, 1 for the wearer's left, its elbow out. */
 function akimbo(pose: Pose, side: 1 | -1) {
-  set(side > 0 ? pose.handL : pose.handR, side * 0.205, -0.19, 0.045);
+  set(side > 0 ? pose.handL : pose.handR, side * 0.232, -0.185, 0.03);
   set(side > 0 ? pose.elbowL : pose.elbowR, side, 0.15, -0.32);
 }
 

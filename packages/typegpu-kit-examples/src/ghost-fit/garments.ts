@@ -102,10 +102,10 @@ function yoke(tailor: Tailor, cut: YokeCut) {
   const grid = range(rows + 1, (r) =>
     columns.map(({ theta, end }): Vec3 => {
       const t = r / rows;
-      const ahead = Math.max(0, Math.sin(theta));
+      const ahead = Math.max(0, Math.sin(theta)) ** 1.4;
       const start: Vec3 = [
         neck.wide * Math.cos(theta),
-        neck.y - neck.dip * ahead * ahead,
+        neck.y - neck.dip * ahead,
         -0.015 + neck.deep * Math.sin(theta),
       ];
       const at = vec3.lerp(vec3.create(), start, end, t);
@@ -114,6 +114,21 @@ function yoke(tailor: Tailor, cut: YokeCut) {
     }),
   );
   for (const at of grid.flat()) settle(at, lift, 1);
+  // Draws the neckline into one smooth curve
+  for (let pass = 0; pass < 0; pass++) {
+    const row = grid[0]!;
+    row.forEach((at, c) => {
+      if (open && (c === 0 || c === count - 1)) return;
+      const middle = vec3.lerp(
+        vec3.create(),
+        row[(c + count - 1) % count]!,
+        row[(c + 1) % count]!,
+        0.5,
+      );
+      vec3.lerp(at, at, middle, 0.7);
+      settle(at, lift, 0.2);
+    });
+  }
   // Evens the yoke out over the shoulders, so its threads lie smoothly
   for (let pass = 0; pass < 50; pass++) {
     for (let r = 1; r < rows; r++) {
@@ -231,6 +246,25 @@ function warps(tailor: Tailor, chains: readonly (readonly number[])[]) {
   for (const chain of chains) tailor.along(chain, false, [2, 5, 12]);
 }
 
+/** Folds round a skirt as it is fitted. */
+const PLEATS = 13;
+/** How deep `PLEATS` folds round a circle of radius `radius` take up a cloth `girth` long. */
+function pleat(radius: number, girth: number) {
+  let [low, high] = [0, radius * 0.9];
+  for (let i = 0; i < 20; i++) {
+    const deep = (low + high) / 2;
+    let length = 0;
+    for (let k = 0; k < 32; k++) {
+      const turn = (k / 32) * TAU;
+      const slope = deep * PLEATS * Math.sin(turn);
+      length += (Math.hypot(radius + deep * Math.cos(turn), slope) * TAU) / 32;
+    }
+    if (length < girth) low = deep;
+    else high = deep;
+  }
+  return low;
+}
+
 /**
  * A dress in one piece: a fitted bodice, long full sleeves gathered into cuffs, and a skirt cut
  * nearly as a circle, gathered into the waist with twice the bodice's threads.
@@ -239,7 +273,7 @@ function dress(): Pattern {
   const tailor = createTailor();
   const cut: YokeCut = {
     lift: 0.007,
-    neck: { wide: 0.108, deep: 0.085, y: 1.49, dip: 0.06 },
+    neck: { wide: 0.112, deep: 0.085, y: 1.49, dip: 0.105 },
     arm: 0.068,
     rows: 16,
     y: 1.31,
@@ -272,7 +306,7 @@ function dress(): Pattern {
   tailor.panel({
     rows: bodice,
     closed: true,
-    ease: 1.03,
+    ease: 1,
     part: (r) => (r >= ROWS - 3 ? PART.trim : PART.main),
   });
 
@@ -285,17 +319,21 @@ function dress(): Pattern {
     tailor.gusset(a, b, i);
     return [a, i];
   });
-  const LENGTH = 0.76;
-  const DOWN = 54;
+  const LENGTH = 0.86;
+  const DOWN = 60;
+  const girth = (r: number) => 0.74 + TAU * 0.8 * (r / DOWN) * LENGTH;
   const skirt = [
     gathered,
     ...range(DOWN, (k) => {
       const s = ((k + 1) / DOWN) * LENGTH;
-      return gathered.map((i) => {
+      const cone = 0.13 + s * 0.3;
+      const deep = pleat(cone, girth(k + 1));
+      return gathered.map((i, c) => {
         const start = tailor.worn[i]!;
         const away = Math.hypot(start[0], start[2]);
-        const flare = 1 + (s * 0.3) / away;
-        const at: Vec3 = [start[0] * flare, waist - s * 0.95, start[2] * flare];
+        const turn = (c / gathered.length) * TAU;
+        const flare = 1 + (s * 0.3 + deep * Math.cos(turn * PLEATS)) / away;
+        const at: Vec3 = [start[0] * flare, waist - s * 0.94, start[2] * flare];
         settle(at, cut.lift, 0);
         return tailor.point(at, cut.lift, ['pelvis', 'spine', 'thighL', 'thighR', 'shinL', 'shinR']);
       });
@@ -304,7 +342,7 @@ function dress(): Pattern {
   tailor.panel({
     rows: skirt,
     closed: true,
-    girth: (r) => 0.76 + TAU * 0.86 * (r / DOWN) * LENGTH,
+    girth,
     drop: () => LENGTH / DOWN,
   });
 

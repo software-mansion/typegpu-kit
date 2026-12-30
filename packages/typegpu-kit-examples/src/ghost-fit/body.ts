@@ -88,7 +88,7 @@ const mirrored = ({ bone, a, b, ra, rb }: RestCone): RestCone[] => [
 export const CONES: readonly RestCone[] = [
   across('pelvis', 0.068, 0.95, -0.005, 0.105),
   across('pelvis', 0.055, 0.91, -0.045, 0.095),
-  across('spine', 0.04, 1.09, 0, 0.092),
+  across('spine', 0.036, 1.1, 0, 0.08),
   across('chest', 0.058, 1.24, 0, 0.102),
   across('chest', 0.05, 1.29, 0.045, 0.075),
   across('chest', 0.095, 1.36, -0.015, 0.082),

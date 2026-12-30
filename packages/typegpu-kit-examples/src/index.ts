@@ -210,7 +210,9 @@ const list: Example[] = [
   }),
   example('flow-field', flowField, () => import('./flow-field/scene.ts')),
   example('forest', forest, () => import('./forest/scene.ts')),
-  example('ghost-fit', ghostFit, () => import('./ghost-fit/scene.ts')),
+  example('ghost-fit', ghostFit, () => import('./ghost-fit/scene.ts'), {
+    assets: () => import('./ghost-fit/assets.ts'),
+  }),
   example('hex-isle', hexIsle, () => import('./hex-isle/scene.ts'), {
     assets: () => import('./hex-isle/assets.ts'),
   }),

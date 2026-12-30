@@ -393,8 +393,11 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
         wanted = true;
       },
 
-      /** Runs one tick of `limbs.substeps` steps; `tick` counts from 0 within the frame. */
-      step(pass: TgpuComputePass, tick: number) {
+      /**
+       * Runs one tick of `limbs.substeps` steps; `tick` counts from 0 within the frame. Its layers
+       * keep apart when `layered`.
+       */
+      step(pass: TgpuComputePass, tick: number, layered = true) {
         pass.setBindGroup(group);
         pass.setBindGroup(moving);
         pass.setBindGroup(hands);
@@ -409,7 +412,7 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
           run(pass, gripping);
           wanted = false;
         }
-        cells.sort(pass);
+        if (layered) cells.sort(pass);
         for (let k = 0; k < limbs.substeps; k++) {
           limbs.at(pass, tick * limbs.substeps + k);
           run(pass, falling);
@@ -417,7 +420,7 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
             pass.setBindGroup(batch.group);
             run(pass, solving, batch.workgroups);
           }
-          if (k % 2 === 0) run(pass, parting);
+          if (layered && k % 2 === 0) run(pass, parting);
           run(pass, resting);
         }
       },

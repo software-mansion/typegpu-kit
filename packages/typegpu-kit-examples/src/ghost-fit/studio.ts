@@ -48,12 +48,12 @@ export const bounce = (normal: d.v3f) => {
   const up = normal.y * 0.5 + 0.5;
   const window = std.saturate(std.dot(normal, d.vec3f(-0.62, 0.42, 0.66)) * 0.5 + 0.5);
   const strip = std.saturate(std.dot(normal, d.vec3f(0.86, 0.1, -0.5)));
-  const room = std.mix(d.vec3f(0.3), d.vec3f(0.52, 0.53, 0.55), up);
+  const room = std.mix(d.vec3f(0.13), d.vec3f(0.27, 0.275, 0.29), up);
   return (
     room +
-    studio.$.paper * ((1 - up) * 0.3) +
-    d.vec3f(1, 0.97, 0.93) * (window * 0.3) +
-    d.vec3f(0.92, 0.96, 1) * (strip * strip * 0.75)
+    studio.$.paper * ((1 - up) * 0.26) +
+    d.vec3f(1, 0.97, 0.93) * (window * window * 0.26) +
+    d.vec3f(0.92, 0.96, 1) * (strip * strip * 0.8)
   );
 };
 
@@ -99,7 +99,7 @@ export function createStudio(root: TgpuRoot) {
         // Light pools on the roll behind the wearer and falls off toward its edges
         const pool = std.exp(-std.dot(at.xy - d.vec2f(-0.25, 1.35), at.xy - d.vec2f(-0.25, 1.35)) * 0.28);
         const lit = 0.74 + 0.36 * pool * wall + 0.2 * (1 - wall);
-        const shadow = std.mix(paper * paper * 0.62 + paper * 0.12, d.vec3f(1), share);
+        const shadow = std.mix(paper * 0.42 + 0.2, d.vec3f(1), share);
         return d.vec4f(paper * lit * shadow, 1);
       }
       // The page is flat white but for the shadow on its floor
