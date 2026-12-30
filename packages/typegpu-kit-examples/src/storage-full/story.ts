@@ -1,0 +1,189 @@
+import { d } from 'typegpu';
+
+/** The loop's scenes: files pour in, the case is full, a photo arrives, it presses, it bursts. */
+export type Scene = 'fill' | 'full' | 'arrive' | 'press' | 'burst' | 'alone';
+
+/** Seconds of each scene but `fill`, which lasts until the case is measured full. */
+const LENGTHS = { full: 0.55, arrive: 0.65, press: 1.15, burst: 1.1, alone: 1.5 } as const;
+const NEXT = {
+  full: 'arrive',
+  arrive: 'press',
+  press: 'burst',
+  burst: 'alone',
+  alone: 'fill',
+} as const satisfies Record<keyof typeof LENGTHS, Scene>;
+/** A measured share this close to 1 leaves less than a cell or two open. */
+const FULL = 0.99997;
+/** How long after a touch the story goes on alone. */
+const PATIENCE = 4;
+/** Extra files a full case takes before it bursts. */
+const STRAIN = 6;
+const REST = { gap: 0.01, swell: 0.016 };
+
+/** Orders for one step, as `Step` numbers them. */
+export const ORDER = { none: 0, take: 1, bring: 2, release: 3, add: 4 };
+export const SWEEP = { none: 0, burst: 1, tidy: 2 };
+
+/** Runs the loop, and lets a hand interrupt it. Keeps what the simulation reads each step. */
+export function createStory(options: { pace: () => number }) {
+  let scene: Scene = 'fill';
+  /** Seconds into the scene. */
+  let at = 1.1;
+  let touched = Infinity;
+  let holding = false;
+  let extra = 0;
+  let note = '';
+  let noted = 0;
+  let speed = 0;
+  let sinceTaken = 9;
+  let refill = 0;
+  const orders: { order: number; hand?: d.v2f }[] = [];
+
+  const state = {
+    gap: 0.05,
+    swell: 0,
+    births: 6,
+    bulge: 0,
+    shake: 0,
+    /** What the photo adds past 100 %, from 0 to 1. */
+    over: 0,
+    open: 1,
+    hand: d.vec2f(0, -2),
+    status: '',
+    sweep: SWEEP.none,
+    order: ORDER.none,
+  };
+
+  const enter = (next: Scene) => {
+    scene = next;
+    at = 0;
+    if (next === 'arrive') orders.push({ order: ORDER.bring, hand: d.vec2f(-0.35, -1.9) });
+    if (next === 'press') orders.push({ order: ORDER.release });
+    if (next === 'burst') {
+      state.sweep = SWEEP.burst;
+      extra = 0;
+    }
+  };
+
+  const touch = () => {
+    touched = 0;
+    if (scene === 'arrive') {
+      orders.push({ order: ORDER.release });
+      scene = 'full';
+    }
+  };
+
+  const say = (text: string, seconds: number) => {
+    note = text;
+    noted = seconds;
+  };
+
+  return {
+    state,
+    get scene() {
+      return scene;
+    },
+    get holding() {
+      return holding;
+    },
+
+    update(dt: number, share: number) {
+      const pace = options.pace();
+      at += dt * (scene === 'fill' ? pace : 1);
+      touched += dt;
+      sinceTaken += dt;
+      refill -= dt;
+      noted -= dt;
+      const alone = touched > PATIENCE && !holding;
+
+      if (scene === 'fill') {
+        state.gap = Math.max(REST.gap, 0.2 * Math.exp(-at * 0.95));
+        state.births = at < 1 ? 2 : 5;
+        // The files swell shut the last slivers, slower as they close
+        state.swell = REST.swell * Math.min(Math.max((at - 3.4) / 1.7, 0), 1) ** 1.6;
+        if (share > FULL && at > 3) enter('full');
+      } else if (scene !== 'full' || alone) {
+        if (at > LENGTHS[scene]) enter(NEXT[scene]);
+      }
+      if (scene === 'full' || scene === 'arrive' || scene === 'press') {
+        state.births = 3;
+        state.swell = REST.swell;
+      }
+      if (scene === 'burst' || scene === 'alone') {
+        state.births = 0;
+        state.swell = 0;
+        state.gap = 1;
+      }
+      // Neighbours get a moment to take the room of a file that left, before new ones do
+      if (holding || sinceTaken < 1.2 || refill > 0) state.births = 0;
+
+      if (scene === 'arrive') {
+        const t = Math.min(at / (LENGTHS.arrive - 0.08), 1);
+        state.hand = d.vec2f(-0.35 + 0.1 * t, -1.9 + 1.88 * (1 - (1 - t) ** 3));
+      }
+      const pressing = scene === 'press' ? Math.min(at / 0.9, 1) : 0;
+      state.over += (pressing - state.over) * Math.min(dt * 9, 1);
+      if (scene === 'burst') state.over = 0;
+
+      // The sides give on a spring, so a burst snaps them back past flat
+      const goal = scene === 'burst' ? 0 : pressing * 0.17 + extra * 0.026;
+      speed += ((goal - state.bulge) * 260 - speed * 13) * dt;
+      state.bulge = Math.min(Math.max(state.bulge + speed * dt, -0.05), 0.24);
+      state.shake = pressing ** 2 + (extra / STRAIN) ** 2 * 0.5;
+
+      const blinking = (scene === 'alone' ? at * 1.5 : at * 0.45) % 1;
+      state.open = Math.abs(Math.min(blinking / 0.07, 1) * 2 - 1);
+
+      if (noted > 0) state.status = note;
+      else if (scene === 'fill') state.status = at < 2.4 ? 'Adding 47 screenshots' : 'Making it fit';
+      else if (scene === 'full') state.status = 'No space left';
+      else if (scene === 'arrive') state.status = 'Adding 1 more photo';
+      else if (scene === 'press') state.status = 'It will fit';
+      else if (scene === 'burst') state.status = 'It did not fit';
+      else state.status = '1 item left: Other';
+    },
+
+    /** The next order for the simulation, taken once a step. */
+    take() {
+      const next = orders.shift();
+      state.order = next?.order ?? ORDER.none;
+      if (next?.hand) state.hand = next.hand;
+    },
+
+    add(point: d.v2f, share: number) {
+      touch();
+      orders.push({ order: ORDER.add, hand: point });
+      if (scene !== 'full' || share < 0.995) return;
+      extra += 1;
+      say(['One more', 'It is fine', 'Still fits', 'Nearly', 'Oh no'][extra - 1] ?? '', 1.5);
+      if (extra >= STRAIN) enter('burst');
+    },
+
+    grab(point: d.v2f) {
+      touch();
+      holding = true;
+      orders.push({ order: ORDER.take, hand: point });
+    },
+
+    carry(point: d.v2f) {
+      touched = 0;
+      state.hand = point;
+    },
+
+    drop() {
+      if (!holding) return;
+      holding = false;
+      sinceTaken = 0;
+      orders.push({ order: ORDER.release });
+    },
+
+    /** Deletes a few tiny files, whose room is gone as fast. */
+    tidy() {
+      touch();
+      state.sweep = SWEEP.tidy;
+      extra = Math.max(extra - 1, 0);
+      refill = 0.7;
+      say('Freed 0.1%. Other took it back', 2.4);
+    },
+  };
+}

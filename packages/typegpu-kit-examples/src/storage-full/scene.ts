@@ -1,0 +1,241 @@
+import { clock, passes, text, type Frame, type Scope, type Surface } from '@typegpu/kit';
+import { d } from 'typegpu';
+import type { Pointing } from '../contract.ts';
+import type { Settings } from '../settings.ts';
+import { KINDS } from './files.ts';
+import { createLook, RIM } from './look.ts';
+import { createPacking } from './packing.ts';
+import { createStory, SWEEP } from './story.ts';
+
+const STEP = 1 / 60;
+/** Steps before the first frame, which opens on a case already filling. */
+const HEAD_START = 70;
+/** Room between the case and the screen's sides, as a share of its width. */
+const FILLED = 0.95;
+const INK = d.vec4f(0.07, 0.11, 0.22, 1);
+const SOFT = d.vec4f(0.27, 0.35, 0.52, 1);
+const [TITLE, SHARE, STATUS, FREE] = [0, 1, 2, 3];
+
+export interface SceneOptions {
+  /** The font of the page's words. */
+  readonly font: text.Baked;
+}
+
+/** Fewer decimals while the number runs, all of them for the last holes. */
+const percent = (share: number) => {
+  const value = Math.min(share * 100, 100);
+  if (value >= 100) return '100%';
+  if (value >= 99) return `${Math.min(value, 99.99).toFixed(2)}%`;
+  return value >= 90 ? `${value.toFixed(1)}%` : `${value.toFixed(0)}%`;
+};
+
+/** A settings page whose storage is a suitcase: files pack into its last gap, then one more comes. */
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
+  const values = { pace: 1, gloss: 1 };
+  const sim = clock.fixedStep({ step: STEP });
+  const packing = createPacking(root);
+  const look = createLook(root, packing);
+  const story = createStory({ pace: () => values.pace });
+  const words = text.create(root, text.font(root, options.font), {
+    capacity: 4,
+    length: 40,
+    place: text.screen,
+  });
+  const screen = passes.create(root, { color: surface });
+  screen.add(look.drawing, words.drawing);
+  await root.compile();
+
+  const page = {
+    width: 0,
+    height: 0,
+    half: d.vec2f(1.75, 0.74),
+    centre: d.vec2f(),
+    scale: 1,
+    button: d.vec4f(),
+  };
+  const written: string[] = [];
+  let share = 0;
+  let shares = new Float32Array(KINDS.length);
+  let pointer = d.vec2f(0, 0.3);
+  let hovering = false;
+  let pressed = 0;
+  let started = false;
+  const sizes = { title: 1, share: 1, status: 1, free: 1 };
+
+  const write = (label: number, value: string, em: number, align: 'left' | 'right' | 'center') => {
+    if (written[label] === value) return;
+    written[label] = value;
+    words.write(label, value, { em, align, baseline: 'middle', tracking: -0.02 });
+  };
+
+  /** Lays the page out for the surface's size: words and bar above, the case filling the rest. */
+  const layout = () => {
+    const { width, height } = surface;
+    if (page.width === width && page.height === height) return;
+    const tall = height > width * 1.1;
+    const u = tall ? Math.min(width / 390, height / 700) : Math.min(width / 1280, height / 800);
+    const edge = (tall ? 20 : 46) * u;
+    const head = (tall ? 226 : 168) * u;
+    page.half = tall ? d.vec2f(0.92, 1.42) : d.vec2f(1.75, 0.74);
+    const { half } = page;
+    const room = height - head - (tall ? 24 : 26) * u;
+    const lip = RIM + 0.02;
+    page.scale = Math.min(
+      (width * FILLED) / (2 * (half.x + lip)),
+      room / (2 * (half.y + lip) + 0.16),
+    );
+    page.centre = d.vec2f(width / 2, head + room / 2 + 0.07 * page.scale);
+    Object.assign(page, { width, height });
+
+    const ratio = surface.pixelRatio ?? 1;
+    sizes.title = ((tall ? 27 : 44) * u) / ratio;
+    sizes.share = ((tall ? 74 : 104) * u) / ratio;
+    sizes.status = ((tall ? 15 : 20) * u) / ratio;
+    sizes.free = ((tall ? 14 : 17) * u) / ratio;
+    const pill = tall
+      ? d.vec4f(width - edge - 66 * u, 112 * u, 66 * u, 19 * u)
+      : d.vec4f(edge + 82 * u, 100 * u, 82 * u, 20 * u);
+    page.button = pill;
+    const barY = (tall ? 182 : 146) * u;
+    const place = (x: number, y: number, color: d.v4f) => ({ position: d.vec3f(x, y, 0), color });
+    words.labels.patch({
+      [TITLE]: place(edge, (tall ? 42 : 48) * u, INK),
+      [SHARE]: place(tall ? edge : width - edge, (tall ? 108 : 72) * u, INK),
+      [STATUS]: place(tall ? edge : edge + 184 * u, (tall ? 157 : 100) * u, SOFT),
+      [FREE]: place(pill.x, pill.y, d.vec4f(1)),
+    });
+    written.length = 0;
+    look.view.patch({
+      size: d.vec2f(width, height),
+      scale: page.scale,
+      centre: page.centre,
+      bar: d.vec4f(width / 2, barY, width / 2 - edge, (tall ? 8 : 9) * u),
+      button: pill,
+    });
+    packing.fit(
+      half,
+      d.vec2f(-page.centre.x / page.scale, -page.centre.y / page.scale),
+      d.vec2f((width - page.centre.x) / page.scale, (height - page.centre.y) / page.scale),
+    );
+  };
+
+  const worldAt = (x: number, y: number) =>
+    d.vec2f(
+      (x * surface.width - page.centre.x) / page.scale,
+      (y * surface.height - page.centre.y) / page.scale,
+    );
+  const onButton = (x: number, y: number) =>
+    Math.abs(x * surface.width - page.button.x) < page.button.z * 1.1 &&
+    Math.abs(y * surface.height - page.button.y) < page.button.w * 1.4;
+
+  const bag = () => ({ half: page.half, corner: 0.3, bulge: story.state.bulge });
+
+  const pointing: Pointing = {
+    move(x, y) {
+      pointer = worldAt(x, y);
+      hovering = true;
+    },
+    leave() {
+      hovering = false;
+    },
+    press(x, y) {
+      if (onButton(x, y)) {
+        pressed = 1;
+        story.tidy();
+        return;
+      }
+      const point = worldAt(x, y);
+      const { half } = page;
+      if (Math.abs(point.x) < half.x && Math.abs(point.y) < half.y) story.add(point, share);
+    },
+    drag(x, y, start) {
+      const point = worldAt(x, y);
+      pointer = point;
+      if (start) story.grab(point);
+      else story.carry(point);
+    },
+    end() {
+      story.drop();
+    },
+  };
+
+  const settings: Settings<typeof values> = {
+    values,
+    knobs: {
+      pace: { label: 'packing speed', min: 0.3, max: 2, step: 0.05 },
+      gloss: { min: 0, max: 1.5, step: 0.05 },
+    },
+    readouts: { 'filled (measured)': () => percent(share) },
+  };
+
+  return {
+    settings,
+    pointing,
+
+    frame(frame: Frame) {
+      layout();
+      const steps = sim.update(frame.dt);
+      const counts = packing.counts.take();
+      if (counts && counts[0]! > 0) {
+        share = counts[1]! / counts[0]!;
+        shares = Float32Array.from({ length: KINDS.length }, (_, k) => counts[2 + k]! / counts[0]!);
+      }
+
+      const { state } = story;
+      const runs = started ? Math.min(steps, 2) : HEAD_START;
+      if (steps > 0) story.update(steps * STEP, share);
+      if (runs > 0) {
+        story.take();
+        packing.step.patch({
+          bag: bag(),
+          hand: state.hand,
+          time: sim.time,
+          dt: STEP,
+          gap: started ? state.gap : 0.045,
+          swell: state.swell,
+          growth: started ? 1 : 2,
+          order: state.order,
+          sweep: state.sweep,
+          births: state.births,
+        });
+        const compute = frame.encoder.beginComputePass();
+        // An order belongs to one step
+        const once = state.order !== 0 || state.sweep !== SWEEP.none;
+        for (let i = 0; i < (once ? 1 : runs); i++) packing.advance(compute);
+        compute.end();
+        packing.capture(frame);
+        state.sweep = SWEEP.none;
+        started = true;
+      }
+
+      pressed *= Math.exp(-frame.dt * 7);
+      const time = sim.time;
+      const wander = d.vec2f(Math.sin(time * 1.3) * 1.2, Math.sin(time * 0.9 + 1) * 0.6);
+      let gaze = story.scene === 'arrive' || story.scene === 'press' ? state.hand : wander;
+      if (hovering || story.holding) gaze = pointer;
+      const { shake } = state;
+      look.view.patch({
+        pressed,
+        gaze,
+        open: state.open,
+        gloss: values.gloss,
+        tilt: Math.sin(time * 71) * 0.006 * shake,
+        shake: d.vec2f(Math.sin(time * 83) * 0.012 * shake, Math.sin(time * 97) * 0.01 * shake),
+        shares: [
+          d.vec4f(shares[0]!, shares[1]!, shares[2]!, shares[3]!),
+          d.vec4f(shares[4]!, shares[5]!, shares[6]!, shares[7]!),
+        ],
+      });
+
+      const full = story.scene === 'full' || story.scene === 'arrive' || story.scene === 'press';
+      const shown = full && share > 0.98 ? 1 : share;
+      write(TITLE, shown >= 1 ? 'Storage full' : 'Storage almost full', sizes.title, 'left');
+      const over = state.over > 0.03 ? `${(100 + state.over * 13).toFixed(0)}%` : percent(shown);
+      write(SHARE, over, sizes.share, page.height > page.width * 1.1 ? 'left' : 'right');
+      write(STATUS, state.status, sizes.status, 'left');
+      write(FREE, 'Free up space', sizes.free, 'center');
+
+      screen.record(frame);
+    },
+  };
+}
