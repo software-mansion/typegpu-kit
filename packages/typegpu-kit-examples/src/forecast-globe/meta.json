@@ -2,7 +2,7 @@
   "title": "Forecast globe",
   "category": "techniques",
   "rarity": "legendary",
-  "description": "A weather widget that is a snow globe. Shake it and tomorrow's forecast changes: snow, thunder, a flood, fog or a heat wave, each printed in its own two inks. Every dot is dithered on the surface it lies on, after Rune Skovbo Johansen's Dither3D, so it turns with the roofs and hills, and splits in two as the camera nears to stay the same size on the screen. The flakes are stepped on the GPU and land on the town, and only the glass is smooth.",
+  "description": "A weather widget that is a snow globe. Shake it and tomorrow's forecast changes: snow, thunder, a flood, fog or a heat wave, each printed in its own two inks. Every dot is dithered on the surface it lies on, after Rune Skovbo Johansen's Dither3D, so it turns with the roofs and hills, and splits in two as the camera nears to stay the same size on the screen. The flakes are stepped on the GPU and land on the town, and only the glass is smooth. Method: after Rune Skovbo Johansen's Dither3D (https://github.com/runevision/Dither3D).",
   "line": "Shake tomorrow until you like it, in dots that stick to the town.",
   "order": 108,
   "hint": "drag to shake · tap the glass · wheel to look closer",
