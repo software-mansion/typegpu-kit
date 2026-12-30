@@ -28,7 +28,7 @@ const FRONT = vec3d.create(0, 0, 1);
 const NORTH = vec3d.create(0, 1, 0);
 
 /** The furthest the camera leans over the ground, in radians, and the heights it leans between. */
-const LEAN = { most: 0.98, from: 0.5, full: 0.13, until: 20, upright: 4.2 };
+const LEAN = { most: 0.98, from: 0.4, full: 0.11, until: 20, upright: 4.2 };
 
 /**
  * The idle dive's speed in e-foldings a second before scaling to the pace: slow where a world
@@ -61,7 +61,7 @@ const smoothLog = (from: number, to: number, x: number) =>
   smooth(Math.log(from), Math.log(to), Math.log(x));
 
 /** How far the camera's focus has moved from a world's middle, 0, to its surface, 1. */
-const surfacing = (height: number) => 1 - smoothLog(0.1, 1, height);
+const surfacing = (height: number) => 1 - smoothLog(0.3, 1, height);
 
 const leaning = (height: number) =>
   (1 - smoothLog(LEAN.full, LEAN.from, height)) * smoothLog(LEAN.upright, LEAN.until, height / DOT);

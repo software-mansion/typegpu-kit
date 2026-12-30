@@ -26,7 +26,7 @@ const COLORS = {
 
 /** Where the dive goes by itself. After two worlds it is back where it began, to the pixel. */
 const TOUR: readonly Stop[] = [
-  { world: 0, at: [35.5, -18] },
+  { world: 0, at: [28.5, -18.5] },
   { world: 27, at: [14, -24] },
 ];
 

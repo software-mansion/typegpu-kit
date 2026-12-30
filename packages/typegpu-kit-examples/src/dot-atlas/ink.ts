@@ -94,7 +94,7 @@ const inked = (light: number, ink: number) => {
   'use gpu';
   const tone = std.mix(light, 1 - std.pow(light, BLEACH), ink);
   // Past 1 the dots merge
-  return tone / (1.02 - tone * 0.68);
+  return tone / (1.1 - tone * 0.7);
 };
 
 export function createInk(root: TgpuRoot, terrain: Terrain) {

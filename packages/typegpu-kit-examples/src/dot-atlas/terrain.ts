@@ -141,12 +141,12 @@ export function createTerrain(root: TgpuRoot) {
       tilt = 0.4;
       if (world === 0) {
         ground = (earth.landAt(p) - 0.5) * 0.8 + detail * 0.6;
-        tilt = 0.3;
+        tilt = 0.2;
       }
       // Mountains tilt away from the sun. The sea is flat
       const land = std.smoothstep(-0.012, 0.012, ground);
       const shallows = std.exp(std.min(ground, 0) * 22) * (1 - land);
-      albedo = std.mix(0.12 + 0.26 * shallows, 0.9, land);
+      albedo = std.mix(0.13 + 0.26 * shallows, 0.8, land);
       tilt *= land;
     } else if (kind === STORMS) {
       const band = std.sin((p.y + height * 0.2) * 15);

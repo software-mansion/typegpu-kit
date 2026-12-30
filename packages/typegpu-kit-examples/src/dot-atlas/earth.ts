@@ -6,8 +6,9 @@ const WIDTH = 512;
 const HEIGHT = 256;
 /** Texels either side of a coast over which the map runs from sea to land. */
 const COAST = 3;
-/** Degrees the map is turned, so that the Mediterranean faces the front. */
-const FACING = 14;
+/** Degrees north and east that face the front: all of Africa, with Europe above it. */
+const FACING = { north: 7, east: 14 };
+const [SINE, COSINE] = [Math.sin, Math.cos].map((f) => f((FACING.north * Math.PI) / 180));
 
 /** Outlines as east, north pairs. Later outlines marked `sea` cut lakes and inland seas. */
 const LAND: readonly (readonly number[])[] = [
@@ -177,8 +178,10 @@ export function createEarth(root: TgpuRoot) {
 
   const landAt = (direction: d.v3f) => {
     'use gpu';
-    const east = std.atan2(direction.x, direction.z) / (Math.PI * 2) + FACING / 360;
-    const south = 0.5 - std.asin(std.clamp(direction.y, -1, 1)) / Math.PI;
+    const pole = direction.y * COSINE + direction.z * SINE;
+    const equator = direction.z * COSINE - direction.y * SINE;
+    const east = std.atan2(direction.x, equator) / (Math.PI * 2) + FACING.east / 360;
+    const south = 0.5 - std.asin(std.clamp(pole, -1, 1)) / Math.PI;
     return std.textureSampleLevel(view.$, sampler.$, d.vec2f(east + 0.5, south), 0).x;
   };
   return { landAt };
