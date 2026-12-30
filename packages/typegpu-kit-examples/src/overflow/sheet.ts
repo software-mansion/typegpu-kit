@@ -1,11 +1,18 @@
 // The page every part of the scene shares: its size, its grid and which way it leans
 
-import { d, std, type TgpuRoot } from 'typegpu';
+import {
+  d,
+  std,
+  tgpu,
+  type TgpuComputePass,
+  type TgpuComputePipeline,
+  type TgpuRoot,
+} from 'typegpu';
 import type { Layout, Point } from './layout.ts';
 
 /** Water cells along the page's longer side. */
 export const GRID = 832;
-/** Most cells a page has: a wide one's 832 x 520. */
+/** Most cells a page has: 832 x 520 for a wide one, and a row of slack. */
 export const CELLS = GRID * 528;
 /** Texels of the relief along the page's longer side. */
 export const TEXELS = 2048;
@@ -26,11 +33,24 @@ export const Sheet = d.struct({
   lean: d.vec2f,
 });
 
+const GROUP = 16;
+/** A kernel over the page's cells, for `run`. */
+export const kernel = tgpu.computeFn({
+  workgroupSize: [GROUP, GROUP],
+  in: { gid: d.builtin.globalInvocationId },
+});
+
 export function createSheet(root: TgpuRoot) {
   const uniform = root.createUniform(Sheet);
   const value = { size: [1.6, 1] as Point, cells: [GRID, 520] as Point, cell: 1, texel: 1 };
 
   return {
+    /** Runs a kernel once for every cell. */
+    run(pass: TgpuComputePass, pipeline: TgpuComputePipeline) {
+      const [x, y] = value.cells;
+      pass.setPipeline(pipeline);
+      pass.dispatchWorkgroups(Math.ceil(x / GROUP), Math.ceil(y / GROUP));
+    },
     uniform,
     value,
     fit({ size }: Layout) {
@@ -58,6 +78,19 @@ export function createSheet(root: TgpuRoot) {
     index: (cell: d.v2i) => {
       'use gpu';
       return cell.y * uniform.$.cells.x + cell.x;
+    },
+    outside: (cell: d.v3u) => {
+      'use gpu';
+      return d.i32(cell.x) >= uniform.$.cells.x || d.i32(cell.y) >= uniform.$.cells.y;
+    },
+    middleOf: (cell: d.v2i) => {
+      'use gpu';
+      return (d.vec2f(cell) + 0.5) * uniform.$.cell;
+    },
+    /** Height the page's lean adds at a spot. */
+    leanAt: (p: d.v2f) => {
+      'use gpu';
+      return std.dot(p - uniform.$.size * 0.5, uniform.$.lean);
     },
   };
 }

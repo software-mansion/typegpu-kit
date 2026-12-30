@@ -22,7 +22,7 @@ import { layoutOf, type Layout } from './layout.ts';
 import { createLetters } from './letters.ts';
 import { createRelief } from './relief.ts';
 import { createSheet } from './sheet.ts';
-import { ERASE, ui } from './ui.ts';
+import { ERASE, SEND, ui } from './ui.ts';
 import { createWater, STEP } from './water.ts';
 
 export interface SceneOptions {
@@ -34,7 +34,7 @@ const FOV = 0.36;
 /** How far the reader looks up the page from its foot, in radians. */
 const PITCH = -0.4;
 /** How far they look along it from close by the field's rim. */
-const LOW = -1.02;
+const LOW = -1.08;
 /** Seconds after the last touch for which the story sounds. */
 const LISTENS = 30;
 
@@ -145,6 +145,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         press() {
           audio.wake();
           if (name === ERASE) director.erase();
+          else if (name === SEND) director.send();
           else director.write(name);
         },
       },
@@ -160,7 +161,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
     frame(frame: Frame) {
       fit();
-      const steps = sim.update(frame.dt);
+      const steps = sim.update(frame.dt * director.pace);
       const span = steps * STEP;
       const { lean, close, weather } = director.update(span, values);
       // From the rim, where it dips and the water will come over, back to the whole page
@@ -169,11 +170,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         layout.dips[0]!.x - width / 2,
         height / 2 - layout.field.at[1] - layout.field.half[1],
       ] as const;
-      view.goal.yaw = 0.16 * close - lean[0] * 0.8;
+      view.goal.yaw = 0.07 * close - lean[0] * 0.8;
       view.goal.pitch = PITCH + (LOW - PITCH) * close + lean[1] * 0.75;
       const wide = width > height;
       view.goal.target = [
-        rim[0] * close * (wide ? 1 : 0.4),
+        (rim[0] + 0.05) * close * (wide ? 1 : 0.2),
         rim[1] * close * (wide ? 1 : 0.35) - 0.012,
         0,
       ];
@@ -201,7 +202,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
       relief.record(frame);
       const compute = frame.encoder.beginComputePass();
-      water.step(compute, steps);
+      if (steps > 0) water.update(compute);
+      for (let i = 0; i < steps; i++) water.step(compute);
+      water.prepare(compute);
       if (steps > 0) {
         letters.step(compute);
         letters.step(compute);

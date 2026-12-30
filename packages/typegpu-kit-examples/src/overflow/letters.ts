@@ -27,6 +27,8 @@ const Letter = d.struct({
   velocity: d.vec2f,
   /** Where it was typed, and how much it is held there. */
   home: d.vec2f,
+  /** Where the water takes it once it is loose, if `z` is 1. */
+  goal: d.vec3f,
   angle: d.f32,
   spin: d.f32,
   /** Height of its middle, and how fast it rises. */
@@ -132,7 +134,8 @@ export function createLetters(
     const pin = std.step(1.5, own.held) * drive.$.pinned;
     const hold = std.max(std.min(own.held, 1) * drive.$.held, pin);
     // What pins a letter lets it bob and sway, but the stream can't take it
-    const goes = 1 - 0.9 * pin;
+    const led = own.goal.z * drive.$.pinned * std.step(hold, 0.5);
+    const goes = (1 - 0.9 * pin) * (1 - led);
     let velocity =
       own.velocity + (stream - own.velocity) * std.saturate(dt * (3 + 14 * free) * afloat * goes);
     // Aground it scrapes to a stop
@@ -141,6 +144,14 @@ export function createLetters(
     velocity += sheet.uniform.$.lean * (-dt * 15 * free * goes);
     velocity += (own.home - own.at) * (hold * dt * 60);
     velocity *= std.exp(-hold * dt * 7);
+
+    if (led > 0.5) {
+      // Down past the controls first, then across
+      const across = std.step(own.goal.y - 0.22, own.at.y);
+      const way = d.vec2f(std.mix(own.home.x, own.goal.x, across), own.goal.y) - own.at;
+      const far = std.max(std.length(way), 1e-4);
+      velocity = std.mix(velocity, way * (std.min(far * 5, 0.4) / far), std.saturate(dt * 14));
+    }
 
     let spin = own.spin * std.exp(-dt * std.mix(14, 1.6, free));
     spin += (turn / std.dot(size, size) - own.spin * 4) * dt * 1.4 * free;
@@ -187,6 +198,7 @@ export function createLetters(
       at,
       velocity,
       home: own.home,
+      goal: own.goal,
       angle: own.angle + spin * dt,
       spin,
       z,
@@ -284,6 +296,8 @@ export function createLetters(
       /** Pins it, or lets it float at once. Held until the others go by default. */
       held?: 'pinned' | 'free' | undefined;
       set?: boolean;
+      /** Where the water takes it once it is loose. */
+      goal?: readonly [number, number] | undefined;
     }) {
       const at = d.vec2f(...letter.at);
       letters.patch({
@@ -291,6 +305,7 @@ export function createLetters(
           at,
           velocity: d.vec2f(),
           home: at,
+          goal: d.vec3f(...(letter.goal ?? ([0, 0] as const)), letter.goal ? 1 : 0),
           angle: letter.set ? 0 : ((next * 7) % 5) * 0.05 - 0.1,
           spin: 0,
           z: letter.z,

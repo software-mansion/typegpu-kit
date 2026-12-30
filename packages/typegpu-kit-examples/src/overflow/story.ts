@@ -21,11 +21,13 @@ export interface Scene {
   readonly grip: number;
   /** How far it hangs out over the rim's dips, in units. */
   readonly hang: number;
+  /** How fast time goes: slower as the lobe gives way. */
+  readonly pace: number;
 }
 
 /** When the water breaks over the rim, and when the engraving is full. */
-const BREAKS = 2.4;
-const FULL = 5.9;
+const BREAKS = 2.2;
+const FULL = 5.3;
 /** When the page tips everything away, in seconds. */
 export const TIPS = 11;
 const EMPTY = 14;
@@ -52,9 +54,6 @@ export function createStory(acts: {
   };
 
   return {
-    get time() {
-      return time;
-    },
     from(at: number) {
       time = at;
       told = at;
@@ -74,19 +73,21 @@ export function createStory(acts: {
       if (time > BREAKS && time < FULL) swell = 0.0056;
       if (time > EMPTY + 0.2 && time < EMPTY + 2.6) swell = 0.0095;
       const tip = time > TIPS && time < TIPS + 2.5 ? 0.55 : 0;
-      let dry = time > FULL ? 0.006 : 0.0014;
+      let dry = time > FULL ? 0.011 : 0.0014;
       if (time > TIPS + 0.8) dry = 0.045;
       if (time > EMPTY + 1) dry = 0.0014;
       // A lobe swells over the rim, holds, and gives way before the rest of the rim does
       const grip = 1 + 4 * Math.exp(-Math.max(time - BREAKS, 0) * 1.1);
       const swells = clamp01((time - 0.9) / 1.2);
       const hang = time < BREAKS ? 0.022 + 0.05 * swells * (2 - swells) : 9;
+      const slow = clamp01((time - BREAKS + 0.2) / 0.12) * clamp01((BREAKS + 0.6 - time) / 0.25);
+      const pace = 1 - 0.66 * slow;
       if (time > LENGTH) {
         time -= LENGTH;
         told = 0;
       }
       const near = time > 0.75 && time < BREAKS + 0.35 ? 1 : 0;
-      return { swell, tip, dry, near, grip, hang };
+      return { swell, tip, dry, near, grip, hang, pace };
     },
   };
 }

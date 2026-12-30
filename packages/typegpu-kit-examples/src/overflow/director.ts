@@ -3,8 +3,10 @@
 
 import { clock, type Font } from '@typegpu/kit';
 import { d } from 'typegpu';
-import { LIMIT, LIP, within, type Layout, type Mode, type Point } from './layout.ts';
+import { createFinger, touched } from './finger.ts';
+import { LIMIT, LIP, type Layout, type Mode, type Point } from './layout.ts';
 import type { Letters } from './letters.ts';
+import { BRIM, createPen } from './pen.ts';
 import type { Relief } from './relief.ts';
 import { SLOPE } from './sheet.ts';
 import { ANSWER, createStory, KEPT, TIPS } from './story.ts';
@@ -14,8 +16,6 @@ type Spot = d.InferInput<typeof Weather>['spots'][number];
 
 /** How far water must stand over a dry spot to wet it, at a tension of 1. */
 const TENSION = 0.02;
-/** How far the field's water stands over its rim as the story opens. */
-const BRIM = 0.0112;
 /** Seconds without a touch until the story goes on. */
 const PATIENCE = 9;
 /** Water a letter brings, and one past the limit. */
@@ -23,13 +23,10 @@ const DROP = 0.0001;
 const SURGE = 0.001;
 /** Water a second under a finger. */
 const POUR = 0.003;
-/** Most water the lid keeps in, over a brimming field. */
-const SHUT = 0.011;
-/** Seconds between letters while a finger holds the field. */
-const PACE = 0.17;
-/** Seconds a finger rests before it dams, and how far it may drift till then. */
-const REST = 0.28;
-const DRIFT = 0.015;
+/** Most water the lid keeps in, over a brimming field on a wide page. */
+const SHUT = 0.013;
+/** Seconds what the lid held bursts out for, all around the rim. */
+const BURST = 1.1;
 /** Most the page tips by a finger. */
 const STEEPEST = 0.34;
 
@@ -45,6 +42,7 @@ export function createDirector(parts: {
   hear(sound: Sound): void;
 }) {
   const { font, letters, relief, hear } = parts;
+  const pen = createPen(font, letters);
   let layout!: Layout;
   let typed = '';
   let mode: Mode = 'visible';
@@ -61,6 +59,9 @@ export function createDirector(parts: {
   let gateAt = 0;
   /** Whether the answer is the story's, which a reader's first key replaces. */
   let told = true;
+  let playing = true;
+  let bursts = 0;
+  let pace = 1;
   let flow = 0;
   const landing: { at: Point; wait: number }[] = [];
   const floats = { held: 1, shrink: 0, pinned: 1 };
@@ -71,18 +72,7 @@ export function createDirector(parts: {
   const bulge = clock.spring({ stiffness: 120, damping: 9 });
   const opening = clock.spring({ stiffness: 160, damping: 20 });
 
-  let finger:
-    | {
-        does: 'pour' | 'gate' | 'tip' | 'dam' | 'press';
-        at: Point;
-        from: Point;
-        last: Point;
-        start: Point;
-        lean: Point;
-        since: number;
-      }
-    | undefined;
-
+  const finger = createFinger();
   /** How far the rim has risen as a lock. */
   const lock = clock.spring({ stiffness: 140, damping: 24 });
 
@@ -96,71 +86,21 @@ export function createDirector(parts: {
       gateAt,
     });
 
-  /** The pen after a text, in em. */
-  const penAfter = (text: string) => {
-    let pen = 0;
-    for (let i = 0; i < text.length; i++) {
-      const glyph = font.glyphOf(text.codePointAt(i)!);
-      pen += font.advance(glyph) - 0.012;
-      if (i > 0) pen += font.kerning(font.glyphOf(text.codePointAt(i - 1)!), glyph);
-    }
-    return pen;
-  };
-
-  /** Height of the field's water at `y`, when it stands `over` the foot of its rim. */
-  const levelAt = (y: number, over: number) => {
-    const { at, half } = layout.field;
-    return LIP + over - SLOPE * (at[1] + half[1] - y);
-  };
-
   /** Types a character, or one that is `set` there already. One without room falls `beside`. */
   const type = (character: string, how?: 'set' | 'pinned', beside?: Point) => {
-    const { field } = layout;
-    const { em } = field;
-    const set = how === 'set';
-    const glyph = font.glyphOf(character.codePointAt(0)!);
-    const plane = font.data.glyphs[character]?.plane;
-    const room = field.half[0] * 2 - 0.09;
-    const pen = penAfter(typed) * em;
-    const fits = pen < room - em * 0.35;
     typed += character;
     if (typed.length > LIMIT) {
       surge += SURGE;
       if (loosens === Infinity) loosens = 1;
     }
-    if (!set) hear('key');
-    if (!plane || !font.inked(glyph)) return;
-    // The atlas leaves a tenth of an em free around each glyph
-    const middle: Point = [(plane[0] + plane[2]) / 2, (plane[1] + plane[3]) / 2];
-    const size = fits ? em : em * 0.62;
-    const half: Point = [
-      ((plane[2] - plane[0]) / 2 - 0.1) * size,
-      ((plane[3] - plane[1]) / 2 - 0.1) * size,
-    ];
-    let at: Point = [
-      field.at[0] - field.half[0] + 0.05 + pen + middle[0] * em,
-      field.at[1] + em * 0.3 - middle[1] * em,
-    ];
-    if (!fits) {
-      const [x, y] = beside ?? [layout.dips[0]!.x, field.at[1] + field.half[1] * 0.4];
-      const turn = typed.length * 2.4;
-      at = [x + Math.cos(turn) * 0.07, y + Math.sin(turn) * 0.03];
-    }
-    let held: 'pinned' | 'free' | undefined;
-    if (how && typed.length <= KEPT) held = 'pinned';
-    if (!fits) held = 'free';
-    letters.add({
-      glyph,
-      at,
-      em: size,
-      half,
-      middle,
-      z: set ? levelAt(at[1], BRIM) : 0.055,
-      set,
-      held,
-    });
-    if (!set) landing.push({ at, wait: 0.3 });
+    const at = pen.write(layout, typed, how, beside);
+    if (how === 'set') return;
+    hear('key');
+    if (at) landing.push({ at, wait: 0.3 });
   };
+
+  /** How much the field holds, over what a wide page's does. */
+  const breadth = () => (layout.field.half[0] * layout.field.half[1]) / 0.091;
 
   const empty = () => {
     typed = '';
@@ -173,7 +113,11 @@ export function createDirector(parts: {
   };
   const choose = (to: Mode) => {
     if (to === mode) return;
-    if (mode === 'hidden' && shut > 0) hear('spill');
+    if (mode === 'hidden' && shut > SHUT * breadth() * 0.25) {
+      hear('spill');
+      bursts = BURST;
+      loosens = 0.15;
+    }
     mode = to;
     shut = 0;
     hear(to === 'hidden' ? 'glass' : 'click');
@@ -204,23 +148,40 @@ export function createDirector(parts: {
   const interrupt = () => {
     alone = 0;
     floats.pinned = 0;
-    if (floats.shrink) empty();
+    if (floats.shrink) {
+      letters.clear();
+      empty();
+    }
   };
 
   const write = (character: string) => {
     interrupt();
     if (told) {
+      const open = drained;
       letters.clear();
       empty();
+      drained = open;
       told = false;
     }
     type(character);
     label();
   };
 
+  const send = () => {
+    interrupt();
+    sending = 1.6;
+    choose('visible');
+    hear('whoosh');
+  };
+
   return {
     letters: floats,
     write,
+    send,
+    /** How fast time goes. */
+    get pace() {
+      return pace;
+    },
     /** Seconds since the last touch. */
     get alone() {
       return alone;
@@ -236,7 +197,7 @@ export function createDirector(parts: {
       interrupt();
       if (!typed) return;
       const last = typed.at(-1)!;
-      if (typed.length > LIMIT) surge -= SURGE;
+      if (typed.length > LIMIT) surge = Math.max(surge - SURGE, 0);
       typed = typed.slice(0, -1);
       if (typed.length <= LIMIT) loosens = Infinity;
       told = false;
@@ -251,6 +212,13 @@ export function createDirector(parts: {
       typed = '';
       surge = 0;
       filling = BRIM;
+      drained = false;
+      sending = 0;
+      shut = 0;
+      bursts = 0;
+      landing.length = 0;
+      finger.lift();
+      playing = true;
       mode = 'visible';
       floats.held = 1;
       floats.shrink = 0;
@@ -267,50 +235,29 @@ export function createDirector(parts: {
     drag(at: Point, screen: Point, start: boolean) {
       interrupt();
       if (start) {
-        const { field, segments, check, send } = layout;
-        let does: NonNullable<typeof finger>['does'] = 'tip';
-        const foot = field.at[1] + field.half[1];
-        const chosen = Object.entries(segments).find(([, rect]) => within(rect, at, 0.008));
-        if (
-          mode === 'scroll' &&
-          Math.abs(at[1] - foot) < 0.045 &&
-          Math.abs(at[0] - gateAt) < 0.12
-        ) {
-          does = 'gate';
-        } else if (within(field, at)) {
-          does = 'pour';
-        } else if (chosen) {
-          does = 'press';
-          choose(chosen[0] as Mode);
-        } else if (within(check, at, 0.02)) {
-          does = 'press';
+        const on = touched(layout, at, mode, gateAt);
+        const now: Point = [tips[0]!.value, tips[1]!.value];
+        if (on === 'gate' || on === 'pour' || on === 'tip') {
+          finger.land(on, at, screen, now);
+          return;
+        }
+        finger.land('press', at, screen, now);
+        if (on === 'send') send();
+        else if (on === 'check') {
           drained = !drained;
           hear(drained ? 'spill' : 'click');
-        } else if (within(send, at, 0.01)) {
-          does = 'press';
-          sending = 1.6;
-          choose('visible');
-          hear('whoosh');
-        }
-        const from: Point = [tips[0]!.value, tips[1]!.value];
-        finger = { does, at, from: at, last: at, start: screen, lean: from, since: 0 };
+        } else choose(on);
         return;
       }
-      if (!finger) return;
-      finger.at = at;
+      finger.move(at, screen);
       if (finger.does === 'gate') {
         const { field } = layout;
         const reach = field.half[0] - 0.09;
         gateAt = Math.min(Math.max(at[0], field.at[0] - reach), field.at[0] + reach);
         label();
       }
-      if (finger.does === 'tip') {
-        finger.lean = [(screen[0] - finger.start[0]) * 1.1, (screen[1] - finger.start[1]) * 1.1];
-      }
     },
-    release() {
-      finger = undefined;
-    },
+    release: finger.lift,
 
     /** Moves `dt` seconds on and says what the water, the page and its lean do. */
     update(dt: number, values: { tension: number; story: boolean }) {
@@ -330,22 +277,25 @@ export function createDirector(parts: {
       let grip = 1;
       let hang = 0;
 
-      if (finger) alone = 0;
+      if (finger.does) alone = 0;
       else alone += dt;
       if (values.story && alone >= PATIENCE) {
         // A page someone played with is tipped empty first
-        if (alone - dt < PATIENCE && story.time < TIPS) story.from(TIPS - 0.01);
+        if (!playing) story.from(TIPS - 0.01);
+        playing = true;
         told = true;
         const now = story.update(dt);
         grip = now.grip;
         hang = now.hang;
         // A small field takes less to stand as high
-        const share = (field.half[0] * field.half[1]) / 0.091;
-        swell = now.swell * (now.near > 0 ? share : Math.sqrt(share));
+        swell = now.swell * (now.near > 0 ? breadth() : Math.sqrt(breadth()));
+        pace = now.pace;
         wants[1] = now.tip;
         dry = now.dry;
         near = now.near;
       } else if (dt > 0) {
+        playing = false;
+        pace = 1;
         loosens -= dt;
         if (loosens < 0) floats.held = 0;
         const flows = surge * Math.min(dt * 1.6, 1);
@@ -355,31 +305,17 @@ export function createDirector(parts: {
       }
 
       // Under the lid there is room for only so much
-      const full = mode === 'hidden' && shut >= SHUT;
+      const full = mode === 'hidden' && shut >= SHUT * breadth();
       if (full) swell = 0;
-      let stroke: readonly [Point, Point] | undefined;
-      if (finger) {
-        const before = finger.since;
-        finger.since += dt;
-        const drift = Math.hypot(finger.at[0] - finger.from[0], finger.at[1] - finger.from[1]);
-        if (finger.does === 'tip' && before < REST && finger.since >= REST && drift < DRIFT) {
-          finger.does = 'dam';
-          hear('click');
-        }
-        if (finger.does === 'tip') {
-          wants[0] = finger.lean[0];
-          wants[1] = finger.lean[1];
-        }
-        if (finger.does === 'dam') stroke = [finger.last, finger.at];
-        if (finger.does === 'pour' && dt > 0) {
-          if (Math.floor(finger.since / PACE) > Math.floor(before / PACE)) {
-            type(`${ANSWER} `[typed.length % (ANSWER.length + 1)]!, undefined, finger.at);
-            label();
-          }
-          spring(finger.at, 0.05, full ? 0 : POUR, -0.0004);
-        }
-        if (dt > 0) finger.last = finger.at;
+      const { stroke, begins, beat } = finger.hold(dt);
+      if (begins) hear('click');
+      if (finger.does === 'tip') [wants[0], wants[1]] = finger.lean;
+      if (beat) {
+        type(`${ANSWER} `[typed.length % (ANSWER.length + 1)]!, undefined, finger.at);
+        label();
       }
+      if (finger.does === 'pour') spring(finger.at, 0.05, full ? 0 : POUR, -0.0004);
+      bursts = Math.max(bursts - dt, 0);
       if (sending > 0) {
         sending -= dt;
         wants[1] = 0.6;
@@ -416,17 +352,20 @@ export function createDirector(parts: {
         spring(check.at, 0.03, -0.004);
       }
       if (mode === 'hidden') {
-        shut = Math.min(shut + (swell + (finger?.does === 'pour' ? POUR : 0)) * dt, SHUT);
+        shut = Math.min(
+          shut + (swell + (finger.does === 'pour' ? POUR : 0)) * dt,
+          SHUT * breadth(),
+        );
       }
       lid.step(mode === 'hidden' ? 1 : 0, dt);
-      bulge.step(mode === 'hidden' ? shut * 6 : 0, dt);
+      bulge.step(mode === 'hidden' ? (shut / breadth()) * 6 : 0, dt);
       while (spots.length < SPOTS) spots.push({ at: d.vec2f(-9), radius: 0.1, rate: 0, push: 0 });
 
       lean[0] = tips[0]!.step(most(wants[0]), dt);
       lean[1] = SLOPE + tips[1]!.step(most(wants[1]), dt);
       const moves =
         (mode === 'hidden' ? 0.1 : 1) * swell * 160 +
-        (finger?.does === 'pour' ? 0.5 : 0) +
+        (finger.does === 'pour' ? 0.5 : 0) +
         Math.hypot(tips[0]!.velocity, tips[1]!.velocity) * 0.3 +
         (drained ? 0.35 : 0);
       flow += (Math.min(moves, 1) - flow) * clock.ease(dt, 2.5);
@@ -444,7 +383,7 @@ export function createDirector(parts: {
           strokeTo: d.vec2f(...(stroke?.[1] ?? ([-9, -9] as const))),
           ridge: stroke ? RIDGE : 0,
           width: 0.03,
-          tension: TENSION * values.tension,
+          tension: TENSION * values.tension * (bursts > 0 ? 0.06 : 1),
           grip,
           hang,
           field: d.vec4f(...field.at, ...field.half),

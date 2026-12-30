@@ -38,6 +38,8 @@ const Part = d.struct({
   rise: d.f32,
   bevel: d.f32,
   lip: d.f32,
+  /** 1 for the field, whose rim dips and rises as a lock. */
+  dips: d.u32,
   /** 0 leaves the ink, 1 is black, 2 the accent. */
   ink: d.u32,
 });
@@ -132,7 +134,7 @@ export function createRelief(root: TgpuRoot, font: Font, sheet: SheetState) {
           // The rim is a rounded bead that dips where the water will come over
           const across = std.saturate(away / RIM) * 2 - 1;
           let lip = part.lip;
-          if (part.lip === LIP) {
+          if (part.dips === 1) {
             lip += LOCK * form.$.lock;
             if (at.y > form.$.fieldMiddle) {
               const gate = (at.x - form.$.gateAt) / 0.035;
@@ -250,9 +252,9 @@ export function createRelief(root: TgpuRoot, font: Font, sheet: SheetState) {
         // The posts of the lock's gate
         ...(state.lock > 0.1 ? [-1, 1] : []).map((side) => ({
           at: [state.gateAt + side * 0.05, foot] as const,
-          half: [0.014, 0.02] as const,
+          half: [0.016, 0.026] as const,
           radius: 0.012,
-          rise: 0.012,
+          rise: 0.015,
           bevel: 0.006,
           ink: 'accent' as const,
         })),
@@ -271,6 +273,7 @@ export function createRelief(root: TgpuRoot, font: Font, sheet: SheetState) {
               rise: part.rise,
               bevel: part.bevel,
               lip: 'lip' in part ? (part.lip ?? 0) : 0,
+              dips: 'dips' in part && part.dips ? 1 : 0,
               ink: !('ink' in part) ? 0 : part.ink === 'black' ? 1 : part.ink === 'accent' ? 2 : 0,
             },
           ]),

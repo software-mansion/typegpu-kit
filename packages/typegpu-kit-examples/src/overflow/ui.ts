@@ -10,6 +10,7 @@ const KEYS: Record<string, string> = {
 };
 
 export const ERASE = 'erase';
+export const SEND = 'send';
 
 /** The reader's own keyboard types into the field. */
 export const ui = {
@@ -22,6 +23,7 @@ export const ui = {
         ]),
       ),
       [ERASE]: { label: '⌫', name: 'erase', keys: ['Backspace'] },
+      [SEND]: { label: '⏎', name: 'send', keys: ['Enter'] },
     } as Record<string, Button>,
     {},
   ),

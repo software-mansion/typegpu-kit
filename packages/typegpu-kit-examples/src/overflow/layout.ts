@@ -18,6 +18,8 @@ export interface Part extends Rect {
   /** Height of the rim outside its edge. Default 0. */
   readonly lip?: number;
   readonly ink?: 'black' | 'accent';
+  /** Whether its rim is the field's, which dips and rises as a lock. */
+  readonly dips?: boolean;
 }
 
 export type Ink = 'black' | 'engraved' | 'knockout' | 'accent';
@@ -54,6 +56,8 @@ export interface Layout {
   readonly plug: Point;
   readonly segments: Readonly<Record<Mode, Rect>>;
   readonly check: Rect;
+  /** The engraving's full stop, a round pit, and its radius. */
+  readonly stop: { readonly at: Point; readonly radius: number };
   readonly send: Rect;
   /** Grooves the engraved letters stand in. */
   readonly lines: readonly Rect[];
@@ -66,9 +70,9 @@ const box = (x: number, y: number, w: number, h: number): Rect => ({ at: [x, y],
 
 /** Adds the relief of the places a page's layout gives. */
 function furnish(at: Omit<Layout, 'parts'>): Layout {
-  const { field, segments, check, send, lines } = at;
+  const { field, segments, check, send, lines, stop } = at;
   const parts: Part[] = [
-    { ...field, radius: 0.04, rise: -DEEP, bevel: 0.022, lip: LIP },
+    { ...field, radius: 0.04, rise: -DEEP, bevel: 0.022, lip: LIP, dips: true },
     // The field's modes lie in a shallow tray
     {
       at: segments.hidden.at,
@@ -79,6 +83,13 @@ function furnish(at: Omit<Layout, 'parts'>): Layout {
     },
     { ...check, radius: 0.012, rise: -0.03, bevel: 0.005, lip: 0.004 },
     { ...send, radius: send.half[1], rise: 0.026, bevel: 0.01, ink: 'black' },
+    {
+      at: stop.at,
+      half: [stop.radius, stop.radius],
+      radius: stop.radius,
+      rise: -CUT,
+      bevel: 0.004,
+    },
     ...lines.map((line): Part => ({ ...line, radius: 0.012, rise: -CUT, bevel: 0.006 })),
   ];
   return { ...at, parts };
@@ -98,6 +109,7 @@ const wide = furnish({
     scroll: box(0.604, 0.485, 0.07, 0.02),
   },
   check: box(0.872, 0.52, 0.03, 0.03),
+  stop: { at: [1.45, 0.882], radius: 0.034 },
   send: box(1.375, 0.52, 0.135, 0.044),
   words: [
     { text: 'How are you?', at: [0.075, 0.124], em: 0.1, tracking: -0.035 },
@@ -108,7 +120,7 @@ const wide = furnish({
     { text: 'Long answers may affect other elements.', at: [0.08, 0.563], em: 0.029 },
     { text: 'Let it all out', at: [0.925, 0.532], em: 0.036 },
     { text: 'Send', at: [1.375, 0.5355], em: 0.045, align: 'center', ink: 'knockout' },
-    { text: 'not fine', at: [0.8, 0.918], em: 0.4, align: 'center', ink: 'engraved' },
+    { text: 'not fine', at: [0.762, 0.918], em: 0.4, align: 'center', ink: 'engraved' },
   ],
   lines: [{ ...box(0.8, 0.934, 0.7, 0.018) }],
   counter: { text: '', at: [1.522, 0.124], em: 0.07, align: 'right', tracking: -0.02 },
@@ -128,6 +140,7 @@ const tall = furnish({
     scroll: box(0.549, 0.52, 0.066, 0.02),
   },
   check: box(0.08, 0.612, 0.028, 0.028),
+  stop: { at: [0.6, 1.242], radius: 0.026 },
   send: box(0.525, 0.615, 0.105, 0.036),
   words: [
     { text: 'How are you?', at: [0.042, 0.142], em: 0.078, tracking: -0.035 },
@@ -137,8 +150,8 @@ const tall = furnish({
     { text: 'scroll', at: [0.549, 0.5305], em: 0.029, align: 'center' },
     { text: 'Let it all out', at: [0.13, 0.623], em: 0.034 },
     { text: 'Send', at: [0.525, 0.628], em: 0.04, align: 'center', ink: 'knockout' },
-    { text: 'not', at: [0.34, 0.95], em: 0.34, align: 'center', ink: 'engraved' },
-    { text: 'fine', at: [0.34, 1.268], em: 0.34, align: 'center', ink: 'engraved' },
+    { text: 'not', at: [0.31, 0.95], em: 0.31, align: 'center', ink: 'engraved' },
+    { text: 'fine', at: [0.31, 1.268], em: 0.31, align: 'center', ink: 'engraved' },
   ],
   lines: [{ ...box(0.34, 0.964, 0.25, 0.015) }, { ...box(0.34, 1.282, 0.295, 0.016) }],
   counter: { text: '', at: [0.635, 0.142], em: 0.058, align: 'right', tracking: -0.02 },

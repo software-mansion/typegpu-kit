@@ -23,12 +23,14 @@ const SCATTER = hex(0x0a6fae);
 const SUN = d.vec3f(2.5, 2.32, 2.05);
 const SKY = d.vec3f(0.46, 0.53, 0.62);
 /** Highest point a ray can meet. */
-const TOP = 0.056;
+const TOP = 0.072;
+/** Highest thing that casts a shadow. */
+const CASTS = 0.05;
 /** Most of the relief lies between these heights, where a ray takes its finest steps. */
 const UPPER = 0.018;
 const LOWER = -0.034;
 const STEPS = 48;
-const SHADOWS = 32;
+const SHADOWS = 40;
 const WATER_IOR = 1.33;
 
 export const Look = d.struct({
@@ -121,7 +123,7 @@ export function createGlaze(
     const way = look.$.sun;
     const drift = d.vec2f(way.x, -way.y) / way.z;
     let open = d.f32(1);
-    const rise = std.max(TOP - from.z, 0.004);
+    const rise = std.max(CASTS - from.z, 0.004);
     for (let i = 0; i < SHADOWS; i++) {
       const t = (d.f32(i) + 0.6) / SHADOWS;
       const up = rise * t + 0.0004;
@@ -148,7 +150,7 @@ export function createGlaze(
     const e = 0.0048;
     const dx = swellAt(spot + d.vec2f(e, 0)) - swellAt(spot - d.vec2f(e, 0));
     const dy = swellAt(spot + d.vec2f(0, e)) - swellAt(spot - d.vec2f(0, e));
-    const k = (under * 0.4 + 0.0022 * std.smoothstep(0, 0.004, under)) / (2 * e);
+    const k = (under * 0.4 + 0.0042 * std.smoothstep(0, 0.004, under)) / (2 * e);
     const area = (1 + dx.x * k) * (1 + dy.y * k) - dx.y * dy.x * k * k;
     return std.clamp(1 / (std.abs(area) + 0.16), 0.3, 5);
   };
@@ -273,14 +275,14 @@ export function createGlaze(
       // Water that stands higher towards the sun takes some of its light
       const near = q + d.vec2f(look.$.sun.x, -look.$.sun.y) * 0.011;
       const over = water.skin(near).x - std.max(groundAt(near), p.z);
-      sun *= 1 - 0.34 * std.smoothstep(0.0005, 0.006, over);
+      sun *= 1 - 0.45 * std.smoothstep(0.0005, 0.009, over);
     }
     if (under > 0) {
       sun *= caustic(q, under) * std.exp(ABSORB * (-under / look.$.sun.z));
     }
     const sky = SKY * (open * (0.6 + 0.4 * normal.z));
     // White walls light each other
-    const bounce = PAPER * (0.75 * (1 - open));
+    const bounce = PAPER * (0.6 * (1 - open));
     let light = color * (sun + (sky + bounce) * std.exp(ABSORB * -under));
 
     const mirror = std.reflect(view, normal);
