@@ -43,6 +43,7 @@ import ocean from './ocean/meta.json';
 import openRoads from './open-roads/meta.json';
 import { ui as openRoadsUi } from './open-roads/ui.ts';
 import overflow from './overflow/meta.json';
+import { ui as overflowUi } from './overflow/ui.ts';
 import quiverTrees from './quiver-trees/meta.json';
 import raymarch from './raymarch/meta.json';
 import robotArm from './robot-arm/meta.json';
@@ -228,6 +229,7 @@ const list: Example[] = [
   example('ocean', ocean, () => import('./ocean/scene.ts')),
   example('overflow', overflow, () => import('./overflow/scene.ts'), {
     assets: () => import('./overflow/assets.ts'),
+    ui: overflowUi,
   }),
   example('quiver-trees', quiverTrees, () => import('./quiver-trees/scene.ts'), {
     assets: () => import('./quiver-trees/assets.ts'),

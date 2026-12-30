@@ -1,40 +1,92 @@
-// What happens on the page: who types, where water comes from and which way the page leans
+// Who has the page: the story, or a reader who types, pours, tips it, dams it with a finger and
+// tries its controls. Turns either into springs, drains, a lean and letters
 
 import { clock, type Font } from '@typegpu/kit';
 import { d } from 'typegpu';
-import { LIMIT, LIP, type Layout, type Mode, type Point } from './layout.ts';
+import { LIMIT, LIP, within, type Layout, type Mode, type Point } from './layout.ts';
 import type { Letters } from './letters.ts';
 import type { Relief } from './relief.ts';
 import { SLOPE } from './sheet.ts';
+import { ANSWER, createStory, TIPS } from './story.ts';
 import { SPOTS, type Weather } from './water.ts';
 
 type Spot = d.InferInput<typeof Weather>['spots'][number];
 
-const ANSWER = "i'm fine";
 /** How far water must stand over a dry spot to wet it, at a tension of 1. */
-const TENSION = 0.017;
+const TENSION = 0.02;
 /** How far the field's water stands over its rim as the story opens. */
-const BRIM = 0.01;
+const BRIM = 0.0145;
+/** Seconds without a touch until the story goes on. */
+const PATIENCE = 9;
+/** Water a letter brings, and one past the limit. */
+const DROP = 0.0002;
+const SURGE = 0.001;
+/** Water a second under a finger. */
+const POUR = 0.003;
+/** Most water the lid keeps in, over a brimming field. */
+const SHUT = 0.011;
+/** Seconds between letters while a finger holds the field. */
+const PACE = 0.17;
+/** Seconds a finger rests before it dams, and how far it may drift till then. */
+const REST = 0.28;
+const DRIFT = 0.015;
+/** Most the page tips by a finger. */
+const STEEPEST = 0.34;
 
-export function createDirector(parts: { font: Font; letters: Letters; relief: Relief }) {
-  const { font, letters, relief } = parts;
+export type Sound = 'key' | 'plop' | 'spill' | 'click' | 'glass' | 'whoosh';
+
+export function createDirector(parts: {
+  font: Font;
+  letters: Letters;
+  relief: Relief;
+  hear(sound: Sound): void;
+}) {
+  const { font, letters, relief, hear } = parts;
   let layout!: Layout;
   let typed = '';
-  const mode: Mode = 'visible';
-  /** Letters still falling: water that comes when they land. */
-  const landing: { at: Point; wait: number; volume: number }[] = [];
+  let mode: Mode = 'visible';
+  let drained = false;
+  let filling = 0;
+  /** Water on its way into the field, in cubic units. */
+  let surge = 0;
+  let alone = PATIENCE;
+  /** Seconds until letters past the limit let go. */
+  let loosens = Infinity;
+  let sending = 0;
+  /** Water shut in under the lid since it closed. */
+  let shut = 0;
+  let gateAt = 0;
+  let flow = 0;
+  const landing: { at: Point; wait: number }[] = [];
+  const floats = { held: 1, shrink: 0 };
+  const lean: [number, number] = [0, SLOPE];
+  const tips = [0, 1].map(() => clock.spring({ stiffness: 30, damping: 9 }));
+  const lid = clock.spring({ stiffness: 90, damping: 15 });
+  const bulge = clock.spring({ stiffness: 120, damping: 9 });
+  const opening = clock.spring({ stiffness: 160, damping: 20 });
 
-  const dry = (): Spot => ({ at: d.vec2f(-1), radius: 0.1, rate: 0, push: 0 });
+  let finger:
+    | {
+        does: 'pour' | 'gate' | 'tip' | 'dam' | 'press';
+        at: Point;
+        from: Point;
+        last: Point;
+        start: Point;
+        lean: Point;
+        since: number;
+      }
+    | undefined;
 
   const label = () =>
     relief.lay(layout, {
       mode,
       count: `${typed.length}/${LIMIT}`,
       over: typed.length > LIMIT,
-      open: 0,
+      open: Math.round(opening.value * 8) / 8,
+      gateAt: mode === 'scroll' ? gateAt : undefined,
     });
 
-  /** The pen's x after `text`, from the field's left. */
+  /** The pen after a text, in em. */
   const penAfter = (text: string) => {
     let pen = 0;
     for (let i = 0; i < text.length; i++) {
@@ -45,120 +97,271 @@ export function createDirector(parts: { font: Font; letters: Letters; relief: Re
     return pen;
   };
 
-  const type = (character: string, set = false) => {
-    const { field } = layout;
-    const { em } = field;
-    const left = field.at[0] - field.half[0] + 0.05;
-    const pen = penAfter(typed) * em;
-    typed += character;
-    const glyph = font.glyphOf(character.codePointAt(0)!);
-    const plane = font.data.glyphs[character]?.plane;
-    if (!plane || !font.inked(glyph)) return;
-    // The atlas pads each glyph by a tenth of an em
-    const pad = 0.1;
-    const middle: Point = [(plane[0] + plane[2]) / 2, (plane[1] + plane[3]) / 2];
-    const half: Point = [
-      ((plane[2] - plane[0]) / 2 - pad) * em,
-      ((plane[3] - plane[1]) / 2 - pad) * em,
-    ];
-    const baseline = field.at[1] + em * 0.29;
-    const at: Point = [left + pen + middle[0] * em, baseline - middle[1] * em];
-    letters.add({ glyph, at, em, half, middle, z: set ? levelAt(at[1], BRIM) : 0.16, set });
-    if (!set) landing.push({ at, wait: 0.3, volume: 0.0011 });
-  };
-
-  /** The story's place, in seconds, and what it has done. */
-  let story = 0;
-  let filling = 0;
-  let told = 0;
-  const lean = [0, SLOPE] as [number, number];
-  const tip = clock.spring({ value: 0, stiffness: 26, damping: 9 });
-  const state = { held: 1, shrink: 0 };
-
-  const begin = () => {
-    story = 0;
-    told = 0;
-    typed = '';
-    state.held = 1;
-    state.shrink = 0;
-  };
-
-  /** Level of the field's water over the page at `y`, when it stands `over` its rim's foot. */
+  /** Height of the field's water at `y`, when it stands `over` the foot of its rim. */
   const levelAt = (y: number, over: number) => {
     const { at, half } = layout.field;
     return LIP + over - SLOPE * (at[1] + half[1] - y);
   };
 
+  const type = (character: string, set = false) => {
+    const { field } = layout;
+    const { em } = field;
+    const glyph = font.glyphOf(character.codePointAt(0)!);
+    const plane = font.data.glyphs[character]?.plane;
+    const room = field.half[0] * 2 - 0.09;
+    const pen = (penAfter(typed) * em) % (room - em * 0.5);
+    typed += character;
+    if (typed.length > LIMIT) {
+      surge += SURGE;
+      if (loosens === Infinity) loosens = 1;
+    }
+    if (!set) hear('key');
+    if (!plane || !font.inked(glyph)) return;
+    // The atlas leaves a tenth of an em free around each glyph
+    const middle: Point = [(plane[0] + plane[2]) / 2, (plane[1] + plane[3]) / 2];
+    const half: Point = [
+      ((plane[2] - plane[0]) / 2 - 0.1) * em,
+      ((plane[3] - plane[1]) / 2 - 0.1) * em,
+    ];
+    const at: Point = [
+      field.at[0] - field.half[0] + 0.05 + pen + middle[0] * em,
+      field.at[1] + em * 0.29 - middle[1] * em,
+    ];
+    letters.add({ glyph, at, em, half, middle, z: set ? levelAt(at[1], BRIM) : 0.17, set });
+    if (!set) landing.push({ at, wait: 0.3 });
+  };
+
+  const empty = () => {
+    typed = '';
+    loosens = Infinity;
+    floats.held = 1;
+    floats.shrink = 0;
+    drained = false;
+    label();
+  };
+  const choose = (to: Mode) => {
+    if (to === mode) return;
+    if (mode === 'hidden' && shut > 0) hear('spill');
+    mode = to;
+    shut = 0;
+    hear(to === 'hidden' ? 'glass' : 'click');
+    label();
+  };
+
+  const story = createStory({
+    type(character) {
+      type(character);
+      label();
+      // The story's flood comes from its own swell
+      surge = 0;
+      loosens = Infinity;
+    },
+    loosen() {
+      floats.held = 0;
+      hear('spill');
+    },
+    sweep: () => (floats.shrink = 1),
+    empty,
+    mode: choose,
+  });
+
+  /** Gives the page to the reader. */
+  const interrupt = () => {
+    alone = 0;
+    if (floats.shrink) empty();
+  };
+
+  const write = (character: string) => {
+    interrupt();
+    type(character);
+    label();
+  };
+
   return {
-    letters: state,
+    letters: floats,
+    write,
+    /** Seconds since the last touch. */
+    get alone() {
+      return alone;
+    },
+    /** How much water is on the move, from 0 to 1, for the ear. */
+    get flow() {
+      return flow;
+    },
+    get lid() {
+      return { closed: lid.value, bulge: bulge.value };
+    },
+    erase() {
+      interrupt();
+      if (!typed) return;
+      const last = typed.at(-1)!;
+      typed = typed.slice(0, -1);
+      if (font.inked(font.glyphOf(last.codePointAt(0)!))) letters.removeLast();
+      surge -= SURGE;
+      label();
+    },
     restart(to: Layout) {
       layout = to;
-      begin();
+      gateAt = to.field.at[0] + to.field.half[0] * 0.45;
+      typed = '';
+      surge = 0;
       filling = BRIM;
+      mode = 'visible';
+      floats.held = 1;
+      floats.shrink = 0;
+      loosens = Infinity;
+      story.from(0);
+      alone = PATIENCE;
       for (const letter of ANSWER) type(letter, true);
       label();
     },
-    drag(_at: Point, _screen: Point, _start: boolean) {},
-    release() {},
 
+    /** Moves a finger to page point `at`, which is `screen` on the surface. */
+    drag(at: Point, screen: Point, start: boolean) {
+      interrupt();
+      if (start) {
+        const { field, segments, check, send } = layout;
+        let does: NonNullable<typeof finger>['does'] = 'tip';
+        const foot = field.at[1] + field.half[1];
+        const chosen = Object.entries(segments).find(([, rect]) => within(rect, at, 0.008));
+        if (
+          mode === 'scroll' &&
+          Math.abs(at[1] - foot) < 0.045 &&
+          Math.abs(at[0] - gateAt) < 0.12
+        ) {
+          does = 'gate';
+        } else if (within(field, at)) {
+          does = 'pour';
+        } else if (chosen) {
+          does = 'press';
+          choose(chosen[0] as Mode);
+        } else if (within(check, at, 0.02)) {
+          does = 'press';
+          drained = !drained;
+          hear(drained ? 'spill' : 'click');
+        } else if (within(send, at, 0.01)) {
+          does = 'press';
+          sending = 1.6;
+          hear('whoosh');
+        }
+        const from: Point = [tips[0]!.value, tips[1]!.value];
+        finger = { does, at, from: at, last: at, start: screen, lean: from, since: 0 };
+        return;
+      }
+      if (!finger) return;
+      finger.at = at;
+      if (finger.does === 'gate') {
+        const { field } = layout;
+        const reach = field.half[0] - 0.09;
+        gateAt = Math.min(Math.max(at[0], field.at[0] - reach), field.at[0] + reach);
+        label();
+      }
+      if (finger.does === 'tip') {
+        finger.lean = [(screen[0] - finger.start[0]) * 1.1, (screen[1] - finger.start[1]) * 1.1];
+      }
+    },
+    release() {
+      finger = undefined;
+    },
+
+    /** Moves `dt` seconds on and says what the water, the page and its lean do. */
     update(dt: number, values: { tension: number; story: boolean }) {
       const spots: Spot[] = [];
-      const { field } = layout;
-      story += dt;
-      const beat = (at: number, act: () => void) => {
-        if (story < at || told >= at) return;
-        told = at;
-        act();
-      };
-      let pour = 0;
-      let dryness = 0.0004;
-      let slope = 0;
-      beat(0.55, () => {
-        type('.');
-        label();
-      });
-      if (story > 0.9 && story < 6) pour = 0.0016;
-      beat(1.5, () => (state.held = 0));
-      if (story > 10 && story < 12.4) slope = 0.55;
-      if (story > 11 && story < 14) dryness = 0.02;
-      beat(11.8, () => (state.shrink = 1));
-      beat(12.8, () => {
-        begin();
-        story = 13;
-        told = 13;
-        label();
-      });
-      for (let i = 0; i < ANSWER.length; i++) {
-        beat(14.2 + i * 0.16, () => {
-          type(ANSWER[i]!);
-          label();
+      const { field, check, plug } = layout;
+      const spring = (at: Point, radius: number, volume: number, push = 0) =>
+        spots.push({
+          at: d.vec2f(...at),
+          radius,
+          rate: volume / (Math.PI * radius * radius),
+          push,
         });
+      let swell = 0;
+      let dry = 0.0014;
+      const wants: [number, number] = [0, 0];
+
+      if (finger) alone = 0;
+      else alone += dt;
+      if (values.story && alone >= PATIENCE) {
+        // A page someone played with is tipped empty first
+        if (alone - dt < PATIENCE && story.time < TIPS) story.from(TIPS - 0.01);
+        const now = story.update(dt);
+        swell = now.swell;
+        wants[1] = now.tip;
+        dry = now.dry;
+      } else if (dt > 0) {
+        loosens -= dt;
+        if (loosens < 0) floats.held = 0;
+        const flows = surge * Math.min(dt * 1.6, 1);
+        surge -= flows;
+        swell = flows / dt;
+        if (Math.abs(surge) < 1e-6) surge = 0;
       }
-      if (story > 16.4) {
-        story = 0;
-        told = 0;
+
+      // Under the lid there is room for only so much
+      const full = mode === 'hidden' && shut >= SHUT;
+      if (full) swell = 0;
+      let stroke: readonly [Point, Point] | undefined;
+      if (finger) {
+        const before = finger.since;
+        finger.since += dt;
+        const drift = Math.hypot(finger.at[0] - finger.from[0], finger.at[1] - finger.from[1]);
+        if (finger.does === 'tip' && before < REST && finger.since >= REST && drift < DRIFT) {
+          finger.does = 'dam';
+          hear('click');
+        }
+        if (finger.does === 'tip') {
+          wants[0] = finger.lean[0];
+          wants[1] = finger.lean[1];
+        }
+        if (finger.does === 'dam') stroke = [finger.last, finger.at];
+        if (finger.does === 'pour' && dt > 0) {
+          if (Math.floor(finger.since / PACE) > Math.floor(before / PACE)) {
+            type(`${ANSWER} `[typed.length % (ANSWER.length + 1)]!);
+            label();
+          }
+          spring(finger.at, 0.05, full ? 0 : POUR, -0.0004);
+        }
+        if (dt > 0) finger.last = finger.at;
+      }
+      if (sending > 0) {
+        sending -= dt;
+        wants[1] = 0.6;
+        dry = 0.012;
+        if (sending <= 0) empty();
       }
 
       for (const drop of landing) {
         drop.wait -= dt;
         if (drop.wait <= 0 && dt > 0) {
-          const radius = 0.035;
-          const rate = drop.volume / (Math.PI * radius * radius) / dt;
-          spots.push({ at: d.vec2f(...drop.at), radius, rate, push: -0.003 });
+          spring(drop.at, 0.055, DROP / dt, -0.002);
+          hear('plop');
         }
       }
       while (landing[0] && landing[0].wait <= 0) landing.shift();
-      if (pour > 0) {
-        const radius = 0.1;
-        spots.push({
-          at: d.vec2f(field.at[0] + field.half[0] * 0.55, field.at[1]),
-          radius,
-          rate: pour / (Math.PI * radius * radius),
-          push: 0,
-        });
+      // Ticking the box pulls the plug: the field empties there, and pools into the box
+      const was = opening.value;
+      opening.step(drained ? 1 : 0, dt);
+      if (Math.round(was * 8) !== Math.round(opening.value * 8)) label();
+      if (drained) {
+        spring(plug, 0.03, -0.02);
+        spring(check.at, 0.03, -0.004);
       }
-      while (spots.length < SPOTS) spots.push(dry());
-      lean[1] = SLOPE + tip.step(slope, dt);
+      if (mode === 'hidden') {
+        shut = Math.min(shut + (swell + (finger?.does === 'pour' ? POUR : 0)) * dt, SHUT);
+      }
+      lid.step(mode === 'hidden' ? 1 : 0, dt);
+      bulge.step(mode === 'hidden' ? shut * 4.2 : 0, dt);
+      while (spots.length < SPOTS) spots.push({ at: d.vec2f(-9), radius: 0.1, rate: 0, push: 0 });
+
+      const most = (value: number) => Math.min(Math.max(value, -STEEPEST), 0.6);
+      lean[0] = tips[0]!.step(most(wants[0]), dt);
+      lean[1] = SLOPE + tips[1]!.step(most(wants[1]), dt);
+      const moves =
+        (mode === 'hidden' ? 0.1 : 1) * swell * 160 +
+        (finger?.does === 'pour' ? 0.5 : 0) +
+        Math.hypot(tips[0]!.velocity, tips[1]!.velocity) * 0.3 +
+        (drained ? 0.35 : 0);
+      flow += (Math.min(moves, 1) - flow) * clock.ease(dt, 2.5);
       const fill = dt > 0 && filling > 0 ? LIP + filling : -1;
       if (dt > 0) filling = 0;
 
@@ -166,19 +369,20 @@ export function createDirector(parts: { font: Font; letters: Letters; relief: Re
         lean,
         weather: {
           spots: spots.slice(0, SPOTS),
-          strokeFrom: d.vec2f(-1),
-          strokeTo: d.vec2f(-1),
-          ridge: 0,
-          width: 0.03,
+          strokeFrom: d.vec2f(...(stroke?.[0] ?? ([-9, -9] as const))),
+          strokeTo: d.vec2f(...(stroke?.[1] ?? ([-9, -9] as const))),
+          ridge: stroke ? 0.034 : 0,
+          width: 0.034,
           tension: TENSION * values.tension,
           field: d.vec4f(...field.at, ...field.half),
-          wall: 0,
-          gate: 0,
-          gateAt: field.at[0],
-          dry: dryness,
-          whirl: d.vec3f(-1, -1, 0),
+          wall: mode === 'hidden' || lid.value > 0.4 ? 0.09 : mode === 'scroll' ? 0.035 : 0,
+          gate: mode === 'scroll' ? 1 : 0,
+          gateAt,
+          dry,
+          whirl: d.vec3f(...plug, drained ? 26 : 0),
           span: dt,
           fill,
+          swell: swell / (field.half[0] * field.half[1] * 4),
         },
       };
     },

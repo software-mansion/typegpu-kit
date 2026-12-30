@@ -4,6 +4,7 @@ import {
   clock,
   finish,
   passes,
+  post,
   targets,
   text,
   type Baked,
@@ -14,12 +15,14 @@ import {
 import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
+import { createAudio } from './audio.ts';
 import { createDirector } from './director.ts';
 import { createGlaze } from './glaze.ts';
 import { layoutOf } from './layout.ts';
 import { createLetters } from './letters.ts';
 import { createRelief } from './relief.ts';
 import { createSheet } from './sheet.ts';
+import { ERASE, ui } from './ui.ts';
 import { createWater, STEP } from './water.ts';
 
 export interface SceneOptions {
@@ -29,13 +32,18 @@ export interface SceneOptions {
 
 const FOV = 0.36;
 /** How far the reader looks up the page from its foot, in radians. */
-const PITCH = -0.3;
+const PITCH = -0.4;
+/** Seconds after the last touch for which the story sounds. */
+const LISTENS = 30;
 
 export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const values = { tension: 1, ripples: 1, story: true, sound: true };
   let layout = layoutOf(surface);
 
-  const screen = targets.create(root, surface, { hdr: { format: 'rgba16float', sampled: true } });
+  const screen = targets.create(root, surface, {
+    hdr: { format: 'rgba16float', sampled: true },
+    ldr: { format: 'rgba8unorm', sampled: true },
+  });
   const view = cameras.orbit(root, {
     size: surface,
     target: [0, 0, 0],
@@ -57,14 +65,23 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   scene.add(glaze.drawing);
   const glow = bloom.create(root, { source: screen.hdr, settings: { threshold: 1.6, knee: 0.5 } });
   const final = finish.create(root, {
-    format: surface.format,
+    format: screen.ldr.format,
     source: screen.hdr,
     glow,
     settings: { exposure: 0.62, glowIntensity: 0.05, vignette: 0.12 },
   });
+  const smooth = post.fxaa(root, { format: surface.format, source: screen.ldr });
   await root.compile();
 
-  const director = createDirector({ font, letters, relief });
+  const audio = createAudio();
+  const director = createDirector({
+    font,
+    letters,
+    relief,
+    hear(sound) {
+      if (director.alone < LISTENS) audio.play(sound);
+    },
+  });
   const sim = clock.fixedStep({ step: STEP, steady: true });
 
   let fitted = 0;
@@ -102,10 +119,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       story: { label: 'play by itself' },
       sound: {},
     },
+    write(key) {
+      if (key === 'sound') audio.volume(values.sound ? 1 : 0);
+    },
   };
 
   const pointing: Pointing = {
     drag(x, y, start) {
+      if (start) audio.wake();
       director.drag(pageAt(x, y), [x, y], start);
     },
     end() {
@@ -113,16 +134,31 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     },
   };
 
+  const keyboard = Object.fromEntries(
+    Object.keys(ui.keyboard.buttons).map((name) => [
+      name,
+      {
+        press() {
+          audio.wake();
+          if (name === ERASE) director.erase();
+          else director.write(name);
+        },
+      },
+    ]),
+  );
+
   return {
     settings,
     pointing,
+    ui: { keyboard },
+    destroy: audio.destroy,
 
     frame(frame: Frame) {
       fit();
       const steps = sim.update(frame.dt);
       const span = steps * STEP;
       const { lean, weather } = director.update(span, values);
-      view.goal.yaw = -lean[0] * 0.9;
+      view.goal.yaw = -lean[0] * 0.8;
       view.goal.pitch = PITCH + lean[1] * 0.75;
       view.update(frame.dt);
       sheet.move(lean[0], lean[1], sim.time, STEP);
@@ -134,10 +170,16 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         sun: d.vec3f(sun[0]! / long, sun[1]! / long, sun[2]! / long),
         ripples: values.ripples,
         time: sim.time,
-        lid: 0,
-        bulge: 0,
+        lid: director.lid.closed,
+        bulge: director.lid.bulge,
+        field: weather.field,
       });
-      letters.write({ dt: span / 2, ...director.letters });
+      letters.write({
+        dt: span / 2,
+        ...director.letters,
+        shut: director.lid.closed > 0.5 ? 1 : 0,
+        field: weather.field,
+      });
 
       relief.record(frame);
       const compute = frame.encoder.beginComputePass();
@@ -150,7 +192,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       letters.draw(frame.encoder);
       scene.record(frame);
       glow.record(frame);
-      final.record(frame, surface.view(frame));
+      final.record(frame, screen.ldr);
+      smooth.record(frame, surface.view(frame));
+      if (director.alone < LISTENS) audio.flow(director.flow);
     },
   };
 }

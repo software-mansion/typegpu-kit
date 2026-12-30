@@ -3,7 +3,6 @@
 
 import type { Font } from '@typegpu/kit';
 import {
-  common,
   d,
   std,
   tgpu,
@@ -18,8 +17,8 @@ import type { Water } from './water.ts';
 /** Most letters at once. The oldest makes room for the next. */
 export const LETTERS = 40;
 /** How thick a letter is, and how much of it lies under water, in units. */
-const THICKNESS = 0.017;
-const DRAFT = 0.009;
+const THICKNESS = 0.016;
+const DRAFT = 0.006;
 /** Texels the distance to a letter's edge reaches. */
 const REACH = 24;
 
@@ -47,7 +46,15 @@ const Letter = d.struct({
   middle: d.vec2f,
 });
 
-const Drive = d.struct({ dt: d.f32, held: d.f32, shrink: d.f32, count: d.u32 });
+const Drive = d.struct({
+  dt: d.f32,
+  /** How hard letters stay where they were typed, and whether they are being taken away. */
+  held: d.f32,
+  shrink: d.f32,
+  /** Whether a lid keeps the letters in the field, and the field's middle and half size. */
+  shut: d.f32,
+  field: d.vec4f,
+});
 
 export function createLetters(
   root: TgpuRoot,
@@ -81,7 +88,6 @@ export function createLetters(
 
     // Eight points around its edge feel for the ground, and for the water that carries it
     let push = d.vec2f(0);
-    let twist = d.f32(0);
     let ground = d.f32(-1);
     let level = d.f32(0);
     let stream = d.vec2f(0);
@@ -95,11 +101,10 @@ export function createLetters(
       const skin = water.skin(p);
       const here = relief.at(p).x + water.marks(p).z;
       ground = std.max(ground, here);
-      const over = std.saturate((here - bottom - 0.002) / 0.008);
+      const over = std.saturate((here - bottom - 0.004) / 0.01);
       const out = std.normalize(arm + d.vec2f(1e-5, 0));
       push -= out * over;
-      twist -= over * 0;
-      const deep = std.smoothstep(0.0012, 0.006, skin.w);
+      const deep = std.smoothstep(0.0008, 0.004, skin.w);
       const flow = water.flow(p);
       level += skin.x * deep;
       stream += flow * deep;
@@ -107,7 +112,7 @@ export function createLetters(
       wet += deep;
     }
     const centre = water.skin(own.at);
-    const middle = std.smoothstep(0.0012, 0.006, centre.w) * 4;
+    const middle = std.smoothstep(0.0008, 0.004, centre.w) * 4;
     level += centre.x * middle;
     stream += water.flow(own.at) * middle;
     wet += middle;
@@ -117,13 +122,16 @@ export function createLetters(
     ground = std.max(ground, relief.at(own.at).x) + THICKNESS * 0.5;
 
     const lies = std.max(ground, level + (THICKNESS * 0.5 - DRAFT));
-    const free = std.saturate((level + (THICKNESS * 0.5 - DRAFT) - ground) / 0.003 + 0.6) * afloat;
+    // Even a film is enough for it to slide on
+    const lifted = std.saturate((level + (THICKNESS * 0.5 - DRAFT) - ground) / 0.003 + 0.6);
+    const free = std.max(lifted, 0.55) * afloat;
 
-    let velocity = own.velocity + (stream - own.velocity) * std.saturate(dt * (2 + 10 * free) * afloat);
+    let velocity =
+      own.velocity + (stream - own.velocity) * std.saturate(dt * (3 + 14 * free) * afloat);
     // Aground it scrapes to a stop
     velocity *= std.exp(-dt * std.mix(16, 0.9, free));
     velocity += push * (dt * 2.6);
-    velocity += sheet.uniform.$.lean * (-dt * 2.2 * free);
+    velocity += sheet.uniform.$.lean * (-dt * 3 * free);
     velocity += (own.home - own.at) * (own.held * drive.$.held * dt * 60);
     velocity *= std.exp(-own.held * drive.$.held * dt * 7);
 
@@ -134,7 +142,8 @@ export function createLetters(
       const other = Letter(before.$[j]!);
       if (j === i || other.glyph === 0) continue;
       const between = own.at - other.at;
-      const mine = std.min(size.x, size.y) + (std.max(size.x, size.y) - std.min(size.x, size.y)) * 0.35;
+      const mine =
+        std.min(size.x, size.y) + (std.max(size.x, size.y) - std.min(size.x, size.y)) * 0.35;
       const reach = other.half * other.scale;
       const theirs = std.min(reach.x, reach.y) + std.abs(reach.x - reach.y) * 0.35;
       const gap = mine + theirs - std.length(between);
@@ -143,7 +152,14 @@ export function createLetters(
       }
     }
 
-    const at = own.at + velocity * dt;
+    let at = own.at + velocity * dt;
+    const room = drive.$.field.zw - size * 0.8;
+    const inside = std.abs(own.at - drive.$.field.xy) - drive.$.field.zw;
+    if (drive.$.shut > 0.5 && std.max(inside.x, inside.y) < 0) {
+      at = drive.$.field.xy + std.clamp(at - drive.$.field.xy, room * -1, room);
+    }
+    // Over the page's edge it falls out of sight
+    const off = std.any(std.lt(at, d.vec2f(0))) || std.any(std.gt(at, sheet.uniform.$.size));
     // It falls through the air, bobs in water and lands on the ground
     let lift = own.lift - dt * 0.9;
     if (own.z < lies) {
@@ -157,8 +173,8 @@ export function createLetters(
     }
     const lean = centre.yz * afloat;
     const tip = std.mix(own.tip, lean, std.saturate(dt * 9));
-    const gone = std.any(std.lt(at, d.vec2f(-0.1))) ||
-      std.any(std.gt(at, sheet.uniform.$.size + 0.1));
+    const gone =
+      std.any(std.lt(at, d.vec2f(-0.1))) || std.any(std.gt(at, sheet.uniform.$.size + 0.1));
 
     letters.$[i] = Letter({
       at,
@@ -172,7 +188,7 @@ export function createLetters(
       em: own.em,
       half: own.half,
       glyph: std.select(own.glyph, 0, gone || own.scale <= 0.01),
-      scale: std.saturate(own.scale + dt * std.select(9, -2.2, drive.$.shrink > 0)),
+      scale: std.saturate(own.scale + dt * std.select(9, -2.2, drive.$.shrink > 0 || off)),
       held: own.held,
       middle: own.middle,
     });
@@ -190,12 +206,6 @@ export function createLetters(
   const atlas = font.atlas.createView(d.texture2d(d.f32));
   const { width, distanceRange } = font.data.atlas;
 
-  const Corner = d.struct({
-    position: d.vec4f,
-    uv: d.vec2f,
-    span: d.f32,
-    top: d.f32,
-  });
   const corner = tgpu.vertexFn({
     in: { vertex: d.builtin.vertexIndex, instance: d.builtin.instanceIndex },
     out: { position: d.builtin.position, uv: d.vec2f, span: d.f32, top: d.f32 },
@@ -214,16 +224,14 @@ export function createLetters(
     const uv = sheet.uv(p);
     return {
       position: d.vec4f(uv.x * 2 - 1, 1 - uv.y * 2, 0.5, 1),
-      uv: d.vec2f(
-        std.mix(glyph.uv.x, glyph.uv.z, side.x),
-        std.mix(glyph.uv.w, glyph.uv.y, side.y),
-      ),
-      span: (em / sheet.uniform.$.texel) * ((glyph.plane.z - glyph.plane.x) / ((glyph.uv.z - glyph.uv.x) * width)) *
+      uv: d.vec2f(std.mix(glyph.uv.x, glyph.uv.z, side.x), std.mix(glyph.uv.w, glyph.uv.y, side.y)),
+      span:
+        (em / sheet.uniform.$.texel) *
+        ((glyph.plane.z - glyph.plane.x) / ((glyph.uv.z - glyph.uv.x) * width)) *
         distanceRange,
       top: letter.z + THICKNESS * 0.5 + std.dot(letter.tip, arm),
     };
   });
-  void Corner;
   const face = tgpu.fragmentFn({
     in: { uv: d.vec2f, span: d.f32, top: d.f32 },
     out: d.vec4f,
@@ -232,7 +240,7 @@ export function createLetters(
     const texel = std.textureSampleLevel(atlas.$, smooth.$, uv, 0);
     const median = std.max(std.min(texel.x, texel.y), std.min(std.max(texel.x, texel.y), texel.z));
     const deep = std.clamp((median - 0.5) * span, -REACH, REACH);
-    return d.vec4f(top + 1, 0, deep + REACH, 1);
+    return d.vec4f(top, 0, deep + REACH, 1);
   });
   const widest: GPUBlendState = {
     color: { operation: 'max', srcFactor: 'one', dstFactor: 'one' },
@@ -244,7 +252,6 @@ export function createLetters(
     primitive: { topology: 'triangle-strip' },
     targets: { format: 'rgba16float', blend: widest },
   });
-  void common;
 
   let next = 0;
   return {
@@ -255,8 +262,8 @@ export function createLetters(
       const inside = found.z - REACH;
       if (inside <= 0) return d.vec2f(-1);
       const t = 1 - std.saturate(inside / 7);
-      const top = found.x - 1 - 0.0045 * (1 - std.sqrt(1 - t * t));
-      return d.vec2f(top, found.x - 1 - THICKNESS);
+      const top = found.x - 0.0045 * (1 - std.sqrt(1 - t * t));
+      return d.vec2f(top, found.x - THICKNESS);
     },
 
     /** Drops a letter over a page point, or sets it down there at once. */
@@ -296,15 +303,17 @@ export function createLetters(
       next = (next + LETTERS - 1) % LETTERS;
       letters.patch({ [next]: { glyph: 0 } });
     },
-    write(values: { dt: number; held: number; shrink: number }) {
-      drive.patch(values);
+    write(values: d.InferInput<typeof Drive>) {
+      drive.write(values);
     },
     step(pass: TgpuComputePass) {
       pass.setPipeline(floating);
       pass.dispatchWorkgroups(1);
     },
     draw(encoder: TgpuCommandEncoder) {
-      const pass = encoder.beginRenderPass({ colorAttachments: { view: sky } });
+      const pass = encoder.beginRenderPass({
+        colorAttachments: { view: sky, clearValue: [-1, 0, 0, 0] },
+      });
       pass.setPipeline(drawing);
       pass.draw(4, LETTERS);
       pass.end();

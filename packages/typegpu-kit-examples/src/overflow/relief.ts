@@ -1,14 +1,7 @@
 // The form as a relief: its boxes and its type cut into and raised from one slab, baked into a
 // texture of heights and inks whenever a part of the form changes
 
-import {
-  images,
-  passes,
-  targets,
-  text,
-  type Font,
-  type Frame,
-} from '@typegpu/kit';
+import { images, passes, targets, text, type Font, type Frame } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { CUT, LIP, RIM, type Layout, type Mode, type Words } from './layout.ts';
 import { TEXELS, THICK, type SheetState } from './sheet.ts';
@@ -19,6 +12,8 @@ const REACH = 24;
 const TALL_TYPE = 0.011;
 const SMALL_TYPE = 0.0045;
 const CORNER = 0.045;
+/** How far the field's rim dips where water comes over first. */
+const DIP = 0.006;
 const MOST_PARTS = 12;
 const MOST_WORDS = 16;
 
@@ -47,7 +42,7 @@ const Part = d.struct({
 
 const Form = d.struct({
   count: d.u32,
-  /** Where the field's rim dips, by x and depth. */
+  /** Where the field's rim dips, by x and how much of the way. */
   dips: d.vec4f,
   fieldFoot: d.f32,
   /** Where the big type ends, by y. */
@@ -96,6 +91,14 @@ export function createRelief(root: TgpuRoot, font: Font, sheet: SheetState) {
   const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   const setType = page.type.output.createView(d.texture2d(d.f32));
 
+  /** How much the field's rim dips over its foot, from 0 to 1. */
+  const dipAt = (x: number) => {
+    'use gpu';
+    const first = (x - form.$.dips.x) / 0.085;
+    const second = (x - form.$.dips.z) / 0.07;
+    return std.exp(-first * first) * form.$.dips.y + std.exp(-second * second) * form.$.dips.w;
+  };
+
   /** How far a shoulder has risen `inside` its edge, from 0 to 1, round at the top. */
   const shoulder = (inside: number, width: number) => {
     'use gpu';
@@ -124,10 +127,7 @@ export function createRelief(root: TgpuRoot, font: Font, sheet: SheetState) {
           const across = std.saturate(away / RIM) * 2 - 1;
           let lip = part.lip;
           if (part.lip === LIP && at.y > form.$.fieldFoot) {
-            const first = (at.x - form.$.dips.x) / 0.075;
-            const second = (at.x - form.$.dips.z) / 0.06;
-            lip -= form.$.dips.y * std.exp(-first * first);
-            lip -= form.$.dips.w * std.exp(-second * second);
+            lip -= DIP * dipAt(at.x);
           }
           z += lip * std.sqrt(std.max(1 - across * across * across * across, 0));
         }
@@ -196,7 +196,7 @@ export function createRelief(root: TgpuRoot, font: Font, sheet: SheetState) {
   };
 
   return {
-    reading,
+    dipAt,
     /** Height, distance into black ink and distance into the accent, both in texels. */
     at: (p: d.v2f) => {
       'use gpu';
@@ -209,7 +209,7 @@ export function createRelief(root: TgpuRoot, font: Font, sheet: SheetState) {
     },
 
     /** Lays out a page, or its changed parts. */
-    lay(layout: Layout, state: { mode: Mode; count: string; over: boolean; open: number }) {
+    lay(layout: Layout, state: Shown) {
       if (layout !== placed) {
         for (const [i, item] of layout.words.entries()) put(i + 1, item, item.em < 0.06);
         for (let i = layout.words.length + 1; i < MOST_WORDS; i++) {
@@ -222,8 +222,31 @@ export function createRelief(root: TgpuRoot, font: Font, sheet: SheetState) {
 
       const chosen = layout.segments[state.mode];
       const tick = { ...layout.check, half: [0.4, 0.4].map((k) => k * layout.check.half[0]) };
+      const { field, plug } = layout;
+      const thumb = [state.gateAt ?? 0, field.at[1] + field.half[1] + RIM / 2] as const;
       const list = [
         ...layout.parts,
+        // The plug's hole in the field's floor
+        {
+          at: plug,
+          half: [0.022, 0.022] as const,
+          radius: 0.022,
+          rise: -0.018 * state.open,
+          bevel: 0.003,
+          ...(state.open > 0.5 && { ink: 'black' as const }),
+        },
+        ...(state.gateAt === undefined
+          ? []
+          : [
+              {
+                at: thumb,
+                half: [0.075, 0.011] as const,
+                radius: 0.011,
+                rise: 0.007,
+                bevel: 0.007,
+                ink: 'black' as const,
+              },
+            ]),
         { ...chosen, radius: 0.02, rise: 0.012, bevel: 0.006 },
         // The check box's mark sinks out of the way as the box opens
         { ...tick, radius: 0.004, rise: 0.02 * (1 - state.open), bevel: 0.004, ink: 'accent' },
@@ -265,6 +288,17 @@ export function createRelief(root: TgpuRoot, font: Font, sheet: SheetState) {
       pass.end();
     },
   };
+}
+
+/** What the form's controls show. */
+interface Shown {
+  readonly mode: Mode;
+  readonly count: string;
+  readonly over: boolean;
+  /** How far the check box and the plug have opened, from 0 to 1. */
+  readonly open: number;
+  /** Where the scroll bar's thumb stands, by x, when there is one. */
+  readonly gateAt?: number | undefined;
 }
 
 export type Relief = ReturnType<typeof createRelief>;

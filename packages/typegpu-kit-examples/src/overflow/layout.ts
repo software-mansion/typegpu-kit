@@ -48,7 +48,7 @@ export const LIMIT = 8;
 export interface Layout {
   readonly size: Point;
   readonly field: Rect & { readonly em: number };
-  /** Where the field's rim dips, by x, and by how much. */
+  /** Where the field's rim dips, by x, and how much of the way, from 0 to 1. */
   readonly dips: readonly { readonly x: number; readonly depth: number }[];
   /** The plug in the field, which is its clear button. */
   readonly plug: Point;
@@ -88,8 +88,8 @@ const wide = furnish({
   size: [1.6, 1],
   field: { ...box(0.8, 0.29, 0.722, 0.126), em: 0.29 },
   dips: [
-    { x: 0.62, depth: 0.0075 },
-    { x: 1.3, depth: 0.003 },
+    { x: 1.04, depth: 1 },
+    { x: 0.42, depth: 0.75 },
   ],
   plug: [1.43, 0.29],
   segments: {
@@ -118,8 +118,8 @@ const tall = furnish({
   size: [0.68, 1.36],
   field: { ...box(0.34, 0.32, 0.296, 0.125), em: 0.15 },
   dips: [
-    { x: 0.24, depth: 0.0075 },
-    { x: 0.52, depth: 0.003 },
+    { x: 0.24, depth: 1 },
+    { x: 0.52, depth: 0.75 },
   ],
   plug: [0.585, 0.26],
   segments: {
