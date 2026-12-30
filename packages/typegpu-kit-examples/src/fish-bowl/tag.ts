@@ -39,7 +39,7 @@ export function createTag(root: TgpuRoot, font: Font) {
     over: (color: d.v3f, at: d.v2f, pixel: number) => {
       'use gpu';
       const uv = d.vec2f(at.x, -at.y) / (HALF * 2) + 0.5;
-      const words = std.textureSampleLevel(ink.$, linear.$, uv, 0).x;
+      const letters = std.textureSampleLevel(ink.$, linear.$, uv, 0).x;
       const hole = 0.045 - std.distance(at, HOLE);
       const shade = std.smoothstep(
         0.07,
@@ -51,7 +51,7 @@ export function createTag(root: TgpuRoot, font: Font) {
       const eight = d.vec2f(std.abs(at.x + 0.562) - 0.083, at.y + 0.055);
       const loop = std.abs(std.length(eight) - 0.083) - 0.0245;
       let paper = d.vec3f(0.98, 0.95, 0.86) * (0.97 + 0.04 * at.y);
-      paper = std.mix(paper, INK, words);
+      paper = std.mix(paper, INK, letters);
       paper = std.mix(paper, RED, std.smoothstep(pixel, -pixel, loop));
       const cover = std.smoothstep(pixel, -pixel, std.max(sdRoundedBox2d(at, HALF, 0.07), hole));
       result = std.mix(result, paper, cover);

@@ -82,7 +82,8 @@ export function createFeeding(limits: { fish: number; drops: number }) {
         });
       }
     }
-    return found.toSorted((a, b) => a.far - b.far);
+    found.sort((a, b) => a.far - b.far);
+    return found;
   };
 
   return {

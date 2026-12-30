@@ -22,6 +22,8 @@ exports[`falling-sand > compiles while loading, creates nothing and submits once
 
 exports[`fireworks > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `61`;
 
+exports[`fish-bowl > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `6`;
+
 exports[`fishtank > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `35`;
 
 exports[`flow-field > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `3`;
