@@ -58,7 +58,7 @@ const turned = (p: d.v2f, angle: number) => {
   return d.vec2f(p.x * c - p.y * s, p.x * s + p.y * c);
 };
 
-/** Where an eye is on the right of a head of size 1, its size, and how far a whisker reaches. */
+/** Where an eye is on the right of a head of size 1, and its size. */
 const EYE_AT = d.vec3f(0.66, 0.12, 0.4);
 const EYE_SIZE = 0.265;
 /** The way that eye faces. */

@@ -58,6 +58,9 @@ const HEAD = 3;
 const FIRST = 4;
 /** The fewest and most lines that a budget has. */
 export const LENGTHS = { min: 6, max: LINES.length };
+/** What a click types into an empty cell, always the same in each. */
+const TREATS = [9_999, 404, 1_250, 88, 5_318, 777, 42_000];
+export const treatFor = ({ column, row }: Place) => TREATS[(row * 5 + column) % TREATS.length]!;
 /** Seconds a figure that changed stays red, and that an error takes to reach the next cell. */
 const ALARM = 1.6;
 const SPREAD = 0.05;

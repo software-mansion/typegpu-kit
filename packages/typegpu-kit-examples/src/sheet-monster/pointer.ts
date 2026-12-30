@@ -28,6 +28,14 @@ const Hand = d.struct({
   held: d.f32,
 });
 
+interface Hold extends Point {
+  readonly shown: number;
+  readonly pressed: number;
+  readonly angle: number;
+  readonly size: number;
+  readonly held: number;
+}
+
 /** The mouse pointer of whoever has the sheet open while no visitor does. */
 export function createPointer(
   root: TgpuRoot,
@@ -90,13 +98,9 @@ export function createPointer(
 
   return {
     /** Moves it and turns it about its tip by `angle` radians, `size` times its own, and `held` by the tip. */
-    write(
-      at: Point,
-      state: { shown: number; pressed: number; angle: number; size: number; held: number },
-    ) {
-      const { shown, pressed, angle, size, held } = state;
+    write({ x, y, shown, pressed, angle, size, held }: Hold) {
       const turn = d.vec2f(Math.cos(angle), Math.sin(angle));
-      hand.write({ at: d.vec2f(at.x, at.y), shown, pressed, turn, size, held });
+      hand.write({ at: d.vec2f(x, y), shown, pressed, turn, size, held });
     },
     draw(pass: TgpuRenderCommands) {
       pipeline.with(pass).draw(4);

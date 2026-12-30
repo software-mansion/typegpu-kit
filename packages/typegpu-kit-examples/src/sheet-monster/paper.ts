@@ -235,8 +235,6 @@ export function createPaper(
     // The creature hides what it covers
     color *= 1 - std.smoothstep(0.3, 0.7, membrane.at(p).z);
 
-    const flag = std.saturate(0.5 - boxed(p, look.$.flag) / pixel) * look.$.flagged;
-    color = color * (1 - flag) + d.vec4f(FLAG * flag, flag);
     // Cells that turn into eyes: their slits cover the figures at once, their light as they grow
     if (look.$.lit > 0) {
       const eyes = cellsAt(p, pixel) * look.$.lit;
@@ -286,10 +284,13 @@ export function createPaper(
     const soft = std.fwidth(p.x);
     const foot = page.$.size.y - TABS;
     const head = d.f32(MENU + FORMULA);
-    if (p.y > head && p.y < foot) {
-      std.discard();
-    }
     let color = d.vec3f(CHROME);
+    if (p.y > head && p.y < foot) {
+      if (look.$.flagged === 0 || boxed(p, look.$.flag) > 0) {
+        std.discard();
+      }
+      return d.vec4f(FLAG, 1);
+    }
     if (p.y < MENU) {
       color = d.vec3f(GREEN);
       // The button that takes it all back

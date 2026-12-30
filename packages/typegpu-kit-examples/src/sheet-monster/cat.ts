@@ -149,9 +149,16 @@ export function standIns(cat: Cat, cells: readonly d.v4f[]) {
       mix((cell.x + cell.z) / 2, eye.x),
       mix((cell.y + cell.w) / 2, eye.y),
       mix((cell.z - cell.x) / 2, eyes.size),
-      mix(ROW / 2, eyes.size) * Math.max(0.06, cat.stance.eyes),
+      mix(ROW / 2, eyes.size * Math.max(0.06, cat.stance.eyes)),
     );
   });
+}
+
+/** Where a flag stands that leaves the first cell with the cat, for the top of its head. */
+export function over(cat: Cat, cell: d.v4f): Point {
+  const head = seen(cat, cat.pose.head.at);
+  const mix = (a: number, b: number) => a + (b - a) * cat.round;
+  return { x: mix(cell.x, head.x - 50), y: mix(cell.y, head.y - 0.8 * cat.scale) };
 }
 
 /** The least that its head turns from the page's plane: both eyes always show. */

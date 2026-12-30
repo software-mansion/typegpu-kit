@@ -13,6 +13,9 @@ const GRAVITY = 1500;
 const LIFE = 1.1;
 const FLIGHT = 0.62;
 type Rgb = readonly [number, number, number];
+/** What a bar looks like as it tumbles, and how many of those a second. */
+const TUMBLE = '|/-\\';
+const TURNS = 22;
 const INK: Rgb = [0.12, 0.14, 0.18];
 const WHITE: Rgb = [1, 1, 1];
 const RED: Rgb = [0.8, 0.12, 0.12];
@@ -97,6 +100,7 @@ export function createCrumbs(root: TgpuRoot, font: Font) {
       options: { wait?: number; long?: number; rise?: number; em?: number; rim?: boolean },
     ) {
       const { wait = 0, long = FLIGHT, rise = 110, em = 13, rim = false } = options;
+      if (crumbs.length >= MOST) return;
       crumbs.push({
         text,
         color: rim ? RED : INK,
@@ -134,8 +138,10 @@ export function createCrumbs(root: TgpuRoot, font: Font) {
           size *= Math.min(1, (LIFE - crumb.age) * 4);
         }
         const style = { em: Math.max(0.1, size), kind: FLAT, align: 'middle' } as const;
+        const tumbled = TUMBLE[Math.floor(crumb.age * TURNS + crumb.em * 9) % TUMBLE.length]!;
+        const text = crumb.text === '|' ? tumbled : crumb.text;
         const set = (color: Rgb, weight: number) =>
-          writing.set(crumb.text, crumb.x, crumb.y + size * 0.36, { ...style, color, weight });
+          writing.set(text, crumb.x, crumb.y + size * 0.36, { ...style, color, weight });
         if (home?.rim) set(WHITE, 0.09);
         set(crumb.color, 0.012);
       }

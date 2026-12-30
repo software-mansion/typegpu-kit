@@ -22,7 +22,7 @@ export const TABS = 25;
 export const LEFT = GUTTER;
 export const TOP = MENU + FORMULA + LETTERS;
 
-/** Slots measured across and down in each character's slot. */
+/** Regions measured across and down in each character's slot. */
 export const REGIONS = { x: 3, y: 4 };
 /** Texels of the creature's picture across and down a slot, two by three to a region. */
 export const TEXELS = { x: 6, y: 12 };

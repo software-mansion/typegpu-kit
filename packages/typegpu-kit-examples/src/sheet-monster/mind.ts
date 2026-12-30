@@ -28,13 +28,14 @@ export type Mood =
   | 'pacing'
   | 'leaving';
 
-/** Units it walks a second, and the most it may turn in a second, in radians. */
+/** Units it walks a second, and in a hurry. */
 const WALK = 1.7;
 const RUSH = 3.4;
 /** Units before its prey that it leaps from. */
 const LEAP = 0.95;
-/** Units that it tugs back what it has bitten, and that show of it behind its feet as it stalks. */
+/** Units of it that show behind its feet as it stalks. */
 const BEHIND = 1.3;
+/** Units that it tugs back what it has bitten. */
 const TUG = 0.3;
 /** Seconds of each part of a hunt. */
 const TIMES = {
@@ -42,6 +43,7 @@ const TIMES = {
   wiggling: 0.55,
   leaping: 0.38,
   chewing: 1.0,
+  shaking: 0.82,
   leaving: 1.0,
 };
 /** Seconds it holds what it is about to shake, staring at the reader, and that it wiggles in haste. */
@@ -249,7 +251,7 @@ export function createMind(events: {
           [lids, pupil, jaw] = [1, 0.95, 0.16];
           tilt = Math.sin(Math.max(0, since - STARE) * 30) * 0.5;
         }
-        if (since > TIMES.chewing || (prey && !shakes && since > 0.5)) {
+        if (since > (shakes ? TIMES.shaking : TIMES.chewing) || (prey && !shakes && since > 0.5)) {
           shakes = false;
           go('watching');
         }
@@ -354,8 +356,7 @@ export function createMind(events: {
     hunt(at: Point, haste = false) {
       prey = at;
       hasty = haste;
-      const ready = ['watching', 'pacing', 'stalking', 'wiggling'];
-      if (ready.includes(mood)) go('stalking');
+      if (['watching', 'pacing', 'stalking', 'wiggling'].includes(mood)) go('stalking');
     },
     /** Gives back everything it has eaten. */
     empty() {
@@ -364,10 +365,11 @@ export function createMind(events: {
     /** Gives up on its prey. */
     calm() {
       prey = undefined;
-      if (mood === 'stalking' || mood === 'wiggling') go('watching');
+      if (['stalking', 'wiggling', 'leaping', 'biting'].includes(mood)) go('watching');
     },
-    /** Has it stay after all, if it was on its way. */
+    /** Has it move again, and stay if it was on its way out. */
     stay() {
+      still = false;
       if (mood === 'leaving') go('watching');
     },
     /** Has it gone at once, and forget everything. */

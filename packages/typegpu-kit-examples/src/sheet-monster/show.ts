@@ -4,7 +4,7 @@ import type { Point } from './cat.ts';
 import type { Mind } from './mind.ts';
 
 /** Places on the page that the show's pointer goes to. */
-export type Spot = 'start' | 'figure' | 'aside' | 'clear' | 'total' | 'mouth' | 'undo';
+export type Spot = 'start' | 'figure' | 'aside' | 'flinch' | 'clear' | 'total' | 'mouth' | 'undo';
 type Prey = 'figure' | 'total';
 
 interface Stage {
@@ -31,19 +31,23 @@ const WAITS: readonly (readonly [seconds: number, prey: Prey])[] = [
 ];
 const PATIENCE = 3.5;
 
+/** When the cat catches the pointer, spits it out as it stops shaking, and where that lands. */
+const [CAUGHT, SPAT, LANDED] = [5.98, 7.56, 7.98];
 /** The pointer's moves: when each begins and ends, and where it leads. */
 const MOVES: readonly (readonly [from: number, to: number, spot: Spot])[] = [
   [0.02, 0.38, 'figure'],
   [0.86, 1.4, 'aside'],
+  // It starts as the cat turns its head, and comes back a little slower
+  [2.92, 3.02, 'flinch'],
+  [3.25, 3.6, 'aside'],
   [3.7, 4.1, 'figure'],
   [4.6, 4.8, 'clear'],
   [5.0, 5.45, 'total'],
   // The cat takes the pointer with the total, shakes it and spits it out
-  [5.84, 6.04, 'mouth'],
-  [7.56, 7.98, 'undo'],
+  [CAUGHT - 0.14, CAUGHT + 0.06, 'mouth'],
+  [SPAT, LANDED, 'undo'],
   [9.3, 10.3, 'start'],
 ];
-const [CAUGHT, SPAT, LANDED] = [5.98, 7.56, 7.98];
 /** When it presses. */
 const PRESSES = [0.42, 5.5, 8.14, 8.3, 8.95];
 
@@ -78,6 +82,8 @@ export function createShow(stage: Stage) {
     [8.14, stage.undo],
     [8.95, stage.close],
     [8.95, () => mind.leave()],
+    // It ends as it began, with a figure still to type
+    [10.1, () => stage.type(0)],
   ];
 
   const pointerAt = (): Point => {

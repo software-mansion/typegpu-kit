@@ -35,7 +35,7 @@ const TAKEN = 0.1;
 /** Colours in display values: the creature's ink from light to dark, and its open mouth. */
 const PALE = d.vec3f(0.36, 0.41, 0.46);
 const INK = d.vec3f(0.055, 0.075, 0.1);
-const JAW = d.vec3f(0.36, 0.05, 0.08);
+const JAW = d.vec3f(0.5, 0.05, 0.09);
 
 const COUNT = REGIONS.x * REGIONS.y;
 /** The regions' values, four to a vector. */
@@ -61,6 +61,8 @@ export function createMatcher(
   const { font, page, picture } = options;
   const glyphs = [...CHARACTERS].map((character) => font.glyphOf(character.codePointAt(0)!));
   const digits = CHARACTERS.indexOf('$');
+  /** A slot with nothing in it. */
+  const blank = CHARACTERS.indexOf(' ') * LEVELS.length;
   const count = glyphs.length * LEVELS.length;
   const glyphOf = tgpu.const(d.arrayOf(d.u32, glyphs.length), glyphs);
   const inked = tgpu.const(
@@ -284,7 +286,7 @@ export function createMatcher(
       }
 
       if (most < BLANK) {
-        best = count - 1;
+        best = blank;
       }
 
       const which = std.intdiv(best, LEVELS.length);
@@ -309,7 +311,7 @@ export function createMatcher(
       mark.glyph = glyphOf.$[which];
       mark.kind = std.select(d.u32(FLAT), d.u32(BODY), inked.$[which] === 1);
       if (inked.$[which] === 0) {
-        mark.glyph = glyphOf.$[digits];
+        mark.glyph = glyphOf.$[0];
         mark.em = d.vec2f(0.01);
       }
       mark.at = d.vec2f(LEFT, TOP) + d.vec2f(gid.xy) * d.vec2f(PITCH, ROW) + penOf(which, mark.em);
