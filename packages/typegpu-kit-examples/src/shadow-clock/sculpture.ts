@@ -54,6 +54,8 @@ interface Stone {
   readonly drawn: number[];
   /** Its piece of the time. */
   slot: number;
+  /** Length of its piece on the wall, in world units. */
+  long: number;
   /** Middle of its piece across the wall, from -1 at the left of the time to 1. */
   across: number;
   delay: number;
@@ -88,6 +90,12 @@ const turned = (q: d.v4f, v: d.v3f) => {
 const knock = (t: number) => Math.exp(-t * 9) * Math.sin(t * 24);
 const UPRIGHT = [0, 0, 1];
 
+/** The colon's stones turn about the light, and never trade pieces. */
+const isRound = (stone: Stone) => stone.slot >= 4 * PIECES;
+
+/** Rates a stone of the first digit by its length and how far left it casts. */
+const outsideOf = ({ slot, long, across }: Stone) => (slot < PIECES ? long - across : -Infinity);
+
 const smooth = (t: number) => t * t * (3 - 2 * t);
 /** Eases to 1, going a little past it before it rests. */
 const settle = (t: number) => 1 + 2.2 * (t - 1) ** 3 + 1.2 * (t - 1) ** 2;
@@ -114,6 +122,7 @@ export function createSculpture(
       center: [0, 0, 0],
       drawn: [0, 0, 0],
       slot,
+      long: 0,
       across: 0,
       delay: 0,
       axis: [axis[0]! / length, axis[1]! / length, axis[2]! / length],
@@ -133,6 +142,8 @@ export function createSculpture(
   /** Seconds since the sun dropped home. */
   let jolted = 1;
   let held: number | undefined;
+  /** Where the hand wants the middle of its stone. */
+  const wanted = [0, 0, 0];
   const pulled = [0, 0, 0];
   const rest = [0, 0, 0];
   const turn = quatn.identity();
@@ -241,8 +252,8 @@ export function createSculpture(
       options: {
         readonly home: Vec3;
         readonly at: readonly [x: number, y: number, wide: number, high: number];
-        /** The shares of the way from the sun to the wall a stone may hang at, for its shadow's height. */
-        readonly reach: (y: number) => readonly [near: number, far: number];
+        /** The shares of the way from the sun to the wall a stone may hang at, for its shadow's place. */
+        readonly reach: (x: number, y: number) => readonly [near: number, far: number];
         readonly form: Form;
         readonly seed: number;
         /** How they get there. A slide keeps each stone's piece, so `pieces` must be the last ones. */
@@ -263,7 +274,8 @@ export function createSculpture(
             const from = shapes[at + k]!;
             point[k] = from + (shapes[at + CORNERS * 4 + k]! - from) * shape;
           }
-          vec3n.transformQuat(point, pose, point);
+          // A round stone keeps its turn apart from its shape, so its shadow is still as it slides
+          if (!isRound(stone)) vec3n.transformQuat(point, pose, point);
           shapes.set(point, at);
         }
         stone.center.forEach((value, k) => (stone.from[k] = value));
@@ -288,11 +300,15 @@ export function createSculpture(
           slot < 4 * PIECES ? ((slot % PIECES) * 3 + Math.floor(slot / PIECES) * 4) % PIECES : 5;
         const across = (x - mx) / wide;
         const along = FORMS[options.form](across, (y - my) / high, (step * 2) / (PIECES - 1) - 1);
-        const [near, far] = options.reach(y);
+        const [near, far] = options.reach(
+          Math.max(...piece.map(([px]) => px)),
+          Math.min(...piece.map(([, py]) => py)),
+        );
         const share = near + (far - near) * Math.min(Math.max(along, 0), 1);
         const at = i * CORNERS * 8 + CORNERS * 4;
         const center = carve(piece, sun, share, next, shapes, at, slot >= 4 * PIECES);
         center.forEach((value, k) => (stone.to[k] = value));
+        stone.long = Math.max(...piece.map(([px, py]) => Math.hypot(px - x, py - y)));
         stone.across = across;
         stone.delay = MOVES[move].spread * (0.75 * (across * 0.5 + 0.5) + 0.25 * next());
         stone.landed = options.move !== 'fly';
@@ -328,22 +344,31 @@ export function createSculpture(
     /** Takes a stone in hand, or lets go of it. */
     hold(stone: number | undefined) {
       held = stone;
-      pulled.fill(0);
+      if (stone !== undefined) stones[stone]!.drawn.forEach((value, k) => (wanted[k] = value));
     },
 
-    /** How far a stone is from the wall. */
-    depthOf: (stone: number) => stones[stone]!.drawn[2]!,
+    /** The middle of a stone. */
+    placeOf: (stone: number) => stones[stone]!.drawn as readonly number[] as Vec3,
+
+    /** The stone of the longest piece on the outside of the first digit. */
+    first() {
+      let best = 0;
+      stones.forEach((stone, i) => {
+        if (outsideOf(stone) > outsideOf(stones[best]!)) best = i;
+      });
+      return best;
+    },
 
     /** Knocks every stone along its ray, as the sun drops home. */
     jolt() {
       jolted = 0;
     },
 
-    /** Pulls the stone in hand this far from its place. */
+    /** Pulls the middle of the stone in hand to a point. */
     pull(x: number, y: number, z: number) {
-      pulled[0] = x;
-      pulled[1] = y;
-      pulled[2] = z;
+      wanted[0] = x;
+      wanted[1] = y;
+      wanted[2] = z;
     },
 
     /** Moves the stones on by `dt`. `drift` scales how far they slide along their rays. */
@@ -369,17 +394,20 @@ export function createSculpture(
           Math.sin(time * 1.15 - stone.across * 2.4) + 0.5 * Math.sin(time * 1.9 + i * 2.4);
         const slide = 1 + drift * (DRIFT * (wave / 1.5) + hop);
         if (held !== i) stone.size += (slide - stone.size) * clock.ease(dt, 30);
-        stone.pull.step(held === i ? pulled : rest, dt);
         const row = i * FLOATS;
         for (let k = 0; k < 3; k++) {
           const straight = stone.from[k]! + (stone.to[k]! - stone.from[k]!) * way;
           stone.center[k] = straight + stone.axis[k]! * lift;
-          stone.drawn[k] =
-            sun[k]! + (stone.center[k]! - sun[k]!) * stone.size + stone.pull.value[k]!;
+          stone.drawn[k] = sun[k]! + (stone.center[k]! - sun[k]!) * stone.size;
+          pulled[k] = wanted[k]! - stone.drawn[k]!;
+        }
+        stone.pull.step(held === i ? pulled : rest, dt);
+        for (let k = 0; k < 3; k++) {
+          stone.drawn[k]! += stone.pull.value[k]!;
           rows[row + k] = stone.drawn[k]!;
         }
         rows[row + 3] = stone.size;
-        if (stone.slot >= 4 * PIECES && t >= 1) {
+        if (isRound(stone)) {
           quatn.fromAxisAngle(UPRIGHT, (click * Math.PI) / 4, turn);
         } else {
           const spin = flies ? (1 - way) * stone.turns * Math.PI * 2 : 0;

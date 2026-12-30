@@ -106,7 +106,7 @@ export function createLight(root: TgpuRoot, look: { readonly $: d.Infer<typeof L
     const far = std.length(toLamp);
     const facing = std.saturate(std.dot(normal, toLamp / far));
     const lit = shadowAt(world, normal);
-    const direct = SUNLIGHT * facing * std.min((lamp.$.reach / far) ** 1.1, BRIGHTEST);
+    const direct = SUNLIGHT * facing * std.min((lamp.$.reach / far) ** 0.85, BRIGHTEST);
     const shade =
       SHADE.sky + SHADE.up * (normal.y * 0.5 + 0.5) + SHADE.wall * std.saturate(-normal.z);
     const light = tone * (shade + direct * lit.x);

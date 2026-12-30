@@ -8,7 +8,7 @@ import type { Vec3 } from './stones.ts';
 /** Radius of the sun and of its ring, and the width of the ring's line, in world units. */
 const DISC = 0.27;
 const RING = 0.38;
-const LINE = 0.022;
+const LINE = 0.016;
 /** How near home a finger must come for the ring to take the sun, in world units. */
 const PULL = 0.42;
 /** The sun swings as a clock's pendulum does: this is its pivot from home. */

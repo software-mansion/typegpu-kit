@@ -12,12 +12,12 @@ import { hexToRgb } from '@typegpu/color';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createAudio } from './audio.ts';
-import { piecesOf, sizeOf, type Face } from './digits.ts';
+import { piecesOf, sizeOf } from './digits.ts';
 import { FORMS, type Form } from './forms.ts';
+import { FOV, LAYOUTS, PITCH, reachOf, type Layout } from './layout.ts';
 import { createLight, Look } from './light.ts';
 import { createRoom } from './room.ts';
 import { createSculpture } from './sculpture.ts';
-import type { Vec3 } from './stones.ts';
 import { createSun } from './sun.ts';
 
 /** Paper, ink and the sun, as hex colours. */
@@ -39,47 +39,6 @@ const HOURS: readonly (readonly [hour: number, palette: Palette])[] = [
   [20, 'night'],
 ];
 
-interface Layout {
-  readonly face: Face;
-  /** Where the sun hangs when the shadow tells the time. */
-  readonly home: Vec3;
-  /** The shares of the way from the sun to the wall the stones hang between. */
-  readonly reach: readonly [near: number, far: number];
-  readonly limits: { left: number; right: number; low: number; high: number };
-  /** What the camera looks at, and the width and height of the wall it keeps in view. */
-  readonly target: Vec3;
-  readonly frame: readonly [width: number, height: number];
-  readonly yaw: number;
-  /** Radians the sun swings by itself. */
-  readonly swing: number;
-}
-
-/** The time in one row, and for a narrow screen in two. */
-const LAYOUTS: { readonly wide: Layout; readonly tall: Layout } = {
-  wide: {
-    face: { center: [0.95, 1.95], scale: 1.16, stacked: false },
-    home: [-2.5, 4.9, 5.8],
-    reach: [0.25, 0.6],
-    limits: { left: -4, right: 4, low: 0.6, high: 5.8 },
-    target: [0.25, 3.35, 0],
-    frame: [11.8, 7.8],
-    yaw: 0.06,
-    swing: 0.36,
-  },
-  tall: {
-    face: { center: [0.1, 4.2], scale: 1.28, stacked: true },
-    home: [-1.2, 10.3, 5.8],
-    reach: [0.18, 0.5],
-    limits: { left: -2, right: 2, low: 1, high: 11 },
-    target: [0, 5.9, 0],
-    frame: [5.6, 13],
-    yaw: 0.06,
-    swing: 0.2,
-  },
-};
-
-const FOV = 0.5;
-const PITCH = -0.06;
 /** Farthest the view turns from the middle, so it never sees behind the wall. */
 const TURN = 0.95;
 /** Pixels of the picture's height at which the dots have the spacing the setting says. */
@@ -109,7 +68,8 @@ const ease = (t: number) => {
 
 /**
  * The idle round, in seconds. The sun leaves, waits and comes home. Then the camera swings round
- * while the stones slide into another form over a shadow that stands still, and back.
+ * while the stones slide into another form over a shadow that stands still, and back, and one stone is
+ * taken out of the time and let go.
  */
 const ROUND = {
   leaves: 0.7,
@@ -119,29 +79,20 @@ const ROUND = {
   slides: [2.9, 5.5],
   turns: [2.7, 1.9],
   returns: [5.4, 1.9],
-  ends: 8.4,
+  steals: 7.3,
+  lets: 8.1,
+  ends: 9.4,
 } as const;
+/** The forms the stones take while the camera rests, and while it turns. */
+const RESTING: readonly Form[] = ['spiral', 'ribbon', 'burst'];
+const TURNING: readonly Form[] = ['split', 'burst'];
+/** Seconds the time stays in full after a hand lets go, before the round starts again. */
+const STAYS = 1.4;
+/** How far a finger goes before the sun follows it, as a share of the picture. */
+const SLOP = 0.012;
 /** How far the camera swings round in the idle round, and sways at rest, in radians. */
 const ROUNDABOUT = -0.42;
 const SWAY = 0.03;
-
-/** World units the stones keep above the time, as the camera sees them at rest. */
-const GAP = 0.44;
-/** Returns the shares of the way to the wall that stones may hang at, clear of the time below. */
-function reachOf({ home, face, target, frame, reach: [near, far] }: Layout) {
-  const distance = frame[1] / 2 / Math.tan(FOV / 2);
-  const eye = target[1] + Math.sin(PITCH) * distance;
-  const top = face.center[1] + (sizeOf(face.stacked)[1] * face.scale) / 2 + GAP;
-  return (y: number) => {
-    /** Height on the wall that the eye sees a stone in front of. */
-    const seen = (share: number) =>
-      eye +
-      ((home[1] + (y - home[1]) * share - eye) * distance) / (distance - home[2] * (1 - share));
-    let most = far;
-    while (most > near + 0.05 && seen(most) < top) most -= 0.01;
-    return [near, most] as const;
-  };
-}
 
 export async function createScene(root: Scope, surface: Surface, options: Options = {}) {
   const values = {
@@ -201,15 +152,12 @@ export async function createScene(root: Scope, surface: Surface, options: Option
   let layout: Layout | undefined;
   let shown = -1;
   let seed = 1;
-  const forms = Object.keys(FORMS) as Form[];
   let height = 0;
   let aspect = 0;
 
-  const formNow = (): Form =>
-    values.form === 'changing' ? forms[seed % forms.length]! : values.form;
-
-  /** Cuts the stones for the time and moves them into the next form. */
-  const rebuild = (move: 'fly' | 'slide' | 'now') => {
+  /** Cuts the stones for the time and moves them into the next form, which a turned camera sees. */
+  const rebuild = (move: 'fly' | 'slide' | 'now', turns = false) => {
+    const forms = turns ? TURNING : RESTING;
     const { face, home } = layout!;
     const [wide, high] = sizeOf(face.stacked);
     const minutes = Math.floor(clockNow() / 60);
@@ -218,9 +166,9 @@ export async function createScene(root: Scope, surface: Surface, options: Option
     shown = minutes;
     sculpture.build(piecesOf(Math.floor(minutes / 60) % 24, minutes % 60, face), {
       home,
-      reach: reachOf(layout!),
+      reach: reachOf(layout!, !turns),
       at: [...face.center, (wide * face.scale) / 2, (high * face.scale) / 2],
-      form: formNow(),
+      form: values.form === 'changing' ? forms[seed % forms.length]! : values.form,
       seed,
       move: how,
     });
@@ -272,19 +220,30 @@ export async function createScene(root: Scope, surface: Surface, options: Option
     if (round === undefined) return;
     const before = round;
     round += dt;
-    const { leaves, out, waits, home, slides, turns, returns, ends } = ROUND;
+    const { leaves, out, waits, home, slides, turns, returns, steals, lets, ends } = ROUND;
     const back = leaves + out + waits;
     const away = ease((round - leaves) / out) - ease((round - back) / home);
     sun.swing(away * layout!.swing);
     turned =
       ROUNDABOUT * (ease((round - turns[0]) / turns[1]) - ease((round - returns[0]) / returns[1]));
-    if (slides.some((at) => before < at && round! >= at)) rebuild('slide');
+    slides.forEach((at, i) => {
+      if (before < at && round! >= at) rebuild('slide', i === 0);
+    });
+    if (before < steals && round >= steals) {
+      const stone = sculpture.first();
+      const [x, y, z] = sculpture.placeOf(stone);
+      const share = 1 - z / layout!.home[2];
+      sculpture.hold(stone);
+      sculpture.pull(x + layout!.steal[0] * share, y + layout!.steal[1] * share, z);
+    }
+    if (before < lets && round >= lets) sculpture.hold(undefined);
     if (round > ends) round = 0;
   };
   /** Starts the idle round again, with the time in full first. */
   const rest = () => {
     sun.swing(0);
-    round = 0;
+    sculpture.hold(undefined);
+    round = -STAYS;
   };
 
   const ray = { origin: [0, 0, 0], direction: [0, 0, 1] };
@@ -295,42 +254,45 @@ export async function createScene(root: Scope, surface: Surface, options: Option
     return [ray.origin[0]! + ray.direction[0]! * far, ray.origin[1]! + ray.direction[1]! * far];
   };
 
-  /** The stone in hand, and where the hand took it. */
+  /** The finger's place, and where it went down. */
+  const finger = { x: 0, y: 0, fromX: 0, fromY: 0 };
+  /** The stone in hand, and its middle from the point under the finger. */
   let grabbed:
     | { readonly stone: number; readonly x: number; readonly y: number; readonly z: number }
     | undefined;
+  let leads = false;
 
   const pointing = {
     press() {
       audio.wake();
-      rebuild('fly');
       rest();
+      rebuild('fly');
     },
     drag(x, y, starts) {
       audio.wake();
-      round = undefined;
-      turned = 0;
+      finger.x = x;
+      finger.y = y;
       if (starts) {
+        round = undefined;
+        turned = 0;
+        finger.fromX = x;
+        finger.fromY = y;
+        leads = false;
+        sun.swing(0);
         view.rayAt(x, y, ray);
         const stone = sculpture.pick(ray);
+        sculpture.hold(stone);
         if (stone !== undefined) {
-          const z = sculpture.depthOf(stone);
+          const [sx, sy, z] = sculpture.placeOf(stone);
           const [px, py] = pointAt(x, y, z);
-          grabbed = { stone, x: px, y: py, z };
-          sculpture.hold(stone);
-          sun.swing(0);
+          grabbed = { stone, x: sx - px, y: sy - py, z };
         }
       }
-      if (grabbed) {
-        const [px, py] = pointAt(x, y, grabbed.z);
-        sculpture.pull(px - grabbed.x, py - grabbed.y, 0);
-      } else {
-        sun.lead(...pointAt(x, y, layout!.home[2]));
-      }
+      leads ||= Math.hypot(x - finger.fromX, y - finger.fromY) > SLOP;
+      if (leads && !grabbed) sun.lead(...pointAt(x, y, layout!.home[2]));
     },
     end() {
       grabbed = undefined;
-      sculpture.hold(undefined);
       rest();
     },
   } satisfies Pointing;
@@ -341,7 +303,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       dots: { label: 'dot spacing', min: 3, max: 14, step: 0.1 },
       grow: { label: 'shrink dots with light', min: 0, max: 1, step: 0.01 },
       drift: { label: 'drift', min: 0, max: 1.3, step: 0.01 },
-      form: { options: ['changing', ...forms] },
+      form: { options: ['changing', ...(Object.keys(FORMS) as Form[])] },
       palette: { options: ['hour', ...(Object.keys(PALETTES) as Palette[])] },
       sound: {},
     },
@@ -382,6 +344,10 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       goal.yaw = Math.min(Math.max(goal.yaw + sway - last, -TURN), TURN);
       last = sway;
       view.update(dt);
+      if (grabbed) {
+        const [px, py] = pointAt(finger.x, finger.y, grabbed.z);
+        sculpture.pull(px + grabbed.x, py + grabbed.y, grabbed.z);
+      }
 
       sun.update(dt);
       const [hx, hy, hz] = layout!.home;

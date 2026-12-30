@@ -1,9 +1,7 @@
 import { expect, it } from 'vitest';
-import { piecesOf, STONES, type Piece, type Point } from '../src/shadow-clock/digits.ts';
+import { PIECES, piecesOf, STONES, type Piece, type Point } from '../src/shadow-clock/digits.ts';
+import { LAYOUTS } from '../src/shadow-clock/layout.ts';
 import { carve, CORNERS, randomFrom, RING, type Vec3 } from '../src/shadow-clock/stones.ts';
-
-const SUN: Vec3 = [-2.5, 5, 5.8];
-const FACE = { center: [1, 2], scale: 1.2, stacked: false } as const;
 
 /** How far `point` lies outside a convex piece, or below 0 how deep inside. */
 const outside = (piece: Piece, [x, y]: Point) =>
@@ -15,25 +13,40 @@ const outside = (piece: Piece, [x, y]: Point) =>
     }),
   );
 
-it('casts exactly the piece each stone is cut for, however deep it hangs', () => {
-  const corners = new Float32Array(CORNERS * 4);
-  for (const minutes of [12, 34, 56, 78, 90]) {
-    const pieces = piecesOf(minutes, minutes, FACE);
-    expect(pieces).toHaveLength(STONES);
-    pieces.forEach((piece, slot) => {
-      const center = carve(piece, SUN, 0.25 + 0.3 * (slot / STONES), randomFrom(slot), corners, 0);
-      for (let i = 0; i < CORNERS; i++) {
-        const [x, y, z] = center.map((value, k) => value + corners[i * 4 + k]!) as [
-          number,
-          number,
-          number,
-        ];
-        const along = SUN[2] / (SUN[2] - z);
-        const cast: Point = [SUN[0] + (x - SUN[0]) * along, SUN[1] + (y - SUN[1]) * along];
-        const off = outside(piece, cast);
-        if (i < RING) expect(Math.abs(off), 'the outline lies on the edge').toBeLessThan(1e-4);
-        else expect(off, 'the faces lie inside').toBeLessThan(1e-4);
-      }
-    });
-  }
-});
+/** Cuts a stone as the scene does, and returns its corners in the world. */
+function cut(piece: Piece, sun: Vec3, share: number, seed: number, round: boolean) {
+  const out = new Float32Array(CORNERS * 4);
+  const center = carve(piece, sun, share, randomFrom(seed), out, 0, round);
+  return { center, out };
+}
+
+it.each(['wide', 'tall'] as const)(
+  'casts exactly the piece each stone is cut for on a %s screen, also as it slides',
+  (name) => {
+    const { face, home, reach } = LAYOUTS[name];
+    const [near, far] = reach;
+    for (const minutes of [12, 34, 56, 78, 90]) {
+      const pieces = piecesOf(minutes, minutes, face);
+      expect(pieces).toHaveLength(STONES);
+      pieces.forEach((piece, slot) => {
+        const round = slot >= 4 * PIECES;
+        const from = cut(piece, home, near, slot, round);
+        const to = cut(piece, home, near + (far - near) * (slot / STONES), slot + 99, round);
+        for (const part of [0, 0.4, 1]) {
+          const mix = (a: number, b: number) => a + (b - a) * part;
+          for (let i = 0; i < CORNERS; i++) {
+            const [x, y, z] = [0, 1, 2].map(
+              (k) =>
+                mix(from.center[k]!, to.center[k]!) + mix(from.out[i * 4 + k]!, to.out[i * 4 + k]!),
+            ) as [number, number, number];
+            const along = home[2] / (home[2] - z);
+            const cast: Point = [home[0] + (x - home[0]) * along, home[1] + (y - home[1]) * along];
+            const off = outside(piece, cast);
+            if (i < RING) expect(Math.abs(off), 'the outline lies on the edge').toBeLessThan(1e-4);
+            else expect(off, 'the faces lie inside').toBeLessThan(1e-4);
+          }
+        }
+      });
+    }
+  },
+);

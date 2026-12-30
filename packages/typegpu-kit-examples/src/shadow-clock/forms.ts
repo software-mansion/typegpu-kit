@@ -10,13 +10,13 @@ type Along = (x: number, y: number, step: number) => number;
  */
 export const FORMS = {
   /** A band that swings to the sun and back. */
-  ribbon: (x, y, step) => 0.5 + 0.34 * Math.sin(x * 3.6 + y * 1.4) + 0.2 * step,
+  ribbon: (x, y, step) => 0.5 + 0.36 * Math.sin(x * 3.6 + y * 1.4) + 0.3 * step,
   /** A stair that winds once round an empty middle. */
   spiral: (x, y, step) => 0.5 + (Math.atan2(y * 2.6, x) / Math.PI) * 0.42 + 0.14 * step,
-  /** A tight knot, close to the sun. */
-  knot: (x, _y, step) => 0.12 + 0.16 * Math.abs(x) + 0.14 * step,
   /** Two halves far apart. */
   split: (x, _y, step) => (x < 0 ? 0.14 : 0.84) + 0.16 * step,
+  /** Every stone by itself, in all the room there is. */
+  burst: (_x, _y, step) => 0.52 + 0.48 * step,
 } satisfies Record<string, Along>;
 
 export type Form = keyof typeof FORMS;

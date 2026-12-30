@@ -11,7 +11,7 @@ export const CORNERS = 3 * RING;
 
 /** Thickness of a stone along the light, in world units, thinnest and thickest. */
 const THICK = [0.1, 0.24] as const;
-/** Half the thickness of a round stone. */
+/** Half the thickness of a round stone, at most. */
 const DISC = 0.045;
 /** How far the outline's corners stray along their rays, in thicknesses. */
 const STRAY = 0.5;
@@ -116,10 +116,14 @@ export function carve(
   };
 
   if (round) {
+    // Thin enough that its faces cast inside its rim, however it is turned
+    const size = Math.max(...ring.map(([, y]) => y)) - my;
+    const slant = Math.hypot(mx - sun[0], my - sun[1]) / sun[2];
+    const half = Math.min(DISC, (0.33 * size * share) / slant);
     for (const [side, inset, z] of [
       [0, 1, 0],
-      [RING, 0.55, DISC],
-      [2 * RING, 0.55, -DISC],
+      [RING, 0.55, half],
+      [2 * RING, 0.55, -half],
     ] as const) {
       ring.forEach(([x, y], i) => {
         const o = at + (side + i) * 4;
