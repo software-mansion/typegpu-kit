@@ -43,8 +43,8 @@ const COMPLIANCE = { thread: 0, bias: 6e-6, bend: 1.2e-4 };
 const DRAG = { across: 7, along: 0.9 };
 /** Pull of the air that fans flying silk open, in world units a second squared. */
 const SPREAD = 46;
-/** Pull of the gust that clears the stage: off the slot, and towards the viewer. */
-const GUST = d.vec3f(15, 0, 17);
+/** Pull of the gust that clears the stage: off the slot, towards the viewer, and down. */
+const GUST = d.vec3f(17, -40, 19);
 /** Rows of nodes in a waistband. */
 const BAND = 10;
 /** The way to the camera, from anywhere on the page. */
@@ -215,8 +215,8 @@ export function createCloth(root: Scope, rope: Rope, desk: Desk) {
       }
     }
     if (!any) return;
-    // The waistband is elastic, and stays flat
-    const elastic = hanks.$[slot].kind === HANGING && corner.y < BAND;
+    // The waistband does not give on the bias or bend, so it stays flat
+    const firm = hanks.$[slot].kind === HANGING && corner.y < BAND;
     for (const k of std.range(PAIRS.length)) {
       const pair = pairs.$[k];
       const a = d.vec4f(p[pair.x]);
@@ -229,7 +229,7 @@ export function createCloth(root: Scope, rope: Rope, desk: Desk) {
       // Nodes off the grid weigh -1, and bent silk only resists folding
       if (std.min(a.w, b.w) < 0 || weight === 0) continue;
       if (distance < 1e-5 || (kind === 2 && off > 0)) continue;
-      const give = std.select(stiffness.$[kind], d.f32(0), elastic);
+      const give = std.select(stiffness.$[kind], d.f32(0), firm);
       const fix = apart * (off / distance / (weight + give));
       p[pair.x] = d.vec4f(a.xyz - fix * a.w, a.w);
       p[pair.y] = d.vec4f(b.xyz + fix * b.w, b.w);
@@ -286,11 +286,10 @@ export function createCloth(root: Scope, rope: Rope, desk: Desk) {
     warm(pass: TgpuComputePass, seconds: number) {
       for (let k = 0; k < Math.round(seconds / STEP); k++) step(pass);
     },
-    /** Runs the steps `dt` seconds hold and returns how many. */
+    /** Runs the steps `dt` seconds hold. */
     update(pass: TgpuComputePass, dt: number) {
       const steps = sim.update(dt);
       for (let k = 0; k < steps; k++) step(pass);
-      return steps;
     },
   };
 }

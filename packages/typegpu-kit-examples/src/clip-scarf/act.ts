@@ -12,8 +12,10 @@ import { tuckTime } from './rope.ts';
 import { SPAN, STUB, TAIL } from './silk.ts';
 import { createTrick, ease, LIFT, type Point } from './trick.ts';
 
+/** Seconds the rope's report may be old. */
+const LATE = 0.05;
 /** Seconds without a touch before the hand performs again. */
-const REST = 5;
+const REST = 7;
 /** Seconds the button takes to swallow, and the copies that wait for it at most. */
 const GULP = 0.22;
 const QUEUE = 6;
@@ -27,6 +29,7 @@ const ENDLESS = 1e6;
 /** The rope as last read back. */
 export interface Told {
   readonly feed: number;
+  readonly speed: number;
   /** The number of the oldest silk on it. */
   readonly first: number;
   readonly held: number;
@@ -50,7 +53,7 @@ export function createAct(root: Scope, desk: Desk, view: cameras.OrbitCamera) {
     history = designs;
     packed = pack(history);
   };
-  let told: Told = { feed: STUB + 1, first: 0, held: -1, hold: [0, 0, 0], strain: 0 };
+  let told: Told = { feed: STUB + 1, speed: 0, first: 0, held: -1, hold: [0, 0, 0], strain: 0 };
 
   let undoing = 0;
   const pressed = { paste: 0, undo: 0 };
@@ -77,7 +80,9 @@ export function createAct(root: Scope, desk: Desk, view: cameras.OrbitCamera) {
   };
   /** Puts what was copied next in line: in front, or behind what already shows. */
   const remember = () => {
-    const next = told.feed < STUB + 0.3 ? 0 : Math.ceil((told.feed + TAIL) / SPAN);
+    // As far as the rope has come since it last reported
+    const feed = told.feed + Math.max(told.speed, 0) * LATE;
+    const next = feed < STUB + 0.3 ? 0 : Math.ceil((feed + TAIL) / SPAN);
     const turned = [...history];
     // Past the end the rope repeats, and the copy takes the place that comes up next
     if (next < HISTORY) turned.splice(next, 0, copy.design);
@@ -93,7 +98,8 @@ export function createAct(root: Scope, desk: Desk, view: cameras.OrbitCamera) {
     undo,
     copy: tap,
     copying,
-    restore: () => setHistory(whole()),
+    // What shows in the slot stays
+    restore: () => setHistory([history[0]!, ...whole().slice(1)]),
   });
   const routines = root.add(coroutines.create());
   let performing: coroutines.Coroutine | undefined;
@@ -188,10 +194,6 @@ export function createAct(root: Scope, desk: Desk, view: cameras.OrbitCamera) {
     get remark() {
       return remark;
     },
-    /** Whether the hand is taking in what it pulled out. */
-    get staring() {
-      return hand.staring;
-    },
     ghost,
     /** Moves the act on by `dt` and returns what the rope's kernel should do. */
     update(passed: number, warm: boolean) {
@@ -211,9 +213,20 @@ export function createAct(root: Scope, desk: Desk, view: cameras.OrbitCamera) {
       routines.run(dt);
       if (tossing && !hand.closed) tossing = undefined;
       focus = Math.min(1, Math.max(0, focus + (hand.staring ? dt * 1.7 : -dt * 2.6)));
-      const speaks = hand.staring && hand.closed && focus > 0.6;
+      // A visitor who pulls it out is told as well
+      const out = told.feed / SPAN - 0.6;
+      const boxers = [out, out - 1].some(
+        (n) => n >= 0 && history[Math.floor(n) % HISTORY] === BOXERS,
+      );
+      const speaks = performing
+        ? hand.staring && hand.closed && focus > 0.6
+        : boxers && undoing <= 0;
       remark = Math.min(1, Math.max(0, remark + (speaks ? dt : -dt) / 0.15));
-      gust += ((hand.clearing ? 1 : 0) - gust) * Math.min(1, dt * 8);
+      // The stage clears for it whoever pulls, from the jam until most of it is out
+      const jam = Math.round(told.feed / SPAN - 0.3);
+      const comes = pointer.held && jam > 0 && history[jam % HISTORY] === BOXERS;
+      const clears = hand.clearing || (comes && told.feed > jam * SPAN - 0.05);
+      gust += ((clears ? 1 : 0) - gust) * Math.min(1, dt * 8);
       showGhost(dt);
 
       undoing -= dt;

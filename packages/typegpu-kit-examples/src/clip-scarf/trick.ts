@@ -143,7 +143,7 @@ export function createTrick({ desk, feed, history, press, undo, copy, copying, r
     hand.staring = true;
     yield* move(far, 0.45);
     hand.clearing = false;
-    yield* wait(1.3);
+    yield* wait(1.8);
   }
 
   /** Mortified, it bolts for Undo, and the last of the rope nearly takes it along. */

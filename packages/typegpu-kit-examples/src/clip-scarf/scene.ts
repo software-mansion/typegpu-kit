@@ -33,7 +33,8 @@ import { createRope } from './rope.ts';
 const HDR = 'rgba16float';
 const FOV = 0.27;
 const PITCH = 1.06;
-/** Seconds the rope runs before the first frame, so the trick has already begun. */
+/** Seconds the silk runs before the first frame: until its corner shows, and in the hand. */
+const PEEK = 0.15;
 const WARM = 0.5;
 
 export interface SceneOptions {
@@ -126,7 +127,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const glow = bloom.create(root, {
     source: screen.hdr,
-    settings: { threshold: 1.1, knee: 0.5 },
+    settings: { threshold: 1.2, knee: 0.5 },
   });
   const final = finish.create(root, {
     format: surface.format,
@@ -255,7 +256,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const { ghost } = act;
       if (view.projectAt(ghost.at, tips)) {
         const size = Math.min(surface.width, surface.height) / 800;
-        const blush = act.staring ? act.focus : 0;
+        const blush = act.focus;
         // Its knees would knock if it had any
         const tremble = Math.sin(time * 71) * blush * size * 1.6;
         page.hand.write({
@@ -268,7 +269,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       }
 
       const compute = frame.encoder.beginComputePass();
-      if (warm) cloth.warm(compute, 0.15);
+      if (warm) cloth.warm(compute, PEEK);
       if (start) cloth.pick(compute);
       if (warm) cloth.warm(compute, WARM);
       cloth.update(compute, frame.dt);

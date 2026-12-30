@@ -3,6 +3,7 @@
 // to the button, so a pull reaches the button within a step however many knots lie between
 
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { BOXERS } from './designs.ts';
 import type { Desk } from './desk.ts';
 import { HISTORY, KNOTS, Pull, State } from './pull.ts';
 import {
@@ -37,7 +38,10 @@ const FOLLOW = 70;
 const REWIND = { most: 74, gain: 105 };
 const TUCK = { most: 17, gain: 30 };
 /** Rope wound in after a copy whose card lies `far` from the slot. */
-const wound = (far: number) => far + SPAN * 0.5 + 1.2;
+const wound = (far: number) => {
+  'use gpu';
+  return far + SPAN * 0.5 + 1.2;
+};
 /** Seconds a copied silk flies until its last corner is in. */
 export const tuckTime = (far: number) =>
   TUCK.most / TUCK.gain / 2 + (wound(far) + TAIL) / TUCK.most;
@@ -123,7 +127,7 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
     // A knot catches in the slot until the pull is hard enough
     let last = d.i32(std.floor(feed / SPAN));
     const next = rope.$.popped + 1;
-    if (last >= next && next > 0 && !undo) {
+    if (last >= next && !undo) {
       feed = d.f32(next) * SPAN - 0.01;
       last = rope.$.popped;
     }
@@ -221,7 +225,7 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
       const nextAt = d.f32(last + 1) * SPAN;
       let given = std.min(excess, FASTEST * dt);
       if (!pulled) given = 0;
-      const jams = designOf(last + 1) === desk.boxers;
+      const jams = designOf(last + 1) === BOXERS;
       if (feed + given >= nextAt - 0.01) {
         if (jams) rope.$.worked += ahead * dt;
         if (rope.$.worked > JAM || (!jams && (ahead > CATCH || speed > 7))) {
@@ -297,7 +301,7 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
       hank.held = d.u32(std.select(0, 1, n === grip));
       hank.holdAt = d.vec2f(rest);
       hank.design = design;
-      hank.kind = d.u32(std.select(0, HANGING, design === desk.boxers));
+      hank.kind = d.u32(std.select(0, HANGING, design === BOXERS));
       hank.ordinal = n;
       hank.fresh = 0;
       hank.speed = speed;
@@ -313,7 +317,7 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
     tuck.fresh = 0;
     if (rope.$.copies !== hand.$.copies) {
       rope.$.copies = hand.$.copies;
-      rope.$.tuck = std.length(hand.$.card - mouth) + SPAN * 0.5 + 1.2;
+      rope.$.tuck = wound(std.length(hand.$.card - mouth));
       rope.$.tuckSpeed = 0;
       tuck.live = 2;
       tuck.fresh = 1;
@@ -339,7 +343,8 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
     const node = gid.x;
     if (node >= NODES - PER_HANK) return;
     const hank = listIn.$[std.intdiv(node, d.u32(PER_HANK))];
-    if (hank.live === 0 || hank.fade > 0 || points.$[node].w <= 0) return;
+    // Nor a tip out ahead of its knot, which is still in the sleeve
+    if (hank.live === 0 || hank.reach < 0 || hank.fade > 0 || points.$[node].w <= 0) return;
     const rest = d.vec2f(cellOf(node)) * GAP;
     const out = hank.reach - alongOf(rest, hank.kind).x;
     if (out < 0.12) return;
@@ -367,23 +372,7 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
   const taking = root.createComputePipeline({ compute: take });
 
   // All of it starts in the sleeve, and the first corner rises in the first frame
-  state.write({
-    feed: -TAIL - 0.1,
-    speed: 0,
-    slip: 0,
-    first: 0,
-    held: -1,
-    popped: 0,
-    tuck: 0,
-    tuckSpeed: 0,
-    copies: 0,
-    worked: 0,
-    hold: d.vec3f(),
-    strain: 0,
-    aim: d.vec3f(),
-    knots: Array.from({ length: KNOTS }, () => d.vec4f()),
-    were: Array.from({ length: KNOTS }, () => d.vec4f()),
-  });
+  state.patch({ feed: -TAIL - 0.1, held: -1 });
   best.write(0xffffffff);
 
   return {

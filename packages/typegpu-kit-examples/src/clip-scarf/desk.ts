@@ -2,7 +2,7 @@
 // on, placed for a wide or a tall screen
 
 import { d, std, type TgpuRoot } from 'typegpu';
-import { BOXERS, CARDS } from './designs.ts';
+import { CARDS } from './designs.ts';
 
 export const CARD = 0;
 export const PASTE = 1;
@@ -112,7 +112,7 @@ const wide: Layout = (() => {
       { x: -7.1, z: -4.3, text: 'Tuck', em: 0.78, tone: 'ink', align: 'left' },
       { x: -5.05, z: -4.24, text: SUBTITLE, em: 0.36, tone: 'faint', align: 'left', remark: false },
       {
-        x: -4.7,
+        x: -4.45,
         y: 2.6,
         z: -2.1,
         text: REMARK,
@@ -122,7 +122,7 @@ const wide: Layout = (() => {
         remark: true,
       },
       { x: -6.85, z: 1.92, text: 'Copied today', em: 0.3, tone: 'faint', align: 'left' },
-      { x: -2.5, z: -1.6, text: SLOGAN, em: 1.75, tone: 'label', align: 'left' },
+      { x: -2.5, z: -1.6, text: SLOGAN, em: 1.75, tone: 'label', align: 'left', remark: false },
       ...captions(cards),
       ...buttons(paste, 0.47, undo),
     ],
@@ -139,7 +139,7 @@ const wide: Layout = (() => {
 
 const tall: Layout = (() => {
   const paste = { x: -1.85, z: -5.6 };
-  const undo = { x: 2.1, z: -5.1 };
+  const undo = { x: 2.1, z: -6.1 };
   const cards = CARDS.map((_, i) => ({
     x: (i % 3) * 2.45 - 2.45,
     z: 4 + Math.floor(i / 3) * 2.75,
@@ -157,7 +157,7 @@ const tall: Layout = (() => {
       { x: -3.45, z: -8.1, text: 'Tuck', em: 0.78, tone: 'ink', align: 'left' },
       { x: -1.4, z: -8.04, text: SUBTITLE, em: 0.36, tone: 'faint', align: 'left' },
       {
-        x: -3.3,
+        x: -3,
         y: 2.6,
         z: -1.1,
         text: REMARK,
@@ -283,7 +283,6 @@ export function createDesk(root: TgpuRoot, aspect: number) {
     /** Which blocks the buttons are, after the cards. */
     paste: CARDS.length,
     undo: CARDS.length + 1,
-    boxers: BOXERS,
     contact,
     get layout() {
       return layout;
