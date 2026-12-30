@@ -10,6 +10,7 @@ const LENGTH = 48;
 /** Labels that write and move only when they change. */
 function labels(set: text.TextSet) {
   const written: string[] = [];
+  const placed: string[] = [];
   const widths: number[] = [];
   return {
     set,
@@ -34,8 +35,8 @@ function labels(set: text.TextSet) {
         }).width;
       }
       const place = `${at.join()} ${color.join()}`;
-      if (written[label + 100] !== place) {
-        written[label + 100] = place;
+      if (placed[label] !== place) {
+        placed[label] = place;
         set.labels.patch({ [label]: { position: [...at], color: [...color, 1] } });
       }
       return widths[label]!;

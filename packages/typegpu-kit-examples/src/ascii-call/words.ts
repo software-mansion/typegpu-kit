@@ -18,7 +18,7 @@ const SPOKEN = 1.05;
 /** Copies behind each letter, which give it thickness. */
 const ECHOES = 7;
 
-export const Word = d.struct({
+const Word = d.struct({
   color: d.vec4f,
   /** The colour of its sides, and of the line round it. */
   side: d.vec4f,
@@ -116,7 +116,7 @@ export function createWords(
       const at = path + (local + d.vec2f(spread, wave) + d.vec2f(0.007, 0.013) * echo) * grown;
       const out = std.mix(0.4, rush * 0.35 + t * t * 0.3, word.loud) * word.size;
       const front = std.step(echo, 0.5);
-      const alpha = std.saturate((1 - word.flown) * 9);
+      const alpha = std.saturate((1 - word.flown) * 14);
       return Letter({
         position: clip(d.vec3f(at, out - echo * 0.022 * grown)),
         uv: std.mix(glyph.uv.xy, glyph.uv.zw, corner),

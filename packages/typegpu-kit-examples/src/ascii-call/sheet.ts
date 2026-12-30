@@ -5,20 +5,21 @@ import { passes, pipelines, type Font } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, type TgpuMutable, type TgpuReadonly, type TgpuUniform } from 'typegpu';
-import { Glyph } from './alphabet.ts';
+import { ACROSS, DOWN, Glyph } from './alphabet.ts';
 import { onPage, onTile, type Page } from './page.ts';
-import type { Sampler } from './stage.ts';
+import { FINE, STAGE, type createStage, type Sampler } from './stage.ts';
 import { spotOf, tileOf, type Cell, type Tiles } from './tiles.ts';
 
 /** How long a letter takes to fly from the mouth to its place, in tile heights of reach. */
 const FLIGHT = 0.42;
 /** How large letters are as they leave the mouth, against their cells. */
-const SHOUT = 3.4;
+const SHOUT = 2.7;
 /** The weight of the darkest and the brightest glyph, as an offset of its edge in em / 40. */
 const WEIGHTS = d.vec2f(-0.055, 0.1);
 /** A tile's corner radius and the highlight's width, in points. */
-export const RADIUS = 14;
+const RADIUS = 14;
 const RING = 4;
+const SIZE = d.vec2f(...STAGE);
 
 const Mark = d.struct({
   position: d.vec4f,
@@ -41,9 +42,11 @@ export function createSheet(options: {
   readonly font: Font;
   readonly page: TgpuUniform<typeof Page>;
   readonly sampler: Sampler;
+  /** The picture the glyphs are matched to. */
+  readonly stage: ReturnType<typeof createStage>;
   readonly count: () => number;
 }) {
-  const { tiles, glyphs, font, page, sampler, count } = options;
+  const { tiles, glyphs, font, page, sampler, stage, count } = options;
   const cells = options.cells.buffer.as('readonly');
   const atlas = font.atlas.createView(d.texture2d(d.f32));
   const atlasSize = d.vec2f(font.data.atlas.width, font.data.atlas.height);
@@ -82,16 +85,16 @@ export function createSheet(options: {
       const cell = cells.$[instanceIndex];
       const glyph = glyphs.$[cell.glyph];
       const middle = (spot.corner + spot.size / 2) * tile.cell;
-      // A beak is there before any word leaves it
+      // A beak and eyes are there before any word leaves it
       const ink = std.unpack4x8unorm(cell.ink);
-      const away = (std.distance(middle, tile.mouth) / size.y) * std.step(ink.w, 0.75);
+      const away = (std.distance(middle, tile.mouth) / size.y) * std.step(ink.w, 0.25);
       randf.seed2(d.vec2f(d.f32(index), d.f32(which) + 3));
       const chance = randf.sample();
       const other = randf.sample();
 
       // How far along its way from the mouth it is, a little ragged at the front
       const age = std.select(d.f32(1), (tile.formed - away - chance * 0.09) / FLIGHT, away > 0);
-      if (cell.glyph === 0 || age <= 0) {
+      if (cell.glyph === 0 || age <= 0 || middle.x < tile.bare * size.x) {
         return Mark({
           position: d.vec4f(2, 2, 0, 1),
           uv: d.vec2f(),
@@ -172,7 +175,17 @@ export function createSheet(options: {
         // The highlight round whoever has the floor
         const ring = std.abs(edge - RING * 1.5 * page.$.scale) - (RING / 2) * page.$.scale;
         const lit = std.saturate(0.5 - ring / soft) * its.ring.w;
-        return d.vec4f(color.rgb, 1) * inside + d.vec4f(its.ring.rgb, 1) * lit * (1 - inside);
+        // Where glyphs give way, the picture itself; on a bad connection, blocks of it under them
+        const cell = std.select(std.floor(at / its.cell) + 0.5, at / its.cell, its.blocks <= 0);
+        const spot = (its.stage + cell * d.vec2f(ACROSS, DOWN) * FINE) / SIZE;
+        const tone = std.textureSampleLevel(stage.form.$, sampler.$, spot, 0).x;
+        const ink = std.textureSampleLevel(stage.ink.$, sampler.$, spot, 0).rgb;
+        const edgeAt = its.bare * its.rect.z;
+        const bare = std.select(its.blocks * 0.5, d.f32(1), at.x < edgeAt);
+        const wipe =
+          std.step(std.abs(at.x - edgeAt), 1.5 * page.$.scale) * std.step(0.001, its.bare);
+        const ground = std.mix(std.mix(color.rgb, ink, tone * bare), d.vec3f(1), wipe);
+        return d.vec4f(ground, 1) * inside + d.vec4f(its.ring.rgb, 1) * lit * (1 - inside);
       }
       const sharp = std.max(std.min(texel.x, texel.y), std.min(std.max(texel.x, texel.y), texel.z));
       // Texels a pixel covers, the glyph being condensed across

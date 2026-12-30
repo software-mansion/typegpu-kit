@@ -52,6 +52,9 @@ export interface Person {
   lag: number;
   lagged: number;
   replied: number;
+  /** Whether Olive's hands are up, and seconds until a blast reaches someone late, or -1. */
+  raised: boolean;
+  due: number;
   readonly seen: { x: number; y: number; at: number }[];
   nextBlink: number;
 }
@@ -59,6 +62,8 @@ export interface Person {
 export interface Events {
   /** A word was said. */
   word?(who: number, word: string): void;
+  /** A point under a member's tile, on the page in pixels. */
+  under?(who: number): [number, number];
   /** A member switched its mic. */
   mute?(who: number, on: boolean): void;
 }
@@ -79,7 +84,7 @@ export function createCall(events: Events, random: () => number) {
     before: MUTTER,
     since: -1,
     words: [],
-    said: 0,
+    said: 9,
     muted: i === BO,
     wasMuted: i === BO,
     reach: FAR,
@@ -93,6 +98,8 @@ export function createCall(events: Events, random: () => number) {
     lag: 0,
     lagged: 0,
     replied: 0,
+    raised: true,
+    due: -1,
     seen: [],
     nextBlink: 1 + i * 0.7,
   }));
@@ -104,6 +111,8 @@ export function createCall(events: Events, random: () => number) {
     /** Whose words the captions read, or -1 for nobody's. */
     speaker: GERDA,
     time: 0,
+    /** Whose tile shows the picture under its glyphs, and for how long already. */
+    bare: { who: -1, since: 0 },
     /** How hard the page shakes. */
     shake: 0,
     /** How far the page has leaned aside for a shared screen, and where that is headed. */
@@ -158,9 +167,10 @@ export function createCall(events: Events, random: () => number) {
     cue(who: number, line: string) {
       const person = people[who]!;
       Object.assign(person, { line, formed: 0, forming: 0, blown: -1, since: -1, reach: FAR });
+      person.said = 0;
       person.close = person.closer = 1;
       state.hero = who;
-      state.speaker = -1;
+      state.speaker = who;
     },
     /** Has a member fight a mic that will not come on. */
     fumble(who: number) {
@@ -169,16 +179,20 @@ export function createCall(events: Events, random: () => number) {
     /** Blows a body's letters away from whoever roared. */
     blow(who: number, from: readonly [number, number]) {
       state.blast = [...from];
-      people[who]!.blown = 0;
+      people[who]!.due = CAST[who]!.late;
     },
-    /** Lets a body's letters go, for the next to begin. */
+    /** Lets a body's letters rise off it, for the next to begin. */
     crumble(who: number) {
-      state.blast = [0, 0];
+      state.blast = events.under?.(who) ?? [0, 0];
       people[who]!.blown = 0;
     },
     /** Sets how bad a connection is until it recovers, 0 to 1. */
     connect(who: number, lag: number) {
       people[who]!.lagged = lag;
+    },
+    /** Wipes a member's glyphs aside and back, to show what they are matched to. */
+    uncover(who: number) {
+      state.bare = { who, since: 0 };
     },
     /** Shakes the page, `hard` from 0 to 1. */
     jolt(hard: number) {
@@ -188,7 +202,7 @@ export function createCall(events: Events, random: () => number) {
     /** Puts everybody back together, whatever became of them. */
     gather() {
       for (const person of people) {
-        person.blown = -1;
+        person.blown = person.due = -1;
         if (person.forming === 0) person.forming = 1.05;
         person.lagged = 0;
         person.closer = 0;
@@ -213,7 +227,7 @@ export function createCall(events: Events, random: () => number) {
       if (!person.muted) person.replied++;
       say(who, line);
       if (who === FERN) person.extra = 1.4;
-      if (who === OLIVE) person.act = person.replied % 3 === 0 ? 0 : 1;
+      if (who === OLIVE) person.raised = person.replied % 3 !== 0;
       return line;
     },
 
@@ -230,6 +244,7 @@ export function createCall(events: Events, random: () => number) {
     update(dt: number, watch: (who: number) => readonly [number, number]) {
       state.time += dt;
       state.mic.since += dt;
+      state.bare.since += dt;
       const { time } = state;
       state.shake *= Math.exp(-3.2 * dt);
       state.sharing =
@@ -258,6 +273,10 @@ export function createCall(events: Events, random: () => number) {
         const forming = person.forming * (0.32 + person.formed * 0.85);
         person.formed = Math.min(person.formed + dt * forming, FAR);
         person.close += (person.closer - person.close) * clock.ease(dt, 2.6);
+        if (person.due >= 0) {
+          person.due -= dt;
+          if (person.due < 0) person.blown = 0;
+        }
         if (person.blown >= 0) person.blown += dt;
         if (person.blown > EMPTY && state.left < 0) {
           Object.assign(person, { blown: -1, formed: 0, forming: 1.6 });
@@ -299,7 +318,13 @@ export function createCall(events: Events, random: () => number) {
         const angry = who === GERDA ? 0.55 + 0.45 * person.loud : who === BO ? person.loud : 0;
         person.temper += (angry - person.temper) * ease;
         const act =
-          who === BO ? person.loud : who === OLIVE ? person.act : who === FERN ? person.extra : 0;
+          who === BO
+            ? person.loud
+            : who === OLIVE
+              ? Number(person.raised)
+              : who === FERN
+                ? person.extra
+                : 0;
         person.act += (act - person.act) * ease;
         person.extra = Math.max(person.extra - dt * 0.35, 0);
         person.lag +=

@@ -14,10 +14,12 @@ import { CELLS, PARTS, TILES, type TileInput, type Tiles } from './tiles.ts';
 export const SCREEN = CAST.length;
 const SCREEN_ROWS = 50;
 /** What pictures in their own colours lie on. */
-const SCREEN_PAPER: Rgb = [0.03, 0.028, 0.05];
+export const SCREEN_PAPER: Rgb = [0.03, 0.028, 0.05];
 /** A cell's height against the tile's mean side when the tile is as large as `LARGE` of the page. */
 const FINENESS = 0.0275;
 const LARGE = 0.72;
+/** Seconds a wipe takes to go over a tile and back. */
+const WIPE = 1.7;
 
 type Poses = d.InferInput<typeof Pose>;
 
@@ -32,6 +34,8 @@ export interface Room {
   /** Points to pixels. */
   readonly unit: number;
   readonly hovered: number;
+  /** How much of every tile shows the picture under its glyphs, 0 to 1. */
+  readonly bare: number;
   /** Whether your tile shows the camera. */
   readonly live: boolean;
 }
@@ -75,12 +79,16 @@ const posed = (call: Call, who: number, stage: d.v4f, aspect: number): Poses => 
     up: d.vec4f(up[0] * cr - right[0] * sr, up[1] * cr, up[2] * cr - right[2] * sr, person.open),
     front: d.vec4f(cp * sy, -sp, cp * cy, person.blink),
     gaze: d.vec4f(gx / long, -gy / long, 1 / long, 0),
-    lean: d.vec4f(0, person.bob, 0, person.loud),
+    lean: d.vec4f(0, person.bob, 0, 0),
     act: d.vec4f(person.act, person.extra, 0, person.temper),
     frame: d.vec4f(...framed(who, aspect, person), CAST[who]!.dark ? 1 : 0),
     stage,
   };
 };
+
+/** How much of a member's tile is wiped clear of glyphs now. */
+const uncovered = ({ bare }: Call, who: number) =>
+  bare.who === who && bare.since < WIPE ? Math.sin((bare.since / WIPE) * Math.PI) ** 0.6 : 0;
 
 export function createSeats(
   tiles: TgpuUniform<typeof Tiles>,
@@ -121,7 +129,8 @@ export function createSeats(
       const [w, h] = [(columns - 1) * TEXELS[0], rows * TEXELS[1]];
       if (w > STAGE[0]) return undefined;
       if (penX + w > STAGE[0]) [penX, penY, shelf] = [0, penY + shelf, 0];
-      stages[who] = d.vec4f(penX, penY, w, h);
+      // Half a column hangs over the tile's edge, and the picture ends at the edge
+      stages[who] = d.vec4f(penX, penY, (rect.w / cell.x) * TEXELS[0], h);
       const tile = {
         rect: d.vec4f(rect.x, rect.y, rect.w, rect.h),
         cell,
@@ -149,6 +158,8 @@ export function createSeats(
           formed: 99,
           blown: -1,
           loud: 0,
+          bare: 0,
+          blocks: 0,
           slope: d.vec2f(...room.slope),
           paper: d.vec4f(...SCREEN_PAPER, 1),
           ring: d.vec4f(...PAGE.live, 1),
@@ -174,6 +185,8 @@ export function createSeats(
           formed: person.formed,
           blown: person.blown,
           loud: person.loud,
+          bare: Math.max(room.bare, uncovered(call, who)),
+          blocks: person.lag,
           slope: d.vec2f(),
           paper: d.vec4f(...(room.live && who === YOU ? SCREEN_PAPER : CAST[who]!.paper), 1),
           ring: d.vec4f(...(person.muted ? PAGE.alarm : PAGE.live), who === call.speaker ? 1 : 0),

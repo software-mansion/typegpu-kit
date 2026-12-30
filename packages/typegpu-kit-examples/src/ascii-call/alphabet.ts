@@ -6,7 +6,7 @@ import { d } from 'typegpu';
 /** Regions a cell is compared in, across and down. */
 export const ACROSS = 3;
 export const DOWN = 4;
-export const REGIONS = ACROSS * DOWN;
+const REGIONS = ACROSS * DOWN;
 
 /** A cell's width against its height. */
 export const ASPECT = 0.64;
@@ -29,7 +29,7 @@ export const FIRST_MARK = LETTERS.length;
 export const FIRST_CURSE = LETTERS.length + MARKS.length;
 
 /** The most characters a glyph index can name: printable ASCII from the space. */
-export const COUNT = 95;
+const COUNT = 95;
 /** The index of a character, 0 for a space and for one the font lacks. */
 export const indexOf = (character: string) => {
   const index = character.charCodeAt(0) - 32;
@@ -43,8 +43,8 @@ export const Glyph = d.struct({
   uv: d.vec4f,
 });
 
-/** What the matcher knows of a candidate: the ink in each region, row by row, and its index. */
-export const Shape = d.struct({ top: d.vec4f, middle: d.vec4f, bottom: d.vec4f, glyph: d.u32 });
+/** What the matcher knows of a candidate: the ink in each of the regions, in reading order. */
+export const Shape = d.struct({ first: d.vec4f, second: d.vec4f, third: d.vec4f, glyph: d.u32 });
 
 const median = (a: number, b: number, c: number) =>
   Math.max(Math.min(a, b), Math.min(Math.max(a, b), c));
@@ -115,7 +115,7 @@ export function measure({ data, atlas }: Baked) {
           ink[from + 2]! / fullest[from + 2]!,
           ink[from + 3]! / fullest[from + 3]!,
         );
-      return { top: part(0), middle: part(4), bottom: part(8), glyph: indexOf(CANDIDATES[i]!) };
+      return { first: part(0), second: part(4), third: part(8), glyph: indexOf(CANDIDATES[i]!) };
     }),
   };
 }

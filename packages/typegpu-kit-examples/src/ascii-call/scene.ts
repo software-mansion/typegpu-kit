@@ -14,10 +14,13 @@ import { Glyph, measure, Shape } from './alphabet.ts';
 import { createAudio } from './audio.ts';
 import { createCall } from './call.ts';
 import {
+  BO,
   CAST,
   createLines,
+  FERN,
   GERDA,
   GRUMBLE,
+  mutedLine,
   MUTTER,
   PAGE,
   ROARS,
@@ -31,7 +34,7 @@ import { layOut, type Rect } from './layout.ts';
 import { createMatcher } from './matcher.ts';
 import { Page, placed, underPointer, type Placing } from './page.ts';
 import { createScript, SCRIPTED } from './script.ts';
-import { createSeats, SCREEN } from './seats.ts';
+import { createSeats, SCREEN, SCREEN_PAPER } from './seats.ts';
 import { createShare } from './share.ts';
 import { createSheet } from './sheet.ts';
 import { createWords } from './words.ts';
@@ -59,17 +62,26 @@ export interface SceneOptions {
 /** A video call whose people are drawn in the letters of what they say. */
 export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const { random = Math.random } = options;
-  const values = { size: 1, words: 1, edges: 1.6, detail: 0.6, relief: 0.35, sound: true };
+  const values = {
+    size: 1,
+    words: 1,
+    edges: 1.6,
+    detail: 0.6,
+    relief: 0.35,
+    source: 0,
+    sound: true,
+  };
 
   const lines = createLines();
   const replies = CAST.flatMap((member) => member.replies);
   for (const line of [GRUMBLE, MUTTER, SHARE, ...SCRIPTED, ...replies]) lines.place(line);
+  const spelled = lines.seal();
 
   const measured = measure(options.font);
   const font = text.font(root, options.font);
   const glyphs = root.createReadonly(d.arrayOf(Glyph, measured.glyphs.length), measured.glyphs);
   const shapes = root.createReadonly(d.arrayOf(Shape, measured.shapes.length), measured.shapes);
-  const letters = root.createReadonly(d.arrayOf(d.u32, lines.letters.length), lines.letters);
+  const letters = root.createReadonly(d.arrayOf(d.u32, spelled.length), spelled);
   const tiles = root.createUniform(Tiles);
   const cells = root.createMutable(d.arrayOf(Cell, CELLS));
   const poses = root.createUniform(d.arrayOf(Pose, CAST.length + 1));
@@ -109,6 +121,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const call = createCall(
     {
+      under: (who) => {
+        const { x, y, w, h } = rects[who]!;
+        return [x + w * 0.3, y + h * 1.3];
+      },
       word(who, word) {
         const { muted } = call.people[who]!;
         const { pitch, paper } = CAST[who]!;
@@ -119,7 +135,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           audio.roar();
           call.jolt(1);
           CAST.forEach((_, i) => {
-            if (i !== who) call.blow(i, mouthOf(who));
+            // A frozen picture stays as it is
+            if (i !== who && i !== FERN) call.blow(i, mouthOf(who));
           });
         } else {
           audio.honk();
@@ -128,14 +145,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         if (shouted) words.clear();
         const flight = shouted ? overPage(who, word) : intoBody(who, word);
         const [body, side] = CAST[who]!.inks;
+        const filmed = who === YOU && webcam.live;
         words.fly(
           word,
           {
             ...flight,
             who,
-            color: [body.x, body.y, body.z],
+            color: filmed ? PAGE.type : [body.x, body.y, body.z],
             side: [side.x, side.y, side.z],
-            rim: paper,
+            rim: filmed ? SCREEN_PAPER : paper,
           },
           rects,
         );
@@ -144,7 +162,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     },
     random,
   );
-  const script = createScript(call);
+  const script = createScript(call, () => (webcam.live ? YOU : BO));
   const seats = createSeats(tiles, poses, lines);
 
   const stage = createStage(root);
@@ -161,9 +179,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const desk = createDesk(root, font, page);
   const words = createWords(root, { glyphs, font, page, sampler });
-  const canvas = passes.create(root, { color: screen.picture, clearColor: [...PAGE.back, 1] });
+  const canvas = passes.create(root, {
+    color: screen.picture,
+    clearColor: [...PAGE.back, 1],
+    shared: [stage.ink, stage.form],
+  });
   canvas.add(
-    createSheet({ tiles, cells, glyphs, font, page, sampler, count: () => seats.instances }),
+    createSheet({ tiles, cells, glyphs, font, page, sampler, stage, count: () => seats.instances }),
     ...desk.drawings,
     words.drawing,
   );
@@ -202,6 +224,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       edges: { label: 'edge contrast', min: 1, max: 4, step: 0.1 },
       detail: { label: 'split cells', min: 0, max: 0.9, step: 0.05 },
       relief: { min: 0, max: 1, step: 0.05 },
+      source: { label: 'source picture', min: 0, max: 1, step: 0.01 },
       sound: {},
     },
     write() {
@@ -249,7 +272,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     }
     // Whoever calls a mute out looks at him
     const { line, since } = call.people[GERDA]!;
-    if (who === GERDA && call.hero === GERDA && line.startsWith('BO') && since >= 0) {
+    if (who === GERDA && call.hero === GERDA && line === mutedLine(BO) && since >= 0) {
       return [1.1, -0.15];
     }
     const to = rects[call.speaker];
@@ -345,7 +368,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     placing = {
       yaw: lean.yaw * (1 - s * 0.6) + (across ? turn * s : 0),
       pitch: lean.pitch * (1 - s * 0.6) + shake * 0.05 - (across ? 0 : turn * s),
-      zoom: 1 + (zoom - 1) * s + shake * 0.012,
+      zoom:
+        (1 - (Math.abs(lean.yaw) + Math.abs(lean.pitch)) * 0.25) * (1 + (zoom - 1) * s) +
+        shake * 0.012,
       pivot: across ? [width * (0.5 + 0.5 * s), height / 2] : [width / 2, height * (0.5 + 0.5 * s)],
       shift: across
         ? [width * (0.5 + (at - 0.5) * s), height / 2]
@@ -372,6 +397,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         seen = size;
       }
 
+      webcam.update(frame);
+      if (pointer) hovered = tileUnder(pointer.x, pointer.y);
       alone += pointer && wrecked.who >= 0 ? 0 : dt;
       if (alone >= IDLE && !idle) {
         idle = true;
@@ -409,6 +436,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
             : { x: (width - wide) / 2, y: height + gap, w: wide, h: high },
           slope: across ? [Math.tan(turn), 0] : [0, Math.tan(turn)],
           unit: layout.unit,
+          bare: values.source,
           live: webcam.live,
           hovered: pointer && !idle ? hovered : -1,
         },
@@ -418,7 +446,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       desk.lay(call, layout, rects, width, height);
       words.update(dt, rects);
 
-      webcam.update(frame);
       if (webcam.live && !met) {
         // Whoever turns a camera on gets the floor
         call.gather();

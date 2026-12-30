@@ -9,9 +9,9 @@ export const Pose = d.struct({
   right: d.vec4f,
   up: d.vec4f,
   front: d.vec4f,
-  /** Where the eyes look, in the world, and how wide they are. */
+  /** Where the eyes look, in the world. */
   gaze: d.vec4f,
-  /** How far the head leans, and how loud it is. */
+  /** How far the head leans. */
   lean: d.vec4f,
   /** A gesture of the member's own, such as raised arms, and its temper. */
   act: d.vec4f,

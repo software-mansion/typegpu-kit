@@ -23,7 +23,7 @@ const HIGH = DOWN + 2;
 /** The dimmest cell that gets a glyph. */
 const FAINT = 0.07;
 
-export const Match = d.struct({
+const Match = d.struct({
   /** The exponents that push a cell's regions apart, against its neighbours and in itself. */
   edges: d.f32,
   /** How much a cell of even light prefers the letter its speaker's sentence has there. */
@@ -198,9 +198,9 @@ export function createMatcher(
     let glyph = d.u32(0);
     for (let i = first; i < last; i++) {
       const shape = shapes.$[i];
-      const a = top - shape.top;
-      const b = middle - shape.middle;
-      const c = bottom - shape.bottom;
+      const a = top - shape.first;
+      const b = middle - shape.second;
+      const c = bottom - shape.third;
       let miss = std.dot(a, a) + std.dot(b, b) + std.dot(c, c);
       if (shape.glyph === wanted) {
         miss -= want;

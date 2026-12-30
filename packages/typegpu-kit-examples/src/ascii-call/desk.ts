@@ -71,8 +71,10 @@ const caption = (call: Call) => {
   if (call.left >= 0) return 'YOU LEFT. NOBODY NOTICED.';
   const person = call.people[call.speaker];
   if (!person) return '';
-  if (person.muted) return `${CAST[call.speaker]!.name.toUpperCase()} IS ON MUTE`;
-  if (person.since < 0) return person.line;
+  if (person.muted) {
+    const name = CAST[call.speaker]!.name.toUpperCase();
+    return `${name} ${call.speaker === YOU ? 'ARE' : 'IS'} ON MUTE`;
+  }
   return person.words.slice(0, person.said).join(' ');
 };
 
@@ -159,7 +161,7 @@ export function createDesk(root: Scope, font: Font, page: TgpuUniform<typeof Pag
       const base = layout.top * 0.64;
       signs.over(0, bare ? '' : 'Quarterly migration', [margin, base, 0], 21 * unit, PAGE.type);
       const seconds = Math.floor(call.time) + 41 * 60;
-      const clocked = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+      const clocked = `${Math.floor(seconds / 60)} min`;
       signs.over(1, bare ? '' : clocked, [width - margin, base, 0], 21 * unit, PAGE.soft, 'right');
 
       const row = ACTIONS.length * PITCH * unit;

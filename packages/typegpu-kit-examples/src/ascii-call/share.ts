@@ -20,15 +20,20 @@ export function createShare(options: {
       'use gpu';
       const uv = at * d.vec2f(0.5, -0.5) + 0.5;
       const step = 1 / poses.$[who].stage.zw;
-      let color = d.vec3f();
-      for (let i = d.u32(0); i < 4; i++) {
-        const off = (d.vec2f(d.f32(i & 1), d.f32(i >>> 1)) - 0.5) * step * 1.2;
-        color += std.textureSampleLevel(picture.$, sampler.$, uv + off, 0).rgb / 4;
+      const color = std.textureSampleLevel(picture.$, sampler.$, uv, 0).rgb;
+      let round = d.vec3f();
+      for (let i = d.u32(0); i < 8; i++) {
+        const turn = (d.f32(i) * Math.PI) / 4;
+        const beside = uv + d.vec2f(std.cos(turn), std.sin(turn)) * step * 14;
+        round += std.textureSampleLevel(picture.$, sampler.$, beside, 0).rgb / 8;
       }
       const most = std.max(color.r, color.g, color.b);
+      // What stands out of its surroundings counts for more than what is merely bright
+      const apart = std.length(color - round);
+      const lit = std.smoothstep(0.12, 0.9, most) * (0.3 + apart * 2.4);
       return Seen({
         color: d.vec4f(color / std.max(most, 0.05), 0),
-        form: d.vec4f(std.smoothstep(0.1, 0.85, most), 0, 0, 1),
+        form: d.vec4f(std.saturate(lit), 0, 0, 1),
       });
     },
     draw: (pass) => {

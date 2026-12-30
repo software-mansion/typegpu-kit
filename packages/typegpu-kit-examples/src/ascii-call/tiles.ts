@@ -41,6 +41,10 @@ export const Tile = d.struct({
   formed: d.f32,
   blown: d.f32,
   loud: d.f32,
+  /** How much of its width shows the picture the glyphs are matched to, and how much of that shows
+   * through them as blocks, on a bad connection. */
+  bare: d.f32,
+  blocks: d.f32,
   /** Where the blast came from, on the page in pixels. */
   blast: d.vec2f,
   /** Slope of the tile, as depth per pixel across and down. */
@@ -76,14 +80,14 @@ export const tileOf = (tiles: TgpuUniform<typeof Tiles>) => (instance: number) =
 };
 
 /** The column a slot shows in, as glyphs slide left and come back in on the right. */
-export const columnOf = (slot: number, slide: number, columns: number) => {
+const columnOf = (slot: number, slide: number, columns: number) => {
   'use gpu';
   const passed = d.u32(slide) % columns;
   return (slot + columns - passed) % columns;
 };
 
 /** Where a cell or a quarter of one is. */
-export const Spot = d.struct({
+const Spot = d.struct({
   /** Its top left in its tile and its size, in cells. */
   corner: d.vec2f,
   size: d.f32,

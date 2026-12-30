@@ -1,34 +1,39 @@
 // What the call does by itself while nobody touches it
 
 import type { Call } from './call.ts';
-import { BACK, BO, CAST, GERDA, OLIVE, OPENING, SOL, YOU } from './cast.ts';
+import { BACK, BO, CAST, FERN, GERDA, mutedLine, OLIVE, OPENING, SOL, YOU } from './cast.ts';
 
 interface Cue {
   readonly at: number;
-  readonly run: (call: Call) => unknown;
+  /** `loud` is whoever talks on mute this round. */
+  readonly run: (call: Call, loud: number) => unknown;
 }
 
 /** Every line the script has someone say. */
 export const SCRIPTED = [
   OPENING,
   BACK,
-  'BO, YOU ARE ON MUTE',
+  mutedLine(BO),
+  mutedLine(YOU),
   'AS I WAS SAYING',
   'I HAVE EIGHT QUESTIONS',
   'CAN YOU ALL SEE MY SCREEN?',
   'THIS COULD HAVE BEEN AN EMAIL',
 ];
 
+/** Where a round starts over from once the viewer has let go: whoever has the floor goes first. */
+const AGAIN = 24.2;
+
 /** The first eight seconds end as they began, so a clip of them loops. */
 const CUES: readonly Cue[] = [
   {
     at: 0,
-    run(call) {
+    run(call, loud) {
       call.shared = false;
       call.connect(OLIVE, 0);
-      // Whatever the viewer did to the mics, only Bo's is off
+      // Whatever the viewer did to the mics, only one is off
       CAST.forEach((_, who) => {
-        if (who !== YOU && call.people[who]!.muted !== (who === BO)) call.mute(who, who === BO);
+        if (call.people[who]!.muted !== (who === loud)) call.mute(who, who === loud);
       });
       call.mic.who = -1;
       call.cue(GERDA, OPENING);
@@ -36,35 +41,41 @@ const CUES: readonly Cue[] = [
       call.say(GERDA, OPENING);
     },
   },
-  { at: 2.6, run: (call) => call.say(GERDA, 'BO, YOU ARE ON MUTE') },
+  { at: 1.65, run: (call) => call.uncover(GERDA) },
+  { at: 2.6, run: (call, loud) => call.say(GERDA, mutedLine(loud)) },
   {
     at: 4.3,
-    run(call) {
-      call.hero = BO;
-      call.say(BO, '');
+    run(call, loud) {
+      call.hero = loud;
+      call.say(loud, '');
     },
   },
-  { at: 5.1, run: (call) => call.fumble(BO) },
+  { at: 4.8, run: (call, loud) => call.fumble(loud) },
   {
-    at: 5.7,
-    run(call) {
-      call.mute(BO, false);
-      call.say(BO, 'ROAR!');
+    at: 5.4,
+    run(call, loud) {
+      call.mute(loud, false);
+      call.say(loud, 'ROAR!');
     },
   },
+  // Sol is late, so that he goes once everyone else is back
   {
-    at: 7.2,
-    run(call) {
-      call.cue(GERDA, OPENING);
+    at: 6.5,
+    run(call, loud) {
       CAST.forEach((_, who) => {
-        if (who !== BO && who !== GERDA) call.form(who, 3.2);
+        if (who !== loud && who !== SOL && who !== FERN) call.form(who, 3);
       });
     },
   },
   {
+    at: 7.35,
+    run: (call) => call.cue(GERDA, OPENING),
+  },
+  { at: 7.55, run: (call) => call.form(SOL, 6) },
+  {
     at: 7.8,
-    run(call) {
-      call.mute(BO, true);
+    run(call, loud) {
+      call.mute(loud, true);
       call.mic.who = -1;
     },
   },
@@ -75,8 +86,9 @@ const CUES: readonly Cue[] = [
       call.say(GERDA, 'AS I WAS SAYING');
     },
   },
+  { at: 9.4, run: (call) => call.uncover(GERDA) },
   {
-    at: 11,
+    at: 11.4,
     run(call) {
       call.hero = OLIVE;
       call.say(OLIVE, 'I HAVE EIGHT QUESTIONS');
@@ -102,20 +114,18 @@ const CUES: readonly Cue[] = [
       call.say(GERDA, 'THIS COULD HAVE BEEN AN EMAIL');
     },
   },
-  { at: 24.2, run: (call) => call.hero >= 0 && call.crumble(call.hero) },
+  { at: AGAIN, run: (call) => call.hero >= 0 && call.crumble(call.hero) },
 ];
-export const ROUND = 25;
-/** Where a round starts over from once the viewer has let go: whoever has the floor goes first. */
-const AGAIN = 24.2;
+const ROUND = 25;
 
-/** Runs the cues in turn while the call is left alone. */
-export function createScript(call: Call) {
+/** Runs the cues in turn while the call is left alone. `loud` names who talks on mute. */
+export function createScript(call: Call, loud: () => number) {
   let at = 0;
   let next = 0;
   return {
     /** Moves the script on, round and round. */
     update(dt: number) {
-      while (next < CUES.length && CUES[next]!.at <= at) CUES[next++]!.run(call);
+      while (next < CUES.length && CUES[next]!.at <= at) CUES[next++]!.run(call, loud());
       at += dt;
       if (at >= ROUND) {
         at -= ROUND;

@@ -1,7 +1,7 @@
 // Your tile, when you allow the camera: its frames through the same matcher as everyone else. They
 // go from the camera to the GPU and nowhere else.
 
-import { passes, tone, type passes as Passes, type Scope } from '@typegpu/kit';
+import { passes, tone, type Scope } from '@typegpu/kit';
 import * as video from '@typegpu/kit/video';
 import { d, std, type TgpuUniform } from 'typegpu';
 import type { Camera } from '../ui.ts';
@@ -52,8 +52,8 @@ export function createWebcam(
       const light = std.saturate(here + (here - round) * 2.2);
       // The room falls away from whoever sits in the middle of it
       const focus = std.smoothstep(
-        0.96,
-        0.34,
+        1.1,
+        0.25,
         std.length((at + d.vec2f(0, 0.12)) * d.vec2f(0.95, 0.72)),
       );
       const most = std.max(color.r, std.max(color.g, color.b));
@@ -79,7 +79,7 @@ export function createWebcam(
   };
 
   return {
-    drawing: drawing as Passes.Fillable<
+    drawing: drawing as passes.Fillable<
       { position: d.v4f; at: d.v2f; who: number },
       d.Infer<typeof Seen>
     >,

@@ -58,7 +58,7 @@ export function createStage(root: Scope) {
     },
     label: 'stage',
   });
-  return { ...screen, ink: screen.ink, form: screen.form, pass };
+  return { ...screen, pass };
 }
 
 /** The corners of what is drawn of member `who`, with `at` from -1 to 1, y up. */
@@ -203,7 +203,7 @@ export function createPortrait(options: {
         light = 0.85;
       }
       // Where ink stands for shade, a lit body still keeps enough of it to be read
-      const shade = std.mix(0.34, 1, std.saturate(1.1 - light));
+      const shade = std.mix(0.24, 1, std.saturate(1.2 - light * 1.15));
       let tone = std.mix(std.saturate(light), shade, frame.w);
       if (kind === 2) {
         tone = std.mix(tone, 0.04, frame.w);

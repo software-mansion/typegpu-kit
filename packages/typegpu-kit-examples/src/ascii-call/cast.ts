@@ -12,7 +12,7 @@ import type { Inks, Sculpt } from './stage.ts';
 import { yeti } from './yeti.ts';
 
 export type Rgb = readonly [number, number, number];
-export const hex = (code: number): Rgb => [
+const hex = (code: number): Rgb => [
   ((code >> 16) & 255) / 255,
   ((code >> 8) & 255) / 255,
   (code & 255) / 255,
@@ -87,8 +87,8 @@ export const CAST: readonly Member[] = [
     sculpt: goose,
     air: still,
     flake: '.',
-    frame: [0.3, 0.1, 1.56, 1.6],
-    closeup: [0.9, 0.3, 0.86, 1],
+    frame: [0.3, 0.1, 1.56, 1.75],
+    closeup: [0.8, 0.62, 1.06, 1.15],
     joint: [0.12, 0.42, 0],
     mouth: [0, -0.04, 0.9],
     rest: 0.92,
@@ -186,7 +186,7 @@ export const CAST: readonly Member[] = [
   },
   {
     name: 'Sol',
-    status: '2.4 s behind',
+    status: '1.6 s behind',
     paper: hex(0xffc629),
     inks: [
       ink(0x5c2413),
@@ -206,7 +206,7 @@ export const CAST: readonly Member[] = [
     mouth: [0, 0.02, 0.5],
     rest: 0.2,
     turns: 0.7,
-    late: 2.4,
+    late: 1.6,
     pitch: 150,
     pace: 1.5,
     replies: ['GOOD MORNING EVERYONE', 'SORRY, GO AHEAD. NO, YOU', 'IS THIS MY SCREEN?'],
@@ -243,6 +243,8 @@ export const CAST: readonly Member[] = [
 /** What the call opens with, and what it says to whoever comes back to it. */
 export const OPENING = 'CAN YOU SEE ME?';
 export const BACK = 'OH. YOU ARE BACK.';
+/** What the host says to whoever is talking on mute: Bo, or you once your camera is on. */
+export const mutedLine = (who: number) => `${CAST[who]!.name.toUpperCase()}, YOU ARE ON MUTE`;
 
 /** Words that blow everyone else away, and words that shake the page. */
 export const ROARS = ['ROAR!', 'MUTE!'];
@@ -262,8 +264,13 @@ export function createLines() {
     { start: number; length: number; own: readonly [number, number] }
   >();
   const letters: number[] = [];
+  let sealed = false;
   return {
-    letters,
+    /** Every line's letters. No line can be added after this. */
+    seal() {
+      sealed = true;
+      return letters;
+    },
     /**
      * Where a line starts and how long it is, with a gap after it since it repeats. Its letters
      * without gaps follow, with their number in the length's upper 16 bits. `own` has a bit for
@@ -272,6 +279,7 @@ export function createLines() {
     place(line: string) {
       const known = places.get(line);
       if (known) return known;
+      if (sealed) throw new Error(`Nobody was going to say "${line}".`);
       const spaced = `${line} `;
       const closed = line.replaceAll(' ', '');
       const length = spaced.length + (closed.length << 16);
