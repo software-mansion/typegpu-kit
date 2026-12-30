@@ -110,11 +110,12 @@ export interface Grid {
   readonly rows: number;
 }
 
-/** The row and column a flight's destination starts at. */
+/** The row and column a flight's destination starts at, and the rows it takes. */
 export interface Place {
   readonly flight: Flight;
   readonly column: number;
   readonly row: number;
+  readonly lines: number;
 }
 
 /**
@@ -161,7 +162,7 @@ export function typeset(
       print(row, COLUMNS.number, flight.number);
       print(row, COLUMNS.status, status, ink);
     } else print(row + 1, NARROW.to, status, ink);
-    places.push({ flight, column: at.to, row });
+    places.push({ flight, column: at.to, row, lines: wide ? 1 : 2 });
   }
   return { flaps, places };
 }

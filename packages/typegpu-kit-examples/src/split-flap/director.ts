@@ -7,19 +7,17 @@ import { DROP, SIGN } from './hall.ts';
 import { PITCH } from './reel.ts';
 import { LASTS, type Shows } from './shows.ts';
 
-/** The clip a visitor sees with their hands off: how long the flights stay before each scene. */
-const PROGRAMME = [
-  { show: WHALE, after: 0.15 },
-  { show: PLANE, after: 3.2 },
-  { show: FACE, after: 3.2 },
-  { show: WHALE, after: 3.2 },
-] as const;
+/** What departs in turn with hands off. */
+const PROGRAMME = [WHALE, PLANE, FACE];
+/** Seconds the flights stay before the first departure, and before every other. */
+const FIRST = 0.15;
+const BETWEEN = 2.7;
 /** Seconds without a touch until the programme goes on. */
 const PATIENCE = 6;
-/** World units across the opening shot: a flight from its destination to its status. */
-const CLOSE = 39;
+/** World units across the close shot of a flight, which fits its destination. */
+const CLOSE = 16;
 /** Seconds that shot holds after a flight departs, for its row to be seen falling. */
-const HOLD = 0.8;
+const HOLD = 0.4;
 
 interface Parts {
   readonly board: SplitFlaps;
@@ -33,6 +31,9 @@ interface Parts {
 export function createDirector({ board, shows, view, surface, sound }: Parts) {
   let time = 0;
   let turn = 0;
+  let departed = false;
+  /** The scene whose flight the close shot frames. */
+  let framed = WHALE;
   let showing: number = FLIGHTS;
   let began = 0;
   let touched = -Infinity;
@@ -40,8 +41,6 @@ export function createDirector({ board, shows, view, surface, sound }: Parts) {
   /** How far the camera has pulled back, from the opening shot, 0, to the hall, 1. */
   let back = 0;
   let sign = 1;
-  /** The flight last called, which the close shot frames. */
-  let called: number = WHALE;
   let heardAt = 0;
   const pointer = { x: 0.5, y: 0.5, over: false, speed: 0, at: [0, 0] as [number, number] };
   /** The point of the board a zoom closes in on. */
@@ -70,7 +69,8 @@ export function createDirector({ board, shows, view, surface, sound }: Parts) {
     if (which !== FLIGHTS) {
       shows.start(which, time);
       board.depart(which);
-      called = which;
+      departed = true;
+      turn = PROGRAMME.indexOf(which) + 1;
     }
     showing = which;
     began = time;
@@ -78,10 +78,11 @@ export function createDirector({ board, shows, view, surface, sound }: Parts) {
     sound.call(which !== FLIGHTS);
   };
 
+  const upcoming = () => PROGRAMME[turn % PROGRAMME.length]!;
+
   /** The next scene of the programme, from the row of its flight. */
   const next = (from?: readonly [number, number]) => {
-    const { show } = PROGRAMME[turn % PROGRAMME.length]!;
-    turn++;
+    const show = upcoming();
     depart(show, from ?? spot(show));
   };
 
@@ -103,7 +104,7 @@ export function createDirector({ board, shows, view, surface, sound }: Parts) {
     const wide = columns * PITCH.x;
     const aspect = surface.width / surface.height;
     const tan = Math.tan(view.goal.fov / 2) * 2;
-    const [x, y] = spot(called);
+    const [x, y] = spot(framed);
     const far = Math.max((wide * 1.09) / (tan * aspect), (rows + DROP + SIGN.height + 10.6) / tan);
     const close = Math.min(CLOSE, wide * 1.02);
     const near = close / (tan * aspect);
@@ -115,11 +116,8 @@ export function createDirector({ board, shows, view, surface, sound }: Parts) {
     goal.distance = Math.exp(mix(Math.log(near), Math.log(far))) * zoomed;
     // A zoom keeps the point under the pointer where it is
     const closer = Math.max(1 - zoomed, 0);
-    const across = mix(close < CLOSE ? 0 : x + 12.6, 0);
-    const up = mix(
-      Math.min(y + 0.9, rows / 2 + SIGN.up + 3 - (near * tan) / 2),
-      (SIGN.up + SIGN.height / 2 - DROP) / 2 - 3.3,
-    );
+    const across = mix(x + 0.2, 0);
+    const up = mix(y - 0.4, (SIGN.up + SIGN.height / 2 - DROP) / 2 - 3.3);
     goal.target[0] = across + (focus[0] - across) * closer;
     goal.target[1] = up + (focus[1] - up) * closer;
     goal.yaw = mix(-0.16, 0.05 * Math.sin(time * 0.21)) + parallax.x * 0.16;
@@ -136,7 +134,7 @@ export function createDirector({ board, shows, view, surface, sound }: Parts) {
       showing = FLIGHTS;
       began = time;
       back = 0;
-      called = WHALE;
+      framed = upcoming();
       frameUp(0);
       view.jump();
     },
@@ -147,18 +145,18 @@ export function createDirector({ board, shows, view, surface, sound }: Parts) {
       const idle = time - touched > PATIENCE;
       const since = time - began;
       if (showing === FLIGHTS) {
-        const { after } = PROGRAMME[turn % PROGRAMME.length]!;
-        if (idle && since > after) next();
+        if (idle && since > (departed ? BETWEEN : FIRST)) next();
       } else if (since > LASTS[showing]!) {
         if (showing === FACE) depart(FLIGHTS, [0, 0]);
         showing = FLIGHTS;
         began = time;
+        framed = upcoming();
       }
 
       let pulling = 0;
-      if (showing !== FLIGHTS) pulling = since > HOLD ? 1 / 1.4 : 0;
+      if (showing !== FLIGHTS) pulling = since > HOLD ? 1 / 1.7 : 0;
       else if (!idle) pulling = 1 / 1.4;
-      else if (since > 0.6) pulling = -1 / 1.9;
+      else if (since > 0.4) pulling = -1 / 2;
       back = Math.min(Math.max(back + dt * pulling, 0), 1);
       if (idle) zoomed += (1 - zoomed) * Math.min(dt * 1.5, 1);
       frameUp(dt);
@@ -215,7 +213,9 @@ export function createDirector({ board, shows, view, surface, sound }: Parts) {
       const at = onBoard(x, y);
       const { columns, rows } = board.grid;
       const row = rows / 2 - at[1];
-      const near = board.places.find((place) => Math.abs(place.row + 0.5 - row) < 1);
+      const near = board.places.find(
+        (place) => row > place.row - 0.5 && row < place.row + place.lines + 0.5,
+      );
       const inside = Math.abs(at[0]) < (columns * PITCH.x) / 2;
       const show = showing === FLIGHTS && inside ? near?.flight.show : undefined;
       if (show === undefined) next(at);

@@ -77,7 +77,7 @@ const planeAt = (p: d.v3f) => {
 const swimming = (x: number) => {
   'use gpu';
   const back = std.saturate((0.8 - x) / 4);
-  return std.sin(x * 0.75 + staging.$.seconds * 1.6) * back * back * 0.95 + back * 0.12;
+  return std.sin(x * 0.75 + staging.$.seconds * 1.15) * back * back * 0.8 + back * 0.12;
 };
 
 /** The whale, its head along +z, about 8 long. */
@@ -124,7 +124,7 @@ const whaleAt = (point: d.v3f) => {
 };
 
 const EYES = d.vec3f(0.74, 0.3, 1.28);
-const EYEBALL = 0.54;
+const EYEBALL = 0.5;
 
 /** Its hair, a mop from the brow to behind the ears. */
 const hairAt = (p: d.v3f) => {
@@ -181,7 +181,7 @@ const faceAt = (p: d.v3f) => {
     0.4,
   );
   const shoulders = ellipsoid(
-    d.vec3f(p.x, std.max(p.y + 4.75, 0), p.z + 0.9),
+    d.vec3f(p.x, std.max(p.y + 4.5, 0), p.z + 0.9),
     d.vec3f(3.9, 1.9, 1.5),
   );
   shape = opSmoothUnion(shape, shoulders, 0.5);
@@ -269,23 +269,25 @@ const paintFace = (p: d.v3f) => {
     const look = std.normalize(d.vec3f(staging.$.look * d.vec2f(0.7, 0.55), 1));
     const off = std.length(std.normalize(eye) - look);
     if (std.length(eye / EYEBALL - look - d.vec3f(-0.14, 0.16, 0)) < 0.13) return d.vec3f(1, 0, 1);
-    if (off < 0.52) return d.vec3f(0, 0, 0);
+    if (off < 0.44) return d.vec3f(0, 0, 0);
     return d.vec3f(1, 0, 1);
   }
-  if (std.length(eye) < EYEBALL + 0.12) return d.vec3f(0.12, 0, 0);
+  if (std.length(eye) < EYEBALL + 0.09) return d.vec3f(0.12, 0, 0);
   // Brows and lips
   if (s.y > 1.02 && s.y < 1.32 && s.z > 1.1 && s.x > 0.22 && s.x < 1.25) return d.vec3f(0.03, 0, 0);
   if (s.z > 1 && s.x < 0.78 && std.abs(s.y + 1.27) < 0.4) {
-    if (std.abs(s.y + 1.27) < 0.065) return d.vec3f(0);
+    if (std.abs(s.y + 1.27) < 0.13 - s.x * 0.06) return d.vec3f(0);
     const lips = std.length(d.vec2f(s.x / 0.66, (s.y + 1.27) / 0.33));
     if (lips < 1) return d.vec3f(1, 0, 0.12);
   }
   // A dark jacket over a pale collar
-  if (s.y < -2.75 - s.x * 0.12) {
-    return d.vec3f(std.select(d.f32(0.1), d.f32(0.9), s.x < 1.15 + (s.y + 2.75) * 0.55), 0, 0);
+  if (s.y < -2.65 - s.x * 0.12) {
+    return d.vec3f(std.select(d.f32(0.1), d.f32(0.9), s.x < 1.15 + (s.y + 2.65) * 0.55), 0, 0);
   }
   if (hairAt(p) < 0.012) {
-    return d.vec3f(0.5 + 0.5 * std.smoothstep(-0.3, 0.5, std.sin(p.x * 6 + p.y * 2)), 1, 0.12);
+    // Locks combed over from a parting
+    const lock = std.sin((p.x + 0.7) * 4 + p.y * 3.4 + std.sin(p.y * 2.3) * 0.8);
+    return d.vec3f(0.3 + 0.7 * std.smoothstep(-0.5, 0.6, lock), 1, 0);
   }
   return d.vec3f(0.36, 0, 0);
 };
@@ -295,62 +297,55 @@ const KEY = d.vec3f(-0.48, 0.62, 0.62);
 const RIM = d.vec3f(0.7, 0.35, -0.62);
 
 /** Seconds each scene lasts. */
-export const LASTS = [0, 8, 9.5, 11] as const;
-/** Seconds into its scene the whale blows. */
-const BLOWS = 3.1;
+export const LASTS = [0, 8, 7.6, 11] as const;
+/** Seconds into its scene the whale blows, and the drops it blows. */
+const BLOWS = 2.3;
+const DROPS = 40;
 
-/** Where the subject is, which way its nose points, its bank and its size, `t` seconds in. */
-function posed(which: number, t: number, gaze: d.v2f) {
+/**
+ * Where the subject is, which way its nose points, its bank and its size, `t` seconds in. On a
+ * `tall` board it is larger and travels steeply, along the longer side.
+ */
+function posed(which: number, t: number, tall: boolean) {
   if (which === PLANE) {
-    // It takes off across the board, hangs a moment as it banks, and climbs away
+    // It takes off across the board, hangs a while as it banks, and climbs away
     const s = t / LASTS[PLANE];
-    const coming = (1 - Math.min(s / 0.36, 1)) ** 2;
-    const going = Math.max(s - 0.56, 0) ** 2;
+    const coming = (1 - Math.min(s / 0.3, 1)) ** 2;
+    const going = Math.max(s - 0.7, 0) ** 2;
+    const climb = tall ? 0.75 : 0.2;
     return {
       at: [
-        0.9 - s * 1.3 + coming * 15 - going * 85,
-        -0.5 + s * 0.6 - coming * 5 + going * 34,
+        0.8 - s * 1.1 + coming * 15 - going * 190,
+        -0.5 + s * 0.6 - coming * (tall ? 12 : 5) + going * (tall ? 150 : 76),
         -2.5,
       ],
-      nose: [-1, 0.2 + going * 1.6, 0.34],
-      bank: 0.34 + 0.16 * Math.sin(s * 6),
-      scale: 1.25,
+      nose: [-1, climb + going * 1.6, 0.34],
+      bank: 0.34 + 0.2 * Math.sin(s * 6),
+      scale: tall ? 1.5 : 1.25,
     };
   }
   if (which === WHALE) {
-    const gone = Math.max(t - 5.4, 0);
+    const gone = Math.max(t - 5.4, 0) ** 2;
+    const steep = tall ? 0.85 : 0;
     return {
-      at: [0.75 - t * 0.12 - gone * gone * 0.75, -0.6 + Math.sin(t * 0.7) * 0.12, -1.6],
-      nose: [-1, 0.06 * Math.cos(t * 0.8), 0.46 + 0.14 * Math.sin(t * 0.6)],
+      at: [
+        0.7 - t * 0.12 - gone * 1.3,
+        (tall ? -1.4 : -0.55) + Math.sin(t * 0.7) * 0.1 + gone * steep * 1.3,
+        -1.6,
+      ],
+      nose: [-1, steep + 0.06 * Math.cos(t * 0.8), 0.46 + 0.12 * Math.sin(t * 0.6)],
       bank: -0.14 + 0.1 * Math.sin(t * 0.7),
-      scale: 1.4,
+      scale: tall ? 1.55 : 1.3,
     };
   }
   return {
-    at: [0, -0.3, -0.9],
-    nose: [gaze.x * 0.13, gaze.y * 0.07, 1],
-    bank: 0.02 * gaze.x,
-    scale: 1.28,
+    at: [0, tall ? 1 : 0.22, -0.9],
+    // Its head keeps still, for the reels to settle: only the eyes and brows move
+    nose: [0.09, -0.02, 1],
+    bank: 0.03,
+    scale: tall ? 1.6 : 1.12,
   };
 }
-
-/** The whale's breath at a point of the plane it blows in, as bright amber drops. */
-const spoutAt = (point: d.v3f, which: number) => {
-  'use gpu';
-  const age = staging.$.spout.w;
-  if (which !== WHALE || age < 0 || age > 3.4) return d.vec4f();
-  const at = point.xy - staging.$.spout.xy;
-  // It shoots up, spreads into two plumes and drifts off
-  const top = 2.5 * (1 - std.exp(age * -3.2));
-  const foot = std.max(age - 2.1, 0) * 2;
-  const rise = std.saturate(at.y / 2.5);
-  const apart = std.abs(std.abs(at.x) - 0.62 * rise * rise) / (0.09 + 0.42 * rise);
-  const column = std.smoothstep(1, 0.35, apart) * std.smoothstep(foot - 0.05, foot + 0.5, at.y);
-  const drops = 0.62 + 0.38 * std.sin(at.y * 8 - age * 17 + std.sin(at.x * 9) * 2);
-  const light = column * drops * std.step(0, at.y) * std.smoothstep(top, top - 0.3, at.y);
-  if (light < 0.1) return d.vec4f();
-  return d.vec4f(std.saturate(light * 1.2), 1, 1, 1);
-};
 
 export type Shows = ReturnType<typeof createShows>;
 
@@ -389,6 +384,46 @@ export function createShows(
   const look = d.vec2f();
   const since = [0, 0, 0, 0];
 
+  /** How each drop of the whale's breath leaves: its velocity, when, and its radius. */
+  const drops = root.createReadonly(
+    d.arrayOf(d.vec4f, DROPS),
+    Array.from({ length: DROPS }, (_, k) => {
+      // Spread evenly by the golden ratio, with the highest in the middle
+      const aside = ((k * 0.618) % 1) * 2 - 1;
+      const kick = 0.72 + 0.28 * ((k * 0.755) % 1);
+      const high = 4.7 * kick * (1 - 0.3 * aside * aside);
+      return d.vec4f(aside * 2.3, high, (k / DROPS) * 1.2, 0.13 + 0.08 * ((k * 0.57) % 1));
+    }),
+  );
+
+  /** The whale's breath at a point of the plane it blows in: a jet that rains back as amber drops. */
+  const breathAt = (point: d.v3f, which: number) => {
+    'use gpu';
+    const age = staging.$.spout.w;
+    if (which !== WHALE || age < 0 || age > 5) return d.vec4f();
+    const at = point.xy - staging.$.spout.xy;
+    const top = 2.6 * std.saturate(age * 3);
+    const foot = std.max(age - 1.2, 0) * 3;
+    let light =
+      std.smoothstep(0.17 + at.y * 0.07, 0.06, std.abs(at.x)) *
+      std.step(0, at.y) *
+      std.step(foot, at.y) *
+      std.step(at.y, top);
+    for (let k = 0; k < DROPS; k++) {
+      const drop = drops.$[k];
+      const t = age - drop.z;
+      if (t > 0) {
+        const now = drop.xy * t - d.vec2f(0, 1.65 * t * t);
+        const along = drop.xy - d.vec2f(0, 3.3 * t);
+        const back = std.saturate(std.dot(at - now, along) / std.dot(along, along) + 0.22) - 0.22;
+        const apart = std.length(at - now - along * std.min(back, 0));
+        light = std.max(light, std.smoothstep(drop.w * 1.3, drop.w * 0.5, apart));
+      }
+    }
+    if (light < 0.15) return d.vec4f();
+    return d.vec4f(light, 1, 1, 1);
+  };
+
   const march = tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })(({ uv }) => {
     'use gpu';
     const at = d.vec2u(uv * d.vec2f(staging.$.grid));
@@ -404,7 +439,7 @@ export function createShows(
     const reach = 8 * scale;
     const towards = std.dot(middle - origin, ray);
     const beside = std.length(origin + ray * towards - middle);
-    const blown = spoutAt(origin + ray * ((staging.$.spout.z - EYE) / ray.z), which);
+    const blown = breathAt(origin + ray * ((staging.$.spout.z - EYE) / ray.z), which);
     if (beside > reach) return blown;
 
     let far = std.max(towards - reach, 0.05);
@@ -423,7 +458,7 @@ export function createShows(
     // A dark margin keeps the timetable off the silhouette
     if (!hit) {
       if (blown.z > 0) return blown;
-      return d.vec4f(0, 0, std.step(closest, 0.034), 1);
+      return d.vec4f(0, 0, std.step(closest, 0.06), 1);
     }
 
     const p = toLocal(origin + ray * far, which);
@@ -463,7 +498,7 @@ export function createShows(
       const high = Math.max(HALF, LEAST_WIDE / aspect);
       for (const which of [PLANE, WHALE, FACE]) {
         const t = frame.time - since[which]! + LEAD;
-        const { at, nose, bank, scale } = posed(which, t, look);
+        const { at, nose, bank, scale } = posed(which, t, aspect < 1);
         const pose = poses[which]!;
         pose.at = d.vec3f(at[0]!, at[1]!, at[2]!);
         pose.scale = scale;

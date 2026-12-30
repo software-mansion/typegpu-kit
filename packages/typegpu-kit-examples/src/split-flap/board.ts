@@ -14,7 +14,7 @@ export const TILE = d.vec2u(REGIONS.x * TEXELS, REGIONS.y * TEXELS);
 /** Waves under way at once, the oldest replaced first. */
 const WAVES = 4;
 /** Radians a draught lifts a card before it tips over the hinge. */
-const TIPPING = 0.85;
+const TIPPING = 0.95;
 
 /** One module: its reel's place, the flap that falls and what the module is showing. */
 export const Module = d.struct({
@@ -244,31 +244,28 @@ export function createBoard(
     }
 
     // The draught presses on cards near the pointer, in gusts, until they tip over
-    const near = (middle - board.$.breath) / 3.4;
+    const near = (middle - board.$.breath) / 4.4;
     const gust = board.$.breathing * std.exp(-std.dot(near, near));
-    m.lift += (gust * (0.5 + randf.sample()) * 1.5 - m.lift) * std.saturate(dt * 14);
+    m.lift += (gust * (0.85 + 0.3 * quirk) - m.lift) * std.saturate(dt * 14);
     if (m.lift > TIPPING && m.stir < 1) {
-      m.stir = 1 + std.floor(randf.sample() * 3);
+      m.stir = 1;
     }
 
     // What to show: the scene where it is, the timetable everywhere else
-    m.goal = words.$[index];
-    let scenic = false;
-    if (m.show !== FLIGHTS) {
-      const match = matched(index, m.flap);
+    if (swept) {
+      // The scene it now takes part in is drawn behind it from the next frame. The wave rattles
+      // what is written until then, and turns some of the rest
+      m.rest = 0;
+      if (reel.inkOf(m.goal) === 0 && randf.sample() < 0.6) m.stir = std.max(m.stir, 1);
+    } else {
+      let match = d.i32(-1);
+      if (m.show !== FLIGHTS) match = matched(index, m.flap);
       if (match >= 0) {
         m.goal = d.u32(match);
-        scenic = true;
-      }
-    }
-    // Any of the reel's blanks will do where nothing is written
-    if (!scenic && reel.inkOf(m.goal) === 0) m.goal = nextBlank(m.flap);
-    if (swept) {
-      // A wave rattles what is written and whirls the rest
-      if (scenic || reel.inkOf(m.goal) === 0) {
-        m.stir = std.max(m.stir, 1 + std.floor(randf.sample() * 6));
       } else {
-        m.rest = 0;
+        m.goal = words.$[index];
+        // Any of the reel's blanks will do where nothing is written
+        if (reel.inkOf(m.goal) === 0) m.goal = nextBlank(m.flap);
       }
     }
 
@@ -293,8 +290,8 @@ export function createBoard(
     }
     modules.$[index] = Module(m);
 
-    const ink = reel.inkOf(m.flap);
-    const tone = std.select(d.vec3f(0.95, 0.8, 0.56), d.vec3f(1, 0.42, 0.04), ink === 2);
+    const ink = std.max(reel.inkOf(m.flap), reel.inkOf(m.goal));
+    const tone = std.select(d.vec3f(0.95, 0.8, 0.56), d.vec3f(1.5, 0.63, 0.06), ink === 2);
     std.textureStore(
       glowWrite.$,
       d.vec2u(index % size.x, std.intdiv(index, size.x)),
@@ -377,7 +374,7 @@ export function createBoard(
         const age = (ages[i]! += dt);
         wave.before = wave.front;
         // It leaves slowly and runs away
-        wave.front = 10 * age + 15 * age * age;
+        wave.front = 5 * age + 21 * age * age;
         if (wave.before > 400) Object.assign(wave, still());
       }
       board.write({

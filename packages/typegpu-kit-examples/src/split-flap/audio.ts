@@ -1,21 +1,20 @@
 /** Most single clacks started a second. Denser clatter comes from the bed. */
 const SINGLES = 540;
 /** Seconds of the bed's loop, and the clacks a second mixed into it. */
-const BED = 2.6;
-const DENSITY = 1400;
+const BED = 2;
+const DENSITY = 1000;
 /** Falls a second at which the bed is at full level. */
 const ROAR = 42_000;
 const VARIANTS = 12;
 
 export type Sound = ReturnType<typeof createSound>;
 
-/** Adds one flap's clack to `into` from sample `start`: a slap of plastic and a knock behind it. */
-function clack(into: Float32Array, start: number, rate: number, level: number) {
+/** Fills `into` with one flap's clack: a slap of plastic and a knock behind it. */
+function clack(into: Float32Array, rate: number) {
   const pitch = 1500 + Math.random() * 1700;
   const knock = 260 + Math.random() * 160;
-  const length = Math.floor(rate * 0.035);
   let held = 0;
-  for (let i = 0; i < length; i++) {
+  for (let i = 0; i < into.length; i++) {
     const t = i / rate;
     const attack = Math.min(t / 0.0006, 1);
     const white = Math.random() * 2 - 1;
@@ -23,8 +22,7 @@ function clack(into: Float32Array, start: number, rate: number, level: number) {
     const slap = (white - held) * Math.exp(-t / 0.0022) * 0.8;
     const ring = Math.sin(t * pitch * Math.PI * 2) * Math.exp(-t / 0.0045) * 0.35;
     const low = Math.sin(t * knock * Math.PI * 2) * Math.exp(-t / 0.009) * 0.4;
-    const at = (start + i) % into.length;
-    into[at] = into[at]! + (slap + ring + low) * attack * level;
+    into[i] = (slap + ring + low) * attack;
   }
 }
 
@@ -36,11 +34,18 @@ function open(context: AudioContext) {
     return made;
   };
   const clacks = Array.from({ length: VARIANTS }, () =>
-    buffer(0.04, 1, (data) => clack(data, 0, rate, 1)),
+    buffer(0.035, 1, (data) => clack(data, rate)),
   );
+  const heard = clacks.map((one) => one.getChannelData(0));
   const roar = buffer(BED, 2, (data) => {
     for (let k = 0; k < BED * DENSITY; k++) {
-      clack(data, Math.floor(Math.random() * data.length), rate, 0.05 + 0.13 * Math.random() ** 2);
+      const one = heard[k % VARIANTS]!;
+      const start = Math.floor(Math.random() * data.length);
+      const loud = 0.05 + 0.13 * Math.random() ** 2;
+      for (let i = 0; i < one.length; i++) {
+        const at = (start + i) % data.length;
+        data[at] = data[at]! + one[i]! * loud;
+      }
     }
   });
   // A stone hall: noise that dies away over two seconds and loses its top first
@@ -96,10 +101,10 @@ export function createSound() {
 
     /** Starts the sound, from a touch, as browsers require. */
     wake() {
-      if (typeof AudioContext === 'undefined') return;
+      if (muted || typeof AudioContext === 'undefined') return;
       if (!on) {
         on = open(new AudioContext());
-        on.master.gain.value = muted ? 0 : 0.8;
+        on.master.gain.value = 0.8;
       }
       if (on.context.state === 'suspended') void on.context.resume();
     },

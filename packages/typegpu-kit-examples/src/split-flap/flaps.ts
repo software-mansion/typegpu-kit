@@ -143,8 +143,12 @@ export function createFlaps(
     'use gpu';
     randf.seed2(d.vec2f(d.f32(flap) * 0.13, half));
     const worn = 0.75 + 0.5 * randf.sample();
-    const ink = std.mix(reel.coverage(flap, at, pixel), 0.13, blur);
-    const amber = called && reel.inkOf(flap) === 2 && blur < 0.3;
+    const ink = std.mix(
+      reel.coverage(flap, at, pixel),
+      std.select(d.f32(0.13), d.f32(0.36), called),
+      blur,
+    );
+    const amber = called && (reel.inkOf(flap) === 2 || blur > 0.3);
     const tone = std.select(CREAM_INK, AMBER_INK, amber);
     return std.mix(CARDBOARD * worn, tone * (0.88 + 0.12 * worn), ink);
   };
@@ -171,7 +175,7 @@ export function createFlaps(
 
       // An open shutter smears the flaps of a reel with far to go
       const ahead = std.max(d.f32((m.goal + FLAPS - m.flap) % FLAPS), m.stir);
-      // An amber flap that only passes by is over before it is seen
+      // An amber flap that only passes by is over before it is seen, unless more follow
       const called = reel.inkOf(m.goal) === 2;
       const blur = std.smoothstep(1.5, 5, ahead) * std.mix(0.85, 0.6, fine);
 
@@ -200,7 +204,10 @@ export function createFlaps(
       }
 
       // The module's face: the frame, and the two cards at rest in it
-      const at = v.at;
+      randf.seed2(d.vec2f(d.f32(v.which) * 0.031, 0.71));
+      const own = d.vec3f(randf.sample(), randf.sample(), randf.sample());
+      // No two were hung quite alike
+      const at = v.at + d.vec2f(own.x - 0.5, own.y - 0.5) * 0.014 * fine;
       const upper = at.y > 0;
       const q = std.abs(at) - CARD;
       const outside = std.max(q.x, q.y);
@@ -216,7 +223,11 @@ export function createFlaps(
         std.saturate(1.12 - at.y * 0.7),
         upper,
       );
-      let light = std.mix(d.f32(0.86), under, 0.35 + 0.65 * fine);
+      let light = std.mix(d.f32(0.86), under, 0.35 + 0.65 * fine) * (0.8 + 0.4 * own.z);
+      // Handling has worn the corners and edges of the cards
+      randf.seed2(std.floor(at * 34) * 0.07 + own.xy);
+      const rubbed = std.smoothstep(-0.035, -0.004, outside) * randf.sample() * fine;
+      surface += d.vec3f(0.05, 0.047, 0.04) * rubbed * (0.3 + own.x);
       // The falling card's shadow, in this module and from the one above
       const slope = LAMP.y / LAMP.z;
       const tip = CARD.y * (std.cos(v.angle) - std.sin(v.angle) * slope);
