@@ -84,7 +84,10 @@ export function createAudio() {
   return {
     /** Starts the sound; call it while a press or a stroke is handled. */
     wake() {
-      if (context || !on || typeof AudioContext === 'undefined') return;
+      if (!on || typeof AudioContext === 'undefined') return;
+      // Only a press may start it, and a stroke may come first
+      if (context?.state === 'suspended') void context.resume();
+      if (context) return;
       context = new AudioContext();
       void context.resume();
       const limiter = new DynamicsCompressorNode(context, {

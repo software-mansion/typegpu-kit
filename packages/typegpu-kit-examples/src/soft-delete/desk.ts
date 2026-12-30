@@ -1,6 +1,7 @@
-import { Body, FREE, HIDDEN, Order, PARKED, type Fleet } from './canopy.ts';
+import { Body, FREE, HIDDEN, Order, PARKED, REST, type Fleet } from './canopy.ts';
 import type { createCards } from './cards.ts';
 import { CELLS, COWARD, type Entry } from './files.ts';
+import { BIN } from './ground.ts';
 import { cellAt, COLUMNS, ICON, ROWS } from './layout.ts';
 import type { createWindow } from './window.ts';
 import { d } from 'typegpu';
@@ -15,6 +16,8 @@ const FOLDING = 0.75;
 const PACKING = 0.1;
 /** Seconds that a file from further down the list takes to come up in an empty cell. */
 const RISING = 0.3;
+/** Files in the air that all aim for the bin; a larger crowd lands round it. */
+const FEW = 3;
 
 interface File {
   place: 'window' | 'hand' | 'air' | 'back';
@@ -23,6 +26,7 @@ interface File {
   openAt: number;
   /** When it started back, and from where. */
   since: number;
+  turned: boolean;
   start: Vec3;
   /** When its canopy was folded away. */
   foldedAt: number;
@@ -33,6 +37,8 @@ interface File {
   choose: boolean;
   kick: Vec3;
   spin: readonly [number, number];
+  /** Where on the ground it steers: the bin, or its own place in a crowd. */
+  goal: readonly [number, number];
 }
 
 const ease = (t: number) => t * t * (3 - 2 * t);
@@ -53,6 +59,7 @@ export function createDesk(
     fallAt: Infinity,
     openAt: Infinity,
     since: -9,
+    turned: false,
     start: [0, 0, 0],
     foldedAt: -9,
     open: false,
@@ -62,6 +69,7 @@ export function createDesk(
     choose: false,
     kick: [0, 0, 0],
     spin: [0, 0],
+    goal: [BIN.x, BIN.z],
   }));
   const homes = entries.map((_, i) => cellAt(i));
   const orders = entries.map(() => Order());
@@ -77,6 +85,13 @@ export function createDesk(
   /** How frightened the one that will not jump is, and where it has been pushed to. */
   const coward = { fear: 0, goal: 0, x: 0, look: [0, -1] as [number, number] };
 
+  const count = () => files.reduce((sum, { place }) => sum + (place === 'air' ? 1 : 0), 0);
+  /** Files in the air and those about to fall. */
+  const crowd = () =>
+    files.reduce(
+      (sum, { place, fallAt }) => sum + (place === 'air' || fallAt < Infinity ? 1 : 0),
+      0,
+    );
   const fall = (
     i: number,
     kick: Vec3,
@@ -84,6 +99,7 @@ export function createDesk(
     delay = entries[i]!.delay,
   ) => {
     const file = files[i]!;
+    file.goal = crowd() > FEW ? entries[i]!.target : [BIN.x, BIN.z];
     file.place = 'air';
     file.fallAt = Infinity;
     file.openAt = file.open ? time : time + delay;
@@ -91,16 +107,20 @@ export function createDesk(
     file.spin = spin;
     file.choose = false;
   };
+  /** Starts a file's way back from where it is now. */
+  const turn = (i: number) => {
+    const at = seen?.[i];
+    const home = homes[i]!;
+    files[i]!.start = at
+      ? ([0, 1, 2].map((k) => (at.at[0]![k]! + at.at[1]![k]!) / 2 - (k === 1 ? 0.8 : 0)) as Vec3)
+      : [home[0] + 6, home[1] - 12, home[2] - 9];
+  };
   const back = (i: number, wait = 0) => {
     const file = files[i]!;
     if (file.place === 'window') return;
-    const at = seen?.[i];
-    const home = homes[i]!;
-    file.start = at
-      ? ([0, 1, 2].map((k) => (at.at[0]![k]! + at.at[1]![k]!) / 2 - (k === 1 ? 0.8 : 0)) as Vec3)
-      : [home[0] + 6, home[1] - 12, home[2] - 9];
     file.place = 'back';
     file.since = time + wait;
+    file.turned = false;
     file.choose = false;
   };
 
@@ -118,13 +138,10 @@ export function createDesk(
     },
     /** Files that are not in the window. */
     get out() {
-      return files.reduce((sum, { place }) => sum + (place === 'air' ? 1 : 0), 0);
+      return count();
     },
     get inside() {
-      return files.reduce(
-        (sum, { place, fallAt }) => sum + (place === 'window' && fallAt === Infinity ? 1 : 0),
-        0,
-      );
+      return files.reduce((sum, { place }) => sum + (place === 'window' ? 1 : 0), 0);
     },
     fall,
     back,
@@ -149,7 +166,8 @@ export function createDesk(
       const chosen = files.flatMap((file, i) =>
         file.choose && file.place === 'window' ? [i] : [],
       );
-      if (chosen.length === 0) return 0;
+      const shy = files[COWARD]!.choose && files[COWARD]!.place === 'window';
+      if (chosen.length === 0) return { chosen, shy };
       const all = chosen.length > CELLS / 2;
       const drop = (i: number, wait: number) => {
         const file = files[i]!;
@@ -158,7 +176,7 @@ export function createDesk(
         file.spin = [-1.2 - random() * 2.4, (random() - 0.5) * 2.4];
       };
       for (const i of chosen) {
-        if (i === COWARD && all) {
+        if (i === COWARD) {
           coward.fear = 0.01;
           files[i]!.choose = false;
           continue;
@@ -173,23 +191,34 @@ export function createDesk(
           drop(i, 1.15 + (ROWS - 1 - row) * 0.25 + random() * 1.3);
         }
       }
-      return chosen.length;
+      const more = all
+        ? files.flatMap((file, i) => (i >= CELLS && file.fallAt < Infinity ? [i] : []))
+        : [];
+      return { chosen: [...chosen.filter((i) => i !== COWARD), ...more], shy };
     },
     undo() {
       coward.goal = 0;
       coward.fear = 0;
-      for (const [i, { place }] of files.entries()) {
+      for (const [i, file] of files.entries()) {
+        file.fallAt = Infinity;
+        file.choose = false;
+        const { place } = file;
         if (place === 'air' || place === 'hand') back(i, (i % CELLS) * 0.012 + random() * 0.2);
       }
     },
-    /** Moves everything on by `dt` seconds and returns how many canopies are out. */
-    update(dt: number) {
+    /**
+     * Moves everything on by `dt` seconds and returns how many canopies are out, and how many of
+     * them move. One that has lain on the ground for a while rests unless it is `windy`.
+     */
+    update(dt: number, windy: boolean) {
       time += dt;
       const settle = (rate: number) => 1 - Math.exp(-dt * rate);
       if (coward.fear > 0) coward.fear = Math.min(coward.fear + dt * 1.6, 1);
       coward.x += (coward.goal - coward.x) * settle(16);
 
-      let count = 0;
+      let shown = 0;
+      const awake: number[] = [];
+      const asleep: number[] = [];
       for (const [i, file] of files.entries()) {
         const entry = entries[i]!;
         const home = homes[i]!;
@@ -205,6 +234,10 @@ export function createDesk(
           size = ICON * ease(clamp((time - file.fallAt + RISING + 0.15) / RISING));
         }
         if (file.place === 'back') {
+          if (!file.turned && time >= file.since) {
+            turn(i);
+            file.turned = true;
+          }
           const t = clamp(
             (time - file.since) /
               (RETURN +
@@ -255,12 +288,12 @@ export function createDesk(
         order.kick = d.vec3f(...file.kick);
         order.spin = d.vec2f(...file.spin);
         order.open = file.open ? 1 : 0;
-        order.goal = d.vec2f(...entry.target);
+        order.goal = d.vec2f(...file.goal);
         order.mass = entry.mass;
         order.size = entry.size;
         order.scale = file.scale;
         if (file.open || file.openAt - time < PACKING || time - file.foldedAt < FOLDING) {
-          live[count++] = i;
+          (!windy && (seen?.[i]?.landed ?? 0) > REST ? asleep : awake).push(i);
         }
         moods[i]!.x = file.shine;
         if (i === COWARD) {
@@ -276,11 +309,12 @@ export function createDesk(
         cell.x = file.chosen;
         cell.y = Math.max(here, more?.place === 'window' ? more.scale / ICON : 0, 0);
       }
+      for (const list of [awake, asleep]) for (const i of list) live[shown++] = i;
       fleet.orders.write(orders);
       fleet.live.write(live);
       cards.moods.write(moods);
       panel.desk.write({ ...pressed, cells });
-      return count;
+      return { awake: awake.length, shown };
     },
   };
 }

@@ -18,13 +18,13 @@ import { d } from 'typegpu';
 import type { Settings } from '../settings.ts';
 import { createAudio } from './audio.ts';
 import { createBin } from './bin.ts';
-import { Air, STEP } from './canopy.ts';
+import { Air, STEP, WAKE } from './canopy.ts';
 import { createCards } from './cards.ts';
 import { createDesk } from './desk.ts';
 import { createDust } from './dust.ts';
-import { createFiles, HERO } from './files.ts';
+import { COWARD, createFiles } from './files.ts';
 import { BIN } from './ground.ts';
-import { createHands } from './hands.ts';
+import { createHands, GUST } from './hands.ts';
 import { createLand } from './land.ts';
 import type { ButtonName } from './layout.ts';
 import { createNylon } from './nylon.ts';
@@ -45,6 +45,8 @@ const FOV = 0.87;
 const PATIENCE = 9;
 /** Radians a second the hardest knock turns the view with. */
 const KNOCK = 0.3;
+/** Seconds a lone canopy's snap is held for. */
+const HOLD = 0.06;
 
 export interface SceneOptions {
   readonly font: Baked;
@@ -124,7 +126,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     glow,
     settings: { vignette: 0.2, glowIntensity: 0.14, exposure: 0.72 },
   });
-  const bodies = readback.create(root, fleet.bodies);
+  const bodies = readback.create(root, fleet.bodies, { hz: 30 });
   await root.compile();
 
   const random = mulberry32.create(4);
@@ -151,30 +153,46 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   };
   /** How hard the picture is knocked, which dies away. */
   let jolt = 0;
+  /** Seconds that time nearly stands still for, at the snap of a lone canopy. */
+  let held = 0;
   const report = createReport(entries.length, {
-    opened(file, at, strength) {
+    opened(_, at, strength) {
       audio.snap(panOf(at), strength);
-      if (file === HERO && desk.out < 3) jolt = 1;
+      if (desk.out > 2) return;
+      jolt = 1;
+      held = HOLD;
     },
     landed(file, at, strength) {
       const { mass } = entries[file]!;
       const inBin = Math.hypot(at[0]! - BIN.x, at[2]! - BIN.z) < BIN.rim;
       audio.land(panOf(at), mass, strength, inBin);
-      if (mass > 5) jolt = 1.6 * strength;
+      if (mass < 5) return;
+      jolt = 1.8 * strength;
+      overlay.say(`Hard deleted ${entries[file]!.name}`);
     },
   });
 
   const down = { all: 0, bin: 0 };
   let untouched = 0;
+  /** Tells of a delete by the only file's name, or by how many there were. */
+  const tell = (files: readonly number[]) => {
+    const what = files.length === 1 ? entries[files[0]!]!.name : `${files.length} files`;
+    overlay.say(`Soft deleted ${what}`);
+  };
+  const undo = () => {
+    const { out } = desk;
+    desk.undo();
+    audio.recall();
+    overlay.say(`Restored ${out} ${out === 1 ? 'file' : 'files'}`);
+  };
   const push = (name: ButtonName) => {
     down[name] = 0.16;
     audio.click();
-    if (name === 'all') {
-      desk.chooseAll();
-    } else if (desk.discard() === 0 && desk.out > 0) {
-      desk.undo();
-      audio.recall();
-    }
+    if (name === 'all') return desk.chooseAll();
+    const { chosen, shy } = desk.discard();
+    if (chosen.length > 0) tell(chosen);
+    else if (shy) overlay.say(`${entries[COWARD]!.name} would rather not`);
+    else if (desk.out > 0) undo();
   };
   const hands = createHands(view, desk, fleet, {
     touch() {
@@ -184,9 +202,18 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     },
     push,
     pick: () => audio.rustle(),
-    drop: () => audio.rustle(0.2),
+    drop(file) {
+      audio.rustle(0.2);
+      tell([file]);
+    },
   });
-  const story = createStory(view, desk, hands, push);
+  const story = createStory(view, desk, hands, {
+    push,
+    undo() {
+      down.bin = 0.16;
+      undo();
+    },
+  });
 
   const settings: Settings<typeof values> = {
     values,
@@ -205,7 +232,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     pointing: hands.pointing,
 
     frame(frame: Frame) {
-      const dt = Math.min(frame.dt, 0.05);
+      const passed = Math.min(frame.dt, 0.05);
+      held -= passed;
+      const dt = held > 0 ? passed * 0.12 : passed;
       const aspect = surface.width / surface.height;
       const taken = bodies.take();
       if (taken) {
@@ -213,7 +242,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         report.read(taken);
       }
 
-      untouched += dt;
+      untouched = hands.busy ? 0 : untouched + passed;
       if (!story.playing && untouched > PATIENCE) story.resume();
       story.update(dt, aspect);
       if (first) view.jump();
@@ -227,37 +256,38 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         down[name] -= dt;
         pressed[name] += ((down[name] > 0 ? 1 : 0) - pressed[name]) * (1 - Math.exp(-dt * 30));
       }
-      const undo = desk.out > 0 && !desk.files.some(({ choose }) => choose);
-      pressed.undo += ((undo ? 1 : 0) - pressed.undo) * (1 - Math.exp(-dt * 12));
+      const offered = desk.out > 0 && !desk.files.some(({ choose }) => choose);
+      pressed.undo += ((offered ? 1 : 0) - pressed.undo) * (1 - Math.exp(-dt * 12));
       pressed.welcome += ((hands.carrying ? 0.35 : 0) - pressed.welcome) * (1 - Math.exp(-dt * 8));
-      const count = desk.update(dt);
-      signs.show(desk.inside, undo);
+      const blown = hands.update(passed, air);
+      const { awake, shown } = desk.update(dt, blown > WAKE);
+      signs.show(desk.inside, offered);
 
       air.time += dt;
-      air.count = count;
+      air.count = awake;
       air.density = 0.45 * values.air;
       air.gravity = 10 * values.gravity;
       air.wind = d.vec3f(-values.wind, 0.25, -values.wind * 0.6);
-      audio.on = values.sound;
-      audio.blow(hands.update(dt, air));
+      audio.on = values.sound && !story.playing;
+      audio.blow(blown / GUST.most);
       fleet.air.write(air);
-      nylon.show(count);
+      nylon.show(shown);
 
       sky.bake(frame.encoder);
       const compute = frame.encoder.beginComputePass();
-      for (let k = steps.update(dt) + (first ? 1 : 0); k > 0; k--) sim.step(compute, count);
-      sim.dress(compute, count);
-      seeds.step(compute, view.goal.target, dt);
+      for (let k = steps.update(dt) + (first ? 1 : 0); k > 0; k--) sim.step(compute, awake);
+      sim.prepare(compute, awake);
+      seeds.update(compute, view.goal.target, dt);
       compute.end();
-      bodies.request();
       bodies.capture(frame);
 
       shade.pass.record(frame);
       scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));
-      view.projectAt([BIN.x, -0.4, BIN.z + BIN.foot], foot);
-      overlay.update(story.cursor, foot, 1);
+      story.point();
+      if (!view.projectAt([BIN.x, -0.4, BIN.z + BIN.foot], foot)) foot[1] = -1;
+      overlay.update(story.cursor, foot, passed);
       overlay.record(frame);
       first = false;
     },

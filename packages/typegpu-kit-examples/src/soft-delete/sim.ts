@@ -26,7 +26,7 @@ export function createSim(root: TgpuRoot, files: number) {
       }
     },
     /** Readies what the canopies are drawn with. */
-    dress(pass: TgpuComputePass, count: number) {
+    prepare(pass: TgpuComputePass, count: number) {
       if (count > 0) air.smooth(pass, count);
     },
   };

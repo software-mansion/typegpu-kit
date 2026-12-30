@@ -29,7 +29,7 @@ const RED = rgb(0xf4401f);
 const DUST = rgb(0xc9b89f);
 
 /** What the window shows: buttons held down, a file over it, and each cell's file and choice. */
-export const Desk = d.struct({
+export const Shown = d.struct({
   /** Press of each button, 0 to 1, and how much the second one offers to undo. */
   all: d.f32,
   bin: d.f32,
@@ -59,7 +59,7 @@ export function createWindow(root: TgpuRoot) {
   const h = WINDOW.height / 2;
   const corners = slab(rounded(-w, -h, w, h, WINDOW.radius, 9), -0.4, 0);
   const mesh = root.createReadonly(d.arrayOf(Corner, corners.length), corners);
-  const desk = root.createUniform(Desk);
+  const desk = root.createUniform(Shown);
   const first = cellAt(0);
 
   const drawing = passes.drawing({

@@ -14,6 +14,18 @@ export const sunOn = tgpu.slot<(world: d.v3f) => d.v3f>((_world: d.v3f) => {
   return d.vec3f(1);
 });
 
+/**
+ * Share of its height that something in the air throws its shade from. So low a sun would throw it
+ * far out of the picture.
+ */
+const BROUGHT_DOWN = 0.34;
+
+/** Clip-space position of a point in the air, as the map sees it. */
+export const toShade = (world: d.v3f) => {
+  'use gpu';
+  return cameras.toClip(d.vec3f(world.x, world.y * BROUGHT_DOWN, world.z));
+};
+
 /** Multiplies the light that is left by what a drawing lets through. */
 export const FILTER = {
   color: { srcFactor: 'dst', dstFactor: 'zero' },

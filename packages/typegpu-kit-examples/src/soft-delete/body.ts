@@ -7,13 +7,14 @@ import {
   CORNERS,
   FLAT,
   FREE,
-  NEAR,
   PANEL,
   PARTICLES,
+  REST,
   RINGS,
   SEAMS,
   STEP,
   SUBSTEPS,
+  WAKE,
   type Fleet,
 } from './canopy.ts';
 import { pushedOut } from './ground.ts';
@@ -25,12 +26,14 @@ const WORKGROUP = 8;
 /** Particles in a quarter and an eighth of a turn. */
 const QUARTER = AROUND / 4;
 const EIGHTH = AROUND / 8;
-/** Area of a file, square units. */
-const PAPER = 0.95;
+/** Area that a tumbling file shows the air, square units. */
+const PAPER = 0.4;
 /** Seconds the drift towards the landing takes to set in. */
 const SETTING = 0.9;
 /** How far in front of the window a canopy clears it. */
 const ROOM = 3.4;
+/** Gap between two canopies within which they look out for each other. */
+const REACH = 0.6;
 const FASTEST = 40;
 /** Fastest the air carries a canopy towards its landing, across the picture and into it. */
 const GLIDE = { across: 7.5, away: 4.4 };
@@ -102,6 +105,7 @@ export function createBodies(root: TgpuRoot, fleet: Fleet) {
       return;
     }
 
+    if (b.landed > REST && std.length(air.$.gust) < WAKE && hand.$.file !== d.i32(file)) return;
     const fresh = b.mode !== FREE;
     if (fresh) {
       for (let c = 0; c < 3; c++) b.at[c] = parked(file, c);
@@ -171,7 +175,8 @@ export function createBodies(root: TgpuRoot, fleet: Fleet) {
     const held = hand.$.file === d.i32(file);
     if (held && hand.$.cloth === 0) {
       const target = hand.$.start + hand.$.along * hand.$.depth;
-      const pull = (target - (b.at[0] + b.at[1]) * 0.5) * 0.12;
+      let pull = (target - (b.at[0] + b.at[1]) * 0.5) * 0.12;
+      pull *= std.min(1, (FASTEST * DT) / std.max(std.length(pull), 1e-4));
       b.at[0] += pull;
       b.at[1] += pull;
       b.at[2] += pull * 0.3;
@@ -186,9 +191,8 @@ export function createBodies(root: TgpuRoot, fleet: Fleet) {
         touching = true;
         const moved = clear - b.was[c];
         const slide = std.saturate(1 - (pressed * 0.8 + 0.002) / std.max(std.length(moved), 1e-5));
-        const y = std.max(clear.y, 0);
         b.at[c] = b.was[c] + moved * slide;
-        b.at[c].y = std.max(b.at[c].y, std.min(y, clear.y));
+        b.at[c].y = std.max(b.at[c].y, clear.y);
       }
     }
     if (touching || b.landed > 0) b.landed += DT;
@@ -246,12 +250,7 @@ export function createBodies(root: TgpuRoot, fleet: Fleet) {
     if (held && hand.$.cloth === 1) leak = 9;
     if (b.landed > 0) leak = 5;
     // Canopies pressed together spill their air
-    for (let k = 0; k < NEAR; k++) {
-      const other = b.near[k];
-      if (other < 0 || order.$[other].open === 0) continue;
-      const apart = std.length(body.$[other].centre - b.centre);
-      leak += 0.8 * std.saturate(1.1 - apart / (radius + body.$[other].radius));
-    }
+    leak += 0.8 * b.crowd;
     b.fill = fill * (1 - leak * DT);
   });
   const swinging = root.createComputePipeline({ compute: swing });
@@ -264,24 +263,36 @@ export function createBodies(root: TgpuRoot, fleet: Fleet) {
     'use gpu';
     const file = gid.x;
     if (file >= files) return;
-    const near = d.vec3i(-1);
-    let found = 0;
+    let near = d.vec4i(-1);
+    let gaps = d.vec4f(REACH);
+    let crowd = d.f32(0);
     if (order.$[file].open === 1) {
       const centre = body.$[file].centre;
       const radius = body.$[file].radius;
       for (let k = d.u32(0); k < files; k++) {
-        if (found >= NEAR) break;
         if (k === file || order.$[k].mode !== FREE) continue;
-        const middle = body.$[k].at[0];
-        const ball = std.length(body.$[k].centre - centre) - body.$[k].radius - radius;
-        const card = std.length(middle - centre) - radius - 1;
-        if (ball < 0.6 || card < 0.6) {
-          near[found] = d.i32(k);
-          found++;
+        const apart = std.length(body.$[k].centre - centre);
+        const wide = body.$[k].radius + radius;
+        const gap = std.min(apart - wide, std.length(body.$[k].at[0] - centre) - radius - 1);
+        if (order.$[k].open === 1) crowd += std.saturate(1.1 - apart / wide);
+        // Keeps the nearest few, nearest first
+        if (gap < gaps.x) {
+          gaps = d.vec4f(gap, gaps.xyz);
+          near = d.vec4i(d.i32(k), near.xyz);
+        } else if (gap < gaps.y) {
+          gaps = d.vec4f(gaps.x, gap, gaps.yz);
+          near = d.vec4i(near.x, d.i32(k), near.yz);
+        } else if (gap < gaps.z) {
+          gaps = d.vec4f(gaps.xy, gap, gaps.z);
+          near = d.vec4i(near.xy, d.i32(k), near.z);
+        } else if (gap < gaps.w) {
+          gaps.w = gap;
+          near.w = d.i32(k);
         }
       }
     }
-    body.$[file].near = d.vec3i(near);
+    body.$[file].near = d.vec4i(near);
+    body.$[file].crowd = std.min(crowd, 1);
   });
   const meeting = root.createComputePipeline({ compute: meet });
 

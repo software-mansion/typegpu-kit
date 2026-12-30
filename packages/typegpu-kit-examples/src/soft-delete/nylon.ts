@@ -1,7 +1,7 @@
 import { cameras, passes, pipelines } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { AROUND, CORD, flatRadius, PANEL, PARTICLES, RINGS, SEAMS, type Fleet } from './canopy.ts';
-import { FILTER } from './shade.ts';
+import { FILTER, toShade } from './shade.ts';
 import { BOUNCE, hazed, SKYLIGHT, SUN, SUNLIGHT } from './light.ts';
 
 /** What a canopy is sewn from: the colours of its two sets of panels, and their pattern. */
@@ -42,13 +42,15 @@ export const nylon = (
   // Sun on the far side comes through the threads and takes their colour with it
   const deep = std.pow(dye, d.vec3f(1.15)) * std.mix(1, 0.4, thickness);
   const through = deep * SUNLIGHT * (std.pow(std.saturate(-lit), 0.75) * 1.12);
+  // and glows most where it stands before the sun
+  const blaze = 1 + 0.8 * std.pow(std.saturate(std.dot(view, SUN) * -1), 5);
   const face = dye * SUNLIGHT * (std.saturate(lit) * 0.62);
 
   // The sky and the meadow, and light caught inside the canopy, which every panel passes on
   const up = n.y * 0.5 + 0.5;
   const around = std.mix(BOUNCE, SKYLIGHT, up) * hollow;
   const caught = dye * dye * SUNLIGHT * std.select(d.f32(0.2), 0.11, outside) * hollow;
-  let color = dye * around * 0.62 + caught + through + face;
+  let color = dye * around * 0.62 + caught + through * blaze + face;
 
   const half = std.normalize(SUN + view);
   const gleam = std.pow(std.saturate(std.dot(n, half)), 36) * 0.3 * std.step(0, lit);
@@ -165,7 +167,12 @@ export function createNylon(
   const shadows = passes.drawing({
     label: 'light through canopies',
     Vertex: Skin,
-    at: skinAt,
+    at: (vertexIndex, instanceIndex) => {
+      'use gpu';
+      const skin = skinAt(vertexIndex, instanceIndex);
+      skin.position = toShade(skin.world);
+      return Skin(skin);
+    },
     indices,
     interpolate: { file: 'flat' },
     blend: FILTER,

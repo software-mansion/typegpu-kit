@@ -36,12 +36,12 @@ const LEAF = hex(0x6cab3a);
 const SKY = hex(0x7ccbe8);
 
 const dyes: [d.v3f, d.v3f, number][] = [
-  [VERMILION, IVORY, 0],
+  [ROSE, IVORY, 0],
   [MARIGOLD, ROSE, 1],
   [TEAL, IVORY, 0],
   [ROSE, MARIGOLD, 2],
   [COBALT, IVORY, 1],
-  [IVORY, VERMILION, 2],
+  [IVORY, PLUM, 2],
   [MARIGOLD, IVORY, 0],
   [PLUM, ROSE, 0],
   [SKY, COBALT, 3],
@@ -59,7 +59,7 @@ const NAMES: readonly (readonly [string, Kind, number?, number?])[] = [
   ['budget.xls', 'sheet'],
   ['demo.wav', 'song'],
   ['bug.js', 'code', 0.7],
-  ['node_modules', 'folder', 9, 0.42],
+  ['node_modules', 'folder', 9, 0.3],
   ['cat_01.jpg', 'picture'],
   ['backup.zip', 'zip', 1.4],
   ['todo.txt', 'page', 0.7],
@@ -77,7 +77,32 @@ const NAMES: readonly (readonly [string, Kind, number?, number?])[] = [
   ['legacy.php', 'code', 1.5],
   ['taxes', 'folder', 1.5],
 ];
-const MORE: readonly Kind[] = ['page', 'picture', 'page', 'sheet', 'page', 'code', 'song', 'page'];
+const MORE: readonly (readonly [string, Kind])[] = [
+  ['final_FINAL.doc', 'page'],
+  ['prod.env', 'code'],
+  ['asdf.txt', 'page'],
+  ['invoice.xls', 'sheet'],
+  ['birthday.jpg', 'picture'],
+  ['copy of copy', 'folder'],
+  ['utils2.js', 'code'],
+  ['karaoke.mp3', 'song'],
+  ['thesis_v9.doc', 'page'],
+  ['crash.log', 'page'],
+  ['blurry.jpg', 'picture'],
+  ['do_not_open', 'folder'],
+  ['test.test.js', 'code'],
+  ['diet.xls', 'sheet'],
+  ['poem.txt', 'page'],
+  ['meeting.mp3', 'song'],
+  ['draft(1).doc', 'page'],
+  ['blurry_2.jpg', 'picture'],
+  ['notes_old.txt', 'page'],
+  ['dump.sql', 'code'],
+  ['new folder', 'folder'],
+  ['cover.doc', 'page'],
+  ['jingle.wav', 'song'],
+  ['blurry_3.jpg', 'picture'],
+];
 
 /** The file the show opens with, the heavy one, the late one and the one that will not jump. */
 export const HERO = 11;
@@ -89,22 +114,19 @@ const CLEAR = 10;
 /** Files the window shows at once. */
 export const CELLS = NAMES.length;
 
-/** `count` files: the window's own, then unnamed ones from further down the list. */
+/** `count` files: the window's own, then those from further down the list. */
 export function createFiles(count: number): readonly Entry[] {
   const random = mulberry32.create(9);
   const next = () => mulberry32.sample(random);
   return Array.from({ length: count }, (_, i): Entry => {
-    const [name, kind, mass = 1, size] = NAMES[i] ?? [
-      `untitled(${i - CELLS + 2})`,
-      MORE[i % MORE.length]!,
-      0.7 + next() * 0.5,
-    ];
+    const [name, kind, mass = 0.7 + next() * 0.5, size] =
+      NAMES[i] ?? MORE[(i - CELLS) % MORE.length]!;
     const [first, second, pattern] = dyes[(i * 5 + (i > 11 ? 3 : 0)) % dyes.length]!;
     // Fanned out as they stood, so that few cross
     const column = (i % CELLS) % COLUMNS;
     const hero = i === HERO;
     const x = -30 + 78 * ((column + next()) / COLUMNS);
-    // Only one aims for the bin
+    // In a crowd only one aims for the bin
     const behind = -28 + 52 * next();
     const z =
       Math.abs(x - BIN.x) < CLEAR ? Math.sign(behind) * Math.max(Math.abs(behind), CLEAR) : behind;
@@ -113,7 +135,7 @@ export function createFiles(count: number): readonly Entry[] {
       kind,
       mass,
       size: size ?? 0.86 + next() * 0.3,
-      delay: i === LATE ? 3.1 : i === HEAVY ? 0.9 : hero ? 0.62 : 0.5 + next() * 0.8,
+      delay: i === LATE ? 3.1 : i === HEAVY ? 0.55 : hero ? 0.85 : 0.5 + next() * 0.8,
       dye: hero
         ? { first: VERMILION, second: IVORY, pattern: 0, thick: 0 }
         : { first, second, pattern, thick: 0 },

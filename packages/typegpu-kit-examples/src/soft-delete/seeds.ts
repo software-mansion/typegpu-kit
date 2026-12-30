@@ -37,7 +37,7 @@ export function createSeeds(root: TgpuRoot, fleet: Fleet) {
       if (seed.size === 0) {
         randf.seed(d.f32(gid.x) * 0.317 + 0.1);
         seed.at = centre + (d.vec3f(randf.sample(), randf.sample(), randf.sample()) - 0.5) * BOX;
-        seed.size = 0.03 + 0.05 * randf.sample() * randf.sample();
+        seed.size = 0.025 + 0.035 * randf.sample() * randf.sample();
         seed.seed = randf.sample();
       }
       const own = d.vec3f(
@@ -73,7 +73,7 @@ export function createSeeds(root: TgpuRoot, fleet: Fleet) {
         ahead * (corner.x * (size + long * 0.5)) + d.vec2f(-ahead.y, ahead.x) * (corner.y * size);
       const at = seed.at + view.right * plane.x + view.up * plane.y;
       const facing = std.pow(std.saturate(std.dot(toward / far, SUN) * -1), 3);
-      const shown = std.smoothstep(3, 9, far) * std.smoothstep(75, 40, far);
+      const shown = std.smoothstep(9, 22, far) * std.smoothstep(75, 40, far);
       const thin = seed.size / size;
       return Mote({
         position: cameras.toClip(at),
@@ -93,7 +93,7 @@ export function createSeeds(root: TgpuRoot, fleet: Fleet) {
   return {
     drawing,
     /** Carries them on by `dt` seconds, round `centre`. */
-    step(pass: TgpuComputePass, centre: ArrayLike<number>, dt: number) {
+    update(pass: TgpuComputePass, centre: ArrayLike<number>, dt: number) {
       blowing.write({ centre: d.vec3f(centre[0]!, centre[1]!, centre[2]!), dt });
       blow.with(pass).dispatchWorkgroups(COUNT / WORKGROUP);
     },

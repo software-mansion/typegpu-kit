@@ -17,13 +17,17 @@ export const CLOTH = 0.22;
 export const STEP = 1 / 120;
 export const SUBSTEPS = 5;
 /** Canopies near a canopy that it can bump into. */
-export const NEAR = 3;
+export const NEAR = 4;
 /** Corners of the triangle that carries a file, from its middle: two that hold cords, and the foot. */
 export const CORNERS = [
   [-0.5, 0.86, 0],
   [0.5, 0.86, 0],
   [0, -0.8, 0],
 ] as const;
+
+/** Seconds on the ground after which a canopy rests, and the gust that wakes it. */
+export const REST = 7;
+export const WAKE = 1.5;
 
 export const HIDDEN = 0;
 export const PARKED = 1;
@@ -69,7 +73,9 @@ export const Body = d.struct({
   /** The air that carries it to where it should land. */
   steer: d.vec3f,
   mode: d.u32,
-  near: d.vec3i,
+  /** The nearest files it could touch, or -1, and how hard their canopies press on it, 0 to 1. */
+  near: d.vec4i,
+  crowd: d.f32,
   /** Seconds its canopy has been folded away, 0 while it is out. */
   stowed: d.f32,
 });

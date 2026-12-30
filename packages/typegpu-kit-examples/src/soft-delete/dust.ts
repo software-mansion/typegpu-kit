@@ -9,7 +9,7 @@ import { hazed, SKYLIGHT, SUN, SUNLIGHT } from './light.ts';
 /** Puffs a landing throws up, and the seconds they last. */
 const PUFFS = 18;
 const LASTS = 2.2;
-const EARTH = srgbToLinear(d.vec3f(0.62, 0.55, 0.36));
+const EARTH = srgbToLinear(d.vec3f(0.74, 0.66, 0.5));
 
 const Puff = d.struct({ position: d.vec4f, across: d.vec2f, world: d.vec3f, alpha: d.f32 });
 

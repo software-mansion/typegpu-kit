@@ -12,6 +12,8 @@ const DOWN = 8;
 const COUNT = 900;
 /** Room kept clear round the landing target. */
 const CLEAR = 50;
+/** Nothing stands nearer the viewer than this, where it would block the picture. */
+const NEAREST = -8;
 
 const Tree = d.struct({ at: d.vec3f, wide: d.f32, tint: d.vec3f, tall: d.f32 });
 const Leaf = d.struct({
@@ -52,7 +54,7 @@ export function createTrees(root: TgpuRoot, { air }: Fleet) {
         x + Math.cos(lean) * along + (next() - 0.5) * 2 * loose,
         z + Math.sin(lean) * along + (next() - 0.5) * 2 * loose,
       ] as const;
-      if (Math.hypot(at[0] - BIN.x, at[1] - BIN.z) < CLEAR) continue;
+      if (Math.hypot(at[0] - BIN.x, at[1] - BIN.z) < CLEAR || at[1] > NEAREST) continue;
       const wide = poplars ? 1 + next() * 0.4 : 2 + next() * 1.5;
       trees.push({
         at: [at[0], heightAt(at[0], at[1]), at[1]],

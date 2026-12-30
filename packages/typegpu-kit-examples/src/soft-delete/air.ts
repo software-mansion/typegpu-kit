@@ -30,6 +30,8 @@ const STOWING = 0.7;
 const FISTFUL = 5;
 /** Height above which only the window is there to touch. */
 const GLASS = 20;
+/** Fastest air that a canopy catches; what comes faster spills round it. */
+const SPILL = 9;
 
 /** The speed of the air at a point: the wind, its slow swells, and the pointer's gust. */
 export const windAt = (air: d.Infer<typeof Air>, p: d.v3f) => {
@@ -98,12 +100,14 @@ export function createAir(root: TgpuRoot, fleet: Fleet) {
     const into = std.dot(relative, n);
 
     // Pressure of the air caught inside, which the vent bleeds near the top
-    const rising = std.max(std.dot(steer - body.$[file].drift, body.$[file].axis), 0);
+    const rising = std.clamp(std.dot(steer - body.$[file].drift, body.$[file].axis), 0, SPILL);
     const fill = body.$[file].fill;
     const bled = std.smoothstep(-0.02, 0.12, d.f32(r) / RINGS);
     const caught = 0.5 * air.$.density * 1.25 * rising * std.max(rising, 1.2) * fill * bled;
     // Drag may not turn the particle round within one substep
-    const drag = std.min(0.5 * air.$.density * 1.1 * std.abs(into) * square * DT, 0.4) / DT;
+    // Over a file that lies on the ground it settles
+    const thin = std.select(d.f32(1), 0.35, body.$[file].landed > 0);
+    const drag = std.min(thin * 0.5 * air.$.density * 1.1 * std.abs(into) * square * DT, 0.4) / DT;
     v += (n * (caught * square + into * drag) - d.vec3f(0, air.$.gravity, 0)) * DT;
     // Once the cords are out, air rams into a mouth that is not yet wide and drives its folds apart
     const axis = body.$[file].axis;
@@ -276,7 +280,10 @@ export function createAir(root: TgpuRoot, fleet: Fleet) {
     const p = at(base, u, r);
     const mean = (at(base, u + 2, r) + at(base, u + AROUND - 2, r)) * 0.5;
     const fold = std.dot(mean - p, n) / std.max(std.length(at(base, u + 2, r) - p), 1e-4);
-    normals.$[base + k] = d.vec4f(std.normalize(n * 2 + beside), fold);
+    normals.$[base + k] = d.vec4f(
+      (n * 2 + beside) / std.max(std.length(n * 2 + beside), 1e-5),
+      fold,
+    );
   });
   const smoothing = root.createComputePipeline({ compute: smooth });
 

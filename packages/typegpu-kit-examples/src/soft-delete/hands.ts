@@ -12,7 +12,7 @@ type View = Pick<cameras.OrbitCamera, 'rayAt'>;
 /** How far in front of the window a carried file hangs. */
 const LIFT = 1.3;
 /** Speed of the air a stroke gives, as a share of the pointer's, its most, and how fast it dies. */
-const GUST = { stroke: 1.5, hover: 0.35, most: 15, settle: 1.9, reach: 4.2 };
+export const GUST = { stroke: 1.5, hover: 0.35, most: 15, settle: 1.9, reach: 4.2 };
 /** Where the air a stroke moves is, along the view. */
 const DEEP = 42;
 /** Room round a file and a canopy that still counts as a hit. */
@@ -32,7 +32,7 @@ export function createHands(
   view: View,
   desk: Desk,
   fleet: Fleet,
-  on: { touch(): void; push(button: ButtonName): void; pick(): void; drop(): void },
+  on: { touch(): void; push(button: ButtonName): void; pick(): void; drop(file: number): void },
 ) {
   const ray = { origin: [0, 0, 0] as Vec3, direction: [0, 0, -1] as Vec3 };
   const hand: d.Infer<typeof Hand> = { ...NOTHING };
@@ -41,7 +41,11 @@ export function createHands(
   let stroke: 'file' | 'cloth' | 'air' | 'shove' | undefined;
   let shoved = 0;
   let depth = 0;
+  let toDepth = 0;
+  /** Where the stroke was at the last frame, where it is now, and how hard it blows. */
   let last: Vec3 = [0, 0, 0];
+  let stroked: Vec3 | undefined;
+  let push = 0;
   let moved = -1;
   let now = 0;
 
@@ -84,20 +88,12 @@ export function createHands(
     return found;
   };
 
+  /** Notes where a stroke is; `update` works out the speed of the air it moves. */
   const blow = (x: number, y: number, gain: number, fresh: boolean) => {
     aim(x, y);
-    const at = [0, 1, 2].map((k) => ray.origin[k]! + ray.direction[k]! * DEEP) as Vec3;
-    if (!fresh && now > moved) {
-      const dt = Math.max(now - moved, 1 / 120);
-      for (const k of [0, 1, 2] as const) {
-        const speed = ((at[k] - last[k]) / dt) * gain;
-        gust[k] = gust[k]! + (speed - gust[k]!) * 0.5;
-      }
-      const speed = Math.hypot(gust.x, gust.y, gust.z);
-      if (speed > GUST.most)
-        for (const k of [0, 1, 2] as const) gust[k] = (gust[k]! * GUST.most) / speed;
-    }
-    last = at;
+    stroked = [0, 1, 2].map((k) => ray.origin[k]! + ray.direction[k]! * DEEP) as Vec3;
+    push = gain;
+    if (fresh) last = stroked;
     moved = now;
   };
 
@@ -106,6 +102,7 @@ export function createHands(
     hand.cloth = cloth ? 1 : 0;
     hand.grab = ++grab;
     depth = far;
+    toDepth = far;
     stroke = cloth ? 'cloth' : 'file';
   };
 
@@ -117,7 +114,7 @@ export function createHands(
       if (inWindow(point[0], point[1], -0.4)) desk.back(file);
       else {
         desk.fall(file, [0, 0, 0], [0, 0]);
-        on.drop();
+        on.drop(file);
       }
     }
     if (stroke === 'shove') desk.coward.goal = 0;
@@ -141,6 +138,7 @@ export function createHands(
     }
     // A tap in the air puffs it upward
     blow(x, y, 0, true);
+    stroked = undefined;
     gust.y = 11;
   };
 
@@ -168,7 +166,7 @@ export function createHands(
           // Close to the window it hangs in front of it, and beyond its edge it swings out
           const point = onPlane(WINDOW.z + LIFT);
           if (desk.files[hand.file]?.open === false || inWindow(point[0], point[1], 1))
-            depth = depthTo(WINDOW.z + LIFT);
+            toDepth = depthTo(WINDOW.z + LIFT);
         }
         return;
       }
@@ -207,6 +205,10 @@ export function createHands(
 
   return {
     pointing,
+    /** Whether a stroke is held down. */
+    get busy() {
+      return stroke !== undefined;
+    },
     /** Whether a file hangs from the pointer, for the window's edge to light up. */
     get carrying() {
       return stroke === 'file';
@@ -222,6 +224,7 @@ export function createHands(
         take(file, false, far);
       }
       depth = far;
+      toDepth = far;
       hand.start = d.vec3f(...ray.origin);
       hand.along = d.vec3f(toward[0] / far, toward[1] / far, toward[2] / far);
     },
@@ -231,9 +234,10 @@ export function createHands(
       hand.file = -1;
       stroke = undefined;
       desk.fall(file, [0, 0, 0], [0, 0]);
+      on.drop(file);
     },
     release,
-    /** Writes the hold and the gust for this frame, and returns how hard it blows, 0 to 1. */
+    /** Writes the hold and the gust for this frame, and returns the gust's speed. */
     update(dt: number, air: d.Infer<typeof Air>) {
       now += dt;
       const { coward } = desk;
@@ -242,6 +246,17 @@ export function createHands(
         coward.goal = 0;
         coward.fear = 1;
       }
+      if (stroked && dt > 0) {
+        for (const k of [0, 1, 2] as const) {
+          gust[k] = gust[k]! + (((stroked[k] - last[k]) / dt) * push - gust[k]!) * 0.5;
+        }
+        const speed = Math.hypot(gust.x, gust.y, gust.z);
+        if (speed > GUST.most)
+          for (const k of [0, 1, 2] as const) gust[k] = (gust[k]! * GUST.most) / speed;
+        last = stroked;
+        stroked = undefined;
+      }
+      depth += (toDepth - depth) * (1 - Math.exp(-dt * 12));
       const calm = Math.exp(-dt * GUST.settle);
       for (const k of [0, 1, 2] as const) gust[k] = gust[k]! * calm;
       air.start = d.vec3f(...ray.origin);
@@ -250,7 +265,7 @@ export function createHands(
       air.reach = GUST.reach;
       hand.depth = depth;
       fleet.hand.write(hand);
-      return Math.min(Math.hypot(gust.x, gust.y, gust.z) / GUST.most, 1);
+      return Math.hypot(gust.x, gust.y, gust.z);
     },
   };
 }
