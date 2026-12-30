@@ -1,6 +1,7 @@
 // The story of an unlock: the lock screen, the dive, the flight up the flood and the climb home
 
 import type { cameras } from '@typegpu/kit';
+import { d } from 'typegpu';
 
 /** A view of the land: where it looks, from how far, and how it banks. */
 interface Shot {
@@ -16,12 +17,15 @@ const LOCK = { at: [0, -0.95], yaw: 0, pitch: 1.5707 } as const;
 const SCREEN = { height: 14.6, width: 8.6 };
 /** The flight, by seconds since the press. */
 const FLIGHT: readonly (Shot & { readonly time: number })[] = [
-  { time: 1.75, at: [0.3, 3.05], distance: 3.3, yaw: 0.55, pitch: 0.62 },
-  { time: 3.4, at: [-0.5, 1.75], distance: 3.7, yaw: 0.1, pitch: 0.68 },
+  { time: 2.05, at: [0.3, 3.05], distance: 3.3, yaw: 0.55, pitch: 0.62 },
+  { time: 3.6, at: [-0.5, 1.75], distance: 3.7, yaw: 0.1, pitch: 0.68 },
   { time: 5.2, at: [0, 0.2], distance: 3.5, yaw: -0.3, pitch: 0.72 },
   { time: 7.5, at: [0, -0.3], distance: 3.1, yaw: -0.5, pitch: 0.66 },
   { time: 14, at: [0, -0.35], distance: 3.4, yaw: -1.2, pitch: 0.62 },
 ];
+
+/** Low over the flood before the dam, with the lighthouse behind it. */
+const CLOSE: Shot = { at: [0.12, 0.05], distance: 1.95, yaw: 0.62, pitch: 0.5 };
 
 const clamp = (x: number) => Math.min(1, Math.max(0, x));
 const smooth = (x: number) => clamp(x) ** 2 * (3 - 2 * clamp(x));
@@ -51,22 +55,30 @@ function flown(time: number): Shot {
   };
 }
 
-export const DIVE = 1.75;
+export const DIVE = 2.05;
 /** Seconds from the unlock until the climb starts, and that it takes. */
-export const CLIMB = { after: 2.1, takes: 2.6 };
+export const CLIMB = { after: 2.7, takes: 2.5 };
 
 /**
  * Writes the view `time` seconds into the flight, `dive` of the way down from the lock screen,
- * with `lean` following the finger.
+ * drawn `watched` of the way to the dam, with `lean` following the finger.
  */
 export function fly(
   pose: cameras.Orbit,
   time: number,
   dive: number,
+  watched: number,
   aspect: number,
   lean: readonly [number, number],
 ) {
-  const shot = flown(time);
+  const flight = flown(time);
+  const close = (from: number, to: number) => lerp(from, to, watched);
+  const shot: Shot = {
+    at: [close(flight.at[0], CLOSE.at[0]), close(flight.at[1], CLOSE.at[1])],
+    distance: close(flight.distance, CLOSE.distance),
+    yaw: close(flight.yaw, CLOSE.yaw),
+    pitch: close(flight.pitch, CLOSE.pitch),
+  };
   const down = smoother(dive);
   const fov = 0.62;
   const wide = Math.max(SCREEN.height, SCREEN.width / aspect);
@@ -84,5 +96,12 @@ export function fly(
   pose.target[1] = -0.12 * tip;
   pose.target[2] = lerp(LOCK.at[1], shot.at[1], aim);
   pose.fov = fov;
+}
+
+/** The shadow of the aeroplane, `time` seconds into the flight: its place and heading. */
+export function planeAt(time: number) {
+  const t = (time - 1.5) / 3;
+  if (t < 0 || t > 1) return d.vec4f();
+  return d.vec4f(lerp(2.3, -2, t), lerp(3.4, 0.9, t), -0.864, -0.503);
 }
 export { clamp, lerp, smooth };

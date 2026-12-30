@@ -22,6 +22,8 @@ it('keeps every drop of the flood while no gate is open', async () => {
     plug: 0,
     stroke: d.vec4f(),
     dig: 0,
+    breach: d.vec4f(),
+    gap: 0,
     seed: 3,
     laid: 100,
     fill: 1,

@@ -202,6 +202,11 @@ export function createSurface(root: TgpuRoot, water: Water, print: Print, day: D
       return smooth(lightRead.$, p);
     },
     heightAt,
+    /** The ground's height at a point, from one tap. */
+    groundAt: (p: d.v2f) => {
+      'use gpu';
+      return std.textureSampleLevel(shapeRead.$, linear.$, uvOf(p), 0).x;
+    },
     record(pass: TgpuComputePass, dt: number) {
       pace.write(dt);
       sweep(pass, gather);

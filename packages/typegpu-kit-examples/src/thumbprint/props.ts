@@ -12,12 +12,12 @@ import { LAMP } from './terrain.ts';
 
 /** How many of each, and how tall one unit of its model stands. */
 const CAST = {
-  tree: { count: 2600, scale: 0.062 },
-  cypress: { count: 900, scale: 0.066 },
-  house: { count: 460, scale: 0.062 },
-  sheep: { count: 420, scale: 0.022 },
-  boat: { count: 36, scale: 0.1 },
-  lighthouse: { count: 1, scale: 0.24 },
+  tree: { count: 6400, scale: 0.041 },
+  cypress: { count: 2000, scale: 0.045 },
+  house: { count: 900, scale: 0.04 },
+  sheep: { count: 700, scale: 0.015 },
+  boat: { count: 44, scale: 0.068 },
+  lighthouse: { count: 1, scale: 0.2 },
 } as const satisfies Record<Model, { count: number; scale: number }>;
 const LAMPS = 5200;
 const names = Object.keys(CAST) as Model[];
@@ -48,7 +48,7 @@ const COLORS = (() => {
   return tgpu.const(d.arrayOf(d.vec3f, colors.length), colors);
 })();
 
-/** A thing on the land: its foot with its scale in w; its turn, heel, tint and how it stands. */
+/** A thing on the land: its foot with its scale in w; its turn, heel, tint, and 1 if it floats. */
 const Prop = d.struct({ foot: d.vec4f, pose: d.vec4f });
 const Boat = d.struct({ at: d.vec2f, going: d.vec2f });
 
@@ -129,8 +129,8 @@ export function createProps(
       const wood = std.sin(p.x * 3.1 + seed.$) * std.sin(p.y * 2.7 - seed.$ * 2) + randf.sample() - 0.5;
       if (i >= CASTED) {
         scale = 1;
-        climbs = 14;
-        wander = 0.015;
+        climbs = 30;
+        wander = 0.008;
       } else if (i >= firsts.sheep) {
         scale = CAST.sheep.scale;
         climbs = 4;
@@ -187,7 +187,7 @@ export function createProps(
       const boat = Boat(boats.$[i]);
       const here = surface.shapeAt(boat.at);
       const depth = here.y - here.x;
-      let pose = d.vec4f(placed.$[firsts.boat + i].pose);
+      let pose = d.vec4f(placed.$[firsts.boat + i].pose.xyz, 1);
       if (depth > 0.02) {
         const e = 0.07;
         const right = surface.shapeAt(boat.at + d.vec2f(e, 0));
@@ -204,7 +204,7 @@ export function createProps(
             apart += (to / std.max(near, 0.001)) * (0.16 - near);
           }
         }
-        const wish = here.zw * 1.05 + home * 0.16 + std.clamp(deeper * 3, d.vec2f(-0.7), d.vec2f(0.7)) + apart * 6;
+        const wish = here.zw * 1.05 + home * (0.08 + 0.14 * std.fract(d.f32(i) * 0.755)) + std.clamp(deeper * 3, d.vec2f(-0.7), d.vec2f(0.7)) + apart * 6;
         boat.going = std.mix(boat.going, wish, 1 - std.exp(-pace.$ * 5));
         boat.at += boat.going * pace.$;
         const speed = std.length(boat.going);
@@ -230,13 +230,13 @@ export function createProps(
   });
 
   /** The foot of a prop as the land stands now, with no size once its ground is dug away. */
-  const footOf = (prop: d.Infer<typeof Prop>, least: number) => {
+  const footOf = (prop: d.Infer<typeof Prop>) => {
     'use gpu';
     const p = prop.foot.xz;
     const up = day.risen(p);
-    const gone = std.smoothstep(0.14, 0.04, prop.foot.y - surface.shapeAt(p).x);
-    const grown = std.max(std.smoothstep(0.35, 0.95, up), least);
-    return d.vec4f(p.x, prop.foot.y * day.tall(p), p.y, prop.foot.w * grown * std.max(gone, std.step(0.01, least)));
+    const gone = std.smoothstep(0.14, 0.04, prop.foot.y - std.mix(surface.groundAt(p), prop.foot.y, prop.pose.w));
+    const grown = std.smoothstep(0.35, 0.95, up);
+    return d.vec4f(p.x, prop.foot.y * day.tall(p), p.y, prop.foot.w * grown * gone);
   };
 
   const bodies = passes.drawing({
@@ -246,9 +246,9 @@ export function createProps(
       'use gpu';
       const corner = Corner(corners.$[vertex]);
       const prop = Prop(seen.$[instance]);
-      // Boats sail on over the flat glyph too
-      const afloat = std.select(d.f32(0), 0.75, instance >= firsts.boat && instance < firsts.lighthouse);
-      const foot = footOf(prop, afloat);
+      const foot = footOf(prop);
+      // Seen from high up at night, the lamps draw the glyph alone
+      foot.w *= std.smoothstep(0.55, 0.15, day.uniform.$.kindled);
       const stuff = d.u32(corner.place.w);
       let place = corner.place.xyz * foot.w;
       let normal = d.vec3f(corner.normal.xyz);
@@ -315,7 +315,7 @@ export function createProps(
     at: (vertex, instance) => {
       'use gpu';
       const prop = Prop(seen.$[instance]);
-      const foot = footOf(prop, d.f32(0));
+      const foot = footOf(prop);
       const uv = cornerOf(vertex);
       const sun = d.vec3f(day.uniform.$.sun);
       const flat = std.length(sun.xz);
@@ -325,7 +325,9 @@ export function createProps(
       const p = foot.xz + away * (uv.y * long + long - foot.w * 0.45) + side * (uv.x * foot.w * 0.5);
       const shape = surface.shapeAt(p);
       const world = d.vec3f(p.x, std.max(shape.x, shape.y) * day.tall(p) + 0.006, p.y);
-      const light = surface.lightAt(foot.xz).x * std.saturate(sun.y * 6) * (1 - day.uniform.$.night);
+      // A shadow that runs over a cliff's edge would hang in the air
+      const drop = std.smoothstep(0.1, 0.03, foot.y - world.y);
+      const light = surface.lightAt(foot.xz).x * std.saturate(sun.y * 6) * (1 - day.uniform.$.night) * drop;
       return Card({ position: cameras.toClip(world), uv, light });
     },
     pixelOf: ({ uv, light }) => {
@@ -347,7 +349,7 @@ export function createProps(
     at: (vertex, instance) => {
       'use gpu';
       const prop = Prop(seen.$[instance]);
-      const foot = footOf(prop, d.f32(0));
+      const foot = footOf(prop);
       const uv = cornerOf(vertex);
       const clip = cameras.toClip(foot.xyz + d.vec3f(0, 0.03, 0));
       const view = passes.viewport.$;
@@ -379,7 +381,7 @@ export function createProps(
     at: (vertex) => {
       'use gpu';
       const uv = cornerOf(vertex);
-      const foot = footOf(Prop(seen.$[firsts.lighthouse]), d.f32(0));
+      const foot = footOf(Prop(seen.$[firsts.lighthouse]));
       const turn = day.uniform.$.swept - 0.72 * Math.PI * 2;
       const along = d.vec2f(std.cos(turn), std.sin(turn));
       const far = (uv.y * 0.5 + 0.5) * 4.6;
@@ -389,7 +391,7 @@ export function createProps(
       // Turned about its own line to face the eye
       const broad = std.normalize(std.cross(line, cameras.current.$.position - lantern));
       const world = lantern + line * far + broad * uv.x;
-      return Card({ position: cameras.toClip(world), uv, light: day.uniform.$.beam });
+      return Card({ position: cameras.toClip(world), uv, light: day.uniform.$.beam * (1 - day.uniform.$.kindled) });
     },
     pixelOf: ({ uv, light }) => {
       'use gpu';

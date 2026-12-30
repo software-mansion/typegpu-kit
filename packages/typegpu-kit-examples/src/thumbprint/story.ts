@@ -2,8 +2,9 @@
 
 import { clamp, CLIMB, DIVE, lerp, smooth } from './flight.ts';
 
-/** Minutes past midnight that the day starts and the country unlocks at. */
+/** Minutes past midnight of daybreak, of the flood at its height and of the unlock. */
 const DAWN = 5 * 60 + 41;
+const NOON = 14 * 60 + 20;
 const NIGHT = 21 * 60 + 7;
 /** Seconds: before the first press, between idle presses, and before one after a real finger. */
 const WAIT = { first: 0.5, next: 1, after: 3.5 };
@@ -14,8 +15,8 @@ const HOME = 1.6;
 const LEAVE = 0.6;
 /** Seconds the clock takes to run through the night. */
 const ROLL = 0.7;
-/** World units a second that a new print, and the land after it, spread from the finger. */
-const SPREAD = { print: 22, land: 7.5 };
+/** World units a second that a new print, the land after it, and the unlock's light spread. */
+const SPREAD = { print: 22, land: 7.5, home: 5 };
 
 type Phase = 'locked' | 'held' | 'open' | 'released' | 'home';
 
@@ -34,6 +35,8 @@ export function createStory() {
   let hour = 0;
   let from = 0;
   let pressed = false;
+  /** Whether the last print let its water go. */
+  let spilt = false;
 
   const turn = (to: Phase) => {
     phase = to;
@@ -45,6 +48,7 @@ export function createStory() {
     left = dive;
     held = 0;
     hour = 0;
+    spilt = false;
     pressed = true;
   };
 
@@ -59,6 +63,10 @@ export function createStory() {
     /** How far down the view has dived, from 0 on the lock screen to 1 over the land. */
     get dive() {
       return dive;
+    },
+    /** Whether a real finger, and not the idle screen, made the last press. */
+    get touched() {
+      return !idle;
     },
     get hour() {
       return hour;
@@ -79,7 +87,7 @@ export function createStory() {
       return held * SPREAD.print;
     },
     get front() {
-      return Math.max(0, held - 0.12) * SPREAD.land;
+      return phase === 'home' ? since * SPREAD.home : Math.max(0, held - 0.12) * SPREAD.land;
     },
     /** How high the land stands: it sinks back into the glass at the end of the climb. */
     get relief() {
@@ -89,17 +97,26 @@ export function createStory() {
     },
     /** The ring of light a press sends out. */
     get pulse() {
+      if (phase === 'home') return Math.exp(-since * 1.1);
       return phase === 'held' ? Math.exp(-held * 2.2) : 0;
+    },
+    /** Whether nothing on the country moves: the glyph shows alone. */
+    get still() {
+      return phase === 'home' || (phase === 'locked' && !spilt);
+    },
+    /** Whether the glyph's valleys glow, whatever water is left in them. */
+    get filled() {
+      return phase === 'open' || phase === 'home' || (phase === 'locked' && !spilt);
     },
     /** Seconds since the last ring filled, or 0. */
     get unlocked() {
       return phase === 'open' || phase === 'home' ? since + from : 0;
     },
     get flooding() {
-      return phase === 'open' || (phase === 'held' && held > 0.85);
+      return phase === 'open' || (phase === 'held' && held > 0.7);
     },
     get draining() {
-      return phase === 'released' || (phase === 'locked' && hint !== 'Hold to unlock');
+      return phase === 'released' || (phase === 'locked' && spilt);
     },
     /** Whether a new press began since the last call. */
     takePress() {
@@ -109,16 +126,23 @@ export function createStory() {
     },
     /**
      * A real finger goes down. It takes over a press the idle screen made, and picks up a print
-     * that is still draining.
+     * that is still draining. Returns whether it begins a new one.
      */
     press() {
       idle = false;
-      if (phase === 'released' && held > GROW) turn('held');
-      else if (phase !== 'held') begin();
+      if (phase === 'held') return false;
+      if (phase === 'released' && held > GROW) {
+        turn('held');
+        return false;
+      }
+      begin();
+      return true;
     },
     release() {
       wait = WAIT.after;
-      if (phase === 'held') turn('released');
+      if (phase !== 'held') return;
+      turn('released');
+      spilt = true;
     },
     /** The last ring has filled. */
     unlock() {
@@ -140,7 +164,7 @@ export function createStory() {
         const leaving = left * (1 - smooth(held / LEAVE));
         dive = Math.max(leaving, Math.min(clamp(held / DIVE), dive + dt / DIVE));
         hour = 0.12 + clamp(held / 1.3) * 0.3 + clamp((held - 1.3) / 5.5) * 0.62 + clamp((held - 7) / 6) * 0.2;
-        minutes = lerp(DAWN, NIGHT, clamp(hour / 2));
+        minutes = lerp(DAWN, NOON, smooth(held / 4));
       } else if (phase === 'open') {
         hour = Math.min(2, hour + dt * 0.85);
         held += dt;
@@ -153,7 +177,7 @@ export function createStory() {
         }
       } else if (phase === 'released') {
         dive = Math.max(0, dive - (since > 0.35 ? dt / 1.7 : 0));
-        minutes = lerp(DAWN, NIGHT, clamp(hour / 2));
+        minutes = lerp(DAWN, NOON, smooth(held / 4));
         hint = held > 0.5 ? 'Hold a little longer' : 'Press and hold';
         if (dive === 0) turn('locked');
       } else if (since > HOME) {
@@ -166,6 +190,7 @@ export function createStory() {
         }
       }
       if (phase === 'locked' && since > 2.2) {
+        spilt = false;
         hint = 'Hold to unlock';
         minutes = DAWN;
       }

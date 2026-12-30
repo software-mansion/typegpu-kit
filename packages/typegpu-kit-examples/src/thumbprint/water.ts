@@ -38,6 +38,8 @@ const NOTCH = { sides: d.vec2f(0.62, -0.75), half: 0.2, dip: 0.24 };
 const GATE = -0.105;
 /** The dam that holds the last ring dry: its angle, half width in radians and dip. */
 export const DAM = { angle: Math.PI / 2 - 0.35, width: 0.2, dip: 0.13 };
+/** The radii, in ridge periods, that the lighthouse's rock falls away between. */
+const ROCK = d.vec2f(0.13, 0.34);
 /** How fast running water cuts a lip, once it runs faster than `from`. */
 const CUT = { rate: 0.12, from: 0.7 };
 
@@ -52,6 +54,9 @@ const Flow = d.struct({
   stroke: d.vec4f,
   /** The width it digs, 0 for none. */
   dig: d.f32,
+  /** The breach in the dam, as the stroke is given, and its width. */
+  breach: d.vec4f,
+  gap: d.f32,
   seed: d.f32,
   /** How far from the finger new ground is laid, and whether its valleys start full. */
   laid: d.f32,
@@ -90,9 +95,15 @@ export function createWater(root: TgpuRoot, print: Print) {
       const at = p + 16 + d.vec2f(flow.$.seed * 7, flow.$.seed * 3);
       // A river round the wrist's end feeds every valley that opens there
       const river = std.smoothstep(0.34, 0.16, inside) * std.smoothstep(1.1, 2, p.y);
-      const ridge = std.mix(std.textureLoad(print.ridges.$, gid.xy, 0).x, -1, river);
       const to = p - CORE;
       const radius = std.length(to) / PERIOD;
+      // The lighthouse's rock stands narrow, to leave the last ring room for its water
+      const moat = std.smoothstep(ROCK.x, ROCK.y, radius) * std.smoothstep(0.62, 0.5, radius);
+      const ridge = std.mix(
+        std.textureLoad(print.ridges.$, gid.xy, 0).x,
+        -1,
+        std.max(river, moat),
+      );
       const turn = std.atan2(to.y, to.x) - DAM.angle;
       const dam =
         std.exp(-((turn / DAM.width) ** 2)) *
@@ -204,16 +215,23 @@ export function createWater(root: TgpuRoot, print: Print) {
     }),
   });
 
-  /** Presses the finger's stroke into the ground, down to the valley floor. */
+  /** How near a point lies to a stroke, 1 at the edge of its width. */
+  const nearTo = (p: d.v2f, stroke: d.v4f, width: number) => {
+    'use gpu';
+    const along = stroke.zw - stroke.xy;
+    const t = std.saturate(std.dot(p - stroke.xy, along) / std.max(std.dot(along, along), 1e-6));
+    return std.distance(p, stroke.xy + along * t) / std.max(width, 1e-3);
+  };
+
+  /** Presses the finger's stroke and the breach into the ground, down to the valley floor. */
   const press = root.createComputePipeline({
     compute: perCell(({ gid }) => {
       'use gpu';
       const p = pointOf(gid.xy);
-      const stroke = d.vec4f(flow.$.stroke);
-      const dig = std.max(flow.$.dig, 1e-3);
-      const along = stroke.zw - stroke.xy;
-      const t = std.saturate(std.dot(p - stroke.xy, along) / std.max(std.dot(along, along), 1e-6));
-      const near = std.distance(p, stroke.xy + along * t) / dig;
+      const near = std.min(
+        nearTo(p, flow.$.stroke, flow.$.dig),
+        nearTo(p, flow.$.breach, flow.$.gap),
+      );
       const index = indexOf(gid.x, gid.y);
       const cell = d.vec2f(cells.$[index]);
       const islet = std.distance(p, CORE) / PERIOD;

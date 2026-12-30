@@ -8,6 +8,12 @@ export function createSound() {
   let wind: { gain: GainNode; tone: BiquadFilterNode } | undefined;
   let out: GainNode | undefined;
   let level = 0.6;
+  /** Moves a gain, and lets it fade if the frames that follow it stop coming. */
+  const follow = (gain: AudioParam, value: number, now: number, ease: number) => {
+    gain.cancelScheduledValues(now);
+    gain.setTargetAtTime(value, now, ease);
+    if (value > 0) gain.setTargetAtTime(0, now + 0.4, 0.2);
+  };
 
   const open = () => {
     if (context || typeof AudioContext === 'undefined') return;
@@ -68,9 +74,9 @@ export function createSound() {
     update(rush: number, fall: number) {
       if (!context || !water || !wind) return;
       const now = context.currentTime;
-      water.gain.gain.setTargetAtTime(rush * 0.55, now, 0.25);
+      follow(water.gain.gain, rush * 0.55, now, 0.25);
       water.tone.frequency.setTargetAtTime(420 + rush * 700, now, 0.3);
-      wind.gain.gain.setTargetAtTime(fall * 0.7, now, 0.12);
+      follow(wind.gain.gain, fall * 0.7, now, 0.12);
       wind.tone.frequency.setTargetAtTime(200 + fall * 900, now, 0.12);
     },
     destroy() {

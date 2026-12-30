@@ -1,0 +1,67 @@
+// Small fair-weather clouds between the glass and the land, to fall past on the way down
+
+import { cameras, passes } from '@typegpu/kit';
+import { randf } from '@typegpu/noise';
+import { d, std } from 'typegpu';
+import type { DayLight } from './day.ts';
+import type { Grain } from './grain.ts';
+import { SIZE } from './grid.ts';
+
+const CLOUDS = 15;
+const PUFFS = 9;
+/** World units above the glass, lowest and highest, higher than the flight over the flood. */
+const HEIGHT = d.vec2f(2.7, 5.5);
+
+const Puff = d.struct({ position: d.vec4f, uv: d.vec2f, at: d.vec2f, alpha: d.f32 });
+
+export function createClouds({ day, grain }: { day: DayLight; grain: Grain }) {
+  return passes.drawing({
+    label: 'clouds',
+    Vertex: Puff,
+    at: (vertex, instance) => {
+      'use gpu';
+      const its = day.uniform.$;
+      const cloud = d.f32(d.u32(instance / PUFFS));
+      randf.seed2(d.vec2f(cloud, 3.7));
+      const middle = (d.vec2f(randf.sample(), randf.sample()) - 0.5) * SIZE * 1.25;
+      const height = std.mix(HEIGHT.x, HEIGHT.y, randf.sample());
+      const drift = d.vec2f(0.12, 0.04) * its.time;
+      const large = 0.3 + randf.sample() * 0.4;
+      randf.seed2(d.vec2f(d.f32(instance), 9.1));
+      const off = (d.vec2f(randf.sample(), randf.sample()) - 0.5) * d.vec2f(2.6, 1.3) * large;
+      const size = large * (0.45 + randf.sample() * 0.5);
+      const wide = SIZE.x * 1.25;
+      const x = std.fract((middle.x + drift.x) / wide + 0.5) * wide - wide / 2;
+      const p = d.vec2f(x, middle.y + drift.y) + off;
+      const at = d.vec3f(p.x, height + randf.sample() * 0.1, p.y);
+      const corner = d.vec2f(
+        d.f32((d.u32(0x32) >>> vertex) & 1),
+        d.f32((d.u32(0x2c) >>> vertex) & 1),
+      );
+      const uv = corner * 2 - 1;
+      // The cards lie flat like the land, so they pass as the eye tips
+      const world = at + d.vec3f(uv.x * size, 0, uv.y * size);
+      const near = std.distance(cameras.current.$.position, at);
+      const alpha =
+        day.risen(p) * (1 - its.night) * (1 - its.kindled) * std.smoothstep(0.6, 2.4, near) *
+        std.smoothstep(HEIGHT.x + 0.1, HEIGHT.y, cameras.current.$.position.y);
+      return Puff({ position: cameras.toClip(world), uv, at: p + uv * size, alpha });
+    },
+    pixelOf: ({ uv, at, alpha }) => {
+      'use gpu';
+      const its = day.uniform.$;
+      const p = at * 0.8;
+      const lumps = grain.at(p, 2.2, std.dpdx(p), std.dpdy(p));
+      const body = std.smoothstep(1, 0.1, std.length(uv) + lumps.x * 0.35 + lumps.y * 0.12);
+      const shown = body * alpha * 0.62;
+      const color = its.sunColor * 0.27 + its.zenith * 0.6 + its.horizon * 0.25;
+      return d.vec4f(color * (0.9 + lumps.x * 0.25) * shown, shown);
+    },
+    blend: {
+      color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
+      alpha: { srcFactor: 'zero', dstFactor: 'one' },
+    },
+    depthStencil: { depthWriteEnabled: false, depthCompare: 'less-equal' },
+    draw: (pass) => pass.draw(6, CLOUDS * PUFFS),
+  });
+}

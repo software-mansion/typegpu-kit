@@ -43,7 +43,7 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
     'use gpu';
     const eye = cameras.current.$.position;
     const far = std.distance(eye, world);
-    const thick = (1 - std.exp(-std.max(0, far - 3) * 0.022)) * light.$.relief;
+    const thick = (1 - std.exp(-std.max(0, far - 2.6) * 0.034)) * light.$.relief;
     return std.mix(color, light.$.horizon * 0.8, thick * std.smoothstep(16, 7, far));
   };
 
@@ -57,7 +57,7 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
     const ring = std.exp(-(((away - light.$.front * 0.8) / 0.22) ** 2)) * light.$.pulse;
     return (
       GLASS * (1 + std.exp(-std.dot(p, p) * 0.03) * 1.6) +
-      seen * fresnel * light.$.relief * 0.55 +
+      seen * fresnel * light.$.relief * 0.2 +
       light.$.sunColor * (glint * light.$.relief * 0.02) +
       GLYPH * (ring * 0.05 + std.smoothstep(-1.8, 1.2, insideOval(p)) * 0.008 * light.$.glyph)
     );
@@ -164,6 +164,20 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
     return world + view * found;
   };
 
+  /** An aeroplane's shadow, soft at its edges. */
+  const planeAt = (p: d.v2f) => {
+    'use gpu';
+    const its = d.vec4f(light.$.plane);
+    const to = p - its.xy;
+    const x = std.dot(to, its.zw) / 1.7;
+    const y = std.abs(std.dot(to, d.vec2f(-its.w, its.z))) / 1.7;
+    const body = std.max(std.abs(x + 0.01) - 0.17, y - 0.02);
+    const wing = std.max(std.abs(x - 0.035 + y * 0.4) - 0.032, y - 0.19);
+    const tail = std.max(std.abs(x + 0.15 + y * 0.35) - 0.017, y - 0.065);
+    const shape = std.min(body, std.min(wing, tail));
+    return std.smoothstep(0.014, -0.01, shape) * std.dot(its.zw, its.zw);
+  };
+
   const land = (world: d.v3f, view: d.v3f, dx: d.v2f, dy: d.v2f, edge: number) => {
     'use gpu';
     const its = light.$;
@@ -187,7 +201,8 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
     const height = std.mix(world.y / std.max(day.tall(p), 0.05), under.x, covered);
     let albedo = ground(q, height, traces, normal, dx, dy);
     const reach = surface.lightAt(q);
-    const cloud = 1 - 0.45 * std.smoothstep(0.1, 0.5, grain.at(p + its.time * d.vec2f(0.09, 0.03), 13, dx, dy).x);
+    const veil = grain.at(p + its.time * d.vec2f(0.09, 0.03), 13, dx, dy).x;
+    const cloud = (1 - 0.3 * std.smoothstep(0, 0.7, veil)) * (1 - 0.8 * planeAt(p));
     const sunny = std.max(0, std.dot(normal, its.sun)) * reach.x * cloud;
     const skylight = std.mix(its.horizon, its.zenith, 0.5 + 0.5 * normal.y) * reach.y;
     const bounce = its.sunColor * LIMESTONE * (0.07 * (1 - reach.y) * std.saturate(its.sun.y * 2));
@@ -218,7 +233,7 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
       const face = std.normalize(d.vec3f(-tilt.x, 1, -tilt.y));
       const lit = surface.lightAt(p);
       const path = thick * (1 + 1 / std.max(-into.y, 0.4));
-      const passes_ = std.exp(-ABSORB * path);
+      const through = std.exp(-ABSORB * path);
       const caustic =
         1 + std.smoothstep(0.02, 0.1, thick) * 2.2 * std.max(0, swell.x) * std.smoothstep(0.3, 0.1, thick);
       const murk = std.saturate(top.w * 0.8);
@@ -226,7 +241,7 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
         std.mix(TURQUOISE, SILT * 0.7, murk) *
         (its.sunColor * (lit.x * cloud * std.max(its.sun.y, 0.05) * 0.75) + its.zenith * lit.y * 0.7 +
           its.horizon * 0.12);
-      let water = color * passes_ * caustic * (1 - murk * 0.5) + deep * (1 - std.exp(-path * (6 + murk * 14)));
+      let water = color * through * caustic * (1 - murk * 0.5) + deep * (1 - std.exp(-path * (6 + murk * 14)));
       const facing = std.saturate(std.dot(face, view * -1));
       const fresnel = 0.025 + 0.975 * (1 - facing) ** 5;
       const mirror = std.reflect(view, face);
@@ -285,15 +300,17 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
     const here = surface.shapeAt(p);
     const inside = insideOval(p);
     const soft = std.fwidth(traces.x) * 1.2 + 0.05;
-    const kept = std.smoothstep(0, 0.12, inside - 0.1);
+    const kept = std.smoothstep(0, 0.24, inside - 0.05);
     const line = std.smoothstep(0.42 - soft, 0.42 + soft, traces.x - (1 - kept) * 2);
-    const run = std.smoothstep(-0.55 + soft, -0.75 - soft, traces.x) * std.smoothstep(0, 0.03, here.y - here.x);
+    const run =
+      std.smoothstep(-0.55 + soft, -0.75 - soft, traces.x) *
+      std.max(its.filled, std.smoothstep(0, 0.03, here.y - here.x));
     const away = std.distance(p, its.touch);
     const wave = std.exp(-(((away - its.front * 0.8) / 0.4) ** 2)) * its.pulse;
     return (
       std.mix(GLYPH, HOT, std.smoothstep(0.5, 1, traces.x) * 0.8) *
-        (line * its.glyph * (1 + wave * 2.2)) +
-      CHANNEL * (run * kept * its.glyph * 0.6)
+        (line * its.glyph * (1 + wave * 3.2)) +
+      CHANNEL * (run * kept * its.glyph * (0.6 + wave * 1.2))
     );
   };
 
