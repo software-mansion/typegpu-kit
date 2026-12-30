@@ -71,6 +71,7 @@ export function createSteering(dive: Dive, options: SteeringOptions) {
       const button = buttonAt(x, y);
       if (button !== 0) {
         pending += button * BUTTON;
+        hurry = undefined;
         wait = REST.zoom;
         return;
       }

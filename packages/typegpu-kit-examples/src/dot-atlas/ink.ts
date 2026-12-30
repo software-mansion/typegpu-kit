@@ -21,20 +21,22 @@ const FINE = EDGE / 2 ** FINEST;
 /** Doublings of a small world's dots over which its light comes up from nothing. */
 const DAWN = d.vec2f(0.8, 1.9);
 /** Doublings by which the world dived to dawns late, before those around it, and those do. */
-const FIRST = d.vec2f(-0.35, 0.65);
+const FIRST = d.vec2f(-0.8, 0.65);
 /**
  * How far apart the three directions start to grow, out of the 3 dots each one gains. At 1 they
  * take turns, which draws bars, and at 0 all are small at once.
  */
 const STAGGER = 0.15;
-/** Dots print finer on a world this many pixels in radius, down to a share of their size. */
-const PRINT = { small: 24, large: 280, finest: 0.42 };
+/** Dots print finer on a world this many pixels in radius, down to a share of their size and pixels. */
+const PRINT = { small: 24, large: 280, finest: 0.42, closest: 3.4 };
 /** Cosine to the sun below which the night of a light world is one flat ink. */
 const NIGHT = 0.07;
 /** Pixels in radius over which a light world gains the rim round its night. */
 const RIM = d.vec2f(14, 50);
 /** Radii of the finest dots, in `DOT`, from where the ground is dark to where it is light. */
 const SIZES = d.vec2f(0.5, 1.1);
+/** Largest radius of the goal's dot, in `DOT`, while it is one of many. */
+export const SWELL = 1.3;
 
 /** A world of radius 1 and the camera, in its axes. */
 export const World = d.struct({
@@ -71,6 +73,8 @@ export const Look = d.struct({
   /** Linear colours of the two inks. */
   dark: d.vec3f,
   light: d.vec3f,
+  /** Radius of the goal's dot, in `DOT`. */
+  swell: d.f32,
   /** Size of the dots round the goal, against what they are from further out. */
   others: d.f32,
   /** Pixels across the rim round a light world's night. */
@@ -146,7 +150,8 @@ export function createInk(root: TgpuRoot, terrain: Terrain) {
     const stretch = 1 / (cosine * cosine) - 1;
 
     const seen = 1 / (std.length(world.eye) * look.$.pixel);
-    const print = std.mix(PRINT.finest, 1, std.smoothstep(PRINT.small, PRINT.large, seen));
+    const least = std.max(PRINT.finest, (PRINT.closest * look.$.pixel) / look.$.spacing);
+    const print = std.mix(least, 1, std.smoothstep(PRINT.small, PRINT.large, seen));
     const spacing = look.$.spacing * print;
 
     // Faces stretch the lattice towards their corners
@@ -225,7 +230,7 @@ export function createInk(root: TgpuRoot, terrain: Terrain) {
       const largest = std.min(wide * MERGED * std.sqrt(grown), side * REACH);
       // Seen from the side a ball reaches further than the dot it lay as
       const passing = std.length(away + ray * -std.dot(away, ray));
-      const reach = std.mix(largest, SIZES.y * DOT, ending) + pixel;
+      const reach = std.mix(largest, SWELL * DOT, ending) + pixel;
       const ball = ending > 0 && passing < reach;
       if (length > reach && !ball) {
         continue;
@@ -239,7 +244,7 @@ export function createInk(root: TgpuRoot, terrain: Terrain) {
         let full = std.mix(SIZES.x, SIZES.y, std.sqrt(std.mix(light, 1 - light, world.ink)));
         full *= look.$.others;
         if (std.distance(middle, look.$.goal) < DOT) {
-          full = std.mix(full, 1, look.$.chosen);
+          full = std.mix(full, look.$.swell, look.$.chosen);
         } else if (std.distance(middle, look.$.last) < DOT) {
           full = std.mix(1, full, look.$.chosen);
         }

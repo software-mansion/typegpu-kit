@@ -2,8 +2,11 @@
   "title": "Dot atlas",
   "category": "techniques",
   "rarity": "legendary",
-  "description": "A map you can pinch forever.",
+  "description": "A map you can pinch forever. A planet hangs in space, drawn in round dots of one ink on another, and the dots belong to its surface: they keep their size on screen by splitting as you fall towards them. Keep going and the dot under the pin turns out to be a planet of its own, with its own map in dots, and the scale bar goes from 4000 km through 1 giraffe and 1 atom back to 4000 km. The frame of reference moves on to each new world, so the dive never ends or loses precision. Move to pick a dot, click to fly to it, drag to turn the world under you, and use the wheel, a pinch or the buttons to zoom either way. One full-screen shader draws every world on screen, each dot lit once at its middle, on a triangular lattice that nests in itself over an icosahedron.",
   "line": "A map you can pinch forever: every dot is another world.",
   "order": 103,
-  "hint": "move to steer · wheel to zoom · drag to turn · click a dot to fly there"
+  "hint": "move to steer · wheel to zoom · drag to turn · click a dot to fly there",
+  "poster": {
+    "seconds": 8.75
+  }
 }

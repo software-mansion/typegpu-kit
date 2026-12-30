@@ -8,6 +8,8 @@ import { d, std, type TgpuRoot } from 'typegpu';
 
 /** Points on a surface whose shorter side is this long. Everything here scales with it. */
 const DESIGN = 500;
+/** Shorter side, in points, of a card too small to press buttons on, where all of it shrinks. */
+const CARD = 340;
 const SCALE = { least: 0.86, most: 2.1 };
 
 const MARGIN = 22;
@@ -47,8 +49,8 @@ const Hud = d.struct({
   shadow: d.f32,
   bar: d.f32,
   scale: d.f32,
-  /** How much larger the scale plate is as it takes the next unit. */
-  pop: d.f32,
+  /** How much larger each plate is as its words change. */
+  pops: d.vec3f,
   /** Encoded colours. */
   dark: d.vec3f,
   light: d.vec3f,
@@ -104,7 +106,7 @@ export function createHud(
     shadow: 0,
     bar: BAR.from,
     scale: 1,
-    pop: 0,
+    pops: d.vec3f(),
     ...colors,
   };
   const hud = root.createUniform(Hud, state);
@@ -112,7 +114,7 @@ export function createHud(
 
   const scaleOf = (row: number) => {
     'use gpu';
-    return hud.$.scale * (1 + std.select(d.f32(0), hud.$.pop, row === RULER));
+    return hud.$.scale * (1 + hud.$.pops[row]);
   };
 
   const plateOf = (row: number) => {
@@ -247,26 +249,23 @@ export function createHud(
       return bottom > BUTTON ? 1 : -1;
     },
 
-    /** Points one design point takes on this surface. */
-    get scale() {
-      return state.scale;
-    },
-
     write(next: {
       readonly title: string;
       readonly place: string;
       readonly unit: string;
       /** How far the scale bar has grown towards the next unit, from 0 to 1. */
       readonly growth: number;
-      readonly pop: number;
+      /** How much larger the address and the scale are for now, as shares of their size. */
+      readonly pops: readonly [address: number, scale: number];
       /** The pin's tip on the surface, from its middle, in pixels with y up. */
       readonly pin: readonly [x: number, y: number];
       readonly lift: number;
       readonly squash: number;
       readonly shadow: number;
     }) {
-      const short = Math.min(surface.width, surface.height) / surface.pixelRatio / DESIGN;
-      state.scale = Math.min(Math.max(short, SCALE.least), SCALE.most);
+      const short = Math.min(surface.width, surface.height) / surface.pixelRatio;
+      const least = Math.min(SCALE.least, short / CARD);
+      state.scale = Math.min(Math.max(short / DESIGN, least), SCALE.most);
       say(TITLE, next.title);
       say(PLACE, next.place);
       say(UNIT, next.unit);
@@ -276,7 +275,8 @@ export function createHud(
       state.pin = d.vec2f(next.pin[0] / surface.pixelRatio, next.pin[1] / surface.pixelRatio);
       // It hops no higher than the surface's top
       const room = surface.height / surface.pixelRatio / 2 - state.pin.y;
-      state.pop = next.pop;
+      state.pops[ADDRESS] = next.pops[0];
+      state.pops[RULER] = next.pops[1];
       state.lift = Math.min(next.lift, Math.max(room / state.scale - PIN_ROOM, 0));
       state.squash = next.squash;
       state.shadow = next.shadow;

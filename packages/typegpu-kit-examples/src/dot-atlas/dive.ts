@@ -40,8 +40,17 @@ const LEAN = { most: 0.98, from: 0.4, full: 0.11, until: 20, upright: 4.2 };
  * The idle dive's speed in e-foldings a second before scaling to the pace: slow where a world
  * hangs in view, where its dots split, and where they turn out to be worlds too.
  */
-const PACE = { cruise: 1, world: 0.55, split: 0.4, splitHeight: 0.13, field: 0.6, wide: 0.75 };
-/** Height over the dots, in their radii, where they show as worlds. */
+const PACE = {
+  cruise: 1,
+  world: 0.5,
+  split: 0.4,
+  splitHeight: 0.13,
+  rush: 0.22,
+  field: 0.55,
+  wide: 0.75,
+};
+/** Heights over the dots, in their radii, where they rush by and where they show as worlds. */
+const RUSH = 45;
 const FIELD = 9;
 
 /** Worlds an unattended dive visits, by number, and where on each it goes: degrees north and east. */
@@ -229,14 +238,14 @@ export function createDive({ tour, start }: DiveOptions) {
     left = undefined;
     const inner = level;
     level = levelAt(level.depth - 1);
-    level.turn ??= turnOf(
-      level.goal.direction,
-      vec3d.normalize(vec3d.cross(level.goal.direction, vec3d.cross(NORTH, level.goal.direction))),
-    );
+    // As a dive from the front leaves it
+    const { direction } = level.goal;
+    level.turn ??= turnOf(direction, carry(NORTH, FRONT, direction));
     if (level.goal.world !== inner.world) level.goal = dotNear(level.goal.direction, inner.world);
     const { turn } = level;
     [back, up, right] = [back, up, right].map((axis) => unturned(turn, axis));
     height -= DEPTH;
+    levels.delete(level.depth + 40);
   };
 
   /** Where the camera stands and looks, with the world's middle at 0. */
@@ -273,14 +282,11 @@ export function createDive({ tour, start }: DiveOptions) {
     },
     /** How far the camera has come to a goal pressed late, from 0 to 1. */
     get glided() {
-      return Math.min(glided, 1);
+      return glided;
     },
     /** Height over the goal in radii of its dot. */
     get over() {
       return Math.exp(height) / DOT;
-    },
-    get height() {
-      return Math.exp(height);
     },
     set lean(value: number) {
       lean = value;
@@ -362,16 +368,18 @@ export function createDive({ tour, start }: DiveOptions) {
      * down with `pull`, 0 to leave it where it is.
      */
     zoom(change: number, dt: number, pull: number) {
-      glided += dt / GLIDE;
+      glided = Math.min(glided + dt / GLIDE, 1);
       if (glided >= 1) left = undefined;
       const over = Math.exp(height) / DOT;
       if (change > 0 && pull > 0) {
-        const share = 1 - Math.exp(-change * pull);
-        // Facing the world in the goal, the way leads on to that world's own goal
+        // Facing the world in the goal, the way leads on to that world's own goal. A step that
+        // comes to it part of the way through turns for the rest alone, at any frame rate
+        const facing = Math.log(TURNING.to / over) + change;
         const goal =
-          over < TURNING.to
+          facing > 0
             ? unturned(turnNow(), levelAt(level.depth + 1).goal.direction)
             : level.goal.direction;
+        const share = 1 - Math.exp(-pull * (facing > 0 ? Math.min(facing, change) : change));
         face(towards(back, goal, share));
       }
 
@@ -415,6 +423,7 @@ function speedAt(height: number) {
     };
     dip(0, PACE.world);
     dip(Math.log(PACE.splitHeight), PACE.split);
+    dip(Math.log(DOT * RUSH), PACE.rush);
     dip(Math.log(DOT * FIELD), PACE.field);
   }
   return speed;

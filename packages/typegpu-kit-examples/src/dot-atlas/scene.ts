@@ -7,7 +7,7 @@ import { createAudio } from './audio.ts';
 import { createDive, DEPTH, DOT, rayThrough, viewed, type Stop } from './dive.ts';
 import type { Vec } from './geodesic.ts';
 import { createHud } from './hud.ts';
-import { createInk } from './ink.ts';
+import { createInk, SWELL } from './ink.ts';
 import { grouped, lengthAt, nameOf, numberOf } from './names.ts';
 import { createSteering } from './steering.ts';
 import { createTerrain } from './terrain.ts';
@@ -18,6 +18,8 @@ export const VIEW = 0.42;
 const LONGEST = 1.9;
 /** Dots across the surface's shorter side at a dot size of 1. */
 const DOTS = 56;
+/** Pixels between dots at least, under which they would beat with the pixels. */
+const CLOSEST = 6.5;
 /** Width of the rim round a light world's night, as a share of the shorter side. */
 const RIM = 0.0024;
 /** Its least width in points, under which it would break up. */
@@ -30,18 +32,20 @@ const COLORS = {
   accent: hexToRgb('#ff4326'),
 };
 
-/** Where the dive goes by itself. After two worlds it is back where it began, to the pixel. */
+/** Where the dive goes by itself. After two worlds it is back where it began. */
 export const TOUR: readonly Stop[] = [
   { world: 0, at: [28.5, -18.5] },
   { world: 9, at: [-4, -14] },
 ];
 
 /** Seconds from one world to the next, left alone. */
-export const PACE = 4.4;
+export const PACE = 4.8;
 /** Heights over the goal, in its radii, between which the dots round it draw back out of view. */
 const ALONE = { from: 2.4, to: 1.05, size: 0.55 };
-/** How far the scale plate jumps at a new unit. */
-const POP = 0.16;
+/** How far a plate jumps as its words change, and the scale as it is back at the first. */
+const POP = { words: 0.12, wrap: 0.4 };
+/** Heights over the goal, in its radii, between which its dot goes down to its true size. */
+const SWOLLEN = d.vec2f(6, 24);
 
 /** Radius of the pin's shadow, in points. */
 const SHADOW = 7;
@@ -55,7 +59,7 @@ const STEPS = 11;
  * Height over its dot, in radii of it, from which the address gives the dot, and at which the pin
  * lands on what turns out to be a world. Before that it hovers so many points above.
  */
-const LANDING = { near: 170, over: 10, hover: 15 };
+const LANDING = { near: 170, over: 10, hover: 8 };
 
 export interface SceneOptions {
   /** The map's font. */
@@ -163,7 +167,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       ahead: vec(vec3d.negate(eyeward)),
       pixel: (2 * VIEW) / short(),
       right: vec(vec3d.scale(right, across)),
-      spacing: ((2 * VIEW) / DOTS) * values.dots,
+      spacing: Math.max(((2 * VIEW) / DOTS) * values.dots, CLOSEST * ((2 * VIEW) / short())),
       up: vec(vec3d.scale(upward, down)),
       relief: values.relief,
       goal: vec(level.goal.direction),
@@ -191,13 +195,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       },
       dark,
       light,
+      swell: std.mix(1, SWELL, std.smoothstep(SWOLLEN.x, SWOLLEN.y, over)),
       others: ALONE.size + (1 - ALONE.size) * std.smoothstep(ALONE.to, ALONE.from, over),
       rim: Math.max(short() * RIM, THINNEST * surface.pixelRatio),
     });
   };
 
   const lift = clock.spring({ stiffness: 420, damping: 20, value: 0 });
-  const pop = clock.spring({ stiffness: 500, damping: 16, value: 0 });
+  const pops = [0, 1].map(() => clock.spring({ stiffness: 500, damping: 16, value: 0 }));
+  let titled = '';
   let measured = '';
   let landed = true;
   let arrived = true;
@@ -225,25 +231,32 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     if (here && !arrived) sound.arrive();
     arrived = here;
 
-    const name = nameOf(level.world);
-    const address = `Dot ${grouped(numberOf(goal))}`;
+    // The world in the dot has its name from when the pin lands on it
+    const world = landed ? dive.inner : level;
+    const passed = world.depth;
+    const outer = nameOf(landed ? level.world : dive.outer.world);
+    const flying = low && !landed;
+    const title = flying ? `Dot ${grouped(numberOf(goal))}` : nameOf(world.world);
     const { unit, growth } = lengthAt(dive.zoomed / DEPTH);
-    if (unit !== measured && measured !== '') pop.value = POP;
-    measured = unit;
-    pop.step(0, dt);
-    const passed = dive.inner.depth;
+    if (title !== titled && titled !== '' && landed) pops[0].value = POP.words;
+    if (unit !== measured && measured !== '') {
+      pops[1].value = unit === lengthAt(0).unit ? POP.wrap : POP.words;
+    }
+    [titled, measured] = [title, unit];
+    for (const each of pops) each.step(0, dt);
+
+    let place = `a dot on ${outer}`;
+    if (flying) place = `on ${nameOf(level.world)}`;
+    else if (steering.steered && passed !== 0) {
+      const count = Math.abs(passed);
+      place = `${count} ${count > 1 ? 'worlds' : 'world'} ${passed > 0 ? 'down' : 'up'}`;
+    }
     hud.write({
-      title: here ? nameOf(dive.inner.world) : low ? address : name,
-      place: here
-        ? steering.steered && passed !== 0
-          ? `${Math.abs(passed)} ${Math.abs(passed) > 1 ? 'worlds' : 'world'} ${passed > 0 ? 'down' : 'up'}`
-          : `${address}, ${name}`
-        : low
-          ? `on ${name}`
-          : `a dot on ${nameOf(dive.outer.world)}`,
+      title,
+      place,
       unit,
       growth,
-      pop: pop.value,
+      pops: [pops[0].value, pops[1].value],
       pin: [x * focal, y * focal],
       lift: Math.max(lift.value, 0) + Math.sin(hop * Math.PI) * HOP,
       // Gone before the dot under it shows what it is

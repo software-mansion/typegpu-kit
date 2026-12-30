@@ -42,6 +42,17 @@ const diving = (seconds: number, rate = 60) => {
 test.each([30, 60, 120])('a loop of two worlds takes twice the pace at %i Hz', (rate) => {
   const { dive } = diving(PACE * 2, rate);
   expect(dive.zoomed / DEPTH).toBeCloseTo(2, 3);
+  // The view comes back to where it was, to about a pixel
+  const [first, second] = [0, 2].map((worlds) => diving(0.5 + PACE * worlds, rate).dive.place());
+  for (const axis of ['eyeward', 'upward', 'right'] as const) {
+    expect(vec3d.distance(first[axis], second[axis])).toBeLessThan(0.0015);
+  }
+});
+
+test('a dive starts part of the way down', () => {
+  const dive = createDive({ tour: TOUR, start: DEPTH / 2 });
+  expect(dive.zoomed / DEPTH).toBeCloseTo(0.5, 9);
+  expect(dive.place().eye.every(Number.isFinite)).toBe(true);
 });
 
 test('a tap dives on at once, whichever of its press and its end comes first', () => {
@@ -117,8 +128,7 @@ test('a tap on the scene dives faster than leaving it alone', async () => {
     await warmUp();
     await run(2);
     if (tapped) {
-      // The zoom buttons cover the rest of so small a surface
-      scene.pointing.press!(0, 0.5);
+      scene.pointing.press!(0.6, 0.5);
       scene.pointing.end!();
     }
     await run(20);
