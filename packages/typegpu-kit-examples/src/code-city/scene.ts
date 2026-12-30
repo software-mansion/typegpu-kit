@@ -9,7 +9,6 @@ import {
   type Surface,
 } from '@typegpu/kit';
 import { d, std } from 'typegpu';
-import type { ExampleScene } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createSounds } from './audio.ts';
 import { createBeasts } from './beasts.ts';
@@ -48,11 +47,7 @@ export interface SceneOptions {
  * A code editor whose minimap is a city built from the code on show, which is this example's own
  * `city.ts`. The picture is set in the source's characters, matched by shape.
  */
-export async function createScene(
-  root: Scope,
-  surface: Surface,
-  options: SceneOptions = {},
-): Promise<ExampleScene> {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions = {}) {
   const values = {
     theme: options.theme ?? 'dusk',
     letters: 1,
@@ -61,7 +56,7 @@ export async function createScene(
     pace: 1,
     sound: true,
   };
-  let layout = layOut(surface.width, surface.height);
+  let layout = layOut(surface.width, surface.height, source.length);
 
   const city = raise(source);
   const lines = source.length;
@@ -130,6 +125,7 @@ export async function createScene(
       const flank = (pixel.y - w.sun.y) / w.sun.z;
       const disc = d.vec4f(std.mix(p.glow, p.inks[11]!, std.saturate(flank * 0.5 + 0.5)) * 1.25, 1);
       shade = std.mix(shade, disc, inside * over * std.smoothstep(0.02, 0.2, w.city));
+      shade = std.mix(shade, d.vec4f(p.sheet, 0), 0.4 * w.hush);
       return Shaded({ color: shade, shows: d.u32(0) });
     },
     depthStencil: { depthCompare: 'always', depthWriteEnabled: false },
@@ -250,12 +246,14 @@ export async function createScene(
   return {
     settings,
     pointing: play.pointing,
+    flight,
+    play,
 
     frame(frame: Frame) {
       const { width, height } = surface;
       const dt = Math.min(frame.dt, 0.1);
       time += dt;
-      layout = layOut(width, height);
+      layout = layOut(width, height, lines);
       const { origin, scale, window, code, unit } = layout;
 
       play.update(dt);
@@ -273,16 +271,23 @@ export async function createScene(
       const home = {
         x: (first.x + (slip.column + wide / 2) * layout.advance - origin[0]) / scale,
         z: (first.y + (slip.row + 0.9 - state.scroll) * layout.line - origin[1]) / scale,
+        half: (wide * layout.advance) / 2 / scale,
       };
-      bug.update(dt, dive, home, slip.row);
-      beasts.clear();
+      const rise = ramp(0, 0.32, dive);
+      bug.update(dt, dive, home, slip.row, state.startled);
+      beasts.clear(rise > 0.4);
       bug.draw(beasts, time);
       if (!bug.alive && state.wrong) {
-        const across = (width / height) * flight.lens;
-        spill.draw(beasts, bug.squashed, flight.eye, {
-          north: flight.north,
-          yaw: play.steer.yaw + play.steer.x * 0.3,
-          across,
+        const eye = {
+          at: flight.eye,
+          axes: flight.axes,
+          across: (width / height) * flight.lens,
+          dive,
+        };
+        spill.draw(beasts, bug.squashed, eye, {
+          x: home.x,
+          z: home.z - (0.4 * layout.line) / scale,
+          letter: layout.advance / scale,
         });
       }
       beasts.flush();
@@ -291,7 +296,6 @@ export async function createScene(
       const { columns, rows, cell } = setGrid(dive);
       const density = picture.height / height;
       const { whole } = flight;
-      const rise = ramp(0, 0.32, dive);
       world.write({
         time,
         rise,
@@ -324,12 +328,7 @@ export async function createScene(
         showing: (code[3] - code[1]) / layout.line,
         caret: d.vec2f(state.caret.column, state.caret.row),
         landed: state.landed,
-        squiggle: d.vec4f(
-          slip.column,
-          slip.row,
-          wide,
-          state.squiggle * (1 - ramp(0.04, 0.2, dive)),
-        ),
+        squiggle: d.vec4f(slip.column, slip.row, wide, dive > 0.012 ? 0 : state.squiggle),
         restless: bug.alive ? 0.25 + 1.2 * ramp(0, 0.08, dive) : 0,
         cursor: d.vec4f(cursor.x, cursor.y, cursor.shown > 0.02 ? cursor.shown : 0, cursor.pressed),
         heft: cursor.heft,

@@ -62,7 +62,8 @@ export function createBeasts(
   const capsules = root.createReadonly(d.arrayOf(d.vec4f, (count * FLOATS) / 4));
   const floats = new Float32Array(MOVING * FLOATS);
   let used = 0;
-  capsules.write(new Float32Array([...still.flat(), ...floats]));
+  capsules.write(new Float32Array([...floats, ...still.flat()]));
+  let planted = false;
 
   const at = (vertexIndex: number, instanceIndex: number) => {
     'use gpu';
@@ -100,8 +101,11 @@ export function createBeasts(
   };
 
   const draw = {
-    draw: (pass: { draw(vertices: number, instances: number): void }) => {
-      pass.draw(VERTICES, still.length + used);
+    draw: (pass: {
+      draw(vertices: number, instances: number, first?: number, firstInstance?: number): void;
+    }) => {
+      if (used > 0) pass.draw(VERTICES, used);
+      if (planted) pass.draw(VERTICES, still.length, 0, MOVING);
     },
   };
 
@@ -133,7 +137,8 @@ export function createBeasts(
           std.smoothstep(0.945, 0.96, spot),
           std.smoothstep(0.05, 0.035, m.x) * std.step(0, q.y),
         );
-        tone = std.mix(tone, 0.03, dark);
+        tone = std.mix(tone, std.mix(0.03, 1, p.paper), dark);
+        color = std.mix(color, p.inks[INK.plain]!, dark * p.paper);
         const shine = std.pow(std.saturate(std.dot(std.reflect(look * -1, normal), LIGHT)), 12);
         color = std.mix(color, d.vec3f(1), shine * 0.7);
         tone = std.max(tone, shine);
@@ -141,7 +146,7 @@ export function createBeasts(
         color = std.mix(p.inks[INK.plain]!, p.glow, 0.5 * (1 - p.paper));
         // Black on a dark page is no ink at all, and on a light one all of it
         tone = std.mix(0.16 + 0.8 * rim + 0.3 * lit, 0.95 - 0.5 * rim, p.paper);
-        color = std.mix(color * 0.3, color, std.saturate(rim * 2 + p.paper));
+        color = std.mix(color * 0.42, color, std.saturate(rim * 2.5 + p.paper));
       } else if (v.skin === SKIN.eye) {
         color = std.mix(p.inks[INK.plain], d.vec3f(1), 0.5);
         tone = std.mix(1, 0.04, p.paper);
@@ -186,8 +191,10 @@ export function createBeasts(
   return {
     solids,
     shadows,
-    clear() {
+    /** Starts a frame's capsules, with the trees or, while the city is flat, without. */
+    clear(withTrees: boolean) {
       used = 0;
+      planted = withTrees;
     },
     /** Adds a capsule for this frame. */
     add(skin: number, a: readonly number[], thickA: number, b = a, thickB = thickA, kept = 1) {
@@ -204,9 +211,7 @@ export function createBeasts(
     /** Uploads the frame's capsules. */
     flush() {
       if (used === 0) return;
-      capsules.write(floats.subarray(0, used * FLOATS), {
-        startOffset: still.length * FLOATS * 4,
-      });
+      capsules.write(floats.subarray(0, used * FLOATS));
     },
   };
 }

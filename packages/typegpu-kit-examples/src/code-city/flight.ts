@@ -24,7 +24,7 @@ const AHEAD = 14;
  * it looks, x and up in world units and z as a share of the city's length, from how far and which
  * way.
  */
-const VISTA = { x: 19, y: 3, z: 0.52, distance: 140, yaw: 0.5, pitch: 0.29 };
+const VISTA = { x: 24, y: 3, z: 0.52, distance: 140, yaw: 0.5, pitch: 0.29 };
 /** Seconds from page to city. */
 const DIVE = 3.4;
 /** World units a second along the avenue, and how near the bug lets anyone come. */
@@ -39,6 +39,13 @@ const JOLT = { by: 0.5, rate: 44, settle: 6 };
 /** The way a pitch down and a yaw to the right look, over a world whose north is -z. */
 const facing = (pitch: number, yaw: number) =>
   [Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)] as const;
+
+/** The view's right, up and ahead. */
+export interface Axes {
+  readonly right: readonly number[];
+  readonly up: readonly number[];
+  readonly ahead: readonly number[];
+}
 
 export interface Steer {
   /** Where the pointer is, each -1 to 1, right and up. */
@@ -64,6 +71,7 @@ export function createFlight(view: cameras.CustomCamera, lines: number) {
   const viewing = mat4.create();
   const projection = mat4.create();
   const eye = [0, 0, 0];
+  let axes: Axes = { right: [1, 0, 0], up: [0, 0, -1], ahead: [0, -1, 0] };
   /** World units seen from top to bottom for each one away. */
   let lens = 1;
   const sun: [number, number, number] = [0, 0, 1];
@@ -74,6 +82,9 @@ export function createFlight(view: cameras.CustomCamera, lines: number) {
     sun,
     get lens() {
       return lens;
+    },
+    get axes() {
+      return axes;
     },
     /** 0 on the page and 1 in the city. */
     goal: 0,
@@ -127,9 +138,10 @@ export function createFlight(view: cameras.CustomCamera, lines: number) {
 
       // The pilot flies on, turns at the city's ends, and stops short of the bug
       const heading = north ? -1 : 1;
+      const keep = KEEP / Math.min(1, size.width / size.height / 0.62);
       let room = 1;
       const ahead = options.bug === undefined ? -1 : (options.bug - pilot.z) * heading;
-      if (ahead > 0) room = clamp((ahead - KEEP) / 14, 0, 1);
+      if (ahead > 0) room = clamp((ahead - keep) / 14, 0, 1);
       const flying = ramp(0.7, 1, dive);
       pilot.z += heading * PACE * options.pace * room * flying * dt * (options.slowly ? 0.3 : 1);
       if (north && pilot.z < 26) north = false;
@@ -192,6 +204,7 @@ export function createFlight(view: cameras.CustomCamera, lines: number) {
         Math.cos(pitch),
         -Math.cos(yaw) * Math.sin(pitch),
       ];
+      axes = { right: [rx, 0, rz], up: [ux, uy, uz], ahead: [fx, fy, fz] };
       const [ex, ey, ez] = eye as [number, number, number];
       viewing.set([rx, ux, -fx, 0, 0, uy, -fy, 0, rz, uz, -fz, 0]);
       viewing.set(

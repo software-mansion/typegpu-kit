@@ -342,7 +342,7 @@ export function createTowers(
       color = std.mix(color, own, std.max(ink, lined * 0.7));
 
       let shade = air.hazed(d.vec4f(color, tone), v.world);
-      shade *= 1 - 0.6 * w.hush;
+      shade = std.mix(shade, d.vec4f(p.sheet, 0), 0.62 * w.hush);
       let shows = SHOWS.solid | (v.box + 1) | (glyph << SHOWS.glyph);
       if (top) shows = shows | SHOWS.letter;
       return Shaded({ color: shade, shows });

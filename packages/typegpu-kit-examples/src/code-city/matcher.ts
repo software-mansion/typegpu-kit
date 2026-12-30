@@ -152,24 +152,6 @@ export function createMatcher(
     }
     const mean = total / COUNT;
 
-    // Contrast twice over: against the brightest region of the cell, and against the brightest one
-    // next to each, in this cell or the next, so an edge that only grazes a cell still shapes it
-    const shape = d.arrayOf(d.vec4f, 4)();
-    for (let r = d.u32(0); r < COUNT; r++) {
-      const x = d.i32(gid.x * REGIONS.x + (r % REGIONS.x));
-      const y = d.i32(gid.y * REGIONS.y + std.intdiv(r, REGIONS.x));
-      let beside = std.max(inkAt(x - 1, y), inkAt(x + 1, y));
-      beside = std.max(beside, std.max(inkAt(x, y - 1), inkAt(x, y + 1)));
-      let ink = own[r]!;
-      if (most > 0.001) {
-        ink = std.pow(ink / most, g.contrast) * most;
-      }
-      if (beside > ink && beside > 0.001) {
-        ink = std.pow(ink / beside, 1 + (g.contrast - 1) * 0.5) * beside;
-      }
-      shape[r >>> 2]![r & 3] = ink;
-    }
-
     const shows = seen.$[index]!.shows;
     const box = shows & 0x1fff;
     const standing = (shows >>> SHOWS.glyph) & 0x7f;
@@ -177,41 +159,66 @@ export function createMatcher(
     let word = d.vec3u(0);
     if (box > 0) word = d.vec3u(boxes.$[box - 1]!.letters);
 
+    let wall = d.u32(0);
+    if (box > 0) wall = boxes.$[box - 1]!.kind;
+
     let best = d.u32(0);
     let least = d.f32(1e9);
-    for (let i = d.u32(0); i < usable.length; i++) {
-      let far = d.f32(0);
-      for (let k = d.u32(0); k < 4; k++) {
-        const off = shape[k]! - glyphs.$[i]!.ink[k]!;
-        far += std.dot(off, off);
+    if (g.exact > 0.99 && roof) {
+      // The map lies flat: its letters are the page's own
+      best = standing;
+    } else if (g.plain === 1) {
+      for (let i = d.u32(0); i < usable.length; i++) {
+        const far = std.abs(mean - glyphs.$[i]!.mean);
+        if (far < least) {
+          least = far;
+          best = glyphs.$[i]!.glyph;
+        }
       }
-      const glyph = glyphs.$[i]!.glyph;
-      // A building is set in the letters of its own word where they fit nearly as well
-      const bit = (word[glyph >>> 5]! >>> (glyph & 31)) & 1;
-      if (bit === 1) far *= 0.62;
-      if (glyph === standing && standing > 0) {
-        far *= std.select(d.f32(0.75), 1 - g.exact, roof);
+    } else if (box > 0 && !roof && wall < BOX.car && most - fewest < EVEN && mean > 0.05) {
+      // Where a wall is all one tone no shape fits better than another, so it is set in its word,
+      // written over and over
+      const from = boxes.$[box - 1];
+      const long = d.u32(from.high.x - from.low.x + 0.5);
+      best = letters.$[from.text + ((gid.x + gid.y * 2) % long)]!;
+    } else if (most > 0.004) {
+      // Contrast twice over: against the brightest region of the cell, and against the brightest one
+      // next to each, in this cell or the next, so an edge that only grazes a cell still shapes it
+      const shape = d.arrayOf(d.vec4f, 4)();
+      for (let r = d.u32(0); r < COUNT; r++) {
+        const x = d.i32(gid.x * REGIONS.x + (r % REGIONS.x));
+        const y = d.i32(gid.y * REGIONS.y + std.intdiv(r, REGIONS.x));
+        let beside = std.max(inkAt(x - 1, y), inkAt(x + 1, y));
+        beside = std.max(beside, std.max(inkAt(x, y - 1), inkAt(x, y + 1)));
+        let ink = own[r]!;
+        if (most > 0.001) {
+          ink = std.pow(ink / most, g.contrast) * most;
+        }
+        if (beside > ink && beside > 0.001) {
+          ink = std.pow(ink / beside, 1 + (g.contrast - 1) * 0.5) * beside;
+        }
+        shape[r >>> 2]![r & 3] = ink;
       }
-      if (g.plain === 1) {
-        const off = mean - glyphs.$[i]!.mean;
-        far = off * off;
-      }
-      if (far < least) {
-        least = far;
-        best = glyph;
+
+      for (let i = d.u32(0); i < usable.length; i++) {
+        let far = d.f32(0);
+        for (let k = d.u32(0); k < 4; k++) {
+          const off = shape[k]! - glyphs.$[i]!.ink[k]!;
+          far += std.dot(off, off);
+        }
+        const glyph = glyphs.$[i]!.glyph;
+        // A building is set in the letters of its own word where they fit nearly as well
+        const bit = (word[glyph >>> 5]! >>> (glyph & 31)) & 1;
+        if (bit === 1) far *= 0.62;
+        if (glyph === standing && standing > 0) {
+          far *= std.select(d.f32(0.75), 1 - g.exact, roof);
+        }
+        if (far < least) {
+          least = far;
+          best = glyph;
+        }
       }
     }
-    // Where a wall is all one tone no shape fits better than another, so it is set in its word,
-    // written over and over
-    if (box > 0 && !roof && g.plain === 0 && most - fewest < EVEN && mean > 0.05) {
-      const wall = boxes.$[box - 1];
-      if (wall.kind < BOX.car) {
-        const long = d.u32(wall.high.x - wall.low.x + 0.5);
-        best = letters.$[wall.text + ((gid.x + gid.y * 2) % long)]!;
-      }
-    }
-    // The map lies flat: its letters are the page's own
-    if (g.exact > 0.99 && roof) best = standing;
 
     cells.$[index] = Cell({
       color: d.vec3f(seen.$[index]!.color),

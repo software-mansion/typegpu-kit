@@ -36,7 +36,8 @@ export interface Layout {
   readonly dot: Point;
 }
 
-export function layOut(width: number, height: number): Layout {
+/** Lays the window out for a screen and a map of so many lines. */
+export function layOut(width: number, height: number, lines: number): Layout {
   const unit = Math.sqrt(width * height) / Math.sqrt(1280 * 800);
   const narrow = width / unit < 900;
   const margin = MARGIN * unit * (narrow ? 0.7 : 1);
@@ -44,7 +45,11 @@ export function layOut(width: number, height: number): Layout {
   const under = top + BAR * unit;
   const above = bottom - FOOT * unit;
   const across = MAP.columns + (MAP.before + MAP.after) / MAP.column;
-  const scale = Math.min(MAP.column * unit, ((right - left) * 0.42) / across);
+  const scale = Math.min(
+    MAP.column * unit,
+    ((right - left) * 0.42) / across,
+    ((above - under - 18 * unit) * SLIM) / lines,
+  );
   const mapLeft = right - scale * across;
   const codeLeft = left + (narrow ? 0 : SIDEBAR * unit);
   return {

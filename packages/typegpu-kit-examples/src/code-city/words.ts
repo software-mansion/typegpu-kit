@@ -73,6 +73,8 @@ export function createWords(root: TgpuRoot, source: readonly string[]) {
   };
 
   const setLine = (row: number, line: string) => {
+    const from = firsts.code + row * PANELS.code.columns;
+    data.fill(0, from + GUTTER, from + PANELS.code.columns);
     for (const { text, kind, column } of tokensOf(line)) {
       put('code', row, GUTTER + column, text, KINDS.indexOf(kind));
     }
