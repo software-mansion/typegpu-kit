@@ -1,0 +1,12 @@
+{
+  "title": "Planet lamp",
+  "category": "worlds",
+  "rarity": "legendary",
+  "description": "A smart bulb whose light scenes are other planets. The globe on the bedside table holds a real sunset: Rayleigh and Mie scattering, absorption and multiple scattering in each planet's own air, baked into tables in compute. The lamp is the room's only light, summed from that sky on the GPU, so the walls, the plant and the cat take its colour. Mars sets blue because its fine dust throws blue light forward. Swipe the globe or wait for the cat to do it.",
+  "line": "A bedside lamp with other planets' sunsets in it, and a cat that swats it.",
+  "order": 148,
+  "hint": "swipe the globe · drag the dimmer · tap the cat",
+  "poster": {
+    "seconds": 3.4
+  }
+}

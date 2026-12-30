@@ -10,6 +10,7 @@ import afterimage from './afterimage/meta.json';
 import areaLights from './area-lights/meta.json';
 import fishtank from './fishtank/meta.json';
 import { ui as fishtankUi } from './fishtank/ui.ts';
+import planetLamp from './planet-lamp/meta.json';
 import platformer from './platformer/meta.json';
 import { ui as platformerUi } from './platformer/ui.ts';
 import blockfall from './blockfall/meta.json';
@@ -248,6 +249,9 @@ const list: Example[] = [
     assets: () => import('./star-map/assets.ts'),
   }),
   example('survey-model', surveyModel, () => import('./survey-model/scene.ts')),
+  example('planet-lamp', planetLamp, () => import('./planet-lamp/scene.ts'), {
+    assets: () => import('./planet-lamp/assets.ts'),
+  }),
   example('open-roads', openRoads, () => import('./open-roads/scene.ts'), {
     assets: () => import('./open-roads/assets.ts'),
     ui: openRoadsUi,
