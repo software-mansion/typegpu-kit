@@ -68,7 +68,7 @@ export function posing(
   { haze, crispness }: { haze: number; crispness: number },
 ): Omit<d.InferInput<typeof Shot>, 'time' | 'tilt'> {
   const { sun, cracking, whole, venus } = moment;
-  const falls = smooth(OPENS, LANDS + 0.1, cracking) ** 1.6;
+  const falls = smooth(OPENS, LANDS, cracking) ** 1.6;
   const shells = cracking >= 0 && cracking < 1.8;
   // On the spatula the sun sets, and the yolk stays up
   const rise = mix(sun, Math.max(sun, SUN.medium), smooth(0, 0.12, moment.lifting));
@@ -94,7 +94,7 @@ export function posing(
           smooth(OPENS, 1, cracking),
         ]
       : [0, AWAY, 0, 0],
-    drop: cracking >= OPENS && cracking < LANDS + 0.1 ? [mix(0.5, 0.04, falls), 0.085] : [AWAY, 0],
+    drop: cracking >= OPENS && cracking < LANDS ? [mix(0.5, 0.04, falls), 0.085] : [AWAY, 0],
     wound: moment.wound,
     heat: moment.heat,
     venus,

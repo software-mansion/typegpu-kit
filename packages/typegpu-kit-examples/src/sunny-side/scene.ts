@@ -212,6 +212,8 @@ export async function createScene(
       white.record(compute);
       compute.end();
       const pass = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
+      const { width, height } = screen.hdr.region;
+      pass.setViewport(0, 0, width, height, 0, 1);
       pan.draw(pass);
       sparks.draw(pass);
       pass.end();
