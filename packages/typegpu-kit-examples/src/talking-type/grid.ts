@@ -3,7 +3,7 @@ import { d } from 'typegpu';
 // The cells a creature is set in. They move, turn and are drawn with it, so a letter that stays in
 // its cell rides along
 
-export const COLUMNS = 88;
+export const COLUMNS = 96;
 export const ROWS = 40;
 export const CELLS = COLUMNS * ROWS;
 /** A cell's width and height, in em of the letter it holds. */

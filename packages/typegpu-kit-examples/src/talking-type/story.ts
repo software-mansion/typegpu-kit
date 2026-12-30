@@ -1,6 +1,6 @@
 import type { Chat } from './chat.ts';
 import { NEVER } from './rows.ts';
-import { ANSWER, BOX, CURSOR } from './things.ts';
+import { ANSWER, BOX, CURSOR, LINES } from './things.ts';
 import { TOPICS } from './words.ts';
 
 /** Seconds: a letter typed, the last letters of the first answer, a whole answer, and the wait on its full stop. */
@@ -13,13 +13,16 @@ const WRITTEN = 0.8;
 /** Seconds the letters are out without a touch, and with one. */
 const OUT = 11;
 const LED = 7;
-/** Seconds from the call until every letter is back, and what the page rests then. */
 /** Seconds the creature is there before it is seen, more than the first answer takes to let go. */
 const AHEAD = 1.3;
-/** Seconds until all of its lines have left the bubble. */
-const LEAVING = 2.4;
+/** Seconds until all of its lines have left the bubble, and until it is the size of its note. */
+const LEAVING = 1.75;
+const TUCKED = 2.3;
+/** Seconds from the call until every letter is back, and what the page rests then. */
 const BACK = 2.5;
 const REST = 0.7;
+/** Seconds from the call until a question that waits is typed. */
+const NEXT = 0.65;
 
 /** When a letter that was always there was written. */
 const always = (_k: number) => -1;
@@ -76,6 +79,8 @@ export function createStory(chat: Chat, opening: number, begin: (topic: number) 
     plan = [];
     waiting = undefined;
     coming = next;
+    // An answer cut short stays in its lines
+    if (now < freed) freed = NEVER;
     const start = now + 0.35;
     const sent = start + question.length * TYPED + 0.28;
     later(now, () => {
@@ -122,7 +127,7 @@ export function createStory(chat: Chat, opening: number, begin: (topic: number) 
     },
     /** How present the creature is, from 0 to 1. */
     get present() {
-      const rise = Math.min(1, Math.max(0, (now - freed - 0.6) / 1.9));
+      const rise = Math.min(1, Math.max(0, (now - freed - 1) / 1.7));
       const fall = Math.min(1, Math.max(0, (now - called) / 0.8));
       return rise * (1 - fall);
     },
@@ -168,13 +173,15 @@ export function createStory(chat: Chat, opening: number, begin: (topic: number) 
         box.goal[0] - box.half[0] + 28 * chat.unit + typed + (typed > 0 ? 3 * chat.unit : 0);
       cursor.goal = [x, box.goal[1]];
       cursor.haste = 40;
-      chat.things[ANSWER]!.tuck = now > freed + LEAVING && now < called ? 1 : 0;
+      const left = Math.min(1, Math.max(0, (now - freed - 0.25) / LEAVING)) * LINES;
+      const small = now > freed + TUCKED ? 1 : left;
+      chat.things[ANSWER]!.tuck = now > freed && now < called ? small : 0;
       if (plan.length > 0) return false;
-      if (waiting !== undefined) call();
+      if (waiting !== undefined && now >= freed) call();
 
       const idle = now - touched > LED;
       if (now > freed + OUT && idle) call();
-      if (waiting !== undefined && now > called + BACK - 0.7) ask(waiting);
+      if (waiting !== undefined && (now < freed || now > called + NEXT)) ask(waiting);
       else if (now > called + BACK + REST) ask((topic + 1) % TOPICS.length);
 
       if (composed || now < freed) return false;

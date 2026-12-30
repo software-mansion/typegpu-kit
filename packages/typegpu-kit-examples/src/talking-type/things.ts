@@ -2,7 +2,10 @@ import { d, type TgpuRoot } from 'typegpu';
 import { BODIES, Body, PLAIN } from './bodies.ts';
 
 // The bodies on the page
-export const [HEAD, ANSWER, FIRST, SECOND, BOX, GO, CHIPS, CURSOR] = [0, 1, 2, 3, 4, 5, 6, 10];
+export const [TITLE, ANSWER, FIRST, SECOND, BOX, GO, CHIPS, CURSOR] = [0, 1, 2, 3, 4, 5, 6, 10];
+
+/** The part of a body's shrinking in which it only loses height, as the lines in it leave. */
+export const LINES = 0.8;
 
 const CLEAR = d.vec4f();
 /** How a bumped body springs back. */
@@ -126,10 +129,10 @@ export function createThings(root: TgpuRoot) {
         row.turn.x = Math.cos(body.angle);
         row.turn.y = Math.sin(body.angle);
         row.angle = body.angle;
-        body.tucked += (body.tuck - body.tucked) * (1 - Math.exp(-dt * 7));
+        body.tucked += (body.tuck - body.tucked) * (1 - Math.exp(-dt * 8));
         const less = [
-          (body.half[0] - body.small[0]) * body.tucked,
-          (body.half[1] - body.small[1]) * body.tucked,
+          (body.half[0] - body.small[0]) * Math.max(0, (body.tucked - LINES) / (1 - LINES)),
+          (body.half[1] - body.small[1]) * Math.min(1, body.tucked / LINES),
         ] as const;
         row.half.x = body.half[0] - less[0];
         row.half.y = body.half[1] - less[1];

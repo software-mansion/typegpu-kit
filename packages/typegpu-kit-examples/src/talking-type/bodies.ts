@@ -15,7 +15,7 @@ import { CELL, COLUMNS, ROWS } from './grid.ts';
 import type { Palette, Pose, Tale } from './rows.ts';
 
 /** Bubbles, chips and the box to write in, each a body the creature can bump. */
-export const BODIES = 12;
+export const BODIES = 11;
 /** What is drawn on a body: nothing, the arrow that sends, the assistant's mark, or a caret. */
 export const [PLAIN, SEND, MARK, CARET] = [0, 1, 2, 3];
 
@@ -164,7 +164,8 @@ export function createPage(root: TgpuRoot, options: PageOptions) {
     let sum = d.f32(0);
     for (const tap of tgpu.unroll(BLUR)) {
       const uv = (at + tap.xy * spread) / (d.vec2f(COLUMNS, ROWS) * CELL) + 0.5;
-      const on = std.step(std.abs(uv.x - 0.5), 0.5) * std.step(std.abs(uv.y - 0.5), 0.5);
+      const rim = std.smoothstep(d.vec2f(0.5), d.vec2f(0.46), std.abs(uv - 0.5));
+      const on = rim.x * rim.y;
       sum += std.textureSampleLevel(covers.$, smooth.$, uv, 0).x * tap.z * on;
     }
     // It gathers from its lowest letters up, and is called back from its top

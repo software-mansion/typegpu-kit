@@ -29,7 +29,7 @@ import {
 } from './rows.ts';
 
 const TAU = Math.PI * 2;
-const STEPS = 2;
+const SUBSTEPS = 2;
 /** Seconds a letter hangs from its line before it lets go. */
 const SLACK = 0.3;
 /** How strongly the air carries letters on their way, in units a second squared. */
@@ -40,7 +40,7 @@ const EYED = 3;
 const PARTED = 120;
 const BLOWN = 250;
 /** Thickness added to letters as text, and in the creature's light and dark, in em. */
-const WEIGHT = { text: -0.011, light: -0.02, dark: 0.02 };
+const WEIGHT = { text: -0.011, light: 0, dark: 0.02 };
 const COLORS = {
   ink: d.vec3f(0.185, 0.14, 0.13),
   paper: d.vec3f(1, 0.985, 0.955),
@@ -146,6 +146,21 @@ export function createLetters(root: TgpuRoot, rows: Rows, options: LettersOption
       flight.loose = std.max(flight.loose, std.saturate(hit * 1.35));
     }
 
+    if (away && tale.$.flame !== 0 && letter.part === ANY) {
+      // A dragon's breath is the letters of its jaw
+      const side = std.sign(tale.$.flame);
+      const mouth = gazeAt() + turned(d.vec2f(7 * side, 3.5) * pose.$.em, pose.$.turn);
+      const from = std.distance(flight.at, mouth) / pose.$.em;
+      if (from < 9 && std.fract(luck * 97 + now * 13.7) < std.abs(tale.$.flame)) {
+        const way = turned(std.normalize(d.vec2f(side, 0.1 + aside * 0.24)), pose.$.turn);
+        flight.going += way * (1300 + 1700 * std.abs(roll)) * unit;
+        flight.spin += roll * 14;
+        flight.loose = 1;
+        flight.hue = 1;
+        flight.ink = 0.25;
+      }
+    }
+
     const settled = std.smoothstep(0.05, 0.62 + luck * 0.1, out);
     const caught = std.smoothstep(0, 0.8, back);
     let goal = d.vec2f(home);
@@ -202,10 +217,10 @@ export function createLetters(root: TgpuRoot, rows: Rows, options: LettersOption
     flight.was = d.vec2f(stood);
     flight.angle -= std.round((flight.angle - upright) / TAU) * TAU;
 
-    const h = dt / STEPS;
+    const h = dt / SUBSTEPS;
     let turning = d.f32(0);
     const free = std.select(d.f32(0), 1 - settled, away);
-    for (let k = 0; k < STEPS; k++) {
+    for (let k = 0; k < SUBSTEPS; k++) {
       let push = (goal - flight.at) * pull * pull - (flight.going - carried) * 1.8 * pull;
       if (free > 0.001) {
         // One wind for all of them, so words are carried off as ribbons that turn with it
@@ -250,9 +265,10 @@ export function createLetters(root: TgpuRoot, rows: Rows, options: LettersOption
     flight.size += (size - flight.size) * eased;
     if (away) {
       const ink = std.select(cell.ink, d.f32(1), letter.part !== ANY);
-      flight.ink += (ink - flight.ink) * eased * 1.6;
+      const cooled = eased * 1.6 * (1 - 0.95 * flight.loose);
+      flight.ink += (ink - flight.ink) * cooled;
       const hue = std.select(cell.hue, d.f32(0), letter.part !== ANY);
-      flight.hue += (hue - flight.hue) * eased * 1.6;
+      flight.hue += (hue - flight.hue) * cooled;
     }
     flight.shown = 1;
     flights.$[gid.x] = Flight(flight);

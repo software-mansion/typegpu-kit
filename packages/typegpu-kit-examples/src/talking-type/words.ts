@@ -41,7 +41,7 @@ export const TOPICS: readonly Topic[] = [
     inks: {
       deep: [0.36, 0.06, 0.27],
       mid: [0.88, 0.25, 0.3],
-      light: [0.97, 0.55, 0.36],
+      light: [0.94, 0.45, 0.3],
       accent: [0.95, 0.38, 0.5],
     },
   },
@@ -81,7 +81,7 @@ export const TOPICS: readonly Topic[] = [
     kind: DRAGON,
     question: 'Are dragons real?',
     answer:
-      'That depends on how well you tell it. Nobody has found a bone or a tooth or a single dropped scale, and still they fly through the tales of people who never met: long as a river, bright as a lit fuse, with the horns of a stag, the whiskers of a carp and the temper of the weather. They coil round hills, and hold pearls, and bring the rain when they are asked nicely. They sleep on gold, though they never spend it, and they are said to be ticklish just under the third rib, which nobody has lived to confirm. They have their own year, their own dance and a good part of the night sky. So either everyone, all over the world, made up the same animal by accident, or there is something in a line of ink that wants to grow legs, lift its head and see what is over the edge of the page. I could not say. I only write things down, letter after letter after letter, and then I try very hard to sit still, and not look.',
+      'That depends on how well you tell it. Nobody has found a bone or a tooth or a single dropped scale, and still they fly through the tales of people who never met: long as a river, bright as a lit fuse, with the horns of a stag, the mane of a lion and the temper of the weather. They coil round hills, and hold pearls, and bring the rain when they are asked nicely. They sleep on gold, though they never spend it, and they are said to be ticklish just under the third rib, which nobody has lived to confirm. They have their own year, their own dance and a good part of the night sky. So either everyone, all over the world, made up the same animal by accident, or there is something in a line of ink that wants to grow legs, lift its head and see what is over the edge of the page. I could not say. I only write things down, letter after letter after letter, and then I try very hard to sit still, and not look.',
     keep: 'long as a river',
     shelf: 20,
     note: 'This answer flew off. Tap to call it back.',

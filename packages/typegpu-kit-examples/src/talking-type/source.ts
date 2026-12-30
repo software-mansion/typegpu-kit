@@ -6,7 +6,7 @@ import { CELL, COLUMNS, ROWS } from './grid.ts';
 /** Texels across and down a cell. */
 const TEXELS = { across: 6, down: 8 };
 export const SIZE = { width: COLUMNS * TEXELS.across, height: ROWS * TEXELS.down };
-const STEPS = 44;
+const MARCHED = 44;
 /** Half the depth marched, in world units. */
 const DEEP = 2.6;
 const HIT = 0.006;
@@ -52,7 +52,7 @@ export function createSource(
         const at = bentAt(d.vec2f(across, up) / scale.$, stance.$);
         let far = d.f32(0);
         let hit = false;
-        for (let i = d.u32(0); i < STEPS; i++) {
+        for (let i = d.u32(0); i < MARCHED; i++) {
           const near = field(d.vec3f(at, DEEP - far));
           if (near < HIT) {
             hit = true;

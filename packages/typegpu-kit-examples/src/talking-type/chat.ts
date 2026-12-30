@@ -2,31 +2,18 @@ import { text, type Font, type Surface } from '@typegpu/kit';
 import { d, type TgpuRoot } from 'typegpu';
 import { BODIES, CARET, MARK, SEND } from './bodies.ts';
 import { DRAGON, WHALE } from './creatures.ts';
-import { BLANK, CELL, HELD } from './grid.ts';
-import {
-  ANY,
-  EYE,
-  INK,
-  Letter,
-  LETTERS,
-  MUTED,
-  NEVER,
-  NONE,
-  NOTE,
-  PAPER,
-  PHRASE,
-  type Rows,
-} from './rows.ts';
-import { ANSWER, BOX, CHIPS, createThings, CURSOR, FIRST, GO, HEAD } from './things.ts';
+import { BLANK, CELL } from './grid.ts';
+import { EYE, INK, MUTED, NOTE, PAPER, PHRASE, type Rows } from './rows.ts';
+import { createLines, type Line } from './lines.ts';
+import { ANSWER, BOX, CHIPS, createThings, CURSOR, FIRST, GO, TITLE } from './things.ts';
 import { ASIDE, NAME, TOPICS } from './words.ts';
 
 // The rows of the letters: the answer's, two questions' in turn, and what stays on the page
-export const LONGEST = 1000;
+export const ROOM = 1000;
 const QUESTION = 48;
-const ASKED = [LONGEST, LONGEST + QUESTION] as const;
-const LABELS = LONGEST + 2 * QUESTION;
+const ASKED = [ROOM, ROOM + QUESTION] as const;
+const LABELS = ROOM + 2 * QUESTION;
 const NOTED = LABELS + 38;
-const WORDS = d.sizeOf(Letter) / 4;
 
 /** The layout, in units: 800 of them fit a wide picture's height. */
 const WIDE = { page: 800, column: 740, body: 16.6, leading: 25.6, ask: 25, label: 14.6 };
@@ -37,75 +24,24 @@ const COLORS = {
   chip: d.vec4f(0.985, 0.962, 0.928, 1),
   mark: d.vec4f(0.185, 0.14, 0.13, 1),
 };
+
 /** Seconds from a line's letting go to that of the one over it, and along a line, per unit. */
 const NEXT = 0.15;
 const PEEL = 0.42 / 680;
-interface Line {
-  readonly body: number;
-  readonly em: number;
-  readonly tone: number;
-  /** The block's corner from the body's middle, in pixels. */
-  readonly left: number;
-  readonly top: number;
-  readonly wrap?: number;
-  readonly leading?: number;
-  /** When letter `k` of the text, spaces counted, is written. */
-  readonly born?: (k: number) => number;
-}
-
 /** Whether the creature of `topic` has an eye among its letters. */
 const shows = (topic: number) => [WHALE, DRAGON].includes(TOPICS[topic]!.kind);
 
 /** The page of the chat: where its bubbles are, and the rows of all its letters. */
 export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: Font) {
   const { bodies, things, covers, step } = createThings(root);
-  const setter = text.typesetter(LONGEST);
-  const bytes = new ArrayBuffer(LETTERS * WORDS * 4);
-  const floats = new Float32Array(bytes);
-  const words = new Uint32Array(bytes);
-  for (let i = 0; i < LETTERS; i++) words[i * WORDS + 4] = NONE;
-  const sequence = new Uint32Array(LETTERS).fill(BLANK);
+  const lines = createLines(rows, font, ROOM);
+  const { set, setter, sequence } = lines;
 
   let unit = 1;
   let shape = WIDE;
   let size = [0, 0];
   /** The question whose bubble is up, 0 or 1. */
   let asked = 0;
-  let dirty = true;
-
-  /** Sets `words` into the rows from `first`, clears up to `room`, and returns the text's layout. */
-  const set = (first: number, room: number, string: string, line: Line) => {
-    const { em, wrap, leading } = line;
-    const laid = setter.set(font, string, {
-      em,
-      align: 'left',
-      baseline: 'top',
-      ...(wrap !== undefined && { wrap }),
-      ...(leading !== undefined && { leading: leading / em }),
-    });
-    let k = 0;
-    for (let i = 0; i < string.length && k < room; i++) {
-      if (string[i] === ' ') continue;
-      const at = (first + k) * WORDS;
-      const glyph = laid.glyphs[k]!;
-      floats[at] = line.left + laid.pens[k * 2]! + (font.advance(glyph) * em) / 2;
-      floats[at + 1] = line.top - laid.pens[k * 2 + 1]! - HELD * em;
-      floats[at + 2] = em;
-      words[at + 3] = line.body;
-      words[at + 4] = glyph;
-      floats[at + 5] = line.born?.(i) ?? -1;
-      floats[at + 6] = NEVER;
-      floats[at + 7] = 0;
-      words[at + 8] = line.tone;
-      words[at + 9] = ANY;
-      floats[at + 10] = floats[at + 11] = 0;
-      k++;
-    }
-    const count = k;
-    for (; k < room; k++) words[(first + k) * WORDS + 4] = NONE;
-    dirty = true;
-    return { count, width: laid.width, height: laid.height };
-  };
 
   const middle = () => size[0]! / 2;
   const place = (index: number, x: number, y: number, w: number, h: number) => {
@@ -158,7 +94,7 @@ export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: F
     const laid = setter.set(font, string, { em, align: 'left', wrap, leading: leading / em });
     const tall = laid.height + pad * 1.7;
     place(ANSWER, middle() - wideness / 2, marks.answer * unit, wideness, tall);
-    const { count } = set(0, LONGEST, string, {
+    const { count } = set(0, ROOM, string, {
       body: ANSWER,
       em,
       tone: INK,
@@ -180,14 +116,15 @@ export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: F
     // The full stop lands last. From there the lines let go one after another, each from its end
     let end = 0;
     let line = 0;
+    let below = Infinity;
     for (let k = count - 1; k >= 0; k--) {
-      const at = k * WORDS;
-      if (k === count - 1 || floats[at + 1]! < floats[at + WORDS + 1]! - unit) {
-        end = floats[at]!;
+      const [x, y] = lines.homeOf(k);
+      if (y < below - unit) {
+        end = x;
         if (k < count - 1) line++;
       }
-      floats[at + 6] = line * NEXT + ((end - floats[at]!) / unit) * PEEL;
-      floats[at + 7] = (k / count) * 1.15;
+      below = y;
+      lines.time(k, line * NEXT + ((end - x) / unit) * PEEL, (k / count) * 1.15);
     }
     let k = 0;
     for (let i = 0; i < string.length; i++) sequence[i] = string[i] === ' ' ? BLANK : k++;
@@ -198,14 +135,13 @@ export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: F
       const row = sequence[first + i]!;
       if (row === BLANK) continue;
       const pen = pens[n * 2]! + font.advance(glyphs[n]!) / 2 - long / 2;
-      words[row * WORDS + 9] = PHRASE;
-      floats[row * WORDS + 10] = pen;
-      floats[row * WORDS + 11] = (i + 0.5 - keep.length / 2) * CELL.x;
+      lines.mark(row, PHRASE, pen, (i + 0.5 - keep.length / 2) * CELL.x);
       n++;
     }
-    // A round letter from the middle of the answer is the eye
-    const eye = string.indexOf('o', Math.floor(string.length / 2));
-    if (shows(topic)) words[sequence[eye]! * WORDS + 9] = EYE;
+    // A round letter from the middle of the answer, before the phrase or after it, is the eye
+    let eye = string.indexOf('o', Math.floor(string.length / 2));
+    if (eye >= first && eye < first + keep.length) eye = string.indexOf('o', first + keep.length);
+    if (shows(topic)) lines.mark(sequence[eye]!, EYE);
     return { characters: string.length, letters: count, phrase: [first, keep.length, shelf] };
   };
 
@@ -224,15 +160,15 @@ export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: F
     const box = wide ? 60 : 50;
     const chip = wide ? 38 : 33;
     const top = wide ? 100 : 74;
-    const lines = wide ? 1 : 2;
+    const chipRows = wide ? 1 : 2;
     marks = {
       ask: top,
       answer: top + (wide ? 78 : 62),
-      chips: tall - box - (wide ? 34 : 24) - lines * (chip + 8) - 10,
+      chips: tall - box - (wide ? 34 : 24) - chipRows * (chip + 8) - 10,
       box: tall - box - (wide ? 30 : 22),
     };
 
-    const mark = place(HEAD, left, (wide ? 30 : 20) * unit, 34 * unit, 34 * unit);
+    const mark = place(TITLE, left, (wide ? 30 : 20) * unit, 34 * unit, 34 * unit);
     Object.assign(mark, { radius: 11 * unit, alpha: 1, fill: COLORS.mark, mark: MARK });
     let row = LABELS;
     const label = (room: number, string: string, line: Line) => {
@@ -242,14 +178,14 @@ export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: F
     };
     const em = shape.label * unit;
     const named = label(8, NAME, {
-      body: HEAD,
+      body: TITLE,
       em: em * 1.22,
       tone: INK,
       left: 28 * unit,
       top: -em * 0.74,
     });
     label(30, ASIDE, {
-      body: HEAD,
+      body: TITLE,
       em: em * 0.94,
       tone: MUTED,
       left: 40 * unit + named.width,
@@ -401,8 +337,7 @@ export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: F
     /** Moves the bodies, and uploads them and any letters written since the last frame. */
     update(dt: number, glow: d.v4f) {
       step(dt, glow);
-      if (dirty) rows.letters.write(bytes);
-      dirty = false;
+      lines.flush();
     },
   };
 }

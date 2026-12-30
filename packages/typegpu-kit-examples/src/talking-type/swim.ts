@@ -7,13 +7,15 @@ import { ANSWER } from './things.ts';
 /** A kind's half extent in em, for bumping, where its head is from its middle, and
  * the units of an em on a narrow page. */
 const BUILDS = {
-  [JELLYFISH!]: { reach: [11.5, 14], head: [0, -12], em: 13.6 },
+  [JELLYFISH!]: { reach: [13, 14], head: [0, -12], em: 12.6 },
   [WHALE!]: { reach: [17, 7], head: [15, 0], em: 11.2 },
   [HAND!]: { reach: [9, 13], head: [0, -8], em: 13.6 },
   [DRAGON!]: { reach: [20, 9], head: [18, -1], em: 9.6 },
 } as const;
 /** How far below the top of the answer each kind gathers, in units. */
 const START = [272, 318, 262, 318];
+/** How far down the page each kind roams. */
+const MIDDLE = [0.55, 0.57, 0.53, 0.57];
 /** Seconds of a jellyfish's beat, and the part of it that contracts. */
 const BEAT = 2.1;
 const CLOSING = 0.24;
@@ -31,6 +33,16 @@ const smooth = (from: number, to: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 const clamp = (x: number, most: number) => Math.min(most, Math.max(-most, x));
+
+/** An eye that closes and opens, `t` seconds after it began. */
+const wink = (t: number) => smooth(0, 0.09, t) * (1 - smooth(0.2, 0.34, t));
+
+/** Seconds: of this frame, since the letters let go, and since they were called back, or until. */
+export interface Times {
+  readonly dt: number;
+  readonly out: number;
+  readonly back: number;
+}
 
 /** Where the pointer leads the creature, in pixels, or nowhere. */
 export interface Lead {
@@ -56,6 +68,8 @@ export function createSwim(
   let pulse = 0;
   let time = 0;
   let em = 1;
+  /** When it last answered a tap. */
+  let replied = -Infinity;
 
   const buildOf = () => BUILDS[kind as keyof typeof BUILDS]!;
 
@@ -96,19 +110,40 @@ export function createSwim(
       angle = 0;
       yaw = kind === JELLYFISH ? 0.3 : kind === HAND ? 0 : -SIDELONG;
       pulse = 0;
+      replied = -Infinity;
       stroke = kind === HAND ? 0 : 1.2;
     },
 
-    /** Steps `dt` seconds, `out` seconds after the letters let go, or before with it negative. */
-    update(dt: number, out: number, size: readonly [number, number], lead: Lead, pace: number) {
+    /** How hard a dragon breathes out letters in this frame, to its right or, below 0, its left. */
+    get flame() {
+      return kind === DRAGON && time - replied > 0.12 && time - replied < 0.5 ? 0.07 * facing : 0;
+    },
+
+    /** Answers a tap at `from`: a pulse away from it, a wink, a high five or a breath of fire. */
+    reply(from: readonly [number, number]) {
+      replied = time;
+      if (kind !== JELLYFISH) return;
+      pulse = Math.ceil(pulse);
+      const way = [at[0] - from[0], at[1] - from[1] - 6 * em] as const;
+      const long = Math.max(Math.hypot(...way), 1);
+      for (const n of [0, 1] as const) going[n] += (way[n]! / long) * 430 * chat.unit;
+    },
+
+    /** Steps the time by `dt` seconds. Returns how hard it bumped anything. */
+    update(times: Times, size: readonly [number, number], lead: Lead, pace: number) {
+      const { dt, out, back } = times;
       const { unit } = chat;
       const [width, height] = size;
       const build = buildOf();
       // It gathers a little small, and grows with its first breath
       em = (chat.wide ? 20 : build.em) * unit * (0.87 + 0.13 * smooth(2.2, 3.3, out));
       time += dt;
+      const since = time - replied;
+      const five = smooth(0, 0.09, since) * (1 - smooth(0.12, 0.6, since));
+      if (kind === HAND) em *= 1 + 0.17 * five;
+      let beat = 0;
 
-      const free = smooth(2.2, 3.4, out);
+      const free = smooth(2.2, 3.4, out) * (1 - smooth(0, 0.5, back));
       const goal: [number, number] = [at[0], at[1]];
       const sideways = kind === WHALE || kind === DRAGON;
       if (lead.at && !lead.still) {
@@ -117,6 +152,14 @@ export function createSwim(
         if (sideways && behind < -6 * em) facing = -facing;
         goal[0] = lead.at[0] - build.head[0] * em * facing;
         goal[1] = lead.at[1] - build.head[1] * em;
+        // It stays on the page
+        const [near, low] = [width * 0.5, height * 0.5];
+        const rooms = [
+          Math.max(near - build.reach[0] * em * 0.9, 0),
+          Math.max(low - build.reach[1] * em * 0.7, 0),
+        ] as const;
+        goal[0] = near + clamp(goal[0] - near, rooms[0]);
+        goal[1] = low + clamp(goal[1] - low, rooms[1]);
       } else if (!lead.still) {
         // On its own it goes up to the question first, and then round the page
         const turn = (out - 3) * 0.62 * pace;
@@ -125,7 +168,7 @@ export function createSwim(
           width * (width > height ? (long ? 0.13 : 0.2) : 0.1),
           height * 0.105,
         ] as const;
-        const middle = [width / 2, height * (kind === HAND ? 0.53 : 0.585)] as const;
+        const middle = [width / 2, height * MIDDLE[kind]!] as const;
         goal[0] = middle[0] + Math.sin(turn + 0.5) * roam[0];
         goal[1] = middle[1] - Math.cos(turn * 1.3) * roam[1];
       }
@@ -140,9 +183,8 @@ export function createSwim(
       const steps = Math.max(1, Math.ceil(dt / 0.009));
       const h = dt / steps;
       for (let k = 0; k < steps; k++) {
-        const pull = [0, 1].map((n) => (goal[n]! - at[n]!) * EAGER * thrust * free) as number[];
         for (const n of [0, 1] as const) {
-          going[n] += (pull[n]! - going[n] * 2.6) * h;
+          going[n] += ((goal[n] - at[n]) * EAGER * thrust * free - going[n] * 2.6) * h;
           at[n] += going[n] * h;
         }
         const speed = Math.hypot(...going) / (FASTEST * unit);
@@ -173,7 +215,6 @@ export function createSwim(
       angle += (toAngle - angle) * (1 - Math.exp(-dt * 3));
       lean += (clamp(-going[0] / (em * 22), 0.5) - lean) * (1 - Math.exp(-dt * 2.2));
 
-      let beat = 0;
       if (kind === JELLYFISH) {
         const phase = pulse % 1;
         beat = smooth(0, CLOSING, phase) * (1 - smooth(CLOSING + 0.08, 0.95, phase));
@@ -181,11 +222,18 @@ export function createSwim(
         beat = Math.max(beat, first * 0.95);
       } else if (kind === WHALE) {
         // It blinks
-        beat = smooth(0.93, 0.955, (time / 3.4) % 1) * (1 - smooth(0.97, 1, (time / 3.4) % 1));
+        const lazy = (time / 3.4) % 1;
+        beat = Math.max(
+          smooth(0.93, 0.955, lazy) * (1 - smooth(0.97, 1, lazy)),
+          wink(since),
+          wink(since - 0.55),
+        );
       } else if (kind === DRAGON) {
-        beat = 0.5 + 0.5 * Math.sin(time * 1.7);
+        // Its jaw is open while it breathes fire
+        const wide = smooth(0, 0.12, since) * (1 - smooth(0.6, 1.1, since));
+        beat = Math.max(0.5 + 0.5 * Math.sin(time * 1.7), wide * 1.5);
       } else if (kind === HAND) {
-        beat = 0.7 * (1 - smooth(1.9, 2.6, out));
+        beat = 0.7 * (1 - smooth(1.9, 2.6, out)) - 0.12 * five;
       }
       stance.write({
         kind,
@@ -206,7 +254,7 @@ export function createSwim(
         em,
       });
 
-      if (out < 2.4 || dt === 0) return 0;
+      if (out < 2.4 || back > 0 || dt === 0) return 0;
       let bumped = 0;
       chat.things.forEach((body, i) => {
         if (i === ANSWER || body.give === 0 || body.shown < 0.3) return;

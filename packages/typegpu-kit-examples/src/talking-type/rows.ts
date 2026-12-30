@@ -4,6 +4,7 @@ import {
   type StorageFlag,
   type TgpuBuffer,
   type TgpuMutable,
+  type TgpuReadonly,
   type TgpuRoot,
   type TgpuUniform,
 } from 'typegpu';
@@ -38,6 +39,8 @@ export const Letter = d.struct({
   part: d.u32,
   /** In a phrase, how far from its middle the letter goes to be set as text, and its cell is. */
   pens: d.vec2f,
+  /** 1 when a word ends with it. */
+  ends: d.u32,
 });
 
 /** Where a letter is and how it moves, in pixels, radians and seconds. */
@@ -87,6 +90,8 @@ export const Tale = d.struct({
   pointer: d.vec2f,
   /** How hard a tap at the pointer scatters them in this frame. */
   blow: d.f32,
+  /** How hard a dragon breathes out letters in this frame, to its right or, below 0, its left. */
+  flame: d.f32,
 });
 
 export const Palette = d.struct({ deep: d.vec3f, mid: d.vec3f, light: d.vec3f, accent: d.vec3f });
@@ -110,6 +115,7 @@ export interface Rows {
   readonly stance: TgpuUniform<typeof Stance>;
   /** World units of the creature to em. */
   readonly scale: TgpuMutable<d.F32>;
+  readonly fitted: TgpuReadonly<d.F32>;
   /** Where a cell is, or a place `aside` em along its row from it. */
   readonly placeOf: (cell: number, aside: number) => d.Infer<typeof Place>;
   /** Where the creature's eye is, in pixels. */
@@ -128,6 +134,7 @@ export function createRows(root: TgpuRoot): Rows {
     pose,
     stance,
     scale,
+    fitted,
     gazeAt: () => {
       'use gpu';
       const at = eyeAt(stance.$) * d.vec2f(1, -1) * fitted.$ * pose.$.em;

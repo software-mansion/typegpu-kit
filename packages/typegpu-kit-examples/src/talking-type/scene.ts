@@ -16,11 +16,13 @@ import { ANSWER, BOX, CHIPS, GO } from './things.ts';
 import { TOPICS } from './words.ts';
 
 /** The longest a frame counts for, in seconds. */
-const LONGEST = 1 / 30;
+const SLOWEST = 1 / 30;
 /** The share of the answer's spaces the creature has room for. */
-const SPACED = 0.5;
+const SPACED = 0.75;
 /** Seconds the pointer leads the creature after it last moved. */
 const LEADS = 3.5;
+/** Seconds in which a second tap scatters it. */
+const AGAIN = 1.4;
 
 export interface SceneOptions {
   /** Inter, as `text.read` returns it. */
@@ -46,8 +48,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const font = text.font(root, options.font);
   const rows = createRows(root);
   const chat = createChat(root, surface, rows, font);
-  const { scale } = rows;
-  const fitted = scale.buffer.as('readonly');
+  const { scale, fitted } = rows;
   const source = createSource(root, rows.stance, fitted);
   const matching = createMatching(root, {
     picture: source.picture.output,
@@ -101,11 +102,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const lead: Lead = { at: undefined, still: false };
   let led = -Infinity;
   let touch = 0;
+  let tapped = -Infinity;
   let parting = false;
   let pointer: [number, number] = [0, 0];
   let blow = 0;
   let size: [number, number] = [1, 1];
   let whole = 1;
+  let turning = false;
   let bumping = false;
 
   const at = (x: number, y: number): [number, number] => [x * surface.width, y * surface.height];
@@ -133,11 +136,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         if (values.sound) sound.tick();
       } else if (chat.covers(GO, pointer) || chat.covers(BOX, pointer)) {
         story.ask((story.topic + 1) % TOPICS.length);
-      } else if (chat.things[ANSWER]!.tuck > 0 && chat.covers(ANSWER, pointer)) {
+      } else if (chat.things[ANSWER]!.tuck === 1 && chat.covers(ANSWER, pointer)) {
         story.call();
       } else if (story.out && swim.holds(...pointer)) {
-        blow = 1;
-        if (values.sound) sound.scatter();
+        // It answers a tap, and a second one just after scatters it
+        if (now - tapped > AGAIN) swim.reply(pointer);
+        else blow = 1;
+        if (values.sound) {
+          if (blow > 0) sound.scatter();
+          else sound.bump();
+        }
+        tapped = now;
       }
     },
     drag(x, y, start) {
@@ -177,7 +186,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     pointing,
 
     frame(frame: Frame) {
-      const dt = Math.min(frame.dt, LONGEST);
+      const dt = Math.min(frame.dt, SLOWEST);
       now += dt;
       const first = frames === 0;
       const resized = chat.fit(story.asked);
@@ -191,8 +200,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
       if (now - led > LEADS && !parting) lead.at = undefined;
       lead.still = parting;
-      const out = now > called ? 0 : now - freed;
-      const bumped = swim.update(dt, out, [surface.width, surface.height], lead, values.pace);
+      const times = { dt, out: now - freed, back: now - called };
+      const bumped = swim.update(times, [surface.width, surface.height], lead, values.pace);
       if (values.sound) {
         if (bumped > 0.05 && !bumping) sound.bump();
         if (letting) sound.release();
@@ -218,8 +227,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         touch,
         pointer: d.vec2f(...pointer),
         blow,
+        flame: swim.flame,
       });
       const steady = swim.turning ? 0 : 1;
+      // Turned round, it is another outline, which the answer is set into afresh
+      const turned = turning && steady === 1 && story.out;
+      turning = steady === 0;
       whole = blow > 0 ? 0.1 : whole + (steady - whole) * clock.ease(dt, steady ? 2 : 12);
       blow = 0;
       matching.rule.write({
@@ -239,7 +252,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (story.near) source.record(frame);
       const compute = frame.encoder.beginComputePass();
       if (story.near) matching.look(compute);
-      if (letting) matching.compose(compute);
+      if (letting || turned) matching.compose(compute);
       if (story.out) matching.trade(compute);
       letters.fly(compute);
       compute.end();

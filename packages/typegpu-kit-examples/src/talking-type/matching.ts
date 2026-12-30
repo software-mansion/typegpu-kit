@@ -23,10 +23,16 @@ const COVERED = 0.42;
 /** What a letter in an empty cell costs, or a bare cell in the body. */
 const FILL = 4.5;
 /** What it costs to leave a cell, per em on the way, and the farthest that counts. */
-const TRAVEL = 0.05;
-const FARTHEST = 14;
+const TRAVEL = 0.09;
+const FARTHEST = 20;
 /** What a swap has to gain, so that nothing trades places back and forth. */
 const GAIN = 0.35;
+/** What a bare cell costs more where the outline runs through it. */
+const BARED = 2.5;
+/** What the space between two words is worth, beside two letters that hold on to each other. */
+const SPACE = 3;
+/** Under this much edge a covered cell keeps the text as it was set. */
+const PLAIN = 0.15;
 /** How far round the eye there are no letters, in em. */
 const SOCKET = 1.5;
 /** How far to the side of a cell its neighbours' ink is felt, in em. */
@@ -44,7 +50,14 @@ const TAPS = [
 ].map(([x, y]) => d.vec2f(x! * REACH, y! * REACH));
 
 /** How far apart neighbours trade: along a line, up and down, and across. */
-const STEPS = tgpu.const(d.arrayOf(d.u32), [1, COLUMNS, COLUMNS + 1, COLUMNS - 1, 2, COLUMNS * 2]);
+const STRIDES = tgpu.const(d.arrayOf(d.u32), [
+  1,
+  COLUMNS,
+  COLUMNS + 1,
+  COLUMNS - 1,
+  2,
+  COLUMNS * 2,
+]);
 
 /** What is in a cell: its regions as in `Shape`, enhanced at edges, and how it is inked. */
 export const Cell = d.struct({
@@ -287,9 +300,16 @@ export function createMatching(root: TgpuRoot, options: MatchingOptions) {
     'use gpu';
     const seen = cells.$[cell];
     const edge = 0.35 + rule.$.shape * seen.edge;
+    const before = std.select(at(std.max(cell, 1) - 1), its, cell - 1 === other);
+    const after = std.select(at(std.min(cell + 1, CELLS - 1)), its, cell + 1 === other);
+    // Letters that follow each other in the answer hold on to each other, with the space of theirs
+    const words = rule.$.words * std.saturate(1.2 - seen.edge);
     if (letter === BLANK) {
+      const between = before !== BLANK && before + 1 === after && letters.$[before].ends === 1;
       const bare = std.dot(seen.left, seen.left) + std.dot(seen.right, seen.right);
-      return bare * edge * 0.5 + FILL * seen.cover * (0.6 + 0.4 * seen.ink);
+      const empty =
+        bare * edge * 0.5 + FILL * seen.cover * (0.8 + 0.2 * seen.ink) + BARED * seen.edge;
+      return empty - std.select(d.f32(0), SPACE * words, between);
     }
     const shape = shapes.$[letters.$[letter].glyph];
     const left = shape.left - seen.left;
@@ -298,16 +318,8 @@ export function createMatching(root: TgpuRoot, options: MatchingOptions) {
     let cost = (std.dot(left, left) + std.dot(right, right)) * edge;
     cost += FILL * (1 - seen.cover) * (0.6 + seen.far);
     cost += TRAVEL * std.min(away, FARTHEST);
-    // Letters that follow each other in the answer hold on to each other
-    const words = rule.$.words * std.saturate(1.2 - seen.edge);
-    if (cell > 0) {
-      const before = std.select(at(cell - 1), its, cell - 1 === other);
-      if (before + 1 === letter) cost -= words;
-    }
-    if (cell + 1 < CELLS) {
-      const after = std.select(at(cell + 1), its, cell + 1 === other);
-      if (after === letter + 1) cost -= words;
-    }
+    if (before + 1 === letter && letters.$[before].ends === 0) cost -= words;
+    if (after === letter + 1 && letters.$[letter].ends === 0) cost -= words;
     return cost;
   };
 
@@ -327,7 +339,7 @@ export function createMatching(root: TgpuRoot, options: MatchingOptions) {
       const drawn = d.u32(randf.sample() * CELLS);
       const parity = d.u32(randf.sample() * 2);
       const near = round % 4 !== 3;
-      const step = STEPS.$[drawn % STEPS.$.length]!;
+      const step = STRIDES.$[drawn % STRIDES.$.length]!;
       for (let k = d.u32(0); k < EACH; k++) {
         const cell = id + k * WORKERS;
         if (cell >= CELLS) continue;
@@ -345,6 +357,10 @@ export function createMatching(root: TgpuRoot, options: MatchingOptions) {
         const mine = at(cell);
         const theirs = at(other);
         if (mine === theirs || fixed !== 0) continue;
+        // Inside the body it stays a text to read, and the outline is fitted by shape
+        const edged = std.max(cells.$[cell].edge, cells.$[other].edge) > PLAIN;
+        const full = std.min(cells.$[cell].cover, cells.$[other].cover) > COVERED;
+        if (full && !edged) continue;
         const now = costOf(mine, cell, other, theirs) + costOf(theirs, other, cell, mine);
         const then = costOf(theirs, cell, other, mine) + costOf(mine, other, cell, theirs);
         if (then + GAIN < now) {
