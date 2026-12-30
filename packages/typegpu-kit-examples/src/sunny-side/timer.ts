@@ -18,7 +18,7 @@ const MARKS = [
 ] as const;
 
 /** Seconds of the loop that runs by itself, and where in it each scene starts. */
-const LOOP = { noon: 6, lift: 6.3, sets: 7.7, crack: 9.6, set: 9.8, dark: 11.6, end: 13.6 };
+const LOOP = { noon: 5.4, lift: 5.7, sets: 7.1, crack: 9, set: 9.2, dark: 10.8, end: 12.8 };
 /** Seconds without a hand on the egg before the loop goes on. */
 const REST = 1.6;
 /** Seconds in which a cracked egg has run as far as it will. */
@@ -30,7 +30,7 @@ const CLEARS = 0.3;
 /** Share of the lift in which the blade is still on its way, and turns back for a hand. */
 const COMING = 0.5;
 /** Seconds in which a broken yolk runs out, and in which its light dies. */
-const BREAK = { run: 1.8, dies: 6.5 };
+const BREAK = { run: 1.8, dies: 5 };
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const smooth = (a: number, b: number, x: number) => {
@@ -64,7 +64,7 @@ export function reading(sun: number) {
 
 /** What the timer decides, without a GPU: the loop, the hand that drags the sun, the broken yolk. */
 export function createTimer() {
-  let t = 0.4;
+  let t = 0.3;
   let noon: number = SUN.hard;
   let sun = sunIn(t, noon);
   let held = false;
@@ -98,9 +98,10 @@ export function createTimer() {
     if (sun > SUN.hard) {
       // Burnt it stays, until the spatula has it
       noon = sun;
-      t = LOOP.lift - 0.4;
+      t = LOOP.noon;
       return;
     }
+    noon = SUN.hard;
     let best = 0;
     for (let s = 0; s < LOOP.noon; s += 0.05) {
       if (Math.abs(sunIn(s, noon) - sun) < Math.abs(sunIn(best, noon) - sun)) best = s;
@@ -168,8 +169,8 @@ export function createTimer() {
         const before = t;
         t += dt;
         if (before < LOOP.crack && t >= LOOP.crack) crack();
-        // Every second egg goes wrong by itself
-        if (egg % 2 === 1 && before < LOOP.noon && t >= LOOP.noon) broken = 0;
+        // The first egg goes wrong by itself, and every second one after it
+        if (egg % 2 === 0 && before < LOOP.noon && t >= LOOP.noon) broken = 0;
         if (t >= LOOP.end) t -= LOOP.end;
         sun += ((spent ? SUN.night : sunIn(t, noon)) - sun) * (1 - Math.exp(-dt * 8));
       }
@@ -214,7 +215,7 @@ export function createTimer() {
             : broken === undefined
               ? 0
               : 1 - 0.75 * smooth(2.5, BREAK.dies, broken),
-        venus: smooth(0.42, 0.58, sun),
+        venus: smooth(0.42, 0.62, sun),
         spit: Math.min(1, 0.25 + spatter + (sun > SUN.medium ? 0.25 : 0)),
         broken: spent || broken !== undefined,
         /** Whether anything still runs. */

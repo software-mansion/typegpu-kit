@@ -27,15 +27,22 @@ export function createEgg(parts: {
     // A skin forms where it slows, and folds as the rest runs on under it
     const drift = d.vec3f(point.x * 7, point.z * 3.5 - shot.$.time * 0.22, shot.$.time * 0.1);
     const fold = perlin3d.sample(drift + perlin3d.sample(drift * 1.7) * 0.8);
+    // Its own surface, which swells to a round lip where it runs
+    const e = 0.014;
+    const right = run.at(point.xz + d.vec2f(e, 0)).x - run.at(point.xz - d.vec2f(e, 0)).x;
+    const near = run.at(point.xz + d.vec2f(0, e)).x - run.at(point.xz - d.vec2f(0, e)).x;
     const calm = std.normalize(
-      std.mix(normal, d.vec3f(0, 1, 0), 0.65) + d.vec3f(fold * 0.22, 0, fold * 0.14),
+      d.vec3f(fold * 0.2 - right * 26, 1, fold * 0.13 - near * 26) + normal * 0.35,
     );
     const hot = std.saturate(poured.x * 13) * poured.y * (0.62 + fold * 1.7);
-    const core = std.mix(
-      d.vec3f(0.1, 0.016, 0.0006),
-      d.vec3f(0.34, 0.08, 0.0028),
-      std.saturate(hot),
-    );
+    const front = poured.y * (1 - std.smoothstep(0.006, 0.03, poured.x)) * shot.$.wound;
+    const core =
+      std.mix(
+        d.vec3f(0.1, 0.016, 0.0006),
+        d.vec3f(0.34, 0.08, 0.0028),
+        std.saturate(hot + front * 0.6),
+      ) *
+      (0.9 + fold * 0.9);
     const above = std.reflect(eye, calm);
     const lampside = std.normalize(d.vec3f(-0.4, 0.8, 0.3) - eye);
     const sky = ambientAt(point, calm, d.vec3f(0, 0, -1));
@@ -44,7 +51,7 @@ export function createEgg(parts: {
       sky * yolkSkin() * 0.5 +
       skyIn(d.vec3f(above.x, std.abs(above.y), above.z), d.f32(0)) *
         (SUNLIGHT * fresnel(-std.dot(eye, calm), 0.05)) +
-      d.vec3f(1, 0.8, 0.5) * (glint(calm, lampside, d.f32(90)) * 0.07)
+      d.vec3f(1, 0.8, 0.5) * (glint(calm, lampside, d.f32(70)) * 0.14)
     );
   };
 
@@ -67,7 +74,7 @@ export function createEgg(parts: {
       (1 - std.smoothstep(0.14, 0.34, map.w)) *
       std.smoothstep(-0.1, 0.45, patch);
     const brown = std.saturate(
-      thin * shot.$.crisp * 1.25 - 0.18 + std.saturate(shot.$.crisp - 1) * 0.8,
+      thin * shot.$.crisp * (1.25 + patch * 1.1) - 0.18 + std.saturate(shot.$.crisp - 1) * 0.8,
     );
     let skin = std.mix(WHITE, TOAST, std.saturate(brown * 1.35));
     skin = std.mix(skin, CHAR, std.saturate(brown * shot.$.crisp * 1.1 - 0.75));
@@ -78,7 +85,10 @@ export function createEgg(parts: {
 
     // White that lies over the yolk is lit from under, not from the sky's side
     const r = std.length(point.xz);
-    const under = 1 - std.smoothstep(YOLK.radius * 0.99, YOLK.radius * 1.09, r);
+    const crown = shot.$.yolk + YOLK.half * std.sqrt(std.max(0, 1 - (r / YOLK.radius) ** 2));
+    const under =
+      (1 - std.smoothstep(YOLK.radius * 0.99, YOLK.radius * 1.09, r)) *
+      (1 - std.smoothstep(0.012, 0.045, point.y - crown));
     // The eye takes some of the red out of low light on something white,
     // and closes a little to the day that stands beside a low yolk
     const day = sunSine(shot.$.sun, point.y, r) - shot.$.sun;
@@ -119,7 +129,7 @@ export function createEgg(parts: {
     const glow = yolkGlow(std.sqrt(std.saturate(1 - (r / YOLK.radius) ** 2))) * SUNLIGHT * 0.5;
     // A veil about to tear is all but clear
     color *= 1 - under * (1 - std.saturate(map.z * 1.6)) * 0.9;
-    color += glow * std.mix(beside, cloaked * 0.9 + 0.1, under) * shot.$.whole;
+    color += glow * std.mix(beside, cloaked * 0.55 + 0.05, under) * shot.$.whole;
 
     // Yolk that ran out: hot where it is deep and fresh, and it lights the white it runs past
     if (shot.$.heat > 0) {

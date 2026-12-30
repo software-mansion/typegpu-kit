@@ -73,15 +73,15 @@ export function posing(
   // On the spatula the sun sets, and the yolk stays up
   const rise = mix(sun, Math.max(sun, SUN.medium), smooth(0, 0.12, moment.lifting));
   // A sliver behind the clouds at first, and clear of them all by morning
-  const top = mix(0.075, 0.24, smooth(-0.015, 0.1, rise));
+  const top = mix(0.066, 0.24, smooth(-0.015, 0.1, rise));
   const cooked = 0.45 + 0.55 * smooth(0, 0.35, rise);
   return {
     sun,
     lamp: top + 0.05,
-    yolk: (cracking < 0 && whole < 1 ? mix(-0.02, top, whole) : top) - YOLK.half,
+    yolk: mix(-0.02, top, moment.gone ? 1 : whole) - YOLK.half,
     spread: moment.gone ? 0 : moment.spread,
     crisp: crispness * cooked * moment.spread + venus * 1.1,
-    film: mix(0.022, -0.08, smooth(-0.03, 0.06, rise)) * whole - (1 - whole) * 0.1,
+    film: mix(0.022, -0.08, smooth(-0.035, 0.018, rise)) * whole - (1 - whole) * 0.1,
     // It burns off as the day warms
     haze: haze * (mix(1.2, 0.4, smooth(0.08, 0.34, sun)) + venus * 1.5),
     whole: moment.gone ? 0 : whole,

@@ -65,7 +65,7 @@ export function createAtmosphere(root: TgpuRoot, mix: AirMix) {
     return std.textureSampleLevel(transmittance.read.$, smooth.$, uv, 0).xyz;
   };
 
-  /** Sunlight at `altitude` for a sun whose height has the sine `mu`: 1 in space, 0 once set. */
+  /** Sunlight at `altitude` for a sun whose height has this `sine`: 1 in space, 0 once set. */
   const sunlight = (altitude: number, mu: number) => {
     'use gpu';
     const h = std.max(altitude, 0.001);
@@ -273,14 +273,17 @@ export function createAtmosphere(root: TgpuRoot, mix: AirMix) {
 
     /** Changes the air, which bakes again at the next `bake`. */
     setAir(next: AirMix) {
-      if (next.haze === made.haze && next.venus === made.venus) return;
-      made = { ...next };
+      const haze = Math.fround(next.haze);
+      const venus = Math.fround(next.venus);
+      if (haze === made.haze && venus === made.venus) return;
+      made = { haze, venus };
       air.write(mixAir(next));
       stale = true;
     },
 
-    /** Bakes the sky for a sun whose height has the sine `mu`, and the air's tables if it changed. */
-    bake(pass: TgpuComputePass, mu: number) {
+    /** Bakes the sky for a sun whose height has this `sine`, and the air's tables if it changed. */
+    bake(pass: TgpuComputePass, sine: number) {
+      const mu = Math.fround(sine);
       if (!stale && mu === height) return;
       height = mu;
       sun.write(mu);

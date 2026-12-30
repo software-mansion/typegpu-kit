@@ -12,7 +12,7 @@ const SHADOWS = 512;
 export const OUTLINE = { middle: d.vec2f(0.03, 0.2), radius: 0.79 };
 /** Puffs of cloud across a unit of floor, from the largest, and how tall each kind stands. */
 const PUFFS = { large: 3.6, middle: 8.5, small: 19, fine: 43 };
-const TALL = { large: 0.092, middle: 0.056, small: 0.024, fine: 0.0085 };
+const TALL = { large: 0.082, middle: 0.056, small: 0.024, fine: 0.0085 };
 /** Steps of a shadow from the sun to a texel. */
 const SHADOW_STEPS = 36;
 
@@ -139,7 +139,8 @@ export function createWhite(root: TgpuRoot, shot: TgpuUniform<typeof Shot>, run:
     // First the rim gives way before the wound, along one long crack and two that peter out
     const wander = place.x + std.sin(place.y * 8 + 0.9) * 0.07 + std.sin(place.y * 19) * 0.022;
     const long = std.abs(wander + place.y * 0.2 + 0.02) * 0.8;
-    const right = std.abs(wander - place.y * 1.05 + 0.06) + std.smoothstep(0.3, 0.5, place.y) * 0.2;
+    const right =
+      std.abs(wander - place.y * 1.05 + 0.06) + std.smoothstep(0.5, 0.75, place.y) * 0.2;
     const left =
       std.abs(wander + place.y * 1.6 - 0.2) * 0.8 + std.smoothstep(0.22, 0.4, place.y) * 0.2;
     const crack = std.min(long, std.min(right, left));
