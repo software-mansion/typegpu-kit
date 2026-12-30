@@ -3,7 +3,8 @@
 import { clock } from '@typegpu/kit';
 import { d } from 'typegpu';
 import { LOOP } from './idle.ts';
-import { HATLESS, type Pose } from './toad.ts';
+import type { Pose } from './toad.ts';
+import { HATLESS } from './wig.ts';
 
 /** Radians a second of its breathing: three breaths to a turn of the idle loop. */
 const BREATH = (Math.PI * 2 * 3) / LOOP;
