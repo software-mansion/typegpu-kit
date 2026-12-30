@@ -21,8 +21,10 @@ const ABSORB = d.vec3f(11, 2.3, 2.9);
 const TURQUOISE = d.vec3f(0.01, 0.34, 0.33);
 /** Lamplight, and the glyph's lines. */
 export const LAMP = d.vec3f(1, 0.56, 0.2);
-const GLYPH = d.vec3f(0.95, 0.4, 0.095);
-const CHANNEL = d.vec3f(0.004, 0.36, 0.36);
+const GLYPH = d.vec3f(0.62, 0.19, 0.03);
+/** The middle of a line, where the glyph glows hottest. */
+const HOT = d.vec3f(1.5, 0.72, 0.22);
+const CHANNEL = d.vec3f(0.002, 0.24, 0.27);
 const GLASS = d.vec3f(0.0045, 0.0075, 0.011);
 
 const Sheet = d.struct({ position: d.vec4f, world: d.vec3f });
@@ -158,7 +160,7 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
     const sunny = std.max(0, std.dot(normal, its.sun)) * reach.x * cloud;
     const skylight = std.mix(its.horizon, its.zenith, 0.5 + 0.5 * normal.y) * reach.y;
     const bounce = its.sunColor * LIMESTONE * (0.07 * (1 - reach.y) * std.saturate(its.sun.y * 2));
-    const lamps = LAMP * (lamplight(q, traces.x, dx, dy) * 1.7);
+    const lamps = LAMP * (lamplight(q, traces.x, dx, dy) * 1.25 * (1 - covered));
     const beam = d.vec3f(1, 0.86, 0.6) * (day.beamAt(q) * (0.3 + 0.7 * normal.y) * 1.4);
     const gloss =
       std.pow(std.max(0, std.dot(normal, std.normalize(its.sun - view))), 60) * traces.y * reach.x;
@@ -180,7 +182,7 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
       const second = grain.at(p - flow * (other / rate) + 0.31, 0.62, dx, dy);
       const swell = std.mix(first, second, std.abs(phase * 2 - 1));
       const speed = std.length(flow);
-      const rough = 0.022 + std.min(speed, 2) * 0.05;
+      const rough = 0.022 + std.min(speed, 2) * 0.03;
       const tilt = gradient(p, d.vec2f(0, 1)) * 0.8 + swell.zw * rough;
       const face = std.normalize(d.vec3f(-tilt.x, 1, -tilt.y));
       const lit = surface.lightAt(p);
@@ -212,16 +214,19 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
       const sparkle = std.pow(std.max(0, std.dot(face, half)), 1400) * 9;
       water += its.sunColor * (std.min(sparkle, 9) * lit.x * cloud);
       // Foam breaks up into lace as it thins
-      const lace = std.smoothstep(0.05, 0.5, top.z * 1.25 - 0.4 + swell.x * 0.34 + swell.y * 0.12);
+      const froth = swell.x * 0.42 + swell.y * 0.3;
+      const lace = std.smoothstep(0.08, 0.55, top.z * 1.15 - 0.42 + froth);
       const shoreline = std.smoothstep(0.022, 0.004, depth) * 0.35 * std.step(0.004, thick);
       const white = std.saturate(lace + shoreline);
       const foamy =
-        FOAM * (its.sunColor * (lit.x * cloud * std.max(its.sun.y, 0.1) * 0.85) + its.zenith * lit.y + its.horizon * 0.2 + beam * 0.5);
+        FOAM *
+        (0.82 + froth * 0.5) *
+        (its.sunColor * (lit.x * cloud * std.max(its.sun.y, 0.1) * 0.85) + its.zenith * lit.y + its.horizon * 0.2 + beam * 0.5);
       water = std.mix(water, foamy, white * 0.92);
       water += beam * 0.3;
       if (its.night > 0) {
         // Lamps on the far bank draw out into streaks towards the eye
-        const away = std.normalize(view.xz) + swell.zw * 0.5;
+        const away = std.normalize(view.xz) + swell.zw * 0.05;
         let streaks = d.f32(0);
         for (let i = 1; i <= 5; i++) {
           const far = d.f32(i) * 0.075;
@@ -242,14 +247,15 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
     const traces = surface.tracesAt(p);
     const here = surface.shapeAt(p);
     const inside = insideOval(p);
-    const soft = std.max(std.fwidth(traces.x), 0.02);
+    const soft = std.fwidth(traces.x) * 1.2 + 0.05;
     const kept = std.smoothstep(0, 0.12, inside - 0.1);
     const line = std.smoothstep(0.42 - soft, 0.42 + soft, traces.x - (1 - kept) * 2);
-    const run = std.smoothstep(-0.6 + soft, -0.6 - soft, traces.x) * std.smoothstep(0, 0.03, here.y - here.x);
+    const run = std.smoothstep(-0.55 + soft, -0.75 - soft, traces.x) * std.smoothstep(0, 0.03, here.y - here.x);
     const away = std.distance(p, its.touch);
     const wave = std.exp(-(((away - its.front * 0.8) / 0.4) ** 2)) * its.pulse;
     return (
-      GLYPH * (line * its.glyph * (1 + wave * 2.2)) +
+      std.mix(GLYPH, HOT, std.smoothstep(0.5, 1, traces.x) * 0.8) *
+        (line * its.glyph * (1 + wave * 2.2)) +
       CHANNEL * (run * kept * its.glyph * 0.6)
     );
   };
@@ -267,7 +273,8 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
     const outside = std.smoothstep(0.004, -0.004, insideOval(p));
     let color = glass(p, view) + glyph * (1 - risen);
     if (risen * (1 - outside) > 0) {
-      color = std.mix(color, land(world, view, dx, dy, edge), risen * (1 - outside));
+      const lines = glyph * (light.$.kindled * day.lit(p));
+      color = std.mix(color, land(world, view, dx, dy, edge) + lines, risen * (1 - outside));
     }
     return d.vec4f(color, 1);
   };

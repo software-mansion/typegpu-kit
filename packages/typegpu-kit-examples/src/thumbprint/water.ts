@@ -2,7 +2,7 @@
 // neighbouring cells under gravity and bed friction, limited so that no cell gives more than it has
 
 import { perlin2d } from '@typegpu/noise';
-import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import {
   CELLS,
   CORE,
@@ -11,7 +11,9 @@ import {
   indexOf,
   insideOval,
   PERIOD,
+  perCell,
   pointOf,
+  sweep,
 } from './grid.ts';
 import type { Print } from './print.ts';
 
@@ -35,9 +37,9 @@ const NOTCH = { sides: d.vec2f(0.62, -0.75), half: 0.2, dip: 0.24 };
 /** The level the gate fills to, under the glass. */
 const GATE = -0.105;
 /** The dam that holds the last ring dry: its angle, half width in radians and dip. */
-export const DAM = { angle: Math.PI / 2 - 0.35, width: 0.24, dip: 0.185 };
+export const DAM = { angle: Math.PI / 2 - 0.35, width: 0.2, dip: 0.165 };
 /** How fast running water cuts a lip, once it runs faster than `from`. */
-const CUT = { rate: 0.05, from: 0.9 };
+const CUT = { rate: 0.4, from: 0.55 };
 
 const Flow = d.struct({
   /** World units of water the gate lets in per second, and how far the gate has opened. */
@@ -70,14 +72,9 @@ export function createWater(root: TgpuRoot, print: Print) {
   const flow = root.createUniform(Flow);
   const lattice = perlin2d.staticCache({ root, size: d.vec2u(64, 64) });
 
-  const kernel = {
-    workgroupSize: [8, 8] as [number, number],
-    in: { gid: d.builtin.globalInvocationId },
-  };
-
   /** Lays the ground: gravel floors, a cliff, then terraces up to a crest with a few saddles. */
   const lay = root.pipe(lattice.inject()).createComputePipeline({
-    compute: tgpu.computeFn(kernel)(({ gid }) => {
+    compute: perCell(({ gid }) => {
       'use gpu';
       const p = pointOf(gid.xy);
       const inside = insideOval(p);
@@ -119,7 +116,7 @@ export function createWater(root: TgpuRoot, print: Print) {
       const bed = floorAt(p) + perlin2d.sample(at * 3.1) * 0.012;
       const rise = cliff + std.min(terrace, 1) * 0.5;
       // The wall the glass was cut to leans a little, so the grid draws it clean
-      const wall = std.smoothstep(0, 0.045, inside);
+      const wall = std.smoothstep(0, 0.075, inside);
       const height = std.mix(bed, crest, rise) * wall;
       cells.$[index] = d.vec2f(height, std.max(0, GATE - height) * flow.$.fill);
     }),
@@ -144,7 +141,7 @@ export function createWater(root: TgpuRoot, print: Print) {
   /** Pushes water from cell to cell, reading the discharges of `from` and writing `to`. */
   const pushing = (from: typeof discharge, to: typeof discharge) =>
     root.createComputePipeline({
-      compute: tgpu.computeFn(kernel)(({ gid }) => {
+      compute: perCell(({ gid }) => {
         'use gpu';
         const index = indexOf(gid.x, gid.y);
         if (gid.x === 0 || gid.y === 0 || gid.x + 1 >= GRID.x || gid.y + 1 >= GRID.z) {
@@ -169,7 +166,7 @@ export function createWater(root: TgpuRoot, print: Print) {
   /** Moves the water the discharges of `sent` carry, and lets it in and out. */
   const settling = (sent: typeof discharge) =>
     root.createComputePipeline({
-    compute: tgpu.computeFn(kernel)(({ gid }) => {
+    compute: perCell(({ gid }) => {
       'use gpu';
       const index = indexOf(gid.x, gid.y);
       const cell = d.vec2f(cells.$[index]);
@@ -209,7 +206,7 @@ export function createWater(root: TgpuRoot, print: Print) {
 
   /** Presses the finger's stroke into the ground, down to the valley floor. */
   const press = root.createComputePipeline({
-    compute: tgpu.computeFn(kernel)(({ gid }) => {
+    compute: perCell(({ gid }) => {
       'use gpu';
       const p = pointOf(gid.xy);
       const stroke = d.vec4f(flow.$.stroke);
@@ -230,21 +227,20 @@ export function createWater(root: TgpuRoot, print: Print) {
 
   const [even, odd] = discharges;
   const halves = [pushing(even, odd), settling(odd), pushing(odd, even), settling(even)];
-  const groups = [GRID.x / 8, GRID.z / 8] as const;
   return {
     cells,
     discharge,
     flow,
     /** Lays dry ground from the print as it is now. */
     lay(pass: TgpuComputePass) {
-      lay.with(pass).dispatchWorkgroups(...groups);
+      sweep(pass, lay);
     },
     dig(pass: TgpuComputePass) {
-      press.with(pass).dispatchWorkgroups(...groups);
+      sweep(pass, press);
     },
     step(pass: TgpuComputePass, steps: number) {
       for (let i = 0; i < steps; i++) {
-        for (const pipeline of halves) pipeline.with(pass).dispatchWorkgroups(...groups);
+        for (const pipeline of halves) sweep(pass, pipeline);
       }
     },
   };

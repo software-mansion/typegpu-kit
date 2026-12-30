@@ -25,6 +25,8 @@ export const Day = d.struct({
   /** The glow of the glyph, and of the ring that spreads from a press. */
   glyph: d.f32,
   pulse: d.f32,
+  /** How far the lamps have run together into the glyph's lines, seen from high up. */
+  kindled: d.f32,
   /** How tall the hills stand, 1 as they were cut. */
   hills: d.f32,
 });
@@ -98,7 +100,7 @@ export function createDay(root: TgpuRoot) {
       const across = lap * Math.PI * 2 * 9;
       const far = std.distance(p, CORE);
       return (
-        (uniform.$.beam * std.exp(-across * across) * std.smoothstep(0.1, 0.5, far)) /
+        (uniform.$.beam * std.exp(-across * across) * std.smoothstep(0.3, 1, far)) /
         (0.35 + far * 0.3)
       );
     },

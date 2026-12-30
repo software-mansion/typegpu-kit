@@ -3,7 +3,7 @@
 
 import { randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import { CORE, GRID, PERIOD, pointOf, uvOf } from './grid.ts';
+import { CORE, GRID, PERIOD, perCell, pointOf, sweep, uvOf } from './grid.ts';
 
 /** Taps along the ridges and across them, each to either side. */
 const ALONG = 6;
@@ -94,10 +94,7 @@ export function createPrint(root: TgpuRoot) {
 
   /** Turns each cell to the new pattern where it has spread, and smooths along the ridges. */
   const comb = root.createComputePipeline({
-    compute: tgpu.computeFn({
-      workgroupSize: [8, 8],
-      in: { gid: d.builtin.globalInvocationId },
-    })(({ gid }) => {
+    compute: perCell(({ gid }) => {
       'use gpu';
       const p = pointOf(gid.xy);
       const here = std.textureLoad(read[0].$, gid.xy, 0);
@@ -127,10 +124,7 @@ export function createPrint(root: TgpuRoot) {
 
   /** Sharpens across the ridges into waves one period long. */
   const part = root.createComputePipeline({
-    compute: tgpu.computeFn({
-      workgroupSize: [8, 8],
-      in: { gid: d.builtin.globalInvocationId },
-    })(({ gid }) => {
+    compute: perCell(({ gid }) => {
       'use gpu';
       const p = pointOf(gid.xy);
       const here = std.textureLoad(read[1].$, gid.xy, 0);
@@ -194,8 +188,8 @@ export function createPrint(root: TgpuRoot) {
     },
     grow(pass: TgpuComputePass, rounds: number) {
       for (let i = 0; i < rounds; i++) {
-        comb.with(pass).dispatchWorkgroups(GRID.x / 8, GRID.z / 8);
-        part.with(pass).dispatchWorkgroups(GRID.x / 8, GRID.z / 8);
+        sweep(pass, comb);
+        sweep(pass, part);
       }
     },
   };

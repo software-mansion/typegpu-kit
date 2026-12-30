@@ -1,6 +1,6 @@
 // The country's grid and the units everything on it shares
 
-import { d, std } from 'typegpu';
+import { d, std, tgpu, type TgpuComputePass, type TgpuComputePipeline } from 'typegpu';
 
 /** Cells across and down the print, multiples of 8. */
 export const GRID = { x: 512, z: 640 };
@@ -15,7 +15,7 @@ const OVAL = d.vec3f(3.35, 4.4, 2.3);
 /** Where the last ring lies. */
 export const CORE = d.vec2f(0, -0.35);
 /** The depth of the valley floors under the glass, at the rim and at the core. */
-const FLOOR = d.vec2f(-0.3, -0.36);
+const FLOOR = d.vec2f(-0.3, -0.5);
 
 /** The world point of a cell's centre. */
 export const pointOf = (cell: d.v2u) => {
@@ -45,6 +45,17 @@ export const insideOval = (point: d.v2f) => {
 /** The height of the valley floor under a point. */
 export const floorAt = (point: d.v2f) => {
   'use gpu';
-  const near = std.smoothstep(3.4, 0.6, std.distance(point, CORE));
+  const near = std.smoothstep(1.3, 0.55, std.distance(point, CORE));
   return std.mix(FLOOR.x, FLOOR.y, near);
 };
+
+/** A kernel that runs once for every cell. */
+export const perCell = tgpu.computeFn({
+  workgroupSize: [8, 8],
+  in: { gid: d.builtin.globalInvocationId },
+});
+
+/** Runs a kernel of `perCell` over the grid. */
+export function sweep(pass: TgpuComputePass, pipeline: TgpuComputePipeline) {
+  pipeline.with(pass).dispatchWorkgroups(GRID.x / 8, GRID.z / 8);
+}

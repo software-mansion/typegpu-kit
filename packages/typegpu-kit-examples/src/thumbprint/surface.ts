@@ -3,7 +3,7 @@
 
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import type { DayLight } from './day.ts';
-import { CELLS, GRID, indexOf, insideOval, pointOf, uvOf } from './grid.ts';
+import { CELLS, GRID, indexOf, insideOval, perCell, pointOf, sweep, uvOf } from './grid.ts';
 import type { Print } from './print.ts';
 import type { Water } from './water.ts';
 
@@ -33,13 +33,8 @@ export function createSurface(root: TgpuRoot, water: Water, print: Print, day: D
   const linear = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   const pace = root.createUniform(d.f32);
 
-  const kernel = {
-    workgroupSize: [8, 8] as [number, number],
-    in: { gid: d.builtin.globalInvocationId },
-  };
-
   const gather = root.createComputePipeline({
-    compute: tgpu.computeFn(kernel)(({ gid }) => {
+    compute: perCell(({ gid }) => {
       'use gpu';
       const index = indexOf(gid.x, gid.y);
       const cell = d.vec2f(water.cells.$[index]);
@@ -120,7 +115,7 @@ export function createSurface(root: TgpuRoot, water: Water, print: Print, day: D
   };
 
   const lighten = root.createComputePipeline({
-    compute: tgpu.computeFn(kernel)(({ gid }) => {
+    compute: perCell(({ gid }) => {
       'use gpu';
       std.textureStore(tracesWrite.$, gid.xy, std.textureLoad(carriedRead.$, gid.xy, 0));
       const p = pointOf(gid.xy);
@@ -178,7 +173,6 @@ export function createSurface(root: TgpuRoot, water: Water, print: Print, day: D
     );
   };
 
-  const groups = [GRID.x / 8, GRID.z / 8] as const;
   return {
     /** Ground height, water level and velocity at a point. */
     shapeAt: (p: d.v2f) => {
@@ -203,8 +197,8 @@ export function createSurface(root: TgpuRoot, water: Water, print: Print, day: D
     heightAt,
     record(pass: TgpuComputePass, dt: number) {
       pace.write(dt);
-      gather.with(pass).dispatchWorkgroups(...groups);
-      lighten.with(pass).dispatchWorkgroups(...groups);
+      sweep(pass, gather);
+      sweep(pass, lighten);
     },
   };
 }

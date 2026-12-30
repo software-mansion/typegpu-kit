@@ -17,7 +17,7 @@ import type { Settings } from '../settings.ts';
 import type { assets } from './assets.ts';
 import { createSound } from './audio.ts';
 import { createDay, lightAt } from './day.ts';
-import { clamp, fly } from './flight.ts';
+import { clamp, fly, smooth } from './flight.ts';
 import { createGauge } from './gauge.ts';
 import { createGrain } from './grain.ts';
 import { CORE, PERIOD } from './grid.ts';
@@ -30,7 +30,7 @@ import { createTerrain } from './terrain.ts';
 import { createWater, DAM, STEP } from './water.ts';
 
 /** Depth of water in the last ring that unlocks. */
-const FULL = 0.12;
+const FULL = 0.24;
 /** Rounds of combing a second while a print grows, and to grow the first. */
 const COMB = { rate: 1 / 180, first: 60 };
 /** The width a finger digs, in world units. */
@@ -221,6 +221,7 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
         hills: values.hills,
         glyph: 1,
         pulse: story.pulse,
+        kindled: smooth((0.86 - story.dive) / 0.5) * hour.night,
       });
       land.record(pass, dt);
       if (growing || fresh) props.place(pass, seed);
