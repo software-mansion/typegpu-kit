@@ -5,13 +5,13 @@ import { cameras, passes, pipelines, type Font } from '@typegpu/kit';
 import { perlin2d } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { acrossOf, CELL_EM, COLUMNS, ROWS, upOf, type FiguresOf } from './figures.ts';
-import { LETTERS } from './layout.ts';
+import { LETTERS, LOOSE } from './layout.ts';
 import type { Matching } from './matching.ts';
 import { INK, PAPER, SUN, type Sheet } from './sheet.ts';
 import { TOWARD } from './stage.ts';
 
 /** How letters fly: springs' rates to a figure and back home, and how far flights arch. */
-const FLIGHT = { out: 13, home: 6.2, arch: 0.3 };
+const FLIGHT = { out: 13, home: 8.5, arch: 0.3, step: 1.4 };
 const toward = d.vec3f(...TOWARD);
 
 const Moving = d.struct({
@@ -32,9 +32,11 @@ const Moving = d.struct({
   /** The cell it had last frame, one past the index. */
   was: d.u32,
   away: d.f32,
+  /** How far its print has paled, for what is up to stand out. */
+  pale: d.f32,
 });
 
-const Clock = d.struct({ dt: d.f32, time: d.f32, bold: d.f32, start: d.f32 });
+const Clock = d.struct({ dt: d.f32, time: d.f32, bold: d.f32, start: d.f32, busy: d.f32 });
 
 const Vertex = d.struct({
   position: d.vec4f,
@@ -43,6 +45,7 @@ const Vertex = d.struct({
   weight: d.f32,
   wet: d.f32,
   away: d.f32,
+  pale: d.f32,
   soft: d.f32,
   bounds: d.vec4f,
 });
@@ -96,7 +99,7 @@ export function createLetters(
       em = CELL_EM * std.mix(0.88, 1.06, std.saturate(cell.want * 1.6));
       right *= glyphs.$[print.glyph].narrow;
       weight = std.clamp((cell.want - glyphs.$[print.glyph].mean) * 0.26 * tick.$.bold, -0.045, 0.1);
-      rate = FLIGHT.out;
+      rate = d.f32(FLIGHT.out);
     }
 
     if (tick.$.start > 0) {
@@ -116,6 +119,8 @@ export function createLetters(
       own.was = held;
     }
     rate *= 0.75 + 0.5 * chance;
+    // A step to the next cell is quicker than a flight
+    if (held > 0) rate *= 1 + FLIGHT.step * std.exp(-std.dot(own.off, own.off) * 1.5);
     own.velocity += (own.off * (-rate * rate) - own.velocity * (2 * rate * 0.86)) * dt;
     own.off += own.velocity * dt;
     if (tick.$.start > 0 || std.dot(own.off, own.off) + std.dot(own.velocity, own.velocity) < 1e-7) {
@@ -146,6 +151,9 @@ export function createLetters(
     own.lift = std.max(here.z - sheet.at(here.xy).x, 0);
     own.away = std.select(d.f32(0), d.f32(1), held > 0 || far > 0.01);
     own.wet = std.select(std.max(own.wet - dt * 0.35, 0), std.max(own.wet, 1), own.away > 0.5);
+    // Letters of words still to be found stay as black as they were
+    const paling = std.select(d.f32(0), tick.$.busy * 0.62, print.kind === LOOSE && print.kept === 0 && held === 0);
+    own.pale += (paling - own.pale) * (1 - std.exp(-dt * 3.5));
     moving.$[gid.x] = Moving(own);
   });
   const flying = root.createComputePipeline({ compute: fly });
@@ -175,6 +183,7 @@ export function createLetters(
       weight: letter.weight,
       wet: letter.wet,
       away: letter.away,
+      pale: letter.pale,
       soft,
       bounds: glyph.uv,
     });
@@ -205,7 +214,7 @@ export function createLetters(
     const round = std.smoothstep(0.1, 0.01, edge);
     const gleam = std.pow(std.saturate(std.dot(slope / 0.06, d.vec2f(0.6, 0.8))), 3) * round * vertex.wet;
     const color = std.mix(INK, d.vec3f(0.02, 0.018, 0.03), vertex.wet) + d.vec3f(0.36, 0.36, 0.42) * gleam;
-    const alpha = cover * std.mix(worn, 1, vertex.wet);
+    const alpha = cover * std.mix(worn, 1, vertex.wet) * (1 - vertex.pale);
     // A sliver of bare paper keeps letters in the air apart from what is behind them
     const trap = std.saturate((edge + 0.06) / pixel + 0.5) * vertex.away * 0.55;
     const under = PAPER * trap;
@@ -251,7 +260,7 @@ export function createLetters(
   });
 
   let started = false;
-  const state = { dt: 0, time: 0, bold: 1, start: 1 };
+  const state = { dt: 0, time: 0, bold: 1, start: 1, busy: 0 };
 
   return {
     printed: drawing('letters', 0),
@@ -267,7 +276,9 @@ export function createLetters(
       started = false;
     },
 
-    record(pass: TgpuComputePass, dt: number) {
+    /** `busy` is 1 while a figure is up. */
+    record(pass: TgpuComputePass, dt: number, busy: number) {
+      state.busy = busy;
       state.dt = Math.min(dt, 1 / 30);
       state.time += dt;
       state.start = started ? 0 : 1;

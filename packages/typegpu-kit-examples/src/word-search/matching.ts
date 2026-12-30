@@ -9,12 +9,16 @@ import { ALPHABET, CHARACTERS, letterforms } from './letterforms.ts';
 import { LETTERS, LOOSE, type Page } from './layout.ts';
 
 /** Rounds of the assignment in a frame. */
-const ROUNDS = 28;
+const ROUNDS = 24;
+/** Rounds in which letters step to a cell nearby, each reaching one cell further than the last. */
+const SLIDES = 12;
+/** How much worse than the best letter one may fit and still step over. */
+const LOYAL = 2.6;
 /** A prime past the number of cells: `cell × STRIDE + shift` modulo it gives each cell a letter of its own. */
 const PRIME = 9949;
 const STRIDE = 3571;
 /** Shape error a letter saves before two cells trade, more for each cell between them. */
-const TRADE = { least: 0.35, far: 0.02 };
+const TRADE = { least: 0.45, far: 0.04 };
 
 /** A letter as the page printed it. */
 export const Printed = d.struct({
@@ -109,9 +113,11 @@ export function createMatching(root: TgpuRoot, font: Font, figures: FiguresOf, c
   const misfit = (cell: d.Infer<typeof Cell>, index: number) => {
     'use gpu';
     const glyph = glyphs.$[index];
-    const a = cell.a - glyph.a;
-    const b = cell.b - glyph.b;
-    const c = cell.c - glyph.c;
+    // Ink spreads or starves to suit, so a shape counts for more than how dark it was cut
+    const press = std.clamp(cell.want / std.max(glyph.mean, 0.01), 0.55, 1.35);
+    const a = cell.a - glyph.a * press;
+    const b = cell.b - glyph.b * press;
+    const c = cell.c - glyph.c * press;
     return std.dot(a, a) + std.dot(b, b) + std.dot(c, c);
   };
   const misfitOf = (cell: d.Infer<typeof Cell>, letter: number) => {
@@ -130,6 +136,40 @@ export function createMatching(root: TgpuRoot, font: Font, figures: FiguresOf, c
     let best = d.f32(100);
     for (let i = d.u32(0); i < ALPHABET.length; i++) best = std.min(best, misfit(cell, i));
     asked.$[gid.x].best = best;
+  });
+
+  /**
+   * Hands letters over where a figure moves: a cell that wants none gives its letter to an empty one
+   * nearby, so ink flows along a leg rather than going home. Tiles strewn anew each round pair their
+   * cells by mirroring, so no two cells claim a letter.
+   */
+  const slide = tgpu.computeFn({
+    workgroupSize: [64],
+    in: { gid: d.builtin.globalInvocationId },
+  })(({ gid }) => {
+    'use gpu';
+    if (gid.x >= CELLS) return;
+    const own = holder.$[gid.x];
+    if (own === 0 || cells.$[gid.x].want > 0) return;
+    const slot = std.intdiv(gid.x, COLUMNS * ROWS);
+    const at = gid.x % (COLUMNS * ROWS);
+    const place = d.vec2i(d.i32(at % COLUMNS), d.i32(std.intdiv(at, COLUMNS)));
+    randf.seed3(d.vec3f(turn.$.x, d.f32(layout.$.round) + 90.5, turn.$.y));
+    const wide = 2 + std.intdiv(layout.$.round * 2, 3);
+    const near = d.f32(wide);
+    const tile = d.vec2i(d.i32(wide));
+    const strewn = d.vec2i(d.i32(randf.sample() * near), d.i32(randf.sample() * near));
+    const mirror = d.vec2i(d.i32(randf.sample() * near), d.i32(randf.sample() * near));
+    const within = (place + strewn) % tile;
+    const other = place - within + ((mirror - within + tile) % tile);
+    if (other.x < 0 || other.y < 0 || other.x >= COLUMNS || other.y >= ROWS) return;
+    const pair = slot * COLUMNS * ROWS + d.u32(other.y) * COLUMNS + d.u32(other.x);
+    if (holder.$[pair] !== 0) return;
+    const there = Cell(cells.$[pair]);
+    if (there.want <= 0 || misfitOf(there, own - 1) > there.best + LOYAL) return;
+    holder.$[pair] = own;
+    holder.$[gid.x] = 0;
+    post.$[own - 1] = pair + 1;
   });
 
   /** Lets go of letters whose cells no longer want one. */
@@ -214,6 +254,7 @@ export function createMatching(root: TgpuRoot, font: Font, figures: FiguresOf, c
   });
 
   const judging = root.createComputePipeline({ compute: judge });
+  const sliding = root.createComputePipeline({ compute: slide });
   const releasing = root.createComputePipeline({ compute: release });
   const recruiting = root.createComputePipeline({ compute: recruit });
   const trading = root.createComputePipeline({ compute: trade });
@@ -247,6 +288,9 @@ export function createMatching(root: TgpuRoot, font: Font, figures: FiguresOf, c
       frames = (frames + 1) % 65521;
       turn.write(d.vec2f(frames * 0.618, (frames * 7919) % 1013));
       judging.with(pass).dispatchWorkgroups(groups);
+      for (const round of rounds.slice(0, SLIDES)) {
+        sliding.with(pass).with(round).dispatchWorkgroups(groups);
+      }
       releasing.with(pass).dispatchWorkgroups(groups);
       for (const round of rounds) {
         recruiting.with(pass).with(round).dispatchWorkgroups(groups);

@@ -1,6 +1,7 @@
 // Runs the page: who holds the pen, which words are found, and which figures are up
 
-import { ACTS, type Act, type Body, type Push, type Stagehands } from './acts.ts';
+import { ACTS, type Act, type Body, type Push } from './acts.ts';
+import type { Sound } from './audio.ts';
 import { createHand } from './hand.ts';
 import { loopRound, resampled, strikeThrough, type Ink, type Path } from './ink.ts';
 import { WORDS, type Page, type Word } from './layout.ts';
@@ -38,8 +39,6 @@ interface Playing {
   readonly past: Set<number>;
   crossed: boolean;
 }
-
-type Sound = Parameters<Stagehands['sound']>[0] | 'pen' | 'strike' | 'home';
 
 const ease = (t: number) => t * t * (3 - 2 * t);
 
@@ -149,7 +148,7 @@ export function createDirector(options: {
     const { t } = now;
     const { long, done, play } = now;
     body.time = t;
-    body.reach = t < long ? 1.6 + t * 3.4 : 0;
+    body.reach = t < long ? 1.8 + t * 5 : 0;
     play(body, t, page, {
       swell: (x, y, radius, height) => void swells.push(push([x, y], radius, height, 0)),
       kick: (x, y, radius, strength) =>

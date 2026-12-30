@@ -8,7 +8,7 @@ export const WORDS = ['WHALE', 'CAT', 'SPIDER', 'UMBRELLA', 'VOLCANO'] as const;
 export type Word = (typeof WORDS)[number];
 
 /** Most letters a page has, headline and all. */
-export const LETTERS = 1536;
+export const LETTERS = 2240;
 
 /** What a letter is: part of a headline that stays, or free to leave the page. */
 export const FIXED = 0;
@@ -67,7 +67,7 @@ export interface Page {
 }
 
 const PRINT =
-  "LAST TUESDAY'S ANSWERS HAVE STILL NOT BEEN RECAPTURED. READERS WHO CIRCLED OTTER ARE ASKED TO KEEP THEIR BATHROOM DOORS SHUT. THE EDITOR REMINDS SOLVERS THAT EVERY LETTER IS ON LOAN FROM THIS PAGE AND MUST GO BACK WHERE IT CAME FROM. INK STAINS, PAW PRINTS AND MILD FLOODING ARE NORMAL. DO NOT FEED THE CAT. DO NOT TAP THE PAPER. IF THE WHALE LOOKS AT YOU, LOOK BUSY. PUZZLES ARE SET BY HAND, IN A HURRY, BY SOMEONE WHO HAS NOT BEEN SEEN SINCE. ANSWERS WILL COME OUT ON THEIR OWN. NO REFUNDS. KEEP THIS PAGE FLAT AND AWAY FROM CHILDREN, PONDS AND OPEN WINDOWS. THE WEATHER TODAY IS MOSTLY VOWELS, WITH A CHANCE OF UMBRELLA TOWARD EVENING. LOST, ONE RED PEN. IT ANSWERS TO NOBODY. IF FOUND, STAND WELL BACK AND LET IT FINISH.";
+  "LAST TUESDAY'S ANSWERS HAVE STILL NOT BEEN RECAPTURED. READERS WHO CIRCLED OTTER ARE ASKED TO KEEP THEIR BATHROOM DOORS SHUT. THE EDITOR REMINDS SOLVERS THAT EVERY LETTER IS ON LOAN FROM THIS PAGE AND MUST GO BACK WHERE IT CAME FROM. INK STAINS, PAW PRINTS AND MILD FLOODING ARE NORMAL. DO NOT FEED THE CAT. DO NOT TAP THE PAPER. IF THE WHALE LOOKS AT YOU, LOOK BUSY. PUZZLES ARE SET BY HAND, IN A HURRY, BY SOMEONE WHO HAS NOT BEEN SEEN SINCE. ANSWERS WILL COME OUT ON THEIR OWN. NO REFUNDS. KEEP THIS PAGE FLAT AND AWAY FROM CHILDREN, PONDS AND OPEN WINDOWS. THE WEATHER TODAY IS MOSTLY VOWELS, WITH A CHANCE OF UMBRELLA TOWARD EVENING. LOST, ONE RED PEN. IT ANSWERS TO NOBODY. IF FOUND, STAND WELL BACK AND LET IT FINISH. CORRECTIONS: THE SPIDER IN MONDAY'S PUZZLE HAD EIGHT LEGS, NOT SEVEN. THE EIGHTH HAS BEEN RETURNED. THE VOLCANO IS NOT TO SCALE. PLEASE COUNT YOUR VOWELS BEFORE FOLDING. A READER WRITES THAT THE CAT HAS LEARNED TO SPELL. WE HAVE STOPPED LEAVING IT NOTES. TOMORROW: OCTOPUS. BRING A TOWEL.";
 
 /** Where the words go, as shares of the room they have, and the way each reads. */
 const PLACES = [
@@ -133,9 +133,9 @@ export function layPage(font: text.Metrics, aspect: number, edition = 0): Page {
     rules.push({ x: x + width / 2, y, width, height });
 
   const tall = 10 / aspect;
-  const pitch = upright ? 0.4 : 0.355;
-  const columns = upright ? 23 : 29;
-  const rows = upright ? Math.min(Math.max(Math.floor((tall - 7.2) / pitch), 14), 34) : 28;
+  const pitch = upright ? 0.36 : 0.32;
+  const columns = upright ? 25 : 32;
+  const rows = upright ? Math.min(Math.max(Math.floor((tall - 7.2) / pitch), 16), 40) : 31;
   const half: [number, number] = upright ? [5, tall / 2] : [8, 5.3];
   const left = upright ? (-columns * pitch) / 2 : -2.6;
   let top = (rows * pitch) / 2 + 0.02;
@@ -159,7 +159,7 @@ export function layPage(font: text.Metrics, aspect: number, edition = 0): Page {
     top = y - 0.24;
     const print = top - rows * pitch - 0.2;
     rule(x, print, width);
-    set(PRINT, x, print - 0.2, 0.15, LOOSE, { wrap: width, leading: 1.62 });
+    set(PRINT, x, print - 0.2, 0.135, LOOSE, { wrap: width, leading: 1.6 });
   } else {
     const [x, width] = [-7.66, 4.6];
     let y = 4.97;
@@ -178,7 +178,7 @@ export function layPage(font: text.Metrics, aspect: number, edition = 0): Page {
     });
     y -= WORDS.length * 0.6;
     rule(x, y, width);
-    set(PRINT, x, y - 0.17, 0.122, LOOSE, { wrap: width, leading: 1.62 });
+    set(PRINT, x, y - 0.17, 0.106, LOOSE, { wrap: width, leading: 1.62 });
     rule(left - 0.17, 0, 0.018, 9.95);
   }
 

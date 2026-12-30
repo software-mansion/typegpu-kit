@@ -2,6 +2,7 @@ import { passes, text, type Frame, type Scope, type Surface } from '@typegpu/kit
 import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
+import { createAudio } from './audio.ts';
 import { CREATURES } from './creatures.ts';
 import { createDirector, MARKS } from './director.ts';
 import { CELL, createFigures } from './figures.ts';
@@ -46,6 +47,8 @@ export async function createScene(root: Scope, surface: Surface) {
   );
   await root.compile();
 
+  const audio = createAudio();
+
   const director = createDirector({
     stage,
     ink,
@@ -55,7 +58,7 @@ export async function createScene(root: Scope, surface: Surface) {
       return page;
     },
     release: (found) => matching.print(page, found),
-    sound: () => {},
+    sound: audio.play,
   });
   const fitted = { width: 0, height: 0 };
   /** Fits the page to the view, laid out again when it turns. */
@@ -83,6 +86,7 @@ export async function createScene(root: Scope, surface: Surface) {
     write() {
       figures.look.write({ contrast: values.contrast });
       letters.bold = values.bold;
+      audio.on = values.sound;
     },
     actions: { 'find the next word': () => director.next() },
   };
@@ -90,8 +94,14 @@ export async function createScene(root: Scope, surface: Surface) {
   const pointing: Pointing = {
     move: (x, y) => director.hover(...stage.pageAt(x, y)),
     leave: () => director.leave(),
-    press: (x, y) => director.tap(...stage.pageAt(x, y)),
-    drag: (x, y, start) => director.draw(...stage.pageAt(x, y), start),
+    press(x, y) {
+      audio.wake();
+      director.tap(...stage.pageAt(x, y));
+    },
+    drag(x, y, start) {
+      audio.wake();
+      director.draw(...stage.pageAt(x, y), start);
+    },
     end: () => void director.lift(),
   };
 
@@ -114,9 +124,11 @@ export async function createScene(root: Scope, surface: Surface) {
       figures.record(frame.encoder, director.shown);
       const over = frame.encoder.beginComputePass();
       matching.record(over);
-      letters.record(over, dt);
+      letters.record(over, dt, director.shown.some(Boolean) ? 1 : 0);
       over.end();
       picture.record(frame);
     },
+
+    destroy: audio.destroy,
   };
 }

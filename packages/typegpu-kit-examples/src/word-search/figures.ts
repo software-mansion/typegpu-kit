@@ -154,7 +154,7 @@ export function createFigures(
       const dark = ink(p, normal, part);
       // An engraver's light: lit planes stay paper, the rest closes up, and edges are drawn
       const lit = std.smoothstep(0.1, 0.95, sun);
-      const shaded = dark * std.mix(1.2, 0.62, lit) + (1 - dark) * std.mix(0.34, 0, lit);
+      const shaded = dark * std.mix(1.25, 0.74, lit) + (1 - dark) * std.mix(0.24, 0, lit);
       const rim = std.smoothstep(0.42, 0.12, normal.z);
       const tone = std.saturate(std.max(shaded, rim * 0.8));
       return d.vec4f(tone, 1, p.z * scale, 0);

@@ -33,8 +33,8 @@ const field = (from: d.v3f) => {
   const stand = pose.$.a.y;
   const bob = std.sin(pose.$.a.x * Math.PI * 4) * 0.015;
   const q = d.vec3f(p.xy, p.z - stand * 0.24 - bob);
-  let body = blob(q - d.vec3f(0, -0.34, 0.06), d.vec3f(0.27, 0.34, 0.22));
-  body = opSmoothUnion(body, blob(q - d.vec3f(0, 0.1, 0), d.vec3f(0.18, 0.2, 0.13)), 0.05);
+  let body = blob(q - d.vec3f(0, -0.38, 0.06), d.vec3f(0.31, 0.38, 0.24));
+  body = opSmoothUnion(body, blob(q - d.vec3f(0, 0.1, 0), d.vec3f(0.21, 0.22, 0.14)), 0.05);
   const two = d.vec3f(std.abs(q.x), q.y, q.z);
   body = opSmoothUnion(body, blob(two - d.vec3f(0.055, 0.31, 0), d.vec3f(0.045, 0.08, 0.05)), 0.03);
 
@@ -51,11 +51,11 @@ const field = (from: d.v3f) => {
     const hip = d.vec3f(0.13, 0.2 - d.f32(i) * 0.085, stand * 0.24 + bob);
     const knee = d.vec3f(std.mix(hip.xy, foot.xy, 0.52), 0.52 * stand + raised * 0.7 + 0.06);
     const local = d.vec3f(std.abs(p.x), p.y, p.z);
-    legs = std.min(legs, capsule(local, hip, knee, 0.042, 0.05), capsule(local, knee, foot, 0.046, 0.026));
+    legs = std.min(legs, capsule(local, hip, knee, 0.056, 0.064), capsule(local, knee, foot, 0.062, 0.036));
   }
   let near = d.vec2f(body, BODY);
   if (legs < body) near = d.vec2f(legs, LEG);
-  const eye = std.length(two - d.vec3f(0.075, 0.245, 0.1)) - 0.052;
+  const eye = std.length(two - d.vec3f(0.095, 0.25, 0.1)) - 0.078;
   if (eye < near.x) near = d.vec2f(eye, EYE);
   return near;
 };
@@ -64,16 +64,16 @@ const ink = (at: d.v3f, _normal: d.v3f, part: number) => {
   'use gpu';
   const p = onPage(at);
   if (part > 1.5) {
-    const away = d.vec2f(std.abs(p.x) - 0.075, p.y - 0.25) - d.vec2f(0, 0.012);
-    return std.smoothstep(0.034, 0.024, std.length(away));
+    const away = d.vec2f(std.abs(p.x) - 0.095, p.y - 0.255) - d.vec2f(0, 0.012);
+    return std.smoothstep(0.05, 0.038, std.length(away));
   }
   if (part > 0.5) {
     // Banded
     const far = std.length(p.xy);
-    return 0.95 - 0.75 * std.smoothstep(0.35, 0.6, std.sin(far * 24));
+    return 0.95 - 0.8 * std.smoothstep(0.45, 0.7, std.sin(far * 17));
   }
   // An hourglass, and a pale rim behind it
-  const y = p.y + 0.34;
+  const y = p.y + 0.38;
   const glass = std.abs(p.x) - 0.03 - std.abs(y) * 0.62;
   const mark = std.smoothstep(0.012, -0.012, std.max(glass, std.abs(y) - 0.16));
   return std.mix(0.95, 0.02, mark);

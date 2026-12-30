@@ -1,5 +1,6 @@
 // What each word does when it is found: where its figure goes and how it moves, second by second
 
+import type { Sound } from './audio.ts';
 import type { Page, Word } from './layout.ts';
 
 
@@ -33,7 +34,7 @@ export interface Stagehands {
   /** Knocks the pen away, if the hand is the page's own. */
   toss(velocity: [number, number, number], turns: number): void;
   knock(by: number): void;
-  sound(name: 'swell' | 'breach' | 'splash' | 'pop' | 'purr' | 'rumble' | 'tick'): void;
+  sound(name: Sound): void;
   /** Where the pen is. */
   readonly pen: readonly [number, number, number];
   readonly dt: number;
@@ -72,7 +73,7 @@ const whale: Act = {
   play(body, t, page, hands) {
     const [hx, hy] = body.heart;
     const wide = page.half[0];
-    body.scale = page.upright ? 3.6 : 4.6;
+    body.scale = page.upright ? 4 : 4.6;
     const middle = clamp(hx - 0.1, -wide + body.scale * 1.15, wide - body.scale * 1.1);
     const k = clamp((t + 0.12) / 3.1, 0, 1);
     // Quick up, slow over the top, quick down
@@ -119,11 +120,11 @@ const cat: Act = {
   play(body, t, page, hands) {
     const [hx, hy] = body.heart;
     const [halfX, halfY] = page.half;
-    body.scale = page.upright ? 3.4 : 4.15;
-    const x = clamp(hx - 1, -halfX + body.scale * 0.8, halfX - body.scale);
-    const y = clamp(hy, -halfY + body.scale + 0.5, halfY - body.scale * 0.9);
+    body.scale = page.upright ? 3.3 : 3.75;
+    const x = clamp(hx - 2.2, -halfX + body.scale * 0.8, halfX - body.scale);
+    const y = clamp(hy, 0.2 - body.scale * 0.05, halfY - body.scale * 1.5);
     const up = above(t, 0.75, 4.7, 5.4);
-    over(body, x, y, mix(-3.4, 0.5, up) + 0.5 * Math.sin(Math.min(t / 0.95, 1) * Math.PI));
+    over(body, x, y, mix(-3.4, 1.25, up) + 0.5 * Math.sin(Math.min(t / 0.95, 1) * Math.PI));
     body.roll = 0;
     // It minds the pen, wherever that goes
     const [px, py] = hands.pen;
@@ -138,7 +139,7 @@ const cat: Act = {
       Math.sin(clamp((t - at) / long, 0, 1) * Math.PI) ** 0.7;
     const paw = Math.max(swipe(1.7, 0.5) * 0.8, swipe(2.45, 0.42), swipe(3.05, 0.5));
     const wag = Math.sin(t * 17) * 0.05 * paw;
-    body.b = [clamp(dx, 0.12, 0.66) + wag, clamp(dy + 0.36, -0.2, 0.42), paw, smooth(2.2, 2.4, t) * (1 - smooth(2.5, 2.6, t))];
+    body.b = [clamp(dx, 0.5, 0.74) + wag, clamp(dy + 0.36, -0.2, 0.3), paw, smooth(2.2, 2.4, t) * (1 - smooth(2.5, 2.6, t))];
     hands.swell(x, y - 1.5, 2, smooth(0, 0.25, t) * (1 - smooth(0.45, 0.8, t)) * 0.9);
     hands.once(0, () => hands.sound('swell'));
     hands.once(0.4, () => {
@@ -160,8 +161,8 @@ const cat: Act = {
     const [x, y] = body.origin;
     const s = body.scale;
     return [
-      x + s * (0.62 + 0.42 * Math.sin(t * 1.9 - 1.2)),
-      y + s * (0.3 + 0.3 * Math.sin(t * 2.9)),
+      x + s * (0.98 + 0.26 * Math.sin(t * 1.9 - 1.2)),
+      y + s * (0.34 + 0.3 * Math.sin(t * 2.9)),
       2.6,
     ];
   },
@@ -170,12 +171,12 @@ const cat: Act = {
 /** The cat again, small and off to the side, once it has seen a spider. */
 const catWatches: Join = (body, t, page, hands, lead) => {
   const [halfX, halfY] = page.half;
-  body.scale = page.upright ? 2.6 : 3.1;
+  body.scale = page.upright ? 2.5 : 2.9;
   const side = lead.heart[0] > 1 ? -1 : 1;
-  const x = clamp(side * halfX * 0.55 + 1, body.scale - halfX, halfX - body.scale);
+  const x = clamp(side * halfX * 0.66 + 1, body.scale - halfX, halfX - body.scale);
   const y = clamp(1.2, body.scale - halfY, halfY - body.scale);
   const long = ACTS.SPIDER.long;
-  over(body, x, y, mix(-2.6, 0.4, above(t, 0.8, long - 0.7, long)));
+  over(body, x, y, mix(-2.6, 1, above(t, 0.8, long - 0.7, long)));
   body.roll = 0;
   const [dx, dy] = [(lead.origin[0] - x) / body.scale, (lead.origin[1] - y) / body.scale];
   const ease = 1 - Math.exp(-hands.dt * 8);
@@ -195,8 +196,8 @@ const spider: Act = {
   join: catWatches,
   play(body, t, page, hands) {
     const [hx, hy] = body.heart;
-    const [halfX, halfY] = page.half;
-    body.scale = page.upright ? 2.3 : 2.75;
+    const [halfX] = page.half;
+    body.scale = page.upright ? 3.2 : 3.8;
     const { long } = spider;
     const up = above(t, 0.7, long - 0.8, long);
     if (t < 0.7) body.origin = [hx, hy, 0];
@@ -204,12 +205,12 @@ const spider: Act = {
     const s = clamp((t - 0.7) / (long - 1.5), 0, 1);
     const way = (k: number): [number, number] => {
       const turn = k * Math.PI * 2;
-      const [middleX, middleY] = [clamp(hx, -1, 1.4), clamp(hy, -1, 1)];
-      const wide = Math.min(halfX * 0.5, 4.2);
+      const [middleX, middleY] = [page.upright ? 0 : 1.5, -0.5];
+      const wide = Math.min(halfX * 0.2, 1.4);
       const settle = smooth(0, 0.16, k) * (1 - smooth(0.84, 1, k));
       return [
         mix(hx, middleX + Math.sin(turn + 0.4) * wide, settle),
-        mix(hy, middleY + Math.cos(turn * 1 + 0.4) * Math.min(halfY * 0.45, 3) + Math.sin(turn * 3) * 0.5, settle),
+        mix(hy, middleY + Math.cos(turn * 1 + 0.4) * 0.7, settle),
       ];
     };
     const [x, y] = way(s);
@@ -219,10 +220,10 @@ const spider: Act = {
     if (s > 0 && s < 1) {
       const heading = Math.atan2(x - nextX, nextY - y);
       const turn = Math.atan2(Math.sin(heading - body.roll), Math.cos(heading - body.roll));
-      body.roll += turn * (1 - Math.exp(-hands.dt * 7));
+      body.roll += turn * (1 - Math.exp(-hands.dt * 4));
     }
     body.origin = [x, y, mix(-1.1, 0.05, up)];
-    body.a = [body.a[0] + walked / (body.scale * 0.47), up, 0, 0];
+    body.a = [body.a[0] + walked / (body.scale * 0.75), up, 0, 0];
     hands.swell(x, y, 1.1, t < 0.7 ? 0.7 * smooth(0, 0.3, t) * (1 - smooth(0.4, 0.7, t)) : -0.12 * up);
     hands.once(0, () => hands.sound('swell'));
     hands.once(0.35, () => {
@@ -244,9 +245,9 @@ const whaleBlows: Join = (body, t, page, _hands, lead) => {
   body.scale = page.upright ? 2.7 : 3.1;
   const up = above(t - 0.9, 0.9, long - 2.0, long - 1.1);
   const x = clamp(lead.origin[0] - 0.3 * body.scale, body.scale - page.half[0], page.half[0] - body.scale);
-  over(body, x, 0.6 + body.scale * 0.45 - page.half[1] + Math.sin(t * 2.2) * 0.12, mix(-2.2, 0.25, up));
-  body.roll = 0.06 * Math.sin(t * 1.9);
-  body.a = [-0.2 + 0.1 * Math.sin(t), 0.14, Math.sin(t * 4) * 0.6, -0.25];
+  over(body, x, 0.6 + body.scale * 0.45 - page.half[1] + Math.sin(t * 2.2) * 0.12, mix(-2.4, 1.1, up));
+  body.roll = 0.12 + 0.06 * Math.sin(t * 1.9);
+  body.a = [0.25 + 0.1 * Math.sin(t), 0.3, Math.sin(t * 4) * 0.6, -0.25];
   body.b = [Math.sin(t * 3) * 0.4, smooth(1.9, 2.2, t) * (1 - smooth(long - 2.2, long - 1.8, t)), 0, 0];
 };
 
@@ -259,13 +260,13 @@ const umbrella: Act = {
     const [hx, hy] = body.heart;
     const [halfX, halfY] = page.half;
     const { long } = umbrella;
-    body.scale = page.upright ? 3 : 3.5;
+    body.scale = page.upright ? 2.9 : 3.3;
     const open = t < 0.75 ? 0.04 : 1 + 0.35 * Math.exp(-(t - 0.75) * 6) * -Math.cos((t - 0.75) * 17);
     const shut = smooth(long - 1.1, long - 0.75, t);
     const float = smooth(0.8, 2.6, t) * (1 - smooth(long - 1.5, long - 0.5, t));
     const x = clamp(hx, -halfX + body.scale + 0.4, halfX - body.scale - 0.2);
-    const y = clamp(hy, -halfY + body.scale, halfY - body.scale * 0.95);
-    const high = clamp(halfY - body.scale * 0.72, y, y + 2.4);
+    const y = clamp(hy, -halfY + body.scale, halfY - body.scale * 1.15);
+    const high = clamp(halfY - body.scale * 1.05, y - 1, y + 2);
     over(
       body,
       x + Math.sin(t * 1.4) * 0.45 * float,
@@ -275,7 +276,7 @@ const umbrella: Act = {
     body.roll = 0;
     body.a = [
       Math.max(mix(open, 0.03, shut), 0.03),
-      t * 1.5 + 2.2 * smooth(0.7, 1.4, t),
+      t * 0.45 + 2.4 * smooth(0.6, 1.5, t),
       Math.sin(t * 1.4 + 0.6) * 0.24 * float + 0.16,
       smooth(1, 1.5, t) * (1 - smooth(long - 1.7, long - 1.2, t)),
     ];
@@ -285,13 +286,13 @@ const umbrella: Act = {
     hands.once(0.76, () => {
       hands.sound('pop');
       hands.knock(0.7);
-      hands.kick(x, y, 2.2, -260);
+      hands.kick(x, y, 1.6, -200);
     });
     // Drops drum on the paper
     for (let i = 0; i < 22; i++) {
       const [u, v] = [(i * 0.618) % 1, (i * 0.755) % 1];
       hands.once(1.4 + i * 0.13, () => {
-        hands.kick((u * 2 - 1) * halfX * 0.85, (v * 2 - 1) * halfY * 0.85, 0.3, -520);
+        hands.kick((u * 2 - 1) * halfX * 0.85, (v * 2 - 1) * halfY * 0.85, 0.2, -420);
         hands.sound('tick');
       });
     }
@@ -310,9 +311,9 @@ const volcano: Act = {
     const [hx, hy] = body.heart;
     const [halfX, halfY] = page.half;
     const { long } = volcano;
-    body.scale = page.upright ? 3.7 : 4.5;
+    body.scale = page.upright ? 3.6 : 4.1;
     const x = clamp(hx, -halfX + body.scale * 0.95, halfX - body.scale * 0.95);
-    const y = clamp(hy, -halfY + body.scale * 0.78, halfY - body.scale);
+    const y = clamp(hy, -halfY + body.scale * 1.12, halfY - body.scale);
     const grown = above(t, 1.5, long - 1.1, long);
     const shake = Math.sin(t * 61) * 0.03 * smooth(0.2, 0.8, t) * (1 - smooth(2, 4.8, t));
     over(body, x + shake, y, mix(-2.4, 0.9, above(t, 0.9, long - 0.9, long)));
@@ -325,13 +326,13 @@ const volcano: Act = {
     hands.once(1.48, () => {
       hands.sound('breach');
       hands.knock(1.6);
-      hands.kick(x, y, 2.4, -520);
+      hands.kick(x, y, 1.8, -420);
     });
     for (let i = 0; i < 14; i++) {
       const [u, v] = [(i * 0.618) % 1, (i * 0.381) % 1];
       hands.once(2.1 + i * 0.17, () => {
         const away = body.scale * (0.6 + 0.6 * v);
-        hands.kick(x + (u * 2 - 1) * away, y - body.scale * (0.3 + 0.4 * v), 0.4, -560);
+        hands.kick(x + (u * 2 - 1) * away, y - body.scale * (0.3 + 0.4 * v), 0.25, -460);
         hands.sound('tick');
       });
     }
