@@ -3,9 +3,11 @@ import { meshes } from '@typegpu/kit/geometry';
 import { randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { groundAt } from './ground.ts';
-import { HERE, poseOf, type Meetings } from './meetings.ts';
-import { brolly, duck, PART, person, ring, SHOULDER } from './toys.ts';
-import { TICK, type Water } from './water.ts';
+import { HERE, poseOf } from './bodies.ts';
+import type { Meetings } from './meetings.ts';
+import { brollyMesh, duckMesh, PART, personMesh, ringMesh, SHOULDER } from './toys.ts';
+import { TICK } from './cells.ts';
+import type { Water } from './water.ts';
 import { COUNT, DUCK, INKS, LIP, MEETINGS, PAGE, slotOf, SYNC } from './week.ts';
 
 /** Where somebody is: on their meeting, in the air, in the water, or waiting for next week. */
@@ -17,7 +19,7 @@ const AWAY = 3;
 const FALL = 9;
 const LEAP = 2.5;
 /** How deep a swimmer sits, and one in a ring. */
-const SUBMERGED = { swimmer: 0.24, lounger: 0.1 };
+const SUBMERGED = { swimmer: 0.2, lounger: 0.1 };
 
 const SKINS = [0xf2c6a0, 0x8d5a3b, 0xd89b6c, 0x5c3a28, 0xf7d7bd, 0xb97c50];
 const HAIRS = [0x2a1a14, 0x111111, 0x6b3a1e, 0xd9a441, 0x8a8a90, 0xa33a1c];
@@ -95,8 +97,8 @@ export function createCrew(
     }
     const it = crew.$[i];
     const seat = seats.$[i];
-    const body = meetings.body(seat.meeting);
-    const plan = meetings.plan(seat.meeting);
+    const body = meetings.bodyOf(seat.meeting);
+    const plan = meetings.planOf(seat.meeting);
     const now = water.weather.$;
     const time = now.seconds;
     randf.seed2(d.vec2f(d.f32(i) * 1.7 + 0.2, 3.1));
@@ -127,9 +129,16 @@ export function createCrew(
       it.yaw = body.yaw + (mine.x - 0.5) * 0.9;
       it.scale = std.select(body.scale, d.f32(0), body.life > 1);
       it.lie = 0;
-      const rocked = std.saturate(std.length(body.lean) * 5 + std.length(body.velocity) * 0.6);
-      arms = body.afloat * rocked;
-      shelter = std.saturate(now.rain * 3);
+      const rocked = std.saturate(std.length(body.velocity) * 0.9 - 0.1);
+      // A wave goes through those who sit side by side
+      const wave = std.smoothstep(
+        0.7,
+        1,
+        std.sin(time * 1.9 - seat.place.x * 2.6 + d.f32(seat.meeting)),
+      );
+      arms = body.afloat * std.max(rocked, wave);
+      const near = std.smoothstep(1.55, 1.15, std.length(at.xz - now.at) / now.radius);
+      shelter = near * std.saturate(now.rain * 3);
 
       // Those in the sync stay until the end of it
       const spills = at.z > LIP.from - 0.2 && seat.meeting !== SYNC;
@@ -185,8 +194,8 @@ export function createCrew(
       it.at += it.velocity * TICK;
       // Nobody is washed over the lip or through a meeting
       for (let j = 0; j < COUNT; j++) {
-        const other = meetings.body(j);
-        const theirs = meetings.plan(j);
+        const other = meetings.bodyOf(j);
+        const theirs = meetings.planOf(j);
         const away = it.at.xz - other.at.xz;
         const f = other.facing;
         const local = d.vec2f(away.x * f.x - away.y * f.y, away.y * f.x + away.x * f.y);
@@ -202,11 +211,19 @@ export function createCrew(
         }
       }
       it.at.x = std.clamp(it.at.x, -PAGE.width / 2 + 0.2, PAGE.width / 2 - 0.2);
-      it.at.z = std.clamp(it.at.z, -PAGE.depth / 2 + 0.2, LIP.from - 0.25);
+      if (now.open > 0.3 && it.at.z > LIP.from - 0.3) {
+        // With the lip down they go with the lake
+        it.velocity.z = std.max(it.velocity.z, 1.1);
+        if (it.at.z > PAGE.depth / 2) {
+          it.mode = FLYING;
+        }
+      } else {
+        it.at.z = std.clamp(it.at.z, -PAGE.depth / 2 + 0.2, LIP.from - 0.25);
+      }
       const heading = std.atan2(it.velocity.x, it.velocity.z);
       const off = std.atan2(std.sin(heading - it.yaw), std.cos(heading - it.yaw));
       it.yaw += off * std.select(2.5, 0.15, lounger) * TICK;
-      const lies = std.select(d.f32(0.95), d.f32(-0.85), lounger) * deep;
+      const lies = std.select(d.f32(0.7), d.f32(-0.85), lounger) * deep;
       it.lie += (lies - it.lie) * 4 * TICK;
       const upright = poseOf(it.yaw, d.vec2f());
       const s = std.sin(it.lie / 2);
@@ -278,7 +295,7 @@ export function createCrew(
       return made;
     },
   });
-  const someone = pool.add(person(root));
+  const someone = pool.add(personMesh(root));
   const crowd = instances.create(root, pool, { kind: People, capacity: CREW });
 
   const Brolly = instances.define('Brolly', {
@@ -286,7 +303,7 @@ export function createCrew(
     place: (it) => {
       'use gpu';
       const open = seen.$[it.who].brolly;
-      const stand = placed(it.who, std.smoothstep(0.02, 0.9, open) * 1.12);
+      const stand = placed(it.who, std.smoothstep(0.02, 0.9, open) * 0.98);
       stand.position += instances.rotate(stand.rotation, d.vec3f(0.095, 0.02, 0.03));
       return stand;
     },
@@ -300,7 +317,7 @@ export function createCrew(
       return made;
     },
   });
-  const shade = pool.add(brolly(root));
+  const shade = pool.add(brollyMesh(root));
   const brollies = instances.create(root, pool, { kind: Brolly, capacity: CREW });
 
   SEATS.forEach((_, i) => {
@@ -344,20 +361,20 @@ export function createCrew(
     },
   });
   const rings = instances.create(root, pool, { kind: Ring, capacity: 1 });
-  rings.add(pool.add(ring(root)));
+  rings.add(pool.add(ringMesh(root)));
 
   const Duck = instances.define('Duck', {
     place: () => {
       'use gpu';
-      const body = meetings.body(DUCK);
-      const plan = meetings.plan(DUCK);
+      const body = meetings.bodyOf(DUCK);
+      const plan = meetings.planOf(DUCK);
       const pose = poseOf(body.yaw, body.lean);
       const top = plan.height * (1 + body.squash);
       const grown = meetings.quacks.$ * body.scale;
       return instances.Placement({
         rotation: pose,
-        position: body.at + instances.rotate(pose, d.vec3f(0, top - 0.03, 0)),
-        scale: d.vec3f(1 + body.squash * 0.5) * std.select(grown, d.f32(0), body.life !== HERE),
+        position: body.at + instances.rotate(pose, d.vec3f(0.1, top - 0.03, 0.05)),
+        scale: d.vec3f(0.86 + body.squash * 0.5) * std.select(grown, d.f32(0), body.life !== HERE),
       });
     },
     material: (pixel, base) => {
@@ -376,7 +393,7 @@ export function createCrew(
     },
   });
   const ducks = instances.create(root, pool, { kind: Duck, capacity: 1 });
-  ducks.add(pool.add(duck(root)));
+  ducks.add(pool.add(duckMesh(root)));
 
   return {
     /** Moves everybody one tick, after their meetings. */

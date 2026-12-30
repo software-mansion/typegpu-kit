@@ -29,7 +29,7 @@ const arm = (side: -1 | 1): Part => {
   };
 };
 
-export const person = (root: TgpuRoot) =>
+export const personMesh = (root: TgpuRoot) =>
   sculpt(root, [
     {
       field: blend(
@@ -81,7 +81,7 @@ export const person = (root: TgpuRoot) =>
   ]);
 
 /** An umbrella held at the origin: `uv.x` is 1 on its pole. */
-export const brolly = (root: TgpuRoot) => {
+export const brollyMesh = (root: TgpuRoot) => {
   const RADIUS = 0.2;
   const dome: Field = (x, y, z) => {
     const across = Math.hypot(x, z);
@@ -105,7 +105,7 @@ export const brolly = (root: TgpuRoot) => {
 };
 
 /** A swimming ring round the origin. */
-export const ring = (root: TgpuRoot) =>
+export const ringMesh = (root: TgpuRoot) =>
   sculpt(root, [
     {
       field: (x, y, z) => Math.hypot(Math.hypot(x, z) - 0.135, y) - 0.052,
@@ -116,7 +116,7 @@ export const ring = (root: TgpuRoot) =>
   ]);
 
 /** What makes a duck of a block: head, beak, eyes and tail, looking along +x. */
-export const duck = (root: TgpuRoot) =>
+export const duckMesh = (root: TgpuRoot) =>
   sculpt(root, [
     {
       field: blend(0.1, ball(0.2, 0.24, 0, 0.215), ball(0.16, 0.02, 0, 0.17)),
@@ -151,7 +151,7 @@ export const duck = (root: TgpuRoot) =>
   ]);
 
 /** The cloud, about 1.7 wide: billows over a flatter base. */
-export const cloud = (root: TgpuRoot) => {
+export const cloudMesh = (root: TgpuRoot) => {
   const billows = blend(
     0.16,
     ball(0, 0.12, 0, 0.42),

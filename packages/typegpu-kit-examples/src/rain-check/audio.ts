@@ -10,6 +10,18 @@ export interface Heard {
 
 const LEVEL = 0.5;
 
+const noise = (audio: AudioContext) => {
+  const buffer = audio.createBuffer(1, audio.sampleRate * 2, audio.sampleRate);
+  const samples = buffer.getChannelData(0);
+  let low = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const white = Math.random() * 2 - 1;
+    low = low * 0.92 + white * 0.08;
+    samples[i] = white * 0.35 + low * 1.6;
+  }
+  return buffer;
+};
+
 /**
  * Opens the sound at the first press, as browsers ask, and stays silent where there is no
  * `AudioContext`.
@@ -19,18 +31,6 @@ export function createSounds() {
   let out: GainNode;
   let rain: GainNode;
   let spill: GainNode;
-
-  const noise = (audio: AudioContext) => {
-    const buffer = audio.createBuffer(1, audio.sampleRate * 2, audio.sampleRate);
-    const samples = buffer.getChannelData(0);
-    let low = 0;
-    for (let i = 0; i < samples.length; i++) {
-      const white = Math.random() * 2 - 1;
-      low = low * 0.92 + white * 0.08;
-      samples[i] = white * 0.35 + low * 1.6;
-    }
-    return buffer;
-  };
 
   /** A looping band of noise whose gain follows the scene. */
   const bed = (audio: AudioContext, buffer: AudioBuffer, hz: number, q: number, rate: number) => {

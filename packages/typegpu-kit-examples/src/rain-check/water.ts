@@ -1,14 +1,13 @@
-import { perlin2d, randf } from '@typegpu/noise';
+import { perlin2d } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuMutable, type TgpuRoot } from 'typegpu';
+import { dropAt, indexOf, inPage, placeOf, TICK, uvOf, Weather } from './cells.ts';
 import { groundAt } from './ground.ts';
 import { CELL, CELLS, PAGE } from './week.ts';
 
 const COUNT = CELLS.x * CELLS.z;
 const WG = 8;
 
-/** One tick of the week in seconds, and the water steps in it. */
-export const TICK = 1 / 60;
-/** Even, so that the flow ends a tick in the buffer it began in. */
+/** Water steps in a tick. Even, so that the flow ends a tick in the buffer it began in. */
 const STEPS = 6;
 const DT = TICK / STEPS;
 
@@ -25,54 +24,7 @@ const LOSS = { storm: 0.999, still: 0.9935 };
 const TOP_SPEED = 4;
 /** Below this a cell counts as dry. */
 export const DRY = 0.0015;
-/** The cells of a tile that one raindrop at a time falls in, and how far a drop spreads. */
-const DROP = { tile: 14, spread: 2.8, ticks: 4, share: 0.35 };
-/** Makes a drop hold the water that falls on its whole tile. */
-const DROP_PEAK = DROP.tile ** 2 / (Math.PI * DROP.spread ** 2);
-
-/** What falls on the page and what the hand does to it, written once a frame. */
-export const Weather = d.struct({
-  /** Middle of the shower, and its radius. */
-  at: d.vec2f,
-  radius: d.f32,
-  /** Water the shower brings, in cubic day columns a second. */
-  rain: d.f32,
-  /** Where the finger is in the water, and how it moves. */
-  finger: d.vec2f,
-  push: d.vec2f,
-  /** Water the finger pours, in cubic day columns a second. */
-  pour: d.f32,
-  /** How far the spout is open, from 0 to 1. */
-  open: d.f32,
-  /** Height a second that dries off everywhere. */
-  drying: d.f32,
-  /** How far the water comes to rest, from 0 in a storm to 1. */
-  still: d.f32,
-  seconds: d.f32,
-});
-
 const FINGER = 0.2;
-
-const inPage = (cell: d.v2i) => {
-  'use gpu';
-  return cell.x >= 0 && cell.y >= 0 && cell.x < CELLS.x && cell.y < CELLS.z;
-};
-
-const indexOf = (cell: d.v2i) => {
-  'use gpu';
-  return d.u32(cell.x + cell.y * CELLS.x);
-};
-
-/** The middle of a cell on the page. */
-export const placeOf = (cell: d.v2i) => {
-  'use gpu';
-  return (d.vec2f(cell) + 0.5) * CELL - d.vec2f(PAGE.width / 2, PAGE.depth / 2);
-};
-
-export const uvOf = (at: d.v2f) => {
-  'use gpu';
-  return at / d.vec2f(PAGE.width, PAGE.depth) + 0.5;
-};
 
 type Flow = TgpuMutable<d.WgslArray<d.Vec4f>>;
 
@@ -99,7 +51,12 @@ export const Reading = d.struct({
  * difference in head, never more than it holds, so none is lost or made. What floats presses on
  * the head of the cells under it, which is how a meeting displaces water and makes a wake.
  */
-export function createWater(root: TgpuRoot, standing: Standing) {
+export function createWater(
+  root: TgpuRoot,
+  standing: Standing,
+  /** The meeting in the hand, or below 0: then the finger leaves the water alone. */
+  held: () => number,
+) {
   const weather = root.createUniform(Weather);
   /** Depth of each cell, and how much it rose in the last step. */
   const depth = root.createMutable(d.arrayOf(d.vec2f, COUNT));
@@ -152,9 +109,9 @@ export function createWater(root: TgpuRoot, standing: Standing) {
       return d.f32(0);
     }
     const drop = from.x + from.y + from.z + from.w - (to.x + to.y + to.z + to.w);
-    const held = before + ((DT * GRAVITY) / CELL) * std.min(between, DEEPEST) * drop;
+    const flowing = before + ((DT * GRAVITY) / CELL) * std.min(between, DEEPEST) * drop;
     return std.max(
-      (held * std.mix(LOSS.storm, LOSS.still, weather.$.still)) /
+      (flowing * std.mix(LOSS.storm, LOSS.still, weather.$.still)) /
         (1 + (DT * DRAG) / (between + 0.002)),
       0,
     );
@@ -169,7 +126,7 @@ export function createWater(root: TgpuRoot, standing: Standing) {
   };
 
   /** Pushes water from the flow in one buffer to the flow in the other. */
-  const pushing = (last: Flow, next: Flow) =>
+  const pushing = (from: Flow, to: Flow) =>
     each(({ gid }) => {
       'use gpu';
       const cell = d.vec2i(gid.xy);
@@ -179,19 +136,19 @@ export function createWater(root: TgpuRoot, standing: Standing) {
       const i = indexOf(cell);
       const here = columnAt(cell);
       // What crosses an edge is one flow, not one each way
-      const before = d.vec4f(last.$[i]);
+      const before = d.vec4f(from.$[i]);
       let out = d.vec4f();
       if (cell.x > 0) {
-        out.x = pushed(here, columnAt(cell - d.vec2i(1, 0)), before.x - last.$[i - 1].y);
+        out.x = pushed(here, columnAt(cell - d.vec2i(1, 0)), before.x - from.$[i - 1].y);
       }
       if (cell.x < CELLS.x - 1) {
-        out.y = pushed(here, columnAt(cell + d.vec2i(1, 0)), before.y - last.$[i + 1].x);
+        out.y = pushed(here, columnAt(cell + d.vec2i(1, 0)), before.y - from.$[i + 1].x);
       }
       if (cell.y > 0) {
-        out.z = pushed(here, columnAt(cell - d.vec2i(0, 1)), before.z - last.$[i - CELLS.x].w);
+        out.z = pushed(here, columnAt(cell - d.vec2i(0, 1)), before.z - from.$[i - CELLS.x].w);
       }
       if (cell.y < CELLS.z - 1) {
-        out.w = pushed(here, columnAt(cell + d.vec2i(0, 1)), before.w - last.$[i + CELLS.x].z);
+        out.w = pushed(here, columnAt(cell + d.vec2i(0, 1)), before.w - from.$[i + CELLS.x].z);
       } else {
         // Over the front edge there is nothing to push back
         out.w = pushed(here, d.vec4f(here.x - 0.3, 0, 0, 0), before.w);
@@ -200,26 +157,15 @@ export function createWater(root: TgpuRoot, standing: Standing) {
       // The finger drags the water along
       const wind = weather.$;
       const reach = std.length(placeOf(cell) - wind.finger) / FINGER;
-      if (reach < 1) {
+      if (reach < 1 && held() < 0) {
         const shove = wind.push * ((1 - reach) * here.z * DT * 8);
         out += std.max(d.vec4f(-shove.x, shove.x, -shove.y, shove.y), d.vec4f());
       }
 
       const leaving = (out.x + out.y + out.z + out.w) * DT * CELL;
       const holds = here.z * CELL * CELL;
-      next.$[i] = out * std.min(holds / std.max(leaving, 1e-9), 1);
+      to.$[i] = out * std.min(holds / std.max(leaving, 1e-9), 1);
     });
-
-  /** The share of a raindrop that falls on a cell this tick, 1 on average under full rain. */
-  const dropAt = (cell: d.v2i, seconds: number) => {
-    'use gpu';
-    const tile = std.floor(d.vec2f(cell) / DROP.tile);
-    const beat = std.floor(seconds / (TICK * DROP.ticks));
-    randf.seed3(d.vec3f(tile, beat % 4096) * 0.173 + 0.31);
-    const middle = d.vec2f(randf.sample(), randf.sample()) * (DROP.tile - 6) + 3;
-    const away = (d.vec2f(cell) - tile * DROP.tile - middle) / DROP.spread;
-    return std.mix(1, std.exp(-std.dot(away, away)) * DROP_PEAK, DROP.share);
-  };
 
   const settling = (now: Flow) =>
     each(({ gid }) => {
@@ -254,7 +200,9 @@ export function createWater(root: TgpuRoot, standing: Standing) {
         falls = (wind.rain / area) * under * dropAt(cell, wind.seconds);
       }
       const reach = std.length(at - wind.finger) / FINGER;
-      falls += (wind.pour / (Math.PI * FINGER * FINGER * 0.5)) * std.saturate(1 - reach * reach);
+      if (held() < 0) {
+        falls += (wind.pour / (Math.PI * FINGER * FINGER * 0.5)) * std.saturate(1 - reach * reach);
+      }
 
       const before = depth.$[i].x;
       const after = std.max(before + (gained * DT) / CELL + (falls - wind.drying) * DT, 0);
@@ -358,10 +306,10 @@ export function createWater(root: TgpuRoot, standing: Standing) {
     skin: root.createComputePipeline({ compute: skin }),
     keep: root.createComputePipeline({ compute: keep }),
   };
-  const steps = flows.map((last, i) => {
+  const steps = flows.map((before, i) => {
     const next = flows[1 - i]!;
     return {
-      push: root.createComputePipeline({ compute: pushing(last, next).$name('push') }),
+      push: root.createComputePipeline({ compute: pushing(before, next).$name('push') }),
       settle: root.createComputePipeline({ compute: settling(next).$name('settle') }),
     };
   });
@@ -406,11 +354,6 @@ export function createWater(root: TgpuRoot, standing: Standing) {
     traceAt: (at: d.v2f) => {
       'use gpu';
       return std.textureSampleLevel(traceView.$, smooth.$, uvOf(at), 0);
-    },
-    /** Empties the page. */
-    clear() {
-      depth.buffer.clear();
-      for (const each of flows) each.buffer.clear();
     },
   };
 }

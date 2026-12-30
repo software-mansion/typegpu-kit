@@ -1,7 +1,7 @@
 import { cameras, instances, passes, pipelines, shading, type MeshPool } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
-import { cloud } from './toys.ts';
+import { cloudMesh } from './toys.ts';
 import type { Water } from './water.ts';
 import { PAGE } from './week.ts';
 
@@ -13,7 +13,7 @@ const STREAK = { seconds: 0.026, width: 0.0075, speed: 9.5 };
 const WHITE = d.vec3f(0.95, 0.95, 0.97);
 const SOAKED = d.vec3f(0.1, 0.125, 0.2);
 
-export const Cloud = d.struct({
+export const Hanging = d.struct({
   at: d.vec3f,
   /** Size, with the water it still holds. */
   scale: d.f32,
@@ -25,7 +25,7 @@ export const Cloud = d.struct({
 
 /** The cloud and the rain under it. */
 export function createShower(root: TgpuRoot, pool: MeshPool, water: Water) {
-  const state = root.createUniform(Cloud);
+  const state = root.createUniform(Hanging);
 
   const Billow = instances.define('Billow', {
     place: () => {
@@ -53,7 +53,7 @@ export function createShower(root: TgpuRoot, pool: MeshPool, water: Water) {
     },
   });
   const billows = instances.create(root, pool, { kind: Billow, capacity: 1 });
-  billows.add(pool.add(cloud(root)));
+  billows.add(pool.add(cloudMesh(root)));
 
   const corners = tgpu.const(d.arrayOf(d.vec2f, 6), [
     d.vec2f(-1, 0),

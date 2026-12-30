@@ -20,13 +20,16 @@ import type { Settings } from '../settings.ts';
 import { createSounds } from './audio.ts';
 import { createCrew } from './crew.ts';
 import { createLake } from './lake.ts';
+import { createContacts } from './contacts.ts';
+import { createFloating } from './floating.ts';
 import { createMeetings } from './meetings.ts';
 import { createNews } from './news.ts';
 import { createPrint } from './print.ts';
 import { CLOUD_HEIGHT, createShower } from './shower.ts';
 import { createBlocks, createTray } from './stage.ts';
 import { createStory } from './story.ts';
-import { createWater, TICK } from './water.ts';
+import { TICK } from './cells.ts';
+import { createWater } from './water.ts';
 import { COUNT, MEETINGS, PAGE } from './week.ts';
 
 const HDR = 'rgba16float';
@@ -34,22 +37,22 @@ const SAMPLES = 4;
 
 /** The light over the week: in the sun, and under the cloud. */
 const FAIR = {
-  sunDirection: [-0.62, 1, 0.42],
+  sunDirection: [-0.6, 1, -0.42],
   sunColor: [1, 0.86, 0.66],
   sunIntensity: 1.05,
   skyTop: [0.42, 0.5, 0.66],
   skyBottom: [0.4, 0.32, 0.27],
 } as const;
 const FOUL = {
-  sunColor: [0.72, 0.8, 1],
-  sunIntensity: 0.5,
-  skyTop: [0.3, 0.35, 0.48],
-  skyBottom: [0.13, 0.14, 0.2],
+  sunColor: [0.7, 0.86, 1],
+  sunIntensity: 0.62,
+  skyTop: [0.26, 0.4, 0.62],
+  skyBottom: [0.1, 0.16, 0.28],
 } as const;
 /** The air behind the tray, from its bottom to its top. */
 const AIR = {
   fair: [d.vec3f(0.98, 0.48, 0.25), d.vec3f(1, 0.72, 0.42)],
-  foul: [d.vec3f(0.1, 0.12, 0.22), d.vec3f(0.2, 0.25, 0.4)],
+  foul: [d.vec3f(0.03, 0.09, 0.26), d.vec3f(0.08, 0.24, 0.52)],
 } as const;
 
 /** The camera: a long lens high over the front edge. */
@@ -57,9 +60,11 @@ const SHOT = {
   fov: 0.42,
   pitch: 0.92,
   steep: 1.12,
-  target: [0, 0.1, -0.5],
+  push: 0.15,
+  first: [0.1, 0.1, -0.9],
+  target: [0, 0.1, -0.2],
   wide: 9.3,
-  tall: 6.9,
+  tall: 7.5,
 } as const;
 
 export interface SceneOptions {
@@ -72,6 +77,14 @@ const overPage = (x: number) => std.saturate((PAGE.width / 2 - Math.abs(x)) / 0.
 
 const mixed = (a: readonly number[], b: readonly number[], t: number) =>
   a.map((from, i) => from + (b[i]! - from) * t) as [number, number, number];
+
+const kept = ([x, z]: readonly [number, number]) =>
+  [
+    Math.min(Math.max(x, -PAGE.width / 2 - 0.3), PAGE.width / 2 + 0.3),
+    Math.min(Math.max(z, -PAGE.depth / 2 - 0.4), PAGE.depth / 2),
+  ] as const;
+
+const Air = d.struct({ low: d.vec3f, high: d.vec3f });
 
 /** A calendar's week that a cloud rains off: meetings are blocks that float away on the water. */
 export async function createScene(
@@ -98,22 +111,35 @@ export async function createScene(
     far: 70,
     damping: 3,
   });
-  /** Stands far enough back for the week to fit the picture's narrower side. */
-  const frameShot = () => {
+  const shot = { distance: 20, pitch: SHOT.pitch as number };
+  /**
+   * Stands far enough back for the week to fit the picture's narrower side, `close` by up to 1 to
+   * the first meeting that lifts. It moves the goal by what has changed, so a viewer's own turn
+   * and zoom stay.
+   */
+  const frameShot = (close: number) => {
     const aspect = surface.width / surface.height;
     const half = Math.tan(SHOT.fov / 2);
-    view.goal.distance = Math.max(SHOT.wide / 2 / (half * aspect), SHOT.tall / 2 / half);
+    const fits = Math.max(SHOT.wide / 2 / (half * aspect), SHOT.tall / 2 / half);
+    const distance = fits * (1 - close * SHOT.push);
     // A tall picture has room to look further down into the week
-    view.goal.pitch = SHOT.pitch + (SHOT.steep - SHOT.pitch) * std.saturate((1.1 - aspect) * 2);
+    const pitch = SHOT.pitch + (SHOT.steep - SHOT.pitch) * std.saturate((1.1 - aspect) * 2);
+    view.goal.distance *= distance / shot.distance;
+    view.goal.pitch += pitch - shot.pitch;
+    shot.distance = distance;
+    shot.pitch = pitch;
+    SHOT.target.forEach((from, a) => {
+      view.goal.target[a] = from + (SHOT.first[a]! - from) * close * 0.5;
+    });
   };
-  frameShot();
+  frameShot(0);
   view.jump();
 
   const meetings = createMeetings(root);
-  const water = createWater(root, meetings.standing);
-  const stepMeetings = meetings.stepper(water);
+  const water = createWater(root, meetings.standing, meetings.held);
+  const float = createFloating(root, meetings, water);
+  const part = createContacts(root, meetings, water);
   const print = createPrint(root, text.font(root, options.font));
-  const Air = d.struct({ low: d.vec3f, high: d.vec3f });
   const air = root.createUniform(Air);
   const skyOf = (direction: d.v3f) => {
     'use gpu';
@@ -188,7 +214,7 @@ export async function createScene(
     settings: { vignette: 0.22, glowIntensity: 0.1 },
   });
 
-  const sim = clock.fixedStep({ step: TICK, maxSteps: 3 });
+  const sim = clock.fixedStep({ step: TICK, maxSteps: 2 });
   const story = createStory();
   const sounds = createSounds();
   const told = createNews(root, meetings);
@@ -212,17 +238,14 @@ export async function createScene(
     /** Where the finger meets the water, and how it moves there. */
     at: [99, 99] as [number, number],
     push: [0, 0] as [number, number],
+    /** How far it went since the last tick. */
+    moved: [0, 0] as [number, number],
   };
   /** Points the ray and finds where it meets a height, on the page. */
   const reach = (x: number, y: number, height: number) => {
     view.rayAt(x, y, ray);
     return cameras.hitHeight(ray, height, spot) ? ([spot[0]!, spot[2]!] as const) : undefined;
   };
-  const kept = ([x, z]: readonly [number, number]) =>
-    [
-      Math.min(Math.max(x, -PAGE.width / 2 - 0.3), PAGE.width / 2 + 0.3),
-      Math.min(Math.max(z, -PAGE.depth / 2 - 0.4), PAGE.depth / 2),
-    ] as const;
 
   const pointing: Pointing = {
     press(x, y) {
@@ -249,7 +272,8 @@ export async function createScene(
       const at = reach(x, y, 0.35);
       if (!at) return;
       if (!start) {
-        hand.push = [(at[0] - hand.at[0]) * 26, (at[1] - hand.at[1]) * 26];
+        hand.moved[0] += at[0] - hand.at[0];
+        hand.moved[1] += at[1] - hand.at[1];
       }
       hand.at = [...at];
     },
@@ -267,8 +291,6 @@ export async function createScene(
     pointing,
     destroy: sounds.close,
     frame(frame: Frame) {
-      frameShot();
-      view.update(frame.dt);
       const steps = sim.update(frame.dt);
       const news = told.take();
       for (const event of news) {
@@ -278,9 +300,20 @@ export async function createScene(
         else sounds.land(weight);
       }
       if (hand.holds === 'week') story.touch();
-      story.update(steps * TICK, told.latest);
+      if (steps > 0) {
+        // Eased, since pointers report less often than the water steps
+        const eased = clock.ease(steps * TICK, 24);
+        for (const a of [0, 1] as const) {
+          hand.push[a] += (hand.moved[a] / (steps * TICK) - hand.push[a]) * eased;
+          hand.moved[a] = 0;
+        }
+      }
+      const falling = story.now.rain * overPage(story.now.cloud[0]);
+      story.update(steps * TICK, { ...told.latest, wet: falling > 0.6 });
       const { now } = story;
-      print.record(frame, now.mood);
+      frameShot(now.close);
+      view.update(frame.dt);
+      print.record(frame, now.mood, now.week);
 
       const { sun } = now;
       light.settings.patch({
@@ -324,14 +357,14 @@ export async function createScene(
       const compute = frame.encoder.beginComputePass();
       for (let i = 0; i < steps; i++) {
         water.step(compute);
-        stepMeetings(compute);
+        float(compute);
+        part(compute);
         crew.step(compute);
         water.shape(compute);
       }
       compute.end();
       if (steps > 0) {
         hand.grab = 0;
-        hand.push = [hand.push[0] * 0.6, hand.push[1] * 0.6];
       }
       if (now.cue === 2) sounds.quack();
       sounds.follow({

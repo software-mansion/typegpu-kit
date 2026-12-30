@@ -2,7 +2,8 @@ import { instances, materials, shading, type Instances, type MeshPool } from '@t
 import { meshes } from '@typegpu/kit/geometry';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { groundAt, hollowAt, linesAt } from './ground.ts';
-import { poseOf, type Meetings } from './meetings.ts';
+import { poseOf } from './bodies.ts';
+import type { Meetings } from './meetings.ts';
 import { BOARD, type Print } from './print.ts';
 import type { Water } from './water.ts';
 import { COUNT, GRID, INKS, MEETINGS, PAGE, slotOf } from './week.ts';
@@ -157,6 +158,8 @@ export function createTray(root: TgpuRoot, pool: MeshPool, water: Water, print: 
       const ink = std.textureSample(print.banner.$, print.smooth.$, uv).xyz;
       const facing = std.dot(pixel.point.normal, d.vec3f(0, std.sin(-PITCH), std.cos(PITCH)));
       made.color = std.mix(SHELL, ink, std.step(0.97, facing));
+      // It leans away from the sun, so the paper glows a little of its own
+      made.emission = made.color * (0.3 * std.step(0.97, facing));
       return made;
     },
   });
@@ -199,7 +202,7 @@ export function createBlocks(
     host: { meeting: d.u32, home: d.vec2f, size: d.vec3f },
     place: (it) => {
       'use gpu';
-      const body = meetings.body(it.meeting);
+      const body = meetings.bodyOf(it.meeting);
       const s = body.squash;
       const shown = std.select(d.f32(0), body.scale, body.life < 2);
       const rotation = poseOf(body.yaw, body.lean);
@@ -229,7 +232,9 @@ export function createBlocks(
       const bar = std.smoothstep(0.052, 0.046, local.x + it.size.x) * top;
       const at = pixel.point.position;
       const level = water.surfaceAt(at.xz).x;
-      const soaked = std.saturate(water.weather.$.rain * 2 + std.smoothstep(0.1, 0, at.y - level));
+      const now = water.weather.$;
+      const under = std.smoothstep(1.4, 1, std.length(at.xz - now.at) / now.radius);
+      const soaked = std.saturate(now.rain * 2 * under + std.smoothstep(0.1, 0, at.y - level));
       let color = base.color * std.mix(1, 0.78, std.max(bar, soaked * 0.45));
       color = std.mix(color, d.vec3f(1, 0.99, 0.97), ink * top);
       made.color = d.vec3f(color);

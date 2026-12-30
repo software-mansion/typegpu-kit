@@ -5,9 +5,9 @@ import { d, std, tgpu } from 'typegpu';
 import { DAYS, GRID, HOLLOWS, LIP, PAGE, SPOUT } from './week.ts';
 
 /** How far the page falls from its back edge to its front. */
-const FALL = 0.1;
+const FALL = 0.16;
 /** Depth and half width of the lines between days and between hours. */
-const DAY_LINE = { depth: 0.05, half: 0.03 };
+const DAY_LINE = { depth: 0.075, half: 0.036 };
 const HOUR_LINE = { depth: 0.022, half: 0.02 };
 const HOLLOW = { depth: 0.075, corner: 0.1, bevel: 0.07 };
 /** How far the lip's edges are eased. */
@@ -70,12 +70,11 @@ export const floorAt = (at: d.v2f) => {
   return (at.y / PAGE.depth) * -FALL - std.max(engraved, hollowAt(at) * HOLLOW.depth);
 };
 
-/** The height of the front lip at `x`, with its spout `open` from 0 to 1. */
+/** The height of the front lip at `x`. Opened, from 0 to 1, all of it sinks into the tray like a gate. */
 export const lipAt = (x: number, open: number) => {
   'use gpu';
-  const spout = std.mix(SPOUT.height, -0.12, open);
   const beside = std.smoothstep(0, EASE * 2, std.abs(x - SPOUT.x) - SPOUT.half);
-  return std.mix(spout, LIP.height, beside);
+  return std.mix(std.mix(SPOUT.height, LIP.height, beside), -FALL, open);
 };
 
 /** The terrain water runs over. */

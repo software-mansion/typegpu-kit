@@ -13,11 +13,12 @@ export const CELL = PAGE.width / CELLS.x;
 /** Where Monday starts, where nine o'clock is and how deep an hour. */
 export const GRID = { left: -3.42, top: -2.3, hour: 0.565, from: 9, hours: 8 } as const;
 export const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'] as const;
-export const DATES = [16, 17, 18, 19, 20, 21, 22] as const;
+/** The Monday the first week starts on, a day of March, and that week's number. */
+export const FIRST = { day: 16, week: 12 } as const;
 
 /** The front edge the week spills over, and the spout in it. */
 export const LIP = { from: 2.36, height: 0.29 } as const;
-export const SPOUT = { x: 0.05, half: 0.82, height: 0.17 } as const;
+export const SPOUT = { x: -0.42, half: 0.68, height: 0.16 } as const;
 
 const ink = (hex: string) => {
   const channel = (at: number) => Number.parseInt(hex.slice(at, at + 2), 16) / 255;
@@ -174,7 +175,7 @@ export const MEETINGS: readonly Meeting[] = [
     from: 9.75,
     hours: 2.25,
     height: 0.44,
-    draft: 0.12,
+    draft: 0.1,
     ink: 'peacock',
     people: 2,
   },
@@ -182,7 +183,7 @@ export const MEETINGS: readonly Meeting[] = [
     title: 'Follow-up',
     day: 3,
     from: 15.75,
-    hours: 1.1,
+    hours: 1,
     height: 0.36,
     draft: 0.13,
     ink: 'tangerine',

@@ -192,7 +192,7 @@ export function createLake(
       }
       const lean = perlin2d.sample(d.vec2f(x * 17 + 3, down * 2 - time * 7)) * 0.5;
       const normal = std.normalize(d.vec3f(lean, 0.5 - t * 0.3, 0.9));
-      const foam = std.saturate(0.12 + t * 0.7 + strand * 0.9);
+      const foam = std.saturate(0.34 + t * 0.7 + strand * 0.9);
       const color = shaded(world, normal, foam * 0.85, 0.1 * full);
       const fade = std.smoothstep(FALLS.seconds, FALLS.seconds * 0.55, t);
       return d.vec4f(color, 1) * (cover * fade);

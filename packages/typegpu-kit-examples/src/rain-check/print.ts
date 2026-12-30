@@ -1,7 +1,7 @@
 import * as sdf from '@typegpu/sdf';
 import { mipmaps, passes, pipelines, targets, text, type Font, type Frame } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
-import { COUNT, DATES, DAYS, GRID, MEETINGS, PAGE, slotOf, timesOf } from './week.ts';
+import { COUNT, DAYS, FIRST, GRID, MEETINGS, PAGE, slotOf, timesOf } from './week.ts';
 
 /** Pixels a day column is wide in print. */
 const DENSITY = 320;
@@ -29,7 +29,27 @@ export const MOODS = {
 } as const;
 export type Mood = keyof typeof MOODS;
 
+const MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+] as const;
+
 const PILL = { right: BOARD.width - 0.3, middle: 0.36, half: 0.19, em: 0.21, pad: 0.24 };
+
+const px = (x: number, z: number) =>
+  [(x + PAGE.width / 2) * DENSITY, (z + PAGE.depth / 2) * DENSITY, 0.5] as [number, number, number];
+
+const Pill = d.struct({ color: d.vec3f, half: d.f32 });
 
 /**
  * What is printed on the page, the meetings and the board. The sheet covers the page: red holds
@@ -48,12 +68,6 @@ export function createPrint(root: TgpuRoot, font: Font) {
   sheet.add(labels.drawing);
   const sheetMips = mipmaps.create(root, sheets.ink, { combine: mipmaps.mean });
 
-  const px = (x: number, z: number) =>
-    [(x + PAGE.width / 2) * DENSITY, (z + PAGE.depth / 2) * DENSITY, 0.5] as [
-      number,
-      number,
-      number,
-    ];
   MEETINGS.forEach((meeting, i) => {
     const { x, z, halfX, halfZ } = slotOf(meeting);
     const big = (meeting.days ?? 1) > 1 ? 1.75 : 1;
@@ -97,7 +111,6 @@ export function createPrint(root: TgpuRoot, font: Font) {
     length: 32,
     place: text.screen,
   });
-  const Pill = d.struct({ color: d.vec3f, half: d.f32 });
   const pill = root.createUniform(Pill);
   const banner = passes.create(root, { color: banners.ink, clearColor: [0.93, 0.93, 0.95, 1] });
   banner.add(
@@ -134,16 +147,25 @@ export function createPrint(root: TgpuRoot, font: Font) {
     });
   };
   const inset = (BOARD.width - PAGE.width) / 2 + PAGE.width / 2;
-  sign(0, 'March', 0.3, 0.5, 0.42, DARK);
-  sign(1, 'week 12', 1.72, 0.5, 0.24, FAINT);
+  const middleOf = (day: number) => inset + GRID.left + day + 0.5;
   DAYS.forEach((day, i) => {
-    const middle = inset + GRID.left + i + 0.5;
-    const free = i > 4;
-    sign(2 + i * 2, day, middle - 0.03, 1.1, 0.165, free ? FAINT : GREY, 'right');
-    sign(3 + i * 2, String(DATES[i]), middle + 0.04, 1.1, 0.27, free ? FAINT : DARK);
+    sign(2 + i * 2, day, middleOf(i) - 0.03, 1.1, 0.165, i > 4 ? FAINT : GREY, 'right');
   });
 
   const measure = text.typesetter(32);
+  /** Writes the month, the week's number and its dates, `later` weeks after the first. */
+  const signWeek = (later: number) => {
+    const dayOf = (i: number) => new Date(Date.UTC(2026, 2, FIRST.day + later * 7 + i));
+    const month = MONTHS[dayOf(0).getUTCMonth()]!;
+    measure.set(font, month, { em: 0.42 });
+    sign(0, month, 0.3, 0.5, 0.42, DARK);
+    sign(1, `week ${((FIRST.week + later - 1) % 52) + 1}`, 0.52 + measure.width, 0.5, 0.24, FAINT);
+    DAYS.forEach((_, i) => {
+      const date = String(dayOf(i).getUTCDate());
+      sign(3 + i * 2, date, middleOf(i) + 0.04, 1.1, 0.27, i > 4 ? FAINT : DARK);
+    });
+  };
+  let week = -1;
   let shown: Mood | undefined;
   let printed = false;
   const smooth = root.createSampler({
@@ -157,14 +179,16 @@ export function createPrint(root: TgpuRoot, font: Font) {
     sheet: sheets.ink,
     banner: banners.ink,
     smooth,
-    /** Prints what has changed: everything at first, then the board as the mood turns. */
-    record(frame: Frame, mood: Mood) {
+    /** Prints what has changed: everything at first, then the board as the mood or the week turns. */
+    record(frame: Frame, mood: Mood, later: number) {
       if (!printed) {
         sheet.record(frame);
         sheetMips.record(frame);
         printed = true;
       }
-      if (mood === shown) return;
+      if (mood === shown && later === week) return;
+      if (later !== week) signWeek(later);
+      week = later;
       shown = mood;
       const { text: words, color } = MOODS[mood];
       measure.set(font, words, { em: PILL.em });

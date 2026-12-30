@@ -3,9 +3,9 @@
 import { clock } from '@typegpu/kit';
 import type { Mood } from './print.ts';
 
-/** Where the cloud waits, and where it goes to rain, over Thursday. */
-export const CORNER = [4.1, -1.2] as const;
-const THURSDAY = [0.35, -0.55] as const;
+/** Where the cloud waits, and where it goes to rain: beside Thursday's meeting, not before it. */
+const CORNER = [3.95, -1.2] as const;
+const THURSDAY = [0.95, -0.75] as const;
 /** Its way along the back once the week floats, to wash it over the front: seconds and places. */
 const SWEEP = [
   [3.6, -2.4, -1.9],
@@ -16,21 +16,29 @@ const SWEEP = [
 
 /** Seconds into the visit at which things happen when nobody touches it. */
 const VISIT = {
-  arrives: 0.45,
+  /** The cloud sets out, and it begins to rain. */
+  leaves: 0.3,
+  rains: 0.75,
   /** The flood is up, and the shower goes on lighter. */
   eases: 8.8,
   /** The rain stops. */
   clears: 10.5,
-  quacks: 13,
-  /** The spout opens, the lake runs out and the page dries. */
-  drains: 17.2,
-  books: 18.6,
-  ends: 21.6,
+  /** The stand-up goes under, and comes back a duck. */
+  dives: 11.6,
+  quacks: 12.9,
+  /** The lip sinks and the lake runs out, then the page dries. */
+  drains: 16.6,
+  dries: 18.4,
+  books: 19,
+  ends: 22,
 } as const;
+
+/** When the camera leans in on the first meetings to lift. */
+const LOOK = { from: 0.5, until: 3.4 } as const;
 
 /** Seconds without a touch until the story goes on by itself. */
 const PATIENCE = 2.5;
-const FLOOD = 2.7;
+const FLOOD = 3.5;
 /** Once the week floats, enough to wash it over the lip. */
 const TORRENT = 3.6;
 const SHOWER = 1.25;
@@ -39,6 +47,8 @@ const SHOWER = 1.25;
 export interface Told {
   readonly afloat: number;
   readonly here: number;
+  /** Whether rain falls on the page. */
+  readonly wet: boolean;
 }
 
 /** Tells the week's story, and lets a hand on the cloud interrupt it. */
@@ -59,12 +69,16 @@ export function createStory() {
     /** How far the lake has come to rest, from 0 to 1. */
     still: 0,
     mood: 'booked' as Mood,
-    /** 1 in the frame next week is booked, 2 in the frame the duck comes back. */
+    /** Weeks booked since the first. */
+    week: 0,
+    /** 1 in the frame next week is booked, 3 as the stand-up dives, 2 as it comes back a duck. */
     cue: 0,
     /** Where the cloud is, in x and z. */
     cloud: place.value,
     /** How much of its water the cloud still has, which shows as its size and darkness. */
     full: 1,
+    /** How close the camera looks at the first meetings that lift, from 0 to 1. */
+    close: 0,
     /** How fast it goes to the right. */
     drift: 0,
   };
@@ -87,11 +101,6 @@ export function createStory() {
     touch() {
       idle = 0;
     },
-    restart() {
-      now.at = 0;
-      now.mood = 'booked';
-      handled = false;
-    },
     update(dt: number, told: Told) {
       const flooded = told.afloat > 2;
       idle += dt;
@@ -100,8 +109,8 @@ export function createStory() {
 
       if (hand) {
         // The hand rains; the visit stands still at its flood
-        now.at = Math.min(Math.max(now.at, VISIT.arrives), VISIT.eases);
-        if (before > VISIT.drains) now.at = VISIT.arrives;
+        now.at = Math.min(Math.max(now.at, VISIT.rains), VISIT.eases);
+        if (before > VISIT.drains) now.at = VISIT.rains;
       } else if (handled && before < VISIT.clears) {
         // Let go: the sun comes out over what it left, or the week goes on as if nothing happened
         if (idle > 0.35) now.at = flooded ? VISIT.clears : idle > PATIENCE ? 0 : now.at;
@@ -110,42 +119,47 @@ export function createStory() {
         now.at += dt;
       }
 
-      if (!hand && !handled && passed(VISIT.quacks, before)) now.cue = 2;
-      if (handled && !hand && passed(VISIT.quacks, before)) now.cue = 2;
-      if (passed(VISIT.books, before)) now.cue = 1;
+      if (passed(VISIT.dives, before)) now.cue = 3;
+      if (passed(VISIT.quacks, before)) now.cue = 2;
+      if (passed(VISIT.books, before)) {
+        now.cue = 1;
+        now.week++;
+      }
       if (now.at >= VISIT.ends) {
         now.at = 0;
         handled = false;
       }
 
+      const looks = !hand && !handled && now.at > LOOK.from && now.at < LOOK.until;
+      now.close += ((looks ? 1 : 0) - now.close) * clock.ease(dt, looks ? 1.6 : 1.3);
+
       const visiting = now.at < VISIT.clears;
-      const raining = hand !== undefined || (visiting && !handled && now.at > VISIT.arrives * 0.5);
+      const visits = visiting && !handled;
+      const raining = hand !== undefined || (visits && now.at > VISIT.rains);
+      const away = hand !== undefined || (visits && now.at > VISIT.leaves);
       const heavy = !hand && now.at > VISIT.eases ? SHOWER : now.at > SWEEP[0][0] ? TORRENT : FLOOD;
       now.rain += ((raining ? heavy : 0) - now.rain) * clock.ease(dt, raining ? 5 : 7);
       let over: readonly [number, number] = THURSDAY;
       for (const [from, x, z] of SWEEP) {
         if (now.at >= from) over = [x, z];
       }
-      const target = hand ?? (raining ? over : CORNER);
+      const target = hand ?? (away ? over : CORNER);
       place.step(target, dt);
       now.drift = place.velocity[0] ?? 0;
       now.full += ((visiting || now.at > VISIT.drains ? 1 : 0.55) - now.full) * clock.ease(dt, 1.4);
-      const shining = !raining && (now.at < 0.2 || now.at >= VISIT.clears);
-      now.sun += ((shining ? 1 : 0) - now.sun) * clock.ease(dt, shining ? 1.6 : 2.6);
+      const shining = !away;
+      now.sun += ((shining ? 1 : 0) - now.sun) * clock.ease(dt, shining ? 1.6 : 4);
 
       const draining = now.at >= VISIT.drains && now.at < VISIT.ends - 0.2;
-      now.open += ((draining ? 1 : 0) - now.open) * clock.ease(dt, draining ? 3 : 6);
+      now.open += ((draining ? 1 : 0) - now.open) * clock.ease(dt, draining ? 7 : 6);
       const resting = !raining && !draining && now.at >= VISIT.clears;
       now.still += ((resting ? 1 : 0) - now.still) * clock.ease(dt, resting ? 1.2 : 8);
-      now.drying = draining ? 0.16 : 0.0012;
+      now.drying = draining && now.at > VISIT.dries ? 0.09 : 0.0012;
 
       if (now.at >= VISIT.books) now.mood = 'back';
       else if (now.at >= VISIT.clears) now.mood = 'check';
       else if (told.afloat > 0) now.mood = 'afloat';
-      else if (now.rain > 0.6) now.mood = 'damp';
-      else if (now.at < VISIT.arrives && now.at > 0.3) now.mood = 'booked';
+      else now.mood = told.wet ? 'damp' : 'booked';
     },
   };
 }
-
-export type Story = ReturnType<typeof createStory>;

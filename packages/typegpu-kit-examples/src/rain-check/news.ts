@@ -1,6 +1,7 @@
 import { readback } from '@typegpu/kit';
 import { d, type TgpuRoot } from 'typegpu';
-import { Body, HERE, type Meetings } from './meetings.ts';
+import { Body, HERE } from './bodies.ts';
+import type { Meetings } from './meetings.ts';
 import { COUNT } from './week.ts';
 
 const HZ = 20;
