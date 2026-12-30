@@ -327,7 +327,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       });
       spray.air.write({
         time: frame.time,
-        amount: open,
+        amount: open * dt * 60,
         bowAt: d.vec3f(FALL.x + 0.95, FALL.y, FALL.z + 0.1),
         bow: smooth((show.share - 0.82) / 0.12) * smooth(open * 4 - 3),
       });

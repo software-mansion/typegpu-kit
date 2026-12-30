@@ -16,6 +16,7 @@ const BOW = { radius: 1.12, band: 0.045, strength: 0.4 };
 const Fall = d.struct({ x: d.f32, drop: d.f32 });
 const Air = d.struct({
   time: d.f32,
+  /** How readily the falls throw spray this frame. */
   amount: d.f32,
   /** The middle of the rainbow's circle, and how much of the bow shows. */
   bowAt: d.vec3f,

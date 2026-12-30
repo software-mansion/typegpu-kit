@@ -20,7 +20,7 @@ const LIGHT = d.vec4f(1, 0.97, 0.9, 1);
 export const BOTTOM = 4.2;
 const HEADER = 0.92;
 /** How far the canyon pushes the thread above it back as it rises. */
-export const SLIDE = 3.7;
+export const SLIDE = 4.1;
 
 const Bubble = d.struct({
   middle: d.vec2f,
