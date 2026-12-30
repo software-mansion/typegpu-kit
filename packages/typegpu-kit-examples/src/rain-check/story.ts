@@ -154,7 +154,7 @@ export function createStory() {
       const draining = now.at >= VISIT.drains && now.at < VISIT.ends - 0.2;
       // Risen a little, the lip holds the lake once the storm is over
       now.open +=
-        ((draining ? 1 : resting ? -0.35 : 0) - now.open) * clock.ease(dt, draining ? 7 : 6);
+        ((draining ? 1 : resting ? -0.5 : 0) - now.open) * clock.ease(dt, draining ? 7 : 6);
       now.still += ((resting ? 1 : 0) - now.still) * clock.ease(dt, resting ? 1.2 : 8);
       now.drying = draining && now.at > VISIT.dries ? 0.09 : 0.0012;
 

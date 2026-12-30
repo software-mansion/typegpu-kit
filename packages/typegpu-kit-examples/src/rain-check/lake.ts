@@ -159,7 +159,13 @@ export function createLake(
       const x = (column / FALLS.columns - 0.5) * (PAGE.width - 2 * CELL);
       const t = (row / FALLS.rows) * FALLS.seconds;
       // What is down here now went over the edge a while ago
-      const here = water.edgeAt(d.u32(column), d.u32(t / TICK));
+      const ago = d.u32(t / TICK);
+      const here = water.edgeAt(d.u32(column), ago);
+      // A pulse loosens on its way down, so its ends thin out instead of being cut
+      const loose = 2 + std.intdiv(ago, 5);
+      const older = water.edgeAt(d.u32(column), ago + loose).y;
+      const newer = water.edgeAt(d.u32(column), ago - std.min(ago, loose)).y;
+      const deep = (std.min(older, here.y) + here.y + std.min(newer, here.y)) / 3;
       const speed = here.z;
       const out = std.clamp(speed * 0.5, 0.3, 1.3);
       const world = d.vec3f(
@@ -170,7 +176,7 @@ export function createLake(
       return Sheet({
         position: cameras.toClip(world),
         world,
-        fall: d.vec4f(x, t, here.y, out),
+        fall: d.vec4f(x, t, deep, out),
       });
     },
     blend: pipelines.blend.over,
@@ -188,15 +194,17 @@ export function createLake(
         perlin2d.sample(d.vec2f(x * 27, left * 19)) * 0.4;
       const full = std.smoothstep(0.002, 0.075, deep);
       const torn = std.saturate(full * 1.5 - t * 0.5 + strand * (0.55 + t * 1.4) - 0.04);
-      const cover = std.smoothstep(0, 0.8, torn) * std.smoothstep(DRY, 0.012, deep);
+      const cover = std.smoothstep(0, 0.8, torn) * std.smoothstep(0.004, 0.03, deep);
       if (cover <= 0.003) {
         std.discard();
       }
       const lean = perlin2d.sample(d.vec2f(x * 17 + 3, left * 12)) * 0.5;
       const normal = std.normalize(d.vec3f(lean, 0.5 - t * 0.3, 0.9));
-      const foam = std.saturate(0.34 + t * 0.7 + strand * 0.9);
-      const color = shaded(world, normal, foam * 0.85, 0.1 * full);
-      const fade = std.smoothstep(FALLS.seconds, FALLS.seconds * 0.55, t);
+      const foam = std.saturate(0.22 + t * 0.6 + strand * 0.9);
+      const color = shaded(world, normal, foam * 0.7, 0.34 * full);
+      // A trickle is spray before it is far down
+      const lasts = FALLS.seconds * std.mix(0.3, 1, full);
+      const fade = std.smoothstep(lasts, lasts * 0.45, t);
       return d.vec4f(color, 1) * (cover * fade);
     },
     draw(pass) {
