@@ -70,7 +70,7 @@ const buttons = (paste: Place, undo: Place): Line[] => [
 const wide: Layout = (() => {
   const paste = { x: -5.35, z: -1.3 };
   const undo = { x: -6.05, z: 0.75 };
-  const cards = CARDS.map((_, i) => ({ x: -6.2 + i * 2.48, z: 3.55 }));
+  const cards = CARDS.map((_, i) => ({ x: -5.85 + i * 2.34, z: 3.5 }));
   return {
     paste,
     undo,
@@ -80,7 +80,7 @@ const wide: Layout = (() => {
     lines: [
       { x: -7.1, z: -4.3, text: 'Tuck', em: 0.78, tone: 'ink', align: 'left' },
       { x: -5.05, z: -4.24, text: 'Clipboard', em: 0.36, tone: 'faint', align: 'left' },
-      { x: -7.1, z: 1.92, text: 'Copied today', em: 0.3, tone: 'faint', align: 'left' },
+      { x: -6.85, z: 1.92, text: 'Copied today', em: 0.3, tone: 'faint', align: 'left' },
       { x: -2.5, z: -1.6, text: 'Nothing up\nmy sleeve.', em: 1.75, tone: 'label', align: 'left' },
       ...captions(cards),
       ...buttons(paste, undo),
@@ -130,7 +130,7 @@ export const layoutOf = (aspect: number): Layout => (aspect >= 0.9 ? wide : tall
 const blocksOf = (layout: Layout): d.InferInput<typeof Block>[] => [
   ...CARDS.map((design, i) => ({
     middle: [layout.cards[i]!.x, layout.cards[i]!.z] as const,
-    half: [1.1, 1.22] as const,
+    half: [1.06, 1.22] as const,
     radius: 0.24,
     height: CARD_HEIGHT,
     kind: CARD,

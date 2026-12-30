@@ -18,6 +18,7 @@ import {
   SPAN,
   STUB,
   TAIL,
+  WIDTH,
 } from './silk.ts';
 
 /** Designs the rope repeats, one per handkerchief. */
@@ -47,6 +48,8 @@ export const Hand = d.struct({
   gravity: d.f32,
   time: d.f32,
   breeze: d.f32,
+  /** 1 to take hold right at the slot instead of under the pointer. */
+  close: d.u32,
   /** The design of handkerchief `n` at `n % HISTORY`, four to a vector. */
   history: d.arrayOf(d.vec4u, HISTORY / 4),
 });
@@ -67,6 +70,8 @@ export const State = d.struct({
   tuck: d.f32,
   tuckSpeed: d.f32,
   copies: d.u32,
+  /** How long and hard a jam has been pulled at. */
+  worked: d.f32,
   hold: d.vec3f,
   /** How hard the rope strains against a knot stuck in the slot, in world units. */
   strain: d.f32,
@@ -77,9 +82,10 @@ export const State = d.struct({
 /** Reach of a grab in world units, and what a unit of depth counts beside it. */
 const GRAB = 0.95;
 const NEARER = 0.12;
-/** Pull a knot needs before it pops out of the slot, and one before the hanging silk. */
+/** How far the hand gets ahead before a knot pops out of the slot. */
 const CATCH = 0.16;
-const JAM = 1.7;
+/** Before the hanging silk the rope jams, until it has been strained this much: units × seconds. */
+const JAM = 0.85;
 /** Speeds, in world units a second. */
 const FASTEST = 46;
 const UNDO = { most: 74, gain: 105 };
@@ -145,6 +151,7 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
 
     // The button winds the rope in, or lets it run on after a pull
     if (undo) {
+      rope.$.worked = 0;
       speed = std.max(std.min(speed, 0) - UNDO.gain * dt, -UNDO.most);
       feed += speed * dt;
       let home = d.f32(STUB);
@@ -171,11 +178,11 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
     // A knot catches in the slot until the pull is hard enough
     let last = d.i32(std.floor(feed / SPAN));
     const next = rope.$.popped + 1;
-    if (last >= next && !undo) {
+    if (last >= next && next > 0 && !undo) {
       feed = d.f32(next) * SPAN - 0.01;
       last = rope.$.popped;
     }
-    rope.$.popped = last;
+    rope.$.popped = std.max(last, 0);
     first = std.max(first, last + 2 - ROPE);
 
     // Free fall of the knots, carried by the silk they gather
@@ -264,14 +271,15 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
       const nextAt = d.f32(last + 1) * SPAN;
       let given = std.min(excess, FASTEST * dt);
       if (!pulled) given = 0;
-      let needed = d.f32(CATCH);
-      if (designOf(last + 1) === desk.boxers) needed = JAM;
+      const jams = designOf(last + 1) === desk.boxers;
       if (feed + given >= nextAt - 0.01) {
-        if (ahead > needed || (speed > 7 && needed === CATCH)) {
+        if (jams) rope.$.worked += ahead * dt;
+        if (rope.$.worked > JAM || (!jams && (ahead > CATCH || speed > 7))) {
           // The knot pops out with the tension it held
           rope.$.popped = last + 1;
           feed = nextAt + 0.02;
-          speed = std.max(speed, 5 + ahead * 4);
+          speed = std.select(std.max(speed, 5 + ahead * 4), d.f32(4), jams);
+          rope.$.worked = 0;
           given = 0;
         } else {
           given = std.max(nextAt - 0.01 - feed, 0);
@@ -285,7 +293,7 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
       // What the slot keeps, the held silk gives back
       const shrink = 1 - strain / std.max(apart, strain + 0.05);
       hold = mouth + (hold - mouth) * shrink;
-      for (let n = grip; n <= last; n++) {
+      for (let n = grip + 1; n <= last; n++) {
         const k = slotOf(n);
         rope.$.knots[k] = d.vec4f(mouth + (rope.$.knots[k].xyz - mouth) * shrink, 0);
       }
@@ -307,6 +315,7 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
     rope.$.first = first;
     rope.$.hold = d.vec3f(hold);
     rope.$.strain = std.select(d.f32(0), ahead, strain > 0);
+    if (strain <= 0) rope.$.worked *= std.exp(-dt * 0.7);
 
     // Tell every handkerchief where its ends are
     for (let n = first; n < first + ROPE; n++) {
@@ -381,12 +390,14 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
     const hank = listIn.$[std.intdiv(node, d.u32(PER_HANK))];
     if (hank.live === 0 || hank.fade > 0) return;
     const rest = d.vec2f(cellOf(node)) * GAP;
-    if (hank.reach - alongOf(rest, hank.kind).x < 0.12) return;
+    const out = hank.reach - alongOf(rest, hank.kind).x;
+    if (out < 0.12) return;
     const away = points.$[node].xyz - hand.$.origin;
     const depth = std.dot(away, hand.$.direction);
     const off = std.length(away - hand.$.direction * depth);
-    if (off > GRAB) return;
-    const cost = std.max(off - 0.08, 0) + std.max(depth - 5, 0) * NEARER;
+    if (off > GRAB && hand.$.close === 0) return;
+    let cost = std.max(off - 0.08, 0) + std.max(depth - 5, 0) * NEARER;
+    if (hand.$.close === 1) cost = std.abs(out - 0.4) + std.length(rest - WIDTH / 2) * 0.01;
     std.atomicMin(best.$, (d.u32(std.min(cost * 6000, 65534)) << 16) | node);
   });
   const take = tgpu.computeFn({ workgroupSize: [1] })(() => {
@@ -403,8 +414,9 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
   const scoring = root.createComputePipeline({ compute: score });
   const taking = root.createComputePipeline({ compute: take });
 
+  // All of it starts in the sleeve, and the first corner rises in the first frame
   state.write({
-    feed: STUB,
+    feed: -TAIL - 0.1,
     speed: 0,
     slip: 0,
     first: 0,
@@ -413,6 +425,7 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
     tuck: 0,
     tuckSpeed: 0,
     copies: 0,
+    worked: 0,
     hold: d.vec3f(),
     strain: 0,
     knots: Array.from({ length: KNOTS }, () => d.vec4f()),

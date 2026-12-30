@@ -46,6 +46,8 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
   let card: Point = [0, 0, 0];
   let home = STUB;
   let swallow = -1;
+  let staring = false;
+  let focus = 0;
   const pressed = [0, 0];
 
   const undo = () => {
@@ -66,9 +68,9 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
   };
 
   const ease = (t: number) => t * t * (3 - 2 * t);
-  function* move(to: Point, seconds: number, arc = 0) {
+  function* move(to: Point, seconds: number, arc = 0, enough = () => false) {
     const from: Point = [...ghost.at];
-    for (let t = 0; t < seconds;) {
+    for (let t = 0; t < seconds && !enough();) {
       t += yield* coroutines.nextFrame();
       const k = ease(Math.min(1, t / seconds));
       for (const i of [0, 1, 2] as const) ghost.at[i] = from[i] + (to[i] - from[i]) * k;
@@ -89,23 +91,24 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
   function* perform(warm: boolean): coroutines.Routine {
     const jam = history.indexOf(BOXERS);
     let first = warm;
+    const stuck = () => out() >= jam - 1;
     for (;;) {
       if (!first) {
         yield* move(slot(), 0.55, 0.3);
         yield* coroutines.seconds(0.08);
       }
       // One long pull shows three of them, then hand over hand
-      for (let k = 0; out() < jam - 1 && k < 12; k++) {
+      for (let k = 0; !stuck() && k < 12; k++) {
         if (!first) {
           ghost.at = slot();
           pointer.start = true;
         }
         ghost.closed = true;
-        yield* move(spot(k), k === 0 ? 1.7 : Math.max(0.5, 0.82 - k * 0.07), 0.35);
+        yield* move(spot(k), k === 0 ? 1.7 : Math.max(0.5, 0.82 - k * 0.07), 0.35, stuck);
         first = false;
         yield* coroutines.seconds(k === 0 ? 0.3 : 0.05);
         ghost.closed = false;
-        if (out() >= jam - 1) break;
+        if (stuck()) break;
         yield* move(slot(), k === 0 ? 0.36 : 0.26, 0.5);
       }
 
@@ -117,15 +120,18 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
       const wide = desk.layout.half > 5;
       const [mx, , mz] = desk.mouth;
       const near: Point = wide ? [mx + 3, LIFT, mz - 0.4] : [mx + 0.6, LIFT, mz + 3];
-      const far: Point = wide ? [mx + 8.4, 2.5, mz - 1.2] : [mx + 2, 2.4, mz + 7];
+      const far: Point = wide ? [mx + 4.3, 2, mz - 0.5] : [mx + 2.4, 2, mz + 3.6];
       yield* move(near, 0.45);
-      yield* move([near[0] - 0.6, LIFT, near[2] - 0.1], 0.2);
-      for (let k = 0; k < 4 && out() < jam; k++) {
-        yield* move([near[0] + 1.6 + k, LIFT + 0.4, near[2]], 0.28);
-        if (out() < jam) yield* move([near[0] + 0.4, LIFT, near[2]], 0.2);
+      yield* move([near[0] - 0.5, LIFT, near[2] - 0.1], 0.2);
+      const through = () => out() >= jam;
+      for (let k = 0; k < 6 && !through(); k++) {
+        yield* move([near[0] + 1.4 + k * 0.7, LIFT + 0.4, near[2]], 0.3, 0, through);
+        if (!through()) yield* move([near[0] + 0.5, LIFT, near[2]], 0.18, 0, through);
       }
-      yield* move(far, 0.7);
-      yield* coroutines.seconds(1.35);
+      staring = true;
+      yield* move(far, 0.8);
+      yield* coroutines.seconds(1.4);
+      staring = false;
 
       // Mortified
       ghost.closed = false;
@@ -149,6 +155,7 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
   const stop = () => {
     performing?.cancel();
     performing = undefined;
+    staring = false;
     ghost.closed = false;
     idle = 0;
   };
@@ -200,6 +207,10 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
     get out() {
       return out();
     },
+    /** From 0 to 1 as the picture leans in. */
+    get focus() {
+      return ease(focus);
+    },
     ghost,
     /** Moves the act on by `dt` and returns what the rope's kernel should do. */
     update(dt: number, warm: boolean) {
@@ -217,6 +228,7 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
         performing = ghosts.start(perform(warm));
       }
       ghosts.run(dt);
+      focus = Math.min(1, Math.max(0, focus + (staring ? dt * 1.7 : -dt * 2.6)));
       const shown = performing ? 1 : 0;
       ghost.shown += (shown - ghost.shown) * Math.min(1, dt * 9);
       if (warm) ghost.shown = 1;
@@ -239,11 +251,12 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
         target = over(LIFT);
       } else {
         const on: Point = [0, 0, 0];
-        if (view.projectAt(ghost.at, on)) view.rayAt(on[0], on[1], ray);
+        // The warm-up takes hold at the slot, then pulls to where the first frame finds the hand
+        if (view.projectAt(warm ? slot() : ghost.at, on)) view.rayAt(on[0], on[1], ray);
       }
       const start = pointer.start;
       pointer.start = false;
-      return { held, start, target, ray, undo: undoing > 0, home, copies, copied, card };
+      return { held, start, target, ray, undo: undoing > 0, close: !!performing, home, copies, copied, card };
     },
     /** Fills and empties the cards by what hangs on the rope. */
     cards(shown: number[], dt: number) {

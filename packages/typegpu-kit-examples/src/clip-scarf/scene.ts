@@ -30,7 +30,7 @@ import { createPage } from './page.ts';
 import { createRope, HISTORY, State } from './rope.ts';
 
 const HDR = 'rgba16float';
-const FOV = 0.46;
+const FOV = 0.27;
 const PITCH = 1.06;
 /** Seconds the rope runs before the first frame, so the trick has already begun. */
 const WARM = 0.5;
@@ -58,22 +58,29 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const view = cameras.orbit(root, {
     size: surface,
     target: [0, 0, 0],
-    distance: 20,
+    distance: 34,
     pitch: PITCH,
     fov: FOV,
-    near: 4,
-    far: 90,
+    near: 12,
+    far: 140,
     pitchRange: [0.5, 1.5],
-    distanceRange: [8, 60],
+    distanceRange: [8, 120],
   });
+  const act = createAct(desk, view);
   /** Fits the desk to the picture: all its width, and at least the height of a 16:10 one. */
   const frameDesk = () => {
     const { half, aim } = desk.layout;
     const across = Math.min(aspect(), half > 5 ? 1.6 : 0.5);
-    view.goal.distance = half / (Math.tan(FOV / 2) * across);
-    view.goal.target = [aim.x, 0, aim.z];
+    // Leans in on what should not have come out
+    const { focus } = act;
+    const [x, , z] = desk.mouth;
+    const near = half > 5 ? [x + 3.6, z + 0.9] : [x + 1.2, z + 3];
+    const to = (from: number, at: number) => from + (at - from) * focus;
+    view.goal.distance = (half / (Math.tan(FOV / 2) * across)) * (1 - 0.34 * focus);
+    view.goal.target = [to(aim.x, near[0]!), 0, to(aim.z, near[1]!)];
     view.jump();
   };
+
   frameDesk();
 
   const font: Font = text.font(root, options.font);
@@ -91,8 +98,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       sunColor: [1, 0.93, 0.82],
       sunIntensity: 0.95,
     },
-    shading: { ambient: sky.ambient, sunShadow: shading.softSun(0.16, 16) },
-    shadow: { size: 2048, extent: 27, reach: 22, format: 'depth32float' },
+    shading: { ambient: sky.ambient, sunShadow: shading.softSun(0.15, 20) },
+    shadow: { size: 3072, extent: 25, reach: 22, format: 'depth32float' },
   });
 
   const prepass = passes.create(root, { camera: view, depth: early.depth, label: 'prepass' });
@@ -127,7 +134,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     settings: { exposure: 0.92, glowIntensity: 0.1, vignette: 0.22 },
   });
 
-  const act = createAct(desk, view);
   const sounds = createSounds();
   const told = readback.create(root, rope.state, {
     hz: 240,
@@ -214,6 +220,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         gravity: values.gravity,
         time,
         breeze: values.breeze,
+        close: wish.close ? 1 : 0,
         history: Array.from({ length: HISTORY / 4 }, (_, i) =>
           d.vec4u(...(act.history.slice(i * 4, i * 4 + 4) as [number, number, number, number])),
         ),
@@ -230,7 +237,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       }
 
       const compute = frame.encoder.beginComputePass();
-      if (warm) cloth.warm(compute, 0.15);
+      if (warm) cloth.warm(compute, 0.3);
       if (wish.start) cloth.pick(compute);
       if (warm) cloth.warm(compute, WARM);
       cloth.update(compute, frame.dt);

@@ -25,7 +25,7 @@ const TONES = {
 
 /** How much larger a print is than on its card, and the card's window onto it. */
 const SCALE = 1.5;
-const WINDOW = { half: d.vec2f(0.92, 0.82), radius: 0.12, up: 0.24 };
+const WINDOW = { half: d.vec2f(0.89, 0.82), radius: 0.12, up: 0.24 };
 
 /** Points round a block's outline, and rows from its foot over its rounded edge. */
 const ROUND = 64;
@@ -132,7 +132,7 @@ export function createPage(root: Scope, desk: Desk, prints: Prints, font: Font) 
         // Out on the rope, it leaves its window empty: a recess with a shaded upper edge
         const shade = std.smoothstep(0.02, 0.22, WINDOW.half.y - at.y) * 0.16 + 0.84;
         const inside = std.mix(print, RECESS * shade, block.gone);
-        look = materials.glossy(std.mix(CARD_PAPER, inside, cover(window, pixel)), 0.62);
+        look = materials.matte(std.mix(CARD_PAPER, inside, cover(window, pixel)));
       } else if (block.kind === PASTE) {
         const at = d.vec2f(v.local.x, v.local.y - SLOT_BACK);
         const slot = sdRoundedBox2d(at, d.vec2f(SLOT + 0.14, 0.15), 0.15);

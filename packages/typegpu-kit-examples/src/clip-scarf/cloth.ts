@@ -14,6 +14,7 @@ import {
   fromSlot,
   fromTrail,
   GAP,
+  HANGING,
   HANKS,
   NODES,
   PER_HANK,
@@ -29,18 +30,20 @@ const SUBSTEPS = 4;
 export const DT = STEP / SUBSTEPS;
 
 /** XPBD compliance, in world units per unit of force: along the threads, on the bias, and bent. */
-const COMPLIANCE = { thread: 0, bias: 6e-6, bend: 1.6e-4 };
+const COMPLIANCE = { thread: 0, bias: 6e-6, bend: 5e-5 };
 /** Air drag per second, across the silk and along it. */
 const DRAG = { across: 7, along: 0.9 };
+/** Pull of the air that fans flying silk open, in world units a second squared. */
+const SPREAD = 34;
 /** Top speed of a node, in world units a second. */
 const FASTEST = 80;
 /** Neighbours a node keeps for a step, and how far it looks for them. */
 const NEAR = 14;
 const LOOK = THICKNESS * 1.75;
 /** Rest distance from a knot or the slot over which the silk gains its full thickness. */
-const GATHERED = 0.75;
+const GATHERED = 1.5;
 /** Share of sliding that silk on silk loses in a substep. */
-const RUB = 0.09;
+const RUB = 0.05;
 const NOBODY = 0xffffffff;
 /** The space silk collides with itself in. */
 const ROOM = { low: d.vec3f(-13, -0.5, -13), size: d.vec3f(26, 5, 26) };
@@ -164,6 +167,15 @@ export function createCloth(root: Scope, rope: Rope, desk: Desk) {
     velocity -= (relative - across) * (1 - std.exp(-DRAG.along * DT));
     let weight = d.vec3f(0, -hand.$.gravity, hand.$.gravity * 0.12);
     if (hank.live === 2) weight = d.vec3f(0, hand.$.gravity * 0.35, 0);
+    else {
+      // Air caught under silk that flies fans it out to both sides, print up. What hangs by its
+      // waistband blows towards the viewer
+      const run = hank.lead - hank.trail;
+      const side = d.vec3f(run.z, 0, -run.x) / std.max(std.length(run), 0.5);
+      let fan = std.clamp(along.y * 1.5, -1, 1) * SPREAD;
+      if (hank.kind === HANGING) fan = -SPREAD * 1.5 * (rest.y / WIDTH);
+      weight += side * (fan * std.smoothstep(0.12, 0.8, p.y));
+    }
     velocity += weight * DT;
     was.$[node] = d.vec4f(p, 1);
     now.$[node] = d.vec4f(p + velocity * DT, 1);

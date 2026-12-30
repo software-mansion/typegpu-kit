@@ -162,7 +162,7 @@ const paint = (uv: d.v2f, design: number) => {
       const head = std.max(sheet, 0.5 - p.y);
       color = std.mix(color, hex('#b8e04a'), cover(head));
       const across = std.abs(std.fract(p.y / 0.49 + 0.98) - 0.5) * 0.49;
-      const down = std.min(std.abs(p.x + 0.42), std.abs(p.x - 0.5));
+      const down = std.abs(p.x + 0.32);
       const rule = std.max(std.min(std.abs(0.245 - across), down) - 0.022, sheet);
       color = std.mix(color, ground, cover(rule));
       break;
@@ -200,13 +200,24 @@ const paint = (uv: d.v2f, design: number) => {
 };
 
 /** Type on the prints: which one, its size, colour and place in the picture. */
-const TYPE: readonly [design: number, line: string, em: number, color: string, y: number][] = [
+const TYPE: readonly [
+  design: number,
+  line: string,
+  em: number,
+  color: string,
+  y: number,
+  x?: number,
+][] = [
   [COLOUR, '#EE2A1F', 0.62, '#fffaf2', -0.35],
   [MESSAGE, 'sorry,\nwrong chat', 0.5, '#1c3fe6', 0.1],
-  [TABLE, 'Qty    Item', 0.27, '#0b6f4c', 0.735],
-  [TABLE, '12    doves', 0.27, '#171430', 0.245],
-  [TABLE, ' 1    rabbit', 0.27, '#171430', -0.245],
-  [TABLE, ' 0    clues', 0.27, '#171430', -0.735],
+  [TABLE, 'Qty', 0.27, '#0b6f4c', 0.735, -0.78],
+  [TABLE, 'Item', 0.27, '#0b6f4c', 0.735, 0.46],
+  [TABLE, '12', 0.27, '#171430', 0.245, -0.78],
+  [TABLE, 'doves', 0.27, '#171430', 0.245, 0.46],
+  [TABLE, '1', 0.27, '#171430', -0.245, -0.78],
+  [TABLE, 'rabbit', 0.27, '#171430', -0.245, 0.46],
+  [TABLE, '0', 0.27, '#171430', -0.735, -0.78],
+  [TABLE, 'clues', 0.27, '#171430', -0.735, 0.46],
   [OBJECT, '[object\nObject]', 0.72, '#7cf2c4', 0.12],
   [DRAFT, 'draft_final_\nFINAL_v7', 0.5, '#171430', 0.1],
 ];
@@ -249,8 +260,8 @@ export function createPrints(root: Scope, font: Font) {
     type.drawing,
   );
   type.labels.write(
-    TYPE.map(([design, , , color, y]) => ({
-      position: d.vec3f(0, y, design),
+    TYPE.map(([design, , , color, y, x = 0]) => ({
+      position: d.vec3f(x, y, design),
       color: d.vec4f(hex(color), 1),
     })),
   );
