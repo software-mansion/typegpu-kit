@@ -83,7 +83,9 @@ const lit = (look: d.Infer<typeof Look>, lamp: d.v2f) => {
   const facing = std.saturate(std.dot(n, l));
   const shine = std.saturate(std.dot(n, h));
   const glint = std.pow(shine, 90) * 1.1 + std.pow(shine, 18) * 0.13;
-  return look.color * (LIGHT * (facing * 1.12) + d.vec3f(0.2, 0.19, 0.2)) + LIGHT * (glint * look.gloss);
+  return (
+    look.color * (LIGHT * (facing * 1.12) + d.vec3f(0.2, 0.19, 0.2)) + LIGHT * (glint * look.gloss)
+  );
 };
 
 /** Gingham, with a weave that shows up close. */
@@ -93,9 +95,7 @@ const cloth = (z: d.v2f) => {
   const checks = std.smoothstep(d.vec2f(-0.06), d.vec2f(0.06), wave);
   const weave = perlin2d.sample(z * d.vec2f(90, 12)) + perlin2d.sample(z * d.vec2f(12, 90));
   const fold = perlin2d.sample(z * 1.3 + 4);
-  return (
-    std.mix(CLOTH_DARK, CLOTH, (checks.x + checks.y) * 0.5) * (1 + weave * 0.12 + fold * 0.3)
-  );
+  return std.mix(CLOTH_DARK, CLOTH, (checks.x + checks.y) * 0.5) * (1 + weave * 0.12 + fold * 0.3);
 };
 
 const crust = (z: d.v2f, r: number) => {
@@ -169,7 +169,11 @@ export function createPizza(root: TgpuRoot) {
     const bright = std.smoothstep(0, reach, inner) * std.saturate(depth * 3);
     const facing = std.saturate(std.dot(normal, inSlice(spot, d.vec2f(0, 1))) * 1.5);
     const wall = std.smoothstep(foot, -foot, inner - 0.05 * facing) * std.saturate(depth * 4 - 1);
-    const below = std.mix(cloth(z) * std.mix(0.24, 0.9, bright), DOUGH * 0.42, wall * facing);
+    const below = std.mix(
+      cloth(z) * std.mix(0.24 + 0.5 * std.smoothstep(0.03, 0.07, gap), 0.9, bright),
+      DOUGH * 0.42,
+      wall * facing,
+    );
     const cover = std.smoothstep(-foot, foot, inner - gap) * far + (1 - far);
     let out = std.mix(below, top, cover);
 
@@ -177,11 +181,14 @@ export function createPizza(root: TgpuRoot) {
     const stretch = std.smoothstep(0.026, 0.05, gap) * (1 - std.smoothstep(0.02, 0.2, depth));
     if (stretch > 0) {
       const name = d.vec2f(sideName(spot, d.u32(side)).xy) * 0.013;
-      const cell = along * 16 + perlin2d.sample(d.vec2f(along * 9, 0) + name) * 1.6;
+      const drift = perlin2d.sample(d.vec2f(along * 6, 0) + name);
+      const cell = along * 13 + drift * 2.6;
       const t = std.saturate(inner / gap);
-      const hold = 0.06 + 0.5 * t * t * t - std.abs(std.fract(cell) - 0.5);
+      const hold = 0.09 + drift * 0.16 + 0.42 * t * t * t - std.abs(std.fract(cell) - 0.5);
       const thin = std.smoothstep(-0.02 - foot * 8, 0.02 + foot * 8, hold) * stretch * far;
-      const gooey = STRING * (0.62 + 0.5 * std.smoothstep(0, 0.12, hold)) + std.smoothstep(0.04, 0.07, hold) * 0.08;
+      const gooey =
+        STRING * (0.62 + 0.5 * std.smoothstep(0, 0.12, hold)) +
+        std.smoothstep(0.04, 0.07, hold) * 0.08;
       out = std.mix(out, gooey, thin * (1 - cover));
     }
     return out;
@@ -191,7 +198,10 @@ export function createPizza(root: TgpuRoot) {
   const unposed = (pull: d.Infer<typeof Pulled>, z: d.v2f) => {
     'use gpu';
     const p = (z - pull.anchor - pull.shift) / pull.scale;
-    return pull.anchor + d.vec2f(p.x * pull.turn.x + p.y * pull.turn.y, p.y * pull.turn.x - p.x * pull.turn.y);
+    return (
+      pull.anchor +
+      d.vec2f(p.x * pull.turn.x + p.y * pull.turn.y, p.y * pull.turn.x - p.x * pull.turn.y)
+    );
   };
 
   /** Distance into a pulled slice, in disk radii on the screen, negative outside. */
@@ -221,8 +231,10 @@ export function createPizza(root: TgpuRoot) {
       const sag = strand.bend * middle;
       const off = p - run * t - sag;
       const thin = 1 - 0.68 * middle * std.smoothstep(0, 0.3, size);
-      const width = 0.027 * thin * std.saturate(strand.holds - middle * (1 - strand.holds));
-      const away = std.length(off) - width;
+      const left = std.saturate(strand.holds - middle * (1 - strand.holds));
+      const width = 0.027 * thin * left;
+      // Where it has snapped it casts no shadow either
+      const away = std.length(off) - width + std.smoothstep(0.3, 0, left) * 0.06;
       if (away < best) {
         best = away;
         slope = off / std.max(width, 1e-4);
@@ -231,7 +243,11 @@ export function createPizza(root: TgpuRoot) {
     }
     const cover = std.smoothstep(pixel, -pixel, near);
     const shadow = std.smoothstep(0.03, 0, near) * 0.35;
-    const look = Look({ color: STRING, slope: std.clamp(slope, d.vec2f(-1.6), d.vec2f(1.6)) * 0.8, gloss: 0.9 });
+    const look = Look({
+      color: STRING,
+      slope: std.clamp(slope, d.vec2f(-1.6), d.vec2f(1.6)) * 0.8,
+      gloss: 0.9,
+    });
     return std.mix(under * (1 - shadow), lit(look, LAMP), cover);
   };
 
@@ -262,7 +278,11 @@ export function createPizza(root: TgpuRoot) {
         LAMP.x * pull.turn.x + LAMP.y * pull.turn.y,
         LAMP.y * pull.turn.x - LAMP.x * pull.turn.y,
       );
-      out = std.mix(out, lit(look, inSlice(spot, lamp)) * 1.05, std.smoothstep(-pixel, pixel, depth));
+      out = std.mix(
+        out,
+        lit(look, inSlice(spot, lamp)) * 1.05,
+        std.smoothstep(-pixel, pixel, depth),
+      );
     }
     return out;
   };

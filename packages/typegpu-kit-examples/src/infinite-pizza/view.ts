@@ -61,7 +61,7 @@ export function createView(wander: number) {
     },
 
     /** Moves on by `dt` and returns the move, for whatever else lies on the pizza. */
-    update(dt: number, wander: number): Isometry {
+    update(dt: number, pace: number): Isometry {
       let from: Point = [0, 0];
       let to: Point = [0, 0];
       if (finger && next) {
@@ -79,12 +79,9 @@ export function createView(wander: number) {
         idle += dt;
         heading += TURNING * dt;
         const on = Math.min(Math.max(idle - REST, 0) / RISE, 1);
-        const goal = [Math.cos(heading) * wander * on, Math.sin(heading) * wander * on] as const;
+        const goal = [Math.cos(heading) * pace * on, Math.sin(heading) * pace * on] as const;
         const blend = 1 - Math.exp(-dt / GLIDE);
-        speed = [
-          speed[0] + (goal[0] - speed[0]) * blend,
-          speed[1] + (goal[1] - speed[1]) * blend,
-        ];
+        speed = [speed[0] + (goal[0] - speed[0]) * blend, speed[1] + (goal[1] - speed[1]) * blend];
         from = held([(speed[0] * dt) / 2, (speed[1] * dt) / 2]);
         to = [-from[0], -from[1]];
       }

@@ -19,7 +19,7 @@ export const STRINGS = 9;
 const SNAP = 1.5;
 const LIFE = 2.6;
 /** How far the slice's inside reaches on screen once lifted, in disk radii. */
-const SIZE = 0.3;
+const SIZE = 0.36;
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const smooth = (t: number) => {
@@ -31,6 +31,8 @@ const spring = (t: number) => 1 - Math.exp(-5.5 * t) * Math.cos(9 * t);
 
 /** The slice's middle, 0.406 from its corner, its corners and points along its three sides. */
 const MIDDLE: Point = [0.406 * Math.cos(Math.PI / 8), 0.406 * Math.sin(Math.PI / 8)];
+/** The direction of a point from the far side's circle. */
+const angle = (at: Point) => Math.atan2(at[1] - CIRCLE[1], at[0] - CIRCLE[0]);
 const CORNERS: readonly Point[] = [
   [0, 0],
   [CORNER, 0],
@@ -42,7 +44,6 @@ const ROOTS: readonly Point[] = Array.from({ length: STRINGS }, (_, k) => {
   if (side === 0) return [CORNER * t, 0];
   if (side === 1) return [CORNER * t * Math.SQRT1_2, CORNER * t * Math.SQRT1_2];
   // Round the far side's arc between the two corners
-  const angle = (at: Point) => Math.atan2(at[1] - CIRCLE[1], at[0] - CIRCLE[0]);
   const from = angle([CORNER, 0]);
   const to = angle([CORNER * Math.SQRT1_2, CORNER * Math.SQRT1_2]);
   const turn = from + (((to - from + 3 * Math.PI) % (2 * Math.PI)) - Math.PI) * t;

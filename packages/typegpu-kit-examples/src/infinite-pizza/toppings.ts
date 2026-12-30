@@ -31,7 +31,11 @@ const FAR = 2 ** 0.25 - CORNER;
 const at = (radius: number, angle: number) =>
   d.vec2f(radius * Math.cos(angle), radius * Math.sin(angle));
 const MIDDLE = at(0.406, EIGHTH);
-const SIDES = tgpu.const(d.arrayOf(d.vec2f, 3), [at(NEAR, 0), at(NEAR, 2 * EIGHTH), at(FAR, EIGHTH)]);
+const SIDES = tgpu.const(d.arrayOf(d.vec2f, 3), [
+  at(NEAR, 0),
+  at(NEAR, 2 * EIGHTH),
+  at(FAR, EIGHTH),
+]);
 
 export const Look = d.struct({
   color: d.vec3f,
@@ -69,10 +73,15 @@ const pepperoni = (look: d.Infer<typeof Look>, from: d.v2f, foot: number, grain:
     rim * rim * std.saturate(0.75 + grain * 0.7),
   );
   tint = std.mix(tint, meat, inside);
-  const cup = away * (1.5 * rim * (1 - std.smoothstep(0.86, 1, r / wobble) * 2.2)) + look.slope * 0.35;
+  const cup =
+    away * (1.5 * rim * (1 - std.smoothstep(0.86, 1, r / wobble) * 2.2)) + look.slope * 0.35;
   slope = std.mix(slope, cup, inside);
   // Oil pools where the cup is deepest
-  const gloss = std.mix(look.gloss + near * 0.3, 0.5 + 0.7 * std.smoothstep(0.7, 0.2, r / wobble), inside);
+  const gloss = std.mix(
+    look.gloss + near * 0.3,
+    0.5 + 0.7 * std.smoothstep(0.7, 0.2, r / wobble),
+    inside,
+  );
   return Look({ color: tint, slope, gloss });
 };
 
@@ -89,7 +98,11 @@ const basil = (look: d.Infer<typeof Look>, from: d.v2f, angle: number, foot: num
   const shade = std.smoothstep(0.05, 0, edge) * 0.55;
   const fold = std.smoothstep(0.012 + foot, 0.002, std.abs(p.y));
   const ribs = std.smoothstep(0.75, 1, std.cos((p.x - std.abs(p.y) * 0.9) * 150)) * 0.35;
-  const green = std.mix(BASIL * (0.8 + 0.5 * std.saturate(p.y / LEAF.y + 0.4)), VEIN, std.max(fold, ribs) * 0.7);
+  const green = std.mix(
+    BASIL * (0.8 + 0.5 * std.saturate(p.y / LEAF.y + 0.4)),
+    VEIN,
+    std.max(fold, ribs) * 0.7,
+  );
   const across = d.vec2f(-s, c) * (std.sign(p.y) * 0.75 * (1 - fold)) + d.vec2f(c, s) * (t * 0.5);
   return Look({
     color: std.mix(look.color * (1 - shade), green, inside),

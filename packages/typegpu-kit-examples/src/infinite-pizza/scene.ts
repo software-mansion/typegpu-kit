@@ -22,6 +22,10 @@ const FIRST = 1.1;
 /** Seconds a hole takes to bake over. */
 const BAKING = 1.6;
 
+/** A slice's name: its word applied to a vector no mirror leaves alone, as `toppings.ts` does. */
+const nameOf = ([a, b, c]: Word) =>
+  d.vec3u((a[0] + b[0] + c[0]) % PRIME, (a[1] + b[1] + c[1]) % PRIME, (a[2] + b[2] + c[2]) % PRIME);
+
 /** A pizza cut along the lines of the hyperbolic plane, so it never runs out of equal slices. */
 export async function createScene(root: Scope, surface: Surface, options: Loaded<typeof assets>) {
   const values = {
@@ -41,7 +45,7 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
   const final = finish.create(root, {
     format: surface.format,
     source: screen.hdr,
-    settings: { vignette: 0.35, exposure: 1.05 },
+    settings: { vignette: 0.35, exposure: 1.2 },
   });
   await root.compile();
 
@@ -54,18 +58,12 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
   let untilNext = FIRST;
   let turn = 0;
 
-  const nameOf = ([a, b, c]: Word) =>
-    d.vec3u(
-      (a[0] + b[0] + c[0]) % PRIME,
-      (a[1] + b[1] + c[1]) % PRIME,
-      (a[2] + b[2] + c[2]) % PRIME,
-    );
-
   const take = (at: Point) => {
     const { map, word } = view.sliceAt(at);
     const name = nameOf(word);
     const gone = holes.some(
-      (h) => h.name.x === name.x && h.name.y === name.y && h.name.z === name.z && h.age < values.regrow,
+      (h) =>
+        h.name.x === name.x && h.name.y === name.y && h.name.z === name.z && h.age < values.regrow,
     );
     if (gone) return false;
     holes[hole] = { name, age: 0 };
@@ -137,7 +135,12 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
       Array.from({ length: PULLS * STRINGS }, (_, i) => {
         const string = strings[i];
         return string
-          ? { root: d.vec2f(...string.from), end: d.vec2f(...string.to), bend: d.vec2f(...string.bend), holds: string.holds }
+          ? {
+              root: d.vec2f(...string.from),
+              end: d.vec2f(...string.to),
+              bend: d.vec2f(...string.bend),
+              holds: string.holds,
+            }
           : { root: d.vec2f(), end: d.vec2f(), bend: d.vec2f(), holds: 0 };
       }),
     );

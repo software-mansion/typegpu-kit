@@ -36,6 +36,7 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   'flow-field': ['/kit/pipelines/', 'Pipeline warm-up', 'compiling ahead of time'],
   forest: ['/kit/instances/', 'Instances', 'many copies of one mesh'],
   'hex-isle': ['/kit/environment/', 'Environment light', 'light from all around'],
+  'infinite-pizza': ['/kit/text/#baking-a-font', 'Text', 'the letters a font has and lacks'],
   jellies: ['/kit/particles/', 'Particles', 'many small things at once'],
   'jelly-world': ['/kit/profiler/', 'Profiler', 'timing the GPU'],
   'jump-flood': ['/tutorials/write-a-module/', 'Write a module', 'writing your own module'],

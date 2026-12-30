@@ -7,6 +7,7 @@ modules: [kit/text, kit/fontBaker]
 import Hidden from '../../../components/album/Hidden.astro';
 import Module from '../../../components/site/Module.astro';
 import Rules from '../../../components/site/Rules.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import Text from '../../../components/viz/Text.astro';
 import { TabItem, Tabs } from '@astrojs/starlight/components';
 
@@ -172,6 +173,15 @@ await writeFile('public/fonts/inter.rgba', atlas);
 ```
 
 The bake throws if the atlas doesn't fit one page of Glyph's packer.
+
+<Hidden card="infinite-pizza">
+  <ExampleFigure
+    example="infinite-pizza"
+    controls={['wander', 'stretch', 'regrow']}
+    says="A pizza cut into infinitely many equal slices, with the words ∞ slices, $0.00 each beside it. The words are in the shipped font, which has no ∞, so the pizza's shader draws the sign as a distance of its own, at the size of the letters."
+    caption="Drag the pizza, or tap a slice to take it. The shipped font has no ∞, so a shader draws the sign beside the letters."
+  />
+</Hidden>
 
 ## A font without a build step
 

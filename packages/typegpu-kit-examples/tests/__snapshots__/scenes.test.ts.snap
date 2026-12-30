@@ -30,6 +30,8 @@ exports[`forest > compiles while loading, creates nothing and submits once in a 
 
 exports[`hex-isle > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `12`;
 
+exports[`infinite-pizza > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `3`;
+
 exports[`jellies > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `21`;
 
 exports[`jelly-world > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `8`;
