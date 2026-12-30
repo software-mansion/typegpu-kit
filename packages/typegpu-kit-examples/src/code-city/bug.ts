@@ -36,7 +36,7 @@ const ramp = (from: number, to: number, x: number) => {
 };
 
 /** World units a second it walks, and how far either way of its own street. */
-const PACE = 0.3;
+const PACE = 0.2;
 const BEAT = 9;
 /** Its size on the page and in the city. */
 const SIZE = { page: 0.55, city: 1.12 };
@@ -122,16 +122,16 @@ export function createBug() {
         const s = size * fade;
         return [
           x + (cos * right + sin * ahead) * wide * s,
-          Math.max(0.05, (up + (up > 0.4 ? bob : 0)) * flat * s),
+          (up + (up > 0.4 ? bob : 0)) * s,
           z + (-sin * right + cos * ahead) * wide * s,
         ];
       };
-      const thick = (radius: number) => radius * size * fade * (0.4 + 0.6 * flat);
+      const thick = (radius: number) => radius * size * fade * wide;
       const add = (skin: number, a: number[], ra: number, b = a, rb = ra) =>
-        beasts.add(skin, a, thick(ra), b, thick(rb));
+        beasts.add(skin, a, thick(ra), b, thick(rb), flat);
 
-      add(SKIN.shell, place(0, 5, -1.7), 2.9, place(0, 5.1, 0.7), 2.75);
-      add(SKIN.body, place(0, 4.5, 3.1), 1.75, place(0, 4.4, 3.5), 1.65);
+      add(SKIN.shell, place(0, 5.6, -1.9), 3.5, place(0, 5.7, 0.4), 3.3);
+      add(SKIN.body, place(0, 4.3, 3), 1.9, place(0, 4.2, 3.6), 1.75);
       for (const side of [-1, 1]) {
         add(SKIN.eye, place(side * 0.95, 5.3, 4.65), 0.72);
         add(SKIN.pupil, place(side * 0.9, 5.25, 5.15), 0.36);

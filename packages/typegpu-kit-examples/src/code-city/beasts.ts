@@ -10,7 +10,8 @@ import { LIGHT, SHADE, type Air, type World } from './world.ts';
 /** What a capsule is made of. */
 export const SKIN = { leaf: 0, shell: 1, body: 2, eye: 3, pupil: 4, crumb: 5 };
 
-/** A capsule in floats: its end `a` and radius there, its end `b` and radius there, its skin. */
+/** A capsule in floats: its end `a` and radius there, its end `b` and radius there, its skin,
+ * and how much of its height it keeps. */
 const FLOATS = 12;
 
 /** The most capsules that move. */
@@ -35,7 +36,7 @@ function trees(city: readonly Building[]) {
           [x, tall * 0.7, z, thick],
           [x, tall + 0.7, z, thick * 0.45],
         ];
-        return [...low, ...high, SKIN.leaf, 0, 0, 0];
+        return [...low, ...high, SKIN.leaf, 1, 0, 0];
       }),
     );
 }
@@ -92,7 +93,8 @@ export function createBeasts(
     const thick = std.select(a.w, b.w, local.z > 0);
     let grown = d.f32(1);
     if (skin === SKIN.leaf) grown = std.smoothstep(0.45, 0.9, world.$.rise);
-    const p = (end + normal * thick) * d.vec3f(1, grown, 1);
+    const kept = capsules.$[instanceIndex * 3 + 2]!.y;
+    const p = (end + normal * thick) * d.vec3f(1, grown * kept, 1);
     const shrunk = std.mix(d.vec3f(a.x, 0, a.z), p, grown);
     return Vertex({ position: cameras.toClip(shrunk), world: shrunk, normal, local, skin });
   };
@@ -136,12 +138,13 @@ export function createBeasts(
         color = std.mix(color, d.vec3f(1), shine * 0.7);
         tone = std.max(tone, shine);
       } else if (v.skin === SKIN.body) {
-        color = std.mix(p.inks[INK.alarm], p.glow, rim * 0.6);
-        tone = 0.06 + 0.8 * rim + 0.12 * lit;
+        color = std.mix(p.inks[INK.plain]!, p.glow, 0.5);
+        tone = 0.05 + 0.9 * rim + 0.25 * lit;
       } else if (v.skin === SKIN.eye) {
         color = std.mix(p.inks[INK.plain], d.vec3f(1), 0.5);
         tone = 1;
       } else if (v.skin === SKIN.pupil) {
+        color = d.vec3f(0);
         tone = 0;
       } else if (v.skin === SKIN.crumb) {
         color = d.vec3f(p.inks[INK.alarm]);
@@ -165,7 +168,7 @@ export function createBeasts(
     ...draw,
     pixelOf: (v) => {
       'use gpu';
-      const shade = air.hazed(air.groundAt(v.world, d.f32(1)), v.world);
+      const shade = air.groundAt(v.world, d.f32(1));
       return Shaded({ color: shade, shows: d.u32(SHOWS.shadow) });
     },
     depthStencil: { depthCompare: 'always', depthWriteEnabled: false },
@@ -178,7 +181,7 @@ export function createBeasts(
       used = 0;
     },
     /** Adds a capsule for this frame. */
-    add(skin: number, a: readonly number[], thickA: number, b = a, thickB = thickA) {
+    add(skin: number, a: readonly number[], thickA: number, b = a, thickB = thickA, kept = 1) {
       if (used === MOVING) return;
       const at = used * FLOATS;
       floats.set(a, at);
@@ -186,6 +189,7 @@ export function createBeasts(
       floats.set(b, at + 4);
       floats[at + 7] = thickB;
       floats[at + 8] = skin;
+      floats[at + 9] = kept;
       used++;
     },
     /** Uploads the frame's capsules. */

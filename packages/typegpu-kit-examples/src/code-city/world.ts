@@ -16,6 +16,8 @@ export const World = d.struct({
   /** How far the city has risen, 0 flat to 1, and how far the view has gone from page to city. */
   rise: d.f32,
   city: d.f32,
+  /** How many times its height the city stands, taller while it is seen whole. */
+  tall: d.f32,
   /** Lines of source. */
   lines: d.f32,
   /** Where the city was grabbed, so it rises from there outwards: x and z. */
@@ -53,7 +55,7 @@ export function createAir(world: TgpuUniform<typeof World>, palette: TgpuUniform
     const up = direction.y;
     // How near the sun, sideways, as the glow spreads along the horizon
     const near = std.exp(-std.abs(direction.x) * 2.2) * std.saturate(-direction.z * 2);
-    const low = std.exp(-std.abs(up) * 5.5);
+    const low = std.exp(-std.abs(up) * 7);
     let color = std.mix(p.zenith, p.horizon, low * (0.35 + 0.65 * near));
     color = std.mix(color, p.glow, std.exp(-std.abs(up) * 14) * near * 0.8);
     // Bands of cloud, long and flat, thinner towards the horizon
@@ -104,7 +106,8 @@ export function createAir(world: TgpuUniform<typeof World>, palette: TgpuUniform
     const wet = std.exp(-std.abs(across + 0.4) * 0.8) * away * (1 - shadow * 0.75);
     const ink = std.max(middle * 0.9, kerb * 0.45) * (1 - shadow * 0.5) + wet * 0.55 + 0.06;
     const color = std.mix(p.inks[0], p.glow, std.saturate(wet * 1.6 + 0.15));
-    return d.vec4f(color, ink * inside * w.city);
+    const distance = std.length(position - cameras.current.$.position);
+    return d.vec4f(color, ink * inside * w.city * std.exp(-distance / CLEAR));
   };
 
   return { skyAt, hazed, groundAt };

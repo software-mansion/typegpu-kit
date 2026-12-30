@@ -104,7 +104,7 @@ export async function createScene(
       );
       const reach = -ray.origin.y / std.min(ray.direction.y, -0.00001);
       const ground = ray.origin + ray.direction * reach;
-      const land = air.hazed(air.groundAt(ground, d.f32(0)), ground);
+      const land = air.groundAt(ground, d.f32(0));
       const sky = air.skyAt(ray.direction, pixel);
       const onPage =
         ray.direction.y < 0 &&
@@ -195,8 +195,8 @@ export async function createScene(
     if (dive < 0.35) {
       const at = [0, 0, 0];
       view.projectAt([0, 0, 0], at);
-      pinned.x = at[0]!;
-      pinned.y = at[1]!;
+      pinned.x = at[0]! * width;
+      pinned.y = at[1]! * height;
     }
     const x = (((pinned.x % cell) + cell) % cell) - cell;
     const y = (((pinned.y % tall) + tall) % tall) - tall;
@@ -261,11 +261,13 @@ export async function createScene(
 
       const { columns, rows, cell } = setGrid(dive);
       const density = picture.height / height;
-      const rise = ramp(0, 0.55, dive);
+      const whole = 1 - ramp(0.55, 0.9, dive);
+      const rise = ramp(0, 0.46, dive);
       world.write({
         time,
         rise,
-        city: ramp(0.25, 0.9, dive),
+        city: ramp(0.12, 0.6, dive),
+        tall: 1 + 0.75 * whole,
         lines,
         grab: d.vec2f(state.grab.x, state.grab.z),
         swell: d.vec3f(state.swell.x, state.swell.z, state.swell.by),
@@ -300,7 +302,7 @@ export async function createScene(
         ),
         restless: bug.alive ? 0.25 + 1.2 * ramp(0, 0.08, dive) : 0,
         cursor: d.vec4f(cursor.x, cursor.y, cursor.shown > 0.02 ? cursor.shown : 0, cursor.pressed),
-        wash: 1,
+        wash: 1 + 3.2 * whole,
       });
 
       if (!baked) face.baking.record(frame.encoder);

@@ -190,7 +190,7 @@ export function createMatcher(
       }
     }
     // The map lies flat: its letters are the page's own
-    if (g.exact > 0.99) best = standing;
+    if (g.exact > 0.99 && roof) best = standing;
 
     cells.$[index] = Cell({
       color: d.vec3f(seen.$[index]!.color),

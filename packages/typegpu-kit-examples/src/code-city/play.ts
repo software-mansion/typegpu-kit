@@ -8,9 +8,9 @@ import { ramp, type Flight, type Steer } from './flight.ts';
 import { GUTTER, type Layout, type Rect } from './layout.ts';
 
 /** The show, in seconds: when it grabs the map, treads on the bug, goes home and errs again. */
-const SHOW = { grab: 0.3, aim: 6.6, tread: 8.3, home: 10.1, slip: 15, loop: 16.4 };
+const SHOW = { grab: 0.12, aim: 7.2, tread: 8.8, home: 10.6, slip: 15.8, loop: 17.2 };
 /** Seconds without the reader before the show goes on, and where in it, over page and city. */
-const REST = { after: 9, page: -1.6, city: 3.4 };
+const REST = { after: 9, page: -1.6, city: 4 };
 /** World units from the bug the show sets down, and how far a dive elsewhere does. */
 const RUNWAY = { show: 45, reader: 16 };
 /** Seconds between treading on the bug and going home to see the word put right. */
@@ -285,9 +285,9 @@ export function createPlay(options: {
     } else if (show >= SHOW.aim && show < SHOW.home) {
       const at = [0, 0, 0];
       view.projectAt([bug.at.x, bug.height + 1.5, bug.at.z], at);
-      to = { x: at[0]!, y: at[1]! };
+      to = { x: at[0]! * width, y: at[1]! * height };
       pace = 3.6;
-    } else if (show >= SHOW.home && show < 13.6) {
+    } else if (show >= SHOW.home && show < 14.2) {
       to = { x: width * 0.52, y: height * 0.66 };
       pace = 2;
     }
@@ -296,7 +296,7 @@ export function createPlay(options: {
     state.cursor.y += (to.y - state.cursor.y) * near;
     steer.x = Math.sin(show * 0.8) * 0.35;
     steer.y = 0.05 + 0.22 * ramp(4.6, 3, show);
-    return show < SHOW.grab + 1.5 || show > 14.2 ? rest : undefined;
+    return show < SHOW.grab + 1.5 || show > 14.8 ? rest : undefined;
   };
 
   const start = () => {

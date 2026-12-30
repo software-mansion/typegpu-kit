@@ -213,7 +213,7 @@ export function createPage(
     const size = d.vec2f(std.textureDimensions(shows.$));
     const shown = std.textureLoad(shows.$, d.vec2u(std.min(uv * size, size - 1)), 0).x;
     const seen = std.textureLoad(color.$, d.vec2u(std.min(uv * size, size - 1)), 0);
-    let out = seen.rgb * (0.07 + 0.3 * std.saturate(seen.w));
+    let out = seen.rgb * 0.3;
     if (look.paper > 0.5) out = std.mix(look.sheet, seen.rgb, 0.35);
 
     const edge = windowAt(p);
@@ -223,15 +223,19 @@ export function createPage(
       const far = t / 200;
       let page = pageAt(p, blur);
       if ((shown & SHOWS.shadow) !== 0) page *= std.mix(d.vec3f(0.42, 0.45, 0.55), d.vec3f(1), 0.1);
-      const air = std.mix(look.horizon, look.glow, 0.2) * 0.16;
-      const haze = (1 - std.exp(-far * 2.4)) * w.city * (1 - look.paper);
+      const air = std.mix(look.zenith, look.horizon, 0.3) * 0.22;
+      const haze = (1 - std.exp(-far * 1.5)) * 0.6 * w.city * (1 - look.paper);
       page = std.mix(page, air, haze);
       const rim = within(std.abs(edge + m.unit * 0.6) - m.unit * 0.6, blur);
       page = std.mix(page, look.lit * 1.5, rim * 0.7);
       out = std.mix(out, page, within(edge, blur));
     }
     if ((shown & SHOWS.solid) !== 0 && w.rise > 0.001) {
-      const body = std.mix(look.sheet * std.mix(0.55, 0.97, look.paper), seen.rgb, m.wash * 0.22);
+      const body = std.mix(
+        look.sheet * std.mix(0.45, 0.97, look.paper),
+        seen.rgb,
+        m.wash * (0.015 + 0.075 * std.saturate(seen.w)) * (1 + look.paper * 2),
+      );
       out = std.mix(out, body, std.saturate(w.rise * 8));
     }
 

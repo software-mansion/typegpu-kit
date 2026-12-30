@@ -41,14 +41,14 @@ interface Theme {
 
 const THEMES = {
   dusk: {
-    inks: '#7f97ad #dfe7ee #7cc4ff #ffe2a6 #74dcc0 #ffb35c #ff9a76 #5f8f86 #56708a #dfe7ee #ff3d45 #ff9a52',
+    inks: '#7f97ad #cddcf0 #7cc4ff #ffe2a6 #74dcc0 #ffb35c #ff9a76 #5f8f86 #56708a #dfe7ee #ff3d45 #ff9a52',
     sheet: '#101d2c',
     panel: '#0b1623',
     lit: '#1b2d40',
-    zenith: '#0c1f33',
-    horizon: '#e8895c',
-    glow: '#ffc27a',
-    deep: '#0a1826',
+    zenith: '#1a5470',
+    horizon: '#e27f68',
+    glow: '#ffbc72',
+    deep: '#0d2a3c',
     lamp: '#ffcf7d',
     paper: 0,
   },

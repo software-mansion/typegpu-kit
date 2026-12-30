@@ -45,9 +45,9 @@ const SIDE = { top: 0, south: 1, north: 2, east: 3, west: 4 };
 const VERTICES = 30;
 /** World units of the avenue's cars and the train's cars, and the gaps between those. */
 const CAR = { wide: 0.9, high: 0.75, long: 1.9 };
-const TRAIN = { cars: 6, long: 7.4, gap: 0.5, high: 1.9, wide: 1.5, run: 190 };
+const TRAIN = { cars: 6, long: 7.4, gap: 0.5, high: 1.9, wide: 1.5, run: 130 };
 /** Height of the viaduct's deck, and the world units between its piers. */
-const DECK = 7.5;
+const DECK = 9.5;
 
 type BoxInput = d.InferInput<typeof Box>;
 
@@ -78,11 +78,11 @@ function traffic(lines: number, bridge: number): BoxInput[] {
       BOX.train,
       d.vec3f(x, DECK + 0.35, middle - TRAIN.wide / 2),
       d.vec3f(x + TRAIN.long, DECK + 0.35 + TRAIN.high, middle + TRAIN.wide / 2),
-      15,
+      19,
     );
   }
-  add(BOX.stone, d.vec3f(-14, DECK - 0.5, middle - 0.9), d.vec3f(74, DECK, middle + 0.9));
-  for (let x = -12; x < 74; x += 6) {
+  add(BOX.stone, d.vec3f(-60, DECK - 0.5, middle - 0.9), d.vec3f(74, DECK, middle + 0.9));
+  for (let x = -58; x < 74; x += 6) {
     if (Math.abs(x + 0.4 - AVENUE.x) < AVENUE.half) continue;
     add(BOX.stone, d.vec3f(x, 0, middle - 0.5), d.vec3f(x + 0.8, DECK - 0.5, middle + 0.5));
   }
@@ -146,13 +146,13 @@ export function createTowers(
       const t = std.saturate(front) - 1;
       const swell = std.length(middle - w.swell.xy) / 6.5;
       const risen = 1 + 2.4 * t * t * t + 1.4 * t * t;
-      const swollen = w.swell.z * std.exp(-swell * swell) * (1 - w.city);
+      const swollen = w.swell.z * std.exp(-swell * swell) * 2.4 * (1 - w.city);
       // A heavy landing shakes the towers like jelly
       const away = std.length(middle - w.quake.xy);
       const since = w.quake.z - away * 0.022;
       const shaking = std.sin(since * 15) * std.exp(-since * 3.2 - away * 0.03);
       const shaken = std.select(d.f32(0), shaking * 0.45, since > 0);
-      p.y *= std.max(risen, swollen) * (1 + shaken);
+      p.y *= std.max(risen * w.tall, swollen) * (1 + shaken);
     } else {
       const there = std.smoothstep(0.5, 0.95, w.rise);
       const home = (box.low + box.high) * 0.5;
@@ -164,7 +164,7 @@ export function createTowers(
         p.y *= there;
       } else if (box.kind === BOX.train) {
         const x = box.low.x + w.time * box.aside;
-        p.x += x - std.floor(x / TRAIN.run) * TRAIN.run - box.low.x - 50;
+        p.x += x - std.floor(x / TRAIN.run) * TRAIN.run - box.low.x - 60;
         p.y = p.y * there;
         p.z = std.mix(home.z, p.z, there);
       } else {
@@ -252,18 +252,18 @@ export function createTowers(
 
       // Light on each side: the low sun ahead and to the right, the rest in the sky's
       let color = std.mix(p.inks[std.min(kind, 7)], p.glow, 0);
-      let tone = d.f32(0.1);
+      let tone = d.f32(0.24);
       if (top) {
-        tone = std.mix(d.f32(0), 0.26, w.city);
+        tone = std.mix(d.f32(0), 0.5, w.city);
       } else if (v.side === SIDE.east) {
         tone = 0.5;
         color = std.mix(color, p.glow, 0.45);
       } else if (v.side === SIDE.north) {
         tone = 0.4;
       } else if (v.side === SIDE.west) {
-        tone = 0.12;
+        tone = 0.19;
       }
-      const footed = 0.45 + 0.55 * std.saturate(place.y / 5);
+      const footed = 0.3 + 0.95 * std.saturate(place.y / 11);
       tone *= std.select(footed, d.f32(1), top);
 
       // Windows, one to a column and storey, some with the lamp on
@@ -279,7 +279,11 @@ export function createTowers(
       const lamps = std.select(lamp, lamp * 0.25, v.side === SIDE.east || v.side === SIDE.north);
       const paned = !top && kind < 7 && size.y > 1.6 && !signed && place.y < size.y - 0.15;
       const window = std.select(d.f32(0), hole.x * hole.y * seen, paned);
-      tone = std.mix(tone, std.mix(0.02, 1, lamps), window);
+      const sill = std.smoothstep(0.1 + width.y, 0.1, std.fract(storey)) * seen;
+      tone += sill * 0.3 * std.select(d.f32(0), d.f32(1), paned);
+      tone = std.mix(tone, std.mix(0.05, 1, lamps), window);
+      // The word over the windows stands on a dark band
+      tone = std.mix(tone, 0.03, std.select(d.f32(0), std.saturate(w.city), token && signed));
       color = std.mix(color, p.lamp, window * lamps);
 
       if (kind === BOX.car) {
@@ -301,8 +305,11 @@ export function createTowers(
       // Outlines a pen's width wide, so a cell on an edge holds a line at the edge's slant
       const inset = std.min(place, size - place) / texel;
       const rim = 1 - std.smoothstep(w.pen, w.pen + 1, std.min(inset.x, inset.y));
+      // A side a few cells wide or less would be all outline
+      const spans = size / texel;
+      const roomy = std.smoothstep(w.pen * 9, w.pen * 26, std.min(spans.x, spans.y));
       const outlined = std.select(d.f32(0), rim * 0.85 * std.saturate(size.y * 2), w.rise > 0.02);
-      const lined = std.select(outlined, outlined * 0.6, top);
+      const lined = std.select(outlined, outlined * 0.6, top) * std.mix(0.25, 1, roomy);
       tone = std.max(tone, lined);
 
       // Flat on the page the roofs are the map's letters and nothing else
@@ -336,7 +343,7 @@ export function createTowers(
     },
     pixelOf: (v) => {
       'use gpu';
-      const shade = air.hazed(air.groundAt(v.world, d.f32(1)), v.world);
+      const shade = air.groundAt(v.world, d.f32(1));
       return Shaded({ color: shade, shows: d.u32(SHOWS.shadow) });
     },
     depthStencil: { depthCompare: 'always', depthWriteEnabled: false },
