@@ -1,0 +1,339 @@
+import {
+  cameras,
+  clock,
+  passes,
+  readback,
+  targets,
+  type Frame,
+  type Scope,
+  type Surface,
+} from '@typegpu/kit';
+import { d } from 'typegpu';
+import type { Pointing } from '../contract.ts';
+import type { Settings } from '../settings.ts';
+import { createSound } from './audio.ts';
+import { BIGGEST, createBeads, NOTHING, RUB, SPILL, STEP, Touch } from './beads.ts';
+import { LIGHT, Look, PATCH } from './dots.ts';
+import { createDrawing } from './drawing.ts';
+import { act, createFinger, RESUME, SHOW, swing } from './finger.ts';
+import { distanceAt, type Vec } from './form.ts';
+import { spread } from './points.ts';
+
+/** Ink and paper, in display values: nothing else is ever on screen. */
+const INKS = {
+  'iron gall': { ink: d.vec3f(0.07, 0.075, 0.22), paper: d.vec3f(0.953, 0.937, 0.902) },
+  ultramarine: { ink: d.vec3f(0.12, 0.13, 0.72), paper: d.vec3f(0.957, 0.941, 0.918) },
+  vermilion: { ink: d.vec3f(0.84, 0.19, 0.1), paper: d.vec3f(0.965, 0.945, 0.906) },
+  chalk: { ink: d.vec3f(0.945, 0.93, 0.89), paper: d.vec3f(0.085, 0.09, 0.13) },
+};
+type Ink = keyof typeof INKS;
+const TAU = Math.PI * 2;
+
+/** The camera's distance in a landscape picture. */
+const DISTANCE = 7.4;
+/** Below this width to height, the camera steps back to keep the heap in view. */
+const NARROW = 1.15;
+/** A loose bead's radius beside its printed dot's. */
+const SWELL = 1.55;
+/** Seconds without a touch before the show goes on. */
+const PATIENCE = 7;
+/** Reach of a tap's blow and of a rub, in world units. */
+const BLOW = 0.6;
+const RUBBER = 0.15;
+/** The form's turn as the show begins, in radians. */
+const START = -0.42;
+
+export interface SceneOptions {
+  /** Places for dots on the form and its shadow. Default 131,072. */
+  readonly dots?: number;
+}
+
+/**
+ * A rabbit shaded by nothing but ink dots that keep to its surface. A tap knocks the shading off:
+ * each dot is a bead that falls, heaps up and climbs back to its place.
+ */
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions = {}) {
+  const values = {
+    ink: 'iron gall' as Ink,
+    /** A printed dot's radius, in thousandths of a landscape picture's height. */
+    dot: 3.2,
+    /** How dark the shading is. */
+    shading: 1,
+    /** Radians the form turns by and back during the show. */
+    turning: 1.7,
+    /** Seconds the beads lie before they climb. */
+    rest: 2.4,
+    sound: true,
+  };
+  const points = spread(options.dots ?? 1 << 17, PATCH);
+
+  const view = cameras.orbit(root, {
+    size: surface,
+    target: [0.08, 1.02, 0],
+    distance: DISTANCE,
+    pitch: 0.21,
+    fov: 0.46,
+    pitchRange: [0.04, 1.2],
+    distanceRange: [2.2, 18],
+  });
+  const look = root.createUniform(Look);
+  const touch = root.createUniform(Touch);
+  const colours = root.createUniform(d.struct({ ink: d.vec3f, paper: d.vec3f }), INKS[values.ink]);
+  const counts = readback.counters(root, ['struck', 'placed'], { hz: 60 });
+  const sound = createSound();
+
+  const beads = createBeads(root, {
+    places: points.places,
+    look,
+    touch,
+    struck: () => {
+      'use gpu';
+      counts.add.struck(1);
+    },
+    placed: () => {
+      'use gpu';
+      counts.add.placed(1);
+    },
+  });
+  const picture = createDrawing(root, { beads, look, colours, triangles: points.triangles });
+  const finger = createFinger(root, colours);
+
+  const screen = targets.create(root, surface, {
+    color: { format: surface.format, samples: 4 },
+    depth: { format: 'depth24plus', samples: 4 },
+  });
+  const scene = passes.create(root, {
+    color: screen.color,
+    resolve: surface,
+    depth: screen.depth,
+    camera: view,
+  });
+  scene.add(picture.paper, picture.form, picture.ink, finger.drawing);
+  await root.compile();
+
+  const first = root.createCommandEncoder();
+  const measuring = first.beginComputePass();
+  beads.measure(measuring);
+  measuring.end();
+  first.submit();
+
+  const sim = clock.fixedStep({ step: STEP, maxSteps: 4 });
+  let time = 0;
+  let turn = START;
+  /** Radians a second that a visitor's drag left the form turning with. */
+  let spin = 0;
+  /** Seconds into the show, and since a visitor last touched. */
+  let shown = 0;
+  let idle = Infinity;
+  /** When the last beads start back. */
+  let spilled = -Infinity;
+  let pending: d.InferInput<typeof Touch> | undefined;
+
+  const ray: { origin: number[]; direction: number[] } = {
+    origin: [0, 0, 0],
+    direction: [0, 0, 0],
+  };
+  /** The place a point of the picture shows, on the form or the paper. */
+  const hit = (x: number, y: number): { at: Vec; form: boolean } | undefined => {
+    view.rayAt(x, y, ray);
+    const [ox, oy, oz] = ray.origin as unknown as Vec;
+    const [dx, dy, dz] = ray.direction as unknown as Vec;
+    const [c, s] = [Math.cos(turn), Math.sin(turn)];
+    let far = 0;
+    for (let k = 0; k < 96 && far < 30; k++) {
+      const [px, py, pz] = [ox + dx * far, oy + dy * far, oz + dz * far];
+      const gap = distanceAt(c * px - s * pz, py, c * pz + s * px);
+      if (gap < 0.004) return { at: [px, py, pz], form: true };
+      if (py < 0) break;
+      far += Math.max(gap * 0.8, 0.004);
+    }
+    if (dy > -0.02) return undefined;
+    const down = -oy / dy;
+    return { at: [ox + dx * down, 0, oz + dz * down], form: false };
+  };
+
+  const spill = (x: number, y: number) => {
+    const found = hit(x, y);
+    if (!found) return;
+    const [dx, , dz] = ray.direction as unknown as Vec;
+    pending = {
+      start: d.vec3f(...found.at),
+      end: d.vec3f(...found.at),
+      kind: SPILL,
+      reach: BLOW,
+      blow: 1.6,
+      push: found.form ? d.vec3f(dx * -0.7, 0.9, dz * -0.7) : d.vec3f(0, 2.6, 0),
+      hold: values.rest,
+    };
+    spilled = time + values.rest + 2;
+  };
+
+  /** The last place of a stroke that rubs, or `turn` for one that turns the form. */
+  let stroke: Vec | 'turn' | undefined;
+  let last = { x: 0, y: 0 };
+  const rub = (x: number, y: number, start: boolean) => {
+    const found = hit(x, y);
+    if (start) stroke = found && (found.form || time < spilled) ? found.at : 'turn';
+    if (stroke === 'turn' || !stroke || !found) return;
+    const by = found.at.map((v, n) => v - (stroke as Vec)[n]!) as unknown as Vec;
+    const pace = Math.min(20, 0.9 / Math.max(Math.hypot(...by), 1e-3));
+    const [dx, , dz] = ray.direction as unknown as Vec;
+    pending = {
+      start: d.vec3f(...stroke),
+      end: d.vec3f(...found.at),
+      kind: RUB,
+      reach: found.form ? RUBBER : RUBBER * 2,
+      blow: 0.4,
+      push: d.vec3f(by[0] * pace - dx * 0.4, by[1] * pace + 0.3, by[2] * pace - dz * 0.4),
+      hold: 1.1,
+    };
+    stroke = found.at;
+  };
+
+  const touched = () => {
+    idle = 0;
+    shown = RESUME;
+    if (values.sound) sound.wake();
+  };
+  const pointing: Pointing = {
+    press(x, y) {
+      touched();
+      spill(x, y);
+    },
+    drag(x, y, start) {
+      touched();
+      rub(x, y, start);
+      if (stroke === 'turn' && !start) {
+        const by = (x - last.x) * (surface.width / surface.height) * 3.4;
+        turn += by;
+        spin = by * 60;
+        view.goal.pitch = Math.min(1.2, Math.max(0.04, view.goal.pitch + (y - last.y) * 1.6));
+      }
+      last = { x, y };
+    },
+    end() {
+      stroke = undefined;
+    },
+  };
+
+  const settings: Settings<typeof values> = {
+    values,
+    knobs: {
+      ink: { options: Object.keys(INKS) as Ink[] },
+      dot: { label: 'dot size', min: 1.6, max: 8, step: 0.1 },
+      shading: { min: 0.4, max: 1.6, step: 0.01 },
+      turning: { label: 'turns by (radians)', min: 0, max: 3.1, step: 0.05 },
+      rest: { label: 'seconds on the floor', min: 0.5, max: 8, step: 0.1 },
+      sound: {},
+    },
+    write() {
+      colours.write(INKS[values.ink]);
+    },
+    actions: {
+      spill() {
+        touched();
+        spill(0.5, 0.4);
+      },
+    },
+  };
+
+  /** Plays the show's next moment with the hand, as a visitor's touches would. */
+  const show = (dt: number) => {
+    const before = shown;
+    shown = (shown + dt) % SHOW;
+    const off = START + values.turning * swing(shown) - turn;
+    turn += (off - Math.round(off / TAU) * TAU) * (1 - Math.exp(-dt * 3));
+    const now = act(before, shown, turn);
+    const at: number[] = [0, 0, 0];
+    if (!now || !view.projectAt([...now.at], at)) {
+      finger.place(undefined, surface);
+      return;
+    }
+    const [x, y] = at as unknown as Vec;
+    finger.place({ x, y }, surface);
+    if (now.tap) spill(x, y);
+    if (now.rub) rub(x, y, now.rub === 'start');
+    if (now.rub === 'end') stroke = undefined;
+  };
+
+  let printed = false;
+  let fitted = 0;
+  /** Steps back in a narrow picture, keeping what a visitor zoomed. */
+  const fit = () => {
+    const back = Math.max(1, NARROW / (surface.width / surface.height));
+    if (back === fitted) return back;
+    view.goal.distance *= back / (fitted || 1);
+    fitted = back;
+    view.jump();
+    return back;
+  };
+
+  return {
+    view,
+    settings,
+    pointing,
+
+    frame(frame: Frame) {
+      const { dt } = frame;
+      time += dt;
+      idle += dt;
+      spin *= Math.exp(-dt * 2.5);
+      if (stroke !== 'turn') turn += spin * dt;
+      const back = fit();
+      view.update(dt);
+      if (idle > PATIENCE) show(dt);
+      else finger.place(undefined, surface);
+
+      const { yaw, pitch, distance, target, fov } = view.pose;
+      const flat = Math.cos(pitch) * distance;
+      const pixel = (2 * Math.tan(fov / 2)) / surface.height;
+      const dot = Math.max(((values.dot / 1000) * surface.height) / back, 1.1);
+      look.write({
+        eye: d.vec3f(
+          target[0] + Math.sin(yaw) * flat,
+          target[1] + Math.sin(pitch) * distance,
+          target[2] + Math.cos(yaw) * flat,
+        ),
+        pixel,
+        light: LIGHT,
+        dot,
+        turn: d.vec2f(Math.cos(turn), Math.sin(turn)),
+        bead: Math.min(BIGGEST, Math.max(dot * pixel * DISTANCE * back * SWELL, 0.009)),
+        depth: values.shading,
+        density: points.density,
+        time,
+        // Every dot is there in the first frame
+        dt: printed ? dt : 1,
+      });
+      printed = true;
+      touch.write(
+        pending ?? {
+          start: d.vec3f(),
+          end: d.vec3f(),
+          kind: NOTHING,
+          reach: 1,
+          push: d.vec3f(),
+          blow: 0,
+          hold: 0,
+        },
+      );
+      pending = undefined;
+
+      const compute = frame.encoder.beginComputePass();
+      beads.settle(compute);
+      for (let steps = sim.update(dt); steps > 0; steps--) beads.step(compute);
+      compute.end();
+      counts.capture(frame);
+      const heard = values.sound ? counts.take() : undefined;
+      if (heard) {
+        sound.fall(heard.struck);
+        sound.place(heard.placed, Math.min(1, Math.max(0, (time - spilled + 2) / 3)));
+      }
+      scene.record(frame);
+    },
+
+    destroy() {
+      sound.destroy();
+    },
+  };
+}
