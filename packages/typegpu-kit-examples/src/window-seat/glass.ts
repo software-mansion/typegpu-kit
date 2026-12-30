@@ -1,0 +1,48 @@
+import { d, std } from 'typegpu';
+
+// Two sheets of old acrylic: scratches that glint in rings round the sun, a bleed hole, frost
+
+/** The hole's height under the window's middle, in metres. */
+const HOLE = -0.235;
+
+export interface GlassOptions {
+  /** `'use gpu'`: the tiling noise the clouds are made of. */
+  readonly sample: (p: d.v3f) => d.v4f;
+}
+
+/** What the pane adds in xyz, and the share of the view it lets by in w. */
+export function createGlass({ sample }: GlassOptions) {
+  return (q: d.v2f, sunSpot: d.v2f, sun: d.v3f, sky: d.v3f, frost: number, out: number) => {
+    'use gpu';
+    const from = q - sunSpot;
+    const away = std.length(from);
+    const angle = std.atan2(from.y, from.x);
+    // Scratches run every way, but only those square to the light send it on, so they ring the sun
+    const arcs = sample(d.vec3f(angle * 0.9, away * 9, 0.21)).w;
+    const fine = sample(d.vec3f(angle * 2.3, away * 17, 0.67)).w;
+    const patch = sample(d.vec3f(q * 1.3, 0.35)).x;
+    const scratch = std.smoothstep(0.7, 0.92, arcs) * 0.7 + std.smoothstep(0.74, 0.95, fine) * 0.5;
+    const near = 1 / (1 + away * away * 130);
+    const veil = 1 / (1 + away * away * 34);
+    let added = sun * (scratch * near * (0.2 + patch) * 0.13 + veil * 0.004);
+
+    // Frost feathers out of the hole and up from the bottom edge
+    const r = std.length((q - d.vec2f(0, HOLE)) * d.vec2f(1, 1.15));
+    const spoke = std.atan2(q.y - HOLE, q.x);
+    const feather = sample(d.vec3f(spoke * 1.1, r * 1.6, 0.5)).x * 0.6 + sample(d.vec3f(q * 7, 0.1)).y * 0.55;
+    const reach = 0.13 * frost;
+    const grown = std.smoothstep(reach, reach * 0.12, r + (0.62 - feather) * 0.24 * frost);
+    const rimmed = std.smoothstep(-0.075 * frost, 0, out + (feather - 0.72) * 0.11) * std.smoothstep(0.1, -0.28, q.y);
+    const crystal = 0.45 + 0.9 * sample(d.vec3f(q * 19, 0.8)).y;
+    const ice = std.saturate((grown + rimmed * 0.7) * crystal) * std.saturate(frost * 3);
+    added += (sky * 0.85 + sun * (0.02 + 0.09 * near)) * (ice * 0.62);
+    let kept = 1 - ice * 0.72;
+
+    const hole = std.length(q - d.vec2f(0, HOLE));
+    const ring = std.smoothstep(0.0022, 0.0008, std.abs(hole - 0.0042));
+    const dot = std.smoothstep(0.0042, 0.0032, hole);
+    kept *= 1 - dot * 0.75;
+    added += (sky * 0.6 + sun * (0.12 * near)) * ring;
+    return d.vec4f(added, kept);
+  };
+}

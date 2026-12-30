@@ -1,0 +1,256 @@
+import {
+  bloom,
+  cameras,
+  finish,
+  post,
+  targets,
+  text,
+  tone,
+  type Baked,
+  type Frame,
+  type Scope,
+  type Surface,
+} from '@typegpu/kit';
+import { d, std } from 'typegpu';
+import { mat4 } from 'wgpu-matrix';
+import type { Settings } from '../settings.ts';
+import { createAtmosphere, WINDOWS } from './atmosphere.ts';
+import { createRoom } from './cabin.ts';
+import { createFittings } from './fittings.ts';
+import { createFlight, xOf } from './flight.ts';
+import { createPicture } from './picture.ts';
+import { createShades } from './shades.ts';
+import { createSigns } from './signs.ts';
+import { createTouch } from './touch.ts';
+import { createMeter, DAWN, OFFERS, STORM, sunOf } from './views.ts';
+import { createWeather } from './weather.ts';
+
+const HDR = 'rgba16float';
+const LDR = 'rgba8unorm';
+/** Vertical field of view in radians: a long-ish lens, as product shots use. */
+const FOV = 0.56;
+/** Kilometres a second past the clouds, faster than life so they move. */
+const SPEED = 0.9;
+/** Where the guest sits each time the shade opens: out on the wing, near, and at the glass. */
+const SEATS = [
+  { seat: [0.62, -0.42, -5], size: 1.15 },
+  { seat: [0.2, -0.36, -1.9], size: 0.95 },
+  { seat: [0.01, -0.1, -0.5], size: 0.62 },
+] as const;
+
+export interface SceneOptions {
+  /** The signs' font. */
+  readonly font: Baked;
+}
+
+/** A cabin wall whose windows are for sale, each with an atmosphere of its own behind the shade. */
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
+  const screen = targets.create(root, surface, {
+    clouds: { format: HDR, sampled: true, scale: 0.5 },
+    hdr: { format: HDR, sampled: true },
+    ldr: { format: LDR, sampled: true },
+  });
+  const values = {
+    /** Hours the suns are moved by. */
+    sun: 0,
+    lamps: 0.5,
+    haze: 1,
+    frost: 0.6,
+    sound: true,
+  };
+
+  const camera = cameras.custom(root);
+  const air = createAtmosphere(root);
+  const meter = createMeter(root, air);
+  const weather = createWeather(root, air);
+  const signs = createSigns(root, text.font(root, options.font));
+  const room = createRoom(root, meter, signs, weather.sample);
+  const fittings = createFittings(root);
+  const linear = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+  const picture = createPicture(root, {
+    air,
+    meter,
+    weather,
+    room,
+    fittings,
+    camera,
+    format: HDR,
+    clouds: (uv) => {
+      'use gpu';
+      return std.textureSampleLevel(screen.clouds.$, linear.$, uv, 0);
+    },
+    shared: [screen.clouds, signs.ink],
+  });
+
+  const shades = createShades(() => {});
+  const flight = createFlight(shades, { chime() {} });
+  const touch = createTouch({
+    camera,
+    shades,
+    flight,
+    aspect: () => surface.width / surface.height,
+  });
+
+  const glow = bloom.create(root, { source: screen.hdr, settings: { threshold: 1.1, knee: 0.6 } });
+  const final = finish.create(root, {
+    format: LDR,
+    source: screen.hdr,
+    glow,
+    tone: tone.agx,
+    settings: { vignette: 0.32, glowIntensity: 0.16 },
+  });
+  const smoothed = post.fxaa(root, { format: surface.format, source: screen.ldr });
+  await root.compile();
+
+  const projection = mat4.create();
+  const look = mat4.create();
+  const aim = () => {
+    const { shot } = flight;
+    const away = shot.height / (2 * Math.tan(FOV / 2));
+    mat4.perspective(FOV, surface.width / surface.height, 0.05, 60, projection);
+    mat4.lookAt(
+      [shot.x - Math.sin(shot.yaw) * away, shot.y - 0.02, Math.cos(shot.yaw) * away],
+      [shot.x, shot.y, 0],
+      [0, 1, 0],
+      look,
+    );
+    camera.write(look, projection);
+  };
+
+  let flown = 0;
+  let baked = false;
+  let sunsMoved = true;
+  let strike = 0;
+  let nextStrike = 0.6;
+  /** What the eye has grown used to. */
+  let used = 0.1;
+
+  /** Lightning comes in stutters; `strike` is the time since the last one began. */
+  const lightning = (dt: number) => {
+    strike += dt;
+    if (strike > nextStrike) {
+      strike = 0;
+      nextStrike = 1.3 + ((flown * 7.13) % 1) * 2.2;
+    }
+    const beat = (at: number, size: number) => size * Math.exp(-Math.max(strike - at, 0) * 13) * (strike >= at ? 1 : 0);
+    return Math.min(beat(0, 1) + beat(0.13, 0.7) + beat(0.31, 0.9), 1.2);
+  };
+
+  const writeViews = (dt: number) => {
+    const roll = flight.roll.value;
+    const heading = flight.heading.value;
+    const [cr, sr, ch, sh] = [Math.cos(roll), Math.sin(roll), Math.cos(heading), Math.sin(heading)];
+    // The plane rolls about the cabin's length, then turns about up
+    const right = d.vec3f(ch, 0, -sh);
+    const up = d.vec3f(sh * sr, cr, ch * sr);
+    const back = d.vec3f(sh * cr, -sr, ch * cr);
+    const flash = lightning(dt);
+    meter.views.write(
+      OFFERS.map((offer, i) => {
+        const sun = sunOf(offer.height + values.sun * 9, offer.azimuth);
+        const dot = (a: d.v3f) => a.x * sun[0] + a.y * sun[1] + a.z * sun[2];
+        return {
+          right,
+          up,
+          back,
+          edge: shades.all[i]!.edge,
+          key: offer.key,
+          flash: i === STORM ? flash : 0,
+          sun,
+          sunIn: [dot(right), dot(up), dot(back)] as const,
+          x: xOf(i) + flight.slide.value,
+          haze: offer.haze,
+          glow: offer.glow,
+          pad: 0,
+          deck: offer.deck,
+          travel: [flown + i * 31, i * 17] as const,
+          pad2: [0, 0] as const,
+        };
+      }),
+    );
+  };
+
+  const settings: Settings<typeof values> = {
+    values,
+    knobs: {
+      sun: { label: 'sun', min: -1, max: 2, step: 0.01 },
+      lamps: { label: 'cabin lights', min: 0, max: 1.5, step: 0.01 },
+      haze: { label: 'cabin haze', min: 0, max: 3, step: 0.01 },
+      frost: { min: 0, max: 1.6, step: 0.01 },
+      sound: {},
+    },
+    write() {
+      sunsMoved = true;
+    },
+  };
+
+  return {
+    settings,
+    pointing: touch.pointing,
+
+    frame(frame: Frame) {
+      const { dt } = frame;
+      touch.update(dt);
+      shades.update(dt);
+      flight.update(dt, surface);
+      flown += dt * SPEED;
+      aim();
+      writeViews(dt);
+
+      const seat = SEATS[flight.stage]!;
+      const t = flight.time;
+      fittings.guest.write({
+        seat: seat.seat,
+        size: seat.size,
+        gaze: touch.gaze(),
+        blink: Math.max(0, 1 - Math.abs((t % 3.7) - 3.55) * 12),
+        wave: flight.stage === 0 ? 0.5 - 0.5 * Math.cos(Math.min((t % 6) * 1.5, Math.PI * 2)) : 0.9,
+        swing: Math.sin(t * 9),
+        fan: -t * 9,
+      });
+      room.cabin.write({
+        slide: flight.slide.value,
+        signX: flight.shot.x,
+        lamps: values.lamps,
+        time: t,
+        frost: values.frost,
+        haze: values.haze,
+        sold: flight.sold,
+        blink: flight.blink,
+      });
+      signs.say(flight.words);
+      for (let i = 0; i < WINDOWS; i++) signs.price(i, `€${flight.price(i)}`);
+      signs.record(frame);
+
+      // The eye opens in the dark and closes a moment after the gold comes in
+      let bright = 0.16;
+      for (let i = 0; i < WINDOWS; i++) bright += shades.openness(i) * OFFERS[i]!.key * (i === DAWN ? 0.7 : 0.35);
+      used += (bright - used) * (1 - Math.exp(-dt * (bright > used ? 1.7 : 1.1)));
+      final.settings.patch({ exposure: 1.35 / Math.pow(used / 0.16, 0.42) });
+
+      const compute = frame.encoder.beginComputePass();
+      if (!baked) {
+        air.bake(compute);
+        weather.bake(compute);
+        baked = true;
+      }
+      if (sunsMoved) {
+        air.airs.write(OFFERS.map((o) => ({ sun: sunOf(o.height + values.sun * 9, 0)[1], haze: o.haze })));
+        air.record(compute);
+        sunsMoved = false;
+      }
+      meter.record(compute);
+      compute.end();
+
+      const low = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.clouds.view } });
+      picture.drawClouds(low);
+      low.end();
+      const main = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
+      picture.drawCabin(main);
+      main.end();
+      glow.record(frame);
+      final.record(frame, screen.ldr);
+      smoothed.record(frame, surface.view(frame));
+    },
+  };
+}

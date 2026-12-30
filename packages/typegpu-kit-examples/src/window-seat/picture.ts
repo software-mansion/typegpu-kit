@@ -1,0 +1,191 @@
+import { bindings, cameras, skies } from '@typegpu/kit';
+import { common, d, std, tgpu, type TgpuRenderCommands, type TgpuRoot } from 'typegpu';
+import { CRUISE, EARTH, WINDOWS, toSphere, type Atmosphere } from './atmosphere.ts';
+import { cellOf, opening, PANE, PITCH, type Room } from './cabin.ts';
+import type { Fittings } from './fittings.ts';
+import { createGlass } from './glass.ts';
+import { AURORA, outOf, STORM, type Light, type Meter, type View } from './views.ts';
+import type { Weather } from './weather.ts';
+
+const EYE = EARTH + CRUISE;
+/** Radius of the sun's disc in radians: three and a half times life, as a long lens shows it. */
+const DISC = 0.0165;
+/** How much of its height the air's bending leaves a sun on the horizon. */
+const SQUASH = 0.78;
+const PI = Math.PI;
+
+export interface PictureOptions {
+  readonly air: Atmosphere;
+  readonly meter: Meter;
+  readonly weather: Weather;
+  readonly room: Room;
+  readonly fittings: Fittings;
+  readonly camera: cameras.CustomCamera;
+  readonly format: GPUTextureFormat;
+  /** `'use gpu'`: the weather's own picture, drawn smaller, at 0 to 1 over the screen. */
+  readonly clouds: (uv: d.v2f) => d.v4f;
+  /** The targets `clouds` and the room's signs read. */
+  readonly shared: readonly bindings.Shareable[];
+}
+
+/** Draws the clouds at their own size, then the cabin and everything through its windows. */
+export function createPicture(root: TgpuRoot, options: PictureOptions) {
+  const { air, meter, weather, room, fittings, camera, format, clouds } = options;
+  const { views, lights } = meter;
+  const glass = createGlass({ sample: weather.sample });
+  const starAt = skies.stars({ cells: 150, chance: 0.2, size: 0.62 });
+
+  const rayAt = (uv: d.v2f) => {
+    'use gpu';
+    return cameras.rayOf(cameras.current.$, d.vec2f(uv.x * 2 - 1, 1 - uv.y * 2));
+  };
+
+  const drawClouds = tgpu.fragmentFn({
+    in: { uv: d.vec2f, at: d.builtin.position },
+    out: d.vec4f,
+  })(({ uv, at }) => {
+    'use gpu';
+    const ray = rayAt(uv);
+    const p = ray.origin + ray.direction * ((PANE - ray.origin.z) / ray.direction.z);
+    const along = p.x - room.cabin.$.slide;
+    const index = cellOf(along);
+    if (index < 0 || index >= WINDOWS || ray.direction.z > -0.01) return d.vec4f(0, 0, 0, 1);
+    const q = d.vec2f(along - PITCH * (std.floor(along / PITCH) + 0.5), p.y);
+    const view = views.$[index];
+    if (opening(q) > 0.03 || q.y > view.edge + 0.03) return d.vec4f(0, 0, 0, 1);
+    // Interleaved gradient noise spreads the steps' banding over neighbouring pixels
+    const jitter = std.fract(52.9829189 * std.fract(std.dot(at.xy, d.vec2f(0.06711056, 0.00583715))));
+    const dir = std.normalize(outOf(view, ray.direction));
+    return weather.seen(index, view, lights.$[index], dir, room.cabin.$.time, jitter);
+  });
+
+  /** The sea under the haze, with the sun's path on it, or a country's lamps at night. */
+  const ground = (index: number, view: d.Infer<typeof View>, light: d.Infer<typeof Light>, dir: d.v3f, t: number) => {
+    'use gpu';
+    const at = d.vec3f(0, EYE, 0) + dir * t;
+    const up = std.normalize(at);
+    const flat = at.xz + view.travel;
+    const slant = std.saturate(std.dot(up, dir * -1));
+    const through = air.transmittance(d.f32(EARTH), std.max(slant, 0.002));
+    const beyond = air.transmittance(d.f32(EYE), std.max(-dir.y, 0.0));
+    const clear = std.saturate(through / std.max(beyond, d.vec3f(1e-3)));
+    if (index === AURORA) {
+      const towns = std.smoothstep(0.5, 0.74, weather.sample(d.vec3f(flat.x, 5, flat.y) / 210).z);
+      const spots = weather.sample(d.vec3f(flat.x, 2, flat.y) / 26).w;
+      const near = weather.sample(d.vec3f(flat.y, 8, flat.x) / 9).w;
+      const roads = std.smoothstep(0.02, 0, std.abs(weather.sample(d.vec3f(flat.x, 31, flat.y) / 120).z - 0.5));
+      const lamps = std.pow(spots, 5) * 5 * near + std.smoothstep(0.76, 0.95, near) * 2 * (0.1 + towns) + roads * near * 0.9;
+      const warm = std.mix(d.vec3f(1, 0.5, 0.16), d.vec3f(1, 0.82, 0.55), spots);
+      return warm * (lamps * (0.05 + towns) * 1.25) * std.exp(-t * 0.0045);
+    }
+    const chop = weather.sample(d.vec3f(flat.x, 3, flat.y) / 7).w - 0.5;
+    const half = std.normalize(view.sun - dir);
+    const tilt = std.max(std.dot(half, up), 1e-3);
+    const slope = (1 - tilt * tilt) / (tilt * tilt);
+    const rough = 0.012 + chop * 0.012;
+    const spread = std.exp(-slope / std.max(rough, 0.002)) / (PI * 0.012);
+    const fresnel = 0.02 + 0.98 * std.pow(1 - std.saturate(std.dot(half, dir * -1)), 5);
+    const mu = std.dot(up, view.sun);
+    const sun = air.sunlight(d.f32(EARTH) + 0.05, mu) * light.exposure;
+    const path = sun * std.min((spread * fresnel) / (4 * std.max(slant, 0.05)), 5) * 0.6;
+    const mirrored = std.normalize(std.reflect(dir, up) + d.vec3f(0, 0.12, 0));
+    const sky = air.skyAt(index, mirrored, view.sun) * light.exposure;
+    const sheen = 0.02 + 0.6 * std.pow(1 - slant, 5);
+    const deep = d.vec3f(0.006, 0.026, 0.045) * (sun * std.max(mu, 0) + light.top * 1.2);
+    return (path + sky * sheen + deep * (1 + chop * 0.3)) * clear;
+  };
+
+  /** Everything beyond the glass of window `index` along the cabin direction `ray`. */
+  const outside = (index: number, uv: d.v2f, from: d.v3f, ray: d.v3f, star: d.v4f) => {
+    'use gpu';
+    const view = views.$[index];
+    const light = lights.$[index];
+    const dir = std.normalize(outOf(view, ray));
+    let color = air.skyAt(index, dir, view.sun) * light.exposure;
+    const t = toSphere(d.f32(EYE), dir.y, d.f32(EARTH));
+    if (t > 0) {
+      color += ground(index, view, light, dir, t);
+    } else {
+      const dark = std.saturate(1 - std.dot(color, d.vec3f(1.4)));
+      color += star.xyz * (star.w * dark * dark * std.smoothstep(-0.03, 0.12, dir.y) * 1.3);
+      // Airglow: a thin green shell over the night's horizon
+      color += view.glow * (light.exposure * (0.25 + 1.1 * std.exp(-std.abs(dir.y - 0.02) * 24)));
+      const side = std.normalize(std.cross(view.sun, d.vec3f(0, 1, 0)));
+      const lift = std.cross(side, view.sun);
+      const low = std.smoothstep(0.1, -0.02, view.sun.y);
+      const off = d.vec2f(std.dot(dir, side), std.dot(dir, lift) / std.mix(1, SQUASH, low));
+      const r = std.length(off) / DISC;
+      if (std.dot(dir, view.sun) > 0 && r < 1.1) {
+        const limb = std.sqrt(std.max(1 - r * r, 0));
+        const shown = air.transmittance(d.f32(EYE), dir.y) * light.exposure;
+        color += shown * ((0.45 + 0.55 * limb) * 9 * std.smoothstep(1.03, 0.97, r));
+      }
+    }
+    // Forward haze round the sun, wider than the tables resolve
+    const near = std.saturate(std.dot(dir, view.sun));
+    color += light.sun * (0.05 * std.pow(near, 180) + 0.012 * std.pow(near, 24)) * std.smoothstep(-0.09, -0.04, dir.y);
+    const cloud = clouds(uv);
+    color = color * cloud.w + cloud.xyz;
+    if (index === STORM) color += d.vec3f(0.4, 0.46, 0.75) * (view.flash * 0.16);
+    const bolted = fittings.seen(index, view, light, from, ray);
+    return std.mix(color, bolted.xyz, bolted.w);
+  };
+
+  const drawCabin = tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })(({ uv }) => {
+    'use gpu';
+    const ray = rayAt(uv);
+    const p = ray.origin + ray.direction * ((PANE - ray.origin.z) / ray.direction.z);
+    const along = p.x - room.cabin.$.slide;
+    const index = std.clamp(cellOf(along), 0, WINDOWS - 1);
+    // Stars read derivatives, so find them before any branch
+    const star = starAt(std.normalize(outOf(views.$[AURORA], ray.direction)));
+    const tint = std.mix(d.vec3f(1, 0.78, 0.58), d.vec3f(0.7, 0.82, 1), star.seed.y);
+    const starlight = d.vec4f(tint * (0.1 + 2.4 * std.pow(star.seed.x, 7)), star.disc);
+
+    const hit = room.trace(ray.origin, ray.direction);
+    let color = d.vec3f();
+    if (hit.y > 0.5) {
+      color = room.shade(d.u32(hit.y), ray.origin + ray.direction * hit.x, ray.direction);
+    } else {
+      const view = views.$[index];
+      const light = lights.$[index];
+      const q = d.vec2f(p.x - view.x, p.y);
+      const spot = std.select(
+        d.vec2f(9),
+        ray.origin.xy - view.sunIn.xy * ((ray.origin.z - PANE) / view.sunIn.z) - d.vec2f(view.x, 0),
+        view.sunIn.z < -0.03,
+      );
+      const pane = glass(q, spot, light.sun, light.sky, room.cabin.$.frost, opening(q));
+      color = outside(index, uv, d.vec3f(q, PANE), ray.direction, starlight) * pane.w + pane.xyz;
+      // The gap between the sheets darkens the view at its edge
+      color *= std.mix(0.35, 1, std.smoothstep(0.002, -0.022, std.max(opening(q), q.y - view.edge)));
+    }
+    color += room.shafts(ray.origin, ray.direction, hit.x);
+    return d.vec4f(color, 1);
+  });
+
+  const fill = root.pipe(camera.inject());
+  const cloudPipeline = fill.createRenderPipeline({
+    vertex: common.fullScreenTriangle,
+    fragment: drawClouds,
+    targets: { format },
+  });
+  const shared = bindings.share(root, options.shared);
+  const cabinPipeline = fill.pipe(shared.inject()).createRenderPipeline({
+    vertex: common.fullScreenTriangle,
+    fragment: drawCabin,
+    targets: { format },
+  });
+
+  return {
+    drawClouds(pass: TgpuRenderCommands) {
+      pass.setPipeline(cloudPipeline);
+      pass.draw(3);
+    },
+    drawCabin(pass: TgpuRenderCommands) {
+      pass.setPipeline(cabinPipeline);
+      shared.bind(pass);
+      pass.draw(3);
+    },
+  };
+}

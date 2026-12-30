@@ -52,6 +52,7 @@ import sphSculpt from './sph-sculpt/meta.json';
 import { ui as sphSculptUi } from './sph-sculpt/ui.ts';
 import spider from './spider/meta.json';
 import stampede from './stampede/meta.json';
+import windowSeat from './window-seat/meta.json';
 import starMap from './star-map/meta.json';
 import surveyModel from './survey-model/meta.json';
 
@@ -246,6 +247,9 @@ const list: Example[] = [
   }),
   example('star-map', starMap, () => import('./star-map/scene.ts'), {
     assets: () => import('./star-map/assets.ts'),
+  }),
+  example('window-seat', windowSeat, () => import('./window-seat/scene.ts'), {
+    assets: () => import('./window-seat/assets.ts'),
   }),
   example('survey-model', surveyModel, () => import('./survey-model/scene.ts')),
   example('open-roads', openRoads, () => import('./open-roads/scene.ts'), {
