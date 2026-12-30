@@ -21,7 +21,7 @@ const SIZE = { width: 160, height: 100 };
 const GPU = 'apple metal-3';
 
 /** Kernels race for the order of neighbours in these, so their runs drift apart. */
-const drifting = ['fishtank', 'open-roads', 'slime-mould', 'stampede'];
+const drifting = ['fishtank', 'ghost-fit', 'open-roads', 'slime-mould', 'stampede'];
 /** Streams captures that are not in the repository. */
 const offline = 'splat-world';
 
