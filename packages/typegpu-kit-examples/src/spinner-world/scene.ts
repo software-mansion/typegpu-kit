@@ -204,7 +204,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       shown.write({
         half: d.vec2f(...way.half),
         span: d.vec2f(...way.span),
-        rows: screen.height,
+        rows: screen.page.output.props.size[1] ?? 1,
         tap: pose.tap,
         parted: pose.parted,
       });

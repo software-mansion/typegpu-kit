@@ -66,6 +66,8 @@ exports[`sph-sculpt > compiles while loading, creates nothing and submits once i
 
 exports[`spider > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `15`;
 
+exports[`spinner-world > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `17`;
+
 exports[`splat-world > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `17`;
 
 exports[`stampede > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `49`;

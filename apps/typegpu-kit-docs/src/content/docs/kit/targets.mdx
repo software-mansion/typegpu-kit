@@ -9,6 +9,7 @@ import Deep from '../../../components/site/Deep.astro';
 import Hidden from '../../../components/album/Hidden.astro';
 import Module from '../../../components/site/Module.astro';
 import Rules from '../../../components/site/Rules.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import TargetsResize from '../../../components/viz/TargetsResize.astro';
 import { Aside } from '@astrojs/starlight/components';
 
@@ -67,6 +68,15 @@ Spread a preset to change it, such as `{ ...targets.HDR, scale: 0.5 }` for a hal
 | `storage`   | `false`                                  | Also bindable as a storage texture, in a format TypeGPU binds as one, such as `rgba16float`.                                                             |
 | `transient` | `true` when multisampled and not sampled | Cleared and discarded in each pass. Memoryless where the browser has `GPUTextureUsage.TRANSIENT_ATTACHMENT`, and a plain attachment elsewhere.           |
 | `layers`    | none                                     | Layers of a 2D array texture, one sample and one mip each. `screen.name.layers[k]` views layer `k`. [Passes](/kit/passes/#layers) draw a pass into each. |
+
+<Hidden card="spinner-world">
+  <ExampleFigure
+    example="spinner-world"
+    controls={['speed', 'air']}
+    says="The page with the spinner is a target of its own, with `sampled`, `storage` and seven `mips`. The phone in the scene samples it, reading a smaller level the farther away it is, until the screen fills the picture and the page takes over."
+    caption="Wait for the phone. The page it shows is a second target with mips, so it stays smooth while it is small."
+  />
+</Hidden>
 
 To smooth edges with multisampling, draw into [transient](#transient-targets) targets of four samples and [resolve](/kit/passes/#setting-up-a-pass) the colour into a single-sample one:
 

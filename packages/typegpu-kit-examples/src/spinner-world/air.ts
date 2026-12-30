@@ -128,7 +128,8 @@ export function createAir(root: TgpuRoot, amounts: d.InferInput<typeof Air>) {
     const h = std.max(height, 0);
     const rayleigh = RAYLEIGH * (air.$.rayleigh * std.exp(-h / RAYLEIGH_HEIGHT));
     const mie = MIE * air.$.haze * std.exp(-h / MIE_HEIGHT);
-    const ozone = OZONE * (air.$.rayleigh * std.saturate(1 - std.abs(h - OZONE_CENTER) / OZONE_WIDTH));
+    const ozone =
+      OZONE * (air.$.rayleigh * std.saturate(1 - std.abs(h - OZONE_CENTER) / OZONE_WIDTH));
     return Medium({ rayleigh, mie, extinction: rayleigh + mie * MIE_LOSS + ozone });
   };
 
@@ -269,7 +270,10 @@ export function createAir(root: TgpuRoot, amounts: d.InferInput<typeof Air>) {
           const height = heightOf(p);
           const medium = mediumAt(height);
           const kept = std.exp(medium.extinction * -step);
-          const share = through * (medium.rayleigh + medium.mie) * ((1 - kept) / std.max(medium.extinction, d.vec3f(1e-8)));
+          const share =
+            through *
+            (medium.rayleigh + medium.mie) *
+            ((1 - kept) / std.max(medium.extinction, d.vec3f(1e-8)));
           light += share * sunlight(height, std.dot(upAt(p), sun)) * (1 / (4 * Math.PI));
           again += share;
           through *= kept;
@@ -277,7 +281,11 @@ export function createAir(root: TgpuRoot, amounts: d.InferInput<typeof Air>) {
       }
     }
     const samples = SPHERE * SPHERE;
-    std.textureStore(bounced.into.$, gid.xy, d.vec4f((light / samples) / (d.vec3f(1) - again / samples), 1));
+    std.textureStore(
+      bounced.into.$,
+      gid.xy,
+      d.vec4f(light / samples / (d.vec3f(1) - again / samples), 1),
+    );
   });
 
   const passingPipeline = root.createComputePipeline({ compute: bakePassing });
@@ -299,9 +307,7 @@ export function createAir(root: TgpuRoot, amounts: d.InferInput<typeof Air>) {
     },
     /** Records both tables, which last until the air changes. */
     bake(pass: TgpuComputePass) {
-      passingPipeline
-        .with(pass)
-        .dispatchWorkgroups(TRANSMITTANCE.x / TILE, TRANSMITTANCE.y / TILE);
+      passingPipeline.with(pass).dispatchWorkgroups(TRANSMITTANCE.x / TILE, TRANSMITTANCE.y / TILE);
       bouncedPipeline.with(pass).dispatchWorkgroups(MULTIPLE / TILE, MULTIPLE / TILE);
     },
   };

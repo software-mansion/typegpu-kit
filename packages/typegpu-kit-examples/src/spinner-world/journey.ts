@@ -70,46 +70,143 @@ const through = (keys: readonly Key[]) => {
 };
 
 /** How much of the way out to the planet's axis the eye still stands. */
-const axis = through([[0, 1], [1.2, 1], [2.6, 0.82], [3.8, 0.4], [5, 0.06], [5.8, 0]]);
+const axis = through([
+  [0, 1],
+  [1.2, 1],
+  [2.6, 0.82],
+  [3.8, 0.4],
+  [5, 0.06],
+  [5.8, 0],
+]);
 /** Full angle of the lens over its short side. */
-const lens = through([[0, Math.log(0.1)], [0.6, Math.log(0.105)], [3.6, Math.log(0.8)], [5, Math.log(0.86)]]);
+const lens = through([
+  [0, Math.log(0.1)],
+  [0.6, Math.log(0.105)],
+  [3.6, Math.log(0.8)],
+  [5, Math.log(0.86)],
+]);
 /** Where the eye stands around the phone. */
 const pitch = through([
-  [0, BENCH], [3.8, BENCH], [5.1, 0.22], [5.8, 0.23], [6.4, 0.17], [7, 0.13], [7.7, 0.13], [8.8, 0.32],
-  [9.8, 0.5], [10.7, PHONE.pitch],
+  [0, BENCH],
+  [3.8, BENCH],
+  [5.1, 0.22],
+  [5.8, 0.23],
+  [6.4, 0.17],
+  [7, 0.13],
+  [7.7, 0.13],
+  [8.8, 0.32],
+  [9.8, 0.5],
+  [10.7, PHONE.pitch],
 ]);
 /** Where the planet's edge ahead stands in the picture, in half pictures above its middle. */
 const edge = through([
-  [0, RING], [0.6, RING * 1.09], [1.6, 0.41], [2.6, 0.5], [3.8, 0.42], [5.4, 0.3], [7.4, 0.3],
+  [0, RING],
+  [0.6, RING * 1.09],
+  [1.6, 0.41],
+  [2.6, 0.5],
+  [3.8, 0.42],
+  [5.4, 0.3],
+  [7.4, 0.3],
 ]);
 /** How far the eye has turned from that edge to the phone. */
-const turned = through([[6.3, 0], [8.4, 1]]);
+const turned = through([
+  [6.3, 0],
+  [8.4, 1],
+]);
 /** Stops of exposure. */
 const stops = through([
-  [0, 6.9], [0.5, 6.7], [1.4, 3.9], [2.4, 3.2], [3.6, 4.6], [4.4, 4.6], [5.2, 3.5], [6.4, 3.5], [7.6, 3.75],
+  [0, 6.9],
+  [0.5, 6.7],
+  [1.4, 3.9],
+  [2.4, 3.2],
+  [3.6, 4.6],
+  [4.4, 4.6],
+  [5.2, 3.5],
+  [6.4, 3.5],
+  [7.6, 3.75],
 ]);
 /** How far the sun stands from the ring's axis: a wide angle darkens the spinner's tail. */
-const tilt = through([[0, 0.3], [0.4, 0.33], [1.4, 0.72], [2.2, 0.68], [3.5, 0.33], [7.6, 0.294]]);
+const tilt = through([
+  [0, 0.3],
+  [0.4, 0.33],
+  [1.4, 0.72],
+  [2.2, 0.68],
+  [3.5, 0.33],
+  [7.6, 0.294],
+]);
 /** Brightness of the sun's own disc, and how much of its light blooms in the lens. */
-const glare = through([[3, 0], [3.6, 3], [5, 5], [6, 12], [7.4, 30]]);
-const glow = through([[0.35, 0], [1.6, 0.1], [10, 0.1], [11, 0]]);
-const grounded = through([[4.6, 0], [6.2, 1], [10.6, 1], [11.2, 0]]);
+const glare = through([
+  [3, 0],
+  [3.6, 3],
+  [5, 5],
+  [6, 12],
+  [7.4, 30],
+]);
+const glow = through([
+  [0.35, 0],
+  [1.6, 0.1],
+  [10, 0.1],
+  [11, 0],
+]);
+const grounded = through([
+  [4.6, 0],
+  [6.2, 1],
+  [10.6, 1],
+  [11.2, 0],
+]);
 /** Night's own light: airglow, stars and cities. */
-const track = through([[0, 0.00032], [0.6, 0.00028], [1.8, 0.0008], [4, 0.0005], [6, 0.0001], [7, 0]]);
-const stars = through([[0.4, 0], [1.8, 0.2], [4.2, 0.3], [5.1, 0.06], [7, 0.03]]);
-const cities = through([[0.3, 0], [1.5, 0.2], [2.6, 0.6], [3.6, 0.45], [5, 0.4], [6.4, 0.1]]);
+const track = through([
+  [0, 0.00032],
+  [0.6, 0.00028],
+  [1.8, 0.0008],
+  [4, 0.0005],
+  [6, 0.0001],
+  [7, 0],
+]);
+const stars = through([
+  [0.4, 0],
+  [1.8, 0.2],
+  [4.2, 0.3],
+  [5.1, 0.06],
+  [7, 0.03],
+]);
+const cities = through([
+  [0.3, 0],
+  [1.5, 0.2],
+  [2.6, 0.6],
+  [3.6, 0.45],
+  [5, 0.4],
+  [6.4, 0.1],
+]);
 /** How much weather there is: a page has none. */
-const weather = through([[0.4, 0], [1.6, 1]]);
+const weather = through([
+  [0.4, 0],
+  [1.6, 1],
+]);
 /** How much colour shows: a page is grey, its spinner too. */
-const tint = through([[0.25, 0], [1.3, 1]]);
+const tint = through([
+  [0.25, 0],
+  [1.3, 1],
+]);
 /** The page's grey behind the spinner. */
-const page = through([[0, 0.02], [0.4, 0.016], [1.5, 0]]);
+const page = through([
+  [0, 0.02],
+  [0.4, 0.016],
+  [1.5, 0],
+]);
 
 /** How far a thumb is down on the glass, and how far both have left it. */
 const tap = through([
-  [TAP - 0.62, 0], [TAP - 0.44, 1], [TAP - 0.24, 0.25], [TAP, 1], [TAP + 0.3, 0],
+  [TAP - 0.62, 0],
+  [TAP - 0.44, 1],
+  [TAP - 0.24, 0.25],
+  [TAP, 1],
+  [TAP + 0.3, 0],
 ]);
-const parted = through([[TAP + 0.4, 0], [TAP + 1.2, 1]]);
+const parted = through([
+  [TAP + 0.4, 0],
+  [TAP + 1.2, 1],
+]);
 
 const facing = (up: number, round: number): Vector => [
   Math.cos(up) * Math.sin(round),
@@ -137,15 +234,18 @@ export const turnAt = (t: number) => {
 };
 
 /** The unit vector to the sun at an angle around the ring, `from` radians off its axis. */
-export const sunAt = (turned: number, from: number): Vector => {
-  const u = Math.sin(from) * Math.cos(turned);
+export const sunAt = (angle: number, from: number): Vector => {
+  const u = Math.sin(from) * Math.cos(angle);
   const a = -Math.cos(from);
   return [
-    Math.sin(from) * Math.sin(turned),
+    Math.sin(from) * Math.sin(angle),
     a * Math.sin(BENCH) + u * Math.cos(BENCH),
     a * Math.cos(BENCH) - u * Math.sin(BENCH),
   ];
 };
+
+/** The planet's radius against the way left to the phone. */
+const size = (km: number) => RADIUS / km;
 
 /** Makes the way in for a picture `aspect` times as wide as high. */
 export function chart(aspect: number) {
@@ -156,11 +256,14 @@ export function chart(aspect: number) {
   // A narrow picture swings less far round, which keeps the sun in it
   const swing = 0.36 * Math.min(1, 0.2 + 0.6 * aspect);
   const yaw = through([
-    [5.8, 0], [7, swing * 0.3], [7.9, swing], [9, swing], [10.3, PHONE.yaw],
+    [5.8, 0],
+    [7, swing * 0.3],
+    [7.9, swing],
+    [9, swing],
+    [10.3, PHONE.yaw],
   ]);
   /** Kilometres from the phone where its screen just covers the picture. */
   const end = Math.min(width / aspect, height) / (2 * spread(TURN) * 1000) / 1.09;
-  const size = (km: number) => RADIUS / km;
   const reach = through(
     (
       [
@@ -188,8 +291,8 @@ export function chart(aspect: number) {
     const from = facing(pitch(t), yaw(t));
     // Off the axis, but never so far down that the planet is in the way
     const down = RADIUS * axis(t);
-    const height = from[1] * km + (km * km * (1 - from[1] ** 2)) / (2 * RADIUS);
-    const drop = down / (1 + (down / (0.62 * height)) ** 4) ** 0.25;
+    const above = from[1] * km + (km * km * (1 - from[1] ** 2)) / (2 * RADIUS);
+    const drop = down / (1 + (down / (0.62 * above)) ** 4) ** 0.25;
     const position: Vector = [
       from[0] * km + PHONE.middle[0] / 1000,
       from[1] * km + (BASE + PHONE.middle[1]) / 1000 - drop,
