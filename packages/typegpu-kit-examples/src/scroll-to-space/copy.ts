@@ -120,10 +120,12 @@ export function wordsOf(layout: Layout, sunny: boolean): Word[] {
     { align: 'center' },
   );
   page('Zero\npressure.', STOPS.frog, side, narrow ? -5.7 : -3.4, large, WHITE, { align });
+  // Clear of the evening sun, where there is room
+  const aside = narrow ? 0 : 2.1 * k;
   page(
     'You have reached the edge\nof our service area.',
     STOPS.edge,
-    0,
+    aside,
     1.15,
     large * (narrow ? 0.5 : 0.56),
     WHITE,
@@ -134,7 +136,7 @@ export function wordsOf(layout: Layout, sunny: boolean): Word[] {
   page(
     '- - - - - - - - - - - - - - - - - - - - - - -',
     STOPS.edge,
-    0,
+    aside,
     -0.9,
     narrow ? 0.42 : 0.9,
     d.vec3f(0.55, 0.66, 0.85),

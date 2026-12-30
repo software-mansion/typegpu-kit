@@ -1,6 +1,6 @@
 import { d } from 'typegpu';
 import type { Layout, Stirred } from './layout.ts';
-import { ease, heightAt, PAGE, shiftAt } from './page.ts';
+import { ease, heightAt, PAGE, shiftAt, STOPS } from './page.ts';
 import { ITEMS, type Items } from './props.ts';
 import type { Ride } from './ride.ts';
 import { THICK } from './slabs.ts';
@@ -59,7 +59,9 @@ export function placeCookie(
     const depth = -PAGE + NEARER;
     const goal = 0.4 + 0.5 * Math.sin(beside * 1.3) * (1 - aim);
     const y = ((shiftAt(at) + goal) * -depth) / PAGE;
-    const x = mix(home[0], 0.35 * Math.sin(beside * 1.9), join);
+    // On a tall page it keeps to the left of the frog
+    const past = narrow ? ease(1.7, 0.8, Math.abs(at - STOPS.frog + 0.2)) : 0;
+    const x = mix(home[0], 0.35 * Math.sin(beside * 1.9) - past * half * 0.3, join);
     cookie.position = d.vec3f(
       mix(x, milk.position.x, aim),
       mix(Math.min(home[1] + join * 1.5, y + 11), y, join),

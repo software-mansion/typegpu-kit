@@ -9,7 +9,7 @@ import { PATIENCE, type Ride } from './ride.ts';
 
 /** Seconds the show waits in the street before it presses, and at the top before it accepts. */
 const POISED = 0.55;
-const READ = 1.5;
+const READ = 2.3;
 /** Screens a wheel's notch of e^0.1 scrolls. */
 const WHEEL = 2.2;
 
@@ -28,6 +28,8 @@ export function createHands(stage: Stage, wake: () => void) {
   let grabbed: 'thumb' | 'page' | undefined;
   let last = 0;
   let wanted = 0;
+  /** Screens between the thumb's middle and the finger that holds it. */
+  let grip = 0;
 
   /** Where a point of the page is on the screen, 0 to 1. */
   const seen = (x: number, y: number, z: number) => {
@@ -73,15 +75,17 @@ export function createHands(stage: Stage, wake: () => void) {
         ride.hold();
         last = y;
         wanted = ride.at;
+        grip = grabbed === 'thumb' ? bar.grip(y, ride.at) : 0;
       }
-      if (grabbed === 'thumb') wanted = bar.scrolled(y);
+      if (grabbed === 'thumb') wanted = bar.scrolled(y, grip);
       else wanted = Math.min(Math.max(wanted + (y - last) * 1.35, 0), TALL);
       last = y;
       ride.move(wanted);
     },
     end() {
+      // A small move of the thumb is many screens, too many to throw the page by
+      ride.release(grabbed === 'page');
       grabbed = undefined;
-      ride.release();
     },
     zoom(by) {
       touch();

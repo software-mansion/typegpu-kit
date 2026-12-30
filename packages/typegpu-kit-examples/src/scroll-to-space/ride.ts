@@ -152,9 +152,11 @@ export function createRide(events: Events) {
       ride.enter('rest');
       ride.since = -wait;
     },
-    release() {
+    /** Lets go of the page, which keeps its momentum if it was `thrown`. */
+    release(thrown = true) {
       if (!ride.held) return;
       ride.held = false;
+      if (!thrown) ride.speed = 0;
       if (ride.mode === 'free' && ride.falling < 0) hang = HANG;
     },
     /** Pushes the page by screens, as a wheel does. */

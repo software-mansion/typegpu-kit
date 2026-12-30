@@ -84,3 +84,15 @@ test('a hand stops a fall, and the show waits for the hand to go', () => {
   pass(PATIENCE);
   expect(ride.playing).toBe(true);
 });
+
+test('a thumb let go does not throw the page', () => {
+  const { ride, pass } = riding();
+  ride.touch();
+  ride.hold();
+  ride.move(8);
+  pass(0.1);
+  const at = ride.at;
+  ride.release(false);
+  pass(0.3);
+  expect(ride.at).toBeCloseTo(at, 3);
+});

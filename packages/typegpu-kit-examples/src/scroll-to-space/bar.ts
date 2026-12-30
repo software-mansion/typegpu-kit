@@ -234,6 +234,8 @@ export function createBar(root: TgpuRoot, font: Font, surface: Surface) {
   };
   let written = ['', ''];
   let sized = 0;
+  /** Where the page was when the ruler's words were last put. */
+  let marked = -1;
   /** How far the read-out has grown, in twelfths. */
   let large = 0;
 
@@ -248,11 +250,17 @@ export function createBar(root: TgpuRoot, font: Font, surface: Surface) {
     grabs(x: number) {
       return x * surface.width > surface.width - (TRACK + 22) * state.scale;
     },
-    /** The screens scrolled where the thumb is dragged to `y`, 0 to 1. */
-    scrolled(y: number) {
+    /** Screens from the thumb of a page scrolled `at` to a finger at `y`, or 0 beside the thumb. */
+    grip(y: number, at: number) {
+      const { top, bottom } = spanOf();
+      const away = (y * surface.height) / state.scale - (bottom + (top - bottom) * (at / TALL));
+      return Math.abs(away) < THUMB / 2 + 4 ? (away / (top - bottom)) * TALL : 0;
+    },
+    /** The screens scrolled where the thumb is dragged to `y`, 0 to 1, held `grip` off its middle. */
+    scrolled(y: number, grip: number) {
       const { top, bottom } = spanOf();
       const at = (y * surface.height) / state.scale;
-      return Math.min(Math.max((bottom - at) / (bottom - top), 0), 1) * TALL;
+      return Math.min(Math.max(((bottom - at) / (bottom - top)) * TALL - grip, 0), TALL);
     },
     /** Puts everything in its place for a page scrolled `at` screens. */
     update(at: number, place: string, height: string) {
@@ -285,16 +293,19 @@ export function createBar(root: TgpuRoot, font: Font, surface: Surface) {
         marks.forEach(({ name }, k) => words.write(NAMED + k, name, { em: 13 * points }));
       }
       written = [place, height];
-      marks.forEach(({ stop }, k) => {
-        const line = (0.5 - stop + at) * surface.height;
-        const shown = line > (BAR + 12) * state.scale && line < surface.height + 20 ? 0.8 : 0;
-        words.labels.patch({
-          [NAMED + k]: {
-            position: [22 * state.scale + (44 * state.scale) / 2, line, 0],
+      if (fresh || marked !== at) {
+        marked = at;
+        const rows: Record<number, { position: d.v3f; color: d.v4f }> = {};
+        marks.forEach(({ stop }, k) => {
+          const line = (0.5 - stop + at) * surface.height;
+          const shown = line > (BAR + 12) * state.scale && line < surface.height + 20 ? 0.8 : 0;
+          rows[NAMED + k] = {
+            position: d.vec3f(44 * state.scale, line, 0),
             color: d.vec4f(1, 1, 1, shown),
-          },
+          };
         });
-      });
+        words.labels.patch(rows);
+      }
       words.labels.patch({
         [ADDRESS]: {
           position: [width / 2, (BAR / 2) * state.scale, 0],

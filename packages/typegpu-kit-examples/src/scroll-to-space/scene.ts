@@ -245,6 +245,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         stage.layout = layOut(aspect);
         words.write(wordsOf(stage.layout, sunny));
       }
+      // On a tall page they would stand behind the fire
+      words.veil(stage.layout.narrow ? ride.heat * ride.company : 0);
       place(items, stage.layout, ride, time, state);
       items.write();
 

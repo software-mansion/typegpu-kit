@@ -214,7 +214,7 @@ export function createClouds(root: TgpuRoot, air: Air, weather: Weather) {
         const dense = thickness(metres, height, footprint, systems, t);
         if (dense > 0.005 && close === 0) {
           // Goes back to where the cloud may begin, and looks closer
-          t -= step * 0.85;
+          t = std.max(t - step * 0.85, start * 1000);
           close = PATIENT;
           step = std.max(d.f32(CLOSE.least), t * CLOSE.share);
           t += step * offset;

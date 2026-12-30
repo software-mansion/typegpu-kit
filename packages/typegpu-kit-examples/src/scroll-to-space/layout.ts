@@ -127,7 +127,8 @@ export function place(items: Items, layout: Layout, ride: Ride, time: number, st
   const frog = put(
     ITEMS.frog,
     STOPS.frog,
-    narrow ? 0 : half * 0.42,
+    // A tall page makes room for the cookie
+    narrow ? 0.34 * half * ride.company : half * 0.42,
     (narrow ? 0.6 : 1.4) + 0.18 * Math.sin(time * 0.7),
     -PAGE + 0.5,
   );

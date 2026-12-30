@@ -72,8 +72,9 @@ const pad = (p: d.v3f) => {
 
 const cords = (p: d.v3f) => {
   'use gpu';
-  const q = d.vec3f(std.abs(p.x), p.y, std.abs(p.z));
-  return sdCapsule(q, d.vec3f(0.92, 0.12, 0.92), d.vec3f(0.1, 3.75, 0.1), 0.018);
+  // Two on each side, behind his eyes
+  const q = d.vec3f(std.abs(p.x), p.y, std.abs(p.z + 0.3));
+  return sdCapsule(q, d.vec3f(1.3, 0.1, 0.34), d.vec3f(0.3, 3.75, 0.1), 0.02);
 };
 
 export const frog: Look = {
