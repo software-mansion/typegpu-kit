@@ -13,6 +13,9 @@ export const CAPACITY = 1 << 16;
 
 /** The characters the old donut was shaded with, darkest first. */
 const RAMP = [...'.,-~:;=!*#$@'].map(glyphOf);
+/** Characters that fit nearly anywhere, and would read as an error. */
+const QUERY = glyphOf('?');
+const QUOTE = glyphOf('"');
 /** Lines of the terminal and characters in a line. */
 export const TERMINAL = { lines: 3, length: 44, left: 3, top: 1 };
 
@@ -44,13 +47,6 @@ export const Cell = d.struct({ glyph: d.u32, weight: d.f32, ink: d.u32, paper: d
 type Row = d.v4f;
 /** A value per region, a row of the cell in each vector. */
 const Shape = d.struct({ a: d.vec4f, b: d.vec4f, c: d.vec4f });
-
-/** Four numbers from 0 to 1 that a cell keeps. */
-const hash = (seed: number) => {
-  'use gpu';
-  const at = d.f32(seed % 4093);
-  return std.fract(std.sin(d.vec4f(at, at + 17.3, at + 41.7, at + 73.1) * 12.9898) * 437.58);
-};
 
 /** Regions' shares of each sample, twelve to a sample. */
 const shares = () => {
@@ -93,8 +89,11 @@ export function createFit(
     return Look(print.$.outside);
   };
 
-  /** The glyph whose coverage is nearest `wanted`. The one printed last frame has a small lead. */
-  const nearest = (wanted: d.InferGPU<typeof Shape>, last: number) => {
+  /**
+   * The glyph whose coverage is nearest `wanted`. The one printed last frame has a small lead, and
+   * each cell its own favourites, by `taste`, so an even surface is not rows of one character.
+   */
+  const nearest = (wanted: d.InferGPU<typeof Shape>, last: number, cell: number, taste: number) => {
     'use gpu';
     let best = d.u32(0);
     let error = d.f32(1e9);
@@ -103,8 +102,15 @@ export function createFit(
       const a = shape.a - wanted.a;
       const b = shape.b - wanted.b;
       const c = shape.c - wanted.c;
+      const dislike = d.f32((glyph * 193 + cell * 71) % 101) / 101;
+      const common = std.select(d.f32(0), d.f32(0.06), glyph === QUERY || glyph === QUOTE);
       const off =
-        std.dot(a, a) + std.dot(b, b) + std.dot(c, c) - std.select(0, 0.07, glyph === last);
+        std.dot(a, a) +
+        std.dot(b, b) +
+        std.dot(c, c) +
+        dislike * taste +
+        common -
+        std.select(0, 0.05, glyph === last);
       if (off < error) {
         error = off;
         best = glyph;
@@ -158,11 +164,14 @@ export function createFit(
       const first = d.vec2u(std.ceil(std.max(print.$.origin * -1, d.vec2f()) / print.$.cell));
       const line = gid.y - first.y - TERMINAL.top;
       const column = gid.x - first.x - TERMINAL.left;
-      if (solid > COUNT / 3) {
+      if (line < TERMINAL.lines && column < TERMINAL.length) {
+        glyph = terminal.$[line * TERMINAL.length + column];
+      }
+      if (glyph !== 0) {
+        vivid = 0;
+      } else if (solid > COUNT / 3) {
         const level = std.saturate(light / solid) * (RAMP.length - 0.01);
         glyph = RAMPS.$[d.u32(level)];
-      } else if (line < TERMINAL.lines && column < TERMINAL.length) {
-        glyph = terminal.$[line * TERMINAL.length + column];
       }
       // What pours in comes from the other side, in its own colour
       const inked = d.vec4f(std.mix(d.vec3f(0.9, 0.91, 0.88), mean / std.max(solid, 1), vivid), 1);
@@ -301,21 +310,16 @@ export function createFit(
     wanted.a = std.mix(flat + (wanted.a - 0.5) * lean, wanted.a, edge);
     wanted.b = std.mix(flat + (wanted.b - 0.5) * lean, wanted.b, edge);
     wanted.c = std.mix(flat + (wanted.c - 0.5) * lean, wanted.c, edge);
-    // A little of its own in every cell, so an even surface is not a row of one character
-    const own = (1 - edge) * 0.11;
-    wanted.a += (hash(index) - 0.5) * own;
-    wanted.b += (hash(index + 7919) - 0.5) * own;
-    wanted.c += (hash(index + 15485) - 0.5) * own;
     if (print.$.shape < 0.5) {
       const even = std.select(flat, solid / COUNT, silhouette);
       wanted = Shape({ a: d.vec4f(even), b: d.vec4f(even), c: d.vec4f(even) });
     }
 
-    let found = nearest(wanted, last);
+    let found = nearest(wanted, last, index, (1 - edge) * 0.16);
     if (edge > 0.5 && solid > COUNT * 0.55) {
       // The other way round, the page's own colour cutting into the donut's, when that fits better
       const inverse = Shape({ a: 1 - wanted.a, b: 1 - wanted.b, c: 1 - wanted.c });
-      const turned = nearest(inverse, last);
+      const turned = nearest(inverse, last, index, d.f32(0));
       if (turned.y < found.y * 0.75 && turned.x > 0) {
         found = d.vec2f(turned);
         const swap = d.vec4f(ink);
@@ -339,7 +343,6 @@ export function createFit(
     print,
     /** Reads a printed cell. */
     cells: cells.buffer.as('readonly'),
-    lookAt,
 
     /** Sets what the terminal says, a string per line. */
     say(lines: readonly string[]) {

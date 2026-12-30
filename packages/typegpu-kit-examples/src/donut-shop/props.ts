@@ -2,6 +2,7 @@
 // the planet it is delivered on
 
 import { quatn, vec3n } from 'wgpu-matrix';
+import { mix } from './cues.ts';
 import { ROUTE } from './donut.ts';
 import type { Solids } from './solids.ts';
 import { pointAt, toWorld, type Point, type Pose, type Turn } from './torus.ts';
@@ -10,7 +11,9 @@ const PINK: Point = [1, 0.36, 0.6];
 const ROSE: Point = [0.98, 0.32, 0.56];
 const CARD: Point = [1, 0.97, 0.9];
 const FOLD: Point = [0.97, 0.88, 0.78];
-const LINING: Point = [0.36, 0.78, 0.7];
+const LINING: Point = [0.14, 0.62, 0.6];
+const PAINT: Point = [0.2, 0.72, 0.78];
+const JACKET: Point = [1, 0.62, 0.12];
 const INK: Point = [0.27, 0.1, 0.2];
 
 /** The box round a donut of size 1: half its width and its height. */
@@ -85,59 +88,59 @@ export function placeBox(solids: Solids, place: Placed, walls: number, lid: numb
   }
 }
 
-/** The driver on a scooter with the box behind, riding along +x. `chew` opens the lid a little. */
-export function placeScooter(solids: Solids, place: Placed, seconds: number, chew: number) {
+/** The driver's meal: seconds a bite, bites until it is gone. */
+export const MEAL = { each: 0.33, bites: 3 };
+/** Where the driver's mouth is, in the scooter's space. */
+export const MOUTH: Point = [0.24, 0.92, 0.16];
+
+/**
+ * The driver on a scooter with the box behind, riding along +x, `seconds` into the order and `meal`
+ * seconds into eating it, below 0 before.
+ */
+export function placeScooter(solids: Solids, place: Placed, seconds: number, meal: number) {
   const { boxes, balls } = solids;
-  const bounce = Math.abs(Math.sin(seconds * 19)) * 0.02 * (1 - chew);
+  const bounce = Math.abs(Math.sin(seconds * 19)) * 0.02;
   const wheel = (x: number) => part(balls, place, [x, 0.13, 0], undefined, [0.17, 0.17, 0.06], INK);
   wheel(-0.33);
   wheel(0.36);
   const y = 0.2 + bounce;
-  part(boxes, place, [0, y, 0], undefined, [0.36, 0.05, 0.1], [0.2, 0.72, 0.78]);
-  part(boxes, place, [-0.24, y + 0.12, 0], undefined, [0.2, 0.09, 0.11], [0.2, 0.72, 0.78]);
-  part(
-    boxes,
-    place,
-    [0.36, y + 0.2, 0],
-    quatn.fromEuler(0, 0, 0.3, 'xyz'),
-    [0.04, 0.26, 0.09],
-    [0.2, 0.72, 0.78],
-  );
+  part(boxes, place, [0, y, 0], undefined, [0.36, 0.05, 0.1], PAINT);
+  part(boxes, place, [-0.24, y + 0.12, 0], undefined, [0.2, 0.09, 0.11], PAINT);
+  const fork = quatn.fromEuler(0, 0, 0.3, 'xyz');
+  part(boxes, place, [0.36, y + 0.2, 0], fork, [0.04, 0.26, 0.09], PAINT);
   part(boxes, place, [0.3, y + 0.46, 0], undefined, [0.03, 0.03, 0.2], INK);
-  // The driver, who turns round to the box to eat
-  const lean = quatn.fromEuler(0, 0, -0.18 + chew * 0.5, 'xyz');
-  part(balls, place, [-0.02 - chew * 0.06, y + 0.42, 0], lean, [0.13, 0.25, 0.13], [1, 0.62, 0.12]);
-  const nod = chew * Math.abs(Math.sin(seconds * 11)) * 0.05;
-  const head: Point = [0.05 - chew * 0.16, y + 0.76 - nod, 0];
+
+  // Leaning on the handlebar, or sitting back with a donut and no hands
+  const eating = Math.min(1, Math.max(0, meal / 0.15));
+  const lean = quatn.fromEuler(0, 0, -0.18 * (1 - eating), 'xyz');
+  part(balls, place, [-0.02, y + 0.42, 0], lean, [0.13, 0.25, 0.13], JACKET);
+  const phase = (Math.max(0, meal) / MEAL.each) % 1;
+  // The head comes down on every bite
+  const nod = eating * Math.max(0, Math.sin(phase * Math.PI * 2 - Math.PI / 2)) * 0.05;
+  const head: Point = [0.05 - eating * 0.05 + nod, y + 0.76 - nod * 0.6, 0];
   part(balls, place, head, undefined, [0.15, 0.15, 0.15], [1, 0.8, 0.62]);
-  part(balls, place, [head[0] - 0.01, head[1] + 0.05, 0], undefined, [0.17, 0.14, 0.17], ROSE, 1);
-  // The visor looks ahead, or back at the box
-  const looking = chew > 0.5 ? -1 : 1;
-  const visor: Point = [head[0] + looking * 0.1, head[1], 0.03];
-  part(balls, place, visor, undefined, [0.1, 0.09, 0.16], INK, 1);
-  if (chew > 0.5) {
-    // A piece at a time, from the box to under the visor
-    const way = ((seconds * 1.9) % 1) / 0.6;
-    const up = Math.sin(Math.min(1, way) * Math.PI * 0.5);
-    const size = way < 1 ? 1 : Math.max(0, 1 - (way - 1) * 4);
-    const piece: Point = [
-      RACK[0] + (visor[0] - 0.08 - RACK[0]) * up,
-      RACK[1] + 0.3 + (visor[1] - RACK[1] - 0.34) * up,
-      0.12,
+  part(balls, place, [head[0] - 0.02, head[1] + 0.06, 0], undefined, [0.18, 0.15, 0.17], ROSE, 1);
+  part(balls, place, [head[0] + 0.1, head[1] + 0.05, 0.03], undefined, [0.1, 0.07, 0.16], INK, 1);
+  const reach = quatn.fromEuler(0, 0, mix(-0.9, 0.55, eating), 'xyz');
+  const hand: Point = [0.12, y + mix(0.5, 0.52, eating), 0.15];
+  part(balls, place, hand, reach, [0.2, 0.05, 0.05], JACKET);
+
+  // What is left of it, eaten from the driver's side
+  const left = MEAL.bites - Math.floor(meal / MEAL.each);
+  if (meal < 0 || left <= 0) return;
+  const beads = 10;
+  for (let k = 0; k < beads; k++) {
+    const angle = ((k + 0.5) / beads - 0.5) * Math.PI * 2 * (left / MEAL.bites);
+    const middle = [MOUTH[0] + 0.07 - (1 - eating) * 0.1, MOUTH[1] - 0.06 - (1 - eating) * 0.2];
+    const at: Point = [
+      middle[0]! + Math.cos(angle) * 0.125,
+      middle[1]! + Math.sin(angle) * 0.125,
+      0.2,
     ];
-    part(balls, place, piece, undefined, [0.13 * size, 0.1 * size, 0.1 * size], [1, 0.72, 0.3]);
-    part(
-      balls,
-      place,
-      [piece[0], piece[1] + 0.05 * size, 0.14],
-      undefined,
-      [0.14 * size, 0.08 * size, 0.1 * size],
-      PINK,
-      1,
-    );
+    part(balls, place, at, undefined, [0.075, 0.075, 0.06], [0.95, 0.62, 0.24]);
+    at[2] += 0.035;
+    part(balls, place, at, undefined, [0.066, 0.066, 0.05], PINK, 1);
   }
-  const arm = quatn.fromEuler(0, 0, chew > 0.5 ? 1 : -0.9, 'xyz');
-  part(balls, place, [0.12 - chew * 0.3, y + 0.5, 0.14], arm, [0.2, 0.05, 0.05], [1, 0.62, 0.12]);
 }
 
 /** Where the scooter carries the box, in the scooter's space. */
@@ -155,7 +158,7 @@ const TOWN = BANDS.flatMap(({ tube, count }, band) =>
     const turn = quatn.rotationTo([0, 1, 0], normal);
     quatn.rotateY(turn, Math.PI / 2 - ring, turn);
     const tree = (i * 5 + band * 2) % 7 > 2;
-    return { point, turn, tree, size: 0.85 + ((i * 7) % 5) * 0.07, color: (i + band) % 4 };
+    return { point, turn, tree, size: 1.05 + ((i * 7) % 5) * 0.07, color: (i + band) % 4 };
   }),
 );
 const WALLS: readonly Point[] = [

@@ -4,20 +4,26 @@ import type { Point } from './torus.ts';
 
 /** When each thing happens, in seconds from the prompt. */
 export const CUES = {
-  spout: 0.12,
+  spout: -0.1,
   hit: 0.58,
-  poured: 1.95,
-  sprinkles: 2.5,
-  sprinkled: 3.35,
-  bite: 3.8,
-  another: 4.25,
+  /** The stream has been round the ring and stays at the front, while the camera comes in. */
+  front: 1.55,
+  closer: 1.3,
+  close: 1.8,
+  poured: 2.2,
+  back: 2.45,
+  wide: 2.85,
+  sprinkles: 2.6,
+  sprinkled: 3.45,
+  bite: 3.85,
+  another: 4.3,
   box: 4.8,
   shut: 5.18,
-  ride: 5.45,
+  ride: 5.4,
   eating: 5.95,
-  arrive: 7.2,
-  open: 7.6,
-  night: 8.95,
+  arrive: 7.15,
+  open: 7.55,
+  night: 8.9,
   end: 9.5,
 };
 

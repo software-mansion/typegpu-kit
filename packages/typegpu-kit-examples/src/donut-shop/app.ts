@@ -64,7 +64,8 @@ export function createApp(root: TgpuRoot, font: Font) {
   for (let label = 0; label < LABELS; label++)
     set.labels.patch({ [label]: { color: d.vec4f(INK, 1) } });
 
-  let said = '';
+  let said: Status | undefined;
+  let shape: Layout | undefined;
   /** Where the headline is, in pixels: below `top` and left of `right`. */
   const area = { top: 0, right: 0 };
   return {
@@ -72,21 +73,22 @@ export function createApp(root: TgpuRoot, font: Font) {
     area,
 
     /** Sets the page, when what it says or the screen has changed. */
-    write({ title, news }: Status, { width, height, pixelRatio, wide }: Layout) {
-      const key = `${title}|${news}|${width}|${height}|${pixelRatio}`;
-      if (key === said) return;
-      said = key;
+    write(status: Status, layout: Layout) {
+      if (status === said && layout === shape) return;
+      [said, shape] = [status, layout];
+      const { title, news } = status;
+      const { width, height, pixelRatio, wide } = layout;
       const margin = Math.min(width, height) * 0.055;
       const big = wide
         ? Math.min(height * 0.112, width * 0.066)
         : Math.min(width * 0.145, height * 0.085);
-      const small = big * (wide ? 0.27 : 0.33);
+      const small = big * (wide ? 0.36 : 0.38);
       const em = (pixels: number) => pixels / pixelRatio;
       const at = (label: number, x: number, y: number) =>
         set.labels.patch({ [label]: { position: d.vec3f(x, y, 0) } });
 
       set.write(NAME, 'donut.c', {
-        em: em(small * 1.25),
+        em: em(small * (wide ? 1.05 : 1.1)),
         align: 'left',
         baseline: 'cap',
         tracking: -0.02,
@@ -109,8 +111,10 @@ export function createApp(root: TgpuRoot, font: Font) {
       at(TITLE, margin, foot - small * 1.75 - (lines - 1) * big * 0.94);
     },
 
-    show(typed: number, open: number) {
-      shown.write(d.vec2f(typed, Math.min(1, Math.max(0, open * 4 - 2.4))));
+    /** Shows the app with the iris `open`, and its name while characters are not `print`ed large. */
+    show(typed: number, open: number, print: number) {
+      const clear = 1 - Math.min(1, Math.max(0, print * 5 - 5.2));
+      shown.write(d.vec2f(typed, Math.min(clear, Math.max(0, open * 4 - 2.4))));
     },
   };
 }

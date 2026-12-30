@@ -23,7 +23,7 @@ import { createIcing } from './icing.ts';
 import { createPrint } from './print.ts';
 import { placeBox, placeScooter, placeTown } from './props.ts';
 import { createSolids } from './solids.ts';
-import { createSprinkles } from './sprinkles.ts';
+import { createSprinkles, SPRINKLES } from './sprinkles.ts';
 import { createStory } from './story.ts';
 import { TALL } from './strokes.ts';
 import { meet, toOwn, type Point } from './torus.ts';
@@ -51,7 +51,7 @@ export async function createScene(
 ): Promise<ExampleScene<typeof ui> & { readonly ui: Bound<typeof ui> }> {
   const values = {
     /** Rows of characters over the donut. */
-    rows: 36,
+    rows: 28,
     flavour: 'strawberry' as Flavour,
     match: 'shape' as 'shape' | 'brightness',
     contrast: 1.5,
@@ -68,7 +68,12 @@ export async function createScene(
   /** The samples behind the grid. */
   const size = { width: SAMPLES.across, height: SAMPLES.down };
   const fitGrid = () => {
-    layout = layoutOf(surface.width, surface.height, surface.pixelRatio);
+    if (
+      layout.width !== surface.width ||
+      layout.height !== surface.height ||
+      layout.pixelRatio !== surface.pixelRatio
+    )
+      layout = layoutOf(surface.width, surface.height, surface.pixelRatio);
     const { width, height, unit } = layout;
     const least = Math.sqrt((width * height) / (CAPACITY * 0.9) / TALL);
     cell.width = Math.max(
@@ -101,7 +106,7 @@ export async function createScene(
   counter.add(donut.drawing, ...solids.drawings);
 
   const fit = createFit(root, behind.color);
-  const printer = createPrint(root, fit, { letters: LETTERS });
+  const printer = createPrint(root, fit, { letters: LETTERS + SPRINKLES });
   const app = createApp(root, text.font(root, options.font));
   const page = passes.create(root, { color: surface, label: 'page' });
   page.add(printer.page, printer.loose, app.drawing);
@@ -134,11 +139,11 @@ export async function createScene(
         [0.58, 0.27, 0.08],
         [0.98, 0.74, 0.36],
       ];
-      crumbs.burst(x, y, layout.unit * state.zoom, cell.height, count, push, colors);
+      crumbs.burst(x, y, layout.unit * state.shot.zoom, cell.height, count, push, colors);
     },
     splash(at) {
       const { x, y } = onScreen(at);
-      const tall = cell.height * state.print;
+      const tall = cell.height * state.shot.print;
       crumbs.burst(x, y, layout.unit, tall, 60, 1.15, [story.color]);
     },
     sound: (name) => kitchen.play(name),
@@ -152,11 +157,11 @@ export async function createScene(
   const point = () => {
     const width = grid.columns * cell.width;
     const height = grid.rows * cell.height;
-    middle.x = surface.width / 2 + (layout.x - surface.width / 2) * state.aside;
+    middle.x = surface.width / 2 + (layout.x - surface.width / 2) * state.shot.aside;
     middle.y = layout.y;
-    middle.print = state.print;
+    middle.print = state.shot.print;
     // The grid grows about the middle, so what it samples grows less than what is seen
-    const reach = (layout.unit * AWAY * state.zoom) / state.print;
+    const reach = (layout.unit * AWAY * state.shot.zoom) / state.shot.print;
     const [near, far] = [1, 40];
     projection.fill(0);
     projection[0] = (2 * reach) / width;
@@ -166,9 +171,9 @@ export async function createScene(
     projection[10] = far / (near - far);
     projection[11] = -1;
     projection[14] = (far * near) / (near - far);
-    vec3n.set(0, Math.sin(state.pitch) * AWAY, Math.cos(state.pitch) * AWAY, eye);
-    vec3n.add(eye, state.focus, eye);
-    view.write(mat4.lookAt(eye, state.focus, [0, 1, 0], looking), projection);
+    vec3n.set(0, Math.sin(state.shot.pitch) * AWAY, Math.cos(state.shot.pitch) * AWAY, eye);
+    vec3n.add(eye, state.shot.focus, eye);
+    view.write(mat4.lookAt(eye, state.shot.focus, [0, 1, 0], looking), projection);
   };
 
   // The hand: over the donut it pours or bites, beside it it spins or scatters
@@ -182,6 +187,11 @@ export async function createScene(
     const at = meet(story.state.pose, ray.origin, ray.direction);
     return at && !story.eaten(toOwn(story.state.pose, at)) ? at : undefined;
   };
+  /** Sends the order, and ends what the hand is doing. */
+  const send = () => {
+    stroke = 'none';
+    story.send();
+  };
   let stroke: 'none' | 'pour' | 'spin' = 'none';
   let lastX = 0;
   let turned = 0;
@@ -194,15 +204,21 @@ export async function createScene(
     },
     press(x, y) {
       kitchen.start();
-      const at = under(x, y);
+      // A tap on the delivery brings a new donut, to start with sprinkles
+      const at = story.away ? undefined : under(x, y);
       if (at) story.bite(at);
       else {
+        if (story.away) {
+          story.scatter([0, 0, 0]);
+          return;
+        }
         const { origin, direction } = ray;
         const t = -origin[1] / direction[1];
         story.scatter([origin[0] + direction[0] * t, 0, origin[2] + direction[2] * t]);
       }
     },
     drag(x, y, start) {
+      if (!start && stroke === 'none') return;
       const at = under(x, y);
       if (start) {
         kitchen.start();
@@ -234,18 +250,19 @@ export async function createScene(
       story.flavour = values.flavour;
       kitchen.on = values.sound;
     },
-    actions: { 'send it': () => story.send() },
+    actions: { 'send it': () => send() },
   };
 
   const own: Point = [0, 0, 0];
   const axes = { right: d.vec3f(), up: d.vec3f(), ahead: d.vec3f() };
   const down: Point = [0, 0, 0];
+  const towards: Point = [0, 0, 0];
   const bites = Array.from({ length: BITES }, () => d.vec4f());
   let comparing = false;
   let runs = 0;
 
   /** Uploads where everything is now. */
-  const upload = (dt: number) => {
+  const upload = (dt: number, steps: number) => {
     const { pose, iris } = state;
     for (const [name, way] of [
       ['right', [1, 0, 0]],
@@ -276,13 +293,13 @@ export async function createScene(
     vec3n.normalize(toOwn(pose, down, down), down);
     icing.flow.write({
       gravity: d.vec3f(...down),
-      dt: dt / icing.stepsOf(dt),
+      dt: dt / steps,
       pour: d.vec3f(...toOwn(pose, state.landing, own)),
       width: 0.34,
       color: d.vec3f(...story.color),
       rate: state.rate,
       runny: state.runny,
-      keep: story.wiped() ? 0 : 1,
+      keep: story.takeWipe() ? 0 : 1,
     });
 
     const centre = onScreen(iris.centre);
@@ -302,10 +319,14 @@ export async function createScene(
 
     solids.clear();
     printer.clear();
-    if (!state.planet) sprinkles.place(solids, pose);
-    else {
+    const { pitch, zoom } = state.shot;
+    vec3n.set(0, Math.sin(pitch), Math.cos(pitch), towards);
+    if (!state.planet) {
+      if (state.box.shown && state.box.walls > 0.2) sprinkles.place(solids, pose);
+      else sprinkles.print(printer, pose, towards, layout.unit * zoom, onScreen);
+    } else {
       placeTown(solids, pose);
-      if (state.scooter.size > 0.05) placeScooter(solids, state.scooter, runs, state.chew);
+      if (state.scooter.size > 0.05) placeScooter(solids, state.scooter, state.seconds, state.meal);
     }
     if (state.box.shown && state.box.size > 0.02)
       placeBox(solids, state.box, state.box.walls, state.box.lid);
@@ -313,7 +334,7 @@ export async function createScene(
     crumbs.place(printer, app.area.top, app.area.right);
     printer.flush();
     app.write(state.says, layout);
-    app.show(state.typed, iris.insideOld ? 0 : iris.open);
+    app.show(state.typed, iris.insideOld ? 0 : iris.open, state.shot.print);
   };
 
   root.add({ destroy: () => kitchen.destroy() });
@@ -324,7 +345,7 @@ export async function createScene(
     ui: {
       counter: {
         compare: { press: () => void (comparing = true), release: () => void (comparing = false) },
-        send: { press: () => story.send() },
+        send: { press: () => send() },
       },
     },
 
@@ -341,11 +362,12 @@ export async function createScene(
       kitchen.pour(state.rate > 0 ? 1 : 0);
       point();
       crumbs.step(dt, layout.unit, surface.height);
-      upload(dt);
+      const steps = icing.stepsOf(dt);
+      upload(dt, steps);
 
       if (state.flows) {
         const film = frame.encoder.beginComputePass();
-        icing.prepare(film, icing.stepsOf(dt));
+        icing.prepare(film, steps);
         film.end();
       }
       counter.record(frame, { discard: ['depth'] });

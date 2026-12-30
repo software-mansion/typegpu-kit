@@ -123,7 +123,13 @@ export function createPrint(root: TgpuRoot, fit: Fit, options: { letters: number
     ) {
       if (count === options.letters) return;
       const at = count++ * LETTER_FLOATS;
-      floats.set([x, y, size, turn, ...color], at);
+      floats[at] = x;
+      floats[at + 1] = y;
+      floats[at + 2] = size;
+      floats[at + 3] = turn;
+      floats[at + 4] = color[0];
+      floats[at + 5] = color[1];
+      floats[at + 6] = color[2];
       integers[at + 7] = glyph;
     },
     flush() {

@@ -66,12 +66,10 @@ const planet = (angles: d.v2f) => {
   'use gpu';
   const block = d.vec2f(angles.x * 1.9099, angles.y * 0.9549 + 0.2);
   const id = std.floor(block);
-  const within = std.abs(std.fract(block) - 0.5);
   const kind = std.fract(std.abs(id.x * 0.37 + id.y * 0.61 + 0.1));
   let color = d.vec3f(LAND.grass);
   if (kind > 0.62) color = d.vec3f(LAND.park);
   if (kind > 0.86) color = d.vec3f(LAND.water);
-  if (within.x > 0.44 || within.y > 0.45) color = d.vec3f(LAND.street);
   const route = std.abs(angles.y - ROUTE.tube);
   if (route < ROUTE.half * 1.7) color = d.vec3f(LAND.street);
   if (route < ROUTE.half) color = d.vec3f(LAND.route);
