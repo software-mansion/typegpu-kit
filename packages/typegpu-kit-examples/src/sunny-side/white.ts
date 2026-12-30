@@ -110,8 +110,10 @@ export function createWhite(root: TgpuRoot, shot: TgpuUniform<typeof Shot>, run:
     const inside = OUTLINE.radius * spread * (1 + still.w) - away;
     // Lace: bubbles that burst in the thin crust and left pits
     const thin = 1 - std.smoothstep(0.02, 0.15, inside);
+    const fried = std.mix(0.25, 1, std.smoothstep(0.05, 0.2, shot.$.sun));
     const holes =
-      (1 - std.smoothstep(0.1, 0.26, still.z)) * thin * std.smoothstep(0.035, 0.06, inside);
+      (1 - std.smoothstep(0.1, 0.26, still.z)) *
+      (thin * std.smoothstep(0.035, 0.06, inside) * fried);
     const cover = std.smoothstep(0, 0.012, inside);
 
     const sheet = 0.026 * (1 - std.exp(-std.max(inside, 0) / 0.03));
@@ -245,7 +247,7 @@ export function createWhite(root: TgpuRoot, shot: TgpuUniform<typeof Shot>, run:
       return std.smoothstep(over.x - over.y, over.x + over.y, point.y);
     },
 
-    record(pass: TgpuComputePass) {
+    prepare(pass: TgpuComputePass) {
       if (!baked) {
         pass.setPipeline(bakePipeline);
         pass.dispatchWorkgroups(SIZE / WORKGROUP, SIZE / WORKGROUP);

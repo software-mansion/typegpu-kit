@@ -17,7 +17,7 @@ export function createSign(root: TgpuRoot, font: Font) {
 
   return {
     ink: page.ink.output,
-    show(frame: Frame, time: string, word: string) {
+    record(frame: Frame, time: string, word: string) {
       if (shown === time + word) return;
       shown = time + word;
       tags.write(0, time, { em: TIME.em, baseline: 'alphabetic', tracking: -0.045 });

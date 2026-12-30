@@ -18,26 +18,27 @@ const MARKS = [
 ] as const;
 
 /** Seconds of the loop that runs by itself, and where in it each scene starts. */
-const LOOP = { noon: 5.4, lift: 5.7, sets: 7.1, crack: 9, set: 9.2, dark: 10.8, end: 12.8 };
+const LOOP = { noon: 5.4, lift: 5.7, sets: 7.1, crack: 9, set: 9.2, dark: 10.2, end: 11.8 };
 /** Seconds without a hand on the egg before the loop goes on. */
 const REST = 1.6;
 /** Seconds in which a cracked egg has run as far as it will. */
 const SETTLED = 4.4;
-/** Seconds after which a cracked egg lies in the pan with its yolk whole. */
-const LANDED = 1.3;
+/** Seconds after the shells come that the egg lands, and that its yolk can break. */
+export const LANDS = 0.75;
+const READY = 1.3;
 /** Seconds in which what is left of a broken egg clears for a new one. */
 const CLEARS = 0.3;
 /** Share of the lift in which the blade is still on its way, and turns back for a hand. */
 const COMING = 0.5;
 /** Seconds in which a broken yolk runs out, and in which its light dies. */
-const BREAK = { run: 1.8, dies: 5 };
+const BREAK = { run: 1.8, dies: 4.6 };
 
-const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
-const smooth = (a: number, b: number, x: number) => {
+export const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
+export const smooth = (a: number, b: number, x: number) => {
   const t = clamp01((x - a) / (b - a));
   return t * t * (3 - 2 * t);
 };
-const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+export const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 
 /** The sun's height at `t` seconds of the loop, which leaves the egg at `noon`. */
 const sunIn = (t: number, noon: number) => {
@@ -64,7 +65,7 @@ export function reading(sun: number) {
 
 /** What the timer decides, without a GPU: the loop, the hand that drags the sun, the broken yolk. */
 export function createTimer() {
-  let t = 0.3;
+  let t = 0.6;
   let noon: number = SUN.hard;
   let sun = sunIn(t, noon);
   let held = false;
@@ -83,6 +84,8 @@ export function createTimer() {
   let lifting = 0;
   /** Whether this egg was cracked onto what was left of the last. */
   let leftover = false;
+  /** Whether a hand has set this egg, which then breaks only by hand. */
+  let handled = false;
 
   const crack = () => {
     egg++;
@@ -91,6 +94,7 @@ export function createTimer() {
     broken = undefined;
     noon = SUN.hard;
     leftover = false;
+    handled = false;
   };
 
   /** Moves the loop to where it would have the sun at this height. */
@@ -121,6 +125,7 @@ export function createTimer() {
         grabbed = { y, sun };
       }
       held = true;
+      handled = true;
       goal = Math.min(SUN.burnt, Math.max(-0.06, grabbed.sun + (grabbed.y - y) * 0.95));
       resting = 0;
     },
@@ -133,8 +138,8 @@ export function createTimer() {
 
     /** Breaks the yolk, if there is a whole one to break. */
     pierce() {
-      const landed = cracked < 0 || cracked > LANDED;
-      if (broken !== undefined || spent || lifting > COMING || !landed) return false;
+      const ready = cracked < 0 || cracked > READY;
+      if (broken !== undefined || spent || lifting > COMING || !ready) return false;
       broken = 0;
       held = false;
       return true;
@@ -156,7 +161,7 @@ export function createTimer() {
           broken = undefined;
           resting = Infinity;
           spent = true;
-          t = LOOP.lift + 0.6;
+          t = LOOP.lift;
         }
       } else if (held || resting < REST) {
         if (!held) resting += dt;
@@ -170,7 +175,7 @@ export function createTimer() {
         t += dt;
         if (before < LOOP.crack && t >= LOOP.crack) crack();
         // The first egg goes wrong by itself, and every second one after it
-        if (egg % 2 === 0 && before < LOOP.noon && t >= LOOP.noon) broken = 0;
+        if (egg % 2 === 0 && !handled && before < LOOP.noon && t >= LOOP.noon) broken = 0;
         if (t >= LOOP.end) t -= LOOP.end;
         sun += ((spent ? SUN.night : sunIn(t, noon)) - sun) * (1 - Math.exp(-dt * 8));
       }
@@ -181,7 +186,7 @@ export function createTimer() {
       else if (free) lifting = clamp01((t - LOOP.lift) / (LOOP.crack - LOOP.lift));
       // A hand on the egg makes the spatula put it back
       else lifting = Math.max(0, lifting - dt * 0.9);
-      const landed = cracked < 0 ? 1 : cracked - 0.75;
+      const landed = cracked < 0 ? 1 : cracked - LANDS;
       return {
         sun,
         egg: clearing > 0 ? egg - 1 : egg,
@@ -209,7 +214,7 @@ export function createTimer() {
             : smooth(0, 0.25, broken) * (1 - smooth(BREAK.run * 0.75, BREAK.run, broken)),
         /** Heat of what ran out. */
         heat: spent
-          ? 0.25
+          ? 0.25 * (1 - smooth(0.8, 1, lifting))
           : clearing > 0
             ? 0.25 * clearing
             : broken === undefined

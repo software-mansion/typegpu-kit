@@ -22,6 +22,8 @@ import type { White } from './white.ts';
 
 const STEPS = { white: 110, refine: 6, iron: 56, haze: 18 };
 const FAR = 16;
+/** What a ray met. */
+const MET = { sky: -1, iron: 0, floor: 1, yolk: 2, white: 3 };
 /** The shortest step towards the white, in units of floor. */
 const STRIDE = 0.0065;
 /** Height in which the pan's haze thins by a factor of e. */
@@ -73,16 +75,15 @@ export function createPan(root: TgpuRoot, parts: Parts) {
     const jitter = randf.sample();
 
     let reach = d.f32(FAR);
-    let what = d.i32(-1);
+    let what = d.i32(MET.sky);
     let color = d.vec3f();
 
-    // The skillet, the spatula and the shells
     let t = d.f32(0.2);
     for (let i = d.u32(0); i < STEPS.iron; i++) {
       const away = iron.field(start + eye * t);
       if (away < 0.0007 * t) {
         reach = t;
-        what = 0;
+        what = MET.iron;
         break;
       }
       t += away;
@@ -91,12 +92,11 @@ export function createPan(root: TgpuRoot, parts: Parts) {
       }
     }
 
-    // The floor
     const floorAt = start.y / std.max(-eye.y, 1e-4);
     const ground = start + eye * floorAt;
     if (eye.y < 0 && floorAt < reach && std.distance(ground.xz, PAN.middle) < PAN.floor + 0.02) {
       reach = floorAt;
-      what = 1;
+      what = MET.floor;
     }
 
     // The yolk, half an ellipsoid as far as anyone can see
@@ -113,7 +113,7 @@ export function createPan(root: TgpuRoot, parts: Parts) {
       const at = (-b - std.sqrt(inside)) / a;
       if (at > 0 && at < reach) {
         reach = at;
-        what = 2;
+        what = MET.yolk;
         yolkNormal = std.normalize((from + along * at) * squash);
       }
     }
@@ -142,7 +142,7 @@ export function createPan(root: TgpuRoot, parts: Parts) {
             }
           }
           reach = below;
-          what = 3;
+          what = MET.white;
           map = white.at((eggStart + eggEye * below).xz);
           break;
         }
@@ -157,16 +157,16 @@ export function createPan(root: TgpuRoot, parts: Parts) {
 
     const point = start + eye * reach;
     const onEgg = eggStart + eggEye * reach;
-    if (what < 0) {
+    if (what === MET.sky) {
       const risen = std.asin(-eye.z * std.sin(shot.$.tilt) + eye.y * std.cos(shot.$.tilt));
       if (risen < 0) {
         color = seaBelow(start, eye);
       } else {
         color = heavens(eye, risen, star.seed.xy, star.disc);
       }
-    } else if (what === 0) {
+    } else if (what === MET.iron) {
       color = shadeIron(point, eye);
-    } else if (what === 1) {
+    } else if (what === MET.floor) {
       color = shadeOil(point, eye);
       // What ran off the egg stays behind when that goes
       if (shot.$.heat > 0 && std.length(shot.$.carried.xyz) > 0.001) {
@@ -178,12 +178,13 @@ export function createPan(root: TgpuRoot, parts: Parts) {
               0.012,
               white.at(point.xz).w + perlin3d.sample(point * 14) * 0.03,
             ));
-        const wet = std.smoothstep(0.001, 0.004, poured.x);
+        // It bakes dry before the next egg
+        const wet = std.smoothstep(0.001, 0.004, poured.x) * std.saturate(shot.$.heat * 5);
         color = std.mix(color, pourAt(point, eye, d.vec3f(0, 1, 0), poured), wet);
       }
-    } else if (what === 2) {
+    } else if (what === MET.yolk) {
       color = shadeYolk(onEgg, eggEye, yolkNormal);
-    } else if (what === 3) {
+    } else if (what === MET.white) {
       color = shadeWhite(onEgg, eggEye, map);
     }
 

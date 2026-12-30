@@ -8,7 +8,7 @@ import type { White } from './white.ts';
 /** Places around a point that a run of yolk may light it from. */
 const LAMPS = 16;
 const WHITE = d.vec3f(0.94, 0.925, 0.88);
-const TOAST = d.vec3f(0.66, 0.33, 0.085);
+const TOAST = d.vec3f(0.52, 0.225, 0.055);
 const CHAR = d.vec3f(0.035, 0.018, 0.01);
 
 /** How the egg looks, at points in its own frame. */
@@ -51,7 +51,7 @@ export function createEgg(parts: {
       sky * yolkSkin() * 0.5 +
       skyIn(d.vec3f(above.x, std.abs(above.y), above.z), d.f32(0)) *
         (SUNLIGHT * fresnel(-std.dot(eye, calm), 0.05)) +
-      d.vec3f(1, 0.8, 0.5) * (glint(calm, lampside, d.f32(70)) * 0.14)
+      d.vec3f(1, 0.8, 0.5) * (glint(calm, lampside, d.f32(110)) * 0.2)
     );
   };
 
@@ -112,9 +112,8 @@ export function createEgg(parts: {
       (SUNLIGHT * 0.09 * broad * broad * broad * (0.35 + 0.65 * wrap));
     const sky = ambientAt(point, normal, toSun) * (0.35 + 0.95 * stands);
     let color =
-      skin * (lit * 0.6 + sky * (1 - under * 0.75) + fill * (1 - under) * (1 + thin * 2.5));
+      skin * (lit * 0.6 + sky * (1 - under * 0.75) + fill * (1 - under) * (1 + thin * 1.2));
 
-    // A wet skin
     const half = std.normalize(toSun - eye);
     const wet = std.mix(0.9, 0.35, stands) * (1 - brown * 0.6) + sheer * 1.6 + raw;
     const bounce = std.reflect(eye, normal);
@@ -175,9 +174,10 @@ export function createEgg(parts: {
     const bent = std.abs(at + d.vec2f(0, at.x * at.x * 0.9)) - d.vec2f(0.3, 0.075) + 0.06;
     const edge = std.length(std.max(bent, d.vec2f())) - 0.06;
     const window = (1 - std.smoothstep(-0.035, 0.02, edge)) * std.step(0, std.dot(bounce, pane));
+    const dim = std.mix(0.5, 1, std.smoothstep(0.005, 0.06, shot.$.sun));
     const level = std.max(std.dot(color, d.vec3f(0.3, 0.6, 0.1)), 0.02);
     color += mirror * fresnel(facing, 0.05) * (0.8 - matte * 0.5);
-    color += d.vec3f(1, 0.93, 0.82) * (window * level * (1.6 - matte * 1.15));
+    color += d.vec3f(1, 0.93, 0.82) * (window * level * (1.6 - matte * 1.15) * dim);
     return color;
   };
 

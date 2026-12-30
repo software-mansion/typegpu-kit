@@ -189,9 +189,9 @@ export async function createScene(
         distance: lens.distance * zoom,
         fov: lens.fov,
       });
-      if (!placed) view.jump();
+      if (placed) view.update(dt);
+      else view.jump();
       placed = true;
-      view.update(dt);
       const { pitch, distance, target } = view.pose;
       const up = Math.sin(pitch) * distance + target[1] - PAN.height;
       const far = Math.cos(pitch) * distance + target[2] + PAN.rim - PAN.middle.y;
@@ -204,12 +204,12 @@ export async function createScene(
       });
       air.setAir({ haze: values.haze, venus: moment.venus });
       const { time: minutes, word } = reading(moment.sun);
-      sign.show(frame, minutes, moment.broken ? 'oops' : word);
+      sign.record(frame, minutes, moment.broken ? 'oops' : word);
 
       const compute = frame.encoder.beginComputePass();
       air.bake(compute, Math.sin(Math.atan2(moment.sun, 0.6) - 0.1));
-      if (moment.runs) run.record(compute, dt);
-      white.record(compute);
+      if (moment.runs) run.step(compute, dt);
+      white.prepare(compute);
       compute.end();
       const pass = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
       const { width, height } = screen.hdr.region;

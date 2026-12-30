@@ -11,6 +11,9 @@ export const CEILING = 0.34;
 /** Radians that the ground curves away under a unit of floor, so the crust is a later hour. */
 const CURVE = 0.27;
 
+/** The height at which a thing is out of sight, and skipped. */
+export const AWAY = 99;
+
 /** Everything about a moment that the shaders read. */
 export const Shot = d.struct({
   /** Height of the sun over the pan's floor, negative before it rises. */

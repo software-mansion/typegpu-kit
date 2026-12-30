@@ -49,7 +49,6 @@ export function createSparks(
     const clock = shot.$.time / wait + randf.sample();
     const turn = std.floor(clock);
     const life = (std.fract(clock) * wait) / LIFE;
-    // None from an empty pan
     const fries = shot.$.spread > 0 && std.length(shot.$.carried.xyz) < 0.01;
     const on = fries && life < 1 && k < COUNT * shot.$.spit;
     const now = flight(k, life, turn, shot.$.spread);
@@ -79,7 +78,7 @@ export function createSparks(
     light,
   }) => {
     'use gpu';
-    const edge = std.saturate(1 - at.x * at.x) * std.saturate(1 - at.y ** 4);
+    const edge = std.saturate(1 - at.x * at.x - at.y ** 4);
     return d.vec4f(light * (edge * edge * edge), 0);
   });
 

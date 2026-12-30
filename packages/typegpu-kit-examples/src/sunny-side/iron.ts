@@ -1,5 +1,5 @@
 import { d, std, type TgpuUniform } from 'typegpu';
-import { PAN, pitched, Shot } from './shot.ts';
+import { AWAY, PAN, pitched, Shot } from './shot.ts';
 
 /** Materials a ray can meet. */
 export const IRON = 0;
@@ -102,10 +102,10 @@ export function createIron(shot: TgpuUniform<typeof Shot>) {
   const field = (point: d.v3f) => {
     'use gpu';
     let away = panField(point);
-    if (shot.$.spatula.y < 50) {
+    if (shot.$.spatula.y < AWAY) {
       away = std.min(away, spatula(point));
     }
-    if (shot.$.shells.y < 50) {
+    if (shot.$.shells.y < AWAY) {
       away = std.min(away, std.min(shell(point, d.f32(-1)), shell(point, d.f32(1))));
       away = std.min(away, drop(point));
     }
@@ -120,14 +120,14 @@ export function createIron(shot: TgpuUniform<typeof Shot>) {
       'use gpu';
       let kind = d.i32(IRON);
       let away = panField(point);
-      if (shot.$.spatula.y < 50) {
+      if (shot.$.spatula.y < AWAY) {
         const next = spatula(point);
         if (next < away) {
           away = next;
           kind = STEEL;
         }
       }
-      if (shot.$.shells.y < 50) {
+      if (shot.$.shells.y < AWAY) {
         const next = std.min(shell(point, d.f32(-1)), shell(point, d.f32(1)));
         if (next < away) {
           away = next;

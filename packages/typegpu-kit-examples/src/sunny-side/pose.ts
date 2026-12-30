@@ -1,22 +1,12 @@
 import type { d } from 'typegpu';
-import { EGG, type Shot, YOLK } from './shot.ts';
-import { type Moment, SUN } from './timer.ts';
-
-const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
-const smooth = (a: number, b: number, x: number) => {
-  const t = clamp01((x - a) / (b - a));
-  return t * t * (3 - 2 * t);
-};
-const mix = (a: number, b: number, t: number) => a + (b - a) * t;
-
-/** Out of sight, which the shaders skip. */
-const AWAY = 99;
+import { AWAY, EGG, type Shot, YOLK } from './shot.ts';
+import { clamp01, LANDS, mix, type Moment, smooth, SUN } from './timer.ts';
 
 /** The camera's pose over cloud tops at dawn, and over the whole pan by noon. */
-export function filming({ sun, cracking, lifting, broken }: Moment, aspect: number) {
+export function filming({ sun, cracking, lifting, broken, wound }: Moment, aspect: number) {
   const day = Math.max(
     smooth(0, 0.2, sun),
-    cracking < 0 ? 0 : 1 - smooth(1.6, 4.4, cracking),
+    cracking < 0 ? 0 : 1 - smooth(1.2, 3.7, cracking),
     lifting > 0 || broken ? 1 : 0,
   );
   // A narrow screen steps back and widens until the pan fits
@@ -25,8 +15,10 @@ export function filming({ sun, cracking, lifting, broken }: Moment, aspect: numb
   const fit = Math.max(1, mix(0.36, aspect < 1 ? 0.38 : 0.56, day) / across);
   // It bows to the spatula, to see it come over the horizon
   const bow = smooth(0, 0.3, lifting) * 0.16;
-  const over = aspect < 1 ? 0.14 * day : 0;
-  return { pitch: mix(0.3, 0.6, day) + over - bow, distance: mix(1.32, 2.75, day) * fit, fov };
+  const over = aspect < 1 ? 0.3 * day : 0;
+  // It leans in as the yolk breaks
+  const distance = mix(1.32, 2.75, day) * fit * (1 - 0.11 * wound);
+  return { pitch: mix(0.3, 0.6, day) + over - bow, distance, fov };
 }
 
 /** When the egg hops, as a share of the lift, and when it lies on the blade, this high in the pan. */
@@ -58,15 +50,12 @@ function lift(lifting: number): Pick<d.InferInput<typeof Shot>, 'spatula' | 'bla
     spatula: [x!, y!, z!, w!],
     blade: blade!,
     carried:
-      lifting > UNDER
-        ? [x!, y!, z! - EGG.z, w!]
-        : [0, CAUGHT * hop + 0.4 * up, 0, -0.18 * up],
+      lifting > UNDER ? [x!, y!, z! - EGG.z, w!] : [0, CAUGHT * hop + 0.4 * up, 0, -0.18 * up],
   };
 }
 
-/** Seconds after the shells come that they open, and that the egg lands. */
+/** Seconds after the shells come that they open. */
 const OPENS = 0.35;
-const LANDS = 0.75;
 
 /** What the shaders read of a moment, but for the time and the camera's tilt. */
 export function posing(
@@ -89,7 +78,7 @@ export function posing(
     crisp: crispness * cooked * moment.spread + venus * 1.1,
     film: mix(0.022, -0.08, smooth(-0.035, 0.018, rise)) * whole - (1 - whole) * 0.1,
     // It burns off as the day warms
-    haze: haze * (mix(1.2, 0.4, smooth(0.08, 0.34, sun)) + venus * 1.5),
+    haze: haze * (mix(1.2, 0.4, smooth(0.08, 0.34, sun)) + venus * venus * 1.5),
     whole: moment.gone ? 0 : whole,
     ...lift(moment.lifting),
     shells: shells

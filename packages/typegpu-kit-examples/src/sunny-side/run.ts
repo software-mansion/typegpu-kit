@@ -122,7 +122,7 @@ export function createRun(root: TgpuRoot, shot: TgpuUniform<typeof Shot>) {
     /** Where to write the heights it runs over. */
     bed: ground.createView(d.textureStorage2d('r32float', 'write-only')),
 
-    record(pass: TgpuComputePass, dt: number) {
+    step(pass: TgpuComputePass, dt: number) {
       owed += dt * RATE;
       // An even number, so that the newest state lands in the texture others read
       const steps = 2 * Math.floor(owed / 2);
