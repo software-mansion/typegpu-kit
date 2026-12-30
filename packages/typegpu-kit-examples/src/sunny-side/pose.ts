@@ -29,19 +29,21 @@ export function filming({ sun, cracking, lifting, broken }: Moment, aspect: numb
   return { pitch: mix(0.3, 0.6, day) + over - bow, distance: mix(1.32, 2.75, day) * fit, fov };
 }
 
-/** When the blade is under the egg, as a share of the lift. */
+/** When the egg hops, as a share of the lift, and when it lies on the blade, this high in the pan. */
+const HOPS = 0.44;
 const UNDER = 0.58;
+const CAUGHT = 0.22;
 /** The blade's middle, pitch and size: up behind the horizon, under the egg, and home with it. */
 const LIFT = [
   { at: 0, pose: [0, -3.4, -4.8, 1.2, 2.4] },
   { at: 0.27, pose: [0, 0.1, -4.2, 0.95, 2.2] },
   { at: 0.45, pose: [0, 0.62, -1.5, -0.35, 0.9] },
-  { at: UNDER, pose: [0, 0, 0.2, 0, 0.8] },
+  { at: UNDER, pose: [0, CAUGHT, EGG.z, 0, 0.8] },
   { at: 0.74, pose: [0, 0.6, -0.5, -0.42, 0.8] },
   { at: 1, pose: [0, -4.4, -5.2, 1, 0.8] },
 ] as const;
 
-/** Where the spatula is, and the egg once it lies on the blade. */
+/** Where the spatula is, and the egg, which hops to let the blade in under it. */
 function lift(lifting: number): Pick<d.InferInput<typeof Shot>, 'spatula' | 'blade' | 'carried'> {
   if (lifting <= 0) return { spatula: [0, AWAY, 0, 0], blade: 1, carried: [0, 0, 0, 0] };
   let k = 1;
@@ -50,11 +52,15 @@ function lift(lifting: number): Pick<d.InferInput<typeof Shot>, 'spatula' | 'bla
   const to = LIFT[k]!;
   const t = smooth(from.at, to.at, lifting);
   const [x, y, z, w, blade] = [0, 1, 2, 3, 4].map((i) => mix(from.pose[i]!, to.pose[i]!, t));
-  const under = LIFT.find(({ at }) => at === UNDER)!.pose;
+  const hop = clamp01((lifting - HOPS) / (UNDER - HOPS));
+  const up = Math.sin(Math.PI * hop);
   return {
     spatula: [x!, y!, z!, w!],
     blade: blade!,
-    carried: lifting > UNDER ? [x!, y! - under[1], z! - EGG.z, w!] : [0, 0, 0, 0],
+    carried:
+      lifting > UNDER
+        ? [x!, y!, z! - EGG.z, w!]
+        : [0, CAUGHT * hop + 0.4 * up, 0, -0.18 * up],
   };
 }
 
