@@ -59,7 +59,7 @@ export function createPrint(root: TgpuRoot, fit: Fit, options: { letters: number
       const point = uv * passes.viewport.$.size;
       const away = print.radius - std.distance(point, print.centre);
       const paper = std.mix(print.outside.page, print.inside.page, std.saturate(away + 0.5));
-      const place = point / print.cell;
+      const place = (point - print.origin) / print.cell;
       const cell = std.min(d.vec2u(place), print.grid - 1);
       const printed = fit.cells.$[cell.y * print.grid.x + cell.x];
       const under = std.unpack4x8unorm(printed.paper);
@@ -113,7 +113,7 @@ export function createPrint(root: TgpuRoot, fit: Fit, options: { letters: number
       count = 0;
     },
     /** Adds a letter for this frame. */
-    put(
+    add(
       x: number,
       y: number,
       size: number,
@@ -127,7 +127,7 @@ export function createPrint(root: TgpuRoot, fit: Fit, options: { letters: number
       integers[at + 7] = glyph;
     },
     flush() {
-      if (count > 0) letters.buffer.write(data, { endOffset: count * LETTER_FLOATS * 4 });
+      if (count > 0) letters.buffer.write(data);
     },
   };
 }

@@ -3,7 +3,7 @@
 
 import { bindings, type Target } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import { cast, GLYPHS, glyphOf, REGIONS, regionWeight, WEIGHTS } from './strokes.ts';
+import { cast, GLYPHS, glyphOf, REGIONS, regionWeight, STROKE } from './strokes.ts';
 
 /** Samples of the scene behind one cell, across and down. */
 export const SAMPLES = { across: 4, down: 8 };
@@ -21,8 +21,9 @@ export const Look = d.struct({ page: d.vec3f, classic: d.f32 });
 
 /** The grid, the iris between two looks and how characters are fitted. */
 export const Print = d.struct({
-  /** A cell's size in pixels. */
+  /** A cell's size and the grid's top left corner, in pixels. */
   cell: d.vec2f,
+  origin: d.vec2f,
   grid: d.vec2u,
   /** The iris, in pixels. */
   centre: d.vec2f,
@@ -33,6 +34,8 @@ export const Print = d.struct({
   outside: Look,
   /** Raises the contrast between the two sides of an edge. */
   crisp: d.f32,
+  /** How much of the paper behind the characters is coloured, 0 for bare characters. */
+  tint: d.f32,
 });
 
 /** A printed cell: its glyph and stroke radius, and packed ink and paper with their opacity. */
@@ -67,7 +70,7 @@ export function createFit(
   source: Target<{ format: 'rgba16float'; sampled: true }>,
 ) {
   const { atlas, coverage } = cast();
-  const shapes = root.createReadonly(d.arrayOf(Shape, WEIGHTS.length * GLYPHS));
+  const shapes = root.createReadonly(d.arrayOf(Shape, GLYPHS));
   shapes.buffer.write(coverage.buffer);
   const print = root.createUniform(Print);
   const cells = root.createMutable(d.arrayOf(Cell, CAPACITY));
@@ -84,12 +87,12 @@ export function createFit(
   };
 
   /** The glyph whose coverage is nearest `wanted`. The one printed last frame has a small lead. */
-  const nearest = (wanted: d.InferGPU<typeof Shape>, weight: number, last: number) => {
+  const nearest = (wanted: d.InferGPU<typeof Shape>, last: number) => {
     'use gpu';
     let best = d.u32(0);
     let error = d.f32(1e9);
     for (let glyph = d.u32(0); glyph < GLYPHS; glyph++) {
-      const shape = shapes.$[weight * GLYPHS + glyph];
+      const shape = shapes.$[glyph];
       const a = shape.a - wanted.a;
       const b = shape.b - wanted.b;
       const c = shape.c - wanted.c;
@@ -103,6 +106,12 @@ export function createFit(
     return d.vec2f(d.f32(best), error);
   };
 
+  /** The paper under a surface of this colour: paler, in the same hue. */
+  const paperOf = (color: d.v3f) => {
+    'use gpu';
+    return std.pow(std.max(color, d.vec3f(0.01)), d.vec3f(0.3 + 0.7 * print.$.tint));
+  };
+
   const kernel = tgpu.computeFn({
     workgroupSize: [8, 8],
     in: { gid: d.builtin.globalInvocationId },
@@ -113,13 +122,14 @@ export function createFit(
     const index = gid.y * grid.x + gid.x;
     if (index >= CAPACITY) return;
     const from = gid.xy * d.vec2u(SAMPLES.across, SAMPLES.down);
-    const look = lookAt((d.vec2f(gid.xy) + 0.5) * print.$.cell);
+    const look = lookAt(print.$.origin + (d.vec2f(gid.xy) + 0.5) * print.$.cell);
     const last = cells.$[index].glyph;
 
     // What is there: solid samples hold 1 plus how lit they are in w, shadows on the page below 1
     let solid = d.f32(0);
     let light = d.f32(0);
     let shade = d.f32(0);
+    let vivid = d.f32(0);
     let mean = d.vec3f();
     for (let i = d.u32(0); i < COUNT; i++) {
       const at = from + d.vec2u(i % SAMPLES.across, std.intdiv(i, SAMPLES.across));
@@ -127,7 +137,8 @@ export function createFit(
       samples.$[i] = d.vec4f(sample);
       if (sample.w >= 1) {
         solid += 1;
-        light += sample.w - 1;
+        vivid = std.max(vivid, std.step(3, sample.w));
+        light += sample.w - std.select(d.f32(1), d.f32(3), sample.w >= 3);
         mean += sample.xyz;
       } else {
         shade += sample.w;
@@ -136,16 +147,20 @@ export function createFit(
 
     if (look.classic > 0.5) {
       let glyph = d.u32(0);
-      const line = gid.y - TERMINAL.top;
-      const column = gid.x - TERMINAL.left;
+      // From the first whole cell on the screen
+      const first = d.vec2u(std.ceil(std.max(print.$.origin * -1, d.vec2f()) / print.$.cell));
+      const line = gid.y - first.y - TERMINAL.top;
+      const column = gid.x - first.x - TERMINAL.left;
       if (solid > COUNT / 3) {
         const level = std.saturate(light / solid) * (RAMP.length - 0.01);
         glyph = RAMPS.$[d.u32(level)];
       } else if (line < TERMINAL.lines && column < TERMINAL.length) {
         glyph = terminal.$[line * TERMINAL.length + column];
       }
-      const grey = std.pack4x8unorm(d.vec4f(0.8, 0.81, 0.8, 1));
-      cells.$[index] = Cell({ glyph, weight: WEIGHTS[0], ink: grey, paper: 0 });
+      // What pours in comes from the other side, in its own colour
+      const inked = d.vec4f(std.mix(d.vec3f(0.9, 0.91, 0.88), mean / std.max(solid, 1), vivid), 1);
+      const weight = STROKE.thin + 0.25 * vivid;
+      cells.$[index] = Cell({ glyph, weight, ink: std.pack4x8unorm(inked), paper: 0 });
       return;
     }
 
@@ -159,7 +174,7 @@ export function createFit(
       }
       cells.$[index] = Cell({
         glyph,
-        weight: WEIGHTS[0] + 0.25 * tone,
+        weight: STROKE.thin + 0.25 * tone,
         ink: std.pack4x8unorm(d.vec4f(ink, 1)),
         paper: 0,
       });
@@ -183,7 +198,7 @@ export function createFit(
       let one = d.vec3f();
       for (let i = d.u32(0); i < COUNT; i++) {
         const away = std.distance(samples.$[i].xyz, mean);
-        if (away > far) {
+        if (samples.$[i].w >= 1 && away > far) {
           far = away;
           one = d.vec3f(samples.$[i].xyz);
         }
@@ -192,7 +207,7 @@ export function createFit(
       let other = d.vec3f();
       for (let i = d.u32(0); i < COUNT; i++) {
         const away = std.distance(samples.$[i].xyz, one);
-        if (away > far) {
+        if (samples.$[i].w >= 1 && away > far) {
           far = away;
           other = d.vec3f(samples.$[i].xyz);
         }
@@ -201,6 +216,9 @@ export function createFit(
       let sumOther = d.vec4f();
       for (let i = d.u32(0); i < COUNT; i++) {
         const color = samples.$[i].xyz;
+        if (samples.$[i].w < 1) {
+          continue;
+        }
         if (std.distance(color, one) < std.distance(color, other)) {
           sumOne += d.vec4f(color, 1);
         } else {
@@ -226,14 +244,15 @@ export function createFit(
         const side = std.saturate(std.dot(samples.$[i].xyz - origin, across) / span);
         sides += std.abs(side - 0.5) * 2;
       }
-      edge = std.smoothstep(0.12, 0.3, std.distance(one, other));
+      // Dark colours lie closer together
+      const depth = 0.35 + 0.65 * std.max(mean.x, mean.y, mean.z);
+      edge = std.smoothstep(0.14, 0.32, std.distance(one, other) / depth);
       edge *= std.smoothstep(0.62, 0.8, sides / COUNT) * print.$.shape;
-      const lifted = std.mix(mean, d.vec3f(1), 0.12 + 0.3 * tone);
-      const sunk = mean * mean * 0.35 + mean * 0.53;
-      ink = d.vec4f(std.mix(lifted, one, edge), 1);
-      paper = d.vec4f(std.mix(sunk, other * 0.94, edge), 1);
+      const deep = mean * mean * 0.45 + mean * 0.33;
+      ink = d.vec4f(std.mix(deep, one * (0.55 + 0.45 * one), edge), 1);
+      paper = d.vec4f(paperOf(std.mix(mean, other, edge)), 1);
     } else {
-      ink = d.vec4f(mean * mean * 0.35 + mean * 0.53, 1);
+      ink = d.vec4f(mean * mean * 0.45 + mean * 0.4, 1);
       paper = d.vec4f(look.page, 0);
     }
 
@@ -270,7 +289,7 @@ export function createFit(
     wanted.c = std.pow(wanted.c / sharpen, power) * sharpen;
 
     // A cell of one colour is as full as it is lit, and still leans the way its light runs
-    const flat = 0.3 + 0.5 * tone;
+    const flat = 0.95 - 0.6 * tone;
     const lean = 0.5 * print.$.shape;
     wanted.a = std.mix(flat + (wanted.a - 0.5) * lean, wanted.a, edge);
     wanted.b = std.mix(flat + (wanted.b - 0.5) * lean, wanted.b, edge);
@@ -280,12 +299,11 @@ export function createFit(
       wanted = Shape({ a: d.vec4f(even), b: d.vec4f(even), c: d.vec4f(even) });
     }
 
-    const heavy = d.u32(1);
-    let found = nearest(wanted, heavy, last);
+    let found = nearest(wanted, last);
     if (edge > 0.5 && solid > COUNT * 0.55) {
       // The other way round, the page's own colour cutting into the donut's, when that fits better
       const inverse = Shape({ a: 1 - wanted.a, b: 1 - wanted.b, c: 1 - wanted.c });
-      const turned = nearest(inverse, heavy, last);
+      const turned = nearest(inverse, last);
       if (turned.y < found.y * 0.75) {
         found = d.vec2f(turned);
         const swap = d.vec4f(ink);
@@ -296,7 +314,7 @@ export function createFit(
     }
     cells.$[index] = Cell({
       glyph: d.u32(found.x),
-      weight: std.select(0.6 + 0.16 * tone, d.f32(0.72), silhouette),
+      weight: STROKE.full,
       ink: std.pack4x8unorm(ink),
       paper: std.pack4x8unorm(paper),
     });

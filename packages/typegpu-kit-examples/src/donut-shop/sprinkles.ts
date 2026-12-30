@@ -7,7 +7,7 @@ import { RING } from './icing.ts';
 
 const CAPACITY = 220;
 const GRAVITY = -13;
-const HALF = [0.02, 0.085, 0.02] as const;
+const HALF = [0.024, 0.095, 0.024] as const;
 const COLORS: readonly Point[] = [
   [1, 1, 1],
   [1, 0.86, 0.2],
@@ -58,8 +58,8 @@ export function createSprinkles() {
       sprinkles = [];
     },
 
-    /** Moves what falls, and lets go of what a bite at `bite` took. Returns how many landed. */
-    step(dt: number, pose: Pose) {
+    /** Moves what falls, past where `eaten` says there is no donut left. Returns how many landed. */
+    step(dt: number, pose: Pose, eaten: (own: Point) => boolean) {
       let landed = 0;
       for (const one of sprinkles) {
         if (one.stuck) continue;
@@ -69,7 +69,7 @@ export function createSprinkles() {
         quatn.multiply(change, one.turn, one.turn);
         if (one.at[1] < -4) one.gone = true;
         toOwn(pose, one.at, own);
-        if (distance(own) > 0) continue;
+        if (distance(own) > 0 || eaten(own)) continue;
 
         // It lies down along the icing and turns with it from now on
         landed++;
@@ -108,7 +108,8 @@ export function createSprinkles() {
       );
     },
 
-    draw(solids: Solids, pose: Pose) {
+    /** Places them for this frame. */
+    place(solids: Solids, pose: Pose) {
       const at: Point = [0, 0, 0];
       for (const one of sprinkles) {
         const size = one.stuck ? pose.scale : 1;
@@ -116,9 +117,9 @@ export function createSprinkles() {
         if (one.stuck) {
           toWorld(pose, one.at, at);
           quatn.multiply(pose.turn, one.turn, turned);
-          solids.balls.put(at, turned, half, one.color, 0);
+          solids.balls.add(at, turned, half, one.color, 0);
         } else {
-          solids.balls.put(one.at, one.turn, half, one.color, 0);
+          solids.balls.add(one.at, one.turn, half, one.color, 0);
         }
       }
     },

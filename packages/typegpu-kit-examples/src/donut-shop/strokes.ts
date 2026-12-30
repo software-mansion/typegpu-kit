@@ -112,8 +112,8 @@ export const TALL = CELL.height / CELL.width;
 export const TILE = { width: 30, height: 52, across: 16, reach: 1.7 };
 export const ATLAS = { width: TILE.width * TILE.across, height: TILE.height * 6 };
 
-/** Stroke radii coverage is measured at, in grid units. */
-export const WEIGHTS = [0.4, 0.62, 0.84] as const;
+/** Stroke radii, in grid units: the terminal's, and the app's, which coverage is measured at. */
+export const STROKE = { thin: 0.42, full: 0.68 };
 
 /** Overlapping regions a cell is compared in, across and down. */
 export const REGIONS = { across: 3, down: 4, count: 12 };
@@ -161,12 +161,12 @@ export function regionWeight(k: number, u: number, v: number) {
 }
 
 /**
- * The atlas of distances to each glyph's strokes, and each glyph's coverage of every region at each
- * weight, as a share of the fullest glyph's there.
+ * The atlas of distances to each glyph's strokes, and each glyph's coverage of every region, as a
+ * share of the fullest glyph's there.
  */
 export function cast() {
   const atlas = new Uint8Array(ATLAS.width * ATLAS.height).fill(255);
-  const coverage = new Float32Array(WEIGHTS.length * GLYPHS * REGIONS.count);
+  const coverage = new Float32Array(GLYPHS * REGIONS.count);
   const { width, height, across, reach } = TILE;
   const texel = CELL.width / width;
 
@@ -189,23 +189,19 @@ export function cast() {
       const [x, y] = [i % width, Math.floor(i / width)];
       const distance = distanceTo(segments, (x + 0.5) * texel, CELL.top + (y + 0.5) * texel);
       atlas[(top + y) * ATLAS.width + left + x] = Math.min(255, (distance / reach) * 255);
-      for (const [w, radius] of WEIGHTS.entries()) {
-        const ink = Math.min(1, Math.max(0, (radius - distance) / texel + 0.5));
-        if (ink === 0) continue;
-        for (let k = 0; k < REGIONS.count; k++)
-          coverage[(w * GLYPHS + glyph) * REGIONS.count + k]! += ink * shares[k]![i]!;
-      }
+      const ink = Math.min(1, Math.max(0, (STROKE.full - distance) / texel + 0.5));
+      if (ink === 0) continue;
+      for (let k = 0; k < REGIONS.count; k++)
+        coverage[glyph * REGIONS.count + k]! += ink * shares[k]![i]!;
     }
   }
 
   // The fullest glyph of a region stands for full, or nothing would ever match a full cell
-  for (const w of WEIGHTS.keys())
-    for (let k = 0; k < REGIONS.count; k++) {
-      let most = 0;
-      for (let glyph = 0; glyph < GLYPHS; glyph++)
-        most = Math.max(most, coverage[(w * GLYPHS + glyph) * REGIONS.count + k]!);
-      for (let glyph = 0; glyph < GLYPHS; glyph++)
-        coverage[(w * GLYPHS + glyph) * REGIONS.count + k]! /= most;
-    }
+  for (let k = 0; k < REGIONS.count; k++) {
+    let most = 0;
+    for (let glyph = 0; glyph < GLYPHS; glyph++)
+      most = Math.max(most, coverage[glyph * REGIONS.count + k]!);
+    for (let glyph = 0; glyph < GLYPHS; glyph++) coverage[glyph * REGIONS.count + k]! /= most;
+  }
   return { atlas, coverage };
 }

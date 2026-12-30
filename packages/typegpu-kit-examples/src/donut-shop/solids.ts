@@ -74,7 +74,7 @@ export function createSolids(root: TgpuRoot, options: { boxes: number; balls: nu
         count = 0;
       },
       /** Adds one for this frame; anything past the capacity is left out. */
-      put(middle: ArrayLike<number>, turn: Turn, half: Triple, color: Triple, gloss = 0) {
+      add(middle: ArrayLike<number>, turn: Turn, half: Triple, color: Triple, gloss = 0) {
         if (count === capacity) return;
         const at = count++ * FLOATS;
         for (let k = 0; k < 3; k++) {
@@ -87,7 +87,7 @@ export function createSolids(root: TgpuRoot, options: { boxes: number; balls: nu
         data[at + 19] = gloss;
       },
       flush() {
-        if (count > 0) solids.buffer.write(data.buffer, { endOffset: count * FLOATS * 4 });
+        if (count > 0) solids.buffer.write(data.buffer);
       },
     };
   };

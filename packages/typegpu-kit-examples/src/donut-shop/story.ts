@@ -3,101 +3,58 @@
 
 import { clock } from '@typegpu/kit';
 import { quatn, vec3n } from 'wgpu-matrix';
+import {
+  CUES,
+  FLAVOURS,
+  land,
+  mix,
+  PAGES,
+  SAYS,
+  smooth,
+  type Flavour,
+  type Page,
+  type Status,
+} from './cues.ts';
 import { BITES, COUNTER, ROUTE } from './donut.ts';
 import { TUBE } from './icing.ts';
 import { RACK, type Placed } from './props.ts';
 import type { Sprinkles } from './sprinkles.ts';
 import { meet, pointAt, toOwn, toWorld, type Point, type Pose, type Turn } from './torus.ts';
 
-/** When each thing happens, in seconds from the prompt. */
-export const CUES = {
-  spout: 0.35,
-  hit: 0.8,
-  poured: 2.45,
-  sprinkles: 3.15,
-  sprinkled: 4.25,
-  bite: 4.75,
-  another: 5.25,
-  box: 5.9,
-  shut: 6.35,
-  ride: 6.75,
-  eating: 7.45,
-  arrive: 8.7,
-  open: 9.15,
-  night: 10.6,
-  end: 11.4,
-};
-
-/** Page colours. */
-export const PAGES = {
-  night: [0.035, 0.043, 0.05],
-  mint: [0.72, 0.93, 0.87],
-  butter: [1, 0.87, 0.5],
-  rose: [1, 0.8, 0.86],
-} as const satisfies Record<string, Point>;
-type Page = readonly [number, number, number];
-
-export const FLAVOURS = {
-  strawberry: [1, 0.43, 0.7],
-  chocolate: [0.38, 0.17, 0.12],
-  pistachio: [0.6, 0.83, 0.32],
-  blueberry: [0.44, 0.4, 0.96],
-} as const satisfies Record<string, Point>;
-export type Flavour = keyof typeof FLAVOURS;
-
-/** What the app says: a headline over up to two lines, and the news under it. */
-export interface Status {
-  readonly title: string;
-  readonly news: string;
-}
-const SAYS = {
-  waiting: { title: '', news: '' },
-  icing: { title: 'Icing it', news: 'ETA 14 min' },
-  sprinkles: { title: 'Adding\npunctuation', news: 'ETA 14 min' },
-  bites: { title: 'Quality\ncontrol', news: 'ETA 19 min. Sorry.' },
-  boxed: { title: 'Boxed.\nMostly.', news: 'ETA 9 min' },
-  ride: { title: 'On its way', news: 'ETA 3 min' },
-  eating: { title: 'Driver is\neating it', news: 'ETA, honestly, never' },
-  open: { title: 'Enjoy your\ncrumb', news: 'Delivered. Rate your donut: *....' },
-  hands: { title: 'Your order', news: 'Drag to pour. Tap to bite.' },
-  gone: { title: 'You ate it', news: 'Sending the rest' },
-} satisfies Record<string, Status>;
-
 /** What the scene answers: letters flying off, and sounds. */
 export interface Effects {
   /** Letters break off round a point of the world. */
   crumbs(at: Point, count: number, push: number): void;
+  /** Icing splashes where it lands. */
+  splash(at: Point): void;
   sound(name: 'sprinkle' | 'bite' | 'shut' | 'ding'): void;
 }
 
 const { PI } = Math;
 /** How high the camera looks from at the counter, and along the planet's road. */
-const PITCH = 0.62;
-const LOW = 0.26;
+const PITCH = 0.82;
+const LOW = 0.68;
 /** Where the last crumb is on the donut, and how big a piece it is. */
-const CRUMB = { ring: 0.7, tube: 0.7, radius: 0.3 };
-const BITE = 0.66;
+const CRUMB = { ring: 0.7, tube: 0.7, radius: 0.42 };
+const BITE = 0.7;
 /** Seconds after nightfall that the crumb becomes the next donut, behind the iris. */
 const GONE = 0.3;
+/** Seconds everything stops for when teeth meet. */
+const CRUNCH = 0.075;
+/** Seconds an iris takes to open. */
+const IRIS = { quick: 0.42, calm: 0.7 };
+/** How much larger the characters of the terminal, the close-up and the crumb are. */
+const PRINT = { terminal: 1.3, lip: 1.75, crumb: 1.45 };
 /** Seconds a hand rests before the order goes on. */
 const PATIENCE = 6;
+/** The scooter's size on the planet. */
+const SCOOTER = 1.45;
 /** Where on the ring, round the tilted donut, the scooter rides. */
 const RIDER = PI / 2 - 0.12;
 
-export const smooth = (from: number, to: number, t: number) => {
-  const s = Math.min(1, Math.max(0, (t - from) / (to - from)));
-  return s * s * (3 - 2 * s);
-};
-/** Runs past its goal and settles, for things that land. */
-const land = (from: number, to: number, t: number) => {
-  const s = Math.min(1, Math.max(0, (t - from) / (to - from)));
-  return 1 - Math.exp(-6 * s) * Math.cos(s * 9) * (1 - s);
-};
-const mix = (a: number, b: number, t: number) => a + (b - a) * t;
-
-/** The old donut's tumble, in two turns at once. */
+/** The old donut's tumble, in two turns at once, facing the camera as the icing hits it. */
 const tumble = (t: number, out: Turn) =>
-  quatn.fromEuler(1.25 + t * 1.7, 0, 0.5 + t * 0.95, 'xyz', out);
+  quatn.fromEuler(PI / 2 - PITCH + (t - CUES.hit) * 1.05, 0, (t - CUES.hit) * 0.85, 'xyz', out);
 
 export function createStory(sprinkles: Sprinkles, effects: Effects) {
   let t = 0;
@@ -106,8 +63,11 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
   let spin = 0;
   let spinning = 0.8;
   let bites: [number, number, number, number][] = [];
-  /** How the crowd that spawned sprinkles is owed more. */
+  /** Parts of a sprinkle and of a crumb still to fall. */
   let owed = 0;
+  let chewed = 0;
+  /** Seconds the bite still holds everything. */
+  let held = 0;
   let wiped = true;
   let flavour: Flavour = 'strawberry';
   /** The hand's pour, in the world. */
@@ -139,8 +99,9 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
     insideOld: true,
     outsideOld: true,
     centre: [0, 0, 0] as Point,
-    /** From 0, shut, to 1, past the corners. */
+    /** From 0, shut, to 1, past the corners, and the seconds that takes. */
     open: 1,
+    takes: IRIS.calm,
   };
   const state = {
     pose,
@@ -157,7 +118,13 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
     stream: 0,
     rate: 0,
     runny: 0,
+    /** Whether the icing runs at all. */
+    flows: false,
     zoom: 1,
+    /** How much larger characters are printed, and how far the donut is from the screen's middle to
+     * its place beside the headline. */
+    print: 1,
+    aside: 0,
     /** The camera's height above the counter, in radians. */
     pitch: PITCH,
     focus: [0, 0, 0] as Point,
@@ -166,7 +133,8 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
     typed: 0,
   };
 
-  const open = (page: Page, old: boolean, centre: Point) => {
+  const open = (page: Page, old: boolean, centre: Point, takes = IRIS.calm) => {
+    iris.takes = takes;
     iris.outside = iris.inside;
     iris.outsideOld = iris.insideOld;
     iris.inside = page;
@@ -191,8 +159,9 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
     if (bites.length === BITES) bites.shift();
     bites.push([...mouth, BITE]);
     sprinkles.knock(mouth, BITE);
-    recoil.velocity -= 11;
-    effects.crumbs(toWorld(pose, mouth), 130, 1);
+    recoil.velocity -= 13;
+    held = CRUNCH;
+    effects.crumbs(toWorld(pose, mouth), 230, 1);
     effects.sound('bite');
   };
 
@@ -205,13 +174,16 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
     iris.open = 1;
   };
 
+  /** Whether bites have taken a point of the donut's space. */
+  const eaten = (own: Point) => bites.some(([x, , z, r]) => Math.hypot(own[0] - x, own[2] - z) < r);
+
   /** Hands the donut over, as far along as it is, or a new one if it has gone out. */
   const take = () => {
     idle = 0;
     if (hands) return;
     if (t < CUES.hit || t >= CUES.box) {
       if (t >= CUES.box) fresh();
-      open(PAGES.mint, false, [0, 0, 0]);
+      open(PAGES.mint, false, [0, 0, 0], IRIS.quick);
     }
     hands = true;
     spinning = 0.5;
@@ -224,14 +196,14 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
       state.stream = state.rate = 0;
       return;
     }
-    const angle = PI * 0.62 - smooth(CUES.hit, CUES.poured, t) * PI * 2.25;
+    const angle = PI * 0.62 - smooth(CUES.hit - 0.3, CUES.poured, t) * PI * 2.3;
     const [x, z] = [Math.cos(angle) * 0.98, Math.sin(angle) * 0.98];
     const met = meet(pose, [x, 3, z], [0, -1, 0])?.[1] ?? 0.4;
     const falling = Math.min(1, ((t - CUES.spout) / (CUES.hit - CUES.spout)) ** 1.6);
     vec3n.set(x, mix(3.6, met, falling), z, landing);
     vec3n.set(x, 3.7 - 3.6 * smooth(CUES.poured, CUES.poured + 0.35, t), z, spout);
     state.stream = 0.25 * (1 - 0.7 * smooth(CUES.poured, CUES.poured + 0.35, t));
-    state.rate = t >= CUES.hit && t < CUES.poured + 0.1 ? 1.5 : 0;
+    state.rate = t >= CUES.hit + 0.08 && t < CUES.poured + 0.1 ? 1.9 : 0;
   };
 
   const pourByHand = () => {
@@ -262,12 +234,13 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
   const cue = (before: number) => {
     const now = (at: number) => before < at && t >= at;
     if (now(CUES.hit)) {
-      open(PAGES.mint, false, state.landing);
+      open(PAGES.mint, false, state.landing, IRIS.quick);
+      effects.splash(state.landing);
     }
     if (now(CUES.sprinkles)) effects.sound('sprinkle');
     for (const [at, angle] of [
-      [CUES.bite, 0.95],
-      [CUES.another, 0.42],
+      [CUES.bite, 1.2],
+      [CUES.another, 0.5],
     ] as const) {
       if (!now(at)) continue;
       const { point } = pointAt(angle, 0.5, 0);
@@ -284,8 +257,7 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
       sprinkles.keep(crumb.point, CRUMB.radius);
       effects.sound('ding');
     }
-    if (now(CUES.night)) open(PAGES.night, true, crumbAt());
-    if (now(CUES.eating)) owed = 0;
+    if (now(CUES.night)) open(PAGES.night, true, crumbAt(), IRIS.quick);
   };
 
   const says = (): Status => {
@@ -322,12 +294,12 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
     quatn.multiply(flat, scooter.turn, scooter.turn);
     vec3n.scale(point, pose.scale, point);
     vec3n.transformQuat(point, flat, scooter.at);
-    scooter.size = 0.95 * smooth(0.6, 1, riding);
-    const rack = vec3n.transformQuat(vec3n.scale(RACK, 0.95), scooter.turn);
+    scooter.size = SCOOTER * smooth(0.6, 1, riding);
+    const rack = vec3n.transformQuat(vec3n.scale(RACK, SCOOTER), scooter.turn);
     vec3n.add(rack, scooter.at, rack);
     vec3n.lerp(box.at, rack, riding, box.at);
     quatn.slerp(box.turn, scooter.turn, riding, box.turn);
-    box.size = mix(1, 0.135, riding);
+    box.size = mix(1, 0.142 * SCOOTER, riding);
     // The lid claps while the driver eats
     const clap = state.chew * (0.35 + 0.3 * Math.sin(t * 22));
     box.lid = Math.min(box.lid, 1 - clap);
@@ -340,16 +312,23 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
     vec3n.set(0, 0, 0, focus);
     state.zoom = 1;
     state.pitch = PITCH;
+    state.print = 1;
+    // The old donut turns in the middle of its terminal
+    const old = hands
+      ? 0
+      : 1 - smooth(CUES.hit, CUES.hit + 0.55, t) + smooth(CUES.night + 0.1, CUES.end, t);
+    state.aside = 1 - old;
     if (hands) return;
-    const lip = smooth(1.75, 2.4, t) * (1 - smooth(2.95, 3.35, t));
+    const lip = smooth(1.3, 1.85, t) * (1 - smooth(2.3, 2.7, t));
     vec3n.set(-0.25 * lip, -0.2 * lip, 1.25 * lip, focus);
     const boxed = smooth(CUES.box, CUES.shut, t) * (1 - smooth(CUES.night, CUES.end, t));
     state.zoom =
       mix(mix(1, 0.84, boxed), 2.5, lip) *
-      (1 + 0.05 * smooth(3.3, 5.8, t) * (1 - smooth(5.8, 6.3, t)));
+      (1 + 0.08 * smooth(2.7, 4.6, t) * (1 - smooth(4.6, CUES.shut, t)));
+    state.print = 1 + (PRINT.lip - 1) * lip;
     if (state.planet) {
-      vec3n.lerp(focus, vec3n.add(scooter.at, [0, 0.12, 0]), riding * 0.72, focus);
-      state.zoom = mix(0.84, 1.5, riding);
+      vec3n.lerp(focus, vec3n.add(scooter.at, [0, 0.12, 0]), riding * 0.45, focus);
+      state.zoom = mix(0.84, 1.16, riding);
       state.pitch = mix(PITCH, LOW, riding);
     }
     const near =
@@ -357,7 +336,9 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
     if (near > 0) {
       vec3n.lerp(focus, [0, 0.1, 0], near, focus);
       state.zoom = mix(state.zoom, 2.1, near);
+      state.print = mix(1, PRINT.crumb, near);
     }
+    state.print = Math.max(state.print, mix(1, PRINT.terminal, old));
   };
 
   return {
@@ -384,23 +365,22 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
       return was;
     },
 
-    update(dt: number) {
+    eaten,
+
+    update(seconds: number) {
+      const dt = held > 0 ? seconds * 0.05 : seconds;
+      held -= seconds;
       const before = t;
       if (hands) {
         idle += dt;
-        if (bites.length === BITES && idle > 0.9) {
-          hands = false;
-          t = CUES.box;
-        } else if (idle > PATIENCE) {
+        if (idle > (bites.length === BITES ? 0.9 : PATIENCE)) {
           hands = false;
           t = CUES.box;
         }
       } else {
         t += dt;
         cue(before);
-        if (t >= CUES.end) {
-          restart();
-        }
+        if (t >= CUES.end) restart();
       }
 
       const out = hands || (t >= CUES.hit && t < CUES.night + GONE);
@@ -422,7 +402,7 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
       );
       quatn.rotateY(flat, spin, pose.turn);
       tumble(t > CUES.night ? t - CUES.end : t, loose);
-      const lying = hands ? 1 : smooth(CUES.hit - 0.25, CUES.hit + 0.75, t);
+      const lying = hands ? 1 : smooth(CUES.hit - 0.05, CUES.hit + 0.7, t);
       if (!out) quatn.copy(loose, pose.turn);
       else if (lying < 1) quatn.slerp(loose, pose.turn, lying, pose.turn);
       state.tube = out ? mix(0.5, TUBE, hands ? 1 : land(CUES.hit, CUES.hit + 0.7, t)) : 0.5;
@@ -442,7 +422,7 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
         state.shadow = 0;
       } else if (!hands && t >= CUES.night) {
         // It was the next donut all along
-        pose.scale = mix(0.24, 1, land(CUES.night + GONE, CUES.end, t));
+        pose.scale = mix(0.24, 1, smooth(CUES.night + GONE * 0.6, CUES.end, t));
         vec3n.set(0, 0.2 * (1 - pose.scale), 0, pose.centre);
         state.shadow = 0;
       }
@@ -462,12 +442,13 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
 
       if (hands) pourByHand();
       else pourAlone();
-      state.runny = hands ? 60 : mix(80, 5, smooth(CUES.poured + 0.2, CUES.sprinkles + 0.3, t));
-      if (!hands && t > CUES.sprinkles && t < CUES.sprinkled) rain(dt, 150, [0, 3.4, 0], 1.65);
+      state.runny = hands ? 60 : mix(95, 4, smooth(CUES.poured + 0.2, CUES.sprinkled, t));
+      state.flows = wiped || hands || (t >= CUES.hit && t < CUES.sprinkled);
+      if (!hands && t > CUES.sprinkles && t < CUES.sprinkled) rain(dt, 175, [0, 3.4, 0], 1.65);
       if (state.chew > 0.5) {
-        for (owed += dt * 45; owed >= 1; owed--) effects.crumbs(box.at, 1, 0.5);
+        for (chewed += dt * 45; chewed >= 1; chewed--) effects.crumbs(box.at, 1, 0.5);
       }
-      if (iris.open < 1) iris.open = Math.min(1, iris.open + dt / 0.75);
+      if (iris.open < 1) iris.open = Math.min(1, iris.open + dt / iris.takes);
 
       const next = says();
       if (next !== state.says) {

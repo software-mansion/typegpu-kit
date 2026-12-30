@@ -15,15 +15,16 @@ import type { Settings } from '../settings.ts';
 import type { Bound } from '../ui.ts';
 import { createKitchen } from './audio.ts';
 import { createApp, layoutOf, type Layout } from './app.ts';
+import { FLAVOURS, type Flavour } from './cues.ts';
 import { createCrumbs, LETTERS } from './crumbs.ts';
 import { BITES, createDonut } from './donut.ts';
 import { CAPACITY, createFit, SAMPLES } from './fit.ts';
 import { createIcing } from './icing.ts';
 import { createPrint } from './print.ts';
-import { drawBox, drawScooter, drawTown } from './props.ts';
+import { placeBox, placeScooter, placeTown } from './props.ts';
 import { createSolids } from './solids.ts';
 import { createSprinkles } from './sprinkles.ts';
-import { createStory, FLAVOURS, type Flavour } from './story.ts';
+import { createStory } from './story.ts';
 import { TALL } from './strokes.ts';
 import { meet, toOwn, type Point } from './torus.ts';
 import type { ui } from './ui.ts';
@@ -50,10 +51,12 @@ export async function createScene(
 ): Promise<ExampleScene<typeof ui> & { readonly ui: Bound<typeof ui> }> {
   const values = {
     /** Rows of characters over the donut. */
-    rows: 42,
+    rows: 36,
     flavour: 'strawberry' as Flavour,
     match: 'shape' as 'shape' | 'brightness',
     contrast: 1.5,
+    /** How much colour the paper takes. */
+    tint: 0.5,
     speed: 1,
     sound: true,
   };
@@ -108,45 +111,58 @@ export async function createScene(
   const crumbs = createCrumbs();
   const sprinkles = createSprinkles();
   const spot: Point = [0, 0, 0];
+  /** The middle of the picture, in pixels, which the characters grow about, and how much. */
+  const middle = { x: 0, y: 0, print: 1 };
   /** Where a point of the world is on the screen, in pixels. */
   const onScreen = (at: ArrayLike<number>) => {
     view.project(at, spot);
+    const x = ((spot[0] + 1) / 2) * grid.columns * cell.width;
+    const y = ((1 - spot[1]) / 2) * grid.rows * cell.height;
     return {
-      x: ((spot[0] + 1) / 2) * grid.columns * cell.width,
-      y: ((1 - spot[1]) / 2) * grid.rows * cell.height,
+      x: middle.x + (x - middle.x) * middle.print,
+      y: middle.y + (y - middle.y) * middle.print,
     };
   };
   const story = createStory(sprinkles, {
     crumbs(at, count, push) {
       const { x, y } = onScreen(at);
+      const [r, g, b] = story.color;
       const colors: Point[] = [
+        [r * 0.85, g * 0.6, b * 0.7],
         story.color,
-        story.color,
-        [1, 0.87, 0.58],
-        [0.84, 0.48, 0.17],
-        [1, 0.95, 0.8],
+        [0.82, 0.45, 0.14],
+        [0.58, 0.27, 0.08],
+        [0.98, 0.74, 0.36],
       ];
-      const unit = layout.unit * (push < 1 ? 0.8 : 1);
-      crumbs.burst(x, y, unit, cell.height, count, push, colors);
+      crumbs.burst(x, y, layout.unit * state.zoom, cell.height, count, push, colors);
+    },
+    splash(at) {
+      const { x, y } = onScreen(at);
+      const tall = cell.height * state.print;
+      crumbs.burst(x, y, layout.unit, tall, 90, 0.8, [story.color]);
     },
     sound: (name) => kitchen.play(name),
   });
+  const { state } = story;
   await root.compile();
 
   const projection = mat4.create();
   const looking = mat4.create();
   const eye: Point = [0, 0, 0];
   const point = () => {
-    const { state } = story;
     const width = grid.columns * cell.width;
     const height = grid.rows * cell.height;
-    const reach = layout.unit * AWAY * state.zoom;
+    middle.x = surface.width / 2 + (layout.x - surface.width / 2) * state.aside;
+    middle.y = layout.y;
+    middle.print = state.print;
+    // The grid grows about the middle, so what it samples grows less than what is seen
+    const reach = (layout.unit * AWAY * state.zoom) / state.print;
     const [near, far] = [1, 40];
     projection.fill(0);
     projection[0] = (2 * reach) / width;
     projection[5] = (2 * reach) / height;
-    projection[8] = 1 - (2 * layout.x) / width;
-    projection[9] = (2 * layout.y) / height - 1;
+    projection[8] = 1 - (2 * middle.x) / width;
+    projection[9] = (2 * middle.y) / height - 1;
     projection[10] = far / (near - far);
     projection[11] = -1;
     projection[14] = (far * near) / (near - far);
@@ -158,8 +174,10 @@ export async function createScene(
   // The hand: over the donut it pours or bites, beside it it spins or scatters
   const ray = { origin: [0, 0, 0] as Point, direction: [0, 0, 0] as Point };
   const under = (x: number, y: number) => {
-    const across = (x * surface.width) / (grid.columns * cell.width);
-    const down = (y * surface.height) / (grid.rows * cell.height);
+    const across =
+      (middle.x + (x * surface.width - middle.x) / middle.print) / (grid.columns * cell.width);
+    const down =
+      (middle.y + (y * surface.height - middle.y) / middle.print) / (grid.rows * cell.height);
     view.ray(across * 2 - 1, 1 - down * 2, ray);
     return meet(story.state.pose, ray.origin, ray.direction);
   };
@@ -207,6 +225,7 @@ export async function createScene(
       flavour: { options: Object.keys(FLAVOURS) as Flavour[] },
       match: { label: 'match letters by', options: ['shape', 'brightness'] },
       contrast: { label: 'edge contrast', min: 1, max: 4, step: 0.1 },
+      tint: { label: 'paper colour', min: 0, max: 1, step: 0.05 },
       speed: { min: 0.2, max: 2, step: 0.05 },
       sound: {},
     },
@@ -217,7 +236,6 @@ export async function createScene(
     actions: { 'send it': () => story.send() },
   };
 
-  const { state } = story;
   const own: Point = [0, 0, 0];
   const axes = { right: d.vec3f(), up: d.vec3f(), ahead: d.vec3f() };
   const down: Point = [0, 0, 0];
@@ -269,7 +287,7 @@ export async function createScene(
     const centre = onScreen(iris.centre);
     const far = Math.hypot(surface.width, surface.height) * 1.05;
     fit.print.write({
-      cell: d.vec2f(cell.width, cell.height),
+      cell: d.vec2f(cell.width * middle.print, cell.height * middle.print),
       grid: d.vec2u(grid.columns, grid.rows),
       centre: d.vec2f(centre.x, centre.y),
       radius: iris.open >= 1 ? 1e6 : far * iris.open ** 1.7,
@@ -277,22 +295,24 @@ export async function createScene(
       inside: lookOf(iris.inside, iris.insideOld),
       outside: lookOf(iris.outside, iris.outsideOld),
       crisp: values.contrast,
+      origin: d.vec2f(middle.x * (1 - middle.print), middle.y * (1 - middle.print)),
+      tint: values.tint,
     });
 
     solids.clear();
     printer.clear();
-    if (!state.planet) sprinkles.draw(solids, pose);
+    if (!state.planet) sprinkles.place(solids, pose);
     else {
-      drawTown(solids, pose);
-      if (state.scooter.size > 0.05) drawScooter(solids, state.scooter, runs, state.chew);
+      placeTown(solids, pose);
+      if (state.scooter.size > 0.05) placeScooter(solids, state.scooter, runs, state.chew);
     }
     if (state.box.shown && state.box.size > 0.02)
-      drawBox(solids, state.box, state.box.walls, state.box.lid);
+      placeBox(solids, state.box, state.box.walls, state.box.lid);
     solids.flush();
-    crumbs.draw(printer);
+    crumbs.place(printer);
     printer.flush();
     app.write(state.says, layout);
-    app.show(state.typed, iris.insideOld ? 0 : iris.open, state.zoom);
+    app.show(state.typed, iris.insideOld ? 0 : iris.open);
   };
 
   root.add({ destroy: () => kitchen.destroy() });
@@ -315,15 +335,17 @@ export async function createScene(
       if (stroke === 'spin' || turned) story.spin(turned, dt);
       turned = 0;
       story.update(dt);
-      if (!state.planet && sprinkles.step(dt, state.pose)) kitchen.play('land');
+      if (!state.planet && sprinkles.step(dt, state.pose, story.eaten)) kitchen.play('land');
       kitchen.pour(state.rate > 0 ? 1 : 0);
       point();
       crumbs.step(dt, layout.unit, surface.height);
       upload(dt);
 
-      const film = frame.encoder.beginComputePass();
-      icing.record(film);
-      film.end();
+      if (state.flows) {
+        const film = frame.encoder.beginComputePass();
+        icing.record(film);
+        film.end();
+      }
       counter.record(frame, { discard: ['depth'] });
       const fitting = frame.encoder.beginComputePass();
       fit.record(fitting, grid.columns, grid.rows);

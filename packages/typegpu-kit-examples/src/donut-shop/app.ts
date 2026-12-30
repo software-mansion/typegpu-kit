@@ -2,10 +2,10 @@
 
 import { text, type Font } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
-import type { Status } from './story.ts';
+import type { Status } from './cues.ts';
 
-const [NAME, ORDER, TITLE, NEWS] = [0, 1, 2, 3];
-const LABELS = 4;
+const [NAME, TITLE, NEWS] = [0, 1, 2];
+const LABELS = 3;
 const INK = d.vec3f(0.24, 0.08, 0.17);
 /** Seconds between a headline's letters, and that each takes to rise. */
 const STAGGER = 0.022;
@@ -25,19 +25,20 @@ export interface Layout {
 
 export function layoutOf(width: number, height: number, pixelRatio: number): Layout {
   const wide = width > height * 1.15;
-  const unit = wide ? Math.min(height * 0.278, width * 0.19) : Math.min(width * 0.31, height * 0.2);
+  const unit = wide
+    ? Math.min(height * 0.278, width * 0.19)
+    : Math.min(width * 0.285, height * 0.2);
   const x = width * (wide ? 0.635 : 0.5);
-  return { width, height, pixelRatio, wide, x, y: height * (wide ? 0.5 : 0.4), unit };
+  return { width, height, pixelRatio, wide, x, y: height * (wide ? 0.5 : 0.44), unit };
 }
 
 export function createApp(root: TgpuRoot, font: Font) {
-  /** Seconds since the status changed, how much of the app shows, and of the order's number. */
-  const shown = root.createUniform(d.vec4f);
+  /** Seconds since the status changed, and how much of the app shows. */
+  const shown = root.createUniform(d.vec2f);
 
   const rise = (label: number, glyph: number) => {
     'use gpu';
     if (label === NAME) return shown.$.y;
-    if (label === ORDER) return shown.$.z;
     const from = std.select(d.f32(0), 0.18, label === NEWS) + d.f32(glyph) * STAGGER;
     const t = std.saturate((shown.$.x - from) / RISE);
     return 1 - (1 - t) * (1 - t) * (1 - t);
@@ -61,7 +62,7 @@ export function createApp(root: TgpuRoot, font: Font) {
     },
   });
   for (let label = 0; label < LABELS; label++)
-    set.labels.patch({ [label]: { color: d.vec4f(INK, label === ORDER ? 0.62 : 1) } });
+    set.labels.patch({ [label]: { color: d.vec4f(INK, 1) } });
 
   let said = '';
   return {
@@ -88,8 +89,6 @@ export function createApp(root: TgpuRoot, font: Font) {
         tracking: -0.02,
       });
       at(NAME, margin, margin);
-      set.write(ORDER, 'Order #0x2A', { em: em(small), align: 'right', baseline: 'cap' });
-      at(ORDER, width - margin, margin);
 
       const foot = height - margin;
       set.write(NEWS, news, { em: em(small), align: 'left', baseline: 'alphabetic' });
@@ -105,9 +104,8 @@ export function createApp(root: TgpuRoot, font: Font) {
       at(TITLE, margin, foot - small * 1.75 - (lines - 1) * big * 0.94);
     },
 
-    show(typed: number, open: number, zoom: number) {
-      const showing = Math.min(1, Math.max(0, open * 4 - 2.4));
-      shown.write(d.vec4f(typed, showing, zoom > 1.3 ? 0 : showing, 0));
+    show(typed: number, open: number) {
+      shown.write(d.vec2f(typed, Math.min(1, Math.max(0, open * 4 - 2.4))));
     },
   };
 }

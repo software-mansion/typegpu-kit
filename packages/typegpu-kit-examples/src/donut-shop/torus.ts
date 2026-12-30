@@ -8,7 +8,7 @@ export type Point = [number, number, number];
 export type Turn = number[];
 
 /** Icing on top of the dough, about as thick as it settles. */
-const COAT = 0.07;
+const COAT = 0.11;
 
 /** A donut's place: its turn, middle and size. */
 export interface Pose {

@@ -5,7 +5,7 @@ import type { Printer } from './print.ts';
 import { GLYPHS } from './strokes.ts';
 import type { Point } from './torus.ts';
 
-const CAPACITY = 420;
+const CAPACITY = 640;
 
 interface Crumb {
   x: number;
@@ -45,7 +45,7 @@ export function createCrumbs() {
           dy: Math.sin(angle) * speed - random(0.5, 3) * unit,
           turn: random(-0.5, 0.5),
           spin: random(-9, 9),
-          size: size * random(0.75, 1.75),
+          size: size * random(0.85, 2.3),
           glyph: 1 + Math.floor(random(0, GLYPHS - 1)),
           color: colors[Math.floor(random(0, colors.length))]!,
         });
@@ -63,9 +63,10 @@ export function createCrumbs() {
       crumbs = crumbs.filter((one) => one.y < bottom + one.size);
     },
 
-    draw(printer: Printer) {
+    /** Places them for this frame. */
+    place(printer: Printer) {
       for (const { x, y, size, turn, glyph, color } of crumbs)
-        printer.put(x, y, size, turn, glyph, color);
+        printer.add(x, y, size, turn, glyph, color);
     },
   };
 }

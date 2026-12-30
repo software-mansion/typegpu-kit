@@ -46,7 +46,7 @@ const DOUGH = { pale: d.vec3f(0.99, 0.84, 0.55), brown: d.vec3f(0.86, 0.5, 0.17)
 const INSIDE = { crumb: d.vec3f(1, 0.9, 0.62), hole: d.vec3f(0.95, 0.68, 0.3) };
 const LAND = {
   grass: d.vec3f(0.55, 0.83, 0.46),
-  park: d.vec3f(0.36, 0.72, 0.42),
+  park: d.vec3f(0.47, 0.78, 0.44),
   water: d.vec3f(0.42, 0.78, 0.92),
   street: d.vec3f(1, 0.96, 0.86),
   route: d.vec3f(1, 0.27, 0.53),
@@ -64,7 +64,7 @@ const anglesOf = (own: d.v3f) => {
 
 const planet = (angles: d.v2f) => {
   'use gpu';
-  const block = d.vec2f(angles.x * 2.8648, angles.y * 1.4324 + 0.2);
+  const block = d.vec2f(angles.x * 1.9099, angles.y * 0.9549 + 0.2);
   const id = std.floor(block);
   const within = std.abs(std.fract(block) - 0.5);
   const kind = std.fract(std.abs(id.x * 0.37 + id.y * 0.61 + 0.1));
@@ -107,9 +107,9 @@ export function createDonut(root: TgpuRoot, icing: Icing) {
       const bite = body.$.bites[i];
       const from = own - bite.xyz;
       // Teeth
-      const teeth = std.abs(std.sin(std.atan2(from.z, from.x) * 6 + 0.4));
+      const teeth = std.abs(std.sin(std.atan2(from.z, from.x) * 5 + 0.4));
       const jaw = std.length(d.vec3f(from.x, from.y * 0.35, from.z));
-      near = std.min(near, jaw - bite.w * (0.87 + 0.13 * teeth));
+      near = std.min(near, jaw - bite.w * (0.93 + 0.07 * teeth));
     }
     return near;
   };
@@ -179,7 +179,8 @@ export function createDonut(root: TgpuRoot, icing: Icing) {
     if (body.$.planet > 0.5) return painted(planet(angles), normal, eye, d.f32(0), open);
 
     if (stream(point) < 0.03 && body.$.stream > 0) {
-      return painted(body.$.pouring, normal, eye, d.f32(1), open);
+      // Marked, for the terminal to print in colour
+      return painted(body.$.pouring, normal, eye, d.f32(1), open) + d.vec4f(0, 0, 0, 2);
     }
     const film = icing.at(angles.x, angles.y);
     const bitten = body.$.bitten > 0 && eaten(own) < 0.015;
@@ -212,7 +213,6 @@ export function createDonut(root: TgpuRoot, icing: Icing) {
       let t = -near - half;
       let last = -near + half;
       if (body.$.stream > 0) {
-        t = std.min(t, 1);
         t = -near - 3;
         last = std.max(last, -near + 1.5);
       }
