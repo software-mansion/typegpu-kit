@@ -49,7 +49,9 @@ const heap = (p: d.v2f, seed: number, size: number, tall: number) => {
         randf.seed4(d.vec4f(id, seed, d.f32(octave), d.f32(deep)));
         const across = (id + randf.sample()) * wide;
         // Whole banks rise and leave gaps between them
-        const mass = std.saturate(perlin2d.sample(d.vec2f(across * 2.3 + seed * 3.7, seed)) * 1.5 + 0.42);
+        const mass = std.saturate(
+          perlin2d.sample(d.vec2f(across * 2.3 + seed * 3.7, seed)) * 1.5 + 0.42,
+        );
         const radius = wide * (0.42 + 0.4 * randf.sample()) * std.sqrt(mass);
         const height = tall * mass * std.sqrt(randf.sample()) * (0.72 + 0.12 * d.f32(octave));
         const off = p - d.vec2f(across, height);
@@ -86,7 +88,10 @@ const painted = (direction: d.v3f, across: number, up: number) => {
   for (let bank = 0; bank < 3; bank++) {
     const b = d.f32(bank);
     const base = 0.075 - b * 0.026;
-    const wisp = d.vec2f(fbm(d.vec2f(across, up) * 26 + b * 5, 4), fbm(d.vec2f(across, up) * 26 + b * 5 + 31, 4));
+    const wisp = d.vec2f(
+      fbm(d.vec2f(across, up) * 26 + b * 5, 4),
+      fbm(d.vec2f(across, up) * 26 + b * 5 + 31, 4),
+    );
     const p = d.vec2f(across, up - base) + wisp * 0.013;
     const puff = heap(p, b * 9.1 + 4.3, 0.15 - b * 0.035, 0.17 - b * 0.04);
     const blur = 0.004 + 0.002 * b;
@@ -97,8 +102,8 @@ const painted = (direction: d.v3f, across: number, up: number) => {
     const top = std.saturate(puff.slope.y * 0.5 + 0.5);
     const rim = std.exp(puff.distance * 70) * (0.35 + near);
     const lit = std.saturate(facing * 0.62 + top * 0.3 + rim - 0.18 + wisp.x * 0.5);
-    const gold = std.mix(d.vec3f(1.12, 0.74, 0.62), LIT * 1.1, near);
-    const body = std.mix(SHADE * std.mix(1.05, 1.4, b / 2), gold, lit);
+    const warm = std.mix(d.vec3f(1.12, 0.74, 0.62), LIT * 1.1, near);
+    const body = std.mix(SHADE * std.mix(1.05, 1.4, b / 2), warm, lit);
     const air = std.mix(body, clearSky(direction), 0.1 + b * 0.2);
     color = std.mix(color, air, cover * 0.96);
   }
@@ -112,14 +117,16 @@ export function createSky(root: TgpuRoot) {
     .$usage('storage', 'sampled');
   const noise = perlin2d.staticCache({ root, size: d.vec2u(256, 256) });
   const baking = images.baker(root, texture, {
-    texel: tgpu.fn((uv: d.v2f) => {
-      'use gpu';
-      const across = (uv.x * 2 - 1) * WIDE;
-      const up = uv.y * uv.y * TALL;
-      const level = std.cos(up);
-      const direction = d.vec3f(std.sin(across) * level, std.sin(up), -std.cos(across) * level);
-      return d.vec4f(painted(direction, across, up), 1);
-    }).pipe(noise.inject()),
+    texel: tgpu
+      .fn((uv: d.v2f) => {
+        'use gpu';
+        const across = (uv.x * 2 - 1) * WIDE;
+        const up = uv.y * uv.y * TALL;
+        const level = std.cos(up);
+        const direction = d.vec3f(std.sin(across) * level, std.sin(up), -std.cos(across) * level);
+        return d.vec4f(painted(direction, across, up), 1);
+      })
+      .pipe(noise.inject()),
   });
   const view = texture.createView();
   const sampler = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
@@ -132,12 +139,12 @@ export function createSky(root: TgpuRoot) {
     return std.textureSampleLevel(view.$, sampler.$, uv, 0).xyz;
   };
 
-  let painted_ = false;
+  let baked = false;
   return {
     /** Paints the sky before the first frame. */
     bake(encoder: Parameters<typeof baking.record>[0]) {
-      if (!painted_) baking.record(encoder);
-      painted_ = true;
+      if (!baked) baking.record(encoder);
+      baked = true;
     },
     fill: (cfg: Configurable) => cfg.with(skyOf, sky),
     drawing: passes.drawing({

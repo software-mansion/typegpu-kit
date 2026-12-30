@@ -2,6 +2,7 @@ import { srgbToLinear } from '@typegpu/color';
 import { cameras, passes } from '@typegpu/kit';
 import { mulberry32 } from 'math/random';
 import { d, std, type TgpuRoot } from 'typegpu';
+import type { Fleet } from './canopy.ts';
 import { BIN, heightAt } from './ground.ts';
 import { BOUNCE, hazed, SKYLIGHT, SUN, SUNLIGHT } from './light.ts';
 import { FILTER } from './shade.ts';
@@ -13,7 +14,13 @@ const COUNT = 900;
 const CLEAR = 50;
 
 const Tree = d.struct({ at: d.vec3f, wide: d.f32, tint: d.vec3f, tall: d.f32 });
-const Leaf = d.struct({ position: d.vec4f, world: d.vec3f, normal: d.vec3f, tint: d.vec3f, up: d.f32 });
+const Leaf = d.struct({
+  position: d.vec4f,
+  world: d.vec3f,
+  normal: d.vec3f,
+  tint: d.vec3f,
+  up: d.f32,
+});
 
 const GREENS = [
   [0.16, 0.27, 0.11],
@@ -24,7 +31,7 @@ const GREENS = [
 ].map(([r, g, b]) => srgbToLinear(d.vec3f(r!, g!, b!)));
 
 /** Oaks and poplars in clumps and rows over the fields, which throw the evening's long shadows. */
-export function createTrees(root: TgpuRoot) {
+export function createTrees(root: TgpuRoot, { air }: Fleet) {
   const random = mulberry32.create(21);
   const next = () => mulberry32.sample(random);
   const trees: d.InferInput<typeof Tree>[] = [];
@@ -70,7 +77,11 @@ export function createTrees(root: TgpuRoot) {
       const low = std.select(d.u32(0), d.u32(1), corner === 1 || corner === 4 || corner === 5);
       const turn = (d.f32((quad % AROUND) + right) / AROUND) * Math.PI * 2;
       const fall = (d.f32(std.intdiv(quad, d.u32(AROUND)) + low) / DOWN) * Math.PI;
-      const ball = d.vec3f(std.cos(turn) * std.sin(fall), std.cos(fall), std.sin(turn) * std.sin(fall));
+      const ball = d.vec3f(
+        std.cos(turn) * std.sin(fall),
+        std.cos(fall),
+        std.sin(turn) * std.sin(fall),
+      );
       // Lumps of leaves
       const seed = d.f32(instanceIndex) * 1.7;
       const lump =
@@ -79,6 +90,9 @@ export function createTrees(root: TgpuRoot) {
         0.1 * std.sin(ball.z * 7.3 + seed * 0.7) * std.cos(ball.y * 6.1 + ball.x * 4);
       const size = d.vec3f(tree.wide, tree.tall, tree.wide);
       const world = tree.at + d.vec3f(0, tree.tall * 0.88, 0) + ball * size * lump;
+      const high = (ball.y + 1) * tree.tall * 0.5;
+      const sway = std.sin(air.$.time * 1.4 + tree.at.x * 0.13 + tree.at.z * 0.09) - 0.6;
+      world.x += sway * high * high * 0.004 * std.min(std.length(air.$.wind) * 2, 4);
       return Leaf({
         position: cameras.toClip(world),
         world,

@@ -7,8 +7,9 @@ import { d } from 'typegpu';
 
 type Vec3 = [number, number, number];
 
-/** Seconds a file takes to fly back to its cell, and its canopy to fold away. */
-const RETURN = 0.85;
+/** Seconds a file takes to fly back to its cell, and more for each unit of the way, and its canopy to fold away. */
+const RETURN = 0.75;
+const FAR = 0.008;
 const FOLDING = 0.75;
 /** Seconds before it opens that a canopy is laid in its pack. */
 const PACKING = 0.1;
@@ -76,7 +77,12 @@ export function createDesk(
   /** How frightened the one that will not jump is, and where it has been pushed to. */
   const coward = { fear: 0, goal: 0, x: 0, look: [0, -1] as [number, number] };
 
-  const fall = (i: number, kick: Vec3, spin: readonly [number, number], delay = entries[i]!.delay) => {
+  const fall = (
+    i: number,
+    kick: Vec3,
+    spin: readonly [number, number],
+    delay = entries[i]!.delay,
+  ) => {
     const file = files[i]!;
     file.place = 'air';
     file.fallAt = Infinity;
@@ -91,7 +97,7 @@ export function createDesk(
     const at = seen?.[i];
     const home = homes[i]!;
     file.start = at
-      ? [0, 1, 2].map((k) => (at.at[0]![k]! + at.at[1]![k]!) / 2 - (k === 1 ? 0.8 : 0)) as Vec3
+      ? ([0, 1, 2].map((k) => (at.at[0]![k]! + at.at[1]![k]!) / 2 - (k === 1 ? 0.8 : 0)) as Vec3)
       : [home[0] + 6, home[1] - 12, home[2] - 9];
     file.place = 'back';
     file.since = time + wait;
@@ -140,13 +146,15 @@ export function createDesk(
     },
     /** Drops the chosen files in a wave, and every file further down the list after the last cells. */
     discard() {
-      const chosen = files.flatMap((file, i) => (file.choose && file.place === 'window' ? [i] : []));
+      const chosen = files.flatMap((file, i) =>
+        file.choose && file.place === 'window' ? [i] : [],
+      );
       if (chosen.length === 0) return 0;
       const all = chosen.length > CELLS / 2;
       const drop = (i: number, wait: number) => {
         const file = files[i]!;
         file.fallAt = time + wait;
-        file.kick = [(random() - 0.35) * 3.2, 0.6 + random() * 1.8, 2.4 + random() * 4.4];
+        file.kick = [(random() - 0.25) * 11, 0.8 + random() * 3.4, 1.8 + random() * 5.2];
         file.spin = [-1.2 - random() * 2.4, (random() - 0.5) * 2.4];
       };
       for (const i of chosen) {
@@ -187,8 +195,8 @@ export function createDesk(
         const home = homes[i]!;
         const order = orders[i]!;
         const extra = i >= CELLS;
+        if (file.place === 'window' && file.fallAt <= time) fall(i, file.kick, file.spin);
         const waiting = file.place === 'window';
-        if (waiting && file.fallAt <= time) fall(i, file.kick, file.spin);
         if (file.place === 'air' && !file.open && file.openAt <= time) file.open = true;
 
         const cell: Vec3 = [...home];
@@ -197,7 +205,16 @@ export function createDesk(
           size = ICON * ease(clamp((time - file.fallAt + RISING + 0.15) / RISING));
         }
         if (file.place === 'back') {
-          const t = clamp((time - file.since) / RETURN);
+          const t = clamp(
+            (time - file.since) /
+              (RETURN +
+                FAR *
+                  Math.hypot(
+                    home[0] - file.start[0],
+                    home[1] - file.start[1],
+                    home[2] - file.start[2],
+                  )),
+          );
           if (t > 0 && file.open) {
             file.open = false;
             file.foldedAt = time;
@@ -205,7 +222,8 @@ export function createDesk(
           }
           const s = ease(t);
           // Up in an arc, and in from the front of the window
-          for (const k of [0, 1, 2] as const) cell[k] = file.start[k] + (home[k] - file.start[k]) * s;
+          for (const k of [0, 1, 2] as const)
+            cell[k] = file.start[k] + (home[k] - file.start[k]) * s;
           cell[1] += Math.sin(s * Math.PI) * 2.2;
           cell[2] += Math.sin(s * Math.PI) * 3.5;
           size = 1 + (size - 1) * s;
@@ -229,7 +247,11 @@ export function createDesk(
         const flying = file.place === 'back' && time < file.since;
         order.cell = d.vec3f(...cell);
         order.mode =
-          file.place === 'air' || file.place === 'hand' || flying ? FREE : file.scale < 0.02 ? HIDDEN : PARKED;
+          file.place === 'air' || file.place === 'hand' || flying
+            ? FREE
+            : file.scale < 0.02
+              ? HIDDEN
+              : PARKED;
         order.kick = d.vec3f(...file.kick);
         order.spin = d.vec2f(...file.spin);
         order.open = file.open ? 1 : 0;

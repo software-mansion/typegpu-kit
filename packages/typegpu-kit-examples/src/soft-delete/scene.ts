@@ -16,17 +16,21 @@ import {
 import { mulberry32 } from 'math/random';
 import { d } from 'typegpu';
 import type { Settings } from '../settings.ts';
+import { createAudio } from './audio.ts';
 import { createBin } from './bin.ts';
 import { Air, STEP } from './canopy.ts';
 import { createCards } from './cards.ts';
 import { createDesk } from './desk.ts';
-import { createFiles } from './files.ts';
+import { createDust } from './dust.ts';
+import { createFiles, HERO } from './files.ts';
 import { BIN } from './ground.ts';
 import { createHands } from './hands.ts';
 import { createLand } from './land.ts';
 import type { ButtonName } from './layout.ts';
 import { createNylon } from './nylon.ts';
 import { createOverlay } from './overlay.ts';
+import { createReport } from './report.ts';
+import { createSeeds } from './seeds.ts';
 import { createShade } from './shade.ts';
 import { createSigns } from './signs.ts';
 import { createSim } from './sim.ts';
@@ -39,6 +43,8 @@ const HDR = 'rgba16float';
 const FOV = 0.87;
 /** Seconds without a touch before the show goes on. */
 const PATIENCE = 9;
+/** Radians a second the hardest knock turns the view with. */
+const KNOCK = 0.3;
 
 export interface SceneOptions {
   readonly font: Baked;
@@ -72,11 +78,16 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const font = text.font(root, options.font);
   const sky = createSky(root);
   const shade = createShade(root);
-  const nylon = createNylon(root, fleet, entries.map(({ dye }) => dye));
+  const nylon = createNylon(
+    root,
+    fleet,
+    entries.map(({ dye }) => dye),
+  );
   const cards = createCards(root, fleet, entries);
   const panel = createWindow(root);
   const bin = createBin(root);
-  const trees = createTrees(root);
+  const trees = createTrees(root, fleet);
+  const seeds = createSeeds(root, fleet);
   const signs = createSigns(root, font, fleet, cards, entries);
   const overlay = createOverlay(root, font, surface);
   const scene = passes
@@ -91,13 +102,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     .pipe(shade.fill);
   scene.add(
     sky.drawing,
-    createLand(root),
+    createLand(root, fleet),
     trees.drawing,
     bin.drawing,
     panel.drawing,
     cards.drawing,
     nylon.canopies,
     nylon.cords,
+    createDust(root, fleet),
+    seeds.drawing,
     ...signs.drawings,
   );
 
@@ -129,25 +142,49 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     count: 0,
   };
 
+  const audio = root.add(createAudio());
+  const seenAt = [0, 0, 0];
+  /** Where a place is in the picture from left to right, -1 to 1. */
+  const panOf = (at: ArrayLike<number>) => {
+    view.projectAt(at, seenAt);
+    return seenAt[0]! * 2 - 1;
+  };
+  /** How hard the picture is knocked, which dies away. */
+  let jolt = 0;
+  const report = createReport(entries.length, {
+    opened(file, at, strength) {
+      audio.snap(panOf(at), strength);
+      if (file === HERO && desk.out < 3) jolt = 1;
+    },
+    landed(file, at, strength) {
+      const { mass } = entries[file]!;
+      const inBin = Math.hypot(at[0]! - BIN.x, at[2]! - BIN.z) < BIN.rim;
+      audio.land(panOf(at), mass, strength, inBin);
+      if (mass > 5) jolt = 1.6 * strength;
+    },
+  });
+
   const down = { all: 0, bin: 0 };
   let untouched = 0;
   const push = (name: ButtonName) => {
     down[name] = 0.16;
+    audio.click();
     if (name === 'all') {
       desk.chooseAll();
     } else if (desk.discard() === 0 && desk.out > 0) {
       desk.undo();
+      audio.recall();
     }
   };
   const hands = createHands(view, desk, fleet, {
     touch() {
       untouched = 0;
+      audio.wake();
       story.stop();
     },
     push,
-    pick() {},
-    drop() {},
-    blow() {},
+    pick: () => audio.rustle(),
+    drop: () => audio.rustle(0.2),
   });
   const story = createStory(view, desk, hands, push);
 
@@ -171,12 +208,18 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const dt = Math.min(frame.dt, 0.05);
       const aspect = surface.width / surface.height;
       const taken = bodies.take();
-      if (taken) desk.see(taken);
+      if (taken) {
+        desk.see(taken);
+        report.read(taken);
+      }
 
       untouched += dt;
       if (!story.playing && untouched > PATIENCE) story.resume();
       story.update(dt, aspect);
       if (first) view.jump();
+      jolt *= Math.exp(-dt * 7);
+      // The view eases after its goal, so a knock pushes the goal far for a moment
+      view.goal.pitch += (KNOCK * jolt * Math.cos(air.time * 38)) / view.damping;
       view.update(dt);
 
       const { pressed } = desk;
@@ -192,10 +235,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
       air.time += dt;
       air.count = count;
-      air.density = 0.9 * values.air;
+      air.density = 0.45 * values.air;
       air.gravity = 10 * values.gravity;
       air.wind = d.vec3f(-values.wind, 0.25, -values.wind * 0.6);
-      hands.update(dt, air);
+      audio.on = values.sound;
+      audio.blow(hands.update(dt, air));
       fleet.air.write(air);
       nylon.show(count);
 
@@ -203,6 +247,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const compute = frame.encoder.beginComputePass();
       for (let k = steps.update(dt) + (first ? 1 : 0); k > 0; k--) sim.step(compute, count);
       sim.dress(compute, count);
+      seeds.step(compute, view.goal.target, dt);
       compute.end();
       bodies.request();
       bodies.capture(frame);

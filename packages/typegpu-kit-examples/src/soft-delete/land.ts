@@ -2,6 +2,8 @@ import { cameras, passes } from '@typegpu/kit';
 import { srgbToLinear } from '@typegpu/color';
 import { perlin2d, randf } from '@typegpu/noise';
 import { d, std, type TgpuRoot } from 'typegpu';
+import type { Fleet } from './canopy.ts';
+import { windAt } from './air.ts';
 import { BIN, heightAt, slopeAt } from './ground.ts';
 import { hazed, SKYLIGHT, SUN, SUNLIGHT } from './light.ts';
 import { sunOn } from './shade.ts';
@@ -9,8 +11,8 @@ import { sunOn } from './shade.ts';
 /** Rings and spokes of the mesh, which fans out from below the camera. */
 const RINGS = 180;
 const SPOKES = 200;
-const HUB = [0, 62] as const;
-const NEAR = 6;
+const HUB = [0, 150] as const;
+const NEAR = 20;
 const FAR = 2600;
 const SPREAD = 1.5;
 
@@ -40,7 +42,10 @@ const fieldAt = (p: d.v2f) => {
       randf.seed2(at);
       const c = at + 0.5 + (d.vec2f(randf.sample(), randf.sample()) - 0.5) * 0.75;
       const off = p - c;
-      const far = std.max(std.abs(off.x) * 0.9 + std.abs(off.y) * 0.25, std.abs(off.y) + std.abs(off.x) * 0.15);
+      const far = std.max(
+        std.abs(off.x) * 0.9 + std.abs(off.y) * 0.25,
+        std.abs(off.y) + std.abs(off.x) * 0.15,
+      );
       if (far < least) {
         least = far;
         centre = d.vec2f(c);
@@ -56,7 +61,10 @@ const fieldAt = (p: d.v2f) => {
       randf.seed2(at);
       const c = at + 0.5 + (d.vec2f(randf.sample(), randf.sample()) - 0.5) * 0.75;
       const off = p - c;
-      const far = std.max(std.abs(off.x) * 0.9 + std.abs(off.y) * 0.25, std.abs(off.y) + std.abs(off.x) * 0.15);
+      const far = std.max(
+        std.abs(off.x) * 0.9 + std.abs(off.y) * 0.25,
+        std.abs(off.y) + std.abs(off.x) * 0.15,
+      );
       border = std.min(border, far - least);
     }
   }
@@ -71,7 +79,7 @@ const painted = (off: number, half: number, blur: number) => {
 };
 
 /** The meadow with its landing target, the fields round it, and the hills behind. */
-export function createLand(root: TgpuRoot) {
+export function createLand(root: TgpuRoot, { air }: Fleet) {
   const corners: number[] = [];
   for (let r = 0; r < RINGS; r++) {
     for (let s = 0; s < SPOKES; s++) {
@@ -138,6 +146,15 @@ export function createLand(root: TgpuRoot) {
       albedo = std.mix(albedo, CHALK, painted(away - 19.5, 0.9, blur) * worn);
       albedo = std.mix(albedo, TARGET, painted(away - 13, 1.5, blur) * worn);
       albedo = std.mix(albedo, CHALK, painted(away - 6.8, 1.3, blur) * worn);
+
+      // Gusts run over the grass and lay it down, which shows its pale side
+      const time = air.$.time;
+      const swell = perlin2d.sample((p + d.vec2f(time * 5.2, time * 3)) * d.vec2f(0.045, 0.07));
+      const puff = std.length(windAt(air.$, d.vec3f(p.x, world.y + 2, p.y)) - air.$.wind);
+      const bent =
+        std.smoothstep(0.05, 0.45, swell) * 0.32 * std.min(std.length(air.$.wind) * 1.6, 1.6);
+      const laid = bent + std.smoothstep(1.4, 9, puff) * 0.75;
+      albedo *= 1 + laid * (0.75 + blades);
 
       let n = slopeAt(p.x, p.y);
       n = std.normalize(n + d.vec3f(tufts, 0, blades) * 0.22);

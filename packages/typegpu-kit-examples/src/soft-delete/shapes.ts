@@ -14,7 +14,14 @@ export const EAR = 4;
 type Point = readonly [number, number];
 
 /** A rounded rectangle's outline, counterclockwise, with its corners cut in `steps`. */
-export function rounded(left: number, low: number, right: number, high: number, radius: number, steps = 5) {
+export function rounded(
+  left: number,
+  low: number,
+  right: number,
+  high: number,
+  radius: number,
+  steps = 5,
+) {
   const points: Point[] = [];
   const middles = [
     [right - radius, high - radius],
@@ -32,7 +39,13 @@ export function rounded(left: number, low: number, right: number, high: number, 
 }
 
 /** Extrudes an outline from `back` to `front`, fanned from its middle, leaning by `tilt`. */
-export function slab(outline: readonly Point[], back: number, front: number, face = FRONT, tilt = 0) {
+export function slab(
+  outline: readonly Point[],
+  back: number,
+  front: number,
+  face = FRONT,
+  tilt = 0,
+) {
   const corners: CornerData[] = [];
   const low = Math.min(...outline.map(([, y]) => y));
   const place = ([x, y]: Point, z: number) => d.vec3f(x, y, z + (y - low) * tilt);
@@ -51,7 +64,14 @@ export function slab(outline: readonly Point[], back: number, front: number, fac
     for (const p of [middle, b, a]) {
       corners.push({ at: place(p, back), face: BACK, normal: behind });
     }
-    const quad = [place(a, front), place(a, back), place(b, front), place(b, front), place(a, back), place(b, back)];
+    const quad = [
+      place(a, front),
+      place(a, back),
+      place(b, front),
+      place(b, front),
+      place(a, back),
+      place(b, back),
+    ];
     for (const at of quad) corners.push({ at, face: EDGE, normal: side });
   }
   return corners;

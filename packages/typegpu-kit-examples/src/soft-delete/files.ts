@@ -2,6 +2,7 @@ import { srgbToLinear } from '@typegpu/color';
 import { mulberry32 } from 'math/random';
 import { d } from 'typegpu';
 import { BIN } from './ground.ts';
+import { COLUMNS } from './layout.ts';
 import type { Dye } from './nylon.ts';
 
 export const KINDS = ['page', 'folder', 'picture', 'zip', 'song', 'sheet', 'code'] as const;
@@ -83,6 +84,8 @@ export const HERO = 11;
 export const HEAVY = 7;
 export const LATE = 9;
 export const COWARD = 23;
+/** Room round the bin that the others keep. */
+const CLEAR = 10;
 /** Files the window shows at once. */
 export const CELLS = NAMES.length;
 
@@ -92,14 +95,19 @@ export function createFiles(count: number): readonly Entry[] {
   const next = () => mulberry32.sample(random);
   return Array.from({ length: count }, (_, i): Entry => {
     const [name, kind, mass = 1, size] = NAMES[i] ?? [
-      `untitled(${i - CELLS + 2}).${['doc', 'jpg', 'txt', 'xls', 'log', 'js', 'mp3', 'md'][i % 8]}`,
+      `untitled(${i - CELLS + 2})`,
       MORE[i % MORE.length]!,
       0.7 + next() * 0.5,
     ];
     const [first, second, pattern] = dyes[(i * 5 + (i > 11 ? 3 : 0)) % dyes.length]!;
-    const angle = next() * Math.PI * 2;
-    const away = 8 + 27 * Math.sqrt(next());
+    // Fanned out as they stood, so that few cross
+    const column = (i % CELLS) % COLUMNS;
     const hero = i === HERO;
+    const x = -30 + 78 * ((column + next()) / COLUMNS);
+    // Only one aims for the bin
+    const behind = -28 + 52 * next();
+    const z =
+      Math.abs(x - BIN.x) < CLEAR ? Math.sign(behind) * Math.max(Math.abs(behind), CLEAR) : behind;
     return {
       name,
       kind,
@@ -109,9 +117,7 @@ export function createFiles(count: number): readonly Entry[] {
       dye: hero
         ? { first: VERMILION, second: IVORY, pattern: 0, thick: 0 }
         : { first, second, pattern, thick: 0 },
-      target: hero
-        ? [BIN.x, BIN.z]
-        : [BIN.x - 8 + Math.cos(angle) * away * 1.35, BIN.z + 2 + Math.sin(angle) * away],
+      target: hero ? [BIN.x, BIN.z] : [x, BIN.z + z],
     };
   });
 }

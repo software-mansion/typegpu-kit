@@ -31,7 +31,13 @@ const MINT = rgb(0x59d6b4);
 const PINK = rgb(0xff6f8f);
 const INKS = tgpu.const(d.arrayOf(d.vec3f, 3), [YELLOW, MINT, PINK]);
 const [PAGE, FOLDER, PICTURE, ZIP, SONG, SHEET, CODE] = KINDS.map((_, k) => k) as [
-  number, number, number, number, number, number, number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
 ];
 
 const Card = d.struct({
@@ -56,7 +62,10 @@ const lines = (p: d.v2f, top: number, rows: number, step: number, blur: number) 
   if (row < 0 || row >= d.f32(rows)) return d.f32(0);
   const y = p.y - (top - (row + 0.5) * step);
   const long = 0.3 + 0.16 * std.sin(row * 2.4 + 1);
-  return inside(sdRoundedBox2d(d.vec2f(p.x + 0.5 - long, y), d.vec2f(long, step * 0.22), step * 0.2), blur);
+  return inside(
+    sdRoundedBox2d(d.vec2f(p.x + 0.5 - long, y), d.vec2f(long, step * 0.22), step * 0.2),
+    blur,
+  );
 };
 
 /** The picture on the front of a file. */
@@ -64,14 +73,30 @@ const art = (kind: number, p: d.v2f, blur: number) => {
   'use gpu';
   let color = d.vec3f(PAPER);
   if (kind === PAGE) {
-    color = std.mix(color, ROSE, inside(sdRoundedBox2d(p - d.vec2f(-0.2, 0.58), d.vec2f(0.3, 0.075), 0.03), blur));
+    color = std.mix(
+      color,
+      ROSE,
+      inside(sdRoundedBox2d(p - d.vec2f(-0.2, 0.58), d.vec2f(0.3, 0.075), 0.03), blur),
+    );
     color = std.mix(color, FAINT, lines(p, 0.36, 6, 0.185, blur));
   } else if (kind === PICTURE) {
     const frame = inside(sdRoundedBox2d(p, d.vec2f(0.67, 0.59), 0.05), blur);
     let view = std.mix(DUSK, DAY, std.smoothstep(-0.3, 0.6, p.y));
-    view = std.mix(view, d.vec3f(1.4, 1.05, 0.5), inside(std.length(p - d.vec2f(0.3, 0.2)) - 0.15, blur));
-    view = std.mix(view, HILL, inside(p.y + 0.12 - 0.42 * (1 - std.abs(p.x + 0.25) * 1.5), blur * 1.5));
-    view = std.mix(view, PINES, inside(p.y + 0.34 - 0.3 * (1 - std.abs(p.x - 0.35) * 1.2), blur * 1.5));
+    view = std.mix(
+      view,
+      d.vec3f(1.4, 1.05, 0.5),
+      inside(std.length(p - d.vec2f(0.3, 0.2)) - 0.15, blur),
+    );
+    view = std.mix(
+      view,
+      HILL,
+      inside(p.y + 0.12 - 0.42 * (1 - std.abs(p.x + 0.25) * 1.5), blur * 1.5),
+    );
+    view = std.mix(
+      view,
+      PINES,
+      inside(p.y + 0.34 - 0.3 * (1 - std.abs(p.x - 0.35) * 1.2), blur * 1.5),
+    );
     color = std.mix(color, view, frame);
   } else if (kind === SONG) {
     color = std.mix(CORAL, PEACH, std.saturate(p.y * 0.6 + 0.5));
@@ -79,7 +104,14 @@ const art = (kind: number, p: d.v2f, blur: number) => {
     note = std.min(note, std.length((p - d.vec2f(0.28, -0.2)) * d.vec2f(1, 1.25)) - 0.17);
     note = std.min(note, sdRoundedBox2d(p - d.vec2f(-0.105, 0.03), d.vec2f(0.035, 0.36), 0.01));
     note = std.min(note, sdRoundedBox2d(p - d.vec2f(0.415, 0.13), d.vec2f(0.035, 0.36), 0.01));
-    note = std.min(note, sdRoundedBox2d(d.vec2f(p.x - 0.155, p.y - 0.4 - (p.x - 0.155) * 0.19), d.vec2f(0.295, 0.075), 0.01));
+    note = std.min(
+      note,
+      sdRoundedBox2d(
+        d.vec2f(p.x - 0.155, p.y - 0.4 - (p.x - 0.155) * 0.19),
+        d.vec2f(0.295, 0.075),
+        0.01,
+      ),
+    );
     color = std.mix(color, PAPER, inside(note, blur));
   } else if (kind === SHEET) {
     color = std.mix(color, GREEN, inside(0.52 - p.y, blur));
@@ -119,7 +151,14 @@ const eyes = (albedo: d.v3f, p: d.v2f, mood: d.v4f, blur: number) => {
     color = std.mix(color, INK * 0.6, inside(white - 0.03, blur));
     color = std.mix(color, PAPER * 1.05, inside(white, blur));
     color = std.mix(color, NIGHT * 0.4, inside(std.max(pupil, white), blur));
-    color = std.mix(color, PAPER, inside(std.length(q - d.vec2f(mood.z, mood.w) * 0.105 - d.vec2f(-0.03, 0.035)) - 0.026, blur) * wide);
+    color = std.mix(
+      color,
+      PAPER,
+      inside(
+        std.length(q - d.vec2f(mood.z, mood.w) * 0.105 - d.vec2f(-0.03, 0.035)) - 0.026,
+        blur,
+      ) * wide,
+    );
   }
   // A small mouth, open
   const mouth = std.length((p - d.vec2f(0, -0.44)) * d.vec2f(1, 1.3)) - 0.065 * mood.y;
@@ -203,11 +242,19 @@ export function createCards(root: TgpuRoot, fleet: Fleet, entries: readonly Entr
           if (kind === ZIP) {
             const tooth = std.step(0.5, std.fract(local.y * 7));
             const side = std.select(-0.05, 0.05, tooth > 0.5);
-            const teeth = sdRoundedBox2d(d.vec2f(local.x - side, (std.fract(local.y * 14) - 0.5) / 14), d.vec2f(0.055, 0.022), 0.01);
+            const teeth = sdRoundedBox2d(
+              d.vec2f(local.x - side, (std.fract(local.y * 14) - 0.5) / 14),
+              d.vec2f(0.055, 0.022),
+              0.01,
+            );
             albedo = std.mix(albedo, INK, inside(teeth, blur) * std.step(-0.3, local.y));
             const tag = sdRoundedBox2d(local - d.vec2f(0, -0.42), d.vec2f(0.1, 0.15), 0.05);
             albedo = std.mix(albedo, INK, inside(tag, blur));
-            albedo = std.mix(albedo, light, inside(sdRoundedBox2d(local - d.vec2f(0, -0.47), d.vec2f(0.05, 0.05), 0.03), blur));
+            albedo = std.mix(
+              albedo,
+              light,
+              inside(sdRoundedBox2d(local - d.vec2f(0, -0.47), d.vec2f(0.05, 0.05), 0.03), blur),
+            );
           }
         }
         if (face === FLAP) albedo = eyes(albedo, local, moods.$[file], blur);

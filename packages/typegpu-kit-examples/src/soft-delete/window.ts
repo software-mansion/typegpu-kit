@@ -110,17 +110,59 @@ export function createWindow(root: TgpuRoot) {
         // An empty cell keeps the outline of what was in it
         const ghost = sdRoundedBox2d(p, d.vec2f(0.55, 0.6), 0.16);
         const dash = std.step(0.5, std.fract((p.x + p.y) * 2.6));
-        color = std.mix(color, DUST, cover(std.abs(ghost) - 0.022, blur) * dash * (1 - state.y) * 0.75);
+        color = std.mix(
+          color,
+          DUST,
+          cover(std.abs(ghost) - 0.022, blur) * dash * (1 - state.y) * 0.75,
+        );
       }
 
       // Buttons, which sink as they are pressed
-      const all = d.vec2f(local.x - (BUTTONS.all[0] + BUTTONS.all[1]) / 2, local.y - BUTTON_Y + desk.$.all * 0.05);
-      const allBox = sdRoundedBox2d(all, d.vec2f((BUTTONS.all[1] - BUTTONS.all[0]) / 2 - desk.$.all * 0.05, BUTTON_TALL / 2), 0.3);
-      color *= 1 - 0.22 * std.smoothstep(0.16, -0.05, sdRoundedBox2d(all + d.vec2f(0, 0.07), d.vec2f((BUTTONS.all[1] - BUTTONS.all[0]) / 2, BUTTON_TALL / 2), 0.3)) * (1 - desk.$.all);
+      const all = d.vec2f(
+        local.x - (BUTTONS.all[0] + BUTTONS.all[1]) / 2,
+        local.y - BUTTON_Y + desk.$.all * 0.05,
+      );
+      const allBox = sdRoundedBox2d(
+        all,
+        d.vec2f((BUTTONS.all[1] - BUTTONS.all[0]) / 2 - desk.$.all * 0.05, BUTTON_TALL / 2),
+        0.3,
+      );
+      color *=
+        1 -
+        0.22 *
+          std.smoothstep(
+            0.16,
+            -0.05,
+            sdRoundedBox2d(
+              all + d.vec2f(0, 0.07),
+              d.vec2f((BUTTONS.all[1] - BUTTONS.all[0]) / 2, BUTTON_TALL / 2),
+              0.3,
+            ),
+          ) *
+          (1 - desk.$.all);
       color = std.mix(color, std.mix(PLAIN, CHOSEN, desk.$.all), cover(allBox, blur));
-      const bin = d.vec2f(local.x - (BUTTONS.bin[0] + BUTTONS.bin[1]) / 2, local.y - BUTTON_Y + desk.$.bin * 0.05);
-      const binBox = sdRoundedBox2d(bin, d.vec2f((BUTTONS.bin[1] - BUTTONS.bin[0]) / 2 - desk.$.bin * 0.05, BUTTON_TALL / 2), 0.3);
-      color *= 1 - 0.3 * std.smoothstep(0.16, -0.05, sdRoundedBox2d(bin + d.vec2f(0, 0.07), d.vec2f((BUTTONS.bin[1] - BUTTONS.bin[0]) / 2, BUTTON_TALL / 2), 0.3)) * (1 - desk.$.bin);
+      const bin = d.vec2f(
+        local.x - (BUTTONS.bin[0] + BUTTONS.bin[1]) / 2,
+        local.y - BUTTON_Y + desk.$.bin * 0.05,
+      );
+      const binBox = sdRoundedBox2d(
+        bin,
+        d.vec2f((BUTTONS.bin[1] - BUTTONS.bin[0]) / 2 - desk.$.bin * 0.05, BUTTON_TALL / 2),
+        0.3,
+      );
+      color *=
+        1 -
+        0.3 *
+          std.smoothstep(
+            0.16,
+            -0.05,
+            sdRoundedBox2d(
+              bin + d.vec2f(0, 0.07),
+              d.vec2f((BUTTONS.bin[1] - BUTTONS.bin[0]) / 2, BUTTON_TALL / 2),
+              0.3,
+            ),
+          ) *
+          (1 - desk.$.bin);
       const paint = std.mix(RED, d.vec3f(0.06, 0.2, 0.42), desk.$.undo) * (1 - 0.3 * desk.$.bin);
       color = std.mix(color, paint, cover(binBox, blur));
 

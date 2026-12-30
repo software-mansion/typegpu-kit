@@ -1,15 +1,6 @@
 import { cameras, passes, pipelines } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
-import {
-  AROUND,
-  CORD,
-  flatRadius,
-  PANEL,
-  PARTICLES,
-  RINGS,
-  SEAMS,
-  type Fleet,
-} from './canopy.ts';
+import { AROUND, CORD, flatRadius, PANEL, PARTICLES, RINGS, SEAMS, type Fleet } from './canopy.ts';
 import { FILTER } from './shade.ts';
 import { BOUNCE, hazed, SKYLIGHT, SUN, SUNLIGHT } from './light.ts';
 
@@ -62,11 +53,17 @@ export const nylon = (
   const half = std.normalize(SUN + view);
   const gleam = std.pow(std.saturate(std.dot(n, half)), 36) * 0.3 * std.step(0, lit);
   const graze = std.pow(1 - std.saturate(std.dot(n, view)), 4);
-  color += SUNLIGHT * gleam + (SKYLIGHT + SUNLIGHT * 0.16 * std.saturate(std.dot(view, SUN) * -1)) * graze * 0.34;
+  color +=
+    SUNLIGHT * gleam +
+    (SKYLIGHT + SUNLIGHT * 0.16 * std.saturate(std.dot(view, SUN) * -1)) * graze * 0.34;
   return color;
 };
 
-export function createNylon(root: TgpuRoot, fleet: Fleet, dyes: readonly d.InferInput<typeof Dye>[]) {
+export function createNylon(
+  root: TgpuRoot,
+  fleet: Fleet,
+  dyes: readonly d.InferInput<typeof Dye>[],
+) {
   const points = fleet.points.as('readonly');
   const normals = fleet.normals.as('readonly');
   const live = fleet.live.as('readonly');
@@ -83,9 +80,7 @@ export function createNylon(root: TgpuRoot, fleet: Fleet, dyes: readonly d.Infer
       corners.push(a, b, a + 1, a + 1, b, b + 1);
     }
   }
-  const indices = root
-    .createBuffer(d.arrayOf(d.u32, corners.length), corners)
-    .$usage('index');
+  const indices = root.createBuffer(d.arrayOf(d.u32, corners.length), corners).$usage('index');
 
   const skinAt = (vertexIndex: number, instanceIndex: number) => {
     'use gpu';
@@ -118,7 +113,7 @@ export function createNylon(root: TgpuRoot, fleet: Fleet, dyes: readonly d.Infer
     } else if (cloth.pattern === 2) {
       odd = gore % 4 === 0 || panel.y > 0.86;
     } else {
-      odd = (gore % 8 < 4) !== panel.y > 0.55;
+      odd = gore % 8 < 4 !== panel.y > 0.55;
     }
     return std.select(cloth.first, cloth.second, odd);
   };
@@ -223,7 +218,8 @@ export function createNylon(root: TgpuRoot, fleet: Fleet, dyes: readonly d.Infer
     const across = std.normalize(std.cross(ahead, toward) + d.vec3f(1e-5));
     // Never thinner than most of a pixel; the pixel shader fades it instead
     const pixel =
-      std.length(toward) / (cameras.current.$.viewProjection.columns[1].y * passes.viewport.$.size.y * 0.5);
+      std.length(toward) /
+      (cameras.current.$.viewProjection.columns[1].y * passes.viewport.$.size.y * 0.5);
     const wide = std.max(THREAD, pixel * 0.55);
     const place = world + across * (side * wide);
     return Cord({

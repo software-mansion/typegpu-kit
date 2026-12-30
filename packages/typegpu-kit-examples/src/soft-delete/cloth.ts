@@ -1,6 +1,16 @@
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import { AROUND, CLOTH, FLAT, flatRadius, PANEL, PARTICLES, RINGS, STEP, SUBSTEPS } from './canopy.ts';
-import type { Fleet } from './canopy.ts';
+import {
+  AROUND,
+  CLOTH,
+  FLAT,
+  flatRadius,
+  PANEL,
+  PARTICLES,
+  RINGS,
+  STEP,
+  SUBSTEPS,
+  type Fleet,
+} from './canopy.ts';
 
 const WORKGROUP = 64;
 /** Mass of a particle, for a canopy of size 1. */
@@ -115,7 +125,11 @@ export function createCloth(root: TgpuRoot, fleet: Fleet) {
   return {
     /** Solves every batch once for `count` canopies. */
     solve(pass: TgpuComputePass, count: number) {
-      for (const group of groups) solving.with(pass).with(group).dispatchWorkgroups(count * threads);
+      for (const group of groups)
+        solving
+          .with(pass)
+          .with(group)
+          .dispatchWorkgroups(count * threads);
     },
   };
 }

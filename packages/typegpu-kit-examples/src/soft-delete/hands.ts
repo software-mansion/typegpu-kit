@@ -19,8 +19,11 @@ const DEEP = 42;
 const ROOM = { file: 1.35, canopy: 0.35 };
 /** How far the coward has to be pushed before it goes. */
 export const BRINK = 1.75;
+/** How far it gives for each unit it is dragged. */
+const GRIT = 0.6;
 
-const dot = (a: ArrayLike<number>, b: ArrayLike<number>) => a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;
+const dot = (a: ArrayLike<number>, b: ArrayLike<number>) =>
+  a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;
 
 export type Hands = ReturnType<typeof createHands>;
 
@@ -29,13 +32,14 @@ export function createHands(
   view: View,
   desk: Desk,
   fleet: Fleet,
-  on: { touch(): void; push(button: ButtonName): void; pick(): void; drop(): void; blow(speed: number): void },
+  on: { touch(): void; push(button: ButtonName): void; pick(): void; drop(): void },
 ) {
   const ray = { origin: [0, 0, 0] as Vec3, direction: [0, 0, -1] as Vec3 };
   const hand: d.Infer<typeof Hand> = { ...NOTHING };
   const gust = d.vec3f();
   let grab = 0;
-  let stroke: 'file' | 'cloth' | 'air' | undefined;
+  let stroke: 'file' | 'cloth' | 'air' | 'shove' | undefined;
+  let shoved = 0;
   let depth = 0;
   let last: Vec3 = [0, 0, 0];
   let moved = -1;
@@ -60,7 +64,11 @@ export function createHands(
       const body = desk.body(i);
       if (place !== 'air' || !body) continue;
       const balls = [
-        { at: [0, 1, 2].map((k) => (body.at[0]![k]! + body.at[1]![k]! + body.at[2]![k]!) / 3), radius: ROOM.file, cloth: false },
+        {
+          at: [0, 1, 2].map((k) => (body.at[0]![k]! + body.at[1]![k]! + body.at[2]![k]!) / 3),
+          radius: ROOM.file,
+          cloth: false,
+        },
         { at: body.centre, radius: body.radius + ROOM.canopy, cloth: true },
       ];
       for (const { at, radius, cloth } of balls) {
@@ -86,8 +94,8 @@ export function createHands(
         gust[k] = gust[k]! + (speed - gust[k]!) * 0.5;
       }
       const speed = Math.hypot(gust.x, gust.y, gust.z);
-      if (speed > GUST.most) for (const k of [0, 1, 2] as const) gust[k] = (gust[k]! * GUST.most) / speed;
-      if (gain > 1) on.blow(Math.min(speed / GUST.most, 1));
+      if (speed > GUST.most)
+        for (const k of [0, 1, 2] as const) gust[k] = (gust[k]! * GUST.most) / speed;
     }
     last = at;
     moved = now;
@@ -112,6 +120,7 @@ export function createHands(
         on.drop();
       }
     }
+    if (stroke === 'shove') desk.coward.goal = 0;
     hand.file = -1;
     stroke = undefined;
   };
@@ -133,7 +142,6 @@ export function createHands(
     // A tap in the air puffs it upward
     blow(x, y, 0, true);
     gust.y = 11;
-    on.blow(0.6);
   };
 
   const pointing: Pointing = {
@@ -152,10 +160,15 @@ export function createHands(
       if (!start) {
         if (stroke === 'air') return blow(x, y, GUST.stroke, false);
         aim(x, y);
+        if (stroke === 'shove') {
+          desk.coward.goal = Math.max((onPlane(WINDOW.z)[0] - shoved) * GRIT, 0);
+          return;
+        }
         if (stroke === 'file') {
           // Close to the window it hangs in front of it, and beyond its edge it swings out
           const point = onPlane(WINDOW.z + LIFT);
-          if (desk.files[hand.file]?.open === false || inWindow(point[0], point[1], 1)) depth = depthTo(WINDOW.z + LIFT);
+          if (desk.files[hand.file]?.open === false || inWindow(point[0], point[1], 1))
+            depth = depthTo(WINDOW.z + LIFT);
         }
         return;
       }
@@ -164,6 +177,13 @@ export function createHands(
       const [px, py] = onPlane(WINDOW.z);
       if (inWindow(px, py)) {
         const cell = cellUnder(px, py);
+        if (cell === COWARD && desk.files[cell]!.place === 'window') {
+          // It holds on to the page and has to be shoved over the edge
+          desk.coward.fear = Math.max(desk.coward.fear, 0.01);
+          stroke = 'shove';
+          shoved = px;
+          return on.pick();
+        }
         if (!buttonUnder(px, py) && cell >= 0 && desk.files[cell]!.place === 'window') {
           desk.lift(cell);
           take(cell, false, depthTo(WINDOW.z + LIFT));
@@ -213,7 +233,7 @@ export function createHands(
       desk.fall(file, [0, 0, 0], [0, 0]);
     },
     release,
-    /** Writes the hold and the gust for this frame. */
+    /** Writes the hold and the gust for this frame, and returns how hard it blows, 0 to 1. */
     update(dt: number, air: d.Infer<typeof Air>) {
       now += dt;
       const { coward } = desk;
@@ -230,7 +250,7 @@ export function createHands(
       air.reach = GUST.reach;
       hand.depth = depth;
       fleet.hand.write(hand);
+      return Math.min(Math.hypot(gust.x, gust.y, gust.z) / GUST.most, 1);
     },
   };
 }
-

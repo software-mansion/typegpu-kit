@@ -31,11 +31,15 @@ const arrow = (p: d.v2f) => {
   'use gpu';
   // The wedge between its two long edges, notched at the back, and its tail
   const left = -p.x;
-  const right = p.x * 0.7071 - p.y * 0.7071;
+  const right = (p.x - p.y) * Math.SQRT1_2;
   const back = p.y * 0.924 + p.x * 0.383 - 16.4;
   const wedge = std.max(std.max(left, right), back);
   const q = p - d.vec2f(6.6, 17);
-  const tail = sdRoundedBox2d(d.vec2f(q.x * 0.924 - q.y * 0.383, q.x * 0.383 + q.y * 0.924), d.vec2f(1.9, 5.2), 0.6);
+  const tail = sdRoundedBox2d(
+    d.vec2f(q.x * 0.924 - q.y * 0.383, q.x * 0.383 + q.y * 0.924),
+    d.vec2f(1.9, 5.2),
+    0.6,
+  );
   return std.min(wedge, tail);
 };
 
@@ -75,7 +79,11 @@ export function createOverlay(root: TgpuRoot, font: Font, surface: Surface) {
       const rim = cover(shape - 1.3, soft);
       const fill = cover(shape, soft);
       const alpha = std.max(rim, shadow * (1 - rim)) * screen.$.shown;
-      return d.vec4f(d.vec3f(1) * (rim - fill) * screen.$.shown + d.vec3f(0.02, 0.02, 0.03) * fill * screen.$.shown, alpha);
+      return d.vec4f(
+        d.vec3f(1) * (rim - fill) * screen.$.shown +
+          d.vec3f(0.02, 0.02, 0.03) * fill * screen.$.shown,
+        alpha,
+      );
     },
   });
 
@@ -89,7 +97,9 @@ export function createOverlay(root: TgpuRoot, font: Font, surface: Surface) {
       const ink = std.saturate(fragment.distance + 0.5) * fragment.color.w;
       if (fragment.label !== BIN_NAME) return d.vec4f(fragment.color.xyz * ink, ink);
       const halo =
-        std.smoothstep(-0.8, 0.3, fragment.round / std.max(fragment.reach, 1)) * 0.5 * fragment.color.w;
+        std.smoothstep(-0.8, 0.3, fragment.round / std.max(fragment.reach, 1)) *
+        0.5 *
+        fragment.color.w;
       return d.vec4f(fragment.color.xyz * ink, std.max(ink, halo));
     },
   });
@@ -110,7 +120,11 @@ export function createOverlay(root: TgpuRoot, font: Font, surface: Surface) {
     const points = scale / surface.pixelRatio;
     let x = 18;
     for (const [k, word] of WORDS.entries()) {
-      const set = words.write(k, word, { em: 14.5 * points, align: 'left', tracking: k ? 0 : 0.01 });
+      const set = words.write(k, word, {
+        em: 14.5 * points,
+        align: 'left',
+        tracking: k ? 0 : 0.01,
+      });
       words.labels.patch({ [k]: { position: [x * scale, (BAR / 2) * scale, 0], color: INK } });
       x += set.width / points + 22;
     }
@@ -125,7 +139,11 @@ export function createOverlay(root: TgpuRoot, font: Font, surface: Surface) {
     pass,
     initAsync: pass.initAsync,
     /** Puts the cursor at a point of the surface, 0 to 1, or hides it, and names the bin. */
-    update(pointer: { x: number; y: number; pressed: number; shown: number }, bin: ArrayLike<number>, named: number) {
+    update(
+      pointer: { x: number; y: number; pressed: number; shown: number },
+      bin: ArrayLike<number>,
+      named: number,
+    ) {
       if (width !== surface.width || height !== surface.height) layOut();
       state.cursor = d.vec2f(pointer.x * width, pointer.y * height);
       state.pressed = pointer.pressed;

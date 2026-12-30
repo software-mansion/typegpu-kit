@@ -49,5 +49,9 @@ export const hazed = (color: d.v3f, world: d.v3f, eye: d.v3f) => {
   const through = std.exp(-far * thick);
   const level = std.normalize(d.vec3f(ray.x, std.max(ray.y, 0.03), ray.z));
   const air = clearSky(level) * d.vec3f(0.7, 0.68, 0.84);
-  return std.mix(air, color, d.vec3f(std.pow(through, 1), std.pow(through, 1.15), std.pow(through, 1.4)));
+  return std.mix(
+    air,
+    color,
+    d.vec3f(std.pow(through, 1), std.pow(through, 1.15), std.pow(through, 1.4)),
+  );
 };

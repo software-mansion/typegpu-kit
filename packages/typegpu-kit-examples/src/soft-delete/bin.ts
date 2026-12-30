@@ -48,7 +48,14 @@ export function createBin(root: TgpuRoot) {
     const [r1, y1] = OUTLINE[k + 1]!;
     const length = Math.hypot(r1 - r0, y1 - y0);
     for (let turn = 0; turn < TURNS; turn++) {
-      for (const [dk, dt] of [[0, 0], [1, 0], [0, 1], [0, 1], [1, 0], [1, 1]] as const) {
+      for (const [dk, dt] of [
+        [0, 0],
+        [1, 0],
+        [0, 1],
+        [0, 1],
+        [1, 0],
+        [1, 1],
+      ] as const) {
         const angle = ((turn + dt) / TURNS) * Math.PI * 2;
         const out = (y1 - y0) / length;
         corners.push({
@@ -95,19 +102,25 @@ export function createBin(root: TgpuRoot) {
       const eye = cameras.current.$.position;
       const view = std.normalize(eye - world);
       const angle = std.atan2(world.z - BIN.z, world.x - BIN.x);
-      const wall = std.smoothstep(0.55, 0.9, at.y) * (1 - std.smoothstep(BIN.height - 1.1, BIN.height - 0.8, at.y));
+      const wall =
+        std.smoothstep(0.55, 0.9, at.y) *
+        (1 - std.smoothstep(BIN.height - 1.1, BIN.height - 0.8, at.y));
       // Ribs pressed into the wall
       const rib = std.cos(angle * 22);
       const around = d.vec3f(-std.sin(angle), 0, std.cos(angle));
       const n = std.normalize(std.normalize(normal) + around * (std.sin(angle * 22) * 0.55 * wall));
-      const band = std.smoothstep(2.75, 2.8, at.y) * (1 - std.smoothstep(5.05, 5.1, at.y)) * (1 - inside);
+      const band =
+        std.smoothstep(2.75, 2.8, at.y) * (1 - std.smoothstep(5.05, 5.1, at.y)) * (1 - inside);
       const albedo = std.mix(STEEL * (0.82 + 0.18 * rib * wall), PAINT, band);
       const lit = std.saturate(std.dot(n, SUN));
       const gleam = std.pow(std.saturate(std.dot(n, std.normalize(view + SUN))), 40) * 1.6;
       const depth = std.mix(1, 0.25 + 0.75 * std.smoothstep(0.9, BIN.height, at.y), inside);
       const sky = std.mix(BOUNCE, SKYLIGHT * 1.35, n.y * 0.5 + 0.5);
       const edge = std.pow(1 - std.saturate(std.dot(n, view)), 3);
-      const color = albedo * (SUNLIGHT * lit * 0.9 + sky * 1.1) + SUNLIGHT * gleam * 0.5 + SKYLIGHT * edge * 0.6;
+      const color =
+        albedo * (SUNLIGHT * lit * 0.9 + sky * 1.1) +
+        SUNLIGHT * gleam * 0.5 +
+        SKYLIGHT * edge * 0.6;
       return d.vec4f(hazed(color * depth, world, eye), 1);
     },
   });

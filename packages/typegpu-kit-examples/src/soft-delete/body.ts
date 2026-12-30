@@ -27,9 +27,13 @@ const QUARTER = AROUND / 4;
 const EIGHTH = AROUND / 8;
 /** Area of a file, square units. */
 const PAPER = 0.95;
+/** Seconds the drift towards the landing takes to set in. */
+const SETTING = 0.9;
+/** How far in front of the window a canopy clears it. */
+const ROOM = 3.4;
 const FASTEST = 40;
-/** Fastest the air carries a canopy sideways towards its landing. */
-const GLIDE = 4.6;
+/** Fastest the air carries a canopy towards its landing, across the picture and into it. */
+const GLIDE = { across: 7.5, away: 4.4 };
 
 const [LEFT, RIGHT, FOOT] = CORNERS;
 const HEAD = Math.hypot(LEFT[0] - RIGHT[0], LEFT[1] - RIGHT[1]);
@@ -66,7 +70,8 @@ export function createBodies(root: TgpuRoot, fleet: Fleet) {
       local.x * std.sin(lean) + local.y * std.cos(lean),
       local.z,
     );
-    return order.$[file].cell + turned * order.$[file].scale;
+    // Never without a size, from which no direction could be told
+    return order.$[file].cell + turned * std.max(order.$[file].scale, 0.01);
   };
 
   const swing = tgpu.computeFn({
@@ -91,6 +96,7 @@ export function createBodies(root: TgpuRoot, fleet: Fleet) {
       b.landed = 0;
       b.pull = 0;
       b.drift = d.vec3f(0);
+      b.steer = d.vec3f(0);
       b.centre = d.vec3f(b.at[0]);
       b.axis = d.vec3f(0, 1, 0);
       return;
@@ -113,7 +119,7 @@ export function createBodies(root: TgpuRoot, fleet: Fleet) {
       if (fresh) v = o.kick + std.cross(d.vec3f(o.spin, 0), arm);
       // A falling sheet meets the air with its leading edge, so it tips and flutters
       const relative = wind - v;
-      const lead = 1 - 0.55 * std.dot(arm, relative) / std.max(std.length(relative), 0.1);
+      const lead = 1 - (0.55 * std.dot(arm, relative)) / std.max(std.length(relative), 0.1);
       const into = std.dot(relative, n);
       v += n * (into * std.min(std.abs(into) * paper * lead, 60) * DT);
       v += relative * (0.05 * DT);
@@ -136,7 +142,11 @@ export function createBodies(root: TgpuRoot, fleet: Fleet) {
         const end = d.vec3f(position.$[i].xyz);
         hem += end / SEAMS;
         // The cords of each half of the canopy meet at one corner of the file
-        const corner = std.select(d.u32(0), 1, std.cos(((d.f32(k) + 0.5) / SEAMS) * Math.PI * 2) > 0);
+        const corner = std.select(
+          d.u32(0),
+          1,
+          std.cos(((d.f32(k) + 0.5) / SEAMS) * Math.PI * 2) > 0,
+        );
         const apart = end - b.at[corner];
         const length = std.max(std.length(apart), 1e-4);
         const over = length - cord;
@@ -186,13 +196,22 @@ export function createBodies(root: TgpuRoot, fleet: Fleet) {
     const top = (b.at[0] + b.at[1]) * 0.5;
     const home = o.goal - d.vec2f(top.x, top.z);
     const glide = home * 0.35;
-    const quick = std.length(glide);
-    const limit = std.min(1, GLIDE / std.max(quick, 1e-3));
     const aloft = std.select(d.f32(1), 0.15, b.landed > 0);
-    b.steer = d.vec3f(glide.x, 0, glide.y) * (limit * aloft);
+    let steer = d.vec3f(
+      std.clamp(glide.x, -GLIDE.across, GLIDE.across) * aloft,
+      0,
+      std.clamp(glide.y, -GLIDE.away, GLIDE.away) * aloft,
+    );
     // Clear of the window first, then away over the land
-    const beside = std.max(std.abs(top.x - WINDOW.x) - WINDOW.width / 2, WINDOW.y - WINDOW.height / 2 - top.y);
-    if (top.z > WINDOW.z - 1 && beside < 3) b.steer.z = std.max(b.steer.z, 2.6);
+    const beside = std.max(
+      std.abs(top.x - WINDOW.x) - WINDOW.width / 2,
+      WINDOW.y - WINDOW.height / 2 - top.y,
+    );
+    if (top.z > WINDOW.z - 1 && beside < 3)
+      steer.z = std.select(d.f32(0), 2.6, top.z < WINDOW.z + ROOM);
+    // It opens in still air, then the drift sets in
+    if (b.fill < 0.35) steer *= 0.15;
+    b.steer = std.mix(b.steer, steer, DT / SETTING);
 
     if (!open) {
       b.centre = d.vec3f(top);
@@ -222,10 +241,17 @@ export function createBodies(root: TgpuRoot, fleet: Fleet) {
     const rising = std.max(std.dot(b.steer - b.drift, b.axis), 0);
     const mouth = std.min(radius / (FLAT * 0.62 * o.size), 1.1);
     let fill = b.fill;
-    fill += std.min(rising, 9) * (0.16 + 0.8 * mouth * mouth) * (1 - fill) * DT;
+    fill += std.min(rising, 9) * (0.5 + 3 * mouth * mouth) * (1 - fill) * DT;
     let leak = d.f32(0.25);
     if (held && hand.$.cloth === 1) leak = 9;
     if (b.landed > 0) leak = 5;
+    // Canopies pressed together spill their air
+    for (let k = 0; k < NEAR; k++) {
+      const other = b.near[k];
+      if (other < 0 || order.$[other].open === 0) continue;
+      const apart = std.length(body.$[other].centre - b.centre);
+      leak += 0.8 * std.saturate(1.1 - apart / (radius + body.$[other].radius));
+    }
     b.fill = fill * (1 - leak * DT);
   });
   const swinging = root.createComputePipeline({ compute: swing });
@@ -265,4 +291,3 @@ export function createBodies(root: TgpuRoot, fleet: Fleet) {
     meet: (pass: TgpuComputePass) => meeting.with(pass).dispatchWorkgroups(groups),
   };
 }
-

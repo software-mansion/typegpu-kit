@@ -16,8 +16,10 @@ interface Shot {
 
 const HOME: Shot = { target: [0.2, 30.85, 8], distance: 28.4, yaw: 0, pitch: 0.18 };
 const CLOSE: Shot = { target: [4.4, 29.2, 7.5], distance: 16.5, yaw: 0.05, pitch: 0.02 };
-const WIDE: Shot = { target: [3, 25.5, -6], distance: 52, yaw: -0.04, pitch: 0.02 };
-const LEDGE: Shot = { target: [-0.4, 32, 9], distance: 15, yaw: -0.12, pitch: 0.02 };
+const WIDE: Shot = { target: [4, 30.5, 0], distance: 56, yaw: -0.06, pitch: -0.12 };
+const DRIFT: Shot = { target: [6, 23, -14], distance: 62, yaw: 0.02, pitch: -0.05 };
+const LEDGE: Shot = { target: [-1.2, 32.3, 9], distance: 10, yaw: -0.16, pitch: 0.02 };
+const BULLSEYE: Shot = { target: [11, 8.5, -30], distance: 27, yaw: 0.16, pitch: 0.2 };
 const LANDING: Shot = { target: [6, 14, -26], distance: 58, yaw: 0.08, pitch: 0.06 };
 
 /** Each shot, when the camera starts for it, and how quickly it gets there. */
@@ -25,12 +27,16 @@ const SHOTS: readonly (readonly [at: number, shot: Shot, rate: number])[] = [
   [0, HOME, 9],
   [0.32, CLOSE, 2.5],
   [2.75, HOME, 3.2],
-  [4.5, WIDE, 1.5],
-  [10.4, LEDGE, 2.2],
-  [13.6, LANDING, 1.5],
-  [18.2, HOME, 2.4],
+  [4.4, WIDE, 1.7],
+  [7.2, DRIFT, 0.9],
+  [10.9, LEDGE, 2.4],
+  [14.1, BULLSEYE, 1.7],
+  [16.5, LANDING, 1.6],
+  [18.4, HOME, 2.4],
 ];
 const END = 21.4;
+/** Seconds a person's own crowd is seen from below before the view sinks with it. */
+const CROWD = 4;
 
 const button = (name: ButtonName): readonly [number, number] => [
   WINDOW.x + (BUTTONS[name][0] + BUTTONS[name][1]) / 2 + 0.3,
@@ -52,14 +58,14 @@ const PATH: readonly (readonly [at: number, x: number, y: number])[] = [
   [3.7, ...button('bin')],
   [4.3, ...button('bin')],
   [5.2, 3.4, 39],
-  [10.6, -4, 36],
-  [11.3, SHY_X - 2.2, SHY_Y - 0.2],
-  [11.55, SHY_X - 0.7, SHY_Y - 0.2],
-  [11.9, SHY_X - 1.3, SHY_Y - 0.2],
-  [12.15, SHY_X, SHY_Y - 0.2],
-  [12.5, SHY_X - 0.5, SHY_Y - 0.2],
-  [12.8, SHY_X + 1.9, SHY_Y - 0.2],
-  [14, SHY_X + 3, SHY_Y + 1.5],
+  [11.2, -4, 36],
+  [11.9, SHY_X - 2.2, SHY_Y - 0.2],
+  [12.15, SHY_X - 0.7, SHY_Y - 0.2],
+  [12.5, SHY_X - 1.3, SHY_Y - 0.2],
+  [12.75, SHY_X, SHY_Y - 0.2],
+  [13.1, SHY_X - 0.5, SHY_Y - 0.2],
+  [13.4, SHY_X + 1.9, SHY_Y - 0.2],
+  [14.6, SHY_X + 3, SHY_Y + 1.5],
   [18.4, 3, 37],
   [18.95, ...button('bin')],
   [19.6, ...button('bin')],
@@ -79,6 +85,8 @@ export function createStory(
 ) {
   let t = 0;
   let playing = true;
+  /** Seconds that a crowd has been in the air. */
+  let crowded = 0;
   const done = new Set<string>();
   const point = [0, 0, 0];
   const cursor = { x: 0.5, y: 0.5, pressed: 0, shown: 1 };
@@ -102,8 +110,9 @@ export function createStory(
   const film = (shot: Shot, aspect: number) => {
     // A narrow picture centres the window and steps back until its width fits
     const narrow = Math.min(Math.max((1.35 - aspect) / 0.75, 0), 1);
-    const wide = Math.min(1, aspect / mix(1.45, 0.86, narrow));
-    view.goal.target[0] = shot.target[0] - narrow * (shot === CLOSE ? 0.6 : 5.2);
+    const crowd = shot === WIDE || shot === DRIFT;
+    const wide = Math.min(1, aspect / mix(1.45, crowd ? 0.62 : 0.86, narrow));
+    view.goal.target[0] = shot.target[0] - narrow * (shot === CLOSE || shot === LEDGE ? 0.6 : 5.2);
     view.goal.target[1] = shot.target[1] - narrow * (shot === HOME ? 2.6 : 0);
     view.goal.target[2] = shot.target[2];
     view.goal.distance = shot.distance / wide;
@@ -135,7 +144,8 @@ export function createStory(
     },
     update(dt: number, aspect: number) {
       if (!playing) {
-        film(desk.out > 7 ? WIDE : HOME, aspect);
+        crowded = desk.out > 7 ? crowded + dt : 0;
+        film(crowded === 0 ? HOME : crowded < CROWD ? WIDE : DRIFT, aspect);
         view.damping = 1.8;
         return;
       }
@@ -156,12 +166,12 @@ export function createStory(
       cue(0.38, 'let', () => hands.let(HERO));
       cue(3.2, 'all', () => push('all'));
       cue(3.85, 'bin', () => push('bin'));
-      if (t > 11.4 && t < 12.9 && desk.files[COWARD]!.place === 'window') {
+      if (t > 12 && t < 13.5 && desk.files[COWARD]!.place === 'window') {
         desk.coward.goal = Math.max(desk.coward.goal * 0.94, x - SHY_X + 0.95, 0);
       }
       cue(19.1, 'undo', () => push('bin'));
 
-      desk.coward.look = t > 10.6 && t < 12.8 ? [-0.9, 0.1] : [0.5, -0.9];
+      desk.coward.look = t > 11.2 && t < 13.4 ? [-0.9, 0.1] : [0.5, -0.9];
       point[0] = x;
       point[1] = y;
       point[2] = WINDOW.z + 0.4;
@@ -170,7 +180,7 @@ export function createStory(
       cursor.y = point[1]!;
       const clicks = [3.2, 3.85, 19.1].some((at) => t > at - 0.06 && t < at + 0.14);
       cursor.pressed += ((clicks || t < 0.38 ? 1 : 0) - cursor.pressed) * (1 - Math.exp(-dt * 40));
-      const away = (t > 0.9 && t < 2.6) || (t > 4.9 && t < 10.5) || (t > 13.6 && t < 18.3);
+      const away = (t > 0.9 && t < 2.6) || (t > 4.9 && t < 11.1) || (t > 14.2 && t < 18.3);
       cursor.shown += ((away ? 0 : 1) - cursor.shown) * (1 - Math.exp(-dt * 9));
     },
   };

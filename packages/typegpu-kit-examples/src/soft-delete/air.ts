@@ -3,6 +3,8 @@ import {
   Air,
   AROUND,
   CLOTH,
+  CORD,
+  FLAT,
   NEAR,
   PARTICLES,
   RINGS,
@@ -26,6 +28,8 @@ const PILOT = 5;
 const STOWING = 0.7;
 /** How far a held canopy gathers round the pointer, in particles. */
 const FISTFUL = 5;
+/** Height above which only the window is there to touch. */
+const GLASS = 20;
 
 /** The speed of the air at a point: the wind, its slow swells, and the pointer's gust. */
 export const windAt = (air: d.Infer<typeof Air>, p: d.v3f) => {
@@ -101,6 +105,24 @@ export function createAir(root: TgpuRoot, fleet: Fleet) {
     // Drag may not turn the particle round within one substep
     const drag = std.min(0.5 * air.$.density * 1.1 * std.abs(into) * square * DT, 0.4) / DT;
     v += (n * (caught * square + into * drag) - d.vec3f(0, air.$.gravity, 0)) * DT;
+    // Once the cords are out, air rams into a mouth that is not yet wide and drives its folds apart
+    const axis = body.$[file].axis;
+    const out = p - body.$[file].centre;
+    const wayOut = out - axis * std.dot(out, axis);
+    const cords =
+      std.length(body.$[file].centre - body.$[file].at[0]) / (CORD * std.sqrt(order.$[file].size));
+    const wide = body.$[file].radius / (FLAT * 0.66 * order.$[file].size);
+    const ram =
+      0.5 *
+      air.$.density *
+      rising *
+      rising *
+      std.saturate(1.05 - wide) *
+      4.5 *
+      std.smoothstep(0.7, 0.95, cords);
+    v +=
+      (wayOut / std.max(std.length(wayOut), 0.05)) *
+      (ram * square * std.saturate((d.f32(r) / RINGS) * 2 - 0.4) * DT);
     // Air rubs along the nylon, most while it streams folded behind its file
     const along = relative - n * into;
     const rub = 0.12 + (1 - fill) * (1 - fill) * 1.1 * std.length(along);
@@ -121,7 +143,11 @@ export function createAir(root: TgpuRoot, fleet: Fleet) {
     const back = std.cross(right, up) * -1;
     const angle = (d.f32(u) / AROUND) * Math.PI * 2;
     const s = d.f32(r) / RINGS;
-    const wide = 0.06 + 0.16 * s;
+    // The pack goes flat once it is on the page
+    const wide =
+      (0.06 + 0.16 * s) *
+      (1 -
+        std.smoothstep(0.5, 1, body.$[file].stowed / STOWING) * std.step(body.$[file].stowed, 8));
     return (
       (a + b) * 0.5 +
       up * (0.34 - 0.3 * s) +
@@ -148,7 +174,8 @@ export function createAir(root: TgpuRoot, fleet: Fleet) {
     if (order.$[file].open === 0) {
       // Folded away: drawn in fast when it was out, and carried in the pack
       const home = packed(file, u, r);
-      const close = std.select(d.f32(0.014), 1, body.$[file].stowed > STOWING);
+      const gone = body.$[file].stowed / STOWING;
+      const close = std.min(0.02 + 2.5 * gone * gone, 1);
       position.$[i] = d.vec4f(std.mix(p, home, close), 0);
       before.$[i] = d.vec4f(position.$[i]);
       speeds.$[i] = d.vec4f(0);
@@ -158,14 +185,16 @@ export function createAir(root: TgpuRoot, fleet: Fleet) {
     let next = p + speeds.$[i].xyz * DT;
 
     // Another canopy near this one is a soft ball
-    for (let k = 0; k < NEAR; k++) {
-      const other = body.$[file].near[k];
+    for (let n = 0; n < NEAR; n++) {
+      const other = body.$[file].near[n];
       if (other < 0) continue;
       const apart = next - body.$[other].centre;
       const reach = body.$[other].radius * 0.95;
       const length = std.length(apart);
       if (length < reach && length > 0.01) {
+        // Pushed off it, and dragged along by it, so two that meet wrap and fall together
         next += (apart / length) * (reach - length) * 0.12;
+        next += (body.$[other].drift * DT - (next - p)) * 0.05;
       }
       const card = next - (body.$[other].at[0] + body.$[other].at[1] + body.$[other].at[2]) / 3;
       const near = std.length(card);
@@ -176,7 +205,11 @@ export function createAir(root: TgpuRoot, fleet: Fleet) {
     const clear = pushedOut(next, 0.05);
     const pressed = std.length(clear - next);
     if (pressed > 0) {
-      const slide = std.saturate(1 - (pressed * 1.5 + 0.004) / std.max(std.length(clear - p), 1e-5));
+      // Glass is slippery
+      const rough = std.select(d.f32(1), 0.04, next.y > GLASS);
+      const slide = std.saturate(
+        1 - (rough * (pressed * 1.5 + 0.004)) / std.max(std.length(clear - p), 1e-5),
+      );
       next = p + (clear - p) * slide;
       next.y = std.max(next.y, clear.y);
     }
