@@ -1,0 +1,116 @@
+// The sitter's temper: what it does with its head, eyes, face, girth and wig
+
+import { clock } from '@typegpu/kit';
+import { d } from 'typegpu';
+import type { Pose } from './toad.ts';
+
+/** What the scene tells the sitter to do; its springs do the moving. */
+export interface Wish {
+  /** Turn and tilt of the head in radians, right and up. */
+  yaw: number;
+  pitch: number;
+  /** Where the eyes look, right and up of the head's front. */
+  lookX: number;
+  lookY: number;
+  /** The share of the note's most it has, 0 to 1. */
+  wealth: number;
+}
+
+const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), high);
+const smooth = (low: number, high: number, value: number) => {
+  const t = clamp((value - low) / (high - low), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+
+/** The axes of a frame turned by yaw, then pitched up, then rolled to its left. */
+function axes(yaw: number, pitch: number, roll: number) {
+  const [sy, cy, sp, cp, sr, cr] = [
+    Math.sin(yaw),
+    Math.cos(yaw),
+    Math.sin(pitch),
+    Math.cos(pitch),
+    Math.sin(roll),
+    Math.cos(roll),
+  ];
+  const forward = d.vec3f(sy * cp, sp, cy * cp);
+  const right = [cy, 0, -sy] as const;
+  const up = [-sy * sp, cp, -cy * sp] as const;
+  const turned = (a: readonly number[], b: readonly number[], s: number) =>
+    d.vec3f(a[0]! * cr + b[0]! * s, a[1]! * cr + b[1]! * s, a[2]! * cr + b[2]! * s);
+  return { right: turned(right, up, sr), up: turned(up, right, -sr), forward };
+}
+
+export function createSitter(start: Wish) {
+  const soft = { stiffness: 70, damping: 13 };
+  const yaw = clock.spring({ value: start.yaw, stiffness: 85, damping: 15 });
+  const pitch = clock.spring({ value: start.pitch, ...soft });
+  const lookX = clock.spring({ value: start.lookX, stiffness: 420, damping: 34 });
+  const lookY = clock.spring({ value: start.lookY, stiffness: 420, damping: 34 });
+  const girth = clock.spring({ value: start.wealth, stiffness: 60, damping: 7 });
+  const slip = clock.spring({ value: 0, stiffness: 90, damping: 9 });
+  const throat = clock.spring({ value: 0, stiffness: 55, damping: 9 });
+  const smile = clock.spring({ value: 0, stiffness: 90, damping: 13 });
+  const lid = clock.spring({ value: 0.2, stiffness: 160, damping: 20 });
+
+  /** Pleased above 0 and cross below, fading to calm. */
+  let temper = 0;
+  /** Seconds since the last blink began, and until the next one does. */
+  let blinked = 9;
+  let nextBlink = 3;
+  let time = 0;
+  /** Seconds the wig has been too big. */
+  let loose = 0;
+
+  const blinkAt = (t: number) => (t < 0 || t > 0.24 ? 0 : Math.sin((t / 0.24) * Math.PI));
+
+  return {
+    /** Tells it that money came, above 0, or went. */
+    notice(amount: number) {
+      temper = amount > 0 ? 1 : -1;
+      blinked = 0;
+      nextBlink = 2.4;
+    },
+
+    update(dt: number, wish: Wish): d.InferInput<typeof Pose> {
+      time += dt;
+      blinked += dt;
+      if ((nextBlink -= dt) < 0) {
+        blinked = 0;
+        nextBlink = 2.6 + Math.random() * 2.5;
+      }
+      temper *= Math.exp(-dt * 0.55);
+      const cross = Math.max(-temper, 0);
+      const proud = Math.max(temper, 0);
+
+      const w = girth.step(wish.wealth, dt);
+      loose = wish.wealth < 0.4 ? loose + dt : 0;
+      const big = smooth(0.42, 0.18, wish.wealth) * smooth(0.45, 0.5, loose);
+      const fallen = slip.step(big, dt);
+      const full = throat.step(smooth(0.72, 1.05, wish.wealth) * 0.35 + proud * 1.05, dt);
+      const mouth = smile.step(clamp((wish.wealth - 0.62) * 1.5 + temper * 0.9, -1.15, 0.85), dt);
+      const breath = Math.sin(time * 1.9);
+
+      const turn = yaw.step(wish.yaw, dt);
+      const lift = pitch.step(wish.pitch + proud * 0.16 - cross * 0.1, dt);
+      const lean = -0.05 * turn + fallen * 0.04;
+      const half = lid.step(0.16 + cross * 0.32 + proud * 0.2, dt);
+      const shut = Math.max(half, blinkAt(blinked), blinkAt(blinked - 0.3) * cross);
+      const thin = clamp(w, 0, 1.15);
+      const [lookRight, lookUp] = [lookX.step(wish.lookX, dt), lookY.step(wish.lookY, dt)];
+
+      return {
+        head: axes(turn, lift, lean),
+        wig: axes(turn, lift, lean + fallen * 0.42),
+        wigAt: d.vec3f(-0.1 * fallen, -0.3 * fallen, 0.34 * fallen),
+        gaze: d.vec2f(lookRight, lookUp),
+        lids: d.vec2f(shut, shut),
+        girth: mix(0.6, 1.24, thin) + breath * 0.012,
+        cheeks: mix(0.72, 1.12, thin) + proud * 0.12,
+        throat: Math.max(full + breath * 0.02, -0.1),
+        smile: mouth,
+        scowl: cross * 0.55 - 0.1 + smooth(0.5, 0.1, wish.wealth) * 0.12,
+      };
+    },
+  };
+}
