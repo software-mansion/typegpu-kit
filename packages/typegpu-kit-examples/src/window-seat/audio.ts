@@ -19,6 +19,8 @@ export function createSounds() {
   let on = true;
 
   const open = () => {
+    // Phones count a lifted finger as a gesture, not one that lands, so it may take two calls
+    if (context?.state === 'suspended') void context.resume();
     if (context || typeof AudioContext === 'undefined') return;
     context = new AudioContext();
     const limiter = new DynamicsCompressorNode(context, {

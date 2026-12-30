@@ -15,7 +15,7 @@ const DEGREE = Math.PI / 180;
 /** A window on sale. */
 export interface Offer {
   readonly seat: string;
-  /** Euros at boarding. */
+  /** Dollars at boarding. */
   readonly price: number;
   /** Degrees the sun stands over the horizontal, and to the right of straight out. */
   readonly height: number;
@@ -74,8 +74,8 @@ export const OFFERS: readonly Offer[] = [
     height: 5,
     azimuth: -74,
     haze: 1.6,
-    key: 0.1,
-    gain: 0.2,
+    key: 0.075,
+    gain: 0.16,
     glow: [0, 0, 0],
     shed: [0.005, 0.045, 0.12],
     deck: [3, 7.4, 0.6, 15],
@@ -84,7 +84,7 @@ export const OFFERS: readonly Offer[] = [
     seat: '16A',
     price: 1440,
     height: -2.2,
-    azimuth: 27,
+    azimuth: 23,
     haze: 2,
     key: 0.15,
     gain: 0.32,
@@ -129,8 +129,8 @@ export const View = d.struct({
   travel: d.vec2f,
   /** Light its weather sends indoors, such as the aurora's. */
   shed: d.vec3f,
-  /** Which bolt of lightning this is. */
-  strike: d.f32,
+  /** Which way the last bolt of lightning stands, and which bolt it is. */
+  bolt: d.vec2f,
 });
 
 export const Views = d.arrayOf(View, WINDOWS);

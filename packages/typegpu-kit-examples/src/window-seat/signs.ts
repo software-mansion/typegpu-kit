@@ -59,6 +59,17 @@ export function createSigns(root: TgpuRoot, font: Font) {
   let words = '';
   let stale = true;
 
+  /** The ink round `at`, over `wide` of the sheet, since far lettering is finer than a pixel. */
+  const blurred = (at: d.v2f, wide: d.v2f) => {
+    'use gpu';
+    let ink = d.vec2f();
+    for (let i = d.i32(0); i < 9; i++) {
+      const tap = d.vec2f(d.f32(i % 3), std.floor(d.f32(i) / 3)) - 1;
+      ink += std.textureSampleLevel(sheet.ink.$, linear.$, at + (tap * wide) / 3, 0).xy;
+    }
+    return ink / 9;
+  };
+
   return {
     /** The sheet, for the pipeline that reads `header` and `plaque`. */
     ink: sheet.ink,
@@ -71,7 +82,7 @@ export function createSigns(root: TgpuRoot, font: Font) {
     price(index: number, label: string) {
       if (shown[index] === label) return;
       shown[index] = label;
-      cards.write(index * 2 + 1, label, { em: 114 * FIT, align: 'right', baseline: 'middle' });
+      cards.write(index * 2 + 1, label, { em: 102 * FIT, align: 'right', baseline: 'middle' });
       stale = true;
     },
     record(frame: Frame) {
@@ -80,24 +91,19 @@ export function createSigns(root: TgpuRoot, font: Font) {
       pass.record(frame);
     },
 
-    header: (uv: d.v2f) => {
+    header: (uv: d.v2f, wide: number) => {
       'use gpu';
-      const at = d.vec2f(uv.x, (std.clamp(uv.y, 0, 1) * SHEET.line) / SHEET.height);
-      return std.textureSampleLevel(sheet.ink.$, linear.$, at, 0).x;
+      const scale = d.vec2f(1, SHEET.line / SHEET.height);
+      const at = d.vec2f(uv.x, std.clamp(uv.y, 0, 1)) * scale;
+      return blurred(at, wide * scale * d.vec2f(1, SHEET.width / SHEET.line)).x;
     },
-    plaque: (index: number, uv: d.v2f) => {
+    plaque: (index: number, uv: d.v2f, wide: number) => {
       'use gpu';
-      const column = d.f32(index % 3);
-      const row = std.floor(d.f32(index) / 3);
-      const inside = std.saturate(uv) * d.vec2f(CARD.width, CARD.height * FIT);
-      const at = d.vec2f(column * CARD.width, TOP + row * CARD.height * FIT) + inside;
-      const ink = std.textureSampleLevel(
-        sheet.ink.$,
-        linear.$,
-        at / d.vec2f(SHEET.width, SHEET.height),
-        0,
-      );
-      return ink.xy;
+      const size = d.vec2f(SHEET.width, SHEET.height);
+      const card = d.vec2f(CARD.width, CARD.height * FIT);
+      const corner = d.vec2f(d.f32(index % 3) * card.x, TOP + std.floor(d.f32(index) / 3) * card.y);
+      const step = wide * card.x * d.vec2f(1, FIT);
+      return blurred((corner + std.saturate(uv) * card) / size, step / size);
     },
   };
 }

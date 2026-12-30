@@ -19,6 +19,7 @@ import { createSounds } from './audio.ts';
 import { createRoom } from './cabin.ts';
 import { createFittings } from './fittings.ts';
 import { createFlight } from './flight.ts';
+import { createLightning } from './lightning.ts';
 import { createPicture } from './picture.ts';
 import { createShades } from './shades.ts';
 import { createSigns } from './signs.ts';
@@ -70,7 +71,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     sun: 0,
     lamps: 0.65,
     haze: 1,
-    frost: 0.6,
+    frost: 0.5,
     sound: true,
   };
 
@@ -109,7 +110,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const sounds = createSounds();
   const shades = createShades((_, opened, force) => sounds.click(opened, force));
-  const flight = createFlight(shades, sounds);
+  const lightning = createLightning(() => {
+    if (shades.openness(STORM) > 0.3) sounds.thunder();
+  });
+  const flight = createFlight(shades, sounds, lightning.strike);
   const touch = createTouch({
     camera,
     shades,
@@ -149,27 +153,21 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let baked = false;
   let sunsMoved = true;
   let shownSun = values.sun;
-  let strike = 0;
-  let strikes = 0;
-  let nextStrike = 0.6;
+  let bolt: [number, number] = [0, 0];
   /** What the eye has grown used to. */
   let used = 0.1;
 
-  /** Lightning comes in stutters; `strike` is the time since the last one began. */
-  const lightning = (dt: number) => {
-    strike += dt;
-    if (strike > nextStrike) {
-      strike = 0;
-      strikes = (strikes + 1) % 32;
-      if (shades.openness(STORM) > 0.3) sounds.thunder();
-      nextStrike = 0.8 + ((flown * 7.13) % 1) * 1.3;
-    }
-    const beat = (at: number, size: number) =>
-      size * Math.exp(-Math.max(strike - at, 0) * 13) * (strike >= at ? 1 : 0);
-    return Math.min(beat(0, 1) + beat(0.13, 0.7) + beat(0.31, 0.9), 1.2);
+  /** Metres along the plane the eye's line through window `index` runs for each metre out. */
+  const slopeOf = (index: number) => {
+    const { shot } = flight;
+    return (flight.windowX(index) - shot.x) / (shot.height / LENS) + Math.tan(shot.yaw);
   };
 
-  const writeViews = (dt: number) => {
+  /** Where along the plane something `away` metres out shows in window `index`. */
+  const inView = (index: number, away: number, share: number) =>
+    Math.min(Math.max(slopeOf(index) * away * share, -1), 6);
+
+  const writeViews = () => {
     const roll = flight.roll.value;
     const heading = flight.heading.value;
     const [cr, sr, ch, sh] = [Math.cos(roll), Math.sin(roll), Math.cos(heading), Math.sin(heading)];
@@ -177,7 +175,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const right = d.vec3f(ch, 0, -sh);
     const up = d.vec3f(sh * sr, cr, ch * sr);
     const back = d.vec3f(sh * cr, -sr, ch * cr);
-    const flash = lightning(dt);
+    if (bolt[1] !== lightning.count) {
+      // A bolt stands where the storm's window shows it, a little to a side
+      const slope = slopeOf(STORM) + (((lightning.count * 0.618) % 1) - 0.5) * 0.05;
+      const ahead = back.z - right.z * slope;
+      bolt = [(right.x * slope - back.x) / ahead, lightning.count];
+    }
+    const { flash } = lightning;
     meter.views.write(
       OFFERS.map((offer, i) => {
         const sun = sunOf(offer.height + values.sun * 9, offer.azimuth);
@@ -198,7 +202,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           deck: offer.deck,
           travel: [flown + i * 31, i * 17] as const,
           shed: offer.shed ?? ([0, 0, 0] as const),
-          strike: i === STORM ? strikes : 0,
+          bolt,
         };
       }),
     );
@@ -230,18 +234,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       flight.update(dt, surface);
       flown += dt * SPEED;
       aim();
-      writeViews(dt);
+      lightning.update(dt);
+      writeViews();
 
       const lit = shades.all.reduce((sum, _, i) => sum + shades.openness(i) / WINDOWS, 0);
       const seat = SEATS[flight.stage]!;
       const t = flight.time;
       // The guest shuffles along the wing to stay in its window, and the engine hangs in the other
-      const lean = Math.tan(flight.shot.yaw);
-      const eye = flight.shot.x - lean * (flight.shot.height / LENS);
-      const inView = (window: number, away: number, share: number) => {
-        const slope = (flight.windowX(window) - eye) / (flight.shot.height / LENS);
-        return Math.min(Math.max(slope * away * share, -1), 6);
-      };
       const wing = inView(DUSK, 5, 1);
       const along = inView(DUSK, -seat.seat[2], 1) + seat.seat[0];
       fittings.guest.write({
@@ -251,7 +250,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         blink: Math.max(0, 1 - Math.abs((t % 3.7) - 3.55) * 12),
         wave: flight.stage === 0 ? 0.5 - 0.5 * Math.cos(Math.min((t % 6) * 1.5, Math.PI * 2)) : 0.9,
         swing: Math.sin(t * 9),
-        wing: flight.stage === 0 ? along - 0.5 : wing + 1.1,
+        wing: flight.stage === 0 ? along + 0.2 : wing + 1.1,
         engine: inView(ENGINE, 4.4, 0.85) + 0.1,
         fan: -t * 9,
       });
@@ -264,6 +263,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           1,
           (flight.shot.height * surface.width) / surface.height / (flight.words.length * LETTER),
         ),
+        pixel: flight.shot.height / surface.height,
         lamps: values.lamps,
         time: t,
         frost: values.frost,
@@ -287,22 +287,22 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       used += (bright - used) * (1 - Math.exp(-dt * (bright > used ? 1.7 : 1.1)));
       final.settings.patch({ exposure: 1.1 / Math.pow(used / 0.16, 0.42) });
 
-      const compute = frame.encoder.beginComputePass();
-      if (!baked) {
-        air.bake(compute);
-        weather.bake(compute);
-        baked = true;
-      }
       if (sunsMoved) {
+        const compute = frame.encoder.beginComputePass();
+        if (!baked) {
+          air.bake(compute);
+          weather.bake(compute);
+          baked = true;
+        }
         air.airs.write(
           OFFERS.map((o) => ({ sun: sunOf(o.height + values.sun * 9, 0)[1], haze: o.haze })),
         );
         air.record(compute);
         meter.record(compute);
+        compute.end();
         sunsMoved = false;
         shownSun = values.sun;
       }
-      compute.end();
 
       const low = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.clouds.view } });
       picture.drawClouds(low);

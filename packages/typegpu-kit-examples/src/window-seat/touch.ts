@@ -123,7 +123,10 @@ export function createTouch({ camera, shades, flight, sounds, aspect }: TouchOpt
         flight.steer.roll = clamp(flight.steer.roll + down * STEER.roll, 0.5);
       }
     },
-    end: drop,
+    end() {
+      sounds.open();
+      drop();
+    },
     zoom(by) {
       flight.touch();
       flight.widen(by);

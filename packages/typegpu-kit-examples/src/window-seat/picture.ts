@@ -123,14 +123,12 @@ export function createPicture(root: TgpuRoot, options: PictureOptions) {
     return wide * 0.07 + fine * 0.011;
   };
 
-  /** A forked bolt in front of the storm, somewhere new each `strike`, and its flash in the air. */
-  const bolt = (dir: d.v3f, strike: number) => {
+  /** A forked bolt in front of the storm, standing at `which.x`, and its flash in the air. */
+  const bolt = (dir: d.v3f, which: d.v2f) => {
     'use gpu';
     const at = dir.xy / std.max(-dir.z, 0.2);
-    // One stands in every stretch of sky, so any view of the window has one
-    const across = at.x / 0.17 + strike * 0.618;
-    const x = (std.fract(across) - 0.5) * 0.17;
-    const seed = std.floor(across) * 0.37 + strike * 0.21;
+    const x = at.x - which.x;
+    const seed = which.y * 0.21;
     const trunk = std.abs(x - bend(at.y, seed, 0.1));
     const fork = std.max(-0.012 - at.y, 0);
     const arm = std.abs(
@@ -179,7 +177,12 @@ export function createPicture(root: TgpuRoot, options: PictureOptions) {
       std.smoothstep(-0.09, -0.04, dir.y);
     const cloud = clouds(uv);
     color = color * cloud.w + cloud.xyz;
-    if (index === STORM) color += bolt(dir, view.strike) * view.flash;
+    if (index === STORM) {
+      // Under its towers the day has no colour left
+      const grey = std.dot(color, d.vec3f(0.3, 0.55, 0.15));
+      color = std.mix(d.vec3f(grey), color, 0.55) * d.vec3f(0.6, 0.7, 0.84);
+      if (view.flash > 0.01) color += bolt(dir, view.bolt) * view.flash;
+    }
     const bolted = fittings.seen(index, view, light, from, ray);
     return std.mix(color, bolted.xyz, bolted.w);
   };

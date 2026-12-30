@@ -48,6 +48,8 @@ export const Cabin = d.struct({
   signX: d.f32,
   /** The text's size beside the strip's. */
   signScale: d.f32,
+  /** Metres of wall a pixel covers. */
+  pixel: d.f32,
   /** The cabin's own lamps. */
   lamps: d.f32,
   time: d.f32,
@@ -224,13 +226,18 @@ export function createShape(root: TgpuRoot, { views }: Meter) {
       let what = d.u32(0);
       for (let i = d.u32(0); i < 88; i++) {
         const p = eye + dir * t;
-        if (p.z < PANE) break;
+        if (p.z < PANE) {
+          what = 0;
+          break;
+        }
         const hit = field(p);
         what = hit.what;
         if (hit.away < 0.0004 + t * 0.00015) break;
         t += hit.away;
-        what = 0;
-        if (t > 9) break;
+        if (t > 9) {
+          what = 0;
+          break;
+        }
       }
       return d.vec2f(t, d.f32(what));
     },

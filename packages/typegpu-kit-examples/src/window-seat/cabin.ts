@@ -19,10 +19,10 @@ import {
 import type { Meter } from './views.ts';
 
 export interface Signs {
-  /** `'use gpu'`: coverage of the sign's text at 0 to 1 across the strip. */
-  readonly header: (uv: d.v2f) => number;
+  /** `'use gpu'`: coverage of the sign's text at 0 to 1 across the strip, over `wide` of it. */
+  readonly header: (uv: d.v2f, wide: number) => number;
   /** `'use gpu'`: coverage of the seat, in x, and the price, in y, on a window's plaque. */
-  readonly plaque: (index: number, uv: d.v2f) => d.v2f;
+  readonly plaque: (index: number, uv: d.v2f, wide: number) => d.v2f;
 }
 
 export type Room = ReturnType<typeof createRoom>;
@@ -118,7 +118,8 @@ export function createRoom(
         const at = d.vec2f(p.x - c.signX, STRIP.y - p.y) / c.signScale;
         const uv = at / d.vec2f(SIGN_WIDTH, STRIP.half * 2) + 0.5;
         const fade = std.smoothstep(0, 0.03, uv.x) * std.smoothstep(1, 0.97, uv.x);
-        glow = d.vec3f(1.9, 0.86, 0.2) * (signs.header(uv) * fade);
+        glow =
+          d.vec3f(1.9, 0.86, 0.2) * (signs.header(uv, c.pixel / (c.signScale * SIGN_WIDTH)) * fade);
         glow += d.vec3f(0.03, 0.013, 0.004);
       }
     }
@@ -126,7 +127,7 @@ export function createRoom(
       const tag = tagAt(p.x, place);
       const seat = std.max(tag.index, 0);
       const uv = d.vec2f(tag.local.x, PLAQUE.y - p.y) / (PLAQUE.half * 2) + 0.5;
-      const ink = signs.plaque(seat, uv);
+      const ink = signs.plaque(seat, uv, c.pixel / (PLAQUE.half.x * 2));
       const sold = std.select(d.f32(0), c.blink, std.abs(c.sold - d.f32(seat)) < 0.5);
       const card = std.mix(d.vec3f(0.07, 0.03, 0.09), d.vec3f(0.75, 0.19, 0.1), sold);
       base = d.vec3f(card);

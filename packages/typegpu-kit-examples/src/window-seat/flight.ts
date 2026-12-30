@@ -17,7 +17,8 @@ const SHOW = {
   wave: 1.1,
   bank: 1.9,
   bill: 2,
-  buy: 3.3,
+  flash: 2.75,
+  buy: 3.15,
   hide: 5.9,
   peep: 6.6,
   shut: 8.6,
@@ -29,19 +30,18 @@ const AJAR = 0.3;
 /** Seconds after the last touch before the show takes over again. */
 const PATIENCE = 9;
 /** Beats of a sale: the wall slides, the small print appears, a drawing goes up, and it is over. */
-const SALE = { slide: 0.35, print: 1.05, tape: 1.17, end: 4.9 };
+const SALE = { slide: 0.75, print: 1.4, tape: 1.55, end: 5.05 };
 
 const PROMPT = 'CHOOSE YOUR WINDOW SEAT';
+/** What the sign says of each window, and shorter for a narrow picture. */
 const VIEWS = [
-  'QUIET ZONE',
-  'DAWN, SERVED ALL DAY',
-  'NORTHERN LIGHTS INCLUDED',
-  'LIGHT REFRESHMENT, SOME TURBULENCE',
-  'SUNSET, BILLED BY THE SECOND',
-  'SHARED WITH ONE OTHER PASSENGER',
-];
-
-const nameOf = (index: number) => `${OFFERS[index]!.seat}  ${VIEWS[index]!}`;
+  ['QUIET ZONE', 'QUIET ZONE'],
+  ['DAWN, SERVED ALL DAY', 'DAWN, ALL DAY'],
+  ['NORTHERN LIGHTS INCLUDED', 'LIGHTS INCLUDED'],
+  ['LIGHT REFRESHMENT, SOME TURBULENCE', 'SOME TURBULENCE'],
+  ['SUNSET, BILLED BY THE SECOND', 'BILLED BY THE SECOND'],
+  ['SHARED WITH ONE OTHER PASSENGER', 'SEAT IS SHARED'],
+] as const;
 
 const smooth = (from: number, to: number, x: number) => {
   const t = Math.min(Math.max((x - from) / (to - from), 0), 1);
@@ -58,7 +58,11 @@ export interface Shot {
 
 export type Flight = ReturnType<typeof createFlight>;
 
-export function createFlight(shades: Shades, sounds: Pick<Sounds, 'chime' | 'slap'>) {
+export function createFlight(
+  shades: Shades,
+  sounds: Pick<Sounds, 'chime' | 'slap'>,
+  strike: () => void,
+) {
   const shot: Shot = { x: xOf(DAWN) + 0.06, y: 0.15, height: 1.2, yaw: 0.1 };
   /** Where the camera goes while someone has the controls. */
   const chosen: Shot = { ...shot };
@@ -84,6 +88,9 @@ export function createFlight(shades: Shades, sounds: Pick<Sounds, 'chime' | 'sla
   shades.all[DAWN]!.edge += (OPEN - SHUT) * AJAR;
   shades.peek(DAWN, AJAR);
 
+  const nameOf = (index: number) =>
+    aspect < 1 ? VIEWS[index]![1] : `${OFFERS[index]!.seat}  ${VIEWS[index]![0]}`;
+
   const near = (): Shot => ({
     x: xOf(DAWN) + 0.06,
     y: 0.15,
@@ -103,13 +110,13 @@ export function createFlight(shades: Shades, sounds: Pick<Sounds, 'chime' | 'sla
   const seat = (index: number): Shot => ({ ...near(), x: xOf(index) + 0.02, yaw: 0.1 });
 
   const price = (index: number) =>
-    OFFERS[index]!.price + (index === SUNSET ? Math.floor(meter * 3) * 7 : 0);
+    Math.min(OFFERS[index]!.price + (index === SUNSET ? Math.floor(meter * 3) * 7 : 0), 9999);
 
   const buy = (index: number) => {
     sold = index;
     parted.last = index;
     sale = 0;
-    words = `WINDOW SEAT CONFIRMED  $${price(index)}`;
+    words = `${aspect < 1 ? '' : 'WINDOW SEAT '}CONFIRMED  $${price(index)}`;
     sounds.chime('buy');
   };
 
@@ -119,8 +126,12 @@ export function createFlight(shades: Shades, sounds: Pick<Sounds, 'chime' | 'sla
     const passed = (beat: number) => before <= beat && show > beat;
     if (before === 0) shades.set(DAWN, true);
     if (passed(SHOW.bill)) words = nameOf(SUNSET);
+    if (passed(SHOW.flash)) strike();
     if (passed(SHOW.hide)) shades.set(DUSK, false);
-    if (passed(SHOW.peep)) shades.set(DUSK, true);
+    if (passed(SHOW.peep)) {
+      shades.set(DUSK, true);
+      words = nameOf(DUSK);
+    }
     if (passed(SHOW.ajar)) shades.peek(DAWN, AJAR);
     for (let i = 0; i < WINDOWS; i++) {
       if (passed(SHOW.wave + Math.abs(i - DAWN) * 0.17)) shades.set(i, true);
@@ -131,9 +142,10 @@ export function createFlight(shades: Shades, sounds: Pick<Sounds, 'chime' | 'sla
       smooth(SHOW.bank, SHOW.bank + 0.5, show) * smooth(SHOW.buy + 0.6, SHOW.buy - 0.2, show);
     const turn = (show - SHOW.bank) * 3;
     steer.roll = (Math.sin(turn) * 0.055 - 0.025) * banking;
-    steer.heading = Math.sin(turn * 0.8 + 0.4) * 0.22 * banking;
+    steer.heading = Math.sin(turn * 0.8 + 0.4) * 0.1 * banking;
     if (show > SHOW.end) {
       show = 0;
+      meter = 0;
       words = PROMPT;
     }
   };
@@ -169,10 +181,11 @@ export function createFlight(shades: Shades, sounds: Pick<Sounds, 'chime' | 'sla
     get stage() {
       return stage;
     },
+    /** A sale is on, or the wall still slides back from one. */
     get selling() {
-      return sale < SALE.end;
+      return sale < SALE.end || slide.value > 0.01;
     },
-    /** Euros a window costs by now: the sunset is billed as you watch it. */
+    /** Dollars a window costs by now: the sunset is billed as you watch it. */
     price,
     get time() {
       return time;
@@ -249,13 +262,16 @@ export function createFlight(shades: Shades, sounds: Pick<Sounds, 'chime' | 'sla
       guestShut = shut;
 
       let to: Shot;
-      if (sale > SALE.slide * 0.6 && sale < SALE.end) {
+      if (sale > 0.12 && sale < SALE.end) {
         // A narrow picture has no room for the joke and the neighbour, so it turns to each in time
-        const next = idle >= PATIENCE && aspect < 1 && show > SHOW.hide - 0.3;
+        const next = idle >= PATIENCE && aspect < 1 && show > SHOW.hide - 0.6;
         to = seat(next ? DUSK : sold);
       } else if (idle < PATIENCE) to = chosen;
       else to = show > SHOW.back && show < SHOW.buy + 1 ? wide() : near();
-      const pace = clock.ease(dt, time < 0.01 ? 1e3 : idle < PATIENCE ? 7 : 2.6);
+      const pace = clock.ease(
+        dt,
+        time < 0.01 ? 1e3 : idle < PATIENCE ? 7 : sale < SALE.end ? 4.2 : 2.6,
+      );
       const sway = Math.sin(time * 0.43) * 0.02;
       shot.x += (to.x - shot.x) * pace;
       shot.y += (to.y - shot.y) * pace;

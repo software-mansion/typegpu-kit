@@ -13,7 +13,7 @@ const at = (x: number, y: number) => [(x + 2) / 4, (1 - y) / 2] as const;
 const cabin = () => {
   const sounds = createSounds();
   const shades = createShades(() => {});
-  const flight = createFlight(shades, sounds);
+  const flight = createFlight(shades, sounds, () => {});
   const camera = {
     rayAt(x: number, y: number, ray: { origin: Float32Array; direction: Float32Array }) {
       ray.origin.set([x * 4 - 2, 1 - y * 2, 1]);
