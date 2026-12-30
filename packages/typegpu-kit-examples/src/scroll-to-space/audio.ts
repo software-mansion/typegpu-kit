@@ -112,6 +112,8 @@ export function createAudio() {
     splash() {
       burst(420, 1500, 1, 0.01, 0.5);
       burst(900, 260, 0.7, 0.03, 0.9, 0.08);
+      // A hot cookie hisses as it goes under
+      burst(7000, 3200, 0.45, 0.02, 1.3, 0.06);
       tone(150, 48, 0.8, 0.35);
       for (const [k, pitch] of [620, 840, 510, 990].entries())
         tone(pitch, pitch * 1.7, 0.13, 0.09, 0.35 + k * 0.11);

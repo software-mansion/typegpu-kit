@@ -1,6 +1,6 @@
 import { d } from 'typegpu';
 import type { Layout, Stirred } from './layout.ts';
-import { heightAt, PAGE, shiftAt } from './page.ts';
+import { ease, heightAt, PAGE, shiftAt } from './page.ts';
 import { ITEMS, type Items } from './props.ts';
 import type { Ride } from './ride.ts';
 import { THICK } from './slabs.ts';
@@ -11,10 +11,6 @@ const NEARER = 4.5;
 /** Seconds from where the fall ends to the milk. */
 const DUNK = 0.11;
 
-const ease = (from: number, to: number, x: number) => {
-  const t = Math.min(Math.max((x - from) / (to - from), 0), 1);
-  return t * t * (3 - 2 * t);
-};
 const mix = (from: number, to: number, share: number) => from + (to - from) * share;
 
 /** The cookie waits at the banner, comes along on every fall, and ends in the milk. */
@@ -38,7 +34,9 @@ export function placeCookie(
   if (ride.mode === 'splash') {
     const { splash } = state;
     const bob = 0.14 * Math.sin(Math.min(splash, 3) * 9) * Math.exp(-splash * 2.5);
-    const sunk = GLASS.milk * milk.scale + 0.23 + bob - metres;
+    // It floats for a moment, then goes under
+    const under = 1.5 * ease(0.05, 0.3, splash);
+    const sunk = (GLASS.milk - under) * milk.scale + 0.23 + bob - metres;
     const share = Math.min(ride.since / DUNK, 1);
     cookie.position = d.vec3f(
       milk.position.x,

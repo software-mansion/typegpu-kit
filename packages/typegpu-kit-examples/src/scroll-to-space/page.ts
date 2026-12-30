@@ -1,5 +1,11 @@
 import { d } from 'typegpu';
 
+/** 0 before `from` and 1 after `to`, either way round, and smooth between them. */
+export function ease(from: number, to: number, x: number) {
+  const t = Math.min(Math.max((x - from) / (to - from), 0), 1);
+  return t * t * (3 - 2 * t);
+}
+
 /** Vertical field of view, and metres from the eye to the page. */
 export const FOV = 0.9;
 export const PAGE = 16;
@@ -56,6 +62,17 @@ export function heightAt(screens: number) {
   );
 }
 
+/** The screens scrolled where the eye is `metres` high. */
+export function screensAt(metres: number) {
+  let [low, high] = [0, TALL];
+  for (let i = 0; i < 24; i++) {
+    const middle = (low + high) / 2;
+    if (heightAt(middle) < metres) low = middle;
+    else high = middle;
+  }
+  return low;
+}
+
 /** The bearing that the page faces, and the street's latitude and the season, in radians. */
 const FACING = (303 * Math.PI) / 180;
 const LATITUDE = (48 * Math.PI) / 180;
@@ -79,11 +96,7 @@ export function towardsSun(hour: number) {
  * street, to stand the footer at the bottom, and down in space, to keep the limb in the picture.
  */
 export function shiftAt(screens: number) {
-  const ease = (from: number, to: number) => {
-    const t = Math.min(Math.max((screens - from) / (to - from), 0), 1);
-    return t * t * (3 - 2 * t);
-  };
-  return 2.7 * (1 - ease(0.2, 2)) - 2.6 * ease(8.5, 13);
+  return 2.7 * (1 - ease(0.2, 2, screens)) - 2.6 * ease(8.5, 13, screens);
 }
 
 /** Where along the page each stop is in the middle of the screen, in screens from the bottom. */

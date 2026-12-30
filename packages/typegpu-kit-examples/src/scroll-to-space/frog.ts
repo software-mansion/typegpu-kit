@@ -103,12 +103,15 @@ export const frog: Look = {
     const bag = envelope(whole);
     const least = std.min(body, eye, wool, leaf, bag, cords(whole));
     if (eye <= least) {
-      // Heavy lids, that close slowly
+      // Heavy lids, that close slowly, and eyes that follow a cookie
       const q = d.vec3f(std.abs(p.x) - 0.35, p.y - 1.52, p.z - 0.24);
       if (q.y > 0.035 - lids * 0.3 || q.y < -0.12) {
         return matte(d.vec3f(0.17, 0.4, 0.07), d.f32(0.6));
       }
-      const pupil = std.length(d.vec2f(q.x * 0.75, q.y * 1.35)) < 0.085;
+      const pupil =
+        std.length(
+          (d.vec2f(p.x - 0.35 * std.sign(p.x), q.y) - size.yz * 0.07) * d.vec2f(0.75, 1.35),
+        ) < 0.085;
       return matte(std.select(d.vec3f(0.95, 0.72, 0.2), d.vec3f(0.01), pupil), d.f32(1));
     }
     if (body <= least) {

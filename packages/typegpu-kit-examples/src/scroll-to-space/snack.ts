@@ -94,8 +94,11 @@ export const cookie: Look = {
 const SPIKES = 9;
 const DROPS = 7;
 
-/** The glass, in metres: its height, its radius at the foot and the rim, and the milk's level. */
-export const GLASS = { tall: 2.7, low: 0.86, high: 1.14, milk: 2.05 };
+/**
+ * The glass, in metres: its height, its radius at the foot and the rim, the milk's level, and
+ * the height that its own space starts at, the middle of the splash.
+ */
+export const GLASS = { tall: 2.7, low: 0.86, high: 1.14, milk: 2.05, middle: 2 };
 
 const wallAt = (y: number) => {
   'use gpu';
@@ -105,8 +108,11 @@ const wallAt = (y: number) => {
 const pour = (p: d.v3f, splash: number) => {
   'use gpu';
   const out = std.length(p.xz);
+  // It rises to the rim as the cookie goes under
   const wave =
-    0.13 * std.sin(out * 7 - splash * 16) * std.exp(-splash * 1.6) * std.step(0.001, splash);
+    (0.13 * std.sin(out * 7 - splash * 16) * std.exp(-splash * 1.6) +
+      0.46 * std.smoothstep(0, 0.16, splash)) *
+    std.step(0.001, splash);
   const flat = d.vec2f(
     out - wallAt(p.y) + 0.09,
     std.abs(p.y - (GLASS.milk + 0.14 + wave) / 2) - (GLASS.milk - 0.14 + wave) / 2,
@@ -135,7 +141,7 @@ const crown = (p: d.v3f, splash: number) => {
   const top = std.mix(least * 0.52, high, point);
   const wallAcross =
     out - 0.95 - 0.18 * std.saturate(up) - std.pow(std.max(up - 0.6, 0), 1.25) * lean;
-  const thick = 0.24 * std.exp(-splash * 0.9) * std.mix(1, 0.6, std.saturate(up / 2.4));
+  const thick = 0.17 * std.exp(-splash * 0.9) * std.mix(1, 0.6, std.saturate(up / 2.4));
   const wall = std.max(std.abs(wallAcross) - thick, up - top, -up - 0.3);
   // It keeps to the inside of the glass until it is over the rim
   const held = std.min(out - wallAt(p.y) + 0.07, GLASS.tall + 0.04 - p.y);
@@ -143,16 +149,18 @@ const crown = (p: d.v3f, splash: number) => {
   const tip = 0.95 + 0.18 * std.saturate(high) + std.pow(std.max(high - 0.6, 0), 1.25) * lean;
   const bead = d.vec3f(out - tip, up - high, off * out);
   let gap = opSmoothUnion(std.max(wall, held), std.length(bead) - 0.2 * lively, 0.26);
-  // More have left it already
-  const wide = (2 * Math.PI) / DROPS;
-  const n = std.floor(angle / wide + 0.5);
-  const wild = 0.7 + 0.3 * std.sin(n * 4.1 + 2);
-  const flown = d.vec3f(
-    out - 0.75 - splash * 2.7 * wild,
-    up - splash * (13.5 - 4 * wild) + 9.8 * splash * splash,
-    (angle - n * wide) * out,
-  );
-  gap = std.min(gap, std.length(flown) - 0.26 * wild);
+  // More have left it already, big ones and small ones
+  for (const ring of tgpu.unroll([0, 1])) {
+    const wide = (2 * Math.PI) / (DROPS + ring * 2);
+    const n = std.floor((angle + ring * 0.4) / wide + 0.5);
+    const wild = 0.7 + 0.3 * std.sin(n * 4.1 + 2 + ring * 1.7);
+    const flown = d.vec3f(
+      out - 0.75 - splash * (2.7 - ring * 0.9) * wild,
+      up - splash * (13.5 - 4 * wild + ring * 1.6) + 9.8 * splash * splash,
+      (angle + ring * 0.4 - n * wide) * out,
+    );
+    gap = std.min(gap, std.length(flown) - (0.25 - ring * 0.12) * wild * wild);
+  }
   return gap * 0.55;
 };
 
@@ -161,8 +169,9 @@ export const milk: Look = {
   item: ITEMS.milk,
   bounds: d.vec3f(1),
   sized: 'round',
-  field: (p, time) => {
+  field: (point, time) => {
     'use gpu';
+    const p = point + d.vec3f(0, GLASS.middle, 0);
     const out = std.length(p.xz);
     const wall = std.max(
       std.abs(out - wallAt(p.y)) - 0.035,
@@ -171,16 +180,18 @@ export const milk: Look = {
     const lip = std.length(d.vec2f(out - GLASS.high, p.y - GLASS.tall)) - 0.05;
     return std.min(std.min(wall * 0.95, lip), std.min(pour(p, time), crown(p, time)));
   },
-  skin: (p, time) => {
+  skin: (point, time) => {
     'use gpu';
+    const p = point + d.vec3f(0, GLASS.middle, 0);
     const white = d.vec3f(0.93, 0.9, 0.84);
     const out = std.length(p.xz);
-    const inside = p.y < GLASS.milk && p.y > 0.12 && out < GLASS.high + 0.08;
+    const inside =
+      p.y < GLASS.milk + 0.5 * std.step(0.001, time) && p.y > 0.12 && out < GLASS.high + 0.08;
     if (std.min(pour(p, time), crown(p, time)) < 0.03 || inside) {
       return Skin({
         color: white,
         gloss: std.select(d.f32(0.5), d.f32(0.95), inside),
-        glow: d.vec3f(),
+        glow: white * 0.42,
         alpha: 1,
       });
     }

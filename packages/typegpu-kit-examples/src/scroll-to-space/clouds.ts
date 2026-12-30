@@ -5,7 +5,7 @@ import type { Weather } from './weather.ts';
 
 /** Metres to the base and the top of the clouds. */
 export const BASE = 1500;
-export const CEILING = 2750;
+const CEILING = 2750;
 /** Metres a ray is marched for, over which it gives way to the flat map of the clouds. */
 const NEAR = 16_000;
 const FAR = 34_000;
@@ -21,7 +21,7 @@ const EXTINCTION = 0.022;
 const OURS = 1100;
 
 /** The clouds' radiance over their transmittance. */
-export const Veil = d.struct({ light: d.vec3f, through: d.f32 });
+const Veil = d.struct({ light: d.vec3f, through: d.f32 });
 
 const lobe = (cosine: number, g: number) => {
   'use gpu';
@@ -122,15 +122,24 @@ export function createClouds(root: TgpuRoot, air: Air, weather: Weather) {
     const reach = std.max(footprint * 2, 700);
     const beside = coverAt(metres + sun.xz * reach, footprint, systems);
     const relief = std.saturate(1 + (cover - beside) * 0.9);
-    const light = air.lightAt(d.f32(CEILING / 1000));
+    // From far away it is the tallest clouds that show, in light that crossed less air
+    const far = std.smoothstep(60, 700, footprint);
+    const light = air.lightAt(std.mix(d.f32(CEILING / 1000), 11, far));
+    const heaps = weather.at(metres + wind.$, d.f32(1.9e5), footprint);
     const facing = std.saturate(std.dot(up, sun));
     const soft = std.smoothstep(-0.03, 0.12, std.dot(up, sun));
     const color =
-      light.sun * ((0.2 + 0.8 * facing) * soft * relief * (0.62 / Math.PI)) + light.up * 0.75;
-    const share = std.smoothstep(0.02, 0.75, cover);
+      light.sun * ((0.2 + 0.8 * facing) * soft * relief * (std.mix(0.62, 1.5, far) / Math.PI)) +
+      light.up * std.mix(0.75, 1.1, far);
+    const share =
+      std.smoothstep(0.02, 0.75, cover) *
+      std.min(std.mix(1, 0.35 + 1.1 * heaps.x * heaps.y, far * 0.8), 1);
     // Seen from the side a broken deck closes up
     const alpha = 1 - std.pow(1 - share * 0.94, 1 + 0.16 / slant);
-    return Veil({ light: color * alpha, through: 1 - alpha });
+    return Veil({
+      light: color * (alpha * std.mix(1, 0.6 + 0.8 * heaps.w, far)),
+      through: 1 - alpha,
+    });
   };
 
   return {

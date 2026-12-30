@@ -1,13 +1,20 @@
 import { cameras, passes, pipelines } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { d, std, type TgpuRoot } from 'typegpu';
+import type { Air } from './air.ts';
 import { ITEMS, type Items } from './props.ts';
 import type { Weather } from './weather.ts';
+
+/** Seconds that the milk takes over the page, and when it hides all of it. */
+export const WAVE = 1.4;
+export const COVERED = 0.37;
 
 const Wind = d.struct({
   time: d.f32,
   /** How hot the fall is, 0 to 1. */
   heat: d.f32,
+  /** How much a burnt cookie smokes, 0 to 1. */
+  smoke: d.f32,
   /** Screens a second that the page falls, up as positive. */
   speed: d.f32,
   aspect: d.f32,
@@ -19,18 +26,18 @@ const Wind = d.struct({
 const Spot = d.struct({ position: d.vec4f, local: d.vec2f });
 
 /** What the fall does to the air: glowing gas round the cookie, streaks, and milk over it all. */
-export function createFire(root: TgpuRoot, items: Items, weather: Weather) {
+export function createFire(root: TgpuRoot, air: Air, items: Items, weather: Weather) {
   const wind = root.createUniform(Wind);
-  const values = { time: 0, heat: 0, speed: 0, aspect: 1, milk: -1, glass: 0 };
+  const values = { time: 0, heat: 0, smoke: 0, speed: 0, aspect: 1, milk: -1, glass: 0 };
   let first = true;
 
   const plasma = passes.drawing({
-    label: 'plasma',
+    label: 'fire and smoke',
     Vertex: Spot,
     primitive: { topology: 'triangle-strip' },
-    blend: pipelines.blend.add,
+    blend: pipelines.blend.over,
     draw(pass) {
-      if (first || values.heat > 0.01) pass.draw(4);
+      if (first || values.heat + values.smoke > 0.01) pass.draw(4);
     },
     at: (vertex) => {
       'use gpu';
@@ -69,7 +76,19 @@ export function createFire(root: TgpuRoot, items: Items, weather: Weather) {
       const fire = (shock * 1.7 + halo + body) * heat * edge;
       const hot = std.saturate(fire * 0.55);
       const color = std.mix(d.vec3f(1, 0.16, 0.03), d.vec3f(1, 0.72, 0.42), hot);
-      return d.vec4f(color * (fire * 1.35), 0);
+      // What the flames leave behind once the air is thick
+      const puffs = std.smoothstep(0.38, 0.72, flow * 0.75 + fine * 0.3);
+      const trail =
+        std.exp(-std.pow(std.abs(bent) / std.mix(0.5, 1.5, std.saturate(up / 7)), 2) * 1.6) *
+        std.smoothstep(0, 1.2, up) *
+        std.smoothstep(9.4, 3, up);
+      const smoke = wind.$.smoke * puffs * trail * 0.8;
+      const light = air.lightAt(items.uniform.$[ITEMS.cookie].height);
+      const lit = light.side + light.sun * 0.08;
+      const pale = std.mix(lit, d.vec3f(std.dot(lit, d.vec3f(0.3, 0.6, 0.1))), 0.7);
+      const grey = pale * (air.exposure() * std.mix(0.3, 0.8, flow));
+      // Fire adds its light, and smoke covers what is behind it
+      return d.vec4f(grey * smoke + color * (fire * 1.35), smoke);
     },
   });
 
@@ -177,7 +196,3 @@ export function createFire(root: TgpuRoot, items: Items, weather: Weather) {
     },
   };
 }
-
-/** Seconds that the milk takes over the page, and when it hides all of it. */
-export const WAVE = 1.4;
-export const COVERED = 0.37;

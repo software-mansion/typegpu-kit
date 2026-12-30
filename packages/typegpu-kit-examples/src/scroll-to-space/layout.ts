@@ -4,6 +4,7 @@ import { EYE, FOV, heightAt, PAGE, SCREEN, shiftAt, STOPS } from './page.ts';
 import { GEESE, ITEMS, type Items } from './props.ts';
 import type { Ride } from './ride.ts';
 import { BANNER_BUTTONS, FOOTER_BUTTON, GAP, THICK } from './slabs.ts';
+import { GLASS } from './snack.ts';
 
 /** Sizes of everything on the page for a screen of some shape, in metres. */
 export function layOut(aspect: number) {
@@ -72,9 +73,10 @@ export function place(items: Items, layout: Layout, ride: Ride, time: number, st
 
   const milk = street(ITEMS.milk, narrow ? half * 0.62 : 6.7 * k, 0, -PAGE + 2);
   milk.scale = narrow ? 0.66 : 1.12;
+  milk.position.y += GLASS.middle * milk.scale;
   milk.time = state.splash;
   // Its box grows with the crown
-  milk.size = state.splash > 0 ? d.vec4f(5.2, 7.2, 0, 0) : d.vec4f(1.25, 2.8, 0, 0);
+  milk.size = state.splash > 0 ? d.vec4f(3.9, 3.7, 0, 0) : d.vec4f(1.25, 2.05, 0, 0);
 
   // The kite tugs at its string
   const tug = Math.sin(time * 1.3);
@@ -97,7 +99,7 @@ export function place(items: Items, layout: Layout, ride: Ride, time: number, st
     // Seven in a V, drawn from the farthest to the nearest
     const wing = Math.abs(g - 3);
     const flank = Math.sign(3 - g);
-    const pace = ((time * 0.5 + 2.6) % 14) - 7;
+    const pace = 3 * Math.sin(time * 0.17 - 0.6);
     const goose = put(
       ITEMS.geese + g,
       STOPS.geese,
@@ -134,8 +136,10 @@ export function place(items: Items, layout: Layout, ride: Ride, time: number, st
   // One slow blink as the page passes, and the rest when he likes; a falling cookie lifts his scarf
   const met = ride.mode === 'climb' ? (at - STOPS.frog - 0.08) / 0.09 : 4 * Math.sin(time * 0.6);
   frog.pressed = Math.exp(-(met * met));
-  const near = Math.max(1 - Math.abs(at - STOPS.frog + 0.3) / 0.9, 0);
-  frog.size = d.vec4f(ride.falling >= 0 ? near : 0, 0, 0, 0);
+  const near = ride.falling >= 0 ? Math.max(1 - Math.abs(at - STOPS.frog + 0.3) / 1.1, 0) : 0;
+  const above = ((at - STOPS.frog) * SCREEN) / 9 + 0.4;
+  frog.size = d.vec4f(near, near && -0.9, near && Math.min(Math.max(above, -0.8), 0.8), 0);
+  if (near) frog.pressed = -0.25;
 
   const station = put(ITEMS.station, STOPS.station, 0, narrow ? 0 : -0.6, -PAGE - 2);
   station.scale = narrow ? 0.52 : 1.22;
@@ -189,10 +193,12 @@ export function buttonOf(items: Items, layout: Layout, name: 'top' | 'accept' | 
   ];
   const beside = name === 'float' ? 2 * wide + GAP : 0;
   const y = name === 'top' ? FOOTER_BUTTON : BANNER_BUTTONS;
+  const { position, right, up, forward } = item;
+  const [a, b] = [x + beside, y];
   return {
-    x: item.position.x + x + beside,
-    y: item.position.y + y,
-    z: item.position.z + THICK,
+    x: position.x + right.x * a + up.x * b + forward.x * THICK,
+    y: position.y + right.y * a + up.y * b + forward.y * THICK,
+    z: position.z + right.z * a + up.z * b + forward.z * THICK,
     wide,
     tall: name === 'top' ? 1 : 0.65,
   };

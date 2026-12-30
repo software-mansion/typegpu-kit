@@ -63,6 +63,7 @@ export function createBackdrop(
       const ground = toGround(h, direction.y);
       let color = d.vec3f(sky);
       let solid = false;
+      let shine = d.vec3f();
       const height = h * 1000;
       const met = town.met(direction, height, pixel.$, sky);
       if (met.t > 0) {
@@ -77,7 +78,7 @@ export function createBackdrop(
         }
       } else if (!solid) {
         const dark = std.saturate(1 - std.dot(sky, d.vec3f(0.3, 0.6, 0.1)) * (exposure / DAZZLE));
-        color += air.disc(direction) + air.glare(direction) * (0.15 + 0.85 * dark);
+        shine = (air.disc(direction) + air.glare(direction) * (0.15 + 0.85 * dark)) * exposure;
         const tint = std.mix(d.vec3f(1, 0.78, 0.6), d.vec3f(0.72, 0.84, 1), star.seed.y);
         color +=
           tint * ((star.disc * dark * dark * (0.12 + 2.6 * std.pow(star.seed.x, 5))) / exposure);
@@ -96,8 +97,11 @@ export function createBackdrop(
               ((2 - Math.abs(x)) * (2 - Math.abs(y)) * 0.0625);
           }
         }
+        // The sun goes before the sky does, or it would burn a hole in the thinnest veil
         color = color * cloud.w + cloud.xyz;
+        shine *= cloud.w * cloud.w * cloud.w;
       }
+      color += shine;
       return d.vec4f(color, 1);
     },
   });

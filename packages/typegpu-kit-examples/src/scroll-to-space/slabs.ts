@@ -1,14 +1,14 @@
 import { sdRoundedBox2d, sdRoundedBox3d } from '@typegpu/sdf';
 import { d, std } from 'typegpu';
 import { ITEMS, Skin } from './props.ts';
-import type { Look } from './shapes.ts';
+import { CORAL, type Look } from './shapes.ts';
 
 /** Half the thickness of a slab of the page, and how far its buttons stand out of it. */
 export const THICK = 0.3;
 export const RAISED = 0.26;
 /** Half the height of the big button of the footer, and of the buttons under the cookies. */
 export const BIG = 0.98;
-export const SMALL = 0.62;
+const SMALL = 0.62;
 /** The height of the footer's button over its middle, and of the banner's buttons under theirs. */
 export const FOOTER_BUTTON = 0.35;
 export const BANNER_BUTTONS = -0.85;
@@ -16,8 +16,7 @@ export const BANNER_BUTTONS = -0.85;
 export const GAP = 0.35;
 
 const PAPER = d.vec3f(0.85, 0.79, 0.66);
-const CORAL = d.vec3f(0.88, 0.15, 0.06);
-const NAVY = d.vec3f(0.03, 0.055, 0.11);
+export const NAVY = d.vec3f(0.03, 0.055, 0.11);
 
 /** Metres over which what is printed on a slab fades at its edge, about a pixel. */
 const EDGE = 0.018;

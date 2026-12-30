@@ -5,7 +5,7 @@ import type { createBar } from './bar.ts';
 import { buttonOf, type Layout } from './layout.ts';
 import { FOV, PAGE, shiftAt, TALL } from './page.ts';
 import type { Items } from './props.ts';
-import type { Ride } from './ride.ts';
+import { PATIENCE, type Ride } from './ride.ts';
 
 /** Seconds the show waits in the street before it presses, and at the top before it accepts. */
 const POISED = 0.55;
@@ -46,7 +46,7 @@ export function createHands(stage: Stage, wake: () => void) {
   };
   const aim = (name: 'top' | 'accept', dt: number, pace: number) => {
     const at = buttonOf(items, stage.layout, name);
-    const [x, y] = seen(at.x + at.wide * 0.62, at.y - at.tall * 0.25, at.z);
+    const [x, y] = seen(at.x + at.wide * 0.8, at.y - at.tall * 0.5, at.z);
     const share = 1 - Math.exp(-dt * pace);
     cursor.x += (x - cursor.x) * share;
     cursor.y += (y - cursor.y) * share;
@@ -56,28 +56,19 @@ export function createHands(stage: Stage, wake: () => void) {
     wake();
   };
 
-  const press = (x: number, y: number) => {
-    if (ride.at < 1 && ride.mode !== 'climb' && over('top', x, y)) ride.climb();
-    else if (ride.at > TALL - 0.5 && over('accept', x, y)) ride.accept();
-    else if (ride.at > TALL - 0.5 && over('float', x, y)) ride.float();
-  };
-  /** How far the stroke has gone up and down, and where it began. */
-  let strokes = 0;
-  let began: readonly [number, number] = [0, 0];
-
   const pointing: Pointing = {
     move() {
       if (!ride.playing) ride.touch();
     },
     press(x, y) {
       touch();
-      press(x, y);
+      if (ride.at < 1 && ride.mode !== 'climb' && over('top', x, y)) ride.climb();
+      else if (ride.at > TALL - 0.5 && over('accept', x, y)) ride.accept();
+      else if (ride.at > TALL - 0.5 && over('float', x, y)) ride.float();
     },
     drag(x, y, start) {
       touch();
       if (start) {
-        strokes = 0;
-        began = [x, y];
         grabbed = bar.grabs(x) ? 'thumb' : 'page';
         ride.hold();
         last = y;
@@ -85,13 +76,10 @@ export function createHands(stage: Stage, wake: () => void) {
       }
       if (grabbed === 'thumb') wanted = bar.scrolled(y);
       else wanted = Math.min(Math.max(wanted + (y - last) * 1.35, 0), TALL);
-      strokes += Math.abs(y - last);
       last = y;
       ride.move(wanted);
     },
     end() {
-      // A stroke that hardly moved is a press that slipped
-      if (grabbed === 'page' && strokes < 0.02) press(...began);
       grabbed = undefined;
       ride.release();
     },
@@ -106,7 +94,9 @@ export function createHands(stage: Stage, wake: () => void) {
     pointing,
     /** Plays the show's hand for `dt` seconds. */
     show(dt: number) {
-      const { playing, mode, since } = ride;
+      const { playing, mode } = ride;
+      // Counted from when the show took over, so its cursor is seen before it presses
+      const since = Math.min(ride.since, ride.untouched - PATIENCE);
       const there =
         playing &&
         ((mode === 'rest' && since > 0) ||

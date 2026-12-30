@@ -83,9 +83,11 @@ export function createItems(root: TgpuRoot) {
     },
     /** Whether one of `count` items of `radius` metres is `reach` metres up or down the page. */
     shown(item: number, radius: number, reach: number, count = 1) {
-      return values
-        .slice(item, item + count)
-        .some(({ position, scale }) => Math.abs(position.y) < radius * scale + reach);
+      for (let k = item; k < item + count; k++) {
+        const { position, scale } = values[k]!;
+        if (Math.abs(position.y) < radius * scale + reach) return true;
+      }
+      return false;
     },
     write() {
       uniform.write(values);

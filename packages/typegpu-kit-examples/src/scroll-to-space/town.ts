@@ -22,7 +22,7 @@ const CELLS = 120;
 const REACH = 3300;
 const SHADE_CELLS = 7;
 
-export const Met = d.struct({ t: d.f32, color: d.vec3f });
+const Met = d.struct({ t: d.f32, color: d.vec3f });
 
 /** Rows of town houses to the horizon, met cell by cell, with their windows and shadows. */
 export function createTown(air: Air) {
@@ -80,6 +80,19 @@ export function createTown(air: Air) {
       (light.sun * (0.09 * std.saturate(air.sun().y)) + light.up * 0.2) *
       (1 - std.max(normal.y, 0));
     return color * (light.sun * ((facing * sunny) / Math.PI) + (above + bounce) * open);
+  };
+
+  /** Light from town where a house is under a pixel or two: its quarter's roofs, and a share of its own. */
+  const merged = (light: d.v3f, point: d.v3f, footprint: number, kept: number) => {
+    'use gpu';
+    const share = std.smoothstep(0.2, 0.9, footprint) * (1 - kept);
+    if (share <= 0) {
+      return d.vec3f(light);
+    }
+    randf.seed2(std.floor((point.xz + d.vec2f(0, point.x * 0.12)) / d.vec2f(170, 120)));
+    randf.sample();
+    const roofs = std.mix(d.vec3f(0.27, 0.15, 0.1), d.vec3f(0.33, 0.25, 0.2), randf.sample());
+    return std.mix(light, shaded(roofs, d.vec3f(0, 1, 0), d.f32(0.8), d.f32(0.8)), share);
   };
 
   /** How dark it is, for lamps to be lit: 0 by day, 1 by night. */
@@ -202,17 +215,8 @@ export function createTown(air: Air) {
           0.05 + 0.6 * std.pow(1 - std.saturate(std.abs(std.dot(direction, best.normal))), 4);
         light += sky * (shine * glance);
         light += d.vec3f(1, 0.55, 0.22) * (glow * night() * 0.045);
-        // A house under a pixel or two is its quarter's roofs
-        const footprint = best.near * pixel;
-        const merged = std.smoothstep(0.2, 0.9, footprint);
-        if (merged > 0) {
-          randf.seed2(std.floor((point.xz + d.vec2f(0, point.x * 0.12)) / d.vec2f(170, 120)));
-          randf.sample();
-          const roofs = std.mix(d.vec3f(0.27, 0.15, 0.1), d.vec3f(0.33, 0.25, 0.2), randf.sample());
-          const flat = shaded(roofs, d.vec3f(0, 1, 0), d.f32(0.8), d.f32(0.8));
-          light = std.mix(light, flat, merged * std.select(d.f32(0.84), d.f32(0.95), part === 3));
-        }
-        return Met({ t: best.near, color: light });
+        const kept = std.select(d.f32(0.16), d.f32(0.05), part === 3);
+        return Met({ t: best.near, color: merged(light, point, best.near * pixel, kept) });
       }
       if (ground > REACH) {
         return Met({ t: -1, color: d.vec3f() });
@@ -225,7 +229,7 @@ export function createTown(air: Air) {
       const wall = std.min(row, ROW - DEEP - row);
       const paved = edge(std.abs(row - 2) - 2, soft);
       const told = std.smoothstep(0.5, 0.05, soft);
-      const flag = d.vec2f(point.x / 1.2, row / 1.0);
+      const flag = d.vec2f(point.x / 1.2 + std.floor(row) * 0.5, row);
       const joint = std.min(
         std.min(std.fract(flag.x), 1 - std.fract(flag.x)) * 1.2,
         std.min(std.fract(flag.y), 1 - std.fract(flag.y)),
@@ -244,7 +248,7 @@ export function createTown(air: Air) {
       let light = shaded(color, d.vec3f(0, 1, 0), sunny, hidden);
       const spill = std.exp(-row * 0.35) * night() * 0.02;
       light += color * d.vec3f(1, 0.55, 0.22) * spill;
-      return Met({ t: ground, color: light });
+      return Met({ t: ground, color: merged(light, point, ground * pixel, d.f32(0.05)) });
     },
     /** Metres where the houses give way to the map. */
     reach: REACH,

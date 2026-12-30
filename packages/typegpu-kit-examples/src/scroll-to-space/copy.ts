@@ -2,17 +2,15 @@ import { d } from 'typegpu';
 import type { Layout } from './layout.ts';
 import { SCREEN, STOPS } from './page.ts';
 import { ITEMS } from './props.ts';
-import { BANNER_BUTTONS, FOOTER_BUTTON, GAP, RAISED, THICK } from './slabs.ts';
+import { BANNER_BUTTONS, FOOTER_BUTTON, GAP, NAVY, RAISED, THICK } from './slabs.ts';
 import type { Word } from './words.ts';
 
-const NAVY = d.vec3f(0.012, 0.026, 0.06);
 const PALE = d.vec3f(0.95, 0.93, 0.88);
 const WHITE = d.vec3f(1.05, 1.04, 1);
 const INK_Z = THICK + 0.02;
 const ON_BUTTON = THICK + RAISED * 1.02;
-/** Every word on the page. `dark` draws those between the slabs in ink, for
- * a bright sky, and `sunny` those over the clouds. */
-export function wordsOf(layout: Layout, dark: boolean, sunny: boolean): Word[] {
+/** Every word on the page. `sunny` draws those over the clouds in ink. */
+export function wordsOf(layout: Layout, sunny: boolean): Word[] {
   const { narrow, k, half, footer, banner, header } = layout;
   const words: Word[] = [];
   const [fx, fy] = footer.half as [number, number];
@@ -88,18 +86,17 @@ export function wordsOf(layout: Layout, dark: boolean, sunny: boolean): Word[] {
       lit: false,
       ...more,
     });
-  const low = dark ? NAVY : WHITE;
   const side = narrow ? 0 : -half + 0.7;
   const align = narrow ? 'center' : 'left';
   const large = narrow ? 0.98 : 1.75 * k;
-  page('No strings\nattached.', STOPS.kite, side, narrow ? 4.2 : 0.6, large, low, { align });
+  page('No strings\nattached.', STOPS.kite, side, narrow ? 4.2 : 0.6, large, WHITE, { align });
   page(
     narrow ? 'Painless\nmigration.' : 'Painless migration.',
     STOPS.geese,
     0,
     narrow ? 5 : -4.6,
     large,
-    low,
+    WHITE,
     { align: 'center' },
   );
   page(
@@ -166,7 +163,7 @@ export function wordsOf(layout: Layout, dark: boolean, sunny: boolean): Word[] {
   on(ITEMS.header, 'Upsy', -hx + 0.55, 0, 0.8);
   if (!narrow) {
     ['Pricing', 'Docs', 'Oxygen'].forEach((text, i) => {
-      on(ITEMS.header, text, hx - 9.3 + [0, 2.35, 4][i]!, 0, 0.44);
+      on(ITEMS.header, text, hx - 9.3 + [0, 2.15, 3.8][i]!, 0, 0.44);
     });
   }
   on(ITEMS.header, 'Log in', header.button[0]!, 0, narrow ? 0.4 : 0.46, {

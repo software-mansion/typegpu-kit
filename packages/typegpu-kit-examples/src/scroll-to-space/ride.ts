@@ -1,4 +1,4 @@
-import { TALL } from './page.ts';
+import { ease, TALL } from './page.ts';
 
 /** Seconds into the climb, and the screens scrolled by then: slow at the frog, and in the black. */
 const CLIMB: readonly (readonly [number, number])[] = [
@@ -27,7 +27,7 @@ const ORBIT = TALL - 0.75;
 /** Falls from under this many screens end in a bump rather than in the milk. */
 const LOW = 2.6;
 /** Seconds without a touch before the show goes on. */
-const PATIENCE = 7;
+export const PATIENCE = 7;
 
 const ends = CLIMB.length - 1;
 const slopeAfter = (k: number) =>
@@ -39,7 +39,7 @@ const slopes = CLIMB.map((_, k) => {
 });
 
 /** Screens scrolled `seconds` into the climb. */
-export function climbed(seconds: number) {
+function climbed(seconds: number) {
   if (seconds <= 0) return 0;
   if (seconds >= CLIMB[ends]![0]) return TALL;
   let k = 0;
@@ -53,11 +53,6 @@ export function climbed(seconds: number) {
     CLIMB[k + 1]![1] * (3 * t2 - 2 * t3) +
     width * (slopes[k]! * (t3 - 2 * t2 + t) + slopes[k + 1]! * (t3 - t2))
   );
-}
-
-function ease(from: number, to: number, x: number) {
-  const t = Math.min(Math.max((x - from) / (to - from), 0), 1);
-  return t * t * (3 - 2 * t);
 }
 
 /**
@@ -95,7 +90,7 @@ export function createRide(events: Events) {
     from: 0,
     gravity: 1,
     /** Seconds without a touch. */
-    untouched: PATIENCE,
+    untouched: 2 * PATIENCE,
     held: false,
     get playing() {
       return ride.untouched >= PATIENCE;

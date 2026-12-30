@@ -1,42 +1,23 @@
-import { passes, pipelines, text, type Font, type Frame, type Surface } from '@typegpu/kit';
+import { passes, text, type Font, type Frame, type Surface } from '@typegpu/kit';
 import { sdRoundedBox2d } from '@typegpu/sdf';
-import { d, std, type TgpuRenderCommands, type TgpuRoot } from 'typegpu';
-import { TALL } from './page.ts';
+import { d, std, type TgpuRoot } from 'typegpu';
+import { createRuler, createToast } from './notes.ts';
+import { BAR, cover, panes, Screen, TRACK } from './panes.ts';
+import { readable, screensAt, TALL } from './page.ts';
 
-/** Height of the browser's bar and width of the scroll bar, in points of an 800 point screen. */
-const BAR = 38;
-const TRACK = 24;
 const THUMB = 74;
 const TALLEST = 800;
 const WIDEST = 620;
 const ADDRESS = 0;
 const HEIGHT = 1;
+const TOAST = 2;
+/** Heights in metres that the ruler at the page's left edge names, from the fourth word on. */
+const MARKS = [
+  50, 200, 1000, 3000, 10_000, 20_000, 30_000, 50_000, 75_000, 100_000, 200_000, 400_000,
+];
+const NAMED = 3;
 /** The share that the read-out grows by on the way up. */
 const GROWN = 0.45;
-
-const Screen = d.struct({
-  size: d.vec2f,
-  scale: d.f32,
-  pressed: d.f32,
-  cursor: d.vec2f,
-  shown: d.f32,
-  heat: d.f32,
-  /** Height of the thumb's middle, and how far it is stretched by its speed. */
-  thumb: d.f32,
-  stretch: d.f32,
-  time: d.f32,
-  /** How much the read-out has grown, and how bright the thumb trails as it leaves the air. */
-  rise: d.f32,
-  beyond: d.f32,
-  /** Half the width of the read-out, and of the address, in points. */
-  halves: d.vec2f,
-});
-const Spot = d.struct({ position: d.vec4f });
-
-const cover = (gap: number, soft: number) => {
-  'use gpu';
-  return std.saturate(0.5 - gap / soft);
-};
 
 /** Signed distance to the arrow of a cursor whose tip is at the origin, y down. */
 const arrow = (p: d.v2f) => {
@@ -55,17 +36,7 @@ const arrow = (p: d.v2f) => {
 export function createBar(root: TgpuRoot, font: Font, surface: Surface) {
   const screen = root.createUniform(Screen);
   const pass = passes.create(root, { color: surface, label: 'browser' });
-  const boxed = (index: number, low: d.v2f, high: d.v2f) => {
-    'use gpu';
-    const at = std.mix(low, high, d.vec2f(d.f32(index & 1), d.f32(index >>> 1))) / screen.$.size;
-    return Spot({ position: d.vec4f(at.x * 2 - 1, 1 - at.y * 2, 0, 1) });
-  };
-  const over = {
-    Vertex: Spot,
-    primitive: { topology: 'triangle-strip' },
-    blend: pipelines.blend.over,
-    draw: (commands: TgpuRenderCommands) => commands.draw(4),
-  } as const;
+  const { boxed, over } = panes(screen);
 
   const address = passes.drawing({
     ...over,
@@ -233,12 +204,17 @@ export function createBar(root: TgpuRoot, font: Font, surface: Surface) {
   });
 
   const words = text.create(root, font, {
-    capacity: 2,
+    capacity: NAMED + MARKS.length,
     length: 40,
     place: text.screen,
     label: 'browser words',
   });
-  pass.add(address, scroll, words.drawing, cursor);
+  pass.add(createRuler(screen), address, scroll, createToast(screen), words.drawing, cursor);
+
+  const marks = MARKS.map((metres) => ({
+    name: readable(metres).replace('.0', ''),
+    stop: screensAt(metres),
+  }));
 
   const state = {
     size: d.vec2f(),
@@ -250,6 +226,8 @@ export function createBar(root: TgpuRoot, font: Font, surface: Surface) {
     thumb: 0,
     rise: 0,
     beyond: 0,
+    at: 0,
+    told: 0,
     stretch: 0,
     time: 0,
     halves: d.vec2f(30, 100),
@@ -302,11 +280,33 @@ export function createBar(root: TgpuRoot, font: Font, surface: Surface) {
         const set = words.write(HEIGHT, height, { em: 17 * points * scale });
         state.halves.x = Math.max(set.width / points / 2 + 13 * scale, 28 * scale);
       }
+      if (fresh) {
+        words.write(TOAST, 'Preferences saved.', { em: 16 * points });
+        marks.forEach(({ name }, k) => words.write(NAMED + k, name, { em: 13 * points }));
+      }
       written = [place, height];
+      marks.forEach(({ stop }, k) => {
+        const line = (0.5 - stop + at) * surface.height;
+        const shown = line > (BAR + 12) * state.scale && line < surface.height + 20 ? 0.8 : 0;
+        words.labels.patch({
+          [NAMED + k]: {
+            position: [22 * state.scale + (44 * state.scale) / 2, line, 0],
+            color: d.vec4f(1, 1, 1, shown),
+          },
+        });
+      });
       words.labels.patch({
         [ADDRESS]: {
           position: [width / 2, (BAR / 2) * state.scale, 0],
           color: d.vec4f(0.25, 0.27, 0.33, 1),
+        },
+        [TOAST]: {
+          position: [
+            (across - TRACK + 26) * 0.5 * state.scale,
+            surface.height + (40 - 84 * state.told) * state.scale,
+            0,
+          ],
+          color: d.vec4f(1, 0.98, 0.94, Math.min(state.told * 2, 1)),
         },
         [HEIGHT]: {
           position: [(across - TRACK - 11 - state.halves.x) * state.scale, y * state.scale, 0],
