@@ -11,7 +11,7 @@ const CALLERS: readonly { who: Caller; name: string; first: string; then: string
   { who: 'alien', name: 'NOT EARTH', first: 'ZORP', then: 'ZORP!' },
 ];
 /** The number worth dialling. */
-const MUM = { who: 'cat', name: 'MUM', first: 'HI!', then: 'LOVE!' } as const;
+const MUM = { who: 'heart', name: 'MUM', first: 'HI!', then: 'LOVE!' } as const;
 export const RIGHT = '5550199';
 
 /** Seconds into a call: when it is picked up, when the caller gets loud, and when it ends. */
@@ -46,6 +46,9 @@ export function createDial(sounds: Sounds) {
   const passed = (at: number, from: number, to: number) => from < at && to >= at;
   const speaker = () => (mum ? MUM : CALLERS[caller % CALLERS.length]!);
 
+  const spaced = () =>
+    number.length > 3 ? `${number.slice(0, 3)}-${number.slice(3)}` : number;
+
   const draw = () => {
     lcd.clear();
     if (call === undefined) {
@@ -53,8 +56,7 @@ export function createDial(sounds: Sounds) {
       lcd.write(hint, 0, 0);
       // Signal bars
       for (let k = 0; k < 4; k++) lcd.box(LCD.columns - 14 + k * 4, 5 - k * 2, 2, 2 + k * 2);
-      const shown = number.length > 3 ? `${number.slice(0, 3)}-${number.slice(3)}` : number;
-      const end = lcd.write(shown, 4, fresh < 0.06 ? 9 : 10, 2, 3);
+      const end = lcd.write(spaced(), 4, fresh < 0.06 ? 9 : 10, 2, 3);
       const blink = time % 0.8 < 0.45 && number.length < ROOM;
       if (blink) lcd.box(number === '' ? 4 : end + 3, 10, 2, 21);
       return;
@@ -62,7 +64,7 @@ export function createDial(sounds: Sounds) {
     if (call < CALLING.answer) {
       const dots = '.'.repeat(1 + (Math.floor(call * 4) % 3));
       lcd.write(`CALLING${dots}`, 0, 0);
-      lcd.write(`${number.slice(0, 3)}-${number.slice(3)}`, 4, 10, 2, 3);
+      lcd.write(spaced(), 4, 10, 2, 3);
       return;
     }
     if (call > CALLING.end) {
@@ -97,7 +99,12 @@ export function createDial(sounds: Sounds) {
     set caller(value: number) {
       caller = value;
     },
-    /** A key was hit: `strength` from 0 to 1. */
+    /** A finger pushes a key, which sounds without typing. */
+    press(key: number) {
+      lit[key] = 1;
+      sounds.key(key, 0.6);
+    },
+    /** A ball landed on a key and types it: `strength` from 0 to 1. */
     hit(key: number, strength: number) {
       lit[key] = 1;
       sounds.key(key, strength);
@@ -149,7 +156,10 @@ export function createDial(sounds: Sounds) {
           open = Math.max(Math.sin((((call - CALLING.loud) % 0.72) / 0.5) * Math.PI), 0);
         }
         mouth = open;
-        if (call > CALLING.clear) this.clear();
+        if (call > CALLING.clear) {
+          this.clear();
+          caller++;
+        }
       }
       draw();
     },

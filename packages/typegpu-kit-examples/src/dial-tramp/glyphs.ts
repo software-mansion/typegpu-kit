@@ -84,7 +84,7 @@ const COLUMNS = 8;
 const ROWS = Math.ceil(NAMES.length / COLUMNS);
 /** A cell's side in glyph heights, and the distance its texels span. */
 const SPAN = 1.6;
-const REACH = 0.6;
+const REACH = 0.25;
 
 const toSegment = (x: number, y: number, a: Point, b: Point) => {
   const dx = b[0] - a[0];

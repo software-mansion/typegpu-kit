@@ -13,6 +13,8 @@ const PULL = { most: 0.5, aims: 0.5 };
 const REACH = 1.9;
 /** The shortest a quick tap holds the fabric down, so that it gets there, in seconds. */
 const TAP = 0.15;
+/** A press held for longer flings the ball off across the keys, instead of straight up and back. */
+const LONG = 0.45;
 /** Seconds of moon gravity after a landing on star. */
 const MOON = 7;
 /** Balls of one flock: the most a player gets by splitting them. */
@@ -74,8 +76,12 @@ export function createPlay(flock: Flock, dial: Dial) {
     const landings = flock.at(held.ball)?.landings ?? 0;
     if (goal >= 0) {
       flock.order(held.ball, landings, 'key', goal, tick + ticksIn(0.72 + share * 0.4));
-    } else {
+    } else if (held.since > LONG) {
       flock.order(held.ball, landings, 'free');
+    } else {
+      // A tap tosses it up, and it types the digit as it comes down
+      flock.order(held.ball, landings, 'key', held.key, tick + ticksIn(0.52));
+      flock.order(held.ball, landings + 1, 'stay');
     }
     flock.gaze(held.ball);
     flock.hold(held.ball);
@@ -104,7 +110,7 @@ export function createPlay(flock: Flock, dial: Dial) {
       }
       held = { ball, key, x, z, since: 0 };
       releasing = false;
-      dial.hit(key, 0.8);
+      dial.press(key);
       return true;
     },
     move(x: number, z: number) {

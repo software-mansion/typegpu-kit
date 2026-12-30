@@ -81,8 +81,7 @@ export function createShow(flock: Flock, dial: Dial) {
       start = dialled();
     },
     stop() {
-      for (let ball = 0; ball < 13; ball++) flock.gaze(ball);
-      flock.hold(HERO);
+      for (let ball = 0; ball < 13; ball++) flock.remove(ball);
     },
     update(dt: number, layout: Layout, viewer: Point) {
       const before = time;

@@ -49,7 +49,7 @@ const FONT: Readonly<Record<string, string>> = {
   Z: '6159494D43',
 };
 
-export type Caller = 'sheep' | 'ghost' | 'alien' | 'cat';
+export type Caller = 'sheep' | 'ghost' | 'alien' | 'cat' | 'heart';
 
 export interface Lcd {
   /** Four words of 32 pixels a row, the leftmost in the lowest bit. */
@@ -141,6 +141,20 @@ export function createLcd(): Lcd {
         disc(x + side * 7, y - 17, 1.5, 1.5);
       }
       disc(x, y + 8, 1.4 + mouth * 1.6, 0.5 + mouth * 1.8, false);
+    },
+    heart(x, y, mouth, blink) {
+      // It beats with each word
+      const beat = 1 + mouth * 0.1;
+      for (let v = -14; v <= 14; v++) {
+        for (let u = -16; u <= 16; u++) {
+          const a = u / (12.5 * beat);
+          const b = -(v - 1) / (12 * beat);
+          const c = a * a + b * b - 1;
+          if (c * c * c - a * a * b * b * b < 0) dot(x + u, y + v);
+        }
+      }
+      eyes(x, y - 4, 5, 1.8, blink, false);
+      disc(x, y + 2, 2 + mouth, 0.5 + mouth * 2.4, false);
     },
     cat(x, y, mouth, blink) {
       for (const side of [-1, 1]) {

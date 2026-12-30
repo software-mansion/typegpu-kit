@@ -100,6 +100,10 @@ export function createAudio(): Sounds & { enabled: boolean; wake(): void; destro
       voice('sawtooth', loud ? 520 : 620, loud ? 880 : 780, 0.11, 0.2, { filter: 1500 });
       voice('sawtooth', loud ? 880 : 780, 420, 0.1, 0.34, { delay: 0.17, filter: 1300 });
     },
+    heart(loud) {
+      const notes = loud ? [523, 659, 784] : [392, 523];
+      notes.forEach((note, k) => voice('triangle', note, note, 0.16, 0.3, { delay: k * 0.09 }));
+    },
     alien(loud) {
       for (let k = 0; k < 4; k++) {
         const base = (loud ? 420 : 300) * [1, 1.5, 1.2, 1.9][k]!;

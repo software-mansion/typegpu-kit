@@ -27,7 +27,7 @@ const PATIENCE = 8;
 const MOON = 0.22;
 /** World units the whole toy needs across and up the picture, and how the camera looks at it. */
 const FRAMING = {
-  wide: { across: 15.4, up: 13.3, pitch: 0.9, yaw: 0, ahead: -1.05 },
+  wide: { across: 15.4, up: 13.3, pitch: 0.9, yaw: 0, ahead: -1.4 },
   tall: { across: 9.2, up: 16.6, pitch: 1.0, yaw: 0, ahead: -0.55 },
 } as const;
 
