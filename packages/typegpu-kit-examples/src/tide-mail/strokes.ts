@@ -39,7 +39,7 @@ export type Mark = d.InferInput<typeof Mark>;
 const REACH = 2.6;
 const MOAT = 0.105;
 /** The groove round a pad: how far out, half its width, its depth, and its ridge. */
-const RIM = { out: 0.021, radius: 0.0125, depth: 0.0105, ridge: 0.0042 };
+const RIM = { out: 0.019, radius: 0.0098, depth: 0.0088, ridge: 0.0042 };
 
 const segment = (p: d.v2f, a: d.v2f, b: d.v2f) => {
   'use gpu';
@@ -143,7 +143,7 @@ export function createStrokes(
     const far = segment(p, mark.a, mark.b) / mark.radius + crumb * 0.085;
     if (mark.kind === KIND.wall) {
       // Heaped by hand: lumps along it, and a foot that has slid
-      const heap = perlin2d.sample(p * 13) * 0.2 + perlin2d.sample(askew * 29) * 0.09;
+      const heap = perlin2d.sample(p * 11) * 0.3 + perlin2d.sample(askew * 27) * 0.12;
       const near = std.max(0, far + heap * 0.8);
       const height = mark.level + mark.depth * (1 + heap) * std.exp(-near * near * 1.5);
       return d.vec4f(0, 0, std.select(d.f32(0), REST + height, far < 2.2), 0);
@@ -175,7 +175,11 @@ export function createStrokes(
       waiting = [];
     },
 
-    /** Draws the marks waiting, and returns whether the sand has any to take. */
+    /** Whether marks wait for a frame to draw them. */
+    get waiting() {
+      return waiting.length > 0;
+    },
+    /** Draws the marks waiting, for the sand to take. */
     record(frame: Pick<Frame, 'encoder'>) {
       const count = Math.min(waiting.length, MOST);
       if (count > 0) {

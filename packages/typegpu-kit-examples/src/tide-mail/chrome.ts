@@ -17,11 +17,13 @@ const WAVES = [
 const ADVICE = 'Build a wall to save it';
 const SAVED = 'Saved from the sea';
 const TAKEN = 'Out for delivery';
-/** The labels, in order: the header's, the reply's status in two forms, and one that a crab carries. */
+/** The labels, in order: the header's, the reply's status, the notice when it is saved, and the crab's. */
 const [NAME, SEEN, DAY, NOTICE, STATUS, KEPT, COURIER] = [0, 1, 2, 3, 4, 5, 6];
 const LABELS = 7;
 /** Seconds after a visitor's wave sets out until it has reached what it can, and to say so for. */
-const SPARED = { after: 2.3, until: 5 };
+const SPARED = { after: 1.9, until: 3.9 };
+/** Seconds the last wave takes over the reply, which is gone only then. */
+const CROSSING = 1.5;
 const LENGTH = 36;
 /** Picture height in pixels, and its width, that text sizes are given for. */
 const TALL = 800;
@@ -32,12 +34,26 @@ const PALE = d.vec3f(1, 0.9, 0.8);
 const DARK = d.vec3f(0.03, 0.015, 0.016);
 
 /** Text that is ink where the sand under it is dry, and pale where it is wet. */
-export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked, beach: BeachParts) {
+export function createChrome(
+  root: TgpuRoot,
+  surface: Surface,
+  baked: Baked,
+  options: {
+    readonly beach: BeachParts;
+    /** The water's depth in y and speed in z and w. */
+    readonly water: { readonly $: d.texture2d<d.F32> };
+  },
+) {
+  const { beach, water } = options;
   const font = text.font(root, baked);
   const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-  /** The ends of the line of sand under each label, in the picture from 0 to 1, or the reply's own. */
+  /** The ends of the line of sand under each label, in the picture from 0 to 1. */
   const lines = root.createUniform(d.arrayOf(d.vec4f, LABELS));
-  /** How wet that sand is, eased, as the share of it that turns a label pale. */
+  /** The reply's upper left and lower right corners there. */
+  const reply = root.createUniform(d.vec4f);
+  /** Whether to say that the reply was saved, and 1 as a wave sets out that may reach it. */
+  const sparing = root.createUniform(d.vec2f);
+  /** How pale each label is, eased; and for `KEPT`, whether the last wave reached the reply. */
   const tones = root.createMutable(d.arrayOf(d.f32, LABELS));
   const toned = tones.buffer.as('readonly');
 
@@ -49,14 +65,31 @@ export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked, bea
       'use gpu';
       const line = lines.$[gid.x];
       let wet = d.f32(0);
+      let reached = d.f32(0);
       for (const i of std.range(0, 7)) {
-        const at = std.mix(line.xy, line.zw, d.f32(i) / 6);
-        const ground = beach.hit(beach.rayAt(at));
-        const state = std.textureSampleLevel(standing.$.sand, smooth.$, beach.uvAt(ground), 0);
+        // Over the reply it goes up and down between the rows of letters
+        const across = d.f32(i) / 6;
+        const down = d.vec2f(across, d.f32(i % 3) / 2);
+        const at = std.select(
+          std.mix(line.xy, line.zw, across),
+          std.mix(reply.$.xy, reply.$.zw, down),
+          gid.x === KEPT,
+        );
+        const uv = beach.uvAt(beach.hit(beach.rayAt(at)));
+        const state = std.textureSampleLevel(standing.$.sand, smooth.$, uv, 0);
         wet += std.smoothstep(0.38, 0.52, state.y) / 7;
+        const flow = std.textureSampleLevel(water.$, smooth.$, uv, 0);
+        reached += (std.step(0.0015, flow.y) * std.step(0.1, std.length(flow.zw))) / 7;
       }
-      const tone = std.smoothstep(0.35, 0.6, wet);
-      tones.$[gid.x] = std.mix(tones.$[gid.x], tone, 0.16);
+      const old = tones.$[gid.x];
+      if (gid.x === KEPT) {
+        // A splash over the wall is forgiven
+        tones.$[gid.x] = std.max(old, std.step(0.4, reached)) * (1 - sparing.$.y);
+        return;
+      }
+      // A label turns with most of its sand, and not back and forth
+      const tone = std.step(std.mix(d.f32(0.55), d.f32(0.4), old), wet);
+      tones.$[gid.x] = std.mix(old, tone, 0.16);
     }),
   });
 
@@ -67,10 +100,16 @@ export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked, bea
     label: 'chrome',
     shade: ({ label, color, distance, round, reach }) => {
       'use gpu';
-      const spared = label === KEPT;
-      const pale = std.select(toned.$[label], toned.$[STATUS], spared);
-      // Only a reply that the sea has not touched is saved
-      const alpha = color.w * std.select(d.f32(1), 1 - toned.$[KEPT], spared);
+      // Only a reply that the sea has not touched is saved, and takes the notice's place
+      const saved = sparing.$.x * (1 - toned.$[KEPT]);
+      const pale = std.select(toned.$[label], toned.$[NOTICE], label === KEPT);
+      let alpha = d.f32(color.w);
+      if (label === NOTICE) {
+        alpha *= 1 - std.saturate(saved * 2);
+      }
+      if (label === KEPT) {
+        alpha *= std.saturate(saved * 2 - 1);
+      }
       const cover = std.saturate(distance + 0.5) * alpha;
       const behind = std.smoothstep(-reach, 0, round) * 0.6 * pale * alpha * (1 - cover);
       return d.vec4f(std.mix(INK, PALE, pale) * cover + DARK * behind, cover + behind);
@@ -84,6 +123,9 @@ export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked, bea
   /** Seconds since a visitor's last wave set out. */
   let since = Infinity;
   let courier = 0;
+  let kept = 0;
+  /** Seconds until the last wave has crossed the reply. */
+  let crossing = 0;
   /** How lately the count of waves changed, from 1 down to 0. */
   let ticked = 0;
   let unit = 1;
@@ -94,6 +136,12 @@ export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked, bea
   const color = (label: number, alpha: number) => {
     set.labels.patch({ [label]: { color: d.vec4f(1, 1, 1, alpha) } });
   };
+  /** The line of sand under words centred at `x`, all in pixels. */
+  const lineUnder = (x: number, y: number, em: number, words: string) => {
+    const aside = (words.length * em) / 4;
+    const row = (y + em / 3) / surface.height;
+    return d.vec4f((x - aside) / surface.width, row, (x + aside) / surface.width, row);
+  };
   const put = (
     label: number,
     line: string,
@@ -102,15 +150,13 @@ export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked, bea
     align: 'left' | 'center' | 'right',
   ) => {
     const [x, y, em] = [at[0] * unit, at[1] * unit, size * unit];
-    const { width, height } = surface;
     set.labels.patch({ [label]: { position: d.vec3f(x, y, 0) } });
-    const long = line.length * em * 0.5;
-    const from = align === 'left' ? x : align === 'right' ? x - long : x - long / 2;
+    const aside = (line.length * em) / 4;
+    const middle = align === 'left' ? x + aside : align === 'right' ? x - aside : x;
     // A header in one row turns pale all at once
     const across = label < NOTICE || (label === NOTICE && !below);
-    const [start, stop] = across ? [0, 1] : [from / width, (from + long) / width];
-    const middle = (across ? 40 * unit : y + em / 3) / height;
-    lines.patch({ [label]: d.vec4f(start, middle, stop, middle) });
+    const row = (40 * unit) / surface.height;
+    lines.patch({ [label]: across ? d.vec4f(0, row, 1, row) : lineUnder(middle, y, em, line) });
     set.write(label, line, {
       em: em / surface.pixelRatio,
       align,
@@ -124,7 +170,13 @@ export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked, bea
     put(NAME, 'Mum', [34, 30], 32, 'left');
     put(SEEN, 'last seen at low tide', [34, 67], 19, 'left');
     put(DAY, DAYS[day % DAYS.length]!, [wide - 34, 30], 24, 'right');
-    put(NOTICE, visited ? ADVICE : WAVES[waves]!, [wide / 2, below ? 112 : 32], 38, 'center');
+    const notice = visited ? ADVICE : WAVES[waves]!;
+    for (const [label, line] of [
+      [NOTICE, notice],
+      [KEPT, SAVED],
+    ] as const) {
+      put(label, line, [wide / 2, below ? 112 : 32], 38, 'center');
+    }
   };
 
   return {
@@ -137,15 +189,15 @@ export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked, bea
       const { middle, half } = thread.mine;
       const [x, y] = plan.pictureAt(middle[0] + half[0] - 0.09, middle[1] - half[1] - 0.052);
       spot = [(x * surface.width) / unit, (y * surface.height) / unit];
-      for (const label of [NAME, DAY, NOTICE]) color(label, 0.95);
+      for (const label of [NAME, DAY, NOTICE, KEPT]) color(label, 0.95);
       color(SEEN, 0.8);
+      ticked = 0;
       header();
       put(STATUS, status, spot, 27, 'right');
-      put(KEPT, SAVED, spot, 27, 'right');
       put(COURIER, TAKEN, spot, 30, 'center');
-      const [left, right] = [middle[0] - half[0] * 0.8, middle[0] + half[0] * 0.8];
-      const ends = [plan.pictureAt(left, middle[1]), plan.pictureAt(right, middle[1])] as const;
-      lines.patch({ [KEPT]: d.vec4f(...ends[0], ...ends[1]) });
+      const upper = plan.pictureAt(middle[0] - half[0] * 0.8, middle[1] + half[1] * 0.6);
+      const lower = plan.pictureAt(middle[0] + half[0] * 0.8, middle[1] - half[1] * 0.6);
+      reply.write(d.vec4f(...upper, ...lower));
     },
 
     /** Feels how wet the sand under each label is. */
@@ -171,6 +223,7 @@ export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked, bea
       since = Infinity;
       ticked = first ? 0 : 1;
       header();
+      crossing = 0;
       this.say('');
     },
 
@@ -178,11 +231,13 @@ export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked, bea
     wave() {
       // After a visitor, only the wave that clears the beach is the story's
       waves = visited ? 0 : Math.max(0, waves - 1);
-      visited = false;
       since = Infinity;
+      if (waves === 0) {
+        crossing = CROSSING;
+        return;
+      }
       ticked = 1;
       header();
-      if (waves === 0) this.say('');
     },
 
     /** A visitor took over, whose waves are not counted. */
@@ -202,16 +257,28 @@ export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked, bea
      */
     update(dt: number, carrier: readonly [number, number] | undefined) {
       since += dt;
-      const kept = since > SPARED.after && since < SPARED.until;
-      shown = Math.min(1, Math.max(0, shown + dt * (kept ? -4 : 3)));
-      color(STATUS, status ? Math.max(0, shown * 2 - 1) * 0.95 : 0);
-      color(KEPT, kept ? 0.95 * Math.max(0, 1 - shown * 2) : 0);
-      courier = Math.min(1, Math.max(0, courier + dt * (carrier ? 5 : -5)));
+      const spared = status !== '' && since > SPARED.after && since < SPARED.until;
+      kept = Math.min(1, Math.max(0, kept + dt * (spared ? 4 : -4)));
+      sparing.write(d.vec2f(kept, since < 0.5 ? 1 : 0));
+      shown = Math.min(1, shown + dt * 3);
+      color(STATUS, status ? shown * 0.95 : 0);
+      if (crossing > 0) {
+        crossing -= dt;
+        if (crossing <= 0) {
+          visited = false;
+          ticked = 1;
+          header();
+          this.say('');
+        }
+      }
+      courier = Math.min(1, Math.max(0, courier + dt * (carrier && carrier[0] > 0 ? 5 : -5)));
       color(COURIER, courier * 0.95);
       if (carrier) {
         const wide = surface.width / unit;
         const x = Math.min(Math.max((carrier[0] * surface.width) / unit, 130), wide - 130);
-        put(COURIER, TAKEN, [x, (carrier[1] * surface.height) / unit + 84], 30, 'center');
+        const y = (carrier[1] * surface.height) / unit + 84;
+        set.labels.patch({ [COURIER]: { position: d.vec3f(x * unit, y * unit, 0) } });
+        lines.patch({ [COURIER]: lineUnder(x * unit, y * unit, 30 * unit, TAKEN) });
       }
       if (ticked > 0) {
         ticked = Math.max(0, ticked - dt * 2.5);

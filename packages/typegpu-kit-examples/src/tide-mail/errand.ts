@@ -10,7 +10,9 @@ type Point = readonly [number, number];
 const PACE = 0.85;
 const FLIGHT = 1.05;
 /** Seconds of standing still over the shell. */
-const PAUSE = 0.75;
+const PAUSE = 0.85;
+/** Seconds of them it lifts the shell for. */
+const LIFTING = 0.35;
 /** Metres of a finger that frighten it. */
 const FRIGHT = 0.34;
 /** Metres between the marks its feet leave, and how far to its sides. */
@@ -102,12 +104,20 @@ export function createErrand(events: { press(mark: Mark): void }) {
         walked = 0;
         const side = Math.sin(stride) > 0 ? 1 : -1;
         for (const back of [-0.042, 0.017]) {
-          const foot = d.vec2f(at[0] + back + side * 0.017, at[1] + side * SPREAD * 0.55 + back);
+          // No two steps land alike
+          const [ahead, aside] = [
+            Math.sin(stride * 3.7 + back * 90),
+            Math.sin(stride * 5.3 + back),
+          ];
+          const foot = d.vec2f(
+            at[0] + back + side * 0.017 + ahead * 0.016,
+            at[1] + side * SPREAD * 0.55 + back + aside * 0.014,
+          );
           events.press({
             a: foot,
             b: foot,
             radius: 0.0075,
-            depth: 0.0045,
+            depth: 0.004 + aside * 0.0012,
             level: 0,
             kind: KIND.dent,
             lean: 0,
@@ -134,14 +144,16 @@ export function createErrand(events: { press(mark: Mark): void }) {
       const claw: Point = [at[0] + cos * 0.087 - sin * 0.151, at[1] + sin * 0.087 + cos * 0.151];
       const held = carrying && goal !== undefined;
       const lying = shell !== undefined && !carrying;
-      const spot = held ? claw : (shell ?? [9, 9]);
+      const from: Point = shell ?? [9, 9];
+      const lifting = pause > 0 ? Math.min(1, Math.max(0, 1 - pause / LIFTING)) : 0;
+      const grip = held ? 1 : lifting * lifting * (3 - 2 * lifting);
       return {
         at: d.vec2f(...at),
         facing,
         stride,
-        shell: d.vec2f(...spot),
-        lift: held ? 0.123 : 0,
-        turned: held ? facing : 0.5,
+        shell: d.vec2f(from[0] + (claw[0] - from[0]) * grip, from[1] + (claw[1] - from[1]) * grip),
+        lift: 0.123 * grip,
+        turned: 0.5 + (facing - 0.5) * grip,
         shown: d.vec2f(goal ? 1 : 0, held || lying ? 1 : 0),
         cheer,
       };

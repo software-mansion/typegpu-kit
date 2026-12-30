@@ -17,7 +17,7 @@ export type Reply = keyof typeof REPLIES;
 
 /** Height of a small letter, in metres, the most it grows to on a tall picture, and distance between lines. */
 const SMALL = { theirs: 0.062, mine: 0.105 };
-const LARGEST = 1.45;
+const LARGEST = 1.35;
 const LEADING = 2.28;
 /** Metres of pad round a message, beside it and over and under it. */
 const PADDING = { theirs: [0.055, 0.045], mine: [0.085, 0.06] } as const;
@@ -43,26 +43,28 @@ const SCRIPT = {
   mine: 1.5,
   /** By when the reply is down to its full stop. */
   written: 4.4,
-  /** Where the first telling starts, with everything before it already in the sand. */
+  /** Where the first telling starts, with everything before it in the sand and a wave on its way. */
   opening: 3.6,
   waves: [
-    { at: 3.8, reach: 0.42 },
-    { at: 7.3, reach: 0.7 },
-    { at: 9.9, reach: 1.35 },
+    { at: 3.45, reach: 0.44 },
+    { at: 7.1, reach: 0.7 },
+    { at: 9.7, reach: 1.35 },
   ],
-  crab: 11.7,
+  crab: 11.5,
   /** The next question is written behind the crab's back. */
-  end: 14.2,
+  end: 14,
 };
 /** The most that a story takes longer on a tall picture, whose waves run farther. */
 const SLOWEST = 1.18;
 /** Seconds a pad takes to be smoothed out. */
 const SMOOTHING = 0.34;
 /** Seconds without a touch until the story starts over, and the visitor's own waves. */
-const PATIENCE = 9;
+const PATIENCE = 9.6;
 /** Seconds without a touch until a wave clears the visitor's beach for it. */
 const CLEARING = 5;
-const VISITOR = { every: 4.4, reaches: [0.2, 0.5, 0.9] };
+/** And until the crab comes for the shell it leaves. */
+const PICKUP = 7;
+const VISITOR = { every: 3.9, reaches: [0.17, 0.5, 0.9] };
 
 interface Bubble {
   readonly middle: readonly [number, number];
@@ -125,7 +127,7 @@ function layAt(plan: Plan, reply: Reply, scale: number) {
   const measured = layMessage(plan, mine, 'mine', near, scale);
   const top = plan.shore + 0.215 + measured.half[1] * 2;
   const asked = layMessage(plan, ASKED[shape], 'theirs', near, scale);
-  const over = top + (plan.aspect < STACKED ? 0.1 : 0.055) + asked.half[1] * 2;
+  const over = top + (plan.aspect < STACKED ? 0.135 : 0.055) + asked.half[1] * 2;
   return {
     mine: layMessage(plan, mine, 'mine', top, scale),
     theirs: layMessage(plan, ASKED[shape], 'theirs', over, scale),
@@ -334,6 +336,7 @@ export function createTeller(thread: () => Thread, events: Events) {
       while (time < SCRIPT.opening) {
         time += dt;
         tell(dt, true);
+        for (const { at, reach } of SCRIPT.waves) if (passed(at, dt)) events.wave(reach, true);
       }
     },
 
@@ -352,6 +355,7 @@ export function createTeller(thread: () => Thread, events: Events) {
           visitorNext = VISITOR.every;
         }
         if (before < CLEARING && idle >= CLEARING) events.wave(SCRIPT.waves.at(-1)!.reach, true);
+        if (before < PICKUP && idle >= PICKUP) events.crab();
         if (idle >= PATIENCE) {
           restart();
           events.day(false);

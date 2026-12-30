@@ -226,7 +226,7 @@ export function createShore(options: {
       seen += evening.uniform.$.deep * light * (1 - std.exp(-depth * 24));
       // The low sun shines through the face that a wave turns away from it
       const face = std.dot(slope + d.vec2f(0, SLOPE * land), evening.uniform.$.sun.xy);
-      const away = std.saturate((face - 0.034) * 3.4);
+      const away = std.saturate((face - 0.045) * 2.4);
       seen += GLASS * evening.uniform.$.sunlight * away * std.saturate(depth * 50);
       const murky = foam.y * (1 - std.exp(-depth * 90)) * 0.05;
       seen = std.mix(seen, SILT * light * 1.3, murky);

@@ -320,7 +320,7 @@ export function createSea(
     const churn =
       wet *
       (front * 9 +
-        std.smoothstep(6, 26, squeeze) * std.smoothstep(0.004, 0.012, here.x) * 6 +
+        std.smoothstep(6, 26, squeeze) * std.smoothstep(0.004, 0.012, here.x) * 4.5 +
         edge * std.smoothstep(0.3, 0.9, speed.y) * 3);
     // Deep water behind the front swallows its foam
     const kept = std.mix(d.f32(FOAM.water), d.f32(FOAM.deep), std.smoothstep(0.01, 0.026, here.x));
