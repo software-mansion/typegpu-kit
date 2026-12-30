@@ -113,7 +113,7 @@ export function createPlanet(options: {
     const towns = std.smoothstep(
       0.05,
       0.6,
-      web.y * 0.8 + fine.x * 0.75 + lands * std.smoothstep(0.6, 5, wide),
+      web.y * 0.8 + fine.x * 0.75 + (lands * 1.2 - 0.3) * std.smoothstep(0.2, 1.6, wide),
     );
     const roads = std.smoothstep(0.5, 0.62, web.z + fine.z * 0.12) * 0.7;
     const octave = std.max(std.log2(wide * 3.2), -7);
@@ -138,7 +138,7 @@ export function createPlanet(options: {
     const gathers =
       0.03 * std.exp(-std.dot(map - d.vec2f(0, 30), map - d.vec2f(0, 30)) / (60 * 60));
     // From afar the large systems show
-    const afar = std.smoothstep(0.6, 5, wide);
+    const afar = std.smoothstep(0.2, 1.6, wide);
     const systems =
       noise.level(bend / SYSTEMS, std.log2(std.max(wide / SYSTEMS, 1e-9) * 1024)).y * 1.5 * afar;
     const thick =
