@@ -85,8 +85,8 @@ export function createBackdrop(
       }
       color *= exposure;
 
-      // Clouds lie behind the houses for an eye under them
-      if (!(solid && height < BASE)) {
+      // Clouds lie behind the houses and the land for an eye under them
+      if (!((solid || ground > 0) && height < BASE)) {
         const texel = 1 / d.vec2f(std.textureDimensions(veil.$));
         // Nine texels hold every step of the noise about once
         let cloud = d.vec4f();

@@ -1,6 +1,6 @@
 import { d, std, type TgpuRoot } from 'typegpu';
 import type { Air } from './air.ts';
-import { GROUND } from './medium.ts';
+import { GROUND, horizonOf } from './medium.ts';
 import type { Weather } from './weather.ts';
 
 /** Metres to the base and the top of the clouds. */
@@ -148,16 +148,19 @@ export function createClouds(root: TgpuRoot, air: Air, weather: Weather) {
       wind.write(d.vec2f(time * -26, time * 9));
     },
     /** The clouds along a ray from the eye. `offset` from 0 to 1 staggers the steps. */
-    march: (direction: d.v3f, pixel: number, offset: number) => {
+    march: (ray: d.v3f, pixel: number, offset: number) => {
       'use gpu';
       const h = air.eye();
+      // Under the deck the rays just below the horizon repeat it, for a smooth edge when scaled up
+      const lowest = std.select(d.f32(-1), horizonOf(h) + 1e-4, h * 1000 < BASE);
+      const direction = d.vec3f(ray.x, std.max(ray.y, lowest), ray.z);
       const mu = direction.y;
       const low = crossing(h, mu, d.f32(BASE));
       const high = crossing(h, mu, d.f32(CEILING));
       let start = d.f32(0);
       let end = d.f32(-1);
       if (h * 1000 < BASE) {
-        if (mu > -0.02) {
+        if (ray.y > -0.02) {
           start = low.y;
           end = high.y;
         }
