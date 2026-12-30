@@ -23,7 +23,7 @@ const FAR = 2.7;
 const EM = 0.17;
 
 const INK = d.vec4f(0.17, 0.19, 0.33, 1);
-const SOFT = d.vec4f(0.47, 0.45, 0.55, 1);
+const SOFT = d.vec4f(0.37, 0.36, 0.48, 1);
 const GREEN = d.vec4f(0.06, 0.58, 0.45, 1);
 
 const grouped = (n: number) => String(n).replace(/\B(?=(\d{3})+$)/g, ' ');

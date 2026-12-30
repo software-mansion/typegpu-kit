@@ -207,16 +207,17 @@ export function createMap(root: TgpuRoot) {
       color = std.mix(color, d.vec3f(1), marks.y * (1 - clean));
       color = std.mix(color, INK, marks.z);
 
-      // The pin and its ripples
+      // The pin's ripples lie on the floor. Its marker is measured in pixels, never fewer than a
+      // few, so that a far one is still seen
       const away = std.acosh(std.max(-dot(p, now.$.pin), 1));
       const wave = std.fract(at.time * 0.9);
       const ripple = std.abs(away - wave * 0.5) - 0.022;
-      // Never smaller than a few pixels, so that a far one is still seen
-      const blob = std.max(0.13, (6 * (1 + now.$.pin.z)) / at.radius);
-      const mark = std.max(cover(ripple, size) * (1 - wave), cover(away - blob, size));
-      color = std.mix(color, d.vec3f(1), cover(away - blob * 1.3, size) * now.$.pinned);
-      color = std.mix(color, CORAL, mark * now.$.pinned);
-      color = std.mix(color, d.vec3f(1), cover(away - blob * 0.42, size) * now.$.pinned);
+      color = std.mix(color, CORAL, cover(ripple, size) * (1 - wave) * now.$.pinned);
+      const mark = std.length(inside - now.$.pin.xy / (1 + now.$.pin.z)) * at.radius;
+      const blob = std.max(6, (0.13 * at.radius) / (1 + now.$.pin.z));
+      color = std.mix(color, d.vec3f(1), cover(mark - blob * 1.3, 1) * now.$.pinned);
+      color = std.mix(color, CORAL, cover(mark - blob, 1) * now.$.pinned);
+      color = std.mix(color, d.vec3f(1), cover(mark - blob * 0.42, 1) * now.$.pinned);
 
       const across = d.vec2f(dot(p, now.$.right), dot(p, now.$.up));
       const near = (across * 2) / (1 - dot(p, now.$.robot)) / ROBOT;
