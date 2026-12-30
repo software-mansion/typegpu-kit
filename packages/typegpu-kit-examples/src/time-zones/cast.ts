@@ -13,8 +13,8 @@ export type Act =
   | 'free'
   | 'cheers';
 
-/** From this local hour on, until the next line. */
-type Line = readonly [from: number, act: Act, says: string];
+/** From this local hour on, until the next line: the act, its caption, and the answer when asked. */
+type Line = readonly [from: number, act: Act, says: string, answers: string];
 
 /** What someone says on days with a midnight sun, by what they say on others. */
 const MIDNIGHT_SUN: Readonly<Record<string, string>> = {
@@ -34,6 +34,8 @@ export interface Colleague {
   readonly offset: readonly [january: number, june: number];
   /** The bearing the window faces, in degrees clockwise from north. */
   readonly faces: number;
+  /** The sun's height in degrees when they reply, each at another moment of a dusk or a dawn. */
+  readonly golden: number;
   /** The side of the window the desk is on, which leaves the other to the sun. */
   readonly sits: 'left' | 'right';
   /** Linear-light colours are made from these. */
@@ -54,6 +56,7 @@ export const CAST: readonly Colleague[] = [
     place: [21.31, -157.86],
     offset: [-10, -10],
     faces: 264,
+    golden: 1.2,
     sits: 'left',
     skin: '#c98a5e',
     shirt: '#ff6f59',
@@ -61,12 +64,12 @@ export const CAST: readonly Colleague[] = [
     trim: '#1fa7a0',
     relieved: ['shades', 'gone swimming'],
     day: [
-      [0, 'asleep', 'fast asleep'],
-      [6, 'yawn', 'not before the surf'],
-      [8, 'coffee', 'first coffee'],
-      [10, 'work', 'free'],
-      [17, 'party', 'gone to the beach'],
-      [22, 'asleep', 'fast asleep'],
+      [0, 'asleep', 'fast asleep', 'no.'],
+      [6, 'yawn', 'not before the surf', 'surf first.'],
+      [8, 'coffee', 'first coffee', 'mm?'],
+      [10, 'work', 'free', 'hey!'],
+      [17, 'party', 'gone to the beach', 'aloha!'],
+      [22, 'asleep', 'fast asleep', 'no.'],
     ],
   },
   {
@@ -75,6 +78,7 @@ export const CAST: readonly Colleague[] = [
     place: [40.71, -74.01],
     offset: [-5, -4],
     faces: 90,
+    golden: 3,
     sits: 'right',
     skin: '#f0c3a0',
     shirt: '#3056d3',
@@ -82,13 +86,13 @@ export const CAST: readonly Colleague[] = [
     trim: '#ffc531',
     relieved: ['asleep', 'back to bed'],
     day: [
-      [0, 'asleep', 'asleep at the desk'],
-      [6, 'yawn', 'five more minutes'],
-      [7.5, 'coffee', 'third coffee'],
-      [10, 'work', 'free'],
-      [18, 'coffee', 'ninth coffee'],
-      [20, 'yawn', 'fading'],
-      [22.5, 'asleep', 'asleep at the desk'],
+      [0, 'asleep', 'asleep at the desk', 'five more...'],
+      [6, 'yawn', 'five more minutes', 'five more.'],
+      [7.5, 'coffee', 'third coffee', 'WHAT.'],
+      [10, 'work', 'free', 'hey!'],
+      [18, 'coffee', 'ninth coffee', 'HELLO.'],
+      [20, 'yawn', 'fading', 'so tired.'],
+      [22.5, 'asleep', 'asleep at the desk', 'five more...'],
     ],
   },
   {
@@ -97,6 +101,7 @@ export const CAST: readonly Colleague[] = [
     place: [-22.91, -43.17],
     offset: [-3, -3],
     faces: 20,
+    golden: 4.5,
     sits: 'left',
     skin: '#9a6544',
     shirt: '#ffd23f',
@@ -104,11 +109,11 @@ export const CAST: readonly Colleague[] = [
     trim: '#ee4266',
     relieved: ['party', 'replied: yay'],
     day: [
-      [0, 'party', 'it is Friday'],
-      [2, 'asleep', 'asleep in shoes'],
-      [7.5, 'yawn', 'never again'],
-      [9, 'work', 'free'],
-      [17, 'party', 'it is Friday'],
+      [0, 'party', 'it is Friday', 'woo!'],
+      [2, 'asleep', 'asleep in shoes', 'shh.'],
+      [7.5, 'yawn', 'never again', 'too loud.'],
+      [9, 'work', 'free', 'hey!'],
+      [17, 'party', 'it is Friday', 'woo!'],
     ],
   },
   {
@@ -116,7 +121,8 @@ export const CAST: readonly Colleague[] = [
     code: 'LIS',
     place: [38.72, -9.14],
     offset: [0, 1],
-    faces: 271,
+    faces: 265,
+    golden: -1.6,
     sits: 'left',
     skin: '#e8b48c',
     shirt: '#f4efe4',
@@ -124,12 +130,12 @@ export const CAST: readonly Colleague[] = [
     trim: '#2f6fed',
     relieved: ['free', 'will reply later'],
     day: [
-      [0, 'asleep', 'fast asleep'],
-      [7, 'yawn', 'one eye open'],
-      [8.5, 'coffee', 'second coffee'],
-      [10, 'work', 'free'],
-      [19, 'yawn', 'done for today'],
-      [22, 'asleep', 'fast asleep'],
+      [0, 'asleep', 'fast asleep', 'no.'],
+      [7, 'yawn', 'one eye open', 'is it Monday?'],
+      [8.5, 'coffee', 'second coffee', 'mm?'],
+      [10, 'work', 'free', 'hey!'],
+      [19, 'yawn', 'done for today', 'I left.'],
+      [22, 'asleep', 'fast asleep', 'no.'],
     ],
   },
   {
@@ -138,6 +144,7 @@ export const CAST: readonly Colleague[] = [
     place: [78.22, 15.65],
     offset: [1, 2],
     faces: 18,
+    golden: 3,
     sits: 'right',
     skin: '#f6d2ba',
     shirt: '#e4572e',
@@ -145,11 +152,11 @@ export const CAST: readonly Colleague[] = [
     trim: '#5b8e7d',
     relieved: ['shades', 'replied at once'],
     day: [
-      [0, 'shades', 'cannot sleep'],
-      [4, 'asleep', 'sleeping in'],
-      [10, 'yawn', 'what day is it?'],
-      [11.5, 'work', 'free'],
-      [20, 'shades', 'still up'],
+      [0, 'shades', 'cannot sleep', 'you too?'],
+      [4, 'asleep', 'sleeping in', 'too bright.'],
+      [10, 'yawn', 'what day is it?', 'what day?'],
+      [11.5, 'work', 'free', 'hey!'],
+      [20, 'shades', 'still up', 'sunny!'],
     ],
   },
   {
@@ -157,7 +164,8 @@ export const CAST: readonly Colleague[] = [
     code: 'NBO',
     place: [-1.29, 36.82],
     offset: [3, 3],
-    faces: 263,
+    faces: 258,
+    golden: 2.4,
     sits: 'left',
     skin: '#8f5c43',
     shirt: '#17a398',
@@ -165,12 +173,12 @@ export const CAST: readonly Colleague[] = [
     trim: '#ff9f1c',
     relieved: ['dog', 'good dog'],
     day: [
-      [0, 'asleep', 'fast asleep'],
-      [6, 'yawn', 'up with the birds'],
-      [7.5, 'work', 'free'],
-      [13, 'dog', 'the dog is free'],
-      [18, 'yawn', 'the dog is tired'],
-      [21, 'asleep', 'fast asleep'],
+      [0, 'asleep', 'fast asleep', 'no.'],
+      [6, 'yawn', 'up with the birds', 'chirp.'],
+      [7.5, 'work', 'free', 'hey!'],
+      [13, 'dog', 'the dog is free', 'woof.'],
+      [18, 'yawn', 'the dog is tired', 'the dog: no.'],
+      [21, 'asleep', 'fast asleep', 'no.'],
     ],
   },
   {
@@ -179,6 +187,7 @@ export const CAST: readonly Colleague[] = [
     place: [27.72, 85.32],
     offset: [5.75, 5.75],
     faces: 95,
+    golden: 0.6,
     sits: 'right',
     skin: '#c68f66',
     shirt: '#a4243b',
@@ -186,12 +195,12 @@ export const CAST: readonly Colleague[] = [
     trim: '#f6ae2d',
     relieved: ['cheers', 'more tea'],
     day: [
-      [0, 'asleep', 'fast asleep'],
-      [5, 'yawn', 'sunrise yoga'],
-      [6.5, 'coffee', 'butter tea'],
-      [9, 'work', 'free'],
-      [18, 'yawn', '15 minutes off'],
-      [20.5, 'asleep', 'fast asleep'],
+      [0, 'asleep', 'fast asleep', 'no.'],
+      [5, 'yawn', 'sunrise yoga', 'ommm.'],
+      [6.5, 'coffee', 'butter tea', 'tea?'],
+      [9, 'work', 'free', 'hey!'],
+      [18, 'yawn', '15 minutes off', '15 past?'],
+      [20.5, 'asleep', 'fast asleep', 'no.'],
     ],
   },
   {
@@ -200,6 +209,7 @@ export const CAST: readonly Colleague[] = [
     place: [35.68, 139.69],
     offset: [9, 9],
     faces: 281,
+    golden: -3.2,
     sits: 'left',
     skin: '#f2cba6',
     shirt: '#6c4ab6',
@@ -207,12 +217,12 @@ export const CAST: readonly Colleague[] = [
     trim: '#f25f5c',
     relieved: ['free', 'can go home'],
     day: [
-      [0, 'asleep', 'ggggggggggggggg'],
-      [7, 'yawn', 'one more dream'],
-      [8.5, 'work', 'free'],
-      [19, 'coffee', 'last train missed'],
-      [21.5, 'yawn', 'typing with one eye'],
-      [23, 'asleep', 'ggggggggggggggg'],
+      [0, 'asleep', 'ggggggggggggggg', 'gggg.'],
+      [7, 'yawn', 'one more dream', 'no, dream.'],
+      [8.5, 'work', 'free', 'hey!'],
+      [19, 'coffee', 'last train missed', 'help.'],
+      [21.5, 'yawn', 'typing with one eye', 'yes. zzz.'],
+      [23, 'asleep', 'ggggggggggggggg', 'gggg.'],
     ],
   },
   {
@@ -220,7 +230,8 @@ export const CAST: readonly Colleague[] = [
     code: 'AKL',
     place: [-36.85, 174.76],
     offset: [13, 12],
-    faces: 31,
+    faces: 21,
+    golden: 2.6,
     sits: 'left',
     skin: '#d9a066',
     shirt: '#2e4057',
@@ -228,13 +239,13 @@ export const CAST: readonly Colleague[] = [
     trim: '#66d7d1',
     relieved: ['cheers', 'back to the weekend'],
     day: [
-      [0, 'coffee', 'it is Saturday here'],
-      [1, 'asleep', 'fast asleep'],
-      [6.5, 'yawn', 'too early'],
-      [8, 'coffee', 'flat white'],
-      [9.5, 'work', 'free'],
-      [17, 'party', 'the weekend is on'],
-      [22.5, 'coffee', 'one last thing'],
+      [0, 'coffee', 'it is Saturday here', 'Saturday.'],
+      [1, 'asleep', 'fast asleep', 'no.'],
+      [6.5, 'yawn', 'too early', 'too early.'],
+      [8, 'coffee', 'flat white', 'flat what?'],
+      [9.5, 'work', 'free', 'hey!'],
+      [17, 'party', 'the weekend is on', 'cheers!'],
+      [22.5, 'coffee', 'one last thing', 'one sec.'],
     ],
   },
 ];

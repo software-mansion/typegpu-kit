@@ -3,6 +3,7 @@
 import { d } from 'typegpu';
 import { describe, expect, it } from 'vitest';
 import { bestOf, CAST, doing, joins, localHour } from '../src/time-zones/cast.ts';
+import { createShow } from '../src/time-zones/show.ts';
 import { seasonOf, sunOver } from '../src/time-zones/sun.ts';
 
 const JUNE = 170;
@@ -41,5 +42,40 @@ describe('time-zones', () => {
     const { hour, count, missing } = bestOf(JUNE);
     expect(count).toBe(CAST.length - 1);
     expect(joins(doing(CAST[missing]!, localHour(CAST[missing]!, hour, JUNE))[1])).toBe(false);
+  });
+
+  it('mails the one who is missing last, in the idle loop', () => {
+    const missing = 3;
+    const show = createShow(
+      CAST.length,
+      { hour: 12, missing },
+      CAST.map(() => 18),
+    );
+    const landed: number[] = [];
+    for (let t = 0; t < 11; t += 1 / 60) {
+      show.update(1 / 60, 1);
+      CAST.forEach((_, i) => {
+        if (show.mailed(i) && !landed.includes(i)) landed.push(i);
+      });
+    }
+    expect(landed).toHaveLength(CAST.length);
+    expect(landed.at(-1)).toBe(missing);
+  });
+
+  it('keeps a letter sent by hand out for seconds, also when the press ends a drag', () => {
+    const show = createShow(
+      CAST.length,
+      { hour: 12, missing: 0 },
+      CAST.map(() => 18),
+    );
+    show.hold();
+    show.send();
+    show.release();
+    let out = 0;
+    for (let t = 0; t < 7; t += 1 / 60) {
+      show.update(1 / 60, 1);
+      if (CAST.every((_, i) => show.mailed(i))) out += 1 / 60;
+    }
+    expect(out).toBeGreaterThan(3);
   });
 });

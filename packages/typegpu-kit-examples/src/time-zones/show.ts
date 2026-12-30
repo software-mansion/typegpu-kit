@@ -5,14 +5,14 @@ import type { Act } from './cast.ts';
 
 /** Seconds into the idle loop when each thing happens. */
 const LOOP = {
-  start: 0.65,
+  start: 0.75,
   swept: 5,
   reach: 5.2,
   tap: 5.8,
   leave: 6.95,
   press: 7.5,
   send: 7.7,
-  back: 11.7,
+  back: 11.3,
   end: 12.6,
 };
 /** Seconds after a touch until the idle loop goes on, and for which a letter sent by hand keeps. */
@@ -20,6 +20,8 @@ const REST = 3.5;
 const KEEP = 6;
 /** Seconds the skies take to part, and to meet again. */
 const PART = { away: 1.9, back: 0.75 };
+/** Seconds the next meeting is announced for. */
+const AGAIN = 2.15;
 /** Where between the shared hour and their own a colleague's letter lands. */
 const LANDS = 0.53;
 
@@ -63,13 +65,17 @@ export function createShow(count: number, best: Best, own: readonly number[]) {
   let pressed = 0;
   /** How far the loop's pointer shows. */
   let ghost = 1;
-  /** Seconds left of being asked, and who was asked last. */
+  /** Seconds left of the next meeting's announcement. */
+  let again = 0;
+  /** Who was asked last. */
   let asked = best.missing;
+  /** Each colleague's seconds left of being asked. */
   const pokes = new Float32Array(count);
 
   const touch = () => {
     rest = REST;
     sent = -1;
+    again = 0;
   };
   /**
    * How far a colleague is on the way to their own hour. They leave one after another, and whoever
@@ -123,7 +129,8 @@ export function createShow(count: number, best: Best, own: readonly number[]) {
     },
     release() {
       held = false;
-      rest = REST;
+      // A tap on the button ends here too, and its letters stay out
+      rest = Math.max(rest, REST);
     },
     /** Slides the hour to `to`, on the same day. */
     seek(to: number) {
@@ -148,6 +155,7 @@ export function createShow(count: number, best: Best, own: readonly number[]) {
     plan(nextBest: Best, nextOwn: readonly number[]) {
       best = nextBest;
       own = nextOwn;
+      asked = best.missing;
     },
 
     get hour() {
@@ -178,7 +186,15 @@ export function createShow(count: number, best: Best, own: readonly number[]) {
       return asked;
     },
     get asking() {
-      return pokes[asked]! > 0 && wayOf(asked) < 0;
+      return pokes[asked]! > 0 && wayOf(asked) <= 0;
+    },
+    /** Whether the next meeting was just called. */
+    get again() {
+      return again > 0;
+    },
+    /** Whether a hand is on the page, or was until a moment ago. */
+    get handled() {
+      return held || rest > 0;
     },
     /** How far the letters are out, from 0 to 1. */
     get apart() {
@@ -193,7 +209,8 @@ export function createShow(count: number, best: Best, own: readonly number[]) {
     actOf(i: number, planned: Act, relieved: Act): Act {
       if (wayOf(i) > LANDS) return relieved;
       if (pokes[i]! <= 0 || planned === 'dog') return planned;
-      return planned === 'asleep' ? 'yawn' : 'party';
+      if (planned === 'asleep' || planned === 'yawn') return 'yawn';
+      return planned === 'coffee' ? 'cheers' : planned === 'shades' ? 'shades' : 'party';
     },
 
     update(dt: number, pace: number) {
@@ -212,6 +229,7 @@ export function createShow(count: number, best: Best, own: readonly number[]) {
       const step = idle ? dt * pace : dt;
       ghost += ((idle && pace > 0 ? 1 : 0) - ghost) * (1 - Math.exp(-dt * 9));
       pressed += ((down ? 1 : 0) - pressed) * (1 - Math.exp(-dt * 30));
+      again = leaving && !letter ? AGAIN : Math.max(0, again - step);
       leaving = letter;
       apart = between(apart + (letter ? step / PART.away : -step / PART.back));
     },

@@ -42,7 +42,7 @@ export function createSound() {
   return {
     /** Starts on the first touch, as browsers ask, where there is audio at all. */
     start() {
-      if (typeof AudioContext === 'undefined') return;
+      if (!on || typeof AudioContext === 'undefined') return;
       if (!context) {
         context = new AudioContext();
         const limiter = context.createDynamicsCompressor();

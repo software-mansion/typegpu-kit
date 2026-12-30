@@ -106,7 +106,7 @@ export function createPage(root: Scope, tables: Tables) {
       const slotAt = share * SLOTS;
       const slot = d.u32(std.min(slotAt, SLOTS - 1));
       const free = (own.free[std.intdiv(slot, 32)] >>> (slot % 32)) & 1;
-      const high = std.select(pitch * 0.17, pitch * 0.45, free === 1);
+      const high = std.select(pitch * 0.17, pitch * 0.41, free === 1);
       const y = at.y + bar.w - (line + 0.5) * pitch;
       const band = std.max(std.abs(y) - high, std.abs(at.x) - bar.z);
       let alpha = std.saturate(0.5 - band);

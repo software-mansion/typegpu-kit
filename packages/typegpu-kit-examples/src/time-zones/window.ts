@@ -195,15 +195,18 @@ export function createWindows(root: Scope, options: WindowOptions) {
       const wrapped = around - 360 * std.floor(around / 360 + 0.5);
 
       // The colleague. Rays start in front of the desk's edge and end behind it
-      const origin = EYE + d.vec3f(pane.side, 0, 0);
+      // Whoever lies down in a narrow window moves over for the nightcap
+      const aslant = (d.f32(vertex.row & 1) * -2 + 1) * 0.26 * (1 - roomy.$);
+      const seat = pane.side + pane.asleep * aslant;
+      const origin = EYE + d.vec3f(seat, 0, 0);
       const ray = std.normalize(d.vec3f(at, 0) - origin);
       const last = (EYE.z + 1.15) / -ray.z;
       let t = (EYE.z - 1) / -ray.z;
       let made = d.f32(-1);
-      const shift = d.vec3f(pane.side, 0, 0);
+      const shift = d.vec3f(seat, 0, 0);
       const plate = vertex.at.y - (pane.rect.w - pane.plate);
       // Above the desk, nothing stands left of an arm or right of the lamp
-      const aside = at.x - pane.side;
+      const aside = at.x - seat;
       const empty = plate > 1 || (at.y > 0.3 && (aside < -1.5 || aside > 1.85));
       for (let i = 0; i < STEPS; i++) {
         if (empty) {
@@ -224,7 +227,7 @@ export function createWindows(root: Scope, options: WindowOptions) {
       let color = d.vec3f();
       // Deeper as the sun gets low, so its disc stands out
       const golden = falling(1, 14, pane.sun.x) * std.smoothstep(-5, 2, pane.sun.x);
-      const bright = vertex.exposure * (1 - 0.4 * golden);
+      const bright = vertex.exposure * (1 - 0.24 * golden);
       const night = falling(-5, 1.5, pane.sun.x);
       const glare = std.max(std.max(vertex.sun.x, vertex.sun.y), vertex.sun.z);
       const behind = std.cos(pane.sun.y * DEGREE);
@@ -350,7 +353,7 @@ export function createWindows(root: Scope, options: WindowOptions) {
         color = d.vec3f(body);
       }
       // The bulb's bloom
-      const bulb = std.length(at - d.vec2f(LAMP.x + pane.side, LAMP.y + 0.02));
+      const bulb = std.length(at - d.vec2f(LAMP.x + seat, LAMP.y + 0.02));
       color += warm * lamp * roomy.$ * (0.05 / (bulb * bulb * 6 + 0.14)) * 0.55;
 
       // A little more colour than the eye would see, as film gives
@@ -376,8 +379,12 @@ export function createWindows(root: Scope, options: WindowOptions) {
       }
 
       // The caption plate on the front of the desk
-      shown = std.mix(shown, std.mix(no, yes, pane.joins), std.saturate(plate + 0.5));
-      shown = std.mix(shown, paper, pane.dim * 0.55);
+      shown = std.mix(
+        shown,
+        std.mix(no, yes, std.smoothstep(0.38, 0.62, pane.joins)),
+        std.saturate(plate + 0.5),
+      );
+      shown = std.mix(shown, paper, pane.dim * 0.38);
       const corner = std.min(pane.rect.w, pane.rect.z) * 0.12;
       const edge = sdRoundedBox2d(vertex.at, pane.rect.zw, corner);
       return (

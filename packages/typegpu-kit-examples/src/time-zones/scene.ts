@@ -94,12 +94,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   /** Each city's hour UTC when the sun hangs low in its own window. */
   const golden = () =>
-    CAST.map(({ faces }, i) => {
+    CAST.map(({ faces, golden: aim }, i) => {
       let best = 12;
       let least = Infinity;
       for (let hour = 0; hour < 24; hour += 1 / 12) {
         const sun = sunOver(places[i]!, hour, sunny);
-        const cost = Math.abs(sun.x - 2.6) + Math.max(0, Math.abs(turnTo(sun.y, faces)) - 50);
+        const cost = Math.abs(sun.x - aim) + Math.max(0, Math.abs(turnTo(sun.y, faces)) - 50);
         if (cost < least) [best, least] = [hour, cost];
       }
       return best;
@@ -240,14 +240,28 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   /** The speech bubble's size, from 0 to 1, and its place beside the head of whoever was asked. */
   const pop = clock.spring({ stiffness: 420, damping: 20, value: 0 });
-  const bubbleAt = () => {
+  const bubbleAt = (says: string) => {
     const { x, y, width, side, unit } = stage.panes[show.asked]!;
     const { scale, wide } = stage;
     const way = side > 0 ? -1 : 1;
-    const room = wide ? 1.28 : 0.42;
+    const em = Math.min(
+      (wide ? 34 : 22) * scale,
+      (width * (wide ? 0.42 : 0.72)) / (says.length * 0.5),
+    );
+    const half = [
+      says.length * em * 0.27 + (wide ? 18 : 11) * scale,
+      (wide ? 27 : 17) * scale,
+    ] as const;
+    // It grows away from the face, as far as the window goes
+    const near = x + width / 2 + side * unit + way * ((wide ? 0.62 : 0) * unit + half[0]);
+    const room = half[0] + 5 * scale;
     return {
-      at: [x + width / 2 + side * unit + way * room * unit, y + (wide ? 48 : 26) * scale] as const,
-      half: [(wide ? 44 : 27) * scale, (wide ? 27 : 17) * scale] as const,
+      at: [
+        Math.min(Math.max(near, x + room), x + width - room),
+        y + (wide ? 48 : 26) * scale,
+      ] as const,
+      em,
+      half,
       tail: -way,
     };
   };
@@ -280,7 +294,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         const free = mailed || joins(planned);
         if (free) count++;
         if (mailed) answered++;
-        if (counted >= 0 && free !== (joining[i] === 1) && !mailed) sound.turn(i, free);
+        if (counted >= 0 && free !== (joining[i] === 1) && !mailed && show.handled)
+          sound.turn(i, free);
         joining[i] = free ? 1 : 0;
         roles[i] = { act, night: Math.min(1, Math.max(0, (3 - sun.x) / 8)) };
         joined[i]! += ((free ? 1 : 0) - joined[i]!) * soft;
@@ -301,10 +316,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       acting.update(roles, frame.time, dt);
       pop.step(show.asking ? 1 : 0, dt);
       const size = Math.max(0, pop.value);
-      const { at, half, tail } = bubbleAt();
-      const refused = !joins(
-        doing(CAST[show.asked]!, localHour(CAST[show.asked]!, show.hour, values.day))[1],
-      );
+      const asked = CAST[show.asked]!;
+      const answer = doing(asked, localHour(asked, show.hour, values.day))[3];
+      const { at, em, half, tail } = bubbleAt(answer);
       panes.write(
         stage.panes.map((pane, i) => ({
           rect: d.vec4f(
@@ -343,13 +357,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
       if (count !== counted) {
         if (counted >= 0) bounce.velocity = happy ? 5 : 1.6;
-        if (happy) sound.chord();
+        if (happy && show.handled) sound.chord();
         counted = count;
       }
       bounce.step(1, dt);
       const hour = show.hour;
       labels.update(stage, {
-        title: happy ? 'This could have been an email' : 'Find a time that works for everyone',
+        title: happy
+          ? 'This could have been an email'
+          : show.again
+            ? 'Quick sync to discuss the email?'
+            : 'Find a time that works for everyone',
         count: String(count),
         note: happy
           ? stage.wide
@@ -366,7 +384,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         head: hour / 24,
         pressed: show.pressed,
         sent: happy,
-        bubble: { says: refused ? 'no.' : 'hey!', at, size },
+        bubble: { says: answer, at, em: em * size },
       });
 
       if (stale) {

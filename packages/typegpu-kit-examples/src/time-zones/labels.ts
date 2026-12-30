@@ -48,11 +48,11 @@ export interface Words {
   readonly head: number;
   readonly pressed: number;
   readonly sent: boolean;
-  /** What the speech bubble says, its middle in pixels and its size against its largest. */
+  /** What the speech bubble says, its middle and its letters' size in pixels. */
   readonly bubble: {
     readonly says: string;
     readonly at: readonly [x: number, y: number];
-    readonly size: number;
+    readonly em: number;
   };
 }
 
@@ -96,12 +96,20 @@ export function createLabels(root: Scope, baked: text.Baked) {
       const s = (n: number) => n * scale;
       const tint: Color = [...words.tint, 1];
       const left = { align: 'left', baseline: 'cap' } as const;
+      // The headline answers the count's bounce, and breaks its lines as before
+      const grown = 1 + (words.bounce - 1) * 0.3;
       put(
         own('title'),
         words.title,
         [title.x, title.y],
-        { ...left, em: title.em, wrap: title.wrap, leading: 1.04, tracking: -0.03 },
-        DARK,
+        {
+          ...left,
+          em: title.em * grown,
+          wrap: title.wrap * grown,
+          leading: 1.04,
+          tracking: -0.03,
+        },
+        tint,
       );
       put(
         own('count'),
@@ -134,10 +142,10 @@ export function createLabels(root: Scope, baked: text.Baked) {
       const { bubble } = words;
       put(
         own('bubble'),
-        bubble.size > 0.05 ? bubble.says : '',
+        bubble.em > 1 ? bubble.says : '',
         bubble.at,
         {
-          em: s(wide ? 34 : 22) * Math.max(0.05, bubble.size),
+          em: Math.max(1, bubble.em),
           align: 'center',
           baseline: 'middle',
         },
@@ -190,7 +198,7 @@ export function createLabels(root: Scope, baked: text.Baked) {
           label + 2,
           wide ? city : code,
           [bar.x - s(wide ? 10 : 4), bar.y + ((i + 0.5) / CAST.length) * bar.height],
-          { em: s(wide ? 11 : 8.5), align: 'right', baseline: 'middle' },
+          { em: s(wide ? 10.5 : 8.5), align: 'right', baseline: 'middle' },
           [...INK, 0.75],
         );
       });

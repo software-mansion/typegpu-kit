@@ -41,7 +41,7 @@ export function stageOf(width: number, height: number): Stage {
   const s = (n: number) => n * scale;
   const margin = s(wide ? 28 : 14);
   const column = wide ? s(236) : 0;
-  const barHeight = s(wide ? 92 : 84);
+  const barHeight = s(wide ? 98 : 86);
   const bar: Box = {
     x: margin + s(wide ? 82 : 26),
     y: height - margin - barHeight - s(wide ? 2 : 4),
@@ -55,7 +55,7 @@ export function stageOf(width: number, height: number): Stage {
   const down = (bar.y - s(wide ? 30 : 34) - top - gap * 2) / 3;
   const plate = s(wide ? 32 : 36);
   // The person fits the pane whichever way it is short
-  const unit = Math.min(down / VIEW.tall, across / 2.05);
+  const unit = Math.min(down / VIEW.tall, across / 2.2);
   // A narrow pane has no room beside its person
   const lean = across > unit * 3.2 ? Math.min(0.62, (across / unit / 2) * 0.27) : 0.1;
   const panes = Array.from({ length: COUNT }, (_, i) => ({
