@@ -22,7 +22,7 @@ it('sends each letter to one cell at most, and none of a word still to be found'
   // A whale that rolls, and a cat over it
   for (let i = 0; i < 40; i++) {
     const body = { scale: 4, time: 0, reach: 9, heart: [0, 0] as const };
-    figures.figures.write([
+    figures.poses.write([
       { ...body, origin: [0, 0, 6], roll: i * 0.05, a: [0, 0.2, 0, 0], b: [0, 0, 0, 0] },
       { ...body, origin: [2, 0, 6], roll: 0, a: [0, 0, i * 0.1, 0], b: [0, 0, 0, 0] },
     ]);

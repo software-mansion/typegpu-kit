@@ -7,6 +7,7 @@ import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { acrossOf, CELL_EM, COLUMNS, ROWS, upOf, type FiguresOf } from './figures.ts';
 import { LETTERS, LOOSE } from './layout.ts';
 import type { Matching } from './matching.ts';
+import { RED } from './ink.ts';
 import { INK, PAPER, SUN, type Sheet } from './sheet.ts';
 import { TOWARD } from './stage.ts';
 
@@ -36,6 +37,8 @@ const Moving = d.struct({
   pale: d.f32,
   /** How much of a burst it still feels, which keeps its home from pulling it. */
   wild: d.f32,
+  /** How far the pen's red has run into it, once its word is found. */
+  red: d.f32,
 });
 
 const Clock = d.struct({
@@ -60,6 +63,7 @@ const Vertex = d.struct({
   wet: d.f32,
   away: d.f32,
   pale: d.f32,
+  red: d.f32,
   soft: d.f32,
   /** How much of its shadow it casts: strays cast little. */
   heavy: d.f32,
@@ -108,7 +112,7 @@ export function createLetters(
     let rate = d.f32(FLIGHT.home);
     if (held > 0) {
       const cell = cells.$[held - 1];
-      const roll = figures.figures.$[std.intdiv(held - 1, COLUMNS * ROWS)].roll;
+      const roll = figures.poses.$[std.intdiv(held - 1, COLUMNS * ROWS)].roll;
       goal = d.vec3f(cell.at);
       const slope = std.clamp(cell.slope, d.vec2f(-1), d.vec2f(1)) * 0.4;
       right = std.normalize(acrossOf(roll) + toward * slope.x);
@@ -150,7 +154,7 @@ export function createLetters(
         own.velocity +=
           d.vec3f(std.cos(angle), std.sin(angle), 0) * (1 + 3 * other) + d.vec3f(0, 0, 5 * other);
       }
-      if (own.was === 0) own.wet = 1;
+      if (held > 0 && own.was === 0) own.wet = 1;
       own.was = held;
     }
     if (tick.$.burst > 0 && print.kind === LOOSE) {
@@ -209,13 +213,13 @@ export function createLetters(
     own.lift = std.max(here.z - sheet.at(here.xy).x, 0);
     own.away = std.select(d.f32(0), d.f32(1), held > 0 || far > 0.01 || hop > 0.01);
     own.wet = std.select(std.max(own.wet - dt * 0.35, 0), std.max(own.wet, 1), own.away > 0.5);
-    // Letters of words still to be found stay as black as they were
     const paling = std.select(
       d.f32(0),
       tick.$.busy * 0.62,
-      print.kind === LOOSE && print.kept === 0 && held === 0,
+      print.kind === LOOSE && held === 0 && print.found === 0,
     );
     own.pale += (paling - own.pale) * (1 - std.exp(-dt * 3.5));
+    own.red += (d.f32(print.found) - own.red) * (1 - std.exp(-dt * 6));
     moving.$[gid.x] = Moving(own);
   });
   const flying = root.createComputePipeline({ compute: fly });
@@ -232,7 +236,7 @@ export function createLetters(
     let soft = d.f32(0);
     if (shadow) {
       const drop = std.max(letter.lift, 0);
-      const wide = 1 + std.min(drop * 0.45, 1.3);
+      const wide = 1 + std.min(drop * 0.7, 2.2);
       world += (letter.right * flat.x + letter.up * flat.y) * letter.em * (wide - 1);
       const across = world.xy - (SUN.xy / SUN.z) * std.max(world.z - sheet.at(world.xy).x, 0);
       world = d.vec3f(across, sheet.at(across).x);
@@ -248,6 +252,7 @@ export function createLetters(
       wet: letter.wet,
       away: letter.away,
       pale: letter.pale,
+      red: letter.red,
       heavy: std.select(d.f32(0.35), d.f32(1), letter.was > 0),
       soft,
       local: t * 2 - 1,
@@ -280,8 +285,8 @@ export function createLetters(
     const round = std.smoothstep(0.1, 0.01, edge);
     const gleam =
       std.pow(std.saturate(std.dot(slope / 0.06, d.vec2f(0.6, 0.8))), 3) * round * vertex.wet;
-    const color =
-      std.mix(INK, d.vec3f(0.02, 0.018, 0.03), vertex.wet) + d.vec3f(0.36, 0.36, 0.42) * gleam;
+    const black = std.mix(INK, d.vec3f(0.02, 0.018, 0.03), vertex.wet);
+    const color = std.mix(black, RED, vertex.red) + d.vec3f(0.36, 0.36, 0.42) * gleam;
     const alpha = cover * std.mix(worn, 1, vertex.wet) * (1 - vertex.pale);
     // A sliver of bare paper keeps letters in the air apart from what is behind them
     const trap = std.saturate((edge + 0.06) / pixel + 0.5) * vertex.away * 0.55;
@@ -320,7 +325,7 @@ export function createLetters(
       // The sun is as wide as a thumb: a letter near the paper casts itself, a high one a soft spot
       const blur = 0.03 + vertex.soft * 0.11;
       const sharp = std.smoothstep(-blur, blur, edgeAt(vertex.uv));
-      const spot = std.smoothstep(1, 0, std.length(vertex.local)) * 0.42;
+      const spot = std.smoothstep(1, 0, std.length(vertex.local)) * 0.3;
       const high = std.smoothstep(0.25, 0.95, vertex.soft);
       const dark = (0.62 * std.smoothstep(0, 0.12, vertex.soft)) / (1 + vertex.soft * 0.3);
       const alpha = std.mix(sharp, spot, high) * dark * vertex.heavy;

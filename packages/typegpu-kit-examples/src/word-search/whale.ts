@@ -2,23 +2,36 @@
 
 import { opSmoothUnion } from '@typegpu/sdf';
 import { d, std, tgpu } from 'typegpu';
-import { pose, type Creature } from './figures.ts';
+import { pose, type Creature, type Pose } from './figures.ts';
 import { blob, capsule, spun, turnY } from './shapes.ts';
 
 const [BODY, FIN, EYE, WATER] = [0, 1, 2, 3];
 const DROPS = 10;
 
-// a: how it is yawed, bent, how its flukes beat, and how it is rolled about its own length
-// b: how its arms swing, and how hard it blows
+/** How a whale holds itself, as `field` reads it. */
+export const whalePose = (held: {
+  yaw: number;
+  bend: number;
+  /** How its flukes beat, and its arms swing. */
+  beat: number;
+  arms: number;
+  /** How it is rolled about its own length. */
+  roll: number;
+  /** How hard it blows. */
+  blow?: number;
+}): Pose => ({
+  a: [held.yaw, held.bend, held.beat, held.roll],
+  b: [held.arms, held.blow ?? 0, 0, 0],
+});
 
 /** A point turned and straightened into the whale's own frame. */
 const own = (p: d.v3f) => {
   'use gpu';
-  const pose4 = pose.$.a;
-  const q = turnY(p, pose4.x);
+  const held = pose.$.a;
+  const q = turnY(p, held.x);
   // Its spine is an arc: far along it, the body falls away
-  q.y += pose4.y * q.x * q.x;
-  const rolled = spun(q.yz, pose4.w);
+  q.y += held.y * q.x * q.x;
+  const rolled = spun(q.yz, held.w);
   return d.vec3f(q.x, rolled);
 };
 
@@ -71,12 +84,15 @@ const field = (p: d.v3f) => {
     std.select(d.f32(BODY), d.f32(FIN), fins < body),
   );
   if (pose.$.b.y > 0) {
-    let spout = d.f32(10);
+    // A column that breaks into drops at its top
+    const blow = d.vec3f(0.3, 0.3, 0.05);
+    const crown = blow + d.vec3f(0, 0.72 * pose.$.b.y, 0);
+    let spout = capsule(p, blow, crown, 0.035, 0.075);
     for (const i of tgpu.unroll(std.range(DROPS))) {
       const age = std.fract(pose.$.time * 0.95 + d.f32(i) / DROPS);
-      const out = std.sin(d.f32(i) * 2.4) * 0.3 * age * age;
+      const out = std.sin(d.f32(i) * 2.4) * 0.5 * age * age;
       const at = d.vec3f(0.3 + out, 0.3 + 1.5 * age - 0.75 * age * age, 0.05);
-      spout = std.min(spout, std.length(p - at) - (0.035 + 0.035 * age) * pose.$.b.y);
+      spout = std.min(spout, std.length(p - at) - (0.045 + 0.045 * age) * pose.$.b.y);
     }
     if (spout < near.x) near = d.vec2f(spout, WATER);
   }
@@ -103,7 +119,7 @@ const ink = (p: d.v3f, _normal: d.v3f, part: number) => {
   const pleat = std.smoothstep(0.2, 0.6, std.sin(around)) * std.smoothstep(-0.2, 0, q.x);
   const mouth = std.smoothstep(0.024, 0.012, std.abs(q.y - jaw)) * std.smoothstep(0.3, 0.42, q.x);
   const patch = std.smoothstep(0.16, 0.145, std.length(q.xy - d.vec2f(0.49, 0)));
-  let dark = std.mix(0.85, pleat * 0.8, belly);
+  let dark = std.mix(0.85, 0.26 + pleat * 0.56, belly);
   dark = std.mix(dark, 0, patch);
   return std.max(dark, mouth);
 };

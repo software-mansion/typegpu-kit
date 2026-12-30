@@ -233,6 +233,7 @@ const LETTERS: Readonly<Record<string, readonly [number, Shape]>> = {
     ),
   ],
   '.': [0.24, ellipse(0.12, 0.11, 0.12, 0.12)],
+  ':': [0.24, any(ellipse(0.12, 0.11, 0.12, 0.12), ellipse(0.12, 0.52, 0.12, 0.12))],
   ',': [
     0.26,
     any(

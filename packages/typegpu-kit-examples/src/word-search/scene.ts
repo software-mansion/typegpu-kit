@@ -18,7 +18,11 @@ import { createStage } from './stage.ts';
 /** Texels of the atlas a letter's distances reach across. */
 const RANGE = 16;
 
-/** A word search whose words come true, made of nothing but the page's own letters. */
+/**
+ * A word search whose words come true, made of nothing but the page's own letters. `figures.ts`
+ * works out how much ink each part of a figure wants, `matching.ts` finds the letters whose shapes
+ * give it, and `letters.ts` flies them there. The rest is the puzzle, its paper and its pen.
+ */
 export async function createScene(root: Scope, surface: Surface) {
   const values = { contrast: 1, bold: 1, sound: true };
 
@@ -123,7 +127,7 @@ export async function createScene(root: Scope, surface: Surface) {
       stage.update(dt);
       const [x, y, z] = director.hand.tip;
       pen.pose.write({ tip: d.vec3f(x, y, z), size: 1, way: d.vec3f(...way), shown: 1 });
-      figures.figures.write(troupe.bodies);
+      figures.poses.write(troupe.bodies);
 
       const under = frame.encoder.beginComputePass();
       troupe.pushed(sheet.step(under, dt, troupe.pushes()));

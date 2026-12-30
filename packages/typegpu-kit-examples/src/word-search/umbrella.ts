@@ -1,12 +1,19 @@
 // UMBRELLA: eight gores that pop open against a shower
 
 import { d, std } from 'typegpu';
-import { pose, type Creature } from './figures.ts';
+import { pose, type Creature, type Pose } from './figures.ts';
 import { capsule, turnX, turnY, turnZ } from './shapes.ts';
 
 const [CLOTH, WOOD, RAIN] = [0, 1, 2];
 
-// a: how far it is open, how it is spun, how it leans sideways and how hard it rains
+/** How an umbrella is held, as `field` reads it. */
+export const umbrellaPose = (held: {
+  open: number;
+  spin: number;
+  lean: number;
+  /** How hard it rains on it. */
+  rain: number;
+}): Pose => ({ a: [held.open, held.spin, held.lean, held.rain], b: [0, 0, 0, 0] });
 
 const own = (p: d.v3f) => {
   'use gpu';
@@ -45,21 +52,21 @@ const field = (p: d.v3f) => {
   const rain = pose.$.a.w;
   if (rain > 0) {
     const fall = d.vec2f(p.x + p.y * 0.12, p.y + pose.$.time * 2.6);
-    const lattice = d.vec2f(0.29, 0.62);
+    const lattice = d.vec2f(0.34, 0.7);
     const column = std.floor(fall.x / lattice.x);
     const shifted = d.vec2f(fall.x, fall.y + std.fract(column * 0.618) * lattice.y * 3);
     const local = shifted - (std.floor(shifted / lattice) + 0.5) * lattice;
     const drop = capsule(
       d.vec3f(local, p.z),
-      d.vec3f(0, 0.09, 0),
-      d.vec3f(0, -0.08, 0),
-      0.006,
-      0.034 * rain,
+      d.vec3f(0, 0.13, 0),
+      d.vec3f(0, -0.09, 0),
+      0.012,
+      0.05 * rain,
     );
     // Nothing falls through the cloth
     const dry = std.abs(p.x - std.sin(pose.$.a.z) * -0.4) - wide * 0.98;
     const shelter = std.max(-dry, p.y - 0.42);
-    const wet = std.max(drop, std.min(shelter * 0.8, 0.4) - 0.0);
+    const wet = std.max(drop, std.min(shelter * 0.8, 0.4));
     const kept = std.select(drop, wet, p.y < 0.42 && dry < 0);
     if (kept < near.x) near = d.vec2f(std.max(kept, std.length(p.xy) - 1.4), RAIN);
   }

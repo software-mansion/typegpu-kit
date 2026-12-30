@@ -2,7 +2,7 @@
 
 import { opSmoothUnion } from '@typegpu/sdf';
 import { d, std } from 'typegpu';
-import { pose, type Creature } from './figures.ts';
+import { pose, type Creature, type Pose } from './figures.ts';
 import { blob, capsule, turnX, turnY, turnZ } from './shapes.ts';
 
 const [FUR, EYE, NOSE] = [0, 1, 2];
@@ -10,17 +10,29 @@ const HEAD = d.vec3f(0, 0.38, 0.2);
 /** How much bigger its head is than a cat's, for the face to be read in letters. */
 const BIG = 1.36;
 
-// a: where it looks across and up, how its tail swings, and how far its eyes are shut
-// b: where its raised paw is, across and up, how far it is raised, and how low it crouches
+/** How a cat holds itself, as `field` reads it. */
+export const catPose = (held: {
+  /** Where it looks, across and up. */
+  look: readonly [number, number];
+  tail: number;
+  /** Where its paw goes, across and up, and how far it is raised. */
+  paw: readonly [number, number];
+  raised: number;
+  /** How low its head is. */
+  crouch: number;
+}): Pose => ({
+  a: [...held.look, held.tail, 0],
+  b: [...held.paw, held.raised, held.crouch],
+});
 
 /** A point in the frame of its head, which turns to look. */
 const inHead = (p: d.v3f) => {
   'use gpu';
   const look = pose.$.a.xy;
-  let q = p - HEAD - d.vec3f(look.x * 0.09, look.y * 0.05 - pose.$.b.w * 0.16, 0);
-  q = turnZ(q, look.x * 0.16);
-  q = turnY(q, look.x * 0.62);
-  return turnX(q, look.y * 0.5) / BIG;
+  let q = p - HEAD - d.vec3f(look.x * 0.05, look.y * 0.03 - pose.$.b.w * 0.07, 0);
+  q = turnZ(q, look.x * 0.1);
+  q = turnY(q, look.x * 0.34);
+  return turnX(q, look.y * 0.35) / BIG;
 };
 
 const field = (p: d.v3f) => {
@@ -85,9 +97,9 @@ const field = (p: d.v3f) => {
   );
   head = opSmoothUnion(head, ear * 0.8, 0.03);
   let near = d.vec2f(opSmoothUnion(body, head * BIG, 0.05), FUR);
-  const eye = std.length(half - d.vec3f(0.158, 0.05, 0.15)) * BIG - 0.128 * BIG;
+  const eye = std.length(half - d.vec3f(0.16, 0.05, 0.14)) * BIG - 0.148 * BIG;
   if (eye < near.x) near = d.vec2f(eye, EYE);
-  const nose = blob(q - d.vec3f(0, -0.055, 0.305), d.vec3f(0.05, 0.034, 0.03)) * BIG;
+  const nose = blob(q - d.vec3f(0, -0.055, 0.3), d.vec3f(0.062, 0.044, 0.04)) * BIG;
   if (nose < near.x) near = d.vec2f(nose, NOSE);
   return near;
 };
@@ -100,11 +112,10 @@ const ink = (p: d.v3f, _normal: d.v3f, part: number) => {
   if (part > 0.5) {
     // Round pupils, wide with interest, that slide toward what it watches
     const side = std.sign(q.x);
-    const from = q.xy - d.vec2f(0.158 * side, 0.05) - pose.$.a.xy * d.vec2f(0.03, 0.032);
-    const pupil = std.smoothstep(0.092, 0.08, std.length(from * d.vec2f(1.1, 0.92)));
-    const glint = std.smoothstep(0.03, 0.02, std.length(from - d.vec2f(-0.034, 0.038)));
-    const lid = std.smoothstep(-0.02, 0.01, q.y - 0.05 - std.mix(0.13, -0.13, pose.$.a.w));
-    return std.max(pupil * (1 - glint), lid);
+    const from = q.xy - d.vec2f(0.162 * side, 0.05) - pose.$.a.xy * d.vec2f(0.026, 0.026);
+    const pupil = std.smoothstep(0.074, 0.064, std.length(from * d.vec2f(1.12, 0.9)));
+    const glint = std.smoothstep(0.022, 0.014, std.length(from - d.vec2f(-0.03, 0.034)));
+    return pupil * (1 - glint);
   }
   let dark = d.f32(0.88);
   if (q.y > -0.29 && std.length(q) < 0.6) {

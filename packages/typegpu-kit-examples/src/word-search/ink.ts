@@ -176,7 +176,7 @@ export function createInk(root: TgpuRoot, sheet: Sheet, count: number) {
       state.alpha = alpha;
     },
 
-    write() {
+    flush() {
       marks.write(states);
     },
   };

@@ -2,13 +2,17 @@
 
 import { opSmoothUnion } from '@typegpu/sdf';
 import { d, std, tgpu } from 'typegpu';
-import { pose, type Creature } from './figures.ts';
+import { pose, type Creature, type Pose } from './figures.ts';
 import { blob, capsule, spun, turnX } from './shapes.ts';
 import { LEAN } from './stage.ts';
 
 const [BODY, LEG, EYE] = [0, 1, 2];
 
-// a: how far it has walked, in strides, how high it stands, and how it turns its eyes
+/** How a spider holds itself, as `field` reads it. */
+export const spiderPose = (held: { strides: number; stand: number }): Pose => ({
+  a: [held.strides, held.stand, 0, 0],
+  b: [0, 0, 0, 0],
+});
 
 /** Where each pair of legs is planted, and its knee, from the middle of the thorax. */
 const FEET = tgpu.const(d.arrayOf(d.vec2f, 4), [

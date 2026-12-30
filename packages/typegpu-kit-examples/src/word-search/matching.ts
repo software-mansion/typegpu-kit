@@ -4,7 +4,7 @@
 import { randf } from '@typegpu/noise';
 import type { Font, text } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import { Cell, CELL, CELL_EM, CELLS, COLUMNS, ROWS, SLOTS, type FiguresOf } from './figures.ts';
+import { Cell, CELL, CELL_EM, CELLS, COLUMNS, ROWS, type FiguresOf } from './figures.ts';
 import { ALPHABET, CHARACTERS } from './letterforms.ts';
 import { LETTERS, LOOSE, type Page } from './layout.ts';
 
@@ -30,6 +30,8 @@ export const Printed = d.struct({
   kept: d.u32,
   /** Its place in the word found last, from 1, or 0. */
   turn: d.u32,
+  /** 1 once its word is found: it is red from then on. */
+  found: d.u32,
 });
 
 /** A letter's outline in the atlas, in em from its middle, and its ink in each region of a cell. */
@@ -213,9 +215,15 @@ export function createMatching(
     if (letter >= LETTERS || post.$[letter] !== 0) return;
     const print = Printed(printed.$[letter]);
     if (print.kind !== LOOSE || print.kept === 1) return;
-    const figure = figures.figures.$[std.intdiv(gid.x, COLUMNS * ROWS)];
+    const figure = figures.poses.$[std.intdiv(gid.x, COLUMNS * ROWS)];
     // Outlines wait for a letter that fits, bulk takes most
     randf.seed2(d.vec2f(d.f32(gid.x), turn.$.x + d.f32(layout.$.round)));
+    // The word's own letters always go, into the thick of it
+    if (print.turn > 0 && cell.want > 0.3) {
+      holder.$[gid.x] = letter + 1;
+      post.$[letter] = gid.x + 1;
+      return;
+    }
     // The nearest answer first, so the page empties outward from the word
     const far = std.distance(print.at, figure.heart) / figure.reach;
     if (randf.sample() > std.exp(-far * far * far)) return;
@@ -281,7 +289,6 @@ export function createMatching(
     printed,
     post,
     holder,
-    slots: SLOTS,
 
     /** Sets where letters live, and which may leave. */
     print(page: Page, found: readonly boolean[], latest = -1) {
@@ -289,7 +296,15 @@ export function createMatching(
         Array.from({ length: LETTERS }, (_, i) => {
           const letter = page.letters[i];
           if (!letter)
-            return { at: d.vec2f(), em: 0, glyph: CHARACTERS.length, kind: 0, kept: 1, turn: 0 };
+            return {
+              at: d.vec2f(),
+              em: 0,
+              glyph: CHARACTERS.length,
+              kind: 0,
+              kept: 1,
+              turn: 0,
+              found: 0,
+            };
           return {
             at: d.vec2f(letter.x, letter.y),
             em: letter.em,
@@ -297,6 +312,7 @@ export function createMatching(
             kind: letter.kind,
             kept: letter.word >= 0 && !found[letter.word] ? 1 : 0,
             turn: letter.word === latest ? letter.turn : 0,
+            found: found[letter.word] ? 1 : 0,
           };
         }),
       );

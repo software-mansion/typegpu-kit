@@ -36,7 +36,7 @@ export const Figure = d.struct({
   /** How far from `heart` letters answer its call, and 0 when it has gone. */
   reach: d.f32,
   heart: d.vec2f,
-  /** What moves in it: each field says. */
+  /** What moves in it, from the `Pose` of its creature. */
   a: d.vec4f,
   b: d.vec4f,
 });
@@ -44,6 +44,12 @@ export const Figures = d.arrayOf(Figure, SLOTS);
 
 /** The figure a ray is cast for. */
 export const pose = tgpu.privateVar(Figure);
+
+/** Numbers a creature's field reads as it likes: each creature makes its own from named ones. */
+export interface Pose {
+  a: [number, number, number, number];
+  b: [number, number, number, number];
+}
 
 export interface Creature {
   /** The distance to it from a local point, and which part is nearest. */
@@ -99,7 +105,7 @@ export function createFigures(
   sheet: Sheet,
   creatures: Readonly<Record<string, Creature>>,
 ) {
-  const figures = root.createUniform(Figures);
+  const poses = root.createUniform(Figures);
   const look = root.createUniform(Look, { contrast: 1 });
   const cast = root
     .createTexture({ size: [WIDTH, HEIGHT * SLOTS], format: 'rgba16float' })
@@ -134,7 +140,7 @@ export function createFigures(
       out: d.vec4f,
     })(({ uv, slot }) => {
       'use gpu';
-      pose.$ = Figure(figures.$[slot]);
+      pose.$ = Figure(poses.$[slot]);
       const roll = pose.$.roll;
       const scale = pose.$.scale;
       const flat = (uv - 0.5) * d.vec2f(1, -1) * CELL * d.vec2f(COLUMNS, ROWS);
@@ -239,7 +245,7 @@ export function createFigures(
     const slot = std.intdiv(gid.y, ROWS);
     const cell = d.vec2i(d.i32(gid.x), d.i32(gid.y - slot * ROWS));
     const index = gid.y * COLUMNS + gid.x;
-    const figure = figures.$[slot];
+    const figure = poses.$[slot];
     const found = gathered.$[index];
     const ink = d.arrayOf(d.f32, REGION_COUNT)();
     let sum = d.f32(0);
@@ -286,7 +292,7 @@ export function createFigures(
   let cold = true;
 
   return {
-    figures,
+    poses,
     cells,
     cast,
     look,

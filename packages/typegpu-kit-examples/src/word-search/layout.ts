@@ -64,11 +64,11 @@ export interface Page {
   found(from: readonly [number, number], to: readonly [number, number]): number;
   /** The word whose letters all lie inside a loop, with little else, or -1. */
   inside(loop: readonly (readonly [number, number])[]): number;
-  cellAt(x: number, y: number): [column: number, row: number];
   middleOf(column: number, row: number): [x: number, y: number];
 }
 
-const PRINT =
+/** The small print, whose letters join in. */
+export const PRINT =
   "LAST TUESDAY'S ANSWERS HAVE STILL NOT BEEN RECAPTURED. READERS WHO CIRCLED OTTER ARE ASKED TO KEEP THEIR BATHROOM DOORS SHUT. THE EDITOR REMINDS SOLVERS THAT EVERY LETTER IS ON LOAN FROM THIS PAGE AND MUST GO BACK WHERE IT CAME FROM. INK STAINS, PAW PRINTS AND MILD FLOODING ARE NORMAL. DO NOT FEED THE CAT. DO NOT TAP THE PAPER. IF THE WHALE LOOKS AT YOU, LOOK BUSY. PUZZLES ARE SET BY HAND, IN A HURRY, BY SOMEONE WHO HAS NOT BEEN SEEN SINCE. ANSWERS WILL COME OUT ON THEIR OWN. NO REFUNDS. KEEP THIS PAGE FLAT AND AWAY FROM CHILDREN, PONDS AND OPEN WINDOWS. THE WEATHER TODAY IS MOSTLY VOWELS, WITH A CHANCE OF UMBRELLA TOWARD EVENING. LOST, ONE RED PEN. IT ANSWERS TO NOBODY. IF FOUND, STAND WELL BACK AND LET IT FINISH. CORRECTIONS: THE SPIDER IN MONDAY'S PUZZLE HAD EIGHT LEGS, NOT SEVEN. THE EIGHTH HAS BEEN RETURNED. THE VOLCANO IS NOT TO SCALE. PLEASE COUNT YOUR VOWELS BEFORE FOLDING. A READER WRITES THAT THE CAT HAS LEARNED TO SPELL. WE HAVE STOPPED LEAVING IT NOTES. TOMORROW: OCTOPUS. BRING A TOWEL.";
 
 /** Where the words go, as shares of the room they have, and the way each reads. */
@@ -278,10 +278,6 @@ export function layPage(font: text.Metrics, aspect: number, edition = 0): Page {
     });
   }
 
-  const cellAt = (x: number, y: number): [number, number] => [
-    Math.floor((x - left) / pitch),
-    Math.floor((top - y) / pitch),
-  ];
   return {
     upright,
     half,
@@ -290,7 +286,6 @@ export function layPage(font: text.Metrics, aspect: number, edition = 0): Page {
     grid: { columns, rows, pitch, left, top },
     words,
     list,
-    cellAt,
     middleOf,
     found(from, to) {
       // Near enough is enough, for a finger

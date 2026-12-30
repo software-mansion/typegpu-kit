@@ -1,18 +1,22 @@
 // The figures that are up, two at most, with what they do to the paper, the pen and the ears
 
-import { ACTS, type Act, type Body, type Push, type Stagehands } from './acts.ts';
+import type { Act, Body, Push, Stagehands } from './acting.ts';
+import { ACTS } from './acts.ts';
 import { WORDS, type Page, type Word } from './layout.ts';
 import { PUSHES } from './sheet.ts';
 import type { Stage } from './stage.ts';
 
 /** Steps of the sheet a kick lasts. */
 const KICK = 6;
+/** Seconds of its act a figure has left once another is called. */
+const LEAVE = 1.1;
 
 interface Playing {
   readonly hands: Stagehands;
   /** Its word, as a place in the list, and what it plays there. */
   readonly word: number;
   readonly play: Act['play'];
+  readonly film?: Act['film'];
   readonly long: number;
   readonly done: number;
   /** Whether it only joins another's act. */
@@ -29,6 +33,9 @@ const rest = (): Body => ({
   heart: [0, 0],
   a: [0, 0, 0, 0],
   b: [0, 0, 0, 0],
+  aim: [0, 0],
+  look: [0, 0],
+  walked: 0,
 });
 
 const held = (at: [number, number], radius: number, height: number): Push => ({
@@ -105,11 +112,14 @@ export function createTroupe({
     performing: (word: number) =>
       onstage.some((each) => each?.word === word && !each.guest && each.t < each.done),
     bodyOf: (word: number) => bodies[onstage.findIndex((each) => each?.word === word)],
-    /** The figure to look at, and how far through its act it is. */
+    /** The act to look at, the last that began, and its figure. */
     get lead() {
-      const slot = onstage.findIndex((each) => each && !each.guest);
+      let slot = -1;
+      onstage.forEach((each, i) => {
+        if (each && !each.guest && !(each.t > (onstage[slot]?.t ?? Infinity))) slot = i;
+      });
       const now = onstage[slot];
-      return now && { body: bodies[slot]!, share: Math.min(now.t / now.long, 1) };
+      return now && { t: now.t, done: now.done, film: now.film, body: bodies[slot]! };
     },
 
     /** Calls a word's figure up at `heart`, with its friend if that word has been found. */
@@ -120,16 +130,20 @@ export function createTroupe({
       if (slot < 0) slot = onstage.findIndex((each) => each!.guest);
       if (slot < 0) slot = onstage[0]!.t > onstage[1]!.t ? 0 : 1;
       const body = Object.assign(bodies[slot]!, rest(), { heart: [...heart] });
-      enter(slot, { word, play: act.play, long: act.long, done: act.done, guest: false });
+      enter(slot, { ...act, word, guest: false });
 
       const { friend, join } = act;
       const other = 1 - slot;
+      // Whoever is up already makes way
+      const before = onstage[other];
+      if (before) before.t = Math.max(before.t, before.long - LEAVE);
       const index = friend ? WORDS.indexOf(friend) : -1;
       if (!join || index < 0 || !found[index] || onstage[other]) return;
       Object.assign(bodies[other]!, rest(), { heart: [...heart] });
       enter(other, {
         word: index,
         play: (guest, t, on, hands) => join(guest, t, on, hands, body),
+        film: act.film,
         long: act.long,
         done: Infinity,
         guest: true,

@@ -2,21 +2,24 @@ import { text } from '@typegpu/kit';
 import { expect, it } from 'vitest';
 import { createDirector } from '../src/word-search/director.ts';
 import type { Ink } from '../src/word-search/ink.ts';
-import { layPage, LETTERS, spelled, WORDS } from '../src/word-search/layout.ts';
+import { layPage, LETTERS, PRINT, spelled, WORDS } from '../src/word-search/layout.ts';
 import { CHARACTERS, letterforms } from '../src/word-search/letterforms.ts';
 import type { Stage } from '../src/word-search/stage.ts';
 
 const font = text.metrics(text.bake(letterforms, CHARACTERS, { pixelRange: 16 }).data);
 
 it('hides each word once, on a page of any shape', () => {
-  for (const aspect of [0.4, 0.46, 0.56, 0.75, 0.99, 1, 1.33, 1.6, 2.4]) {
+  const upright = Array.from({ length: 30 }, (_, i) => 0.4 + i * 0.02);
+  for (const aspect of [...upright, 1, 1.6, 2.4]) {
     for (const edition of [0, 1, 2, 3]) {
       const page = layPage(font, aspect, edition);
       expect(page.letters.length, 'letters').toBeLessThanOrEqual(LETTERS);
       const { columns, rows } = page.grid;
       const cells: string[] = Array.from({ length: columns * rows }, () => '');
       for (const letter of page.letters.slice(-columns * rows)) {
-        const [column, row] = page.cellAt(letter.x, letter.y);
+        const { left, top, pitch } = page.grid;
+        const column = Math.floor((letter.x - left) / pitch);
+        const row = Math.floor((top - letter.y) / pitch);
         cells[row * columns + column] = CHARACTERS[letter.glyph]!;
       }
       expect(spelled(cells, columns), `${aspect} ${edition}`).toBe(WORDS.length);
@@ -27,6 +30,10 @@ it('hides each word once, on a page of any shape', () => {
       });
     }
   }
+});
+
+it('has a letterform for all of its small print', () => {
+  expect([...PRINT].filter((character) => !CHARACTERS.includes(character))).toEqual([]);
 });
 
 it('keeps every letter from one edition to the next', () => {
@@ -41,8 +48,12 @@ function directed() {
   let edition = 0;
   const heard: string[] = [];
   const director = createDirector({
-    stage: { goal: { x: 0, y: 0, near: 0, atX: 0, atY: 0 }, knock() {} } as unknown as Stage,
-    ink: { trace() {}, show() {}, write() {} } as unknown as Ink,
+    stage: {
+      goal: { x: 0, y: 0, near: 0, atX: 0, atY: 0 },
+      knock() {},
+      cut() {},
+    } as unknown as Stage,
+    ink: { trace() {}, show() {}, flush() {} } as unknown as Ink,
     shuffle: () => layPage(font, 1.6, ++edition),
     release() {},
     ring() {},
