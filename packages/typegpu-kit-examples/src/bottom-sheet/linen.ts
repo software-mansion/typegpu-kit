@@ -22,6 +22,8 @@ const INDICES = (QUADS * 2 + RIM) * 6;
 /** An eyelet's half width and half height, and the handle's half length and half thickness. */
 const EYE = d.vec2f(0.125, 0.185);
 const HANDLE = d.vec2f(0.4, 0.062);
+/** Lamplight through cotton. */
+const LAMP = d.vec3f(1.15, 0.62, 0.14);
 /** Threads of the weave, and of the satin stitch, per unit. */
 const WEAVE = 30;
 const SATIN = 34;
@@ -35,6 +37,8 @@ export const Face = d.struct({
   gasp: d.f32,
   /** How full the body is, which keeps light from inside the sheet. */
   full: d.f32,
+  /** How brightly the house's windows shine through. */
+  lamps: d.f32,
 });
 
 const materialOf = (index: number) => {
@@ -134,7 +138,8 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
     const uv = d.vec2f((m.x + SIDE) / (SIDE * 2), (PATCH.high - m.y) / (PATCH.high - PATCH.low));
     const letters = std.textureSampleLevel(embroidery.thread.$, smooth.$, uv, 0).x;
     const inside = std.step(PATCH.low, m.y) * std.step(m.y, PATCH.high);
-    let height = std.saturate((letters - 0.46) * 5) * inside;
+    const words = std.saturate((letters - 0.46) * 5) * inside;
+    let height = d.f32(0);
 
     // The handle, which bends into a smile and rounds into an o
     const mouth = m - d.vec2f(0, FACE.mouth) - d.vec2f(face.$.gaze.x * 0.05, 0);
@@ -166,7 +171,8 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
       const gap = std.smoothstep(0.2, 0.3, std.abs(std.fract(m.x / 0.13) - 0.5));
       height = std.max(height, rule * gap * 0.55 * std.step(std.abs(m.x), 1.9));
     }
-    return d.vec2f(std.max(height, round), std.step(height, round) * round);
+    const dark = std.max(round, words);
+    return d.vec2f(std.max(height, dark), std.step(height, dark) * dark);
   };
 
   /** Cotton in the sun and under the sky. */
@@ -225,8 +231,11 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
     // The house's lit windows show through what lies over them
     const house = d.vec3f(HOUSE.x, cloth.place.$.ground + HOUSE.pane.y, HOUSE.z + HOUSE.walls[1]);
     const pane = vertex.world - house;
-    const near = d.vec3f(std.abs(pane.x) - HOUSE.pane.x, pane.yz);
-    light += d.vec3f(1.5, 0.72, 0.16) * (std.exp(-std.dot(near, near) * 11) * (1 - thread));
+    const beside = std.abs(d.vec2f(std.abs(pane.x) - HOUSE.pane.x, pane.y)) - d.vec2f(0.15, 0.18);
+    const lamp =
+      std.smoothstep(0.17, 0, std.length(std.max(beside, d.vec2f()))) *
+      std.smoothstep(0.9, 0.35, pane.z) *
+      face.$.lamps;
     // Light that bounces between folds keeps their depths warm
     const bounce = std.mix(d.vec3f(1.0, 0.86, 0.8), d.vec3f(1), crease);
     light += sky * bounce * (std.mix(0.24, 1, crease) + rim * 0.5 * crease);
@@ -234,7 +243,11 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
     // Inside a full sheet the light fades from the hem up
     const inside = std.saturate(-front) * std.saturate(face.$.full * 1.5);
     const shade = std.mix(d.vec3f(0.55, 0.47, 0.54), d.vec3f(1), std.exp(-fromHem(m)));
-    const linen = color * light * std.mix(d.vec3f(1), shade, inside);
+    const linen = std.mix(
+      color * light * std.mix(d.vec3f(1), shade, inside),
+      LAMP * std.mix(0.7, 1.1, crease * wrapped),
+      std.saturate(lamp * (0.75 - thread * 0.4)),
+    );
     // Past the holes it is too dark to see, bar a little light on the far side of the head
     const dark = PAINT.ink * (0.12 + 0.5 * std.saturate(-cut(m) * 2) * std.saturate(n.y));
     return std.mix(linen, dark, std.saturate(0.5 - cut(m) / std.max(width, 1e-4)));
@@ -268,8 +281,8 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
 
   return {
     drawing,
-    /** Shows a face, under a body `full` from 0 to 1. */
-    show(look: Look, full: number) {
+    /** Shows a face, under a body `full` from 0 to 1, and windows as bright as `lamps`. */
+    show(look: Look, full: number, lamps: number) {
       face.write({
         open: [look.left, look.right],
         gaze: look.gaze,
@@ -277,6 +290,7 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
         smile: look.smile,
         gasp: look.gasp,
         full,
+        lamps,
       });
     },
   };

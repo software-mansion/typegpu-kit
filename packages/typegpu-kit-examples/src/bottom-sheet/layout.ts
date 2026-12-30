@@ -93,6 +93,6 @@ export interface Stage {
 export function stageOf(size: { readonly width: number; readonly height: number }): Stage {
   const aspect = size.width / Math.max(size.height, 1);
   const height = Math.max(8.3, 8.1 / aspect);
-  const ground = Math.min(height * 0.5, 8.6);
+  const ground = Math.min(height * 0.5, 7.9);
   return { height, width: height * aspect, top: height - 0.45, ground };
 }

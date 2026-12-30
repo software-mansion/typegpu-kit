@@ -33,6 +33,8 @@ export interface SceneOptions {
 /** The page is drawn once for the tallest picture, in units. */
 const TALLEST = 9;
 const FOV = 0.42;
+/** Runs of the most steps that settle the sheet before the first picture. */
+const SETTLES = 28;
 /** A bright morning from the upper left. */
 const LIGHT = {
   sunDirection: [-0.5, 0.72, 0.95] as Vec3,
@@ -129,6 +131,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   /** How far the guest count is swollen, as it counts. */
   const pop = clock.spring({ stiffness: 260, damping: 11 });
 
+  /** How brightly the house's windows shine through the sheet, more as a guest settles in. */
+  const lamps = clock.spring({ value: 0.35, stiffness: 9, damping: 6 });
+
   /** A finger's ray waiting to take hold of the sheet. */
   let taking: { origin: number[]; direction: number[] } | undefined;
   const seen = { origin: [0, 0, 0], direction: [0, 0, 0] };
@@ -151,7 +156,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     guests(count) {
       if (count === guests) return;
       guests = count;
-      pop.velocity = 5;
+      pop.velocity = 9;
+      if (count > 2) lamps.value = 1.6;
       hear('count');
     },
   });
@@ -182,7 +188,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (start) {
         audio.wake();
         director.interrupt();
-        touching = true;
+        touching = ghost.covers(at);
+      }
+      // A finger beside the sheet only shows itself
+      if (!touching) return director.hover(at);
+      if (start) {
         view.rayAt(x, y, seen);
         take(seen);
         ghost.press(at);
@@ -190,8 +200,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       ghost.drag(at);
     },
     end() {
+      if (touching) ghost.release();
+      else director.hover(undefined);
       touching = false;
-      ghost.release();
     },
   } satisfies Pointing;
 
@@ -236,16 +247,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     frame(frame: Frame) {
       fit();
       view.update(frame.dt);
-      const steps = sim.update(frame.dt);
+      let steps = sim.update(frame.dt);
       director.update(steps * STEP, touching, values.story);
 
       const compute = frame.encoder.beginComputePass();
       if (!last) {
         last = ghost.pose();
         cloth.lay(compute, last);
-        // Hangs a second, so that the picture opens on a sheet at rest
+        // Hangs a moment, so that the picture opens on a sheet at rest
         const still = Array.from({ length: MOST_STEPS + 1 }, () => last!);
-        for (let i = 0; i < 1 / STEP / MOST_STEPS; i++) cloth.step(compute, still);
+        for (let i = 0; i < SETTLES; i++) cloth.step(compute, still);
+        steps = 0;
       }
       if (taking) cloth.grab(compute, taking.origin, taking.direction);
       taking = undefined;
@@ -262,7 +274,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       audio.move(director.running ? 0 : ghost.quick);
 
       app.swell(pop.step(0, Math.min(frame.dt, 1 / 30)));
-      linen.show(ghost.look, ghost.full);
+      linen.show(
+        ghost.look,
+        ghost.full,
+        lamps.step(guests > 2 ? 1 : 0.35, Math.min(frame.dt, 1 / 30)),
+      );
       puck.show(director.puck.at, director.puck.shown, director.puck.pressed);
       embroidery.show(frame);
       page.show(frame, guests);

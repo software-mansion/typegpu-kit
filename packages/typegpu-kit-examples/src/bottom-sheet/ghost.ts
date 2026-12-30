@@ -4,12 +4,16 @@
 import { clock } from '@typegpu/kit';
 import { STEP, type PoseInput } from './cloth.ts';
 import type { Sound } from './audio.ts';
-import { HEAD, HOUSE, RAIL, type Stage, type Vec3 } from './layout.ts';
+import { HEAD, HOUSE, RAIL, SIDE, type Stage, type Vec3 } from './layout.ts';
 
 /** How far past its stop the sheet stretches before something under it stands up. */
 const GIVES = 0.55;
 /** How far the finger must get ahead of the body to pull the sheet off it. */
 const COMES_OFF = 2.1;
+/** The height its head floats at, over a picture of the usual height. */
+export const HOME = 4.75;
+/** The body's grip on the sheet: the share of the depth it pushes that slides back. */
+const GRIP = 0.6;
 /** The width of the hung sheet as a share of the cloth's. */
 const HUNG = 0.965;
 
@@ -53,11 +57,11 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
   const rail = { x: 0, y: RAIL.rest, z: RAIL.z, speed: 0, strength: 1, lag: 0, row: 0, rowGoal: 0 };
   const head: Vec3 = [0, RAIL.rest, RAIL.z];
   const drift = clock.spring({ value: head, stiffness: 42, damping: 9 });
-  const goal: Vec3 = [0, 4.45, RAIL.z];
+  const goal: Vec3 = [0, HOME, RAIL.z];
   /** Whether it is on its way over the house. */
   let calling = false;
   /** Where it floats: level with the house. */
-  const home = () => 4.45 + (stageNow().ground - 4.15) * 0.8;
+  const home = () => HOME + (stageNow().ground - 4.15) * 0.8;
   /** How full the body is, which overshoots as it pops up. */
   const breath = clock.spring({ stiffness: 130, damping: 13 });
   let full = 0;
@@ -66,8 +70,11 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
   let yaw = 0;
   let turns = 0;
   let spin = 0;
-  let arms = 0;
-  let armsGoal = 0;
+  /** How far each arm is lifted, left and right, and will be. */
+  const arms = [0, 0];
+  let armsGoal: readonly [number, number] = [0, 0];
+  /** A turn away and a lean to its right, in radians, on top of where it looks and goes. */
+  const shy = { turn: 0, lean: 0, leaning: 0 };
   let hop = 0;
 
   const look: Look = { ...PLAIN, gaze: [0, 0] };
@@ -95,7 +102,9 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     rail.lag = 0;
     full = 0;
     crown = 0;
-    armsGoal = 0;
+    armsGoal = [0, 0];
+    shy.turn = 0;
+    shy.lean = 0;
     play('whoosh');
     enter('sheet');
   };
@@ -119,7 +128,7 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     play('pop');
     enter('out');
     if (finger.down) {
-      finger.grip = [finger.at[0] - head[0], finger.at[1] - 4.45, 0.9];
+      finger.grip = [finger.at[0] - head[0], finger.at[1] - HOME, 0.9];
       finger.grip[0] = clamp(finger.grip[0], -1, 1);
       finger.grip[1] = clamp(finger.grip[1], -1.2, 0.4);
     }
@@ -187,7 +196,7 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     let turning = Math.sign(turns) * Math.min(Math.abs(turns), dt * (1.6 + Math.abs(turns)));
     turns -= turning;
     if (turns === 0) {
-      const off = wanted.gaze[0] * TURNS - yaw;
+      const off = wanted.gaze[0] * TURNS + shy.turn - yaw;
       turning += (off - Math.PI * 2 * Math.round(off / (Math.PI * 2))) * clock.ease(dt, 5);
     }
     spin = turning;
@@ -200,6 +209,13 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     if (mode === 'sheet') hang(dt);
     if (mode === 'out') hover(dt);
     if (mode === 'draped') {
+      // Breathes out slowly, over wherever the house is now
+      full = Math.max(0, full - dt * 2.2);
+      const [x, y, z] = roofTop();
+      Object.assign(rail, { x, y: y + 0.05, z });
+      goal[0] = x;
+      goal[1] = y - 0.15;
+      goal[2] = z;
       crown = Math.max(0, crown - dt * 2.5);
       // The ridge holds the sheet by its middle, so that the face stays on the front
       rail.strength = Math.min(0.4, rail.strength + dt);
@@ -212,7 +228,8 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     }
 
     breath.step(full, dt);
-    arms = mix(arms, armsGoal, clock.ease(dt, 8));
+    for (let k = 0; k < 2; k++) arms[k] = mix(arms[k], armsGoal[k], clock.ease(dt, 8));
+    shy.leaning = mix(shy.leaning, shy.lean, clock.ease(dt, 6));
     finger.strength = mix(finger.strength, finger.down ? 1 : 0, clock.ease(dt, 30));
     const quick = clock.ease(dt, 14);
     look.left = mix(look.left, wanted.left, quick);
@@ -229,7 +246,7 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     const [vx, , vz] = drift.velocity;
     const [x, y, z] = head;
     // It leans into where it goes, and its lower body trails
-    const tilt = clamp(vx * 0.05, -0.35, 0.35);
+    const tilt = clamp(vx * 0.05, -0.35, 0.35) + shy.leaning;
     const pitch = clamp(vz * 0.05, -0.3, 0.3);
     const down: Vec3 = [-tilt, -1, -pitch];
     const along = (far: number, side = 0, front = 0): Vec3 => {
@@ -241,38 +258,46 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
         z + (down[2] * far + out) * size,
       ];
     };
-    const wave = Math.sin(time * 9) * 0.12 * arms;
-    const arm = (side: number) => ({
-      a: [...along(0.95, side * 0.55), 0.3 * size],
-      b: [
-        ...along(1.35 - arms * 1.25 + wave * side, side * (0.8 + arms * 0.75), 0.3 - arms * 0.1),
-        0.24 * size,
-      ],
-    });
+    const arm = (side: number, lifted: number) => {
+      const wave = Math.sin(time * 9) * 0.12 * lifted;
+      return {
+        a: [...along(0.95, side * 0.55), 0.3 * size],
+        b: [
+          ...along(
+            1.35 - lifted * 1.35 + wave * side,
+            side * (0.8 + lifted * 0.85),
+            0.3 - lifted * 0.1,
+          ),
+          0.24 * size,
+        ],
+      };
+    };
     return {
       cones: [
         { a: [x, y, z, HEAD * size], b: [...along(0.1), HEAD * size] },
         { a: [...along(0.6), 0.74 * size], b: [...along(2), 0.92 * size] },
-        arm(-1),
-        arm(1),
+        arm(-1, arms[0]),
+        arm(1, arms[1]),
       ],
       crown: [x + tilt * 0.6, y + HEAD * size + 0.03, z, crown],
       right: [Math.cos(yaw), 0, -Math.sin(yaw), mode === 'out' ? spin : 0],
       rail: [rail.x, rail.y, rail.z, rail.strength],
       fold: [rail.lag, rail.row, mode === 'sheet' ? 0.5 + 4.5 * rail.strength : 0, HUNG],
-      // A finger holds the cloth over the body, never inside it
+      // A finger holds the cloth over the body, never inside it. A body follows the finger by
+      // itself, so the cloth needs only a light pinch, which leaves its face alone
       hold: [
         finger.at[0],
         finger.at[1],
         Math.max(finger.at[2], mode === 'out' ? z + HEAD * size + 0.12 : 0),
-        finger.strength * (mode === 'sheet' ? strain * 0.5 : 1),
+        finger.strength * (mode === 'sheet' ? strain * 0.5 : mode === 'out' ? 0.2 : 1),
       ],
       // A sheet that drops takes the air down with it, or its front would blow over its fold
       wind: [
         Math.sin(time * 0.9) * 0.3,
         mode === 'sheet' ? Math.min(rail.speed, 0) : 0,
         Math.sin(time * 1.7) * 0.25,
-        0,
+        // Slippery as it rises, so that the sheet slides over its head and never bags round it
+        GRIP * clamp(since * 2 - 0.6, 0, 1),
       ],
     } as PoseInput;
   };
@@ -306,6 +331,13 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     },
     advance,
     pose,
+
+    /** Whether a point in the sheet's plane is on the sheet, about. */
+    covers([x, y]: Vec3) {
+      if (mode === 'sheet') return Math.abs(x) < SIDE && y < rail.y + 0.3;
+      const [cx, cy] = mode === 'draped' ? [rail.x, rail.y - 1.5] : [head[0], head[1] - 0.9];
+      return Math.hypot((x - cx) / 1.6, (y - cy) / 2.3) < 1;
+    },
 
     /** A finger lands on the sheet, at a point in the world. */
     press(at: Vec3) {
@@ -344,13 +376,8 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     /** Lets go of its shape, so that the sheet falls over the house. */
     nap() {
       if (mode !== 'out') return;
-      full = 0;
       calling = false;
-      const [x, y, z] = roofTop();
-      goal[0] = x;
-      goal[1] = y - 0.15;
-      goal[2] = z;
-      Object.assign(rail, { x, y: y + 0.05, z, strength: 0, lag: 0, row: 1.05 });
+      Object.assign(rail, { strength: 0, lag: 0, row: 1.05 });
       enter('draped');
     },
     /** Fills the sheet again where it lies. */
@@ -377,14 +404,22 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     },
     twirl(count = 1) {
       play('hello');
+      shy.turn = 0;
+      shy.lean = 0;
       turns += Math.PI * 2 * count;
       drift.velocity[1] += 3.5;
     },
     jump(height: number) {
       hop = height;
     },
-    raise(amount: number) {
-      armsGoal = amount;
+    /** Lifts its left and right arm, each from 0 to 1. */
+    raise(left: number, right = left) {
+      armsGoal = [left, right];
+    },
+    /** Turns away by `turn` and leans by `lean`, in radians. */
+    shrink(turn: number, lean: number) {
+      shy.turn = turn;
+      shy.lean = lean;
     },
     /** Sets the face, from a plain one with both eyes open. */
     feel(change: Partial<Look>) {

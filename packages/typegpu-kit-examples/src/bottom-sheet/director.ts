@@ -1,7 +1,7 @@
 // What happens while nobody touches: a finger pulls the sheet too far, and the ghost gets its
 // moment. A clock runs through cues, each played once
 
-import type { Ghost } from './ghost.ts';
+import { HOME, type Ghost } from './ghost.ts';
 import { FACE, RAIL, type Vec3 } from './layout.ts';
 
 /** The finger's way: seconds, then across and up, eased between. */
@@ -15,10 +15,11 @@ const PATH: readonly Key[] = [
   // Up to where a sheet should stop, and a moment there
   [1.1, 0, 3.6],
   [1.45, 0, 3.52],
-  [1.95, 0, 4.4],
-  [2.1, 0.1, 4.5],
-  [2.5, 2, 4.6],
-  [3.1, 2.2, 4.7],
+  [1.9, 0, 4.4],
+  [1.98, 0.1, 4.4],
+  // Startled off its face, to one side
+  [2.25, 2.1, 4.3],
+  [3.1, 2.25, 4.5],
   [3.6, 3.2, 3.6],
   [8.5, 3.4, 1.6],
   [9.4, 0.5, 5],
@@ -34,7 +35,7 @@ const SHOWN = [
 ] as const;
 /** When it takes the handle, and lets go. */
 const TAKES = 0.45;
-const LIFTS = 2.05;
+const LIFTS = 1.96;
 const LENGTH = 13.2;
 /** Where the story picks up when the reader lets go of a ghost that is out and about. */
 const ABOUT = 5.4;
@@ -79,29 +80,40 @@ export function createDirector({ ghost, press, guests }: Hands) {
       },
     ],
     [LIFTS, letGo],
-    [2.2, () => ghost.feel({ gaze: [0, -1] })],
-    [2.8, () => ghost.feel({ gaze: [1, 0.1] })],
+    [2.45, () => ghost.feel({ gaze: [0, -1] })],
+    [2.9, () => ghost.feel({ gaze: [1, 0.1] })],
     [3.4, () => ghost.feel({ gaze: [0, 0], smile: 1, glee: 0.4 })],
+    // Too shy to be looked at: it turns its side, one arm up, and squints back
     [
       3.9,
       () => {
-        ghost.feel({ smile: 1, glee: 1 });
+        ghost.feel({ left: 0.45, right: 0.7, smile: 1, glee: 0.5 });
+        ghost.shrink(-1.05, 0.22);
+        ghost.raise(0, 0.75);
+      },
+    ],
+    // Then it cannot help itself
+    [
+      4.6,
+      () => {
+        ghost.feel({ smile: 1.2, glee: 1 });
+        ghost.shrink(0, 0);
         ghost.raise(1);
-        ghost.twirl(1);
+        ghost.jump(0.55);
       },
     ],
     [
-      5.4,
+      5.6,
       () => {
         ghost.raise(0);
         ghost.feel({ smile: 1, gaze: [0.7, 0.2] });
         ghost.visit();
       },
     ],
-    [6.1, () => ghost.feel({ smile: 1, glee: 0.6 })],
-    [7, () => ghost.nap()],
-    [7.2, () => ghost.feel({ left: 0, right: 0, smile: 0.7 })],
-    [7.7, () => guests(3)],
+    [6.3, () => ghost.feel({ smile: 1, glee: 0.6 })],
+    [7.1, () => ghost.nap()],
+    [7.3, () => ghost.feel({ left: 0, right: 0, smile: 0.7 })],
+    [7.8, () => guests(3)],
     [8.9, () => ghost.feel({ left: 0, right: 1, gaze: [-0.6, 0], smile: 0.4 })],
     [
       9.4,
@@ -211,9 +223,10 @@ export function createDirector({ ghost, press, guests }: Hands) {
       idle = 0;
       puck.shown = 0;
     },
-    /** Tells the ghost where a pointer hovers, or that it left. */
+    /** Tells the ghost where a pointer hovers, or that it left. Near enough, it ends the story. */
     hover(at: Vec3 | undefined) {
       watching = at;
+      if (at && ghost.mode !== 'off' && ghost.covers(at)) this.interrupt();
     },
     /** Answers a tap: a hop and a turn from the ghost, or a look over the fold. */
     tap([x, y]: Vec3) {
@@ -248,7 +261,7 @@ export function createDirector({ ghost, press, guests }: Hands) {
       const at = along(time);
       // Out of the sheet's reach it follows the ghost, which floats higher in a tall picture
       const aloft = smooth(clamp((time - LIFTS) * 2)) * (1 - smooth(clamp((time - 10.3) / 1.4)));
-      at[1] += (ghost.home - 4.45) * aloft;
+      at[1] += (ghost.home - HOME) * aloft;
       if (holding) ghost.drag(at);
       while (next < cues.length && cues[next][0] <= time) cues[next++][1]();
       puck.at = at;

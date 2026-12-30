@@ -21,8 +21,8 @@ const AIR = { across: 5, along: 0.25 };
 const FASTEST = 60;
 /** How far the cloth keeps from what it touches. */
 const SKIN = 0.03;
-/** Grip on the body and on the scenery: the share of the depth pushed that slides back. */
-const GRIP = { body: 0.55, scenery: 0.5 };
+/** Grip on the scenery: the share of the depth pushed that slides back. */
+const GRIP = 0.5;
 /** How far out of the phone the house ends, and how fast a sheet called back slides there. */
 const CLEAR = 2.22;
 const SLIDE = 0.012;
@@ -58,7 +58,7 @@ export const Pose = d.struct({
   fold: d.vec4f,
   /** The finger, and how strongly it pulls. */
   hold: d.vec4f,
-  /** The air's own speed. */
+  /** The air's own speed, and the body's grip on the cloth. */
   wind: d.vec4f,
 });
 export type PoseInput = d.InferInput<typeof Pose>;
@@ -340,6 +340,7 @@ export function createCloth(root: TgpuRoot, options: ClothOptions) {
       const old = poses.$[step].cones[k];
       const now = poses.$[step + 1].cones[k];
       const spin = poses.$[step + 1].right.w;
+      const grip = poses.$[step + 1].wind.w;
       const a = std.mix(old.a, now.a, to);
       const b = std.mix(old.b, now.b, to);
       if (a.w <= 0.01) continue;
@@ -359,7 +360,7 @@ export function createCloth(root: TgpuRoot, options: ClothOptions) {
       const slid = p - start - moved;
       const sideways = slid - n * std.dot(slid, n);
       const far = std.max(std.length(sideways), 1e-6);
-      p -= sideways * std.min(1, (GRIP.body * depth) / far + 0.02);
+      p -= sideways * std.min(1, (grip * (depth + 0.03 * far)) / far);
     }
 
     // A sheet called back to its fold slides off the front of the house, never round it
@@ -372,7 +373,7 @@ export function createCloth(root: TgpuRoot, options: ClothOptions) {
       const slid = p - start;
       const sideways = slid - n * std.dot(slid, n);
       const far = std.max(std.length(sideways), 1e-6);
-      p -= sideways * std.min(1, (GRIP.scenery * depth) / far + 0.01);
+      p -= sideways * std.min(1, (GRIP * depth) / far + 0.01);
     }
 
     at.$[gid.x] = d.vec4f(p, 1);
