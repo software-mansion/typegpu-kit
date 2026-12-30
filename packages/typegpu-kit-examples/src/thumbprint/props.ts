@@ -384,11 +384,11 @@ export function createProps(
       const along = d.vec2f(std.cos(turn), std.sin(turn));
       const far = (uv.y * 0.5 + 0.5) * 4.6;
       const lantern = foot.xyz + d.vec3f(0, LANTERN * foot.w, 0);
-      const line = d.vec3f(along.x, 0, along.y);
-      const middle = lantern + line * far;
+      // It dips, to land where it lights the country
+      const line = std.normalize(d.vec3f(along.x, -0.34, along.y));
       // Turned about its own line to face the eye
-      const broad = std.normalize(std.cross(line, cameras.current.$.position - middle));
-      const world = middle + broad * (uv.x * (0.02 + far * 0.28));
+      const broad = std.normalize(std.cross(line, cameras.current.$.position - lantern));
+      const world = lantern + line * far + broad * (uv.x * (0.03 + far * 0.2));
       return Card({ position: cameras.toClip(world), uv, light: day.uniform.$.beam });
     },
     pixelOf: ({ uv, light }) => {
