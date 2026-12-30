@@ -34,7 +34,7 @@ export function createEyes(
   sharp: TgpuUniform<typeof Sharp>,
 ) {
   const gaze = root.createUniform(Gaze);
-  const { eyes } = life;
+  const { eyes, will } = life;
 
   const drawing = passes.drawing({
     label: 'eyes',
@@ -44,8 +44,9 @@ export function createEyes(
     at: (vertex) => {
       'use gpu';
       const eye = eyes.$;
-      // They widen as a finger comes near
-      const near = std.exp(std.length(gaze.$.at - eye.position) * -9) * gaze.$.pull;
+      // They widen as a finger comes near, and at the wave that reads
+      const near =
+        std.exp(std.length(gaze.$.at - eye.position) * -9) * gaze.$.pull + will.$.reading;
       const radius = eye.radius * std.smoothstep(0, 0.6, eye.open) * (1 + 0.32 * near);
       const local = (d.vec2f(d.f32(vertex & 1), d.f32(vertex >>> 1)) * 2 - 1) * QUAD;
       const position = toClip(eye.position + local * radius);

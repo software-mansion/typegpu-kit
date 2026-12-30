@@ -1,4 +1,4 @@
-import { memo, passes, type Produces } from '@typegpu/kit';
+import { memo, passes, pipelines, type Produces } from '@typegpu/kit';
 import { sdRoundedBox2d } from '@typegpu/sdf';
 import {
   d,
@@ -19,19 +19,24 @@ type Picture = TgpuTexture & SampledFlag;
 
 /** How firmly touching dots keep apart: they merge over about `ln 2 / FIRM` of a dot's height. */
 const FIRM = 7.5;
+/** The height that adds 1 to the field, so that a hundred dots on a badge stay within half floats. */
+const LEVEL = 0.5;
 /** How far past its radius a dot's dome is drawn, so that domes merge. */
 const SPREAD = 1.36;
 /** The width of a badge's rounded edge, and how far it rises above the dots. */
 const BEVEL = BEAD * 2.1;
 const PROUD = 1.4;
 /** The widest dome whose shape the light follows, in half dots. */
-const WIDEST = 3;
+const WIDEST = 4;
 /** A dot's soft shadow: its radius in dots, and how far it falls right and down. */
 const SHADOW = 3.4;
 const CAST = d.vec2f(0.35, 1.15);
 
 const RED = hex(KINDS[0].color);
 const STALE = hex(0xc9d3d6);
+/** What a badge casts on the dots round it, and how far. */
+const DEEP = hex(0x4a0a12);
+const HALO = 0.0062;
 /** Towards the light: up, to the left and out of the screen. */
 const LIGHT = std.normalize(d.vec3f(-0.42, -0.62, 0.72));
 
@@ -62,7 +67,7 @@ const cornerOf = (vertex: number) => {
 const heightAt = (at: d.v2i) => {
   'use gpu';
   const weight = std.textureLoad(Layers.$.field, at, 0).w;
-  return std.max(std.log(std.max(weight, 1e-4)) / FIRM, -1);
+  return std.max(std.log(std.max(weight, 1e-4)) / FIRM + LEVEL, -1);
 };
 
 /**
@@ -114,7 +119,7 @@ export function createSkin(
     pixelOf: ({ local, color }) => {
       'use gpu';
       const height = 1 - std.dot(local, local);
-      const weight = std.exp(FIRM * height) * std.step(-0.85, height);
+      const weight = std.exp(FIRM * (height - LEVEL)) * std.step(-0.85, height);
       return d.vec4f(color * weight, weight);
     },
     draw: (pass) => pass.draw(4, DOTS),
@@ -148,7 +153,7 @@ export function createSkin(
       const bevel = std.min(BEVEL, half.y);
       const q = std.max(0, 1 + edge / bevel);
       const height = (1 - q * q) * PROUD;
-      const weight = std.exp(FIRM * height) * std.step(-1, height);
+      const weight = std.exp(FIRM * (height - LEVEL)) * std.step(-1, height);
       // A darker rim tells a badge from the red dots round it
       const rim = std.mix(0.52, 1, std.smoothstep(0.02, 0.62, height));
       return d.vec4f(color * rim * weight, weight);
@@ -191,6 +196,25 @@ export function createSkin(
       'use gpu';
       const weight = std.smoothstep(0.013, -0.006, sdRoundedBox2d(local, half, half.y)) * 0.9;
       return d.vec4f(color * weight, weight);
+    },
+    draw: (pass) => pass.draw(4, APPS.length),
+  });
+
+  const halos = passes.drawing({
+    label: 'badge halos',
+    Vertex: Splat,
+    primitive: STRIP,
+    blend: pipelines.blend.over,
+    interpolate: { half: 'flat' },
+    at: (vertex, k) => {
+      'use gpu';
+      return badgeSplat(vertex, k, HALO, d.vec2f());
+    },
+    pixelOf: ({ local, half }) => {
+      'use gpu';
+      const edge = sdRoundedBox2d(local, half, half.y);
+      const alpha = 0.3 * std.smoothstep(HALO, 0, edge) * std.smoothstep(-0.001, 0.0003, edge);
+      return d.vec4f(DEEP * alpha, alpha);
     },
     draw: (pass) => pass.draw(4, APPS.length),
   });
@@ -262,5 +286,5 @@ export function createSkin(
     root.createBindGroup(Layers, { home: a, field: b, shade: c, smooth }),
   );
 
-  return { domes, plates, shadows, plateShadows, lacquer };
+  return { domes, plates, halos, shadows, plateShadows, lacquer };
 }

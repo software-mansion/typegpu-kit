@@ -17,12 +17,12 @@ const PATIENCE = 7;
 /** How fast the wave that reads spreads. */
 const WAVE = 1.15;
 /** Seconds the last dot waits, and between two divisions at first and at last. */
-const WAIT = 0.95;
-const DIVIDE = [0.27, 0.1] as const;
+const WAIT = 0.85;
+const DIVIDE = [0.22, 0.07] as const;
 /** Seconds the giant looks at the reader before it bursts. */
-const STARE = 0.9;
+const STARE = 1.4;
 /** When the last dot blinks, before it divides, and for how long. */
-const NERVES = [0.5, 0.74] as const;
+const NERVES = [0.42, 0.64] as const;
 const BLINK = 0.15;
 
 /** Seconds a called badge pulls. */
@@ -73,7 +73,7 @@ export function createStory({ life, plan, values, sounds, shuffle }: StoryOption
     changed = false;
   };
   const read = () => {
-    if (act !== 'living' && act !== 'full') return;
+    if (act !== 'living' && act !== 'full' && !(act === 'dividing' && grownUp)) return;
     enter('reading');
     call.app = APPS.length;
     sounds.wave();
@@ -102,8 +102,9 @@ export function createStory({ life, plan, values, sounds, shuffle }: StoryOption
   return {
     read,
 
-    /** Where the visitor looks, or none. */
+    /** What the eyes look at: the wave's source, the visitor's finger, or nothing. */
     get finger() {
+      if (act === 'reading') return plan().button;
       return finger.near ? finger.at : undefined;
     },
 
@@ -241,7 +242,7 @@ export function createStory({ life, plan, values, sounds, shuffle }: StoryOption
         alone: act === 'alone' ? 1 : 0,
         colony: act === 'dividing' ? 1 : 0,
         homing: act !== 'homing' ? 0 : time > HOME ? 2 : 1,
-        scatter: act === 'living' && reborn && time < 0.04 ? 1 : 0,
+        scatter: act === 'living' && reborn && time === 0 ? 1 : 0,
         energy: values.energy,
         elapsed: dt,
         tick: (total * 61.7) % 977,

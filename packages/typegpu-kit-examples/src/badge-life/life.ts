@@ -31,7 +31,7 @@ const FASTEST = 2.6;
 const SHY = BEAD * 2.4;
 const WALL = 26;
 /** The last dot's size, which its children share out, and how much harder they keep apart. */
-const GIANT = 6.5;
+const GIANT = 9;
 const FIRST = 2.2;
 /** How far a dot is from its badge when it goes in. */
 const DOOR = 0.026;
@@ -45,8 +45,8 @@ const WORTHY = 80;
 /** An eye's radius on the smallest and the largest body, and on the last dot. */
 const SMALL = 0.0098;
 const LARGE = 0.0225;
-const LONE = 0.0092;
-const COLONY = 0.036;
+const LONE = 0.0125;
+const COLONY = 0.046;
 /** Fixed point for summing offsets as integers. */
 const FIXED = 2e5;
 
@@ -112,7 +112,7 @@ export const Will = d.struct({
   /** 1 as the colony bursts. */
   scatter: d.f32,
   energy: d.f32,
-  /** Seconds this frame simulates, and its random seed. */
+  /** Seconds this frame simulates, and its random seed, which its steps share. */
   elapsed: d.f32,
   tick: d.f32,
 });
@@ -315,7 +315,7 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
     push += (std.clamp(dot.position, room * -1, room) - dot.position) * 900;
 
     if (will.$.scatter > 0) {
-      dot.velocity = randf.inUnitCircle() * 2.2;
+      dot.velocity = (dot.position - open) * 11 + randf.inUnitCircle() * 1.1;
       dot.tint = 0;
     }
 
@@ -325,9 +325,10 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
     dot.velocity = d.vec2f(velocity);
     dot.position = std.clamp(dot.position + velocity * STEP, board.$.half * -1, board.$.half);
     // Sizes settle at 1, but the last dot grows into a giant, whose area its children share
+    // until they are as small as any dot
     let full = d.f32(1);
     if (lone > 0) full = std.max(1, GIANT / std.sqrt(d.f32(will.$.living)));
-    dot.size += std.clamp(full - dot.size, STEP * -12, STEP * std.mix(3.2, 8, will.$.alone));
+    dot.size += std.clamp(full - dot.size, STEP * -12, STEP * std.mix(3.2, 24, will.$.alone));
     if (lone > 0) dot.tint = 0;
     else if (homing) dot.tint = std.max(0, dot.tint - STEP * 2.4);
     else dot.tint = std.min(1, dot.tint + STEP * (0.9 + 1.1 * randf.sample()));
@@ -386,7 +387,7 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
     eye.radius = std.mix(radius, eye.radius, 0.94 ** time);
     const best = std.atomicLoad(tally.$.crowd);
     const most = d.f32(best >>> 13);
-    const settled = mass > FEWEST && will.$.reading + will.$.homing === 0;
+    const settled = mass > FEWEST && will.$.homing === 0;
     if (will.$.alone > 0) {
       // The last dot has a face of its own
       const last = Dot(dots.$[0]);

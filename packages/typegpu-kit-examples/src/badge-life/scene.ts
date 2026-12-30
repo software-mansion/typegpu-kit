@@ -91,7 +91,7 @@ export async function createScene(
   const shade = passes.create(root, { color: screen.shade });
   shade.add(skin.shadows, skin.plateShadows);
   const lit = passes.create(root, { color: screen.lit });
-  lit.add(skin.lacquer, eyes.drawing, badges.drawing, touch.drawing);
+  lit.add(skin.lacquer, skin.halos, eyes.drawing, badges.drawing, touch.drawing);
   const final = finish.create(root, {
     format: surface.format,
     source: screen.lit,
