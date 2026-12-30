@@ -87,6 +87,8 @@ export function createBudget(months: number, length: number) {
   const values = new Map<number, number>();
   const torn = new Set<number>();
   const alarms = new Map<number, number>();
+  /** What is left of a sum that is being eaten. */
+  let bitten: { readonly column: number; readonly row: number; readonly text: string } | undefined;
   /** The rows that have something in them. */
   let rows = totals + 1;
   /** Where the sum of everything was, and when it was eaten: the error spreads from there. */
@@ -138,6 +140,10 @@ export function createBudget(months: number, length: number) {
     ];
     return places.filter((place) => place.column !== column || place.row !== row);
   };
+  const tear = ({ column, row }: Place) => {
+    torn.add(key(column, row));
+    if (row === totals && column === total) ruin = { from: { column, row }, at: now };
+  };
   const alarm = (place: Place) => {
     for (const { column, row } of above(place.column, place.row)) alarms.set(key(column, row), now);
   };
@@ -165,6 +171,9 @@ export function createBudget(months: number, length: number) {
     const sum = isSum(column, row);
     const own = values.get(key(column, row));
     if (!sum && own === undefined) return undefined;
+    if (bitten?.column === column && bitten.row === row) {
+      return { text: bitten.text, style: 'error', left: false };
+    }
     const value = valueOf(column, row);
     if (value === undefined || ruined(column, row))
       return { text: '#REF!', style: 'error', left: false };
@@ -218,15 +227,19 @@ export function createBudget(months: number, length: number) {
       const value = values.get(key(column, row));
       return value === undefined ? (shown(column, row)?.text ?? '') : String(value);
     },
-    /** Takes the figure out of a cell and returns its text. */
-    eat(place: Place) {
+    /** Leaves `text` of the figure in a cell, and nothing at last, with every sum over it red. */
+    nibble(place: Place, text: string) {
       const { column, row } = place;
-      const text = shown(column, row)?.text;
-      if (isSum(column, row)) torn.add(key(column, row));
-      if (row === totals && column === total) ruin = { from: place, at: now };
-      if (!isSum(column, row)) values.delete(key(column, row));
+      const cell = key(column, row);
+      if (isSum(column, row)) {
+        bitten = text === '' ? undefined : { column, row, text };
+        if (text === '') tear(place);
+      } else {
+        const value = Number(text.replace(/,/g, ''));
+        if (value > 0) values.set(cell, value);
+        else values.delete(cell);
+      }
       alarm(place);
-      return text;
     },
     /** Types a figure into a cell, or empties it with 0. */
     type(place: Place, value: number) {
@@ -242,6 +255,7 @@ export function createBudget(months: number, length: number) {
       refill();
       alarms.clear();
       ruin = undefined;
+      bitten = undefined;
     },
     /** Moves time on, and returns whether that changes how a cell looks. */
     update(seconds: number) {

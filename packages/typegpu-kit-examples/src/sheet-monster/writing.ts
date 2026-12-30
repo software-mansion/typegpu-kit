@@ -154,7 +154,7 @@ export function writeSheet(
   selected: { readonly from: Place; readonly to: Place },
 ) {
   writing.clear();
-  const small = { em: 11, kind: WORD, align: 'middle' } as const;
+  const small = { em: 11, kind: FLAT, align: 'middle' } as const;
   for (let column = 0; column + 1 < columns.length; column++) {
     const left = LEFT + columns[column]! * PITCH;
     const right = LEFT + columns[column + 1]! * PITCH;
@@ -194,6 +194,8 @@ export interface Status {
   readonly formula: string;
   readonly says: string;
   readonly undo: number;
+  /** The box of the flag of whoever else has the sheet open. */
+  readonly flag: d.v4f | undefined;
 }
 
 /** Sets the menu, the formula bar and the tabs. */
@@ -221,6 +223,11 @@ export function writeBars(writing: Writing, page: PageSize, status: Status) {
   writing.set('Budget', 90, foot, { ...flat, color: GREEN, weight: BOLD, align: 'middle' });
   const next = writing.set('Sheet2', 156, foot, { ...flat, color: SOFT });
   if (page.width > 620) writing.set('do not open', next + 24, foot, { ...flat, color: SOFT });
+  const { flag } = status;
+  if (flag) {
+    const name = { ...flat, em: 10.5, color: WHITE, weight: BOLD, align: 'middle' } as const;
+    writing.set('Anonymous cat', (flag.x + flag.z) / 2, flag.w - 4, name);
+  }
   writing.set(status.says, page.width - 12, foot, { ...flat, color: SOFT, align: 'right' });
   writing.flush();
 }

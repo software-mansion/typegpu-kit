@@ -17,7 +17,7 @@ const ARROW = [
 const ROOM = 5;
 const REACH = d.vec2f(12, 19);
 
-const Hand = d.struct({ at: d.vec2f, shown: d.f32, pressed: d.f32, turn: d.vec2f });
+const Hand = d.struct({ at: d.vec2f, shown: d.f32, pressed: d.f32, turn: d.vec2f, size: d.f32 });
 
 /** The mouse pointer of whoever has the sheet open while no visitor does. */
 export function createPointer(
@@ -56,7 +56,7 @@ export function createPointer(
       const p = std.mix(d.vec2f(-ROOM), REACH + ROOM, d.vec2f(d.f32(i & 1), d.f32(i >>> 1)));
       const turn = hand.$.turn;
       const turned = d.vec2f(p.x * turn.x - p.y * turn.y, p.x * turn.y + p.y * turn.x);
-      const point = hand.$.at + turned * (1 - 0.14 * hand.$.pressed);
+      const point = hand.$.at + turned * (hand.$.size - 0.14 * hand.$.pressed);
       const clip = (point / page.$.size) * d.vec2f(2, -2) + d.vec2f(-1, 1);
       return { position: d.vec4f(clip, 0, 1), p };
     }),
@@ -76,11 +76,11 @@ export function createPointer(
   });
 
   return {
-    /** Moves it and turns it about its tip by `angle` radians, from the next frame on. */
-    write(at: Point, state: { shown: number; pressed: number; angle: number }) {
-      const { shown, pressed, angle } = state;
+    /** Moves it and turns it about its tip by `angle` radians, `size` times its own, from the next frame on. */
+    write(at: Point, state: { shown: number; pressed: number; angle: number; size: number }) {
+      const { shown, pressed, angle, size } = state;
       const turn = d.vec2f(Math.cos(angle), Math.sin(angle));
-      hand.write({ at: d.vec2f(at.x, at.y), shown, pressed, turn });
+      hand.write({ at: d.vec2f(at.x, at.y), shown, pressed, turn, size });
     },
     draw(pass: TgpuRenderCommands) {
       pipeline.with(pass).draw(4);

@@ -156,13 +156,13 @@ export function createMatcher(
           const region =
             std.intdiv(y * REGIONS.y, TEXELS.y) * REGIONS.x + std.intdiv(x * REGIONS.x, TEXELS.x);
           // The sheet fills in the eyes and the nose itself
-          const eye = texel.w > 0.5 && texel.w < 1.5;
-          const nose = texel.w > 2.5;
+          const eye = texel.w > 0.5 && texel.w < 2.5;
+          const nose = texel.w > 3.5;
           ink[region] += std.select(texel.x, 0, eye || nose);
           cover += d.vec4f(
             texel.z,
             std.select(0, 1, eye),
-            std.select(0, 1, texel.w > 1.5 && !nose),
+            std.select(0, 1, texel.w > 2.5 && !nose),
             texel.y,
           );
         }

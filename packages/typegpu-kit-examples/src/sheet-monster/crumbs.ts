@@ -13,6 +13,7 @@ const LIFE = 1.1;
 const FLIGHT = 0.62;
 type Rgb = readonly [number, number, number];
 const INK: Rgb = [0.12, 0.14, 0.18];
+const WHITE: Rgb = [1, 1, 1];
 const RED: Rgb = [0.8, 0.12, 0.12];
 
 interface Flight {
@@ -23,6 +24,8 @@ interface Flight {
   readonly long: number;
   /** Points it rises on the way. */
   readonly rise: number;
+  /** Whether it has a white rim, to stand out over the page. */
+  readonly rim: boolean;
 }
 
 interface Crumb {
@@ -77,19 +80,19 @@ export function createCrumbs(root: TgpuRoot, font: Font) {
       text: string,
       from: Point,
       to: () => Point,
-      options: { wait: number; long?: number; rise?: number; em?: number; red?: boolean },
+      options: { wait?: number; long?: number; rise?: number; em?: number; rim?: boolean },
     ) {
-      const { wait, long = FLIGHT, rise = 110, em = 13, red = false } = options;
+      const { wait = 0, long = FLIGHT, rise = 110, em = 13, rim = false } = options;
       crumbs.push({
         text,
-        color: red ? RED : INK,
+        color: rim ? RED : INK,
         em,
         x: from.x,
         y: from.y,
         vx: 0,
         vy: 0,
         age: 0,
-        home: { from, to, wait, long, rise },
+        home: { from, to, wait, long, rise, rim },
       });
     },
     update(dt: number) {
@@ -113,13 +116,11 @@ export function createCrumbs(root: TgpuRoot, font: Font) {
           crumb.y += crumb.vy * dt;
           size *= Math.min(1, (LIFE - crumb.age) * 4);
         }
-        writing.set(crumb.text, crumb.x, crumb.y + size * 0.36, {
-          color: crumb.color,
-          weight: 0.012,
-          em: Math.max(0.1, size),
-          kind: FLAT,
-          align: 'middle',
-        });
+        const style = { em: Math.max(0.1, size), kind: FLAT, align: 'middle' } as const;
+        const set = (color: Rgb, weight: number) =>
+          writing.set(crumb.text, crumb.x, crumb.y + size * 0.36, { ...style, color, weight });
+        if (home?.rim) set(WHITE, 0.09);
+        set(crumb.color, 0.012);
       }
       crumbs = crumbs.filter(({ age, home }) => age < (home ? home.wait + home.long : LIFE));
       shown = writing.count > 0;

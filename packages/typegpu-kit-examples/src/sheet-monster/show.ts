@@ -108,7 +108,7 @@ export function createShow(stage: Stage) {
 
   return {
     restart,
-    /** Moves the show on, and returns where its pointer is, how pressed and how far it is turned. */
+    /** Moves the show on, and returns where its pointer is, how pressed, turned and large, and whether it is caught. */
     update(dt: number) {
       const wait = WAITS.find(([at, prey]) => {
         return seconds < at && seconds + dt >= at && !stage.eaten(prey);
@@ -126,7 +126,16 @@ export function createShow(stage: Stage) {
         (most, press) => Math.max(most, 1 - Math.abs(seconds - press) / 0.09),
         0,
       );
-      return { ...at, pressed, angle: angleOf() };
+      const [held, spat] = [(seconds - CAUGHT) / 0.12, (seconds - SPAT) / (LANDED - SPAT)];
+      // The larger it is, the better it shows in a mouth
+      const size = 1 + Math.min(1, Math.max(0, held)) * Math.min(1, Math.max(0, 1 - spat));
+      return {
+        ...at,
+        pressed,
+        angle: angleOf(),
+        size,
+        caught: seconds > CAUGHT && seconds < LANDED,
+      };
     },
   };
 }

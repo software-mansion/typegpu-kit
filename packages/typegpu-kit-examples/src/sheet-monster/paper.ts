@@ -32,6 +32,7 @@ export const GREEN = d.vec3f(0.06, 0.48, 0.29);
 const SHADE = d.vec3f(0.3, 0.37, 0.46);
 const AMBER = d.vec3f(1, 0.8, 0.12);
 const INK = d.vec3f(0.055, 0.075, 0.1);
+const FLAG = d.vec3f(0.78, 0.42, 0.02);
 const NOSE = d.vec3f(0.9, 0.36, 0.4);
 /** The fills of cells, each by its number in the sheet's `fills`, after none. */
 const FILLS: Record<Fill, d.v3f> = {
@@ -47,7 +48,7 @@ export const Look = d.struct({
   /** The selected range, and the cell under the pointer. */
   selected: d.vec4f,
   hovered: d.vec4f,
-  /** The cage, how firmly it is drawn, and how much its bars shake. */
+  /** The cage, and how firmly it is drawn. */
   cage: d.vec4f,
   caged: d.f32,
   /** Two cells that stand in for eyes: the middle and half the size of each. */
@@ -58,6 +59,9 @@ export const Look = d.struct({
   lit: d.f32,
   slit: d.f32,
   round: d.f32,
+  /** The flag of whoever else has the sheet open, and how much of it shows. */
+  flag: d.vec4f,
+  flagged: d.f32,
   /** How pressed the undo button looks. */
   undo: d.f32,
 });
@@ -168,8 +172,8 @@ export function createPaper(
       const around = std.textureGather(3, picture.$, smooth.$, uv);
       if (std.any(std.gt(around, d.vec4f(0.5)))) {
         const face = creature.eyesAt(p, soft);
-        painted = face.x + face.y + face.z;
-        color = color * (1 - painted) + AMBER * face.x + INK * face.y + NOSE * face.z;
+        painted = face.x + face.y + face.z + face.w;
+        color = color * (1 - painted) + AMBER * face.x + INK * face.y + NOSE * face.z + face.w;
       }
       color = std.mix(color, d.vec3f(1 - part.x), page.$.source);
     }
@@ -230,6 +234,11 @@ export function createPaper(
     const under = stroke(boxed(p, look.$.hovered), 1.25, pixel) * 0.5;
     color = color * (1 - under) + d.vec4f(GREEN * under, under);
 
+    // The creature hides what it covers
+    color *= 1 - std.smoothstep(0.3, 0.7, membrane.at(p).z);
+
+    const flag = std.saturate(0.5 - boxed(p, look.$.flag) / pixel) * look.$.flagged;
+    color = color * (1 - flag) + d.vec4f(FLAG * flag, flag);
     // Cells that turn into eyes: their slits cover the figures at once, their light as they grow
     if (look.$.lit > 0) {
       const eyes = cellsAt(p, pixel) * look.$.lit;

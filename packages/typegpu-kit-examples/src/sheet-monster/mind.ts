@@ -28,7 +28,6 @@ const TIMES = {
   waking: 1.45,
   wiggling: 0.55,
   leaping: 0.38,
-  biting: 0.42,
   chewing: 1.0,
   leaving: 1.0,
 };
@@ -37,8 +36,8 @@ const ASIDE = 0.3;
 
 /** A cat that lives in a page, in points. */
 export function createMind(events: {
-  /** It bites its prey, and shuts its mouth on it. */
-  bite(prey: Point): void;
+  /** It bites its prey, for as many seconds as this returns, and shuts its mouth on it. */
+  bite(prey: Point): number;
   gulp(): void;
   /** It leaps, and puts a paw down. */
   leap(): void;
@@ -67,11 +66,15 @@ export function createMind(events: {
   /** Holds its breath, and shakes what is in its mouth. */
   let still = false;
   let shakes = false;
+  /** Seconds that it tugs at what it has bitten. */
+  let tugs = 0;
   let home = 0;
 
   const go = (next: Mood) => {
     mood = next;
     since = 0;
+    // It comes at its prey from the middle, so that all of it shows
+    if (next === 'stalking' && prey) facing = prey.x > middle() ? 1 : -1;
   };
 
   /** Where its feet are as it bites `prey` at the end of a leap. */
@@ -103,7 +106,7 @@ export function createMind(events: {
       y: clamp(y, Math.min(walls.top + 2.05 * cat.scale, lowest), lowest),
     };
   };
-  /** The middle of where it may go: it comes at its prey from there, so that all of it shows. */
+  /** The middle of where it may go. */
   const middle = () => (walls ? (walls.left + walls.right) / 2 : home);
   const place = (x: number, y: number) => Object.assign(cat, kept(x, y));
 
@@ -191,7 +194,6 @@ export function createMind(events: {
           break;
         }
         watched = prey;
-        if (since === dt) facing = prey.x > middle() ? 1 : -1;
         const land = landingFor(prey, facing);
         const spot = kept(land.x - facing * LEAP * cat.scale, land.y);
         const far = walk(
@@ -229,7 +231,7 @@ export function createMind(events: {
         pupil = 0.82;
         if (t >= 1) {
           if (prey) {
-            events.bite(prey);
+            tugs = events.bite(prey);
             watched = prey;
             from = { x: cat.x, y: cat.y };
             go('biting');
@@ -240,11 +242,11 @@ export function createMind(events: {
       }
       case 'biting':
         // It tugs, and what it bit stretches out of its cell
-        place(from.x - facing * TUG * cat.scale * smooth(since / TIMES.biting), from.y);
+        place(from.x - facing * TUG * cat.scale * smooth(since / tugs), from.y);
         crouch = 0.4;
         jaw = 1;
         pupil = 0.82;
-        if (since > TIMES.biting) {
+        if (since > tugs) {
           events.gulp();
           meal = 1;
           go('chewing');
@@ -366,8 +368,8 @@ export function createMind(events: {
     },
     hunt(at: Point) {
       prey = at;
-      if (mood === 'watching' || mood === 'pacing') go('stalking');
-      else if (mood === 'stalking') since = 0;
+      const ready = ['watching', 'pacing', 'stalking', 'wiggling'];
+      if (ready.includes(mood)) go('stalking');
     },
     /** Gives back everything it has eaten. */
     empty() {

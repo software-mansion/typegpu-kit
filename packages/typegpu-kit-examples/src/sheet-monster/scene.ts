@@ -10,6 +10,7 @@ import {
 import { d, std } from 'typegpu';
 import type { Settings } from '../settings.ts';
 import { createSound } from './audio.ts';
+import { nameOf } from './budget.ts';
 import { createCreature, PICTURE } from './creature.ts';
 import { createCrumbs } from './crumbs.ts';
 import { createPen, type Desk } from './glyphs.ts';
@@ -65,7 +66,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const slot = d.vec2u(at);
       covered = bodies.$[slot.y * page.$.slots.x + slot.x].color.w;
     }
-    return d.vec2f(std.saturate(covered * 1.4), std.saturate(membrane.at(p).y * 1.6));
+    const skin = membrane.at(p);
+    // The page keeps clear of the creature, a character's width around it
+    const clear = std.smoothstep(0.08, 0.3, skin.z);
+    return d.vec2f(std.max(std.saturate(covered * 1.4), clear), std.saturate(skin.y * 1.6));
   };
   const desk: Desk = { font, page, membrane, format, fills, over };
   const cells = createSheetOfMarks(root, font, 1 << 13);
@@ -92,6 +96,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let seconds = 0;
   /** How pressed the undo button was as it was last written. */
   let button = 0;
+  let flagged = false;
   const begin = () => {
     let column = -1;
     paper.columns.write(
@@ -112,11 +117,16 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const grand = budget.valueOf(budget.total, budget.totals);
     writeBars(bars, size, {
       cell: selected.from,
-      formula: budget.formula(selected.from),
+      formula: life.eating ? `=EAT(${nameOf(life.eating)})` : budget.formula(selected.from),
       says: `Year to date: ${grand === undefined ? '#REF!' : budget.grouped(grand)}`,
       undo: pressed,
+      flag: life.flag,
     });
-    paper.look.patch({ undo: pressed });
+    paper.look.patch({
+      undo: pressed,
+      flagged: life.flag ? 1 : 0,
+      ...(life.flag && { flag: life.flag }),
+    });
   };
   /** Writes what the sheet says. */
   const write = () => {
@@ -172,8 +182,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       });
       const changed = sheet.changed();
       if (changed) write();
-      if (changed || life.pressed !== button) writeAround();
+      if (changed || life.pressed !== button || flagged !== (life.flag !== undefined))
+        writeAround();
       button = life.pressed;
+      flagged = life.flag !== undefined;
       const { hovered, cage } = life;
       paper.look.patch({
         hovered: hovered ? boxOf({ from: hovered, to: hovered }) : d.vec4f(-99, -99, -98, -98),

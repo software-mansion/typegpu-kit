@@ -4,7 +4,7 @@ import { d, std, type TgpuUniform } from 'typegpu';
 import { BONES, HEAD } from './pose.ts';
 
 /** Parts of the creature with colours of their own, in the picture's fourth channel. */
-export const [FUR, EYE, MOUTH, NOSE] = [0, 1, 2, 3];
+export const [FUR, EYE, GLINT, MOUTH, NOSE] = [0, 1, 2, 3, 4];
 
 const Link = d.struct({ a: d.vec4f, b: d.vec4f, slope: d.vec4f });
 /** The cat as it is now: its bones, its head and what its face does. */
@@ -60,7 +60,7 @@ const turned = (p: d.v2f, angle: number) => {
 
 /** Where an eye is on the right of a head of size 1, its size, and how far a whisker reaches. */
 const EYE_AT = d.vec3f(0.66, 0.12, 0.4);
-const EYE_SIZE = 0.28;
+const EYE_SIZE = 0.265;
 /** The way that eye faces. */
 const EYE_WAY = std.normalize(d.vec3f(0.86, 0.1, 0.46));
 
@@ -69,8 +69,8 @@ export const whiskersAt = (q: d.v3f) => {
   'use gpu';
   const m = d.vec3f(q.xy, std.abs(q.z));
   const from = d.vec3f(0.86, -0.24, 0.3);
-  let near = limb(m, from, d.vec3f(0.62, -0.08, 1.5), 0.02, 0.012);
-  near = std.min(near, limb(m, from, d.vec3f(0.62, -0.34, 1.55), 0.02, 0.012));
+  let near = limb(m, from, d.vec3f(0.62, -0.05, 1.55), 0.035, 0.02);
+  near = std.min(near, limb(m, from, d.vec3f(0.62, -0.38, 1.6), 0.035, 0.02));
   return near;
 };
 
@@ -122,9 +122,9 @@ export function createHead(cat: TgpuUniform<typeof Cat>) {
     const e = m - d.vec3f(-0.08, 0.66, 0.55);
     const lean = turned(e.zy, 0.34);
     const ear = d.vec3f(e.x, lean.y, lean.x);
-    const h = std.saturate(ear.y / 0.78);
+    const h = std.saturate(ear.y / 1);
     const wide = std.mix(0.42, 0.03, h);
-    const flat = std.length(d.vec3f(ear.x * 2.1, std.max(std.abs(ear.y - 0.39) - 0.39, 0), ear.z));
+    const flat = std.length(d.vec3f(ear.x * 2.1, std.max(std.abs(ear.y - 0.5) - 0.5, 0), ear.z));
     near = melt(near, (flat - wide) * 0.5, 0.06);
     return near;
   };
@@ -151,7 +151,11 @@ export function createHead(cat: TgpuUniform<typeof Cat>) {
         const look = e - d.vec2f(cat.$.gaze.x * side, cat.$.gaze.y);
         const pupil = std.length(look / d.vec2f(cat.$.pupil, 0.78)) - 1;
         const glint = std.length(look - d.vec2f(-0.18 * side, 0.34)) - 0.17;
-        shade = std.select(d.f32(0.05), d.f32(1), pupil < 0 && glint > 0);
+        shade = std.select(d.f32(0.05), d.f32(1), pupil < 0);
+        if (glint < 0) {
+          part = GLINT;
+          shade = 0;
+        }
       }
       // The nose, and the mouth's line under it
       const nose = d.vec2f(std.abs(q.z), q.y + 0.1);
@@ -188,9 +192,9 @@ export function createHead(cat: TgpuUniform<typeof Cat>) {
         shade = 0;
       }
     }
-    // Ears are pale inside
-    if (m.y > 0.72 && q.x > -0.02) {
-      shade = std.min(shade, 0.34);
+    // Ears are dark, so that their points stand out over the page
+    if (part === FUR && m.y > 0.84) {
+      shade = std.max(shade, 0.92);
     }
     return d.vec2f(shade, part);
   };

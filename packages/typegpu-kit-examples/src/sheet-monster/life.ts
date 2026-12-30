@@ -10,6 +10,7 @@ import { LEFT, MENU, type PageSize, PITCH, ROW, TOP } from './layout.ts';
 import { createMind } from './mind.ts';
 import { createSheet, HOME_CELL, type Range } from './sheet.ts';
 import { createShow, type Spot } from './show.ts';
+import { createTheft } from './theft.ts';
 
 /** Figures a click types into an empty cell. */
 const TREATS = [9_999, 404, 1_250, 88, 5_318, 777, 42_000];
@@ -30,7 +31,7 @@ export function createLife({ size: first, crumbs, sound, settings }: Stage) {
   const { boxOf, cellAt, figureAt, select } = sheet;
   /** Points to a unit of the cat, whose head and body fill most of the page. */
   const grown = ({ width, height } = sheet.size) =>
-    Math.min(width / (width < height ? 3.7 : 4.6), height / 3.3);
+    Math.min(width / (width < height ? 4.3 : 4.6), height / 3.3);
   /** How pressed the undo button is, and seconds until what it takes back has landed. */
   let pressed = 0;
   let landing = Infinity;
@@ -42,7 +43,7 @@ export function createLife({ size: first, crumbs, sound, settings }: Stage) {
   let resting = 0;
   let hovered: Place | undefined;
   /** The show's pointer, and how much of it shows. */
-  let hand = { x: 0, y: 0, pressed: 0, angle: 0 };
+  let hand = { x: 0, y: 0, pressed: 0, angle: 0, size: 1, caught: false };
   let handed = 1;
   /** What it hunts once it has landed. */
   let queued: Place | undefined;
@@ -52,37 +53,30 @@ export function createLife({ size: first, crumbs, sound, settings }: Stage) {
   let cage: { range: Range; held: number } | undefined;
   let caged = 0;
 
+  const theft = createTheft(sheet, crumbs);
+  /** The cell whose figure it is eating. */
+  let eating: Place | undefined;
   /** Whether what it bit last was the sum of everything. */
   let grand = false;
   let morsel = '';
   let showing = true;
   const mind = createMind({
-    bite(at) {
-      if (!hunted) return;
-      const text = sheet.budget.eat(hunted) ?? '0';
-      eaten.push({ place: hunted, text });
-      morsel = text;
-      grand = hunted.column === sheet.budget.total && hunted.row === sheet.budget.totals;
+    bite() {
+      if (!hunted) return 0;
+      const place = hunted;
+      grand = place.column === sheet.budget.total && place.row === sheet.budget.totals;
       if (grand && showing) mind.shake();
-      // Digit by digit, the first out is the nearest
-      const digits = [...text];
-      digits.forEach((digit, k) => {
-        const from = { x: at.x + 21 - (digits.length - 1 - k) * 7.8, y: at.y };
-        const order = from.x > cat.x ? k : digits.length - 1 - k;
-        const options = {
-          wait: order * 0.03,
-          long: 0.26,
-          rise: 14,
-          em: grand ? 19 : 15,
-          red: grand,
-        };
-        crumbs.send(digit, from, mind.mouthAt, options);
-      });
+      const { text, long } = theft.begin(place, mind.mouthAt());
+      eaten.push({ place, text });
+      morsel = text;
+      eating = place;
       hunted = undefined;
-      sheet.touch();
       sound.bite();
+      return long;
     },
     gulp() {
+      eating = undefined;
+      sheet.touch();
       crumbs.burst(grand ? morsel : morsel.slice(0, 3), mind.mouthAt(), {
         red: grand,
         em: grand ? 22 : 14,
@@ -131,6 +125,8 @@ export function createLife({ size: first, crumbs, sound, settings }: Stage) {
     sheet.touch();
     hunted = undefined;
     queued = undefined;
+    eating = undefined;
+    theft.stop();
     mind.calm();
     mind.empty();
     free();
@@ -189,11 +185,7 @@ export function createLife({ size: first, crumbs, sound, settings }: Stage) {
       sheet.budget.type(figure(), Number(typed.slice(0, digits)));
       sheet.touch();
     },
-    /** Takes the typing back too, so that the show ends as it began. */
-    close() {
-      sheet.budget.type(figure(), 0);
-      select(HOME_CELL);
-    },
+    close: () => select(HOME_CELL),
     eaten(name) {
       const { column, row } = name === 'figure' ? figure() : total();
       return eaten.some(({ place }) => place.column === column && place.row === row);
@@ -212,7 +204,13 @@ export function createLife({ size: first, crumbs, sound, settings }: Stage) {
     sheet.fit(next);
     eaten = [];
     hunted = undefined;
+    queued = undefined;
+    eating = undefined;
+    lights = undefined;
     cage = undefined;
+    landing = Infinity;
+    theft.stop();
+    show.restart();
     mind.calm();
     mind.fit(grown(), sheet.size.width);
   };
@@ -333,6 +331,16 @@ export function createLife({ size: first, crumbs, sound, settings }: Stage) {
       return { ...hand, shown: handed };
     },
     standIns,
+    /** The cell whose figure is being eaten. */
+    get eating() {
+      return eating;
+    },
+    /** The box of a flag over the first cell to light up, while the cells are still cells. */
+    get flag() {
+      if (!lights || cat.lit === 0 || cat.round > 0) return undefined;
+      const { x, y } = lights[0]!;
+      return d.vec4f(x, y - 14, x + 84, y);
+    },
     /** How pressed the undo button is. */
     get pressed() {
       return pressed;
@@ -351,7 +359,8 @@ export function createLife({ size: first, crumbs, sound, settings }: Stage) {
         if (mind.mood === 'hidden' || showing) {
           showing = true;
           hand = show.update(dt);
-          hovered = cellAt(hand);
+          hovered = hand.caught ? undefined : cellAt(hand);
+          if (hand.pressed > 0.9 && hand.y < MENU) pressed = 1;
         }
       } else {
         showing = false;
@@ -372,13 +381,16 @@ export function createLife({ size: first, crumbs, sound, settings }: Stage) {
       }
       caged += ((cage ? 1 : 0) - caged) * (1 - Math.exp(-dt * 16));
       mind.update(dt);
+      theft.update(dt, mind.mouthAt);
       crumbs.update(dt);
-      handed += ((idle > PATIENCE ? 1 : 0) - handed) * (1 - Math.exp(-dt * 14));
+      handed += ((showing ? 1 : 0) - handed) * (1 - Math.exp(-dt * 14));
       sound.hush(idle > PATIENCE);
       landing -= dt;
       if (landing < 0) {
         landing = Infinity;
         sheet.budget.undo();
+        // The show ends as it began, with a figure still to type
+        if (showing) sheet.budget.type(figure(), 0);
         sheet.touch();
       }
       if (pressed > 0) {
