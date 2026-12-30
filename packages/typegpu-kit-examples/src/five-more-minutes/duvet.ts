@@ -11,7 +11,6 @@ import {
   link,
   loftAt,
   REACHES,
-  resist,
   rowOf,
   SHEAR,
   STRETCH,
@@ -19,25 +18,12 @@ import {
   tether,
   TURN,
 } from './fabric.ts';
-import {
-  ACROSS,
-  ALONG,
-  BED,
-  Body,
-  CELL,
-  DISC,
-  FLOOR,
-  LAYER,
-  LIMBS,
-  PARTICLES,
-  SPACING,
-} from './layout.ts';
+import { ACROSS, ALONG, CELL, LAYER, PARTICLES, SPACING } from './layout.ts';
+import { createLanding } from './landing.ts';
 
 const GROUP = 64;
 const GROUPS = Math.ceil(PARTICLES / GROUP);
 
-/** Metres a layer keeps from what it lies on. */
-const SKIN = 0.012;
 const GRAVITY = 9.8;
 /** Height the duvet starts at, above the sleeper. */
 const FALL = 0.84;
@@ -52,8 +38,6 @@ const LEAVES = 0.08;
  * sides hang below its middle, its share of the way a substep, and its top speed.
  */
 const BILLOW = { high: 0.45, flies: 0.5, trails: 0.7, gain: 0.006, fastest: 5 };
-/** Coulomb friction against the sleeper and the sheet. */
-const FRICTION = { body: 0.5, bed: 0.32 };
 
 /**
  * Hands that can hold the duvet: the pointer, the sleeper's left and right, four that spread it
@@ -94,7 +78,6 @@ const HEADBOARD = -0.35;
 /** The slope the pointer drags the duvet along: up and towards the foot of the bed. */
 export const DRAG_SLOPE = std.normalize(d.vec3f(0, 1, -0.3));
 
-const Tick = d.struct({ done: d.u32 });
 const Picked = d.struct({ key: d.atomic(d.u32) });
 const Held = d.struct({ particle: d.u32, at: d.vec3f });
 
@@ -119,13 +102,11 @@ export function createDuvet(root: TgpuRoot) {
   const settledIn = settled.as('readonly');
 
   const contacts = createContacts(root, settledIn);
-  const bodies = root.createUniform(d.arrayOf(Body, 2));
+  const { bodies, steps, tick, land } = createLanding(root);
   const hands = root.createUniform(d.arrayOf(Hand, HANDS));
   const ray = root.createUniform(Ray);
-  const steps = root.createUniform(d.f32, 1);
   /** How strongly the sleeper billows the duvet back over the bed, and how far the wave is, from 0 to 1. */
   const billow = root.createUniform(d.vec2f);
-  const tick = root.createMutable(Tick);
   const picked = root.createMutable(Picked);
   const heldBuffer = root.createBuffer(Held).$usage('storage');
   const held = heldBuffer.as('mutable');
@@ -269,67 +250,7 @@ export function createDuvet(root: TgpuRoot) {
       }
     }
 
-    // What the sleeper's body did since the last frame, one substep of it
-    const whole = steps.$;
-    const share = std.saturate(d.f32(tick.$.done) / whole);
-    const middle = std.mix(bodies.$[0].middle, bodies.$[1].middle, share);
-    const axis = std.normalize(std.mix(bodies.$[0].axis.xyz, bodies.$[1].axis.xyz, share));
-    const drift = (bodies.$[1].middle.xyz - bodies.$[0].middle.xyz) / whole;
-
-    const off = p - middle.xyz;
-    const high = std.dot(off, axis);
-    const flat = off - axis * high;
-    const wide = std.max(std.length(flat), 1e-6);
-    const out = flat / wide;
-    const sign = std.select(d.f32(-1), d.f32(1), high >= 0);
-    const corner = d.vec2f(
-      wide - DISC.radius - middle.w + DISC.rounding,
-      std.abs(high) - DISC.half - middle.w + DISC.rounding,
-    );
-    const rim = std.max(corner, d.vec2f());
-    const near = std.length(rim) + std.min(std.max(corner.x, corner.y), 0) - DISC.rounding - SKIN;
-    if (near < 0) {
-      let normal = axis * sign;
-      if (corner.x > 0 && corner.y > 0) {
-        normal = std.normalize(out * rim.x + axis * (sign * rim.y));
-      } else if (corner.x > corner.y) {
-        normal = d.vec3f(out);
-      }
-      p = resist(p, before, normal, -near, drift, FRICTION.body);
-    }
-
-    for (const l of std.range(LIMBS)) {
-      const was = bodies.$[0].limbs[l];
-      const will = bodies.$[1].limbs[l];
-      const a = std.mix(was.a, will.a, share);
-      const b = std.mix(was.b, will.b, share);
-      const bone = b.xyz - a.xyz;
-      const t = std.saturate(std.dot(p - a.xyz, bone) / std.max(std.dot(bone, bone), 1e-8));
-      const spot = std.mix(a, b, t);
-      const way = p - spot.xyz;
-      const far = std.max(std.length(way), 1e-6);
-      const deep = spot.w + SKIN - far;
-      if (deep > 0) {
-        const carried = std.mix(will.a.xyz - was.a.xyz, will.b.xyz - was.b.xyz, t) / whole;
-        p = resist(p, before, way / far, deep, carried, FRICTION.body);
-      }
-    }
-
-    // The mattress, a rounded box, and the floor
-    const box = p - BED.middle;
-    const q = std.abs(box) - BED.half + BED.rounding;
-    const edge = std.max(q, d.vec3f());
-    const from = std.length(edge) + std.min(std.max(q.x, std.max(q.y, q.z)), 0) - BED.rounding;
-    if (from < SKIN) {
-      let normal = d.vec3f(0, 1, 0);
-      if (std.dot(edge, edge) > 1e-9) {
-        normal = std.normalize(edge * std.sign(box));
-      }
-      p = resist(p, before, normal, SKIN - from, d.vec3f(), FRICTION.bed);
-    }
-    if (p.y < FLOOR + SKIN) {
-      p = resist(p, before, d.vec3f(0, 1, 0), FLOOR + SKIN - p.y, d.vec3f(), FRICTION.bed);
-    }
+    p = land(p, before);
 
     let velocity = (p - before) / DT;
     const speed = std.length(velocity);
