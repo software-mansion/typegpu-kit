@@ -89,13 +89,7 @@ const wing = (p: d.v3f, middleAt5: number) => {
       d.vec3f(),
     ),
   );
-  const tip = d.vec3f(
-    p.x - middle - (p.y - top) * 0.45,
-    p.y - top - 0.8,
-    out - 16.4 - (p.y - top) * 0.16,
-  );
-  const fin = std.length(std.max(std.abs(tip) - d.vec3f(0.42, 0.8, 0.03), d.vec3f()));
-  return (std.min(slab, fin) - 0.012) * 0.8;
+  return (slab - 0.012) * 0.8;
 };
 
 export type Fittings = ReturnType<typeof createFittings>;
@@ -232,14 +226,16 @@ export function createFittings(root: TgpuRoot) {
         const r = std.length(q);
         const turn = std.atan2(q.y, q.x) + guest.$.fan;
         const blade = std.fract((turn / (2 * Math.PI)) * BLADES + r * 1.1);
-        base = d.vec3f(0.05 + 0.2 * blade * blade) * std.smoothstep(0.75, 0.3, r);
+        base =
+          (d.vec3f(0.05, 0.06, 0.08) + d.vec3f(0.22, 0.25, 0.3) * (blade * blade)) *
+          std.smoothstep(0.75, 0.3, r);
         base = std.mix(base, d.vec3f(0.12, 0.12, 0.14), std.smoothstep(0.17, 0.16, r));
         // The white swirl painted on a spinner
         const swirl = std.fract(turn / (2 * Math.PI) + r * 4);
         const paint =
           std.smoothstep(0.16, 0.14, r) * std.smoothstep(0.2, 0.16, std.abs(swirl - 0.5));
         base = std.mix(base, d.vec3f(0.9), paint);
-        shine = 0.12;
+        shine = 0.3;
       }
       if (what === METAL && kind === DUSK) {
         const middle = guest.$.wing - (p.z + 5) * 0.3;

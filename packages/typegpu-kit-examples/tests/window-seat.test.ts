@@ -49,6 +49,30 @@ describe('a tap on a window', () => {
   });
 });
 
+describe('a stroke on a shade', () => {
+  it('throws it open though it starts and ends between two frames', () => {
+    const { pointing, shades, flight, pass } = cabin();
+    const x = flight.windowX(AURORA);
+    pointing.drag!(...at(x, -0.25), true);
+    pointing.drag!(...at(x, -0.1), false);
+    pointing.end!();
+    pass(1);
+    expect(shades.openness(AURORA)).toBeCloseTo(1);
+  });
+});
+
+describe('the show', () => {
+  it('starts over with the guest far out, though a touch broke off the last one', () => {
+    const { pointing, flight, pass } = cabin();
+    pass(6.9);
+    expect(flight.stage).toBe(2);
+    pointing.press!(...at(0, -0.9));
+    pass(9 + 1.9);
+    expect(flight.handled).toBe(false);
+    expect(flight.stage).toBe(0);
+  });
+});
+
 describe('a sale', () => {
   it('takes a tap on a plaque, not on the wall beside it', () => {
     const { pointing, flight } = cabin();

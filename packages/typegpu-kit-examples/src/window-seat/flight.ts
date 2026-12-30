@@ -19,18 +19,18 @@ const SHOW = {
   bill: 2,
   flash: 2.75,
   buy: 3.15,
-  hide: 5.9,
-  peep: 6.6,
-  shut: 8.6,
-  ajar: 9.4,
-  end: 10.4,
+  hide: 6.4,
+  peep: 7.1,
+  shut: 9,
+  ajar: 9.8,
+  end: 10.8,
 };
 /** How far up the show leaves its first shade, so that gold shows from the first frame. */
 const AJAR = 0.3;
 /** Seconds after the last touch before the show takes over again. */
 const PATIENCE = 9;
-/** Beats of a sale: the wall slides, the small print appears, a drawing goes up, and it is over. */
-const SALE = { slide: 0.75, print: 1.4, tape: 1.55, end: 5.05 };
+/** Beats of a sale: the wall slides, the small print appears, a drawing goes up, the bill runs on, and it is over. */
+const SALE = { slide: 0.75, print: 1.4, tape: 1.55, bill: 2.45, end: 5.4 };
 
 const PROMPT = 'CHOOSE YOUR WINDOW SEAT';
 /** What the sign says of each window, and shorter for a narrow picture. */
@@ -80,6 +80,8 @@ export function createFlight(
   let sold = -1;
   let sale = Infinity;
   let words = PROMPT;
+  /** The seat whose price runs on after the words, or -1. */
+  let billed = -1;
   let time = 0;
   let meter = 0;
   let stage = 0;
@@ -102,7 +104,7 @@ export function createFlight(
       ? { x: -0.06, y: 0.13, height: Math.max(1.45, 2.95 / aspect), yaw: 0.2 }
       : {
           // A phone shows two windows at a time, so it walks the row
-          x: xOf(0) + (xOf(WINDOWS - 1) - xOf(0)) * smooth(SHOW.back, SHOW.buy - 0.4, show),
+          x: xOf(0) + (xOf(SUNSET) - xOf(0)) * smooth(SHOW.back, SHOW.buy - 0.6, show),
           y: 0.06,
           height: 1.6,
           yaw: 0.24,
@@ -112,11 +114,16 @@ export function createFlight(
   const price = (index: number) =>
     Math.min(OFFERS[index]!.price + (index === SUNSET ? Math.floor(meter * 3) * 7 : 0), 9999);
 
+  const say = (message: string, seatBilled = -1) => {
+    words = message;
+    billed = seatBilled;
+  };
+
   const buy = (index: number) => {
     sold = index;
     parted.last = index;
     sale = 0;
-    words = `${aspect < 1 ? '' : 'WINDOW SEAT '}CONFIRMED  $${price(index)}`;
+    say(aspect < 1 ? 'CONFIRMED' : 'WINDOW SEAT CONFIRMED', index);
     sounds.chime('buy');
   };
 
@@ -125,12 +132,15 @@ export function createFlight(
     show += dt;
     const passed = (beat: number) => before <= beat && show > beat;
     if (before === 0) shades.set(DAWN, true);
-    if (passed(SHOW.bill)) words = nameOf(SUNSET);
+    if (passed(SHOW.bill)) say(nameOf(SUNSET));
     if (passed(SHOW.flash)) strike();
-    if (passed(SHOW.hide)) shades.set(DUSK, false);
+    if (passed(SHOW.hide)) {
+      shades.set(DUSK, false);
+      if (aspect < 1) say(nameOf(DUSK));
+    }
     if (passed(SHOW.peep)) {
       shades.set(DUSK, true);
-      words = nameOf(DUSK);
+      say(nameOf(DUSK));
     }
     if (passed(SHOW.ajar)) shades.peek(DAWN, AJAR);
     for (let i = 0; i < WINDOWS; i++) {
@@ -146,7 +156,8 @@ export function createFlight(
     if (show > SHOW.end) {
       show = 0;
       meter = 0;
-      words = PROMPT;
+      stage = 0;
+      say(PROMPT);
     }
   };
 
@@ -176,7 +187,7 @@ export function createFlight(
       return sold < 0 ? 0 : sale < 1.2 ? 0.5 + 0.5 * Math.cos(sale * 21) : 1;
     },
     get words() {
-      return words;
+      return billed < 0 ? words : `${words}  $${price(billed)}`;
     },
     get stage() {
       return stage;
@@ -199,7 +210,7 @@ export function createFlight(
       return idle < PATIENCE;
     },
     tell(index: number) {
-      if (sale >= SALE.end) words = nameOf(index);
+      if (sale >= SALE.end) say(nameOf(index));
     },
     buy,
     widen(by: number) {
@@ -217,7 +228,7 @@ export function createFlight(
         if (idle >= PATIENCE) {
           // Back to the show at the moment it shuts every shade
           show = SHOW.shut - 0.01;
-          words = PROMPT;
+          say(PROMPT);
         }
       } else {
         play(dt);
@@ -227,13 +238,14 @@ export function createFlight(
         const before = sale;
         sale += dt;
         if (before < SALE.print && sale >= SALE.print) {
-          words = '*WINDOW NOT INCLUDED';
+          say('*WINDOW NOT INCLUDED');
           sounds.chime('print');
         }
+        if (sold === SUNSET && before < SALE.bill && sale >= SALE.bill) say('STILL BILLING', sold);
         if (before < SALE.tape && sale >= SALE.tape) sounds.slap();
         if (sale >= SALE.end) {
           sold = -1;
-          words = idle < PATIENCE ? 'NO REFUNDS. CHOOSE AGAIN' : PROMPT;
+          say(idle < PATIENCE ? 'NO REFUNDS. CHOOSE AGAIN' : PROMPT);
         }
       }
       const open = slide.step(sale > SALE.slide && sale < SALE.end ? 1 : 0, dt);
@@ -264,7 +276,7 @@ export function createFlight(
       let to: Shot;
       if (sale > 0.12 && sale < SALE.end) {
         // A narrow picture has no room for the joke and the neighbour, so it turns to each in time
-        const next = idle >= PATIENCE && aspect < 1 && show > SHOW.hide - 0.6;
+        const next = idle >= PATIENCE && aspect < 1 && show > SHOW.hide - 0.15;
         to = seat(next ? DUSK : sold);
       } else if (idle < PATIENCE) to = chosen;
       else to = show > SHOW.back && show < SHOW.buy + 1 ? wide() : near();

@@ -250,7 +250,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         blink: Math.max(0, 1 - Math.abs((t % 3.7) - 3.55) * 12),
         wave: flight.stage === 0 ? 0.5 - 0.5 * Math.cos(Math.min((t % 6) * 1.5, Math.PI * 2)) : 0.9,
         swing: Math.sin(t * 9),
-        wing: flight.stage === 0 ? along + 0.2 : wing + 1.1,
+        wing: flight.stage === 0 ? along + 0.2 : wing + 4,
         engine: inView(ENGINE, 4.4, 0.85) + 0.1,
         fan: -t * 9,
       });

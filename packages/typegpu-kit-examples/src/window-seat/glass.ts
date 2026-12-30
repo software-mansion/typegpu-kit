@@ -38,13 +38,14 @@ export function createGlass({ sample }: GlassOptions) {
     const r = std.length((q - d.vec2f(0, HOLE)) * d.vec2f(1, 1.15));
     const feather =
       sample(d.vec3f(q * 3.1, pane * 0.17)).x * 0.75 + sample(d.vec3f(q * 9, pane * 0.31)).y * 0.4;
-    const reach = 0.13 * frost;
-    const grown = std.smoothstep(reach, reach * 0.12, r + (0.62 - feather) * 0.24 * frost);
+    const cold = std.max(frost, 0.001);
+    const reach = 0.11 * cold;
+    const grown = std.smoothstep(reach, reach * 0.12, r + (0.62 - feather) * 0.24 * cold);
     const rimmed =
-      std.smoothstep(-0.075 * frost, 0, out + (feather - 0.72) * 0.11) *
+      std.smoothstep(-0.09 * cold, 0, out + (feather - 0.72) * 0.11) *
       std.smoothstep(0.1, -0.28, q.y);
     const crystal = 0.35 + 1.1 * sample(d.vec3f(q * 23, 0.8)).y;
-    const ice = std.saturate((grown + rimmed * 0.7) * crystal) * std.saturate(frost * 3);
+    const ice = std.saturate((grown * 0.55 + rimmed) * crystal) * std.saturate(frost * 3);
     const pale = std.min(std.dot(sky, d.vec3f(0.3, 0.5, 0.2)), 0.2);
     added += (d.vec3f(0.8, 0.9, 1) * pale * 0.85 + sun * (0.02 + 0.09 * near)) * (ice * 0.62);
     let kept = 1 - ice * 0.45;

@@ -167,7 +167,7 @@ export function createPicture(root: TgpuRoot, options: PictureOptions) {
       }
     }
     // Airglow: a thin green shell over the night's horizon, and the haze that hides the line
-    const shell = 0.25 + 1.1 * std.exp(-std.abs(dir.y - 0.02) * 24);
+    const shell = 0.25 + 1.8 * std.exp(-std.abs(dir.y + 0.02) * 16);
     color += view.glow * (light.exposure * shell * std.smoothstep(-0.13, -0.05, dir.y));
     // Forward haze round the sun, wider than the tables resolve
     const near = std.saturate(std.dot(dir, view.sun));

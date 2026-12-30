@@ -30,6 +30,8 @@ export function createTouch({ camera, shades, flight, sounds, aspect }: TouchOpt
   const ray = { origin: new Float32Array(3), direction: new Float32Array(3) };
   let grip: Grip | undefined;
   let wanted = 0;
+  /** The shade's edge moved since the last frame took it. */
+  let moved = false;
   let pointer: readonly [number, number] | undefined;
 
   /** Where the pointer's ray meets the wall. */
@@ -56,6 +58,9 @@ export function createTouch({ camera, shades, flight, sounds, aspect }: TouchOpt
 
   const drop = () => {
     if (grip?.kind === 'shade') {
+      // A quick flick can start and end between two frames
+      if (moved) shades.pull(grip.index, wanted, 1 / 60);
+      moved = false;
       shades.release(grip.index);
       if (shades.isOpen(grip.index)) flight.tell(grip.index);
     }
@@ -109,6 +114,7 @@ export function createTouch({ camera, shades, flight, sounds, aspect }: TouchOpt
       if (!grip) return;
       if (grip.kind === 'shade') {
         wanted = y + grip.lead;
+        moved = true;
         return;
       }
       const wide = flight.shot.height;
@@ -137,6 +143,7 @@ export function createTouch({ camera, shades, flight, sounds, aspect }: TouchOpt
     pointing,
     update(dt: number) {
       if (grip?.kind === 'shade') shades.pull(grip.index, wanted, dt);
+      moved = false;
     },
     /** Which way whoever is on the wing looks: at the pointer, or at you. */
     gaze(): [number, number] {
