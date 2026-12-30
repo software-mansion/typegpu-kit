@@ -32,9 +32,11 @@ const LEAN = { most: 0.98, from: 0.4, full: 0.11, until: 20, upright: 4.2 };
 
 /**
  * The idle dive's speed in e-foldings a second before scaling to the pace: slow where a world
- * hangs in view, and where the dots around the chosen one turn out to be worlds too.
+ * hangs in view, where its dots split, and where they turn out to be worlds too.
  */
-const PACE = { cruise: 1, world: 0.8, field: 0.45, fieldHeight: 9, wide: 0.75 };
+const PACE = { cruise: 1, world: 0.72, split: 0.4, splitHeight: 0.13, field: 0.45, wide: 0.75 };
+/** Height over the dots, in their radii, where they show as worlds. */
+const FIELD = 9;
 
 /** Worlds an unattended dive visits, by number, and where on each it goes: degrees north and east. */
 export interface Stop {
@@ -66,8 +68,10 @@ const surfacing = (height: number) => 1 - smoothLog(0.3, 1, height);
 const leaning = (height: number) =>
   (1 - smoothLog(LEAN.full, LEAN.from, height)) * smoothLog(LEAN.upright, LEAN.until, height / DOT);
 
+/** Where the pin stands on a world it has come to: high up, so that the world shows under it. */
+const PERCH = vec3d.normalize(vec3d.create(0.12, 0.74, 0.66));
 /** Heights over a world between which the pin hops from where it arrived to the next goal. */
-const HOP = { from: 0.95, to: 0.28 };
+const HOP = { from: 1.5, to: 0.45 };
 
 /** Rotates `v` from the unit vector `a` towards `b`, by all of the angle between them. */
 const carry = (v: Vec, a: Vec, b: Vec): Vec => {
@@ -95,10 +99,10 @@ const freedom = (over: number) => {
   return TILTED ** (1 - t) * (DOT * TURNING.from * STRAY) ** t;
 };
 
-/** The pin's way over a world, whose front it arrived at, to a goal at height `at`. */
+/** The pin's way over a world to a goal at height `at`. */
 const hopped = (at: number, goal: Vec) => {
   const hop = 1 - smoothLog(HOP.to, HOP.from, at);
-  return { tip: towards(FRONT, goal, hop), hop };
+  return { tip: towards(PERCH, goal, hop), hop };
 };
 
 /** The unit vector at `north` and `east` in degrees. The front is 0 north and 0 east. */
@@ -253,15 +257,17 @@ export function createDive({ tour, start }: DiveOptions) {
     },
 
     /**
-     * The pin's tip, and how far it is on its hop to the goal, from 0 to 1. It stands on each world
-     * where it arrived, since the dot it marked is that world's front.
+     * The pin's tip, and how far it is on its hop to the goal, from 0 to 1. It stands on the world
+     * in the dot it marked until it hops on to that world's own goal.
      */
     pin() {
       const e = Math.exp(height);
       const goal = level.goal.direction;
-      if (e / DOT > TURNING.to) {
+      if (e / DOT > HOP.from) {
         const { tip, hop } = hopped(e, goal);
-        return { tip: vec3d.scale(tip, 1 + DOT * (1 - smoothLog(20, 60, e / DOT))), hop };
+        // On the ground until its dot is a ball to stand on
+        const risen = DOT * (1 - smoothLog(7, 50, e / DOT));
+        return { tip: vec3d.addScaled(tip, unturned(turnNow(), PERCH), risen), hop };
       }
       const { tip, hop } = hopped(e / DOT, levelAt(level.depth + 1).goal.direction);
       return { tip: vec3d.addScaled(goal, unturned(turnNow(), tip), DOT), hop };
@@ -278,7 +284,9 @@ export function createDive({ tour, start }: DiveOptions) {
     /** The point of this world a ray meets, or its closest to the ray. */
     under(eye: Vec, ray: Vec): Vec {
       const nearest = -vec3d.dot(eye, ray);
-      const depth = nearest * nearest - vec3d.dot(eye, eye) + 1;
+      // Near the finest dots, through the middles of the balls' upper halves
+      const top = 1 + DOT * 0.6 * (1 - smoothLog(7, 50, Math.exp(height) / DOT));
+      const depth = nearest * nearest - vec3d.dot(eye, eye) + top * top;
       const distance = depth > 0 ? nearest - Math.sqrt(depth) : nearest;
       return vec3d.normalize(vec3d.addScaled(eye, ray, distance));
     },
@@ -322,7 +330,9 @@ export function createDive({ tour, start }: DiveOptions) {
 
     /** E-foldings the idle dive makes in `dt` seconds at `seconds` a world. */
     step(dt: number, seconds: number) {
-      return (dt * speedAt(height) * TRAVEL) / seconds;
+      const share = (dt * TRAVEL) / seconds;
+      // The speed half way, so that a loop takes as long at any frame rate
+      return share * speedAt(height - (share * speedAt(height)) / 2);
     },
   };
 }
@@ -331,11 +341,12 @@ export type Dive = ReturnType<typeof createDive>;
 /** The idle dive's speed at a height's logarithm, before scaling to the pace. */
 function speedAt(height: number) {
   const dip = (at: number, depth: number) => depth * Math.exp(-(((height - at) / PACE.wide) ** 2));
-  const field = Math.log(DOT * PACE.fieldHeight);
+  const field = Math.log(DOT * FIELD);
   return (
     PACE.cruise -
     dip(0, PACE.world) -
     dip(-DEPTH, PACE.world) -
+    dip(Math.log(PACE.splitHeight), PACE.split) -
     dip(field, PACE.field) -
     dip(field + DEPTH, PACE.field)
   );

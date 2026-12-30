@@ -14,8 +14,12 @@ import { createTerrain } from './terrain.ts';
 
 /** Tangent of half the view across the surface's shorter side. */
 const VIEW = 0.42;
+/** Past this ratio of its sides, a longer surface sees no more along them. */
+const LONGEST = 1.9;
 /** Dots across the surface's shorter side at a dot size of 1. */
-const DOTS = 64;
+const DOTS = 56;
+/** Width of the rim round a light world's night, as a share of the shorter side. */
+const RIM = 0.0019;
 /** The sun, from the ground under the camera: right, up and towards it. */
 const SUN = vec3d.normalize(vec3d.create(-0.62, 0.42, 0.62));
 const COLORS = {
@@ -27,7 +31,7 @@ const COLORS = {
 /** Where the dive goes by itself. After two worlds it is back where it began, to the pixel. */
 const TOUR: readonly Stop[] = [
   { world: 0, at: [28.5, -18.5] },
-  { world: 27, at: [14, -24] },
+  { world: 31, at: [14, -24] },
 ];
 
 /** Points the pin rises on its hop from one goal to the next. */
@@ -53,7 +57,7 @@ const vec = (v: Vec) => d.vec3f(v[0], v[1], v[2]);
  * ground nears. The last of them are worlds themselves, and the dive goes on into one of those.
  */
 export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
-  const { start = 0.05 } = options;
+  const { start = 0 } = options;
   const dive = createDive({ tour: TOUR, start: start * DEPTH });
   const ink = createInk(root, createTerrain(root));
   const hud = createHud(root, surface, { font: options.font, colors: COLORS });
@@ -64,7 +68,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const values = {
     /** Seconds from one world to the next, left alone. */
-    pace: 4.2,
+    pace: 4.4,
     /** Size of the dots, and with them the space between. */
     dots: 1,
     /** How far the camera leans to the horizon on the way down, from 0 to 1. */
@@ -88,9 +92,16 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     },
   };
 
+  /** Pixels the view's shorter side would take. */
+  const short = () =>
+    Math.max(
+      Math.min(surface.width, surface.height),
+      Math.max(surface.width, surface.height) / LONGEST,
+    );
+
   /** Tangents of half the view across and down the surface. */
   const spread = (): [number, number] => {
-    const small = Math.min(surface.width, surface.height);
+    const small = short();
     return [(VIEW * surface.width) / small, (VIEW * surface.height) / small];
   };
 
@@ -136,7 +147,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const swapped = Math.abs(level.depth % 2);
     ink.look.write({
       ahead: vec(vec3d.negate(eyeward)),
-      pixel: (2 * VIEW) / Math.min(surface.width, surface.height),
+      pixel: (2 * VIEW) / short(),
       right: vec(vec3d.scale(right, across)),
       spacing: ((2 * VIEW) / DOTS) * values.dots,
       up: vec(vec3d.scale(upward, down)),
@@ -166,11 +177,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       },
       dark,
       light,
+      rim: short() * RIM,
     });
   };
 
-  const lift = clock.spring({ stiffness: 420, damping: 20, value: LANDING.hover });
-  let landed = false;
+  const lift = clock.spring({ stiffness: 420, damping: 20, value: 0 });
+  let landed = true;
   let arrived = true;
   let step = Math.floor((dive.zoomed / DEPTH) * STEPS);
 
@@ -182,7 +194,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const { tip, hop } = dive.pin();
     const away = vec3d.sub(tip, eye);
     const depth = -vec3d.dot(away, eyeward);
-    const focal = Math.min(surface.width, surface.height) / (2 * VIEW);
+    const focal = short() / (2 * VIEW);
     const at = [vec3d.dot(away, right), vec3d.dot(away, upward)].map((x) => (x / depth) * focal);
 
     const settled = chosen >= 1;

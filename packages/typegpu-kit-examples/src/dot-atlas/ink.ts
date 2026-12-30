@@ -20,10 +20,17 @@ const MERGED = 0.91;
 const FINE = EDGE / 2 ** FINEST;
 /** Doublings of a small world's dots over which its light comes up from nothing. */
 const DAWN = d.vec2f(0.6, 2.4);
+/**
+ * How far apart the three directions start to grow, out of the 3 dots each one gains. At 1 they
+ * take turns, which draws bars, and at 0 all are small at once.
+ */
+const STAGGER = 0.45;
 /** Dots print finer on a world this many pixels in radius, down to a share of their size. */
 const PRINT = { small: 24, large: 280, finest: 0.5 };
 /** Cosine to the sun below which the night of a light world is one flat ink. */
 const NIGHT = 0.07;
+/** Pixels in radius over which a light world gains the rim round its night. */
+const RIM = d.vec2f(14, 50);
 /** Radii of the finest dots, in `DOT`, from where the ground is dark to where it is light. */
 const SIZES = d.vec2f(0.5, 1.25);
 
@@ -62,6 +69,8 @@ export const Look = d.struct({
   /** Linear colours of the two inks. */
   dark: d.vec3f,
   light: d.vec3f,
+  /** Pixels across the rim round a light world's night. */
+  rim: d.f32,
 });
 
 /** The dot under a pixel: how much of the pixel it covers, and where and which it is. */
@@ -146,7 +155,14 @@ export function createInk(root: TgpuRoot, terrain: Terrain) {
     let mark = Mark({ cover: 0, middle: d.vec3f(), radius: 0, world: 0 });
     // Past the terminator the dark dots of a light world would all but close, so its night is solid
     const night = ((NIGHT - std.dot(p, world.sun)) * std.max(cosine, 0.4)) / pixel;
-    mark.cover = std.saturate(night + 0.5) * world.ink * dawn;
+    // but for a rim, so that the dark side still has an edge in space
+    const rim = look.$.rim * std.smoothstep(RIM.x, RIM.y, seen);
+    const shade = std.saturate(night + 0.5) * world.ink * dawn;
+    mark.cover = shade * std.saturate(hit.inside - rim + 0.5);
+    if (hit.inside < rim - 0.5 && shade > 0) {
+      mark.cover = 0;
+      return mark;
+    }
     if (mark.cover >= 1) {
       return mark;
     }
@@ -189,7 +205,8 @@ export function createInk(root: TgpuRoot, terrain: Terrain) {
       const level = std.log2(swell / wide);
       let grown = d.f32(1);
       if (both > 0.5) {
-        grown = std.saturate(std.exp2(2 * (std.min(level, FINEST) - own + 1)) - 1 - turn);
+        const added = std.exp2(2 * (std.min(level, FINEST) - own + 1)) - 1;
+        grown = std.smoothstep(0, 1, (added - turn * STAGGER) / (3 - 2 * STAGGER));
       } else if (own < 0.5) {
         grown = std.saturate(level + 1);
       }
@@ -204,18 +221,13 @@ export function createInk(root: TgpuRoot, terrain: Terrain) {
       if (length - pixel > std.max(largest, ending)) {
         continue;
       }
-      let radius = d.f32(0);
-      if (ending < 1) {
-        const light = terrain.light(middle, world.number, wide, world.sun, look.$.relief);
-        // Dark dots draw the shade of a light world
-        const covers = inked(light, world.ink) * dawn * grown;
-        radius = std.min(wide * std.sqrt((CELL / Math.PI) * covers), side * REACH);
-      }
+      // Where the lattice ends, the ground still shows in the sizes of the dots
+      const resolved = std.mix(wide, FINE, ending);
+      const light = terrain.light(middle, world.number, resolved, world.sun, look.$.relief);
+      const covers = inked(light, world.ink) * dawn * grown;
+      let radius = std.min(wide * std.sqrt((CELL / Math.PI) * covers), side * REACH);
       if (ending > 0) {
-        // Where the lattice ends, the ground still shows in the sizes of the dots
-        const light = terrain.light(middle, world.number, FINE, world.sun, look.$.relief);
-        const shade = std.sqrt(std.mix(light, 1 - light, world.ink));
-        let full = std.mix(SIZES.x, SIZES.y, shade);
+        let full = std.mix(SIZES.x, SIZES.y, std.sqrt(std.mix(light, 1 - light, world.ink)));
         if (std.distance(middle, look.$.goal) < DOT) {
           full = std.mix(full, 1, look.$.chosen);
         } else if (std.distance(middle, look.$.last) < DOT) {
@@ -281,7 +293,7 @@ export function createInk(root: TgpuRoot, terrain: Terrain) {
       if (covered > 0) {
         const mark = dotAt(outer, ray, hit, true);
         let dot = 1 - outer.ink;
-        const eye = look.$.turn * ((outer.eye - mark.middle) / mark.radius);
+        const eye = look.$.turn * ((outer.eye - mark.middle) / std.max(mark.radius, 1e-9));
         // The goal's own dot is the inner world, drawn above
         if (mark.cover > 0 && mark.radius > 0 && std.dot(eye, eye) < 1e5) {
           const other = World({

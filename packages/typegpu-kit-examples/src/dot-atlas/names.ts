@@ -4,13 +4,13 @@ import { WORLDS } from './geodesic.ts';
 
 /** Names by world number, whose remainder by 4 is its kind. World 0 is the one you know. */
 const NAMES = [
-  ['Earth', 'Verra', 'Pangle', 'Oldshore', 'Tessaly', 'Marl', 'Brack', 'Inland'],
-  ['Swirl', 'Bandolier', 'Humbug', 'Gale', 'Marbling', 'Cirro', 'Roil', 'Tiger'],
-  ['Rime', 'Crackle', 'Floe', 'Shard', 'Glaze', 'Nip', 'Verglas', 'Craze'],
-  ['Pock', 'Cinder', 'Dimple', 'Dent', 'Pumice', 'Thimble', 'Colander', 'Divot'],
-] as const;
+  'Earth Verra Pangle Oldshore Tessaly Marl Brack Inland Fenn Wold Moraine Strand Holt Dale Lea Tarn',
+  'Swirl Bandolier Humbug Gale Marbling Cirro Roil Tiger Squall Mistral Zephyr Eddy Whirl Drift Ribbon Hush',
+  'Rime Crackle Floe Shard Glaze Nip Verglas Craze Frazil Serac Firn Hoar Sleet Brine Crevasse Icing',
+  'Pock Cinder Dimple Dent Pumice Thimble Colander Divot Basalt Crumpet Sponge Scoria Tuff Pebble Golf Moth',
+].map((names) => names.split(' '));
 
-export const nameOf = (world: number) => NAMES[world % 4][Math.floor((world % WORLDS) / 4) % 8];
+export const nameOf = (world: number) => NAMES[world % 4][Math.floor((world % WORLDS) / 4)];
 
 /** What the scale bar measures on the way from one world to the next. */
 const LENGTHS = [

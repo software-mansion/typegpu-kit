@@ -50,7 +50,7 @@ export function createSteering(dive: Dive, options: SteeringOptions) {
 
   const pointing: Pointing = {
     move(x, y) {
-      pointer = [x, y];
+      pointer = buttonAt(x, y) === 0 ? [x, y] : undefined;
       still = 0;
     },
     leave() {
