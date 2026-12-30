@@ -9,7 +9,7 @@ export const NONE = 0xffffffff;
 const JAW = 0.026;
 
 /** Seconds²·metres per kilogram, times the mass of a particle: how much each kind gives. */
-const GIVE = { thread: 0, shear: 2e-7, bend: 1.1e-6 };
+const GIVE = { thread: 0, shear: 3e-6, bend: 1.2e-5 };
 
 export interface Range {
   readonly first: number;

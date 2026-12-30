@@ -147,12 +147,12 @@ export function createFabric(
 
     const albedo = dye * (weave * std.mix(1, 0.5, wet)) * (1 - seam * plain * sewn * 0.3);
     const behind = std.select(d.f32(1), d.f32(0.62), look.sewn > 0.5 && inside > 0.02);
-    const through = look.thin * std.exp(-thick * 2.1) * behind * std.mix(1, 1.15, wet);
+    const through = look.thin * std.exp(-thick * 3.2) * behind * std.mix(1, 1.15, wet);
     // Cotton scatters what passes, so it glows wherever the sun is behind it, most towards the sun
     const past = std.saturate(-facing * 0.85 + 0.15);
     const straight = std.saturate(-std.dot(view, sunward));
-    const glow = past * (0.62 + 1.6 * straight ** 12);
-    const stained = albedo * (0.45 + 0.55 * albedo) * 1.25;
+    const glow = past * (0.3 + 0.55 * straight ** 10);
+    const stained = albedo * (0.25 + 0.75 * albedo) * 1.15;
     let light = stained * sun * (through * glow * weave);
     light += albedo * sun * (std.saturate(facing) * 0.42);
 

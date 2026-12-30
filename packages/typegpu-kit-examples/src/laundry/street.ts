@@ -9,7 +9,7 @@ import { d, std, type TgpuRoot } from 'typegpu';
 import { hexToLinearRgb } from './colours.ts';
 
 /** What `Stone` paints a thing as. */
-const FINISH = { plain: 0, plaster: 1, slats: 2, tile: 3, leaf: 4, glass: 5 } as const;
+export const FINISH = { plain: 0, plaster: 1, slats: 2, tile: 3, leaf: 4, glass: 5, fur: 6 } as const;
 
 /** Houses, trims and pots, painted by their finish from where they stand. */
 const Stone = instances.define('Stone', {
@@ -48,6 +48,12 @@ const Stone = instances.define('Stone', {
       // Leaves let the low sun through
       const past = std.saturate(-std.dot(n, shading.towardsSun()));
       made.emission = base.color * d.vec3f(1.3, 1.35, 0.4) * past * 0.8;
+    } else if (finish === FINISH.fur) {
+      // The ends of the hairs catch a sun behind them
+      const rim = (1 - std.saturate(std.dot(n, pixel.point.view))) ** 2.2;
+      const behind = std.saturate(0.35 - std.dot(pixel.point.view, shading.towardsSun()));
+      made.color = base.color * (1 + speck * 0.25);
+      made.emission = (base.color + 0.08) * d.vec3f(2.6, 1.9, 1.1) * (rim * behind);
     } else if (finish === FINISH.glass) {
       made.color = base.color * (0.6 + 0.4 * std.saturate(blotch + 0.5));
     }
@@ -76,16 +82,16 @@ interface House {
 }
 
 const LEFT: readonly House[] = [
-  { from: 5, to: -4.2, back: 0, top: 3.5, coat: '#eda24f', shutters: '#2f7a66' },
-  { from: -4.2, to: -8.4, back: 0.4, top: 4.7, coat: '#e27d63', shutters: '#dbe5d3' },
-  { from: -8.4, to: -14, back: -0.25, top: 3.6, coat: '#f4d29a', shutters: '#3a6ea5' },
+  { from: 5, to: -4.2, back: 0, top: 3.5, coat: '#eb9c86', shutters: '#2a7568' },
+  { from: -4.2, to: -8.4, back: 0.4, top: 4.7, coat: '#f0b65a', shutters: '#35618f' },
+  { from: -8.4, to: -14, back: -0.25, top: 3.6, coat: '#f3dcb8', shutters: '#b2503f' },
   { from: -14, to: -22, back: 0.3, top: 5.4, coat: '#d9826a', shutters: '#2f7a66' },
 ];
 const RIGHT: readonly House[] = [
   { from: 5, to: -3.1, back: 0, top: 4.0, coat: '#d96f5b', shutters: '#dfe8dc' },
-  { from: -3.1, to: -7.4, back: 0.5, top: 3.1, coat: '#f2c777', shutters: '#2d6f8e' },
-  { from: -7.4, to: -13, back: -0.15, top: 4.9, coat: '#e79a57', shutters: '#2f7a66' },
-  { from: -13, to: -22, back: 0.35, top: 3.7, coat: '#efc9a4', shutters: '#a3463a' },
+  { from: -3.1, to: -7.4, back: 0.45, top: 2.75, coat: '#f2c777', shutters: '#2d6f8e' },
+  { from: -7.4, to: -13, back: 0.1, top: 2.7, coat: '#e79a57', shutters: '#2f7a66' },
+  { from: -13, to: -22, back: 0.5, top: 3.3, coat: '#efc9a4', shutters: '#a3463a' },
 ];
 
 const turnY = (angle: number): [number, number, number, number] => [
@@ -269,11 +275,35 @@ export function createStreet(root: TgpuRoot, { pool, doors }: StreetOptions) {
       color: [...TILE] as [number, number, number],
       finish: FINISH.tile,
     });
+    for (let k = 0; k < 3; k++) {
+      for (let floor = 0; floor < 4; floor++) {
+        const at: [number, number, number] = [
+          x + (k - 1) * wide * 0.3,
+          top - 1.25 - floor * 2,
+          z + 2.02,
+        ];
+        set.add(box, {
+          position: at,
+          scale: [0.62, 1.15, 0.06],
+          color: [...DARK] as [number, number, number],
+          finish: FINISH.plain,
+        });
+        for (const side of [-1, 1]) {
+          set.add(box, {
+            position: [at[0] + side * 0.5, at[1], at[2]],
+            scale: [0.34, 1.15, 0.1],
+            color: [...colour(k % 2 ? '#2a7568' : '#35618f')] as [number, number, number],
+            finish: FINISH.slats,
+          });
+        }
+      }
+    }
   };
-  town(-3.6, -27, 5, 1.7, '#efc08a');
-  town(1.5, -29, 5.4, 0.5, '#e6a283');
-  town(5.6, -26, 4, 2.4, '#f0cf9e');
-  town(-0.6, -34, 7, 2.2, '#dca889');
+  town(-4.2, -27, 4.4, 1.3, '#efc08a');
+  town(0.9, -30, 4.6, -1.4, '#e89c7c');
+  town(5.2, -27, 4.4, 0.4, '#f3d8ae');
+  town(-1.4, -36, 6, 0.5, '#dcab93');
+  town(4.4, -38, 6, -0.4, '#f0bd7d');
   const tower = (part: Model, y: number, scale: Vec3, coat: d.v3f, turned = 0) => {
     set.add(part, {
       position: [-1.35, y, -33],

@@ -36,17 +36,17 @@ import { createWind } from './wind.ts';
 
 const LIGHT = {
   sunDirection: SUN,
-  sunIntensity: 5.2,
+  sunIntensity: 7,
   sunColor: [1, 0.76, 0.47],
   skyTop: [0.5, 0.68, 1],
   skyBottom: [0.86, 0.56, 0.4],
-  skyIntensity: 0.62,
-  fogDensity: 0.012,
+  skyIntensity: 0.5,
+  fogDensity: 0.006,
   fogFalloff: 0.05,
   fogStart: 6,
 } as const;
 /** Steps run before the first picture, so the washing already hangs. */
-const SETTLED = 40;
+const SETTLED = 90;
 
 /** Notifications pegged out as washing across a street, each a cloth the wind can take. */
 export async function createScene(
@@ -137,8 +137,8 @@ export async function createScene(
     format: surface.format,
     source: screen.hdr,
     glow,
-    tone: tone.agx,
-    settings: { vignette: 0.28, glowIntensity: 0.1, exposure: 1.1 },
+    tone: tone.aces,
+    settings: { vignette: 0.28, glowIntensity: 0.1, exposure: 0.95 },
   });
 
   day.begin();

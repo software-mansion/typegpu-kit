@@ -18,7 +18,7 @@ const AT = { swipe: 0.9, next: 1.35, gust: 4.1, haul: 7.9 };
 /** Seconds without a touch before the day goes on by itself. */
 const REST = 6;
 /** Seconds a gust takes to build, to blow and to die down. */
-const GUST = { build: 0.45, blow: 1.35, fade: 1.1 };
+const GUST = { build: 0.45, blow: 1.15, fade: 0.8 };
 /** A pull this far, in metres, or this fast, in metres a second, takes a piece off its pegs. */
 const TUG = { far: 0.6, fast: 5 };
 /** The height of a line above the cloth's own edge, where a hand still finds the piece. */
@@ -63,7 +63,7 @@ export function createDay(options: {
   /** Hauls out the next call from Mamma, one more than the last. */
   const ring = (wet: number, behind = 0) => {
     const next = spare();
-    if (garments[next]!.state !== 'away') return;
+    if (garments[next]!.state === 'hung') return;
     prints.count(next, calls++);
     prints.record();
     jersey = next;
@@ -80,7 +80,7 @@ export function createDay(options: {
       const across = (g.x + walls) / (walls * 2);
       const last = i === SHEET;
       const way: Way = last ? 'lens' : 'roofs';
-      washing.unpeg(i, 1, way, last ? 1.05 : 0.42 + across * 0.5, last ? 0.07 : 0.09);
+      washing.unpeg(i, 1, way, last ? 0.95 : 0.4 + across * 0.45, last ? 0.02 : 0.09);
     }
     startle();
   };
@@ -93,7 +93,7 @@ export function createDay(options: {
     let behind = 0;
     if (garments[jersey]!.state !== 'hung') ring(1);
     for (const i of PIECES.keys()) {
-      if (i <= NEXT || garments[i]!.state !== 'away') continue;
+      if (i <= NEXT || garments[i]!.state === 'hung') continue;
       washing.haul(i, i < NOTIFICATIONS ? wet : 0.1, garments[i]!.rope === 0 ? behind : 0);
       behind = 0;
     }

@@ -3,7 +3,7 @@
 import type { meshPool } from '@typegpu/kit';
 import { egg, limb, melt, sculpt } from './sculpt.ts';
 import { hexToLinearRgb } from './colours.ts';
-import type { Street } from './street.ts';
+import { FINISH, type Street } from './street.ts';
 
 type Rgb = readonly [number, number, number];
 const rgb = (hex: string): Rgb => {
@@ -129,7 +129,7 @@ function pigeonField(x: number, y: number, z: number): number {
 
 function pigeonPaint(x: number, y: number, z: number): Rgb {
   const [a, b] = [x * 0.94 + (y - 0.12) * 0.34, (y - 0.12) * 0.94 - x * 0.34];
-  if (y < 0.045) return FEET;
+  if (y < 0.045 && Math.abs(Math.abs(z) - 0.035) < 0.012 && Math.abs(x - 0.02) < 0.014) return FEET;
   if (Math.hypot(x - 0.15, y - 0.272) < 0.009 && Math.abs(z) > 0.02) return rgb('#ff8a2a');
   if (x > 0.176) return BEAK;
   if (y > 0.235) return SLATE;
@@ -180,10 +180,11 @@ export function createAnimals(pool: meshPool.MeshPool, street: Street) {
     ),
   );
   const hidden = { scale: [0, 0, 0] as [number, number, number] };
+  const fur = { finish: FINISH.fur };
   const ids = {
-    cat: set.add(cat),
-    tail: set.add(tail),
-    pigeon: set.add(pigeon),
+    cat: set.add(cat, fur),
+    tail: set.add(tail, fur),
+    pigeon: set.add(pigeon, fur),
     wings: [set.add(wing, hidden), set.add(wing, hidden)] as const,
     eye: set.add(ball, { ...hidden, color: [1, 0.72, 0.12], roughness: 0.2 }),
     pupil: set.add(ball, { ...hidden, color: [0.01, 0.01, 0.01], roughness: 0.15 }),
@@ -206,11 +207,11 @@ export function createAnimals(pool: meshPool.MeshPool, street: Street) {
       const [ex, ey] = [x + HEAD[0] + 0.048, y + HEAD[1] + 0.024 + roll * 0.4];
       set.write(ids.eye, {
         position: [ex, ey, z + HEAD[2] + 0.084],
-        scale: [0.056, 0.05 * open, 0.028],
+        scale: open > 0.02 ? [0.056, 0.05 * open, 0.028] : [0, 0, 0],
       });
       set.write(ids.pupil, {
         position: [ex, ey, z + HEAD[2] + 0.095],
-        scale: [0.017, 0.043 * open, 0.016],
+        scale: open > 0.02 ? [0.017, 0.043 * open, 0.016] : [0, 0, 0],
       });
 
       const [px, py, pz] = mood.pigeon;

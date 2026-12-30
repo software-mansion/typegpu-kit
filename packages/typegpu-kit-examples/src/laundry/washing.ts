@@ -9,7 +9,7 @@ import { createRopes } from './ropes.ts';
 /** Seconds washing takes to dry. */
 const DRYING = 13;
 /** Seconds a piece flies before it is out of sight. */
-const FLIGHT = 3.6;
+const FLIGHT = 3;
 /** Metres beyond the wall where washing waits, behind the window. */
 const INDOORS = 1.15;
 /** Metres a second the pulley hauls at. */
@@ -110,9 +110,10 @@ export function createWashing(cloth: Cloth, layout: Layout, events: Events) {
   const follow = () => {
     for (const [i, g] of garments.entries()) {
       if (g.state !== 'hung') continue;
+      const { slack } = PIECES[i]!;
       for (const [k, [u, v]] of PIECES[i]!.pegs.entries()) {
         const peg = pegs[g.first + k]!;
-        ropes.at(g.rope, g.x + u * 0.95, peg.position);
+        ropes.at(g.rope, g.x + u * slack, peg.position);
         peg.position.y += v + ABOVE;
       }
     }
@@ -191,7 +192,7 @@ export function createWashing(cloth: Cloth, layout: Layout, events: Events) {
         for (const [k, [u]] of piece.pegs.entries()) {
           const peg = pegs[g.first + k]!;
           if (peg.holds === 0) continue;
-          ropes.hang(g.rope, g.x + u * 0.95, weight / piece.pegs.length);
+          ropes.hang(g.rope, g.x + u * piece.slack, weight / piece.pegs.length);
         }
         if (g.popping.length > 0) {
           g.wait -= dt;
@@ -248,9 +249,10 @@ export function createWashing(cloth: Cloth, layout: Layout, events: Events) {
             fresh,
             gravity: g.state === 'away' ? 0 : flying ? 0.25 : 1,
             carry: flying ? carryOf(g, i, eye) : d.vec4f(),
-            sail: g.state === 'away' ? 0 : 1.7 / heft,
+            slack: piece.slack,
+            sail: g.state === 'away' ? 0 : (piece.layers === 2 ? 1.1 : 1.7) / heft,
             drag: g.state === 'away' ? 20 : 0.35 / heft + 0.12,
-            puff: piece.layers === 2 && g.state !== 'away' ? 9 / heft : 0,
+            puff: piece.layers === 2 && g.state !== 'away' ? 16 / heft : 0,
             firstPeg: g.first,
             pegs: piece.pegs.length,
           };
@@ -267,8 +269,8 @@ export function createWashing(cloth: Cloth, layout: Layout, events: Events) {
     if (g.way === 'lens') {
       // Down on the camera, then over it
       const from = arranged.places[i]![1];
-      const rise = Math.max(t - 0.42, 0) * 9;
-      return d.vec4f((eye.x - from) * 1.5, (eye.y + 0.25) * 0.9 + rise, 3 + t * 13, 4.5);
+      const rise = Math.max(t - 0.75, 0) * 14;
+      return d.vec4f((eye.x - from) * 1.5, (eye.y - 0.35) * 1.2 + rise, 3.5 + t * 13, 9);
     }
     const spin = Math.sin(t * 5 + i * 2);
     return d.vec4f(

@@ -48,6 +48,8 @@ export const Motion = d.struct({
   pegs: d.u32,
   /** 1 lays it out afresh. */
   fresh: d.u32,
+  /** Metres between its pegs against the cloth between them. */
+  slack: d.f32,
 });
 
 const Peg = d.struct({ position: d.vec3f, holds: d.f32, uv: d.vec2f });
@@ -121,8 +123,8 @@ export function createCloth(
       return;
     }
     const uv = thread.uv;
-    const fold = std.sin(uv.x * 9 + d.f32(thread.piece) * 1.7) * std.min(-uv.y, 0.5) * 0.09;
-    const at = motion.origin + d.vec3f(uv.x * 0.95, uv.y, fold + thread.side * 0.012);
+    const fold = std.sin(uv.x * 9 + d.f32(thread.piece) * 1.7) * std.min(-uv.y, 0.5) * (0.12 - std.abs(thread.side) * 0.1);
+    const at = motion.origin + d.vec3f(uv.x * motion.slack, uv.y, fold + thread.side * 0.012);
     points.$[gid.x] = d.vec4f(at, 1);
     before.$[gid.x] = d.vec4f(at, 1);
     velocity.$[gid.x] = d.vec4f();

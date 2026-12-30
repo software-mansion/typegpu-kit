@@ -17,6 +17,8 @@ export interface Piece {
   readonly layers: 1 | 2;
   /** Where the pegs hold it, in metres from the middle of its top edge. */
   readonly pegs: readonly (readonly [u: number, v: number])[];
+  /** Metres between its pegs against the cloth between them; less than 1 lets it drape. */
+  readonly slack: number;
   /** Grams a dry square metre weighs against thin cotton, which is 1. */
   readonly weight: number;
   /** The share of sunlight a layer lets through. */
@@ -30,9 +32,10 @@ const jersey = {
   spacing: 0.019,
   layers: 2,
   pegs: [
-    [-0.27, -0.05],
-    [0.27, -0.05],
+    [-0.36, -0.075],
+    [0.36, -0.075],
   ],
+  slack: 1,
   weight: 1,
   thin: 0.72,
 } as const;
@@ -49,6 +52,7 @@ function linen(width: number, height: number) {
       [-edge, -0.02],
       [edge, -0.02],
     ],
+    slack: 0.93,
     weight: 1,
     thin: 0.8,
   } as const;
@@ -71,6 +75,7 @@ export const PIECES: readonly Piece[] = [
       [0.31, -0.02],
       [0.92, -0.02],
     ],
+    slack: 0.9,
     weight: 0.9,
     thin: 0.85,
   },
@@ -85,6 +90,7 @@ export const PIECES: readonly Piece[] = [
       [-0.27, -0.02],
       [0.27, -0.02],
     ],
+    slack: 0.98,
     weight: 0.9,
     thin: 0.75,
   },
@@ -99,6 +105,7 @@ export const PIECES: readonly Piece[] = [
       [-0.23, -0.02],
       [0.03, -0.02],
     ],
+    slack: 1,
     weight: 1.7,
     thin: 0.5,
   },
@@ -115,6 +122,7 @@ export const PIECES: readonly Piece[] = [
       [0.35, -0.02],
       [1.05, -0.02],
     ],
+    slack: 0.92,
     weight: 1.6,
     thin: 0.42,
   },
@@ -129,6 +137,7 @@ export const PIECES: readonly Piece[] = [
       [-0.38, -0.02],
       [0.38, -0.02],
     ],
+    slack: 0.96,
     weight: 1.8,
     thin: 0.5,
   },
@@ -143,6 +152,7 @@ export const PIECES: readonly Piece[] = [
       [-0.46, -0.02],
       [0.46, -0.02],
     ],
+    slack: 0.97,
     weight: 0.9,
     thin: 0.75,
   },

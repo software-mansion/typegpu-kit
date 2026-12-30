@@ -6,7 +6,7 @@ import { d, std } from 'typegpu';
 import { hexToLinearRgb } from './colours.ts';
 
 /** Towards the sun, low over the roofs behind the washing. */
-export const SUN = d.vec3f(0.25, 0.36, -0.9);
+export const SUN = d.vec3f(0.21, 0.36, -0.91);
 const length = Math.hypot(SUN.x, SUN.y, SUN.z);
 const SUNWARD = d.vec3f(SUN.x / length, SUN.y / length, SUN.z / length);
 
