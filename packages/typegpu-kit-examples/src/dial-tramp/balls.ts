@@ -92,7 +92,7 @@ export function createBalls(root: TgpuRoot, state: State) {
     // A flung ball: the fabric chooses the way, and it is helped to the key that lies there
     const left = 1 - d.f32(ball.$.hops) / std.max(world.$.hops, 1);
     const speed = ball.$.velocity.y;
-    if (left <= 0 || speed < TIRED) {
+    if (left <= 0 || (speed < TIRED && ball.$.hops > 0)) {
       ball.$.goal = ball.$.key;
       return;
     }

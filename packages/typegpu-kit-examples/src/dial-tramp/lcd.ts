@@ -154,7 +154,10 @@ export function createLcd(): Lcd {
         }
       }
       eyes(x, y - 4, 5, 1.8, blink, false);
-      disc(x, y + 2, 2 + mouth, 0.5 + mouth * 2.4, false);
+      for (let u = -4; u <= 4; u++) {
+        const lip = y + 4 - Math.round((u * u) / 7);
+        box(x + u, lip - Math.round((1 - Math.abs(u) / 5) * mouth * 2), 1, 1 + Math.round(mouth * 3), false);
+      }
     },
     cat(x, y, mouth, blink) {
       for (const side of [-1, 1]) {
