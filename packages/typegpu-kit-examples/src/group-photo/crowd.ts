@@ -11,9 +11,8 @@ import {
   type Point,
 } from './disk.ts';
 import { MOODS, type Mood } from './moods.ts';
+import { WAVES } from './photo.ts';
 
-/** Moods in flight at once. The oldest has long passed everyone in sight when a new one needs its place. */
-export const WAVES = 4;
 /** Farthest from the middle a finger holds the photo, where a pixel is already a long way. */
 const REACH = 0.93;
 /** Seconds without a touch until the photo moves by itself again. */
@@ -23,6 +22,8 @@ const EVERY = 4.2;
 const ORDER: readonly Mood[] = ['yawn', 'laugh', 'gasp', 'love'];
 /** Seconds into the first yawn that the scene opens. */
 const OPENING = 0.65;
+/** Seconds until the second mood, sooner than the rest, to show how one overruns another. */
+const SECOND = 2.6;
 /** Seconds into a mood that the photo lunges on to new faces, for how long and how much faster. */
 const LUNGE = { after: 2.1, lasts: 1.2, faster: 3.2 };
 /** Seconds until a mood has passed everyone in sight. */
@@ -52,7 +53,9 @@ export function createCrowd(values: { readonly drift: number; readonly contagion
   let waves: Wave[] = [];
   let time = 0;
   let touched = -REST - 1;
-  let next = EVERY - OPENING;
+  let next = SECOND;
+  /** The last frame's length in seconds. */
+  let frame = 1 / 60;
   let turn = 0;
   let held: Point | undefined;
   /** A throw: where it was let go, and its speed there. */
@@ -118,9 +121,9 @@ export function createCrowd(values: { readonly drift: number; readonly contagion
 
     /** Someone at `at` starts a mood, `mood` or the next one round. Returns it, if they're there. */
     tap(at: Point, mood?: Mood) {
+      if (Math.hypot(...at) > 0.985) return undefined;
       touched = time;
       thrown = undefined;
-      if (Math.hypot(...at) > 0.985) return undefined;
       const started = mood ?? following();
       start(started, at);
       return started;
@@ -148,7 +151,7 @@ export function createCrowd(values: { readonly drift: number; readonly contagion
     },
     release() {
       // What the hand did since the last frame, too
-      if (Math.hypot(...gone) > 0) sample(1 / 60);
+      if (Math.hypot(...gone) > 0) sample(frame);
       if (held && Math.hypot(...speed) > 0.1) thrown = { at: held, speed: within(speed, 7) };
       held = undefined;
       touched = time;
@@ -156,6 +159,7 @@ export function createCrowd(values: { readonly drift: number; readonly contagion
 
     update(dt: number) {
       time += dt;
+      if (dt > 0) frame = dt;
       for (const wave of waves) wave.age += dt;
       if (held) {
         touched = time;

@@ -14,7 +14,7 @@ const NEWS: Record<Mood, string> = {
   sulk: 'somebody was left on read…',
 };
 const INK = d.vec4f(0.13, 0.1, 0.14, 1);
-const QUIET = d.vec4f(0.13, 0.1, 0.14, 0.62);
+const QUIET = d.vec4f(0.13, 0.1, 0.14, 0.78);
 const GREEN = d.vec4f(0.08, 0.55, 0.3, 1);
 /** The space the infinity sign takes, in em: 1.3 for itself, and the rest a gap. */
 export const SIGN = 1.6;
@@ -36,7 +36,7 @@ export function createTitle(root: TgpuRoot, baked: Baked) {
     layout(x: number, y: number, size: number, pixels: number): readonly [number, number] {
       em = size;
       shown = undefined;
-      const small = size * 0.5;
+      const small = size * 0.56;
       set.write(0, NAME, { em: size, baseline: 'cap', tracking: -0.02 });
       const { width } = set.write(1, MEMBERS, { em: small, baseline: 'middle' });
       const line = y + size * 1.28 * pixels;

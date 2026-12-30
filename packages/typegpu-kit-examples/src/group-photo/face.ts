@@ -193,7 +193,7 @@ export const portrait = (
   if (who.beard === 1) {
     const jaw = (face.y + 0.38 - 1.8 * face.x * face.x) * 0.6;
     const beard = std.min(jaw, arc(face - d.vec2f(0, -0.17), 0.15, -0.05, 0.04));
-    skin = laid(skin, who.hair * (0.8 + 0.25 * height), cover(beard, pixel));
+    skin = laid(skin, who.hair * (0.64 + 0.25 * height), cover(beard, pixel));
   }
 
   // The mouth

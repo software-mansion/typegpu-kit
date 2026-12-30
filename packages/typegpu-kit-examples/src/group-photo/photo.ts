@@ -1,7 +1,6 @@
 import { passes } from '@typegpu/kit';
 import { sdDisk } from '@typegpu/sdf';
 import { d, std, type TgpuRoot } from 'typegpu';
-import { WAVES } from './crowd.ts';
 import { apart, fold, INRADIUS, lifted, seenFrom, View } from './disk.ts';
 import { memberOf, portrait } from './face.ts';
 import { calm, DEADPAN, Expression, toward, YAWN } from './moods.ts';
@@ -10,6 +9,8 @@ import { cover, ellipse } from './shapes.ts';
 const PAPER = d.vec3f(0.965, 0.945, 0.915);
 const INK = d.vec3f(0.13, 0.1, 0.14);
 const ONLINE = d.vec3f(0.16, 0.76, 0.42);
+/** Moods in flight at once. The oldest has long passed everyone in sight when a new one needs its place. */
+export const WAVES = 6;
 /** Half the gap between tiles, as a hyperbolic distance. */
 const GAP = 0.022;
 /** Seconds a face takes to change, and to build up to a yawn. */
@@ -68,7 +69,12 @@ const endless = (p: d.v2f, size: number) => {
 };
 
 /** A face, and the seconds since it caught a mood. */
-const Feeling = d.struct({ face: Expression, since: d.f32 });
+const Feeling = d.struct({
+  face: Expression,
+  since: d.f32,
+  /** From 0 to 1, how much someone the mood passed by looks out at you instead. */
+  aside: d.f32,
+});
 
 /** The page and the round photo, one fold and at most one portrait a pixel. */
 export function createPhoto(root: TgpuRoot) {
@@ -82,6 +88,7 @@ export function createPhoto(root: TgpuRoot) {
     'use gpu';
     let face = calm();
     let since = d.f32(99);
+    let aside = d.f32(0);
     const lasts = LASTS * (1 + beat * 0.33);
     for (const i of std.range(WAVES)) {
       const wave = photo.$.waves[i];
@@ -95,12 +102,17 @@ export function createPhoto(root: TgpuRoot) {
         const immune = beat < IMMUNE && away > 0.4;
         face = toward(face, std.select(wave.mood, d.u32(DEADPAN), immune), part);
         since = std.select(caught, d.f32(99), immune);
+        aside = std.select(d.f32(0), part, immune);
       }
     }
     // No two mouths open alike
     face.open *= 0.8 + 0.4 * beat;
     face.mouth *= 0.88 + 0.24 * std.fract(beat * 7);
-    return Feeling({ face, since });
+    // A tile lights up as the mood arrives, so its front shows as a ring
+    const flash = 0.7 * std.exp(-5 * since);
+    face.tint += (1 - face.tint) * flash;
+    face.tinted = std.max(face.tinted, flash);
+    return Feeling({ face, since, aside });
   };
 
   /** The disk at `z`, where a pixel is `pixel` wide. */
@@ -124,7 +136,7 @@ export function createPhoto(root: TgpuRoot) {
       // Along the geodesic from the face to what it looks at
       const ahead = seenFrom(photo.$.gaze, tile.middle);
       const away = std.length(ahead);
-      const look = (ahead / std.max(away, 1e-4)) * std.min(away * 2.6, 1);
+      const look = (ahead / std.max(away, 1e-4)) * std.min(away * 2.6, 1) * (1 - feeling.aside);
 
       // Catching a mood makes a face jump
       const jump = std.exp(-5.5 * feeling.since) * std.sin(15 * feeling.since);
@@ -172,7 +184,7 @@ export function createPhoto(root: TgpuRoot) {
       // Who everyone looks at: a bee
       const bee = photo.$.middle + photo.$.gaze * d.vec2f(1, -1) * radius;
       const hover = std.sin(photo.$.time * 5) * 0.09;
-      const size = radius * 0.062;
+      const size = radius * 0.076;
       const b = (at - bee) / size + d.vec2f(0, hover);
       const soft = 1 / size;
       color *=
@@ -203,7 +215,7 @@ export function createPhoto(root: TgpuRoot) {
       color += (ONLINE - color) * std.saturate(0.5 - (dot - badge));
 
       const sign = endless(at - photo.$.endless, photo.$.sign * photo.$.point);
-      color += (INK - color) * std.saturate(0.5 - sign) * 0.62;
+      color += (INK - color) * std.saturate(0.5 - sign) * 0.85;
       return d.vec4f(color, 1);
     },
   });

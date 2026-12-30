@@ -2,10 +2,10 @@ import { passes, type Baked, type Frame, type Scope, type Surface } from '@typeg
 import { d } from 'typegpu';
 import type { Settings } from '../settings.ts';
 import { createChorus } from './audio.ts';
-import { createCrowd, WAVES } from './crowd.ts';
+import { createCrowd } from './crowd.ts';
 import { viewOf, type Point } from './disk.ts';
 import type { Mood } from './moods.ts';
-import { createPhoto } from './photo.ts';
+import { createPhoto, WAVES } from './photo.ts';
 import { createTitle } from './title.ts';
 
 export interface SceneOptions {
@@ -59,7 +59,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     at.height = height;
     at.radius = Math.min(height * 0.39, width * 0.455);
     const em = at.radius * 0.128;
-    const block = at.radius * 2 + em * 3.85;
+    const block = at.radius * 2 + em * 4;
     at.x = width / 2;
     at.y = (height - block) / 2 + at.radius;
     at.em = em / pixelRatio;
@@ -126,7 +126,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         gaze: d.vec2f(crowd.gaze.x, crowd.gaze.y),
         time: frame.time % 3600,
         endless: d.vec2f(...at.sign),
-        sign: at.em * 0.5 * 1.3,
+        sign: at.em * 0.56 * 1.3,
         waves,
       });
       page.record(frame);

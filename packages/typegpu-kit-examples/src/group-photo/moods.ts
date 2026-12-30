@@ -61,7 +61,7 @@ const FACES: Record<Mood, d.Infer<typeof Expression>> = {
     hearts: 0,
     teeth: 0,
     tip: 1,
-    tint: d.vec3f(0.35, 0.34, 0.66),
+    tint: d.vec3f(0.47, 0.44, 0.82),
     tinted: 0.76,
   },
   laugh: {
