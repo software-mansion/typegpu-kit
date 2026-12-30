@@ -100,7 +100,7 @@ export function createSheet(root: TgpuRoot) {
     const grid = std.clamp((p + half.$) / cell, d.vec2f(1), d.vec2f(SIZE - 2.01));
     const corner = d.vec2u(grid);
     const f = grid - std.floor(grid);
-    // A quadratic spline, so slopes have no seams between points
+    // Slopes ease from point to point, so light has no seams where heights do
     const g = f * f * (3 - 2 * f);
     const i = corner.y * SIZE + corner.x;
     const a = heightsRead.$[i];
@@ -148,7 +148,9 @@ export function createSheet(root: TgpuRoot) {
       const crease = std.exp(-std.abs(across) * 7) * std.sign(across) * 0.1;
       const creaseX = std.exp(-std.abs(down) * 7) * std.sign(down) * 0.06;
       const cockle = d.vec2f(perlin2d.sample(p * 0.45), perlin2d.sample(p * 0.45 + 31.7)) * 0.05;
-      const slope = vertex.slope + cockle + d.vec2f(creaseX, crease);
+      // Paper only bends so far
+      const steep = vertex.slope / (1 + std.length(vertex.slope) * 1.1);
+      const slope = steep + cockle + d.vec2f(creaseX, crease);
       const normal = std.normalize(d.vec3f(slope * -1, 1));
       const lit = std.dot(normal, SUN) / SUN.z;
       // Pulp: long fibres and specks, as fine as the pixels allow
@@ -169,11 +171,11 @@ export function createSheet(root: TgpuRoot) {
         color = std.mix(color, INK, inked * 0.86);
       }
       const shade = std.mix(
-        d.vec3f(0.47, 0.41, 0.4),
+        d.vec3f(0.56, 0.5, 0.47),
         d.vec3f(1.0, 0.985, 0.96),
         std.saturate(lit * 0.86),
       );
-      const shine = std.saturate(lit - 1.12) * d.vec3f(0.5, 0.46, 0.36);
+      const shine = std.saturate(lit - 1.12) * d.vec3f(0.3, 0.27, 0.2);
       return d.vec4f(color * shade * 1.07 + shine, 1);
     },
   });
@@ -194,15 +196,16 @@ export function createSheet(root: TgpuRoot) {
       );
     },
 
-    /** Steps the sheet with what pushes on it now. */
+    /** Steps the sheet with what pushes on it now. Returns how many steps that took. */
     step(pass: TgpuComputePass, dt: number, now: d.InferInput<typeof Pushes>) {
       const steps = time.update(dt);
-      if (steps === 0) return;
+      if (steps === 0) return 0;
       pushes.write(now);
       for (let i = 0; i < steps; i++) {
         spreading.with(pass).dispatchWorkgroups(SIZE / 8, SIZE / 8);
         moving.with(pass).dispatchWorkgroups(Math.ceil(COUNT / 64));
       }
+      return steps;
     },
   };
 }

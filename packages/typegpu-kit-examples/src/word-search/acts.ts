@@ -30,6 +30,8 @@ export interface Stagehands {
   kick(x: number, y: number, radius: number, strength: number): void;
   /** Runs once, the first frame past `at` seconds. */
   once(at: number, does: () => void): void;
+  /** Runs `count` times, `gap` seconds apart from `from` on. */
+  each(from: number, gap: number, count: number, does: (i: number) => void): void;
   /** Knocks the pen away, if the hand is the page's own. */
   toss(velocity: [number, number, number], turns: number): void;
   knock(by: number): void;
@@ -79,7 +81,7 @@ const whale: Act = {
     const u = k + 0.125 * Math.sin(k * Math.PI * 2);
     const arc = Math.sin(u * Math.PI);
     const x = middle + mix(-2.1, 2.1, u) * (body.scale / 4.9);
-    const y = clamp(hy, -1.6, 2) - 0.7 + 1.9 * arc;
+    const y = clamp(hy, -1.6, 1.1) - 0.7 + 1.9 * arc;
     over(body, x, y, mix(-2.5, 2.3, arc ** 0.75));
     body.roll = mix(0.72, -0.72, u);
     body.a = [
@@ -125,7 +127,7 @@ const cat: Act = {
     const [hx, hy] = body.heart;
     const [halfX, halfY] = page.half;
     body.scale = page.upright ? 3.3 : 3.75;
-    const x = clamp(hx - 2.2, -halfX + body.scale * 0.8, halfX - body.scale);
+    const x = clamp(hx - 3.2, -halfX + body.scale * 0.8, halfX - body.scale);
     const y = clamp(hy, 0.2 - body.scale * 0.05, halfY - body.scale * 1.5);
     const up = above(t, 0.75, 4.7, 5.4);
     over(body, x, y, mix(-3.4, 1.25, up) + 0.5 * Math.sin(Math.min(t / 0.95, 1) * Math.PI));
@@ -149,7 +151,7 @@ const cat: Act = {
       paw,
       smooth(2.2, 2.4, t) * (1 - smooth(2.5, 2.6, t)),
     ];
-    hands.swell(x, y - 1.5, 2, smooth(0, 0.25, t) * (1 - smooth(0.45, 0.8, t)) * 0.9);
+    hands.swell(x, y - 1.5, 2, smooth(0, 0.25, t) * (1 - smooth(0.45, 0.8, t)) * 0.7);
     hands.once(0, () => hands.sound('swell'));
     hands.once(0.4, () => {
       hands.kick(x, y - 1, 1.6, 300);
@@ -244,7 +246,7 @@ const spider: Act = {
       hands.kick(hx, hy, 0.9, 380);
       hands.sound('pop');
     });
-    for (let i = 0; i < 26; i++) hands.once(0.9 + i * 0.16, () => hands.sound('tick'));
+    hands.each(0.9, 0.16, 26, () => hands.sound('tick'));
     hands.once(long - 0.45, () => {
       hands.kick(x, y, 1, -420);
       hands.sound('splash');
@@ -295,7 +297,7 @@ const umbrella: Act = {
     const float = smooth(0.8, 2.6, t) * (1 - smooth(long - 1.5, long - 0.5, t));
     const x = clamp(hx, -halfX + body.scale + 0.4, halfX - body.scale - 0.2);
     const y = clamp(hy, -halfY + body.scale, halfY - body.scale * 1.15);
-    const high = clamp(halfY - body.scale * 1.05, y - 1, y + 2);
+    const high = clamp(halfY - body.scale * 1.2, y - 1, y + 2);
     over(
       body,
       x + Math.sin(t * 1.4) * 0.45 * float,
@@ -318,13 +320,11 @@ const umbrella: Act = {
       hands.kick(x, y, 1.6, -200);
     });
     // Drops drum on the paper
-    for (let i = 0; i < 22; i++) {
+    hands.each(1.4, 0.13, 22, (i) => {
       const [u, v] = [(i * 0.618) % 1, (i * 0.755) % 1];
-      hands.once(1.4 + i * 0.13, () => {
-        hands.kick((u * 2 - 1) * halfX * 0.85, (v * 2 - 1) * halfY * 0.85, 0.2, -420);
-        hands.sound('tick');
-      });
-    }
+      hands.kick((u * 2 - 1) * halfX * 0.85, (v * 2 - 1) * halfY * 0.85, 0.16, -190);
+      hands.sound('tick');
+    });
     hands.once(long - 0.35, () => {
       hands.kick(x, y, 1.1, -520);
       hands.sound('splash');
@@ -335,36 +335,34 @@ const umbrella: Act = {
 
 const volcano: Act = {
   long: 6,
-  done: 4.5,
+  done: 3.4,
   play(body, t, page, hands) {
     const [hx, hy] = body.heart;
     const [halfX, halfY] = page.half;
     const { long } = volcano;
-    body.scale = page.upright ? 3.6 : 4.1;
+    body.scale = page.upright ? 3.5 : 3.9;
     const x = clamp(hx, -halfX + body.scale * 0.95, halfX - body.scale * 0.95);
-    const y = clamp(hy, -halfY + body.scale * 1.12, halfY - body.scale);
+    const y = clamp(hy, -halfY + body.scale * 1.26, halfY - body.scale);
     const grown = above(t, 1.5, long - 1.1, long);
     const shake = Math.sin(t * 61) * 0.03 * smooth(0.2, 0.8, t) * (1 - smooth(2, 4.8, t));
     over(body, x + shake, y, mix(-2.4, 0.9, above(t, 0.9, long - 0.9, long)));
     body.roll = 0;
-    const blow = smooth(1.45, 1.75, t) * (1 - smooth(long - 1.6, long - 0.9, t));
+    const blow = smooth(1.45, 1.75, t) * (1 - smooth(long - 0.9, long - 0.5, t));
     body.a = [mix(0.15, 1, grown), blow, Math.max(t - 1.45, 0), 0];
     hands.swell(x, y - body.scale * 0.45, 2.6, 0.8 * above(t, 0.9, long - 1, long));
     hands.once(0, () => hands.sound('rumble'));
-    for (let i = 0; i < 9; i++) hands.once(0.2 + i * 0.13, () => hands.knock(0.35));
+    hands.each(0.2, 0.13, 9, () => hands.knock(0.35));
     hands.once(1.48, () => {
       hands.sound('breach');
       hands.knock(1.6);
       hands.kick(x, y, 1.8, -420);
     });
-    for (let i = 0; i < 14; i++) {
+    hands.each(2.1, 0.17, 14, (i) => {
       const [u, v] = [(i * 0.618) % 1, (i * 0.381) % 1];
-      hands.once(2.1 + i * 0.17, () => {
-        const away = body.scale * (0.6 + 0.6 * v);
-        hands.kick(x + (u * 2 - 1) * away, y - body.scale * (0.3 + 0.4 * v), 0.25, -460);
-        hands.sound('tick');
-      });
-    }
+      const away = body.scale * (0.6 + 0.6 * v);
+      hands.kick(x + (u * 2 - 1) * away, y - body.scale * (0.3 + 0.4 * v), 0.2, -260);
+      hands.sound('tick');
+    });
   },
   pen: (_t, _body, page) => [-page.half[0] * 0.1, page.half[1] * 0.55, 1.6],
 };

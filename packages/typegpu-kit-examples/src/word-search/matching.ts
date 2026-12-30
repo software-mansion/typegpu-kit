@@ -210,7 +210,9 @@ export function createMatching(root: TgpuRoot, font: Font, figures: FiguresOf) {
     // The nearest answer first, so the page empties outward from the word
     const far = std.distance(print.at, figure.heart) / figure.reach;
     if (randf.sample() > std.exp(-far * far * far)) return;
-    if (misfitOf(cell, letter) > cell.best + 0.35 + 2.5 * randf.sample() ** 4) return;
+    // Whatever has waited a while takes what there is
+    const patience = std.min(figure.time, 2.5) * 0.35;
+    if (misfitOf(cell, letter) > cell.best + 0.35 + patience + 2.5 * randf.sample() ** 4) return;
     holder.$[gid.x] = letter + 1;
     post.$[letter] = gid.x + 1;
   });
@@ -289,7 +291,8 @@ export function createMatching(root: TgpuRoot, font: Font, figures: FiguresOf) {
       );
     },
 
-    record(pass: TgpuComputePass) {
+    /** Finds letters for the cells the figures ask with now. */
+    prepare(pass: TgpuComputePass) {
       frames = (frames + 1) % 65521;
       turn.write(d.vec2f(frames * 0.618, (frames * 7919) % 1013));
       judging.with(pass).dispatchWorkgroups(groups);

@@ -34,9 +34,20 @@ const Moving = d.struct({
   away: d.f32,
   /** How far its print has paled, for what is up to stand out. */
   pale: d.f32,
+  /** How much of a burst it still feels, which keeps its home from pulling it. */
+  wild: d.f32,
 });
 
-const Clock = d.struct({ dt: d.f32, time: d.f32, bold: d.f32, start: d.f32, busy: d.f32 });
+const Clock = d.struct({
+  dt: d.f32,
+  bold: d.f32,
+  /** 1 on the frame letters are put where they belong at once. */
+  start: d.f32,
+  busy: d.f32,
+  /** 1 on the frame every loose letter is blown off the page from `source`, for a new home. */
+  burst: d.f32,
+  source: d.vec2f,
+});
 
 const Vertex = d.struct({
   position: d.vec4f,
@@ -47,7 +58,10 @@ const Vertex = d.struct({
   away: d.f32,
   pale: d.f32,
   soft: d.f32,
-  bounds: d.vec4f,
+  /** How much of its shadow it casts: strays cast little. */
+  heavy: d.f32,
+  /** Where in its quad, from -1 to 1. */
+  local: d.vec2f,
 });
 
 export function createLetters(
@@ -112,7 +126,7 @@ export function createLetters(
       own.right = d.vec3f(right);
       own.up = d.vec3f(up);
     }
-    if (held !== own.was || tick.$.start > 0) {
+    if (held !== own.was || tick.$.start + tick.$.burst > 0) {
       own.off = own.at - goal;
       if (held === 0 && own.was > 0) {
         // Let go: thrown off like spray
@@ -123,11 +137,31 @@ export function createLetters(
       if (own.was === 0) own.wet = 1;
       own.was = held;
     }
+    if (tick.$.burst > 0 && print.kind === LOOSE) {
+      // Nearest highest, and none quite the same way
+      const from = own.at.xy - tick.$.source;
+      const away = std.length(from);
+      const angle = other * Math.PI * 2;
+      const strength = (0.45 + 0.75 * chance) * (0.5 + std.exp(-away * 0.22));
+      own.velocity =
+        d.vec3f(
+          (from / std.max(away, 0.4)) * 13 + d.vec2f(std.cos(angle), std.sin(angle)) * 7,
+          44,
+        ) * strength;
+      own.wild = 1;
+      own.wet = 1;
+    }
+    own.wild = std.max(own.wild - dt * 0.62, 0);
     rate *= 0.75 + 0.5 * chance;
+    rate = std.mix(rate, 2.7, std.smoothstep(0, 0.45, own.wild));
     // A step to the next cell is quicker than a flight
     if (held > 0) rate *= 1 + FLIGHT.step * std.exp(-std.dot(own.off, own.off) * 1.5);
-    own.velocity += (own.off * (-rate * rate) - own.velocity * (2 * rate * 0.86)) * dt;
-    own.off += own.velocity * dt;
+    // The quickest spring would shake itself apart in the steps of a slow display
+    const step = dt / 3;
+    for (let i = 0; i < 3; i++) {
+      own.velocity += (own.off * (-rate * rate) - own.velocity * (2 * rate * 0.86)) * step;
+      own.off += own.velocity * step;
+    }
     if (
       tick.$.start > 0 ||
       std.dot(own.off, own.off) + std.dot(own.velocity, own.velocity) < 1e-7
@@ -182,6 +216,8 @@ export function createLetters(
     let soft = d.f32(0);
     if (shadow) {
       const drop = std.max(letter.lift, 0);
+      const wide = 1 + std.min(drop * 0.45, 1.3);
+      world += (letter.right * flat.x + letter.up * flat.y) * letter.em * (wide - 1);
       const across = world.xy - (SUN.xy / SUN.z) * std.max(world.z - sheet.at(world.xy).x, 0);
       world = d.vec3f(across, sheet.at(across).x);
       soft = drop;
@@ -196,8 +232,9 @@ export function createLetters(
       wet: letter.wet,
       away: letter.away,
       pale: letter.pale,
+      heavy: std.select(d.f32(0.35), d.f32(1), letter.was > 0),
       soft,
-      bounds: glyph.uv,
+      local: t * 2 - 1,
     });
   };
 
@@ -264,18 +301,20 @@ export function createLetters(
     },
     pixelOf: (vertex) => {
       'use gpu';
-      // The sun is as wide as a thumb: higher letters cast softer shadows
+      // The sun is as wide as a thumb: a letter near the paper casts itself, a high one a soft spot
       const blur = 0.03 + vertex.soft * 0.11;
-      const cover = std.smoothstep(-blur, blur, edgeAt(vertex.uv) - std.max(blur - 0.14, 0) * 0.3);
-      const dark = (0.62 * std.smoothstep(0, 0.12, vertex.soft)) / (1 + vertex.soft * 0.35);
-      const alpha = cover * dark;
+      const sharp = std.smoothstep(-blur, blur, edgeAt(vertex.uv));
+      const spot = std.smoothstep(1, 0, std.length(vertex.local)) * 0.5;
+      const high = std.smoothstep(0.25, 0.95, vertex.soft);
+      const dark = (0.62 * std.smoothstep(0, 0.12, vertex.soft)) / (1 + vertex.soft * 0.3);
+      const alpha = std.mix(sharp, spot, high) * dark * vertex.heavy;
       return d.vec4f(d.vec3f(0.13, 0.1, 0.14) * alpha, alpha);
     },
     blend: pipelines.blend.over,
   });
 
   let started = false;
-  const state = { dt: 0, time: 0, bold: 1, start: 1, busy: 0 };
+  const state = { dt: 0, bold: 1, start: 1, busy: 0, burst: 0, source: d.vec2f() };
 
   return {
     printed: drawing('letters', 0),
@@ -291,14 +330,20 @@ export function createLetters(
       started = false;
     },
 
+    /** Blows every loose letter off the page from a point of it, on the next frame. */
+    burst(x: number, y: number) {
+      state.burst = 1;
+      state.source = d.vec2f(x, y);
+    },
+
     /** `busy` is 1 while a figure is up. */
-    record(pass: TgpuComputePass, dt: number, busy: number) {
+    prepare(pass: TgpuComputePass, dt: number, busy: number) {
       state.busy = busy;
       state.dt = Math.min(dt, 1 / 30);
-      state.time += dt;
       state.start = started ? 0 : 1;
       started = true;
       tick.write(state);
+      state.burst = 0;
       flying.with(pass).dispatchWorkgroups(Math.ceil(LETTERS / 64));
     },
   };

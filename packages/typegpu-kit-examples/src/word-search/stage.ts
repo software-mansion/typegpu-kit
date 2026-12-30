@@ -25,16 +25,13 @@ export function createStage(root: TgpuRoot, size: SizeSource) {
   const aspectOf = () => size.width / Math.max(size.height, 1);
 
   /** The view from `distance` away, looking at `y` up the page. */
-  const place = (distance: number, y: number, drift: typeof now) => {
-    const eye = [
-      drift.x + drift.atX,
-      y + drift.atY + TOWARD[1] * distance + drift.y,
-      TOWARD[2] * distance,
-    ];
-    const view = mat4.lookAt(eye, [drift.atX, y + drift.atY, 0], [0, 1, 0]);
-    camera.write(view, mat4.perspective(FOV, aspectOf(), 1, 160));
-  };
-  const point = vec3.create();
+  const viewFrom = (distance: number, y: number, drift: typeof now) =>
+    mat4.lookAt(
+      [drift.x + drift.atX, y + drift.atY + TOWARD[1] * distance + drift.y, TOWARD[2] * distance],
+      [drift.atX, y + drift.atY, 0],
+      [0, 1, 0],
+    );
+  const lens = () => mat4.perspective(FOV, aspectOf(), 1, 160);
   const still = { x: 0, y: 0, near: 0, atX: 0, atY: 0 };
 
   return {
@@ -43,29 +40,27 @@ export function createStage(root: TgpuRoot, size: SizeSource) {
 
     /** Stands back until a page this large fills the view. */
     fit([halfX, halfY]: readonly [number, number]) {
+      const through = lens();
+      const point = vec3.create();
       let [near, distant] = [2, 140];
       for (let i = 0; i < 24; i++) {
         far = (near + distant) / 2;
         // Look where the page's near and far edges are as far from the view's
         let [low, high] = [-halfY, halfY];
-        let edge = 0;
+        let whole = mat4.identity();
         for (let k = 0; k < 12; k++) {
           middle = (low + high) / 2;
-          place(far, middle, still);
-          camera.projectAt([0, halfY, 0], point);
-          const top = point[1]!;
-          camera.projectAt([0, -halfY, 0], point);
-          const bottom = 1 - point[1]!;
-          edge = Math.min(top, bottom);
-          if (top > bottom) low = middle - (high - low) / 2;
-          if (top > bottom) high = middle;
-          else low = middle;
+          whole = mat4.multiply(through, viewFrom(far, middle, still));
+          const top = vec3.transformMat4([0, halfY, 0], whole, point)[1]!;
+          const bottom = -vec3.transformMat4([0, -halfY, 0], whole, point)[1]!;
+          if (top > bottom) low = middle;
+          else high = middle;
         }
-        camera.projectAt([halfX, -halfY, 0], point);
-        if (edge < 0 || point[0]! > 1) near = far;
+        const [x, y] = vec3.transformMat4([halfX, -halfY, 0], whole, point);
+        if (y! < -1 || x! > 1) near = far;
         else distant = far;
       }
-      place(far, middle, now);
+      camera.write(viewFrom(far, middle, now), through);
     },
 
     /** Knocks the table. */
@@ -81,11 +76,12 @@ export function createStage(root: TgpuRoot, size: SizeSource) {
         now[key] += (goal[key] - now[key]) * ease;
       }
       const jolt = Math.sin(clock * 47) * shake * 0.09;
-      place(far * (1 - now.near), middle + jolt, {
+      const drift = {
         ...now,
         x: now.x + Math.sin(clock * 0.37) * 0.25,
         y: now.y + Math.sin(clock * 0.29) * 0.18,
-      });
+      };
+      camera.write(viewFrom(far * (1 - now.near), middle + jolt, drift), lens());
     },
 
     /** The point of the flat page under a point of the surface. */

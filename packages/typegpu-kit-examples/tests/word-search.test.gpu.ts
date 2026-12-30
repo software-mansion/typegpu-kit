@@ -29,7 +29,7 @@ it('sends each letter to one cell at most, and none of a word still to be found'
     const encoder = root.createCommandEncoder();
     figures.record(encoder, ['WHALE', 'CAT']);
     const pass = encoder.beginComputePass();
-    matching.record(pass);
+    matching.prepare(pass);
     pass.end();
     encoder.submit();
   }

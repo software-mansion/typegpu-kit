@@ -1,6 +1,7 @@
 // The things the words turn into: each a distance field, cast into cells the size of a letter, with
 // how much ink every part of every cell wants
 
+import { frames, type Frame } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuCommandEncoder, type TgpuRoot } from 'typegpu';
 import type { Sheet } from './sheet.ts';
 import { TOWARD, UP } from './stage.ts';
@@ -291,7 +292,8 @@ export function createFigures(
     look,
 
     /** Casts the figures named, by slot, and works out what their cells ask for. */
-    record(encoder: TgpuCommandEncoder, shown: readonly (string | undefined)[]) {
+    record(frame: Frame | TgpuCommandEncoder, shown: readonly (string | undefined)[]) {
+      const encoder = frames.encoderOf(frame);
       if (cold) {
         // Every creature once, for the next word found to make nothing new
         cold = false;

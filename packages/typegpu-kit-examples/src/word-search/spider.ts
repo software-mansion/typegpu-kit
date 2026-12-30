@@ -57,8 +57,8 @@ const field = (from: d.v3f) => {
     const local = d.vec3f(std.abs(p.x), p.y, p.z);
     legs = std.min(
       legs,
-      capsule(local, hip, knee, 0.056, 0.064),
-      capsule(local, knee, foot, 0.062, 0.036),
+      capsule(local, hip, knee, 0.07, 0.08),
+      capsule(local, knee, foot, 0.078, 0.05),
     );
   }
   let near = d.vec2f(body, BODY);

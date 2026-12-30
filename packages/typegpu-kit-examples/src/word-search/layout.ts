@@ -58,7 +58,7 @@ export interface Page {
   readonly words: readonly Placed[];
   /** The middle, half width and capital height of each word of the list. */
   readonly list: readonly { x: number; y: number; half: number; em: number }[];
-  /** The word along a line of cells, whichever way it reads, or -1. */
+  /** The word a stroke runs along, whichever way it was drawn, or -1. */
   found(from: readonly [number, number], to: readonly [number, number]): number;
   /** The word whose letters all lie inside a loop, with little else, or -1. */
   inside(loop: readonly (readonly [number, number])[]): number;
@@ -87,9 +87,6 @@ const PLACES = [
   },
 ] as const satisfies readonly Record<Word, readonly [number, number, number, number]>[];
 
-const is = (cell: readonly [number, number], x: number, y: number) =>
-  cell[0] === x && cell[1] === y;
-
 /** A repeatable stream of numbers from 0 to 1, so a page is the same each time. */
 const stream = (seed: number) => {
   let state = seed;
@@ -107,10 +104,35 @@ const shuffle = <T>(items: T[], random: () => number) => {
   return items;
 };
 
+const WAYS = [1, 0, 0, 1, 1, 1, 1, -1, -1, 0, 0, -1, -1, -1, -1, 1];
+
+/** How many times a grid spells any of the words, in all eight directions. */
+export function spelled(cells: readonly (string | undefined)[], columns: number) {
+  const rows = cells.length / columns;
+  let count = 0;
+  for (const word of WORDS) {
+    for (let at = 0; at < cells.length; at++) {
+      if (cells[at] !== word[0]) continue;
+      const [x, y] = [at % columns, Math.floor(at / columns)];
+      for (let way = 0; way < WAYS.length; way += 2) {
+        const [dx, dy] = [WAYS[way]!, WAYS[way + 1]!];
+        let i = 1;
+        while (i < word.length) {
+          const [column, row] = [x + dx * i, y + dy * i];
+          if (column < 0 || row < 0 || column >= columns || row >= rows) break;
+          if (cells[row * columns + column] !== word[i]) break;
+          i++;
+        }
+        if (i === word.length) count++;
+      }
+    }
+  }
+  return count;
+}
+
 /** Lays the page out for a view `aspect` times as wide as it is high. */
 export function layPage(font: text.Metrics, aspect: number, edition = 0): Page {
   const upright = aspect < 1;
-  const random = stream(4711);
   const letters: Letter[] = [];
   const rules: Rule[] = [];
   const list: Page['list'][number][] = [];
@@ -221,12 +243,15 @@ export function layPage(font: text.Metrics, aspect: number, edition = 0): Page {
     return { column, row, dx, dy, length: word.length };
   });
   const spare = columns * rows - WORDS.reduce((sum, word) => sum + word.length, 0);
-  const rest = shuffle(
-    Array.from({ length: spare }, (_, i) => ALPHABET[i % ALPHABET.length]!),
-    stream(977 + edition * 131),
-  );
-  for (let i = 0; i < cells.length; i++)
-    cells[i] ??= rest.pop() ?? ALPHABET[Math.floor(random() * 26)];
+  const filled = [...cells.keys()].filter((at) => cells[at] === undefined);
+  const others = Array.from({ length: spare }, (_, i) => ALPHABET[i % ALPHABET.length]!);
+  const chance = stream(977 + edition * 131);
+  // Again if chance spells a word a second time
+  for (let tries = 0; tries < 40; tries++) {
+    shuffle(others, chance);
+    filled.forEach((at, i) => (cells[at] = others[i]));
+    if (spelled(cells, columns) === WORDS.length) break;
+  }
 
   const middleOf = (column: number, row: number): [number, number] => [
     left + (column + 0.5) * pitch,
@@ -262,12 +287,14 @@ export function layPage(font: text.Metrics, aspect: number, edition = 0): Page {
     cellAt,
     middleOf,
     found(from, to) {
+      // Near enough is enough, for a finger
+      const slack = pitch * (upright ? 1.25 : 1);
+      const near = (a: readonly [number, number], b: readonly [number, number]) =>
+        Math.hypot(a[0] - b[0], a[1] - b[1]) < slack;
       return words.findIndex(({ column, row, dx, dy, length }) => {
-        const [endX, endY] = [column + dx * (length - 1), row + dy * (length - 1)];
-        return (
-          (is(from, column, row) && is(to, endX, endY)) ||
-          (is(to, column, row) && is(from, endX, endY))
-        );
+        const start = middleOf(column, row);
+        const end = middleOf(column + dx * (length - 1), row + dy * (length - 1));
+        return (near(from, start) && near(to, end)) || (near(from, end) && near(to, start));
       });
     },
     inside(loop) {
@@ -287,7 +314,7 @@ export function layPage(font: text.Metrics, aspect: number, edition = 0): Page {
       }
       return words.findIndex(
         ({ column, row, dx, dy, length }) =>
-          caught <= length * 4 &&
+          caught <= Math.max(length * 4, 18) &&
           Array.from({ length }, (_, i) => middleOf(column + dx * i, row + dy * i)).every(
             ([x, y]) => holds(x, y),
           ),

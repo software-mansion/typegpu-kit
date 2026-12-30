@@ -41,8 +41,8 @@ export async function createScene(root: Scope, surface: Surface) {
     ink.drawing,
     letters.printed,
     letters.shadows,
-    letters.flying,
     pen.shadow,
+    letters.flying,
     pen.drawing,
   );
   await root.compile();
@@ -58,8 +58,12 @@ export async function createScene(root: Scope, surface: Surface) {
       return page;
     },
     release: (found) => matching.print(page, found),
+    burst: letters.burst,
     sound: audio.play,
   });
+  /** Frames the figures are still cast for. */
+  let awake = 3;
+  const { troupe } = director;
   const fitted = { width: 0, height: 0 };
   /** Fits the page to the view, laid out again when it turns. */
   const fit = () => {
@@ -116,15 +120,18 @@ export async function createScene(root: Scope, surface: Surface) {
       stage.update(dt);
       const [x, y, z] = director.hand.tip;
       pen.pose.write({ tip: d.vec3f(x, y, z), size: 1, way: d.vec3f(...way), shown: 1 });
-      figures.figures.write(director.bodies);
+      figures.figures.write(troupe.bodies);
 
       const under = frame.encoder.beginComputePass();
-      sheet.step(under, dt, director.pushes(dt));
+      troupe.pushed(sheet.step(under, dt, troupe.pushes()));
       under.end();
-      figures.record(frame.encoder, director.shown);
+      const { shown, busy } = troupe;
+      // A page at rest has nobody to look for, once the last letters are let go
+      awake = busy ? 3 : awake - 1;
+      if (awake > 0) figures.record(frame, shown);
       const over = frame.encoder.beginComputePass();
-      matching.record(over);
-      letters.record(over, dt, director.shown.some(Boolean) ? 1 : 0);
+      if (awake > 0) matching.prepare(over);
+      letters.prepare(over, dt, busy ? 1 : 0);
       over.end();
       picture.record(frame);
     },
