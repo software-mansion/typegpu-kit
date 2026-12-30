@@ -245,7 +245,7 @@ export function createKeys(
         lean -= (out / std.max(far, 0.3)) * std.cos(phase) * fade * 0.16;
       }
 
-      const wake = key.dent > 0.03 && key.dent < 0.2 + grain * 0.6;
+      const wake = key.dent > 0.03 + grain * 0.35 && key.dent < 0.14 + grain * 0.6;
       if (wanted.matter === Matter.water && open > 0.5 && (crest > 0.42 || wake)) {
         if (!typed) {
           worn = Matter.foam * 3 + 2;

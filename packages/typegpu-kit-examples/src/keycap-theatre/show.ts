@@ -61,7 +61,7 @@ const PRODUCT = { width: 19.6, least: 17.6, tall: 22, pitch: 0.7, yaw: -0.36 };
 const NEAR = { width: 36, least: 27, pitch: 0.66, yaw: -0.1 };
 /** Down at the hooves that type, and then back to where the breaker meets the horse: the share of
  * the wide view's distance, and keys from the horse's middle. */
-const HOOVES = { closer: 0.43, pitch: 0.66, yaw: -0.24, right: 11, down: 14 };
+const HOOVES = { closer: 0.35, pitch: 0.66, yaw: -0.24, right: 4, down: 11.5 };
 const MEETING = { closer: 0.76, pitch: 0.8, yaw: -0.1, right: 11, down: 1.5 };
 const REACHING = { closer: 0.58, pitch: 0.82 };
 const THEATRE = { width: 74, least: 60, tall: 92, most: 104, pitch: 0.93, steep: 1.1, yaw: 0.05 };
@@ -179,18 +179,19 @@ export function createShow(bones: Bones, options: { readonly onKey: (loud: numbe
     update(dt: number, aspect: number, act: Act) {
       time += dt;
       touched += dt;
-      const from = t;
+      let from = t;
       t += dt;
-      const stops =
-        act === 'all' ? (touched < PATIENCE ? [HOLD.horse, HOLD.hand] : []) : [HOLD[act]];
-      for (const stop of stops) if (from <= stop && t > stop) t = stop;
       if (t >= AT.end) {
         t -= AT.end;
+        from -= AT.end;
         time = t;
         run = 0;
         horse.restart();
         setStage();
       }
+      const stops =
+        act === 'all' ? (touched < PATIENCE ? [HOLD.horse, HOLD.hand] : []) : [HOLD[act]];
+      for (const stop of stops) if (from <= stop && t > stop) t = stop;
       const passed = (at: number) => from < at && t >= at;
 
       for (const each of ripples) if (each.age >= 0) each.age += dt;

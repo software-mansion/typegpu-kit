@@ -222,7 +222,7 @@ export async function createScene(root: Scope, surface: Surface) {
         });
       }
       if (now.reach > 0) picture.paint(compute, size);
-      touch.record(compute, view, now.typist);
+      touch.step(compute, view, now.typist);
       keys.step(compute);
       compute.end();
       if (values.sound && audio.playing) {

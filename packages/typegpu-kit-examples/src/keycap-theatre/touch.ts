@@ -128,18 +128,18 @@ export function createTouch(
      * Finds the keys for this frame, as `view` sees them. While nobody draws, `typist` is what in
      * the picture types, if anything does.
      */
-    record(pass: TgpuComputePass, view: cameras.CpuView, typist: Typist) {
+    step(pass: TgpuComputePass, view: cameras.CpuView, typist: Typist) {
       const types = !down && typist.types;
+      const before = written.state;
       written.state = types ? 3 : place ? (down ? 2 : 1) : 0;
-      written.fresh = fresh ? 1 : 0;
-      fresh = !types;
+      // The pointer and the typist never carry on each other's strokes
+      written.fresh = fresh || before === 0 || (before === 3) !== types ? 1 : 0;
+      fresh = false;
       if (types) {
         ray.origin[0] = typist.x;
         ray.origin[2] = typist.z;
-      }
-      if (place) {
+      } else if (place) {
         view.rayAt(place[0], place[1], ray);
-        fresh = false;
       }
       pointer.write(written);
       finding.with(pass).dispatchWorkgroups(1);

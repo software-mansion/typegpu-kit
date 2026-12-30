@@ -133,7 +133,7 @@ export function createCaps(options: {
       indices: meshes.indices,
       draw: listed.draw,
       Vertex: CapVertex,
-      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      primitive: { topology: 'triangle-list', cullMode: 'back' },
       interpolate: {
         cap: 'flat',
         ink: 'flat',
