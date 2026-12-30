@@ -136,6 +136,9 @@ export function createDust(options: {
     at: (vertexIndex, instanceIndex) => {
       'use gpu';
       const sneeze = sneezes.$[std.intdiv(instanceIndex, GRAINS)];
+      if (sneeze.since > FLIGHT) {
+        return Grain({ position: d.vec4f(2, 2, 0, 1), local: d.vec2f(), tone: 0, pixels: 0 });
+      }
       randf.seed2(d.vec2f(d.f32(instanceIndex), 7));
       const t = sneeze.since - randf.sample() * 0.09;
       const life = FLIGHT * (0.35 + 0.65 * randf.sample());

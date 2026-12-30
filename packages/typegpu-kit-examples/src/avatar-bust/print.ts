@@ -235,7 +235,7 @@ export function createPrints(options: {
         // From just past what still stands in the wall
         const fall =
           (1 - lightAt(p + look.$.light * 0.9, d.f32(HARD))) * std.smoothstep(0.55, 1.1, b.shift.z);
-        const grid = wrapped(d.vec3f(flat, 2.2), d.vec3f(1 / unit, 0, 0), d.vec3f(0, -1 / unit, 0));
+        const grid = wrapped(d.vec3f(flat, 9), d.vec3f(1 / unit, 0, 0), d.vec3f(0, -1 / unit, 0));
         shadow = 1 - dotted(grid, 1 - 0.62 * fall, look.$.dot);
       }
       const points = ((from - RING) * unit) / look.$.scale;

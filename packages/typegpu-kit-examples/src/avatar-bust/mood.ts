@@ -94,12 +94,12 @@ export function act(reaction: Reaction, t: number, side: number): Act | undefine
     return { mood: 'startled', says: 'excuse me' };
   }
   const left = LENGTHS.shades - t;
-  if (t < LANDED) return { mood: 'startled', shades: 2.6 * (1 - (t / LANDED) ** 2) };
+  if (t < LANDED) return { mood: 'startled', shades: 1.5 * (1 - (t / LANDED) ** 2) };
   const since = t - LANDED;
   const bounce = 0.16 * Math.abs(Math.sin(since * 13)) * Math.exp(-since * 7);
   // Down the nose for a look over the rims, then back up
   const peek = since > 1.35 && since < 2.2 ? -0.13 : 0;
-  const leaving = left < LEAVING ? 3 * (1 - left / LEAVING) ** 2 : 0;
+  const leaving = left < LEAVING ? 2.6 * (1 - left / LEAVING) ** 2 : 0;
   return {
     mood: peek ? 'doubt' : 'cool',
     ...(since < 1.4 && { turn: [side * 0.25, -0.2] as const }),

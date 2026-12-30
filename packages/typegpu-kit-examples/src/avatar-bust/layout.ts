@@ -67,7 +67,7 @@ export function layOut(count: number, width: number, height: number, pixelRatio:
     columns,
     spots,
     unit: (diameter / 2 / RING) * pixelRatio,
-    out: OUT * clamp((w * 2 * RING) / diameter / 8, 0.6, 1),
+    out: OUT * clamp((w * 2 * RING) / diameter / 9, 0.55, 1),
     type: named ? Math.max(11, Math.min(diameter * 0.064, 22)) : 0,
     header: {
       x: spots[0]!.x - (diameter / 2) * pixelRatio,

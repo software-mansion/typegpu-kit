@@ -72,10 +72,10 @@ export interface Aim {
 }
 
 /** The farthest a head turns and nods, in radians. */
-const YAW = 0.68;
+const YAW = 0.62;
 const PITCH = [-0.36, 0.38] as const;
 /** The eyes' reach to each side, down and up. */
-const EYES = { side: 0.48, down: 0.2, up: 0.34 };
+const EYES = { side: 0.42, down: 0.2, up: 0.34 };
 /** How much of the way a head turns; the eyes go the rest. */
 const SHARE = 0.6;
 const BLINK = 0.2;

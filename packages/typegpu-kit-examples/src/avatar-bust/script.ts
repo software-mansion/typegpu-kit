@@ -16,8 +16,8 @@ const PAIRS = [
 ] as const;
 export const pairOf = (round: number) => PAIRS[round % PAIRS.length]!;
 
-/** While all of them watch the cursor; while it is on the star; and while the star is out. */
-export const WATCHED: Span = [0, 7.9];
+/** While all of them watch the cursor, after a look at you; while it is on the star; and while the star is out. */
+export const WATCHED: Span = [0.2, 7.9];
 export const HOVER: Span = [1.35, 5.15];
 export const LOOM: Span = [2.15, 5.05];
 /** Until when the star only has eyes for you. */
@@ -25,11 +25,13 @@ export const GREETING = 3.15;
 /** While they keep their eyes wide open, so that all of them are seen to jump. */
 export const OPENING: Span = [0, 1.2];
 /** When it clicks on the star, when it pokes the victim, and when the glasses come out: the
- * victim's first, then everyone's, seconds apart by how far off they are in head units. */
+ * victim's first, then everyone's, the farthest one's last by `SPREAD` seconds. */
 export const CLICK = 1.6;
 export const POKE = 5.75;
 export const SHADES = 9.2;
-export const SPREAD = 0.075;
+export const SPREAD = 0.55;
+/** While the sleeper looks over his at the cursor on the floor, with one eye. */
+export const PEEK: Span = [11.35, 12.2];
 /** From when they stare at you again. */
 export const STARE = 9.2;
 
@@ -41,8 +43,8 @@ type Stop = readonly [x: number, y: number] | 'chin' | 'left brow' | 'right brow
 
 /** The cursor's stops until it is blown away, with when it sets off for each and gets there. */
 const PATH: readonly { readonly from: number; readonly by: number; readonly to: Stop }[] = [
-  { from: 0.04, by: 0.34, to: [0.12, 0.49] },
-  { from: 0.6, by: 0.95, to: [0.8, 0.45] },
+  { from: 0.2, by: 0.45, to: [0.14, 0.49] },
+  { from: 0.72, by: 1.02, to: [0.8, 0.45] },
   { from: 1.1, by: 1.5, to: 'chin' },
   { from: 3.15, by: 3.6, to: 'left brow' },
   { from: 3.85, by: 4.6, to: 'right brow' },
@@ -90,10 +92,11 @@ export function cursorAt(
   if (poked > -0.1 && poked < 0.1) y -= unit * 0.12 * (1 - Math.abs(poked) / 0.1);
   if (t > blast) {
     const s = Math.min((t - blast) / FLOWN, 1);
-    // Up, over and down, with one bounce
-    const fall = s < 0.72 ? (s / 0.72) ** 2 : 1 - 0.1 * Math.sin(((s - 0.72) / 0.28) * Math.PI);
-    x += (toX - x) * (1 - (1 - s) ** 1.6);
-    y += (toY - y) * fall - height * 0.16 * Math.sin(Math.min(s / 0.72, 1) * Math.PI);
+    // Off with the dust, then down as it falls, with one bounce
+    const down = Math.min(s / 0.72, 1);
+    const bounce = s < 0.72 ? 0 : 0.06 * height * Math.sin(((s - 0.72) / 0.28) * Math.PI);
+    x += (toX - x) * (1 - (1 - s) ** 1.8);
+    y += (toY - y) * (0.6 * down + 0.4 * down ** 3) - bounce;
     // Tumbling, from upright to how it lies
     const way = toX > spots[victim]!.x ? 1 : -1;
     out.turn = way * (LYING + 2 * Math.PI) * (1 - (1 - s) ** 1.7);

@@ -115,10 +115,10 @@ const warriorHead: Sculpt = (p) => {
   const v = d.vec2f(p.z + 0.12, p.y - 0.06);
   const r = std.length(v);
   const coil =
-    std.smoothstep(0.3, 0.9, std.cos(std.atan2(v.y, v.x) - r * 26)) * std.smoothstep(0.31, 0.27, r);
+    std.smoothstep(0.3, 0.9, std.cos(std.atan2(v.y, v.x) - r * 17)) * std.smoothstep(0.31, 0.27, r);
   helm =
     helm -
-    0.018 *
+    0.034 *
       std.max(trace * std.step(-0.9, p.y), coil) *
       std.smoothstep(0.35, 0.5, p.x + 0.4 * trace);
   // The crest: a comb of bristles from the brow over to the nape
@@ -200,7 +200,7 @@ export const cherub: Member = {
   pupilSize: 0.5,
   weight: 0.35,
   rest: -0.18,
-  first: 0,
+  first: 1,
   sculpt: cherubHead,
   body: 'mantle',
   eye: cherubEye,
@@ -259,7 +259,7 @@ export const muse: Member = {
   pupilSize: 0.52,
   weight: 0.3,
   rest: -0.16,
-  first: 1,
+  first: 0,
   sculpt: museHead,
   body: 'mantle',
   eye: museEye,

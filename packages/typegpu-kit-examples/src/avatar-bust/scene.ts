@@ -29,7 +29,7 @@ const DEGREES = Math.PI / 180;
 /** Sneezes in the air at once. */
 const SNEEZES = 3;
 /** How far a quad draws round a resting ring, and round one leaning out, in head units. */
-const QUAD = { rest: 1.78, out: 5.4 };
+const QUAD = { rest: 1.92, out: 5.4 };
 /** Points across a badge, from its middle, and the cursor's height, against the ring's radius. */
 const BADGE = 0.115;
 const POINTER = 0.52;
@@ -114,13 +114,16 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   );
   await root.compile();
 
-  let [width, height] = [0, 0];
+  let [width, height, ratio] = [0, 0, 0];
   let stale = true;
   const fit = () => {
-    if (width === surface.width && height === surface.height && !stale) return;
+    const same = width === surface.width && height === surface.height;
+    if (same && ratio === surface.pixelRatio && !stale) return;
+    if (width && !same) life.resize(surface.width / width, surface.height / height);
     ({ width, height } = surface);
     stale = false;
     const { pixelRatio } = surface;
+    ratio = pixelRatio;
     layout = layOut(count, width, height, pixelRatio);
     const { ink, marble, wall, accent, present } = inks();
     const [turn, rise] = [values.lamp * DEGREES, RISE];
@@ -315,7 +318,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       audio.wake();
       point(x, y);
       clicked(x * width, y * height);
-      const member = life.under(layout, x * width, y * height);
+      const member = life.memberAt(layout, x * width, y * height);
       if (member >= 0) life.poke(member);
     },
     drag(x, y, start) {
