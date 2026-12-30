@@ -7,7 +7,9 @@ import { DAM, DEPTH, LENGTH, SOURCE } from './relief.ts';
 import { BINS, type Water } from './water.ts';
 
 /** The share of the water coming down from the hills that a place must still pass on to count. */
-const FLOWING = 0.5;
+const FLOWING = 0.16;
+/** Behind a dam, the river ends where the water stands deeper than its banks. */
+const LAKE = 0.27;
 /** Where the river has gathered all its water. */
 const GATHERED = -1.6;
 /** Percentages at the last bend and at the dam. */
@@ -24,13 +26,13 @@ export function createGauge(root: TgpuRoot, water: Water) {
   const last = columnAt(TURN.x);
 
   /** How far the current gets without a gap wider than the bends make. */
-  const reach = (from: number, to: number, least: number, slots: Float32Array) => {
+  const reach = (from: number, to: number, least: number, deepest: number, slots: Float32Array) => {
     let front = from;
     for (let i = from, gap = 0; i < to; i++) {
-      if (slots[i * 4]! > least) {
+      if (slots[i * 4]! > least && slots[i * 4 + 1]! < deepest) {
         front = i + 1;
         gap = 0;
-      } else if (++gap > 7) break;
+      } else if (++gap > 9) break;
     }
     return front;
   };
@@ -53,7 +55,7 @@ export function createGauge(root: TgpuRoot, water: Water) {
     },
 
     /** Takes the newest reading, where `rain` is the water the usual cloud gives a second. */
-    update(rain: number) {
+    update(rain: number, dammed: boolean) {
       const slots = reading.latest;
       if (!slots) return;
       const at = (i: number, k = 0) => slots[i * 4 + k] ?? 0;
@@ -64,7 +66,8 @@ export function createGauge(root: TgpuRoot, water: Water) {
       };
       const spring = columnAt(GATHERED);
       const least = Math.max(mean(spring - 6, spring + 6), rain * 0.5) * FLOWING;
-      const column = reach(first, last, least, slots);
+      const deepest = dammed ? LAKE : 9;
+      const column = reach(first, last, least, deepest, slots);
       const dam = rowAt(DAM.z);
       const mouth = rowAt(DEPTH / 2 - 0.12);
       this.through = mean(dam + 5, dam + 9) / rain;
@@ -77,7 +80,7 @@ export function createGauge(root: TgpuRoot, water: Water) {
         return;
       }
       const turn = rowAt(TURN.z);
-      const row = reach(turn, mouth, least, slots);
+      const row = reach(turn, mouth, least, 9, slots);
       this.percent =
         row < dam
           ? BEND + share(turn, dam, row) * (STUCK - BEND)

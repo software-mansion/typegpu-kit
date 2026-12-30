@@ -5,7 +5,7 @@ import { cameras, passes, shading } from '@typegpu/kit';
 import type { Inject } from '@typegpu/kit/inject';
 import { perlin2d } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuRoot, type TgpuUniform } from 'typegpu';
-import { CELL, cellAt, CORNER, DEPTH, GRID, LENGTH, outside } from './relief.ts';
+import { BASIN, CELL, cellAt, CORNER, DEPTH, GRID, LENGTH, outside } from './relief.ts';
 import type { Water } from './water.ts';
 
 /** Cells a side of a triangle spans. */
@@ -168,7 +168,16 @@ export function createLand(
     const layered = std.sin(here.x * 74 + middle * 3.5 + coarse * 4) * 0.5 + 0.5;
     const rock = std.mix(ROCK[0], ROCK[1], layered * 0.75 + 0.12 + fine * 0.4) * (1 + grit * 0.5);
     const steep = std.smoothstep(0.78, 0.6, normal.y + middle * 0.1);
-    color = std.mix(color, rock, std.max(steep, drawn.y * std.smoothstep(0.98, 0.86, normal.y + fine * 0.14)));
+    // The basin's walls are laid in blocks
+    const course = here.x / 0.088;
+    const along = std.select(at.x, at.y, std.abs(normal.x) > std.abs(normal.z)) / 0.19;
+    const block = d.vec2f(along + std.fract(std.floor(course) * 0.5), course);
+    const joint = std.abs(std.fract(block) - 0.5);
+    const mortar = std.smoothstep(0.4, 0.47, std.max(joint.x * 0.94 + 0.03, joint.y));
+    const tone = std.fract(std.sin(std.dot(std.floor(block), d.vec2f(12.7, 78.2))) * 437.5);
+    const laid = std.mix(ROCK[0], ROCK[1], 0.35 + tone * 0.9) * (1.25 + coarse * 0.2) * (1 - mortar * 0.6);
+    const built = std.smoothstep(BASIN - 0.35, BASIN - 0.2, at.x) * drawn.y;
+    color = std.mix(color, std.mix(rock, laid, built), std.max(steep, drawn.y * std.smoothstep(0.98, 0.86, normal.y + fine * 0.14)));
 
     // Where it was dug, and what the river laid down
     const cut = std.smoothstep(0.012, 0.05, moved.w + fine * 0.01);
@@ -214,8 +223,8 @@ export function createLand(
     const broad = ripplesAt(world.xz, moved.xy, d.f32(7));
     const small = ripplesAt(world.xz + 3.1, moved.xy, d.f32(24));
     const idle = perlin2d.sampleWithGradient(world.xz * 5 + d.vec2f(time.$ * 0.5, time.$ * 0.33));
-    const rough = std.saturate(0.12 + speed * 0.42) * std.smoothstep(0.003, 0.05, deep);
-    const wave = broad.yz * (rough * 0.24) + small.yz * (rough * 0.17) + idle.yz * 0.035;
+    const rough = std.saturate(0.05 + speed * 0.44) * std.smoothstep(0.003, 0.05, deep);
+    const wave = broad.yz * (rough * 0.24) + small.yz * (rough * 0.17) + idle.yz * 0.016;
     const normal = std.normalize(d.vec3f(-tilt.x * 0.8 - wave.x, 1, -tilt.y * 0.8 - wave.y));
 
     // Down through the bent ray to what lies on the bed

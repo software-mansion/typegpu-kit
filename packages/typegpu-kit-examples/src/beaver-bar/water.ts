@@ -288,6 +288,7 @@ export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Arr
     ground = std.mix(ground, base.$[i], edits.$.heal);
     water = water * (1 - edits.$.dry);
     soil = soil * (1 - edits.$.dry);
+    flux.$[i] = flux.$[i] * (1 - edits.$.dry);
     let wet = std.max(cell.w - STEP * 0.09 - edits.$.heal * 0.5, 0);
     if (water > 0.0025) {
       wet = d.f32(1);

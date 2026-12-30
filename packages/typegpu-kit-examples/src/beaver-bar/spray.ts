@@ -7,8 +7,8 @@ import { d, std, type TgpuRoot, type TgpuUniform } from 'typegpu';
 import { roomIn } from './land.ts';
 import { DAM, DEPTH } from './relief.ts';
 
-const SPLASHES = 10;
-const DROPS = 80;
+const SPLASHES = 16;
+const DROPS = 200;
 const STREAKS = 170;
 const GRAVITY = 5.2;
 /** The fall's columns and rows. */
@@ -59,11 +59,18 @@ export function createSpray(
       const pace = 0.3 + randf.sample() * 0.9;
       const speed = splash.push.xyz * (0.45 + randf.sample() * 0.75) + way * (splash.push.w * pace);
       const life = 0.45 + randf.sample() * 0.75;
-      const size = splash.look.x * (0.35 + randf.sample() * randf.sample() * 1.5) * std.saturate((1 - age / life) * 3);
+      const size = splash.look.x * (0.22 + randf.sample() * randf.sample() * 1.1) * std.saturate((1 - age / life) * 3);
       const middle = splash.start.xyz + speed * age - d.vec3f(0, GRAVITY * age * age * 0.5, 0);
       const corner = cornerOf(vertexIndex);
       const view = cameras.current.$;
-      const world = middle + (view.right * corner.x + view.up * corner.y) * size;
+      // Fast water draws out into threads, and chips do not
+      const flying = speed - d.vec3f(0, GRAVITY * age, 0);
+      const heading = d.vec2f(std.dot(flying, view.right), std.dot(flying, view.up));
+      const fast = std.length(heading);
+      const long = std.normalize(heading + d.vec2f(1e-4, 0));
+      const drawn = size * (1 + fast * 0.55 * (1 - splash.look.y));
+      const offset = long * (corner.x * drawn) + d.vec2f(-long.y, long.x) * (corner.y * size);
+      const world = middle + view.right * offset.x + view.up * offset.y;
       return DropCorner({
         position: cameras.toClip(world),
         at: corner,
@@ -137,7 +144,7 @@ export function createSpray(
         const lip = DEPTH / 2 + 0.25 + std.sin(std.min(air.$.button, 1.6)) * 0.2;
         const run = std.saturate(uv.y / 0.2);
         const t = std.max(uv.y - 0.2, 0) * 1.35;
-        const x = (uv.x * 2 - 1) * (0.27 + t * 0.1) * (0.6 + 0.4 * std.saturate(air.$.fall * 2));
+        const x = (uv.x * 2 - 1) * (0.27 + t * 0.12) * (0.6 + 0.4 * std.saturate(air.$.fall * 2) + 0.65 * std.saturate(air.$.fall - 0.6));
         const bulge = (1 - (uv.x * 2 - 1) ** 2) * 0.05 * std.saturate(air.$.fall);
         const lump = perlin2d.sample(d.vec2f(uv.x * 5, uv.y * 7 - time.$ * 5)) * 0.035 * run;
         const world = d.vec3f(

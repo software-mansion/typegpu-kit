@@ -5,7 +5,7 @@ import { meshes } from '@typegpu/kit/geometry';
 import type { Inject } from '@typegpu/kit/inject';
 import { perlin2d, perlin3d } from '@typegpu/noise';
 import { d, std, type TgpuRoot } from 'typegpu';
-import { quat, type QuatArg } from 'wgpu-matrix';
+import { quat, vec3, type Quat, type QuatArg } from 'wgpu-matrix';
 import { courseAt, DAM, DEPTH, LENGTH } from './relief.ts';
 
 /** What a model is made of. */
@@ -17,9 +17,11 @@ const Model = instances.define('Model', {
     'use gpu';
     const moved = meshes.Vertex(vertex);
     if (row.stuff === STUFF.leaves || row.stuff === STUFF.cotton) {
-      const by = std.select(d.f32(0.3), 0.16, row.stuff === STUFF.cotton);
-      const lump = perlin3d.sample(vertex.position * 3.1 + row.position * 5);
-      moved.position = vertex.position * (1 + lump * by);
+      // Cotton keeps its lumps as the cloud moves, and every tree has its own
+      const cotton = row.stuff === STUFF.cotton;
+      const own = std.select(row.position * 5, row.scale * 41, cotton);
+      const lump = perlin3d.sample(vertex.position * 3.1 + own);
+      moved.position = vertex.position * (1 + lump * 0.3);
     }
     return moved;
   },
@@ -52,10 +54,13 @@ const Model = instances.define('Model', {
       return materials.matte(color * std.max(0.35 + under * 0.65 + tuft * 0.75, 0.1));
     }
     if (row.stuff === STUFF.cotton) {
-      const p = local * 1.6;
-      const wool = perlin3d.sample(p * 7) * 0.6 + perlin3d.sample(p * 17) * 0.4;
-      const soft = materials.matte(color * (0.86 + wool * 0.2));
-      soft.emission = color * (0.2 + wool * 0.05);
+      // Tufts stand out of the wool, and it turns blue below
+      const lump = perlin3d.sample((local / row.scale) * 3.1 + row.scale * 41);
+      const wool = perlin3d.sample(local * 13) * 0.6 + perlin3d.sample(local * 34) * 0.4;
+      const below = std.smoothstep(0.35, -0.9, facing.y);
+      const shade = std.saturate(0.8 + lump * 0.55 + wool * 0.4) * (1 - below * 0.35);
+      const soft = materials.matte(color * std.mix(d.vec3f(0.62, 0.72, 0.9), d.vec3f(1), shade) * shade);
+      soft.emission = soft.color * 0.22;
       return soft;
     }
     if (row.stuff === STUFF.wall) {
@@ -84,7 +89,9 @@ const Model = instances.define('Model', {
 });
 
 type Vec3 = [number, number, number];
-export type Id = ReturnType<Instances<typeof Model>['add']>;
+type Id = ReturnType<Instances<typeof Model>['add']>;
+/** A log and its twigs, each with its place on the log. */
+export type LogParts = readonly { readonly id: Id; readonly at: Vec3; readonly turn: Quat }[];
 
 /** Evenly scattered numbers from 0 to 1. */
 const spread = (i: number, k: number) => (0.5 + i * [0.7548776662, 0.5698402909, 0.618033988][k]!) % 1;
@@ -94,7 +101,7 @@ export const CLOTH = {
   on: [0.0, 0.2, 0.95] as Vec3,
 };
 /** The Done button's hinge, and half its size. */
-export const DONE = { x: DAM.x, y: 0.17, z: DEPTH / 2 + 0.13, wide: 0.66, tall: 0.225 } as const;
+export const DONE = { x: DAM.x, y: 0.21, z: DEPTH / 2 + 0.15, wide: 0.66, tall: 0.225 } as const;
 /** The red farmhouse in the way of the lake. */
 export const FARM = { x: 1.72, z: 0.62 } as const;
 
@@ -104,9 +111,17 @@ const PUFFS: readonly (readonly [number, number, number, number])[] = [
   [0.36, -0.05, 0.02, 0.29],
   [-0.62, -0.1, 0, 0.18],
   [0.66, -0.11, 0.02, 0.19],
-  [0.13, 0.17, -0.06, 0.27],
-  [-0.17, 0.13, 0.1, 0.23],
-  [0.18, -0.1, 0.2, 0.2],
+  [0.15, 0.2, -0.06, 0.25],
+  [-0.17, 0.17, 0.08, 0.22],
+  [0.18, -0.08, 0.22, 0.19],
+  [-0.14, -0.08, 0.24, 0.17],
+  [0.46, 0.11, 0.1, 0.15],
+  [-0.46, 0.08, 0.12, 0.14],
+  [0.02, 0.31, 0.08, 0.14],
+  [0.78, -0.16, 0.06, 0.11],
+  [-0.75, -0.15, 0.05, 0.11],
+  [0.46, -0.11, 0.2, 0.14],
+  [-0.4, -0.12, 0.2, 0.13],
 ];
 
 export function createModels(
@@ -156,7 +171,7 @@ export function createModels(
       add(fir, STUFF.leaves, [x, y + size * 0.28, z], [size * 0.4, size * 1.25, size * 0.4], dark, turned(tint * 6));
       return;
     }
-    const leaf: Vec3 = [0.18 + tint * 0.28, 0.27 + tint * 0.04, 0.03];
+    const leaf: Vec3 = [0.1 + tint * 0.12, 0.18 + tint * 0.04, 0.035];
     add(ball, STUFF.leaves, [x, y + size * 0.72, z], [size * 0.44, size * 0.4, size * 0.44], leaf);
     add(ball, STUFF.leaves, [x + size * 0.24, y + size * 0.58, z + size * 0.12], [size * 0.28, size * 0.26, size * 0.28], leaf);
   };
@@ -198,9 +213,12 @@ export function createModels(
     tree(x, z, (high ? 0.2 : 0.17) * (0.8 + spread(i + 7, 2) * 0.55), high && spread(i + 3, 0) < 0.72, spread(i + 11, 1));
   }
 
-  // Cotton wool on two strings
+  // Cotton wool
   const puffs = PUFFS.map(([, , , r]) => add(ball, STUFF.cotton, [0, 0, 0], [r, r * 0.92, r], [0.95, 0.96, 0.98]));
-  const strings = [-0.42, 0.42].map(() => add(rod, STUFF.paint, [0, 0, 0], [0.006, 12, 0.006], [0.9, 0.86, 0.75]));
+  // on a wire that slides along the back of the bar
+  const RAIL = -DEPTH / 2 - 0.1;
+  const post = add(rod, STUFF.paint, [0, 0, 0], [0.016, 1, 0.016], [0.5, 0.46, 0.4]);
+  const boom = add(rod, STUFF.paint, [0, 0, 0], [0.016, 1, 0.016], [0.5, 0.46, 0.4], quat.fromEuler(Math.PI / 2, 0, 0, 'xyz'));
 
   const button = add(pill, STUFF.button, [DONE.x, DONE.y + DONE.tall, DONE.z], [1, 1, 0.5], CLOTH.off);
   for (const side of [-1, 1]) {
@@ -212,10 +230,38 @@ export function createModels(
   return {
     drawing: renderer.pipe(noise),
 
-    addLog: (radius: number, length: number, tone: number) =>
-      add(rod, STUFF.bark, [0, -9, 0], [radius, length, radius], [0.34 + tone * 0.14, 0.18 + tone * 0.07, 0.085]),
-    placeLog(id: Id, position: Vec3, rotation: QuatArg) {
-      things.write(id, { position, rotation: rotation as never });
+    /** A log along its own y, with its twigs and a few leaves left on. */
+    addLog(radius: number, length: number, tone: number): LogParts {
+      const bark: Vec3 = [0.34 + tone * 0.14, 0.18 + tone * 0.07, 0.085];
+      const parts: { id: Id; at: Vec3; turn: Quat }[] = [
+        { id: add(rod, STUFF.bark, [0, -9, 0], [radius, length, radius], bark), at: [0, 0, 0], turn: quat.identity() },
+      ];
+      for (let k = 0; k < 4; k++) {
+        const side = k % 2 ? 1 : -1;
+        const up = (spread(k + tone * 40, 0) - 0.5) * length * 0.75;
+        const reach = 0.3 + spread(k + tone * 30, 1) * 0.35;
+        const turn = quat.fromEuler(side * (0.5 + spread(k, 2) * 0.7), 0, (spread(k + tone * 20, 1) - 0.5) * 1.6, 'xyz');
+        const middle = vec3.transformQuat([0, reach * 0.4, 0], turn);
+        const at: Vec3 = [middle[0]! - radius * 0.5, up + middle[1]!, middle[2]! + radius * 0.7];
+        parts.push({ id: add(rod, STUFF.bark, [0, -9, 0], [0.02, reach, 0.02], [0.3, 0.17, 0.09]), at, turn });
+        if (k > 1) continue;
+        const tip = vec3.transformQuat([0, reach * 0.9, 0], turn);
+        const leaf: Vec3 = [0.12, 0.25, 0.035];
+        parts.push({
+          id: add(ball, STUFF.leaves, [0, -9, 0], [0.075, 0.045, 0.06], leaf),
+          at: [tip[0]! - radius * 0.5, up + tip[1]!, tip[2]! + radius * 0.7],
+          turn,
+        });
+      }
+      return parts;
+    },
+    placeLog(parts: LogParts, position: Vec3, rotation: QuatArg) {
+      for (const { id, at, turn } of parts) {
+        things.write(id, {
+          position: vec3.add(vec3.transformQuat(at, rotation), position) as never,
+          rotation: quat.mul(rotation, turn) as never,
+        });
+      }
     },
 
     placeCloud(x: number, y: number, z: number, time: number, dark: number) {
@@ -228,7 +274,8 @@ export function createModels(
           color: [shade, shade * 1.01, shade * 1.05],
         });
       });
-      strings.forEach((id, k) => things.write(id, { position: [x + (k ? 0.42 : -0.42), y + 6.1, z] }));
+      things.write(post, { position: [x, y / 2 - 0.08, RAIL], scale: [0.016, y - 0.16, 0.016] });
+      things.write(boom, { position: [x, y - 0.16, (RAIL + z) / 2], scale: [0.016, z - RAIL, 0.016] });
     },
 
     /** Turns the button about its lower edge: 0 stands, above it falls towards the viewer. */

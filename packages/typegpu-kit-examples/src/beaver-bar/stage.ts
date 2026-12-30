@@ -79,7 +79,10 @@ export function createStage() {
       const edge = sdRoundedBox2d(at, DIALOG.half, DIALOG.corner);
       const soft = std.fwidth(edge) * 0.75;
       const inside = std.smoothstep(soft, -soft, edge);
-      const light = lightAt(world, d.vec3f(0, Math.sin(LEAN), Math.cos(LEAN)));
+      const facing = d.vec3f(0, Math.sin(LEAN), Math.cos(LEAN));
+      const env = shading.settings();
+      // A big window fills in the shadows on the wall
+      const light = lightAt(world, facing) * 0.78 + env.sunColor * (env.sunIntensity * 0.056);
 
       // The dialog floats off the wall: a soft shadow down and to the right
       const drop = sdRoundedBox2d(at - d.vec2f(0.24, -0.34), DIALOG.half, DIALOG.corner);

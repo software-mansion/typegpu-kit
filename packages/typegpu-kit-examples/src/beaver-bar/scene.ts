@@ -41,9 +41,9 @@ const SPRING = 0.3;
 /** What that brings in all: a parabola's volume over its disc. */
 const INFLOW = (RAIN + SPRING) * Math.PI * CLOUD.rain ** 2 * 0.5;
 /** How far along the river stands when the scene opens. */
-const OPENS = 0.9;
+const OPENS = 0.1;
 /** Steps run before the first frame, so the river is on its way when the scene opens. */
-const AHEAD = 170;
+const AHEAD = 60;
 const FOV = 0.44;
 
 export interface SceneOptions {
@@ -273,7 +273,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const across = (4.9 + wide * 7.9) * (1 - close * 0.1 * wide);
     const middle = (1 - wide) * 2.9 + wide * close * 0.5;
     const { goal } = view;
-    goal.distance = across / (2 * Math.tan(FOV / 2) * Math.max(aspect, 0.42));
+    goal.distance = across / (2 * Math.tan(FOV / 2) * Math.min(Math.max(aspect, 0.42), 1.62));
     const trembling = Math.sin(sim.time * 71) * shake;
     goal.target = [
       middle + trembling * 0.03,
@@ -304,7 +304,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     frame(frame: Frame) {
       const dt = Math.min(frame.dt, 0.1) * values.slow;
       pouring += (story.stage.rain - pouring) * clock.ease(dt, 0.9);
-      gauge.update(INFLOW * values.rain * Math.max(pouring, 1));
+      gauge.update(INFLOW * values.rain * Math.max(pouring, 1), logs.standing > 0);
       story.update(dt);
       const { stage: now } = story;
       const steps = sim.update(dt);
@@ -321,7 +321,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       spray.air.write({
         cloud: d.vec4f(cloud.x, cloud.y - 0.1, cloud.z, Math.min(now.rain * values.rain * 0.5, 1)),
         ground: height(cloud.x, cloud.z),
-        fall: Math.min(Math.max(gauge.out, 0) * 0.45, 1.6),
+        fall: Math.min(Math.max(gauge.out, 0) * 0.45, 1.8),
         button: Math.max(now.button, 0),
       });
       audio.flow(values.sound ? gauge.out : 0, now.rain);

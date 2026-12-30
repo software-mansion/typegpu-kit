@@ -17,7 +17,7 @@ export const DAM = { x: 3.55, z: 0.55 } as const;
 /** Radius of the last bend. */
 const BEND = 0.55;
 /** The walled basin below the dam: its left wall. */
-const BASIN = 2.82;
+export const BASIN = 2.82;
 /** Half the river's width, and how far its bed lies below the banks. */
 const RIVER = { half: 0.25, deep: 0.17 } as const;
 

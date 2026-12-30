@@ -2,7 +2,7 @@
 
 import { d } from 'typegpu';
 import { quat, vec3, type Quat } from 'wgpu-matrix';
-import type { Id, Models } from './models.ts';
+import type { LogParts, Models } from './models.ts';
 import { DAM, DEPTH } from './relief.ts';
 import { LOGS, type Water } from './water.ts';
 
@@ -19,7 +19,7 @@ export const SLOTS = COURSES.length;
 const GRAVITY = 7;
 
 export interface Log {
-  readonly id: Id;
+  readonly parts: LogParts;
   readonly radius: number;
   readonly length: number;
   /** Its course in the dam. */
@@ -42,7 +42,7 @@ export function createLogs(models: Models, water: Water, height: (x: number, z: 
     const slot = k % SLOTS;
     const { radius, length } = COURSES[slot]!;
     return {
-      id: models.addLog(radius, length, (k * 0.37) % 1),
+      parts: models.addLog(radius, length, (k * 0.37) % 1),
       radius,
       length,
       slot,
@@ -144,7 +144,7 @@ export function createLogs(models: Models, water: Water, height: (x: number, z: 
         }
         if (log.state === 'gone') p[1] = -9;
         const jolt = log.state === 'set' ? shake * Math.sin(time * 61 + log.slot * 2) * 0.012 : 0;
-        models.placeLog(log.id, [p[0], p[1] + jolt, p[2] + jolt * 0.7], turned(log));
+        models.placeLog(log.parts, [p[0], p[1] + jolt, p[2] + jolt * 0.7], turned(log));
       }
 
       water.logs.write(

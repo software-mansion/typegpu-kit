@@ -14,17 +14,19 @@ const UPDATES = 214;
 /** Where it stands: in the river, behind its dam. */
 const HOME = { x: DAM.x, z: DAM.z - 0.5 } as const;
 /** Seconds the finished dam holds when nobody meddles. */
-const HOLDS = 4.6;
+const HOLDS = 3.1;
 /** How many times the usual river must get past the dam to tear it down, and for how long. */
 const TEARS = { flow: 1.75, seconds: 0.4 } as const;
-/** Percent lost before each of these is said. */
+/** What is said once this many percent are lost, each for a while before the next. */
 const WAITS = [
-  [34, 'Please do not turn off the river'],
-  [23, 'About 6 years remaining'],
-  [13, 'About 2 days remaining'],
-  [5, 'About 3 hours remaining'],
+  [0, 'About 1 second remaining'],
   [1.2, 'About 12 minutes remaining'],
+  [6, 'About 3 hours remaining'],
+  [15, 'About 2 days remaining'],
+  [30, 'About 6 years remaining'],
+  [62, 'Please do not turn off the river'],
 ] as const;
+const SAYS = 0.75;
 
 interface Parts {
   readonly acting: Acting;
@@ -62,6 +64,9 @@ export function createStory({ acting, logs, gauge, spray, signs, hear }: Parts) 
   let patience = 1;
   let update = 1;
   let best = 0;
+  /** The last wait told, and for how long. */
+  let told = 0;
+  let telling = 0;
   let walking = 0;
   let turnTo: number | undefined;
   let swing = 0;
@@ -161,12 +166,13 @@ export function createStory({ acting, logs, gauge, spray, signs, hear }: Parts) 
     const boat = logs.inCourse(1) ?? logs.inCourse(0) ?? logs.inCourse(2) ?? logs.take(1);
     for (const log of logs.all) {
       if (log !== boat && log.state === 'set') {
-        logs.free(log, [(log.slot - 1) * 0.5 + 0.15, 2.6 + log.slot * 0.6, 1.1], (log.slot - 0.9) * 4);
+        const way = log.slot === 2 ? -1 : 1;
+        logs.free(log, [way * 1.5, 3.4 + log.slot * 0.5, 0.9], way * -5);
       }
     }
     boat.state = 'held';
-    for (const [x, way] of [[-0.25, -0.5], [0, 0], [0.25, 0.5]] as const) {
-      spray.splash([DAM.x + x, logs.bed + 0.35, DAM.z + 0.05], [way, 2.3, 1.9], 1.7, 0.03);
+    for (const way of [-1, 0, 1]) {
+      spray.splash([DAM.x + way * 0.25, logs.bed + 0.35, DAM.z + 0.05], [way * 1.3, 2.5, 1.9], 1.5, 0.045);
     }
     spray.splash([DAM.x, logs.bed + 0.4, DAM.z + 0.1], [0, 2, 1.4], 1.5, 0.017, 1);
     rest('shock', {}, 2);
@@ -177,11 +183,20 @@ export function createStory({ acting, logs, gauge, spray, signs, hear }: Parts) 
     let up = 0.5;
     let time = 0;
     let past = false;
+    let spurt = 0.1;
     while (y > -5.5) {
       const dt = yield* coroutines.nextFrame();
       tickled = false;
       time += dt;
       const lip = DEPTH / 2 + 0.3;
+      stage.dry = 0.007;
+      spurt -= dt;
+      if (spurt < 0 && time < 1.5) {
+        spurt = 0.13;
+        const side = Math.sin(time * 40) * 0.25;
+        const front = Math.min(z + 0.2, lip);
+        spray.splash([DAM.x + side, logs.bed + 0.25, front], [side * 4, 1.9, 1.5], 1.1, 0.036);
+      }
       if (time > 0.32 && !past) rest('ride', { headRoll: Math.sin(time * 7) * 0.12 });
       fast = Math.min(fast + dt * (z < lip ? 1.5 : 0.7), 1.75);
       z += fast * dt;
@@ -189,7 +204,11 @@ export function createStory({ acting, logs, gauge, spray, signs, hear }: Parts) 
         const level = Math.max(gauge.levelAt(z), logs.bed - 0.1) + 0.06;
         up += ((level - y) * 95 - up * 9) * dt;
         y += up * dt;
-        if (z > DONE.z - 0.32) stage.lit = 1;
+        if (z > DONE.z - 0.32 && stage.lit === 0) {
+          stage.lit = 1;
+          signs.say('title', 'Done');
+          signs.say('wait', 'About 0 seconds remaining');
+        }
         if (z > DONE.z - 0.24) turnTo = 1.75;
       } else {
         if (!past) {
@@ -335,7 +354,6 @@ export function createStory({ acting, logs, gauge, spray, signs, hear }: Parts) 
     stage.close = 1;
     yield* build(0, 1.15, ready);
     stage.rain = 3.2;
-    signs.say('wait', 'About 1 second remaining');
     rest('stare');
     yield* wait(1.05);
     for (let slot = 1; slot < SLOTS; slot++) if (!logs.inCourse(slot)) yield* build(slot, 1.25);
@@ -343,7 +361,6 @@ export function createStory({ acting, logs, gauge, spray, signs, hear }: Parts) 
     yield* tend();
     yield* burst();
 
-    signs.say('title', 'Done');
     signs.say('wait', `Restarting to finish update ${update + 1}`);
     stage.close = 0;
     stage.rain = 1;
@@ -361,6 +378,7 @@ export function createStory({ acting, logs, gauge, spray, signs, hear }: Parts) 
     gauge.reset();
     patience = 1;
     best = 0;
+    told = 0;
     update = (update % UPDATES) + 1;
   }
 
@@ -424,15 +442,21 @@ export function createStory({ acting, logs, gauge, spray, signs, hear }: Parts) 
 
       // Quick to follow the river in, and slow to give up what the lake takes back
       const dammed = logs.standing > 0;
-      const rate = gauge.percent < stage.percent ? (dammed ? 0.55 : 5) : dammed ? 0.35 : 11;
+      const rate = gauge.percent < stage.percent ? (dammed ? 0.5 : 1.5) : dammed ? 0.8 : 11;
       stage.percent += (gauge.percent - stage.percent) * (1 - Math.exp(-dt * rate));
       const whole = stage.lit > 0.5 ? 100 : Math.min(Math.floor(stage.percent), 99);
       signs.say('percent', `${whole}%`);
       best = Math.max(best, stage.percent);
-      if (dammed) {
+      if (dammed && !stage.lit) {
         const lost = best - stage.percent;
-        const said = WAITS.find(([from]) => lost > from);
-        if (said) signs.say('wait', said[1]);
+        const next = WAITS[told + 1];
+        const back = WAITS[told]![0] - 5;
+        telling += dt;
+        if (telling > SAYS && ((next && lost > next[0]) || lost < back)) {
+          told += lost < back ? -1 : 1;
+          telling = 0;
+        }
+        signs.say('wait', WAITS[told]![1]);
       }
     },
   };
