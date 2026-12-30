@@ -14,11 +14,11 @@ const BENCH = 0.27;
 
 /** Metres the bench stands above the sea. */
 export const BASE = 1.5;
-/** The phone's screen in metres from the foot of the bench: its middle, size, and where it faces. */
+/** The phone's screen in metres from the foot of the bench: its middle, sides, and where it faces. */
 export const PHONE = {
   middle: [0.17, 1.04, -0.42] as Vector,
-  width: 0.082,
-  height: 0.172,
+  short: 0.084,
+  long: 0.172,
   pitch: 0.62,
   yaw: 0.2,
 };
@@ -141,13 +141,15 @@ export const sunAt = (turned: number, from: number): Vector => {
 export function chart(aspect: number) {
   /** The lens over the picture's half height: a narrow picture sees more up and down. */
   const spread = (t: number) => Math.tan(Math.exp(lens(t)) / 2) * Math.max(1, aspect ** -0.55);
+  // The phone lies on its side in a wide picture, so that the next spinner is as large in it
+  const [width, height] = aspect > 1 ? [PHONE.long, PHONE.short] : [PHONE.short, PHONE.long];
   // A narrow picture swings less far round, which keeps the sun in it
   const swing = 0.36 * Math.min(1, 0.2 + 0.6 * aspect);
   const yaw = through([
     [6.5, 0], [8.2, swing * 0.3], [9.3, swing], [10.3, swing], [11.2, PHONE.yaw],
   ]);
   /** Kilometres from the phone where its screen just covers the picture. */
-  const end = Math.min(PHONE.width / aspect, PHONE.height) / (2 * spread(TURN) * 1000) / 1.02;
+  const end = Math.min(width / aspect, height) / (2 * spread(TURN) * 1000) / 1.02;
   const size = (km: number) => RADIUS / km;
   const reach = through(
     (
@@ -224,6 +226,8 @@ export function chart(aspect: number) {
 
   return {
     poseAt,
+    /** Half the phone's screen in metres, as it is held. */
+    half: [width / 2, height / 2] as const,
     /** Metres of the phone's screen that the next page fills. */
     span: [2000 * end * spread(TURN) * aspect, 2000 * end * spread(TURN)] as const,
   };

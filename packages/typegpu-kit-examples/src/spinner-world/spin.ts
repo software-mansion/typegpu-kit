@@ -38,6 +38,10 @@ export function createSpin() {
     get days() {
       return Math.floor(run / TAU);
     },
+    /** Radians a second by hand. */
+    get speed() {
+      return speed;
+    },
     /** How much of the caption shows. */
     get shown() {
       return shown;

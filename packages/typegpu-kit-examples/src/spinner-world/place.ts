@@ -44,8 +44,11 @@ const THICK = 0.004;
 const BEZEL = 0.0035;
 const CORNER = 0.011;
 
-/** The page the phone shows, which fills a stretch of its plane as wide and high as `span` metres. */
-export const Shown = d.struct({ span: d.vec2f, rows: d.f32 });
+/**
+ * The phone's half size as it is held, and the page it shows, which fills a stretch of its plane
+ * `span` metres wide and high with `rows` pixels.
+ */
+export const Shown = d.struct({ half: d.vec2f, span: d.vec2f, rows: d.f32 });
 
 const nearer = (a: d.Infer<typeof Hit>, distance: number, kind: number) => {
   'use gpu';
@@ -87,20 +90,23 @@ const quilt = (p: d.v3f, a: d.v3f, b: d.v3f, radius: number, every: number) => {
 };
 
 /** Somebody in a quilted jacket and a bobble hat, bent over a phone. */
-const person = (p: d.v3f, before: d.Infer<typeof Hit>) => {
+const person = (p: d.v3f, before: d.Infer<typeof Hit>, half: d.v2f) => {
   'use gpu';
+  // Hands go where the phone's lower corners are, upright or on its side
+  const apart = across * (half.x - PHONE.short / 2);
+  const raised = along * (PHONE.long / 2 - half.y);
   let hit = Hit(before);
   const side = d.vec3f(std.abs(p.x), p.yz);
   const wide = p * d.vec3f(0.76, 1, 0.98);
   let jacket = quilt(wide, d.vec3f(0, 0.56, 0.06), d.vec3f(0, 0.97, 0.02), 0.165, 0.078);
   const sleeves = std.min(
     std.min(
-      quilt(p, d.vec3f(0.205, 0.985, 0.02), d.vec3f(0.31, 0.77, -0.12), 0.07, 0.07),
-      quilt(p, d.vec3f(0.31, 0.77, -0.12), d.vec3f(0.245, 0.9, -0.345), 0.056, 0.07),
+      quilt(p, d.vec3f(0.205, 0.985, 0.02), d.vec3f(0.31, 0.77, -0.12) + apart * 0.6, 0.07, 0.07),
+      quilt(p, d.vec3f(0.31, 0.77, -0.12) + apart * 0.6, d.vec3f(0.245, 0.9, -0.345) + apart + raised, 0.056, 0.07),
     ),
     std.min(
       quilt(p, d.vec3f(-0.205, 0.985, 0.02), d.vec3f(-0.25, 0.75, -0.14), 0.07, 0.07),
-      quilt(p, d.vec3f(-0.25, 0.75, -0.14), d.vec3f(0.09, 0.89, -0.335), 0.056, 0.07),
+      quilt(p, d.vec3f(-0.25, 0.75, -0.14), d.vec3f(0.09, 0.89, -0.335) - apart + raised, 0.056, 0.07),
     ),
   );
   jacket = opSmoothUnion(jacket, sleeves, 0.03);
@@ -126,7 +132,7 @@ const person = (p: d.v3f, before: d.Infer<typeof Hit>) => {
   hit = nearer(hit, sdCapsule(side, d.vec3f(0.13, 0.055, -0.42), d.vec3f(0.14, 0.045, -0.58), 0.05), SHOE);
   // Mittens around the phone, in its own frame: palms behind it and thumbs before
   const held = onPhone(p);
-  const h = d.vec3f(std.abs(held.x), held.yz);
+  const h = d.vec3f(std.abs(held.x) - half.x + PHONE.short / 2, held.y + half.y - PHONE.long / 2, held.z);
   let mittens = sdCapsule(h, d.vec3f(0.062, -0.115, -0.03), d.vec3f(0.036, -0.04, -0.034), 0.027);
   mittens = opSmoothUnion(mittens, sdCapsule(h, d.vec3f(0.058, -0.088, -0.012), d.vec3f(0.045, -0.062, 0.011), 0.0125), 0.016);
   return nearer(hit, mittens, HAT);
@@ -145,19 +151,23 @@ export function createPlace(
   const { eye, shown, page, air, noise } = options;
   const linear = root.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' });
 
-  const soil = (at: d.v2f) => {
+  const soil = (at: d.v2f, y: number) => {
     'use gpu';
     const q = at - ISLE.xz;
     const turn = std.atan2(q.y, q.x);
     const edge = ISLE_RADIUS * (1 + 0.09 * std.sin(turn * 3 + 0.6) + 0.05 * std.sin(turn * 7));
     const out = std.dot(q, q) / (edge * edge);
+    const dome = ISLE_HEIGHT * (1 - out);
+    if (y > dome + 0.4) {
+      return dome;
+    }
     const bump = noise.level(at / 9, 1).x * 0.08 * std.saturate((1 - out) * 4);
-    return ISLE_HEIGHT * (1 - out) + bump * std.smoothstep(0.6, 3, std.length(at));
+    return dome + bump * std.smoothstep(0.6, 3, std.length(at));
   };
 
   const field = (p: d.v3f) => {
     'use gpu';
-    const floor = soil(p.xz);
+    const floor = soil(p.xz, p.y);
     let hit = Hit({ distance: (p.y - floor) * 0.7, kind: SOIL });
     hit = nearer(hit, std.min(pine(p - d.vec3f(-9, 0.8, 7), 7.5), std.min(pine(p - d.vec3f(11, 0.8, 13), 6), pine(p - d.vec3f(-14, 0.6, 21), 9))), LEAF);
 
@@ -192,9 +202,9 @@ export function createPlace(
       return nearer(hit, body, JACKET);
     }
     const held = onPhone(q) + d.vec3f(0, 0, THICK);
-    const size = d.vec3f(PHONE.width / 2 + BEZEL, PHONE.height / 2 + BEZEL, THICK);
+    const size = d.vec3f(shown.$.half + BEZEL, THICK);
     hit = nearer(hit, sdRoundedBox3d(held, size, 0.0038), PHONES);
-    return person(q, hit);
+    return person(q, hit, shown.$.half);
   };
 
   const normalAt = (p: d.v3f, step: number) => {
@@ -288,7 +298,7 @@ export function createPlace(
 
       if (kind === PHONES) {
         const held = onPhone(q);
-        const corner = std.abs(held.xy) - d.vec2f(PHONE.width, PHONE.height) / 2 + CORNER;
+        const corner = std.abs(held.xy) - shown.$.half + CORNER;
         const edge = std.length(std.max(corner, d.vec2f())) - CORNER;
         const glass = std.saturate(0.5 - edge / (best * pixel)) * std.step(0.5, std.dot(normal, face));
         const frame = d.vec3f(0.012) + air.ambient(0, sun.y) * eye.$.exposure * 0.12;
@@ -302,11 +312,14 @@ export function createPlace(
       if (kind === SOIL) {
         const patchy = noise.level(p.xz / 14, 0);
         const fine = std.log2(std.max(best * pixel, 1e-6) * 1024);
-        const askew = d.vec2f(p.x * 0.8 + p.z * 0.6, p.z * 0.8 - p.x * 0.6);
-        const blades = (noise.level(p.xz / 1.7, fine - 0.76) + noise.level(askew / 4.3, fine - 2.1)) * 0.75;
+        // Blades: streaks along the view's depth, without the tile's own large shapes
+        const tuft = noise.level(p.xz / 5.3, fine - 2.4);
+        const askew = d.vec2f(p.x + tuft.x * 0.05, p.z * 0.2 + p.x * 0.05) / 0.5;
+        const streak = noise.level(askew, fine + 1) - noise.level(askew, 6);
+        const blades = tuft * 0.45 + streak * 1.5;
         const sand = std.smoothstep(0.55, 0.2, p.y + patchy.x * 0.4);
-        const green = std.mix(d.vec3f(0.035, 0.09, 0.035), d.vec3f(0.075, 0.125, 0.04), std.saturate(patchy.y + 0.5));
-        albedo = std.mix(green * std.max(1 + blades.w * 1.4, 0.2), d.vec3f(0.17, 0.15, 0.125), sand);
+        const green = std.mix(d.vec3f(0.045, 0.08, 0.035), d.vec3f(0.09, 0.115, 0.045), std.saturate(patchy.y + 0.5));
+        albedo = std.mix(green * std.max(1 + blades.z * 1.1 + blades.w * 0.7, 0.16), d.vec3f(0.17, 0.15, 0.125), sand);
         normal = std.normalize(normal + d.vec3f(blades.x, 0.4, blades.y) * (0.8 * (1 - sand)));
       } else if (kind === JACKET) {
         albedo = d.vec3f(0.62, 0.3, 0.05);
@@ -325,6 +338,10 @@ export function createPlace(
         albedo = d.vec3f(0.6, 0.58, 0.54);
       } else if (kind === SKIN) {
         albedo = d.vec3f(0.5, 0.27, 0.17);
+        // Hair under the hat, all but the face
+        const hair = q - HEAD;
+        const strand = noise.level(d.vec2f(std.atan2(hair.x, hair.z) * 0.5, hair.y * 0.2), 2).z;
+        albedo = std.mix(albedo, d.vec3f(0.11, 0.05, 0.025) * (1 + strand * 1.2), std.smoothstep(-0.03, 0, hair.z + hair.y * 0.35 + strand * 0.02));
       } else if (kind === IRON) {
         albedo = d.vec3f(0.03);
       }

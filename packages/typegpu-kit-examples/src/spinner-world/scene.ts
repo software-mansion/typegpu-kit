@@ -15,6 +15,7 @@ import { d, std } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createAir } from './air.ts';
+import { createAudio } from './audio.ts';
 import { chart, RING, sunAt, TURN, turnAt, wrap, type Pose } from './journey.ts';
 import { createNoise } from './land.ts';
 import { createPlace, Shown } from './place.ts';
@@ -55,7 +56,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     hdr: { format: HDR, sampled: true },
     page: { format: HDR, sampled: true, storage: true, mips: 7 },
   });
-  const values = { speed: 1, air: 1.4, haze: 0.8, clouds: 0.6, exposure: 0 };
+  const values = { speed: 1, air: 1.4, haze: 0.8, clouds: 0.6, exposure: 0, sound: true };
   const air = createAir(root, { rayleigh: values.air, haze: values.haze });
   const noise = createNoise(root);
   const font = text.font(root, options.font);
@@ -93,6 +94,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   await root.compile();
 
   const spin = createSpin();
+  const audio = createAudio();
+  let day = 0;
   let baked = false;
   let clock = 0;
   let time = 0;
@@ -142,6 +145,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       haze: { min: 0, max: 5, step: 0.05 },
       clouds: { min: 0, max: 1, step: 0.01 },
       exposure: { min: -2, max: 2, step: 0.1 },
+      sound: {},
     },
     write(key) {
       if (key !== undefined && key !== 'air' && key !== 'haze') return;
@@ -152,11 +156,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const pointing: Pointing = {
     drag(x, y, start) {
+      if (start) audio.wake();
       const pose = way.poseAt(clock);
       spin.drag((x * 2 - 1) * aspect, 1 - y * 2 - pose.middle, start, pose.ring);
     },
     end: () => spin.release(),
-    press: () => spin.kick(),
+    press() {
+      audio.wake();
+      spin.kick();
+    },
     zoom(by) {
       travel -= Math.log(by) * 2.5;
     },
@@ -165,14 +173,22 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   return {
     settings,
     pointing,
+    destroy: () => audio.destroy(),
 
     frame(frame: Frame) {
       if (screen.width / screen.height !== aspect) {
         aspect = screen.width / screen.height;
         way = chart(aspect);
+        shown.write({
+          half: d.vec2f(...way.half),
+          span: d.vec2f(...way.span),
+          rows: screen.height,
+        });
       }
       time += frame.dt;
       spin.update(frame.dt);
+      audio.update(spin.speed, spin.days > day, values.sound);
+      day = spin.days;
       const step = travel * (1 - Math.exp(-frame.dt * 7));
       travel -= step;
       clock = wrap(clock + (spin.held ? 0 : frame.dt * values.speed) + step);
@@ -196,7 +212,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (pose.km < PAGE_NEAR) {
         const ahead = way.poseAt(clock - TURN);
         show(next, ahead, clock - TURN, 0, 0);
-        shown.write({ span: d.vec2f(...way.span), rows: screen.height });
         nextPass.record(frame);
         const pass = frame.encoder.beginComputePass();
         levels.record(pass);
