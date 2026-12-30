@@ -70,7 +70,7 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
     if (gone) return false;
     holes[hole] = { name, age: 0, baked: 0 };
     hole = (hole + 1) % HOLES;
-    pulls.add(map, word);
+    pulls.add(map, word, bill.side);
     bill.take();
     audio.lift();
     return true;

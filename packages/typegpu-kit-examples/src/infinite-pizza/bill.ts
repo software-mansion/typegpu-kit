@@ -51,6 +51,7 @@ export function createBill(root: TgpuRoot, font: Font, surface: Surface) {
   let eaten = 0;
   let centre = d.vec2f();
   let radius = 1;
+  let side = Math.PI;
   let signs = Array.from({ length: SIGNS }, () => d.vec4f(0, 0, 1, 0));
 
   /** Sets the page for the surface's size, in pixels, and the bill for what is eaten. */
@@ -60,6 +61,7 @@ export function createBill(root: TgpuRoot, font: Font, surface: Surface) {
     if (key === laid) return;
     laid = key;
     const wide = width > height * 1.35;
+    side = wide ? Math.PI : -Math.PI / 2;
     const write = (label: number, line: string, x: number, y: number, em: number) => {
       const { width: run } = words.write(label, line, {
         em: em / pixelRatio,
@@ -118,6 +120,10 @@ export function createBill(root: TgpuRoot, font: Font, surface: Surface) {
     },
     get radius() {
       return radius;
+    },
+    /** Where the words are from the pizza, in radians on the screen. */
+    get side() {
+      return side;
     },
     get signs() {
       return signs;

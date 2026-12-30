@@ -21,6 +21,9 @@ const LIFE = 2.6;
 /** How far the slice's inside reaches on screen once lifted, in disk radii. */
 const SIZE = 0.4;
 
+/** Radians a slice flies clear of the words. */
+const CLEAR = 0.95;
+
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const smooth = (t: number) => {
   const s = Math.min(Math.max(t, 0), 1);
@@ -124,11 +127,13 @@ export function createPulls(events: { readonly snap: () => void }) {
   const flying: Pull[] = [];
   return {
     flying,
-    /** Takes a slice. The caller keeps to `PULLS` in the air. */
-    add(map: Isometry, word: Word) {
+    /** Takes a slice, with the words `words` radians round. The caller keeps to `PULLS` in the air. */
+    add(map: Isometry, word: Word, words: number) {
       const [x, y] = apply(invert(map), MIDDLE);
-      // Away from the middle, or up and to the right for a slice already there
-      const away = Math.hypot(x, y) > 0.12 ? Math.atan2(y, x) : -0.8;
+      // Away from the middle, or up and to the right for a slice already there, and round the words
+      const straight = Math.hypot(x, y) > 0.12 ? Math.atan2(y, x) : -0.8;
+      const off = Math.atan2(Math.sin(straight - words), Math.cos(straight - words));
+      const away = Math.abs(off) < CLEAR ? words + (off < 0 ? -CLEAR : CLEAR) : straight;
       flying.push({ map, word, age: 0, away, snapped: false });
     },
     update(dt: number, move: Isometry) {
