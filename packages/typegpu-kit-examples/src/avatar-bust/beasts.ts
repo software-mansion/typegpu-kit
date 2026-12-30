@@ -31,10 +31,12 @@ const faunHead: Sculpt = (p) => {
   s = press(s, (goatee - 0.03 * lock(p.x * 7 + 0.5 + 0.2 * std.sin(p.y * 12))) * 0.8, 0.03);
   // Horns: up, out and back, ringed
   const root = d.vec3f(0.3, 0.72, 0.36);
-  const bend = d.vec3f(0.5, 1.06, 0.26);
-  const point = d.vec3f(0.66, 1.2, -0.1);
+  const bend = d.vec3f(0.56, 0.98, 0.38);
+  const elbow = d.vec3f(0.74, 1.14, 0.22);
+  const point = d.vec3f(0.7, 1.39, 0.12);
   const rings = 0.016 * lock(std.length(p - d.vec3f(0.1, 0.5, 0.3)) * 11);
-  const horn = std.min(limb(p, root, bend, 0.15, 0.105), limb(p, bend, point, 0.105, 0.02));
+  let horn = press(limb(p, root, bend, 0.15, 0.115), limb(p, bend, elbow, 0.115, 0.08), 0.03);
+  horn = press(horn, limb(p, elbow, point, 0.08, 0.014), 0.03);
   s = press(s, (horn - rings) * 0.85, 0.025);
   // Ears like leaves, out to the sides
   const l = p - d.vec3f(0.82, 0.06, -0.08);
@@ -49,10 +51,11 @@ const faunHead: Sculpt = (p) => {
 export const faun: Member = {
   name: 'Fennel',
   presence: 'online, sadly for you',
-  lids: 0.42,
-  lower: 0.42,
-  pupilSize: 0.42,
+  lids: 0.56,
+  lower: 0.5,
+  pupilSize: 0.52,
   weight: 0.2,
+  rest: -0.2,
   first: 2,
   sculpt: faunHead,
   body: 'fur',
@@ -103,6 +106,7 @@ export const cat: Member = {
   lower: 0.46,
   pupilSize: 0.42,
   weight: 0.1,
+  rest: 0.17,
   first: 2,
   sculpt: catHead,
   body: 'fur',
@@ -127,11 +131,10 @@ const gorgonFace = modelFace({
 
 /** Each snake as four joints, from the scalp to its head. */
 const SNAKES: readonly (readonly [number, number, number])[][] = [
-  [[0.1, 0.84, 0.24], [0.3, 1.04, 0.42], [0.12, 1.2, 0.3], [0.26, 1.28, 0.44]],
-  [[0.42, 0.7, 0.2], [0.56, 0.96, 0.3], [0.72, 0.94, 0.1], [0.84, 1.1, 0.24]],
-  [[0.62, 0.36, 0.04], [0.82, 0.58, 0.2], [0.98, 0.48, 0], [1.04, 0.62, 0.16]],
-  [[0.66, 0.02, -0.02], [0.92, 0.12, 0.12], [0.86, -0.12, 0.2], [1.04, -0.14, 0.32]],
-  [[0.6, -0.24, -0.06], [0.78, -0.46, 0.08], [0.66, -0.66, 0.02], [0.86, -0.8, 0.16]],
+  [[0.12, 0.84, 0.24], [0.36, 1.02, 0.42], [0.1, 1.2, 0.3], [0.32, 1.31, 0.36]],
+  [[0.5, 0.62, 0.16], [0.6, 0.96, 0.3], [0.86, 0.8, 0.14], [0.98, 1.04, 0.2]],
+  [[0.64, 0.18, 0], [0.9, 0.38, 0.16], [0.86, 0.06, 0.1], [1.06, 0.16, 0.24]],
+  [[0.6, -0.26, -0.06], [0.88, -0.36, 0.1], [0.68, -0.62, 0.06], [0.94, -0.72, 0.2]],
 ];
 
 const gorgonHead: Sculpt = (p) => {
@@ -148,13 +151,15 @@ const gorgonHead: Sculpt = (p) => {
     const b = d.vec3f(snake[1]![0], snake[1]![1], snake[1]![2]);
     const c = d.vec3f(snake[2]![0], snake[2]![1], snake[2]![2]);
     const e = d.vec3f(snake[3]![0], snake[3]![1], snake[3]![2]);
-    let body = press(limb(p, a, b, 0.105, 0.09), limb(p, b, c, 0.09, 0.075), 0.05);
-    body = press(body, limb(p, c, e, 0.075, 0.06), 0.05);
-    // A flat head with a snout, and an eye drilled on each side
-    const snout = egg(p, e + d.vec3f(0.01, -0.02, 0.09), d.vec3f(0.075, 0.05, 0.1));
-    const skull = press(egg(p, e, d.vec3f(0.125, 0.085, 0.13)), snout, 0.04);
-    const o = d.vec3f(std.abs(p.x - e.x) - 0.075, p.y - e.y - 0.045, p.z - e.z - 0.07);
-    nest = std.min(nest, carve(press(body, skull, 0.03), std.length(o) - 0.034, 0.008));
+    let body = press(limb(p, a, b, 0.105, 0.085), limb(p, b, c, 0.085, 0.065), 0.04);
+    body = press(body, limb(p, c, e, 0.065, 0.045), 0.04);
+    // A wedge of a head that points on from the neck, and an eye drilled on each side
+    const on = std.normalize(e - c + d.vec3f(0, 0, 0.14));
+    const wedge = limb(p, e, e + on * 0.13, 0.095, 0.04);
+    const side = std.normalize(std.cross(on, d.vec3f(0, 0.25, 1)));
+    const from = p - e - on * 0.05;
+    const o = d.vec3f(std.abs(std.dot(from, side)) - 0.06, std.dot(from, on), from.z - 0.06);
+    nest = std.min(nest, carve(press(body, wedge, 0.02), std.length(o) - 0.032, 0.008));
   }
   s = press(s, nest, 0.02);
   // Two small fangs
@@ -170,6 +175,7 @@ export const gorgon: Member = {
   lower: 0.46,
   pupilSize: 0.4,
   weight: 0.45,
+  rest: -0.14,
   first: 1,
   sculpt: gorgonHead,
   body: 'mantle',
@@ -214,6 +220,8 @@ export const cyclops: Member = {
   lower: 0.46,
   pupilSize: 0.42,
   weight: 1,
+  rest: 0.12,
+  creases: 0.7,
   first: 1,
   sculpt: cyclopsHead,
   body: 'mantle',

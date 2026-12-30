@@ -36,7 +36,10 @@ const mood = (parts: Partial<Mood>): Mood => ({ ...calm, ...parts });
 export const MOODS = {
   calm,
   /** One brow up, the other eye half shut. */
-  doubt: mood({ browR: 0.13, browL: -0.03, lidL: -0.22, lidR: 0.12, sour: 0.02 }),
+  doubt: mood({ browR: 0.21, browL: -0.04, lidL: -0.24, lidR: 0.14, sour: 0.03 }),
+  asleep: mood({ lidL: -0.9, lidR: -0.9, squint: 0.05, sour: 0.02 }),
+  /** One eye open, to see who it is. */
+  waking: mood({ browR: 0.24, browL: -0.04, lidL: -0.9, lidR: 0.06, sour: 0.05 }),
   startled: mood({ browL: 0.12, browR: 0.12, lidL: 0.2, lidR: 0.2, squint: -0.1, pupil: 0.72 }),
   amused: mood({ browL: 0.04, browR: 0.08, sour: -0.05, squint: 0.16, lidL: -0.05, lidR: -0.05 }),
   scowl: mood({ slant: 0.5, browL: -0.04, browR: -0.04, lidL: -0.12, lidR: -0.12, sour: 0.04 }),
@@ -61,7 +64,8 @@ export interface Act {
   readonly away?: boolean;
   /** Height of the sunglasses over the nose, in head units, or none. */
   readonly shades?: number;
-  /** What its presence line says meanwhile. */
+  /** What its presence line says it is up to, and what it says out loud. */
+  readonly does?: string;
   readonly says?: string;
 }
 
@@ -74,14 +78,14 @@ const LENGTHS: Record<Reaction, number> = { sulk: 4.4, sneeze: 2.6, shades: 6.4 
 export function act(reaction: Reaction, t: number, side: number): Act | undefined {
   if (t > LENGTHS[reaction]) return undefined;
   if (reaction === 'sulk') {
-    if (t < 2.7) return { mood: 'sulk', turn: [side * 0.95, -0.12], away: true, says: 'left the chat' };
+    if (t < 2.7) return { mood: 'sulk', turn: [side * 0.95, -0.12], away: true, does: 'left the chat' };
     // A look back, to see whether it worked
-    if (t < 3.5) return { mood: 'sulk', turn: [side * 0.8, -0.05], says: 'left the chat' };
-    return { mood: 'doubt', says: 'rejoined' };
+    if (t < 3.5) return { mood: 'sulk', turn: [side * 0.8, -0.05], does: 'left the chat' };
+    return { mood: 'doubt', does: 'rejoined' };
   }
   if (reaction === 'sneeze') {
     if (t < SNEEZE_AT - 0.1) return { mood: 'tickled', turn: [0, -0.34], away: true, says: 'ah... ah...' };
-    if (t < SNEEZE_AT + 0.35) return { mood: 'sneezing', turn: [0, 0.42], away: true, says: 'CHOO' };
+    if (t < SNEEZE_AT + 0.35) return { mood: 'sneezing', turn: [0, 0.16], away: true, says: 'CHOO!' };
     return { mood: 'startled', says: 'excuse me' };
   }
   const left = LENGTHS.shades - t;
@@ -94,7 +98,7 @@ export function act(reaction: Reaction, t: number, side: number): Act | undefine
   return {
     mood: peek ? 'doubt' : 'cool',
     ...(since < 1.4 && { turn: [side * 0.25, -0.2] as const }),
-    says: 'too cool to reply',
+    does: 'too cool to reply',
     shades: bounce + peek + leaving,
   };
 }

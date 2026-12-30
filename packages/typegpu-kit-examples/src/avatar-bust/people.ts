@@ -15,7 +15,7 @@ const sageFace = modelFace({
   cheeks: 0.9,
   brow: 1.35,
   droop: 0.06,
-  nose: { bridge: 0.075, tip: 0.115, out: 0.93, low: -0.26 },
+  nose: { root: 0.12, bridge: 0.055, tip: 0.12, out: 0.93, low: -0.26 },
   mouth: { wide: 0.2, y: -0.5, full: 1, sour: 0.6 },
 });
 
@@ -36,7 +36,7 @@ const sageHead: Sculpt = (p) => {
   s = press(s, (hang - 0.014 * lock(p.x * 9 + p.y * 14)) * 0.85, 0.02);
   // Brows, and the hair left round the back
   const bushy = limb(p, d.vec3f(0.12, 0.25, 0.7), d.vec3f(0.5, 0.24, 0.5), 0.05, 0.035);
-  s = press(s, (bushy - 0.012 * lock(p.x * 16 - p.y * 10)) * 0.85, 0.03);
+  s = press(s, (bushy - 0.03 * lock(p.x * 13 - p.y * 9)) * 0.85, 0.03);
   const fringe = egg(p, d.vec3f(0, 0.1, -0.25), d.vec3f(0.78, 0.42, 0.76));
   const wreath = std.max(fringe, 0.02 - p.x * 0.2 + p.z - 0.05);
   s = press(s, (wreath - 0.045 * lock(p.y * 6 + std.atan2(p.x, p.z) * 3)) * 0.8, 0.03);
@@ -51,6 +51,8 @@ export const sage: Member = {
   lower: 0.42,
   pupilSize: 0.48,
   weight: 0.9,
+  rest: -0.06,
+  creases: 1,
   aloof: true,
   first: 0,
   sculpt: sageHead,
@@ -100,8 +102,11 @@ const warriorHead: Sculpt = (p) => {
   const from = std.length(up);
   const angle = std.atan2(up.y, up.x);
   const bristles = 0.018 * lock(angle * 9);
-  const comb = std.max(std.abs(from - 1.03) - 0.2, p.x - 0.085 - bristles);
-  const swept = std.max(comb, std.abs(angle + 0.45) - 1.35);
+  // Highest over the crown, and tapered to the brow and the nape
+  const high = std.smoothstep(-1.6, -0.35, angle) * std.smoothstep(1.05, 0.45, angle);
+  const tall = 0.05 + 0.155 * high;
+  const comb = std.max(std.abs(from - 0.83 - tall) - tall, p.x - 0.05 - 0.1 * (from - 0.83) - bristles);
+  const swept = std.max(comb, std.abs(angle + 0.32) - 1.32);
   const holder = std.max(std.abs(from - 0.84) - 0.06, std.max(p.x - 0.05, std.abs(angle + 0.45) - 1.4));
   return std.min(std.min(face, helm), std.min(swept * 0.85, holder) - 0.02);
 };
@@ -114,6 +119,7 @@ export const warrior: Member = {
   lower: 0.42,
   pupilSize: 0.46,
   weight: 0.75,
+  rest: -0.3,
   first: 2,
   sculpt: warriorHead,
   body: 'armour',
@@ -129,11 +135,11 @@ const cherubFace = modelFace({
   jaw: 0.36,
   chin: { low: -0.74, out: 0.5, size: 0.15 },
   bones: 1.1,
-  cheeks: 1.45,
+  cheeks: 1.18,
   brow: 0.75,
   droop: 0.05,
-  nose: { bridge: 0.045, tip: 0.105, out: 0.82, low: -0.3 },
-  mouth: { wide: 0.12, y: -0.52, full: 1.25, sour: 3 },
+  nose: { bridge: 0.045, tip: 0.1, out: 0.88, low: -0.28 },
+  mouth: { wide: 0.13, y: -0.53, full: 1, sour: 2 },
 });
 
 const cherubHead: Sculpt = (p) => {
@@ -160,6 +166,7 @@ export const cherub: Member = {
   lower: 0.42,
   pupilSize: 0.5,
   weight: 0.35,
+  rest: 0.12,
   first: 0,
   sculpt: cherubHead,
   body: 'mantle',
@@ -213,6 +220,7 @@ export const muse: Member = {
   lower: 0.36,
   pupilSize: 0.52,
   weight: 0.3,
+  rest: -0.16,
   first: 1,
   sculpt: museHead,
   body: 'mantle',

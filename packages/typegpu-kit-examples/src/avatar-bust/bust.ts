@@ -12,7 +12,7 @@ export const Bust = d.struct({
   /** How far the head has come from its rest, and whose it is. */
   shift: d.vec3f,
   who: d.u32,
-  /** The head's axes. */
+  /** The head's axes, and how deeply its forehead creases. */
   right: d.vec4f,
   up: d.vec4f,
   front: d.vec4f,
@@ -27,16 +27,19 @@ export const Bust = d.struct({
 });
 export const Busts = d.arrayOf(Bust, CAST.length);
 
-/** The ring's radius, in head units. */
+/** The ring's radius, how far in front of the wall it is looked at from, and how far a bust comes
+ * out of it, in head units. */
 export const RING = 1.32;
+export const EYE = 6.5;
+export const OUT = 3.3;
 /** Where a head rests from its ring's centre. */
 export const REST = d.vec3f(0, 0.24, -0.1);
 /** The joint a head turns about, from its middle. */
-const JOINT = d.vec3f(0, -0.62, -0.2);
+export const JOINT = d.vec3f(0, -0.62, -0.2);
 /** How far the marble of the neck blends into the head's. */
 const NECK = 0.07;
 /** The shoulders follow the head out of the ring by these shares. */
-const FOLLOW = d.vec3f(0.7, 0.7, 0.92);
+export const FOLLOW = d.vec3f(0.7, 0.7, 0.92);
 /** The lids' thickness over the eye. */
 const LID = 0.022;
 /** How far a step may trust the field while the marble is bent. */
@@ -94,6 +97,13 @@ export function createModel(
     return turned(p - REST - JOINT - busts.$[index.$].shift) + JOINT;
   };
 
+  /** How far the brow over `x` is raised. */
+  const liftAt = (x: number) => {
+    'use gpu';
+    const b = busts.$[index.$];
+    return std.mix(b.brows.x, b.brows.y, std.smoothstep(-0.16, 0.16, x));
+  };
+
   /** Undoes the play of the face: where in the still marble a point of the bent face came from. */
   const relaxed = (h: d.v3f) => {
     'use gpu';
@@ -101,7 +111,7 @@ export function createModel(
     const eye = Eyes.$[b.who];
     const mouth = Mouths.$[b.who];
     const q = d.vec3f(std.abs(h.x), h.y, h.z);
-    const lift = std.mix(b.brows.x, b.brows.y, std.smoothstep(-0.16, 0.16, h.x));
+    const lift = liftAt(h.x);
     const aside = std.clamp((q.x - eye.x) / eye.w, -1, 1);
     const over = q - eye.xyz - d.vec3f(0, eye.w * 1.5, 0.15);
     const brow = (lift + b.lids.w * aside * eye.w * 0.5) * bell(over / (eye.w * 1.5));
@@ -146,6 +156,14 @@ export function createModel(
     const mouth = Mouths.$[b.who];
     let distance = marble.x + outside;
     distance -= b.brows.w * bell((q - d.vec3f(mouth.w + 0.22, mouth.y + 0.14, 0.42)) / 0.26);
+
+    // A raised brow folds the skin over it
+    const folds = std.max(liftAt(h.x), 0) * b.right.w;
+    if (folds > 0.01 && h.z > 0) {
+      const over = (h.y - eye.y - eye.w * 1.5 - 0.2) / 0.17;
+      const rows = std.sin((h.y - 0.1 * q.x * q.x) * 44);
+      distance += folds * 0.1 * rows * std.exp(-over * over) * std.smoothstep(0.62, 0.3, q.x);
+    }
 
     // The mouth opens as a hollow in the marble
     if (b.extra.x > 0.02) {

@@ -1,7 +1,7 @@
 // The shapes the busts are modelled from, as distances in head units: a head is about 2 high, x runs
 // to its left ear, y up and z out of its face. Heads are modelled for x above 0 and mirrored
 
-import { opSmoothDifference, opSmoothUnion, sdCapsule } from '@typegpu/sdf';
+import { opSmoothDifference, opSmoothUnion } from '@typegpu/sdf';
 import { d, std, tgpu } from 'typegpu';
 
 /** Distance to a surface at a point of a head, for x at least 0. Runs on the GPU. */
@@ -34,40 +34,6 @@ export const limb = tgpu.fn(
 export const press = opSmoothUnion;
 /** Cuts `tool` out of `clay`, its edge rounded over `k`. */
 export const carve = opSmoothDifference;
-export const rod = sdCapsule;
-
-/** Turns a point about x: positive tips its top back. */
-export const pitched = tgpu.fn(
-  [d.vec3f, d.f32],
-  d.vec3f,
-)((p, angle) => {
-  'use gpu';
-  const c = std.cos(angle);
-  const s = std.sin(angle);
-  return d.vec3f(p.x, c * p.y + s * p.z, c * p.z - s * p.y);
-});
-
-/** Turns a point about z: positive tips its top away from the middle of the face. */
-export const rolled = tgpu.fn(
-  [d.vec3f, d.f32],
-  d.vec3f,
-)((p, angle) => {
-  'use gpu';
-  const c = std.cos(angle);
-  const s = std.sin(angle);
-  return d.vec3f(c * p.x - s * p.y, s * p.x + c * p.y, p.z);
-});
-
-/** Turns a point about y: positive turns it toward the ear. */
-export const yawed = tgpu.fn(
-  [d.vec3f, d.f32],
-  d.vec3f,
-)((p, angle) => {
-  'use gpu';
-  const c = std.cos(angle);
-  const s = std.sin(angle);
-  return d.vec3f(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
-});
 
 /** The height of a carved lock, 0 in its grooves and 1 along its back, by turns across it. */
 export const lock = tgpu.fn(

@@ -4,7 +4,7 @@
 import { passes, pipelines } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuUniform } from 'typegpu';
 import type { createAtlas } from './atlas.ts';
-import { createModel, Eyes, Kinds, REST, RING, TRUST, type Busts } from './bust.ts';
+import { createModel, EYE, Eyes, FOLLOW, Kinds, REST, RING, TRUST, type Busts } from './bust.ts';
 import { dotted, wrapped } from './dots.ts';
 
 export const Look = d.struct({
@@ -24,8 +24,6 @@ export const Look = d.struct({
   present: d.vec4f,
 });
 
-/** How far in front of the wall each ring is looked at from, in head units. */
-export const EYE = 6.5;
 /** The deepest and nearest a resting bust reaches from the wall. */
 const BACK = -1.35;
 const FRONT = 1.35;
@@ -40,6 +38,12 @@ const HARD = 140;
 /** How deep the niche is, and the sphere it is a cap of. */
 const DEEP = 0.95;
 const BOWL = (RING * RING + DEEP * DEEP) / (2 * DEEP);
+/** The ink line round the marble, in points. */
+const LINE = 1.1;
+/** The brightest the marble gets: short of bare stone, so that dots show everywhere. */
+const BRIGHT = 0.95;
+/** The farthest a bust draws over its ring's centre and toward the light, in head units. */
+const OVER = 3.8;
 /** The highlight round a hovered ring: its distance from the ring and its width, in points. */
 const HALO = d.vec2f(5, 2.5);
 /** The middles the dots are wrapped round: a head's, and the shoulders'. */
@@ -100,7 +104,8 @@ export function createPrints(options: {
   const marbleAt = (p: d.v3f, ray: d.v3f, pixel: number) => {
     'use gpu';
     const seen = bustAt(p);
-    const n = normalAt(p, 0.024);
+    // As coarse as the dots, which can't show more: finer, and they crumble
+    const n = normalAt(p, std.clamp(pixel * look.$.dot * 1.25, 0.02, 0.05));
     const h = headward(p);
     const facing = std.dot(n, look.$.light);
     let shade = d.f32(0);
@@ -116,13 +121,13 @@ export function createPrints(options: {
     const glancing = std.saturate(std.dot(n, std.normalize(look.$.light - ray)));
     const polish = std.pow(glancing, 40) * shade * 0.35;
     const even = std.saturate((key + fill + rim) * std.mix(0.35, 1, seen.y) + polish);
-    const light = std.mix(even, std.smoothstep(0.02, 0.86, even), look.$.contrast);
+    const light = std.mix(even, std.smoothstep(0.03, 0.8, even), look.$.contrast) * BRIGHT;
 
     // The dots, held to the still marble the bent face came from
     const right = slid(d.vec3f(pixel, 0, 0), ray, n);
     const down = slid(d.vec3f(0, -pixel, 0), ray, n);
     const b = busts.$[busted.$];
-    let footing = wrapped(p - REST - b.shift - CHEST, right, down);
+    let footing = wrapped(p - REST - b.shift * FOLLOW - CHEST, right, down);
     if (seen.z > 0.5) {
       footing = wrapped(relaxed(h) - HEAD, turned(right), turned(down));
     }
@@ -193,22 +198,26 @@ export function createPrints(options: {
     let t = (EYE - FRONT - b.shift.z) / -ray.z;
     const last = (EYE - BACK) / -ray.z;
     let hit = false;
+    /** The nearest the ray came to the marble, in pixels. */
+    let missed = d.f32(99);
     for (let i = 0; i < STEPS; i++) {
       const near = bustAt(eye + ray * t).x;
       if (near < HIT * cone * t) {
         hit = true;
         break;
       }
+      missed = std.min(missed, near / (cone * t));
       t += near * TRUST;
       if (t > last) {
         break;
       }
     }
 
-    // Shoulders stay inside the ring, unless they have come out of the wall; heads stand over it
+    // Heads stand over the ring; shoulders stay inside, and come out through it as it opens
     const from = std.length(flat);
-    const gate = std.mix(d.f32(0.75), d.f32(-9), std.smoothstep(-0.25, 0.1, flat.y));
-    if (hit && (from < RING || (eye + ray * t).z > gate)) {
+    const opened = 2.6 * std.max(b.shift.z - 0.1, 0) + 9 * std.smoothstep(-0.25, 0.1, flat.y);
+    const shown = from < RING + opened;
+    if (hit && shown) {
       // Settle on the surface: the march stops a hair short of it, by a different hair each pixel
       t += bustAt(eye + ray * t).x;
       t += bustAt(eye + ray * t).x;
@@ -240,6 +249,11 @@ export function createPrints(options: {
       const tone = nicheAt(eye, ray, cone);
       color = std.mix(color, d.vec4f(std.mix(look.$.ink.rgb, look.$.marble.rgb, tone), 1), inside);
     }
+    // A line round the marble, which would be lost on the wall without
+    if (!hit && shown) {
+      const line = std.saturate(LINE * look.$.scale - missed + 0.5);
+      color = std.mix(color, d.vec4f(look.$.ink.rgb, 1), line);
+    }
     return color;
   };
 
@@ -250,7 +264,10 @@ export function createPrints(options: {
       'use gpu';
       const b = busts.$[instanceIndex];
       const corner = d.vec2f(d.f32(vertexIndex & 1), d.f32(vertexIndex >>> 1)) * 2 - 1;
-      const at = b.place.xy + corner * b.place.w * b.place.z;
+      // Only the shadow reaches far, and it falls away from the light
+      const reach = d.vec2f(std.select(b.place.w, std.min(b.place.w, OVER), corner.x * look.$.light.x > 0), b.place.w);
+      const high = std.select(reach.y, std.min(reach.y, OVER), corner.y < 0);
+      const at = b.place.xy + corner * d.vec2f(reach.x, high) * b.place.z;
       const clip = (at / look.$.size) * 2 - 1;
       return Varying({ position: d.vec4f(clip.x, -clip.y, 0, 1), at, index: instanceIndex });
     },

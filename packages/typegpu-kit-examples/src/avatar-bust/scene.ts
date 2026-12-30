@@ -4,10 +4,11 @@ import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createAtlas, type Cells } from './atlas.ts';
 import { createAudio } from './audio.ts';
-import { Busts, RING } from './bust.ts';
+import { createBubbles } from './bubbles.ts';
+import { Busts, EYE, JOINT, REST, RING } from './bust.ts';
 import { CAST, MODELS } from './cast.ts';
 import { createLabels } from './labels.ts';
-import { layOut } from './layout.ts';
+import { layOut, leaned } from './layout.ts';
 import { createLife } from './life.ts';
 import {
   BUSY,
@@ -16,24 +17,25 @@ import {
   CURSOR,
   FLIGHT,
   Mark,
-  MOUTH,
   ONLINE,
+  RIPPLE,
   Ring,
   Sneeze,
 } from './marks.ts';
 import { INKS, type Inks } from './palette.ts';
-import { createPrints, EYE, Look } from './print.ts';
+import { createPrints, Look } from './print.ts';
 
 const DEGREES = Math.PI / 180;
 /** Sneezes in the air at once. */
 const SNEEZES = 3;
-/** How far a bust comes out of its ring at a full lean, in head units. */
-const OUT = 3.3;
 /** How far a quad draws round a resting ring, and round one leaning out, in head units. */
 const QUAD = { rest: 1.78, out: 5.4 };
 /** Points across a badge, from its middle, and the cursor's height, against the ring's radius. */
 const BADGE = 0.115;
-const POINTER = 0.36;
+const POINTER = 0.52;
+/** Seconds a click's ring shows, and how wide it gets, against the ring's radius. */
+const CLICKED = 0.5;
+const WIDE = 0.55;
 /** The lamp's height over the busts, in radians. */
 const RISE = 0.58;
 /** Lids when shut, in radians, where they meet the lower ones. */
@@ -42,7 +44,7 @@ const SHUT = -0.34;
 export interface SceneOptions {
   /** The names' font. */
   readonly font: Baked;
-  /** Texels of each head's half: across, up and through. Default 64 × 148 × 120. */
+  /** Texels of each head's half: across, up and through. Default 56 × 132 × 108. */
   readonly cells?: Cells;
   /** Draws whom they glance at and when. Default `Math.random`. */
   readonly random?: () => number;
@@ -50,41 +52,46 @@ export interface SceneOptions {
 
 /** A chat's members as marble busts in round niches, printed in dots that stay on the stone. */
 export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
-  const { cells = [64, 148, 120], random } = options;
+  const { cells = [56, 132, 108], random = Math.random } = options;
   const count = CAST.length;
-  const values = { dots: 1.35, contrast: 0.6, lamp: -40, inks: 'limestone' as Inks, sound: true };
+  const values = { dots: 1.6, contrast: 0.7, lamp: -40, inks: 'limestone' as Inks, sound: true };
 
   const atlas = createAtlas(root, MODELS, cells);
   const busts = root.createUniform(Busts);
   const look = root.createUniform(Look);
-  const marks = root.createUniform(d.arrayOf(Mark, count + 1));
+  const marks = root.createUniform(d.arrayOf(Mark, count + 2));
   const rings = root.createUniform(d.arrayOf(Ring, count));
   const sneezes = root.createUniform(d.arrayOf(Sneeze, SNEEZES));
   const font = text.font(root, options.font);
 
   const audio = root.add(createAudio());
-  const air: { member: number; at: number }[] = [];
+  /** The last sneezes, each in a place of its own until its dust has settled. */
+  const air = Array.from({ length: SNEEZES }, () => ({ member: 0, at: -FLIGHT }));
+  let sneezed = 0;
+  const flying = () => air.some(({ at }) => time - at < FLIGHT);
+  const click = { x: 0, y: 0, at: -CLICKED };
+  const clicked = (x: number, y: number) => Object.assign(click, { x, y, at: time });
   const life = createLife(
     CAST,
     {
       tap: (_, reaction) => audio.tap(reaction),
       land: () => audio.land(),
       sneeze: (member) => {
-        air.unshift({ member, at: time });
-        air.length = Math.min(air.length, SNEEZES);
+        air[sneezed++ % SNEEZES] = { member, at: time };
         audio.sneeze();
       },
+      click: clicked,
     },
     random,
   );
 
   let time = 0;
-  const flying = () => air.length;
   let layout = layOut(count, surface.width, surface.height, surface.pixelRatio);
 
   const canvas = passes.create(root, { color: surface });
   const inks = () => INKS[values.inks];
   const labels = createLabels(root, font, CAST.map(({ name }) => name), inks);
+  const bubbles = createBubbles(root, font, look, count);
   canvas.add(
     passes.drawing({
       ...passes.fullScreen,
@@ -96,8 +103,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     }),
     labels.drawing,
     createPrints({ atlas, busts, look, count }),
-    createMarks({ marks, count: count + 1, look }),
+    createMarks({ marks, count: count + 2, look }),
     createDust({ sneezes, rings, count, look, flying }),
+    ...bubbles.drawings,
   );
   await root.compile();
 
@@ -144,15 +152,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         const [cr, sr] = [Math.cos(m.roll), Math.sin(m.roll)];
         const right = [cy, 0, -sy] as const;
         const up = [sp * sy, cp, sp * cy] as const;
-        // Out of the ring, and toward the middle of the wall so that all of it stays in the picture
-        const lean = Math.max(m.lean, 0);
-        const z = lean * OUT;
-        const swell = EYE / (EYE - z - 0.4);
-        const room = 1.15 * swell * unit;
-        const inside = (at: number, size: number) =>
-          Math.min(Math.max(at, Math.min(room, size / 2)), Math.max(size - room, size / 2)) - at;
-        const x = (inside(spot.x, width) / unit / swell) * Math.min(lean * 1.4, 1);
-        const y = (-inside(spot.y, height) / unit / swell - 0.1) * Math.min(lean * 1.4, 1);
+        const reach = QUAD.rest + (QUAD.out - QUAD.rest) * Math.min(Math.max(m.lean, 0) * 1.15, 1);
+        const shades = m.shades ?? 0;
         const follow = gaze[1] * 0.45;
         // One eye takes the higher of its two lids
         const single = CAST[i]!.eye.at.x === 0;
@@ -164,10 +165,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           return Math.max(open + (SHUT - open) * m.blink, SHUT);
         };
         return {
-          place: d.vec4f(spot.x, spot.y, unit, QUAD.rest + (QUAD.out - QUAD.rest) * Math.min(lean * 1.15, 1)),
-          shift: d.vec3f(x, y, z),
+          place: d.vec4f(spot.x, spot.y, unit, Math.max(reach, shades > 0.3 ? 1.2 + shades : 0)),
+          shift: d.vec3f(...leaned(layout, i, m.lean).shift),
           who: i,
-          right: d.vec4f(right[0] * cr + up[0] * sr, up[1] * sr, right[2] * cr + up[2] * sr, 0),
+          right: d.vec4f(right[0] * cr + up[0] * sr, up[1] * sr, right[2] * cr + up[2] * sr, CAST[i]!.creases ?? 0),
           up: d.vec4f(up[0] * cr - right[0] * sr, up[1] * cr, up[2] * cr - right[2] * sr, 0),
           front: d.vec4f(cp * sy, -sp, cp * cy, 0),
           gaze: d.vec4f(...gaze, temper.pupilSize * mood.pupil),
@@ -178,56 +179,84 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
             mood.slant,
           ),
           brows: d.vec4f(mood.browL, mood.browR, mood.sour, mood.puff),
-          extra: d.vec4f(mood.open, m.shades === undefined ? 0 : 1, m.shades ?? 0, m.ring),
+          extra: d.vec4f(mood.open, m.shades === undefined ? 0 : 1, shades, m.ring),
         };
       }),
     );
 
-    const { cursor } = life;
+    const { pointer, shown } = life;
     const radius = (RING * unit) / surface.pixelRatio;
+    const since = Math.min((time - click.at) / CLICKED, 1);
     marks.write([
       ...CAST.map(({ aloof }, i) => ({
-        at: d.vec2f(spots[i]!.x + RING * unit * 0.72, spots[i]!.y + RING * unit * 0.72),
-        size: Math.max(radius * BADGE, 4),
+        place: d.vec3f(
+          spots[i]!.x + RING * unit * 0.72,
+          spots[i]!.y + RING * unit * 0.72,
+          Math.max(radius * BADGE, 4),
+        ),
         kind: members[i]!.lean > 0.4 ? 0 : aloof ? BUSY : ONLINE,
+        age: 0,
       })),
-      { at: d.vec2f(cursor.x, cursor.y), size: radius * POINTER, kind: cursor.shown ? CURSOR : 0 },
+      {
+        place: d.vec3f(click.x, click.y, radius * WIDE * (1 - (1 - since) ** 3)),
+        kind: since < 1 ? RIPPLE : 0,
+        age: since,
+      },
+      { place: d.vec3f(pointer.x, pointer.y, radius * POINTER), kind: shown ? CURSOR : 0, age: 0 },
     ]);
 
-    while (air.length > 0 && time - air.at(-1)!.at > FLIGHT) air.pop();
-    if (air.length > 0) {
+    if (flying()) {
       sneezes.write(
-        Array.from({ length: SNEEZES }, (_, i) => {
-          const sneeze = air[i];
-          const spot = spots[sneeze?.member ?? 0]!;
-          return {
-            at: d.vec2f(spot.x + MOUTH.x * unit, spot.y - MOUTH.y * unit),
-            unit,
-            since: sneeze ? time - sneeze.at : 9,
-          };
-        }),
+        air.map(({ member, at }) => ({ at: d.vec2f(...mouthOf(member)), unit, since: time - at })),
       );
     }
   };
 
-  /** What the wall says of itself, and each member of itself. */
-  const say = () => {
-    const { members, hovered, watching, cursor } = life;
-    const busy = cursor.shown > 0 || life.attended;
-    const line = busy
+  /** Where a member's mouth is on the wall, in pixels, however it holds its head. */
+  const mouthOf = (index: number): [number, number] => {
+    const { yaw, pitch, lean } = life.members[index]!;
+    const [, y, z] = CAST[index]!.mouth;
+    const [up, front] = [y - JOINT.y, z + 0.1 - JOINT.z];
+    const { shift } = leaned(layout, index, lean);
+    const [cp, sp] = [Math.cos(pitch), Math.sin(pitch)];
+    const out = up * sp + front * cp;
+    const at = [
+      Math.sin(yaw) * out + REST.x + shift[0],
+      up * cp - front * sp + JOINT.y + REST.y + shift[1],
+      Math.cos(yaw) * out + JOINT.z + REST.z + shift[2],
+    ] as const;
+    const near = (layout.unit * EYE) / (EYE - at[2]);
+    const spot = layout.spots[index]!;
+    return [spot.x + at[0] * near, spot.y - at[1] * near];
+  };
+
+  /** What the wall says of itself, and each member of itself and out loud. */
+  const say = (dt: number) => {
+    const { members, hovered, watching, attended } = life;
+    const line = attended
       ? hovered >= 0
-        ? `${count} members, ${watching - 1} watching ${CAST[hovered]!.name}`
+        ? `${count} members, ${Math.max(watching - 1, 0)} watching ${CAST[hovered]!.name}`
         : `${count} members, ${watching} watching you`
       : `${count} members, pretending not to look`;
     labels.say(
       layout,
       line,
       members.map((m, i) => {
-        if (m.says) return m.says;
-        if (hovered === i) return 'yes?';
+        if (m.doing) return m.doing;
         if (m.focus === 'pointer') return 'watching you';
         return CAST[i]!.presence;
       }),
+    );
+    bubbles.say(
+      members.map((m, i) => {
+        const { middle, swell } = leaned(layout, i, m.lean);
+        const reach = layout.unit * swell;
+        return { words: m.speech, x: middle.x + reach * 0.68, y: middle.y - reach * 0.5 };
+      }),
+      layout,
+      surface.pixelRatio,
+      inks().ink,
+      dt,
     );
   };
 
@@ -245,7 +274,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       audio.on = values.sound;
     },
     actions: {
-      sneeze: () => life.react(Math.floor(Math.random() * count), 'sneeze'),
+      sneeze: () => life.react(Math.floor(random() * count), 'sneeze'),
       'shades on': () => CAST.forEach((_, i) => life.react(i, 'shades')),
     },
   };
@@ -257,10 +286,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     press(x, y) {
       audio.wake();
       point(x, y);
-      const { spots, unit } = layout;
-      const member = spots.findIndex(
-        (spot) => Math.hypot(spot.x - x * width, spot.y - y * height) < unit * RING * 1.05,
-      );
+      clicked(x * width, y * height);
+      const member = life.under(layout, x * width, y * height);
       if (member >= 0) life.react(member);
     },
     drag(x, y, start) {
@@ -283,9 +310,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       }
       fit();
       time += frame.dt;
-      life.update(Math.min(frame.dt, 0.1), layout, width, height);
+      life.update(Math.min(frame.dt, 0.1), layout);
       pose();
-      say();
+      say(frame.dt);
       canvas.record(frame);
     },
   };

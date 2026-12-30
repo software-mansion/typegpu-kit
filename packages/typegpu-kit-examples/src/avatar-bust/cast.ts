@@ -45,7 +45,7 @@ const furred: Sculpt = (p) => {
   const aside = (std.fract(across) - 0.5) / (0.55 * std.sqrt(1.02 - down));
   const tuft = std.sqrt(std.saturate(1 - aside * aside)) * (0.3 + 0.7 * down);
   const grain = 0.2 * lock(aside * 1.5 + 0.5);
-  return (s - 0.01 - 0.12 * tuft * (1 - grain)) * 0.7;
+  return (s - 0.01 - 0.085 * tuft * (1 - grain)) * 0.8;
 };
 
 /** A cuirass, its neckline and straps raised. */

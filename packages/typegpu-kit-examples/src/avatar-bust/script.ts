@@ -2,29 +2,32 @@
 // member and leaves, and they are left to each other
 
 /** Seconds a round takes. */
-export const ROUND = 13.2;
+export const ROUND = 10.4;
+
+/** Whom the cursor picks on, round by round. */
+export const STARS = [5, 4, 7, 6] as const;
 
 /** Where the cursor is headed: a point of the wall from 0 to 1, or the member it picks on. */
 type Stop = readonly [x: number, y: number] | 'star';
 
 /** The cursor's stops, with when it leaves the last one and when it gets there. */
 const PATH: readonly { readonly from: number; readonly by: number; readonly to: Stop }[] = [
-  { from: 0, by: 0, to: [1.12, 0.7] },
-  { from: 0.35, by: 0.85, to: [0.03, 0.5] },
-  { from: 1.35, by: 1.85, to: [0.97, 0.1] },
-  { from: 2.3, by: 2.85, to: 'star' },
-  { from: 5.4, by: 5.9, to: [0.52, 0.52] },
-  { from: 6.4, by: 6.95, to: [0.6, 1.2] },
+  { from: 0, by: 0, to: [0.97, 0.12] },
+  { from: 0.05, by: 0.5, to: [0.03, 0.5] },
+  { from: 0.95, by: 1.4, to: [0.97, 0.12] },
+  { from: 1.8, by: 2.3, to: 'star' },
+  { from: 5.7, by: 6.15, to: [0.52, 0.52] },
+  { from: 6.4, by: 6.9, to: [0.6, 1.2] },
 ];
 
-/** While the member it picked on doubts it, and while that member leans out to have a look. */
-export const DOUBT: readonly [number, number] = [3.05, 6.6];
-export const LOOM: readonly [number, number] = [3.55, 5.75];
-/** From when they stare at you again, and when one of them reacts to nothing at all. */
-export const STARE = 12;
-export const OUTBURST = 8.6;
-/** When the cursor is on the wall. */
-export const SHOWN: readonly [number, number] = [0.35, 6.9];
+/** When the cursor is on the wall, and on its star; when it clicks; and while the star is out. */
+export const SHOWN: readonly [number, number] = [0, 6.8];
+export const HOVER: readonly [number, number] = [2.15, 5.85];
+export const CLICK = 2.45;
+export const LOOM: readonly [number, number] = [3, 5.75];
+/** When one of them reacts to nothing at all, and from when they stare at you again. */
+export const OUTBURST = 7.1;
+export const STARE = 9.7;
 
 export const within = (t: number, [from, to]: readonly [number, number]) => t >= from && t < to;
 

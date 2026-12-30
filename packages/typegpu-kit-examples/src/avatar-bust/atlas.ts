@@ -21,8 +21,9 @@ const DARKEN = 1.5;
 export const WORKGROUP = [4, 4, 4] as const;
 
 /**
- * Bakes `models` into a texture, stacked along z: each texel holds the distance to the surface in
- * x and how open the surface near it is in y. `sample` reads a model back.
+ * Bakes `models` into a texture, two to a volume and the volumes stacked along z: the distance to
+ * the surface and how open the surface near it is, in xy for the first of two and in zw for the
+ * second. `read` reads one back.
  */
 export function createAtlas(
   root: TgpuRoot,
@@ -30,70 +31,79 @@ export function createAtlas(
   cells: Cells,
 ) {
   const [w, h, depth] = cells;
+  const volumes = Math.ceil(models.length / 2);
   const size = d.vec3f(w, h, depth);
   const texture = root
-    .createTexture({
-      size: [w, h, depth * models.length],
-      format: 'rgba16float',
-      dimension: '3d',
-    })
+    .createTexture({ size: [w, h, depth * volumes], format: 'rgba16float', dimension: '3d' })
     .$usage('storage', 'sampled');
   const out = texture.createView(d.textureStorage3d('rgba16float', 'write-only'));
   const volume = texture.createView(d.texture3d(d.f32));
   const linear = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
 
-  const bakers = models.map(({ sculpt, box }, model) => {
+  /** What a texel holds of a model. */
+  const measured = ({ sculpt, box }: (typeof models)[number]) => {
     const span = std.sub(box.high, box.low);
-    const whole = (p: d.v3f) => {
+    const whole = tgpu.fn(
+      [d.vec3f],
+      d.f32,
+    )((p) => {
       'use gpu';
       return sculpt(d.vec3f(std.abs(p.x), p.y, p.z));
-    };
+    });
+    return tgpu.fn(
+      [d.vec3u],
+      d.vec2f,
+    )((id) => {
+      'use gpu';
+      // Texel centres run from face to face of the box, so the mirror plane is a texel
+      const p = box.low + (d.vec3f(id) / (size - 1)) * span;
+      const distance = whole(p);
+      if (std.abs(distance) > 0.12) {
+        return d.vec2f(distance, 1);
+      }
+      const e = d.vec2f(1, -1) * 0.02;
+      const normal = std.normalize(
+        e.xyy * whole(p + e.xyy) +
+          e.yyx * whole(p + e.yyx) +
+          e.yxy * whole(p + e.yxy) +
+          e.xxx * whole(p + e.xxx),
+      );
+      const surface = p - normal * distance;
+      let lost = d.f32(0);
+      let weight = d.f32(1);
+      for (let i = d.u32(1); i <= PROBES; i++) {
+        const reach = d.f32(i) * PROBE;
+        lost += (reach - whole(surface + normal * reach)) * weight;
+        weight *= 0.8;
+      }
+      return d.vec2f(distance, std.saturate(1 - DARKEN * lost));
+    });
+  };
+
+  const bakers = Array.from({ length: volumes }, (_, layer) => {
+    const first = measured(models[layer * 2]!);
+    const second = measured(models[layer * 2 + 1] ?? models[layer * 2]!);
     const bake = tgpu.computeFn({
       workgroupSize: [...WORKGROUP],
       in: { id: d.builtin.globalInvocationId },
     })(({ id }) => {
       'use gpu';
-      if (id.x >= w || id.y >= h || id.z >= depth) {
-        return;
+      if (id.x < w && id.y < h && id.z < depth) {
+        const at = id + d.vec3u(0, 0, layer * depth);
+        std.textureStore(out.$, at, d.vec4f(first(id), second(id)));
       }
-      // Texel centres run from face to face of the box, so the mirror plane is a texel
-      const p = box.low + (d.vec3f(id) / (size - 1)) * span;
-      const distance = whole(p);
-      let open = d.f32(1);
-      if (std.abs(distance) < 0.12) {
-        const e = d.vec2f(1, -1) * 0.02;
-        const normal = std.normalize(
-          e.xyy * whole(p + e.xyy) +
-            e.yyx * whole(p + e.yyx) +
-            e.yxy * whole(p + e.yxy) +
-            e.xxx * whole(p + e.xxx),
-        );
-        const surface = p - normal * distance;
-        let lost = d.f32(0);
-        let weight = d.f32(1);
-        for (let i = d.u32(1); i <= PROBES; i++) {
-          const reach = d.f32(i) * PROBE;
-          lost += (reach - whole(surface + normal * reach)) * weight;
-          weight *= 0.8;
-        }
-        open = std.saturate(1 - DARKEN * lost);
-      }
-      std.textureStore(
-        out.$,
-        id + d.vec3u(0, 0, model * depth),
-        d.vec4f(distance, open, 0, 0),
-      );
     });
     return root.createComputePipeline({ compute: bake });
   });
 
-  const count = models.length;
   /** Reads model `model` at `at`, 0 to 1 across its box: the distance and the openness there. */
   const read = (model: number, at: d.v3f) => {
     'use gpu';
     const texel = std.saturate(at) * (size - 1) + 0.5;
-    const uvw = d.vec3f(texel.xy, texel.z + d.f32(model) * size.z) / (size * d.vec3f(1, 1, count));
-    return std.textureSampleLevel(volume.$, linear.$, uvw, 0).xy;
+    const layer = d.f32(model >>> 1) * size.z;
+    const uvw = d.vec3f(texel.xy, texel.z + layer) / (size * d.vec3f(1, 1, volumes));
+    const both = std.textureSampleLevel(volume.$, linear.$, uvw, 0);
+    return std.select(both.xy, both.zw, (model & 1) === 1);
   };
 
   return {

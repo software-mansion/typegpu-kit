@@ -3,14 +3,15 @@
 import { passes, pipelines } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuUniform } from 'typegpu';
-import { REST, RING } from './bust.ts';
 import type { Look } from './print.ts';
 
-/** A badge or the cursor: its place in pixels, size in points, and kind, 0 for none. */
-export const Mark = d.struct({ at: d.vec2f, size: d.f32, kind: d.u32 });
+/** A mark: its place in pixels and size in points, a ripple's age, 0 to 1, and its kind, 0 for none. */
+export const Mark = d.struct({ place: d.vec3f, age: d.f32, kind: d.align(16, d.u32) });
 export const ONLINE = 1;
 export const BUSY = 2;
 export const CURSOR = 3;
+/** A click's ring, whose size grows as it fades. */
+export const RIPPLE = 4;
 
 /** One sneeze: the mouth's place in pixels, pixels per head unit, and when it went off. */
 export const Sneeze = d.struct({ at: d.vec2f, unit: d.f32, since: d.f32 });
@@ -72,14 +73,18 @@ export function createMarks(options: {
       'use gpu';
       const mark = marks.$[instanceIndex];
       const local = (d.vec2f(d.f32(vertexIndex & 1), d.f32(vertexIndex >>> 1)) * 2 - 1) * 1.3;
-      const drawn = std.select(d.f32(0), mark.size * look.$.scale, mark.kind > 0);
-      const clip = ((mark.at + local * drawn) / look.$.size) * 2 - 1;
+      const drawn = std.select(d.f32(0), mark.place.z * look.$.scale, mark.kind > 0);
+      const clip = ((mark.place.xy + local * drawn) / look.$.size) * 2 - 1;
       return Flat({ position: d.vec4f(clip.x, -clip.y, 0, 1), local, index: instanceIndex });
     },
     pixelOf: ({ local, index }) => {
       'use gpu';
       const mark = marks.$[index];
-      const pixels = mark.size * look.$.scale;
+      const pixels = mark.place.z * look.$.scale;
+      if (mark.kind === RIPPLE) {
+        const wave = std.abs(std.length(local) - 0.9) * pixels - (1 - mark.age) * 3 * look.$.scale;
+        return d.vec4f(look.$.accent.rgb, 1) * std.saturate(0.5 - wave) * std.step(mark.age, 0.99);
+      }
       if (mark.kind === CURSOR) {
         const shape = arrow(local) * pixels;
         const cast = arrow(local - d.vec2f(0.1, 0.13)) * pixels;
@@ -113,8 +118,8 @@ export function createDust(options: {
   readonly rings: TgpuUniform<d.WgslArray<typeof Ring>>;
   readonly count: number;
   readonly look: TgpuUniform<typeof Look>;
-  /** How many of the sneezes are still in the air. */
-  readonly flying: () => number;
+  /** Whether any of the sneezes is still in the air. */
+  readonly flying: () => boolean;
 }) {
   const { sneezes, rings, count, look, flying } = options;
   return passes.drawing({
@@ -152,10 +157,7 @@ export function createDust(options: {
     primitive: { topology: 'triangle-strip' },
     blend: pipelines.blend.over,
     draw: (pass) => {
-      if (flying() > 0) pass.draw(4, flying() * GRAINS);
+      if (flying()) pass.draw(4, sneezes.buffer.dataType.elementCount * GRAINS);
     },
   });
 }
-
-/** Where a member's mouth is on the wall, from its ring's centre in head units. */
-export const MOUTH = { x: REST.x, y: REST.y - 0.5, ring: RING };

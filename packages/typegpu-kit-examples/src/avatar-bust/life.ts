@@ -1,58 +1,29 @@
-// How the busts behave: whom they watch, how their eyes, lids and heavy heads follow, and what
-// they do when nobody is about. Knows nothing of the GPU
+// How the busts behave toward you and each other: whom each one watches, what a tap sets off, and
+// what they do when nobody is about. Knows nothing of the GPU
 
-import type { Layout } from './layout.ts';
-import { act, LANDED, MOODS, REACTIONS, SNEEZE_AT, type Mood, type MoodName, type Reaction } from './mood.ts';
-import { cursorAt, DOUBT, LOOM, OUTBURST, ROUND, SHOWN, STARE, within } from './script.ts';
-
-/** What sets one member apart. */
-export interface Temper {
-  readonly name: string;
-  /** Upper and lower lids' rest, in radians from the eye's middle, and the pupil's radius. */
-  readonly lids: number;
-  readonly lower: number;
-  readonly pupilSize: number;
-  /** How heavy the head is: 1 swings slowest. */
-  readonly weight: number;
-  /** Whether it keeps its eyes on you whatever passes, until the pointer is on it. */
-  readonly aloof?: boolean;
-  /** Which of `REACTIONS` it starts with. */
-  readonly first: number;
-}
-
-/** How a bust is held this frame. */
-export interface Pose {
-  yaw: number;
-  pitch: number;
-  roll: number;
-  /** The eyes' direction, in the head's axes. */
-  readonly gaze: [number, number, number];
-  readonly mood: Mood;
-  /** How far the lids are shut by a blink, 0 to 1. */
-  blink: number;
-  /** How far the bust is out of its ring, 1 for all the way. */
-  lean: number;
-  /** The sunglasses' height over the nose, or none while it has none. */
-  shades: number | undefined;
-  /** The ring's highlight, 0 to 1. */
-  ring: number;
-  /** What it has to say about what is going on, if anything. */
-  says: string | undefined;
-}
+import { leaned, type Layout } from './layout.ts';
+import { act, LANDED, REACTIONS, SNEEZE_AT, type Act, type MoodName, type Reaction } from './mood.ts';
+import { clamp, createBody, settle, type Body, type Pose, type Temper } from './poise.ts';
+import {
+  CLICK,
+  cursorAt,
+  HOVER,
+  LOOM,
+  OUTBURST,
+  ROUND,
+  SHOWN,
+  STARE,
+  STARS,
+  within,
+} from './script.ts';
 
 /** What a member looks at. */
 type Focus = 'pointer' | 'viewer' | 'floor' | number;
 
-interface Member extends Pose {
-  readonly temper: Temper;
-  readonly speed: { yaw: number; pitch: number; lean: number };
+interface Member extends Body {
   focus: Focus;
-  /** When it next looks elsewhere, blinks and flicks its eyes, and when it last blinked. */
+  /** When it next looks elsewhere. */
   turns: number;
-  blinks: number;
-  blinked: number;
-  flicks: number;
-  readonly flick: [number, number];
   /** Seconds it is behind the pointer. */
   readonly lag: number;
   reaction: Reaction | undefined;
@@ -62,8 +33,13 @@ interface Member extends Pose {
   /** A mood it was given, and until when. */
   given: MoodName | undefined;
   until: number;
-  /** Until when it is wishing someone well. */
-  blessed: number;
+  /** When the pointer came to it. */
+  roused: number;
+  /** From when until when it is wishing someone well. */
+  blessing: readonly [number, number];
+  /** What its line says it is up to, if anything, and what it says out loud. */
+  doing: string | undefined;
+  speech: string | undefined;
 }
 
 /** Something a scene shows or sounds. */
@@ -71,50 +47,30 @@ export interface Events {
   sneeze?(member: number): void;
   tap?(member: number, reaction: Reaction): void;
   land?(member: number): void;
-  notice?(): void;
+  /** The wall's own cursor clicked, at this place in pixels. */
+  click?(x: number, y: number): void;
 }
 
 /** Head units from the wall to the plane the pointer moves in. */
 const NEAR = 2.8;
-/** The farthest a head turns and nods, in radians. */
-const YAW = 0.68;
-const PITCH = [-0.36, 0.38] as const;
 /** The farthest aside anyone looks, as a slope: past it, pupils would leave the reader's sight. */
 const ASIDE = 1.7;
-/** The eyes' reach to each side, down and up. */
-const EYES = { side: 0.48, down: 0.2, up: 0.34 };
-/** How much of the way a head turns; the eyes go the rest. */
-const SHARE = 0.6;
 /** Seconds a pointer may rest before they lose interest, and before the wall runs its own. */
 const BORED = 2.4;
 const ALONE = 7;
-const BLINK = 0.2;
+/** Seconds a sleeper takes to come out, once an eye is open. */
+const WAKING = 0.55;
+/** How far a hovered member comes out, against the sleeper's all the way. */
+const CURIOUS = 0.62;
 /** Pointer samples kept, for members to lag behind it by. */
 const TRAIL = 64;
-
-const clamp = (x: number, low: number, high: number) => Math.min(Math.max(x, low), high);
 
 export function createLife(tempers: readonly Temper[], events: Events, random = Math.random) {
   const between = (low: number, high: number) => low + (high - low) * random();
   const members: Member[] = tempers.map((temper, i) => ({
-    temper,
-    yaw: 0,
-    pitch: 0,
-    roll: 0,
-    gaze: [0, 0, 1],
-    mood: { ...MOODS.calm },
-    blink: 0,
-    lean: 0,
-    shades: undefined,
-    ring: 0,
-    says: undefined,
-    speed: { yaw: 0, pitch: 0, lean: 0 },
+    ...createBody(temper, i),
     focus: 'viewer',
     turns: 0,
-    blinks: 0.6 + i * 0.37,
-    blinked: -9,
-    flicks: 0,
-    flick: [0, 0],
     lag: 0.03 + 0.11 * ((i * 0.618) % 1),
     reaction: undefined,
     reacted: 0,
@@ -122,17 +78,21 @@ export function createLife(tempers: readonly Temper[], events: Events, random = 
     reactions: temper.first,
     given: undefined,
     until: 0,
-    blessed: 0,
+    roused: 0,
+    blessing: [0, 0],
+    doing: undefined,
+    speech: undefined,
   }));
 
   let time = 0;
   /** The pointer in pixels, when it last moved, and whether it is a reader's. */
   const pointer = { x: 0, y: 0, moved: -99, held: false, real: false };
-  const cursor = { x: 0, y: 0, shown: 0 };
+  let shown = false;
   /** When this round of the script began, and how many there have been. */
   let began = 0;
   let round = 0;
-  let burst = false;
+  /** Seconds into the round at the last frame. */
+  let last = -1;
   let hovered = -1;
   const trail = new Float32Array(TRAIL * 3).fill(-99);
   let head = 0;
@@ -164,241 +124,192 @@ export function createLife(tempers: readonly Temper[], events: Events, random = 
     m.until = time + seconds;
   };
 
+  /** The member under a point: whoever leans over the others first. */
+  const under = (layout: Layout, x: number, y: number) => {
+    let found = -1;
+    let most = -1;
+    members.forEach(({ lean }, i) => {
+      const { middle, swell } = leaned(layout, i, lean);
+      const { x: ringX, y: ringY } = layout.spots[i]!;
+      const out = Math.hypot(middle.x - x, middle.y - y) < layout.unit * swell;
+      const home = Math.hypot(ringX - x, ringY - y) < layout.unit * 1.32;
+      const rank = out ? 1 + Math.max(lean, 0) : home ? 0.5 : -1;
+      if (rank > most) [found, most] = [i, rank];
+    });
+    return found;
+  };
+
   /** Picks something else to look at, when nothing on the wall asks for it. */
   const wander = (m: Member, index: number, columns: number) => {
     const roll = random();
     m.turns = time + between(0.7, 2.3);
-    if (roll < 0.62) {
-      const [dx, dy] = [between(-1, 1) > 0 ? 1 : -1, random() < 0.3 ? 1 : 0];
-      const column = (index % columns) + dx;
-      const row = (Math.floor(index / columns) + dy) % Math.ceil(members.length / columns);
-      const other = row * columns + clamp(column, 0, columns - 1);
-      m.focus = other === index ? 'viewer' : other;
-      const them = members[other];
-      if (them && them !== m && them.focus === index) {
-        // Caught staring: one of them has to look away
-        give(m, 'doubt', 1.1);
-        give(them, 'startled', 0.5);
-        them.turns = time + 0.45;
-      } else if (random() < 0.4) {
-        give(m, random() < 0.6 ? 'doubt' : 'amused', between(0.8, 1.6));
-      }
-    } else if (roll < 0.76) {
-      m.focus = 'viewer';
-    } else {
-      m.focus = 'floor';
+    if (roll > 0.62) {
+      m.focus = roll < 0.76 ? 'viewer' : 'floor';
+      return;
+    }
+    const column = clamp((index % columns) + (random() < 0.5 ? 1 : -1), 0, columns - 1);
+    const down = random() < 0.3 ? 1 : 0;
+    const row = (Math.floor(index / columns) + down) % Math.ceil(members.length / columns);
+    const other = row * columns + column;
+    m.focus = other === index ? 'viewer' : other;
+    const them = members[other];
+    if (them && them !== m && them.focus === index) {
+      // Caught staring: one of them has to look away
+      give(m, 'doubt', 1.1);
+      give(them, 'startled', 0.5);
+      them.turns = time + 0.45;
+    } else if (random() < 0.4) {
+      give(m, random() < 0.6 ? 'doubt' : 'amused', between(0.8, 1.6));
     }
   };
 
-  const update = (dt: number, layout: Layout, width: number, height: number) => {
+  /** What a member's last tap has it do now, with what that does to the others. */
+  const carryOn = (m: Member, index: number, layout: Layout, dt: number): Act | undefined => {
+    if (!m.reaction) return undefined;
+    const { spots, unit } = layout;
+    const now = time - m.reacted;
+    const passed = (at: number) => now - dt < at && now >= at;
+    if (m.reaction === 'sneeze' && passed(SNEEZE_AT)) {
+      m.speed.pitch += 6;
+      events.sneeze?.(index);
+      members.forEach((other, j) => {
+        if (other === m) return;
+        const across = spots[j]!.x - spots[index]!.x;
+        const near = Math.hypot(across, spots[j]!.y - spots[index]!.y) / unit < 4.4;
+        give(other, near ? 'startled' : 'doubt', between(0.9, 1.6));
+        other.focus = index;
+        other.turns = time + between(1.1, 2);
+        if (near) {
+          other.speed.yaw += (across > 0 ? 1 : -1) * 3;
+          const from = time + between(0.5, 0.95);
+          other.blessing = [from, from + 1.3];
+        }
+      });
+    }
+    if (m.reaction === 'shades' && passed(LANDED)) {
+      m.speed.pitch += 3.2;
+      events.land?.(index);
+    }
+    const doing = act(m.reaction, now, m.side);
+    if (!doing) m.reaction = undefined;
+    return doing;
+  };
+
+  /** Runs the wall's own cursor, `t` seconds into the round. */
+  const perform = (t: number, star: number, layout: Layout) => {
+    const { spots, unit, width, height } = layout;
+    const at = spots[star]!;
+    cursorAt(t, [(at.x + unit * 0.85) / width, (at.y + unit * 0.75) / height], wall);
+    pointer.x = wall.x * width;
+    pointer.y = wall.y * height;
+    const passed = (moment: number) => last < moment && t >= moment;
+    if (passed(CLICK)) events.click?.(pointer.x, pointer.y);
+    if (passed(OUTBURST)) react((star + 3) % members.length, round % 2 ? 'shades' : 'sneeze');
+    last = t;
+  };
+
+  const update = (dt: number, layout: Layout) => {
     time += dt;
     const { spots, unit, columns } = layout;
     const idle = time - pointer.moved;
     const real = pointer.real && (pointer.held || idle < ALONE);
-    if (!real && pointer.real) {
-      pointer.real = false;
+    if ((!real && pointer.real) || time - began > ROUND) {
+      if (!pointer.real) round++;
+      pointer.real = real;
       began = time;
-      burst = false;
+      last = -1;
     }
-
-    // The wall's own cursor, and the member it picks on this round
-    const stars = [5, 4, 7, 6];
-    const star = stars[round % stars.length]!;
-    let t = time - began;
-    if (!real && t > ROUND) {
-      began += ROUND;
-      round++;
-      t -= ROUND;
-      burst = false;
-    }
-    const scripted = !real;
-    if (scripted) {
-      const at = spots[star]!;
-      cursorAt(t, [(at.x + unit * 0.85) / width, (at.y + unit * 0.75) / height], wall);
-      pointer.x = wall.x * width;
-      pointer.y = wall.y * height;
-      if (!burst && t > OUTBURST) {
-        burst = true;
-        react((star + 3) % members.length, round % 2 ? 'shades' : 'sneeze');
-      }
-    }
-    cursor.x = pointer.x;
-    cursor.y = pointer.y;
-    cursor.shown = scripted && within(t, SHOWN) ? 1 : 0;
+    const t = time - began;
+    const star = STARS[round % STARS.length]!;
+    if (!real) perform(t, star, layout);
+    shown = !real && within(t, SHOWN);
 
     head = (head + 1) % TRAIL;
-    trail[head * 3] = pointer.x;
-    trail[head * 3 + 1] = pointer.y;
-    trail[head * 3 + 2] = time;
+    trail.set([pointer.x, pointer.y, time], head * 3);
 
-    const watched = scripted ? within(t, SHOWN) : idle < BORED || pointer.held;
-    hovered = -1;
-    if (real && watched) {
-      spots.forEach((spot, i) => {
-        if (Math.hypot(spot.x - pointer.x, spot.y - pointer.y) < unit * 1.32) hovered = i;
-      });
-    } else if (scripted && within(t, [2.6, 5.4])) {
-      hovered = star;
-    }
-    const looming = scripted ? within(t, LOOM) : false;
+    const watched = shown || (real && (idle < BORED || pointer.held));
+    const before = hovered;
+    if (real) hovered = watched ? under(layout, pointer.x, pointer.y) : -1;
+    else hovered = within(t, HOVER) ? star : -1;
+    if (hovered >= 0 && hovered !== before) members[hovered]!.roused = time;
+    const looming = !real && within(t, LOOM);
 
     members.forEach((m, i) => {
-      const { temper, speed, gaze } = m;
+      const { temper } = m;
       const spot = spots[i]!;
+      const on = hovered === i;
+      const doing = carryOn(m, i, layout, dt);
+      if (time > m.until) m.given = undefined;
+      const asleep = !!temper.aloof && !on && !doing && !m.given;
 
       // Whom it watches
-      const drawn = watched && (!temper.aloof || hovered === i);
-      if (drawn) {
+      if (asleep) {
+        m.focus = 'viewer';
+        m.turns = time;
+      } else if (watched && (!temper.aloof || on)) {
         if (m.focus !== 'pointer') {
           m.focus = 'pointer';
           if (random() < 0.6) m.blinks = Math.min(m.blinks, time + between(0.02, 0.25));
         }
         m.turns = time + between(0, 0.9);
-      } else if (scripted && (t < SHOWN[0] || t > STARE)) {
+      } else if (!real && t > STARE) {
         m.focus = 'viewer';
         m.turns = time + between(0, 0.6);
-      } else if (temper.aloof && watched) {
-        m.focus = 'viewer';
       } else if (time > m.turns) {
         wander(m, i, columns);
       }
-      if (hovered >= 0 && hovered !== i && looming && within(t, [LOOM[0], LOOM[0] + 1.6])) {
-        const near = Math.hypot(spots[hovered]!.x - spot.x, spots[hovered]!.y - spot.y) < unit * 4.2;
-        if (near) give(m, 'startled', 0.4);
+      if (looming && !on && !temper.aloof && within(t, [LOOM[0] + 0.3, LOOM[0] + 1.6])) {
+        const { x, y } = spots[star]!;
+        if (Math.hypot(x - spot.x, y - spot.y) < unit * 4.2) give(m, 'startled', 0.4);
       }
 
       // The way there, in head units, from between the eyes
-      let dx = 0;
-      let dy = 0;
-      let dz = 1;
-      if (m.focus === 'pointer') {
+      let toward: readonly [number, number, number] = [0, 0, 1];
+      if (m.focus === 'pointer' && !(looming && on)) {
         lagged(m.lag);
-        dx = (seen.x - spot.x) / unit;
-        dy = -(seen.y - spot.y) / unit - 0.3;
-        dz = NEAR;
-        if (looming && hovered === i) dx = dy = 0;
+        const across = clamp((seen.x - spot.x) / unit, -ASIDE * NEAR, ASIDE * NEAR);
+        toward = [across, -(seen.y - spot.y) / unit - 0.3, NEAR];
       } else if (m.focus === 'floor') {
-        dx = 0.35 * m.side;
-        dy = -0.6;
+        toward = [0.35 * m.side, -0.6, 1];
       } else if (typeof m.focus === 'number') {
-        dx = (spots[m.focus]!.x - spot.x) / unit;
-        dy = -(spots[m.focus]!.y - spot.y) / unit;
-        dz = 0.9;
+        const them = spots[m.focus]!;
+        toward = [clamp((them.x - spot.x) / unit, -1.5, 1.5), -(them.y - spot.y) / unit, 0.9];
       }
 
-      dx = clamp(dx, -ASIDE * dz, ASIDE * dz);
+      const waking = !!temper.aloof && on && time - m.roused < WAKING;
+      const curious = temper.aloof ? 1 : CURIOUS;
+      const lean = on && !waking ? (real ? curious : looming ? 1 : 0.12) : 0;
+      let mood: MoodName = asleep ? 'asleep' : on ? 'doubt' : 'calm';
+      if (waking) mood = 'waking';
+      mood = doing?.mood ?? (on ? undefined : m.given) ?? mood;
+      const resting = m.focus === 'viewer' || (looming && on);
+      settle(m, { toward, resting, asleep, doing, mood, side: m.side, hovered: on, lean }, time, dt, random);
 
-      // What it is doing about the last tap
-      let doing = m.reaction && act(m.reaction, time - m.reacted, m.side);
-      if (m.reaction) {
-        const before = time - dt - m.reacted;
-        const now = time - m.reacted;
-        if (m.reaction === 'sneeze' && before < SNEEZE_AT && now >= SNEEZE_AT) {
-          speed.pitch += 9;
-          events.sneeze?.(i);
-          members.forEach((other, j) => {
-            if (other === m) return;
-            const away = Math.hypot(spots[j]!.x - spot.x, spots[j]!.y - spot.y) / unit;
-            give(other, away < 4.4 ? 'startled' : 'doubt', between(0.9, 1.6));
-            other.focus = i;
-            if (away < 4.4) other.blessed = time + 1.8;
-            other.turns = time + between(1.1, 2);
-            if (away < 4.4) other.speed.yaw += (spots[j]!.x > spot.x ? 1 : -1) * 3;
-          });
-        }
-        if (m.reaction === 'shades' && before < LANDED && now >= LANDED) {
-          speed.pitch += 3.2;
-          events.land?.(i);
-        }
-        if (!doing) m.reaction = undefined;
-      }
-      m.shades = doing?.shades;
-      m.says = doing?.says ?? (time < m.blessed ? 'bless you' : undefined);
-
-      // The head swings after what it watches, on a spring as heavy as it is
-      const flat = Math.hypot(dx, dz);
-      const wantYaw = doing?.turn ? doing.turn[0] : clamp(Math.atan2(dx, dz) * SHARE * 1.1, -YAW, YAW);
-      const wantPitch = doing?.turn
-        ? doing.turn[1]
-        : clamp(-Math.atan2(dy, flat) * SHARE, PITCH[0], PITCH[1]);
-      const stiff = 150 - 95 * temper.weight;
-      const drag = 2 * Math.sqrt(stiff) * (0.66 - 0.16 * temper.weight);
-      // Small steps keep the spring steady when a frame is long
-      const steps = Math.max(1, Math.ceil(dt / 0.01));
-      for (let k = 0; k < steps; k++) {
-        const h = dt / steps;
-        speed.yaw += (stiff * (wantYaw - m.yaw) - drag * speed.yaw) * h;
-        speed.pitch += (stiff * (wantPitch - m.pitch) - drag * speed.pitch) * h;
-        m.yaw += speed.yaw * h;
-        m.pitch += speed.pitch * h;
-        const out = hovered === i ? (scripted ? (looming ? 1 : 0.12) : 0.62) : 0;
-        speed.lean += (46 * (out - m.lean) - 10.5 * speed.lean) * h;
-        m.lean += speed.lean * h;
-      }
-      const breath = Math.sin(time * 1.3 + i * 1.7);
-      const tilt = -0.1 * m.yaw - 0.03 * clamp(speed.yaw, -4, 4) + 0.02 * breath;
-      m.roll += (tilt - m.roll) * (1 - Math.exp(-9 * dt));
-
-      // The eyes get there first, and hold on while the head catches up
-      if (time > m.flicks) {
-        m.flicks = time + between(0.35, 1.4);
-        m.flick[0] = between(-0.045, 0.045);
-        m.flick[1] = between(-0.03, 0.03);
-      }
-      if (doing?.away) {
-        dx = Math.sin(m.yaw + 0.25 * m.side);
-        dy = -0.2;
-        dz = Math.cos(m.yaw);
-      }
-      const [cy, sy] = [Math.cos(m.yaw), Math.sin(m.yaw)];
-      const [cp, sp] = [Math.cos(m.pitch), Math.sin(m.pitch)];
-      const length = Math.hypot(dx, dy, dz);
-      let ex = (cy * dx - sy * dz) / length;
-      let ey = (sp * sy * dx + cp * dy + sp * cy * dz) / length;
-      const ez = (cp * sy * dx - sp * dy + cp * cy * dz) / length;
-      const { side, down, up } = EYES;
-      const reach = Math.hypot(ex / side, ey / (ey > 0 ? up : down));
-      const kept = 1 / Math.max(reach, ez > 0 ? 1 : 0.001);
-      ex = ex * kept + m.flick[0];
-      ey = ey * kept + m.flick[1];
-      const snap = 1 - Math.exp(-34 * dt);
-      gaze[0] += (ex - gaze[0]) * snap;
-      gaze[1] += (ey - gaze[1]) * snap;
-      gaze[2] = Math.sqrt(Math.max(1 - gaze[0] ** 2 - gaze[1] ** 2, 0.1));
-
-      // Blinks
-      if (time > m.blinks) {
-        m.blinked = time;
-        m.blinks = time + (random() < 0.15 ? 0.3 : between(2, 6));
-      }
-      const shut = (time - m.blinked) / BLINK;
-      m.blink = shut < 1 ? Math.sin(Math.min(shut * 1.6, 1) * Math.PI * 0.5) * (shut < 0.62 ? 1 : (1 - shut) / 0.38) : 0;
-
-      // The face
-      if (time > m.until) m.given = undefined;
-      const doubting = scripted && star === i && within(t, DOUBT);
-      const name = doing?.mood ?? (doubting ? 'doubt' : m.given) ?? (hovered === i ? 'doubt' : 'calm');
-      const want = MOODS[name];
-      const ease = 1 - Math.exp(-(name === 'sneezing' || name === 'startled' ? 26 : 9) * dt);
-      for (const key of Object.keys(want) as (keyof Mood)[]) {
-        m.mood[key] += (want[key] - m.mood[key]) * ease;
-      }
-      m.ring += ((hovered === i ? 1 : 0) - m.ring) * (1 - Math.exp(-11 * dt));
+      m.doing = doing?.does;
+      const blessing = time > m.blessing[0] && time < m.blessing[1] ? 'bless you' : undefined;
+      m.speech = doing?.says ?? blessing ?? (on && m.lean > 0.3 ? 'yes?' : undefined);
     });
   };
 
   return {
-    members: members as readonly (Pose & { readonly focus: Focus; readonly temper: Temper })[],
-    cursor: cursor as { readonly x: number; readonly y: number; readonly shown: number },
+    members: members as readonly (Pose &
+      Pick<Member, 'focus' | 'temper' | 'doing' | 'speech'>)[],
+    /** The pointer in pixels, the wall's own while no reader has one here. */
+    pointer: pointer as { readonly x: number; readonly y: number },
     react,
     update,
+    under,
     /** The member the pointer is on, or -1. */
     get hovered() {
       return hovered;
     },
-    /** Whether a reader's pointer has their attention. */
+    /** Whether the wall's own cursor is on it. */
+    get shown() {
+      return shown;
+    },
+    /** Whether any pointer has their attention. */
     get attended() {
-      return pointer.real && (pointer.held || time - pointer.moved < BORED);
+      return shown || (pointer.real && (pointer.held || time - pointer.moved < BORED));
     },
     /** How many have their eyes on the pointer. */
     get watching() {
@@ -406,7 +317,6 @@ export function createLife(tempers: readonly Temper[], events: Events, random = 
     },
     /** The pointer moved, in pixels. */
     point(x: number, y: number) {
-      if (!pointer.real) events.notice?.();
       pointer.x = x;
       pointer.y = y;
       pointer.moved = time;

@@ -1,6 +1,8 @@
 // Where the rings, names and header go, for any shape of screen
 
-import { RING } from './bust.ts';
+import { EYE, OUT, RING } from './bust.ts';
+
+const clamp = (x: number, low: number, high: number) => Math.min(Math.max(x, low), high);
 
 export interface Spot {
   /** The ring's centre, in pixels from the top left. */
@@ -9,8 +11,9 @@ export interface Spot {
 }
 
 export interface Layout {
+  readonly width: number;
+  readonly height: number;
   readonly columns: number;
-  readonly rows: number;
   readonly spots: Spot[];
   /** Pixels per head unit. */
   unit: number;
@@ -53,8 +56,9 @@ export function layOut(count: number, width: number, height: number, pixelRatio:
     y: (above + (Math.floor(i / columns) + 0.5) * pitch + (named ? OVER - UNDER : OVER) * diameter * 0.5) * pixelRatio,
   }));
   return {
+    width,
+    height,
     columns,
-    rows,
     spots,
     unit: (diameter / 2 / RING) * pixelRatio,
     type: named ? Math.max(11, Math.min(diameter * 0.064, 22)) : 0,
@@ -63,5 +67,26 @@ export function layOut(count: number, width: number, height: number, pixelRatio:
       y: Math.max(top * 0.3, above * 0.42) * pixelRatio,
       em: Math.max(17, Math.min(diameter * 0.105, 34)),
     },
+  };
+}
+
+/**
+ * Where a bust is that has come `lean` of the way out of its ring: toward the middle of the wall as
+ * well, so that all of it stays in the picture. `shift` is in head units, `middle` in pixels.
+ */
+export function leaned({ spots, unit, width, height }: Layout, index: number, lean: number) {
+  const spot = spots[index]!;
+  const z = Math.max(lean, 0) * OUT;
+  const swell = EYE / (EYE - z);
+  const room = 1.15 * unit * (EYE / (EYE - z - 0.4));
+  const inside = (at: number, size: number) =>
+    clamp(at, Math.min(room, size / 2), Math.max(size - room, size / 2)) - at;
+  const share = Math.min(Math.max(lean, 0) * 1.4, 1);
+  const x = (inside(spot.x, width) / unit / swell) * share;
+  const y = (-inside(spot.y, height) / unit / swell - 0.1) * share;
+  return {
+    shift: [x, y, z] as const,
+    middle: { x: spot.x + x * swell * unit, y: spot.y - (y + 0.24) * swell * unit },
+    swell,
   };
 }
