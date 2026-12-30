@@ -1,4 +1,15 @@
-import { bloom, finish, passes, post, targets, text, tone, type Frame, type Scope, type Surface } from '@typegpu/kit';
+import {
+  bloom,
+  finish,
+  passes,
+  post,
+  targets,
+  text,
+  tone,
+  type Frame,
+  type Scope,
+  type Surface,
+} from '@typegpu/kit';
 import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
@@ -6,6 +17,7 @@ import { createActs } from './acts.ts';
 import { createAir } from './air.ts';
 import { createSounds } from './audio.ts';
 import { createGlobe } from './globe.ts';
+import { createLand } from './land.ts';
 import { createLook } from './look.ts';
 import { createPanel } from './panel.ts';
 import { PLANETS } from './planets.ts';
@@ -28,6 +40,10 @@ export interface Options {
   readonly font: text.Baked;
 }
 
+/** A direction in the globe's sky, `turn` radians from straight behind and `rise` up. */
+const place = (turn: number, rise: number) =>
+  d.vec3f(Math.sin(turn) * Math.cos(rise), Math.sin(rise), -Math.cos(turn) * Math.cos(rise));
+
 /** A bedside lamp whose light scenes are the sunsets of other planets, and the cat that swats it. */
 export async function createScene(root: Scope, surface: Surface, options: Options) {
   const values = {
@@ -41,7 +57,8 @@ export async function createScene(root: Scope, surface: Surface, options: Option
 
   const stage = root.createUniform(Stage);
   const air = createAir(root);
-  const globe = createGlobe(root, { stage, air });
+  const land = createLand(root, stage);
+  const globe = createGlobe({ stage, air, land });
   const room = createRoom(stage);
   const look = createLook(root, { stage, air, globe, room, format: HDR });
   const sounds = root.add(createSounds());
@@ -49,7 +66,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
   const acts = createActs({
     planet(index) {
       air.write(PLANETS[index]!.air);
-      globe.renew();
+      land.renew();
       fresh = true;
     },
     click: () => sounds.click(),
@@ -81,8 +98,6 @@ export async function createScene(root: Scope, surface: Surface, options: Option
     const planet = PLANETS[state.planet]!;
     const [turn2, rise2] = planet.beside;
     const middle = -turn2 / 2;
-    const place = (turn: number, rise: number) =>
-      d.vec3f(Math.sin(turn) * Math.cos(rise), Math.sin(rise), -Math.cos(turn) * Math.cos(rise));
     const [a, b] = planet.suns;
     air.suns.write({
       first: place(middle, state.sun),
@@ -172,7 +187,8 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       const dx = x - begun.x;
       const dy = y - begun.y;
       // The first few points say whether a stroke turns the world or lifts the sun
-      if (!stroke && Math.hypot(dx, dy) > 0.012) stroke = Math.abs(dx) > Math.abs(dy) ? 'swipe' : 'sun';
+      if (!stroke && Math.hypot(dx, dy) > 0.012)
+        stroke = Math.abs(dx) > Math.abs(dy) ? 'swipe' : 'sun';
       if (stroke === 'dim') acts.dim(panel.levelAt(y));
       else if (stroke === 'sun') acts.dim(begun.level - dy * 1.6);
       else if (stroke === 'swipe') acts.pull(dx * SWIPE);
@@ -213,7 +229,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       panel.update(dt, acts.state.planet, acts.level, (acts.state.sun * 180) / Math.PI);
 
       air.record(frame);
-      globe.record(frame);
+      land.record(frame);
       const pass = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
       look.draw(pass);
       pass.end();

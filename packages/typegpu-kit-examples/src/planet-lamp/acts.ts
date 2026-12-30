@@ -44,6 +44,8 @@ const between = (a: Point, b: Point, t: number): Point => [
   mix(a[2], b[2], t),
 ];
 
+const wrap = (index: number) => (index + PLANETS.length) % PLANETS.length;
+
 /** The paw `s` seconds from landing. */
 const pawAt = (s: number): Point => {
   if (s < -0.32) {
@@ -88,7 +90,6 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
     spinTo = way * TAU;
     on.click();
   };
-  const wrap = (index: number) => (index + PLANETS.length) % PLANETS.length;
 
   const state = {
     planet: 0,
@@ -158,7 +159,10 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
         const [from, to] = PLANETS[planet]!.show;
         // The sun sinks from one swat to the next
         const gone = swat < 0 ? CYCLE - SWAT + swat + SWAT : swat;
-        goal = clock < CYCLE && planet === 0 ? mix(from, to, swat < 0 ? 0.3 : 0) : mix(from, to, smooth(gone / CYCLE));
+        goal =
+          clock < CYCLE && planet === 0
+            ? mix(from, to, swat < 0 ? 0.3 : 0)
+            : mix(from, to, smooth(gone / CYCLE));
       }
       const last = swat;
       swat += dt;
@@ -210,7 +214,10 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
       state.head = ASLEEP.map((value, i) => mix(value, AWAKE[i]!, awake));
       const wide = smooth((swat + 1.35) / 0.25) * (1 - smooth((swat - 1.5) / 0.3));
       const seen = smooth((awake - 0.3) / 0.4);
-      state.eyes = [Math.max(seen * (1 - smooth((swat - 0.6) / 0.3)), watching && seen), Math.max(wide, watching && seen)];
+      state.eyes = [
+        Math.max(seen * (1 - smooth((swat - 0.6) / 0.3)), watching && seen),
+        Math.max(wide, watching && seen),
+      ];
       state.tail = Math.max(0, Math.sin(time * 1.9)) ** 6 * 0.5;
       state.ear = Math.max(0, Math.sin(time * 2.7 + 1)) ** 24;
       state.rock = rock;

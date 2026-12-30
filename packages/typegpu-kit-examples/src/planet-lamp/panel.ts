@@ -73,7 +73,8 @@ export function createPanel(root: TgpuRoot, surface: Surface, font: Font) {
         const q = local - d.vec2f(0, -size.y / 2 + 27);
         const ball = cover(std.length(q) - 5.5);
         const angle = std.atan2(q.y, q.x);
-        const spoke = std.abs(std.fract(angle / (Math.PI / 4) + 0.5) - 0.5) * (Math.PI / 4) * std.length(q);
+        const spoke =
+          std.abs(std.fract(angle / (Math.PI / 4) + 0.5) - 0.5) * (Math.PI / 4) * std.length(q);
         const rays = cover(std.max(spoke - 1, std.abs(std.length(q) - 10.5) - 2));
         color = std.mix(color, d.vec4f(0.16, 0.09, 0.04, 1), std.max(ball, rays) * 0.85);
         color = std.mix(color, d.vec4f(1), border * 0.16);
@@ -86,9 +87,15 @@ export function createPanel(root: TgpuRoot, surface: Surface, font: Font) {
       const r = 17 + on * 2;
       const ball = cover(std.length(q) - r);
       const up = std.sqrt(std.max(1 - std.dot(q, q) / (r * r), 0));
-      const sun = std.saturate(std.dot(d.vec3f(q / r, up), std.normalize(d.vec3f(-0.6, 0.6, 0.55))));
+      const sun = std.saturate(
+        std.dot(d.vec3f(q / r, up), std.normalize(d.vec3f(-0.6, 0.6, 0.55))),
+      );
       const bands = std.sin(q.y * 0.9 + std.sin(q.x * 0.35) * 1.4 + d.f32(row) * 2) * 0.12;
-      const dusk = std.mix(swatches.$[row].dark.xyz, swatches.$[row].lit.xyz, std.saturate(sun * 1.3 + bands));
+      const dusk = std.mix(
+        swatches.$[row].dark.xyz,
+        swatches.$[row].lit.xyz,
+        std.saturate(sun * 1.3 + bands),
+      );
       color = std.mix(color, d.vec4f(dusk * (0.25 + sun * 0.95), 1), ball);
       color = std.mix(color, d.vec4f(1), border * 0.14 * (1 - on));
       return d.vec4f(color.xyz * color.w, color.w) * shape;

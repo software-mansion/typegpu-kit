@@ -53,13 +53,24 @@ export function createCat(stage: TgpuUniform<typeof Stage>) {
     const q = toHead(p);
     const side = d.vec3f(std.abs(q.x), q.yz);
     let shape = ellipsoid(q, d.vec3f(0.53, 0.44, 0.45));
-    shape = opSmoothUnion(shape, ellipsoid(side - d.vec3f(0.24, -0.12, 0.16), d.vec3f(0.24, 0.2, 0.24)), 0.12);
-    shape = opSmoothUnion(shape, ellipsoid(side - d.vec3f(0.085, -0.13, 0.38), d.vec3f(0.12, 0.09, 0.1)), 0.05);
+    shape = opSmoothUnion(
+      shape,
+      ellipsoid(side - d.vec3f(0.24, -0.12, 0.16), d.vec3f(0.24, 0.2, 0.24)),
+      0.12,
+    );
+    shape = opSmoothUnion(
+      shape,
+      ellipsoid(side - d.vec3f(0.085, -0.13, 0.38), d.vec3f(0.12, 0.09, 0.1)),
+      0.05,
+    );
     const flick = std.select(d.f32(0), stage.$.ear, q.x > 0);
     const tip = d.vec3f(0.42 + flick * 0.1, 0.68 - flick * 0.08, -0.06);
     let ear = taper(side, d.vec3f(0.3, 0.27, -0.02), tip, 0.19, 0.025);
     // Hollow in front
-    ear = std.max(ear, -taper(side, d.vec3f(0.3, 0.25, 0.14), tip + d.vec3f(0, -0.06, 0.09), 0.15, 0.02));
+    ear = std.max(
+      ear,
+      -taper(side, d.vec3f(0.3, 0.25, 0.14), tip + d.vec3f(0, -0.06, 0.09), 0.15, 0.02),
+    );
     return opSmoothUnion(shape, ear, 0.05);
   };
 
@@ -84,10 +95,22 @@ export function createCat(stage: TgpuUniform<typeof Stage>) {
     const q = p - CAT;
     const full = 1 + stage.$.breath * 0.025;
     let shape = ellipsoid(q - d.vec3f(-0.42, 0.6, -0.02), d.vec3f(1.02, 0.68 * full, 0.72 * full));
-    shape = opSmoothUnion(shape, ellipsoid(q - d.vec3f(-0.85, 0.5, 0.18), d.vec3f(0.6, 0.55, 0.66)), 0.18);
-    shape = opSmoothUnion(shape, ellipsoid(q - d.vec3f(0.4, 0.55, 0.16), d.vec3f(0.52, 0.56, 0.55)), 0.25);
+    shape = opSmoothUnion(
+      shape,
+      ellipsoid(q - d.vec3f(-0.85, 0.5, 0.18), d.vec3f(0.6, 0.55, 0.66)),
+      0.18,
+    );
+    shape = opSmoothUnion(
+      shape,
+      ellipsoid(q - d.vec3f(0.4, 0.55, 0.16), d.vec3f(0.52, 0.56, 0.55)),
+      0.25,
+    );
     // A tucked paw, and the tail round the front
-    shape = opSmoothUnion(shape, ellipsoid(q - d.vec3f(0.42, 0.14, 0.72), d.vec3f(0.26, 0.15, 0.2)), 0.07);
+    shape = opSmoothUnion(
+      shape,
+      ellipsoid(q - d.vec3f(0.42, 0.14, 0.72), d.vec3f(0.26, 0.15, 0.2)),
+      0.07,
+    );
     const lift = stage.$.tail;
     const a = d.vec3f(-1.2, 0.2, 0.35);
     const b = d.vec3f(-0.8, 0.14, 0.88);
@@ -130,12 +153,19 @@ export function createCat(stage: TgpuUniform<typeof Stage>) {
     let color = std.mix(COAT, STRIPE, std.smoothstep(0.05, 0.6, band) * 0.85);
 
     // The bib, the muzzle and the paws are pale
-    const muzzle = std.smoothstep(0.24, 0.13, std.length((h.xy - d.vec2f(0, -0.17)) * d.vec2f(0.8, 1)));
+    const muzzle = std.smoothstep(
+      0.24,
+      0.13,
+      std.length((h.xy - d.vec2f(0, -0.17)) * d.vec2f(0.8, 1)),
+    );
     const chest = std.smoothstep(0.5, 0.25, std.length(q - d.vec3f(0.62, 0.5, 0.62)));
     const hand = std.smoothstep(0.34, 0.2, std.length(p - stage.$.paw));
     const foot = std.smoothstep(0.34, 0.24, std.length(q - d.vec3f(0.42, 0.14, 0.78)));
     const front = std.step(0, h.z);
-    const pale = std.max(std.max(muzzle * inHead * front, chest * (1 - inHead)), std.max(hand, foot));
+    const pale = std.max(
+      std.max(muzzle * inHead * front, chest * (1 - inHead)),
+      std.max(hand, foot),
+    );
     color = std.mix(color, BIB, pale);
     // Toes
     const toe = p - stage.$.paw;
@@ -145,7 +175,8 @@ export function createCat(stage: TgpuUniform<typeof Stage>) {
     if (inHead > 0.5 && h.z > 0) {
       const side = d.vec2f(std.abs(h.x), h.y);
       // Pink inside the ears
-      const inner = std.smoothstep(0.13, 0.05, std.abs(side.x - 0.34)) * std.smoothstep(0.34, 0.42, h.y);
+      const inner =
+        std.smoothstep(0.13, 0.05, std.abs(side.x - 0.34)) * std.smoothstep(0.34, 0.42, h.y);
       color = std.mix(color, NOSE * 1.2, inner * std.step(-0.02, h.z) * 0.7);
       // Nose, and the mouth under it
       const n = h.xy - d.vec2f(0, -0.075);
@@ -172,7 +203,8 @@ export function createCat(stage: TgpuUniform<typeof Stage>) {
     // Lids: two arcs that close on the lower one
     const lower = slant + 0.075 - e.x * e.x * 6;
     const upper = -slant - 0.075 + open * 0.165 - e.x * e.x * (6 + open * 5);
-    const seam = std.smoothstep(0.02, 0.006, std.abs(lower)) * std.smoothstep(0.125, 0.09, std.abs(e.x));
+    const seam =
+      std.smoothstep(0.02, 0.006, std.abs(lower)) * std.smoothstep(0.125, 0.09, std.abs(e.x));
     const inside = std.smoothstep(-0.004, 0.008, std.min(lower, upper));
     const look = d.vec2f(h.x - std.sign(h.x) * 0.2, h.y - 0.045) - stage.$.gaze * 0.035;
     const slit = std.smoothstep(0.012, 0, std.length(look * d.vec2f(2.3, 1)) - 0.062);

@@ -77,6 +77,16 @@ const toGround = (r: number, mu: number, radius: number) => {
   return std.max(-r * mu - std.sqrt(inside), 0);
 };
 
+export const luminance = (light: d.v3f) => {
+  'use gpu';
+  return std.dot(light, d.vec3f(0.2126, 0.7152, 0.0722));
+};
+
+const vivid = (light: d.v3f) => {
+  'use gpu';
+  return std.max(std.mix(d.vec3f(luminance(light)), light, VIVID), d.vec3f());
+};
+
 /**
  * An atmosphere in physical units, in tables a compute pass bakes, after Hillaire 2020, "A Scalable
  * and Production Ready Sky and Atmosphere Rendering Technique": how much light passes through the
@@ -85,7 +95,9 @@ const toGround = (r: number, mu: number, radius: number) => {
  */
 export function createAir(root: TgpuRoot) {
   const table = (size: d.v2u) =>
-    root.createTexture({ size: [size.x, size.y], format: 'rgba16float' }).$usage('storage', 'sampled');
+    root
+      .createTexture({ size: [size.x, size.y], format: 'rgba16float' })
+      .$usage('storage', 'sampled');
   const store = d.textureStorage2d('rgba16float', 'write-only');
   const throughTable = table(THROUGH);
   const bouncedTable = table(BOUNCED);
@@ -122,9 +134,7 @@ export function createAir(root: TgpuRoot) {
   const lossOf = (density: d.v3f) => {
     'use gpu';
     return (
-      air.$.gas * density.x +
-      (air.$.dust + air.$.dustLoss) * density.y +
-      air.$.layer * density.z
+      air.$.gas * density.x + (air.$.dust + air.$.dustLoss) * density.y + air.$.layer * density.z
     );
   };
 
@@ -164,7 +174,8 @@ export function createAir(root: TgpuRoot) {
     const far = toShell(r, mu, air.$.top);
     const nearest = air.$.top - r;
     const u = std.saturate((far - nearest) / (rho + reach - nearest));
-    const uv = (d.vec2f(u, std.saturate(rho / reach)) * (d.vec2f(THROUGH) - 1) + 0.5) / d.vec2f(THROUGH);
+    const uv =
+      (d.vec2f(u, std.saturate(rho / reach)) * (d.vec2f(THROUGH) - 1) + 0.5) / d.vec2f(THROUGH);
     // The ground hides the sun, softly over its disc
     const horizon = -rho / r;
     const shown = std.smoothstep(-0.012, 0.012, mu - horizon);
@@ -215,7 +226,10 @@ export function createAir(root: TgpuRoot) {
         const at = d.vec3f(0, start, 0) + ray * far;
         const facing = std.dot(at, sun) / std.length(at);
         gathered +=
-          left * lightThrough(air.$.ground, facing) * air.$.albedo * (std.saturate(facing) * (2 / TAU));
+          left *
+          lightThrough(air.$.ground, facing) *
+          air.$.albedo *
+          (std.saturate(facing) * (2 / TAU));
       }
     }
     const share = 1 / (BOUNCED_ROWS * BOUNCED_ROWS);
@@ -232,7 +246,8 @@ export function createAir(root: TgpuRoot) {
     const cosine = std.dot(ray, sun);
     const gas = air.$.gas * density.x;
     const dust = air.$.dust * density.y;
-    const once = lightThrough(r, mu) * (gas * gasPhase(cosine) + dust * dustPhase(cosine, air.$.forward));
+    const once =
+      lightThrough(r, mu) * (gas * gasPhase(cosine) + dust * dustPhase(cosine, air.$.forward));
     return once + (gas + dust) * bouncedAt(r - air.$.ground, mu);
   };
 
@@ -282,16 +297,6 @@ export function createAir(root: TgpuRoot) {
     return std.textureSampleLevel(sky.$, wrapped.$, d.vec2f(u, v * 0.5 + 0.5), 0).xyz;
   };
 
-  const luminance = (light: d.v3f) => {
-    'use gpu';
-    return std.dot(light, d.vec3f(0.2126, 0.7152, 0.0722));
-  };
-
-  const vivid = (light: d.v3f) => {
-    'use gpu';
-    return std.max(std.mix(d.vec3f(luminance(light)), light, VIVID), d.vec3f());
-  };
-
   const sumLamp = tgpu.computeFn({ workgroupSize: [1] })(() => {
     'use gpu';
     let first = d.vec4f();
@@ -312,21 +317,21 @@ export function createAir(root: TgpuRoot) {
     const r = air.$.ground + air.$.eye;
     const firstDisc = lightThrough(r, suns.$.first.y) * suns.$.firstLight;
     const secondDisc = lightThrough(r, suns.$.second.y) * suns.$.secondLight;
-    const sky = mean.xyz / mean.w;
+    const whole = mean.xyz / mean.w;
     const lit = first.xyz / std.max(first.w, 1e-4) + firstDisc * 0.06;
     const lit2 =
       (second.xyz / std.max(second.w, 1e-4)) * std.saturate(luminance(suns.$.secondLight)) +
       secondDisc * 0.06;
-    const level = std.max(luminance(lit + lit2 + sky), 1e-5);
+    const level = std.max(luminance(lit + lit2 + whole), 1e-5);
     const goal = KEY / std.pow(level, ADAPTED);
     const last = lamp.$.exposure;
     const eased = std.mix(goal, last, std.exp(-std.max(suns.$.dt, 0) * 5));
     const now = std.select(eased, goal, suns.$.dt < 0 || last <= 0);
-    const inside = SEEN / std.pow(std.max(luminance(sky), 1e-5), ADAPTED);
+    const inside = SEEN / std.pow(std.max(luminance(whole), 1e-5), ADAPTED);
     lamp.$ = Lamp({
       first: vivid(lit),
       second: vivid(lit2),
-      sky,
+      sky: whole,
       firstDisc,
       secondDisc,
       exposure: now,

@@ -1,5 +1,13 @@
 import { perlin3d } from '@typegpu/noise';
-import { common, d, std, tgpu, type TgpuRenderCommands, type TgpuRoot, type TgpuUniform } from 'typegpu';
+import {
+  common,
+  d,
+  std,
+  tgpu,
+  type TgpuRenderCommands,
+  type TgpuRoot,
+  type TgpuUniform,
+} from 'typegpu';
 import type { SkyTables } from './air.ts';
 import type { Globe } from './globe.ts';
 import { BRASS, FUR, LEAF, TABLE, WALLS, type Room } from './room.ts';
@@ -73,7 +81,15 @@ export function createLook(
   };
 
   /** Diffuse and glossy light of one sun at a point. */
-  const lit = (p: d.v3f, n: d.v3f, eye: d.v3f, paint: d.v4f, sun: d.v3f, color: d.v3f, kind: number) => {
+  const lit = (
+    p: d.v3f,
+    n: d.v3f,
+    eye: d.v3f,
+    paint: d.v4f,
+    sun: d.v3f,
+    color: d.v3f,
+    kind: number,
+  ) => {
     'use gpu';
     const way = sun - p;
     const far2 = std.dot(way, way);
@@ -86,10 +102,19 @@ export function createLook(
     const fall = 1 / (0.75 + far2 * 0.27);
     const half = std.normalize(l + eye);
     const tight = std.exp2(10 - paint.w * 9);
-    const gloss = std.pow(std.saturate(std.dot(n, half)), tight) * (1 - paint.w) * (tight * 0.02 + 0.05);
+    const gloss =
+      std.pow(std.saturate(std.dot(n, half)), tight) * (1 - paint.w) * (tight * 0.02 + 0.05);
     // Fur glows where light grazes it
-    const rim = std.select(d.f32(0), std.pow(1 - std.saturate(std.dot(n, eye)), 3) * 0.7, kind === FUR);
-    return color * (paint.xyz * (facing + back + rim * std.saturate(facing + 0.3)) + gloss * facing) * (shade * fall * KEY);
+    const rim = std.select(
+      d.f32(0),
+      std.pow(1 - std.saturate(std.dot(n, eye)), 3) * 0.7,
+      kind === FUR,
+    );
+    return (
+      color *
+      (paint.xyz * (facing + back + rim * std.saturate(facing + 0.3)) + gloss * facing) *
+      (shade * fall * KEY)
+    );
   };
 
   const fragment = tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })(({ uv }) => {
@@ -130,7 +155,9 @@ export function createLook(
       // Thick glass at the rim, and the dark room mirrored in it
       const rim = std.pow(edge, 5);
       light *= 1 - rim * 0.65;
-      light += (mean + key * 0.25) * (std.smoothstep(0.55, 0.98, edge) * 0.2 * std.smoothstep(1, 0.9, edge));
+      light +=
+        (mean + key * 0.25) *
+        (std.smoothstep(0.55, 0.98, edge) * 0.2 * std.smoothstep(1, 0.9, edge));
       const mirror = std.reflect(ray, enter);
       const pane = std.max(std.abs(mirror.x + 0.52) - 0.13, std.abs(mirror.y - 0.62) - 0.17);
       const bars = std.min(std.abs(mirror.x + 0.52), std.abs(mirror.y - 0.62));
@@ -172,7 +199,7 @@ export function createLook(
     const open = occlusion(p, n);
     const facing = std.saturate(std.dot(n, away / std.sqrt(far2)) * 0.6 + 0.4);
     const bounce = (key + key2) * 0.16 + mean * 0.5;
-    light += base * (mean * (facing * 2 / (0.8 + far2 * 0.3)) + bounce * 0.22) * (open * FILL);
+    light += base * (mean * ((facing * 2) / (0.8 + far2 * 0.3)) + bounce * 0.22) * (open * FILL);
     light += base * NIGHT * open * 2;
     light += base * wet * (key + mean) * 0.25;
 
@@ -183,12 +210,15 @@ export function createLook(
       const fresnel = std.pow(1 - std.saturate(std.dot(n, view)), 4);
       if (kind === BRASS) {
         const shine = std.saturate(std.dot(back, away / std.sqrt(far2)) * 0.5 + 0.5);
-        const streak = std.pow(shine, 5) * 2 + std.smoothstep(0.55, 0.9, std.sin(back.x * 5 + 1.2)) * 0.35;
+        const streak =
+          std.pow(shine, 5) * 2 + std.smoothstep(0.55, 0.9, std.sin(back.x * 5 + 1.2)) * 0.35;
         light += base * (mean + key * 0.7) * (streak * open * 0.8);
       } else if (meet > 0) {
         const enter = p + back * meet - globe.globeAt();
         const soft = std.smoothstep(0, 0.5, std.dot(enter, back) * -1);
-        const seen = air.skyAt(std.normalize(d.vec3f(enter.x, std.max(enter.y + 0.3, 0.02) * 0.6, enter.z - 0.6)));
+        const seen = air.skyAt(
+          std.normalize(d.vec3f(enter.x, std.max(enter.y + 0.3, 0.02) * 0.6, enter.z - 0.6)),
+        );
         light += seen * (power * (0.05 + fresnel * 0.5) * soft * 0.6);
       }
     }
