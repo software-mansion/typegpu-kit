@@ -289,7 +289,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const wide = Math.min(Math.max((aspect - 0.5) / 0.95, 0), 1);
     const { close, shake } = story.stage;
     const across = (5.55 + wide * 7.25) * (1 - close * 0.42 * wide);
-    const middle = (1 - wide) * 3.25 + wide * close * 2.3;
+    const middle = (1 - wide) * 3.25 + wide * close * 2.5;
     const { goal } = view;
     goal.distance = across / (2 * Math.tan(FOV / 2) * Math.min(Math.max(aspect, 0.42), 1.62));
     const trembling = Math.sin(sim.time * 71) * shake;
