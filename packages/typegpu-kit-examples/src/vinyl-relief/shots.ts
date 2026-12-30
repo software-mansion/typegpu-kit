@@ -7,7 +7,7 @@ import type { TgpuRoot } from 'typegpu';
 /** Seconds the camera takes from one shot to the other. */
 const FALL = 1.25;
 /** Seconds of each part of the show when nobody touches it. */
-const SHOW = { first: 0.35, country: 10, record: 2.4, scratch: 5.2 };
+const SHOW = { first: 0.35, again: 0.7, country: 10, record: 2.4, scratch: 5.2 };
 /** Seconds after the last touch until the show goes on. */
 const PATIENCE = 12;
 /** A scratch takes the camera this share of the way to the needle, and down by this angle. */
@@ -93,6 +93,12 @@ export function createShots(root: TgpuRoot, surface: Surface) {
     touch() {
       idle = 0;
     },
+    /** Runs the show from its start, from above. */
+    replay() {
+      goal = 0;
+      clock = SHOW.record - SHOW.again;
+      idle = Infinity;
+    },
     flip() {
       goal = goal > 0.5 ? 0 : 1;
       clock = 0;
@@ -149,7 +155,7 @@ export function createShots(root: TgpuRoot, surface: Surface) {
       for (let n = 0; n < 3; n++)
         at.target[n] = mix(at.target[n]!, needle[n]! + (n === 1 ? 0.05 : 0), near);
       at.distance *= (1 - near) * (1 - 0.012 * shaken.kick * q);
-      at.pitch -= SCRATCH.low * shaken.strain * q;
+      at.pitch -= SCRATCH.low * (1 - 1.8 * narrow) * shaken.strain * q;
       at.yaw += 0.05 * shaken.lean * q;
       view.jump();
       return scratch;

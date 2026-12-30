@@ -91,12 +91,20 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     return at && at.r < HOLD.reach && at.r > 0.05 ? at.angle : undefined;
   };
   let last: { x: number; y: number } | undefined;
+  /** Someone asked for the show with its sound, by a tap on the label. */
+  let performing = false;
 
   const pointing: Pointing = {
     press(x, y) {
       shots.touch();
+      performing = false;
       const at = under(x, y);
-      if (shots.country < 0.3 && at && at.r > LABEL + 0.05 && at.r < OUTER) deck.seek(at.r);
+      if (shots.country < 0.3 && at && at.r < LABEL) {
+        values.view = 'auto';
+        performing = true;
+        deck.restart();
+        shots.replay();
+      } else if (shots.country < 0.3 && at && at.r > LABEL + 0.05 && at.r < OUTER) deck.seek(at.r);
       else {
         values.view = 'auto';
         shots.flip();
@@ -106,6 +114,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     drag(x, y, start) {
       shots.touch();
       if (start) {
+        performing = false;
         needle.start(deck.played);
         deck.grab();
       } else if (last) {
@@ -150,16 +159,18 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         strip.set(skyline.left, skyline.bottom, skyline.width, skyline.tall);
       }
       deck.update(frame.dt, values.speed);
-      const { country } = shots;
       const relief = land.height * values.relief;
-      const tip = deck.needle(relief * shownAt(risenAt(0, country)));
       const { pose, kick, strain } = deck;
-      // Nobody asked for a scratch in the middle of the music
-      if (
-        shots.update(frame.dt, values.view, tip, { kick, lean: pose.lean, strain }) &&
-        !needle.started
-      )
-        deck.scratch();
+      const tipNow = () => deck.needle(relief * shownAt(risenAt(0, shots.country)));
+      const scratch = shots.update(frame.dt, values.view, tipNow(), {
+        kick,
+        lean: pose.lean,
+        strain,
+      });
+      // Nobody asked for a scratch in the middle of the music, but for the show
+      if (scratch && (performing || !needle.started)) deck.scratch();
+      if (scratch) performing = false;
+      const tip = tipNow();
       needle.follow(deck.played, deck.pace, values.sound);
 
       stage.write({

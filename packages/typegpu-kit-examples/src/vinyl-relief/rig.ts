@@ -13,7 +13,7 @@ const DECK = 0.047;
 /** The traveller's size, as a share of the one drawn in `build`. */
 const GROWN = 1.65;
 /** Height of the traveller's neck, before that. */
-const NECK = 0.0425;
+const NECK = 0.0445;
 /** Which way the traveller's scarf blows at pace 1, in the head's own coordinates: back and out. */
 const BLOWN = [-0.62, 0.2, 0.76] as const;
 /** Sine and cosine of the traveller's turn from sideways on the headshell. */
@@ -36,7 +36,7 @@ function build() {
   const { head, arm, base, rider } = PARTS;
 
   // The head, its nose towards -z: a stylus, its cantilever, the cartridge and the shell over it
-  solids.lathe([0, 0, 0], [0, 0.011, 0], [0.0004, 0.0021], paper, head, 6);
+  solids.lathe([0, 0, 0], [0, 0.011, 0], [0.0006, 0.0024], ink, head, 6);
   solids.box([0, 0.0135, -0.008], [0.0034, 0.0045, 0.022], ink, head);
   solids.box([0, 0.026, -0.017], [0.026, 0.02, 0.036], paper, head);
   solids.box([0, 0.0262, 0.0014], [0.018, 0.011, 0.002], red, head);

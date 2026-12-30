@@ -73,7 +73,9 @@ export function createTown(root: TgpuRoot, stage: Stage, land: ReturnType<typeof
       const flat = d.vec2f(std.cos(angle), std.sin(angle)) * r;
       const solid = own + vertex.out * outline * now.$.country;
       // It pops up as the land does
-      const grown = solid * squash * stage.risen(flat);
+      // A tree waits for the camera, as from high above it is but a speck
+      const seen = std.select(std.smoothstep(0.55, 0.95, now.$.country), 1, thing.eighth >= 0);
+      const grown = solid * squash * stage.risen(flat) * seen;
       const ground = stage.raised(land.read(turn, r).x, flat) - thing.size * 0.12;
       const world = d.vec3f(
         flat.x + grown.x * c - grown.z * s,

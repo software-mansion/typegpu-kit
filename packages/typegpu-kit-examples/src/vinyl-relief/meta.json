@@ -2,9 +2,9 @@
   "title": "Vinyl relief",
   "category": "techniques",
   "rarity": "epic",
-  "description": "A 1-bit record whose grooves are mountain ranges. One score makes both: the road along the groove climbs with the melody, the houses beside it are the drums, and the same notes become the sound under the needle. Every dot is welded to the land and splits as the camera nears, so the picture stays still on a spinning record. Drag to scratch it, tap a groove to play it, tap elsewhere or zoom to fall from the record into its country.",
+  "description": "A 1-bit record whose grooves are mountain ranges. One score makes both: the road along the groove climbs with the melody, the houses beside it are the drums, and the same notes become the sound under the needle. Every dot is welded to the land and splits as the camera nears, so the picture stays still on a spinning record. Tap the label for the show with its sound, drag to scratch, tap a groove to play it, tap elsewhere or zoom to fall from the record into its country.",
   "line": "A 1-bit record whose hills are the tune. Scratch it.",
   "order": 106,
-  "hint": "drag to scratch · tap a groove to play it · wheel to fly",
+  "hint": "tap the label to play · drag to scratch · wheel to fly",
   "poster": { "seconds": 5 }
 }

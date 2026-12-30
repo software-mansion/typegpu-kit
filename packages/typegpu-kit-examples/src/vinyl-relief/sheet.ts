@@ -71,7 +71,7 @@ export function createSheet(root: TgpuRoot, stage: Stage, font: Font) {
 
   const title = text.create(root, font, {
     capacity: 4,
-    length: 44,
+    length: 64,
     place: text.ground,
     shade: stage.printed,
   });
@@ -89,7 +89,7 @@ export function createSheet(root: TgpuRoot, stage: Stage, font: Font) {
         });
       });
       const small = em * 0.155;
-      title.write(3, 'Drag the record. Every hill is a note.', {
+      title.write(3, 'Every hill is a note. Tap the label to play, drag to scratch.', {
         em: small,
         align: 'left',
         baseline: 'cap',

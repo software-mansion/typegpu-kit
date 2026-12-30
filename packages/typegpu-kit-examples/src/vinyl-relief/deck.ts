@@ -11,8 +11,20 @@ const MOTOR = 0.32;
 const GRIP = 26;
 /** How fast the arm reaches another groove, a second, and how high it lifts on the way. */
 const SEEK = { rate: 5, lift: 0.09 };
-/** A record scratched by itself: seconds, seconds a stroke, and the pace it reaches. */
-const SHOW = { seconds: 2.2, stroke: 0.55, pace: 5.5 };
+/** Fastest the record turns under a hand, as a share of speed 1. */
+export const FASTEST = 20;
+/**
+ * A scratch by itself: the last church is pulled back under the needle, pushed past it and pulled
+ * back again. Each stroke has its seconds, and where it ends in eighths from the church.
+ */
+const STROKES = [
+  { seconds: 0.7, to: -2 },
+  { seconds: 0.5, to: 1.3 },
+  { seconds: 0.55, to: -1.6 },
+] as const;
+
+/** Turns into the side where the needle is set down. */
+const START = 0.012;
 
 /** For each eighth, the place in `events` of the last one struck by then, or -1. */
 const lastOf = (events: readonly { readonly at: number }[]) =>
@@ -23,14 +35,16 @@ const [lastNote, lastHit, lastKick] = [lastOf(notes), lastOf(hits), lastOf(kicks
 const wrapped = (turns: number) => ((turns % TURNS) + TURNS) % TURNS;
 
 export function createDeck() {
-  let played = 0.012;
+  let played = START;
   let pace = 1;
   let held = false;
+  let letting = false;
   /** Turns the hand is ahead of the record. */
   let pull = 0;
   /** Turns between the groove the arm is over and the one that plays. */
   let away = 0;
-  let show = 0;
+  /** The scratch by itself: the stroke, its seconds so far, and its start and church in eighths. */
+  let show: { stroke: number; t: number; from: number; church: number } | undefined;
   let lean = 0;
   let wind = 1;
   let strain = 0;
@@ -53,22 +67,33 @@ export function createDeck() {
     /** Puts a hand on the record. */
     grab() {
       held = true;
+      letting = false;
       pull = 0;
-      show = 0;
+      show = undefined;
     },
     /** Moves the hand by `turns` around the record, clockwise. */
     move(turns: number) {
       pull += turns;
     },
+    /** Lets go, once the record has followed the last of the hand's way. */
     release() {
-      held = false;
+      letting = true;
     },
     /** Scratches the record back and forth by itself. */
     scratch() {
-      show = SHOW.seconds;
+      const from = played * EIGHTHS;
+      const church = kicks[lastKick[Math.floor(from - 1)] ?? -1];
+      if (church) show = { stroke: 0, t: 0, from, church: church.at + 0.5 };
+    },
+    /** Lifts the arm back to the start of the side. */
+    restart() {
+      show = undefined;
+      away += played - START;
+      played = START;
     },
     /** Lifts the arm over to the groove at radius `r`. */
     seek(r: number) {
+      show = undefined;
       const into = played % 1;
       const groove = Math.round((roadAt(0) - r) / (roadAt(0) - roadAt(1)) - into);
       const next = Math.min(TURNS - 1, Math.max(0, groove)) + into;
@@ -79,18 +104,25 @@ export function createDeck() {
     update(dt: number, motor: number) {
       if (dt <= 0) return;
       if (held) {
-        const step = pull * clock.ease(dt, GRIP);
+        const most = (FASTEST * dt) / TURN_SECONDS;
+        const wanted = letting ? pull : pull * clock.ease(dt, GRIP);
+        const step = Math.max(-most, Math.min(most, wanted));
         pull -= step;
         pace = (step / dt) * TURN_SECONDS;
-      } else {
-        let want = motor;
-        if (show > 0) {
-          show -= dt;
-          const t = 1 - Math.max(show, 0) / SHOW.seconds;
-          const swell = Math.min(1, Math.min(t, 1 - t) * 6);
-          want += -SHOW.pace * swell * Math.sin((t * SHOW.seconds * Math.PI * 2) / SHOW.stroke);
+        held = !letting;
+      } else if (show) {
+        const { seconds, to } = STROKES[show.stroke]!;
+        show.t += dt;
+        const end = show.church + to;
+        const way = (1 - Math.cos(Math.PI * Math.min(1, show.t / seconds))) / 2;
+        const target = Math.max(0, show.from + (end - show.from) * way);
+        const want = ((target / EIGHTHS - played) / dt) * TURN_SECONDS;
+        pace += (Math.max(-FASTEST, Math.min(FASTEST, want)) - pace) * clock.ease(dt, 30);
+        if (show.t >= seconds) {
+          show = STROKES[show.stroke + 1] && { ...show, stroke: show.stroke + 1, t: 0, from: end };
         }
-        pace += (want - pace) * clock.ease(dt, show > 0 ? 24 : 1 / MOTOR);
+      } else {
+        pace += (motor - pace) * clock.ease(dt, 1 / MOTOR);
       }
       const next = played + (pace * dt) / TURN_SECONDS;
       played = wrapped(next);

@@ -74,7 +74,7 @@ export function createSun(root: TgpuRoot, stage: Stage, font: Font) {
     },
     shade: (fragment) => {
       'use gpu';
-      const fill = std.saturate(fragment.distance + 0.7) * (1 - std.saturate(now.$.country * 3));
+      const fill = std.saturate(fragment.distance + 0.7) * (1 - std.saturate(now.$.country * 12));
       return d.vec4f(fragment.color.xyz * fill, fill);
     },
   });

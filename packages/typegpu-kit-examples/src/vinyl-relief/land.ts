@@ -196,10 +196,11 @@ export function createLand(root: TgpuRoot, stage: Stage) {
       const groove = std.abs(std.fract((OUTER - r) / PITCH - along.x) - 0.5) * 2;
       const vinyl = 0.02 + gloss * (0.25 + 0.6 * groove) + sun * lit * 0.32 * (0.3 + gloss);
 
-      // Haze lies in the valleys far away
-      const far = std.smoothstep(0.45, 1.9, distance) * now.$.country;
-      const haze = std.saturate(far * (1.15 - 0.75 * std.saturate(land.x * 1.4)));
       const grown = std.saturate(risen);
+      // Haze lies in the valleys far away, once the camera is among them
+      const far =
+        std.smoothstep(0.45, 1.9, distance) * grown * std.smoothstep(0.45, 1, now.$.country);
+      const haze = std.saturate(far * (1.15 - 0.75 * std.saturate(land.x * 1.4)));
       const tone = std.mix(std.mix(vinyl, country, grown), 0.96, haze);
 
       // Beats run out through the dots, which grow and shrink in place

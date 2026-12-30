@@ -40,7 +40,7 @@ export function createScarf(root: TgpuRoot) {
       const gust = GUST.strength * Math.min(strong, 1) * (0.35 + i / LINKS);
       const pushed = [
         Math.sin(wave * 0.83) * gust * 0.5,
-        Math.sin(wave) * gust - AIR.weight,
+        Math.sin(wave) * gust - (AIR.weight * 2 * i) / LINKS,
         Math.cos(wave * 0.7) * gust * 0.4,
       ];
       for (let n = 0; n < 3; n++) {

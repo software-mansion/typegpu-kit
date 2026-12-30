@@ -1,6 +1,7 @@
 // The record's sound: the score played once into a buffer, then dragged under a needle, forwards
 // and backwards
 
+import { FASTEST } from './deck.ts';
 import { chordAt, EIGHTHS, hits, notes, TURN_SECONDS, TURNS } from './score.ts';
 
 const RATE = 32_000;
@@ -224,7 +225,7 @@ export function createNeedle(): Needle {
         set(at, back);
       // Leans towards the needle, so small errors heal without a click
       const fix = Math.max(-0.08, Math.min(0.08, (at - heard) * (back ? -2 : 2)));
-      const wanted = Math.min(12, speed * (1 + fix));
+      const wanted = Math.min(FASTEST, speed * (1 + fix));
       playing?.source.playbackRate.setTargetAtTime(wanted, now, 0.008);
       rate = back ? -wanted : wanted;
     },

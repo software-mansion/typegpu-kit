@@ -65,7 +65,10 @@ const WAVE = { speed: 0.052, width: 0.019, fade: 0.5, tall: 0.013 };
  */
 export const risenAt = (away: number, country: number) => {
   'use gpu';
-  const t = (std.saturate((country - 0.22) / 0.62) * 2.9 - away) / 0.42;
+  const run = std.saturate((country - 0.13) / 0.82);
+  // It slows down in the middle of the record, where both the vinyl and the country show
+  const front = std.mix(run, 0.4 + 4.6 * (run - 0.4) ** 3, 0.4) * 2.9;
+  const t = (front - away) / 0.36;
   const over = 0.2 * std.sin(Math.PI * std.saturate((t - 0.55) / 1.45));
   return std.smoothstep(0, 1, t) + over;
 };

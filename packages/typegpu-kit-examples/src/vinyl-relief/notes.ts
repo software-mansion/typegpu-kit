@@ -58,12 +58,13 @@ export function createNotes(root: TgpuRoot, stage: Stage) {
         d.f32((d.u32(0x2c) >>> vertexIndex) & 1),
       );
       const own = (corner * 2 - 1) * 1.2;
-      const age = now.$.played * EIGHTHS - row.at;
+      const since = now.$.played * EIGHTHS - row.at;
+      const age = std.clamp(since, 0, LIFE);
       const alive =
-        std.step(0.06, age) * std.step(age, LIFE) * std.saturate(now.$.country * 3 - 1.4);
+        std.step(0.06, since) * std.step(since, LIFE) * std.saturate(now.$.country * 3 - 1.4);
       // Jumps out a little too big, and shrinks away at the end
       const jump = 1 - std.exp(-age * 5) * std.cos(age * 7);
-      const size = alive * jump * (1 - std.smoothstep(LIFE - 2.5, LIFE, age)) * SIZE;
+      const full = alive * jump * (1 - std.smoothstep(LIFE - 2.5, LIFE, age)) * SIZE;
 
       const angle = NEEDLE + ((age * DRIFT + CLEAR) / EIGHTHS) * TURN;
       const rise = 1 - std.exp(-age * 1.6);
@@ -74,6 +75,9 @@ export function createNotes(root: TgpuRoot, stage: Stage) {
         (FLOAT.end * age) / LIFE;
       const middle = d.vec3f(flat.x, up, flat.y);
 
+      // Never much larger by the camera than at the needle
+      const near = std.distance(cameras.current.$.position, middle);
+      const size = full * std.min(near / 0.42, 1);
       // Faces the eye and rocks as it goes
       const view = std.normalize(cameras.current.$.position - middle);
       const right = std.normalize(std.cross(d.vec3f(0, 1, 0), view));
