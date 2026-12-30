@@ -7,7 +7,7 @@ import { sdBezier, sdRoundedBox2d, sdRoundedBox3d } from '@typegpu/sdf';
 import { common, d, std, tgpu, type TgpuRenderCommands } from 'typegpu';
 
 /** The battery: its middle, half its size, and half the size of the picture inside. */
-export const BATTERY = { x: -0.5, y: 1.13 };
+export const BATTERY = { x: -0.58, y: 1.13 };
 const OUTER = d.vec3f(2.34, 1.1, 0.42);
 const CORNER = 0.52;
 const BEVEL = 0.13;
@@ -232,7 +232,7 @@ export function createRoom(root: Scope, options: RoomOptions) {
     const albedo = std.mix(PLASTER * (1 + rough * 0.12), PAINT, paint);
     const normal = std.normalize(d.vec3f(rough * 0.06, rough * 0.05 - (paint - low) * 0.5, 1));
     const light = lightAt(p, normal, 0.25) * 3.4 + bounce() * 2.6 + beamAt(p, normal, 0) * 1.3;
-    return albedo * light;
+    return albedo * light + PAINT * (paint * 0.016);
   };
 
   const tableAt = (p: d.v3f, ray: d.v3f) => {
@@ -283,14 +283,21 @@ export function createRoom(root: Scope, options: RoomOptions) {
     'use gpu';
     const normal = solidNormal(p);
     let albedo = d.vec3f(0.62, 0.05, 0.022);
-    let gloss = d.f32(0.05);
+    let gloss = d.f32(0.1);
     let metal = d.f32(0);
     if (kind === METAL) {
       albedo = d.vec3f(0.78, 0.74, 0.68);
       metal = 1;
     } else if (kind === COLLAR) {
-      albedo = d.vec3f(0.86, 0.66, 0.36);
+      albedo = d.vec3f(0.84, 0.79, 0.72);
       metal = 1;
+      // The socket the terminal goes into, with its two contacts
+      const q = p - room.$.plug;
+      const socket = sdRoundedBox2d(q.zy, d.vec2f(0.21, 0.35), 0.07);
+      const contact = sdRoundedBox2d(d.vec2f(q.z, std.abs(q.y) - 0.15), d.vec2f(0.1, 0.045), 0.03);
+      const face = std.smoothstep(-0.7, -0.9, normal.x);
+      albedo *= 1 - 0.93 * face * std.smoothstep(0.01, -0.01, socket);
+      albedo = std.mix(albedo, d.vec3f(0.9, 0.7, 0.4), face * std.smoothstep(0.008, -0.008, contact));
     } else if (kind === CABLE) {
       const q = p - room.$.plug;
       const braid = std.sin((q.x - q.y) * 70 + q.z * 60) * std.sin((q.x - q.y) * 70 - q.z * 60);
@@ -307,7 +314,7 @@ export function createRoom(root: Scope, options: RoomOptions) {
     const toward = std.normalize(c + d.vec3f(INNER.x * 0.7, 0.1, 0.2) - p);
     shine += pictureAt(d.vec2f(INNER.x * 0.6, 0), 6) * std.pow(std.saturate(std.dot(mirror, toward)), 5) * 1.2;
     const plain = albedo * matte + shine * (gloss + edge * 0.5);
-    return std.mix(plain, albedo * (matte * 0.35 + shine * 0.9), metal);
+    return std.mix(plain, albedo * (matte * 0.6 + shine * 0.9), metal);
   };
 
   /** Looks into the glass: the picture, bent at the rim, and the light the rim carries. */
@@ -329,7 +336,9 @@ export function createRoom(root: Scope, options: RoomOptions) {
     const bodyOf = std.min(pictureAt(std.clamp(at, INNER * -0.96, INNER * 0.96), 5), d.vec3f(5));
     const depth = std.smoothstep(0, 0.2, front);
     const flow = 1 + 0.5 * room.$.charging * std.sin(p.x * 7 - room.$.time * 13);
-    const pipe = room.$.pipe * ((lit * (0.45 + 0.55 * (1 - std.abs(depth * 2 - 1))) + hot * 1.6) * flow);
+    // A thread of light runs in the middle of the glass and thins towards its edges
+    const core = std.exp(-((depth - 0.5) ** 2) * 26);
+    const pipe = room.$.pipe * ((lit * (0.24 + 1.5 * core) + hot * (0.5 + 1.6 * core)) * flow);
     const rim = bodyOf * (0.2 + 0.2 * std.saturate(normal.y + 0.4)) + pipe;
     const outside = std.smoothstep(-texel, texel, pane);
     color = std.mix(color, bodyOf * 0.3, outside);

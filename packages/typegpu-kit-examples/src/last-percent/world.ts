@@ -26,7 +26,7 @@ export const World = d.struct({
   birds: d.f32,
 });
 
-export const EYE = d.vec3f(0.05, 1.98, -2);
+export const EYE = d.vec3f(0.05, 1.5, -2);
 /** The lake lies this many metres under the eye. */
 const DROP = 55;
 const STEPS = 72;
@@ -259,8 +259,8 @@ export function createWorld(
       const cover = std.smoothstep(-edge, edge, height - tangent);
       if (cover > 0) {
         const distance = 38000 * std.pow(0.33, k);
-        const relief = d.vec2f(at * 5, (height - tangent) * (90 + 50 * k));
-        const facing = fbm(relief + d.vec2f(relief.y * 0.35, 0));
+        const relief = d.vec2f(at * 5, tangent * (34 + 30 * k));
+        const facing = fbm(relief + d.vec2f(relief.y * 0.8, 0));
         const level = d.vec3f(look.x, 0, look.z);
         const side = d.vec3f(-look.z, 0, look.x);
         const normal = std.normalize(-level * 0.55 + side * (facing * 1.7) + d.vec3f(0, 0.75, 0));
@@ -378,7 +378,7 @@ export function createWorld(
       // The window's light on the grass
       const pool = p - d.vec3f(HOUSE_AT.x - 0.75, HOUSE_AT.y + 0.7, HOUSE_AT.z + 1.2);
       const spread = std.max(std.dot(std.normalize(pool), std.normalize(d.vec3f(-0.15, -0.45, 1))), 0);
-      glow = lamp * albedo * (std.pow(spread, 3) * 7 / (0.5 + std.dot(pool, pool)));
+      glow = lamp * albedo * (std.pow(spread, 3) * 4.5 / (0.5 + std.dot(pool, pool)));
     } else if (kind === WALL) {
       const q = homeward(p);
       const boards = std.smoothstep(0.02, 0.05, std.abs(std.fract(q.y * 4.2) - 0.5));
@@ -409,7 +409,9 @@ export function createWorld(
       albedo = d.vec3f(0.12, 0.075, 0.05);
     } else if (kind === LEAF) {
       const tint = perlin2d.sample(p.xy * 2.7 + p.z) * 0.5 + 0.5;
-      albedo = std.mix(d.vec3f(0.07, 0.13, 0.02), d.vec3f(0.24, 0.2, 0.035), tint);
+      const leaf = perlin2d.sample(p.xy * 19 + p.z * 13) + perlin2d.sample(p.zy * 23 + p.x * 9);
+      albedo = std.mix(d.vec3f(0.06, 0.115, 0.018), d.vec3f(0.25, 0.21, 0.035), std.saturate(tint + leaf * 0.5));
+      normal = std.normalize(normal + d.vec3f(leaf, -leaf * 0.5, leaf * 0.6) * 0.9);
       through = 0.8;
     } else if (kind === JUMPER) {
       albedo = d.vec3f(0.72, 0.075, 0.045);
@@ -417,6 +419,9 @@ export function createWorld(
       albedo = d.vec3f(0.6, 0.36, 0.24);
     }
 
+    // Eyes lose colour in the dark, and blue last
+    const dark = std.smoothstep(6, 12, std.log2(world.$.exposure)) * 0.75;
+    albedo = std.mix(albedo, d.vec3f(0.7, 0.95, 1.35) * std.dot(albedo, d.vec3f(0.25, 0.6, 0.15)), dark);
     const facing = std.dot(normal, sun);
     const shadow = sunShadow(p + normal * LIFT, sun);
     // Leaves and grass let the light through from behind
@@ -464,10 +469,10 @@ export function createWorld(
       result = std.mix(result, halves * (sky * 1.4 + light * 0.35), std.smoothstep(0.03, -0.03, cloth));
     }
     const flight = world.$.birds;
-    if (flight >= 0 && std.abs(view.y - 0.47) < 0.3) {
+    if (flight >= 0 && std.abs(view.y - 0.55) < 0.32) {
       let wings = d.f32(1);
-      const drawn = std.smoothstep(0.9, 2, flight) * std.smoothstep(4.6, 3.6, flight);
-      const middle = d.vec2f(std.mix(1.15, -1.05, std.saturate(flight / 5.6)) * 1.35, 0.47);
+      const drawn = std.smoothstep(0.6, 1.7, flight) * std.smoothstep(4.7, 3.8, flight);
+      const middle = d.vec2f(std.mix(1.15, -1.05, std.saturate(flight / 5.6)) * 1.35, 0.55);
       for (let i = d.u32(0); i < FLOCK.length; i++) {
         const k = d.f32(i);
         const loose = d.vec2f(std.sin(k * 12.9 + now * 0.5) * 0.42, std.cos(k * 7.7 - now * 0.7) * 0.17);
@@ -475,7 +480,7 @@ export function createWorld(
         const q = view - middle - std.mix(loose, place, drawn);
         const flap = std.sin(now * 13 + k * 2.4) * 0.5 + 0.15;
         const span = std.abs(q.x);
-        const bird = std.max(std.abs(q.y - span * flap) - 0.0052 * (1 - span / 0.022), span - 0.021);
+        const bird = std.max(std.abs(q.y - span * flap) - 0.0066 * (1 - span / 0.025), span - 0.024);
         wings = std.min(wings, bird);
       }
       result = std.mix(result, sky * 0.05, std.smoothstep(0.0012, -0.0012, wings));
@@ -518,7 +523,7 @@ export function createWorld(
     let t = d.f32(1.8);
     let kind = d.f32(-1);
     // Only the near hill and what stands on it reach this high
-    if (ray.y < 0.5) {
+    if (ray.y < 0.66) {
       for (let i = d.u32(0); i < STEPS; i++) {
         const hit = sceneAt(EYE + ray * t);
         if (hit.distance < 0.0012 * t) {
@@ -531,14 +536,13 @@ export function createWorld(
         }
       }
     }
+    const view = d.vec2f(azimuth, std.mix(TOP, BOTTOM, uv.y));
     let color = d.vec3f();
     if (kind >= 0) {
       color = near(ray, t, kind, sun, light);
     } else {
-      color = beyond(ray, azimuth, sun, light, stars);
+      color = flown(beyond(ray, azimuth, sun, light, stars), view, light);
     }
-    const view = d.vec2f(azimuth, std.mix(TOP, BOTTOM, uv.y));
-    color = flown(color, view, light);
     color = curtains(color, uv, ray);
     return d.vec4f(std.min(color * exposure, d.vec3f(60)), 1);
   });

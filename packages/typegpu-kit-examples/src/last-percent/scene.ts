@@ -29,9 +29,9 @@ const LEVELS = 10;
 /** Metres above the sea of the eye inside. */
 const EYE_HEIGHT = 60;
 /** The room's camera: how far back it stands and how much it must see to each side and up. */
-const CAMERA = { near: 9, far: 14.5, height: 1.72, target: 1.36, wide: 3.85, narrow: 3.2, tall: 2.4 };
+const CAMERA = { near: 9, far: 14.5, height: 1.72, target: 1.36, wide: 4.02, narrow: 3.42, tall: 2.45 };
 /** Stops the camera's exposure adapts by a second, relative to what is left, and its most lag. */
-const ADAPT = { rate: 2.6, most: 2.1 };
+const ADAPT = { brighten: 6, darken: 2.4, most: 2.1 };
 /** Averages what the room is lit by, less the sun's disc, whose beam the room adds itself. */
 const softened: mipmaps.Combine = (a, b, c, e) => {
   'use gpu';
@@ -177,7 +177,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       audio.follow(values.sound, charge, since, empty);
 
       const goal = exposureOf(charge);
-      exposure = clamp(goal + (exposure - goal) * Math.exp(-ADAPT.rate * dt), goal - ADAPT.most, goal + ADAPT.most);
+      exposure = clamp(goal + (exposure - goal) * Math.exp(-(goal > exposure ? ADAPT.brighten : ADAPT.darken) * dt), goal - ADAPT.most, goal + ADAPT.most);
       const gain = 2 ** exposure;
       curtain += ((values['low power'] ? 1 : 0) - curtain) * (1 - Math.exp(-3.2 * dt));
       const leaning = life.inside > 0 && (empty > 0.9 || story.coming) ? 1 : 0;
@@ -188,7 +188,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
         empty > 0.7 ? 0.62 + 0.38 * Math.sin(time * 23) * Math.sin(time * 7.1 + Math.sin(time * 3)) : 1;
       const lamp = smooth(10, 6.5, charge) * falter * smooth(1.4, 0.5, story.plugged ? since : 0);
       // The warning: a flock that takes off as the charge runs through 20%
-      if (charge < 20.5 && last >= 20.5 && birds < 0) birds = 0;
+      if (charge < 29 && last >= 29 && birds < 0) birds = 0;
       else if (birds >= 0) birds = birds > 5.6 || charge > 40 ? -1 : birds + dt;
       last = charge;
       world.world.write({
@@ -231,11 +231,11 @@ export async function createScene(root: Scope, surface: Surface, options: Option
         sunlight: d.vec3f(light[0]! * beam, light[1]! * beam, light[2]! * beam),
         charge: along,
         pipe: d.vec3f(
-          light[0]! * 0.22 + EMBER[0] * ember,
-          light[1]! * 0.22 + EMBER[1] * ember,
-          light[2]! * 0.22 + EMBER[2] * ember,
+          light[0]! * 0.15 + EMBER[0] * ember,
+          light[1]! * 0.15 + EMBER[1] * ember,
+          light[2]! * 0.15 + EMBER[2] * ember,
         ),
-        number: d.vec3f(-3.2, 3.86, 1.4),
+        number: d.vec3f(-3.28, 3.86 + upright * 0.62, 1.4 + upright * 0.62),
         charging: story.plugged ? smooth(100, 92, charge) : 0,
         pixel: (2 * lens[0] * eye[2]) / surface.width,
         time,

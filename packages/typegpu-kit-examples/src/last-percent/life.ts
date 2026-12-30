@@ -13,13 +13,13 @@ export const hillAt = (x: number, z: number) => {
 };
 
 /** The house, its door and the tree with the swing, in metres from the eye. */
-export const HOUSE = [3.0, -8.3] as const;
-export const DOOR = [3.75, -6.9] as const;
+export const HOUSE = [3.0, -8.5] as const;
+export const DOOR = [3.7, -7.25] as const;
 export const TREE = [-1.35, -7.9] as const;
 export const SWING = { x: -2.65, z: -7.55, height: 3.15, rope: 2.35 } as const;
-const MEADOW = [0.75, -6.6] as const;
-const LOOKOUT = [0.35, -7.0] as const;
-const JUMP = [1.35, -6.3] as const;
+const MEADOW = [0.6, -7.1] as const;
+const LOOKOUT = [0.25, -7.2] as const;
+const JUMP = [0.7, -6.9] as const;
 
 /** Hip, chest, head, two hands and two feet, each a point and a radius. */
 export const JOINTS = 7;
@@ -68,7 +68,7 @@ export function createLife() {
     },
 
     update(now: number, dt: number, charge: number, since: number) {
-      const dawning = since < 6.5;
+      const dawning = since < 4.6;
       let doing: Doing = 'swing';
       if (dawning) doing = 'cheer';
       else if (charge > 72) doing = 'kite';
