@@ -37,7 +37,17 @@ const face = (
   white = WHITE,
   lip = INK,
 ) =>
-  Face({ eye: d.vec2f(...eye), radius, pupil, droop, mouth: d.vec2f(...mouth), smile, white, lid: hex(lid), lip });
+  Face({
+    eye: d.vec2f(...eye),
+    radius,
+    pupil,
+    droop,
+    mouth: d.vec2f(...mouth),
+    smile,
+    white,
+    lid: hex(lid),
+    lip,
+  });
 
 /** In the order of `ANIMALS`. */
 const FACES = tgpu.const(d.arrayOf(Face, ANIMALS.length), [
@@ -76,8 +86,6 @@ export const Notice = d.struct({
   seconds: d.f32,
   /** Rows of posts pulled out since the start. */
   rows: d.i32,
-  /** Posts that arrived with the last pull, as rows from the top. */
-  brought: d.i32,
   /** 0 for faces that take no notice. */
   react: d.f32,
 });
@@ -111,7 +119,11 @@ export function createFaces(root: TgpuRoot, cloth: Cloth) {
     const step = plan.$.spacing;
     const last = d.vec2f(plan.$.size) - 4;
     const cell = d.vec2u(
-      std.clamp(d.vec2f((print.x + plan.$.reach) / step, (print.y + plan.$.rolled) / step), d.vec2f(3), last),
+      std.clamp(
+        d.vec2f((print.x + plan.$.reach) / step, (print.y + plan.$.rolled) / step),
+        d.vec2f(3),
+        last,
+      ),
     );
     const at = cloth.at(cell.x, cell.y);
     const across = cloth.at(cell.x + 3, cell.y) - cloth.at(cell.x - 3, cell.y);
@@ -153,20 +165,32 @@ export function createFaces(root: TgpuRoot, cloth: Cloth) {
       const off = notice.$.at - (left.at + right.at) / 2;
       const near = std.exp(-std.dot(off, off) * 2.2);
 
-      const wide = std.saturate(std.max((tug - 1.12) * 3.2, (speed - 1.2) * 0.35) + near * notice.$.drawn * 0.5);
+      const wide = std.saturate(
+        std.max((tug - 1.12) * 3.2, (speed - 1.2) * 0.35) + near * notice.$.drawn * 0.5,
+      );
       const quick = 1 - std.exp(-dt * std.select(d.f32(1.4), d.f32(16), wide > old.alarm));
       const giddy = std.saturate((speed - 3.2) * 0.4);
-      const bulge = std.clamp((d.vec2f(left.stretch, right.stretch) - 1.06) * 1.5, d.vec2f(), d.vec2f(1));
-      const way = off.xy / (0.35 + std.length(off.xy)) * notice.$.drawn;
-      const idle = d.vec2f(
-        std.sin(notice.$.seconds * 0.7 + d.f32(which) * 2.1),
-        std.sin(notice.$.seconds * 0.43 + d.f32(which) * 1.3) * 0.5,
-      ) * (0.45 * (1 - notice.$.drawn));
+      const bulge = std.clamp(
+        (d.vec2f(left.stretch, right.stretch) - 1.06) * 1.5,
+        d.vec2f(),
+        d.vec2f(1),
+      );
+      const way = (off.xy / (0.35 + std.length(off.xy))) * notice.$.drawn;
+      const idle =
+        d.vec2f(
+          std.sin(notice.$.seconds * 0.7 + d.f32(which) * 2.1),
+          std.sin(notice.$.seconds * 0.43 + d.f32(which) * 1.3) * 0.5,
+        ) *
+        (0.45 * (1 - notice.$.drawn));
       felt.$[index] = Mood({
         bulge: std.mix(old.bulge, bulge * notice.$.react, 1 - std.exp(-dt * 20)),
         alarm: std.mix(old.alarm, wide * notice.$.react, quick),
         dizzy: std.max(old.dizzy - dt * 0.45, giddy * notice.$.react),
-        gaze: std.mix(old.gaze, std.round(way * 6) / 6 + std.round(idle * 3) / 3, 1 - std.exp(-dt * 22)),
+        gaze: std.mix(
+          old.gaze,
+          std.round(way * 6) / 6 + std.round(idle * 3) / 3,
+          1 - std.exp(-dt * 22),
+        ),
       });
     }),
   });
@@ -193,10 +217,16 @@ export function createFaces(root: TgpuRoot, cloth: Cloth) {
     const pupil = q - mood.gaze * std.max(radius - shrink - 0.01, 0);
     const steady = std.length(pupil) - shrink;
     // Dizzy eyes turn to spirals
-    const arm = std.fract((round / radius) * 2.4 - std.atan2(q.y, q.x * side) / 6.2832 - notice.$.seconds * 1.6);
+    const arm = std.fract(
+      (round / radius) * 2.4 - std.atan2(q.y, q.x * side) / 6.2832 - notice.$.seconds * 1.6,
+    );
     const spiral = (std.abs(arm - 0.5) - 0.23) * (radius / 2.4);
     const giddy = std.smoothstep(0.25, 0.4, mood.dizzy);
-    ball = std.mix(ball, INK, std.mix(std.saturate(0.5 - steady / pixel), std.saturate(0.5 - spiral / pixel), giddy));
+    ball = std.mix(
+      ball,
+      INK,
+      std.mix(std.saturate(0.5 - steady / pixel), std.saturate(0.5 - spiral / pixel), giddy),
+    );
     const glint = std.length(pupil - d.vec2f(-0.3, 0.34) * shrink) - shrink * 0.26;
     ball = std.mix(ball, WHITE, std.saturate(0.5 - glint / pixel) * (1 - giddy));
 
@@ -205,6 +235,9 @@ export function createFaces(root: TgpuRoot, cloth: Cloth) {
     const open = 1 - looks.droop * (1 - std.saturate(mood.alarm * 1.6));
     const lid = std.mix(open, d.f32(-1.1), blink) * radius + 0.004;
     ball = std.mix(ball, looks.lid, std.saturate(0.5 + (q.y + q.x * side * 0.12 - lid) / pixel));
+    // Shut, the lids meet in a line
+    const lashes = std.abs(q.y + (0.32 - (0.45 * q.x * q.x) / (radius * radius)) * radius) - 0.011;
+    ball = std.mix(ball, INK, std.saturate(0.5 - lashes / pixel) * std.step(0.9, blink));
     color = std.mix(color, ball, std.saturate(0.5 - eye / pixel));
 
     if (looks.mouth.y > 0) {
@@ -214,12 +247,17 @@ export function createFaces(root: TgpuRoot, cloth: Cloth) {
       const curve = looks.smile * wide * 0.5 * ((m.x * m.x) / (wide * wide) - 0.4);
       const along = std.max(std.abs(m.x) - wide, 0);
       const shut = std.length(d.vec2f(along, m.y - curve)) - 0.015;
-      const oval = d.vec2f(std.mix(wide, std.clamp(wide, 0.09, 0.16), 0.8), 0.17) * std.max(gape, 0.05);
+      const oval =
+        d.vec2f(std.mix(wide, std.clamp(wide, 0.09, 0.16), 0.8), 0.17) * std.max(gape, 0.05);
       const scaled = std.length((m + d.vec2f(0, 0.05 * gape)) / oval);
       const agape = (scaled - 1) * std.min(oval.x, oval.y);
       color = std.mix(color, looks.lip, std.saturate(0.5 - shut / pixel) * (1 - gape));
       const tongue = std.length((m + d.vec2f(0, 0.05 * gape + oval.y * 0.75)) / oval) - 0.72;
-      const inside = std.mix(hex('#5a0f22'), hex('#ff6b81'), std.saturate(0.5 - (tongue * oval.y) / pixel));
+      const inside = std.mix(
+        hex('#5a0f22'),
+        hex('#ff6b81'),
+        std.saturate(0.5 - (tongue * oval.y) / pixel),
+      );
       color = std.mix(color, inside, std.saturate(0.5 - agape / pixel) * std.saturate(gape * 8));
     }
     return color;

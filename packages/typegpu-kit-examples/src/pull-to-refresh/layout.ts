@@ -8,8 +8,8 @@ export const MOST_COLUMNS = 5;
 
 /** World units the app bar is tall; the view is 2 units tall at the cloth. */
 const BAR = 0.17;
-/** The cloth past the view's sides, as a share of its width, and below it in units. */
-const SIDES = 1.05;
+/** World units the cloth goes on past the view's sides and below it. */
+const BESIDE = 0.08;
 const BELOW = 0.22;
 /** Space between posts, on wide and narrow views, and the width a column of posts aims at. */
 const GAP = { wide: 0.06, narrow: 0.045 };
@@ -44,6 +44,35 @@ export const Layout = d.struct({
 });
 export type Layout = d.Infer<typeof Layout>;
 
+/** What the frame does to the cloth, eased across the frame's substeps. */
+export const Rig = d.struct({
+  /** Where the finger was and is, and its hold from 0 to 1. */
+  handFrom: d.vec3f,
+  hold: d.f32,
+  handTo: d.vec3f,
+  /** Substeps this frame runs. */
+  substeps: d.f32,
+  /** A push on the cloth: its middle, speed and radius. */
+  poke: d.vec4f,
+  /** Length pulled off the roll beyond the rest, before and after the frame. */
+  fedFrom: d.f32,
+  fedTo: d.f32,
+  /** Counts frames, so the substep counter starts again. */
+  serial: d.u32,
+  /** Where row 0 lies in the ring of rows. */
+  origin: d.u32,
+  /** Rows from the top to put back on the roll at once, and rows the grip moved down by. */
+  fresh: d.u32,
+  moved: d.f32,
+  /** Pull towards the flat page, per second. */
+  ironing: d.f32,
+  /** Speed of the draught, and seconds since the start. */
+  wind: d.f32,
+  seconds: d.f32,
+  /** Scales how far the knit gives. */
+  give: d.f32,
+});
+
 /** Fits the feed and its cloth to a view `aspect` times as wide as it is tall. */
 export function layoutFor(aspect: number): Layout {
   const half = Math.min(Math.max(aspect, 0.3), 3.2);
@@ -53,7 +82,7 @@ export function layoutFor(aspect: number): Layout {
   const pitch = post * POST.height + gap;
 
   const slot = 1 - BAR;
-  const reach = half * SIDES;
+  const reach = half + BESIDE;
   const hanging = slot + 1 + BELOW;
   const area = reach * 2 * (hanging + pitch);
   const even = Math.max(Math.sqrt(area / (CAPACITY * 0.94)), FINEST, (reach * 2) / (ACROSS - 2));

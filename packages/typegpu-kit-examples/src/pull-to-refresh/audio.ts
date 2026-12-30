@@ -15,7 +15,11 @@ export function createAudio() {
   const open = () => {
     if (context || typeof AudioContext === 'undefined') return;
     context = new AudioContext();
-    const limiter = new DynamicsCompressorNode(context, { threshold: -14, ratio: 12, release: 0.12 });
+    const limiter = new DynamicsCompressorNode(context, {
+      threshold: -14,
+      ratio: 12,
+      release: 0.12,
+    });
     out = new GainNode(context, { gain: on ? 0.7 : 0 });
     out.connect(limiter).connect(context.destination);
 

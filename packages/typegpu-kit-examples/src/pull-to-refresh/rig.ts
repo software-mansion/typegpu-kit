@@ -1,9 +1,8 @@
 import { ANIMALS } from './animals.ts';
-import { ACROSS, type Layout } from './layout.ts';
+import type { Layout } from './layout.ts';
 import { STEP, type Cloth } from './cloth.ts';
-
-/** Hooks the page hangs from. */
-export const HOOKS = 13;
+import type { Grip } from './grip.ts';
+import { createHooks } from './hooks.ts';
 
 /** The finger lifts the cloth it holds towards the eye, more the farther it pulls. */
 const LIFT = { least: 0.1, most: 0.5, over: 0.9 };
@@ -22,15 +21,23 @@ const YANK = { speed: 3.2, spin: 9, friction: 1.15, rows: 9 };
 /** Sideways pull that starts to take hooks off, as a share of the page's width, and all it takes. */
 const SIDEWAYS = { from: 0.2, over: 0.42, share: 0.72 };
 /** Rows of posts, or height of the finger, past which every hook gives. */
-const TOO_FAR = { rows: 1.35, height: -0.72, least: 0.75 };
+const TOO_FAR = { rows: 1.35, height: -0.74, least: 0.5 };
 /** Seconds between hooks as they give, as they all give and the last one holds on, and as they are hooked back up. */
 const PACE = { pop: 0.055, off: 0.03, last: 0.32, zip: 0.05 };
 /** Seconds the page takes to fall out of view, the wall to load, and the pull of a fresh page. */
-const GONE = { fall: 1.05, load: 0.75, gravity: 26 };
+const GONE = { fall: 0.7, load: 0.35, gravity: 26, most: 4.8, whip: 2.2, breath: 2.2 };
 /** Seconds after the last touch from which the page is ironed flat, and how hard. */
 const IRON = { after: 1.1, over: 1.6, most: 5 };
 
-export type Mode = 'calm' | 'held' | 'winding' | 'spinning' | 'hanging' | 'fallen' | 'loading' | 'fresh';
+export type Mode =
+  | 'calm'
+  | 'held'
+  | 'winding'
+  | 'spinning'
+  | 'hanging'
+  | 'fallen'
+  | 'loading'
+  | 'fresh';
 export type Happening = 'grab' | 'slip' | 'let go' | 'snap' | 'pop' | 'off' | 'hook' | 'fresh';
 
 /** A point where the pointer's ray crosses depth `z`. */
@@ -40,7 +47,12 @@ const approach = (from: number, to: number, most: number) =>
   from + Math.min(Math.max(to - from, -most), most);
 
 /** The finger, the roll and the hooks: what a pull does to the page, told to the cloth each frame. */
-export function createRig(cloth: Cloth, first: Layout, happen: (what: Happening, how: number) => void) {
+export function createRig(
+  cloth: Cloth,
+  grip: Grip,
+  first: Layout,
+  happen: (what: Happening, how: number) => void,
+) {
   let layout = first;
   let mode: Mode = 'calm';
   let aim: Aim | undefined;
@@ -65,58 +77,23 @@ export function createRig(cloth: Cloth, first: Layout, happen: (what: Happening,
   let serial = 0;
   let since = 10;
   let wait = 0;
-  let clock = 0;
   let pace = 0;
+  let breath = 0;
   let notch = 0;
   let strain = 0;
   let poke: [number, number, number, number] = [0, 0, 0, 0];
-  const attached = Array<boolean>(HOOKS).fill(true);
-
-  const setHook = (hook: number, on: boolean) => {
-    if (attached[hook] === on) return;
-    attached[hook] = on;
-    const across = layout.size.x;
-    for (let column = 0; column < across; column++) {
-      if (Math.floor((column / across) * HOOKS) === hook) cloth.hook(column, on);
-    }
-  };
-  const allHooks = (on: boolean) => {
-    for (let column = 0; column < ACROSS; column++) cloth.hook(column, on);
-    attached.fill(on);
-  };
-  const loose = () => attached.filter((on) => !on).length;
-
-  /** Takes the next hook off or puts it on, from the side that pulls hardest. */
-  const next = (on: boolean, side: number) => {
-    const order = attached.map((_, hook) => hook);
-    if (side > 0 !== on) order.reverse();
-    // Off from the side the finger leaves; on from the side that still hangs
-    const hook = order.reverse().find((k) => attached[k] !== on);
-    if (hook === undefined) return false;
-    setHook(hook, on);
-    happen(on ? 'hook' : 'pop', hook / HOOKS);
-    return true;
-  };
+  const hooks = createHooks(cloth, happen);
   let side = 1;
   /** Whether every hook is giving, which no longer stops. */
   let giving = false;
 
-  /** Takes off the hook farthest from the finger, until the last one, above it, lets go too. */
+  /** Takes the hooks off, farthest from the finger first, until the last one lets go too. */
   const give = (dt: number) => {
     pace -= dt;
     if (!giving || pace > 0) return;
-    const finger = ((hand[0] / layout.reach + 1) / 2) * HOOKS;
-    let farthest = -1;
-    for (let hook = 0; hook < HOOKS; hook++) {
-      if (!attached[hook]) continue;
-      if (farthest < 0 || Math.abs(hook + 0.5 - finger) > Math.abs(farthest + 0.5 - finger)) {
-        farthest = hook;
-      }
-    }
-    setHook(farthest, false);
-    happen('pop', farthest / HOOKS);
-    pace = loose() === HOOKS - 1 ? PACE.last : PACE.off;
-    if (loose() < HOOKS) return;
+    hooks.give((hand[0] / layout.reach + 1) / 2, layout.size.x);
+    pace = hooks.last ? PACE.last : PACE.off;
+    if (hooks.loose < 1) return;
     giving = false;
     happen('off', 1);
     if (mode !== 'held') mode = 'fallen';
@@ -125,7 +102,7 @@ export function createRig(cloth: Cloth, first: Layout, happen: (what: Happening,
 
   /** Drops whole rows of posts off the page's lower edge, which leaves room on the roll. */
   const turnOver = () => {
-    while (fed >= layout.pitch && loose() === 0) {
+    while (fed >= layout.pitch && hooks.loose === 0) {
       fed -= layout.pitch;
       fedFrom -= layout.pitch;
       goal -= layout.pitch;
@@ -145,10 +122,10 @@ export function createRig(cloth: Cloth, first: Layout, happen: (what: Happening,
     aim = undefined;
     since = 0;
     if (mode !== 'held') return;
-    if (loose() === HOOKS) {
+    if (hooks.loose === 1) {
       mode = 'fallen';
       wait = 0;
-    } else if (loose() > 0 || giving) {
+    } else if (hooks.loose > 0 || giving) {
       mode = 'hanging';
       if (!giving) pace = 0.35;
     } else if (speed > YANK.speed && fed > 0) {
@@ -184,7 +161,7 @@ export function createRig(cloth: Cloth, first: Layout, happen: (what: Happening,
     const aside = (hand[0] - start[0]) * 0.35;
     const span = Math.hypot(layout.slot - hand[1], hand[2], aside);
     strain = Math.max(0, span / (length + fed) - 1);
-    if (loose() === 0) {
+    if (hooks.loose === 0) {
       const slip = Math.min(Math.max(0, strain - SLIP.strain) * SLIP.rate, SLIP.most);
       fed += slip * (length + fed) * dt;
       const click = Math.floor(pulled() * NOTCHES);
@@ -192,17 +169,18 @@ export function createRig(cloth: Cloth, first: Layout, happen: (what: Happening,
       notch = click;
     }
 
-    const sideways = (Math.abs(hand[0] - start[0]) - SIDEWAYS.from * layout.half * 2) /
+    const sideways =
+      (Math.abs(hand[0] - start[0]) - SIDEWAYS.from * layout.half * 2) /
       (SIDEWAYS.over * layout.half * 2);
     const mostly = Math.abs(hand[0] - start[0]) > Math.abs(hand[1] - start[1]) * 0.9;
     const share = pulled();
     const far = share > TOO_FAR.rows || (hand[1] < TOO_FAR.height && share > TOO_FAR.least);
-    if (far && loose() < HOOKS) giving = true;
+    if (far && hooks.loose < 1) giving = true;
     give(dt);
     if (!giving && mostly && sideways > 0 && pace <= 0) {
       side = Math.sign(hand[0] - start[0]);
-      if (loose() < Math.min(sideways, 1) * SIDEWAYS.share * HOOKS) {
-        next(false, side);
+      if (hooks.loose < Math.min(sideways, 1) * SIDEWAYS.share) {
+        hooks.pop(side, layout.size.x);
         pace = PACE.pop;
       }
     }
@@ -242,7 +220,7 @@ export function createRig(cloth: Cloth, first: Layout, happen: (what: Happening,
       give(dt);
       if (!giving && pace <= 0) {
         pace = PACE.zip;
-        if (!next(true, side)) {
+        if (!hooks.zip(side, layout.size.x)) {
           mode = 'winding';
           goal = Math.round(fed / layout.pitch) * layout.pitch;
           spin = 0;
@@ -261,10 +239,10 @@ export function createRig(cloth: Cloth, first: Layout, happen: (what: Happening,
       wait += dt;
       since = 0;
       if (wait > GONE.load) {
-        allHooks(true);
+        hooks.reset();
         // Rows come round every so many posts, so the page opens as it began
         rows = (Math.floor(rows / ANIMALS.length) + 1) * ANIMALS.length;
-        fed = -(layout.size.y * layout.spacing);
+        fed = layout.rolled - layout.size.y * layout.spacing;
         fedFrom = fed;
         goal = 0;
         spin = 0;
@@ -274,12 +252,12 @@ export function createRig(cloth: Cloth, first: Layout, happen: (what: Happening,
       }
     } else if (mode === 'fresh') {
       since = 0;
-      spin += GONE.gravity * dt;
+      spin = Math.min(spin + GONE.gravity * dt, GONE.most);
       fed += spin * dt;
       if (fed >= 0) {
         // Caught at speed, the page overshoots and whips
         goal = 0;
-        spin = Math.min(spin, 7);
+        spin = GONE.whip;
         fed = 0;
         mode = 'winding';
         happen('snap', 1);
@@ -295,9 +273,9 @@ export function createRig(cloth: Cloth, first: Layout, happen: (what: Happening,
     get rows() {
       return rows;
     },
-    /** Rows of posts the last pull brought. */
+    /** Rows of posts the last pull brought, or is bringing. */
     get brought() {
-      return brought;
+      return brought + (mode === 'winding' ? Math.round(goal / layout.pitch) : 0);
     },
     /** Whether the hooks are giving for good. */
     get giving() {
@@ -317,7 +295,7 @@ export function createRig(cloth: Cloth, first: Layout, happen: (what: Happening,
       return pulled();
     },
     get loose() {
-      return loose() / HOOKS;
+      return hooks.loose;
     },
     /** Seconds since the page was last touched or moved. */
     get since() {
@@ -338,7 +316,7 @@ export function createRig(cloth: Cloth, first: Layout, happen: (what: Happening,
       notch = Math.floor(pulled() * NOTCHES);
       length = Math.max(layout.slot - y - fed, 0.06);
       mode = 'held';
-      cloth.grab(eye);
+      grip.grab(eye);
       happen('grab', 0);
     },
     drag(at: Aim) {
@@ -352,7 +330,7 @@ export function createRig(cloth: Cloth, first: Layout, happen: (what: Happening,
     },
     fit(next: Layout) {
       layout = next;
-      allHooks(true);
+      hooks.reset();
       aim = undefined;
       mode = 'calm';
       giving = false;
@@ -360,15 +338,15 @@ export function createRig(cloth: Cloth, first: Layout, happen: (what: Happening,
       origin = 0;
     },
     /** Advances `steps` steps of the clock and tells the cloth. */
-    update(steps: number, seconds: number, { wind, give }: { wind: number; give: number }) {
+    update(steps: number, seconds: number, { wind, stretch }: { wind: number; stretch: number }) {
       if (steps === 0) return;
       const dt = steps * STEP;
       const was = rows;
       run(dt);
       if (mode === 'calm' && since > 3) brought = 0;
-      brought += rows - was;
+      brought = mode === 'fresh' ? 2 : brought + rows - was;
       since += dt;
-      clock += dt;
+      breath = mode === 'fresh' ? GONE.breath : breath * Math.exp(-dt * 2);
       const ironing =
         mode === 'calm' || mode === 'winding'
           ? IRON.most * Math.min(Math.max(since - IRON.after, 0) / IRON.over, 1) ** 2
@@ -386,9 +364,10 @@ export function createRig(cloth: Cloth, first: Layout, happen: (what: Happening,
         fresh,
         moved,
         ironing: wind > 0 ? ironing * 0.25 : ironing,
-        wind,
+        // A fresh page comes down on a breath of air, which shapes its whip
+        wind: wind + breath,
         seconds,
-        give,
+        give: stretch,
       });
       from = [...hand];
       fedFrom = fed;

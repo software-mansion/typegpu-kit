@@ -20,6 +20,7 @@ import { createCards } from './cards.ts';
 import { createCloth, STEP } from './cloth.ts';
 import { createFabric, SUN } from './fabric.ts';
 import { createFaces } from './faces.ts';
+import { createGrip } from './grip.ts';
 import { createLayers } from './layers.ts';
 import { layoutFor } from './layout.ts';
 import { createPage } from './page.ts';
@@ -82,6 +83,7 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
 
   const sans = text.font(root, font);
   const cloth = createCloth(root, layout);
+  const grip = createGrip(root, cloth);
   const layers = createLayers(root, cloth);
   const page = createPage(root, cloth, layout);
   const cards = createCards(root, sans);
@@ -120,7 +122,7 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
     else if (what === 'off') audio.play('fall');
     else if (what !== 'grab') audio.play('snap', what === 'let go' ? how * 0.8 : how);
   };
-  const rig = createRig(cloth, layout, happen);
+  const rig = createRig(cloth, grip, layout, happen);
   const show = createShow();
   const sim = clock.fixedStep({ step: STEP, maxSteps: 4 });
 
@@ -202,12 +204,14 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
     const came = rig.brought * layout.columns;
     if (rig.mode === 'loading' || rig.mode === 'fallen') return 'Loading…';
     if (rig.giving) return 'Too far. TOO FAR.';
+    if (rig.loose === 1) return 'Oh no.';
     if (rig.mode === 'fresh') return 'Unrolling a spare';
     if (rig.loose > 0) return rig.mode === 'hanging' ? 'Hooking it back up' : 'Down. Not sideways.';
     if (rig.mode === 'held') {
       if (rig.share > 1.05) return 'Easy now…';
       return rig.share < 0.3 ? 'Pull a little more' : 'Let go!';
     }
+    if (rig.mode === 'spinning') return 'Wheeeee';
     if (came > 0) return `${came} new ${came === 1 ? 'face' : 'faces'}`;
     return rig.since < 2.5 && rig.since > 0 && alone < 3 ? 'Nothing new' : 'Pull to refresh';
   };
@@ -252,7 +256,7 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
       }
 
       const steps = sim.update(dt);
-      rig.update(steps, sim.time, { wind: values.draught, give: values.stretch });
+      rig.update(steps, sim.time, { wind: values.draught, stretch: values.stretch });
       audio.pull(rig.holding ? rig.strain : 0);
 
       const off = rig.mode === 'calm' ? 0 : 1;
@@ -272,7 +276,6 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
         dt,
         seconds: sim.time,
         rows: rig.rows,
-        brought: rig.brought,
         react: values.faces ? 1 : 0,
       });
       const full = rig.mode === 'loading' || rig.mode === 'fallen' ? 0.3 : Math.min(rig.share, 1);
@@ -280,12 +283,14 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
       stage.bar.write({
         turn: rig.mode === 'loading' || rig.mode === 'fallen' ? sim.time * 1.6 : rig.share * 0.4,
         full,
-        gaze: hover || rig.holding ? [Math.max(-1, Math.min(1, at[0] + layout.half)), -0.8] : [0, 0],
+        gaze:
+          hover || rig.holding ? [Math.max(-1, Math.min(1, at[0] + layout.half)), -0.8] : [0, 0],
         finger: rig.holding ? [hx, hy, hz + 0.03, shown] : [...looking(0.03), shown],
         loading: rig.mode === 'loading' || rig.mode === 'fallen' ? 1 : 0,
       });
 
       const compute = frame.encoder.beginComputePass();
+      grip.record(compute, layout);
       cloth.record(compute, steps, rig.mode === 'calm' && rig.since > 3 ? undefined : layers.part);
       page.measure(compute, layout);
       faces.feel(compute);

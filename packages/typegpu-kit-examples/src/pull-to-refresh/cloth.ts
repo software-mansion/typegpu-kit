@@ -1,5 +1,6 @@
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import { ACROSS, CAPACITY, Layout } from './layout.ts';
+import { ACROSS, CAPACITY, Layout, Rig } from './layout.ts';
+import { GIVE, HOLDS, Link, LINKS, LONGEST } from './links.ts';
 
 /** Seconds a step of the clock takes, and the solver's substeps in one, an even number. */
 export const STEP = 1 / 120;
@@ -10,8 +11,6 @@ const GROUP = 8;
 
 /** World units per second squared. */
 const GRAVITY = 7.5;
-/** How far a link gives per unit of force on it: jersey, which its own weight stretches 4%. */
-const GIVE = 6e-7;
 /** Strain past which the knit locks, and where it no longer gives at all. */
 const LOCK = { from: 0.45, to: 0.95 };
 /** Air drag along the cloth's normal and along its threads, per second. */
@@ -21,41 +20,12 @@ const HAUL = 11;
 /** Depth of the wall behind the page, and how far the cloth stays off it. */
 export const WALL = -0.42;
 const SKIN = 0.012;
-/** Depth of the app bar's front, and of cloth that climbs in front of it. */
+/** Depth of the app bar's front, which cloth passes behind or climbs in front of. */
 export const BAR_FRONT = 0.06;
 /** Cloth on the roll waits this far up behind the bar's edge. */
 const TUCK = 0.05;
 /** World units round the finger that it holds. */
 export const GRIP = 0.15;
-
-/** What the frame does to the cloth, eased across the frame's substeps. */
-export const Rig = d.struct({
-  /** Where the finger was and is, and its hold from 0 to 1. */
-  handFrom: d.vec3f,
-  hold: d.f32,
-  handTo: d.vec3f,
-  /** Substeps this frame runs. */
-  substeps: d.f32,
-  /** A push on the cloth: its middle, speed and radius. */
-  poke: d.vec4f,
-  /** Length pulled off the roll beyond the rest, before and after the frame. */
-  fedFrom: d.f32,
-  fedTo: d.f32,
-  /** Counts frames, so the substep counter starts again. */
-  serial: d.u32,
-  /** Where row 0 lies in the ring of rows. */
-  origin: d.u32,
-  /** Rows from the top to put back on the roll at once, and rows the grip moved down by. */
-  fresh: d.u32,
-  moved: d.f32,
-  /** Pull towards the flat page, per second. */
-  ironing: d.f32,
-  /** Speed of the draught, and seconds since the start. */
-  wind: d.f32,
-  seconds: d.f32,
-  /** Scales how far the knit gives. */
-  give: d.f32,
-});
 
 const Live = d.struct({
   hand: d.vec3f,
@@ -65,44 +35,6 @@ const Live = d.struct({
   serial: d.u32,
   tick: d.u32,
 });
-
-/** A family of links: every particle and the one `reach` away, in two passes that share none. */
-const Link = d.struct({
-  reach: d.vec2i,
-  /** Which of the two passes. */
-  odd: d.u32,
-  /** 0 holds the length both ways, 1 only when stretched, 2 only when squeezed. */
-  holds: d.u32,
-  give: d.f32,
-});
-
-const HOLDS = { always: 0, stretched: 1, squeezed: 2 };
-
-/** Particles the longest link spans. */
-const LONGEST = 16;
-
-const LINKS = [
-  // Long links carry the pull across the page in one pass, short ones shape the folds
-  ...[LONGEST, 4].flatMap((stride) => [
-    { reach: [0, stride], holds: HOLDS.stretched, give: 3 * stride * stride },
-    { reach: [stride, 0], holds: HOLDS.stretched, give: 3 * stride * stride },
-  ]),
-  { reach: [2, 0], holds: HOLDS.squeezed, give: 22 },
-  { reach: [0, 2], holds: HOLDS.squeezed, give: 22 },
-  { reach: [2, 2], holds: HOLDS.squeezed, give: 30 },
-  { reach: [2, -2], holds: HOLDS.squeezed, give: 30 },
-  { reach: [1, 1], holds: HOLDS.always, give: 14 },
-  { reach: [1, -1], holds: HOLDS.always, give: 14 },
-  { reach: [0, 1], holds: HOLDS.always, give: 3 },
-  { reach: [1, 0], holds: HOLDS.always, give: 3 },
-].flatMap(({ reach, holds, give }) =>
-  [0, 1].map((odd) => ({
-    reach: d.vec2i(reach[0]!, reach[1]!),
-    odd,
-    holds,
-    give: give * GIVE,
-  })),
-);
 
 const sheet = tgpu.bindGroupLayout({
   now: { storage: d.arrayOf(d.vec4f), access: 'mutable' },
@@ -142,7 +74,9 @@ export function createCloth(root: TgpuRoot, layout: Layout) {
   const slotOf = (column: number, row: number) => {
     'use gpu';
     const turned = row + rig.$.origin;
-    return std.select(turned, turned - plan.$.size.y, turned >= plan.$.size.y) * plan.$.size.x + column;
+    return (
+      std.select(turned, turned - plan.$.size.y, turned >= plan.$.size.y) * plan.$.size.x + column
+    );
   };
 
   /** The row that lies in a row of the ring. */
@@ -304,7 +238,10 @@ export function createCloth(root: TgpuRoot, layout: Layout) {
       rest /= 1 + sag;
     }
     const error = length - rest;
-    if ((link.holds === 1 && error < 0) || (link.holds === 2 && error > 0)) {
+    if (
+      (link.holds === HOLDS.stretched && error < 0) ||
+      (link.holds === HOLDS.squeezed && error > 0)
+    ) {
       return;
     }
     const locked = std.smoothstep(LOCK.from, LOCK.to, error / rest);
@@ -340,35 +277,14 @@ export function createCloth(root: TgpuRoot, layout: Layout) {
       sheet.$.before[slot] = d.vec4f(std.mix(old, at, d.vec3f(0.35, 0.35, 1)), 0);
     }
     if (at.y > plan.$.slot + 0.03 && at.z < BAR_FRONT + SKIN) {
-      at.z = BAR_FRONT + SKIN;
+      // Into the bar from below, it stops there, and from the front, it stays in front
+      if (at.z < BAR_FRONT * 0.5) {
+        at.y = plan.$.slot + 0.03;
+      } else {
+        at.z = BAR_FRONT + SKIN;
+      }
     }
     sheet.$.now[slot] = d.vec4f(at, 0);
-  });
-
-  /** Takes hold of the particle nearest the finger, seen from the eye. */
-  const nearest = root.createMutable(d.atomic(d.u32), 0xffffffff);
-  const eye = root.createUniform(d.vec4f);
-  const seek = kernel(({ gid }) => {
-    'use gpu';
-    if (gid.x >= plan.$.size.x || gid.y >= plan.$.size.y || woundAt(gid.y, rig.$.fedFrom) > 0) {
-      return;
-    }
-    const off = sheet.$.now[slotOf(gid.x, gid.y)].xyz - eye.$.xyz;
-    const ray = std.normalize(rig.$.handFrom - eye.$.xyz);
-    const along = std.dot(off, ray);
-    // A little depth decides between two layers under the finger
-    const apart = std.length(off - ray * along) / plan.$.spacing + along * 0.8;
-    const rank = d.u32(std.clamp(apart * 90, 0, 65_535));
-    std.atomicMin(nearest.$, (rank << 16) | (gid.y * plan.$.size.x + gid.x));
-  });
-  const take = tgpu.computeFn({ workgroupSize: [1] })(() => {
-    'use gpu';
-    const found = std.atomicLoad(nearest.$) & 0xffff;
-    state.$.grip = d.vec2f(
-      d.f32(found % plan.$.size.x),
-      d.f32(std.intdiv(found, plan.$.size.x)),
-    );
-    std.atomicStore(nearest.$, 0xffffffff);
   });
 
   /** Puts the whole page where it hangs, or what is out of reach onto the roll. */
@@ -388,8 +304,6 @@ export function createCloth(root: TgpuRoot, layout: Layout) {
     predict: root.createComputePipeline({ compute: predict }),
     solve: root.createComputePipeline({ compute: solve }),
     collide: root.createComputePipeline({ compute: collide }),
-    seek: root.createComputePipeline({ compute: seek }),
-    take: root.createComputePipeline({ compute: take }),
     lay: root.createComputePipeline({ compute: lay }),
   };
 
@@ -397,13 +311,13 @@ export function createCloth(root: TgpuRoot, layout: Layout) {
   let shape = layout;
   /** Set to lay the page flat before the next step. */
   let laying = true;
-  let reaching = false;
 
-  const groups = (pairs: boolean) => [
-    // A pass over pairs visits the first of each, padded by half a run of the longest link
-    Math.ceil((shape.size.x + (pairs ? LONGEST : 0)) / GROUP),
-    Math.ceil((shape.size.y + (pairs ? LONGEST : 0)) / GROUP),
-  ] as const;
+  const groups = (pairs: boolean) =>
+    [
+      // A pass over pairs visits the first of each, padded by half a run of the longest link
+      Math.ceil((shape.size.x + (pairs ? LONGEST : 0)) / GROUP),
+      Math.ceil((shape.size.y + (pairs ? LONGEST : 0)) / GROUP),
+    ] as const;
 
   return {
     plan,
@@ -425,11 +339,6 @@ export function createCloth(root: TgpuRoot, layout: Layout) {
     /** Lays the page anew at the next step, as `rig.fedTo` has it. */
     relay() {
       laying = true;
-    },
-    /** Takes hold of the cloth under the finger at `rig.handFrom`, seen from `from`, at the next step. */
-    grab(from: ArrayLike<number>) {
-      eye.write(d.vec4f(from[0]!, from[1]!, from[2]!, 0));
-      reaching = true;
     },
     substepsIn: (steps: number) => steps * SUBSTEPS,
     /** Where a particle is after the steps, for kernels and vertices. */
@@ -455,22 +364,26 @@ export function createCloth(root: TgpuRoot, layout: Layout) {
         kernels.lay.with(pass).with(sheets[0]).dispatchWorkgroups(across, down);
         laying = false;
       }
-      if (reaching) {
-        kernels.seek.with(pass).with(sheets[0]).dispatchWorkgroups(across, down);
-        kernels.take.with(pass).dispatchWorkgroups(1);
-        reaching = false;
-      }
       for (let i = 0; i < steps * SUBSTEPS; i++) {
         kernels.advance.with(pass).dispatchWorkgroups(1);
-        kernels.predict.with(pass).with(sheets[i % 2]!).dispatchWorkgroups(across, down);
+        kernels.predict
+          .with(pass)
+          .with(sheets[i % 2]!)
+          .dispatchWorkgroups(across, down);
         const sheeted = kernels.solve.with(pass).with(sheets[(i + 1) % 2]!);
         for (const { group, sideways } of families) {
           const [x, y] = groups(true);
           sheeted
             .with(group)
-            .dispatchWorkgroups(sideways ? Math.ceil(x / 2) : across, sideways ? down : Math.ceil(y / 2));
+            .dispatchWorkgroups(
+              sideways ? Math.ceil(x / 2) : across,
+              sideways ? down : Math.ceil(y / 2),
+            );
         }
-        kernels.collide.with(pass).with(sheets[(i + 1) % 2]!).dispatchWorkgroups(across, down);
+        kernels.collide
+          .with(pass)
+          .with(sheets[(i + 1) % 2]!)
+          .dispatchWorkgroups(across, down);
         if (between && i % SUBSTEPS === SUBSTEPS - 1) between(pass);
       }
     },

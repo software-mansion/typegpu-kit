@@ -83,7 +83,11 @@ export function createFabric(cloth: Cloth, cards: Cards, faces: Faces) {
     const along = std.select(print.x, print.y, side < lower);
     const thin = std.max(std.length(dx), std.length(dy));
     const fold = std.smoothstep(thin * 1.5, 0, std.abs(edge - HEM));
-    const seam = std.smoothstep(0.0035 + thin * 0.5, 0.0035 - thin * 0.5, std.abs(edge - HEM * 0.72));
+    const seam = std.smoothstep(
+      0.0035 + thin * 0.5,
+      0.0035 - thin * 0.5,
+      std.abs(edge - HEM * 0.72),
+    );
     color *= 1 - 0.22 * fold;
     color = std.mix(color, COTTON, seam * std.step(0.35, std.fract(along * 28)));
 

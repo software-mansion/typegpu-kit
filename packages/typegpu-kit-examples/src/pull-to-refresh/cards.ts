@@ -18,7 +18,20 @@ const NAME = { y: 0.99, em: 0.066 };
 const SAYS = { y: 1.062, em: 0.047 };
 /** Labels of a post: its name, its line and its hearts. */
 const LABELS = 3;
-const LIKES = ['1.2k', '803', '4.4k', '967', '12k', '2.1k', '71', '3', '518', '9.9k', '640', '2.7k'];
+const LIKES = [
+  '1.2k',
+  '803',
+  '4.4k',
+  '967',
+  '12k',
+  '2.1k',
+  '71',
+  '3',
+  '518',
+  '9.9k',
+  '640',
+  '2.7k',
+];
 
 /** Prints a post for each animal, once, into the layers of a texture with mip levels. */
 export function createCards(root: TgpuRoot, font: Font) {
@@ -105,7 +118,8 @@ export function createCards(root: TgpuRoot, font: Font) {
     sample: (which: number, at: d.v2f, dx: d.v2f, dy: d.v2f) => {
       'use gpu';
       const scale = d.vec2f(1, 1 / POST.height);
-      return std.textureSampleGrad(view.$, sampler.$, at * scale, which, dx * scale, dy * scale).xyz;
+      return std.textureSampleGrad(view.$, sampler.$, at * scale, which, dx * scale, dy * scale)
+        .xyz;
     },
   };
 }

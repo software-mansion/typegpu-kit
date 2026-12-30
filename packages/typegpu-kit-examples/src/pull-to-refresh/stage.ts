@@ -15,7 +15,7 @@ const FIELD = hex('#efecf3');
 const INK = hex('#17131f');
 const COBALT = hex('#2f5bea');
 /** The rounded lower edge of the app bar. */
-const LIP = 0.035;
+const LIP = 0.02;
 const LIP_STEPS = 6;
 /** Radius of the dot that shows a finger. */
 const DOT = 0.062;
@@ -41,17 +41,24 @@ const cover = (distance: number, thin: number) => {
   return std.saturate(0.5 - distance / thin);
 };
 
+/** Corners of a quad's two triangles, -1 to 1. */
+const corner = (index: number) => {
+  'use gpu';
+  const x = std.select(d.f32(-1), d.f32(1), index === 1 || index === 3 || index === 4);
+  const y = std.select(d.f32(-1), d.f32(1), index === 2 || index === 4 || index === 5);
+  return d.vec2f(x, y);
+};
+
+/** Half the width of the bar's field, between the logo and the avatar. */
+const fieldOf = (half: number) => {
+  'use gpu';
+  return std.min(half - 0.175, 0.44);
+};
+
 /** What stands round the page: the wall behind it with its placeholders, and the app bar. */
 export function createStage(root: TgpuRoot, cloth: Cloth, faces: Faces, cards: Cards, font: Font) {
   const { plan } = cloth;
   const bar = root.createUniform(Bar);
-
-  const corner = (index: number) => {
-    'use gpu';
-    const x = std.select(d.f32(-1), d.f32(1), index === 1 || index === 3 || index === 4);
-    const y = std.select(d.f32(-1), d.f32(1), index === 2 || index === 4 || index === 5);
-    return d.vec2f(x, y);
-  };
 
   const wall = passes.drawing({
     Vertex: Solid,
@@ -126,10 +133,9 @@ export function createStage(root: TgpuRoot, cloth: Cloth, faces: Faces, cards: C
       color = std.mix(color, INK, cover(std.length(eyes - look) - 0.0095, thin));
 
       // The field with the state of the pull, and a ring that fills up with it
-      const wide = std.min(plan.$.half * 0.44, 0.44);
-      const field = at - d.vec2f(std.select(d.f32(0), 0.075, plan.$.half < 0.8), 0);
-      color = std.mix(color, FIELD, cover(sdRoundedBox2d(field, d.vec2f(wide, 0.049), 0.048), thin));
-      const ring = field + d.vec2f(wide - 0.052, 0);
+      const wide = fieldOf(plan.$.half);
+      color = std.mix(color, FIELD, cover(sdRoundedBox2d(at, d.vec2f(wide, 0.049), 0.048), thin));
+      const ring = at + d.vec2f(wide - 0.052, 0);
       const angle = std.fract(std.atan2(ring.x, ring.y) / 6.2832 - bar.$.turn);
       const band = std.abs(std.length(ring) - 0.022) - 0.0045;
       color = std.mix(color, hex('#c9c3d6'), cover(band, thin));
@@ -139,9 +145,15 @@ export function createStage(root: TgpuRoot, cloth: Cloth, faces: Faces, cards: C
       const own = at - d.vec2f(plan.$.half - plan.$.gap - 0.05, 0);
       const shown = d.vec2f(0.5 + own.x * 8.4, 0.45 - own.y * 8.4);
       const step = d.vec2f(thin * 8.4, 0);
-      color = std.mix(color, cards.sample(11, shown, step, step.yx), cover(std.length(own) - 0.05, thin));
+      color = std.mix(
+        color,
+        cards.sample(11, shown, step, step.yx),
+        cover(std.length(own) - 0.05, thin),
+      );
 
-      return d.vec4f(color * std.mix(0.5, 1, std.saturate(normal.z * 1.3)), 1);
+      // Its underside falls into the dark towards the wall
+      const under = std.smoothstep(-0.5, BAR_FRONT, world.z);
+      return d.vec4f(color * (std.mix(0.72, 1, std.saturate(normal.z * 1.3)) * under * under), 1);
     },
   });
   const beamShadow = passes.drawing({ ...beam, label: 'app bar shadow' });
@@ -197,10 +209,10 @@ export function createStage(root: TgpuRoot, cloth: Cloth, faces: Faces, cards: C
       const y = layout.slot + 0.093;
       const narrow = layout.half < 0.8;
       words.write(0, narrow ? '' : 'fizzog', { em: 0.088, align: 'left', tracking: -0.02 });
-      const wide = Math.min(layout.half * 0.44, 0.44);
+      const wide = fieldOf(layout.half);
       words.labels.patch({
         0: { position: d.vec3f(layout.gap - layout.half + 0.125, y + 0.004, 0), color: ink },
-        1: { position: d.vec3f((narrow ? 0.075 : 0) - wide + 0.1, y, 0), color: ink },
+        1: { position: d.vec3f(0.1 - wide, y, 0), color: ink },
       });
     },
     say(line: string) {

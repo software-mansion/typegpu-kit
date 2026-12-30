@@ -51,7 +51,11 @@ const head = (under: d.v3f, p: d.v2f, middle: d.v2f, radius: d.v2f, color: d.v3f
   const shape = egg(p, middle, radius);
   const shaded = shade(under, egg(p, middle + d.vec2f(0.02, -0.07), radius), 0.12, 0.4);
   const lit = egg(p, middle + d.vec2f(-0.09, 0.05), radius * d.vec2f(1, 1.02));
-  return lay(shaded, shape, std.mix(color, color * d.vec3f(0.74, 0.68, 0.76), std.saturate(0.5 + lit / PIXEL)));
+  return lay(
+    shaded,
+    shape,
+    std.mix(color, color * d.vec3f(0.74, 0.68, 0.76), std.saturate(0.5 + lit / PIXEL)),
+  );
 };
 
 const cat = (under: d.v3f, p: d.v2f, m: d.v2f) => {
@@ -84,8 +88,18 @@ const owl = (under: d.v3f, p: d.v2f, m: d.v2f) => {
   c = lay(c, belly, hex('#e9c9ff'));
   // Scallops of breast feathers
   const row = std.floor(p.y * 7);
-  const cell = d.vec2f(std.fract(p.x * 5 + std.select(d.f32(0), 0.5, std.fract(row / 2) < 0.25)) - 0.5, std.fract(p.y * 7) - 0.55);
-  c = lay(c, std.max(std.abs(std.length(cell * d.vec2f(0.2, 0.145)) - 0.055) - 0.01, std.max(belly + 0.03, 0.02 - cell.y * 0.1 - 0.04)), hex('#a878d8'));
+  const cell = d.vec2f(
+    std.fract(p.x * 5 + std.select(d.f32(0), 0.5, std.fract(row / 2) < 0.25)) - 0.5,
+    std.fract(p.y * 7) - 0.55,
+  );
+  c = lay(
+    c,
+    std.max(
+      std.abs(std.length(cell * d.vec2f(0.2, 0.145)) - 0.055) - 0.01,
+      std.max(belly + 0.03, 0.02 - cell.y * 0.1 - 0.04),
+    ),
+    hex('#a878d8'),
+  );
   c = shade(c, egg(m, d.vec2f(0.31, 0.11), d.vec2f(0.38, 0.38)), 0.06, 0.35);
   c = lay(c, egg(m, d.vec2f(0.31, 0.15), d.vec2f(0.37, 0.37)), hex('#ffe1a8'));
   c = lay(c, egg(m, d.vec2f(0.31, 0.15), d.vec2f(0.3, 0.3)), hex('#ffb950'));
@@ -127,7 +141,11 @@ const walrus = (under: d.v3f, p: d.v2f, m: d.v2f) => {
   c = shade(c, egg(m, d.vec2f(0.24, -0.23), d.vec2f(0.3, 0.23)), 0.06, 0.4);
   c = lay(c, egg(m, d.vec2f(0.23, -0.18), d.vec2f(0.3, 0.23)), hex('#f3b48b'));
   const dots = std.fract(m * d.vec2f(11, 11) + d.vec2f(0.1, 0.4)) - 0.5;
-  c = lay(c, std.max(std.length(dots) / 11 - 0.013, egg(m, d.vec2f(0.24, -0.18), d.vec2f(0.22, 0.16))), hex('#8a4630'));
+  c = lay(
+    c,
+    std.max(std.length(dots) / 11 - 0.013, egg(m, d.vec2f(0.24, -0.18), d.vec2f(0.22, 0.16))),
+    hex('#8a4630'),
+  );
   c = lay(c, egg(p, d.vec2f(0, 0.0), d.vec2f(0.15, 0.1)), INK);
   c = lay(c, egg(p, d.vec2f(-0.04, 0.035), d.vec2f(0.05, 0.02)), hex('#6e6480'));
   return c;
@@ -170,7 +188,11 @@ const pigeon = (under: d.v3f, p: d.v2f, m: d.v2f) => {
   const grey = hex('#7d8bb0');
   let c = head(under, p, d.vec2f(0, -1.05), d.vec2f(0.85, 0.72), grey);
   const neck = egg(p, d.vec2f(0, -0.42), d.vec2f(0.46, 0.5));
-  const sheen = std.mix(hex('#13b38b'), hex('#b83fc4'), std.smoothstep(-0.65, -0.2, p.y + std.abs(p.x) * 0.3));
+  const sheen = std.mix(
+    hex('#13b38b'),
+    hex('#b83fc4'),
+    std.smoothstep(-0.65, -0.2, p.y + std.abs(p.x) * 0.3),
+  );
   const barbs = std.abs(std.fract(p.y * 9 + std.cos(p.x * 14) * 0.25) - 0.5);
   c = shade(c, neck - 0.03, 0.08, 0.35);
   c = lay(c, neck, sheen * (0.75 + 0.5 * barbs));
@@ -211,9 +233,16 @@ const goldfish = (under: d.v3f, p: d.v2f, m: d.v2f) => {
   c = lay(c, horn(m, d.vec2f(0.4, -0.15), d.vec2f(0.84, -0.4), 0.05, 0.15), hex('#ffb35c'));
   c = lay(c, horn(p, d.vec2f(0, 0.4), d.vec2f(0.05, 0.82), 0.2, 0.05), hex('#ffb35c'));
   c = head(c, p, d.vec2f(0, -0.06), d.vec2f(0.58, 0.68), scale);
-  const cell = d.vec2f(std.fract(p.x * 6 + std.select(d.f32(0), 0.5, std.fract(std.floor(p.y * 7) / 2) < 0.25)) - 0.5, std.fract(p.y * 7) - 0.6);
+  const cell = d.vec2f(
+    std.fract(p.x * 6 + std.select(d.f32(0), 0.5, std.fract(std.floor(p.y * 7) / 2) < 0.25)) - 0.5,
+    std.fract(p.y * 7) - 0.6,
+  );
   const arc = std.max(std.abs(std.length(cell) - 0.45) / 7 - 0.007, cell.y / 7);
-  c = lay(c, std.max(arc, std.max(egg(p, d.vec2f(0, -0.06), d.vec2f(0.54, 0.64)), p.y + 0.36)), hex('#d94a10'));
+  c = lay(
+    c,
+    std.max(arc, std.max(egg(p, d.vec2f(0, -0.06), d.vec2f(0.54, 0.64)), p.y + 0.36)),
+    hex('#d94a10'),
+  );
   c = lay(c, egg(p, d.vec2f(0, -0.3), d.vec2f(0.2, 0.17)), hex('#ffc27a'));
   return c;
 };
@@ -262,7 +291,11 @@ const frog = (under: d.v3f, p: d.v2f, m: d.v2f) => {
   c = lay(c, egg(m, d.vec2f(0.42, 0.38), d.vec2f(0.29, 0.29)), skin);
   c = head(c, p, d.vec2f(0, -0.12), d.vec2f(0.84, 0.48), skin);
   c = lay(c, egg(m, d.vec2f(0.42, 0.38), d.vec2f(0.27, 0.27)), skin);
-  c = lay(c, std.max(egg(p, d.vec2f(0, -0.16), d.vec2f(0.78, 0.42)), p.y + 0.2 - p.x * p.x * 0.25), hex('#d8ef9a'));
+  c = lay(
+    c,
+    std.max(egg(p, d.vec2f(0, -0.16), d.vec2f(0.78, 0.42)), p.y + 0.2 - p.x * p.x * 0.25),
+    hex('#d8ef9a'),
+  );
   c = lay(c, egg(m, d.vec2f(0.62, -0.12), d.vec2f(0.1, 0.06)), hex('#ff8f7a'));
   c = lay(c, std.length(m - d.vec2f(0.07, 0.06)) - 0.018, hex('#2a6b2c'));
   return c;
