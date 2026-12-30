@@ -6,7 +6,7 @@ import { d, std, tgpu } from 'typegpu';
 import { NORMALS, SIDES, WEIGHT } from './plane.ts';
 
 /** Rooms the table of clean ones tells apart, a power of two. */
-export const TABLE = 65536;
+export const TABLE = 262_144;
 /** Mirrors a pixel may cross. The rim's last visible rooms are about nine away. */
 const FOLDS = 14;
 /** Half the thickness of a wall and half the width of a door. */
@@ -120,7 +120,7 @@ const box = (p: d.v2f, half: d.v2f, round: number) => {
   return std.length(std.max(q, d.vec2f(0))) + std.min(std.max(q.x, q.y), 0) - round;
 };
 
-/** Each kind of room's floor, in display colours. The names are in `rooms.ts`, in this order. */
+/** Each kind of room's floor, in display colours. The names are in `hud.ts`, in this order. */
 const FLOORS = tgpu.const(d.arrayOf(d.vec3f, 7), [
   d.vec3f(1.0, 0.66, 0.6), // bedroom, coral
   d.vec3f(0.42, 0.83, 0.86), // bathroom, aqua
@@ -257,12 +257,12 @@ export const floorAt = (at: d.Infer<typeof Folded>, clean: number, swept: number
   const cell = d.f32((at.room >>> 8) & 1023) * 1.7;
   const grains = perlin2d.sample(u * 24 + cell);
   const drifts = perlin2d.sample(u * 4 - cell);
-  let dusty = std.mix(tint, DUST, 0.8) * (0.96 + 0.09 * drifts * detail);
+  let dusty = std.mix(tint, DUST, 0.64) * (0.96 + 0.09 * drifts * detail);
   dusty = std.mix(dusty, CRUMB, std.smoothstep(0.32, 0.44, grains + drifts * 0.3) * 0.7 * detail);
 
   const boards = std.abs(std.fract(u.y * 7) - 0.5) / 7;
   let bright = tint * (1 - 0.09 * cover(0.066 - boards, size) * detail);
-  bright += 0.3 * std.exp(-front * front * 90) * std.step(1e-4, clean) * (1 - clean);
+  bright += 0.2 * std.exp(-front * front * 90) * std.step(1e-4, clean) * (1 - clean);
   let color = std.mix(dusty, bright, polished);
 
   // Shadows fall away from the light: sample towards it
@@ -285,6 +285,6 @@ export const floorAt = (at: d.Infer<typeof Folded>, clean: number, swept: number
   color = std.mix(color, top, cover(edge, size));
 
   // Rooms smaller than a few pixels settle into the flat's mean colour
-  const mean = std.mix(DUST, tint, 0.2 + 0.6 * clean) * 0.97 + 0.02;
+  const mean = std.mix(DUST, tint, 0.36 + 0.5 * clean) * 0.97 + 0.02;
   return std.mix(color, mean, std.smoothstep(0.12, 0.5, size));
 };

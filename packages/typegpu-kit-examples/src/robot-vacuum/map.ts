@@ -19,6 +19,22 @@ const INK = d.vec3f(0.17, 0.19, 0.33);
 const MINT = d.vec3f(0.12, 0.76, 0.6);
 const CORAL = d.vec3f(1, 0.36, 0.36);
 
+/** The endless sign, in units of type: its loops, and the lines from its middle to them. */
+const LOOP = (() => {
+  const [centre, radius] = [31, 19];
+  const tilt = Math.asin(radius / centre);
+  const cross = Math.sqrt(centre ** 2 - radius ** 2);
+  return {
+    centre,
+    radius,
+    cross,
+    along: d.vec2f(Math.cos(tilt), Math.sin(tilt)),
+    /** The angle where the arc begins, and the length of one line, its arc and the line back. */
+    start: Math.PI / 2 + tilt,
+    half: 2 * cross + radius * (Math.PI + 2 * tilt),
+  };
+})();
+
 /** One leg of the route: a geodesic from `a` to `b`. */
 const Link = d.struct({
   a: d.vec3f,
@@ -79,6 +95,9 @@ const link = (a: Vec, b: Vec, from: number, shown: number) => {
   };
 };
 
+/** An unused place in the list. */
+const NONE = link([0, 0, 1], [Math.sinh(1), 0, Math.cosh(1)], 0, 0);
+
 export function createMap(root: TgpuRoot) {
   const page = root.createUniform(Page);
   const now = root.createUniform(Now);
@@ -123,14 +142,23 @@ export function createMap(root: TgpuRoot) {
     color = std.mix(color, MINT, cover(filled - thick, 1));
 
     const e = (pixel - at.endless) / at.unit;
-    const loops = d.vec2f(std.abs(e.x) - 25, e.y);
-    const endless = std.abs(std.length(loops) - 22) - 5;
+    // The endless time: two arcs and the lines that cross between them
+    const q = std.abs(e);
+    const arc = std.abs(std.length(q - d.vec2f(LOOP.centre, 0)) - LOOP.radius);
+    const on = std.dot(q, LOOP.along);
+    const line = std.length(q - LOOP.along * std.clamp(on, 0, LOOP.cross));
+    const endless = std.select(line, arc, on > LOOP.cross) - 5;
     color = std.mix(color, INK, cover(endless * at.unit, 1));
-    // A bead runs round the endless time for ever
-    const turn = at.time * 2.2;
-    const side = std.sign(std.sin(turn / 2));
-    const run = d.vec2f(side * (25 - 22 * std.cos(turn)), 22 * std.sin(turn));
-    return std.mix(color, MINT, cover((std.length(e - run) - 7.5) * at.unit, 1));
+
+    // A bead runs along it for ever
+    const lap = std.fract(at.time * 0.22) * 2;
+    const run = std.fract(lap) * LOOP.half;
+    const angle = LOOP.start - (run - LOOP.cross) / LOOP.radius;
+    let bead = d.vec2f(LOOP.centre, 0) + d.vec2f(std.cos(angle), std.sin(angle)) * LOOP.radius;
+    if (run < LOOP.cross) bead = LOOP.along * run;
+    if (run > LOOP.half - LOOP.cross) bead = LOOP.along * d.vec2f(1, -1) * (LOOP.half - run);
+    bead.x *= std.select(d.f32(1), d.f32(-1), lap >= 1);
+    return std.mix(color, MINT, cover((std.length(e - bead) - 7.5) * at.unit, 1));
   };
 
   const drawing = passes.drawing({
@@ -220,7 +248,9 @@ export function createMap(root: TgpuRoot) {
       route.reverse();
       chain(route, (i) => -Math.min(1, (i + 1) / 6) * 0.9);
       const count = Math.min(legs.length, LINKS);
-      links.patch(Object.fromEntries(legs.slice(0, count).map((leg, i) => [i, leg])));
+      legs.length = count;
+      while (legs.length < LINKS) legs.push(NONE);
+      links.write(legs);
       const [a, b, c, e, f, g] = middle.name as [number, number, number, number, number, number];
       now.write({
         view: {

@@ -113,7 +113,10 @@ export function createRobot(random: () => number) {
       return pin?.p;
     },
     /** The robot, then the points ahead of it. */
-    ahead: () => [at, ...route.slice(0, pin ? AHEAD : 9).map(({ p }) => p)],
+    ahead() {
+      const goal = pin ? route.findIndex((s) => s.room === pin?.room) + 1 : 9;
+      return [at, ...route.slice(0, Math.min(goal, AHEAD)).map(({ p }) => p)];
+    },
 
     /** Counts `room` as clean already. */
     know({ name }: Room, polish: (hash: number, level: number) => void) {

@@ -5,12 +5,13 @@ import type { ExampleScene, Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import type { assets } from './assets.ts';
 import { createAudio } from './audio.ts';
-import { createHud, layoutOf, LINES } from './hud.ts';
+import { count, createHud, layoutOf, LINES } from './hud.ts';
 import { createMap } from './map.ts';
 import {
   between,
   carry,
   compose,
+  distance,
   fromDisk,
   home,
   neighbour,
@@ -26,11 +27,13 @@ import { createRobot } from './robot.ts';
 /** Rooms on the map before the robot leaves the first ones. */
 const KNOWN = 12;
 /** How much farther the map reaches for each length driven. */
-const GROWTH = 0.55;
+const GROWTH = 0.65;
 /** How fast the view catches up with the robot, per second. */
 const FOLLOW = 1.5;
 /** Seconds the view stays where a drag left it. */
-const REST = 1.6;
+const REST = 1.1;
+/** The farthest the robot gets from the view. Coordinates grow as e^distance, and doubles run out. */
+const LEASH = 12;
 /** How far out in the disk a finger still holds the floor. */
 const GRIP = 0.96;
 
@@ -58,7 +61,7 @@ export async function createScene(
   let middle = home();
   // It starts on its last few metres of the first room, with the rooms round it done
   for (let i = 0; i < SIDES; i++) robot.know(neighbour(middle, i), map.polish);
-  while (robot.driven < 4.6) robot.drive(1 / 60, 1, map.polish);
+  while (robot.driven < 5.65) robot.drive(1 / 60, 1, map.polish);
 
   let now = 0;
   let outside: number | undefined;
@@ -68,9 +71,14 @@ export async function createScene(
   let tail = 0;
   let swing = 0;
   let heading = robot.heading;
-  /** The floor under the finger, and the drag's last step, which carries on for a moment. */
+  /** The floor under the finger, and its last frame's step, which carries on for a moment. */
   let held: Vec | undefined;
   let glide = { from: ORIGIN, to: ORIGIN, left: 0 };
+  let before: Vec | undefined;
+  /** The room the robot was in, the rooms known when it came in, and the news of that. */
+  let inside = robot.room;
+  let known = KNOWN;
+  let news = { words: '', until: 0 };
   let released = -9;
 
   const shift = (by: Isometry) => {
@@ -80,7 +88,7 @@ export async function createScene(
 
   /** The floor at a point of the surface, or undefined off the disk unless `clamped`. */
   const floorUnder = (x: number, y: number, clamped: boolean) => {
-    const { centre, radius } = layoutOf(surface.width, surface.height);
+    const { centre, radius } = layoutOf(surface);
     const u = (x * surface.width - centre[0]) / radius;
     const w = (centre[1] - y * surface.height) / radius;
     const r = Math.hypot(u, w);
@@ -104,7 +112,6 @@ export async function createScene(
       if (start) held = p;
       if (!p || !held) return;
       shift(carry(held, p));
-      glide = { from: held, to: p, left: 1 };
       held = p;
     },
     end() {
@@ -134,22 +141,30 @@ export async function createScene(
     frame(frame: Frame) {
       const { dt } = frame;
       now += dt;
-      const page = layoutOf(surface.width, surface.height);
+      const page = layoutOf(surface);
 
       robot.drive(dt, values.speed, map.polish);
       if (robot.cleaned > done) {
         done = robot.cleaned;
         doneAt = now;
         audio.done();
-        outside ??= robot.driven + 0.5;
+        outside ??= robot.driven;
       }
 
-      if (!held && glide.left > 0.02) {
-        glide.left *= Math.exp(-dt * 4.5);
-        shift(carry(glide.from, between(glide.from, glide.to, glide.left * Math.min(1, dt * 60))));
+      if (held) {
+        glide = { from: before ?? held, to: held, left: 1 };
+        before = held;
+      } else {
+        before = undefined;
+        if (glide.left > 0.02) {
+          glide.left *= Math.exp(-dt * 4.5);
+          shift(carry(glide.from, between(glide.from, glide.to, glide.left)));
+        }
       }
+      const away = distance(robot.at, ORIGIN);
+      if (away > LEASH) shift(carry(robot.at, between(robot.at, ORIGIN, 1 - LEASH / away)));
       if (!held && values.follow && now - released > REST) {
-        const ease = 1 - Math.exp(-dt * FOLLOW * Math.min(1, (now - released - REST) * 0.8));
+        const ease = 1 - Math.exp(-dt * FOLLOW * Math.min(1, (now - released - REST) * 1.6));
         shift(carry(robot.at, between(robot.at, ORIGIN, ease)));
       }
       for (const side of wayTo(middle, ORIGIN)) middle = neighbour(middle, side);
@@ -191,17 +206,24 @@ export async function createScene(
           top + LINES.bar * unit,
           Math.min(width, 380 * unit) - 14 * unit,
         ),
-        endless: d.vec2f(left + 50 * unit, top + (LINES.endless + 14) * unit),
+        endless: d.vec2f(left + 55 * unit, top + (LINES.endless + 14) * unit),
         unit,
         progress: Math.min(1, progress),
         time: now,
       });
       const cat = !values.cat ? 'Cat  at home' : peek > 0.15 ? 'Cat  one eye open' : 'Cat  asleep';
+      if (robot.room !== inside) {
+        inside = robot.room;
+        if (rooms - known >= 5)
+          news = { words: `+${count(rooms - known)} rooms found`, until: now + 1.8 };
+        known = rooms;
+      }
+      const status = robot.pin ? 'On my way' : now < news.until ? news.words : 'Cleaning';
       hud.write(page, {
         cleaned: robot.cleaned,
         rooms,
         room: robot.room,
-        sent: !!robot.pin,
+        status,
         cat,
       });
       hud.name(page, middle, robot.room);

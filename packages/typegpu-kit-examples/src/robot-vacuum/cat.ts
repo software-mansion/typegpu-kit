@@ -51,28 +51,10 @@ const turned = (p: d.v2f, angle: number) => {
   return d.vec2f(p.x * c + p.y * s, p.y * c - p.x * s);
 };
 
-/** The robot and its cat over `under`, at `p` with y up the screen and pixels `size` wide. */
-export const pair = (under: d.v3f, p: d.v2f, pose: d.Infer<typeof Pose>, size: number) => {
+/** The cat over `under`, at `p` with y up the screen. */
+const cat = (under: d.v3f, p: d.v2f, pose: d.Infer<typeof Pose>, size: number) => {
   'use gpu';
   let color = d.vec3f(under);
-  const shadow = std.length(p - d.vec2f(0.12, -0.17));
-  color = std.mix(color, color * d.vec3f(0.35, 0.3, 0.5), std.smoothstep(1.2, 0.85, shadow) * 0.6);
-
-  // The robot, turned to where it drives
-  const r = std.length(p);
-  const q = turned(p, pose.heading);
-  color = std.mix(color, d.vec3f(1), cover(r - 1.06, size));
-  color = std.mix(color, RIM, cover(r - 1, size));
-  color = std.mix(color, BODY, cover(std.length(q + d.vec2f(0.07, 0)) - 0.88, size));
-  const lamp = segment(d.vec2f(q.x, std.abs(q.y)), d.vec2f(0.9, 0.22), d.vec2f(0.82, 0.42)) - 0.055;
-  color = std.mix(color, LAMP, std.max(cover(lamp, size), std.exp(-std.max(lamp, 0) * 14) * 0.35));
-  const button = std.abs(std.length(q + d.vec2f(0.1, 0)) - 0.5) - 0.02;
-  color = std.mix(color, RIM, cover(button, size));
-
-  if (pose.cat < 0.5) {
-    const dot = std.length(q + d.vec2f(0.1, 0)) - 0.16;
-    return std.mix(color, LAMP, cover(dot, size));
-  }
 
   // The tail hangs over the edge and swings after the turns
   const swing = pose.tail;
@@ -83,7 +65,10 @@ export const pair = (under: d.v3f, p: d.v2f, pose: d.Infer<typeof Pose>, size: n
 
   const swell = 0.018 * pose.breath;
   const loaf = ellipse(p - d.vec2f(0, -0.26), d.vec2f(0.68 + swell, 0.5 + swell));
-  const h = turned(p - d.vec2f(0, 0.12 + swell), swing * 0.14);
+  const h = turned(
+    p - d.vec2f(0, 0.12 + swell + 0.07 * pose.peek),
+    swing * 0.14 - 0.12 * pose.peek,
+  );
   const skull = ellipse(h, d.vec2f(0.52, 0.41));
   const head = std.min(skull, ears(h, d.f32(0)));
 
@@ -130,11 +115,11 @@ export const pair = (under: d.v3f, p: d.v2f, pose: d.Infer<typeof Pose>, size: n
   const lid = std.max(std.abs(std.length(e - d.vec2f(0, 0.06)) - 0.1) - 0.024, e.y - 0.03);
   const open = pose.peek * std.step(0, h.x);
   color = std.mix(color, INK, cover(lid, size) * (1 - std.step(0.15, open)));
-  const eye = ellipse(e, d.vec2f(0.115, 0.115 * std.max(open, 0.05)));
+  const eye = ellipse(e, d.vec2f(0.15, 0.15 * std.max(open, 0.05)));
   const seen = std.step(0.15, open);
   color = std.mix(color, INK, cover(eye - 0.022, size) * seen);
   color = std.mix(color, d.vec3f(0.72, 0.95, 0.4), cover(eye, size) * seen);
-  color = std.mix(color, INK, cover(std.max(ellipse(e, d.vec2f(0.035, 0.09)), eye), size) * seen);
+  color = std.mix(color, INK, cover(std.max(ellipse(e, d.vec2f(0.045, 0.12)), eye), size) * seen);
 
   color = std.mix(color, INK, cover(ellipse(h + d.vec2f(0, 0.1), d.vec2f(0.05, 0.034)), size));
   const smile = d.vec2f(std.abs(h.x) - 0.055, h.y + 0.15);
@@ -144,4 +129,32 @@ export const pair = (under: d.v3f, p: d.v2f, pose: d.Infer<typeof Pose>, size: n
     cover(std.max(std.abs(std.length(smile) - 0.055) - 0.014, smile.y), size),
   );
   return color;
+};
+
+/** The robot and its cat over `under`, at `p` with y up the screen and pixels `size` wide. */
+export const pair = (under: d.v3f, p: d.v2f, pose: d.Infer<typeof Pose>, size: number) => {
+  'use gpu';
+  let color = d.vec3f(under);
+  const shadow = std.length(p - d.vec2f(0.12, -0.17));
+  color = std.mix(color, color * d.vec3f(0.35, 0.3, 0.5), std.smoothstep(1.2, 0.85, shadow) * 0.6);
+
+  // The robot, turned to where it drives
+  const r = std.length(p);
+  const q = turned(p, pose.heading);
+  color = std.mix(color, d.vec3f(1), cover(r - 1.06, size));
+  color = std.mix(color, RIM, cover(r - 1, size));
+  color = std.mix(color, BODY, cover(std.length(q + d.vec2f(0.07, 0)) - 0.88, size));
+  const lamp = segment(d.vec2f(q.x, std.abs(q.y)), d.vec2f(0.9, 0.22), d.vec2f(0.82, 0.42)) - 0.055;
+  color = std.mix(color, LAMP, std.max(cover(lamp, size), std.exp(-std.max(lamp, 0) * 14) * 0.35));
+  const button = std.abs(std.length(q + d.vec2f(0.1, 0)) - 0.5) - 0.02;
+  color = std.mix(color, RIM, cover(button, size));
+
+  if (pose.cat < 0.5) {
+    const dot = std.length(q + d.vec2f(0.1, 0)) - 0.16;
+    return std.mix(color, LAMP, cover(dot, size));
+  }
+
+  // The cat is a little larger than its seat, and sits up when a room is done
+  const near = p / (1.16 + 0.07 * pose.peek) - d.vec2f(0, 0.05);
+  return cat(color, near, pose, size / 1.16);
 };
