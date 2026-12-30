@@ -63,7 +63,7 @@ const FROG: readonly Part[] = [
 export const FLIGHT_PARTS = PLANE.length + FROG.length;
 
 /** Depth over the lip that calls the frog. */
-const FLOWS = 0.03;
+export const FLOWS = 0.03;
 /** Seconds of its hop, and of the engine warming up. */
 const HOP = 0.45;
 const WARMING = 0.3;

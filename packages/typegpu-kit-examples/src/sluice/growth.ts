@@ -139,7 +139,7 @@ export function createGrowth(root: TgpuRoot, stone: Stone, water: Water) {
     const rush = std.smoothstep(2.6 - 0.5 * flood, 7 - 1.5 * flood, std.length(speed));
     foam = std.max(
       std.mix(foam, froth, 0.65) * 0.935 - 0.002,
-      rush * std.max(fall, 0.12 + 0.16 * flood) * wet,
+      rush * std.max(fall, 0.12 + 0.24 * flood) * wet,
     );
 
     const pour = water.controls.$.pour;

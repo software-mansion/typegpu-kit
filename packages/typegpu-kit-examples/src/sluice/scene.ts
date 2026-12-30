@@ -45,12 +45,16 @@ import { createWater, TICK } from './water.ts';
 /** Low morning sun from beyond the page's top left. */
 const SUN = [-0.62, 0.66, -0.42] as const;
 const LENS = { fov: 0.36, pitch: 1.0 };
+/** Distance that shows the longest page whole. */
+const FARTHEST = 80;
 /** Room left around the slab, as a share of the picture. */
 const MARGIN = 0.955;
 /** How far the camera comes in on the row it looks at, and turns to it. */
-const CLOSE = { in: 0.12, down: 0.3 };
+const CLOSE = { in: 0.07, down: 0.2 };
 /** The same for the frog, with its label in the picture: `aside` is a share of the page. */
-const FROG = { in: 0.32, down: 0.7, aside: 0.09 };
+const NEARER = { in: 0.4, down: 0.6, aside: 0.08 };
+/** How far the camera turns round the garden, dips and backs off. */
+const TURN = { yaw: 0.34, pitch: 0.16, out: 0.1 };
 /** Change of shape that lays the page out again, and the seconds it has to last. */
 const RESHAPE = 0.06;
 const SETTLED = 0.25;
@@ -82,7 +86,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     near: 4,
     far: 90,
     pitchRange: [0.5, 1.45],
-    distanceRange: [8, 60],
+    distanceRange: [8, FARTHEST],
   });
   const light = lighting.create(root, {
     shadow: { extent: 25, size: 4096, reach: 20, filter: 9 },
@@ -171,7 +175,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const [sin, cos] = [Math.sin(pitch), Math.cos(pitch)];
     const tall = Math.tan(fov / 2) * MARGIN;
 
-    let [low, high] = [4, 80];
+    let [low, high] = [4, FARTHEST];
     let shift = 0;
     for (let i = 0; i < 40; i++) {
       const distance = (low + high) / 2;
@@ -193,23 +197,28 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     view.jump();
   };
   /** What a visitor turned and zoomed the camera by, and what was last asked of it. */
-  const theirs = { yaw: 0, zoom: 1 };
-  const asked = { yaw: view.goal.yaw, distance: view.goal.distance };
+  const theirs = { yaw: 0, pitch: 0, zoom: 1 };
+  const asked = { ...view.goal };
   /** Follows a visitor's turn of the camera, and lets go of it once the play goes on. */
   const follow = (dt: number) => {
-    const [yaw, zoom] = [view.goal.yaw - asked.yaw, view.goal.distance / asked.distance];
-    if (Math.abs(yaw) > 1e-4 || Math.abs(zoom - 1) > 1e-4) director.touch();
+    const yaw = view.goal.yaw - asked.yaw;
+    const pitch = view.goal.pitch - asked.pitch;
+    const zoom = view.goal.distance / asked.distance;
+    if (Math.max(Math.abs(yaw), Math.abs(pitch), Math.abs(zoom - 1)) > 1e-4) director.touch();
     theirs.yaw += yaw;
+    theirs.pitch += pitch;
     theirs.zoom *= zoom;
     if (!director.playing) return;
-    const back = clock.ease(dt, 1.5);
-    theirs.yaw -= theirs.yaw * back;
-    theirs.zoom += (1 - theirs.zoom) * back;
-    view.goal.pitch += (LENS.pitch - view.goal.pitch) * back;
+    const stays = 1 - clock.ease(dt, 1.5);
+    theirs.yaw *= stays;
+    theirs.pitch *= stays;
+    theirs.zoom = 1 + (theirs.zoom - 1) * stays;
   };
   /** Points the camera at the whole slab, or nearer to where the director looks. */
   const look = () => {
     const { close, frog, at } = director.shot;
+    // A tall page has little room to turn in
+    const turn = director.shot.turn * Math.min(1, framed) ** 2;
     const [x, y, z] = whole.target;
     const goal: Vec3 = [
       x,
@@ -217,16 +226,24 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       z + (at - page.height / 2 - z) * close * CLOSE.down,
     ];
     const [left, top] = page.stand;
-    const stand = [left - page.width * (0.5 + FROG.aside), BASE, top - page.height / 2] as const;
-    const share = frog * FROG.down;
+    const stand = [
+      left - page.width * (0.5 + NEARER.aside),
+      BASE,
+      top - page.row * 0.5 - page.height / 2,
+    ] as const;
+    const share = frog * NEARER.down;
     view.goal.target = [
       goal[0] + (stand[0] - goal[0]) * share,
       goal[1] + (stand[1] - goal[1]) * share,
       goal[2] + (stand[2] - goal[2]) * share,
     ];
-    asked.distance = whole.distance * (1 - close * CLOSE.in) * (1 - frog * FROG.in) * theirs.zoom;
-    asked.yaw = (values.sway ? Math.sin(sim.time * 0.31) * 0.045 : 0) + theirs.yaw;
+    asked.distance = whole.distance * (1 - close * CLOSE.in) * (1 - frog * NEARER.in) * theirs.zoom;
+    asked.distance *= 1 + turn * TURN.out;
+    asked.pitch = LENS.pitch - turn * TURN.pitch + theirs.pitch;
+    asked.yaw = values.sway ? Math.sin(sim.time * 0.31) * 0.045 + turn * TURN.yaw : 0;
+    asked.yaw += theirs.yaw;
     view.goal.distance = asked.distance;
+    view.goal.pitch = asked.pitch;
     view.goal.yaw = asked.yaw;
   };
   fit(0);
@@ -274,6 +291,34 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const pucks = Array.from({ length: ROWS }, () => d.vec4f());
   const paddles = Array.from({ length: ROWS }, () => d.vec4f());
 
+  /** Hands the water and the garden what the controls stand at. */
+  const steer = () => {
+    for (let k = -1; k < ROWS; k++) thirst[k + 1]!.x = controls.thirst(k) * values.drought;
+    for (let k = 0; k < ROWS; k++) {
+      const [x, y] = controls.puck(page, k);
+      const puck = pucks[k]!;
+      puck.x = x;
+      puck.y = y;
+      puck.z = page.tracks[k]!.radius;
+      puck.w = k === APPEARANCE ? 0.42 * page.unit : 0;
+      const paddle = page.paddles[k];
+      if (!paddle) continue;
+      const board = paddles[k]!;
+      [board.x, board.y] = paddle.at;
+      board.z = paddle.half;
+      board.w = controls.shut(k);
+    }
+    water.controls.write({
+      pucks,
+      paddles,
+      thirst,
+      pour: director.pour,
+      level: controls.level + (values.spring - 1) * 0.06,
+      flood: controls.flooding ? 1 : 0,
+    });
+    growth.pace.write(d.vec2f(values.growth, values.drought * controls.withers));
+  };
+
   return {
     view,
     settings,
@@ -284,35 +329,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       fit(frame.dt);
       const steps = sim.update(frame.dt);
       const dt = steps * TICK;
-      director.update(dt, page, gauges.at(AIRPLANE));
+      const called = controls.fed(AIRPLANE) ? gauges.at(AIRPLANE) : 0;
+      director.update(dt, page, called);
       controls.update(dt);
       seconds.write(sim.time);
       orchard.write(controls.orchard);
 
-      for (let k = -1; k < ROWS; k++) thirst[k + 1]!.x = controls.thirst(k) * values.drought;
-      for (let k = 0; k < ROWS; k++) {
-        const [x, y] = controls.puck(page, k);
-        const puck = pucks[k]!;
-        puck.x = x;
-        puck.y = y;
-        puck.z = page.tracks[k]!.radius;
-        puck.w = k === APPEARANCE ? 0.42 * page.unit : 0;
-        const paddle = page.paddles[k];
-        if (!paddle) continue;
-        const board = paddles[k]!;
-        [board.x, board.y] = paddle.at;
-        board.z = paddle.half;
-        board.w = controls.shut(k);
-      }
-      water.controls.write({
-        pucks,
-        paddles,
-        thirst,
-        pour: director.pour,
-        level: controls.level + (values.spring - 1) * 0.06,
-        flood: controls.flooding ? 1 : 0,
-      });
-      growth.pace.write(d.vec2f(values.growth, values.drought * controls.withers));
+      steer();
 
       if (bare) {
         grain.record(frame.encoder);
@@ -337,7 +360,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       let running = 0;
       for (let k = 0; k < ROWS; k++) running += Math.min(1, gauges.at(k) / 0.12) / ROWS;
       audio.follow(running, controls.flooding, values.sound);
-      props.update(dt, page, controls, gauges, sim.time);
+      props.update(frame.dt, page, controls, gauges, called, sim.time);
       follow(frame.dt);
       look();
       view.update(frame.dt);

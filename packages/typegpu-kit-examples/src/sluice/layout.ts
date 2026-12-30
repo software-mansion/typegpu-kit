@@ -164,7 +164,7 @@ export function plan(aspect: number, font: Font) {
       const at = x + set.pens[i * 2]! + (font.advance(dotted) * size) / 2;
       pipe(0.045 * size, [at, y - 0.3 * size], [at, y - 0.68 * size]);
     }
-    pipe(0.13 * size, [x + 0.1 * size, y - 0.1 * size], [x + set.width + thin, y - 0.1 * size]);
+    pipe(0.19 * size, [x + 0.1 * size, y - 0.1 * size], [x + set.width + thin, y - 0.1 * size]);
     boxes.push(
       d.vec4f(boxes.length > 0 ? left : x, x + set.width, y - 0.76 * size, y + 0.23 * size),
     );
@@ -189,7 +189,7 @@ export function plan(aspect: number, font: Font) {
   const paddles: Paddle[] = [];
 
   // The title is the reservoir
-  const title = mix(1.12, 1.82, wide);
+  const title = mix(1.08, 1.82, wide);
   const shore = header - 0.33 * title;
   const written = carve(TITLE, left - 0.02, shore, title);
   const gate = 0.29 * stream;
@@ -198,11 +198,13 @@ export function plan(aspect: number, font: Font) {
   dig(gate, 0.19, [drops[0]!, header - 0.3], [drops[0]!, header + 0.05]);
   dig(gate, CHUTE, [drops[0]!, header + 0.05 + gate], [drops[0]!, header + middle]);
 
+  // Short rows have no room for the whole label, nor for the plane beside its own
+  const roomy = wide > 0.7;
   const plaque = {
-    label: wide > 0.45 ? 'Reset all settings' : 'Reset',
-    x: width - mix(1.0, 2.35, wide),
-    y: shore - mix(0.4, 0.44, wide) * title,
-    half: [mix(0.62, 1.85, wide), mix(0.26, 0.36, wide)] as V2,
+    label: roomy ? 'Reset all settings' : 'Reset',
+    x: width - mix(0.78, 2.35, wide),
+    y: shore - mix(0.62, 0.44, wide) * title,
+    half: [mix(0.5, roomy ? 1.85 : 1, wide), mix(0.21, 0.36, wide)] as V2,
   };
   troughs.push({
     center: d.vec2f(plaque.x, plaque.y),
@@ -210,7 +212,7 @@ export function plan(aspect: number, font: Font) {
     radius: plaque.half[1],
     depth: -0.075,
   });
-  const small = mix(0.3, 0.39, wide);
+  const small = mix(0.26, 0.39, wide);
   texts.push({
     text: plaque.label,
     x: plaque.x,
@@ -251,7 +253,7 @@ export function plan(aspect: number, font: Font) {
       }
       dig(0.19 * stream, 0.28, [slide.right - 0.2, gutter], [slide.left, gutter]);
       dig(thin, 0.28, [slide.left, gutter], end);
-      dig(sill, 0.215, [next, gutter], [next, top + row]);
+      dig(sill, 0.19, [next, gutter], [next, top + row]);
       tracks.push({ from: [from, y], to: [to, y], radius: 0.29 * unit });
       controls.push(d.vec4f(slide.left, slide.right, y + 0.2 * unit, 0.5 * unit));
     } else if (k === APPEARANCE) {
@@ -328,16 +330,12 @@ export function plan(aspect: number, font: Font) {
   dig(sill, 0.095, [pond.x + 0.1, pond.y + 0.1], [pond.x + 0.1, height + 0.4]);
   kerb(pond.x + 0.1 + sill + 0.12, right + toggle.half, height - 0.1, 0.06);
 
-  /** Where the plane is parked: right of its label, or on a phone on the last lip. */
-  const stand: V2 = [
-    mix(width * 0.3, words + 8.6 * em, wide),
-    topOf(AIRPLANE) + mix(row * 0.82, middle, wide),
-  ];
+  /** Where the plane is parked: right of its label, or below it. */
+  const stand: V2 = roomy
+    ? [words + 8.6 * em, topOf(AIRPLANE) + middle]
+    : [width * 0.3, height - 0.34];
   /** Where the frog waits for the water, by its plane. */
-  const wait: V2 = [
-    mix(stand[0] - 0.95, pond.x - 1.75 * unit, wide),
-    height - mix(0.55, 0.24, wide),
-  ];
+  const wait: V2 = roomy ? [pond.x - 1.75 * unit, height - 0.24] : [stand[0] - 0.95, height - 0.45];
   /** Columns and rows of cells. */
   const cells = Math.sqrt(CELLS / (width * height));
   const grid = [Math.ceil(width * cells), Math.ceil(height * cells)] as const;

@@ -17,7 +17,7 @@ const THIRST = { fed: 0.35, cut: 9, after: 26 };
 /** Seconds the dam stays open, and the page takes to dry behind the flood. */
 const FLOOD = { open: 1.6, over: 2.4, dry: 4.8 };
 /** How many times faster than usual the garden withers in a flood, and behind it. */
-const WITHERS = { under: 2.5, behind: 9 };
+const WITHERS = { under: 2.5, behind: 14 };
 /**
  * Level of the reservoir over the stone, in page units: behind a shut gate, which builds up a head,
  * while it runs, and in a flood. `settles` is how fast it comes down once the gate opens.

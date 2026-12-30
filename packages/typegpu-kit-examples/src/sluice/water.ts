@@ -30,7 +30,7 @@ const SEEP = 0.05;
 /** How far a puck rises over the bed, in the way of the water. */
 const DAM = 0.34;
 
-const Controls = d.struct({
+const Commands = d.struct({
   /** The paddles in the toggles' lips: middle, half width, and how far each is shut. */
   paddles: d.arrayOf(d.vec4f, ROWS),
   /** Where each puck stands, its radius, and the half height of the board it slides across. */
@@ -69,7 +69,7 @@ const pushed = (flowing: number, from: d.v2f, into: d.v2f) => {
 
 export function createWater(root: TgpuRoot, stone: Stone) {
   const { page, rock } = stone;
-  const controls = root.createUniform(Controls);
+  const controls = root.createUniform(Commands);
   const cells = d.arrayOf(d.f32, MOST.cells);
   const bed = root.createMutable(cells);
   const depth = root.createMutable(cells);

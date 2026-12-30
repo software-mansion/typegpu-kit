@@ -8,14 +8,14 @@ import type { Controls } from './controls.ts';
 import { createShapes } from './figure.ts';
 import { createFlight, FLIGHT_PARTS } from './flight.ts';
 import type { Gauges } from './gauges.ts';
-import { AIRPLANE, DROP, GLAZES, ROWS, terraceOf, TOP, type Plan, type V2 } from './layout.ts';
+import { DROP, GLAZES, ROWS, terraceOf, TOP, type Plan, type V2 } from './layout.ts';
 
 const TAU = Math.PI * 2;
 const PORCELAIN = [0.8, 0.77, 0.7] as const;
 /** The pucks' glazes while water runs past them, as their tiles'. */
 const GLAZED = GLAZES.map(([r, g, b]) => srgbToLinear(d.vec3f(r, g, b)));
 /** Seconds the ring of a tap spreads. */
-const TAP = 0.5;
+const TAP = 0.75;
 
 /** A round pebble of porcelain: a rolled edge, and a dish on top for the thumb. */
 const pebble = meshes.parametric(
@@ -39,8 +39,8 @@ const hoop = meshes.parametric(
       'use gpu';
       const angle = u * TAU;
       const turn = v * TAU;
-      const reach = 1 - 0.045 * std.cos(turn);
-      return d.vec3f(std.sin(angle) * reach, 0.045 * std.sin(turn), std.cos(angle) * reach);
+      const reach = 1 - 0.09 * std.cos(turn);
+      return d.vec3f(std.sin(angle) * reach, 0.09 * std.sin(turn), std.cos(angle) * reach);
     },
   },
   { cols: 64, rows: 8 },
@@ -70,7 +70,15 @@ export function createProps(root: TgpuRoot) {
       tap.row = k;
       tap.age = 0;
     },
-    update(dt: number, plan: Plan, controls: Controls, gauges: Gauges, seconds: number) {
+    /** Moves everything, with the last row's stream `called` deep over its lip. */
+    update(
+      dt: number,
+      plan: Plan,
+      controls: Controls,
+      gauges: Gauges,
+      called: number,
+      seconds: number,
+    ) {
       tap.age += dt;
       const press = Math.max(0, 1 - tap.age / 0.22);
       pucks.forEach((id, k) => {
@@ -100,13 +108,15 @@ export function createProps(root: TgpuRoot) {
       });
 
       const spread = Math.min(1, tap.age / TAP);
-      const reach = spread < 1 ? plan.unit * (0.4 + 0.42 * (1 - (1 - spread) ** 3)) : 0;
+      const reach = spread < 1 ? plan.unit * (0.62 + 0.5 * (1 - (1 - spread) ** 3)) : 0;
       const height = tap.row < 0 ? TOP : terraceOf(tap.row);
+      const tint = GLAZED[Math.max(0, tap.row)]!;
       things.write(ring, {
         position: [tap.at[0] - plan.width / 2, height + 0.24, tap.at[1] - plan.height / 2],
         scale: [reach, reach * (1 - spread), reach],
+        color: tap.row < 0 ? [1, 1, 1] : [tint.x, tint.y, tint.z],
       });
-      flight.update(dt, plan, controls.fed(AIRPLANE) ? gauges.at(AIRPLANE) : 0, seconds);
+      flight.update(dt, plan, called, seconds);
     },
   };
 }
