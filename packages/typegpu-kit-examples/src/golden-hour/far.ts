@@ -77,6 +77,9 @@ export function createFar(air: Air) {
       color += air.disc(direction);
       const turn = std.atan2(direction.x, -direction.z);
       const rise = direction.y / std.max(std.length(direction.xz), 1e-4);
+      if (rise > 0.12) {
+        return color;
+      }
       const near = std.saturate(std.dot(std.normalize(direction.xz + 1e-5), std.normalize(air.sun().xz + 1e-5)));
       const gap = 1 - 0.75 * std.smoothstep(0.94, 1, near);
       const land = std.mix(light.up, light.far, 0.5) * d.vec3f(0.24, 0.2, 0.2);

@@ -120,12 +120,12 @@ export function createBird(bird: TgpuUniform<typeof Bird>) {
     down = smin(down, smin(from, to, 0.08), 0.07);
     if (b.melt > 0.01) {
       // It runs down over the salt
-      const lobes = 0.17 * std.sin(std.atan2(p.x, p.z) * 5 + 1) + 0.09 * std.sin(std.atan2(p.x, p.z) * 8);
+      const lobes = 0.1 * std.sin(std.atan2(p.x, p.z) * 3 + 0.6) + 0.07 * std.sin(std.atan2(p.x, p.z) * 7);
       const pool = egg(
-        p - d.vec3f(c.x, 0, c.z + 0.08),
-        d.vec3f(1.12 + lobes, 0.085, 1.02 + lobes) * std.max(b.melt, 0.05),
+        p - d.vec3f(c.x * 0.4, 0, c.z + 0.2),
+        d.vec3f(1.3 + lobes, 0.07, 0.86 + lobes) * std.max(b.melt, 0.05),
       );
-      down = smin(down, pool, 0.3 * b.melt + 0.01);
+      down = smin(down, pool, 0.2 * b.melt + 0.01);
     }
     let horn = std.min(
       std.min(

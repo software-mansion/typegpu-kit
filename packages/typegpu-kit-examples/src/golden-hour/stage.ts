@@ -26,19 +26,21 @@ export const Shot = d.struct({
   flash: d.f32,
 });
 
-const REACH = 1.28;
-const MIDDLE = d.vec3f(0, 1.02, 0.1);
+/** A sphere that holds the sitter: how high its middle is and its radius, standing and melted. */
+const STANDING = d.vec2f(1.02, 1.28);
+const LYING = d.vec2f(0.3, 1.62);
 const SALT = d.vec3f(0.84, 0.75, 0.7);
 
 const Hit = d.struct({ t: d.f32, gap: d.f32, near: d.vec3f });
 const Ground = d.struct({ albedo: d.vec3f, wet: d.f32, normal: d.vec3f });
 
 /** The way into a sphere round the sitter, and out of it. */
-const bounds = (from: d.v3f, direction: d.v3f) => {
+const bounds = (from: d.v3f, direction: d.v3f, melt: number) => {
   'use gpu';
-  const o = from - MIDDLE;
+  const sphere = std.mix(STANDING, LYING, std.saturate(melt));
+  const o = from - d.vec3f(0, sphere.x, 0.1);
   const b = std.dot(o, direction);
-  const disc = b * b - std.dot(o, o) + REACH * REACH;
+  const disc = b * b - std.dot(o, o) + sphere.y * sphere.y;
   if (disc < 0) {
     return d.vec2f(1, -1);
   }
@@ -49,25 +51,29 @@ const bounds = (from: d.v3f, direction: d.v3f) => {
 /** The crust of a salt flat, in plates with raised edges, under water here and there. */
 const crust = (p: d.v2f, soft: number) => {
   'use gpu';
-  const q = p * 0.82 + d.vec2f(perlin2d.sample(p * 1.3), perlin2d.sample(p * 1.3 + 7)) * 0.16;
-  const cell = std.floor(q);
-  let first = d.f32(9);
-  let second = d.f32(9);
-  for (let x = -1; x <= 1; x++) {
-    for (let y = -1; y <= 1; y++) {
-      const c = cell + d.vec2f(d.f32(x), d.f32(y));
-      randf.seed2(c * 0.137 + 0.5);
-      const away = std.distance(q, c + d.vec2f(randf.sample(), randf.sample()));
-      if (away < first) {
-        second = first;
-        first = away;
-      } else {
-        second = std.min(second, away);
+  const blur = soft * 1.2;
+  let seam = d.f32(1);
+  // Far plates are thinner than a pixel
+  if (soft < 0.4) {
+    const q = p * 0.82 + d.vec2f(perlin2d.sample(p * 1.3), perlin2d.sample(p * 1.3 + 7)) * 0.16;
+    const cell = std.floor(q);
+    let first = d.f32(9);
+    let second = d.f32(9);
+    for (let x = -1; x <= 1; x++) {
+      for (let y = -1; y <= 1; y++) {
+        const c = cell + d.vec2f(d.f32(x), d.f32(y));
+        randf.seed2(c * 0.137 + 0.5);
+        const away = std.distance(q, c + d.vec2f(randf.sample(), randf.sample()));
+        if (away < first) {
+          second = first;
+          first = away;
+        } else {
+          second = std.min(second, away);
+        }
       }
     }
+    seam = (second - first) * 0.7;
   }
-  const blur = soft * 1.2;
-  const seam = (second - first) * 0.7;
   const line = std.smoothstep(0.075 + blur, 0, seam) * (0.05 / (0.05 + blur * 0.6));
   const low = perlin2d.sample(p * 0.42 + d.vec2f(2.3, 0.7)) + 0.3 * perlin2d.sample(p * 1.7);
   // Dry under its feet, and a mirror before them
@@ -77,8 +83,12 @@ const crust = (p: d.v2f, soft: number) => {
     low * 1.1 + 0.08 + 0.6 * std.exp(-std.dot(front * front, d.vec2f(0.09, 0.28))) - 0.5 * std.exp(-std.dot(feet * feet, d.vec2f(1.1, 2.6)));
   const wet = std.smoothstep(0.02, 0.1 + blur, pond) * (1 - line * 0.35);
   const rough = std.saturate(1 - soft * 9);
-  const grain = perlin2d.sampleWithGradient(p * 7).yz * 0.03 + perlin2d.sampleWithGradient(p * 31).yz * 0.012;
-  const tilt = grain * (rough * (1 - wet));
+  let tilt = d.vec2f();
+  if (rough * (1 - wet) > 0) {
+    const grain =
+      perlin2d.sampleWithGradient(p * 7).yz * 0.03 + perlin2d.sampleWithGradient(p * 31).yz * 0.012;
+    tilt = grain * (rough * (1 - wet));
+  }
   const tone = 0.93 + 0.1 * perlin2d.sample(p * 3.1);
   return Ground({
     albedo: SALT * tone * std.mix(1, 1.18, line) * std.mix(1, 0.42, wet) * (1 - 0.12 * std.smoothstep(0.1, 0.02, seam) * rough),
@@ -100,7 +110,7 @@ export function createStage(options: {
   /** The first hit along a ray, or a `t` of -1 and how near it came. */
   const march = (from: d.v3f, direction: d.v3f, steps: number, soft: number) => {
     'use gpu';
-    const span = bounds(from, direction);
+    const span = bounds(from, direction, pose.$.melt);
     let gap = d.f32(1);
     let near = d.vec3f();
     let t = span.x;
@@ -138,7 +148,7 @@ export function createStage(options: {
       const plume = plumeAt(fan, from, sun, 0.012, 0.006);
       light *= std.mix(d.vec3f(1), plume.tint * plume.tint * 0.62, plume.cover);
     }
-    const span = bounds(from, sun);
+    const span = bounds(from, sun, pose.$.melt);
     if (span.y > span.x) {
       let open = d.f32(1);
       let t = std.max(span.x, 0.012);
@@ -220,6 +230,9 @@ export function createStage(options: {
     const direct = std.select(d.f32(0.12), d.f32(1), fine);
     let color = d.vec3f(behind);
     for (let pass = 0; pass < 2; pass++) {
+      if (pass === 1 && !solid) {
+        break;
+      }
       for (let i = 0; i < 3; i++) {
         const fan = pose.$.fans[i];
         const plume = plumeAt(fan, from, direction, soft, 1e-4);
@@ -266,7 +279,17 @@ export function createStage(options: {
       const edge = std.pow(std.saturate(1 + std.dot(n, direction)), 4) * std.smoothstep(0, 0.2, p.y);
       const ahead = std.saturate(std.dot(direction, sun));
       if (soften > 0) {
-        color += light.sun * (edge * std.pow(ahead, 2) * 0.5) + (light.near + light.up) * (edge * 0.12);
+        color +=
+          light.sun * (edge * std.pow(ahead, 2) * 0.5) + (light.near + light.up) * (edge * 0.12);
+        // What has melted is wet
+        const pool = pose.$.melt * std.smoothstep(0.34, 0.05, p.y);
+        if (pool > 0.01) {
+          const mirrored = std.reflect(direction, n);
+          const up = std.normalize(d.vec3f(mirrored.x, std.abs(mirrored.y) + 0.02, mirrored.z));
+          const gloss = 0.05 + 0.5 * std.pow(std.saturate(1 + std.dot(n, direction)), 3);
+          const spot = std.pow(std.saturate(std.dot(mirrored, sun)), 60);
+          color += (air.sky(up) * gloss + light.sun * shade * spot * 0.35) * pool;
+        }
       } else {
         // Horn, lids and eyes shine
         const mirrored = std.reflect(direction, n);
@@ -343,12 +366,13 @@ export function createStage(options: {
       const light = air.light();
       // The flat water holds the same stars, upside down
       const stars = far.stars(d.vec3f(direction.x, std.abs(direction.y), direction.z));
-      const sky = far.seen(std.normalize(d.vec3f(direction.x, std.max(direction.y, 1e-4), direction.z)), s.pixel, stars);
-      let color = d.vec3f(sky);
+      let color = d.vec3f();
       let limit = d.f32(1e5);
       if (direction.y < -1e-4) {
         limit = s.eye.y / -direction.y;
         color = land(s.eye, direction, std.min(limit, 4000), stars);
+      } else {
+        color = far.seen(direction, s.pixel, stars);
       }
       color = sitter(s.eye, direction, color, limit, s.pixel, true);
 
@@ -361,7 +385,7 @@ export function createStage(options: {
       flare += d.vec3f(1, 0.5, 0.3) * (0.035 * std.exp(-std.pow((away - 0.62) * 26, 2)));
       for (let i = 0; i < 5; i++) {
         const k = d.f32(i);
-        const centre = s.sun * (0.35 - 0.36 * k - 0.06 * k * k);
+        const centre = s.sun * (-0.5 - 0.2 * k - 0.03 * k * k);
         const q = (at - centre) * d.vec2f(s.aspect, 1);
         const size = 0.035 + 0.028 * std.abs(k - 2.2);
         // Seven blades
