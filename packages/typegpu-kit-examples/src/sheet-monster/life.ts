@@ -190,10 +190,7 @@ export function createLife({ size: first, crumbs, sound, settings }: Stage) {
       const { column, row } = name === 'figure' ? figure() : total();
       return eaten.some(({ place }) => place.column === column && place.row === row);
     },
-    select(name) {
-      const place = name === 'figure' ? figure() : total();
-      select(place);
-    },
+    select: (name) => select(name === 'figure' ? figure() : total()),
     wake: () => wake({ x: hand.x, y: hand.y }),
     hunt: (name) => hunt(name === 'figure' ? figure() : total()),
     undo,
@@ -393,9 +390,7 @@ export function createLife({ size: first, crumbs, sound, settings }: Stage) {
         if (showing) sheet.budget.type(figure(), 0);
         sheet.touch();
       }
-      if (pressed > 0) {
-        pressed = Math.max(0, pressed - dt * 1.7);
-      }
+      pressed = Math.max(0, pressed - dt * 1.7);
       if (sheet.budget.update(seconds)) sheet.touch();
     },
   };
