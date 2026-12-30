@@ -71,12 +71,14 @@ export function createBadges(root: TgpuRoot, font: Font, { board }: BoardGpu) {
         const at = badgeOf(plan, app);
         const half = state.half * scale;
         const wide = Math.max(half, (state.width / 2 + state.half * PAD) * scale);
-        return { at, half: d.vec2f(wide, half), turn: twitch.turn, scale };
+        // A badge that leaves takes no number with it
+        const digits = count > 0 ? scale : 0;
+        return { at, half: d.vec2f(wide, half), turn: twitch.turn, digits };
       });
       plates.write(rows.map(({ at, half, turn }) => ({ at, half, turn })));
       numbers.labels.write(
-        rows.map(({ at, scale }) => ({
-          position: d.vec3f(at.x, at.y, scale),
+        rows.map(({ at, digits }) => ({
+          position: d.vec3f(at.x, at.y, digits),
           color: d.vec4f(1, 1, 1, 1),
         })),
       );

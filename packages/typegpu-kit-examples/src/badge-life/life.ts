@@ -314,9 +314,9 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
     const room = board.$.half - BEAD * 3;
     push += (std.clamp(dot.position, room * -1, room) - dot.position) * 900;
 
-    if (will.$.scatter > 0) {
+    // Once, however many steps this frame has: a colony's tint is 0 until it bursts
+    if (will.$.scatter > 0 && dot.tint === 0) {
       dot.velocity = (dot.position - open) * 11 + randf.inUnitCircle() * 1.1;
-      dot.tint = 0;
     }
 
     let velocity = (dot.velocity + push * STEP) * 0.5 ** (STEP / std.mix(THROWN, HALVING, awake));
@@ -364,7 +364,11 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
     if (dot.state === LOOSE) app = appAt(dot.position);
     std.atomicAdd(tally.$.apps[app], 1);
     const offset = dot.position - eyes.$.position;
-    if (dot.state === LOOSE && dot.tint + will.$.colony > 0.6 && std.length(offset) < BODY) {
+    if (
+      dot.state === LOOSE &&
+      dot.tint + will.$.colony + will.$.reading > 0.6 &&
+      std.length(offset) < BODY
+    ) {
       std.atomicAdd(tally.$.mass, 1);
       std.atomicAdd(tally.$.x, d.i32(offset.x * FIXED));
       std.atomicAdd(tally.$.y, d.i32(offset.y * FIXED));

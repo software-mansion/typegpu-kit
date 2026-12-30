@@ -18,7 +18,7 @@ const PATIENCE = 7;
 const WAVE = 1.15;
 /** Seconds the last dot waits, and between two divisions at first and at last. */
 const WAIT = 0.85;
-const DIVIDE = [0.22, 0.07] as const;
+const DIVIDE = [0.18, 0.06] as const;
 /** Seconds the giant looks at the reader before it bursts. */
 const STARE = 1.4;
 /** When the last dot blinks, before it divides, and for how long. */
@@ -207,7 +207,7 @@ export function createStory({ life, plan, values, sounds, shuffle }: StoryOption
         living = Math.min(living * 2, DOTS);
         births = true;
         const grown = Math.log2(living) / Math.log2(DOTS);
-        nextDivision = time + DIVIDE[0] + (DIVIDE[1] - DIVIDE[0]) * grown;
+        nextDivision += DIVIDE[0] + (DIVIDE[1] - DIVIDE[0]) * grown;
         sounds.divide(grown);
         if (living >= DOTS) grownUp = true;
       }

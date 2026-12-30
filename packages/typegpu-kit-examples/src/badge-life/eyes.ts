@@ -9,6 +9,8 @@ const PUPIL = hex(0x0f1418);
 /** Half the distance between the eyes, and the quad round them, in eye radii. */
 const APART = 1.02;
 const QUAD = d.vec2f(3, 2);
+/** How far the giant's eyes sit below its middle, clear of the number on its forehead. */
+const LOWER = 0.034;
 
 export const Gaze = d.struct({
   /** Where they look on the board, and how much: 0 looks at the reader. */
@@ -49,8 +51,10 @@ export function createEyes(
         std.exp(std.length(gaze.$.at - eye.position) * -9) * gaze.$.pull + will.$.reading;
       const radius = eye.radius * std.smoothstep(0, 0.6, eye.open) * (1 + 0.32 * near);
       const local = (d.vec2f(d.f32(vertex & 1), d.f32(vertex >>> 1)) * 2 - 1) * QUAD;
-      const position = toClip(eye.position + local * radius);
-      return Face({ position, local, middle: eye.position, radius, open: eye.open });
+      const lower = LOWER * std.smoothstep(0.023, 0.04, eye.radius);
+      const middle = eye.position + d.vec2f(0, lower);
+      const position = toClip(middle + local * radius);
+      return Face({ position, local, middle, radius, open: eye.open });
     },
     pixelOf: ({ local, middle, radius, open }) => {
       'use gpu';
@@ -68,7 +72,7 @@ export function createEyes(
       const cover = std.saturate(0.5 - ball / pixel);
       // A shadow on the body below, premultiplied
       const drop = std.length(p - d.vec2f(0.12, 0.3)) - 1;
-      const shadow = 0.5 * std.smoothstep(0.42, -0.3, drop) * std.saturate(open);
+      const shadow = 0.5 * std.smoothstep(0.42, -0.3, drop) * std.saturate(open) * squash;
 
       const dome = std.sqrt(std.saturate(1 - std.dot(q, q)));
       let color = WHITE * (0.62 + 0.42 * std.saturate(dome * 0.8 - (p.x + p.y * 1.4) * 0.28));
@@ -76,6 +80,8 @@ export function createEyes(
       color = std.mix(color, PUPIL, std.saturate(0.5 - (std.length(iris) - 0.5) / pixel));
       const spark = std.length(iris - d.vec2f(-0.17, -0.2)) - 0.15;
       color = std.mix(color, d.vec3f(1), std.saturate(0.5 - spark / pixel));
+      // Shut, they are two dark lines
+      color = std.mix(color, PUPIL, std.smoothstep(0.7, 0.95, shut));
       return d.vec4f(color * cover, cover + shadow * (1 - cover));
     },
     draw: (pass) => pass.draw(4),
