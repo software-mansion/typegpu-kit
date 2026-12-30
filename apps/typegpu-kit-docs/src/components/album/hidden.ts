@@ -42,7 +42,7 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   kinetic: ['/kit/images/', 'Textures from images', 'pictures made into textures'],
   lattice: ['/kit/taa/', 'Temporal antialiasing', 'smoothing over several frames'],
   liquidity: [
-    '/kit/cameras/#a-camera-of-your-own',
+    '/kit/cameras/#supplying-matrices-camerascustom',
     'Cameras',
     'an eye that slides off to the side',
   ],
