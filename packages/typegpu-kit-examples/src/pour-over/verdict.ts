@@ -36,7 +36,6 @@ export function noteOf(cup: Cup, round: number, played: boolean): Note {
     line,
   });
 
-  if (grams < 70) return note(31, ['Damp.', 'Notes of dust, and of giving up.']);
   if (played && houseStruck > LOST) {
     return note(
       12,
@@ -46,6 +45,7 @@ export function noteOf(cup: Cup, round: number, played: boolean): Note {
       ]),
     );
   }
+  if (grams < 70) return note(31, ['Damp.', 'Notes of dust, and of giving up.']);
   if (played && boatStruck > 1.1) {
     return note(38, ['Personal.', 'Bright acidity. He was sitting right there.']);
   }

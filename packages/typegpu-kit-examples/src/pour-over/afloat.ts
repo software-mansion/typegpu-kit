@@ -29,6 +29,8 @@ export const Act = d.struct({
   /** From 0 to 1: looking up at what is coming, and wearing his hat. */
   look: d.f32,
   hat: d.f32,
+  /** Turning from his house back to the lens. */
+  back: d.f32,
   /** Moves both back home, from 0 to 1. */
   home: d.f32,
 });
@@ -55,6 +57,8 @@ const PLANKS = hex(0xc98d52);
 const STRAKE = hex(0xd8391c);
 
 const Thing = instances.define('Thing', {
+  /** How brightly its lamps burn. */
+  device: { lit: d.f32 },
   transform: 'device',
   material: (pixel) => {
     'use gpu';
@@ -71,9 +75,9 @@ const Thing = instances.define('Thing', {
       }
     }
     if (paint.w > 1) {
-      const lit = materials.matte(color * 0.4);
-      lit.emission = color * 3.4;
-      return lit;
+      const lamp = materials.matte(color * std.mix(0.12, 0.4, pixel.instance.lit));
+      lamp.emission = color * (3.4 * pixel.instance.lit);
+      return lamp;
     }
     return materials.glossy(color, paint.w);
   },
@@ -120,7 +124,7 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
     oar(),
     oar(),
     house(),
-  ].map((shape) => things.slotOf(things.add(pool.add(shape))));
+  ].map((shape) => things.slotOf(things.add(pool.add(shape), { lit: 1 })));
   const bodies = root.createMutable(
     d.arrayOf(Body, 2),
     [HOME.boat, HOME.house].map(({ x, y, z }) =>
@@ -138,7 +142,7 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
       }),
     ),
   );
-  const act = root.createUniform(Act, { time: 0, look: 0, hat: 0, home: 1 });
+  const act = root.createUniform(Act, { time: 0, look: 0, hat: 0, back: 0, home: 1 });
 
   /** Height that holds a body up at a place: the ground, or water less its draught. */
   const heldAt = (place: d.v2f, draught: number) => {
@@ -282,13 +286,18 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
           d.vec3f(0, 1, 0),
           std.mix(
             std.mix(glance, towards(LENS, hull.yaw), act.$.look),
-            towards(home.at - hull.at, hull.yaw),
+            std.mix(
+              towards(home.at - hull.at, hull.yaw),
+              towards(LENS, hull.yaw),
+              std.smoothstep(0, 1, act.$.back),
+            ),
             stare,
           ),
         ),
         around(
           d.vec3f(0, 0, 1),
-          std.mix(std.mix(-0.05, 0.5, act.$.look), 0.12, stare) - lean * 0.5,
+          std.mix(std.mix(-0.05, 0.5, act.$.look), std.mix(0.12, 0.5, act.$.back), stare) -
+            lean * 0.5,
         ),
       );
       put(CROWN, hull, neck, nod, SIZE.boat);
@@ -302,8 +311,8 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
 
       // Oars held clear of the dry ground, then rowed
       const sweep = std.cos(stroke) * 0.5 * rowing;
-      const dip = std.mix(-0.34, 0.2 + std.sin(stroke) * 0.17, rowing);
-      const lock = d.vec3f(0.045, 0.012, BOAT.beam * 0.92);
+      const dip = std.mix(-0.2, 0.22 + std.sin(stroke) * 0.17, rowing);
+      const lock = d.vec3f(0.054, 0.036, BOAT.beam * 0.92);
       const left = turned(around(d.vec3f(0, 1, 0), sweep), around(d.vec3f(1, 0, 0), dip));
       put(NEAR, hull, lock, left, SIZE.boat);
       const right = turned(
@@ -313,6 +322,11 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
       put(FAR, hull, lock * d.vec3f(1, 1, -1), right, SIZE.boat);
 
       home.lean += d.vec2f(std.sin(time * 1.3), std.sin(time * 1.7)) * (0.07 * home.afloat);
+      // It ends up crooked, its lamps out after a last flicker
+      const wrecked = std.smoothstep(LOST, LOST + 0.3, home.struck);
+      home.lean += d.vec2f(0.3, -0.2) * wrecked;
+      const flicker = std.step(0, std.sin(time * 41) + std.sin(time * 67));
+      rows.$[WALLED].lit = std.select(1 - wrecked, flicker, wrecked > 0 && wrecked < 0.98);
       put(WALLED, home, d.vec3f(0, 0.012, 0), still, SIZE.house);
     }),
   });

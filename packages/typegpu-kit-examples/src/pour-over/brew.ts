@@ -20,7 +20,9 @@ const DOSING = 1.1;
 /** Seconds that the player who takes over is not blamed for what was already falling. */
 const GRACE = 0.4;
 /** Seconds the lens spends with him after his house, once nothing pours. */
-const MOURNING = 2.5;
+const MOURNING = 3.3;
+/** Seconds after which he turns back to whoever poured. */
+const TURNING = 1.8;
 
 /** What the lens is on: all of the filter, close on him, or him and what was his house. */
 export type Shot = 'wide' | 'man' | 'house';
@@ -89,6 +91,8 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
     /** The boatman's look up and his hat, from 0 to 1. */
     look: 0,
     hat: 0,
+    /** His turn from the house back to the lens, from 0 to 1. */
+    back: 0,
     /** Growth of the farm, from 0 to 1, and the fresh dose's radius. */
     ripe: 0,
     fresh: 0,
@@ -133,7 +137,11 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
     drag(x, y, start) {
       if (start && now.stage === 'served') dose();
       const at = bedAt(x, y);
-      if (!at) return;
+      if (!at) {
+        // Off the filter nothing pours, until it comes back
+        held = undefined;
+        return;
+      }
       if (!held) {
         now.x = at[0];
         now.z = at[1];
@@ -179,19 +187,19 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
         now.x = x;
         now.z = z;
       }
-      const flowed = now.flow;
-      now.flow = ease(now.flow, pours ? (mine?.flow ?? 1) : 0, dt / 0.16);
-      if (pours && flowed === 0) {
+      const strength = mine?.flow ?? 1;
+      if (pours) now.tail = HIGH;
+      if (pours && now.flow === 0) {
         now.front = HIGH;
-        now.tail = HIGH;
         landed = false;
         cue('start');
       }
+      now.flow = ease(now.flow, pours ? strength : 0, dt / 0.16);
       const fall = (HIGH / FALL) * dt;
       if (now.flow > 0) now.front = Math.max(-1, now.front - fall);
       if (!pours) now.tail = Math.max(-1, now.tail - fall);
       const lands = now.front <= 0.1 && now.tail > 0.1;
-      landing = ease(landing, lands ? 1 : 0, dt / 0.09);
+      landing = ease(landing, lands ? strength : 0, dt / 0.09);
       // No hand holds a kettle still
       const waver = Math.sin(now.seconds * 7.3) * 0.06 + Math.sin(now.seconds * 3.1) * 0.08;
       now.landing = landing * (0.92 + waver);
@@ -216,6 +224,7 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
         idle > 0.25 &&
         mourned < MOURNING;
       if (mourning) mourned += dt;
+      now.back = ease(now.back, mourning && mourned > TURNING ? 1 : 0, dt / 0.45);
 
       // The boatman hears it coming
       const alarmed = now.stage === 'brewing' || pours || own > 0.75;

@@ -6,8 +6,8 @@ import type { Afloat } from './afloat.ts';
 import type { Water } from './water.ts';
 
 /** Bushes a well-brewed bed can hold, and the space between them. */
-const MOST = 390;
-const SPACE = 0.088;
+const MOST = 240;
+const SPACE = 0.112;
 /** Seconds a bush takes to grow, and to wither when fresh grounds come. */
 const GROWING = 1.1;
 const WITHERING = 0.35;
@@ -77,13 +77,13 @@ export function createFarm(root: TgpuRoot, pool: MeshPool, water: Water, afloat:
     const aground = std.step(shape.y - shape.x, 0.012);
     // None come up through the boat or the house, wherever they went aground
     const clear = std.step(0.045, afloat.besideAt(row.position.xz).x);
-    const goal = shown * aground * clear;
+    const goal = shown * aground;
     const speed = std.select(dt / WITHERING, dt / GROWING, goal > row.grown);
     if (goal > row.grown) row.health = health;
-    row.grown += std.clamp(goal - row.grown, -speed, speed);
+    row.grown = (row.grown + std.clamp(goal - row.grown, -speed, speed)) * clear;
     // It overshoots as it unfolds
     const g = row.grown;
-    const size = g * (1 + std.sin(g * Math.PI) * 0.35) * (0.055 + 0.055 * row.health + seed * 0.06);
+    const size = g * (1 + std.sin(g * Math.PI) * 0.35) * (0.072 + 0.076 * row.health + seed * 0.07);
     row.scale = d.vec3f(size);
     row.position.y = shape.x - 0.004;
     const sway = std.sin(season.$.time * 1.7 + row.position.x * 6 + seed * 3) * 0.05;

@@ -1,4 +1,6 @@
 import { expect, test } from 'vitest';
+import { createScene } from '../src/pour-over/scene.ts';
+import { building } from './utils/examples.ts';
 import { createBrew, type Cue } from '../src/pour-over/brew.ts';
 import { UNTASTED, type Report } from '../src/pour-over/taste.ts';
 
@@ -48,6 +50,17 @@ test('blames nobody for the house that was already struck when they took over', 
   expect(now.note?.title).not.toBe('You aimed.');
 });
 
+test('blames whoever aimed at the house, however little they poured', () => {
+  const { now, pointing, run } = brewing();
+  pointing.drag?.(0.3, -0.4, true);
+  run(0.6);
+  run(0.6, { houseStruck: 0.3 });
+  pointing.end?.();
+  run(9, { houseStruck: 0.3 });
+  expect(now.grams).toBeLessThan(70);
+  expect(now.note?.title).toBe('You aimed.');
+});
+
 test('takes the brew back after a touch that poured nothing', () => {
   const { now, pointing, run } = brewing();
   pointing.drag?.(0, 0, true);
@@ -55,4 +68,21 @@ test('takes the brew back after a touch that poured nothing', () => {
   expect(now.playing).toBe(true);
   run(3);
   expect(now.playing).toBe(false);
+});
+
+const build = building('pour-over', createScene, { options: { grid: 64 } });
+
+test('pours by hand without making GPU objects, and lets go off the filter', async () => {
+  const { end, log, run, scene, warmUp } = await build();
+  await warmUp();
+  scene.pointing.drag(0.6, 0.5, true);
+  await run(3);
+  const counts = log.counts();
+  scene.pointing.drag(0.65, 0.55, false);
+  await run(3);
+  scene.pointing.drag(0.02, 0.98, false);
+  scene.pointing.end?.();
+  await run(3);
+  expect(log.counts()).toEqual(counts);
+  end();
 });

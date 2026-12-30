@@ -110,7 +110,8 @@ export function createWater(
     'use gpu';
     const uv = uvOf(place);
     const lie = grounds.lieAt(uv);
-    const puff = puffOf(swollen, gas, place);
+    // It rises in lumps, each plate in its own time
+    const puff = puffOf(std.pow(swollen, 2.3 - 1.7 * std.saturate(lie.z)), gas, place);
     // The crust splits as it rises, and heaves while gas pushes through it
     const split = lie.y * std.min(puff * 0.42, 0.055);
     const heave = std.sin(pour.$.time * 3.1 + lie.w * 40) * puff * 0.05;

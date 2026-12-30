@@ -9,7 +9,7 @@ const ACCENT = d.vec4f(hex(0xd8391c), 1);
 
 /** Samples of the flow curve, and seconds of the brew it spans. */
 const SAMPLES = 96;
-const SPAN = 9.5;
+const SPAN = 11;
 const CAPTIONS = { man: 'He knows.', house: 'That was his house.' } satisfies Partial<
   Record<Shot, string>
 >;
@@ -62,6 +62,7 @@ export const layoutOf = (width: number, height: number) => {
         name: 40 * u,
         knows: 62 * u,
         shout: 58 * u,
+        note: { title: 38 * u, line: 22 * u },
         status: 84 * u,
         timer: 134 * u,
         digits: 92 * u,
@@ -74,10 +75,11 @@ export const layoutOf = (width: number, height: number) => {
         tall,
         u,
         left,
-        wide: 236 * u,
+        wide: 268 * u,
         name: 64 * u,
         knows: 90 * u,
         shout: 68 * u,
+        note: { title: 44 * u, line: 24 * u },
         status: height / 2 - 132 * u,
         timer: height / 2 - 58 * u,
         digits: 124 * u,
@@ -278,7 +280,7 @@ export function createPage(root: TgpuRoot, font: Font) {
         served ? served.title : `${grams} g`,
         left + 3 * u,
         page.grams,
-        (served ? 38 : 30) * u,
+        served ? page.note.title : 30 * u,
         ratio,
         INK,
         tight,
@@ -288,7 +290,7 @@ export function createPage(root: TgpuRoot, font: Font) {
         served?.line ?? 'of 240 g, 15 g dose',
         left + 3 * u,
         page.line,
-        (served ? 21 : 17) * u,
+        served ? page.note.line : 17 * u,
         ratio,
         served ? INK : FAINT,
         { baseline: 'top', wrap: page.wide / ratio, leading: 1.35 },
@@ -312,9 +314,9 @@ export function createPage(root: TgpuRoot, font: Font) {
         span *= 2;
         for (let k = 0; k < SAMPLES; k++) flows[k] = flows[k * 2] ?? 0;
       }
-      const head = Math.min(SAMPLES - 1, (now.seconds / span) * (SAMPLES - 1));
+      const head = fresh ? 0 : Math.min(SAMPLES - 1, (now.seconds / span) * (SAMPLES - 1));
       const at = Math.floor(head);
-      if (now.seconds === 0) flows.fill(0);
+      if (now.seconds === 0 || fresh) flows.fill(0);
       if (now.stage === 'brewing') {
         flows[at] = now.landing * 0.94;
         flows[Math.min(SAMPLES - 1, at + 1)] = flows[at] ?? 0;

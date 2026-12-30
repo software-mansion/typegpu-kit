@@ -127,13 +127,13 @@ export const boatman = () => {
     }),
     placed(limb, 'boot', { at: [0.05, 0.012, 0.027], turn: [0, 0, 1.45] }),
     placed(limb, 'boot', { at: [0.05, 0.012, -0.027], turn: [0, 0, 1.45] }),
-    placed(limb, 'coat', { at: [0.034, 0.098, 0.062], turn: [0.25, 0, 1.1] }),
-    placed(limb, 'coat', { at: [0.034, 0.098, -0.062], turn: [-0.25, 0, 1.1] }),
+    placed(limb, 'coat', { at: [0.036, 0.09, 0.063], turn: [0.25, 0, 0.95] }),
+    placed(limb, 'coat', { at: [0.036, 0.09, -0.063], turn: [-0.25, 0, 0.95] }),
     placed(meshes.sphere({ radius: 0.019, segments: 10, rings: 8 }), 'skin', {
-      at: [0.072, 0.08, 0.066],
+      at: [0.074, 0.06, 0.066],
     }),
     placed(meshes.sphere({ radius: 0.019, segments: 10, rings: 8 }), 'skin', {
-      at: [0.072, 0.08, -0.066],
+      at: [0.074, 0.06, -0.066],
     }),
   );
 };

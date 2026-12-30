@@ -66,12 +66,12 @@ const framing = (
     const distance = Math.min(11, mix(4.75, 2.7) / aspect);
     return { x: mix(0, subject[0] + 0.06), z: mix(-0.96, subject[1] - 0.4), distance, pitch };
   }
-  const distance = mix(4.85, 2.4) * Math.max(1, 1.6 / aspect);
+  const distance = mix(4.85, 2.5) * Math.max(1, 1.6 / aspect);
   // Beside the column of type on any wide screen
   const aside = 0.36 * aspect * (distance / 4.85);
   return {
     x: mix(-0.1, subject[0] + 0.08) - aside,
-    z: mix(0.07, subject[1] - 0.12),
+    z: mix(0.07, subject[1] - 0.17),
     distance,
     pitch,
   };
@@ -262,7 +262,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const gas = now.stage === 'brewing' ? Math.max(0, 1 - now.seconds / 4) : 0;
       sounds.update(now.landing, Math.min(1, now.grams / 240), gas, values.sound);
       picture.bubbling.write(values.bubbles);
-      afloat.act.write({ time: sim.time, look: now.look, hat: now.hat, home: now.home });
+      afloat.act.write({
+        time: sim.time,
+        look: now.look,
+        hat: now.hat,
+        back: now.back,
+        home: now.home,
+      });
       farm.update(now.ripe, dt, sim.time);
       lens.settings.patch({
         aperture: 0.09 * values.blur,
