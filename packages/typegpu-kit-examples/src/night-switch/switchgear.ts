@@ -207,7 +207,9 @@ function plinth(build: Builder) {
   use({ kind: KIND.wall, tone: 1.2, move: MOVE.still, pivot: [0, 0], lift: 0, seed: 0.3 });
   const deep = PLINTH_FRONT * 2 - 1;
   box([0, -1, 0], [27.4, 1.35, deep + 2.4]);
+  use({ kind: KIND.sign });
   box([0, 0.35, 0], [25.6, PLINTH - 0.7, deep]);
+  use({ kind: KIND.wall });
   box([0, PLINTH - 0.35, 0], [26.4, 0.35, deep + 0.8]);
   lettering(build, 'DARK MODE', 0.62, deep / 2 + 0.02, 0.262);
 }
@@ -215,7 +217,7 @@ function plinth(build: Builder) {
 /** A ball from a cube, each face an even grid of whole cells so the dots run on across its edges. */
 function ball({ use, corner }: Builder) {
   use({ kind: KIND.knob, tone: 1, move: MOVE.roll, pivot: [0, 0], seed: 0, lift: 0 });
-  const steps = 14;
+  const steps = 32;
   /** World units a face's coordinates span, a power of two so cells of every size fit it whole. */
   const span = 8;
   const faces: readonly (readonly [V3, V3, V3])[] = [

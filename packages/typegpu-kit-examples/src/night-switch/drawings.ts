@@ -100,6 +100,7 @@ export function createDrawings(root: Scope, { solids, others, motion, paint, dit
       vertex.kind === KIND.cloud ||
       vertex.kind === KIND.knob ||
       vertex.kind === KIND.figure ||
+      vertex.kind === KIND.solid ||
       vertex.kind === KIND.body
     ) {
       edge = std.max(edge, std.saturate(line.$ * 1.6 - facing / std.max(turning, 1e-4) + 0.5));
@@ -110,12 +111,17 @@ export function createDrawings(root: Scope, { solids, others, motion, paint, dit
     const run = wave.near * WAVE_SPEED;
     if (vertex.kind !== KIND.knob && std.abs(run) < FRONT) {
       paper = std.select(wave.brings, 1 - wave.brings, run < 0);
+      if (vertex.kind === KIND.letter) {
+        paper = 1 - paper;
+      }
     }
     return d.vec4f(paper, 0, 0, 1);
   };
 
   const drawingOf = (builder: Builder) => {
-    const corners = root.createReadonly(d.arrayOf(Corner, builder.count));
+    // Kept apart, so the builder's arrays go once they are uploaded
+    const { count } = builder;
+    const corners = root.createReadonly(d.arrayOf(Corner, count));
     corners.buffer.write(builder.data());
     return passes.drawing({
       Vertex,
@@ -138,7 +144,7 @@ export function createDrawings(root: Scope, { solids, others, motion, paint, dit
       },
       pixelOf,
       interpolate: { tone: 'flat', seed: 'flat', pivot: 'flat' },
-      draw: (pass) => pass.draw(builder.count),
+      draw: (pass) => pass.draw(count),
     });
   };
 

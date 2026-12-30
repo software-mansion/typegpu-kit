@@ -3,7 +3,11 @@ import { scope } from '@typegpu/kit';
 import { expect, it } from 'vitest';
 import { createMechanism } from '../src/night-switch/mechanism.ts';
 import { createPointing } from '../src/night-switch/pointing.ts';
+import { createScene } from '../src/night-switch/scene.ts';
 import { createShot } from '../src/night-switch/shot.ts';
+import { building } from './utils/examples.ts';
+
+const build = building('night-switch', createScene);
 
 /** The switch and the hand on it, without a picture. */
 function switchgear() {
@@ -43,6 +47,28 @@ it('flips on a tap anywhere, the ball included, and back on the next', () => {
   expect(hits).toEqual([1, 0]);
 });
 
+it('flips once on a tap that slips, whether hosts press before or after its stroke ends', () => {
+  for (const pressLast of [false, true]) {
+    const { mechanism, pointing, run } = switchgear();
+    pointing.drag(0.36, 0.45, true);
+    pointing.drag(0.37, 0.45, false);
+    if (pressLast) pointing.end();
+    pointing.press();
+    if (!pressLast) pointing.end();
+    run(2);
+    expect(mechanism.night).toBe(1);
+  }
+});
+
+it('throws the ball where a flick between two frames went', () => {
+  const { mechanism, pointing, run } = switchgear();
+  pointing.drag(0.36, 0.45, true);
+  pointing.drag(0.62, 0.45, false);
+  pointing.end();
+  run(2);
+  expect(mechanism.night).toBe(1);
+});
+
 it('takes over from the show mid-roll, towards the side the switch has yet to reach', () => {
   const { mechanism, run, tap } = switchgear();
   run(0.5);
@@ -68,12 +94,36 @@ it('holds the ball halfway without latching, and falls to the nearer stop when l
   expect(mechanism.night).toBe(1);
 });
 
-it('turns the view from a stroke off the switch, and leaves the ball alone', () => {
-  const { mechanism, pointing, view, run } = switchgear();
+it('turns the view off the switch, back at once from its limits, and home without unwinding', async () => {
+  const { scene, end, run, warmUp } = await build();
+  await warmUp();
+  const { pointing, view, settings } = scene;
+  const stroke = (dx: number, dy: number) => {
+    pointing.drag(0.05, 0.5, true);
+    pointing.drag(0.05 + dx, 0.5 + dy, false);
+    pointing.end();
+  };
+  settings.actions?.['flip']?.();
+  await run(1);
+
+  for (let i = 0; i < 8; i++) {
+    stroke(0, 0.9);
+    await run(1);
+  }
+  const { pitch } = view.goal;
+  stroke(0, -0.1);
+  await run(1);
+  expect(Math.abs(view.goal.pitch - pitch)).toBeGreaterThan(0.05);
+
+  // Four turns around, then left alone until the view has gone home
+  const turn = (Math.PI * 2) / 32;
+  for (let i = 0; i < 128; i++) {
+    view.goal.yaw += turn;
+    await run(1);
+  }
   const { yaw } = view.goal;
-  pointing.drag(0.05, 0.95, true);
-  pointing.drag(0.25, 0.95, false);
-  run(1);
-  expect(view.goal.yaw).not.toBe(yaw);
-  expect(mechanism.place).toBe(0);
+  await run(60 * 12);
+  expect(Math.abs(view.goal.yaw - yaw)).toBeLessThan(Math.PI);
+
+  end();
 });

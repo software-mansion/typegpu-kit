@@ -13,11 +13,20 @@ const TALL = 26.6;
 /** The slow drift that shows the dots stuck to the walls: radians to each side, once a show. */
 const DRIFT = { yaw: 0.17, pace: (Math.PI * 2) / SHOW.loop };
 /** The close-up: its share of the distance, where it looks, and when it comes and goes. */
-const CLOSE = { distance: 0.5, x: TRAVEL * 0.62, y: CENTRE - 1.2, from: 1.9, to: 3.7, back: 1.3 };
+const CLOSE = { distance: 0.4, x: TRAVEL * 0.8, y: CENTRE + 0.4, from: 2.7, to: 4.3, back: 1.2 };
+/** The close-up on an upright phone, where the whole sign fits under the moon. */
+const CLOSE_UPRIGHT = { distance: 0.68, x: 1.5, y: CENTRE - 4 };
 /** How much nearer a clunk throws the view, and how fast it recovers, a second. */
 const PUNCH = { depth: 0.09, recovery: 6 };
 /** Seconds after someone last turned the view until it starts home, and how fast, a second. */
 const HOMING = { after: 5, rate: 0.9 };
+
+/** How low, high, near and far the view goes. */
+const PITCH = [0.04, 0.95] as const;
+const DISTANCE = [9, 150] as const;
+
+const clamp = (value: number, [least, most]: readonly [number, number]) =>
+  Math.min(most, Math.max(least, value));
 
 const smooth = (t: number) => {
   const x = Math.min(1, Math.max(0, t));
@@ -33,7 +42,7 @@ export function createShot(root: Scope, surface: Surface) {
     const fov = mix('fov');
     const half = Math.tan(fov / 2) * 2;
     const distance = Math.max(TALL / half, mix('wide') / (half * aspect));
-    return { fov, distance, pitch: mix('pitch'), height: mix('height') };
+    return { fov, distance, pitch: mix('pitch'), height: mix('height'), upright };
   };
   const rest = fitted();
   const view = cameras.orbit(root, {
@@ -41,8 +50,8 @@ export function createShot(root: Scope, surface: Surface) {
     target: [0, rest.height, 0],
     distance: rest.distance,
     pitch: rest.pitch,
-    pitchRange: [0.04, 0.95],
-    distanceRange: [9, 150],
+    pitchRange: PITCH,
+    distanceRange: DISTANCE,
     fov: rest.fov,
     near: 1,
     far: 700,
@@ -54,6 +63,7 @@ export function createShot(root: Scope, surface: Surface) {
   let quiet = Infinity;
   let close = 0;
   let punch = 0;
+  let phase = 0;
 
   return {
     view,
@@ -61,8 +71,11 @@ export function createShot(root: Scope, surface: Surface) {
     kick(strength: number) {
       punch = strength;
     },
-    /** Moves the view on. `show` holds the seconds into the unattended show, while it runs. */
-    update(dt: number, time: number, show: number | undefined) {
+    /**
+     * Moves the view on. `show` holds the seconds into the unattended show, while it runs, and
+     * `still` keeps the shot where it is, under a hand that rolls the ball.
+     */
+    update(dt: number, show: number | undefined, still: boolean) {
       const { goal } = view;
       const by = {
         yaw: goal.yaw - written.yaw,
@@ -72,28 +85,38 @@ export function createShot(root: Scope, surface: Surface) {
       quiet += dt;
       if (Math.abs(by.yaw) + Math.abs(by.pitch) + Math.abs(by.distance) > 1e-6) quiet = 0;
       const home = quiet > HOMING.after ? Math.exp(-dt * HOMING.rate) : 1;
-      for (const key of ['yaw', 'pitch', 'distance'] as const) {
-        turned[key] = (turned[key] + by[key]) * home;
-      }
+      // Home is straight ahead by the shorter way, after however many turns
+      const ahead = Math.round(turned.yaw / (Math.PI * 2)) * Math.PI * 2;
+      turned.yaw = ahead + (turned.yaw + by.yaw - ahead) * home;
+      turned.pitch = (turned.pitch + by.pitch) * home;
+      turned.distance = (turned.distance + by.distance) * home;
 
       const near =
         show === undefined
           ? 0
           : smooth((show - CLOSE.from) / (CLOSE.to - CLOSE.from)) *
             (1 - smooth((show - SHOW.back) / CLOSE.back));
-      close += (near - close) * clock.ease(dt, 6);
+      if (!still) {
+        close += (near - close) * clock.ease(dt, 6);
+        phase += dt * DRIFT.pace;
+      }
       punch *= Math.exp(-dt * PUNCH.recovery);
 
       const shot = fitted();
-      const yaw = Math.sin(time * DRIFT.pace) * DRIFT.yaw;
+      const closer = (key: keyof typeof CLOSE_UPRIGHT) =>
+        CLOSE[key] + (CLOSE_UPRIGHT[key] - CLOSE[key]) * shot.upright;
+      const pitch = shot.pitch * (1 - 0.35 * close);
       const distance =
-        shot.distance * (1 + (CLOSE.distance - 1) * close) * (1 - PUNCH.depth * punch);
-      goal.yaw = yaw + turned.yaw;
-      goal.pitch = Math.min(0.95, Math.max(0.04, shot.pitch * (1 - 0.35 * close) + turned.pitch));
-      goal.distance = Math.min(150, Math.max(9, distance * Math.exp(turned.distance)));
+        shot.distance * (1 + (closer('distance') - 1) * close) * (1 - PUNCH.depth * punch);
+      goal.yaw = Math.sin(phase) * DRIFT.yaw + turned.yaw;
+      goal.pitch = clamp(pitch + turned.pitch, PITCH);
+      goal.distance = clamp(distance * Math.exp(turned.distance), DISTANCE);
+      // What the limits took is not owed back when the hand returns
+      turned.pitch = goal.pitch - pitch;
+      turned.distance = Math.log(goal.distance / distance);
       goal.fov = shot.fov;
-      goal.target[0] = CLOSE.x * close;
-      goal.target[1] = shot.height + (CLOSE.y - shot.height) * close;
+      goal.target[0] = closer('x') * close;
+      goal.target[1] = shot.height + (closer('y') - shot.height) * close;
       Object.assign(written, { yaw: goal.yaw, pitch: goal.pitch, distance: goal.distance });
       view.update(dt);
     },

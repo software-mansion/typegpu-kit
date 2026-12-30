@@ -118,7 +118,7 @@ export async function createScene(root: Scope, surface: Surface) {
       mechanism.update(frame.dt, { performing: !pointing.busy });
       motion.write(mechanism, frame.time);
       audio.update(frame.dt, Math.abs(mechanism.speed), mechanism.night === 1);
-      shot.update(frame.dt, frame.time, mechanism.show);
+      shot.update(frame.dt, mechanism.show, pointing.rolling);
       inks.write(mechanism, frame.dt);
 
       shadow.record(frame);

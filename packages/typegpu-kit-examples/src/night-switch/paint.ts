@@ -11,7 +11,7 @@ import { BALL } from './switchgear.ts';
 import type { Glow } from './town.ts';
 
 /** Seconds over which windows come on, one by one, once the wave has passed. */
-const LIGHTING_UP = 1.7;
+const LIGHTING_UP = 1.1;
 
 /** Radians between the rays round the sun. */
 const RAY = (Math.PI * 2) / 20;
@@ -204,7 +204,9 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
       const away = world - eye;
       const up = std.saturate((std.atan2(away.y, std.length(away.xz)) + 0.26) / 0.5);
       // Blank paper by day, a graded glow at dusk, blank ink by night
-      const glow = std.saturate(day * 2.9 - up * (2.6 - day * 2) - 0.1);
+      // Dusk stays clean behind the switch, and darkens over it
+      const over = std.smoothstep(0.5, 1.15, up);
+      const glow = std.saturate(day * 3.4 - 0.1 - over * (2.3 - day * 2.3));
       const late = std.saturate(0.16 - up * 0.9);
       return std.select(glow, std.max(late, glow - 0.2), night > 0.5);
     }
@@ -215,13 +217,19 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
       return ball(spot);
     }
     if (kind === KIND.figure) {
-      return d.f32(0);
+      return std.select(d.f32(0), spot.tone, night > 0.5);
     }
-    if (kind === KIND.trim || kind === KIND.letter) {
+    if (kind === KIND.letter) {
       return std.select(d.f32(0), d.f32(1), night > 0.5);
     }
+    if (kind === KIND.sign) {
+      return std.select(d.f32(1), d.f32(0), night > 0.5);
+    }
+    if (kind === KIND.trim) {
+      return std.select(d.f32(0), d.f32(1), night > 0.5 || day < 0.6);
+    }
     if (kind === KIND.window) {
-      return std.max(lit(spot.seed, night, spot.since, day), 0.03);
+      return std.max(lit(spot.tone, night, spot.since, day), 0.03);
     }
     if (kind === KIND.lamp) {
       return std.max(lit(spot.seed * 0.5, night, spot.since, day), 0.72 * day);
@@ -251,7 +259,9 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
       std.mix(0.08, 0.66 + 0.16 * open, standing),
       std.max(before, standing),
     );
-    const ambient = std.mix(0.03, airy, day) * std.mix(1, 0.3, night);
+    // At dusk the hills fall to silhouettes first, and walls keep the last of the light
+    const left = std.mix(day * day, std.sqrt(day), standing);
+    const ambient = std.mix(0.03, airy, left) * std.mix(1, 0.3, night);
     let lighting = ambient + light.x * 1.55 + light.y * 0.42 * night + small;
     if (kind === KIND.cloud) {
       lighting = std.mix(0.1 + 0.2 * open, 0.55 + 0.5 * open, day);
@@ -271,6 +281,8 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
         std.step(aside, AVENUE.half) * std.step(AVENUE.start, world.z) * std.step(world.z, 60);
       const meadow = 0.86 + 0.24 * perlin3d.sample(d.vec3f(world.x * 0.16, 0.5, world.z * 0.16));
       own = std.mix(meadow, 1.06, paved);
+      // Starlight shows how the hills lie
+      lighting += 0.2 * night * (1 - paved);
       // A kerb of ink along both sides
       const kerb = std.step(std.abs(aside - AVENUE.half), 0.07) * std.step(AVENUE.start, world.z);
       own *= 1 - kerb;

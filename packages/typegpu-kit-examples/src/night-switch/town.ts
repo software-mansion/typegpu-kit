@@ -139,9 +139,9 @@ function house(build: Builder, spec: House, index: number, glows: Glow[]) {
   box(p(cx, cy, -l * 0.18), [0.36, roof * 0.65 + 0.5, 0.36], { yaw });
   box(p(cx, cy + roof * 0.65 + 0.5, -l * 0.18), [0.48, 0.13, 0.48], { yaw });
 
-  // Windows and a door on the front, windows on the sides
+  // Windows and a door on the front, windows on the sides. A window's tone is its turn to light up
   const pane = (wx: number, wy: number, ww: number, wh: number, number: number) => {
-    use({ kind: KIND.window, tone: 0, seed: (seed * 0.62 + number * 0.137) % 1 });
+    use({ kind: KIND.window, tone: (seed * 0.62 + number * 0.137) % 1 });
     const front = Z * 0.985 + 0.05;
     const skew = lean * (wy / h);
     quad([
@@ -160,7 +160,7 @@ function house(build: Builder, spec: House, index: number, glows: Glow[]) {
   }
   pane(ridge * 0.6, h + roof * 0.16, 0.28, 0.34, 3);
   const flank = (side: number, number: number, along: number) => {
-    use({ kind: KIND.window, tone: 0, seed: (seed * 0.62 + number * 0.137) % 1 });
+    use({ kind: KIND.window, tone: (seed * 0.62 + number * 0.137) % 1 });
     const X0 = (w / 2) * 1.045 * side + side * 0.04;
     const z0 = along - 0.2 * side;
     const z1 = along + 0.2 * side;
@@ -176,7 +176,7 @@ function house(build: Builder, spec: House, index: number, glows: Glow[]) {
     flank(side, 4, -l * 0.22);
     flank(side, 5, l * 0.22);
   }
-  use({ kind: KIND.wall, tone: 0.05, seed });
+  use({ kind: KIND.wall, tone: 0.05 });
   const door = Z * 0.99 + 0.04;
   quad([
     p(w * 0.08, 0, door),
@@ -274,7 +274,8 @@ function neighbour(build: Builder, at: V2, size: number) {
 /** A flat silhouette riding along x: strokes and rings in its own plane. */
 function cyclist(build: Builder, z: number) {
   const { use, quad, blob } = build;
-  use({ kind: KIND.figure, tone: 0, pivot: [0, z], seed: 0, lift: 1.5, move: MOVE.ride });
+  // Ink by day and paper by night, or its thin strokes would vanish in the dark
+  use({ kind: KIND.figure, tone: 1, pivot: [0, z], seed: 0, lift: 1.5, move: MOVE.ride });
   const stroke = (a: V2, b: V2, width: number) => {
     const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
     const length = Math.hypot(dx, dy);

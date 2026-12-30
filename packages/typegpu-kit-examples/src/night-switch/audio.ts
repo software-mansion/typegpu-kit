@@ -125,11 +125,16 @@ export function createAudio(on: () => boolean) {
   let next = 0.8;
 
   return {
-    /** Starts the sound, which browsers allow only from a touch or click. */
+    /** Starts the sound, which browsers allow only from a click, or from the end of a touch. */
     wake() {
       if (typeof AudioContext === 'undefined') return;
-      live ??= open();
-      if (live.context.state === 'suspended') void live.context.resume();
+      try {
+        live ??= open();
+      } catch {
+        // A browser out of audio contexts leaves the switch silent
+        return;
+      }
+      if (live.context.state === 'suspended') live.context.resume().catch(() => {});
     },
 
     /** The ball hits a stop: a thump and the latch's iron, then air rushing over the land. */

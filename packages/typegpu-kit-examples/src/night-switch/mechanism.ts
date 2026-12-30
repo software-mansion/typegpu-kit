@@ -1,8 +1,8 @@
 // The switch's mechanism, without a GPU: a heavy ball that rolls between two stops, latches with a
 // clunk that sends a wave over the land, and flips itself when nobody touches it
 
-/** Waves in flight at once: more than the ball can clunk in a wave's life. */
-export const WAVES = 8;
+/** Waves in flight at once: as many as a hand can clunk out in a wave's life. */
+export const WAVES = 18;
 /** World units a wave runs a second. */
 export const WAVE_SPEED = 27;
 /** Seconds a wave takes to cross everything and settle, after which the land forgets it. */
@@ -21,7 +21,7 @@ const LOUD = 1.6;
  * Seconds of the unattended show: when it lets go of the ball, starts it back, reaches dusk, lets it
  * fall into day and begins again.
  */
-export const SHOW = { night: 0.14, back: 4.5, dusk: 5.6, day: 6.7, loop: 9.6 };
+export const SHOW = { night: 0.14, back: 5.3, dusk: 6.4, day: 7.5, loop: 10.4 };
 /** Seconds after the last touch until the show goes on. */
 const PATIENCE = 5;
 
@@ -146,7 +146,8 @@ export function createMechanism(listener: Listener) {
     /** Lets go: the ball falls to the nearer stop, or the one it was thrown at. */
     release() {
       touch();
-      goal = place + speed * 0.12 > 0.5 ? 1 : 0;
+      // A flick may end before the ball has caught up with the hand
+      goal = (held ?? place) + speed * 0.12 > 0.5 ? 1 : 0;
       held = undefined;
     },
     /** Throws the ball at the other stop: other than it heads for, or than the show left it at. */

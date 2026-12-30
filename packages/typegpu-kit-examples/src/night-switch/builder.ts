@@ -21,6 +21,7 @@ export const KIND = {
   solid: 13,
   figure: 14,
   trim: 15,
+  sign: 16,
 } as const;
 
 /** How a vertex moves. */

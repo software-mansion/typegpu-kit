@@ -41,13 +41,19 @@ export function createPointing({ view, mechanism, audio }: Parts) {
     get busy() {
       return stroke !== undefined;
     },
-    // Hosts press a tap between its stroke's start and end, so a stroke that never moved holds nothing
+    /** Whether a pointer rolls the ball. */
+    get rolling() {
+      return stroke?.moved === true && stroke.offset !== undefined;
+    },
     press() {
+      // Hosts may press before they end the tap's stroke, which must not let go of the ball again
+      stroke = undefined;
       audio.wake();
       mechanism.flip();
     },
     drag(x: number, y: number, start: boolean) {
       if (start || !stroke) {
+        audio.wake();
         const { along, above, ahead } = onTrack(x, y);
         const aside = Math.hypot(Math.max(0, Math.abs(along) - TRAVEL), above);
         // Grabbed away from the ball, the track calls it to the pointer
@@ -76,5 +82,5 @@ export function createPointing({ view, mechanism, audio }: Parts) {
       if (stroke?.moved && stroke.offset !== undefined) mechanism.release();
       stroke = undefined;
     },
-  } satisfies Pointing & { busy: boolean };
+  } satisfies Pointing & { busy: boolean; rolling: boolean };
 }

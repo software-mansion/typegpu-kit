@@ -22,6 +22,9 @@ export function buildSky(build: Builder) {
   const { use, corner, quad } = build;
   cloud(build, [-27, 13.6, -30], 0.85, 0.2);
   cloud(build, [30, 15, -34], 0.7, 0.7);
+  // Over the switch, where only upright pictures reach
+  cloud(build, [7, 25, -30], 0.9, 0.45);
+  cloud(build, [-8, 32, -36], 0.62, 0.9);
 
   for (let i = 0; i < 6; i++) {
     use({ kind: KIND.letter, tone: 0, pivot: [0, 0], seed: i / 6, move: MOVE.fly, lift: 0 });

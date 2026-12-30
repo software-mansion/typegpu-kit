@@ -4,7 +4,7 @@ import { cameras, type Scope } from '@typegpu/kit';
 import { d, std } from 'typegpu';
 import { Corner, MOVE } from './builder.ts';
 import { heightAt } from './land.ts';
-import { WAVES, WAVE_SPEED, type Mechanism } from './mechanism.ts';
+import { SHOW, WAVES, WAVE_SPEED, type Mechanism } from './mechanism.ts';
 import { BALL, CENTRE, RIDE, TRAVEL } from './switchgear.ts';
 
 const State = d.struct({
@@ -44,6 +44,11 @@ const Placed = d.struct({ position: d.vec3f, normal: d.vec3f });
 
 /** Seconds a thing stays in the air. */
 const FLIGHT = 0.5;
+
+/** The cyclist crosses the avenue twice a show, first as night reaches it. */
+const RIDE_PACE = (Math.PI * 2) / SHOW.loop;
+/** How far the cyclist rears up, in radians. */
+const WHEELIE = 0.85;
 
 /** Seconds the wave takes to reach the sky after the hills before it. */
 export const SKY_LAG = 0.2;
@@ -96,14 +101,15 @@ export function createMotion(root: Scope) {
     for (let i = 0; i < WAVES; i++) {
       const wave = state.$.waves[i];
       if (wave.w <= 0) {
-        continue;
+        break;
       }
       const ago = wave.y - runTo(place, wave.x) / WAVE_SPEED - later;
       if (ago > 0) {
         night = wave.z;
         since = ago;
       }
-      if (std.abs(ago) < std.abs(near)) {
+      // A wave that has passed leaves nothing of the fronts before it
+      if (ago > 0 || std.abs(ago) < std.abs(near)) {
         near = ago;
         brings = wave.z;
       }
@@ -117,6 +123,9 @@ export function createMotion(root: Scope) {
     let height = d.f32(0);
     for (let i = 0; i < WAVES; i++) {
       const wave = state.$.waves[i];
+      if (wave.w <= 0) {
+        break;
+      }
       const run = runTo(d.vec3f(x, 0, z), wave.x);
       const ahead = wave.y * WAVE_SPEED - run;
       const crest =
@@ -136,8 +145,11 @@ export function createMotion(root: Scope) {
     let sway = d.f32(0);
     for (let i = 0; i < WAVES; i++) {
       const wave = state.$.waves[i];
+      if (wave.w <= 0) {
+        break;
+      }
       const since = wave.y - runTo(d.vec3f(pivot.x, 1, pivot.y), wave.x) / WAVE_SPEED;
-      if (wave.w <= 0 || since <= 0) {
+      if (since <= 0) {
         continue;
       }
       const first = since / FLIGHT;
@@ -183,12 +195,16 @@ export function createMotion(root: Scope) {
       normal = spun(normal, state.$.turn);
     } else if (corner.moves === MOVE.ride) {
       // To and fro across the avenue, turning round out of sight behind the houses
-      const phase = time * 0.42 + 2.6;
-      const x = std.sin(phase) * 7.6;
+      const phase = time * RIDE_PACE + 2.27;
+      const x = std.sin(phase) * 6.4;
       const facing = std.select(d.f32(-1), d.f32(1), std.cos(phase) > 0);
       const thrown = jump(d.vec2f(x, pivot.y));
+      // The wave lifts the front wheel, and it stays up a while
+      const since = passed(d.vec3f(x, 1, pivot.y), d.f32(0)).since;
+      const reared = std.smoothstep(0, 0.16, since) * (1 - std.smoothstep(0.75, 1.15, since));
+      const hub = d.vec3f(-0.5 * facing, 0.36, 0);
       let local = d.vec3f(position.x * facing, position.y, 0);
-      local = tilted(local, thrown.y * 0.55 * facing);
+      local = hub + tilted(local - hub, reared * WHEELIE * facing);
       position = d.vec3f(x, heightAt(x, pivot.y), pivot.y) + local;
       position.y += swell(x, pivot.y) + thrown.x * corner.lift;
     } else if (corner.moves === MOVE.fly) {
