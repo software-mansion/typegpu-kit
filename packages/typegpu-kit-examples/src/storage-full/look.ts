@@ -141,13 +141,17 @@ export function createLook(root: TgpuRoot, packing: Packing) {
       const beat = std.fract(step.$.time * 0.24 + seed * 17);
       const blink = std.abs(std.min(beat / 0.035, 1) * 2 - 1);
       const lid = std.max(std.min(view.$.open, blink), 0.08);
-      const white = cover(std.length(eye / d.vec2f(1, lid)) - 0.23, w / lid);
+      // A shut eye is a line like the mouth
+      const shut = std.smoothstep(0.35, 0.15, lid);
+      const line = cover(sdRoundedBox2d(eye, d.vec2f(0.17, 0.022), 0.022), w) * shut;
+      const white = cover(std.length(eye / d.vec2f(1, lid)) - 0.23, w / lid) * (1 - shut);
       const dark = d.vec2f(q.x - std.sign(q.x) * 0.3 - pupil.x, q.y + 0.12 - pupil.y);
       const black = cover(std.length(dark) - 0.12, w) * white;
       const glint = cover(std.length(dark + d.vec2f(0.045, 0.05)) - 0.04, w) * white;
       base = std.mix(base, WHITE, white);
       base = std.mix(base, INK * 0.4, black);
       base = std.mix(base, WHITE, glint);
+      base = std.mix(base, INK * 0.6, line);
       const mouth = d.vec2f(q.x, q.y - 0.3);
       base = std.mix(
         base,
