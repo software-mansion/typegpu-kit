@@ -95,8 +95,8 @@ const pitch = through([
   [6.7, 0.13],
   [7.3, 0.125],
   [8.4, 0.2],
-  [9, 0.36],
-  [9.8, 0.5],
+  [9, 0.28],
+  [9.8, 0.39],
   [10.7, PHONE.pitch],
 ]);
 /** Where the planet's edge ahead stands in the picture, in half pictures above its middle. */
@@ -207,10 +207,10 @@ const tap = through([
 ]);
 /** How far whoever waits has looked up at the sun. */
 const glance = through([
-  [7, 0],
-  [7.5, 1],
-  [8.1, 1],
-  [8.5, 0],
+  [6.9, 0],
+  [7.35, 1],
+  [8.15, 1],
+  [8.55, 0],
 ]);
 const parted = through([
   [TAP + 0.4, 0],

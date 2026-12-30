@@ -53,7 +53,11 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   'slime-mould': ['/tutorials/slime-mould/', 'Slime mould', 'growing something from nothing'],
   'solar-system': ['/kit/text/', 'Text', 'words on the GPU'],
   'sph-sculpt': ['/kit/readback/', 'Readback', 'answers back from the GPU'],
-  'spinner-world': ['/kit/targets/#specs-and-presets', 'Render targets', 'a picture inside the picture'],
+  'spinner-world': [
+    '/kit/targets/#specs-and-presets',
+    'Render targets',
+    'a picture inside the picture',
+  ],
   spider: ['/kit/lighting/', 'Lighting', 'lamps, the sun and the sky'],
   stampede: ['/kit/machines/', 'State machines', 'states and the ways between them'],
   'star-map': ['/kit/picker/', 'Picker', 'what is under the pointer'],

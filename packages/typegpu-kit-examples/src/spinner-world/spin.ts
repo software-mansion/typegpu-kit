@@ -103,6 +103,7 @@ export function createSpin() {
         caught *= Math.exp(-dt * 8);
         holding += dt;
       } else {
+        holding = 0;
         speed *= Math.exp(-dt * DRAG);
         if (Math.abs(speed) < RESTS) {
           rested += dt;

@@ -124,7 +124,7 @@ const quilt = (p: d.v3f, a: d.v3f, b: d.v3f, radius: number, every: number) => {
 /** A point in the head's frame, which looks up at the sun and nods with each tap. */
 const headOf = (p: d.v3f, held: d.Infer<typeof Shown>) => {
   'use gpu';
-  const angle = 0.16 + held.tap * 0.13 - held.glance * 0.5;
+  const angle = 0.16 + held.tap * 0.13 - held.glance * 0.85;
   const c = std.cos(angle);
   const s = std.sin(angle);
   const q = p - NECK;
@@ -413,7 +413,12 @@ export function createPlace(
         const frame = d.vec3f(0.003) + air.ambient(0, sun.y) * eye.$.exposure * 0.03;
         return (
           d.vec4f(
-            std.mix(frame, screen(held.xy, best * pixel) * (1.9 - 0.9 * shown.$.parted), glass),
+            std.mix(
+              frame,
+              screen(held.xy, best * pixel) *
+                (1 + (d.vec3f(0.9) + d.vec3f(1.1, 1.6, 2.4) * eye.$.night) * (1 - shown.$.parted)),
+              glass,
+            ),
             1,
           ) * cover
         );
@@ -507,7 +512,8 @@ export function createPlace(
       const phone =
         std.saturate(std.dot(normal, toPhone) / std.sqrt(phoneFar)) *
         std.saturate(-std.dot(face, toPhone) / std.sqrt(phoneFar));
-      light += d.vec3f(0.75, 0.86, 1) * ((phone * 0.3 * lamps) / (0.015 + phoneFar));
+      light +=
+        d.vec3f(0.75, 0.86, 1) * ((phone * (0.3 + 0.6 * eye.$.night) * lamps) / (0.015 + phoneFar));
       let color = (albedo / Math.PI) * light;
       // Light round the edges of what stands before the sun
       const rim =

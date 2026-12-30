@@ -24,6 +24,8 @@ import { createSpin } from './spin.ts';
 import { createWords, Page } from './words.ts';
 
 const HDR = 'rgba16float';
+/** Most pixels the air is marched through: a larger picture is drawn at this size and scaled up. */
+const MOST_PIXELS = 2.3e6;
 /** Kilometres from the bench within which it is drawn, and the phone's next page with it. */
 const PLACE_NEAR = 4;
 const PAGE_NEAR = 0.008;
@@ -60,7 +62,10 @@ const grade = (color: d.v3f) => {
  * bench, whose screen shows the next spinner, drawn as this one was: the loop has no seam.
  */
 export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
-  const screen = targets.create(root, surface, {
+  const size = targets.scaled(surface, () =>
+    Math.min(1, Math.sqrt(MOST_PIXELS / (surface.width * surface.height))),
+  );
+  const screen = targets.create(root, size, {
     hdr: { format: HDR, sampled: true },
     page: { format: HDR, sampled: true, storage: true, mips: 7 },
   });
@@ -104,7 +109,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const spin = createSpin();
   const audio = createAudio();
   let day = 0;
-  let baked = false;
+  /** Which air the tables hold, and which the settings ask for. */
+  let baked = 0;
+  let asked = 1;
   let grown = false;
   let clock = 0;
   let time = 0;
@@ -145,7 +152,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     view.page.write({
       size: pose.ring / RING,
       middle: pose.middle,
-      light: unit(2.2 - pose.ring / RING / 1.2),
+      light: unit(3.2 - (1.6 * pose.ring) / RING),
       caption,
     });
     view.words.say(spin.shown > 0.01 ? spin.days + 1 : 0);
@@ -163,7 +170,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     write(key) {
       if (key !== undefined && key !== 'air' && key !== 'haze') return;
       air.write({ rayleigh: values.air, haze: values.haze });
-      baked = false;
+      asked++;
     },
   };
 
@@ -209,7 +216,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const [, height] = sunAt(turnAt(clock) + spin.turned, pose.tilt);
       const dark = unit((0.01 - height) / DARK);
       open += (dark - open) * (1 - Math.exp(-frame.dt * 4));
-      const caption = spin.shown * unit(pose.ring * 1.6 - 1.2) * unit(pose.km / 0.0012 - 1);
+      const caption = spin.shown * unit(pose.ring * 4 - 1.6) * unit(pose.km / 0.0012 - 1);
       show(here, pose, clock, caption, open);
       shown.write({
         half: d.vec2f(...way.half),
@@ -222,14 +229,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       final.settings.patch({ glowIntensity: pose.glow });
       near = pose.km < PLACE_NEAR;
 
-      if (!baked) {
+      if (baked !== asked) {
+        const baking = asked;
         const pass = frame.encoder.beginComputePass();
         air.bake(pass);
         if (!grown) noise.bake(pass);
         pass.end();
         frame.afterSubmit(() => {
           grown = true;
-          baked = true;
+          baked = baking;
         });
       }
       if (pose.km < PAGE_NEAR) {
