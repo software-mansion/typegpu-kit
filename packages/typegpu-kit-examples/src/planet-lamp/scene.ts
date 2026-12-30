@@ -200,6 +200,8 @@ export async function createScene(root: Scope, surface: Surface, options: Option
 
   let stroke: 'dim' | 'swipe' | 'sun' | 'tile' | undefined;
   let begun = { x: 0, y: 0, level: 0 };
+  /** Whether a pointer is down, which may rest without a call. */
+  let held = false;
   const pointing: Pointing = {
     move(x, y) {
       lean.toX = x * 2 - 1;
@@ -221,6 +223,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       acts.touch();
       sounds.wake();
       if (start) {
+        held = true;
         begun = { x, y, level: acts.level };
         const part = panel.at(x, y);
         // A press chooses a tile, so a stroke from one does nothing
@@ -229,8 +232,9 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       const dx = x - begun.x;
       const dy = y - begun.y;
       // The first few points say whether a stroke turns the world or lifts the sun
-      if (!stroke && Math.hypot(dx, dy) > 0.012)
-        stroke = Math.abs(dx) > Math.abs(dy) ? 'swipe' : 'sun';
+      const across = (dx * surface.width) / surface.height;
+      if (!stroke && Math.hypot(across, dy) > 0.012)
+        stroke = Math.abs(across) > Math.abs(dy) ? 'swipe' : 'sun';
       if (stroke === 'dim') acts.dim(panel.levelAt(y));
       else if (stroke === 'sun') acts.dim(begun.level - dy * 1.6);
       else if (stroke === 'swipe') acts.pull(dx * SWIPE);
@@ -238,6 +242,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
     end() {
       acts.touch();
       acts.release();
+      held = false;
       stroke = undefined;
     },
   };
@@ -266,6 +271,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       const ease = 1 - Math.exp(-dt * 4);
       lean.x += (lean.toX - lean.x) * ease;
       lean.y += (lean.toY - lean.y) * ease;
+      if (held) acts.touch();
       acts.update(dt, values.cat);
       write(dt);
       panel.update(dt, acts.state.planet, acts.level, (acts.state.sun * 180) / Math.PI);

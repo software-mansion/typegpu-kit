@@ -74,7 +74,8 @@ export function createPanel(root: TgpuRoot, surface: Surface, font: Font) {
         const spoke =
           std.abs(std.fract(angle / (Math.PI / 4) + 0.5) - 0.5) * (Math.PI / 4) * std.length(q);
         const rays = cover(std.max(spoke - 1, std.abs(std.length(q) - 10.5) - 2));
-        color = std.mix(color, d.vec4f(0.16, 0.09, 0.04, 1), std.max(ball, rays) * 0.85);
+        const ink = std.mix(d.vec4f(1, 0.95, 0.88, 1), d.vec4f(0.16, 0.09, 0.04, 1), full);
+        color = std.mix(color, ink, std.max(ball, rays) * 0.85);
         color = std.mix(color, d.vec4f(1), border * 0.16);
         return d.vec4f(color.xyz * color.w, color.w) * shape;
       }

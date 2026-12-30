@@ -152,7 +152,7 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
     release() {
       if (!held) return;
       held = false;
-      if (Math.abs(pulled) > 0.6) change(wrap(planet + (pulled > 0 ? 1 : -1)), Math.sign(pulled));
+      if (Math.abs(pulled) > 0.6) change(wrap(next + (pulled > 0 ? 1 : -1)), Math.sign(pulled));
       pulled = 0;
     },
     update(dt: number, show: boolean) {
@@ -177,7 +177,7 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
       }
       rocking += (-rock * 210 - rocking * 5) * dt;
       rock += rocking * dt;
-      if (!show && quiet > PATIENCE && !poked) swat = Math.max(swat, ASLEEP_BY);
+      if (!show && swat < 0 && !poked) swat = ASLEEP_BY;
 
       const was = changing;
       changing += dt;
