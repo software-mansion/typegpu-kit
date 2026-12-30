@@ -14,7 +14,16 @@ export type Take =
   | { readonly by: 'ray'; readonly origin: V3; readonly direction: V3 };
 
 /** Seconds of the viewer's time each phase lasts. */
-const LASTS = { rest: 0.45, tug: 0.75, slack: 5, after: 3.3, spill: 2.1, lift: 0.7, lay: 1.2, drop: 1 };
+const LASTS = {
+  rest: 0.45,
+  tug: 0.75,
+  slack: 5,
+  after: 3.3,
+  spill: 2.1,
+  lift: 0.7,
+  lay: 1.2,
+  drop: 1,
+};
 /** Seconds after the last touch before the idle hand pulls again. */
 const PATIENCE = 6;
 /** Where the idle hand tugs and yanks, towards the viewer and to the right. */
@@ -81,6 +90,8 @@ export function createDirector(tempo: Tempo) {
   /** The speed a yank was measured at. */
   let measured = 0;
   let travelled = 0;
+  /** The hand's own speed this frame. */
+  let pulling = 0;
   let grip = 0;
   let take: Take | undefined;
   let stack = false;
@@ -233,8 +244,10 @@ export function createDirector(tempo: Tempo) {
     get speed() {
       return measured;
     },
-    get touched() {
-      return quiet < PATIENCE;
+    /** How fast the cloth runs over the edge now, in metres per second of its own time. */
+    get running() {
+      if (phase === 'lay') return 2.2;
+      return grip > 0 && phase !== 'lift' ? pulling : 0;
     },
     /** How strongly the glass draws the cloth into place. */
     get cling() {
@@ -297,6 +310,8 @@ export function createDirector(tempo: Tempo) {
       since += dt;
       quiet += dt;
       phases[phase](dt);
+      const gone = Math.hypot(goal[0] - hand[0], goal[2] - hand[2]);
+      pulling = gone / Math.max(dt * scale, 1e-3);
       for (let i = 0; i < 3; i++) lately[i] = finger[i]!;
       // The clock drops as a yank bites, and picks up once the cloth is gone
       const biting = phase === 'whip' && since > MEASURE;

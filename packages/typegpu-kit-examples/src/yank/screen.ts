@@ -7,7 +7,10 @@ import { d, std, type TgpuRoot } from 'typegpu';
 import { PHONE, PLAYERS } from './stage.ts';
 
 /** The glass inside the frame, in metres, and texels a metre. */
-export const GLASS = { half: [PHONE.half[0] - PHONE.rim, PHONE.half[1] - PHONE.rim], corner: 0.144 } as const;
+export const GLASS = {
+  half: [PHONE.half[0] - PHONE.rim, PHONE.half[1] - PHONE.rim],
+  corner: 0.144,
+} as const;
 export const GLASS_HALF = d.vec2f(...GLASS.half);
 const TEXELS = 760;
 /** The gauge: its place, half its length, and the speed at its end, in metres per second. */
@@ -33,7 +36,10 @@ const Reading = d.struct({
 export function createScreen(root: TgpuRoot, font: Font) {
   const sheet = targets.create(
     root,
-    { width: Math.round(GLASS.half[0] * 2 * TEXELS), height: Math.round(GLASS.half[1] * 2 * TEXELS) },
+    {
+      width: Math.round(GLASS.half[0] * 2 * TEXELS),
+      height: Math.round(GLASS.half[1] * 2 * TEXELS),
+    },
     { ink: { format: 'rgba8unorm', sampled: true } },
   );
   const paint = passes.create(root, { color: sheet.ink, label: 'score' });

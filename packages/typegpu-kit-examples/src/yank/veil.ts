@@ -3,9 +3,10 @@
 
 import { cameras, materials, passes, shading } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
-import { HANDLE_ROW, type Cloth } from './cloth.ts';
+import type { Cloth } from './cloth.ts';
 import { CLOTH, CLOTH_SIZE } from './stage.ts';
 import type { Studio } from './studio.ts';
+import { HANDLE_ROW } from './weave.ts';
 import { dyeAt, type Print } from './wallpapers.ts';
 
 const { columns: COLUMNS, rows: ROWS, spacing: SPACING } = CLOTH;
@@ -27,31 +28,34 @@ const ROD_FIRST = COLUMNS / 2 - ROD.reach;
 const CAP = 4;
 const RINGS = ROD_RINGS + CAP * 2;
 
+/** Satin's gloss, stretched across its threads, which run along `thread`. */
+const gloss = (thread: d.v3f, half: d.v3f, tight: number) => {
+  'use gpu';
+  const along = std.dot(thread, half);
+  return std.pow(std.max(1 - along * along, 0), tight);
+};
+
 export function createVeil(root: TgpuRoot, cloth: Cloth, studio: Studio, print: Print) {
   const placed = cloth.points.buffer.as('readonly');
   const normals = cloth.normals.buffer.as('readonly');
   const { set } = studio;
 
   const indices = new Uint32Array((COLUMNS - 1) * (ROWS - 1) * 6);
-  let k = 0;
+  let filled = 0;
   for (let y = 0; y + 1 < ROWS; y++) {
     for (let x = 0; x + 1 < COLUMNS; x++) {
       const a = y * COLUMNS + x;
       // Alternate the diagonal, so folds look alike both ways
-      const quad = (x + y) % 2 === 0 ? [0, 1, COLUMNS, 1, COLUMNS + 1, COLUMNS] : [0, 1, COLUMNS + 1, 0, COLUMNS + 1, COLUMNS];
-      for (const step of quad) indices[k++] = a + step;
+      const quad =
+        (x + y) % 2 === 0
+          ? [0, 1, COLUMNS, 1, COLUMNS + 1, COLUMNS]
+          : [0, 1, COLUMNS + 1, 0, COLUMNS + 1, COLUMNS];
+      for (const step of quad) indices[filled++] = a + step;
     }
   }
   const mesh = root
     .createBuffer(d.arrayOf(d.u32, indices.length), (buffer) => buffer.write(indices))
     .$usage('index');
-
-  /** Satin's gloss, stretched across its threads, which run along `thread`. */
-  const gloss = (thread: d.v3f, half: d.v3f, tight: number) => {
-    'use gpu';
-    const along = std.dot(thread, half);
-    return std.pow(std.max(1 - along * along, 0), tight);
-  };
 
   const drawing = passes.drawing({
     label: 'cloth',
@@ -101,7 +105,10 @@ export function createVeil(root: TgpuRoot, cloth: Cloth, studio: Studio, print: 
       const nap = std.sin(ply.y * 1.7 - ply.x * 0.3) * near;
       const normal = std.normalize(smooth * side + thread * (twill * 0.07) + cross * (nap * 0.05));
 
-      const inset = std.min(CLOTH_SIZE[0] * 0.5 - std.abs(weft.at.x), CLOTH_SIZE[1] * 0.5 - std.abs(weft.at.y));
+      const inset = std.min(
+        CLOTH_SIZE[0] * 0.5 - std.abs(weft.at.x),
+        CLOTH_SIZE[1] * 0.5 - std.abs(weft.at.y),
+      );
       const seam = std.exp(-std.pow((inset - 0.022) / 0.0022, 2));
       const hem = std.smoothstep(0.0225, 0.0215, inset);
 
@@ -114,19 +121,19 @@ export function createVeil(root: TgpuRoot, cloth: Cloth, studio: Studio, print: 
       dye *= 1 + twill * 0.05;
 
       const point = shading.pointAt(weft.world, normal);
-      const cloth = materials.glossy(dye, look.rough);
+      const satin = materials.glossy(dye, look.rough);
       // Hollows keep less of the room's light than ridges
-      cloth.occlusion = std.saturate(1 - weft.hollow * side * 1.6);
+      satin.occlusion = std.saturate(1 - weft.hollow * side * 1.6);
       if (shading.occlusion.$ !== null) {
-        cloth.occlusion *= shading.occlusion.$(weft.world);
+        satin.occlusion *= shading.occlusion.$(weft.world);
       }
-      let light = shading.ambient.$(cloth, point);
+      let light = shading.ambient.$(satin, point);
 
       const env = shading.settings();
       const toSun = shading.towardsSun();
       const share = shading.sunShare(point);
       const sun = env.sunColor * env.sunIntensity;
-      light += shading.pbr(cloth, point, toSun, sun * share);
+      light += shading.pbr(satin, point, toSun, sun * share);
 
       const half = std.normalize(toSun + toEye);
       const lit = std.saturate(std.dot(normal, toSun) * 1.5 + 0.1);
@@ -134,7 +141,7 @@ export function createVeil(root: TgpuRoot, cloth: Cloth, studio: Studio, print: 
       const graze = std.pow(1 - std.saturate(std.dot(normal, toEye)), 3.5);
       const silk = std.mix(dye, d.vec3f(1), 0.35);
       light += silk * sun * (shine * lit * share * look.sheen);
-      light += silk * (graze * 0.2 * look.sheen * cloth.occlusion);
+      light += silk * (graze * 0.2 * look.sheen * satin.occlusion);
       // Light that comes through from behind
       const through = std.saturate(-std.dot(normal, toSun));
       light += dye * dye * sun * (through * 0.5);
@@ -161,14 +168,14 @@ export function createVeil(root: TgpuRoot, cloth: Cloth, studio: Studio, print: 
   const handle = passes.drawing({
     label: 'handle',
     Vertex: Rung,
-    indices: root
-      .createBuffer(d.arrayOf(d.u32, rodIndices.length), rodIndices)
-      .$usage('index'),
+    indices: root.createBuffer(d.arrayOf(d.u32, rodIndices.length), rodIndices).$usage('index'),
     at: (vertexIndex) => {
       'use gpu';
       const ring = d.i32(std.intdiv(vertexIndex, ROD.sides)) - CAP;
       const middle = spineAt(ring);
-      const axis = std.normalize(spineAt(std.min(ring, ROD_RINGS - 3) + 2) - spineAt(std.max(ring, 2) - 2));
+      const axis = std.normalize(
+        spineAt(std.min(ring, ROD_RINGS - 3) + 2) - spineAt(std.max(ring, 2) - 2),
+      );
       const past = std.max(d.f32(-ring), d.f32(ring - ROD_RINGS + 1));
       const angle = (std.max(past, 0) / CAP) * (Math.PI / 2);
       const end = std.select(d.f32(1), -1, ring < 0);

@@ -78,50 +78,50 @@ export function createBodies(root: TgpuRoot): TgpuMutable<typeof Bodies> {
   return root.createMutable(Bodies, standing());
 }
 
+const keep = (
+  arm: d.v3f,
+  deep: number,
+  normal: d.v3f,
+  rub: number,
+  drift: d.v3f,
+  other: number,
+  closing: number,
+) => {
+  'use gpu';
+  if (touching.$ >= TOUCHES) return;
+  touches.$[touching.$] = Touch({
+    arm,
+    deep,
+    normal,
+    rub,
+    drift,
+    other,
+    dragged: d.vec3f(),
+    pressed: 0,
+    bounce: std.select(d.f32(0), closing * BOUNCE.share, closing > BOUNCE.above),
+  });
+  touching.$ += 1;
+};
+
+/**
+ * Point `k` of a shape's rim, 0 to 7: the end of each round corner that is lowest along `down`,
+ * both in the shape's own axes, spread a little so a disc also stands and lies flat.
+ */
+const rimAt = (shape: d.InferGPU<typeof Shape>, down: d.v3f, k: number) => {
+  'use gpu';
+  const side = d.vec2f(
+    std.select(d.f32(-1), 1, (k & 1) === 1),
+    std.select(d.f32(-1), 1, (k & 2) === 2),
+  );
+  const face = std.select(d.f32(-1), 1, (k & 4) === 4);
+  const lean = down.xy + side * 0.12;
+  const low = lean / std.max(std.length(lean), 1e-6);
+  return d.vec3f(side * (shape.half.xy - shape.corner) + low * shape.corner, face * shape.half.z);
+};
+
 export function createSolver(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>, cloth: Cloth) {
   const { moment, underfoot, shapes } = cloth;
   shapes.write(shapeRows);
-
-  const keep = (
-    arm: d.v3f,
-    deep: number,
-    normal: d.v3f,
-    rub: number,
-    drift: d.v3f,
-    other: number,
-    closing: number,
-  ) => {
-    'use gpu';
-    if (touching.$ >= TOUCHES) return;
-    touches.$[touching.$] = Touch({
-      arm,
-      deep,
-      normal,
-      rub,
-      drift,
-      other,
-      dragged: d.vec3f(),
-      pressed: 0,
-      bounce: std.select(d.f32(0), closing * BOUNCE.share, closing > BOUNCE.above),
-    });
-    touching.$ += 1;
-  };
-
-  /**
-   * Point `k` of a shape's rim, 0 to 7: the end of each round corner that is lowest along `down`,
-   * both in the shape's own axes, spread a little so a disc also stands and lies flat.
-   */
-  const rimAt = (shape: d.InferGPU<typeof Shape>, down: d.v3f, k: number) => {
-    'use gpu';
-    const side = d.vec2f(
-      std.select(d.f32(-1), 1, (k & 1) === 1),
-      std.select(d.f32(-1), 1, (k & 2) === 2),
-    );
-    const face = std.select(d.f32(-1), 1, (k & 4) === 4);
-    const lean = down.xy + side * 0.12;
-    const low = lean / std.max(std.length(lean), 1e-6);
-    return d.vec3f(side * (shape.half.xy - shape.corner) + low * shape.corner, face * shape.half.z);
-  };
 
   /** Adds what one point of a body rests on. */
   const rest = (position: d.v3f, arm: d.v3f, velocity: d.v3f) => {
@@ -247,13 +247,21 @@ export function createSolver(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>,
           if (k < 8) {
             const low = unturned(body.turn, toThem);
             spot = body.position + turned(body.turn, rimAt(shape, low, k));
-            const way = slabOut(unturned(near.turn, spot - near.position), theirs.half, theirs.corner);
+            const way = slabOut(
+              unturned(near.turn, spot - near.position),
+              theirs.half,
+              theirs.corner,
+            );
             normal = turned(near.turn, way.xyz);
             deep = -way.w;
           } else {
             const low = unturned(near.turn, toThem * -1);
             spot = near.position + turned(near.turn, rimAt(theirs, low, k - 8));
-            const way = slabOut(unturned(body.turn, spot - body.position), shape.half, shape.corner);
+            const way = slabOut(
+              unturned(body.turn, spot - body.position),
+              shape.half,
+              shape.corner,
+            );
             normal = turned(body.turn, way.xyz) * -1;
             deep = -way.w;
           }

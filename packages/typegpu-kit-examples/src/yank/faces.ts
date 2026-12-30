@@ -90,7 +90,10 @@ const weatherFace = (p: d.v2f) => {
   let face = d.vec4f(dusk, 0);
   face = laid(face, dot(p, -1.0, 0.2, 0.46), mustard, 1);
   const puff = std.min(dot(p, -0.86, -0.3, 0.3), dot(p, -0.46, -0.16, 0.36));
-  const cloud = std.min(std.min(puff, dot(p, -0.12, -0.34, 0.24)), box(p, -0.5, -0.44, 0.62, 0.15, 0.14));
+  const cloud = std.min(
+    std.min(puff, dot(p, -0.12, -0.34, 0.24)),
+    box(p, -0.5, -0.44, 0.62, 0.15, 0.14),
+  );
   face = laid(face, cloud, d.vec3f(0.95, 0.92, 0.86), 1);
   // The degree sign, which the font lacks
   return laid(face, std.abs(dot(p, 1.36, 0.24, 0.075)) - 0.028, d.vec3f(0.95, 0.92, 0.86), 1);
@@ -190,7 +193,10 @@ const phoneFace = (p: d.v2f) => {
   // A handset: a bowl between two cups, leaning
   const q = d.vec2f(p.x - p.y, p.x + p.y) * Math.SQRT1_2 + d.vec2f(0, 0.1);
   const far = d.vec2f(std.abs(q.x), q.y);
-  let set = std.max(std.abs(std.length(q - d.vec2f(0, 0.5)) - 0.78) - 0.12, std.max(far.x - 0.52, q.y - 0.1));
+  let set = std.max(
+    std.abs(std.length(q - d.vec2f(0, 0.5)) - 0.78) - 0.12,
+    std.max(far.x - 0.52, q.y - 0.1),
+  );
   set = std.min(set, box(far, 0.5, 0.03, 0.18, 0.2, 0.09));
   return laid(d.vec4f(mint, 0), set, cream, 1);
 };
@@ -208,10 +214,7 @@ const browserFace = (p: d.v2f) => {
 const chatFace = (p: d.v2f) => {
   'use gpu';
   let face = d.vec4f(lilac, 0);
-  const bubble = std.min(
-    box(p, 0, 0.1, 0.66, 0.46, 0.3),
-    bar(p, -0.3, -0.3, -0.52, -0.58, 0.075),
-  );
+  const bubble = std.min(box(p, 0, 0.1, 0.66, 0.46, 0.3), bar(p, -0.3, -0.3, -0.52, -0.58, 0.075));
   face = laid(face, bubble, cream, 1);
   const dots = d.vec2f(p.x - std.clamp(std.round(p.x / 0.32), -1, 1) * 0.32, p.y - 0.1);
   return laid(face, sdDisk(dots, 0.085), lilac, 0.4);

@@ -17,8 +17,9 @@ import {
 import { d, std } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
+import { createAudio } from './audio.ts';
 import { createBodies, createSolver } from './bodies.ts';
-import { createCloth, HANDLE } from './cloth.ts';
+import { createCloth } from './cloth.ts';
 import { createDirector } from './director.ts';
 import { createFaces } from './faces.ts';
 import { createIcons } from './icons.ts';
@@ -26,6 +27,7 @@ import { createScreen } from './screen.ts';
 import { COIN, COUNT, DOCK, PARTICLES, PLAYERS, STEPS, type V3 } from './stage.ts';
 import { createStudio } from './studio.ts';
 import { createVeil } from './veil.ts';
+import { HANDLE } from './weave.ts';
 import { createPrint, SETS, WALLPAPERS } from './wallpapers.ts';
 
 export interface SceneOptions {
@@ -69,6 +71,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     pull: 8,
     /** How fast time runs during a yank. */
     slow: 0.13,
+    sound: 0.7,
   };
 
   const view = cameras.orbit(root, {
@@ -144,6 +147,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const covering = readback.create(root, cloth.covering.buffer, { hz: 60 });
   const sim = clock.fixedStep({ step: 1 / STEPS, maxSteps: 24 });
   const director = createDirector(values);
+  const audio = createAudio();
   await root.compile();
 
   let fresh = true;
@@ -163,7 +167,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const dress = () => {
     const name = WALLPAPERS[wallpaper % WALLPAPERS.length]!;
     const { rough, sheen, weave } = FABRICS[values.fabric];
-    studio.set.write({ ...SETS[name], low, high, wallpaper: wallpaper % WALLPAPERS.length, rough, sheen, weave });
+    studio.set.write({
+      ...SETS[name],
+      low,
+      high,
+      wallpaper: wallpaper % WALLPAPERS.length,
+      rough,
+      sheen,
+      weave,
+    });
   };
 
   const repaint = (dt: number) => {
@@ -183,6 +195,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       fabric: { options: ['silk', 'cotton', 'velvet'] },
       pull: { label: 'idle yank (m/s)', min: 0.5, max: 10, step: 0.1 },
       slow: { label: 'slow motion', min: 0.05, max: 1, step: 0.01 },
+      sound: { min: 0, max: 1, step: 0.05 },
     },
     write() {
       dress();
@@ -206,9 +219,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   };
   const pointing: Pointing = {
     press() {
+      audio.wake();
       if (director.phase === 'after' || director.phase === 'slack') director.next();
     },
     drag(x, y, start) {
+      if (start) audio.wake();
       if (!reach(x, y)) return;
       if (start) director.grab([...ray.origin], [...ray.direction], [...grip]);
       else director.drag(grip);
@@ -278,6 +293,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         // What fell stays fallen
         standing = Math.min(standing, up);
       }
+
+      if (latest) audio.knocks(latest, dt, director.scale);
+      audio.cloth(director.running, director.scale, values.sound);
 
       const steps = sim.update(dt);
       const dtStep = director.scale / STEPS;
@@ -349,5 +367,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       seen.capture(frame);
       covering.capture(frame);
     },
+
+    destroy: () => audio.close(),
   };
 }

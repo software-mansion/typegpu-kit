@@ -72,7 +72,11 @@ export function createShells(root: TgpuRoot) {
       const position: V3 = flat ? [x, z, -y] : [x, y, z];
       const normal: V3 = flat ? [n[0], n[2], -n[1]] : n;
       vertices.push({
-        position: d.vec3f(position[0] + middle[0], position[1] + middle[1], position[2] + middle[2]),
+        position: d.vec3f(
+          position[0] + middle[0],
+          position[1] + middle[1],
+          position[2] + middle[2],
+        ),
         thing,
         normal: d.vec3f(...normal),
         rim: edge,
@@ -154,9 +158,7 @@ export function createShells(root: TgpuRoot) {
 
   return {
     vertices: root.createReadonly(d.arrayOf(Vertex, vertices.length), vertices),
-    indices: root
-      .createBuffer(d.arrayOf(d.u32, indices.length), indices)
-      .$usage('index'),
+    indices: root.createBuffer(d.arrayOf(d.u32, indices.length), indices).$usage('index'),
     parts,
     count: indices.length,
   };

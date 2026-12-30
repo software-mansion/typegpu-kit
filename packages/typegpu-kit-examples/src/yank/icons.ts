@@ -1,14 +1,32 @@
 // The icons, the phone and its plinth as they look: glazed ceramic, gold, and black glass that
 // mirrors what stands on it
 
-import { cameras, environment, materials, passes, shading, targets, type Surface } from '@typegpu/kit';
+import {
+  cameras,
+  environment,
+  materials,
+  passes,
+  shading,
+  targets,
+  type Surface,
+} from '@typegpu/kit';
 import { d, std, type TgpuMutable, type TgpuRoot } from 'typegpu';
 import { CELLS, cells, GLAZES, type Faces } from './faces.ts';
 import { GLASS, GLASS_HALF, type ScreenUi } from './screen.ts';
 import { createShells, PHONE_ROW } from './shells.ts';
-import { COIN, COUNT, DOCK, type Kind, roundRect, shapes, THINGS, turned, type Bodies } from './stage.ts';
+import {
+  COIN,
+  COUNT,
+  DOCK,
+  type Kind,
+  roundRect,
+  shapes,
+  THINGS,
+  turned,
+  type Bodies,
+} from './stage.ts';
 
-const { cream, gold, ink, lilac, mint, mustard, sky, tomato } = GLAZES;
+const { cream, gold, ink, lilac, mint, sky, tomato } = GLAZES;
 /** The clay under each face's glaze, which its sides and back show. */
 const CLAYS: Readonly<Record<Kind, d.v3f>> = {
   clock: ink,
@@ -27,7 +45,6 @@ const CLAYS: Readonly<Record<Kind, d.v3f>> = {
   chat: lilac,
   mail: d.vec3f(0.035, 0.036, 0.086),
 };
-void mustard;
 
 const Skin = d.struct({
   /** Its cell in the atlas and how many it spans, none for a plain thing. */
@@ -120,8 +137,20 @@ export function createIcons(root: TgpuRoot, options: IconsOptions) {
     if (skin.cell.w > 0 && at.own.z > 0.3) {
       const face = std.textureSampleGrad(faces.sheet.$, smooth.$, uv, across, down);
       const step = 0.0035;
-      const right = std.textureSampleGrad(faces.sheet.$, smooth.$, uv + d.vec2f(step, 0), across, down).w;
-      const above = std.textureSampleGrad(faces.sheet.$, smooth.$, uv - d.vec2f(0, step), across, down).w;
+      const right = std.textureSampleGrad(
+        faces.sheet.$,
+        smooth.$,
+        uv + d.vec2f(step, 0),
+        across,
+        down,
+      ).w;
+      const above = std.textureSampleGrad(
+        faces.sheet.$,
+        smooth.$,
+        uv - d.vec2f(0, step),
+        across,
+        down,
+      ).w;
       const body = bodies.$[thing];
       const slope = d.vec2f(face.w - right, face.w - above) * 0.75;
       const flat = std.smoothstep(0.3, 0.9, at.own.z);
@@ -161,7 +190,9 @@ export function createIcons(root: TgpuRoot, options: IconsOptions) {
       // Metal round the edge, then glass
       const spot = at.world.xz;
       const inset = roundRect(spot, GLASS_HALF, GLASS.corner);
-      const lens = std.length(std.max(std.abs(spot - d.vec2f(0, -0.79)) - d.vec2f(0.045, 0), d.vec2f())) - 0.026;
+      const lens =
+        std.length(std.max(std.abs(spot - d.vec2f(0, -0.79)) - d.vec2f(0.045, 0), d.vec2f())) -
+        0.026;
       const frame = materials.metal(d.vec3f(0.72, 0.62, 0.52), 0.3);
       const steel = shading.shade(frame, point);
       const mirrored = std.textureSampleLevel(
