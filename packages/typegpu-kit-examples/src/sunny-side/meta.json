@@ -1,0 +1,10 @@
+{
+  "title": "Sunny side",
+  "category": "worlds",
+  "rarity": "epic",
+  "description": "An egg timer whose fried egg is a sunrise.",
+  "line": "An egg timer whose fried egg is a sunrise.",
+  "order": 143,
+  "hint": "drag the yolk up or down to set the time · click it to break it",
+  "poster": { "seconds": 3 }
+}
