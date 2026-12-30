@@ -1,0 +1,9 @@
+{
+  "title": "Word search",
+  "category": "techniques",
+  "rarity": "epic",
+  "description": "A newspaper puzzle that keeps its promises.",
+  "line": "Circle WHALE and the page gives you one, made of its own letters.",
+  "order": 120,
+  "hint": "drag over a word to circle it · tap a word in the list to have it found · tap the paper"
+}

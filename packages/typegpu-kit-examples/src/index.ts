@@ -54,6 +54,7 @@ import spider from './spider/meta.json';
 import stampede from './stampede/meta.json';
 import starMap from './star-map/meta.json';
 import surveyModel from './survey-model/meta.json';
+import wordSearch from './word-search/meta.json';
 
 /** The gallery's sections, in order. */
 export const categories = [
@@ -252,6 +253,7 @@ const list: Example[] = [
     assets: () => import('./open-roads/assets.ts'),
     ui: openRoadsUi,
   }),
+  example('word-search', wordSearch, () => import('./word-search/scene.ts')),
 ];
 // Hermes lacks `toSorted`
 list.sort((a, b) => a.order - b.order);
