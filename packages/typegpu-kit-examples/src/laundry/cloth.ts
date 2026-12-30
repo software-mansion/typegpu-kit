@@ -160,7 +160,7 @@ export function createCloth(
     v += (motion.carry.xyz + spread - v) * (1 - std.exp(-motion.carry.w * H));
     v += n * (knot.side * motion.puff * H);
     const worn = motion.origin + d.vec3f(knot.uv, 0) - here;
-    v += d.vec3f(worn.x, std.min(worn.y, 0), 0) * (motion.shape * H);
+    v += d.vec3f(worn.x, std.min(worn.y, 0), worn.z * 0.2) * (motion.shape * H);
 
     let at = here + v * H;
     let free = d.f32(1);
@@ -217,7 +217,13 @@ export function createCloth(
     }
     const apart = a.xyz - b.xyz;
     const n = normals.$[pair.a].xyz + normals.$[pair.b].xyz;
-    const out = n / std.max(std.length(n), 1e-6);
+    let out = n / std.max(std.length(n), 1e-6);
+    const motion = Motion(motions.$[knots.$[pair.a].piece]);
+    if (motion.shape > 0) {
+      // A hem that folded over as it hangs comes undone: its front is the side facing the street
+      const front = std.cross(motion.right, motion.up);
+      out = std.normalize(out + front * 1.3);
+    }
     let push = apart * (-1 / mass);
     if (pair.rest > 0) {
       push = out * (std.max(pair.rest - std.dot(apart, out), 0) / mass);

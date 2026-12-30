@@ -357,8 +357,11 @@ export function createWashing(options: {
             slack: piece.slack,
             sail: g.state === 'away' ? 0 : (piece.layers === 2 ? (flying ? 0.5 : 1.1) : 1.7) / heft,
             drag: g.state === 'away' ? 20 : 0.35 / heft + 0.12,
-            puff: piece.layers === 2 && g.state !== 'away' ? (flying ? 1.1 : 2.6) / heft : 0,
-            shape: piece.layers === 2 && whole(g) && held !== i ? 34 : 0,
+            puff:
+              piece.layers === 2 && g.state !== 'away'
+                ? (flying ? 1.1 : 2.6) / (piece.weight * (1 + g.wet * 0.5))
+                : 0,
+            shape: piece.layers === 2 && whole(g) && held !== i ? 34 + g.wet * 60 : 0,
             middle: pattern.middles[i]!,
             indoors: g.state === 'hung' && g.x < piece.width - arranged.walls ? 1 : 0,
             firstPeg: g.first,
