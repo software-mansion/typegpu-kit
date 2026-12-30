@@ -28,7 +28,7 @@ export function createSun(
   let home: Vec3 = [0, 0, 1];
   let box = { left: 0, right: 0, low: 0, high: 0 };
   const target = [0, 0, 0];
-  const spring = clock.spring({ value: [0, 0, 0], stiffness: 190, damping: 21 });
+  const spring = clock.spring({ value: [0, 0, 0], stiffness: 340, damping: 29 });
   const position = [0, 0, 0] as [number, number, number];
   let resting = false;
 
@@ -68,11 +68,6 @@ export function createSun(
     drawing,
     /** Where the sun is now. */
     position: position as Vec3,
-
-    /** Whether it sits in its ring, so the shadow tells the time. */
-    get home() {
-      return resting;
-    },
 
     /** Hangs the ring at `place`, and lets the sun go no farther than `limits`. */
     hang(place: Vec3, limits: typeof box) {

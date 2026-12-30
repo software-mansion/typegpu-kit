@@ -49,7 +49,7 @@ const dots = tgpu.fn(
   const most = std.sqrt((sum + root) * 0.5);
   const least = std.max(std.sqrt(std.max((sum - root) * 0.5, 0)), most * 0.06);
   // Between the two, so dots seen edge-on neither crowd nor stretch apart
-  const step = std.sqrt(least * std.sqrt(least * most));
+  const step = std.sqrt(least * most);
 
   const tone = std.clamp(ink, 0.0005, 1);
   const wide = std.max(step, 1e-7) * spacing * tone ** (-0.5 * (1 - grow));

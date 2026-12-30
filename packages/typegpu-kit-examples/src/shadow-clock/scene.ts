@@ -1,11 +1,19 @@
-import { cameras, passes, targets, type Frame, type Scope, type Surface } from '@typegpu/kit';
+import {
+  cameras,
+  clock,
+  passes,
+  targets,
+  type Frame,
+  type Scope,
+  type Surface,
+} from '@typegpu/kit';
 import { hexToRgb } from '@typegpu/color';
 
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createAudio } from './audio.ts';
 import { piecesOf, sizeOf, type Face } from './digits.ts';
-import { FORMS, type Form, type Reach } from './forms.ts';
+import { FORMS, type Form } from './forms.ts';
 import { createLight, Look } from './light.ts';
 import { createRoom } from './room.ts';
 import { createSculpture } from './sculpture.ts';
@@ -35,8 +43,8 @@ interface Layout {
   readonly face: Face;
   /** Where the sun hangs when the shadow tells the time. */
   readonly home: Vec3;
-  /** How far along their rays the stones may hang. */
-  readonly reach: Reach;
+  /** The shares of the way from the sun to the wall the stones hang between. */
+  readonly reach: readonly [near: number, far: number];
   readonly limits: { left: number; right: number; low: number; high: number };
   /** What the camera looks at, and the width and height of the wall it keeps in view. */
   readonly target: Vec3;
@@ -50,27 +58,28 @@ interface Layout {
 const LAYOUTS: { readonly wide: Layout; readonly tall: Layout } = {
   wide: {
     face: { center: [0.95, 1.95], scale: 1.16, stacked: false },
-    home: [-2.55, 5.0, 5.8],
-    reach: { near: 0.26, far: 0.54, lower: 0.15 },
+    home: [-2.5, 4.9, 5.8],
+    reach: [0.25, 0.6],
     limits: { left: -4, right: 4, low: 0.6, high: 5.8 },
-    target: [0.25, 3.25, 0],
-    frame: [11.6, 7.6],
+    target: [0.25, 3.35, 0],
+    frame: [11.8, 7.8],
     yaw: 0.06,
-    swing: 0.5,
+    swing: 0.36,
   },
   tall: {
     face: { center: [0.1, 4.2], scale: 1.28, stacked: true },
     home: [-1.2, 10.3, 5.8],
-    reach: { near: 0.2, far: 0.38, lower: 0.12 },
+    reach: [0.18, 0.5],
     limits: { left: -2, right: 2, low: 1, high: 11 },
     target: [0, 5.9, 0],
     frame: [5.6, 13],
     yaw: 0.06,
-    swing: 0.24,
+    swing: 0.2,
   },
 };
 
 const FOV = 0.5;
+const PITCH = -0.06;
 /** Farthest the view turns from the middle, so it never sees behind the wall. */
 const TURN = 0.95;
 /** Pixels of the picture's height at which the dots have the spacing the setting says. */
@@ -98,13 +107,46 @@ const ease = (t: number) => {
   return x * x * (3 - 2 * x);
 };
 
-/** The idle round, in seconds: when the sun leaves, is farthest, and is on its way home again. */
-const ROUND = { length: 11, first: 0.8, leaves: 0.75, back: 1.5, out: 0.7, home: 0.9 };
+/**
+ * The idle round, in seconds. The sun leaves, waits and comes home. Then the camera swings round
+ * while the stones slide into another form over a shadow that stands still, and back.
+ */
+const ROUND = {
+  leaves: 0.7,
+  out: 0.6,
+  waits: 0.35,
+  home: 0.7,
+  slides: [2.9, 5.5],
+  turns: [2.7, 1.9],
+  returns: [5.4, 1.9],
+  ends: 8.4,
+} as const;
+/** How far the camera swings round in the idle round, and sways at rest, in radians. */
+const ROUNDABOUT = -0.42;
+const SWAY = 0.03;
+
+/** World units the stones keep above the time, as the camera sees them at rest. */
+const GAP = 0.44;
+/** Returns the shares of the way to the wall that stones may hang at, clear of the time below. */
+function reachOf({ home, face, target, frame, reach: [near, far] }: Layout) {
+  const distance = frame[1] / 2 / Math.tan(FOV / 2);
+  const eye = target[1] + Math.sin(PITCH) * distance;
+  const top = face.center[1] + (sizeOf(face.stacked)[1] * face.scale) / 2 + GAP;
+  return (y: number) => {
+    /** Height on the wall that the eye sees a stone in front of. */
+    const seen = (share: number) =>
+      eye +
+      ((home[1] + (y - home[1]) * share - eye) * distance) / (distance - home[2] * (1 - share));
+    let most = far;
+    while (most > near + 0.05 && seen(most) < top) most -= 0.01;
+    return [near, most] as const;
+  };
+}
 
 export async function createScene(root: Scope, surface: Surface, options: Options = {}) {
   const values = {
-    dots: 4.6,
-    grow: 0.35,
+    dots: 5,
+    grow: 0.4,
     drift: 1,
     form: 'changing' as Form | 'changing',
     /** `hour` prints each part of the day in its own colours. */
@@ -121,7 +163,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
     target: [...LAYOUTS.wide.target],
     distance: 16,
     yaw: LAYOUTS.wide.yaw,
-    pitch: -0.06,
+    pitch: PITCH,
     fov: FOV,
     near: 0.5,
     far: 120,
@@ -137,6 +179,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
     if (values.sound) audio.clack(((stone * 7) % 11) / 11, (stone / 20 - 1) * 0.8);
   });
   const sun = createSun(root, look, () => {
+    sculpture.jolt();
     if (values.sound) audio.tock();
   });
 
@@ -165,19 +208,21 @@ export async function createScene(root: Scope, surface: Surface, options: Option
   const formNow = (): Form =>
     values.form === 'changing' ? forms[seed % forms.length]! : values.form;
 
-  /** Cuts the stones for the time and sends them there. */
-  const rebuild = (now = false) => {
-    const { face, home, reach } = layout!;
+  /** Cuts the stones for the time and moves them into the next form. */
+  const rebuild = (move: 'fly' | 'slide' | 'now') => {
+    const { face, home } = layout!;
     const [wide, high] = sizeOf(face.stacked);
     const minutes = Math.floor(clockNow() / 60);
+    // Stones slide only over the time they already show
+    const how = move === 'slide' && minutes !== shown ? 'fly' : move;
     shown = minutes;
     sculpture.build(piecesOf(Math.floor(minutes / 60) % 24, minutes % 60, face), {
       home,
-      reach,
+      reach: reachOf(layout!),
       at: [...face.center, (wide * face.scale) / 2, (high * face.scale) / 2],
       form: formNow(),
       seed,
-      now,
+      move: how,
     });
     seed++;
   };
@@ -213,7 +258,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       goal.target.splice(0, 3, ...next.target);
       goal.yaw = next.yaw;
       sun.hang(next.home, next.limits);
-      rebuild(first);
+      rebuild(first ? 'now' : 'fly');
     }
     view.jump();
     write();
@@ -221,27 +266,25 @@ export async function createScene(root: Scope, surface: Surface, options: Option
 
   /** Seconds into the idle round, or undefined while a hand is on the scene. */
   let round: number | undefined = 0;
-  let shuffled = false;
+  /** How far round the camera should be by itself. */
+  let turned = 0;
   const idle = (dt: number) => {
     if (round === undefined) return;
     const before = round;
     round += dt;
-    const { first, out, leaves, back, home, length } = ROUND;
-    const t = round - first;
-    if (t >= 0) {
-      const away = ease(t / out) * (1 - ease((t - leaves - 0.4) / home));
-      sun.swing(t < leaves + 0.4 + home ? away * layout!.swing : 0);
-      if (!shuffled && t > 0.45 && before - first <= 0.45 + dt) {
-        rebuild();
-        shuffled = true;
-      }
-    } else {
-      sun.swing(0);
-    }
-    if (round > length + back) {
-      round = 0;
-      shuffled = false;
-    }
+    const { leaves, out, waits, home, slides, turns, returns, ends } = ROUND;
+    const back = leaves + out + waits;
+    const away = ease((round - leaves) / out) - ease((round - back) / home);
+    sun.swing(away * layout!.swing);
+    turned =
+      ROUNDABOUT * (ease((round - turns[0]) / turns[1]) - ease((round - returns[0]) / returns[1]));
+    if (slides.some((at) => before < at && round! >= at)) rebuild('slide');
+    if (round > ends) round = 0;
+  };
+  /** Starts the idle round again, with the time in full first. */
+  const rest = () => {
+    sun.swing(0);
+    round = 0;
   };
 
   const ray = { origin: [0, 0, 0], direction: [0, 0, 1] };
@@ -260,19 +303,18 @@ export async function createScene(root: Scope, surface: Surface, options: Option
   const pointing = {
     press() {
       audio.wake();
-      rebuild();
-      sun.swing(0);
-      round = 0;
-      shuffled = false;
+      rebuild('fly');
+      rest();
     },
     drag(x, y, starts) {
       audio.wake();
       round = undefined;
+      turned = 0;
       if (starts) {
         view.rayAt(x, y, ray);
         const stone = sculpture.pick(ray);
         if (stone !== undefined) {
-          const z = sculpture.centerOf(stone)[2];
+          const z = sculpture.depthOf(stone);
           const [px, py] = pointAt(x, y, z);
           grabbed = { stone, x: px, y: py, z };
           sculpture.hold(stone);
@@ -289,9 +331,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
     end() {
       grabbed = undefined;
       sculpture.hold(undefined);
-      sun.swing(0);
-      round = 0;
-      shuffled = false;
+      rest();
     },
   } satisfies Pointing;
 
@@ -306,10 +346,10 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       sound: {},
     },
     write(key) {
-      if (key === 'form') rebuild();
+      if (key === 'form') rebuild('slide');
       if (key !== 'sound' && height) write();
     },
-    actions: { shuffle: () => rebuild() },
+    actions: { shuffle: () => rebuild('fly') },
     readouts: {
       time: () => {
         const minutes = Math.floor(clockNow() / 60);
@@ -318,6 +358,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
     },
   };
 
+  let turning = 0;
   let last = 0;
   return {
     view,
@@ -330,12 +371,13 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       fit();
       idle(dt);
       if (Math.floor(clockNow() / 60) !== shown) {
-        rebuild();
+        rebuild('fly');
         write();
       }
 
-      // The view sways a little by itself, on top of the turns a hand makes
-      const sway = 0.05 * Math.sin(ran * 0.35);
+      // The view turns by itself on top of the turns a hand makes
+      turning += (turned - turning) * clock.ease(dt, 5);
+      const sway = turning + SWAY * Math.sin(ran * 0.6);
       const { goal } = view;
       goal.yaw = Math.min(Math.max(goal.yaw + sway - last, -TURN), TURN);
       last = sway;

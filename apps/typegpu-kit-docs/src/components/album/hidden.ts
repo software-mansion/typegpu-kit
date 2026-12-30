@@ -49,6 +49,7 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   'quiver-trees': ['/kit/impostors/', 'Impostors', 'models as flat cards'],
   raymarch: ['/kit/post/#fxaa', 'Post effects', 'smoothing in one pass'],
   'robot-arm': ['/kit/lighting/#shadows', 'Lighting', 'where the light does not reach'],
+  'shadow-clock': ['/kit/passes/', 'Passes', 'drawing one scene from several eyes'],
   skeletons: ['/kit/gltf/', 'glTF models', 'models from files'],
   'slime-mould': ['/tutorials/slime-mould/', 'Slime mould', 'growing something from nothing'],
   'solar-system': ['/kit/text/', 'Text', 'words on the GPU'],

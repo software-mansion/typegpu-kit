@@ -10,7 +10,7 @@ export const RING = 8;
 export const CORNERS = 3 * RING;
 
 /** Thickness of a stone along the light, in world units, thinnest and thickest. */
-const THICK = [0.09, 0.2] as const;
+const THICK = [0.1, 0.24] as const;
 /** Half the thickness of a round stone. */
 const DISC = 0.045;
 /** How far the outline's corners stray along their rays, in thicknesses. */
@@ -47,8 +47,12 @@ export function randomFrom(seed: number): () => number {
   return next;
 }
 
-/** `RING` points round a piece, in order: its corners, and points on its longest edges. */
-function outline(piece: Piece, random: () => number): Point[] {
+/**
+ * `RING` points round a piece, in order: its corners, and points on its longest edges. They are the
+ * same for a piece each time, so a stone that slides keeps every corner on its ray.
+ */
+function outline(piece: Piece): Point[] {
+  const random = randomFrom(piece.length);
   const points = [...piece];
   while (points.length < RING) {
     const lengths = points.map((from, i) => {
@@ -86,7 +90,7 @@ export function carve(
   at: number,
   round = false,
 ): Vec3 {
-  const ring = outline(piece, random);
+  const ring = outline(piece);
   const middle = middleOf(piece);
   const [mx, my] = middle;
   const reach = Math.hypot(mx - sun[0], my - sun[1], sun[2]);

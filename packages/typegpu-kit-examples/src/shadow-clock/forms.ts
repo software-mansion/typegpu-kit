@@ -3,24 +3,10 @@
 
 type Along = (x: number, y: number, step: number) => number;
 
-/** Shares of the way from the sun to the wall that stones stay within. */
-export interface Reach {
-  readonly near: number;
-  readonly far: number;
-  /** How much nearer the sun the lowest stones stay, so none hangs in front of the time. */
-  readonly lower: number;
-}
-
-/** The share a stone of `form` hangs at. `x`, `y` and `step` are what the form takes. */
-export function shareOf(form: Form, reach: Reach, x: number, y: number, step: number): number {
-  const { near, far, lower } = reach;
-  const t = Math.min(Math.max(FORMS[form](x, y, step), 0), 1);
-  return near + (far - lower * (0.5 - 0.5 * y) - near) * t;
-}
-
 /**
- * Each form's place in reach of a stone, from 0 at its near end to 1, from its shadow's middle, `x` and `y` from -1 to 1
- * across the time and up it, and its `step` from -1 to 1 among its neighbours.
+ * How far along its ray a stone hangs in each form, from 0 at the end near the sun to 1 at the far
+ * one. `x` and `y` are its shadow's place, from -1 to 1 across the time and up it, and `step` is
+ * its place among its neighbours, from -1 to 1.
  */
 export const FORMS = {
   /** A band that swings to the sun and back. */

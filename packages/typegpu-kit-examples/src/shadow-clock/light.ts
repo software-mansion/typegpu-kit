@@ -22,8 +22,8 @@ export const Look = d.struct({
 const Lamp = d.struct({ position: d.vec3f, reach: d.f32 });
 
 /** Texels of the shadow map, and the part of the wall z = 0 it covers, in world units. */
-const MAP = { width: 4096, height: 3072 };
-const WALL = { left: -13, right: 13, low: -7.5, high: 12 };
+const MAP = { width: 3072, height: 2560 };
+const WALL = { left: -10, right: 10, low: -4.5, high: 12.2 };
 /** Distances from the sun the map holds. */
 const CLIP = { near: 0.4, far: 40 };
 /** How far a shaded point moves along its normal before the comparison, in world units. */
@@ -33,13 +33,12 @@ const LIFT = 0.012;
 const SHADE = { sky: 0.01, up: 0.008, wall: 0.1 };
 /** Strength of the sun on a surface that faces it from `reach` away. */
 const SUNLIGHT = 1.1;
+/** Most the sun gains close by, so stones near it keep their dots. */
+const BRIGHTEST = 1.7;
+/** Share of ink in the shadow of the stone in hand. */
+const TORN = 0.3;
 /** How fast light bleaches the ink: a print's response, which never quite reaches bare paper. */
 const BLEACH = 2.5;
-
-export interface Light {
-  /** Moves the sun. */
-  place(position: Vec3, reach: number): void;
-}
 
 /** Makes the sun's light and the pass that draws the shadow map. */
 export function createLight(root: TgpuRoot, look: { readonly $: d.Infer<typeof Look> }) {
@@ -93,7 +92,7 @@ export function createLight(root: TgpuRoot, look: { readonly $: d.Infer<typeof L
    * Prints a surface: its tone under the sun as ink dots at `uv`, in world units along it.
    *
    * @param tone the share of light it reflects
-   * @param inHand 1 for the stone in hand, which prints in the accent colour
+   * @param inHand 1 for the stone in hand, which prints on the accent colour
    */
   const print = tgpu.fn(
     [d.vec3f, d.vec3f, d.vec2f, d.f32, d.f32],
@@ -107,15 +106,18 @@ export function createLight(root: TgpuRoot, look: { readonly $: d.Infer<typeof L
     const far = std.length(toLamp);
     const facing = std.saturate(std.dot(normal, toLamp / far));
     const lit = shadowAt(world, normal);
-    const direct = SUNLIGHT * facing * (lamp.$.reach / far) ** 1.1;
+    const direct = SUNLIGHT * facing * std.min((lamp.$.reach / far) ** 1.1, BRIGHTEST);
     const shade =
       SHADE.sky + SHADE.up * (normal.y * 0.5 + 0.5) + SHADE.wall * std.saturate(-normal.z);
     const light = tone * (shade + direct * lit.x);
 
-    const ink = std.exp(-BLEACH * light);
+    // The stone in hand and its shadow print on the sun's colour
+    const torn = lit.y * (1 - lit.x) * std.saturate(facing * 8);
+    const tint = std.exp(-BLEACH * light) * (1 - 0.6 * inHand);
+    const ink = std.mix(tint, TORN, torn);
+    const paper = std.mix(look.$.paper, look.$.accent, std.max(inHand, torn));
     const covered = inkAt(uv, dx, dy, ink, look.$.spacing, look.$.grow);
-    const accent = std.max(inHand, lit.y * (1 - lit.x) * std.saturate(facing * 8));
-    return d.vec4f(std.mix(look.$.paper, std.mix(look.$.ink, look.$.accent, accent), covered), 1);
+    return d.vec4f(std.mix(paper, look.$.ink, covered), 1);
   });
 
   const eye = mat4.identity(d.mat4x4f());

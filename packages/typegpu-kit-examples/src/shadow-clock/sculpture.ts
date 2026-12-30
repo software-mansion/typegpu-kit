@@ -3,9 +3,9 @@
 
 import { cameras, clock, passes } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
-import { quatn } from 'wgpu-matrix';
+import { quatn, vec3n } from 'wgpu-matrix';
 import { PIECES, STONES, type Piece } from './digits.ts';
-import { shareOf, type Form, type Reach } from './forms.ts';
+import { FORMS, type Form } from './forms.ts';
 import type { Look } from './light.ts';
 import { carve, CORNERS, middleOf, randomFrom, TRIANGLES, type Vec3 } from './stones.ts';
 
@@ -25,26 +25,39 @@ const Motion = d.struct({
 });
 const FLOATS = d.sizeOf(Motion) / 4;
 
-/** Seconds a stone flies, and until the last one has started. */
-const FLIGHT = 0.7;
-const SPREAD = 0.5;
-/** Every flight is over this many seconds after it began. */
-export const SETTLE = FLIGHT + SPREAD;
+/** Seconds a stone is on its way, and until the last one has started. */
+const MOVES = {
+  /** Tumbles through the air to a new piece of the time. */
+  fly: { takes: 0.7, spread: 0.5 },
+  /** Slides along its ray, so the shadow never stirs. */
+  slide: { takes: 1.25, spread: 0.45 },
+} as const;
+type Move = keyof typeof MOVES;
 /** How high a flying stone swings off its straight way, in world units. */
 const ARC = 0.8;
 /** How far a drifting stone goes along its ray, as a share of its distance from the sun. */
-const DRIFT = 0.23;
+const DRIFT = 0.13;
+/** How far all stones hop along their rays on each second, and as the sun drops home. */
+const HOP = 0.035;
+const JOLT = 0.09;
+/** How much farther than its size a stone can be taken, for fingers, in world units. */
+const SLACK = 0.07;
 /** Width of the line round a stone, in pixels of a picture 800 high. */
 const LINE = 1.5;
 
 interface Stone {
   readonly from: number[];
   readonly to: number[];
+  /** Where it is, before it drifts. */
   readonly center: number[];
+  /** Where it is drawn. */
+  readonly drawn: number[];
+  /** Its piece of the time. */
+  slot: number;
   /** Middle of its piece across the wall, from -1 at the left of the time to 1. */
   across: number;
   delay: number;
-  readonly axis: readonly [number, number, number];
+  readonly axis: [number, number, number];
   readonly turns: number;
   landed: boolean;
   /** Longest way from its middle to a corner. */
@@ -71,6 +84,10 @@ const turned = (q: d.v4f, v: d.v3f) => {
   return v + q.w * t + std.cross(q.xyz, t);
 };
 
+/** A knock that rings out in half a second, from its start at 0. */
+const knock = (t: number) => Math.exp(-t * 9) * Math.sin(t * 24);
+const UPRIGHT = [0, 0, 1];
+
 const smooth = (t: number) => t * t * (3 - 2 * t);
 /** Eases to 1, going a little past it before it rests. */
 const settle = (t: number) => 1 + 2.2 * (t - 1) ** 3 + 1.2 * (t - 1) ** 2;
@@ -88,13 +105,15 @@ export function createSculpture(
   const shapes = new Float32Array(STONES * CORNERS * 8);
   const rows = new Float32Array(STONES * FLOATS);
   const random = randomFrom(3);
-  const stones = Array.from({ length: STONES }, (): Stone => {
+  const stones = Array.from({ length: STONES }, (_, slot): Stone => {
     const axis = [random() - 0.5, random() - 0.5, random() - 0.5];
     const length = Math.hypot(...axis);
     return {
       from: [0, 0, 0],
       to: [0, 0, 0],
       center: [0, 0, 0],
+      drawn: [0, 0, 0],
+      slot,
       across: 0,
       delay: 0,
       axis: [axis[0]! / length, axis[1]! / length, axis[2]! / length],
@@ -102,21 +121,24 @@ export function createSculpture(
       landed: true,
       radius: 0,
       pull: clock.spring({ value: [0, 0, 0], stiffness: 260, damping: 17 }),
-      tone: 0.42 + 0.26 * random(),
+      tone: 0.45 + 0.3 * random(),
       size: 1,
     };
   });
 
   /** Seconds since the stones took off. */
-  let flown = SETTLE;
+  let flown = Infinity;
+  let move: Move = 'fly';
   let sun: Vec3 = [0, 0, 1];
-  let form: Form = 'ribbon';
+  /** Seconds since the sun dropped home. */
+  let jolted = 1;
   let held: number | undefined;
   const pulled = [0, 0, 0];
   const rest = [0, 0, 0];
   const turn = quatn.identity();
 
-  const blendOf = (stone: Stone) => Math.min(Math.max((flown - stone.delay) / FLIGHT, 0), 1);
+  const blendOf = (stone: Stone) =>
+    Math.min(Math.max((flown - stone.delay) / MOVES[move].takes, 0), 1);
 
   const corner = (stone: number, triangle: number) => {
     'use gpu';
@@ -159,7 +181,7 @@ export function createSculpture(
   });
 
   /** An ink line round each stone: the same stone, swollen, seen from inside. */
-  const Line = d.struct({ position: d.vec4f, held: d.f32 });
+  const Line = d.struct({ position: d.vec4f });
   const outline = passes.drawing({
     label: 'stone outlines',
     Vertex: Line,
@@ -174,16 +196,12 @@ export function createSculpture(
       const size = passes.viewport.$.size;
       const step = (out.xy / out.w - clip.xy / clip.w) * size;
       const push = ((step / std.max(std.length(step), 1e-6)) * ((LINE * size.y) / 400)) / size;
-      return Line({
-        position: d.vec4f(clip.xy + push * clip.w, clip.z, clip.w),
-        held: motion.held,
-      });
+      return Line({ position: d.vec4f(clip.xy + push * clip.w, clip.z, clip.w) });
     },
-    pixelOf: (at) => {
+    pixelOf: () => {
       'use gpu';
-      return d.vec4f(std.mix(look.$.ink, look.$.accent, at.held), 1);
+      return d.vec4f(look.$.ink, 1);
     },
-    interpolate: { held: 'flat' },
     primitive: { cullMode: 'front' },
     draw: (pass) => pass.draw(TRIANGLES.length, STONES),
   });
@@ -214,12 +232,8 @@ export function createSculpture(
     outline,
     casting,
 
-    get flying() {
-      return flown < SETTLE;
-    },
-
     /**
-     * Cuts the stones of `pieces` for a sun at `home` and sends every stone to its new place.
+     * Cuts the stones of `pieces` for a sun at `home` and moves every stone to its new place.
      * `at` is the middle, half-width and half-height of the time on the wall.
      */
     build(
@@ -227,57 +241,61 @@ export function createSculpture(
       options: {
         readonly home: Vec3;
         readonly at: readonly [x: number, y: number, wide: number, high: number];
-        readonly reach: Reach;
+        /** The shares of the way from the sun to the wall a stone may hang at, for its shadow's height. */
+        readonly reach: (y: number) => readonly [near: number, far: number];
         readonly form: Form;
         readonly seed: number;
-        /** Stands the stones in place at once. */
-        readonly now?: boolean;
+        /** How they get there. A slide keeps each stone's piece, so `pieces` must be the last ones. */
+        readonly move: Move | 'now';
       },
     ) {
       const next = randomFrom(options.seed);
       sun = options.home;
-      form = options.form;
       const [mx, my, wide, high] = options.at;
+      // What shows now, turned as it is, is what a stone leaves
+      const point = [0, 0, 0];
       stones.forEach((stone, i) => {
-        // What shows now is what the stone leaves
         const shape = smooth(blendOf(stone));
-        const at = i * CORNERS * 8;
-        const between = CORNERS * 4;
-        for (let k = 0; k < between; k++) {
-          const from = shapes[at + k]!;
-          shapes[at + k] = from + (shapes[at + between + k]! - from) * shape;
+        const pose = rows.subarray(i * FLOATS + 4, i * FLOATS + 8);
+        for (let c = 0; c < CORNERS; c++) {
+          const at = i * CORNERS * 8 + c * 4;
+          for (let k = 0; k < 3; k++) {
+            const from = shapes[at + k]!;
+            point[k] = from + (shapes[at + CORNERS * 4 + k]! - from) * shape;
+          }
+          vec3n.transformQuat(point, pose, point);
+          shapes.set(point, at);
         }
         stone.center.forEach((value, k) => (stone.from[k] = value));
       });
 
-      // Within a digit, stones trade pieces
-      const order = Array.from({ length: STONES }, (_, i) => i);
-      for (let i = STONES - 3; i > 0; i--) {
-        const first = i - (i % PIECES);
-        const j = first + Math.floor(next() * (i - first + 1));
-        [order[i], order[j]] = [order[j]!, order[i]!];
+      // Within a digit, flying stones trade pieces
+      if (options.move === 'fly') {
+        for (let i = STONES - 3; i > 0; i--) {
+          const first = i - (i % PIECES);
+          const [one, other] = [stones[i]!, stones[first + Math.floor(next() * (i - first + 1))]!];
+          [one.slot, other.slot] = [other.slot, one.slot];
+        }
       }
+      if (options.move !== 'now') move = options.move;
 
       stones.forEach((stone, i) => {
-        const slot = order[i]!;
+        const { slot } = stone;
         const piece = pieces[slot]!;
         const [x, y] = middleOf(piece);
         // Neighbouring pieces keep three steps or more apart along the light
         const step =
           slot < 4 * PIECES ? ((slot % PIECES) * 3 + Math.floor(slot / PIECES) * 4) % PIECES : 5;
-        const share = shareOf(
-          options.form,
-          options.reach,
-          (x - mx) / wide,
-          (y - my) / high,
-          (step * 2) / (PIECES - 1) - 1,
-        );
+        const across = (x - mx) / wide;
+        const along = FORMS[options.form](across, (y - my) / high, (step * 2) / (PIECES - 1) - 1);
+        const [near, far] = options.reach(y);
+        const share = near + (far - near) * Math.min(Math.max(along, 0), 1);
         const at = i * CORNERS * 8 + CORNERS * 4;
         const center = carve(piece, sun, share, next, shapes, at, slot >= 4 * PIECES);
         center.forEach((value, k) => (stone.to[k] = value));
-        stone.across = (x - mx) / wide;
-        stone.delay = SPREAD * (0.75 * (stone.across * 0.5 + 0.5) + 0.25 * next());
-        stone.landed = false;
+        stone.across = across;
+        stone.delay = MOVES[move].spread * (0.75 * (across * 0.5 + 0.5) + 0.25 * next());
+        stone.landed = options.move !== 'fly';
         stone.radius = 0;
         for (let k = 0; k < CORNERS; k++) {
           const o = at + k * 4;
@@ -288,8 +306,7 @@ export function createSculpture(
         }
       });
       corners.write(shapes);
-      flown = options.now ? SETTLE : 0;
-      if (options.now) for (const stone of stones) stone.landed = true;
+      flown = options.move === 'now' ? Infinity : 0;
     },
 
     /** The stone a ray meets first, if any. */
@@ -297,10 +314,10 @@ export function createSculpture(
       let best: number | undefined;
       let nearest = Infinity;
       stones.forEach((stone, i) => {
-        const o = [0, 1, 2].map((k) => stone.center[k]! - ray.origin[k]!);
+        const o = [0, 1, 2].map((k) => stone.drawn[k]! - ray.origin[k]!);
         const along = o.reduce((sum, value, k) => sum + value * ray.direction[k]!, 0);
         const off = Math.sqrt(Math.max(o.reduce((sum, v) => sum + v * v, 0) - along * along, 0));
-        if (off < stone.radius * stone.size * 0.85 && along < nearest) {
+        if (off < stone.radius * stone.size * 0.8 + SLACK && along < nearest) {
           best = i;
           nearest = along;
         }
@@ -314,10 +331,12 @@ export function createSculpture(
       pulled.fill(0);
     },
 
-    /** Where the stone in hand is without the pull, for the hand to measure from. */
-    centerOf: (stone: number): Vec3 => {
-      const { center } = stones[stone]!;
-      return [center[0]!, center[1]!, center[2]!];
+    /** How far a stone is from the wall. */
+    depthOf: (stone: number) => stones[stone]!.drawn[2]!,
+
+    /** Knocks every stone along its ray, as the sun drops home. */
+    jolt() {
+      jolted = 0;
     },
 
     /** Pulls the stone in hand this far from its place. */
@@ -329,11 +348,18 @@ export function createSculpture(
 
     /** Moves the stones on by `dt`. `drift` scales how far they slide along their rays. */
     update(dt: number, time: number, drift: number) {
-      flown = Math.min(flown + dt, SETTLE + 1);
+      flown += dt;
+      jolted = Math.min(jolted + dt, 1);
+      const flies = move === 'fly';
+      const hop = HOP * knock(time % 1) + JOLT * knock(jolted);
+      // The colon's round stones click on by an eighth of a turn each second
+      const click = Math.floor(time % 8) + settle(Math.min((time % 1) / 0.22, 1));
       stones.forEach((stone, i) => {
         const t = blendOf(stone);
-        const way = settle(t);
-        const lift = Math.sin(Math.PI * smooth(t)) * ARC;
+        const shape = smooth(t);
+        // On its ray, a stone's middle must keep pace with its corners
+        const way = flies ? settle(t) : shape;
+        const lift = flies ? Math.sin(Math.PI * shape) * ARC : 0;
         if (t >= 0.86 && !stone.landed) {
           stone.landed = true;
           onLand(i);
@@ -341,30 +367,28 @@ export function createSculpture(
         // Sliding along its ray, a stone grows as it leaves the sun, and its shadow stays
         const wave =
           Math.sin(time * 1.15 - stone.across * 2.4) + 0.5 * Math.sin(time * 1.9 + i * 2.4);
-        const slide = 1 + DRIFT * drift * (wave / 1.5) * (form === 'knot' ? 0.6 : 1);
-        stone.size = slide;
+        const slide = 1 + drift * (DRIFT * (wave / 1.5) + hop);
+        if (held !== i) stone.size += (slide - stone.size) * clock.ease(dt, 30);
         stone.pull.step(held === i ? pulled : rest, dt);
+        const row = i * FLOATS;
         for (let k = 0; k < 3; k++) {
           const straight = stone.from[k]! + (stone.to[k]! - stone.from[k]!) * way;
-          const placed = straight + stone.axis[k]! * lift;
-          stone.center[k] = placed;
-          rows[i * FLOATS + k] = sun[k]! + (placed - sun[k]!) * slide + stone.pull.value[k]!;
+          stone.center[k] = straight + stone.axis[k]! * lift;
+          stone.drawn[k] =
+            sun[k]! + (stone.center[k]! - sun[k]!) * stone.size + stone.pull.value[k]!;
+          rows[row + k] = stone.drawn[k]!;
         }
-        // The colon's round stones click on by an eighth of a turn each second
-        const colon = i >= 4 * PIECES;
-        const second = Math.floor(time) + settle(Math.min((time % 1) / 0.22, 1));
-        const spin = (1 - way) * stone.turns * Math.PI * 2;
-        if (colon && t >= 1) {
-          quatn.fromAxisAngle([0, 0, 1], (second * Math.PI) / 4, turn);
+        rows[row + 3] = stone.size;
+        if (stone.slot >= 4 * PIECES && t >= 1) {
+          quatn.fromAxisAngle(UPRIGHT, (click * Math.PI) / 4, turn);
         } else {
-          quatn.fromAxisAngle([...stone.axis], spin, turn);
+          const spin = flies ? (1 - way) * stone.turns * Math.PI * 2 : 0;
+          quatn.fromAxisAngle(stone.axis, spin, turn);
         }
-        const o = i * FLOATS;
-        rows[o + 3] = slide;
-        rows.set(turn, o + 4);
-        rows[o + 8] = smooth(t);
-        rows[o + 9] = held === i ? 1 : 0;
-        rows[o + 10] = stone.tone;
+        rows.set(turn, row + 4);
+        rows[row + 8] = shape;
+        rows[row + 9] = held === i ? 1 : 0;
+        rows[row + 10] = held === i ? 1 : stone.tone;
       });
       motions.buffer.write(rows.buffer);
     },

@@ -20,7 +20,7 @@ const OVERLAP = 0.06;
 const ADVANCE = 1.72;
 const COLON = 1.2;
 /** Glyph units from one row to the next, when the hours stand on the minutes. */
-const ROW = 3.2;
+const ROW = 3.5;
 const DOT = 0.27;
 
 /** Where a stroke that runs off the bottom ends. */
@@ -328,19 +328,20 @@ export function piecesOf(hours: number, minutes: number, face: Face): Piece[] {
   const pieces = digits.flatMap((digit, i) =>
     cuts[digit]!.map((piece) => place(piece, at[i]![0]!, at[i]![1]!)),
   );
-  // The dots stand between the digits, or side by side between the rows
+  // The dots stand between the digits, or between the rows, where they are smaller
   const dots: Point[] = stacked
     ? [
-        [-DOT * 1.2, 0],
-        [DOT * 1.2, 0],
+        [0, -0.27],
+        [0, 0.27],
       ]
     : [
         [left + ADVANCE + COLON + 0.5, low + 0.5],
         [left + ADVANCE + COLON + 0.5, low + 1.5],
       ];
+  const dot = stacked ? 0.2 : DOT;
   const round = Array.from({ length: 8 }, (_, i): Point => {
     const angle = ((i + 0.5) / 8) * Math.PI * 2;
-    return [Math.cos(angle) * DOT, Math.sin(angle) * DOT];
+    return [Math.cos(angle) * dot, Math.sin(angle) * dot];
   });
   for (const [x, y] of dots) pieces.push(place(round, x, y));
   return pieces;
