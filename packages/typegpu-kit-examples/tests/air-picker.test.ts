@@ -66,10 +66,25 @@ describe('air picker', () => {
     expect(story.green).toBeGreaterThan(0.5);
     story.drag(...at(0.5, 0.6), true);
     if (order === 'end first') story.end();
+    // Both hosts send a tap's point first
+    story.move(...at(0.5, 0.6));
     story.press(...at(0.5, 0.6));
     if (order === 'press first') story.end();
-    run(2);
+    run(0.5);
+    expect(story).toMatchObject({ chosen: true, morning: false, under: 0 });
+    run(1.5);
     expect(landed).toEqual([-1]);
+  });
+
+  it('takes no bead at the end of a drag, however short', () => {
+    const { story, run, at, landed } = played(390, 844);
+    const [x, y] = at(0.5, 0.4);
+    story.drag(x, y, true);
+    story.drag(x + 10, y, false);
+    story.end();
+    story.press(x + 10, y);
+    run(1);
+    expect(landed).toEqual([]);
   });
 
   it('gives a person their palette back after the hand has played', () => {

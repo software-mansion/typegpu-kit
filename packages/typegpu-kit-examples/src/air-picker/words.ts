@@ -156,7 +156,7 @@ export function createWords(
     stopOf({ poster, title, upright }: Layout) {
       metrics.set(font, 'Air', { em: title, tracking: -0.035 });
       const inset = upright ? 32 : 18;
-      const r = title * 0.108;
+      const r = title * 0.122;
       const capital = font.data.capHeight * title;
       return {
         r,
@@ -174,6 +174,7 @@ export function createWords(
       hex: string;
       morning: boolean;
       under: number;
+      green: boolean;
       caught: boolean;
       air: Air;
     }) {
@@ -182,8 +183,9 @@ export function createWords(
       const from = x + PAD + 60;
       const left = { align: 'left', baseline: 'middle' } as const;
       const hour = hourOf(now.under, now.morning);
+      const named = now.green ? `The green flash, ${hour.time}` : hour.name;
       write('hex', now.hex, from, y + 30, { ...left, em: 25, tracking: -0.01 });
-      write('hour', hour.name, from, y + 53, { ...left, em: 13 });
+      write('hour', named, from, y + 53, { ...left, em: 13 });
       write('made', madeOf(now.air), from, y + 69, { ...left, em: 13 });
 
       const strips: readonly (readonly [Label, Label, string, string])[] = [

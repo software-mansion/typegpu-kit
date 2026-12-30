@@ -82,7 +82,7 @@ export function createField(tables: AirTables, mix: Mix, sheet: TgpuUniform<type
     const near = deep * 0.92 + 0.045;
     // Long calm bands in the loupe, where the waves would be a hatching
     const calm = ramp(1, 6, closer);
-    const place = (d.vec2f((at.x - 0.5) * 9, 4.4) / near) * std.mix(1, 0.22, calm);
+    const place = (d.vec2f((at.x - 0.5) * 9, 4.4) / near) * d.vec2f(1, std.mix(1, 0.2, calm));
     const t = sheet.$.time;
     const swell = perlin2d.sample(d.vec2f(place.x * 0.55 + t * 0.1, place.y * 1.5 - t * 0.35));
     const chop = perlin2d.sample(d.vec2f(place.x * 1.7 - t * 0.22, place.y * 4.1 + t * 0.55));

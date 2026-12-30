@@ -13,7 +13,7 @@ import { BEADS } from './story.ts';
 /** How far the cards stand off the page, in units, and their corners. */
 const THICK = 15;
 const ROUND = 14;
-const SHADOW_STEPS = 18;
+const SHADOW_STEPS = 28;
 
 /** The outline of the pointer, from its tip. */
 const ARROW = tgpu.const(d.arrayOf(d.vec2f, 7), [
@@ -241,7 +241,7 @@ export function createPage(
         const ring = std.abs(r - reach) - 1.1;
         const empty = std.saturate(1 - stop.z) * ramp(px, -px, ring) * ramp(-0.25, 0.05, dash);
         color = over(color, mixed.$.inks[1].xyz, empty);
-        const pulse = std.abs(r - reach - 26 * stop.w) - 1.2 * (1 - stop.w);
+        const pulse = std.abs(r - reach - 36 * stop.w) - 2.4 * (1 - stop.w);
         const ripple = ramp(px, -px, pulse) * (1 - stop.w) * std.step(0.001, stop.w);
         color = over(color, GREEN, ripple);
         color = over(color, GREEN, ramp(px, -px, r - reach * stop.z) * std.step(0.01, stop.z));
@@ -276,6 +276,9 @@ export function createPage(
       const hand = sheet.$.hand;
       const q = p - hand.xy;
       if (hand.z > 0.01 && std.length(q) < 60) {
+        // A click sends a ring out
+        const click = std.abs(std.length(q) - std.mix(38, 8, hand.w)) - 1.4 * hand.w;
+        color = over(color, d.vec3f(1), ramp(px, -px, click) * hand.w * hand.z);
         if (sheet.$.upright > 0.5) {
           const size = 1.12 - hand.w * 0.17;
           const arrow = arrowAt(q / size) * size;

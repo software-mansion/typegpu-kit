@@ -183,6 +183,7 @@ export async function createScene(
         answer,
         hex: hexOf(d.vec3f(...picked())),
         under: story.under,
+        green: story.chosen,
         morning: story.morning,
         caught: dot.on,
         air,

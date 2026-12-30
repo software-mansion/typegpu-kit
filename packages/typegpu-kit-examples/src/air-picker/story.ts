@@ -39,7 +39,7 @@ const TALKED = 4.2;
 /** The longest step the last rim is played in, so that every frame rate sees it. */
 const STEP = 1 / 120;
 /** Units a stroke goes before it drags the sun; until then it may be a tap on the sky. */
-const SLOP = 5;
+const SLOP = 9;
 /** When the idle hand takes a bead of blue, and when it has the sun. */
 const TAKES = 0.35;
 const HOLDS = 0.85;
@@ -149,7 +149,7 @@ function flown(
 }
 
 /** Runs the sheet's motion over the air its settings hold. */
-export function createStory({ air, layout, picked, left, landed }: Options) {
+export function createStory({ air, layout, picked, left: leaves, landed }: Options) {
   const sun = { u: 0.74, v: 0.2, toU: 0.74, toV: 0.2 };
   const dropper = { u: 0.3, v: PALE };
   const hand = { x: 0, y: 0, shown: 1, pressed: 0 };
@@ -164,6 +164,8 @@ export function createStory({ air, layout, picked, left, landed }: Options) {
   /** What a stroke holds: the sky while it may still be a tap, the sun, a strip or nothing. */
   let holding: 'sky' | 'sun' | 'nothing' | 0 | 1 | 2 = 'nothing';
   let start: readonly [number, number] = [0, 0];
+  /** Whether the last stroke dragged, so that no host also takes its end for a tap. */
+  let dragged = false;
   let quiet = PATIENCE + 1;
   let played = false;
   let idle = 0;
@@ -182,6 +184,7 @@ export function createStory({ air, layout, picked, left, landed }: Options) {
   const way = { morning: false, turn: 0.2 };
   let loupe = 0;
   let green = 0;
+  let left = 0;
   let chosen = false;
   let noted = 1;
 
@@ -199,15 +202,12 @@ export function createStory({ air, layout, picked, left, landed }: Options) {
     const { panel, field } = layout();
     const reach = Math.min(0.36 * panel[2], 0.4 * field);
     const open = ramp(0, 1, loupe);
+    const wide = panel[2] / 2 - reach - 8;
     const x = sun.u * panel[2];
     const y = sun.v * field;
+    const toX = panel[2] / 2 + Math.max(-wide, Math.min(wide, (x - panel[2] / 2) * 0.45));
     const toY = Math.min(HORIZON * field, field - reach - 14);
-    return [
-      x + (panel[2] * 0.5 - x) * 0.55 * open,
-      y + (toY - y) * open,
-      reach * loupe,
-      reach,
-    ] as const;
+    return [x + (toX - x) * open, y + (toY - y) * open, reach * loupe, reach] as const;
   };
 
   /** The middle of the last rim as the loupe shows it, in units. */
@@ -230,10 +230,11 @@ export function createStory({ air, layout, picked, left, landed }: Options) {
   const catchGreen = () => {
     if (last.green === 0 || last.taken || beads[BEADS - 1]) return false;
     last.taken = true;
+    chosen = true;
     clicked = 0;
     const at = [sun.u, HORIZON] as const;
     beads[BEADS - 1] = { time: 0, lasts: 1.05, from: rimSpot(), slot: -1, at, frames: 0 };
-    left();
+    leaves();
     return true;
   };
 
@@ -244,7 +245,7 @@ export function createStory({ air, layout, picked, left, landed }: Options) {
     const at = [dropper.u, dropper.v] as const;
     beads[free] = { time: 0, lasts: 0.62, from: inField(...at), slot, at, frames: 0 };
     clicked = 0;
-    left();
+    leaves();
     return true;
   };
 
@@ -337,8 +338,14 @@ export function createStory({ air, layout, picked, left, landed }: Options) {
     if (over && last.green >= GREEN_LASTS) last.taken = true;
     const flashing = over && !last.taken;
     last.green = flashing ? last.green + dt : 0;
+    if (flashing) {
+      left = 1 - last.green / GREEN_LASTS;
+      Object.assign(way, { morning: false, turn: to });
+    }
     green = near(green, flashing ? 1 : 0, flashing ? 14 : 9, dt);
-    loupe = near(loupe, flashing ? 1 : 0, flashing ? 11 : 9, dt);
+    // It stays for the click that takes the green
+    const open = flashing || (last.taken && clicked < 0.16);
+    loupe = near(loupe, open ? 1 : 0, open ? 11 : 9, dt);
     // The green is the picked colour until the dropper or the sun moves on
     if (last.green > 0.05) chosen = true;
     else if ((rim < -0.2 || rim > OPENS || !dot.on) && !beads[BEADS - 1]) chosen = false;
@@ -351,7 +358,7 @@ export function createStory({ air, layout, picked, left, landed }: Options) {
       bead.frames++;
       if (bead.time < bead.lasts) continue;
       beads[i] = undefined;
-      if (bead.slot < 0) Object.assign(dot, { on: true, size: 0.45, speed: 9, since: 0 });
+      if (bead.slot < 0) Object.assign(dot, { on: true, size: 0.45, speed: 12, since: 0 });
       else Object.assign(pins[bead.slot]!, { color: picked(i), want: 1, rang: 0 });
       landed(bead.slot);
     }
@@ -423,7 +430,7 @@ export function createStory({ air, layout, picked, left, landed }: Options) {
     },
     /** What is left of the green's time, from 1 to 0. */
     get left() {
-      return last.green > 0 ? 1 - last.green / GREEN_LASTS : 0;
+      return left;
     },
     /** How far the comment about the dot has opened, and the answer to it. */
     get noted() {
@@ -443,7 +450,7 @@ export function createStory({ air, layout, picked, left, landed }: Options) {
       const [dx, dy] = [thenX - x, thenY - y];
       const fast = Math.hypot(dx, dy);
       const heading = fast > 1e-3 ? ([dx / fast, dy / fast] as const) : ([0, 1] as const);
-      const r = (bead.slot < 0 ? 17 : 11) * ramp(0, 0.18, bead.time);
+      const r = (bead.slot < 0 ? 20 : 11) * ramp(0, 0.18, bead.time);
       const { at, slot, frames } = bead;
       const stretch = Math.min(fast / 16, 0.5);
       return { x, y, r, way: heading, stretch, at, fresh: frames === 1, green: slot < 0 ? 1 : 0 };
@@ -459,10 +466,14 @@ export function createStory({ air, layout, picked, left, landed }: Options) {
       const point = under(x, y);
       if (starts) {
         start = [x, y];
+        dragged = false;
         holding =
           point?.kind === 'field' ? 'sky' : point?.kind === 'strip' ? point.strip : 'nothing';
       }
-      if (holding === 'sky' && Math.hypot(x - start[0], y - start[1]) > SLOP) holding = 'sun';
+      if (holding === 'sky' && Math.hypot(x - start[0], y - start[1]) > SLOP) {
+        holding = 'sun';
+        dragged = true;
+      }
       if (holding === 'sun') {
         const { panel, field } = layout();
         sun.toU = Math.min(Math.max((x - panel[0]) / panel[2], 0.03), 0.97);
@@ -479,7 +490,7 @@ export function createStory({ air, layout, picked, left, landed }: Options) {
       const point = under(x, y);
       if (point?.kind === 'field') {
         // A lift can end a drag and tap, and the green it caught is one bead
-        if (catchGreen() || (beads[BEADS - 1]?.time ?? 1) < 0.2) return;
+        if (catchGreen() || (beads[BEADS - 1]?.time ?? 1) < 0.2 || dragged) return;
         pointAt(point);
         if (lift(next)) next = (next + 1) % SWATCHES;
       } else if (point?.kind === 'strip') setStrip(point.strip, x);
@@ -517,7 +528,9 @@ export function createStory({ air, layout, picked, left, landed }: Options) {
       hand.x = sunX + (rimX - sunX) * over + (skyX - sunX) * free;
       hand.y = sunY + (rimY - sunY) * over + (skyY - sunY) * free;
       hand.pressed = ramp(0.3, 0, clicked);
-      hand.shown = near(hand.shown, alone ? 1 : 0, 8, dt);
+      // Away while the sun is under and nothing is held
+      const seen = alone && (idle < 4 || idle > 9 || last.green > 0 || clicked < 0.25);
+      hand.shown = near(hand.shown, seen ? 1 : 0, 9, dt);
     },
   };
 }
