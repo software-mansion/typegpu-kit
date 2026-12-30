@@ -1,25 +1,11 @@
 import { grid } from '@typegpu/kit';
-import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { COLS, COUNT, FULLNESS, HALVES, HEM, ROWS, type Layout } from './layout.ts';
+import { createDress } from './dress.ts';
 import { createPleats } from './pleats.ts';
-import {
-  BEND,
-  cordRow,
-  H,
-  kernel,
-  LIMBS,
-  Rig,
-  SUBSTEPS,
-  Thread,
-  threadAt,
-  type Address,
-} from './rig.ts';
+import { cordRow, H, kernel, LIMBS, Rig, SUBSTEPS, Thread, type Address } from './rig.ts';
+import { createWeave } from './weave.ts';
 
-/**
- * How far each kind of thread gives, as XPBD compliance in metres per newton: along the weave,
- * across its diagonal, and against folding tighter than `BEND` threads.
- */
-const COMPLIANCE = { weave: 0, bias: 4e-6, fold: 1.4e-5 };
 /** Inverse masses of the velvet, and of its gold: the braid at the hem and the fringe's strands. */
 const LIGHT = 1;
 const HEAVY = 0.45;
@@ -40,34 +26,6 @@ const BUCKRAM = 9;
 
 /** Threads either side of a leading corner that a reel's cord holds. */
 const CORNER = { cols: 7, rows: 7 };
-
-/** Threads sampled round one for its occlusion: columns, rows. */
-const AROUND = [
-  [3, 0],
-  [-3, 0],
-  [6, 2],
-  [-6, -2],
-  [10, -3],
-  [-10, 3],
-  [15, 1],
-  [-15, -1],
-  [21, 5],
-  [-21, -5],
-  [28, -4],
-  [-28, 4],
-  [36, 2],
-  [-36, -2],
-  [2, 9],
-  [-2, -9],
-  [8, 14],
-  [-8, -14],
-  [13, -11],
-  [-13, 11],
-] as const;
-const RINGS = tgpu.const(
-  d.arrayOf(d.vec2i, AROUND.length),
-  AROUND.map(([c, r]) => d.vec2i(c, r)),
-);
 
 /** Keeps `point` within `reach` of `anchor`, taking `share` of what it is over. */
 const leash = (point: d.v3f, anchor: d.v3f, reach: number, share: number) => {
@@ -102,6 +60,8 @@ export function createCloth(root: TgpuRoot) {
     return (1 - std.select(rig.$.torn.y, rig.$.torn.x, half === 0)) * COLS;
   };
 
+  const weave = createWeave(root, now, rig);
+  const dress = createDress(root, now, threads, rig);
   const pipelineOf = (body: (thread: d.Infer<typeof Address>) => void) =>
     root.createComputePipeline({ compute: kernel(body) });
 
@@ -143,85 +103,6 @@ export function createCloth(root: TgpuRoot) {
     before.$[i] = d.vec4f(here);
     now.$[i] = d.vec4f(here.xyz + speed * H, here.w);
   });
-
-  /**
-   * One batch of constraints between threads `across` and `down` apart: those whose first thread
-   * falls in blocks of `parity`, counted along the axis they span.
-   */
-  const batch = (options: {
-    across: number;
-    down: number;
-    parity: 0 | 1;
-    compliance: number;
-    /** Only keeps threads apart, as a fold does. */
-    pushes?: boolean;
-  }) => {
-    const { across, down, parity, compliance, pushes = false } = options;
-    const byColumn = across !== 0;
-    const stride = byColumn ? Math.abs(across) : down;
-    const give = compliance / (H * H);
-    // Strands bend where the velvet they hang from would not
-    const limp = pushes && !byColumn ? 12 : 1;
-    // Threads of the fringe hang free of their neighbours
-    const last = byColumn ? HEM : ROWS - 1;
-    const solve = tgpu.computeFn({
-      workgroupSize: [16, 8],
-      in: { id: d.builtin.globalInvocationId },
-    })(({ id }) => {
-      'use gpu';
-      const at = d.vec2i(id.xy);
-      let first = d.vec2i(at);
-      if (byColumn) {
-        first = d.vec2i(
-          std.intdiv(at.x, stride) * stride * 2 + (at.x % stride) + stride * parity,
-          at.y,
-        );
-      } else {
-        first = d.vec2i(
-          at.x,
-          std.intdiv(at.y, stride) * stride * 2 + (at.y % stride) + stride * parity,
-        );
-      }
-      const second = first + d.vec2i(across, down);
-      if (first.x >= COLS || first.y > last) return;
-      if (second.x >= COLS || second.y > last || second.y < 0) return;
-      const i = threadAt(d.u32(first.x), d.u32(first.y), id.z);
-      const j = threadAt(d.u32(second.x), d.u32(second.y), id.z);
-      const a = d.vec4f(now.$[i]);
-      const b = d.vec4f(now.$[j]);
-      const rest = std.length(d.vec2f(across, down) * rig.$.spacing);
-      const between = b.xyz - a.xyz;
-      const length = std.max(std.length(between), 1e-6);
-      if (pushes && length >= rest) return;
-      const weights = a.w + b.w + give * std.select(d.f32(1), d.f32(limp), second.y > HEM);
-      if (weights <= 0) return;
-      const pull = between * ((length - rest) / (length * weights));
-      now.$[i] = d.vec4f(a.xyz + pull * a.w, a.w);
-      now.$[j] = d.vec4f(b.xyz - pull * b.w, b.w);
-    });
-    const pipeline = root.createComputePipeline({ compute: solve });
-    const columns = byColumn ? COLS / 2 : COLS;
-    const lines = byColumn ? ROWS : ROWS / 2;
-    return (pass: TgpuComputePass) => {
-      pass.setPipeline(pipeline);
-      pass.dispatchWorkgroups(Math.ceil(columns / 16), Math.ceil(lines / 8), HALVES);
-    };
-  };
-  const both = (options: {
-    across: number;
-    down: number;
-    compliance: number;
-    pushes?: boolean;
-  }) => [batch({ ...options, parity: 0 }), batch({ ...options, parity: 1 })];
-  const constraints = [
-    ...both({ across: BEND, down: 0, compliance: COMPLIANCE.fold, pushes: true }),
-    ...both({ across: 0, down: BEND, compliance: COMPLIANCE.fold, pushes: true }),
-    ...both({ across: 0, down: 2, compliance: COMPLIANCE.fold, pushes: true }),
-    ...both({ across: 1, down: 1, compliance: COMPLIANCE.bias }),
-    ...both({ across: 1, down: -1, compliance: COMPLIANCE.bias }),
-    ...both({ across: 1, down: 0, compliance: COMPLIANCE.weave }),
-    ...both({ across: 0, down: 1, compliance: COMPLIANCE.weave }),
-  ];
 
   /**
    * What holds single threads: the pins above them, the cords, the hand, the scrubber's reels, the
@@ -395,59 +276,6 @@ export function createCloth(root: TgpuRoot) {
     before.$[i] = d.vec4f(here.xyz + push - kept, 0);
   });
 
-  /** Thread `c`, `r` of a half, clamped to its edges. */
-  const place = tgpu.fn(
-    [d.i32, d.i32, d.u32],
-    d.vec3f,
-  )((c, r, half) => {
-    'use gpu';
-    const column = d.u32(std.clamp(d.f32(c), 0, COLS - 1));
-    const row = d.u32(std.clamp(d.f32(r), 0, ROWS - 1));
-    return now.$[threadAt(column, row, half)].xyz;
-  });
-
-  /** Finds each thread's normal, how open its fold is, and which way its pile lies. */
-  const dress = pipelineOf(({ c, r, half, i }) => {
-    'use gpu';
-    const x = d.i32(c);
-    const y = d.i32(r);
-    const side = std.select(d.f32(-1), d.f32(1), half === 0);
-    const across = place(x + 1, y, half) - place(x - 1, y, half);
-    const down = place(x, y + 1, half) - place(x, y - 1, half);
-    const facing = std.cross(down, across) * side;
-    // A thread at the turn of a sharp fold faces neither way, and leaves the light to its neighbours
-    const area = std.length(facing) / (4 * rig.$.spacing.x * rig.$.spacing.y);
-    const normal = facing * (std.smoothstep(0.1, 0.9, area) / std.max(std.length(facing), 1e-7));
-    const here = now.$[i].xyz;
-
-    let hidden = d.f32(0);
-    for (let k = d.u32(0); k < AROUND.length; k++) {
-      const offset = RINGS.$[k];
-      const toward = place(x + offset.x, y + offset.y, half) - here;
-      const far = std.max(std.length(toward), 1e-5);
-      const above = std.saturate(std.dot(normal, toward / far) - 0.12);
-      hidden += above * (1 - std.smoothstep(0.06, 0.34, far));
-    }
-    const open = std.saturate(1 - (hidden / AROUND.length) * 2.6);
-
-    let nap = threads.$[i].nap * std.exp(-0.15 * rig.$.frame);
-    const stroke = rig.$.stroke;
-    const near = 1 - std.smoothstep(0.02, 0.1, std.distance(here.xy, stroke.xy));
-    const touch = near * (1 - std.exp(-90 * rig.$.frame));
-    nap += (stroke.zw - nap * std.length(stroke.zw)) * touch * std.saturate(normal.z);
-    const pulled = std.max(
-      std.select(d.f32(0), std.distance(place(x + 1, y, half), here) / rig.$.spacing.x, r <= HEM),
-      std.distance(place(x, y + 1, half), here) / rig.$.spacing.y,
-    );
-    const strain = std.max(pulled - 1, 0);
-    threads.$[i] = Thread({
-      normal,
-      open: std.mix(threads.$[i].open, open, 1 - std.exp(-55 * rig.$.frame)),
-      nap,
-      strain: std.mix(threads.$[i].strain, strain, 1 - std.exp(-14 * rig.$.frame)),
-    });
-  });
-
   const over = (pass: TgpuComputePass, pipeline: ReturnType<typeof pipelineOf>) => {
     pass.setPipeline(pipeline);
     pass.dispatchWorkgroups(COLS / 16, ROWS / 8, HALVES);
@@ -459,7 +287,7 @@ export function createCloth(root: TgpuRoot) {
     reels,
     rig,
     /** Batches of constraints solved in each substep. */
-    batches: constraints.length,
+    batches: weave.batches,
 
     /** Writes the window and the velvet's size for it. Follow it with `hang`. */
     fit(layout: Layout) {
@@ -481,7 +309,7 @@ export function createCloth(root: TgpuRoot) {
     step(pass: TgpuComputePass) {
       for (let k = 0; k < SUBSTEPS; k++) {
         over(pass, move);
-        for (const solve of constraints) solve(pass);
+        weave.solve(pass);
         over(pass, hold);
       }
       cells.sort(pass);
