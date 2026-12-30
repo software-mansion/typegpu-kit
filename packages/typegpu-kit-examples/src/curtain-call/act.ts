@@ -30,6 +30,8 @@ export interface Figure {
   wide: number;
   /** How far the mouth is open. */
   mouth: number;
+  /** How stout the body is, 1 but for the squeeze into a hat. */
+  girth: number;
 }
 
 export interface Cast {
@@ -87,6 +89,7 @@ export function standing(x: number, z: number, time: number): Figure {
     ],
     wide: Math.sin(time * 1.7) > 0.985 ? 0.08 : 1,
     mouth: 0,
+    girth: 1,
   };
 }
 
@@ -219,6 +222,7 @@ function magicianAt(t: number): Figure {
     ];
     for (const foot of him.feet) foot[1] += lift * (1 - down);
     him.nose = mix3(him.nose, [0, -0.1, 0], down);
+    him.girth = 1 - 0.75 * Math.max(0, down * 2 - 1);
     if (sink >= 1) him.scale = 0;
   }
   // His nose is what is left of him in the hat
@@ -245,6 +249,7 @@ function tugged(t: number): [V3, V3] {
 function rabbitAt(t: number): Figure {
   const it = standing(HAT[0], HAT[2], t);
   const inside: V3 = [HAT[0], HAT[1] - 0.16, HAT[2]];
+  it.girth = 0.25;
   it.hips = inside;
   it.chest = inside;
   it.head = [...inside];
@@ -282,6 +287,7 @@ function rabbitAt(t: number): Figure {
   const hips: V3 = [x, y - 0.18 * (1 - rise) + jump, z];
   const landed = t > 10.2;
   it.hips = hips;
+  it.girth = mix(0.25, 1, rise);
   it.chest = add(hips, 0, 0.17 - bow * 0.03, bow * 0.08);
   it.head = add(hips, 0, 0.4 - bow * 0.2, 0.02 + bow * 0.24);
   it.face = [0, -bow * 0.7, 1];
@@ -336,6 +342,7 @@ const blend = (a: Figure, b: Figure, t: number): Figure => ({
   ears: [mix3(a.ears[0], b.ears[0], t), mix3(a.ears[1], b.ears[1], t)],
   wide: mix(a.wide, b.wide, t),
   mouth: mix(a.mouth, b.mouth, t),
+  girth: mix(a.girth, b.girth, t),
 });
 
 /** What the performer is up to behind a shut curtain. */
@@ -344,6 +351,8 @@ export interface Offstage {
   readonly away: number;
   /** How far the nose or the ears are out. */
   readonly poke: number;
+  /** How far the face has followed it out. */
+  readonly peer: number;
   /** Where along the curtain they stand, and the height of what they poke out. */
   readonly x: number;
   readonly y: number;
@@ -354,35 +363,48 @@ export interface Offstage {
   readonly press: number;
 }
 
-/** The magician behind the gap: his nose finds its way out. */
+/** A performer behind the gap: a nose or two ears find a way out, then the face follows. */
 function lurking(figure: Figure, off: Offstage, time: number, rabbit: boolean): Figure {
-  const it = standing(off.x, mix(-0.74, -0.6, Math.max(off.poke, off.press)), time);
-  const sniff = Math.sin(time * 15) * 0.012 * Math.max(0, Math.sin(time * 2.1));
-  const height = rabbit ? off.y - 0.3 : off.y + 0.05;
+  const { poke, peer, press, fright, gaze } = off;
+  const it = standing(off.x, -0.72 + 0.1 * Math.max(poke, press), time);
+  const sniff = Math.sin(time * 15) * 0.012 * Math.max(0, Math.sin(time * 2.1)) * poke;
+  const sway = Math.sin(time * 3.1) * 0.025 * poke;
+  const height = off.y + (rabbit ? mix(-0.24, 0, peer) : 0.02) + peer * 0.05 + fright * 0.04;
   const crouch = Math.max(0, it.head[1] - height);
-  it.head[1] = height - off.fright * -0.04;
-  it.chest[1] -= crouch * 0.7;
-  it.hips[1] -= crouch * 0.35;
-  it.head[2] += 0.05 + off.press * 0.16;
-  it.chest[2] += off.press * 0.12;
-  it.gaze = off.gaze;
-  it.face = mix3([0, 0, 1], off.gaze, 0.6 * off.fright);
-  it.wide = 1 + off.fright * 0.45;
-  it.mouth = off.fright;
-  const sway = Math.sin(time * 3.1) * 0.03 * off.poke;
+  it.head = [off.x + sway * 0.6, height, mix(it.head[2] + 0.04 + press * 0.16, 0.0, peer)];
+  if (!rabbit) it.head[2] = Math.max(it.head[2], mix(-0.68, -0.42, poke));
+  it.chest[1] -= crouch * 0.75;
+  it.hips[1] -= crouch * 0.4;
+  it.chest[2] += press * 0.12 + peer * 0.3;
+  it.gaze = gaze;
+  it.face = mix3([sway * 2, -0.02 + sniff * 3, 1], gaze, 0.55 * fright + 0.25 * peer);
+  it.wide = Math.max(it.wide * (1 - fright), 1 + fright * 0.45);
+  if (it.wide > 1 && fright < 0.1 && Math.sin(time * 1.9) > 0.97) it.wide = 0.05;
+  it.mouth = fright;
   if (rabbit) {
-    const out = off.poke;
     it.ears = [
-      [-0.05 + sway, 0.34 - out * 0.06, out * 0.62],
-      [0.07 - sway, 0.3 + sniff * 2 - out * 0.02, out * 0.68],
+      [-0.06 + sway, 0.33 - poke * 0.05 * (1 - peer), 0.58 * poke * (1 - peer * 0.9)],
+      [0.08 - sway, 0.3 + sniff * 2, 0.64 * poke * (1 - peer * 0.8)],
     ];
   } else {
-    it.nose = [sway + sniff * 0.6, -0.05 + sniff - 0.06 * off.poke, 0.27 + off.poke * 0.55];
+    const out = 0.26 + poke * mix(0.3, 0.06, peer);
+    it.nose = [it.face[0] * out + sniff * 0.6, 0.02 + it.face[1] * out + sniff, out];
   }
-  const raise = 0.42 * off.fright + 0.12 * off.press;
+  // Gloves hold the velvet back on either side of a face
+  const grip = Math.max(peer, 0);
+  const raise = 0.42 * fright + 0.12 * press;
+  const beat = Math.sin(time * 5) * 0.06 * press;
   it.hands = [
-    add(it.chest, -0.26, raise - 0.05, 0.1 + off.press * 0.2),
-    add(it.chest, 0.26, raise - 0.05 + Math.sin(time * 5) * 0.06 * off.press, 0.1 + off.press * 0.24),
+    mix3(
+      add(it.chest, -0.26, raise - 0.05, 0.1 + press * 0.2),
+      [off.x - 0.24, height - 0.17, 0.02],
+      grip,
+    ),
+    mix3(
+      add(it.chest, 0.26, raise - 0.05 + beat, 0.1 + press * 0.24),
+      [off.x + 0.24, height - 0.13, 0.02],
+      grip,
+    ),
   ];
   return blend(figure, it, off.away);
 }

@@ -4,7 +4,7 @@ const TAU = Math.PI * 2;
 /** Points along a half where the length of its pleated heading is summed. */
 const SAMPLES = 512;
 /** How far pleats wander from an even width, in turns of the wave. */
-const UNEVEN = 0.16;
+const UNEVEN = 0.3;
 
 /** Phase of the pleats at `t` from 0, the wall, to 1, the edge that leads. */
 const phase = (t: number, half: number) =>

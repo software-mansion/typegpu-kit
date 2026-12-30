@@ -4,6 +4,7 @@ import {
   clock,
   finish,
   passes,
+  post,
   targets,
   text,
   tone,
@@ -16,7 +17,7 @@ import { srgbToLinear } from '@typegpu/color';
 import { d } from 'typegpu';
 import type { ExampleScene, Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
-import { castOff, DURATION, SWAP } from './act.ts';
+import { castOff, DURATION, mix, SWAP } from './act.ts';
 import { createAudio } from './audio.ts';
 import { createCast } from './cast.ts';
 import { createCloth, STEP } from './cloth.ts';
@@ -26,12 +27,15 @@ import { createDirector } from './director.ts';
 import { createLabels } from './labels.ts';
 import { layoutFor } from './layout.ts';
 import { limbsOf } from './limbs.ts';
+import { captionOf } from './captions.ts';
 import { createLight } from './light.ts';
 import { createPlayer, knobAt } from './player.ts';
 import { createStage } from './stage.ts';
 import { createVelvet } from './velvet.ts';
 
 const HDR = 'rgba16float';
+/** The graded picture, before its edges are smoothed. */
+const LDR = 'rgba8unorm';
 /** The lens: a long one, so the player stays square to the page. */
 const FOV = 0.4;
 /** Radians the view leans after the pointer, and how fast. */
@@ -70,6 +74,7 @@ export async function createScene(
     scene: { format: HDR, samples: 4 },
     depth: { format: 'depth24plus', samples: 4 },
     hdr: { format: HDR, sampled: true },
+    ldr: { format: LDR, sampled: true },
   });
   const view = cameras.orbit(root, {
     size: surface,
@@ -111,27 +116,32 @@ export async function createScene(
   scene.add(player.beads, labels.drawing, cursor);
   const glow = bloom.create(root, { source: screen.hdr, settings: { threshold: 1.1 } });
   const final = finish.create(root, {
-    format: surface.format,
+    format: LDR,
     source: screen.hdr,
     glow,
     tone: tone.neutral,
     settings: { vignette: 0.12, glowIntensity: 0.1 },
   });
+  const smooth = post.fxaa(root, { format: surface.format, source: screen.ldr });
   await root.compile();
 
   const sim = clock.fixedStep({ step: STEP });
   let time = 0;
   let hung = false;
+  /** How far the view has closed in on the card, for full screen. */
+  let zoomed = 0;
   const lean = { x: 0, y: 0, toX: 0, toY: 0 };
   const stroked: [number, number] = [9, 9];
 
   /** Frames the player in the view, whatever its shape. */
   const fitView = () => {
     const aspect = surface.width / surface.height;
-    const [wide, high] = layout.fit;
+    const { x, top, bottom } = layout.card;
+    const wide = mix(layout.fit[0], x * 2 + 0.06, zoomed);
+    const high = mix(layout.fit[1], top - bottom + 0.06, zoomed);
     const height = Math.max(high, wide / aspect);
     view.goal.distance = height / 2 / Math.tan(FOV / 2);
-    view.goal.target = [0, layout.middle, 0];
+    view.goal.target = [0, mix(layout.middle, (top + bottom) / 2, zoomed), 0];
   };
 
   const settings: Settings<typeof values> = {
@@ -208,6 +218,7 @@ export async function createScene(
         layout = wanted;
         hung = false;
       }
+      zoomed += ((director.state.full ? 1 : 0) - zoomed) * clock.ease(dt, 7);
       fitView();
       lean.x += (lean.toX - lean.x) * clock.ease(dt, LEAN.rate);
       lean.y += (lean.toY - lean.y) * clock.ease(dt, LEAN.rate);
@@ -226,7 +237,14 @@ export async function createScene(
       const moved = Math.hypot(strokes[0] - stroked[0], strokes[1] - stroked[1]);
       const brush = moved > 0 && moved < 1 ? Math.min(1, moved * 14) / moved : 0;
       cloth.rig.patch({
-        gravity: 5.2 * values.weight,
+        gravity: (5.2 + state.falling * 9) * values.weight,
+        drawn: state.falling,
+        gap: d.vec4f(
+          state.off.x,
+          state.off.y - 0.02,
+          state.off.poke * (0.06 + state.off.peer * 0.19),
+          0.2 + state.off.peer * 0.12,
+        ),
         hauled: d.vec2f(state.hauled),
         time,
         pulley: d.vec3f(half - 0.03, high * 0.1, -0.2),
@@ -266,6 +284,7 @@ export async function createScene(
         pressed: state.cursor.pressed,
       });
       labels.show(state.show);
+      labels.caption(state.captions ? captionOf(state) : '');
       audio.update(state, dt);
 
       const pass = frame.encoder.beginComputePass();
@@ -276,7 +295,10 @@ export async function createScene(
         cloth.hang(pass);
         hung = true;
       }
-      if (state.grasping) cloth.grasp(pass);
+      if (state.grasping) {
+        cloth.grasp(pass);
+        state.grasping = false;
+      }
       for (let steps = sim.update(dt); steps > 0; steps--) cloth.step(pass);
       cloth.dress(pass);
       pass.end();
@@ -284,7 +306,8 @@ export async function createScene(
       shadow.record(frame);
       scene.record(frame);
       glow.record(frame);
-      final.record(frame, surface.view(frame));
+      final.record(frame, screen.ldr);
+      smooth.record(frame, surface.view(frame));
     },
 
     destroy() {

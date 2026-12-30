@@ -18,6 +18,7 @@ const Body = d.struct({
   hands: d.arrayOf(d.vec4f, 2),
   feet: d.arrayOf(d.vec4f, 2),
   ears: d.arrayOf(d.vec4f, 2),
+  girth: d.f32,
   /** A sphere that holds all of it. */
   bounds: d.vec4f,
 });
@@ -106,6 +107,7 @@ export function createCast(root: TgpuRoot) {
       hands: f.hands.map((v) => d.vec4f(...v, 0)),
       feet: f.feet.map((v) => d.vec4f(...v, 0)),
       ears: f.ears.map(off),
+      girth: f.girth,
       bounds: d.vec4f(...middle, reach + 0.2),
     };
   };
@@ -120,7 +122,7 @@ export function createCast(root: TgpuRoot) {
     const q = p - him.head;
     const local = d.vec3f(std.dot(q, him.side), std.dot(q, him.up), std.dot(q, him.face));
     // Coat: a pear of a man in tails
-    let coat = union(std.length(p - him.hips) - 0.17, std.length(p - him.chest) - 0.125, 0.16);
+    let coat = union(std.length(p - him.hips) - 0.17 * him.girth, std.length(p - him.chest) - 0.125 * him.girth, 0.16);
     const shoulder = him.side * 0.12 + d.vec3f(0, 0.03, 0);
     const l = him.hands[0].xyz;
     const r = him.hands[1].xyz;
@@ -153,8 +155,8 @@ export function createCast(root: TgpuRoot) {
     const lug = d.vec3f(std.abs(local.x) - 0.155, local.y + 0.01, local.z);
     let skin = union(skull, std.length(lug * d.vec3f(1.2, 0.8, 1)) - 0.034, 0.02);
     const bridge = him.head + him.face * 0.12 - him.up * 0.02;
-    skin = union(skin, limb(p, bridge, him.nose, 0.038, 0.034), 0.03);
-    skin = union(skin, std.length(p - him.nose) - 0.058, 0.03);
+    skin = union(skin, limb(p, bridge, him.nose, 0.05, 0.036), 0.03);
+    skin = union(skin, std.length(p - him.nose) - 0.07, 0.022);
     if (him.mouth > 0.01) {
       const gape = std.length((local - d.vec3f(0, -0.115, 0.125)) * d.vec3f(1, 1.1 / him.mouth, 1)) - 0.042;
       skin = std.max(skin, -gape);
@@ -181,7 +183,7 @@ export function createCast(root: TgpuRoot) {
     }
     const q = p - it.head;
     const local = d.vec3f(std.dot(q, it.side), std.dot(q, it.up), std.dot(q, it.face));
-    let fur = union(std.length(p - it.hips) - 0.15, std.length(p - it.chest) - 0.105, 0.12);
+    let fur = union(std.length(p - it.hips) - 0.15 * it.girth, std.length(p - it.chest) - 0.105 * it.girth, 0.12);
     const l = it.hands[0].xyz;
     const r = it.hands[1].xyz;
     fur = union(fur, limb(p, it.chest - it.side * 0.08, l, 0.045, 0.045), 0.03);
@@ -259,10 +261,10 @@ export function createCast(root: TgpuRoot) {
     'use gpu';
     const him = troupe.$.magician;
     if (stuff < SKIN + 0.5) {
-      const nose = 1 - std.smoothstep(0.06, 0.34, std.distance(p, him.nose));
+      const nose = 1 - std.smoothstep(0.068, 0.12, std.distance(p, him.nose));
       const q = p - him.head;
       const cheek = 1 - std.smoothstep(0.02, 0.07, std.distance(d.vec3f(std.abs(std.dot(q, him.side)), std.dot(q, him.up), std.dot(q, him.face)), d.vec3f(0.1, -0.03, 0.12)));
-      return std.mix(d.vec3f(0.86, 0.5, 0.33), d.vec3f(0.92, 0.17, 0.16), std.max(nose * 0.9, cheek * 0.45));
+      return std.mix(d.vec3f(0.86, 0.5, 0.33), d.vec3f(0.9, 0.06, 0.05), std.max(nose, cheek * 0.35));
     }
     if (stuff < COAT + 0.5) return d.vec3f(0.018, 0.075, 0.095);
     if (stuff < WHITE + 0.5) return d.vec3f(0.86, 0.82, 0.74);

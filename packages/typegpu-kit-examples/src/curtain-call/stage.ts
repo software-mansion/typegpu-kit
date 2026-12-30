@@ -27,8 +27,9 @@ export function createStage(players: Players, light: Light) {
   /** Moon and stars of gilt card, hung on threads, and the shells of the footlights. */
   const props = (p: d.v3f) => {
     'use gpu';
-    let near = Near({ far: d.f32(1e3), stuff: PAPER });
-    if (p.z < -1.1) {
+    // Far from either, their distance is that to the slab or the sill that holds them
+    let near = Near({ far: std.max(p.z + 1.3, 0.02), stuff: PAPER });
+    if (p.z < -1.28) {
       const sway = std.sin(mood.$.time * 0.7) * 0.02;
       const m = p - d.vec3f(-0.62 + sway, 0.36, -1.42);
       const crescent = std.max(std.length(m.xy) - 0.2, 0.17 - std.length(m.xy - d.vec2f(0.09, 0.04)));
@@ -43,13 +44,17 @@ export function createStage(players: Players, light: Light) {
         near.far = std.min(near.far, std.min(std.max(star, std.abs(s.z) - 0.012) * 0.75, string));
       }
     }
-    if (p.z > -0.32 && p.y < -mood.$.window.y + 0.22) {
+    const sill = std.max(p.y + mood.$.window.y - 0.12, -0.2 - p.z);
+    if (sill > 0.02) {
+      near.far = std.min(near.far, sill);
+    } else {
       const gap = (mood.$.window.x * 2) / LAMPS;
       const slot = std.clamp(std.floor(p.x / gap + 0.5), -(LAMPS - 1) / 2, (LAMPS - 1) / 2);
-      const q = p - d.vec3f(slot * gap, -mood.$.window.y - 0.004, -0.045);
-      const shell = std.max(std.abs(std.length(q) - 0.066) - 0.005, q.y * 0.2 - q.z);
-      near.far = std.min(near.far, shell);
-      near.stuff = std.select(d.f32(PAPER), d.f32(GOLD), true);
+      const q = p - d.vec3f(slot * gap, -mood.$.window.y - 0.006, -0.095);
+      // A gilt shell stands between each lamp and the house
+      const ribs = std.cos(std.atan2(q.x, q.y) * 14) * 0.0022;
+      const shell = std.max(std.abs(std.length(q * d.vec3f(0.92, 1, 1)) - 0.072 - ribs) - 0.004, -q.z);
+      near = Near({ far: shell * 0.85, stuff: GOLD });
     }
     return near;
   };

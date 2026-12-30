@@ -147,18 +147,18 @@ export function createPlayer(root: TgpuRoot, light: Light) {
       const card = box(p - d.vec2f(0, middle), half, 0.085);
       const hole = box(p, mood.$.window, WINDOW_CORNER);
 
-      const past = light.pastVelvet(d.vec3f(p, 0.004), d.vec3f(0, 0, 1), 3.4);
+      const past = light.pastVelvet(d.vec3f(p, 0.004), d.vec3f(0, 0, 1), 9);
       const lit = falls(p, past);
-      let page = std.mix(d.vec3f(0.022, 0.011, 0.026), d.vec3f(0.79, 0.665, 0.53), house);
+      let page = std.mix(d.vec3f(0.013, 0.007, 0.018), d.vec3f(0.79, 0.665, 0.53), house);
       // The card's shadow on the page, thrown away from the lamp
       const away = p - d.vec2f(0.05, middle - 0.075);
       const drop = 1 - std.smoothstep(-0.16, 0.2, box(away, half, 0.1));
       page *= 1 - drop * 0.42;
       // The glow of the show on the page
       const spill = std.exp(-std.max(card, 0) * 2.4) * mood.$.stage * (1 - house);
-      page += d.vec3f(0.075, 0.026, 0.016) * spill;
+      page += d.vec3f(0.036, 0.012, 0.012) * spill;
 
-      let face = std.mix(d.vec3f(0.05, 0.026, 0.05), d.vec3f(0.93, 0.89, 0.83), house);
+      let face = std.mix(d.vec3f(0.034, 0.018, 0.036), d.vec3f(0.93, 0.89, 0.83), house);
       const edge = std.smoothstep(-0.012, 0, card);
       face += std.mix(0.05, 0.06, house) * edge * std.saturate((p.y - middle) / half.y + 0.4);
       // A dark lip round the window, lighter on the side that faces the lamp
@@ -167,7 +167,7 @@ export function createPlayer(root: TgpuRoot, light: Light) {
       face = std.mix(face, face * std.mix(0.3, 0.85, bevel), lip);
 
       // Light the footlights throw out over the controls
-      const near = std.exp(-std.max(-mood.$.window.y - p.y, 0) * 5) * std.step(p.y, 0);
+      const near = std.exp(-std.abs(mood.$.window.y + p.y) * 5);
       face += d.vec3f(0.35, 0.15, 0.045) * (near * mood.$.foot * (1 - house) * 0.55);
 
       const dark = std.mix(d.vec3f(0.86, 0.79, 0.72), d.vec3f(0.055, 0.03, 0.045), house);
@@ -213,6 +213,7 @@ export function createPlayer(root: TgpuRoot, light: Light) {
   const beads = passes.drawing({
     label: 'knob and play button',
     draw: (pass) => pass.draw(6, 2),
+    depthStencil: { depthWriteEnabled: false, depthCompare: 'always' },
     Vertex: Bead,
     at: (vertex, instance) => {
       'use gpu';

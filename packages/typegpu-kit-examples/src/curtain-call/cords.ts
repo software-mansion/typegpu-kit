@@ -44,10 +44,12 @@ export function createCords(cloth: Cloth, velvet: Velvet) {
       const row = d.u32(cordRow(COLS - 1));
       const lead = now.$[threadAt(COLS - 1, row, half)].xyz;
       const arc = 4 * t * (1 - t);
-      const slack = std.saturate(1 - rig.$.hauled.x * 1.4) * 0.2;
-      return std.mix(pulley, lead, t) + d.vec3f(0, -slack * arc, 0.05 * arc - 0.03);
+      // Out of sight behind the velvet until it hauls
+      const slack = std.saturate(1 - rig.$.hauled.x * 1.6);
+      return std.mix(pulley, lead, t) + d.vec3f(0, -0.2 * slack * arc, 0.05 * arc - 0.03 - slack * 0.3);
     }
-    return pulley + d.vec3f(0, t * (rig.$.window.y + 0.1 - pulley.y), 0.02);
+    const behind = std.saturate(1 - rig.$.hauled.x * 1.6) * 0.3;
+    return pulley + d.vec3f(0, t * (rig.$.window.y + 0.1 - pulley.y), 0.02 - behind);
   };
 
   return passes.drawing({
@@ -64,7 +66,9 @@ export function createCords(cloth: Cloth, velvet: Velvet) {
       const along = std.normalize(pointOf(instance, t + 0.02) - pointOf(instance, t - 0.02));
       const eye = std.normalize(cameras.current.$.position - here);
       const right = std.normalize(std.cross(along, eye));
-      const world = here + right * (across * RADIUS);
+      // The hauling cords are out of sight until they pull
+      const shown = std.select(std.smoothstep(0.12, 0.4, rig.$.hauled.x), d.f32(1), instance < HALVES);
+      const world = here + right * (across * RADIUS * shown);
       return Cord({
         position: cameras.toClip(world),
         world,

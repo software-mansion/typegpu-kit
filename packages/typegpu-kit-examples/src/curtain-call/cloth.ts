@@ -42,10 +42,14 @@ export const Rig = d.struct({
   hauled: d.vec2f,
   gravity: d.f32,
   time: d.f32,
+  /** How hard the closing cord draws the halves back together, from 0 to 1. */
+  drawn: d.f32,
   /** The pulley of the right half's cord. The left one mirrors it. */
   pulley: d.vec3f,
   /** How thick the velvet is where it lies on itself. */
   thick: d.f32,
+  /** A gap a performer holds open between the halves: its middle, half width and half height. */
+  gap: d.vec4f,
   /** Where the hand holds the velvet, and how hard, from 0 to 1. */
   hand: d.vec4f,
   /** The scrubber's knob, and 1 while its reels are locked. */
@@ -132,7 +136,10 @@ export function createCloth(root: TgpuRoot) {
     'use gpu';
     const pin = pins.$[half * COLS + c].xyz;
     const weight = std.select(d.f32(LIGHT), d.f32(HEAVY), r >= HEM - 3);
-    const here = pin - d.vec3f(0, d.f32(r) * rig.$.spacing.y, 0);
+    const down = d.f32(r) * rig.$.spacing.y;
+    // Hung a little askew, so it settles as the curtain is first seen
+    const askew = std.sin(d.f32(c) * 0.09 + d.f32(half) * 2 + down * 1.3) * 0.05 * down;
+    const here = pin + d.vec3f(askew, -down, askew * 0.5);
     now.$[i] = d.vec4f(here, std.select(weight, d.f32(0), r === 0));
     before.$[i] = d.vec4f(here, 0);
     threads.$[i] = Thread({ normal: d.vec3f(0, 0, 1), open: 1, nap: d.vec2f() });
@@ -265,6 +272,22 @@ export function createCloth(root: TgpuRoot) {
       const down = line * rig.$.spacing.y - (rig.$.window.y - rig.$.pulley.y);
       const slack = std.length(d.vec2f(s * rig.$.window.x + 0.1, down)) + 0.12;
       point = leash(point, pulley, std.mix(slack, 0.045 + 0.13 * s, haul), 0.35);
+    }
+
+    if (rig.$.drawn > 0) {
+      const home = d.f32(c) / (COLS - 1);
+      point.x += std.clamp((pin.x - point.x) * 0.05, -0.006, 0.006) * rig.$.drawn * (0.35 + home);
+    }
+
+    const gap = rig.$.gap;
+    if (gap.z > 0.005 && c > COLS * 0.72) {
+      const up = (point.y - gap.y) / gap.w;
+      const wide = gap.z * std.exp(-up * up);
+      const past = wide - (point.x - gap.x) * side;
+      const lead = std.smoothstep(COLS * 0.72, COLS * 0.92, d.f32(c));
+      if (past > 0) {
+        point.x += std.min(past * 0.12, 0.004) * side * lead;
+      }
     }
 
     const grip = held.$[i];

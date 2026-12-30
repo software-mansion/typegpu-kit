@@ -79,16 +79,17 @@ export function createVelvet(root: TgpuRoot, cloth: Cloth, light: Light) {
   const pile = (point: d.v3f, face: d.v3f, thread: d.v2f, nap: d.v2f, open: number) => {
     'use gpu';
     const view = std.normalize(cameras.current.$.position - point);
-    const crush = perlin2d.sample(thread * d.vec2f(0.045, 0.03) + 3.7);
-    const crease = perlin2d.sample(thread * d.vec2f(0.16, 0.05) + 11.3);
+    const crush = perlin2d.sample(thread * d.vec2f(0.06, 0.034) + 3.7);
+    const crease = perlin2d.sample(thread * d.vec2f(0.21, 0.06) + 11.3);
     const fuzz = perlin2d.sample(thread * 2.3) * 0.6 + perlin2d.sample(thread * 5.1) * 0.4;
     const lie =
-      nap * 0.75 + d.vec2f(crease * 0.1 + fuzz * 0.09, -0.1 + crush * 0.12 + fuzz * 0.07);
+      nap * 0.75 +
+      d.vec2f(crease * 0.24 + fuzz * 0.2, -0.12 + crush * 0.34 + crease * 0.12 + fuzz * 0.16);
     const normal = std.normalize(face + d.vec3f(lie, 0));
 
     const toEye = std.saturate(std.dot(normal, view));
     const rim = 1 - toEye;
-    const tips = rim * rim * rim;
+    const tips = std.pow(rim, 2.2);
     const lamp = light.lamp();
     const past = light.pastVelvet(point, face, 2.6) * light.throughWindow(point);
     const toLamp = std.dot(normal, TO_LAMP);
@@ -96,13 +97,13 @@ export function createVelvet(root: TgpuRoot, cloth: Cloth, light: Light) {
     // Fibres catch light that runs across them: the sheen of an inverted lobe about the half vector
     const middle = std.normalize(TO_LAMP + view);
     const skew = std.saturate(1 - std.dot(normal, middle) ** 2);
-    const lobe = std.pow(skew, 1.6);
+    const lobe = std.pow(skew, 1.1);
 
     const dye = mood.$.dye;
-    const bright = std.mix(dye, d.vec3f(1, 0.62, 0.58), 0.16) * mood.$.sheen;
+    const bright = std.mix(dye, d.vec3f(1, 0.4, 0.4), 0.13) * mood.$.sheen;
     const deep = open * open;
-    let color = dye * lamp * (lit * 0.62);
-    color += bright * lamp * (lit * lobe * 1.5 + past * tips * 0.85);
+    let color = dye * lamp * (lit * 0.12);
+    color += bright * lamp * (lit * lobe * 1.5 + past * tips * 0.8);
 
     const foot = fromBelow(point, normal, 0.25) * (mood.$.foot * std.mix(0.35, 1, open));
     color += foot * (dye * 0.34 + bright * (tips * 0.7 + 0.1));
@@ -113,7 +114,7 @@ export function createVelvet(root: TgpuRoot, cloth: Cloth, light: Light) {
     const room = std.mix(d.vec3f(0.07, 0.05, 0.09), d.vec3f(0.42, 0.4, 0.42), mood.$.house);
     color += room * (dye * deep * 0.55 + bright * (tips * deep * 0.5));
     color += dye * dye * ((1 - deep) * open * 0.1 * (mood.$.house + 0.2));
-    return color * std.mix(0.42, 1, open) * (1 + fuzz * 0.16);
+    return color * std.mix(0.42, 1, open) * (1 + fuzz * 0.3);
   };
 
   /** Gold thread: a warm metal under the lamp, the footlights and the room. */

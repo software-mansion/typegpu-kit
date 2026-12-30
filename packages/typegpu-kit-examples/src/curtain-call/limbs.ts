@@ -21,7 +21,7 @@ export function limbsOf(figure: Figure, rabbit: boolean) {
   return [
     body,
     skull,
-    { base: at(head), baseRadius: 0.06, tip: from(head, nose), tipRadius: 0.068 },
+    { base: at(head), baseRadius: 0.06, tip: from(head, nose), tipRadius: 0.08 },
     { base: at(chest), baseRadius: 0.05, tip: at(hands[0]), tipRadius: 0.066 },
     { base: at(chest), baseRadius: 0.05, tip: at(hands[1]), tipRadius: 0.066 },
   ];

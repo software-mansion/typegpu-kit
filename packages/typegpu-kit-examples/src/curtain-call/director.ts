@@ -1,6 +1,7 @@
 import { clock } from '@typegpu/kit';
 import { DURATION, SWAP, type Offstage, type V3 } from './act.ts';
 import type { Layout } from './layout.ts';
+import { between, eased } from './math.ts';
 import { BIG, BUTTONS, knobAt, TARGET, VOLUME } from './player.ts';
 
 /** What the pointer or the idle cursor may ask of the player. */
@@ -10,6 +11,8 @@ export type Control = keyof typeof BUTTONS | 'big';
 const PATIENCE = 9;
 /** How far behind the shut curtain the performer waits before the nose comes out, in seconds. */
 const BEAT = 0.75;
+/** Seconds until the face follows it. */
+const CURIOUS = 1.75;
 /** Seconds of peeking before the performer notices, and before he shuts the curtain on you. */
 const NOTICE = 0.55;
 const SNATCH = 1.25;
@@ -25,6 +28,8 @@ interface Mark {
 }
 
 const aside = (layout: Layout) => [layout.window[0] * 0.62, layout.card.bottom - 0.16] as const;
+/** On the velvet, where the cursor waits out a pause. */
+const velvet = (layout: Layout) => [layout.window[0] * 0.5, -0.36] as const;
 const large = () => [0.02, 0.13] as const;
 const pauseButton = (layout: Layout) =>
   [-layout.window[0] + BUTTONS.play.x, layout.buttons - 0.01] as const;
@@ -38,29 +43,26 @@ const nextButton = (layout: Layout) =>
 const LOOP = 26.6;
 const SCRUB = { from: 11.7, until: 14.7 };
 const MARKS: readonly Mark[] = [
-  { at: 0.3, to: aside },
+  { at: 0.3, to: velvet },
   { at: 0.95, to: large },
   { at: 1.35, to: large },
   { at: 2.3, to: aside },
   { at: 4.5, to: aside },
   { at: 5.3, to: pauseButton },
   { at: 5.9, to: pauseButton },
-  { at: 6.9, to: aside },
-  { at: 8.2, to: aside },
+  { at: 6.9, to: velvet },
+  { at: 8.2, to: velvet },
   { at: 8.85, to: large },
   { at: 9.25, to: large },
   { at: 10.2, to: aside },
   { at: 24.2, to: aside },
   { at: 25, to: nextButton },
   { at: LOOP - 0.8, to: nextButton },
-  { at: LOOP, to: aside },
+  { at: LOOP, to: velvet },
 ];
 const PLAYS = [1.05, 8.95];
 const PAUSES = [5.45];
 const REWINDS = [25.15];
-
-const eased = (t: number) => t * t * (3 - 2 * t);
-const between = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 
 export interface Heard {
   /** Takes a cue for its sound. `level` scales it. */
@@ -82,25 +84,34 @@ export function createDirector(sound: Heard) {
     hauled: 0,
     house: 1,
     stage: 0,
+    /** How freely the curtain is falling, from 1 as its cords are let go. */
+    falling: 0,
     /** How far the large button has faded, and the knob has swollen. */
     gone: 0,
     knob: 1,
     /** Whether the scrubber holds the cords. */
     scrubbing: false,
     volume: 0.7,
+    /** Whether captions show, and whether the card fills the view. */
+    captions: true,
+    full: false,
     over: -1,
     pressed: 0,
     /** Where the hand holds the velvet, and how firmly. */
     hand: [0, 0, 0] as V3,
     grip: 0,
-    /** Whether the velvet is to be taken hold of this frame. */
+    /** How fast the hand moves, in world units a second or so. */
+    haste: 0,
+    /** Whether the velvet is still to be taken hold of. */
     grasping: false,
     /** Where the pointer strokes the pile. */
     pointer: [9, 9] as [number, number],
     cursor: { at: [0, 0] as [number, number], shown: 0, pressed: 0 },
-    off: { away: 1, poke: 0, x: 0, y: -0.26, gaze: [0, 0, 1], fright: 0, press: 0 } as {
+    off: { away: 1, poke: 0, peer: 0, x: 0, y: -0.26, gaze: [0, 0, 1], fright: 0, press: 0 } as {
       -readonly [K in keyof Offstage]: Offstage[K];
     },
+    /** Whether the set is being changed behind the curtain. */
+    changing: false,
     /** 1 as the performer pulls the curtain shut on a peeker. */
     snatched: 0,
   };
@@ -131,6 +142,7 @@ export function createDirector(sound: Heard) {
   const pause = () => {
     if (!state.playing) return;
     state.playing = false;
+    state.falling = 1;
     shut = 0;
     poked = false;
     sound.cue('shut');
@@ -209,6 +221,7 @@ export function createDirector(sound: Heard) {
       sound.cue('snatch');
       state.grip = 0;
       snatchedAt = [...state.hand];
+      state.falling = 1;
       state.snatched = 1;
       peeking = 0;
       shut = 0.2;
@@ -228,6 +241,8 @@ export function createDirector(sound: Heard) {
     if (nose.value < 0 && !out) nose.velocity = 0;
     off.poke = Math.max(0, nose.step(out ? 1 : 0, dt));
     if (!out) off.poke = nose.value = nose.value * Math.exp(-dt * 16);
+
+    off.peer += ((out && shut > CURIOUS ? 1 : 0) - off.peer) * clock.ease(dt, out ? 5 : 15);
 
     const stride = Math.sin(time * 2.1);
     const beside = busy ? stride * layout.window[0] * 0.55 : 0;
@@ -285,6 +300,8 @@ export function createDirector(sound: Heard) {
       if (control === undefined && (Math.abs(x) > half || Math.abs(y) > high)) return undefined;
       click(control ?? 'big');
       if (control === 'next') rewind();
+      else if (control === 'captions') state.captions = !state.captions;
+      else if (control === 'full') state.full = !state.full;
       else if (control === 'volume') state.volume = state.volume > 0.02 ? 0 : 0.7;
       else if (control === undefined || control === 'play' || control === 'big') {
         if (state.playing) pause();
@@ -315,6 +332,7 @@ export function createDirector(sound: Heard) {
       } else if (snatchedAt === undefined) {
         pulled[0] += x - state.hand[0];
         pulled[1] += y - state.hand[1];
+        state.haste += Math.hypot(x - state.hand[0], y - state.hand[1]) * 8;
         state.hand[0] = x;
         state.hand[1] = y;
       }
@@ -326,8 +344,8 @@ export function createDirector(sound: Heard) {
     },
 
     update(dt: number, time: number, layout: Layout) {
-      state.grasping = false;
       quiet += dt;
+      state.haste *= Math.exp(-dt * 10);
       if (quiet >= PATIENCE) {
         if (quiet - dt < PATIENCE) {
           if (state.playing) pause();
@@ -374,16 +392,19 @@ export function createDirector(sound: Heard) {
         haul.velocity = 0;
         state.hauled = haul.value;
       }
+      state.changing = changing > 0;
       const { playing } = state;
-      state.house += ((playing ? 0 : 1) - state.house) * clock.ease(dt, playing ? 3 : 5);
+      state.house += ((playing ? 0 : 1) - state.house) * clock.ease(dt, playing ? 4.5 : 6);
       const working = peeking > 0 ? 0.55 : 0;
       state.stage += ((playing ? 1 : working) - state.stage) * clock.ease(dt, playing ? 3.4 : 7);
       state.gone += ((playing || changing > 0 || state.grip > 0 ? 1 : 0) - state.gone) * clock.ease(dt, playing ? 13 : 7);
       state.knob += ((state.scrubbing ? 1.35 : 1) - state.knob) * clock.ease(dt, 14);
       state.snatched *= Math.exp(-dt * 3);
+      state.falling = state.playing ? 0 : state.falling * Math.exp(-dt * 1.6);
+      if (state.falling < 0.05) state.falling = 0;
       if (state.grip > 0) state.hand[2] += (0.05 - state.hand[2]) * clock.ease(dt, 5);
       lurk(dt, time, layout);
-      state.off.y = state.show < SWAP ? -0.26 : -0.16;
+      state.off.y = state.show < SWAP ? -0.34 : -0.28;
     },
   };
 }
