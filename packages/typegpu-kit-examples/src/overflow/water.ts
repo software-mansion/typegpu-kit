@@ -17,13 +17,15 @@ const GRAVITY = 3.4;
 const VISCOUS = 1.2e-5;
 const ROUGH = 0.03;
 /** How much a shallow flow takes on the speed of what flows beside it, each step. */
-const SHEAR = 0.25;
+const SHEAR = 0.45;
 /** Largest square of cells a wave may cross in a step. A staggered grid is stable below a half. */
 const FASTEST = 0.36;
 /** Depth under which a cell counts as dry, in units. */
 export const FILM = 0.0006;
 /** Share of a spot's surroundings that is wet where water ends. */
 const EDGE = 0.36;
+/** Height of the ridge a finger raises. */
+export const RIDGE = 0.034;
 /** Springs and drains at once. */
 export const SPOTS = 6;
 
@@ -43,6 +45,9 @@ export const Weather = d.struct({
   width: d.f32,
   /** Height water must stand above a dry cell before it wets it. */
   tension: d.f32,
+  /** How much harder it clings, but for a lobe at each dip of the rim, which hangs out so far. */
+  grip: d.f32,
+  hang: d.f32,
   /** The field's middle and half size, and how high the lid's walls stand on its rim. */
   field: d.vec4f,
   wall: d.f32,
@@ -114,9 +119,8 @@ export function createWater(root: TgpuRoot, options: { sheet: SheetState; relief
   /** 1 on the middle line of the field's rim, where the lid stands. */
   const wallAt = (p: d.v2f) => {
     'use gpu';
-    const q = std.abs(p - weather.$.field.xy) - weather.$.field.zw - 0.009;
-    const away = std.abs(std.max(q.x, q.y));
-    return std.step(away, 0.006);
+    const field = weather.$.field;
+    return std.step(std.abs(roundedBox(p - field.xy, field.zw + 0.009, 0.049)), 0.005);
   };
 
   /** Whether a cell was wet when the last frame ended. */
@@ -140,8 +144,8 @@ export function createWater(root: TgpuRoot, options: { sheet: SheetState; relief
     const along = std.saturate(
       std.dot(p - now.strokeFrom, stroke) / std.max(std.dot(stroke, stroke), 1e-9),
     );
-    const away = std.distance(p, now.strokeFrom + stroke * along) / now.width;
-    const raised = now.ridge * std.exp(-away * away * away * away);
+    const beside = std.distance(p, now.strokeFrom + stroke * along) / now.width;
+    const raised = now.ridge * std.exp(-beside * beside * beside * beside);
     const kept = ridge.$[i] * std.exp(-now.span * 0.45);
     ridge.$[i] = std.max(kept, std.min(raised, kept + now.span * 0.7));
 
@@ -182,8 +186,8 @@ export function createWater(root: TgpuRoot, options: { sheet: SheetState; relief
     // A line stays where the water's edge stood
     let shore = d.f32(0);
     if (wet > 0) {
-      const beside = wasWet(cell + d.vec2i(2, 0)) * wasWet(cell - d.vec2i(2, 0));
-      shore = 1 - beside * wasWet(cell + d.vec2i(0, 2)) * wasWet(cell - d.vec2i(0, 2));
+      const across = wasWet(cell + d.vec2i(2, 0)) * wasWet(cell - d.vec2i(2, 0));
+      shore = 1 - across * wasWet(cell + d.vec2i(0, 2)) * wasWet(cell - d.vec2i(0, 2));
     }
     const line = std.saturate(was.y + now.span * (shore * 0.35 - 0.022));
     mark.$[i] = d.vec2f(damp, line);
@@ -198,13 +202,15 @@ export function createWater(root: TgpuRoot, options: { sheet: SheetState; relief
     }
     const round = std.mix(1.7, 0.35, std.smoothstep(1, 6, wets));
     // Water clings to the rim's edge, least where the rim dips
-    const brink = std.saturate(
-      1 - std.abs(roundedBox(p - now.field.xy, now.field.zw, 0.04) - 0.02) / 0.012,
-    );
+    const away = roundedBox(p - now.field.xy, now.field.zw, 0.04);
+    const brink = std.saturate(1 - std.abs(away - 0.02) / 0.012);
     const slack = std.step(now.field.y, p.y) * relief.dipAt(p.x);
-    const cling = 1 + std.saturate(brink * 3) * (1.5 - 1.35 * slack - 0.35 * grain);
+    const cling = 1 + std.saturate(brink * 3) * (2 - 1.85 * slack - 0.35 * grain);
+    // Once a lobe has given way only the rim itself still clings
+    const loose = std.step(1, now.hang) * std.step(0.034, away);
+    const grip = std.mix(1, now.grip, std.step(now.hang * slack * slack, away) * (1 - loose));
     hold.$[i] =
-      now.tension * std.max(1 + 1.1 * grain, 0.3) * round * cling * std.mix(1, 0.07, damp);
+      now.tension * grip * std.max(1 + 1.1 * grain, 0.3) * round * cling * std.mix(1, 0.07, damp);
   });
 
   /** Speeds every flux up or down by the slope of the surface across it. */

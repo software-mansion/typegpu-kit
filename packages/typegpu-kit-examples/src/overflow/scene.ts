@@ -75,7 +75,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const smooth = post.fxaa(root, { format: surface.format, source: screen.ldr });
   await root.compile();
 
-  const audio = createAudio();
+  const audio = root.add(createAudio());
   const director = createDirector({
     font,
     letters,
@@ -84,7 +84,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (director.alone < LISTENS) audio.play(sound);
     },
   });
-  const sim = clock.fixedStep({ step: STEP, steady: true, maxSteps: 12 });
+  const sim = clock.fixedStep({ step: STEP, steady: true, maxSteps: 16 });
 
   let fitted = 0;
   /** How far the camera stands to see the whole page. */
@@ -157,7 +157,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     settings,
     pointing,
     ui: { keyboard },
-    destroy: audio.destroy,
 
     frame(frame: Frame) {
       fit();

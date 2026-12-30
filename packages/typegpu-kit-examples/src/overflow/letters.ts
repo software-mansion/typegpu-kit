@@ -127,18 +127,18 @@ export function createLetters(
     const lies = std.max(ground, level + (THICKNESS * 0.5 - DRAFT));
     // Even a film is enough for it to slide on
     const lifted = std.saturate((level + (THICKNESS * 0.5 - DRAFT) - ground) / 0.003 + 0.6);
-    const free = std.max(lifted, 0.55) * afloat;
+    const free = std.max(lifted, 0.75) * afloat;
 
-    const hold = std.max(
-      std.min(own.held, 1) * drive.$.held,
-      std.step(1.5, own.held) * drive.$.pinned,
-    );
+    const pin = std.step(1.5, own.held) * drive.$.pinned;
+    const hold = std.max(std.min(own.held, 1) * drive.$.held, pin);
+    // What pins a letter lets it bob and sway, but the stream can't take it
+    const goes = 1 - 0.9 * pin;
     let velocity =
-      own.velocity + (stream - own.velocity) * std.saturate(dt * (3 + 14 * free) * afloat);
+      own.velocity + (stream - own.velocity) * std.saturate(dt * (3 + 14 * free) * afloat * goes);
     // Aground it scrapes to a stop
     velocity *= std.exp(-dt * std.mix(16, 0.9, free));
     velocity += push * (dt * 2.6);
-    velocity += sheet.uniform.$.lean * (-dt * 7 * free);
+    velocity += sheet.uniform.$.lean * (-dt * 15 * free * goes);
     velocity += (own.home - own.at) * (hold * dt * 60);
     velocity *= std.exp(-hold * dt * 7);
 
@@ -294,7 +294,7 @@ export function createLetters(
           angle: letter.set ? 0 : ((next * 7) % 5) * 0.05 - 0.1,
           spin: 0,
           z: letter.z,
-          lift: letter.set ? 0 : -0.25,
+          lift: 0,
           tip: d.vec2f(),
           em: letter.em,
           half: d.vec2f(...letter.half),

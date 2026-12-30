@@ -13,7 +13,7 @@ const TALL_TYPE = 0.007;
 const SMALL_TYPE = 0.0045;
 const CORNER = 0.045;
 /** How far the field's rim dips where water comes over first. */
-const DIP = 0.006;
+const DIP = 0.0085;
 /** How much higher the rim of a lock stands. */
 const LOCK = 0.02;
 const MOST_PARTS = 14;
@@ -250,11 +250,11 @@ export function createRelief(root: TgpuRoot, font: Font, sheet: SheetState) {
         // The posts of the lock's gate
         ...(state.lock > 0.1 ? [-1, 1] : []).map((side) => ({
           at: [state.gateAt + side * 0.05, foot] as const,
-          half: [0.012, 0.014] as const,
+          half: [0.014, 0.02] as const,
           radius: 0.012,
-          rise: 0.008,
+          rise: 0.012,
           bevel: 0.006,
-          ink: 'black' as const,
+          ink: 'accent' as const,
         })),
         { ...chosen, radius: 0.02, rise: 0.012, bevel: 0.006 },
         // The check box's mark sinks out of the way as the box opens

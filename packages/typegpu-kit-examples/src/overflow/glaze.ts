@@ -8,7 +8,7 @@ import type { Letters } from './letters.ts';
 import { LIP } from './layout.ts';
 import { roundedBox, type Relief } from './relief.ts';
 import { THICK, type SheetState } from './sheet.ts';
-import type { Water } from './water.ts';
+import { RIDGE, type Water } from './water.ts';
 
 const hex = (rgb: number) => srgbToLinear(hexToRgb(rgb));
 
@@ -145,7 +145,7 @@ export function createGlaze(
     'use gpu';
     const drift = d.vec2f(look.$.sun.x, -look.$.sun.y) * (under * 0.75);
     const spot = p + drift;
-    const e = 0.0032;
+    const e = 0.0048;
     const dx = swellAt(spot + d.vec2f(e, 0)) - swellAt(spot - d.vec2f(e, 0));
     const dy = swellAt(spot + d.vec2f(0, e)) - swellAt(spot - d.vec2f(0, e));
     const k = (under * 0.4 + 0.0022 * std.smoothstep(0, 0.004, under)) / (2 * e);
@@ -226,14 +226,17 @@ export function createGlaze(
   const lit = (p: d.v3f, view: d.v3f, under: number) => {
     'use gpu';
     const q = pageOf(p);
-    if (!onPage(q)) {
+    const soil = relief.at(q);
+    if (!onPage(q) || soil.x < -0.07) {
       const shade = sunAt(d.vec3f(q, p.z));
       const gap = -std.max(
         std.max(-q.x, q.x - sheetU.$.size.x),
         std.max(-q.y, q.y - sheetU.$.size.y),
       );
       const close = 1 - 0.55 * std.exp(gap / 0.05);
-      return DESK * (SUN * (0.62 * shade) + SKY * close);
+      // The slab's sides are paper, the rest is desk
+      const base = std.mix(DESK, PAPER, std.step(-THICK + 0.003, p.z));
+      return base * (SUN * (0.62 * shade) + SKY * close);
     }
     const e = sheetU.$.texel * 1.5;
     const dx = solidAt(q + d.vec2f(e, 0)) - solidAt(q - d.vec2f(e, 0));
@@ -243,7 +246,6 @@ export function createGlaze(
     // A letter's face is flat, finer than its texture says
     if (letter.x > -0.5) steep *= std.smoothstep(0.03, 0.16, std.length(steep));
     const normal = std.normalize(d.vec3f(-steep.x, steep.y, 1));
-    const soil = relief.at(q);
     const marks = water.marks(q);
 
     const width = 0.75;
@@ -253,6 +255,9 @@ export function createGlaze(
     const damp = marks.x * std.select(d.f32(1), 0, under > 0);
     color *= std.mix(d.vec3f(1), d.vec3f(0.86, 0.91, 0.95), damp);
     color *= std.mix(d.vec3f(1), d.vec3f(0.74, 0.84, 0.9), marks.y * 0.8);
+    // The ridge a finger raises shows by its flanks
+    const raised = marks.z / RIDGE;
+    color *= 1 - 0.5 * std.saturate(raised) * std.saturate(1 - raised);
     let gloss = 0.12 + 0.6 * damp;
     let floats = d.f32(0);
     if (letter.x > groundAt(q) + 0.0002) {
@@ -275,7 +280,7 @@ export function createGlaze(
     }
     const sky = SKY * (open * (0.6 + 0.4 * normal.z));
     // White walls light each other
-    const bounce = PAPER * (0.34 * (1 - open));
+    const bounce = PAPER * (0.75 * (1 - open));
     let light = color * (sun + (sky + bounce) * std.exp(ABSORB * -under));
 
     const mirror = std.reflect(view, normal);
@@ -334,7 +339,8 @@ export function createGlaze(
     const floor = hit.at + bent * path;
     const below = std.max(hit.at.z - floor.z, 0.00005);
 
-    const through = std.exp(ABSORB * -path);
+    // Shallow water would hardly show on white, so it colours light as if it were deeper
+    const through = std.exp(ABSORB * -(path + std.min(path, 0.018) * 0.8));
     let color = lit(floor, bent, below) * through;
     const cloud = 1 - std.exp(-path * 13);
     color += SCATTER * (SUN * 0.42 + SKY) * (cloud * 0.4);

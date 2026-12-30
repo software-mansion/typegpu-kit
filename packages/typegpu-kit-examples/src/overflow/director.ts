@@ -8,7 +8,7 @@ import type { Letters } from './letters.ts';
 import type { Relief } from './relief.ts';
 import { SLOPE } from './sheet.ts';
 import { ANSWER, createStory, KEPT, TIPS } from './story.ts';
-import { SPOTS, type Weather } from './water.ts';
+import { RIDGE, SPOTS, type Weather } from './water.ts';
 
 type Spot = d.InferInput<typeof Weather>['spots'][number];
 
@@ -64,7 +64,7 @@ export function createDirector(parts: {
   let flow = 0;
   const landing: { at: Point; wait: number }[] = [];
   const floats = { held: 1, shrink: 0, pinned: 1 };
-  let close = 1;
+  let close = 0;
   const lean: [number, number] = [0, SLOPE];
   const tips = [0, 1].map(() => clock.spring({ stiffness: 30, damping: 9 }));
   const lid = clock.spring({ stiffness: 90, damping: 15 });
@@ -155,7 +155,7 @@ export function createDirector(parts: {
       em: size,
       half,
       middle,
-      z: set ? levelAt(at[1], BRIM) : 0.17,
+      z: set ? levelAt(at[1], BRIM) : 0.055,
       set,
       held,
     });
@@ -238,6 +238,8 @@ export function createDirector(parts: {
       const last = typed.at(-1)!;
       if (typed.length > LIMIT) surge -= SURGE;
       typed = typed.slice(0, -1);
+      if (typed.length <= LIMIT) loosens = Infinity;
+      told = false;
       if (font.inked(font.glyphOf(last.codePointAt(0)!))) letters.removeLast();
       label();
     },
@@ -256,7 +258,7 @@ export function createDirector(parts: {
       loosens = Infinity;
       story.from(0);
       alone = PATIENCE;
-      close = 1;
+      close = 0;
       for (const letter of ANSWER) type(letter, 'set');
       label();
     },
@@ -287,6 +289,7 @@ export function createDirector(parts: {
         } else if (within(send, at, 0.01)) {
           does = 'press';
           sending = 1.6;
+          choose('visible');
           hear('whoosh');
         }
         const from: Point = [tips[0]!.value, tips[1]!.value];
@@ -325,6 +328,7 @@ export function createDirector(parts: {
       const wants: [number, number] = [0, 0];
       let near = 0;
       let grip = 1;
+      let hang = 0;
 
       if (finger) alone = 0;
       else alone += dt;
@@ -334,9 +338,10 @@ export function createDirector(parts: {
         told = true;
         const now = story.update(dt);
         grip = now.grip;
+        hang = now.hang;
         // A small field takes less to stand as high
         const share = (field.half[0] * field.half[1]) / 0.091;
-        swell = now.swell * (now.grip > 1 ? share : Math.sqrt(share));
+        swell = now.swell * (now.near > 0 ? share : Math.sqrt(share));
         wants[1] = now.tip;
         dry = now.dry;
         near = now.near;
@@ -379,7 +384,12 @@ export function createDirector(parts: {
         sending -= dt;
         wants[1] = 0.6;
         dry = 0.012;
-        if (sending <= 0) empty();
+        if (sending <= 0) {
+          letters.clear();
+          landing.length = 0;
+          surge = 0;
+          empty();
+        }
       }
 
       for (const drop of landing) {
@@ -423,7 +433,7 @@ export function createDirector(parts: {
       const fill = dt > 0 && filling > 0 ? LIP + filling : -1;
       if (dt > 0) filling = 0;
 
-      close += (near - close) * clock.ease(dt, near > close ? 6 : 2.2);
+      close += (near - close) * clock.ease(dt, near > close ? 5 : 2.4);
 
       return {
         lean,
@@ -432,9 +442,11 @@ export function createDirector(parts: {
           spots: spots.slice(0, SPOTS),
           strokeFrom: d.vec2f(...(stroke?.[0] ?? ([-9, -9] as const))),
           strokeTo: d.vec2f(...(stroke?.[1] ?? ([-9, -9] as const))),
-          ridge: stroke ? 0.034 : 0,
-          width: 0.034,
-          tension: TENSION * values.tension * grip,
+          ridge: stroke ? RIDGE : 0,
+          width: 0.03,
+          tension: TENSION * values.tension,
+          grip,
+          hang,
           field: d.vec4f(...field.at, ...field.half),
           wall: mode === 'hidden' || lid.value > 0.4 ? 0.09 : 0,
           dry,
