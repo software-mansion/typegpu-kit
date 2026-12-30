@@ -282,6 +282,7 @@ export function createFigures(
 
   const gathering = root.createComputePipeline({ compute: gather });
   const asking = root.createComputePipeline({ compute: ask });
+  let cold = true;
 
   return {
     figures,
@@ -291,6 +292,13 @@ export function createFigures(
 
     /** Casts the figures named, by slot, and works out what their cells ask for. */
     record(encoder: TgpuCommandEncoder, shown: readonly (string | undefined)[]) {
+      if (cold) {
+        // Every creature once, for the next word found to make nothing new
+        cold = false;
+        const warming = encoder.beginRenderPass({ colorAttachments: { view: cast } });
+        for (const pipeline of Object.values(casting)) pipeline.with(warming).draw(4, 1);
+        warming.end();
+      }
       const pass = encoder.beginRenderPass({ colorAttachments: { view: cast } });
       shown.forEach((key, slot) => {
         const pipeline = key && casting[key];
