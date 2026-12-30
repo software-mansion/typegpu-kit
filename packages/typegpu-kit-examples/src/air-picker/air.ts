@@ -334,14 +334,21 @@ export function createAir(root: TgpuRoot, start: d.InferInput<typeof Air>) {
   };
 
   let stale = true;
+  let moved = true;
+  let now: d.InferInput<typeof Air> = start;
   return {
     air,
     sky,
     preview,
     sunSeen,
-    /** Asks for the tables of the air alone, after its dust or ozone changed. */
-    renew() {
-      stale = true;
+    /** Changes the air or its sun, and which tables the next `bake` renews. */
+    set(next: d.InferInput<typeof Air>) {
+      const thicker = next.dust !== now.dust || next.ozone !== now.ozone;
+      if (!thicker && next.sun === now.sun && next.height === now.height) return;
+      stale ||= thicker;
+      moved = true;
+      now = next;
+      air.write(next);
     },
     /** Bakes the tables this frame's sky needs. */
     bake(pass: TgpuComputePass) {
@@ -350,6 +357,8 @@ export function createAir(root: TgpuRoot, start: d.InferInput<typeof Air>) {
         againPipeline.with(pass).dispatchWorkgroups(AGAIN[0] / 8, AGAIN[1] / 8);
         stale = false;
       }
+      if (!moved) return;
+      moved = false;
       skyPipeline.with(pass).dispatchWorkgroups(VIEW[0] / 8, VIEW[1] / 8);
     },
   };

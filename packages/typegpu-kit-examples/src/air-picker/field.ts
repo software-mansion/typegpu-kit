@@ -2,14 +2,14 @@ import { perlin2d, randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuUniform } from 'typegpu';
 import type { AirTables } from './air.ts';
 import { HORIZON, ramp, riseOf, turnOf } from './layout.ts';
-import { develop, type Mix } from './mix.ts';
+import { develop, GREEN, type Mix } from './mix.ts';
 import type { Sheet } from './sheet.ts';
 import { SPLIT } from './story.ts';
 
-/** How far the loupe enlarges, and the points of its cells. */
-const CLOSER = 7.5;
-const CELL = 7.5;
-export const LOUPE = 66;
+/** How far the loupe enlarges, the units of its cells, and its radius over the field's width. */
+const CLOSER = 13;
+const CELL = 13;
+const LOUPE = 0.36;
 
 /** The square: the sky, its sun as the handle, the sea, and the loupe over the last rim. */
 export function createField(tables: AirTables, mix: Mix, sheet: TgpuUniform<typeof Sheet>) {
@@ -22,7 +22,7 @@ export function createField(tables: AirTables, mix: Mix, sheet: TgpuUniform<type
     const low = ramp(0.22, 0, sheet.$.rise);
     const flat = 1 + low * 0.16 + low * ramp(0.2, 1, at.y) * 0.22;
     const near = std.length(d.vec2f(at.x, at.y * flat));
-    const parted = SPLIT * ramp(0.95, 0.5, sheet.$.rim);
+    const parted = SPLIT * sheet.$.loupe;
     const bent = std.length(d.vec2f(at.x, (at.y - parted) * flat));
     const red = ramp(1 + soft, 1 - soft, bent);
     const green = ramp(1 + soft, 1 - soft, near);
@@ -70,8 +70,8 @@ export function createField(tables: AirTables, mix: Mix, sheet: TgpuUniform<type
     const body = std.mix(color, mixed.$.sun * limb, split);
     const sliver = std.saturate(disc.y - disc.x);
     // Yellow stands between the red's edge and the green
-    const yellow = std.mix(mixed.$.sun, mixed.$.flash, 0.4);
-    const parting = std.mix(yellow, mixed.$.flash, ramp(1.01, 1.07, disc.z));
+    const yellow = std.mix(mixed.$.sun, GREEN, 0.4);
+    const parting = std.mix(yellow, GREEN, ramp(1.01, 1.07, disc.z));
     return std.mix(body, parting, sliver);
   });
 
@@ -81,13 +81,13 @@ export function createField(tables: AirTables, mix: Mix, sheet: TgpuUniform<type
     const deep = (at.y - HORIZON) / (1 - HORIZON);
     const away = turnOf(at.x) - turnOf(sheet.$.sun.x);
     const near = deep * 0.92 + 0.045;
-    const place = d.vec2f((at.x - 0.5) * 7, 2.6) / near;
+    const place = d.vec2f((at.x - 0.5) * 9, 4.4) / near;
     const t = sheet.$.time;
     const swell = perlin2d.sample(d.vec2f(place.x * 0.55 + t * 0.1, place.y * 1.5 - t * 0.35));
     const chop = perlin2d.sample(d.vec2f(place.x * 1.7 - t * 0.22, place.y * 4.1 + t * 0.55));
     const slope = (swell + chop * 0.75) * std.mix(d.f32(0.7), 1, ramp(0, 0.14, deep));
     const back = std.max(0.012 + deep * 0.16 + slope * (0.07 + 0.12 * deep), 0.004);
-    const mirror = std.mix(d.f32(0.86), 0.34, std.sqrt(std.saturate(deep)));
+    const mirror = std.mix(d.f32(0.8), 0.3, std.sqrt(std.saturate(deep)));
     let light = tables.sky(away + slope * 0.12, back) * mirror;
     light += tables.sky(d.f32(1.2), d.f32(1.1)) * d.vec3f(0.012, 0.035, 0.05);
 
@@ -104,7 +104,11 @@ export function createField(tables: AirTables, mix: Mix, sheet: TgpuUniform<type
     const path =
       mixed.$.sun * std.mix(d.vec3f(1), d.vec3f(1, 0.72, 0.42), ramp(0.3, 0.02, sheet.$.rise));
     color = std.mix(color, path, lit * up * fade);
-    color = std.mix(color, mixed.$.flash, lit * sheet.$.green * 0.8 * ramp(0.9, 0, deep));
+    color = std.mix(
+      color,
+      GREEN,
+      lit * sheet.$.green * 0.85 * ramp(0.05, 0.4, facing) * ramp(0.9, 0, deep),
+    );
 
     // From high up the sea is a floor under haze
     const aloft = ramp(0.4, 5, sheet.$.height);
@@ -128,8 +132,8 @@ export function createField(tables: AirTables, mix: Mix, sheet: TgpuUniform<type
     return std.mix(above(at, closer), sea(at), t);
   });
 
-  /** The field's colour at `p`, in units from its corner. */
-  return (p: d.v2f) => {
+  /** The field's colour at `p`, in units from its corner, under its handles. */
+  const fieldAt = (p: d.v2f) => {
     'use gpu';
     const field = d.vec2f(sheet.$.panel.z, sheet.$.field);
     const at = p / field;
@@ -151,26 +155,33 @@ export function createField(tables: AirTables, mix: Mix, sheet: TgpuUniform<type
     color = std.mix(color, d.vec3f(1), ramp(0.75 + px, 0.75 - px, small) * free);
 
     if (sheet.$.loupe > 0.01) {
+      const reach = std.min(LOUPE * field.x, 0.4 * field.y);
+      const shown = ramp(0, 0.3, sheet.$.loupe);
       const middle = d.vec2f(
-        std.clamp(sun.x, LOUPE + 14, field.x - LOUPE - 14),
-        field.y * HORIZON - 12,
+        std.mix(sun.x, field.x * 0.5, 0.55),
+        std.min(field.y * HORIZON, field.y - reach - 14),
       );
-      const size = LOUPE * sheet.$.loupe;
+      const size = reach * sheet.$.loupe;
       const from = p - middle;
       const edge = std.length(from) - size;
       color *= 1 - ramp(16, 0, edge) * 0.35 * sheet.$.loupe;
       if (edge < 1) {
         const horizon = d.vec2f(sun.x, field.y * HORIZON);
-        let closeUp = seen((horizon + (from - d.vec2f(0, 14)) / CLOSER) / field, d.f32(CLOSER));
+        let closeUp = seen(
+          (horizon + (from - d.vec2f(0, reach * 0.14)) / CLOSER) / field,
+          d.f32(CLOSER),
+        );
         const cell = std.abs(std.fract(from / CELL) - 0.5);
         const line = ramp(0.5 - 0.09, 0.5, std.max(cell.x, cell.y));
         closeUp = std.mix(closeUp, d.vec3f(1), line * 0.1);
-        color = std.mix(color, closeUp, ramp(px, -px, edge));
+        color = std.mix(color, closeUp, ramp(px, -px, edge) * shown);
       }
       const rim = std.abs(edge + 1.5);
-      const tint = std.mix(d.vec3f(1), mixed.$.flash, sheet.$.green);
-      color = std.mix(color, tint, ramp(2 + px, 2 - px, rim) * ramp(0.05, 0.4, sheet.$.loupe));
+      const tint = std.mix(d.vec3f(1), GREEN, sheet.$.green);
+      color = std.mix(color, tint, ramp(2 + px, 2 - px, rim) * shown);
     }
     return color;
   };
+
+  return { fieldAt, seen };
 }

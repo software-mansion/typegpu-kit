@@ -4,7 +4,7 @@ import type { Mix } from './mix.ts';
 import type { Sheet } from './sheet.ts';
 
 /** The poster's horizon, and where its stripes end, as shares of its height. */
-export const SHORE = 0.7;
+export const SHORE = 0.71;
 const STRIPES = 4;
 /** Stripes grow by 1, 2, 3 and 5, the last to the foot. */
 const ENDS = tgpu.const(d.arrayOf(d.f32, STRIPES), [1 / 11, 3 / 11, 6 / 11, 1]);
@@ -18,11 +18,11 @@ export function createPoster(mix: Mix, sheet: TgpuUniform<typeof Sheet>) {
     'use gpu';
     const size = sheet.$.poster.zw;
     const shore = size.y * SHORE;
-    const radius = std.min(size.x * 0.315, size.y * 0.3);
-    const high = std.saturate(sheet.$.rise / 0.62);
-    const sunk = std.saturate(sheet.$.rise / -0.03);
-    const y = shore - radius * (std.mix(d.f32(-0.02), 0.34, high) - sunk * 1.1);
-    const middle = d.vec2f(size.x - radius * 1.16, y);
+    const high = std.saturate(sheet.$.rise / 0.5);
+    const radius = std.min(size.x * 0.29, size.y * 0.27) * std.mix(d.f32(1), 0.8, high);
+    // Whole over its reflection by day; then both sink towards the shore and close like a lens
+    const sunk = 1 - std.saturate(sheet.$.rim * 0.42);
+    const middle = d.vec2f(size.x * 0.64, shore + radius * sunk * 1.01);
     const px = 0.6 / sheet.$.unit;
 
     const glow = mixed.$.palette[3].xyz;
@@ -37,8 +37,7 @@ export function createPoster(mix: Mix, sheet: TgpuUniform<typeof Sheet>) {
       const end = ENDS.$[i];
       if (down >= top && down < end) {
         const ground = mixed.$.palette[COLORS.$[i]].xyz;
-        const drift = std.sin(sheet.$.time * 0.7 + d.f32(i) * 1.9) * (4 + d.f32(i) * 5);
-        const mirrored = d.vec2f(p.x - drift, 2 * shore - p.y);
+        const mirrored = d.vec2f(p.x, 2 * shore - p.y);
         const disc = ramp(px, -px, std.length(mirrored - middle) - radius);
         // The stripe in the sun's own colour takes the sky's instead
         const other = std.select(glow, mixed.$.palette[0].xyz, COLORS.$[i] === 3);

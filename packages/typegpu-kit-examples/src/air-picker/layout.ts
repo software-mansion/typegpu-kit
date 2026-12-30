@@ -68,7 +68,7 @@ export function layoutOf(width: number, height: number): Layout {
   const size = [width / unit, height / unit] as const;
   const origin = [(390 - size[0]) / 2, 0] as const;
   const free = size[1] - ROWS.end - 48;
-  const field = Math.min(358, Math.max(230, free * 0.56));
+  const field = Math.min(358, Math.max(230, free * 0.47));
   const panel = [16, 16, 358, field + ROWS.end] as const;
   const top = panel[3] + 32;
   const poster = [16, top, 358, Math.min(size[1] - top - 16, 480)] as const;

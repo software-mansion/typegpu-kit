@@ -10,6 +10,11 @@ import { HORIZON, ramp, riseOf, STRIPS, SWATCHES, turnOf } from './layout.ts';
 const DEGREE = Math.PI / 180;
 /** Samples along each strip. */
 export const CELLS = 32;
+/**
+ * What is left of the sun's last rim once its red has set, linear: green near 520 nm as sRGB comes
+ * nearest. The blue that stands higher still was scattered out on the way.
+ */
+export const GREEN = d.vec3f(0.011, 0.74, 0.15);
 /** Inks: on the panel, the poster's top and its foot. */
 export const INKS = 3;
 
@@ -19,8 +24,8 @@ export const Asked = d.struct({
   dropper: d.vec2f,
   /** How far the exposure moves this frame, from 0 to 1. */
   adapt: d.f32,
-  /** 1 while the last rim is green under the dropper. */
-  green: d.f32,
+  /** The same for the inks. */
+  follow: d.f32,
   /** Swatches filled from beads: linear colour, and 1 when filled. */
   pins: d.arrayOf(d.vec4f, SWATCHES),
   /** The ranges the strips preview. */
@@ -29,8 +34,6 @@ export const Asked = d.struct({
 
 export const Mixed = d.struct({
   exposure: d.f32,
-  picked: d.vec3f,
-  flash: d.vec3f,
   sun: d.vec3f,
   paper: d.vec3f,
   shade: d.vec3f,
@@ -39,12 +42,13 @@ export const Mixed = d.struct({
   palette: d.arrayOf(d.vec4f, SWATCHES),
 });
 
+const BESIDE = 3;
 /** Where the five colours come from: compass from the sun and angle over the horizon, in degrees. */
 const FROM = tgpu.const(d.arrayOf(d.vec2f, SWATCHES), [
   d.vec2f(60, 50),
   d.vec2f(180, 7),
   d.vec2f(24, 15),
-  d.vec2f(9, 2.2),
+  d.vec2f(7, 0),
   d.vec2f(30, 34),
 ]);
 
@@ -114,24 +118,23 @@ export function createMix(root: TgpuRoot, tables: AirTables) {
     const hot = seen / std.max(std.max(seen.x, std.max(seen.y, seen.z)), 1e-6);
     // Brighter than anything the film holds, so it burns to white from its middle colour
     mixed.$.sun = 1 - std.exp((hot + d.vec3f(0, 0.02, 0.035)) * -11);
-    // What is left of the last rim once its red has set: green near 520 nm, as sRGB shows it. The
-    // blue that stands higher still was scattered out on the way
-    mixed.$.flash = develop(d.vec3f(0, 1, 0.1), 2.4) * d.vec3f(0, 1, 1);
-    mixed.$.picked = std.mix(
-      develop(lightAt(asked.$.dropper), exposure),
-      mixed.$.flash,
-      asked.$.green,
-    );
 
     for (let i = 0; i < SWATCHES; i++) {
       const from = FROM.$[i] * DEGREE;
-      let light = tables.sky(from.x, from.y);
+      // One of them stays beside the sun
+      const over = std.select(from.y, std.max(riseOf(asked.$.sun.y), 0.035), i === BESIDE);
+      let light = tables.sky(from.x, over);
       if (i === 4) {
         // The sea takes the high sky and gives back a quarter
         light *= d.vec3f(0.13, 0.17, 0.2);
       }
+      let color = develop(light, exposure);
+      if (i === BESIDE) {
+        // The glare of a high sun bleaches it
+        color = std.mix(color, mixed.$.sun, 0.66 * ramp(0.02, 0.3, riseOf(asked.$.sun.y)));
+      }
       const pin = asked.$.pins[i];
-      mixed.$.palette[i] = d.vec4f(std.mix(develop(light, exposure), pin.xyz, pin.w), 1);
+      mixed.$.palette[i] = d.vec4f(std.mix(color, pin.xyz, pin.w), 1);
     }
 
     const rise = riseOf(asked.$.sun.y);
@@ -148,7 +151,7 @@ export function createMix(root: TgpuRoot, tables: AirTables) {
     const cool = around / tone.luminance(around);
     const angle = rise / DEGREE;
     const day = std.smoothstep(-1.2, 9, angle);
-    const dusk = std.smoothstep(-5.2, -1.4, angle);
+    const dusk = std.smoothstep(-4.4, -2.4, angle);
     const level = std.mix(std.mix(d.f32(0.011), 0.5, dusk), d.f32(0.84), day);
     const paper = std.min(
       std.mix(d.vec3f(1), tint, std.mix(0.45, 0.26, day)) * level,
@@ -160,21 +163,17 @@ export function createMix(root: TgpuRoot, tables: AirTables) {
     const card = std.min(paper * std.mix(d.f32(1.75), 1.13, dusk), d.vec3f(0.98));
     mixed.$.panel = d.vec3f(card);
 
-    mixed.$.inks[0] = inkOn(
-      card,
-      std.select(d.vec3f(0.8), card * 0.02, tone.luminance(card) > 0.18),
-    );
+    // Inks cross over in a few frames instead of snapping as their ground passes the middle
     const top = mixed.$.palette[0].xyz;
     const foot = mixed.$.palette[4].xyz;
-    const glow = mixed.$.palette[3].xyz;
-    mixed.$.inks[1] = inkOn(
-      top,
-      std.select(std.mix(glow, d.vec3f(1), 0.3), foot * 0.3, tone.luminance(top) > 0.18),
-    );
-    mixed.$.inks[2] = inkOn(
-      foot,
-      std.select(std.mix(glow, d.vec3f(1), 0.3), foot * 0.1, tone.luminance(foot) > 0.18),
-    );
+    const bright = std.mix(mixed.$.palette[BESIDE].xyz, d.vec3f(1), 0.3);
+    const soon = asked.$.follow;
+    const onCard = std.select(d.vec3f(0.8), card * 0.02, tone.luminance(card) > 0.18);
+    const onTop = std.select(bright, foot * 0.3, tone.luminance(top) > 0.18);
+    const onFoot = std.select(bright, foot * 0.1, tone.luminance(foot) > 0.18);
+    mixed.$.inks[0] = std.mix(mixed.$.inks[0], inkOn(card, onCard), soon);
+    mixed.$.inks[1] = std.mix(mixed.$.inks[1], inkOn(top, onTop), soon);
+    mixed.$.inks[2] = std.mix(mixed.$.inks[2], inkOn(foot, onFoot), soon);
   });
 
   const previewing = tgpu.computeFn({

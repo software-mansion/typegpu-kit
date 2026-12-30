@@ -2,10 +2,10 @@ import { passes, pipelines, tone } from '@typegpu/kit';
 import { linearToSrgb } from '@typegpu/color';
 import { sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, tgpu, type TgpuUniform } from 'typegpu';
-import type { AirTables } from './air.ts';
-import { createField } from './field.ts';
+import type { createField } from './field.ts';
 import { GAP, PAD, ramp, ROWS, STRIPS, SWATCHES, TRACK } from './layout.ts';
-import { CELLS, type Mix } from './mix.ts';
+import { CELLS, GREEN, type Mix } from './mix.ts';
+import type { Pick } from './pick.ts';
 import { createPoster } from './poster.ts';
 import { Sheet } from './sheet.ts';
 import { BEADS } from './story.ts';
@@ -63,10 +63,14 @@ const over = (under: d.v4f, color: d.v3f, alpha: number) => {
 };
 
 /** Draws the whole sheet in one triangle, and what flies over its text in another. */
-export function createPage(tables: AirTables, mix: Mix, sheet: TgpuUniform<typeof Sheet>) {
+export function createPage(
+  { fieldAt }: ReturnType<typeof createField>,
+  mix: Mix,
+  pick: Pick,
+  sheet: TgpuUniform<typeof Sheet>,
+) {
   const mixed = mix.mixed;
   const strips = mix.strips;
-  const fieldAt = createField(tables, mix, sheet);
   const posterAt = createPoster(mix, sheet);
 
   const placeOf = (uv: d.v2f) => {
@@ -101,7 +105,7 @@ export function createPage(tables: AirTables, mix: Mix, sheet: TgpuUniform<typeo
 
     // The picked colour
     const chip = std.length(q - d.vec2f(PAD + 23, ROWS.chip)) - 23;
-    color = std.mix(color, mixed.$.picked, ramp(px, -px, chip));
+    color = std.mix(color, pick.picked.$.xyz, ramp(px, -px, chip));
 
     // The dropper, drawn as a drop
     const drop = q - d.vec2f(wide - PAD - 13, ROWS.chip + 4);
@@ -110,7 +114,7 @@ export function createPage(tables: AirTables, mix: Mix, sheet: TgpuUniform<typeo
     const tear = std.select(std.abs(drop.x) - width, std.length(drop) - 8.5, drop.y > 0);
     const inside = ramp(px, -px, tear) * std.step(-15, drop.y);
     color = std.mix(color, ink, inside * 0.9);
-    color = std.mix(color, mixed.$.picked, ramp(px, -px, tear + 2) * std.step(-10, drop.y));
+    color = std.mix(color, pick.picked.$.xyz, ramp(px, -px, tear + 2) * std.step(-10, drop.y));
 
     for (let i = 0; i < STRIPS; i++) {
       const y = ROWS.strips + d.f32(i) * ROWS.apart;
@@ -142,11 +146,30 @@ export function createPage(tables: AirTables, mix: Mix, sheet: TgpuUniform<typeo
       const swell = d.vec2f(rung.x, -rung.x) * 5;
       const swatch = sdRoundedBox2d(q - middle, half + swell, 9);
       color = std.mix(color, mixed.$.palette[i].xyz, ramp(px, -px, swatch));
+      // A hairline keeps a white swatch apart from a white panel
+      color = std.mix(color, ink, ramp(0.5 + px, 0.5 - px, std.abs(swatch)) * 0.14);
       // A swatch that holds a bead wears a dot
-      const held = std.length(q - middle - d.vec2f(0, half.y + 9)) - 2;
+      const held = std.length(q - middle - d.vec2f(0, half.y + 10)) - 2.5;
       color = std.mix(color, ink, ramp(px, -px, held) * rung.y);
     }
     return color;
+  };
+
+  /** A comment's bubble over `under`: its sharp corner points at what it is about. */
+  const bubbleOver = (under: d.v3f, p: d.v2f, box: d.v4f, open: number, face: d.v3f) => {
+    'use gpu';
+    const px = 0.6 / sheet.$.unit;
+    const cast = boxAt(p - d.vec2f(0, 6), box, 14);
+    if (open < 0.01 || cast > 26) {
+      return d.vec3f(under);
+    }
+    const corner = std.max(box.x - p.x, box.y - p.y);
+    const sharp = p.x < box.x + 14 && p.y < box.y + 14;
+    const edge = std.select(boxAt(p, box, 14), corner, sharp);
+    let color = under * (1 - ramp(24, -8, cast) * 0.26 * open);
+    color = std.mix(color, mixed.$.panel, ramp(px, -px, edge) * open);
+    const round = std.length(p - box.xy - d.vec2f(box.w * 0.44, box.w / 2)) - box.w * 0.235;
+    return std.mix(color, face, ramp(px, -px, round) * open);
   };
 
   const pageAt = (p: d.v2f) => {
@@ -180,7 +203,8 @@ export function createPage(tables: AirTables, mix: Mix, sheet: TgpuUniform<typeo
     if (onPoster < 1) {
       color = std.mix(color, posterAt(p - poster.xy), ramp(px, -px, onPoster));
     }
-    return color;
+    color = bubbleOver(color, p, sheet.$.note, d.f32(1), mixed.$.inks[0].xyz);
+    return bubbleOver(color, p, sheet.$.answer, sheet.$.answered, GREEN);
   };
 
   const page = passes.drawing({
@@ -215,12 +239,8 @@ export function createPage(tables: AirTables, mix: Mix, sheet: TgpuUniform<typeo
         color = over(color, mixed.$.inks[1].xyz, empty);
         const pulse = std.abs(r - reach - 26 * stop.w) - 1.2 * (1 - stop.w);
         const ripple = ramp(px, -px, pulse) * (1 - stop.w) * std.step(0.001, stop.w);
-        color = over(color, mixed.$.flash, ripple);
-        color = over(
-          color,
-          mixed.$.flash,
-          ramp(px, -px, r - reach * stop.z) * std.step(0.01, stop.z),
-        );
+        color = over(color, GREEN, ripple);
+        color = over(color, GREEN, ramp(px, -px, r - reach * stop.z) * std.step(0.01, stop.z));
       }
 
       for (let i = 0; i < BEADS; i++) {
@@ -235,7 +255,7 @@ export function createPage(tables: AirTables, mix: Mix, sheet: TgpuUniform<typeo
           const q = d.vec2f(along / tail, across * (1 + way.z * 0.35)) / bead.z;
           const near = std.length(q);
           const body = ramp(px, -px, (near - 1) * bead.z);
-          const base = std.mix(mixed.$.picked, mixed.$.flash, bead.w);
+          const base = std.mix(pick.picked.$.xyz, sheet.$.colors[i].xyz, bead.w);
           // Lit from above, brighter low where the light gathers
           const y = off.y / bead.z;
           let drop =
@@ -251,40 +271,24 @@ export function createPage(tables: AirTables, mix: Mix, sheet: TgpuUniform<typeo
 
       const hand = sheet.$.hand;
       const q = p - hand.xy;
-      if (hand.z > 0.01 && q.x > -8 && q.y > -8 && q.x < 34 && q.y < 40) {
-        const size = 1.18 - hand.w * 0.12;
-        const arrow = arrowAt(q / size) * size;
-        const cast = arrowAt((q - d.vec2f(0.5, 2.5)) / size) * size;
-        color = over(color, d.vec3f(0), ramp(5, -2, cast) * 0.3 * hand.z);
-        color = over(color, d.vec3f(1), ramp(1.5 + px, 1.5 - px, arrow) * hand.z);
-        color = over(color, d.vec3f(0.006), ramp(px, -px, arrow) * hand.z);
+      if (hand.z > 0.01 && std.length(q) < 60) {
+        if (sheet.$.upright > 0.5) {
+          const size = 1.18 - hand.w * 0.12;
+          const arrow = arrowAt(q / size) * size;
+          const cast = arrowAt((q - d.vec2f(0.5, 2.5)) / size) * size;
+          color = over(color, d.vec3f(0), ramp(5, -2, cast) * 0.3 * hand.z);
+          color = over(color, d.vec3f(1), ramp(1.5 + px, 1.5 - px, arrow) * hand.z);
+          color = over(color, d.vec3f(0.006), ramp(px, -px, arrow) * hand.z);
+        } else {
+          // A fingertip on a phone
+          const tip = std.length(q) - 24 + hand.w * 4;
+          color = over(color, d.vec3f(1), ramp(px, -px, tip) * 0.26 * hand.z);
+          color = over(color, d.vec3f(1), ramp(0.6 + px, 0.6 - px, std.abs(tip)) * 0.5 * hand.z);
+        }
       }
       return d.vec4f(linearToSrgb(color.xyz / std.max(color.w, 1e-4)) * color.w, color.w);
     },
   });
 
-  /** The comment's bubble, under its text. */
-  const note = passes.drawing({
-    ...passes.fullScreen,
-    label: 'air picker note',
-    blend: pipelines.blend.over,
-    pixelOf: ({ uv }) => {
-      'use gpu';
-      const p = placeOf(uv);
-      const px = 0.6 / sheet.$.unit;
-      const box = sheet.$.note;
-      const bubble = boxAt(p, box, 12);
-      // Its sharp corner points at the full stop
-      const corner = std.max(std.max(box.x - p.x, box.y - p.y), std.max(p.x, p.y) - 1e5);
-      const near = std.select(bubble, corner, p.x < box.x + 12 && p.y < box.y + 12);
-      const cast = boxAt(p - d.vec2f(0, 5), box, 12);
-      let color = d.vec4f(0, 0, 0, ramp(20, -8, cast) * 0.26);
-      color = over(color, mixed.$.panel, ramp(px, -px, near));
-      const face = p - box.xy - d.vec2f(24, box.w / 2);
-      color = over(color, mixed.$.inks[0].xyz, ramp(px, -px, std.length(face) - 12.5));
-      return d.vec4f(linearToSrgb(color.xyz / std.max(color.w, 1e-4)) * color.w, color.w);
-    },
-  });
-
-  return { page, note, flying };
+  return { page, flying };
 }

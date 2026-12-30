@@ -13,8 +13,10 @@ import type { Settings } from '../settings.ts';
 import { createAir } from './air.ts';
 import { createAudio } from './audio.ts';
 import { layoutOf, riseOf, type Box } from './layout.ts';
-import { createMix, hexOf, Mixed } from './mix.ts';
+import { createField } from './field.ts';
+import { createMix, GREEN, hexOf } from './mix.ts';
 import { createPage } from './page.ts';
+import { createPick } from './pick.ts';
 import { Sheet } from './sheet.ts';
 import { BEADS, createStory, MOST } from './story.ts';
 import { createWords } from './words.ts';
@@ -33,25 +35,21 @@ export async function createScene(
   const tables = createAir(root, { dust: 1, ozone: 1, height: 0.02, sun: 0.7 });
   const mix = createMix(root, tables);
   const sheet = root.createUniform(Sheet);
-  const { page, note, flying } = createPage(tables, mix, sheet);
+  const field = createField(tables, mix, sheet);
+  const pick = createPick(root, field, sheet);
+  const { page, flying } = createPage(field, mix, pick, sheet);
   const words = createWords(root, text.font(root, options.font), mix, sheet);
   const canvas = passes.create(root, { color: surface });
-  canvas.add(page, note, words.drawing, flying);
-  const { offset } = d.memoryLayoutOf(Mixed, (mixed) => mixed.picked);
-  const read = readback.create(root, mix.buffer, {
-    bytes: true,
-    offset,
-    size: 12,
-    hz: 60,
-    decode: (bytes) => new Float32Array(bytes.slice(0)),
-  });
+  canvas.add(page, words.drawing, flying);
+  const read = readback.create(root, pick.buffer, { hz: 60 });
   await root.compile();
 
   let width = 0;
   let height = 0;
   let layout = { ...layoutOf(1280, 800), stop: [0, 0] as readonly [number, number] };
   let stopRadius = 12;
-  let bubble: Box = [0, 0, 0, 0];
+  let note: Box = [0, 0, 0, 0];
+  let answer: Box = [0, 0, 0, 0];
   const place = () => {
     if (surface.width === width && surface.height === height) return;
     [width, height] = [surface.width, surface.height];
@@ -60,20 +58,24 @@ export async function createScene(
     stopRadius = stop.r;
     layout = { ...next, stop: stop.at };
     const [x, y] = stop.at;
-    bubble = next.upright ? [x + 26, y + 22, 262, 58] : [x + 14, y + 12, 216, 44];
+    note = next.upright ? [x - 22, y + 34, 316, 72] : [x - 10, y + 20, 234, 50];
+    answer = next.upright ? [x + 22, y + 116, 272, 72] : [x + 18, y + 76, 206, 50];
   };
 
   const audio = createAudio(() => values.sound && !story.alone);
-  const story = createStory(values, () => layout, {
+  const picked = () => {
+    const { x = 0, y = 0, z = 0 } = read.latest ?? {};
+    return [x, y, z] as const;
+  };
+  const story = createStory({
+    air: values,
+    layout: () => layout,
+    green: [GREEN.x, GREEN.y, GREEN.z],
+    picked,
     left: audio.leave,
     landed: audio.land,
-    picked: () => {
-      const [r = 0, g = 0, b = 0] = read.latest ?? [];
-      return [r, g, b];
-    },
   });
 
-  const baked = { dust: -1, ozone: -1 };
   let time = 0;
   let first = true;
 
@@ -97,7 +99,6 @@ export async function createScene(
     destroy: audio.destroy,
     pointing: {
       move: (x, y) => story.move(...at(x, y)),
-      leave: story.leave,
       press(x, y) {
         audio.wake();
         story.press(...at(x, y));
@@ -115,25 +116,20 @@ export async function createScene(
       time += dt;
       story.update(dt);
 
-      const { sun, dropper, hand } = story;
+      const { sun, dropper, hand, dot, air } = story;
       const rise = riseOf(sun.v);
-      const high = Math.max(values.altitude, 0.02);
-      if (baked.dust !== values.dust || baked.ozone !== values.ozone) {
-        Object.assign(baked, { dust: values.dust, ozone: values.ozone });
-        tables.renew();
-      }
-      tables.air.write({
-        dust: values.dust,
-        ozone: values.ozone / 300,
-        height: high,
-        sun: rise - Math.acos(6360 / (6360 + high)),
+      const above = Math.max(air.altitude, 0.02);
+      tables.set({
+        dust: air.dust,
+        ozone: air.ozone / 300,
+        height: above,
+        sun: rise - Math.acos(6360 / (6360 + above)),
       });
-      // While the rim is green, the dropper is on it
       mix.asked.write({
         sun: d.vec2f(sun.u, sun.v),
         dropper: d.vec2f(dropper.u, dropper.v),
         adapt: first ? 1 : 1 - Math.exp(-dt * 7),
-        green: story.green,
+        follow: first ? 1 : 1 - Math.exp(-dt * 20),
         pins: story.pins.map(({ color: [r, g, b], on }) => d.vec4f(r!, g!, b!, on)),
         most: d.vec3f(MOST.dust, MOST.ozone / 300, MOST.altitude),
       });
@@ -153,45 +149,50 @@ export async function createScene(
         disc: story.disc,
         rim: story.rim,
         rise,
-        height: high,
+        height: above,
         loupe: story.loupe,
         green: story.green,
         dropper: d.vec2f(dropper.u, dropper.v),
         knobs: d.vec4f(
-          Math.sqrt(values.dust / MOST.dust),
-          values.ozone / MOST.ozone,
-          Math.sqrt(values.altitude / MOST.altitude),
+          Math.sqrt(air.dust / MOST.dust),
+          air.ozone / MOST.ozone,
+          Math.sqrt(air.altitude / MOST.altitude),
           stopRadius,
         ),
         held: d.vec4f(story.held[0]!, story.held[1]!, story.held[2]!, 0),
-        stop: d.vec4f(...layout.stop, story.filled, story.ripple),
-        note: d.vec4f(...bubble),
+        stop: d.vec4f(...layout.stop, dot.size, dot.on ? Math.min(dot.since / 0.7, 1) % 1 : 0),
+        note: d.vec4f(...note),
+        answer: d.vec4f(...answer),
+        answered: story.answered,
         hand: d.vec4f(hand.x, hand.y, hand.shown, hand.pressed),
         beads: beads.map((bead) =>
-          bead ? d.vec4f(bead.x, bead.y, bead.r, bead.green ? 1 : 0) : d.vec4f(),
+          bead ? d.vec4f(bead.x, bead.y, bead.r, bead.color ? 1 : 0) : d.vec4f(),
         ),
         ways: beads.map((bead) =>
           bead ? d.vec4f(...bead.way, bead.stretch, 0) : d.vec4f(0, 1, 0, 0),
         ),
+        colors: beads.map((bead) => d.vec4f(...(bead?.color ?? [0, 0, 0]), 1)),
         rung: story.pins.map(({ rang, on }) =>
           d.vec4f(Math.exp(-rang * 5) * Math.cos(rang * 19) * (rang < 3 ? 1 : 0), on, 0, 0),
         ),
       });
-      const picked = read.latest ?? [0, 0, 0];
       words.update({
         layout,
-        note: bubble,
-        hex: hexOf(d.vec3f(picked[0]!, picked[1]!, picked[2]!)),
-        u: sun.u,
+        note,
+        answer,
+        hex: hexOf(d.vec3f(...picked())),
         v: sun.v,
+        morning: story.morning,
         sets: story.sets,
-        caught: story.caught,
-        air: values,
+        caught: dot.on,
+        answered: story.answered > 0.6,
+        air,
       });
 
       const compute = frame.encoder.beginComputePass();
       tables.bake(compute);
       mix.record(compute);
+      pick.record(compute);
       compute.end();
       canvas.record(frame);
       read.capture(frame);
