@@ -2,7 +2,7 @@ import { readback } from '@typegpu/kit';
 import { d, type TgpuRoot } from 'typegpu';
 import { Body, HERE } from './bodies.ts';
 import type { Meetings } from './meetings.ts';
-import { COUNT } from './week.ts';
+import { COUNT, SYNC } from './week.ts';
 
 const HZ = 20;
 /** The 32-bit words of a body, and where the ones read here are among them. */
@@ -32,7 +32,7 @@ export function createNews(root: TgpuRoot, meetings: Meetings) {
     },
   });
   let known: ReturnType<typeof states.take>;
-  let latest = { afloat: 0 };
+  let latest = { afloat: 0, synced: true };
 
   return {
     get latest() {
@@ -53,6 +53,7 @@ export function createNews(root: TgpuRoot, meetings: Meetings) {
       known = now;
       latest = {
         afloat: now.filter(({ afloat, here }) => afloat && here).length,
+        synced: now[SYNC]!.here,
       };
       return events;
     },

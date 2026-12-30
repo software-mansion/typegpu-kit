@@ -5,7 +5,7 @@ import { std } from 'typegpu';
 import type { Mood } from './print.ts';
 
 /** Where the cloud waits, and where it goes to rain: beside Thursday's meeting, not before it. */
-const CORNER = [3.95, -1.2] as const;
+const CORNER = [4.15, -1.35] as const;
 const THURSDAY = [0.6, -0.85] as const;
 /** Its way along the back once the week floats, to wash it over the front: seconds and places. */
 const SWEEP = [
@@ -19,7 +19,7 @@ const SWEEP = [
 const VISIT = {
   /** The cloud sets out, and it begins to rain. */
   leaves: 0.05,
-  rains: 0.35,
+  rains: 0.25,
   /** The flood is up, and the shower goes on lighter. */
   eases: 7.6,
   /** The rain stops. */
@@ -29,12 +29,14 @@ const VISIT = {
   quacks: 10.7,
   /** The sync pops out of the spout, the lip sinks and the lake runs out, then the page dries. */
   pops: 13.6,
-  drains: 14.1,
-  dries: 15.4,
-  books: 16,
-  ends: 18.8,
+  drains: 14.4,
+  dries: 15.7,
+  books: 16.3,
+  ends: 18.9,
 } as const;
 
+/** Seconds before the end at which the cloud sets out again, while the last meetings land. */
+const EARLY = 0.55;
 /** When the camera leans in on the first meetings to lift. */
 const LOOK = { from: 0.15, until: 3.2 } as const;
 
@@ -50,6 +52,8 @@ const GALE = { from: 4.8, full: 7, force: 4.2 } as const;
 /** What the CPU hears of the meetings. */
 export interface Told {
   readonly afloat: number;
+  /** Whether the sync is still in the week. */
+  readonly synced: boolean;
   /** Whether rain falls on the page. */
   readonly wet: boolean;
 }
@@ -91,7 +95,7 @@ export function createStory() {
     drift: 0,
   };
   let hand: readonly [number, number] | undefined;
-  /** Whether a hand holds a meeting, which halts the visit. */
+  /** Whether a hand holds a meeting or stirs the water, which halts the visit. */
   let carrying = false;
   let idle = Infinity;
   /** Whether a hand has made it rain since the week was booked. */
@@ -111,7 +115,7 @@ export function createStory() {
       hand = at;
       if (at) handled = true;
     },
-    /** Notes any other touch, and whether it holds a meeting, so that the story waits. */
+    /** Notes any other touch, and whether it goes on, so that the story waits. */
     touch(holding = false) {
       idle = 0;
       carrying = holding;
@@ -155,7 +159,8 @@ export function createStory() {
       const visiting = now.at < VISIT.clears;
       const visits = visiting && !handled;
       const raining = hand !== undefined || (visits && now.at > VISIT.rains);
-      const away = hand !== undefined || (visits && now.at > VISIT.leaves);
+      const away =
+        hand !== undefined || (visits && now.at > VISIT.leaves) || now.at > VISIT.ends - EARLY;
       const heavy = !hand && now.at > VISIT.eases ? SHOWER : now.at > SWEEP[0][0] ? TORRENT : FLOOD;
       now.rain += ((raining ? heavy : 0) - now.rain) * clock.ease(dt, raining ? 5 : 7);
       let over: readonly [number, number] = THURSDAY;
@@ -167,7 +172,7 @@ export function createStory() {
       now.drift = place.velocity[0] ?? 0;
       now.full += ((visiting || now.at > VISIT.drains ? 1 : 0.55) - now.full) * clock.ease(dt, 1.4);
       const shining = !away;
-      now.sun += ((shining ? 1 : 0) - now.sun) * clock.ease(dt, shining ? 1.6 : 4);
+      now.sun += ((shining ? 1 : 0) - now.sun) * clock.ease(dt, shining ? 1.6 : 9);
 
       const resting = !raining && now.at < VISIT.drains && now.at >= VISIT.clears;
       const draining = now.at >= VISIT.drains && now.at < VISIT.ends - 0.2;
@@ -179,6 +184,7 @@ export function createStory() {
       now.drying = draining && now.at > VISIT.dries ? 0.09 : 0.0012;
 
       if (now.at >= VISIT.books) now.mood = 'back';
+      else if (now.at >= VISIT.pops && !told.synced) now.mood = 'cancelled';
       else if (now.at >= VISIT.clears) now.mood = 'check';
       else if (told.afloat > 2) now.mood = 'afloat';
       else now.mood = told.wet ? 'damp' : 'booked';

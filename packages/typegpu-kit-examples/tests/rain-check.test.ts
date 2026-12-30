@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { createStory } from '../src/rain-check/story.ts';
 
 const TICK = 1 / 60;
-const TOLD = { afloat: 0, wet: false };
+const TOLD = { afloat: 0, synced: true, wet: false };
 
 /** A story told tick by tick, with the cues its ticks heard. */
 function told() {
@@ -22,9 +22,18 @@ function told() {
   };
 }
 
+it('sinks the stand-up, brings it back, pops the sync and books, and then starts over', () => {
+  const { story, cues, update, until } = told();
+  until(18.8);
+  expect(cues).toEqual([3, 2, 4, 1]);
+  for (let i = 0; i < 30; i++) update(TICK);
+  expect(story.now.at).toBeLessThan(1);
+  expect(story.now.week).toBe(1);
+});
+
 it('books the week again for a hand that takes the cloud while the lake drains', () => {
   const { story, cues, update, until } = told();
-  until(14.5);
+  until(15);
   cues.length = 0;
   story.hold([0, 0]);
   // A frame too short to tick must not swallow the booking

@@ -56,7 +56,7 @@ export const Orders = d.struct({
   reach: d.vec2f,
   /** Changes with every frame that ticks, so orders count once. */
   beat: d.u32,
-  /** 1 as a stroke begins, 2 at a tap. */
+  /** 1 as a stroke picks up a meeting, 2 at a tap. */
   grab: d.u32,
   /** 1 as next week is booked, 3 as the stand-up dives, 2 as it comes back a duck, 4 as the sync pops out. */
   cue: d.u32,

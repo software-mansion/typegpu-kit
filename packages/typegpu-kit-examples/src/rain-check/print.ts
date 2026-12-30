@@ -25,6 +25,7 @@ export const MOODS = {
   damp: { text: 'Light drizzle', color: [0.1, 0.16, 0.42] },
   afloat: { text: 'Everything is up in the air', color: [0.05, 0.22, 0.62] },
   check: { text: 'Rain check', color: [0.0, 0.42, 0.34] },
+  cancelled: { text: 'Sync cancelled!', color: [0.36, 0.05, 0.52] },
   back: { text: 'Next week: fully booked', color: [0.75, 0.05, 0.03] },
 } as const;
 export type Mood = keyof typeof MOODS;

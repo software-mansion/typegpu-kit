@@ -96,7 +96,9 @@ export function createLake(
     const glint = std.pow(std.saturate(std.dot(mirrored, toSun)), 900);
     const sheen = std.pow(std.saturate(std.dot(mirrored, toSun)), 60);
     color += sun.sunColor * (sun.sunIntensity * lit * (glint * 26 + sheen * 0.12));
-    return std.mix(color, FOAM * bright * 1.15, foam);
+    // Foam is lit by its slope, or steep foam looks like broken ice
+    const faces = 0.62 + 0.38 * std.saturate(std.dot(normal, toSun));
+    return std.mix(color, FOAM * bright * 1.25 * faces, foam);
   };
 
   const Skin = d.struct({ position: d.vec4f, world: d.vec3f });

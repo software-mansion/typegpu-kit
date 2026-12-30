@@ -105,6 +105,8 @@ export function createHand(view: cameras.OrbitCamera, story: Story, sounds: Soun
       else story.touch();
       holds = undefined;
       picks = undefined;
+      // Let go before a tick heard it
+      if (grab === 1) grab = 0;
     },
   };
 

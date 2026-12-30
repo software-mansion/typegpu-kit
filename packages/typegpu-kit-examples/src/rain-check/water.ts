@@ -6,7 +6,7 @@ import { groundAt } from './ground.ts';
 import { CELL, CELLS, PAGE } from './week.ts';
 
 const COUNT = CELLS.x * CELLS.z;
-const WG = 8;
+const WORKGROUP = 8;
 
 /** Water steps in a tick. Even, so that the flow ends a tick in the buffer it began in. */
 const STEPS = 6;
@@ -28,6 +28,9 @@ const TOP_SPEED = 4;
 /** Below this a cell counts as dry. */
 export const DRY = 0.0015;
 const FINGER = 0.2;
+/** How fast the surface moves up or down when it foams, in day columns a second. */
+const LEAPS = { from: 1.7, full: 4 };
+
 type Flow = TgpuMutable<d.WgslArray<d.Vec4f>>;
 
 /**
@@ -89,10 +92,10 @@ export function createWater(
   const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
 
   const each = tgpu.computeFn({
-    workgroupSize: [WG, WG],
+    workgroupSize: [WORKGROUP, WORKGROUP],
     in: { gid: d.builtin.globalInvocationId },
   });
-  const groups = [Math.ceil(CELLS.x / WG), Math.ceil(CELLS.z / WG)] as const;
+  const groups = [Math.ceil(CELLS.x / WORKGROUP), Math.ceil(CELLS.z / WORKGROUP)] as const;
 
   /** Rain on a cell, in height a second. */
   const rainOn = (cell: d.v2i, at: d.v2f) => {
@@ -294,7 +297,9 @@ export function createWater(
     const slope = d.vec2f(right - left, front - back) / (2 * CELL);
     const above = bed.$[indexOf(cell)].z;
     const shown = here.y * std.select(std.step(here.x, above), std.step(-above, here.y), above < 0);
-    std.textureStore(surfaceOut.$, cell, d.vec4f(here.x, shown, slope));
+    // Drawn a little smoother than it stands: what floats presses steps into it
+    const level = std.mix(here.x, (left + right + back + front) / 4, 0.7);
+    std.textureStore(surfaceOut.$, cell, d.vec4f(level, shown, slope));
 
     const velocity = velocityOf(cell);
     const speed = std.length(velocity) * std.smoothstep(DRY, 0.02, here.y);
@@ -307,7 +312,9 @@ export function createWater(
     // Water that runs steeply or meets water breaks white
     const breaking =
       std.smoothstep(0.3, 1, std.length(slope)) * std.smoothstep(0.6, 1.8, speed) +
-      std.smoothstep(1.7, 3.4, speed) * 0.5;
+      std.smoothstep(1.7, 3.4, speed) * 0.5 +
+      // and so does what is thrown up, or closes over what went under
+      std.smoothstep(LEAPS.from, LEAPS.full, std.abs(depth.$[indexOf(cell)].y) / DT) * 0.6;
     const ragged = 0.55 + 0.9 * std.abs(perlin2d.sample(at * 9 + weather.$.seconds * 0.7));
     const foam = std.saturate(carried.x * 0.965 - 0.0015 + breaking * 0.11 * ragged);
 

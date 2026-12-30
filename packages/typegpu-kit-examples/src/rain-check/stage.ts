@@ -73,6 +73,7 @@ export function createTray(root: TgpuRoot, pool: MeshPool, water: Water, print: 
       'use gpu';
       const made = shading.Material(base);
       const at = pixel.point.position.xz;
+      const ink = std.textureSample(print.sheet.$, print.smooth.$, at / (HALF * 2) + 0.5).x;
       if (at.y > LIP.from - 0.03) {
         // The spout is enamelled, so that what jams it shows
         const beside = std.abs(at.x - SPOUT.x) - SPOUT.half;
@@ -80,8 +81,6 @@ export function createTray(root: TgpuRoot, pool: MeshPool, water: Water, print: 
         made.roughness = 0.35;
         return made;
       }
-      const uv = at / (HALF * 2) + 0.5;
-      const ink = std.textureSampleLevel(print.sheet.$, print.smooth.$, uv, 0).x;
       const lines = linesAt(at);
       const weekend = std.step(GRID.left + 5, at.x) * std.step(at.x, GRID.left + 7);
       let color = PAPER * std.mix(1, 0.93, std.max(weekend, hollowAt(at) * 0.6));

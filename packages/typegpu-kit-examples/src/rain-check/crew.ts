@@ -3,7 +3,8 @@ import { meshes } from '@typegpu/kit/geometry';
 import { randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { groundAt } from './ground.ts';
-import { HERE, poseOf } from './bodies.ts';
+import { HERE, poseOf, turned, unturned } from './bodies.ts';
+import { LOWEST } from './floating.ts';
 import type { Meetings } from './meetings.ts';
 import { brollyMesh, PART, personMesh, SHOULDER } from './toys.ts';
 import { TICK } from './cells.ts';
@@ -186,7 +187,7 @@ export function createCrew(
           it.velocity.y *= 0.4;
         }
       }
-      if (it.at.y < -11) {
+      if (it.at.y < LOWEST) {
         it.mode = AWAY;
       }
     } else if (it.mode === SWIMMING) {
@@ -222,8 +223,7 @@ export function createCrew(
         const other = meetings.bodyOf(j);
         const theirs = meetings.planOf(j);
         const away = it.at.xz - other.at.xz;
-        const f = other.facing;
-        const local = d.vec2f(away.x * f.x - away.y * f.y, away.y * f.x + away.x * f.y);
+        const local = unturned(away, other.facing);
         const left = theirs.half + 0.14 - std.abs(local);
         if (other.life === HERE && left.x > 0 && left.y > 0) {
           const way = std.select(
@@ -231,7 +231,7 @@ export function createCrew(
             d.vec2f(std.sign(local.x) * left.x, 0),
             left.x < left.y,
           );
-          const out = d.vec2f(way.x * f.x + way.y * f.y, way.y * f.x - way.x * f.y);
+          const out = turned(way, other.facing);
           it.at += d.vec3f(out.x, 0, out.y) * 0.25;
         }
       }
@@ -248,7 +248,9 @@ export function createCrew(
       const heading = std.atan2(it.velocity.x, it.velocity.z);
       const off = std.atan2(std.sin(heading - it.yaw), std.cos(heading - it.yaw));
       it.yaw += off * std.select(2.5, 0.15, lounger) * TICK;
-      const lies = std.select(d.f32(0.7), d.f32(-0.85), lounger) * deep;
+      // Half of them float on their backs
+      const swims = std.select(d.f32(0.7), d.f32(-0.75), mine.z > 0.45);
+      const lies = std.select(swims, d.f32(-0.85), lounger) * deep;
       it.lie += (lies - it.lie) * 4 * TICK;
       const upright = poseOf(it.yaw, d.vec2f());
       it.pose = tipped(upright, it.lie);

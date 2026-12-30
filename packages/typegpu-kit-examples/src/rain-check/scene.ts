@@ -65,12 +65,14 @@ const SHOT = {
   pitch: 0.92,
   steep: 1.12,
   push: 0.19,
-  tallPush: 0.1,
+  tallPush: 0.04,
   /** Over the first meeting to lift, and how much lower a tall picture looks, to see the fall. */
   first: [STAR_SLOT.x, 0.1, STAR_SLOT.z],
   below: 2,
   target: [0, 0.1, -0.2],
   wide: 9.3,
+  /** How much nearer its rims a tall picture ends. */
+  slim: 0.55,
   tall: 7.5,
 } as const;
 
@@ -121,8 +123,11 @@ export async function createScene(
   const frameShot = (close: number) => {
     const aspect = surface.width / surface.height;
     const half = Math.tan(SHOT.fov / 2);
-    const fits = Math.max(SHOT.wide / 2 / (half * aspect), SHOT.tall / 2 / half);
     const tall = std.saturate((1.1 - aspect) * 2);
+    const fits = Math.max(
+      (SHOT.wide - SHOT.slim * tall) / 2 / (half * aspect),
+      SHOT.tall / 2 / half,
+    );
     const distance = fits * (1 - close * std.mix(SHOT.push, SHOT.tallPush, tall));
     // A tall picture has room to look further down into the week
     const pitch = SHOT.pitch + (SHOT.steep - SHOT.pitch) * tall;

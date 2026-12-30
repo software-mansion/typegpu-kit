@@ -11,7 +11,9 @@ import { COUNT, DUCK, LIP, PAGE, SPOUT, STAR, SYNC } from './week.ts';
 const HEAVE = 9;
 const FALL = 11;
 /** Out of every picture, a tall one's too. */
-const LOWEST = -11;
+export const LOWEST = -11;
+/** Under the tray's floor, where what dives is gone. */
+const UNDER = -0.7;
 /** How far a block leans before it is over the edge. */
 const STEEPEST = 0.24;
 /** How fast the water over the lip takes along what lies on it, and lifts it there. */
@@ -38,7 +40,7 @@ const AROUND = 1.5;
 /** How next week lands: from how high, and how fast. */
 const LANDING = { height: 3.4, speed: 5 };
 /** How the sync leaves the spout when it can hold no more. */
-const CORK = { up: 4.8, out: 2.6, aside: 0.5, spin: 1.3 };
+const CORK = { up: 6.4, out: 1.8, aside: 0.4, spin: 2 };
 /** How far the lip sinks to let the sync go. */
 const GIVES = 0.35;
 /** How far beside the spout the sync still jams in it. */
@@ -62,9 +64,10 @@ const underneath = (it: d.InferGPU<typeof Body>, half: d.v2f, open: number) => {
 
 /** Moves the meetings through the water: it lifts, carries, turns and leans them. */
 export function createFloating(root: TgpuRoot, meetings: Meetings, water: Water) {
-  const { bodies: body, plans, orders, hand: held, cued, comeback: quacks } = meetings;
+  const { bodies: body, plans, orders, hand: held, cued, comeback } = meetings;
 
-  const settleLeave = (i: number) => {
+  /** Springs a block back into shape, and keeps its facing with its yaw. */
+  const settleShape = (i: number) => {
     'use gpu';
     const it = body.$[i];
     it.squash += it.squashing * TICK;
@@ -145,6 +148,7 @@ export function createFloating(root: TgpuRoot, meetings: Meetings, water: Water)
     const cue = cued.$;
     const me = d.i32(i);
     const open = water.weather.$.open;
+    // The same each time, so that the first lift goes as rehearsed
     randf.seed2(d.vec2f(d.f32(i) + 0.3, 1.7));
     const chance = d.vec3f(randf.sample(), randf.sample(), randf.sample()) * 2 - 1;
 
@@ -168,13 +172,13 @@ export function createFloating(root: TgpuRoot, meetings: Meetings, water: Water)
         it.life = HERE;
         it.wait = -1;
         if (i === DUCK) {
-          quacks.$ = 0;
+          comeback.$ = 0;
         }
       }
     }
     if (cue === 2 && i === DUCK) {
       // Up from the bottom of the lake, like a bath toy let go
-      quacks.$ = 1;
+      comeback.$ = 1;
       // Where nothing floats over it
       let spot = d.vec2f(SURFACES.$[0]!);
       let widest = d.f32(0);
@@ -227,10 +231,11 @@ export function createFloating(root: TgpuRoot, meetings: Meetings, water: Water)
       it.at += it.velocity * TICK;
       it.lean += it.leaning * TICK;
       it.yaw += it.spin * TICK;
-      if (it.at.y < LOWEST) {
+      const dived = it.at.y < UNDER && it.at.z < LIP.from;
+      if (dived || it.at.y < LOWEST) {
         it.life = GONE;
       }
-      settleLeave(i);
+      settleShape(i);
       return;
     }
     if (it.life === GONE) {
@@ -287,7 +292,10 @@ export function createFloating(root: TgpuRoot, meetings: Meetings, water: Water)
       const slides = std.step(LIP.from + 0.02, it.at.z + plan.half.y) * felt.wet;
       const wetness = std.max(std.saturate(deep / 0.1), slides) * d.f32(it.free);
       it.velocity.y += (falls - it.velocity.y * 3.2 * wetness) * TICK;
-      const along = std.max(felt.along, d.vec2f(-99, slides * WEIR.speed - (1 - slides) * 99));
+      let along = d.vec2f(felt.along);
+      if (slides > 0) {
+        along.y = std.max(along.y, WEIR.speed);
+      }
       const carried = (along - it.velocity.xz) * CARRY - felt.slope * 5;
       it.velocity.x += carried.x * wetness * TICK;
       it.velocity.z += carried.y * wetness * TICK;
@@ -350,7 +358,7 @@ export function createFloating(root: TgpuRoot, meetings: Meetings, water: Water)
       it.life = FALLING;
       it.velocity.z = std.max(it.velocity.z, 0.9);
     }
-    settleLeave(i);
+    settleShape(i);
   });
 
   const moving = root.createComputePipeline({ compute: move });
