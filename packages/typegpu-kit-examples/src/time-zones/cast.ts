@@ -1,0 +1,214 @@
+// The nine colleagues, west to east: where each lives, which way the window faces, and what the
+// day holds hour by hour. Reads no GPU
+
+/** What a colleague is up to, each a pose in `acting.ts`. */
+export type Act = 'asleep' | 'yawn' | 'coffee' | 'work' | 'shades' | 'party' | 'dog' | 'free';
+
+/** From this local hour on, until the next line. */
+type Line = readonly [from: number, act: Act, says: string];
+
+export interface Colleague {
+  readonly city: string;
+  /** Degrees north and east. */
+  readonly place: readonly [north: number, east: number];
+  /** Hours ahead of UTC in winter and in summer, by the northern months. */
+  readonly offset: readonly [january: number, june: number];
+  /** The bearing the window faces, in degrees clockwise from north. */
+  readonly faces: number;
+  /** Linear-light colours are made from these. */
+  readonly skin: string;
+  readonly shirt: string;
+  readonly hair: string;
+  /** Of the nightcap, the mug and the lamp. */
+  readonly trim: string;
+  readonly day: readonly Line[];
+}
+
+export const CAST: readonly Colleague[] = [
+  {
+    city: 'Honolulu',
+    place: [21.31, -157.86],
+    offset: [-10, -10],
+    faces: 282,
+    skin: '#c98a5e',
+    shirt: '#ff6f59',
+    hair: '#2b1d1a',
+    trim: '#1fa7a0',
+    day: [
+      [0, 'asleep', 'fast asleep'],
+      [6, 'yawn', 'not before the surf'],
+      [8, 'coffee', 'first coffee'],
+      [10, 'work', 'free'],
+      [17, 'party', 'gone to the beach'],
+      [22, 'asleep', 'fast asleep'],
+    ],
+  },
+  {
+    city: 'New York',
+    place: [40.71, -74.01],
+    offset: [-5, -4],
+    faces: 88,
+    skin: '#f0c3a0',
+    shirt: '#3056d3',
+    hair: '#8c3b1f',
+    trim: '#ffc531',
+    day: [
+      [0, 'asleep', 'asleep at the desk'],
+      [6, 'yawn', 'five more minutes'],
+      [7.5, 'coffee', 'third coffee'],
+      [10, 'work', 'free'],
+      [18, 'coffee', 'ninth coffee'],
+      [20, 'yawn', 'fading'],
+      [22.5, 'asleep', 'asleep at the desk'],
+    ],
+  },
+  {
+    city: 'Rio',
+    place: [-22.91, -43.17],
+    offset: [-3, -3],
+    faces: 62,
+    skin: '#8d5a3b',
+    shirt: '#ffd23f',
+    hair: '#1d1413',
+    trim: '#ee4266',
+    day: [
+      [0, 'party', 'it is Friday'],
+      [2, 'asleep', 'asleep, still in shoes'],
+      [7.5, 'yawn', 'never again'],
+      [9, 'work', 'free'],
+      [17, 'party', 'it is Friday'],
+    ],
+  },
+  {
+    city: 'Lisbon',
+    place: [38.72, -9.14],
+    offset: [0, 1],
+    faces: 285,
+    skin: '#e8b48c',
+    shirt: '#f4efe4',
+    hair: '#4a2c20',
+    trim: '#2f6fed',
+    day: [
+      [0, 'asleep', 'fast asleep'],
+      [7, 'yawn', 'one eye open'],
+      [8.5, 'coffee', 'second coffee'],
+      [10, 'work', 'free'],
+      [19, 'yawn', 'done for today'],
+      [22, 'asleep', 'fast asleep'],
+    ],
+  },
+  {
+    city: 'Svalbard',
+    place: [78.22, 15.65],
+    offset: [1, 2],
+    faces: 0,
+    skin: '#f6d2ba',
+    shirt: '#e4572e',
+    hair: '#e9b44c',
+    trim: '#5b8e7d',
+    day: [
+      [0, 'shades', 'what is night?'],
+      [4, 'asleep', 'asleep in broad day'],
+      [10, 'yawn', 'what day is it?'],
+      [11.5, 'work', 'free'],
+      [20, 'shades', 'still sunny'],
+    ],
+  },
+  {
+    city: 'Nairobi',
+    place: [-1.29, 36.82],
+    offset: [3, 3],
+    faces: 292,
+    skin: '#6b4230',
+    shirt: '#17a398',
+    hair: '#171212',
+    trim: '#ff9f1c',
+    day: [
+      [0, 'asleep', 'fast asleep'],
+      [6, 'yawn', 'up with the birds'],
+      [7.5, 'work', 'free'],
+      [13, 'dog', 'the dog is free'],
+      [18, 'yawn', 'the dog is tired'],
+      [21, 'asleep', 'fast asleep'],
+    ],
+  },
+  {
+    city: 'Kathmandu',
+    place: [27.72, 85.32],
+    offset: [5.75, 5.75],
+    faces: 50,
+    skin: '#c68f66',
+    shirt: '#a4243b',
+    hair: '#201718',
+    trim: '#f6ae2d',
+    day: [
+      [0, 'asleep', 'fast asleep'],
+      [5, 'yawn', 'sunrise yoga'],
+      [6.5, 'coffee', 'butter tea'],
+      [9, 'work', 'free'],
+      [18, 'yawn', '15 minutes off'],
+      [20.5, 'asleep', 'fast asleep'],
+    ],
+  },
+  {
+    city: 'Tokyo',
+    place: [35.68, 139.69],
+    offset: [9, 9],
+    faces: 278,
+    skin: '#f2cba6',
+    shirt: '#6c4ab6',
+    hair: '#15151c',
+    trim: '#f25f5c',
+    day: [
+      [0, 'asleep', 'on the keyboard'],
+      [7, 'yawn', 'one more dream'],
+      [8.5, 'work', 'free'],
+      [19, 'coffee', 'last train missed'],
+      [21.5, 'yawn', 'typing with one eye'],
+      [23, 'asleep', 'on the keyboard'],
+    ],
+  },
+  {
+    city: 'Auckland',
+    place: [-36.85, 174.76],
+    offset: [13, 12],
+    faces: 32,
+    skin: '#d9a066',
+    shirt: '#2e4057',
+    hair: '#5c4033',
+    trim: '#66d7d1',
+    day: [
+      [0, 'asleep', 'fast asleep'],
+      [6.5, 'yawn', 'too early'],
+      [8, 'coffee', 'flat white'],
+      [9.5, 'work', 'free'],
+      [17, 'party', 'the weekend is on'],
+      [22.5, 'asleep', 'it is Saturday there'],
+    ],
+  },
+];
+
+/** Whether someone doing this can take the call. */
+export const joins = (act: Act): boolean =>
+  act === 'work' || act === 'coffee' || act === 'shades' || act === 'dog' || act === 'free';
+
+/** The local time in hours, from 0 to 24, at an hour UTC on a day of the year. */
+export function localHour(who: Colleague, hour: number, day: number): number {
+  // Clocks change around the equinoxes, close enough for a meeting nobody will attend
+  const summer = day > 87 && day < 298;
+  return (((hour + who.offset[summer ? 1 : 0]) % 24) + 24) % 24;
+}
+
+/** What a colleague is doing at a local hour, and what the caption says. */
+export function doing(who: Colleague, local: number): Line {
+  let now = who.day[0]!;
+  for (const line of who.day) if (local >= line[0]) now = line;
+  return now;
+}
+
+/** `13:45` of 13.75 hours. */
+export function clockFace(hours: number): string {
+  const minutes = Math.floor((((hours % 24) + 24) % 24) * 60 + 0.01);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${two(Math.floor(minutes / 60))}:${two(minutes % 60)}`;
+}

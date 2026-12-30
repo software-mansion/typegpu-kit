@@ -1,0 +1,153 @@
+// The paper the windows hang on: the calendar, whose nine rows are each city's sky over the day and
+// swell where its colleague can join, the playhead through them, and the button
+
+import { linearToSrgb } from '@typegpu/color';
+import { passes, tone, type Scope } from '@typegpu/kit';
+import { sdLine, sdRoundedBox2d } from '@typegpu/sdf';
+import { d, std } from 'typegpu';
+import { sunOver } from './sun.ts';
+import type { Tables } from './tables.ts';
+import { COUNT, exposureOf } from './window.ts';
+
+export const INK = d.vec3f(0.114, 0.106, 0.137);
+const YES = d.vec3f(1, 0.77, 0.19);
+const DONE = d.vec3f(0.07, 0.6, 0.42);
+/** Slots a day is divided in, for time zones a quarter of an hour apart. */
+export const SLOTS = 96;
+
+const Row = d.struct({
+  /** Degrees north and east, and the hour UTC its playhead is at. */
+  place: d.vec2f,
+  hour: d.f32,
+  /** Bits for the quarters of a day when the colleague can join, 32 a word. */
+  free: d.vec3u,
+});
+
+export const Page = d.struct({
+  /** Middles and half sizes in pixels. */
+  bar: d.vec4f,
+  button: d.vec4f,
+  /** The sun's declination, and the hours it runs ahead. */
+  season: d.vec2f,
+  scale: d.f32,
+  /** 1 while the button is down, and once everyone is happy. */
+  pressed: d.f32,
+  done: d.f32,
+  rows: d.arrayOf(Row, COUNT),
+});
+
+export function createPage(root: Scope, tables: Tables) {
+  const page = root.createUniform(Page);
+  const Vertex = d.struct({ position: d.vec4f, at: d.vec2f });
+
+  /** A quad over a box with `room` pixels to spare. */
+  const cornerOf = (box: d.v4f, room: number, vertex: number) => {
+    'use gpu';
+    const corner = d.vec2f(d.f32(vertex & 1), d.f32(vertex >>> 1)) * 2 - 1;
+    const at = corner * (box.zw + room);
+    const uv = (box.xy + at) / passes.viewport.$.size;
+    return Vertex({ position: d.vec4f(uv.x * 2 - 1, 1 - uv.y * 2, 0, 1), at });
+  };
+
+  const blend: GPUBlendState = {
+    color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
+    alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
+  };
+
+  /** Where a row's playhead is, in pixels from the calendar's middle. */
+  const headAt = (index: number) => {
+    'use gpu';
+    const bar = page.$.bar;
+    return d.vec2f(
+      (page.$.rows[index].hour / 24) * 2 * bar.z - bar.z,
+      ((d.f32(index) + 0.5) / COUNT) * 2 * bar.w - bar.w,
+    );
+  };
+
+  const calendar = passes.drawing({
+    label: 'calendar',
+    Vertex,
+    draw: (pass) => pass.draw(4),
+    primitive: { topology: 'triangle-strip' },
+    blend,
+    at: (vertexIndex) => {
+      'use gpu';
+      return cornerOf(page.$.bar, 16 * page.$.scale, vertexIndex);
+    },
+    pixelOf: ({ at, position }) => {
+      'use gpu';
+      const bar = page.$.bar;
+      const scale = page.$.scale;
+      const pitch = (bar.w * 2) / COUNT;
+      const line = std.clamp(std.floor((at.y + bar.w) / pitch), 0, COUNT - 1);
+      const index = d.u32(line);
+      const own = page.$.rows[index];
+      const share = std.saturate((at.x + bar.z) / (2 * bar.z));
+
+      // The sky low over the roofs, a little to the side of the sun
+      const sun = sunOver(own.place, share * 24, page.$.season);
+      const light = tables.daylightAt(sun.x);
+      const sky = tables.skyAt(5, 38, sun.x) * exposureOf(light.mean) * 1.15;
+
+      // Tall where the colleague can join, a thread where not
+      const slotAt = share * SLOTS;
+      const slot = d.u32(std.min(slotAt, SLOTS - 1));
+      const free = (own.free[std.intdiv(slot, 32)] >>> (slot % 32)) & 1;
+      const high = std.select(pitch * 0.17, pitch * 0.45, free === 1);
+      const y = at.y + bar.w - (line + 0.5) * pitch;
+      const band = std.max(std.abs(y) - high, std.abs(at.x) - bar.z);
+      let alpha = std.saturate(0.5 - band);
+      let color = linearToSrgb(tone.neutral(sky));
+
+      // One playhead, a string that comes apart when everyone may choose
+      let string = d.f32(1e3);
+      let bead = d.f32(1e3);
+      for (let i = d.u32(0); i < COUNT; i++) {
+        const here = headAt(i);
+        bead = std.min(bead, std.length(at - here) - std.mix(0, 5.5, page.$.done) * scale);
+        if (i + 1 < COUNT) {
+          string = std.min(string, sdLine(at, here, headAt(i + 1)));
+        }
+      }
+      const first = headAt(0);
+      const last = headAt(COUNT - 1);
+      const reach = 5 * scale;
+      string = std.min(string, sdLine(at, first, d.vec2f(first.x, -bar.w - reach)));
+      string = std.min(string, sdLine(at, last, d.vec2f(last.x, bar.w + reach)));
+      const knob = std.length(at - d.vec2f(first.x, -bar.w - reach)) - 7.5 * scale;
+      const core = std.min(std.min(string - 1.6 * scale, bead), knob);
+      const halo = std.saturate(0.5 - (core - 2 * scale));
+      color = std.mix(color, d.vec3f(0.957, 0.937, 0.894), halo);
+      alpha = std.max(alpha, halo * std.saturate(0.5 - band));
+      const solid = std.saturate(0.5 - core);
+      color = std.mix(color, std.mix(INK, DONE, page.$.done), solid);
+      alpha = std.max(alpha, solid);
+      return d.vec4f(tone.dither(color, position.xy, 1) * alpha, alpha);
+    },
+  });
+
+  const button = passes.drawing({
+    label: 'button',
+    Vertex,
+    draw: (pass) => pass.draw(4),
+    primitive: { topology: 'triangle-strip' },
+    blend,
+    at: (vertexIndex) => {
+      'use gpu';
+      return cornerOf(page.$.button, 10 * page.$.scale, vertexIndex);
+    },
+    pixelOf: ({ at }) => {
+      'use gpu';
+      const box = page.$.button;
+      const sunk = page.$.pressed * 4 * page.$.scale;
+      const base = sdRoundedBox2d(at - d.vec2f(0, 4 * page.$.scale), box.zw, box.w);
+      const top = sdRoundedBox2d(at - d.vec2f(0, sunk), box.zw, box.w);
+      const face = std.mix(YES, DONE, page.$.done);
+      const cover = std.saturate(0.5 - top);
+      const alpha = std.max(cover, std.saturate(0.5 - base));
+      return d.vec4f(std.mix(INK, face, cover) * alpha, alpha);
+    },
+  });
+
+  return { page, calendar, button };
+}

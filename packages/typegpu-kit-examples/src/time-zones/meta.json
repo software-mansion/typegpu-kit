@@ -1,0 +1,10 @@
+{
+  "title": "Time zones",
+  "category": "worlds",
+  "rarity": "epic",
+  "description": "PLACEHOLDER",
+  "line": "Find a time that works for everyone, under nine real skies.",
+  "order": 146,
+  "hint": "drag to change the hour · tap someone to wake them",
+  "poster": { "seconds": 2 }
+}

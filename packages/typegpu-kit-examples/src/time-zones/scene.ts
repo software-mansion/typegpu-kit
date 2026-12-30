@@ -1,0 +1,258 @@
+import { srgbToLinear, hexToRgb } from '@typegpu/color';
+import {
+  clock,
+  passes,
+  post,
+  targets,
+  type Baked,
+  type Frame,
+  type Scope,
+  type Surface,
+} from '@typegpu/kit';
+import { d } from 'typegpu';
+import type { Pointing } from '../contract.ts';
+import type { Settings } from '../settings.ts';
+import { createActing, type Role } from './acting.ts';
+import { CAST, clockFace, doing, joins, localHour } from './cast.ts';
+import { createLabels } from './labels.ts';
+import { createPage, SLOTS } from './page.ts';
+import { createShow } from './show.ts';
+import { stageOf, type Stage } from './stage.ts';
+import { seasonOf, sunOver } from './sun.ts';
+import { createTables } from './tables.ts';
+import { COUNT, createWindows, Panes } from './window.ts';
+
+const PAPER = [0.957, 0.937, 0.894, 1] as const;
+const INK = [0.114, 0.106, 0.137] as const;
+const DONE = [0.07, 0.6, 0.42] as const;
+const NOTES = ['nobody', 'one of you', 'two of you', 'not even half', 'not even half', 'a bare majority', 'still no', 'so close'];
+
+export interface SceneOptions {
+  readonly font: Baked;
+}
+
+/** The bearing from where a window faces to the sun, from -180 to 180 degrees. */
+const turnTo = (bearing: number, faces: number) =>
+  ((((bearing - faces) % 360) + 540) % 360) - 180;
+
+/** A meeting scheduler whose nine colleagues sit in front of their own real skies. */
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
+  const values = { day: 170, haze: 1, pace: 1 };
+  const haze = root.createUniform(d.f32, values.haze);
+  const seconds = root.createUniform(d.f32);
+  const tables = createTables(root, haze);
+  const acting = createActing(root);
+  const panes = root.createBuffer(Panes).$usage('uniform');
+  const linear = (hex: string) => srgbToLinear(hexToRgb(hex));
+  const windows = createWindows(root, {
+    tables,
+    panes,
+    poses: acting.poses,
+    seconds,
+    looks: CAST.map(({ skin, shirt, hair, trim }) => ({
+      skin: linear(skin),
+      shirt: linear(shirt),
+      hair: linear(hair),
+      trim: linear(trim),
+    })),
+  });
+  const { page, calendar, button } = createPage(root, tables);
+  const labels = createLabels(root, options.font);
+
+  const screen = targets.create(root, surface, { flat: { format: 'rgba8unorm', sampled: true } });
+  const wall = passes.create(root, { color: screen.flat, clearColor: PAPER });
+  wall.add(windows, calendar, button);
+  const smooth = post.fxaa(root, { format: surface.format, source: screen.flat });
+  const words = passes.create(root, { color: surface });
+  words.add(labels.drawing);
+  await root.compile();
+
+  const places = CAST.map(({ place: [north, east] }) => d.vec2f(north, east));
+  let season = seasonOf(values.day);
+  let sunny = d.vec2f(season.declination, season.ahead);
+  let stale = true;
+
+  /** Each city's hour UTC when the sun hangs low in its own window. */
+  const golden = () =>
+    CAST.map(({ faces }, i) => {
+      let best = 12;
+      let least = Infinity;
+      for (let hour = 0; hour < 24; hour += 1 / 12) {
+        const sun = sunOver(places[i]!, hour, sunny);
+        const cost = Math.abs(sun.x - 5) + Math.max(0, Math.abs(turnTo(sun.y, faces)) - 28);
+        if (cost < least) [best, least] = [hour, cost];
+      }
+      return best;
+    });
+  const show = createShow(golden());
+
+  /** The quarters of the day each colleague can join, as bits. */
+  const freeOf = (i: number) => {
+    const bits = [0, 0, 0];
+    for (let slot = 0; slot < SLOTS; slot++) {
+      const local = localHour(CAST[i]!, (slot + 0.5) / 4, values.day);
+      if (joins(doing(CAST[i]!, local)[1])) bits[slot >> 5]! |= 1 << (slot & 31);
+    }
+    return d.vec3u(bits[0]! >>> 0, bits[1]! >>> 0, bits[2]! >>> 0);
+  };
+  let free = CAST.map((_, i) => freeOf(i));
+
+  const roles: Role[] = CAST.map(() => ({ act: 'work', night: 0 }));
+  const joined = new Float32Array(COUNT);
+  const partying = new Float32Array(COUNT);
+  const snoring = new Float32Array(COUNT);
+  const bounce = clock.spring({ stiffness: 260, damping: 15, value: 1 });
+  let counted = -1;
+  let stage: Stage = stageOf(surface.width, surface.height);
+  const inside = (box: Stage['bar'], x: number, y: number, room: number) =>
+    x > box.x - room && x < box.x + box.width + room && y > box.y - room && y < box.y + box.height + room;
+
+  const settings: Settings<typeof values> = {
+    values,
+    knobs: {
+      day: { label: 'day of the year', min: 1, max: 365, step: 1 },
+      haze: { min: 0.2, max: 6, step: 0.1 },
+      pace: { label: 'idle pace', min: 0, max: 2, step: 0.05 },
+    },
+    write(key) {
+      if (key === 'haze' || !key) {
+        haze.write(values.haze);
+        stale = true;
+      }
+      if (key === 'day' || !key) {
+        season = seasonOf(values.day);
+        sunny = d.vec2f(season.declination, season.ahead);
+        free = CAST.map((_, i) => freeOf(i));
+        show.golden = golden();
+      }
+    },
+    actions: { 'make it an email': () => show.send() },
+  };
+
+  let from = 0;
+  let onBar = false;
+  const pointing: Pointing = {
+    press(x, y) {
+      const px = x * surface.width;
+      const py = y * surface.height;
+      if (inside(stage.button, px, py, 8 * stage.scale)) return show.send();
+      if (inside(stage.bar, px, py, 16 * stage.scale)) {
+        return show.seek(((px - stage.bar.x) / stage.bar.width) * 24, true);
+      }
+      const hit = stage.panes.findIndex((pane) => inside(pane, px, py, 0));
+      if (hit >= 0) show.poke(hit);
+    },
+    drag(x, y, start) {
+      const px = x * surface.width;
+      if (start) {
+        onBar = inside(stage.bar, px, y * surface.height, 24 * stage.scale);
+        from = px;
+        show.hold();
+      }
+      if (onBar) show.seek(((px - stage.bar.x) / stage.bar.width) * 24, false);
+      else show.nudge(((px - from) / stage.bar.width) * 24);
+      from = px;
+    },
+    end: () => show.release(),
+  };
+
+  return {
+    settings,
+    pointing,
+
+    frame(frame: Frame) {
+      const { width, height } = surface;
+      const { dt } = frame;
+      stage = stageOf(width, height);
+      seconds.write(frame.time);
+      show.update(dt, values.pace);
+
+      let count = 0;
+      const soft = clock.ease(dt, 14);
+      const each = CAST.map((who, i) => {
+        const hour = show.hourOf(i);
+        const local = localHour(who, hour, values.day);
+        const [, planned, saying] = doing(who, local);
+        const mailed = show.mailed(i);
+        const act = show.actOf(i, planned);
+        const sun = sunOver(places[i]!, hour, sunny);
+        const joining = mailed || joins(planned);
+        if (joining) count++;
+        roles[i] = { act, night: Math.min(1, Math.max(0, (3 - sun.x) / 8)) };
+        joined[i]! += ((joining ? 1 : 0) - joined[i]!) * soft;
+        partying[i]! += ((act === 'party' ? 1 : 0) - partying[i]!) * soft;
+        snoring[i]! += ((act === 'asleep' ? 1 : 0) - snoring[i]!) * soft;
+        return {
+          time: clockFace(local),
+          says: mailed ? (planned === 'dog' ? 'good dog' : 'will reply later') : saying,
+          joins: joined[i]!,
+          hour,
+          sun: d.vec2f(sun.x, turnTo(sun.y, who.faces)),
+        };
+      });
+      acting.update(roles, frame.time, dt);
+      panes.write(
+        stage.panes.map((pane, i) => ({
+          rect: d.vec4f(
+            pane.x + pane.width / 2,
+            pane.y + pane.height / 2,
+            pane.width / 2,
+            pane.height / 2,
+          ),
+          sun: each[i]!.sun,
+          unit: pane.unit,
+          joins: joined[i]!,
+          party: partying[i]!,
+          asleep: snoring[i]!,
+          side: pane.side,
+          plate: stage.plate,
+        })),
+      );
+      const middle = ({ x, y, width: w, height: h }: Stage['bar']) =>
+        d.vec4f(x + w / 2, y + h / 2, w / 2, h / 2);
+      page.write({
+        bar: middle(stage.bar),
+        button: middle(stage.button),
+        season: sunny,
+        scale: stage.scale,
+        pressed: show.pressed,
+        done: show.done,
+        rows: each.map(({ hour }, i) => ({
+          place: places[i]!,
+          hour: hour === 24 ? 24 : ((hour % 24) + 24) % 24,
+          free: free[i]!,
+        })),
+      });
+
+      if (count !== counted) {
+        if (counted >= 0) bounce.velocity = count === COUNT ? 9 : 3;
+        counted = count;
+      }
+      bounce.step(1, dt);
+      const happy = count === COUNT;
+      const hour = show.hour;
+      labels.update(stage, {
+        title: happy ? 'This could have been an email' : 'Find a time that works for everyone',
+        count: String(count),
+        note: happy ? 'Everyone answers at their own golden hour.' : `${clockFace(hour)} UTC works for ${count}. ${NOTES[count]}`,
+        button: happy ? 'Sent' : 'Make it an email',
+        clock: happy ? '' : clockFace(hour),
+        each,
+        bounce: bounce.value,
+        tint: happy ? DONE : INK,
+        head: hour / 24,
+        pressed: show.pressed,
+      });
+
+      if (stale) {
+        const pass = frame.encoder.beginComputePass({ label: 'air' });
+        tables.bake(pass);
+        pass.end();
+        stale = false;
+      }
+      wall.record(frame);
+      smooth.record(frame.encoder, surface.view(frame));
+      words.record(frame, { clear: false });
+    },
+  };
+}
