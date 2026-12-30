@@ -75,11 +75,11 @@ export const SCORE: readonly Syllable[] = [
 ];
 
 export const WORDS = {
-  hi: { text: 'hi love', at: 0.075, tall: 0.4, high: 0.64, said: 0.02 },
+  hi: { text: 'hi love', at: 0.062, tall: 0.37, high: 0.64, said: 0.02 },
   erm: { text: 'erm', at: 0.2, tall: 0.2, high: 0.3, said: 0.155 },
-  linda: { text: 'so LINDA', at: 0.292, tall: 0.3, high: 0.62, said: 0.24 },
-  laugh: { text: 'hahaha', at: 0.43, tall: 0.22, high: 0.22, said: 0.43 },
-  anyway: { text: 'ANYWAY', at: 0.55, tall: 0.43, high: 0.56, said: 0.7 },
+  linda: { text: 'so LINDA', at: 0.31, tall: 0.3, high: 0.7, said: 0.24 },
+  laugh: { text: 'hahaha', at: 0.4, tall: 0.21, high: 0.17, said: 0.43 },
+  anyway: { text: 'ANYWAY', at: 0.553, tall: 0.45, high: 0.54, said: 0.7 },
   seven: { text: 'seven.', at: 0.94, tall: 0.44, high: 0.5, said: 0.925 },
 } as const satisfies Record<string, Word>;
 

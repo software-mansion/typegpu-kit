@@ -106,7 +106,7 @@ export function createCloud(root: TgpuRoot, options: { light: Light; block: Bloc
           let here = light.sun.$.color * (lit * 0.36) + dark * 0.62;
           here +=
             d.vec3f(1.6, 1.75, 2.4) *
-            (storm.$.flash * std.exp(-std.length(p + d.vec3f(0.1, 0.12, 0)) * 4) * 1.1);
+            (storm.$.flash * std.exp(-std.length(p + d.vec3f(0.1, 0.12, 0)) * 4) * 0.55);
           const kept = std.exp(-density * step * 17);
           color += here * (through * (1 - kept));
           through *= kept;

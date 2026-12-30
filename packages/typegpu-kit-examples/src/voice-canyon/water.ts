@@ -19,6 +19,8 @@ export const Weather = d.struct({
   dropAt: d.vec2f,
   drop: d.f32,
   gravity: d.f32,
+  /** How much of the water is whipped white, as a flash flood comes through. */
+  white: d.f32,
   /** Depth the dry ground drinks a second. */
   thirst: d.f32,
   time: d.f32,
@@ -129,7 +131,12 @@ export function createWater(root: TgpuRoot, relief: Relief) {
     // A pool as deep as this is fed from upstream, so a cloudburst heaps up no hill of water
     const fed = 1 - std.smoothstep(0.08, 0.2, held);
     const next =
-      held + (weather.$.rain * rained * fed + weather.$.spring * sprung + landing - drunk) * STEP;
+      held +
+      (weather.$.rain * rained * fed +
+        weather.$.spring * sprung * (1 - std.smoothstep(0.18, 0.34, held)) +
+        landing -
+        drunk) *
+        STEP;
     // Water at the bubble's edge falls off it
     depth.$[index] = std.select(d.f32(0), std.max(next, 0), bubble(p) < -CELL);
   });
@@ -194,7 +201,10 @@ export function createWater(root: TgpuRoot, relief: Relief) {
             3,
         );
         const made =
-          (falling * 9 + meeting * 5 + std.smoothstep(1.6, 3.4, speed) * 1.6) *
+          (falling * 9 +
+            meeting * 5 +
+            std.smoothstep(1.6, 3.4, speed) * 1.6 +
+            std.smoothstep(0.5, 1.6, speed) * weather.$.white * 7) *
           std.smoothstep(0.008, 0.03, held);
         let foam = carried.x + (made * (1 - carried.x) - carried.x * 1.5) * dt;
         foam = std.select(d.f32(0), std.saturate(foam), held > 0.0015);

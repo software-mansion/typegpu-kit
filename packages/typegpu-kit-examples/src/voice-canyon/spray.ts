@@ -8,16 +8,19 @@ import type { Light } from './light.ts';
 import type { Rock } from './rock.ts';
 import type { Water } from './water.ts';
 
-const TRIES = 192;
+/** Puffs tried a second, and the most tried in a frame. */
+export const TRIES = 11_520;
+const MOST = 512;
 const CAPACITY = 2048;
 /** The rainbow's radius, the width of one of its bands, and how bright it stands. */
-const BOW = { radius: 1.12, band: 0.045, strength: 0.4 };
+const BOW = { radius: 1.12, band: 0.045, strength: 0.27 };
 
 const Fall = d.struct({ x: d.f32, drop: d.f32 });
 const Air = d.struct({
   time: d.f32,
-  /** How readily the falls throw spray this frame. */
+  /** How readily the falls throw spray, and how many puffs this frame tries. */
   amount: d.f32,
+  tries: d.f32,
   /** The middle of the rainbow's circle, and how much of the bow shows. */
   bowAt: d.vec3f,
   bow: d.f32,
@@ -93,6 +96,9 @@ export function createSpray(
       in: { gid: d.builtin.globalInvocationId },
     })(function throwSpray({ gid }) {
       'use gpu';
+      if (d.f32(gid.x) >= air.$.tries) {
+        return;
+      }
       randf.seed2(d.vec2f(d.f32(gid.x), air.$.time));
       const fall = falls.$[gid.x % FALLS.length];
       const p = d.vec2f(fall.x + randf.normal(0.06, 0.12), (randf.sample() - 0.5) * SIZE.z);
@@ -128,7 +134,7 @@ export function createSpray(
     bow,
     /** Throws spray where the falls run; `spawn` it, step and compact it as any particles. */
     record(pass: TgpuComputePass) {
-      throwing.with(pass).dispatchWorkgroups(Math.ceil(TRIES / 64));
+      throwing.with(pass).dispatchWorkgroups(MOST / 64);
     },
   };
 }

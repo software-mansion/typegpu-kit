@@ -107,8 +107,8 @@ export function createRelief(root: TgpuRoot) {
     const bed = down.bed + rough * 0.018 + std.smoothstep(-0.16, 0, bank) * 0.05 + fine * 0.006;
 
     // Behind the river the bars stand as high as they are loud; the gaps are side slots
-    const top = PLATEAU - 0.06 + 1.62 * tall + rough * 0.05;
-    const slot = std.mix(down.lip + 0.16, PLATEAU - 0.1 + 1.62 * gap, 0.52);
+    const top = PLATEAU - 0.06 + 1.45 * tall + rough * 0.05;
+    const slot = std.mix(down.lip + 0.16, PLATEAU - 0.1 + 1.45 * gap, 0.52);
     let wall = std.mix(slot, top, pillar);
     const back = 0.24 + 1.12 * tall + rough * 0.09;
     const behind = std.smoothstep(-0.02, 0.24, back + p.y);

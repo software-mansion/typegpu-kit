@@ -25,7 +25,7 @@ import { createRelief } from './relief.ts';
 import { createRiver } from './river.ts';
 import { createRock } from './rock.ts';
 import { cloudAt, createShow, shotAt, smooth } from './show.ts';
-import { createSpray } from './spray.ts';
+import { createSpray, TRIES } from './spray.ts';
 import { BOTTOM, createThread, pastAt, SLIDE } from './thread.ts';
 import { loudnessAt, stamp } from './voice.ts';
 import { createWater, STEP } from './water.ts';
@@ -33,9 +33,13 @@ import { createWater, STEP } from './water.ts';
 const HDR = 'rgba16float';
 const DEPTH = 'depth24plus';
 const SAMPLES = 4;
+/** Water steps a frame at most: a slower device tells the whole story slower. */
+const STEPS = 20;
 const FOV = 0.42;
-/** Half the width of the chat, seen straight on: at least the bubbles, wider on wide screens. */
-const FLAT_HALF = { tall: 5.35, wide: 6.9 };
+/** Half the width of the chat seen straight on, at least, and half its height on a wide screen. */
+const FLAT_HALF = { x: 5.35, z: 4.22 };
+/** How far a stroke moves, as a share of the view, before it is more than a tap. */
+const SLOP = 0.012;
 /** Heights at which the pointer meets the open canyon: the river, the marks, and the cloud. */
 const TOUCH = { river: 1.9, marks: PLATEAU, cloud: 4.4 };
 
@@ -65,7 +69,7 @@ export interface SceneOptions {
 export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const values = { speed: 1, rain: 1, sun: 33, sound: true };
   const show = createShow();
-  const sim = clock.fixedStep({ step: STEP, maxSteps: 16 });
+  const sim = clock.fixedStep({ step: STEP, maxSteps: STEPS });
 
   const screen = targets.create(root, surface, {
     color: { format: HDR, samples: SAMPLES, transient: true },
@@ -169,21 +173,34 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const t = (height * show.open - ray.origin[1]!) / ray.direction[1]!;
     return [ray.origin[0]! + ray.direction[0]! * t, ray.origin[2]! + ray.direction[2]! * t];
   };
-  /** The height a drag holds on to: the cloud's, where it began on the cloud. */
-  let held = TOUCH.river;
+  /** Whether a point is on the storm, wherever the canyon stands under it. */
+  const onStorm = (x: number, y: number) => {
+    const [atX, atZ] = touch(x, y, TOUCH.cloud);
+    const [headX, , headZ] = cloudAt(show.share, 0);
+    return show.open > 0.5 && Math.abs(atX - headX) < 1.2 && Math.abs(atZ - headZ) < 0.9;
+  };
+  /**
+   * A stroke: where it began, whether it holds the cloud, and how far from the cloud's middle.
+   * It scrubs once it has moved, as every tap begins as a stroke too.
+   */
+  const stroke = { x: 0, y: 0, storm: false, off: 0, moved: false };
   const pointing: Pointing = {
     press(x, y) {
       audio.wake();
-      const cloudy = touch(x, y, TOUCH.cloud);
-      const [headX, , headZ] = cloudAt(show.share, 0);
-      const onCloud = Math.abs(cloudy[0] - headX) < 1.2 && Math.abs(cloudy[1] - headZ) < 0.9;
-      held = onCloud && show.open > 0.5 ? TOUCH.cloud : TOUCH.river;
-      if (held === TOUCH.cloud) return show.drag(cloudy[0]);
-      show.press(touch(x, y, TOUCH.marks), touch(x, y, TOUCH.river));
+      // The storm answers a tap with lightning
+      if (onStorm(x, y)) flash = 1;
+      else show.press(touch(x, y, TOUCH.marks), touch(x, y, TOUCH.river));
     },
-    drag(x, y) {
+    drag(x, y, start) {
       audio.wake();
-      show.drag(touch(x, y, held)[0]);
+      if (start) {
+        const storm = onStorm(x, y);
+        const off = storm ? cloudAt(show.share, 0)[0] - touch(x, y, TOUCH.cloud)[0] : 0;
+        Object.assign(stroke, { x, y, storm, off, moved: false });
+      }
+      stroke.moved ||= Math.hypot(x - stroke.x, y - stroke.y) > SLOP;
+      if (!stroke.moved) return;
+      show.drag(touch(x, y, stroke.storm ? TOUCH.cloud : TOUCH.river)[0] + stroke.off);
     },
     end: () => show.release(),
   };
@@ -193,13 +210,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     pointing,
 
     frame(frame: Frame) {
-      const dt = Math.min(frame.dt, 1 / 15);
+      const dt = Math.min(frame.dt, STEPS * STEP);
       show.update(dt, { speed: values.speed });
       const open = show.open;
 
       // The camera, over the flat chat or over the canyon
       const aspect = surface.width / surface.height;
-      const flatHalf = Math.max(FLAT_HALF.tall, Math.min(FLAT_HALF.wide, 4.22 * aspect));
+      const flatHalf = Math.max(FLAT_HALF.x, FLAT_HALF.z * aspect);
       const flatTall = flatHalf / aspect;
       const shot = shotAt(show, aspect, flatHalf, BOTTOM - flatTall);
       Object.assign(view.goal, {
@@ -284,6 +301,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         dropAt: d.vec2f(ANSWER.x, ANSWER.z),
         drop: splash * 110,
         gravity: 14 + 8 * hurry,
+        white: weather.surge,
         thirst: show.phase === 'folding' || show.phase === 'flat' ? 0.9 : 0.03,
         time: frame.time,
         dt,
@@ -332,7 +350,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       });
       spray.air.write({
         time: frame.time,
-        amount: open * dt * 60,
+        amount: open,
+        tries: TRIES * dt,
         bowAt: d.vec3f(FALL.x + 0.95, FALL.y, FALL.z + 0.1),
         bow: smooth((show.share - 0.82) / 0.12) * smooth(open * 4 - 3),
       });
@@ -348,7 +367,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         recording: next,
         front,
         timer: before([at[0], at[1] * open, at[2]], shot, 1.1),
-        timerShown: grown ** 4,
+        timerShown: show.phase === 'ended' ? 1 - smooth(show.since / 0.3) : grown ** 4,
+        tapped: show.pressed[1]!,
         reply: answered,
         drop: fallen,
       });

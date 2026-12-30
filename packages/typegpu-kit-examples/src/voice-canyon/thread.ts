@@ -20,7 +20,7 @@ const LIGHT = d.vec4f(1, 0.97, 0.9, 1);
 export const BOTTOM = 4.2;
 const HEADER = 0.92;
 /** How far the canyon pushes the thread above it back as it rises. */
-export const SLIDE = 4.1;
+export const SLIDE = 4.7;
 
 const Bubble = d.struct({
   middle: d.vec2f,
@@ -85,6 +85,8 @@ const Note = d.struct({
   /** For a word on the rock, how much it has been said. */
   said: d.f32,
   shown: d.f32,
+  /** How much larger than written it stands. */
+  grown: d.f32,
 });
 
 const words = Object.values(WORDS);
@@ -122,6 +124,7 @@ export function createThread(root: TgpuRoot, font: Font, options: { light: Light
     stands: LYING,
     said: 0,
     shown: 1,
+    grown: 1,
   }));
 
   /** A bubble's fill at `p` over `under`, in cream or teal, with the bars of a voice message. */
@@ -250,9 +253,10 @@ export function createThread(root: TgpuRoot, font: Font, options: { light: Light
     },
   });
 
-  const place = (_position: d.v3f, offset: d.v2f, glyph: text.Placed) => {
+  const place = (_position: d.v3f, along: d.v2f, glyph: text.Placed) => {
     'use gpu';
     const note = notes.$[glyph.label];
+    const offset = along * note.grown;
     let world = note.place + d.vec3f(offset.x, 0, -offset.y);
     if (note.stands === CARVED) {
       world = note.place + d.vec3f(offset, 0);
@@ -289,7 +293,13 @@ export function createThread(root: TgpuRoot, font: Font, options: { light: Light
       lit = light.falling(d.vec3f(0, 1, 0), light.reaching(world, d.vec3f(0, 1, 0)));
     }
     const alpha = fragment.color.w * inside * note.shown;
-    return d.vec4f(fragment.color.xyz * lit * alpha, alpha);
+    // What hangs in the air has a dark edge, to read before the sunlit cloud
+    const halo = std.saturate(fragment.distance / 7 + 1) * 0.6 * std.step(1.5, d.f32(note.stands));
+    const behind = halo * halo * note.shown * (1 - inside);
+    return d.vec4f(
+      fragment.color.xyz * lit * alpha + d.vec3f(0.03, 0.03, 0.06) * behind,
+      alpha + behind,
+    );
   };
 
   const set = text.create(root, font, {
@@ -358,6 +368,8 @@ export function createThread(root: TgpuRoot, font: Font, options: { light: Light
       front: (x: number) => number;
       timer: readonly [number, number, number];
       timerShown: number;
+      /** How freshly the chip was tapped. */
+      tapped: number;
       reply: number;
       drop: readonly [number, number, number] | undefined;
     }) {
@@ -379,6 +391,7 @@ export function createThread(root: TgpuRoot, font: Font, options: { light: Light
       at('drop').stands = FACING;
       at('composer').place = d.vec3f(-half + 0.95, 0, BOTTOM - 0.5);
       const plateau = FLAT + (PLATEAU + 0.03 - FLAT) * state.end;
+      at('chip').grown = 1 + state.tapped * 0.45;
       at('chip').place = d.vec3f(CHIP.x, plateau, CHIP.z);
       at('length').place = d.vec3f(CHIP.x + 0.3, plateau, CHIP.z + 0.5);
       at('reply').place = d.vec3f(REPLY.middle.x, 0, REPLY.middle.y);
@@ -396,10 +409,11 @@ export function createThread(root: TgpuRoot, font: Font, options: { light: Light
         note.place = d.vec3f(x, Math.max(face * word.high, 0), 1.752);
         note.shown = open ** 3;
         const said = Math.min(Math.max((state.share - word.said) / 0.03, 0), 1);
-        // The answer is left alone in the light
+        // What is being said stands in the light, and the answer is left alone in it
         const last = i === words.length - 1;
-        const answered = Math.min(Math.max((state.share - WORDS.seven.said) / 0.05, 0), 1);
-        note.said = last ? said * 1.6 : said * (1 - answered * 0.6);
+        const after = words.slice(i + 1).find((other) => other.tall > 0.25)?.said ?? 2;
+        const past = Math.min(Math.max((state.share - after) / 0.05, 0), 1);
+        note.said = last ? said * 1.6 : said * (1 - past * 0.62);
       }
       notes.write(kept);
     },

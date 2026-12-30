@@ -12,9 +12,9 @@ const BEATS = {
   flat: 0.55,
   breath: 0.95,
   /** After the last word: the reply leaves, falls this long, and the next message is recorded. */
-  reply: 0.35,
+  reply: 0.45,
   fall: 0.6,
-  recording: 1.5,
+  recording: 1.55,
   fold: 4.6,
   folding: 1.5,
   /** Without a hand on it, a paused message goes on after this. */
@@ -42,6 +42,10 @@ export function createShow() {
   let reply = -1;
   let replied = false;
   let landed = false;
+  let answered = false;
+  /** Whether a hand chose the speed, and the seconds since it last changed. */
+  let chosen = false;
+  let changed = Infinity;
   let opened = 0;
   const pressed = [0, 0];
   const risen: number[] = Array.from({ length: BARS + 2 }, () => 0);
@@ -58,6 +62,9 @@ export function createShow() {
     speed = 1;
     paused = false;
     replied = false;
+    answered = false;
+    chosen = false;
+    changed = Infinity;
     reply = -1;
     opened = 0;
     pressed[0] = 1;
@@ -117,7 +124,7 @@ export function createShow() {
     },
     /** How far through its fall the reply is, 0 to 1, or -1. */
     get reply() {
-      return reply < 0 ? -1 : Math.min(reply / BEATS.fall, 1);
+      return reply < 0 ? -1 : reply / BEATS.fall;
     },
     /** Whether the reply has landed since the last `update`. */
     get landed() {
@@ -125,7 +132,7 @@ export function createShow() {
     },
     /** Whether the reply lies in the chat. */
     get answered() {
-      return phase === 'ended' && since > BEATS.reply + BEATS.fall + 0.05;
+      return answered && (phase === 'playing' || phase === 'ended');
     },
     /** Whether the next message is on its way. */
     get recording() {
@@ -137,9 +144,12 @@ export function createShow() {
       const loud = loudnessAt(drawn);
       const rain = wet && (!paused || grabbed !== undefined) ? 0.06 + loud * 0.2 : 0;
       const first = Math.exp(-(((opened - 1.35) / 0.5) ** 2)) * 1.6;
-      const flood = speed > 1 ? 5.5 : 1;
+      // At 2× it all comes at once, then keeps coming
+      const surge = speed > 1 ? Math.exp(-(((changed - 0.3) / 0.4) ** 2)) : 0;
+      const flood = speed > 1 ? 3.2 + 6 * surge : 1;
       return {
-        rain: rain * (speed > 1 ? 4 : 1),
+        surge,
+        rain: rain * (speed > 1 ? 3 + 5 * surge : 1),
         spring: phase === 'playing' && opened > 0.7 ? (paused ? 0.25 : 0.46 * flood) + first : 0.08,
       };
     },
@@ -149,7 +159,8 @@ export function createShow() {
       idle += dt;
       landed = false;
       pressed[0] *= Math.exp(-dt * 7);
-      pressed[1] *= Math.exp(-dt * 4);
+      changed += dt;
+      pressed[1] = changed < 0.35 ? 1 : Math.exp(-(changed - 0.35) * 7);
       if (phase === 'flat' && since > BEATS.flat) play();
       if (phase === 'playing') {
         opened += dt;
@@ -157,9 +168,9 @@ export function createShow() {
         if (grabbed !== undefined) share = grabbed;
         else if (!paused && opened > BEATS.breath) {
           share += (dt * speed * options.speed) / DURATION;
-          if (speed === 1 && share > HURRY && share < HURRY + 0.1 && idle > BEATS.patience) {
+          if (speed === 1 && !chosen && share > HURRY && share < HURRY + 0.1) {
             speed = FAST;
-            pressed[1] = 1;
+            changed = 0;
           }
           if (share >= 1) {
             share = 1;
@@ -184,7 +195,10 @@ export function createShow() {
         const before = reply;
         reply += dt;
         landed = before < BEATS.fall && reply >= BEATS.fall;
-        if (reply > BEATS.fall + 0.9) reply = -1;
+        if (landed) {
+          answered = true;
+          reply = -1;
+        }
       }
       drawn += (share - drawn) * (1 - Math.exp(-dt * (grabbed === undefined ? 30 : 11)));
 
@@ -216,7 +230,8 @@ export function createShow() {
         Math.abs(markX - CHIP.x) < CHIP.half.x * 1.4 &&
         Math.abs(markZ - CHIP.z) < CHIP.half.y * 2.2
       ) {
-        pressed[1] = 1;
+        changed = 0;
+        chosen = true;
         speed = speed === 1 ? FAST : 1;
         back();
         return;
@@ -256,25 +271,25 @@ export function shotAt(show: Show, aspect: number, flatHalf: number, flatMiddle:
   const open = show.tilt;
   const tall = aspect < 1;
   const travel = smooth(show.share);
-  const near = tall ? 5.6 : 11.3;
-  const far = tall ? 6.4 : 11.8;
-  const wide = near + (far - near) * smooth((show.share - 0.25) / 0.6);
+  // Tall views are bound by the block's width, wide ones by its height
+  const near = tall ? 3.1 : Math.max(5.65, 3.53 * aspect);
+  const far = tall ? 3.4 : Math.max(5.9, 3.69 * aspect);
+  const last = tall ? Math.max(3.8, 4.2 * aspect) : Math.max(6, 3.86 * aspect);
   const calm = show.phase === 'ended' || show.phase === 'folding' ? show.calm : 0;
   const mix = (a: number, b: number) => a + (b - a) * open;
   const head = xAt(show.share);
   const follow = tall ? head * 0.72 : -0.35 + travel * 0.65;
-  const half = Math.exp(
-    Math.log(flatHalf) * (1 - open) +
-      Math.log((wide / 2) * (tall ? 1 + calm * 0.1 : 1 - calm * 0.02)) * open,
-  );
+  const played = near + (far - near) * smooth((show.share - 0.25) / 0.6);
+  const wide = played + (last - played) * calm;
+  const half = Math.exp(Math.log(flatHalf) * (1 - open) + Math.log(wide) * open);
   return {
     halfWidth: half,
-    yaw: mix(0, tall ? 0.95 - calm * 0.72 : -0.14 + travel * 0.3),
+    yaw: mix(0, tall ? 0.95 - calm * 0.87 : -0.14 + travel * 0.3),
     pitch: mix(Math.PI / 2 - 1e-3, (tall ? 0.78 : 0.68) + calm * 0.16),
     target: [
-      mix(0, follow + calm * (tall ? -0.95 : 0.75)),
+      mix(0, follow + calm * (tall ? -0.72 : 0.75)),
       mix(0, (tall ? 2.7 : 1.85) - calm * 0.55),
-      mix(flatMiddle, (tall ? 0 : 0.05) + calm * (tall ? 0.7 : 0.3)),
+      mix(flatMiddle, (tall ? 0.6 : 0.05) + calm * (tall ? 0.1 : 0.3)),
     ] as const,
   };
 }
