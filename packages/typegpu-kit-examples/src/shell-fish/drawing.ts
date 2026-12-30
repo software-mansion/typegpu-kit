@@ -64,14 +64,13 @@ export function createCells(
     const named = (self.glyph & NAMED) !== 0;
     let ink = code.xyz * code.xyz;
     if (named) ink = std.mix(ink, NAME * 1.25, card.lit);
-    const far = (1 - std.exp(-std.max(point.z, 0) * 0.34)) * card.haze;
-    const height = point.y;
+    const far = std.saturate((1 - std.exp(-std.max(point.z, 0) * 0.34)) * card.haze);
     return {
       position: std.select(stage.project(point), d.vec4f(-3, -3, 0, 1), empty),
       cell: unit,
       texel: (d.vec2f(card.tile) + at + unit) * d.vec2f(SAMPLES.across, SAMPLES.down),
       ink: d.vec4f(ink, card.shown * stage.uniform.$.wake * std.max(code.w, d.f32(named))),
-      haze: d.vec4f(stage.water(height, 1), far),
+      haze: d.vec4f(stage.water(point.y), far),
       light: std.mix(1, 0.72 + stage.shafts(point) * 1.1, card.haze),
       fill: card.fill * fill.$ * (1 - std.saturate(gone * 30)) * std.select(1, 0.55, named),
       corner: d.vec2f(card.tile) * d.vec2f(SAMPLES.across, SAMPLES.down),
@@ -85,7 +84,7 @@ export function createCells(
     const uv = input.texel / d.vec2f(std.textureDimensions(cards.picture.$));
     const picture = std.textureSampleLevel(cards.picture.$, smooth.$, uv, 0);
     const ink = glyphs.ink(input.glyph, input.cell, blur, 1.05) * input.ink.w;
-    const under = picture.w * input.ink.w * std.saturate(input.fill * 3.2);
+    const under = std.smoothstep(0.3, 0.7, picture.w) * input.ink.w * std.saturate(input.fill * 3.2);
     const fill = (picture.xyz / std.max(picture.w, 1e-3)) * input.fill * input.light;
     const body = std.mix(fill, input.haze.xyz * 0.62, input.haze.w);
     const color = std.mix(input.ink.xyz * input.light, input.haze.xyz, input.haze.w);
@@ -145,8 +144,8 @@ export function createWindow(
     const glass = glassAt(input.at.xy);
     const beams = stage.shafts(d.vec3f(glass * 1.6, 1.2));
     const self = stage.uniform.$;
-    let color = stage.water(glass.y, 1);
-    color += self.beam * beams * beams * std.saturate(glass.y * 0.5 + 0.6) * 0.16;
+    let color = stage.water(glass.y);
+    color += self.beam * beams * beams * std.saturate(glass.y * 0.5 + 0.6) * 0.3;
     color *= 0.62 + 0.38 * std.smoothstep(1.9, 0.2, std.length(glass / d.vec2f(self.aspect, 1)));
     return d.vec4f(std.mix(CONSOLE, color, self.wake), 1);
   });

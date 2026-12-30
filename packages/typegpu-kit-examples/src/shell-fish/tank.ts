@@ -17,6 +17,8 @@ interface Kind {
   readonly speed: number;
   /** Where in depth it likes to swim. */
   readonly depth: readonly [number, number];
+  /** Where it goes first: x as a share of the glass, and y. */
+  readonly debut: readonly [number, number];
 }
 
 const kind = (
@@ -25,6 +27,7 @@ const kind = (
   name: string,
   [size, columns, speed]: readonly [number, number, number],
   depth: readonly [number, number],
+  debut: readonly [number, number],
 ): Kind => ({
   family: species === 'turtle' ? 'turtle' : 'fish',
   species,
@@ -34,20 +37,21 @@ const kind = (
   columns,
   speed,
   depth,
+  debut,
 });
 
 const SCHOOL = Array.from({ length: SARDINES }, (_, i) =>
-  kind('sardine', 'sardines', `0${i + 1}`, [0.19, 14, 0.42], [0.35, 1.3]),
+  kind('sardine', 'sardines', `0${i + 1}`, [0.19, 14, 0.56], [0.35, 1.3], [0.55, -0.32]),
 );
 const KINDS: readonly Kind[] = [
-  kind('tuna', 'tuna', 'tuna.mov', [0.86, 46, 0.36], [0.3, 0.75]),
-  kind('koi', 'koi', 'koi.json', [0.46, 30, 0.24], [0.2, 1.2]),
-  kind('clown', 'clown', 'clown.gif', [0.34, 24, 0.27], [0.15, 0.9]),
-  kind('angel', 'angel', 'angel.svg', [0.38, 24, 0.17], [0.7, 1.7]),
-  kind('puffer', 'puffer', 'puffer.zip', [0.4, 28, 0.15], [0.3, 1.1]),
-  kind('eel', 'env', '.env', [0.52, 36, 0.12], [1.35, 1.6]),
+  kind('tuna', 'tuna', 'tuna.mov', [0.86, 46, 0.5], [0.3, 0.75], [0.6, 0.3]),
+  kind('koi', 'koi', 'koi.json', [0.46, 30, 0.42], [0.2, 1.2], [0.82, -0.42]),
+  kind('clown', 'clown', 'clown.gif', [0.34, 24, 0.46], [0.15, 0.9], [0.3, -0.62]),
+  kind('angel', 'angel', 'angel.svg', [0.38, 24, 0.34], [0.7, 1.7], [0.95, 0.5]),
+  kind('puffer', 'puffer', 'puffer.zip', [0.4, 28, 0.27], [0.3, 1.1], [0.62, -0.6]),
+  kind('eel', 'env', '.env', [0.52, 36, 0.24], [1.35, 1.6], [0.95, -0.5]),
   ...SCHOOL,
-  kind('turtle', 'turtle', 'turtle.sh', [0.6, 38, 0.18], [0.9, 1.7]),
+  kind('turtle', 'turtle', 'turtle.sh', [0.6, 38, 0.3], [0.9, 1.7], [0.28, 0.62]),
 ];
 
 /** Room round a creature in its tile, in half-lengths. */
@@ -65,12 +69,12 @@ const rowsOf = ({ species, columns }: Kind) =>
 
 /** The weeds: x as a share of the glass, depth, height, and how far their foot is sunk. */
 const WEEDS = [
-  [1.02, 0.12, 1.75, 0.3],
-  [0.62, 1.5, 1.35, 0],
-  [0.86, 1.05, 1.6, 0.05],
-  [-0.92, 1.75, 1.5, 0],
-  [0.18, 2.1, 1.1, 0],
-  [-1.06, 0.3, 1.2, 0.25],
+  [1, 0.1, 1.9, 0.35],
+  [0.56, 1.5, 1.5, 0],
+  [0.84, 1.15, 1.9, 0.05],
+  [-0.9, 1.6, 1.7, 0],
+  [0.12, 2.1, 1.3, 0],
+  [-1.04, 0.25, 1.35, 0.3],
 ] as const;
 const WEED = { columns: 20, rows: 40 };
 const WALL = { columns: 220, rows: 42, cell: 0.084 };
@@ -114,6 +118,8 @@ export interface Swimmer {
   eaten: boolean;
   /** Out of the listing. */
   out: boolean;
+  /** 1 while it heads right, -1 left. */
+  facing: number;
   tilt: number;
 }
 
@@ -139,7 +145,7 @@ export function createTank(cards: Cards, room: { aspect: number }) {
   const swimmers = KINDS.map((each, i): Swimmer => {
     const card = cards.states[i]!;
     if (each.species !== 'turtle') card.kind = SPECIES.indexOf(each.species);
-    card.fill = 0.34;
+    card.fill = 0.42;
     if (each.name.length < 3) card.name.w = Math.floor(card.grid.y / 2);
     return {
       card,
@@ -155,6 +161,7 @@ export function createTank(cards: Cards, room: { aspect: number }) {
       scared: 0,
       eaten: false,
       out: false,
+      facing: 1,
       tilt: 0,
     };
   });
@@ -173,8 +180,8 @@ export function createTank(cards: Cards, room: { aspect: number }) {
   for (const weed of weeds) weed.fill = 0.3;
   wall.fill = 0.12;
   wall.haze = 0.55;
-  sand.fill = 0.22;
-  sand.haze = 0.8;
+  sand.fill = 0.3;
+  sand.haze = 1.35;
 
   const setScenery = () => {
     const small = scale();
@@ -217,14 +224,16 @@ export function createTank(cards: Cards, room: { aspect: number }) {
       goal.x = room.aspect * next(0.72, 1.12);
       goal.y = next(-0.72, -0.2);
     } else {
-      goal.x = (place.x > 0 ? -1 : 1) * next(0.35, 1) * reach;
+      // Mostly the open water, now and then through the listing
+      goal.x = next(0, 1) < 0.3 ? next(-0.9, -0.2) * reach : next(-0.05, 0.98) * reach;
+      if (Math.abs(goal.x - place.x) < own.size) goal.x = place.x > reach * 0.4 ? 0 : reach * 0.9;
       goal.y = next(-0.62, 0.7);
     }
     self.bored = next(4, 9);
   };
 
   const events = { meal: undefined as ((meal: Meal) => void) | undefined };
-  let hunt: { hunter: Swimmer; prey: Swimmer; since: number } | undefined;
+  let hunt: { prey: Swimmer; since: number; facing: number } | undefined;
   let time = 0;
 
   /** The front of a swimmer, where its mouth is. */
@@ -262,11 +271,10 @@ export function createTank(cards: Cards, room: { aspect: number }) {
         self.place.y = row.y + (i > 0 ? ((i * 0.38) % 1) * 0.3 - 0.15 : 0);
         self.place.z = self.kind.depth[0] + 0.12 + (i > 0 ? (i % 3) * 0.2 : 0);
         Object.assign(self.speed, { x: 0.12, y: 0, z: 0 });
-        Object.assign(self, { bored: 0, named: 0, scared: 0, eaten: false, out: false, tilt: 0 });
-        Object.assign(self.card, { shown: 0, suck: 0, puff: 0, gape: 0, yaw: 0.25 });
+        Object.assign(self, { bored: 0, named: 0, scared: 0, eaten: false, out: false });
+        Object.assign(self, { facing: 1, tilt: 0 });
+        Object.assign(self.card, { shown: 0, suck: 0, puff: 0, gape: 0, yaw: 0.2 });
       }
-      Object.assign(tuna.goal, { x: room.aspect * 0.62, y: -0.12, z: 0.42 });
-      tuna.bored = 3.4;
       Object.assign(crab, { x: room.aspect * 1.25, goal: room.aspect * 1.25, holding: false });
       setScenery();
     },
@@ -276,8 +284,11 @@ export function createTank(cards: Cards, room: { aspect: number }) {
       for (const self of swimmers) {
         if (self.file !== file || self.out) continue;
         self.out = true;
-        if (self !== tuna) wander(self);
-        if (self !== tuna) self.goal.x = Math.abs(self.goal.x);
+        const { depth, debut } = self.kind;
+        self.goal.x = debut[0] * room.aspect * (1 + depth[0] / EYE);
+        self.goal.y = debut[1];
+        self.goal.z = depth[0] + 0.1;
+        self.bored = 5;
       }
     },
 
@@ -295,23 +306,26 @@ export function createTank(cards: Cards, room: { aspect: number }) {
 
     /** Sends the biggest after `prey`. */
     chase(prey: Swimmer) {
-      hunt = { hunter: tuna, prey, since: 0 };
+      hunt = { prey, since: 0, facing: Math.sign(prey.place.x - tuna.place.x) || 1 };
     },
 
     /** Frightens everyone away from a point of the glass. */
     startle(x: number, y: number) {
       hunt = undefined;
       for (const self of swimmers) {
-        const { place, speed, kind: own } = self;
+        const { place, speed, goal, kind: own } = self;
         const dx = place.x - x;
         const dy = place.y - y;
         const far = Math.hypot(dx, dy) + 0.05;
-        const hard = 2.6 * Math.exp(-far * 0.7) * (own.species === 'turtle' ? 0.3 : 1);
+        const hard = 3.4 * Math.exp(-far * 0.55) * (own.species === 'turtle' ? 0.3 : 1);
+        goal.x = place.x + (dx / far) * 1.6;
+        goal.y = place.y + (dy / far) * 0.8;
+        goal.z = Math.min(DEPTH - 0.5, place.z + 0.5);
         speed.x += (dx / far) * hard;
         speed.y += (dy / far) * hard * 0.6;
         speed.z += hard * 0.45;
-        self.scared = 1.4;
-        self.bored = 0;
+        self.scared = 1.5;
+        self.bored = 1.8;
       }
     },
 
@@ -349,12 +363,12 @@ export function createTank(cards: Cards, room: { aspect: number }) {
         // Where it wants to be
         let { x, y, z } = goal;
         let pace = own.speed * (0.6 + 0.4 * small);
-        const hunting = hunt?.hunter === self;
+        const hunting = hunt !== undefined && self === tuna;
         const hunted = hunt?.prey === self;
         if (member > 0) {
           // The school keeps round its first
           const lead = school[0]!.eaten ? goal : school[0]!.place;
-          const turn = i * 2.4 + time * 0.25;
+          const turn = i * 2.4 + time * 0.4;
           x = lead.x + Math.cos(turn) * 0.42 * small * (0.5 + (member % 3) * 0.3);
           y = lead.y + Math.sin(turn * 1.3) * 0.24 * small;
           z = lead.z + Math.sin(turn) * 0.25;
@@ -366,19 +380,26 @@ export function createTank(cards: Cards, room: { aspect: number }) {
           x = food.x + Math.cos(turn) * ring;
           y = food.y + Math.sin(turn) * ring * 0.55;
           z = food.z + (own.size > 0.6 ? 0.45 : 0) + Math.sin(turn * 0.7) * 0.2;
-          pace *= 2.1;
+          pace *= 3;
         }
         if (hunting) {
           const { prey } = hunt!;
-          const lead = Math.sign(prey.place.x - place.x) || 1;
-          x = prey.place.x - lead * size * 0.8;
+          // Turns round once it has overshot
+          const ahead = prey.place.x - place.x;
+          if (ahead * hunt!.facing < -size * 0.3) hunt!.facing *= -1;
+          x = prey.place.x - hunt!.facing * size * 0.95;
           y = prey.place.y;
           z = prey.place.z;
-          pace = 0.55 + hunt!.since * 1.15;
+          pace = 0.7 + hunt!.since * 1.2;
+          // Close by, the water it draws in takes the prey along
+          const front = mouthOf(self);
+          const gap = Math.hypot(front.x - prey.place.x, front.y - prey.place.y);
+          const pull = (1 - Math.exp(-dt * 7)) * Math.max(0, 1 - gap / (size * 1.1));
+          prey.place.x += (front.x - prey.place.x) * pull;
+          prey.place.y += (front.y - prey.place.y) * pull;
         }
         if (hunted) {
-          const lead = Math.sign(place.x - tuna.place.x) || 1;
-          x = place.x + lead;
+          x = place.x + hunt!.facing;
           y = Math.sin(time * 7) * 0.3;
           z = 0.45;
           pace = 0.62;
@@ -388,7 +409,7 @@ export function createTank(cards: Cards, room: { aspect: number }) {
         const [dx, dy, dz] = [x - place.x, y - place.y, z - place.z];
         const far = Math.hypot(dx, dy, dz) + 1e-3;
         const slow = hunting || hunted ? 1 : Math.min(1, far / (size * 1.4 + 0.05));
-        const ease = 1 - Math.exp(-dt * (hunting ? 5 : self.scared > 0 ? 1.4 : 1.7));
+        const ease = 1 - Math.exp(-dt * (hunting ? 5 : self.scared > 0 ? 1.4 : food ? 2.6 : 1.7));
         speed.x += ((dx / far) * pace * slow - speed.x) * ease;
         speed.y += ((dy / far) * pace * slow * 0.75 - speed.y) * ease;
         speed.z += ((dz / far) * pace * slow * 0.6 - speed.z) * ease;
@@ -399,9 +420,9 @@ export function createTank(cards: Cards, room: { aspect: number }) {
           const [ox, oy] = [place.x - other.place.x, (place.y - other.place.y) * 1.8];
           const oz = place.z - other.place.z;
           const gap = Math.hypot(ox, oy, oz) + 1e-3;
-          const room_ = (size + other.kind.size * small) * 0.75;
+          const room_ = (size + other.kind.size * small) * (member >= 0 && other.file === 'sardines' ? 0.6 : 0.95);
           if (gap > room_) continue;
-          const push = ((room_ - gap) / room_) * dt * 0.7;
+          const push = ((room_ - gap) / room_) * dt * 1.5;
           speed.x += (ox / gap) * push;
           speed.y += (oy / gap) * push * 1.4;
           speed.z += (oz / gap) * push;
@@ -410,7 +431,7 @@ export function createTank(cards: Cards, room: { aspect: number }) {
         place.y += speed.y * dt;
         place.z += speed.z * dt;
         place.z = Math.min(DEPTH - 0.35, Math.max(0.1 + size * 0.12, place.z));
-        const top = 0.93 - size * 0.25;
+        const top = 0.95 - size * 0.4;
         place.y = Math.min(top, Math.max(SAND + size * 0.42, place.y));
         if (hunted) {
           const edge = side(place.z, size) * 0.96;
@@ -437,10 +458,13 @@ export function createTank(cards: Cards, room: { aspect: number }) {
 
         // Heading, by the shorter way round, and leaning into a climb
         const rate = Math.hypot(speed.x, speed.y, speed.z);
-        const heading = Math.atan2(speed.z * 0.55, speed.x || 1e-3);
+        if (speed.x * self.facing < -0.05) self.facing *= -1;
+        const heading = hunting && hunt
+          ? Math.atan2(speed.z * 0.2, hunt.facing)
+          : Math.atan2(speed.z * 0.5, self.facing * (Math.abs(speed.x) + 0.14));
         let turn = heading - card.yaw;
         turn -= Math.round(turn / (Math.PI * 2)) * Math.PI * 2;
-        const most = dt * (hunting || self.scared > 0 ? 9 : 3.4);
+        const most = dt * (hunting || self.scared > 0 ? 9 : 5.5);
         card.yaw += Math.min(most, Math.max(-most, turn * (1 - Math.exp(-dt * 7))));
         const climb = Math.max(-0.45, Math.min(0.45, speed.y / (rate + 0.12)));
         self.tilt += (climb * Math.cos(card.yaw) - self.tilt) * (1 - Math.exp(-dt * 4));

@@ -71,7 +71,7 @@ export function createListing(terminal: Terminal, letters: Letters) {
     const wake = smooth(row * 0.028, row * 0.028 + 0.5, room.wake);
     const x = left + (column + 0.5) * width;
     const y = 0.965 - (row + 0.5) * LEAD;
-    const deep = 0.1 + 0.95 * ((row * 0.618 + 0.35) % 1);
+    const deep = 0.5 + 0.4 * Math.sin(row * 0.55 + 1.2);
     const wave = time * 1.35 - column * 0.15 + row * 0.8;
     const slow = time * 0.62 + row * 1.7;
     at.x = x + wake * (Math.sin(slow) * 0.075 + Math.sin(time * 1.1 + row * 0.9) * 0.02);

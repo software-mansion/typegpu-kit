@@ -63,7 +63,7 @@ export function createLetters(
     const s = std.sin(form.y);
     const point = place.xyz + d.vec3f(from.x * c - from.y * s, from.x * s + from.y * c, 0);
     const far = (1 - std.exp(-std.max(point.z, 0) * 0.42)) * form.w;
-    const color = std.mix(ink.xyz, stage.water(point.y, 1), far);
+    const color = std.mix(ink.xyz, stage.water(point.y), far);
     return {
       position: stage.project(point),
       cell: unit,

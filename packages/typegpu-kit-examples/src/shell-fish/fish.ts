@@ -4,6 +4,7 @@
 import { perlin2d } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuRenderCommands, type TgpuRoot } from 'typegpu';
 import type { CardGpu as Card, Cards } from './cards.ts';
+import { SAMPLES } from './glyphs.ts';
 import { Species, SPECIES, speciesTable } from './species.ts';
 import type { Stage } from './stage.ts';
 
@@ -17,7 +18,7 @@ export const lightOn = (normal: d.v3f, caustic: number) => {
   const wrapped = std.saturate(std.dot(normal, LIGHT) * 0.62 + 0.38);
   const up = std.saturate(normal.y * 0.8 + 0.2);
   const rim = std.pow(1 - std.saturate(-normal.z), 3) * std.saturate(normal.y + 0.5);
-  return 0.1 + wrapped * wrapped * 1.05 + up * caustic * 0.9 + rim * 0.35;
+  return 0.2 + wrapped * wrapped * 0.95 + up * caustic * 0.8 + rim * 0.35;
 };
 
 /** Turns a point of the tank, measured from a creature, into the creature's own axes. */
@@ -89,7 +90,7 @@ export function createFish(
     const inside = std.max(-w, w - 1) * (kind.dorsal.x - kind.dorsal.y);
     fins = std.min(fins, std.max(p.y - half - kind.dorsal.z * rise, std.max(inside, -p.y)));
     fins = std.min(fins, std.max(-p.y - half - kind.anal * rise, std.max(inside + 0.05, p.y)));
-    fins = std.max(fins * 0.6, std.abs(p.z) - 0.014);
+    fins = std.max(fins * 0.6, std.abs(p.z) - 0.026);
 
     // A side fin that sculls
     const flap = 0.5 + std.sin(card.phase * 0.7) * 0.25;
@@ -150,6 +151,9 @@ export function createFish(
       color = std.mix(color, kind.accent, dots);
     }
 
+    // Scales, uneven enough that neighbouring cells differ
+    color *= 1 + perlin2d.sample(d.vec2f(p.x * 11 + card.seed, p.y * 13)) * 0.55;
+
     if (fin) {
       // Rays
       return color * (0.68 + 0.32 * std.sin((p.x * 0.7 + std.abs(p.y)) * 55));
@@ -179,18 +183,24 @@ export function createFish(
     if (reach < 0) return d.vec4f();
     let t = -std.sqrt(reach);
     const far = -t;
-    let hit = false;
+    // A ray that only just misses is shaded where it came nearest, for a smooth outline
+    const texel = cell.x / SAMPLES.across / card.size;
+    let miss = d.f32(1e3);
+    let nearestAt = t;
     for (let i = d.u32(0); i < STEPS; i++) {
       const p = inward(d.vec3f(flat, t), card.yaw);
       const distance = nearest(p, card, kind);
-      if (distance < 0.004) {
-        hit = true;
-        break;
+      if (distance < miss) {
+        miss = distance;
+        nearestAt = t;
       }
+      if (distance < 0.004) break;
       t += distance;
       if (t > far) break;
     }
-    if (!hit) return d.vec4f();
+    const covered = std.saturate(1.2 - miss / texel);
+    if (covered <= 0) return d.vec4f();
+    t = nearestAt;
 
     const p = inward(d.vec3f(flat, t), card.yaw);
     const e = d.vec2f(1, -1) * 0.012;
@@ -210,7 +220,7 @@ export function createFish(
 
     const world = card.origin + d.vec3f(flat * card.size, 0);
     const light = lightOn(normal, stage.caustics(world.xz * 2.2 + world.y));
-    return d.vec4f(color * light, 1);
+    return d.vec4f(color * light, 1) * covered;
   });
 
   const pipeline = root.createRenderPipeline({

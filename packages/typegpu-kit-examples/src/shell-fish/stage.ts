@@ -67,20 +67,18 @@ export function createStage(root: TgpuRoot) {
     'use gpu';
     const time = uniform.$.time * 0.32;
     const bent = at + perlin2d.sample(at * 0.9 + time * 0.4) * 0.35;
-    const a = 1 - std.abs(perlin3d.sample(d.vec3f(bent * 1.9, time))) * 2.6;
-    const b = 1 - std.abs(perlin3d.sample(d.vec3f(bent.yx * 2.7 + 5, time * 1.3))) * 2.6;
-    const lines = std.saturate(a) * std.saturate(a) + std.saturate(b) * std.saturate(b) * 0.7;
-    return std.saturate(lines * lines * 0.8);
+    const a = std.saturate(1 - std.abs(perlin3d.sample(d.vec3f(bent * 1.5, time))) * 4.2);
+    const b = std.saturate(1 - std.abs(perlin3d.sample(d.vec3f(bent.yx * 2.3 + 5, time * 1.3))) * 4);
+    return std.saturate(a * a * a + b * b * b * 0.6 + a * b * 0.5);
   };
 
-  /** The colour of the water at a height on the glass, `depth` 0 at the glass and 1 at the back. */
-  const water = (height: number, depth: number) => {
+  /** The colour of the water at a height. */
+  const water = (height: number) => {
     'use gpu';
     const stage = uniform.$;
     const up = std.saturate(height * 0.5 + 0.5);
     const low = std.mix(stage.deep, stage.middle, std.smoothstep(0, 0.62, up));
-    const lit = std.mix(low, stage.shallow, std.smoothstep(0.45, 1.1, up));
-    return std.mix(stage.deep, lit, 0.45 + 0.55 * depth);
+    return std.mix(low, stage.shallow, std.smoothstep(0.42, 1.08, up));
   };
 
   return { uniform, project, shafts, caustics, water };
@@ -88,7 +86,7 @@ export function createStage(root: TgpuRoot) {
 
 /** The water's colours, in display values from 0 to 255: deep, middle, lit and the light. */
 export const WATERS = {
-  dusk: ['#0a0c26', '#17305e', '#2f8a9c', '#ffe3b0'],
+  dusk: ['#0d1238', '#1b3f78', '#3fb3b5', '#ffe3b0'],
   lagoon: ['#04161f', '#0a4a5a', '#38b0a0', '#fff2c4'],
   midnight: ['#080714', '#20194a', '#51439a', '#cfd6ff'],
 } as const;

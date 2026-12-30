@@ -70,7 +70,7 @@ export async function createScene(root: Scope, surface: Surface) {
     source: screen.hdr,
     glow,
     tone: tone.neutral,
-    settings: { glowIntensity: 0.16 },
+    settings: { glowIntensity: 0.16, exposure: 1.18 },
   });
 
   const room = { aspect: 1.6, time: 0, wake: 0, eye: { x: 0, y: 0 } };

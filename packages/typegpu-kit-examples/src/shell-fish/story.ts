@@ -105,7 +105,7 @@ export function createStory(parts: {
     removed.push({ file, left: RESTORED, size });
     const { x, y, z } = tank.mouthOf(hunter);
     for (let i = 0; i < 9; i++) flecks.bubble(x, y, z - 0.05);
-    flecks.announce(`+${size}M`, hunter.place.x, y + hunter.card.size * 0.55, 0.05);
+    flecks.announce(`+${size}M`, hunter.place.x, Math.min(0.72, y + hunter.card.size * 0.72), 0.05);
     audio.gulp();
   };
 

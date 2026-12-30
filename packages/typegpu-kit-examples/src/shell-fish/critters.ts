@@ -3,6 +3,7 @@
 import { d, std, tgpu, type TgpuRenderCommands, type TgpuRoot } from 'typegpu';
 import type { CardGpu as Card, Cards } from './cards.ts';
 import { inward, lightOn, outward } from './fish.ts';
+import { SAMPLES } from './glyphs.ts';
 import { linear } from './species.ts';
 import type { Stage } from './stage.ts';
 
@@ -13,7 +14,7 @@ const SEAM = linear('#5a2c14');
 const RIM = linear('#ffd98a');
 const SKIN = linear('#4fc79a');
 const SPOT = linear('#1d6b63');
-const CRAB = linear('#ff4b33');
+const CRAB = linear('#f0462e');
 const PALE = linear('#ffd3b0');
 
 const ellipsoid = (p: d.v3f, radii: d.v3f) => {
@@ -147,20 +148,26 @@ export function createCritters(
     })((input) => {
       'use gpu';
       const card = cards.all.$[input.card];
-      const flat = (input.at * d.vec2f(std.length(card.right), std.length(card.up))) / card.size;
+      const cell = d.vec2f(std.length(card.right), std.length(card.up));
+      const flat = (input.at * cell) / card.size;
+      const texel = cell.x / SAMPLES.across / card.size;
       let t = d.f32(-1.1);
-      let hit = false;
+      let miss = d.f32(1e3);
+      let nearestAt = t;
       for (let i = d.u32(0); i < STEPS; i++) {
         const both = parts(inward(d.vec3f(flat, t), card.yaw), card);
         const distance = std.min(both.x, both.y);
-        if (distance < 0.005) {
-          hit = true;
-          break;
+        if (distance < miss) {
+          miss = distance;
+          nearestAt = t;
         }
+        if (distance < 0.005) break;
         t += distance;
         if (t > 1.1) break;
       }
-      if (!hit) return d.vec4f();
+      const covered = std.saturate(1.2 - miss / texel);
+      if (covered <= 0) return d.vec4f();
+      t = nearestAt;
       const p = inward(d.vec3f(flat, t), card.yaw);
       const e = d.vec2f(1, -1) * 0.01;
       const a = parts(p + e.xyy, card);
@@ -176,7 +183,7 @@ export function createCritters(
       const both = parts(p, card);
       const world = card.origin + d.vec3f(flat * card.size, 0);
       const light = lightOn(normal, stage.caustics(world.xz * 2.2 + world.y));
-      return d.vec4f(paint(p, card, both.x < both.y) * light, 1);
+      return d.vec4f(paint(p, card, both.x < both.y) * light, 1) * covered;
     });
 
   const draws = [

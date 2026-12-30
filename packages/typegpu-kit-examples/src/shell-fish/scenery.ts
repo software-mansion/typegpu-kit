@@ -9,7 +9,7 @@ import type { Stage } from './stage.ts';
 const ROOTS = linear('#5a1f5e');
 const LEAVES = linear('#d2457e');
 const TIPS = linear('#ffb36b');
-const GRAIN = linear('#e8c39a');
+const GRAIN = linear('#f3b98d');
 /** Blades in a card of weed. */
 const BLADES = 3;
 
@@ -38,21 +38,21 @@ export function createScenery(
       const sway =
         std.sin(time - p.y * 1.7 + own * 9) * 0.16 * up * up +
         std.sin(time * 0.53 - p.y * 0.8 + k * 2) * 0.2 * up;
-      const stem = (k - (BLADES - 1) / 2) * 0.46 + (own - 0.5) * 0.2 + sway;
+      const stem = (k - (BLADES - 1) / 2) * 0.52 + (own - 0.5) * 0.2 + sway;
       const x = p.x - stem;
-      const stalk = 1 - std.smoothstep(0.02, 0.045, std.abs(x));
+      const stalk = 1 - std.smoothstep(0.03, 0.06, std.abs(x));
       // Leaves in turns to the left and the right, larger in the middle
-      const place = p.y * 3.4 + own * 3 + std.abs(x) * -1.6;
+      const place = p.y * 2.7 + own * 3 + std.abs(x) * -1.3;
       const turn = std.floor(place);
       const side = std.select(d.f32(-1), d.f32(1), std.abs(turn % 2) < 0.5);
-      const out = (x * side) / (0.36 * (1.1 - up * 0.75));
+      const out = (x * side) / (0.56 * (1.1 - up * 0.7));
       const along = std.fract(place) - 0.5;
       const width = 0.44 * std.sqrt(std.saturate(out * 1.3)) * std.saturate(1.1 - out);
       let leaf = std.step(0, out) * std.step(out, 1) * std.step(std.abs(along), width);
       leaf = std.max(leaf, stalk);
       if (leaf > 0.5) {
         const vein = std.smoothstep(0.02, 0.09, std.abs(along));
-        const lit = (0.42 + 0.58 * std.saturate(along * 1.8 + 0.6)) * (0.6 + 0.4 * vein);
+        const lit = (0.42 + 0.7 * std.saturate(along * 1.8 + 0.6)) * (0.55 + 0.45 * vein);
         let tint = std.mix(ROOTS, LEAVES, std.smoothstep(0, 0.55, up));
         tint = std.mix(tint, TIPS, std.smoothstep(0.55, 1.05, up));
         color = d.vec4f(tint * lit * (0.55 + 0.75 * up), 1);
@@ -68,7 +68,7 @@ export function createScenery(
     const point = card.origin + card.right * input.at.x + card.up * input.at.y;
     const beams = stage.shafts(point);
     const hills =
-      -0.98 +
+      -0.72 +
       perlin2d.sample(d.vec2f(point.x * 0.8 + 4, 1.5)) * 0.62 +
       perlin2d.sample(d.vec2f(point.x * 2.6, 7.5)) * 0.24 +
       perlin2d.sample(d.vec2f(point.x * 7.4, 2.5)) * 0.1;
@@ -97,8 +97,8 @@ export function createScenery(
       const high = std.saturate(1 - (above.origin.y + 1) * 0.45);
       shade *= 1 - std.exp(-std.dot(from, from) * 1.3) * 0.75 * high * above.shown;
     }
-    const light = 0.05 + ripple * ripple * 0.13 + lines * 0.95;
-    const tint = std.mix(stage.uniform.$.shallow, GRAIN, 0.62);
+    const light = 0.62 + ripple * ripple * 0.22 + lines * 0.95;
+    const tint = std.mix(stage.uniform.$.shallow, GRAIN, 0.5 + lines * 0.35);
     return d.vec4f(tint * light * shade, 1);
   });
 

@@ -33,7 +33,7 @@ const Reading = d.struct({
 
 export function createMatcher(root: TgpuRoot, cards: Cards, glyphs: Glyphs) {
   const { count } = cards;
-  const look = root.createUniform(Look, { edge: 2.2, shape: 1.5, ink: 1, hold: 0.72, spread: 0.1, flat: 0 });
+  const look = root.createUniform(Look, { edge: 2.2, shape: 1.5, ink: 1, hold: 0.72, spread: 0.16, flat: 0 });
   const readings = root.createMutable(d.arrayOf(Reading, count));
   const cells = cards.cells.as('mutable');
 

@@ -115,7 +115,7 @@ export function createGlyphs(root: TgpuRoot) {
             ink += std.saturate((PEN - distance) * 4 + 0.5);
           }
         }
-        ink /= step.x * step.y;
+        ink /= d.f32(step.x * step.y);
         left += LEFT.$[i] * ink;
         right += RIGHT.$[i] * ink;
       }
