@@ -162,7 +162,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       view.goal.yaw = -lean[0] * 0.8;
       view.goal.pitch = PITCH + lean[1] * 0.75 - close * 0.26;
       const { field } = layout;
-      const beside = (layout.size[1] / 2 - field.at[1] - field.half[1] * 1.3) * close * 0.3;
+      const beside = (layout.size[1] / 2 - field.at[1] - field.half[1] * 1.3) * close * 0.05;
       view.goal.target = [0, beside - 0.012, 0];
       view.goal.distance = far * (1 - close * 0.06);
       view.update(frame.dt);

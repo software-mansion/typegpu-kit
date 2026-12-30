@@ -22,6 +22,8 @@ const SHEAR = 0.25;
 const FASTEST = 0.36;
 /** Depth under which a cell counts as dry, in units. */
 export const FILM = 0.0006;
+/** Share of a spot's surroundings that is wet where water ends. */
+const EDGE = 0.36;
 /** Springs and drains at once. */
 export const SPOTS = 6;
 
@@ -364,44 +366,43 @@ export function createWater(root: TgpuRoot, options: { sheet: SheetState; relief
       surface.$[i] = -0.03;
       return;
     }
-    if (depth.$[i] > FILM) {
-      // The finest ripples are the grid's own, so near levels are averaged
-      const own = bed.$[i] + depth.$[i] - sag[0].$[i];
-      let total = own * 2;
-      let weight = d.f32(2);
-      for (let y = -2; y <= 2; y++) {
-        for (let x = -2; x <= 2; x++) {
-          const j = at(cell + d.vec2i(x, y));
+    const ground = bed.$[i];
+    const wet = depth.$[i] > FILM;
+    const own = std.select(ground, ground + depth.$[i] - sag[0].$[i], wet);
+    // The finest ripples are the grid's own, so near levels are averaged, and an edge follows how
+    // much of what lies around it is wet, which hides the cells' corners
+    let total = d.f32(0);
+    let weight = d.f32(0);
+    let cover = d.f32(0);
+    let all = d.f32(0);
+    for (let y = -2; y <= 2; y++) {
+      for (let x = -2; x <= 2; x++) {
+        const j = at(cell + d.vec2i(x, y));
+        const counts = std.exp(-d.f32(x * x + y * y) * 0.28);
+        all += counts;
+        if (depth.$[j]! > FILM) {
+          cover += counts;
           const other = bed.$[j]! + depth.$[j]! - sag[0].$[j]!;
-          if (depth.$[j]! <= FILM || std.abs(other - own) > 0.004) continue;
-          const counts = std.exp(-d.f32(x * x + y * y) * 0.28);
+          if (wet && std.abs(other - own) > 0.004) continue;
           total += other * counts;
           weight += counts;
+        } else if (bed.$[j]! > own + 0.001) {
+          cover += counts;
         }
       }
-      surface.$[i] = total / weight - lean;
+    }
+    if (weight <= 0) {
+      surface.$[i] = ground - 0.0015 - lean;
       return;
     }
-    let sum = d.f32(0);
-    let count = d.f32(0);
-    for (let y = -1; y <= 1; y++) {
-      for (let x = -1; x <= 1; x++) {
-        const near = std.clamp(cell + d.vec2i(x, y), d.vec2i(0), top);
-        const j = at(near);
-        if (depth.$[j]! > FILM) {
-          sum += bed.$[j]! + depth.$[j]! - sag[0].$[j]!;
-          count += 1;
-        }
-      }
+    const near = total / weight;
+    // Against a wall the level goes on into it
+    if (!wet && near < ground) {
+      surface.$[i] = near - lean;
+      return;
     }
-    const ground = bed.$[i];
-    if (count > 0) {
-      surface.$[i] = std.min(sum / count, ground - 0.0004) - lean;
-      // Against a wall the level goes on into it
-      if (sum / count < ground) surface.$[i] = sum / count - lean;
-    } else {
-      surface.$[i] = ground - 0.0015 - lean;
-    }
+    const part = cover / all;
+    surface.$[i] = std.min(near, ground + ((part - EDGE) * 0.012) / (1.001 - part)) - lean;
   });
 
   const skinStore = skin.createView(d.textureStorage2d('rgba16float', 'write-only'));
