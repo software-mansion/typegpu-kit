@@ -283,7 +283,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         drop: splash * 110,
         gravity: 14 + 8 * hurry,
         white: weather.surge,
-        thirst: show.phase === 'folding' || show.phase === 'flat' ? 0.9 : 0.015,
+        thirst: show.phase === 'folding' || show.phase === 'flat' ? 14 : 0.015,
         time: frame.time,
         dt,
       });
