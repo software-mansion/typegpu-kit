@@ -135,7 +135,9 @@ baking.record(frame.encoder); // after `sun` moves
 
 A texture you draw into, such as an atlas or a depth buffer, has only its first level. Sampling needs averaged smaller levels, and an occlusion test needs each to keep the farthest depth under it. `mipmaps.create` fills them from your `'use gpu'` function of each 2×2 block, in your frame's encoder or compute pass.
 
-<MipLevels />
+<Hidden card="thumbprint">
+  <MipLevels />
+</Hidden>
 
 ```ts twoslash
 import type { TgpuRoot } from 'typegpu';
