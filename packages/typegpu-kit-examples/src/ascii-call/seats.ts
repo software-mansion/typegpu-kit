@@ -2,9 +2,9 @@
 // picture goes, and how its member is posed
 
 import { d, type TgpuUniform } from 'typegpu';
-import { ASPECT } from './alphabet.ts';
-import type { Call } from './call.ts';
-import { CAST, type createLines, FERN, PAGE, SHARE, type Member } from './cast.ts';
+import { ASPECT, indexOf } from './alphabet.ts';
+import type { Call, Person } from './call.ts';
+import { CAST, type createLines, FERN, PAGE, SHARE, YOU, type Member, type Rgb } from './cast.ts';
 import type { Pose } from './clay.ts';
 import type { Rect } from './layout.ts';
 import { EYE, STAGE, TEXELS } from './stage.ts';
@@ -13,6 +13,8 @@ import { CELLS, PARTS, TILES, type TileInput, type Tiles } from './tiles.ts';
 /** The shared screen's tile, and rows of cells on it. */
 export const SCREEN = CAST.length;
 const SCREEN_ROWS = 50;
+/** What pictures in their own colours lie on. */
+const SCREEN_PAPER: Rgb = [0.03, 0.028, 0.05];
 /** A cell's height against the tile's mean side when the tile is as large as `LARGE` of the page. */
 const FINENESS = 0.0275;
 const LARGE = 0.72;
@@ -26,23 +28,29 @@ export interface Room {
   readonly rects: readonly Rect[];
   /** The shared screen's rectangle, and its slope toward the viewer. */
   readonly screen: Rect;
-  readonly slope: number;
+  readonly slope: readonly [number, number];
   /** Points to pixels. */
   readonly unit: number;
   readonly hovered: number;
+  /** Whether your tile shows the camera. */
+  readonly live: boolean;
 }
 
 /** The middle of a member's picture and half its height, so that all it must show fits. */
-const framed = ({ frame }: Member, aspect: number) => {
-  const [x, y, half, across] = frame;
-  return [x, y, Math.max(half, across / aspect)] as const;
+const framed = (who: number, aspect: number, { close, yaw }: Person) => {
+  const { frame, closeup = frame, rest }: Member = CAST[who]!;
+  const [x, y, half, across] = frame.map((far, i) => far + (closeup[i]! - far) * close);
+  // Whoever shows a profile has the picture ahead of it, whichever way it turns
+  const side = rest > 0.5 ? Math.max(Math.min(yaw / rest, 1), -1) : 1;
+  return [x! * side, y!, Math.max(half!, across! / aspect)] as const;
 };
 
 /** Where a mouth is on its tile, through the head's turn and the eye's perspective. */
 const mouthOf = (who: number, aspect: number, call: Call) => {
   const { joint, mouth } = CAST[who]!;
-  const { yaw, pitch, bob } = call.people[who]!;
-  const [cx, cy, view] = framed(CAST[who]!, aspect);
+  const person = call.people[who]!;
+  const { yaw, pitch, bob } = person;
+  const [cx, cy, view] = framed(who, aspect, person);
   const out = mouth[2] * Math.cos(pitch) + mouth[1] * Math.sin(pitch);
   const x = joint[0] + out * Math.sin(yaw);
   const y = joint[1] + bob + mouth[1] * Math.cos(pitch) - mouth[2] * Math.sin(pitch);
@@ -69,7 +77,7 @@ const posed = (call: Call, who: number, stage: d.v4f, aspect: number): Poses => 
     gaze: d.vec4f(gx / long, -gy / long, 1 / long, 0),
     lean: d.vec4f(0, person.bob, 0, person.loud),
     act: d.vec4f(person.act, person.extra, 0, person.temper),
-    frame: d.vec4f(...framed(CAST[who]!, aspect), CAST[who]!.dark ? 1 : 0),
+    frame: d.vec4f(...framed(who, aspect, person), CAST[who]!.dark ? 1 : 0),
     stage,
   };
 };
@@ -102,7 +110,7 @@ export function createSeats(
       const fine =
         who === SCREEN
           ? rect.h / SCREEN_ROWS
-          : mean * FINENESS * (mean / page / LARGE) ** -0.2 * size * call.coarseness(who);
+          : mean * FINENESS * (mean / page / LARGE) ** -0.2 * size * call.coarseness(who) * (room.live && who === YOU ? 0.72 : 1);
       const rows = Math.max(Math.round(rect.h / (fine * scale)), 2);
       const cell = d.vec2f((rect.h / rows) * ASPECT, rect.h / rows);
       const columns = Math.ceil(rect.w / cell.x) + 1;
@@ -124,17 +132,20 @@ export function createSeats(
         written.push({
           ...tile,
           slide: call.time * 0.8,
-          lift: (rect.w / 2) * room.slope,
+          lift: (rect.w * room.slope[0] + rect.h * room.slope[1]) / 2,
           muted: 0,
           mouth: d.vec2f(),
           line: place,
           before: place,
+          own: d.vec2u(...line.own),
+          owned: d.vec2u(...line.own),
+          flake: 0,
           reach: 99,
           formed: 99,
           blown: -1,
           loud: 0,
-          slope: d.vec2f(room.slope, 0),
-          paper: d.vec4f(0.03, 0.028, 0.05, 1),
+          slope: d.vec2f(...room.slope),
+          paper: d.vec4f(...SCREEN_PAPER, 1),
           ring: d.vec4f(...PAGE.live, 1),
         });
       } else {
@@ -144,7 +155,6 @@ export function createSeats(
         const aspect = rect.w / rect.h;
         const mouth = mouthOf(who, aspect, call);
         mouths[who] = [rect.x + mouth[0] * rect.h, rect.y + mouth[1] * rect.h];
-        const talking = who === call.speaker && person.since >= 0;
         written.push({
           ...tile,
           slide: person.slide,
@@ -153,13 +163,16 @@ export function createSeats(
           mouth: d.vec2f(mouth[0] * rect.h, mouth[1] * rect.h),
           line: d.vec2u(line.start, line.length),
           before: d.vec2u(before.start, before.length),
+          own: d.vec2u(...line.own),
+          owned: d.vec2u(...before.own),
+          flake: indexOf(CAST[who]!.flake),
           reach: person.reach,
           formed: person.formed,
           blown: person.blown,
           loud: person.loud,
           slope: d.vec2f(),
-          paper: d.vec4f(...CAST[who]!.paper, 1),
-          ring: d.vec4f(...(person.muted ? PAGE.alarm : PAGE.live), talking ? 1 : 0),
+          paper: d.vec4f(...(room.live && who === YOU ? SCREEN_PAPER : CAST[who]!.paper), 1),
+          ring: d.vec4f(...(person.muted ? PAGE.alarm : PAGE.live), who === call.speaker ? 1 : 0),
         });
       }
       first += columns * rows * PARTS + 1;

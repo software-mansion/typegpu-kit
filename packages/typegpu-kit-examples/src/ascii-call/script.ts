@@ -1,7 +1,7 @@
 // What the call does by itself while nobody touches it
 
 import type { Call } from './call.ts';
-import { BO, CAST, GERDA, OLIVE, SOL } from './cast.ts';
+import { BACK, BO, CAST, GERDA, OLIVE, OPENING, SOL } from './cast.ts';
 
 interface Cue {
   readonly at: number;
@@ -10,7 +10,8 @@ interface Cue {
 
 /** Every line the script has someone say. */
 export const SCRIPTED = [
-  'CAN YOU SEE ME?',
+  OPENING,
+  BACK,
   'BO, YOU ARE ON MUTE',
   'AS I WAS SAYING',
   'I HAVE EIGHT QUESTIONS',
@@ -28,7 +29,7 @@ const CUES: readonly Cue[] = [
       call.connect(OLIVE, 0);
       call.form(GERDA);
       call.mute(BO, true);
-      call.say(GERDA, 'CAN YOU SEE ME?');
+      call.say(GERDA, OPENING);
     },
   },
   { at: 2.9, run: (call) => call.say(GERDA, 'BO, YOU ARE ON MUTE') },
@@ -47,11 +48,11 @@ const CUES: readonly Cue[] = [
     },
   },
   {
-    at: 7.4,
+    at: 7.1,
     run(call) {
-      call.hero = GERDA;
+      call.cue(GERDA, OPENING);
       CAST.forEach((_, who) => {
-        if (who !== BO) call.form(who, who === GERDA ? 0 : 1.6);
+        if (who !== BO && who !== GERDA) call.form(who, 2.8);
       });
     },
   },

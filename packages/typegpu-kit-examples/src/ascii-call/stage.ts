@@ -2,13 +2,15 @@
 // ink and shade, at a few texels a cell
 
 import { passes, targets, type Scope } from '@typegpu/kit';
-import { d, std, type TgpuUniform } from 'typegpu';
-import { ACROSS, DOWN } from './alphabet.ts';
+import { d, std, type TgpuRoot, type TgpuUniform } from 'typegpu';
+import { ACROSS, ASPECT, DOWN } from './alphabet.ts';
 import { me, Pose } from './clay.ts';
 
 /** Texels a region of a cell is drawn with, each way. */
 export const FINE = 2;
 export const TEXELS = [ACROSS * FINE, DOWN * FINE] as const;
+/** How wide a texel is on the page against its height. */
+export const NARROW = (ASPECT * DOWN) / ACROSS;
 /** The stage's size in texels, which fits every tile's cells at the finest setting. */
 export const STAGE = [1536, 1024] as const;
 
@@ -24,13 +26,17 @@ const STEPS = 56;
 const TRUST = 0.86;
 const LIGHT = std.normalize(d.vec3f(-0.5, 0.72, 0.62));
 
+/** A filtering sampler, which every pass that reads between texels shares. */
+export type Sampler = ReturnType<TgpuRoot['createSampler']>;
+
 export type Sculpt = (p: d.v3f) => d.v2f;
 export type Inks = readonly [d.v3f, d.v3f, d.v3f, d.v3f, d.v3f, d.v3f, d.v3f];
 
 const Corner = d.struct({ position: d.vec4f, at: d.vec2f, who: d.u32 });
-/** What a texel of the stage holds: an ink, with 1 in w where a body starts from
- * and half on a feature that wants detail, and how lit it
- * is and how far out of the tile, in tile heights. */
+/**
+ * What a texel of the stage holds: an ink, with 1 in w where a body starts from and half on a
+ * feature that wants detail, and how lit it is and how far out of the tile, in tile heights.
+ */
 export const Seen = d.struct({ color: d.vec4f, form: d.vec4f });
 
 export function createStage(root: Scope) {
@@ -157,7 +163,7 @@ export function createPortrait(options: {
       me.$ = Pose(poses.$[who]);
       const frame = me.$.frame;
       const stage = me.$.stage;
-      const flat = frame.xy + at * d.vec2f(stage.z / ACROSS / (stage.w / DOWN), 1) * frame.z;
+      const flat = frame.xy + at * d.vec2f((stage.z / stage.w) * NARROW, 1) * frame.z;
       const eye = d.vec3f(frame.xy, EYE);
       const ray = std.normalize(d.vec3f(flat, 0) - eye);
 

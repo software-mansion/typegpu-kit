@@ -29,14 +29,13 @@ export const snow: Air = (at, time) => {
   return most * 0.55;
 };
 
-/** Rings that rise. */
+/** Beads that rise. */
 export const bubbles: Air = (at, time) => {
   'use gpu';
   const p = at * d.vec2f(2.4, 1.7) - d.vec2f(0, time * 0.32);
   randf.seed2(std.floor(p));
   const spot = d.vec2f(randf.sample(), randf.sample()) * 0.4 + 0.3;
-  const radius = 0.07 + 0.09 * randf.sample();
   const there = std.step(0.45, randf.sample());
-  const off = std.abs(std.length(std.fract(p) - spot) - radius);
-  return std.smoothstep(0.045, 0.02, off) * 0.5 * there;
+  const off = std.length(std.fract(p) - spot);
+  return std.smoothstep(0.09, 0.05, off) * 0.6 * there;
 };

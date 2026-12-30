@@ -2,7 +2,7 @@
 
 import { d } from 'typegpu';
 import { bubbles, snow, still, type Air } from './air.ts';
-import { indexOf } from './alphabet.ts';
+import { CANDIDATES, indexOf } from './alphabet.ts';
 import { fern } from './fern.ts';
 import { goose } from './goose.ts';
 import { guest } from './guest.ts';
@@ -36,7 +36,7 @@ export const PAGE = {
 
 export interface Member {
   readonly name: string;
-  /** The line under the name. */
+  /** What the app says of it, after its name. */
   readonly status: string;
   readonly paper: Rgb;
   /** Body, accent, eye, pupil, extra, trim and the line round the eyes. */
@@ -45,8 +45,12 @@ export interface Member {
   readonly dark: boolean;
   readonly sculpt: Sculpt;
   readonly air: Air;
+  /** The character a flake of it is. */
+  readonly flake: string;
   /** The middle of the picture, half its height and half the width it must show. */
   readonly frame: readonly [number, number, number, number];
+  /** The same for a picture of the mouth alone. */
+  readonly closeup?: readonly [number, number, number, number];
   /** Where the head turns, and the mouth from there, both as modelled. */
   readonly joint: readonly [number, number, number];
   readonly mouth: readonly [number, number, number];
@@ -82,7 +86,9 @@ export const CAST: readonly Member[] = [
     dark: false,
     sculpt: goose,
     air: still,
-    frame: [0.14, 0.1, 1.56, 1.45],
+    flake: '.',
+    frame: [0.3, 0.1, 1.56, 1.6],
+    closeup: [0.9, 0.3, 0.86, 1],
     joint: [0.12, 0.42, 0],
     mouth: [0, -0.04, 0.9],
     rest: 0.92,
@@ -113,7 +119,8 @@ export const CAST: readonly Member[] = [
     dark: true,
     sculpt: yeti,
     air: snow,
-    frame: [0, 0.0, 2.0, 1.5],
+    flake: '*',
+    frame: [0, 0, 2, 2.3],
     joint: [0, -0.1, 0],
     mouth: [0, 0.2, 1],
     rest: 0,
@@ -139,7 +146,8 @@ export const CAST: readonly Member[] = [
     dark: false,
     sculpt: octopus,
     air: bubbles,
-    frame: [0, 0.12, 1.98, 1.95],
+    flake: 'O',
+    frame: [0, -0.12, 2.1, 2.2],
     joint: [0, -0.3, 0],
     mouth: [0, -0.12, 0.7],
     rest: 0,
@@ -165,7 +173,8 @@ export const CAST: readonly Member[] = [
     dark: false,
     sculpt: fern,
     air: still,
-    frame: [0, 0.1, 1.95, 1.5],
+    flake: '.',
+    frame: [0, -0.1, 2, 1.7],
     joint: [0, -0.95, 0],
     mouth: [0, -0.3, 0.75],
     rest: 0.12,
@@ -177,7 +186,7 @@ export const CAST: readonly Member[] = [
   },
   {
     name: 'Sol',
-    status: '9 s behind',
+    status: '2.4 s behind',
     paper: hex(0xffc629),
     inks: [
       ink(0x5c2413),
@@ -191,7 +200,8 @@ export const CAST: readonly Member[] = [
     dark: true,
     sculpt: snail,
     air: still,
-    frame: [-0.1, -0.35, 1.6, 1.65],
+    flake: '.',
+    frame: [-0.05, -0.42, 1.7, 1.85],
     joint: [0.72, -0.55, 0.45],
     mouth: [0, 0.02, 0.5],
     rest: 0.2,
@@ -217,6 +227,7 @@ export const CAST: readonly Member[] = [
     dark: true,
     sculpt: guest,
     air: still,
+    flake: '.',
     frame: [0, -0.1, 1.6, 1.35],
     joint: [0, -0.35, 0],
     mouth: [0, 0.22, 0.75],
@@ -229,6 +240,10 @@ export const CAST: readonly Member[] = [
   },
 ];
 
+/** What the call opens with, and what it says to whoever comes back to it. */
+export const OPENING = 'CAN YOU SEE ME?';
+export const BACK = 'OH. YOU ARE BACK.';
+
 /** What a muted member's words come out as. */
 export const GRUMBLE = '#%&@! ... ,,;; ?! *** ~~~ ##! ';
 export const MUTTER = '... , ... ; .. ,, ... : ';
@@ -238,13 +253,14 @@ export const SHARE = 'A SCREEN OF A SCREEN OF';
 
 /** Every line said on the call, laid end to end for the matcher. */
 export function createLines() {
-  const places = new Map<string, { start: number; length: number }>();
+  const places = new Map<string, { start: number; length: number; own: readonly [number, number] }>();
   const letters: number[] = [];
   return {
     letters,
     /**
      * Where a line starts and how long it is, with a gap after it since it repeats. Its letters
-     * without gaps follow, with their number in the length's upper 16 bits.
+     * without gaps follow, with their number in the length's upper 16 bits. `own` has a bit for
+     * each candidate the line is spelled with.
      */
     place(line: string) {
       const known = places.get(line);
@@ -252,7 +268,12 @@ export function createLines() {
       const spaced = `${line} `;
       const closed = line.replaceAll(' ', '');
       const length = spaced.length + (closed.length << 16);
-      const place = { start: letters.length, length };
+      const own: [number, number] = [0, 0];
+      for (const letter of new Set(closed)) {
+        const at = CANDIDATES.indexOf(letter);
+        if (at >= 0) own[at >> 5]! |= 1 << (at & 31);
+      }
+      const place = { start: letters.length, length, own: [own[0] >>> 0, own[1] >>> 0] as const };
       letters.push(...Array.from(spaced + closed, indexOf));
       places.set(line, place);
       return place;

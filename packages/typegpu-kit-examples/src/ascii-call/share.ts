@@ -1,21 +1,18 @@
 // A shared screen, which shows the call it is shared on: the last frame, through the matcher again
 
 import { passes, type targets } from '@typegpu/kit';
-import { d, std, type TgpuRoot, type TgpuUniform } from 'typegpu';
+import { d, std, type TgpuUniform } from 'typegpu';
 import type { Pose } from './clay.ts';
-import { cornersOf, Seen } from './stage.ts';
+import { cornersOf, Seen, type Sampler } from './stage.ts';
 
-export function createShare(
-  root: TgpuRoot,
-  options: {
-    readonly who: number;
-    readonly poses: TgpuUniform<d.WgslArray<typeof Pose>>;
-    readonly picture: targets.Target<{ format: 'rgba8unorm'; sampled: true }>;
-    readonly visible: () => boolean;
-  },
-) {
-  const { who, poses, picture, visible } = options;
-  const sampler = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+export function createShare(options: {
+  readonly who: number;
+  readonly poses: TgpuUniform<d.WgslArray<typeof Pose>>;
+  readonly picture: targets.Target<{ format: 'rgba8unorm'; sampled: true }>;
+  readonly sampler: Sampler;
+  readonly visible: () => boolean;
+}) {
+  const { who, poses, picture, sampler, visible } = options;
   return passes.drawing({
     label: 'shared screen',
     ...cornersOf(poses, who),

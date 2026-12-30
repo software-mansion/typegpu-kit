@@ -4,16 +4,17 @@ import { passes, pipelines, type Font } from '@typegpu/kit';
 import { d, std, type TgpuReadonly, type TgpuRoot, type TgpuUniform } from 'typegpu';
 import { ASPECT, indexOf, type Glyph } from './alphabet.ts';
 import { onPage, type Page } from './page.ts';
+import type { Sampler } from './stage.ts';
 
 /** The most letters a shout has, and how many seconds it flies. */
 const LETTERS = 8;
 const FLIGHT = 1.25;
-/** Echoes that follow each letter. */
-const ECHOES = 5;
+/** Copies behind each letter, which give it thickness. */
+const ECHOES = 7;
 
 export const Shout = d.struct({
   color: d.vec4f,
-  /** The echoes' colour. */
+  /** The colour of its sides. */
   under: d.vec4f,
   /** Where it starts on the page, in pixels, seconds since, and how many letters it has. */
   start: d.vec2f,
@@ -34,12 +35,12 @@ export function createShout(
     readonly glyphs: TgpuReadonly<d.WgslArray<typeof Glyph>>;
     readonly font: Font;
     readonly page: TgpuUniform<typeof Page>;
+    readonly sampler: Sampler;
   },
 ) {
-  const { glyphs, font, page } = options;
+  const { glyphs, font, page, sampler } = options;
   const shout = root.createUniform(Shout);
   const atlas = font.atlas.createView(d.texture2d(d.f32));
-  const sampler = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   const texels = d.vec2f(font.data.atlas.width, font.data.atlas.height);
   const range = font.data.atlas.distanceRange;
   const clip = onPage(page);
@@ -56,18 +57,18 @@ export function createShout(
       const which = instanceIndex % LETTERS;
       const index = s.glyphs[which >>> 2][which & 3];
       const glyph = glyphs.$[index];
-      const t = (s.age - d.f32(which) * 0.035 - echo * 0.045) / FLIGHT;
+      const t = (s.age - d.f32(which) * 0.035 - echo * 0.004) / FLIGHT;
       if (index === 0 || t <= 0 || t >= 1) {
         return Letter({ position: d.vec4f(2, 2, 0, 1), uv: d.vec2f(), color: d.vec4f() });
       }
       const flown = 1 - (1 - t) ** 3;
-      const spread = (d.f32(which) - (s.count - 1) / 2) * s.size * ASPECT * 1.06;
-      const rise = std.sin(d.f32(which) * 1.7 + s.age * 26) * s.size * 0.05 * (1 - t);
-      const middle = std.mix(s.start, s.goal, flown) + d.vec2f(spread * flown, rise);
       const grown = s.size * (0.12 + 0.88 * flown);
+      const spread = (d.f32(which) - (s.count - 1) / 2) * ASPECT * 1.08;
+      const rise = std.sin(d.f32(which) * 1.7 + s.age * 26) * s.size * 0.05 * (1 - t);
+      const middle = std.mix(s.start, s.goal, flown) + d.vec2f(spread * grown, rise);
       const corner = d.vec2f(d.f32(vertexIndex & 1), d.f32(vertexIndex >>> 1));
       const local = std.mix(glyph.box.xy, glyph.box.zw, corner) - d.vec2f(ASPECT / 2, 0.5);
-      const out = (flown * 0.5 + t * t * 0.5) * s.size - echo * s.size * 0.12;
+      const out = (flown * 0.35 + t * t * 0.3 - echo * 0.022) * s.size;
       const color = std.select(s.under.rgb, s.color.rgb, echo < 0.5);
       return Letter({
         position: clip(d.vec3f(middle + local * grown, out)),

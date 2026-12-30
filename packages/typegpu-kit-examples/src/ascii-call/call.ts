@@ -2,14 +2,18 @@
 // well they are connected. No GPU here.
 
 import { clock } from '@typegpu/kit';
-import { BO, CAST, FERN, GERDA, GRUMBLE, MUTTER, OLIVE, SOL, YOU } from './cast.ts';
+import { BACK, BO, CAST, FERN, GERDA, GRUMBLE, MUTTER, OLIVE, OPENING } from './cast.ts';
 
 /** How far out a whole body has formed, in tile heights. */
 const WHOLE = 2.6;
 /** How far a line's front runs over the body in a second. */
 const SPREAD = 1.5;
 /** Cell sizes a bad connection steps through, against a good one's. */
-const LEVELS = [1, 1.45, 2.2, 3.4, 5.2];
+const LEVELS = [1, 1.4, 1.9, 2.6, 3.6];
+/** Seconds after which a body that was blown away forms again. */
+const EMPTY = 1.5;
+/** Tile heights past which nothing of a tile is left to reach. */
+const FAR = 9;
 
 export interface Person {
   /** The head's turn, tip and tilt, in radians, and its bob. */
@@ -28,8 +32,9 @@ export interface Person {
   before: string;
   /** Seconds into the line, or -1 when quiet. */
   since: number;
-  /** Words of it said so far. */
-  words: number;
+  /** Its words, and how many are said so far. */
+  words: readonly string[];
+  said: number;
   muted: boolean;
   wasMuted: boolean;
   /** How far the line has spread and the body has formed, in tile heights. */
@@ -39,6 +44,9 @@ export interface Person {
   /** Seconds since it was blown away, or -1. */
   blown: number;
   loud: number;
+  /** How close the camera is to the mouth, 0 to 1, and where it is headed. */
+  close: number;
+  closer: number;
   slide: number;
   /** How bad the connection is, 0 to 1, and what it drifts back to. */
   lag: number;
@@ -49,8 +57,8 @@ export interface Person {
 }
 
 export interface Events {
-  /** A word was said, `of` words in all. */
-  word?(who: number, word: string, index: number): void;
+  /** A word was said. */
+  word?(who: number, word: string): void;
   /** A member switched its mic. */
   mute?(who: number, on: boolean): void;
 }
@@ -62,22 +70,25 @@ export function createCall(events: Events, random: () => number) {
     roll: 0,
     bob: 0,
     gaze: [0, 0],
-    open: 0,
+    open: i === GERDA ? 0.6 : 0,
     blink: 0,
     temper: i === GERDA ? 0.6 : 0,
     act: i === OLIVE ? 1 : 0,
     extra: 0,
-    line: i === BO ? MUTTER : i === GERDA ? 'BO, YOU ARE ON MUTE' : member.replies[0]!,
+    line: i === BO ? MUTTER : i === GERDA ? OPENING : member.replies[0]!,
     before: MUTTER,
     since: -1,
-    words: 0,
+    words: [],
+    said: 0,
     muted: i === BO,
     wasMuted: i === BO,
-    reach: 9,
+    reach: FAR,
     formed: WHOLE,
     forming: 1.05,
     blown: -1,
     loud: 0,
+    close: i === GERDA ? 1 : 0,
+    closer: 0,
     slide: 0,
     lag: 0,
     lagged: 0,
@@ -90,7 +101,7 @@ export function createCall(events: Events, random: () => number) {
     people,
     /** Whoever has the floor, or -1 for a grid of equals. */
     hero: GERDA,
-    /** What the captions read, and whose it is. */
+    /** Whose words the captions read, or -1 for nobody's. */
     speaker: GERDA,
     time: 0,
     /** How hard the page shakes. */
@@ -106,17 +117,17 @@ export function createCall(events: Events, random: () => number) {
 
   const say = (who: number, line: string) => {
     const person = people[who]!;
-    person.before = person.line;
-    person.wasMuted = person.muted;
+    // A mic that was just switched has the line before it still on the body
+    if (person.reach > 0) {
+      person.before = person.line;
+      person.wasMuted = person.muted;
+    }
     person.line = person.muted ? GRUMBLE : line;
+    person.words = person.line.trim().split(' ');
     person.since = 0;
-    person.words = 0;
+    person.said = 0;
     person.reach = 0;
     state.speaker = who;
-  };
-
-  const hush = (who: number) => {
-    people[who]!.since = -1;
   };
 
   const mute = (who: number, on: boolean) => {
@@ -133,15 +144,20 @@ export function createCall(events: Events, random: () => number) {
 
   return Object.assign(state, {
     say,
-    hush,
     mute,
 
     /** Leaves nothing of a body but its beak or face, then lets it form again from its mouth. */
     form(who: number, pace = 1.05) {
       const person = people[who]!;
-      person.formed = 0;
-      person.forming = pace;
-      person.blown = -1;
+      Object.assign(person, { formed: 0, forming: pace, blown: -1, closer: 0 });
+    },
+    /** Shows nothing but a mouth, close up, with `line` ready on it. */
+    cue(who: number, line: string) {
+      const person = people[who]!;
+      Object.assign(person, { line, formed: 0, forming: 0, blown: -1, since: -1, reach: FAR });
+      person.close = person.closer = 1;
+      state.hero = who;
+      state.speaker = -1;
     },
     /** Blows a body's letters away from whoever roared. */
     blow(who: number, from: readonly [number, number]) {
@@ -163,6 +179,7 @@ export function createCall(events: Events, random: () => number) {
         person.blown = -1;
         if (person.forming === 0) person.forming = 1.05;
         person.lagged = 0;
+        person.closer = 0;
       }
     },
     /** Comes back after leaving, to a call that has to form again. */
@@ -173,6 +190,7 @@ export function createCall(events: Events, random: () => number) {
         person.formed = 0;
         person.forming = 1.05;
       }
+      say(GERDA, BACK);
     },
 
     /** The next line a member says when asked. */
@@ -209,23 +227,28 @@ export function createCall(events: Events, random: () => number) {
         const speaking = person.since >= 0;
         if (speaking) {
           person.since += dt;
-          const words = person.line.trim().split(' ');
+          const { words } = person;
           const said = Math.min(Math.floor(person.since * member.pace) + 1, words.length);
-          if (said > person.words) {
-            person.words = said;
-            events.word?.(who, words[said - 1]!, said - 1);
+          if (said > person.said) {
+            person.said = said;
+            events.word?.(who, words[said - 1]!);
           }
           if (person.since * member.pace > words.length + 0.4) person.since = -1;
         }
         // The mouth opens with each word, and wider on a loud one
         const beat = speaking ? Math.abs(Math.sin(person.since * member.pace * Math.PI * 1.02)) : 0;
-        const wide = speaking ? 0.28 + 0.72 * beat : 0;
+        const wide = speaking ? 0.28 + 0.72 * beat : person.closer * 0.6;
         person.open += (wide - person.open) * clock.ease(dt, 26);
         person.loud += ((speaking ? 1 : 0) - person.loud) * clock.ease(dt, 7);
-        person.reach += dt * SPREAD * (0.35 + person.reach);
+        person.reach = Math.min(person.reach + dt * SPREAD * (0.35 + person.reach), FAR);
         // Letters gather pace on their way out, so the mouth is there well before the feet
-        person.formed += dt * person.forming * (0.32 + person.formed * 0.85);
+        const forming = person.forming * (0.32 + person.formed * 0.85);
+        person.formed = Math.min(person.formed + dt * forming, FAR);
+        person.close += (person.closer - person.close) * clock.ease(dt, 2.6);
         if (person.blown >= 0) person.blown += dt;
+        if (person.blown > EMPTY && state.left < 0) {
+          Object.assign(person, { blown: -1, formed: 0, forming: 1.6 });
+        }
         person.slide += dt * (speaking ? 2.4 : who === FERN ? 0 : 0.12);
 
         // Whoever is late sees where the pointer was
@@ -270,9 +293,6 @@ export function createCall(events: Events, random: () => number) {
           (person.lagged - person.lag) * clock.ease(dt, person.lagged > person.lag ? 9 : 5);
       });
     },
-    LEVELS,
-    late: SOL,
-    you: YOU,
   });
 }
 export type Call = ReturnType<typeof createCall>;

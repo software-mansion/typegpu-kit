@@ -2,7 +2,7 @@
 
 import { text, type Font, type Scope } from '@typegpu/kit';
 import { d, type TgpuUniform } from 'typegpu';
-import { CAST, PAGE, type Rgb } from './cast.ts';
+import { CAST, type Rgb } from './cast.ts';
 import { onPage, type Page } from './page.ts';
 
 const LENGTH = 48;
@@ -72,6 +72,5 @@ export function createSigns(root: Scope, font: Font, page: TgpuUniform<typeof Pa
     drawings: [tags.set.drawing, over.set.drawing] as const,
     tag: tags.write,
     over: over.write,
-    soft: PAGE.soft,
   };
 }

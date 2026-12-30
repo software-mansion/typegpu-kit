@@ -33,7 +33,10 @@ const IDLE = 5;
 /** Seconds you are gone for after you leave. */
 const AWAY = 2.6;
 /** The page while a screen is shared: its turn in radians, its zoom, and where it stands. */
-const SHARED = { yaw: 0.62, zoom: 0.4, at: 0.415 };
+const SHARED = {
+  wide: { turn: 0.82, zoom: 0.48, at: 0.385, across: 0.59, down: 0.59 },
+  tall: { turn: 0.8, zoom: 0.5, at: 0.44, across: 0.62, down: 0.4 },
+};
 
 export interface SceneOptions {
   /** The font of the glyphs and of the app. */
@@ -71,7 +74,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     {
       word(who, word) {
         const { muted } = call.people[who]!;
-        const { pitch, paper, inks } = CAST[who]!;
+        const { pitch, inks } = CAST[who]!;
         if (word === 'ROAR!') {
           audio.roar();
           call.jolt(1);
@@ -87,10 +90,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         if (word === 'ROAR!' || word === 'HONK!') {
           const [x, y] = seats.mouth(who);
           const body = [inks[0].x, inks[0].y, inks[0].z];
-          const high = Math.min(height * 0.62, width / (word.length * 0.7));
+          const side = [inks[1].x, inks[1].y, inks[1].z];
+          const high = Math.min(height * 0.56, width / (word.length * 0.8));
           // Over the page, but on the one who shouts where the page is tall
-          const across = layout.wide ? height / 2 : rects[who]!.y + rects[who]!.h / 2;
-          shout.shout(word, [x, y], [width / 2, across], high, body, paper);
+          const across = layout.wide ? height * 0.66 : rects[who]!.y + rects[who]!.h / 2;
+          shout.shout(word, [x, y], [width / 2, across], high, body, side);
         }
       },
       mute: (_, on) => audio.click(!on),
@@ -104,16 +108,16 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const screen = targets.create(root, surface, {
     picture: { format: 'rgba8unorm', sampled: true },
   });
-  const webcam = createWebcam(root, { who: YOU, poses, ink: CAST[YOU]!.inks[0] });
+  const webcam = createWebcam(root, { who: YOU, poses, sampler });
   CAST.forEach(({ sculpt, inks, air }, who) => {
     const visible = () => who !== YOU || !webcam.live;
     stage.pass.add(createPortrait({ who, sculpt, inks, poses, air, visible }));
   });
   stage.pass.add(webcam.drawing);
-  const matcher = createMatcher(root, { tiles, cells, shapes, letters, stage });
+  const matcher = createMatcher(root, { tiles, cells, shapes, letters, stage, sampler });
 
   const desk = createDesk(root, font, page);
-  const shout = createShout(root, { glyphs, font, page });
+  const shout = createShout(root, { glyphs, font, page, sampler });
   const canvas = passes.create(root, { color: screen.picture, clearColor: [...PAGE.back, 1] });
   canvas.add(
     createSheet({ tiles, cells, glyphs, font, page, sampler, count: () => seats.instances }),
@@ -126,10 +130,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     shared: [screen.picture],
   });
   share.add(
-    createShare(root, {
+    createShare({
       who: SCREEN,
       poses,
       picture: screen.picture,
+      sampler,
       visible: () => call.sharing > 0.01,
     }),
   );
@@ -161,6 +166,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       matcher.settings.write({
         edges: values.edges,
         words: values.words * 14,
+        foreign: values.words * 1.6,
         hold: 0.12,
         split: 1 - values.detail,
       });
@@ -194,7 +200,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const own = rects[who]!;
     const [x, y] = [own.x + own.w / 2, own.y + own.h * 0.4];
     const depth = Math.min(width, height) * 0.55;
-    if (pointer && hovered >= 0) {
+    if (pointer && !idle && hovered >= 0) {
       const at = underPointer(placing, pointer.x, pointer.y);
       return [(at[0] - x) / depth, (at[1] - y) / depth];
     }
@@ -203,8 +209,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     if (who === GERDA && call.hero === GERDA && line.startsWith('BO') && since >= 0) {
       return [1.1, -0.15];
     }
-    const to = rects[call.speaker]!;
-    if (call.speaker === who || call.hero === who) return [0, 0];
+    const to = rects[call.speaker];
+    if (!to || call.speaker === who || call.hero === who) return [0, 0];
     return [(to.x + to.w / 2 - x) / depth, (to.y + to.h * 0.4 - y) / depth];
   };
 
@@ -282,24 +288,29 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const to = layout.tiles[i]!;
       for (const key of ['x', 'y', 'w', 'h'] as const) rect[key] += (to[key] - rect[key]) * ease;
     });
-    const [px, py] = pointer ? [pointer.x / width - 0.5, pointer.y / height - 0.5] : [0, 0];
+    const [px, py] = pointer && !idle ? [pointer.x / width - 0.5, pointer.y / height - 0.5] : [0, 0];
     const still = 1 - Math.exp(-5 * dt);
-    const drift = pointer ? 0 : Math.sin((call.time * Math.PI) / 4) * 0.055;
+    const drift = pointer && !idle ? 0 : Math.sin((call.time * Math.PI) / 4) * 0.055;
     lean.yaw += (px * 0.26 + drift - lean.yaw) * still;
     lean.pitch += (py * 0.18 - lean.pitch) * still;
     const s = call.sharing;
+    const across = layout.wide;
+    const { turn, zoom, at } = across ? SHARED.wide : SHARED.tall;
     const shake = call.shake * Math.sin(call.time * 47);
     placing = {
-      yaw: lean.yaw * (1 - s * 0.6) + SHARED.yaw * s,
-      pitch: lean.pitch * (1 - s * 0.6) + shake * 0.05,
-      zoom: 1 + (SHARED.zoom - 1) * s + shake * 0.012,
-      pivot: [width * (0.5 + 0.5 * s), height / 2],
-      shift: [width * (0.5 + (SHARED.at - 0.5) * s), height / 2],
+      yaw: lean.yaw * (1 - s * 0.6) + (across ? turn * s : 0),
+      pitch: lean.pitch * (1 - s * 0.6) + shake * 0.05 - (across ? 0 : turn * s),
+      zoom: 1 + (zoom - 1) * s + shake * 0.012,
+      pivot: across ? [width * (0.5 + 0.5 * s), height / 2] : [width / 2, height * (0.5 + 0.5 * s)],
+      shift: across
+        ? [width * (0.5 + (at - 0.5) * s), height / 2]
+        : [width / 2, height * (0.5 + (at - 0.5) * s)],
       eye: Math.max(width, height) * 1.6,
     };
   };
 
   let seen = '';
+  let met = false;
   return {
     settings,
     pointing,
@@ -336,19 +347,26 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         time: call.time,
         relief: values.relief,
       });
-      const slope = Math.tan(placing.yaw);
-      const wide = (0.57 * width * Math.cos(placing.yaw)) / SHARED.zoom;
-      const high = (0.57 * height) / SHARED.zoom;
+      // The shared screen stands at the page's edge and faces the viewer however far that leans
+      const across = layout.wide;
+      const shared = across ? SHARED.wide : SHARED.tall;
+      const turn = across ? placing.yaw : -placing.pitch;
+      const gap = 30 * layout.unit;
+      const wide = (shared.across * width * (across ? Math.cos(turn) : 1)) / shared.zoom;
+      const high = (shared.down * height * (across ? 1 : Math.cos(turn))) / shared.zoom;
       seats.write(
         call,
         {
           width,
           height,
           rects,
-          screen: { x: width + 30 * layout.unit, y: (height - high) / 2, w: wide, h: high },
-          slope,
+          screen: across
+            ? { x: width + gap, y: (height - high) / 2, w: wide, h: high }
+            : { x: (width - wide) / 2, y: height + gap, w: wide, h: high },
+          slope: across ? [Math.tan(turn), 0] : [0, Math.tan(turn)],
           unit: layout.unit,
-          hovered: pointer ? hovered : -1,
+          live: webcam.live,
+          hovered: pointer && !idle ? hovered : -1,
         },
         values.size,
         dt,
@@ -357,6 +375,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       shout.update(dt);
 
       webcam.update(frame);
+      if (webcam.live && !met) {
+        // Whoever turns a camera on gets the floor
+        call.gather();
+        call.hero = YOU;
+        call.reply(YOU);
+        idle = false;
+        alone = 0;
+      }
+      met = webcam.live;
       stage.pass.record(frame);
       if (call.sharing > 0.01) share.record(frame, { clear: false });
       const compute = frame.encoder.beginComputePass();

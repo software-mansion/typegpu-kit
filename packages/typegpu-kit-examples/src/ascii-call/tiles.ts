@@ -30,6 +30,11 @@ export const Tile = d.struct({
    * gaps, plus 65536 for each without, which follow. */
   line: d.vec2u,
   before: d.vec2u,
+  /** Which candidates the line and the one before it are spelled with, a bit each. */
+  own: d.vec2u,
+  owned: d.vec2u,
+  /** The glyph of whatever hangs in the air. */
+  flake: d.u32,
   /** How far from the mouth the line has reached, how far out the body has formed, and the
    * seconds since it was blown away or -1, all distances in tile heights; and how loud it is. */
   reach: d.f32,

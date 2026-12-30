@@ -3,7 +3,7 @@
 import type { Font, Scope } from '@typegpu/kit';
 import { d, type TgpuUniform } from 'typegpu';
 import type { Call } from './call.ts';
-import { CAST, PAGE, YOU, type Rgb } from './cast.ts';
+import { BO, CAST, OLIVE, PAGE, YOU, type Rgb } from './cast.ts';
 import type { Layout, Rect } from './layout.ts';
 import type { Page } from './page.ts';
 import {
@@ -51,13 +51,23 @@ const plate = (
   size,
 });
 
+/** A tag's words, with whatever else there is to know of a member. */
+const tagOf = (call: Call, who: number) => {
+  const { name, status } = CAST[who]!;
+  const { muted, act } = call.people[who]!;
+  // Bo talks on mute, and Olive's hands come down
+  const told = who === BO ? muted : who === OLIVE ? act > 0.5 : status !== '';
+  return told ? `${name}, ${status}` : name;
+};
+
 /** The words under the call: what the last to speak has said so far. */
 const caption = (call: Call) => {
-  const person = call.people[call.speaker]!;
   if (call.left >= 0) return 'YOU LEFT. NOBODY NOTICED.';
+  const person = call.people[call.speaker];
+  if (!person) return '';
   if (person.muted) return `${CAST[call.speaker]!.name.toUpperCase()} IS ON MUTE`;
   if (person.since < 0) return person.line;
-  return person.line.split(' ').slice(0, person.words).join(' ');
+  return person.words.slice(0, person.said).join(' ');
 };
 
 export function createDesk(root: Scope, font: Font, page: TgpuUniform<typeof Page>) {
@@ -98,18 +108,19 @@ export function createDesk(root: Scope, font: Font, page: TgpuUniform<typeof Pag
         }
         const words = signs.tag(
           who,
-          member.name,
+          rect.w > 200 * unit ? tagOf(call, who) : member.name,
           [x + high * 2.1, y + em * 0.35, 1],
           em,
           PAGE.type,
         );
         const half = (words + high * 3) / 2;
-        const color = muted ? PAGE.alarm : PAGE.back;
+        // A red tag would be lost on a red tile
+        const color = muted && member.paper[0] < 0.9 ? PAGE.alarm : PAGE.back;
         list.push(
           plate(
             [x + half, y, half, high],
             color,
-            PAGE.type,
+            muted && color === PAGE.back ? PAGE.alarm : PAGE.type,
             muted ? MUTED : MIC,
             high * 0.52,
             true,
@@ -131,7 +142,7 @@ export function createDesk(root: Scope, font: Font, page: TgpuUniform<typeof Pag
       const room = wide ? width - margin * 3 - row : width - margin * 2;
       const em = Math.min(CAPTION * unit, room / (words.length * CAPITAL));
       const line = wide ? height - layout.foot / 2 + em * 0.36 : height - layout.foot + em * 1.2;
-      const quiet = call.people[call.speaker]!.muted || call.left >= 0;
+      const quiet = call.people[call.speaker]?.muted || call.left >= 0;
       signs.over(2, bare ? '' : words, [margin, line, 0], em, quiet ? PAGE.soft : PAGE.type);
 
       const [r, step] = [BUTTON * unit, PITCH * unit];

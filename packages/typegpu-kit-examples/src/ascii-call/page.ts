@@ -30,6 +30,15 @@ export const onPage = (page: TgpuUniform<typeof Page>) => (at: d.v3f) => {
   return d.vec4f(clip.x, -clip.y, 0, w);
 };
 
+/** The point of the page that a point `at` above it hides, where the page is `height` out. */
+export const onTile = (page: TgpuUniform<typeof Page>) => (at: d.v3f, height: number) => {
+  'use gpu';
+  const zoom = std.dot(page.$.right.xyz, page.$.right.xyz);
+  const eye = (d.vec3f(page.$.right.z, page.$.down.z, page.$.out.z) * page.$.eye) / zoom;
+  const from = at.xy - page.$.pivot - eye.xy;
+  return at.xy + from * ((at.z - height) / std.max(eye.z - at.z, 1));
+};
+
 /** The page as the CPU places it. */
 export interface Placing {
   readonly yaw: number;

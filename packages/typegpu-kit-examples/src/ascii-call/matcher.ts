@@ -11,7 +11,7 @@ import {
   type TgpuUniform,
 } from 'typegpu';
 import { ACROSS, CANDIDATES, DOWN, FIRST_CURSE, FIRST_MARK, Shape } from './alphabet.ts';
-import { AIR, FINE, STAGE, type createStage } from './stage.ts';
+import { AIR, FINE, STAGE, type createStage, type Sampler } from './stage.ts';
 import { Cell, PARTS, spotOf, tileOf, type Tile, type Tiles } from './tiles.ts';
 
 const WORKGROUP = 64;
@@ -27,6 +27,8 @@ export const Match = d.struct({
   edges: d.f32,
   /** How much a cell of even light prefers the letter its speaker's sentence has there. */
   words: d.f32,
+  /** How much worse a letter fits that the sentence does not have. */
+  foreign: d.f32,
   /** How much better a glyph must fit than the one shown to replace it. */
   hold: d.f32,
   /** The contrast inside a cell that splits it into quarters. */
@@ -43,19 +45,26 @@ export function createMatcher(
     /** Every line there is to say, one glyph index a letter. */
     readonly letters: TgpuReadonly<d.WgslArray<d.U32>>;
     readonly stage: ReturnType<typeof createStage>;
+    readonly sampler: Sampler;
   },
 ) {
-  const { tiles, cells, shapes, letters, stage } = options;
+  const { tiles, cells, shapes, letters, stage, sampler: linear } = options;
   const match = root.createUniform(Match);
   /** Instances in use. */
   const count = root.createUniform(d.u32);
-  const linear = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   const shared = bindings.share(root, [stage.ink, stage.form]);
   const tileAt = tileOf(tiles);
 
   const formAt = (texel: d.v2f) => {
     'use gpu';
     return std.textureSampleLevel(stage.form.$, linear.$, texel / SIZE, 0).xy;
+  };
+
+  /** The first and the last texel of a tile's picture, past which its neighbours' begin. */
+  const boundsOf = (tile: d.InferGPU<typeof Tile>) => {
+    'use gpu';
+    const size = d.vec2f(d.f32(tile.columns - 1) * ACROSS, d.f32(tile.rows) * DOWN) * FINE;
+    return d.vec4f(tile.stage + 0.5, tile.stage + size - 0.5);
   };
 
   /**
@@ -72,13 +81,14 @@ export function createMatcher(
       const cell = std.floor((origin - tile.stage) / pitch + slid + 0.01);
       start = tile.stage + (cell - slid) * pitch;
     }
+    const bounds = boundsOf(tile);
     let feature = d.f32(0);
     let solid = d.f32(AIR);
     let darkest = d.f32(1);
     let lightest = d.f32(0);
     for (let i = d.u32(0); i < ACROSS * DOWN; i++) {
       const from = d.vec2f(d.f32(i % ACROSS), d.f32(std.intdiv(i, ACROSS))) + 0.5;
-      const uv = (start + from * FINE) / SIZE;
+      const uv = std.clamp(start + from * FINE, bounds.xy, bounds.zw) / SIZE;
       const seen = std.textureSampleLevel(stage.ink.$, linear.$, uv, 0).w;
       const form = std.textureSampleLevel(stage.form.$, linear.$, uv, 0).xy;
       const lit = form.x;
@@ -117,15 +127,15 @@ export function createMatcher(
     let height = d.f32(0);
     let brightest = d.f32(0);
     let total = d.f32(0);
-    const low = tile.stage + 0.5;
-    const high =
-      tile.stage + d.vec2f(d.f32(tile.columns - 1) * ACROSS, d.f32(tile.rows) * DOWN) * FINE - 0.5;
+    const bounds = boundsOf(tile);
+    let solid = d.f32(AIR);
     for (let i = d.u32(0); i < WIDE * HIGH; i++) {
       const x = d.f32(i % WIDE) - 1;
       const y = d.f32(std.intdiv(i, WIDE)) - 1;
-      const seen = formAt(std.clamp(origin + (d.vec2f(x, y) + 0.5) * grain, low, high));
+      const seen = formAt(std.clamp(origin + (d.vec2f(x, y) + 0.5) * grain, bounds.xy, bounds.zw));
       near[i] = seen.x;
       if (x >= 0 && x < ACROSS && y >= 0 && y < DOWN) {
+        solid = std.max(solid, seen.y);
         height += seen.x * std.max(seen.y, 0);
         total += seen.x;
         brightest = std.max(brightest, seen.x);
@@ -140,9 +150,11 @@ export function createMatcher(
     const middleAt = (corner + spot.size / 2) * tile.cell;
     const away = std.distance(middleAt, tile.mouth) / tile.rect.w;
     let line = d.vec2u(tile.line);
+    let alphabet = d.vec2u(tile.own);
     let marks = (tile.muted & 1) === 1;
     if (away > tile.reach) {
       line = d.vec2u(tile.before);
+      alphabet = d.vec2u(tile.owned);
       marks = (tile.muted & 2) === 2;
     }
     let said = line.y & 0xffff;
@@ -186,7 +198,7 @@ export function createMatcher(
     const bottom = std.pow(d.vec4f(own[8], own[9], own[10], own[11]) / level, d.vec4f(power));
 
     const even = std.pow(std.max(least, 0) / level, power);
-    let want = std.smoothstep(0.18, 0.55, even) * match.$.words;
+    let want = std.smoothstep(0.1, 0.4, even) * match.$.words;
     if (marks) {
       want *= 0.05;
     }
@@ -209,6 +221,12 @@ export function createMatcher(
       if (shape.glyph === wanted) {
         miss -= want;
       }
+      if (!marks && ((alphabet[i >>> 5] >>> (i & 31)) & 1) === 0) {
+        miss += match.$.foreign;
+      }
+      if (!marks && i >= FIRST_MARK) {
+        miss += match.$.foreign * 0.4;
+      }
       if (shape.glyph === shown) {
         miss -= match.$.hold;
       }
@@ -222,21 +240,30 @@ export function createMatcher(
       glyph = 0;
     }
 
+    if (solid < AIR / 2) {
+      // A flake shows in the one cell it is in the middle of
+      const middle = std.max(near[WIDE * 2 + 2], near[WIDE * 3 + 2]);
+      glyph = std.select(d.u32(0), tile.flake, middle > 0.3);
+    }
+
     // The ink of the lit part of the cell
     let ink = d.vec4f();
     let sum = d.f32(0);
     for (let i = d.u32(0); i < 4; i++) {
       const from = d.vec2f(0.5 + 2 * d.f32(i & 1), 1 + 2 * d.f32(i >>> 1));
-      const texel = origin + from * grain;
+      const texel = std.clamp(origin + from * grain, bounds.xy, bounds.zw);
       const lit = formAt(texel).x + 0.001;
       const color = std.textureSampleLevel(stage.ink.$, linear.$, texel / SIZE, 0);
       ink += color * lit;
       sum += lit;
     }
+    // What the cell is part of, which neighbours must not blend into something else
+    const center = std.clamp(origin + (d.vec2f(ACROSS, DOWN) / 2) * grain, bounds.xy, bounds.zw);
+    const part = std.textureLoad(stage.ink.$, d.vec2i(center), 0).w;
     cells.$[instance] = Cell({
       glyph,
       tone: std.mix(total / (ACROSS * DOWN), brightest, 0.6),
-      ink: std.pack4x8unorm(ink / sum),
+      ink: std.pack4x8unorm(d.vec4f(ink.rgb / sum, part)),
       height: height / std.max(total, 0.001),
     });
   });

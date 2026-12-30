@@ -1,4 +1,4 @@
-// Sol, a snail, who is nine seconds behind
+// Sol, a snail, who is a little behind
 
 import { d, std } from 'typegpu';
 import { ACCENT, blended, BODY, DARK, egg, eye, headed, me, nearer, rod, TRIM } from './clay.ts';

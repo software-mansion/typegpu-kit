@@ -9,11 +9,11 @@ import {
   std,
   type TgpuMutable,
   type TgpuReadonly,
-  type TgpuRoot,
   type TgpuUniform,
 } from 'typegpu';
 import { Glyph } from './alphabet.ts';
-import { onPage, type Page } from './page.ts';
+import { onPage, onTile, type Page } from './page.ts';
+import type { Sampler } from './stage.ts';
 import { spotOf, tileOf, type Cell, type Tiles } from './tiles.ts';
 
 /** How long a letter takes to fly from the mouth to its place, in tile heights of reach. */
@@ -46,7 +46,7 @@ export function createSheet(options: {
   readonly glyphs: TgpuReadonly<d.WgslArray<typeof Glyph>>;
   readonly font: Font;
   readonly page: TgpuUniform<typeof Page>;
-  readonly sampler: ReturnType<TgpuRoot['createSampler']>;
+  readonly sampler: Sampler;
   readonly count: () => number;
 }) {
   const { tiles, glyphs, font, page, sampler, count } = options;
@@ -56,6 +56,7 @@ export function createSheet(options: {
   const range = font.data.atlas.distanceRange;
   const tileAt = tileOf(tiles);
   const clip = onPage(page);
+  const behind = onTile(page);
 
   return passes.drawing({
     label: 'sheet',
@@ -124,7 +125,8 @@ export function createSheet(options: {
       let free = d.f32(0);
 
       // A blast takes the nearest letters first and tumbles them off the page
-      if (tile.blown >= 0) {
+      // Eyes stay behind, to see who that was
+      if (tile.blown >= 0 && std.abs(ink.w - 0.5) > 0.2) {
         const apart = tile.rect.xy + middle - tile.blast;
         const far = std.length(apart);
         const t = std.max(tile.blown - (far / page.$.size.x) * 0.35 - other * 0.12, 0);
@@ -144,7 +146,7 @@ export function createSheet(options: {
       const c = std.cos(turn);
       const s = std.sin(turn);
       const at = center + d.vec2f(local.x * c - local.y * s, local.x * s + local.y * c);
-      const depth = tile.lift + out + std.dot(at - size / 2, tile.slope);
+      const flat = tile.lift + std.dot(at - size / 2, tile.slope);
       const strong = std.saturate(cell.tone * 1.15 + 0.12 + 0.5 * fresh * tile.loud);
       const color = std.mix(
         tile.paper.rgb,
@@ -152,9 +154,9 @@ export function createSheet(options: {
         std.mix(0.5, 1, std.smoothstep(0.05, 0.7, strong)),
       );
       return Mark({
-        position: clip(d.vec3f(tile.rect.xy + at, depth)),
+        position: clip(d.vec3f(tile.rect.xy + at, flat + out)),
         uv: std.mix(glyph.uv.xy, glyph.uv.zw, corner),
-        at,
+        at: behind(d.vec3f(tile.rect.xy + at, flat + out), flat) - tile.rect.xy,
         color: d.vec4f(color, alpha),
         weight: std.mix(WEIGHTS.x, WEIGHTS.y, strong),
         free,

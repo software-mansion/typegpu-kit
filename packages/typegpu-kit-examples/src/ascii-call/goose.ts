@@ -30,9 +30,9 @@ export const goose = (p: d.v3f) => {
   const waist = d.vec3f(-0.5, -1.05, -0.3) + me.$.lean.xyz * 0.3;
   const nape = d.vec3f(-0.24, -0.2, -0.24) + me.$.lean.xyz * 0.8;
   let body = egg(p - d.vec3f(-0.55, -2.25, -0.35), d.vec3f(1.6, 1.15, 1.2));
-  body = blended(body, rod(p, d.vec3f(-0.55, -1.9, -0.3), waist, 0.75, 0.42), 0.35);
-  body = blended(body, rod(p, waist, nape, 0.42, 0.31), 0.12);
-  body = blended(body, rod(p, nape, top, 0.31, 0.33), 0.12);
+  body = blended(body, rod(p, d.vec3f(-0.55, -1.9, -0.3), waist, 0.72, 0.36), 0.35);
+  body = blended(body, rod(p, waist, nape, 0.36, 0.24), 0.12);
+  body = blended(body, rod(p, nape, top, 0.24, 0.3), 0.12);
 
   const q = headed(p, JOINT) / HEAD;
   body = blended(body, egg(q - d.vec3f(0, 0.16, 0), d.vec3f(0.42, 0.42, 0.53)) * HEAD, 0.1);

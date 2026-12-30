@@ -23,10 +23,10 @@ export const octopus = (p: d.v3f) => {
     const beat = std.sin(me.$.right.w * (2.6 + k * 0.4) + k * 1.9 + side * 0.8);
     const up = me.$.act.x;
     const root = d.vec3f(0.35 + 0.14 * k, -1.1, 0.15 - 0.1 * k);
-    const elbow = d.vec3f(1.15 + 0.32 * k, -1.25 + up * 0.42 * (3 - k) * 0.45, 0.1);
-    const wrist = d.vec3f(1.28 + 0.36 * k + beat * 0.06, std.mix(-1.45, 0.55 - 0.5 * k, up), 0.2);
+    const elbow = d.vec3f(1.02 + 0.26 * k, -1.25 + up * 0.42 * (3 - k) * 0.45, 0.1);
+    const wrist = d.vec3f(1.12 + 0.3 * k + beat * 0.06, std.mix(-1.45, 0.55 - 0.5 * k, up), 0.2);
     const tip = d.vec3f(
-      1.12 + 0.52 * k + beat * 0.17,
+      0.98 + 0.42 * k + beat * 0.15,
       std.mix(-1.3, 1.62 - 0.62 * k + beat * 0.08, up),
       0.35,
     );

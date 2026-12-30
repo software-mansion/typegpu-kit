@@ -6,7 +6,7 @@ import * as video from '@typegpu/kit/video';
 import { d, std, type TgpuUniform } from 'typegpu';
 import type { Camera } from '../ui.ts';
 import type { Pose } from './clay.ts';
-import { cornersOf, Seen } from './stage.ts';
+import { cornersOf, NARROW, Seen, type Sampler } from './stage.ts';
 
 const SIZE = [480, 360] as const;
 /** Seconds without a frame before the stand-in comes back. */
@@ -17,19 +17,18 @@ export function createWebcam(
   options: {
     readonly who: number;
     readonly poses: TgpuUniform<d.WgslArray<typeof Pose>>;
-    readonly ink: d.v3f;
+    readonly sampler: Sampler;
   },
 ) {
-  const { who, poses, ink } = options;
+  const { who, poses, sampler } = options;
   const feed = video.create(root, { size: SIZE });
   const reading = feed.texture.createView(d.texture2d(d.f32));
-  const sampler = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   let seen = 0;
   let quiet = Infinity;
 
-  const lightAt = (uv: d.v2f) => {
+  const colorAt = (uv: d.v2f) => {
     'use gpu';
-    return tone.luminance(std.textureSampleLevel(reading.$, sampler.$, uv, 0).rgb);
+    return std.textureSampleLevel(reading.$, sampler.$, uv, 0).rgb;
   };
 
   const drawing = passes.drawing({
@@ -38,21 +37,26 @@ export function createWebcam(
     pixelOf: ({ at }) => {
       'use gpu';
       const stage = poses.$[who].stage;
-      // Cells are narrower than high, so the stage's texels are too
-      const aspect = ((stage.z / stage.w) * SIZE[1]) / SIZE[0];
+      const aspect = ((stage.z / stage.w) * NARROW * SIZE[1]) / SIZE[0];
       const crop = d.vec2f(std.min(aspect, 1), std.min(1 / aspect, 1));
       const uv = at * d.vec2f(0.5, -0.5) * crop + 0.5;
-      const here = lightAt(uv);
+      const color = colorAt(uv);
+      const here = tone.luminance(color);
       let round = d.f32(0);
       for (let i = d.u32(0); i < 8; i++) {
         const turn = (d.f32(i) * Math.PI) / 4;
-        round += lightAt(uv + d.vec2f(std.cos(turn), std.sin(turn)) * 0.07) / 8;
+        const beside = uv + d.vec2f(std.cos(turn), std.sin(turn)) * 0.05;
+        round += tone.luminance(colorAt(beside)) / 8;
       }
       // Its own surroundings set how bright a point counts, so a dim room still has a face in it
-      const light = std.saturate(here + (here - round) * 1.4);
+      const light = std.saturate(here + (here - round) * 2.2);
+      // The room falls away from whoever sits in the middle of it
+      const focus = std.smoothstep(1.25, 0.6, std.length(at * d.vec2f(0.95, 0.8)));
+      const most = std.max(color.r, std.max(color.g, color.b));
+      const detail = std.smoothstep(0.03, 0.09, std.abs(here - round));
       return Seen({
-        color: d.vec4f(ink, 0),
-        form: d.vec4f(std.smoothstep(0.95, 0.1, light), light * 0.15, 0, 1),
+        color: d.vec4f(color / std.max(most, 0.05), detail * 0.5),
+        form: d.vec4f(std.smoothstep(0.06, 0.85, light) * focus, light * 0.12, 0, 1),
       });
     },
     draw: (pass) => {
