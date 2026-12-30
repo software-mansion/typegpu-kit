@@ -129,5 +129,5 @@ export function lookAt(cat: Cat, at: Point | 'reader', depth: number, dt: number
     (want[2] - forward[2]) * axis[2];
   const sharp = ease(dt, 22);
   cat.gaze.x += (clamp(off(right) * 1.1, -0.5, 0.5) - cat.gaze.x) * sharp;
-  cat.gaze.y += (clamp(off(up) * 0.8, -0.3, 0.3) - cat.gaze.y) * sharp;
+  cat.gaze.y += (clamp(off(up) * 0.6, -0.16, 0.2) - cat.gaze.y) * sharp;
 }

@@ -3,44 +3,34 @@
 import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { createSound } from './audio.ts';
-import { createBudget, type Place } from './budget.ts';
+import type { Place } from './budget.ts';
 import { eyesOf, type Point } from './cat.ts';
 import { type Crumbs, HOME } from './crumbs.ts';
-import { LEFT, MENU, type PageSize, PITCH, ROW, TABS, TOP } from './layout.ts';
+import { LEFT, MENU, type PageSize, PITCH, ROW, TOP } from './layout.ts';
 import { createMind } from './mind.ts';
+import { createSheet, HOME_CELL, type Range } from './sheet.ts';
 import { createShow, type Spot } from './show.ts';
-import { columnsOf, linesFor, monthsFor } from './writing.ts';
 
-/** The cell that is selected as the file opens. */
-const HOME_CELL: Place = { column: 2, row: 9 };
 /** Figures a click types into an empty cell. */
 const TREATS = [9_999, 404, 1_250, 88, 5_318, 777, 42_000];
 /** Seconds without a touch before the show goes on, and seconds a cage holds. */
 const PATIENCE = 6;
 const HOLD = 8;
 
-interface Range {
-  readonly from: Place;
-  readonly to: Place;
-}
-
 interface Stage {
-  size: PageSize;
+  readonly size: PageSize;
   readonly crumbs: Crumbs;
   readonly sound: ReturnType<typeof createSound>;
   readonly settings: { readonly sound: boolean };
 }
 
 /** A budget that a cat lives in, and what a visitor may do to both. */
-export function createLife({ size, crumbs, sound, settings }: Stage) {
+export function createLife({ size: first, crumbs, sound, settings }: Stage) {
+  const sheet = createSheet(first);
+  const { boxOf, cellAt, figureAt, select } = sheet;
   /** Points to a unit of the cat, whose head and body fill most of the page. */
-  const grown = () =>
-    Math.min(size.width / (size.width < size.height ? 3.7 : 4.6), size.height / 3.3);
-  let budget = createBudget(monthsFor(size), linesFor(size));
-  let columns = columnsOf(size, budget.months);
-  let selected: Range = { from: HOME_CELL, to: HOME_CELL };
-  /** The sheet no longer says what the budget does. */
-  let dirty = true;
+  const grown = ({ width, height } = sheet.size) =>
+    Math.min(width / (width < height ? 3.7 : 4.6), height / 3.3);
   /** How pressed the undo button is, and seconds until what it takes back has landed. */
   let pressed = 0;
   let landing = Infinity;
@@ -62,27 +52,6 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
   let cage: { range: Range; held: number } | undefined;
   let caged = 0;
 
-  const boxOf = ({ from, to }: Range) =>
-    d.vec4f(
-      LEFT + columns[from.column]! * PITCH,
-      TOP + from.row * ROW,
-      LEFT + columns[to.column + 1]! * PITCH,
-      TOP + (to.row + 1) * ROW,
-    );
-  /** Where a cell's figure is. */
-  const figureAt = (place: Place): Point => {
-    const box = boxOf({ from: place, to: place });
-    return { x: box.z - 26, y: (box.y + box.w) / 2 };
-  };
-  /** The cell at a point of the page, if there is one. */
-  const cellAt = (x: number, y: number): Place | undefined => {
-    const [px, py] = [x * size.width, y * size.height];
-    if (px < LEFT || py < TOP || py > size.height - TABS) return undefined;
-    const slot = (px - LEFT) / PITCH;
-    const column = columns.findIndex((start, k) => slot >= start && slot < (columns[k + 1] ?? 0));
-    return column < 0 ? undefined : { column, row: Math.floor((py - TOP) / ROW) };
-  };
-
   /** Whether what it bit last was the sum of everything. */
   let grand = false;
   let morsel = '';
@@ -90,10 +59,10 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
   const mind = createMind({
     bite(at) {
       if (!hunted) return;
-      const text = budget.eat(hunted) ?? '0';
+      const text = sheet.budget.eat(hunted) ?? '0';
       eaten.push({ place: hunted, text });
       morsel = text;
-      grand = hunted.column === budget.total && hunted.row === budget.totals;
+      grand = hunted.column === sheet.budget.total && hunted.row === sheet.budget.totals;
       if (grand && showing) mind.shake();
       // Digit by digit, the first out is the nearest
       const digits = [...text];
@@ -110,7 +79,7 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
         crumbs.send(digit, from, mind.mouthAt, options);
       });
       hunted = undefined;
-      dirty = true;
+      sheet.touch();
       sound.bite();
     },
     gulp() {
@@ -125,14 +94,10 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
     bump: () => sound.bars(0.4),
   });
   const { cat } = mind;
-  mind.fit(grown(), size.width);
+  mind.fit(grown(), sheet.size.width);
 
-  const select = (from: Place, to: Place) => {
-    selected = { from, to };
-    dirty = true;
-  };
   const hunt = (place: Place) => {
-    if (!budget.edible(place)) return;
+    if (!sheet.budget.edible(place)) return;
     if (cage) {
       const { from, to } = cage.range;
       const { column, row } = place;
@@ -143,14 +108,14 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
       return;
     }
     hunted = place;
-    select(place, place);
+    select(place);
     mind.hunt(figureAt(place));
   };
   const free = () => {
     if (!cage) return;
     const box = boxOf(cage.range);
     // Each bar breaks where it stood
-    for (const start of columns) {
+    for (const start of sheet.columns) {
       const x = LEFT + start * PITCH;
       if (x < box.x || x > box.z) continue;
       for (let y = box.y + ROW; y < box.w; y += ROW * 3) {
@@ -158,12 +123,12 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
       }
     }
     cage = undefined;
-    mind.fit(grown(), size.width);
+    mind.fit(grown(), sheet.size.width);
     sound.bars(1);
   };
   const undo = () => {
     pressed = 1;
-    dirty = true;
+    sheet.touch();
     hunted = undefined;
     queued = undefined;
     mind.calm();
@@ -181,10 +146,10 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
     eaten = [];
   };
   const wake = (at: Point) => {
-    const right = at.x > size.width * 0.42;
-    const ground = TOP + (budget.favourite.row + 9.5) * ROW;
+    const right = at.x > sheet.size.width * 0.42;
+    const ground = TOP + (sheet.budget.favourite.row + 9.5) * ROW;
     mind.wake(
-      { x: size.width * (right ? 0.4 : 0.6), y: Math.min(size.height * 0.88, ground) },
+      { x: sheet.size.width * (right ? 0.4 : 0.6), y: Math.min(sheet.size.height * 0.88, ground) },
       right ? 1 : -1,
     );
     mind.watch(at);
@@ -192,10 +157,10 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
   };
 
   /** Where the show's pointer goes, wherever that is on a page of this size. */
-  const figure = () => budget.favourite;
-  const total = () => ({ column: budget.total, row: budget.totals });
+  const figure = () => sheet.budget.favourite;
+  const total = () => ({ column: sheet.budget.total, row: sheet.budget.totals });
   const spot = (name: Spot): Point => {
-    const { width, height } = size;
+    const { width, height } = sheet.size;
     if (name === 'figure' || name === 'total') {
       const { x, y } = figureAt(name === 'figure' ? figure() : total());
       return { x: x - 6, y: y + 2 };
@@ -215,19 +180,19 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
     mind,
     spot,
     open() {
-      budget.undo();
-      typed = String(budget.valueOf(figure().column, figure().row));
-      budget.type(figure(), 0);
-      select(HOME_CELL, HOME_CELL);
+      sheet.budget.undo();
+      typed = String(sheet.budget.valueOf(figure().column, figure().row));
+      sheet.budget.type(figure(), 0);
+      select(HOME_CELL);
     },
     type(digits) {
-      budget.type(figure(), Number(typed.slice(0, digits)));
-      dirty = true;
+      sheet.budget.type(figure(), Number(typed.slice(0, digits)));
+      sheet.touch();
     },
     /** Takes the typing back too, so that the show ends as it began. */
     close() {
-      budget.type(figure(), 0);
-      select(HOME_CELL, HOME_CELL);
+      sheet.budget.type(figure(), 0);
+      select(HOME_CELL);
     },
     eaten(name) {
       const { column, row } = name === 'figure' ? figure() : total();
@@ -235,7 +200,7 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
     },
     select(name) {
       const place = name === 'figure' ? figure() : total();
-      select(place, place);
+      select(place);
     },
     wake: () => wake({ x: hand.x, y: hand.y }),
     hunt: (name) => hunt(name === 'figure' ? figure() : total()),
@@ -244,19 +209,22 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
 
   /** Lays out a page of a new size, with a new budget on it. */
   const fit = (next: PageSize) => {
-    size = next;
-    budget = createBudget(monthsFor(size), linesFor(size));
-    columns = columnsOf(size, budget.months);
+    sheet.fit(next);
     eaten = [];
     hunted = undefined;
     cage = undefined;
-    select(HOME_CELL, HOME_CELL);
     mind.calm();
-    mind.fit(grown(), size.width);
+    mind.fit(grown(), sheet.size.width);
   };
 
-  /** A visitor takes over from the show. */
+  const pointOf = (x: number, y: number): Point => ({
+    x: x * sheet.size.width,
+    y: y * sheet.size.height,
+  });
+  /** A visitor takes over from the show, and from what it had not typed yet. */
   const touched = () => {
+    if (showing && eaten.length === 0) landing = Math.min(landing, 0);
+    showing = false;
     idle = 0;
     show.restart();
   };
@@ -264,11 +232,11 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
   const pointing: Pointing = {
     move(x, y) {
       touched();
-      const at = cellAt(x, y);
+      const at = cellAt(pointOf(x, y));
       if (at?.column !== hovered?.column || at?.row !== hovered?.row) resting = 0;
       hovered = at;
-      if (mind.mood === 'hidden') wake({ x: x * size.width, y: y * size.height });
-      mind.watch({ x: x * size.width, y: y * size.height });
+      if (mind.mood === 'hidden') wake(pointOf(x, y));
+      mind.watch(pointOf(x, y));
     },
     leave() {
       hovered = undefined;
@@ -277,18 +245,18 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
     press(x, y) {
       touched();
       if (settings.sound) sound.wake();
-      if (y * size.height < MENU && x * size.width > size.width - 80) {
+      if (y * sheet.size.height < MENU && x * sheet.size.width > sheet.size.width - 80) {
         undo();
         return;
       }
-      const at = cellAt(x, y);
+      const at = cellAt(pointOf(x, y));
       if (!at) return;
-      select(at, at);
+      select(at);
       sound.key();
-      if (mind.mood === 'hidden') wake({ x: x * size.width, y: y * size.height });
-      if (!budget.edible(at)) {
-        if (!budget.open(at)) return;
-        budget.type(at, TREATS[(at.row * 5 + at.column) % TREATS.length]!);
+      if (mind.mood === 'hidden') wake(pointOf(x, y));
+      if (!sheet.budget.edible(at)) {
+        if (!sheet.budget.open(at)) return;
+        sheet.budget.type(at, TREATS[(at.row * 5 + at.column) % TREATS.length]!);
         crumbs.burst('+', figureAt(at));
       }
       hunt(at);
@@ -296,7 +264,7 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
     drag(x, y, start) {
       touched();
       if (settings.sound) sound.wake();
-      const at = cellAt(x, y);
+      const at = cellAt(pointOf(x, y));
       if (!at) return;
       if (start || !dragged) {
         dragged = at;
@@ -310,16 +278,16 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
     },
     end() {
       dragged = undefined;
-      const { from, to } = selected;
+      const { from, to } = sheet.selected;
       if (to.column - from.column < 1 || to.row - from.row < 4) return;
       // Everything selected gets borders, and what is in them stays in them
-      cage = { range: selected, held: 0 };
-      const box = boxOf(selected);
+      cage = { range: sheet.selected, held: 0 };
+      const box = boxOf(sheet.selected);
       const [wide, high] = [box.z - box.x, box.w - box.y];
       hunted = undefined;
       mind.calm();
       const fitting = Math.min(grown(), wide / 3.6, high / 2.4);
-      mind.fit(fitting, size.width, { left: box.x, top: box.y, right: box.z, bottom: box.w });
+      mind.fit(fitting, sheet.size.width, { left: box.x, top: box.y, right: box.z, bottom: box.w });
       if (mind.mood === 'hidden') wake({ x: (box.x + box.z) / 2, y: box.w });
       mind.watch('reader');
       sound.bars(1);
@@ -330,7 +298,7 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
     const eyes = eyesOf(cat);
     if (!lights) {
       const left = eyes.at[0];
-      const from = cellAt(left.x / size.width, left.y / size.height) ?? HOME_CELL;
+      const from = cellAt(left) ?? HOME_CELL;
       const to = { ...from, column: from.column + 1 };
       lights = [from, to].map((place) => boxOf({ from: place, to: place }));
     }
@@ -352,16 +320,7 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
     pointing,
     undo,
     fit,
-    boxOf,
-    get budget() {
-      return budget;
-    },
-    get columns(): readonly number[] {
-      return columns;
-    },
-    get selected() {
-      return selected;
-    },
+    sheet,
     get hovered() {
       return hovered;
     },
@@ -378,12 +337,6 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
     get pressed() {
       return pressed;
     },
-    /** Whether the sheet has changed since this was last asked. */
-    changed() {
-      const was = dirty;
-      dirty = false;
-      return was;
-    },
     update(dt: number, seconds: number) {
       idle += dt;
       resting += dt;
@@ -398,7 +351,7 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
         if (mind.mood === 'hidden' || showing) {
           showing = true;
           hand = show.update(dt);
-          hovered = cellAt(hand.x / size.width, hand.y / size.height);
+          hovered = cellAt(hand);
         }
       } else {
         showing = false;
@@ -425,13 +378,13 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
       landing -= dt;
       if (landing < 0) {
         landing = Infinity;
-        budget.undo();
-        dirty = true;
+        sheet.budget.undo();
+        sheet.touch();
       }
       if (pressed > 0) {
         pressed = Math.max(0, pressed - dt * 1.7);
       }
-      if (budget.update(seconds)) dirty = true;
+      if (sheet.budget.update(seconds)) sheet.touch();
     },
   };
 }

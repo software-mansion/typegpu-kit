@@ -226,7 +226,7 @@ export function createMind(events: {
         leap = Math.sin(Math.min(1, t * 0.8) * Math.PI);
         crouch = 0.2;
         jaw = smooth(t * 2);
-        pupil = 1;
+        pupil = 0.82;
         if (t >= 1) {
           if (prey) {
             events.bite(prey);
@@ -243,7 +243,7 @@ export function createMind(events: {
         place(from.x - facing * TUG * cat.scale * smooth(since / TIMES.biting), from.y);
         crouch = 0.4;
         jaw = 1;
-        pupil = 1;
+        pupil = 0.82;
         if (since > TIMES.biting) {
           events.gulp();
           meal = 1;

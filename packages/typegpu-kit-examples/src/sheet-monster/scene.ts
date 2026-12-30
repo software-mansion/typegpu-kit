@@ -87,7 +87,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   first.submit();
 
   const life = createLife({ size, crumbs, sound, settings: values });
-  const { cat, boxOf } = life;
+  const { cat, sheet } = life;
+  const { boxOf } = sheet;
   let seconds = 0;
   /** How pressed the undo button was as it was last written. */
   let button = 0;
@@ -95,7 +96,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     let column = -1;
     paper.columns.write(
       Array.from({ length: ACROSS }, (_, slot) => {
-        const begins = life.columns[column + 1] === slot;
+        const begins = sheet.columns[column + 1] === slot;
         if (begins) column++;
         return column * 2 + (begins ? 1 : 0);
       }),
@@ -106,7 +107,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const filling = new Uint32Array(FILLED * FILLED);
   /** Writes what the bars around the sheet say. */
   const writeAround = () => {
-    const { budget, selected, pressed } = life;
+    const { budget, selected } = sheet;
+    const { pressed } = life;
     const grand = budget.valueOf(budget.total, budget.totals);
     writeBars(bars, size, {
       cell: selected.from,
@@ -118,7 +120,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   };
   /** Writes what the sheet says. */
   const write = () => {
-    const { budget, columns, selected } = life;
+    const { budget, columns, selected } = sheet;
     writeSheet(cells, budget, size, columns, selected);
     filling.fill(0);
     for (let row = 0; row < Math.min(budget.rows, FILLED); row++) {
@@ -168,7 +170,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         shape: values.match === 'shape' ? 1 : 0,
         source: values.source ? 1 : 0,
       });
-      const changed = life.changed();
+      const changed = sheet.changed();
       if (changed) write();
       if (changed || life.pressed !== button) writeAround();
       button = life.pressed;
