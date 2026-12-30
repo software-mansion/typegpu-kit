@@ -1,6 +1,5 @@
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { Body, HERE, swept, torque, turned, unturned, cornerOf, probeOf } from './bodies.ts';
-import { GIVES, REACHES } from './floating.ts';
 import { lipAt } from './ground.ts';
 import type { Meetings } from './meetings.ts';
 import type { Water } from './water.ts';
@@ -43,7 +42,7 @@ const inside = (local: d.v2f, half: d.v2f) => {
 
 /** Keeps the meetings out of each other, inside the rim and behind the lip. */
 export function createContacts(root: TgpuRoot, meetings: Meetings, water: Water) {
-  const { bodies: body, plans, hand: held } = meetings;
+  const { bodies: body, plans } = meetings;
   const shoves = root.createMutable(d.arrayOf(Shove, COUNT));
 
   /** Adds one touch at `offset` from a body, pushed along `normal`, to its shove. */
@@ -75,9 +74,6 @@ export function createContacts(root: TgpuRoot, meetings: Meetings, water: Water)
   })(({ gid }) => {
     'use gpu';
     const i = gid.x;
-    if (i >= COUNT) {
-      return;
-    }
     const it = Body(body.$[i]);
     const plan = plans.$[i];
     let shove = Shove();
@@ -143,8 +139,7 @@ export function createContacts(root: TgpuRoot, meetings: Meetings, water: Water)
         touch(d.ref(shove), offset, d.vec2f(0, 1), behind, moving, 1, inertia);
       }
       const over = corner.y - LIP.from;
-      const stuck =
-        i === SYNC && held.$ !== SYNC && open < GIVES && std.abs(it.at.x - SPOUT.x) < REACHES;
+      const stuck = it.stuck === 1;
       if (
         over > std.select(d.f32(0), d.f32(JAMS), stuck) &&
         (stuck || it.at.y < lipAt(corner.x, open) - CLIMB)
@@ -168,15 +163,12 @@ export function createContacts(root: TgpuRoot, meetings: Meetings, water: Water)
   })(({ gid }) => {
     'use gpu';
     const i = gid.x;
-    if (i >= COUNT) {
-      return;
-    }
     const it = body.$[i];
     const shove = shoves.$[i];
     // Many touches share one push
     const share = 1 / std.max(1, shove.count * 0.5);
     const far = std.length(shove.shift) * share;
-    const shift = shove.shift * share * (std.min(far, 0.05) / std.max(far, 1e-5)) * 0.6;
+    const shift = shove.shift * share * (std.min(far, 0.08) / std.max(far, 1e-5)) * 0.75;
     it.at += d.vec3f(shift.x, 0, shift.y);
     it.yaw += std.clamp(shove.turn * share, -0.06, 0.06) * 0.6;
     it.velocity += d.vec3f(shove.kick.x, 0, shove.kick.y) * 0.7 * share;

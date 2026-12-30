@@ -56,6 +56,10 @@ export interface Meeting {
 export const SYNC = 0;
 /** The meeting that always comes back. */
 export const DUCK = 1;
+/** The first to float, with the clearest water before it. */
+export const STAR = 11;
+/** Whoever naps on Saturday brings a swimming ring. */
+export const NAP = 15;
 
 export const MEETINGS: readonly Meeting[] = [
   {

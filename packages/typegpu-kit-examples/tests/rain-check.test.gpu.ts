@@ -80,7 +80,7 @@ it('keeps all its water while a finger drives it into the rim', async () => {
   const { run, volume } = lake(gpu);
   run(40, { rain: 1.2 });
   const poured = await volume();
-  expect(poured).toBeCloseTo(1.2 * 40 * TICK, 0);
+  expect(Math.abs(poured / (1.2 * 40 * TICK) - 1)).toBeLessThan(0.1);
 
   const [x, z] = [PAGE.width / 2 - 0.05, PAGE.depth / 2 - 0.05];
   run(20, { finger: d.vec2f(0, -z), push: d.vec2f(0, -8) });
@@ -97,7 +97,6 @@ it('holds the water behind the lip, and lets it out once the lip has sunk', asyn
   run(150, {});
   const held = await volume();
   expect(held / poured).toBeGreaterThan(0.98);
-  // A sheet this thin takes its time: the outflow is a wave as slow as the water is shallow
-  run(480, { open: 1 });
-  expect((await volume()) / held).toBeLessThan(0.75);
+  run(150, { open: 1 });
+  expect((await volume()) / held).toBeLessThan(0.6);
 });

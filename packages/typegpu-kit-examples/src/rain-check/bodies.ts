@@ -30,6 +30,8 @@ export const Body = d.struct({
   life: d.u32,
   /** 1 while it wants to float, 0 while it stands. */
   free: d.u32,
+  /** 1 while it is jammed at the spout. */
+  stuck: d.u32,
 });
 
 /** A meeting as booked: its slot, its shape, and when it lands there again. */
@@ -56,7 +58,7 @@ export const Orders = d.struct({
   beat: d.u32,
   /** 1 as a stroke begins, 2 at a tap. */
   grab: d.u32,
-  /** 1 as next week is booked, 3 as the stand-up dives and 2 as it comes back a duck. */
+  /** 1 as next week is booked, 3 as the stand-up dives, 2 as it comes back a duck, 4 as the sync pops out. */
   cue: d.u32,
 });
 

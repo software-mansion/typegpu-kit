@@ -1,6 +1,7 @@
 import { perlin2d } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuMutable, type TgpuRoot } from 'typegpu';
 import { dropAt, indexOf, inPage, placeOf, TICK, uvOf, Weather } from './cells.ts';
+import { createEdge } from './edge.ts';
 import { groundAt } from './ground.ts';
 import { CELL, CELLS, PAGE } from './week.ts';
 
@@ -15,6 +16,8 @@ const DT = TICK / STEPS;
 const GRAVITY = 13;
 /** Waves get no faster below this depth, which keeps a step from outrunning a cell. */
 const DEEPEST = 0.32;
+/** How steeply the open page tips towards its front, which empties it like a tray. */
+const TIPS = 0.2;
 /** Drag on thin films, and on everything. */
 const DRAG = 0.16;
 const CALM = 0.45;
@@ -25,9 +28,6 @@ const TOP_SPEED = 4;
 /** Below this a cell counts as dry. */
 export const DRY = 0.0015;
 const FINGER = 0.2;
-/** What the waterfall remembers of the front edge: its columns, and how many ticks. */
-export const EDGE = { columns: CELLS.x / 2, ages: 64 } as const;
-
 type Flow = TgpuMutable<d.WgslArray<d.Vec4f>>;
 
 /**
@@ -70,15 +70,6 @@ export function createWater(
    * height a second, refreshed once a tick.
    */
   const bed = root.createMutable(d.arrayOf(d.vec4f, COUNT));
-
-  /** Height, depth and speed of what went over the front edge, a row for each of the last ticks. */
-  const edges = root.createBuffer(d.arrayOf(d.vec4f, EDGE.columns * EDGE.ages)).$usage('storage');
-  const edge = edges.as('mutable');
-  const edgeSeen = edges.as('readonly');
-  /** The row of the last tick. */
-  const turns = root.createBuffer(d.u32).$usage('storage');
-  const turn = turns.as('mutable');
-  const turnSeen = turns.as('readonly');
 
   const size = [CELLS.x, CELLS.z] as [number, number];
   const texture = () =>
@@ -169,6 +160,7 @@ export function createWater(
       // What crosses an edge is one flow, not one each way
       const before = d.vec4f(from.$[i]);
       let out = d.vec4f();
+      const tipped = d.vec4f(0, std.max(weather.$.open, 0) * TIPS * CELL, 0, 0);
       if (cell.x > 0) {
         out.x = pushed(here, columnAt(cell - d.vec2i(1, 0)), before.x - from.$[i - 1].y);
       }
@@ -176,10 +168,18 @@ export function createWater(
         out.y = pushed(here, columnAt(cell + d.vec2i(1, 0)), before.y - from.$[i + 1].x);
       }
       if (cell.y > 0) {
-        out.z = pushed(here, columnAt(cell - d.vec2i(0, 1)), before.z - from.$[i - CELLS.x].w);
+        out.z = pushed(
+          here,
+          columnAt(cell - d.vec2i(0, 1)) + tipped,
+          before.z - from.$[i - CELLS.x].w,
+        );
       }
       if (cell.y < CELLS.z - 1) {
-        out.w = pushed(here, columnAt(cell + d.vec2i(0, 1)), before.w - from.$[i + CELLS.x].z);
+        out.w = pushed(
+          here,
+          columnAt(cell + d.vec2i(0, 1)) - tipped,
+          before.w - from.$[i + CELLS.x].z,
+        );
       } else {
         // Over the front edge there is nothing to push back
         out.w = pushed(here, d.vec4f(here.x - 0.3, 0, 0, 0), before.w);
@@ -336,32 +336,12 @@ export function createWater(
     }
   });
 
-  /** Turns to the next row of what went over the front edge. */
-  const turnOver = tgpu.computeFn({ workgroupSize: [1] })(() => {
+  const edge = createEdge(root, (cell) => {
     'use gpu';
-    turn.$ = (turn.$ + 1) % EDGE.ages;
-  });
-  const spill = tgpu.computeFn({
-    workgroupSize: [16],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
-    'use gpu';
-    if (gid.x >= EDGE.columns) {
-      return;
-    }
-    let sum = d.vec3f();
-    for (let k = -2; k <= 2; k++) {
-      const x = std.clamp(d.i32(gid.x) * 2 + k, 0, CELLS.x - 1);
-      const cell = d.vec2i(x, CELLS.z - 2);
-      const here = headAt(cell);
-      sum += d.vec3f(here, std.length(velocityOf(cell)));
-    }
-    edge.$[turn.$ * EDGE.columns + gid.x] = d.vec4f(sum / 5, 0);
+    return d.vec3f(headAt(cell), std.length(velocityOf(cell)));
   });
 
   const kernels = {
-    turnOver: root.createComputePipeline({ compute: turnOver }),
-    spill: root.createComputePipeline({ compute: spill }),
     lay: root.createComputePipeline({ compute: lay }),
     skin: root.createComputePipeline({ compute: skin }),
     keep: root.createComputePipeline({ compute: keep }),
@@ -390,8 +370,7 @@ export function createWater(
     shape(pass: TgpuComputePass) {
       run(pass, kernels.skin);
       run(pass, kernels.keep);
-      kernels.turnOver.with(pass).dispatchWorkgroups(1);
-      kernels.spill.with(pass).dispatchWorkgroups(Math.ceil(EDGE.columns / 16));
+      edge.remember(pass);
     },
     /** Reads the water at a point of the page, from a kernel. */
     read: (at: d.v2f) => {
@@ -412,12 +391,7 @@ export function createWater(
       'use gpu';
       return std.textureSampleLevel(surfaceView.$, smooth.$, uvOf(at), 0);
     },
-    /** Height, depth and speed at a column of the front edge, some ticks ago, from a vertex stage. */
-    edgeAt: (column: number, ago: number) => {
-      'use gpu';
-      const row = (turnSeen.$ + EDGE.ages - std.min(ago, EDGE.ages - 1)) % EDGE.ages;
-      return edgeSeen.$[row * EDGE.columns + std.min(column, EDGE.columns - 1)].xyz;
-    },
+    edgeAt: edge.at,
     /** Foam, wetness, caustic light and speed at a point of the page. */
     traceAt: (at: d.v2f) => {
       'use gpu';

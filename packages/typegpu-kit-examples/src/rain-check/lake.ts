@@ -2,7 +2,8 @@ import { cameras, passes, pipelines, shading, type targets } from '@typegpu/kit'
 import { perlin2d } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { TICK } from './cells.ts';
-import { DRY, EDGE, type Water } from './water.ts';
+import { EDGE } from './edge.ts';
+import { DRY, type Water } from './water.ts';
 import { CELL, CELLS, PAGE } from './week.ts';
 
 /** The mesh of the surface: a vertex every other cell. */
@@ -18,7 +19,7 @@ const FOAM = d.vec3f(0.95, 0.98, 1);
 const REFLECTANCE = 0.025;
 
 /** The waterfall: how long it falls, its rows and how fast. */
-const FALLS = { seconds: 0.95, rows: 28, columns: EDGE.columns, gravity: 9 };
+const FALLS = { seconds: 1.6, rows: 46, columns: EDGE.columns, gravity: 9 };
 
 type Sampled = targets.Target<{ format: 'rgba16float'; sampled: true }>;
 type Far = targets.Target<{ format: 'depth32float'; sampled: true }>;
@@ -80,7 +81,8 @@ export function createLake(
 
     const point = shading.pointAt(world, normal);
     const sun = shading.settings();
-    const lit = shading.sunShadow.$(point);
+    // The air in falling water spreads the light, shadows and all
+    const lit = std.mix(shading.sunShadow.$(point), 1, air);
     const bright =
       sun.sunColor * (sun.sunIntensity * lit * 0.75) + sun.skyTop * sun.skyIntensity * 0.9;
     let color =
@@ -124,7 +126,7 @@ export function createLake(
       const soft = std.max(std.fwidth(here.y), 1e-5);
       // The mesh hangs down the sides of what stands in the water: nothing is wet there
       const face = std.normalize(std.cross(std.dpdx(world), std.dpdy(world)));
-      const cliff = std.smoothstep(0.42, 0.2, std.abs(face.y));
+      const cliff = std.smoothstep(0.42, 0.2, std.abs(face.y)) * std.smoothstep(0.2, 0.1, here.y);
       const film = std.smoothstep(DRY * 1.5, 0.011, here.y);
       const shore = std.min(std.saturate((here.y - DRY * 1.6) / soft + 0.5), film) * (1 - cliff);
       if (shore <= 0) {
@@ -138,8 +140,9 @@ export function createLake(
         (0.02 + std.min(trace.w, 2) * 0.05);
       const slope = std.clamp(here.zw, d.vec2f(-1.4), d.vec2f(1.4)) + fine;
       const normal = std.normalize(d.vec3f(-slope.x, 1, -slope.y));
-      const bubbles = perlin2d.sample(at * 34) * 0.5 + perlin2d.sample(at * 71) * 0.3 + 0.5;
-      const foam = std.smoothstep(bubbles * 0.7, bubbles * 0.7 + 0.45, trace.x) * 0.85;
+      const bubbles = perlin2d.sample(at * 19) * 0.55 + perlin2d.sample(at * 43) * 0.3 + 0.5;
+      const lace = std.smoothstep(bubbles * 0.6, bubbles * 0.6 + 0.7, trace.x);
+      const foam = lace * 0.7 * std.smoothstep(0.006, 0.05, here.y);
       return d.vec4f(shaded(world, normal, foam, here.y, d.f32(0)) * shore, shore);
     },
     draw(pass) {
@@ -166,7 +169,10 @@ export function createLake(
       const loose = 2 + std.intdiv(ago, 5);
       const older = water.edgeAt(d.u32(column), ago + loose).y;
       const newer = water.edgeAt(d.u32(column), ago - std.min(ago, loose)).y;
-      const deep = (std.min(older, here.y) + here.y + std.min(newer, here.y)) / 3;
+      const side = d.u32(1 + std.intdiv(ago, 12));
+      const left = water.edgeAt(d.u32(column) - std.min(d.u32(column), side), ago).y;
+      const right = water.edgeAt(d.u32(column) + side, ago).y;
+      const deep = (here.y * 2 + older + newer + left + right) / 6;
       const speed = here.z;
       const out = std.clamp(speed * 0.5, 0.3, 1.3);
       const world = d.vec3f(

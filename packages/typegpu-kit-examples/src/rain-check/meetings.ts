@@ -7,8 +7,10 @@ import { CELL, COUNT, DUCK, LIP, MEETINGS, slotOf, SPOUT, SYNC } from './week.ts
 const CORNER = 0.1;
 /** How far inside its sides a block hides the water, clear of its waterline. */
 const HIDES = 0.05;
-/** Water thinner than this on a standing block only makes it shine. */
-const FILM = 0.022;
+/** Water shallower than this on top of a standing block is rain on it, not the flood over it. */
+const FILM = 0.2;
+/** Where the sync doesn't quite seal the spout: the gaps at its sides, from its middle. */
+const GAPS = { from: 0.5, until: 0.64, soft: 0.04 };
 const LANDING = { pause: 0.55, stagger: 0.07 };
 
 const placed = () =>
@@ -30,6 +32,7 @@ const placed = () =>
       wait: -1,
       life: HERE,
       free: 0,
+      stuck: 0,
     };
   });
 
@@ -55,6 +58,8 @@ export function createMeetings(root: TgpuRoot) {
   const orders = root.createUniform(Orders);
   /** The meeting in the hand, or -1. */
   const hand = root.createMutable(d.i32, -1);
+  /** The story's cue in the one tick that hears it, or 0. */
+  const cue = root.createBuffer(d.u32, 0).$usage('storage', 'uniform');
   /** 1 once the stand-up has come back as a duck. */
   const comeback = root.createMutable(d.f32, 0);
 
@@ -84,14 +89,18 @@ export function createMeetings(root: TgpuRoot) {
         hidden = -FILM;
       }
     }
-    // The big one plugs the spout when it jams there
-    if (at.y > LIP.from - 0.06 && std.abs(at.x - SPOUT.x) < SPOUT.half + 0.12) {
+    // The big one plugs the spout when it jams there, but for two jets past its sides
+    const aside = std.abs(at.x - SPOUT.x);
+    if (at.y > LIP.from - 0.06 && aside < SPOUT.half + 0.12) {
       const plug = seen.$[SYNC];
       const near =
         std.smoothstep(0.95, 0.78, LIP.from - plug.at.z) *
         std.smoothstep(0.75, 0.35, std.abs(plug.at.x - SPOUT.x)) *
         std.smoothstep(0.8, 0.55, plug.at.y);
-      const seals = std.select(d.f32(0), near, plug.life === HERE);
+      const gap =
+        std.smoothstep(GAPS.from - GAPS.soft, GAPS.from, aside) *
+        std.smoothstep(GAPS.until + GAPS.soft, GAPS.until, aside);
+      const seals = std.select(d.f32(0), near * (1 - gap), plug.life === HERE && plug.stuck === 1);
       raised = std.max(raised, seals * (LIP.height - SPOUT.height + 0.12));
     }
     return d.vec3f(raised, pressed, hidden);
@@ -104,6 +113,9 @@ export function createMeetings(root: TgpuRoot) {
     plans,
     orders,
     hand,
+    /** Written by whoever hears it, and read by the rest. */
+    cue: cue.as('mutable'),
+    cued: cue.as('uniform'),
     comeback,
     standing,
     /** The meeting in the hand, or -1. */

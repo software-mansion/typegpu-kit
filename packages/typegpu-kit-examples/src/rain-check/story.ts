@@ -17,8 +17,8 @@ const SWEEP = [
 /** Seconds into the visit at which things happen when nobody touches it. */
 const VISIT = {
   /** The cloud sets out, and it begins to rain. */
-  leaves: 0.3,
-  rains: 0.75,
+  leaves: 0.05,
+  rains: 0.35,
   /** The flood is up, and the shower goes on lighter. */
   eases: 7.6,
   /** The rain stops. */
@@ -26,15 +26,16 @@ const VISIT = {
   /** The stand-up goes under, and comes back a duck. */
   dives: 9.6,
   quacks: 10.7,
-  /** The lip sinks and the lake runs out, then the page dries. */
-  drains: 13.8,
-  dries: 15.5,
+  /** The sync pops out of the spout, the lip sinks and the lake runs out, then the page dries. */
+  pops: 13.6,
+  drains: 14.1,
+  dries: 15.4,
   books: 16,
   ends: 18.8,
 } as const;
 
 /** When the camera leans in on the first meetings to lift. */
-const LOOK = { from: 0.5, until: 3.4 } as const;
+const LOOK = { from: 0.15, until: 3.2 } as const;
 
 /** Seconds without a touch until the story goes on by itself. */
 const PATIENCE = 2.5;
@@ -71,7 +72,10 @@ export function createStory() {
     mood: 'booked' as Mood,
     /** Weeks booked since the first. */
     week: 0,
-    /** 1 in the frame next week is booked, 3 as the stand-up dives, 2 as it comes back a duck. */
+    /**
+     * 1 in the frame next week is booked, 3 as the stand-up dives, 2 as it comes back a duck and 4
+     * as the sync pops out.
+     */
     cue: 0,
     /** Where the cloud is, in x and z. */
     cloud: place.value,
@@ -87,6 +91,10 @@ export function createStory() {
   /** Whether a hand has made it rain since the week was booked. */
   let handled = false;
 
+  const book = () => {
+    now.cue = 1;
+    now.week++;
+  };
   const passed = (moment: number, before: number) => before < moment && now.at >= moment;
 
   return {
@@ -110,7 +118,9 @@ export function createStory() {
       if (hand) {
         // The hand rains; the visit stands still at its flood
         now.at = Math.min(Math.max(now.at, VISIT.rains), VISIT.eases);
-        if (before > VISIT.drains) now.at = VISIT.rains;
+        if (before > VISIT.pops) now.at = VISIT.rains;
+        // What has already left comes back for the hand to rain on
+        if (before > VISIT.pops && before < VISIT.books) book();
       } else if (handled && before < VISIT.clears) {
         // Let go: the sun comes out over what it left, or the week goes on as if nothing happened
         if (idle > 0.35) now.at = flooded ? VISIT.clears : idle > PATIENCE ? 0 : now.at;
@@ -121,9 +131,9 @@ export function createStory() {
 
       if (passed(VISIT.dives, before)) now.cue = 3;
       if (passed(VISIT.quacks, before)) now.cue = 2;
+      if (passed(VISIT.pops, before)) now.cue = 4;
       if (passed(VISIT.books, before)) {
-        now.cue = 1;
-        now.week++;
+        book();
       }
       if (now.at >= VISIT.ends) {
         now.at = 0;
@@ -165,3 +175,5 @@ export function createStory() {
     },
   };
 }
+
+export type Story = ReturnType<typeof createStory>;

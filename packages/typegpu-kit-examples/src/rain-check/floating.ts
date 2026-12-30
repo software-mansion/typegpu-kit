@@ -10,6 +10,8 @@ import { COUNT, DUCK, LIP, PAGE, SPOUT, SYNC } from './week.ts';
 /** Weight of a floating block against its buoyancy, and its fall through air. */
 const HEAVE = 9;
 const FALL = 11;
+/** Out of every picture, a tall one's too. */
+const LOWEST = -11;
 /** How far a block leans before it is over the edge. */
 const STEEPEST = 0.24;
 /** How fast the water over the lip takes along what lies on it, and lifts it there. */
@@ -26,10 +28,12 @@ const JELLY = { stiffness: 260, damping: 9 };
 const SURFACES = { x: 1.25, z: 0.1 };
 /** How next week lands: from how high, and how fast. */
 const LANDING = { height: 3.4, speed: 5 };
+/** How the sync leaves the spout when it can hold no more. */
+const CORK = { up: 4.8, out: 2.6, aside: 0.5, spin: 1.3 };
 /** How far the lip sinks to let the sync go. */
-export const GIVES = 0.35;
+const GIVES = 0.35;
 /** How far beside the spout the sync still jams in it. */
-export const REACHES = 1.15;
+const REACHES = 1.15;
 
 const Felt = d.struct({ level: d.f32, slope: d.vec2f, along: d.vec2f, twist: d.f32, wet: d.f32 });
 
@@ -49,10 +53,9 @@ const underneath = (it: d.InferGPU<typeof Body>, half: d.v2f, open: number) => {
 
 /** Moves the meetings through the water: it lifts, carries, turns and leans them. */
 export function createFloating(root: TgpuRoot, meetings: Meetings, water: Water) {
-  const { bodies: body, plans, orders, hand: held, comeback: quacks } = meetings;
-  /** The beat of the last orders heard, and whether this tick is their first. */
+  const { bodies: body, plans, orders, hand: held, cue: cued, comeback: quacks } = meetings;
+  /** The beat of the last orders heard. */
   const heard = root.createMutable(d.u32, 0xffffffff);
-  const fresh = root.createMutable(d.u32, 0);
   /** Picks the meeting under the pointer's ray. */
   const pick = tgpu.computeFn({ workgroupSize: [1] })(() => {
     'use gpu';
@@ -61,9 +64,10 @@ export function createFloating(root: TgpuRoot, meetings: Meetings, water: Water)
       held.$ = -1;
     }
     // An order counts in the first tick it is given in
-    fresh.$ = std.select(d.u32(0), d.u32(1), heard.$ !== order.beat);
+    const fresh = heard.$ !== order.beat;
     heard.$ = order.beat;
-    if (order.grab === 0 || fresh.$ === 0) {
+    cued.$ = std.select(d.u32(0), order.cue, fresh);
+    if (order.grab === 0 || !fresh) {
       return;
     }
     let nearest = d.f32(1e6);
@@ -180,13 +184,10 @@ export function createFloating(root: TgpuRoot, meetings: Meetings, water: Water)
   })(({ gid }) => {
     'use gpu';
     const i = gid.x;
-    if (i >= COUNT) {
-      return;
-    }
     const it = body.$[i];
     const plan = plans.$[i];
     const order = orders.$;
-    const cue = std.select(d.u32(0), order.cue, fresh.$ === 1);
+    const cue = cued.$;
     const me = d.i32(i);
     const open = water.weather.$.open;
     randf.seed2(d.vec2f(d.f32(i) + 0.3, 1.7));
@@ -236,6 +237,13 @@ export function createFloating(root: TgpuRoot, meetings: Meetings, water: Water)
       it.life = FALLING;
       it.velocity = d.vec3f(0, -0.6, 0);
     }
+    if (cue === 4 && it.stuck === 1 && it.at.z + plan.half.y > LIP.from - 0.04) {
+      it.life = FALLING;
+      it.velocity = d.vec3f(CORK.aside, CORK.up, CORK.out);
+      it.spin = CORK.spin;
+      it.leaning = d.vec2f(-2.4, 0.6);
+      it.squashing = 7;
+    }
     if (it.wait <= 0) {
       it.scale = std.min(it.scale + TICK * 5, 1);
     }
@@ -246,7 +254,7 @@ export function createFloating(root: TgpuRoot, meetings: Meetings, water: Water)
       it.at += it.velocity * TICK;
       it.lean += it.leaning * TICK;
       it.yaw += it.spin * TICK;
-      if (it.at.y < -7) {
+      if (it.at.y < LOWEST) {
         it.life = GONE;
       }
       settleLeave(i);
@@ -260,15 +268,17 @@ export function createFloating(root: TgpuRoot, meetings: Meetings, water: Water)
     const draft = std.clamp(plan.draft * order.weight, 0.06, plan.height * 0.8);
     const under = underneath(Body(it), plan.half, open);
     const inHand = held.$ === me;
+    const jams = i === SYNC && !inHand && open < GIVES && std.abs(it.at.x - SPOUT.x) < REACHES;
+    it.stuck = std.select(d.u32(0), d.u32(1), jams);
 
     // Stuck to the page until the water is deep enough around it, then it comes loose at once
     if (it.free === 0) {
       if (inHand || (felt.level - it.at.y > draft * 1.12 && felt.wet > 0.7 && it.at.y < 0.2)) {
         it.free = 1;
         // The lighter it is, the more it bobs up
-        it.velocity.y += 0.35 + 0.1 / plan.draft;
+        it.velocity.y += 0.3 + 0.2 / plan.draft;
         it.leaning += chance.xy * 1.6;
-        it.spin += chance.z * 0.5;
+        it.spin += (std.sign(chance.z) * 0.1) / plan.draft;
         it.squashing += 3;
       }
     } else if (
@@ -287,7 +297,7 @@ export function createFloating(root: TgpuRoot, meetings: Meetings, water: Water)
     it.sunk += (std.clamp(deep, 0, plan.height * 0.95) - it.sunk) * 0.35;
 
     if (inHand) {
-      const lift = std.max(felt.level, under) + 0.22;
+      const lift = std.max(felt.level, under) + 0.32;
       const pull = d.vec3f(order.reach.x, lift, order.reach.y) - it.at;
       it.velocity += (pull * 110 - it.velocity * 15) * TICK;
       const flying = std.length(it.velocity.xz);
@@ -310,15 +320,11 @@ export function createFloating(root: TgpuRoot, meetings: Meetings, water: Water)
       it.velocity.x += carried.x * wetness * TICK;
       it.velocity.z += carried.y * wetness * TICK;
       it.spin += (felt.twist * TWIST - it.spin * 0.5) * wetness * TICK;
-      const level = d.vec2f(-felt.slope.y, felt.slope.x) * 0.9 * wetness;
-      if (
-        i === SYNC &&
-        open < GIVES &&
-        std.abs(it.at.x - SPOUT.x) < REACHES &&
-        it.at.z + plan.half.y > LIP.from - 0.04
-      ) {
-        // Run aground on the lip, its nose in the air
-        level.x -= 0.1;
+      let level = d.vec2f(-felt.slope.y, felt.slope.x) * 0.9 * wetness;
+      if (jams && it.at.z + plan.half.y > LIP.from - 0.04) {
+        // Run aground on the lip, its nose in the air, it shakes with what squirts past it
+        const time = water.weather.$.seconds;
+        level += d.vec2f(std.sin(time * 9) * 0.045 - 0.1, std.sin(time * 6.3) * 0.03);
         // and the draw of the spout keeps it there
         it.velocity.x += (SPOUT.x - it.at.x) * 4 * TICK;
       }

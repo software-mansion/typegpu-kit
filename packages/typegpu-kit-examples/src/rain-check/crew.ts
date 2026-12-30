@@ -5,10 +5,10 @@ import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { groundAt } from './ground.ts';
 import { HERE, poseOf } from './bodies.ts';
 import type { Meetings } from './meetings.ts';
-import { brollyMesh, duckMesh, PART, personMesh, ringMesh, SHOULDER } from './toys.ts';
+import { brollyMesh, PART, personMesh, SHOULDER } from './toys.ts';
 import { TICK } from './cells.ts';
 import type { Water } from './water.ts';
-import { COUNT, DUCK, INKS, LIP, MEETINGS, PAGE, slotOf, SYNC } from './week.ts';
+import { COUNT, INKS, LIP, MEETINGS, PAGE, NAP, slotOf, SYNC } from './week.ts';
 
 /** Where somebody is: on their meeting, in the air, in the water, or waiting for next week. */
 const ATTENDING = 0;
@@ -46,8 +46,7 @@ const SEATS = MEETINGS.flatMap((meeting, index) => {
   }));
 });
 const CREW = SEATS.length;
-/** Whoever naps on Saturday brings a swimming ring. */
-const LOUNGER = SEATS.findIndex(({ meeting }) => MEETINGS[meeting]!.title.startsWith('Nap'));
+const LOUNGER = SEATS.findIndex(({ meeting }) => meeting === NAP);
 
 const Person = d.struct({
   at: d.vec3f,
@@ -93,6 +92,8 @@ export function createCrew(
   const people = root.createBuffer(d.arrayOf(Person, CREW)).$usage('storage');
   const crew = people.as('mutable');
   const seen = people.as('readonly');
+  /** Where everybody was a tick ago, and whether they swam. */
+  const spots = root.createMutable(d.arrayOf(d.vec3f, CREW));
 
   const live = tgpu.computeFn({
     workgroupSize: [16],
@@ -112,7 +113,7 @@ export function createCrew(
     randf.seed2(d.vec2f(d.f32(i) * 1.7 + 0.2, 3.1));
     const mine = d.vec3f(randf.sample(), randf.sample(), randf.sample());
     const lounger = i === LOUNGER;
-    const cue = meetings.orders.$.cue;
+    const cue = meetings.cued.$;
 
     if (cue === 1 && it.mode !== ATTENDING) {
       it.mode = AWAY;
@@ -146,7 +147,7 @@ export function createCrew(
         1,
         std.sin(time * 1.9 - seat.place.x * 2.6 + d.f32(seat.meeting)),
       );
-      arms = body.afloat * std.max(rocked, wave);
+      arms = std.step(0.35, body.afloat * std.max(rocked, wave));
       const near = std.smoothstep(1.55, 1.15, std.length(at.xz - now.at) / now.radius);
       shelter = near * std.saturate(now.rain * 3);
 
@@ -159,7 +160,7 @@ export function createCrew(
         // Back towards the lake, not over the edge
         it.velocity = d.vec3f(
           (mine.x - 0.5) * 1.2,
-          LEAP + mine.y * 0.6,
+          LEAP + mine.y * 0.6 + std.max(body.velocity.y, 0) * 0.5,
           std.select(0.9 - mine.z, -1.6 - mine.z * 1.3, at.z > 0.4),
         );
       }
@@ -180,7 +181,7 @@ export function createCrew(
           it.velocity.y *= 0.4;
         }
       }
-      if (it.at.y < -7) {
+      if (it.at.y < -11) {
         it.mode = AWAY;
       }
     } else if (it.mode === SWIMMING) {
@@ -204,9 +205,10 @@ export function createCrew(
       it.at += it.velocity * TICK;
       // and keep out of each other's way
       for (let j = d.u32(0); j < CREW; j++) {
-        const apart = it.at.xz - crew.$[j].at.xz;
+        const other = spots.$[j];
+        const apart = it.at.xz - other.xy;
         const near = std.length(apart);
-        if (j !== i && crew.$[j].mode === SWIMMING && near < 0.42) {
+        if (j !== i && other.z > 0.5 && near < 0.42) {
           it.at += (d.vec3f(apart.x, 0, apart.y) * ((0.42 - near) * 0.06)) / std.max(near, 0.05);
         }
       }
@@ -247,10 +249,21 @@ export function createCrew(
       it.pose = tipped(upright, it.lie);
       arms = std.select(d.f32(1), d.f32(0.55), lounger);
     }
-    it.arms += (arms - it.arms) * 8 * TICK;
+    it.arms += (arms - it.arms) * 13 * TICK;
     it.brolly += (shelter - it.brolly) * (4 + mine.y * 4) * TICK;
   });
   const living = root.createComputePipeline({ compute: live });
+  const mark = tgpu.computeFn({
+    workgroupSize: [16],
+    in: { gid: d.builtin.globalInvocationId },
+  })(({ gid }) => {
+    'use gpu';
+    if (gid.x < CREW) {
+      const it = crew.$[gid.x];
+      spots.$[gid.x] = d.vec3f(it.at.xz, std.select(d.f32(0), d.f32(1), it.mode === SWIMMING));
+    }
+  });
+  const marking = root.createComputePipeline({ compute: mark });
 
   const placed = (i: number, scale: number) => {
     'use gpu';
@@ -351,75 +364,18 @@ export function createCrew(
     brollies.add(shade, { who: i, color: pick(BROLLIES, 2) });
   });
 
-  /** The ring and the duck: one each, dressed by what they are. */
-  const Ring = instances.define('Ring', {
-    place: () => {
-      'use gpu';
-      const it = seen.$[LOUNGER];
-      const size = std.smoothstep(0, 1, it.scale) * std.step(1.5, d.f32(it.mode)) * 1.25;
-      const upright = poseOf(it.yaw, d.vec2f(std.sin(water.weather.$.seconds * 1.7) * 0.05, 0));
-      return instances.Placement({
-        rotation: upright,
-        position: it.at + d.vec3f(0, 0.13, 0),
-        scale: d.vec3f(size * std.step(d.f32(it.mode), 2.5)),
-      });
-    },
-    deform: (vertex) => {
-      'use gpu';
-      const kept = meshes.Vertex(vertex);
-      kept.uv = vertex.position.xz;
-      return kept;
-    },
-    material: (pixel, base) => {
-      'use gpu';
-      const made = shading.Material(base);
-      const at = pixel.point.uv;
-      const stripe = std.step(0, std.sin(std.atan2(at.y, at.x) * 4));
-      made.color = std.mix(d.vec3f(INKS.tomato), d.vec3f(0.95), stripe);
-      made.roughness = 0.25;
-      return made;
-    },
-  });
-  const rings = instances.create(root, pool, { kind: Ring, capacity: 1 });
-  rings.add(pool.add(ringMesh(root)));
-
-  const Duck = instances.define('Duck', {
-    place: () => {
-      'use gpu';
-      const body = meetings.bodyOf(DUCK);
-      const plan = meetings.planOf(DUCK);
-      const pose = poseOf(body.yaw, body.lean);
-      const top = plan.height * (1 + body.squash);
-      const grown = meetings.quacks.$ * body.scale;
-      return instances.Placement({
-        rotation: pose,
-        position: body.at + instances.rotate(pose, d.vec3f(0.1, top - 0.03, 0.05)),
-        scale: d.vec3f(0.86 + body.squash * 0.5) * std.select(grown, d.f32(0), body.life !== HERE),
-      });
-    },
-    material: (pixel, base) => {
-      'use gpu';
-      const made = shading.Material(base);
-      const part = std.round(pixel.point.uv.x);
-      made.color = d.vec3f(INKS.banana);
-      made.roughness = 0.28;
-      if (part === 1) {
-        made.color = d.vec3f(0.95, 0.25, 0.03);
-      } else if (part === 2) {
-        made.color = d.vec3f(0.01);
-        made.roughness = 0.1;
-      }
-      return made;
-    },
-  });
-  const ducks = instances.create(root, pool, { kind: Duck, capacity: 1 });
-  ducks.add(pool.add(duckMesh(root)));
-
   return {
     /** Moves everybody one tick, after their meetings. */
     step(pass: TgpuComputePass) {
+      marking.with(pass).dispatchWorkgroups(Math.ceil(CREW / 16));
       living.with(pass).dispatchWorkgroups(Math.ceil(CREW / 16));
     },
-    drawings: [crowd.renderer(), brollies.renderer(), rings.renderer(), ducks.renderer()],
+    drawings: [crowd.renderer(), brollies.renderer()],
+    /** Where the lounger floats, and in w how much of them there is. */
+    lounger: () => {
+      'use gpu';
+      const it = seen.$[LOUNGER];
+      return d.vec4f(it.at, std.select(d.f32(0), it.scale, it.mode === SWIMMING));
+    },
   };
 }
