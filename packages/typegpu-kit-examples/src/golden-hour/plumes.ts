@@ -84,7 +84,8 @@ export const plumeAt = (
       continue;
     }
     let color = std.mix(PALE, CORAL, std.smoothstep(0.22, 0.86, u));
-    color *= 1 - (0.22 * (0.5 + 0.5 * std.sin(barb)) * fine + 0.1 * (0.5 + 0.5 * std.sin(barb * 0.13)));
+    color *=
+      1 - (0.22 * (0.5 + 0.5 * std.sin(barb)) * fine + 0.1 * (0.5 + 0.5 * std.sin(barb * 0.13)));
     const eye = std.length(d.vec2f((u - 0.82) * length * 0.82, v)) / fan.width;
     const blur = edge / fan.width + 0.03;
     color = std.mix(color, GOLDEN, std.smoothstep(0.62 + blur, 0.62 - blur, eye));

@@ -79,7 +79,10 @@ const tongue = (q: d.v3f, beak: number) => {
   const root = d.vec3f(0, -0.06, 0.2);
   const middle = root + d.vec3f(0.012, -0.045, 0.13) * out;
   const tip = middle + d.vec3f(0.03, -0.15, 0.03) * out;
-  return std.min(stick(q, root, middle, 0.03, 0.036), stick(q, middle, tip, 0.036, 0.042)) + 0.03 * (1 - out);
+  return (
+    std.min(stick(q, root, middle, 0.03, 0.036), stick(q, middle, tip, 0.036, 0.042)) +
+    0.03 * (1 - out)
+  );
 };
 
 /** Distances to the feathers, the horn, the eyes and their lids. */
@@ -120,7 +123,8 @@ export function createBird(bird: TgpuUniform<typeof Bird>) {
     down = smin(down, smin(from, to, 0.08), 0.07);
     if (b.melt > 0.01) {
       // It runs down over the salt
-      const lobes = 0.1 * std.sin(std.atan2(p.x, p.z) * 3 + 0.6) + 0.07 * std.sin(std.atan2(p.x, p.z) * 7);
+      const lobes =
+        0.1 * std.sin(std.atan2(p.x, p.z) * 3 + 0.6) + 0.07 * std.sin(std.atan2(p.x, p.z) * 7);
       const pool = egg(
         p - d.vec3f(c.x * 0.4, 0, c.z + 0.2),
         d.vec3f(1.3 + lobes, 0.07, 0.86 + lobes) * std.max(b.melt, 0.05),
@@ -137,7 +141,11 @@ export function createBird(bird: TgpuUniform<typeof Bird>) {
         stick(p, b.kneeB, b.footB, 0.032, 0.022),
       ),
     );
-    horn = smin(horn, egg(p - b.footA - d.vec3f(-0.02, 0, 0.07), d.vec3f(0.085, 0.024, 0.13)), 0.04);
+    horn = smin(
+      horn,
+      egg(p - b.footA - d.vec3f(-0.02, 0, 0.07), d.vec3f(0.085, 0.024, 0.13)),
+      0.04,
+    );
     horn = smin(horn, egg(p - b.footB - d.vec3f(0.02, 0, 0.07), d.vec3f(0.085, 0.024, 0.13)), 0.04);
 
     const q = inHead(p - b.head);
@@ -245,7 +253,8 @@ export function createBird(bird: TgpuUniform<typeof Bird>) {
       const shift = 0.5 * std.fract(line * 0.5) * 2;
       const cell = d.vec2f(std.fract(turn + shift) - 0.5, std.fract(row));
       const scale = std.length(d.vec2f(cell.x * 1.5, cell.y - 0.75)) - 0.62;
-      const on = std.smoothstep(b.size.y * 1.1, b.size.y * 0.3, std.abs(from.y)) *
+      const on =
+        std.smoothstep(b.size.y * 1.1, b.size.y * 0.3, std.abs(from.y)) *
         std.smoothstep(1.2, 1.02, std.length(from.xz / b.size.xz)) *
         (1 - b.melt * 0.7);
       return base * (1 - 0.12 * on * std.smoothstep(-0.12, 0.08, scale));

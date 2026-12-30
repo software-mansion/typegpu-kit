@@ -81,15 +81,29 @@ export function createControls(root: TgpuRoot, font: Font) {
       const near = std.round(at * 6) / 6;
       const whole = std.step(std.abs(near - std.round(near)), 0.01);
       const tall = std.mix(6, 11, whole);
-      const line = std.max(std.abs((at - near) * u.dial.w) - std.mix(0.6, 0.9, whole), std.abs(q.y - 14 + tall) - tall);
-      const fade = std.smoothstep(u.dial.z, u.dial.z * 0.55, std.abs(q.x)) * std.step(11.99, near) * std.step(near, 19.01);
+      const line = std.max(
+        std.abs((at - near) * u.dial.w) - std.mix(0.6, 0.9, whole),
+        std.abs(q.y - 14 + tall) - tall,
+      );
+      const fade =
+        std.smoothstep(u.dial.z, u.dial.z * 0.55, std.abs(q.x)) *
+        std.step(11.99, near) *
+        std.step(near, 19.01);
       const golden = std.step(DAWN_OF_GOLD - 0.04, near) * std.step(near, END_OF_GOLD + 0.04);
       const mark = std.saturate(0.5 - line / soft) * fade;
       ink = std.max(ink, mark * golden);
       white = std.max(white, mark * (1 - golden) * std.mix(0.62, 1, whole));
       const pointer = sdRoundedBox2d(q - d.vec2f(0, 3), d.vec2f(1.5, 14), 1.5);
       white *= std.saturate(0.5 + (pointer - 3) / soft);
-      ink = std.max(ink * std.saturate(0.5 + (pointer - 3) / soft * std.step(std.abs(q.y), 30) + 10 * std.step(30, std.abs(q.y))), std.saturate(0.5 - pointer / soft));
+      ink = std.max(
+        ink *
+          std.saturate(
+            0.5 +
+              ((pointer - 3) / soft) * std.step(std.abs(q.y), 30) +
+              10 * std.step(30, std.abs(q.y)),
+          ),
+        std.saturate(0.5 - pointer / soft),
+      );
 
       // The shutter
       const c = p - u.shutter.xy;
@@ -109,7 +123,11 @@ export function createControls(root: TgpuRoot, font: Font) {
       // The finger of the show
       const t = std.length(p - u.finger.xy);
       const size = 23 - 3 * u.pressed;
-      const under = std.smoothstep(size + 16, size - 4, std.length(p - u.finger.xy - d.vec2f(0, 5)));
+      const under = std.smoothstep(
+        size + 16,
+        size - 4,
+        std.length(p - u.finger.xy - d.vec2f(0, 5)),
+      );
       shade = std.max(shade, under * 0.42 * u.finger.z);
       const tip = std.saturate(0.5 - (t - size) / soft) * u.finger.z;
       const round = 0.8 + 0.2 * std.smoothstep(size, size - 7, t);
@@ -148,7 +166,15 @@ export function createControls(root: TgpuRoot, font: Font) {
   return {
     drawings: [drawing, words.drawing] as const,
     state,
-    update(dt: number, view: View, play: ReturnType<typeof createPlay>, face: { x: number; y: number }, gold: boolean, asleep: boolean, points: number) {
+    update(
+      dt: number,
+      view: View,
+      play: ReturnType<typeof createPlay>,
+      face: { x: number; y: number },
+      gold: boolean,
+      asleep: boolean,
+      points: number,
+    ) {
       const near = (rate: number) => 1 - Math.exp(-dt * rate);
       const follow = first ? 1 : near(gold ? 20 : 10);
       first = false;
@@ -220,7 +246,10 @@ export function createControls(root: TgpuRoot, font: Font) {
           0,
         );
         const seen = Math.min(t * 5, 1) * (1 - t) * 1.5 * state.asleep;
-        labels[CLOCK + 1 + k] = { position: place, color: d.vec4f(1, 0.66, 0.02, Math.min(seen * 1.6, 1)) };
+        labels[CLOCK + 1 + k] = {
+          position: place,
+          color: d.vec4f(1, 0.66, 0.02, Math.min(seen * 1.6, 1)),
+        };
       }
       words.labels.patch(labels);
     },

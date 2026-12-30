@@ -70,7 +70,9 @@ export function createPlay(events: { shoot(): void; restart(): void }) {
     },
     /** Whether the sun is being moved by hand, by the show's or by the visitor's. */
     get dragging() {
-      return grip ? grip.on !== 'shutter' : idle > PATIENCE && DRAGS.some((s) => show > s.from && show < s.to);
+      return grip
+        ? grip.on !== 'shutter'
+        : idle > PATIENCE && DRAGS.some((s) => show > s.from && show < s.to);
     },
     /** A stroke at a point of the picture, in points. */
     drag(view: View, x: number, y: number, start: boolean) {

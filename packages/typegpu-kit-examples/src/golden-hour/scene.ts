@@ -186,7 +186,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const { head } = posed;
       const mood = moodAt(play.angle);
       const face = view.project(head.x, head.y, head.z);
-      controls.update(dt, view, play, face, mood === 'gold', mood === 'asleep', view.scale / surface.pixelRatio);
+      controls.update(
+        dt,
+        view,
+        play,
+        face,
+        mood === 'gold',
+        mood === 'asleep',
+        view.scale / surface.pixelRatio,
+      );
       prints.update(dt, view);
 
       const hazier = haze !== values.haze;

@@ -127,7 +127,8 @@ export function createPrints(root: TgpuRoot, font: Font, picture: Picture) {
         seen += std.textureSampleLevel(sheet.cards.$, smooth.$, from, 0).xyz * 0.0625;
       }
       const q = uv * CARD - MARGIN;
-      const photo = std.step(0, q.x) * std.step(0, q.y) * std.step(q.x, PHOTO) * std.step(q.y, PHOTO);
+      const photo =
+        std.step(0, q.x) * std.step(0, q.y) * std.step(q.x, PHOTO) * std.step(q.y, PHOTO);
       const milk = d.vec3f(0.36, 0.3, 0.27) + seen * 0.12;
       seen = std.mix(seen, milk, photo * (1 - print.developed));
       seen *= 1 - 0.06 * std.smoothstep(0, 1, uv.x * 0.4 + uv.y * 0.6);
@@ -158,7 +159,9 @@ export function createPrints(root: TgpuRoot, font: Font, picture: Picture) {
     record(frame: Frame, view: View, face: { x: number; y: number }) {
       if (!waiting) return false;
       const cell = count++ % PRINTS;
-      taken = [...taken, { cell, age: 0, turn: Math.sin(count * 5.1) * 0.13, shift: count }].slice(-PRINTS);
+      taken = [...taken, { cell, age: 0, turn: Math.sin(count * 5.1) * 0.13, shift: count }].slice(
+        -PRINTS,
+      );
       // From above its crest to below its knees, unless it lies on the ground
       const half = Math.min(0.36, view.aspect * 0.49);
       const top = Math.min(Math.max(face.y / view.size.y - half * 0.56, 0.01), 0.98 - half * 2);
@@ -211,10 +214,16 @@ export function createPrints(root: TgpuRoot, font: Font, picture: Picture) {
         const down = ease(Math.min(Math.max((print.age - SHOWN) / DROP, 0), 1));
         const lift = 1 - down;
         // Held up beside the sitter, or before it on a narrow screen
-        const up = size.x < 700 ? { x: size.x * 0.24, y: size.y * 0.7 } : { x: large * 0.68, y: size.y * 0.46 };
+        const up =
+          size.x < 700
+            ? { x: size.x * 0.24, y: size.y * 0.7 }
+            : { x: large * 0.68, y: size.y * 0.46 };
         const at = {
           x: up.x + (tray.x + Math.sin(print.shift * 2.3) * 5 - up.x) * down,
-          y: up.y + (1 - pop) * size.y * 0.5 + (tray.y + Math.cos(print.shift * 3.1) * 4 - up.y) * down +
+          y:
+            up.y +
+            (1 - pop) * size.y * 0.5 +
+            (tray.y + Math.cos(print.shift * 3.1) * 4 - up.y) * down +
             leaving * leaving * 420,
         };
         const bounce = Math.exp(-Math.max(print.age - SHOWN - DROP, 0) * 9) * down * 0.1;

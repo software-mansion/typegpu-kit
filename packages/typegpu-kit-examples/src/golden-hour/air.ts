@@ -1,14 +1,5 @@
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import {
-  SALT,
-  CROWN,
-  GROUND,
-  horizonOf,
-  SUN_RADIUS,
-  throughAir,
-  toGround,
-  TOP,
-} from './medium.ts';
+import { SALT, CROWN, GROUND, horizonOf, SUN_RADIUS, throughAir, toGround, TOP } from './medium.ts';
 import { createTables, LIFT, RINGS, TILE } from './tables.ts';
 
 const SEEN_SIZE = d.vec2f(128, 256);

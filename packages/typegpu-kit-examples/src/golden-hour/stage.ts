@@ -80,7 +80,10 @@ const crust = (p: d.v2f, soft: number) => {
   const front = p - d.vec2f(0.2, 2.1);
   const feet = p - d.vec2f(-0.15, -0.15);
   const pond =
-    low * 1.1 + 0.08 + 0.6 * std.exp(-std.dot(front * front, d.vec2f(0.09, 0.28))) - 0.5 * std.exp(-std.dot(feet * feet, d.vec2f(1.1, 2.6)));
+    low * 1.1 +
+    0.08 +
+    0.6 * std.exp(-std.dot(front * front, d.vec2f(0.09, 0.28))) -
+    0.5 * std.exp(-std.dot(feet * feet, d.vec2f(1.1, 2.6)));
   const wet = std.smoothstep(0.02, 0.1 + blur, pond) * (1 - line * 0.35);
   const rough = std.saturate(1 - soft * 9);
   let tilt = d.vec2f();
@@ -91,7 +94,12 @@ const crust = (p: d.v2f, soft: number) => {
   }
   const tone = 0.93 + 0.1 * perlin2d.sample(p * 3.1);
   return Ground({
-    albedo: SALT * tone * std.mix(1, 1.18, line) * std.mix(1, 0.42, wet) * (1 - 0.12 * std.smoothstep(0.1, 0.02, seam) * rough),
+    albedo:
+      SALT *
+      tone *
+      std.mix(1, 1.18, line) *
+      std.mix(1, 0.42, wet) *
+      (1 - 0.12 * std.smoothstep(0.1, 0.02, seam) * rough),
     wet,
     normal: std.normalize(d.vec3f(-tilt.x, 1, -tilt.y)),
   });
@@ -198,7 +206,10 @@ export function createStage(options: {
   const flashOn = (facing: number, t: number) => {
     'use gpu';
     const near = shot.$.eye.z / std.max(t, 1);
-    return (shot.$.flash * 0.5 * near * near * std.saturate(facing)) / (air.light().exposure * shot.$.open);
+    return (
+      (shot.$.flash * 0.5 * near * near * std.saturate(facing)) /
+      (air.light().exposure * shot.$.open)
+    );
   };
 
   const featherLight = (plume: d.InferGPU<typeof Plume>, normal: d.v3f, direction: d.v3f) => {
@@ -221,7 +232,14 @@ export function createStage(options: {
   };
 
   /** Draws the sitter over what is behind it. */
-  const sitter = (from: d.v3f, direction: d.v3f, behind: d.v3f, limit: number, soft: number, fine: boolean) => {
+  const sitter = (
+    from: d.v3f,
+    direction: d.v3f,
+    behind: d.v3f,
+    limit: number,
+    soft: number,
+    fine: boolean,
+  ) => {
     'use gpu';
     const light = air.light();
     const sun = air.sun();
@@ -229,7 +247,10 @@ export function createStage(options: {
     const solid = hit.t > 0 && hit.t < limit;
     const direct = std.select(d.f32(0.12), d.f32(1), fine);
     let color = d.vec3f(behind);
-    const plumes = d.arrayOf(Plume, 3)([
+    const plumes = d.arrayOf(
+      Plume,
+      3,
+    )([
       plumeAt(pose.$.fans[0], from, direction, soft, 1e-4),
       plumeAt(pose.$.fans[1], from, direction, soft, 1e-4),
       plumeAt(pose.$.fans[2], from, direction, soft, 1e-4),
@@ -245,7 +266,8 @@ export function createStage(options: {
           continue;
         }
         const lit =
-          featherLight(plume, pose.$.fans[i].normal, direction) + plume.tint * flashOn(0.6 * direct, plume.t);
+          featherLight(plume, pose.$.fans[i].normal, direction) +
+          plume.tint * flashOn(0.6 * direct, plume.t);
         const through = color * (plume.tint * plume.tint) * 0.3;
         color = std.mix(color, lit + through, plume.cover);
       }
@@ -257,10 +279,12 @@ export function createStage(options: {
         if (hit.gap < 0.045 && bird.partsAt(hit.near).down <= hit.gap + 0.004) {
           const p = hit.near;
           const strands = 0.62 + 0.75 * perlin3d.sample(p * d.vec3f(85, 60, 85));
-          const thick = std.saturate(1 - hit.gap / 0.034) * std.saturate(strands) * std.smoothstep(0.02, 0.2, p.y);
+          const thick =
+            std.saturate(1 - hit.gap / 0.034) *
+            std.saturate(strands) *
+            std.smoothstep(0.02, 0.2, p.y);
           const ahead = std.saturate(std.dot(direction, sun));
-          const lit =
-            light.sun * (0.12 + 0.5 * std.pow(ahead, 3)) + (light.near + light.up) * 0.45;
+          const lit = light.sun * (0.12 + 0.5 * std.pow(ahead, 3)) + (light.near + light.up) * 0.45;
           color = std.mix(color, lit, thick * thick * 0.62);
         }
         continue;
@@ -276,11 +300,14 @@ export function createStage(options: {
       // Light that bounces off the lit salt, and less of it near the sitter's own feet
       const low = std.saturate(p.y * 0.9);
       const closed = 0.5 + 0.5 * std.saturate(bird.gapAt(p + n * 0.12) / 0.12);
-      let lit = light.sun * shade * (wrap / Math.PI) + ambient(n) * closed * ((0.75 + 0.25 * low) * (std.mix(1, 2.3, evening()) + 2 * night()));
+      let lit =
+        light.sun * shade * (wrap / Math.PI) +
+        ambient(n) * closed * ((0.75 + 0.25 * low) * (std.mix(1, 2.3, evening()) + 2 * night()));
       // The light inside of thin feathers is warmer than on them
       lit *= std.mix(d.vec3f(1), d.vec3f(1.12, 0.94, 0.84), soften * 2 * (1 - std.abs(facing)));
       color = albedo * (lit + flashOn(-std.dot(n, direction) * direct, hit.t));
-      const edge = std.pow(std.saturate(1 + std.dot(n, direction)), 4) * std.smoothstep(0, 0.2, p.y);
+      const edge =
+        std.pow(std.saturate(1 + std.dot(n, direction)), 4) * std.smoothstep(0, 0.2, p.y);
       const ahead = std.saturate(std.dot(direction, sun));
       if (soften > 0) {
         color +=
@@ -299,12 +326,16 @@ export function createStage(options: {
         const mirrored = std.reflect(direction, n);
         const wet = std.step(parts.eye, hit.gap + 1e-5);
         const fresnel = 0.03 + 0.4 * edge;
-        color += air.sky(std.normalize(d.vec3f(mirrored.x, std.abs(mirrored.y) + 0.02, mirrored.z))) * fresnel;
+        color +=
+          air.sky(std.normalize(d.vec3f(mirrored.x, std.abs(mirrored.y) + 0.02, mirrored.z))) *
+          fresnel;
         const half = std.saturate(std.dot(mirrored, sun));
         color += light.sun * shade * (std.pow(half, 90) * (0.7 + 3 * wet));
         // A catchlight, as portraits have
         const spot = std.normalize(d.vec3f(-0.35, 0.62, 0.7));
-        color += (light.up + light.near) * (std.smoothstep(0.955, 0.965, std.dot(mirrored, spot)) * 1.3 * wet);
+        color +=
+          (light.up + light.near) *
+          (std.smoothstep(0.955, 0.965, std.dot(mirrored, spot)) * 1.3 * wet);
       }
     }
     return color;
@@ -326,7 +357,9 @@ export function createStage(options: {
     const under = p - d.vec3f(c.x, 0, c.z);
     const covered = 1 - (0.5 * std.exp(-std.dot(under, under) * 2.6)) / (0.55 + c.y * 0.7);
     const facing = std.saturate(std.dot(ground.normal, sun));
-    let color = ground.albedo * (light.sun * open * (facing / Math.PI) +
+    let color =
+      ground.albedo *
+      (light.sun * open * (facing / Math.PI) +
         light.up * covered * std.mix(1, 1.9, evening()) +
         flashOn(d.f32(0.32), t));
     if (ground.wet > 0.01) {
@@ -366,7 +399,9 @@ export function createStage(options: {
       'use gpu';
       const s = shot.$;
       const at = d.vec2f(uv.x * 2 - 1, 1 - uv.y * 2);
-      const direction = std.normalize(d.vec3f(at.x * s.aspect * s.tan, (at.y - s.shift) * s.tan, -1));
+      const direction = std.normalize(
+        d.vec3f(at.x * s.aspect * s.tan, (at.y - s.shift) * s.tan, -1),
+      );
       const light = air.light();
       // The flat water holds the same stars, upside down
       const stars = far.stars(d.vec3f(direction.x, std.abs(direction.y), direction.z));
@@ -384,8 +419,14 @@ export function createStage(options: {
       const p = (at - s.sun) * d.vec2f(s.aspect, 1);
       const away = std.length(p);
       const angle = std.atan2(p.y, p.x);
-      const rays = std.pow(std.abs(std.cos(angle * 4 + 0.3)), 90) + 0.5 * std.pow(std.abs(std.cos(angle * 7 + 1.1)), 60);
-      let flare = d.vec3f(1, 0.82, 0.6) * (0.5 * std.exp(-away * 13) + 0.024 * std.exp(-away * 2.4) + rays * 0.22 * std.exp(-away * 6.5));
+      const rays =
+        std.pow(std.abs(std.cos(angle * 4 + 0.3)), 90) +
+        0.5 * std.pow(std.abs(std.cos(angle * 7 + 1.1)), 60);
+      let flare =
+        d.vec3f(1, 0.82, 0.6) *
+        (0.5 * std.exp(-away * 13) +
+          0.024 * std.exp(-away * 2.4) +
+          rays * 0.22 * std.exp(-away * 6.5));
       flare += d.vec3f(1, 0.5, 0.3) * (0.035 * std.exp(-std.pow((away - 0.62) * 26, 2)));
       for (let i = 0; i < 5; i++) {
         const k = d.f32(i);
@@ -394,9 +435,11 @@ export function createStage(options: {
         const size = 0.035 + 0.028 * std.abs(k - 2.2);
         // Seven blades
         const turn = std.fract(std.atan2(q.y, q.x) / (Math.PI / 3.5)) - 0.5;
-        const r = std.length(q) * std.cos(turn * (Math.PI / 3.5)) / size;
+        const r = (std.length(q) * std.cos(turn * (Math.PI / 3.5))) / size;
         const disc = std.smoothstep(1, 0.92, r) * (0.35 + 0.65 * std.smoothstep(0.3, 1, r));
-        flare += std.mix(d.vec3f(1, 0.45, 0.2), d.vec3f(0.3, 0.8, 0.62), std.fract(k * 0.41)) * (disc * 0.028);
+        flare +=
+          std.mix(d.vec3f(1, 0.45, 0.2), d.vec3f(0.3, 0.8, 0.62), std.fract(k * 0.41)) *
+          (disc * 0.028);
       }
       const inside = std.smoothstep(1.5, 0.9, std.length(s.sun));
       color += light.sun * seen * flare * (inside * s.flare);

@@ -44,7 +44,8 @@ export function createFar(air: Air) {
     const warp = perlin2d.sample(p * 0.021 + 3.7);
     const streak =
       perlin2d.sample(d.vec2f(p.x * 0.028 + warp * 0.9, p.y * 0.05 + 1.3)) +
-      0.5 * perlin2d.sample(d.vec2f(p.x * 0.09 + p.y * 0.05, p.y * 0.17 - p.x * 0.03) + warp * 1.6) +
+      0.5 *
+        perlin2d.sample(d.vec2f(p.x * 0.09 + p.y * 0.05, p.y * 0.17 - p.x * 0.03) + warp * 1.6) +
       0.26 * perlin2d.sample(d.vec2f(p.x * 0.2 + p.y * 0.16, p.y * 0.42) + warp * 2);
     const cover = std.smoothstep(-0.02, 0.75, streak) * std.smoothstep(0.012, 0.09, out) * 0.62;
     const sun = air.sun();
@@ -80,12 +81,22 @@ export function createFar(air: Air) {
       if (rise > 0.12) {
         return color;
       }
-      const near = std.saturate(std.dot(std.normalize(direction.xz + 1e-5), std.normalize(air.sun().xz + 1e-5)));
+      const near = std.saturate(
+        std.dot(std.normalize(direction.xz + 1e-5), std.normalize(air.sun().xz + 1e-5)),
+      );
       const gap = 1 - 0.75 * std.smoothstep(0.94, 1, near);
       const land = std.mix(light.up, light.far, 0.5) * d.vec3f(0.24, 0.2, 0.2);
       const flat = std.normalize(d.vec3f(direction.x, std.max(rise, 0.002), direction.z));
-      color = std.mix(color, air.through(land, flat, d.f32(95)), std.saturate((backAt(turn, gap) - rise) / soft + 0.5));
-      color = std.mix(color, air.through(land, flat, d.f32(42)), std.saturate((frontAt(turn, gap) - rise) / soft + 0.5));
+      color = std.mix(
+        color,
+        air.through(land, flat, d.f32(95)),
+        std.saturate((backAt(turn, gap) - rise) / soft + 0.5),
+      );
+      color = std.mix(
+        color,
+        air.through(land, flat, d.f32(42)),
+        std.saturate((frontAt(turn, gap) - rise) / soft + 0.5),
+      );
       return color;
     },
   };

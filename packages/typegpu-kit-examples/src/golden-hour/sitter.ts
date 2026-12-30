@@ -78,7 +78,7 @@ const PROUD: Pose = {
   kneeA: [-0.12, 0.3, 0.02],
   kneeB: [0.27, 0.36, 0.16],
   footA: [-0.12, 0.03, 0],
-  footB: [0.1, 0.06, 0.22],
+  footB: [0.1, 0.032, 0.22],
   face: [0.36, 0.02, 0.05, 0],
   gaze: [-0.42, -0.05],
   tail: [1.55, 0.1],
@@ -273,7 +273,13 @@ export function createSitter() {
         up: [0, Math.cos(tilted), -Math.sin(tilted)] as Vec,
         normal: [0, Math.sin(tilted), Math.cos(tilted)] as Vec,
       });
-      const fan = (share: number, tilted: number, length: number, count: number, width: number) => ({
+      const fan = (
+        share: number,
+        tilted: number,
+        length: number,
+        count: number,
+        width: number,
+      ) => ({
         base: vec(seat),
         spread: Math.max(share, 0.04),
         right: d.vec3f(1, 0, 0),

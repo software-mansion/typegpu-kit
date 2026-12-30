@@ -68,7 +68,12 @@ export function viewOf(width: number, height: number, zoom = 1) {
     sunAt,
     project,
     rail,
-    dial: { x: size.x / 2, y: size.y - 120, half: Math.min(200, size.x / 2 - tray.x - 64), hour: 108 },
+    dial: {
+      x: size.x / 2,
+      y: size.y - 120,
+      half: Math.min(200, size.x / 2 - tray.x - 64),
+      hour: 108,
+    },
     shutter: { x: size.x / 2, y: size.y - 54, r: 32 },
     tray,
   };

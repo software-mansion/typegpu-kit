@@ -42,9 +42,12 @@ export function moodAt(angle: number): Mood {
 export function verdictOf(angle: number, blink: boolean) {
   const mood = moodAt(angle);
   if (mood === 'gold') return blink ? 'Blinked.' : 'Perfect.';
-  return { harsh: 'Too harsh.', melted: 'Melted.', late: 'Just missed it.', asleep: 'Do not disturb.' }[
-    mood
-  ];
+  return {
+    harsh: 'Too harsh.',
+    melted: 'Melted.',
+    late: 'Just missed it.',
+    asleep: 'Do not disturb.',
+  }[mood];
 }
 
 /** Degrees a second that the sun sinks by itself: it hurries to the gold, and lingers there. */
