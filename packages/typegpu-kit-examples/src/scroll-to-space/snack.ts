@@ -1,0 +1,188 @@
+import { opSmoothUnion, sdSphere } from '@typegpu/sdf';
+import { d, std, tgpu } from 'typegpu';
+import { ITEMS, Skin } from './props.ts';
+import type { Look } from './shapes.ts';
+
+// The cookie
+
+const CHIPS = Array.from({ length: 13 }, (_, k) => {
+  const out = 0.92 * Math.sqrt((k + 0.4) / 13);
+  return d.vec3f(
+    Math.cos(k * 2.4) * out * 0.88,
+    Math.sin(k * 2.4) * out * 0.88,
+    0.085 + 0.03 * (k % 3),
+  );
+});
+const chipsAt = tgpu.const(d.arrayOf(d.vec3f, CHIPS.length), CHIPS);
+
+const chips = (p: d.v3f) => {
+  'use gpu';
+  let gap = d.f32(10);
+  // Both faces have chips, the back one turned
+  const q = d.vec3f(p.x * std.sign(p.z + 1e-4), p.y, std.abs(p.z));
+  for (let k = 0; k < CHIPS.length; k++) {
+    gap = std.min(
+      gap,
+      sdSphere(
+        (q - d.vec3f(chipsAt.$[k].xy, 0.16)) * d.vec3f(1, 1, 1.3),
+        0.075 + chipsAt.$[k].z * 0.45,
+      ),
+    );
+  }
+  return gap * 0.8;
+};
+
+const dough = (p: d.v3f) => {
+  'use gpu';
+  const angle = std.atan2(p.y, p.x);
+  const round = 0.98 + 0.025 * std.sin(angle * 5 + 1) + 0.015 * std.sin(angle * 11);
+  const lumpy =
+    0.012 * std.sin(p.x * 13 + 1) * std.sin(p.y * 12) +
+    0.008 * std.sin(p.x * 27) * std.sin(p.y * 31 + 2);
+  const flat = d.vec2f(std.length(p.xy) - round + 0.17, std.abs(p.z) - 0.03);
+  return (
+    (std.length(std.max(flat, d.vec2f())) + std.min(std.max(flat.x, flat.y), 0) - 0.16 - lumpy) *
+    0.85
+  );
+};
+
+export const cookie: Look = {
+  label: 'cookie',
+  item: ITEMS.cookie,
+  bounds: d.vec3f(1.08, 1.08, 0.36),
+  field: (p) => {
+    'use gpu';
+    return std.min(dough(p), chips(p));
+  },
+  skin: (p, _time, size, heat) => {
+    'use gpu';
+    const chip = chips(p) < dough(p);
+    const rim = std.smoothstep(0.55, 1.02, std.length(p.xy));
+    const speckle = 0.5 + 0.5 * std.sin(p.x * 41 + std.sin(p.y * 37) * 2) * std.sin(p.y * 43);
+    let color = std.mix(
+      d.vec3f(0.66, 0.36, 0.13),
+      d.vec3f(0.4, 0.16, 0.045),
+      rim * 0.75 + speckle * 0.18,
+    );
+    color *= 1 - 0.5 * size.z;
+    let gloss = d.f32(0.12);
+    if (chip) {
+      color = d.vec3f(0.05, 0.018, 0.008);
+      gloss = 0.6;
+    }
+    // It chars, and glows through its cracks
+    color *= 1 - 0.7 * heat;
+    const crack = std.abs(
+      std.sin(p.x * 7 + 2.2 * std.sin(p.y * 5)) + std.sin(p.y * 8 + 2 * std.sin(p.x * 4)),
+    );
+    const ember = std.smoothstep(0.42, 0.02, crack) * 1.5 + 0.22 + 0.3 * rim;
+    return Skin({
+      color,
+      gloss,
+      glow: d.vec3f(0.9, 0.15, 0.015) * (ember * heat * std.select(d.f32(1), d.f32(0.12), chip)),
+      alpha: 1,
+    });
+  },
+};
+
+// The milk
+
+/** Points of the crown, and drops that fly off it. */
+const SPIKES = 11;
+const DROPS = 7;
+
+/** The glass, in metres: its height, its radius at the foot and the rim, and the milk's level. */
+export const GLASS = { tall: 2.7, low: 0.86, high: 1.14, milk: 2.05 };
+
+const wallAt = (y: number) => {
+  'use gpu';
+  return std.mix(GLASS.low, GLASS.high, std.saturate(y / GLASS.tall));
+};
+
+const pour = (p: d.v3f, splash: number) => {
+  'use gpu';
+  const out = std.length(p.xz);
+  const wave =
+    0.13 * std.sin(out * 7 - splash * 16) * std.exp(-splash * 1.6) * std.step(0.001, splash);
+  const flat = d.vec2f(
+    out - wallAt(p.y) + 0.09,
+    std.abs(p.y - (GLASS.milk + 0.14 + wave) / 2) - (GLASS.milk - 0.14 + wave) / 2,
+  );
+  return (std.length(std.max(flat, d.vec2f())) + std.min(std.max(flat.x, flat.y), 0)) * 0.9;
+};
+
+/** A crown of milk that a cookie throws up, `splash` seconds after it lands. */
+const crown = (p: d.v3f, splash: number) => {
+  'use gpu';
+  if (splash <= 0 || splash > 2.2) {
+    return d.f32(50);
+  }
+  const angle = std.atan2(p.z, p.x);
+  const out = std.length(p.xz);
+  const up = p.y - GLASS.milk;
+  // Its wall climbs out of the glass, leans outwards over the rim and ends in points
+  const sector = (2 * Math.PI) / SPIKES;
+  const k = std.floor(angle / sector + 0.5);
+  const off = angle - k * sector;
+  const lively = 0.82 + 0.18 * std.sin(k * 5.3 + 1);
+  const high = std.max(splash * 9.2 - 9.8 * splash * splash, -0.4) * lively;
+  const lean = 0.4 + splash * 0.7;
+  const point = std.pow(std.abs(std.cos((off / sector) * Math.PI)), 1.6);
+  const top = high * (0.66 + 0.34 * point);
+  const wallAcross = out - 0.84 - std.pow(std.max(up - 0.6, 0), 1.25) * lean;
+  const thick = 0.2 * std.exp(-splash * 0.9) * std.mix(1, 0.6, std.saturate(up / 2.4));
+  const wall = std.max(std.abs(wallAcross) - thick, up - top, -up - 0.3);
+  // A bead gathers at each point
+  const tip = 0.84 + std.pow(std.max(high - 0.6, 0), 1.25) * lean;
+  const bead = d.vec3f(out - tip, up - high, off * out);
+  let gap = opSmoothUnion(wall, std.length(bead) - 0.17 * lively, 0.24);
+  // More have left it already
+  const wide = (2 * Math.PI) / DROPS;
+  const n = std.floor(angle / wide + 0.5);
+  const wild = 0.7 + 0.3 * std.sin(n * 4.1 + 2);
+  const flown = d.vec3f(
+    out - 0.75 - splash * 2.7 * wild,
+    up - splash * (13.5 - 4 * wild) + 9.8 * splash * splash,
+    (angle - n * wide) * out,
+  );
+  gap = std.min(gap, std.length(flown) - 0.26 * wild);
+  return gap * 0.55;
+};
+
+export const milk: Look = {
+  label: 'glass of milk',
+  item: ITEMS.milk,
+  bounds: d.vec3f(5.2, 7.2, 5.2),
+  field: (p, time) => {
+    'use gpu';
+    const out = std.length(p.xz);
+    const wall = std.max(
+      std.abs(out - wallAt(p.y)) - 0.035,
+      std.abs(p.y - GLASS.tall / 2) - GLASS.tall / 2,
+    );
+    const lip = std.length(d.vec2f(out - GLASS.high, p.y - GLASS.tall)) - 0.05;
+    return std.min(std.min(wall * 0.95, lip), std.min(pour(p, time), crown(p, time)));
+  },
+  skin: (p, time) => {
+    'use gpu';
+    const white = d.vec3f(0.93, 0.9, 0.84);
+    const out = std.length(p.xz);
+    const inside = p.y < GLASS.milk && p.y > 0.12 && out < GLASS.high + 0.08;
+    if (std.min(pour(p, time), crown(p, time)) < 0.03 || inside) {
+      return Skin({
+        color: white,
+        gloss: std.select(d.f32(0.5), d.f32(0.95), inside),
+        glow: d.vec3f(),
+        alpha: 1,
+      });
+    }
+    const lip =
+      std.smoothstep(0.12, 0, std.abs(p.y - GLASS.tall)) + std.smoothstep(0.16, 0.06, p.y);
+    return Skin({
+      color: d.vec3f(0.62, 0.72, 0.74),
+      gloss: 1,
+      glow: d.vec3f(),
+      alpha: 0.3 + 0.45 * std.saturate(lip),
+    });
+  },
+};

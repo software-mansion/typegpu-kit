@@ -1,0 +1,12 @@
+{
+  "title": "Scroll to Space",
+  "category": "worlds",
+  "rarity": "legendary",
+  "description": "A web page as tall as the atmosphere. Press Back to top and it scrolls from the street through clouds, blue and stars to its header, 420 km up. The scroll position is the eye's height, and Hillaire's lookup tables compute the sky, the horizon and the light on every object for it. Accept the cookie to fall back down.",
+  "line": "Press Back to top, and the page keeps scrolling into space.",
+  "order": 141,
+  "hint": "press Back to top · drag or wheel to scroll · let go to fall",
+  "poster": {
+    "seconds": 9
+  }
+}

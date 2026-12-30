@@ -1,0 +1,267 @@
+import {
+  bloom,
+  cameras,
+  finish,
+  passes,
+  post,
+  targets,
+  text,
+  tone,
+  type Baked,
+  type Frame,
+  type Scope,
+  type Surface,
+} from '@typegpu/kit';
+import { d } from 'typegpu';
+import { mat4 } from 'wgpu-matrix';
+import type { Settings } from '../settings.ts';
+import { createAir } from './air.ts';
+import { createAudio } from './audio.ts';
+import { createBackdrop } from './backdrop.ts';
+import { createBar } from './bar.ts';
+import { createClouds } from './clouds.ts';
+import { plane, station } from './craft.ts';
+import { wordsOf } from './copy.ts';
+import { COVERED, createFire, WAVE } from './fire.ts';
+import { goose, kite } from './flyers.ts';
+import { frog } from './frog.ts';
+import { createHands } from './hands.ts';
+import { createLand } from './land.ts';
+import { layOut, place } from './layout.ts';
+import { FOV, heightAt, layerAt, PAGE, readable, shiftAt, sunAt } from './page.ts';
+import { createItems, createProp } from './props.ts';
+import { createRide } from './ride.ts';
+import { cookie, milk } from './snack.ts';
+import type { Look } from './shapes.ts';
+import { banner, footer, header } from './slabs.ts';
+import { createTown } from './town.ts';
+import { createWeather } from './weather.ts';
+import { createWords } from './words.ts';
+
+const HDR = 'rgba16float';
+const LDR = 'rgba8unorm';
+/** Hours of the day that the show goes through, a trip each. */
+const HOURS = [18.6, 9.2, 20.1, 12.5];
+const TAN = Math.tan(FOV / 2);
+
+export interface SceneOptions {
+  readonly font: Baked;
+  /** Holds the page at this many screens from its bottom, such as for a still. Default none. */
+  readonly page?: number;
+  /** The hour of the first trip. Default 18.6. */
+  readonly hour?: number;
+}
+
+/** A web page as tall as the air: its scroll position is the height that the sky is computed for. */
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
+  const screen = targets.create(root, surface, {
+    veil: { format: HDR, sampled: true, scale: 0.5 },
+    hdr: { format: HDR, sampled: true },
+    ldr: { format: LDR, sampled: true },
+  });
+  const view = cameras.custom(root);
+  const pixel = root.createUniform(d.f32);
+  const values = { hour: options.hour ?? HOURS[0]!, haze: 1.3, gravity: 1, sound: true };
+
+  const weather = createWeather(root);
+  const air = createAir(root);
+  const land = createLand(air, weather);
+  const town = createTown(air);
+  const clouds = createClouds(air, weather);
+  const backdrop = createBackdrop(root, { air, land, town, clouds, veil: screen.veil, pixel });
+  const items = createItems(root);
+  const font = text.font(root, options.font);
+  const words = createWords(root, font, air, items);
+  const fire = createFire(root, items, weather);
+  const bar = createBar(root, font, surface);
+
+  let first = true;
+  const seen = (look: Look, radius: number) =>
+    createProp(air, items, pixel, {
+      ...look,
+      shown: () => first || items.shown(look.item, radius, 9.5),
+    });
+
+  const veil = passes.create(root, { color: screen.veil, camera: view, label: 'clouds' });
+  veil.add(backdrop.overcast);
+  const scene = passes.create(root, {
+    color: screen.hdr,
+    camera: view,
+    shared: [screen.veil],
+    label: 'page',
+  });
+  scene.add(
+    backdrop.world,
+    seen(station, 5),
+    seen(plane, 4),
+    seen(kite, 6),
+    seen(goose, 5),
+    seen(frog, 5),
+    seen(footer, 3),
+    seen(header, 2),
+    seen(banner, 3),
+    words.set.drawing,
+    fire.streaks,
+    fire.plasma,
+    seen(cookie, 2),
+    seen(milk, 6),
+    fire.wave,
+  );
+
+  const glow = bloom.create(root, { source: screen.hdr, settings: { threshold: 1.4 } });
+  const final = finish.create(root, {
+    format: LDR,
+    source: screen.hdr,
+    tone: tone.aces,
+    glow,
+    settings: { vignette: 0.12, glowIntensity: 0.14 },
+  });
+  const smooth = post.fxaa(root, { format: surface.format, source: screen.ldr });
+  await root.compile();
+
+  const audio = root.add(createAudio());
+  const state = { splash: 0, footer: 0, banner: 0, shake: 0 };
+  /** Seconds that a button stays down. */
+  const down = { footer: 0, banner: 0 };
+  let trip = 0;
+  /** Seconds since the milk began to cover the page. */
+  let poured = -1;
+  let pouring = false;
+  const ride = createRide({
+    climb() {
+      down.footer = 0.22;
+      audio.click();
+    },
+    accept() {
+      down.banner = 0.22;
+      audio.crunch();
+    },
+    splash() {
+      state.splash = 1e-3;
+      state.shake = 1;
+      poured = -0.75;
+      pouring = true;
+      audio.splash();
+    },
+    bump(speed) {
+      state.shake = Math.min(speed * 0.2, 0.7);
+      audio.bump(speed);
+    },
+  });
+  if (options.page !== undefined) ride.at = options.page;
+
+  const settings: Settings<typeof values> = {
+    values,
+    knobs: {
+      hour: { label: 'hour of the day', min: 5, max: 22, step: 0.1, live: true },
+      haze: { min: 0.2, max: 8, step: 0.1 },
+      gravity: { min: 0.1, max: 3, step: 0.1 },
+      sound: {},
+    },
+    actions: {
+      'back to top': () => {
+        ride.touch();
+        ride.climb();
+      },
+    },
+  };
+
+  const ray = { size: surface, ride, items, bar, layout: layOut(surface.width / surface.height) };
+  const hands = createHands(ray, () => audio.wake());
+  let shape = 0;
+  let dark = true;
+  let time = 0;
+  let sun = sunAt(values.hour);
+  let written = '';
+
+  return {
+    settings,
+    pointing: hands.pointing,
+
+    frame(frame: Frame) {
+      const dt = Math.min(frame.dt, 0.05);
+      time += dt;
+      const aspect = surface.width / surface.height;
+
+      hands.show(dt);
+      ride.gravity = values.gravity;
+      if (options.page === undefined) ride.update(dt);
+      if (ride.mode === 'splash') state.splash += dt;
+      state.shake *= Math.exp(-dt * 6);
+      for (const name of ['footer', 'banner'] as const) {
+        down[name] -= dt;
+        state[name] += ((down[name] > 0 ? 1 : 0) - state[name]) * (1 - Math.exp(-dt * 34));
+      }
+
+      if (pouring) {
+        const before = poured;
+        poured += dt;
+        if (before < COVERED && poured >= COVERED) {
+          // Behind the milk the page is put back, at another hour when nobody is there
+          if (ride.playing) {
+            trip++;
+            values.hour = HOURS[trip % HOURS.length]!;
+          }
+          state.splash = 0;
+          ride.falling = -1;
+          ride.enter('rest');
+        }
+        if (poured > WAVE) pouring = false;
+      }
+
+      sun = sunAt(values.hour);
+      const inked = sun.y > 0.12;
+      if (shape !== aspect || dark !== inked || first) {
+        shape = aspect;
+        dark = inked;
+        ray.layout = layOut(aspect);
+        words.write(wordsOf(ray.layout, dark));
+      }
+      place(items, ray.layout, ride, time, state);
+      items.write();
+
+      const middle = shiftAt(ride.at) + state.shake * 0.45 * Math.sin(time * 47);
+      const lens = mat4.perspective(FOV, aspect, 0.1, 2000);
+      lens[9] = middle / (PAGE * TAN);
+      view.write(mat4.identity(), lens);
+      pixel.write((2 * TAN) / surface.height);
+      const metres = heightAt(ride.at);
+
+      air.place(sun, values.haze);
+      air.raise(metres / 1000);
+      Object.assign(fire.values, {
+        time,
+        heat: ride.heat,
+        speed: ride.speed,
+        aspect,
+        milk: poured,
+      });
+      fire.write();
+      Object.assign(bar.state, {
+        time,
+        heat: ride.heat,
+        stretch: Math.min(Math.abs(ride.speed) / 6, 1),
+      });
+      hands.point(bar.state);
+      bar.update(ride.at, `upsy.example/#${layerAt(metres)}`, readable(metres));
+      audio.on = values.sound;
+      audio.rush(ride.speed, Math.exp(-metres / 12_000), ride.heat);
+
+      if (first) weather.bake(frame.encoder);
+      const compute = frame.encoder.beginComputePass();
+      const wanted = `${values.hour} ${values.haze}`;
+      if (wanted !== written) air.bake(compute);
+      written = wanted;
+      air.look(compute);
+      compute.end();
+      veil.record(frame);
+      scene.record(frame);
+      glow.record(frame);
+      final.record(frame, screen.ldr);
+      smooth.record(frame, surface.view(frame));
+      bar.record(frame);
+      fire.drawn();
+      first = false;
+    },
+  };
+}
