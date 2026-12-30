@@ -6,7 +6,8 @@ import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { quatn, vec3n } from 'wgpu-matrix';
 import { PIECES, STONES, type Piece } from './digits.ts';
 import { FORMS, type Form } from './forms.ts';
-import type { Look } from './light.ts';
+import { DRIFT } from './layout.ts';
+import type { Look, Print } from './light.ts';
 import { carve, CORNERS, middleOf, randomFrom, TRIANGLES, type Vec3 } from './stones.ts';
 
 /** A stone's place this frame, written from the CPU. */
@@ -35,8 +36,6 @@ const MOVES = {
 type Move = keyof typeof MOVES;
 /** How high a flying stone swings off its straight way, in world units. */
 const ARC = 0.8;
-/** How far a drifting stone goes along its ray, as a share of its distance from the sun. */
-const DRIFT = 0.13;
 /** How far all stones hop along their rays on each second, and as the sun drops home. */
 const HOP = 0.035;
 const JOLT = 0.09;
@@ -51,7 +50,7 @@ interface Stone {
   /** Where it is, before it drifts. */
   readonly center: number[];
   /** Where it is drawn. */
-  readonly drawn: number[];
+  readonly drawn: [x: number, y: number, z: number];
   /** Its piece of the time. */
   slot: number;
   /** Length of its piece on the wall, in world units. */
@@ -68,8 +67,6 @@ interface Stone {
   readonly tone: number;
   size: number;
 }
-
-type Print = (world: d.v3f, normal: d.v3f, uv: d.v2f, tone: number, inHand: number) => d.v4f;
 
 const Vertex = d.struct({
   position: d.vec4f,
@@ -170,9 +167,8 @@ export function createSculpture(
       const point = corner(instanceIndex, vertexIndex);
       const normal = std.normalize(std.cross(b - a, c - a) + d.vec3f(0, 0, 1e-9));
       // The dots lie in the facet's own plane, on the stone as it was cut
-      const aside = std.normalize(
-        std.cross(normal, std.select(d.vec3f(0, 1, 0), d.vec3f(1, 0, 0), std.abs(normal.y) > 0.9)),
-      );
+      const bend = -1 / std.max(1 + normal.z, 1e-3);
+      const aside = d.vec3f(1 + normal.x * normal.x * bend, normal.x * normal.y * bend, -normal.x);
       const world = motion.center + turned(motion.turn, point) * motion.scale;
       return Vertex({
         position: cameras.toClip(world),
@@ -253,7 +249,7 @@ export function createSculpture(
         readonly home: Vec3;
         readonly at: readonly [x: number, y: number, wide: number, high: number];
         /** The shares of the way from the sun to the wall a stone may hang at, for its shadow's place. */
-        readonly reach: (x: number, y: number) => readonly [near: number, far: number];
+        readonly reach: (y: number) => readonly [near: number, far: number];
         readonly form: Form;
         readonly seed: number;
         /** How they get there. A slide keeps each stone's piece, so `pieces` must be the last ones. */
@@ -300,10 +296,7 @@ export function createSculpture(
           slot < 4 * PIECES ? ((slot % PIECES) * 3 + Math.floor(slot / PIECES) * 4) % PIECES : 5;
         const across = (x - mx) / wide;
         const along = FORMS[options.form](across, (y - my) / high, (step * 2) / (PIECES - 1) - 1);
-        const [near, far] = options.reach(
-          Math.max(...piece.map(([px]) => px)),
-          Math.min(...piece.map(([, py]) => py)),
-        );
+        const [near, far] = options.reach(Math.min(...piece.map(([, py]) => py)));
         const share = near + (far - near) * Math.min(Math.max(along, 0), 1);
         const at = i * CORNERS * 8 + CORNERS * 4;
         const center = carve(piece, sun, share, next, shapes, at, slot >= 4 * PIECES);
@@ -341,6 +334,9 @@ export function createSculpture(
       return best;
     },
 
+    /** The middle of the stone in hand, if any. */
+    inHand: () => (held === undefined ? undefined : stones[held]!.drawn),
+
     /** Takes a stone in hand, or lets go of it. */
     hold(stone: number | undefined) {
       held = stone;
@@ -348,7 +344,7 @@ export function createSculpture(
     },
 
     /** The middle of a stone. */
-    placeOf: (stone: number) => stones[stone]!.drawn as readonly number[] as Vec3,
+    placeOf: (stone: number) => stones[stone]!.drawn,
 
     /** The stone of the longest piece on the outside of the first digit. */
     first() {

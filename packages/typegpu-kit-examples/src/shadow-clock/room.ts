@@ -2,6 +2,7 @@
 
 import { cameras, passes } from '@typegpu/kit';
 import { d, std } from 'typegpu';
+import type { Print } from './light.ts';
 
 /** Half the room's width, its height and its depth from the wall, in world units. */
 const ROOM = { half: 60, high: 60, deep: 40 };
@@ -9,8 +10,6 @@ const ROOM = { half: 60, high: 60, deep: 40 };
 const LEAN = d.vec2f(Math.cos(0.42), Math.sin(0.42));
 /** How far from the corner the wall and floor darken each other, in world units. */
 const CREASE = 1.1;
-
-type Print = (world: d.v3f, normal: d.v3f, uv: d.v2f, tone: number, inHand: number) => d.v4f;
 
 const Vertex = d.struct({ position: d.vec4f, world: d.vec3f, floor: d.f32 });
 

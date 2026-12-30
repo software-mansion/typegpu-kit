@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { PIECES, piecesOf, STONES, type Piece, type Point } from '../src/shadow-clock/digits.ts';
-import { LAYOUTS } from '../src/shadow-clock/layout.ts';
+import { LAYOUTS, reachOf } from '../src/shadow-clock/layout.ts';
 import { carve, CORNERS, randomFrom, RING, type Vec3 } from '../src/shadow-clock/stones.ts';
 
 /** How far `point` lies outside a convex piece, or below 0 how deep inside. */
@@ -48,5 +48,22 @@ it.each(['wide', 'tall'] as const)(
         }
       });
     }
+  },
+);
+
+it.each(['wide', 'tall'] as const)(
+  'leaves every stone room along its ray on a %s screen',
+  (name) => {
+    const { face, reach } = LAYOUTS[name];
+    const along = reachOf(LAYOUTS[name]);
+    const rooms = piecesOf(9, 41, face).map((piece) => {
+      const [near, far] = along(Math.min(...piece.map(([, y]) => y)));
+      expect(near).toBe(reach[0]);
+      expect(far).toBeLessThanOrEqual(reach[1]);
+      return far - near;
+    });
+    expect(Math.min(...rooms)).toBeGreaterThan(0.04);
+    // The stones of high strokes hang deep, those of low ones near the sun, clear of the time
+    expect(Math.max(...rooms)).toBeGreaterThan(0.25);
   },
 );

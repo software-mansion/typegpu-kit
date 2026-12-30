@@ -2,6 +2,7 @@
 
 import { cameras, clock, passes } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
+import type { Box } from './layout.ts';
 import type { Look } from './light.ts';
 import type { Vec3 } from './stones.ts';
 
@@ -26,7 +27,7 @@ export function createSun(
 ) {
   const places = root.createUniform(Places);
   let home: Vec3 = [0, 0, 1];
-  let box = { left: 0, right: 0, low: 0, high: 0 };
+  let box: Box = { left: 0, right: 0, low: 0, high: 0 };
   const target = [0, 0, 0];
   const spring = clock.spring({ value: [0, 0, 0], stiffness: 340, damping: 29 });
   const position = [0, 0, 0] as [number, number, number];
@@ -70,7 +71,7 @@ export function createSun(
     position: position as Vec3,
 
     /** Hangs the ring at `place`, and lets the sun go no farther than `limits`. */
-    hang(place: Vec3, limits: typeof box) {
+    hang(place: Vec3, limits: Box) {
       home = place;
       box = limits;
       target.splice(0, 3, ...place);
@@ -95,6 +96,13 @@ export function createSun(
       if (Math.hypot(target[0] - home[0], target[1] - home[1]) < PULL) {
         target.splice(0, 3, ...home);
       }
+    },
+
+    /** Whether a ray meets the sun, or its ring. */
+    hit({ origin, direction }: cameras.CpuRay<ArrayLike<number>>) {
+      const o = position.map((value, k) => value - origin[k]!);
+      const along = o.reduce((sum, value, k) => sum + value * direction[k]!, 0);
+      return o.reduce((sum, value) => sum + value * value, 0) - along * along < RING * RING;
     },
 
     update(dt: number) {

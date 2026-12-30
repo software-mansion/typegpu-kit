@@ -5,6 +5,7 @@ import { cameras, passes, targets, type Frame } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { mat4 } from 'wgpu-matrix';
 import { inkAt } from './dither.ts';
+import type { Box } from './layout.ts';
 import type { Vec3 } from './stones.ts';
 
 /** What prints the picture, written when a setting changes. */
@@ -21,9 +22,8 @@ export const Look = d.struct({
 /** Where the sun is, and how far its light goes before it fades to 1, in world units. */
 const Lamp = d.struct({ position: d.vec3f, reach: d.f32 });
 
-/** Texels of the shadow map, and the part of the wall z = 0 it covers, in world units. */
+/** Texels of the shadow map. */
 const MAP = { width: 3072, height: 2560 };
-const WALL = { left: -10, right: 10, low: -4.5, high: 12.2 };
 /** Distances from the sun the map holds. */
 const CLIP = { near: 0.4, far: 40 };
 /** How far a shaded point moves along its normal before the comparison, in world units. */
@@ -39,6 +39,9 @@ const BRIGHTEST = 1.7;
 const TORN = 0.3;
 /** How fast light bleaches the ink: a print's response, which never quite reaches bare paper. */
 const BLEACH = 2.5;
+
+/** Prints a surface, as `createLight` returns it. */
+export type Print = (world: d.v3f, normal: d.v3f, uv: d.v2f, tone: number, inHand: number) => d.v4f;
 
 /** Makes the sun's light and the pass that draws the shadow map. */
 export function createLight(root: TgpuRoot, look: { readonly $: d.Infer<typeof Look> }) {
@@ -130,15 +133,16 @@ export function createLight(root: TgpuRoot, look: { readonly $: d.Infer<typeof L
     /** Draws the stones' depth from the sun. */
     pass,
 
-    place([x, y, z]: Vec3, reach: number) {
+    /** Hangs the lamp, for the shadows on the part `wall` of the wall z = 0. */
+    place([x, y, z]: Vec3, reach: number, wall: Box) {
       lamp.write({ position: d.vec3f(x, y, z), reach });
       mat4.translation([-x, -y, -z], eye);
       const s = CLIP.near / z;
       mat4.frustum(
-        (WALL.left - x) * s,
-        (WALL.right - x) * s,
-        (WALL.low - y) * s,
-        (WALL.high - y) * s,
+        (wall.left - x) * s,
+        (wall.right - x) * s,
+        (wall.low - y) * s,
+        (wall.high - y) * s,
         CLIP.near,
         CLIP.far,
         projection,

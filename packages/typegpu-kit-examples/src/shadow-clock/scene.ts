@@ -18,6 +18,7 @@ import { FOV, LAYOUTS, PITCH, reachOf, type Layout } from './layout.ts';
 import { createLight, Look } from './light.ts';
 import { createRoom } from './room.ts';
 import { createSculpture } from './sculpture.ts';
+import { createRay } from './ray.ts';
 import { createSun } from './sun.ts';
 
 /** Paper, ink and the sun, as hex colours. */
@@ -67,37 +68,37 @@ const ease = (t: number) => {
 };
 
 /**
- * The idle round, in seconds. The sun leaves, waits and comes home. Then the camera swings round
- * while the stones slide into another form over a shadow that stands still, and back, and one stone is
- * taken out of the time and let go.
+ * The idle round, in seconds. The sun leaves and comes home while the stones fly to a new place.
+ * Then the camera swings round and stands, the stones slide into another form over a shadow that
+ * stands still, the camera swings back, and one stone is taken out of the time and let go.
  */
 const ROUND = {
   leaves: 0.7,
+  /** The stones fly as the sun is out: at each tenth second of the clock, so with each minute. */
   out: 0.6,
   waits: 0.35,
   home: 0.7,
-  slides: [2.9, 5.5],
-  turns: [2.7, 1.9],
-  returns: [5.4, 1.9],
-  steals: 7.3,
-  lets: 8.1,
-  ends: 9.4,
+  turns: [2.9, 1.5],
+  slides: 4.4,
+  returns: [6.1, 1.5],
+  steals: 7.7,
+  lets: 8.5,
+  ends: 10,
 } as const;
-/** The forms the stones take while the camera rests, and while it turns. */
-const RESTING: readonly Form[] = ['spiral', 'ribbon', 'burst'];
-const TURNING: readonly Form[] = ['split', 'burst'];
-/** Seconds the time stays in full after a hand lets go, before the round starts again. */
+/** The forms the stones slide into. They fly into a burst. */
+const SLIDES: readonly Form[] = ['split', 'spiral', 'ribbon'];
+/** Seconds the time stays in full after a hand lets go, before the round goes on. */
 const STAYS = 1.4;
 /** How far a finger goes before the sun follows it, as a share of the picture. */
 const SLOP = 0.012;
 /** How far the camera swings round in the idle round, and sways at rest, in radians. */
-const ROUNDABOUT = -0.42;
+const ROUNDABOUT = -0.55;
 const SWAY = 0.03;
 
 export async function createScene(root: Scope, surface: Surface, options: Options = {}) {
   const values = {
-    dots: 5,
-    grow: 0.4,
+    dots: 7.5,
+    grow: 1,
     drift: 1,
     form: 'changing' as Form | 'changing',
     /** `hour` prints each part of the day in its own colours. */
@@ -134,6 +135,8 @@ export async function createScene(root: Scope, surface: Surface, options: Option
     if (values.sound) audio.tock();
   });
 
+  const beam = createRay(root, look);
+
   light.pass.add(sculpture.casting);
   const scene = passes.create(root, {
     color: screen.color,
@@ -142,7 +145,13 @@ export async function createScene(root: Scope, surface: Surface, options: Option
     camera: view,
     shared: light.shared,
   });
-  scene.add(sculpture.drawing, sculpture.outline, createRoom(light.print), sun.drawing);
+  scene.add(
+    sculpture.drawing,
+    sculpture.outline,
+    createRoom(light.print),
+    beam.drawing,
+    sun.drawing,
+  );
   await root.compile();
 
   const start = options.start === undefined ? undefined : secondsOf(options.start);
@@ -152,23 +161,26 @@ export async function createScene(root: Scope, surface: Surface, options: Option
   let layout: Layout | undefined;
   let shown = -1;
   let seed = 1;
+  /** The turn of the view that no hand made. */
+  let last = 0;
   let height = 0;
   let aspect = 0;
 
-  /** Cuts the stones for the time and moves them into the next form, which a turned camera sees. */
-  const rebuild = (move: 'fly' | 'slide' | 'now', turns = false) => {
-    const forms = turns ? TURNING : RESTING;
-    const { face, home } = layout!;
+  /** Cuts the stones for the time and moves them into the next form. */
+  const rebuild = (move: 'fly' | 'slide' | 'now') => {
+    if (!layout) return;
+    const { face, home } = layout;
     const [wide, high] = sizeOf(face.stacked);
     const minutes = Math.floor(clockNow() / 60);
     // Stones slide only over the time they already show
     const how = move === 'slide' && minutes !== shown ? 'fly' : move;
     shown = minutes;
+    const next = how === 'slide' ? SLIDES[seed % SLIDES.length]! : 'burst';
     sculpture.build(piecesOf(Math.floor(minutes / 60) % 24, minutes % 60, face), {
       home,
-      reach: reachOf(layout!, !turns),
+      reach: reachOf(layout),
       at: [...face.center, (wide * face.scale) / 2, (high * face.scale) / 2],
-      form: values.form === 'changing' ? forms[seed % forms.length]! : values.form,
+      form: values.form === 'changing' ? next : values.form,
       seed,
       move: how,
     });
@@ -204,7 +216,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       const first = !layout;
       layout = next;
       goal.target.splice(0, 3, ...next.target);
-      goal.yaw = next.yaw;
+      goal.yaw = next.yaw + last;
       sun.hang(next.home, next.limits);
       rebuild(first ? 'now' : 'fly');
     }
@@ -212,38 +224,43 @@ export async function createScene(root: Scope, surface: Surface, options: Option
     write();
   };
 
-  /** Seconds into the idle round, or undefined while a hand is on the scene. */
-  let round: number | undefined = 0;
+  /** Seconds until the idle round may go on, or undefined while a hand is on the scene. */
+  let stays: number | undefined = 0;
+  /** How far the round was, or undefined where it stands still. */
+  let round: number | undefined;
   /** How far round the camera should be by itself. */
   let turned = 0;
   const idle = (dt: number) => {
-    if (round === undefined) return;
-    const before = round;
-    round += dt;
-    const { leaves, out, waits, home, slides, turns, returns, steals, lets, ends } = ROUND;
+    if (stays === undefined) return;
+    stays -= dt;
+    const { leaves, out, waits, home, turns, returns, slides, steals, lets, ends } = ROUND;
+    const now = (clockNow() + leaves + out) % ends;
+    // It goes on only where the sun hangs at home and the camera stands in the middle
+    if (round === undefined && (stays > 0 || (now > leaves && now < steals))) return;
+    const before = round ?? now;
+    round = now;
     const back = leaves + out + waits;
-    const away = ease((round - leaves) / out) - ease((round - back) / home);
-    sun.swing(away * layout!.swing);
+    sun.swing((ease((now - leaves) / out) - ease((now - back) / home)) * layout!.swing);
     turned =
-      ROUNDABOUT * (ease((round - turns[0]) / turns[1]) - ease((round - returns[0]) / returns[1]));
-    slides.forEach((at, i) => {
-      if (before < at && round! >= at) rebuild('slide', i === 0);
-    });
-    if (before < steals && round >= steals) {
+      ROUNDABOUT * (ease((now - turns[0]) / turns[1]) - ease((now - returns[0]) / returns[1]));
+    const comes = (at: number) => before < at && now >= at;
+    if (comes(slides)) rebuild('slide');
+    if (comes(steals)) {
       const stone = sculpture.first();
       const [x, y, z] = sculpture.placeOf(stone);
       const share = 1 - z / layout!.home[2];
       sculpture.hold(stone);
       sculpture.pull(x + layout!.steal[0] * share, y + layout!.steal[1] * share, z);
     }
-    if (before < lets && round >= lets) sculpture.hold(undefined);
-    if (round > ends) round = 0;
+    if (comes(lets)) sculpture.hold(undefined);
   };
-  /** Starts the idle round again, with the time in full first. */
-  const rest = () => {
+  /** Stops the idle round, for `seconds` if given, with the time in full. */
+  const rest = (seconds?: number) => {
     sun.swing(0);
     sculpture.hold(undefined);
-    round = -STAYS;
+    turned = 0;
+    round = undefined;
+    stays = seconds;
   };
 
   const ray = { origin: [0, 0, 0], direction: [0, 0, 1] };
@@ -265,7 +282,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
   const pointing = {
     press() {
       audio.wake();
-      rest();
+      rest(STAYS);
       rebuild('fly');
     },
     drag(x, y, starts) {
@@ -273,27 +290,25 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       finger.x = x;
       finger.y = y;
       if (starts) {
-        round = undefined;
-        turned = 0;
+        rest();
         finger.fromX = x;
         finger.fromY = y;
         leads = false;
-        sun.swing(0);
         view.rayAt(x, y, ray);
-        const stone = sculpture.pick(ray);
-        sculpture.hold(stone);
+        const stone = sun.hit(ray) ? undefined : sculpture.pick(ray);
         if (stone !== undefined) {
+          sculpture.hold(stone);
           const [sx, sy, z] = sculpture.placeOf(stone);
           const [px, py] = pointAt(x, y, z);
           grabbed = { stone, x: sx - px, y: sy - py, z };
         }
       }
-      leads ||= Math.hypot(x - finger.fromX, y - finger.fromY) > SLOP;
-      if (leads && !grabbed) sun.lead(...pointAt(x, y, layout!.home[2]));
+      leads ||= !grabbed && Math.hypot(x - finger.fromX, y - finger.fromY) > SLOP;
     },
     end() {
       grabbed = undefined;
-      rest();
+      leads = false;
+      rest(STAYS);
     },
   } satisfies Pointing;
 
@@ -320,8 +335,9 @@ export async function createScene(root: Scope, surface: Surface, options: Option
     },
   };
 
+  /** The tenth second of the clock that the stones last flew at. */
+  let tenth = Math.floor(clockNow() / ROUND.ends);
   let turning = 0;
-  let last = 0;
   return {
     view,
     settings,
@@ -332,10 +348,11 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       ran += dt;
       fit();
       idle(dt);
-      if (Math.floor(clockNow() / 60) !== shown) {
-        rebuild('fly');
-        write();
-      }
+      const next = Math.floor(clockNow() / ROUND.ends);
+      const flips = Math.floor(clockNow() / 60) !== shown;
+      if (flips || (round !== undefined && next !== tenth)) rebuild('fly');
+      if (flips) write();
+      tenth = next;
 
       // The view turns by itself on top of the turns a hand makes
       turning += (turned - turning) * clock.ease(dt, 5);
@@ -347,13 +364,16 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       if (grabbed) {
         const [px, py] = pointAt(finger.x, finger.y, grabbed.z);
         sculpture.pull(px + grabbed.x, py + grabbed.y, grabbed.z);
+      } else if (leads) {
+        sun.lead(...pointAt(finger.x, finger.y, layout!.home[2]));
       }
 
       sun.update(dt);
       const [hx, hy, hz] = layout!.home;
       const { center } = layout!.face;
-      light.place(sun.position, Math.hypot(center[0] - hx, center[1] - hy, hz));
+      light.place(sun.position, Math.hypot(center[0] - hx, center[1] - hy, hz), layout!.wall);
       sculpture.update(dt, clockNow(), values.drift);
+      beam.place(sun.position, sculpture.inHand());
 
       light.record(frame);
       scene.record(frame);

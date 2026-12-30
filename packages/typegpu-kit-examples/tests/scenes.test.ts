@@ -13,6 +13,7 @@ const setups: Record<string, Setup> = {
   'open-roads': { options: { size: 32 } },
   'quiver-trees': { options: { count: 60 }, gap: 0.05 },
   'robot-arm': { gap: 0.05 },
+  'shadow-clock': { options: { start: '09:41:05' } },
   skeletons: { options: { count: 8 }, gap: 0.05 },
   'slime-mould': { options: { grid: 64, count: 50_000 } },
   spider: { gap: 0.05 },
