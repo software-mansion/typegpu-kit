@@ -4,13 +4,7 @@
 import { passes, pipelines, type Font } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { sdRoundedBox2d } from '@typegpu/sdf';
-import {
-  d,
-  std,
-  type TgpuMutable,
-  type TgpuReadonly,
-  type TgpuUniform,
-} from 'typegpu';
+import { d, std, type TgpuMutable, type TgpuReadonly, type TgpuUniform } from 'typegpu';
 import { Glyph } from './alphabet.ts';
 import { onPage, onTile, type Page } from './page.ts';
 import type { Sampler } from './stage.ts';

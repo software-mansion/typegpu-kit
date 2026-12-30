@@ -253,7 +253,10 @@ export const SHARE = 'A SCREEN OF A SCREEN OF';
 
 /** Every line said on the call, laid end to end for the matcher. */
 export function createLines() {
-  const places = new Map<string, { start: number; length: number; own: readonly [number, number] }>();
+  const places = new Map<
+    string,
+    { start: number; length: number; own: readonly [number, number] }
+  >();
   const letters: number[] = [];
   return {
     letters,

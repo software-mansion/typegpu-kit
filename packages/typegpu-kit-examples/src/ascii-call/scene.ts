@@ -288,7 +288,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const to = layout.tiles[i]!;
       for (const key of ['x', 'y', 'w', 'h'] as const) rect[key] += (to[key] - rect[key]) * ease;
     });
-    const [px, py] = pointer && !idle ? [pointer.x / width - 0.5, pointer.y / height - 0.5] : [0, 0];
+    const [px, py] =
+      pointer && !idle ? [pointer.x / width - 0.5, pointer.y / height - 0.5] : [0, 0];
     const still = 1 - Math.exp(-5 * dt);
     const drift = pointer && !idle ? 0 : Math.sin((call.time * Math.PI) / 4) * 0.055;
     lean.yaw += (px * 0.26 + drift - lean.yaw) * still;

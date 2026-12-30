@@ -35,6 +35,13 @@ export const Match = d.struct({
   split: d.f32,
 });
 
+/** The first and the last texel of a tile's picture, past which its neighbours' begin. */
+const boundsOf = (tile: d.InferGPU<typeof Tile>) => {
+  'use gpu';
+  const size = d.vec2f(d.f32(tile.columns - 1) * ACROSS, d.f32(tile.rows) * DOWN) * FINE;
+  return d.vec4f(tile.stage + 0.5, tile.stage + size - 0.5);
+};
+
 /** Matches the cells of `tiles` to `stage`, spelling `letters` where the picture has no say. */
 export function createMatcher(
   root: Scope,
@@ -58,13 +65,6 @@ export function createMatcher(
   const formAt = (texel: d.v2f) => {
     'use gpu';
     return std.textureSampleLevel(stage.form.$, linear.$, texel / SIZE, 0).xy;
-  };
-
-  /** The first and the last texel of a tile's picture, past which its neighbours' begin. */
-  const boundsOf = (tile: d.InferGPU<typeof Tile>) => {
-    'use gpu';
-    const size = d.vec2f(d.f32(tile.columns - 1) * ACROSS, d.f32(tile.rows) * DOWN) * FINE;
-    return d.vec4f(tile.stage + 0.5, tile.stage + size - 0.5);
   };
 
   /**
@@ -242,8 +242,8 @@ export function createMatcher(
 
     if (solid < AIR / 2) {
       // A flake shows in the one cell it is in the middle of
-      const middle = std.max(near[WIDE * 2 + 2], near[WIDE * 3 + 2]);
-      glyph = std.select(d.u32(0), tile.flake, middle > 0.3);
+      const core = std.max(near[WIDE * 2 + 2], near[WIDE * 3 + 2]);
+      glyph = std.select(d.u32(0), tile.flake, core > 0.3);
     }
 
     // The ink of the lit part of the cell

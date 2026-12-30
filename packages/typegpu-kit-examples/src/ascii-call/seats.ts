@@ -110,7 +110,12 @@ export function createSeats(
       const fine =
         who === SCREEN
           ? rect.h / SCREEN_ROWS
-          : mean * FINENESS * (mean / page / LARGE) ** -0.2 * size * call.coarseness(who) * (room.live && who === YOU ? 0.72 : 1);
+          : mean *
+            FINENESS *
+            (mean / page / LARGE) ** -0.2 *
+            size *
+            call.coarseness(who) *
+            (room.live && who === YOU ? 0.72 : 1);
       const rows = Math.max(Math.round(rect.h / (fine * scale)), 2);
       const cell = d.vec2f((rect.h / rows) * ASPECT, rect.h / rows);
       const columns = Math.ceil(rect.w / cell.x) + 1;
