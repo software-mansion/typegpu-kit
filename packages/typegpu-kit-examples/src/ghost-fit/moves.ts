@@ -130,12 +130,20 @@ export function twirl(pose: Pose, u: number) {
   set(pose.elbowR, -0.3, -0.7, -0.7);
 }
 
-/** An editorial pose held still: a hip far out, one hand on it, the other to the unseen hair. */
-export function vogue(pose: Pose, t: number) {
+/**
+ * An editorial pose held still: a hip far out, one hand on it, the other to the unseen hair, `on`
+ * of the way there with the arms wide.
+ */
+export function vogue(pose: Pose, t: number, on: number) {
   lean(pose, -1, 1.25);
   akimbo(pose, -1);
   set(pose.handL, 0.19, 0.42 + Math.sin(t * 1.4) * 0.006, 0.08);
   set(pose.elbowL, 1, 0.35, 0.1);
+  const wide = 1 - on;
+  pose.handR[0] -= wide * 0.24;
+  pose.handR[1] += wide * 0.16;
+  pose.handL[0] += Math.sin(on * Math.PI) * 0.25;
+  pose.handL[1] -= wide * 0.3;
   pose.bend[0] = -0.1;
 }
 

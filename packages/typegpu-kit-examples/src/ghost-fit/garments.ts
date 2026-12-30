@@ -229,6 +229,7 @@ function sleeve(tailor: Tailor, side: 1 | -1, ring: readonly number[], cut: Slee
       });
     }),
   ];
+  hold(tailor, grid.slice(-2), 0.6);
   tailor.panel({
     rows: grid,
     closed: true,
@@ -239,6 +240,10 @@ function sleeve(tailor: Tailor, side: 1 | -1, ring: readonly number[], cut: Slee
   return grid;
 }
 
+/** Keeps rows where they were fitted, as elastic would. */
+const hold = (tailor: Tailor, rows: readonly (readonly number[])[], firmly: number) => {
+  for (const i of rows.flat()) tailor.held[i] = firmly;
+};
 const columnOf = (rows: readonly (readonly number[])[], c: number) => rows.map((row) => row[c]!);
 
 /** Threads down every column, from the neck on through the panels it runs into. */
@@ -286,7 +291,7 @@ function dress(): Pattern {
     ease: cut.ease,
     part: (r) => (r < 1 ? PART.trim : PART.main),
   });
-  for (const i of top.points[0]!) tailor.held[i] = 1;
+  hold(tailor, top.points.slice(0, 2), 1);
   const { body, sleeves } = part(tailor, top.points.at(-1)!, cut);
 
   const waist = 1.085;
@@ -310,6 +315,7 @@ function dress(): Pattern {
     part: (r) => (r >= ROWS - 3 ? PART.trim : PART.main),
   });
 
+  hold(tailor, bodice.slice(-2), 0.7);
   // The waist's points, and a new one between each two
   const line = bodice.at(-1)!;
   const gathered = line.flatMap((a, c) => {

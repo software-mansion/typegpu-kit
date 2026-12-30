@@ -56,8 +56,16 @@ export const spin = (
 ): Act => ({
   seconds,
   play(goal, u, t, from) {
-    const s = u < 0.5 ? 2.4 * u * u : 1 - 1.6 * (1 - u) ** 2;
-    goal.turn = from.turn + turns * TAU * Math.min(1, Math.max(0, mix(s, ramp(0, 1, u), 0.5)));
+    // Winds up over the first third and down over the last, at one speed between
+    const third = 0.3;
+    const rate = 1 / (1 - third);
+    const s =
+      u < third
+        ? (u * u * rate) / (2 * third)
+        : u > 1 - third
+          ? 1 - ((1 - u) ** 2 * rate) / (2 * third)
+          : rate * (u - third / 2);
+    goal.turn = from.turn + turns * TAU * s;
     move(goal, u, t);
   },
 });

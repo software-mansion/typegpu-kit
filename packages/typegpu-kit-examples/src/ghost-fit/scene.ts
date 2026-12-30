@@ -50,7 +50,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const view = cameras.custom(root);
   const lights = createStudio(root);
   const light = lighting.create(root, {
-    settings: { sunDirection: [-0.42, 0.84, 0.5], sunColor: [1, 0.95, 0.88], sunIntensity: 1.25 },
+    settings: { sunDirection: [-0.42, 0.84, 0.5], sunColor: [1, 0.95, 0.88], sunIntensity: 0.9 },
     shading: { sunShadow: shading.softSun(0.13, 24) },
     shadow: { extent: 3.6, size: 2048, bias: { constant: 1, slope: 1.5 } },
   });

@@ -23,6 +23,8 @@ const HANGING = 80;
 const PATIENCE = 6;
 /** Seconds the reader can hold on before the cloth is pulled out of their hand. */
 const STAMINA = 3.4;
+/** How firmly necklines, waistbands and cuffs keep their place. */
+const HOLD = 0.09;
 /** Seconds to pull a garment on. */
 const DRESSING = 2.1;
 /** Metres above its place that a garment comes from. */
@@ -142,11 +144,11 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
   const chapters: (() => Act[])[] = [
     () => [
       act(0.45, (goal) => idle(goal, 0)),
-      go(out(), 1.75),
-      spin(2, 1.55, twirl),
-      act(1.35, vogue),
+      go(out(), 1.6),
+      spin(2, 2.7, twirl),
+      act(1.25, (goal, u, t) => vogue(goal, t, ramp(0, 0.45, u))),
       ...indignant,
-      go(HOME, 1.55, true),
+      go(HOME, 1.45, true),
     ],
     () => [act(0.9, idle), sized('6XL', 2.2), sized('XS', 1.9), sized('M', 1.4)],
     () => {
@@ -230,7 +232,7 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
     orders.wind = d.vec3f(fan * gust * 0.9, fan * gust * 0.35, -fan * gust * 0.5);
 
     if (piece.state === 'worn') {
-      orders.hold = 0.03;
+      orders.hold = HOLD;
       orders.filled = 1;
       if (piece.dressing > 0) {
         // Comes down over raised arms, then fills out with whoever is in it
@@ -239,7 +241,7 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
         orders.offset = d.vec3f(0, ABOVE * (1 - down) * (1 - down), 0);
         orders.follow = mix(0.22, 0.012, ramp(0.35, 0.8, u)) * (1 - ramp(0.8, 0.96, u));
         orders.filled = ramp(0.6, 0.84, u) * (1 + 0.07 * Math.sin(ramp(0.8, 1, u) * Math.PI));
-        orders.hold = 0.03 * ramp(0.7, 0.9, u);
+        orders.hold = HOLD * ramp(0.7, 0.9, u);
         piece.dressing -= dt;
       }
       if (pull) {
@@ -294,12 +296,11 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
     choose(tap: Tap) {
       touch();
       if (tap.kind === 'garment') {
-        if (tap.value === choice.garment) return;
-        wearer.perform([changing(tap.value)]);
+        if (tap.value !== choice.garment) wearer.perform([changing(tap.value)]);
         return;
       }
       if (tap.kind === 'colour') choice.colour = tap.value;
-      if (tap.kind === 'fabric') choice.fabric = tap.value;
+      else if (tap.kind === 'fabric') choice.fabric = tap.value;
       if (tap.kind === 'colour' || tap.kind === 'fabric') {
         dye(pieceOf(choice.garment));
         wearer.home();

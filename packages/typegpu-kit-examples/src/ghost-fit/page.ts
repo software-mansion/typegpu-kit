@@ -22,7 +22,7 @@ export type SizeName = keyof typeof SIZES;
 
 /** What the page says of each garment. */
 const STORY: Record<GarmentName, { title: string; price: string; tab: string }> = {
-  dress: { title: 'The Circle\nDress', price: '€ 420', tab: 'Dress' },
+  dress: { title: 'The Circle\nDress', price: 'EUR 420', tab: 'Dress' },
 };
 
 export interface Choice {
@@ -47,6 +47,8 @@ const SOFT = ink('#7d7a78');
 const WHITE = ink('#f7f5f1');
 const RULE = ink('#c9c5bf');
 const NONE = d.vec4f();
+
+type Setting = Parameters<text.TextSet['write']>[2];
 
 const Plate = d
   .struct({
@@ -105,7 +107,7 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
     y: number,
     em: number,
     color: d.v4f,
-    look: Partial<text.Options> = {},
+    look: Partial<Setting> = {},
   ) => {
     const i = labels++;
     const ratio = surface.pixelRatio;

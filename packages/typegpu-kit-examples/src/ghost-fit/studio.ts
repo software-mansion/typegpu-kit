@@ -50,10 +50,10 @@ export const bounce = (normal: d.v3f) => {
   const strip = std.saturate(std.dot(normal, d.vec3f(0.86, 0.1, -0.5)));
   const room = std.mix(d.vec3f(0.13), d.vec3f(0.27, 0.275, 0.29), up);
   return (
-    room +
+    room * 0.8 +
     studio.$.paper * ((1 - up) * 0.26) +
-    d.vec3f(1, 0.97, 0.93) * (window * window * 0.26) +
-    d.vec3f(0.92, 0.96, 1) * (strip * strip * 0.8)
+    d.vec3f(1, 0.97, 0.93) * (window * window * 0.17) +
+    d.vec3f(0.92, 0.96, 1) * (strip * strip * 0.6)
   );
 };
 

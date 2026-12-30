@@ -189,7 +189,7 @@ const shaded = (vertex: d.Infer<typeof Vertex>, inside: number) => {
   let color = std.mix(look.outer, look.inner, inside);
   let relief = twill * look.weave * 0.5 + slub * look.weave * 0.6;
   let sheen = look.sheen;
-  const satin = look.satin * (1 - inside * 0.6);
+  const satin = look.satin * (1 - inside * 0.55) * std.select(d.f32(1), d.f32(0.2), vertex.edge < 0);
   if (vertex.part === PART.trim) color = std.mix(look.trim, color, inside * 0.7);
   if (vertex.part === PART.second) color = std.mix(look.second, look.inner, inside);
   if (vertex.part === PART.rib) {
@@ -234,15 +234,15 @@ const shaded = (vertex: d.Infer<typeof Vertex>, inside: number) => {
   // A satin's floats gleam in long bands across the warp
   if (look.satin > 0) {
     const turned = std.reflect(eye * -1, std.normalize(normal + warp * (slub * 0.02)));
-    const gleam = softboxes(turned, 0.2) * 0.8 + softboxes(turned, 0.6) * 0.3;
+    const gleam = softboxes(turned, 0.42) * 0.95 + softboxes(turned, 0.12) * 0.2;
     const halfway = std.normalize(toSun + eye);
     const th = std.dot(warp, halfway);
     const bh = std.dot(weft, halfway);
     const nh = std.saturate(std.dot(normal, halfway));
     const lobe = std.exp((-(th * th) / 0.1 - (bh * bh) / 0.018) / std.max(nh * nh, 0.01));
     const fresnel = 0.05 + 0.95 * std.pow(graze, 5);
-    const tint = std.mix(std.sqrt(color), d.vec3f(1), 0.22 + fresnel * 0.4);
-    const amount = satin * (0.16 + fresnel * 0.5);
+    const tint = std.mix(std.pow(color, d.vec3f(0.62)), d.vec3f(1), 0.04 + fresnel * 0.4);
+    const amount = satin * (0.15 + fresnel * 0.5);
     light += tint * (gleam * shade * amount * 1.7 + sun * (lobe * satin * 0.34 * std.saturate(toward * 4)));
   }
   return d.vec4f(light, 1);
@@ -254,7 +254,11 @@ const outsideOf = (vertex: d.Infer<typeof Vertex>) => {
 };
 const insideOf = (vertex: d.Infer<typeof Vertex>) => {
   'use gpu';
-  return shaded(vertex, d.f32(1));
+  // At an outline a quad may turn away before the smooth surface does: that is still its outside
+  const turned = std.dot(vertex.normal, cameras.current.$.position - vertex.world) > 0;
+  const seen = Vertex(vertex);
+  seen.normal = std.select(vertex.normal * -1, vertex.normal, turned);
+  return shaded(seen, std.select(d.f32(0), d.f32(1), turned));
 };
 
 /** Makes the drawings of every garment shown: `coats` for the scene, `solid` for depth alone. */
