@@ -1,6 +1,6 @@
 import { mat4, vec3 } from 'wgpu-matrix';
 import { clock } from '@typegpu/kit';
-import { HIPS, NECK, RUMP } from './cast.ts';
+import { EARS, HIPS, MOUTH, NECK, RUMP } from './cast.ts';
 import type { Body } from './globe.ts';
 import { PART, PARTS } from './parts.ts';
 import { landAt } from './town.ts';
@@ -47,6 +47,12 @@ function createLoose(phase: number) {
   };
 }
 
+/** 0 until `low`, 1 from `high`. */
+const ramp = (low: number, high: number, x: number) => {
+  const t = Math.min(Math.max((x - low) / (high - low), 0), 1);
+  return t * t * (3 - 2 * t);
+};
+
 type Loose = ReturnType<typeof createLoose>;
 
 /** Poses everything that moves, each part's matrix in the world, written into `parts`. */
@@ -66,6 +72,8 @@ export function createActors() {
   const heading: [number, number] = [1, 0];
   let clockwise = 0;
   let time = 0;
+  /** How far the hat has flown to the dog, from 0 to 1. */
+  let toss = 0;
   /** It looms as it tumbles past. */
   let size = DOG;
 
@@ -132,11 +140,11 @@ export function createActors() {
       let facing = -0.62;
       if (swims) {
         home = [
-          Math.cos(clockwise) * 0.33 - 0.06,
+          Math.cos(clockwise) * 0.27 - 0.05,
           look.level - 0.085,
           0.5 + Math.sin(clockwise) * 0.13,
         ];
-        facing = Math.atan2(-Math.cos(clockwise) * 0.13, -Math.sin(clockwise) * 0.33);
+        facing = Math.atan2(-Math.cos(clockwise) * 0.13, -Math.sin(clockwise) * 0.27);
       } else if (pose === 'roof') home = [0.3, Math.max(-0.045, look.level - 0.1), -0.05];
       else if (pose === 'shade') home = [-0.12, landAt(-0.12, 0.52) - 0.05 * DOG, 0.52];
       else home = [-0.1, landAt(-0.1, 0.52), 0.52];
@@ -148,15 +156,23 @@ export function createActors() {
       heading[0] = Math.cos(yaw);
       heading[1] = -Math.sin(yaw);
       // The dog gets the hat once there is no head left under it
-      const onHead =
-        pose === 'shade' && m > 0.6
-          ? ([home[0] + 0.1, home[1] + 0.345, home[2] + 0.1] as const)
-          : ([headed[0]!, headed[1]! + 0.05, headed[2]!] as const);
-      hat.step(dt, body, onHead);
+      toss = pose === 'shade' && m > 0.6 && !body.loose ? Math.min(toss + dt * 1.5, 1) : 0;
+      const from = [headed[0]!, headed[1]! + 0.05, headed[2]!] as const;
+      const to = [home[0] + 0.1, home[1] + 0.335, home[2] + 0.1] as const;
+      const along = (a: number, b: number) => a + (b - a) * toss;
+      const arc = toss * (1 - toss) * 1.15;
+      hat.step(dt, body, [
+        along(from[0], to[0]),
+        along(from[1], to[1]) + arc,
+        along(from[2], to[2]),
+      ]);
     },
 
-    /** Writes every matrix. `bones` shows the dog's skeleton in its place. */
-    write(body: Body, look: Look, pose: Dog, bones: boolean) {
+    /**
+     * Writes every matrix. `bones` shows the dog's skeleton in its place, and for
+     * `shock` seconds after them it is not itself.
+     */
+    write(body: Body, look: Look, pose: Dog, bones: boolean, shock: number) {
       const m = look.melt;
       mat4.identity(at(PART.table));
       for (const part of [PART.plinth, PART.town, PART.sky]) at(part).set(body.matrix);
@@ -167,8 +183,9 @@ export function createActors() {
         1 + 0.35 * m,
       ]);
       set(body, PART.snowHead, head.position, -0.35, head, [1, 1 - 0.18 * m, 1]);
-      const worn = pose === 'shade' ? 1 + 0.25 * m : 1;
+      const worn = 1 + 0.25 * toss;
       set(body, PART.hat, hat.position, 0, hat, [worn, worn, worn]);
+      mat4.rotateZ(at(PART.hat), toss * TURN, at(PART.hat));
 
       const { loose } = body;
       const swims = pose === 'swim' || (pose === 'roof' && look.level > 0) || loose;
@@ -179,10 +196,27 @@ export function createActors() {
         set(body, PART.dogBody, STRUCK, -0.25, undefined, [1.8, 1.8, 1.8]);
       } else set(body, PART.dogBody, p, yaw, dog, [size, size, size]);
       dogFrame.set(at(PART.dogBody));
-      const nod = 0.05 * Math.sin(time * 2.1) + (swims ? 0.22 : 0) - (lies ? 0.12 : 0);
+      // It drops the stick, ears flat, and bends down for it in the end
+      const dazed = pose === 'stand' && !loose && !bones ? shock : 9;
+      const bend = ramp(0.95, 1.15, dazed) * (1 - ramp(1.2, 1.4, dazed));
+      const glance = ramp(0.1, 0.4, toss) * (1 - ramp(0.9, 1, toss));
+      const nod =
+        0.05 * Math.sin(time * 2.1) +
+        (swims ? 0.22 : 0) -
+        (lies ? 0.12 : 0) +
+        glance * 0.4 -
+        bend * 0.75;
       if (bones) {
         at(PART.bones).set(dogFrame);
-        for (const part of [PART.dogBody, PART.dogHead, PART.dogTail, ...PART.dogLegs]) hide(part);
+        for (const part of [
+          PART.dogBody,
+          PART.dogHead,
+          PART.dogTail,
+          PART.dogEars,
+          PART.stick,
+          ...PART.dogLegs,
+        ])
+          hide(part);
       } else {
         for (const part of [PART.bones, PART.boneHead]) hide(part);
         const wag = Math.sin(time * (lies ? 4 : 15)) * (lies ? 0.2 : 0.55);
@@ -206,6 +240,17 @@ export function createActors() {
         nod,
         0.12 * Math.sin(time * 1.3),
       );
+      if (bones) return;
+      const skull = at(PART.dogHead);
+      const flat = Math.max(1 - ramp(0.9, 1.2, dazed), ramp(0.7, 1, toss));
+      mat4.translate(skull, EARS, local);
+      mat4.rotateZ(local, flat * 1.25, at(PART.dogEars));
+      const drop = ramp(0.08, 0.3, dazed) * (1 - ramp(1.12, 1.22, dazed));
+      if (drop > 0) {
+        const y = NECK[1] * (1 - drop) + 0.012 * drop;
+        mat4.translate(dogFrame, [NECK[0] + MOUTH[0] - 0.08 * drop, y, 0.08 * drop], local);
+        mat4.rotateY(local, drop * 1.15, at(PART.stick));
+      } else mat4.translate(skull, MOUTH, at(PART.stick));
     },
 
     /** Hangs the sun, the cloud and its bolt, which comes down on the dog to show its `bones`. */

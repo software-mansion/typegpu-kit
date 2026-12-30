@@ -106,7 +106,9 @@ export function createFlakes(
     in: { gid: d.builtin.globalInvocationId },
   })(({ gid }) => {
     'use gpu';
-    if (gid.x >= count) return;
+    if (gid.x >= count) {
+      return;
+    }
     randf.seed2(d.vec2f(d.f32(gid.x), 7));
     const size = 0.008 + 0.0135 * randf.sample() ** 4;
     const position = randf.inUnitSphere() * WALL;
@@ -118,7 +120,9 @@ export function createFlakes(
     in: { gid: d.builtin.globalInvocationId },
   })(({ gid }) => {
     'use gpu';
-    if (gid.x >= count) return;
+    if (gid.x >= count) {
+      return;
+    }
     const w = Flow(flow.$);
     randf.seed2(d.vec2f(d.f32(gid.x), std.fract(w.time * 0.137) * 91));
     const flake = Flake(flakes.$[gid.x]);

@@ -60,7 +60,7 @@ export async function createScene(
   const build = createBuilder();
   const town = addTown(build);
   const loose = build.count;
-  addCast(build);
+  const cast = addCast(build);
   const plinth = build.count;
   addPlinth(build);
   const table = build.count;
@@ -78,7 +78,13 @@ export async function createScene(
   const font = text.font(root, options.font);
   const widget = createWidget(root, model, font);
 
-  model.casting.add(model.drawing(town, table - town));
+  /** What stands in the globe now: the bones and the sun or cloud only while they show. */
+  const standing = (first: number, end: number) => () => [
+    [first, cast.bones] as const,
+    ...(show.bones ? [[cast.bones, cast.sky] as const] : []),
+    [show.look.sunUp + show.look.cloudUp > 0.01 ? cast.sky : plinth, end] as const,
+  ];
+  model.casting.add(model.drawing(standing(town, table)));
   const inside = passes
     .create(root, {
       camera: close,
@@ -90,7 +96,7 @@ export async function createScene(
       label: 'inside',
     })
     .pipe((cfg) => cfg.with(density, crop));
-  inside.add(model.drawing(0, plinth), createLevel(model, sheet), flakes.drawing);
+  inside.add(model.drawing(standing(0, plinth)), createLevel(model, sheet), flakes.drawing);
   const outside = passes.create(root, {
     camera: view,
     color: screen.outsideDrawn,
@@ -100,7 +106,10 @@ export async function createScene(
     clearColor: [1, 0, 0, 1],
     label: 'outside',
   });
-  outside.add(model.drawing(plinth, build.count - plinth), ...widget.drawings);
+  outside.add(
+    model.drawing(() => [[plinth, build.count]]),
+    ...widget.drawings,
+  );
   const glass = createGlass(root, {
     model,
     outside: screen.outside,
@@ -172,8 +181,8 @@ export async function createScene(
     // The camera watches the dog
     const [dogX = 0, dogY = 0] = actors.dog;
     const follow = 1 - Math.exp(-dt * 3);
-    watched[0]! += (dogX * 0.75 + 0.06 - watched[0]!) * follow;
-    watched[1]! += (dogY * 0.9 + 0.15 - watched[1]!) * follow;
+    watched[0]! += (dogX * 0.9 + 0.07 - watched[0]!) * follow;
+    watched[1]! += (dogY * 0.9 + 0.19 - watched[1]!) * follow;
     const aspect = surface.width / surface.height;
     const tall = Math.tan(FOV / 2);
     const far = Math.max(FRAME.height / 2 / tall, FRAME.width / 2 / (tall * aspect)) + 0.6;
@@ -265,7 +274,7 @@ export async function createScene(
       const dt = Math.min(frame.dt, 1 / 20);
       // A tall picture has no room to go as near without cutting the widget off
       const { width, height } = surface;
-      show.update(dt, Math.min(1, Math.max(0.3, (width / height) * 1.1 - 0.3)));
+      show.update(dt, Math.min(1, Math.max(0.3, (width / height) * 1.6 - 0.43)));
       debt += dt;
       while (debt >= STEP) {
         debt -= STEP;
@@ -298,7 +307,7 @@ export async function createScene(
       intoGlobe(velocity, dragged);
       vec3.normalize(vec3.sub(eye, body.centre, toEye), toEye);
 
-      actors.write(body, look, show.forecast.dog, show.bones);
+      actors.write(body, look, show.forecast.dog, show.bones, show.shock);
       actors.writeSky(body, look, show.bones);
       sheet.level = look.level;
       model.parts.write(actors.matrices);

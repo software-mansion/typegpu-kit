@@ -150,6 +150,11 @@ function addChurch(build: Builder, x: number, z: number, yaw: number) {
     { tone: 1, glow: 1 },
     mat4.multiply(on(0, 0.475, 0.147), mat4.rotationX(Math.PI / 2)),
   );
+  for (const [w, h] of [
+    [0.008, 0.032],
+    [0.026, 0.008],
+  ] as const)
+    build.box([w, h, 0.004], { tone: 0, glow: 1 }, on(w / 2 - 0.004, 0.471 + h / 2, 0.161));
   const c = 0.112;
   build.solid(
     [
@@ -217,7 +222,7 @@ export function addTown(build: Builder) {
   addHouse(build, -0.58, 0.1, 0.62, [0.23, 0.15, 0.26], 0.15);
   addHouse(build, 0.6, 0.14, -0.7, [0.2, 0.13, 0.22], 0.13);
   addPine(build, -0.62, -0.3, 1.15);
-  addPine(build, 0.17, -0.55, 1.25);
+  addPine(build, 0.6, -0.42, 1.2);
   addPine(build, 0.73, -0.12, 0.9);
   addPine(build, -0.47, 0.47, 0.62);
   return town;

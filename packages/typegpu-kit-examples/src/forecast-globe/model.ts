@@ -206,19 +206,19 @@ export function createModel(root: TgpuRoot, bytes: ArrayBuffer, count: number, d
       // Pushed towards its two inks, so shapes part at a distance
       bright = std.mix(seen, std.smoothstep(0.06, 0.88, seen), 0.85);
     }
-    // Under water less light gets through, and the back is lost
+    // Water and fog hide what is in them, but the dog and its legs, which are at work
     if (point.part >= PART.town) {
-      const depth = std.smoothstep(0.7, -0.5, std.dot(away, s.near));
-      const under =
-        (1 - s.fog) * std.smoothstep(0.012, -0.012, height - s.level - std.dot(placed, s.slope));
-      bright = std.mix(bright, 0.2 - 0.1 * depth, under * (0.62 + 0.33 * depth));
-    }
-    // The fog is thickest at the back, and hides outlines too
-    if (point.part >= PART.town) {
-      const deep = std.smoothstep(0.62, 0.1, std.dot(away, s.near));
+      const dog = (point.part >= PART.dogBody && point.part < PART.bones) || point.part > PART.bolt;
+      const toEye = std.dot(away, s.near);
+      const depth = std.smoothstep(0.7, -0.5, toEye);
+      const under = std.smoothstep(0.012, -0.012, height - s.level - std.dot(placed, s.slope));
+      const murk = std.select(under * (0.62 + 0.33 * depth), d.f32(0), dog);
+      bright = std.mix(bright, 0.2 - 0.1 * depth, murk * (1 - s.fog));
+
+      const deep = 0.35 + 0.65 * std.smoothstep(0.62, 0.1, toEye);
+      const veil = std.smoothstep(s.level + 0.24, s.level - 0.06, height) * deep;
       const sunk = std.smoothstep(s.level + 0.02, s.level - 0.08, height);
-      const low = std.smoothstep(s.level + 0.1, s.level - 0.06, height);
-      const lost = std.select(low * (0.35 + 0.65 * deep), d.f32(0), point.part === PART.sky);
+      const lost = std.select(veil, d.f32(0), dog || point.part === PART.sky);
       bright = std.mix(bright, 1, s.fog * std.max(lost, sunk));
     }
     const dark = point.part === PART.sky || (tone >= 0 && tone < 0.45);
@@ -226,14 +226,16 @@ export function createModel(root: TgpuRoot, bytes: ArrayBuffer, count: number, d
     return d.vec4f(ink.x, inFront(point.world), ink.y, 1);
   };
 
-  /** Draws the vertices from `first`, `length` of them. */
-  const drawing = (first: number, length: number) =>
+  /** Draws runs of vertices, each its first and its end, asked for anew in each pass. */
+  const drawing = (runs: () => readonly (readonly [number, number])[]) =>
     passes.drawing({
       label: 'model',
       Vertex: ModelPoint,
       at,
       pixelOf,
-      draw: (pass) => pass.draw(length, 1, first),
+      draw: (pass) => {
+        for (const [first, end] of runs()) if (end > first) pass.draw(end - first, 1, first);
+      },
       primitive: { topology: 'triangle-list', cullMode: 'back' },
       interpolate: { part: 'flat', material: 'flat' },
     });

@@ -91,8 +91,8 @@ export function createLevel(model: Model, look: { readonly level: number }) {
     },
     pixelOf: (point) => {
       'use gpu';
-      const slope = point.shape.xy - stage.$.slope;
-      const normal = std.normalize(d.vec3f(-slope.x, 1, -slope.y));
+      const facet = std.normalize(d.vec3f(-point.shape.x, 1, -point.shape.y));
+      const normal = (parts.$[PART.town] * d.vec4f(facet, 0)).xyz;
       const lit = std.mix(0.45, 1, model.sunlit(point.world, normal, 1));
       const facing = std.dot(normal, stage.$.sun);
       const glint = std.smoothstep(0.88, 0.93, facing);

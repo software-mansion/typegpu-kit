@@ -19,8 +19,10 @@ export const PART = {
   sun: 17,
   cloud: 18,
   bolt: 19,
+  dogEars: 20,
+  stick: 21,
 } as const;
-export const PARTS = 20;
+export const PARTS = 22;
 
 /** The glass has a radius of 1, and what it holds ends here. */
 export const INNER = 0.955;

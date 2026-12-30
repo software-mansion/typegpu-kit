@@ -18,6 +18,9 @@ export const HIPS = [
 /** Where its neck and tail join. */
 export const NECK = [0.105, 0.15, 0] as const;
 export const RUMP = [-0.12, 0.135, 0] as const;
+/** Where its ears fold, and where it holds the stick, from its neck. */
+export const EARS = [-0.008, 0.085, 0] as const;
+export const MOUTH = [0.092, -0.004, 0] as const;
 
 /** Three balls of snow, each turning about its middle, and a hat. */
 function addSnowman(build: Builder) {
@@ -63,6 +66,9 @@ function addDog(build: Builder) {
   for (const s of [-1, 1]) {
     build.ball([0.02, 0.023, 0.014], PAPER, place(0.058, 0.066, s * 0.046), 6);
     build.ball([0.0095, 0.011, 0.007], COAL, place(0.067, 0.064, s * 0.058), 4);
+  }
+  build.into(PART.dogEars);
+  for (const s of [-1, 1]) {
     build.solid(
       [
         [-0.024, 0, 0.012],
@@ -83,12 +89,13 @@ function addDog(build: Builder) {
         [3, 2, 1, 0],
       ],
       INK,
-      place(-0.008, 0.085, s * 0.036, 0, s * 0.25),
+      place(0, 0, s * 0.036, 0, s * 0.25),
     );
   }
+  build.into(PART.stick);
   const stick = { tone: 0.62, line: 0.007 };
-  build.cone(0.0125, 0.0105, 0.46, stick, place(0.092, -0.004, -0.23, 0, HALF), 8);
-  build.cone(0.007, 0.005, 0.075, stick, place(0.092, 0, 0.12, 0, HALF * 0.35), 6);
+  build.cone(0.0125, 0.0105, 0.46, stick, place(0, 0, -0.23, 0, HALF), 8);
+  build.cone(0.007, 0.005, 0.075, stick, place(0, 0.004, 0.12, 0, HALF * 0.35), 6);
 
   build.into(PART.dogTail);
   build.cone(0.021, 0.012, 0.085, INK, place(0, 0, 0, 0, 0, 0.35), 8);
@@ -166,10 +173,16 @@ function addSky(build: Builder) {
   slab([2, 3, 4, 5]);
 }
 
-/** Adds everything in the globe that comes loose or takes the stage. */
+/**
+ * Adds everything in the globe that comes loose or takes the stage. Returns the first vertex of
+ * the bones, and of what hangs in the sky.
+ */
 export function addCast(build: Builder) {
   addSnowman(build);
   addDog(build);
+  const bones = build.count;
   addBones(build);
+  const sky = build.count;
   addSky(build);
+  return { bones, sky };
 }

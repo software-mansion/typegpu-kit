@@ -4,7 +4,7 @@ import { approach, forecasts, type Forecast, type Look } from './weather.ts';
 import type { createWidget } from './widget.ts';
 
 /** Seconds of a round while nobody touches it, and of the shake that starts it. */
-const ROUND = 5.2;
+const ROUND = 5.6;
 const SHAKE = 1;
 /** How stirred the liquid is before the forecast gives way, and before it may again. */
 const GIVES = 0.72;
@@ -16,13 +16,15 @@ const PATIENCE = 5;
 const ORDER = [1, 4, 2, 3, 0];
 /** Seconds the picture stays flipped by lightning, and the dog's bones show. */
 const FLASH = 0.1;
-const BONES = 0.27;
+const BONES = 0.4;
+/** Seconds of calm until the dog is on its feet again. */
+const SETTLES = 0.3;
 /** Seconds of calm until a forecast does what it does later. */
 const LATER = 1.3;
 /** World units a second that new inks spread, and where they stop counting. */
-const SPREAD = 11;
+const SPREAD = 14;
 /** How far they run until they have taken the picture. */
-const PRINTED = 10;
+const PRINTED = 13;
 const SPENT = 40;
 /** How far into the glass the camera goes by itself, from 0 to 1. */
 const PEEK = 0.8;
@@ -58,6 +60,7 @@ export function createShow(body: Body, widget: ReturnType<typeof createWidget>, 
   let strikes = 0;
   let sinceLand = Infinity;
   let calm = 0;
+  let late = false;
 
   /** Moves on to the next forecast, hidden by the blizzard. */
   const change = () => {
@@ -72,6 +75,7 @@ export function createShow(body: Body, widget: ReturnType<typeof createWidget>, 
   const land = () => {
     pending = false;
     sinceLand = 0;
+    late = false;
     printed = shown;
     shown = forecast;
     show.spread = 0;
@@ -95,6 +99,8 @@ export function createShow(body: Body, widget: ReturnType<typeof createWidget>, 
     flash: 0,
     /** Whether it still shows the dog's bones. */
     bones: false,
+    /** Seconds since the dog got its flesh back. */
+    shock: 9,
     /** Set in the frame lightning strikes. */
     struck: false,
     yaw: 0,
@@ -185,8 +191,8 @@ export function createShow(body: Body, widget: ReturnType<typeof createWidget>, 
     update(dt: number, reach: number) {
       show.time += dt;
       calm = body.loose || pending ? 0 : calm + dt;
-      const later = calm > LATER && forecast.later;
-      if (later) approach(look, later, 1 - Math.exp(-dt * 3));
+      late ||= calm > LATER;
+      if (late && forecast.later) approach(look, forecast.later, 1 - Math.exp(-dt * 3));
       else if (!pending) approach(look, forecast.look, 1 - Math.exp(-dt * 5.5));
       if (pending) widget.spin(dt, take);
       else widget.settle(dt, shown.glyph);
@@ -194,7 +200,7 @@ export function createShow(body: Body, widget: ReturnType<typeof createWidget>, 
 
       sinceStrike += dt;
       show.struck = false;
-      if (forecast.look.lamps > 0 && !pending && show.spread > PRINTED) {
+      if (forecast.look.lamps > 0 && calm > SETTLES && show.spread > PRINTED) {
         strike -= dt;
         if (strike < 0) {
           strike = strikes++ % 2 ? 2.7 : 1.5;
@@ -204,10 +210,11 @@ export function createShow(body: Body, widget: ReturnType<typeof createWidget>, 
       }
       show.flash = sinceStrike < FLASH ? 1 : 0;
       show.bones = sinceStrike < BONES;
+      show.shock = sinceStrike - BONES;
 
       // It leans in for a look at what it got, then out again
       if (!holding) sinceLand += dt;
-      const push = smooth(1.25, 1.8, sinceLand) * (1 - smooth(3.2, 3.8, sinceLand));
+      const push = smooth(1.25, 1.8, sinceLand) * (1 - smooth(3.6, 4.2, sinceLand));
       const near = Math.max(userZoom, push * PEEK * reach);
       show.near += (near - show.near) * (1 - Math.exp(-dt * 6));
       const sway = Math.sin(show.time * 0.55) * 0.13;

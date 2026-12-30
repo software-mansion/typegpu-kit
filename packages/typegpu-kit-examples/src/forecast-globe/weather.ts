@@ -70,7 +70,7 @@ export const forecasts: readonly Forecast[] = [
       lamps: 0,
       level: NONE,
       fog: 0,
-      flakes: 0.55,
+      flakes: 0.3,
       fall: 0.24,
       rain: 0,
       sunUp: 0,
