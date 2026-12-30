@@ -124,6 +124,7 @@ export function createPage(root: Scope, desk: Desk, prints: Prints, font: Font) 
       const pixel = std.length(std.fwidth(v.local)) * 0.7;
       const point = shading.pointAt(v.world, v.normal);
       let look = materials.matte(CARD_PAPER);
+      let rim = d.f32(0);
       if (block.kind === CARD) {
         const at = d.vec2f(v.local.x, -v.local.y - WINDOW.up);
         const window = sdRoundedBox2d(at, WINDOW.half, WINDOW.radius);
@@ -136,11 +137,10 @@ export function createPage(root: Scope, desk: Desk, prints: Prints, font: Font) 
       } else if (block.kind === PASTE) {
         const at = d.vec2f(v.local.x, v.local.y - SLOT_BACK);
         const slot = sdRoundedBox2d(at, d.vec2f(SLOT + 0.14, 0.15), 0.15);
-        const rim = cover(std.abs(slot - 0.035) - 0.035, pixel);
+        rim = cover(std.abs(slot - 0.035) - 0.035, pixel);
         const hole = cover(slot, pixel);
         const deep = std.smoothstep(-0.16, 0.12, at.y);
         look = materials.glossy(std.mix(LACQUER, LINING * deep * 0.55, hole), std.mix(0.13, 0.7, hole));
-        if (rim > 0.5) look = materials.metal(BRASS, 0.24);
       } else {
         look = materials.glossy(CARD_PAPER, 0.4);
         // An arrow that turns back
@@ -154,7 +154,9 @@ export function createPage(root: Scope, desk: Desk, prints: Prints, font: Font) 
         const arrow = std.min(std.min(std.min(right, tail), std.min(upper, lower)), foot);
         look.color = std.mix(look.color, INK, cover(arrow, pixel));
       }
-      return d.vec4f(shading.shade(look, point), 1);
+      let color = shading.shade(look, point);
+      if (rim > 0) color = std.mix(color, shading.shade(materials.metal(BRASS, 0.24), point), rim);
+      return d.vec4f(color, 1);
     },
   });
 

@@ -33,6 +33,9 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
   let history = whole();
   const ghosts = coroutines.create();
   let performing: coroutines.Coroutine | undefined;
+  /** A tap on Paste, which throws out the next silk by itself. */
+  let tossing: coroutines.Coroutine | undefined;
+  let tossed = 0;
   let idle = Infinity;
   /** The last rope state read back. */
   let told: Told = { feed: STUB, held: -1, strain: 0 };
@@ -156,9 +159,22 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
     }
   }
 
+  function* toss(): coroutines.Routine {
+    ghost.at = slot();
+    pointer.start = true;
+    const [x, y, z] = spot(tossed++);
+    ghost.closed = true;
+    yield* move([x, y + 0.6, z], 0.3, 1.2);
+    yield* coroutines.nextFrame();
+    ghost.closed = false;
+    tossing = undefined;
+  }
+
   const stop = () => {
     performing?.cancel();
     performing = undefined;
+    tossing?.cancel();
+    tossing = undefined;
     staring = false;
     most = 1e6;
     ghost.closed = false;
@@ -178,7 +194,11 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
     const at = desk.at(...(([px, , pz]) => [px, pz] as const)(over(0.2)));
     if (at === CARDS.length + 1) undo();
     else if (at >= 0 && at < CARDS.length) copy(at);
-    else if (at === CARDS.length) pressed[0] = 1;
+    else if (at === CARDS.length) {
+      pressed[0] = 1;
+      undoing = 0;
+      tossing = ghosts.start(toss());
+    }
   };
 
   return {
@@ -249,9 +269,10 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
       desk.show(CARDS.length, Math.max(pressed[0]!, Math.min(1, told.strain * 0.8)));
       desk.show(CARDS.length + 1, pressed[1]!);
 
-      const held = performing ? ghost.closed : pointer.held;
+      const played = performing ?? tossing;
+      const held = played ? ghost.closed : pointer.held;
       let target: Point = [...ghost.at];
-      if (!performing) {
+      if (!played) {
         view.rayAt(pointer.x, pointer.y, ray);
         target = over(LIFT);
       } else {
@@ -261,7 +282,7 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
       }
       const start = pointer.start;
       pointer.start = false;
-      return { held, start, target, ray, undo: undoing > 0, close: !!performing, most, home, copies, copied, card };
+      return { held, start, target, ray, undo: undoing > 0, close: !!played, most, home, copies, copied, card };
     },
     /** Fills and empties the cards by what hangs on the rope. */
     cards(shown: number[], dt: number) {
