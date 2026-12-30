@@ -222,6 +222,8 @@ export async function createScene(root: Scope, surface: Surface) {
       });
     }
     const word = (call - CALLING.loud) % 0.72;
+    // In the show only the first word does, so that the chord lands on a quiet fabric
+    if (!playing && call > CALLING.loud + 0.3) return;
     if (call > CALLING.loud && call < CALLING.end && word < 0.07) pulses[CALL] = 230;
     else if (mouth > 0) pulses[CALL] = Math.sin(time * 95) * mouth * 70;
     if (playing && play.throwing) pulses.fill(420);
@@ -248,7 +250,7 @@ export async function createScene(root: Scope, surface: Surface) {
       dial.muted = !playing && audio.waiting && values.sound;
       dial.update(dt);
       if (playing) {
-        play.update(dt, now, ticks);
+        play.update(dt, frame.dt, now, ticks);
         if (play.quiet > PATIENCE && !dial.calling) {
           play.stop();
           dial.clear();
@@ -264,13 +266,13 @@ export async function createScene(root: Scope, surface: Surface) {
       throwing(now);
 
       // The show's camera is exact, but glides in from wherever a player left it
-      settling = playing ? 1 : Math.max(settling - dt, 0);
+      settling = playing ? 1 : Math.max(settling - frame.dt, 0);
       aim(
         playing ? whole(now) : show.shot(now, whole(now), surface.width / surface.height, gravity),
-        dt,
+        frame.dt,
         settling === 0,
       );
-      view.update(dt);
+      view.update(playing || orbited > 0 ? frame.dt : dt);
       cameras.eyeOf(view.pose, seat);
 
       const steps = sim.update(dt) + warming;
@@ -289,13 +291,14 @@ export async function createScene(root: Scope, surface: Surface) {
       flock.flush();
       ticks += steps;
 
+      faces.count = flock.count;
       faces.now.write(time);
       const { target: middle } = view.pose;
       faces.eye.write(d.vec4f(...seat, Math.atan2(seat[0] - middle[0], seat[2] - middle[2])));
       const target = (!playing && orbited <= 0 && aimed?.focus) || middle;
       const away = Math.hypot(seat[0] - target[0], seat[1] - target[1], seat[2] - target[2]);
       // Close by, a shallow focus; with the whole toy in view, all of it sharp
-      stage.focus(away, Math.min((7 / away) ** 2, away / 6, 1));
+      stage.focus(away, Math.min((7 / away) ** 2, (away / 6) ** 1.6, 1));
       display.show(dial.bits, dial.flash);
 
       const pass = frame.encoder.beginComputePass();

@@ -72,7 +72,7 @@ export function createFaces(root: TgpuRoot, state: State) {
   const eye = root.createUniform(d.vec4f);
   const bodies = tgpu.const(
     d.arrayOf(d.vec4f, BALLS),
-    BODIES.map((body) => d.vec4f(body, 1)),
+    BODIES.slice(0, BALLS).map((body) => d.vec4f(body, 1)),
   );
 
   /** The way a ball faces: at the viewer, upright in the picture, turned by its somersault. */
@@ -82,7 +82,17 @@ export function createFaces(root: TgpuRoot, state: State) {
     // Seen from above, where the viewer stands says little, so the picture's own up decides
     const back = d.vec2f(std.sin(eye.$.w), std.cos(eye.$.w)) * (std.max(way.y, 0) * 0.8);
     const flat = std.normalize(way.xz + back + d.vec2f(0, 1e-4));
-    const level = d.vec3f(flat.x, 0, flat.y);
+    // It turns towards what it looks at as far as its face still shows
+    const seen = ball.gaze.xz - ball.position.xz;
+    const across = flat.y * seen.x - flat.x * seen.y;
+    const off = std.atan2(across, std.dot(flat, seen) + 1e-4);
+    const near = std.smoothstep(0.5, 2, std.length(seen)) * std.smoothstep(3.1, 2.4, std.abs(off));
+    const turn = std.clamp(off * 0.6, -0.75, 0.75) * near;
+    const level = d.vec3f(
+      flat.x * std.cos(turn) + flat.y * std.sin(turn),
+      0,
+      flat.y * std.cos(turn) - flat.x * std.sin(turn),
+    );
     // One that looks at the viewer turns its whole face up
     const met =
       std.smoothstep(2, 0.5, std.distance(ball.gaze, eye.$.xyz)) * std.step(1.3, ball.wide);
@@ -106,6 +116,7 @@ export function createFaces(root: TgpuRoot, state: State) {
     });
   };
 
+  let count: number = BALLS;
   const drawing = passes.drawing({
     label: 'balls',
     Vertex,
@@ -184,12 +195,16 @@ export function createFaces(root: TgpuRoot, state: State) {
     },
     interpolate: { ball: 'flat' },
     draw(pass) {
-      pass.drawIndexed(corners.length, BALLS);
+      if (count > 0) pass.drawIndexed(corners.length, count);
     },
   });
 
   return {
     drawing,
+    /** How many balls there are to draw. */
+    set count(value: number) {
+      count = value;
+    },
     /** Seconds for the blinks, and where the viewer's eye is, with its yaw. */
     now,
     eye,

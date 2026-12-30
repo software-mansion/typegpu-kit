@@ -9,7 +9,7 @@ export const NODES = SIDE * SIDE;
 /** Nodes of the hem from one coil spring to the next. */
 export const SPRING_EVERY = 7;
 export const SPRINGS = ((SIDE - 1) * 4) / SPRING_EVERY;
-export const BALLS = 16;
+export const BALLS = 13;
 /** Landings a ball knows its orders for in advance. */
 export const HOPS = 8;
 /** Steps a second. The solver takes one iteration in each. */
@@ -68,7 +68,9 @@ export const Order = d.struct({
   live: d.f32,
   /** The point a finger holds the ball at, with w 1 while it does. */
   hold: d.vec4f,
-  /** A point to look at, with w 1 while it matters more than where the ball goes. */
+  /**
+   * A point to look at, with w 1 while it matters more than where the ball goes,
+   * and 2 while it also startles the ball. */
   gaze: d.vec4f,
   /** After each landing: what to do, the key, the tick to land there, and the landing it is for. */
   next: d.arrayOf(d.vec4f, HOPS),

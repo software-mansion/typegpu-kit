@@ -57,6 +57,10 @@ export function createFlock(root: TgpuRoot, state: State) {
       return seen?.stamp === orders[ball]!.stamp && orders[ball]!.live ? seen : undefined;
     },
     isAway: (ball: number) => orders[ball]!.live === 0,
+    /** How many balls to draw to have drawn every one that is not away. */
+    get count() {
+      return orders.findLastIndex(({ live }) => live > 0) + 1;
+    },
 
     /** Puts `ball` at `from` with a velocity, forgetting every order it had. */
     place(ball: number, from: Point, velocity: Point = [0, 0, 0]) {
@@ -67,7 +71,7 @@ export function createFlock(root: TgpuRoot, state: State) {
       order.live = 1;
       order.hold = ZERO;
       order.gaze = ZERO;
-      for (const next of order.next) next.w = -1;
+      flock.forget(ball);
       heard[ball] = 0;
       changed = true;
     },
@@ -89,16 +93,22 @@ export function createFlock(root: TgpuRoot, state: State) {
       orders[ball]!.hold = point ? d.vec4f(...point, 1) : ZERO;
       changed = true;
     },
-    /** Turns its eyes to a point, or back to where it is going. */
-    gaze(ball: number, point?: Point) {
+    /** Turns its face to a point, wide-eyed if it is startled, or back to where it is going. */
+    gaze(ball: number, point?: Point, startled = false) {
       const order = orders[ball]!;
       if (!point && order.gaze.w === 0) return;
-      order.gaze = point ? d.vec4f(...point, 1) : ZERO;
+      order.gaze = point ? d.vec4f(...point, startled ? 2 : 1) : ZERO;
       changed = true;
     },
     /** Tells `ball` what to do after its landing number `after`, 0 for how it starts. */
     order(ball: number, after: number, go: keyof typeof GO, key = 0, tick = 0) {
       orders[ball]!.next[after % HOPS] = d.vec4f(GO[go], key, tick, after);
+      changed = true;
+    },
+
+    /** Forgets what `ball` was to do after its next landings. */
+    forget(ball: number) {
+      for (const next of orders[ball]!.next) next.w = -1;
       changed = true;
     },
 

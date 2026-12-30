@@ -39,7 +39,9 @@ export function createPlay(flock: Flock, dial: Dial) {
         from: Point;
         x: number;
         z: number;
+        /** Seconds it has been held: of the toy's time, and of the finger's. */
         since: number;
+        long: number;
         /** Whether the press caught it in the air, which has typed its digit already. */
         caught: boolean;
       }
@@ -89,7 +91,7 @@ export function createPlay(flock: Flock, dial: Dial) {
     const landings = flock.at(held.ball)?.landings ?? 0;
     if (goal >= 0) {
       flock.order(held.ball, landings, 'key', goal, tick + ticksIn(seconds));
-    } else if (held.since > LONG) {
+    } else if (held.long > LONG) {
       flock.order(held.ball, landings, 'free');
     } else {
       // A tap tosses it up, and it types the digit as it comes down
@@ -125,7 +127,8 @@ export function createPlay(flock: Flock, dial: Dial) {
         const { x: kx, z: kz } = layout.keys[key]!;
         flock.place(ball, [kx, 0.5, kz]);
       }
-      held = { ball, key, from: [x, 0, z], x, z, since: 0, caught };
+      flock.forget(ball);
+      held = { ball, key, from: [x, 0, z], x, z, since: 0, long: 0, caught };
       releasing = false;
       if (caught) dial.hit(key, 0.6);
       else dial.press(key);
@@ -176,13 +179,15 @@ export function createPlay(flock: Flock, dial: Dial) {
       }
     },
 
-    update(dt: number, layout: Layout, tick: number) {
+    /** Moves on by `dt` seconds of the toy's time, `real` of them for the player. */
+    update(dt: number, real: number, layout: Layout, tick: number) {
       moon = Math.max(moon - dt, 0);
       if (!held) {
-        quiet += dt;
+        quiet += real;
         return;
       }
       held.since += dt;
+      held.long += real;
       const { at, goal } = aimOf(layout);
       flock.hold(held.ball, at);
       if (goal >= 0) {

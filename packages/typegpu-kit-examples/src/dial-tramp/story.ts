@@ -1,8 +1,8 @@
 // The idle loop's timetable, in seconds: when the ball lands where, and when the crowd joins in
 
-/** The numbers dialled, one a loop, each to somebody else. All begin where the ball waits. */
+/** The numbers dialled, one a loop, the first nearly Mum's. All begin where the ball waits. */
 export const NUMBERS = [
-  [5, 5, 5, 2, 4, 6, 9],
+  [5, 5, 5, 0, 1, 9, 7],
   [5, 5, 1, 9, 3, 6, 0],
   [5, 5, 2, 6, 8, 4, 0],
   [5, 5, 8, 0, 9, 6, 2],
@@ -22,7 +22,7 @@ export const LOOP = 10.85;
 /** The slow moments: around each, how much of real time passes, and how long before and after. */
 const SLOW = [
   { at: LANDINGS[0], pace: 0.25, before: 0.03, after: 0.18 },
-  { at: CROWD.all, pace: 0.2, before: 0.05, after: 0.14 },
+  { at: CROWD.all, pace: 0.2, before: 0.04, after: 0.17 },
 ] as const;
 
 export const mix = (a: number, b: number, t: number) => a + (b - a) * t;

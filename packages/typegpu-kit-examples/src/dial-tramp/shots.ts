@@ -24,12 +24,26 @@ const PITCH = { waiting: 1.12, flight: 1.4, landing: 0.7 };
 /** Shares of the whole view's distance, how far the camera follows the dialling
  *  ball, and how low it is for the chord. */
 const NEARER = {
-  wide: { dialling: 0.54, follows: 0.72, crowd: 0.8, low: 0.55 },
-  tall: { dialling: 0.88, follows: 0.2, crowd: 1, low: 0.78 },
+  wide: {
+    dialling: 0.6,
+    follows: 0.72,
+    crowd: 0.83,
+    low: 0.63,
+    caller: { y: 0.75, distance: 14.4, aspect: 1.6 },
+  },
+  tall: {
+    dialling: 0.88,
+    follows: 0.2,
+    crowd: 1,
+    low: 0.78,
+    caller: { y: 0.6, distance: 29, aspect: 0.462 },
+  },
 } as const;
 
-/** When the call begins. */
+/** When the call begins, when it is answered, and when the ball turns back to the viewer. */
 const CALLS = LANDINGS[6];
+export const ANSWER = CALLS + CALLING.answer;
+export const TURNS = ANSWER + 0.46;
 
 /** How deep the waiting ball sits at `time`, pushed a little further before the throw. */
 export const depthAt = (time: number) =>
@@ -47,7 +61,10 @@ const between = (a: Shot, b: Shot, t: number): Shot => ({
   focus: t > 0.5 ? b.focus : a.focus,
 });
 
-/** The shot at `time` of loop number `loop`, for a picture of an `aspect` that `whole` fits. */
+/**
+ * The shot at `time` of loop number `loop`, for a picture of an `aspect` that `whole` fits.
+ * The ball has `left` the call key for its first one at that time, or not yet.
+ */
 export function shotAt(
   time: number,
   loop: number,
@@ -55,6 +72,7 @@ export function shotAt(
   whole: Shot,
   aspect: number,
   gravity: number,
+  left: number,
 ): Shot {
   const { keys, display } = layout;
   const five = keys[5]!;
@@ -64,8 +82,8 @@ export function shotAt(
   const back = Math.max(0.85 * Math.sqrt(1.3 / aspect), 1);
 
   // Close on the ball: waiting, flying to the lens at either end of the loop, and landing
-  const ending = time > BACK.leaves;
-  const [from, to] = ending ? [BACK.leaves, BACK.lands] : [LEAVES, LANDINGS[0]];
+  const ending = time > CROWD.all;
+  const [from, to] = ending ? [Math.min(left, time), BACK.lands] : [LEAVES, LANDINGS[0]];
   const flight = to - from;
   const air = Math.min(Math.max(time - from, 0), flight);
   const lift = (air * (flight - air) * gravity) / 2;
@@ -104,35 +122,33 @@ export function shotAt(
     target: [
       mix(whole.target[0], follow.x, near.follows),
       whole.target[1],
-      mix(whole.target[2] - 0.9, follow.z - 2.5, near.follows * 0.6),
+      mix(whole.target[2] - 1.3, follow.z - 2.5, near.follows * 0.6),
     ],
     distance: whole.distance * near.dialling,
     pitch: whole.pitch - 0.1,
     yaw: whole.yaw + drift,
   };
 
-  // Whoever answers is seen from low behind the ball that called, which goes soft as they speak
+  // Whoever answers is seen from low behind the ball that called, which turns to them and back
   const away = { x: call.x - display.x, z: call.z - display.z };
-  const heard = smooth(CALLS + CALLING.answer - 0.12, CALLS + CALLING.answer + 0.12, time);
-  const caller: Shot =
-    layout.name === 'wide'
-      ? {
-          target: [call.x - away.x * 0.4, 0.68, call.z - away.z * 0.36],
-          distance: 13 * Math.max(Math.sqrt(1.6 / aspect), 1),
-          pitch: 0.36,
-          yaw: Math.atan2(away.x, away.z) * 0.72,
-          focus: [
-            mix(call.x, display.x, heard),
-            mix(-0.2, display.y, heard),
-            mix(call.z, display.z, heard),
-          ],
-        }
-      : wide;
+  const heard =
+    smooth(ANSWER - 0.12, ANSWER + 0.12, time) * (1 - smooth(TURNS - 0.05, TURNS + 0.1, time));
+  const caller: Shot = {
+    target: [call.x - away.x * 0.4, near.caller.y, call.z - away.z * 0.37],
+    distance: near.caller.distance * Math.max(Math.sqrt(near.caller.aspect / aspect), 1),
+    pitch: 0.36,
+    yaw: Math.atan2(away.x, away.z) * 0.72,
+    focus: [
+      mix(call.x, display.x, heard),
+      mix(-0.2, display.y, heard),
+      mix(call.z, display.z, heard),
+    ],
+  };
 
   // The chord is seen low across the rows, under what the caller shouts, and kicks the camera
   const kick = time > CROWD.all ? Math.exp((CROWD.all - time) * 9) * 0.05 : 0;
   const crowd: Shot = {
-    target: [whole.target[0] + 0.05, 0.4, whole.target[2] + 0.95],
+    target: [whole.target[0] + 0.05, 0.4, whole.target[2] + 0.5],
     distance:
       whole.distance * near.crowd * (1 - kick) * (1 - 0.1 * smooth(CROWD.first, CROWD.all, time)),
     pitch: near.low,

@@ -20,12 +20,15 @@ const APEX = { low: 1.05, high: 4.6, boost: 1.3 };
 const LEAVES = -0.05;
 /** How much speed the hard parts and other balls give back. */
 const BOUNCE = 0.45;
+/** Seconds a fabric has to throw a ball that is due elsewhere, before it leaves by itself. */
+const LATE = 0.46;
 /** Below this speed a landing is just settling. */
 const TIRED = 3.2;
 /** Where a ball waits while it is away. */
 const NOWHERE = d.vec3f(0, -40, 0);
-/** The `goal` of a ball that leaves for good. */
+/** The `goal` of a ball that leaves for good, and of one that has left. */
 const GONE = -2;
+const LEFT = -3;
 
 export function createBalls(root: TgpuRoot, state: State) {
   const { balls, orders, places, world, near, pushes, ticks } = state;
@@ -213,7 +216,10 @@ export function createBalls(root: TgpuRoot, state: State) {
         ball.gaze = order.position + d.vec3f(0, 0, 20);
       }
       ball.radius = RADIUS;
-      if (order.live < 0.5 || (ball.goal === GONE && ball.position.y > world.$.viewer.y + 1.5)) {
+      if (ball.goal === GONE && ball.position.y > world.$.viewer.y + 1.5) {
+        ball.goal = LEFT;
+      }
+      if (order.live < 0.5 || ball.goal === LEFT) {
         ball.size = 0;
         ball.position = d.vec3f(NOWHERE);
         ball.velocity = d.vec3f();
@@ -232,6 +238,7 @@ export function createBalls(root: TgpuRoot, state: State) {
         ball.riding = 1;
         ball.air = 0;
         ball.hops = 0;
+        ball.due = d.f32(ticks.$);
         ball.key = nearest(ball.position.xz, -1);
         ball.goal = ball.key;
         press = std.saturate(-ball.position.y) * 0.16;
@@ -262,6 +269,10 @@ export function createBalls(root: TgpuRoot, state: State) {
           ball.impact = std.max(falling, 0);
           ball.squashing += std.min(std.max(falling, 0) * 0.22, 3);
           ball.flip = d.vec4f(1, 0, 0, 0);
+          // The fabric grips one that knows its next hop, or a long flight would carry it off
+          if (order.next[ball.landings % HOPS].w === d.f32(ball.landings)) {
+            ball.velocity *= d.vec3f(0.25, 1, 0.25);
+          }
         }
         if (ball.riding === 1) {
           ball.air = 0;
@@ -274,7 +285,9 @@ export function createBalls(root: TgpuRoot, state: State) {
           ball.velocity *= std.exp(-STEP * d.vec3f(9, 7, 9));
           ball.velocity += (at.xyz - ball.position) * d.vec3f(26 * STEP, 0, 26 * STEP);
         }
-        if (ball.velocity.y > 0.6 && ball.position.y > LEAVES) {
+        const due = next.w === d.f32(ball.landings) && d.i32(next.x) === GO.key;
+        const late = due && (d.f32(ticks.$) - ball.due) * STEP > LATE;
+        if ((ball.velocity.y > 0.6 && ball.position.y > LEAVES) || late) {
           launch(d.ref(ball), i);
         }
         if (ball.riding === 1) {
@@ -319,7 +332,8 @@ export function createBalls(root: TgpuRoot, state: State) {
       }
       const quick = std.select(d.f32(14), 45, order.gaze.w > 0.5);
       ball.gaze += (look - ball.gaze) * (1 - std.exp(-STEP * quick));
-      const flown = std.select(d.f32(0), 0.5, ball.riding === 0 && order.gaze.w > 0.5);
+      const startled = order.gaze.w > 1.5 || (ball.riding === 0 && order.gaze.w > 0.5);
+      const flown = std.select(d.f32(0), 0.5, startled);
       const wide = 1 + std.max(std.saturate(-ball.position.y - 0.1) * 0.55, flown);
       ball.wide += (wide - ball.wide) * (1 - std.exp(-STEP * 18));
 
