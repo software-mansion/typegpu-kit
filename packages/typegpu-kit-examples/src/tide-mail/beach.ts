@@ -7,8 +7,8 @@ import { d, std, type TgpuRoot } from 'typegpu';
 /** Sand cells along each side of a water cell. */
 export const FINER = 2;
 /** Height gained per metre up the beach, and per metre under the sea. */
-export const SLOPE = 0.075;
-const SEA_SLOPE = 0.105;
+export const SLOPE = 0.046;
+const SEA_SLOPE = 0.095;
 
 /** Radians between straight down and where the camera looks, up the beach. */
 const TILT = 0.47;
@@ -114,10 +114,16 @@ export function createBeach(root: TgpuRoot) {
     const up = p.y - beach.$.shore;
     const slope = std.select(d.f32(SEA_SLOPE), d.f32(SLOPE), up > 0);
     const cusps =
-      0.005 * std.sin(p.x * 2.6 + 0.9 + p.y * 0.8) +
-      0.0028 * std.sin(p.x * 6.1 - p.y * 2.1 + 2.2) +
-      0.0015 * std.sin(p.x * 3.7 + p.y * 8.3);
+      0.0036 * std.sin(p.x * 2.6 + 0.9 + p.y * 0.8) +
+      0.002 * std.sin(p.x * 6.1 - p.y * 2.1 + 2.2) +
+      0.001 * std.sin(p.x * 3.7 + p.y * 8.3);
     return up * slope + cusps;
+  };
+
+  /** How far a point of the bed lies under the still sea, where the water's level counts from. */
+  const sunk = (p: d.v2f) => {
+    'use gpu';
+    return std.max(0, -bed(p));
   };
 
   /** Texture coordinates of a point, for the water's textures and the sand's alike. */
@@ -149,7 +155,7 @@ export function createBeach(root: TgpuRoot) {
     return d.vec4f(from.x / beach.$.half.x, up / beach.$.half.y, depth * 0.5, depth);
   };
 
-  return { uniform: beach, bed, uvAt, rayAt, hit, project };
+  return { uniform: beach, bed, sunk, uvAt, rayAt, hit, project };
 }
 
 export type BeachParts = ReturnType<typeof createBeach>;

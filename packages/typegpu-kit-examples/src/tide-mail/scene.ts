@@ -8,15 +8,19 @@ import {
   type Frame,
   type Scope,
   type Surface,
+  type Baked,
 } from '@typegpu/kit';
 import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createBakes } from './bakes.ts';
-import { createBeach, layOut } from './beach.ts';
+import { createBeach, layOut, SLOPE } from './beach.ts';
+import { createChrome } from './chrome.ts';
+import { createCrab } from './crab.ts';
+import { createErrand } from './errand.ts';
 import { createEvening, eveningAt } from './evening.ts';
 import { createSand } from './sand.ts';
-import { createSea, DRIFT } from './sea.ts';
+import { createSea, DRIFT, GRAVITY } from './sea.ts';
 import { createShore } from './shore.ts';
 import { createStrokes, KIND } from './strokes.ts';
 import { createTeller, layThread, type Reply } from './thread.ts';
@@ -24,7 +28,17 @@ import { createTeller, layThread, type Reply } from './thread.ts';
 const STEP = 1 / 60;
 const HDR = { format: 'rgba16float', sampled: true } as const;
 
+type Hand = 'write' | 'wall' | 'dig';
+/** What each way to touch the sand does: half the width it presses, and how deep or high. */
+const HANDS = {
+  write: { radius: 0.0105, depth: 0.0132, kind: KIND.groove },
+  wall: { radius: 0.034, depth: 0.034, kind: KIND.wall },
+  dig: { radius: 0.03, depth: 0.022, kind: KIND.groove },
+} as const;
+
 export interface SceneOptions {
+  /** The app's font. */
+  readonly font: Baked;
   /** Water cells along the picture's longer side. The sand has twice as many. Default 768. */
   readonly cells?: number;
   /** Water steps in a sixtieth of a second. Default 18. */
@@ -32,7 +46,7 @@ export interface SceneOptions {
 }
 
 /** A chat thread on a beach: messages are grooves in wet sand, and the sea takes them. */
-export async function createScene(root: Scope, surface: Surface, options: SceneOptions = {}) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const { cells = 768, substeps = 18 } = options;
   const values = {
     reply: 'i do. every day.' as Reply,
@@ -52,7 +66,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const screen = targets.create(root, surface, { hdr: HDR });
   const picture = passes.create(root, { color: screen.hdr });
-  picture.add(shore.drawing);
+  const crab = createCrab(root, beach, evening);
+  const chrome = createChrome(root, surface, options.font);
+  picture.add(shore.drawing, crab.drawing, chrome.drawing);
   const glow = bloom.create(root, {
     source: screen.hdr,
     settings: { threshold: 1.05, knee: 0.5 },
@@ -74,16 +90,25 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let reach = 0;
   let phase = 0.7;
 
+  const errand = createErrand((mark) => strokes.add(mark));
   const teller = createTeller(() => thread, {
     press: (mark) => strokes.add(mark),
     wave(to) {
       reach = to * values.sea;
       since = 0;
       phase += 1.9;
+      chrome.wave();
     },
     scratch() {},
-    crab() {},
-    day() {},
+    written() {
+      errand.place(thread.mine.stop);
+      chrome.say('Delivered');
+    },
+    crab: () => errand.send(plan),
+    day(first) {
+      errand.place(undefined);
+      chrome.dawn(first);
+    },
   });
 
   const begin = () => {
@@ -95,6 +120,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     strokes.clear();
     fresh = 1;
     since = Infinity;
+    chrome.fit(plan, thread);
     teller.open();
   };
   begin();
@@ -104,7 +130,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const rise = Math.min(1, since / 0.16);
     const fall = Math.exp(-(Math.max(0, since - 0.34) ** 2) / 0.09);
     const surge = since === Infinity ? 0 : rise * fall;
-    const speed = Math.sqrt(2 * 9.81 * 0.075 * reach);
+    const speed = Math.sqrt(2 * GRAVITY * SLOPE * reach);
     return {
       level: 0.004 * Math.sin(sim.time * 1.7) + surge * (0.018 + 0.04 * reach),
       push: surge * speed * 1.05,
@@ -120,6 +146,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const before = sim.time - steps * STEP;
     for (let i = 0; i < steps; i++) {
       teller.step(STEP);
+      errand.step(STEP);
       since += STEP;
     }
     const turned = (offset: number) =>
@@ -136,6 +163,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     fresh = 0;
   };
 
+  let hand: Hand = 'write';
+  const choose = (next: Hand) => ({
+    press() {
+      hand = next;
+    },
+    chosen: () => hand === next,
+  });
   let last: readonly [number, number] | undefined;
   const pointing: Pointing = {
     drag(x, y, start) {
@@ -143,14 +177,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (start) last = undefined;
       const from = last ?? at;
       teller.touch();
+      errand.fright(at);
       strokes.add({
         a: d.vec2f(...from),
         b: d.vec2f(...at),
-        radius: 0.0105,
-        depth: 0.0125,
         level: 0,
-        kind: KIND.groove,
         tail: 0,
+        ...HANDS[hand],
       });
       last = at;
     },
@@ -180,6 +213,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   return {
     settings,
     pointing,
+    ui: { hand: { write: choose('write'), wall: choose('wall'), dig: choose('dig') } },
     frame(frame: Frame) {
       if (screen.fit()) begin();
       if (!baked) bakes.record(frame.encoder);
@@ -194,6 +228,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       pass.end();
 
       shore.update();
+      crab.state.write(errand.state);
+      // The first wave darkens the sand under the reply
+      chrome.update(frame.dt, teller.time > 5 || teller.visited);
       picture.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));

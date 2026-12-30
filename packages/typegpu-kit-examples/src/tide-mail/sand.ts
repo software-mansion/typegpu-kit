@@ -135,10 +135,10 @@ export function createSand(
     }
 
     const water = std.textureSampleLevel(options.water.$, smooth.$, uv, 0);
-    const over = std.smoothstep(0.0001, 0.0011, water.x - height) * kept;
+    const over = std.smoothstep(0.0001, 0.0011, water.x + beach.sunk(p) - height) * kept;
     const shine = std.max(here.z * std.exp(-weather.$.step / SHINE), over);
     // Sand stays wet at the sea's edge, where the ground is full
-    const low = std.smoothstep(0.022, -0.002, beach.bed(p) + height);
+    const low = std.smoothstep(0.011, -0.001, beach.bed(p) + height);
     let wet = here.y * std.exp((-weather.$.step * (1 - here.z * 0.8)) / weather.$.drying);
     wet = std.max(wet, std.max(over, low));
     std.textureStore(turning.$.to, gid.xy, d.vec4f(height, wet, shine, smoothed));

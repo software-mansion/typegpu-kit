@@ -4,7 +4,7 @@
 import type { Frame } from '@typegpu/kit';
 import { sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
-import type { BeachParts } from './beach.ts';
+import { SLOPE, type BeachParts } from './beach.ts';
 
 /** Heights are stored over this, so that 0 means nothing pressed there. */
 export const LIFT = 0.1;
@@ -33,6 +33,8 @@ export type Mark = d.InferInput<typeof Mark>;
 /** How far ridges and a moat reach past a mark, in radii and in metres. */
 const REACH = 2.6;
 const MOAT = 0.062;
+/** How far a pad is levelled, as a height gained per metre down the beach. */
+export const LEVELLED = SLOPE * 0.55;
 /** The groove round a pad: how far out, half its width, its depth, and its ridge. */
 const RIM = { out: 0.021, radius: 0.0125, depth: 0.0105, ridge: 0.0042 };
 
@@ -119,12 +121,12 @@ export function createStrokes(
       const far = bubble(p - mark.a, mark.b, mark.radius, mark.tail);
       const cut = groove(
         std.abs(far - RIM.out) / RIM.radius,
-        0,
+        d.f32(0),
         RIM.depth,
         RIM.ridge,
       );
       const flat = std.smoothstep(0.008, -0.004, far);
-      return d.vec4f(cut, LIFT + mark.level, flat);
+      return d.vec4f(cut, std.select(d.f32(0), LIFT + mark.level + (mark.a.y - p.y) * LEVELLED, flat > 0), flat);
     }
     const far = segment(p, mark.a, mark.b) / mark.radius;
     if (mark.kind === KIND.wall) {

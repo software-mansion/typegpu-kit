@@ -2,7 +2,8 @@ import { d, std, tgpu, type TgpuBindGroup, type TgpuComputePass, type TgpuRoot }
 import type { BeachParts, Plan } from './beach.ts';
 import { standing } from './sand.ts';
 
-const GRAVITY = 9.81;
+/** Metres per second squared, a little brisk, so that a wave comes and goes within a breath. */
+export const GRAVITY = 13;
 /** Drag of the bed on water that moves over it, and of a film's own viscosity. */
 const BED_DRAG = 0.012;
 const FILM_DRAG = 5e-6;
@@ -13,7 +14,7 @@ const DRINK = 0.0007;
 /** Metres of the grid's sea edge that waves are pushed from. */
 const PADDLE = 0.2;
 /** Seconds foam lasts on water and on sand. */
-const FOAM = { water: 1.1, sand: 0.55 };
+const FOAM = { water: 0.95, sand: 0.4 };
 /** Seconds between resets of each of the two drifts that carry the foam's pattern. */
 export const DRIFT = 2.6;
 const GROUP = 8;
@@ -258,7 +259,7 @@ export function createSea(
   });
 
   /**
-   * The picture's water: its level over the bed, carried on under the dry cells beside it so that
+   * The picture's water: its level over the bed or the still sea, carried on under the dry cells beside it so that
    * the shoreline falls between cells, its depth and speed; and foam and its pattern, carried.
    */
   const carryOn = tgpu.computeFn({
@@ -274,7 +275,7 @@ export function createSea(
     const p = middle(cell);
     const wide = beach.uniform.$.cell;
 
-    const base = beach.bed(p);
+    const base = std.max(0, beach.bed(p));
     let level = d.f32(0);
     let weights = d.f32(0);
     for (const y of std.range(-1, 2)) {
@@ -301,8 +302,11 @@ export function createSea(
     const squeeze = std.max(0, (left.y - here.y + below.z - here.z) / wide);
     const fast = std.length(speed);
     const edge = 1 - std.smoothstep(0.002, 0.014, here.x);
+    // Where the wave meets dry sand
+    const front = std.saturate(1.15 - weights / 12) * std.smoothstep(0.12, 0.5, fast);
     const churn =
-      wet * (std.smoothstep(4, 22, squeeze) * 9 + edge * std.smoothstep(0.3, 0.8, fast) * 11);
+      wet *
+      (front * 26 + std.smoothstep(4, 22, squeeze) * 9 + edge * std.smoothstep(0.3, 0.8, fast) * 11);
     const lasting = std.mix(d.f32(FOAM.sand), d.f32(FOAM.water), wet);
     let foam = old.x * std.exp(-step / lasting);
     foam += (1 - foam) * (1 - std.exp(-churn * step));
@@ -333,7 +337,7 @@ export function createSea(
 
   return {
     swell,
-    /** Level over the bed in x, depth in y and speed in z and w, at a cell a texel. */
+    /** Level over the bed or the still sea in x, depth in y and speed in z and w, at a cell a texel. */
     surface: surfaceView,
     /** The newest foam and the drift of its pattern, a group of the `floating` layout. */
     get floating() {

@@ -3,7 +3,7 @@
 import { d } from 'typegpu';
 import type { Plan } from './beach.ts';
 import { widthOf, write, type Stroke } from './glyphs.ts';
-import { KIND, type Mark } from './strokes.ts';
+import { KIND, LEVELLED, type Mark } from './strokes.ts';
 
 /** What they ask, and the replies to choose from, each with a line break where it wraps. */
 export const ASKED = 'you never write.';
@@ -23,7 +23,7 @@ const PADDING = { theirs: [0.055, 0.045], mine: [0.085, 0.06] } as const;
 /** How far a pad stands over the beach. */
 const RAISED = 0.006;
 /** Metres a second the finger runs, and metres it loses each time it lifts. */
-const PEN = { theirs: 3.4, mine: 2.75, lift: 0.035 };
+const PEN = { theirs: 3.4, mine: 1.95, lift: 0.035 };
 
 /** When each thing happens, in seconds from the start of a telling. */
 const SCRIPT = {
@@ -31,20 +31,20 @@ const SCRIPT = {
   feet: 1.85,
   mine: 2,
   /** Where the first telling starts, with everything before it already in the sand. */
-  opening: 3.75,
+  opening: 3.5,
   waves: [
-    { at: 5.05, reach: 0.72 },
-    { at: 8.3, reach: 1.02 },
-    { at: 11.6, reach: 1.62 },
+    { at: 4.45, reach: 0.4 },
+    { at: 9.2, reach: 0.7 },
+    { at: 13, reach: 1.35 },
   ],
-  crab: 14.6,
-  end: 19.5,
+  crab: 16.4,
+  end: 22,
 };
 /** Seconds a pad takes to be smoothed out. */
 const SMOOTHING = 0.34;
 /** Seconds without a touch until the story starts over, and the visitor's own waves. */
 const PATIENCE = 9;
-const VISITOR = { every: 4.4, reaches: [0.75, 1, 1.35] };
+const VISITOR = { every: 4.4, reaches: [0.5, 0.75, 1.1] };
 
 interface Bubble {
   readonly middle: readonly [number, number];
@@ -56,6 +56,8 @@ interface Bubble {
 interface Written extends Bubble {
   readonly strokes: readonly Stroke[];
   readonly small: number;
+  /** Where its last full stop goes, which is a shell. */
+  readonly stop: readonly [number, number];
 }
 
 /** Lays one message out against the left or right edge, with its pad's top at `top`. */
@@ -72,13 +74,16 @@ function layMessage(plan: Plan, message: string, side: 'theirs' | 'mine', top: n
   const edge = Math.min(plan.halfWidthAt(y) - 0.085, 0.98);
   const x = side === 'mine' ? edge - half[0] : half[0] - edge;
   const start = [x - width / 2, y + height / 2 - 1.75 * small] as const;
+  const strokes = write(message, start, small, LEADING);
+  const [stopX, stopY] = strokes.at(-1)!.points[0]!;
   return {
     middle: [x, y],
     half,
     radius: Math.min(0.1, half[1] * 0.8),
     tail: side === 'mine' ? 1 : -1,
-    strokes: write(message, start, small, LEADING),
+    strokes: side === 'mine' ? strokes.slice(0, -1) : strokes,
     small,
+    stop: [stopX, stopY + 0.004],
   };
 }
 
@@ -100,7 +105,7 @@ export type Thread = ReturnType<typeof layThread>;
 /** Writes strokes at a steady hand's pace, as the capsules each step adds. */
 function pen(written: Written, side: 'theirs' | 'mine') {
   const radius = written.small * (side === 'mine' ? 0.098 : 0.125);
-  const depth = side === 'mine' ? 0.0118 : 0.0078;
+  const depth = side === 'mine' ? 0.0132 : 0.0092;
   let stroke = 0;
   let point = 0;
   let along = 0;
@@ -127,7 +132,7 @@ function pen(written: Written, side: 'theirs' | 'mine') {
           b: at(to),
           radius,
           depth,
-          level: RAISED,
+          level: RAISED + (written.middle[1] - a[1]) * LEVELLED,
           kind: KIND.groove,
           tail: 0,
         });
@@ -196,9 +201,11 @@ export interface Events {
   wave(reach: number): void;
   /** The finger moved over the sand, for the sound of it. */
   scratch(speed: number): void;
+  /** The reply is written, down to its full stop. */
+  written(): void;
   crab(): void;
-  /** A new telling began, on the next day. */
-  day(): void;
+  /** A telling began, the first or the next day's. */
+  day(first: boolean): void;
 }
 
 /** Tells the story over and over, and steps aside for a visitor. */
@@ -229,7 +236,10 @@ export function createTeller(thread: () => Thread, events: Events) {
     if (theirs && !theirs.run(PEN.theirs * dt, events.press)) theirs = undefined;
     if (mine) {
       if (!silent) events.scratch(1);
-      if (!mine.run(PEN.mine * dt, events.press)) mine = undefined;
+      if (!mine.run(PEN.mine * dt, events.press)) {
+        mine = undefined;
+        events.written();
+      }
     }
     if (passed(SCRIPT.feet, dt)) {
       const { middle, half } = asked;
@@ -266,6 +276,7 @@ export function createTeller(thread: () => Thread, events: Events) {
     /** Starts over on a smooth beach, with the first message written and the reply half done. */
     open() {
       restart();
+      events.day(true);
       const dt = 1 / 60;
       while (time < SCRIPT.opening) {
         time += dt;
@@ -285,6 +296,7 @@ export function createTeller(thread: () => Thread, events: Events) {
           // One wave wipes the visitor's beach, then the story starts
           events.wave(SCRIPT.waves.at(-1)!.reach);
           restart();
+          events.day(false);
           time = -4.5;
         }
         return;
@@ -295,7 +307,7 @@ export function createTeller(thread: () => Thread, events: Events) {
       if (passed(SCRIPT.crab, dt)) events.crab();
       if (time >= SCRIPT.end) {
         restart();
-        events.day();
+        events.day(false);
       }
       visitorNext = VISITOR.every;
     },
