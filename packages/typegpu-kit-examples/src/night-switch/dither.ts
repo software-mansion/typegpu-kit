@@ -38,6 +38,12 @@ function order(): [number, number][] {
   );
 }
 
+/** How far apart two places in a cell are along one side, across its edges when that is nearer. */
+const gap = (a: number, b: number) => {
+  const apart = Math.abs(a - b);
+  return Math.min(apart, 1 - apart);
+};
+
 /**
  * Bakes a layer per number of dots. A texel holds the share of its cell that lies farther from a
  * dot than itself, so cutting a layer at `1 - coverage` inks exactly that coverage.
@@ -47,14 +53,10 @@ function bake() {
   const dots = order();
   const nearest = new Float32Array(TEXELS * TEXELS).fill(Infinity);
   const ranked = new Uint32Array(TEXELS * TEXELS);
-  const across = (a: number, b: number) => {
-    const apart = Math.abs(a - b);
-    return Math.min(apart, 1 - apart);
-  };
   dots.forEach(([x, y], layer) => {
     for (let i = 0; i < nearest.length; i++) {
-      const dx = across(((i % TEXELS) + 0.5) / TEXELS, x);
-      const dy = across((Math.floor(i / TEXELS) + 0.5) / TEXELS, y);
+      const dx = gap(((i % TEXELS) + 0.5) / TEXELS, x);
+      const dy = gap((Math.floor(i / TEXELS) + 0.5) / TEXELS, y);
       nearest[i] = Math.min(nearest[i]!, dx * dx + dy * dy);
       ranked[i] = i;
     }

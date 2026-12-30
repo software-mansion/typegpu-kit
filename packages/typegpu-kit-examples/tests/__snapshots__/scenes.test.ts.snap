@@ -42,6 +42,8 @@ exports[`lattice > compiles while loading, creates nothing and submits once in a
 
 exports[`night-market > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `40`;
 
+exports[`night-switch > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `6`;
+
 exports[`ocean > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `30`;
 
 exports[`open-roads > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `69`;

@@ -38,14 +38,41 @@ const FLIGHT = 0.5;
 
 export type Motion = ReturnType<typeof createMotion>;
 
+/** How far a wave has to run to a place, from the end of the track the ball hit. */
+const runTo = (place: d.v3f, from: number) => {
+  'use gpu';
+  return std.length(place - d.vec3f(from, CENTRE, RIDE));
+};
+
+/**
+ * Where the wave meets the sky: on an upright plane through the switch that faces the eye, so one
+ * round front crosses the switch and the sky behind it.
+ */
+const beyond = (sky: d.v3f) => {
+  'use gpu';
+  const eye = cameras.current.$.position;
+  const ahead = std.normalize(d.vec3f(-eye.x, 0, -eye.z));
+  const along = std.dot(eye * -1, ahead) / std.max(std.dot(sky - eye, ahead), 0.1);
+  return eye + (sky - eye) * along;
+};
+
+/** Turns `v` by `angle` in the plane of x and y. */
+const tilted = (v: d.v3f, angle: number) => {
+  'use gpu';
+  const c = std.cos(angle);
+  const s = std.sin(angle);
+  return d.vec3f(v.x * c - v.y * s, v.x * s + v.y * c, v.z);
+};
+
+const spun = (v: d.v3f, angle: number) => {
+  'use gpu';
+  const c = std.cos(angle);
+  const s = std.sin(angle);
+  return d.vec3f(v.x * c + v.z * s, v.y, v.z * c - v.x * s);
+};
+
 export function createMotion(root: Scope) {
   const state = root.createUniform(State);
-
-  /** How far a wave has to run to a place, from the end of the track the ball hit. */
-  const runTo = (place: d.v3f, from: number) => {
-    'use gpu';
-    return std.length(place - d.vec3f(from, CENTRE, RIDE));
-  };
 
   /** Finds the newest wave that has passed a place. */
   const passed = (place: d.v3f) => {
@@ -68,17 +95,6 @@ export function createMotion(root: Scope) {
       }
     }
     return Passed({ night, since, near });
-  };
-
-  /**
-   * Where the wave meets the sky: on the switch's own plane, as seen from the eye, so one round
-   * front crosses the switch and the sky behind it.
-   */
-  const beyond = (sky: d.v3f) => {
-    'use gpu';
-    const eye = cameras.current.$.position;
-    const along = (eye.z + 4) / std.max(eye.z - sky.z, 1);
-    return std.mix(eye, sky, std.saturate(along));
   };
 
   /** Height of the swell the waves push through the ground. */
@@ -122,21 +138,6 @@ export function createMotion(root: Scope) {
       sway += std.sin(since * 13) * std.exp(-since * 2.6) * wave.w;
     }
     return d.vec3f(up, tilt, sway);
-  };
-
-  /** Turns `v` by `angle` in the plane of x and y. */
-  const tilted = (v: d.v3f, angle: number) => {
-    'use gpu';
-    const c = std.cos(angle);
-    const s = std.sin(angle);
-    return d.vec3f(v.x * c - v.y * s, v.x * s + v.y * c, v.z);
-  };
-
-  const spun = (v: d.v3f, angle: number) => {
-    'use gpu';
-    const c = std.cos(angle);
-    const s = std.sin(angle);
-    return d.vec3f(v.x * c + v.z * s, v.y, v.z * c - v.x * s);
   };
 
   /** Moves a corner to where it is now. */
@@ -183,7 +184,7 @@ export function createMotion(root: Scope) {
       const wing = d.vec3f(position.x, std.abs(position.x) * flap * 0.75, position.z);
       const middle = d.vec3f(
         std.cos(phase) * 21 + std.sin(corner.seed * 37) * 3,
-        19.4 + std.sin(phase * 2.3 + corner.seed * 9) * 1.2,
+        13.6 + std.sin(phase * 2.3 + corner.seed * 9) * 1.2,
         std.sin(phase) * 9 - 9,
       );
       // By day only: they fold away as the wave climbs

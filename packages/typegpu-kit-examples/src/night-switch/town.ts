@@ -60,6 +60,19 @@ const PLOTS: readonly (readonly [number, number, number])[] = [
   [-26.4, 0.6, 1.9],
   [-5, 17, 1.5],
   [5.1, 17.4, 2],
+  // Out of sight on a wide picture, and down the avenue on an upright one
+  [-9.2, 17.2, 2],
+  [9.4, 18, 1.5],
+  [-4.8, 20.8, 2],
+  [4.9, 21.2, 1.5],
+  [-9, 22, 1.5],
+  [8.8, 23, 2.1],
+  [-4.9, 25, 1.5],
+  [4.8, 25.6, 2],
+  [-9.4, 26.6, 2],
+  [-4.7, 29.4, 2.1],
+  [5, 30, 1.5],
+  [9.6, 28, 1.6],
 ];
 const HOUSES: readonly House[] = PLOTS.map(([x, z, height], i) => ({
   at: [x, z],
@@ -67,7 +80,7 @@ const HOUSES: readonly House[] = PLOTS.map(([x, z, height], i) => ({
   roof: 1 + scatter(i + 1, 2) * 0.55,
   // Turned a little to the avenue, and never quite in line
   yaw: -x * 0.026 + (scatter(i + 1, 7) - 0.5) * 0.22,
-  roofTone: 0.16 + scatter(i + 2, 3) * 0.3,
+  roofTone: 0.14 + scatter(i + 2, 3) * 0.4,
 }));
 
 function house(build: Builder, spec: House, index: number, glows: Glow[]) {
@@ -109,21 +122,23 @@ function house(build: Builder, spec: House, index: number, glows: Glow[]) {
     p(top[0], top[1] + thick, f),
     p(top[0], top[1] + thick, g),
   ]);
-  // Barge boards along the gable, pale so the roofline reads against walls and sky
-  use({ kind: KIND.wall, tone: 1 });
+  // Barge boards along the gable, ink by day and paper by night, so the roofline reads against walls and sky
+  use({ kind: KIND.trim });
   for (const [side, end] of [
     [f, 1],
     [g, -1],
   ] as const) {
     for (const low of [a, b]) {
       const corners = [
-        p(low[0], low[1] - 0.05, side),
-        p(top[0], top[1] - 0.08, side),
+        p(low[0], low[1] - 0.02, side),
+        p(top[0], top[1] - 0.02, side),
         p(top[0], top[1] + thick, side),
         p(low[0], low[1] + thick, side),
       ] as const;
       const front = (low === a) === end > 0;
-      quad(front ? corners : [corners[1], corners[0], corners[3], corners[2]]);
+      quad(front ? corners : [corners[1], corners[0], corners[3], corners[2]], {
+        outlined: false,
+      });
     }
   }
 
@@ -254,7 +269,7 @@ function lamp(build: Builder, at: V2, seed: number, glows: Glow[]) {
 function neighbour(build: Builder, at: V2, size: number) {
   const { use, lathe, blob } = build;
   const ground: V3 = [at[0], heightAt(...at), at[1]];
-  use({ kind: KIND.letter, tone: 0.2, pivot: at, seed: 0, lift: 0.9, move: MOVE.hop });
+  use({ kind: KIND.figure, tone: 0, pivot: at, seed: 0, lift: 0.9, move: MOVE.hop });
   lathe(
     ground,
     [
@@ -270,7 +285,7 @@ function neighbour(build: Builder, at: V2, size: number) {
 /** A flat silhouette riding along x: strokes and rings in its own plane. */
 function cyclist(build: Builder, z: number) {
   const { use, quad, blob } = build;
-  use({ kind: KIND.letter, tone: 0, pivot: [0, z], seed: 0, lift: 1.5, move: MOVE.ride });
+  use({ kind: KIND.figure, tone: 0, pivot: [0, z], seed: 0, lift: 1.5, move: MOVE.ride });
   const stroke = (a: V2, b: V2, width: number) => {
     const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
     const length = Math.hypot(dx, dy);
@@ -312,6 +327,9 @@ function cyclist(build: Builder, z: number) {
   blob([0.17, 1.42, z], 0.15, 1, 10);
 }
 
+/** A point `r` from the middle of a flat shape. */
+const around = (angle: number, r: number): V3 => [Math.cos(angle) * r, Math.sin(angle) * r, 0];
+
 function cloud({ use, blob }: Builder, [x, y, z]: V3, size: number, seed: number) {
   use({ kind: KIND.cloud, tone: 1, pivot: [x, z], seed, lift: 0, move: MOVE.drift });
   for (const [dx, dy, r] of [
@@ -352,15 +370,14 @@ export function buildSky(build: Builder) {
     // Four points, thin at the waist
     for (let k = 0; k < 4; k++) {
       const tip = (k / 4) * Math.PI * 2;
-      const at = (angle: number, r: number): V3 => [Math.cos(angle) * r, Math.sin(angle) * r, 0];
       const waist = size * 0.24;
       for (const spot of [
-        at(tip - Math.PI / 4, waist),
-        at(tip, size),
-        at(tip + Math.PI / 4, waist),
+        around(tip - Math.PI / 4, waist),
+        around(tip, size),
+        around(tip + Math.PI / 4, waist),
         [0, 0, 0] as V3,
-        at(tip - Math.PI / 4, waist),
-        at(tip + Math.PI / 4, waist),
+        around(tip - Math.PI / 4, waist),
+        around(tip + Math.PI / 4, waist),
       ]) {
         corner(spot, [0, 0, 1], [spot[0], spot[1]], [x, y, FAR, -1]);
       }
@@ -369,15 +386,15 @@ export function buildSky(build: Builder) {
 
   use({ kind: KIND.sky, tone: 1, pivot: [0, 0], seed: 0, move: MOVE.still });
   const turns = 32;
-  const radius = 100;
+  const radius = 260;
   for (let k = 0; k < turns; k++) {
     const spot = (q: number, y: number): V3 => {
       const angle = (q / turns) * Math.PI * 2 + Math.PI / 2;
       return [Math.cos(angle) * radius, y, Math.sin(angle) * radius];
     };
     const width = 2 * radius * Math.sin(Math.PI / turns);
-    quad([spot(k, -70), spot(k + 1, -70), spot(k + 1, 150), spot(k, 150)], {
-      origin: [k * width, -70],
+    quad([spot(k, -190), spot(k + 1, -190), spot(k + 1, 330), spot(k, 330)], {
+      origin: [k * width, -190],
       outlined: false,
     });
   }
@@ -386,7 +403,7 @@ export function buildSky(build: Builder) {
 /** Adds everything that stands on the ground, and returns the lights that come on at night. */
 export function buildTown(build: Builder) {
   const glows: Glow[] = [];
-  for (const z of [7.6, 11.6, 15.2]) {
+  for (const z of [7.6, 11.6, 15.2, 19.4, 24]) {
     for (const side of [-1, 1]) {
       const x = side * (AVENUE.half + 0.45);
       lamp(build, [x, z + side * 0.5], scatter(glows.length + 1, 2), glows);
@@ -431,6 +448,9 @@ export function buildTown(build: Builder) {
     [-1.5, 12.4],
     [1.5, 13.2],
     [1.15, 13.35],
+    [-1, 18.2],
+    [0.8, 22],
+    [1.2, 22.2],
     [0.5, 6.5],
     [6.2, 7.4],
     [-7.4, 7.6],

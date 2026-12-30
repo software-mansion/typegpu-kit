@@ -19,6 +19,8 @@ export const KIND = {
   star: 11,
   sky: 12,
   solid: 13,
+  figure: 14,
+  trim: 15,
 } as const;
 
 /** How a vertex moves. */
@@ -85,6 +87,17 @@ export const unit = (a: V3): V3 => {
   return [a[0] / length, a[1] / length, a[2] / length];
 };
 
+/** Turns points round a vertical axis at `at`, which they are measured from. */
+const placed = (at: V3, yaw = 0) => {
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  return (x: number, y: number, z: number): V3 => [
+    at[0] + x * c + z * s,
+    at[1] + y,
+    at[2] - x * s + z * c,
+  ];
+};
+
 export type Builder = ReturnType<typeof createBuilder>;
 
 export function createBuilder() {
@@ -116,7 +129,7 @@ export function createBuilder() {
   /** A flat face through four corners, anticlockwise from its lower left, outlined by default. */
   const quad = (
     corners: readonly [V3, V3, V3, V3],
-    { origin = [0, 0] as V2, level = 1, outlined = true, place = undefined as V4 | undefined } = {},
+    { origin = [0, 0] as V2, level = 1, outlined = true } = {},
   ) => {
     const [a, b, c, e] = corners;
     const normal = unit(cross(less(b, a), less(e, a)));
@@ -126,7 +139,7 @@ export function createBuilder() {
     const inset = (width - top) / 2;
     const [u, v] = origin;
     const spot = (x: number, y: number): V4 =>
-      place ?? (outlined ? [x * width, y * height, width, height] : PLAIN);
+      outlined ? [x * width, y * height, width, height] : PLAIN;
     const put = [
       () => corner(a, normal, [u, v], spot(0, 0)),
       () => corner(b, normal, [u + width, v], spot(1, 0)),
@@ -148,17 +161,6 @@ export function createBuilder() {
       ];
       corner(p, normal, uv);
     }
-  };
-
-  /** Turns points round a vertical axis at `at`, which they are measured from. */
-  const placed = (at: V3, yaw = 0) => {
-    const c = Math.cos(yaw);
-    const s = Math.sin(yaw);
-    return (x: number, y: number, z: number): V3 => [
-      at[0] + x * c + z * s,
-      at[1] + y,
-      at[2] - x * s + z * c,
-    ];
   };
 
   /** A box on `at`, its lower face's centre. `taper` scales its top. */

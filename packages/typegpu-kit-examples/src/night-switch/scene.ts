@@ -8,7 +8,7 @@ import {
   type Surface,
 } from '@typegpu/kit';
 import { perlin3d } from '@typegpu/noise';
-import { d, std } from 'typegpu';
+import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createAudio } from './audio.ts';
@@ -22,8 +22,11 @@ import { createPaint } from './paint.ts';
 import { BALL, buildBall, buildSwitch, CENTRE, RIDE, TRAVEL } from './switchgear.ts';
 import { buildSky, buildTown } from './town.ts';
 
-/** The view as it rests: `wide` world units fit across it at the switch. */
-const SHOT = { fov: 0.66, pitch: 0.34, target: [0, 5.7, 0] as const, wide: 35, tall: 26.6 };
+/** The view as it rests: `wide` and `tall` world units fit into it at the switch. */
+const LANDSCAPE = { fov: 0.66, pitch: 0.34, height: 5.7, wide: 35 };
+/** The same on an upright phone, which looks down a longer avenue. */
+const PORTRAIT = { fov: 0.95, pitch: 0.44, height: 1.5, wide: 27 };
+const TALL = 26.6;
 /** The slow drift that shows the dots stuck to the walls: radians to each side, and its pace. */
 const DRIFT = { yaw: 0.085, pitch: 0.012, pace: (Math.PI * 2) / 9 };
 /** Pixels a picture has for each at the scale of a 1280 × 800 one. */
@@ -64,21 +67,26 @@ export async function createScene(root: Scope, surface: Surface) {
     depth: { format: 'depth24plus', samples: 4, transient: true },
   });
   const fitted = () => {
-    const half = Math.tan(SHOT.fov / 2) * 2;
     const aspect = surface.width / surface.height;
-    return Math.max(SHOT.tall / half, SHOT.wide / (half * aspect));
+    const upright = Math.min(1, Math.max(0, (1.3 - aspect) / 0.8));
+    const mix = (key: keyof typeof LANDSCAPE) =>
+      LANDSCAPE[key] + (PORTRAIT[key] - LANDSCAPE[key]) * upright;
+    const fov = mix('fov');
+    const half = Math.tan(fov / 2) * 2;
+    const distance = Math.max(TALL / half, mix('wide') / (half * aspect));
+    return { aspect, fov, distance, pitch: mix('pitch'), height: mix('height') };
   };
   let rest = fitted();
   const view = cameras.orbit(root, {
     size: surface,
-    target: SHOT.target,
-    distance: rest,
-    pitch: SHOT.pitch,
+    target: [0, rest.height, 0],
+    distance: rest.distance,
+    pitch: rest.pitch,
     pitchRange: [0.04, 0.95],
     distanceRange: [9, 150],
-    fov: SHOT.fov,
+    fov: rest.fov,
     near: 1,
-    far: 420,
+    far: 700,
     damping: 6,
   });
   const shadow = lighting.pointShadow(root, () => motion.light, { size: 1024, filter: 4 });
@@ -129,13 +137,9 @@ export async function createScene(root: Scope, surface: Surface) {
   resize();
 
   const ray = { origin: [0, 0, 0], direction: [0, 0, 0] };
-  /** Where on the track's plane a pointer is, along it and above its middle. */
+  /** Where on the ball's plane a pointer is, along the track and above its middle. */
   const onTrack = (x: number, y: number) => {
-    view.rayAt(
-      (x * surface.width) / surface.pixelRatio,
-      (y * surface.height) / surface.pixelRatio,
-      ray as never,
-    );
+    view.rayAt(x, y, ray);
     const [ox, oy, oz] = ray.origin as [number, number, number];
     const [dx, dy, dz] = ray.direction as [number, number, number];
     const far = (RIDE + BALL * 0.5 - oz) / dz;
@@ -183,8 +187,10 @@ export async function createScene(root: Scope, surface: Surface) {
   let swing = 0;
   const steer = (frame: Frame) => {
     const again = fitted();
-    if (again !== rest) {
-      view.goal.distance *= again / rest;
+    if (again.aspect !== rest.aspect) {
+      view.goal.distance *= again.distance / rest.distance;
+      view.goal.fov = again.fov;
+      view.goal.target[1] = again.height;
       rest = again;
     }
     quiet += frame.dt;
@@ -194,12 +200,12 @@ export async function createScene(root: Scope, surface: Surface) {
     if (quiet > 5) {
       const home = 1 - Math.exp(-frame.dt * 0.9);
       view.goal.yaw += (swing - view.goal.yaw) * home;
-      view.goal.pitch += (SHOT.pitch - view.goal.pitch) * home;
+      view.goal.pitch += (rest.pitch - view.goal.pitch) * home;
     }
     view.update(frame.dt);
   };
 
-  root.add({ destroy: audio.close });
+  root.add(audio);
 
   return {
     view,
@@ -210,7 +216,7 @@ export async function createScene(root: Scope, surface: Surface) {
       if (screen.fit()) resize();
       mechanism.update(frame.dt, { performing: stroke === undefined });
       motion.write(mechanism, frame.time);
-      audio.roll(Math.abs(mechanism.speed), mechanism.night);
+      audio.update(frame.dt, Math.abs(mechanism.speed), mechanism.night === 1);
       steer(frame);
       inks.write(mechanism);
 
@@ -220,5 +226,3 @@ export async function createScene(root: Scope, surface: Surface) {
     },
   };
 }
-
-void std;

@@ -1,8 +1,7 @@
 // How much paper shows at a place: the ball's light and its shadows, lamps and windows, and what
 // each kind of surface makes of them
 
-import type { Scope } from '@typegpu/kit';
-import { shading } from '@typegpu/kit';
+import { cameras, shading, type Scope } from '@typegpu/kit';
 import { perlin3d } from '@typegpu/noise';
 import { d, std } from 'typegpu';
 import { KIND } from './builder.ts';
@@ -50,6 +49,24 @@ const CRATERS = [
   [-0.84, 0.46, 0.09],
 ] as const;
 
+/** The moon's dark seas, in the same terms. */
+const SEAS = [
+  [-0.3, 0.42, 0.42],
+  [-0.62, -0.1, 0.36],
+  [0.34, -0.2, 0.34],
+  [0.1, 0.78, 0.28],
+  [-0.94, 0.3, 0.3],
+] as const;
+
+/** Whether a small light is on: each at its own moment after night's wave, off after day's. */
+const lit = (seed: number, night: number, since: number, day: number) => {
+  'use gpu';
+  const on = std.step(0.12 + seed * LIGHTING_UP, since);
+  // Out as fast as the wave, and a few early ones on at dusk
+  const early = std.step(day, 0.66 - seed * 0.9);
+  return std.max(std.select(d.f32(0), on, night > 0.5), early * (1 - night));
+};
+
 export type Paint = ReturnType<typeof createPaint>;
 
 export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[]) {
@@ -58,34 +75,29 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
     d.arrayOf(d.struct({ at: d.vec3f, reach: d.f32, seed: d.f32, power: d.f32 }), glows.length),
     glows.map(({ at, ...rest }) => ({ at: d.vec3f(...at), ...rest })),
   );
-  const craters = root.createUniform(
-    d.arrayOf(d.vec4f, CRATERS.length),
-    CRATERS.map(([x, y, r]) => d.vec4f(x, y, -Math.sqrt(Math.max(0, 1 - x * x - y * y)), r)),
-  );
-
-  /** Whether a small light is on: each at its own moment after night's wave, off after day's. */
-  const lit = (seed: number, night: number, since: number) => {
-    'use gpu';
-    const on = std.step(0.12 + seed * LIGHTING_UP, since);
-    // Out as fast as the wave, and a few early ones on at dusk
-    const early = std.step(state.$.day, 0.62 - seed * 1.1);
-    return std.max(std.select(d.f32(0), on, night > 0.5), early * (1 - night));
-  };
+  const onMoon = (spots: readonly (readonly [number, number, number])[]) =>
+    root.createUniform(
+      d.arrayOf(d.vec4f, spots.length),
+      spots.map(([x, y, r]) => d.vec4f(x, y, -Math.sqrt(Math.max(0, 1 - x * x - y * y)), r)),
+    );
+  const craters = onMoon(CRATERS);
+  const seas = onMoon(SEAS);
 
   /** Light on a surface from the lamps and windows around it. */
-  const lamplight = (world: d.v3f, normal: d.v3f, night: number, since: number) => {
+  const lamplight = (spot: d.Infer<typeof Spot>, day: number) => {
     'use gpu';
     let sum = d.f32(0);
     for (let i = 0; i < glows.length; i++) {
       const lamp = lamps.$[i];
-      const to = lamp.at - world;
+      const to = lamp.at - spot.world;
       const far = std.length(to);
       if (far > lamp.reach * 1.6) {
         continue;
       }
       const share = std.saturate(1 - far / (lamp.reach * 1.6));
-      const facing = std.saturate(std.dot(normal, to / far) * 0.75 + 0.25);
-      sum += share * share * facing * lamp.power * 2.1 * lit(lamp.seed, night, since);
+      const facing = std.saturate(std.dot(spot.normal, to / far) * 0.75 + 0.25);
+      sum +=
+        share * share * facing * lamp.power * 2.1 * lit(lamp.seed, spot.night, spot.since, day);
     }
     return sum;
   };
@@ -93,8 +105,11 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
   /** The moon's face: pale, with dark seas and craters lit from the upper left. */
   const moon = (local: d.v3f, normal: d.v3f) => {
     'use gpu';
-    const seas = std.smoothstep(0.02, 0.3, perlin3d.sample(local * 1.9 + 4.2) + 0.1);
-    let shade = 0.94 - seas * 0.3;
+    let shade = d.f32(0.97);
+    for (let i = 0; i < SEAS.length; i++) {
+      const sea = seas.$[i];
+      shade -= 0.22 * std.smoothstep(1, 0.35, std.length(local - sea.xyz) / sea.w);
+    }
     for (let i = 0; i < CRATERS.length; i++) {
       const crater = craters.$[i];
       const away = local - crater.xyz;
@@ -165,12 +180,15 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
     const waiting = std.mix(0.42, 1, state.$.held);
     const day = std.mix(
       std.max(state.$.day, waiting),
-      std.min(state.$.day, 0.5 * (1 - state.$.held)),
+      std.min(state.$.day, 0.4 * (1 - state.$.held)),
       night,
     );
 
     if (kind === KIND.sky) {
-      const up = std.saturate((world.y + 6) / 62);
+      // Its height over the horizon, in radians, and the share of a picture's sky that is
+      const eye = cameras.current.$.position;
+      const away = world - eye;
+      const up = std.saturate((std.atan2(away.y, std.length(away.xz)) + 0.26) / 0.5);
       // Blank paper by day, a graded glow at dusk, blank ink by night
       const glow = std.saturate(day * 2.9 - up * (2.6 - day * 2) - 0.1);
       const late = std.saturate(0.16 - up * 0.9);
@@ -182,16 +200,22 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
     if (kind === KIND.knob) {
       return ball(spot);
     }
+    if (kind === KIND.figure) {
+      return d.f32(0);
+    }
+    if (kind === KIND.trim) {
+      return std.select(d.f32(0), d.f32(1), night > 0.5);
+    }
     if (kind === KIND.letter) {
       // Ink by day, and a sign that comes on letter by letter
       const on = std.step(0.1 + spot.seed * 0.9, spot.since);
       return std.select(1 - on, on, night > 0.5);
     }
     if (kind === KIND.window) {
-      return std.max(lit(spot.seed, night, spot.since), 0.03);
+      return std.max(lit(spot.seed, night, spot.since, day), 0.03);
     }
     if (kind === KIND.lamp) {
-      return std.max(lit(spot.seed * 0.5, night, spot.since), 0.72 * day);
+      return std.max(lit(spot.seed * 0.5, night, spot.since, day), 0.72 * day);
     }
 
     const soft = std.select(d.f32(0.04), d.f32(0.3), kind === KIND.leaf || kind === KIND.cloud);
@@ -199,12 +223,12 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
     const near = std.select(state.$.held, d.f32(0), kind === KIND.body);
     const light = ballLight(world, spot.normal, soft, night, near);
     const open = spot.normal.y * 0.5 + 0.5;
-    const small = lamplight(world, spot.normal, night, spot.since);
+    const small = lamplight(spot, day);
 
     if (kind === KIND.track) {
       const sun = std.smoothstep(-0.35, 0.75, state.$.shine.z);
       const halo = std.exp(-std.max(0, std.length(world.xy - state.$.ball.xy) - BALL) * 0.42);
-      const dark = std.mix(0.12, 0.02, night) + halo * 0.62 * (1 - sun);
+      const dark = std.mix(0.03, 0.02, night) + halo * 0.62 * (1 - sun);
       return std.mix(dark, rays(world), sun);
     }
 
@@ -215,7 +239,7 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
     const standing = std.select(d.f32(1), d.f32(0), kind === KIND.land);
     const airy = std.mix(
       0.94,
-      std.mix(0.1, 0.46 + 0.22 * open, standing),
+      std.mix(0.08, 0.66 + 0.16 * open, standing),
       std.max(before, standing),
     );
     const ambient = std.mix(0.03, airy, day) * std.mix(1, 0.3, night);
@@ -241,7 +265,7 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
       own *= 0.92;
     }
     const value = own * lighting;
-    return std.saturate((value - 0.05) * 1.12);
+    return std.saturate((value - 0.09) * 1.17);
   };
 
   return { tone };

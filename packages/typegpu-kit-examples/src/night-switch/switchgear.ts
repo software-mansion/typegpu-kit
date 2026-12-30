@@ -43,19 +43,21 @@ function outline(radius: number, round = 28) {
   return points;
 }
 
+/** Points of a quarter turn of the pill's profile round `r` and `z`, with their normals. */
+const arc = (steps: number, from: number, to: number, r: number, z: number, size: number) =>
+  Array.from({ length: steps + 1 }, (_, i) => {
+    const angle = from + ((to - from) * i) / steps;
+    return {
+      r: r + Math.cos(angle) * size,
+      z: z + Math.sin(angle) * size,
+      n: [Math.cos(angle), Math.sin(angle)] as V2,
+    };
+  });
+
 function pill({ use, corner }: Builder) {
   use({ kind: KIND.body, tone: 0.95, move: MOVE.shake, pivot: [0, 0], seed: 0, lift: 0 });
   const bevel = 0.7;
   const lip = 0.35;
-  const arc = (steps: number, from: number, to: number, r: number, z: number, size: number) =>
-    Array.from({ length: steps + 1 }, (_, i) => {
-      const angle = from + ((to - from) * i) / steps;
-      return {
-        r: r + Math.cos(angle) * size,
-        z: z + Math.sin(angle) * size,
-        n: [Math.cos(angle), Math.sin(angle)] as V2,
-      };
-    });
   const quarter = Math.PI / 2;
   // From the back, over the rim, down into the track
   const profile = [
@@ -79,7 +81,8 @@ function pill({ use, corner }: Builder) {
           ring.z,
         ];
         const normal = unit([point.out[0] * ring.n[0], point.out[1] * ring.n[0], ring.n[1]]);
-        corner(position, normal, [point.along, v]);
+        // Outlined along its back edge, where it meets the sky
+        corner(position, normal, [point.along, v], [v, 50, 100, 100]);
       };
       const [p, q] = [shape[i]!, shape[i + 1]!];
       put(p, a, across);
@@ -164,7 +167,7 @@ function lettering(build: Builder, words: string, y: number, z: number, unitSize
   const { use, quad } = build;
   const stroke = 1.25;
   const gap = 2.3;
-  const deep = 0.55;
+  const deep = 0.22;
   const total = [...words].reduce((sum, letter) => sum + wide(letter) + gap, -gap);
   let left = -total / 2;
   [...words].forEach((letter, index) => {
@@ -184,7 +187,6 @@ function lettering(build: Builder, words: string, y: number, z: number, unitSize
       quad([p(a, -half, deep), p(b, -half, deep), p(b, half, deep), p(a, half, deep)], {
         outlined: false,
       });
-      use({ kind: KIND.solid, tone: 0.8 });
       quad([p(a, half, deep), p(b, half, deep), p(b, half, 0), p(a, half, 0)], { outlined: false });
       quad([p(b, -half, deep), p(a, -half, deep), p(a, -half, 0), p(b, -half, 0)], {
         outlined: false,
@@ -195,7 +197,6 @@ function lettering(build: Builder, words: string, y: number, z: number, unitSize
       quad([p(a, -half, deep), p(a, half, deep), p(a, half, 0), p(a, -half, 0)], {
         outlined: false,
       });
-      use({ kind: KIND.letter, tone: 1 });
     }
     left += wide(letter) + gap;
   });
@@ -203,7 +204,7 @@ function lettering(build: Builder, words: string, y: number, z: number, unitSize
 
 function plinth(build: Builder) {
   const { use, box } = build;
-  use({ kind: KIND.wall, tone: 1.45, move: MOVE.still, pivot: [0, 0], lift: 0, seed: 0.3 });
+  use({ kind: KIND.wall, tone: 1.2, move: MOVE.still, pivot: [0, 0], lift: 0, seed: 0.3 });
   const deep = PLINTH_FRONT * 2 - 1;
   box([0, -1, 0], [27.4, 1.35, deep + 2.4]);
   box([0, 0.35, 0], [25.6, PLINTH - 0.7, deep]);

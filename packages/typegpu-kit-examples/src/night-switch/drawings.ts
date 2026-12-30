@@ -43,7 +43,7 @@ export function createDrawings(root: Scope, { solids, others, motion, paint, dit
     if (face.w > 0) {
       const inside = std.min(face.xy, face.zw - face.xy) / std.max(slope, d.vec2f(1e-5));
       // Faces a few pixels across would be nothing but outline
-      const small = std.min(face.z / slope.x, face.w / slope.y);
+      const small = std.min(face.z / std.max(slope.x, 1e-5), face.w / std.max(slope.y, 1e-5));
       return (
         std.saturate(line.$ - std.min(inside.x, inside.y) + 0.5) * std.saturate(small / 5 - 0.6)
       );
@@ -82,7 +82,8 @@ export function createDrawings(root: Scope, { solids, others, motion, paint, dit
     );
 
     // By day dots are ink on paper, by night paper on ink
-    const night = wave.night > 0.5;
+    // The ball keeps its ink dots, which draw craters better
+    const night = wave.night > 0.5 && vertex.kind !== KIND.knob;
     const coverage = std.select(1 - tone, tone, night);
     const dotted = dither.dots(coverage, vertex.uv, across, down, vertex.position.xy);
     let paper = std.select(1 - dotted, dotted, night);
@@ -93,9 +94,10 @@ export function createDrawings(root: Scope, { solids, others, motion, paint, dit
       vertex.kind === KIND.leaf ||
       vertex.kind === KIND.cloud ||
       vertex.kind === KIND.knob ||
+      vertex.kind === KIND.figure ||
       vertex.kind === KIND.body
     ) {
-      edge = std.saturate(line.$ * 1.6 - facing / std.max(turning, 1e-4) + 0.5);
+      edge = std.max(edge, std.saturate(line.$ * 1.6 - facing / std.max(turning, 1e-4) + 0.5));
     }
     paper = std.mix(paper, std.select(d.f32(0), d.f32(1), night), edge);
 
