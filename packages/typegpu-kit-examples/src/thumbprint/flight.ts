@@ -19,8 +19,8 @@ const LOCK = { at: [0, -0.95], yaw: 0, pitch: 1.5707 } as const;
 const SCREEN = { height: 14.6, width: 8.6 };
 /** The flight, by seconds since the press. */
 const FLIGHT: readonly (Shot & { readonly time: number })[] = [
-  { time: 2.05, at: [0.35, 2.55], distance: 2.35, yaw: 0.62, pitch: 0.4 },
-  { time: 3.6, at: [-0.3, 1.25], distance: 3, yaw: 0.1, pitch: 0.56 },
+  { time: 2.05, at: [0.35, 2.55], distance: 2.35, yaw: 0.55, pitch: 0.32 },
+  { time: 3.4, at: [-0.2, 1.35], distance: 2.9, yaw: 0.12, pitch: 0.45 },
   { time: 5.2, at: [0, 0.2], distance: 3.5, yaw: -0.3, pitch: 0.72 },
   { time: 7.5, at: [0, -0.3], distance: 3.1, yaw: -0.5, pitch: 0.66 },
   { time: 14, at: [0, -0.35], distance: 3.4, yaw: -1.2, pitch: 0.62 },
@@ -37,18 +37,21 @@ const smoother = (x: number) => {
 };
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
-/** Joins four numbers a second apart in a curve that passes through them. */
-const through = (a: number, b: number, c: number, e: number, t: number) =>
-  b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - e + t * (3 * (b - c) + e - a)));
-
+/** The flight at `time`: a curve through its shots that keeps its speed as it passes one. */
 function flown(time: number): Shot {
   let i = 0;
   while (i < FLIGHT.length - 2 && time > FLIGHT[i + 1]!.time) i++;
   const pick = (k: number) => FLIGHT[Math.min(FLIGHT.length - 1, Math.max(0, k))]!;
-  const shots = [pick(i - 1), pick(i), pick(i + 1), pick(i + 2)] as const;
-  const t = clamp((time - shots[1].time) / (shots[2].time - shots[1].time));
-  const join = (of: (shot: Shot) => number) =>
-    through(of(shots[0]), of(shots[1]), of(shots[2]), of(shots[3]), t);
+  const [a, b, c, e] = [pick(i - 1), pick(i), pick(i + 1), pick(i + 2)] as const;
+  const takes = c.time - b.time;
+  const t = clamp((time - b.time) / takes);
+  const join = (of: (shot: Shot) => number) => {
+    const [from, to] = [of(b), of(c)];
+    const leaves = ((to - of(a)) / (c.time - a.time)) * takes;
+    const comes = ((of(e) - from) / (e.time - b.time)) * takes;
+    const rest = 3 * (to - from) - 2 * leaves - comes;
+    return from + t * (leaves + t * (rest + t * (2 * (from - to) + leaves + comes)));
+  };
   return {
     at: [join((s) => s.at[0]), join((s) => s.at[1])],
     distance: join((s) => s.distance),
@@ -59,17 +62,23 @@ function flown(time: number): Shot {
 
 export const DIVE = 2.05;
 /** Seconds from the unlock until the climb starts, and that it takes. */
-export const CLIMB = { after: 2.7, takes: 2.5 };
+export const CLIMB = { after: 2.5, takes: 3.75 };
+
+/** How far down the view still is `time` seconds into the climb: it stops over the core halfway. */
+export const climb = (time: number) =>
+  1 - 0.42 * smooth(time / 1.6) - 0.58 * smooth((time - 1.95) / (CLIMB.takes - 1.95));
 
 /**
  * Writes the view `time` seconds into the flight, `dive` of the way down from the lock screen,
- * drawn `watched` of the way to the dam, with `lean` following the finger.
+ * drawn `watched` of the way to the dam, with `lean` following the finger. The way `home` stops
+ * straight above the core.
  */
 export function fly(
   pose: cameras.Orbit,
   time: number,
   dive: number,
   watched: number,
+  home: boolean,
   aspect: number,
   lean: readonly [number, number],
 ) {
@@ -85,15 +94,21 @@ export function fly(
   const fov = 0.62;
   const wide = Math.max(SCREEN.height, SCREEN.width / aspect);
   const lock = wide / 2 / Math.tan(fov / 2);
-  // Narrow windows stand further back, to keep the canyons in view
-  const near = shot.distance * Math.max(1, 1.05 / Math.sqrt(aspect));
+  // Narrow windows stand further back and higher, to keep the canyons and the lighthouse in view
+  const back = Math.max(1, 1.05 / Math.sqrt(aspect));
+  const near = shot.distance * back;
   // The view turns towards the land before it falls, and falls evenly at every height
   pose.distance = Math.exp(lerp(Math.log(lock), Math.log(near), down));
-  const tip = smooth((dive - 0.15) / 0.85);
-  pose.pitch = lerp(LOCK.pitch, shot.pitch + lean[1] * 0.12, tip);
-  pose.yaw = lerp(LOCK.yaw, shot.yaw - lean[0] * 0.25, tip);
+  const level = home ? 0.56 : 0.15;
+  const tip = smooth((dive - level) / (1 - level));
+  pose.pitch = lerp(
+    LOCK.pitch,
+    shot.pitch + (back - 1) * 0.3 * (1 - watched) + lean[1] * 0.12,
+    tip,
+  );
+  pose.yaw = lerp(LOCK.yaw, shot.yaw / back ** 2 - lean[0] * 0.25, tip);
   // The target arrives early, so the fall ends where the eye already is
-  const aim = 1 - (1 - down) * (pose.distance / lock) ** 0.25;
+  const aim = 1 - (1 - down) * (pose.distance / lock) ** (home ? 1.6 : 0.25);
   pose.target[0] = lerp(LOCK.at[0], shot.at[0], aim);
   pose.target[1] = lerp(-0.12, CLOSE.height, watched) * tip;
   pose.target[2] = lerp(LOCK.at[1], shot.at[1], aim);

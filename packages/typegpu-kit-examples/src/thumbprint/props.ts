@@ -4,7 +4,7 @@ import { cameras, passes } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { type Cast, CAST, CASTED, firsts, LAMPS, names, Prop } from './cast.ts';
 import type { DayLight } from './day.ts';
-import { cornerOf } from './grid.ts';
+import { CORE, cornerOf } from './grid.ts';
 import { buildModels, Corner, LANTERN, STUFF } from './models.ts';
 import type { LandSurface } from './surface.ts';
 import { LAMP } from './terrain.ts';
@@ -71,8 +71,6 @@ export function createProps(
       const corner = Corner(corners.$[vertex]);
       const prop = Prop(seen.$[instance]);
       const foot = footOf(prop);
-      // Seen from high up at night, the lamps draw the glyph alone
-      foot.w *= std.smoothstep(0.55, 0.15, day.uniform.$.kindled);
       const stuff = d.u32(corner.place.w);
       let spot = corner.place.xyz * foot.w;
       let normal = d.vec3f(corner.normal.xyz);
@@ -115,7 +113,7 @@ export function createProps(
       const facing = std.saturate(std.dot(normal, its.sun) * 0.85 + 0.15);
       const sky = std.mix(its.horizon, its.zenith, 0.5 + 0.5 * normal.y) * (0.45 + 0.35 * normal.y);
       const lamp = LAMP * (its.night * day.lit(body.foot) * 0.2);
-      const beam = d.vec3f(1, 0.86, 0.6) * (day.beamAt(body.foot) * 1.2);
+      const beam = d.vec3f(1, 0.72, 0.4) * (day.beamAt(body.foot) * 1.2);
       const lit = its.sunColor * (facing * std.max(light.x, 0.12)) + sky + lamp + beam;
       return d.vec4f(body.color * lit + LAMP * body.glow, 1);
     },
@@ -224,7 +222,7 @@ export function createProps(
       return Card({
         position: cameras.toClip(world),
         uv,
-        light: day.uniform.$.beam * (1 - day.uniform.$.kindled),
+        light: day.uniform.$.beam * (1 - day.kindled(CORE)),
       });
     },
     pixelOf: ({ uv, light }) => {
@@ -233,7 +231,7 @@ export function createProps(
       // The card is as wide as the beam's far end, and the beam narrows to the lantern in it
       const across = std.exp(-((uv.x / (0.012 + far * 0.36)) ** 2));
       const fade = (1 - far) ** 1.5 * across * (0.1 / (0.06 + far));
-      return d.vec4f(d.vec3f(1, 0.66, 0.3) * (fade * light * 0.36), 0);
+      return d.vec4f(d.vec3f(1, 0.66, 0.3) * (fade * light * 0.6), 0);
     },
     blend: {
       color: { srcFactor: 'one', dstFactor: 'one' },

@@ -51,7 +51,8 @@ export function createSound() {
   };
 
   const strike = (frequency: number, after: number, loud: number, long: number) => {
-    if (!context || !out) return;
+    // Notes for a clock that stands still would all sound once it runs
+    if (!context || !out || context.state !== 'running') return;
     const at = context.currentTime + after;
     for (const [ratio, share] of [
       [1, 1],
@@ -74,12 +75,23 @@ export function createSound() {
     press() {
       try {
         open();
-        void context?.resume().catch(() => undefined);
+        void context?.resume().then(
+          () => strike(196, 0, 0.12, 0.35),
+          () => undefined,
+        );
       } catch {
         // The country does without its sound
         context = undefined;
       }
-      strike(196, 0, 0.12, 0.35);
+    },
+    /** Browsers count a lifted finger as a press where they do not count one that goes down. */
+    release() {
+      void context?.resume().catch(() => undefined);
+    },
+    /** The dam gives way. */
+    burst() {
+      strike(41, 0, 0.5, 1.1);
+      strike(58, 0.05, 0.25, 0.7);
     },
     unlock() {
       [392, 523.25, 659.25, 783.99].forEach((note, i) => strike(note, i * 0.11, 0.13, 2.6));

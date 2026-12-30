@@ -1,6 +1,6 @@
 // What the finger does to the lock screen, in time: numbers only, so it runs without a GPU
 
-import { clamp, CLIMB, DIVE, lerp, smooth } from './flight.ts';
+import { clamp, climb, CLIMB, DIVE, lerp, smooth } from './flight.ts';
 
 /** Minutes past midnight of daybreak, of the flood at its height and of the unlock. */
 const DAWN = 5 * 60 + 41;
@@ -10,13 +10,20 @@ const NIGHT = 21 * 60 + 7;
 const WAIT = { first: 0.5, next: 1, after: 3.5 };
 /** Seconds that a new print takes to grow, and that the unlocked screen stays. */
 const GROW = 0.55;
-const HOME = 1.6;
+const HOME = 1.5;
 /** Seconds the view takes to climb out after a finger lifts, or to the next print if it presses. */
 const CLIMBS = { lifted: 1.7, pressed: 0.75 };
 /** Seconds the clock takes to run through the night. */
 const ROLL = 0.7;
-/** World units a second that a new print, the land after it, and the unlock's light spread. */
-const SPREAD = { print: 22, land: 7.5, home: 5 };
+/** World units a second that a new print and the land after it spread. */
+const SPREAD = { print: 22, land: 7.5 };
+/** Seconds of flood that a press waits for the gate. */
+const GATE = 0.3;
+/**
+ * The unlock's light, in seconds of the climb and world units: it turns the core into its glyph
+ * while the view comes over it, waits for the padlock to open, then runs out over the print.
+ */
+const WAVE = { core: 1.5, gathers: [0.5, 1.4], opens: 1.75, sets: 2.1, speed: 5.4, hurried: 14 };
 
 type Phase = 'locked' | 'held' | 'open' | 'released' | 'home';
 
@@ -32,8 +39,12 @@ export function createStory() {
   let held = 0;
   let dive = 0;
   let hour = 0;
-  let from = 0;
+  /** Seconds since this print was unlocked, how far its light has run, and the padlock's opening. */
+  let after = 0;
+  let wave = 0;
+  let opened = 0;
   let pressed = false;
+  let down = false;
   /** Whether the last print let its water go. */
   let spilt = false;
   /** Whether the finger waits for the next print while the view leaves this one. */
@@ -53,6 +64,8 @@ export function createStory() {
     hour = 0;
     spilt = false;
     spent = false;
+    after = wave = opened = 0;
+    hint = 'Hold to unlock';
     pressed = true;
   };
 
@@ -91,22 +104,28 @@ export function createStory() {
       return held * SPREAD.print;
     },
     get front() {
-      return phase === 'home' ? since * SPREAD.home : Math.max(0, held - 0.12) * SPREAD.land;
+      return Math.max(0, held - 0.12) * SPREAD.land;
     },
     /** How high the land stands: it sinks back into the glass at the end of the climb. */
     get relief() {
-      return phase === 'held' || (phase === 'released' && dive > 0.4 && !spent)
-        ? 1
-        : smooth((dive - 0.03) / 0.36);
+      if (phase === 'locked' || phase === 'home') return 0;
+      return phase === 'released' && !spent ? smooth((dive - 0.03) / 0.36) : 1;
     },
     /** The ring of light a press sends out. */
     get pulse() {
-      if (phase === 'home') return Math.exp(-since * 1.1);
       return phase === 'held' ? Math.exp(-held * 2.2) : 0;
+    },
+    /** How far from the core the unlock's light has turned the land into the glyph. */
+    get wave() {
+      return wave;
+    },
+    /** How bright the light runs. */
+    get surge() {
+      return smooth((wave - WAVE.core) / 0.8) * Math.exp(-Math.max(0, wave - 8) * 0.35);
     },
     /** How far the padlock has opened. */
     get opened() {
-      return phase === 'home' ? smooth((since - 0.25) / 0.3) : 0;
+      return smooth(opened);
     },
     /** Whether nothing on the country moves: the glyph shows alone. */
     get still() {
@@ -114,17 +133,17 @@ export function createStory() {
     },
     /** Whether the glyph's valleys glow, whatever water is left in them. */
     get filled() {
-      return phase === 'open' || phase === 'home' || (phase === 'locked' && !spilt);
+      return (spent && phase !== 'held') || (phase === 'locked' && !spilt);
     },
     /** Seconds since the last ring filled, or 0. */
     get unlocked() {
-      return phase === 'open' || phase === 'home' ? since + from : 0;
+      return after;
     },
     get flooding() {
-      return phase === 'open' || (phase === 'held' && held > 0.7);
+      return phase === 'open' || (phase === 'held' && held > GATE);
     },
     get draining() {
-      return phase === 'released' || (phase === 'locked' && spilt);
+      return (phase === 'released' && !spent) || (phase === 'locked' && spilt);
     },
     /** Whether a new press began since the last call. */
     takePress() {
@@ -138,6 +157,7 @@ export function createStory() {
      */
     press() {
       idle = false;
+      down = true;
       if (phase === 'held') return;
       if (phase === 'open') {
         turn('released');
@@ -148,7 +168,7 @@ export function createStory() {
     },
     release() {
       wait = WAIT.after;
-      again = false;
+      again = down = false;
       if (phase !== 'held') return;
       turn('released');
       spilt = true;
@@ -158,14 +178,14 @@ export function createStory() {
       if (phase !== 'held') return;
       spent = true;
       turn('open');
-      from = 0;
     },
     update(dt: number) {
       since += dt;
+      if (spent) after += dt;
       if (phase === 'locked') {
         dive = 0;
         if (since > wait) {
-          idle = true;
+          idle = !down;
           wait = WAIT.next;
           begin();
         }
@@ -181,25 +201,39 @@ export function createStory() {
       } else if (phase === 'open') {
         hour = Math.min(2, hour + dt * 0.85);
         held += dt;
-        dive = 1 - clamp((since - CLIMB.after) / CLIMB.takes);
+        const rising = since - CLIMB.after;
+        dive = climb(rising);
+        const [starts, ends] = WAVE.gathers;
+        opened = clamp((rising - WAVE.opens) / 0.32);
+        wave =
+          WAVE.core * smooth((rising - starts!) / (ends! - starts!)) +
+          Math.max(0, rising - WAVE.sets) * WAVE.speed;
         minutes = NIGHT;
         hint = 'Welcome home';
-        if (dive === 0) {
-          from = since;
-          turn('home');
-        }
+        if (rising > CLIMB.takes) turn('home');
       } else if (phase === 'released') {
         if (again) dive = Math.max(0, dive - dt / CLIMBS.pressed);
         else if (since > 0.35) dive = Math.max(0, dive - dt / CLIMBS.lifted);
-        minutes = lerp(DAWN, NOON, smooth(held / 4));
-        hint = held > 0.5 ? 'Hold a little longer' : 'Press and hold';
+        if (spent) {
+          wave += dt * WAVE.hurried;
+          opened = Math.min(1, opened + dt * 3);
+          hour = Math.min(2, hour + dt * 0.85);
+        } else {
+          minutes = lerp(DAWN, NOON, smooth(held / 4));
+          hint = held > 0.5 ? 'Hold a little longer' : 'Press and hold';
+        }
         if (dive === 0) {
           if (again) begin();
+          else if (spent) turn('home');
           else turn('locked');
         }
-      } else if (since > HOME) {
-        minutes = lerp(NIGHT, DAWN + 24 * 60, smooth((since - HOME) / ROLL));
+      } else {
+        wave += dt * WAVE.speed;
+        if (since > HOME) opened = 1 - clamp((since - HOME) / 0.4);
+        if (since > HOME) minutes = lerp(NIGHT, DAWN + 24 * 60, smooth((since - HOME) / ROLL));
         if (since > HOME + ROLL) {
+          spent = false;
+          opened = 0;
           minutes = DAWN;
           hint = 'Hold to unlock';
           if (idle) wait = WAIT.next;

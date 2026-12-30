@@ -5,7 +5,7 @@ import { randf } from '@typegpu/noise';
 import { d, std } from 'typegpu';
 import type { DayLight } from './day.ts';
 import type { Grain } from './grain.ts';
-import { cornerOf, CORE, SIZE } from './grid.ts';
+import { cornerOf, CORE, insideOval, SIZE } from './grid.ts';
 
 const CLOUDS = 15;
 const PUFFS = 9;
@@ -15,7 +15,8 @@ const HEIGHT = d.vec2f(2.7, 5.5);
 const Puff = d.struct({ position: d.vec4f, uv: d.vec2f, at: d.vec2f, alpha: d.f32 });
 
 export function createClouds({ day, grain }: { day: DayLight; grain: Grain }) {
-  return passes.drawing({
+  let shown = true;
+  const drawing = passes.drawing({
     label: 'clouds',
     Vertex: Puff,
     at: (vertex, instance) => {
@@ -23,19 +24,20 @@ export function createClouds({ day, grain }: { day: DayLight; grain: Grain }) {
       const its = day.uniform.$;
       const cloud = d.f32(d.u32(instance / PUFFS));
       randf.seed2(d.vec2f(cloud, 3.7));
-      let middle = (d.vec2f(randf.sample(), randf.sample()) - 0.5) * SIZE * 1.25;
+      const wide = SIZE * 1.25;
+      const drift = d.vec2f(0.12, 0.04) * its.time;
+      const start = d.vec2f(randf.sample(), randf.sample()) + drift / wide;
+      let middle = (std.fract(start) - 0.5) * wide;
       // None hides the lighthouse on the way down
       const away = middle - CORE;
-      const clear = std.max(3.6, std.length(away));
-      middle = CORE + std.normalize(away) * clear;
+      const clear = std.max(3.3, std.length(away));
+      middle = CORE + std.normalize(away + 1e-4) * clear;
       const height = std.mix(HEIGHT.x, HEIGHT.y, randf.sample());
-      const drift = d.vec2f(0.12, 0.04) * its.time;
       const large = 0.3 + randf.sample() * 0.4;
       randf.seed2(d.vec2f(d.f32(instance), 9.1));
       const off = (d.vec2f(randf.sample(), randf.sample()) - 0.5) * d.vec2f(2.6, 1.3) * large;
       const size = large * (0.45 + randf.sample() * 0.5);
-      const wide = SIZE * 1.25;
-      const p = (std.fract((middle + drift) / wide + 0.5) - 0.5) * wide + off;
+      const p = middle + off;
       const at = d.vec3f(p.x, height + randf.sample() * 0.1, p.y);
       const uv = cornerOf(vertex);
       // The cards lie flat like the land, so they pass as the eye tips
@@ -44,7 +46,7 @@ export function createClouds({ day, grain }: { day: DayLight; grain: Grain }) {
       const alpha =
         day.risen(p) *
         (1 - its.night) *
-        (1 - its.kindled) *
+        std.smoothstep(0.3, 1, insideOval(middle)) *
         std.smoothstep(2.2, 5.5, near) *
         std.smoothstep(HEIGHT.x + 0.1, HEIGHT.y, cameras.current.$.position.y);
       return Puff({ position: cameras.toClip(world), uv, at: p + uv * size, alpha });
@@ -55,15 +57,24 @@ export function createClouds({ day, grain }: { day: DayLight; grain: Grain }) {
       const p = at * 0.8;
       const lumps = grain.at(p, 2.2, std.dpdx(p), std.dpdy(p));
       const body = std.smoothstep(1, 0.1, std.length(uv) + lumps.x * 0.4 + lumps.y * 0.03);
-      const shown = body * alpha * 0.7;
+      const cover = body * alpha * 0.7;
       const color = its.sunColor * 0.34 + its.zenith * 0.6 + its.horizon * 0.35;
-      return d.vec4f(color * (0.9 + lumps.x * 0.25) * shown, shown);
+      return d.vec4f(color * (0.9 + lumps.x * 0.25) * cover, cover);
     },
     blend: {
       color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
       alpha: { srcFactor: 'zero', dstFactor: 'one' },
     },
     depthStencil: { depthWriteEnabled: false, depthCompare: 'less-equal' },
-    draw: (pass) => pass.draw(6, CLOUDS * PUFFS),
+    draw: (pass) => {
+      if (shown) pass.draw(6, CLOUDS * PUFFS);
+    },
   });
+  return {
+    drawing,
+    /** Whether there is a country for them to float over. */
+    show(value: boolean) {
+      shown = value;
+    },
+  };
 }

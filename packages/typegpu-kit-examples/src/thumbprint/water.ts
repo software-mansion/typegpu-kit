@@ -36,8 +36,12 @@ const CREST = { height: 0.035, wander: 0.05, saddle: 0.24 };
 const NOTCH = { sides: d.vec2f(0.62, -0.75), half: 0.2, dip: 0.24 };
 /** The level the gate fills to, under the glass. */
 const GATE = -0.105;
-/** The dam that holds the last ring dry: its angle, half width in radians and dip. */
-export const DAM = { angle: Math.PI / 2 - 0.35, width: 0.2, dip: 0.13 };
+/**
+ * The dam that holds the last ring dry: its angle and half width in radians, the radii in ridge
+ * periods it is built between, and the blocks that fill a world unit up it and a radian along it.
+ */
+export const DAM = { angle: Math.PI / 2 - 0.35, half: 0.42, radii: d.vec2f(0.76, 1.6) };
+export const BLOCKS = { rows: 24, along: 11 };
 /** The radii, in ridge periods, that the lighthouse's rock falls away between. */
 const ROCK = d.vec2f(0.13, 0.34);
 /** How fast running water cuts a lip, once it runs faster than `from`. */
@@ -78,6 +82,19 @@ const across = (here: d.v2f, there: d.v2f, before: number) => {
   const slowed = pushed / (1 + (GRAVITY * HALF * ROUGHNESS * std.abs(pushed)) / rough);
   const most = (SHARE / (CELLS * HALF)) as number;
   return std.clamp(slowed, -there.y * most, here.y * most);
+};
+
+/** Whether the dam is built at a point, from 0 to 1. */
+export const builtAt = (p: d.v2f) => {
+  'use gpu';
+  const to = p - CORE;
+  const radius = std.length(to) / PERIOD;
+  const turn = std.atan2(to.y, to.x + 1e-4) - DAM.angle;
+  return (
+    std.smoothstep(DAM.half + 0.01, DAM.half - 0.01, std.abs(turn)) *
+    std.smoothstep(DAM.radii.x - 0.02, DAM.radii.x, radius) *
+    std.smoothstep(DAM.radii.y + 0.02, DAM.radii.y, radius)
+  );
 };
 
 /** How near a point lies to a stroke, 1 at the edge of its width. */
@@ -124,22 +141,17 @@ export function createWater(root: TgpuRoot, print: Print) {
       // The lighthouse's rock stands narrow, to leave the last ring room for its water
       const moat = std.smoothstep(ROCK.x, ROCK.y, radius) * std.smoothstep(0.62, 0.5, radius);
       const ridge = std.mix(std.textureLoad(print.ridges.$, gid.xy, 0).x, -1, std.max(river, moat));
-      const turn = std.atan2(to.y, to.x) - DAM.angle;
-      const dam =
-        std.exp(-((turn / DAM.width) ** 2)) *
-        std.smoothstep(0.7, 1, radius) *
-        std.smoothstep(1.75, 1.45, radius);
       const saddle =
         std.smoothstep(0.12, 0.4, perlin2d.sample(at * 1.05)) * std.smoothstep(1.7, 2.2, radius);
       // By turns to the left and the right, so the way in winds before the eye
       const side = std.select(NOTCH.sides.x, NOTCH.sides.y, std.fract(radius * 0.43) > 0.5);
       const off = (std.atan2(to.y, to.x) - Math.PI / 2 - side) * std.length(to);
       const notch = std.exp(-((off / NOTCH.half) ** 2)) * std.smoothstep(1.75, 2.1, radius);
-      const crest =
+      const wild =
         CREST.height +
         perlin2d.sample(at * 0.55 + 9) * CREST.wander -
-        std.max(saddle * CREST.saddle, notch * NOTCH.dip) -
-        dam * DAM.dip;
+        std.max(saddle * CREST.saddle, notch * NOTCH.dip);
+      const crest = std.mix(wild, CREST.height, builtAt(p));
       const cliff = std.smoothstep(-0.72, -0.26, ridge) * 0.5;
       const slope = std.saturate((ridge + 0.32) / 1.2) * 3;
       const terrace = (std.floor(slope) + std.smoothstep(0.5, 0.95, std.fract(slope))) / 3;
@@ -218,7 +230,8 @@ export function createWater(root: TgpuRoot, print: Print) {
           lip *
           HALF *
           std.step(0.004, depth) *
-          std.step(0, insideOval(p));
+          std.step(0, insideOval(p)) *
+          (1 - builtAt(p));
         cells.$[index] = d.vec2f(cell.x - worn, depth);
       }),
     });
@@ -228,17 +241,19 @@ export function createWater(root: TgpuRoot, print: Print) {
     compute: perCell(({ gid }) => {
       'use gpu';
       const p = pointOf(gid.xy);
-      const near = std.min(
-        nearTo(p, flow.$.stroke, flow.$.dig),
-        nearTo(p, flow.$.breach, flow.$.gap),
-      );
+      const near = nearTo(p, flow.$.stroke, flow.$.dig);
+      // The dam breaks block by block, and leaves steps
+      const course = std.fract(std.sin(std.floor(std.distance(p, CORE) * 14) * 12.9) * 43.7);
+      const torn = nearTo(p, flow.$.breach, flow.$.gap) + course * 0.22;
       const index = indexOf(gid.x, gid.y);
       const cell = d.vec2f(cells.$[index]);
       const islet = std.distance(p, CORE) / PERIOD;
-      if (near > 1 || insideOval(p) <= 0.05 || islet < 0.4) {
+      if (std.min(near, torn) > 1 || insideOval(p) <= 0.05 || islet < 0.4) {
         return;
       }
-      const cut = std.mix(floorAt(p), 0.1, std.smoothstep(0.55, 1, near));
+      const steps = std.floor(std.smoothstep(0.6, 1, torn) * 5) / 5;
+      const rise = std.min(std.smoothstep(0.55, 1, near), steps);
+      const cut = std.mix(floorAt(p), 0.1, rise);
       cells.$[index] = d.vec2f(std.min(cell.x, cut), cell.y);
     }),
   });

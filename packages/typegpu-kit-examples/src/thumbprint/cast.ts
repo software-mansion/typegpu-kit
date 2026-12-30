@@ -7,6 +7,7 @@ import { CORE, floorAt, insideOval, PERIOD, SIZE, uvOf } from './grid.ts';
 import type { Model } from './models.ts';
 import type { Print } from './print.ts';
 import type { LandSurface } from './surface.ts';
+import { builtAt } from './water.ts';
 
 /** How many of each, and how tall one unit of its model stands. */
 export const CAST = {
@@ -17,7 +18,7 @@ export const CAST = {
   boat: { count: 44, scale: 0.068 },
   lighthouse: { count: 1, scale: 0.2 },
 } as const satisfies Record<Model, { count: number; scale: number }>;
-export const LAMPS = 5200;
+export const LAMPS = 15000;
 export const names = Object.keys(CAST) as Model[];
 export const firsts = Object.fromEntries(
   names.map((name, i) => [name, names.slice(0, i).reduce((sum, n) => sum + CAST[n].count, 0)]),
@@ -70,7 +71,7 @@ export function createCast(
       const isBoat = i >= firsts.boat && i < firsts.lighthouse;
       if (isBoat) {
         const k = i - firsts.boat;
-        const x = ((d.f32(k) + 0.5) / CAST.boat.count - 0.5) * 3;
+        const x = ((d.f32(k) + randf.sample()) / CAST.boat.count - 0.5) * 3.6;
         const reach = 1 - (std.abs(x) / 3.35) ** 2.3;
         boats.$[k] = Boat({
           at: d.vec2f(x, 4.4 * std.pow(reach, 1 / 2.3) - 0.17 + randf.sample() * 0.05),
@@ -135,7 +136,8 @@ export function createCast(
         insideOval(p) > 0.12 &&
         shape.x - floorAt(p) > 0.24 &&
         slope < std.select(d.f32(0.95), 0.45, housed) &&
-        std.distance(p, CORE) > PERIOD * 0.5;
+        std.distance(p, CORE) > PERIOD * 0.5 &&
+        (i >= CASTED || builtAt(p) < 0.5);
       placed.$[i] = Prop({
         foot: d.vec4f(p.x, shape.x, p.y, scale * std.select(d.f32(0), d.f32(1), fits)),
         pose: d.vec4f(turn, 0, randf.sample(), 0),
@@ -168,19 +170,21 @@ export function createCast(
       const here = surface.shapeAt(boat.at);
       const depth = here.y - here.x;
       let pose = d.vec4f(placed.$[firsts.boat + i].pose);
+      const e = 0.07;
+      const right = surface.shapeAt(boat.at + d.vec2f(e, 0));
+      const left = surface.shapeAt(boat.at - d.vec2f(e, 0));
+      const down = surface.shapeAt(boat.at + d.vec2f(0, e));
+      const upper = surface.shapeAt(boat.at - d.vec2f(0, e));
+      const deeper = d.vec2f(
+        right.y - right.x - left.y + left.x,
+        down.y - down.x - upper.y + upper.x,
+      );
       if (depth > 0.02) {
         pose.w = 1;
-        const e = 0.07;
-        const right = surface.shapeAt(boat.at + d.vec2f(e, 0));
-        const left = surface.shapeAt(boat.at - d.vec2f(e, 0));
-        const down = surface.shapeAt(boat.at + d.vec2f(0, e));
-        const upper = surface.shapeAt(boat.at - d.vec2f(0, e));
-        const deeper = d.vec2f(
-          right.y - right.x - left.y + left.x,
-          down.y - down.x - upper.y + upper.x,
-        );
         const home =
-          std.normalize(CORE - boat.at) * std.smoothstep(0.3, 0.6, std.distance(CORE, boat.at));
+          std.normalize(CORE - boat.at) *
+          std.smoothstep(0.3, 0.6, std.distance(CORE, boat.at)) *
+          std.step(0.55, std.fract(d.f32(i) * 0.38));
         let apart = d.vec2f();
         for (let k = d.u32(0); k < CAST.boat.count; k++) {
           const to = boat.at - berths.$[k];
@@ -205,8 +209,9 @@ export function createCast(
         const swell = std.sin(day.uniform.$.time * 3 + d.f32(i) * 1.7) * 0.07;
         pose.y = std.mix(pose.y, std.clamp(speed * 0.22, 0, 0.3) + swell, 1 - std.exp(-pace.$ * 4));
       } else {
-        // Aground, she heels over on her side
-        boat.going = d.vec2f();
+        // Aground, she slides back to the water, or heels over on her side where there is none
+        boat.going = std.clamp(deeper * 8, d.vec2f(-0.6), d.vec2f(0.6));
+        boat.at += boat.going * pace.$;
         pose.y = std.mix(
           pose.y,
           0.75 * std.sign(std.sin(d.f32(i) * 2.4) + 0.01),

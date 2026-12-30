@@ -11,7 +11,7 @@ import { DAM } from './water.ts';
  * runs at `slow` of its pace while the eye is on it.
  */
 const BURST = {
-  soonest: 1.4,
+  soonest: 1.6,
   sure: 0.12,
   leaks: 0.5,
   depth: 0.1,
@@ -19,7 +19,7 @@ const BURST = {
   patience: 8.5,
   opens: 0.55,
   crack: 0.045,
-  width: 0.42,
+  width: 0.25,
   slow: 0.55,
 };
 /** Seconds the eye takes to come down to the dam, stays after the breach, and leaves. */
@@ -42,6 +42,10 @@ export function createDam() {
     reset() {
       strain = 0;
     },
+    /** Seconds since the dam gave way, below 0 before it. */
+    get broken() {
+      return strain - BURST.holds;
+    },
     /** The width of the breach while it opens, else 0. */
     get gap() {
       const open = (strain - BURST.holds) / BURST.opens;
@@ -56,6 +60,11 @@ export function createDam() {
     /** The share of the spray that rises: little at first, for the fall itself to show. */
     get spray() {
       return strain > 0 ? 0.12 + 0.6 * smooth((strain - BURST.holds - 0.45) / 0.8) : 0.7;
+    },
+    /** How far the breach throws the view about, in world units. */
+    get shake() {
+      const since = strain - BURST.holds;
+      return since > 0 && since < 1 ? 0.016 * Math.exp(-since * 6) : 0;
     },
     /** The flood's pace. */
     get pace() {

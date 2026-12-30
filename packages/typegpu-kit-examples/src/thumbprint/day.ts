@@ -25,8 +25,9 @@ export const Day = d.struct({
   /** The glow of the glyph, and of the ring that spreads from a press. */
   glyph: d.f32,
   pulse: d.f32,
-  /** How far the lamps have run together into the glyph's lines, seen from high up. */
-  kindled: d.f32,
+  /** How far from the core the unlock has turned the land back into the glyph, and how bright. */
+  wave: d.f32,
+  surge: d.f32,
   /** How far the glyph's valleys glow without water in them. */
   filled: d.f32,
   /** How far the padlock in the glyph's core has opened. */
@@ -66,8 +67,8 @@ const HOURS = [
   {
     at: 1.5,
     sun: [1.7, 0.55, 0.22],
-    zenith: [0.12, 0.14, 0.32],
-    horizon: [0.95, 0.42, 0.3],
+    zenith: [0.15, 0.13, 0.2],
+    horizon: [0.95, 0.44, 0.26],
     up: 9,
     turn: 236,
   },
@@ -106,11 +107,18 @@ export function lightAt(hour: number) {
 export function createDay(root: TgpuRoot) {
   const uniform = root.createUniform(Day);
 
+  /** How far the unlock's light has turned a point into the glyph. */
+  const kindled = (p: d.v2f) => {
+    'use gpu';
+    return std.smoothstep(0, 0.6, uniform.$.wave - std.distance(p, CORE));
+  };
+
   /** The share of the land's height that has risen at a point. */
   const risen = (p: d.v2f) => {
     'use gpu';
     const its = uniform.$;
-    return its.relief * std.smoothstep(0, 1.6, its.front - std.distance(p, its.touch));
+    const rise = std.smoothstep(0, 1.6, its.front - std.distance(p, its.touch));
+    return its.relief * rise * (1 - kindled(p));
   };
 
   /** How far the beam has turned past a point since it was lit, in radians. */
@@ -123,7 +131,18 @@ export function createDay(root: TgpuRoot) {
 
   return {
     uniform,
+    kindled,
     risen,
+    /** The rings of light that a press and the unlock send out, `width` wide. */
+    ringAt: (p: d.v2f, width: number) => {
+      'use gpu';
+      const its = uniform.$;
+      const pressed = (std.distance(p, its.touch) - its.front * 0.8) / width;
+      const unlocked = (std.distance(p, CORE) - its.wave + 0.5) / (width * 1.6);
+      return (
+        std.exp(-pressed * pressed) * its.pulse + std.exp(-unlocked * unlocked) * its.surge * 1.4
+      );
+    },
     /** How tall the land stands at a point, as a share of how it was cut. */
     tall: (p: d.v2f) => {
       'use gpu';

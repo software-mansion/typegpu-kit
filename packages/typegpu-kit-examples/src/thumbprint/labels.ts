@@ -12,7 +12,8 @@ const place = (z: number, alpha: number) => ({
 });
 
 export function createLabels(root: TgpuRoot, font: Font) {
-  const shown = root.createUniform(d.f32, 1);
+  /** The type's alpha, and the light that falls on it. */
+  const shown = root.createUniform(d.vec2f, d.vec2f(1, 0));
   const set = text.create(root, font, {
     capacity: 3,
     length: 24,
@@ -21,16 +22,16 @@ export function createLabels(root: TgpuRoot, font: Font) {
       'use gpu';
       // Large type is drawn thinner than the font, as lock screens like it
       const thin = std.select(d.f32(0), 0.045 * reach, label === CLOCK);
-      const alpha = std.saturate(distance + 0.5 - thin) * color.w * shown.$;
-      return d.vec4f(color.xyz * alpha, alpha);
+      const alpha = std.saturate(distance + 0.5 - thin) * color.w * shown.$.x;
+      return d.vec4f(color.xyz * (alpha * (1 + shown.$.y)), alpha);
     },
   });
   set.labels.write([place(-6.75, 1), place(-5.5, 0.62), place(5.28, 0.72)]);
   set.write(DATE, 'Thursday 4 June', { em: 0.42, tracking: 0.01 });
-  let [clock, hint, alpha] = ['', '', 1];
+  let [clock, hint, alpha, light] = ['', '', 1, 0];
   return {
     drawing: set.drawing,
-    write(next: { clock: string; hint: string; alpha: number }) {
+    write(next: { clock: string; hint: string; alpha: number; light: number }) {
       if (next.clock !== clock) {
         clock = next.clock;
         set.write(CLOCK, clock, { em: 1.9, tracking: -0.03 });
@@ -39,9 +40,9 @@ export function createLabels(root: TgpuRoot, font: Font) {
         hint = next.hint;
         set.write(HINT, hint, { em: 0.42, tracking: 0.01 });
       }
-      if (next.alpha !== alpha) {
-        alpha = next.alpha;
-        shown.write(alpha);
+      if (next.alpha !== alpha || next.light !== light) {
+        ({ alpha, light } = next);
+        shown.write(d.vec2f(alpha, light));
       }
     },
   };

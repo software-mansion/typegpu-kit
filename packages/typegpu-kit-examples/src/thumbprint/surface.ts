@@ -10,6 +10,9 @@ import type { Water } from './water.ts';
 /** The least depth that shows as water rather than wet ground, and its share of a cliff's drop. */
 const SHOWN = 0.0035;
 const CLIFF = 0.3;
+/** The most foam on a front and where the water tears, thin enough to break into lace. */
+const FRONT = 0.5;
+const TORN = 0.72;
 /** Steps towards the sun, and the first one's length in world units. */
 const SHADOW = { steps: 22, first: 0.018, growth: 1.13, soft: 0.05 };
 const AROUND = 8;
@@ -100,7 +103,8 @@ export function createSurface(root: TgpuRoot, water: Water, print: Print, day: D
         // Foam rides the front, where water is shallow, fast and new to the ground
         const fresh = std.saturate(1 - damp) * std.smoothstep(0.15, 0.8, speed);
         const torn = std.smoothstep(1.2, 2.4, speed) * std.smoothstep(0.32, 0.06, cell.y);
-        foam = std.saturate(foam + fresh * pace.$ * 11 + torn * pace.$ * 6);
+        const front = std.max(foam, std.min(FRONT, foam + fresh * pace.$ * 11));
+        foam = std.max(front, std.min(TORN, front + torn * pace.$ * 6));
         silt = std.saturate(silt + fresh * pace.$ * 40 + torn * pace.$ * 1.5);
       } else {
         foam *= std.exp(-pace.$ * 5);

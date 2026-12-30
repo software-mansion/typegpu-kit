@@ -7,10 +7,11 @@ import { createGlyph } from './glyph.ts';
 import type { Grain } from './grain.ts';
 import { CELLS, CORE, floorAt, GRID, insideOval, PERIOD, pointOf, SIZE } from './grid.ts';
 import type { LandSurface } from './surface.ts';
-import { DAM } from './water.ts';
+import { BLOCKS, builtAt, DAM } from './water.ts';
 
 // Linear colours
-const GRAVEL = d.vec3f(0.5, 0.35, 0.2);
+const GRAVEL = d.vec3f(0.36, 0.25, 0.14);
+const SCRUB = d.vec3f(0.14, 0.17, 0.05);
 const LIMESTONE = d.vec3f(0.74, 0.47, 0.26);
 const STRATA = d.vec3f(0.4, 0.17, 0.08);
 const MEADOW = d.vec3f(0.085, 0.2, 0.03);
@@ -23,6 +24,7 @@ const ABSORB = d.vec3f(11, 2.3, 2.9);
 const TURQUOISE = d.vec3f(0.01, 0.34, 0.33);
 /** Lamplight. */
 export const LAMP = d.vec3f(1, 0.56, 0.2);
+export const STONE = d.vec3f(0.42, 0.39, 0.35);
 
 const Sheet = d.struct({ position: d.vec4f, world: d.vec3f });
 
@@ -33,26 +35,29 @@ export interface TerrainOptions {
 }
 
 /** The dam's built face, block on block between the hills it joins. */
-const masonry = (q: d.v2f, height: number, albedo: d.v3f) => {
+const masonry = (q: d.v2f, height: number, normal: d.v3f, wide: number, albedo: d.v3f) => {
   'use gpu';
   const to = q - CORE;
   const radius = std.length(to) / PERIOD;
   const turn = std.atan2(to.y, to.x + 1e-4) - DAM.angle;
-  const built =
-    std.smoothstep(0.31, 0.29, std.abs(turn)) *
-    std.smoothstep(0.74, 0.76, radius) *
-    std.smoothstep(1.62, 1.6, radius);
-  const row = (height - floorAt(q)) * 24;
-  const along = turn * radius * 11 + std.floor(row) * 0.5;
+  const row = (height - floorAt(q)) * BLOCKS.rows;
+  // Where the wall is torn open, its blocks run into it
+  const beside = std.abs(to.x * normal.z - to.y * normal.x) / (radius * PERIOD);
+  const run = std.select(
+    turn * radius,
+    radius,
+    beside > 0.6 * std.length(normal.xz) && beside > 0.3,
+  );
+  const along = run * BLOCKS.along + std.floor(row) * 0.5;
   const joint = std.max(
     std.abs(std.fract(row) - 0.5) * 2 - 0.12,
     std.abs(std.fract(along) - 0.5) * 2,
   );
   const tone = std.fract(std.sin(std.floor(row) * 12.9 + std.floor(along) * 78.2) * 43.7);
-  const stone =
-    d.vec3f(0.42, 0.39, 0.35) *
-    ((0.72 + tone * 0.5) * (1 - 0.55 * std.smoothstep(0.78, 0.9, joint)));
-  return std.mix(albedo, stone, built);
+  // From far up the blocks run together
+  const near = std.smoothstep(0.02, 0.006, wide);
+  const block = (0.72 + tone * 0.5) * (1 - 0.55 * std.smoothstep(0.78, 0.9, joint));
+  return std.mix(albedo, STONE * std.mix(0.85, block, near), builtAt(q));
 };
 
 export function createTerrain({ day, surface, grain }: TerrainOptions) {
@@ -94,7 +99,8 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
     const bed = std.fract(up * 21 + broad.x * 0.5);
     const line = std.smoothstep(0.32, 0.1, std.abs(bed - 0.5));
     const stone = std.mix(LIMESTONE, STRATA, line * 0.45 + std.saturate(-fine.x) * 0.5);
-    const floor = GRAVEL * (1 + fine.y * 0.35 + fine.x * 0.2);
+    const scrub = std.smoothstep(-0.25, 0.35, broad.y * 0.6 + fine.x * 0.8);
+    const floor = std.mix(GRAVEL, SCRUB, scrub * 0.75) * (1 + fine.y * 0.35 + fine.x * 0.2);
     let albedo = std.mix(floor, field, high);
     albedo = std.mix(albedo, stone * (1 + fine.y * 0.25), steep);
     // Wet ground drinks light, and keeps a pale line where the water stood
@@ -164,8 +170,8 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
     'use gpu';
     const its = d.vec4f(light.$.plane);
     const to = p - its.xy;
-    const x = std.dot(to, its.zw) / 1.7;
-    const y = std.abs(std.dot(to, d.vec2f(-its.w, its.z))) / 1.7;
+    const x = std.dot(to, its.zw);
+    const y = std.abs(std.dot(to, d.vec2f(-its.w, its.z)));
     const body = std.max(std.abs(x + 0.01) - 0.17, y - 0.02);
     const wing = std.max(std.abs(x - 0.035 + y * 0.4) - 0.032, y - 0.19);
     const tail = std.max(std.abs(x + 0.15 + y * 0.35) - 0.017, y - 0.065);
@@ -194,7 +200,8 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
     const normal = std.normalize(d.vec3f(-slope.x, 1, -slope.y));
     // The drawn sheet is truer than the texture where the land is steep
     const height = std.mix(world.y / std.max(day.tall(p), 0.05), under.x, covered);
-    let albedo = masonry(q, height, ground(q, height, traces, normal, dx, dy));
+    const wide = std.length(dx) + std.length(dy);
+    let albedo = masonry(q, height, normal, wide, ground(q, height, traces, normal, dx, dy));
     const reach = surface.lightAt(q);
     const veil = grain.at(p + its.time * d.vec2f(0.09, 0.03), 13, dx, dy).x;
     const cloud = (1 - 0.3 * std.smoothstep(0, 0.7, veil)) * (1 - 0.8 * planeAt(p));
@@ -202,7 +209,8 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
     const skylight = std.mix(its.horizon, its.zenith, 0.5 + 0.5 * normal.y) * reach.y;
     const bounce = its.sunColor * LIMESTONE * (0.07 * (1 - reach.y) * std.saturate(its.sun.y * 2));
     const lamps = LAMP * (lamplight(q, traces.x, dx, dy) * 1.25 * (1 - covered));
-    const beam = d.vec3f(1, 0.86, 0.6) * (day.beamAt(q) * (0.3 + 0.7 * normal.y) * 1.4);
+    const beam =
+      d.vec3f(1, 0.72, 0.4) * (day.beamAt(q) * (0.3 + 0.7 * normal.y) * (1.6 - covered * 1.2));
     const gloss =
       std.pow(std.max(0, std.dot(normal, std.normalize(its.sun - view))), 60) * traces.y * reach.x;
     // The glass keeps its thickness where the land was cut out of it
@@ -280,7 +288,7 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
           its.horizon * 0.2 +
           beam * 0.12);
       water = std.mix(water, foamy, white * 0.92);
-      water += beam * 0.07;
+      water += beam * 0.3 * (0.3 + std.max(0, swell.x));
       if (its.night > 0) {
         // Lamps on the far bank draw out into streaks towards the eye
         const away = std.normalize(view.xz) + swell.zw * 0.05;
@@ -308,16 +316,10 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
     const view = std.normalize(world - cameras.current.$.position);
     const risen = std.smoothstep(0.02, 0.55, day.risen(p));
     const outside = std.smoothstep(0.004, -0.004, insideOval(p));
-    let color = glass(p, view) + glyph * (1 - risen);
+    let color = glass(p, view) + glyph;
     if (risen * (1 - outside) > 0) {
-      // On the climb the land sinks into the dark, and leaves the lines the lamps drew
-      const lines = glyph * light.$.kindled;
-      const sunk = std.mix(
-        land(meet(world, view), view, dx, dy, edge),
-        glass(p, view),
-        0.95 * light.$.kindled,
-      );
-      color = std.mix(color, sunk + lines, risen * (1 - outside));
+      const lined = color * (1 - risen) + land(meet(world, view), view, dx, dy, edge) * risen;
+      color = std.mix(color, lined, 1 - outside);
     }
     return d.vec4f(color, 1);
   };
