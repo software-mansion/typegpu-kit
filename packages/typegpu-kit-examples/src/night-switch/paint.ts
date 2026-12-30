@@ -71,7 +71,7 @@ const lit = (seed: number, night: number, since: number, day: number) => {
 export type Paint = ReturnType<typeof createPaint>;
 
 export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[]) {
-  const { state } = motion;
+  const { state, rider } = motion;
   const lamps = root.createUniform(
     d.arrayOf(d.struct({ at: d.vec3f, reach: d.f32, seed: d.f32, power: d.f32 }), glows.length),
     glows.map(({ at, ...rest }) => ({ at: d.vec3f(...at), ...rest })),
@@ -135,14 +135,15 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
   const ball = (spot: d.Infer<typeof Spot>) => {
     'use gpu';
     const local = std.normalize(spot.local);
+    const seam = 1 - std.smoothstep(0.03, 0.045, std.abs(local.z));
+    if (local.z > 0) {
+      // Bare paper, shaded round its lower rim so it reads as a ball
+      const lower = std.dot(spot.normal, std.normalize(d.vec3f(-0.4, 0.55, 0.62)));
+      return (0.5 + 0.5 * std.smoothstep(-0.32, 0.34, lower)) * (1 - seam);
+    }
     // At dusk the moon is only a stippled dark side, and it brightens as it comes round
     const risen = std.mix(0.62, 1, std.smoothstep(0.1, 0.8, -state.$.shine.z));
-    const cratered = moon(local, spot.normal) * risen;
-    // Bare paper, shaded round its lower rim so it reads as a ball
-    const lower = std.dot(spot.normal, std.normalize(d.vec3f(-0.4, 0.55, 0.62)));
-    const sun = 1 - 0.5 * (1 - std.smoothstep(-0.32, 0.34, lower));
-    const seam = 1 - std.smoothstep(0.03, 0.045, std.abs(local.z));
-    return std.mix(std.select(cratered, sun, local.z > 0), 0, seam);
+    return moon(local, spot.normal) * risen * (1 - seam);
   };
 
   /** Light arriving from the ball: x from its sun, y from its moon, shadows included. */
@@ -201,15 +202,14 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
       const eye = cameras.current.$.position;
       const away = world - eye;
       const up = std.saturate((std.atan2(away.y, std.length(away.xz)) + 0.26) / 0.5);
-      // Blank paper by day, a graded glow at dusk, blank ink by night
-      // Dusk stays clean behind the switch, and darkens over it
-      const over = std.smoothstep(0.5, 1.15, up);
-      const glow = std.saturate(day * 3.4 - 0.1 - over * (2.3 - day * 2.3));
+      // Blank paper by day and ink by night. In between the glow climbs from the hills
+      const climbed = day * 3.8 - 0.45;
+      const glow = 1 - std.smoothstep(climbed - 0.35, climbed + 0.1, up);
       const late = std.saturate(0.16 - up * 0.9);
       return std.select(glow, std.max(late, glow), night > 0.5);
     }
     if (kind === KIND.star) {
-      return d.f32(1);
+      return spot.tone;
     }
     if (kind === KIND.knob) {
       return ball(spot);
@@ -233,19 +233,23 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
       return std.max(lit(spot.seed * 0.5, night, spot.since, day), 0.72 * day);
     }
 
-    const soft = std.select(d.f32(0.04), d.f32(0.3), kind === KIND.leaf || kind === KIND.cloud);
-    // The switch is lit at once, and by night the hidden sun still glows round the moon
-    const near = std.select(state.$.held, d.f32(0), kind === KIND.body);
-    const light = ballLight(world, spot.normal, soft, night, near);
-    const open = spot.normal.y * 0.5 + 0.5;
-    const small = lamplight(spot, day);
-
     if (kind === KIND.track) {
       const sun = std.smoothstep(-0.35, 0.75, state.$.shine.z);
       const halo = std.exp(-std.max(0, std.length(world.xy - state.$.ball.xy) - BALL) * 0.42);
       const dark = std.mix(0.03, 0.02, night) + halo * 0.62 * (1 - sun);
       return std.mix(dark, rays(world), sun);
     }
+
+    const open = spot.normal.y * 0.5 + 0.5;
+    if (kind === KIND.cloud) {
+      return std.saturate(std.mix(0.01 + 0.23 * open, 0.54 + 0.58 * open, day));
+    }
+
+    const soft = std.select(d.f32(0.04), d.f32(0.3), kind === KIND.leaf);
+    // The switch is lit at once, and by night the hidden sun still glows round the moon
+    const near = std.select(state.$.held, d.f32(0), kind === KIND.body);
+    const light = ballLight(world, spot.normal, soft, night, near);
+    const small = lamplight(spot, day);
 
     // Shade is nearly solid ink and sunlit planes nearly bare paper, as on a printed poster
     // The sky lights walls, and the land beside and behind the switch. Before it only the ball
@@ -263,9 +267,6 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
     const left = std.mix(day * day, std.sqrt(day), standing);
     const ambient = std.mix(0.03, airy, left) * std.mix(1, 0.3, night);
     let lighting = ambient + light.x * 1.55 + light.y * 0.42 * night + small;
-    if (kind === KIND.cloud) {
-      lighting = std.mix(0.1 + 0.2 * open, 0.55 + 0.5 * open, day);
-    }
     if (kind === KIND.body) {
       lighting = lighting * 0.8 + std.mix(0.02, 0.42, day) * open;
     }
@@ -281,6 +282,9 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
         std.step(aside, AVENUE.half) * std.step(AVENUE.start, world.z) * std.step(world.z, 60);
       const meadow = 0.86 + 0.24 * perlin3d.sample(d.vec3f(world.x * 0.16, 0.5, world.z * 0.16));
       own = std.mix(meadow, 1.06, paved);
+      // The rider crosses a patch of dark, to be seen against
+      const beside = (world.xz - rider() - d.vec2f(0, -1.9)) / d.vec2f(1.9, 3.4);
+      own *= std.mix(1, std.smoothstep(0.1, 1.5, std.length(beside)), night);
       // Starlight shows how the hills lie
       lighting += 0.2 * night * (1 - paved);
       // A kerb of ink along both sides

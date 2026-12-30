@@ -5,7 +5,7 @@ import { cameras, clock, type Scope, type Surface } from '@typegpu/kit';
 import { SHOW } from './mechanism.ts';
 import { CENTRE, TRAVEL } from './switchgear.ts';
 
-/** The view as it rests: `wide` and `tall` world units fit into it at the switch. */
+/** The view as it rests. `wide` and `TALL` world units fit into it at the switch. */
 const LANDSCAPE = { fov: 0.66, pitch: 0.34, height: 5.1, wide: 35 };
 /** The same on an upright phone, which looks down a longer avenue. */
 const PORTRAIT = { fov: 0.95, pitch: 0.44, height: 1.2, wide: 29 };
@@ -14,8 +14,8 @@ const TALL = 26.6;
 const DRIFT = { yaw: 0.17, pace: (Math.PI * 2) / SHOW.loop };
 /** The close-up: its share of the distance, where it looks, and when it comes and goes. */
 const CLOSE = { distance: 0.4, x: TRAVEL * 0.8, y: CENTRE + 0.4, from: 4.3, to: 5.9, back: 6.7 };
-/** The close-up on an upright phone, where the whole sign fits under the moon. */
-const CLOSE_UPRIGHT = { distance: 0.74, x: 1.6, y: CENTRE - 4 };
+/** The close-up on an upright phone, which looks over the sign. */
+const CLOSE_UPRIGHT = { distance: 0.34, x: TRAVEL, y: CENTRE + 3.6 };
 /** How much nearer a clunk throws the view, and how fast it recovers, a second. */
 const PUNCH = { depth: 0.09, recovery: 6 };
 /** Seconds after someone last turned the view until it starts home, and how fast, a second. */
@@ -23,7 +23,7 @@ const HOMING = { after: 5, rate: 0.9 };
 
 /** How low, high, near and far the view goes. */
 const PITCH = [0.04, 0.95] as const;
-const DISTANCE = [9, 150] as const;
+const DISTANCE = [13, 150] as const;
 
 const clamp = (value: number, [least, most]: readonly [number, number]) =>
   Math.min(most, Math.max(least, value));
@@ -67,6 +67,10 @@ export function createShot(root: Scope, surface: Surface) {
 
   return {
     view,
+    /** How upright the picture is, 0 to 1. */
+    get upright() {
+      return fitted().upright;
+    },
     /** The clunk is felt in the camera. */
     kick(strength: number) {
       punch = strength;

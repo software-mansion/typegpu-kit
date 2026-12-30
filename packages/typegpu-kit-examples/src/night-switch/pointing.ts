@@ -37,6 +37,8 @@ export function createPointing({ view, mechanism, audio }: Parts) {
   };
 
   let stroke: Stroke | undefined;
+  /** Where the ball headed when the pointer went down, for a tap that slipped and let go of it. */
+  let heading: number | undefined;
 
   return {
     /** Whether a pointer is down. */
@@ -51,11 +53,13 @@ export function createPointing({ view, mechanism, audio }: Parts) {
       // Hosts may press before they end the tap's stroke, which must not let go of the ball again
       stroke = undefined;
       audio.wake();
-      mechanism.flip();
+      mechanism.flip(heading ?? mechanism.heading);
+      heading = undefined;
     },
     drag(x: number, y: number, start: boolean) {
       if (start || !stroke) {
         audio.wake();
+        heading = mechanism.heading;
         const { along, above, ahead } = onTrack(x, y);
         const aside = Math.hypot(Math.max(0, Math.abs(along) - TRAVEL), above);
         // Grabbed away from the ball, the track calls it to the pointer

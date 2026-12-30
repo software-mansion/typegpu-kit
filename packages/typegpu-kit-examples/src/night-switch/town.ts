@@ -197,7 +197,7 @@ function pollard(build: Builder, at: V2, size: number, seed: number) {
   const { use, lathe, blob } = build;
   const ground: V3 = [at[0], heightAt(...at) - 0.2, at[1]];
   const tall = 1.5 * size;
-  use({ kind: KIND.solid, tone: 0.3, pivot: at, seed, lift: 0.35, move: MOVE.bend });
+  use({ kind: KIND.trim, tone: 0.3, pivot: at, seed, lift: 0.35, move: MOVE.bend });
   lathe(
     ground,
     [
@@ -352,7 +352,7 @@ export function buildTown(build: Builder) {
     const x = side * (15 + scatter(i, 3) * 38);
     const z = -26 + scatter(i, 5) * 60;
     const crowded = HOUSES.some(({ at }) => Math.hypot(at[0] - x, at[1] - z) < 2.2);
-    if (crowded || Math.abs(x) < 15) continue;
+    if (crowded) continue;
     if (scatter(i, 7) < 0.45) poplar(build, [x, z], 0.5 + scatter(i, 2) * 0.35, scatter(i, 2));
     else pollard(build, [x, z], 0.6 + scatter(i, 2) * 0.45, scatter(i, 2));
   }

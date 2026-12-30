@@ -77,6 +77,17 @@ it('flips once on a tap that slips, whether hosts press before or after its stro
   }
 });
 
+it('flips on a slipping tap at the empty end, though letting go there calls the ball', () => {
+  const { mechanism, pointing, run } = switchgear();
+  pointing.drag(0.65, 0.45, true);
+  pointing.drag(0.67, 0.45, false);
+  run(0.1);
+  pointing.end();
+  pointing.press();
+  run(2);
+  expect(mechanism.night).toBe(1);
+});
+
 it('throws the ball where a flick between two frames went', () => {
   const { mechanism, pointing, run } = switchgear();
   pointing.drag(0.36, 0.45, true);

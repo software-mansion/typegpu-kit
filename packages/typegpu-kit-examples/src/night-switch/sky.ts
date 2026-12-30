@@ -17,20 +17,6 @@ function cloud({ use, blob }: Builder, [x, y, z]: V3, size: number, seed: number
   }
 }
 
-/** A constellation in the shape of a mouse pointer: where its tip is, and its stars from there. */
-const POINTER = {
-  at: [26.5, 15.6],
-  stars: [
-    [0, 0],
-    [0, -9.4],
-    [2.3, -7.3],
-    [3.8, -10.8],
-    [5.4, -10.1],
-    [3.9, -6.7],
-    [6.9, -6.7],
-  ],
-} as const;
-
 /** Adds the birds, clouds, stars and the sky's own wall. */
 export function buildSky(build: Builder) {
   const { use, corner, quad } = build;
@@ -74,30 +60,8 @@ export function buildSky(build: Builder) {
   for (let i = 1; i <= 150; i++) {
     use({ kind: KIND.star, tone: 1, pivot: [0, FAR], seed: scatter(i, 7), move: MOVE.twinkle });
     const [x, y] = [(scatter(i, 2) - 0.5) * 128, -4 + scatter(i, 3) * 52];
-    // Its own stars alone draw the pointer
-    if (Math.hypot(x - POINTER.at[0] - 2, y - POINTER.at[1] + 5) < 6.5) continue;
     star(x, y, 0.2 + scatter(i, 5) ** 3 * 0.85);
   }
-
-  // The pointer of whoever flips the switch, among the last to come out
-  use({ kind: KIND.star, tone: 1, pivot: [0, FAR], seed: 0.92, move: MOVE.twinkle });
-  const [px, py] = POINTER.at;
-  POINTER.stars.forEach(([ax, ay], k) => {
-    const [bx, by] = POINTER.stars[(k + 1) % POINTER.stars.length]!;
-    star(px + ax, py + ay, 0.62);
-    const angle = Math.atan2(by - ay, bx - ax);
-    const half = Math.hypot(bx - ax, by - ay) / 2 - 0.5;
-    const along = around(angle, half);
-    const aside = around(angle + Math.PI / 2, 0.1);
-    const end = (s: number, t: number): V3 => [
-      along[0] * s + aside[0] * t,
-      along[1] * s + aside[1] * t,
-      0,
-    ];
-    const middle = [px + (ax + bx) / 2, py + (ay + by) / 2, FAR, -1] as const;
-    const corners = [end(-1, -1), end(1, -1), end(1, 1), end(-1, -1), end(1, 1), end(-1, 1)];
-    for (const spot of corners) corner(spot, [0, 0, 1], [spot[0], spot[1]], middle);
-  });
 
   use({ kind: KIND.sky, tone: 1, pivot: [0, 0], seed: 0, move: MOVE.still });
   const turns = 32;

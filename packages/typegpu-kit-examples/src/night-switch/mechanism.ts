@@ -80,6 +80,7 @@ export function createMechanism(listener: Listener) {
   };
 
   const step = (dt: number) => {
+    for (const wave of waves) wave.age += dt;
     if (held === undefined) {
       speed += (goal ? FALL : -FALL) * dt;
     } else {
@@ -157,21 +158,25 @@ export function createMechanism(listener: Listener) {
       goal = (held ?? place) + speed * 0.12 > 0.5 ? 1 : 0;
       held = undefined;
     },
-    /** Throws the ball at the other stop: other than it heads for, or than the show left it at. */
-    flip() {
-      const from = idle > PATIENCE ? night : goal;
+    /** The stop the ball heads for, or the one it last latched at while the show runs. */
+    get heading() {
+      return idle > PATIENCE ? night : goal;
+    },
+    /** Throws the ball at the stop across from `from`. */
+    flip(from: number) {
       touch();
       goal = from;
       throwTo(from ? 0 : 1);
     },
     /** Moves everything on. The show waits while somebody's hand is `busy`. */
-    update(dt: number, busy: boolean) {
+    update(seconds: number, busy: boolean) {
+      // After a hitch the ball, its waves and the show go on together from where they were
+      const dt = Math.min(seconds, 0.1);
       idle += dt;
       if (held !== undefined && idle <= PATIENCE) idle = 0;
       if (!busy && idle > PATIENCE) perform(dt);
-      debt = Math.min(debt + dt, 0.1);
+      debt += dt;
       for (; debt >= SUBSTEP; debt -= SUBSTEP) step(SUBSTEP);
-      for (const wave of waves) wave.age += dt;
       while (waves.length > 0 && waves[0]!.age > LIFE) settled = waves.shift()!.night;
     },
   };

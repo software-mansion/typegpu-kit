@@ -215,7 +215,7 @@ function plinth(build: Builder) {
 }
 
 /** A ball from a cube, each face an even grid of whole cells so the dots run on across its edges. */
-function ball({ use, corner }: Builder) {
+export function buildBall({ use, corner }: Builder) {
   use({ kind: KIND.knob, tone: 1, move: MOVE.roll, pivot: [0, 0], seed: 0, lift: 0 });
   const steps = 32;
   /** World units a face's coordinates span, a power of two so cells of every size fit it whole. */
@@ -285,6 +285,3 @@ export function buildSwitch(build: Builder) {
   plinth(build);
   pill(build);
 }
-
-/** Adds the ball, which casts no shadow: it is the light. */
-export const buildBall = ball;

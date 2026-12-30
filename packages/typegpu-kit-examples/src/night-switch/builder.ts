@@ -35,6 +35,7 @@ export const MOVE = {
   fly: 6,
   twinkle: 7,
   drift: 8,
+  point: 9,
 } as const;
 
 export const Corner = d.struct({

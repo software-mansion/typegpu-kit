@@ -4,6 +4,7 @@ import { d } from 'typegpu';
 import type { Settings } from '../settings.ts';
 import { createAudio } from './audio.ts';
 import { createBuilder } from './builder.ts';
+import { buildCursor, createCursor } from './cursor.ts';
 import { createDither } from './dither.ts';
 import { createDrawings } from './drawings.ts';
 import { createInks, INKS, type InkName } from './inks.ts';
@@ -41,6 +42,7 @@ export async function createScene(root: Scope, surface: Surface) {
       if (latched) shot.kick(strength);
     },
   });
+  const cursor = createCursor();
   const motion = createMotion(root);
   const dither = createDither(root);
   const noise = perlin3d.staticCache({ root, size: d.vec3u(16) });
@@ -51,6 +53,7 @@ export async function createScene(root: Scope, surface: Surface) {
   const others = createBuilder();
   buildBall(others);
   buildSky(others);
+  buildCursor(others);
 
   const paint = createPaint(root, motion, glows);
   const screen = targets.create(root, surface, {
@@ -116,7 +119,8 @@ export async function createScene(root: Scope, surface: Surface) {
     frame(frame: Frame) {
       if (screen.fit()) fitLook();
       mechanism.update(frame.dt, pointing.busy);
-      motion.write(mechanism, frame.time);
+      cursor.update(frame.dt, mechanism.show);
+      motion.write(mechanism, cursor, shot.upright, frame.time);
       audio.update(frame.dt, Math.abs(mechanism.speed), mechanism.night === 1);
       shot.update(frame.dt, mechanism.show, pointing.rolling);
       inks.write(mechanism, frame.dt);

@@ -5,6 +5,7 @@ import { d, std } from 'typegpu';
 import { Corner, MOVE } from './builder.ts';
 import { heightAt } from './land.ts';
 import { SHOW, WAVES, WAVE_SPEED, type Mechanism } from './mechanism.ts';
+import { CLICKED, type Cursor } from './cursor.ts';
 import { BALL, CENTRE, RIDE, TRAVEL } from './switchgear.ts';
 
 const State = d.struct({
@@ -28,6 +29,10 @@ const State = d.struct({
    * about to lose.
    */
   held: d.f32,
+  /** Where the pointer's tip rests, how far it has come down to the ball, and how hard it presses. */
+  rest: d.vec3f,
+  reach: d.f32,
+  press: d.f32,
 });
 
 /** What a wave left at a place: 1 for night, and the seconds since it passed. */
@@ -54,6 +59,12 @@ export const AHEAD = 2.4;
 const RIDE_PACE = (Math.PI * 2) / SHOW.loop;
 /** How far the cyclist rears up, in radians. */
 const WHEELIE = 0.85;
+/** How far before the switch the cyclist rides, and how large. */
+const RIDER = { z: 11, size: 1.35 };
+/** The pointer's size for each unit it is away from the eye, which keeps it the same on screen. */
+const POINTER_SIZE = 0.0105;
+/** Units a wave runs before it speeds up, so it is soon over the hills, and what later ones count. */
+const SPEEDUP = { from: 30, share: 0.55 };
 
 /** Seconds the wave takes to reach the sky after the hills before it. */
 export const SKY_LAG = 0.2;
@@ -63,7 +74,8 @@ export type Motion = ReturnType<typeof createMotion>;
 /** How far a wave has to run to a place, from the end of the track the ball hit. */
 const runTo = (place: d.v3f, from: number) => {
   'use gpu';
-  return std.length(place - d.vec3f(from, CENTRE, RIDE));
+  const far = std.length(place - d.vec3f(from, CENTRE, RIDE));
+  return std.min(far, SPEEDUP.from) + std.max(0, far - SPEEDUP.from) * SPEEDUP.share;
 };
 
 /**
@@ -171,6 +183,12 @@ export function createMotion(root: Scope) {
     return d.vec3f(up, tilt, sway);
   };
 
+  /** Where the cyclist is: to and fro across the avenue, turning round behind the houses. */
+  const rider = () => {
+    'use gpu';
+    return d.vec2f(std.sin(state.$.time * RIDE_PACE + 1.42) * 6.4, RIDER.z);
+  };
+
   /** Moves a corner to where it is now. */
   const place = (corner: d.Infer<typeof Corner>) => {
     'use gpu';
@@ -199,17 +217,15 @@ export function createMotion(root: Scope) {
       position.x += state.$.shake;
       normal = spun(normal, state.$.turn);
     } else if (corner.moves === MOVE.ride) {
-      // To and fro across the avenue, turning round out of sight behind the houses
-      const phase = time * RIDE_PACE + 1.42;
-      const x = std.sin(phase) * 6.4;
-      const facing = std.select(d.f32(-1), d.f32(1), std.cos(phase) > 0);
+      const x = rider().x;
+      const facing = std.select(d.f32(-1), d.f32(1), std.cos(time * RIDE_PACE + 1.42) > 0);
       const thrown = jump(d.vec2f(x, pivot.y));
       // The wave lifts the front wheel, and it stays up a while
       const since = passed(d.vec3f(x, 1, pivot.y), d.f32(0)).since;
-      const reared = std.smoothstep(0, 0.16, since) * (1 - std.smoothstep(0.75, 1.15, since));
+      const reared = std.smoothstep(0.06, 0.32, since) * (1 - std.smoothstep(1, 1.5, since));
       const hub = d.vec3f(-0.5 * facing, 0.36, 0);
       let local = d.vec3f(position.x * facing, position.y, 0);
-      local = hub + tilted(local - hub, reared * WHEELIE * facing);
+      local = (hub + tilted(local - hub, reared * WHEELIE * facing)) * RIDER.size;
       position = d.vec3f(x, heightAt(x, pivot.y), pivot.y) + local;
       position.y += swell(x, pivot.y) + thrown.x * corner.lift;
     } else if (corner.moves === MOVE.fly) {
@@ -233,6 +249,22 @@ export function createMotion(root: Scope) {
       const shown = std.mix(1 - on, on * pop, sky.night);
       const twinkle = 0.86 + 0.14 * std.sin(time * 2.4 + corner.seed * 60);
       position = corner.face.xyz + position * shown * twinkle;
+    } else if (corner.moves === MOVE.point) {
+      // Straight over the picture, and first of all to this side of the switch
+      const eye = cameras.current.$.position;
+      const rest = state.$.rest - eye;
+      const clicked = CLICKED - eye;
+      const reach = state.$.reach;
+      const heading = std.normalize(
+        std.mix(std.normalize(rest), std.normalize(clicked), std.smoothstep(0, 1, reach)),
+      );
+      const nearer = std.smoothstep(0, 0.12, reach);
+      const far = std.mix(std.length(rest), std.length(clicked), nearer);
+      const tip = eye + heading * far;
+      const sky = passed(beyond(tip), SKY_LAG);
+      const on = std.saturate(sky.since * 5 - corner.seed * 3);
+      const shown = std.mix(1 - std.saturate(sky.since * 6), on, sky.night);
+      position = tip + position * (far * POINTER_SIZE * shown * (1 - 0.24 * state.$.press));
     } else if (corner.moves === MOVE.drift) {
       position.x += std.sin(time * 0.12 + corner.seed * 9) * 2.4;
       position.y += std.sin(time * 0.5 + corner.seed * 5) * 0.25;
@@ -247,12 +279,13 @@ export function createMotion(root: Scope) {
   return {
     state,
     passed,
+    rider,
     beyond,
     swell,
     place,
     light,
     /** Uploads where the mechanism is. */
-    write(mechanism: Mechanism, time: number) {
+    write(mechanism: Mechanism, cursor: Cursor, upright: number, time: number) {
       waves.forEach((row, i) => {
         const wave = mechanism.waves[i];
         row.x = wave?.from ? TRAVEL + BALL : -TRAVEL - BALL;
@@ -277,6 +310,9 @@ export function createMotion(root: Scope) {
         shake: mechanism.shake * 0.5,
         settled: mechanism.settled,
         day: day * day * (3 - 2 * day),
+        rest: d.vec3f(...cursor.rest(upright)),
+        reach: cursor.reach,
+        press: cursor.press,
         held: last ? Math.min(1, last.age * 8, Math.max(0, HOLDING - last.age)) : 0,
       });
     },
