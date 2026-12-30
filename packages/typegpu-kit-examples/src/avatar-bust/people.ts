@@ -128,7 +128,7 @@ const warriorHead: Sculpt = (p) => {
   const bristles = 0.018 * lock(angle * 9);
   // Highest over the crown, and tapered to the brow and the nape
   const high = std.smoothstep(-1.6, -0.35, angle) * std.smoothstep(1.05, 0.45, angle);
-  const tall = 0.05 + 0.155 * high;
+  const tall = 0.05 + 0.135 * high;
   const comb = std.max(
     std.abs(from - 0.83 - tall) - tall,
     p.x - 0.05 - 0.1 * (from - 0.83) - bristles,

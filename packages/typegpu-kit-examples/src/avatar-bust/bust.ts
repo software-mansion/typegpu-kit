@@ -77,37 +77,38 @@ export function createModel(
   atlas: ReturnType<typeof createAtlas>,
   busts: TgpuUniform<typeof Busts>,
 ) {
-  const index = tgpu.privateVar(d.u32);
+  /** The bust a pixel draws. */
+  const chosen = tgpu.privateVar(d.u32);
 
   const choose = (which: number) => {
     'use gpu';
-    index.$ = which;
+    chosen.$ = which;
   };
 
   /** A direction of the wall's space along the head's axes. */
   const turned = (v: d.v3f) => {
     'use gpu';
-    const b = busts.$[index.$];
+    const b = busts.$[chosen.$];
     return d.vec3f(std.dot(b.right.xyz, v), std.dot(b.up.xyz, v), std.dot(b.front.xyz, v));
   };
 
   /** A point of the wall's space in the head's. */
   const headward = (p: d.v3f) => {
     'use gpu';
-    return turned(p - REST - JOINT - busts.$[index.$].shift) + JOINT;
+    return turned(p - REST - JOINT - busts.$[chosen.$].shift) + JOINT;
   };
 
   /** How far the brow over `x` is raised. */
   const liftAt = (x: number) => {
     'use gpu';
-    const b = busts.$[index.$];
+    const b = busts.$[chosen.$];
     return std.mix(b.brows.x, b.brows.y, std.smoothstep(-0.16, 0.16, x));
   };
 
   /** Undoes the play of the face: where in the still marble a point of the bent face came from. */
   const relaxed = (h: d.v3f) => {
     'use gpu';
-    const b = busts.$[index.$];
+    const b = busts.$[chosen.$];
     const eye = Eyes.$[b.who];
     const mouth = Mouths.$[b.who];
     const q = d.vec3f(std.abs(h.x), h.y, h.z);
@@ -123,7 +124,7 @@ export function createModel(
   /** The sunglasses: lenses, a bridge and arms, as a distance in the head's space. */
   const glassesAt = (h: d.v3f) => {
     'use gpu';
-    const b = busts.$[index.$];
+    const b = busts.$[chosen.$];
     const eye = Eyes.$[b.who];
     const g = d.vec3f(std.abs(h.x), h.y - b.extra.z, h.z) - eye.xyz;
     // The lenses wrap a little round the face, their outer corners swept up
@@ -144,7 +145,7 @@ export function createModel(
   /** The head at a point of its space: the distance to it, and how open the marble there is. */
   const headAt = (h: d.v3f) => {
     'use gpu';
-    const b = busts.$[index.$];
+    const b = busts.$[chosen.$];
     const m = relaxed(h);
     const q = d.vec3f(std.abs(m.x), m.y, m.z);
     const outside = std.length(std.max(std.max(HEAD_BOX.low - q, q - HEAD_BOX.high), d.vec3f()));
@@ -196,7 +197,7 @@ export function createModel(
 
   const bodyAt = (p: d.v3f) => {
     'use gpu';
-    const b = busts.$[index.$];
+    const b = busts.$[chosen.$];
     const q = p - REST - b.shift * FOLLOW;
     const m = d.vec3f(std.abs(q.x), q.y, q.z);
     const outside = std.length(std.max(std.max(BODY_BOX.low - m, m - BODY_BOX.high), d.vec3f()));
@@ -217,7 +218,7 @@ export function createModel(
     const share = std.saturate(0.5 + (0.5 * (body.x - head.x)) / NECK);
     const both = std.mix(body, head, share);
     let distance = both.x - NECK * share * (1 - share);
-    if (busts.$[index.$].extra.y > 0.5) {
+    if (busts.$[chosen.$].extra.y > 0.5) {
       distance = std.min(distance, glassesAt(h));
     }
     return d.vec3f(distance, both.y, share);
@@ -234,5 +235,5 @@ export function createModel(
     );
   };
 
-  return { choose, turned, headward, relaxed, glassesAt, bustAt, normalAt };
+  return { chosen, choose, turned, headward, relaxed, glassesAt, bustAt, normalAt };
 }

@@ -17,6 +17,8 @@ const PADDING = [0.8, 0.52] as const;
 const LINE = 1.75;
 
 export interface Speech {
+  /** How large it is said, 1 for the names' size and a bit. */
+  readonly loud: number;
   /** What it says, or none. */
   readonly words: string | undefined;
   /** Where it says it from, in pixels. */
@@ -92,11 +94,11 @@ export function createBubbles(
       ink: readonly number[],
       dt: number,
     ) {
-      const em = Math.max(layout.type, 9) * LOUD;
-      const high = em * (1 + PADDING[1] * 2);
       let popped = false;
       const rows = held.map((bubble, i) => {
         const speech = speeches[i]!;
+        const em = Math.max(layout.type, 9) * LOUD * speech.loud;
+        const high = em * (1 + PADDING[1] * 2);
         if (speech.words) bubble.said = speech.words;
         const want = speech.words ? 1 : 0;
         bubble.grown += (want - bubble.grown) * (1 - Math.exp(-(want ? 20 : 26) * dt));

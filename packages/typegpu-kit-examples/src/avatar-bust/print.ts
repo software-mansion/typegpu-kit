@@ -2,7 +2,7 @@
 // museum, in two inks of dots that stay on the marble
 
 import { passes, pipelines } from '@typegpu/kit';
-import { d, std, tgpu, type TgpuUniform } from 'typegpu';
+import { d, std, type TgpuUniform } from 'typegpu';
 import type { createAtlas } from './atlas.ts';
 import { createModel, EYE, Eyes, FOLLOW, Kinds, REST, RING, TRUST, type Busts } from './bust.ts';
 import { dotted, wrapped } from './dots.ts';
@@ -52,9 +52,6 @@ const CHEST = d.vec3f(0, -1.3, -0.4);
 /** The least a pixel's step may graze the surface at, so the dots at an outline don't race off. */
 const GRAZE = 0.22;
 
-/** The bust a pixel draws. */
-const busted = tgpu.privateVar(d.u32);
-
 const Varying = d.struct({ position: d.vec4f, at: d.vec2f, index: d.u32 });
 
 /** How far a direction is off an eye's gaze, by the shape of its pupil. */
@@ -79,7 +76,7 @@ export function createPrints(options: {
   readonly count: number;
 }) {
   const { atlas, busts, look, count } = options;
-  const { choose, turned, headward, relaxed, glassesAt, bustAt, normalAt } = createModel(
+  const { chosen, choose, turned, headward, relaxed, glassesAt, bustAt, normalAt } = createModel(
     atlas,
     busts,
   );
@@ -126,7 +123,7 @@ export function createPrints(options: {
     // The dots, held to the still marble the bent face came from
     const right = slid(d.vec3f(pixel, 0, 0), ray, n);
     const down = slid(d.vec3f(0, -pixel, 0), ray, n);
-    const b = busts.$[busted.$];
+    const b = busts.$[chosen.$];
     let footing = wrapped(p - REST - b.shift * FOLLOW - CHEST, right, down);
     if (seen.z > 0.5) {
       footing = wrapped(relaxed(h) - HEAD, turned(right), turned(down));
@@ -186,7 +183,6 @@ export function createPrints(options: {
   const shaded = (at: d.v2f, which: number) => {
     'use gpu';
     choose(which);
-    busted.$ = which;
     const b = busts.$[which];
     const unit = b.place.z;
     const flat = d.vec2f(at.x - b.place.x, b.place.y - at.y) / unit;

@@ -7,7 +7,7 @@ import type { Look } from './print.ts';
 
 /** A mark: its place in pixels and size in points, a ripple's age, 0 to 1, or the
  * cursor's turn, and its kind, 0 for none. */
-export const Mark = d.struct({ place: d.vec3f, age: d.f32, kind: d.align(16, d.u32) });
+export const Mark = d.struct({ place: d.vec3f, age: d.f32, kind: d.u32 });
 export const ONLINE = 1;
 export const BUSY = 2;
 export const CURSOR = 3;

@@ -2,6 +2,7 @@
 // what they do when nobody is about. Knows nothing of the GPU
 
 import type { Layout } from './layout.ts';
+import { createMember, type Member } from './mind.ts';
 import {
   act,
   LANDED,
@@ -13,7 +14,7 @@ import {
   type MoodName,
   type Reaction,
 } from './mood.ts';
-import { clamp, createBody, settle, type Body, type Pose, type Temper } from './poise.ts';
+import { clamp, settle, type Pose, type Temper } from './poise.ts';
 import { under, wayBetween, wayTo, type Way } from './sight.ts';
 import { createTrail } from './trail.ts';
 import {
@@ -34,32 +35,10 @@ import {
   within,
 } from './script.ts';
 
-/** What a member looks at. */
-type Focus = 'pointer' | 'viewer' | 'floor' | number;
-
-interface Member extends Body {
-  focus: Focus;
-  /** When it next looks elsewhere. */
-  turns: number;
-  reaction: Reaction | undefined;
-  reacted: number;
-  side: number;
-  reactions: number;
-  /** A mood it was given, and until when. */
-  given: MoodName | undefined;
-  until: number;
-  /** When the pointer came to it. */
-  roused: number;
-  /** From when until when it is wishing someone well. */
-  blessing: readonly [number, number];
-  /** What its line says it is up to, if anything, and what it says out loud. */
-  doing: string | undefined;
-  speech: string | undefined;
-}
-
 /** Something a scene shows or sounds. */
 export interface Events {
-  sneeze?(member: number): void;
+  sneeze?(member: number, asked: boolean): void;
+  /** Something a reader set off began, or its glasses landed. */
   tap?(member: number, reaction: Reaction): void;
   land?(member: number): void;
   /** The wall's own cursor clicked, at this place in pixels. */
@@ -73,6 +52,8 @@ const lagOf = (away: number) => Math.min(0.09 + 0.016 * away, 0.26);
 /** Seconds a pointer may rest before they lose interest, and before the wall runs its own. */
 const BORED = 2.4;
 const ALONE = 7;
+/** Seconds its line says that it watches you, before it goes back to what it was. */
+const NOTICE = 1.5;
 /** Seconds a sleeper takes to come out, once an eye is open. */
 const WAKING = 0.55;
 /** Seconds it stays out after a tap, whether or not the pointer stays: a finger does not. */
@@ -82,21 +63,7 @@ const CURIOUS = 0.62;
 
 export function createLife(tempers: readonly Temper[], events: Events, random = Math.random) {
   const between = (low: number, high: number) => low + (high - low) * random();
-  const members: Member[] = tempers.map((temper, i) => ({
-    ...createBody(temper, i),
-    focus: 'viewer',
-    turns: 0,
-    reaction: undefined,
-    reacted: 0,
-    side: 1,
-    reactions: temper.first,
-    given: undefined,
-    until: 0,
-    roused: 0,
-    blessing: [0, 0],
-    doing: undefined,
-    speech: undefined,
-  }));
+  const members = tempers.map(createMember);
 
   let time = 0;
   /** The pointer in pixels, when it last moved, and whether it is a reader's. */
@@ -113,7 +80,7 @@ export function createLife(tempers: readonly Temper[], events: Events, random = 
   let hovered = -1;
   const trail = createTrail();
 
-  const react = (index: number, reaction?: Reaction) => {
+  const react = (index: number, reaction?: Reaction, asked = true) => {
     const m = members[index]!;
     if (m.reaction === 'shades') {
       // Off they come, unless they are only just on
@@ -124,7 +91,8 @@ export function createLife(tempers: readonly Temper[], events: Events, random = 
     m.reaction = reaction ?? REACTIONS[m.reactions++ % REACTIONS.length]!;
     m.reacted = time;
     m.side = m.yaw > 0 ? -1 : 1;
-    events.tap?.(index, m.reaction);
+    m.asked = asked;
+    if (asked) events.tap?.(index, m.reaction);
   };
 
   const give = (m: Member, mood: MoodName, seconds: number) => {
@@ -175,7 +143,7 @@ export function createLife(tempers: readonly Temper[], events: Events, random = 
     const passed = (at: number) => now - dt < at && now >= at;
     if (m.reaction === 'sneeze' && passed(SNEEZE_AT)) {
       m.speed.pitch += 6;
-      events.sneeze?.(index);
+      events.sneeze?.(index, m.asked);
       const away = (j: number) =>
         Math.hypot(spots[j]!.x - spots[index]!.x, spots[j]!.y - spots[index]!.y) / unit;
       // The two nearest who are up wish it well
@@ -204,7 +172,7 @@ export function createLife(tempers: readonly Temper[], events: Events, random = 
     }
     if (m.reaction === 'shades' && passed(LANDED)) {
       m.speed.pitch += 3.2;
-      events.land?.(index);
+      if (m.asked) events.land?.(index);
     }
     const doing = act(m.reaction, now, m.side);
     if (!doing) m.reaction = undefined;
@@ -217,13 +185,13 @@ export function createLife(tempers: readonly Temper[], events: Events, random = 
     cursorAt(t, POKE + SNEEZE_AT, round, layout, pointer);
     const passed = (moment: number) => last < moment && t >= moment;
     if (passed(CLICK) || passed(POKE)) events.click?.(pointer.x, pointer.y);
-    if (passed(POKE)) react(victim, 'sneeze');
+    if (passed(POKE)) react(victim, 'sneeze', false);
     if (passed(WATCHED[0])) alarm();
     const from = layout.spots[victim]!;
     const away = layout.spots.map(({ x, y }) => Math.hypot(x - from.x, y - from.y));
     const farthest = Math.max(...away);
     away.forEach((distance, i) => {
-      if (passed(SHADES + (SPREAD * distance) / farthest)) react(i, 'shades');
+      if (passed(SHADES + (SPREAD * distance) / farthest)) react(i, 'shades', false);
     });
     if (within(t, OPENING)) for (const m of members) m.blinks = Math.max(m.blinks, time + 0.5);
     last = t;
@@ -268,8 +236,10 @@ export function createLife(tempers: readonly Temper[], events: Events, random = 
       // At the end of a round only the sleeper looks over his glasses, at the cursor on the floor
       const peeking = !real && !!temper.aloof && within(t, PEEK);
       if (doing?.shades !== undefined && !real && t > STARE + 1.5) {
-        if (peeking) doing = { ...doing, shades: -0.36 };
-        else if (doing.shades < 0) doing = { ...doing, mood: 'cool', shades: 0 };
+        if (peeking) {
+          const down = Math.min((t - PEEK[0]) / 0.14, (PEEK[1] - t) / 0.14, 1);
+          doing = { ...doing, shades: -0.36 * down };
+        } else if (doing.shades < 0) doing = { ...doing, mood: 'cool', shades: 0 };
       }
       if (time > m.until) m.given = undefined;
       // He sleeps on with glasses on his nose
@@ -283,6 +253,7 @@ export function createLife(tempers: readonly Temper[], events: Events, random = 
       } else if (watched && (!temper.aloof || on)) {
         if (m.focus !== 'pointer') {
           m.focus = 'pointer';
+          m.noticed = time;
           if (real && random() < 0.4) m.blinks = Math.min(m.blinks, time + between(0.02, 0.25));
         }
         m.turns = time + between(0, 0.9);
@@ -339,7 +310,8 @@ export function createLife(tempers: readonly Temper[], events: Events, random = 
         random,
       );
 
-      m.doing = doing?.does;
+      const noticing = m.focus === 'pointer' && time - m.noticed < NOTICE;
+      m.doing = doing?.does ?? (noticing ? 'watching you' : undefined);
       const blessing = time > m.blessing[0] && time < m.blessing[1] ? 'bless you' : undefined;
       m.speech = doing?.says ?? blessing ?? (on && m.lean > 0.3 ? temper.greeting : undefined);
     });

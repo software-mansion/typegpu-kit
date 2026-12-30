@@ -4,7 +4,7 @@ import { describe, expect, test } from 'vitest';
 import { CAST } from '../src/avatar-bust/cast.ts';
 import { layOut } from '../src/avatar-bust/layout.ts';
 import { createLife } from '../src/avatar-bust/life.ts';
-import { ROUND } from '../src/avatar-bust/script.ts';
+import { cursorAt, POKE, ROUND } from '../src/avatar-bust/script.ts';
 
 const DT = 1 / 60;
 const SLEEPER = CAST.findIndex(({ aloof }) => aloof);
@@ -32,6 +32,19 @@ describe('avatar-bust', () => {
     expect(life.members.every(({ shades }) => shades !== undefined)).toBe(true);
     run(2 + DT);
     expect(life.members.every(({ shades }) => shades === undefined)).toBe(true);
+  });
+
+  test('leaves the cursor where the next round picks it up, upright', () => {
+    const { layout } = wall();
+    const [end, start] = [
+      { x: 0, y: 0, turn: 1 },
+      { x: 0, y: 0, turn: 1 },
+    ];
+    cursorAt(ROUND, POKE + 0.85, 0, layout, end);
+    cursorAt(0, POKE + 0.85, 1, layout, start);
+    expect(end.x).toBeCloseTo(start.x);
+    expect(end.y).toBeCloseTo(start.y);
+    expect([end.turn, start.turn].map(Math.abs)).toEqual([0, 0]);
   });
 
   test('wakes the sleeper with a tap that leaves at once, and lets him sleep again', () => {

@@ -76,9 +76,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     {
       tap: (_, reaction) => audio.tap(reaction),
       land: () => audio.land(),
-      sneeze: (member) => {
+      sneeze: (member, asked) => {
         air[sneezed++ % SNEEZES] = { ...mouthOf(member), at: time };
-        audio.sneeze();
+        if (asked) audio.sneeze();
       },
       click: clicked,
     },
@@ -215,15 +215,16 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const radius = (RING * unit) / surface.pixelRatio;
     const since = Math.min((time - click.at) / CLICKED, 1);
     marks.write([
-      ...CAST.map(({ aloof }, i) => ({
-        place: d.vec3f(
-          spots[i]!.x + RING * unit * 0.72,
-          spots[i]!.y + RING * unit * 0.72,
-          Math.max(radius * BADGE, 4),
-        ),
-        kind: members[i]!.lean > 0.4 ? 0 : aloof ? BUSY : ONLINE,
-        age: 0,
-      })),
+      ...CAST.map(({ aloof }, i) => {
+        // Gone before a bust that leans out would wear it
+        const left = Math.min(Math.max((0.25 - members[i]!.lean) / 0.18, 0), 1);
+        const [x, y] = [spots[i]!.x + RING * unit * 0.72, spots[i]!.y + RING * unit * 0.72];
+        return {
+          place: d.vec3f(x, y, Math.max(radius * BADGE, 4) * left),
+          kind: left === 0 ? 0 : aloof ? BUSY : ONLINE,
+          age: 0,
+        };
+      }),
       {
         place: d.vec3f(click.x, click.y, radius * WIDE * (1 - (1 - since) ** 3)),
         kind: since < 1 ? RIPPLE : 0,
@@ -272,17 +273,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     labels.say(
       layout,
       line,
-      members.map((m, i) => {
-        if (m.doing) return m.doing;
-        if (m.focus === 'pointer') return 'watching you';
-        return CAST[i]!.presence;
-      }),
+      members.map(({ doing }, i) => doing ?? CAST[i]!.presence),
     );
     bubbles.say(
       members.map((m, i) => {
         const { middle, swell } = leaned(layout, i, m.lean);
         const reach = layout.unit * swell;
-        return { words: m.speech, x: middle.x + reach * 0.68, y: middle.y - reach * 0.5 };
+        // As loud as it is near, and a sneeze louder still
+        const loud = m.speech === 'CHOO!' ? 1.8 : Math.min(swell, 1.5);
+        return { words: m.speech, loud, x: middle.x + reach * 0.68, y: middle.y - reach * 0.5 };
       }),
       layout,
       surface.pixelRatio,
@@ -310,15 +309,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     },
   };
 
-  const point = (x: number, y: number) => life.point(x * width, y * height);
+  const point = (x: number, y: number) => life.point(x * surface.width, y * surface.height);
   const pointing: Pointing = {
     move: point,
     leave: () => life.leave(),
     press(x, y) {
       audio.wake();
       point(x, y);
-      clicked(x * width, y * height);
-      const member = life.memberAt(layout, x * width, y * height);
+      clicked(x * surface.width, y * surface.height);
+      const member = life.memberAt(layout, x * surface.width, y * surface.height);
       if (member >= 0) life.poke(member);
     },
     drag(x, y, start) {
