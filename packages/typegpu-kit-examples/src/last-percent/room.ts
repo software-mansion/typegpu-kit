@@ -60,7 +60,7 @@ const nearer = tgpu.fn(
   return Solid(a);
 });
 
-const PLASTER = d.vec3f(0.4, 0.345, 0.32);
+const PLASTER = d.vec3f(0.44, 0.365, 0.325);
 const PAINT = d.vec3f(0.93, 0.9, 0.84);
 const TABLE = d.vec3f(0.33, 0.235, 0.18);
 
@@ -130,9 +130,10 @@ export function createRoom(root: Scope, options: RoomOptions) {
     hit = nearer(hit, std.max(neck + 0.01 * std.sin(q.x * 75), std.abs(q.x - 0.5) - 0.19), PLUG);
     // The cable falls to the table in the plug's own plane, and runs off
     const tail = at.xy + d.vec2f(0.62, 0);
-    const reach = 0.55 + at.y * 0.35;
-    const line = sdBezier(p.xy, tail, d.vec2f(tail.x + reach, at.y), d.vec2f(tail.x + reach + 0.1, 0.1)) ;
-    const far = sdBezier(p.xy, d.vec2f(tail.x + reach + 0.1, 0.1), d.vec2f(tail.x + reach + 0.14, 0.02), d.vec2f(tail.x + reach + 2.6, 0.075));
+    const reach = 0.5 + at.y * 0.35;
+    const middle = d.vec2f(tail.x + reach + 0.14, std.mix(0.075, at.y, 0.5));
+    const line = sdBezier(p.xy, tail, d.vec2f(tail.x + reach, at.y + 0.001), middle);
+    const far = sdBezier(p.xy, middle, d.vec2f(tail.x + reach + 0.28, 0.074), d.vec2f(tail.x + reach + 3, 0.075));
     const cable = std.length(d.vec2f(std.min(line, far), p.z - at.z)) - 0.075;
     hit = nearer(hit, cable, CABLE);
     return hit;
@@ -231,7 +232,7 @@ export function createRoom(root: Scope, options: RoomOptions) {
     }
     const albedo = std.mix(PLASTER * (1 + rough * 0.12), PAINT, paint);
     const normal = std.normalize(d.vec3f(rough * 0.06, rough * 0.05 - (paint - low) * 0.5, 1));
-    const light = lightAt(p, normal, 0.25) * 3.4 + bounce() * 2.6 + beamAt(p, normal, 0) * 1.3;
+    const light = lightAt(p, normal, 0.25) * 4 + bounce() * 3 + beamAt(p, normal, 0) * 1.3;
     return albedo * light + PAINT * (paint * 0.016);
   };
 
@@ -305,7 +306,7 @@ export function createRoom(root: Scope, options: RoomOptions) {
       gloss = 0.01;
     }
     const open = std.saturate(p.y / 0.35) * 0.6 + 0.4;
-    const matte = (lightAt(p, normal, 0.3) * 1.5 + bounce() * 1.4) * open + beamAt(p, normal, 0);
+    const matte = (lightAt(p, normal, 0.3) * 1.9 + bounce() * 2.2) * open + beamAt(p, normal, 0);
     const mirror = std.reflect(ray, normal);
     const edge = std.pow(1 - std.saturate(-std.dot(ray, normal)), 5);
     // The picture's lamps as soft highlights

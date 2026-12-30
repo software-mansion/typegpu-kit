@@ -161,10 +161,9 @@ export function createWorld(
     crown = opSmoothUnion(crown, sdSphere(q - d.vec3f(0.5, 4.55, -0.2), 0.8), 0.2);
     if (crown < 0.4) {
       const breeze = std.sin(world.$.time * 0.8) * 0.05;
-      const leaves =
-        perlin2d.sample(q.xy * 3.1 + d.vec2f(breeze, q.z * 2.3)) * 0.2 +
-        perlin2d.sample(q.zy * 6.1 + d.vec2f(q.x * 5.1, breeze)) * 0.13 +
-        std.abs(perlin2d.sample(q.xy * 13.7 + d.vec2f(q.z * 11.3, 0))) * 0.09;
+      const tuft = std.sin(q * 5.3 + d.vec3f(breeze * 4, 1, 2)) + std.sin(q.yzx * 3.1) * 0.6;
+      const twig = std.sin(q * 14.7 + tuft * 1.3);
+      const leaves = tuft.x * tuft.y * tuft.z * 0.09 + twig.x * twig.y * twig.z * 0.07;
       crown = (crown + leaves) * 0.62;
     }
     hit = closer(hit, crown, LEAF);
@@ -306,7 +305,9 @@ export function createWorld(
     color = std.mix(color, lift, cloud);
     // Refraction flattens a sun near the horizon
     const low = std.smoothstep(0.12, 0, sun.y);
-    const offset = d.vec2f(turned - std.atan2(sun.x, -sun.z), (look.y - sun.y) * (1 + 0.22 * low));
+    const offset = d.vec2f(turned - std.atan2(sun.x, -sun.z),
+      (look.y / std.length(look.xz) - sun.y / std.length(sun.xz)) * (1 + 0.22 * low),
+    );
     const radius = std.length(offset) / SUN_RADIUS;
     const disc = std.smoothstep(1.02, 0.96, radius);
     const limb = 0.55 + 0.45 * std.sqrt(std.max(1 - radius * radius, 0));
@@ -378,7 +379,7 @@ export function createWorld(
       // The window's light on the grass
       const pool = p - d.vec3f(HOUSE_AT.x - 0.75, HOUSE_AT.y + 0.7, HOUSE_AT.z + 1.2);
       const spread = std.max(std.dot(std.normalize(pool), std.normalize(d.vec3f(-0.15, -0.45, 1))), 0);
-      glow = lamp * albedo * (std.pow(spread, 3) * 4.5 / (0.5 + std.dot(pool, pool)));
+      glow = lamp * std.mix(albedo, d.vec3f(0.16, 0.13, 0.09), 0.7) * (std.pow(spread, 3) * 4.5 / (0.5 + std.dot(pool, pool)));
     } else if (kind === WALL) {
       const q = homeward(p);
       const boards = std.smoothstep(0.02, 0.05, std.abs(std.fract(q.y * 4.2) - 0.5));
@@ -409,7 +410,8 @@ export function createWorld(
       albedo = d.vec3f(0.12, 0.075, 0.05);
     } else if (kind === LEAF) {
       const tint = perlin2d.sample(p.xy * 2.7 + p.z) * 0.5 + 0.5;
-      const leaf = perlin2d.sample(p.xy * 19 + p.z * 13) + perlin2d.sample(p.zy * 23 + p.x * 9);
+      const speck = std.sin(p * 31 + std.sin(p.yzx * 17) * 2);
+      const leaf = speck.x * speck.y * speck.z;
       albedo = std.mix(d.vec3f(0.06, 0.115, 0.018), d.vec3f(0.25, 0.21, 0.035), std.saturate(tint + leaf * 0.5));
       normal = std.normalize(normal + d.vec3f(leaf, -leaf * 0.5, leaf * 0.6) * 0.9);
       through = 0.8;

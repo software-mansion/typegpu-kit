@@ -188,7 +188,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
         empty > 0.7 ? 0.62 + 0.38 * Math.sin(time * 23) * Math.sin(time * 7.1 + Math.sin(time * 3)) : 1;
       const lamp = smooth(10, 6.5, charge) * falter * smooth(1.4, 0.5, story.plugged ? since : 0);
       // The warning: a flock that takes off as the charge runs through 20%
-      if (charge < 29 && last >= 29 && birds < 0) birds = 0;
+      if (charge < 33 && last >= 33 && birds < 0) birds = 0;
       else if (birds >= 0) birds = birds > 5.6 || charge > 40 ? -1 : birds + dt;
       last = charge;
       world.world.write({
