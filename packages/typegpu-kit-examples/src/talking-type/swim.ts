@@ -1,0 +1,205 @@
+import { d, type TgpuUniform } from 'typegpu';
+import type { Stance } from './creatures.ts';
+import { DRAGON, HAND, JELLYFISH, WHALE } from './creatures.ts';
+import { ANSWER, type Chat } from './chat.ts';
+import type { Pose } from './letters.ts';
+
+/** A kind's half extent in em, for bumping, and where its head is from its middle. */
+const BUILDS = {
+  [JELLYFISH!]: { reach: [10, 12], head: [0, -9] },
+  [WHALE!]: { reach: [17, 7], head: [15, 0] },
+  [HAND!]: { reach: [9, 13], head: [0, -8] },
+  [DRAGON!]: { reach: [17, 8], head: [15, -1] },
+} as const;
+/** Seconds of a jellyfish's beat, and the part of it that contracts. */
+const BEAT = 2.1;
+const CLOSING = 0.24;
+/** How the creature is pulled to where it goes, and the fastest it goes, in units and seconds. */
+const EAGER = 5.5;
+const FASTEST = 620;
+/** How hard it pushes what it bumps. */
+const PUSH = 13000;
+
+const smooth = (from: number, to: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - from) / (to - from)));
+  return t * t * (3 - 2 * t);
+};
+const clamp = (x: number, most: number) => Math.min(most, Math.max(-most, x));
+
+/** Where the pointer leads the creature, in pixels, or nowhere. */
+export interface Lead {
+  at: [number, number] | undefined;
+  /** Whether it holds still under a stroke that parts its letters. */
+  still: boolean;
+}
+
+/** Moves the creature about the page: after the pointer, or on its own way round. */
+export function createSwim(
+  chat: Chat,
+  stance: TgpuUniform<typeof Stance>,
+  pose: TgpuUniform<typeof Pose>,
+) {
+  const at: [number, number] = [0, 0];
+  const going: [number, number] = [0, 0];
+  const trail: [number, number] = [0, 0];
+  let kind = JELLYFISH!;
+  let facing = 1;
+  let yaw = 0;
+  let angle = 0;
+  let stroke = 0;
+  let pulse = 0;
+  let time = 0;
+  let em = 1;
+
+  const buildOf = () => BUILDS[kind as keyof typeof BUILDS]!;
+
+  return {
+    get at(): readonly [number, number] {
+      return at;
+    },
+    get going(): readonly [number, number] {
+      return going;
+    },
+    /** Whether a point of the page, in pixels, is on the creature. */
+    holds(x: number, y: number) {
+      const { reach } = buildOf();
+      return Math.hypot((x - at[0]) / (reach[0] * em), (y - at[1]) / (reach[1] * em)) < 1.1;
+    },
+
+    /** Waits over the answer's bubble as a creature of `next` kind. */
+    wait(next: number) {
+      kind = next;
+      const card = chat.things[ANSWER]!;
+      at[0] = card.goal[0];
+      at[1] = card.goal[1] + 18 * chat.unit;
+      going[0] = going[1] = trail[0] = trail[1] = 0;
+      facing = 1;
+      angle = 0;
+      yaw = kind === JELLYFISH ? 0.3 : kind === HAND ? 0 : -0.5;
+      pulse = 0;
+      stroke = kind === HAND ? 0 : 1.2;
+    },
+
+    /** Steps `dt` seconds, `out` seconds after the letters let go, or before with it negative. */
+    update(dt: number, out: number, size: readonly [number, number], lead: Lead, pace: number) {
+      const { unit } = chat;
+      const [width, height] = size;
+      const build = buildOf();
+      em = (chat.wide ? 20 : 13.6) * unit;
+      time += dt;
+
+      const free = smooth(1.3, 2.6, out);
+      const goal: [number, number] = [at[0], at[1]];
+      if (lead.at && !lead.still) {
+        goal[0] = lead.at[0] - build.head[0] * em * facing;
+        goal[1] = lead.at[1] - build.head[1] * em;
+      } else if (!lead.still) {
+        // On its own it goes up to the question first, and then round the page
+        const turn = (out - 2.2) * 0.62 * pace;
+        const roam = [width * (width > height ? 0.2 : 0.14), height * 0.13] as const;
+        const middle = [width / 2, height * 0.52] as const;
+        goal[0] = middle[0] + Math.sin(turn + 0.5) * roam[0];
+        goal[1] = middle[1] - Math.cos(turn * 1.3) * roam[1];
+      }
+
+      let thrust = 1;
+      if (kind === JELLYFISH) {
+        // Letters gather into a closed bell, which opens in one long first breath
+        pulse += (dt / BEAT) * pace * free;
+        const phase = pulse % 1;
+        thrust = 0.45 + 2.1 * smooth(0, CLOSING * 0.6, phase) * (1 - smooth(CLOSING, 0.75, phase));
+      }
+      const steps = Math.max(1, Math.ceil(dt / 0.009));
+      const h = dt / steps;
+      for (let k = 0; k < steps; k++) {
+        const pull = [0, 1].map((n) => (goal[n]! - at[n]!) * EAGER * thrust * free) as number[];
+        for (const n of [0, 1] as const) {
+          going[n] += (pull[n]! - going[n] * 2.6) * h;
+          at[n] += going[n] * h;
+        }
+        const speed = Math.hypot(...going) / (FASTEST * unit);
+        if (speed > 1) for (const n of [0, 1] as const) going[n] /= speed;
+      }
+
+      const [vx, vy] = [going[0] / unit, going[1] / unit];
+      const sideways = kind === WHALE || kind === DRAGON;
+      if (sideways && Math.abs(vx) > 26) facing = Math.sign(vx);
+      const speed = Math.hypot(vx, vy);
+      let toYaw = yaw;
+      let toAngle = 0;
+      if (kind === JELLYFISH) {
+        toYaw = yaw + dt * 0.35;
+        yaw = toYaw;
+        toAngle = clamp(vx * 0.0022, 0.55) + Math.sin(time * 0.7) * 0.05;
+        stroke += dt;
+      } else if (kind === HAND) {
+        toYaw = clamp(vx * 0.003, 0.6);
+        toAngle = clamp(vx * 0.0012, 0.3);
+        stroke += dt * 5.2 * pace;
+      } else {
+        toYaw = facing > 0 ? -0.5 : Math.PI + 0.5;
+        toAngle = clamp((vy / Math.max(speed, 90)) * 0.55, 0.45) * facing;
+        stroke += dt * (kind === WHALE ? 2 + speed * 0.008 : 3.4 + speed * 0.008) * pace;
+      }
+      yaw += (toYaw - yaw) * (1 - Math.exp(-dt * 3.2));
+      angle += (toAngle - angle) * (1 - Math.exp(-dt * 3));
+      for (const n of [0, 1] as const) {
+        const drag = clamp(-going[n] / (em * 26), 0.5);
+        trail[n] += (drag - trail[n]) * (1 - Math.exp(-dt * 2.2));
+      }
+
+      let beat = 0;
+      if (kind === JELLYFISH) {
+        const phase = pulse % 1;
+        beat = smooth(0, CLOSING, phase) * (1 - smooth(CLOSING + 0.08, 0.95, phase));
+        const first = 1 - smooth(1.25, 1.9, out);
+        beat = Math.max(beat, first * 0.95);
+      } else if (kind === DRAGON) {
+        beat = 0.5 + 0.5 * Math.sin(time * 1.7);
+      } else if (kind === HAND) {
+        beat = 0.7 * (1 - smooth(1, 1.7, out));
+      }
+      stance.write({
+        kind,
+        time,
+        yaw,
+        pitch: kind === JELLYFISH ? -0.24 : kind === WHALE ? 0.42 : kind === DRAGON ? 0.18 : 0.05,
+        beat,
+        stroke,
+        trail: d.vec2f(trail[0] * Math.cos(yaw), trail[0] * Math.sin(yaw)),
+      });
+      pose.write({
+        at: d.vec2f(...at),
+        going: d.vec2f(...going),
+        turn: d.vec2f(Math.cos(angle), Math.sin(angle)),
+        angle,
+        em,
+      });
+
+      if (out < 1 || dt === 0) return 0;
+      let bumped = 0;
+      chat.things.forEach((body, i) => {
+        if (i === ANSWER || body.shown < 0.3) return;
+        const x = body.rest[0] + body.off[0] - at[0];
+        const y = body.rest[1] + body.off[1] - at[1];
+        // The body's nearest point to the creature, which is an oval
+        const near = [
+          Math.sign(x) * Math.max(0, Math.abs(x) - body.half[0]),
+          Math.sign(y) * Math.max(0, Math.abs(y) - body.half[1]),
+        ] as const;
+        const depth =
+          1 - Math.hypot(near[0] / (build.reach[0] * em), near[1] / (build.reach[1] * em));
+        if (depth <= 0) return;
+        const long = Math.max(Math.hypot(x, y), 1);
+        const way = [(x / long) * 0.5, Math.sign(y) * 0.9] as const;
+        const hard = PUSH * Math.min(depth, 0.6) * unit * dt * smooth(1, 1.6, out);
+        body.pace[0] += way[0] * hard;
+        body.pace[1] += way[1] * hard;
+        const lever = clamp((at[0] - body.rest[0]) / body.half[0], 1);
+        body.spin += (-way[1] * lever * hard * 0.9) / Math.max(body.half[0], 60 * unit);
+        bumped = Math.max(bumped, depth);
+      });
+      return bumped;
+    },
+  };
+}

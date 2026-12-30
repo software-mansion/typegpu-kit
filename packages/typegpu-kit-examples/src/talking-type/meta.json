@@ -1,0 +1,10 @@
+{
+  "title": "Talking type",
+  "category": "techniques",
+  "rarity": "legendary",
+  "description": "An AI chat whose answer turns into the thing it describes. The letters of the sentence let go of their lines and assemble into a swimming jellyfish, whale, hand or dragon, then pour back into their bubble. A compute pass gives every cell of the form the letter whose shape fits it best, and each letter is one object throughout.",
+  "line": "Ask a chat about a jellyfish and its answer swims off.",
+  "order": 113,
+  "hint": "move to lead it · drag to part the letters · tap to scatter it · tap a question to ask it",
+  "poster": { "seconds": 4 }
+}

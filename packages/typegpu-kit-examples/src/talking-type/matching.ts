@@ -1,0 +1,310 @@
+import { randf } from '@typegpu/noise';
+import {
+  d,
+  std,
+  tgpu,
+  type SampledFlag,
+  type TgpuComputePass,
+  type TgpuMutable,
+  type TgpuReadonly,
+  type TgpuRoot,
+  type TgpuTexture,
+} from 'typegpu';
+import { BLANK, CELL, CELLS, COLUMNS, REACH, REGIONS, ROWS } from './grid.ts';
+import type { Shape } from './shapes.ts';
+import { Flight, Letter } from './letters.ts';
+
+const WORKERS = 256;
+/** Pairs of cells each worker weighs in a round, and the rounds of a frame. */
+const EACH = Math.ceil(CELLS / WORKERS);
+const ROUNDS = 28;
+/** Covered to this share, a cell wants a letter. */
+const COVERED = 0.42;
+/** What a letter in an empty cell costs, or a bare cell in the body. */
+const FILL = 4.5;
+/** What it costs to leave a cell, per em on the way, and the farthest that counts. */
+const TRAVEL = 0.05;
+const FARTHEST = 14;
+/** What a swap has to gain, so that nothing trades places back and forth. */
+const GAIN = 0.35;
+/** How far to the side of a cell its neighbours' ink is felt, in em. */
+const BESIDE = 0.34;
+
+/** Where a region is read, in em from its middle. */
+const TAPS = [
+  [0, 0],
+  [0.6, 0],
+  [-0.6, 0],
+  [0.3, 0.52],
+  [-0.3, 0.52],
+  [0.3, -0.52],
+  [-0.3, -0.52],
+].map(([x, y]) => d.vec2f(x! * REACH, y! * REACH));
+
+/** How far apart neighbours trade: along a line, up and down, and across. */
+const STEPS = tgpu.const(d.arrayOf(d.u32), [1, COLUMNS, COLUMNS + 1, COLUMNS - 1, 2, COLUMNS * 2]);
+
+/** What is in a cell: its regions as in `Shape`, enhanced at edges, and how it is inked. */
+export const Cell = d.struct({
+  left: d.vec3f,
+  cover: d.f32,
+  right: d.vec3f,
+  ink: d.f32,
+  hue: d.f32,
+  edge: d.f32,
+  /** How far from the middle it is, 1 at the grid's top. */
+  far: d.f32,
+});
+
+/** What the matching weighs. */
+export const Rule = d.struct({
+  frame: d.u32,
+  /** Characters of the answer, with its spaces, and how many cells they should cover. */
+  length: d.u32,
+  wanted: d.f32,
+  /** How much shape counts at an edge, and keeping words together. */
+  shape: d.f32,
+  words: d.f32,
+  contrast: d.f32,
+  /** Seconds. */
+  dt: d.f32,
+});
+
+export interface MatchingOptions {
+  readonly picture: TgpuTexture<{ size: [number, number]; format: 'rgba8unorm' }> & SampledFlag;
+  /** World units to em, which it eases until the creature covers as many cells as there are letters. */
+  readonly scale: TgpuMutable<d.F32>;
+  readonly shapes: TgpuReadonly<d.WgslArray<typeof Shape>>;
+  readonly letters: TgpuReadonly<d.WgslArray<typeof Letter>>;
+  readonly flights: TgpuReadonly<d.WgslArray<typeof Flight>>;
+  /** Letters it can place. */
+  readonly capacity: number;
+  /** Where a cell is in the picture, in pixels, and the pixels of an em. */
+  readonly placeOf: (cell: number) => d.v2f;
+  readonly em: () => number;
+}
+
+/**
+ * Gives each cell of the creature the letter whose shape fits it best. There are only the letters of
+ * the answer, so it is an assignment: pairs of cells trade what they hold when both are better off.
+ */
+export function createMatching(root: TgpuRoot, options: MatchingOptions) {
+  const { shapes, letters, flights, capacity, placeOf, em } = options;
+  const rule = root.createUniform(Rule);
+  const { scale } = options;
+  const covered = root.createMutable(d.atomic(d.u32));
+  const cells = root.createMutable(d.arrayOf(Cell, CELLS));
+  /** The letter in each cell, and the cell of each letter. */
+  const held = root.createMutable(d.arrayOf(d.u32, CELLS));
+  const places = root.createMutable(d.arrayOf(d.u32, capacity));
+  /** The answer in reading order: a letter's row, or `BLANK` for a space. */
+  const order = root.createReadonly(d.arrayOf(d.u32, capacity));
+
+  const picture = options.picture.createView(d.texture2d(d.f32));
+  const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+
+  const texelAt = (at: d.v2f) => {
+    'use gpu';
+    const uv = d.vec2f(at.x / (COLUMNS * CELL.x), at.y / (ROWS * CELL.y));
+    return std.textureSampleLevel(picture.$, smooth.$, uv, 0);
+  };
+  /** The ink in a region round `at`, in em from the grid's corner. */
+  const inkAt = (at: d.v2f) => {
+    'use gpu';
+    let sum = d.vec4f();
+    for (const tap of tgpu.unroll(TAPS)) sum += texelAt(at + tap);
+    return sum / TAPS.length;
+  };
+  /** Ink as the matching sees it: a lit part of the body still counts against bare paper. */
+  const weigh = (texel: d.v4f) => {
+    'use gpu';
+    return texel.w * 0.45 + texel.x * 0.55;
+  };
+
+  const look = tgpu.computeFn({
+    workgroupSize: [64],
+    in: { gid: d.builtin.globalInvocationId },
+  })(({ gid }) => {
+    'use gpu';
+    if (gid.x >= CELLS) return;
+    const column = gid.x % COLUMNS;
+    const row = std.intdiv(gid.x, COLUMNS);
+    const middle = (d.vec2f(d.f32(column), d.f32(row)) + 0.5) * CELL;
+    const inks = d.arrayOf(d.f32, 6)();
+    let all = d.vec4f();
+    let most = d.f32(0);
+    let least = d.f32(1);
+    for (const r of tgpu.unroll(std.range(6))) {
+      const region = REGIONS[r]!;
+      const at = middle + d.vec2f(region.x, -region.y);
+      const texel = inkAt(at);
+      all += texel / 6;
+      const own = weigh(texel);
+      // Ink just outside the cell pushes a fainter region further down, which sharpens outlines
+      const side = std.sign(region.x) * BESIDE;
+      const beside = weigh(texelAt(at + d.vec2f(side, 0)));
+      const past = weigh(texelAt(at + d.vec2f(0, -std.sign(region.y) * BESIDE)));
+      const around = std.max(own, beside, past);
+      const sharp = around * std.pow(own / std.max(around, 1e-3), rule.$.contrast);
+      inks[r] = sharp;
+      most = std.max(most, sharp);
+      least = std.min(least, sharp);
+    }
+    for (const r of tgpu.unroll(std.range(6))) {
+      inks[r] = most * std.pow(inks[r]! / std.max(most, 1e-3), rule.$.contrast);
+    }
+    const body = std.max(all.w, 1e-3);
+    const off = (d.vec2f(d.f32(column), d.f32(row)) + 0.5) * CELL - d.vec2f(COLUMNS, ROWS) * CELL * 0.5;
+    cells.$[gid.x] = Cell({
+      left: d.vec3f(inks[0]!, inks[2]!, inks[4]!),
+      cover: all.w,
+      right: d.vec3f(inks[1]!, inks[3]!, inks[5]!),
+      ink: all.x / body,
+      hue: all.y / body,
+      edge: most - least,
+      far: std.length(off) / (ROWS * CELL.y * 0.5),
+    });
+    if (all.w > COVERED) std.atomicAdd(covered.$, 1);
+  });
+
+  const settle = tgpu.computeFn({ workgroupSize: [1] })(() => {
+    'use gpu';
+    const cover = std.max(d.f32(std.atomicExchange(covered.$, 0)), 40);
+    const wanted = std.sqrt(rule.$.wanted / cover);
+    const eased = std.pow(std.clamp(wanted, 0.8, 1.25), std.min(rule.$.dt * 3.5, 1));
+    scale.$ = std.clamp(scale.$ * eased, 3, 24);
+  });
+
+  /** Sets the answer into the creature as text, line by line, before shape has a say. */
+  const compose = tgpu.computeFn({ workgroupSize: [1] })(() => {
+    'use gpu';
+    let next = d.u32(0);
+    for (let cell = d.u32(0); cell < CELLS; cell++) {
+      held.$[cell] = BLANK;
+      if (cells.$[cell].cover > COVERED && next < rule.$.length) {
+        const letter = order.$[next];
+        held.$[cell] = letter;
+        if (letter !== BLANK) places.$[letter] = cell;
+        next++;
+      }
+    }
+    // The rest wait in the bare cells nearest the middle row, to be traded in
+    for (let k = d.u32(0); k < CELLS; k++) {
+      while (next < rule.$.length && order.$[next] === BLANK) next++;
+      if (next >= rule.$.length) break;
+      const out = d.i32((k + 1) >>> 1) * std.select(d.i32(-1), d.i32(1), (k & 1) === 0);
+      const cell = d.u32((d.i32(CELLS / 2) + out + CELLS) % CELLS);
+      if (held.$[cell] !== BLANK || cells.$[cell].cover > COVERED) continue;
+      held.$[cell] = order.$[next];
+      places.$[order.$[next]] = cell;
+      next++;
+    }
+  });
+
+  const desk = tgpu.workgroupVar(d.arrayOf(d.atomic(d.u32), CELLS));
+  const at = (cell: number) => {
+    'use gpu';
+    return std.atomicLoad(desk.$[cell]);
+  };
+
+  /** What it costs that `cell` holds `letter`, beside what the cells next to it hold. */
+  const costOf = (letter: number, cell: number) => {
+    'use gpu';
+    const seen = cells.$[cell];
+    const edge = 0.35 + rule.$.shape * seen.edge;
+    if (letter === BLANK) {
+      const bare = std.dot(seen.left, seen.left) + std.dot(seen.right, seen.right);
+      return bare * edge * 0.5 + FILL * seen.cover * (0.6 + 0.4 * seen.ink);
+    }
+    const shape = shapes.$[letters.$[letter].glyph];
+    const left = shape.left - seen.left;
+    const right = shape.right - seen.right;
+    const away = std.distance(flights.$[letter].at, placeOf(cell)) / em();
+    let cost = (std.dot(left, left) + std.dot(right, right)) * edge;
+    cost += FILL * (1 - seen.cover) * (0.6 + seen.far);
+    cost += TRAVEL * std.min(away, FARTHEST);
+    // Letters that follow each other in the answer hold on to each other
+    const words = rule.$.words * std.saturate(1.2 - seen.edge);
+    if (cell > 0 && at(cell - 1) + 1 === letter) cost -= words;
+    if (cell + 1 < CELLS && at(cell + 1) === letter + 1) cost -= words;
+    return cost;
+  };
+
+  const trade = tgpu.computeFn({
+    workgroupSize: [WORKERS],
+    in: { id: d.builtin.localInvocationIndex },
+  })(({ id }) => {
+    'use gpu';
+    for (let k = d.u32(0); k < EACH; k++) {
+      const cell = id + k * WORKERS;
+      if (cell < CELLS) std.atomicStore(desk.$[cell], held.$[cell]);
+    }
+    std.workgroupBarrier();
+    randf.seed(d.f32(rule.$.frame % 65521) + 0.5);
+    for (let round = d.u32(0); round < ROUNDS; round++) {
+      // Every worker draws the same numbers, so they agree on who pairs with whom
+      const drawn = d.u32(randf.sample() * CELLS);
+      const parity = d.u32(randf.sample() * 2);
+      const near = round % 4 !== 3;
+      const step = STEPS.$[drawn % STEPS.$.length]!;
+      for (let k = d.u32(0); k < EACH; k++) {
+        const cell = id + k * WORKERS;
+        if (cell >= CELLS) continue;
+        let other = (drawn + CELLS - cell) % CELLS;
+        if (near) {
+          // Blocks of `step` cells pair with the block after them
+          if ((std.intdiv(cell, step) + parity) % 2 === 1) continue;
+          other = cell + step;
+          const apart = std.abs(d.i32(cell % COLUMNS) - d.i32(other % COLUMNS));
+          if (other >= CELLS || apart > 3) continue;
+        } else if (other <= cell) {
+          continue;
+        }
+        const mine = at(cell);
+        const theirs = at(other);
+        if (mine === theirs) continue;
+        const now = costOf(mine, cell) + costOf(theirs, other);
+        const then = costOf(theirs, cell) + costOf(mine, other);
+        if (then + GAIN < now) {
+          std.atomicStore(desk.$[cell], theirs);
+          std.atomicStore(desk.$[other], mine);
+        }
+      }
+      std.workgroupBarrier();
+    }
+    for (let k = d.u32(0); k < EACH; k++) {
+      const cell = id + k * WORKERS;
+      if (cell >= CELLS) continue;
+      const letter = at(cell);
+      held.$[cell] = letter;
+      if (letter !== BLANK) places.$[letter] = cell;
+    }
+  });
+
+  const pipelines = {
+    look: root.createComputePipeline({ compute: look }),
+    settle: root.createComputePipeline({ compute: settle }),
+    compose: root.createComputePipeline({ compute: compose }),
+    trade: root.createComputePipeline({ compute: trade }),
+  };
+
+  return {
+    rule,
+    cells,
+    places,
+    order,
+    /** Samples the creature's cells, and eases its size. */
+    look(pass: TgpuComputePass) {
+      pipelines.look.with(pass).dispatchWorkgroups(Math.ceil(CELLS / 64));
+      pipelines.settle.with(pass).dispatchWorkgroups(1);
+    },
+    /** Sets the answer into the creature line by line. */
+    compose(pass: TgpuComputePass) {
+      pipelines.compose.with(pass).dispatchWorkgroups(1);
+    },
+    /** Trades letters between cells. */
+    trade(pass: TgpuComputePass) {
+      pipelines.trade.with(pass).dispatchWorkgroups(1);
+    },
+  };
+}
