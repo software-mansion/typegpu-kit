@@ -15,7 +15,7 @@ import { GLOBE, Stage } from './stage.ts';
 const HDR = 'rgba16float';
 const LDR = 'rgba8unorm';
 /** Where the eye stands and looks, and half the view's height at one unit ahead. */
-const EYE = [0.1, 2.7, 7.1] as const;
+const EYE = [0.1, 2.7, 6.9] as const;
 const TARGET = [0.02, 1.36, 0] as const;
 const LENS = 0.33;
 /** Least width in view at the globe, so a phone sees the lamp and the cat's face. */
@@ -107,7 +107,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
     /** A sun low in the globe lights the room from low, so shadows climb the walls. */
     const lampAt = (turn: number, rise: number) =>
       d.vec3f(
-        GLOBE.x + Math.sin(turn + state.spin) * 0.75,
+        GLOBE.x + state.rock * GLOBE.y + Math.sin(turn + state.spin) * 0.75,
         GLOBE.y + Math.min(Math.max(-0.35 + rise * 2.4, -0.55), 0.7),
         GLOBE.z + 0.35 + Math.cos(turn + state.spin) * 0.6,
       );
@@ -122,6 +122,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       power: state.power * values.exposure,
       spin: state.spin,
       planet: state.planet,
+      rock: state.rock,
       first: lampAt(middle, state.sun),
       second: lampAt(middle + turn2, state.sun + rise2),
       pair: b[0]! > 0 ? 1 : 0,

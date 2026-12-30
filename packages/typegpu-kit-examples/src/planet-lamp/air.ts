@@ -15,7 +15,9 @@ const SKY_STEPS = 30;
 /** Directions round and up the sky that the lamp's light is summed over. */
 const SUM = d.vec2u(48, 20);
 /** How tightly the light of a sun's glow is gathered round it. */
-const GLOW = 10;
+const GLOW = 36;
+/** A bulb's own touch: how far its colours stand from grey, 1 as summed. */
+const VIVID = 1.4;
 /** The room light the camera settles on, and how much of a change it takes out. */
 const KEY = 0.42;
 const ADAPTED = 0.82;
@@ -281,6 +283,11 @@ export function createAir(root: TgpuRoot) {
     return std.dot(light, d.vec3f(0.2126, 0.7152, 0.0722));
   };
 
+  const vivid = (light: d.v3f) => {
+    'use gpu';
+    return std.max(std.mix(d.vec3f(luminance(light)), light, VIVID), d.vec3f());
+  };
+
   const sumLamp = tgpu.computeFn({ workgroupSize: [1] })(() => {
     'use gpu';
     let first = d.vec4f();
@@ -311,8 +318,8 @@ export function createAir(root: TgpuRoot) {
     const last = lamp.$.exposure;
     const eased = std.mix(goal, last, std.exp(-std.max(suns.$.dt, 0) * 5));
     lamp.$ = Lamp({
-      first: lit,
-      second: lit2,
+      first: vivid(lit),
+      second: vivid(lit2),
       sky,
       firstDisc,
       secondDisc,

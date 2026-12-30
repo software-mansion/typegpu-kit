@@ -26,7 +26,7 @@ const STUTTER = [
 type Point = readonly [number, number, number];
 /** Where the paw rests, winds up, lands and follows through. */
 const REST: Point = [-1.5, 0.15, 0.02];
-const WIND: Point = [-1.45, 1.75, 0.5];
+const WIND: Point = [-1.12, 2.12, 0.3];
 const LAND: Point = [-1.02, 1.72, 0.52];
 const THROUGH: Point = [-0.62, 1.55, 1];
 /** The head asleep and awake: its place, turn and nod. */
@@ -70,6 +70,8 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
   let swat = -SWAT;
   let time = 0;
   let awake = 0;
+  let rock = 0;
+  let rocking = 0;
 
   const change = (to: number, way: number) => {
     if (to === planet && changing > TURNING) return;
@@ -91,6 +93,7 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
     eyes: [0, 0] as [number, number],
     tail: 0,
     ear: 0,
+    rock: 0,
     time: 0,
   };
 
@@ -146,7 +149,12 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
       }
       const last = swat;
       swat += dt;
-      if (last < 0 && swat >= 0) change(wrap(planet + 1), 1);
+      if (last < 0 && swat >= 0) {
+        change(wrap(planet + 1), 1);
+        rocking += 0.85;
+      }
+      rocking += (-rock * 210 - rocking * 5) * dt;
+      rock += rocking * dt;
       if (!idle && swat > 2) swat = Math.min(swat, 1e3);
 
       const was = changing;
@@ -187,6 +195,7 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
       state.eyes = [awake * (1 - smooth((swat - 0.6) / 0.3)), wide];
       state.tail = Math.max(0, Math.sin(time * 1.9)) ** 6 * 0.5;
       state.ear = Math.max(0, Math.sin(time * 2.7 + 1)) ** 24;
+      state.rock = rock;
       state.time = time;
     },
   };

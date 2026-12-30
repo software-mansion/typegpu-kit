@@ -23,6 +23,8 @@ export const Stage = d.struct({
   /** Turn of the world inside the globe, in radians, and its planet. */
   spin: d.f32,
   planet: d.i32,
+  /** How far the lamp leans, in units across for one unit up. */
+  rock: d.f32,
   /** Where the suns' light comes from in the room, and 1 while there are two. */
   first: d.vec3f,
   second: d.vec3f,

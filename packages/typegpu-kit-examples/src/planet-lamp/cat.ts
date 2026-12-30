@@ -8,7 +8,7 @@ export const CAT = d.vec3f(-2.5, 0, -0.85);
 const MIDDLE = d.vec3f(-2.55, 0.85, -0.75);
 const REACH = 1.75;
 /** The shoulder its paw reaches from. */
-const SHOULDER = d.vec3f(-1.8, 0.62, -0.35);
+const SHOULDER = d.vec3f(-1.66, 0.6, -0.3);
 
 const COAT = d.vec3f(0.66, 0.5, 0.36);
 const STRIPE = d.vec3f(0.2, 0.115, 0.07);

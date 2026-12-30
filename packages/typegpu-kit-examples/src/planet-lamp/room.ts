@@ -74,8 +74,9 @@ export function createRoom(stage: TgpuUniform<typeof Stage>) {
     return std.max(wall, -std.max(across - wide + 0.06, 0.66 - q.y));
   };
 
-  const brass = (p: d.v3f) => {
+  const brass = (at: d.v3f) => {
     'use gpu';
+    const p = at - d.vec3f(stage.$.rock * at.y, 0, 0);
     const across = std.length(p.xz);
     const foot = std.length(std.max(d.vec2f(across - 0.62, std.abs(p.y - 0.06) - 0.03), d.vec2f())) - 0.03;
     const neck = std.length(std.max(d.vec2f(across - (0.34 + (p.y - 0.3) * (p.y - 0.3) * 1.6), std.abs(p.y - 0.28) - 0.2), d.vec2f())) - 0.015;
@@ -99,13 +100,13 @@ export function createRoom(stage: TgpuUniform<typeof Stage>) {
     // Upholstered in upright channels
     const cell = std.fract(p.x / 0.62) - 0.5;
     const puff = std.sqrt(std.max(0.25 - cell * cell, 0)) * 0.24;
-    const q = p - d.vec3f(-5.3, 0.3, WALL + 0.12);
+    const q = p - d.vec3f(-5.4, -0.1, WALL + 0.12);
     return (sdRoundedBox3d(q, d.vec3f(3.3, 1.75, 0.26), 0.2) - puff + 0.08) * 0.85;
   };
 
   const books = (p: d.v3f) => {
     'use gpu';
-    const q = p - d.vec3f(1.55, 0, 1.25);
+    const q = p - d.vec3f(1.75, 0, 0.95);
     const a = d.vec3f(q.x * 0.96 + q.z * 0.28, q.y - 0.1, q.z * 0.96 - q.x * 0.28);
     const b = d.vec3f(q.x * 0.99 - q.z * 0.12, q.y - 0.27, q.z * 0.99 + q.x * 0.12);
     return std.min(

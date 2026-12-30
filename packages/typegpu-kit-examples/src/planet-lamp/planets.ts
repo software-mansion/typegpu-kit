@@ -74,7 +74,7 @@ export const PLANETS: readonly Planet[] = [
       albedo: [0.15, 0.17, 0.2],
     },
     suns: [[20, 20, 20], DARK],
-    radii: [0.05, 0],
+    radii: [0.085, 0],
     beside: [0, 0],
     swatch: [
       [0.12, 0.4, 0.85],
@@ -100,7 +100,7 @@ export const PLANETS: readonly Planet[] = [
       albedo: [0.32, 0.16, 0.08],
     },
     suns: [[20, 20, 20], DARK],
-    radii: [0.036, 0],
+    radii: [0.062, 0],
     beside: [0, 0],
     swatch: [
       [0.85, 0.27, 0.09],
@@ -129,7 +129,7 @@ export const PLANETS: readonly Planet[] = [
       [9, 17, 30],
       [30, 4.5, 6],
     ],
-    radii: [0.075, 0.125],
+    radii: [0.1, 0.17],
     beside: [-0.72, 0.09],
     swatch: [
       [0.1, 0.75, 0.85],
@@ -149,13 +149,13 @@ export const PLANETS: readonly Planet[] = [
       layerWidth: 1,
       gas: [0.0002, 0.0005, 0.0012],
       dust: [0.0105, 0.0125, 0.0085],
-      dustLoss: [0.0003, 0.0042, 0.021],
+      dustLoss: [0.0003, 0.0085, 0.026],
       forward: [0.55, 0.55, 0.5],
       layer: [0, 0, 0],
       albedo: [0.12, 0.07, 0.03],
     },
     suns: [[20, 20, 20], DARK],
-    radii: [0.04, 0],
+    radii: [0.07, 0],
     beside: [0, 0],
     swatch: [
       [0.95, 0.45, 0.06],
@@ -181,7 +181,7 @@ export const PLANETS: readonly Planet[] = [
       albedo: [0.35, 0.22, 0.08],
     },
     suns: [[24, 24, 24], DARK],
-    radii: [0.06, 0],
+    radii: [0.09, 0],
     beside: [0, 0],
     swatch: [
       [0.95, 0.8, 0.32],

@@ -9,7 +9,7 @@ const STEPS = 110;
 const FAR = 16;
 const SHADOW_STEPS = 30;
 /** Shadow sharpness: a ray that passes `d` off an edge at distance `t` keeps `SHARP × d / t`. */
-const SHARP = 11;
+const SHARP = 20;
 /** Colours of the lamp's light in the room, against the sky it was summed from. */
 const KEY = 5.2;
 const FILL = 0.75;
@@ -113,9 +113,9 @@ export function createLook(
     const mean = lamp.sky * power;
 
     if (glass > 0 && glass < t) {
-      const enter = (eye + ray * glass - GLOBE) / RADIUS;
+      const enter = (eye + ray * glass - globe.globeAt()) / RADIUS;
       const edge = 1 - std.saturate(-std.dot(enter, ray));
-      let light = globe.inside(enter, ray) * std.min(stage.$.power, 1.6);
+      let light = globe.inside(enter, ray) * (std.min(stage.$.power, 1.6) * 0.85);
       // Thick glass at the rim, and the dark room mirrored in it
       const rim = std.pow(edge, 5);
       light *= 1 - rim * 0.65;
@@ -171,7 +171,7 @@ export function createLook(
         const streak = std.smoothstep(0.4, 0.9, std.abs(back.x)) * 0.4 + std.pow(shine, 6) * 1.6;
         light += base * (mean + key * 0.7) * (streak * open * 0.8);
       } else if (meet > 0) {
-        const enter = p + back * meet - GLOBE;
+        const enter = p + back * meet - globe.globeAt();
         const soft = std.smoothstep(0, 0.5, std.dot(enter, back) * -1);
         const seen = air.skyAt(std.normalize(d.vec3f(enter.x, std.max(enter.y + 0.3, 0.02) * 0.6, enter.z - 0.6)));
         light += seen * (power * (0.05 + fresnel * 0.5) * soft * 0.6);
