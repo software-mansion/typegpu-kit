@@ -165,7 +165,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
       const { encoder } = frame;
       const drawing = encoder.beginRenderPass({ colorAttachments: { view: picture.view } });
-      if (cat.ink > 0 || cat.glow > 0) creature.draw(drawing);
+      creature.draw(drawing, cat.ink > 0 || cat.glow > 0);
       drawing.end();
       membrane.record(encoder);
       const compute = encoder.beginComputePass();

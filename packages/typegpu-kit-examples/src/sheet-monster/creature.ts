@@ -248,8 +248,8 @@ export function createCreature(root: TgpuRoot, page: TgpuUniform<typeof Page>) {
       });
     },
     eyesAt,
-    draw(pass: TgpuRenderCommands) {
-      pipeline.with(pass).draw(4);
+    draw(pass: TgpuRenderCommands, shows: boolean) {
+      pipeline.with(pass).draw(4, shows ? 1 : 0);
     },
   };
 }
