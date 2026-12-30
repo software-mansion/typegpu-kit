@@ -52,6 +52,7 @@ import sphSculpt from './sph-sculpt/meta.json';
 import { ui as sphSculptUi } from './sph-sculpt/ui.ts';
 import spider from './spider/meta.json';
 import stampede from './stampede/meta.json';
+import clipScarf from './clip-scarf/meta.json';
 import starMap from './star-map/meta.json';
 import surveyModel from './survey-model/meta.json';
 
@@ -243,6 +244,9 @@ const list: Example[] = [
   example('spider', spider, () => import('./spider/scene.ts')),
   example('stampede', stampede, () => import('./stampede/scene.ts'), {
     assets: () => import('./stampede/assets.ts'),
+  }),
+  example('clip-scarf', clipScarf, () => import('./clip-scarf/scene.ts'), {
+    assets: () => import('./clip-scarf/assets.ts'),
   }),
   example('star-map', starMap, () => import('./star-map/scene.ts'), {
     assets: () => import('./star-map/assets.ts'),

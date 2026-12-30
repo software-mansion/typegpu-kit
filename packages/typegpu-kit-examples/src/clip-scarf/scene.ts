@@ -1,0 +1,255 @@
+import {
+  ao,
+  bloom,
+  cameras,
+  environment,
+  finish,
+  lighting,
+  passes,
+  readback,
+  shading,
+  skies,
+  targets,
+  text,
+  tone,
+  type Font,
+  type Frame,
+  type Scope,
+  type Surface,
+} from '@typegpu/kit';
+import { d } from 'typegpu';
+import type { Pointing } from '../contract.ts';
+import type { Settings } from '../settings.ts';
+import { createAct } from './act.ts';
+import { createSounds } from './audio.ts';
+import { createCloth, DT } from './cloth.ts';
+import { createPrints } from './designs.ts';
+import { createDesk } from './desk.ts';
+import { createFabric } from './fabric.ts';
+import { createPage } from './page.ts';
+import { createRope, HISTORY, State } from './rope.ts';
+
+const HDR = 'rgba16float';
+const FOV = 0.46;
+const PITCH = 1.06;
+/** Seconds the rope runs before the first frame, so the trick has already begun. */
+const WARM = 0.5;
+
+export interface SceneOptions {
+  readonly font: text.Baked;
+}
+
+/**
+ * A clipboard that works like a magician's sleeve: pull on Paste and its history comes out as one
+ * endless rope of knotted silks, simulated with XPBD. Undo sucks it all back in.
+ */
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
+  const aspect = () => surface.width / Math.max(surface.height, 1);
+  const screen = targets.create(root, surface, {
+    color: { format: HDR, samples: 4 },
+    depth: { format: 'depth24plus', samples: 4 },
+    hdr: { format: HDR, sampled: true },
+  });
+  const early = targets.create(root, surface, {
+    depth: { format: 'depth32float', scale: 0.5, sampled: true },
+  });
+
+  const desk = createDesk(root, aspect());
+  const view = cameras.orbit(root, {
+    size: surface,
+    target: [0, 0, 0],
+    distance: 20,
+    pitch: PITCH,
+    fov: FOV,
+    near: 4,
+    far: 90,
+    pitchRange: [0.5, 1.5],
+    distanceRange: [8, 60],
+  });
+  /** Fits the desk to the picture: all its width, and at least the height of a 16:10 one. */
+  const frameDesk = () => {
+    const { half, aim } = desk.layout;
+    const across = Math.min(aspect(), half > 5 ? 1.6 : 0.5);
+    view.goal.distance = half / (Math.tan(FOV / 2) * across);
+    view.goal.target = [aim.x, 0, aim.z];
+    view.jump();
+  };
+  frameDesk();
+
+  const font: Font = text.font(root, options.font);
+  const prints = createPrints(root, font);
+  const rope = createRope(root, desk, DT);
+  const cloth = createCloth(root, rope, desk);
+  const fabric = createFabric(root, rope, prints);
+  const page = createPage(root, desk, prints, font);
+
+  const sky = environment.create(root, { size: 128, settings: { intensity: 0.92 } });
+  const studio = sky.add(skies.studio);
+  const light = lighting.create(root, {
+    settings: {
+      sunDirection: [-0.62, 1, -0.5],
+      sunColor: [1, 0.93, 0.82],
+      sunIntensity: 0.95,
+    },
+    shading: { ambient: sky.ambient, sunShadow: shading.softSun(0.16, 16) },
+    shadow: { size: 2048, extent: 27, reach: 22, format: 'depth32float' },
+  });
+
+  const prepass = passes.create(root, { camera: view, depth: early.depth, label: 'prepass' });
+  const occlusion = ao.create(root, {
+    camera: view,
+    depth: early.depth,
+    settings: { radius: 0.7, power: 1.9 },
+  });
+  const scene = passes
+    .create(root, {
+      camera: view,
+      color: screen.color,
+      depth: screen.depth,
+      resolve: screen.hdr,
+      shared: [occlusion, prints.sheets],
+    })
+    .pipe(light.inject())
+    .pipe(sky.inject());
+  prepass.add(page.paper, page.blocks, fabric.silk, fabric.knots);
+  light.shadow.add(page.blocks, fabric.silk, fabric.knots);
+  scene.add(page.blocks, fabric.silk, fabric.knots, page.paper, page.type, page.glove);
+
+  const glow = bloom.create(root, {
+    source: screen.hdr,
+    settings: { threshold: 1.1, knee: 0.5 },
+  });
+  const final = finish.create(root, {
+    format: surface.format,
+    source: screen.hdr,
+    glow,
+    tone: tone.neutral,
+    settings: { exposure: 0.92, glowIntensity: 0.1, vignette: 0.22 },
+  });
+
+  const act = createAct(desk, view);
+  const sounds = createSounds();
+  const told = readback.create(root, rope.state, {
+    hz: 240,
+    size: d.memoryLayoutOf(State, (s) => s.knots).offset,
+    bytes: true,
+    decode: (bytes) => {
+      const f = new Float32Array(bytes);
+      const i = new Int32Array(bytes);
+      return { feed: f[0]!, speed: f[1]!, held: i[4]!, popped: i[5]!, strain: f[15]! };
+    },
+  });
+
+  const values = {
+    /** Seconds a pull goes on by itself. */
+    momentum: 0.45,
+    gravity: 26,
+    breeze: 0.6,
+    sheen: 1,
+    sound: true,
+  };
+  await root.compile();
+
+  let warm = true;
+  let time = 0;
+  const shown = desk.layout.cards.map(() => 0);
+  const tips: [number, number, number] = [0, 0, 0];
+
+  const settings: Settings<typeof values> = {
+    values,
+    knobs: {
+      momentum: { label: 'momentum (s)', min: 0, max: 1.5, step: 0.05 },
+      gravity: { min: 4, max: 60, step: 1 },
+      breeze: { min: 0, max: 4, step: 0.1 },
+      sheen: { min: 0, max: 2, step: 0.05 },
+      sound: {},
+    },
+    write() {
+      fabric.look.write({ sheen: values.sheen });
+    },
+    actions: { undo: act.undo },
+    readouts: { pasted: () => act.out },
+  };
+
+  const pointing = {
+    press(x, y) {
+      sounds.wake();
+      act.press(x, y);
+    },
+    drag(x, y, start) {
+      sounds.wake();
+      act.drag(x, y, start);
+    },
+    end: act.end,
+  } satisfies Pointing;
+
+  return {
+    settings,
+    pointing,
+
+    frame(frame: Frame) {
+      if (desk.fit(aspect())) page.set();
+      frameDesk();
+      time += frame.dt;
+
+      const latest = told.latest;
+      if (latest) {
+        act.tell(latest);
+        sounds.follow(latest.speed, latest.popped, values.sound ? 0.8 : 0);
+      }
+      const wish = act.update(frame.dt, warm);
+      act.cards(shown, frame.dt);
+      rope.hand.write({
+        goal: d.vec3f(...wish.target),
+        held: wish.held ? 1 : 0,
+        origin: d.vec3f(...wish.ray.origin),
+        undo: wish.undo ? 1 : 0,
+        direction: d.vec3f(...wish.ray.direction),
+        home: wish.home,
+        mouth: d.vec3f(...desk.mouth),
+        momentum: values.momentum,
+        card: d.vec3f(...wish.card),
+        copied: wish.copied,
+        copies: wish.copies,
+        gravity: values.gravity,
+        time,
+        breeze: values.breeze,
+        history: Array.from({ length: HISTORY / 4 }, (_, i) =>
+          d.vec4u(...(act.history.slice(i * 4, i * 4 + 4) as [number, number, number, number])),
+        ),
+      });
+
+      const { ghost } = act;
+      if (view.projectAt(ghost.at, tips)) {
+        page.hand.write({
+          at: d.vec2f(tips[0] * surface.width, tips[1] * surface.height),
+          scale: surface.pixelRatio * Math.max(1, surface.height / surface.pixelRatio / 900) * 1.15,
+          shown: ghost.shown,
+          closed: ghost.closed ? 1 : 0,
+        });
+      }
+
+      const compute = frame.encoder.beginComputePass();
+      if (warm) cloth.warm(compute, 0.15);
+      if (wish.start) cloth.pick(compute);
+      if (warm) cloth.warm(compute, WARM);
+      cloth.update(compute, frame.dt);
+      fabric.weave(compute);
+      compute.end();
+      told.capture(frame);
+
+      if (warm) sky.bake(frame, studio);
+      prints.record(frame);
+      warm = false;
+
+      light.shadow.record(frame);
+      prepass.record(frame);
+      occlusion.record(frame);
+      scene.record(frame);
+      glow.record(frame);
+      final.record(frame, surface.view(frame));
+    },
+
+    destroy: () => sounds.destroy(),
+  };
+}
