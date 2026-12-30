@@ -7,7 +7,6 @@ import {
   lighting,
   meshPool,
   passes,
-  readback,
   targets,
   text,
   type Baked,
@@ -18,13 +17,17 @@ import {
 import { d, std } from 'typegpu';
 import type { ExampleScene, Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
+import { createSounds } from './audio.ts';
+import { createCrew } from './crew.ts';
 import { createLake } from './lake.ts';
-import { Body, createMeetings } from './meetings.ts';
+import { createMeetings } from './meetings.ts';
+import { createNews } from './news.ts';
 import { createPrint } from './print.ts';
+import { CLOUD_HEIGHT, createShower } from './shower.ts';
 import { createBlocks, createTray } from './stage.ts';
 import { createStory } from './story.ts';
 import { createWater, TICK } from './water.ts';
-import { COUNT } from './week.ts';
+import { COUNT, MEETINGS, PAGE } from './week.ts';
 
 const HDR = 'rgba16float';
 const SAMPLES = 4;
@@ -66,7 +69,7 @@ export async function createScene(
   surface: Surface,
   options: SceneOptions,
 ): Promise<ExampleScene> {
-  const values = { rain: 1, storm: 1.35, importance: 1 };
+  const values = { rain: 1, storm: 1.35, importance: 1, sound: true };
   const screen = targets.create(root, surface, {
     color: { format: HDR, samples: SAMPLES, transient: false },
     depth: { format: 'depth24plus', samples: SAMPLES, transient: false },
@@ -110,7 +113,9 @@ export async function createScene(
   const pool = meshPool.create(root);
   const tray = createTray(root, pool, water, print);
   const blocks = createBlocks(root, { pool, box: tray.box, meetings, water, print });
-  const solids = [...tray.drawings, blocks];
+  const crew = createCrew(root, { pool, meetings, water });
+  const shower = createShower(root, pool, water);
+  const solids = [...tray.drawings, blocks, ...crew.drawings, shower.cloud];
 
   const light = lighting.create(root, {
     settings: { ...FAIR, skyReflection: 0.5 },
@@ -160,7 +165,7 @@ export async function createScene(
       label: 'water',
     })
     .pipe(light.inject());
-  wet.add(lake.surface, lake.falls);
+  wet.add(lake.surface, lake.falls, shower.rain);
 
   const glow = bloom.create(root, { source: screen.hdr, settings: { threshold: 1.6 } });
   const final = finish.create(root, {
@@ -172,25 +177,8 @@ export async function createScene(
 
   const sim = clock.fixedStep({ step: TICK, maxSteps: 3 });
   const story = createStory();
-  /** Words a body takes, and where its height, float and life are among them. */
-  const words = d.sizeOf(Body) / 4;
-  const { afloat, life } = { afloat: 14, life: 20 };
-  const told = readback.create(root, meetings.buffer, {
-    bytes: true,
-    hz: 20,
-    decode: (bytes) => {
-      const floats = new Float32Array(bytes);
-      const whole = new Uint32Array(bytes);
-      let floating = 0;
-      let here = 0;
-      for (let i = 0; i < COUNT; i++) {
-        if (whole[i * words + life] !== 0) continue;
-        here++;
-        if (floats[i * words + afloat]! > 0.6) floating++;
-      }
-      return { afloat: floating, here };
-    },
-  });
+  const sounds = createSounds();
+  const told = createNews(root, meetings);
 
   const settings: Settings<typeof values> = {
     values,
@@ -198,10 +186,65 @@ export async function createScene(
       rain: { label: 'downpour', min: 0.3, max: 2, step: 0.05 },
       storm: { label: 'cloud size', min: 0.7, max: 2.4, step: 0.05 },
       importance: { label: 'weight of meetings', min: 0.4, max: 1.8, step: 0.05 },
+      sound: {},
     },
   };
 
-  const pointing: Pointing = {};
+  const ray = { origin: [0, 0, 0], direction: [0, -1, 0] };
+  const spot = [0, 0, 0];
+  const hand = {
+    /** What the stroke holds: the cloud, or the week. */
+    holds: undefined as 'cloud' | 'week' | undefined,
+    grab: 0,
+    /** Where the finger meets the water, and how it moves there. */
+    at: [99, 99] as [number, number],
+    push: [0, 0] as [number, number],
+  };
+  /** Points the ray and finds where it meets a height, on the page. */
+  const reach = (x: number, y: number, height: number) => {
+    view.rayAt(x, y, ray);
+    return cameras.hitHeight(ray, height, spot) ? ([spot[0]!, spot[2]!] as const) : undefined;
+  };
+  const kept = ([x, z]: readonly [number, number]) =>
+    [
+      Math.min(Math.max(x, -PAGE.width / 2 - 0.3), PAGE.width / 2 + 0.3),
+      Math.min(Math.max(z, -PAGE.depth / 2 - 0.4), PAGE.depth / 2),
+    ] as const;
+
+  const pointing: Pointing = {
+    press(x, y) {
+      sounds.open();
+      if (!reach(x, y, 0.35)) return;
+      story.touch();
+      hand.grab = 2;
+    },
+    drag(x, y, start) {
+      sounds.open();
+      if (start) {
+        const { cloud } = story.now;
+        const near = reach(x, y, CLOUD_HEIGHT);
+        const far = near ? Math.hypot(near[0] - cloud[0], (near[1] - cloud[1]) * 0.8) : 9;
+        hand.holds = far < 0.95 ? 'cloud' : 'week';
+        if (hand.holds === 'week') hand.grab = 1;
+      }
+      if (hand.holds === 'cloud') {
+        const at = reach(x, y, CLOUD_HEIGHT);
+        if (at) story.hold(kept(at));
+        return;
+      }
+      story.touch();
+      const at = reach(x, y, 0.35);
+      if (!at) return;
+      if (!start) {
+        hand.push = [(at[0] - hand.at[0]) * 26, (at[1] - hand.at[1]) * 26];
+      }
+      hand.at = [...at];
+    },
+    end() {
+      if (hand.holds === 'cloud') story.hold(undefined);
+      hand.holds = undefined;
+    },
+  };
 
   await root.compile();
 
@@ -209,11 +252,20 @@ export async function createScene(
     view,
     settings,
     pointing,
+    destroy: sounds.close,
     frame(frame: Frame) {
       frameShot();
       view.update(frame.dt);
       const steps = sim.update(frame.dt);
-      story.update(steps * TICK, told.latest ?? { afloat: 0, here: COUNT }, true);
+      const news = told.take();
+      for (const event of news) {
+        const weight = event.meeting === undefined ? 0 : MEETINGS[event.meeting]!.draft * 3;
+        if (event.kind === 'loose') sounds.pop(1 - weight);
+        else if (event.kind === 'gone') sounds.gone();
+        else sounds.land(weight);
+      }
+      if (hand.holds === 'week') story.touch();
+      story.update(steps * TICK, told.latest);
       const { now } = story;
       print.record(frame, now.mood);
 
@@ -232,20 +284,26 @@ export async function createScene(
         at: d.vec2f(now.cloud[0], now.cloud[1]),
         radius: values.storm,
         rain: now.rain * values.rain,
-        finger: d.vec2f(99),
-        push: d.vec2f(),
-        pour: 0,
+        finger: hand.holds === 'week' ? d.vec2f(...hand.at) : d.vec2f(99),
+        push: d.vec2f(...hand.push),
+        pour: hand.holds === 'week' ? 0.12 : 0,
         open: now.open,
         drying: now.drying,
         seconds: sim.time,
       });
+      shower.state.write({
+        at: d.vec3f(now.cloud[0], CLOUD_HEIGHT, now.cloud[1]),
+        scale: (0.62 + 0.3 * now.full) * (0.75 + values.storm * 0.2),
+        dark: 0.25 * std.saturate(now.full * 2 - 1.1) + 0.75 * Math.min(now.rain / 1.5, 1),
+        lean: -now.drift * 0.05,
+      });
       meetings.orders.write({
-        origin: d.vec3f(),
-        holding: 0,
-        direction: d.vec3f(0, -1, 0),
+        origin: d.vec3f(ray.origin[0]!, ray.origin[1]!, ray.origin[2]!),
+        holding: hand.holds === 'week' ? 1 : 0,
+        direction: d.vec3f(ray.direction[0]!, ray.direction[1]!, ray.direction[2]!),
         weight: values.importance,
-        reach: d.vec2f(),
-        grab: 0,
+        reach: d.vec2f(...hand.at),
+        grab: hand.grab,
         cue: now.cue,
       });
 
@@ -253,9 +311,20 @@ export async function createScene(
       for (let i = 0; i < steps; i++) {
         water.step(compute);
         stepMeetings(compute);
+        crew.step(compute);
         water.shape(compute);
       }
       compute.end();
+      if (steps > 0) {
+        hand.grab = 0;
+        hand.push = [hand.push[0] * 0.6, hand.push[1] * 0.6];
+      }
+      if (now.cue === 2) sounds.quack();
+      sounds.follow({
+        rain: Math.min(now.rain / 3, 1),
+        spill: Math.min(told.latest.afloat / COUNT + now.open, 1),
+        loud: values.sound,
+      });
       told.capture(frame);
 
       light.shadow.record(frame);

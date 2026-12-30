@@ -4,14 +4,21 @@ import { clock } from '@typegpu/kit';
 import type { Mood } from './print.ts';
 
 /** Where the cloud waits, and where it goes to rain, over Thursday. */
-export const CORNER = [3.75, -2.35] as const;
+export const CORNER = [4.1, -1.2] as const;
 const THURSDAY = [0.35, -0.55] as const;
+/** Its way along the back once the week floats, to wash it over the front: seconds and places. */
+const SWEEP = [
+  [3.6, -2.4, -1.9],
+  [5.6, -0.4, -2],
+  [7, 2.6, -1.8],
+  [8.6, 0.4, -1.4],
+] as const;
 
 /** Seconds into the visit at which things happen when nobody touches it. */
 const VISIT = {
   arrives: 0.45,
   /** The flood is up, and the shower goes on lighter. */
-  eases: 5.2,
+  eases: 8.8,
   /** The rain stops. */
   clears: 10.5,
   quacks: 13,
@@ -23,9 +30,12 @@ const VISIT = {
 
 /** Seconds without a touch until the story goes on by itself. */
 const PATIENCE = 2.5;
-const FLOOD = 2.5;
+const FLOOD = 2.7;
+/** Once the week floats, enough to wash it over the lip. */
+const TORRENT = 3.6;
 const SHOWER = 1.25;
 
+/** What the CPU hears of the meetings. */
 export interface Told {
   readonly afloat: number;
   readonly here: number;
@@ -53,6 +63,8 @@ export function createStory() {
     cloud: place.value,
     /** How much of its water the cloud still has, which shows as its size and darkness. */
     full: 1,
+    /** How fast it goes to the right. */
+    drift: 0,
   };
   let hand: readonly [number, number] | undefined;
   let idle = Infinity;
@@ -78,7 +90,8 @@ export function createStory() {
       now.mood = 'booked';
       handled = false;
     },
-    update(dt: number, told: Told, flooded: boolean) {
+    update(dt: number, told: Told) {
+      const flooded = told.afloat > 2;
       idle += dt;
       now.cue = 0;
       const before = now.at;
@@ -105,10 +118,15 @@ export function createStory() {
 
       const visiting = now.at < VISIT.clears;
       const raining = hand !== undefined || (visiting && !handled && now.at > VISIT.arrives * 0.5);
-      const heavy = hand || now.at < VISIT.eases ? FLOOD : SHOWER;
+      const heavy = !hand && now.at > VISIT.eases ? SHOWER : now.at > SWEEP[0][0] ? TORRENT : FLOOD;
       now.rain += ((raining ? heavy : 0) - now.rain) * clock.ease(dt, raining ? 5 : 7);
-      const target = hand ?? (raining ? THURSDAY : CORNER);
+      let over: readonly [number, number] = THURSDAY;
+      for (const [from, x, z] of SWEEP) {
+        if (now.at >= from) over = [x, z];
+      }
+      const target = hand ?? (raining ? over : CORNER);
       place.step(target, dt);
+      now.drift = place.velocity[0] ?? 0;
       now.full += ((visiting || now.at > VISIT.drains ? 1 : 0.55) - now.full) * clock.ease(dt, 1.4);
       const shining = !raining && (now.at < 0.2 || now.at >= VISIT.clears);
       now.sun += ((shining ? 1 : 0) - now.sun) * clock.ease(dt, shining ? 1.6 : 2.6);

@@ -19,7 +19,7 @@ const DEEPEST = 0.32;
 /** Drag on thin films, and on everything. */
 const DRAG = 0.16;
 const CALM = 0.45;
-const LOSS = 0.9994;
+const LOSS = 0.999;
 /** The fastest speed a cell reports, in day columns a second. */
 const TOP_SPEED = 4;
 /** Below this a cell counts as dry. */
@@ -83,6 +83,8 @@ export const Reading = d.struct({
   depth: d.f32,
   /** How far the bed is raised above the page by what stands there. */
   raised: d.f32,
+  /** Head that something floating presses down with there. */
+  pressed: d.f32,
   velocity: d.vec2f,
 });
 
@@ -312,7 +314,7 @@ export function createWater(root: TgpuRoot, standing: Standing) {
     const curl = left + right + back + front - 4 * here.x;
     // Water that runs steeply or meets water breaks white
     const breaking =
-      std.smoothstep(0.35, 1.1, std.length(slope)) * std.smoothstep(0.5, 1.6, speed) +
+      std.smoothstep(0.3, 1, std.length(slope)) * std.smoothstep(0.6, 1.8, speed) +
       std.smoothstep(1.7, 3.4, speed) * 0.5;
     const ragged = 0.55 + 0.9 * std.abs(perlin2d.sample(at * 9 + weather.$.seconds * 0.7));
     const foam = std.saturate(carried.x * 0.975 - 0.0015 + breaking * 0.14 * ragged);
@@ -320,7 +322,7 @@ export function createWater(root: TgpuRoot, standing: Standing) {
     const damp = std.select(rested.y - TICK * 0.055, 1, here.y > 0.004);
     // Light gathers under crests and thins under troughs
     const focus = std.clamp(
-      1 / std.max(1 + (curl / (CELL * CELL)) * std.min(here.y, 0.5) * 0.22, 0.25),
+      1 / std.max(1 + (curl / (CELL * CELL)) * std.min(here.y, 0.4) * 0.5, 0.25),
       0.4,
       3.2,
     );
@@ -328,7 +330,7 @@ export function createWater(root: TgpuRoot, standing: Standing) {
     std.textureStore(
       traceOut.$,
       cell,
-      d.vec4f(foam * std.step(DRY, here.y), std.max(damp, 0), light, speed),
+      d.vec4f(foam * std.smoothstep(0.01, 0.05, here.y), std.max(damp, 0), light, speed),
     );
   });
 
@@ -380,6 +382,7 @@ export function createWater(root: TgpuRoot, standing: Standing) {
         level: column.x + column.y + column.z,
         depth: column.z,
         raised: column.x - groundAt(placeOf(inside), weather.$.open),
+        pressed: column.y,
         velocity: velocityOf(inside),
       });
     },

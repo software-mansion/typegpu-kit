@@ -12,7 +12,7 @@ const QUAD_CORNERS = tgpu.const(d.arrayOf(d.u32, 6), [0, 2, 1, 1, 2, 3]);
 /** What water takes out of light over one day column of it, so that deep water is turquoise. */
 const ABSORB = d.vec3f(4.6, 0.78, 0.5);
 /** Light the water scatters back, per depth. */
-const SCATTER = d.vec3f(0.004, 0.2, 0.25);
+const SCATTER = d.vec3f(0.004, 0.17, 0.22);
 const FOAM = d.vec3f(0.93, 0.97, 1);
 const REFLECTANCE = 0.025;
 
@@ -82,7 +82,7 @@ export function createLake(
     const lit = shading.sunShadow.$(point);
     const bright =
       sun.sunColor * (sun.sunIntensity * lit * 0.75) + sun.skyTop * sun.skyIntensity * 0.9;
-    let color = picture * kept + SCATTER * bright * (1 - std.exp(-deep * 2.4));
+    let color = picture * kept + SCATTER * bright * (1 - std.exp(-deep * 1.7));
 
     const cosine = std.saturate(std.dot(normal, view));
     const fresnel = REFLECTANCE + (1 - REFLECTANCE) * std.pow(1 - cosine, 5);
@@ -120,7 +120,10 @@ export function createLake(
       const here = water.surfaceAt(at);
       const trace = water.traceAt(at);
       const soft = std.max(std.fwidth(here.y), 1e-5);
-      const shore = std.saturate((here.y - DRY * 1.6) / soft + 0.5);
+      // The mesh hangs down the sides of what stands in the water: nothing is wet there
+      const face = std.normalize(std.cross(std.dpdx(world), std.dpdy(world)));
+      const cliff = std.smoothstep(0.42, 0.2, std.abs(face.y));
+      const shore = std.saturate((here.y - DRY * 1.6) / soft + 0.5) * (1 - cliff);
       if (shore <= 0) {
         std.discard();
       }
@@ -133,7 +136,7 @@ export function createLake(
       const slope = std.clamp(here.zw, d.vec2f(-1.4), d.vec2f(1.4)) + fine;
       const normal = std.normalize(d.vec3f(-slope.x, 1, -slope.y));
       const bubbles = perlin2d.sample(at * 34) * 0.5 + perlin2d.sample(at * 71) * 0.3 + 0.5;
-      const foam = std.smoothstep(bubbles * 0.75, bubbles * 0.75 + 0.3, trace.x) * 0.9;
+      const foam = std.smoothstep(bubbles * 0.7, bubbles * 0.7 + 0.45, trace.x) * 0.85;
       return d.vec4f(shaded(world, normal, foam, here.y) * shore, shore);
     },
     draw(pass) {

@@ -15,6 +15,8 @@ export const CORNER = 0.1;
 /** Weight of a floating block against its buoyancy, and its fall through air. */
 const HEAVE = 9;
 const FALL = 11;
+/** How far a block leans before it is over the edge. */
+const STEEPEST = 0.32;
 /** How fast water carries a block along, and drags it round. */
 const CARRY = 3.4;
 const TWIST = 5;
@@ -267,7 +269,7 @@ export function createMeetings(root: TgpuRoot) {
           continue;
         }
         const here = water.read(at);
-        if (here.raised > 0.12) {
+        if (here.raised > 0.12 || here.pressed > 0.02) {
           continue;
         }
         count += 1;
@@ -430,6 +432,11 @@ export function createMeetings(root: TgpuRoot) {
       it.at += it.velocity * TICK;
       it.yaw += it.spin * TICK;
       it.lean += it.leaning * TICK;
+      const tipped = std.length(it.lean);
+      if (tipped > STEEPEST) {
+        it.lean *= STEEPEST / tipped;
+        it.leaning *= 0.6;
+      }
 
       if (it.at.y <= under) {
         if (it.velocity.y < -1.2) {
