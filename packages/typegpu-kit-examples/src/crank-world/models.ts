@@ -2,7 +2,7 @@
 
 import type { meshPool } from '@typegpu/kit';
 import { mix, smooth } from './rig.ts';
-import { arc, ball, block, body, loft, post, turned, type Skin, type Vec3 } from './shapes.ts';
+import { ball, block, body, loft, post, turned, type Skin, type Vec3 } from './shapes.ts';
 
 const TAU = Math.PI * 2;
 /** Which side of the two colours a part is on. */
@@ -135,9 +135,6 @@ export function createShapes(pool: meshPool.MeshPool) {
         w: 0.62 * Math.sqrt(Math.max(1 - (2 * t - 1) ** 4, 0)),
         h: mix(0.44, 0.3, t) * Math.sqrt(Math.max(1 - (2 * t - 1) ** 4, 0)),
       })),
-    ),
-    dome: add(
-      turned(20, [arc(8, [0, 0], 1, 0, Math.PI / 2).map(([r, y]) => [Math.max(r, 0), y] as const)]),
     ),
     // Upright, so the dots run round it
     whale: add(

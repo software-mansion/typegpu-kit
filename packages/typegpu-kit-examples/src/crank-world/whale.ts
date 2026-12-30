@@ -13,6 +13,9 @@ import { beside, GEARS, leap, onward, type World } from './ways.ts';
 const LANE = { front: 1.2, back: 0.75 };
 const WAVES = { at: 2.3, apart: 3.5 };
 
+/** Seconds it lets the others go first on the way back. */
+const HOLD = 0.25;
+
 /** How high it is at an angle round the case, above the table when positive. */
 const wave = (angle: number) =>
   (Math.cos(((angle - WAVES.at) * Math.PI * 2) / WAVES.apart) - 0.3) / 0.7;
@@ -27,6 +30,8 @@ const swim = (angle: number): Vec3 => {
 export function createWhale(bits: Bits, shapes: Shapes, decals: Decals) {
   const figure = createFigure(bits, shapes, 'whale');
   let progress = 0;
+  /** Seconds since the spring called everyone back. */
+  let held = HOLD;
   /** Its nose and its tail, and whether each is over the table. */
   const ends = [
     { reach: 0.85, over: true },
@@ -56,7 +61,8 @@ export function createWhale(bits: Bits, shapes: Shapes, decals: Decals) {
     },
 
     update({ dt, gone, out, unwinding, middle, radius, within }: World) {
-      progress = onward(progress, dt, 1.0, 0.9, out > 0.2 && !unwinding);
+      held = unwinding ? held + dt : out > 0.2 ? 0 : HOLD;
+      progress = onward(progress, dt, 1, held < HOLD ? Infinity : 0.9, out > 0.2 && !unwinding);
       const w = progress;
       const way = 2.5 - gone * 0.115;
       const den: Vec3 = [middle[0], middle[1] + radius * 0.55, middle[2] + radius * 0.6];

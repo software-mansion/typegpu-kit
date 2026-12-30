@@ -99,6 +99,9 @@ export const Bit = instances.define('Bit', {
       if (isUnder(point.position) || part.inside > 1.5) {
         if (!throughScreen(point.position)) std.discard();
       }
+    } else if (isUnder(point.position) && std.length(part.position.xz) > SCREEN * 1.4) {
+      // One on the far side of the case. Those nearer are on their way through the screen
+      if (throughScreen(point.position)) std.discard();
     }
 
     const paper = std.saturate(paint / edge + 0.5);

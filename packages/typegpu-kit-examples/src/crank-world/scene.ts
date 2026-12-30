@@ -21,7 +21,7 @@ import { Bit, flatly, look, Look } from './bits.ts';
 import { createCrank, createStroke } from './crank.ts';
 import { COLORS, createDevice, studio, TEETH, type ColorName } from './device.ts';
 import { createParade } from './parade.ts';
-import { mix } from './rig.ts';
+import { clamp, mix } from './rig.ts';
 
 const HDR = 'rgba16float';
 const SAMPLES = 4;
@@ -37,8 +37,11 @@ const NEAR = { target: [0.3, -0.1, 0.24], distance: 6 } as const;
 const OUTLINE = 1.7;
 /** The fewest pixels that still read as dots and as a line. */
 const LEAST = { spacing: 3, outline: 1.2 };
-/** The step in seconds that plays the show up to its opening. */
+/** The step in seconds that plays the show up to its opening, and how long before its end that is. */
 const LEAD = 1 / 60;
+const OPENING = 1.8;
+/** How far a viewer may zoom, as shares of the camera's own distance. */
+const ZOOM = { near: 0.55, far: 3 };
 /** Paper and ink as light before the tone curve. */
 const PAPER = [1.16, 1.0, 0.76] as const;
 const INK = [0.012, 0.009, 0.014] as const;
@@ -60,7 +63,7 @@ export async function createScene(root: Scope, surface: Surface) {
     near: 1,
     far: 160,
     pitchRange: [0.45, 1.3],
-    distanceRange: [3, 40],
+    distanceRange: [3, 80],
     damping: 5,
   });
 
@@ -168,8 +171,9 @@ export async function createScene(root: Scope, surface: Surface) {
     crank.update(dt, values.gearing);
     // The camera draws back as the world comes out, over what the viewer has turned and zoomed
     const next = back + (Math.min(parade.risen, 1) - back) * (1 - Math.exp(-dt * 8));
-    view.goal.distance *=
-      mix(NEAR.distance, FAR.distance, next) / mix(NEAR.distance, FAR.distance, back);
+    const zoom = view.goal.distance / mix(NEAR.distance, FAR.distance, back) / stepped;
+    view.goal.distance =
+      mix(NEAR.distance, FAR.distance, next) * stepped * clamp(zoom, ZOOM.near, ZOOM.far);
     for (const k of [0, 1, 2] as const) {
       view.goal.target[k] += (FAR.target[k] - NEAR.target[k]) * (next - back);
     }
@@ -209,8 +213,8 @@ export async function createScene(root: Scope, surface: Surface) {
       }
       const dt = Math.min(frame.dt, 0.05);
       if (!baked) {
-        // The show opens on the last moment of its loop, which it plays up to unseen
-        while (crank.remaining > LEAD && crank.remaining < Infinity) move(LEAD);
+        // The show opens as the world is about to burst out, and plays up to there unseen
+        while (crank.remaining > OPENING && crank.remaining < Infinity) move(LEAD);
       }
       move(dt);
 

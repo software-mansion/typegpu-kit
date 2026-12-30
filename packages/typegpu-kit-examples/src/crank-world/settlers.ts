@@ -46,10 +46,12 @@ interface Settler {
 
 /** How far out the world must be before anyone dares, and the least that keeps them out. */
 const DARES = { go: 0.35, stay: 0.2 };
+/** Strides per radian marched, for a figure of size 1: about what its legs cover on the table. */
+const STEPS = 5;
 /** Where the last sheep gets out, so that the show stops it on the large button. */
 const LAST = 4.5;
 /** Seconds the way out takes, and the way back. */
-const WAY = { out: 1.7, back: 0.62 };
+const WAY = { out: 1.7, back: 0.62, yanked: 0.36 };
 /** The hero's step over the bezel: the shares of its way out in which it stands astride. */
 const ASTRIDE = { from: 0.24, to: 0.42 };
 
@@ -63,7 +65,7 @@ const SETTLERS: readonly Settler[] = [
     at: 1.88,
     waits: 0.7,
     lane: 0.72,
-    pace: 0.3,
+    pace: 0.6,
   },
   {
     who: 'keeper',
@@ -74,7 +76,7 @@ const SETTLERS: readonly Settler[] = [
     at: 2.45,
     waits: 1.1,
     lane: 0.72,
-    pace: 0.42,
+    pace: 0.6,
   },
   {
     who: 'house',
@@ -82,10 +84,10 @@ const SETTLERS: readonly Settler[] = [
     along: 0.35,
     home: 0.62,
     out: 1.15,
-    at: 3.4,
+    at: 3.5,
     waits: 1.25,
     lane: 0.8,
-    pace: 0.42,
+    pace: 0.6,
   },
   {
     who: 'house',
@@ -96,7 +98,7 @@ const SETTLERS: readonly Settler[] = [
     at: 4.7,
     waits: 1.35,
     lane: 0.72,
-    pace: 0.8,
+    pace: 0.6,
   },
   {
     who: 'sheep',
@@ -130,7 +132,7 @@ const SETTLERS: readonly Settler[] = [
     at: 3.0,
     waits: 1.15,
     lane: 0.6,
-    pace: 0.45,
+    pace: 0.6,
   },
   {
     who: 'sheep',
@@ -141,7 +143,7 @@ const SETTLERS: readonly Settler[] = [
     at: 1.0,
     waits: 1.25,
     lane: 0.6,
-    pace: 0.3,
+    pace: 0.6,
   },
   { who: 'house', round: 2.3, along: 0.1, home: 0.44 },
   { who: 'house', round: 1.55, along: -0.1, home: 0.4 },
@@ -194,7 +196,7 @@ export function createSettlers(bits: Bits, shapes: Shapes, decals: Decals) {
     settler.waited += returns ? -dt : out > DARES.go || settler.progress > 0 ? dt : 0;
     if (returns) {
       if (settler.progress > 0 && -settler.waited > (late ?? (along + 0.5) * 0.3)) {
-        settler.progress = Math.max(settler.progress - dt / WAY.back, 0);
+        settler.progress = Math.max(settler.progress - dt / (late ? WAY.yanked : WAY.back), 0);
         settler.flying = true;
         settler.back = 0;
       }
@@ -307,7 +309,8 @@ export function createSettlers(bits: Bits, shapes: Shapes, decals: Decals) {
         const flown = settler.flying ? clamp(p / left.progress) : 1;
         if (settler.flying) {
           // High enough to clear the case from the table
-          const ends = leap(DRAIN, left.at, smooth(0, 1, flown), 2.1 * left.progress);
+          const lob = settler.lane === 'case' ? 0.5 : 2.1;
+          const ends = leap(DRAIN, left.at, smooth(0, 1, flown), lob * left.progress);
           settler.astray = [ends[0] - at[0], ends[1] - at[1], ends[2] - at[2]];
           at = ends;
         } else {
@@ -324,7 +327,7 @@ export function createSettlers(bits: Bits, shapes: Shapes, decals: Decals) {
           : marching(settler, course, facingUs);
         const facing = between(leaving, onwards, smooth(0.7, 1, p));
         const upright = hero ? ASTRIDE.from : 0.35;
-        const walked = turned * GEARS.stride * (0.75 / size + 0.25) + round;
+        const walked = (turned * GEARS.march * (settler.pace ?? 1) * STEPS) / size + round;
         // Over the bezel it takes one great step, a boot out on the lid and a boot still in
         const striding = hero && p < 0.55;
         const pose: Pose = {

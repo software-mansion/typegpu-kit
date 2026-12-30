@@ -2,8 +2,11 @@
   "title": "Crank World",
   "category": "techniques",
   "rarity": "rare",
-  "description": "A pocket console with a crank on its side and a 1-bit planet in its screen. Wind the crank and the planet turns with it, tooth by tooth; wind it fast and the world outgrows the screen, and a lighthouse, its keeper, sheep and a whale climb out over the case and onto the table, still in two colours. Let go and the spring takes them all back. The dots stick to every surface and split as it grows, so they keep one size on screen.",
+  "description": "A pocket console with a crank on its side and a 1-bit planet in its screen. Wind the crank and the planet turns with it, tooth by tooth; wind it fast and the world outgrows the screen, and a whale, a lighthouse, its keeper, houses and sheep climb out over the case and onto the table, still in two colours. Let go and the spring takes them all back. The dots stick to every surface and split as it grows, so they keep one size on screen.",
   "line": "Wind the crank until the 1-bit world climbs out of its screen.",
   "order": 105,
-  "hint": "drag in circles to wind the crank · right-drag to look around · wheel to zoom"
+  "hint": "drag in circles to wind the crank · right-drag to look around · wheel to zoom",
+  "poster": {
+    "seconds": 5.2
+  }
 }

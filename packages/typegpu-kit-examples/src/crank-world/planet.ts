@@ -32,12 +32,13 @@ export const ground = (round: number, along: number) => {
   return heightAt([along, Math.cos(round) * flat, Math.sin(round) * flat]);
 };
 
-/** Whether a home stands in one of the woods, well clear of the sea. */
+/** Whether a home stands in one of the woods, well clear of the sea and the lighthouse. */
 export const isWood = (round: number, along: number) => {
   const flat = Math.sqrt(1 - along * along);
   const at: Vec3 = [along, Math.cos(round) * flat, Math.sin(round) * flat];
   const grove = Math.sin(4.1 * at[0] + 2) * Math.sin(3.7 * at[1] + 5 * at[2]);
-  return land(at) > 0.16 && grove > 0.22;
+  const clear = Math.hypot(at[0] - ISLAND[0], at[1] - ISLAND[1], at[2] - ISLAND[2]) > 0.5;
+  return clear && land(at) > 0.16 && grove > 0.22;
 };
 
 /** Turns skins about y onto the x axis, the crank's. */

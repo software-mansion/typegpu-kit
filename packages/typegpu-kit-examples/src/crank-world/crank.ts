@@ -78,10 +78,6 @@ export function createCrank(teeth: number, onTooth: (tooth: number, way: number)
     get shown() {
       return shown;
     },
-    /** How fast it turns, in radians per second. */
-    get speed() {
-      return speed;
-    },
     /** How far the world wants out, from 0 to 1. */
     get out() {
       return smooth(0.22, 0.7, energy);
