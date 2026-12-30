@@ -44,7 +44,7 @@ export const board = (p: d.v3f) => {
 /** Two books in front of the lamp. */
 export const books = (p: d.v3f) => {
   'use gpu';
-  const q = p - d.vec3f(1.75, 0, 0.95);
+  const q = p - d.vec3f(2.1, 0, 0.6);
   const a = d.vec3f(q.x * 0.96 + q.z * 0.28, q.y - 0.1, q.z * 0.96 - q.x * 0.28);
   const b = d.vec3f(q.x * 0.99 - q.z * 0.12, q.y - 0.27, q.z * 0.99 + q.x * 0.12);
   return std.min(

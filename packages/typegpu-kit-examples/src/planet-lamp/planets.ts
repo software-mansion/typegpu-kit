@@ -33,15 +33,15 @@ export type AirValues = d.InferInput<typeof Air>;
 export interface Planet {
   readonly name: string;
   readonly air: AirValues;
-  /** Light of its two suns above the air, their drawn radii in radians, and the second's place. */
+  /** Light of its two suns above the air for its distance from them, where Earth has 20. */
   readonly suns: readonly [readonly number[], readonly number[]];
+  /** Their drawn radii in radians. */
   readonly radii: readonly [number, number];
   /** The second sun's turn and rise from the first, in radians. */
   readonly beside: readonly [number, number];
   /** Seconds the cat leaves it on. */
   readonly stay: number;
-  /** How bright its lamp is in the room, and how evenly: 1 throws no shadow, as under cloud. */
-  readonly bright: number;
+  /** How evenly its lamp lights the room: 1 throws no shadow, as under cloud. */
   readonly even: number;
   /** The chip's disc: its lit and its shaded colour, linear. */
   readonly swatch: readonly [readonly number[], readonly number[]];
@@ -52,7 +52,7 @@ export interface Planet {
 const DARK = [0, 0, 0] as const;
 
 /**
- * The scenes, in the order the cat goes through them.
+ * The scenes, in the order the cat goes through them: interpretations that keep the physics.
  *
  * Earth holds Bruneton's and Hillaire's published coefficients. Mars has almost no gas: its dust
  * grains are wider than the wavelength, so they throw blue light into a narrow cone round the sun
@@ -82,7 +82,6 @@ export const PLANETS: readonly Planet[] = [
     radii: [0.085, 0],
     beside: [0, 0],
     stay: 4.6,
-    bright: 1,
     even: 0,
     swatch: [
       [0.12, 0.4, 0.85],
@@ -107,11 +106,10 @@ export const PLANETS: readonly Planet[] = [
       layer: [0, 0, 0],
       albedo: [0.32, 0.16, 0.08],
     },
-    suns: [[20, 20, 20], DARK],
+    suns: [[8.6, 8.6, 8.6], DARK],
     radii: [0.062, 0],
     beside: [0, 0],
     stay: 4.6,
-    bright: 1,
     even: 0,
     swatch: [
       [0.85, 0.27, 0.09],
@@ -143,7 +141,6 @@ export const PLANETS: readonly Planet[] = [
     radii: [0.1, 0.17],
     beside: [-0.72, 0.09],
     stay: 4.6,
-    bright: 1,
     even: 0,
     swatch: [
       [0.1, 0.75, 0.85],
@@ -168,11 +165,10 @@ export const PLANETS: readonly Planet[] = [
       layer: [0, 0, 0],
       albedo: [0.12, 0.07, 0.03],
     },
-    suns: [[20, 20, 20], DARK],
+    suns: [[0.22, 0.22, 0.22], DARK],
     radii: [0.07, 0],
     beside: [0, 0],
     stay: 3.4,
-    bright: 0.5,
     even: 0.35,
     swatch: [
       [0.95, 0.45, 0.06],
@@ -197,11 +193,10 @@ export const PLANETS: readonly Planet[] = [
       layer: [0, 0, 0],
       albedo: [0.35, 0.22, 0.08],
     },
-    suns: [[24, 24, 24], DARK],
+    suns: [[38, 38, 38], DARK],
     radii: [0.09, 0],
     beside: [0, 0],
     stay: 3.4,
-    bright: 1,
     even: 0.8,
     swatch: [
       [0.95, 0.8, 0.32],

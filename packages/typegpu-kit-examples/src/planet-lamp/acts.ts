@@ -6,21 +6,23 @@ const SWAT = 1.25;
 /** Seconds without a touch before the cat takes over again. */
 const PATIENCE = 5;
 /** Seconds the globe turns to another planet, and when the lamp is dark enough to change it. */
-const TURNING = 1.15;
+const TURNING = 0.95;
 const DARK = 0.12;
 /** The sun's lowest height in radians, and how much the dimmer adds. */
 const LOW = -0.03;
 const SPAN = 0.55;
 /** The lamp's stutter after a change: seconds, and how bright it burns from then on. */
 const STUTTER = [
-  [0, 1.5],
+  [0, 1.4],
   [0.05, 0.12],
-  [0.16, 0.85],
-  [0.21, 0.06],
-  [0.31, 1.15],
-  [0.36, 0.3],
-  [0.42, 1.3],
+  [0.16, 0.4],
+  [0.22, 0.06],
+  [0.34, 0.6],
+  [0.4, 0.15],
+  [0.46, 1.5],
 ] as const;
+/** When it catches: the new sun is in view by then. */
+const CAUGHT = 0.46;
 
 type Point = readonly [number, number, number];
 /** Where the paw rests, winds up, lands and follows through. */
@@ -28,9 +30,10 @@ const REST: Point = [-1.5, 0.15, 0.02];
 const WIND: Point = [-1.14, 1.98, 0.32];
 const LAND: Point = [-1.02, 1.72, 0.52];
 const THROUGH: Point = [-0.62, 1.55, 1];
-/** The head asleep and awake: its place, turn and nod. */
+/** The head asleep, awake, and looking at whoever saw it: its place, turn and nod. */
 const ASLEEP = [-1.72, 0.98, -0.18, 0.3, 0.3] as const;
 const AWAKE = [-1.76, 1.3, -0.3, 0.75, 0.02] as const;
+const SEEN = [-1.78, 1.3, -0.22, 0.24, -0.06] as const;
 
 const smooth = (t: number) => {
   const s = Math.min(Math.max(t, 0), 1);
@@ -97,6 +100,8 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
     paw: REST,
     head: ASLEEP as readonly number[],
     eyes: [0, 0] as [number, number],
+    /** How much it looks at you, from 0 to 1. */
+    glance: 0,
     tail: 0,
     ear: 0,
     rock: 0,
@@ -123,7 +128,7 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
     },
     /** Sends the paw, which turns the globe when it lands. */
     poke() {
-      if (swat > 1 || swat < -SWAT) {
+      if (swat > 1.7 || swat < -SWAT) {
         swat = -0.6;
         poked = true;
       }
@@ -157,8 +162,8 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
           stay,
         } = PLANETS[planet]!;
         if (swat > stay - SWAT) swat = -SWAT;
-        // The sun sinks from one swat to the next
-        goal = mix(from, to, smooth((swat < 0 ? stay + swat : swat) / stay));
+        // The sun sinks from one swat to the next, and waits while the lamp changes
+        if (next === planet) goal = mix(from, to, smooth((swat < 0 ? stay + swat : swat) / stay));
       }
       const last = swat;
       swat += dt;
@@ -179,7 +184,7 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
         on.planet(planet);
       }
       if (changing < TURNING) {
-        spin = mix(spinFrom, spinTo, 1 - (1 - changing / TURNING) ** 3);
+        spin = mix(spinFrom, spinTo, 1 - (1 - changing / TURNING) ** 4);
       } else {
         // A whole turn is no turn
         if (was < TURNING) spin = 0;
@@ -190,15 +195,16 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
       let power = 1;
       if (changing < 1) {
         for (const [at, level] of STUTTER) if (changing >= at) power = level;
-        if (changing > 0.42) power = 1 + 0.3 * Math.exp(-(changing - 0.42) * 7);
+        if (changing > CAUGHT) power = 1 + 0.5 * Math.exp(-(changing - CAUGHT) * 6);
       } else if (held && Math.abs(spin) > 0.25) {
         // A bulb half unscrewed
         const loose = Math.sin(spin * 23) + Math.sin(spin * 37 + 1);
         power = loose > 0.7 ? 0.25 : 1.1;
       }
 
-      // It opens an eye before it reaches, and looks innocent after
-      const up = smooth((swat + 1.15) / 0.5) * (1 - smooth((swat - 0.75) / 0.6));
+      // It opens an eye before it reaches, then sees that you saw
+      const up = smooth((swat + 1.15) / 0.5) * (1 - smooth((swat - 1.4) / 0.5));
+      const glance = smooth((swat - 0.4) / 0.22) * (1 - smooth((swat - 1.45) / 0.3));
       // Somebody else at its lamp keeps it up
       const watching = quiet < 1.4 ? 0.85 : 0;
       awake += (Math.max(up, watching) - awake) * (1 - Math.exp(-dt * 14));
@@ -207,14 +213,15 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
       state.sun = sun;
       state.power = power;
       // The world stays lit while it turns, so the change shows
-      state.inner = changing < TURNING ? Math.max(power, 1.3) : Math.max(power, 0.55);
+      state.inner = Math.max(power, mix(1.3, 0.55, smooth((changing - 0.7) / 0.6)));
       paw = between(paw, pawAt(swat), 1 - Math.exp(-dt * 34));
       state.paw = paw;
-      state.head = ASLEEP.map((value, i) => mix(value, AWAKE[i]!, awake));
+      state.glance = glance;
+      state.head = ASLEEP.map((value, i) => mix(value, mix(AWAKE[i]!, SEEN[i]!, glance), awake));
       const wide = smooth((swat + 1.35) / 0.25) * (1 - smooth((swat - 1.5) / 0.3));
       const seen = smooth((awake - 0.3) / 0.4);
       state.eyes = [
-        Math.max(seen * (1 - smooth((swat - 0.6) / 0.3)), watching && seen),
+        Math.max(seen * (1 - smooth((swat - 1.4) / 0.25)), watching && seen),
         Math.max(wide, watching && seen),
       ];
       state.tail = Math.max(0, Math.sin(time * 1.9)) ** 6 * 0.5;

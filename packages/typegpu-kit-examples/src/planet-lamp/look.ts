@@ -1,7 +1,7 @@
 import { passes } from '@typegpu/kit';
 import { perlin3d } from '@typegpu/noise';
 import { d, std, type TgpuUniform } from 'typegpu';
-import type { SkyTables } from './air.ts';
+import { luminance, type SkyTables } from './air.ts';
 import type { Globe } from './globe.ts';
 import { BRASS, FUR, LEAF, TABLE, WALLS, type Room } from './room.ts';
 import { GLOBE, RADIUS, WALL, type Stage } from './stage.ts';
@@ -151,8 +151,9 @@ export function createLook(options: {
         (mean + key * 0.25) *
         (std.smoothstep(0.55, 0.98, edge) * 0.2 * std.smoothstep(1, 0.9, edge));
       const mirror = std.reflect(ray, enter);
-      const pane = std.max(std.abs(mirror.x + 0.52) - 0.13, std.abs(mirror.y - 0.62) - 0.17);
-      const bars = std.min(std.abs(mirror.x + 0.52), std.abs(mirror.y - 0.62));
+      const q = std.abs(mirror.xy - d.vec2f(-0.5, 0.77));
+      const pane = std.max(q.x - 0.11, q.y - 0.12);
+      const bars = std.min(q.x, q.y);
       const window = std.smoothstep(0.02, -0.02, pane) * std.smoothstep(0.008, 0.02, bars);
       light += d.vec3f(0.5, 0.65, 0.95) * (window * 0.05 * std.step(0, mirror.z));
       return d.vec4f(light, 1);
@@ -180,7 +181,7 @@ export function createLook(options: {
       base = std.mix(base, look.xyz, look.w);
       wet = look.w;
     }
-    const surface = d.vec4f(base, std.mix(paint.w, 0.15, wet));
+    const surface = d.vec4f(base, std.mix(paint.w, 0.32, wet));
     const view = ray * -1;
     let light = lit(p, n, view, surface, stage.$.first, key, kind);
     if (stage.$.pair > 0) light += lit(p, n, view, surface, stage.$.second, key2, kind);
@@ -194,6 +195,9 @@ export function createLook(options: {
     light += base * (mean * ((facing * 2) / (0.8 + far2 * 0.3)) + bounce * 0.22) * (open * FILL);
     light += base * NIGHT * open * 2;
     light += base * wet * (key + mean) * 0.25;
+
+    // Pale fur close to the lamp keeps its hairs
+    if (kind === FUR) light /= 1 + luminance(light) * 0.4;
 
     if (kind === TABLE || kind === BRASS) {
       // The globe again, in the varnish and the metal

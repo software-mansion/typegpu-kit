@@ -128,7 +128,7 @@ export function createPanel(root: TgpuRoot, surface: Surface, font: Font) {
     }
     const slider = Math.min(SLIDER[1], height * 0.3, width * 0.42);
     const x = width - MARGIN - 8 - SLIDER[0] / 2;
-    state.rects[DIMMER] = d.vec4f(x, height * (width < height ? 0.24 : 0.42), SLIDER[0], slider);
+    state.rects[DIMMER] = d.vec4f(x, height * (width < height ? 0.3 : 0.42), SLIDER[0], slider);
     names.labels.patch({
       [TITLE]: { position: [22, 14, 0], color: [1, 0.97, 0.93, 1] },
       [STATUS]: { position: [23, 60, 0], color: [1, 0.97, 0.93, 0.62] },
@@ -155,7 +155,8 @@ export function createPanel(root: TgpuRoot, surface: Surface, font: Font) {
         chosen[i] = now;
         settled = false;
         state.chosen[i] = d.vec4f(now, 0, 0, 0);
-        const ink = 1 - now * 0.93;
+        // Black or white at once, since grey vanishes on a tile half lit
+        const ink = now > 0.5 ? 0.07 : 1;
         names.labels.patch({ [i]: { color: [ink, ink, ink, 0.95] } });
       }
       const shown = Math.min(Math.max(level, 0), 1);

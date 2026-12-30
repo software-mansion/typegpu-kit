@@ -33,7 +33,7 @@ const EYE = [0.1, 2.7, 6.9] as const;
 const TARGET = [0.02, 1.36, 0] as const;
 const LENS = 0.33;
 /** Least width in view at the globe, so a phone sees the lamp and the cat's face. */
-const WIDTH = 4.5;
+const WIDTH = 3.7;
 /** A ball round the cat, for taps. */
 const CAT_AT = d.vec3f(-2.2, 0.85, -0.6);
 const CAT_ROUND = 1.25;
@@ -110,7 +110,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
     const [turn2, rise2] = planet.beside;
     const middle = -turn2 / 2;
     const [a, b] = planet.suns;
-    air.suns.write({
+    air.shine({
       first: place(middle, state.sun),
       firstLight: d.vec3f(a[0]!, a[1]!, a[2]!),
       second: place(middle + turn2, state.sun + rise2),
@@ -124,9 +124,15 @@ export async function createScene(root: Scope, surface: Surface, options: Option
     const y = -lean.y * 0.3 + Math.sin(state.time * 0.27 + 1) * 0.08 * drift;
     const aspect = surface.width / surface.height;
     const back = Math.max(1, WIDTH / (2 * LENS * aspect * EYE[2]));
-    const eye = d.vec3f(EYE[0] + x, TARGET[1] + (EYE[1] - TARGET[1] + y) * back, EYE[2] * back);
+    // A narrow view steps aside to keep the cat in it
+    const aside = (back - 1) * 0.8;
+    const eye = d.vec3f(
+      EYE[0] - aside + x,
+      TARGET[1] + (EYE[1] - TARGET[1] + y) * back,
+      EYE[2] * back,
+    );
     const ahead = [
-      TARGET[0] - eye.x - (back - 1) * 0.45,
+      TARGET[0] - aside - eye.x,
       TARGET[1] + (back - 1) * 0.75 - eye.y,
       TARGET[2] - eye.z,
     ];
@@ -139,19 +145,25 @@ export async function createScene(root: Scope, surface: Surface, options: Option
     shot.up = d.vec3f(-right.z * ay, right.z * ax - right.x * az, right.x * ay);
     shot.ahead = d.vec3f(ax, ay, az);
     /** A sun low in the globe lights the room from low, so shadows climb the walls. */
-    const lampAt = (turn: number, rise: number) =>
-      d.vec3f(
-        GLOBE.x + state.rock * GLOBE.y + Math.sin(turn + state.spin) * 0.6,
-        GLOBE.y + Math.min(Math.max(-0.35 + rise * 2.4, -0.55), 0.7),
-        GLOBE.z + 0.3 + Math.cos(turn + state.spin) * 0.5,
+    const lampAt = (turn: number, rise: number) => {
+      const ox = Math.sin(turn + state.spin) * 0.6;
+      const oy = Math.min(Math.max(-0.35 + rise * 2.4, -0.55), 0.7);
+      const oz = 0.3 + Math.cos(turn + state.spin) * 0.5;
+      // Always inside the glass
+      const pull = Math.min(1, 0.88 / Math.hypot(ox, oy, oz));
+      return d.vec3f(
+        GLOBE.x + state.rock * GLOBE.y + ox * pull,
+        GLOBE.y + oy * pull,
+        GLOBE.z + oz * pull,
       );
+    };
     const [hx, hy, hz, turn, nod] = state.head as [number, number, number, number, number];
     stage.write({
       ...shot,
       lens: d.vec2f(LENS * aspect, LENS),
       near: eye.z - 2.2,
       time: state.time,
-      power: state.power * values.exposure * planet.bright,
+      power: state.power * values.exposure,
       inner: state.inner * values.exposure,
       even: planet.even,
       spin: state.spin,
@@ -167,7 +179,9 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       nod,
       paw: d.vec3f(...state.paw),
       eyes: d.vec2f(...state.eyes),
-      gaze: acts.idle ? d.vec2f(0.5, 0.1) : d.vec2f(lean.x + 0.6, -lean.y),
+      gaze: acts.idle
+        ? d.vec2f(0.5 * (1 - state.glance), 0.1)
+        : d.vec2f(lean.x + 0.6 * (1 - state.glance), -lean.y),
       breath: Math.sin(state.time * 1.5),
       ear: state.ear,
       tail: state.tail,
@@ -184,7 +198,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
     return Math.hypot(across, 1 - y * 2 - along(up) / depth) < radius / depth;
   };
 
-  let stroke: 'dim' | 'swipe' | 'sun' | undefined;
+  let stroke: 'dim' | 'swipe' | 'sun' | 'tile' | undefined;
   let begun = { x: 0, y: 0, level: 0 };
   const pointing: Pointing = {
     move(x, y) {
@@ -209,8 +223,8 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       if (start) {
         begun = { x, y, level: acts.level };
         const part = panel.at(x, y);
-        stroke = part?.kind === 'dimmer' ? 'dim' : undefined;
-        if (part?.kind === 'tile') acts.choose(part.index);
+        // A press chooses a tile, so a stroke from one does nothing
+        stroke = part && (part.kind === 'tile' ? 'tile' : 'dim');
       }
       const dx = x - begun.x;
       const dy = y - begun.y;

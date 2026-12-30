@@ -293,7 +293,8 @@ export function createGlobe(options: {
     // Bright glows keep their colour, as film does
     const shown = light * air.lamp.$.seen;
     const level = luminance(shown);
-    return shown / (1 + level * 0.8) + d.vec3f(1, 0.12, 0.06) * glow;
+    const rich = std.max(std.mix(d.vec3f(level), shown, 1.25), d.vec3f());
+    return rich / (1 + level * 0.8) + d.vec3f(1, 0.12, 0.06) * glow;
   };
 
   return {

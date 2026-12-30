@@ -279,9 +279,10 @@ export function createAir(root: TgpuRoot) {
       const density = densities(std.length(at) - air.$.ground);
       const loss = std.max(lossOf(density), d.vec3f(1e-9));
       const passed = std.exp(loss * -step);
-      const source =
-        scatteredFrom(at, density, ray, suns.$.first) * suns.$.firstLight +
-        scatteredFrom(at, density, ray, suns.$.second) * suns.$.secondLight;
+      let source = scatteredFrom(at, density, ray, suns.$.first) * suns.$.firstLight;
+      if (suns.$.secondLight.x > 0) {
+        source += scatteredFrom(at, density, ray, suns.$.second) * suns.$.secondLight;
+      }
       light += (left * (source - source * passed)) / loss;
       left *= passed;
     }
@@ -344,6 +345,9 @@ export function createAir(root: TgpuRoot) {
   const skyPipeline = root.createComputePipeline({ compute: bakeSky });
   const lampPipeline = root.createComputePipeline({ compute: sumLamp });
   let stale = true;
+  /** The suns the sky was last baked for, and whether they have moved since. */
+  let baked = '';
+  let moved = true;
 
   return {
     skyAt,
@@ -355,6 +359,14 @@ export function createAir(root: TgpuRoot) {
       stale = true;
     },
     suns,
+    /** Moves the suns; the sky bakes again only when they have. */
+    shine(next: d.InferInput<typeof Suns>) {
+      const { dt: _, ...light } = next;
+      const key = JSON.stringify(light);
+      moved ||= key !== baked;
+      baked = key;
+      suns.write(next);
+    },
     /** Bakes what changed, then the sky and the lamp's light. */
     record(frame: Frame) {
       const pass = frame.encoder.beginComputePass();
@@ -362,8 +374,10 @@ export function createAir(root: TgpuRoot) {
         throughPipeline.with(pass).dispatchWorkgroups(THROUGH.x / 8, THROUGH.y / 8);
         bouncedPipeline.with(pass).dispatchWorkgroups(BOUNCED.x / 8, BOUNCED.y / 8);
         stale = false;
+        moved = true;
       }
-      skyPipeline.with(pass).dispatchWorkgroups(SKY.x / 8, SKY.y / 8);
+      if (moved) skyPipeline.with(pass).dispatchWorkgroups(SKY.x / 8, SKY.y / 8);
+      moved = false;
       lampPipeline.with(pass).dispatchWorkgroups(1);
       pass.end();
     },

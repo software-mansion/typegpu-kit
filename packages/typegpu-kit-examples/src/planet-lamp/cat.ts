@@ -83,11 +83,16 @@ export function createCat(stage: TgpuUniform<typeof Stage>) {
     const elbow = middle + d.vec3f(0.12 * slack, -0.42 * slack, 0.45 * slack);
     let shape = opSmoothUnion(
       taper(p, SHOULDER, elbow, 0.27, 0.165),
-      taper(p, elbow, hand, 0.165, 0.12),
+      taper(p, elbow, hand, 0.17, 0.15),
       0.08,
     );
     shape = opSmoothUnion(shape, ellipsoid(p - hand, d.vec3f(0.215, 0.185, 0.21)), 0.07);
-    return shape;
+    // Two toes at its front
+    const along = std.normalize(hand - elbow);
+    const side = std.normalize(std.cross(along, d.vec3f(0, 1, 0.3))) * 0.085;
+    const tip = p - hand - along * 0.13;
+    const toes = std.min(sdSphere(tip - side, 0.105), sdSphere(tip + side, 0.105));
+    return opSmoothUnion(shape, toes, 0.035);
   };
 
   const body = (p: d.v3f) => {
