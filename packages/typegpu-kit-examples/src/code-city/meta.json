@@ -1,0 +1,10 @@
+{
+  "title": "Code city",
+  "category": "techniques",
+  "rarity": "epic",
+  "description": "A code editor whose minimap is a city, built from the code on show: this example's own city.ts. Grab the map and it lifts off the page. Every token is a building, indentation is height, comments are parks, and the view dives into the avenue between them without a cut. The picture is set in the source's own characters, each chosen by the shape of what lies in its cell, not by its brightness. Something is wrong in the code, and it is walking down the street.",
+  "line": "A minimap that stands up and is a city of its own code.",
+  "order": 115,
+  "hint": "grab the minimap · steer with the pointer · tread on the bug",
+  "poster": { "seconds": 5.5 }
+}

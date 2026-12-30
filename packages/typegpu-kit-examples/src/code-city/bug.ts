@@ -1,0 +1,166 @@
+// The bug: a slip of the pen in the source, whose squiggle gets up, grows legs and walks the city
+// until someone treads on it
+
+import { AVENUE, LINE, type Building } from './city.ts';
+import { SKIN, type Beasts } from './beasts.ts';
+
+/** Words the bug misspells, one after another. */
+const SLIPS = [
+  ['heightOf', 'hieghtOf'],
+  ['partingOf', 'paritngOf'],
+  ['readonly', 'raedonly'],
+] as const;
+
+export interface Slip {
+  /** The building that carries the word, and the word put right. */
+  readonly building: number;
+  readonly right: string;
+  readonly wrong: string;
+  readonly row: number;
+  readonly column: number;
+}
+
+/** Where each slip falls: at its word's first place in the code. */
+export function slipsOf(city: readonly Building[]): Slip[] {
+  return SLIPS.flatMap(([right, wrong]) => {
+    const building = city.findIndex(({ text }) => text === right);
+    const found = city[building];
+    return found ? [{ building, right, wrong, row: found.row, column: found.column }] : [];
+  });
+}
+
+const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+const ramp = (from: number, to: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - from) / (to - from)));
+  return t * t * (3 - 2 * t);
+};
+
+/** World units a second it walks, and how far either way of its own street. */
+const PACE = 0.3;
+const BEAT = 9;
+/** Its size on the page and in the city. */
+const SIZE = { page: 0.55, city: 1.12 };
+/** Metres its middle hangs over the street, in its own size. */
+const LEGROOM = 3.2;
+/** Crumbs that fly when it is squashed. */
+const CRUMBS = 26;
+
+export function createBug() {
+  let time = 0;
+  /** Where it is: its middle on the ground, its size, and the way it faces. */
+  const at = { x: 0, z: 0, size: 0, heading: 0 };
+  /** Seconds since it was squashed, or undefined while it lives. */
+  let squashed: number | undefined;
+
+  return {
+    at,
+    get alive() {
+      return squashed === undefined;
+    },
+    get squashedFor() {
+      return squashed;
+    },
+    /** Height of its middle over the ground. */
+    get height() {
+      return LEGROOM * at.size * 1.2;
+    },
+
+    squash() {
+      squashed ??= 0;
+    },
+    /** Comes back as the next slip. */
+    hatch() {
+      squashed = undefined;
+      time = 0;
+    },
+
+    /**
+     * Moves it: at home in the squiggle at `home` while the view is on the page, `out` 0, and in
+     * the avenue at line `row` once the view is in the city, `out` 1.
+     */
+    update(dt: number, out: number, home: { readonly x: number; readonly z: number }, row: number) {
+      if (squashed !== undefined) {
+        squashed += dt;
+        return;
+      }
+      if (out > 0.75) time += dt;
+      const swing = time * PACE;
+      const street = {
+        x: AVENUE.x + Math.sin(swing * 2.3) * 0.5,
+        z: (row + 0.5) * LINE + Math.sin(swing) * BEAT,
+      };
+      const go = ramp(0.06, 0.62, out);
+      const x = mix(home.x, street.x, go);
+      const z = mix(home.z, street.z, go) - Math.sin(go * Math.PI) * 6;
+      // Faces the way it crosses the page, then down the avenue
+      const crossing = Math.PI / 2 + Math.cos(go * Math.PI) * 0.3;
+      const along = Math.cos(swing) > 0 ? 0 : Math.PI;
+      const turned = ramp(0.55, 0.85, out);
+      at.heading =
+        time === 0
+          ? mix(crossing, 0, turned)
+          : at.heading + (along - at.heading) * Math.min(1, dt * 1.6);
+      at.x = x;
+      at.z = z;
+      at.size = mix(SIZE.page, SIZE.city, go) * ramp(0.03, 0.14, out);
+    },
+
+    /** Adds its body, or its crumbs, to what the frame draws. */
+    draw(beasts: Beasts, seconds: number) {
+      const { x, z, size, heading } = at;
+      const [sin, cos] = [Math.sin(heading), Math.cos(heading)];
+      const gone = squashed ?? 0;
+      const flat = squashed === undefined ? 1 : Math.max(0.05, 1 - gone * 9);
+      const wide = 1 + (1 - flat) * 0.55;
+      const fade = squashed === undefined ? 1 : 1 - ramp(1.4, 2.4, gone);
+      if (size * fade < 0.01) return;
+
+      const step = seconds * 7;
+      const bob = Math.sin(step * 2) * 0.12;
+      /** Its own coordinates, right, up and forwards, to the world's. */
+      const place = (right: number, up: number, ahead: number) => {
+        const s = size * fade;
+        return [
+          x + (cos * right + sin * ahead) * wide * s,
+          Math.max(0.05, (up + (up > 0.4 ? bob : 0)) * flat * s),
+          z + (-sin * right + cos * ahead) * wide * s,
+        ];
+      };
+      const thick = (radius: number) => radius * size * fade * (0.4 + 0.6 * flat);
+      const add = (skin: number, a: number[], ra: number, b = a, rb = ra) =>
+        beasts.add(skin, a, thick(ra), b, thick(rb));
+
+      add(SKIN.shell, place(0, 5, -1.7), 2.9, place(0, 5.1, 0.7), 2.75);
+      add(SKIN.body, place(0, 4.5, 3.1), 1.75, place(0, 4.4, 3.5), 1.65);
+      for (const side of [-1, 1]) {
+        add(SKIN.eye, place(side * 0.95, 5.3, 4.65), 0.72);
+        add(SKIN.pupil, place(side * 0.9, 5.25, 5.15), 0.36);
+        const sway = Math.sin(seconds * 3 + side) * 0.3;
+        const tip = place(side * 1.7 + sway, 8.3, 5.4);
+        add(SKIN.body, place(side * 0.6, 5.9, 3.9), 0.16, tip, 0.12);
+        add(SKIN.shell, tip, 0.36);
+        for (let i = 0; i < 3; i++) {
+          // Two sets of three legs take turns
+          const turn = step + ((i + (side > 0 ? 1 : 0)) % 2) * Math.PI;
+          const swing = Math.sin(turn) * 0.9;
+          const lift = Math.max(0, Math.cos(turn)) * 1.1;
+          const ahead = (i - 1) * 2.4;
+          const knee = place(side * 4.1, 5.2 + lift * 0.6, ahead + swing * 0.5);
+          add(SKIN.body, place(side * 2.1, 4, ahead * 0.8), 0.38, knee, 0.3);
+          add(SKIN.body, knee, 0.3, place(side * 4.9, lift, ahead * 1.25 + swing), 0.2);
+        }
+      }
+
+      if (squashed === undefined || gone > 2.2) return;
+      for (let i = 0; i < CRUMBS; i++) {
+        const turn = i * 2.4;
+        const out = (5 + (i % 5) * 2.6) * (1 - Math.exp(-gone * 1.8));
+        const up = Math.max(0.2, (9 + (i % 7) * 2) * gone - 13 * gone * gone);
+        const spot = [x + Math.cos(turn) * out, up, z + Math.sin(turn) * out];
+        beasts.add(SKIN.crumb, spot, (0.18 + (i % 3) * 0.1) * (1 - gone / 2.2));
+      }
+    },
+  };
+}
+
+export type Bug = ReturnType<typeof createBug>;

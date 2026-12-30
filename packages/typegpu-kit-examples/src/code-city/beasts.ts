@@ -1,0 +1,201 @@
+// Round things: the parks' trees and the bug, all capsules with a radius at each end
+
+import { cameras, passes } from '@typegpu/kit';
+import { d, std, type TgpuRoot, type TgpuUniform } from 'typegpu';
+import { LINE, type Building } from './city.ts';
+import { INK, type Palette } from './palette.ts';
+import { Shaded, SHOWS } from './towers.ts';
+import { LIGHT, SHADE, type Air, type World } from './world.ts';
+
+/** What a capsule is made of. */
+export const SKIN = { leaf: 0, shell: 1, body: 2, eye: 3, pupil: 4, crumb: 5 };
+
+/** A capsule in floats: its end `a` and radius there, its end `b` and radius there, its skin. */
+const FLOATS = 12;
+
+/** The most capsules that move. */
+const MOVING = 72;
+/** Rings and segments of a capsule's sphere, an even number of rings. */
+const RINGS = 10;
+const SEGMENTS = 14;
+const VERTICES = RINGS * SEGMENTS * 6;
+
+/** Trees along each comment, a few to a word. */
+function trees(city: readonly Building[]) {
+  return city
+    .filter(({ kind }) => kind === 'comment')
+    .flatMap(({ text, column, row, aside }) =>
+      Array.from({ length: Math.floor(text.length / 2) }, (_, i) => {
+        const letter = text.charCodeAt(i * 2);
+        const x = column + aside + 0.8 + i * 2;
+        const z = (row + 0.3 + (letter % 5) * 0.1) * LINE;
+        const tall = 0.9 + (letter % 7) * 0.16;
+        const thick = 0.5 + (letter % 3) * 0.12;
+        const [low, high] = [
+          [x, tall * 0.7, z, thick],
+          [x, tall + 0.7, z, thick * 0.45],
+        ];
+        return [...low, ...high, SKIN.leaf, 0, 0, 0];
+      }),
+    );
+}
+
+const Vertex = d.struct({
+  position: d.vec4f,
+  world: d.vec3f,
+  normal: d.vec3f,
+  /** The normal seen along the capsule: to its side, up, and towards `b`. */
+  local: d.vec3f,
+  skin: d.u32,
+});
+
+export function createBeasts(
+  root: TgpuRoot,
+  world: TgpuUniform<typeof World>,
+  palette: TgpuUniform<typeof Palette>,
+  options: { readonly city: readonly Building[]; readonly air: Air },
+) {
+  const { air } = options;
+  const still = trees(options.city);
+  const count = still.length + MOVING;
+  const capsules = root.createReadonly(d.arrayOf(d.vec4f, (count * FLOATS) / 4));
+  const floats = new Float32Array(MOVING * FLOATS);
+  let used = 0;
+  capsules.write(new Float32Array([...still.flat(), ...floats]));
+
+  const at = (vertexIndex: number, instanceIndex: number) => {
+    'use gpu';
+    const a = capsules.$[instanceIndex * 3];
+    const b = capsules.$[instanceIndex * 3 + 1];
+    const skin = d.u32(capsules.$[instanceIndex * 3 + 2].x);
+    const quad = std.intdiv(vertexIndex, 6);
+    const k = vertexIndex % 6;
+    const u = std.select(d.u32(0), d.u32(1), k === 1 || k === 3 || k === 4);
+    const v = std.select(d.u32(0), d.u32(1), k === 2 || k === 4 || k === 5);
+    const turn = (d.f32((quad % SEGMENTS) + u) / SEGMENTS) * Math.PI * 2;
+    const tilt = (d.f32(std.intdiv(quad, SEGMENTS) + v) / RINGS) * Math.PI;
+    const local = d.vec3f(
+      std.sin(tilt) * std.cos(turn),
+      std.sin(tilt) * std.sin(turn),
+      -std.cos(tilt),
+    );
+
+    const between = b.xyz - a.xyz;
+    const length = std.length(between);
+    let axis = d.vec3f(0, 0, 1);
+    if (length > 0.0001) axis = between / length;
+    const upright = std.select(d.vec3f(0, 1, 0), d.vec3f(0, 0, 1), std.abs(axis.y) > 0.95);
+    const side = std.normalize(std.cross(upright, axis));
+    const up = std.cross(axis, side);
+    const normal = side * local.x + up * local.y + axis * local.z;
+    const end = std.select(a.xyz, b.xyz, local.z > 0);
+    const thick = std.select(a.w, b.w, local.z > 0);
+    let grown = d.f32(1);
+    if (skin === SKIN.leaf) grown = std.smoothstep(0.45, 0.9, world.$.rise);
+    const p = (end + normal * thick) * d.vec3f(1, grown, 1);
+    const shrunk = std.mix(d.vec3f(a.x, 0, a.z), p, grown);
+    return Vertex({ position: cameras.toClip(shrunk), world: shrunk, normal, local, skin });
+  };
+
+  const draw = {
+    draw: (pass: { draw(vertices: number, instances: number): void }) => {
+      pass.draw(VERTICES, still.length + used);
+    },
+  };
+
+  const solids = passes.drawing({
+    Vertex,
+    at,
+    ...draw,
+    pixelOf: (v) => {
+      'use gpu';
+      const p = palette.$;
+      const normal = std.normalize(v.normal);
+      const look = std.normalize(cameras.current.$.position - v.world);
+      const lit = std.saturate(std.dot(normal, LIGHT));
+      const facing = std.saturate(std.dot(normal, look));
+      const rim = std.pow(1 - facing, 3);
+      let color = d.vec3f(p.inks[7]);
+      let tone = 0.2 + 0.7 * lit;
+
+      if (v.skin === SKIN.shell) {
+        const q = std.normalize(v.local);
+        color = d.vec3f(p.inks[INK.alarm]);
+        tone = 0.5 + 0.5 * lit;
+        // Seven spots, mirrored, and the seam its wings open at
+        const m = d.vec3f(std.abs(q.x), q.y, q.z);
+        let spot = std.dot(m, std.normalize(d.vec3f(0.62, 0.72, 0.42)));
+        spot = std.max(spot, std.dot(m, std.normalize(d.vec3f(0.85, 0.35, -0.25))));
+        spot = std.max(spot, std.dot(m, std.normalize(d.vec3f(0.42, 0.62, -0.72))));
+        const dark = std.max(
+          std.smoothstep(0.945, 0.96, spot),
+          std.smoothstep(0.05, 0.035, m.x) * std.step(0, q.y),
+        );
+        tone = std.mix(tone, 0.03, dark);
+        const shine = std.pow(std.saturate(std.dot(std.reflect(look * -1, normal), LIGHT)), 12);
+        color = std.mix(color, d.vec3f(1), shine * 0.7);
+        tone = std.max(tone, shine);
+      } else if (v.skin === SKIN.body) {
+        color = std.mix(p.inks[INK.alarm], p.glow, rim * 0.6);
+        tone = 0.06 + 0.8 * rim + 0.12 * lit;
+      } else if (v.skin === SKIN.eye) {
+        color = std.mix(p.inks[INK.plain], d.vec3f(1), 0.5);
+        tone = 1;
+      } else if (v.skin === SKIN.pupil) {
+        tone = 0;
+      } else if (v.skin === SKIN.crumb) {
+        color = d.vec3f(p.inks[INK.alarm]);
+        tone = 0.9;
+      }
+      const shade = air.hazed(d.vec4f(color, tone), v.world);
+      return Shaded({ color: shade, shows: d.u32(SHOWS.solid) });
+    },
+  });
+
+  const Shadow = d.struct({ position: d.vec4f, world: d.vec3f });
+  const shadows = passes.drawing({
+    Vertex: Shadow,
+    at: (vertexIndex, instanceIndex) => {
+      'use gpu';
+      const p = at(vertexIndex, instanceIndex).world;
+      const cast = p.xz + SHADE * p.y;
+      const flat = d.vec3f(cast.x, 0, cast.y);
+      return Shadow({ position: cameras.toClip(flat), world: flat });
+    },
+    ...draw,
+    pixelOf: (v) => {
+      'use gpu';
+      const shade = air.hazed(air.groundAt(v.world, d.f32(1)), v.world);
+      return Shaded({ color: shade, shows: d.u32(SHOWS.shadow) });
+    },
+    depthStencil: { depthCompare: 'always', depthWriteEnabled: false },
+  });
+
+  return {
+    solids,
+    shadows,
+    clear() {
+      used = 0;
+    },
+    /** Adds a capsule for this frame. */
+    add(skin: number, a: readonly number[], thickA: number, b = a, thickB = thickA) {
+      if (used === MOVING) return;
+      const at = used * FLOATS;
+      floats.set(a, at);
+      floats[at + 3] = thickA;
+      floats.set(b, at + 4);
+      floats[at + 7] = thickB;
+      floats[at + 8] = skin;
+      used++;
+    },
+    /** Uploads the frame's capsules. */
+    flush() {
+      if (used === 0) return;
+      capsules.write(floats.subarray(0, used * FLOATS), {
+        startOffset: still.length * FLOATS * 4,
+      });
+    },
+  };
+}
+
+export type Beasts = ReturnType<typeof createBeasts>;

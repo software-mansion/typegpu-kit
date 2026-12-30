@@ -15,6 +15,7 @@ import { ui as platformerUi } from './platformer/ui.ts';
 import blockfall from './blockfall/meta.json';
 import censer from './censer/meta.json';
 import { ui as blockfallUi } from './blockfall/ui.ts';
+import codeCity from './code-city/meta.json';
 import cloister from './cloister/meta.json';
 import classroom from './classroom/meta.json';
 import splatWorld from './splat-world/meta.json';
@@ -248,6 +249,7 @@ const list: Example[] = [
     assets: () => import('./star-map/assets.ts'),
   }),
   example('survey-model', surveyModel, () => import('./survey-model/scene.ts')),
+  example('code-city', codeCity, () => import('./code-city/scene.ts')),
   example('open-roads', openRoads, () => import('./open-roads/scene.ts'), {
     assets: () => import('./open-roads/assets.ts'),
     ui: openRoadsUi,
