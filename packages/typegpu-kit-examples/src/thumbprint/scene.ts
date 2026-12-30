@@ -35,8 +35,11 @@ const FULL = 0.24;
 const COMB = { rate: 1 / 180, first: 60 };
 /** The width a finger digs, in world units. */
 const DIG = 0.17;
-/** Seconds after which a flood that found no way in is let through the dam. */
-const PATIENCE = 8.5;
+/**
+ * The dam gives way once this much water has leaned on it for `holds` seconds, or after `patience`
+ * for a flood that found no way in. The breach opens to its width in `opens` seconds.
+ */
+const BURST = { depth: 0.13, holds: 0.55, patience: 8.5, opens: 0.7, width: 0.34 };
 
 export async function createScene(root: Scope, surface: Surface, options: Loaded<typeof assets>) {
   const values = { print: 'surprise' as Kind | 'surprise', flood: 1, hills: 1, sound: 0.6 };
@@ -92,6 +95,8 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
   let fresh = true;
   let turn = 0;
   let open = 0;
+  /** Seconds the flood has leaned on the dam. */
+  let strain = 0;
 
   /** The finger on the surface, and where it last touched the land. */
   const finger = { x: 0.5, y: 0.6, down: false, moved: false };
@@ -114,6 +119,7 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
     combs.reset();
     gauge.reset();
     open = 0;
+    strain = 0;
   };
 
   const settings: Settings<typeof values> = {
@@ -185,10 +191,15 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
         }
         touched = at;
         finger.moved = false;
-      } else if (story.phase === 'held' && story.held > PATIENCE) {
-        const [x, z] = [Math.cos(DAM.angle) * PERIOD, Math.sin(DAM.angle) * PERIOD];
-        stroke = d.vec4f(CORE.x + x * 0.7, CORE.y + z * 0.7, CORE.x + x * 1.8, CORE.y + z * 1.8);
-        dig = 0.1;
+      } else if (story.phase === 'held') {
+        const leaning = latest.outside > BURST.depth || story.held > BURST.patience;
+        strain += leaning ? dt : 0;
+        const breach = (strain - BURST.holds) / BURST.opens;
+        if (breach > 0 && breach < 1.2) {
+          const [x, z] = [Math.cos(DAM.angle) * PERIOD, Math.sin(DAM.angle) * PERIOD];
+          stroke = d.vec4f(CORE.x + x * 0.8, CORE.y + z * 0.8, CORE.x + x * 1.6, CORE.y + z * 1.6);
+          dig = BURST.width * (0.2 + 0.8 * clamp(breach));
+        }
       }
       open = story.flooding ? open + dt : 0;
       water.flow.write({

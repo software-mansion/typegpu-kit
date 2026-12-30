@@ -16,6 +16,7 @@ export const STUFF = {
   sail: 9,
   red: 10,
   lantern: 11,
+  deck: 12,
 } as const;
 
 /** A corner: its place with the stuff in w, and its normal. */
@@ -152,7 +153,7 @@ const boat = (b: Builder) => {
     const j = (i + 1) % rim.length;
     b.face(STUFF.hull, [rim[i]!, keel[i]!, keel[j]!, rim[j]!]);
   }
-  b.face(STUFF.trunk, [...rim].reverse());
+  b.face(STUFF.deck, rim);
   b.box(STUFF.trunk, [0, deck, 0.08], [0.03, 1.12, 0.03]);
   const main: Point[] = [[0.0, 0.3, 0.05], [0.09, 0.3, -0.58], [0, 1.24, 0.05]];
   const jib: Point[] = [[0, 0.24, 0.66], [0.07, 0.28, 0.13], [0, 1.02, 0.12]];

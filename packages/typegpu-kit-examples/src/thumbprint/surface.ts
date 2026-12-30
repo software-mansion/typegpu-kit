@@ -95,7 +95,7 @@ export function createSurface(root: TgpuRoot, water: Water, print: Print, day: D
       if (wet) {
         // Foam rides the front, where water is shallow, fast and new to the ground
         const fresh = std.saturate(1 - damp) * std.smoothstep(0.15, 0.8, speed);
-        const torn = std.smoothstep(1.3, 2.8, speed) * std.smoothstep(0.14, 0.03, cell.y);
+        const torn = std.smoothstep(1.2, 2.4, speed) * std.smoothstep(0.32, 0.06, cell.y);
         foam = std.saturate(foam + fresh * 0.22 + torn * pace.$ * 6);
         silt = std.saturate(silt + fresh * 0.8 + torn * pace.$ * 1.5);
       } else {

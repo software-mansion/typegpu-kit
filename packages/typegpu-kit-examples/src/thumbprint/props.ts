@@ -44,6 +44,7 @@ const COLORS = (() => {
   paint(STUFF.sail, 0.98, 0.95, 0.88);
   paint(STUFF.red, 0.8, 0.05, 0.03);
   paint(STUFF.lantern, 1, 0.8, 0.45);
+  paint(STUFF.deck, 0.6, 0.36, 0.17);
   return tgpu.const(d.arrayOf(d.vec3f, colors.length), colors);
 })();
 

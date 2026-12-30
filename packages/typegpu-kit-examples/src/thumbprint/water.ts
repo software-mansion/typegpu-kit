@@ -37,9 +37,9 @@ const NOTCH = { sides: d.vec2f(0.62, -0.75), half: 0.2, dip: 0.24 };
 /** The level the gate fills to, under the glass. */
 const GATE = -0.105;
 /** The dam that holds the last ring dry: its angle, half width in radians and dip. */
-export const DAM = { angle: Math.PI / 2 - 0.35, width: 0.2, dip: 0.165 };
+export const DAM = { angle: Math.PI / 2 - 0.35, width: 0.2, dip: 0.13 };
 /** How fast running water cuts a lip, once it runs faster than `from`. */
-const CUT = { rate: 0.4, from: 0.55 };
+const CUT = { rate: 0.12, from: 0.7 };
 
 const Flow = d.struct({
   /** World units of water the gate lets in per second, and how far the gate has opened. */

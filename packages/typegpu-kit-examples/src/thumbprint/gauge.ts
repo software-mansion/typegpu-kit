@@ -4,11 +4,12 @@ import { readback } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { CORE, PERIOD } from './grid.ts';
 import type { LandSurface } from './surface.ts';
+import { DAM } from './water.ts';
 
 const AROUND = 16;
 
 export function createGauge(root: TgpuRoot, surface: LandSurface) {
-  const reading = root.createBuffer(d.vec2f).$usage('storage');
+  const reading = root.createBuffer(d.vec3f).$usage('storage');
   const written = reading.as('mutable');
   const measure = root.createComputePipeline({
     compute: tgpu.computeFn({ workgroupSize: [1] })(() => {
@@ -25,7 +26,9 @@ export function createGauge(root: TgpuRoot, surface: LandSurface) {
           speed += std.length(there.zw) * std.step(0.01, there.y - there.x);
         }
       }
-      written.$ = d.vec2f(depth / AROUND, speed / (AROUND * 4));
+      const gate = d.vec2f(Math.cos(DAM.angle), Math.sin(DAM.angle));
+      const outer = surface.shapeAt(CORE + gate * (PERIOD * 1.75));
+      written.$ = d.vec3f(depth / AROUND, speed / (AROUND * 4), outer.y - outer.x);
     }),
   });
   const reader = readback.create(root, reading, { hz: 30 });
@@ -34,10 +37,13 @@ export function createGauge(root: TgpuRoot, surface: LandSurface) {
     capture: reader.capture,
     /** Forgets the last print's water. */
     reset: () => reader.reset(),
-    /** The mean depth of the last ring in world units, and the water's mean speed. */
+    /**
+     * The mean depth of the last ring in world units, the water's mean speed, and the depth that
+     * leans on the dam from outside.
+     */
     get latest() {
-      const { x: depth, y: speed } = reader.latest ?? { x: 0, y: 0 };
-      return { depth, speed };
+      const { x: depth, y: speed, z: outside } = reader.latest ?? { x: 0, y: 0, z: 0 };
+      return { depth, speed, outside };
     },
   };
 }
