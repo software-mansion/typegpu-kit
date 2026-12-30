@@ -1,0 +1,202 @@
+import {
+  bloom,
+  clock,
+  finish,
+  passes,
+  targets,
+  tone,
+  type Frame,
+  type Scope,
+  type Surface,
+} from '@typegpu/kit';
+import { d } from 'typegpu';
+import type { Pointing } from '../contract.ts';
+import type { Settings } from '../settings.ts';
+import { createBakes } from './bakes.ts';
+import { createBeach, layOut } from './beach.ts';
+import { createEvening, eveningAt } from './evening.ts';
+import { createSand } from './sand.ts';
+import { createSea, DRIFT } from './sea.ts';
+import { createShore } from './shore.ts';
+import { createStrokes, KIND } from './strokes.ts';
+import { createTeller, layThread, type Reply } from './thread.ts';
+
+const STEP = 1 / 60;
+const HDR = { format: 'rgba16float', sampled: true } as const;
+
+export interface SceneOptions {
+  /** Water cells along the picture's longer side. The sand has twice as many. Default 768. */
+  readonly cells?: number;
+  /** Water steps in a sixtieth of a second. Default 18. */
+  readonly substeps?: number;
+}
+
+/** A chat thread on a beach: messages are grooves in wet sand, and the sea takes them. */
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions = {}) {
+  const { cells = 768, substeps = 18 } = options;
+  const values = {
+    reply: 'i do. every day.' as Reply,
+    evening: 0.5,
+    sea: 1,
+    drying: 11,
+  };
+
+  const sim = clock.fixedStep({ step: STEP });
+  const beach = createBeach(root);
+  const bakes = createBakes(root);
+  const evening = createEvening(root, bakes);
+  const strokes = createStrokes(root, beach, { size: cells * 2 });
+  const sea = createSea(root, beach, { size: cells, substeps });
+  const sand = createSand(root, beach, { size: cells, pressed: strokes.view, water: sea.surface });
+  const shore = createShore({ beach, evening, bakes, sand, sea });
+
+  const screen = targets.create(root, surface, { hdr: HDR });
+  const picture = passes.create(root, { color: screen.hdr });
+  picture.add(shore.drawing);
+  const glow = bloom.create(root, {
+    source: screen.hdr,
+    settings: { threshold: 1.05, knee: 0.5 },
+  });
+  const final = finish.create(root, {
+    format: surface.format,
+    source: screen.hdr,
+    glow,
+    tone: tone.aces,
+    settings: { exposure: 1, glowIntensity: 0.1, vignette: 0.28 },
+  });
+  await root.compile();
+
+  let plan = layOut(surface, cells);
+  let thread = layThread(plan, values.reply);
+  let fresh = 1;
+  /** Seconds since the last wave set out, and how far it means to run. */
+  let since = Infinity;
+  let reach = 0;
+  let phase = 0.7;
+
+  const teller = createTeller(() => thread, {
+    press: (mark) => strokes.add(mark),
+    wave(to) {
+      reach = to * values.sea;
+      since = 0;
+      phase += 1.9;
+    },
+    scratch() {},
+    crab() {},
+    day() {},
+  });
+
+  const begin = () => {
+    plan = layOut(surface, cells);
+    thread = layThread(plan, values.reply);
+    beach.uniform.write(plan.uniform);
+    sea.fit(plan);
+    sand.fit(plan);
+    strokes.clear();
+    fresh = 1;
+    since = Infinity;
+    teller.open();
+  };
+  begin();
+
+  /** The sea at the paddle: a surge that rises fast and falls away, over a small swell. */
+  const swellNow = () => {
+    const rise = Math.min(1, since / 0.16);
+    const fall = Math.exp(-(Math.max(0, since - 0.34) ** 2) / 0.09);
+    const surge = since === Infinity ? 0 : rise * fall;
+    const speed = Math.sqrt(2 * 9.81 * 0.075 * reach);
+    return {
+      level: 0.004 * Math.sin(sim.time * 1.7) + surge * (0.018 + 0.04 * reach),
+      push: surge * speed * 1.05,
+      phase,
+      step: STEP,
+      dt: STEP / substeps,
+      fresh,
+    };
+  };
+
+  // Queue writes land before the whole frame, so its steps share what they read
+  const advance = (frame: Frame, steps: number) => {
+    const before = sim.time - steps * STEP;
+    for (let i = 0; i < steps; i++) {
+      teller.step(STEP);
+      since += STEP;
+    }
+    const turned = (offset: number) =>
+      Math.floor(sim.time / DRIFT + offset) > Math.floor(before / DRIFT + offset) ? 0 : 1;
+    sea.swell.write({ ...swellNow(), keep: d.vec2f(turned(0), turned(0.5)) });
+    sand.weather.patch({ fresh });
+    strokes.record(frame);
+    const pass = frame.encoder.beginComputePass();
+    for (let i = 0; i < steps; i++) {
+      sand.step(pass);
+      sea.step(pass, sand.standing);
+    }
+    pass.end();
+    fresh = 0;
+  };
+
+  let last: readonly [number, number] | undefined;
+  const pointing: Pointing = {
+    drag(x, y, start) {
+      const at = plan.groundAt(x, y);
+      if (start) last = undefined;
+      const from = last ?? at;
+      teller.touch();
+      strokes.add({
+        a: d.vec2f(...from),
+        b: d.vec2f(...at),
+        radius: 0.0105,
+        depth: 0.0125,
+        level: 0,
+        kind: KIND.groove,
+        tail: 0,
+      });
+      last = at;
+    },
+    end() {
+      last = undefined;
+    },
+  };
+
+  let baked = false;
+  const settings: Settings<typeof values> = {
+    values,
+    knobs: {
+      reply: { options: ['i do. every day.', 'wait for me.', 'i kept your room.', 'come home.'] },
+      evening: { min: 0, max: 1, step: 0.01 },
+      sea: { min: 0.5, max: 1.5, step: 0.05 },
+      drying: { min: 2, max: 40, step: 1, label: 'drying (s)' },
+    },
+    write(key) {
+      if (key === 'reply') begin();
+      const light = eveningAt(values.evening);
+      evening.uniform.patch(light);
+      sand.weather.patch({ sun: light.sun, step: STEP, drying: values.drying, wash: 0.2 });
+    },
+  };
+  settings.write!();
+
+  return {
+    settings,
+    pointing,
+    frame(frame: Frame) {
+      if (screen.fit()) begin();
+      if (!baked) bakes.record(frame.encoder);
+      baked = true;
+
+      const steps = sim.update(frame.dt);
+      // A fresh beach takes one step, or the next would wipe what the first pressed
+      if (steps > 0) advance(frame, fresh ? 1 : steps);
+      evening.uniform.patch({ time: sim.time });
+      const pass = frame.encoder.beginComputePass();
+      sand.light(pass);
+      pass.end();
+
+      shore.update();
+      picture.record(frame);
+      glow.record(frame);
+      final.record(frame, surface.view(frame));
+    },
+  };
+}

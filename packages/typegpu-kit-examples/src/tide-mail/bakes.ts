@@ -1,0 +1,139 @@
+import { images, mipmaps } from '@typegpu/kit';
+import { perlin2d, randf } from '@typegpu/noise';
+import { d, std, type TgpuRoot } from 'typegpu';
+
+/** Texels across the sand's grain, and metres of beach it covers. */
+const GRAIN = 1024;
+export const GRAIN_METRES = 0.95;
+/** Texels across the foam's lace, and metres of water it covers. */
+const LACE = 512;
+export const LACE_METRES = 0.62;
+/** Texels across the clouds. */
+const CLOUDS = 512;
+const LEVELS = 6;
+
+/** Distance to the nearest and next nearest of points scattered one to a square. */
+const nearest = (p: d.v2f, seed: number) => {
+  'use gpu';
+  const square = std.floor(p);
+  let first = d.f32(9);
+  let second = d.f32(9);
+  for (const y of std.range(-1, 2)) {
+    for (const x of std.range(-1, 2)) {
+      const at = square + d.vec2f(x, y);
+      randf.seed3(d.vec3f(at, seed));
+      const far = std.length(at + d.vec2f(randf.sample(), randf.sample()) - p);
+      if (far < first) {
+        second = first;
+        first = far;
+      } else {
+        second = std.min(second, far);
+      }
+    }
+  }
+  return d.vec2f(first, second);
+};
+
+/** Four sizes of noise, the smaller the fainter, from about -1 to 1. */
+const billows = (p: d.v2f) => {
+  'use gpu';
+  let sum = d.f32(0);
+  let share = d.f32(0.55);
+  let q = d.vec2f(p);
+  for (const i of std.range(0, 5)) {
+    sum += perlin2d.sample(q + d.f32(i) * 17.3) * share;
+    q = d.vec2f(q.x * 1.62 - q.y * 1.18, q.x * 1.18 + q.y * 1.62);
+    share *= 0.5;
+  }
+  return sum;
+};
+
+/** Textures drawn once: the sand's grain, the foam's lace and the evening's clouds. */
+export function createBakes(root: TgpuRoot) {
+  const make = (size: number, mipLevelCount: number) =>
+    root
+      .createTexture({ size: [size, size], format: 'rgba8unorm', mipLevelCount })
+      .$usage('storage', 'sampled');
+  const grains = make(GRAIN, LEVELS);
+  const laces = make(LACE, LEVELS);
+  const clouds = make(CLOUDS, LEVELS);
+  const smooth = images.sampler(root, { wrap: 'mirror-repeat' });
+
+  /** Height of the grain at a texel: single grains over clumps. */
+  const grainAt = (texel: d.v2f) => {
+    'use gpu';
+    randf.seed2(texel + 0.5);
+    const grain = randf.sample();
+    return grain * 0.6 + perlin2d.sample(texel / 3.1) * 0.5 + perlin2d.sample(texel / 9.7) * 0.6;
+  };
+
+  const bakers = [
+    // The grain's lean in x and y, its shade, and the few grains that catch the sun
+    images.baker(root, grains, {
+      texel: (uv) => {
+        'use gpu';
+        const texel = std.floor(uv * GRAIN);
+        const here = grainAt(texel);
+        const lean = d.vec2f(
+          here - grainAt(texel + d.vec2f(1, 0)),
+          here - grainAt(texel + d.vec2f(0, 1)),
+        );
+        randf.seed3(d.vec3f(texel, 3));
+        const shade = randf.sample();
+        const dark = std.step(0.965, randf.sample());
+        const speck = std.step(0.9975, randf.sample());
+        const clump = perlin2d.sample(texel / 23) * 0.4 + perlin2d.sample(texel / 71) * 0.35;
+        return d.vec4f(
+          std.saturate(0.5 + lean * 0.3),
+          std.saturate(0.5 + (shade - 0.5) * 0.34 + clump * 0.2 - dark * 0.3),
+          speck,
+        );
+      },
+    }),
+    // How much foam it takes to cover a point: threads first, then the walls between bubbles
+    images.baker(root, laces, {
+      texel: (uv) => {
+        'use gpu';
+        const p = uv * 9;
+        const bend = d.vec2f(perlin2d.sample(p * 0.7), perlin2d.sample(p * 0.7 + 31)) * 0.7;
+        const large = nearest(p + bend, 1);
+        const small = nearest(p * 2.9 + bend * 2, 2);
+        const tiny = nearest(p * 7.3 + bend * 3, 5);
+        const web = 1 - std.smoothstep(0, 0.42, large.y - large.x);
+        const fine = 1 - std.smoothstep(0, 0.5, small.y - small.x);
+        const froth = 1 - std.smoothstep(0, 0.6, tiny.y - tiny.x);
+        const patch = 0.5 + 0.5 * perlin2d.sample(p * 0.45 + 7);
+        const cover = std.max(web, fine * (0.35 + 0.5 * patch)) * 0.82 + froth * 0.18;
+        return d.vec4f(std.saturate(cover), froth, 0, 1);
+      },
+    }),
+    // Rows of small evening clouds
+    images.baker(root, clouds, {
+      texel: (uv) => {
+        'use gpu';
+        const p = uv * d.vec2f(5.2, 8.4) + 3;
+        const bend = d.vec2f(billows(p * 0.8), billows(p * 0.8 + 9)) * 0.8;
+        const cover = billows(p + bend);
+        const rows = perlin2d.sample(d.vec2f(p.x * 1.3 + p.y * 0.8, p.y * 3.4) + bend * 1.6);
+        return d.vec4f(std.smoothstep(-0.02, 0.42, cover + rows * 0.3), 0, 0, 1);
+      },
+    }),
+  ];
+  const levels = [grains, laces, clouds].map((output) =>
+    mipmaps.create(root, { output }, { combine: mipmaps.mean }),
+  );
+
+  return {
+    smooth,
+    grain: grains.createView(d.texture2d(d.f32)),
+    lace: laces.createView(d.texture2d(d.f32)),
+    clouds: clouds.createView(d.texture2d(d.f32)),
+    /** Draws them all, before the first frame's drawings. */
+    record(encoder: Parameters<(typeof bakers)[0]['record']>[0]) {
+      for (const baker of bakers) baker.record(encoder);
+      for (const level of levels) level.record(encoder);
+    },
+  };
+}
+
+export type Bakes = ReturnType<typeof createBakes>;
