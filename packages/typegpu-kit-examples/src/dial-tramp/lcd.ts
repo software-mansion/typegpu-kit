@@ -60,6 +60,8 @@ export interface Lcd {
   disc(x: number, y: number, rx: number, ry: number, on?: boolean): void;
   /** Writes `text` from `x`, `y`, each pixel of a letter `sx` × `sy`, and returns its end. */
   write(text: string, x: number, y: number, sx?: number, sy?: number): number;
+  /** Draws a speaker, struck through or not, with its corner at `x`, `y`. */
+  muted(x: number, y: number, struck: boolean): void;
   /** Draws a caller about `x`, `y`, with the mouth open from 0 to 1. */
   face(who: Caller, x: number, y: number, mouth: number, blink: boolean): void;
 }
@@ -186,6 +188,17 @@ export function createLcd(): Lcd {
     },
   };
 
+  /** A speaker, struck through or not. */
+  const muted = (x: number, y: number, struck: boolean) => {
+    box(x, y + 2, 2, 4);
+    for (let k = 0; k < 4; k++) box(x + 2 + k, y + 2 - Math.min(k, 2), 1, 4 + Math.min(k, 2) * 2);
+    if (!struck) return;
+    for (let k = 0; k < 5; k++) {
+      dot(x + 8 + k, y + 2 + k);
+      dot(x + 12 - k, y + 2 + k);
+    }
+  };
+
   return {
     bits,
     clear: () => void bits.fill(0),
@@ -193,6 +206,7 @@ export function createLcd(): Lcd {
     box,
     disc,
     write,
+    muted,
     face: (who, x, y, mouth, blink) => faces[who](x, y, mouth, blink),
   };
 }

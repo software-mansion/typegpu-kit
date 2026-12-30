@@ -76,8 +76,8 @@ const grid = (columns: readonly number[], rows: readonly number[], call: Key): r
 export const WIDE: Layout = {
   name: 'wide',
   keys: grid([-5.25, -2.65, -0.05], [-3.55, -0.97, 1.61, 4.19], { x: 4.2, z: 1.75, radius: 2.3 }),
-  deck: { x: 0.12, z: 0.27, w: 14.3, d: 10.9 },
-  display: { x: 0.18, y: 1.62, z: -5.4, pixel: 0.11, lean: 0.42 },
+  deck: { x: 0.12, z: 0.07, w: 14.3, d: 11.3 },
+  display: { x: 0.18, y: 1.7, z: -5.8, pixel: 0.11, lean: 0.42 },
 };
 
 export const TALL: Layout = {

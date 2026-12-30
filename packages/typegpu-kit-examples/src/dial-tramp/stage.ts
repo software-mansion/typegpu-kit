@@ -94,7 +94,7 @@ export function createStage(root: Scope, surface: Surface) {
     near: 0.5,
     far: 160,
     pitchRange: [0.25, 1.45],
-    distanceRange: [2, 60],
+    distanceRange: [2, 120],
     damping: 9,
   });
   const screen = targets.create(root, surface, {

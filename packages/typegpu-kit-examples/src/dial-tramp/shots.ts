@@ -17,8 +17,8 @@ export interface Shot {
 
 /** How deep the waiting ball is held, at first and at the moment it is let go. */
 export const DEEP = { from: -0.72, to: -0.92 };
-/** How far the camera stands from the waiting ball, from one at the lens, and from a landing. */
-const AWAY = { waiting: 6.2, lens: 2.35, landing: 5 };
+/** How far the camera stands from the ball: waiting, at the lens, landing, and taken aback. */
+const AWAY = { waiting: 6.2, lens: 2.35, landing: 5, take: 4.4 };
 /** How it looks down on the ball: waiting, in flight, and low beside the landing. */
 const PITCH = { waiting: 1.12, flight: 1.4, landing: 0.7 };
 /** Shares of the whole view's distance, how far the camera follows the dialling
@@ -29,21 +29,21 @@ const NEARER = {
     follows: 0.72,
     crowd: 0.83,
     low: 0.63,
-    caller: { y: 0.75, distance: 14.4, aspect: 1.6 },
+    caller: { y: 0.8, distance: 14, pitch: 0.4, aspect: 1.6 },
   },
   tall: {
     dialling: 0.88,
     follows: 0.2,
     crowd: 1,
     low: 0.78,
-    caller: { y: 0.6, distance: 29, aspect: 0.462 },
+    caller: { y: 0.2, distance: 28, pitch: 0.5, aspect: 0.462 },
   },
 } as const;
 
 /** When the call begins, when it is answered, and when the ball turns back to the viewer. */
 const CALLS = LANDINGS[6];
 export const ANSWER = CALLS + CALLING.answer;
-export const TURNS = ANSWER + 0.46;
+export const TURNS = ANSWER + 0.6;
 
 /** How deep the waiting ball sits at `time`, pushed a little further before the throw. */
 export const depthAt = (time: number) =>
@@ -79,7 +79,7 @@ export function shotAt(
   const call = keys[CALL]!;
   const near = NEARER[layout.name];
   // A narrow picture steps back until a key fits across it
-  const back = Math.max(0.85 * Math.sqrt(1.3 / aspect), 1);
+  const back = Math.max(0.98 * Math.sqrt(1.3 / aspect), 1);
 
   // Close on the ball: waiting, flying to the lens at either end of the loop, and landing
   const ending = time > CROWD.all;
@@ -131,18 +131,27 @@ export function shotAt(
 
   // Whoever answers is seen from low behind the ball that called, which turns to them and back
   const away = { x: call.x - display.x, z: call.z - display.z };
-  const heard =
-    smooth(ANSWER - 0.12, ANSWER + 0.12, time) * (1 - smooth(TURNS - 0.05, TURNS + 0.1, time));
+  const heard = smooth(ANSWER - 0.12, ANSWER + 0.12, time);
   const caller: Shot = {
-    target: [call.x - away.x * 0.4, near.caller.y, call.z - away.z * 0.37],
+    target: [call.x - away.x * 0.4, near.caller.y, call.z - away.z * 0.38],
     distance: near.caller.distance * Math.max(Math.sqrt(near.caller.aspect / aspect), 1),
-    pitch: 0.36,
+    pitch: near.caller.pitch,
     yaw: Math.atan2(away.x, away.z) * 0.72,
     focus: [
       mix(call.x, display.x, heard),
       mix(-0.2, display.y, heard),
       mix(call.z, display.z, heard),
     ],
+  };
+
+  // As it turns to the viewer, the camera is upon it
+  const face: Point = [call.x, -0.1, call.z];
+  const take: Shot = {
+    target: [face[0], face[1] - 0.05, face[2]],
+    distance: AWAY.take * back,
+    pitch: 0.5,
+    yaw: caller.yaw,
+    focus: [face[0], face[1] + RADIUS * 0.6, face[2] + RADIUS * 0.6],
   };
 
   // The chord is seen low across the rows, under what the caller shouts, and kicks the camera
@@ -156,8 +165,9 @@ export function shotAt(
   };
 
   let shot = between(close, dialling, smooth(LANDINGS[0] + 0.2, LANDINGS[1] - 0.1, time));
-  shot = between(shot, wide, smooth(LANDINGS[5] + 0.15, LANDINGS[6] + 0.1, time));
+  shot = between(shot, wide, smooth(LANDINGS[4] - 0.1, LANDINGS[5] + 0.1, time));
   shot = between(shot, caller, smooth(CALLS + 0.3, CALLS + 0.95, time));
-  shot = between(shot, crowd, smooth(CROWD.first - 0.4, CROWD.first + 0.35, time));
+  shot = between(shot, take, smooth(TURNS, TURNS + 0.24, time));
+  shot = between(shot, crowd, smooth(CROWD.first - 0.3, CROWD.first + 0.35, time));
   return between(shot, close, smooth(BACK.leaves - 0.12, BACK.leaves + 0.4, time));
 }

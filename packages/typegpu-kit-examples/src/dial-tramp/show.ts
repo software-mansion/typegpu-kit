@@ -51,6 +51,7 @@ export function createShow(flock: Flock, dial: Dial) {
     },
     /** Begins a loop with the ball held in its key, or a little before, by dropping it there. */
     begin(layout: Layout, tick: number, dropping: boolean) {
+      left = Infinity;
       time = dropping ? BACK.lands - DROP.seconds : 0;
       origin = tick - ticksIn(time);
       if (dropping) {

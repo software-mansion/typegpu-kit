@@ -5,8 +5,8 @@ import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { BODIES } from './palette.ts';
 import { BALLS, Ball, type State } from './state.ts';
 
-const AROUND = 96;
-const DOWN = 64;
+const AROUND = 112;
+const DOWN = 88;
 /** An eye: where it sits on a ball of radius 1, its own radius, and the pupil's half angle. */
 const EYE = { x: 0.3, y: 0.36, z: 0.68, radius: 0.33, pupil: 0.62 };
 /** How far a pupil turns from straight ahead, in radians. */

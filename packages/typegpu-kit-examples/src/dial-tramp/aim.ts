@@ -51,8 +51,9 @@ export function createAim(root: TgpuRoot) {
       const ahead = std.normalize(cameras.current.$.position - spot);
       const right = std.normalize(std.cross(d.vec3f(0, 1, 0), ahead));
       const up = std.cross(ahead, right);
-      // The dots grow out of one key and shrink into the other
-      const shown = arc.$.size * std.step(0.09, t) * std.smoothstep(1, 0.86, t);
+      // The dots shrink into the key they reach, and go before they are specks
+      const small = std.smoothstep(1, 0.86, t);
+      const shown = arc.$.size * std.step(0.09, t) * small * std.step(0.35, small);
       const world = spot + (right * corner.x + up * corner.y) * shown;
       return Vertex({ position: cameras.toClip(world), corner });
     },

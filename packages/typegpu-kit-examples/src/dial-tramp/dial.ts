@@ -22,6 +22,7 @@ const CALLERS: readonly {
 /** The number worth dialling. */
 const MUM = { who: 'heart', name: 'MUM', first: 'HI!', shout: 'LUV U' } as const;
 export const RIGHT = '5550199';
+const NUMBER = 'MUM 555-0199';
 
 /** Who picks up at `number`: whoever it spells, or else always the same one for the same number. */
 const callerAt = (number: string) =>
@@ -29,7 +30,7 @@ const callerAt = (number: string) =>
   CALLERS[[...number].reduce((sum, digit) => sum + Number(digit), 0) % CALLERS.length]!;
 
 /** Seconds into a call: when it is picked up, when the caller gets loud, and when it ends. */
-export const CALLING = { answer: 1.15, loud: 1.95, end: 5.7, clear: 6.5, rings: [0.12, 0.62] };
+export const CALLING = { answer: 1.15, loud: 2.65, end: 6.4, clear: 7.2, rings: [0.12, 0.62] };
 /** Digits the display has room for. */
 const ROOM = 7;
 
@@ -52,7 +53,7 @@ export function createDial(sounds: Sounds) {
   /** Seconds since the call began, or undefined while typing. */
   let call: number | undefined;
   let speaker: (typeof CALLERS)[number] | typeof MUM = MUM;
-  /** Whether the show plays without a sound until somebody taps. */
+  /** Whether the show plays without a sound until somebody taps, which a struck speaker says. */
   let muted = false;
   /** How bright the display flashes, from 1 to 0. */
   let flash = 0;
@@ -66,22 +67,26 @@ export function createDial(sounds: Sounds) {
 
   const spaced = () => (number.length > 3 ? `${number.slice(0, 3)}-${number.slice(3)}` : number);
 
+  /** The signal, or the ringing, in up to four bars. */
+  const bars = (count: number) => {
+    for (let k = 0; k < count; k++) lcd.box(LCD.columns - 14 + k * 4, 5 - k * 2, 2, 2 + k * 2);
+  };
+
   const draw = () => {
     lcd.clear();
     if (call === undefined) {
-      const hint =
-        noted > 0 ? note : muted ? 'TAP FOR SOUND' : number === '' ? 'PRESS A KEY' : 'MUM 555-0199';
-      lcd.write(hint, 0, 0);
-      // Signal bars
-      for (let k = 0; k < 4; k++) lcd.box(LCD.columns - 14 + k * 4, 5 - k * 2, 2, 2 + k * 2);
+      lcd.write(noted > 0 ? note : number === '' ? 'PRESS A KEY' : NUMBER, 0, 0);
+      if (muted) lcd.muted(LCD.columns - 14, 0, time % 1 < 0.7);
+      else bars(4);
       const end = lcd.write(spaced(), 4, fresh < 0.06 ? 9 : 10, 2, 3);
       const blink = time % 0.8 < 0.45 && number.length < ROOM;
       if (blink) lcd.box(number === '' ? 4 : end + 3, 10, 2, 21);
       return;
     }
     if (call < CALLING.answer) {
-      const dots = '.'.repeat(1 + (Math.floor(call * 4) % 3));
-      lcd.write(`CALLING${dots}`, 0, 0);
+      // The number it should have been stays up while the bars count the ringing
+      lcd.write(NUMBER, 0, 0);
+      bars(1 + (Math.floor(call * 7) % 4));
       lcd.write(spaced(), 4, 10, 2, 3);
       return;
     }

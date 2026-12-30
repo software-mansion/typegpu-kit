@@ -14,10 +14,10 @@ export const LEAVES = THROW + 0.1;
 /** Where the dialling ball lands next, the last on the call key. */
 export const LANDINGS = [1.55, 2.2, 2.72, 3.24, 3.76, 4.28, 5.2] as const;
 /** The crowd's landings: the first of a wave, the gap between two keys, then all at once. */
-export const CROWD = { first: 7.35, gap: 0.062, all: 8.85 };
+export const CROWD = { first: 8.05, gap: 0.062, all: 9.55 };
 /** The dialling ball leaves the call key for the last time, and lands where it began. */
-export const BACK = { leaves: 9.27, lands: 10.45 };
-export const LOOP = 10.85;
+export const BACK = { leaves: 9.97, lands: 11.15 };
+export const LOOP = 11.55;
 
 /** The slow moments: around each, how much of real time passes, and how long before and after. */
 const SLOW = [
