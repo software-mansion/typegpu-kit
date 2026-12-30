@@ -1,4 +1,5 @@
 import { bindings, cameras, skies } from '@typegpu/kit';
+import { randf } from '@typegpu/noise';
 import { common, d, std, tgpu, type TgpuRenderCommands, type TgpuRoot } from 'typegpu';
 import { CRUISE, EARTH, WINDOWS, toSphere, type Atmosphere } from './atmosphere.ts';
 import { cellOf, opening, PANE, PITCH, type Room } from './cabin.ts';
@@ -70,15 +71,19 @@ export function createPicture(root: TgpuRoot, options: PictureOptions) {
     const beyond = air.transmittance(d.f32(EYE), std.max(-dir.y, 0.0));
     const clear = std.saturate(through / std.max(beyond, d.vec3f(1e-3)));
     if (index === AURORA) {
-      const towns = std.smoothstep(0.47, 0.7, weather.sample(d.vec3f(flat.x, 5, flat.y) / 230).z);
-      const far = std.exp(-t * 0.006);
-      const near = weather.sample(d.vec3f(flat.x, 2, flat.y) / 34).w;
-      const spots = weather.sample(d.vec3f(flat.y, 9, flat.x) / 90).w;
+      const towns = std.smoothstep(0.52, 0.74, weather.sample(d.vec3f(flat.x, 5, flat.y) / 230).z);
+      const far = std.exp(-t * 0.0045);
+      // Lamps on a grid that coarsens with distance, so each stays about a pixel wide
+      const size = std.exp2(std.floor(std.log2(std.max(t * 0.012, 0.4))));
+      const cell = std.floor(flat / size);
+      randf.seed2(cell + size * 3.7);
+      const spots = randf.sample();
+      const lit = d.vec2f(randf.sample(), randf.sample()) * 0.6 + 0.2;
+      const off = (flat / size - cell - lit) * d.vec2f(1, std.max(slant, 0.09));
+      const dot = std.smoothstep(0.2, 0.02, std.length(off));
       const road = std.abs(weather.sample(d.vec3f(flat.x, 31, flat.y) / 160).z - 0.5);
-      const lamps =
-        std.smoothstep(0.62, 0.95, near) * towns * 2.6 +
-        std.smoothstep(0.7, 1, spots) * 1.6 * towns +
-        std.smoothstep(0.012, 0, road) * (0.12 + near * near) * 0.7;
+      const lined = std.smoothstep(0.03, 0, road) * 0.5;
+      const lamps = dot * std.step(1 - towns * 0.7 - lined * 0.8 - 0.012, spots) * (0.5 + spots) * 3.4 + towns * 0.06;
       const warm = std.mix(d.vec3f(1, 0.5, 0.16), d.vec3f(1, 0.82, 0.55), spots);
       return warm * (lamps * far * 0.8);
     }

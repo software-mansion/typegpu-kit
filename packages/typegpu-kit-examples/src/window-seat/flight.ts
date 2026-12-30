@@ -11,11 +11,11 @@ import { DAWN, DUSK, OFFERS, SUNSET } from './views.ts';
 export const xOf = (index: number) => (index - WINDOWS / 2 + 0.5) * PITCH;
 
 /** Beats of the show in seconds; it loops at `end`. */
-const SHOW = { lift: 0.3, back: 1.5, wave: 1.75, bank: 3.3, buy: 5.9, shut: 9.6, end: 11.4 };
+const SHOW = { lift: 0.3, back: 1.5, wave: 1.75, bank: 3.3, buy: 5.6, shut: 9.5, end: 11.2 };
 /** Seconds after the last touch before the show takes over again. */
 const PATIENCE = 9;
 /** Beats of a sale: the wall slides, the small print appears, and it is over. */
-const SALE = { slide: 0.55, print: 2, end: 4.6 };
+const SALE = { slide: 0.6, print: 1.7, end: 4.6 };
 
 const PROMPT = 'CHOOSE YOUR WINDOW SEAT';
 const VIEWS = [
@@ -49,6 +49,9 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
   const roll = clock.spring({ stiffness: 22, damping: 7 });
   const heading = clock.spring({ stiffness: 16, damping: 7 });
   const slide = clock.spring({ stiffness: 60, damping: 12 });
+  /** A drawing of a window, taped where the window was. */
+  const keepsake = { x: 0, size: 0 };
+  const tape = clock.spring({ stiffness: 260, damping: 19 });
   const steer = { roll: 0, heading: 0, held: false };
   let show = 0;
   let idle = Infinity;
@@ -66,7 +69,7 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
     aspect > 1
       ? { x: -0.12, y: 0.09, height: Math.max(1.6, 3.12 / aspect), yaw: 0.26 }
       : { x: -0.1, y: 0.06, height: 1.75, yaw: 0.72 };
-  const seat = (index: number): Shot => ({ ...near(), x: xOf(index), yaw: 0.16 });
+  const seat = (index: number): Shot => ({ ...near(), x: xOf(index) + 0.02, yaw: 0.1 });
 
   const buy = (index: number) => {
     sold = index;
@@ -102,6 +105,7 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
     heading,
     slide,
     steer,
+    keepsake,
     get sold() {
       return sold;
     },
@@ -168,6 +172,10 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
         }
       }
       slide.step(sale > SALE.slide && sale < SALE.end ? PITCH / 2 : 0, dt);
+
+      if (sold >= 0) keepsake.x = xOf(sold);
+      keepsake.size = Math.max(tape.step(sale > SALE.print + 0.25 && sale < SALE.end - 0.25 ? 1 : 0, dt), 0);
+      if (keepsake.size < 0.02) keepsake.size = 0;
 
       if (!steer.held && idle < PATIENCE) {
         steer.roll *= Math.exp(-dt * 0.7);

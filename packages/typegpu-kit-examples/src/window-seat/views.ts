@@ -31,10 +31,10 @@ export interface Offer {
 
 export const OFFERS: readonly Offer[] = [
   { seat: '11A', price: 9, height: 42, azimuth: -38, haze: 1, key: 0.3, glow: [0, 0, 0], deck: [1, 3.4, 0.36, 10] },
-  { seat: '12A', price: 89, height: -1.5, azimuth: 9, haze: 1.6, key: 0.17, glow: [0, 0, 0], deck: [6.2, 9.7, 0.62, 13] },
+  { seat: '12A', price: 89, height: -1.4, azimuth: 5.5, haze: 1.6, key: 0.17, glow: [0, 0, 0], deck: [6.2, 9.7, 0.62, 13] },
   { seat: '14A', price: 140, height: -40, azimuth: 20, haze: 1, key: 0.05, glow: [0.0012, 0.0032, 0.0026], deck: [1, 2, 0, 10] },
-  { seat: '15A', price: 60, height: 11, azimuth: -62, haze: 3, key: 0.2, glow: [0, 0, 0], deck: [2.5, 6.2, 0.72, 12] },
-  { seat: '16A', price: 1440, height: -2.3, azimuth: 14, haze: 2, key: 0.15, glow: [0, 0, 0], deck: [7, 7.9, 0.2, 18] },
+  { seat: '15A', price: 60, height: 1.5, azimuth: -64, haze: 3, key: 0.1, glow: [0, 0, 0], deck: [3, 7.4, 0.6, 15] },
+  { seat: '16A', price: 1440, height: -2.2, azimuth: 27, haze: 2, key: 0.15, glow: [0, 0, 0], deck: [7, 7.9, 0.2, 18] },
   { seat: '17A', price: 1, height: -6.2, azimuth: 176, haze: 1.2, key: 0.26, glow: [0, 0, 0], deck: [2, 4.2, 0.5, 14] },
 ];
 

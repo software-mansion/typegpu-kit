@@ -1,6 +1,7 @@
 import { opSmoothUnion, sdRoundedBox2d, sdRoundedBox3d } from '@typegpu/sdf';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { WINDOWS } from './atmosphere.ts';
+import { keepsake } from './keepsake.ts';
 import type { Meter } from './views.ts';
 
 // The cabin in metres: a wall of windows at z = 0, bins over it, pale seats in front of it, all
@@ -52,6 +53,9 @@ export const Cabin = d.struct({
   /** The window sold, or -1, and how brightly its plaque blinks. */
   sold: d.f32,
   blink: d.f32,
+  /** The consolation taped to a wall without a window: where it hangs, and its size from 0 to 1. */
+  drawingX: d.f32,
+  drawing: d.f32,
 });
 
 const Hit = d.struct({ away: d.f32, what: d.u32 });
@@ -138,8 +142,11 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
         0.009,
       );
       hit = nearer(hit, std.max(lip, out - 0.004), LIP);
+    }
+    // Plaques belong to seats, so they stay where they are when the windows slide
+    if (p.x > -PITCH * MIDDLE && p.x < PITCH * MIDDLE) {
       const tag = sdRoundedBox3d(
-        d.vec3f(x, p.y - PLAQUE.y, depth - 0.004),
+        d.vec3f(p.x - PITCH * (std.floor(p.x / PITCH) + 0.5), p.y - PLAQUE.y, depth - 0.004),
         d.vec3f(PLAQUE.half, 0.007),
         0.006,
       );
@@ -220,9 +227,11 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
         const back = landed - p;
         const reach = std.dot(back, back);
         const cosine = std.saturate(std.dot(n, back / std.sqrt(reach)) * 0.7 + 0.3);
-        light += lamp.sun * d.vec3f(1, 0.84, 0.66) * ((entering * cosine * 0.17) / (reach + 0.3));
+        light += lamp.sun * d.vec3f(1, 0.84, 0.66) * ((entering * cosine * 0.2) / (reach * reach * 0.9 + 0.28));
       }
-      light += sky * d.vec3f(1, 0.95, 0.9) * ((area * 0.05) / (std.dot(p - d.vec3f(view.x, 0, 0.5), p - d.vec3f(view.x, 0, 0.5)) + 0.5));
+      // The glow close round an opening
+      const around = p - d.vec3f(view.x, 0, 0.25);
+      light += sky * ((area * 0.05) / (std.dot(around, around) + 0.16));
     }
     // The airline's mood lighting, from a cove over the bins and under the strip
     const lamps = cabin.$.lamps;
@@ -287,17 +296,23 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
       const seam = std.abs(std.abs(local.x) - PITCH * 0.5);
       base *= 1 - 0.55 * std.smoothstep(0.0032, 0.001, seam);
       base *= 0.97 + grain * 0.1;
+      if (c.drawing > 0) {
+        const drawn = keepsake((p.xy - d.vec2f(c.drawingX, -0.02)) / std.max(c.drawing, 0.01));
+        base = std.mix(base, drawn.xyz, drawn.w);
+      }
       const dado = std.smoothstep(-0.52, -0.525, p.y);
       base = std.mix(base, d.vec3f(0.33, 0.19, 0.27) * (0.9 + grain * 0.5), dado);
     }
     if (what === BLIND) {
       const rib = std.fract((p.y - view.edge) * 22);
-      base = d.vec3f(0.8, 0.74, 0.66) * (1 - 0.13 * std.smoothstep(0.1, 0, std.min(rib, 1 - rib)));
-      // Thin plastic: daylight behind it comes through warm
+      const crease = std.smoothstep(0.16, 0, std.min(rib, 1 - rib));
+      base = d.vec3f(0.8, 0.74, 0.66) * (1 - 0.2 * crease);
+      // Thin plastic: daylight behind it comes through warm, most where the sun stands
       const lamp = lights.$[index];
-      const through = lamp.sun * (std.max(-view.sunIn.z, 0) * 0.02) + lamp.sky * 0.05;
-      const rail = 0.45 + 0.55 * std.smoothstep(0.14, 0.02, std.abs(local.x));
-      glow = through * d.vec3f(1, 0.62, 0.34) * rail;
+      const through = lamp.sun * (std.max(-view.sunIn.z, 0) * 0.024) + lamp.sky * 0.05;
+      const spot = local - d.vec2f(view.sunIn.x * 0.25, view.sunIn.y * 0.3 - 0.03);
+      const pool = 0.3 + 0.9 * std.exp(-std.dot(spot, spot) * 26);
+      glow = through * d.vec3f(1, 0.62, 0.34) * (pool * (1 - 0.35 * crease));
     }
     if (what === LIP) {
       base = d.vec3f(0.85, 0.79, 0.71);
@@ -334,9 +349,11 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
       }
     }
     if (what === TAG) {
-      const uv = d.vec2f(local.x, PLAQUE.y - p.y) / (PLAQUE.half * 2) + 0.5;
-      const ink = signs.plaque(index, uv);
-      const sold = std.select(d.f32(0), c.blink, std.abs(c.sold - d.f32(index)) < 0.5);
+      const seat = std.clamp(cellOf(p.x), 0, WINDOWS - 1);
+      const from = p.x - PITCH * (std.floor(p.x / PITCH) + 0.5);
+      const uv = d.vec2f(from, PLAQUE.y - p.y) / (PLAQUE.half * 2) + 0.5;
+      const ink = signs.plaque(seat, uv);
+      const sold = std.select(d.f32(0), c.blink, std.abs(c.sold - d.f32(seat)) < 0.5);
       const card = std.mix(d.vec3f(0.07, 0.03, 0.09), d.vec3f(0.75, 0.19, 0.1), sold);
       base = d.vec3f(card);
       gloss = 0.35;

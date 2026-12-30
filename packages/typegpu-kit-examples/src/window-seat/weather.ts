@@ -10,13 +10,13 @@ const SIZE = 64;
 
 /** Kilometres clouds are drawn to. */
 const FAR = 190;
-const STEPS = 34;
+const STEPS = 44;
 const SUN_STEPS = 4;
 /** Extinction a kilometre inside a full cloud. */
 const THICK = 5.5;
 
-/** The storm: how far ahead and to the side of straight out it stands, its foot's radius, and its top. */
-const TOWER = { ahead: 27, side: 6.5, radius: 5.2, base: 3, top: 14.2 };
+/** The storm front: how far off its towers stand, how far apart, their feet's radius and height. */
+const TOWER = { ahead: 78, apart: 23, radius: 5.6, base: 3, top: 14.6 };
 
 /** Where the aurora's curtains hang, in kilometres, and how many samples cross them. */
 const CURTAIN = { low: 96, high: 210, steps: 26 };
@@ -120,11 +120,14 @@ export function createWeather(root: TgpuRoot, air: Atmosphere) {
       density = std.saturate(density) * std.smoothstep(0, 0.08, level);
     }
     if (kind === STORM) {
-      const off = flat - d.vec2f(TOWER.side, -TOWER.ahead);
-      const rise = (h - TOWER.base) / (TOWER.top - TOWER.base);
+      const slot = std.round((flat.x + travel.x) / TOWER.apart);
+      // Every other tower stands farther back and lower
+      const odd = std.abs(slot % 2);
+      const off = d.vec2f(flat.x + travel.x - slot * TOWER.apart, flat.y + TOWER.ahead + odd * 13);
+      const rise = (h - TOWER.base) / (TOWER.top - odd * 2.3 - TOWER.base);
       if (rise > 0 && rise < 1.1) {
-        const lump = sample(d.vec3f(off.x + travel.x * 0.06, h * 0.9, off.y) / 17);
-        const small = sample(d.vec3f(off.y, h, off.x) / 5.2);
+        const lump = sample(d.vec3f(here.x, h * 0.9, off.y) / 17);
+        const small = sample(d.vec3f(off.y, h, here.x) / 6.4);
         // A waist, then an anvil where the air stops rising
         const anvil = std.smoothstep(0.72, 0.98, rise) * 7;
         const wide = TOWER.radius * (1.18 - rise * 0.5) + anvil;
@@ -166,8 +169,9 @@ export function createWeather(root: TgpuRoot, air: Atmosphere) {
       stop = std.min(FAR, start + (deck.y - deck.x) / std.max(-dir.y, 0.02));
     }
     if (kind === STORM) {
-      if (!meets) stop = d.f32(TOWER.ahead + 14);
-      start = std.min(std.select(d.f32(1e3), start, meets), TOWER.ahead - 15);
+      const across = std.max(-dir.z, 0.3);
+      if (!meets) stop = (TOWER.ahead + 28) / across;
+      start = std.min(std.select(d.f32(1e3), start, meets), (TOWER.ahead - 13) / across);
       meets = true;
     }
     if (!meets || start > FAR) return d.vec4f(0, 0, 0, 1);
@@ -202,8 +206,13 @@ export function createWeather(root: TgpuRoot, air: Atmosphere) {
         let lit = sun * (direct * (0.45 + powder * 0.75) * 1.5);
         lit += light.top * (0.3 + 0.85 * level) + light.sky * 0.2;
         if (kind === STORM) {
-          const off = d.vec3f(flat.x - TOWER.side - 1.6, h - 7.2, flat.y + TOWER.ahead - 3.4);
-          lit += d.vec3f(0.62, 0.7, 1) * (view.flash * 16 * std.exp(-std.dot(off, off) * 0.085));
+          const slot = std.round((flat.x + view.travel.x) / TOWER.apart);
+          const off = d.vec3f(
+            flat.x + view.travel.x - slot * TOWER.apart - 1.2,
+            h - 8.6,
+            flat.y + TOWER.ahead + std.abs(slot % 2) * 13 - 3,
+          );
+          lit += d.vec3f(0.55, 0.62, 1) * (view.flash * 7 * std.exp(-std.dot(off, off) * 0.07));
         }
         const kept = std.exp(-density * THICK * step);
         // Air between here and there turns the far clouds the colour of the horizon

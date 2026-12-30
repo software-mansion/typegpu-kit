@@ -38,6 +38,14 @@ const SEATS = [
   { seat: [0.01, -0.1, -0.5], size: 0.62 },
 ] as const;
 
+/** Puts back the depth and colour AgX holds off, over its smooth roll into white. */
+const grade = (color: d.v3f) => {
+  'use gpu';
+  const deep = std.mix(color, color * color * (3 - color * 2), 0.55);
+  const grey = std.dot(deep, d.vec3f(0.2126, 0.7152, 0.0722));
+  return std.max(std.mix(d.vec3f(grey), deep, 1.24), d.vec3f());
+};
+
 export interface SceneOptions {
   /** The signs' font. */
   readonly font: Baked;
@@ -77,7 +85,16 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     format: HDR,
     clouds: (uv) => {
       'use gpu';
-      return std.textureSampleLevel(screen.clouds.$, linear.$, uv, 0);
+      // Four taps between texels average the march's dither away
+      const texel = 0.8 / d.vec2f(std.textureDimensions(screen.clouds.$));
+      const across = d.vec2f(texel.x, -texel.y);
+      return (
+        (std.textureSampleLevel(screen.clouds.$, linear.$, uv + texel, 0) +
+          std.textureSampleLevel(screen.clouds.$, linear.$, uv - texel, 0) +
+          std.textureSampleLevel(screen.clouds.$, linear.$, uv + across, 0) +
+          std.textureSampleLevel(screen.clouds.$, linear.$, uv - across, 0)) *
+        0.25
+      );
     },
     shared: [screen.clouds, signs.ink],
   });
@@ -96,7 +113,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     format: LDR,
     source: screen.hdr,
     glow,
-    tone: tone.aces,
+    tone: tone.agx,
+    grade,
     settings: { vignette: 0.32, glowIntensity: 0.12 },
   });
   const smoothed = post.fxaa(root, { format: surface.format, source: screen.ldr });
@@ -206,7 +224,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         const slope = (xOf(window) + flight.slide.value - eye) / (flight.shot.height / 0.575);
         return Math.min(Math.max(slope * away * share, -1), 3);
       };
-      const along = flight.stage === 0 ? inView(DUSK, 5, 0.85) + 0.1 : seat.seat[0];
+      const along = flight.stage === 0 ? inView(DUSK, 5, 1) : seat.seat[0];
       fittings.guest.write({
         seat: [along, seat.seat[1], seat.seat[2]],
         size: seat.size,
@@ -226,6 +244,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         haze: values.haze,
         sold: flight.sold,
         blink: flight.blink,
+        drawingX: flight.keepsake.x,
+        drawing: flight.keepsake.size,
       });
       signs.say(flight.words);
       for (let i = 0; i < WINDOWS; i++) signs.price(i, `$${flight.price(i)}`);
