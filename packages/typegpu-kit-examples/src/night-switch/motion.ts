@@ -1,0 +1,248 @@
+// The waves on the GPU: which side of them a place is on, and how they throw what they pass
+
+import { cameras, type Scope } from '@typegpu/kit';
+import { d, std } from 'typegpu';
+import { Corner, MOVE } from './builder.ts';
+import { heightAt } from './land.ts';
+import { WAVES, WAVE_SPEED, type Mechanism } from './mechanism.ts';
+import { BALL, CENTRE, RIDE, TRAVEL } from './switchgear.ts';
+
+const State = d.struct({
+  /** x of the stop it left, seconds since, 1 for night, and strength. Strength 0 for none. */
+  waves: d.arrayOf(d.vec4f, WAVES),
+  /** Unit vector from the ball's middle towards its shining side. */
+  shine: d.vec3f,
+  time: d.f32,
+  /** The ball's middle, before the switch shudders. */
+  ball: d.vec3f,
+  /** The ball's turn in radians: 0 shows the sun, π the moon. */
+  turn: d.f32,
+  /** The switch's sideways shudder in world units. */
+  shake: d.f32,
+  /** Whether it is night where no wave has been. */
+  settled: d.f32,
+  /** How much of the sun still faces the land, 0 to 1. */
+  day: d.f32,
+  /** 1 while a wave runs: what it has yet to reach keeps the light it had. */
+  held: d.f32,
+});
+
+/** What a wave left at a place: 1 for night, and the seconds since it passed. */
+const Passed = d.struct({ night: d.f32, since: d.f32, near: d.f32 });
+
+/** A corner in the world. */
+const Placed = d.struct({ position: d.vec3f, normal: d.vec3f });
+
+/** Seconds a thing stays in the air. */
+const FLIGHT = 0.5;
+
+export type Motion = ReturnType<typeof createMotion>;
+
+export function createMotion(root: Scope) {
+  const state = root.createUniform(State);
+
+  /** How far a wave has to run to a place, from the end of the track the ball hit. */
+  const runTo = (place: d.v3f, from: number) => {
+    'use gpu';
+    return std.length(place - d.vec3f(from, CENTRE, RIDE));
+  };
+
+  /** Finds the newest wave that has passed a place. */
+  const passed = (place: d.v3f) => {
+    'use gpu';
+    let night = state.$.settled;
+    let since = d.f32(100);
+    let near = d.f32(-100);
+    for (let i = 0; i < WAVES; i++) {
+      const wave = state.$.waves[i];
+      if (wave.w <= 0) {
+        continue;
+      }
+      const ago = wave.y - runTo(place, wave.x) / WAVE_SPEED;
+      if (ago > 0) {
+        night = wave.z;
+        since = ago;
+      }
+      if (std.abs(ago) < std.abs(near)) {
+        near = ago;
+      }
+    }
+    return Passed({ night, since, near });
+  };
+
+  /**
+   * Where the wave meets the sky: on the switch's own plane, as seen from the eye, so one round
+   * front crosses the switch and the sky behind it.
+   */
+  const beyond = (sky: d.v3f) => {
+    'use gpu';
+    const eye = cameras.current.$.position;
+    const along = (eye.z + 4) / std.max(eye.z - sky.z, 1);
+    return std.mix(eye, sky, std.saturate(along));
+  };
+
+  /** Height of the swell the waves push through the ground. */
+  const swell = (x: number, z: number) => {
+    'use gpu';
+    let height = d.f32(0);
+    for (let i = 0; i < WAVES; i++) {
+      const wave = state.$.waves[i];
+      const run = runTo(d.vec3f(x, 0, z), wave.x);
+      const ahead = wave.y * WAVE_SPEED - run;
+      const crest =
+        std.exp(-ahead * ahead * 0.22) - 0.45 * std.exp(-(ahead - 4) * (ahead - 4) * 0.12);
+      height += wave.w * crest * std.saturate(wave.y * 5) * std.exp(-run * 0.02);
+    }
+    return (
+      height * 0.95 * std.smoothstep(4, 7.5, std.length(d.vec2f(std.max(std.abs(x) - 9.5, 0), z)))
+    );
+  };
+
+  /** Where a thing standing at `pivot` is in its jump: height and tilt, each 0 to 1, and sway. */
+  const jump = (pivot: d.v2f) => {
+    'use gpu';
+    let up = d.f32(0);
+    let tilt = d.f32(0);
+    let sway = d.f32(0);
+    for (let i = 0; i < WAVES; i++) {
+      const wave = state.$.waves[i];
+      const since = wave.y - runTo(d.vec3f(pivot.x, 1, pivot.y), wave.x) / WAVE_SPEED;
+      if (wave.w <= 0 || since <= 0) {
+        continue;
+      }
+      const first = since / FLIGHT;
+      const second = (since - FLIGHT) / (FLIGHT * 0.5);
+      if (first < 1) {
+        up += 4 * first * (1 - first) * wave.w;
+        tilt += std.sin(first * Math.PI) * wave.w;
+      } else if (second < 1) {
+        up += 4 * second * (1 - second) * 0.2 * wave.w;
+        tilt -= std.sin(second * Math.PI) * 0.25 * wave.w;
+      }
+      sway += std.sin(since * 13) * std.exp(-since * 2.6) * wave.w;
+    }
+    return d.vec3f(up, tilt, sway);
+  };
+
+  /** Turns `v` by `angle` in the plane of x and y. */
+  const tilted = (v: d.v3f, angle: number) => {
+    'use gpu';
+    const c = std.cos(angle);
+    const s = std.sin(angle);
+    return d.vec3f(v.x * c - v.y * s, v.x * s + v.y * c, v.z);
+  };
+
+  const spun = (v: d.v3f, angle: number) => {
+    'use gpu';
+    const c = std.cos(angle);
+    const s = std.sin(angle);
+    return d.vec3f(v.x * c + v.z * s, v.y, v.z * c - v.x * s);
+  };
+
+  /** Moves a corner to where it is now. */
+  const place = (corner: d.Infer<typeof Corner>) => {
+    'use gpu';
+    let position = d.vec3f(corner.position);
+    let normal = d.vec3f(corner.normal);
+    const pivot = corner.pivot;
+    const time = state.$.time;
+
+    if (corner.moves === MOVE.hop || corner.moves === MOVE.bend) {
+      const thrown = jump(pivot);
+      const foot = d.vec3f(pivot.x, heightAt(pivot.x, pivot.y), pivot.y);
+      const angle = (corner.seed - 0.5) * 0.7 * thrown.y * corner.lift;
+      let local = tilted(position - foot, angle);
+      if (corner.moves === MOVE.bend) {
+        const aside = std.sign(pivot.x) * thrown.z * 0.1;
+        const breeze = std.sin(time * 1.3 + corner.seed * 20) * 0.012;
+        local.x += (aside + breeze) * local.y * std.abs(local.y) * 0.6;
+      }
+      position = foot + local;
+      position.y += swell(pivot.x, pivot.y) + thrown.x * corner.lift * 1.7;
+      normal = tilted(normal, angle);
+    } else if (corner.moves === MOVE.shake) {
+      position.x += state.$.shake;
+    } else if (corner.moves === MOVE.roll) {
+      position = spun(position, state.$.turn) + state.$.ball;
+      position.x += state.$.shake;
+      normal = spun(normal, state.$.turn);
+    } else if (corner.moves === MOVE.ride) {
+      // To and fro across the avenue, turning round out of sight behind the houses
+      const phase = time * 0.42 + 2.6;
+      const x = std.sin(phase) * 7.6;
+      const facing = std.select(d.f32(-1), d.f32(1), std.cos(phase) > 0);
+      const thrown = jump(d.vec2f(x, pivot.y));
+      let local = d.vec3f(position.x * facing, position.y, 0);
+      local = tilted(local, thrown.y * 0.55 * facing);
+      position = d.vec3f(x, heightAt(x, pivot.y), pivot.y) + local;
+      position.y += swell(x, pivot.y) + thrown.x * corner.lift;
+    } else if (corner.moves === MOVE.fly) {
+      const phase = time * 0.22 + corner.seed * 1.4;
+      const flap = std.sin(time * 9 + corner.seed * 40);
+      const heading = phase + Math.PI / 2;
+      const wing = d.vec3f(position.x, std.abs(position.x) * flap * 0.75, position.z);
+      const middle = d.vec3f(
+        std.cos(phase) * 21 + std.sin(corner.seed * 37) * 3,
+        19.4 + std.sin(phase * 2.3 + corner.seed * 9) * 1.2,
+        std.sin(phase) * 9 - 9,
+      );
+      // By day only: they fold away as the wave climbs
+      const sky = passed(middle);
+      const awake = std.mix(1 - sky.night, sky.night, 1 - std.saturate(sky.since * 3));
+      position = middle + spun(wing, -heading) * awake;
+    } else if (corner.moves === MOVE.twinkle) {
+      const sky = passed(beyond(corner.face.xyz));
+      const on = std.saturate(sky.since * 5 - corner.seed * 3);
+      const pop = 1 + 1.2 * std.exp(-sky.since * 5);
+      const shown = std.mix(1 - on, on * pop, sky.night);
+      const twinkle = 0.86 + 0.14 * std.sin(time * 2.4 + corner.seed * 60);
+      position = corner.face.xyz + position * shown * twinkle;
+    } else if (corner.moves === MOVE.drift) {
+      position.x += std.sin(time * 0.12 + corner.seed * 9) * 2.4;
+      position.y += std.sin(time * 0.5 + corner.seed * 5) * 0.25;
+    }
+    return Placed({ position, normal });
+  };
+
+  const scratch = new Float32Array(WAVES * 4);
+  /** The light's place, which the shadow map reads. */
+  const light = { position: [0, 0, 0] as [number, number, number], range: 110 };
+
+  return {
+    state,
+    passed,
+    beyond,
+    swell,
+    place,
+    light,
+    /** Uploads where the mechanism is. */
+    write(mechanism: Mechanism, time: number) {
+      scratch.fill(0);
+      mechanism.waves.forEach((wave, i) => {
+        const x = (wave.from ? 1 : -1) * (TRAVEL + BALL);
+        scratch.set([x, wave.age, wave.night, wave.strength], i * 4);
+      });
+      const last = mechanism.waves.at(-1);
+      const x = (mechanism.place * 2 - 1) * TRAVEL;
+      const turn = mechanism.place * Math.PI;
+      const shine = [Math.sin(turn), 0, Math.cos(turn)] as const;
+      light.position[0] = x;
+      light.position[1] = CENTRE;
+      light.position[2] = RIDE + 2.4;
+      const day = Math.min(1, Math.max(0, (shine[2] + 0.62) / 1.35));
+      state.write({
+        waves: Array.from({ length: WAVES }, (_, i) =>
+          d.vec4f(scratch[i * 4]!, scratch[i * 4 + 1]!, scratch[i * 4 + 2]!, scratch[i * 4 + 3]!),
+        ),
+        shine: d.vec3f(...shine),
+        time,
+        ball: d.vec3f(x, CENTRE, RIDE),
+        turn,
+        shake: mechanism.shake * 0.5,
+        settled: mechanism.settled,
+        day: day * day * (3 - 2 * day),
+        held: last ? Math.min(1, last.age * 25, Math.max(0, 3.4 - last.age)) : 0,
+      });
+    },
+  };
+}

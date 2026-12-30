@@ -39,6 +39,7 @@ import jumpFlood from './jump-flood/meta.json';
 import kinetic from './kinetic/meta.json';
 import lattice from './lattice/meta.json';
 import nightMarket from './night-market/meta.json';
+import nightSwitch from './night-switch/meta.json';
 import ocean from './ocean/meta.json';
 import openRoads from './open-roads/meta.json';
 import { ui as openRoadsUi } from './open-roads/ui.ts';
@@ -224,6 +225,7 @@ const list: Example[] = [
   example('night-market', nightMarket, () => import('./night-market/scene.ts'), {
     assets: () => import('./night-market/assets.ts'),
   }),
+  example('night-switch', nightSwitch, () => import('./night-switch/scene.ts')),
   example('ocean', ocean, () => import('./ocean/scene.ts')),
   example('quiver-trees', quiverTrees, () => import('./quiver-trees/scene.ts'), {
     assets: () => import('./quiver-trees/assets.ts'),
