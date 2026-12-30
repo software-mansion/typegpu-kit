@@ -4,7 +4,7 @@ import type { Wish } from './sitter.ts';
 
 const LOOP = 8;
 /** The head in near profile, as portraits sit, toward the dial. */
-export const SITTING = { yaw: -1.18, pitch: 0.05, lookX: 0, lookY: 0 };
+export const SITTING = { yaw: -1.36, pitch: 0.05, lookX: 0, lookY: 0 };
 
 /** A cue: from `at` seconds on, the sitter's wish and how close the view is. */
 interface Cue extends Omit<Wish, 'wealth'> {

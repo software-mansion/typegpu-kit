@@ -65,7 +65,7 @@ export function createLettering(root: TgpuRoot, font: Font) {
     arrange(placed: Placed) {
       layout = placed;
       const { dial, dialRadius, numerals, half, oval, spend, deposit } = placed;
-      const top = placed.upright ? dial.y + dialRadius + 0.13 : half.y - 0.225;
+      const top = placed.upright ? dial.y + dialRadius + 0.14 : half.y - 0.225;
       write('bank', 'THE BANK OF LOWER PUDDLE', 0.07, 0.13, 1.42);
       write('promise', '', 0.034, 0.16, 1.3);
       write('heading', 'YOU HAVE', 0.042, 0.2);
@@ -79,8 +79,8 @@ export function createLettering(root: TgpuRoot, font: Font) {
         [LINES.promise]: at(dial.x, top - 0.08),
         [LINES.heading]: at(dial.x, dial.y + numerals * 0.88),
         [LINES.unit]: at(dial.x, dial.y - numerals * 0.96),
-        [LINES.item]: at(dial.x, dial.y - dialRadius * 0.76),
-        [LINES.amount]: at(dial.x, dial.y - dialRadius * 0.92),
+        [LINES.item]: at(dial.x, dial.y - dialRadius * 0.81),
+        [LINES.amount]: at(dial.x, dial.y - dialRadius * 0.965),
         [LINES.spend]: at(spend.x, spend.y),
         [LINES.deposit]: at(deposit.x, deposit.y),
         [LINES.sitter]: at(oval.x, oval.y - oval.w),

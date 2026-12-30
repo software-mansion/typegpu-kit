@@ -54,20 +54,20 @@ export function layoutFor(aspect: number): Placed {
       key: d.vec2f(0.27, 0.075),
     };
   }
-  const tall = Math.min(Math.max(1.02 / aspect, 1.6), 1.95);
-  const oval = d.vec4f(0, tall - 0.98, 0.72, 0.8);
-  const dial = d.vec2f(0, -tall + 0.94);
+  const tall = Math.min(Math.max(1.02 / aspect, 1.6), 2.08);
+  const oval = d.vec4f(0, tall - 1.16, 0.76, 0.86);
+  const dial = d.vec2f(0, -tall + 0.98);
   return {
     upright: true,
     half: d.vec2f(1, tall),
     oval,
-    sitter: d.vec3f(0, oval.y + 0.24, -0.12),
-    sitterSize: 0.45,
+    sitter: d.vec3f(0, oval.y + 0.3, -0.12),
+    sitterSize: 0.53,
     dial,
     dialRadius: 0.62,
     numerals: 0.24,
-    spend: d.vec2f(-0.33, -tall + 0.15),
-    deposit: d.vec2f(0.33, -tall + 0.15),
+    spend: d.vec2f(-0.33, -tall + 0.23),
+    deposit: d.vec2f(0.33, -tall + 0.23),
     key: d.vec2f(0.29, 0.075),
   };
 }

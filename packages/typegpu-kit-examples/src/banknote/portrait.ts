@@ -18,7 +18,9 @@ const BOUND = { middle: d.vec3f(0, -0.75, 0), radius: 2.75 };
 /** The lamp, high on the left. */
 const LAMP = std.normalize(d.vec3f(-0.62, 0.66, 0.62));
 /** How light each part is before the lamp, in the order of `PART`. */
-const TONES = [0.86, 1.1, 0.66, 0.98, 0.98, 0.24, 1.1, 0.6];
+const TONES = [0.7, 1.1, 0.7, 1, 1, 0.24, 1.1, 0.6];
+/** The least tone a part prints, in the same order: hair shows its strands in full light too. */
+const FLOORS = [0.04, 0.1, 0.1, 0.22, 0.2, 0, 0.1, 0.2];
 
 export const Cut = d.struct({
   /** Pixels between hatches, and how heavy they print. */
@@ -30,12 +32,13 @@ export const Cut = d.struct({
 
 /** Draws the sitter into a target like `PORTRAIT`, through the pass's camera. */
 export function createPortrait(options: {
-    toad: Toad;
-    layout: TgpuUniform<typeof Layout>;
-    cut: TgpuUniform<typeof Cut>;
-  }) {
+  toad: Toad;
+  layout: TgpuUniform<typeof Layout>;
+  cut: TgpuUniform<typeof Cut>;
+}) {
   const { toad, layout, cut } = options;
   const tones = tgpu.const(d.arrayOf(d.f32, TONES.length), TONES);
+  const floors = tgpu.const(d.arrayOf(d.f32, FLOORS.length), FLOORS);
 
   const normalAt = (p: d.v3f) => {
     'use gpu';
@@ -119,7 +122,8 @@ export function createPortrait(options: {
     }
 
     const p = origin + toward * t;
-    const part = toad.partAt(p);
+    const nearest = toad.partAt(p);
+    const part = d.i32(nearest.x);
     const normal = normalAt(p);
 
     // How far a step of one pixel right and up goes along the surface
@@ -145,17 +149,28 @@ export function createPortrait(options: {
     let solid = d.f32(0);
     if (part === PART.eye) {
       const e = toad.onEye(toad.toHead(p));
-      const wide = reach / 0.3;
+      const wide = reach / 0.28;
       const pupil = (1 - std.length(e.xy / d.vec2f(0.44, 0.22))) * 0.22;
       const glint = 0.1 - std.length(e.xy - d.vec2f(-0.2, 0.13));
-      const rim = std.abs(std.length(e.xy) - 0.66);
+      const rim = std.abs(std.length(e.xy) - 0.8);
       if (e.z > 0) {
         solid = cover(pupil / wide) * (1 - cover(glint / wide));
         solid = std.max(solid, stroke(rim / wide, 0.9 * cut.$.weight));
-        light = std.min(light + 0.25, 1) - 0.32 * std.smoothstep(0.66, 0.5, std.length(e.xy));
+        light = std.min(light + 0.25, 1) - 0.42 * std.smoothstep(0.82, 0.76, std.length(e.xy));
       }
     }
 
+    if (part === PART.lid) {
+      // The lid's thickness, seen from the front, is one dark stroke
+      const eye = toad.toEye(toad.toHead(p));
+      const outward = std.abs(
+        std.dot(
+          toad.toHead(normal),
+          std.normalize(d.vec3f(eye.x * std.sign(toad.toHead(p).x), eye.yz)),
+        ),
+      );
+      solid = std.smoothstep(0.75, 0.6, outward);
+    }
     if (part === PART.skin) {
       // The mouth is cut as one line, broad in the middle
       const h = toad.toHead(p);
@@ -167,7 +182,7 @@ export function createPortrait(options: {
     }
 
     // Dark enough for a second and a third family of lines to cross the first
-    const tone = (1 - std.smoothstep(-0.12, 0.88, light)) * cut.$.weight;
+    const tone = std.max(1 - std.smoothstep(-0.12, 0.88, light), floors.$[part]) * cut.$.weight;
     const spacing = cut.$.spacing;
     const first = std.smoothstep(0.02, 0.1, tone) * std.mix(0.12, 0.7, tone);
     const second = std.smoothstep(0.5, 0.9, tone) * 0.5;
@@ -175,10 +190,12 @@ export function createPortrait(options: {
     let ink = hatch(at.x, slope.x, spacing, first);
     ink = over(ink, hatch(at.y, slope.y, spacing, second));
     ink = over(ink, hatch(at.z, slope.z, spacing, third));
-    ink = std.max(ink, solid, outline);
+    // A stroke where one part meets another
+    const seam = stroke(nearest.y / reach, 1.1 * cut.$.weight);
+    ink = std.max(ink, solid, outline, seam);
 
     if (part === PART.sash) {
-      return d.vec4f(outline, ink, 1, 1);
+      return d.vec4f(std.max(outline, seam), ink, 1, 1);
     }
     return d.vec4f(ink, 0, 1, 1);
   };

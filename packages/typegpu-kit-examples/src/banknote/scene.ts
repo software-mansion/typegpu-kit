@@ -1,4 +1,12 @@
-import { passes, targets, text, type Baked, type Frame, type Scope, type Surface } from '@typegpu/kit';
+import {
+  passes,
+  targets,
+  text,
+  type Baked,
+  type Frame,
+  type Scope,
+  type Surface,
+} from '@typegpu/kit';
 import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
@@ -59,7 +67,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     shared: [screen.portrait],
   });
   page.add(
-    createNote({ portrait: screen.portrait, layout, print, inks, cut, numerals: createNumerals(root) }),
+    createNote({
+      portrait: screen.portrait,
+      layout,
+      print,
+      inks,
+      cut,
+      numerals: createNumerals(root),
+    }),
     lettering.drawing,
   );
   await root.compile();
@@ -103,7 +118,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const angleAt = (x: number, y: number) => {
     const { dial } = stage.layout;
     const [on, up] = stage.noteAt(x, y);
-    return { angle: Math.atan2(up - dial.y, on - dial.x), far: Math.hypot(up - dial.y, on - dial.x) };
+    return {
+      angle: Math.atan2(up - dial.y, on - dial.x),
+      far: Math.hypot(up - dial.y, on - dial.x),
+    };
   };
 
   const pointing: Pointing = {

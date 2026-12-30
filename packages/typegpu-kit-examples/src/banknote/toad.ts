@@ -29,11 +29,11 @@ export const Pose = d.struct({
 });
 
 /** Eye centre on the right side, and the radii of the ball and of the lids over it. */
-const EYE = d.vec3f(0.5, 0.47, 0.34);
-const BALL = 0.3;
-const LID = 0.335;
+const EYE = d.vec3f(0.57, 0.5, 0.3);
+const BALL = 0.28;
+const LID = 0.31;
 /** How far each eye looks out to its side at rest, in radians. */
-const SPLAY = 0.3;
+const SPLAY = 0.36;
 /** The wig's rolls: the middle of the top one, the drop to the next, and their size. */
 const ROLL = { top: d.vec3f(1.06, 0.3, -0.22), drop: 0.41, radius: 0.215, half: 0.2 };
 /** Field units a roll's spiral gains a turn, a power of two so every level of lines closes. */
@@ -41,13 +41,16 @@ export const TURN = 0.5;
 const TAU = Math.PI * 2;
 
 /** Warts on the right side of the head, mirrored on the left: a point near each, and its size. */
-const WARTS = tgpu.const(d.arrayOf(d.vec4f, 6), [
-  d.vec4f(0.24, 0.36, 0.7, 0.06),
-  d.vec4f(0.72, 0.1, 0.62, 0.095),
-  d.vec4f(0.9, -0.06, 0.34, 0.08),
-  d.vec4f(0.56, 0.02, 0.8, 0.06),
-  d.vec4f(0.1, 0.56, 0.42, 0.05),
-  d.vec4f(0.74, -0.42, 0.52, 0.085),
+const WARTS = tgpu.const(d.arrayOf(d.vec4f, 9), [
+  d.vec4f(0.2, 0.3, 0.74, 0.06),
+  d.vec4f(0.46, 0.12, 0.8, 0.075),
+  d.vec4f(0.74, 0.1, 0.6, 0.1),
+  d.vec4f(0.92, -0.06, 0.34, 0.09),
+  d.vec4f(0.68, -0.12, 0.74, 0.055),
+  d.vec4f(0.04, 0.44, 0.6, 0.05),
+  d.vec4f(0.78, -0.44, 0.52, 0.09),
+  d.vec4f(0.5, -0.52, 0.7, 0.06),
+  d.vec4f(0.3, -0.62, 0.74, 0.05),
 ]);
 
 const ellipsoid = (p: d.v3f, radii: d.v3f) => {
@@ -104,7 +107,7 @@ export function createToad(root: TgpuRoot) {
     );
     const throat = d.vec3f(0.56, 0.3, 0.5) + d.vec3f(0.42, 0.34, 0.36) * full;
     shape = opSmoothUnion(shape, ellipsoid(h - d.vec3f(0, -0.62 - full * 0.1, 0.16), throat), 0.16);
-    shape = opSmoothUnion(shape, sdSphere(m - EYE + d.vec3f(0, 0.05, 0.08), 0.33), 0.12);
+    shape = opSmoothUnion(shape, sdSphere(m - EYE + d.vec3f(0, 0.06, 0.1), 0.29), 0.12);
     if (shape > 0.12) {
       return shape;
     }
@@ -118,7 +121,7 @@ export function createToad(root: TgpuRoot) {
     shape += std.exp(-std.dot(nose, nose) * 700) * 0.06;
     for (const wart of WARTS.$) {
       const from = m - wart.xyz;
-      shape -= std.exp(-std.dot(from, from) / (wart.w * wart.w * 1.4)) * wart.w * 0.6;
+      shape -= std.exp(-std.dot(from, from) / (wart.w * wart.w * 0.55)) * wart.w * 0.8;
     }
     return shape;
   };
@@ -149,14 +152,12 @@ export function createToad(root: TgpuRoot) {
 
   const hair = (w: d.v3f) => {
     'use gpu';
-    const parting = std.exp(-w.x * w.x * 160) * std.smoothstep(0.6, 1, w.y) * 0.07;
-    // Waves pressed in with an iron
-    const side = std.abs(w.x);
-    const wave = std.sin(w.y * 15 - side * 7) * 0.022;
+    // Waves pressed in with an iron, across the way it is combed
+    const wave = std.sin(std.length(w - d.vec3f(0, 0.1, 0.3)) * 26) * 0.016;
     const crown = ellipsoid(w - d.vec3f(0, 0.36, -0.42), d.vec3f(1.04, 0.86, 0.74));
-    // Two puffs combed up from the brow
-    const puff = ellipsoid(d.vec3f(side, w.yz) - d.vec3f(0.36, 0.92, -0.12), d.vec3f(0.46, 0.4, 0.4));
-    return opSmoothUnion(crown, puff, 0.1) + parting + wave;
+    // Combed up high from the brow
+    const front = ellipsoid(w - d.vec3f(0, 0.84, -0.14), d.vec3f(0.84, 0.48, 0.44));
+    return opSmoothUnion(crown, front, 0.16) + wave;
   };
 
   /** `w` from the middle of the nearest roll, as if on the right side. */
@@ -230,21 +231,28 @@ export function createToad(root: TgpuRoot) {
     return std.min(near, coat(p), sash(p), lace(p));
   };
 
-  /** The part whose surface is nearest `p`. */
+  /** The part whose surface is nearest `p`, and the distance from `p` to the next nearest. */
   const partAt = (p: d.v3f) => {
     'use gpu';
     const h = toHead(p);
     const w = toWig(p);
-    let part = d.i32(PART.skin);
-    let near = skin(h);
-    const all = d.arrayOf(d.f32, 7)([ball(h), lids(h), hair(w), rolls(w), coat(p), lace(p), sash(p)]);
-    for (const i of std.range(7)) {
+    const all = d.arrayOf(
+      d.f32,
+      8,
+    )([skin(h), ball(h), lids(h), hair(w), rolls(w), coat(p), lace(p), sash(p)]);
+    let part = d.f32(0);
+    let near = d.f32(1e3);
+    let next = d.f32(1e3);
+    for (const i of std.range(8)) {
       if (all[i] < near) {
+        next = near;
         near = all[i];
-        part = d.i32(i) + 1;
+        part = d.f32(i);
+      } else {
+        next = std.min(next, all[i]);
       }
     }
-    return part;
+    return d.vec2f(part, next);
   };
 
   /** Where `h` lies on the eye it is on: right and up of the pupil, and toward its front. */
@@ -290,8 +298,12 @@ export function createToad(root: TgpuRoot) {
         const spiral = (std.atan2(q.y, q.x) / TAU) * TURN;
         return d.vec3f(q.z - std.length(q.xy) + spiral, q.z * 0.5 + q.y, q.y - q.x);
       }
-      const turn = std.atan2(std.abs(w.x) - 0.05, w.y - 0.15);
-      return d.vec3f(turn * 0.55 + std.sin(w.y * 7 - w.z * 5) * 0.05, w.z + turn * 0.3, w.y);
+      const turn = std.atan2(w.x, w.y + 0.25);
+      return d.vec3f(
+        turn * 0.8 + std.sin(std.length(w - d.vec3f(0, 0.1, 0.3)) * 13) * 0.03,
+        w.z + turn * 0.3,
+        w.y,
+      );
     }
     const h = toHead(p);
     if (part === PART.eye) {
@@ -311,7 +323,7 @@ export function createToad(root: TgpuRoot) {
     );
   };
 
-  return { pose, distance, partAt, grain, toHead, onEye, mouthAt };
+  return { pose, distance, partAt, grain, toHead, toEye, onEye, mouthAt };
 }
 
 export type Toad = ReturnType<typeof createToad>;

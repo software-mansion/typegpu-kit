@@ -41,7 +41,11 @@ function pen(...nibs: Nib[]): Shape {
       const t = k / 24;
       const along = (n: 0 | 1 | 2) =>
         b[n] +
-        0.5 * t * (c[n] - a[n] + t * (2 * a[n] - 5 * b[n] + 4 * c[n] - e[n] + t * (3 * (b[n] - c[n]) + e[n] - a[n])));
+        0.5 *
+          t *
+          (c[n] -
+            a[n] +
+            t * (2 * a[n] - 5 * b[n] + 4 * c[n] - e[n] + t * (3 * (b[n] - c[n]) + e[n] - a[n])));
       discs.push([along(0), along(1), Math.max(along(2), 0.008)]);
     }
   }
@@ -70,17 +74,28 @@ function box(left: number, bottom: number, right: number, top: number): Shape {
   };
 }
 
-const ball = (cx: number, cy: number, r: number): Shape => (x, y) => Math.hypot(x - cx, y - cy) - r;
+const ball =
+  (cx: number, cy: number, r: number): Shape =>
+  (x, y) =>
+    Math.hypot(x - cx, y - cy) - r;
 
-const joined = (...shapes: Shape[]): Shape => (x, y) => {
-  let near = Infinity;
-  for (const shape of shapes) near = Math.min(near, shape(x, y));
-  return near;
-};
+const joined =
+  (...shapes: Shape[]): Shape =>
+  (x, y) => {
+    let near = Infinity;
+    for (const shape of shapes) near = Math.min(near, shape(x, y));
+    return near;
+  };
 
 const six = joined(
   bowl(0.32, 0.3, 0.2, 0.27),
-  pen([0.51, 0.86, 0.05], [0.42, 0.97, HAIR], [0.24, 0.84, 0.06], [0.12, 0.56, FAT], [0.12, 0.3, FAT]),
+  pen(
+    [0.51, 0.86, 0.05],
+    [0.42, 0.97, HAIR],
+    [0.24, 0.84, 0.06],
+    [0.12, 0.56, FAT],
+    [0.12, 0.3, FAT],
+  ),
   ball(0.5, 0.84, 0.075),
 );
 
@@ -95,7 +110,13 @@ const DRAWN: readonly Shape[] = [
     ball(0.13, 0.75, 0.085),
     bowl(0.3, 0.72, 0.21, 0.25, 0.47, -0.04),
     pen([0.51, 0.68, 0.1], [0.42, 0.42, 0.055], [0.2, 0.2, HAIR], [0.06, 0.06, HAIR]),
-    pen([0.06, 0.07, 0.05], [0.26, 0.1, 0.085], [0.46, 0.06, 0.06], [0.56, 0.12, HAIR], [0.59, 0.26, 0.018]),
+    pen(
+      [0.06, 0.07, 0.05],
+      [0.26, 0.1, 0.085],
+      [0.46, 0.06, 0.06],
+      [0.56, 0.12, HAIR],
+      [0.59, 0.26, 0.018],
+    ),
   ),
   joined(
     ball(0.13, 0.81, 0.08),
@@ -123,7 +144,10 @@ const DRAWN: readonly Shape[] = [
   ),
   joined(bowl(0.31, 0.745, 0.165, 0.225, 0, 1, 0.09), bowl(0.31, 0.27, 0.2, 0.24)),
   (x, y) => six(WIDE - x, 1 - y),
-  joined(ball(0.08, 0.08, 0.085), pen([0.14, 0.06, 0.035], [0.12, -0.06, 0.022], [0.03, -0.14, 0.01])),
+  joined(
+    ball(0.08, 0.08, 0.085),
+    pen([0.14, 0.06, 0.035], [0.12, -0.06, 0.022], [0.03, -0.14, 0.01]),
+  ),
 ];
 
 /** The atlas's texels: 1 inside a numeral, 0.5 at its edge and 0 outside. */
@@ -170,7 +194,9 @@ export function createNumerals(root: TgpuRoot) {
     const split = PITCH * 2 - (PITCH - WIDE) / 2;
     const comma = shapeAt(COMMA, d.vec2f(x - split - 0.05, p.y + 0.5));
     const slid = std.select(x, x - COMMA_ROOM, x > split + COMMA_ROOM / 2);
-    const wheel = std.clamp(std.floor((slid + (PITCH - WIDE) / 2) / PITCH), 0, WHEELS - 1);
+    const past = std.select(d.f32(0), d.f32(2), slid < x);
+    const nearest = std.floor((slid + (PITCH - WIDE) / 2) / PITCH);
+    const wheel = std.clamp(nearest, past, std.select(d.f32(1), WHEELS - 1, slid < x));
     const across = slid - wheel * PITCH;
 
     let turned = d.f32(units);

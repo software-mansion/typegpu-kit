@@ -48,13 +48,13 @@ export const riseAt = (q: d.v2f) => {
 
 /** Draws the desk, the note and all that is printed on it, over the whole pass. */
 export function createNote(options: {
-    portrait: targets.Target<typeof PORTRAIT>;
-    layout: TgpuUniform<typeof Layout>;
-    print: TgpuUniform<typeof Print>;
-    inks: TgpuUniform<typeof Inks>;
-    cut: TgpuUniform<typeof Cut>;
-    numerals: Numerals;
-  }) {
+  portrait: targets.Target<typeof PORTRAIT>;
+  layout: TgpuUniform<typeof Layout>;
+  print: TgpuUniform<typeof Print>;
+  inks: TgpuUniform<typeof Inks>;
+  cut: TgpuUniform<typeof Cut>;
+  numerals: Numerals;
+}) {
   const { portrait, layout, print, inks, cut, numerals } = options;
 
   /** A vector on the note, in the world's axes. */
@@ -168,9 +168,9 @@ export function createNote(options: {
       if (onDial) {
         second = std.max(second, bare);
       }
-      // A quiet rosette under the numerals
-      const quiet = ring(r, angle - print.$.spin * 0.5, pixelR, 0.47, 0.2, 12, 22, fine * 0.7);
-      second = std.max(second, quiet * 0.55);
+      // A quiet band round the numerals
+      const quiet = ring(r, angle - print.$.spin * 0.5, pixelR, 0.685, 0.045, 36, 6, fine * 0.8);
+      second = std.max(second, quiet);
 
       // The grip, a lily pad
       const at = DIAL.start - wound;
@@ -183,7 +183,7 @@ export function createNote(options: {
       const clear = cover((0.035 - pad) / pixelR);
       second = std.mix(second, cover(-notch / pixelR), clear);
       const vein = stroke(
-        std.abs(std.fract((turn / TAU) * 9) - 0.5) * std.length(away) * (TAU / 9) / pixelR,
+        (std.abs(std.fract((turn / TAU) * 9) - 0.5) * std.length(away) * (TAU / 9)) / pixelR,
         0.7,
       );
       second *= 1 - vein * cover((-pad - 0.02) / pixelR);
@@ -215,7 +215,11 @@ export function createNote(options: {
     }
 
     // The sitter covers what is behind it
-    const seen = std.textureLoad(portrait.$, d.vec2i(uv * d.vec2f(std.textureDimensions(portrait.$))), 0);
+    const seen = std.textureLoad(
+      portrait.$,
+      d.vec2i(uv * d.vec2f(std.textureDimensions(portrait.$))),
+      0,
+    );
     first = std.mix(first, 0, seen.z);
     second = std.mix(second, 0, seen.z);
     first = std.max(first, seen.x);

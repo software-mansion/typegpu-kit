@@ -55,6 +55,8 @@ export function createSitter(start: Wish) {
 
   /** Pleased above 0 and cross below, fading to calm. */
   let temper = 0;
+  /** Seconds since money last moved. */
+  let noticed = 9;
   /** Seconds since the last blink began, and until the next one does. */
   let blinked = 9;
   let nextBlink = 3;
@@ -68,13 +70,15 @@ export function createSitter(start: Wish) {
     /** Tells it that money came, above 0, or went. */
     notice(amount: number) {
       temper = amount > 0 ? 1 : -1;
-      blinked = 0;
-      nextBlink = 2.4;
+      noticed = 0;
+      blinked = -0.5;
+      nextBlink = 2.9;
     },
 
     update(dt: number, wish: Wish): d.InferInput<typeof Pose> {
       time += dt;
       blinked += dt;
+      noticed += dt;
       if ((nextBlink -= dt) < 0) {
         blinked = 0;
         nextBlink = 2.6 + Math.random() * 2.5;
@@ -87,22 +91,22 @@ export function createSitter(start: Wish) {
       loose = wish.wealth < 0.4 ? loose + dt : 0;
       const big = smooth(0.42, 0.18, wish.wealth) * smooth(0.45, 0.5, loose);
       const fallen = slip.step(big, dt);
-      const full = throat.step(smooth(0.72, 1.05, wish.wealth) * 0.35 + proud * 1.05, dt);
+      const full = throat.step(smooth(0.72, 1.05, wish.wealth) * 0.35 + proud * 1.35, dt);
       const mouth = smile.step(clamp((wish.wealth - 0.62) * 1.5 + temper * 0.9, -1.15, 0.85), dt);
       const breath = Math.sin(time * 1.9);
 
       const turn = yaw.step(wish.yaw, dt);
       const lift = pitch.step(wish.pitch + proud * 0.16 - cross * 0.1, dt);
       const lean = -0.05 * turn + fallen * 0.04;
-      const half = lid.step(0.16 + cross * 0.32 + proud * 0.2, dt);
+      const half = lid.step(noticed < 0.45 ? -0.5 : 0.16 + cross * 0.32 + proud * 0.2, dt);
       const shut = Math.max(half, blinkAt(blinked), blinkAt(blinked - 0.3) * cross);
       const thin = clamp(w, 0, 1.15);
       const [lookRight, lookUp] = [lookX.step(wish.lookX, dt), lookY.step(wish.lookY, dt)];
 
       return {
         head: axes(turn, lift, lean),
-        wig: axes(turn, lift, lean + fallen * 0.42),
-        wigAt: d.vec3f(-0.1 * fallen, -0.3 * fallen, 0.34 * fallen),
+        wig: axes(turn, lift, lean + fallen * 0.52),
+        wigAt: d.vec3f(0.12 * fallen, -0.12 * fallen, 0.4 * fallen),
         gaze: d.vec2f(lookRight, lookUp),
         lids: d.vec2f(shut, shut),
         girth: mix(0.6, 1.24, thin) + breath * 0.012,

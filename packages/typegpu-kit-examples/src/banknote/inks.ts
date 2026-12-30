@@ -3,7 +3,13 @@
 import { d } from 'typegpu';
 
 const hex = (code: string) =>
-  d.vec3f(...([1, 3, 5].map((at) => parseInt(code.slice(at, at + 2), 16) / 255) as [number, number, number]));
+  d.vec3f(
+    ...([1, 3, 5].map((at) => parseInt(code.slice(at, at + 2), 16) / 255) as [
+      number,
+      number,
+      number,
+    ]),
+  );
 
 export const Inks = d.struct({
   /** The engraver's ink: portrait, numerals and frame. */
