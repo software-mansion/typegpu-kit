@@ -85,6 +85,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const sim = clock.fixedStep({ step: STEP, steady: true });
 
   let fitted = 0;
+  /** How far the camera stands to see the whole page. */
+  let far = 2;
   const fit = () => {
     const aspect = surface.width / Math.max(surface.height, 1);
     if (aspect === fitted) return;
@@ -96,8 +98,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     director.restart(layout);
     const [width, height] = layout.size;
     const tan = Math.tan(FOV / 2);
-    view.goal.distance = Math.max((height * 0.52) / tan, (width * 0.525) / (tan * aspect)) + 0.03;
-    view.goal.target = [0, -0.012, 0];
+    far = Math.max((height * 0.52) / tan, (width * 0.525) / (tan * aspect)) + 0.03;
   };
 
   const seen = { origin: [0, 0, 0], direction: [0, 0, 0] };
@@ -157,9 +158,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       fit();
       const steps = sim.update(frame.dt);
       const span = steps * STEP;
-      const { lean, weather } = director.update(span, values);
+      const { lean, close, weather } = director.update(span, values);
       view.goal.yaw = -lean[0] * 0.8;
-      view.goal.pitch = PITCH + lean[1] * 0.75;
+      view.goal.pitch = PITCH + lean[1] * 0.75 - close * 0.26;
+      const { field } = layout;
+      const beside = (layout.size[1] / 2 - field.at[1] - field.half[1] * 1.3) * close * 0.3;
+      view.goal.target = [0, beside - 0.012, 0];
+      view.goal.distance = far * (1 - close * 0.06);
       view.update(frame.dt);
       sheet.move(lean[0], lean[1], sim.time, STEP);
       water.weather.write(weather);

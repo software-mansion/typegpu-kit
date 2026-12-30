@@ -17,7 +17,7 @@ const BLACK = hex(0x101216);
 const ACCENT = hex(0xf0442c);
 const DESK = hex(0xdfe3e6);
 /** Light each unit of water takes from red, green and blue. */
-const ABSORB = d.vec3f(34, 7, 3.2);
+const ABSORB = d.vec3f(27, 5, 2.4);
 /** What deep water scatters back. */
 const DEEP = hex(0x0a6fae);
 const SUN = d.vec3f(2.5, 2.32, 2.05);
@@ -39,6 +39,16 @@ export const Look = d.struct({
   /** The field's middle and half size. */
   field: d.vec4f,
 });
+
+/** The room water mirrors: a bright window over the page's head, and pale walls. */
+const room = (way: d.v3f) => {
+  'use gpu';
+  const wall = std.mix(d.vec3f(0.34, 0.4, 0.47), d.vec3f(0.86, 0.93, 1), std.saturate(way.z));
+  const at = way.xy / std.max(way.z, 0.05) - d.vec2f(-0.42, 0.62);
+  const frame = std.abs(at) - d.vec2f(0.34, 0.26);
+  const pane = std.smoothstep(0.09, -0.09, std.max(frame.x, frame.y));
+  return wall + d.vec3f(3.2, 3.3, 3.4) * pane;
+};
 
 export function createGlaze(
   root: TgpuRoot,
@@ -102,18 +112,6 @@ export function createGlaze(
     return skin.yz + ripple(p) * std.smoothstep(0.002, 0.03, skin.w);
   };
 
-  /** The room water mirrors: a bright window with bars over the page's head, and pale walls. */
-  const room = (way: d.v3f) => {
-    'use gpu';
-    const wall = std.mix(d.vec3f(0.34, 0.4, 0.47), d.vec3f(0.86, 0.93, 1), std.saturate(way.z));
-    const at = way.xy / std.max(way.z, 0.05) - d.vec2f(-0.42, 0.62);
-    const frame = std.abs(at) - d.vec2f(0.34, 0.26);
-    const pane = std.smoothstep(0.03, -0.03, std.max(frame.x, frame.y));
-    const bars =
-      std.smoothstep(0.012, 0.03, std.abs(at.x)) * std.smoothstep(0.012, 0.03, std.abs(at.y));
-    return wall + d.vec3f(3.6, 3.7, 3.8) * pane * bars;
-  };
-
   /** How much of the sun reaches a point, past the relief and the letters. */
   const sunAt = (from: d.v3f) => {
     'use gpu';
@@ -130,14 +128,22 @@ export function createGlaze(
     return std.smoothstep(0, 1, open);
   };
 
+  /** The slope that bends sunlight, with small waves that gather it into a net on a deep floor. */
+  const swellAt = (p: d.v2f) => {
+    'use gpu';
+    const skin = water.skin(p);
+    const bend = ripple(p * 0.6 + ripple(p * 0.35) * 0.5) * 8;
+    return skin.yz + bend * std.smoothstep(0.012, 0.045, skin.w);
+  };
+
   /** Light that waves gather on the ground `under` the surface: how much they squeeze a beam. */
   const caustic = (p: d.v2f, under: number) => {
     'use gpu';
     const drift = d.vec2f(look.$.sun.x, -look.$.sun.y) * (under * 0.75);
     const spot = p + drift;
     const e = 0.0032;
-    const dx = slopeAt(spot + d.vec2f(e, 0)) - slopeAt(spot - d.vec2f(e, 0));
-    const dy = slopeAt(spot + d.vec2f(0, e)) - slopeAt(spot - d.vec2f(0, e));
+    const dx = swellAt(spot + d.vec2f(e, 0)) - swellAt(spot - d.vec2f(e, 0));
+    const dy = swellAt(spot + d.vec2f(0, e)) - swellAt(spot - d.vec2f(0, e));
     const k = (under * 0.4 + 0.0022 * std.smoothstep(0, 0.004, under)) / (2 * e);
     const area = (1 + dx.x * k) * (1 + dy.y * k) - dx.y * dy.x * k * k;
     return std.clamp(1 / (std.abs(area) + 0.16), 0.3, 5);

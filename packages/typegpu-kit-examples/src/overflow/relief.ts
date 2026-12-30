@@ -56,6 +56,13 @@ export const roundedBox = (p: d.v2f, half: d.v2f, radius: number) => {
   return std.length(std.max(q, d.vec2f(0))) + std.min(std.max(q.x, q.y), 0) - radius;
 };
 
+/** How far a shoulder has risen `inside` its edge, from 0 to 1, round at the top. */
+const shoulder = (inside: number, width: number) => {
+  'use gpu';
+  const t = 1 - std.saturate(inside / width);
+  return std.sqrt(1 - t * t) * std.step(0, inside);
+};
+
 export function createRelief(root: TgpuRoot, font: Font, sheet: SheetState) {
   const page = targets.create(
     root,
@@ -97,13 +104,6 @@ export function createRelief(root: TgpuRoot, font: Font, sheet: SheetState) {
     const first = (x - form.$.dips.x) / 0.085;
     const second = (x - form.$.dips.z) / 0.07;
     return std.exp(-first * first) * form.$.dips.y + std.exp(-second * second) * form.$.dips.w;
-  };
-
-  /** How far a shoulder has risen `inside` its edge, from 0 to 1, round at the top. */
-  const shoulder = (inside: number, width: number) => {
-    'use gpu';
-    const t = 1 - std.saturate(inside / width);
-    return std.sqrt(1 - t * t) * std.step(0, inside);
   };
 
   const carving = images.baker(root, relief, {

@@ -13,6 +13,8 @@ export interface Scene {
   readonly tip: number;
   /** How fast thin water dries, in units a second. */
   readonly dry: number;
+  /** Whether to look at the field from close by, 1, or at the whole page, 0. */
+  readonly near: number;
 }
 
 /** When the page tips everything away, in seconds. */
@@ -48,7 +50,7 @@ export function createStory(acts: {
     },
     update(dt: number): Scene {
       time += dt;
-      beat(0.45, () => acts.type('.'));
+      beat(0.3, () => acts.type('.'));
       beat(1.5, acts.loosen);
       beat(TIPS, () => acts.mode('visible'));
       beat(TIPS + 1.7, acts.sweep);
@@ -57,7 +59,7 @@ export function createStory(acts: {
         beat(TYPES + i * PACE, () => acts.type(ANSWER[i]!));
       }
       let swell = 0;
-      if (time > 0.75 && time < 6.5) swell = 0.0034;
+      if (time > 0.6 && time < 6.5) swell = 0.0034;
       if (time > EMPTY + 0.2 && time < EMPTY + 2.6) swell = 0.0095;
       const tip = time > TIPS && time < TIPS + 2.5 ? 0.55 : 0;
       const dry = time > TIPS + 0.8 && time < EMPTY + 1 ? 0.03 : 0.0014;
@@ -65,7 +67,8 @@ export function createStory(acts: {
         time -= LENGTH;
         told = 0;
       }
-      return { swell, tip, dry };
+      const near = time < 1.35 || time > TYPES - 0.4 ? 1 : 0;
+      return { swell, tip, dry, near };
     },
   };
 }

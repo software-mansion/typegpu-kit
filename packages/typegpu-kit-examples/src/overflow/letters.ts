@@ -56,6 +56,13 @@ const Drive = d.struct({
   field: d.vec4f,
 });
 
+const turned = (v: d.v2f, angle: number) => {
+  'use gpu';
+  const c = std.cos(angle);
+  const s = std.sin(angle);
+  return d.vec2f(c * v.x - s * v.y, s * v.x + c * v.y);
+};
+
 export function createLetters(
   root: TgpuRoot,
   font: Font,
@@ -65,13 +72,6 @@ export function createLetters(
   const letters = root.createMutable(d.arrayOf(Letter, LETTERS));
   const drive = root.createUniform(Drive);
   const before = tgpu.workgroupVar(d.arrayOf(Letter, LETTERS));
-
-  const turned = (v: d.v2f, angle: number) => {
-    'use gpu';
-    const c = std.cos(angle);
-    const s = std.sin(angle);
-    return d.vec2f(c * v.x - s * v.y, s * v.x + c * v.y);
-  };
 
   const float = tgpu.computeFn({
     workgroupSize: [LETTERS],

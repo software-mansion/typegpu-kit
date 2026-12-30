@@ -161,10 +161,10 @@ export function createWater(root: TgpuRoot, options: { sheet: SheetState; relief
     const q = std.abs(p - now.field.xy) - now.field.zw;
     if (std.max(q.x, q.y) < 0) deep = std.max(deep + now.swell * now.span, 0);
     if (now.fill > -0.5) {
-      const foot = leanAt(d.vec2f(p.x, now.field.y + now.field.w));
+      const low = leanAt(d.vec2f(p.x, now.field.y + now.field.w));
       deep = 0;
       if (roundedBox(p - now.field.xy, now.field.zw, 0.04) < 0.013) {
-        deep = std.max(now.fill + foot - bed.$[i]!, 0);
+        deep = std.max(now.fill + low - bed.$[i]!, 0);
       }
     }
     if (rim) deep = 0;
@@ -184,7 +184,7 @@ export function createWater(root: TgpuRoot, options: { sheet: SheetState; relief
     const line = std.saturate(was.y + now.span * (shore * 0.35 - 0.022));
     mark.$[i] = d.vec2f(damp, line);
 
-    const grain = perlin2d.sample(p * 11) + 0.5 * perlin2d.sample(p * 29);
+    const grain = perlin2d.sample(p * 6.5) + 0.5 * perlin2d.sample(p * 23);
     // Surface tension rounds a front: a gap fills early, and a point waits
     let wets = d.f32(0);
     for (let k = 0; k < 8; k++) {
@@ -200,7 +200,8 @@ export function createWater(root: TgpuRoot, options: { sheet: SheetState; relief
     );
     const slack = std.step(now.field.y, p.y) * relief.dipAt(p.x);
     const cling = 1 + std.saturate(brink * 3) * (1.5 - 1.35 * slack - 0.35 * grain);
-    hold.$[i] = now.tension * (1 + 0.35 * grain) * round * cling * std.mix(1, 0.07, damp);
+    hold.$[i] =
+      now.tension * std.max(1 + 1.1 * grain, 0.3) * round * cling * std.mix(1, 0.07, damp);
   });
 
   /** Speeds every flux up or down by the slope of the surface across it. */
@@ -364,7 +365,21 @@ export function createWater(root: TgpuRoot, options: { sheet: SheetState; relief
       return;
     }
     if (depth.$[i] > FILM) {
-      surface.$[i] = bed.$[i] + depth.$[i] - sag[0].$[i] - lean;
+      // The finest ripples are the grid's own, so near levels are averaged
+      const own = bed.$[i] + depth.$[i] - sag[0].$[i];
+      let total = own * 2;
+      let weight = d.f32(2);
+      for (let y = -2; y <= 2; y++) {
+        for (let x = -2; x <= 2; x++) {
+          const j = at(cell + d.vec2i(x, y));
+          const other = bed.$[j]! + depth.$[j]! - sag[0].$[j]!;
+          if (depth.$[j]! <= FILM || std.abs(other - own) > 0.004) continue;
+          const counts = std.exp(-d.f32(x * x + y * y) * 0.28);
+          total += other * counts;
+          weight += counts;
+        }
+      }
+      surface.$[i] = total / weight - lean;
       return;
     }
     let sum = d.f32(0);
