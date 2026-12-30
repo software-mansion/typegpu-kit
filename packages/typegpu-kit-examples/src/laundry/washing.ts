@@ -306,9 +306,9 @@ export function createWashing(cloth: Cloth, layout: Layout, events: Events) {
     const spin = Math.sin(t * 5 + i * 2);
     return d.vec4f(
       g.side * (1.1 + (i % 3) * 0.5) + spin * 1.2,
-      2.6 + t * 1.6 + Math.cos(t * 4 + i) * 0.8,
+      3.4 + t * 1.6 + Math.cos(t * 4 + i) * 0.8,
       -1.5 - t * 4.5,
-      1.2 + Math.min(t, 1) * 1.8,
+      2 + Math.min(t, 1) * 1.2,
     );
   };
 

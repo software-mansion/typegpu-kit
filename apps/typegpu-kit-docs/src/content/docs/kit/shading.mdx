@@ -4,7 +4,9 @@ description: Light surfaces in your own shaders, and replace the reflection, sky
 modules: [kit/shading]
 ---
 
+import Hidden from '../../../components/album/Hidden.astro';
 import Rules from '../../../components/site/Rules.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 
 `shading.shade(material, point)` lights a point in your shader by the [lighting](/kit/lighting/) its pipeline fills, from a [material](/kit/lighting/#what-a-surface-is-made-of), returning linear light:
 
@@ -74,6 +76,17 @@ const light = lighting.create(root, {
 - **Ambient light** `shading.surrounded(material, point, irradiance, reflection)` combines diffuse and reflected light, occluding only the reflection ([lightmaps](/recipes/light-from-textures/#lightmaps)) with `shading.reflectance` and `shading.specularOcclusion`. Sample `reflection` along `shading.reflectionOf(point, roughness)`.
 
 </Rules>
+
+Cloth needs none of the slots, only the parts. This washing reads `shading.towardsSun()` and `shading.sunShare(point)` in a shade of its own, so cotton glows where the sun stands behind it and darkens where another piece casts a shadow:
+
+<Hidden card="laundry">
+  <ExampleFigure
+    example="laundry"
+    controls={['wind']}
+    says="Washing hangs across a street with a low sun behind it. Light comes through the thin cloth, less where hems and stitches make it thicker, and one piece throws its shadow on the next."
+    caption="Swipe a piece of washing and watch the light move over its folds as the pegs let go."
+  />
+</Hidden>
 
 ## A hook for one renderer
 
