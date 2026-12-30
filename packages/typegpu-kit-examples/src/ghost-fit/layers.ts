@@ -22,7 +22,7 @@ export function createLayers(root: TgpuRoot) {
     },
     {
       low: d.vec3f(-1.3, -0.02, -1.2),
-      size: d.vec3f(3.2, 2.2, 3.2),
+      size: d.vec3f(3.2, 2.2, 3.6),
       sight: 0.025,
       item: d.u32,
       position: (i) => {

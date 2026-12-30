@@ -5,49 +5,9 @@ import { passes, pipelines, quads, text, type Font, type Surface } from '@typegp
 import { hexToRgb, srgbToLinear } from '@typegpu/color';
 import { sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, type TgpuRoot } from 'typegpu';
-import { COLOURS, FABRICS, type FabricName } from './fabrics.ts';
-import type { GarmentName } from './garments.ts';
+import { COLOURS, FABRICS } from './fabrics.ts';
 import { createJolt, type Box } from './jolt.ts';
-
-/** The sizes: how much wider and longer than an M, and what the page says of the fit. */
-export const SIZES = {
-  XS: { girth: 0.85, length: 0.94, note: 'Nobody can breathe in this one.' },
-  S: { girth: 0.93, length: 0.97, note: 'A close fit on nobody.' },
-  M: { girth: 1, length: 1, note: 'Nobody is 178 cm and wears a size M.' },
-  L: { girth: 1.1, length: 1.03, note: 'A little room for nobody.' },
-  XL: { girth: 1.24, length: 1.07, note: 'Nobody likes it loose.' },
-  '3XL': { girth: 1.5, length: 1.14, note: 'Two nobodies would fit.' },
-  '6XL': { girth: 1.9, length: 1.24, note: 'Nobody is lost in here somewhere.' },
-} as const;
-export type SizeName = keyof typeof SIZES;
-
-/** What the page says of each garment. */
-const STORY: Record<GarmentName, { title: string; price: string; tab: string }> = {
-  dress: { title: 'The Circle\nDress', price: 'EUR 420', tab: 'Dress' },
-  hoodie: { title: 'The Day Off\nHoodie', price: 'EUR 240', tab: 'Hoodie' },
-  coat: { title: 'The Long\nCoat', price: 'EUR 890', tab: 'Coat' },
-};
-
-/** What the page says while nobody is up to something. */
-const NEWS = {
-  bare: 'Nobody is getting changed.',
-  held: 'Nobody would like that back.',
-  away: 'Nobody is out for a walk.',
-} as const;
-export type News = keyof typeof NEWS;
-
-export interface Choice {
-  garment: GarmentName;
-  colour: number;
-  size: SizeName;
-  fabric: FabricName;
-}
-export type Tap =
-  | { readonly kind: 'garment'; readonly value: GarmentName }
-  | { readonly kind: 'colour'; readonly value: number }
-  | { readonly kind: 'size'; readonly value: SizeName }
-  | { readonly kind: 'fabric'; readonly value: FabricName }
-  | { readonly kind: 'bag' };
+import { NEWS, SIZES, STORY, type Choice, type News, type Tap } from './stock.ts';
 
 const ink = (hex: string, alpha = 1) => {
   const { x, y, z } = srgbToLinear(hexToRgb(hex));
@@ -76,6 +36,11 @@ const PLATES = 48;
 const LABELS = 40;
 const GLYPHS = 48;
 
+/** The photograph among what is jolted, how near its edge a landing knocks it, and how fast. */
+const [PHOTO, CLOSE, KNOCK] = [PLATES + LABELS, 120, 620];
+/** How much harder than a plain step the one over the edge lands. */
+const HARD = 2;
+
 const keys = <K extends string>(of: Record<K, unknown>) => Object.keys(of) as K[];
 
 export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
@@ -94,7 +59,7 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
   let labels = 0;
   let unit = 1;
   let laid = '';
-  const jolt = createJolt(PLATES + LABELS);
+  const jolt = createJolt(PLATES + LABELS + 1);
   /** Where each label belongs, in pixels, its colour, and how far off it was last drawn. */
   let homes: { x: number; y: number; color: d.v4f; dx: number; dy: number }[] = [];
   let [across, down] = [1, 1];
@@ -238,8 +203,7 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
     mouth: readonly [number, number],
   ) => {
     const box = [x, y, width, 52] as const;
-    // Gulps as a garment goes in
-    const gulp = Math.sin(swell * Math.PI) * 5;
+    const gulp = swell * 13;
     page.button = [((x + mouth[0]) * unit) / across, ((y + mouth[1]) * unit) / down];
     block(x - gulp, y - gulp, width + gulp * 2, 52 + gulp * 2, {
       fill: INK,
@@ -256,11 +220,7 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
 
   const tabs = (choice: Choice, right: number, y: number, gap: number, bag: number) => {
     let x = right;
-    if (bag) {
-      const holds = `Bag ${bag}`;
-      write(holds, x, y, 16, INK, { align: 'right' });
-      x -= widthOf(holds, 16) + gap;
-    }
+    if (bag) x -= widthOf(`Bag ${bag}`, 16) + gap;
     const names = keys(STORY);
     for (let i = names.length - 1; i >= 0; i--) {
       const name = names[i]!;
@@ -274,6 +234,13 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
       tappable(x - 8, y - 14, wide + 14, 44, { kind: 'garment', value: name });
       x -= gap;
     }
+  };
+
+  /** Written after all else, so that nothing else moves up a place as it first shows. */
+  const bagged = (bag: number, right: number, y: number, swell: number) => {
+    if (!bag) return;
+    const em = 16 * (1 + Math.max(0, swell) * 0.35);
+    write(`Bag ${bag}`, right, y - (em - 16) * 0.35, em, INK, { align: 'right' });
   };
 
   const page = {
@@ -337,6 +304,7 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
         const next = controls(choice, m, foot + 58, W - m * 2, 16, false);
         button(m, next + 2, W - m * 2, bare, swell, [W / 2 - m, 3]);
         write(note, m, H - 18, 15, INK, { baseline: 'alphabetic' });
+        bagged(bag, W - m, 29, swell);
       } else {
         unit = Math.min(h / 800, w / 1060);
         const [W, H] = [w / unit, h / unit];
@@ -357,7 +325,8 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
         block(x, 344, column, 1, { fill: RULE });
         const next = controls(choice, x, 366, column, 27, true);
         button(x, next + 4, column, bare, swell, [3, 26]);
-        write(note, x + column / 2, next + 82, 17, INK, { tracking: -0.01, align: 'center' });
+        write(note, x + column / 2, next + 86, 17, INK, { tracking: -0.01, align: 'center' });
+        bagged(bag, right, 36, swell);
       }
       for (let i = labels; i < said.length; i++) {
         words.write(i, '', { em: 1 });
@@ -371,8 +340,18 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
       place();
     },
 
+    /** The photograph as it is now: its edge springs back as someone steps over it. */
+    edges() {
+      const { x, y, z, w } = page.photo;
+      return d.vec4f(x, y, z + jolt.x(PHOTO) / across, w + jolt.y(PHOTO) / down);
+    },
     /** A foot lands at `x`, `y`, in points. */
-    land: jolt.land,
+    land(x: number, y: number) {
+      const over = page.tall ? y - page.photo.w * down : x - page.photo.z * across;
+      const edge = Math.abs(over) < CLOSE * unit;
+      if (edge) jolt.knock(PHOTO, page.tall ? 0 : -KNOCK * unit, page.tall ? -KNOCK * unit : 0);
+      jolt.land(x, y, edge ? HARD : 1);
+    },
     /** The wearer goes by `x`, `y`, in points, at `vx` points a second. */
     pass: jolt.pass,
     /** Moves what was jolted on by `dt` seconds. */

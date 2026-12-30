@@ -11,7 +11,7 @@ import { CLOTH, COLOURS, FABRICS, type FabricName } from './fabrics.ts';
 import { GARMENTS, type GarmentName } from './garments.ts';
 import type { Limbs } from './limbs.ts';
 import { mix, ramp } from './moves.ts';
-import { SIZES, type Choice } from './page.ts';
+import { SIZES, type Choice } from './stock.ts';
 import type { Orders } from './weave.ts';
 
 /** Ticks a garment hangs before it is first seen. */
@@ -110,6 +110,7 @@ export function createWardrobe(
       trim,
       second,
       depths: DEPTHS[piece.name],
+      signed: 1,
       into: d.vec4f(),
     });
   };
@@ -173,7 +174,7 @@ export function createWardrobe(
         orders.eye = into
           ? d.vec3f(mix(x + 0.15, into[0], t * t), up, mix(z + 0.1, into[2], t * t))
           : d.vec3f(x - 0.15 - 6 * t * t, up, z + 0.1);
-        if (into) piece.drawn.look.patch({ into: d.vec4f(...into, ramp(0.1, 1.15, t)) });
+        if (into) piece.drawn.look.patch({ into: d.vec4f(...into, ramp(0.1, 1.05, t)) });
         orders.along = d.vec3f(0, 1, 0);
         orders.reach = 0.001;
       }
@@ -200,6 +201,13 @@ export function createWardrobe(
       const { state, dressing } = chosen();
       return state === 'worn' ? 1 - ramp(0.1, 0.8, dressing) : 0;
     },
+    /** Whether a garment is going into the bag right now. */
+    get swallowing() {
+      return pieces.some(
+        ({ state, age, way: { into, after, takes } }) =>
+          state === 'dropped' && into !== undefined && age > after + takes * 0.5,
+      );
+    },
     /** Whether a garment is being dragged off. */
     get dragging() {
       return pieces.some(({ state, age, way }) => state === 'dropped' && age > way.after);
@@ -212,6 +220,7 @@ export function createWardrobe(
       piece.state = 'dropped';
       piece.age = 0;
       piece.way = way;
+      piece.drawn.look.patch({ signed: 0 });
       vec3.set(piece.where, x, 0, z);
     },
 

@@ -39,6 +39,8 @@ export const Look = d
     weave: d.f32,
     /** The least of the light that is left deep inside it. */
     depths: d.f32,
+    /** Whether the maker's label shows, as it does only while worn. */
+    signed: d.f32,
     /** Where the garment is drawn into, and how much of it has gone. */
     into: d.vec4f,
   })
@@ -207,7 +209,7 @@ const shaded = (vertex: d.Infer<typeof Vertex>, seen: number) => {
     relief = rib * 0.55;
     color *= 0.86 + rib * 0.1;
   }
-  if (part === PART.label && seen > 0.5) color = d.vec3f(signed);
+  if (part === PART.label && seen > 0.5) color = std.mix(color, signed, look.signed);
   const button = std.select(d.f32(0), horn(vertex.uv), part === PART.placket && seen < 0.5);
   color = std.mix(color, look.trim * 0.12 + 0.02, button);
   if (part === PART.pouch && seen < 0.5) {
@@ -303,7 +305,7 @@ const insideOf = (vertex: d.Infer<typeof Vertex>) => {
   return shaded(seen, std.select(d.f32(0), d.f32(1), turned));
 };
 
-/** Makes the drawings of every garment shown, `solid` for depth alone. */
+/** Makes the drawings of every garment shown, `solid` and `casting` for depth and shadow alone. */
 export function createDrapes(root: TgpuRoot) {
   type Hung = ReturnType<typeof hang>;
   const hung: Hung[] = [];
@@ -338,17 +340,17 @@ export function createDrapes(root: TgpuRoot) {
     return { look, group, quads, edges, shown: false, casts: true };
   };
 
-  const faces = (side: 1 | -1, only?: 'depth') =>
+  const faces = (side: 1 | -1, only?: 'depth' | 'shadow') =>
     passes.drawing({
       label: `garment ${side > 0 ? 'outside' : 'inside'}`,
       Vertex,
       at: face(side, only ? 1 : SMOOTH),
       pixelOf: side > 0 ? outsideOf : insideOf,
       primitive: { cullMode: only ? 'none' : side > 0 ? 'back' : 'front' },
-      ...(only && { only }),
+      ...(only && { only: 'depth' }),
       draw(pass) {
         for (const { shown, casts, group, quads } of hung) {
-          if (!shown || (only && !casts)) continue;
+          if (!shown || (only === 'shadow' && !casts)) continue;
           pass.setBindGroup(group);
           pass.draw(only ? 6 : SMOOTH * SMOOTH * 6, quads);
         }
@@ -364,6 +366,7 @@ export function createDrapes(root: TgpuRoot) {
     outside: faces(1),
     inside: faces(-1),
     solid: faces(1, 'depth'),
+    casting: faces(1, 'shadow'),
     hems: passes.drawing({
       label: 'hems',
       Vertex,

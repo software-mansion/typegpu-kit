@@ -105,7 +105,7 @@ function dress(): Pattern {
   });
   const LENGTH = 0.95;
   const DOWN = 68;
-  const girth = (r: number) => 0.74 + TAU * 0.8 * (r / DOWN) * LENGTH;
+  const girth = (r: number) => 0.7 + TAU * 0.8 * (r / DOWN) * LENGTH;
   const skirt = [
     gathered,
     ...range(DOWN, (k) => {

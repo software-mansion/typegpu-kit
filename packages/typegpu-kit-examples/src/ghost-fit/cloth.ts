@@ -26,7 +26,7 @@ const FASTEST = 9;
 /** Metres a second a point catches up with the fitting pose at most. */
 const CATCHING = 6;
 /** How firmly a smoothing hand brings cloth back to its cut. */
-const SMOOTHING = 0.012;
+const SMOOTHING = 0.04;
 /** Metres round the point grabbed that come along. */
 const HANDFUL = 0.075;
 const POINT_MASK = 0x7fff;
@@ -121,7 +121,7 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
         const body = drift(
           at,
           orders.filled,
-          std.sign(cloth.$.rest[i].clear) * (1 - orders.hands),
+          std.sign(cloth.$.rest[i].clear),
           cloth.$.rest[i].clear - 1,
         );
         const deep = lift * orders.filled - body.near;

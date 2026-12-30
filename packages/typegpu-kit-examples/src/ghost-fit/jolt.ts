@@ -36,12 +36,18 @@ export function createJolt(count: number) {
     place(i: number, box?: Box) {
       boxes[i] = box;
     },
-    /** A foot lands at `x`, `y`. */
-    land(x: number, y: number) {
-      each(x, y, FELT, (i, near) => {
-        speed[i * 2 + 1]! -= HOP * near;
+    /** A foot lands at `x`, `y`, `hard` times as hard as in a plain step. */
+    land(x: number, y: number, hard: number) {
+      each(x, y, FELT * Math.sqrt(hard), (i, near) => {
+        speed[i * 2 + 1]! -= HOP * hard * near;
         moving = true;
       });
+    },
+    /** Sends item `i` off at `vx`, `vy` points a second. */
+    knock(i: number, vx: number, vy: number) {
+      speed[i * 2]! += vx;
+      speed[i * 2 + 1]! += vy;
+      moving = true;
     },
     /** The wearer goes by `x`, `y` at `vx` points a second, for `dt` seconds. */
     pass(x: number, y: number, vx: number, dt: number) {

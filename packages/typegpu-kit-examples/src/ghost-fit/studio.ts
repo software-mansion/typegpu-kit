@@ -75,7 +75,7 @@ const beneath = (at: d.v2f) => {
     std.exp(-std.dot(right, right) / 0.009),
   );
   const skirts = std.exp(-std.dot(middle, middle) / 0.1) * std.max(weight.x, weight.y);
-  return (1 - std.dot(soles, weight) * 0.75) * (1 - skirts * 0.5);
+  return (1 - std.dot(soles, weight) * 0.34) * (1 - skirts * 0.2);
 };
 
 /** Where a ray meets the paper roll: the floor, the curve or the wall. */
@@ -117,7 +117,8 @@ export function createStudio(root: TgpuRoot) {
       const near = (1 - std.smoothstep(0, 0.35, at.y)) * std.step(at.z, 3);
       const fade = std.select(studio.$.out * near, d.f32(1), inside);
       if (fade < 0.004) return d.vec4f(studio.$.page, 1);
-      const share = shading.sunShare(shading.pointAt(at, normal)) * beneath(at.xz);
+      const share = shading.sunShare(shading.pointAt(at, normal));
+      const close = beneath(at.xz);
 
       if (inside) {
         // Light pools on the roll behind the wearer and falls off toward its edges
@@ -126,10 +127,10 @@ export function createStudio(root: TgpuRoot) {
         );
         const lit = 0.74 + 0.36 * pool * wall + 0.2 * (1 - wall);
         const shadow = std.mix(paper * 0.42 + 0.2, d.vec3f(1), share);
-        return d.vec4f(paper * lit * shadow, 1);
+        return d.vec4f(paper * lit * shadow * close, 1);
       }
       const shadow = std.mix(d.vec3f(1), d.vec3f(0.66, 0.65, 0.68), (1 - share) * fade);
-      return d.vec4f(studio.$.page * shadow, 1);
+      return d.vec4f(studio.$.page * shadow * std.mix(d.f32(1), close, fade), 1);
     },
   });
 

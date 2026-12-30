@@ -10,7 +10,7 @@ const color = (hex: string) => srgbToLinear(hexToRgb(hex));
 
 export const FABRICS = {
   silk: {
-    hang: { stretch: 0, shear: 4e-6, fold: 1.6e-4, air: 5.5, damping: 0.5, friction: 0.13 },
+    hang: { stretch: 0, shear: 4e-6, fold: 4e-5, air: 5.5, damping: 0.5, friction: 0.13 },
     shine: { thick: 0.0011, sheen: 0.1, satin: 1, through: 0.32, weave: 0.03 },
   },
   cotton: {
@@ -31,7 +31,7 @@ export const FABRICS = {
     readonly hang: d.InferInput<typeof Fabric>;
     readonly shine: Omit<
       d.InferInput<typeof Look>,
-      'outer' | 'inner' | 'trim' | 'second' | 'depths' | 'into'
+      'outer' | 'inner' | 'trim' | 'second' | 'depths' | 'signed' | 'into'
     >;
   }
 >;

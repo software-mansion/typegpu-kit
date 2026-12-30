@@ -9,31 +9,19 @@ import { createBody } from './body.ts';
 import type { createDrapes } from './drape.ts';
 import { GARMENTS, type GarmentName } from './garments.ts';
 import { createLimbs, MAX_TICKS } from './limbs.ts';
-import {
-  groove,
-  idle,
-  lapels,
-  looksDown,
-  mix,
-  putOn,
-  ramp,
-  squeezed,
-  swamped,
-  twirl,
-  vogue,
-} from './moves.ts';
+import { idle, looksDown, mix, putOn, ramp, squeezed, swamped, twirl } from './moves.ts';
 import { nearest } from './reach.ts';
-import type { News, SizeName, Tap } from './page.ts';
+import type { News, SizeName, Tap } from './stock.ts';
 import {
   act,
   createWearer,
   go,
   HOME,
   indignant,
-  smoothing,
   spin,
   thanks,
   tugAt,
+  turns,
   type Act,
   type Pull,
 } from './wearer.ts';
@@ -52,7 +40,7 @@ const STAMINA = 2.4;
 const COUNTER = 0.5;
 /** Where the walk out of the picture ends. */
 const OUT = { x: 0.98, z: 0.68, turn: 0 };
-const OUT_TALL = { x: 0, z: 1.55, turn: 0 };
+const OUT_TALL = { x: 0, z: 1.2, turn: 0 };
 
 export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrapes>, audio: Audio) {
   const limbs = createLimbs(root, SUBSTEPS);
@@ -71,7 +59,7 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
   let sold = false;
   let bag = 0;
   let outside = 0;
-  let swell = 0;
+  let [swell, swelling] = [0, 0];
   /** The size the reader wants, whatever nobody is trying on. */
   let wanted: SizeName = choice.size;
   let flare = 0;
@@ -111,17 +99,16 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
     });
   const gone = () => {
     bag++;
-    swell = 1;
     audio.tick();
   };
   /** The garment worn goes into the bag, the picture stands empty, and nobody puts on another. */
   const buying = (): Act[] => [
-    act(0.45, (goal) => putOn(goal, 0)),
+    act(0.3, (goal, _u, t) => idle(goal, t)),
     {
       seconds: LIES + GOES + BARE,
       // Goes back to the photograph while there is nothing on to be seen in
       play(goal, u, _t, from) {
-        putOn(goal, 0);
+        putOn(goal, 1 - ramp(0, 0.6, u));
         const back = ramp(0.2, 0.8, u);
         goal.x = mix(from.x, HOME.x, back);
         goal.z = mix(from.z, HOME.z, back);
@@ -156,25 +143,11 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
   /** Walks home first, if away. */
   const homeward = () => (wearer.away ? [go(HOME, 1.4, 'back')] : []);
 
-  /** What each garment is for, once it is out of the picture. */
-  const turns: Record<GarmentName, () => Act[]> = {
-    dress: () => [
-      spin(2, 2.9, twirl),
-      act(1.25, (goal, u, t) => vogue(goal, t, ramp(0, 0.45, u))),
-      smoothing,
-    ],
-    hoodie: () => [act(4.2, (goal, _u, t) => groove(goal, t))],
-    coat: () => [
-      spin(1, 1.7, twirl),
-      act(1.7, lapels),
-      act(1.1, (goal, u, t) => vogue(goal, t, ramp(0, 0.45, u))),
-    ],
-  };
   const outing = () => [
     ...homeward(),
     act(1.05, (goal, _u, t) => idle(goal, t * 0.8)),
     go(out(), 1.75, 'strut'),
-    ...turns[choice.garment](),
+    ...turns[choice.garment],
     go(HOME, 1.45, 'back'),
   ];
   const fitting = () => [
@@ -257,12 +230,10 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
     get bag() {
       return bag;
     },
-
-    /** From 1 to 0, how lately a garment went into the bag. */
+    /** How wide the button stands open for a garment going in, about 1 as it does. */
     get swell() {
       return swell;
     },
-
     /** Calls `then` whenever the choice changes by itself. */
     onChange(then: () => void) {
       changed = then;
@@ -380,7 +351,12 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
         chapter++;
       }
 
-      swell = Math.max(0, swell - dt * 3);
+      // On a spring, so that it closes with a wobble
+      for (let k = 0; k < 4; k++) {
+        swelling += ((Number(wardrobe.swallowing) - swell) * 420 - swelling * 17) * (dt / 4);
+        swell += swelling * (dt / 4);
+      }
+      if (Math.abs(swell) + Math.abs(swelling) < 0.002) swell = swelling = 0;
       const leaving = wearer.away || wardrobe.dragging || pull !== undefined;
       outside += (Number(leaving) - outside) * (1 - Math.exp(-dt * 5));
 

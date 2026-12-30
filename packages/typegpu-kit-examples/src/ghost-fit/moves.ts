@@ -105,10 +105,10 @@ export function walk(pose: Pose, done: number, gait: Gait) {
     set(
       out,
       side * (0.035 + lift * 0.035),
-      ANKLE + lift * (0.1 + kick * 0.22),
+      ANKLE + lift * (0.1 + kick * 0.17),
       mix(-half, half, ramp(0, 1, s)),
     );
-    out[2] += lift * ramp(0.25, 0.8, s) * kick * 0.24;
+    out[2] += lift * ramp(0.1, 0.6, s) * kick * 0.36;
     return mix(0.6, -0.25 - kick * 0.35, s);
   };
   pose.pitchL = feet(0, 1, pose.footL);
@@ -153,9 +153,10 @@ export function twirl(pose: Pose, u: number) {
   set(pose.footL, mix(0.12, 0.05, up), ANKLE + up * 0.16, mix(0.1, -0.05, up));
   pose.pitchR = up * 0.6;
   pose.pitchL = up * 0.8;
-  set(pose.handL, 0.4 + up * 0.12, -0.12 + up * 0.32, 0.18);
-  set(pose.handR, -0.38 - up * 0.12, -0.14 + up * 0.26, 0.16);
-  set(pose.elbowL, 0.3, -0.7, -0.7);
+  // One arm curved up over the head, the other before the body
+  set(pose.handL, 0.4 - up * 0.2, -0.12 + up * 0.6, 0.16);
+  set(pose.handR, -0.38 + up * 0.08, -0.14 + up * 0.08, 0.16 + up * 0.14);
+  set(pose.elbowL, 1, -0.7 + up * 0.6, -0.5);
   set(pose.elbowR, -0.3, -0.7, -0.7);
 }
 

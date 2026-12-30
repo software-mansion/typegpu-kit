@@ -23,8 +23,9 @@ import { createDrapes } from './drape.ts';
 import { COLOURS, FABRICS, type FabricName } from './fabrics.ts';
 import { GARMENTS, type GarmentName } from './garments.ts';
 import { MAX_TICKS } from './limbs.ts';
-import { createPage, SIZES, type SizeName } from './page.ts';
+import { createPage } from './page.ts';
 import { createShow, TICK } from './show.ts';
+import { SIZES, type SizeName } from './stock.ts';
 import { createStudio, studio } from './studio.ts';
 
 const SAMPLES = 4;
@@ -63,7 +64,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const prepass = passes.create(root, { depth: screen.early, camera: view });
   prepass.add(drapes.solid);
-  light.shadow.add(drapes.solid);
+  light.shadow.add(drapes.casting);
   const occlusion = ao.create(root, {
     camera: view,
     depth: screen.early,
@@ -206,7 +207,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       show.advance(compute, sim.update(frame.dt), frame.dt, values.fan, page.tall);
       compute.end();
       lights.settings.write({
-        photo: page.photo,
+        photo: page.edges(),
         paper,
         page: PAGE,
         out: show.out,
@@ -215,7 +216,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
       for (const [x, y, z] of show.landed()) page.land(...seenAt(x, y, z));
       const [x, y] = seenAt(show.at.x, 1.2, show.at.z);
-      if (frame.dt > 0 && show.out > 0.5) page.pass(x, y, (x - passing) / frame.dt, frame.dt);
+      if (frame.dt > 0 && show.out > 0.5 && !show.bare)
+        page.pass(x, y, (x - passing) / frame.dt, frame.dt);
       passing = x;
       page.move(frame.dt);
 

@@ -1,6 +1,11 @@
+import { recordingRoot } from '@typegpu/kit/testing';
+import { vec3 } from 'math';
 import { describe, expect, it } from 'vitest';
+import { createAudio } from '../src/ghost-fit/audio.ts';
+import { createDrapes } from '../src/ghost-fit/drape.ts';
 import { GARMENTS, type GarmentName } from '../src/ghost-fit/garments.ts';
 import { createScene } from '../src/ghost-fit/scene.ts';
+import { createShow, TICK } from '../src/ghost-fit/show.ts';
 import { building } from './utils/examples.ts';
 
 describe.each(Object.keys(GARMENTS) as GarmentName[])('the %s', (name) => {
@@ -85,5 +90,48 @@ describe('the shop', () => {
     scene.pointing!.drag!(0.02, 0.5, true);
     expect(values.size).toBe('XS');
     end();
+  });
+});
+
+describe('nobody', () => {
+  const open = () => {
+    const { root } = recordingRoot();
+    const show = createShow(root, createDrapes(root), createAudio());
+    /** Goes on for `seconds`, or until `done`. */
+    const wait = (seconds: number, done = () => false) => {
+      const pass = root.createCommandEncoder().beginComputePass();
+      for (let t = 0; t < seconds && !done(); t += TICK * 2) {
+        show.advance(pass, 2, TICK * 2, 0, false);
+      }
+      pass.end();
+    };
+    wait(0.1);
+    return { show, wait };
+  };
+
+  it('takes the cloth back from a hand that will not let go', () => {
+    const { show, wait } = open();
+    vec3.set(show.ray.origin, 0, 0.9, 7);
+    vec3.set(show.ray.direction, 0, 0, -1);
+    show.hold(0.5);
+    wait(2.2);
+    expect(show.news).toBe('held');
+    wait(0.4);
+    expect(show.news).toBeUndefined();
+  });
+
+  it('is sold one garment at a time, and dresses again', () => {
+    const { show, wait } = open();
+    vec3.set(show.till.origin, 0, 1.35, 7);
+    vec3.set(show.till.direction, 0.1, -0.14, -0.98);
+    show.choose({ kind: 'bag' });
+    show.choose({ kind: 'bag' });
+    wait(2, () => show.bare);
+    expect(show.bare).toBe(true);
+    show.choose({ kind: 'bag' });
+    wait(5, () => !show.bare);
+    expect(show.bare).toBe(false);
+    wait(5);
+    expect(show.bag).toBe(1);
   });
 });

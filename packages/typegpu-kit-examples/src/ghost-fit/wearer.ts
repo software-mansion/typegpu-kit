@@ -6,17 +6,22 @@ import { d } from 'typegpu';
 import {
   curtsy,
   ease,
+  groove,
   huff,
   idle,
+  lapels,
   mix,
   ramp,
   smoothDown,
   stand,
   STRIDE,
+  twirl,
+  vogue,
   walk,
   type Gait,
 } from './moves.ts';
 import type { Pose } from './body.ts';
+import type { GarmentName } from './garments.ts';
 
 const TAU = Math.PI * 2;
 
@@ -63,9 +68,9 @@ export const go = (to: Readonly<Place>, seconds: number, gait: Gait = 'walk'): A
   },
 });
 
-/** Turns `turns` times round while moving as `move` says. */
+/** Turns `times` round while moving as `move` says. */
 export const spin = (
-  turns: number,
+  times: number,
   seconds: number,
   move: (goal: Pose, u: number, t: number) => void,
 ): Act => ({
@@ -80,7 +85,7 @@ export const spin = (
         : u > 1 - third
           ? 1 - ((1 - u) ** 2 * rate) / (2 * third)
           : rate * (u - third / 2);
-    goal.turn = from.turn + turns * TAU * s;
+    goal.turn = from.turn + times * TAU * s;
     move(goal, u, t);
   },
 });
@@ -231,16 +236,18 @@ function heed(goal: Pose, { taken, now, age }: Pull) {
   // The part that is pulled goes with it, the rest leans away
   goal.hips[0] += lean * early * (high ? -0.03 : 0.07);
   goal.hips[2] += Math.max(-0.05, Math.min(0.06, drag[2] * 0.15)) * early;
-  goal.bend[2] += lean * early * (high ? -0.2 : 0.17) * (1 + tugAt(age) * 0.6);
+  // Leans away from a pull, over to the cloth to take hold of it, and away again to tug
+  const reach = ramp(REACH - 0.35, REACH, age);
+  const over = high ? 0 : reach * (1 - Math.min(1, tugAt(age) * 1.4));
+  goal.bend[2] += lean * early * (high ? -0.2 : mix(0.2, -0.24, over)) * (1 + tugAt(age) * 0.6);
   goal.bend[1] += side * seen * 0.5 - side * tugAt(age) * 0.35;
   goal.bend[0] += seen * (high ? 0.02 : 0.2) - tugAt(age) * 0.12;
   goal.nod[1] += side * seen * 0.5;
   goal.nod[0] += seen * 0.35;
-  const reach = ramp(REACH - 0.35, REACH, age);
   const elbow = side > 0 ? goal.elbowL : goal.elbowR;
   // The hand goes out to the cloth stretched between the body and the pointer, and pulls it in
   const root: Vec3 = high ? [...taken] : [side * 0.14, 1.03, taken[2] * 0.5];
-  vec3.lerp(goal.grasp, root, now, 0.45 - tugAt(age) * 0.36);
+  vec3.lerp(goal.grasp, root, now, 0.52 - tugAt(age) * 0.43);
   goal.grasp[1] = Math.max(0.72, goal.grasp[1] - 0.05);
   goal.grasp[2] += 0.06;
   goal.grasping = side * reach;
@@ -256,12 +263,27 @@ function glance(goal: Pose, [x, y]: Readonly<Vec3>) {
   const side = Math.tanh(x / 0.2) * near;
   goal.nod[1] += side * 0.5;
   goal.nod[0] += near * (1.35 - y) * 0.4;
-  goal.bend[1] += side * 0.38;
-  goal.bend[2] -= side * 0.07;
-  goal.hips[0] -= side * 0.035;
+  goal.tilt[1] += side * 0.22;
+  goal.bend[1] += side * 0.46;
+  goal.bend[2] -= side * 0.1;
+  goal.hips[0] -= side * 0.045;
 }
 
 /** What the wearer does once the cloth is let go. */
 export const smoothing = act(1.35, smoothDown);
 export const indignant: readonly Act[] = [smoothing, act(1.5, (goal, _u, t) => huff(goal, t))];
 export const thanks: readonly Act[] = [act(1.5, curtsy)];
+/** What each garment is for, once it is out of the picture. */
+export const turns: Record<GarmentName, readonly Act[]> = {
+  dress: [
+    spin(2, 2.9, twirl),
+    act(1.25, (goal, u, t) => vogue(goal, t, ramp(0, 0.45, u))),
+    smoothing,
+  ],
+  hoodie: [act(4.2, (goal, _u, t) => groove(goal, t))],
+  coat: [
+    spin(1, 1.7, twirl),
+    act(1.7, lapels),
+    act(1.1, (goal, u, t) => vogue(goal, t, ramp(0, 0.45, u))),
+  ],
+};
