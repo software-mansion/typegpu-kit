@@ -84,7 +84,7 @@ export function createStage() {
       // The dialog floats off the wall: a soft shadow down and to the right
       const drop = sdRoundedBox2d(at - d.vec2f(0.24, -0.34), DIALOG.half, DIALOG.corner);
       const shade = std.smoothstep(-0.35, 0.6, drop);
-      let color = ROOM * std.mix(0.42, 1, shade);
+      let color = ROOM * std.mix(0.55, 1, shade);
 
       const top = DIALOG.half.y - DIALOG.bar - at.y;
       const strip = std.smoothstep(soft, -soft, top);

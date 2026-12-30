@@ -9,7 +9,7 @@ import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { roomIn } from './land.ts';
 
 /** Its height in world units, without the hat. */
-export const TALL = 1.62;
+export const TALL = 1.92;
 /** How much larger its head is than a real beaver's. */
 export const HEAD = 1.3;
 /** The box round it in its own units: middle height and half size. */

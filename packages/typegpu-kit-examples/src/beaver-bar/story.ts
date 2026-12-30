@@ -12,9 +12,9 @@ import type { Spray } from './spray.ts';
 
 const UPDATES = 214;
 /** Where it stands: in the river, behind its dam. */
-const HOME = { x: DAM.x, z: DAM.z - 0.42 } as const;
+const HOME = { x: DAM.x, z: DAM.z - 0.5 } as const;
 /** Seconds the finished dam holds when nobody meddles. */
-const HOLDS = 5.2;
+const HOLDS = 4.6;
 /** How many times the usual river must get past the dam to tear it down, and for how long. */
 const TEARS = { flow: 1.75, seconds: 0.4 } as const;
 /** Percent lost before each of these is said. */
@@ -334,11 +334,11 @@ export function createStory({ acting, logs, gauge, spray, signs, hear }: Parts) 
     }
     stage.close = 1;
     yield* build(0, 1.15, ready);
+    stage.rain = 3.2;
     signs.say('wait', 'About 1 second remaining');
     rest('stare');
     yield* wait(1.05);
     for (let slot = 1; slot < SLOTS; slot++) if (!logs.inCourse(slot)) yield* build(slot, 1.25);
-    stage.rain = 2.1;
     yield* pat(3);
     yield* tend();
     yield* burst();
@@ -422,12 +422,14 @@ export function createStory({ acting, logs, gauge, spray, signs, hear }: Parts) 
       stage.button = swing;
       stage.shake *= Math.exp(-dt * 6.5);
 
-      const ease = 1 - Math.exp(-dt * (gauge.percent < stage.percent ? 5 : 11));
-      stage.percent += (gauge.percent - stage.percent) * ease;
+      // Quick to follow the river in, and slow to give up what the lake takes back
+      const dammed = logs.standing > 0;
+      const rate = gauge.percent < stage.percent ? (dammed ? 0.55 : 5) : dammed ? 0.35 : 11;
+      stage.percent += (gauge.percent - stage.percent) * (1 - Math.exp(-dt * rate));
       const whole = stage.lit > 0.5 ? 100 : Math.min(Math.floor(stage.percent), 99);
       signs.say('percent', `${whole}%`);
       best = Math.max(best, stage.percent);
-      if (logs.standing > 0) {
+      if (dammed) {
         const lost = best - stage.percent;
         const said = WAITS.find(([from]) => lost > from);
         if (said) signs.say('wait', said[1]);

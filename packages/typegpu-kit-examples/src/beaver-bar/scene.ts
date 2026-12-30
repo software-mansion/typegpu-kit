@@ -36,12 +36,14 @@ type Vec3 = [number, number, number];
 /** The cloud at home over the source: its place and the size of its rain. */
 const CLOUD = { x: SOURCE.x + 0.12, y: 2.18, z: SOURCE.z + 0.1, rain: 0.32 } as const;
 /** World units of water a second in the middle of the usual rain, and in the spring below it. */
-const RAIN = 1.15;
-const SPRING = 0.35;
+const RAIN = 0.62;
+const SPRING = 0.3;
 /** What that brings in all: a parabola's volume over its disc. */
 const INFLOW = (RAIN + SPRING) * Math.PI * CLOUD.rain ** 2 * 0.5;
 /** How far along the river stands when the scene opens. */
-const OPENS = 1.9;
+const OPENS = 0.9;
+/** Steps run before the first frame, so the river is on its way when the scene opens. */
+const AHEAD = 170;
 const FOV = 0.44;
 
 export interface SceneOptions {
@@ -147,6 +149,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     z: CLOUD.z,
     dark: 0,
   };
+  /** The rain that has had time to reach the dam, over the usual. */
+  let pouring = 1;
   let opened = false;
   let laid = '';
 
@@ -266,8 +270,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const aspect = surface.width / Math.max(surface.height, 1);
     const wide = Math.min(Math.max((aspect - 0.5) / 0.95, 0), 1);
     const { close, shake } = story.stage;
-    const across = (4.9 + wide * 7.9) * (1 - close * 0.17 * wide);
-    const middle = (1 - wide) * 2.9 + wide * close * 1.05;
+    const across = (4.9 + wide * 7.9) * (1 - close * 0.1 * wide);
+    const middle = (1 - wide) * 2.9 + wide * close * 0.5;
     const { goal } = view;
     goal.distance = across / (2 * Math.tan(FOV / 2) * Math.max(aspect, 0.42));
     const trembling = Math.sin(sim.time * 71) * shake;
@@ -299,7 +303,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
     frame(frame: Frame) {
       const dt = Math.min(frame.dt, 0.1) * values.slow;
-      gauge.update(INFLOW * values.rain);
+      pouring += (story.stage.rain - pouring) * clock.ease(dt, 0.9);
+      gauge.update(INFLOW * values.rain * Math.max(pouring, 1));
       story.update(dt);
       const { stage: now } = story;
       const steps = sim.update(dt);
@@ -335,8 +340,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       });
 
       const compute = frame.encoder.beginComputePass();
-      if (!opened) water.reset(compute, OPENS);
-      else if (now.fresh) water.reset(compute, -9);
+      if (!opened) {
+        water.reset(compute, OPENS);
+        for (let k = 0; k < AHEAD; k++) water.step(compute);
+      }
+      if (opened && now.fresh) water.reset(compute, -9);
       opened = true;
       for (let k = 0; k < steps; k++) water.step(compute);
       water.finish(compute);

@@ -11,9 +11,9 @@ type State = 'gone' | 'held' | 'set' | 'pulled' | 'loose';
 
 /** Where each course of the dam lies: height over the bed, radius, length and a slight tilt. */
 const COURSES = [
-  { up: 0.1, radius: 0.118, length: 1.02, yaw: 0.04, roll: 0.015, z: 0.05 },
-  { up: 0.285, radius: 0.1, length: 1.12, yaw: -0.07, roll: -0.035, z: 0.035 },
-  { up: 0.445, radius: 0.086, length: 0.98, yaw: 0.09, roll: 0.045, z: 0.055 },
+  { up: 0.13, radius: 0.155, length: 1.22, yaw: 0.04, roll: 0.015, z: 0.04 },
+  { up: 0.385, radius: 0.13, length: 1.42, yaw: -0.07, roll: -0.035, z: 0.015 },
+  { up: 0.6, radius: 0.108, length: 1.2, yaw: 0.09, roll: 0.05, z: 0.05 },
 ] as const;
 export const SLOTS = COURSES.length;
 const GRAVITY = 7;

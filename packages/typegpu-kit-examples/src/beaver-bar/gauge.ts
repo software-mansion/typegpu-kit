@@ -6,8 +6,10 @@ import type { TgpuRoot } from 'typegpu';
 import { DAM, DEPTH, LENGTH, SOURCE } from './relief.ts';
 import { BINS, type Water } from './water.ts';
 
-/** The share of the cloud's rain that must still pass a place for the river to flow there. */
-const FLOWING = 0.34;
+/** The share of the water coming down from the hills that a place must still pass on to count. */
+const FLOWING = 0.5;
+/** Where the river has gathered all its water. */
+const GATHERED = -1.6;
 /** Percentages at the last bend and at the dam. */
 const BEND = 97;
 const STUCK = 99.4;
@@ -60,7 +62,8 @@ export function createGauge(root: TgpuRoot, water: Water) {
         for (let i = from; i < to; i++) sum += at(i, k);
         return sum / (to - from);
       };
-      const least = rain * FLOWING;
+      const spring = columnAt(GATHERED);
+      const least = Math.max(mean(spring - 6, spring + 6), rain * 0.5) * FLOWING;
       const column = reach(first, last, least, slots);
       const dam = rowAt(DAM.z);
       const mouth = rowAt(DEPTH / 2 - 0.12);

@@ -19,7 +19,7 @@ const BEND = 0.55;
 /** The walled basin below the dam: its left wall. */
 const BASIN = 2.82;
 /** Half the river's width, and how far its bed lies below the banks. */
-const RIVER = { half: 0.2, deep: 0.13 } as const;
+const RIVER = { half: 0.25, deep: 0.17 } as const;
 
 /** The river's middle at `x`, before its last bend. */
 export const courseAt = (x: number) => {
@@ -48,7 +48,7 @@ function fromRiver(x: number, z: number) {
 
 /** The dry bed's height along the river. */
 function bedAt(x: number, z: number) {
-  const falls = mix(1.12, 0.52, ramp(-4.6, -0.6, x));
+  const falls = mix(1.12, 0.5, ramp(-4.6, -0.6, x));
   const plain = mix(0, 0.22, ramp(-1.2, 3.2, x));
   const spill = 0.13 * ramp(DAM.z - 0.02, DEPTH / 2, z) * ramp(BASIN - 0.2, BASIN, x);
   return falls - plain - spill;
@@ -82,8 +82,8 @@ export function groundAt(x: number, z: number): number {
   const beyond = Math.hypot(Math.min(x - BASIN, 0), Math.min(z - DAM.z, 0));
   const apart = wall > 0 ? wall : beyond;
   const crest = ramp(0.27, 0.09, apart + 0.03 * lift);
-  const gap = z > DAM.z - 0.4 && Math.abs(x - DAM.x) < 1.2 ? ramp(0.2, 0.36, out) : 1;
-  const top = 0.88 + 0.045 * lift;
+  const gap = z > DAM.z - 0.4 && Math.abs(x - DAM.x) < 1.2 ? ramp(0.23, 0.38, out) : 1;
+  const top = 0.93 + 0.045 * lift;
   return Math.min(mix(ground, Math.max(ground, top), crest * gap), 2.4);
 }
 

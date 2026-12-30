@@ -94,6 +94,7 @@ export function createLand(
   const flow = water.textures.flow.createView();
   const chart = water.chart.createView();
   const cells = water.cells.buffer.as('readonly');
+  const blocked = water.blocked.buffer.as('readonly');
 
   const across = GRID.x / STRIDE;
   const down = GRID.z / STRIDE;
@@ -117,7 +118,11 @@ export function createLand(
   const cellOf = (at: d.v2f) => {
     'use gpu';
     const c = std.clamp(uvOf(at) * d.vec2f(GRID.x, GRID.z), d.vec2f(), d.vec2f(GRID.x - 1, GRID.z - 1));
-    return d.vec4f(cells.$[d.u32(c.y) * GRID.x + d.u32(c.x)]);
+    const i = d.u32(c.y) * GRID.x + d.u32(c.x);
+    const cell = cells.$[i];
+    // Without the logs, unless water runs over them
+    const under = std.select(blocked.$[i], 0, cell.y > 0.002);
+    return d.vec4f(cell.x - under, cell.yzw);
   };
 
   /** The colour of dry ground, with how shiny it is in w. */
@@ -239,7 +244,7 @@ export function createLand(
     // White water where it is fast, thin or thrown about
     const churn =
       std.smoothstep(1.15, 2.6, speed) * 0.62 +
-      std.smoothstep(0.25, 1.1, std.length(tilt)) * 0.75 +
+      std.smoothstep(0.4, 1.4, std.length(tilt)) * 0.75 +
       std.smoothstep(0.035, 0.004, deep) * std.smoothstep(0.15, 0.7, speed) * 0.55;
     const lace = broad.x * 0.62 + small.x * 0.75 + 0.42;
     const foam = std.smoothstep(0.02, 0.16, churn - (1 - lace) * 0.86) * std.smoothstep(0.002, 0.008, deep);
@@ -372,7 +377,15 @@ export function createLand(
         color = std.mix(color, d.vec3f(0.42, 0.23, 0.11), std.smoothstep(0.1, 0.12, deep));
         color = std.mix(color, d.vec3f(0.58, 0.41, 0.23), std.smoothstep(0.22, 0.235, deep));
         color = std.mix(color, d.vec3f(0.36, 0.19, 0.12), std.smoothstep(0.34, 0.35, deep));
-        color = std.mix(color, d.vec3f(0.3, 0.27, 0.25), std.smoothstep(0.5, 0.52, deep));
+        // Older layers, each a little different, all the way down
+        const age = (deep + perlin2d.sample(along * d.vec2f(0.7, 2)) * 0.09 - 0.44) * 5.5;
+        const older = std.mix(
+          d.vec3f(0.3, 0.2, 0.15),
+          d.vec3f(0.55, 0.4, 0.27),
+          std.fract(std.floor(age) * 0.381) * 0.9,
+        );
+        const seam = std.smoothstep(0.1, 0, std.fract(age));
+        color = std.mix(color, older * (1 - seam * 0.35), std.smoothstep(0.44, 0.45, deep));
         const stone = std.smoothstep(0.3, 0.42, perlin2d.sample(along * d.vec2f(11, 17) + 4));
         color = std.mix(color, d.vec3f(0.5, 0.44, 0.37), stone * std.smoothstep(0.06, 0.12, deep) * 0.6);
         return d.vec4f(color * (1 + grit) * lit, 1);

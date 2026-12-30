@@ -18,8 +18,8 @@ const HEAVIEST = 0.17;
 const DRAG = { deep: 0.55, film: 0.022 };
 /** Below this depth a cell is dry. */
 const DRY = 1e-5;
-/** What a current of speed 1 carries, how fast it digs and drops, and how deep it may dig. */
-const SOIL = { carry: 0.05, dig: 0.5, drop: 1.4, deepest: 0.05 };
+/** What a current of speed 1 carries, how fast it digs and drops, and how far from the old ground. */
+const SOIL = { carry: 0.05, dig: 0.5, drop: 1.4, deepest: 0.05, highest: 0.03 };
 /** Columns and rows measured. */
 export const BINS = { x: 256, z: 72 } as const;
 /** Logs that can stand in the water. */
@@ -189,7 +189,8 @@ export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Arr
       const kept = 1 - std.min(gone / std.max(here.y, 1e-4), 1);
       const at = cellAt(d.f32(gid.x), d.f32(gid.y));
       const water = std.max(here.y + come.x - gone, 0) * std.select(d.f32(1), 0.6, mouth(at));
-      to.$[i] = d.vec4f(here.x, water, here.z * kept + come.y, here.w);
+      const soil = (here.z * kept + come.y) * std.select(d.f32(1), 0.4, mouth(at));
+      to.$[i] = d.vec4f(here.x, water, soil, here.w);
     });
 
     return [
@@ -278,7 +279,8 @@ export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Arr
       ground -= taken;
       soil += taken;
     } else {
-      const down = (soil - able) * std.min(SOIL.drop * STEP, 1);
+      const space = std.max(base.$[i] + SOIL.highest - ground, 0);
+      const down = std.min((soil - able) * std.min(SOIL.drop * STEP, 1), space * 0.1);
       ground += down;
       soil -= down;
     }
@@ -310,6 +312,8 @@ export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Arr
     const i = gid.y * GRID.x + gid.x;
     const here = now.$[i];
     const surface = here.x + here.y;
+    // The logs are drawn as logs, so the ground is shown without them
+    const bare = here.x - blocked.$[i];
 
     let ground = d.vec2f();
     let water = d.vec2f();
@@ -319,8 +323,9 @@ export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Arr
       const step = [d.vec2i(-1, 0), d.vec2i(1, 0), d.vec2i(0, -1), d.vec2i(0, 1)][k];
       const c = std.clamp(column + step.x, 0, GRID.x - 1);
       const r = std.clamp(row + step.y, 0, GRID.z - 1);
-      const there = now.$[indexOf(c, r)];
-      ground += d.vec2f(step) * there.x;
+      const beside = indexOf(c, r);
+      const there = now.$[beside];
+      ground += d.vec2f(step) * (there.x - blocked.$[beside]);
       // A dry neighbour lies level, so the shore doesn't tilt the water
       const level = std.select(surface, there.x + there.y, there.y > 0.0015);
       water += d.vec2f(step) * level;
@@ -344,12 +349,12 @@ export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Arr
     }
 
     const velocity = velocityAt(column, row, here.y);
-    std.textureStore(store.level.$, gid.xy, d.vec4f(here.x, reach, here.w, std.exp(hidden * -0.22)));
+    std.textureStore(store.level.$, gid.xy, d.vec4f(bare, reach, here.w, std.exp(hidden * -0.22)));
     std.textureStore(store.slope.$, gid.xy, d.vec4f(ground, water) / (2 * CELL));
     std.textureStore(
       store.flow.$,
       gid.xy,
-      d.vec4f(velocity, here.z / std.max(here.y, 0.01), base.$[i] - here.x + blocked.$[i]),
+      d.vec4f(velocity, here.z / std.max(here.y, 0.01), base.$[i] - bare),
     );
   });
 
@@ -421,6 +426,7 @@ export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Arr
 
   return {
     cells: cells[0],
+    blocked,
     textures,
     chart,
     edits,

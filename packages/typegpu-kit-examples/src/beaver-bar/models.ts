@@ -94,7 +94,7 @@ export const CLOTH = {
   on: [0.0, 0.2, 0.95] as Vec3,
 };
 /** The Done button's hinge, and half its size. */
-export const DONE = { x: DAM.x, y: 0.14, z: DEPTH / 2 + 0.13, wide: 0.62, tall: 0.215 } as const;
+export const DONE = { x: DAM.x, y: 0.17, z: DEPTH / 2 + 0.13, wide: 0.66, tall: 0.225 } as const;
 /** The red farmhouse in the way of the lake. */
 export const FARM = { x: 1.72, z: 0.62 } as const;
 
