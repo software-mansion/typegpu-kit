@@ -175,7 +175,7 @@ export function createBeads(root: TgpuRoot, { places, look, touch, struck, place
     randf.seed2(d.vec2f(d.f32(i), now));
     const luck = randf.sample();
     // The feet come first, the ears late and the eyes last, a little out of step
-    const queue = home.y * 0.55 + luck * 0.35 + dotsIn.$[i].paint * 0.55;
+    const queue = home.y * 0.55 + luck * 0.35 + dotsIn.$[i].paint * 0.2;
     const homing = bead.state === LOOSE && now > bead.wake;
 
     if (bead.state === PRINTED || homing) {
@@ -455,7 +455,7 @@ export function createBeads(root: TgpuRoot, { places, look, touch, struck, place
 
   return {
     /** Moves the sampled places onto the form, once, after compiling. */
-    bake(pass: TgpuComputePass) {
+    measure(pass: TgpuComputePass) {
       measuring.dispatch(pass);
     },
     /** Reads the touch, prints the dots and lists what is loose, once a frame. */

@@ -52,7 +52,7 @@ const HEAPED = 1.9;
 /** Reach of a stroke through the heap, and its height over the paper, in world units. */
 const PLOUGH = 0.36;
 const DEEP = 0.16;
-/** How far a stroke goes before it rubs, as a part of the picture, so that a tap doesn't. */
+/** How far a stroke goes before it rubs, as a part of the picture's height, so that a tap doesn't. */
 const SLOP = 0.012;
 /** The longest a frame counts for, in seconds, as for the simulation's steps. */
 const LONGEST = 1 / 15;
@@ -90,7 +90,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     pitch: 0.21,
     fov: 0.46,
     pitchRange: [0.04, 1.2],
-    distanceRange: [2.2, 18],
+    distanceRange: [2.2, 40],
   });
   const look = root.createUniform(Look);
   const touch = root.createUniform(Touch);
@@ -128,9 +128,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   await root.compile();
 
   const first = root.createCommandEncoder();
-  const baking = first.beginComputePass();
-  beads.bake(baking);
-  baking.end();
+  const measuring = first.beginComputePass();
+  beads.measure(measuring);
+  measuring.end();
   first.submit();
 
   const sim = clock.fixedStep({ step: STEP });
@@ -201,9 +201,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       stroke = found && (found.form || heaped) ? found.at : 'turn';
       still = { x, y };
     }
-    if (still && Math.hypot(x - still.x, y - still.y) < SLOP) return;
+    if (still && Math.hypot((x - still.x) * (surface.width / surface.height), y - still.y) < SLOP)
+      return;
     still = undefined;
-    if (stroke === 'turn' || !stroke || !found) return;
+    // A tap that no frame has drawn yet goes first
+    if (stroke === 'turn' || !stroke || !found || pending?.kind === SPILL) return;
     const by = found.at.map((v, n) => v - (stroke as Vec)[n]!);
     const pace = Math.min(20, (found.form ? 0.9 : 3) / Math.max(Math.hypot(...by), 1e-3));
     const [dx, , dz] = ray.direction;
@@ -284,7 +286,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     else if (KEPT.some((key) => view.goal[key] !== directing[key])) directed = false;
     if (directed) {
       // A narrow picture has less room beside the form to come closer
-      const closer = (1 - goal.near) * (fitted > 1 ? 0.45 : 1);
+      const closer = (1 - goal.near) * (fitted > 1 ? 0.3 : 1);
       directing.distance = DISTANCE * fitted * (1 - closer);
       directing.pitch = goal.pitch;
       Object.assign(view.goal, directing);

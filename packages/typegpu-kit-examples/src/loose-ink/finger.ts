@@ -133,8 +133,8 @@ const NOSE: Vec = [0, 1.17, 0.92];
 const KEYS = [
   { at: 0, turn: 0, near: 1, x: 0.08, y: 1.06, pitch: 0.21 },
   { at: 1.1, turn: 0.02, near: 1.05, x: 0.06, y: 1.04, pitch: 0.2 },
-  { at: 2.5, turn: 0.1, near: 0.88, x: 0, y: 0.84, pitch: 0.2 },
-  { at: 3.5, turn: 0.12, near: 0.88, x: 0, y: 0.84, pitch: 0.24 },
+  { at: 2.5, turn: 0.1, near: 0.92, x: 0, y: 0.66, pitch: 0.2 },
+  { at: 3.5, turn: 0.12, near: 0.92, x: 0, y: 0.64, pitch: 0.24 },
   { at: 5.6, turn: 0.35, near: 0.98, x: 0.04, y: 1.05, pitch: 0.19 },
   { at: 7.2, turn: 0.86, near: 0.46, x: 0.2, y: 1.3, pitch: 0.16 },
   { at: 8.4, turn: -0.38, near: 0.92, x: 0.14, y: 1.06, pitch: 0.21 },
@@ -143,7 +143,7 @@ const KEYS = [
   { at: SHOW, turn: 0, near: 1, x: 0.08, y: 1.06, pitch: 0.21 },
 ];
 type Pose = Omit<(typeof KEYS)[number], 'at'>;
-const BLINKS = [6.2, 7.9, 11.95];
+const BLINKS = [6.2, 7.4, 11.95];
 /** Seconds the eyes take to shut and open. */
 const BLINK = 0.32;
 
