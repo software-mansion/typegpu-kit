@@ -1,5 +1,6 @@
 // The dam's built face, block on block between the hills it joins, and the crack that runs up it
 
+import { randf } from '@typegpu/noise';
 import { d, std } from 'typegpu';
 import { CORE, floorAt, PERIOD } from './grid.ts';
 import { BLOCKS, builtAt, DAM } from './water.ts';
@@ -8,7 +9,8 @@ export const STONE = d.vec3f(0.42, 0.39, 0.35);
 
 const hash = (x: number) => {
   'use gpu';
-  return std.fract(std.sin(x * 12.9 + 4.1) * 43.7);
+  randf.seed2(d.vec2f(x, 7.7));
+  return randf.sample();
 };
 
 /** How dark a crack is at `x` along the wall on course `row`, as it opens from the water up. */

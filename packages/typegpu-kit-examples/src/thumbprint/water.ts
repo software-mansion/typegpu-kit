@@ -1,7 +1,7 @@
 // The ground cut from the ridges, and the water that runs through it: discharges between
 // neighbouring cells under gravity and bed friction, limited so that no cell gives more than it has
 
-import { perlin2d } from '@typegpu/noise';
+import { perlin2d, randf } from '@typegpu/noise';
 import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import {
   CELLS,
@@ -243,7 +243,8 @@ export function createWater(root: TgpuRoot, print: Print) {
       const p = pointOf(gid.xy);
       const near = nearTo(p, flow.$.stroke, flow.$.dig);
       // The dam breaks block by block, and leaves steps
-      const course = std.fract(std.sin(std.floor(std.distance(p, CORE) * 14) * 12.9) * 43.7);
+      randf.seed2(d.vec2f(std.floor(std.distance(p, CORE) * 14), 7.7));
+      const course = randf.sample();
       const torn =
         nearTo(p, flow.$.breach, flow.$.gap) +
         course * std.smoothstep(0.08, 0.2, flow.$.gap) * 0.22;
