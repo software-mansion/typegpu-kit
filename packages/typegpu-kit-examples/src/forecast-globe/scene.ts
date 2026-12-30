@@ -24,6 +24,8 @@ import { createWidget } from './widget.ts';
 /** Height of the picture the dots are sized for. */
 const HEIGHT = 800;
 const FOV = 0.46;
+/** World units from the eye to what it looks at when it is closest. */
+const NEAREST = 2.15;
 const PITCH = 0.15;
 /** World units the picture must show across and up, and the height of its middle. */
 const FRAME = { width: 2.7, height: 3.06, middle: -0.41 };
@@ -140,7 +142,8 @@ export async function createScene(
   const lastCentre = vec3.create();
   const velocity = vec3.create();
   const toEye = vec3.create();
-  let debt = 0;
+  // It opens in the middle of a shake
+  let debt = 0.42;
   let distance = 8;
 
   /** Turns a world direction into the globe's frame. */
@@ -151,7 +154,8 @@ export async function createScene(
     const aspect = surface.width / surface.height;
     const tall = Math.tan(FOV / 2);
     const far = Math.max(FRAME.height / 2 / tall, FRAME.width / 2 / (tall * aspect)) + 0.6;
-    distance = far * (1 - show.near) + 2.15 * show.near;
+    const nearest = NEAREST * Math.max(1, 1 / aspect);
+    distance = far * (1 - show.near) + nearest * show.near;
     const { yaw, pitch } = show;
     const tilt = PITCH + pitch;
     vec3.set(body.centre[0]! * 0.25, FRAME.middle + Math.max(body.centre[1]!, 0) * 0.6, 0, target);

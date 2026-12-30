@@ -48,7 +48,7 @@ function addDog(build: Builder) {
   build.ball([0.052, 0.058, 0.05], INK, place(0.092, 0.168, 0, 0, 0, -0.4));
   build.cone(0.056, 0.054, 0.024, PAPER, place(0.082, 0.158, 0, 0, 0, -0.7), 14);
 
-  // A square head with a beard, brows and ears that fold over
+  // A square head with a beard and pricked ears
   build.into(PART.dogHead);
   build.ball([0.064, 0.06, 0.062], INK, place(0.02, 0.045, 0));
   build.box([0.075, 0.05, 0.066], INK, place(0.082, 0.024, 0));
@@ -57,14 +57,12 @@ function addDog(build: Builder) {
   for (const s of [-1, 1]) {
     build.ball([0.02, 0.023, 0.014], PAPER, place(0.058, 0.066, s * 0.046), 6);
     build.ball([0.0095, 0.011, 0.007], COAL, place(0.067, 0.064, s * 0.058), 4);
-    // Up, then folded forward at the tip
     build.solid(
-      [[-0.024, 0, 0.012], [0.024, 0, 0.012], [0.024, 0, -0.012], [-0.024, 0, -0.012], [-0.004, 0.05, 0.008], [0.02, 0.05, 0.008], [0.02, 0.05, -0.008], [-0.004, 0.05, -0.008]],
+      [[-0.024, 0, 0.012], [0.024, 0, 0.012], [0.024, 0, -0.012], [-0.024, 0, -0.012], [0.012, 0.062, 0.006], [0.03, 0.056, 0.006], [0.03, 0.056, -0.006], [0.012, 0.062, -0.006]],
       [[0, 1, 5, 4], [2, 3, 7, 6], [1, 2, 6, 5], [3, 0, 4, 7], [4, 5, 6, 7], [3, 2, 1, 0]],
       INK,
       place(-0.008, 0.085, s * 0.036, 0, s * 0.25),
     );
-    build.box([0.04, 0.03, 0.013], INK, place(0.026, 0.122, s * 0.05, 0, s * 0.2, -0.5));
   }
   const stick = { tone: 0.62, line: 0.007 };
   build.cone(0.0125, 0.0105, 0.46, stick, place(0.092, -0.004, -0.23, 0, HALF), 8);

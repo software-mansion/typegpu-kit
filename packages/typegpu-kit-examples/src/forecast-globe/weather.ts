@@ -105,7 +105,7 @@ export const forecasts: readonly Forecast[] = [
   {
     name: 'Heat wave',
     temperature: '41',
-    feels: ['snowman: with us in spirit', 'feels like a sauna, unpaid', 'feels like soup, but dry'],
+    feels: ['rest well, snowman', 'feels like an oven', 'feels like dry soup'],
     ink: 0xb3200f,
     paper: 0xffc487,
     dog: 'shade',

@@ -29,10 +29,12 @@ export function createShow(body: Body, widget: ReturnType<typeof createWidget>, 
   let printed: Forecast = forecasts[0]!;
   const look: Look = { ...forecast.look };
   let take = 1;
-  let round = 0.42;
+  let round = 0;
   let alone = Infinity;
   let sinceChange = 9;
   let pending = false;
+  /** Whether it has calmed, or been held on to for long enough, since the last change. */
+  let ready = true;
   let holding = false;
   const grip = { x: 0, y: 0 };
   const wanted = { x: 0, y: 0 };
@@ -48,6 +50,7 @@ export function createShow(body: Body, widget: ReturnType<typeof createWidget>, 
     take++;
     sinceChange = 0;
     pending = true;
+    ready = false;
   };
   /** Prints it: the inks spread and the widget shows it. */
   const land = () => {
@@ -137,7 +140,8 @@ export function createShow(body: Body, widget: ReturnType<typeof createWidget>, 
     /** Reacts to the step the globe just made. */
     felt(dt: number) {
       sinceChange += dt;
-      if (body.whirl > GIVES && !pending && sinceChange > AGAIN) change();
+      if (body.whirl < GIVES / 2 || (holding && sinceChange > AGAIN)) ready = true;
+      if (body.whirl > GIVES && !pending && ready) change();
       if (pending) {
         const calm = !body.held && (body.landed > 0.6 || !body.lifted);
         if (calm || sinceChange > AGAIN * 0.8) land();
@@ -175,8 +179,7 @@ export function createShow(body: Body, widget: ReturnType<typeof createWidget>, 
     },
   };
   widget.show(forecast, take);
-  body.whirl = 1;
-  sinceChange = AGAIN - 0.25;
+  body.whirl = 0.6;
   return show;
 }
 
