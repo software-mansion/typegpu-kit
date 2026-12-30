@@ -22,7 +22,7 @@ export interface Log {
   readonly parts: LogParts;
   readonly radius: number;
   readonly length: number;
-  /** Its course in the dam. */
+  /** Its course in the dam, or the one it was cut for. */
   slot: number;
   state: State;
   position: Vec3;
@@ -31,8 +31,8 @@ export interface Log {
   yaw: number;
   roll: number;
   spin: number;
-  /** How far it shows, from 0 to 1. */
-  grown: number;
+  /** Where its model was last put, and its turns there. */
+  placed: readonly number[];
 }
 
 export function createLogs(models: Models, water: Water, height: (x: number, z: number) => number) {
@@ -52,7 +52,7 @@ export function createLogs(models: Models, water: Water, height: (x: number, z: 
       yaw: 0,
       roll: 0,
       spin: 0,
-      grown: 1,
+      placed: [],
     };
   });
   const along = (log: Log): Vec3 => {
@@ -72,13 +72,15 @@ export function createLogs(models: Models, water: Water, height: (x: number, z: 
     return [DAM.x, bed + up, DAM.z + z];
   };
 
+  const inCourse = (slot: number) => logs.find((log) => log.state === 'set' && log.slot === slot);
+
   return {
     all: logs,
     bed,
     courseAt,
     along,
     /** The log standing in a course of the dam. */
-    inCourse: (slot: number) => logs.find((log) => log.state === 'set' && log.slot === slot),
+    inCourse,
     get standing() {
       return logs.filter((log) => log.state === 'set').length;
     },
@@ -91,8 +93,10 @@ export function createLogs(models: Models, water: Water, height: (x: number, z: 
     take(slot: number): Log {
       const log =
         logs.find((each) => each.slot === slot && each.state === 'gone') ??
-        logs.find((each) => each.slot === slot && each.state !== 'set')!;
+        logs.find((each) => each.state === 'gone') ??
+        logs.find((each) => each.state === 'loose')!;
       log.state = 'held';
+      log.slot = slot;
       log.yaw = 0;
       log.roll = 0;
       log.spin = 0;
@@ -103,12 +107,11 @@ export function createLogs(models: Models, water: Water, height: (x: number, z: 
       log.roll = roll;
       log.yaw = yaw;
     },
+    /** Lays a log on the lowest course that is free. */
     set(log: Log) {
+      while (log.slot > 0 && !inCourse(log.slot - 1)) log.slot--;
       const { yaw, roll } = COURSES[log.slot]!;
-      log.state = 'set';
-      log.position = courseAt(log.slot);
-      log.yaw = yaw;
-      log.roll = roll;
+      Object.assign(log, { state: 'set', position: courseAt(log.slot), yaw, roll });
     },
     free(log: Log, velocity: Vec3, spin: number) {
       log.state = 'loose';
@@ -124,6 +127,15 @@ export function createLogs(models: Models, water: Water, height: (x: number, z: 
       time += dt;
       for (const log of logs) {
         const { position: p, velocity: v } = log;
+        if (log.state === 'set') {
+          // What lies on a stolen log comes down in its place
+          if (log.slot > 0 && !inCourse(log.slot - 1)) log.slot--;
+          const { yaw, roll } = COURSES[log.slot]!;
+          const ease = Math.min(dt * 16, 1);
+          courseAt(log.slot).forEach((to, k) => (p[k]! += (to - p[k]!) * ease));
+          log.yaw += (yaw - log.yaw) * ease;
+          log.roll += (roll - log.roll) * ease;
+        }
         if (log.state === 'loose') {
           const over = Math.abs(p[2]) < DEPTH / 2 + 0.22 && Math.abs(p[0]) < 5;
           const floor = over ? level(p[0], p[2]) + log.radius * 0.35 : -99;
@@ -144,7 +156,11 @@ export function createLogs(models: Models, water: Water, height: (x: number, z: 
         }
         if (log.state === 'gone') p[1] = -9;
         const jolt = log.state === 'set' ? shake * Math.sin(time * 61 + log.slot * 2) * 0.012 : 0;
-        models.placeLog(log.parts, [p[0], p[1] + jolt, p[2] + jolt * 0.7], turned(log));
+        const at: Vec3 = [p[0], p[1] + jolt, p[2] + jolt * 0.7];
+        const pose = [...at, log.yaw, log.roll];
+        if (pose.every((value, k) => value === log.placed[k])) continue;
+        log.placed = pose;
+        models.placeLog(log.parts, at, turned(log));
       }
 
       water.logs.write(

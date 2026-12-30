@@ -202,8 +202,8 @@ export function createBeaver(root: TgpuRoot, { noise }: { noise: { inject(): Inj
     const jaw = pose.$.face.y;
     const gape =
       ellipsoid(
-        m - d.vec3f(0, -0.088 - jaw * 0.022, 0.178),
-        d.vec3f(0.05 + pose.$.face.w * 0.018, 0.014 + jaw * 0.045, 0.045),
+        m - d.vec3f(0, -0.092 - jaw * 0.05, 0.176),
+        d.vec3f(0.05 + pose.$.face.w * 0.018, 0.014 + jaw * 0.062, 0.05),
       ) * HEAD;
     if (gape < part.away) {
       part.away = gape;
@@ -308,7 +308,7 @@ export function createBeaver(root: TgpuRoot, { noise }: { noise: { inject(): Inj
         std.smoothstep(0.115, 0.2, h.z) * std.smoothstep(0.055, -0.02, h.y) * 0.9,
         inHead,
       );
-      let color = std.mix(COAT[0], COAT[1], std.saturate(0.52 + strand * 1.35));
+      let color = std.mix(COAT[0], COAT[1], std.saturate(0.54 + strand * 1.05));
       color = std.mix(color, BELLY * (0.8 + strand * 0.8), mask);
       color = color * std.mix(1, 0.5, pose.$.look.w * std.smoothstep(0.5, 0.2, p.y));
       // Light leaks through a coat's edge
@@ -376,6 +376,8 @@ export function createBeaver(root: TgpuRoot, { noise }: { noise: { inject(): Inj
         std.clamp(std.dot(from, std.normalize(gaze + d.vec3f(-0.24, 0.3, 0))), -1, 1),
       );
       color = std.mix(d.vec3f(2.4), color, std.smoothstep(0.13, 0.19, glance));
+      // They hold their own under the hat's brim
+      color += color * 0.3;
       gloss = 1;
       power = 300;
       const lid = std.mix(0.9, -1.05, pose.$.face.x);
@@ -444,7 +446,8 @@ export function createBeaver(root: TgpuRoot, { noise }: { noise: { inject(): Inj
         const reach = std.max(std.min(reach3.x, std.min(reach3.y, reach3.z)), 0);
         const origin = start + back * reach;
         const direction = back * -1;
-        const pixel = std.length(std.fwidth(corner.world)) * size * 0.35;
+        // Across the box's own edges the derivative means nothing
+        const pixel = std.min(std.length(std.fwidth(corner.world)) * size * 0.35, 0.008);
 
         let t = d.f32(0);
         let nearest = d.f32(1);

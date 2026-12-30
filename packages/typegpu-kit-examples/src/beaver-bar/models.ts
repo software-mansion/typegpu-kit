@@ -51,7 +51,7 @@ const Model = instances.define('Model', {
       const p = pixel.point.position;
       const tuft = perlin3d.sample(p * 34) * 0.55 + perlin3d.sample(p * 78) * 0.45;
       const under = std.smoothstep(-0.9, 0.7, facing.y);
-      return materials.matte(color * std.max(0.35 + under * 0.65 + tuft * 0.75, 0.1));
+      return materials.matte(color * std.max(0.5 + under * 0.55 + tuft * 0.5, 0.28));
     }
     if (row.stuff === STUFF.cotton) {
       // Tufts stand out of the wool, and it turns blue below
@@ -229,14 +229,14 @@ export function createModels(
     add(
       box,
       STUFF.wall,
-      at(0.42, 1.5, -0.12),
-      [size * 0.2, size * 0.5, size * 0.2],
+      at(0.42, 1.6, -0.12),
+      [size * 0.2, size * 0.75, size * 0.2],
       [0.42, 0.2, 0.14],
       turn,
     );
   };
 
-  house(FARM.x, FARM.z, 0.25, 0.32, [0.62, 0.045, 0.03], [0.17, 0.15, 0.16]);
+  house(FARM.x, FARM.z, 0.34, 0.32, [0.82, 0.76, 0.62], [0.72, 0.035, 0.02]);
   house(0.55, -0.72, 0.17, -0.3, [0.78, 0.7, 0.52], [0.52, 0.13, 0.06]);
   house(1.0, -0.86, 0.15, 0.2, [0.75, 0.55, 0.25], [0.45, 0.12, 0.06]);
   house(0.2, -0.98, 0.16, 0.5, [0.55, 0.62, 0.62], [0.4, 0.1, 0.05]);
@@ -249,7 +249,7 @@ export function createModels(
     const river = Math.abs(z - courseAt(x));
     if (river < 0.4 || (x > 2.4 && z > 0.05) || Math.hypot(x - DAM.x, z) < 0.85) continue;
     if (
-      Math.hypot(x - FARM.x, z - FARM.z) < 0.4 ||
+      Math.hypot(x - FARM.x, z - FARM.z) < 0.5 ||
       (Math.abs(x - 0.6) < 0.8 && Math.abs(z + 0.85) < 0.3)
     )
       continue;
@@ -273,7 +273,7 @@ export function createModels(
   );
   // on a wire that slides along the back of the bar
   const RAIL = -DEPTH / 2 - 0.1;
-  const post = add(rod, STUFF.paint, [0, 0, 0], [0.03, 1, 0.03], [0.62, 0.16, 0.06]);
+  const post = add(rod, STUFF.paint, [0, 0, 0], [0.02, 1, 0.02], [0.8, 0.74, 0.62]);
   const boom = add(
     rod,
     STUFF.paint,
@@ -362,10 +362,10 @@ export function createModels(
           color: [shade, shade * 1.01, shade * 1.05],
         });
       });
-      things.write(post, { position: [x, y / 2 - 0.08, RAIL], scale: [0.03, y - 0.13, 0.03] });
+      things.write(post, { position: [x, y / 2 - 0.08, RAIL], scale: [0.02, y - 0.13, 0.02] });
       things.write(boom, {
         position: [x, y - 0.16, (RAIL + z) / 2],
-        scale: [0.03, z - RAIL, 0.03],
+        scale: [0.02, z - RAIL, 0.02],
       });
     },
 

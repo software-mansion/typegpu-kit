@@ -57,8 +57,8 @@ const lightAt = (world: d.v3f, normal: d.v3f) => {
   );
 };
 
-/** How far the tray's gauge is filled, in world units along x, and how much taller the dialog is. */
-const Panel = d.struct({ filled: d.f32, taller: d.f32 });
+/** Where the tray's gauge starts along x, how far it is filled, and how much taller the dialog is. */
+const Panel = d.struct({ start: d.f32, share: d.f32, taller: d.f32 });
 
 export function createStage(root: TgpuRoot) {
   const panel = root.createUniform(Panel);
@@ -160,13 +160,14 @@ export function createStage(root: TgpuRoot) {
       let color = d.vec3f(0.88, 0.85, 0.78) * light + mirror + glint;
 
       // The gauge let into its front, filled as far as the river runs
-      const at = corner.world.xy - d.vec2f((FRONT.from + FRONT.to) / 2, -0.03);
-      const long = (FRONT.to - FRONT.from) / 2;
+      const at = corner.world.xy - d.vec2f((panel.$.start + FRONT.to) / 2, -0.03);
+      const long = (FRONT.to - panel.$.start) / 2;
+      const filled = panel.$.start + long * 2 * panel.$.share;
       const groove = std.length(d.vec2f(std.max(std.abs(at.x) - long, 0), at.y)) - 0.052;
       const soft = std.fwidth(groove) * 0.7;
       const front = std.smoothstep(0.6, 0.9, normal.z);
       const hollow = d.vec3f(0.36, 0.33, 0.28) * light * std.smoothstep(0.075, -0.05, at.y);
-      const head = std.length(d.vec2f(std.max(corner.world.x - panel.$.filled, 0), at.y)) - 0.052;
+      const head = std.length(d.vec2f(std.max(corner.world.x - filled, 0), at.y)) - 0.052;
       const shine = std.smoothstep(0.02, 0, std.abs(at.y - 0.022));
       const fill = d.vec3f(0.0, 0.2, 0.95) * (0.55 + light * 0.6) + shine * 0.45;
       const inside = std.mix(hollow, fill, std.smoothstep(soft, -soft, head));

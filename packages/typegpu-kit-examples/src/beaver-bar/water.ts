@@ -34,7 +34,7 @@ export const Edits = d.struct({
   dig: d.vec4f,
   /** Radius of the spade and metres it takes a step. */
   spade: d.vec2f,
-  /** A push down on the water: middle x and z, radius and metres. */
+  /** A slap on the water, as a height it presses with: middle x and z, radius and metres. */
   push: d.vec4f,
   /** Shares a step takes: ground back to where it was, water into thin air. */
   heal: d.f32,
@@ -93,9 +93,20 @@ export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Arr
     flow: textures.flow.createView(d.textureStorage2d('rgba16float', 'write-only')),
   };
 
+  /** How hard a slap presses on a cell, as metres of water. */
+  const pressed = (column: number, row: number) => {
+    'use gpu';
+    const push = edits.$.push;
+    if (push.w === 0) {
+      return d.f32(0);
+    }
+    const off = std.length(cellAt(d.f32(column), d.f32(row)) - push.xy) / push.z;
+    return push.w * std.exp(-off * off * 2.5);
+  };
+
   const substep = (from: (typeof cells)[number], to: (typeof cells)[number]) => {
     /** What leaves towards a neighbour: driven by the slope of the surface, slowed by the bed. */
-    const pipe = (column: number, row: number, here: d.v4f, before: number) => {
+    const pipe = (column: number, row: number, here: d.v4f, before: number, press: number) => {
       'use gpu';
       if (!open(column, row)) {
         return d.f32(0);
@@ -104,7 +115,8 @@ export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Arr
       const surface = here.x + here.y;
       const beyond = there.x + there.y;
       const deep = std.clamp(std.max(surface, beyond) - std.max(here.x, there.x), 0, HEAVIEST);
-      const driven = before + ((DT * GRAVITY) / CELL) * deep * (surface - beyond);
+      const driven =
+        before + ((DT * GRAVITY) / CELL) * deep * (surface + press - beyond - pressed(column, row));
       return std.max(driven, 0) / (1 + DT * (DRAG.deep + DRAG.film / (deep + 0.002)));
     };
 
@@ -125,11 +137,12 @@ export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Arr
       const column = d.i32(gid.x);
       const row = d.i32(gid.y);
       const before = d.vec4f(flux.$[i]);
+      const press = pressed(column, row);
       const out = d.vec4f(
-        pipe(column - 1, row, here, before.x),
-        pipe(column + 1, row, here, before.y),
-        pipe(column, row - 1, here, before.z),
-        pipe(column, row + 1, here, before.w),
+        pipe(column - 1, row, here, before.x, press),
+        pipe(column + 1, row, here, before.y, press),
+        pipe(column, row - 1, here, before.z, press),
+        pipe(column, row + 1, here, before.w, press),
       );
       // No cell gives more than it holds
       const total = (out.x + out.y + out.z + out.w) * (DT / CELL);
@@ -247,12 +260,6 @@ export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Arr
       const off = std.length(at - rain.xy) / std.max(rain.z, 1e-3);
       water += rain.w * STEP * std.saturate(1 - off * off);
     }
-    const push = edits.$.push;
-    const off = std.length(at - push.xy) / std.max(push.z, 1e-3);
-    // A ring as high as the middle is deep, so a slap moves water and makes none
-    const ring = std.exp(-off * off * 2.5) * (1 - off * off * 2.5);
-    water = std.max(water - std.min(push.w * ring, water * 0.7), 0);
-
     // The spade throws what it takes up beside the trench
     const stroke = edits.$.dig.zw - edits.$.dig.xy;
     const t = std.saturate(
@@ -403,9 +410,9 @@ export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Arr
     const at = cellAt(d.f32(gid.x), d.f32(gid.y));
     const off = std.abs(at.y - courseAt(at.x)) / 0.2;
     const filled = at.x < start.$ && off < 1;
-    const water = std.select(d.f32(0), 0.075 * (1 - off * off), filled);
+    const water = std.select(d.f32(0), 0.115 * (1 - off * off), filled);
     now.$[i] = d.vec4f(base.$[i], water, 0, std.select(d.f32(0), 1, water > 0.002));
-    flux.$[i] = d.vec4f(0, water * 1.4, 0, 0);
+    flux.$[i] = d.vec4f(0, water * 2.1, 0, 0);
     blocked.$[i] = 0;
   });
 

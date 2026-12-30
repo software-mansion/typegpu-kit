@@ -400,11 +400,14 @@ export function createLand(
           const under = corner.levels.y - world.y;
           const wave = perlin2d.sample(d.vec2f(along.x * 3 + time.$ * 0.7, along.y * 7)) * 0.5;
           const facing = std.saturate(std.dot(corner.normal, point.view));
-          const body = std.mix(
-            d.vec3f(0.02, 0.42, 0.98),
-            d.vec3f(0, 0.09, 0.52),
-            std.saturate(under * 3.4 + wave * 0.3),
+          // Green where the sun still gets in, blue below, with shafts of it slanting down
+          const shaft = perlin2d.sample(
+            d.vec2f((along.x + under * 0.6) * 9 + time.$ * 0.5, time.$ * 0.25),
           );
+          const dim = std.saturate(under * 2.6 + wave * 0.25);
+          const body =
+            std.mix(d.vec3f(0.03, 0.44, 0.62), d.vec3f(0, 0.13, 0.5), dim) *
+            (1 + std.saturate(shaft * 1.6) * (1 - dim) * 0.7);
           const skin = std.smoothstep(0.016, 0.004, under);
           const mirror =
             roomIn(std.reflect(point.view * -1, corner.normal)) *

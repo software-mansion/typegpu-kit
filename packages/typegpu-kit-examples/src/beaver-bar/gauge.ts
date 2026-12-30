@@ -7,8 +7,9 @@ import { BINS, type Water } from './water.ts';
 
 /** The share of the water coming down from the hills that a place must still pass on to count. */
 const FLOWING = 0.16;
-/** Behind a dam, the river ends where the water stands deeper than its banks. */
+/** A river ends where its water stands deeper than its banks, unless the lake passes it on. */
 const LAKE = 0.27;
+const PASSED = 0.3;
 /** Where the river has gathered all its water. */
 const GATHERED = -1.6;
 /** Percentages at the last bend and at the dam. */
@@ -55,7 +56,7 @@ export function createGauge(root: TgpuRoot, water: Water) {
     },
 
     /** Takes the newest reading, where `rain` is the water the usual cloud gives a second. */
-    update(rain: number, dammed: boolean) {
+    update(rain: number) {
       const slots = reading.latest;
       if (!slots) return;
       const at = (i: number, k = 0) => slots[i * 4 + k] ?? 0;
@@ -66,11 +67,11 @@ export function createGauge(root: TgpuRoot, water: Water) {
       };
       const spring = columnAt(GATHERED);
       const least = Math.max(mean(spring - 6, spring + 6), rain * 0.5) * FLOWING;
-      const deepest = dammed ? LAKE : 9;
-      const column = reach(first, last, least, deepest, slots);
       const dam = rowAt(DAM.z);
       const mouth = rowAt(DEPTH / 2 - 0.12);
       this.through = mean(dam + 5, dam + 9) / rain;
+      const deepest = this.through > PASSED ? 9 : LAKE;
+      const column = reach(first, last, least, deepest, slots);
       this.out = mean(mouth - 3, mouth) / rain;
       this.lake = Math.max(at(dam - 8, 2), at(dam - 7, 2));
 

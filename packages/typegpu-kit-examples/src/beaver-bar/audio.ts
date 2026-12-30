@@ -4,11 +4,13 @@ type Sound = 'slam' | 'pat' | 'burst' | 'giggle' | 'creak' | 'done' | 'land';
 
 /** Seconds of noise that loop. */
 const LOOP = 2;
+const LOUD = 0.5;
 
 export function createAudio() {
   let context: AudioContext | undefined;
   let master: GainNode | undefined;
   let noise: AudioBuffer | undefined;
+  let muted = false;
   let river: { gain: GainNode; filter: BiquadFilterNode } | undefined;
 
   const wake = () => {
@@ -22,7 +24,7 @@ export function createAudio() {
     limiter.threshold.value = -14;
     limiter.ratio.value = 12;
     master = context.createGain();
-    master.gain.value = 0.5;
+    master.gain.value = muted ? 0 : LOUD;
     master.connect(limiter).connect(context.destination);
 
     noise = context.createBuffer(1, context.sampleRate * LOOP, context.sampleRate);
@@ -135,8 +137,9 @@ export function createAudio() {
         0.2,
       );
     },
-    hush() {
-      if (context) river?.gain.gain.setTargetAtTime(0, context.currentTime, 0.05);
+    mute(on: boolean) {
+      muted = on;
+      if (context) master?.gain.setTargetAtTime(on ? 0 : LOUD, context.currentTime, 0.03);
     },
     close() {
       void context?.close();
@@ -146,3 +149,5 @@ export function createAudio() {
     },
   };
 }
+
+export type Audio = ReturnType<typeof createAudio>;

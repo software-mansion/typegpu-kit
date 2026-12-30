@@ -73,7 +73,14 @@ export const POSES = {
     tailPitch: -0.2,
   },
   /** Straight at you, with nothing on its face. */
-  stare: { ...both(0.27, 0.46, 0.27), smile: 0, lids: 0.3, headPitch: -0.12, tailPitch: 0.1 },
+  stare: {
+    ...both(0.27, 0.46, 0.27),
+    smile: 0,
+    lids: 0.2,
+    headPitch: -0.16,
+    tailPitch: 0.1,
+    hat: 0.012,
+  },
   smug: {
     ...both(0.2, 0.42, 0.2),
     smile: 1,

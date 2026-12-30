@@ -15,9 +15,11 @@ const HOME = { x: DAM.x, z: DAM.z - 0.5 } as const;
 /** Where it drops in, on the bank. */
 const BANK = 1.05;
 /** The percentage at which it drops in, and the one it has been waiting for. */
-const CUE = { enter: 76, dam: 96.6 } as const;
+const CUE = { enter: 80, dam: 96.6 } as const;
+/** Seconds without headway before the ground heals and the rain comes home. */
+const STALLS = 4;
 /** The dam gives once the lake stands this far over its bed, and after so many seconds anyway. */
-const HOLDS = { lake: 0.46, least: 1, most: 2.2 } as const;
+const HOLDS = { lake: 0.46, least: 0.5, most: 1.5 } as const;
 /** How many times the usual river must get past the dam to tear it down, and for how long. */
 const TEARS = { flow: 1.75, seconds: 0.4 } as const;
 
@@ -157,8 +159,8 @@ export function createStory(parts: Parts) {
   function* enter() {
     const x = HOME.x + BANK;
     const ground = height(x, HOME.z);
-    let y = ground + 3.4;
-    let fast = 2;
+    let y = ground + 3;
+    let fast = 5;
     at(x, y, HOME.z);
     rest('hoist', { crouch: -0.04, lids: -0.05 });
     acting.soak(0);
@@ -166,7 +168,7 @@ export function createStory(parts: Parts) {
     held = logs.take(0);
     while (y > ground) {
       const dt = yield* coroutines.nextFrame();
-      fast += 13 * dt;
+      fast += 16 * dt;
       y = Math.max(y - fast * dt, ground);
       at(x, y, HOME.z);
     }
@@ -174,11 +176,10 @@ export function createStory(parts: Parts) {
     hear('land');
     spray.splash([x, ground + 0.05, HOME.z + 0.2], [0, 0.9, 0.3], 1.1, 0.015, 1);
     rest('hoist', { crouch: 0.2, headPitch: 0.12, lids: 0.7 }, 1.6);
-    yield* coroutines.seconds(0.13);
+    yield* coroutines.seconds(0.12);
     rest('hoist', { lids: 0.35, smile: 0 });
-    yield* coroutines.seconds(0.3);
-    walking = 5.5;
-    yield* coroutines.seconds(0.72, (t) => {
+    walking = 7;
+    yield* coroutines.seconds(0.5, (t) => {
       const to = x - BANK * t;
       at(to, Math.max(height(to, HOME.z), logs.bed), HOME.z);
       goal.yaw = -0.5 * Math.sin(Math.PI * t);
@@ -191,7 +192,7 @@ export function createStory(parts: Parts) {
 
   function* burst() {
     report.free();
-    stage.close = 0.1;
+    stage.close = 0.6;
     stage.shake = 1.5;
     stage.rain = 1;
     hear('burst');
@@ -201,8 +202,9 @@ export function createStory(parts: Parts) {
     const boat = logs.inCourse(1) ?? logs.inCourse(0) ?? logs.inCourse(2) ?? logs.take(1);
     for (const log of logs.all) {
       if (log !== boat && log.state === 'set') {
-        const way = log.slot === 2 ? -1 : 1;
-        logs.free(log, [way * 2.1, 3.2 + log.slot * 0.4, 0.7], way * -5);
+        // The top one high to the left, the lowest hard and flat to the right
+        const top = log.slot === 2;
+        logs.free(log, top ? [-1.5, 4.3, 0.3] : [3.1, 1.9, 0.9], top ? 7 : -3);
       }
     }
     boat.state = 'held';
@@ -225,7 +227,7 @@ export function createStory(parts: Parts) {
     let past = false;
     let spurt = 0.1;
     let side = 1;
-    while (y > -5.5) {
+    while (y > -4.2) {
       const dt = yield* coroutines.nextFrame();
       tickled = false;
       time += dt;
@@ -245,12 +247,13 @@ export function createStory(parts: Parts) {
         const level = Math.max(gauge.levelAt(z), logs.bed - 0.1) + 0.06;
         up += ((level - y) * 95 - up * 9) * dt;
         y += up * dt;
-        if (z > DONE.z - 0.42 && stage.lit === 0) {
-          // It takes Done in, and so may you
-          stage.lit = 1;
-          stage.hold = 0.12;
+        // Done lights up just before the log is on it, and is read before it falls
+        if (z > DONE.z - 0.72) stage.lit = 1;
+        if (z > DONE.z - 0.42 && turnTo === 0) {
+          stage.hold = 0.16;
           stage.tempo = 0.62;
           stage.shake = 0.8;
+          stage.close = 0;
           turnTo = 1.75;
           report.done();
           hear('done');
@@ -266,7 +269,7 @@ export function createStory(parts: Parts) {
       }
       const rock = Math.sin(time * 9) * 0.07;
       const bow = Math.sin(time * 6.1) * 0.12;
-      logs.hold(boat, [DAM.x + bow * 0.3, y, z + 0.12], 0, Math.PI / 2 + bow);
+      logs.hold(boat, [DAM.x + bow * 0.3, y, z + 0.12], 0, Math.PI / 2 + 0.5 + bow);
       at(DAM.x + bow * 0.3, y + boat.radius - 0.2, z - 0.1);
       goal.roll = rock;
       goal.pitch = past ? Math.min((z - lip) * 0.5, 0.5) : -0.08;
@@ -277,12 +280,27 @@ export function createStory(parts: Parts) {
     Object.assign(goal, { roll: 0, pitch: 0, yaw: 0 });
   }
 
+  /** Waits for the river to come so far, and helps it when someone led it astray. */
+  function* arrives(percent: number, each?: () => Generator<coroutines.Wait, void, number>) {
+    let best = 0;
+    let stalled = 0;
+    while (gauge.percent < percent) {
+      const dt = yield* coroutines.nextFrame();
+      stalled = gauge.percent > best ? 0 : stalled + dt;
+      best = Math.max(best, gauge.percent);
+      stage.heal = stalled > STALLS ? 0.03 : 0;
+      if (each) yield* each();
+    }
+    stage.heal = 0;
+  }
+
   /** Puts right what is missing, a little quicker each time, once it has seen who did it. */
-  function* repair(slot: number) {
+  function* repair() {
     rest('glare', {}, 0.55);
     if (yield* wait(0.25 + 0.75 * patience)) return;
     patience = Math.max(patience * 0.72, 0.16);
-    yield* build(slot, 1 + (1 - patience) * 0.9);
+    const slot = empty();
+    if (slot !== undefined) yield* build(slot, 1 + (1 - patience) * 0.9);
     yield* wait(0.2);
   }
 
@@ -297,10 +315,9 @@ export function createStory(parts: Parts) {
     let stood = 0;
     let settled = false;
     for (;;) {
-      const slot = empty();
-      if (slot !== undefined) {
+      if (empty() !== undefined) {
         // It can't mend what the flood already runs through
-        const work = scheduler.start(repair(slot));
+        const work = scheduler.start(repair());
         while (!work.done) {
           const dt = yield* coroutines.nextFrame();
           torn = gauge.through > TEARS.flow || gauge.out > TEARS.flow ? torn + dt : 0;
@@ -329,10 +346,11 @@ export function createStory(parts: Parts) {
         // The dam groans, and it knows
         hear('creak');
         rest('brace', {}, 1);
-        stage.close = 0.16;
-        for (let left = 1.1; left > 0;) {
+        stage.close = 0.7;
+        report.hush();
+        for (let left = 0.95; left > 0;) {
           left -= yield* coroutines.nextFrame();
-          logs.tremble(1 - left / 1.1);
+          logs.tremble(1 - left / 0.95);
           if (empty() !== undefined) break;
           if (left < 0.4) rest('shock', {}, 1);
         }
@@ -345,19 +363,17 @@ export function createStory(parts: Parts) {
   function* round() {
     report.begin();
     stage.close = 0;
-    yield* coroutines.when(() => report.percent > CUE.enter);
+    yield* arrives(CUE.enter);
     yield* enter();
 
     stage.close = 0.2;
     let ready = true;
-    while (gauge.percent < CUE.dam) {
-      yield* coroutines.nextFrame();
-      if (tickled) {
-        yield* giggle();
-        ready = false;
-        rest('smug');
-      }
-    }
+    yield* arrives(CUE.dam, function* () {
+      if (!tickled) return;
+      yield* giggle();
+      ready = false;
+      rest('smug');
+    });
     // In for the face it makes, and out again for what it did
     stage.close = 1;
     yield* build(0, 1.25, ready);
@@ -365,8 +381,10 @@ export function createStory(parts: Parts) {
     stage.rain = 3.3;
     yield* coroutines.seconds(0.16);
     rest('stare', {}, 0.8);
-    yield* wait(1.15);
-    stage.close = 0.12;
+    yield* wait(0.95);
+    stage.close = 0;
+    yield* wait(0.32);
+    report.regret();
     for (let slot = 1; slot < SLOTS; slot++) {
       if (logs.inCourse(slot)) continue;
       yield* build(slot, 1.6);
@@ -378,12 +396,12 @@ export function createStory(parts: Parts) {
 
     report.restart();
     stage.close = 0;
-    yield* coroutines.seconds(0.9);
+    yield* coroutines.seconds(0.25);
     logs.clear();
     // The landscape heals and dries while nobody is on it
     turnTo = 0;
-    yield* coroutines.seconds(0.9, (t) => {
-      stage.heal = 0.06 + t * 0.12;
+    yield* coroutines.seconds(0.75, (t) => {
+      stage.heal = 0.07 + t * 0.14;
       stage.dry = 0.03 + t * 0.2;
       stage.lit = 1 - t;
       stage.rain = 0;

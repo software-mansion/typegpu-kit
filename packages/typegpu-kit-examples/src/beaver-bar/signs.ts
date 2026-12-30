@@ -62,7 +62,7 @@ export function createSigns(root: TgpuRoot, sans: Font) {
       case 'title':
         return {
           at: [left, top - 1.02, z],
-          em: tall ? 0.52 : 0.46,
+          em: tall ? 0.385 : 0.5,
           align: 'left',
           color: INK,
           tracking: -0.02,
