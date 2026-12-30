@@ -27,7 +27,7 @@ const lit = tgpu.fn(
   d.vec3f,
 )((albedo, far) => {
   'use gpu';
-  return std.mix(albedo * (outdoors.$.sky * 0.62 + outdoors.$.sun), outdoors.$.haze, far);
+  return std.mix(albedo * (outdoors.$.sky * 0.5 + outdoors.$.sun), outdoors.$.haze, far);
 });
 
 /** Lays `color` over `under` where `distance` is negative. */
@@ -70,7 +70,7 @@ const blocks = tgpu.fn(
   const local = d.vec2f((at - cell - 0.5) * wide, p.y);
   // `roof` above 0 gives every house a gable
   const top = tall + roof * (0.5 - std.abs(local.x) / wide) * wide;
-  const wall = std.max(local.y - top, std.abs(local.x) - wide * 0.48);
+  const wall = std.max(local.y - top, std.abs(local.x) - wide * 0.5);
   let color = lit(paint * (0.72 + tone * 0.5), far);
   const grid = d.vec2f(0.052, 0.066);
   const pane = std.floor(d.vec2f(local.x + 9 * grid.x, local.y) / grid);
@@ -79,6 +79,7 @@ const blocks = tgpu.fn(
   const on = std.step(randf.sample(), outdoors.$.night * 0.55);
   const warm = std.mix(d.vec3f(1.1, 0.62, 0.22), d.vec3f(0.95, 0.85, 0.6), randf.sample());
   const glass = std.step(std.max(inside.x * 1.05, inside.y), 0.29) * std.step(0.03, tall - local.y);
+  color = std.mix(color, color * 0.62, glass * (1 - far));
   color = std.mix(color, warm * (1 - far * 0.6), glass * on);
   return over(under, color, wall);
 });
@@ -146,7 +147,7 @@ export const landAt = (under: d.v3f, p: d.v2f, mark: number, city: number) => {
     }
     case 1: {
       // Towers, one with a stepped crown and a mast
-      color = blocks(color, p, d.vec3f(0.34, 0.33, 0.38), d.vec4f(0.2, 0.2, 1, 5), 0.45, 0);
+      color = blocks(color, p, d.vec3f(0.34, 0.33, 0.38), d.vec4f(0.2, 0.15, 0.66, 5), 0.45, 0);
       const x = std.abs(q.x);
       let tower = std.max(x - 0.17, p.y - 0.78);
       tower = std.min(tower, std.max(x - 0.125, p.y - 0.94));
@@ -300,11 +301,11 @@ export const landAt = (under: d.v3f, p: d.v2f, mark: number, city: number) => {
     }
     case 6: {
       // The Himalaya, brick houses, and a stupa with its flags
-      const back = 0.3 + ridge(p.x, 0.63, 1.05);
+      const back = 0.22 + ridge(p.x, 0.63, 0.74);
       const snow = std.mix(
         d.vec3f(0.2, 0.22, 0.3),
         d.vec3f(0.95, 0.96, 1),
-        std.smoothstep(0.32, 0.5, p.y + std.sin(p.x * 23) * 0.04),
+        std.smoothstep(0.26, 0.42, p.y + std.sin(p.x * 23) * 0.04),
       );
       color = over(color, lit(snow, 0.32), p.y - back);
       color = over(color, lit(d.vec3f(0.1, 0.19, 0.1), 0.4), p.y - 0.2 - ridge(p.x, 0.9, 0.2));

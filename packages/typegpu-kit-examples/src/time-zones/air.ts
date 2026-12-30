@@ -2,18 +2,19 @@
 // the tables' coordinates. `tables.ts` integrates it
 
 import { d, std, tgpu } from 'typegpu';
+import { DEGREE } from './palette.ts';
 
 /** The ground's and the air's outer radius. */
 export const GROUND = 6360;
 export const TOP = 6460;
 /** The height every colleague looks out from. */
-export const EYE = 0.25;
+export const HEIGHT = 0.25;
 /** The longest ray inside the air that starts on the ground. */
 const REACH = Math.sqrt(TOP * TOP - GROUND * GROUND);
-const DEGREE = Math.PI / 180;
 
 /** Scattering and absorption per kilometre at the ground, for red, green and blue. */
 export const RAYLEIGH = d.vec3f(5.802e-3, 13.558e-3, 33.1e-3);
+/** Of haze, with the absorption of Hillaire's published code. */
 export const MIE = { scatter: 3.996e-3, absorb: 0.44e-3, forward: 0.8 };
 const OZONE = d.vec3f(0.65e-3, 1.881e-3, 0.085e-3);
 

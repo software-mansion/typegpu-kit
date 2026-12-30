@@ -17,15 +17,13 @@ import { createActing, type Role } from './acting.ts';
 import { CAST, clockFace, doing, joins, localHour } from './cast.ts';
 import { createLabels } from './labels.ts';
 import { createPage, SLOTS } from './page.ts';
-import { createShow } from './show.ts';
+import { DONE, INK, PAPER } from './palette.ts';
+import { createShow, MISSING, type Aim } from './show.ts';
 import { stageOf, type Stage } from './stage.ts';
 import { seasonOf, sunOver } from './sun.ts';
 import { createTables } from './tables.ts';
 import { COUNT, createWindows, Panes } from './window.ts';
 
-const PAPER = [0.957, 0.937, 0.894, 1] as const;
-const INK = [0.114, 0.106, 0.137] as const;
-const DONE = [0.07, 0.6, 0.42] as const;
 const NOTES = [
   '',
   '',
@@ -78,15 +76,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       trim: linear(trim),
     })),
   });
-  const { page, calendar, button, pointer } = createPage(root, tables);
+  const { page, calendar, button, letters, pointer } = createPage(root, tables);
   const labels = createLabels(root, options.font);
 
   const screen = targets.create(root, surface, { flat: { format: 'rgba8unorm', sampled: true } });
-  const wall = passes.create(root, { color: screen.flat, clearColor: PAPER });
+  const wall = passes.create(root, { color: screen.flat, clearColor: [...PAPER, 1] });
   wall.add(windows, calendar, button);
   const smooth = post.fxaa(root, { format: surface.format, source: screen.flat });
   const words = passes.create(root, { color: surface });
-  words.add(labels.drawing, pointer);
+  words.add(letters, labels.drawing, pointer);
   await root.compile();
 
   const places = CAST.map(({ place: [north, east] }) => d.vec2f(north, east));
@@ -101,12 +99,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       let least = Infinity;
       for (let hour = 0; hour < 24; hour += 1 / 12) {
         const sun = sunOver(places[i]!, hour, sunny);
-        const cost = Math.abs(sun.x - 1.1) + Math.max(0, Math.abs(turnTo(sun.y, faces)) - 40);
+        const cost = Math.abs(sun.x - 2.6) + Math.max(0, Math.abs(turnTo(sun.y, faces)) - 50);
         if (cost < least) [best, least] = [hour, cost];
       }
       return best;
     });
-  const show = createShow(golden());
+  const show = createShow(COUNT);
+  show.prefer(golden());
 
   /** The quarters of the day each colleague can join, as bits. */
   const freeOf = (i: number) => {
@@ -126,7 +125,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const snoring = new Float32Array(COUNT);
   const bounce = clock.spring({ stiffness: 260, damping: 15, value: 1 });
   let counted = -1;
-  let stage: Stage = stageOf(surface.width, surface.height);
+  let sized = [surface.width, surface.height] as const;
+  let stage: Stage = stageOf(...sized);
 
   const settings: Settings<typeof values> = {
     values,
@@ -146,7 +146,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         season = seasonOf(values.day);
         sunny = d.vec2f(season.declination, season.ahead);
         open = CAST.map((_, i) => freeOf(i));
-        show.golden = golden();
+        show.prefer(golden());
       }
     },
     actions: { 'make it an email': () => show.send() },
@@ -163,7 +163,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const py = y * surface.height;
       if (inside(stage.button, px, py, 8 * stage.scale)) return show.send();
       if (inside(stage.bar, px, py, 16 * stage.scale)) {
-        return show.seek(((px - stage.bar.x) / stage.bar.width) * 24, true);
+        return show.seek(((px - stage.bar.x) / stage.bar.width) * 24);
       }
       const hit = stage.panes.findIndex((pane) => inside(pane, px, py, 0));
       if (hit >= 0) show.poke(hit);
@@ -176,24 +176,57 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         from = px;
         show.hold();
       }
-      if (onBar) show.seek(((px - stage.bar.x) / stage.bar.width) * 24, false);
+      if (onBar) show.seek(((px - stage.bar.x) / stage.bar.width) * 24);
       else show.nudge(((px - from) / stage.bar.width) * 24);
       from = px;
     },
     end: () => show.release(),
   };
 
-  /** Where the loop's own pointer is: on the playhead, or on the button. */
-  const pointerAt = () => {
+  /** What the loop's pointer went to last, and how far it still has to go. */
+  let aimed: Aim = 'playhead';
+  let short: readonly [x: number, y: number] = [0, 0];
+  let grip = 0;
+  const targetOf = (aim: Aim): readonly [x: number, y: number] => {
     const { bar, button: box } = stage;
-    const start = [bar.x + (bar.width * show.hour) / 24, bar.y + bar.height * 0.62] as const;
-    const to = [box.x + box.width * 0.72, box.y + box.height * 0.5] as const;
-    const t = show.travel;
+    if (aim === 'button') return [box.x + box.width * 0.72, box.y + box.height * 0.5];
+    if (aim === 'playhead')
+      return [bar.x + (bar.width * show.hour) / 24, bar.y + bar.height * 0.62];
+    const { x, y, width, height, side, unit } = stage.panes[MISSING]!;
+    return [x + width / 2 + side * unit, y + height * 0.56];
+  };
+  /** Moves the loop's own pointer by `dt` seconds. */
+  const pointerAfter = (dt: number) => {
+    const { aim } = show;
+    const [x, y] = targetOf(aim);
+    if (aim !== aimed) {
+      const [wasX, wasY] = targetOf(aimed);
+      short = [short[0] + wasX - x, short[1] + wasY - y];
+      aimed = aim;
+    }
+    const left = Math.exp(-dt * 7);
+    short = [short[0] * left, short[1] * left];
+    grip += (show.tapping - grip) * clock.ease(dt, 25);
+    return d.vec4f(x + short[0], y + short[1], show.ghost, grip);
+  };
+
+  /** Where a letter is on its arc from the button to a colleague. */
+  const letterAt = (i: number) => {
+    const way = show.letterOf(i);
+    if (way < 0) return d.vec4f();
+    const { button: box, scale } = stage;
+    const { x, y, width, height, side, unit } = stage.panes[i]!;
+    const start = [box.x + box.width / 2, box.y + box.height / 2] as const;
+    const to = [x + width / 2 + side * unit * 0.4, y + height * 0.5] as const;
+    const t = Math.min(1, way) ** 1.4;
+    const lift = Math.sin(t * Math.PI) * 90 * scale;
+    // It swells as it lands, and is gone
+    const size = Math.min(1, way * 6) * (way < 1 ? 1 + t * 0.5 : Math.max(0, 1.25 - way) * 6);
     return d.vec4f(
       start[0] + (to[0] - start[0]) * t,
-      start[1] + (to[1] - start[1]) * t,
-      show.ghost,
-      Math.max(show.pressed, 1 - Math.min(1, t * 4)),
+      start[1] + (to[1] - start[1]) * t - lift,
+      size * (stage.wide ? 19 : 13) * scale,
+      Math.sin(t * Math.PI * 2 + i) * 0.35,
     );
   };
 
@@ -204,7 +237,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     frame(frame: Frame) {
       const { width, height } = surface;
       const { dt } = frame;
-      stage = stageOf(width, height);
+      if (width !== sized[0] || height !== sized[1]) {
+        sized = [width, height];
+        stage = stageOf(width, height);
+      }
       seconds.write(frame.time);
       show.update(dt, values.pace);
 
@@ -216,7 +252,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         // Nobody changes plans while the skies are on their way
         const [, planned, saying] = doing(who, localHour(who, show.hour, values.day));
         const mailed = show.mailed(i);
-        const act = show.actOf(i, planned);
+        const act = show.actOf(i, planned, who.relieved[0]);
         const sun = sunOver(places[i]!, hour, sunny);
         const free = mailed || joins(planned);
         if (free) count++;
@@ -228,7 +264,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         snoring[i]! += ((act === 'asleep' ? 1 : 0) - snoring[i]!) * soft;
         return {
           time: clockFace(local),
-          says: mailed ? (planned === 'dog' ? 'good dog' : 'will reply later') : saying,
+          says: mailed
+            ? who.relieved[1]
+            : show.poked(i)
+              ? joins(planned)
+                ? 'hey!'
+                : 'no.'
+              : saying,
           joins: joined[i]!,
           hour,
           sun: d.vec2f(sun.x, turnTo(sun.y, who.faces)),
@@ -259,10 +301,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         scale: stage.scale,
         pressed: show.pressed,
         done: show.done,
-        pointer: pointerAt(),
+        pointer: pointerAfter(dt),
+        letters: CAST.map((_, i) => letterAt(i)),
         rows: each.map(({ hour }, i) => ({
           place: places[i]!,
-          hour: hour === 24 ? 24 : ((hour % 24) + 24) % 24,
+          hour,
           free: open[i]!,
         })),
       });
@@ -279,8 +322,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         title: happy ? 'This could have been an email' : 'Find a time that works for everyone',
         count: String(count),
         note: happy
-          ? 'Everyone answers at their own golden hour.'
-          : `${clockFace(hour)} UTC works for ${count}. ${NOTES[count]}`,
+          ? stage.wide
+            ? 'Everyone replies at their own golden hour.'
+            : 'Everyone replies later.'
+          : `${clockFace(hour)} UTC${stage.wide ? ` works for ${count}` : ''}. ${NOTES[count]}`,
         button: happy ? 'Sent' : 'Make it an email',
         clock: happy ? '' : clockFace(hour),
         each,

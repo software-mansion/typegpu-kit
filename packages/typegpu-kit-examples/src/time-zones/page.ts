@@ -5,13 +5,15 @@ import { linearToSrgb } from '@typegpu/color';
 import { passes, tone, type Scope } from '@typegpu/kit';
 import { sdLine, sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, tgpu } from 'typegpu';
+import { DONE, INK, PAPER, YES } from './palette.ts';
 import { sunOver } from './sun.ts';
 import type { Tables } from './tables.ts';
 import { COUNT, exposureOf } from './window.ts';
 
-export const INK = d.vec3f(0.114, 0.106, 0.137);
-const YES = d.vec3f(1, 0.77, 0.19);
-const DONE = d.vec3f(0.07, 0.6, 0.42);
+const ink = d.vec3f(...INK);
+const paper = d.vec3f(...PAPER);
+const yes = d.vec3f(...YES);
+const done = d.vec3f(...DONE);
 /** Slots a day is divided in, for time zones a quarter of an hour apart. */
 export const SLOTS = 96;
 
@@ -36,6 +38,8 @@ export const Page = d.struct({
   /** The idle loop's own pointer: its tip in pixels, how far it shows, and its press. */
   pointer: d.vec4f,
   rows: d.arrayOf(Row, COUNT),
+  /** Each letter's middle in pixels, its half width, which is 0 while it is away, and its turn. */
+  letters: d.arrayOf(d.vec4f, COUNT),
 });
 
 export function createPage(root: Scope, tables: Tables) {
@@ -123,10 +127,10 @@ export function createPage(root: Scope, tables: Tables) {
       const knob = std.length(at - d.vec2f(first.x, -bar.w - reach)) - 7.5 * scale;
       const core = std.min(std.min(string - 1.6 * scale, bead), knob);
       const halo = std.saturate(0.5 - (core - 2 * scale));
-      color = std.mix(color, d.vec3f(0.957, 0.937, 0.894), halo);
+      color = std.mix(color, paper, halo);
       alpha = std.max(alpha, halo * std.saturate(0.5 - band));
       const solid = std.saturate(0.5 - core);
-      color = std.mix(color, std.mix(INK, DONE, page.$.done), solid);
+      color = std.mix(color, std.mix(ink, done, page.$.done), solid);
       alpha = std.max(alpha, solid);
       return d.vec4f(tone.dither(color, position.xy, d.f32(1)) * alpha, alpha);
     },
@@ -148,10 +152,10 @@ export function createPage(root: Scope, tables: Tables) {
       const sunk = page.$.pressed * 4 * page.$.scale;
       const base = sdRoundedBox2d(at - d.vec2f(0, 4 * page.$.scale), box.zw, box.w);
       const top = sdRoundedBox2d(at - d.vec2f(0, sunk), box.zw, box.w);
-      const face = std.mix(YES, DONE, page.$.done);
+      const face = std.mix(yes, done, page.$.done);
       const cover = std.saturate(0.5 - top);
       const alpha = std.max(cover, std.saturate(0.5 - base));
-      return d.vec4f(std.mix(INK, face, cover) * alpha, alpha);
+      return d.vec4f(std.mix(ink, face, cover) * alpha, alpha);
     },
   });
 
@@ -183,9 +187,45 @@ export function createPage(root: Scope, tables: Tables) {
       const shape = std.min(head, tail) * scale;
       const alpha = std.saturate(0.5 - (shape - 1.6 * scale)) * page.$.pointer.z;
       const fill = std.saturate(0.5 - shape);
-      return d.vec4f(std.mix(d.vec3f(1), INK, fill) * alpha, alpha);
+      return d.vec4f(std.mix(d.vec3f(1), ink, fill) * alpha, alpha);
     },
   });
 
-  return { page, calendar, button, pointer };
+  const Sheet = d.struct({ position: d.vec4f, at: d.vec2f, half: d.f32 });
+  /** The email on its way to all nine. */
+  const letters = passes.drawing({
+    label: 'letters',
+    Vertex: Sheet,
+    draw: (pass) => pass.draw(4, COUNT),
+    primitive: { topology: 'triangle-strip' },
+    interpolate: { half: 'flat' },
+    blend,
+    at: (vertexIndex, instanceIndex) => {
+      'use gpu';
+      const letter = page.$.letters[instanceIndex];
+      const corner = d.vec2f(d.f32(vertexIndex & 1), d.f32(vertexIndex >>> 1)) * 2 - 1;
+      const at = corner * letter.z * d.vec2f(1.2, 0.95);
+      const c = std.cos(letter.w);
+      const s = std.sin(letter.w);
+      const uv =
+        (letter.xy + d.vec2f(at.x * c - at.y * s, at.x * s + at.y * c)) / passes.viewport.$.size;
+      return Sheet({ position: d.vec4f(uv.x * 2 - 1, 1 - uv.y * 2, 0, 1), at, half: letter.z });
+    },
+    pixelOf: ({ at, half }) => {
+      'use gpu';
+      const p = at / half;
+      const fine = 1 / half;
+      const sheet = sdRoundedBox2d(p, d.vec2f(1, 0.68), 0.12);
+      // The flap folds to a point under the middle
+      const flap = std.abs(p.y + 0.62 - (1 - std.abs(p.x)) * 0.72) * 0.81 - 0.045;
+      const seal = std.length(p - d.vec2f(0, 0.12)) - 0.2;
+      let color = std.mix(d.vec3f(1), ink, std.saturate(0.5 - flap / fine));
+      color = std.mix(color, done, std.saturate(0.5 - seal / fine));
+      color = std.mix(color, ink, std.saturate(0.5 - (std.abs(sheet) - 0.05) / fine));
+      const alpha = std.saturate(0.5 - (sheet - 0.05) / fine);
+      return d.vec4f(color * alpha, alpha);
+    },
+  });
+
+  return { page, calendar, button, letters, pointer };
 }

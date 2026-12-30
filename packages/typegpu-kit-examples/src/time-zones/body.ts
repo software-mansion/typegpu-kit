@@ -52,11 +52,13 @@ export const OF = {
   ear: 10,
   dark: 11,
   hat: 12,
+  cap: 13,
+  brim: 14,
 } as const;
 
 /** The head's radius, and where the lamp's bulb hangs. */
 export const HEAD = 0.54;
-export const LAMP = d.vec3f(1.02, 0.98, -0.1);
+export const LAMP = d.vec3f(1.12, 0.86, -0.1);
 /** The keyboard's middle and half size. */
 export const KEYS = { middle: d.vec3f(0, 0.05, 0.42), half: d.vec3f(0.62, 0.045, 0.2) };
 /** The back and front edges of the desk. */
@@ -99,7 +101,12 @@ const hairOf = (p: d.v3f) => {
     case 0: {
       // Long, down both sides
       const side = d.vec3f(std.abs(p.x), p.yz);
-      const lock = sdCapsule(side, d.vec3f(0.5, 0.1, -0.12), d.vec3f(0.56, -0.62, -0.05), 0.16);
+      const lock = sdCapsule(
+        side,
+        d.vec3f(0.5, 0.1, -0.12),
+        d.vec3f(0.56, -0.62 + 0.45 * who.$.leftElbow.w, -0.05),
+        0.16,
+      );
       return opSmoothUnion(cap, lock, 0.12);
     }
     case 1: {
@@ -140,7 +147,12 @@ const hairOf = (p: d.v3f) => {
     case 6: {
       // Two plaits
       const side = d.vec3f(std.abs(p.x), p.yz);
-      const plait = sdCapsule(side, d.vec3f(0.52, -0.05, -0.05), d.vec3f(0.62, -0.7, 0.08), 0.105);
+      const plait = sdCapsule(
+        side,
+        d.vec3f(0.52, -0.05, -0.05),
+        d.vec3f(0.62, -0.7 + 0.4 * who.$.leftElbow.w, 0.08),
+        0.105,
+      );
       return opSmoothUnion(cap, plait - 0.018 * std.sin(p.y * 38), 0.05);
     }
     case 7: {
@@ -191,8 +203,8 @@ const headOf = (p: d.v3f) => {
       0.1,
     );
     const ball = sdSphere(c - d.vec3f(0.8, 0.38, 0), 0.145);
-    near = nearer(near, d.vec2f(cloth + gone, OF.trim));
-    near = nearer(near, d.vec2f(std.min(band, ball) + gone, OF.mug));
+    near = nearer(near, d.vec2f(cloth + gone, OF.cap));
+    near = nearer(near, d.vec2f(std.min(band, ball) + gone, OF.brim));
   }
   const hat = who.$.rightElbow.w;
   if (hat > 0.02) {
@@ -255,11 +267,11 @@ export const field = (point: d.v3f) => {
   // The lamp stands on the side the window's view is
   const foot = sdCapsule(point, d.vec3f(1.3, 0.02, -0.25), d.vec3f(1.3, 0.05, -0.25), 0.17);
   const stem = std.min(
-    sdCapsule(point, d.vec3f(1.3, 0, -0.25), d.vec3f(1.38, 0.75, -0.25), 0.03),
-    sdCapsule(point, d.vec3f(1.38, 0.75, -0.25), d.vec3f(1.06, 1.2, -0.12), 0.03),
+    sdCapsule(point, d.vec3f(1.3, 0, -0.25), d.vec3f(1.42, 0.66, -0.25), 0.028),
+    sdCapsule(point, d.vec3f(1.42, 0.66, -0.25), d.vec3f(1.17, 1.06, -0.12), 0.028),
   );
   const tilted = turned(point - (LAMP - d.vec3f(0, 0.03, 0)), d.vec4f(0, 0, -0.17, 0.985));
-  const shade = std.max(cone(tilted, 0.31, 0.42), 0.1 - std.length(tilted - d.vec3f(0, -0.02, 0)));
+  const shade = std.max(cone(tilted, 0.25, 0.32), 0.1 - std.length(tilted - d.vec3f(0, -0.02, 0)));
   near = nearer(near, d.vec2f(std.min(foot, stem), OF.metal));
   near = nearer(near, d.vec2f(shade, OF.shade));
 

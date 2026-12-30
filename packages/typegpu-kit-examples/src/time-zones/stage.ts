@@ -53,7 +53,7 @@ export function stageOf(width: number, height: number): Stage {
   const gap = s(wide ? 10 : 6);
   const across = (width - margin - left - gap * 2) / 3;
   const down = (bar.y - s(wide ? 30 : 34) - top - gap * 2) / 3;
-  const plate = s(wide ? 27 : 30);
+  const plate = s(wide ? 32 : 36);
   // The person fits the pane whichever way it is short
   const unit = Math.min(down / VIEW.tall, across / 2.05);
   const lean = Math.min(0.62, (across / unit / 2) * 0.27);
@@ -88,6 +88,6 @@ export function stageOf(width: number, height: number): Stage {
     button: { x: margin, y: margin + s(70), width: s(168), height: s(36) },
     title: { x: margin, y: margin, em: s(25), wrap: s(235) },
     count: { x: width - margin - s(108), y: margin + s(72), em: s(98) },
-    note: { x: margin + s(178), y: margin + s(82), em: s(11.5), wrap: s(110) },
+    note: { x: margin + s(178), y: margin + s(82), em: s(12), wrap: s(80) },
   };
 }

@@ -1,29 +1,60 @@
-// The meeting's hour: dragged by hand, or swept through a day by itself, which ends with the only
-// answer that works for everyone. Reads no GPU
+// The meeting's hour: dragged by hand, or by the idle loop, which sweeps the day, comes back to the
+// best hour there is, tries to wake the one who is missing, and gives up. Reads no GPU
 
 import type { Act } from './cast.ts';
 
-/** Seconds of the idle loop: the sweep, the press of the button, and when the skies come back. */
-const LOOP = { sweep: 6.1, press: 6.45, send: 6.7, back: 10.3, end: 11 };
-/** The hours the sweep runs between, inside one day so the playhead never jumps. */
-const DAY = { from: 0.4, to: 23.6 };
+/** Seconds into the idle loop when each thing happens. */
+const LOOP = {
+  swept: 4.5,
+  best: 5.5,
+  reach: 5.85,
+  tap: 6.4,
+  leave: 7.1,
+  press: 7.75,
+  send: 7.95,
+  back: 11.8,
+  end: 12.6,
+};
+/** The hours the sweep runs between, and the one that works for eight. */
+const DAY = { from: 0.4, to: 23.4, best: 12.1 };
+/** The colleague asleep at that hour. */
+export const MISSING = 0;
 /** Seconds after a touch until the idle loop goes on, and how long a letter keeps by hand. */
 const REST = 3.5;
-const KEEP = 5;
+const KEEP = 6;
+/** Seconds the skies take to part, and to meet again. */
+const PART = { away: 1.9, back: 0.75 };
+/** Where between the shared hour and their own a colleague's letter lands. */
+const LANDS = 0.53;
 
+const between = (x: number) => Math.min(1, Math.max(0, x));
 const smooth = (t: number) => {
-  const x = Math.min(1, Math.max(0, t));
+  const x = between(t);
   return x * x * x * (x * (x * 6 - 15) + 10);
 };
+const wrap = (hour: number) => ((hour % 24) + 24) % 24;
 
 /** The sweep's hour at a share of its time: pushed along in three strokes, as a hand would. */
 const sweepAt = (share: number) => {
-  const x = Math.min(1, Math.max(0, share));
+  const x = between(share);
   return DAY.from + (DAY.to - DAY.from) * (x - Math.sin(x * Math.PI * 6) * 0.034);
 };
 
-export function createShow(golden: number[]) {
-  let hour = sweepAt(0);
+/** The hour the idle loop wants at `clock` seconds. */
+const plannedAt = (clock: number) => {
+  if (clock < LOOP.swept) return sweepAt(clock / LOOP.swept);
+  const back = smooth((clock - LOOP.swept) / (LOOP.best - LOOP.swept));
+  return DAY.to + (DAY.best - DAY.to) * back;
+};
+
+/** What the loop's own pointer goes to. */
+export type Aim = 'playhead' | 'missing' | 'button';
+
+export type Show = ReturnType<typeof createShow>;
+
+/** Runs the hour for `count` colleagues. */
+export function createShow(count: number) {
+  let hour = DAY.from;
   let wanted = hour;
   let clock = 0;
   let held = false;
@@ -33,24 +64,47 @@ export function createShow(golden: number[]) {
   let sent = -1;
   /** 0 with one hour for all, 1 with one each. */
   let apart = 0;
+  let leaving = false;
   let pressed = 0;
-  const pokes = new Float32Array(golden.length);
-
-  /** How far the loop's pointer shows, and how far it has gone from the playhead to the button. */
+  /** How far the loop's pointer shows. */
   let ghost = 1;
-  let travel = 0;
+  /** Each colleague's own hour, and seconds left of being poked. */
+  let own: readonly number[] = Array.from({ length: count }, () => 12);
+  const pokes = new Float32Array(count);
 
   const touch = () => {
     rest = REST;
     sent = -1;
   };
+  /** How far a colleague is on the way to their own hour. They leave one after another. */
+  const wayOf = (i: number) => apart * 1.5 - (i / count) * 0.5;
 
-  /** How far one colleague has gone to their own hour. They leave one after another. */
-  const shareOf = (i: number) => smooth(apart * 1.5 - (i / golden.length) * 0.5);
+  /** One frame of the idle loop. Returns whether the button is down and the letter is out. */
+  const play = (dt: number) => {
+    const before = clock;
+    clock += dt;
+    if (clock >= LOOP.end) clock -= LOOP.end;
+    if (before < LOOP.tap && clock >= LOOP.tap) pokes[MISSING] = 1.15;
+    const letter = clock > LOOP.send && clock < LOOP.back;
+    // With everyone at their own hour, the shared one goes back to the start unseen
+    if (clock > LOOP.back || (letter && apart === 1)) hour = DAY.from;
+    else hour += (plannedAt(clock) - hour) * (1 - Math.exp(-dt * 18));
+    wanted = hour;
+    return { down: clock > LOOP.press && clock < LOOP.send, letter };
+  };
+
+  /** One frame under a hand, or resting after one. */
+  const follow = (dt: number) => {
+    hour += (wanted - hour) * (1 - Math.exp(-dt * 16));
+    const turns = hour - wrap(hour);
+    hour -= turns;
+    wanted -= turns;
+    if (sent < 0) return { down: false, letter: false };
+    sent += dt;
+    return { down: sent < 0.22, letter: sent > 0.15 && rest > PART.back };
+  };
 
   return {
-    golden,
-
     hold() {
       held = true;
       wanted = hour;
@@ -60,11 +114,10 @@ export function createShow(golden: number[]) {
       held = false;
       rest = REST;
     },
-    /** Sets the hour, at once or by letting the playhead slide there. */
-    seek(to: number, slide: boolean) {
+    /** Slides the hour to `to`, on the same day. */
+    seek(to: number) {
       touch();
-      wanted = Math.min(24, Math.max(0, to));
-      if (!slide) hour += (wanted - hour) * 0.6;
+      wanted = Math.min(23.98, Math.max(0, to));
     },
     /** Moves the hour, round the clock and past midnight. */
     nudge(by: number) {
@@ -73,7 +126,6 @@ export function createShow(golden: number[]) {
     },
     /** Makes it an email. */
     send() {
-      touch();
       sent = 0;
       rest = KEEP;
     },
@@ -81,9 +133,13 @@ export function createShow(golden: number[]) {
       pokes[i] = 1.5;
       rest = Math.max(rest, REST);
     },
+    /** Sets the hour each colleague would choose. */
+    prefer(hours: readonly number[]) {
+      own = hours;
+    },
 
     get hour() {
-      return ((hour % 24) + 24) % 24;
+      return wrap(hour);
     },
     get pressed() {
       return pressed;
@@ -91,57 +147,49 @@ export function createShow(golden: number[]) {
     get ghost() {
       return ghost;
     },
-    get travel() {
-      return smooth(travel);
+    get aim(): Aim {
+      if (clock > LOOP.reach && clock < LOOP.leave) return 'missing';
+      return clock >= LOOP.leave && clock < LOOP.back ? 'button' : 'playhead';
+    },
+    /** 1 as the loop's pointer taps, or holds the playhead. */
+    get tapping() {
+      return clock < LOOP.reach || Math.abs(clock - LOOP.tap) < 0.1 || pressed > 0.5 ? 1 : 0;
     },
     get done() {
       return smooth(apart * 1.4 - 0.4);
     },
-    hourOf(this: { golden: number[] }, i: number) {
-      const now = ((hour % 24) + 24) % 24;
-      return now + (this.golden[i]! - now) * shareOf(i);
+    /** A colleague's hour, from 0 to 24. */
+    hourOf: (i: number) => wrap(hour) + (own[i]! - wrap(hour)) * smooth(wayOf(i)),
+    mailed: (i: number) => wayOf(i) > LANDS,
+    poked: (i: number) => pokes[i]! > 0,
+    /** How far a colleague's letter has flown, from 0 to 1, or -1 while none is on its way. */
+    letterOf(i: number) {
+      const way = wayOf(i) / LANDS;
+      return leaving && way > 0 && way < 1.25 ? way : -1;
     },
-    mailed: (i: number) => shareOf(i) > 0.55,
-    /** What someone is seen doing, given their plan. */
-    actOf(i: number, planned: Act): Act {
-      if (pokes[i]! > 0) return planned === 'asleep' ? 'yawn' : planned === 'dog' ? 'dog' : 'party';
-      if (shareOf(i) > 0.4) return i === 5 ? 'dog' : 'free';
-      return planned;
+    /** What someone is seen doing, given their plan and how they take the news. */
+    actOf(i: number, planned: Act, relieved: Act): Act {
+      if (wayOf(i) > LANDS) return relieved;
+      if (pokes[i]! <= 0 || planned === 'dog') return planned;
+      return planned === 'asleep' ? 'yawn' : 'party';
     },
 
     update(dt: number, pace: number) {
-      for (let i = 0; i < pokes.length; i++) pokes[i] = Math.max(0, pokes[i]! - dt);
-      rest = Math.max(0, rest - (held ? 0 : dt));
-      let down = false;
-      let letter = false;
-      if (held || rest > 0) {
-        hour += (wanted - hour) * (1 - Math.exp(-dt * 16));
-        if (sent >= 0) {
-          sent += dt;
-          down = sent < 0.22;
-          letter = sent > 0.15 && rest > 0.5;
-        }
-        if (!held && rest === 0) sent = -1;
+      for (let i = 0; i < count; i++) pokes[i] = Math.max(0, pokes[i]! - dt);
+      const resting = rest > 0;
+      if (!held) rest = Math.max(0, rest - dt);
+      const idle = !held && rest === 0;
+      if (idle && resting) {
         // The loop goes on from the hour the hand left
-        const now = ((hour % 24) + 24) % 24;
+        sent = -1;
         clock = 0;
-        while (clock < LOOP.sweep && sweepAt(clock / LOOP.sweep) < now) clock += 0.02;
-      } else if (pace > 0) {
-        clock += dt * pace;
-        if (clock >= LOOP.end) clock -= LOOP.end;
-        const goal = clock > LOOP.back ? DAY.from : sweepAt(clock / LOOP.sweep);
-        hour = ((hour % 24) + 24) % 24;
-        hour += (goal - hour) * (1 - Math.exp(-dt * (clock > LOOP.send ? 6 : 16)));
-        wanted = hour;
-        down = clock > LOOP.press && clock < LOOP.send;
-        letter = clock > LOOP.send && clock < LOOP.back;
+        while (clock < LOOP.swept && sweepAt(clock / LOOP.swept) < wrap(hour)) clock += 0.02;
       }
-      const idle = !held && rest === 0 && pace > 0;
-      ghost += ((idle ? 1 : 0) - ghost) * (1 - Math.exp(-dt * 9));
-      const away = clock > LOOP.sweep - 0.25 && clock < LOOP.back - 0.5;
-      travel = Math.min(1, Math.max(0, travel + (idle && away ? dt : -dt) / 0.5));
+      const { down, letter } = idle ? play(dt * pace) : follow(dt);
+      ghost += ((idle && pace > 0 ? 1 : 0) - ghost) * (1 - Math.exp(-dt * 9));
       pressed += ((down ? 1 : 0) - pressed) * (1 - Math.exp(-dt * 30));
-      apart = Math.min(1, Math.max(0, apart + (letter ? dt : -dt * 1.8) / 1.1));
+      leaving = letter;
+      apart = between(apart + (letter ? dt / PART.away : -dt / PART.back));
     },
   };
 }

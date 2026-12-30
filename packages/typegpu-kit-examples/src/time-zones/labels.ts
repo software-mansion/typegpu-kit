@@ -2,12 +2,12 @@
 
 import { text, type Scope } from '@typegpu/kit';
 import { CAST } from './cast.ts';
+import { INK, PAPER, type Tint } from './palette.ts';
 import type { Stage } from './stage.ts';
 
-type Tint = readonly [number, number, number, number];
-const INK: Tint = [0.114, 0.106, 0.137, 1];
-const PAPER: Tint = [0.957, 0.937, 0.894, 1];
-const FAINT: Tint = [0.114, 0.106, 0.137, 0.55];
+type Color = readonly [...Tint, alpha: number];
+const DARK: Color = [...INK, 1];
+const FAINT: Color = [...INK, 0.6];
 
 type Setting = Parameters<text.TextSet['write']>[2];
 
@@ -42,7 +42,7 @@ export interface Words {
   }[];
   /** The count's bounce, 1 at rest, and the colour of a result. */
   readonly bounce: number;
-  readonly tint: readonly [number, number, number];
+  readonly tint: Tint;
   /** Where the playhead is, from 0 to 1, and how far the button is down. */
   readonly head: number;
   readonly pressed: number;
@@ -65,7 +65,7 @@ export function createLabels(root: Scope, baked: text.Baked) {
     words: string,
     at: readonly [number, number],
     options: Setting,
-    color: Tint,
+    color: Color,
   ) => {
     const { em, wrap = 0, align } = options;
     const key = `${words}|${em.toFixed(2)}|${wrap.toFixed(1)}|${align}`;
@@ -87,14 +87,14 @@ export function createLabels(root: Scope, baked: text.Baked) {
     update(stage: Stage, words: Words) {
       const { scale, wide, title, count, note, button, bar, plate } = stage;
       const s = (n: number) => n * scale;
-      const tint: Tint = [...words.tint, 1];
+      const tint: Color = [...words.tint, 1];
       const left = { align: 'left', baseline: 'cap' } as const;
       put(
         own('title'),
         words.title,
         [title.x, title.y],
         { ...left, em: title.em, wrap: title.wrap, leading: 1.04, tracking: -0.03 },
-        INK,
+        DARK,
       );
       put(
         own('count'),
@@ -122,7 +122,7 @@ export function createLabels(root: Scope, baked: text.Baked) {
         words.button,
         [button.x + button.width / 2, button.y + button.height / 2 + words.pressed * s(4)],
         { em: s(wide ? 18.5 : 15), align: 'center', baseline: 'middle', tracking: -0.01 },
-        words.sent ? PAPER : INK,
+        words.sent ? [...PAPER, 1] : DARK,
       );
       const headX = bar.x + bar.width * words.head;
       const room = s(wide ? 48 : 40);
@@ -131,7 +131,7 @@ export function createLabels(root: Scope, baked: text.Baked) {
         words.clock,
         [Math.min(Math.max(headX + s(13), bar.x), bar.x + bar.width - room * 1.6), bar.y - s(12)],
         { em: s(wide ? 15 : 13), align: 'left', baseline: 'alphabetic' },
-        INK,
+        DARK,
       );
       (['h0', 'h6', 'h12', 'h18', 'h24'] as const).forEach((name, i) => {
         const align = i === 0 ? 'left' : i === 4 ? 'right' : 'center';
@@ -146,49 +146,34 @@ export function createLabels(root: Scope, baked: text.Baked) {
       CAST.forEach(({ city }, i) => {
         const pane = stage.panes[i]!;
         const { time, says, joins } = words.each[i]!;
-        const color = INK.map((c, k) => PAPER[k]! + (c - PAPER[k]!) * joins) as unknown as Tint;
+        const color: Tint = joins > 0.5 ? INK : PAPER;
         const label = PAGE.length + i * EACH;
-        const pad = s(wide ? 12 : 8);
-        if (wide) {
-          const y = pane.y + pane.height - plate / 2;
-          put(
-            label,
-            `${city}  ${time}`,
-            [pane.x + pad, y],
-            { em: s(14.5), align: 'left', baseline: 'middle' },
-            color,
-          );
-          put(
-            label + 1,
-            says,
-            [pane.x + pane.width - pad, y],
-            { em: s(12.5), align: 'right', baseline: 'middle' },
-            [color[0], color[1], color[2], 0.82],
-          );
-          put(
-            label + 2,
-            city,
-            [bar.x - s(10), bar.y + ((i + 0.5) / CAST.length) * bar.height],
-            { em: s(10), align: 'right', baseline: 'middle' },
-            FAINT,
-          );
-        } else {
-          put(
-            label,
-            city,
-            [pane.x + pad, pane.y + pane.height - plate * 0.7],
-            { em: s(12), align: 'left', baseline: 'middle' },
-            color,
-          );
-          put(
-            label + 1,
-            time,
-            [pane.x + pad, pane.y + pane.height - plate * 0.28],
-            { em: s(10.5), align: 'left', baseline: 'middle' },
-            [color[0], color[1], color[2], 0.8],
-          );
-          put(label + 2, '', [0, 0], { em: s(9) }, FAINT);
-        }
+        const pad = s(wide ? 13 : 8);
+        const foot = pane.y + pane.height;
+        const line = { align: 'left', baseline: 'middle' } as const;
+        put(
+          label,
+          `${city}  ${time}`,
+          [pane.x + pad, foot - plate * (wide ? 0.5 : 0.69)],
+          { ...line, em: s(wide ? 16.5 : 11.5) },
+          [...color, 1],
+        );
+        put(
+          label + 1,
+          says,
+          wide
+            ? [pane.x + pane.width - pad, foot - plate / 2]
+            : [pane.x + pad, foot - plate * 0.29],
+          wide ? { ...line, em: s(13.5), align: 'right' } : { ...line, em: s(10) },
+          [...color, 0.88],
+        );
+        put(
+          label + 2,
+          wide ? city : '',
+          [bar.x - s(10), bar.y + ((i + 0.5) / CAST.length) * bar.height],
+          { em: s(11), align: 'right', baseline: 'middle' },
+          [...INK, 0.75],
+        );
       });
     },
   };

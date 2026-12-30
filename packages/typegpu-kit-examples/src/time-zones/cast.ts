@@ -2,7 +2,16 @@
 // day holds hour by hour. Reads no GPU
 
 /** What a colleague is up to, each a pose in `acting.ts`. */
-export type Act = 'asleep' | 'yawn' | 'coffee' | 'work' | 'shades' | 'party' | 'dog' | 'free';
+export type Act =
+  | 'asleep'
+  | 'yawn'
+  | 'coffee'
+  | 'work'
+  | 'shades'
+  | 'party'
+  | 'dog'
+  | 'free'
+  | 'cheers';
 
 /** From this local hour on, until the next line. */
 type Line = readonly [from: number, act: Act, says: string];
@@ -23,6 +32,8 @@ export interface Colleague {
   readonly hair: string;
   /** Of the nightcap, the mug and the lamp. */
   readonly trim: string;
+  /** How they take the news that there is no meeting. */
+  readonly relieved: readonly [act: Act, says: string];
   readonly day: readonly Line[];
 }
 
@@ -37,6 +48,7 @@ export const CAST: readonly Colleague[] = [
     shirt: '#ff6f59',
     hair: '#2b1d1a',
     trim: '#1fa7a0',
+    relieved: ['shades', 'gone swimming'],
     day: [
       [0, 'asleep', 'fast asleep'],
       [6, 'yawn', 'not before the surf'],
@@ -50,12 +62,13 @@ export const CAST: readonly Colleague[] = [
     city: 'New York',
     place: [40.71, -74.01],
     offset: [-5, -4],
-    faces: 77,
+    faces: 90,
     sits: 'right',
     skin: '#f0c3a0',
     shirt: '#3056d3',
     hair: '#8c3b1f',
     trim: '#ffc531',
+    relieved: ['asleep', 'back to bed'],
     day: [
       [0, 'asleep', 'asleep at the desk'],
       [6, 'yawn', 'five more minutes'],
@@ -70,15 +83,16 @@ export const CAST: readonly Colleague[] = [
     city: 'Rio',
     place: [-22.91, -43.17],
     offset: [-3, -3],
-    faces: 35,
+    faces: 20,
     sits: 'left',
-    skin: '#8d5a3b',
+    skin: '#9a6544',
     shirt: '#ffd23f',
     hair: '#1d1413',
     trim: '#ee4266',
+    relieved: ['party', 'replied: yay'],
     day: [
       [0, 'party', 'it is Friday'],
-      [2, 'asleep', 'asleep, still in shoes'],
+      [2, 'asleep', 'asleep in shoes'],
       [7.5, 'yawn', 'never again'],
       [9, 'work', 'free'],
       [17, 'party', 'it is Friday'],
@@ -94,6 +108,7 @@ export const CAST: readonly Colleague[] = [
     shirt: '#f4efe4',
     hair: '#4a2c20',
     trim: '#2f6fed',
+    relieved: ['free', 'will reply later'],
     day: [
       [0, 'asleep', 'fast asleep'],
       [7, 'yawn', 'one eye open'],
@@ -113,6 +128,7 @@ export const CAST: readonly Colleague[] = [
     shirt: '#e4572e',
     hair: '#e9b44c',
     trim: '#5b8e7d',
+    relieved: ['shades', 'next sunset: August'],
     day: [
       [0, 'shades', 'what is night?'],
       [4, 'asleep', 'asleep in broad day'],
@@ -127,10 +143,11 @@ export const CAST: readonly Colleague[] = [
     offset: [3, 3],
     faces: 263,
     sits: 'left',
-    skin: '#7f503a',
+    skin: '#8f5c43',
     shirt: '#17a398',
     hair: '#171212',
     trim: '#ff9f1c',
+    relieved: ['dog', 'good dog'],
     day: [
       [0, 'asleep', 'fast asleep'],
       [6, 'yawn', 'up with the birds'],
@@ -144,12 +161,13 @@ export const CAST: readonly Colleague[] = [
     city: 'Kathmandu',
     place: [27.72, 85.32],
     offset: [5.75, 5.75],
-    faces: 81,
+    faces: 95,
     sits: 'right',
     skin: '#c68f66',
     shirt: '#a4243b',
     hair: '#201718',
     trim: '#f6ae2d',
+    relieved: ['cheers', 'more tea'],
     day: [
       [0, 'asleep', 'fast asleep'],
       [5, 'yawn', 'sunrise yoga'],
@@ -169,6 +187,7 @@ export const CAST: readonly Colleague[] = [
     shirt: '#6c4ab6',
     hair: '#15151c',
     trim: '#f25f5c',
+    relieved: ['free', 'can go home'],
     day: [
       [0, 'asleep', 'ggggggggggggggg'],
       [7, 'yawn', 'one more dream'],
@@ -188,20 +207,22 @@ export const CAST: readonly Colleague[] = [
     shirt: '#2e4057',
     hair: '#5c4033',
     trim: '#66d7d1',
+    relieved: ['cheers', 'back to the weekend'],
     day: [
-      [0, 'asleep', 'fast asleep'],
+      [0, 'coffee', 'it is Saturday here'],
+      [1, 'asleep', 'fast asleep'],
       [6.5, 'yawn', 'too early'],
       [8, 'coffee', 'flat white'],
       [9.5, 'work', 'free'],
       [17, 'party', 'the weekend is on'],
-      [22.5, 'asleep', 'it is Saturday there'],
+      [22.5, 'coffee', 'one last thing'],
     ],
   },
 ];
 
 /** Whether someone doing this can take the call. */
 export const joins = (act: Act): boolean =>
-  act === 'work' || act === 'coffee' || act === 'shades' || act === 'dog' || act === 'free';
+  act === 'work' || act === 'coffee' || act === 'shades' || act === 'dog';
 
 /** The local time in hours, from 0 to 24, at an hour UTC on a day of the year. */
 export function localHour(who: Colleague, hour: number, day: number): number {

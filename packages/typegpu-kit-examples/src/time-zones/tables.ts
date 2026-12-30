@@ -7,7 +7,7 @@ import { d, std, tgpu, type TgpuComputePass, type TgpuUniform } from 'typegpu';
 import {
   densityAt,
   directionOf,
-  EYE,
+  HEIGHT,
   GROUND,
   grounded,
   lossOf,
@@ -24,9 +24,9 @@ import {
   twilightGain,
   wayTo,
 } from './air.ts';
+import { DEGREE } from './palette.ts';
 
 const HDR = 'rgba16float';
-const DEGREE = Math.PI / 180;
 /** The sun's angular radius, over which it sinks behind the ground. */
 const SUN_RADIUS = 0.267 * DEGREE;
 const CLEAR = { width: 256, height: 64, steps: 40 };
@@ -40,7 +40,7 @@ const NIGHT = d.vec3f(0.55, 0.95, 2.1);
 
 /** What a sky does to a room, for one height of the sun. */
 export const Daylight = d.struct({
-  /** The light of the whole sky, averaged over the dome. */
+  /** The sky's light on level ground, over pi. */
   sky: d.vec3f,
   /** The share of sunlight that reaches the ground. */
   sun: d.vec3f,
@@ -177,8 +177,8 @@ export function createTables(root: Scope, haze: TgpuUniform<d.F32>) {
     const height = sunHeightAt(place.z);
     const sun = directionOf(height, 0);
     const ray = directionOf(place.y * place.y * 90, place.x * 180);
-    const start = d.vec3f(0, GROUND + EYE, 0);
-    const reach = wayTo(GROUND + EYE, ray.y, TOP);
+    const start = d.vec3f(0, GROUND + HEIGHT, 0);
+    const reach = wayTo(GROUND + HEIGHT, ray.y, TOP);
     let left = d.vec3f(1);
     let byAir = d.vec3f();
     let byAerosol = d.vec3f();
@@ -254,18 +254,20 @@ export function createTables(root: Scope, haze: TgpuUniform<d.F32>) {
     }
     const height = sunHeightAt(d.f32(gid.x) / (SKY.sun - 1));
     let sum = d.vec3f();
+    let level = d.vec3f();
     for (let k = 0; k < 6; k++) {
       for (let i = 0; i < 8; i++) {
         // Six bands of equal area over the dome
         const up = std.asin((d.f32(k) + 0.5) / 6) / DEGREE;
-        sum += skyAt(up, (d.f32(i) + 0.5) * 22.5, height);
+        const light = skyAt(up, (d.f32(i) + 0.5) * 22.5, height);
+        sum += light;
+        level += light * ((2 * (d.f32(k) + 0.5)) / 6);
       }
     }
-    const sky = sum / 48;
     daylightWrite.$[gid.x] = Daylight({
-      sky,
-      sun: sunlit(GROUND + EYE, std.sin(height * DEGREE)),
-      mean: std.dot(sky, d.vec3f(0.2126, 0.7152, 0.0722)),
+      sky: level / 48,
+      sun: sunlit(GROUND + HEIGHT, std.sin(height * DEGREE)),
+      mean: std.dot(sum / 48, d.vec3f(0.2126, 0.7152, 0.0722)),
     });
   });
 

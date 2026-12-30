@@ -9,10 +9,10 @@ import { d, std, type TgpuBuffer, type TgpuUniform, type UniformFlag } from 'typ
 import { field, KEYS, LAMP, Look, OF, Pose, row, toHead, who } from './body.ts';
 import { dogFace, faceAt } from './paint.ts';
 import { landAt, Outdoors, outdoors } from './land.ts';
+import { DEGREE, falling, NO, YES } from './palette.ts';
 import type { Tables } from './tables.ts';
 
 export const COUNT = 9;
-const DEGREE = Math.PI / 180;
 
 /** Units from the caption plate's foot to a window's top, and where the horizon lies. */
 export const VIEW = { tall: 2.95, foot: -0.5, horizon: 0.66 };
@@ -44,8 +44,8 @@ export const Pane = d.struct({
 
 export const Panes = d.arrayOf(Pane, COUNT);
 
-const YES = d.vec3f(1, 0.77, 0.19);
-const NO = d.vec3f(0.155, 0.14, 0.185);
+const yes = d.vec3f(...YES);
+const no = d.vec3f(...NO);
 
 export interface WindowOptions {
   readonly tables: Tables;
@@ -108,7 +108,7 @@ export function createWindows(root: Scope, options: WindowOptions) {
       case OF.keyboard: {
         const cell = (point.xz - KEYS.middle.xz) / d.vec2f(0.1, 0.095);
         const key = std.abs(std.fract(cell) - 0.5);
-        const cap = std.smoothstep(0.46, 0.38, std.max(key.x, key.y));
+        const cap = falling(0.38, 0.46, std.max(key.x, key.y));
         return std.mix(d.vec3f(0.24, 0.23, 0.27), d.vec3f(0.86, 0.84, 0.8), cap);
       }
       case OF.shade:
@@ -125,6 +125,14 @@ export function createWindows(root: Scope, options: WindowOptions) {
         const twist = std.fract((point.y * 2.4 + point.x * 1.6) * 1.3);
         return std.mix(look.trim, d.vec3f(0.95), std.smoothstep(0.48, 0.52, twist));
       }
+      case OF.cap: {
+        // Broad stripes round the nightcap, along with its fall to one side
+        const p = toHead(point + d.vec3f(0, who.$.more.z * 2.6, 0));
+        const stripe = std.fract((p.y + p.x * 0.35) * 3.6);
+        return std.mix(look.trim, d.vec3f(0.9, 0.87, 0.8), std.smoothstep(0.52, 0.56, stripe));
+      }
+      case OF.brim:
+        return look.trim * 0.45;
       default:
         return d.vec3f(0.018, 0.016, 0.022);
     }
@@ -173,7 +181,6 @@ export function createWindows(root: Scope, options: WindowOptions) {
       row.$ = vertex.row;
       who.$ = Pose(poses.$[vertex.row]);
       const fine = 1 / pane.unit;
-      const night = std.smoothstep(1.5, -5, pane.sun.x);
       const time = seconds.$ + d.f32(vertex.row) * 1.7;
 
       // Units, from the foot of the desk up
@@ -183,86 +190,101 @@ export function createWindows(root: Scope, options: WindowOptions) {
       const around = pane.sun.y - across;
       const wrapped = around - 360 * std.floor(around / 360 + 0.5);
 
-      // The sky, its sun and stars
-      let color = tables.skyAt(std.max(up, 0.05), wrapped, pane.sun.x) * vertex.exposure;
-      const haze = tables.skyAt(1.2, wrapped, pane.sun.x) * vertex.exposure;
-      const sunAt = d.vec2f(pane.sun.y / DEGREES, VIEW.horizon + pane.sun.x / DEGREES);
-      const low = std.smoothstep(14, 1, pane.sun.x);
-      // Refraction flattens it as it sets
-      const disc =
-        std.length((at - sunAt) * d.vec2f(1, 1 + low * 0.13)) - std.mix(DISC.high, DISC.low, low);
-      const share = std.saturate(0.5 - disc / fine);
-      const glare = std.max(std.max(vertex.sun.x, vertex.sun.y), vertex.sun.z);
-      const hot = vertex.sun / std.max(glare, 1e-3);
-      const fiery = std.mix(d.vec3f(2.6), hot * 0.3 + d.vec3f(0.95, 0.66, 0.24), low);
-      const shines = std.saturate(glare * 6);
-      color +=
-        hot * 0.3 * std.exp(-std.max(disc, 0) * 5) * std.saturate(glare * 3) * (1 - low * 0.6);
-      const speck = at * 11;
-      randf.seed3(d.vec3f(std.floor(speck), d.f32(vertex.row)));
-      if (randf.sample() > 0.8) {
-        const place = d.vec2f(randf.sample(), randf.sample()) * 0.7 + 0.15;
-        const size = randf.sample();
-        const far = std.length(std.fract(speck) - place) / 11;
-        const beat = 0.75 + 0.25 * std.sin(time * 2 + size * 40);
-        const star = std.saturate(1.1 - far / std.max(fine * 0.9, 0.012 * size + 0.004));
-        color += d.vec3f(0.85, 0.92, 1) * star * beat * std.smoothstep(-7, -13, pane.sun.x) * 0.9;
-      }
-
-      // Streaks of cloud, which the sun still reaches after it has left the ground
-      const own = d.f32(vertex.row);
-      const drift =
-        d.vec2f(at.x * (0.42 + 0.05 * own) + time * 0.014, at.y * (1.7 + std.sin(own * 5) * 0.6)) +
-        d.vec2f(own * 7.31, own * 3.77);
-      const billow =
-        perlin2d.sample(drift) +
-        perlin2d.sample(drift * 2.3 + 3.1) * 0.5 +
-        perlin2d.sample(drift * 5.1 + 9.7) * 0.22;
-      const cloud =
-        std.smoothstep(0.14 + 0.1 * std.sin(own * 2.6), 0.64, billow) *
-        std.smoothstep(0.5, 1.1, at.y) *
-        0.85;
-      const facing = 0.16 + 0.5 * std.exp(-std.length(at - sunAt) * 0.9);
-      const lining = vertex.glow * facing + vertex.sky * 0.85;
-      color = std.mix(color, fiery, share * shines);
-      color = std.mix(color, lining, cloud * (1 - share * 0.5));
-
-      // The city, lit where the sun stands on this side of it
-      const behind = std.cos(pane.sun.y * DEGREE);
-      const steep = std.sin(std.max(pane.sun.x, 0) * DEGREE);
-      outdoors.$ = Outdoors({
-        sky: vertex.sky + d.vec3f(0.006, 0.007, 0.012) * night,
-        sun: vertex.sun * (std.max(-behind, 0) * 0.3 + 0.025 + steep * 0.09),
-        haze,
-        night,
-        fine,
-        seconds: time,
-      });
-      const mark = -std.sign(pane.side) * std.min(1.12, pane.rect.z * fine * 0.62);
-      color = landAt(color, at - d.vec2f(0, VIEW.horizon), mark, d.i32(vertex.row));
-
       // The colleague. Rays start in front of the desk's edge and end behind it
       const origin = EYE + d.vec3f(pane.side, 0, 0);
       const ray = std.normalize(d.vec3f(at, 0) - origin);
       const last = (EYE.z + 1.15) / -ray.z;
       let t = (EYE.z - 1) / -ray.z;
-      let near = d.f32(1e3);
       let made = d.f32(-1);
       const shift = d.vec3f(pane.side, 0, 0);
+      const plate = vertex.at.y - (pane.rect.w - pane.plate);
+      // Above the desk, nothing stands left of an arm or right of the lamp
+      const aside = at.x - pane.side;
+      const empty = plate > 1 || (at.y > 0.3 && (aside < -1.5 || aside > 1.85));
       for (let i = 0; i < STEPS; i++) {
+        if (empty) {
+          break;
+        }
         const point = origin + ray * t - shift;
         const found = field(point);
         if (found.x < fine * 0.35) {
           made = found.y;
-          near = 0;
           break;
         }
-        near = std.min(near, found.x);
         t += found.x * 0.92;
         if (t > last) {
           break;
         }
       }
+      // The sky, its sun and stars
+      let color = d.vec3f();
+      // Deeper as the sun gets low, so its disc stands out
+      const golden = falling(1, 14, pane.sun.x) * std.smoothstep(-5, 2, pane.sun.x);
+      const bright = vertex.exposure * (1 - 0.4 * golden);
+      const haze = tables.skyAt(1.2, wrapped, pane.sun.x) * bright;
+      const night = falling(-5, 1.5, pane.sun.x);
+      const glare = std.max(std.max(vertex.sun.x, vertex.sun.y), vertex.sun.z);
+      const behind = std.cos(pane.sun.y * DEGREE);
+      if (made < -0.5 && plate < 1) {
+        color = tables.skyAt(std.max(up, 0.05), wrapped, pane.sun.x) * bright;
+        const low = falling(1, 14, pane.sun.x);
+        // A low sun stands clear of the roofs once it is up, as posters have it
+        const clear = 0.32 * low * std.smoothstep(-0.5, 3, pane.sun.x);
+        const sunAt = d.vec2f(pane.sun.y / DEGREES, VIEW.horizon + pane.sun.x / DEGREES + clear);
+        // Refraction flattens it as it sets
+        const disc =
+          std.length((at - sunAt) * d.vec2f(1, 1 + low * 0.13)) - std.mix(DISC.high, DISC.low, low);
+        const share = std.saturate(0.5 - disc / fine);
+        const hot = vertex.sun / std.max(glare, 1e-3);
+        const fiery = std.mix(d.vec3f(2.6), hot * 0.3 + d.vec3f(1.5, 1.02, 0.3), low);
+        const shines = std.saturate(glare * 6);
+        color +=
+          hot * 0.3 * std.exp(-std.max(disc, 0) * 5) * std.saturate(glare * 3) * (1 - low * 0.7);
+        const speck = at * 11;
+        randf.seed3(d.vec3f(std.floor(speck), d.f32(vertex.row)));
+        if (randf.sample() > 0.8) {
+          const place = d.vec2f(randf.sample(), randf.sample()) * 0.7 + 0.15;
+          const size = randf.sample();
+          const far = std.length(std.fract(speck) - place) / 11;
+          const beat = 0.75 + 0.25 * std.sin(time * 2 + size * 40);
+          const star = std.saturate(1.1 - far / std.max(fine * 0.9, 0.012 * size + 0.004));
+          color += d.vec3f(0.85, 0.92, 1) * star * beat * falling(-13, -7, pane.sun.x) * 0.9;
+        }
+
+        // Streaks of cloud, which the sun still reaches after it has left the ground
+        const own = d.f32(vertex.row);
+        const drift =
+          d.vec2f(
+            at.x * (0.42 + 0.05 * own) + time * 0.014,
+            at.y * (1.7 + std.sin(own * 5) * 0.6),
+          ) + d.vec2f(own * 7.31, own * 3.77);
+        const billow =
+          perlin2d.sample(drift) +
+          perlin2d.sample(drift * 2.3 + 3.1) * 0.5 +
+          perlin2d.sample(drift * 5.1 + 9.7) * 0.22;
+        const cloud =
+          std.smoothstep(0.22 + 0.1 * std.sin(own * 2.6), 0.5, billow) *
+          std.smoothstep(0.5, 1.1, at.y) *
+          0.85;
+        const facing = 0.16 + 0.5 * std.exp(-std.length(at - sunAt) * 0.9);
+        const lining = vertex.glow * facing + vertex.sky * 0.85;
+        color = std.mix(color, fiery, share * shines);
+        color = std.mix(color, lining, cloud * (1 - share * 0.5));
+
+        // The city, lit where the sun stands on this side of it
+        const steep = std.sin(std.max(pane.sun.x, 0) * DEGREE);
+        outdoors.$ = Outdoors({
+          sky: vertex.sky + d.vec3f(0.006, 0.007, 0.012) * night,
+          sun: vertex.sun * (std.max(-behind, 0) * 0.3 + 0.025 + steep * 0.09),
+          haze,
+          night,
+          fine,
+          seconds: time,
+        });
+        const mark = -std.sign(pane.side) * std.min(1.12, pane.rect.z * fine * 0.62);
+        color = landAt(color, at - d.vec2f(0, VIEW.horizon), mark, d.i32(vertex.row));
+      }
+
       const lamp = who.$.more.x;
       const screen = who.$.more.y;
       const warm = d.vec3f(1, 0.6, 0.26);
@@ -302,12 +324,14 @@ export function createWindows(root: Scope, options: WindowOptions) {
         light += d.vec3f(0.42, 0.6, 1) * screen * softly(normal, std.normalize(toScreen)) * 0.34;
         // Party lights that go round
         const beat = time * 3;
-        const disco = d.vec3f(std.sin(beat), std.sin(beat + 2.1), std.sin(beat + 4.2)) * 0.5 + 0.5;
+        const orange = std.mix(
+          d.vec3f(1, 0.16, 0.42),
+          d.vec3f(1, 0.45, 0.1),
+          std.sin(beat) * 0.5 + 0.5,
+        );
+        const disco = std.mix(orange, d.vec3f(0.5, 0.25, 1), std.sin(beat * 0.62) * 0.4 + 0.4);
         light +=
-          (disco * disco * 0.7 + 0.25) *
-          pane.party *
-          softly(normal, d.vec3f(-0.5, 0.6, 0.62)) *
-          (0.15 + 0.5 * night);
+          disco * pane.party * softly(normal, d.vec3f(-0.5, 0.6, 0.62)) * (0.15 + 0.5 * night);
         let body = albedo * light * open;
         const rim = std.pow(1 - std.saturate(-std.dot(normal, ray)), 3);
         body += (vertex.sky * 0.5 + vertex.sun * inside * 0.35 * shadow) * rim * open;
@@ -334,21 +358,19 @@ export function createWindows(root: Scope, options: WindowOptions) {
           const size = 0.07 + age * 0.12;
           const place = d.vec2f(
             pane.side - 0.35 - age * 0.35 + 0.06 * std.sin(age * 9),
-            1.15 + age * 1.05,
+            1.36 + age * 0.92,
           );
           const z = (at - place) / size;
           const bars = std.max(std.abs(std.abs(z.y) - 0.8) - 0.2, std.abs(z.x) - 0.85);
           const slant = std.max(std.abs(z.x - z.y * 0.75) - 0.27, std.abs(z.y) - 0.9);
           const ink = std.saturate(0.5 - (std.min(bars, slant) * size) / fine);
-          const alpha =
-            ink * pane.asleep * std.smoothstep(0, 0.15, age) * std.smoothstep(1, 0.75, age);
+          const alpha = ink * pane.asleep * std.smoothstep(0, 0.15, age) * falling(0.75, 1, age);
           shown = std.mix(shown, d.vec3f(1), alpha * 0.95);
         }
       }
 
       // The caption plate on the front of the desk
-      const plate = vertex.at.y - (pane.rect.w - pane.plate);
-      shown = std.mix(shown, std.mix(NO, YES, pane.joins), std.saturate(plate + 0.5));
+      shown = std.mix(shown, std.mix(no, yes, pane.joins), std.saturate(plate + 0.5));
       const corner = std.min(pane.rect.w, pane.rect.z) * 0.12;
       const edge = sdRoundedBox2d(vertex.at, pane.rect.zw, corner);
       return (

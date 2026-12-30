@@ -2,6 +2,7 @@
 
 import { d, std } from 'typegpu';
 import { who } from './body.ts';
+import { falling } from './palette.ts';
 
 /** The face, painted on the head: eyes that close, a mouth that yawns or smiles, and cheeks. */
 export const faceAt = (p: d.v3f, skin: d.v3f, fine: number) => {
@@ -17,7 +18,7 @@ export const faceAt = (p: d.v3f, skin: d.v3f, fine: number) => {
   let color = std.mix(
     skin,
     skin * d.vec3f(1.1, 0.5, 0.42),
-    0.55 * std.smoothstep(0.15, 0.03, std.length((q - d.vec2f(0.32, -0.13)) * d.vec2f(1, 1.25))),
+    0.55 * falling(0.03, 0.15, std.length((q - d.vec2f(0.32, -0.13)) * d.vec2f(1, 1.25))),
   );
   // Eyes, squeezed to a curve as they close
   const at = q - d.vec2f(0.205, 0.05);
@@ -45,7 +46,7 @@ export const faceAt = (p: d.v3f, skin: d.v3f, fine: number) => {
   const throat = std.mix(
     d.vec3f(0.09, 0.012, 0.015),
     d.vec3f(0.6, 0.12, 0.12),
-    std.smoothstep(-0.02, -0.1, m.y),
+    falling(-0.1, -0.02, m.y),
   );
   return std.mix(color, throat, std.saturate(0.5 - hole / fine) * std.step(0.3, gape));
 };
