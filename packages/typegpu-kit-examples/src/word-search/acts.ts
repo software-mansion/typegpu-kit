@@ -172,7 +172,7 @@ const cat: Act = {
     const [x, y] = body.origin;
     const s = body.scale;
     return [
-      Math.min(x + s * (0.98 + 0.26 * Math.sin(t * 1.9 - 1.2)), page.half[0] - 1.9),
+      Math.min(x + s * (0.86 + 0.22 * Math.sin(t * 1.9 - 1.2)), page.half[0] - 1.9),
       y + s * (0.34 + 0.3 * Math.sin(t * 2.9)),
       2.6,
     ];
@@ -213,10 +213,13 @@ const spider: Act = {
     const up = above(t, 0.7, long - 0.8, long);
     if (t < 0.7) body.origin = [hx, hy, 0];
     // Round the page and home again, on a path that wanders
-    const s = clamp((t - 0.7) / (long - 1.5), 0, 1);
+    // Spiders run, stop dead, and run again
+    const dashes = 3;
+    const run = clamp((t - 0.7) / (long - 1.5), 0, 1) * dashes;
+    const s = Math.min((Math.floor(run) + smooth(0.32, 1, run % 1)) / dashes, 1);
     const way = (k: number): [number, number] => {
       const turn = k * Math.PI * 2;
-      const [middleX, middleY] = [page.upright ? 0 : 1.5, -0.5];
+      const [middleX, middleY] = [page.upright ? 0 : 0.3, -0.6];
       const wide = Math.min(halfX * 0.2, 1.4);
       const settle = smooth(0, 0.16, k) * (1 - smooth(0.84, 1, k));
       return [

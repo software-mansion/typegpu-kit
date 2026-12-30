@@ -197,7 +197,7 @@ export function createDirector(options: {
     const share = !lead || live ? 0 : hover ? 0.4 : 1;
     const k = lead?.share ?? 0.5;
     const [x, y] = lead?.body.origin ?? [0, 0];
-    goal.near = 0.055 * share;
+    goal.near = 0.03 * share;
     goal.atX = x * 0.07 * share;
     goal.atY = y * 0.08 * share;
     goal.x = (k - 0.5) * 8 * share;
