@@ -304,31 +304,26 @@ export async function createScene(root: Scope, surface: Surface) {
       });
 
       glyphs.bake(frame.encoder);
-      if (wake > 0) {
-        const tiles = frame.encoder.beginRenderPass({ colorAttachments: { view: cards.into } });
-        for (const picture of pictures) picture.draw(tiles);
-        tiles.end();
-        const compute = frame.encoder.beginComputePass();
-        matcher.record(compute);
-        compute.end();
-      }
+      const tiles = frame.encoder.beginRenderPass({ colorAttachments: { view: cards.into } });
+      for (const picture of pictures) picture.draw(tiles);
+      tiles.end();
+      const compute = frame.encoder.beginComputePass();
+      matcher.record(compute);
+      compute.end();
 
       const pass = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
       window.drawWater(pass);
       // Cards and letters from the furthest to the nearest
       let from = 0;
-      if (wake > 0) {
-        const shown = cards.states
-          .map(({ shown: visible }, index) => ({ visible, index, depth: floor.depthOf(index) }))
-          .filter(({ visible }) => visible > 0);
-        shown.sort((a, b) => b.depth - a.depth);
-        for (const { index, depth } of shown) {
-          let end = from;
-          while (end < letters.count && letters.depthAt(end) > depth) end++;
-          letters.draw(pass, from, end);
-          from = end;
-          cells.draw(pass, index);
-        }
+      const order = cards.states.map((_, index) => ({ index, depth: floor.depthOf(index) }));
+      order.sort((a, b) => b.depth - a.depth);
+      for (const { index, depth } of order) {
+        let end = from;
+        while (end < letters.count && letters.depthAt(end) > depth) end++;
+        letters.draw(pass, from, end);
+        from = end;
+        // One that isn't shown draws nothing
+        cells.draw(pass, index);
       }
       let glass = from;
       while (glass < letters.count && letters.depthAt(glass) >= 0) glass++;
