@@ -139,6 +139,8 @@ export function createMenu(root: TgpuRoot, surface: Surface, baked: Baked) {
   });
 
   let shown = '';
+  let hour = '';
+  let hidden = false;
   /** Lays everything out for the surface's shape. */
   const lay = (state: {
     drink: number;
@@ -149,8 +151,12 @@ export function createMenu(root: TgpuRoot, surface: Surface, baked: Baked) {
     const { width, height } = surface;
     const tall = height > width;
     const unit = tall ? Math.min(width / 390, height / 780) : Math.min(width / 1280, height / 800);
+    if (state.fade <= 0 && hidden) {
+      return;
+    }
+    hidden = state.fade <= 0;
     const drink = DRINKS[state.drink]!;
-    const key = `${width}:${height}:${state.drink}:${state.clock}`;
+    const key = `${width}:${height}:${state.drink}`;
 
     const left = tall ? width / 2 : 84 * unit;
     const rows = tall
@@ -164,9 +170,14 @@ export function createMenu(root: TgpuRoot, surface: Surface, baked: Baked) {
           drinks: height / unit - 58,
         }
       : { bar: 92, motto: 118, title: 400, line: 432, clock: 464, buttons: 530, drinks: 664 };
+    const align = tall ? 'center' : 'left';
+    if (key !== shown || hour !== state.clock) {
+      hour = state.clock;
+      const em = (tall ? 14 : 20) * unit;
+      labels.write(LABEL.clock, `${hour} in the glass`, { em, align, tracking: 0.01 });
+    }
     if (key !== shown) {
       shown = key;
-      const align = tall ? 'center' : 'left';
       const write = (
         label: number,
         words: string,
@@ -178,7 +189,6 @@ export function createMenu(root: TgpuRoot, surface: Surface, baked: Baked) {
       write(LABEL.motto, tall ? '' : 'Skies by the glass', 15);
       write(LABEL.title, drink.name, tall ? 34 : 60, -0.035);
       write(LABEL.line, drink.line, tall ? 13.5 : 18);
-      write(LABEL.clock, `${state.clock} in the glass`, tall ? 14 : 20, 0.01);
 
       let x = tall ? left - (148 + 76 + 84 + 20) * 0.5 * unit : left;
       BUTTONS.forEach(({ label, wide }, i) => {

@@ -56,7 +56,7 @@ const shelves = (at: d.v2f, sharp: number) => {
   light = std.mix(
     light,
     tint * (0.1 + lit * (0.3 + seed.x * 0.6)),
-    body * (0.25 + 0.65 * std.saturate(sharp * 4)),
+    body * 0.9 * std.saturate(sharp * 4),
   );
 
   for (const spot of tgpu.unroll(std.range(13))) {

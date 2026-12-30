@@ -42,26 +42,26 @@ export function createTumbler(options: {
   const outside = createCounter({ world, light, bar, caustics });
   const { drink, depths } = createDrink({ ...options, counter: outside });
 
-  /** Beads of condensation on the outer wall: how far each tilts it, and how much is under one. */
+  /** Beads of condensation on the outer wall: where in one a point lies, from -1 to 1, and whether it is. */
   const beads = (turn: number, height: number) => {
     'use gpu';
-    let tilt = d.vec3f();
+    let found = d.vec3f();
     for (const layer of tgpu.unroll([0, 1])) {
-      const cells = d.f32(layer === 0 ? 9 : 19);
+      const cells = d.f32(layer === 0 ? 8 : 15);
       const row = std.floor(height * cells);
       const at = d.vec2f(turn * cells + std.fract(row * 0.618) * 2, height * cells);
       const cell = std.floor(at);
       const seed = noise.at(d.vec3f(cell * 0.137 + layer * 0.31, 0.37)).xyz;
       const spread = std.fract(seed * 17.3);
-      const size = (0.1 + 0.3 * spread.z) * std.step(0.42 + layer * 0.1, spread.x);
+      const size = (0.1 + 0.3 * spread.z) * std.step(0.7 + layer * 0.08, spread.x);
       const middle = 0.5 + (spread.xy - 0.5) * 0.35;
       const local = (at - cell - middle) / std.max(size, 0.01);
       const r = std.length(local * d.vec2f(1, 0.88));
       if (r < 1 && size > 0) {
-        tilt = d.vec3f(local * (r * 0.9), 1);
+        found = d.vec3f(local, 1);
       }
     }
-    return tilt;
+    return found;
   };
 
   /** The tumbler along a ray that enters its outer wall at `p`. */
@@ -82,13 +82,22 @@ export function createTumbler(options: {
     const wet = std.smoothstep(SEA - 0.02, SEA - 0.3, p.y) * std.step(BASE + 0.14, p.y);
     const bead = beads(turn, p.y);
     const under = bead.z * std.step(0.12, wet) * (1 - cut) * std.step(p.y, TOP + 0.05);
-    n = std.normalize(n + (sideways * bead.x + d.vec3f(0, bead.y, 0)) * (under * 0.75));
+    n = std.normalize(
+      n + (sideways * bead.x + d.vec3f(0, bead.y, 0)) * (under * std.length(bead.xy) * 0.68),
+    );
 
     const facing = std.saturate(-std.dot(n, dir));
     const shine = fresnel(facing, 0.04);
     const mirrored = std.reflect(dir, n);
     let color = (bar.lamps(mirrored) + bar.room(p, mirrored, d.f32(1))) * shine * 1.3;
     const passes = 1 - shine;
+    if (under > 0) {
+      // A bead shows the lamp near its top and, upside down, the sky near its foot
+      const lamp = std.smoothstep(0.45, 0, std.length(bead.xy - d.vec2f(-0.32, 0.4)));
+      const foot = std.smoothstep(0.1, 0.8, bead.y * -1);
+      const sky = seen(light.glowAt(d.vec3f(p.x * 0.9, SEA + 0.3, p.z * 0.9)));
+      color += d.vec3f(0.42, 0.5, 0.62) * (lamp * 0.17) + sky * (foot * 0.22);
+    }
 
     const slow = std.refract(dir, n, 1 / GLASS);
     const b = std.dot(p.xz, slow.xz);
@@ -100,7 +109,7 @@ export function createTumbler(options: {
 
     if (inside > 0 && q.y > BASE && q.y < RIM) {
       const wall = d.vec3f(q.x, 0, q.z) / INNER;
-      if (q.y < SEA + 0.0) {
+      if (q.y < SEA) {
         const into = std.normalize(std.refract(dir, d.vec3f(outward), 1 / EASED));
         color += depths(d.vec3f(q), into) * passes;
         // The liqueur climbs the wall a little, and the line catches light
@@ -169,7 +178,8 @@ export function createTumbler(options: {
     return d.vec4f(color, std.smoothstep(1, 0.9, r));
   };
 
-  const pixel = (clip: d.v2f, place: d.v2f) => {
+  /** Light along the ray through a point of the picture, its march begun `jitter` of a step in. */
+  const pixel = (clip: d.v2f, jitter: number) => {
     'use gpu';
     const at = clip - world.$.shift;
     let from = d.vec3f(world.$.eye);
@@ -177,9 +187,6 @@ export function createTumbler(options: {
       world.$.forward +
         world.$.right * ((at.x * world.$.tan) / world.$.aspect) +
         world.$.up * (at.y * world.$.tan),
-    );
-    const jitter = std.fract(
-      52.9829189 * std.fract(std.dot(place, d.vec2f(0.06711056, 0.00583715))),
     );
 
     let hit = Hit({ color: d.vec3f(), far: d.f32(0) });

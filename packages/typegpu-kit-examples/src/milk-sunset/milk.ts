@@ -32,9 +32,9 @@ export const SETTLED = { depth: 4.3, height: 0.44, haze: 0.015 };
 const Params = d.struct({
   /** The drop entering this step: centre and radius. */
   drop: d.vec4f,
-  /** Density and speed it brings, 0 for none. */
+  /** Density it brings and the velocity it lands with, 0 for none. */
   dropMilk: d.f32,
-  dropSpeed: d.f32,
+  dropMoves: d.vec3f,
   /** Drops of milk in the glass, and how fast it settles, per second. */
   milk: d.f32,
   settling: d.f32,
@@ -162,11 +162,11 @@ export function createMilk(root: TgpuRoot, noise: Noise) {
 
     // Eddies too small for the grid, which fray the plume's edge
     const eddy = noise.at(p * 0.62 + d.vec3f(0, params.$.time * 0.05, 0)).xyz - 0.5;
-    v += eddy * (std.saturate(extra) * 4.5 * STEP);
+    v += eddy * (std.saturate(extra) * 7 * STEP);
 
     const toDrop = p - params.$.drop.xyz;
     const near = std.exp(-std.dot(toDrop, toDrop) / (params.$.drop.w ** 2 * 1.4 + 1e-4));
-    v.y = std.mix(v.y, -params.$.dropSpeed, std.saturate(near * params.$.dropSpeed));
+    v = std.mix(v, params.$.dropMoves, std.saturate(near * std.length(params.$.dropMoves)));
 
     const toStir = (p - params.$.stir) * d.vec3f(1, 0.55, 0.6);
     v += params.$.push * std.exp(-std.dot(toStir, toStir) * 16);
@@ -286,7 +286,9 @@ export function createMilk(root: TgpuRoot, noise: Noise) {
     }
     let density = std.clamp(guess + (own - again) * 0.5, low, high);
 
-    const toDrop = std.length(p - params.$.drop.xyz) / std.max(params.$.drop.w, 1e-3);
+    // A drop breaks into lobes that differ, as it is never quite round when it lands
+    const lobes = 0.62 + 0.8 * noise.at(p * 0.55 + params.$.drop.x + params.$.milk * 0.3).x;
+    const toDrop = std.length(p - params.$.drop.xyz) / std.max(params.$.drop.w * lobes, 1e-3);
     density += params.$.dropMilk * (1 - std.smoothstep(0.55, 1, toDrop));
     density = std.mix(density, settled(p), 1 - std.exp(-params.$.settling * STEP));
     density *= params.$.keep;

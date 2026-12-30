@@ -20,7 +20,7 @@ import { createNoise, INNER, OUTER, REACH, RIM, SEA, TOP, World } from './glass.
 import { createLight } from './light.ts';
 import { createMenu } from './menu.ts';
 import { createMilk, STEP } from './milk.ts';
-import { createShow, DROP } from './show.ts';
+import { createShow } from './show.ts';
 import { createThings } from './things.ts';
 import { createTumbler } from './tumbler.ts';
 
@@ -29,11 +29,11 @@ const LOOK = { exposure: 1, vignette: 0.3, glowIntensity: 0.09 };
 const AWAY = [8.2, 3.75] as const;
 /** Heights of the eye and of what it looks at, for each. */
 const EYE = [2.1, SEA + 0.85] as const;
+/** How much higher it looks for a drop on its way. */
+const LIFT = 0.46;
 const LOOKS = [1.36, SEA + 0.52] as const;
 /** The least height and width of the bar in view, at the glass. */
 const VIEW = { tall: 4.6, wide: 2.95 };
-/** Density of a fresh drop, and how much wider than the falling one its milk starts. */
-const FRESH = { density: 13, wider: 2.2 };
 /** How much a push of the pointer moves the drink. */
 const SPOON = 0.09;
 /** The torch's bearing beside the menu, which it never stands behind. */
@@ -81,7 +81,14 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
     pixelOf: ({ position, uv }) => {
       'use gpu';
       const clip = d.vec2f(uv.x * 2 - 1, 1 - uv.y * 2);
-      return d.vec4f(tumbler.pixel(clip, position.xy), 1);
+      // Two rays a pixel, half a step of the march apart, smooth its edges
+      const off = d.vec2f(0.5, -0.25) * (uv / position.xy);
+      const jitter = std.fract(
+        52.9829189 * std.fract(std.dot(position.xy, d.vec2f(0.06711056, 0.00583715))),
+      );
+      const one = tumbler.pixel(clip + off, jitter);
+      const other = tumbler.pixel(clip - off, std.fract(jitter + 0.5));
+      return d.vec4f((one + other) * 0.5, 1);
     },
   });
   const scene = passes.create(root, { color: screen.hdr });
@@ -97,7 +104,7 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
   await root.compile();
 
   const values = { fog: state.fat, violette: state.violet, menu: true, sound: true };
-  const sim = clock.fixedStep({ step: STEP, maxSteps: 2 });
+  const sim = clock.fixedStep({ step: STEP, maxSteps: 3 });
   const pressed = [0, 0, 0];
   let started = false;
   let menuShown = 1;
@@ -110,7 +117,7 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
     const z = state.zoom;
     const tall = Math.max(VIEW.tall, VIEW.wide * aspect);
     const eye = [mix(EYE, z), mix(AWAY, z)] as const;
-    const down = mix(LOOKS, z) - eye[0];
+    const down = mix(LOOKS, z) + LIFT * state.lift - eye[0];
     const length = Math.hypot(down, eye[1]);
     return {
       aspect,
@@ -121,9 +128,6 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
         aspect < 1 ? ([0.27 * (1 - z), 0] as const) : ([0, -0.02 * (1 - z) - 0.16 * z] as const),
     };
   };
-  /** How far the last drop has settled, as the camera's eye gets used to the light in it. */
-  const used = () => Math.min(1, Math.max(0, (state.since - 1) / 4));
-
   const place = () => {
     const { aspect, eye, forward, tan, shift } = lens();
     world.write({
@@ -145,7 +149,8 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
       swell: state.swell,
       olive: state.olive,
       gain:
-        1.05 / (1 + (0.95 + 0.4 * Math.abs(Math.sin(state.bearing))) * state.milk ** 0.6 * used()),
+        1.05 /
+        (1 + (1.05 + 0.4 * Math.abs(Math.sin(state.bearing)) + state.fat) * state.used ** 0.6),
     });
   };
 
@@ -285,13 +290,14 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
         noise.bake(compute);
       }
       const steps = sim.update(frame.dt);
-      show.update(Math.min(frame.dt, 0.05));
+      show.update(Math.min(frame.dt, 3 * STEP));
       if (steps > 0) {
         // One write serves every step of the frame, so a drop's milk is shared among them
+        const { x, z, radius, density, moves } = show.take();
         milk.params.write({
-          drop: d.vec4f(state.drop.x, TOP - 0.16, state.drop.z, DROP * FRESH.wider),
-          dropMilk: (show.take() * FRESH.density) / steps,
-          dropSpeed: state.since < 0.14 ? 2.6 : 0,
+          drop: d.vec4f(x, TOP - 0.16, z, radius),
+          dropMilk: density / steps,
+          dropMoves: d.vec3f(...moves),
           milk: state.milk,
           settling: show.settling,
           stir: d.vec3f(state.stir.x, state.stir.y, state.stir.z),

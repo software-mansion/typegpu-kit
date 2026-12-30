@@ -116,14 +116,17 @@ export function createLight(
   );
   let current = 0;
 
-  /** The torch's light at a point, before anything is in its way: a soft-edged beam. */
+  /** The torch's light at a point, before anything is in its way: a soft-edged beam that narrows as
+   * the torch is raised, so a high one leaves the liqueur in the dark. */
   const beamAt = (p: d.v3f) => {
     'use gpu';
     const from = p - world.$.torch;
     const away = std.length(from);
     const axis = std.normalize(d.vec3f(-world.$.torch.x, 0, -world.$.torch.z));
     const off = std.acos(std.clamp(std.dot(from, axis) / away, -1, 1));
-    const spot = 0.45 * std.exp(-off * off * 9) + 0.55 * (1 - std.smoothstep(0.5, 0.9, off));
+    const wide = std.mix(d.f32(0.9), 0.56, std.smoothstep(2.15, 2.65, world.$.torch.y));
+    const spot =
+      0.45 * std.exp(-off * off * 9) + 0.55 * (1 - std.smoothstep(wide * 0.55, wide, off));
     return (POWER * spot * REACH * REACH) / (away * away);
   };
 

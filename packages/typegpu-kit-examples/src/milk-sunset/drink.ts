@@ -13,8 +13,8 @@ import { ICE, NOTHING, OLIVE, SAIL, type Things } from './things.ts';
  */
 export const EASED = 1.09;
 /** Steps through the drink, and the longest of them. */
-const MARCH = 66;
-const STRIDE = 0.055;
+const MARCH = 50;
+const STRIDE = 0.078;
 /** Radiance of the sun, seen through the drink. */
 const SUN = 48;
 
@@ -188,9 +188,10 @@ export function createDrink(options: {
       }
       if (surface > 0) {
         // Seen from below at this slant the surface is a mirror
-        const ring = std.length(p.xz) - world.$.ripple * 0.9;
-        const wave = std.sin(ring * 26) * std.exp(-ring * ring * 26 - world.$.ripple * 1.6) * 0.16;
-        const outward = p.xz / std.max(std.length(p.xz), 0.05);
+        const round = p.xz - world.$.drop.xz;
+        const ring = std.length(round) - world.$.ripple * 0.9;
+        const wave = std.sin(ring * 26) * std.exp(-ring * ring * 26 - world.$.ripple * 1.6) * 0.3;
+        const outward = round / std.max(std.length(round), 0.05);
         dir = std.reflect(dir, std.normalize(d.vec3f(outward.x * wave, -1, outward.y * wave)));
         p.y = TOP - 0.002;
         left = toWall(p, dir, INNER);
@@ -223,7 +224,7 @@ export function createDrink(options: {
       const wide = std.dot(p.xz, world.$.right.xz) / INNER;
       const facing =
         std.step(0, std.dot(dir, to)) *
-        std.smoothstep(0.97, 0.88, std.length(from.xz * world.$.right.xz) / INNER);
+        std.smoothstep(0.94, 0.72, std.length(from.xz * world.$.right.xz) / INNER);
       const disc = std.smoothstep(LENS * 1.03, LENS * 0.9, miss) * std.step(mirrored, 0.5);
       const glitter = std.exp(-((miss / (LENS * 2.2)) ** 2)) * std.step(1.5, mirrored) * 0.7;
       color += clear * (SUN * facing * (disc + glitter));
@@ -232,7 +233,7 @@ export function createDrink(options: {
         color +=
           clear *
           counter.beyond(p + dir * 0.08, bent, d.f32(0)) *
-          std.select(d.f32(1), d.f32(0.2), mirrored > 0);
+          std.select(d.f32(1), d.f32(0.6), mirrored > 0);
       }
     }
     return color + seen(Bands({ low, high }));
