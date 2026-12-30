@@ -18,6 +18,8 @@ const LABEL = 3;
 const TALL = 14;
 const TURNED = [0, Math.SQRT1_2, 0, Math.SQRT1_2] as const;
 
+const Mood = d.struct({ size: d.f32, light: d.f32 });
+
 export interface StageOptions {
   readonly cloth: Cloth;
   readonly page: ReturnType<typeof createPage>;
@@ -28,8 +30,8 @@ export interface StageOptions {
 export function createStage(root: TgpuRoot, { cloth, page, tallest }: StageOptions) {
   const smooth = images.sampler(root, { wrap: 'clamp-to-edge' });
   const pool = meshPool.create(root);
-  /** The guest count's size, whose words swell with it. */
-  const swollen = root.createUniform(d.f32, 1);
+  /** The guest count's size, whose words swell with it, and the page's light under the sheet. */
+  const mood = root.createUniform(Mood, { size: 1, light: 1 });
 
   /** The page's words at a place on the phone, white in x and the guest count in y. */
   const wordsAt = (p: d.v3f) => {
@@ -46,7 +48,7 @@ export function createStage(root: TgpuRoot, { cloth, page, tallest }: StageOptio
       const look = shading.Material(base);
       const skin = pixel.instance.skin;
       const count = d.vec3f(COUNT.x, cloth.place.$.top - COUNT.below, 0);
-      const written = std.select(p, count + (p - count) / swollen.$, skin === LABEL);
+      const written = std.select(p, count + (p - count) / mood.$.size, skin === LABEL);
       const words = wordsAt(written) * std.step(0.5, pixel.point.normal.z);
       const middle = d.vec2f(0, cloth.place.$.top - TALL);
       const half = d.vec2f(PHONE.half, TALL) - PHONE.border;
@@ -66,6 +68,13 @@ export function createStage(root: TgpuRoot, { cloth, page, tallest }: StageOptio
         look.roughness = std.mix(base.roughness, 0.8, inside);
       }
       if (skin === LABEL) look.color = std.mix(base.color, PAINT.ink, words.y);
+      // The page dims behind a sheet that rises, as apps do it, but not the phone nor the wall
+      const dims = std.select(
+        std.select(d.f32(1), inside, skin === SCREEN),
+        d.f32(0),
+        skin === BACKDROP,
+      );
+      look.color *= std.mix(1, mood.$.light, dims);
       return look;
     },
   });
@@ -153,10 +162,10 @@ export function createStage(root: TgpuRoot, { cloth, page, tallest }: StageOptio
         toys.write(id, { position: [at[0], stage.top - at[1], at[2]] });
       }
     },
-    /** Swells the guest count as it changes, `by` a share of its size. */
-    swell(by: number) {
+    /** Swells the guest count `by` a share of its size, and dims the page `down`, from 0 to 1. */
+    write(by: number, down: number) {
       const size = 1 + by;
-      swollen.write(size);
+      mood.write({ size, light: 1 - 0.45 * down });
       toys.write(count, { scale: [size, size, size] });
     },
   };

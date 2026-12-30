@@ -25,14 +25,14 @@ const FASTEST = 60;
 /** How far the cloth keeps from what it touches. */
 const SKIN = 0.03;
 /** Grip on the scenery: the share of the depth pushed that slides back. */
-const GRIP = 0.5;
+const RUB = 0.5;
 /** How far out of the phone the house ends, and how fast a sheet called back slides there. */
 const CLEAR = 2.22;
 const SLIDE = 0.005;
 /** Radius of the U the fold hangs in, and half the length of cloth round it. */
 const FOLD = { radius: 0.075, half: 0.125 };
 /** The farthest a loose fold pulls a point in a substep. */
-const GATHERS = 0.008;
+const LOOSE = 0.008;
 /** Material radius that sticks to the top of the head, and that a finger pinches. */
 const CAP = { face: 1.85, back: 1.3 };
 /** The angle from the top of the head past which the sheet hangs straight down. */
@@ -152,7 +152,7 @@ export function createCloth(root: TgpuRoot, options: ClothOptions) {
       const grip = std.select(d.f32(1), middle, fold.z < 0);
       // It gathers a fallen sheet at a walk, and only then holds it firmly
       let pull = (target - next) * (rail.w * rail.w * 0.5 * grip);
-      pull *= std.min(1, (GATHERS + rail.w ** 6) / std.max(std.length(pull), 1e-5));
+      pull *= std.min(1, (LOOSE + rail.w ** 6) / std.max(std.length(pull), 1e-5));
       next += pull;
     }
 
@@ -240,7 +240,7 @@ export function createCloth(root: TgpuRoot, options: ClothOptions) {
       const slid = p - start;
       const sideways = slid - n * std.dot(slid, n);
       const far = std.max(std.length(sideways), 1e-6);
-      p -= sideways * std.min(1, (GRIP * depth) / far + 0.01);
+      p -= sideways * std.min(1, (RUB * depth) / far + 0.01);
     }
 
     at.$[gid.x] = d.vec4f(p, 1);

@@ -7,17 +7,17 @@ import { FACE, RAIL, type Vec3 } from './layout.ts';
 /** The finger's way: seconds, then across and up, eased between. */
 type Key = readonly [seconds: number, x: number, y: number];
 
-const HANDLE = RAIL.rest + FACE.mouth;
+const GRASP = RAIL.rest + FACE.mouth;
 const PATH: readonly Key[] = [
   [0, 1.5, 1.1],
-  [0.4, 0, HANDLE],
-  [0.55, 0, HANDLE],
+  [0.4, 0, GRASP],
+  [0.55, 0, GRASP],
   // Up to where a sheet should stop, and a moment there
-  [1.05, 0, 3.27],
-  [1.4, 0, 3.2],
-  [1.8, 0, 3.9],
+  [1.05, 0, 3.12],
+  [1.4, 0, 3.05],
+  [1.68, 0, 3.68],
   // Startled off its face, to one side
-  [2.05, 2.1, 4.3],
+  [1.84, 2.1, 4.3],
   [3.1, 2.25, 4.5],
   [3.6, 3.2, 3.6],
   [8.5, 3.4, 1.6],
@@ -34,10 +34,13 @@ const SHOWN = [
 ] as const;
 /** When it takes the handle, and about when the ghost throws it off. */
 const TAKES = 0.45;
-const LIFTS = 1.8;
+const LIFTS = 1.68;
 /** When it lets go over the house, and opens an eye again. */
 const NAPS = 7.1;
 const STIRS = 8.9;
+/** When it looks over the fold, and the material row at the fold as it does. */
+const PEEKS = 11.55;
+const BROW = 0.62;
 const LENGTH = 13.2;
 /** Where the story picks up after the reader: the finger comes back to the handle of a sheet, a
  * ghost that is about goes on to the house, and one that naps there stirs. */
@@ -86,7 +89,7 @@ export function createDirector({ ghost, press, guests }: Hands) {
     [
       TAKES,
       () => {
-        press([0, HANDLE, RAIL.z + 0.3]);
+        press([0, GRASP, RAIL.z + 0.3]);
         holding = true;
       },
     ],
@@ -132,10 +135,10 @@ export function createDirector({ ghost, press, guests }: Hands) {
     ],
     [10.6, () => guests(2)],
     [
-      11.55,
+      PEEKS,
       () => {
         ghost.feel({ left: 0, right: 1, gaze: [0, 0.6] });
-        ghost.peek(0.62);
+        ghost.peek(BROW);
       },
     ],
     [
@@ -154,7 +157,7 @@ export function createDirector({ ghost, press, guests }: Hands) {
   let resuming = false;
   /** Whether the story may play. */
   let told = true;
-  const puck = { at: [0, HANDLE, RAIL.z] as Vec3, shown: 0, pressed: 0 };
+  const puck = { at: [0, GRASP, RAIL.z] as Vec3, shown: 0, pressed: 0 };
 
   const seek = (t: number) => {
     time = t;
@@ -188,7 +191,7 @@ export function createDirector({ ghost, press, guests }: Hands) {
       const close = watching && Math.abs(watching[0]) < 3.6 && watching[1] < 3.9;
       if (hiding > 1.1 && !close) {
         ghost.feel({ left: 0, gaze: [0, 0.6] });
-        ghost.peek(0.62);
+        ghost.peek(BROW);
       } else {
         ghost.blank();
         ghost.peek(0);
@@ -214,26 +217,24 @@ export function createDirector({ ghost, press, guests }: Hands) {
     else ghost.feel({ gaze, smile: 0.8 });
   };
 
+  const interrupt = () => {
+    if (idle >= PATIENCE && told) breakOff();
+    idle = 0;
+    puck.shown = 0;
+  };
+
   return {
     puck,
     /** Seconds since the reader last touched anything. */
     get alone() {
       return idle;
     },
-    /** Whether the story runs, and not the reader. */
-    get running() {
-      return idle >= PATIENCE && told;
-    },
     /** Stops the story for a touch. */
-    interrupt() {
-      if (idle >= PATIENCE && told) breakOff();
-      idle = 0;
-      puck.shown = 0;
-    },
+    interrupt,
     /** Tells the ghost where a pointer hovers, or that it left. Near enough, it ends the story. */
     hover(at: Vec3 | undefined) {
       watching = at;
-      if (at && ghost.mode !== 'off' && ghost.covers(at)) this.interrupt();
+      if (at && ghost.mode !== 'off' && ghost.covers(at)) interrupt();
     },
     /** Answers a tap: a ghost cheers, and one that naps wakes. */
     tap([x, y]: Vec3) {
@@ -257,14 +258,17 @@ export function createDirector({ ghost, press, guests }: Hands) {
       }
       if (resuming) {
         resuming = false;
-        ghost.blank();
+        if (ghost.mode === 'sheet') ghost.blank();
         ghost.peek(0);
         seek(RESUMES[ghost.mode]);
       }
       time += dt;
-      // It naps only once it is there, however long the way
-      const late = next < cues.length && cues[next][0] === NAPS && !ghost.arrived;
-      if (late && ghost.mode === 'out') time = Math.min(time, NAPS - 1e-3);
+      // It naps only once it is there, and peeks only over a sheet at rest, however long the way
+      const cue = next < cues.length ? cues[next][0] : LENGTH;
+      const early =
+        (cue === NAPS && ghost.mode === 'out' && !ghost.arrived) ||
+        (cue === PEEKS && ghost.mode === 'sheet' && !ghost.settled);
+      if (early) time = Math.min(time, cue - 1e-3);
       if (time >= LENGTH) seek(0);
       const at = along(time);
       // Out of the sheet's reach it follows the ghost, which floats higher in a tall picture

@@ -2,11 +2,11 @@
 // the CPU in the sheet's own fixed steps and gives the cloth a pose for each
 
 import { clock } from '@typegpu/kit';
-import { conesOf, type Body } from './body.ts';
+import { conesOf, createPosture, type Body } from './body.ts';
 import { STEP, type PoseInput } from './cloth.ts';
 import type { Sound } from './audio.ts';
 import { createFace } from './face.ts';
-import { HEAD, HOUSE, RAIL, SIDE, type Stage, type Vec3 } from './layout.ts';
+import { HEAD, HOUSE, RAIL, roofOf, SIDE, type Stage, type Vec3 } from './layout.ts';
 
 /** How far past its stop the sheet stretches before something under it stands up. */
 const GIVES = 0.55;
@@ -14,6 +14,8 @@ const GIVES = 0.55;
 const COMES_OFF = 2.1;
 /** The height its head floats at, over a picture of the usual height. */
 export const HOME = 4.75;
+/** The height of that picture, in units. */
+const USUAL = 8.3;
 /** The body's grip on the sheet: the share of the depth it pushes that slides back. */
 const GRIP = 0.6;
 /** How fast a falling sheet finds its fold again, per second, and the seconds before it does. */
@@ -61,7 +63,7 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
   /** Whether it is on its way over the house. */
   let calling = false;
   /** Where it floats: level with the house. */
-  const home = () => HOME + (stageNow().ground - 4.15) * 0.8;
+  const home = () => HOME + (stageNow().ground - USUAL / 2) * 0.8;
   /** How full the body is, which overshoots as it pops up. */
   const breath = clock.spring({ stiffness: 130, damping: 13 });
   let full = 0;
@@ -71,12 +73,12 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
   /** Its turn about the upright axis, in radians, and that of the last step. */
   let yaw = 0;
   let spin = 0;
-  /** How far each arm is lifted, left and right, and will be. */
-  const arms = [0, 0];
-  let armsGoal: readonly [number, number] = [0, 0];
-  /** A turn away and a lean to its right, in radians, on top of where it looks and goes. */
-  const shy = { turn: 0, lean: 0, leaning: 0 };
+  const posture = createPosture();
   let hop = 0;
+  /** How fast a finger moves the sheet it pulled off, in units a second. */
+  let rush = 0;
+  /** How much faster than usual the sheet falls, so that from any height it lands in time. */
+  let haste = 1;
 
   const face = createFace();
 
@@ -92,20 +94,24 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
 
   /** Lets the sheet fall from wherever it is and hang from its fold again. */
   const drop = () => {
-    rail.x = head[0];
-    rail.y = Math.max(head[1] + HEAD * 0.6, RAIL.rest);
-    rail.z = head[2];
-    rail.speed = 0;
+    const y = Math.max(head[1] + HEAD * 0.6, RAIL.rest);
+    haste = Math.max(1, (y - RAIL.rest) / 4.4);
     // For a moment it only falls, still in the shape it had
-    rail.strength = -LINGERS * GATHERS;
-    rail.row = 1.1;
-    rail.rowGoal = 0;
-    rail.lag = 0;
+    const strength = -LINGERS * GATHERS;
+    Object.assign(rail, {
+      x: head[0],
+      y,
+      z: head[2],
+      speed: 0,
+      strength,
+      row: 1.1,
+      rowGoal: 0,
+      lag: 0,
+    });
     full = 0;
     crown = 0;
-    armsGoal = [0, 0];
-    shy.turn = 0;
-    shy.lean = 0;
+    posture.raise(0);
+    posture.shrink(0, 0);
     face.blank();
     play('whoosh');
     enter('sheet');
@@ -136,10 +142,7 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     }
   };
 
-  const roofTop = (): Vec3 => {
-    const { ground } = stageNow();
-    return [HOUSE.x, ground + HOUSE.roof[2] + HOUSE.rise, HOUSE.z];
-  };
+  const roofTop = () => roofOf(stageNow());
 
   const hang = (dt: number) => {
     // It falls until the fold's strength catches it, then settles with a small bounce
@@ -155,7 +158,7 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     }
     const stiffness = finger.down ? 700 : 120;
     const damping = finger.down ? 48 : 15;
-    rail.speed += clamp((target - rail.y) * stiffness, finger.down ? -200 : -42, 400) * dt;
+    rail.speed += clamp((target - rail.y) * stiffness, finger.down ? -200 : -42 * haste, 400) * dt;
     rail.speed *= Math.exp(-damping * dt);
     rail.y += rail.speed * dt;
     rail.x *= Math.exp(-6 * dt);
@@ -197,7 +200,7 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     }
     drift.step(to, dt);
     hop *= Math.exp(-5 * dt);
-    const off = face.gaze[0] * TURNS + shy.turn - yaw;
+    const off = face.gaze[0] * TURNS + posture.turn - yaw;
     const turning = off * clock.ease(dt, 5);
     spin = turning;
     yaw += turning;
@@ -225,13 +228,16 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     if (mode === 'off') {
       rail.strength = 0;
       if (!finger.down) drop();
-      else for (let k = 0; k < 3; k++) head[k] = finger.at[k];
+      else {
+        const moved = Math.hypot(finger.at[0] - head[0], finger.at[1] - head[1]) / dt;
+        rush = mix(rush, moved, clock.ease(dt, 12));
+        for (let k = 0; k < 3; k++) head[k] = finger.at[k];
+      }
     }
 
     breath.step(full, dt);
     burst = Math.max(0, burst - dt / SWELLS.until);
-    for (let k = 0; k < 2; k++) arms[k] = mix(arms[k], armsGoal[k], clock.ease(dt, 8));
-    shy.leaning = mix(shy.leaning, shy.lean, clock.ease(dt, 6));
+    posture.step(dt);
     finger.strength = mix(finger.strength, finger.down ? 1 : 0, clock.ease(dt, 30));
     face.step(dt);
   };
@@ -240,7 +246,7 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
   const pose = (): PoseInput => {
     const size = Math.max(breath.value, 0);
     /** How far it has come to rest in its sheet since it burst up, from 0 to 1. */
-    const settled = clamp(since * 2 - 0.6, 0, 1);
+    const calm = clamp(1 - burst * 2, 0, 1);
     const [vx, , vz] = drift.velocity;
     const [x, y, z] = head;
     const body: Body = {
@@ -248,10 +254,10 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
       size,
       swell: 1 + SWELLS.by * Math.min(burst * 2, 1),
       // It leans into where it goes, and its lower body trails
-      tilt: clamp(vx * 0.05, -0.35, 0.35) + shy.leaning,
+      tilt: clamp(vx * 0.05, -0.35, 0.35) + posture.lean,
       pitch: clamp(vz * 0.05, -0.3, 0.3),
       yaw,
-      arms,
+      arms: posture.arms,
       wave: Math.sin(time * 9) * 0.12,
     };
     return {
@@ -266,7 +272,7 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
         finger.at[0],
         finger.at[1],
         Math.max(finger.at[2], mode === 'out' ? z + HEAD * size + 0.12 : 0),
-        finger.strength * (mode === 'sheet' ? strain * 0.5 : mode === 'out' ? 0.2 * settled : 1),
+        finger.strength * (mode === 'sheet' ? strain * 0.5 : mode === 'out' ? 0.2 * calm : 1),
       ],
       // A sheet that drops takes the air down with it, or its front would blow over its fold
       wind: [
@@ -274,7 +280,7 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
         mode === 'sheet' ? Math.min(rail.speed, 0) : 0,
         Math.sin(time * 1.7) * 0.25,
         // Slippery as it rises, so that the sheet slides over its head and never bags round it
-        GRIP * settled,
+        GRIP * calm,
       ],
     } as PoseInput;
   };
@@ -296,11 +302,13 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     /** How fast the sheet is being moved, in units a second. */
     get quick() {
       if (mode === 'sheet') return Math.abs(rail.speed);
+      if (mode === 'off') return rush;
       return Math.hypot(drift.velocity[0], drift.velocity[1]) + Math.abs(spin / STEP) * 1.5;
     },
-    /** Height of the fold. */
-    get fold() {
-      return rail.y;
+    /** How far a finger has pulled the sheet towards its stop, from 0 to 1. */
+    get pulled() {
+      if (mode !== 'sheet' || !finger.down) return 0;
+      return clamp((rail.y - RAIL.rest) / (RAIL.stop - RAIL.rest), 0, 1);
     },
     /** Whether the sheet hangs still at its rest. */
     get settled() {
@@ -323,6 +331,8 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
       if (mode === 'draped') this.wake();
       const anchor = mode === 'out' ? head : [0, rail.y, 0];
       finger.grip = [at[0] - anchor[0], at[1] - anchor[1], at[2] - anchor[2]];
+      // A sheet caught as it falls is not one pulled past its stop
+      if (mode === 'sheet') finger.grip[1] = Math.max(finger.grip[1], at[1] - RAIL.stop);
     },
     drag(at: Vec3) {
       finger.at = [...at];
@@ -337,7 +347,6 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
       finger.down = false;
     },
 
-    rise,
     /** Goes over the house. */
     visit() {
       goal[0] = HOUSE.x;
@@ -383,20 +392,12 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     cheer(height: number) {
       play('hello');
       hop = height;
-      armsGoal = [1, 1];
-      shy.turn = 0;
-      shy.lean = 0;
+      posture.raise(1);
+      posture.shrink(0, 0);
       face.feel({ smile: 1.2, glee: 1 });
     },
-    /** Lifts its left and right arm, each from 0 to 1. */
-    raise(left: number, right = left) {
-      armsGoal = [left, right];
-    },
-    /** Turns away by `turn` and leans by `lean`, in radians. */
-    shrink(turn: number, lean: number) {
-      shy.turn = turn;
-      shy.lean = lean;
-    },
+    raise: posture.raise,
+    shrink: posture.shrink,
     feel: face.feel,
     blank: face.blank,
   };

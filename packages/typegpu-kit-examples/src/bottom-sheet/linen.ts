@@ -1,8 +1,7 @@
 // The sheet as cotton: a shell with real thickness and doubled hems over the simulated points,
 // woven, embroidered in red and navy, with a face of two dark eyes and its handle for a mouth
 
-import { images, passes, shading } from '@typegpu/kit';
-import * as cameras from '@typegpu/kit/cameras';
+import { cameras, images, passes, shading } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import type { Cloth } from './cloth.ts';
 import type { Look } from './face.ts';
@@ -10,7 +9,7 @@ import { DRAWN, FACE, HIGH, HOUSE, PAINT, SHEET, SIDE } from './layout.ts';
 import { PATCH, type createEmbroidery } from './stitches.ts';
 
 const { columns: COLUMNS, rows: ROWS } = DRAWN;
-const POINTS = COLUMNS * ROWS;
+const DRAWN_POINTS = COLUMNS * ROWS;
 /** Half the cloth's thickness, and how much thicker the turned hem is, over what width. */
 const THIN = 0.012;
 const HEM = { extra: 0.02, wide: 0.17 };
@@ -21,7 +20,7 @@ const INDICES = (QUADS * 2 + RIM) * 6;
 
 /** An eyelet's half width and half height, and the handle's half length and half thickness. */
 const EYE = d.vec2f(0.125, 0.185);
-const HANDLE = d.vec2f(0.4, 0.062);
+const MOUTH = d.vec2f(0.4, 0.062);
 /** Lamplight through cotton. */
 const LAMP = d.vec3f(1.2, 0.52, 0.07);
 /** Threads of the weave, and of the satin stitch, per unit. */
@@ -41,7 +40,7 @@ export const Face = d.struct({
   lamps: d.vec2f,
 });
 
-const materialOf = (index: number) => {
+const drawnMaterialOf = (index: number) => {
   'use gpu';
   const across = d.f32(index % COLUMNS) * (SHEET.gap / 2) - SIDE;
   return d.vec2f(across, d.f32(std.intdiv(index, COLUMNS)) * (SHEET.gap / 2) + SHEET.low);
@@ -67,10 +66,15 @@ function shell() {
     for (let column = 0; column < COLUMNS - 1; column++) {
       const i = row * COLUMNS + column;
       quad(i, i + 1, i + COLUMNS + 1, i + COLUMNS);
-      quad(POINTS + i, POINTS + i + COLUMNS, POINTS + i + COLUMNS + 1, POINTS + i + 1);
+      quad(
+        DRAWN_POINTS + i,
+        DRAWN_POINTS + i + COLUMNS,
+        DRAWN_POINTS + i + COLUMNS + 1,
+        DRAWN_POINTS + i + 1,
+      );
     }
   }
-  const rim = (a: number, b: number) => quad(a, POINTS + a, POINTS + b, b);
+  const rim = (a: number, b: number) => quad(a, DRAWN_POINTS + a, DRAWN_POINTS + b, b);
   const last = (ROWS - 1) * COLUMNS;
   for (let c = 0; c < COLUMNS - 1; c++) {
     rim(c, c + 1);
@@ -143,10 +147,12 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
 
     // The handle, which bends into a smile and rounds into an o
     const mouth = m - d.vec2f(0, FACE.mouth) - d.vec2f(face.$.gaze.x * 0.05, 0);
-    const half = std.mix(HANDLE, d.vec2f(0.13, 0.12), face.$.gasp);
+    const half = std.mix(MOUTH, d.vec2f(0.14, 0.18), face.$.gasp);
     const bend = face.$.smile * (mouth.x * mouth.x * 1.5 - 0.09);
     const bar = d.vec2f(std.max(std.abs(mouth.x) - half.x + half.y, 0), mouth.y - bend);
-    height = std.max(height, std.saturate((half.y - std.length(bar)) / 0.045));
+    const lip = half.y - std.length(bar);
+    height = std.max(height, std.saturate(lip / 0.045));
+    const throat = std.saturate((lip - 0.06) / 0.02) * std.saturate(face.$.gasp * 3 - 2);
 
     // A button stitch round each eyelet, or the slit's own stitch while it is shut
     let round = d.f32(0);
@@ -172,7 +178,7 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
       height = std.max(height, rule * gap * 0.55 * std.step(std.abs(m.x), 1.9));
     }
     const dark = std.max(round, words);
-    return d.vec2f(std.max(height, dark), std.step(height, dark));
+    return d.vec2f(std.max(height, dark), std.max(std.step(height, dark), throat));
   };
 
   /** Cotton in the sun and under the sky. */
@@ -251,11 +257,12 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
     const linen = std.mix(
       color * light * std.mix(d.vec3f(1), shade, inside),
       LAMP * std.mix(0.7, 1.1, crease * wrapped),
-      std.saturate(lamp * (0.9 - thread * 0.35)),
+      std.saturate(lamp * (0.9 - thread * 0.5)),
     );
     // The eyes are ink, a little lighter above, like eyelets with the dark behind them
-    const dark = PAINT.ink * (0.12 + 0.5 * std.saturate(-cut(m) * 2) * std.saturate(n.y));
-    return std.mix(linen, dark, std.saturate(0.5 - cut(m) / std.max(width, 1e-4)));
+    const edge = cut(m);
+    const dark = PAINT.ink * (0.12 + 0.5 * std.saturate(-edge * 2) * std.saturate(n.y));
+    return std.mix(linen, dark, std.saturate(0.5 - edge / std.max(width, 1e-4)));
   };
 
   const drawing = passes.drawing({
@@ -265,9 +272,9 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
     draw: (pass) => pass.drawIndexed(INDICES),
     at: (vertexIndex) => {
       'use gpu';
-      const i = vertexIndex % POINTS;
-      const side = std.select(d.f32(1), d.f32(-1), vertexIndex >= POINTS);
-      const m = materialOf(i);
+      const i = vertexIndex % DRAWN_POINTS;
+      const side = std.select(d.f32(1), d.f32(-1), vertexIndex >= DRAWN_POINTS);
+      const m = drawnMaterialOf(i);
       const n = normals.$[i];
       const thick = THIN + HEM.extra * std.smoothstep(HEM.wide, HEM.wide - 0.05, fromHem(m));
       const world = points.$[i].xyz + n.xyz * (side * thick);

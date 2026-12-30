@@ -21,9 +21,9 @@ const slopesAt = (t: number) => {
 
 /** Draws a smooth surface through the points `at`. */
 export function createSurface(root: TgpuRoot, at: Points) {
-  const Surface = d.arrayOf(d.vec4f, DRAWN_POINTS);
-  const position = root.createBuffer(Surface).$usage('storage').$name('sheet drawn');
-  const normal = root.createBuffer(Surface).$usage('storage').$name('sheet normal');
+  const Drawn = d.arrayOf(d.vec4f, DRAWN_POINTS);
+  const position = root.createBuffer(Drawn).$usage('storage').$name('sheet drawn');
+  const normal = root.createBuffer(Drawn).$usage('storage').$name('sheet normal');
   const drawn = position.as('mutable');
   const facing = normal.as('mutable');
   const calm = createPoints(root, 'sheet calm');
@@ -95,12 +95,12 @@ export function createSurface(root: TgpuRoot, at: Points) {
     facing.$[gid.x] = d.vec4f(unit, hollow);
   });
 
-  const stages = [kernel(root, press), kernel(root, iron, DRAWN_POINTS)];
+  const kernels = [kernel(root, press), kernel(root, iron, DRAWN_POINTS)];
   return {
     position,
     normal,
     record(pass: TgpuComputePass) {
-      for (const stage of stages) stage(pass);
+      for (const run of kernels) run(pass);
     },
   };
 }

@@ -37,7 +37,10 @@ export function createPuck(root: TgpuRoot) {
       const ring = disc * std.smoothstep(0.86 - soft, 0.88, r);
       const line = std.saturate(1 - std.abs(r - 1.02) / 0.05) * (1 - disc);
       const shade = std.exp(-((std.max(r - 0.9, 0) * 5) ** 2)) * 0.22 * (1 - disc) + line * 0.45;
-      const alpha = std.max(disc * std.mix(0.1, 0.05, puck.$.pressed), ring * 0.95);
+      const alpha = std.max(
+        disc * std.mix(0.1, 0.05, puck.$.pressed),
+        ring * std.mix(0.75, 0.95, puck.$.pressed),
+      );
       const all = (alpha + shade) * puck.$.shown;
       return d.vec4f(d.vec3f(1, 0.98, 0.96) * alpha * puck.$.shown, all);
     },

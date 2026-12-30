@@ -1,5 +1,6 @@
 // The shape of the invisible body under the sheet: a head, a skirt and two arms, as cones
 
+import { clock } from '@typegpu/kit';
 import { HEAD, type Vec3 } from './layout.ts';
 
 export interface Body {
@@ -49,3 +50,36 @@ export const conesOf = (body: Body) => {
     armOf(body, 1, arms[1]),
   ];
 };
+
+/** How the body holds itself, on top of where it looks and goes. */
+export function createPosture() {
+  const arms = [0, 0];
+  let lifted: readonly [number, number] = [0, 0];
+  let turn = 0;
+  let lean = 0;
+  let leaning = 0;
+  return {
+    /** How far its left and right arm are lifted now. */
+    arms,
+    /** How far it means to turn away, and how far it leans now, in radians. */
+    get turn() {
+      return turn;
+    },
+    get lean() {
+      return leaning;
+    },
+    /** Lifts its left and right arm, each from 0 to 1. */
+    raise(left: number, right = left) {
+      lifted = [left, right];
+    },
+    /** Turns it away by `away` and leans it by `over`, in radians. */
+    shrink(away: number, over: number) {
+      turn = away;
+      lean = over;
+    },
+    step(dt: number) {
+      for (const k of [0, 1]) arms[k] += (lifted[k] - arms[k]) * clock.ease(dt, 8);
+      leaning += (lean - leaning) * clock.ease(dt, 6);
+    },
+  };
+}

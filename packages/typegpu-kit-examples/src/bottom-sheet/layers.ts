@@ -77,7 +77,7 @@ export function createLayers(root: TgpuRoot, at: Points, speed: Points) {
     speed.$[gid.x] *= 0.985;
   });
 
-  const stages = [
+  const kernels = [
     kernel(root, sweep, BUCKETS),
     kernel(root, link),
     kernel(root, part),
@@ -85,7 +85,7 @@ export function createLayers(root: TgpuRoot, at: Points, speed: Points) {
   ];
   return {
     record(pass: TgpuComputePass) {
-      for (const stage of stages) stage(pass);
+      for (const run of kernels) run(pass);
     },
   };
 }

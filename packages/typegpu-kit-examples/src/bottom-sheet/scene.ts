@@ -140,6 +140,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   /** How brightly the house's windows shine through the sheet, more as a guest settles in. */
   const lamps = [0, 1].map(() => clock.spring({ value: DIM, stiffness: 60, damping: 7 }));
+  /** How far the page is dimmed behind the sheet, from 0 to 1. */
+  let scrim = 0;
   /** Seconds since the third guest came. */
   let lit = 0;
 
@@ -287,7 +289,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
       const dt = Math.min(frame.dt, 1 / 30);
       lit += dt;
-      app.swell(pop.step(0, dt));
+      // Rises with the sheet, and is gone at once when the ghost is out
+      scrim += (ghost.pulled - scrim) * clock.ease(dt, ghost.mode === 'sheet' ? 12 : 22);
+      app.write(pop.step(0, dt), scrim);
       for (const [k, lamp] of lamps.entries()) {
         lamp.step(guests > 2 && lit > k * BETWEEN ? 1 : DIM, dt);
       }

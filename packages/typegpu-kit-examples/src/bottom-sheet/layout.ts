@@ -56,7 +56,7 @@ export const FACE = { mouth: -0.36, eyes: 0.24, apart: 0.37, crown: 1.36 };
 export const HEAD = 0.92;
 
 /** Heights of the fold: at rest, and where a bottom sheet should stop. */
-export const RAIL = { rest: 2.5, stop: 3.55, z: 2.35 };
+export const RAIL = { rest: 2.5, stop: 3.4, z: 2.35 };
 
 /** The lines embroidered on the front, by material height. */
 export const MENU = [
@@ -96,3 +96,10 @@ export function stageOf(size: { readonly width: number; readonly height: number 
   const ground = Math.min(height * 0.5, 7.9);
   return { height, width: height * aspect, top: height - 0.45, ground };
 }
+
+/** The middle of the roof's ridge. */
+export const roofOf = ({ ground }: Stage): Vec3 => [
+  HOUSE.x,
+  ground + HOUSE.roof[2] + HOUSE.rise,
+  HOUSE.z,
+];
