@@ -48,13 +48,13 @@ export function wordsOf(layout: Layout, sunny: boolean): Word[] {
           fy - 0.75 - r * 0.56,
           (r ? 0.34 : 0.37) * Math.max(k, 0.8),
           {
-            color: r ? d.vec3f(0.11, 0.12, 0.14) : NAVY,
+            color: r ? d.vec3f(0.05, 0.055, 0.07) : NAVY,
           },
         );
       });
     });
     on(ITEMS.footer, 'Things go up.', left, fy - 2.15, 0.44 * k, {
-      color: d.vec3f(0.11, 0.12, 0.14),
+      color: d.vec3f(0.05, 0.055, 0.07),
     });
   }
   on(
