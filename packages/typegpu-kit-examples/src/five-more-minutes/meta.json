@@ -2,7 +2,7 @@
   "title": "Five more minutes",
   "category": "simulations",
   "rarity": "epic",
-  "description": "An alarm clock app whose screen is a bed. To stop the alarm you have to pull the duvet off, and whoever is under it pulls back.",
+  "description": "An alarm clock app whose screen is a bed. To stop the alarm you have to pull the duvet off, and whoever is under it pulls back. Method: after XPBD by Macklin, Müller and Chentanez (https://matthias-research.github.io/pages/publications/XPBD.pdf). Idea sparked by the cloth demos at https://cloth.mikail-khan.com and https://ricar.do/2026/11/26/cloth-sim.html.",
   "line": "Pull the duvet off to stop the alarm. The sleeper pulls back.",
   "order": 126,
   "hint": "drag the duvet off the sleeper · tap Snooze · tap Stop, if you can",
