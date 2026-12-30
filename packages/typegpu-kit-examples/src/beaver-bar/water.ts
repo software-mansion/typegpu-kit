@@ -146,7 +146,8 @@ export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Arr
       );
       // No cell gives more than it holds
       const total = (out.x + out.y + out.z + out.w) * (DT / CELL);
-      const dried = 1 - edits.$.dry / SUBSTEPS;
+      // Drying the bar for a new river stops the old one
+      const dried = std.select(d.f32(1), 1 - edits.$.dry / SUBSTEPS, edits.$.dry > 0.02);
       flux.$[i] = out * (dried * std.min(1, here.y / std.max(total, 1e-9)));
     });
 

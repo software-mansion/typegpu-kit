@@ -5,7 +5,7 @@ import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Acting } from './acting.ts';
 import type { Audio } from './audio.ts';
-import { TALL } from './beaver.ts';
+import { TALL } from './body.ts';
 import type { Log, Logs } from './logs.ts';
 import { DONE } from './models.ts';
 import { BASIN, DAM, outside } from './relief.ts';
@@ -83,7 +83,8 @@ export function createHands({ view, cloud, story, logs, acting, spray, audio, he
     press(x, y) {
       audio.wake();
       view.rayAt(x, y, ray);
-      const hit = pick();
+      // What a jittery tap has taken hold of already
+      const hit = grip ?? pick();
       if (hit === 'done') story.pressDone();
       else if (hit === 'beaver') story.tickle();
       else if (typeof hit === 'object') {
@@ -128,6 +129,7 @@ export function createHands({ view, cloud, story, logs, acting, spray, audio, he
       }
     },
     end() {
+      if (grip === 'done' && story.stage.lit > 0) story.pressDone();
       if (typeof grip === 'object' && grip.state === 'pulled') {
         const up = Math.max(moved[1]! * 0.7, 0.4);
         // Back over the lake, or off the bar in front of the dam

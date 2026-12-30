@@ -4,11 +4,12 @@
 import * as coroutines from '@typegpu/kit/coroutines';
 import type { Acting, PoseName, Stance } from './acting.ts';
 import type { Sound } from './audio.ts';
+import { createCues, createHinge } from './cues.ts';
 import type { Gauge } from './gauge.ts';
 import { SLOTS, type Log, type Logs } from './logs.ts';
-import { DONE } from './models.ts';
-import { DAM, DEPTH } from './relief.ts';
+import { DAM } from './relief.ts';
 import type { Report } from './report.ts';
+import { createRide } from './ride.ts';
 import type { Spray } from './spray.ts';
 
 /** Where it stands: in the river, behind its dam. */
@@ -21,7 +22,7 @@ const CUE = { enter: 60, dam: 96.6 } as const;
 const STALLS = 4;
 /** The dam gives once the lake stands this far over its bed and the last line has been read, and
  * after so many seconds anyway. */
-const HOLDS = { lake: 0.46, read: 1.4, most: 3 } as const;
+const HOLDS = { lake: 0.46, read: 1, most: 3 } as const;
 /** How many times the usual river must get past the dam to tear it down, and for how long. */
 const TEARS = { flow: 1.75, seconds: 0.4 } as const;
 
@@ -38,26 +39,8 @@ interface Parts {
 
 export function createStory(parts: Parts) {
   const { scheduler, acting, logs, gauge, spray, report, height, hear } = parts;
-  /** What the scene reads each frame. */
-  const stage = {
-    /** The camera's way in, from 0 to 1, and how hard it shakes. */
-    close: 0,
-    shake: 0,
-    /** Real seconds that all but stand still, and how fast time runs otherwise. */
-    hold: 0,
-    tempo: 1,
-    /** The rain, over the usual, and the share of ground and water a step puts back. */
-    rain: 1,
-    heal: 0,
-    dry: 0,
-    /** A push down on the water: x, z, radius and world units, which the scene takes. */
-    push: [0, 0, 0.3, 0] as [number, number, number, number],
-    /** The Done button's turn, and how lit it is. */
-    button: 0,
-    lit: 0,
-    /** Runs true for one frame when the river must start again from the cloud. */
-    fresh: false,
-  };
+  const stage = createCues();
+  const hinge = createHinge();
   /** Where the pointer is, in the beaver's sight, or undefined. */
   let seen: readonly [number, number, number] | undefined;
   let tickled = false;
@@ -70,9 +53,8 @@ export function createStory(parts: Parts) {
   let reading = 0;
   /** Whether someone pressed the lit Done and wants the next update. */
   let hurry = false;
-  let turnTo = 0;
-  let swing = 0;
-  let spinning = 0;
+
+  const ride = createRide({ cues: stage, hinge, acting, logs, gauge, spray, report, hear });
 
   const { goal, now } = acting;
   const at = (x: number, y: number, z: number) => Object.assign(goal, { x, y, z });
@@ -195,108 +177,9 @@ export function createStory(parts: Parts) {
   }
 
   function* burst() {
-    report.free();
-    stage.close = 0.6;
-    stage.shake = 1.5;
-    stage.rain = 1;
-    hear('burst');
     drop();
-    acting.soak(0.7);
-    // One log is its boat. The rest go on their own
-    const boat = logs.inCourse(1) ?? logs.inCourse(0) ?? logs.inCourse(2) ?? logs.take(1);
-    for (const log of logs.all) {
-      if (log !== boat && log.state === 'set') {
-        // The top one high to the left, the one under it hard and flat to the right
-        const top = log.slot === 2;
-        logs.free(log, top ? [-2.7, 4.1, 0.5] : [3.3, 2.1, 1], top ? 7 : -3);
-      }
-    }
-    boat.state = 'held';
-    for (const way of [-1, 1]) {
-      const from = [DAM.x + way * 0.3, logs.bed + 0.3, DAM.z + 0.05] as const;
-      spray.splash(from, [way * 2.1, 2.6, 1.2], 1.3, 0.04);
-      spray.splash(from, [way * 1.2, 1.7, 0.7], 1, 0.014, 1);
-      // And a fan of it behind the rider's back
-      const behind = [DAM.x + way * 0.2, logs.bed + 0.55, DAM.z - 0.45] as const;
-      spray.splash(behind, [way * 0.9, 3.9, 0.1], 1.1, 0.038);
-    }
-    rest('shock', {}, 2);
-
-    const lip = DEPTH / 2 + 0.3;
-    let z = DAM.z - 0.1;
-    let y = logs.courseAt(1)[1];
-    let fast = 0.3;
-    let up = 0.5;
-    let time = 0;
-    let past = false;
-    let over = false;
-    let spurt = 0.1;
-    let side = 1;
-    while (y > -4.2) {
-      const dt = (yield* coroutines.nextFrame()) * (hurry && past ? 2.5 : 1);
-      tickled = false;
-      time += dt;
-      // The lake runs off sooner than the gorge alone would let it
-      stage.dry = 0.011;
-      spurt -= dt;
-      if (spurt < 0 && time < 1.5) {
-        // Off the gorge's walls, clear of the rider
-        spurt = 0.09;
-        side = -side;
-        const from = [DAM.x + side * 0.42, logs.bed + 0.2, Math.min(z + 0.25, lip)] as const;
-        spray.splash(from, [side * 1.6, 2.1, 0.9], 0.9, 0.034);
-      }
-      if (time > 0.3 && !past) rest('ride', { headRoll: Math.sin(time * 7) * 0.12 });
-      fast = Math.min(fast + dt * (z < lip ? 1.5 : 0.7), 1.75);
-      z += fast * dt;
-      if (z < lip) {
-        const level = Math.max(gauge.levelAt(z), logs.bed - 0.1) + 0.06;
-        up += ((level - y) * 95 - up * 9) * dt;
-        y += up * dt;
-        // Done lights up just before the log is on it, and is read before it falls
-        if (z > DONE.z - 0.72) stage.lit = 1;
-        if (z > DONE.z - 0.42 && turnTo === 0) {
-          stage.hold = 0.2;
-          stage.tempo = 0.62;
-          stage.shake = 0.8;
-          stage.close = 0;
-          turnTo = 1.75;
-          up = 1.5;
-          report.done();
-          hear('done');
-        }
-      } else {
-        if (!past) {
-          past = true;
-          report.announce();
-          up = 0.95;
-          rest('ride', { jaw: 1, brow: -1.2, lids: -0.1 }, 1.4);
-        }
-        // Slow while it hangs there, and no slower than it must be on the way down
-        if (y < 0) stage.tempo = 1;
-        up -= 5.8 * dt;
-        y += up * dt;
-        if (y < -1.7 && !over) {
-          over = true;
-          report.restart();
-        }
-      }
-      const rock = Math.sin(time * 9) * 0.07;
-      const bow = Math.sin(time * 6.1) * 0.12;
-      // It swings round on its way out, until it lies across under its rider's knees
-      const turned = Math.min(Math.max((z - DAM.z) / 0.55, 0), 1);
-      const yaw = Math.PI * 1.05 - (1 - turned) ** 2 * 1.1;
-      // And rides up on the button
-      const high = y + turned * 0.2;
-      logs.hold(boat, [DAM.x + bow * 0.3, high, z + 0.12 + turned * 0.2], rock * 0.8, yaw + bow);
-      at(DAM.x + bow * 0.3, high + boat.radius - 0.16, z - 0.1);
-      goal.roll = rock;
-      goal.pitch = past ? Math.min((z - lip) * 0.5, 0.5) : -0.08;
-      goal.yaw = bow;
-    }
-    boat.state = 'gone';
-    stage.tempo = 1;
-    Object.assign(goal, { roll: 0, pitch: 0, yaw: 0 });
+    yield* ride(() => hurry);
+    tickled = false;
   }
 
   /** Waits for the river to come so far, and helps it when someone led it astray. */
@@ -364,15 +247,16 @@ export function createStory(parts: Parts) {
       if (report.told > 0 && !read) {
         // It reads the last line too, and agrees with it
         read = true;
-        reading = 0.5;
-        rest('smug', { lids: 0.05, brow: -0.7, headPitch: -0.24 }, 1.3);
-        yield* wait(0.55);
-        yield* pat(1);
+        reading = 0.45;
+        rest('point', {}, 1.3);
+        yield* wait(0.75);
         settled = false;
         continue;
       }
-      const full = gauge.lake > logs.bed + HOLDS.lake && report.told > HOLDS.read;
-      if (full || stood > HOLDS.most) {
+      const late = stood > HOLDS.most;
+      if (late && report.told === 0) report.conclude();
+      const full = gauge.lake > logs.bed + HOLDS.lake;
+      if ((full || late) && report.told > HOLDS.read) {
         // The dam groans, and it knows
         hear('creak');
         rest('brace', {}, 1);
@@ -441,7 +325,7 @@ export function createStory(parts: Parts) {
     yield* coroutines.seconds(hurry ? 0.05 : 0.35);
     logs.clear();
     // The landscape heals and dries while nobody is on it
-    turnTo = 0;
+    hinge.stand();
     yield* coroutines.seconds(0.75, (t) => {
       stage.heal = 0.07 + t * 0.14;
       stage.dry = 0.03 + t * 0.2;
@@ -472,7 +356,7 @@ export function createStory(parts: Parts) {
         hurry = true;
         return;
       }
-      spinning += 5;
+      hinge.nudge();
       refusing = 0.9;
       hear('pat');
     },
@@ -515,17 +399,7 @@ export function createStory(parts: Parts) {
         logs.hold(held, middle, tilt, 0);
       }
 
-      // The button falls on its hinge, with a bounce, and stands up again
-      const pieces = Math.max(1, Math.ceil(dt * 120));
-      for (let k = 0; k < pieces; k++) {
-        spinning += ((turnTo - swing) * (turnTo > 0 ? 130 : 90) - spinning * 7) * (dt / pieces);
-        swing += spinning * (dt / pieces);
-      }
-      if (Math.abs(spinning) + Math.abs(turnTo - swing) < 1e-4) {
-        swing = turnTo;
-        spinning = 0;
-      }
-      stage.button = swing;
+      stage.button = hinge.update(dt);
       stage.shake *= Math.exp(-dt * 6.5);
       report.follow(dt, gauge.percent);
     },

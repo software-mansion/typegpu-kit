@@ -2,7 +2,8 @@
 
 import { d } from 'typegpu';
 import { mat4, vec3 } from 'wgpu-matrix';
-import { HEAD, TALL, type Beaver } from './beaver.ts';
+import type { Beaver } from './beaver.ts';
+import { HEAD, TALL } from './body.ts';
 
 /** What a pose sets, in the beaver's own frame: a unit tall, facing +z. Angles in radians. */
 const REST = {
@@ -84,17 +85,29 @@ export const POSES = {
   smug: {
     ...both(0.2, 0.42, 0.2),
     smile: 1,
-    lids: 0.42,
+    lids: 0.28,
     headPitch: -0.16,
     headRoll: 0.12,
     tailPitch: 0.6,
   },
+  /** A paw at what the dialog says. */
+  point: {
+    ...both(0.2, 0.44, 0.22),
+    leftX: -0.6,
+    leftY: 0.93,
+    leftZ: 0.18,
+    smile: 0.8,
+    lids: 0.02,
+    brow: -0.7,
+    headPitch: -0.2,
+    tailPitch: 0.8,
+  },
   /** Down behind the dam for another log. */
   fetch: {
     ...both(0.2, 0.05, 0.1),
-    crouch: 0.3,
-    lean: 0.3,
-    headPitch: 0.4,
+    crouch: 0.32,
+    lean: -0.04,
+    headPitch: 0.25,
     smile: 0,
     tailPitch: 1.1,
   },

@@ -196,8 +196,10 @@ export function createSpray(
           perlin2d.sample(d.vec2f(uv.x * 15, uv.y * 4.5 - time.$ * 4.4)) * 0.6 +
           perlin2d.sample(d.vec2f(uv.x * 34, uv.y * 12 - time.$ * 8)) * 0.4;
         const across = std.abs(uv.x * 2 - 1);
-        const frayed = across + std.smoothstep(0.3, 1, uv.y) * 1.25 - streak * 0.5;
-        const alpha = std.smoothstep(1, 0.93, frayed + std.smoothstep(0.3, 0.08, air.$.fall) * 2);
+        const frayed = across - streak * 0.5 + std.smoothstep(0.3, 0.08, air.$.fall) * 2;
+        // It keeps its width and comes apart into strands
+        const strands = streak + 0.6 - std.smoothstep(0.35, 1, uv.y) * 1.25;
+        const alpha = std.smoothstep(1, 0.93, frayed) * std.smoothstep(0, 0.18, strands);
         const foam = std.smoothstep(
           0.02,
           0.3,

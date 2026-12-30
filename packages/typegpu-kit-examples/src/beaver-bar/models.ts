@@ -68,7 +68,7 @@ const Model = instances.define('Model', {
     if (row.stuff === STUFF.wall && facing.y > 0.7) {
       // Joists over a dark room, seen once the roof is gone
       const rim = std.max(std.abs(local.x / row.scale.x), std.abs(local.z / row.scale.z));
-      const joist = std.step(0.62, std.fract((local.x / row.scale.x) * 7 + 0.3));
+      const joist = std.step(std.abs(std.abs(local.x / row.scale.x) - 0.15), 0.035);
       const attic = std.mix(d.vec3f(0.025, 0.018, 0.014), d.vec3f(0.36, 0.2, 0.09), joist);
       return materials.matte(std.mix(attic, color, std.step(0.43, rim)));
     }

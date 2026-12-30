@@ -2,6 +2,7 @@
 
 import type { Signs } from './signs.ts';
 
+const NAME = 'Meander Setup';
 const UPDATES = 214;
 /** What is said once this many percent are lost, each for a while before the next. */
 const WAITS = [
@@ -10,8 +11,9 @@ const WAITS = [
   [32, 'About 6 years remaining'],
   [60, 'About 1 beaver remaining'],
 ] as const;
-/** Seconds each of them stays. */
+/** Seconds each of them stays, and the number next to the first. */
 const SAYS = 0.85;
+const STILL = 0.6;
 /** How quickly the number follows the river: up to a dam, behind one, and once it is gone. */
 const PACE = { coming: 11, dammed: 0.55, freed: 11 } as const;
 
@@ -21,6 +23,12 @@ export function createReport(signs: Signs) {
   let stage: 'coming' | 'stuck' | 'dammed' | 'freed' | 'done' = 'coming';
   let told = 0;
   let telling = 0;
+
+  const announce = () => {
+    signs.say('bar', NAME);
+    signs.say('title', 'Done');
+    signs.say('wait', 'About 0 seconds remaining');
+  };
 
   /** Leaves the number alone on the dialog, for a close-up. */
   const hush = () => {
@@ -42,8 +50,8 @@ export function createReport(signs: Signs) {
       update = (update % UPDATES) + 1;
       percent = 0;
       stage = 'coming';
-      signs.say('bar', `Update ${update} of ${UPDATES}`);
-      signs.say('title', update > 1 ? `Update ${update} of ${UPDATES}` : 'Installing Meander');
+      signs.say('bar', NAME);
+      signs.say('title', `Installing update ${update} of ${UPDATES}`);
       signs.say('wait', 'About 3 minutes remaining');
     },
     /** The first log is down, a second too early. The number stands alone, and stands still. */
@@ -58,9 +66,15 @@ export function createReport(signs: Signs) {
       stage = 'dammed';
       told = 0;
       telling = 0;
-      signs.say('bar', `Update ${update} of ${UPDATES}`);
+      signs.say('bar', NAME);
       signs.say('title', WAITS[0][1]);
       signs.say('wait', 'Please do not turn off the river');
+    },
+    /** Skips to the last line, for a lake that rises too slowly to earn it. */
+    conclude() {
+      told = WAITS.length - 1;
+      telling = 0;
+      signs.say('title', WAITS[told]![1]);
     },
     free() {
       stage = 'freed';
@@ -68,13 +82,10 @@ export function createReport(signs: Signs) {
     },
     done() {
       stage = 'done';
+      if (signs.narrow) announce();
     },
     /** Says so, once the camera is back far enough. */
-    announce() {
-      signs.say('bar', `Update ${update} of ${UPDATES}`);
-      signs.say('title', 'Done');
-      signs.say('wait', 'About 0 seconds remaining');
-    },
+    announce,
     restart() {
       signs.say('title', `Only ${UPDATES - update} to go`);
       signs.say('wait', `Restarting to finish update ${update + 1}`);
@@ -86,6 +97,10 @@ export function createReport(signs: Signs) {
       if (stage === 'done') {
         percent = 100;
         signs.say('percent', '100%');
+        return;
+      }
+      if (stage === 'dammed' && told === 0 && telling < STILL) {
+        telling += dt;
         return;
       }
       // An arriving river pulses, and its front has still come as far as it came

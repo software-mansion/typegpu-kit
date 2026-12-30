@@ -82,6 +82,14 @@ export function createLogs({ models, water, height, onSplash }: Parts) {
     return [DAM.x, bed + up, DAM.z + z];
   };
 
+  /** The loose log it can best reach, for when no other is left. */
+  const nearestLoose = () =>
+    logs
+      .filter((log) => log.state === 'loose')
+      .reduce((a, b) =>
+        Math.abs(b.position[0] - DAM.x) < Math.abs(a.position[0] - DAM.x) ? b : a,
+      );
+
   const inCourse = (slot: number) => logs.find((log) => log.state === 'set' && log.slot === slot);
 
   return {
@@ -103,7 +111,7 @@ export function createLogs({ models, water, height, onSplash }: Parts) {
       const log =
         logs.find((each) => each.slot === slot && each.state === 'gone') ??
         logs.find((each) => each.state === 'gone') ??
-        logs.find((each) => each.state === 'loose')!;
+        nearestLoose();
       log.state = 'held';
       log.slot = slot;
       log.yaw = 0;
@@ -173,6 +181,7 @@ export function createLogs({ models, water, height, onSplash }: Parts) {
             log.spin *= 1 - ease;
             // It comes to lie flat, whichever side is up
             log.roll -= (log.roll - Math.round(log.roll / Math.PI) * Math.PI) * ease;
+            log.yaw -= (log.yaw - Math.round(log.yaw / Math.PI) * Math.PI) * ease * 0.4;
           }
           log.yaw += log.spin * dt;
           log.roll += log.spin * 0.45 * dt;

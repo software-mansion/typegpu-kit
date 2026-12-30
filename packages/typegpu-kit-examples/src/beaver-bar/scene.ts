@@ -43,6 +43,8 @@ const SPRING = 0.3;
 const INFLOW = (RAIN + SPRING) * Math.PI * CLOUD.rain ** 2 * 0.5;
 /** How far along the river stands when the scene opens. */
 const OPENS = 0.3;
+/** And when it starts again, still up among the trees. */
+const AGAIN = -2.9;
 /** Steps run before the first frame, so the river is on its way when the scene opens. */
 const AHEAD = 24;
 const FOV = 0.44;
@@ -309,7 +311,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         water.reset(compute, OPENS);
         for (let k = 0; k < AHEAD; k++) water.step(compute);
       }
-      if (opened && now.fresh) water.reset(compute, -9);
+      if (opened && now.fresh) water.reset(compute, AGAIN);
       for (let k = 0; k < steps; k++) water.step(compute);
       if (steps > 0 || !opened || now.fresh) water.finish(compute);
       compute.end();

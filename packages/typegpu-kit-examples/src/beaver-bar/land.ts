@@ -252,7 +252,8 @@ export function createLand(
     const sun = shading.towardsSun();
     const env = shading.settings();
     const web = std.saturate(1 - std.abs(broad.x + small.x * 0.6) * 5.5);
-    const caustic = 0.75 + web * web * web * 2.6 * std.exp(-depth * 5);
+    const focus = std.smoothstep(0.004, 0.04, depth) * std.exp(-depth * 5);
+    const caustic = 0.75 + web * web * web * 2.6 * focus;
     const bright =
       env.sunColor *
         (env.sunIntensity * std.saturate(std.dot(floor, sun)) * sunlit * caustic * 0.318) +
@@ -260,7 +261,8 @@ export function createLand(
     const path = depth / fall + depth * 1.2;
     const through = std.exp(LOSS * -path);
     const silt = std.saturate(moved.z * 9);
-    const milk = std.mix(BLUE, d.vec3f(0.24, 0.3, 0.28), silt * 0.5);
+    const sunk = std.mix(BLUE, d.vec3f(0, 0.15, 0.62), std.smoothstep(0.18, 0.6, depth) * 0.6);
+    const milk = std.mix(sunk, d.vec3f(0.24, 0.3, 0.28), silt * 0.5);
     let color = soil.xyz * bright * through + milk * (d.vec3f(1) - through) * (0.5 + 0.85 * sunlit);
 
     // White water where it is fast, thin or thrown about
@@ -288,7 +290,8 @@ export function createLand(
     color += (mirrored * (fresnel * 0.8) + d.vec3f(1, 0.94, 0.82) * glint) * (1 - foam);
 
     // A bright lip where the water meets the land
-    const lip = std.smoothstep(0.011, 0.004, deep) * std.saturate(0.35 + small.x * 1.6 + broad.x);
+    const lip =
+      std.smoothstep(0.007, 0.003, deep) * std.saturate(0.35 + broad.x * 1.6 + small.x * 0.5);
     return color + d.vec3f(0.1, 0.24, 0.32) * (lip * (0.3 + sunlit * 0.7));
   };
 
@@ -303,7 +306,9 @@ export function createLand(
         const x = d.f32(column) * (STRIDE * CELL) - LENGTH / 2;
         const z = d.f32(row) * (STRIDE * CELL) - DEPTH / 2;
         const cell = cellOf(d.vec2f(x, z));
-        const deep = std.select(d.f32(0), cell.y, cell.y > 0.002);
+        // The water's skin runs on a little under the shore, so no vertex steps up out of it
+        const beside = std.textureSampleLevel(level.$, smooth.$, uvOf(d.vec2f(x, z)), 0).y;
+        const deep = std.select(std.clamp(beside, 0, 0.03), cell.y, cell.y > 0.002);
         const world = d.vec3f(x, cell.x + deep, z);
         return Corner({ position: cameras.toClip(world), world });
       },
