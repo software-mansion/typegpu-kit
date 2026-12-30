@@ -2,7 +2,7 @@
   "title": "Split flap",
   "category": "techniques",
   "rarity": "legendary",
-  "description": "A departures board of 3 300 split-flap modules, whose flights to nowhere turn into the places they go. Shape-aware ASCII, after Alex Harri, on real reels: a compute pass compares the scene behind each module, region by region, with the ink of every flap, and turns the reel to the letter that fits, one falling flap at a time. Move to blow on the flaps, and tap a flight to depart.",
+  "description": "A departures board of 3 300 split-flap modules, whose flights to nowhere turn into the places they go. Shape-aware ASCII, after Alex Harri, on real reels: a compute pass compares the scene behind each module, region by region, with the ink of every flap, and turns the reel to the letter that fits, one falling flap at a time. Move to blow on the flaps, and tap a flight to depart. Method: after Alex Harri's article ASCII characters are not pixels (https://alexharri.com/blog/ascii-rendering).",
   "line": "A departures board whose falling letters turn into a whale.",
   "order": 112,
   "hint": "move to blow on the flaps · tap a flight to depart · wheel to look closer",
