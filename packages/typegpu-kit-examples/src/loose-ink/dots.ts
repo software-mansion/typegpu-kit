@@ -38,6 +38,8 @@ export const Look = d.struct({
   depth: d.f32,
   /** Dots kept per square world unit. */
   density: d.f32,
+  /** 1 for light ink on dark paper, which draws the light instead of the dark. */
+  chalk: d.f32,
   /** How far the eyes are shut, 0 to 1. */
   blink: d.f32,
   /** Simulated seconds. */
@@ -124,7 +126,11 @@ export const formTone = (look: Look, dot: d.Infer<typeof Dot>, home: d.v3f, norm
   ink = std.saturate(ink * look.depth);
   const lid = std.abs(dot.home.y - EYES.y);
   const shut = dot.home.y > EYES.low && lid > EYES.half * (1 - look.blink) + 0.014;
-  return std.max(ink, std.select(dot.paint, 0, shut));
+  const paint = std.select(dot.paint, 0, shut);
+  if (look.chalk > 0.5) {
+    return std.saturate(std.max(light * light * 0.85 * look.depth, edge * edge * 0.3)) * (1 - paint);
+  }
+  return std.max(ink, paint);
 };
 
 /** How dark the form's shadow is on the paper at `home`, fading out at the patch's rim. */
@@ -137,6 +143,10 @@ export const paperTone = (look: Look, home: d.v3f) => {
     return 0;
   }
   const shade = 1 - sunlit(at, unturned(look.light, look.turn));
+  if (look.chalk > 0.5) {
+    const pool = std.smoothstep(1, 0.2, out);
+    return (1 - shade) * std.smoothstep(0, 0.3, gap) * pool * 0.4 * look.depth;
+  }
   const crease = 1 - std.smoothstep(0, 0.22, gap);
   const far = std.smoothstep(1, 0.35, out);
   return std.saturate((shade * 0.62 * far + crease * crease * 0.5) * look.depth);

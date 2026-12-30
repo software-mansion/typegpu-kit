@@ -315,6 +315,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         bead: Math.min(BIGGEST, Math.max(dot * pixel * DISTANCE * back * SWELL, 0.009)),
         depth: values.shading,
         density: points.density,
+        chalk: values.ink === 'chalk' ? 1 : 0,
         blink: idle > PATIENCE ? blink(shown) : 0,
         time: sim.time,
         // Every dot is there in the first frame
