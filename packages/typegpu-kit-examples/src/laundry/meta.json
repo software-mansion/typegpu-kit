@@ -1,0 +1,10 @@
+{
+  "title": "Laundry",
+  "category": "simulations",
+  "rarity": "legendary",
+  "description": "A notification centre on washing day.",
+  "line": "Notifications pegged out on washing lines. Swipe one and the wind takes it.",
+  "order": 128,
+  "hint": "swipe a piece off its pegs \u00b7 swipe the air for wind \u00b7 tap CLEAR ALL",
+  "poster": { "seconds": 4 }
+}

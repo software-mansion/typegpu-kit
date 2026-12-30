@@ -1,0 +1,284 @@
+// What becomes of each piece: hauled out wet, pegged, taken hold of, unpegged and blown away
+
+import { d } from 'typegpu';
+import type { Cloth, PegState } from './cloth.ts';
+import type { Layout } from './layout.ts';
+import { PIECES } from './pieces.ts';
+import { createRopes } from './ropes.ts';
+
+/** Seconds washing takes to dry. */
+const DRYING = 13;
+/** Seconds a piece flies before it is out of sight. */
+const FLIGHT = 3.6;
+/** Metres beyond the wall where washing waits, behind the window. */
+const INDOORS = 1.15;
+/** Metres a second the pulley hauls at. */
+const HAUL = 3.1;
+const FAR = -500;
+/** How far the cloth's edge stands above its line, in metres. */
+const ABOVE = 0.03;
+
+export type State = 'away' | 'hung' | 'loose';
+/** Where the wind takes a piece: over the roofs, or into the camera. */
+export type Way = 'roofs' | 'lens';
+
+export interface Garment {
+  state: State;
+  rope: number;
+  x: number;
+  speed: number;
+  goal: number;
+  /** 1 as it comes out of the wash, 0 dry. */
+  wet: number;
+  /** Seconds in its state. */
+  since: number;
+  fresh: boolean;
+  /** Pegs still to pop, first one first, and the seconds until it does. */
+  popping: number[];
+  wait: number;
+  way: Way;
+  side: number;
+  readonly first: number;
+}
+
+/** A peg that popped off, tumbling down into the street. */
+export interface Loose {
+  readonly at: d.v3f;
+  readonly speed: d.v3f;
+  turn: number;
+  left: number;
+}
+
+export interface Events {
+  /** A peg popped at `x`, from -1 to 1 across the street. */
+  readonly pop: (x: number) => void;
+  /** A piece came to rest on its line. */
+  readonly land: (x: number, wet: number) => void;
+}
+
+export function createWashing(cloth: Cloth, layout: Layout, events: Events) {
+  let arranged = layout;
+  let ropes = createRopes(layout.ropes);
+  const pegs: PegState[] = [];
+  const garments = PIECES.map((piece, i): Garment => {
+    const first = pegs.length;
+    for (const _ of piece.pegs) pegs.push({ position: d.vec3f(0, FAR, 0), holds: 0 });
+    return {
+      state: 'away',
+      rope: layout.places[i]![0],
+      x: 0,
+      speed: 0,
+      goal: 0,
+      wet: 0,
+      since: 0,
+      fresh: true,
+      popping: [],
+      wait: 0,
+      way: 'roofs',
+      side: 1,
+      first,
+    };
+  });
+  const loose: Loose[] = [];
+  let laid = true;
+
+  const holding = (g: Garment, i: number) => pegs[g.first + i]!.holds > 0;
+
+  const hang = (i: number, x: number, wet: number) => {
+    const g = garments[i]!;
+    const [rope, goal] = arranged.places[i]!;
+    Object.assign(g, { state: 'hung', rope, x, goal, wet, speed: 0, since: 0, fresh: true });
+    g.popping = [];
+    for (const k of PIECES[i]!.pegs.keys()) pegs[g.first + k]!.holds = 1;
+  };
+
+  const pop = (g: Garment, k: number) => {
+    const peg = pegs[g.first + k]!;
+    if (peg.holds === 0) return;
+    peg.holds = 0;
+    ropes.knock(g.rope, peg.position.x, -0.5, 0.2);
+    events.pop(peg.position.x / arranged.walls);
+    loose.push({
+      at: d.vec3f(peg.position),
+      speed: d.vec3f(g.side * 0.8 + Math.sin(k * 3 + g.first) * 0.9, 2.6 + (k % 2), 1.4),
+      turn: 0,
+      left: 1.6,
+    });
+  };
+
+  /** Keeps the pegs on their lines. */
+  const follow = () => {
+    for (const [i, g] of garments.entries()) {
+      if (g.state !== 'hung') continue;
+      for (const [k, [u, v]] of PIECES[i]!.pegs.entries()) {
+        const peg = pegs[g.first + k]!;
+        ropes.at(g.rope, g.x + u * 0.95, peg.position);
+        peg.position.y += v + ABOVE;
+      }
+    }
+  };
+
+  const setState = (g: Garment, state: State) => {
+    g.state = state;
+    g.since = 0;
+  };
+
+  const washing = {
+    garments,
+    pegs,
+    loose,
+    get ropes() {
+      return ropes;
+    },
+    get layout() {
+      return arranged;
+    },
+
+    /** Moves everything to the lines of another layout. */
+    arrange(next: Layout) {
+      arranged = next;
+      ropes = createRopes(next.ropes);
+      for (const [i, g] of garments.entries()) {
+        const [rope, x] = next.places[i]!;
+        if (g.state === 'hung') Object.assign(g, { rope, x, goal: x, speed: 0, fresh: true });
+        g.rope = rope;
+      }
+    },
+    /** Hangs a piece where it belongs at once, dry. */
+    place(i: number) {
+      hang(i, arranged.places[i]![1], 0);
+    },
+    /** Hauls a piece out of the window, dripping, `behind` metres after the first. */
+    haul(i: number, wet = 1, behind = 0) {
+      const g = garments[i]!;
+      if (g.state === 'hung') return;
+      hang(i, -arranged.walls - INDOORS - behind, wet);
+    },
+    /** Hauls a piece back in. */
+    takeIn(i: number) {
+      const g = garments[i]!;
+      if (g.state === 'hung') g.goal = -arranged.walls - INDOORS - 1.2 - i * 0.2;
+    },
+    /** Pops the pegs of a piece one after the other, from the side the pull or the wind comes. */
+    unpeg(i: number, side: number, way: Way = 'roofs', wait = 0, apart = 0.17) {
+      const g = garments[i]!;
+      if (g.state !== 'hung' || g.popping.length > 0) return;
+      const order = [...PIECES[i]!.pegs.keys()].filter((k) => holding(g, k));
+      if (side < 0) order.reverse();
+      Object.assign(g, { popping: order, wait, way, side });
+      g.wait = wait;
+      gaps.set(g, apart);
+    },
+
+    step(dt: number, gust: number, held: number) {
+      for (const [i, g] of garments.entries()) {
+        const piece = PIECES[i]!;
+        g.since += dt;
+        if (g.state === 'away') continue;
+        if (g.state === 'hung') {
+          const left = g.goal - g.x;
+          // The pulley comes round in tugs
+          const tug = 0.62 + 0.38 * Math.sin(g.since * 9);
+          const most = Math.min(Math.abs(left) * 3.4, HAUL * tug);
+          g.speed += (Math.sign(left) * most - g.speed) * Math.min(dt * 11, 1);
+          const moving = Math.abs(left) > 0.03;
+          g.x += g.speed * dt;
+          if (moving && Math.abs(g.goal - g.x) <= 0.03) events.land(g.x / arranged.walls, g.wet);
+          g.wet = Math.max(g.wet - dt / DRYING, 0);
+          if (g.x < -arranged.walls - INDOORS - 0.9 && g.goal < g.x + 0.1) washing.vanish(i);
+        }
+        const weight = piece.weight * piece.width * piece.height * piece.layers * (0.24 + g.wet);
+        for (const [k, [u]] of piece.pegs.entries()) {
+          const peg = pegs[g.first + k]!;
+          if (peg.holds === 0) continue;
+          ropes.hang(g.rope, g.x + u * 0.95, weight / piece.pegs.length);
+        }
+        if (g.popping.length > 0) {
+          g.wait -= dt;
+          if (g.wait <= 0) {
+            pop(g, g.popping.shift()!);
+            // The last peg fights the longest
+            g.wait = gaps.get(g)! * (g.popping.length === 1 ? 2.6 : 1);
+            if (g.popping.length === 0) setState(g, 'loose');
+          }
+        }
+        if (g.state === 'loose' && g.since > FLIGHT && held !== i) washing.vanish(i);
+      }
+      ropes.step(dt, gust);
+      follow();
+      for (let i = loose.length - 1; i >= 0; i--) {
+        const peg = loose[i]!;
+        peg.speed.y -= 9.8 * dt;
+        for (const axis of ['x', 'y', 'z'] as const) peg.at[axis] += peg.speed[axis] * dt;
+        peg.turn += dt * 11;
+        peg.left -= dt;
+        if (peg.left < 0) loose.splice(i, 1);
+      }
+    },
+
+    vanish(i: number) {
+      const g = garments[i]!;
+      setState(g, 'away');
+      g.fresh = true;
+      for (const k of PIECES[i]!.pegs.keys()) {
+        const peg = pegs[g.first + k]!;
+        peg.holds = 0;
+        peg.position.y = FAR;
+      }
+    },
+
+    /** Uploads how every piece moves, and returns whether one is to be laid out. */
+    write(eye: d.v3f, held: number) {
+      laid = false;
+      follow();
+      cloth.motions.write(
+        garments.map((g, i) => {
+          const piece = PIECES[i]!;
+          const fresh = g.fresh ? 1 : 0;
+          laid ||= g.fresh;
+          g.fresh = false;
+          const top = ropes.at(g.rope, g.x);
+          const origin =
+            g.state === 'away' ? d.vec3f(i * 3, FAR, 0) : d.vec3f(top.x, top.y + ABOVE, top.z);
+          const flying = g.state === 'loose' && held !== i;
+          const heft = piece.weight * (1 + g.wet * 3.2);
+          return {
+            origin,
+            fresh,
+            gravity: g.state === 'away' ? 0 : flying ? 0.25 : 1,
+            carry: flying ? carryOf(g, i, eye) : d.vec4f(),
+            sail: g.state === 'away' ? 0 : 1.7 / heft,
+            drag: g.state === 'away' ? 20 : 0.35 / heft + 0.12,
+            puff: piece.layers === 2 && g.state !== 'away' ? 9 / heft : 0,
+            firstPeg: g.first,
+            pegs: piece.pegs.length,
+          };
+        }),
+      );
+      cloth.writePegs(pegs);
+      return laid;
+    },
+  };
+  const gaps = new Map<Garment, number>();
+
+  const carryOf = (g: Garment, i: number, eye: d.v3f) => {
+    const t = g.since;
+    if (g.way === 'lens') {
+      // Down on the camera, then over it
+      const from = arranged.places[i]![1];
+      const rise = Math.max(t - 0.42, 0) * 9;
+      return d.vec4f((eye.x - from) * 1.5, (eye.y + 0.25) * 0.9 + rise, 3 + t * 13, 4.5);
+    }
+    const spin = Math.sin(t * 5 + i * 2);
+    return d.vec4f(
+      g.side * (1.1 + (i % 3) * 0.5) + spin * 1.2,
+      2.6 + t * 1.6 + Math.cos(t * 4 + i) * 0.8,
+      -1.5 - t * 4.5,
+      1.2 + Math.min(t, 1) * 1.8,
+    );
+  };
+
+  return washing;
+}
+
+export type Washing = ReturnType<typeof createWashing>;
