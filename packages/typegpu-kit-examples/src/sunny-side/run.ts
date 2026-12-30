@@ -7,14 +7,14 @@ export const RUN_SIZE = 128;
 const SIZE = RUN_SIZE;
 const WORKGROUP = 8;
 /** Steps a frame, an even number so that the newest state lands in the texture others read. */
-const STEPS = 12;
+const STEPS = 20;
 /**
- * The share of a difference in level that flows in a step, how thickness frees that, and how fast
- * a slope carries it, in cells a step for a slope of one cell's height in units of floor.
+ * The most of a difference in level that flows in a step, below the quarter at which a grid starts
+ * to ring, and how much of that a unit of depth sets free.
  */
-const FLOW = { rate: 0.2, free: 30, fall: 11 };
+const FLOW = { most: 0.23, free: 16 };
 /** Yolk that wells up from the wound in a step, in units of floor. */
-const WELL = 0.0014;
+const WELL = 0.0011;
 /** Where the wound is, before the yolk's middle, and how wide. */
 const WOUND = { at: d.vec2f(0.03, YOLK.radius * 0.72), wide: 0.13 };
 
@@ -60,19 +60,16 @@ export function createRun(root: TgpuRoot, shot: TgpuUniform<typeof Shot>) {
       const cell = d.vec2i(gid.xy);
       const place = ((d.vec2f(gid.xy) + 0.5) / SIZE - 0.5) * (2 * REACH) + PAN.middle;
       const here = std.textureLoad(layout.$.from, cell, 0);
-      const ground = bed(cell);
-      const level = ground + here.x;
+      const level = bed(cell) + here.x;
       let gain = d.f32(0);
       let youth = d.f32(here.y);
       for (const k of tgpu.unroll([0, 1, 2, 3])) {
         const side = d.vec2i(k < 2 ? k * 2 - 1 : 0, k < 2 ? 0 : k * 2 - 5);
         const next = std.clamp(cell + side, d.vec2i(0), d.vec2i(SIZE - 1));
         const there = std.textureLoad(layout.$.from, next, 0);
-        const beside = bed(next);
-        const other = beside + there.x;
+        const other = bed(next) + there.x;
         const deep = std.select(here.x, there.x, other > level);
-        const falls = (beside - ground) * std.select(here.x, there.x, beside > ground) * FLOW.fall;
-        const moves = (other - level) * FLOW.rate * std.saturate(deep * FLOW.free) + falls;
+        const moves = (other - level) * std.min(deep * FLOW.free, FLOW.most);
         const share = std.clamp(moves, -here.x * 0.24, there.x * 0.24);
         gain += share;
         if (share > 0.00004) {

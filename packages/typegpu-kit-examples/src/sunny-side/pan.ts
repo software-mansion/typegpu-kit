@@ -61,8 +61,11 @@ export function createPan(root: TgpuRoot, parts: Parts) {
   const seaAt = (place: d.v2f) => {
     'use gpu';
     const swell = perlin3d.sample(d.vec3f(place * 0.55, 4.5)) * 0.5 + 0.5;
-    const near = white.puffsAt(place * 0.21) * 4.6;
-    return swell * 0.35 + (near + white.puffsAt(place.yx * 0.083 + 0.31) * 3) * (0.35 + swell * 0.65);
+    // Two scales turned apart, so that no tile's edge or mirror image shows
+    const turned = d.vec2f(place.x * 0.8 - place.y * 0.6, place.x * 0.6 + place.y * 0.8);
+    const near = white.puffsAt(turned * 0.21 + 0.37) * 4.6;
+    const far = white.puffsAt(place.yx * 0.083 + 0.31) * 3;
+    return swell * 0.35 + (near + far) * (0.35 + swell * 0.65);
   };
 
   /** Sunlight at a place in the pan before anything shades it. */
@@ -110,7 +113,7 @@ export function createPan(root: TgpuRoot, parts: Parts) {
     const deep = std.smoothstep(0.1, 0.85, cloud);
     const sky = air.skylight(mu, d.f32(1), d.f32(0)) * (0.35 + 0.65 * deep);
     const lit = sun * (0.16 + 0.42 * deep) + sky * 1.1;
-    return std.mix(skyIn(eye, shot.$.tilt), lit, std.exp(-away * 0.11)) * (SUNLIGHT * GRADUATED);
+    return std.mix(skyIn(eye, shot.$.tilt), lit * 1.6, std.exp(-away * 0.11)) * (SUNLIGHT * GRADUATED) + NIGHT * (deep * 0.6);
   };
 
   const glint = (normal: d.v3f, half: d.v3f, sharp: number) => {
@@ -327,11 +330,14 @@ export function createPan(root: TgpuRoot, parts: Parts) {
     let reach = d.f32(FAR);
     let what = d.i32(-1);
     let color = skyIn(eye, shot.$.tilt) * (SUNLIGHT * GRADUATED) + NIGHT;
+    let tint = std.mix(d.vec3f(1, 0.82, 0.66), d.vec3f(0.72, 0.84, 1), star.seed.y);
     if (eye.y < -std.sin(shot.$.tilt)) {
       color = below(start, eye);
+      // Not stars down there, but towns
+      tint = d.vec3f(1, 0.55, 0.2);
     }
-    const tint = std.mix(d.vec3f(1, 0.82, 0.66), d.vec3f(0.72, 0.84, 1), star.seed.y);
-    color += tint * (star.seed.x ** 5 * star.disc * 0.05);
+    // They drown in the light of the day
+    color += tint * (star.seed.x ** 5 * star.disc * 0.05 * std.exp(color.y * -60));
 
     // The minutes stand on the horizon, as bright to the eye at any hour
     const turned = std.atan2(eye.x, -eye.z);

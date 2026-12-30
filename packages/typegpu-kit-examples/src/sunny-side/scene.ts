@@ -30,6 +30,8 @@ import { createWhite } from './white.ts';
 const HDR = 'rgba16float';
 /** Display-space target for FXAA after the final pass. */
 const LDR = 'rgba8unorm';
+/** Rays a frame, which a larger screen spreads out. */
+const MOST_PIXELS = 2_300_000;
 /** Saturation after the tone curve, which greys a bright sky. */
 const RICHNESS = 1.18;
 /** How near the yolk a click has to land to break it, in units of floor. */
@@ -52,10 +54,12 @@ export async function createScene(
     glow: 0.1,
     sound: true,
   };
-  const screen = targets.create(root, surface, {
-    hdr: { format: HDR, sampled: true },
-    ldr: { format: LDR, sampled: true },
-  });
+  const screen = targets.create(
+    root,
+    surface,
+    { hdr: { format: HDR, sampled: true }, ldr: { format: LDR, sampled: true } },
+    { resolution: () => Math.min(1, Math.sqrt(MOST_PIXELS / (surface.width * surface.height))) },
+  );
   const view = cameras.orbit(root, {
     size: surface,
     target: [0, 0.06, 0.1],
@@ -180,7 +184,7 @@ export async function createScene(
       });
       air.setAir({ haze: values.haze, venus: moment.venus });
       const { time: minutes, word } = reading(moment.sun);
-      sign.show(frame, minutes, word);
+      sign.show(frame, minutes, moment.broken ? 'oops' : word);
 
       const compute = frame.encoder.beginComputePass();
       air.bake(compute, Math.sin(Math.atan2(moment.sun, 0.6) - 0.1));

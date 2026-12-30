@@ -15,7 +15,7 @@ const LOOP = { noon: 7, lift: 8.6, crack: 12.2, dark: 14, end: 16.2 };
 /** Seconds without a hand on the egg before the loop goes on. */
 const REST = 1.6;
 /** Seconds in which a broken yolk runs out, and in which its light dies. */
-const BREAK = { run: 2.6, dies: 6.5 };
+const BREAK = { run: 1.8, dies: 6.5 };
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const smooth = (a: number, b: number, x: number) => {
@@ -55,6 +55,8 @@ export function createTimer() {
   let grabbed = { y: 0, sun: 0 };
   let resting = Infinity;
   let broken: number | undefined;
+  /** An egg without a yolk waits for the spatula. */
+  let spent = false;
   let spatter = 0;
   /** Counts eggs, so whatever ran out of the last one can be wiped away. */
   let egg = 0;
@@ -78,6 +80,7 @@ export function createTimer() {
       if (broken !== undefined || (t > LOOP.lift && resting > REST)) {
         if (!start) return;
         broken = undefined;
+        spent = false;
         egg++;
         t = 0;
         sun = Math.max(sun, 0);
@@ -115,7 +118,8 @@ export function createTimer() {
         if (broken > BREAK.dies) {
           broken = undefined;
           resting = Infinity;
-          t = LOOP.lift + 0.5;
+          spent = true;
+          t = LOOP.lift + 1.2;
         }
       } else if (held !== undefined || resting < REST) {
         if (held === undefined) resting += dt;
@@ -127,9 +131,12 @@ export function createTimer() {
       } else {
         const before = t;
         t += dt;
-        if (before < LOOP.crack && t >= LOOP.crack) egg++;
+        if (before < LOOP.crack && t >= LOOP.crack) {
+          egg++;
+          spent = false;
+        }
         if (t >= LOOP.end) t -= LOOP.end;
-        sun += (sunIn(t) - sun) * (1 - Math.exp(-dt * 8));
+        sun += ((spent ? SUN.night : sunIn(t)) - sun) * (1 - Math.exp(-dt * 8));
       }
 
       const free = broken === undefined && resting > REST;
@@ -146,13 +153,13 @@ export function createTimer() {
         /** How far the white has run. */
         spread: cracking < 0 ? 1 : 0.44 + 0.56 * clamp01((1 - Math.exp(-Math.max(0, landed) * 1.9)) * 1.02),
         gone: cracking >= 0 && landed < 0,
-        whole: broken === undefined ? 1 : 1 - smooth(0.15, BREAK.run, broken),
+        whole: spent ? 0 : broken === undefined ? 1 : 1 - smooth(0.15, BREAK.run, broken),
         wound: broken === undefined ? 0 : smooth(0, 0.25, broken) * (1 - smooth(BREAK.run * 0.75, BREAK.run, broken)),
         /** Heat of what ran out. */
-        heat: broken === undefined ? 0 : 1 - 0.75 * smooth(2.5, BREAK.dies, broken),
+        heat: spent ? 0.25 : broken === undefined ? 0 : 1 - 0.75 * smooth(2.5, BREAK.dies, broken),
         venus: smooth(0.42, 0.58, sun),
         spit: Math.min(1, 0.25 + spatter + (sun > SUN.medium ? 0.25 : 0)),
-        held: held !== undefined,
+        broken: spent || broken !== undefined,
       };
     },
   };

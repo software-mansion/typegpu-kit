@@ -115,10 +115,10 @@ export function createWhite(root: TgpuRoot, shot: TgpuUniform<typeof Shot>, run:
     const spread = shot.$.spread;
     const away = std.length(place - OUTLINE.middle * spread);
     const inside = OUTLINE.radius * spread * (1 + still.w) - away;
-    // Lace: bubbles that burst in the thin crust and left holes
+    // Lace: bubbles that burst in the thin crust and left pits
     const thin = 1 - std.smoothstep(0.02, 0.15, inside);
     const holes = (1 - std.smoothstep(0.16, 0.34, still.z)) * thin * std.smoothstep(0.035, 0.06, inside);
-    const cover = std.smoothstep(0, 0.012, inside) * (1 - holes);
+    const cover = std.smoothstep(0, 0.012, inside);
 
     const sheet = 0.026 * (1 - std.exp(-std.max(inside, 0) / 0.03));
     const curl = 0.026 * std.exp(-((inside - 0.028) ** 2) / 0.0005) * (0.6 + still.z);
@@ -133,18 +133,18 @@ export function createWhite(root: TgpuRoot, shot: TgpuUniform<typeof Shot>, run:
     const near = std.smoothstep(YOLK.radius, YOLK.radius + 0.24, r);
     const puffs = shape.x * bank * swell * std.mix(0.2, 1, near);
     const climb = std.max(0, shot.$.yolk + 0.02) * collar * collar;
-    const flat = sheet + curl + puffs + climb;
+    const flat = (sheet + curl) * (1 - holes * 0.7) + puffs + climb;
     const film = shot.$.film + (shape.x * 0.35 + (shape.z - 0.4) * 0.02) + (r / YOLK.radius) ** 6 * 0.02;
     const over = std.step(r, YOLK.radius * 0.995);
     const veil = std.max(flat, top + std.max(film, 0));
     // Broken, it slumps where the yolk makes its way out
-    const wander = place.x + std.sin(place.y * 11) * 0.03;
+    const wander = place.x + std.sin(place.y * 9 + 0.6) * 0.045 + std.sin(place.y * 21) * 0.016;
     const ways = std.min(
-      std.abs(wander - place.y * 0.12),
-      std.min(std.abs(wander - place.y * 0.95 - 0.02), std.abs(wander + place.y * 0.8 - 0.03)),
+      std.abs(wander - place.y * 0.16) * 0.75,
+      std.min(std.abs(wander - place.y * 1.25) * 1.1, std.abs(wander + place.y * 0.72 - 0.03) * 0.95),
     );
-    const way = (1 - std.smoothstep(0.02, 0.13, ways)) * std.smoothstep(0.05, 0.2, place.y);
-    const slump = (1 - shot.$.whole) * way * 0.72;
+    const way = (1 - std.smoothstep(0.02, 0.12, ways)) * std.smoothstep(0.05, 0.2, place.y);
+    const slump = std.saturate((1 - shot.$.whole) * 2.2) * way * 0.72;
     const height = std.mix(flat, veil, over) * cover * (1 - slump);
     // How much white the yolk's light has to cross to leave here
     const cloak = std.mix(1, std.saturate(film / 0.05), over);

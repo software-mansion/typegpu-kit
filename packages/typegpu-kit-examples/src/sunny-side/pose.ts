@@ -24,7 +24,7 @@ export function filming({ sun, cracking, lifting, heat }: Moment, aspect: number
   // A narrow screen steps back and widens until the pan fits
   const fov = aspect < 1.2 ? mix(1.15, 0.7, clamp01((aspect - 0.45) / 0.75)) : 0.7;
   const across = Math.tan(fov / 2) * aspect;
-  const fit = Math.max(1, mix(0.36, 0.56, day) / across);
+  const fit = Math.max(1, mix(0.36, aspect < 1 ? 0.45 : 0.56, day) / across);
   // It bows to the spatula, to see it come over the horizon
   const bow = smooth(0, 0.3, lifting) * 0.16;
   return { pitch: mix(0.23, 0.6, day) - bow, distance: mix(1.32, 2.75, day) * fit, fov };

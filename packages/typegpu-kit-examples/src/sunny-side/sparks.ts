@@ -53,7 +53,7 @@ export function createSparks(
     const end = d.f32(corner >>> 1);
     const along = std.normalize(a.xy / a.w - b.xy / b.w + d.vec2f(1e-5, 0));
     const middle = std.mix(b, a, end);
-    const size = 0.0042 * (0.6 + randf.sample() * 0.8);
+    const size = 0.0062 * (0.6 + randf.sample() * 0.8);
     const offset = d.vec2f(-along.y, along.x) * side * size + along * (end * 2 - 1) * size;
     // Sunlit once clear of the crust, and faintly lit by the pan before
     const sun = air.sunlight(ALTITUDE, sunSine(shot.$.sun, now.y, std.length(now.xz)));
@@ -69,8 +69,8 @@ export function createSparks(
   const fragment = tgpu.fragmentFn({ in: { at: d.vec2f, light: d.vec3f }, out: d.vec4f })(
     ({ at, light }) => {
       'use gpu';
-      const edge = (1 - at.x * at.x) * (1 - at.y * at.y * at.y * at.y);
-      return d.vec4f(light * edge, 0);
+      const edge = std.saturate(1 - at.x * at.x) * std.saturate(1 - at.y ** 4);
+      return d.vec4f(light * (edge * edge * edge), 0);
     },
   );
 
