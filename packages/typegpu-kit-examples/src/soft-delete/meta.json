@@ -2,7 +2,7 @@
   "title": "Soft Delete",
   "category": "simulations",
   "rarity": "legendary",
-  "description": "A desktop where deleting is soft. Drag a file off the edge of its window and it falls until its parachute snaps open, then swings down on its cords to a bin in the meadow far below. Each canopy is a sheet of 2,304 simulated points that the air fills and the sun shines through. Stroke the sky to blow them about, grab a canopy to spill its air, or carry a file back up to restore it. Select all and delete, and the evening fills with parachutes.",
+  "description": "A desktop where deleting is soft. Drag a file off the edge of its window and it falls until its parachute snaps open, then swings down on its cords to a bin in the meadow far below. Each canopy is a sheet of 2,304 simulated points that the air fills and the sun shines through. Stroke the sky to blow them about, grab a canopy to spill its air, or carry a file back up to restore it. Select all and delete, and the evening fills with parachutes. Method: after XPBD by Macklin, Müller and Chentanez (https://matthias-research.github.io/pages/publications/XPBD.pdf). Idea sparked by the cloth demos at https://cloth.mikail-khan.com and https://ricar.do/2026/11/26/cloth-sim.html.",
   "line": "Delete a file and it floats down to the bin on its own parachute.",
   "order": 127,
   "hint": "drag a file out of the window · stroke the sky to blow",
