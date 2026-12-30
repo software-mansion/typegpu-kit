@@ -43,12 +43,11 @@ const plate = (
   icon: number,
   size: number,
   leans = false,
-  lift = 0,
 ): PlateInput => ({
   rect: d.vec4f(...rect),
   color: d.vec4f(...color, 1),
   mark: d.vec4f(...mark, 1),
-  lift,
+  lift: 0,
   leans: leans ? 1 : 0,
   icon,
   size,
@@ -85,6 +84,8 @@ export function createDesk(root: Scope, font: Font, page: TgpuUniform<typeof Pag
   /** Each button's middle on the screen, and each mic's box on the page, in pixels. */
   let buttons: { x: number; y: number; r: number }[] = [];
   let mics: Rect[] = [];
+  /** Whose mic shows large, and where on the page. */
+  let badge = { who: -1, x: 0, y: 0, r: 0 };
 
   return {
     drawings: [createPlates({ plates, page, count: () => count }), ...signs.drawings],
@@ -94,7 +95,10 @@ export function createDesk(root: Scope, font: Font, page: TgpuUniform<typeof Pag
       return ACTIONS[buttons.findIndex((b) => Math.hypot(x - b.x, y - b.y) < b.r * 1.15)];
     },
     /** The member whose mic is at a pixel of the page, or -1. */
-    micAt: (x: number, y: number) => mics.findIndex((m) => inside(m, x, y)),
+    micAt: (x: number, y: number) =>
+      Math.hypot(x - badge.x, y - badge.y) < badge.r * 1.1
+        ? badge.who
+        : mics.findIndex((m) => inside(m, x, y)),
 
     lay(call: Call, layout: Layout, rects: readonly Rect[], width: number, height: number) {
       const { unit, wide } = layout;
@@ -138,11 +142,13 @@ export function createDesk(root: Scope, font: Font, page: TgpuUniform<typeof Pag
 
       const { mic } = call;
       const over = rects[mic.who];
+      badge = { who: -1, x: 0, y: 0, r: 0 };
       if (over && (mic.stuck || mic.since < SWITCHED)) {
         const off = call.people[mic.who]!.muted;
         const r = Math.min(over.w, over.h) * 0.1 * (1 + 0.5 * Math.exp(-mic.since * 9));
         const shake = mic.stuck ? Math.sin(mic.since * 55) * r * 0.16 : 0;
         const [x, y] = [over.x + over.w * 0.86 + shake, over.y + over.h * 0.18];
+        badge = { who: mic.who, x, y, r };
         const color = off ? alarmOn(mic.who) : PAGE.live;
         const face = plate(
           [x, y, r, r],

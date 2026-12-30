@@ -13,8 +13,10 @@ import type { Sampler } from './stage.ts';
 const LETTERS = 12;
 const WORDS = 5;
 /** Seconds a shout and a spoken word fly. */
-const SHOUTED = 1.15;
+const SHOUTED = 0.95;
 const SPOKEN = 1.05;
+/** Room between letters, against the font's own. */
+const TRACKING = 1.06;
 /** Copies behind each letter, which give it thickness. */
 const ECHOES = 7;
 
@@ -32,10 +34,11 @@ const Word = d.struct({
   /** How much of its flight is over, from 0 to 1, and the seconds since it left. */
   flown: d.f32,
   age: d.f32,
-  letters: d.f32,
   /** 1 for a shout. */
   loud: d.f32,
   glyphs: d.arrayOf(d.vec4u, LETTERS / 4),
+  /** The middle of each letter from the word's, in letter heights. */
+  places: d.arrayOf(d.vec4f, LETTERS / 4),
 });
 
 const Letter = d.struct({
@@ -60,18 +63,22 @@ export interface Flight {
   readonly rim: Rgb;
 }
 
+/** The four of `of` that go into the vector that starts at `from`. */
+const four = (of: readonly number[], from: number) =>
+  [of[from]!, of[from + 1]!, of[from + 2]!, of[from + 3]!] as const;
 const clamp = (x: number, low: number, high: number) => Math.min(Math.max(x, low), high);
 
 export function createWords(
   root: TgpuRoot,
   options: {
     readonly glyphs: TgpuReadonly<d.WgslArray<typeof Glyph>>;
+    readonly advances: readonly number[];
     readonly font: Font;
     readonly page: TgpuUniform<typeof Page>;
     readonly sampler: Sampler;
   },
 ) {
-  const { glyphs, font, page, sampler } = options;
+  const { glyphs, advances, font, page, sampler } = options;
   const words = root.createUniform(d.arrayOf(Word, WORDS));
   const atlas = font.atlas.createView(d.texture2d(d.f32));
   const texels = d.vec2f(font.data.atlas.width, font.data.atlas.height);
@@ -109,7 +116,7 @@ export function createWords(
       const path = std.mix(std.mix(word.start, word.by, s), std.mix(word.by, word.goal, s), s);
       const swell = std.smoothstep(0, 0.3, t) * std.mix(1, 0.14, std.smoothstep(0.55, 1, t));
       const grown = word.size * std.mix(swell, 0.12 + 0.88 * rush, word.loud);
-      const spread = (d.f32(which) - (word.letters - 1) / 2) * ASPECT * 1.08;
+      const spread = word.places[which >>> 2][which & 3];
       const wave = std.sin(d.f32(which) * 1.7 + word.age * 26) * 0.05 * (1 - t);
       const corner = d.vec2f(d.f32(vertexIndex & 1), d.f32(vertexIndex >>> 1));
       const local = std.mix(glyph.box.xy, glyph.box.zw, corner) - d.vec2f(ASPECT / 2, 0.5);
@@ -153,12 +160,13 @@ export function createWords(
     size: 0,
     flown: 1,
     age: 0,
-    letters: 0,
     loud: 0,
     glyphs: [d.vec4u(), d.vec4u(), d.vec4u()],
+    places: [d.vec4f(), d.vec4f(), d.vec4f()],
   };
   const flights = Array.from({ length: WORDS }, () => ({
     word: none,
+    width: 0,
     age: 9,
     life: 1,
     flight: undefined as Flight | undefined,
@@ -169,18 +177,27 @@ export function createWords(
   /** Words in the air, and once more after the last so that it is cleared. */
   let flying = 0;
 
+  const advanceOf = (letter: string) => advances[indexOf(letter)]! * TRACKING;
+  /** How wide `word` is set, in letter heights. */
+  const widthOf = (word: string) =>
+    Array.from(word.slice(0, LETTERS), advanceOf).reduce((sum, wide) => sum + wide, 0);
+
   return {
     drawing,
+    widthOf,
     /** Lets `word` fly, in place of the oldest one when too many do. */
     fly(word: string, flight: Flight, rects: readonly Rect[]) {
       const indices = Array.from({ length: LETTERS }, (_, i) => indexOf(word[i] ?? ' '));
-      const four = (from: number) =>
-        d.vec4u(indices[from]!, indices[from + 1]!, indices[from + 2]!, indices[from + 3]!);
+      const width = widthOf(word);
+      const middles = indices.map(
+        (_, i) => widthOf(word.slice(0, i)) + advanceOf(word[i] ?? ' ') / 2 - width / 2,
+      );
       flights[next] = {
         flight,
         home: { ...rects[flight.who]! },
         age: 0,
         life: flight.loud ? SHOUTED : SPOKEN,
+        width,
         word: {
           color: d.vec4f(...flight.color, 1),
           side: d.vec4f(...flight.side, 1),
@@ -191,9 +208,17 @@ export function createWords(
           size: flight.size,
           flown: 0,
           age: 0,
-          letters: Math.min(word.length, LETTERS),
           loud: flight.loud ? 1 : 0,
-          glyphs: [four(0), four(4), four(8)],
+          glyphs: [
+            d.vec4u(...four(indices, 0)),
+            d.vec4u(...four(indices, 4)),
+            d.vec4u(...four(indices, 8)),
+          ],
+          places: [
+            d.vec4f(...four(middles, 0)),
+            d.vec4f(...four(middles, 4)),
+            d.vec4f(...four(middles, 8)),
+          ],
         },
       };
       next = (next + 1) % WORDS;
@@ -208,14 +233,14 @@ export function createWords(
       const now = flights.filter(({ age, life }) => age < life).length;
       if (now + flying > 0) {
         words.write(
-          flights.map(({ word, age, life, flight, home }) => {
+          flights.map(({ word, width, age, life, flight, home }) => {
             const timed = { ...word, age, flown: Math.min(age / life, 1) };
             if (!flight || flight.loud || age >= life) return timed;
             const rect = rects[flight.who]!;
             const zoom = rect.h / home.h;
             const size = flight.size * zoom;
             // Whatever shape the tile takes, the whole word stays on it
-            const [across, high] = [size * ASPECT * (word.letters / 2 + 0.3), size * 0.7];
+            const [across, high] = [size * (width / 2 + 0.2), size * 0.7];
             const moved = ([x, y]: readonly [number, number]) =>
               d.vec2f(
                 rect.x + clamp((x - home.x) * zoom, across, rect.w - across),

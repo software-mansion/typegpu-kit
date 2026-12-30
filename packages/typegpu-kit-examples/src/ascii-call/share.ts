@@ -1,6 +1,6 @@
 // A shared screen, which shows the call it is shared on: the last frame, through the matcher again
 
-import { passes, type targets } from '@typegpu/kit';
+import { passes, tone, type targets } from '@typegpu/kit';
 import { d, std, type TgpuUniform } from 'typegpu';
 import type { Pose } from './clay.ts';
 import { cornersOf, Seen, type Sampler } from './stage.ts';
@@ -30,7 +30,8 @@ export function createShare(options: {
       const most = std.max(color.r, color.g, color.b);
       // What stands out of its surroundings counts for more than what is merely bright
       const apart = std.length(color - round);
-      const lit = std.smoothstep(0.12, 0.9, most) * (0.3 + apart * 2.4);
+      const light = std.mix(tone.luminance(color), most, 0.3);
+      const lit = std.smoothstep(0.1, 0.8, light) * 0.75 + apart * most;
       return Seen({
         color: d.vec4f(color / std.max(most, 0.05), 0),
         form: d.vec4f(std.saturate(lit), 0, 0, 1),

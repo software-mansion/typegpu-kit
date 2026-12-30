@@ -37,30 +37,39 @@ const CUES: readonly Cue[] = [
       });
       call.mic.who = -1;
       call.cue(GERDA, OPENING);
-      call.form(GERDA);
+      call.form(GERDA, 1.5);
       call.say(GERDA, OPENING);
     },
   },
-  { at: 1.65, run: (call) => call.uncover(GERDA) },
-  { at: 2.6, run: (call, loud) => call.say(GERDA, mutedLine(loud)) },
+  { at: 2, run: (call) => call.uncover(GERDA) },
+  { at: 2.9, run: (call, loud) => call.say(GERDA, mutedLine(loud)) },
   {
-    at: 4.3,
+    at: 4.6,
     run(call, loud) {
       call.hero = loud;
       call.say(loud, '');
     },
   },
-  { at: 4.8, run: (call, loud) => call.fumble(loud) },
+  { at: 4.95, run: (call, loud) => call.fumble(loud) },
   {
-    at: 5.4,
+    at: 5.5,
     run(call, loud) {
       call.mute(loud, false);
       call.say(loud, 'ROAR!');
     },
   },
+  // All that is left of them stares at whoever did that
+  {
+    at: 6.6,
+    run(call, loud) {
+      CAST.forEach((_, who) => {
+        if (who !== loud && who !== FERN) call.blink(who);
+      });
+    },
+  },
   // Sol is late, so that he goes once everyone else is back
   {
-    at: 6.5,
+    at: 6.95,
     run(call, loud) {
       CAST.forEach((_, who) => {
         if (who !== loud && who !== SOL && who !== FERN) call.form(who, 3);
@@ -71,7 +80,7 @@ const CUES: readonly Cue[] = [
     at: 7.35,
     run: (call) => call.cue(GERDA, OPENING),
   },
-  { at: 7.55, run: (call) => call.form(SOL, 6) },
+  { at: 7.6, run: (call) => call.form(SOL, 6) },
   {
     at: 7.8,
     run(call, loud) {
@@ -122,10 +131,15 @@ const ROUND = 25;
 export function createScript(call: Call, loud: () => number) {
   let at = 0;
   let next = 0;
+  /** The same one from a round's start to its end, whatever becomes of a camera. */
+  let talker = BO;
   return {
     /** Moves the script on, round and round. */
     update(dt: number) {
-      while (next < CUES.length && CUES[next]!.at <= at) CUES[next++]!.run(call, loud());
+      while (next < CUES.length && CUES[next]!.at <= at) {
+        if (next === 0) talker = loud();
+        CUES[next++]!.run(call, talker);
+      }
       at += dt;
       if (at >= ROUND) {
         at -= ROUND;

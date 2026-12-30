@@ -13,7 +13,7 @@ import { spotOf, tileOf, type Cell, type Tiles } from './tiles.ts';
 /** How long a letter takes to fly from the mouth to its place, in tile heights of reach. */
 const FLIGHT = 0.42;
 /** How large letters are as they leave the mouth, against their cells. */
-const SHOUT = 2.7;
+const SHOUT = 2.2;
 /** The weight of the darkest and the brightest glyph, as an offset of its edge in em / 40. */
 const WEIGHTS = d.vec2f(-0.055, 0.1);
 /** A tile's corner radius and the highlight's width, in points. */
@@ -123,7 +123,8 @@ export function createSheet(options: {
 
       // A blast takes the nearest letters first and tumbles them off the page
       // Eyes stay behind, to see who that was
-      if (tile.blown >= 0 && std.abs(ink.w - 0.5) > 0.2) {
+      const left = tile.blown >= 0 && std.abs(ink.w - 0.5) <= 0.2;
+      if (tile.blown >= 0 && !left) {
         const apart = tile.rect.xy + middle - tile.blast;
         const far = std.length(apart);
         const t = std.max(tile.blown - (far / page.$.size.x) * 0.35 - other * 0.12, 0);
@@ -148,7 +149,7 @@ export function createSheet(options: {
       const color = std.mix(
         tile.paper.rgb,
         ink.rgb,
-        std.mix(0.5, 1, std.smoothstep(0.05, 0.7, strong)),
+        std.select(std.mix(0.5, 1, std.smoothstep(0.05, 0.7, strong)), d.f32(1), left),
       );
       return Mark({
         position: clip(d.vec3f(tile.rect.xy + at, flat + out)),
@@ -178,8 +179,14 @@ export function createSheet(options: {
         // Where glyphs give way, the picture itself; on a bad connection, blocks of it under them
         const cell = std.select(std.floor(at / its.cell) + 0.5, at / its.cell, its.blocks <= 0);
         const spot = (its.stage + cell * d.vec2f(ACROSS, DOWN) * FINE) / SIZE;
-        const tone = std.textureSampleLevel(stage.form.$, sampler.$, spot, 0).x;
-        const ink = std.textureSampleLevel(stage.ink.$, sampler.$, spot, 0).rgb;
+        // The picture is as coarse as its cells, so its steps are softened
+        let tone = d.f32(0);
+        let ink = d.vec3f();
+        for (let i = d.u32(0); i < 4; i++) {
+          const beside = spot + (d.vec2f(d.f32(i & 1), d.f32(i >>> 1)) - 0.5) / SIZE;
+          tone += std.textureSampleLevel(stage.form.$, sampler.$, beside, 0).x / 4;
+          ink += std.textureSampleLevel(stage.ink.$, sampler.$, beside, 0).rgb / 4;
+        }
         const edgeAt = its.bare * its.rect.z;
         const bare = std.select(its.blocks * 0.5, d.f32(1), at.x < edgeAt);
         const wipe =

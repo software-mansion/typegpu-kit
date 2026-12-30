@@ -186,6 +186,11 @@ export function createCall(events: Events, random: () => number) {
       state.blast = events.under?.(who) ?? [0, 0];
       people[who]!.blown = 0;
     },
+    /** Has a member shut its eyes for a moment. */
+    blink(who: number) {
+      const person = people[who]!;
+      Object.assign(person, { blink: 1, nextBlink: state.time + 2 });
+    },
     /** Sets how bad a connection is until it recovers, 0 to 1. */
     connect(who: number, lag: number) {
       people[who]!.lagged = lag;
@@ -289,7 +294,9 @@ export function createCall(events: Events, random: () => number) {
         while (person.seen.length > 1 && person.seen[1]!.at <= time - member.late) {
           person.seen.shift();
         }
-        const target = person.seen[0]!;
+        // Nobody tips their head so far that their eyes are lost
+        const { x: right, y: below } = person.seen[0]!;
+        const target = { x: right, y: Math.min(Math.max(below, -0.4), 0.8) };
         // A goose shows her profile, on the side of whatever she watches
         const profile = who === GERDA;
         const away = Math.hypot(target.x, target.y) > 0;

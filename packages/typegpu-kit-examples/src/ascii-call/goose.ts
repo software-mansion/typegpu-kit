@@ -62,10 +62,10 @@ export const goose = (p: d.v3f) => {
 
   // The tie of whoever called this meeting
   const t = (p - waist - d.vec3f(0.2, 0.22, 0.36)) / 1.35;
-  const knot = egg(t, d.vec3f(0.2, 0.15, 0.13));
-  const blade = std.max(
-    std.abs(t.x) + std.abs(t.y + 0.75) * 0.3 - 0.32,
-    std.abs(t.z + t.y * 0.2) - 0.05,
-  );
+  const knot = egg(t, d.vec3f(0.15, 0.12, 0.12));
+  // Its blade widens on the way down and ends in a point
+  const wide = std.abs(t.x) - 0.11 + t.y * 0.14;
+  const ends = std.max(t.y, std.abs(t.x) * 0.8 - t.y - 0.95);
+  const blade = std.max(std.max(wide, ends), std.abs(t.z + t.y * 0.42) - 0.04) - 0.03;
   return nearer(near, d.vec2f(std.min(knot, blade * 0.8), d.f32(TRIM)));
 };

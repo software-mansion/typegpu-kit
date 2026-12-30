@@ -32,7 +32,7 @@ export type Sampler = ReturnType<TgpuRoot['createSampler']>;
 export type Sculpt = (p: d.v3f) => d.v2f;
 export type Inks = readonly [d.v3f, d.v3f, d.v3f, d.v3f, d.v3f, d.v3f, d.v3f];
 
-const Corner = d.struct({ position: d.vec4f, at: d.vec2f, who: d.u32 });
+const Corner = d.struct({ position: d.vec4f, at: d.vec2f });
 /**
  * What a texel of the stage holds: an ink, with 1 in w where a body starts from and half on a
  * feature that wants detail, and how lit it is and how far out of the tile, in tile heights.
@@ -72,7 +72,6 @@ export const cornersOf = (poses: TgpuUniform<d.WgslArray<typeof Pose>>, who: num
     return Corner({
       position: d.vec4f(at.x * 2 - 1, 1 - at.y * 2, 0, 1),
       at: d.vec2f(corner.x * 2 - 1, 1 - corner.y * 2),
-      who: d.u32(who),
     });
   },
   primitive: { topology: 'triangle-strip' } as const,

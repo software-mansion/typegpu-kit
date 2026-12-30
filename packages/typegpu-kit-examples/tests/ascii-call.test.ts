@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { createCall } from '../src/ascii-call/call.ts';
-import { BO, CAST, GERDA, GRUMBLE, MUTTER, OLIVE, SOL } from '../src/ascii-call/cast.ts';
+import { BO, CAST, GERDA, GRUMBLE, MUTTER, OLIVE, SOL, YOU } from '../src/ascii-call/cast.ts';
 import { createScript, SCRIPTED } from '../src/ascii-call/script.ts';
 
 const STEP = 1 / 60;
@@ -58,4 +58,18 @@ it('says nothing that was not laid out for the matcher', () => {
       expect(known).toContain(before);
     }
   });
+});
+
+it('keeps to one muted talker for a round, whatever becomes of a camera', () => {
+  const call = calling();
+  let live = true;
+  const script = createScript(call, () => (live ? YOU : BO));
+  const heard: string[] = [];
+  run(call, 7, () => {
+    if (call.time > 3.5) live = false;
+    script.update(STEP);
+    heard.push(...call.people.filter(({ since }) => since === 0).map(({ line }) => line));
+  });
+  expect(heard).toEqual(['CAN YOU SEE ME?', 'HEY, YOU ARE ON MUTE', GRUMBLE, 'ROAR!']);
+  expect(call.people[YOU]!.line).toBe('ROAR!');
 });

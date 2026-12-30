@@ -52,8 +52,8 @@ export function createWebcam(
       const light = std.saturate(here + (here - round) * 2.2);
       // The room falls away from whoever sits in the middle of it
       const focus = std.smoothstep(
-        1.1,
-        0.25,
+        0.92,
+        0.28,
         std.length((at + d.vec2f(0, 0.12)) * d.vec2f(0.95, 0.72)),
       );
       const most = std.max(color.r, std.max(color.g, color.b));
@@ -79,10 +79,7 @@ export function createWebcam(
   };
 
   return {
-    drawing: drawing as passes.Fillable<
-      { position: d.v4f; at: d.v2f; who: number },
-      d.Infer<typeof Seen>
-    >,
+    drawing: drawing as passes.Fillable<{ position: d.v4f; at: d.v2f }, d.Infer<typeof Seen>>,
     camera,
     get live() {
       return quiet < GONE;

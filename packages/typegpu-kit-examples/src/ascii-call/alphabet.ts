@@ -62,6 +62,7 @@ export function measure({ data, atlas }: Baked) {
     return {
       box: [across(left), BASELINE - top * EM, across(right), BASELINE - bottom * EM] as const,
       atlas: glyph.atlas,
+      advance: glyph.advance * EM * squash,
     };
   });
 
@@ -96,6 +97,8 @@ export function measure({ data, atlas }: Baked) {
   );
 
   return {
+    /** The room each glyph takes in a line of type, in cell heights. */
+    advances: placed.map((glyph) => glyph?.advance ?? ASPECT / 2),
     glyphs: placed.map((glyph) => ({
       box: d.vec4f(...(glyph?.box ?? ([0, 0, 0, 0] as const))),
       uv: glyph

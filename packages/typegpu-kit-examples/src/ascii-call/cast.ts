@@ -244,14 +244,15 @@ export const CAST: readonly Member[] = [
 export const OPENING = 'CAN YOU SEE ME?';
 export const BACK = 'OH. YOU ARE BACK.';
 /** What the host says to whoever is talking on mute: Bo, or you once your camera is on. */
-export const mutedLine = (who: number) => `${CAST[who]!.name.toUpperCase()}, YOU ARE ON MUTE`;
+export const mutedLine = (who: number) =>
+  `${who === YOU ? 'HEY' : CAST[who]!.name.toUpperCase()}, YOU ARE ON MUTE`;
 
 /** Words that blow everyone else away, and words that shake the page. */
 export const ROARS = ['ROAR!', 'MUTE!'];
 export const SHOUTS = [...ROARS, 'HONK!'];
 
 /** What a muted member's words come out as. */
-export const GRUMBLE = '#%&@! ... ,,;; ?! *** ~~~ ##! ';
+export const GRUMBLE = '#%&@! ?!* &%#! ~~~ @#$! *** ##! ';
 export const MUTTER = '... , ... ; .. ,, ... : ';
 
 /** What a shared screen is made of. */

@@ -159,7 +159,8 @@ export function createSeats(
           blown: -1,
           loud: 0,
           bare: 0,
-          blocks: 0,
+          // A shared screen is as compressed as they all are
+          blocks: 0.7,
           slope: d.vec2f(...room.slope),
           paper: d.vec4f(...SCREEN_PAPER, 1),
           ring: d.vec4f(...PAGE.live, 1),
@@ -186,7 +187,7 @@ export function createSeats(
           blown: person.blown,
           loud: person.loud,
           bare: Math.max(room.bare, uncovered(call, who)),
-          blocks: person.lag,
+          blocks: person.lag > 0.125 ? person.lag : 0,
           slope: d.vec2f(),
           paper: d.vec4f(...(room.live && who === YOU ? SCREEN_PAPER : CAST[who]!.paper), 1),
           ring: d.vec4f(...(person.muted ? PAGE.alarm : PAGE.live), who === call.speaker ? 1 : 0),
