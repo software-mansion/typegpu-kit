@@ -33,8 +33,6 @@ export const Marks = d.struct({
   restless: d.f32,
   /** The shown cursor: its tip in pixels, whether it shows, and seconds since it pressed. */
   cursor: d.vec4f,
-  /** How much of a building's colour lies behind its characters. */
-  wash: d.f32,
 });
 
 /** The arrow's corners, from its tip, in units of the design. */
@@ -236,7 +234,7 @@ export function createPage(
       const body = std.mix(
         look.sheet * std.mix(0.45, 0.97, look.paper),
         seen.rgb,
-        m.wash * (0.012 + 0.09 * tone * tone) * (1 + look.paper * 2),
+        std.mix(0.012 + 0.09 * tone * tone, 0.42 * tone, 0.3 + 0.7 * w.whole) * (1 + look.paper * 1.2),
       );
       out = std.mix(out, body, std.saturate(w.rise * 8));
     }
@@ -250,7 +248,9 @@ export function createPage(
         const soft = std.max(10 / g.cell.x, 0.01);
         const pen = std.mix(PEN * 0.86, PEN * 1.45, set.weight);
         const ink = std.saturate(0.5 + (pen - stroke) / soft);
-        const bright = std.mix(0.8, 1.35, set.weight * set.weight);
+        // Seen whole, the city needs its lit sides told from its dark ones more than its words
+        const dim = std.mix(0.5, 0.25, w.whole);
+        const bright = std.mix(dim, 1.35, set.weight * set.weight);
         out = std.mix(out, set.color * std.mix(bright, 1, look.paper), ink);
       }
     }

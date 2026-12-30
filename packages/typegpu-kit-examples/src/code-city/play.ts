@@ -45,6 +45,8 @@ export function createPlay(options: {
   let holding: { x: number; y: number } | undefined;
   let last = { x: 0, y: 0 };
   let goingHome: number | undefined;
+  /** Whether the page is still to light the line landed on. */
+  let landing = false;
   /** Where the page is scrolling to. */
   let scrollTo = 0;
 
@@ -84,12 +86,14 @@ export function createPlay(options: {
     state.grab = { x, z };
     flight.enter(from);
     flight.goal = 1;
+    landing = false;
     goingHome = undefined;
     sound('lift');
   };
   const land = (row: number, column: number) => {
     state.caret = { row, column };
     scrollTo = centred(row);
+    landing = true;
     flight.goal = 0;
     goingHome = undefined;
   };
@@ -356,12 +360,15 @@ export function createPlay(options: {
         goingHome -= dt;
         if (goingHome <= 0) land(current().row, current().column);
       }
-      // The word is put right where it can be seen, once the page is back
-      if (!bug.alive && state.wrong && flight.goal === 0 && flight.dive < 0.12) {
-        spell(current().building, current().right);
-        state.wrong = false;
+      if (landing && flight.goal === 0 && flight.dive < 0.12) {
+        landing = false;
         state.landed = 1;
         sound('land');
+        // The word is put right where it can be seen, once the page is back
+        if (!bug.alive && state.wrong) {
+          spell(current().building, current().right);
+          state.wrong = false;
+        }
       }
       state.landed -= state.landed * clock.ease(dt, 1.1);
       const drawn = bug.alive || state.wrong ? 1 : 0;

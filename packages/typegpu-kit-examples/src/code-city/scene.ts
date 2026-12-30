@@ -265,13 +265,13 @@ export async function createScene(
 
       const { columns, rows, cell } = setGrid(dive);
       const density = picture.height / height;
-      const whole = 1 - ramp(0.55, 0.9, dive);
+      const whole = 1 - ramp(0.5, 0.82, dive);
       const rise = ramp(0, 0.46, dive);
       world.write({
         time,
         rise,
         city: ramp(0.12, 0.6, dive),
-        tall: 1 + 0.75 * whole,
+        whole,
         lines,
         grab: d.vec2f(state.grab.x, state.grab.z),
         swell: d.vec3f(state.swell.x, state.swell.z, state.swell.by),
@@ -306,7 +306,6 @@ export async function createScene(
         ),
         restless: bug.alive ? 0.25 + 1.2 * ramp(0, 0.08, dive) : 0,
         cursor: d.vec4f(cursor.x, cursor.y, cursor.shown > 0.02 ? cursor.shown : 0, cursor.pressed),
-        wash: 1 + 3.2 * whole,
       });
 
       if (!baked) face.baking.record(frame.encoder);

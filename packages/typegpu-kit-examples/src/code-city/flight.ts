@@ -14,8 +14,8 @@ export const ramp = (from: number, to: number, x: number) => {
 };
 const clamp = (x: number, low: number, high: number) => Math.min(high, Math.max(low, x));
 
-/** Vertical fields of view over the page and in the city, in radians. */
-const FOV = { page: 0.95, city: 0.98 };
+/** Vertical fields of view over the page, of the whole city and in it, in radians. */
+const FOV = { page: 0.95, vista: 0.66, city: 0.98 };
 /** World units the eye keeps over the roofs on its way between the vista and the street. */
 const CLEAR = 15;
 /** World units ahead of the eye that the view turns round once in the city. */
@@ -25,7 +25,7 @@ const AHEAD = 14;
  * it looks, x and up in world units and z as a share of the city's length, from how far and which
  * way.
  */
-const VISTA = { x: 19, y: 3, z: 0.52, distance: 104, yaw: 0.4, pitch: 0.3 };
+const VISTA = { x: 19, y: 3, z: 0.52, distance: 158, yaw: 0.5, pitch: 0.29 };
 /** Seconds from page to city. */
 const DIVE = 3.8;
 /** World units a second along the avenue, and how near the bug lets anyone come. */
@@ -127,10 +127,10 @@ export function createFlight(view: cameras.CustomCamera, lines: number) {
       const vista = ramp(0, 0.56, dive);
       const street = ramp(0.5, 1, dive);
       const wide = aspect < 1 ? 0.22 : 0;
-      const fov = mix(FOV.page, FOV.city + wide, street);
       /** Passes from the page through the vista to the street. */
       const blend = (page: number, middle: number, end: number) =>
         mix(mix(page, middle, vista), end, street);
+      const fov = blend(FOV.page, FOV.vista, FOV.city + wide);
 
       // The page fills the screen exactly from here
       const { scale, origin } = layout;

@@ -152,7 +152,7 @@ export function createTowers(
       const since = w.quake.z - away * 0.022;
       const shaking = std.sin(since * 15) * std.exp(-since * 3.2 - away * 0.03);
       const shaken = std.select(d.f32(0), shaking * 0.45, since > 0);
-      p.y *= std.max(risen * w.tall, swollen) * (1 + shaken);
+      p.y *= std.max(risen * (1 + 0.75 * w.whole), swollen) * (1 + shaken);
     } else {
       const there = std.smoothstep(0.5, 0.95, w.rise);
       const home = (box.low + box.high) * 0.5;
@@ -250,19 +250,23 @@ export function createTowers(
       const signed = v.side === SIDE.south && size.y > 2.8 && above < LINE + 0.1;
       ink *= std.select(d.f32(0), d.f32(1), token && (top || signed));
 
-      // Light on each side: the low sun ahead and to the right, the rest in the sky's
+      // Light on each side: the low sun ahead and to the right, the rest in the sky's.
+      // Seen from afar the sides tell buildings apart, and up close their windows and lines do
+      const away = std.length(v.world - cameras.current.$.position);
+      const plain = std.max(w.whole, std.smoothstep(25, 80, away));
       let color = std.mix(p.inks[std.min(kind, 7)], p.glow, 0);
       let tone = d.f32(0.24);
       if (top) {
-        tone = std.mix(d.f32(0), 0.5, w.city);
+        tone = std.mix(0.42, 1, plain) * w.city;
       } else if (v.side === SIDE.east) {
-        tone = 0.5;
+        tone = std.mix(0.5, 0.95, plain);
         color = std.mix(color, p.glow, 0.45);
       } else if (v.side === SIDE.north) {
         tone = 0.4;
       } else if (v.side === SIDE.west) {
         tone = 0.19;
       }
+      if (v.side === SIDE.south) tone = std.mix(tone, 0.16, plain);
       const footed = 0.3 + 0.95 * std.saturate(place.y / 11);
       tone *= std.select(footed, d.f32(1), top);
 
@@ -276,7 +280,9 @@ export function createTowers(
         d.vec3f(d.f32(v.box), std.floor(place.x) + d.f32(v.side) * 40, std.floor(storey)),
       );
       const lamp = std.step(0.6, randf.sample());
-      const lamps = std.select(lamp, lamp * 0.25, v.side === SIDE.east || v.side === SIDE.north);
+      const lamps =
+        std.select(lamp, lamp * 0.25, v.side === SIDE.east || v.side === SIDE.north) *
+        (1 - 0.6 * plain);
       const paned = !top && kind < 7 && size.y > 1.6 && !signed && place.y < size.y - 0.15;
       const window = std.select(d.f32(0), hole.x * hole.y * seen, paned);
       const sill = std.smoothstep(0.1 + width.y, 0.1, std.fract(storey)) * seen;

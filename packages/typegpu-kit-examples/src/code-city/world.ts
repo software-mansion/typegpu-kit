@@ -16,8 +16,8 @@ export const World = d.struct({
   /** How far the city has risen, 0 flat to 1, and how far the view has gone from page to city. */
   rise: d.f32,
   city: d.f32,
-  /** How many times its height the city stands, taller while it is seen whole. */
-  tall: d.f32,
+  /** 1 while the city is seen whole, when it stands taller and in plainer light. */
+  whole: d.f32,
   /** Lines of source. */
   lines: d.f32,
   /** Where the city was grabbed, so it rises from there outwards: x and z. */
@@ -83,7 +83,7 @@ export function createAir(world: TgpuUniform<typeof World>, palette: TgpuUniform
     const away = position - cameras.current.$.position;
     const distance = std.length(away);
     const ahead = std.saturate(-away.z / distance);
-    const haze = (1 - std.exp(-distance / CLEAR)) * world.$.city * (0.4 + 0.5 * ahead);
+    const haze = (1 - std.exp(-distance / CLEAR)) * world.$.city * (0.4 + 0.5 * ahead) * (1 - 0.75 * world.$.whole);
     const air = std.mix(palette.$.horizon, palette.$.glow, 0.25 * ahead);
     return std.mix(shade, d.vec4f(air, 0.3), haze);
   };
