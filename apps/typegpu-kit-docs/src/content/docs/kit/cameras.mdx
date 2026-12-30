@@ -134,6 +134,8 @@ Orbit, flat and custom cameras keep a CPU copy of the view the frame draws, as t
 - **`cameras.hitHeight(ray, height, out)`** returns the distance to the level plane at `height`, or `undefined` for a level or receding ray, or one at or below `{ grazing }`. A function `(x, z) => y` marches terrain up to `reach`, from `step` growing 4% a step, then bisects 16 times, allocation-free, as the [stampede](/examples/stampede/) finds the hills under the pointer.
 - **In shaders** `cameras.rayOf(cameras.current.$, ndc)` takes `ndc` in −1 to 1, +y up; [picker](/kit/picker/) tests objects moving on the GPU.
 
+<Hidden card="donut-shop">
+
 ```ts twoslash
 import { d, tgpu } from 'typegpu';
 const root = await tgpu.init();
@@ -148,6 +150,8 @@ const ground = () => {
   return ray.origin + ray.direction * (-ray.origin.y / ray.direction.y);
 };
 ```
+
+</Hidden>
 
 ## Going deeper
 

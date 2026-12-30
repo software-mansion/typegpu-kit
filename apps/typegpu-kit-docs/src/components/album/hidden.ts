@@ -29,6 +29,11 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
     'Domino run',
     'a long chain falling',
   ],
+  'donut-shop': [
+    '/kit/cameras/#rays-from-the-pointer',
+    'Cameras',
+    'what a tap on the picture meets',
+  ],
   'ember-mirror': ['/kit/video/', 'Camera and video', 'frames from a camera'],
   'falling-sand': ['/kit/readback/#counters', 'Readback', 'counting what kernels saw'],
   fireworks: ['/kit/trails/', 'Trails', 'what moving things leave behind'],
