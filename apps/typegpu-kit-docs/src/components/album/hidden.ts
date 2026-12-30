@@ -39,11 +39,7 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   jellies: ['/kit/particles/', 'Particles', 'many small things at once'],
   'jelly-world': ['/kit/profiler/', 'Profiler', 'timing the GPU'],
   'jump-flood': ['/tutorials/write-a-module/', 'Write a module', 'writing your own module'],
-  'keycap-theatre': [
-    '/kit/finish/#tone-curves',
-    'Final pass',
-    'fitting bright light to a screen',
-  ],
+  'keycap-theatre': ['/kit/finish/#tone-curves', 'Final pass', 'fitting bright light to a screen'],
   kinetic: ['/kit/images/', 'Textures from images', 'pictures made into textures'],
   lattice: ['/kit/taa/', 'Temporal antialiasing', 'smoothing over several frames'],
   'night-market': ['/kit/dof/', 'Depth of field', 'what the focus leaves soft'],

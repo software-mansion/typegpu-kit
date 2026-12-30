@@ -221,7 +221,8 @@ export async function createScene(root: Scope, surface: Surface) {
           baked ||= outcome === 'submitted';
         });
       }
-      if (now.reach > 0) picture.paint(compute, size);
+      // The first frame paints too, so that the loop creates nothing when the board opens
+      if (now.reach > 0 || !baked) picture.paint(compute, size);
       touch.step(compute, view, now.typist);
       keys.step(compute);
       compute.end();

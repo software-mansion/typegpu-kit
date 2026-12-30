@@ -279,7 +279,11 @@ export function createShow(bones: Bones, options: { readonly onKey: (loud: numbe
       // A tall picture looks down more steeply, or it would see past the keys there are
       const over = mix(THEATRE.steep, THEATRE.pitch, clamp(aspect * 2 - 0.9));
       const sway = Math.sin(((t - AT.wide) / (AT.home - AT.wide)) * Math.PI * 2) * SWAY;
-      const down = mix(mix(over, between('pitch') + over - THEATRE.pitch, dive), REACHING.pitch, lean);
+      const down = mix(
+        mix(over, between('pitch') + over - THEATRE.pitch, dive),
+        REACHING.pitch,
+        lean,
+      );
       stand.pitch = mix(mix(PRODUCT.pitch, NEAR.pitch, low), down, high);
       stand.yaw = mix(
         mix(PRODUCT.yaw + Math.sin((t / AT.end) * Math.PI * 2) * 0.03, NEAR.yaw, low),
