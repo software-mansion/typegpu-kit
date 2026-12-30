@@ -224,6 +224,10 @@ export function createQuilt(root: TgpuRoot, duvet: Duvet, page: Page['ink']) {
     const slopeY = std.dpdy(cloth);
     const eye = std.normalize(cameras.current.$.position - vertex.world);
     let normal = std.normalize(vertex.normal);
+    // A layer seen from its inside has slipped through the other one, so it draws as that one
+    const inside = std.dot(normal, eye) < -0.08;
+    normal = std.select(normal, std.neg(normal), inside);
+    const lining = std.select(vertex.lining, 1 - vertex.lining, inside) > 0.5;
     const thread = weave(cloth);
 
     const cell = std.fract(cloth / ROW + 0.5) - 0.5;
@@ -233,7 +237,7 @@ export function createQuilt(root: TgpuRoot, duvet: Duvet, page: Page['ink']) {
     let rough = d.f32(0.82);
     let sewn = d.f32(0);
 
-    if (vertex.lining > 0.5) {
+    if (lining) {
       const bands = std.smoothstep(
         d.vec2f(0.25) - soft * 9,
         d.vec2f(0.25) + soft * 9,
