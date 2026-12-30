@@ -64,8 +64,16 @@ const FILLING = {
   brace: stiffness(3e-6, 0.12),
 };
 
-/** Hands that can hold the duvet: the pointer, then the sleeper's left and right. */
-export const HANDS = 3;
+/** Loft in metres from which a cushion can turn inside out: near a seam there is no inside. */
+const INVERTS = 0.045;
+/** Metres a substep eases each side of such a cushion back: little, as it becomes speed. */
+const TURN = 0.0003;
+
+/**
+ * Hands that can hold the duvet: the pointer, the sleeper's left and right, and four that spread it
+ * out again, as kicking feet do.
+ */
+export const HANDS = 7;
 
 export const Hand = d.struct({
   /** Where the hand takes the fabric it holds. */
@@ -180,6 +188,15 @@ export function createDuvet(root: TgpuRoot) {
     return i >= 0 && j >= 0 && i < ACROSS && j < ALONG;
   };
 
+  /** The way up of a layer at a particle, as long as the fabric there is wide. */
+  const normalAt = (i: number, j: number, layer: number) => {
+    'use gpu';
+    return std.cross(
+      read(i, std.min(j + 1, ALONG - 1), layer).xyz - read(i, std.max(j - 1, 0), layer).xyz,
+      read(std.min(i + 1, ACROSS - 1), j, layer).xyz - read(std.max(i - 1, 0), j, layer).xyz,
+    );
+  };
+
   const SIDES = [
     [1, 0],
     [-1, 0],
@@ -241,7 +258,15 @@ export function createDuvet(root: TgpuRoot) {
     const thick = std.max(std.length(through), 1e-6);
     const sewn = std.any(std.eq(at % CELL, d.vec2u()));
     const share = std.select(FILLING.strut, FILLING.thread, sewn);
-    move += through * ((share * (thick - p.w)) / thick);
+    // A cushion pushed through itself is a mirror image its struts would keep, so ease it back.
+    // Both ends take the sum of the layers' normals, so their moves cancel out.
+    const over = normalAt(i, j, 0) + normalAt(i, j, 1);
+    const out = over * (std.select(d.f32(-1), d.f32(1), layer === 0) / std.max(std.length(over), 1e-9));
+    if (std.dot(through, out) > 0 && p.w > INVERTS) {
+      move += out * TURN;
+    } else {
+      move += through * ((share * (thick - p.w)) / thick);
+    }
 
     solvedOut.$[gid.x] = d.vec4f(p.xyz + move, p.w);
   });

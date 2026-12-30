@@ -31,7 +31,7 @@ export interface Pose {
 
 const paint = (r: number, g: number, b: number) => srgbToLinear(d.vec3f(r, g, b));
 const TOMATO = materials.glossy(paint(0.9, 0.2, 0.13), 0.28);
-const BRASS = materials.metal(paint(0.96, 0.74, 0.36), 0.26);
+const BRASS = materials.glossy(paint(0.98, 0.74, 0.3), 0.2);
 const STEEL = materials.metal(paint(0.75, 0.74, 0.76), 0.3);
 const SOCK = { white: paint(0.96, 0.93, 0.88), stripe: paint(0.2, 0.55, 0.52) };
 
@@ -74,8 +74,11 @@ const dome = meshes.parametric(
 const Sock = instances.define('Sock', {
   material: (pixel) => {
     'use gpu';
-    const along = pixel.point.uv.y * 9;
-    const band = std.smoothstep(0.35, 0.45, std.abs(std.fract(along) - 0.5));
+    const row = pixel.instance;
+    const turned = d.vec4f(row.rotation.xyz * -1, row.rotation.w);
+    const at = instances.rotate(turned, pixel.point.position - row.position) / row.scale.x;
+    const soft = std.fwidth(at.y) + 0.01;
+    const band = std.smoothstep(0.25 - soft, 0.25 + soft, std.abs(std.fract(at.y * 0.9) - 0.5));
     return materials.matte(std.mix(SOCK.stripe, SOCK.white, band));
   },
 });
@@ -83,7 +86,7 @@ const Sock = instances.define('Sock', {
 export type Sleeper = ReturnType<typeof createSleeper>;
 
 /** Where the body's parts sit in its own frame: right, up towards twelve, and out of the dial. */
-const BELL = { side: 0.2, up: 0.45, out: 0, radius: 0.145 };
+const BELL = { side: 0.21, up: 0.43, out: 0, radius: 0.165 };
 const HIP = { side: 0.13, up: -0.33 };
 const SHOULDER = { side: 0.33, up: 0.1 };
 
@@ -240,13 +243,13 @@ export function createSleeper(root: TgpuRoot, pool: MeshPool) {
           joints.ankles[k],
         );
         const ankle = joints.ankles[k];
-        const toe = vec3.fromValues(ankle[0] + side * 0.035, ankle[1] + 0.07, ankle[2] + 0.075);
+        const toe = vec3.fromValues(ankle[0] + side * 0.04, ankle[1] + 0.075, ankle[2] + 0.085);
         vec3.sub(toe, ankle, along);
         quat.rotationTo(Y, vec3.normalize(along, along), turn);
         socks.write(feet[k], {
           position: vec3.lerp(ankle, toe, 0.5),
           rotation: turn,
-          scale: [0.062, 0.062, 0.062],
+          scale: [0.074, 0.074, 0.074],
         });
 
         limb(k, seat, BELL.radius * 0.92, at(side * BELL.side * 1.1, BELL.up + 0.06, 0), 0.1);

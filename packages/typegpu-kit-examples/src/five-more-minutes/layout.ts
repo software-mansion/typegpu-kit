@@ -45,6 +45,6 @@ export const Body = d.struct({
 
 /** Patches sewn on the duvet: centre and half size in metres on the fabric from its top left. */
 export const PATCHES = {
-  snooze: { x: WIDTH * 0.5 - 0.47, y: LENGTH * 0.735, halfX: 0.4, halfY: 0.155 },
-  stop: { x: WIDTH * 0.5 + 0.47, y: LENGTH * 0.735, halfX: 0.4, halfY: 0.155 },
+  snooze: { x: WIDTH * 0.5 - 0.47, y: LENGTH * 0.66, halfX: 0.4, halfY: 0.155 },
+  stop: { x: WIDTH * 0.5 + 0.47, y: LENGTH * 0.66, halfX: 0.4, halfY: 0.155 },
 } as const;

@@ -94,6 +94,8 @@ export function createStory(tell: (cue: Cue) => void) {
     pressed: [0, 0] as [number, number],
     /** Metres the freed duvet carries on by itself: up and towards the feet. */
     carry: [0, 0] as [number, number],
+    /** How hard the sleeper's feet spread the duvet out again, from 0 to 1. */
+    spread: 0,
     /** Whether the freed duvet still carries the pointer's grip along. */
     flying: false,
     exposed: false,
@@ -252,6 +254,12 @@ export function createStory(tell: (cue: Cue) => void) {
 
       if (startled === 0) jolt.velocity = 1.9;
       jolt.step(0, dt);
+      now.spread =
+        phase === 'waking'
+          ? smooth(WAKING.done - 0.35, WAKING.done, t)
+          : snoozes > 0
+            ? 1 - smooth(0.9, 1.4, t)
+            : 0;
       const shiver = now.ringing * Math.sin(seconds * 71) * 0.004;
       pose.y = 0.34 + jolt.value + shiver * 0.6;
       pose.x = Math.sin(seconds * 0.7) * 0.01 + shiver + rolling.value * 0.12;

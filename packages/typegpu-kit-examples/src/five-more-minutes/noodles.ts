@@ -41,7 +41,7 @@ const CAP = 5;
 const ROUND = 12;
 const VERTICES = (RINGS - 1) * ROUND * 6;
 const FINGERS = 4;
-const HAIRS = 7;
+const HAIRS = 5;
 /** Per hand: an arm, a cuff, a palm, a thumb and the fingers. Then the legs and the hair. */
 const PER_HAND = 4 + FINGERS;
 const COUNT = PER_HAND * 2 + 2 + HAIRS;
@@ -290,7 +290,7 @@ export function createNoodles(root: TgpuRoot, quilt: Quilt) {
       for (let h = 0; h < HAIRS; h++) {
         const lean = (h - (HAIRS - 1) / 2) / HAIRS;
         const wave = Math.sin(seconds * 1.7 + h * 1.9) * 0.012;
-        const long = 0.24 - Math.abs(lean) * 0.12 + ((h * 37) % 5) * 0.012;
+        const long = 0.19 - Math.abs(lean) * 0.1 + ((h * 37) % 5) * 0.01;
         const place = (side: number, high: number, near: number): Dot => [
           crown[0] + right[0] * side + up[0] * high + out[0] * near,
           crown[1] + right[1] * side + up[1] * high + out[1] * near,
@@ -304,8 +304,8 @@ export function createNoodles(root: TgpuRoot, quilt: Quilt) {
             place(lean * 0.5 + wave, long * 0.95, 0.09 + wave),
             place(lean * 0.95 + wave * 2, long * (1.05 - Math.abs(lean) * 0.5), 0.02 + Math.abs(lean) * 0.12),
           ],
-          0.024,
-          0.006,
+          0.027,
+          0.009,
         );
       }
       noodles.write(state);

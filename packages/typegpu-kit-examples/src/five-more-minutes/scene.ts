@@ -19,7 +19,8 @@ import { d, std } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createDuvet, STEP } from './duvet.ts';
-import { PATCHES, SPACING, WIDTH } from './layout.ts';
+import { createGhost } from './ghost.ts';
+import { LENGTH, PATCHES, SPACING, WIDTH } from './layout.ts';
 import { createNoodles } from './noodles.ts';
 import { createNumerals } from './numerals.ts';
 import { createPage } from './page.ts';
@@ -50,6 +51,14 @@ const GRASPS = [WIDTH / 2 - 0.3, WIDTH / 2 + 0.3].map((x) => ({
   particle: particleAt(x, SPACING * 2),
   vertex: vertexAt(x, SPACING * 0.5),
 }));
+/** Where the sleeper's feet spread the duvet to: points on the fabric, and in the world. */
+const SPREADS = [-1, 1].flatMap((side) => [
+  { particle: particleAt(side < 0 ? 0 : WIDTH, LENGTH), goal: [side * 1.2, 0.05, 1.5] as const },
+  {
+    particle: particleAt(side < 0 ? 0 : WIDTH, LENGTH * 0.42),
+    goal: [side * 1.2, 0.05, 0.25] as const,
+  },
+]);
 const BUTTON = vertexAt(PATCHES.snooze.x, PATCHES.snooze.y);
 
 const Dot = d.struct({
@@ -92,10 +101,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   });
   const view = cameras.orbit(root, {
     size: surface,
-    target: [0, 0.72, -0.2],
-    distance: 5.1,
+    target: [0, 0.52, 0],
+    distance: 5.3,
     yaw: 0,
-    pitch: 0.46,
+    pitch: 0.48,
     fov: FOV,
     near: 0.3,
     far: 30,
@@ -106,10 +115,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const light = lighting.create(root, {
     shadow: { extent: 5.6, center: [0, 0.3, 0.2], size: 2048, reach: 6 },
     settings: {
-      sunIntensity: 3.1,
-      skyTop: [0.5, 0.46, 0.66],
-      skyBottom: [0.62, 0.36, 0.28],
-      skyIntensity: 0.62,
+      sunIntensity: 3.4,
+      skyTop: [0.6, 0.56, 0.78],
+      skyBottom: [0.72, 0.5, 0.44],
+      skyIntensity: 0.8,
       skyReflection: 0.8,
       fogDensity: 0,
     },
@@ -190,10 +199,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const sim = clock.fixedStep({ step: STEP });
   const story = createStory(() => {});
   let laid = false;
+  const ghost = createGhost();
   let quiet = PATIENCE;
   /** Seconds since the pointer took hold, or undefined while it holds nothing. */
   let holding: number | undefined;
   let started = false;
+  /** How far the touch dot shows, from 0 to 1. */
+  let dot = 0;
   /** Where on the bed the stroke began and is now, along z. */
   let from = 0;
   let to = 0;
@@ -202,10 +214,50 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const ray = { origin: [0, 0, 0] as Triple, direction: [0, 0, -1] as Triple };
   const spot: Triple = [0, 0, 0];
 
+  /** Where the pointer is on the picture, for the touch dot. */
+  const finger = d.vec2f(0.5);
+  const eye: Triple = [0, 0, 0];
+
+  /** Points the ray at `x` and `y` on the picture and returns where it meets the bed, along z. */
   const reachOf = (x: number, y: number) => {
+    finger.x = x;
+    finger.y = y;
     view.rayAt(x, y, ray);
     const point = cameras.hitHeight(ray, 0.25, spot);
     return point === undefined ? to : Math.min(4, spot[2]);
+  };
+
+  const grab = () => {
+    from = to;
+    holding = 0;
+    started = true;
+  };
+
+  /** Lets the touch dot pull while nobody else does. */
+  const haunt = (dt: number) => {
+    if (quiet < PATIENCE) {
+      if (ghost.now.holds) {
+        ghost.leave();
+        holding = undefined;
+      }
+      return;
+    }
+    ghost.update(dt, story.now.ringing > 0, story.now.exposed);
+    const { at, holds, starts } = ghost.now;
+    if (!holds) {
+      holding = undefined;
+      return;
+    }
+    cameras.eyeOf(view.pose, eye);
+    ray.origin = [...eye];
+    const length = Math.hypot(at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]);
+    for (let k = 0; k < 3; k++) ray.direction[k] = (at[k] - eye[k]) / length;
+    to = at[2];
+    if (view.projectAt(at, spot)) {
+      finger.x = spot[0];
+      finger.y = spot[1];
+    }
+    if (starts) grab();
   };
 
   const pointing: Pointing = {
@@ -214,9 +266,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       quiet = 0;
       to = reachOf(x, y);
       if (start) {
-        from = to;
-        holding = 0;
-        started = true;
+        ghost.leave();
+        grab();
       }
     },
     end() {
@@ -246,9 +297,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const dt = Math.min(frame.dt, 1 / 15);
       seconds += dt;
       quiet += dt;
+      haunt(dt);
       if (holding !== undefined) holding += dt;
       const aspect = surface.width / surface.height;
-      view.goal.distance = Math.max(5.1, HOLDS / 2 / Math.tan(FOV / 2) / aspect);
+      view.goal.distance = Math.max(5.3, HOLDS / 2 / Math.tan(FOV / 2) / aspect);
       view.update(dt);
 
       const pull = holding === undefined ? 0 : to - from;
@@ -284,6 +336,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           particle: GRASPS[k].particle,
           pull: 6,
           fist: 0.13,
+        })),
+        ...SPREADS.map(({ particle, goal }) => ({
+          goal,
+          grip: now.spread * 0.7,
+          particle,
+          pull: 3,
+          fist: 0.3,
         })),
       ]);
       const chest = sleeper.joints.shoulders;
@@ -329,7 +388,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       occlusion.record(frame);
       scene.record(frame);
       glow.record(frame);
-      touch.write({ at: d.vec2f(), aspect: surface.height / surface.width, shown: 0, press: 0 });
+      const pressing = holding === undefined ? 0 : 1;
+      dot += (pressing - dot) * clock.ease(dt, 14);
+      touch.write({
+        at: finger,
+        aspect: surface.height / surface.width,
+        shown: dot,
+        press: pressing,
+      });
       final.record(frame, surface.view(frame));
     },
   };

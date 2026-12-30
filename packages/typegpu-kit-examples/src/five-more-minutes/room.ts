@@ -10,7 +10,7 @@ import { STROKE, type createNumerals } from './numerals.ts';
 import { ROWS_OF_PAGE, type Page } from './page.ts';
 
 const paint = (r: number, g: number, b: number) => srgbToLinear(d.vec3f(r, g, b));
-const PLASTER = paint(0.95, 0.66, 0.54);
+const PLASTER = paint(0.97, 0.76, 0.66);
 const STUFFED = paint(1, 0.95, 0.86);
 const SHEET = paint(0.82, 0.83, 0.93);
 const PILLOW = paint(0.97, 0.95, 0.94);
@@ -20,16 +20,16 @@ const BOARDS = paint(0.62, 0.4, 0.27);
 const RUG = paint(0.9, 0.78, 0.66);
 
 /** The clock on the wall: its middle in world x and y, and metres per digit height. */
-export const CLOCK = { x: 0, y: 1.34, size: 0.92 };
+export const CLOCK = { x: 0, y: 1.17, size: 0.98 };
 /** How far the numerals stand out from the wall. */
 const PLUMP = 0.13;
 /** The label under them: metres across and high, and its middle. */
-const LABEL = { x: 0, y: 2.02, width: 1.5, height: 0.24 };
+const LABEL = { x: 0, y: 1.84, width: 1.5, height: 0.24 };
 
 type Numerals = ReturnType<typeof createNumerals>;
 
 /** The window the sun comes through, on the plane x = `x`: its middle, half size and bars. */
-const WINDOW = { x: -3, z: 0.95, y: 2.25, halfZ: 1.25, halfY: 1.35, bar: 0.045 };
+const WINDOW = { x: -3, z: 1.25, y: 2.3, halfZ: 1.7, halfY: 1.6, bar: 0.04 };
 
 /** The share of sun the window lets through to `at`, softer the further it has come. */
 export const throughWindow = (at: d.v3f) => {
