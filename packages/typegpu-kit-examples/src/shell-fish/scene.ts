@@ -163,7 +163,7 @@ export async function createScene(root: Scope, surface: Surface) {
       const file = listing.rowAt(hand.x, hand.y);
       if (file) {
         // A command at a time
-        if (!terminal.busy && !tank.hunted) story.remove(file);
+        if (!story.busy) story.remove(file);
         return;
       }
       Object.assign(tap, { x: hand.x, y: hand.y, age: 0 });
@@ -259,7 +259,11 @@ export async function createScene(root: Scope, surface: Surface) {
       }
       for (const self of tank.swimmers) {
         const mouth = tank.mouthOf(self);
-        if (!self.eaten && self.out && flecks.eat(mouth.x, mouth.y, 0.07 + self.card.size * 0.12)) {
+        if (
+          !self.eaten &&
+          self.card.shown > 0 &&
+          flecks.eat(mouth.x, mouth.y, 0.07 + self.card.size * 0.12)
+        ) {
           audio.bubble(0, 1.2 - self.card.size * 0.5);
         }
       }
@@ -267,7 +271,7 @@ export async function createScene(root: Scope, surface: Surface) {
       if (wake > 0.5 && Math.floor(room.time * 2.6) !== Math.floor((room.time - dt) * 2.6)) {
         const self = tank.swimmers[Math.floor(room.time * 2.6) % tank.swimmers.length]!;
         const { x, y, z } = tank.mouthOf(self);
-        if (!self.eaten && self.out) flecks.bubble(x, y, z);
+        if (!self.eaten && self.card.shown > 0) flecks.bubble(x, y, z);
       }
 
       letters.clear();

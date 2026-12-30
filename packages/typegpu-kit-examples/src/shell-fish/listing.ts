@@ -74,8 +74,10 @@ export function createListing(terminal: Terminal, letters: Letters) {
   /** How far each file's row has fallen since it was removed, and its name has left for its fish. */
   const fallen = new Map<FileKey, number>(keys.map((key) => [key, 0]));
   const at = { x: 0, y: 0, z: 0, turn: 0 };
-  /** How far each row has shed its mode and date and closed up, once its file has swum off. */
+  /** How far each row has shed its mode and date and closed up, once the window is full. */
   const shed = new Map<FileKey, number>(keys.map((key) => [key, 0]));
+  /** Seconds since the window filled. */
+  let awake = 0;
   /** How far the rows are dimmed for a hunt, 0 to 1. */
   let dimmed = 0;
   let grid = layout(1);
@@ -156,6 +158,7 @@ export function createListing(terminal: Terminal, letters: Letters) {
       },
     ) {
       dimmed += ((options.dim ? 1 : 0) - dimmed) * (1 - Math.exp(-dt * 5));
+      awake = room.wake === 1 ? awake + dt : 0;
       let dim = 1;
       grid = layout(room.aspect);
       const { narrow, height, length } = grid;
@@ -190,10 +193,14 @@ export function createListing(terminal: Terminal, letters: Letters) {
       dim = (1 - 0.2 * room.wake) * (1 - 0.6 * dimmed);
       line(0, 0, PROMPT, { color: PATH });
       line(0, PROMPT.length, 'ls -la', { color: TEXT });
-      const all = keys.reduce((sum, key) => {
-        const { present, size } = terminal.files[key];
-        return sum + (present ? size : 0);
-      }, 0);
+      // Unzipped, the puffer takes a hundred times its room
+      const swollen = 1 + 99 * swimmers.find(({ file }) => file === 'puffer')!.card.puff;
+      const weigh = (key: FileKey) =>
+        terminal.files[key].size * (key === 'puffer' && swollen > 1.5 ? swollen : 1);
+      const all = keys.reduce(
+        (sum, key) => sum + (terminal.files[key].present ? weigh(key) : 0),
+        0,
+      );
       line(1, 0, `total ${sizeOf(all)}`, { color: QUIET });
 
       keys.forEach((key, i) => {
@@ -201,7 +208,8 @@ export function createListing(terminal: Terminal, letters: Letters) {
         const each = terminal.files[key];
         const fall = Math.min(1, Math.max(0, fallen.get(key)! + (each.present ? -dt : dt) * 1.1));
         fallen.set(key, fall);
-        const followed = options.hunted && (options.hunted === key || key === 'tuna');
+        const burst = key === 'puffer' && swollen > 1.5;
+        const followed = burst || (options.hunted && (options.hunted === key || key === 'tuna'));
         const lit = options.hover === key;
         const quieter = narrow ? 0.5 : 0.3;
         dim = followed || lit ? 1 : (1 - quieter * room.wake) * (1 - 0.6 * dimmed);
@@ -209,7 +217,7 @@ export function createListing(terminal: Terminal, letters: Letters) {
         const flown = swimmer ? smooth(0, 1, swimmer.named) : 0;
 
         // Mode and date have nothing to say in the water: they sink, and the rest closes up
-        const loose = swimmer ? flown === 1 : room.wake === 1;
+        const loose = awake > (keys.length - i) * 0.07;
         const sunk = Math.min(1, shed.get(key)! + (loose ? dt * 0.9 : 0));
         shed.set(key, sunk);
         if (!narrow) {
@@ -222,11 +230,11 @@ export function createListing(terminal: Terminal, letters: Letters) {
           line(row, 17, each.date, quiet);
         }
         const open = narrow ? 0 : 1 - smooth(0.3, 1, sunk);
-        // Every bite shows in the tuna's size
-        const grown = key === 'tuna' && options.fresh > 0;
-        const size = sizeOf(each.size);
-        const scale = grown ? 1 + options.fresh * 0.45 : 1;
-        const color = grown || lit ? GAIN : TEXT;
+        // Every bite shows in the tuna's size, and every swelling in the puffer's
+        const grown = burst ? 1 : key === 'tuna' ? options.fresh : 0;
+        const size = sizeOf(Math.round(weigh(key)));
+        const scale = 1 + grown * 0.45;
+        const color = grown > 0 || lit ? GAIN : TEXT;
         line(row, 4 + 11 * open - (size.length - 1) * scale, size, { color, fall, scale });
         const column = 6 + 24 * open;
         // The name's letters fly from the row to the swimmer's side
@@ -239,7 +247,9 @@ export function createListing(terminal: Terminal, letters: Letters) {
             const large = name.y >>> 8;
             const across = name.z + (c + 0.5) * large - cells.x / 2;
             const down = name.w + 0.5 * large - cells.y / 2;
-            const t = smooth(0, 1, Math.min(1, Math.max(0, flown * 1.5 - (c * 0.5) / 10)));
+            // The last letters leave first, so the name stays in order on its way right
+            const behind = (each.name.length - 1 - c) * 0.05;
+            const t = smooth(0, 1, Math.min(1, Math.max(0, flown * 1.5 - behind)));
             const mix = (a: number, b: number) => a + (b - a) * t;
             const cell = Math.hypot(up.x, up.y) * large;
             letters.add({
@@ -277,7 +287,7 @@ export function createListing(terminal: Terminal, letters: Letters) {
         }
       };
       if (answer) {
-        say(answer, 0, answer.startsWith('rm') ? ALARM : TEXT);
+        say(answer, 0, answer.startsWith('HEAD') ? TEXT : ALARM);
       } else {
         say(PROMPT, 0, PATH);
         say(command, PROMPT.length, TEXT);

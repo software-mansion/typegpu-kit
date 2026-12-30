@@ -164,10 +164,10 @@ export function createTank(cards: Cards, room: { aspect: number }) {
       // others far back, along the top and the bottom
       const far = { pace: 1.3, ease: 3, calm: true };
       if (self === tuna) return { x: pass.side * room.aspect * 2.7, y: 0.1, z: 1.95, ...far };
-      if (self === puffer) return { x: room.aspect * 0.8, y: -0.42, z: 1.1, ...far };
+      if (self === puffer && !hushed) return { x: room.aspect * 0.8, y: -0.42, z: 1.1, ...far };
       const share = (i * 0.618 + 0.86) % 1;
       const top = i % 2 === 1;
-      const x = room.aspect * (top ? 1.3 - 1.9 * share : -0.4 - share);
+      const x = room.aspect * (top ? 1.15 - 1.95 * share : -0.4 - share);
       const y = top ? 1.3 - (i % 3) * 0.2 : -0.52 + (i % 3) * 0.06;
       const sway = Math.sin(time * 0.6 + i * 1.7);
       return { x: x + sway * 0.45, y: y + sway * 0.08, z: 1.95, ...far };
@@ -286,7 +286,7 @@ export function createTank(cards: Cards, room: { aspect: number }) {
         Object.assign(self.speed, { x: 0.12, y: 0, z: 0 });
         Object.assign(self, { bored: 0, named: 0, scared: 0, eager: 0, eaten: false, out: false });
         Object.assign(self, { facing: 1, tilt: 0 });
-        Object.assign(self.card, { shown: 0, suck: 0, puff: 0, gape: 0, yaw: 0.2 });
+        Object.assign(self.card, { shown: 0, lit: 0, suck: 0, puff: 0, gape: 0, yaw: 0.2 });
       }
     },
 
@@ -366,7 +366,10 @@ export function createTank(cards: Cards, room: { aspect: number }) {
         if (self.out) self.wait = Math.max(0, self.wait - dt);
         if (!self.out || self.wait > 0) return;
         self.named = Math.min(1, self.named + dt * 1.15);
-        card.lit = clamp((self.named - 0.93) / 0.07, 0, 1);
+        // The names of those who only look on are no louder than their bodies
+        const looksOn = hushed || (star() !== undefined && star() !== self && !isPrey(self));
+        const lit = self.named < 0.93 ? 0 : looksOn ? 0.25 : 1;
+        card.lit += (lit - card.lit) * follow(dt, 14);
         if (self.eaten) {
           if (card.suck === 0) return;
           card.suck = Math.min(1.4, card.suck + dt * 1.7);

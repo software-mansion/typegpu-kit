@@ -11,6 +11,8 @@ import { SARDINE, type FileKey, type Terminal } from './terminal.ts';
 
 /** Seconds after the last touch that the idle story goes on. */
 const RESUME = 8;
+/** Seconds the crab keeps the cursor. */
+const THEFT = 7;
 /** Seconds until a removed file is back. */
 const RESTORED = 13;
 /** The water's height when the window is dry and when it is full, and how fast it rises and falls. */
@@ -61,7 +63,7 @@ export function createStory(parts: {
   let errand: 'none' | 'fetch' = 'none';
   /** Seconds until the crab, just refused to `rm`, goes for the cursor. */
   let offended = 0;
-  /** Seconds left of its run with it. */
+  /** Seconds left until it drops it. */
   let theft = 0;
   const removed: Removed[] = [];
 
@@ -69,6 +71,7 @@ export function createStory(parts: {
     clock = 0;
     level = LEVEL.dry;
     draining = false;
+    answered = 0;
     puffed = 0;
     swell = 0;
     offended = 0;
@@ -143,6 +146,8 @@ export function createStory(parts: {
   const deflated = () => puffed === 0;
 
   const command = (file: FileKey) => {
+    errand = 'none';
+    offended = 0;
     const folder = files[file].mode.startsWith('d') ? '-r ' : '';
     terminal.answer = '';
     terminal.type(`rm ${folder}${files[file].name}`, () => remove(file), caught);
@@ -162,7 +167,7 @@ export function createStory(parts: {
     [3.2, () => (crab.goal = room.aspect * 0.4)],
     [4.8, () => terminal.type('unzip puffer.zip', inflate, deflated)],
     [5.3, () => command('crab')],
-    [8.4, reset],
+    [9.2, reset],
   ];
 
   return {
@@ -174,6 +179,10 @@ export function createStory(parts: {
     /** Height of the water on the glass. */
     get level() {
       return level;
+    },
+    /** Whether a command is under way, so another has to wait. */
+    get busy() {
+      return terminal.busy || tank.hunted !== undefined || draining;
     },
     /** Someone touched the glass. */
     visit() {
@@ -188,8 +197,7 @@ export function createStory(parts: {
       const idle = quiet > RESUME;
       quiet += dt;
       // A visitor sees the window fill, and the rest waits until they have gone
-      const held = terminal.busy || tank.hunted !== undefined || draining;
-      if (idle && !held) clock += dt;
+      if (idle && !this.busy) clock += dt;
       else if (!idle) clock = Math.max(clock, Math.min(clock + dt, HELD));
       for (const [at, run] of steps) {
         if (before < at && clock >= at && (idle || at === ENTRANCE)) run();
@@ -213,35 +221,33 @@ export function createStory(parts: {
       swell *= Math.exp(-dt * (puffed > 0 ? 9 : 8));
       puffer.card.puff = Math.max(0, puffer.card.puff + swell * dt);
 
-      // The crab walks off with the cursor, and has to give it up for a command
+      // The crab runs off with the cursor
       const spot = listing.cursor.x + 0.02;
       const near = Math.abs(crab.x - spot) < 0.04;
       if (offended > 0) {
         offended -= dt;
         if (offended <= 0) errand = 'fetch';
       }
-      if (terminal.busy) {
-        crab.holding = false;
-        errand = 'none';
-        offended = 0;
-      } else if (errand === 'fetch') {
+      if (errand === 'fetch') {
         crab.goal = spot;
         if (near) {
           crab.holding = true;
-          theft = 2.6;
-          answered = Math.max(answered, 1.2);
+          theft = THEFT;
+          answer('error[E0382]: use of moved value: `cursor`', 2.8);
           crab.goal = room.aspect * 0.74;
           errand = 'none';
         }
       }
+      // It keeps it while a command types itself, and drops it when it has had its fun
+      theft = Math.max(0, theft - dt);
+      if (theft === 0) crab.holding = false;
 
       crab.keen = errand === 'fetch';
-      theft = crab.holding ? theft - dt : 0;
-      tank.hush(crab.keen || theft > 0 || offended > 0);
+      tank.hush(crab.keen || theft > THEFT - 2.8 || offended > 0);
 
       for (const each of removed) each.left -= dt;
       const back = removed.find(({ left }) => left <= 0);
-      if (back && !terminal.busy && !tank.hunted && !draining) {
+      if (back && !this.busy) {
         terminal.answer = '';
         terminal.type(`git restore ${files[back.file].name}`, () => restore(back));
       }
