@@ -20,9 +20,10 @@ const distanceOf = ({ frame }: Layout) => frame[1] / 2 / Math.tan(FOV / 2);
 
 /**
  * Returns the shares of the way from the sun to a point of the wall that its stone may hang at
- * without standing before the time. For a whole piece, ask for its lowest point.
+ * without standing before the time, or on its whole ray if `across` the time. For a whole piece,
+ * ask for its lowest point.
  */
-export function reachOf(layout: Layout) {
+export function reachOf(layout: Layout, across = false) {
   const { home, face, target } = layout;
   const [near, far] = layout.reach;
   const distance = distanceOf(layout);
@@ -35,6 +36,7 @@ export function reachOf(layout: Layout) {
       const closer = distance / (distance - home[2] * (1 - share));
       return eye + (home[1] + (y - home[1]) * share - eye) * closer < top;
     };
+    if (across) return [near, far];
     let most = far;
     while (most > near + 0.05 && covers(most)) most -= 0.01;
     return [near, most];
@@ -64,17 +66,19 @@ const overlap = ([ax, ay, ar]: Spot, [bx, by, br]: Spot) =>
 
 /**
  * Returns how far along its ray each piece's stone hangs, as a share of the way from the sun.
- * It looks from the front, and from `turn` radians round.
+ * It looks from the front, and from `turn` radians round. Stones `across` the time may hang
+ * anywhere on their rays, also before it.
  */
 export function arrange(
   pieces: readonly Piece[],
   layout: Layout,
   form: Form,
   turn: number,
+  across: boolean,
 ): number[] {
   const { home, face } = layout;
   const [wide, high] = sizeOf(face.stacked);
-  const reach = reachOf(layout);
+  const reach = reachOf(layout, across);
   const eyes = [eyeAt(layout, YAW), eyeAt(layout, YAW + turn)];
   const placed = eyes.map((eye): Spot[] => [eye(...home, 0.3)]);
 

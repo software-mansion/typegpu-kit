@@ -34,7 +34,7 @@ const SHADE = { sky: 0.01, up: 0.008, wall: 0.1 };
 /** Strength of the sun on a surface that faces it from `reach` away. */
 const SUNLIGHT = 1.1;
 /** Most the sun gains close by, so stones near it keep their dots. */
-const BRIGHTEST = 1.7;
+const BRIGHTEST = 1.25;
 /** Share of ink in the shadow of the stone in hand. */
 const TORN = 0.15;
 /** How fast light bleaches the ink: a print's response, which never quite reaches bare paper. */

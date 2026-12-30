@@ -30,7 +30,7 @@ const MOVES = {
   /** Tumbles through the air to a new piece of the time. */
   fly: { takes: 0.7, spread: 0.5 },
   /** Slides along its ray, so the shadow never stirs. */
-  slide: { takes: 1.25, spread: 0.45 },
+  slide: { takes: 0.85, spread: 0.25 },
 } as const;
 type Move = keyof typeof MOVES;
 /** How high a flying stone swings off its straight way, in world units. */
@@ -79,6 +79,9 @@ const Vertex = d.struct({
   tone: d.f32,
   held: d.f32,
 });
+
+const Line = d.struct({ position: d.vec4f });
+const Cast = d.struct({ position: d.vec4f, held: d.f32 });
 
 const turned = (q: d.v4f, v: d.v3f) => {
   'use gpu';
@@ -131,7 +134,7 @@ export function createSculpture(
       taken: false,
       radius: 0,
       pull: clock.spring({ value: [0, 0, 0], stiffness: 260, damping: 17 }),
-      tone: 0.45 + 0.3 * random(),
+      tone: 0.38 + 0.27 * random(),
       size: 1,
     };
   });
@@ -148,6 +151,10 @@ export function createSculpture(
   const pulled = [0, 0, 0];
   const rest = [0, 0, 0];
   const turn = quatn.identity();
+  const bend = quatn.identity();
+  /** Directions from the sun to a stone in its place, and where the hand has it. */
+  const straight = [0, 0, 0];
+  const bent = [0, 0, 0];
 
   const blendOf = (stone: Stone) =>
     Math.min(Math.max((flown - stone.delay) / MOVES[move].takes, 0), 1);
@@ -171,8 +178,12 @@ export function createSculpture(
       const point = corner(instanceIndex, vertexIndex);
       const normal = std.normalize(std.cross(b - a, c - a) + d.vec3f(0, 0, 1e-9));
       // The dots lie in the facet's own plane, on the stone as it was cut
-      const bend = -1 / std.max(1 + normal.z, 1e-3);
-      const aside = d.vec3f(1 + normal.x * normal.x * bend, normal.x * normal.y * bend, -normal.x);
+      const slant = -1 / std.max(1 + normal.z, 1e-3);
+      const aside = d.vec3f(
+        1 + normal.x * normal.x * slant,
+        normal.x * normal.y * slant,
+        -normal.x,
+      );
       const world = motion.center + turned(motion.turn, point) * motion.scale;
       return Vertex({
         position: cameras.toClip(world),
@@ -192,7 +203,6 @@ export function createSculpture(
   });
 
   /** An ink line round each stone: the same stone, swollen, seen from inside. */
-  const Line = d.struct({ position: d.vec4f });
   const outline = passes.drawing({
     label: 'stone outlines',
     Vertex: Line,
@@ -218,7 +228,6 @@ export function createSculpture(
   });
 
   /** The stones as the sun sees them, marking the one in hand. */
-  const Cast = d.struct({ position: d.vec4f, held: d.f32 });
   const casting = passes.drawing({
     label: 'casting stones',
     Vertex: Cast,
@@ -323,7 +332,7 @@ export function createSculpture(
         const o = [0, 1, 2].map((k) => stone.drawn[k]! - ray.origin[k]!);
         const along = o.reduce((sum, value, k) => sum + value * ray.direction[k]!, 0);
         const off = Math.sqrt(Math.max(o.reduce((sum, v) => sum + v * v, 0) - along * along, 0));
-        if (off < stone.radius * stone.size * 0.8 + SLACK && along < nearest) {
+        if (off < stone.radius * stone.size * 0.8 + SLACK && along > 0 && along < nearest) {
           best = i;
           nearest = along;
         }
@@ -332,7 +341,7 @@ export function createSculpture(
     },
 
     /** The middle of the stone in hand, or on its way back from it. */
-    inHand: () => stones.find(({ taken }) => taken)?.drawn,
+    inHand: () => (held === undefined ? stones.find(({ taken }) => taken) : stones[held])?.drawn,
 
     /** Takes a stone in hand, or lets go of it. */
     hold(stone: number | undefined) {
@@ -389,16 +398,22 @@ export function createSculpture(
         if (held !== i) stone.size += (slide - stone.size) * clock.ease(dt, 30);
         const row = i * FLOATS;
         for (let k = 0; k < 3; k++) {
-          const straight = stone.from[k]! + (stone.to[k]! - stone.from[k]!) * way;
-          stone.center[k] = straight + stone.axis[k]! * lift;
+          const path = stone.from[k]! + (stone.to[k]! - stone.from[k]!) * way;
+          stone.center[k] = path + stone.axis[k]! * lift;
           stone.drawn[k] = sun[k]! + (stone.center[k]! - sun[k]!) * stone.size;
           pulled[k] = wanted[k]! - stone.drawn[k]!;
         }
         stone.pull.step(held === i ? pulled : rest, dt);
-        stone.taken = held === i || (stone.taken && Math.hypot(...stone.pull.value) > BACK);
+        stone.taken =
+          held === i ||
+          (stone.taken &&
+            Math.hypot(...stone.pull.value) + Math.hypot(...stone.pull.velocity) * 0.06 > BACK);
+        for (let k = 0; k < 3; k++) straight[k] = stone.drawn[k]! - sun[k]!;
+        vec3n.normalize(straight, straight);
         for (let k = 0; k < 3; k++) {
           stone.drawn[k]! += stone.pull.value[k]!;
           rows[row + k] = stone.drawn[k]!;
+          bent[k] = stone.drawn[k]! - sun[k]!;
         }
         rows[row + 3] = stone.size;
         if (isRound(stone)) {
@@ -406,6 +421,11 @@ export function createSculpture(
         } else {
           const spin = flies ? (1 - way) * stone.turns * Math.PI * 2 : 0;
           quatn.fromAxisAngle(stone.axis, spin, turn);
+        }
+        // A stone in hand faces the sun as it did in its place, so its shadow keeps its shape
+        if (stone.taken) {
+          vec3n.normalize(bent, bent);
+          quatn.multiply(quatn.rotationTo(straight, bent, bend), turn, turn);
         }
         rows.set(turn, row + 4);
         rows[row + 8] = shape;

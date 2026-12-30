@@ -1,8 +1,11 @@
+import { recordingRoot } from '@typegpu/kit/testing';
 import { expect, it } from 'vitest';
 import { PIECES, piecesOf, STONES, type Piece, type Point } from '../src/shadow-clock/digits.ts';
-import { reachOf } from '../src/shadow-clock/arrange.ts';
+import { arrange, reachOf } from '../src/shadow-clock/arrange.ts';
 import { LAYOUTS, YAW } from '../src/shadow-clock/layout.ts';
+import { createLight, Look } from '../src/shadow-clock/light.ts';
 import { createScene } from '../src/shadow-clock/scene.ts';
+import { createSculpture } from '../src/shadow-clock/sculpture.ts';
 import { carve, CORNERS, randomFrom, RING, type Vec3 } from '../src/shadow-clock/stones.ts';
 import { building } from './utils/examples.ts';
 
@@ -71,10 +74,10 @@ it.each(['wide', 'tall'] as const)(
   },
 );
 
-const build = building('shadow-clock', createScene, { options: { start: '09:41:05' } });
+const open = building('shadow-clock', createScene, { options: { start: '09:41:05' } });
 
 it('goes on with its round after a hand, and keeps the turn the hand gave the view', async () => {
-  const { scene, end, run, warmUp } = await build();
+  const { scene, end, run, warmUp } = await open();
   await warmUp();
   await run(2);
   const { goal } = scene.view;
@@ -97,4 +100,53 @@ it('goes on with its round after a hand, and keeps the turn the hand gave the vi
   await run(500);
   expect(scene.settings.readouts?.time()).toBe('09:42');
   end();
+});
+
+it('takes the stone under a ray, turns it to the sun, and lets it spring back', () => {
+  const { root } = recordingRoot();
+  const look = root.createUniform(Look);
+  const { face, home } = LAYOUTS.wide;
+  const landed: number[] = [];
+  const sculpture = createSculpture(root, look, createLight(root, look).print, (stone) =>
+    landed.push(stone),
+  );
+  const pieces = piecesOf(9, 41, face);
+  const build = (move: 'now' | 'fly') =>
+    sculpture.build(pieces, arrange(pieces, LAYOUTS.wide, 'burst', -0.5, false), {
+      home,
+      across: [face.center[0], 3],
+      seed: 1,
+      move,
+    });
+  const run = (seconds: number) => {
+    for (let t = 0; t < seconds; t += 0.02) sculpture.update(0.02, 0.5, 0);
+  };
+  build('now');
+  run(0.1);
+
+  const stone = sculpture.first();
+  const place = [...sculpture.placeOf(stone)];
+  const [x, y, z] = place as [number, number, number];
+  // From just before the stone, so no other is nearer
+  expect(sculpture.pick({ origin: [x, y, z + 0.1], direction: [0, 0, -1] })).toBe(stone);
+  expect(sculpture.inHand()).toBeUndefined();
+
+  sculpture.hold(stone);
+  sculpture.pull(x - 0.4, y + 0.2, z);
+  run(1.5);
+  expect(sculpture.inHand()![0]).toBeCloseTo(x - 0.4, 2);
+  expect(sculpture.inHand()![1]).toBeCloseTo(y + 0.2, 2);
+
+  sculpture.hold(undefined);
+  run(0.06);
+  expect(sculpture.inHand(), 'it stays marked on its way back').toBeDefined();
+  run(2);
+  expect(sculpture.inHand()).toBeUndefined();
+  sculpture.placeOf(stone).forEach((value, k) => expect(value).toBeCloseTo(place[k]!, 2));
+
+  expect(landed).toEqual([]);
+  build('fly');
+  run(1.5);
+  expect(landed, 'each stone lands once').toHaveLength(STONES);
+  root.destroy();
 });

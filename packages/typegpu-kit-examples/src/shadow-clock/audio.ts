@@ -47,6 +47,8 @@ export function createAudio() {
     const panner = context.createStereoPanner();
     panner.pan.value = Math.min(Math.max(pan, -1), 1) * 0.7;
     panner.connect(out);
+    const longest = Math.max(...partials.map(([, , fade]) => fade));
+    setTimeout(() => panner.disconnect(), (at - context.currentTime + longest * 2.4) * 1000 + 100);
     for (const [ratio, level, fade] of partials) {
       const tone = context.createOscillator();
       const gain = context.createGain();
