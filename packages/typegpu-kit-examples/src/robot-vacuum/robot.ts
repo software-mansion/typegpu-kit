@@ -53,6 +53,12 @@ interface Stop {
   readonly pin?: boolean;
 }
 
+/** The side of a room nearest to `p`, in the room's coordinates. */
+const nearestSide = (p: Vec) => {
+  const turn = Math.round((Math.atan2(p[1], p[0]) - sideAngle(0)) / (Math.PI / 3));
+  return ((turn % SIDES) + SIDES) % SIDES;
+};
+
 export function createRobot(random: () => number) {
   let room = home();
   let at = polar(LAP, sideAngle(3));
@@ -99,11 +105,6 @@ export function createRobot(random: () => number) {
     const to = open[Math.floor(random() * open.length)] ?? (last.side + 3) % SIDES;
     lap(to, !clean.has(hash(last.name)));
     cross(to);
-  };
-
-  const nearestSide = (p: Vec) => {
-    const turn = Math.round((Math.atan2(p[1], p[0]) - sideAngle(0)) / (Math.PI / 3));
-    return ((turn % SIDES) + SIDES) % SIDES;
   };
 
   return {
