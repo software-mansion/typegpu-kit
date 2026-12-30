@@ -118,7 +118,9 @@ export function createAudio() {
       gain.setTargetAtTime(level * level * 0.16, now, 0.05);
       // Falls silent by itself when no frame follows
       gain.setTargetAtTime(0, now + 0.15, 0.08);
-      rustle.filter.frequency.setTargetAtTime(1400 + level * 2600, context.currentTime, 0.08);
+      const { frequency } = rustle.filter;
+      frequency.cancelScheduledValues(now);
+      frequency.setTargetAtTime(1400 + level * 2600, now, 0.08);
     },
     volume(value: number) {
       volume = value;

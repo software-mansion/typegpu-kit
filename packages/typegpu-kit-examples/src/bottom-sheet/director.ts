@@ -1,7 +1,7 @@
 // What happens while nobody touches: a finger pulls the sheet too far, and the ghost gets its
 // moment. A clock runs through cues, each played once
 
-import { HOME, type Ghost } from './ghost.ts';
+import { HOME, type Ghost, type Mode } from './ghost.ts';
 import { FACE, RAIL, type Vec3 } from './layout.ts';
 
 /** The finger's way: seconds, then across and up, eased between. */
@@ -13,12 +13,11 @@ const PATH: readonly Key[] = [
   [0.4, 0, HANDLE],
   [0.55, 0, HANDLE],
   // Up to where a sheet should stop, and a moment there
-  [1.1, 0, 3.6],
-  [1.45, 0, 3.52],
-  [1.9, 0, 4.4],
-  [1.98, 0.1, 4.4],
+  [1.05, 0, 3.27],
+  [1.4, 0, 3.2],
+  [1.85, 0, 3.9],
   // Startled off its face, to one side
-  [2.25, 2.1, 4.3],
+  [2.12, 2.1, 4.3],
   [3.1, 2.25, 4.5],
   [3.6, 3.2, 3.6],
   [8.5, 3.4, 1.6],
@@ -33,18 +32,24 @@ const SHOWN = [
   [0, 3.1],
   [8.6, 14],
 ] as const;
-/** When it takes the handle, and lets go. */
+/** When it takes the handle, and about when the ghost throws it off. */
 const TAKES = 0.45;
-const LIFTS = 1.96;
+const LIFTS = 1.8;
+/** When it lets go over the house, and opens an eye again. */
+const NAPS = 7.1;
+const STIRS = 8.9;
 const LENGTH = 13.2;
-/** Where the story picks up when the reader lets go of a ghost that is out and about. */
-const ABOUT = 5.4;
+/** Where the story picks up after the reader: the finger comes back to the handle of a sheet, a
+ * ghost that is about goes on to the house, and one that naps there stirs. */
+const RESUMES: Record<Mode, number> = { sheet: 12.45, out: 5.4, draped: STIRS - 0.05, off: 12.45 };
 /** Seconds without a touch before the story goes on. */
 const PATIENCE = 3;
 
 /** How near the head a pointer must stay to be noticed, and the seconds the ghost bears it. */
 const NOTICED = 1.5;
 const BEARS = 0.8;
+/** Seconds it cheers when tapped. */
+const CHEERS = 1.2;
 
 const clamp = (t: number) => Math.min(Math.max(t, 0), 1);
 const smooth = (t: number) => t * t * (3 - 2 * t);
@@ -79,7 +84,6 @@ export function createDirector({ ghost, press, guests }: Hands) {
         holding = true;
       },
     ],
-    [LIFTS, letGo],
     [2.45, () => ghost.feel({ gaze: [0, -1] })],
     [2.9, () => ghost.feel({ gaze: [1, 0.1] })],
     [3.4, () => ghost.feel({ gaze: [0, 0], smile: 1, glee: 0.4 })],
@@ -88,20 +92,12 @@ export function createDirector({ ghost, press, guests }: Hands) {
       3.9,
       () => {
         ghost.feel({ left: 0.45, right: 0.7, smile: 1, glee: 0.5 });
-        ghost.shrink(-1.05, 0.22);
+        ghost.shrink(-0.7, 0.2);
         ghost.raise(0, 0.75);
       },
     ],
     // Then it cannot help itself
-    [
-      4.6,
-      () => {
-        ghost.feel({ smile: 1.2, glee: 1 });
-        ghost.shrink(0, 0);
-        ghost.raise(1);
-        ghost.jump(0.55);
-      },
-    ],
+    [4.6, () => ghost.cheer(0.55)],
     [
       5.6,
       () => {
@@ -111,29 +107,27 @@ export function createDirector({ ghost, press, guests }: Hands) {
       },
     ],
     [6.3, () => ghost.feel({ smile: 1, glee: 0.6 })],
-    [7.1, () => ghost.nap()],
+    [NAPS, () => ghost.nap()],
     [7.3, () => ghost.feel({ left: 0, right: 0, smile: 0.7 })],
     [7.8, () => guests(3)],
-    [8.9, () => ghost.feel({ left: 0, right: 1, gaze: [-0.6, 0], smile: 0.4 })],
+    [STIRS, () => ghost.feel({ left: 0, right: 1, gaze: [-0.6, 0], smile: 0.4 })],
     [
       9.4,
       () => {
         ghost.feel({ gaze: [-1, 0.2], gasp: 1 });
-        ghost.raise(1);
         ghost.wake();
-        ghost.go(0.9);
       },
     ],
     [
-      10.05,
+      10.35,
       () => {
         ghost.flee();
         ghost.blank();
       },
     ],
-    [10.3, () => guests(2)],
+    [10.6, () => guests(2)],
     [
-      11.4,
+      11.55,
       () => {
         ghost.feel({ left: 0, right: 1, gaze: [0, 0.6] });
         ghost.peek(0.62);
@@ -166,20 +160,24 @@ export function createDirector({ ghost, press, guests }: Hands) {
   let watching: Vec3 | undefined;
   let near = 0;
   let hiding = 0;
+  /** Seconds left of a cheer that answers a tap. */
+  let cheering = 0;
 
   /** The ghost's own manners while the reader is about. */
   const behave = (dt: number, touching: boolean) => {
+    if (ghost.mode !== 'draped') guests(2);
+    if (cheering > 0) {
+      cheering -= dt;
+      if (cheering <= 0) ghost.raise(0);
+      else if (ghost.mode === 'out') return;
+    }
     if (touching) {
       hiding = 0;
       near = 0;
-      if (ghost.mode === 'out') {
-        ghost.feel({ gaze: [0, 0.4], gasp: 0.55 });
-        guests(3);
-      } else guests(2);
+      if (ghost.mode === 'out') ghost.feel({ gaze: [0, 0.4], gasp: 0.55 });
       return;
     }
     if (ghost.mode === 'sheet') {
-      guests(2);
       if (!ghost.settled) return;
       hiding += dt;
       const close = watching && Math.abs(watching[0]) < 3.6 && watching[1] < 3.9;
@@ -213,13 +211,21 @@ export function createDirector({ ghost, press, guests }: Hands) {
 
   return {
     puck,
+    /** Seconds since the reader last touched anything. */
+    get alone() {
+      return idle;
+    },
     /** Whether the story runs, and not the reader. */
     get running() {
       return idle >= PATIENCE && told;
     },
     /** Stops the story for a touch. */
     interrupt() {
-      if (idle >= PATIENCE && told) letGo();
+      if (idle >= PATIENCE && told) {
+        letGo();
+        ghost.raise(0);
+        ghost.shrink(0, 0);
+      }
       idle = 0;
       puck.shown = 0;
     },
@@ -228,13 +234,13 @@ export function createDirector({ ghost, press, guests }: Hands) {
       watching = at;
       if (at && ghost.mode !== 'off' && ghost.covers(at)) this.interrupt();
     },
-    /** Answers a tap: a hop and a turn from the ghost, or a look over the fold. */
+    /** Answers a tap: a ghost cheers, and one that naps wakes. */
     tap([x, y]: Vec3) {
       const [hx, hy] = ghost.head;
       if (ghost.mode === 'draped') ghost.wake();
       else if (ghost.mode === 'out' && Math.hypot(x - hx, y - hy) < 2.4) {
-        ghost.jump(0.9);
-        ghost.twirl(1);
+        ghost.cheer(0.9);
+        cheering = CHEERS;
         near = 0;
       }
     },
@@ -249,19 +255,21 @@ export function createDirector({ ghost, press, guests }: Hands) {
         return;
       }
       if (resuming) {
-        // The finger comes back to the handle, or the ghost goes on to the house
         resuming = false;
         ghost.blank();
         ghost.peek(0);
-        if (ghost.mode === 'sheet') seek(12.45);
-        else seek(ABOUT);
+        seek(RESUMES[ghost.mode]);
       }
       time += dt;
+      // It naps only once it is there, however long the way
+      const late = next < cues.length && cues[next][0] === NAPS && !ghost.arrived;
+      if (late && ghost.mode === 'out') time = Math.min(time, NAPS - 1e-3);
       if (time >= LENGTH) seek(0);
       const at = along(time);
       // Out of the sheet's reach it follows the ghost, which floats higher in a tall picture
       const aloft = smooth(clamp((time - LIFTS) * 2)) * (1 - smooth(clamp((time - 10.3) / 1.4)));
       at[1] += (ghost.home - HOME) * aloft;
+      if (holding && ghost.mode !== 'sheet') letGo();
       if (holding) ghost.drag(at);
       while (next < cues.length && cues[next][0] <= time) cues[next++][1]();
       puck.at = at;

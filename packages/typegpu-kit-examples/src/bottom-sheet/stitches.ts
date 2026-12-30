@@ -48,7 +48,7 @@ export function createEmbroidery(root: TgpuRoot, font: Font) {
   return {
     thread: page.thread,
     /** Draws the letters once. */
-    show(frame: Frame) {
+    record(frame: Frame) {
       if (!sewn) paint.record(frame);
       sewn = true;
     },
@@ -103,7 +103,7 @@ export function createPage(root: TgpuRoot, font: Font, tallest: number) {
   return {
     ink: page.ink,
     /** Draws the page when the number of guests changed. */
-    show(frame: Frame, guests: number) {
+    record(frame: Frame, guests: number) {
       if (guests === shown) return;
       shown = guests;
       words.write(LINES.length, `Sleeps ${guests}`, {

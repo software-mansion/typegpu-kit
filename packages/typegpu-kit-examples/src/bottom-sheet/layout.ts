@@ -56,7 +56,7 @@ export const FACE = { mouth: -0.36, eyes: 0.24, apart: 0.37, crown: 1.36 };
 export const HEAD = 0.92;
 
 /** Heights of the fold: at rest, and where a bottom sheet should stop. */
-export const RAIL = { rest: 2.5, stop: 3.9, z: 2.35 };
+export const RAIL = { rest: 2.5, stop: 3.55, z: 2.35 };
 
 /** The lines embroidered on the front, by material height. */
 export const MENU = [

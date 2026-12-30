@@ -1,4 +1,4 @@
-// The finger of the story: a soft disc over everything, as screen recordings show touches
+// The finger of the story: a ring over everything, as screen recordings show touches
 
 import { cameras, passes, pipelines } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
@@ -36,7 +36,7 @@ export function createPuck(root: TgpuRoot) {
       const disc = std.saturate((1 - r) / soft + 0.5);
       const ring = disc * std.smoothstep(0.86 - soft, 0.88, r);
       const shade = std.exp(-((std.max(r - 0.9, 0) * 5) ** 2)) * 0.22 * (1 - disc);
-      const alpha = std.max(disc * std.mix(0.3, 0.5, puck.$.pressed), ring * 0.95);
+      const alpha = std.max(disc * std.mix(0.1, 0.22, puck.$.pressed), ring * 0.95);
       const all = (alpha + shade) * puck.$.shown;
       return d.vec4f(d.vec3f(1, 0.98, 0.96) * alpha * puck.$.shown, all);
     },
@@ -45,7 +45,7 @@ export function createPuck(root: TgpuRoot) {
   });
   return {
     drawing,
-    show(at: Vec3, shown: number, pressed: number) {
+    write(at: Vec3, shown: number, pressed: number) {
       puck.write({ at, shown, pressed });
     },
   };

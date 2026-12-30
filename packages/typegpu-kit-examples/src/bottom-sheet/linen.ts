@@ -5,7 +5,7 @@ import { images, passes, shading } from '@typegpu/kit';
 import * as cameras from '@typegpu/kit/cameras';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import type { Cloth } from './cloth.ts';
-import type { Look } from './ghost.ts';
+import type { Look } from './face.ts';
 import { DRAWN, FACE, HIGH, HOUSE, PAINT, SHEET, SIDE } from './layout.ts';
 import { PATCH, type createEmbroidery } from './stitches.ts';
 
@@ -23,7 +23,7 @@ const INDICES = (QUADS * 2 + RIM) * 6;
 const EYE = d.vec2f(0.125, 0.185);
 const HANDLE = d.vec2f(0.4, 0.062);
 /** Lamplight through cotton. */
-const LAMP = d.vec3f(1.15, 0.62, 0.14);
+const LAMP = d.vec3f(1.2, 0.52, 0.07);
 /** Threads of the weave, and of the satin stitch, per unit. */
 const WEAVE = 30;
 const SATIN = 34;
@@ -37,8 +37,8 @@ export const Face = d.struct({
   gasp: d.f32,
   /** How full the body is, which keeps light from inside the sheet. */
   full: d.f32,
-  /** How brightly the house's windows shine through. */
-  lamps: d.f32,
+  /** How brightly each of the house's windows shines through. */
+  lamps: d.vec2f,
 });
 
 const materialOf = (index: number) => {
@@ -231,11 +231,16 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
     // The house's lit windows show through what lies over them
     const house = d.vec3f(HOUSE.x, cloth.place.$.ground + HOUSE.pane.y, HOUSE.z + HOUSE.walls[1]);
     const pane = vertex.world - house;
-    const beside = std.abs(d.vec2f(std.abs(pane.x) - HOUSE.pane.x, pane.y)) - d.vec2f(0.15, 0.18);
+    const spot = std.abs(d.vec2f(std.abs(pane.x) - HOUSE.pane.x, pane.y));
+    const beside = std.length(std.max(spot - d.vec2f(0.17, 0.2), d.vec2f()));
+    const bars = std.smoothstep(0.018, 0.036, std.min(spot.x, spot.y));
+    const glow =
+      std.smoothstep(0.045, 0, beside) * std.mix(0.45, 1, bars) +
+      std.smoothstep(0.32, 0.02, beside) * 0.22;
     const lamp =
-      std.smoothstep(0.17, 0, std.length(std.max(beside, d.vec2f()))) *
-      std.smoothstep(0.9, 0.35, pane.z) *
-      face.$.lamps;
+      std.min(glow, 1) *
+      std.smoothstep(1.1, 0.75, pane.z) *
+      std.select(face.$.lamps.x, face.$.lamps.y, pane.x > 0);
     // Light that bounces between folds keeps their depths warm
     const bounce = std.mix(d.vec3f(1.0, 0.86, 0.8), d.vec3f(1), crease);
     light += sky * bounce * (std.mix(0.24, 1, crease) + rim * 0.5 * crease);
@@ -246,7 +251,7 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
     const linen = std.mix(
       color * light * std.mix(d.vec3f(1), shade, inside),
       LAMP * std.mix(0.7, 1.1, crease * wrapped),
-      std.saturate(lamp * (0.75 - thread * 0.4)),
+      std.saturate(lamp * (0.9 - thread * 0.5)),
     );
     // Past the holes it is too dark to see, bar a little light on the far side of the head
     const dark = PAINT.ink * (0.12 + 0.5 * std.saturate(-cut(m) * 2) * std.saturate(n.y));
@@ -282,7 +287,7 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
   return {
     drawing,
     /** Shows a face, under a body `full` from 0 to 1, and windows as bright as `lamps`. */
-    show(look: Look, full: number, lamps: number) {
+    write(look: Look, full: number, lamps: [number, number]) {
       face.write({
         open: [look.left, look.right],
         gaze: look.gaze,

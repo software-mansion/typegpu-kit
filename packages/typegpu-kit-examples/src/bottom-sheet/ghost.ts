@@ -2,8 +2,10 @@
 // the CPU in the sheet's own fixed steps and gives the cloth a pose for each
 
 import { clock } from '@typegpu/kit';
+import { conesOf, type Body } from './body.ts';
 import { STEP, type PoseInput } from './cloth.ts';
 import type { Sound } from './audio.ts';
+import { createFace } from './face.ts';
 import { HEAD, HOUSE, RAIL, SIDE, type Stage, type Vec3 } from './layout.ts';
 
 /** How far past its stop the sheet stretches before something under it stands up. */
@@ -14,6 +16,13 @@ const COMES_OFF = 2.1;
 export const HOME = 4.75;
 /** The body's grip on the sheet: the share of the depth it pushes that slides back. */
 const GRIP = 0.6;
+/** How fast a falling sheet finds its fold again, per second, and the seconds before it does. */
+const GATHERS = 1.7;
+const LINGERS = 0.38;
+/** How far the body swells as it bursts up, and the seconds until it is its own size. */
+const SWELLS = { by: 0.3, until: 0.55 };
+/** Breaths a second as it sleeps, and its size at the least and the most. */
+const SLEEPS = { rate: 0.45, least: 0.26, most: 0.42 };
 /** The width of the hung sheet as a share of the cloth's. */
 const HUNG = 0.965;
 
@@ -25,22 +34,13 @@ const HUNG = 0.965;
  */
 export type Mode = 'sheet' | 'out' | 'draped' | 'off';
 
-/** How the embroidered face looks. Eyes run from 0, shut, to 1. */
-export interface Look {
-  left: number;
-  right: number;
-  /** How far the lower lids rise, from 0 to 1, as in a grin. */
-  glee: number;
-  /** Which way the eyes look, each axis from -1 to 1. */
-  gaze: [number, number];
-  /** The handle's bend into a smile, below 0 for a frown, and how far it rounds into an o. */
-  smile: number;
-  gasp: number;
-}
-
-const PLAIN: Look = { left: 0, right: 0, glee: 0, gaze: [0, 0], smile: 0, gasp: 0 };
-/** Awake, it smiles just enough to keep its mouth level over the curve of its head. */
-const AWAKE: Look = { ...PLAIN, left: 1, right: 1, smile: 0.35 };
+/** How firmly the back of the sheet is tucked in for the fold's strength, or -1 over the roof. */
+const TUCK: Record<Mode, (strength: number) => number> = {
+  sheet: (strength) => (strength > 0 ? 0.5 + 4.5 * strength : 0),
+  out: () => 0,
+  draped: () => -1,
+  off: () => 0,
+};
 /** How far it turns its body to look aside, in radians. */
 const TURNS = 0.5;
 
@@ -65,10 +65,11 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
   /** How full the body is, which overshoots as it pops up. */
   const breath = clock.spring({ stiffness: 130, damping: 13 });
   let full = 0;
+  /** What is left of the burst it comes up with, from 1. */
+  let burst = 0;
   let crown = 0;
-  /** Turns about the upright axis, in radians, and those still to make. */
+  /** Its turn about the upright axis, in radians, and that of the last step. */
   let yaw = 0;
-  let turns = 0;
   let spin = 0;
   /** How far each arm is lifted, left and right, and will be. */
   const arms = [0, 0];
@@ -77,8 +78,7 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
   const shy = { turn: 0, lean: 0, leaning: 0 };
   let hop = 0;
 
-  const look: Look = { ...PLAIN, gaze: [0, 0] };
-  let wanted: Look = PLAIN;
+  const face = createFace();
 
   /** The finger on the cloth, where on the body or the fold it took hold, and its pull. */
   const finger = { down: false, at: [0, 0, 0] as Vec3, grip: [0, 0, 0] as Vec3, strength: 0 };
@@ -96,7 +96,8 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     rail.y = Math.max(head[1] + HEAD * 0.6, RAIL.rest);
     rail.z = head[2];
     rail.speed = 0;
-    rail.strength = 0;
+    // For a moment it only falls, still in the shape it had
+    rail.strength = -LINGERS * GATHERS;
     rail.row = 1.1;
     rail.rowGoal = 0;
     rail.lag = 0;
@@ -114,17 +115,17 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     head[1] = rail.y - 0.35;
     head[2] = rail.z;
     drift.velocity.fill(0);
-    drift.velocity[1] = 5;
+    drift.velocity[1] = 3.5;
     breath.value = 0.05;
     breath.velocity = 0;
+    burst = 1;
     full = 1;
     yaw = 0;
-    turns = 0;
     goal[0] = 0;
     goal[1] = home();
     calling = false;
     goal[2] = RAIL.z;
-    wanted = AWAKE;
+    face.feel();
     play('pop');
     enter('out');
     if (finger.down) {
@@ -141,7 +142,7 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
 
   const hang = (dt: number) => {
     // It falls until the fold's strength catches it, then settles with a small bounce
-    rail.strength = Math.min(1, rail.strength + dt * 1.7);
+    rail.strength = Math.min(1, rail.strength + dt * GATHERS);
     rail.row = mix(rail.row, rail.rowGoal, clock.ease(dt, 7));
     let target: number = RAIL.rest;
     let past = 0;
@@ -186,19 +187,15 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
       if (since > 0.5 && ahead > COMES_OFF) {
         full = 0;
         crown = 0;
-        wanted = PLAIN;
+        face.blank();
         play('eep');
         return enter('off');
       }
     }
     drift.step(to, dt);
     hop *= Math.exp(-5 * dt);
-    let turning = Math.sign(turns) * Math.min(Math.abs(turns), dt * (1.6 + Math.abs(turns)));
-    turns -= turning;
-    if (turns === 0) {
-      const off = wanted.gaze[0] * TURNS + shy.turn - yaw;
-      turning += (off - Math.PI * 2 * Math.round(off / (Math.PI * 2))) * clock.ease(dt, 5);
-    }
+    const off = face.gaze[0] * TURNS + shy.turn - yaw;
+    const turning = off * clock.ease(dt, 5);
     spin = turning;
     yaw += turning;
   };
@@ -209,13 +206,14 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     if (mode === 'sheet') hang(dt);
     if (mode === 'out') hover(dt);
     if (mode === 'draped') {
-      // Breathes out slowly, over wherever the house is now
-      full = Math.max(0, full - dt * 2.2);
+      // Breathes out, then in and out in its sleep, under the front of the roof
+      const air = 0.5 + 0.5 * Math.sin(since * SLEEPS.rate * Math.PI * 2);
+      full = Math.max(mix(SLEEPS.least, SLEEPS.most, air), full - dt * 2.2);
       const [x, y, z] = roofTop();
       Object.assign(rail, { x, y: y + 0.05, z });
       goal[0] = x;
-      goal[1] = y - 0.15;
-      goal[2] = z;
+      goal[1] = stageNow().ground + 1.2;
+      goal[2] = z + 0.6;
       crown = Math.max(0, crown - dt * 2.5);
       // The ridge holds the sheet by its middle, so that the face stays on the front
       rail.strength = Math.min(0.4, rail.strength + dt);
@@ -228,16 +226,11 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     }
 
     breath.step(full, dt);
+    burst = Math.max(0, burst - dt / SWELLS.until);
     for (let k = 0; k < 2; k++) arms[k] = mix(arms[k], armsGoal[k], clock.ease(dt, 8));
     shy.leaning = mix(shy.leaning, shy.lean, clock.ease(dt, 6));
     finger.strength = mix(finger.strength, finger.down ? 1 : 0, clock.ease(dt, 30));
-    const quick = clock.ease(dt, 14);
-    look.left = mix(look.left, wanted.left, quick);
-    look.right = mix(look.right, wanted.right, quick);
-    look.glee = mix(look.glee, wanted.glee, quick);
-    look.smile = mix(look.smile, wanted.smile, quick);
-    look.gasp = mix(look.gasp, wanted.gasp, quick);
-    for (let k = 0; k < 2; k++) look.gaze[k] = mix(look.gaze[k], wanted.gaze[k], quick);
+    face.step(dt);
   };
 
   /** The body and the holds on the sheet now, as the cloth reads them. */
@@ -245,44 +238,23 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     const size = Math.max(breath.value, 0);
     const [vx, , vz] = drift.velocity;
     const [x, y, z] = head;
-    // It leans into where it goes, and its lower body trails
-    const tilt = clamp(vx * 0.05, -0.35, 0.35) + shy.leaning;
-    const pitch = clamp(vz * 0.05, -0.3, 0.3);
-    const down: Vec3 = [-tilt, -1, -pitch];
-    const along = (far: number, side = 0, front = 0): Vec3 => {
-      const right = side * Math.cos(yaw) + front * Math.sin(yaw);
-      const out = front * Math.cos(yaw) - side * Math.sin(yaw);
-      return [
-        x + (down[0] * far + right) * size,
-        y + down[1] * far * size,
-        z + (down[2] * far + out) * size,
-      ];
-    };
-    const arm = (side: number, lifted: number) => {
-      const wave = Math.sin(time * 9) * 0.12 * lifted;
-      return {
-        a: [...along(0.95, side * 0.55), 0.3 * size],
-        b: [
-          ...along(
-            1.35 - lifted * 1.35 + wave * side,
-            side * (0.8 + lifted * 0.85),
-            0.3 - lifted * 0.1,
-          ),
-          0.24 * size,
-        ],
-      };
+    const body: Body = {
+      head,
+      size,
+      swell: 1 + SWELLS.by * Math.min(burst * 2, 1),
+      // It leans into where it goes, and its lower body trails
+      tilt: clamp(vx * 0.05, -0.35, 0.35) + shy.leaning,
+      pitch: clamp(vz * 0.05, -0.3, 0.3),
+      yaw,
+      arms,
+      wave: Math.sin(time * 9) * 0.12,
     };
     return {
-      cones: [
-        { a: [x, y, z, HEAD * size], b: [...along(0.1), HEAD * size] },
-        { a: [...along(0.6), 0.74 * size], b: [...along(2), 0.92 * size] },
-        arm(-1, arms[0]),
-        arm(1, arms[1]),
-      ],
-      crown: [x + tilt * 0.6, y + HEAD * size + 0.03, z, crown],
+      cones: conesOf(body),
+      crown: [x + body.tilt * 0.6, y + HEAD * size + 0.03, z, crown],
       right: [Math.cos(yaw), 0, -Math.sin(yaw), mode === 'out' ? spin : 0],
-      rail: [rail.x, rail.y, rail.z, rail.strength],
-      fold: [rail.lag, rail.row, mode === 'sheet' ? 0.5 + 4.5 * rail.strength : 0, HUNG],
+      rail: [rail.x, rail.y, rail.z, Math.max(rail.strength, 0)],
+      fold: [rail.lag, rail.row, TUCK[mode](Math.max(rail.strength, 0)), HUNG],
       // A finger holds the cloth over the body, never inside it. A body follows the finger by
       // itself, so the cloth needs only a light pinch, which leaves its face alone
       hold: [
@@ -303,7 +275,7 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
   };
 
   return {
-    look,
+    look: face.look,
     head,
     /** The height it floats at. */
     get home() {
@@ -361,17 +333,15 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     },
 
     rise,
-    /** Goes off to a place, given for its head. */
-    go(x: number) {
-      goal[0] = x;
-      goal[1] = home();
-      goal[2] = RAIL.z;
-      calling = false;
-    },
     /** Goes over the house. */
     visit() {
       goal[0] = HOUSE.x;
       calling = true;
+    },
+    /** Whether it has come over the house, and may nap. */
+    get arrived() {
+      const [x, y, z] = roofTop();
+      return Math.hypot(head[0] - x, head[1] - y, head[2] - z) < 0.45;
     },
     /** Lets go of its shape, so that the sheet falls over the house. */
     nap() {
@@ -384,13 +354,15 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     wake() {
       if (mode !== 'draped') return;
       full = 1;
-      head[1] = roofTop()[1] - 0.1;
+      const [x, y, z] = roofTop();
+      Object.assign(head, [x, y - 0.1, z]);
+      rail.strength = 0;
       drift.velocity.fill(0);
       crown = 0.6;
-      goal[1] = roofTop()[1] + 0.6;
-      goal[2] = RAIL.z;
-      drift.velocity[1] = 6;
-      drift.velocity[2] = 3;
+      goal[0] = x;
+      goal[1] = y + 0.15;
+      goal[2] = z + 0.4;
+      drift.velocity[1] = 3;
       enter('out');
     },
     /** Drops the sheet as if nothing had ever been under it. */
@@ -402,15 +374,14 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     peek(row: number) {
       rail.rowGoal = row;
     },
-    twirl(count = 1) {
+    /** Cheers with both arms up, and hops by `height`. */
+    cheer(height: number) {
       play('hello');
+      hop = height;
+      armsGoal = [1, 1];
       shy.turn = 0;
       shy.lean = 0;
-      turns += Math.PI * 2 * count;
-      drift.velocity[1] += 3.5;
-    },
-    jump(height: number) {
-      hop = height;
+      face.feel({ smile: 1.2, glee: 1 });
     },
     /** Lifts its left and right arm, each from 0 to 1. */
     raise(left: number, right = left) {
@@ -421,13 +392,8 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
       shy.turn = turn;
       shy.lean = lean;
     },
-    /** Sets the face, from a plain one with both eyes open. */
-    feel(change: Partial<Look>) {
-      wanted = { ...AWAKE, ...change };
-    },
-    blank() {
-      wanted = PLAIN;
-    },
+    feel: face.feel,
+    blank: face.blank,
   };
 }
 

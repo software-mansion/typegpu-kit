@@ -59,3 +59,16 @@ export const sceneryAt = (p: d.v3f, place: d.Infer<typeof Scenery>, housed: bool
   );
   return std.min(house, hill * 0.42, phone, p.z - WALL);
 };
+
+/** The way out of what stands still, as a unit vector. */
+export const slopeAt = (p: d.v3f, place: d.Infer<typeof Scenery>, housed: boolean) => {
+  'use gpu';
+  const k = d.vec2f(1, -1);
+  const e = d.f32(0.01);
+  return std.normalize(
+    k.xyy * sceneryAt(p + k.xyy * e, place, housed) +
+      k.yyx * sceneryAt(p + k.yyx * e, place, housed) +
+      k.yxy * sceneryAt(p + k.yxy * e, place, housed) +
+      k.xxx * sceneryAt(p + k.xxx * e, place, housed),
+  );
+};

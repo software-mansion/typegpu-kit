@@ -34,7 +34,12 @@ export interface SceneOptions {
 const TALLEST = 9;
 const FOV = 0.42;
 /** Runs of the most steps that settle the sheet before the first picture. */
-const SETTLES = 28;
+const SETTLES = 18;
+/** Seconds after the last touch for which the story sounds. */
+const LISTENS = 30;
+/** How much of a lamp shows through the sheet by day, and the seconds between two going on. */
+const DIM = 0.12;
+const BETWEEN = 0.45;
 /** A bright morning from the upper left. */
 const LIGHT = {
   sunDirection: [-0.5, 0.72, 0.95] as Vec3,
@@ -123,16 +128,18 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     () => stage,
     (sound) => hear(sound),
   );
-  /** Plays a sound to a reader who is there, not to the story. */
+  /** Plays a sound while the reader is about, and the story for a while after. */
   const hear = (sound: Sound) => {
-    if (!director.running) audio.play(sound);
+    if (director.alone < LISTENS) audio.play(sound);
   };
   let guests = 2;
   /** How far the guest count is swollen, as it counts. */
   const pop = clock.spring({ stiffness: 260, damping: 11 });
 
   /** How brightly the house's windows shine through the sheet, more as a guest settles in. */
-  const lamps = clock.spring({ value: 0.35, stiffness: 9, damping: 6 });
+  const lamps = [0, 1].map(() => clock.spring({ value: DIM, stiffness: 60, damping: 7 }));
+  /** Seconds since the third guest came. */
+  let lit = 0;
 
   /** A finger's ray waiting to take hold of the sheet. */
   let taking: { origin: number[]; direction: number[] } | undefined;
@@ -157,7 +164,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (count === guests) return;
       guests = count;
       pop.velocity = 9;
-      if (count > 2) lamps.value = 1.6;
+      lit = 0;
       hear('count');
     },
   });
@@ -214,7 +221,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       sound: {},
     },
     write(key) {
-      if (key === 'starch') cloth.starch(values.starch);
+      if (key === 'starch') cloth.setStarch(values.starch);
       if (key === 'sound') audio.volume(values.sound ? 0.7 : 0);
     },
   };
@@ -271,17 +278,18 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         cloth.step(compute, between);
       }
       compute.end();
-      audio.move(director.running ? 0 : ghost.quick);
+      audio.move(director.alone < LISTENS ? ghost.quick : 0);
 
-      app.swell(pop.step(0, Math.min(frame.dt, 1 / 30)));
-      linen.show(
-        ghost.look,
-        ghost.full,
-        lamps.step(guests > 2 ? 1 : 0.35, Math.min(frame.dt, 1 / 30)),
-      );
-      puck.show(director.puck.at, director.puck.shown, director.puck.pressed);
-      embroidery.show(frame);
-      page.show(frame, guests);
+      const dt = Math.min(frame.dt, 1 / 30);
+      lit += dt;
+      app.swell(pop.step(0, dt));
+      for (const [k, lamp] of lamps.entries()) {
+        lamp.step(guests > 2 && lit > k * BETWEEN ? 1 : DIM, dt);
+      }
+      linen.write(ghost.look, ghost.full, [lamps[0].value, lamps[1].value]);
+      puck.write(director.puck.at, director.puck.shown, director.puck.pressed);
+      embroidery.record(frame);
+      page.record(frame, guests);
 
       light.shadow.record(frame);
       prepass.record(frame);
