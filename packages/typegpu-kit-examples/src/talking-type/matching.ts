@@ -10,9 +10,9 @@ import {
   type TgpuRoot,
   type TgpuTexture,
 } from 'typegpu';
-import { BLANK, CELL, CELLS, COLUMNS, REACH, REGIONS, ROWS } from './grid.ts';
+import { BLANK, CELL, CELLS, COLUMNS, KEPT, LETTER, REACH, REGIONS, ROWS } from './grid.ts';
 import type { Shape } from './shapes.ts';
-import { Flight, Letter, type Place } from './letters.ts';
+import { Flight, Letter, type Place } from './rows.ts';
 
 const WORKERS = 256;
 /** Pairs of cells each worker weighs in a round, and the rounds of a frame. */
@@ -27,6 +27,8 @@ const TRAVEL = 0.05;
 const FARTHEST = 14;
 /** What a swap has to gain, so that nothing trades places back and forth. */
 const GAIN = 0.35;
+/** How far round the eye there are no letters, in em. */
+const SOCKET = 1.5;
 /** How far to the side of a cell its neighbours' ink is felt, in em. */
 const BESIDE = 0.34;
 
@@ -69,6 +71,8 @@ export const Rule = d.struct({
   shape: d.f32,
   words: d.f32,
   contrast: d.f32,
+  /** The characters of the phrase that stays together: its first, how many, and its row. */
+  phrase: d.vec3u,
   /** How fast its size is fitted to the letters, per second: 0 while it turns round. */
   fit: d.f32,
   /** Seconds. */
@@ -85,8 +89,10 @@ export interface MatchingOptions {
   /** Letters it can place. */
   readonly capacity: number;
   /** Where a cell is on the page, and the pixels of an em. */
-  readonly placeOf: (cell: number) => d.Infer<typeof Place>;
+  readonly placeOf: (cell: number, aside: number) => d.Infer<typeof Place>;
   readonly em: () => number;
+  /** Where the creature's eye is on the page, or far off it. */
+  readonly gazeAt: () => d.v2f;
 }
 
 /** Ink as the matching sees it: a lit part of the body still counts against bare paper. */
@@ -100,7 +106,7 @@ const weigh = (texel: d.v4f) => {
  * the answer, so it is an assignment: pairs of cells trade what they hold when both are better off.
  */
 export function createMatching(root: TgpuRoot, options: MatchingOptions) {
-  const { shapes, letters, flights, capacity, placeOf, em } = options;
+  const { shapes, letters, flights, capacity, placeOf, gazeAt, em } = options;
   const rule = root.createUniform(Rule);
   const { scale } = options;
   const covered = root.createMutable(d.atomic(d.u32));
@@ -176,6 +182,9 @@ export function createMatching(root: TgpuRoot, options: MatchingOptions) {
       );
       if (std.max(left, right) > cover + 0.05 && past < 0.3) cover *= 0.3;
     }
+    const place = placeOf(gid.x, 0);
+    // Round the eye the body is bare
+    if (std.distance(place.at, gazeAt()) < SOCKET * em()) cover = 0;
     const body = std.max(all.w, 1e-3);
     const off =
       (d.vec2f(d.f32(column), d.f32(row)) + 0.5) * CELL - d.vec2f(COLUMNS, ROWS) * CELL * 0.5;
@@ -187,7 +196,7 @@ export function createMatching(root: TgpuRoot, options: MatchingOptions) {
       hue: all.y / body,
       edge: most - least,
       far: std.length(off) / (ROWS * CELL.y * 0.5),
-      at: placeOf(gid.x).at,
+      at: place.at,
     });
     std.textureStore(covers.$, d.vec2u(column, row), d.vec4f(all.w, 0, 0, 1));
     if (cover > COVERED) std.atomicAdd(covered.$, 1);
@@ -204,23 +213,48 @@ export function createMatching(root: TgpuRoot, options: MatchingOptions) {
   /** Sets the answer into the creature as text, line by line, before shape has a say. */
   const compose = tgpu.computeFn({ workgroupSize: [1] })(() => {
     'use gpu';
-    // The body has room for some of the spaces, spread evenly
+    // The phrase goes on the row nearest to its own that is wide enough, in the middle of it
+    const phrase = rule.$.phrase;
     let room = d.u32(0);
+    let run = d.i32(0);
+    let best = d.f32(-1e6);
+    let start = d.u32(0);
     for (let cell = d.u32(0); cell < CELLS; cell++) {
-      if (cells.$[cell].cover > COVERED) room++;
+      held.$[cell] = BLANK;
+      if (cell % COLUMNS === 0) run = 0;
+      if (cells.$[cell].cover <= COVERED) {
+        run = 0;
+        continue;
+      }
+      room++;
+      run++;
+      const off = std.abs(d.f32(std.intdiv(cell, COLUMNS)) - d.f32(phrase.z));
+      const fits = std.min(d.f32(run - d.i32(phrase.y)), 12) - off * 1.5;
+      if (run >= d.i32(phrase.y) && fits >= best) {
+        best = fits;
+        start = cell - std.intdiv(d.u32(run) + phrase.y, 2) + 1;
+      }
+    }
+    const kept = std.select(d.u32(0), phrase.y, best > -1e5);
+    for (let k = d.u32(0); k < kept; k++) {
+      const letter = order.$[phrase.x + k];
+      held.$[start + k] = letter | KEPT;
+      if (letter !== BLANK) places.$[letter] = start + k;
     }
     const spare = std.max(d.f32(room) - d.f32(rule.$.letters), 0);
     const share = std.min(spare / d.f32(rule.$.length - rule.$.letters + 1), 1);
     let owed = d.f32(0);
     let next = d.u32(0);
     for (let cell = d.u32(0); cell < CELLS; cell++) {
-      held.$[cell] = BLANK;
+      if (next === phrase.x) next += kept;
+      if ((held.$[cell] & KEPT) !== 0) continue;
       if (cells.$[cell].cover > COVERED && next < rule.$.length) {
         if (order.$[next] === BLANK) {
           owed += share;
           if (owed < 1) next++;
           else owed -= 1;
         }
+        if (next === phrase.x) next += kept;
         if (next >= rule.$.length) continue;
         const letter = order.$[next];
         held.$[cell] = letter;
@@ -231,6 +265,7 @@ export function createMatching(root: TgpuRoot, options: MatchingOptions) {
     // The rest wait in the bare cells nearest the middle row, to be traded in
     for (let k = d.u32(0); k < CELLS; k++) {
       while (next < rule.$.length && order.$[next] === BLANK) next++;
+      if (next === phrase.x) next += kept;
       if (next >= rule.$.length) break;
       const out = d.i32((k + 1) >>> 1) * std.select(d.i32(-1), d.i32(1), (k & 1) === 0);
       const cell = d.u32((d.i32(CELLS / 2) + out + CELLS) % CELLS);
@@ -244,7 +279,7 @@ export function createMatching(root: TgpuRoot, options: MatchingOptions) {
   const desk = tgpu.workgroupVar(d.arrayOf(d.atomic(d.u32), CELLS));
   const at = (cell: number) => {
     'use gpu';
-    return std.atomicLoad(desk.$[cell]);
+    return std.atomicLoad(desk.$[cell]) & LETTER;
   };
 
   /** What it costs that `cell` holds `letter` while `other` holds `its`. */
@@ -306,9 +341,10 @@ export function createMatching(root: TgpuRoot, options: MatchingOptions) {
         } else if (other <= cell) {
           continue;
         }
+        const fixed = (std.atomicLoad(desk.$[cell]) | std.atomicLoad(desk.$[other])) & KEPT;
         const mine = at(cell);
         const theirs = at(other);
-        if (mine === theirs) continue;
+        if (mine === theirs || fixed !== 0) continue;
         const now = costOf(mine, cell, other, theirs) + costOf(theirs, other, cell, mine);
         const then = costOf(theirs, cell, other, mine) + costOf(mine, other, cell, theirs);
         if (then + GAIN < now) {
@@ -322,7 +358,7 @@ export function createMatching(root: TgpuRoot, options: MatchingOptions) {
       const cell = id + k * WORKERS;
       if (cell >= CELLS) continue;
       const letter = at(cell);
-      held.$[cell] = letter;
+      held.$[cell] = std.atomicLoad(desk.$[cell]);
       if (letter !== BLANK) places.$[letter] = cell;
     }
   });

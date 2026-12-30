@@ -180,10 +180,10 @@ const whale = (p: d.v3f, stance: d.Infer<typeof Stance>) => {
   const f = d.vec3f(q.x + 1.95, q.y, side);
   const lifted = spin(f.xy, tilt);
   const swept = d.vec3f(lifted.x + side * 0.42 - 0.06, lifted.y, side - 0.36);
-  const flukes = ellipsoid(swept, d.vec3f(0.24, 0.07, 0.46));
+  const flukes = ellipsoid(swept, d.vec3f(0.27, 0.1, 0.5));
   const g = d.vec3f(q.x - 0.38, q.y + 0.34, side - 0.52);
   const paddled = spin(g.yz, 0.75 + std.sin(stance.stroke * 0.5) * 0.3);
-  const fins = ellipsoid(d.vec3f(g.x + paddled.y * 0.5, paddled), d.vec3f(0.2, 0.06, 0.52));
+  const fins = ellipsoid(d.vec3f(g.x + paddled.y * 0.5, paddled), d.vec3f(0.26, 0.09, 0.62));
   const ridge = ellipsoid(q - d.vec3f(-0.72, 0.33, 0), d.vec3f(0.24, 0.16, 0.05));
   const limbs = opSmoothUnion(std.min(flukes, ridge), fins, 0.02);
   const all = opSmoothUnion(body * 0.72, limbs * 0.72, 0.09);
@@ -193,24 +193,15 @@ const whale = (p: d.v3f, stance: d.Infer<typeof Stance>) => {
   const belly = std.smoothstep(0.02, -0.12, mouth);
   const pleats = std.smoothstep(0, 0.8, std.sin(std.atan2(q.z, -q.y) * 17)) * belly;
   const jaw = std.smoothstep(0.05, 0.02, std.abs(mouth)) * std.smoothstep(0.3, 0.42, q.x);
-  const gaze = d.vec2f(q.x - 0.66, q.y - 0.1);
-  const eye = std.smoothstep(0.12, 0.09, std.length(gaze / d.vec2f(1, 1 - stance.beat * 0.8)));
-  const lid = std.smoothstep(0.27, 0.2, std.length(gaze)) * (1 - eye);
   const back = std.smoothstep(-0.1, 0.3, q.y);
-  const marks =
-    pleats * std.smoothstep(-0.7, -0.1, q.x) * 0.85 +
-    jaw +
-    eye * 1.6 -
-    lid * 1.6 -
-    belly * 1.05 +
-    back * 0.85;
+  const marks = pleats * std.smoothstep(-0.7, -0.1, q.x) * 0.85 + jaw - belly * 1.05 + back * 0.85;
   return d.vec3f(all, std.mix(0.2, 0.95, belly * (1 - pleats)), marks);
 };
 
 const hand = (q: d.v3f, stance: d.Infer<typeof Stance>) => {
   'use gpu';
   const palm = sdRoundedBox3d(q - d.vec3f(0, -0.42, 0), d.vec3f(0.47, 0.5, 0.17), 0.16);
-  const wrist = sdCapsule(q, d.vec3f(0, -0.9, -0.02), d.vec3f(0, -1.62, -0.05), 0.29);
+  const wrist = sdCapsule(q, d.vec3f(0, -0.9, -0.02), d.vec3f(0, -1.2, -0.05), 0.29);
   let all = opSmoothUnion(palm, wrist, 0.2);
   for (let i = d.u32(0); i < 4; i++) {
     const n = d.f32(i) - 1.5;
@@ -239,7 +230,7 @@ const hand = (q: d.v3f, stance: d.Infer<typeof Stance>) => {
     std.smoothstep(0.05, 0.02, std.min(heart, life)) *
     std.smoothstep(0.42, 0.36, std.abs(q.x)) *
     std.step(0, q.z);
-  const cuff = std.smoothstep(-1.12, -1.16, q.y);
+  const cuff = std.smoothstep(-1, -1.04, q.y);
   return d.vec3f(all * 0.85, 0.35 + cuff * 0.6, creases * 0.75 + cuff * 0.35);
 };
 
@@ -267,18 +258,15 @@ const dragon = (p: d.v3f, stance: d.Infer<typeof Stance>) => {
   const flat = d.vec3f(h.xy, std.abs(h.z));
   const skull = ellipsoid(h, d.vec3f(0.36, 0.28, 0.27));
   const upper = spin(d.vec2f(h.x - 0.12, h.y - 0.02), -0.12);
-  const snout = ellipsoid(d.vec3f(upper.x - 0.34, upper.y, h.z), d.vec3f(0.42, 0.12, 0.18));
-  const nose = std.length(h - d.vec3f(0.8, 0.13, 0)) - 0.085;
-  const drop = spin(d.vec2f(h.x + 0.04, h.y + 0.16), 0.5 + stance.beat * 0.22);
-  const jaw = ellipsoid(d.vec3f(drop.x - 0.34, drop.y, h.z), d.vec3f(0.4, 0.075, 0.15));
+  const snout = ellipsoid(d.vec3f(upper.x - 0.28, upper.y, h.z), d.vec3f(0.38, 0.15, 0.2));
+  const nose = std.length(h - d.vec3f(0.68, 0.16, 0)) - 0.11;
+  const drop = spin(d.vec2f(h.x + 0.04, h.y + 0.16), 0.66 + stance.beat * 0.24);
+  const jaw = ellipsoid(d.vec3f(drop.x - 0.32, drop.y, h.z), d.vec3f(0.38, 0.095, 0.16));
   const horns = std.min(
-    sdCapsule(flat, d.vec3f(-0.02, 0.2, 0.1), d.vec3f(-0.34, 0.5, 0.18), 0.07),
-    sdCapsule(flat, d.vec3f(-0.34, 0.5, 0.18), d.vec3f(-0.74, 0.54, 0.22), 0.05),
+    sdCapsule(flat, d.vec3f(0, 0.2, 0.08), d.vec3f(-0.24, 0.44, 0.1), 0.09),
+    sdCapsule(flat, d.vec3f(-0.24, 0.44, 0.1), d.vec3f(-0.6, 0.52, 0.12), 0.07),
   );
-  const beard = std.min(
-    sdCapsule(flat, d.vec3f(-0.12, -0.18, 0.12), d.vec3f(-0.4, -0.5, 0.16), 0.06),
-    sdCapsule(flat, d.vec3f(-0.26, 0, 0.18), d.vec3f(-0.66, 0.02, 0.3), 0.07),
-  );
+  const beard = sdCapsule(flat, d.vec3f(-0.08, -0.16, 0.08), d.vec3f(-0.3, -0.5, 0.1), 0.09);
   const face = opSmoothUnion(opSmoothUnion(skull, snout, 0.12), nose, 0.05);
   const head = HEAD * std.min(face, opSmoothUnion(jaw, skull, 0.06));
 
@@ -287,13 +275,21 @@ const dragon = (p: d.v3f, stance: d.Infer<typeof Stance>) => {
   let best = d.vec3f(all, std.mix(0.3, 0.6, belly), scales + spine * crest * 0.5 - belly * 0.5);
   if (tuft < best.x) best = d.vec3f(tuft, 0.95, 0.25);
   if (head * 0.8 < best.x) {
-    const gaze = std.length(d.vec2f(h.x - 0.12, h.y - 0.1));
-    const eye = std.smoothstep(0.085, 0.06, gaze) * 2.6 - std.smoothstep(0.19, 0.15, gaze) * 1.4;
-    best = d.vec3f(head * 0.8, 0.3, eye + std.smoothstep(0.02, -0.03, nose) * 0.5);
+    best = d.vec3f(head * 0.8, 0.3, std.smoothstep(0.02, -0.03, nose) * 0.5);
   }
   const spikes = std.min(horns, beard) * HEAD * 0.8;
   if (spikes < best.x) best = d.vec3f(spikes, 0.95, 0.3);
   return best;
+};
+
+/** Where the eye that faces the reader is in the picture, for the two that have eyes in it. */
+export const eyeAt = (stance: d.Infer<typeof Stance>) => {
+  'use gpu';
+  const side = std.select(d.f32(-1), d.f32(1), std.cos(stance.yaw) > 0);
+  let at = d.vec3f(0.62 + BEHIND, 0.14 + whaleBend(0.62, stance.stroke), 0.5 * side);
+  if (stance.kind === DRAGON) at = d.vec3f(1.2 + 0.1 * HEAD, 0.05 + 0.08 * HEAD, 0.4 * side);
+  const turned = spin(at.xz, -stance.yaw);
+  return d.vec2f(turned.x, spin(d.vec2f(at.y, turned.y), -stance.pitch).x);
 };
 
 /** The creature `stance` names, at `p` in the picture's frame, before its turn. */
@@ -304,6 +300,6 @@ export const creature = (p: d.v3f, stance: d.Infer<typeof Stance>) => {
   const q = d.vec3f(turned.x, nodded.x, turned.y);
   if (stance.kind === JELLYFISH) return jellyfish(q, stance);
   if (stance.kind === WHALE) return whale(q - d.vec3f(BEHIND, 0, 0), stance);
-  if (stance.kind === HAND) return hand(q, stance);
+  if (stance.kind === HAND) return hand(q - d.vec3f(0, 0.14, 0), stance);
   return dragon(q, stance);
 };

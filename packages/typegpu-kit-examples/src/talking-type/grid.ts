@@ -12,6 +12,9 @@ export const CELL = d.vec2f(0.54, 0.78);
 export const HELD = 0.3;
 /** What a cell without a letter holds. */
 export const BLANK = 0xffff;
+/** The bits of a cell that say which letter it holds, and the one that says it keeps it. */
+export const LETTER = 0xffff;
+export const KEPT = 0x10000;
 
 /** The regions a cell is compared with a letter in, from its middle in em with y up. */
 const across = 0.15;

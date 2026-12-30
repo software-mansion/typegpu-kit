@@ -4,13 +4,15 @@ import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createSound } from './audio.ts';
 import { createPage } from './bodies.ts';
-import { ANSWER, BOX, CHIPS, createChat, GO } from './chat.ts';
-import { createLetters, createRows, LETTERS } from './letters.ts';
+import { createChat } from './chat.ts';
+import { createLetters } from './letters.ts';
 import { createMatching } from './matching.ts';
+import { createRows, LETTERS } from './rows.ts';
 import { createShapes } from './shapes.ts';
 import { createSource } from './source.ts';
 import { createStory } from './story.ts';
 import { createSwim, type Lead } from './swim.ts';
+import { ANSWER, BOX, CHIPS, GO } from './things.ts';
 import { TOPICS } from './words.ts';
 
 /** The longest a frame counts for, in seconds. */
@@ -55,6 +57,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     flights: rows.flights.as('readonly'),
     capacity: LETTERS,
     placeOf: rows.placeOf,
+    gazeAt: rows.gazeAt,
     em: () => {
       'use gpu';
       return rows.pose.$.em;
@@ -101,6 +104,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let parting = false;
   let pointer: [number, number] = [0, 0];
   let blow = 0;
+  let size: [number, number] = [1, 1];
   let whole = 1;
   let bumping = false;
 
@@ -129,11 +133,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         if (values.sound) sound.tick();
       } else if (chat.covers(GO, pointer) || chat.covers(BOX, pointer)) {
         story.ask((story.topic + 1) % TOPICS.length);
+      } else if (chat.things[ANSWER]!.tuck > 0 && chat.covers(ANSWER, pointer)) {
+        story.call();
       } else if (story.out && swim.holds(...pointer)) {
         blow = 1;
         if (values.sound) sound.scatter();
-      } else if (chat.covers(ANSWER, pointer)) {
-        story.call();
       }
     },
     drag(x, y, start) {
@@ -177,7 +181,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       now += dt;
       const first = frames === 0;
       const resized = chat.fit(story.asked);
-      if (resized) story.refit(first);
+      if (resized) {
+        story.refit(first);
+        if (!first) swim.refit(size[0], size[1], surface);
+        size = [surface.width, surface.height];
+      }
       const letting = story.update(now);
       const { freed, called, length } = story;
 
@@ -222,6 +230,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         shape: values.shape,
         words: values.words,
         contrast: values.contrast,
+        phrase: d.vec3u(length.phrase[0]!, length.phrase[1]!, length.phrase[2]!),
         fit: swim.turning ? 0 : 3.5,
         dt,
       });

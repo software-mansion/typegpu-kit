@@ -1,12 +1,13 @@
-import { NEVER } from './letters.ts';
-import { ANSWER, BOX, CURSOR, type Chat } from './chat.ts';
+import type { Chat } from './chat.ts';
+import { NEVER } from './rows.ts';
+import { ANSWER, BOX, CURSOR } from './things.ts';
 import { TOPICS } from './words.ts';
 
 /** Seconds: a letter typed, the last letters of the first answer, a whole answer, and the wait on its full stop. */
 const TYPED = 0.026;
 const ENDING = 0.45;
 const ANSWERING = 1.35;
-const BREATH = 0.4;
+const BREATH = 0.62;
 /** How much of the first answer is there as the page opens. */
 const WRITTEN = 0.8;
 /** Seconds the letters are out without a touch, and with one. */
@@ -30,7 +31,7 @@ export function createStory(chat: Chat, opening: number, begin: (topic: number) 
   let born = always;
   /** What to do next, in order. */
   let plan: { at: number; run: () => void }[] = [];
-  let length = { characters: 0, letters: 0 };
+  let length = { characters: 0, letters: 0, phrase: [0, 0, 0] };
   let composed = false;
   /** When the last touch was. */
   let touched = -NEVER;
@@ -76,7 +77,7 @@ export function createStory(chat: Chat, opening: number, begin: (topic: number) 
     const start = now + 0.35;
     const sent = start + question.length * TYPED + 0.28;
     later(now, () => {
-      const { width } = chat.write(question, start, TYPED);
+      const width = chat.write(question, start, TYPED);
       typing = { from: start, long: question.length * TYPED, width };
     });
     later(sent, () => {
@@ -129,7 +130,7 @@ export function createStory(chat: Chat, opening: number, begin: (topic: number) 
     },
     /** Whether the creature is there, or about to be. */
     get near() {
-      return now > freed - 0.9 && now < called + BACK;
+      return now > freed - 0.9 && now < called + 1.3;
     },
     /** Asks question `next` once the answer is back in its bubble. */
     ask(next: number) {
@@ -144,7 +145,11 @@ export function createStory(chat: Chat, opening: number, begin: (topic: number) 
       if (coming === undefined) return;
       // What was being typed was laid out for the old size
       if (asked === coming) chat.hide();
-      else ask(coming);
+      else {
+        const next = waiting;
+        ask(coming);
+        waiting = next;
+      }
     },
 
     /** Moves on to `seconds`. Returns whether the answer lets go in this frame. */

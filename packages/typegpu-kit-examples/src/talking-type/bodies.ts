@@ -12,7 +12,7 @@ import {
 } from 'typegpu';
 import { flatAt, type Stance } from './creatures.ts';
 import { CELL, COLUMNS, ROWS } from './grid.ts';
-import type { Palette, Pose, Tale } from './letters.ts';
+import type { Palette, Pose, Tale } from './rows.ts';
 
 /** Bubbles, chips and the box to write in, each a body the creature can bump. */
 export const BODIES = 12;
@@ -172,8 +172,8 @@ export function createPage(root: TgpuRoot, options: PageOptions) {
     const there = std.smoothstep(0, 0.35, tale.$.present * 1.35 - front);
     // A finger parts it with the letters
     const gap = pose.$.at + turned(local, pose.$.turn) * pose.$.em - tale.$.pointer;
-    const parted = std.smoothstep(130, 60, std.length(gap) / tale.$.unit) * tale.$.touch;
-    return sum * there * tale.$.whole * (1 - 0.85 * parted);
+    const parted = std.smoothstep(170, 90, std.length(gap) / tale.$.unit) * tale.$.touch;
+    return sum * there * tale.$.whole * (1 - 0.95 * parted);
   };
 
   const shadeAt = (vertexIndex: number, drop: d.v2f) => {
