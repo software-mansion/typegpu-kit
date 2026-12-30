@@ -18,12 +18,14 @@ export interface Flight {
 
 /** The flight the face finds on the board. */
 const EX: Flight = {
-  time: '07:35',
+  time: '06:40',
   number: 'EX 001',
   to: 'YOUR EX',
   gate: 'E9',
   status: 'DO NOT BOARD',
 };
+/** What the board says of it once it is found. */
+const FOUND: Flight = { ...EX, to: 'YOUR EX, DO NOT BOARD', status: 'WE MEAN IT' };
 
 const DEPARTURES: readonly Flight[] = [
   {
@@ -50,10 +52,10 @@ const DEPARTURES: readonly Flight[] = [
     status: 'LAST CALL',
     show: FACE,
   },
-  { time: '06:40', number: 'ZZ 001', to: 'BACK TO BED', gate: 'A1', status: 'DELAYED 5 MIN' },
+  EX,
+  { time: '06:55', number: 'ZZ 001', to: 'BACK TO BED', gate: 'A1', status: 'DELAYED 5 MIN' },
   { time: '07:05', number: 'LT 007', to: 'LAST TUESDAY', gate: 'C3', status: 'ALREADY LEFT' },
   { time: '07:20', number: 'MD 075', to: 'MILDLY PARIS', gate: 'D4', status: 'CLOSE ENOUGH' },
-  EX,
   { time: '08:00', number: 'NO 404', to: 'NOWHERE', gate: '--', status: 'NOT FOUND' },
   { time: '08:25', number: 'MO 039', to: 'THE MOON, ONE WAY', gate: 'M1', status: 'BRING A COAT' },
   { time: '08:40', number: 'AT 009', to: 'ATLANTIS', gate: 'H2', status: 'LANDED, SANK' },
@@ -98,6 +100,9 @@ const DEPARTURES: readonly Flight[] = [
   },
   { time: '15:10', number: 'VO 451', to: 'A NICE VOLCANO', gate: 'L7', status: 'SMOKING AREA' },
 ];
+
+/** How many scenes have a flight. */
+export const SCENES = DEPARTURES.filter(({ show }) => show !== undefined).length;
 
 /** Columns of the wide board: where each field starts. */
 const COLUMNS = { time: 6, number: 16, to: 28, status: 53, gate: 76 };
@@ -168,14 +173,15 @@ export function typeset(
     print(NAMES, COLUMNS.status, 'STATE', AMBER);
     print(NAMES, COLUMNS.gate, 'GATE', AMBER);
   }
-  for (const [i, flight] of DEPARTURES.entries()) {
+  for (const [i, listed] of DEPARTURES.entries()) {
+    const flight = found && listed === EX ? FOUND : listed;
     const row = (wide ? FIRST : 2) + i * each;
     if (row + each - 2 > last) break;
     const { show } = flight;
     const gone = show !== undefined && departed.has(show);
     const calling = show !== undefined && show === leaving;
     const status = gone ? 'DEPARTED' : flight.status;
-    const ink = calling || (found && flight === EX) ? AMBER : CREAM;
+    const ink = calling || flight === FOUND ? AMBER : CREAM;
     const state = calling || (show !== undefined && !gone) ? AMBER : CREAM;
     const at = wide ? COLUMNS : NARROW;
     print(row, at.time, flight.time, CREAM, calling);

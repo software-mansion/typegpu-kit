@@ -96,7 +96,7 @@ export function createSound() {
   return {
     /** Whether there is anyone to hear it. */
     get listening() {
-      return on !== undefined && !muted;
+      return on?.context.state === 'running' && !muted;
     },
 
     set muted(value: boolean) {
@@ -118,7 +118,7 @@ export function createSound() {
     /** Plays the falls of the last `seconds`, `pan` from the left, -1, to the right, 1. */
     hear(falls: number, seconds: number, pan: number) {
       if (!on || muted) return;
-      const { context, clacks, dry, level, side } = on;
+      const { context, clacks, level, side } = on;
       const now = context.currentTime;
       const rate = falls / seconds;
       level.gain.setTargetAtTime(Math.min(Math.sqrt(rate / ROAR), 1.2) * 0.9, now, 0.04);
@@ -130,9 +130,7 @@ export function createSound() {
         source.playbackRate.value = 0.8 + Math.random() * 0.45;
         const gain = context.createGain();
         gain.gain.value = (0.05 + 0.16 * Math.random() ** 2) / Math.sqrt(1 + rate / 900);
-        const place = context.createStereoPanner();
-        place.pan.value = Math.max(-1, Math.min(1, pan + (Math.random() - 0.5) * 0.8));
-        source.connect(gain).connect(place).connect(dry);
+        source.connect(gain).connect(side);
         source.start(now + Math.random() * seconds);
       }
     },

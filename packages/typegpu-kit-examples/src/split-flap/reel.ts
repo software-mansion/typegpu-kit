@@ -22,7 +22,7 @@ export const AMBER = 2;
  */
 const CREAMS = ['      ', `.,'-:"_`, '/\\()<>LJ7TVYFP', 'I1COXZS235UA469KDE0?', 'GQRHNB8MW#&%+=*'];
 /** The amber flaps follow one another, so that a cream picture seldom turns through them. */
-const AMBERS = 'ABCDEGHIKLMNOPRSTUWXY./8-#\\';
+const AMBERS = 'ABCDEGHIKLMNOPRSTUWXY.,/8-#\\';
 
 interface Print {
   readonly character: string;

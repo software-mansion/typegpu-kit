@@ -24,13 +24,13 @@ const SLOW = 0.42;
 const FOLLOWS = 2.5;
 
 /**
- * What the face does, by the second: where it looks, and how startled it is. It reads down the
+ * What the face does, by the second: where it looks, and how startled it is. It reads up the
  * destinations, finds its flight, looks again, and looks at the visitor.
  */
 const READING = [
-  { until: 2.9, look: [-1, 0.5], startled: 0 },
-  { until: 3.9, look: [-1, 0.2], startled: 0 },
-  { until: 5.4, look: [-1, -0.1], startled: 0.35 },
+  { until: 2.9, look: [-1, -0.45], startled: 0 },
+  { until: 3.9, look: [-1, 0], startled: 0 },
+  { until: 5.4, look: [-1, 0.4], startled: 0.35 },
   { until: Infinity, look: [0, 0], startled: 1 },
 ] as const;
 /** The step of it in which it finds its flight, and when it blinks. */
@@ -136,7 +136,8 @@ export function createDirector({ board, shows, view, surface, sound }: Parts) {
     const tan = Math.tan(view.goal.fov / 2) * 2;
     const [x, y] = spot(framed);
     const far = Math.max((wide * 1.09) / (tan * aspect), (rows + DROP + SIGN.height + 10.6) / tan);
-    const close = Math.min(CLOSE, wide * 1.02);
+    const narrow = wide < CLOSE * 1.5;
+    const close = narrow ? wide * 1.02 : CLOSE;
     const near = close / (tan * aspect);
     const pulled = back * back * (3 - 2 * back);
     parallax.x += ((pointer.over ? pointer.x - 0.5 : 0) - parallax.x) * Math.min(dt * 3, 1);
@@ -146,7 +147,7 @@ export function createDirector({ board, shows, view, surface, sound }: Parts) {
     goal.distance = Math.exp(mix(Math.log(near), Math.log(far))) * zoomed;
     // A zoom keeps the point under the pointer where it is
     const closer = Math.max(1 - zoomed, 0);
-    const across = mix(Math.max(x + (wide > CLOSE * 2 ? 6.7 : 0), (close - wide) / 2), 0);
+    const across = mix(narrow ? 0 : Math.max(x + 6.7, (close - wide) / 2), 0);
     const up = mix(
       Math.min(y - 4, rows / 2 + SIGN.up + 3 - (near * tan) / 2),
       (SIGN.up + SIGN.height / 2 - DROP) / 2 - 3.3,

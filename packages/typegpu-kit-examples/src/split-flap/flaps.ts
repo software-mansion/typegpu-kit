@@ -88,7 +88,7 @@ export function createFlaps(
     const size = look.$.size;
     const part = std.intdiv(vertexIndex, QUAD);
     const k = vertexIndex % QUAD;
-    // Two triangles: 0 1 2 and 2 1 3
+    // Two triangles: 0 1 2 and 3 2 1
     const corner = std.select(k, 5 - k, k > 2) + std.select(d.u32(0), d.u32(1), k > 2);
     const unit = d.vec2f(d.f32(corner & 1), d.f32((corner >>> 1) & 1));
     const cell = d.vec2f(d.f32(index % size.x), d.f32(std.intdiv(index, size.x)));
@@ -177,7 +177,7 @@ export function createFlaps(
       const ahead = std.max(d.f32((m.goal + FLAPS - m.flap) % FLAPS), m.stir);
       // An amber flap that only passes by is over before it is seen, unless more follow
       const called = reel.inkOf(m.goal) === 2;
-      const blur = std.smoothstep(1.5, 5, ahead) * std.mix(0.72, 0.5, fine);
+      const blur = std.smoothstep(1.5, 5, ahead) * std.mix(0.72, 0.35, fine);
 
       if (v.part === EDGE) {
         const side = d.vec3f(0.16, 0.15, 0.13) * (0.3 + 0.7 * fine);

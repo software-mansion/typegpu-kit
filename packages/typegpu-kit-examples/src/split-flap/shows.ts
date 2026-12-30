@@ -4,6 +4,7 @@ import { common, d, std, tgpu, type TgpuReadonly, type TgpuRoot } from 'typegpu'
 import { vec3 } from 'wgpu-matrix';
 import { TILE, type Module } from './board.ts';
 import { FACE, FLIGHTS, PLANE, WHALE, type Grid } from './flights.ts';
+import { PITCH } from './reel.ts';
 
 /** The eye's distance from the board's plane, and half the view's height there. */
 const EYE = 10;
@@ -313,7 +314,7 @@ const KEY = d.vec3f(-0.48, 0.62, 0.62);
 const RIM = d.vec3f(0.7, 0.35, -0.62);
 
 /** Seconds each scene lasts. */
-export const LASTS = [0, 7, 9.4, 9.6] as const;
+export const LASTS = [0, 5.6, 8.9, 9.6] as const;
 /** Seconds into its scene the whale blows, and the drops it blows. */
 const BLOWS = 4.1;
 const DROPS = 40;
@@ -327,12 +328,16 @@ function posed(which: number, t: number, tall: boolean) {
     // It takes off across the board and hangs there, rolling from side to side
     const s = t / LASTS[PLANE];
     const coming = (1 - Math.min(s / 0.3, 1)) ** 2;
-    const climb = tall ? 0.75 : 0.22;
+    const climb = tall ? 0.7 : 0.22;
     return {
-      at: [0.9 - s * 0.9 + coming * 15, -1 + s * 0.6 - coming * (tall ? 10 : 5), -2.5],
-      nose: [-1, climb, 0.62],
-      bank: (tall ? 0 : 0.5) + 0.3 * Math.sin(s * 7),
-      scale: tall ? 1.3 : 1.45,
+      at: [
+        (tall ? 0.7 : 1.6) - s * 0.9 + coming * 15,
+        -1 + s * 0.6 - coming * (tall ? 10 : 5),
+        -2.5,
+      ],
+      nose: [-1, climb, tall ? 0.34 : 0.62],
+      bank: (tall ? 0.15 : 0.5) + (tall ? 0.2 : 0.3) * Math.sin(s * 6),
+      scale: tall ? 1.5 : 1.35,
       reach: 4.8,
     };
   }
@@ -347,7 +352,7 @@ function posed(which: number, t: number, tall: boolean) {
     };
   }
   return {
-    at: [tall ? 0.3 : 2.5, tall ? 0.6 : 0.1, -0.9],
+    at: [tall ? 0.3 : 2.5, tall ? -0.3 : 0.1, -0.9],
     // Its head keeps still, for the reels to settle: only the eyes and brows move
     nose: [tall ? 0.05 : -0.1, 0, 1],
     bank: 0.03,
@@ -403,8 +408,8 @@ export function createShows(
       const parted = Math.min((2.2 * k) / DROPS, 1) * (0.55 + 0.45 * ((k * 0.618) % 1));
       const aside = k % 2 ? parted : -parted;
       const kick = 0.72 + 0.28 * ((k * 0.755) % 1);
-      const high = 4.7 * kick * (1 - 0.18 * aside * aside);
-      return d.vec4f(aside * 2.3, high, (k / DROPS) * 1.6, 0.13 + 0.08 * ((k * 0.57) % 1));
+      const high = 3.6 * kick * (1 - 0.18 * aside * aside);
+      return d.vec4f(aside * 2.8, high, (k / DROPS) * 1.6, 0.13 + 0.08 * ((k * 0.57) % 1));
     }),
   );
 
@@ -415,7 +420,9 @@ export function createShows(
     if (which !== WHALE || age < 0 || age > 5) return d.vec4f();
     const at = point.xy - staging.$.spout.xy;
     if (std.abs(at.x) > 0.5 + age * 2.4 || at.y > 3.8) return d.vec4f();
-    const top = 2.6 * std.saturate(age * 3);
+    const top = 1.85 * std.saturate(age * 3);
+    // A tall board has less room beside the jet
+    const spread = std.min(staging.$.half.x / 6.4, 1);
     const foot = std.max(age - 1.2, 0) * 3;
     let light =
       std.smoothstep(0.17 + at.y * 0.07, 0.06, std.abs(at.x)) *
@@ -426,15 +433,16 @@ export function createShows(
       const drop = drops.$[k];
       const t = age - drop.z;
       if (t > 0) {
-        const now = drop.xy * t - d.vec2f(0, 1.65 * t * t);
-        const along = drop.xy - d.vec2f(0, 3.3 * t);
+        const leaving = d.vec2f(drop.x * spread, drop.y);
+        const now = leaving * t - d.vec2f(0, 1.65 * t * t);
+        const along = leaving - d.vec2f(0, 3.3 * t);
         const back = std.saturate(std.dot(at - now, along) / std.dot(along, along) + 0.22) - 0.22;
         const apart = std.length(at - now - along * std.min(back, 0));
         light = std.max(light, std.smoothstep(drop.w * 1.3, drop.w * 0.5, apart));
       }
     }
     // What falls on its back stays there
-    if (light < 0.15 || (at.y < 0 && at.x > -2.4)) return d.vec4f();
+    if (light < 0.15 || (at.y < 0 && at.x > -2.9)) return d.vec4f();
     return d.vec4f(light, 1, 1, 1);
   };
 
@@ -471,7 +479,7 @@ export function createShows(
     // A dark margin keeps the timetable off the silhouette
     if (!hit) {
       if (blown.z > 0) return blown;
-      return d.vec4f(0, 0, std.step(closest, 0.06), 1);
+      return d.vec4f(0, 0, std.step(closest, 0.04), 1);
     }
 
     const p = toLocal(origin + ray * far, which);
@@ -510,7 +518,7 @@ export function createShows(
       const { columns, rows } = grid();
       const near = EYE / (EYE - at.z - nose.z * scale * 3);
       return [
-        (((at.x + nose.x * scale * 3) * near) / half.x) * columns * 0.33,
+        (((at.x + nose.x * scale * 3) * near) / half.x) * columns * PITCH.x * 0.5,
         (((at.y + nose.y * scale * 3) * near) / half.y) * rows * 0.5,
       ];
     },
@@ -522,7 +530,7 @@ export function createShows(
 
     record(frame: Frame) {
       const { columns, rows } = grid();
-      const aspect = (columns * 0.66) / rows;
+      const aspect = (columns * PITCH.x) / rows;
       half.y = Math.max(HALF, LEAST_WIDE / aspect);
       half.x = half.y * aspect;
       for (const which of [PLANE, WHALE, FACE]) {

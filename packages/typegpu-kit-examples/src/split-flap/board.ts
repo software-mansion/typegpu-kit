@@ -1,7 +1,16 @@
 import { bindings, readback, type Frame, type SizeSource, type Target } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
-import { FIELD, FIELDS, FLIGHTS, PINNED, typeset, type Grid, type Place } from './flights.ts';
+import {
+  FIELD,
+  FIELDS,
+  FLIGHTS,
+  PINNED,
+  SCENES,
+  typeset,
+  type Grid,
+  type Place,
+} from './flights.ts';
 import { BLANKS, FLAPS, PITCH, type Reel } from './reel.ts';
 
 /** The most modules a board has. */
@@ -13,8 +22,8 @@ const TEXELS = 2;
 export const TILE = d.vec2u(REGIONS.x * TEXELS, REGIONS.y * TEXELS);
 /** Waves under way at once, the oldest replaced first. */
 const WAVES = 4;
-/** Scenes with a flight. */
-const SCENES = 3;
+/** Milliseconds a field of the timetable stays hidden after a scene last covered it. */
+const HIDDEN = 400;
 /** Radians a draught lifts a card before it tips over the hinge. */
 const TIPPING = 0.95;
 
@@ -42,14 +51,16 @@ const Wave = d.struct({
   /** How far its front has come, now and last frame. */
   front: d.f32,
   before: d.f32,
+  /** Seconds since it started. */
+  age: d.f32,
   show: d.u32,
 });
 
 const Board = d.struct({
   size: d.vec2u,
   dt: d.f32,
-  /** Counts the steps. */
-  step: d.u32,
+  /** Milliseconds the board has run for. */
+  now: d.u32,
   seed: d.f32,
   /** Flaps a second a reel turns. */
   pace: d.f32,
@@ -67,7 +78,7 @@ const Regions = d.arrayOf(d.vec4f, REGIONS.x);
 const Shape = d.struct({ ink: Regions, dense: d.f32 });
 
 /** A wave that has not started. */
-const still = () => ({ origin: d.vec2f(), front: -1, before: -1, show: 0 });
+const still = () => ({ origin: d.vec2f(), front: -1, before: -1, age: 0, show: 0 });
 
 /** The board a view fits: about as many modules whatever its shape. */
 export function gridFor({ width, height }: SizeSource, modules: number): Grid {
@@ -93,7 +104,7 @@ export function createBoard(
   const modules = buffer.as('mutable');
   const words = root.createReadonly(d.arrayOf(d.u32, MOST));
   const shapes = root.createMutable(d.arrayOf(Shape, FLAPS));
-  /** The last step a scene covered each field of the timetable in. */
+  /** When a scene last covered each field of the timetable, by the board's `now`. */
   const covered = root.createBuffer(d.arrayOf(d.atomic(d.u32), FIELDS)).$usage('storage');
   const covering = covered.as('mutable');
   const board = root.createUniform(Board);
@@ -191,7 +202,7 @@ export function createBoard(
     }
     if (solid < 0.02) return d.i32(-1);
     const tinted = amber / total > 0.5;
-    if (!tinted) std.atomicStore(covering.$[field], board.$.step);
+    if (!tinted) std.atomicStore(covering.$[field], board.$.now);
     if (most < 0.14) return d.i32(nextBlank(from));
     for (let y = d.i32(0); y < d.i32(REGIONS.y); y++) {
       for (let x = d.i32(0); x < d.i32(REGIONS.x); x++) {
@@ -247,12 +258,16 @@ export function createBoard(
     randf.seed2(d.vec2f(d.f32(index), board.$.seed));
 
     let swept = false;
+    let show = m.show;
+    let youngest = d.f32(1e9);
     for (let w = d.u32(0); w < WAVES; w++) {
       const wave = Wave(board.$.waves[w]);
       const away = std.distance(middle, wave.origin) + quirk * 2.4;
-      if (away <= wave.front && away > wave.before) {
-        m.show = wave.show;
-        swept = true;
+      // Where waves cross, the last one sent has its way
+      if (away <= wave.front && wave.age < youngest) {
+        youngest = wave.age;
+        swept = away > wave.before;
+        if (swept) show = wave.show;
       }
     }
 
@@ -266,6 +281,7 @@ export function createBoard(
 
     // What to show: the scene where it is, the timetable everywhere else
     if (swept) {
+      m.show = show;
       // The scene it now takes part in is drawn behind it from the next frame. The wave rattles
       // what is written until then, and turns some of the rest
       m.rest = 0;
@@ -282,7 +298,7 @@ export function createBoard(
         match = matched(index, from, field);
         if (field > 0) {
           // A field shows whole or not at all
-          const hidden = board.$.step - std.atomicLoad(covering.$[field]) <= 1;
+          const hidden = board.$.now - std.atomicLoad(covering.$[field]) < HIDDEN;
           if (hidden && match < 0) match = d.i32(nextBlank(from));
         }
       }
@@ -329,7 +345,6 @@ export function createBoard(
   const turnPipeline = root.pipe(seen.inject()).createComputePipeline({ compute: turn });
 
   const waves = Array.from({ length: WAVES }, still);
-  const ages = waves.map(() => 0);
   let next = 0;
   let grid: Grid = { columns: 1, rows: 1 };
   let places: readonly Place[] = [];
@@ -338,7 +353,8 @@ export function createBoard(
   const departed = new Set<number>();
 
   let leaving: number = FLIGHTS;
-  let step = 1;
+  // Ahead of the stamp of a field no scene has covered
+  let now = HIDDEN / 1000;
   const print = (called: number, found = false) => {
     leaving = called;
     const set = typeset(grid, { departed, leaving, found });
@@ -389,8 +405,7 @@ export function createBoard(
 
     /** Sends a wave of falling flaps out from a point, leaving `show` behind it. */
     send(x: number, y: number, show: number) {
-      waves[next] = { origin: d.vec2f(x, y), front: 0, before: 0, show };
-      ages[next] = 0;
+      waves[next] = { origin: d.vec2f(x, y), front: 0, before: 0, age: 0, show };
       next = (next + 1) % WAVES;
     },
 
@@ -414,11 +429,11 @@ export function createBoard(
       { tempo, listening }: { readonly tempo: number; readonly listening: boolean },
     ) {
       const dt = frame.dt * tempo;
-      step++;
+      now += dt;
       const across = Math.hypot(grid.columns * PITCH.x, grid.rows) + 4;
-      for (const [i, wave] of waves.entries()) {
+      for (const wave of waves) {
         if (wave.front < 0) continue;
-        const age = (ages[i]! += dt);
+        const age = (wave.age += dt);
         wave.before = wave.front;
         wave.front = 5 * age + 12 * age * age;
         if (wave.before > across) Object.assign(wave, still());
@@ -426,7 +441,7 @@ export function createBoard(
       board.write({
         size: d.vec2u(grid.columns, grid.rows),
         dt,
-        step,
+        now: Math.round(now * 1000),
         seed: (frame.time * 0.618) % 1,
         pace,
         contrast,

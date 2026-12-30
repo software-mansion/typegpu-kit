@@ -268,10 +268,10 @@ export function createHall(
         // The screen of a phone held up to film it
         const held = at - handOf(awe) - d.vec2f(0, 0.05);
         const phone = sdRoundedBox2d(held, d.vec2f(0.05, 0.075), 0.008);
-        if (phone < 0 && awe > 0.3) {
+        if (phone < 0 && awe > 0.3 && mirrored === 0) {
           const edge = std.smoothstep(-0.004, -0.012, phone);
           const seen = 0.5 + 0.5 * std.sin(held.x * 160) * std.sin(held.y * 120);
-          return d.vec4f(d.vec3f(0.5, 0.42, 0.28) * edge * (0.35 + seen) * (1 - 0.8 * far), 1);
+          return d.vec4f(d.vec3f(0.5, 0.42, 0.28) * edge * (0.35 + seen), 1);
         }
       }
       return d.vec4f(color * cover, cover);
