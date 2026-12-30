@@ -63,10 +63,12 @@ export function createCrumbs() {
       crumbs = crumbs.filter((one) => one.y < bottom + one.size);
     },
 
-    /** Places them for this frame. */
-    place(printer: Printer) {
-      for (const { x, y, size, turn, glyph, color } of crumbs)
-        printer.add(x, y, size, turn, glyph, color);
+    /** Places them for this frame, shrinking away from the text below `top` and left of `right`. */
+    place(printer: Printer, top: number, right: number) {
+      for (const { x, y, size, turn, glyph, color } of crumbs) {
+        const clear = Math.min(1, Math.max(0, Math.max(x - right, top - y) / (size * 3)));
+        if (clear > 0) printer.add(x, y, size * clear, turn, glyph, color);
+      }
     },
   };
 }

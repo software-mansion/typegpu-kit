@@ -16,7 +16,7 @@ export const painted = (base: d.v3f, normal: d.v3f, eye: d.v3f, gloss: number, o
   color = std.mix(color, d.vec3f(1, 0.97, 0.9), 0.32 * std.smoothstep(0.66, 1, lit));
 
   const half = std.normalize(LAMP + eye);
-  const shine = gloss * std.smoothstep(0.966, 0.99, std.dot(normal, half));
+  const shine = gloss * std.smoothstep(0.972, 0.993, std.dot(normal, half));
   color = std.mix(color, d.vec3f(1), shine);
   const rim = gloss * 0.35 * std.pow(1 - std.saturate(std.dot(normal, eye)), 3);
   color = std.mix(color, d.vec3f(1, 0.93, 0.95), rim);

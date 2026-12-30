@@ -240,7 +240,9 @@ export function createDonut(root: TgpuRoot, icing: Icing) {
       const spot = (ray.origin + ray.direction * down).xz - body.$.centre.xz - d.vec2f(0.2, 0.05);
       const out = std.length(spot) / body.$.scale;
       const ring = std.select(out - RING - 0.5, std.abs(out - RING) - 0.5, body.$.hollow > 0.5);
-      const shade = std.smoothstep(0.32, -0.42, ring) * body.$.shadow;
+      const under = toOwn(d.vec3f(spot.x, 0, spot.y) + body.$.centre);
+      const gap = std.select(d.f32(-1), -eaten(d.vec3f(under.x, 0, under.z)), body.$.bitten > 0);
+      const shade = std.smoothstep(0.32, -0.42, std.max(ring, gap)) * body.$.shadow;
       return Hit({ color: d.vec4f(0, 0, 0, shade * 0.95), depth: 1 });
     },
     depthOf: (pixel) => {

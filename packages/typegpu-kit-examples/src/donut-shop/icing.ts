@@ -7,8 +7,8 @@ const TAU = Math.PI * 2;
 /** Cells round the ring and round the tube. */
 const SIZE = { ring: 256, tube: 128 };
 const WORKGROUP = 8;
-/** Steps in a frame, an even number, so the film ends in the texture the scene reads. */
-const STEPS = 6;
+/** Seconds a step may take, and the most steps in a frame. */
+const STEP = { longest: 1 / 360, most: 24 };
 /** The donut's radii: the ring's, and the tube's once it has risen. */
 export const RING = 1;
 export const TUBE = 0.56;
@@ -60,7 +60,7 @@ export function createIcing(root: TgpuRoot) {
     'use gpu';
     const thick = (a.w + b.w) / 2;
     const push = pull - (0.35 * (b.w - a.w)) / gap;
-    const most = (0.22 * gap) / flow.$.dt;
+    const most = (0.22 * gap) / std.max(flow.$.dt, 1e-5);
     const speed = std.clamp(flow.$.runny * ease * thick * thick * push, -most, most);
     const donor = std.select(b, a, speed > 0);
     // A thin film clings
@@ -137,7 +137,9 @@ export function createIcing(root: TgpuRoot) {
 
   return {
     flow,
-    steps: STEPS,
+    /** Steps that a frame of `dt` seconds takes: even, so the film ends where the scene reads it. */
+    stepsOf: (dt: number) =>
+      Math.min(STEP.most, 2 * Math.max(1, Math.ceil(dt / STEP.longest / 2 - 0.01))),
 
     /** Colour times thickness and thickness at angles round the ring and the tube, in radians. */
     at: (ring: number, tube: number) => {
@@ -146,8 +148,8 @@ export function createIcing(root: TgpuRoot) {
     },
 
     /** Runs the film for a frame. */
-    record(pass: TgpuComputePass) {
-      for (let k = 0; k < STEPS; k++) {
+    prepare(pass: TgpuComputePass, steps: number) {
+      for (let k = 0; k < steps; k++) {
         pass.setPipeline(k % 2 ? back : there);
         pass.dispatchWorkgroups(SIZE.ring / WORKGROUP, SIZE.tube / WORKGROUP);
       }

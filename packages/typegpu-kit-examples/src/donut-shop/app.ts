@@ -8,8 +8,8 @@ const [NAME, TITLE, NEWS] = [0, 1, 2];
 const LABELS = 3;
 const INK = d.vec3f(0.24, 0.08, 0.17);
 /** Seconds between a headline's letters, and that each takes to rise. */
-const STAGGER = 0.022;
-const RISE = 0.26;
+const STAGGER = 0.012;
+const RISE = 0.2;
 
 /** Where things stand on the screen, in pixels, with `unit` pixels to a unit of the world. */
 export interface Layout {
@@ -39,7 +39,7 @@ export function createApp(root: TgpuRoot, font: Font) {
   const rise = (label: number, glyph: number) => {
     'use gpu';
     if (label === NAME) return shown.$.y;
-    const from = std.select(d.f32(0), 0.18, label === NEWS) + d.f32(glyph) * STAGGER;
+    const from = std.select(d.f32(0), 0.1, label === NEWS) + d.f32(glyph) * STAGGER;
     const t = std.saturate((shown.$.x - from) / RISE);
     return 1 - (1 - t) * (1 - t) * (1 - t);
   };
@@ -65,8 +65,11 @@ export function createApp(root: TgpuRoot, font: Font) {
     set.labels.patch({ [label]: { color: d.vec4f(INK, 1) } });
 
   let said = '';
+  /** Where the headline is, in pixels: below `top` and left of `right`. */
+  const area = { top: 0, right: 0 };
   return {
     drawing: set.drawing,
+    area,
 
     /** Sets the page, when what it says or the screen has changed. */
     write({ title, news }: Status, { width, height, pixelRatio, wide }: Layout) {
@@ -101,6 +104,8 @@ export function createApp(root: TgpuRoot, font: Font) {
         tracking: -0.035,
         leading: 0.94,
       });
+      area.top = title ? foot - small * 1.75 - (lines - 1) * big * 0.94 - big : height;
+      area.right = margin + big * 5;
       at(TITLE, margin, foot - small * 1.75 - (lines - 1) * big * 0.94);
     },
 

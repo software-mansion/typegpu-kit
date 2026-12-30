@@ -139,7 +139,7 @@ export async function createScene(
     splash(at) {
       const { x, y } = onScreen(at);
       const tall = cell.height * state.print;
-      crumbs.burst(x, y, layout.unit, tall, 90, 0.8, [story.color]);
+      crumbs.burst(x, y, layout.unit, tall, 60, 1.15, [story.color]);
     },
     sound: (name) => kitchen.play(name),
   });
@@ -179,7 +179,8 @@ export async function createScene(
     const down =
       (middle.y + (y * surface.height - middle.y) / middle.print) / (grid.rows * cell.height);
     view.ray(across * 2 - 1, 1 - down * 2, ray);
-    return meet(story.state.pose, ray.origin, ray.direction);
+    const at = meet(story.state.pose, ray.origin, ray.direction);
+    return at && !story.eaten(toOwn(story.state.pose, at)) ? at : undefined;
   };
   let stroke: 'none' | 'pour' | 'spin' = 'none';
   let lastX = 0;
@@ -275,7 +276,7 @@ export async function createScene(
     vec3n.normalize(toOwn(pose, down, down), down);
     icing.flow.write({
       gravity: d.vec3f(...down),
-      dt: Math.min(dt, 1 / 40) / icing.steps,
+      dt: dt / icing.stepsOf(dt),
       pour: d.vec3f(...toOwn(pose, state.landing, own)),
       width: 0.34,
       color: d.vec3f(...story.color),
@@ -309,7 +310,7 @@ export async function createScene(
     if (state.box.shown && state.box.size > 0.02)
       placeBox(solids, state.box, state.box.walls, state.box.lid);
     solids.flush();
-    crumbs.place(printer);
+    crumbs.place(printer, app.area.top, app.area.right);
     printer.flush();
     app.write(state.says, layout);
     app.show(state.typed, iris.insideOld ? 0 : iris.open);
@@ -332,6 +333,7 @@ export async function createScene(
       runs += dt;
       fitGrid();
       behind.fit();
+      if (stroke !== 'none') story.hold();
       if (stroke === 'spin' || turned) story.spin(turned, dt);
       turned = 0;
       story.update(dt);
@@ -343,12 +345,12 @@ export async function createScene(
 
       if (state.flows) {
         const film = frame.encoder.beginComputePass();
-        icing.record(film);
+        icing.prepare(film, icing.stepsOf(dt));
         film.end();
       }
       counter.record(frame, { discard: ['depth'] });
       const fitting = frame.encoder.beginComputePass();
-      fit.record(fitting, grid.columns, grid.rows);
+      fit.prepare(fitting, grid.columns, grid.rows);
       fitting.end();
       page.record(frame);
     },

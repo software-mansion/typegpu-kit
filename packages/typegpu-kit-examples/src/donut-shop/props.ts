@@ -89,7 +89,7 @@ export function placeBox(solids: Solids, place: Placed, walls: number, lid: numb
 export function placeScooter(solids: Solids, place: Placed, seconds: number, chew: number) {
   const { boxes, balls } = solids;
   const bounce = Math.abs(Math.sin(seconds * 19)) * 0.02 * (1 - chew);
-  const wheel = (x: number) => part(balls, place, [x, 0.13, 0], undefined, [0.14, 0.14, 0.05], INK);
+  const wheel = (x: number) => part(balls, place, [x, 0.13, 0], undefined, [0.17, 0.17, 0.06], INK);
   wheel(-0.33);
   wheel(0.36);
   const y = 0.2 + bounce;
@@ -114,18 +114,27 @@ export function placeScooter(solids: Solids, place: Placed, seconds: number, che
   // The visor looks ahead, or back at the box
   const looking = chew > 0.5 ? -1 : 1;
   const visor: Point = [head[0] + looking * 0.1, head[1], 0.03];
-  part(balls, place, visor, undefined, [0.09, 0.07, 0.15], INK, 1);
+  part(balls, place, visor, undefined, [0.1, 0.09, 0.16], INK, 1);
   if (chew > 0.5) {
     // A piece at a time, from the box to under the visor
-    const way = (seconds * 2.4) % 1;
-    const up = Math.sin(Math.min(1, way * 1.3) * Math.PI * 0.5);
+    const way = ((seconds * 1.9) % 1) / 0.6;
+    const up = Math.sin(Math.min(1, way) * Math.PI * 0.5);
+    const size = way < 1 ? 1 : Math.max(0, 1 - (way - 1) * 4);
     const piece: Point = [
       RACK[0] + (visor[0] - 0.08 - RACK[0]) * up,
       RACK[1] + 0.3 + (visor[1] - RACK[1] - 0.34) * up,
       0.12,
     ];
-    part(balls, place, piece, undefined, [0.1, 0.08, 0.1], [1, 0.72, 0.3]);
-    part(balls, place, [piece[0], piece[1] + 0.04, 0.13], undefined, [0.1, 0.06, 0.1], PINK, 1);
+    part(balls, place, piece, undefined, [0.13 * size, 0.1 * size, 0.1 * size], [1, 0.72, 0.3]);
+    part(
+      balls,
+      place,
+      [piece[0], piece[1] + 0.05 * size, 0.14],
+      undefined,
+      [0.14 * size, 0.08 * size, 0.1 * size],
+      PINK,
+      1,
+    );
   }
   const arm = quatn.fromEuler(0, 0, chew > 0.5 ? 1 : -0.9, 'xyz');
   part(balls, place, [0.12 - chew * 0.3, y + 0.5, 0.14], arm, [0.2, 0.05, 0.05], [1, 0.62, 0.12]);

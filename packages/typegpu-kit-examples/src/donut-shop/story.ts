@@ -33,7 +33,7 @@ export interface Effects {
 const { PI } = Math;
 /** How high the camera looks from at the counter, and along the planet's road. */
 const PITCH = 0.82;
-const LOW = 0.68;
+const LOW = 0.34;
 /** Where the last crumb is on the donut, and how big a piece it is. */
 const CRUMB = { ring: 0.7, tube: 0.7, radius: 0.42 };
 const BITE = 0.7;
@@ -44,13 +44,13 @@ const CRUNCH = 0.075;
 /** Seconds an iris takes to open. */
 const IRIS = { quick: 0.42, calm: 0.7 };
 /** How much larger the characters of the terminal, the close-up and the crumb are. */
-const PRINT = { terminal: 1.3, lip: 1.75, crumb: 1.45 };
+const PRINT = { terminal: 1.3, lip: 2.1, crumb: 1.45 };
 /** Seconds a hand rests before the order goes on. */
 const PATIENCE = 6;
 /** The scooter's size on the planet. */
-const SCOOTER = 1.45;
-/** Where on the ring, round the tilted donut, the scooter rides. */
-const RIDER = PI / 2 - 0.12;
+const SCOOTER = 1.6;
+/** Where on the ring the scooter rides: along the skyline, against the page. */
+const RIDER = -PI / 2;
 
 /** The old donut's tumble, in two turns at once, facing the camera as the icing hits it. */
 const tumble = (t: number, out: Turn) =>
@@ -156,7 +156,7 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
     const out = Math.hypot(own[0], own[2]) || 1;
     const reach = 1.5 / out;
     const mouth: Point = [own[0] * reach, 0, own[2] * reach];
-    if (bites.length === BITES) bites.shift();
+    if (bites.length === BITES) return;
     bites.push([...mouth, BITE]);
     sprinkles.knock(mouth, BITE);
     recoil.velocity -= 13;
@@ -166,7 +166,8 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
   };
 
   const restart = () => {
-    t = 0;
+    t = spin = 0;
+    spinning = 0.8;
     owed = 0;
     fresh();
     iris.outside = iris.inside = PAGES.night;
@@ -196,7 +197,8 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
       state.stream = state.rate = 0;
       return;
     }
-    const angle = PI * 0.62 - smooth(CUES.hit - 0.3, CUES.poured, t) * PI * 2.3;
+    // Once round and back to the front, where it runs down before the camera
+    const angle = PI * (0.3 + smooth(CUES.hit - 0.3, CUES.poured - 0.4, t) * 2.2);
     const [x, z] = [Math.cos(angle) * 0.98, Math.sin(angle) * 0.98];
     const met = meet(pose, [x, 3, z], [0, -1, 0])?.[1] ?? 0.4;
     const falling = Math.min(1, ((t - CUES.spout) / (CUES.hit - CUES.spout)) ** 1.6);
@@ -254,10 +256,12 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
     if (now(CUES.ride - 0.15)) open(PAGES.butter, false, [0, 0, 0]);
     if (now(CUES.open - 0.1)) {
       open(PAGES.rose, false, [0, 0, 0]);
+      bites = [];
       sprinkles.keep(crumb.point, CRUMB.radius);
       effects.sound('ding');
     }
     if (now(CUES.night)) open(PAGES.night, true, crumbAt(), IRIS.quick);
+    if (now(CUES.night + GONE)) fresh();
   };
 
   const says = (): Status => {
@@ -266,8 +270,7 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
     if (t < CUES.sprinkles) return SAYS.icing;
     if (t < CUES.bite) return SAYS.sprinkles;
     if (t < CUES.box + 0.2) return SAYS.bites;
-    if (t < CUES.ride) return SAYS.boxed;
-    if (t < CUES.eating) return SAYS.ride;
+    if (t < CUES.eating) return SAYS.boxed;
     return t < CUES.open ? SAYS.eating : SAYS.open;
   };
 
@@ -287,7 +290,7 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
 
     if (!state.planet) return riding;
     const { point, normal } = pointAt(RIDER, ROUTE.tube, 0);
-    const ahead: Point = [Math.sin(RIDER), 0, -Math.cos(RIDER)];
+    const ahead: Point = [-Math.sin(RIDER), 0, Math.cos(RIDER)];
     const side = vec3n.cross(ahead, normal);
     const basis = new Float32Array([...ahead, 0, ...normal, 0, ...side, 0]);
     quatn.fromMat(basis, scooter.turn);
@@ -319,20 +322,20 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
       : 1 - smooth(CUES.hit, CUES.hit + 0.55, t) + smooth(CUES.night + 0.1, CUES.end, t);
     state.aside = 1 - old;
     if (hands) return;
-    const lip = smooth(1.3, 1.85, t) * (1 - smooth(2.3, 2.7, t));
-    vec3n.set(-0.25 * lip, -0.2 * lip, 1.25 * lip, focus);
+    const lip = smooth(1.3, 1.8, t) * (1 - smooth(2.35, 2.75, t));
+    vec3n.set(0.12 * lip, -0.08 * lip, 1.35 * lip, focus);
     const boxed = smooth(CUES.box, CUES.shut, t) * (1 - smooth(CUES.night, CUES.end, t));
     state.zoom =
-      mix(mix(1, 0.84, boxed), 2.5, lip) *
+      mix(mix(1, 0.8, boxed), 2.5, lip) *
       (1 + 0.08 * smooth(2.7, 4.6, t) * (1 - smooth(4.6, CUES.shut, t)));
     state.print = 1 + (PRINT.lip - 1) * lip;
     if (state.planet) {
-      vec3n.lerp(focus, vec3n.add(scooter.at, [0, 0.12, 0]), riding * 0.45, focus);
-      state.zoom = mix(0.84, 1.16, riding);
+      vec3n.lerp(focus, [0, 1.32, -0.4], riding, focus);
+      state.zoom = mix(0.8, 1, riding);
       state.pitch = mix(PITCH, LOW, riding);
     }
     const near =
-      smooth(CUES.open + 0.35, CUES.open + 1.2, t) * (1 - smooth(CUES.night, CUES.end, t));
+      smooth(CUES.open + 0.55, CUES.open + 1.25, t) * (1 - smooth(CUES.night, CUES.end, t));
     if (near > 0) {
       vec3n.lerp(focus, [0, 0.1, 0], near, focus);
       state.zoom = mix(state.zoom, 2.1, near);
@@ -378,7 +381,8 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
           t = CUES.box;
         }
       } else {
-        t += dt;
+        // The clock runs through a crunch, so a loop is always as long
+        t += seconds;
         cue(before);
         if (t >= CUES.end) restart();
       }
@@ -386,10 +390,9 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
       const out = hands || (t >= CUES.hit && t < CUES.night + GONE);
       state.planet = !hands && t >= CUES.ride && t < CUES.open;
       const last = !hands && t >= CUES.open && out;
-      if (!hands && t >= CUES.night + GONE) fresh();
       recoil.step(0, dt);
       const calm = !hands && t > CUES.bite - 0.3 && t < CUES.box ? 0.12 : 0.55;
-      spinning = mix(spinning, state.planet ? -1.5 * (1 - state.chew) : calm, clock.ease(dt, 3));
+      spinning = mix(spinning, state.planet ? 1.5 * (1 - state.chew) : calm, clock.ease(dt, 3));
       spin += spinning * dt;
 
       // Flat on the counter, leaning to the hand, or tumbling as the old one did
@@ -413,7 +416,7 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
 
       if (last) {
         // One piece is left in the middle of the box; it gets up and turns
-        const up = smooth(CUES.open + 0.5, CUES.open + 1.3, t);
+        const up = smooth(CUES.open + 0.55, CUES.open + 1.3, t);
         pose.scale = 1.05;
         quatn.fromEuler(0.5 * up, spin + up * 3 * (t - CUES.open), 0.4 * up, 'xyz', pose.turn);
         state.left = [...crumb.point, CRUMB.radius] as typeof state.left;
@@ -444,7 +447,7 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
       else pourAlone();
       state.runny = hands ? 60 : mix(95, 4, smooth(CUES.poured + 0.2, CUES.sprinkled, t));
       state.flows = wiped || hands || (t >= CUES.hit && t < CUES.sprinkled);
-      if (!hands && t > CUES.sprinkles && t < CUES.sprinkled) rain(dt, 175, [0, 3.4, 0], 1.65);
+      if (!hands && t > CUES.sprinkles && t < CUES.sprinkled) rain(dt, 125, [0, 3.4, 0], 1.65);
       if (state.chew > 0.5) {
         for (chewed += dt * 45; chewed >= 1; chewed--) effects.crumbs(box.at, 1, 0.5);
       }
@@ -462,6 +465,10 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
     lean(x: number, y: number) {
       hover.x = x;
       hover.y = y;
+    },
+    /** Keeps the donut in a hand that rests on it. */
+    hold() {
+      idle = 0;
     },
     pour(at: Point | undefined) {
       if (at) take();
@@ -487,6 +494,7 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
     send() {
       if (!hands) return;
       hands = false;
+      poured = undefined;
       t = CUES.box;
     },
     counter: COUNTER,

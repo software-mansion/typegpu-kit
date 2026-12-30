@@ -7,9 +7,9 @@ import { RING } from './icing.ts';
 
 const CAPACITY = 220;
 const GRAVITY = -13;
-const HALF = [0.024, 0.095, 0.024] as const;
+const HALF = [0.032, 0.1, 0.032] as const;
 const COLORS: readonly Point[] = [
-  [1, 1, 1],
+  [1, 0.98, 0.9],
   [1, 0.86, 0.2],
   [0.24, 0.84, 0.8],
   [0.45, 0.3, 0.95],

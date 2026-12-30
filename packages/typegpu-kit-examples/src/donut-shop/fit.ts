@@ -45,6 +45,13 @@ type Row = d.v4f;
 /** A value per region, a row of the cell in each vector. */
 const Shape = d.struct({ a: d.vec4f, b: d.vec4f, c: d.vec4f });
 
+/** Four numbers from 0 to 1 that a cell keeps. */
+const hash = (seed: number) => {
+  'use gpu';
+  const at = d.f32(seed % 4093);
+  return std.fract(std.sin(d.vec4f(at, at + 17.3, at + 41.7, at + 73.1) * 12.9898) * 437.58);
+};
+
 /** Regions' shares of each sample, twelve to a sample. */
 const shares = () => {
   const table = Array.from({ length: REGIONS.count }, (_, k) => {
@@ -294,8 +301,13 @@ export function createFit(
     wanted.a = std.mix(flat + (wanted.a - 0.5) * lean, wanted.a, edge);
     wanted.b = std.mix(flat + (wanted.b - 0.5) * lean, wanted.b, edge);
     wanted.c = std.mix(flat + (wanted.c - 0.5) * lean, wanted.c, edge);
+    // A little of its own in every cell, so an even surface is not a row of one character
+    const own = (1 - edge) * 0.11;
+    wanted.a += (hash(index) - 0.5) * own;
+    wanted.b += (hash(index + 7919) - 0.5) * own;
+    wanted.c += (hash(index + 15485) - 0.5) * own;
     if (print.$.shape < 0.5) {
-      const even = std.select(0.3 + 0.6 * tone, solid / COUNT, silhouette);
+      const even = std.select(flat, solid / COUNT, silhouette);
       wanted = Shape({ a: d.vec4f(even), b: d.vec4f(even), c: d.vec4f(even) });
     }
 
@@ -304,7 +316,7 @@ export function createFit(
       // The other way round, the page's own colour cutting into the donut's, when that fits better
       const inverse = Shape({ a: 1 - wanted.a, b: 1 - wanted.b, c: 1 - wanted.c });
       const turned = nearest(inverse, last);
-      if (turned.y < found.y * 0.75) {
+      if (turned.y < found.y * 0.75 && turned.x > 0) {
         found = d.vec2f(turned);
         const swap = d.vec4f(ink);
         ink = d.vec4f(paper);
@@ -339,7 +351,7 @@ export function createFit(
     },
 
     /** Fits every cell of a grid this size. */
-    record(pass: TgpuComputePass, columns: number, rows: number) {
+    prepare(pass: TgpuComputePass, columns: number, rows: number) {
       pass.setPipeline(pipeline);
       shared.bind(pass);
       pass.dispatchWorkgroups(Math.ceil(columns / 8), Math.ceil(rows / 8));
