@@ -28,14 +28,18 @@ const LOOK = { exposure: 1, vignette: 0.3, glowIntensity: 0.09 };
 /** Distance from the eye to the glass's axis: the whole bar, and an evening at sea. */
 const AWAY = [8.2, 3.75] as const;
 /** Heights of the eye and of what it looks at, for each. */
-const EYE = [2.1, SEA + 0.46] as const;
-const LOOKS = [1.36, SEA + 0.6] as const;
+const EYE = [2.1, SEA + 0.85] as const;
+const LOOKS = [1.36, SEA + 0.52] as const;
 /** The least height and width of the bar in view, at the glass. */
 const VIEW = { tall: 4.6, wide: 2.95 };
 /** Density of a fresh drop, and how much wider than the falling one its milk starts. */
 const FRESH = { density: 13, wider: 2.2 };
 /** How much a push of the pointer moves the drink. */
 const SPOON = 0.09;
+/** The torch's bearing beside the menu, which it never stands behind. */
+const BESIDE_MENU = -0.62;
+
+const mix = (range: readonly [number, number], t: number) => range[0] + (range[1] - range[0]) * t;
 
 /** Film for an evening: `neutral` keeps the reds red, and `aces` lets the sun burn to gold. */
 const film = (color: d.v3f) => {
@@ -97,8 +101,8 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
   const pressed = [0, 0, 0];
   let started = false;
   let menuShown = 1;
-
-  const mix = (range: readonly [number, number], t: number) => range[0] + (range[1] - range[0]) * t;
+  /** How visible the menu is: it leaves as the eye goes closer. */
+  const menuFade = () => menuShown * Math.max(0, 1 - state.zoom * 3.5);
 
   /** Where the eye stands, for the uniform and for rays under the pointer. */
   const lens = () => {
@@ -113,7 +117,8 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
       eye,
       forward: [down / length, -eye[1] / length] as const,
       tan: mix([tall / 2 / AWAY[0], Math.max(0.27, 0.25 * aspect)], z),
-      shift: aspect < 1 ? ([0.27 * (1 - z), 0] as const) : ([0, -0.02 * (1 - z) - 0.16 * z] as const),
+      shift:
+        aspect < 1 ? ([0.27 * (1 - z), 0] as const) : ([0, -0.02 * (1 - z) - 0.16 * z] as const),
     };
   };
   /** How far the last drop has settled, as the camera's eye gets used to the light in it. */
@@ -139,7 +144,8 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
       ripple: state.since,
       swell: state.swell,
       olive: state.olive,
-      gain: 1.05 / (1 + 0.62 * state.milk ** 0.6 * used()),
+      gain:
+        1.05 / (1 + (0.95 + 0.4 * Math.abs(Math.sin(state.bearing))) * state.milk ** 0.6 * used()),
     });
   };
 
@@ -169,7 +175,11 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
     const { far, over } = ray.to(REACH);
     const [px, py, pz] = ray.at(far);
     const round = Math.atan2(px, -pz);
-    show.aim(round + Math.sign(px) * Math.min(0.4, Math.sqrt(over) * 0.12), py);
+    show.aim(
+      round + Math.sign(px) * Math.min(0.4, Math.sqrt(over) * 0.12),
+      py,
+      surface.width > surface.height ? BESIDE_MENU : -Math.PI,
+    );
   };
 
   const onGlass = (x: number, y: number) => {
@@ -190,7 +200,7 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
   const pointing: Pointing = {
     press(x, y) {
       audio.wake();
-      const found = state.zoom < 0.5 && values.menu ? menu.hit(x, y) : undefined;
+      const found = menuFade() > 0.3 ? menu.hit(x, y) : undefined;
       show.touch();
       if (typeof found === 'number') {
         audio.play('pour');
@@ -275,13 +285,13 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
         noise.bake(compute);
       }
       const steps = sim.update(frame.dt);
-      for (let i = 0; i < steps; i++) show.update(STEP);
+      show.update(Math.min(frame.dt, 0.05));
       if (steps > 0) {
         // One write serves every step of the frame, so a drop's milk is shared among them
         milk.params.write({
           drop: d.vec4f(state.drop.x, TOP - 0.16, state.drop.z, DROP * FRESH.wider),
           dropMilk: (show.take() * FRESH.density) / steps,
-          dropSpeed: state.since < 0.14 ? 1.5 : 0,
+          dropSpeed: state.since < 0.14 ? 2.6 : 0,
           milk: state.milk,
           settling: show.settling,
           stir: d.vec3f(state.stir.x, state.stir.y, state.stir.z),
@@ -294,16 +304,19 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
       values.fog = show.goal.fat;
       values.violette = show.goal.violet;
       place();
-      light.record(compute);
+      if (steps > 0) {
+        light.record(compute, steps);
+      }
       compute.end();
 
       const ease = clock.ease(frame.dt, 6);
       for (let i = 0; i < pressed.length; i++) pressed[i]! *= 1 - ease;
       menuShown += (Number(values.menu) - menuShown) * ease;
-      const fade = menuShown * Math.max(0, 1 - state.zoom * 3.5);
-      menu.lay({ drink: state.drink, clock: show.hour(), fade, pressed });
+      menu.lay({ drink: state.drink, clock: show.hour(), fade: menuFade(), pressed });
 
-      caustics.record(frame);
+      if (steps > 0) {
+        caustics.record(frame);
+      }
       scene.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));

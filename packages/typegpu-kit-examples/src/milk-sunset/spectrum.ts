@@ -1,5 +1,5 @@
 // Light as eight wavelengths: how the milk scatters each, and what the eye makes of them.
-// No imports from TypeGPU, so the menu's swatches use the same numbers on the CPU
+// No imports from TypeGPU, so the numbers can be tried on the CPU
 
 /** Wavelengths in nanometres, the first four in one vector and the last four in another. */
 export const WAVELENGTHS = [430, 465, 495, 525, 560, 595, 630, 670] as const;
@@ -20,9 +20,9 @@ export const GLOBULES = WAVELENGTHS.map((nm) => (GREEN / nm) ** 0.6);
  * Crème de violette, dissolved in the spirit, absorbs green and yellow a unit of path. Ozone does the
  * same to a real sky, whose blue it keeps from going green and its evenings from going brown.
  */
-export const VIOLETTE = WAVELENGTHS.map((nm) => Math.exp(-(((nm - 562) / 48) ** 2)));
+export const VIOLETTE = WAVELENGTHS.map((nm) => Math.exp(-(((nm - 556) / 50) ** 2)));
 /** What the liqueur under the horizon absorbs, which leaves it an inky blue. */
-export const LIQUEUR = [0.75, 0.62, 0.72, 1.15, 2.1, 2.9, 3.3, 3.5];
+export const LIQUEUR = [0.6, 0.62, 1.05, 2.1, 3.2, 3.3, 3.1, 3.1];
 
 /** A lobe of the CIE 1931 observer, by Wyman, Sloan and Shirley's fit. */
 const lobe = (nm: number, height: number, peak: number, below: number, above: number) => {
@@ -50,34 +50,20 @@ const planck = (nm: number, kelvin: number) => {
   return at(nm) / at(GREEN);
 };
 
+/** Linear sRGB of a black body at each wavelength. */
+const lit = (kelvin: number) =>
+  WAVELENGTHS.map((nm) => {
+    const xyz = observer(nm);
+    const power = planck(nm, kelvin);
+    return TO_RGB.map((row) => row.reduce((sum, k, i) => sum + k * xyz[i]!, 0) * power);
+  });
+
 /**
  * Linear sRGB for one unit of the torch's own light at each wavelength, balanced as a camera is for
  * the room, so that the bare torch is a warm white.
  */
 export const EYE = (() => {
-  const lit = (kelvin: number) =>
-    WAVELENGTHS.map((nm) => {
-      const xyz = observer(nm);
-      const power = planck(nm, kelvin);
-      return TO_RGB.map((row) => row.reduce((sum, k, i) => sum + k * xyz[i]!, 0) * power);
-    });
   const room = lit(CAMERA);
   const white = [0, 1, 2].map((c) => room.reduce((sum, rgb) => sum + rgb[c]!, 0));
   return lit(TORCH).map((rgb) => rgb.map((v, c) => v / white[c]!));
 })();
-
-/** Linear sRGB of light with `power` at each wavelength. */
-export const colorOf = (power: readonly number[]) =>
-  [0, 1, 2].map((c) => power.reduce((sum, p, i) => sum + p * EYE[i]![c]!, 0));
-
-/**
- * The light scattered once out of a straight beam, in a glass with `milk` optical depths of green
- * across it: what the menu paints its swatches with.
- */
-export const skyThrough = (milk: number, fat: number) =>
-  colorOf(
-    WAVELENGTHS.map((_, i) => {
-      const depth = milk * (MICELLES[i]! + fat * GLOBULES[i]!);
-      return depth * Math.exp(-depth);
-    }),
-  );

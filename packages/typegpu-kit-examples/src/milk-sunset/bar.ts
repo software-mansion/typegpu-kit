@@ -11,7 +11,7 @@ export const LAMP = 20;
 
 /** Lights on the back bar out of focus: x and y, radius and warmth. */
 const BOKEH = tgpu.const(d.arrayOf(d.vec4f, 13), [
-  d.vec4f(-8.2, 3.6, 0.34, 0.9),
+  d.vec4f(-8.2, 4.95, 0.34, 0.9),
   d.vec4f(-6.3, 1.9, 0.27, 0.4),
   d.vec4f(-4.7, 5.1, 0.3, 1),
   d.vec4f(-3.9, 3.4, 0.24, 0.8),
@@ -32,59 +32,69 @@ const turned = (p: d.v3f, radius: number, half: number, rounding: number) => {
   return sdCappedCylinder(p, radius - rounding, half - rounding) - rounding;
 };
 
+/** The shelves at a point on their plane, with `sharp` of the lights on them. */
+const shelves = (at: d.v2f, sharp: number) => {
+  'use gpu';
+  // A strip light under the shelf, glowing down the wall
+  const glow = std.exp(-((at.y - 3.9) ** 2) * 0.32) * std.exp(-at.x * at.x * 0.02);
+  let light = d.vec3f(0.005, 0.0058, 0.0085) + d.vec3f(0.062, 0.027, 0.0095) * glow;
+
+  // Bottles before it, each a soft dark column with colour in its glass
+  const row = at.x / 1.25 + std.sin(at.x * 0.9) * 0.22;
+  const cell = std.floor(row);
+  const seed = std.fract(std.sin(d.vec2f(cell, cell + 7) * 12.9898) * 43758.5);
+  const middle = (std.fract(row) - 0.5) / (0.7 + seed.y * 0.5);
+  const tall = 3 + seed.x * 1.3;
+  const neck = std.smoothstep(tall - 0.7, tall + 0.1, at.y) * 0.24;
+  const body =
+    std.smoothstep(0.46 - neck, 0.14 - neck * 0.5, std.abs(middle)) *
+    std.smoothstep(tall + 0.9, tall + 0.2, at.y);
+  const amber = d.vec3f(0.07, 0.024, 0.004);
+  const green = d.vec3f(0.008, 0.022, 0.013);
+  const tint = std.select(amber, green, seed.y > 0.62);
+  const lit = std.exp(-((middle - 0.1) ** 2) * 26) * std.smoothstep(1.4, 3.4, at.y);
+  light = std.mix(
+    light,
+    tint * (0.1 + lit * (0.3 + seed.x * 0.6)),
+    body * (0.25 + 0.65 * std.saturate(sharp * 4)),
+  );
+
+  for (const spot of tgpu.unroll(std.range(13))) {
+    const each = BOKEH.$[spot];
+    const away = std.length(at - each.xy) / each.z;
+    // A lens draws a disc a little brighter at its edge
+    const disc = std.smoothstep(1.08, 0.94, away) * (0.7 + 0.3 * away * away);
+    const warm = std.mix(d.vec3f(0.35, 0.5, 0.75), d.vec3f(1, 0.55, 0.2), each.w);
+    light += warm * (disc * 0.11 * each.w * sharp);
+  }
+  return light;
+};
+
+/** Light from the room along a ray that meets neither the glass nor the counter. */
+const room = (from: d.v3f, dir: d.v3f, sharp: number) => {
+  'use gpu';
+  if (dir.z > -0.02) {
+    return d.vec3f(0.004, 0.0045, 0.006);
+  }
+  const at = from + dir * ((BACK - from.z) / dir.z);
+  return shelves(at.xy, sharp);
+};
+
 export function createBar(world: TgpuUniform<typeof World>, noise: Noise) {
-  /** The shelves at a point on their plane, with `sharp` of the lights on them. */
-  const shelves = (at: d.v2f, sharp: number) => {
-    'use gpu';
-    // A strip light under the shelf, glowing down the wall
-    const glow = std.exp(-((at.y - 3.9) ** 2) * 0.32) * std.exp(-at.x * at.x * 0.02);
-    let light = d.vec3f(0.005, 0.0058, 0.0085) + d.vec3f(0.062, 0.027, 0.0095) * glow;
-
-    // Bottles before it, each a soft dark column with colour in its glass
-    const row = at.x / 1.25 + std.sin(at.x * 0.9) * 0.22;
-    const cell = std.floor(row);
-    const seed = std.fract(std.sin(d.vec2f(cell, cell + 7) * 12.9898) * 43758.5);
-    const middle = (std.fract(row) - 0.5) / (0.7 + seed.y * 0.5);
-    const tall = 3 + seed.x * 1.3;
-    const neck = std.smoothstep(tall - 0.7, tall + 0.1, at.y) * 0.24;
-    const body =
-      std.smoothstep(0.46 - neck, 0.14 - neck * 0.5, std.abs(middle)) *
-      std.smoothstep(tall + 0.9, tall + 0.2, at.y);
-    const amber = d.vec3f(0.07, 0.024, 0.004);
-    const green = d.vec3f(0.008, 0.022, 0.013);
-    const tint = std.select(amber, green, seed.y > 0.62);
-    const lit = std.exp(-((middle - 0.1) ** 2) * 26) * std.smoothstep(1.4, 3.4, at.y);
-    light = std.mix(light, tint * (0.1 + lit * (0.3 + seed.x * 0.6)), body * 0.9);
-
-    for (const spot of tgpu.unroll(std.range(13))) {
-      const each = BOKEH.$[spot];
-      const away = std.length(at - each.xy) / each.z;
-      // A lens draws a disc a little brighter at its edge
-      const disc = std.smoothstep(1.08, 0.94, away) * (0.7 + 0.3 * away * away);
-      const warm = std.mix(d.vec3f(0.35, 0.5, 0.75), d.vec3f(1, 0.55, 0.2), each.w);
-      light += warm * (disc * 0.11 * each.w * sharp);
-    }
-    return light;
-  };
-
-  /** Light from the room along a ray that meets neither the glass nor the counter. */
-  const room = (from: d.v3f, dir: d.v3f, sharp: number) => {
-    'use gpu';
-    if (dir.z > -0.02) {
-      return d.vec3f(0.004, 0.0045, 0.006);
-    }
-    const at = from + dir * ((BACK - from.z) / dir.z);
-    return shelves(at.xy, sharp);
-  };
-
   /** Two tall soft lamps beside the camera, which only polished things show. */
   const lamps = (dir: d.v3f) => {
     'use gpu';
     const turn = std.atan2(dir.x, dir.z);
-    const height = std.smoothstep(-0.12, 0.05, dir.y) * std.smoothstep(0.85, 0.55, dir.y);
+    const height = std.smoothstep(-0.2, 0.12, dir.y) * std.smoothstep(0.9, 0.4, dir.y);
     const left = std.smoothstep(0.2, 0.13, std.abs(turn + 1.25));
     const right = std.smoothstep(0.08, 0.04, std.abs(turn - 1.62));
-    return d.vec3f(0.62, 0.76, 1) * (left * height * 0.9) + d.vec3f(1, 0.78, 0.5) * (right * height * 0.8);
+    // Up close they would lie across the sky
+    const apart = 0.3 + 0.7 * std.smoothstep(4.5, 7.5, world.$.eye.z);
+    return (
+      (d.vec3f(0.62, 0.76, 1) * (left * height * 0.9) +
+        d.vec3f(1, 0.78, 0.5) * (right * height * 0.8)) *
+      apart
+    );
   };
 
   /** The torch in its own coordinates: z out of its lens, towards the glass. */
@@ -112,11 +122,7 @@ export function createBar(world: TgpuUniform<typeof World>, noise: Noise) {
       std.length(q.xz + d.vec2f(0, 0.72)) - 0.036,
       std.max(q.y, -(world.$.torch.y + q.y)),
     );
-    const foot = sdCappedCylinder(
-      d.vec3f(q.x, p.y - 0.03, q.z + 0.72),
-      0.34,
-      0.03,
-    );
+    const foot = sdCappedCylinder(d.vec3f(q.x, p.y - 0.03, q.z + 0.72), 0.34, 0.03);
     return std.min(std.min(head, neck), std.min(barrel, std.min(rod, foot)));
   };
 
@@ -169,10 +175,7 @@ export function createBar(world: TgpuUniform<typeof World>, noise: Noise) {
         const soft = 0.05 + 0.09 * std.saturate(n.y) + 0.05 * std.saturate(n.z);
         // The lens lights the lip round it
         const lip = std.smoothstep(-0.16, 0.02, q.z) * std.smoothstep(LENS + 0.09, LENS, across);
-        return d.vec4f(
-          brass * (sky * (0.7 + edge) + soft) + brass * (lip * 1.4),
-          far,
-        );
+        return d.vec4f(brass * (sky * (0.7 + edge) + soft) + brass * (lip * 1.4), far);
       }
       far += gap * 0.9;
       if (far > 16) {
@@ -189,7 +192,9 @@ export function createBar(world: TgpuUniform<typeof World>, noise: Noise) {
     const vein = noise.at(d.vec3f(at.x * 0.13 + warp.x * 0.5, 0.7, at.y * 0.21 + warp.y * 0.5)).x;
     const line = std.pow(1 - std.saturate(std.abs(vein - 0.5) * 16), 3);
     const fine = noise.at(d.vec3f(at.x * 0.9, 0.4, at.y * 0.9)).w;
-    return d.vec3f(0.028, 0.029, 0.034) * (0.75 + fine * 0.5) + d.vec3f(0.1, 0.092, 0.08) * (line * fine);
+    return (
+      d.vec3f(0.028, 0.029, 0.034) * (0.75 + fine * 0.5) + d.vec3f(0.1, 0.092, 0.08) * (line * fine)
+    );
   };
 
   /** Whether the glass stands between a point on the counter and the torch, softly. */

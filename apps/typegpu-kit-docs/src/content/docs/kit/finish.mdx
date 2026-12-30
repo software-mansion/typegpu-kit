@@ -11,6 +11,7 @@ import Module from '../../../components/site/Module.astro';
 import Rules from '../../../components/site/Rules.astro';
 import Bloom from '../../../components/viz/Bloom.astro';
 import BloomChain from '../../../components/viz/BloomChain.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import ExposureAdapt from '../../../components/viz/ExposureAdapt.astro';
 import ToneCurves from '../../../components/viz/ToneCurves.astro';
 
@@ -69,6 +70,16 @@ Add [FXAA](/kit/post/#fxaa), [TAA](/kit/taa/) or [depth of field](/kit/dof/) aro
 | `null`                   | No curve, for sources already in display range.      |
 
 Any curve from `@typegpu/color`, such as `hable`, fits `tone` too.
+
+A curve is a function from colour to colour, so you can mix two. The glass below mixes `tone.neutral`, which keeps its reds red, with `tone.aces`, which lets the sun burn to gold.
+
+<Hidden card="milk-sunset">
+  <ExampleFigure
+    example="milk-sunset"
+    controls={['fog', 'violette']}
+    caption="Drag the torch behind the glass and lower it. The milk scatters blue out of its light first, so the sun turns gold, then red."
+  />
+</Hidden>
 
 ## Bloom
 

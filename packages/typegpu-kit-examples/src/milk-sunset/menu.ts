@@ -1,12 +1,6 @@
 // The bar's menu beside the glass: drinks as swatches of the skies they make, and three buttons
 
-import {
-  passes,
-  pipelines,
-  text,
-  type Baked,
-  type Surface,
-} from '@typegpu/kit';
+import { passes, pipelines, text, type Baked, type Surface } from '@typegpu/kit';
 import { sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { DRINKS } from './drinks.ts';
@@ -16,7 +10,11 @@ import { SETTLED } from './milk.ts';
 
 export type Action = 'drop' | 'stir' | 'olive';
 
-const BUTTONS: readonly { readonly action: Action; readonly label: string; readonly wide: number }[] = [
+const BUTTONS: readonly {
+  readonly action: Action;
+  readonly label: string;
+  readonly wide: number;
+}[] = [
   { action: 'drop', label: 'Drop of milk', wide: 148 },
   { action: 'stir', label: 'Stir', wide: 76 },
   { action: 'olive', label: 'Olive', wide: 84 },
@@ -27,7 +25,15 @@ const SWATCH = 0;
 const FILLED = 1;
 const OUTLINED = 2;
 /** What the labels hold, in order; the drinks' names and the buttons follow. */
-const LABEL = { bar: 0, motto: 1, title: 2, line: 3, clock: 4, drinks: 5, buttons: 5 + DRINKS.length };
+const LABEL = {
+  bar: 0,
+  motto: 1,
+  title: 2,
+  line: 3,
+  clock: 4,
+  drinks: 5,
+  buttons: 5 + DRINKS.length,
+};
 const LABELS = 5 + COUNT;
 
 const BRASS = d.vec4f(0.78, 0.5, 0.22, 1);
@@ -40,6 +46,8 @@ const Item = d.struct({
   box: d.vec4f,
   /** Milk, fat, how chosen it is and its opacity. */
   look: d.vec4f,
+  /** Crème de violette in a swatch's drink. */
+  violet: d.f32,
   kind: d.u32,
 });
 
@@ -49,15 +57,28 @@ const Spot = d.struct({
   item: d.u32,
 });
 
+const toClip = (pixel: d.v2f) => {
+  'use gpu';
+  return d.vec4f((pixel / passes.viewport.$.size) * d.vec2f(2, -2) + d.vec2f(-1, 1), 0, 1);
+};
+
+/** A swatch: the light a glass with this much milk scatters, at a height above its horizon. */
+const skyOf = (height: number, milk: number, fat: number, violet: number) => {
+  'use gpu';
+  const depth = milk * SETTLED.depth * 0.8 * EXTENT * std.exp((-height * 1.75) / SETTLED.height);
+  const left = through(depth, fat, violet * 0.9, d.f32(0));
+  return seen(
+    Bands({
+      low: left.low * (FINE[0] + FATTY[0] * fat) * depth,
+      high: left.high * (FINE[1] + FATTY[1] * fat) * depth,
+    }),
+  );
+};
+
 export function createMenu(root: TgpuRoot, surface: Surface, baked: Baked) {
   const font = text.font(root, baked);
   const items = root.createUniform(d.arrayOf(Item, COUNT));
   const boxes = Array.from({ length: COUNT }, () => ({ x: 0, y: 0, w: 0, h: 0 }));
-
-  const toClip = (pixel: d.v2f) => {
-    'use gpu';
-    return d.vec4f((pixel / passes.viewport.$.size) * d.vec2f(2, -2) + d.vec2f(-1, 1), 0, 1);
-  };
 
   const labels = text.create(root, font, {
     capacity: LABELS,
@@ -67,19 +88,6 @@ export function createMenu(root: TgpuRoot, surface: Surface, baked: Baked) {
       return toClip(position.xy + offset * d.vec2f(1, -1));
     },
   });
-
-  /** A swatch: the light a glass with this much milk scatters, at a height above its horizon. */
-  const skyOf = (height: number, milk: number, fat: number) => {
-    'use gpu';
-    const depth = milk * SETTLED.depth * 0.8 * EXTENT * std.exp((-height * 1.75) / SETTLED.height);
-    const left = through(depth, fat, d.f32(0.25), d.f32(0));
-    return seen(
-      Bands({
-        low: left.low * (FINE[0] + FATTY[0] * fat) * depth,
-        high: left.high * (FINE[1] + FATTY[1] * fat) * depth,
-      }),
-    );
-  };
 
   const shapes = passes.drawing({
     label: 'milk sunset menu',
@@ -107,8 +115,12 @@ export function createMenu(root: TgpuRoot, surface: Surface, baked: Baked) {
         const inner = std.saturate(0.5 - edge - half.y * 0.2);
         const height = 0.42 - local.y / (half.y * 1.6);
         const sea = d.vec3f(0.004, 0.018, 0.024);
-        const sky = skyOf(std.max(height, 0), look.x, look.y) * 1.7;
-        const sun = std.smoothstep(half.y * 0.17, half.y * 0.17 - 1.5, std.length(local - d.vec2f(half.y * 0.18, half.y * 0.42)));
+        const sky = skyOf(std.max(height, 0), look.x, look.y, items.$[item].violet) * 1.7;
+        const sun = std.smoothstep(
+          half.y * 0.17,
+          half.y * 0.17 - 1.5,
+          std.length(local - d.vec2f(half.y * 0.18, half.y * 0.42)),
+        );
         const lit = sky + d.vec3f(1, 0.5, 0.16) * (sun * 0.9);
         const color = std.mix(sea, lit, std.saturate(height * half.y * 1.6));
         // The one being served wears a brass ring
@@ -128,7 +140,12 @@ export function createMenu(root: TgpuRoot, surface: Surface, baked: Baked) {
 
   let shown = '';
   /** Lays everything out for the surface's shape. */
-  const lay = (state: { drink: number; clock: string; fade: number; pressed: readonly number[] }) => {
+  const lay = (state: {
+    drink: number;
+    clock: string;
+    fade: number;
+    pressed: readonly number[];
+  }) => {
     const { width, height } = surface;
     const tall = height > width;
     const unit = tall ? Math.min(width / 390, height / 780) : Math.min(width / 1280, height / 800);
@@ -137,18 +154,31 @@ export function createMenu(root: TgpuRoot, surface: Surface, baked: Baked) {
 
     const left = tall ? width / 2 : 84 * unit;
     const rows = tall
-      ? { bar: 44, motto: 0, title: 92, line: 122, clock: 146, buttons: height / unit - 128, drinks: height / unit - 58 }
-      : { bar: 92, motto: 118, title: 400, line: 432, clock: 458, buttons: 530, drinks: 664 };
+      ? {
+          bar: 44,
+          motto: 0,
+          title: 92,
+          line: 122,
+          clock: 148,
+          buttons: height / unit - 128,
+          drinks: height / unit - 58,
+        }
+      : { bar: 92, motto: 118, title: 400, line: 432, clock: 464, buttons: 530, drinks: 664 };
     if (key !== shown) {
       shown = key;
       const align = tall ? 'center' : 'left';
-      const write = (label: number, words: string, em: number, tracking = 0, baseline: 'alphabetic' | 'middle' = 'alphabetic') =>
-        labels.write(label, words, { em: em * unit, align, tracking, baseline });
+      const write = (
+        label: number,
+        words: string,
+        em: number,
+        tracking = 0,
+        baseline: 'alphabetic' | 'middle' = 'alphabetic',
+      ) => labels.write(label, words, { em: em * unit, align, tracking, baseline });
       write(LABEL.bar, 'THE LOW SUN', tall ? 12 : 15, 0.34);
       write(LABEL.motto, tall ? '' : 'Skies by the glass', 15);
       write(LABEL.title, drink.name, tall ? 34 : 60, -0.035);
       write(LABEL.line, drink.line, tall ? 13.5 : 18);
-      write(LABEL.clock, `${state.clock} in the glass`, tall ? 12 : 14, 0.02);
+      write(LABEL.clock, `${state.clock} in the glass`, tall ? 14 : 20, 0.01);
 
       let x = tall ? left - (148 + 76 + 84 + 20) * 0.5 * unit : left;
       BUTTONS.forEach(({ label, wide }, i) => {
@@ -162,7 +192,10 @@ export function createMenu(root: TgpuRoot, surface: Surface, baked: Baked) {
       DRINKS.forEach(({ name }, i) => {
         const size = 50 * unit;
         boxes[i] = { x: first + i * gap, y: rows.drinks * unit, w: size, h: size };
-        labels.write(LABEL.drinks + i, name.replace(' at Night', ''), { em: 11.5 * unit, baseline: 'middle' });
+        labels.write(LABEL.drinks + i, name.replace(' at Night', ''), {
+          em: 11.5 * unit,
+          baseline: 'middle',
+        });
       });
     }
 
@@ -195,6 +228,7 @@ export function createMenu(root: TgpuRoot, surface: Surface, baked: Baked) {
             drinkAt ? Number(i === state.drink) : (state.pressed[button] ?? 0),
             state.fade,
           ),
+          violet: drinkAt?.violet ?? 0,
           kind: drinkAt ? SWATCH : button === 0 ? FILLED : OUTLINED,
         };
       }),

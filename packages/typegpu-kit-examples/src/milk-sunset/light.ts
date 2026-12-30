@@ -23,12 +23,12 @@ const STEPS = 28;
 /** Directions each cell gathers from a frame, and steps along each. */
 const RAYS = 6;
 const GATHER = 7;
-/** Share of the gathered light a frame replaces. The rest carries the higher orders. */
+/** Share of the gathered light a step replaces. The rest carries the higher orders. */
 const FRESH = 0.09;
 /** The torch's strength, for a sky near 1. */
-const POWER = 17;
+const POWER = 21;
 /** Light the glass and the bar return into the drink from its walls. */
-const WALLS = 0.12;
+const WALLS = 0.1;
 
 const four = (values: readonly number[], first: number) =>
   d.vec4f(values[first]!, values[first + 1]!, values[first + 2]!, values[first + 3]!);
@@ -98,7 +98,7 @@ export function createLight(
   const lows = ['a', 'b'].map((name) => volume(root, GRID.glow, `milk glow low ${name}`));
   const highs = ['a', 'b'].map((name) => volume(root, GRID.glow, `milk glow high ${name}`));
   const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-  const turn = root.createUniform(d.f32);
+  const turn = root.createUniform(d.vec2f);
 
   const glowLayout = tgpu.bindGroupLayout({
     low: { texture: d.texture3d(d.f32) },
@@ -127,7 +127,7 @@ export function createLight(
     return (POWER * spot * REACH * REACH) / (away * away);
   };
 
-  /** Milk towards the torch as optical depth of green, the light let past, and the spirit crossed. */
+  /** Milk towards the torch as optical depth of green, the light let past it, and the spirit crossed. */
   const towards = (p: d.v3f) => {
     'use gpu';
     return std.textureSampleLevel(beam.read.$, smooth.$, uvwOf(p), 0).xyz;
@@ -138,8 +138,7 @@ export function createLight(
     'use gpu';
     const way = towards(p);
     const left = through(way.x, world.$.fat, way.z * world.$.violet, d.f32(0));
-    const strength = beamAt(p) * way.y;
-    return Bands({ low: left.low * strength, high: left.high * strength });
+    return Bands({ low: left.low * way.y, high: left.high * way.y });
   };
 
   /** Light from every side that has already scattered, averaged over direction. */
@@ -156,7 +155,7 @@ export function createLight(
     'use gpu';
     const p = centerOf(id, GRID.beam);
     if (std.length(p.xz) > INNER + 0.06) {
-      std.textureStore(beam.write.$, id, d.vec4f(0, 1, 0, 0));
+      std.textureStore(beam.write.$, id, d.vec4f(0, beamAt(p), 0, 0));
       return;
     }
     const to = world.$.torch - p;
@@ -176,10 +175,14 @@ export function createLight(
       }
       open = std.min(open, std.saturate(0.5 + things(q) * 22));
     }
-    std.textureStore(beam.write.$, id, d.vec4f(depth, open * std.exp(-inky * 5), spirit, 0));
+    std.textureStore(
+      beam.write.$,
+      id,
+      d.vec4f(depth, beamAt(p) * open * std.exp(-inky * 5), spirit, 0),
+    );
   });
 
-  /** Gathers what the milk round a cell scatters its way, one more order every frame. */
+  /** Gathers what the milk round a cell scatters its way, one more order every time. */
   const gather = kernel(({ id }) => {
     'use gpu';
     const p = centerOf(id, GRID.glow);
@@ -193,8 +196,8 @@ export function createLight(
     let low = d.vec4f();
     let high = d.vec4f();
     for (let k = 0; k < RAYS; k++) {
-      const u = std.fract((d.f32(k) + 0.5) / RAYS + turn.$ * 0.381966);
-      const angle = 6.28318 * std.fract(d.f32(k) * 0.618034 + turn.$ * 0.754878);
+      const u = std.fract((d.f32(k) + 0.5) / RAYS + turn.$.x * 0.381966);
+      const angle = 6.28318 * std.fract(d.f32(k) * 0.618034 + turn.$.x * 0.754878);
       const y = u * 2 - 1;
       const across = std.sqrt(std.max(1 - y * y, 0));
       const dir = d.vec3f(across * std.cos(angle), y, across * std.sin(angle));
@@ -209,9 +212,13 @@ export function createLight(
         const sun = sunAt(q);
         const glow = glowAt(q);
         const step = through(density * len, world.$.fat, world.$.violet * len, d.f32(0));
-        const seenBy = density / (density + world.$.violet * 0.5 + 1e-4);
-        low += passed.low * (1 - step.low) * seenBy * (sun.low * 0.0796 + glow.low);
-        high += passed.high * (1 - step.high) * seenBy * (sun.high * 0.0796 + glow.high);
+        // Of the light a step stops, the milk scatters its share and the violette keeps the rest
+        const milkLow = (FINE[0] + FATTY[0] * world.$.fat) * density;
+        const milkHigh = (FINE[1] + FATTY[1] * world.$.fat) * density;
+        const shareLow = milkLow / (milkLow + TINT[0] * world.$.violet + 1e-4);
+        const shareHigh = milkHigh / (milkHigh + TINT[1] * world.$.violet + 1e-4);
+        low += passed.low * (1 - step.low) * shareLow * (sun.low * 0.0796 + glow.low);
+        high += passed.high * (1 - step.high) * shareHigh * (sun.high * 0.0796 + glow.high);
         passed = Bands({ low: passed.low * step.low, high: passed.high * step.high });
       }
       const wall = glowAt(start + dir * (len * GATHER * 0.96));
@@ -219,13 +226,21 @@ export function createLight(
       high += passed.high * wall.high * WALLS;
     }
     const before = glowAt(p);
-    std.textureStore(intoLayout.$.low, id, std.mix(before.low, low / RAYS, FRESH));
-    std.textureStore(intoLayout.$.high, id, std.mix(before.high, high / RAYS, FRESH));
+    std.textureStore(intoLayout.$.low, id, std.mix(before.low, low / RAYS, turn.$.y));
+    std.textureStore(intoLayout.$.high, id, std.mix(before.high, high / RAYS, turn.$.y));
   });
 
   const shining = root.createComputePipeline({ compute: shine });
   const gathering = root.createComputePipeline({ compute: gather });
-  const gathers = [0, 1].map((i) => gathering.with(reading[i]!).with(writing[1 - i]!));
+  const shines = milk.groups.map((group) => shining.with(group));
+  const gathers = milk.groups.map((group) =>
+    [0, 1].map((i) =>
+      gathering
+        .with(group)
+        .with(reading[i]!)
+        .with(writing[1 - i]!),
+    ),
+  );
   let turned = 0;
 
   return {
@@ -238,12 +253,13 @@ export function createLight(
     get group() {
       return reading[current]!;
     },
-    record(pass: TgpuComputePass) {
+    /** Lights the milk after `steps` steps of its flow. */
+    record(pass: TgpuComputePass, steps: number) {
       turned = (turned + 1) % 4096;
-      turn.write(turned);
-      pass.setPipeline(shining.with(milk.group));
+      turn.write(d.vec2f(turned, 1 - (1 - FRESH) ** steps));
+      pass.setPipeline(shines[milk.current]!);
       dispatch(pass, GRID.beam);
-      pass.setPipeline(gathers[current]!.with(milk.group));
+      pass.setPipeline(gathers[milk.current]![current]!);
       dispatch(pass, GRID.glow);
       current = 1 - current;
     },

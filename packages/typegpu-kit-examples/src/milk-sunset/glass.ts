@@ -117,17 +117,9 @@ export function createNoise(root: TgpuRoot) {
     compute: kernel(({ id }) => {
       'use gpu';
       const p = (d.vec3f(id) + 0.5) * (8 / TILE);
-      const broad = d.vec3f(
-        perlin3d.sample(p),
-        perlin3d.sample(p + 2.4),
-        perlin3d.sample(p + 5.5),
-      );
+      const broad = d.vec3f(perlin3d.sample(p), perlin3d.sample(p + 2.4), perlin3d.sample(p + 5.5));
       const q = p * 2;
-      const fine = d.vec3f(
-        perlin3d.sample(q),
-        perlin3d.sample(q + 1.7),
-        perlin3d.sample(q + 4.1),
-      );
+      const fine = d.vec3f(perlin3d.sample(q), perlin3d.sample(q + 1.7), perlin3d.sample(q + 4.1));
       std.textureStore(
         tile.write.$,
         id,

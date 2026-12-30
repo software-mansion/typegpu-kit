@@ -40,6 +40,39 @@ const inTriangle = (p: d.v2f, a: d.v2f, b: d.v2f, c: d.v2f) => {
   );
 };
 
+const hull = (q: d.v3f) => {
+  'use gpu';
+  const along = q.z / BOAT.half;
+  const sheer = 0.018 * along * along;
+  const beam =
+    BOAT.beam * std.sqrt(std.max(1 - along * along * std.select(0.55, 1, along > 0), 0.002));
+  const deep = std.saturate((q.y - sheer + BOAT.depth) / BOAT.depth);
+  const side = std.abs(q.x) - beam * (0.45 + 0.55 * std.sqrt(deep));
+  return std.max(std.max(side, std.abs(q.z) - BOAT.half), std.abs(q.y - sheer + 0.02) - 0.03) * 0.6;
+};
+
+const sails = (q: d.v3f) => {
+  'use gpu';
+  const side = d.vec2f(q.z, q.y);
+  const main = inTriangle(
+    side,
+    d.vec2f(-0.15, 0.045),
+    d.vec2f(0.012, 0.045),
+    d.vec2f(0.012, BOAT.mast),
+  );
+  const jib = inTriangle(
+    side,
+    d.vec2f(0.03, 0.04),
+    d.vec2f(0.155, 0.03),
+    d.vec2f(0.03, BOAT.mast * 0.86),
+  );
+  // Both sails belly to leeward
+  const belly = 0.035 * std.sin(std.saturate((q.y - 0.04) / 0.32) * Math.PI);
+  const cloth = std.max(std.min(main, jib), std.abs(q.x - belly) - 0.004);
+  const mast = std.max(std.length(q.xz - d.vec2f(0, 0.02)) - 0.0045, std.abs(q.y - 0.18) - 0.19);
+  return std.min(cloth, mast) * 0.75;
+};
+
 export function createThings(world: TgpuUniform<typeof World>, noise: Noise) {
   /** The liqueur's surface: its height above `SEA` at x and z. */
   const swellAt = (at: d.v2f) => {
@@ -65,38 +98,6 @@ export function createThings(world: TgpuUniform<typeof World>, noise: Noise) {
     return d.vec3f(rolled.x, rolled.y, pitched.x);
   };
 
-  const hull = (q: d.v3f) => {
-    'use gpu';
-    const along = q.z / BOAT.half;
-    const sheer = 0.018 * along * along;
-    const beam = BOAT.beam * std.sqrt(std.max(1 - along * along * std.select(0.55, 1, along > 0), 0.002));
-    const deep = std.saturate((q.y - sheer + BOAT.depth) / BOAT.depth);
-    const side = std.abs(q.x) - beam * (0.45 + 0.55 * std.sqrt(deep));
-    return std.max(std.max(side, std.abs(q.z) - BOAT.half), std.abs(q.y - sheer + 0.02) - 0.03) * 0.6;
-  };
-
-  const sails = (q: d.v3f) => {
-    'use gpu';
-    const side = d.vec2f(q.z, q.y);
-    const main = inTriangle(
-      side,
-      d.vec2f(-0.15, 0.045),
-      d.vec2f(0.012, 0.045),
-      d.vec2f(0.012, BOAT.mast),
-    );
-    const jib = inTriangle(
-      side,
-      d.vec2f(0.03, 0.04),
-      d.vec2f(0.155, 0.03),
-      d.vec2f(0.03, BOAT.mast * 0.86),
-    );
-    // Both sails belly to leeward
-    const belly = 0.035 * std.sin(std.saturate((q.y - 0.04) / 0.32) * 3.14159);
-    const cloth = std.max(std.min(main, jib), std.abs(q.x - belly) - 0.004);
-    const mast = std.max(std.length(q.xz - d.vec2f(0, 0.02)) - 0.0045, std.abs(q.y - 0.18) - 0.19);
-    return std.min(cloth, mast) * 0.75;
-  };
-
   const ice = (p: d.v3f) => {
     'use gpu';
     let nearest = d.f32(9);
@@ -108,10 +109,7 @@ export function createThings(world: TgpuUniform<typeof World>, noise: Noise) {
         q = d.vec3f(leant.x, leant.y, turned.y);
         // Melting has rounded the faces and left them uneven
         const melt = noise.at(q * 0.42 + cube.at).xyz - 0.5;
-        nearest = std.min(
-          nearest,
-          sdRoundedBox3d(q + melt * 0.085, cube.half, 0.035) * 0.85,
-        );
+        nearest = std.min(nearest, sdRoundedBox3d(q + melt * 0.085, cube.half, 0.035) * 0.85);
       } else {
         nearest = std.min(nearest, std.length(q) - 0.36);
       }

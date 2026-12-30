@@ -7,17 +7,31 @@ import { BASE, INNER, OUTER, RIM, SEA, TOP, type Noise, type World } from './gla
 import { seen, through } from './light.ts';
 import type { Milk } from './milk.ts';
 
-const SIZE = 640;
+const SIZE = 1024;
 /** The counter the map covers, from the glass's axis to each side. */
 const REACH = 4.6;
 /** Rays across the sheet: round the glass and up it. */
-const ACROSS = 170;
-const UP = 130;
+const ACROSS = 72;
+const UP = 64;
 /** The drink's refractive index, eased so that the light spreads over the counter in view. */
 const INDEX = 1.24;
-const BRIGHT = 2;
+const BRIGHT = 7;
+/** The least stretch, which keeps the brightest folds finite. */
+const FOLD = 0.35;
+/** Angle round the glass the sheet covers, in radians, and samples of the milk on a ray's way. */
+const SPREAD = 2.3;
+const SAMPLES = 10;
 /** How far above the lens the torch's reflector seems to stand, which throws its light down. */
 const REFLECTOR = 1.5;
+
+const Ray = d.struct({
+  /** Where it enters and leaves the glass. */
+  p: d.vec3f,
+  q: d.vec3f,
+  /** Where it lands on the counter: x and z. */
+  land: d.vec2f,
+  light: d.f32,
+});
 
 export function createCaustics(
   root: TgpuRoot,
@@ -36,68 +50,73 @@ export function createCaustics(
   const target = map.createView('render');
   const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
 
+  /** A ray of the torch through a point of the sheet: into the glass, out of it and on its way. */
+  const bend = (sheet: d.v2f) => {
+    'use gpu';
+    const torch = world.$.torch;
+    const turn = std.atan2(torch.x, torch.z) + (sheet.x - 0.5) * SPREAD;
+    // Hand-blown walls are never quite even
+    const uneven = noise.at(d.vec3f(turn * 0.32, sheet.y * 0.5, 0.6)).xy - 0.5;
+    const n = std.normalize(
+      d.vec3f(std.sin(turn), 0, std.cos(turn)) + d.vec3f(uneven.x, uneven.y, -uneven.x) * 0.05,
+    );
+    const p = d.vec3f(std.sin(turn) * OUTER, 0.03 + sheet.y * (RIM - 0.05), std.cos(turn) * OUTER);
+    const dir = std.normalize(p - torch - d.vec3f(0, REFLECTOR, 0));
+    const inner = std.refract(dir, n, 1 / INDEX);
+    const across = std.max(std.dot(inner.xz, inner.xz), 1e-4);
+    const chord = std.max(-2 * std.dot(p.xz, inner.xz), 0) / across;
+    const q = p + inner * chord;
+    const out = std.refract(inner, std.normalize(d.vec3f(-q.x, 0, -q.z)), INDEX);
+    const reach = std.max(q.y, 0) / std.max(-out.y, 0.02);
+    return Ray({
+      p,
+      q,
+      land: q.xz + out.xz * reach,
+      light: std.saturate(-std.dot(dir, n)) * std.step(0.02, -out.y),
+    });
+  };
+
   const pipeline = root.createRenderPipeline({
     vertex: tgpu.vertexFn({
-      in: { vertex: d.builtin.vertexIndex, quad: d.builtin.instanceIndex },
-      out: {
-        position: d.builtin.position,
-        /** Where the ray left on the sheet, whose stretch gives its brightness. */
-        sheet: d.vec2f,
-        color: d.vec3f,
-      },
-    })(({ vertex, quad }) => {
+      in: { vertex: d.builtin.vertexIndex, row: d.builtin.instanceIndex },
+      out: { position: d.builtin.position, stretch: d.f32, color: d.vec3f },
+    })(({ vertex, row }) => {
       'use gpu';
-      const corner = d.vec2u(
-        d.u32(vertex === 1 || vertex === 2 || vertex === 4),
-        d.u32(vertex === 2 || vertex === 4 || vertex === 5),
-      );
-      const cell = d.vec2u(quad % ACROSS, std.intdiv(quad, ACROSS)) + corner;
-      const sheet = d.vec2f(d.f32(cell.x) / ACROSS, d.f32(cell.y) / UP);
+      // Each row of the sheet is a strip that zigzags between its two edges
+      const sheet = d.vec2f(d.f32(vertex >>> 1) / ACROSS, d.f32(row + (vertex & 1)) / UP);
+      const ray = bend(sheet);
 
-      const torch = world.$.torch;
-      const front = std.atan2(torch.x, torch.z);
-      const turn = front + (sheet.x - 0.5) * 2.3;
-      // Hand-blown walls are never quite even
-      const uneven = noise.at(d.vec3f(turn * 0.32, sheet.y * 0.5, 0.6)).xy - 0.5;
-      const n = std.normalize(
-        d.vec3f(std.sin(turn), 0, std.cos(turn)) + d.vec3f(uneven.x, uneven.y, -uneven.x) * 0.05,
-      );
-      const p = d.vec3f(std.sin(turn) * OUTER, 0.03 + sheet.y * (RIM - 0.05), std.cos(turn) * OUTER);
-      const dir = std.normalize(p - torch - d.vec3f(0, REFLECTOR, 0));
-      const inner = std.refract(dir, n, 1 / INDEX);
-      const chord = std.max(-2 * std.dot(p.xz, inner.xz), 0) / std.max(std.dot(inner.xz, inner.xz), 1e-4);
-      const q = p + inner * chord;
-      const leaving = d.vec3f(-q.x, 0, -q.z);
-      const out = std.refract(inner, std.normalize(leaving), INDEX);
+      // How much counter a bit of the sheet covers there, 0 where it folds over
+      const e = 0.004;
+      const dx = (bend(sheet + d.vec2f(e, 0)).land - bend(sheet - d.vec2f(e, 0)).land) / (2 * e);
+      const dy = (bend(sheet + d.vec2f(0, e)).land - bend(sheet - d.vec2f(0, e)).land) / (2 * e);
+      const stretch = dx.x * dy.y - dx.y * dy.x;
 
+      // How much of the way across lies in the liqueur, and the milk on the rest
+      const chord = std.length(ray.q - ray.p);
+      const ends = std.clamp(d.vec2f(ray.p.y, ray.q.y), d.vec2f(BASE), d.vec2f(SEA));
+      const inky = (chord * std.abs(ends.x - ends.y)) / std.max(std.abs(ray.p.y - ray.q.y), 1e-3);
       let depth = d.f32(0);
-      let inky = d.f32(0);
-      for (let i = 0; i < 10; i++) {
-        const at = p + inner * (((d.f32(i) + 0.5) / 10) * chord);
-        if (at.y < SEA) {
-          inky += (chord / 10) * std.step(BASE, at.y);
-        } else if (at.y < TOP && std.length(at.xz) < INNER) {
-          depth += (milk.at(at) * chord) / 10;
+      for (let i = 0; i < SAMPLES; i++) {
+        const at = std.mix(ray.p, ray.q, (d.f32(i) + 0.5) / SAMPLES);
+        if (at.y > SEA && at.y < TOP && std.length(at.xz) < INNER) {
+          depth += (milk.at(at) * chord) / SAMPLES;
         }
       }
       const left = seen(through(depth, world.$.fat, world.$.violet * chord, inky * 0.7));
-      const reach = std.max(q.y, 0) / std.max(-out.y, 0.02);
-      const land = q + out * reach;
-      const open = std.step(0.02, -out.y) * std.step(0.1, std.dot(out, out));
-      const slant = std.saturate(-std.dot(dir, n));
       return {
-        position: d.vec4f(land.x / REACH, -land.z / REACH, 0, std.select(d.f32(-1), d.f32(1), open > 0)),
-        sheet,
-        color: std.max(left, d.vec3f()) * (slant * open),
+        position: d.vec4f(ray.land.x / REACH, -ray.land.y / REACH, 0, 1),
+        stretch,
+        color: std.max(left, d.vec3f()) * ray.light,
       };
     }),
-    fragment: tgpu.fragmentFn({ in: { sheet: d.vec2f, color: d.vec3f }, out: d.vec4f })(({ sheet, color }) => {
-      'use gpu';
-      const dx = std.dpdx(sheet);
-      const dy = std.dpdy(sheet);
-      const folded = std.abs(dx.x * dy.y - dx.y * dy.x) * (SIZE * SIZE);
-      return d.vec4f(color * std.min(folded * BRIGHT, 24), 1);
-    }),
+    fragment: tgpu.fragmentFn({ in: { stretch: d.f32, color: d.vec3f }, out: d.vec4f })(
+      ({ stretch, color }) => {
+        'use gpu';
+        return d.vec4f(color * (BRIGHT / (std.abs(stretch) + FOLD)), 1);
+      },
+    ),
+    primitive: { topology: 'triangle-strip' },
     targets: {
       format: 'rgba16float',
       blend: {
@@ -106,6 +125,8 @@ export function createCaustics(
       },
     },
   });
+
+  const pipelines = milk.groups.map((group) => pipeline.with(group));
 
   return {
     /** Light the glass casts at x and z on the counter. */
@@ -125,9 +146,14 @@ export function createCaustics(
     },
     record(frame: Frame) {
       const pass = frame.encoder.beginRenderPass({
-        colorAttachments: { view: target, clearValue: [0, 0, 0, 0], loadOp: 'clear', storeOp: 'store' },
+        colorAttachments: {
+          view: target,
+          clearValue: [0, 0, 0, 0],
+          loadOp: 'clear',
+          storeOp: 'store',
+        },
       });
-      pipeline.with(milk.group).with(pass).draw(6, ACROSS * UP);
+      pipelines[milk.current]!.with(pass).draw(2 * (ACROSS + 1), UP);
       pass.end();
     },
   };

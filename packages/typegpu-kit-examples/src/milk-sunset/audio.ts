@@ -44,7 +44,9 @@ export function createAudio() {
   };
 
   const clink = (pitch: number, loud: number, after = 0) =>
-    MODES.forEach((mode, i) => tone(pitch * mode, pitch * mode, loud / (1 + i * 1.6), 1.1 / (1 + i), after));
+    MODES.forEach((mode, i) =>
+      tone(pitch * mode, pitch * mode, loud / (1 + i * 1.6), 1.1 / (1 + i), after),
+    );
 
   return {
     wake,

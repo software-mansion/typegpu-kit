@@ -19,15 +19,15 @@ export const STEP = 1 / 60;
 const CELLS = GRID.flow;
 const FINE = GRID.milk;
 /** Jacobi iterations a step. The pressure starts from the last step's. */
-const ITERATIONS = 18;
+const ITERATIONS = 19;
 /** How fast milk sinks, per unit of density over its surroundings. */
 const WEIGHT = 1.5;
 /** The most a dense drop's weight counts, so it doesn't fall like a stone. */
-const HEAVIEST = 2.4;
+const HEAVIEST = 3.4;
 const VORTICITY = 0.42;
 const DRAG = 0.35;
 /** The settled milk: optical depth a unit at the liqueur for each drop, and its scale height. */
-export const SETTLED = { depth: 3.3, height: 0.5, haze: 0.015 };
+export const SETTLED = { depth: 4.3, height: 0.44, haze: 0.015 };
 
 const Params = d.struct({
   /** The drop entering this step: centre and radius. */
@@ -104,7 +104,7 @@ export function createMilk(root: TgpuRoot, noise: Noise) {
     'use gpu';
     const drift = d.vec3f(params.$.time * 0.006, 0, params.$.time * 0.004);
     const streak = noise.at(p * d.vec3f(0.42, 1.7, 0.42) + drift).x;
-    const wisp = noise.at(p * d.vec3f(0.9, 3.1, 0.9) - drift * 2).w;
+    const wisp = noise.at(p * d.vec3f(0.9, 2.1, 0.9) - drift * 2).y;
     const cloud = 0.55 + 0.9 * std.smoothstep(0.38, 0.78, streak * 0.7 + wisp * 0.3);
     const layer = std.exp(-(p.y - SEA) / SETTLED.height);
     return params.$.milk * (SETTLED.depth * layer * cloud + SETTLED.haze);
@@ -132,11 +132,7 @@ export function createMilk(root: TgpuRoot, noise: Noise) {
 
   const spinAt = (cell: d.v3i) => {
     'use gpu';
-    return std.textureLoad(
-      curl.read.$,
-      std.clamp(cell, d.vec3i(), d.vec3i(CELLS - 1)),
-      0,
-    ).w;
+    return std.textureLoad(curl.read.$, std.clamp(cell, d.vec3i(), d.vec3i(CELLS - 1)), 0).w;
   };
 
   const advect = kernel(({ id }) => {
@@ -307,11 +303,10 @@ export function createMilk(root: TgpuRoot, noise: Noise) {
     carry: root.createComputePipeline({ compute: carry }),
   };
   const advecting = reading.map((group) => kernels.advect.with(group));
-  // An even count of passes over the pressure leaves the last one in the first texture
+  // An odd count of passes leaves the pressure in the first texture, where the next step starts
   const diverging = kernels.diverge.with(solving[0]!);
   const relaxing = [1, 0].map((i) => kernels.relax.with(solving[i]!));
-  const projecting = kernels.project.with(solving[(ITERATIONS + 1) % 2]!);
-  const settle = kernels.relax.with(solving[1]!);
+  const projecting = kernels.project.with(solving[0]!);
   const predicting = reading.map((group) => kernels.predict.with(group));
   const carrying = [0, 1].map((i) => kernels.carry.with(reading[i]!).with(writing[1 - i]!));
 
@@ -319,6 +314,11 @@ export function createMilk(root: TgpuRoot, noise: Noise) {
     params,
     at,
     layout: milkLayout,
+    /** The two bind groups `at` reads the milk from, and which of them holds it now. */
+    groups: reading,
+    get current() {
+      return current;
+    },
     /** Binds the milk `at` reads. */
     get group() {
       return reading[current]!;
@@ -335,9 +335,6 @@ export function createMilk(root: TgpuRoot, noise: Noise) {
         dispatch(pass, CELLS);
       }
       pass.setPipeline(projecting);
-      dispatch(pass, CELLS);
-      // One more pass, so the next step starts from the texture `diverge` reads
-      pass.setPipeline(settle);
       dispatch(pass, CELLS);
       pass.setPipeline(predicting[current]!);
       dispatch(pass, FINE);
