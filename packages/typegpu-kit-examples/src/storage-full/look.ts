@@ -200,7 +200,10 @@ export function createLook(root: TgpuRoot, packing: Packing) {
       const look = view.$.gaze - items.$[index].position;
       const pupil = (look / (std.length(look) + 0.25)) * 0.085;
       const eye = d.vec2f(std.abs(q.x) - 0.3, q.y + 0.12);
-      const lid = std.max(view.$.open, 0.08);
+      // Each blinks in its own time
+      const beat = std.fract(step.$.time * 0.24 + seed * 17);
+      const blink = std.abs(std.min(beat / 0.035, 1) * 2 - 1);
+      const lid = std.max(std.min(view.$.open, blink), 0.08);
       const white = cover(std.length(eye / d.vec2f(1, lid)) - 0.23, w / lid);
       const dark = d.vec2f(q.x - std.sign(q.x) * 0.3 - pupil.x, q.y + 0.12 - pupil.y);
       const black = cover(std.length(dark) - 0.12, w) * white;
@@ -230,7 +233,7 @@ export function createLook(root: TgpuRoot, packing: Packing) {
     color *= std.mix(d.vec3f(0.55, 0.66, 0.86), WHITE, std.smoothstep(-0.05, 0.22, under));
 
     // The handle, standing off the rim
-    const grip = point + d.vec2f(0, bag.half.y * (1 + bag.bulge) + RIM + 0.05);
+    const grip = point + d.vec2f(0, bag.half.y * (1 + bag.bulge * 0.7) + RIM + 0.05);
     const ring = std.abs(sdRoundedBox2d(grip, d.vec2f(0.27, 0.09), 0.075)) - 0.028;
     const ringLean = std.clamp(grip.y * 6, -0.7, 0.7);
     const leather = tube(SHELL * 0.62, std.normalize(d.vec3f(0, ringLean, 0.8)), d.f32(0.6));
@@ -362,8 +365,7 @@ export function createLook(root: TgpuRoot, packing: Packing) {
         distance = over.da;
       }
     }
-    const under = packing.topmost(point - d.vec2f(0.04, 0.09), 0.05);
-    drop = std.min(drop, under.da);
+    drop = std.min(drop, packing.aloft(point - d.vec2f(0.04, 0.09)));
     const dark = (1 - std.smoothstep(-0.07, 0.05, drop)) * 0.34;
     const shadow = d.vec4f(d.vec3f(0.09, 0.07, 0.2) * dark, dark);
     if (index === NONE || distance > pixel) return shadow;

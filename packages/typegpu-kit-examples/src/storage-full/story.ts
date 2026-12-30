@@ -3,8 +3,8 @@ import { d } from 'typegpu';
 /** The loop's scenes: files pour in, a heart takes the last gap, the case is full, a photo arrives, it presses, it bursts. */
 export type Scene = 'fill' | 'last' | 'full' | 'arrive' | 'press' | 'burst' | 'alone';
 
-/** Seconds of each scene but `fill`, which lasts until the case is measured full. */
-const LENGTHS = { full: 0.55, arrive: 0.65, press: 1.15, burst: 1.1, alone: 1.5 } as const;
+/** Seconds of each scene but `fill` and `last`, which wait for the measured share. */
+const LENGTHS = { full: 0.75, arrive: 0.65, press: 1.15, burst: 1.1, alone: 1.5 } as const;
 const NEXT = {
   full: 'arrive',
   arrive: 'press',
@@ -14,6 +14,8 @@ const NEXT = {
 } as const satisfies Record<keyof typeof LENGTHS, Scene>;
 /** A measured share this close to 1 leaves less than a cell or two open. */
 const FULL = 0.99997;
+/** With the last gap open, the rest is full above this share. */
+const SETTLED = 0.99;
 /** How long after a touch the story goes on alone. */
 const PATIENCE = 4;
 /** Extra files a full case takes before it bursts. */
@@ -21,7 +23,7 @@ const STRAIN = 6;
 const REST = { gap: 0.01, swell: 0.016 };
 
 /** The gap the heart takes, in world units. */
-export const LAST = { x: -0.42, y: 0.04, radius: 0.085 };
+export const LAST = { x: -0.42, y: 0.04, radius: 0.118 };
 
 /** Orders for one step, as `Step` numbers them. */
 export const ORDER = { none: 0, take: 1, bring: 2, release: 3, add: 4, heart: 5 };
@@ -39,7 +41,7 @@ export function createStory(options: { pace: () => number }) {
   let noted = 0;
   let speed = 0;
   let sinceTaken = 9;
-  let refill = 0;
+  let refill = -9;
   /** How long the case has been full but for the last gap. */
   let waiting = 0;
   const orders: { order: number; hand?: d.v2f }[] = [];
@@ -78,6 +80,7 @@ export function createStory(options: { pace: () => number }) {
     if (scene === 'arrive') {
       orders.push({ order: ORDER.release });
       scene = 'full';
+      at = 0;
     }
   };
 
@@ -94,6 +97,10 @@ export function createStory(options: { pace: () => number }) {
     /** Whether one gap is left, which every Other watches. */
     get waiting() {
       return scene === 'last' || waiting > 0;
+    },
+    /** Whether room was just made, so the number shows it. */
+    get freeing() {
+      return refill > -0.4 || sinceTaken < 1.6;
     },
     get holding() {
       return holding;
@@ -114,8 +121,8 @@ export function createStory(options: { pace: () => number }) {
         state.last = LAST.radius;
         // The files swell shut the last slivers, slower as they close
         state.swell = REST.swell * Math.min(Math.max((at - 3.4) / 1.7, 0), 1) ** 1.6;
-        waiting = at > 5.1 ? waiting + dt : 0;
-        if (waiting > 0.45) enter('last');
+        waiting = (at > 4.6 && share > SETTLED) || at > 9 ? waiting + dt : 0;
+        if (waiting > 0.6) enter('last');
       } else if (scene === 'last') {
         if (share > FULL || at > 2.5) enter('full');
       } else if (scene !== 'full' || alone) {
@@ -128,6 +135,8 @@ export function createStory(options: { pace: () => number }) {
       }
       if (scene === 'full' || scene === 'arrive' || scene === 'press') {
         state.births = 3;
+        // The room a bulge makes goes to fewer, larger files
+        state.gap = scene === 'press' || extra > 0 ? 0.026 : REST.gap;
       }
       if (scene === 'burst' || scene === 'alone') {
         state.births = 0;
@@ -154,7 +163,7 @@ export function createStory(options: { pace: () => number }) {
 
       const gasp = scene === 'arrive' || scene === 'press' || scene === 'burst' ? 1 : 0;
       state.awe += (gasp - state.awe) * Math.min(dt * 12, 1);
-      const blinking = (scene === 'alone' ? at * 1.5 : at * 0.45) % 1;
+      const blinking = scene === 'alone' ? (at * 1.5) % 1 : 1;
       state.open = Math.abs(Math.min(blinking / 0.07, 1) * 2 - 1);
 
       if (noted > 0) state.status = note;
@@ -176,11 +185,14 @@ export function createStory(options: { pace: () => number }) {
 
     add(point: d.v2f, share: number) {
       touch();
+      if (scene === 'full' && share > 0.99) extra += 1;
+      if (extra >= STRAIN) {
+        enter('burst');
+        return;
+      }
       orders.push({ order: ORDER.add, hand: point });
-      if (scene !== 'full' || share < 0.995) return;
-      extra += 1;
+      if (extra === 0) return;
       say(['One more', 'It is fine', 'Still fits', 'Nearly', 'Oh no'][extra - 1] ?? '', 1.5);
-      if (extra >= STRAIN) enter('burst');
     },
 
     grab(point: d.v2f) {
@@ -203,6 +215,7 @@ export function createStory(options: { pace: () => number }) {
 
     /** Deletes a few tiny files, whose room is gone as fast. */
     tidy() {
+      if (state.sweep === SWEEP.burst) return;
       touch();
       state.sweep = SWEEP.tidy;
       extra = Math.max(extra - 1, 0);

@@ -23,6 +23,7 @@ export function createAudio(options: { on: () => boolean }) {
   return {
     /** Starts sound. Browsers allow it only from a press or a drag. */
     wake() {
+      if (context?.state === 'suspended') void context.resume();
       if (context || typeof AudioContext === 'undefined' || !options.on()) return;
       context = new AudioContext();
       const limiter = context.createDynamicsCompressor();

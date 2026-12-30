@@ -150,6 +150,21 @@ export function createPacking(root: TgpuRoot) {
     return found;
   };
 
+  /** Distance to the nearest thrown file, for its shadow. */
+  const aloft = (point: d.v2f) => {
+    'use gpu';
+    const from = listAt(point);
+    let least = d.f32(9);
+    for (let k = d.u32(0); k < LISTED; k++) {
+      const index = listed.$[from + k];
+      if (index === NONE) break;
+      if (still.$[index].state === THROWN) {
+        least = std.min(least, sdItem(still.$[index], point, step.$.time));
+      }
+    }
+    return least;
+  };
+
   /** Direction away from a file at a point. */
   const away = (index: number, point: d.v2f) => {
     'use gpu';
@@ -301,7 +316,9 @@ export function createPacking(root: TgpuRoot) {
       const twist = ((torque / outline) * CELL * 1.6) / item.size;
       item.spin = std.mix(item.spin, std.clamp(twist, -0.05, 0.05), 0.5);
       item.angle += item.spin;
-      const rate = std.clamp(1 - pressure / 0.5, -1, 1) * step.$.growth;
+      // Other bears more pressure than the rest, so it always finds room
+      const bears = std.select(d.f32(0.5), d.f32(0.75), item.kind === OTHER);
+      const rate = std.clamp(1 - pressure / bears, -1, 1) * step.$.growth;
       item.size += (item.size * 1.5 + 0.02) * rate * dt;
       if (pressure < 0.2) item.goal = std.min(item.goal * (1 + dt * 0.12), std.max(item.goal, 0.34));
       item.size = std.clamp(item.size, 0.006, item.goal);
@@ -353,9 +370,14 @@ export function createPacking(root: TgpuRoot) {
 
     if (step.$.sweep !== 0) {
       let cleared = d.u32(0);
-      for (let i = d.u32(1); i < CAPACITY; i++) {
+      for (let i = d.u32(0); i < CAPACITY; i++) {
         if (moving.$[i].state !== PACKED) continue;
-        if (step.$.sweep === 2 && (moving.$[i].size > 0.035 || cleared >= 3)) continue;
+        if (moving.$[i].kind === OTHER && step.$.sweep === 2) {
+          moving.$[i].goal = std.min(moving.$[i].goal * 1.12, 0.34);
+          continue;
+        }
+        if (i === 0) continue;
+        if (step.$.sweep === 2 && (moving.$[i].size > 0.05 || moving.$[i].size < 0.026 || cleared >= 6)) continue;
         cleared += 1;
         const from = moving.$[i].position / step.$.bag.half;
         const kick = d.vec2f(randf.sample() - 0.5, randf.sample() - 0.5);
@@ -377,8 +399,8 @@ export function createPacking(root: TgpuRoot) {
         born.seed = randf.sample();
         born.angle = (randf.sample() - 0.5) * 0.5;
         born.kind = PHOTO;
-        born.size = 0.34;
-        born.goal = 0.34;
+        born.size = 0.42;
+        born.goal = 0.42;
         born.state = HELD;
         if (order === 4) {
           born.kind = d.u32(randf.sample() * 8) % 8;
@@ -388,8 +410,8 @@ export function createPacking(root: TgpuRoot) {
         } else if (order === 5) {
           born.kind = LIKE;
           born.angle = 0;
-          born.size = 0.012;
-          born.goal = 0.09;
+          born.size = 0.03;
+          born.goal = 0.15;
           born.state = PACKED;
         } else {
           holding.$[0] = slot;
@@ -488,6 +510,7 @@ export function createPacking(root: TgpuRoot) {
     hand: hand.as('readonly'),
     nearest,
     topmost,
+    aloft,
     counts: read,
 
     /** Lays the grids over a case of `half` size and a screen from `from` to `to`, in world units. */

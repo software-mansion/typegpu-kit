@@ -56,6 +56,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const page = {
     width: 0,
     height: 0,
+    ratio: 1,
     half: d.vec2f(1.75, 0.74),
     centre: d.vec2f(),
     scale: 1,
@@ -63,7 +64,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   };
   const written: string[] = [];
   let share = 0;
-  let shares = new Float32Array(KINDS.length);
+  const shares = new Float32Array(KINDS.length);
   let pointer = d.vec2f(0, 0.3);
   let hovering = false;
   let pressed = 0;
@@ -83,7 +84,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   /** Lays the page out for the surface's size: words and bar above, the case filling the rest. */
   const layout = () => {
     const { width, height } = surface;
-    if (page.width === width && page.height === height) return;
+    const ratio = surface.pixelRatio ?? 1;
+    if (page.width === width && page.height === height && page.ratio === ratio) return;
     const tall = height > width * 1.1;
     const u = tall ? Math.min(width / 390, height / 700) : Math.min(width / 1280, height / 800);
     const edge = (tall ? 20 : 46) * u;
@@ -97,9 +99,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       room / (2 * (half.y + lip) + 0.16),
     );
     page.centre = d.vec2f(width / 2, head + room / 2 + 0.07 * page.scale);
-    Object.assign(page, { width, height });
+    Object.assign(page, { width, height, ratio });
 
-    const ratio = surface.pixelRatio ?? 1;
     sizes.title = ((tall ? 27 : 44) * u) / ratio;
     sizes.share = ((tall ? 74 : 104) * u) / ratio;
     sizes.status = ((tall ? 15 : 20) * u) / ratio;
@@ -194,12 +195,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const counts = packing.counts.take();
       if (counts && counts[0]! > 0) {
         share = counts[1]! / counts[0]!;
-        shares = Float32Array.from({ length: KINDS.length }, (_, k) => counts[2 + k]! / counts[0]!);
+        for (let k = 0; k < shares.length; k++) shares[k] = counts[2 + k]! / counts[0]!;
       }
 
       const runs = started ? Math.min(steps, 2) : HEAD_START;
       const before = story.scene;
-      if (steps > 0) story.update(steps * STEP, share);
+      if (steps > 0) story.update(Math.min(steps, 2) * STEP, share);
       if (story.scene !== before) {
         if (story.scene === 'full' && before === 'last') audio.done();
         if (story.scene === 'burst') audio.burst();
@@ -220,7 +221,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           last: d.vec3f(LAST.x, LAST.y, state.last),
           gap: started ? state.gap : 0.08,
           swell: state.swell,
-          growth: started ? 1 : 2,
+          growth: started ? values.pace : 2,
           order: state.order,
           sweep: state.sweep,
           births: state.births,
@@ -258,11 +259,16 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       });
 
       const { scene } = story;
-      const full = scene === 'full' || scene === 'press';
-      const shown = full && state.over > 0.01 ? 1 : share;
-      write(TITLE, headline(scene, shown), sizes.title, 'left');
-      const over = state.over > 0.03 ? `${(100 + state.over * 13).toFixed(0)}%` : percent(shown);
-      write(SHARE, share > 0 ? over : '', sizes.share, page.height > page.width * 1.1 ? 'left' : 'right');
+      const full = scene === 'full' && share > 0.995 && !story.freeing;
+      const shown = full || scene === 'arrive' || state.over > 0.01 ? 1 : share;
+      // As it bursts, the page is as late as the counts to notice
+      if (scene !== 'burst' || share < 0.5) {
+        write(TITLE, headline(scene, shown), sizes.title, 'left');
+        const past = state.over > 0.03;
+        const number = past ? `${(100 + state.over * 13).toFixed(0)}%` : percent(shown);
+        const tall = page.height > page.width * 1.1;
+        write(SHARE, share > 0 ? number : '', sizes.share, tall ? 'left' : 'right');
+      }
       write(STATUS, state.status, sizes.status, 'left');
       write(FREE, 'Free up space', sizes.free, 'center');
 
