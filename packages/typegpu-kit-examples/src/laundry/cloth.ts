@@ -45,16 +45,7 @@ export function createCloth(
   const normal = root.createBuffer(Points).$usage('storage');
   /** The wind at each particle, and at the end of a step its calmed speed. */
   const air = root.createMutable(Points);
-  const knots = root.createReadonly(
-    d.arrayOf(Knot, count),
-    pattern.knots.map((p) => ({
-      uv: d.vec2f(...p.uv),
-      piece: p.piece,
-      peg: p.peg,
-      beside: d.vec4u(...p.beside),
-      side: p.side,
-    })),
-  );
+  const knots = root.createReadonly(d.arrayOf(Knot, count), [...pattern.knots]);
   const joints = root.createReadonly(d.arrayOf(Joint, pattern.joints.length), [...pattern.joints]);
   const pairs = root.createReadonly(d.arrayOf(Joint, pattern.pairs.length), [...pattern.pairs]);
   const motions = root.createUniform(d.arrayOf(Motion, pieces.length));
@@ -377,7 +368,7 @@ export function createCloth(
     grasp: holding.grasp,
     step(pass: TgpuComputePass) {
       run(pass, feeling);
-      run(pass, gathering, 1);
+      run(pass, gathering, Math.ceil(pieces.length / 16));
       for (let i = 0; i < SUBSTEPS; i++) {
         run(pass, moving);
         pass.setPipeline(joining);

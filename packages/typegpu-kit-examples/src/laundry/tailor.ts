@@ -1,7 +1,8 @@
 // Cuts pieces into particles, sews their layers and sorts what joins them into batches that never
 // share a particle, so a kernel solves each batch at once
 
-import type { Joint } from './records.ts';
+import { d } from 'typegpu';
+import type { Joint, Knot } from './records.ts';
 import { isOpen, outlineOf, type Piece } from './pieces.ts';
 
 /** No neighbour, no peg. */
@@ -15,16 +16,6 @@ const GIVE = { thread: 0, shear: 3e-6, bend: 1.2e-5 };
 export interface Range {
   readonly first: number;
   readonly count: number;
-}
-
-export interface Knot {
-  readonly uv: readonly [number, number];
-  readonly piece: number;
-  readonly peg: number;
-  /** The particles left, right, above and below, itself where the cloth ends. */
-  readonly beside: readonly [number, number, number, number];
-  /** 1 on the front of a sewn piece, -1 on its back, 0 on a single cloth. */
-  readonly side: number;
 }
 
 export interface Pattern {
@@ -109,10 +100,10 @@ export function tailor(pieces: readonly Piece[]): Pattern {
           const held = piece.pegs.findIndex(([pu, pv]) => Math.hypot(u - pu, v - pv) < hold);
           const or = (i: number) => (i < 0 ? self : i);
           knots.push({
-            uv: [u, v],
+            uv: d.vec2f(u, v),
             piece: index,
             peg: held < 0 ? NONE : pegs + held,
-            beside: [or(at(x - 1, y)), or(at(x + 1, y)), or(at(x, y - 1)), or(at(x, y + 1))],
+            beside: d.vec4u(or(at(x - 1, y)), or(at(x + 1, y)), or(at(x, y - 1)), or(at(x, y + 1))),
             side: layers === 1 ? 0 : layer === 0 ? 1 : -1,
           });
 
@@ -137,8 +128,8 @@ export function tailor(pieces: readonly Piece[]): Pattern {
     }
 
     const offCentre = (i: number) => {
-      const [u, v] = knots[i]!.uv;
-      return Math.hypot(u, v + height / 2);
+      const { x, y } = knots[i]!.uv;
+      return Math.hypot(x, y + height / 2);
     };
     let middle = start;
     for (let i = start; i < knots.length; i++) if (offCentre(i) < offCentre(middle)) middle = i;

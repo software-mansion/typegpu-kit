@@ -156,7 +156,8 @@ export async function createScene(
 
   const sim = clock.fixedStep({ step: STEP });
   const eye = d.vec3f();
-  const mood = { gust: 0, shut: 0 };
+  let stirred = 0;
+  const shut = { doors: 0, rest: 0 };
   let time = 0;
   let settled = false;
   let grasping = false;
@@ -248,7 +249,7 @@ export async function createScene(
       const next = layoutFor(surface.width / surface.height);
       if (next !== layout) {
         layout = next;
-        washing.arrange(next, !values.quiet && !day.cleared);
+        washing.arrange(next, !values.quiet && !day.emptied);
         if (values.quiet) washing.takeIn();
         settled = false;
         arrange();
@@ -264,11 +265,12 @@ export async function createScene(
         washing.step(STEP, day.blowing, day.held);
       }
       day.listen();
-      mood.gust += (day.blowing - mood.gust) * Math.min(frame.dt * 6, 1);
-      mood.shut +=
-        ((values.quiet && washing.garments.every((g) => g.state === 'away') ? 1 : 0) - mood.shut) *
-        Math.min(frame.dt * 2.6, 1);
-      street.shutter(mood.shut);
+      stirred += (day.blowing - stirred) * Math.min(frame.dt * 6, 1);
+      const swing = Math.min(frame.dt * 3, 1);
+      const empty = washing.garments.every((g) => g.state === 'away');
+      shut.rest += ((values.quiet ? 1 : 0) - shut.rest) * swing;
+      shut.doors += ((values.quiet && empty ? 1 : 0) - shut.doors) * swing;
+      street.shutter(shut);
       fittings.shush(values.quiet);
       wind.write(steps * STEP);
       const fresh = washing.write(eye, day.held);
@@ -287,9 +289,9 @@ export async function createScene(
         cat: catAt(),
         awake,
         pigeon: [bird.x, bird.y, bird.z],
-        facing: bird.away > 4.2 ? -1 : 1,
+        facing: bird.facing,
         flying: bird.away > 0 ? 1 : 0,
-        wind: mood.gust,
+        wind: stirred,
       });
 
       const compute = frame.encoder.beginComputePass();
@@ -297,7 +299,7 @@ export async function createScene(
       if (grasping) cloth.grasp(compute);
       grasping = false;
       drops.spawn(compute, frame);
-      drops.drip(compute, steps);
+      if (!settling) drops.drip(compute, steps);
       for (let i = 0; i < steps; i++) {
         cloth.step(compute);
         drops.step(compute);

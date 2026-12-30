@@ -13,6 +13,8 @@ export const Knot = d.struct({
   side: d.f32,
 });
 
+export type Knot = d.Infer<typeof Knot>;
+
 export const Joint = d.struct({ a: d.u32, b: d.u32, rest: d.f32, give: d.f32 });
 export type Joint = d.Infer<typeof Joint>;
 

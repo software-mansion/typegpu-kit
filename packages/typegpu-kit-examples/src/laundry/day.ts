@@ -9,17 +9,19 @@ import type { Washing, Way } from './washing.ts';
 import type { Wind } from './wind.ts';
 
 /** Seconds of the day that plays by itself, and when each part of it begins. */
-const DAY = 14.8;
+const DAY = 16.4;
 const AT = { swipe: 1.7, next: 2.4, gust: 5.6 };
 /**
  * Seconds after a gust begins: the camera goes to the sock left behind, its pairing fails and wakes
- * the cat, it tries again, and everything is hauled back.
+ * the cat, it tries again, Mamma calls back before anyone, and the rest is hauled out after her.
  */
-const CLEARED = { look: 2.2, stall: 2.9, start: 3.5, haul: 4.9 };
+const CLEARED = { look: 2.2, stall: 2.9, start: 4, call: 5.5, haul: 7.4 };
 /** Seconds without a touch before the day goes on by itself. */
 const REST = 6;
 /** Seconds a gust takes to build, to blow and to die down. */
 const GUST = { build: 0.6, blow: 1.15, fade: 0.8 };
+/** Seconds the pigeon flies before it turns back. */
+const FLOWN = 4.2;
 /** A pull this far, in metres, or this fast, in metres a second, takes a piece off its pegs. */
 const TUG = { far: 0.6, fast: 5 };
 /** The height of a line above the cloth's own edge, where a hand still finds the piece. */
@@ -41,17 +43,20 @@ export function createDay(options: { washing: Washing; wind: Wind; sound: Sound;
   let untouched = REST + 1;
   let gusting = -1;
   let cleared = -1;
-  let scattered = 0;
+  let passed = 0;
   let spinner = 0;
   let awake = 0;
   let glance = 0;
-  let bird = { away: 0, x: 0, y: 0, z: 0 };
+  let bird = { away: 0, facing: 1, x: 0, y: 0, z: 0 };
   let returning = 0;
   let quiet = false;
+  /** How wet what is owed comes out, or -1 when nothing waits for a piece still in the air. */
+  let owed = -1;
   let held = -1;
   /** Whether a hand strokes the air. */
   let stirring = false;
   const from = d.vec3f();
+  const spot = d.vec3f();
   const hand = d.vec3f();
   const last = d.vec3f();
   const pull = d.vec3f();
@@ -95,7 +100,9 @@ export function createDay(options: { washing: Washing; wind: Wind; sound: Sound;
   };
 
   const haulAll = (wet: number) => {
-    if (garments[jersey]!.state !== 'hung') count();
+    owed = garments.some((g) => g.state === 'loose') ? wet : -1;
+    const free = garments[spare()]!.state === 'away';
+    if (garments[jersey]!.state !== 'hung' && free) count();
     const out = [...PIECES.keys()].filter((i) => i > PIECE.nextJersey || i === jersey);
     washing.haul(out, (i) => (i === jersey ? 1 : i < NOTIFICATIONS ? wet : 0.1));
   };
@@ -118,7 +125,7 @@ export function createDay(options: { washing: Washing; wind: Wind; sound: Sound;
       if (g.state !== 'hung' || g.popping.length > 0) continue;
       const line = washing.ropes.at(g.rope, g.x);
       if (line.z <= nearest) continue;
-      const at = reach(line.z, from);
+      const at = reach(line.z, spot);
       const piece = PIECES[i]!;
       const within =
         Math.abs(at.x - g.x) < piece.width / 2 + 0.05 &&
@@ -143,11 +150,12 @@ export function createDay(options: { washing: Washing; wind: Wind; sound: Sound;
   };
 
   const go = (dt: number) => {
-    untouched += dt;
+    untouched = held >= 0 || stirring ? 0 : untouched + dt;
     const before = clock;
     if (values.quiet !== quiet) {
       quiet = values.quiet;
       cleared = -1;
+      owed = -1;
       if (quiet) washing.takeIn();
       else haulAll(0);
     }
@@ -159,11 +167,12 @@ export function createDay(options: { washing: Washing; wind: Wind; sound: Sound;
         washing.ropes.knock(rope, x, 1.6, 0.8);
         glance = 1.5;
       }
+      if (then < CLEARED.call && cleared >= CLEARED.call) ring();
       if (cleared > CLEARED.haul) {
         cleared = -1;
         haulAll(0.55);
       }
-    }
+    } else if (owed >= 0) haulAll(owed);
     if (untouched > REST && !quiet) {
       const past = (at: number) => before < at && clock >= at;
       clock += dt;
@@ -199,7 +208,7 @@ export function createDay(options: { washing: Washing; wind: Wind; sound: Sound;
       return gusting;
     },
     /** Whether what a gust took is still gone. */
-    get cleared() {
+    get emptied() {
       return cleared >= 0;
     },
     /** How hard it blows, from 0 to 1. */
@@ -211,7 +220,7 @@ export function createDay(options: { washing: Washing; wind: Wind; sound: Sound;
     },
     get shot(): Shot {
       const { open, wide, sock } = washing.layout.shots;
-      if (cleared > CLEARED.look && isOut(PIECE.sock)) return sock;
+      if (cleared > CLEARED.look && cleared < CLEARED.call && isOut(PIECE.sock)) return sock;
       if (untouched < REST) return wide;
       return clock < AT.swipe + 0.5 || clock > DAY - 1.6 ? open : wide;
     },
@@ -233,7 +242,7 @@ export function createDay(options: { washing: Washing; wind: Wind; sound: Sound;
     clearAll: gust,
     /** A tap: a puff of air at what is there. */
     puff() {
-      const at = reach(-0.3, from);
+      const at = reach(-0.3, spot);
       wind.state.puffAt = d.vec3f(at.x, at.y, at.z);
       puffed.x = 0;
       puffed.y = 2;
@@ -264,6 +273,7 @@ export function createDay(options: { washing: Washing; wind: Wind; sound: Sound;
       return true;
     },
     move(dt: number) {
+      const follow = 1 - Math.exp(-dt * 26);
       if (held < 0) {
         if (!stirring) return;
         // A hand through empty air drags the air with it
@@ -282,8 +292,8 @@ export function createDay(options: { washing: Washing; wind: Wind; sound: Sound;
       reach(z + BEFORE, hand);
       const [dx, dy] = [hand.x - from.x, hand.y - from.y];
       const step = Math.max(dt, 1 / 120);
-      pull.x += ((hand.x - last.x) / step - pull.x) * 0.35;
-      pull.y += ((hand.y - last.y) / step - pull.y) * 0.35;
+      pull.x += ((hand.x - last.x) / step - pull.x) * follow;
+      pull.y += ((hand.y - last.y) / step - pull.y) * follow;
       last.x = hand.x;
       last.y = hand.y;
       if (Math.hypot(dx, dy) > TUG.far || Math.hypot(pull.x, pull.y) > TUG.fast) {
@@ -315,8 +325,8 @@ export function createDay(options: { washing: Washing; wind: Wind; sound: Sound;
         if (gusting > GUST.build + GUST.blow + GUST.fade) gusting = -1;
       }
       const blowing = day.blowing;
-      scattered += dt;
-      const lull = 0.75 + Math.sin(scattered * 0.9) * 0.3;
+      passed += dt;
+      const lull = 0.75 + Math.sin(passed * 0.9) * 0.3;
       const { breeze } = wind.state;
       breeze.x = (0.35 * lull + blowing * 2.2) * values.wind;
       breeze.y = (0.1 + blowing * 0.9) * values.wind;
@@ -340,21 +350,28 @@ export function createDay(options: { washing: Washing; wind: Wind; sound: Sound;
     if (bird.away > 0) {
       bird.away += dt;
       const t = bird.away;
-      if (t < 4.2) {
-        bird = { away: t, x: line.x + t * 1.4 + t * t * 0.4, y: line.y + t * 1.5, z: -t * t * 1.3 };
-      } else if (t < 6.4) {
+      if (t < FLOWN) {
+        bird = {
+          away: t,
+          facing: 1,
+          x: line.x + t * 1.4 + t * t * 0.4,
+          y: line.y + t * 1.5,
+          z: -t * t * 1.3,
+        };
+      } else if (t < FLOWN + 2.2) {
         // Comes back the way it went
-        const s = 1 - (t - 4.2) / 2.2;
+        const s = 1 - (t - FLOWN) / 2.2;
         const ease = s * s * (3 - 2 * s);
         bird = {
           away: t,
+          facing: -1,
           x: line.x + ease * 5,
           y: line.y + 0.02 + ease * 2.6,
           z: line.z - ease * 5,
         };
       } else bird.away = 0;
     }
-    if (bird.away === 0) bird = { away: 0, x: line.x, y: line.y + 0.008, z: line.z };
+    if (bird.away === 0) bird = { away: 0, facing: 1, x: line.x, y: line.y + 0.008, z: line.z };
   };
   return day;
 }

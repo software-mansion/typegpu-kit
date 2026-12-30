@@ -254,7 +254,7 @@ export function createAnimals(pool: meshPool.MeshPool, street: Street) {
 
       const [px, py, pz] = mood.pigeon;
       const { facing, flying } = mood;
-      const nod = flying > 0 ? 0 : Math.max(Math.sin(time * 2.3), 0.7) * 0.05 - 0.03;
+      const nod = flying > 0 ? 0.5 : Math.max(Math.sin(time * 2.3), 0.7) * 0.05 - 0.03;
       const turned = facing > 0 ? 0 : Math.PI;
       const bow = Math.sin(nod / 2);
       set.write(ids.pigeon, {
@@ -266,11 +266,11 @@ export function createAnimals(pool: meshPool.MeshPool, street: Street) {
         const beat = Math.sin(time * 38) * 0.95 + 0.25;
         const show = flying > 0 ? 1 : 0;
         // Around x for the beat, then around y to the other side
-        const [s, c] = [Math.sin((-beat * side) / 2), Math.cos(beat / 2)];
+        const [s, c] = [Math.sin(-beat / 2), Math.cos(beat / 2)];
         set.write(id, {
           position: [px, py + 0.15, pz + side * 0.05],
-          rotation: [s, 0, 0, c],
-          scale: [show, show, show * side],
+          rotation: side > 0 ? [s, 0, 0, c] : [0, c, -s, 0],
+          scale: [show, show, show],
         });
       }
     },

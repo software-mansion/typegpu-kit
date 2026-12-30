@@ -21,14 +21,18 @@ import type { Garment, Washing } from './washing.ts';
 
 const CORD = hexToLinearRgb('#efe6d2');
 const WOOD = hexToLinearRgb('#e0ac66');
+const RUST = hexToLinearRgb('#6e4636');
 const STEEL = hexToLinearRgb('#8c93a0');
 /** Pegs flying off at once, at most. */
-const SPARE = 24;
+const SPARE = 32;
 /** Metres across the badge that counts what hangs out. */
 const BADGE = 0.21;
+const ENAMEL = hexToLinearRgb('#1b4fa3');
+const PAINT = hexToLinearRgb('#fbf8f0');
 const RED = hexToLinearRgb('#ff3b30');
 /** Height of the return line above the one the washing hangs on. */
 const RETURN = 0.19;
+const WHEEL = 0.13;
 /** Metres of iron that hold a pulley off its wall. */
 const ARM = 0.9;
 
@@ -101,9 +105,9 @@ export function createFittings(
     side: i % 2 === 0 ? -1 : 1,
     wheel: set.add(rod, {
       rotation: [Math.SQRT1_2, 0, 0, Math.SQRT1_2],
-      scale: [RETURN, 0.035, RETURN],
-      color: [STEEL.x, STEEL.y, STEEL.z],
-      roughness: 0.4,
+      scale: [WHEEL, 0.035, WHEEL],
+      color: [RUST.x, RUST.y, RUST.z],
+      roughness: 0.7,
     }),
     arm: set.add(rod, {
       rotation: [0, 0, Math.SQRT1_2, Math.SQRT1_2],
@@ -121,10 +125,8 @@ export function createFittings(
       return cameras.toClip(position + d.vec3f(offset, 0));
     },
   });
-  const BLUE = hexToLinearRgb('#1b4fa3');
-  const WHITE = hexToLinearRgb('#fbf8f0');
   let hushed = false;
-  const write = (i: number, words: string) => {
+  const letter = (i: number, words: string) => {
     const rows = words.split('\n').length;
     lettering.write(i, words, { em: rows > 1 ? 0.118 : 0.15, tracking: 0.03, leading: 1.1 });
   };
@@ -142,12 +144,12 @@ export function createFittings(
       scale: [0.025, width + 0.6, 0.025],
       ...iron,
     });
-    write(i, sign.words);
+    letter(i, sign.words);
     const hooks = [-1, 1].map((end) => ({
       end,
       id: set.add(rod, { scale: [0.012, 0.09, 0.012], ...iron }),
     }));
-    return { sign, hooks, rim: plate(0.05, WHITE), face: plate(0.02, BLUE), bar };
+    return { sign, hooks, rim: plate(0.05, PAINT), face: plate(0.02, ENAMEL), bar };
   });
 
   // The badge on the last sign: how many notifications hang out
@@ -173,12 +175,12 @@ export function createFittings(
     const size = out > 0 ? BADGE : 0;
     set.write(badge, { scale: [size, 0.02, size] });
   };
-  let pressed = false;
+  let rocked = false;
   /** Rocks the last sign on its hooks and lights it up, `since` seconds after it set off a gust. */
-  const press = (since: number) => {
+  const rock = (since: number) => {
     const rocks = since >= 0 && since < 1.2;
-    if (!rocks && !pressed) return;
-    pressed = rocks;
+    if (!rocks && !rocked) return;
+    rocked = rocks;
     const force = rocks ? Math.exp(-since * 4) : 0;
     const back = force * Math.cos(since * 17) * 0.14;
     const { x, y, z } = washing.layout.signs;
@@ -188,15 +190,15 @@ export function createFittings(
     set.write(rim, { position: [at, y, z - back] });
     set.write(face, {
       position: [at, y, z + 0.004 - back],
-      emission: [BLUE.x * glow, BLUE.y * glow, BLUE.z * glow],
+      emission: [ENAMEL.x * glow, ENAMEL.y * glow, ENAMEL.z * glow],
     });
     const size = counted > 0 ? BADGE * (1 + force * 0.9) : 0;
     const corner = [at + sign.width / 2, y + sign.height / 2] as const;
     set.write(badge, { position: [...corner, z + 0.03 - back], scale: [size, 0.02, size] });
     lettering.write(signs.length, counted > 0 ? String(counted) : '', { em: size * 0.72 || 0.1 });
     lettering.labels.patch({
-      [hung.length - 1]: { position: d.vec3f(at, y, z + 0.022 - back), color: d.vec4f(WHITE, 1) },
-      [signs.length]: { position: d.vec3f(...corner, z + 0.045 - back), color: d.vec4f(WHITE, 1) },
+      [hung.length - 1]: { position: d.vec3f(at, y, z + 0.022 - back), color: d.vec4f(PAINT, 1) },
+      [signs.length]: { position: d.vec3f(...corner, z + 0.045 - back), color: d.vec4f(PAINT, 1) },
     });
   };
 
@@ -207,7 +209,7 @@ export function createFittings(
     shush(quiet: boolean) {
       if (quiet === hushed) return;
       hushed = quiet;
-      write(0, quiet ? 'PLEASE\nDISTURB' : signs[0]!.words);
+      letter(0, quiet ? 'PLEASE\nDISTURB' : signs[0]!.words);
     },
     /** Hangs the signs and the pulleys where a layout has them. */
     arrange({ signs: { x, y, z }, ropes, walls }: Layout) {
@@ -232,17 +234,17 @@ export function createFittings(
               const across = at + end * sign.width * 0.4;
               set.write(id, { position: [across, y + sign.height / 2 + 0.055, z] });
             }
-            return [i, { position: d.vec3f(at, y, z + 0.022), color: d.vec4f(WHITE, 1) }];
+            return [i, { position: d.vec3f(at, y, z + 0.022), color: d.vec4f(PAINT, 1) }];
           }),
         ),
       );
       lettering.labels.patch({
-        [signs.length]: { position: d.vec3f(...corner, z + 0.045), color: d.vec4f(WHITE, 1) },
+        [signs.length]: { position: d.vec3f(...corner, z + 0.045), color: d.vec4f(PAINT, 1) },
       });
     },
     write(since: number) {
       tally();
-      press(since);
+      rock(since);
       const { ropes, layout } = washing;
       for (let i = 0; i < ROPES; i++) {
         const line = ropes.lines[i]!;

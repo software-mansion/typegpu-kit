@@ -278,7 +278,8 @@ export function createStreet(root: TgpuRoot, { pool, doors }: StreetOptions) {
     }
   }
 
-  let shut = 0;
+  /** How far the shutters are closed: those of the doors washing uses, and the rest. */
+  let shut = { doors: 0, rest: 0 };
   let moved = doors;
   /** How far a door stands from where it was built. */
   const offOf = (through: number): readonly [number, number] => {
@@ -289,7 +290,7 @@ export function createStreet(root: TgpuRoot, { pool, doors }: StreetOptions) {
   const swing = () => {
     for (const { id, side, end, open, leaf, hinge, past, y, door: through } of shutters) {
       const [dy, dz] = offOf(through);
-      const angle = open + (Math.PI - open) * shut;
+      const angle = open + (Math.PI - open) * (through < 0 ? shut.rest : shut.doors);
       set.write(id, {
         position: [
           side * (walls + past - (Math.sin(angle) * leaf) / 2),
@@ -318,9 +319,10 @@ export function createStreet(root: TgpuRoot, { pool, doors }: StreetOptions) {
       swing();
     },
     /** Swings the shutters, from 0 open to 1 closed. */
-    shutter(next: number) {
-      if (Math.abs(next - shut) < 0.002) return;
-      shut = next;
+    shutter(next: { readonly doors: number; readonly rest: number }) {
+      const swung = Math.abs(next.doors - shut.doors) + Math.abs(next.rest - shut.rest);
+      if (swung < 0.002) return;
+      shut = { ...next };
       swing();
     },
   };

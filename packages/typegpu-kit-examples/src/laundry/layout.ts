@@ -58,7 +58,7 @@ const WIDE: Layout = {
   shots: {
     open: { target: [-0.95, 0.66, 0], distance: 4.4, yaw: 0.2, pitch: -0.1 },
     wide: { target: [0.05, 0.72, 0], distance: 5.1, yaw: 0.03, pitch: -0.1 },
-    sock: { target: [1.9, 0.6, 0], distance: 2.9, yaw: 0.16, pitch: -0.24 },
+    sock: { target: [1.8, 1.0, 0], distance: 3.7, yaw: 0.16, pitch: -0.24 },
   },
 };
 
@@ -73,7 +73,7 @@ const TALL: Layout = {
   // Too narrow for all of it
   idle: [PIECE.boxers, PIECE.scarf, PIECE.pillowcase, PIECE.curtain, PIECE.cloth, PIECE.dishcloth],
   cat: { rope: 2, x: 0.46 },
-  pigeon: 1.02,
+  pigeon: 0.2,
   passing: { left: 0.25, rise: -0.1 },
   signs: { x: 0.6, y: 3.02, z: -0.5 },
   places: [
@@ -93,7 +93,7 @@ const TALL: Layout = {
   shots: {
     open: { target: [0.04, 0.78, 0], distance: 6.3, yaw: 0.14, pitch: -0.1 },
     wide: { target: [0, 0.92, 0], distance: 6.7, yaw: 0.02, pitch: -0.1 },
-    sock: { target: [0.5, 0.78, 0], distance: 3.5, yaw: 0.06, pitch: -0.2 },
+    sock: { target: [0.4, 1.15, 0], distance: 4.7, yaw: 0.06, pitch: -0.2 },
   },
 };
 
