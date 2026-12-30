@@ -1,0 +1,12 @@
+{
+  "title": "Group photo",
+  "category": "techniques",
+  "rarity": "epic",
+  "description": "A group chat's round photo with room for everyone. Each pixel is folded into one octagon of a tiling of the hyperbolic plane, and an exact id modulo a prime says whose face it is. They all look along geodesics at your pointer, and yawns spread from neighbour to neighbour.",
+  "line": "A round group photo that everyone fits in, where yawning is contagious.",
+  "order": 156,
+  "hint": "tap a face to start a mood · drag to meet more people",
+  "poster": {
+    "seconds": 6.2
+  }
+}

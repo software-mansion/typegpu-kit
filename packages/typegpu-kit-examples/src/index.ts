@@ -43,6 +43,7 @@ import ocean from './ocean/meta.json';
 import openRoads from './open-roads/meta.json';
 import { ui as openRoadsUi } from './open-roads/ui.ts';
 import quiverTrees from './quiver-trees/meta.json';
+import groupPhoto from './group-photo/meta.json';
 import raymarch from './raymarch/meta.json';
 import robotArm from './robot-arm/meta.json';
 import skeletons from './skeletons/meta.json';
@@ -209,6 +210,9 @@ const list: Example[] = [
   }),
   example('flow-field', flowField, () => import('./flow-field/scene.ts')),
   example('forest', forest, () => import('./forest/scene.ts')),
+  example('group-photo', groupPhoto, () => import('./group-photo/scene.ts'), {
+    assets: () => import('./group-photo/assets.ts'),
+  }),
   example('hex-isle', hexIsle, () => import('./hex-isle/scene.ts'), {
     assets: () => import('./hex-isle/assets.ts'),
   }),
