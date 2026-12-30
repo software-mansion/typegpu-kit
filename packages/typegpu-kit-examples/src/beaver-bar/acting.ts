@@ -74,14 +74,65 @@ export const POSES = {
   },
   /** Straight at you, with nothing on its face. */
   stare: { ...both(0.27, 0.46, 0.27), smile: 0, lids: 0.3, headPitch: -0.12, tailPitch: 0.1 },
-  smug: { ...both(0.2, 0.42, 0.2), smile: 1, lids: 0.42, headPitch: -0.16, headRoll: 0.12, tailPitch: 0.6 },
+  smug: {
+    ...both(0.2, 0.42, 0.2),
+    smile: 1,
+    lids: 0.42,
+    headPitch: -0.16,
+    headRoll: 0.12,
+    tailPitch: 0.6,
+  },
   /** Down behind the dam for another log. */
-  fetch: { ...both(0.2, 0.05, 0.1), crouch: 0.3, lean: 0.3, headPitch: 0.4, smile: 0, tailPitch: 1.1 },
-  brace: { ...both(0.26, 0.44, 0.3), lean: 0.3, crouch: 0.06, brow: 1, lids: 0.05, jaw: 0.6, smile: 0, headPitch: -0.18 },
-  shock: { ...both(0.42, 0.86, 0.12), lean: -0.12, brow: -1.2, lids: -0.1, jaw: 1, smile: 0, hat: 0.07, headPitch: -0.12, tailPitch: 1.2 },
-  giggle: { ...both(0.13, 0.36, 0.22), lids: 1, jaw: 0.75, smile: 1.4, headPitch: -0.3, crouch: 0.05, tailPitch: 0.9 },
+  fetch: {
+    ...both(0.2, 0.05, 0.1),
+    crouch: 0.3,
+    lean: 0.3,
+    headPitch: 0.4,
+    smile: 0,
+    tailPitch: 1.1,
+  },
+  brace: {
+    ...both(0.26, 0.44, 0.3),
+    lean: 0.3,
+    crouch: 0.06,
+    brow: 1,
+    lids: 0.05,
+    jaw: 0.6,
+    smile: 0,
+    headPitch: -0.18,
+  },
+  shock: {
+    ...both(0.42, 0.86, 0.12),
+    lean: -0.12,
+    brow: -1.2,
+    lids: -0.1,
+    jaw: 1,
+    smile: 0,
+    hat: 0.07,
+    headPitch: -0.12,
+    tailPitch: 1.2,
+  },
+  giggle: {
+    ...both(0.13, 0.36, 0.22),
+    lids: 1,
+    jaw: 0.75,
+    smile: 1.4,
+    headPitch: -0.3,
+    crouch: 0.05,
+    tailPitch: 0.9,
+  },
   glare: { brow: 1.25, lids: 0.38, smile: 0, jaw: 0, ...both(0.29, 0.4, 0.24) },
-  ride: { ...both(0.44, 0.98, 0.14), sit: 1, jaw: 0.9, smile: 1.2, brow: -0.7, lids: 0, hat: 0.05, headPitch: -0.2, tailPitch: 0.5 },
+  ride: {
+    ...both(0.44, 0.98, 0.14),
+    sit: 1,
+    jaw: 0.9,
+    smile: 1.2,
+    brow: -0.7,
+    lids: 0,
+    hat: 0.05,
+    headPitch: -0.2,
+    tailPitch: 0.5,
+  },
 } satisfies Record<string, Partial<Stance>>;
 export type PoseName = keyof typeof POSES;
 
@@ -149,7 +200,11 @@ export function createActing(beaver: Beaver) {
         (y + shoulder[1]) / 2 - bend * 0.55,
         (z + shoulder[2]) / 2 - bend * 0.1,
       ] as const;
-      return [[...shoulder, 0], [...elbow, 0], [x, y, z, 0]];
+      return [
+        [...shoulder, 0],
+        [...elbow, 0],
+        [x, y, z, 0],
+      ];
     };
     const apart = 0.125 + now.sit * 0.09;
     const feet = [-1, 1].map((side) => [

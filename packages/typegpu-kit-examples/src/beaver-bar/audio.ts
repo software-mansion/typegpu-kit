@@ -43,7 +43,14 @@ export function createAudio() {
   };
 
   /** A tone that glides from one pitch to another and dies away. */
-  const note = (from: number, to: number, after: number, length: number, loud: number, type: OscillatorType = 'sine') => {
+  const note = (
+    from: number,
+    to: number,
+    after: number,
+    length: number,
+    loud: number,
+    type: OscillatorType = 'sine',
+  ) => {
     if (!context || !master) return;
     const start = context.currentTime + after;
     const tone = context.createOscillator();
@@ -101,10 +108,13 @@ export function createAudio() {
       hiss(3200, 2.4, 0.75, 0.05);
     },
     giggle() {
-      for (let k = 0; k < 7; k++) note(620 + (k % 3) * 90, 880 + (k % 2) * 120, k * 0.1, 0.075, 0.16, 'triangle');
+      for (let k = 0; k < 7; k++)
+        note(620 + (k % 3) * 90, 880 + (k % 2) * 120, k * 0.1, 0.075, 0.16, 'triangle');
     },
     done() {
-      [523, 659, 784, 1047].forEach((pitch, k) => note(pitch, pitch, k * 0.075, 0.5, 0.2, 'triangle'));
+      [523, 659, 784, 1047].forEach((pitch, k) =>
+        note(pitch, pitch, k * 0.075, 0.5, 0.2, 'triangle'),
+      );
     },
   };
 
@@ -119,7 +129,11 @@ export function createAudio() {
       if (!context || !river) return;
       const loud = Math.min(0.02 + Math.max(out, 0) * 0.06 + rain * 0.008, 0.26);
       river.gain.gain.setTargetAtTime(loud, context.currentTime, 0.15);
-      river.filter.frequency.setTargetAtTime(380 + Math.min(out, 4) * 260, context.currentTime, 0.2);
+      river.filter.frequency.setTargetAtTime(
+        380 + Math.min(out, 4) * 260,
+        context.currentTime,
+        0.2,
+      );
     },
     hush() {
       river?.gain.gain.setTargetAtTime(0, context!.currentTime, 0.05);

@@ -90,10 +90,7 @@ export function groundAt(x: number, z: number): number {
 /** World units outside the bar's outline, negative inside. */
 export const outside = (x: number, z: number) => {
   'use gpu';
-  const over = d.vec2f(
-    std.abs(x) - (LENGTH / 2 - CORNER),
-    std.abs(z) - (DEPTH / 2 - CORNER),
-  );
+  const over = d.vec2f(std.abs(x) - (LENGTH / 2 - CORNER), std.abs(z) - (DEPTH / 2 - CORNER));
   return (
     std.length(d.vec2f(std.max(over.x, 0), std.max(over.y, 0))) +
     std.min(std.max(over.x, over.y), 0) -
@@ -135,10 +132,6 @@ export function sampler(heights: Float32Array) {
     const c = Math.floor(column);
     const r = Math.floor(row);
     const at = (dc: number, dr: number) => heights[(r + dr) * GRID.x + c + dc]!;
-    return mix(
-      mix(at(0, 0), at(1, 0), column - c),
-      mix(at(0, 1), at(1, 1), column - c),
-      row - r,
-    );
+    return mix(mix(at(0, 0), at(1, 0), column - c), mix(at(0, 1), at(1, 1), column - c), row - r);
   };
 }

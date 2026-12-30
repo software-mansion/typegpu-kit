@@ -34,18 +34,19 @@ const Air = d.struct({
 const DropCorner = d.struct({ position: d.vec4f, at: d.vec2f, tint: d.vec4f });
 const FallCorner = d.struct({ position: d.vec4f, world: d.vec3f, uv: d.vec2f });
 
+const cornerOf = (vertexIndex: number) => {
+  'use gpu';
+  const x = [-1, 1, -1, -1, 1, 1][vertexIndex] as number;
+  const y = [-1, -1, 1, 1, -1, 1][vertexIndex] as number;
+  return d.vec2f(d.f32(x), d.f32(y));
+};
+
 export function createSpray(
   root: TgpuRoot,
   { time, noise }: { time: TgpuUniform<d.F32>; noise: Inject },
 ) {
   const splashes = root.createUniform(d.arrayOf(Splash, SPLASHES));
   const air = root.createUniform(Air);
-  const cornerOf = (vertexIndex: number) => {
-    'use gpu';
-    const x = [-1, 1, -1, -1, 1, 1][vertexIndex] as number;
-    const y = [-1, -1, 1, 1, -1, 1][vertexIndex] as number;
-    return d.vec2f(d.f32(x), d.f32(y));
-  };
 
   const drops = passes.drawing({
     label: 'drops',
@@ -59,7 +60,10 @@ export function createSpray(
       const pace = 0.3 + randf.sample() * 0.9;
       const speed = splash.push.xyz * (0.45 + randf.sample() * 0.75) + way * (splash.push.w * pace);
       const life = 0.45 + randf.sample() * 0.75;
-      const size = splash.look.x * (0.22 + randf.sample() * randf.sample() * 1.1) * std.saturate((1 - age / life) * 3);
+      const size =
+        splash.look.x *
+        (0.22 + randf.sample() * randf.sample() * 1.1) *
+        std.saturate((1 - age / life) * 3);
       const middle = splash.start.xyz + speed * age - d.vec3f(0, GRAVITY * age * age * 0.5, 0);
       const corner = cornerOf(vertexIndex);
       const view = cameras.current.$;
@@ -87,9 +91,17 @@ export function createSpray(
       const z = std.sqrt(std.max(1 - std.dot(corner.at, corner.at), 0));
       const normal = view.right * corner.at.x + view.up * corner.at.y - cameras.forwardOf(view) * z;
       const light = 0.35 + std.saturate(std.dot(normal, shading.towardsSun())) * 0.95;
-      const water = std.mix(d.vec3f(0.2, 0.55, 1), d.vec3f(0.92, 0.97, 1), corner.tint.y * 0.8 + 0.2);
+      const water = std.mix(
+        d.vec3f(0.2, 0.55, 1),
+        d.vec3f(0.92, 0.97, 1),
+        corner.tint.y * 0.8 + 0.2,
+      );
       const chip = std.mix(d.vec3f(0.2, 0.1, 0.045), d.vec3f(0.62, 0.38, 0.16), corner.tint.y);
-      const glint = std.smoothstep(0.93, 0.99, std.dot(normal, std.normalize(d.vec3f(-0.4, 0.75, 0.55))));
+      const glint = std.smoothstep(
+        0.93,
+        0.99,
+        std.dot(normal, std.normalize(d.vec3f(-0.4, 0.75, 0.55))),
+      );
       return d.vec4f(std.mix(water, chip, corner.tint.x) * light + glint * (1 - corner.tint.x), 1);
     },
     draw(pass) {
@@ -144,7 +156,10 @@ export function createSpray(
         const lip = DEPTH / 2 + 0.25 + std.sin(std.min(air.$.button, 1.6)) * 0.2;
         const run = std.saturate(uv.y / 0.2);
         const t = std.max(uv.y - 0.2, 0) * 1.35;
-        const x = (uv.x * 2 - 1) * (0.27 + t * 0.12) * (0.6 + 0.4 * std.saturate(air.$.fall * 2) + 0.65 * std.saturate(air.$.fall - 0.6));
+        const x =
+          (uv.x * 2 - 1) *
+          (0.27 + t * 0.12) *
+          (0.6 + 0.4 * std.saturate(air.$.fall * 2) + 0.65 * std.saturate(air.$.fall - 0.6));
         const bulge = (1 - (uv.x * 2 - 1) ** 2) * 0.05 * std.saturate(air.$.fall);
         const lump = perlin2d.sample(d.vec2f(uv.x * 5, uv.y * 7 - time.$ * 5)) * 0.035 * run;
         const world = d.vec3f(
@@ -157,14 +172,20 @@ export function createSpray(
       pixelOf: (corner) => {
         'use gpu';
         const uv = corner.uv;
-        const normal = std.normalize(std.cross(std.dpdx(corner.world), std.dpdy(corner.world)) * -1);
+        const normal = std.normalize(
+          std.cross(std.dpdx(corner.world), std.dpdy(corner.world)) * -1,
+        );
         const streak =
           perlin2d.sample(d.vec2f(uv.x * 15, uv.y * 4.5 - time.$ * 4.4)) * 0.6 +
           perlin2d.sample(d.vec2f(uv.x * 34, uv.y * 12 - time.$ * 8)) * 0.4;
         const across = std.abs(uv.x * 2 - 1);
         const frayed = across + std.smoothstep(0.3, 1, uv.y) * 0.75 - streak * 0.5;
         const alpha = std.smoothstep(1, 0.8, frayed) * std.saturate(air.$.fall * 6 - 0.4);
-        const foam = std.smoothstep(0.02, 0.3, streak + std.smoothstep(0.25, 0.95, uv.y) * 0.45 - 0.08);
+        const foam = std.smoothstep(
+          0.02,
+          0.3,
+          streak + std.smoothstep(0.25, 0.95, uv.y) * 0.45 - 0.08,
+        );
         const view = cameras.towards(cameras.current.$, corner.world);
         const light = 0.55 + 0.6 * std.saturate(std.dot(normal, shading.towardsSun()));
         const body = std.mix(d.vec3f(0.01, 0.3, 0.92), d.vec3f(0.93, 0.97, 1), foam) * light;

@@ -42,7 +42,11 @@ const EdgeCorner = d.struct({
 export const roomIn = (direction: d.v3f) => {
   'use gpu';
   const up = direction.y;
-  const wall = std.mix(d.vec3f(0.5, 0.42, 0.36), d.vec3f(0.62, 0.78, 0.95), std.smoothstep(-0.1, 0.7, up));
+  const wall = std.mix(
+    d.vec3f(0.5, 0.42, 0.36),
+    d.vec3f(0.62, 0.78, 0.95),
+    std.smoothstep(-0.1, 0.7, up),
+  );
   const across = std.smoothstep(0.32, 0.2, std.abs(direction.x + 0.25));
   const pane = across * std.smoothstep(0.5, 0.6, up) * std.smoothstep(0.97, 0.88, up);
   return wall * 0.75 + d.vec3f(2.6, 2.7, 2.8) * pane;
@@ -84,6 +88,11 @@ export const outlineAt = (t: number, grow: number) => {
   );
 };
 
+const uvOf = (at: d.v2f) => {
+  'use gpu';
+  return at / d.vec2f(LENGTH, DEPTH) + 0.5;
+};
+
 export function createLand(
   root: TgpuRoot,
   { water, time, noise }: { water: Water; time: TgpuUniform<d.F32>; noise: { inject(): Inject } },
@@ -111,13 +120,13 @@ export function createLand(
     .createBuffer(d.arrayOf(d.u32, indices.length), indices as never)
     .$usage('index');
 
-  const uvOf = (at: d.v2f) => {
-    'use gpu';
-    return at / d.vec2f(LENGTH, DEPTH) + 0.5;
-  };
   const cellOf = (at: d.v2f) => {
     'use gpu';
-    const c = std.clamp(uvOf(at) * d.vec2f(GRID.x, GRID.z), d.vec2f(), d.vec2f(GRID.x - 1, GRID.z - 1));
+    const c = std.clamp(
+      uvOf(at) * d.vec2f(GRID.x, GRID.z),
+      d.vec2f(),
+      d.vec2f(GRID.x - 1, GRID.z - 1),
+    );
     const i = d.u32(c.y) * GRID.x + d.u32(c.x);
     const cell = cells.$[i];
     // Without the logs, unless water runs over them
@@ -175,9 +184,14 @@ export function createLand(
     const joint = std.abs(std.fract(block) - 0.5);
     const mortar = std.smoothstep(0.4, 0.47, std.max(joint.x * 0.94 + 0.03, joint.y));
     const tone = std.fract(std.sin(std.dot(std.floor(block), d.vec2f(12.7, 78.2))) * 437.5);
-    const laid = std.mix(ROCK[0], ROCK[1], 0.35 + tone * 0.9) * (1.25 + coarse * 0.2) * (1 - mortar * 0.6);
+    const laid =
+      std.mix(ROCK[0], ROCK[1], 0.35 + tone * 0.9) * (1.25 + coarse * 0.2) * (1 - mortar * 0.6);
     const built = std.smoothstep(BASIN - 0.35, BASIN - 0.2, at.x) * drawn.y;
-    color = std.mix(color, std.mix(rock, laid, built), std.max(steep, drawn.y * std.smoothstep(0.98, 0.86, normal.y + fine * 0.14)));
+    color = std.mix(
+      color,
+      std.mix(rock, laid, built),
+      std.max(steep, drawn.y * std.smoothstep(0.98, 0.86, normal.y + fine * 0.14)),
+    );
 
     // Where it was dug, and what the river laid down
     const cut = std.smoothstep(0.012, 0.05, moved.w + fine * 0.01);
@@ -195,7 +209,9 @@ export function createLand(
   const groundNormal = (at: d.v2f) => {
     'use gpu';
     const tilt = std.textureSampleLevel(slope.$, smooth.$, uvOf(at), 0).xy;
-    const bump = perlin2d.sampleWithGradient(at * 34).yz * 0.16 + perlin2d.sampleWithGradient(at * 80).yz * 0.1;
+    const bump =
+      perlin2d.sampleWithGradient(at * 34).yz * 0.16 +
+      perlin2d.sampleWithGradient(at * 80).yz * 0.1;
     return std.normalize(d.vec3f(-tilt.x - bump.x, 1, -tilt.y - bump.y));
   };
 
@@ -233,22 +249,21 @@ export function createLand(
     const under = world.xz + ray.xz * (deep / fall);
     const bed = std.textureSampleLevel(level.$, smooth.$, uvOf(under), 0);
     const depth = std.max(std.mix(deep, world.y - bed.x, 0.7), 0.001);
-    const down = groundNormal(under);
-    const soil = soilAt(under, down);
+    const floor = groundNormal(under);
+    const soil = soilAt(under, floor);
     const sun = shading.towardsSun();
     const env = shading.settings();
     const web = std.saturate(1 - std.abs(broad.x + small.x * 0.6) * 5.5);
     const caustic = 0.75 + web * web * web * 2.6 * std.exp(-depth * 5);
     const bright =
-      env.sunColor * (env.sunIntensity * std.saturate(std.dot(down, sun)) * sunlit * caustic * 0.318) +
+      env.sunColor *
+        (env.sunIntensity * std.saturate(std.dot(floor, sun)) * sunlit * caustic * 0.318) +
       env.skyTop * (env.skyIntensity * 0.8);
     const path = depth / fall + depth * 1.2;
     const through = std.exp(LOSS * -path);
     const silt = std.saturate(moved.z * 5);
     const milk = std.mix(BLUE, d.vec3f(0.24, 0.3, 0.28), silt * 0.5);
-    let color =
-      soil.xyz * bright * through +
-      milk * (d.vec3f(1) - through) * (0.5 + 0.85 * sunlit);
+    let color = soil.xyz * bright * through + milk * (d.vec3f(1) - through) * (0.5 + 0.85 * sunlit);
 
     // White water where it is fast, thin or thrown about
     const churn =
@@ -256,7 +271,8 @@ export function createLand(
       std.smoothstep(0.4, 1.4, std.length(tilt)) * 0.75 +
       std.smoothstep(0.035, 0.004, deep) * std.smoothstep(0.15, 0.7, speed) * 0.55;
     const lace = broad.x * 0.62 + small.x * 0.75 + 0.42;
-    const foam = std.smoothstep(0.02, 0.16, churn - (1 - lace) * 0.86) * std.smoothstep(0.002, 0.008, deep);
+    const foam =
+      std.smoothstep(0.02, 0.16, churn - (1 - lace) * 0.86) * std.smoothstep(0.002, 0.008, deep);
     color = std.mix(color, FOAM * (0.34 + 0.72 * sunlit), foam * 0.92);
 
     // The room and the sun on its skin
@@ -318,7 +334,11 @@ export function createLand(
           soil.xyz * (env.sunColor * (env.sunIntensity * lambert * sunlit * 0.318) + sky * here.w) +
           d.vec3f(1, 0.95, 0.88) * (shine * sunlit);
         if (covered > 0) {
-          color = std.mix(color, waterAt(world, uv, here, sunlit) * std.mix(1, here.w, 0.4), covered);
+          color = std.mix(
+            color,
+            waterAt(world, uv, here, sunlit) * std.mix(1, here.w, 0.4),
+            covered,
+          );
         }
         return d.vec4f(color, 1);
       },
@@ -373,16 +393,27 @@ export function createLand(
           const under = corner.levels.y - world.y;
           const wave = perlin2d.sample(d.vec2f(along.x * 3 + time.$ * 0.7, along.y * 7)) * 0.5;
           const facing = std.saturate(std.dot(corner.normal, point.view));
-          const body = std.mix(d.vec3f(0.02, 0.42, 0.98), d.vec3f(0, 0.09, 0.52), std.saturate(under * 3.4 + wave * 0.3));
+          const body = std.mix(
+            d.vec3f(0.02, 0.42, 0.98),
+            d.vec3f(0, 0.09, 0.52),
+            std.saturate(under * 3.4 + wave * 0.3),
+          );
           const skin = std.smoothstep(0.016, 0.004, under);
-          const mirror = roomIn(std.reflect(point.view * -1, corner.normal)) * (0.04 + 0.6 * std.pow(1 - facing, 4));
+          const mirror =
+            roomIn(std.reflect(point.view * -1, corner.normal)) *
+            (0.04 + 0.6 * std.pow(1 - facing, 4));
           return d.vec4f(body * (lit * 0.55 + 0.35) + mirror + d.vec3f(0.5, 0.75, 0.9) * skin, 1);
         }
         const under = corner.levels.x - world.y;
-        const wander = perlin2d.sample(along * d.vec2f(1.6, 4)) * 0.035 + perlin2d.sample(along * 9) * 0.012;
+        const wander =
+          perlin2d.sample(along * d.vec2f(1.6, 4)) * 0.035 + perlin2d.sample(along * 9) * 0.012;
         const deep = under + wander;
         const grit = perlin2d.sample(along * 60) * 0.35 + perlin2d.sample(along * 21) * 0.3;
-        let color = std.mix(d.vec3f(0.17, 0.26, 0.05), SOIL * 0.9, std.smoothstep(0.012, 0.024, deep));
+        let color = std.mix(
+          d.vec3f(0.17, 0.26, 0.05),
+          SOIL * 0.9,
+          std.smoothstep(0.012, 0.024, deep),
+        );
         color = std.mix(color, d.vec3f(0.42, 0.23, 0.11), std.smoothstep(0.1, 0.12, deep));
         color = std.mix(color, d.vec3f(0.58, 0.41, 0.23), std.smoothstep(0.22, 0.235, deep));
         color = std.mix(color, d.vec3f(0.36, 0.19, 0.12), std.smoothstep(0.34, 0.35, deep));
@@ -396,7 +427,11 @@ export function createLand(
         const seam = std.smoothstep(0.1, 0, std.fract(age));
         color = std.mix(color, older * (1 - seam * 0.35), std.smoothstep(0.44, 0.45, deep));
         const stone = std.smoothstep(0.3, 0.42, perlin2d.sample(along * d.vec2f(11, 17) + 4));
-        color = std.mix(color, d.vec3f(0.5, 0.44, 0.37), stone * std.smoothstep(0.06, 0.12, deep) * 0.6);
+        color = std.mix(
+          color,
+          d.vec3f(0.5, 0.44, 0.37),
+          stone * std.smoothstep(0.06, 0.12, deep) * 0.6,
+        );
         return d.vec4f(color * (1 + grit) * lit, 1);
       },
       draw(pass) {

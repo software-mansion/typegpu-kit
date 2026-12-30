@@ -46,6 +46,24 @@ const Log = d.struct({ start: d.vec4f, end: d.vec4f });
 /** Fixed: the river at x columns and the last bend at z rows. */
 const Gauge = d.arrayOf(d.vec4f, BINS.x + BINS.z);
 
+const indexOf = (column: number, row: number) => {
+  'use gpu';
+  return d.u32(row) * GRID.x + d.u32(column);
+};
+
+/** Whether water may enter a cell. */
+const open = (column: number, row: number) => {
+  'use gpu';
+  const at = cellAt(d.f32(column), d.f32(row));
+  return outside(at.x, at.y) < 0;
+};
+
+/** The mouth, where the river leaves the bar. */
+const mouth = (at: d.v2f) => {
+  'use gpu';
+  return at.y > DEPTH / 2 - CELL * 4 && std.abs(at.x - DAM.x) < 0.34;
+};
+
 export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Array) {
   const Cells = d.arrayOf(d.vec4f, COUNT);
   /** Each cell's ground with what stands on it, water depth, carried soil and wetness. */
@@ -75,25 +93,6 @@ export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Arr
     flow: textures.flow.createView(d.textureStorage2d('rgba16float', 'write-only')),
   };
 
-  const indexOf = (column: number, row: number) => {
-    'use gpu';
-    return d.u32(row) * GRID.x + d.u32(column);
-  };
-
-  /** Whether water may enter a cell. */
-  const open = (column: number, row: number) => {
-    'use gpu';
-    const at = cellAt(d.f32(column), d.f32(row));
-    return outside(at.x, at.y) < 0;
-  };
-
-  /** The mouth, where the river leaves the bar. */
-  const mouth = (at: d.v2f) => {
-    'use gpu';
-    return at.y > DEPTH / 2 - CELL * 4 && std.abs(at.x - DAM.x) < 0.34;
-  };
-
-
   const substep = (from: (typeof cells)[number], to: (typeof cells)[number]) => {
     /** What leaves towards a neighbour: driven by the slope of the surface, slowed by the bed. */
     const pipe = (column: number, row: number, here: d.v4f, before: number) => {
@@ -104,44 +103,38 @@ export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Arr
       const there = from.$[indexOf(column, row)];
       const surface = here.x + here.y;
       const beyond = there.x + there.y;
-      const deep = std.clamp(
-        std.max(surface, beyond) - std.max(here.x, there.x),
-        0,
-        HEAVIEST,
-      );
+      const deep = std.clamp(std.max(surface, beyond) - std.max(here.x, there.x), 0, HEAVIEST);
       const driven = before + ((DT * GRAVITY) / CELL) * deep * (surface - beyond);
       return std.max(driven, 0) / (1 + DT * (DRAG.deep + DRAG.film / (deep + 0.002)));
     };
 
     const leave = tgpu.computeFn({
-    workgroupSize: [...WORKGROUP],
-    in: { gid: d.builtin.globalInvocationId },
-  })(
-      ({ gid }) => {
-        'use gpu';
-        if (gid.x >= GRID.x || gid.y >= GRID.z) {
-          return;
-        }
-        const i = gid.y * GRID.x + gid.x;
-        const here = d.vec4f(from.$[i]);
-        if (here.y < DRY) {
-          flux.$[i] = d.vec4f();
-          return;
-        }
-        const column = d.i32(gid.x);
-        const row = d.i32(gid.y);
-        const before = d.vec4f(flux.$[i]);
-        const out = d.vec4f(
-          pipe(column - 1, row, here, before.x),
-          pipe(column + 1, row, here, before.y),
-          pipe(column, row - 1, here, before.z),
-          pipe(column, row + 1, here, before.w),
-        );
-        // No cell gives more than it holds
-        const total = (out.x + out.y + out.z + out.w) * (DT / CELL);
-        flux.$[i] = out * std.min(1, here.y / std.max(total, 1e-9));
-      },
-    );
+      workgroupSize: [...WORKGROUP],
+      in: { gid: d.builtin.globalInvocationId },
+    })(({ gid }) => {
+      'use gpu';
+      if (gid.x >= GRID.x || gid.y >= GRID.z) {
+        return;
+      }
+      const i = gid.y * GRID.x + gid.x;
+      const here = d.vec4f(from.$[i]);
+      if (here.y < DRY) {
+        flux.$[i] = d.vec4f();
+        return;
+      }
+      const column = d.i32(gid.x);
+      const row = d.i32(gid.y);
+      const before = d.vec4f(flux.$[i]);
+      const out = d.vec4f(
+        pipe(column - 1, row, here, before.x),
+        pipe(column + 1, row, here, before.y),
+        pipe(column, row - 1, here, before.z),
+        pipe(column, row + 1, here, before.w),
+      );
+      // No cell gives more than it holds
+      const total = (out.x + out.y + out.z + out.w) * (DT / CELL);
+      flux.$[i] = out * std.min(1, here.y / std.max(total, 1e-9));
+    });
 
     /** Water in from a neighbour and the soil in it. */
     const enter = (column: number, row: number, side: number) => {
@@ -166,9 +159,9 @@ export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Arr
     };
 
     const arrive = tgpu.computeFn({
-    workgroupSize: [...WORKGROUP],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
+      workgroupSize: [...WORKGROUP],
+      in: { gid: d.builtin.globalInvocationId },
+    })(({ gid }) => {
       'use gpu';
       if (gid.x >= GRID.x || gid.y >= GRID.z) {
         return;
@@ -265,9 +258,11 @@ export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Arr
       std.dot(at - edits.$.dig.xy, stroke) / std.max(std.dot(stroke, stroke), 1e-6),
     );
     const from = std.length(at - edits.$.dig.xy - stroke * t) / edits.$.spade.x;
-    const trench = std.smoothstep(1, 0.35, from) - std.smoothstep(0.5, 0, std.abs(from - 1.35)) * 0.22;
+    const trench =
+      std.smoothstep(1, 0.35, from) - std.smoothstep(0.5, 0, std.abs(from - 1.35)) * 0.22;
     const lowest = std.max(base.$[i] - 0.5, 0.14);
-    ground = std.max(ground - edits.$.spade.y * trench, std.min(ground, lowest));
+    const heaped = std.max(base.$[i] + 0.05, ground);
+    ground = std.clamp(ground - edits.$.spade.y * trench, std.min(ground, lowest), heaped);
 
     // A current digs until it carries all it can, and sets down what it can't
     const speed = std.length(velocityAt(d.i32(gid.x), d.i32(gid.y), water));
@@ -336,7 +331,11 @@ export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Arr
       }
     }
     // Next to water, dry ground knows the level that would cover it
-    const reach = std.select(here.y, mean / std.max(weight, 1) - here.x, here.y < 0.0015 && weight > 0);
+    const reach = std.select(
+      here.y,
+      mean / std.max(weight, 1) - here.x,
+      here.y < 0.0015 && weight > 0,
+    );
 
     // What the neighbourhood hides of the sky
     let hidden = d.f32(0);
@@ -419,10 +418,7 @@ export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Arr
 
   const over = (pass: TgpuComputePass, pipeline: typeof editing) => {
     pass.setPipeline(pipeline);
-    pass.dispatchWorkgroups(
-      Math.ceil(GRID.x / WORKGROUP[0]),
-      Math.ceil(GRID.z / WORKGROUP[1]),
-    );
+    pass.dispatchWorkgroups(Math.ceil(GRID.x / WORKGROUP[0]), Math.ceil(GRID.z / WORKGROUP[1]));
   };
 
   return {

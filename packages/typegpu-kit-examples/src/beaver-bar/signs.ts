@@ -19,11 +19,12 @@ export interface Layout {
   readonly tall: boolean;
 }
 
+const printed = (position: d.v3f, offset: d.v2f) => {
+  'use gpu';
+  return cameras.toClip(onWall(position.x + offset.x, position.y + offset.y, position.z));
+};
+
 export function createSigns(root: TgpuRoot, sans: Font) {
-  const printed = (position: d.v3f, offset: d.v2f) => {
-    'use gpu';
-    return cameras.toClip(onWall(position.x + offset.x, position.y + offset.y, position.z));
-  };
   const words = text.create(root, sans, { capacity: LINES.length, length: 44, place: printed });
 
   const tilt = root.createUniform(d.vec2f, d.vec2f(1, 0));
@@ -33,7 +34,11 @@ export function createSigns(root: TgpuRoot, sans: Font) {
     const out = d.vec3f(0, -tilt.$.y, tilt.$.x);
     const hinge = d.vec3f(DONE.x, DONE.y, DONE.z);
     return cameras.toClip(
-      hinge + position + up * (DONE.tall + 0.035 + offset.y) + out * (DONE.tall * 0.5 + 0.006) + d.vec3f(offset.x, 0, 0),
+      hinge +
+        position +
+        up * (DONE.tall + 0.035 + offset.y) +
+        out * (DONE.tall * 0.5 + 0.006) +
+        d.vec3f(offset.x, 0, 0),
     );
   };
   const done = text.create(root, sans, { capacity: 1, length: 8, place: pressed });
@@ -47,21 +52,50 @@ export function createSigns(root: TgpuRoot, sans: Font) {
     const z = 0.004;
     switch (line) {
       case 'bar':
-        return { at: [left, top - DIALOG.bar / 2, z], em: 0.2, align: 'left', color: FAINT, tracking: 0 };
+        return {
+          at: [left, top - DIALOG.bar / 2, z],
+          em: 0.2,
+          align: 'left',
+          color: FAINT,
+          tracking: 0,
+        };
       case 'title':
-        return { at: [left, top - 1.02, z], em: tall ? 0.42 : 0.46, align: 'left', color: INK, tracking: -0.02 };
+        return {
+          at: [left, top - 1.02, z],
+          em: tall ? 0.42 : 0.46,
+          align: 'left',
+          color: INK,
+          tracking: -0.02,
+        };
       case 'wait':
-        return { at: [left, top - 1.5, z], em: tall ? 0.24 : 0.27, align: 'left', color: FAINT, tracking: -0.01 };
+        return {
+          at: [left, top - 1.5, z],
+          em: tall ? 0.24 : 0.27,
+          align: 'left',
+          color: FAINT,
+          tracking: -0.01,
+        };
       case 'percent':
         return tall
-          ? { at: [left - 0.06, top - 2.45, z], em: 1.3, align: 'left', color: INK, tracking: -0.05 }
+          ? {
+              at: [left - 0.06, top - 2.45, z],
+              em: 1.3,
+              align: 'left',
+              color: INK,
+              tracking: -0.05,
+            }
           : { at: [right, top - 1.42, z], em: 1.75, align: 'right', color: INK, tracking: -0.05 };
     }
   };
 
   const print = (line: Line) => {
     const { em, align, tracking } = styles(line);
-    words.write(LINES.indexOf(line), shown[line] ?? '', { em, align: align as 'left' | 'right', tracking, baseline: 'middle' });
+    words.write(LINES.indexOf(line), shown[line] ?? '', {
+      em,
+      align: align as 'left' | 'right',
+      tracking,
+      baseline: 'middle',
+    });
   };
 
   return {

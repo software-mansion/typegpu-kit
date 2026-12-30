@@ -34,7 +34,10 @@ interface Parts {
   readonly gauge: Gauge;
   readonly spray: Spray;
   readonly signs: Signs;
-  readonly hear: (sound: 'slam' | 'pat' | 'burst' | 'giggle' | 'creak' | 'done' | 'land', at?: number) => void;
+  readonly hear: (
+    sound: 'slam' | 'pat' | 'burst' | 'giggle' | 'creak' | 'done' | 'land',
+    at?: number,
+  ) => void;
 }
 
 export function createStory({ acting, logs, gauge, spray, signs, hear }: Parts) {
@@ -135,7 +138,11 @@ export function createStory({ acting, logs, gauge, spray, signs, hear }: Parts) 
       rest('windup', {}, pace * 1.2);
       if (yield* wait(0.19 / pace)) continue;
       const { up } = { up: logs.courseAt(slot)[1] };
-      rest('slam', { leftY: 0.12 + (up - logs.bed) * 0.62, rightY: 0.12 + (up - logs.bed) * 0.62 }, 2.3);
+      rest(
+        'slam',
+        { leftY: 0.12 + (up - logs.bed) * 0.62, rightY: 0.12 + (up - logs.bed) * 0.62 },
+        2.3,
+      );
       yield* coroutines.seconds(0.085);
       if (held) logs.set(held);
       held = undefined;
@@ -172,7 +179,12 @@ export function createStory({ acting, logs, gauge, spray, signs, hear }: Parts) 
     }
     boat.state = 'held';
     for (const way of [-1, 0, 1]) {
-      spray.splash([DAM.x + way * 0.25, logs.bed + 0.35, DAM.z + 0.05], [way * 1.3, 2.5, 1.9], 1.5, 0.045);
+      spray.splash(
+        [DAM.x + way * 0.25, logs.bed + 0.35, DAM.z + 0.05],
+        [way * 1.3, 2.5, 1.9],
+        1.5,
+        0.045,
+      );
     }
     spray.splash([DAM.x, logs.bed + 0.4, DAM.z + 0.1], [0, 2, 1.4], 1.5, 0.017, 1);
     rest('shock', {}, 2);
@@ -289,7 +301,7 @@ export function createStory({ acting, logs, gauge, spray, signs, hear }: Parts) 
         hear('creak');
         rest('brace', {}, 1);
         stage.close = 0.8;
-        for (let left = 1.25; left > 0; ) {
+        for (let left = 1.25; left > 0;) {
           left -= yield* coroutines.nextFrame();
           logs.tremble(1 - left / 1.25);
           if (empty() !== undefined) break;

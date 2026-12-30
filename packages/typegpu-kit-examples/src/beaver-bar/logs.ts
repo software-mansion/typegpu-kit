@@ -154,7 +154,12 @@ export function createLogs(models: Models, water: Water, height: (x: number, z: 
           const [x, y, z] = log.position;
           return {
             start: d.vec4f(x - way[0] * half, y - way[1] * half, z - way[2] * half, log.radius),
-            end: d.vec4f(x + way[0] * half, y + way[1] * half, z + way[2] * half, log.state === 'set' ? 1 : 0),
+            end: d.vec4f(
+              x + way[0] * half,
+              y + way[1] * half,
+              z + way[2] * half,
+              log.state === 'set' ? 1 : 0,
+            ),
           };
         }),
       );
@@ -169,7 +174,11 @@ export function createLogs(models: Models, water: Water, height: (x: number, z: 
         const way = along(log);
         for (let k = -8; k <= 8; k++) {
           const t = (k / 16) * log.length;
-          const at = [log.position[0] + way[0] * t, log.position[1] + way[1] * t, log.position[2] + way[2] * t];
+          const at = [
+            log.position[0] + way[0] * t,
+            log.position[1] + way[1] * t,
+            log.position[2] + way[2] * t,
+          ];
           const to = vec3.sub(at, origin as Vec3);
           const ahead = vec3.dot(to, direction as Vec3);
           const off = Math.sqrt(Math.max(vec3.dot(to, to) - ahead * ahead, 0)) - log.radius;

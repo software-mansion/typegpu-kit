@@ -87,7 +87,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const land = createLand(root, { water, time, noise: flat });
   const beaver = createBeaver(root, { noise: deep });
-  const models = createModels(root, { noise: (cfg) => cfg.pipe(flat.inject()).pipe(deep.inject()), height });
+  const models = createModels(root, {
+    noise: (cfg) => cfg.pipe(flat.inject()).pipe(deep.inject()),
+    height,
+  });
   const signs = createSigns(root, text.font(root, options.font));
   const spray = createSpray(root, { time, noise: flat.inject() });
   const stage = createStage();
@@ -169,7 +172,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   };
   const near = (x: number, y: number, z: number, radius: number) => {
     const to = [x - ray.origin[0]!, y - ray.origin[1]!, z - ray.origin[2]!];
-    const ahead = to[0]! * ray.direction[0]! + to[1]! * ray.direction[1]! + to[2]! * ray.direction[2]!;
+    const ahead =
+      to[0]! * ray.direction[0]! + to[1]! * ray.direction[1]! + to[2]! * ray.direction[2]!;
     return to[0]! ** 2 + to[1]! ** 2 + to[2]! ** 2 - ahead ** 2 < radius ** 2;
   };
   const onLand = () => {
@@ -333,7 +337,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           d.vec4f(SOURCE.x + 0.12, courseAt(SOURCE.x + 0.12), CLOUD.rain, SPRING * pour),
         ],
         dig: d.vec4f(spade.from, spade.to),
-        spade: d.vec4f(0.13, spade.down > 0 ? 0.03 : 0, 0, 0),
+        spade: d.vec4f(0.16, spade.down > 0 ? 0.12 : 0, 0, 0),
         push: d.vec4f(...now.push),
         heal: now.heal,
         dry: now.dry,

@@ -57,23 +57,44 @@ const SKIN = d.vec3f(0.075, 0.035, 0.022);
 const ENAMEL = d.vec3f(0.98, 0.83, 0.5);
 const YELLOW = d.vec3f(1, 0.56, 0.008);
 
+const capsule = (p: d.v3f, a: d.v3f, b: d.v3f, radius: number) => {
+  'use gpu';
+  const pa = p - a;
+  const ba = b - a;
+  const h = std.saturate(std.dot(pa, ba) / std.max(std.dot(ba, ba), 1e-6));
+  return std.length(pa - ba * h) - radius;
+};
+
+/** Close to an ellipsoid's distance. */
+const ellipsoid = (p: d.v3f, size: d.v3f) => {
+  'use gpu';
+  const k0 = std.length(p / size);
+  const k1 = std.length(p / (size * size));
+  return (k0 * (k0 - 1)) / std.max(k1, 1e-4);
+};
+
+const strandsAt = (p: d.v3f, h: d.v3f) => {
+  'use gpu';
+  // The coat hangs down, so its strands are long that way
+  const q = std.select(p, h * HEAD + d.vec3f(3, 0, 0), h.y > -0.17);
+  return (
+    perlin3d.sample(q * d.vec3f(38, 11, 38)) * 0.65 +
+    perlin3d.sample(q * d.vec3f(80, 24, 80)) * 0.35
+  );
+};
+
+const tailOf = (t: d.v3f) => {
+  'use gpu';
+  // A paddle, narrow at the root and round at the end, that thins towards its rim
+  const along = std.saturate(-t.z / 0.62);
+  const wide = std.mix(0.075, 0.185, std.smoothstep(0, 0.55, along));
+  const q = d.vec3f(t.x, t.y, t.z + 0.34);
+  const plate = ellipsoid(q, d.vec3f(wide, 0.042, 0.36));
+  return plate * 0.7;
+};
+
 export function createBeaver(root: TgpuRoot, { noise }: { noise: { inject(): Inject } }) {
   const pose = root.createUniform(Pose);
-
-  const capsule = (p: d.v3f, a: d.v3f, b: d.v3f, radius: number) => {
-    'use gpu';
-    const pa = p - a;
-    const ba = b - a;
-    const h = std.saturate(std.dot(pa, ba) / std.max(std.dot(ba, ba), 1e-6));
-    return std.length(pa - ba * h) - radius;
-  };
-  /** Close to an ellipsoid's distance. */
-  const ellipsoid = (p: d.v3f, size: d.v3f) => {
-    'use gpu';
-    const k0 = std.length(p / size);
-    const k1 = std.length(p / (size * size));
-    return (k0 * (k0 - 1)) / std.max(k1, 1e-4);
-  };
 
   const headAt = (p: d.v3f) => {
     'use gpu';
@@ -106,16 +127,13 @@ export function createBeaver(root: TgpuRoot, { noise }: { noise: { inject(): Inj
     // Cheeks, which rise when it smiles, and a blunt muzzle
     const cheek = d.vec3f(0.088, -0.045 + pose.$.face.w * 0.018, 0.105);
     head = opSmoothUnion(head, sdSphere(m - cheek, 0.098 + pose.$.face.w * 0.008), 0.05);
-    head = opSmoothUnion(head, ellipsoid(m - d.vec3f(0, -0.012, 0.165), d.vec3f(0.08, 0.066, 0.075)), 0.04);
+    head = opSmoothUnion(
+      head,
+      ellipsoid(m - d.vec3f(0, -0.012, 0.165), d.vec3f(0.08, 0.066, 0.075)),
+      0.04,
+    );
     head = opSmoothUnion(head, sdSphere(m - d.vec3f(0.186, 0.125, -0.035), 0.043), 0.03);
     return opSmoothUnion(body, head * HEAD, 0.055);
-  };
-
-  const strandsAt = (p: d.v3f, h: d.v3f) => {
-    'use gpu';
-    // The coat hangs down, so its strands are long that way
-    const q = std.select(p, h * HEAD + d.vec3f(3, 0, 0), h.y > -0.17);
-    return perlin3d.sample(q * d.vec3f(38, 11, 38)) * 0.65 + perlin3d.sample(q * d.vec3f(80, 24, 80)) * 0.35;
   };
 
   const furry = (p: d.v3f, h: d.v3f) => {
@@ -138,16 +156,6 @@ export function createBeaver(root: TgpuRoot, { noise }: { noise: { inject(): Inj
       std.max(std.min(std.abs(p.x), std.abs(std.abs(p.x) - 0.095)) - 0.013, -p.y),
     );
     return opSmoothUnion(opSmoothUnion(dome, brim, 0.02), rib, 0.012);
-  };
-
-  const tailOf = (t: d.v3f) => {
-    'use gpu';
-    // A paddle, narrow at the root and round at the end, that thins towards its rim
-    const along = std.saturate(-t.z / 0.62);
-    const wide = std.mix(0.075, 0.185, std.smoothstep(0, 0.55, along));
-    const q = d.vec3f(t.x, t.y, t.z + 0.34);
-    const plate = ellipsoid(q, d.vec3f(wide, 0.042, 0.36));
-    return plate * 0.7;
   };
 
   /** The nearest part that has no fur. */
@@ -175,7 +183,8 @@ export function createBeaver(root: TgpuRoot, { noise }: { noise: { inject(): Inj
       // Webbed feet, scalloped at the toes
       const f = p - pose.$.feet[k].xyz;
       const toes = 1 - 0.13 * std.abs(std.sin(f.x * 46)) * std.smoothstep(0.02, 0.12, f.z);
-      const foot = ellipsoid(f - d.vec3f(0, 0.004, 0.05), d.vec3f(0.098, 0.036, 0.145 * toes)) * 0.8;
+      const foot =
+        ellipsoid(f - d.vec3f(0, 0.004, 0.05), d.vec3f(0.098, 0.036, 0.145 * toes)) * 0.8;
       if (foot < part.away) {
         part.away = foot;
         part.kind = PAW;
@@ -191,7 +200,11 @@ export function createBeaver(root: TgpuRoot, { noise }: { noise: { inject(): Inj
 
     const m = d.vec3f(std.abs(h.x), h.yz);
     const jaw = pose.$.face.y;
-    const gape = ellipsoid(m - d.vec3f(0, -0.088 - jaw * 0.022, 0.178), d.vec3f(0.05 + pose.$.face.w * 0.018, 0.014 + jaw * 0.045, 0.045)) * HEAD;
+    const gape =
+      ellipsoid(
+        m - d.vec3f(0, -0.088 - jaw * 0.022, 0.178),
+        d.vec3f(0.05 + pose.$.face.w * 0.018, 0.014 + jaw * 0.045, 0.045),
+      ) * HEAD;
     if (gape < part.away) {
       part.away = gape;
       part.kind = MOUTH;
@@ -199,7 +212,9 @@ export function createBeaver(root: TgpuRoot, { noise }: { noise: { inject(): Inj
     }
     // Two proud incisors, a hair apart
     const b = std.abs(m - d.vec3f(0.0265, -0.108, 0.224)) - d.vec3f(0.018, 0.037, 0.004);
-    const tooth = (std.length(std.max(b, d.vec3f())) + std.min(std.max(b.x, std.max(b.y, b.z)), 0) - 0.0065) * HEAD;
+    const tooth =
+      (std.length(std.max(b, d.vec3f())) + std.min(std.max(b.x, std.max(b.y, b.z)), 0) - 0.0065) *
+      HEAD;
     if (tooth < part.away) {
       part.away = tooth;
       part.kind = TOOTH;
@@ -218,12 +233,13 @@ export function createBeaver(root: TgpuRoot, { noise }: { noise: { inject(): Inj
       part.at = d.vec3f(h);
     }
     const angry = pose.$.face.z;
-    const brow = capsule(
-      m,
-      d.vec3f(0.034, 0.138 - angry * 0.024, 0.207),
-      d.vec3f(0.118, 0.136 + angry * 0.012, 0.172),
-      0.0125,
-    ) * HEAD;
+    const brow =
+      capsule(
+        m,
+        d.vec3f(0.034, 0.138 - angry * 0.024, 0.207),
+        d.vec3f(0.118, 0.136 + angry * 0.012, 0.172),
+        0.0125,
+      ) * HEAD;
     if (brow < part.away) {
       part.away = brow;
       part.kind = BROW;
@@ -277,7 +293,8 @@ export function createBeaver(root: TgpuRoot, { noise }: { noise: { inject(): Inj
       open += (out - field(p + local * out)) * (0.55 / k);
     }
     const ambient = std.exp(std.max(open, 0) * -7);
-    const sky = std.mix(env.skyBottom, env.skyTop, normal.y * 0.5 + 0.5) * (env.skyIntensity * ambient);
+    const sky =
+      std.mix(env.skyBottom, env.skyTop, normal.y * 0.5 + 0.5) * (env.skyIntensity * ambient);
     const lambert = std.dot(normal, sun);
     const beam = env.sunColor * (env.sunIntensity * 0.318 * sunlit);
 
@@ -285,7 +302,9 @@ export function createBeaver(root: TgpuRoot, { noise }: { noise: { inject(): Inj
       const strand = strandsAt(p, h);
       const inHead = h.y > -0.16;
       const mask = std.select(
-        std.smoothstep(0.02, 0.16, p.z - pose.$.hips.z) * std.smoothstep(0.17, 0.08, std.abs(p.x)) * 0.85,
+        std.smoothstep(0.02, 0.16, p.z - pose.$.hips.z) *
+          std.smoothstep(0.17, 0.08, std.abs(p.x)) *
+          0.85,
         std.smoothstep(0.115, 0.2, h.z) * std.smoothstep(0.055, -0.02, h.y) * 0.9,
         inHead,
       );
@@ -325,7 +344,11 @@ export function createBeaver(root: TgpuRoot, { noise }: { noise: { inject(): Inj
       power = 60;
     }
     if (part.kind === MOUTH) {
-      color = std.mix(d.vec3f(0.05, 0.008, 0.008), d.vec3f(0.55, 0.09, 0.08), std.smoothstep(-0.11, -0.14, part.at.y));
+      color = std.mix(
+        d.vec3f(0.05, 0.008, 0.008),
+        d.vec3f(0.55, 0.09, 0.08),
+        std.smoothstep(-0.11, -0.14, part.at.y),
+      );
       gloss = 0.1;
     }
     if (part.kind === BROW) {
@@ -344,13 +367,22 @@ export function createBeaver(root: TgpuRoot, { noise }: { noise: { inject(): Inj
       // A touch cross-eyed, so both eyes meet yours
       const gaze = std.normalize(d.vec3f(pose.$.look.x - side * 0.1, pose.$.look.y, 1));
       const off = std.acos(std.clamp(std.dot(from, gaze), -1, 1));
-      color = std.mix(d.vec3f(0.012, 0.007, 0.006), d.vec3f(0.95, 0.93, 0.88), std.smoothstep(0.56, 0.62, off));
-      const glance = std.acos(std.clamp(std.dot(from, std.normalize(gaze + d.vec3f(-0.24, 0.3, 0))), -1, 1));
+      color = std.mix(
+        d.vec3f(0.012, 0.007, 0.006),
+        d.vec3f(0.95, 0.93, 0.88),
+        std.smoothstep(0.56, 0.62, off),
+      );
+      const glance = std.acos(
+        std.clamp(std.dot(from, std.normalize(gaze + d.vec3f(-0.24, 0.3, 0))), -1, 1),
+      );
       color = std.mix(d.vec3f(2.4), color, std.smoothstep(0.13, 0.19, glance));
       gloss = 1;
       power = 300;
       const lid = std.mix(0.9, -1.05, pose.$.face.x);
-      const shut = std.max(std.step(lid, from.y), std.step(from.y, std.mix(-1.1, -0.3, pose.$.face.w)));
+      const shut = std.max(
+        std.step(lid, from.y),
+        std.step(from.y, std.mix(-1.1, -0.3, pose.$.face.w)),
+      );
       if (shut > 0.5) {
         color = std.mix(COAT[0], COAT[1], 0.35);
         gloss = 0;
@@ -359,7 +391,9 @@ export function createBeaver(root: TgpuRoot, { noise }: { noise: { inject(): Inj
     const fresnel = (0.04 + 0.7 * std.pow(1 - facing, 5)) * gloss * ambient;
     const mirror = roomIn(std.reflect(view * -1, normal)) * fresnel;
     return (
-      color * (beam * std.saturate(lambert) + sky) + mirror + beam * (std.pow(nh, power) * gloss * power * 0.011)
+      color * (beam * std.saturate(lambert) + sky) +
+      mirror +
+      beam * (std.pow(nh, power) * gloss * power * 0.011)
     );
   };
 
@@ -373,7 +407,11 @@ export function createBeaver(root: TgpuRoot, { noise }: { noise: { inject(): Inj
         // A box from the bits of 14 strip corners, drawn as triangles
         const strip = std.intdiv(vertexIndex, 3) + (vertexIndex % 3);
         const flip = std.intdiv(vertexIndex, 3) % 2;
-        const corner = std.select(strip, std.intdiv(vertexIndex, 3) + 2 - (vertexIndex % 3), flip === 1);
+        const corner = std.select(
+          strip,
+          std.intdiv(vertexIndex, 3) + 2 - (vertexIndex % 3),
+          flip === 1,
+        );
         const bit = d.u32(1) << corner;
         const unit = d.vec3f(
           std.select(d.f32(-1), 1, (0x287a & bit) !== 0),

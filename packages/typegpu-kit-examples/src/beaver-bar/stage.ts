@@ -46,18 +46,18 @@ const PROFILE = tgpu.const(d.arrayOf(d.vec4f, 11), [
   d.vec4f(-0.6, -0.3, 0, -1),
 ]);
 
-export function createStage() {
-  const lightAt = (world: d.v3f, normal: d.v3f) => {
-    'use gpu';
-    const env = shading.settings();
-    const point = shading.pointAt(world, normal);
-    const direct = std.saturate(std.dot(normal, shading.towardsSun())) * shading.sunShare(point);
-    return (
-      env.sunColor * (env.sunIntensity * direct * 0.318) +
-      std.mix(env.skyBottom, env.skyTop, normal.y * 0.5 + 0.5) * env.skyIntensity
-    );
-  };
+const lightAt = (world: d.v3f, normal: d.v3f) => {
+  'use gpu';
+  const env = shading.settings();
+  const point = shading.pointAt(world, normal);
+  const direct = std.saturate(std.dot(normal, shading.towardsSun())) * shading.sunShare(point);
+  return (
+    env.sunColor * (env.sunIntensity * direct * 0.318) +
+    std.mix(env.skyBottom, env.skyTop, normal.y * 0.5 + 0.5) * env.skyIntensity
+  );
+};
 
+export function createStage() {
   const wall = passes.drawing({
     label: 'dialog',
     Vertex: WallCorner,
@@ -101,8 +101,16 @@ export function createStage() {
       for (const k of tgpu.unroll([0, 1, 2])) {
         const middle = d.vec2f(DIALOG.half.x - 0.36 - k * 0.38, DIALOG.half.y - DIALOG.bar / 2);
         const from = std.length(at - middle);
-        const tint = [d.vec3f(0.85, 0.12, 0.07), d.vec3f(0.95, 0.55, 0.05), d.vec3f(0.12, 0.5, 0.28)][k];
-        paper = std.mix(paper, tint * (1.1 - (at.y - middle.y) * -2), std.smoothstep(0.115 + soft, 0.115 - soft, from));
+        const tint = [
+          d.vec3f(0.85, 0.12, 0.07),
+          d.vec3f(0.95, 0.55, 0.05),
+          d.vec3f(0.12, 0.5, 0.28),
+        ][k];
+        paper = std.mix(
+          paper,
+          tint * (1.1 - (at.y - middle.y) * -2),
+          std.smoothstep(0.115 + soft, 0.115 - soft, from),
+        );
       }
       color = std.mix(color, paper, inside);
       return d.vec4f(color * light, 1);

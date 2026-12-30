@@ -1,7 +1,6 @@
 // Reads the river: how far along the bar it still flows, and what gets past the dam
 
-import { readback } from '@typegpu/kit';
-import type { Frame } from '@typegpu/kit';
+import { readback, type Frame } from '@typegpu/kit';
 import type { TgpuRoot } from 'typegpu';
 import { DAM, DEPTH, LENGTH, SOURCE } from './relief.ts';
 import { BINS, type Water } from './water.ts';
@@ -17,25 +16,26 @@ const BEND = 97;
 const STUCK = 99.4;
 const TURN = { x: DAM.x - 0.35, z: DAM.z - 0.35 } as const;
 
+const share = (from: number, to: number, value: number) => (value - from) / (to - from);
 const columnAt = (x: number) => Math.floor(((x + LENGTH / 2) / LENGTH) * BINS.x);
 const rowAt = (z: number) => BINS.x + Math.floor(((z + DEPTH / 2) / DEPTH) * BINS.z);
+
+/** How far the current gets without a gap wider than the bends make. */
+const reach = (from: number, to: number, least: number, deepest: number, slots: Float32Array) => {
+  let front = from;
+  for (let i = from, gap = 0; i < to; i++) {
+    if (slots[i * 4]! > least && slots[i * 4 + 1]! < deepest) {
+      front = i + 1;
+      gap = 0;
+    } else if (++gap > 9) break;
+  }
+  return front;
+};
 
 export function createGauge(root: TgpuRoot, water: Water) {
   const reading = readback.create(root, water.gauge.buffer, { as: Float32Array, hz: 60 });
   const first = columnAt(SOURCE.x + 0.5);
   const last = columnAt(TURN.x);
-
-  /** How far the current gets without a gap wider than the bends make. */
-  const reach = (from: number, to: number, least: number, deepest: number, slots: Float32Array) => {
-    let front = from;
-    for (let i = from, gap = 0; i < to; i++) {
-      if (slots[i * 4]! > least && slots[i * 4 + 1]! < deepest) {
-        front = i + 1;
-        gap = 0;
-      } else if (++gap > 9) break;
-    }
-    return front;
-  };
 
   return {
     /** The percentage the river has reached, from 0 to 100. */
@@ -74,7 +74,6 @@ export function createGauge(root: TgpuRoot, water: Water) {
       this.out = mean(mouth - 3, mouth) / rain;
       this.lake = Math.max(at(dam - 8, 2), at(dam - 7, 2));
 
-      const share = (from: number, to: number, value: number) => (value - from) / (to - from);
       if (column < last) {
         this.percent = Math.max(share(first, last, column), 0) * BEND;
         return;

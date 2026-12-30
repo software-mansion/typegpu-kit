@@ -4,6 +4,8 @@ exports[`afterimage > compiles while loading, creates nothing and submits once i
 
 exports[`area-lights > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `19`;
 
+exports[`beaver-bar > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `35`;
+
 exports[`benthos > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `12`;
 
 exports[`blockfall > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `32`;

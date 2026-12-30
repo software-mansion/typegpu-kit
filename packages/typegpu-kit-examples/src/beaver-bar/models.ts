@@ -59,12 +59,18 @@ const Model = instances.define('Model', {
       const wool = perlin3d.sample(local * 13) * 0.6 + perlin3d.sample(local * 34) * 0.4;
       const below = std.smoothstep(0.35, -0.9, facing.y);
       const shade = std.saturate(0.8 + lump * 0.55 + wool * 0.4) * (1 - below * 0.35);
-      const soft = materials.matte(color * std.mix(d.vec3f(0.62, 0.72, 0.9), d.vec3f(1), shade) * shade);
+      const soft = materials.matte(
+        color * std.mix(d.vec3f(0.62, 0.72, 0.9), d.vec3f(1), shade) * shade,
+      );
       soft.emission = soft.color * 0.22;
       return soft;
     }
     if (row.stuff === STUFF.wall) {
-      const across = std.select(local.x / row.scale.x, local.z / row.scale.z, std.abs(facing.x) > 0.7);
+      const across = std.select(
+        local.x / row.scale.x,
+        local.z / row.scale.z,
+        std.abs(facing.x) > 0.7,
+      );
       const up = local.y / row.scale.y;
       const panes = d.vec2f(std.abs(std.abs(across) - 0.24), std.abs(up - 0.02));
       const window = std.max(panes.x / 0.1, panes.y / 0.17);
@@ -94,7 +100,8 @@ type Id = ReturnType<Instances<typeof Model>['add']>;
 export type LogParts = readonly { readonly id: Id; readonly at: Vec3; readonly turn: Quat }[];
 
 /** Evenly scattered numbers from 0 to 1. */
-const spread = (i: number, k: number) => (0.5 + i * [0.7548776662, 0.5698402909, 0.618033988][k]!) % 1;
+const spread = (i: number, k: number) =>
+  (0.5 + i * [0.7548776662, 0.5698402909, 0.618033988][k]!) % 1;
 
 export const CLOTH = {
   off: [0.5, 0.47, 0.41] as Vec3,
@@ -124,6 +131,8 @@ const PUFFS: readonly (readonly [number, number, number, number])[] = [
   [-0.4, -0.12, 0.2, 0.13],
 ];
 
+const turned = (yaw: number) => quat.fromEuler(0, yaw, 0, 'xyz');
+
 export function createModels(
   root: TgpuRoot,
   { noise, height }: { noise: Inject; height: (x: number, z: number) => number },
@@ -132,7 +141,9 @@ export function createModels(
   const ball = pool.add(meshes.icosphere({ radius: 1, segments: 10 }));
   const box = pool.add(meshes.box({ width: 1, height: 1, depth: 1 }));
   const rod = pool.add(meshes.cylinder({ radius: 1, height: 1, radialSegments: 24 }));
-  const pill = pool.add(meshes.capsule({ radius: DONE.tall, height: (DONE.wide - DONE.tall) * 2, segments: 12 }));
+  const pill = pool.add(
+    meshes.capsule({ radius: DONE.tall, height: (DONE.wide - DONE.tall) * 2, segments: 12 }),
+  );
   const fir = pool.add(
     meshes.parametric(
       {
@@ -159,21 +170,46 @@ export function createModels(
     scale: Vec3,
     color: Vec3,
     rotation: QuatArg = [0, 0, 0, 1],
-  ) => things.add(mesh, { stuff, position, scale, color, rotation: rotation as never, roughness: 0.9 });
-
-  const turned = (yaw: number) => quat.fromEuler(0, yaw, 0, 'xyz');
+  ) =>
+    things.add(mesh, {
+      stuff,
+      position,
+      scale,
+      color,
+      rotation: rotation as never,
+      roughness: 0.9,
+    });
 
   const tree = (x: number, z: number, size: number, conifer: boolean, tint: number) => {
     const y = height(x, z);
-    add(rod, STUFF.bark, [x, y + size * 0.25, z], [size * 0.09, size * 0.6, size * 0.09], [0.2, 0.12, 0.07]);
+    add(
+      rod,
+      STUFF.bark,
+      [x, y + size * 0.25, z],
+      [size * 0.09, size * 0.6, size * 0.09],
+      [0.2, 0.12, 0.07],
+    );
     if (conifer) {
       const dark: Vec3 = [0.05 + tint * 0.03, 0.14 + tint * 0.05, 0.05];
-      add(fir, STUFF.leaves, [x, y + size * 0.28, z], [size * 0.4, size * 1.25, size * 0.4], dark, turned(tint * 6));
+      add(
+        fir,
+        STUFF.leaves,
+        [x, y + size * 0.28, z],
+        [size * 0.4, size * 1.25, size * 0.4],
+        dark,
+        turned(tint * 6),
+      );
       return;
     }
     const leaf: Vec3 = [0.1 + tint * 0.12, 0.18 + tint * 0.04, 0.035];
     add(ball, STUFF.leaves, [x, y + size * 0.72, z], [size * 0.44, size * 0.4, size * 0.44], leaf);
-    add(ball, STUFF.leaves, [x + size * 0.24, y + size * 0.58, z + size * 0.12], [size * 0.28, size * 0.26, size * 0.28], leaf);
+    add(
+      ball,
+      STUFF.leaves,
+      [x + size * 0.24, y + size * 0.58, z + size * 0.12],
+      [size * 0.28, size * 0.26, size * 0.28],
+      leaf,
+    );
   };
 
   const house = (x: number, z: number, size: number, yaw: number, paint: Vec3, tiles: Vec3) => {
@@ -190,7 +226,14 @@ export function createModels(
     // A box on its edge is a gable roof, its lower half inside the walls
     const gable = quat.mul(turn, quat.fromEuler(Math.PI / 4, 0, 0, 'xyz'));
     add(box, STUFF.roof, at(0, 0.98, 0), [size * 1.64, size * 0.78, size * 0.78], tiles, gable);
-    add(box, STUFF.wall, at(0.42, 1.5, -0.12), [size * 0.2, size * 0.5, size * 0.2], [0.42, 0.2, 0.14], turn);
+    add(
+      box,
+      STUFF.wall,
+      at(0.42, 1.5, -0.12),
+      [size * 0.2, size * 0.5, size * 0.2],
+      [0.42, 0.2, 0.14],
+      turn,
+    );
   };
 
   house(FARM.x, FARM.z, 0.25, 0.32, [0.62, 0.045, 0.03], [0.17, 0.15, 0.16]);
@@ -206,23 +249,54 @@ export function createModels(
     const y = height(x, z);
     const river = Math.abs(z - courseAt(x));
     if (river < 0.4 || (x > 2.4 && z > 0.05) || Math.hypot(x - DAM.x, z) < 0.85) continue;
-    if (Math.hypot(x - FARM.x, z - FARM.z) < 0.4 || (Math.abs(x - 0.6) < 0.8 && Math.abs(z + 0.85) < 0.3)) continue;
+    if (
+      Math.hypot(x - FARM.x, z - FARM.z) < 0.4 ||
+      (Math.abs(x - 0.6) < 0.8 && Math.abs(z + 0.85) < 0.3)
+    )
+      continue;
     const plain = x > -1.1 && z > -0.9;
     if (y > 1.55 || (plain && tint < 0.84) || (!plain && tint < 0.3)) continue;
     const high = x < -1.4 || z < -0.95;
-    tree(x, z, (high ? 0.2 : 0.17) * (0.8 + spread(i + 7, 2) * 0.55), high && spread(i + 3, 0) < 0.72, spread(i + 11, 1));
+    tree(
+      x,
+      z,
+      (high ? 0.2 : 0.17) * (0.8 + spread(i + 7, 2) * 0.55),
+      high && spread(i + 3, 0) < 0.72,
+      spread(i + 11, 1),
+    );
   }
 
   // Cotton wool
-  const puffs = PUFFS.map(([, , , r]) => add(ball, STUFF.cotton, [0, 0, 0], [r, r * 0.92, r], [0.95, 0.96, 0.98]));
+  const puffs = PUFFS.map(([, , , r]) =>
+    add(ball, STUFF.cotton, [0, 0, 0], [r, r * 0.92, r], [0.95, 0.96, 0.98]),
+  );
   // on a wire that slides along the back of the bar
   const RAIL = -DEPTH / 2 - 0.1;
   const post = add(rod, STUFF.paint, [0, 0, 0], [0.016, 1, 0.016], [0.5, 0.46, 0.4]);
-  const boom = add(rod, STUFF.paint, [0, 0, 0], [0.016, 1, 0.016], [0.5, 0.46, 0.4], quat.fromEuler(Math.PI / 2, 0, 0, 'xyz'));
+  const boom = add(
+    rod,
+    STUFF.paint,
+    [0, 0, 0],
+    [0.016, 1, 0.016],
+    [0.5, 0.46, 0.4],
+    quat.fromEuler(Math.PI / 2, 0, 0, 'xyz'),
+  );
 
-  const button = add(pill, STUFF.button, [DONE.x, DONE.y + DONE.tall, DONE.z], [1, 1, 0.5], CLOTH.off);
+  const button = add(
+    pill,
+    STUFF.button,
+    [DONE.x, DONE.y + DONE.tall, DONE.z],
+    [1, 1, 0.5],
+    CLOTH.off,
+  );
   for (const side of [-1, 1]) {
-    add(rod, STUFF.paint, [DONE.x + side * (DONE.wide * 0.62), DONE.y - 0.03, DONE.z - 0.035], [0.022, 0.16, 0.022], [0.75, 0.72, 0.66]);
+    add(
+      rod,
+      STUFF.paint,
+      [DONE.x + side * (DONE.wide * 0.62), DONE.y - 0.03, DONE.z - 0.035],
+      [0.022, 0.16, 0.022],
+      [0.75, 0.72, 0.66],
+    );
   }
 
   const renderer = things.renderer();
@@ -234,16 +308,29 @@ export function createModels(
     addLog(radius: number, length: number, tone: number): LogParts {
       const bark: Vec3 = [0.34 + tone * 0.14, 0.18 + tone * 0.07, 0.085];
       const parts: { id: Id; at: Vec3; turn: Quat }[] = [
-        { id: add(rod, STUFF.bark, [0, -9, 0], [radius, length, radius], bark), at: [0, 0, 0], turn: quat.identity() },
+        {
+          id: add(rod, STUFF.bark, [0, -9, 0], [radius, length, radius], bark),
+          at: [0, 0, 0],
+          turn: quat.identity(),
+        },
       ];
       for (let k = 0; k < 4; k++) {
         const side = k % 2 ? 1 : -1;
         const up = (spread(k + tone * 40, 0) - 0.5) * length * 0.75;
         const reach = 0.3 + spread(k + tone * 30, 1) * 0.35;
-        const turn = quat.fromEuler(side * (0.5 + spread(k, 2) * 0.7), 0, (spread(k + tone * 20, 1) - 0.5) * 1.6, 'xyz');
+        const turn = quat.fromEuler(
+          side * (0.5 + spread(k, 2) * 0.7),
+          0,
+          (spread(k + tone * 20, 1) - 0.5) * 1.6,
+          'xyz',
+        );
         const middle = vec3.transformQuat([0, reach * 0.4, 0], turn);
         const at: Vec3 = [middle[0]! - radius * 0.5, up + middle[1]!, middle[2]! + radius * 0.7];
-        parts.push({ id: add(rod, STUFF.bark, [0, -9, 0], [0.02, reach, 0.02], [0.3, 0.17, 0.09]), at, turn });
+        parts.push({
+          id: add(rod, STUFF.bark, [0, -9, 0], [0.02, reach, 0.02], [0.3, 0.17, 0.09]),
+          at,
+          turn,
+        });
         if (k > 1) continue;
         const tip = vec3.transformQuat([0, reach * 0.9, 0], turn);
         const leaf: Vec3 = [0.12, 0.25, 0.035];
@@ -275,15 +362,25 @@ export function createModels(
         });
       });
       things.write(post, { position: [x, y / 2 - 0.08, RAIL], scale: [0.016, y - 0.16, 0.016] });
-      things.write(boom, { position: [x, y - 0.16, (RAIL + z) / 2], scale: [0.016, z - RAIL, 0.016] });
+      things.write(boom, {
+        position: [x, y - 0.16, (RAIL + z) / 2],
+        scale: [0.016, z - RAIL, 0.016],
+      });
     },
 
     /** Turns the button about its lower edge: 0 stands, above it falls towards the viewer. */
     placeButton(angle: number, lit: number) {
       const mix = (a: number, b: number) => a + (b - a) * lit;
       things.write(button, {
-        position: [DONE.x, DONE.y + Math.cos(angle) * DONE.tall, DONE.z + Math.sin(angle) * DONE.tall],
-        rotation: quat.mul(quat.fromEuler(angle, 0, 0, 'xyz'), quat.fromEuler(0, 0, Math.PI / 2, 'xyz')) as never,
+        position: [
+          DONE.x,
+          DONE.y + Math.cos(angle) * DONE.tall,
+          DONE.z + Math.sin(angle) * DONE.tall,
+        ],
+        rotation: quat.mul(
+          quat.fromEuler(angle, 0, 0, 'xyz'),
+          quat.fromEuler(0, 0, Math.PI / 2, 'xyz'),
+        ) as never,
         color: CLOTH.off.map((off, k) => mix(off, CLOTH.on[k]!)) as Vec3,
       });
     },
