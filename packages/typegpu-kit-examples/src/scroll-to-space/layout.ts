@@ -76,7 +76,7 @@ export function place(items: Items, layout: Layout, ride: Ride, time: number, st
   milk.position.y += GLASS.middle * milk.scale;
   milk.time = state.splash;
   // Its box grows with the crown
-  milk.size = state.splash > 0 ? d.vec4f(3.9, 3.7, 0, 0) : d.vec4f(1.25, 2.05, 0, 0);
+  milk.size = state.splash > 0 ? d.vec4f(5.4, 6, 0, 0) : d.vec4f(1.25, 2.05, 0, 0);
 
   // The kite tugs at its string
   const tug = Math.sin(time * 1.3);

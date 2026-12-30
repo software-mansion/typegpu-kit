@@ -93,6 +93,8 @@ export const cookie: Look = {
 /** Points of the crown, and drops that fly off it. */
 const SPIKES = 9;
 const DROPS = 7;
+/** Seconds of the splash before the cookie meets the milk. */
+const UNDER = 0.045;
 
 /**
  * The glass, in metres: its height, its radius at the foot and the rim, the milk's level, and
@@ -105,13 +107,17 @@ const wallAt = (y: number) => {
   return std.mix(GLASS.low, GLASS.high, std.saturate(y / GLASS.tall));
 };
 
+/** How far the milk has risen to the rim, as the cookie goes under. */
+const risen = (splash: number) => {
+  'use gpu';
+  return 0.6 * std.smoothstep(UNDER, 0.15, splash);
+};
+
 const pour = (p: d.v3f, splash: number) => {
   'use gpu';
   const out = std.length(p.xz);
-  // It rises to the rim as the cookie goes under
   const wave =
-    (0.13 * std.sin(out * 7 - splash * 16) * std.exp(-splash * 1.6) +
-      0.46 * std.smoothstep(0, 0.16, splash)) *
+    (0.13 * std.sin(out * 7 - splash * 16) * std.exp(-splash * 1.6) + risen(splash)) *
     std.step(0.001, splash);
   const flat = d.vec2f(
     out - wallAt(p.y) + 0.09,
@@ -120,9 +126,10 @@ const pour = (p: d.v3f, splash: number) => {
   return (std.length(std.max(flat, d.vec2f())) + std.min(std.max(flat.x, flat.y), 0)) * 0.9;
 };
 
-/** A crown of milk that a cookie throws up, `splash` seconds after it lands. */
-const crown = (p: d.v3f, splash: number) => {
+/** A crown of milk that a cookie throws up as it goes under. */
+const crown = (p: d.v3f, since: number) => {
   'use gpu';
+  const splash = since - UNDER;
   if (splash <= 0 || splash > 2.2) {
     return d.f32(50);
   }
@@ -145,10 +152,15 @@ const crown = (p: d.v3f, splash: number) => {
   const wall = std.max(std.abs(wallAcross) - thick, up - top, -up - 0.3);
   // It keeps to the inside of the glass until it is over the rim
   const held = std.min(out - wallAt(p.y) + 0.07, GLASS.tall + 0.04 - p.y);
+  const grown = std.smoothstep(0, 0.14, splash);
   // A bead gathers at each point
   const tip = 0.95 + 0.18 * std.saturate(high) + std.pow(std.max(high - 0.6, 0), 1.25) * lean;
   const bead = d.vec3f(out - tip, up - high, off * out);
-  let gap = opSmoothUnion(std.max(wall, held), std.length(bead) - 0.2 * lively, 0.26);
+  let gap = opSmoothUnion(
+    std.max(wall, held),
+    std.length(bead) - 0.2 * lively * grown,
+    0.26 * grown + 0.01,
+  );
   // More have left it already, big ones and small ones
   for (const ring of tgpu.unroll([0, 1])) {
     const wide = (2 * Math.PI) / (DROPS + ring * 2);
@@ -159,7 +171,7 @@ const crown = (p: d.v3f, splash: number) => {
       up - splash * (13.5 - 4 * wild + ring * 1.6) + 9.8 * splash * splash,
       (angle + ring * 0.4 - n * wide) * out,
     );
-    gap = std.min(gap, std.length(flown) - (0.25 - ring * 0.12) * wild * wild);
+    gap = std.min(gap, std.length(flown) - (0.25 - ring * 0.12) * wild * wild * grown);
   }
   return gap * 0.55;
 };
@@ -185,8 +197,7 @@ export const milk: Look = {
     const p = point + d.vec3f(0, GLASS.middle, 0);
     const white = d.vec3f(0.93, 0.9, 0.84);
     const out = std.length(p.xz);
-    const inside =
-      p.y < GLASS.milk + 0.5 * std.step(0.001, time) && p.y > 0.12 && out < GLASS.high + 0.08;
+    const inside = p.y < GLASS.milk + 0.04 + risen(time) && p.y > 0.12 && out < GLASS.high + 0.08;
     if (std.min(pour(p, time), crown(p, time)) < 0.03 || inside) {
       return Skin({
         color: white,

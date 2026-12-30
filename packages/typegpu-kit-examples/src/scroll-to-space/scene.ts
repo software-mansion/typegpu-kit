@@ -278,7 +278,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         time,
         heat: ride.heat,
         speed: ride.speed,
-        smoke: ride.falling >= 0 ? ride.char * ease(7.6, 6.2, ride.at) : 0,
+        smoke:
+          ride.falling >= 0 ? ride.char * ease(7.6, 6.2, ride.at) * ease(0.4, 0, state.splash) : 0,
         aspect,
         milk: poured,
         glass: (glassAt * aspect) / 2,
