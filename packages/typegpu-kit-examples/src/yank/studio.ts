@@ -104,8 +104,8 @@ export function createStudio(root: TgpuRoot, verdict: Verdict) {
     const uv = pixel / passes.viewport.$.size;
     const off = (uv - d.vec2f(0.46, 0.66)) * d.vec2f(1.1, 1.35);
     const pool = std.exp(-std.dot(off, off) * 2.6);
-    const light = std.mix(set.$.high, set.$.low, pool) * std.mix(0.62, 1.05, pool);
-    return verdict.over(light, pixel);
+    const glow = std.mix(set.$.high, set.$.low, pool) * std.mix(0.62, 1.05, pool);
+    return verdict.over(glow, pixel);
   };
 
   const backdrop = passes.drawing({
