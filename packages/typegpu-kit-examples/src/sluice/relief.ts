@@ -1,0 +1,342 @@
+// The slab and the water on it, drawn as one sheet over the page's cells that stands on the stone
+// where it is dry and on the water where it is wet. A pixel under water looks down to the bed
+
+import { cameras, materials, passes, shading, type Inject } from '@typegpu/kit';
+import { srgbToLinear } from '@typegpu/color';
+import * as sdf from '@typegpu/sdf';
+import { d, std, tgpu, type TgpuRoot, type TgpuUniform } from 'typegpu';
+import type { Grain } from './grain.ts';
+import { FILM, type Growth } from './growth.ts';
+import { MOST, ROWS, type Plan } from './layout.ts';
+import { CORNER, outlineOf, type Stone } from './stone.ts';
+
+const srgb = (r: number, g: number, b: number) => srgbToLinear(d.vec3f(r, g, b));
+
+/** Sandstone, light and dark beds of it, and the damp and the cut stone. */
+const SAND = srgb(0.87, 0.69, 0.45);
+const RUST = srgb(0.79, 0.55, 0.32);
+const PALE = srgb(0.93, 0.81, 0.6);
+const MOSS = srgb(0.46, 0.55, 0.17);
+const DEEP_MOSS = srgb(0.14, 0.27, 0.1);
+const CLAY = srgb(0.62, 0.52, 0.42);
+const GLAZE = srgb(0.99, 0.97, 0.91);
+const BRICK = srgb(0.7, 0.18, 0.1);
+/** Tile glazes from the first row to the last. */
+const GLAZES = tgpu.const(d.arrayOf(d.vec3f, ROWS), [
+  srgb(0.1, 0.55, 0.86),
+  srgb(0.93, 0.25, 0.2),
+  srgb(0.93, 0.28, 0.5),
+  srgb(0.36, 0.3, 0.78),
+  srgb(0.02, 0.6, 0.45),
+]);
+
+/** Light a unit of water swallows, and the light it gives back once deep. */
+const ABSORBS = d.vec3f(10.5, 2.5, 1.7);
+const LAGOON = srgb(0.05, 0.66, 0.68);
+/** Sky overhead and near the horizon, as the water mirrors it. */
+const ZENITH = srgb(0.62, 0.8, 0.93);
+const DAWN = srgb(1, 0.88, 0.72);
+/** How far moss stands off the stone. */
+const PILE = 0.055;
+/** Grid vertices beyond the page on each side, which fold down into the slab's walls. */
+const SKIRT = 2;
+
+const ReliefVertex = d.struct({
+  position: d.vec4f,
+  world: d.vec3f,
+  page: d.vec2f,
+  /** 0 on top of the slab and 1 at the foot of its walls. */
+  down: d.f32,
+});
+
+export interface ReliefOptions {
+  readonly stone: Stone;
+  readonly growth: Growth;
+  readonly grain: Grain;
+  readonly seconds: TgpuUniform<d.F32>;
+  readonly fill: Inject;
+}
+
+export function createRelief(root: TgpuRoot, options: ReliefOptions) {
+  const { stone, growth, grain, seconds, fill } = options;
+  const { page } = stone;
+
+  const indices = root
+    .createBuffer(d.arrayOf(d.u32, (MOST.cells + 8 * (MOST.columns + MOST.rows)) * 6))
+    .$usage('index');
+  let count = 0;
+
+  /** Columns of grid vertices. */
+  const stride = () => {
+    'use gpu';
+    return page.$.grid.x + 1 + 2 * SKIRT;
+  };
+
+  const at = (vertexIndex: number) => {
+    'use gpu';
+    const cell = d.vec2f(d.f32(vertexIndex % stride()), d.f32(std.intdiv(vertexIndex, stride())));
+    let p = (cell - SKIRT) / page.$.cells;
+    const size = page.$.size;
+    // Vertices at the outline move onto it, and those past it go down to the table
+    const away = outlineOf(p, size);
+    let down = d.f32();
+    if (away > -1.2 / page.$.cells) {
+      const step = 0.004;
+      const out = std.normalize(
+        d.vec2f(
+          outlineOf(p + d.vec2f(step, 0), size) - outlineOf(p - d.vec2f(step, 0), size),
+          outlineOf(p + d.vec2f(0, step), size) - outlineOf(p - d.vec2f(0, step), size),
+        ),
+      );
+      p -= out * away;
+      down = std.step(0.0001, away);
+    }
+    const top = growth.surface(p);
+    const height = stone.form(p, 0).w + std.max(top.x, top.y * PILE * std.step(top.x, 0));
+    const world = d.vec3f(p.x - size.x / 2, height * (1 - down), p.y - size.y / 2);
+    return ReliefVertex({ position: cameras.toClip(world), world, page: d.vec2f(p), down });
+  };
+
+  /** Sandstone at a place in the block: soft blotches, thin beds up its height, and pores. */
+  const beds = (p: d.v3f, level: number, layered: number) => {
+    'use gpu';
+    const blotch = grain.at(p.xz * 0.028 + 0.3, 0).z + 0.5 * grain.at(p.xz * 0.09, 0).z;
+    const layer = p.y * 1.7 + (p.x + p.z * 0.6) * 0.03 + blotch * 0.05;
+    const band = grain.at(d.vec2f(layer * 0.42, 0.37), 1).z * layered;
+    const fine = grain.at(d.vec2f(layer * 2.3, 0.71), 1).z * layered;
+    let color = std.mix(SAND, RUST, std.saturate(blotch * 0.42 + band * 0.9 + 0.32));
+    color = std.mix(color, PALE, std.saturate(fine * 0.9 + 0.18 - blotch * 0.2) * 0.6);
+    const speck = grain.at(p.xz * 1.9 + p.y * 3, level).w;
+    const pore = std.smoothstep(0.72, 0.9, grain.at(p.xz * 0.83 + p.y, level).w);
+    return color * (0.78 + 0.44 * speck) * (1 - 0.45 * pore);
+  };
+
+  const wall = (vertex: d.InferGPU<typeof ReliefVertex>, facing: d.v3f, level: number) => {
+    'use gpu';
+    const p = vertex.world;
+    const along = d.vec2f(p.x + p.z, p.y);
+    const rough = grain.at(along * d.vec2f(0.16, 0.7), level);
+    const normal = std.normalize(facing + d.vec3f(rough.x, rough.y * 1.6, rough.x) * 0.16);
+    // Chiselled courses
+    const course = std.smoothstep(0.0, 0.03, std.abs(std.fract(p.y * 3.1 + rough.z * 0.12) - 0.5));
+    const stoneColor = beds(p * d.vec3f(1, 2.4, 1), level, d.f32(1)) * (0.72 + 0.28 * course);
+    const material = materials.matte(stoneColor);
+    material.occlusion = 0.35 + 0.65 * std.smoothstep(0, 0.5, p.y);
+    return shading.shade(material, shading.pointAt(p, normal));
+  };
+
+  /** The stone and what grows on it at `q`, sunlit by `focus`. */
+  const ground = (
+    q: d.v2f,
+    world: d.v3f,
+    state: d.v4f,
+    drift: d.v4f,
+    mud: number,
+    under: number,
+    level: number,
+    focus: number,
+  ) => {
+    'use gpu';
+    const form = stone.form(q, level);
+    const marks = stone.marks(q, level);
+    const fuzz = grain.at(q * 0.62, level + 0.5);
+    const grit = grain.at(q * 1.7, level + 1.5);
+    const damp = std.max(drift.w, under);
+    const cut = marks.z;
+    const tile = marks.x * (1 - under);
+
+    let color = beds(d.vec3f(q.x, form.w, q.y), level + 1, d.f32(0));
+    color = color * std.mix(d.vec3f(1), d.vec3f(0.56, 0.48, 0.43), cut);
+    color = std.mix(color, GLAZE * 0.92, marks.y * (1 - marks.x) * (1 - under * 0.5));
+    // Ground that has been wet and is dry again cracks
+    const caked = std.saturate(mud - damp * 1.3) * (1 - tile) * (1 - cut);
+    const crack = std.smoothstep(0.075, 0.02, marks.w) * (0.3 + 0.6 * caked);
+    color = color * (1 - crack * (1 - damp) * (1 - tile) * (1 - cut * 0.8));
+    color = color * std.mix(d.vec3f(1), d.vec3f(0.5, 0.46, 0.42), damp * damp * 0.9);
+
+    let slope = form.xy + (grit.xy * 0.12 + fuzz.xy * 0.05) * (1 - tile) * (1 - marks.y);
+    let rough = std.mix(d.f32(0.95), d.f32(0.42), damp * damp);
+
+    // Moss: cushions with a pile, thin where it is young
+    const cover =
+      std.smoothstep(0.3, 0.52, state.y + (fuzz.w - 0.5) * 0.5 + fuzz.z * 0.12) *
+      (1 - under) *
+      (1 - marks.y) *
+      (1 - tile);
+    const lush = std.saturate(0.45 + fuzz.z * 0.9 + (fuzz.w - 0.5) * 0.9);
+    const green = std.mix(DEEP_MOSS, MOSS, lush);
+    color = std.mix(color, green, cover);
+    slope = std.mix(slope, form.xy * 0.5 + fuzz.xy * 0.75 + grit.xy * 0.5, cover);
+    rough = std.mix(rough, 0.95, cover);
+
+    // Icon tiles: dusty clay that turns to glaze as the water comes
+    const row = d.u32(stone.rowAt(q.y));
+    const awake = std.smoothstep(0.25, 0.75, drift.w);
+    const glaze = GLAZES.$[row]!;
+    const dull = std.mix(CLAY, glaze, 0.72);
+    const enamel = std.mix(std.mix(dull, glaze, awake), GLAZE, marks.y);
+    color = std.mix(color, enamel, tile);
+    rough = std.mix(rough, std.mix(d.f32(0.8), d.f32(0.16), awake), tile);
+
+    // The button that breaks the dam
+    const plaque = page.$.plaque;
+    const button = sdf.sdRoundedBox2d(q - plaque.xy, plaque.zw, plaque.w);
+    const painted = std.smoothstep(0.02, -0.02, button);
+    color = std.mix(color, std.mix(BRICK, GLAZE, cut), painted * 0.92);
+    rough = std.mix(rough, 0.45, painted);
+
+    const normal = std.normalize(d.vec3f(-slope.x, 1, -slope.y));
+    const material = materials.glossy(color, rough);
+    material.occlusion = form.z * form.z;
+    const point = shading.pointAt(world, normal);
+    const lit = shading.shade(material, point);
+    return lit * (1 + focus);
+  };
+
+  /** Slopes of the ripples that ride the current: two copies of a pattern, each reset in turn. */
+  const ripples = (p: d.v2f, speed: d.v2f, level: number) => {
+    'use gpu';
+    const time = seconds.$ * 1.4;
+    const first = std.fract(time);
+    const second = std.fract(time + 0.5);
+    const a = grain.at((p - speed * (first * 0.7)) * 0.55 + std.floor(time) * 0.37, level);
+    const b = grain.at((p - speed * (second * 0.7)) * 0.55 + std.floor(time + 0.5) * 0.61, level);
+    return std.mix(a, b, std.abs(first * 2 - 1));
+  };
+
+  const pixelOf = (vertex: d.InferGPU<typeof ReliefVertex>) => {
+    'use gpu';
+    const world = vertex.world;
+    const facing = std.normalize(std.cross(std.dpdy(world), std.dpdx(world)));
+    const texels = std.length(std.fwidth(vertex.page)) * 0.7;
+    const level = std.max(0, std.log2(texels * page.$.cells * 3));
+    const eye = cameras.current.$.position;
+    const view = std.normalize(eye - world);
+    const p = vertex.page;
+    const state = growth.surface(p);
+    const edge = std.max(std.fwidth(state.x), 0.0004);
+    if (vertex.down > 0.02) {
+      return d.vec4f(wall(vertex, facing, level), 1);
+    }
+
+    const drift = growth.drift(p);
+    const mud = growth.mud(p);
+    const wet = std.smoothstep(-0.5, 0.5, (state.x - FILM * 0.5) / edge);
+    const deep = std.max(state.x, 0) * wet;
+
+    const rush = std.length(drift.xy);
+    const waves = ripples(p, drift.xy, level);
+    const calm = std.smoothstep(0.004, 0.06, deep);
+    const slope = state.zw * 0.8 + waves.xy * (0.035 + 0.11 * std.saturate(rush * 0.4)) * calm;
+    const normal = std.normalize(d.vec3f(-slope.x, 1, -slope.y));
+
+    // Down through the water to the bed
+    const lean = (view.xz / view.y) * 0.72 + slope * 0.35;
+    const q = p - lean * deep;
+    const net = grain.at(q * 0.42 + d.vec2f(seconds.$ * 0.021, 0) + slope * 0.02, level);
+    const mesh = grain.at(q * 0.47 - d.vec2f(0, seconds.$ * 0.024) + slope * 0.02, level);
+    const line = 1 - std.saturate(std.abs(net.z + mesh.z) * 3.2);
+    const caustic = line * line * line * std.smoothstep(0.01, 0.07, deep) * std.exp(-deep * 7);
+
+    let color = ground(q, world, state, drift, mud, wet, level, caustic * 0.75);
+    if (wet > 0) {
+      const point = shading.pointAt(world, normal);
+      const sun = shading.settings().sunDirection;
+      const share = shading.sunShare(shading.pointAt(world, d.vec3f(0, 1, 0)));
+      const path = deep * (1.15 + 1 / std.max(view.y, 0.35));
+      const through = std.exp(ABSORBS * -path);
+      let water = color * through + LAGOON * (1 - through) * (0.34 + 0.75 * share);
+
+      const facingEye = std.saturate(std.dot(normal, view));
+      const mirror = 0.02 + 0.98 * (1 - facingEye) ** 5;
+      const up = std.reflect(view * -1, normal);
+      const sky = std.mix(DAWN, ZENITH, std.saturate(up.y * 1.5 - 0.45)) * 1.25;
+      water = std.mix(water, sky, std.min(mirror * 1.7, 0.85));
+      const half = std.normalize(sun + view);
+      const glint = std.saturate(std.dot(point.normal, half)) ** 420;
+      water += d.vec3f(1, 0.93, 0.8) * glint * 7 * share;
+
+      // White water, torn along the current
+      const torn = grain.at((p - drift.xy * std.fract(seconds.$) * 0.25) * 1.3, level);
+      const white = std.smoothstep(0.42, 0.8, drift.z * 1.25 + (waves.z + torn.w - 0.5) * 0.4);
+      water = std.mix(water, d.vec3f(0.95, 0.98, 1) * (0.42 + 0.72 * share), white * 0.88);
+
+      // The skin of the water climbs the shore and catches the light
+      const rim = std.smoothstep(0.022, 0.007, state.x) * std.smoothstep(0.0, 0.004, state.x);
+      water += d.vec3f(0.9, 0.95, 0.9) * rim * 0.16 * (0.3 + share);
+      color = std.mix(color, water, wet);
+    }
+    return d.vec4f(color, 1);
+  };
+
+  const drawing = passes
+    .drawing({
+      indices,
+      Vertex: ReliefVertex,
+      at,
+      pixelOf,
+      draw(pass) {
+        pass.drawIndexed(count);
+      },
+      label: 'relief',
+    })
+    .pipe(fill);
+
+  // The table under the slab
+  const TableVertex = d.struct({ position: d.vec4f, world: d.vec3f });
+  const CLOTH = srgb(0.93, 0.87, 0.78);
+  const table = passes
+    .drawing({
+      Vertex: TableVertex,
+      at: (vertexIndex) => {
+        'use gpu';
+        const corner = d.vec2f(d.f32(vertexIndex & 1), d.f32(vertexIndex >>> 1)) * 2 - 1;
+        const world = d.vec3f(corner.x * 40, 0, corner.y * 40);
+        return TableVertex({ position: cameras.toClip(world), world });
+      },
+      pixelOf: (vertex) => {
+        'use gpu';
+        const p = vertex.world;
+        const texels = std.length(std.fwidth(p.xz));
+        const level = std.max(0, std.log2(texels * 160));
+        const weave = grain.at(p.xz * 0.31, level);
+        const normal = std.normalize(d.vec3f(weave.x * 0.05, 1, weave.y * 0.05));
+        const away = sdf.sdRoundedBox2d(p.xz, page.$.size / 2, CORNER);
+        const material = materials.matte(CLOTH * (0.95 + 0.1 * weave.w));
+        material.occlusion = 1 - 0.75 * std.exp(-std.max(away, 0) * 2.4);
+        return d.vec4f(shading.shade(material, shading.pointAt(p, normal)), 1);
+      },
+      primitive: { topology: 'triangle-strip' },
+      draw(pass) {
+        pass.draw(4);
+      },
+      label: 'table',
+    })
+    .pipe(fill);
+
+  return {
+    drawing,
+    table,
+    /** Lays the sheet over the cells of `plan`. */
+    fit(plan: Plan) {
+      const across = plan.grid[0] + 2 * SKIRT;
+      const down = plan.grid[1] + 2 * SKIRT;
+      const list = new Uint32Array(across * down * 6);
+      let n = 0;
+      for (let y = 0; y < down; y++) {
+        for (let x = 0; x < across; x++) {
+          const a = y * (across + 1) + x;
+          const c = a + across + 1;
+          list[n++] = a;
+          list[n++] = c;
+          list[n++] = a + 1;
+          list[n++] = a + 1;
+          list[n++] = c;
+          list[n++] = c + 1;
+        }
+      }
+      count = n;
+      indices.write(list.buffer);
+    },
+  };
+}

@@ -47,6 +47,7 @@ import raymarch from './raymarch/meta.json';
 import robotArm from './robot-arm/meta.json';
 import skeletons from './skeletons/meta.json';
 import slimeMould from './slime-mould/meta.json';
+import sluice from './sluice/meta.json';
 import solarSystem from './solar-system/meta.json';
 import sphSculpt from './sph-sculpt/meta.json';
 import { ui as sphSculptUi } from './sph-sculpt/ui.ts';
@@ -219,6 +220,9 @@ const list: Example[] = [
   example('jump-flood', jumpFlood, () => import('./jump-flood/scene.ts')),
   example('kinetic', kinetic, () => import('./kinetic/scene.ts'), {
     assets: () => import('./kinetic/assets.ts'),
+  }),
+  example('sluice', sluice, () => import('./sluice/scene.ts'), {
+    assets: () => import('./sluice/assets.ts'),
   }),
   example('lattice', lattice, () => import('./lattice/scene.ts')),
   example('night-market', nightMarket, () => import('./night-market/scene.ts'), {
