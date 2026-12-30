@@ -19,7 +19,7 @@ const EYE = [0.1, 2.7, 6.9] as const;
 const TARGET = [0.02, 1.36, 0] as const;
 const LENS = 0.33;
 /** Least width in view at the globe, so a phone sees the lamp and the cat's face. */
-const WIDTH = 3.9;
+const WIDTH = 4.2;
 /** Radians the world turns for a swipe across the whole surface. */
 const SWIPE = 5;
 
@@ -118,6 +118,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       up: d.vec3f(-right.z * ay, right.z * ax - right.x * az, right.x * ay),
       ahead: d.vec3f(ax, ay, az),
       lens: d.vec2f(LENS * aspect, LENS),
+      near: eye.z - 2.2,
       time: state.time,
       power: state.power * values.exposure,
       spin: state.spin,

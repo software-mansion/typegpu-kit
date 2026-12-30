@@ -120,7 +120,7 @@ export function createPanel(root: TgpuRoot, surface: Surface, font: Font) {
     }
     const slider = Math.min(SLIDER[1], height * 0.3);
     const x = width - MARGIN - 8 - SLIDER[0] / 2;
-    state.rects[DIMMER] = d.vec4f(x, height * 0.42, SLIDER[0], slider);
+    state.rects[DIMMER] = d.vec4f(x, height * (width < height ? 0.24 : 0.42), SLIDER[0], slider);
     names.write(TITLE, 'Bedside lamp', { em: 22, align: 'left', baseline: 'top' });
     names.labels.patch({
       [TITLE]: { position: [22, 18, 0], color: [1, 0.97, 0.93, 1] },
@@ -130,6 +130,7 @@ export function createPanel(root: TgpuRoot, surface: Surface, font: Font) {
   fit();
 
   const chosen = new Float32Array(COUNT);
+  chosen[0] = 1;
   return {
     plates,
     names: names.drawing,

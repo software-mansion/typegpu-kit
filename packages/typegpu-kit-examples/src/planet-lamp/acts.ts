@@ -10,8 +10,8 @@ const PATIENCE = 5;
 const TURNING = 1.15;
 const DARK = 0.12;
 /** The sun's lowest height in radians, and how much the dimmer adds. */
-const LOW = -0.075;
-const SPAN = 0.6;
+const LOW = -0.045;
+const SPAN = 0.57;
 /** The lamp's stutter after a change: seconds, and how bright it burns from then on. */
 const STUTTER = [
   [0, 1.5],
@@ -75,6 +75,8 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
   let swat = -SWAT;
   let time = 0;
   let awake = 0;
+  let poked = false;
+  let paw = REST;
   let rock = 0;
   let rocking = 0;
 
@@ -111,6 +113,8 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
     /** Any touch stops the show. */
     touch() {
       quiet = 0;
+      // A paw on its way up thinks better of it
+      if (swat < 0 && !poked) swat = 2;
     },
     choose(index: number) {
       if (index !== planet) change(index, index > planet ? 1 : -1);
@@ -120,7 +124,10 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
     },
     /** Sends the paw, which turns the globe when it lands. */
     poke() {
-      if (swat > 1 || swat < -SWAT) swat = -0.6;
+      if (swat > 1 || swat < -SWAT) {
+        swat = -0.6;
+        poked = true;
+      }
     },
     /** The dimmer: 0 is just after sunset, 1 the height of the afternoon. */
     dim(level: number) {
@@ -157,11 +164,12 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
       swat += dt;
       if (last < 0 && swat >= 0) {
         change(wrap(planet + 1), 1);
+        poked = false;
         rocking += 0.85;
       }
       rocking += (-rock * 210 - rocking * 5) * dt;
       rock += rocking * dt;
-      if (!idle && swat > 2) swat = Math.min(swat, 1e3);
+      if (!show && quiet > PATIENCE && !poked) swat = Math.max(swat, 2);
 
       const was = changing;
       changing += dt;
@@ -197,7 +205,8 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
       state.spin = spin;
       state.sun = sun;
       state.power = power;
-      state.paw = pawAt(swat);
+      paw = between(paw, pawAt(swat), 1 - Math.exp(-dt * 34));
+      state.paw = paw;
       state.head = ASLEEP.map((value, i) => mix(value, AWAKE[i]!, awake));
       const wide = smooth((swat + 1.35) / 0.25) * (1 - smooth((swat - 1.5) / 0.3));
       const seen = smooth((awake - 0.3) / 0.4);

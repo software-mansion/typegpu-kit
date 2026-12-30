@@ -78,8 +78,8 @@ export function createGlobe(
       return mesa * sides * (0.28 + far * 0.42) + dune * 0.045 + heap(p * 9) * 0.03 + 0.04;
     }
     if (planet === TWIN) {
-      const puff = 1 - std.abs(heap(p * 2.4 + 2.2)) * 2;
-      return puff * puff * 0.2 + sides * 0.16 * (0.5 + heap(p * 4)) + 0.02;
+      const puff = 1 - std.abs(heap(p * 1.5 + 2.2)) * 2;
+      return puff * puff * 0.17 + sides * 0.24 * (0.6 + heap(p * 2.2)) + 0.02;
     }
     if (planet === TITAN) {
       const shore = heap(p * 1.8 + 31.4) + sides * 0.42 - 0.2;
@@ -243,6 +243,42 @@ export function createGlobe(
     return std.mix(light, sky, haze);
   };
 
+  /** The ground cut by the glass, `deep` below its surface: water over a sea bed, or strata. */
+  const cutLight = (at: d.v3f, deep: number) => {
+    'use gpu';
+    const s = air.suns.$;
+    const l = air.lamp.$;
+    const planet = stage.$.planet;
+    const fall = deep / 0.5;
+    const turn = std.atan2(at.x, at.z);
+    const rough = perlin2d.sample(d.vec2f(turn * 5, at.y * 9)) * 0.5 + perlin2d.sample(d.vec2f(turn * 19, at.y * 40)) * 0.25;
+    const bands = std.sin((at.y + rough * 0.05) * 62) * 0.5 + 0.5;
+    const light = (l.firstDisc + l.secondDisc) * 0.05 + l.sky * 0.75;
+    if (planet === EARTH || planet === TITAN) {
+      const shafts = perlin2d.sample(d.vec2f(turn * 9 + stage.$.time * 0.12, 0.5)) * 0.35 + 0.8;
+      const clear = std.select(d.vec3f(0.42, 0.21, 0.05), d.vec3f(0.1, 0.5, 0.56), planet === EARTH);
+      const floor = 0.33 + rough * 0.05 + std.sin(turn * 3 + 1) * 0.03;
+      const bed = std.smoothstep(floor - 0.01, floor + 0.01, deep);
+      const water = clear * std.exp(clear * -1 * fall * 1.4) * std.exp(-fall * 2.2) * (shafts + 0.2);
+      const lip = std.smoothstep(0.012, 0, deep) * 0.8;
+      return light * (std.mix(water, d.vec3f(0.12, 0.09, 0.06) * (0.6 + bands * 0.5), bed) * 1.3 + lip);
+    }
+    if (planet === TWIN) {
+      // Cloud, thinning down to the dark
+      const billow = perlin2d.sample(d.vec2f(turn * 6, at.y * 7 + stage.$.time * 0.05)) * 0.5 + 0.6;
+      return light * std.mix(d.vec3f(0.8, 0.62, 0.95), d.vec3f(0.12, 0.1, 0.42), std.saturate(fall * 1.3)) * billow;
+    }
+    const pale = std.select(d.vec3f(0.5, 0.33, 0.14), d.vec3f(0.56, 0.24, 0.11), planet === MARS);
+    let rock = std.mix(pale * 0.55, pale * 1.5, bands * 0.6 + rough) * std.exp(-fall * 0.7);
+    if (planet !== MARS) {
+      // Magma, low under the plates
+      const melt = std.smoothstep(0.3, 0.44, deep + rough * 0.12);
+      rock += d.vec3f(1.5, 0.32, 0.04) * melt * (0.7 / std.max(l.seen, 0.01));
+      return rock * std.mix(light, d.vec3f(1), melt);
+    }
+    return rock * light * (0.9 + 0.2 * std.saturate(s.first.y * 4));
+  };
+
   /**
    * The light a ray brings through the glass: `enter` is where it meets the globe, from its middle.
    */
@@ -255,6 +291,10 @@ export function createGlobe(
     const out = o + v * far;
     const up = skyFor(out);
     const sky = air.skyAt(up);
+
+    // Below the ground at once: the glass cuts it
+    const deep = HORIZON + landAt(o.xz).x * TALL - o.y;
+    if (deep > 0) return cutLight(o, deep) * air.lamp.$.seen;
 
     // The land's height is met by stepping, then halving the last step
     let hit = d.f32(-1);
@@ -312,7 +352,10 @@ export function createGlobe(
     const off = std.length(o + v * std.dot(beacon - o, v) - beacon);
     const blink = std.pow(std.max(std.sin(stage.$.time * 3.2), 0), 12);
     const glow = std.exp(-off * off * 5000) * blink * 4;
-    return light * air.lamp.$.seen + d.vec3f(1, 0.12, 0.06) * glow;
+    // Bright glows keep their colour, as film does
+    const shown = light * air.lamp.$.seen;
+    const level = std.dot(shown, d.vec3f(0.2126, 0.7152, 0.0722));
+    return shown / (1 + level * 0.5) + d.vec3f(1, 0.12, 0.06) * glow;
   };
 
   let stale = true;

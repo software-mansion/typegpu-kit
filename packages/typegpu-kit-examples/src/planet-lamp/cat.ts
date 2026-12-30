@@ -10,6 +10,9 @@ const REACH = 1.75;
 /** The shoulder its paw reaches from. */
 const SHOULDER = d.vec3f(-1.66, 0.6, -0.3);
 
+/** Distance past which a rough bound stands in for a shape, far enough to leave shadows alone. */
+const BOUND = 0.28;
+
 const COAT = d.vec3f(0.66, 0.5, 0.36);
 const STRIPE = d.vec3f(0.2, 0.115, 0.07);
 const BIB = d.vec3f(0.86, 0.8, 0.72);
@@ -100,9 +103,16 @@ export function createCat(stage: TgpuUniform<typeof Stage>) {
   /** Distance to the cat, or a bound on it from afar. */
   const field = (p: d.v3f) => {
     'use gpu';
-    const away = std.min(sdSphere(p - MIDDLE, REACH), sdCapsule(p, SHOULDER, stage.$.paw, 0.3));
+    const away = std.min(sdSphere(p - MIDDLE, REACH), sdCapsule(p, SHOULDER, stage.$.paw, 0.55));
     if (away > 0.35) return away;
-    return std.min(opSmoothUnion(body(p), head(p), 0.12), arm(p));
+    const near = std.min(body(p), 10);
+    // The head and the arm, only where they can be nearest or soften a shadow
+    const skull = std.length(p - stage.$.head) - 0.8;
+    let shape = std.min(near, std.max(skull, BOUND));
+    if (skull < BOUND) shape = opSmoothUnion(near, head(p), 0.12);
+    const reach = sdCapsule(p, SHOULDER, stage.$.paw, 0.55);
+    if (reach > BOUND) return std.min(shape, reach);
+    return std.min(shape, arm(p));
   };
 
   /** Colour of the coat at a point: tabby bands, a pale bib and paws, and the face. */

@@ -22,7 +22,7 @@ const VIVID = 1.4;
 const KEY = 0.42;
 const ADAPTED = 0.82;
 /** The mean light of the sky in the globe that the camera would settle on for it alone. */
-const SEEN = 0.3;
+const SEEN = 0.2;
 
 /** The suns the sky is lit by: their directions and light. */
 export const Suns = d.struct({

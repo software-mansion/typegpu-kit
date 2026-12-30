@@ -47,9 +47,15 @@ export function createRoom(stage: TgpuUniform<typeof Stage>) {
       const from = root.xyz + d.vec3f(sway, 0, sway * 0.5);
       const along = leaves.$[i].along.xyz;
       const side = leaves.$[i].side.xyz;
+      near = std.min(near, sdCapsule(q, d.vec3f(0, 0.62, 0), from, 0.022));
       const face = std.cross(along, side);
       const v = q - from;
       const long = root.w;
+      const round = std.length(v - along * long) - long;
+      if (round > 0.3) {
+        near = std.min(near, round);
+        continue;
+      }
       const x = std.dot(v, along) - long;
       const y = std.abs(std.dot(v, side));
       const droop = (x + long) * (x + long) * 0.16 + y * 0.25;
@@ -59,8 +65,7 @@ export function createRoom(stage: TgpuUniform<typeof Stage>) {
       const bulge = (long * long - wide * wide) / (2 * wide);
       const lens = std.length(d.vec2f(x, y + bulge)) - (bulge + wide);
       const blade = std.length(d.vec2f(std.max(lens, 0), z)) - 0.012;
-      const stem = sdCapsule(q, d.vec3f(0, 0.62, 0), from, 0.022);
-      near = std.min(near, std.min(blade * 0.8, stem));
+      near = std.min(near, blade * 0.8);
     }
     return near;
   };
@@ -131,29 +136,28 @@ export function createRoom(stage: TgpuUniform<typeof Stage>) {
     return std.min(near, std.min(books(p), frame(p)));
   };
 
-  const table = (p: d.v3f) => {
+  /** What a ray has to be marched to: all but the wall and the table, which it meets at once. */
+  const solids = (p: d.v3f) => {
     'use gpu';
-    return sdRoundedBox3d(p - d.vec3f(0, -0.2, 0), d.vec3f(9, 0.2, 4), 0.06);
+    return std.min(casters(p), brass(p));
   };
 
   const field = (p: d.v3f) => {
     'use gpu';
-    return std.min(std.min(casters(p), brass(p)), std.min(table(p), p.z - WALL));
+    return std.min(solids(p), std.min(p.y, p.z - WALL));
   };
 
-  /** Which surface a point on the field belongs to. */
+  /** Which solid a point lies on. */
   const kindAt = (p: d.v3f) => {
     'use gpu';
     const e = 0.007;
     if (cat.field(p) < e) return FUR;
     if (brass(p) < e) return BRASS;
-    if (table(p) < e) return TABLE;
     if (plant(p) < e) return LEAF;
     if (pot(p) < e) return POT;
     if (linen(p) < e) return LINEN;
     if (board(p) < e) return BOARD;
-    if (books(p) < e || frame(p) < e) return BOOK;
-    return WALLS;
+    return BOOK;
   };
 
   /** Colour in xyz and roughness in w. */
@@ -195,7 +199,7 @@ export function createRoom(stage: TgpuUniform<typeof Stage>) {
     return d.vec4f(d.vec3f(0.56, 0.53, 0.52) * (1 + plaster), 0.95);
   };
 
-  return { field, casters, brass, kindAt, paint, eyes: cat.eyes };
+  return { field, solids, casters, kindAt, paint, eyes: cat.eyes };
 }
 
 export type Room = ReturnType<typeof createRoom>;

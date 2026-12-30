@@ -17,6 +17,8 @@ export const Stage = d.struct({
   ahead: d.vec3f,
   /** Half the view's width and height at one unit ahead. */
   lens: d.vec2f,
+  /** Distance before which nothing stands, where rays start. */
+  near: d.f32,
   time: d.f32,
   /** How bright the lamp burns, 1 when steady. */
   power: d.f32,

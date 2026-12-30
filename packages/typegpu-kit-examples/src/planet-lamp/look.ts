@@ -2,14 +2,15 @@ import { perlin3d } from '@typegpu/noise';
 import { common, d, std, tgpu, type TgpuRenderCommands, type TgpuRoot, type TgpuUniform } from 'typegpu';
 import type { SkyTables } from './air.ts';
 import type { Globe } from './globe.ts';
-import { BRASS, FUR, LEAF, TABLE, type Room } from './room.ts';
-import { GLOBE, RADIUS, type Stage } from './stage.ts';
+import { BRASS, FUR, LEAF, TABLE, WALLS, type Room } from './room.ts';
+import { GLOBE, RADIUS, WALL, type Stage } from './stage.ts';
 
-const STEPS = 110;
-const FAR = 16;
+const STEPS = 72;
+/** Where the table ends. */
+const EDGE = 7;
 const SHADOW_STEPS = 40;
 /** Shadow sharpness: a ray that passes `d` off an edge at distance `t` keeps `SHARP × d / t`. */
-const SHARP = 20;
+const SHARP = 17;
 /** Colours of the lamp's light in the room, against the sky it was summed from. */
 const KEY = 5.2;
 const FILL = 0.75;
@@ -53,9 +54,12 @@ export function createLook(
     for (let i = d.u32(0); i < SHADOW_STEPS; i++) {
       if (t > end) break;
       const near = room.casters(from + ray * t);
+      if (near < 0.0015) {
+        light = d.f32(0);
+        break;
+      }
       light = std.min(light, (SHARP * near) / t);
-      if (light < 0.004) break;
-      t += std.clamp(near * 0.75, 0.03, 0.4);
+      t += std.clamp(near * 0.8, 0.02, 0.6);
     }
     const s = std.saturate(light);
     return s * s * (3 - 2 * s);
@@ -95,24 +99,31 @@ export function createLook(
     const ray = std.normalize(stage.$.ahead + stage.$.right * at.x + stage.$.up * at.y);
     const glass = globe.meet(eye, ray);
 
-    let t = d.f32(4);
-    let hit = false;
+    // The wall and the table are met at once, and whatever stands before them is marched to
+    const wall = (WALL - eye.z) / std.min(ray.z, -1e-4);
+    const top = -eye.y / std.min(ray.y, -1e-4);
+    const onTable = top < wall;
+    const end = std.min(wall, top);
+    const far = std.select(end, std.min(end, glass), glass > 0);
+    let t = std.max(stage.$.near, 0);
+    let solid = false;
     for (let i = d.u32(0); i < STEPS; i++) {
-      const near = room.field(eye + ray * t);
+      const near = room.solids(eye + ray * t);
       if (near < 0.0004 * t) {
-        hit = true;
+        solid = true;
         break;
       }
       t += near;
-      if (t > FAR) break;
+      if (t > far) break;
     }
+    if (!solid) t = far;
     const lamp = air.lamp.$;
     const power = stage.$.power * lamp.exposure;
     const key = lamp.first * power;
     const key2 = lamp.second * (power * stage.$.pair);
     const mean = lamp.sky * power;
 
-    if (glass > 0 && glass < t) {
+    if (glass > 0 && !solid) {
       const enter = (eye + ray * glass - globe.globeAt()) / RADIUS;
       const edge = 1 - std.saturate(-std.dot(enter, ray));
       let light = globe.inside(enter, ray) * std.min(stage.$.power, 1.6);
@@ -127,11 +138,15 @@ export function createLook(
       light += d.vec3f(0.5, 0.65, 0.95) * (window * 0.05 * std.step(0, mirror.z));
       return d.vec4f(light, 1);
     }
-    if (!hit) return d.vec4f(NIGHT, 1);
-
     const p = eye + ray * t;
-    const kind = room.kindAt(p);
-    let n = normalAt(p);
+    // Past the table's edge the floor is lost in the dark
+    if (!solid && onTable && p.z > EDGE) return d.vec4f(NIGHT, 1);
+    let kind = std.select(WALLS, TABLE, onTable);
+    let n = std.select(d.vec3f(0, 0, 1), d.vec3f(0, 1, 0), onTable);
+    if (solid) {
+      kind = room.kindAt(p);
+      n = normalAt(p);
+    }
     const paint = room.paint(p, kind);
     let base = d.vec3f(paint.xyz);
     let wet = d.f32(0);
