@@ -1,7 +1,7 @@
 // How the near hill looks in the light of the sky: grass, boards, leaves, and the lit window
 
 import { perlin2d } from '@typegpu/noise';
-import { sdLine } from '@typegpu/sdf';
+import { opSmoothUnion, sdLine } from '@typegpu/sdf';
 import { d, std } from 'typegpu';
 import {
   BARK,
@@ -42,46 +42,54 @@ export function createSurface(inside: Inside) {
     color += d.vec3f(1.2, 1.0, 0.7) * std.smoothstep(0.02, -0.02, shade);
     const art = std.max(std.abs(pane.x + 0.62) - 0.2, std.abs(pane.y - 0.3) - 0.24);
     color *= 1 - 0.45 * std.smoothstep(0.02, -0.02, art);
-    // Pressed to the glass and leaning to the right, one hand up
-    const at = d.vec2f(-0.2 + peek * 0.36, -0.2 + 0.015 * std.sin(t * 2.1) + 0.05 * peek);
+    // Leaning to the right with a hand on the glass, and a mitten that waves for help
+    const at = d.vec2f(-0.36 + peek * 0.18, -0.24 + 0.015 * std.sin(t * 2.1) + 0.05 * peek);
     const q = pane - at;
-    const lean = q.x - q.y * 0.34 * peek;
+    const lean = q.x - (q.y + 0.5) * 0.2 * peek;
+    const torso = std.length(d.vec2f(lean, (q.y + 0.72) * 0.6)) - 0.36;
+    const neck = sdLine(d.vec2f(lean, q.y), d.vec2f(0, -0.4), d.vec2f(0, 0.12)) - 0.11;
+    const swing = std.sin(t * 11) * 0.12 * world.$.wave;
+    const elbow = d.vec2f(0.46, std.mix(-0.52, -0.24, world.$.wave));
+    const mitten = d.vec2f(
+      std.mix(0.36, 0.62, world.$.wave) + swing,
+      std.mix(-0.8, 0.3, world.$.wave),
+    );
+    const press = d.vec2f(-0.38, 0.02);
+    const arms = std.min(
+      std.min(sdLine(q, d.vec2f(0.16, -0.24), elbow), sdLine(q, elbow, mitten)),
+      std.min(
+        sdLine(q, d.vec2f(-0.14, -0.24), d.vec2f(-0.42, -0.42)),
+        sdLine(q, d.vec2f(-0.42, -0.42), press),
+      ),
+    );
+    const coat = opSmoothUnion(opSmoothUnion(torso, neck, 0.1), arms - 0.075, 0.05);
     const head = d.vec2f(lean, q.y - 0.2);
     const face = std.length(head) - 0.25;
     const hat = std.min(
-      std.max(std.length(head - d.vec2f(0, 0.03)) - 0.275, 0.05 - head.y),
-      std.length(head - d.vec2f(0.0, 0.35)) - 0.085,
+      std.max(std.length(head - d.vec2f(0, 0.03)) - 0.28, 0.05 - head.y),
+      std.length(head - d.vec2f(0, 0.35)) - 0.09,
     );
-    const body = std.length(d.vec2f(lean, (q.y + 0.66) * 0.62)) - 0.38;
-    const wave = std.sin(t * 9) * 0.07 * peek;
-    const reach = d.vec2f(std.mix(0.42, 0.62, peek) + wave, std.mix(-0.28, 0.3, peek));
-    const near = d.vec2f(-0.44, -0.16);
-    const arms = std.min(
-      sdLine(q, d.vec2f(0.18, -0.24), reach),
-      sdLine(q, d.vec2f(-0.24, -0.28), near),
-    );
-    const hands = std.min(std.length(q - reach), std.length(q - near));
-    const dark = std.min(body, arms - 0.07);
+    const mittens = std.min(std.length(q - mitten) - 0.135, std.length(q - press) - 0.115);
     const shown = world.$.inside;
     const edge = d.vec2f(0.018, -0.018);
     color = std.mix(
       color,
-      d.vec3f(0.07, 0.008, 0.006),
-      std.smoothstep(edge.x, edge.y, dark) * shown,
-    );
-    const skin = std.min(face, hands - 0.1);
-    color = std.mix(
-      color,
-      d.vec3f(0.06, 0.026, 0.015),
-      std.smoothstep(edge.x, edge.y, skin) * shown,
+      d.vec3f(0.042, 0.004, 0.003),
+      std.smoothstep(edge.x, edge.y, coat) * shown,
     );
     color = std.mix(
       color,
-      d.vec3f(0.13, 0.012, 0.008),
-      std.smoothstep(edge.x, edge.y, hat) * shown,
+      d.vec3f(0.04, 0.016, 0.009),
+      std.smoothstep(edge.x, edge.y, face) * shown,
+    );
+    const red = std.min(hat, mittens);
+    color = std.mix(
+      color,
+      d.vec3f(0.085, 0.006, 0.004),
+      std.smoothstep(edge.x, edge.y, red) * shown,
     );
     // Drapes tied to the sides
-    const drape = std.abs(pane.x) - 0.8 + 0.12 * std.sin((pane.y + 1) * 1.4);
+    const drape = std.abs(pane.x) - 0.86 + 0.12 * std.sin((pane.y + 1) * 1.4);
     const pleats = 0.75 + 0.25 * std.sin(pane.x * 44);
     color = std.mix(color, d.vec3f(0.5, 0.2, 0.09) * pleats, std.smoothstep(-0.015, 0.015, drape));
     // A sash with its bar above everybody's head
@@ -137,7 +145,7 @@ export function createSurface(inside: Inside) {
       if (q.z > HALF.z - 0.03) {
         const pane = (q.xy - WINDOW) / PANE;
         if (std.max(std.abs(pane.x), std.abs(pane.y)) < 1) {
-          const drape = std.abs(pane.x) - 0.8 + 0.12 * std.sin((pane.y + 1) * 1.4);
+          const drape = std.abs(pane.x) - 0.86 + 0.12 * std.sin((pane.y + 1) * 1.4);
           const bar = std.min(std.abs(pane.y - 0.78) - 0.03, -drape);
           albedo = std.mix(
             d.vec3f(0.02),

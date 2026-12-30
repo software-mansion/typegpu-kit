@@ -304,11 +304,16 @@ export function createRoom(root: Scope, options: RoomOptions) {
       room.$.spark *
       3.2;
     const alarm = d.vec3f(1, 0.1, 0.03) * (room.$.alarm * (0.08 + 0.9 * core));
+    // The charge ends in a bright mark, and a new one runs in from the terminal
+    const mark = std.exp(-((p.x - sunX) ** 2) * 160) * (0.35 + 0.65 * core);
+    const surge = std.exp(-((p.x - room.$.surge) ** 2) * 7) * (0.25 + 2.6 * core);
     const rim =
       bent * (0.12 + 0.34 * normal.z) * (0.6 + 0.4 * lit) +
       bodyOf * 0.1 +
       carried +
       alarm +
+      std.min(pipe.$ * 2.2, d.vec3f(2.2)) * mark +
+      d.vec3f(0.62, 1, 0.7) * surge +
       (bounce.$ * 2.4 + 0.015) * glint +
       d.vec3f(1, 0.86, 0.66) * (flare * (0.12 + 1.5 * core * core));
     const outside = std.smoothstep(-texel, texel, pane);

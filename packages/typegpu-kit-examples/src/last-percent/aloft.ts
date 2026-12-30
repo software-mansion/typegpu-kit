@@ -59,10 +59,10 @@ export function createAloft({ world, joints, birds, skyLight }: Inside) {
         const bird = birds.$[i];
         const q = view - bird.xy;
         const span = std.abs(q.x);
-        wings = std.min(
-          wings,
-          std.max(std.abs(q.y - span * bird.z) - 0.0155 * (1 - span / 0.031), span - 0.0275),
-        );
+        // Wings that rise from the body and bend down to their tips, banked by a turn
+        const wing = bird.z * span - 11 * span * span + bird.w * q.x;
+        const thick = 0.0135 * (1 - span / 0.033);
+        wings = std.min(wings, std.max(std.abs(q.y - wing) - thick, span - 0.0305));
       }
       result = std.mix(result, sky * 0.035, std.smoothstep(0.0012, -0.0012, wings));
     }

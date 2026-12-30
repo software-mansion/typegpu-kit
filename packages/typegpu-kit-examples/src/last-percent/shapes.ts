@@ -32,6 +32,8 @@ export const Room = d.struct({
   spark: d.f32,
   /** The whole rim's red pulse on the last per cent. */
   alarm: d.f32,
+  /** Where the surge runs along the rim, from the terminal to the left. */
+  surge: d.f32,
   /** The number's paint, and how much of it glows by itself. */
   paint: d.vec4f,
   /** The number's corner on the wall, and its height. */

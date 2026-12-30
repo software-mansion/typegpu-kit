@@ -15,6 +15,8 @@ export const World = d.struct({
   /** 1 with somebody at the window, who leans to the right by `peek`. */
   inside: d.f32,
   peek: d.f32,
+  /** How high a mitten waves. */
+  wave: d.f32,
   /** How far the curtains are drawn, and the kite is up. */
   curtain: d.f32,
   kite: d.f32,

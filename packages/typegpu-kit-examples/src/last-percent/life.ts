@@ -45,6 +45,9 @@ export function createLife() {
   let angle = 0;
   let cheer = 0;
   let last = 0;
+  /** On the swing at the last step, and how high above the ground a leap off it still is. */
+  let rode = false;
+  let leap = 0;
 
   const put = (joint: number, px: number, py: number, pz: number) => {
     joints[joint * 4] = px;
@@ -68,12 +71,17 @@ export function createLife() {
     },
 
     update(now: number, dt: number, charge: number, since: number) {
-      const dawning = since < 4.6;
+      const dawning = since < 3.7;
       let doing: Doing = 'swing';
       if (dawning) doing = 'cheer';
-      else if (charge > 72) doing = 'kite';
+      else if (charge > 52) doing = 'kite';
       else if (charge < 5.4) doing = 'home';
       else if (charge < 13) doing = 'watch';
+      if (rode && doing !== 'swing') {
+        x = joints[HIP * 4]!;
+        leap = Math.max(0, joints[HIP * 4 + 1]! - hillAt(x, z) - 0.5);
+        rode = false;
+      }
       const to = {
         kite: MEADOW,
         swing: [SWING.x, SWING.z],
@@ -107,6 +115,7 @@ export function createLife() {
       cheer = ease(cheer, doing === 'cheer' && there ? 1 : 0, 12);
 
       if (sits) {
+        rode = true;
         const down = [Math.sin(angle), -Math.cos(angle)] as const;
         const top = hillAt(SWING.x, SWING.z) + SWING.height;
         const at = (along: number, across: number) =>
@@ -134,7 +143,8 @@ export function createLife() {
       const phase = (walked / STRIDE) * Math.PI;
       const gait = moving ? 1 : 0;
       const jump = cheer * Math.abs(Math.sin(now * 6.2)) * 0.75;
-      const ground = hillAt(x, z) + jump;
+      leap = ease(leap, 0, 9);
+      const ground = hillAt(x, z) + jump + leap;
       const bob = gait * Math.abs(Math.sin(phase)) * 0.05 + Math.sin(now * 2.2) * 0.008;
       const lean = facing * gait * 0.07;
       const swing = Math.sin(phase) * gait;

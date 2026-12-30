@@ -17,7 +17,7 @@ import { createAtmosphere } from '../ocean/atmosphere.ts';
 import type { Settings } from '../settings.ts';
 import { createAudio } from './audio.ts';
 import { BOTTOM, clamp, elevationOf, exposureOf, smooth, sunAlong, sunOf, TOP } from './day.ts';
-import { createFlock } from './flock.ts';
+import { createFlock, GATHER, HELD } from './flock.ts';
 import { createLife } from './life.ts';
 import { createNumber } from './number.ts';
 import { createRoom, WALL } from './room.ts';
@@ -42,8 +42,12 @@ const CAMERA = {
   tall: 2.45,
 };
 /** Closer shots: the middle and half the width of what they show, on the battery's plane. */
-const WINDOW_SHOT = { x: 0.66, y: 1.04, half: 1.44, upright: 1.3 };
-const PLUG_SHOT = { x: 1.2, y: 1.04, half: 1.95, upright: 1.75 };
+const WINDOW_SHOT = { x: 0.5, y: 0.94, half: 1.2, upright: 1 };
+const PLUG_SHOT = { x: 1.24, y: 1.04, half: 1.9, upright: 1.6 };
+/** Seconds the first frame still shows the birds' word. */
+const OPENING = 0.7;
+/** Seconds a pointer has to rest before the camera goes on without it. */
+const REST = 2.5;
 /** Stops the camera's exposure adapts by a second, relative to what is left, and its most lag. */
 const ADAPT = { brighten: 6, darken: 2.4, most: 1.7 };
 /** Averages what the room is lit by, less the sun's disc, whose beam the room adds itself. */
@@ -112,7 +116,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
   const flock = createFlock();
   let clock = 0;
   // The evening before the first frame, so the loop closes on it
-  while (story.charge > START) {
+  while (story.charge > START || story.flight < GATHER + HELD - OPENING) {
     clock += 1 / 60;
     story.update(1 / 60);
     life.update(clock, 1 / 60, story.charge, story.since);
@@ -132,7 +136,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
   const sign = [-3.28, 3.86, 1.4] as [number, number, number];
   let pitch = 0;
   const lens = [1, 1] as [number, number];
-  const look = { x: 0.5, y: 0.5, over: 0, drift: 0 };
+  const look = { x: 0.5, y: 0.5, over: 0, drift: 0, rested: REST };
 
   /** The room's point at depth `z` under the pointer. */
   const castTo = (x: number, y: number, z: number) => {
@@ -186,12 +190,14 @@ export async function createScene(root: Scope, surface: Surface, options: Option
         look.x = x;
         look.y = y;
         look.over = 1;
+        look.rested = 0;
       },
       leave() {
         look.over = 0;
       },
       press(x, y) {
         audio.wake();
+        look.rested = 0;
         if (overPlug(x, y)) return;
         if (overBattery(x, y)) {
           story.grabSun(alongAt(x, y));
@@ -210,8 +216,10 @@ export async function createScene(root: Scope, surface: Surface, options: Option
         look.x = x;
         look.y = y;
         look.over = 1;
+        look.rested = 0;
       },
       end() {
+        look.over = 0;
         story.drop();
       },
     },
@@ -220,6 +228,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       const dt = Math.min(frame.dt, 0.1);
       clock += dt;
       const time = clock;
+      look.rested += dt;
       story.update(dt);
       const { charge, since, empty, plug, approach } = story;
       values.charge = Math.round(charge);
@@ -247,7 +256,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
         smooth(10, 6.5, charge) *
         falter *
         (1 - smooth(LAMP_OUT - 0.06, LAMP_OUT + 0.06, approach)) *
-        (story.plugged ? smooth(1.4, 0.5, since) : 1);
+        (story.plugged ? smooth(1.4, 0.5, since) * smooth(0.22, 0.3, since) : 1);
       flock.update(time, story.flight);
       world.world.write({
         exposure: gain,
@@ -255,6 +264,10 @@ export async function createScene(root: Scope, surface: Surface, options: Option
         lamp,
         inside: life.inside,
         peek,
+        wave:
+          peek *
+          smooth(1, 1.5, empty + (story.held ? 1 : 0)) *
+          smooth(BREATH + 0.1, BREATH - 0.35, empty),
         curtain,
         kite: life.kite,
         swing: life.swing,
@@ -286,7 +299,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       const aspect = surface.width / surface.height;
       const upright = smooth(1.45, 0.55, aspect);
       // A hand on the glass wants to see all of it
-      const free = look.over || story.held ? 0 : 1;
+      const free = look.rested < REST || story.held ? 0 : 1;
       const lean = 0.1 * smooth(5, 1, charge) * (1 - upright);
       const goals = story.plugged
         ? [0, 0]
@@ -330,8 +343,9 @@ export async function createScene(root: Scope, surface: Surface, options: Option
         ),
         exposure: gain * (1 - curtain * 0.93),
         ember: d.vec3f(EMBER[0] * ember, EMBER[1] * ember, EMBER[2] * ember),
-        spark: story.plugged ? Math.exp(-since * 5.5) : 0.085 * smooth(0, 0.35, nearing),
+        spark: story.plugged ? 1.35 * Math.exp(-since * 6) : 0.05 * smooth(0.1, 0.6, nearing),
         alarm,
+        surge: story.plugged && since < 1 ? INNER.x + 0.4 - since * 7.5 : -99,
         paint: d.vec4f(paint[0]!, paint[1]!, paint[2]!, paint[3]! * pulse * night),
         number: d.vec3f(...sign),
         charging: story.plugged ? smooth(100, 92, charge) : 0,

@@ -7,31 +7,31 @@ import { BURST, GATHER, HELD } from './flock.ts';
 export type Cue = 'grab' | 'clunk' | 'pull' | 'dawn' | 'empty' | 'curtain' | 'out' | 'burst';
 
 /** The plug's middle in the room: at rest on the table, and pushed home on the terminal. */
-export const REST = [2.9, 0.36, 0.62] as const;
+export const REST = [2.68, 0.47, 0.62] as const;
 export const HOME = [2.3, 1.13, 0] as const;
 /** Units from home where the terminal starts to pull, and where the plug lets go again. */
 const PULL = 0.75;
 const LOOSE = 0.42;
 /** Per cent a second by charge, so noon passes quickly and dusk takes its time. */
 const DRAIN = [
-  [0, 1.7],
-  [2, 2.1],
-  [6, 3.6],
-  [12, 5],
-  [21, 6],
-  [33, 10],
+  [0, 2.1],
+  [2, 2.6],
+  [6, 4.4],
+  [12, 6.2],
+  [21, 8],
+  [33, 11],
   [50, 20],
   [100, 38],
 ] as const;
 /** The charge that is warned about, and the charge the picture opens on. */
 const WARNING = 20;
 /** The charge that sends for the birds, who need `GATHER` seconds before it is 20. */
-const SENT = 30.5;
-export const START = 11;
+const SENT = 33;
+export const START = WARNING;
 /** Seconds at 1% before the plug comes, of the plug's way in, at 100%, and after a touch. */
-export const BREATH = 3.1;
+export const BREATH = 2.9;
 const APPROACH = 1.15;
-const NOON = 1.3;
+const NOON = 1.6;
 const PATIENCE = 3.5;
 /** How far into the plug's way in the lamp goes out. */
 export const LAMP_OUT = 0.26;
@@ -68,6 +68,8 @@ export function createStory(say: (cue: Cue) => void) {
   const grip = [0, 0];
   /** Let go close enough for the terminal to take the plug. */
   let homing = false;
+  /** Pulled off, until the hand has left the terminal's reach. */
+  let torn = false;
   let quiet = PATIENCE;
   let empty = 0;
   let full = 0;
@@ -105,6 +107,7 @@ export function createStory(say: (cue: Cue) => void) {
     plugged = false;
     full = 0;
     empty = 0;
+    torn = true;
     say('pull');
   };
 
@@ -177,7 +180,7 @@ export function createStory(say: (cue: Cue) => void) {
     drop() {
       // Charging goes on from where the sun was let go
       if (held === 'sun') [from, climb] = [charge, 0];
-      homing = held === 'plug' && !plugged && away() < PULL;
+      homing = held === 'plug' && !plugged && !torn && away() < PULL;
       held = undefined;
       quiet = 0;
     },
@@ -215,8 +218,9 @@ export function createStory(say: (cue: Cue) => void) {
 
       if (held === 'plug') {
         if (plugged && away() > LOOSE) release();
+        if (away() > PULL) torn = false;
         // The terminal pulls the plug out of the hand as it comes near
-        const near = plugged ? 1 : smooth(PULL, 0.42, away());
+        const near = plugged ? 1 : torn ? 0 : smooth(PULL, 0.42, away());
         const to = [
           hand[0]! + (HOME[0] - hand[0]!) * near,
           Math.max(hand[1]! + (HOME[1] - hand[1]!) * near, REST[1]),
@@ -224,10 +228,11 @@ export function createStory(say: (cue: Cue) => void) {
         ];
         to[0] = Math.max(to[0]!, HOME[0]);
         spring(to, plugged ? 900 : 260, dt);
-        if (!plugged && Math.hypot(plug[0] - HOME[0], plug[1] - HOME[1]) < 0.07) connect();
+        if (!plugged && !torn && Math.hypot(plug[0] - HOME[0], plug[1] - HOME[1]) < 0.07) connect();
       } else if (plugged) {
         spring(HOME, 900, dt);
         if (full > NOON && quiet > PATIENCE) release();
+        torn = false;
       } else if (homing) {
         spring(HOME, 320, dt);
         if (Math.hypot(plug[0] - HOME[0], plug[1] - HOME[1]) < 0.05) connect();

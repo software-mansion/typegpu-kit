@@ -1,4 +1,4 @@
-// The evening inside the battery: a 160° panorama of the computed sky over hills and a lake, with
+// The evening inside the battery: a 160° panorama of the sky, after Hillaire's atmosphere tables, with
 // somebody's house, tree and swing traced on the near hill and lit by that sky
 
 import { skies, type Scope } from '@typegpu/kit';

@@ -41,7 +41,7 @@ export const BURST = 1.5;
 const REACH = 0.03;
 
 export function createFlock() {
-  /** Each bird's place in the panorama, and its wings' slope. */
+  /** Each bird's place in the panorama, its wings' slope and its bank. */
   const birds = new Float32Array(BIRDS * 4);
   /** The least and the most of all their places. */
   const box: [number, number, number, number] = [0, 0, 0, 0];
@@ -78,7 +78,8 @@ export function createFlock() {
           scatter * (0.25 + 0.3 * Math.cos(k * 5.1));
         birds[k * 4] = x + sway;
         birds[k * 4 + 1] = y + sway;
-        birds[k * 4 + 2] = Math.sin(beat + k * 2.4) * 0.4 + 0.2;
+        birds[k * 4 + 2] = Math.sin(beat + k * 2.4) * 0.5 + 0.35;
+        birds[k * 4 + 3] = Math.sin(now * 1.3 + k * 1.9) * 0.17;
         box[0] = Math.min(box[0], x - REACH);
         box[1] = Math.min(box[1], y - REACH);
         box[2] = Math.max(box[2], x + REACH);
