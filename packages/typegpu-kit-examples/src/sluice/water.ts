@@ -1,6 +1,7 @@
-// The water: virtual pipes between neighbouring cells of the page. Each face between two cells keeps
-// its flow, and no cell lets out more than it holds, so water is conserved, runs downhill, levels in
-// hollows and spills at the lowest lip. Pucks stand in the bed as dams
+// The water: virtual pipes between neighbouring cells of the page, after O'Brien and Hodgins, in the
+// compute form of Mei, Decaudin and Hu's erosion. Each face between two cells keeps its flow, and no
+// cell lets out more than it holds, so water is conserved, runs downhill, levels in hollows and
+// spills at the lowest lip. Pucks stand in the bed as dams
 
 import { d, std, type TgpuComputePass, type TgpuMutable, type TgpuRoot } from 'typegpu';
 import { MOST, ROWS, TOP } from './layout.ts';
