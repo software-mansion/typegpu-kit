@@ -2,7 +2,7 @@ import { shading } from '@typegpu/kit';
 import { d, std } from 'typegpu';
 import { hex } from './animals.ts';
 import { PAGE, type Cards } from './cards.ts';
-import type { Cloth } from './cloth.ts';
+import { BAR_FRONT, type Cloth } from './cloth.ts';
 import { animalOf, type Faces } from './faces.ts';
 import { POST } from './layout.ts';
 import type { Thread } from './page.ts';
@@ -55,17 +55,17 @@ export function createFabric(cloth: Cloth, cards: Cards, faces: Faces) {
     const dy = std.dpdy(print);
     const point = shading.pointAt(thread.world, std.normalize(thread.normal));
     const behind = std.dot(point.normal, point.view) < 0;
-    let normal = d.vec3f(point.normal);
     if (behind) {
-      normal *= -1;
+      point.normal *= -1;
     }
+    const normal = point.normal;
 
     let color = printAt(print, dx, dy);
     // Stretched jersey shows its white core between the inked stitches
     const pull = std.saturate((std.max(thread.look.y, thread.look.z) - 1.12) * 0.75);
     color = std.mix(color, PAGE, pull * 0.42);
     if (behind) {
-      color = std.mix(PAGE * 0.8, color, 0.22);
+      color = std.mix(PAGE * d.vec3f(0.86, 0.82, 0.78), color, 0.34);
     }
 
     // The knit: columns of interlocked Vs, faded out before they get finer than the pixels
@@ -74,7 +74,10 @@ export function createFabric(cloth: Cloth, cards: Cards, faces: Faces) {
     const loop = std.abs(std.fract(stitch.y + lean * 1.2) - 0.5) * 2;
     const seen = std.smoothstep(0.55, 0.16, std.max(std.length(dx * KNIT), std.length(dy * KNIT)));
     const depth = std.smoothstep(0.1, 0.6, loop) * std.smoothstep(0.5, 0.38, lean);
-    color *= 1 - seen * (0.1 + pull * 0.4) * (1 - depth);
+    // Pressed flat it hardly shows, so that the page passes for a screen
+    const worked = std.saturate((1 - thread.look.x) * 6 + std.abs(thread.look.z - 1) * 5);
+    const relief = 0.03 + 0.09 * worked + pull * 0.4 + std.select(d.f32(0), d.f32(0.14), behind);
+    color *= 1 - seen * relief * (1 - depth);
 
     // The hem, folded over and sewn down
     const lower = d.f32(plan.$.size.y - 1) * plan.$.spacing - plan.$.rolled - print.y;
@@ -92,9 +95,12 @@ export function createFabric(cloth: Cloth, cards: Cards, faces: Faces) {
     color = std.mix(color, COTTON, seam * std.step(0.35, std.fract(along * 28)));
 
     const facing = std.dot(normal, shading.towardsSun());
-    const lit = shading.sunShare(shading.pointAt(thread.world, normal));
+    // The bar lies so close that its shadow on the page is a soft edge
+    const below = plan.$.slot - thread.world.y;
+    const under = (1 - std.smoothstep(0.04, 0.05, below)) * std.step(thread.world.z, BAR_FRONT);
+    const lit = std.mix(shading.sunShare(point), std.smoothstep(-0.02, 0.045, below), under);
     // A little light comes through from the other side
-    const lamp = (std.max(facing, 0) * lit) / HEAD_ON + std.max(-facing, 0) * 0.16;
+    const lamp = (std.max(facing, 0) * lit) / HEAD_ON + std.max(-facing, 0) * 0.3;
     const graze = 1 - std.saturate(std.dot(normal, point.view));
     const sheen = graze * graze * graze * (0.1 + 0.25 * lit) * thread.look.x;
     const open = thread.look.x;

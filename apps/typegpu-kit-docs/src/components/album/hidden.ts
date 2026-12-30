@@ -46,6 +46,11 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   'open-roads': ['/kit/frames/', 'Frames', 'many steps in one frame'],
   platformer: ['/kit/lists/', 'Live lists', 'who is still alive'],
   plume: ['/kit/splats/#shader-hooks', 'Gaussian splats', 'shading and reading splats on the GPU'],
+  'pull-to-refresh': [
+    '/kit/grid/#working-in-sorted-order',
+    'Neighbour grid',
+    'neighbours lying side by side',
+  ],
   'quiver-trees': ['/kit/impostors/', 'Impostors', 'models as flat cards'],
   raymarch: ['/kit/post/#fxaa', 'Post effects', 'smoothing in one pass'],
   'robot-arm': ['/kit/lighting/#shadows', 'Lighting', 'where the light does not reach'],

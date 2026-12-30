@@ -1,6 +1,6 @@
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { ANIMALS, hex } from './animals.ts';
-import type { Cloth } from './cloth.ts';
+import { DT, type Cloth } from './cloth.ts';
 import { MOST_COLUMNS, POST } from './layout.ts';
 
 /** Rows of posts whose moods are kept, in a ring. */
@@ -16,6 +16,8 @@ const Face = d.struct({
   pupil: d.f32,
   /** How far the lids hang when nothing happens: 0 open, 1 half shut. */
   droop: d.f32,
+  /** How much it lets things get to it: 0 for not at all. */
+  nerves: d.f32,
   /** Height of the mouth, and half its width, 0 for a beak. */
   mouth: d.vec2f,
   /** How far its corners turn up, or down below 0. */
@@ -34,6 +36,7 @@ const face = (
   mouth: [number, number],
   smile: number,
   lid: string,
+  nerves: number,
   white = WHITE,
   lip = INK,
 ) =>
@@ -42,6 +45,7 @@ const face = (
     radius,
     pupil,
     droop,
+    nerves,
     mouth: d.vec2f(...mouth),
     smile,
     white,
@@ -51,18 +55,18 @@ const face = (
 
 /** In the order of `ANIMALS`. */
 const FACES = tgpu.const(d.arrayOf(Face, ANIMALS.length), [
-  face([0.3, 0.12], 0.215, 0.62, 0.62, [-0.3, 0.11], -0.35, '#f08a2e'),
-  face([0.31, 0.15], 0.235, 0.7, 0.35, [0, 0], 0, '#8a56c4'),
-  face([0.19, 0.06], 0.145, 0.55, 0.5, [-0.5, 0.13], 0.4, '#453a57', WHITE, hex('#f2b8c6')),
-  face([0.3, 0.2], 0.115, 0.6, 0.55, [-0.36, 0.06], -0.2, '#8a4630'),
-  face([0.3, 0.07], 0.145, 0.6, 0.15, [-0.35, 0.12], 0.5, '#4a4b5c'),
-  face([0.45, 0.06], 0.1, 0.78, 0, [-0.13, 0.27], 0.55, '#ff9db6'),
-  face([0.26, 0.32], 0.115, 0.55, 0.1, [0, 0], 0, '#7282ad'),
-  face([0.27, 0.07], 0.12, 0.62, 1.05, [-0.27, 0.24], 0.5, '#5b3d2a'),
-  face([0.43, 0.14], 0.225, 0.5, 0, [-0.3, 0.09], -0.4, '#e8601a'),
-  face([0.25, 0.22], 0.155, 0.66, 0.1, [-0.31, 0.15], 0.6, '#9a5527'),
-  face([0.26, 0.17], 0.135, 0.62, 0.75, [-0.26, 0.11], 0.25, '#e3cba9'),
-  face([0.42, 0.39], 0.2, 0.55, 0.5, [-0.16, 0.42], 0.22, '#48a038'),
+  face([0.3, 0.12], 0.215, 0.62, 0.62, [-0.3, 0.11], -0.35, '#f08a2e', 0.9),
+  face([0.31, 0.15], 0.235, 0.7, 0.35, [0, 0], 0, '#8a56c4', 0.45),
+  face([0.19, 0.06], 0.145, 0.55, 0.5, [-0.5, 0.13], 0.4, '#453a57', 0.6, WHITE, hex('#f2b8c6')),
+  face([0.3, 0.2], 0.115, 0.6, 0.55, [-0.36, 0.06], -0.2, '#8a4630', 1),
+  face([0.3, 0.07], 0.145, 0.6, 0.15, [-0.35, 0.12], 0.5, '#4a4b5c', 1),
+  face([0.45, 0.06], 0.1, 0.78, 0, [-0.13, 0.27], 0.55, '#ff9db6', 0.7),
+  face([0.26, 0.32], 0.115, 0.55, 0.1, [0, 0], 0, '#7282ad', 1),
+  face([0.27, 0.07], 0.12, 0.62, 1.05, [-0.27, 0.24], 0.5, '#5b3d2a', 0.15),
+  face([0.43, 0.14], 0.225, 0.5, 0, [-0.3, 0.09], -0.4, '#e8601a', 1.3),
+  face([0.25, 0.22], 0.155, 0.66, 0.1, [-0.31, 0.15], 0.6, '#9a5527', 1),
+  face([0.26, 0.17], 0.135, 0.62, 0.75, [-0.26, 0.11], 0.25, '#e3cba9', 0.8),
+  face([0.42, 0.39], 0.2, 0.55, 0.5, [-0.16, 0.42], 0.22, '#48a038', 0.2),
 ]);
 
 /** What a post's animal makes of what the cloth does to it. */
@@ -73,8 +77,9 @@ const Mood = d.struct({
   alarm: d.f32,
   /** Rises when it is flung about, and wears off. */
   dizzy: d.f32,
-  /** Where it looks, up to 1 long. */
-  gaze: d.vec2f,
+  /** Where each eye looks, up to 1 long. */
+  left: d.vec2f,
+  right: d.vec2f,
 });
 
 /** What the finger is doing, for the faces. */
@@ -131,13 +136,13 @@ export function createFaces(root: TgpuRoot, cloth: Cloth) {
     return Patch({
       at,
       stretch: std.max(std.length(across), std.length(down)) / (6 * step),
-      speed: std.length(at - cloth.wasAt(cell.x, cell.y)) * 480,
+      speed: std.length(at - cloth.wasAt(cell.x, cell.y)) / DT,
     });
   };
 
   const feel = root.createComputePipeline({
     compute: tgpu.computeFn({
-      workgroupSize: [MOST_COLUMNS, 4],
+      workgroupSize: [MOST_COLUMNS, ROWS - 2],
       in: { gid: d.builtin.globalInvocationId },
     })(({ gid }) => {
       'use gpu';
@@ -165,32 +170,38 @@ export function createFaces(root: TgpuRoot, cloth: Cloth) {
       const off = notice.$.at - (left.at + right.at) / 2;
       const near = std.exp(-std.dot(off, off) * 2.2);
 
-      const wide = std.saturate(
-        std.max((tug - 1.12) * 3.2, (speed - 1.2) * 0.35) + near * notice.$.drawn * 0.5,
-      );
+      const wide =
+        std.saturate(
+          std.max((tug - 1.12) * 3.2, (speed - 1.2) * 0.35) + near * notice.$.drawn * 0.5,
+        ) * std.min(looks.nerves, 1);
       const quick = 1 - std.exp(-dt * std.select(d.f32(1.4), d.f32(16), wide > old.alarm));
-      const giddy = std.saturate((speed - 3.2) * 0.4);
+      const giddy = std.saturate((speed * looks.nerves - 3.2) * 0.4);
       const bulge = std.clamp(
         (d.vec2f(left.stretch, right.stretch) - 1.06) * 1.5,
         d.vec2f(),
         d.vec2f(1),
       );
-      const way = (off.xy / (0.35 + std.length(off.xy))) * notice.$.drawn;
+      // Each eye looks for itself, so they cross on a finger between them
+      const toLeft = notice.$.at.xy - left.at.xy;
+      const toRight = notice.$.at.xy - right.at.xy;
+      const wayLeft = (toLeft / (0.12 + std.length(toLeft))) * notice.$.drawn;
+      const wayRight = (toRight / (0.12 + std.length(toRight))) * notice.$.drawn;
       const idle =
         d.vec2f(
           std.sin(notice.$.seconds * 0.7 + d.f32(which) * 2.1),
           std.sin(notice.$.seconds * 0.43 + d.f32(which) * 1.3) * 0.5,
         ) *
         (0.45 * (1 - notice.$.drawn));
+      const rove = std.round(idle * 3) / 3;
+      const turn = 1 - std.exp(-dt * 22);
+      // One that comes off the roll forgets who had its place in the ring before
+      const lasting = std.select(old.dizzy - dt * 0.7, d.f32(0), onPage < 0);
       felt.$[index] = Mood({
         bulge: std.mix(old.bulge, bulge * notice.$.react, 1 - std.exp(-dt * 20)),
         alarm: std.mix(old.alarm, wide * notice.$.react, quick),
-        dizzy: std.max(old.dizzy - dt * 0.45, giddy * notice.$.react),
-        gaze: std.mix(
-          old.gaze,
-          std.round(way * 6) / 6 + std.round(idle * 3) / 3,
-          1 - std.exp(-dt * 22),
-        ),
+        dizzy: std.max(lasting, giddy * notice.$.react),
+        left: std.mix(old.left, std.round(wayLeft * 6) / 6 + rove, turn),
+        right: std.mix(old.right, std.round(wayRight * 6) / 6 + rove, turn),
       });
     }),
   });
@@ -213,8 +224,9 @@ export function createFaces(root: TgpuRoot, cloth: Cloth) {
     // A dark rim sets the eye into the print
     color = std.mix(color, INK, std.saturate(0.5 - (eye - 0.016) / pixel));
     let ball = d.vec3f(looks.white);
-    const shrink = looks.pupil * (1 - 0.34 * mood.alarm) * looks.radius;
-    const pupil = q - mood.gaze * std.max(radius - shrink - 0.01, 0);
+    const gaze = std.select(mood.left, mood.right, right);
+    const shrink = looks.pupil * (1 - 0.3 * mood.alarm + 0.45 * bulge) * looks.radius;
+    const pupil = q - gaze * std.max(radius - shrink - 0.01, 0);
     const steady = std.length(pupil) - shrink;
     // Dizzy eyes turn to spirals
     const arm = std.fract(
@@ -231,7 +243,8 @@ export function createFaces(root: TgpuRoot, cloth: Cloth) {
     ball = std.mix(ball, WHITE, std.saturate(0.5 - glint / pixel) * (1 - giddy));
 
     const beat = std.fract(notice.$.seconds * 0.23 + d.f32(which) * 0.37);
-    const blink = std.smoothstep(0.018, 0.008, std.abs(beat - 0.5)) * (1 - mood.alarm);
+    const blink =
+      std.smoothstep(0.018, 0.008, std.abs(beat - 0.5)) * (1 - mood.alarm) * (1 - notice.$.drawn);
     const open = 1 - looks.droop * (1 - std.saturate(mood.alarm * 1.6));
     const lid = std.mix(open, d.f32(-1.1), blink) * radius + 0.004;
     ball = std.mix(ball, looks.lid, std.saturate(0.5 + (q.y + q.x * side * 0.12 - lid) / pixel));

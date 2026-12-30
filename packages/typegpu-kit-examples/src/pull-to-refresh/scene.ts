@@ -177,7 +177,7 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
       touch();
       const aim = aimAt(x, y);
       hover = aim;
-      if (start) rig.grab(aim, eyeOf());
+      if (start || !rig.holding) rig.grab(aim, eyeOf());
       else rig.drag(aim);
     },
     end() {
@@ -206,12 +206,13 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
     if (rig.giving) return 'Too far. TOO FAR.';
     if (rig.loose === 1) return 'Oh no.';
     if (rig.mode === 'fresh') return 'Unrolling a spare';
+    if (rig.askew) return 'Down. Not sideways.';
+    if (rig.renewed) return 'Good as new';
     if (rig.loose > 0) return rig.mode === 'hanging' ? 'Hooking it back up' : 'Down. Not sideways.';
     if (rig.mode === 'held') {
       if (rig.share > 1.05) return 'Easy now…';
       return rig.share < 0.3 ? 'Pull a little more' : 'Let go!';
     }
-    if (rig.mode === 'spinning') return 'Wheeeee';
     if (came > 0) return `${came} new ${came === 1 ? 'face' : 'faces'}`;
     return rig.since < 2.5 && rig.since > 0 && alone < 3 ? 'Nothing new' : 'Pull to refresh';
   };
@@ -246,7 +247,7 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
           const at: Aim = (z) => [finger.x, finger.y, z];
           hover = at;
           if (finger.landed) rig.grab(at, eyeOf());
-          else if (finger.holds) rig.drag(at);
+          else if (finger.holds && rig.holding) rig.drag(at);
           else if (finger.left) rig.letGo();
         } else {
           hover = undefined;
@@ -290,7 +291,7 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
       });
 
       const compute = frame.encoder.beginComputePass();
-      grip.record(compute, layout);
+      if (steps > 0) grip.record(compute, layout);
       cloth.record(compute, steps, rig.mode === 'calm' && rig.since > 3 ? undefined : layers.part);
       page.measure(compute, layout);
       faces.feel(compute);

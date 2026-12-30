@@ -6,6 +6,7 @@ modules: [kit/grid]
 
 import Hidden from '../../../components/album/Hidden.astro';
 import Rules from '../../../components/site/Rules.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import GridWalk from '../../../components/viz/GridWalk.astro';
 
 Boids, crowds and collisions need each item's neighbours, and testing every pair would cost the fish tank's 3 340 fish 11 million checks a step. A **neighbour grid** sorts items by cell once a step, so a kernel reads only the cells around each item.
@@ -131,6 +132,17 @@ crowded.dispatch(compute);
 ```
 
 Values in sorted order last until the next `sort`, and dispatching over `sorted` throws before the first. To work only where items are, let such a kernel mark the tiles they touch and [append each once to a list](/kit/lists/#listing-from-your-own-kernel), as [SPH sculpt](/examples/sph-sculpt/) rebuilds the surface only around the water.
+
+Cloth finds its own folds the same way. Once a step, each of this page's particles walks its neighbours and moves away from those that aren't beside it in the weave:
+
+<Hidden card="pull-to-refresh">
+  <ExampleFigure
+    example="pull-to-refresh"
+    controls={['stretch', 'draught']}
+    says="A photo feed printed on stretchy cloth is pulled down, sideways and off its hooks. Its folds pile up on each other without passing through, and new posts come off a roll behind the app bar."
+    caption="Drag the page sideways off its hooks and pile it onto itself."
+  />
+</Hidden>
 
 ## Following the camera
 

@@ -21,11 +21,11 @@ const YANK = { speed: 3.2, spin: 9, friction: 1.15, rows: 9 };
 /** Sideways pull that starts to take hooks off, as a share of the page's width, and all it takes. */
 const SIDEWAYS = { from: 0.2, over: 0.42, share: 0.72 };
 /** Rows of posts, or height of the finger, past which every hook gives. */
-const TOO_FAR = { rows: 1.35, height: -0.74, least: 0.5 };
+const TOO_FAR = { rows: 1.35, height: -0.68, least: 0.42 };
 /** Seconds between hooks as they give, as they all give and the last one holds on, and as they are hooked back up. */
 const PACE = { pop: 0.055, off: 0.03, last: 0.32, zip: 0.05 };
 /** Seconds the page takes to fall out of view, the wall to load, and the pull of a fresh page. */
-const GONE = { fall: 0.7, load: 0.35, gravity: 26, most: 4.8, whip: 2.2, breath: 2.2 };
+const GONE = { fall: 0.6, load: 0.3, gravity: 26, most: 4.8, whip: 2.2, breath: 2.2 };
 /** Seconds after the last touch from which the page is ironed flat, and how hard. */
 const IRON = { after: 1.1, over: 1.6, most: 5 };
 
@@ -76,11 +76,16 @@ export function createRig(
   let moved = 0;
   let serial = 0;
   let since = 10;
+  /** Set to tell the cloth of a new layout, whether or not a step is due. */
+  let refit = false;
   let wait = 0;
   let pace = 0;
   let breath = 0;
   let notch = 0;
   let strain = 0;
+  /** Whether the finger goes more sideways than down, and whether the page is a new one. */
+  let askew = false;
+  let renewed = false;
   let poke: [number, number, number, number] = [0, 0, 0, 0];
   const hooks = createHooks(cloth, happen);
   let side = 1;
@@ -120,6 +125,7 @@ export function createRig(
 
   const letGo = () => {
     aim = undefined;
+    askew = false;
     since = 0;
     if (mode !== 'held') return;
     if (hooks.loose === 1) {
@@ -173,6 +179,7 @@ export function createRig(
       (Math.abs(hand[0] - start[0]) - SIDEWAYS.from * layout.half * 2) /
       (SIDEWAYS.over * layout.half * 2);
     const mostly = Math.abs(hand[0] - start[0]) > Math.abs(hand[1] - start[1]) * 0.9;
+    askew = mostly && sideways > -0.25;
     const share = pulled();
     const far = share > TOO_FAR.rows || (hand[1] < TOO_FAR.height && share > TOO_FAR.least);
     if (far && hooks.loose < 1) giving = true;
@@ -247,6 +254,7 @@ export function createRig(
         goal = 0;
         spin = 0;
         mode = 'fresh';
+        renewed = true;
         cloth.relay();
         happen('fresh', 1);
       }
@@ -294,6 +302,14 @@ export function createRig(
     get share() {
       return pulled();
     },
+    /** Whether the finger pulls the wrong way. */
+    get askew() {
+      return askew;
+    },
+    /** Whether the page has just been replaced. */
+    get renewed() {
+      return renewed;
+    },
     get loose() {
       return hooks.loose;
     },
@@ -301,8 +317,10 @@ export function createRig(
     get since() {
       return since;
     },
+    /** Takes hold of the page, or as soon as there is one to hold. */
     grab(at: Aim, eye: ArrayLike<number>) {
       if (giving || mode === 'fallen' || mode === 'loading' || mode === 'fresh') return;
+      renewed = false;
       aim = at;
       const [x, y, z] = at(0);
       start = [x, y];
@@ -319,8 +337,9 @@ export function createRig(
       grip.grab(eye);
       happen('grab', 0);
     },
+    /** Moves the finger. */
     drag(at: Aim) {
-      if (mode === 'held') aim = at;
+      aim = at;
     },
     letGo,
     /** Pushes the cloth at a point, away from the eye below 0. */
@@ -336,15 +355,20 @@ export function createRig(
       giving = false;
       fed = fedFrom = goal = spin = hold = 0;
       origin = 0;
+      refit = true;
     },
     /** Advances `steps` steps of the clock and tells the cloth. */
     update(steps: number, seconds: number, { wind, stretch }: { wind: number; stretch: number }) {
-      if (steps === 0) return;
+      if (steps === 0 && !refit) return;
+      refit = false;
       const dt = steps * STEP;
       const was = rows;
       run(dt);
-      if (mode === 'calm' && since > 3) brought = 0;
-      brought = mode === 'fresh' ? 2 : brought + rows - was;
+      brought = renewed ? 0 : brought + rows - was;
+      if (mode === 'calm' && since > 3) {
+        brought = 0;
+        renewed = false;
+      }
       since += dt;
       breath = mode === 'fresh' ? GONE.breath : breath * Math.exp(-dt * 2);
       const ironing =

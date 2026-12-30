@@ -12,8 +12,6 @@ const Look = d.struct({
   open: d.f32,
   /** Length across and down for the printed length. */
   stretch: d.vec2f,
-  /** World units per second. */
-  speed: d.f32,
 });
 
 /** A point of the page as its pixels read it. */
@@ -23,7 +21,7 @@ export const Thread = d.struct({
   normal: d.vec3f,
   /** Place on the print, in world units from the page's middle and down from the slot at rest. */
   print: d.vec2f,
-  look: d.vec4f,
+  look: d.vec3f,
 });
 
 /** Particles away that a fold's sides are looked for. */
@@ -107,7 +105,6 @@ export function createPage(root: TgpuRoot, cloth: Cloth, layout: Layout) {
       normal,
       open: std.exp(-shut * 3.4),
       stretch: d.vec2f(std.length(across), std.length(down)) / (step * 8),
-      speed: std.length(at - cloth.wasAt(gid.x, gid.y)) * 480,
     });
   });
   const measuring = root.createComputePipeline({ compute: measure });
@@ -126,7 +123,7 @@ export function createPage(root: TgpuRoot, cloth: Cloth, layout: Layout) {
         d.f32(column) * plan.$.spacing - plan.$.reach,
         d.f32(row) * plan.$.spacing - plan.$.rolled,
       ),
-      look: d.vec4f(look.open, look.stretch, look.speed),
+      look: d.vec3f(look.open, look.stretch),
     });
   };
 

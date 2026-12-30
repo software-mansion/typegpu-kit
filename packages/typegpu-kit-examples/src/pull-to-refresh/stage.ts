@@ -153,7 +153,7 @@ export function createStage(root: TgpuRoot, cloth: Cloth, faces: Faces, cards: C
 
       // Its underside falls into the dark towards the wall
       const under = std.smoothstep(-0.5, BAR_FRONT, world.z);
-      return d.vec4f(color * (std.mix(0.72, 1, std.saturate(normal.z * 1.3)) * under * under), 1);
+      return d.vec4f(color * (std.mix(0.8, 1, std.saturate(normal.z * 1.6)) * under * under), 1);
     },
   });
   const beamShadow = passes.drawing({ ...beam, label: 'app bar shadow' });
@@ -190,7 +190,7 @@ export function createStage(root: TgpuRoot, cloth: Cloth, faces: Faces, cards: C
       const disc = std.saturate(0.5 - (far - 1) / thin);
       const rim = std.saturate(0.5 - (std.abs(far - 0.94) - 0.07) / thin);
       const shadow = std.smoothstep(1.4, 0.9, std.length(local - d.vec2f(0.06, -0.1))) * 0.35;
-      const white = disc * (0.42 + 0.58 * rim);
+      const white = disc * (0.26 + 0.74 * rim);
       const alpha = std.max(white, shadow * (1 - white)) * bar.$.finger.w;
       return d.vec4f(d.vec3f(white * bar.$.finger.w), alpha);
     },

@@ -45,7 +45,7 @@ export const Layout = d.struct({
 export type Layout = d.Infer<typeof Layout>;
 
 /** What the frame does to the cloth, eased across the frame's substeps. */
-export const Rig = d.struct({
+export const Pull = d.struct({
   /** Where the finger was and is, and its hold from 0 to 1. */
   handFrom: d.vec3f,
   hold: d.f32,
@@ -86,7 +86,8 @@ export function layoutFor(aspect: number): Layout {
   const hanging = slot + 1 + BELOW;
   const area = reach * 2 * (hanging + pitch);
   const even = Math.max(Math.sqrt(area / (CAPACITY * 0.94)), FINEST, (reach * 2) / (ACROSS - 2));
-  const turn = Math.ceil(pitch / even);
+  // Whole rows of particles to a row of posts, and no more columns than there are hooks
+  const turn = Math.min(Math.ceil(pitch / even), Math.floor((pitch * (ACROSS - 1)) / (reach * 2)));
   const spacing = pitch / turn;
   const across = Math.round((reach * 2) / spacing) + 1;
   const roll = turn + SPARE;

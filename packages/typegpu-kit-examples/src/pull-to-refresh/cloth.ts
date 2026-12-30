@@ -1,11 +1,12 @@
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import { ACROSS, CAPACITY, Layout, Rig } from './layout.ts';
+import { ACROSS, CAPACITY, Layout, Pull } from './layout.ts';
 import { GIVE, HOLDS, Link, LINKS, LONGEST } from './links.ts';
 
 /** Seconds a step of the clock takes, and the solver's substeps in one, an even number. */
 export const STEP = 1 / 120;
 const SUBSTEPS = 4;
-const DT = STEP / SUBSTEPS;
+/** Seconds a substep takes, between where a particle `wasAt` and is `at`. */
+export const DT = STEP / SUBSTEPS;
 /** Workgroup side of the kernels over the grid. */
 const GROUP = 8;
 
@@ -21,11 +22,11 @@ const HAUL = 11;
 export const WALL = -0.42;
 const SKIN = 0.012;
 /** Depth of the app bar's front, which cloth passes behind or climbs in front of. */
-export const BAR_FRONT = 0.06;
+export const BAR_FRONT = 0.05;
 /** Cloth on the roll waits this far up behind the bar's edge. */
 const TUCK = 0.05;
 /** World units round the finger that it holds. */
-export const GRIP = 0.15;
+export const GRIP = 0.14;
 
 const Live = d.struct({
   hand: d.vec3f,
@@ -49,7 +50,7 @@ const family = tgpu.bindGroupLayout({ link: { uniform: Link } });
  */
 export function createCloth(root: TgpuRoot, layout: Layout) {
   const plan = root.createUniform(Layout, layout);
-  const rig = root.createUniform(Rig);
+  const rig = root.createUniform(Pull);
   const live = root.createBuffer(Live).$usage('storage');
   const state = live.as('mutable');
   /** 1 for each column still on its hook. */
@@ -122,7 +123,7 @@ export function createCloth(root: TgpuRoot, layout: Layout) {
   });
 
   /** Position in the last substep, for the neighbours that give a particle its normal. */
-  const wasAt = (column: number, row: number) => {
+  const beside = (column: number, row: number) => {
     'use gpu';
     const last = plan.$.size - 1;
     const c = std.min(d.u32(std.max(column, 0)), last.x);
@@ -156,8 +157,8 @@ export function createCloth(root: TgpuRoot, layout: Layout) {
 
     const c = d.i32(gid.x);
     const r = d.i32(gid.y);
-    const across = wasAt(c + 1, r) - wasAt(c - 1, r);
-    const down = wasAt(c, r - 1) - wasAt(c, r + 1);
+    const across = beside(c + 1, r) - beside(c - 1, r);
+    const down = beside(c, r - 1) - beside(c, r + 1);
     const facing = std.cross(across, down);
     const normal = facing / std.max(std.length(facing), 1e-9);
 
@@ -268,7 +269,7 @@ export function createCloth(root: TgpuRoot, layout: Layout) {
       const off = (d.vec2f(gid.xy) - state.$.grip) * plan.$.spacing;
       const held = 1 - std.smoothstep(0.35, 1, std.length(off) / GRIP);
       // The fingertip gathers the cloth it holds
-      const goal = state.$.hand + d.vec3f(off.x, -off.y, 0) * 0.62;
+      const goal = state.$.hand + d.vec3f(off.x, -off.y, 0) * 0.78;
       at += (goal - at) * (held * rig.$.hold);
     }
     if (at.z < WALL + SKIN) {
@@ -308,6 +309,7 @@ export function createCloth(root: TgpuRoot, layout: Layout) {
   };
 
   const hooked = new Uint32Array(ACROSS).fill(1);
+  let rehooked = false;
   let shape = layout;
   /** Set to lay the page flat before the next step. */
   let laying = true;
@@ -328,7 +330,7 @@ export function createCloth(root: TgpuRoot, layout: Layout) {
       const value = on ? 1 : 0;
       if (hooked[column] === value) return;
       hooked[column] = value;
-      hooks.write(hooked);
+      rehooked = true;
     },
     /** Lays a page of another shape. */
     fit(next: Layout) {
@@ -360,6 +362,8 @@ export function createCloth(root: TgpuRoot, layout: Layout) {
     /** Runs `steps` steps, with `between` after each. */
     record(pass: TgpuComputePass, steps: number, between?: (pass: TgpuComputePass) => void) {
       const [across, down] = groups(false);
+      if (rehooked) hooks.write(hooked);
+      rehooked = false;
       if (laying) {
         kernels.lay.with(pass).with(sheets[0]).dispatchWorkgroups(across, down);
         laying = false;

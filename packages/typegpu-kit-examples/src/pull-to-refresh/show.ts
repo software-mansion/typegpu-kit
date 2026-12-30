@@ -9,48 +9,50 @@ interface Stroke {
   /** Where it lands, from the middle portrait's eyes, in post widths. */
   readonly land: readonly [number, number];
   readonly stops: readonly Stop[];
+  /** Whether the finger still moves as it lets go. */
+  readonly flung?: boolean;
 }
 
-/** One round: a pull, a yank, a pull too far, and one the wrong way. */
+/** One round: a pull, one the wrong way, a yank, and a pull too far, which ends as it began. */
 const STROKES: readonly Stroke[] = [
   {
-    at: 0.45,
-    land: [0.0, 0.02],
+    at: 1,
+    land: [0, -0.13],
     stops: [
-      [0.75, -0.04, -0.72],
-      [1.15, -0.02, -0.8],
-      [1.45, -0.02, -0.82],
+      [0.7, -0.04, -0.68],
+      [1.05, -0.02, -0.77],
+      [1.35, -0.02, -0.79],
     ],
   },
   {
-    at: 3.25,
-    land: [0.05, 0.05],
+    at: 4,
+    land: [-0.85, -0.13],
     stops: [
-      [0.12, 0.05, -0.12],
-      [0.36, 0.08, -1.0],
-      [0.4, 0.08, -1.12],
+      [0.75, 1.4, -0.15],
+      [1.1, 1.62, -0.24],
+      [1.25, 1.62, -0.25],
     ],
   },
   {
-    at: 6.1,
-    land: [-0.02, 0.05],
+    at: 7.4,
+    land: [0, -0.1],
     stops: [
-      [0.7, 0, -0.95],
-      [1.3, 0.02, -1.25],
-      [2.05, 0, -1.3],
+      [0.1, 0, -0.05],
+      [0.32, 0.03, -0.96],
     ],
+    flung: true,
   },
   {
-    at: 11.6,
-    land: [-0.85, -0.1],
+    at: 10.5,
+    land: [0, -0.13],
     stops: [
-      [1.0, 1.5, -0.2],
-      [1.6, 1.7, -0.3],
-      [1.75, 1.7, -0.32],
+      [0.6, 0, -0.85],
+      [1, 0.02, -1.04],
+      [1.3, 0, -1.07],
     ],
   },
 ];
-const ROUND = 16.4;
+const ROUND = 15.8;
 /** Seconds the dot takes to come in before it lands, and to leave. */
 const APPEAR = 0.35;
 
@@ -72,14 +74,15 @@ export function createShow() {
       if (time >= ROUND) time -= ROUND;
       const eyes = layout.slot - layout.gap - (POST.portrait / 2 - 0.05) * layout.post;
       const middle = layout.columns % 2 === 0 ? (layout.post + layout.gap) / 2 : 0;
-      for (const { at, land, stops } of STROKES) {
+      for (const { at, land, stops, flung } of STROKES) {
         const since = time - at;
         const last = stops[stops.length - 1]!;
         if (since < -APPEAR || since > last[0] + APPEAR) continue;
         let [x, y] = [0, 0];
         let before: Stop = [0, 0, 0];
         for (const stop of stops) {
-          const t = smooth(Math.min(Math.max((since - before[0]) / (stop[0] - before[0]), 0), 1));
+          const part = Math.min(Math.max((since - before[0]) / (stop[0] - before[0]), 0), 1);
+          const t = flung && stop === last ? part : smooth(part);
           if (since >= before[0]) {
             x = before[1] + (stop[1] - before[1]) * t;
             y = before[2] + (stop[2] - before[2]) * t;
