@@ -164,12 +164,12 @@ export function createBlock(
       const run = std.select(next - before, after - here, ahead);
       const inside = std.clamp(p, HALF * -1 + CELL, HALF - CELL);
       const tall = std.textureSampleLevel(land.$, linear.$, uvOf(inside), 0).x;
-      const world = d.vec3f(p.x, std.select(d.f32(0), tall, high), p.y);
-      return SideVertex({
-        position: cameras.toClip(world),
-        world,
-        out: std.normalize(d.vec2f(run.y, -run.x)),
-      });
+      const out = std.normalize(d.vec2f(run.y, -run.x));
+      // The far sides stay under the edge of the top, which would show their backs as a line
+      const away = std.dot(cameras.current.$.position.xz - p, out) < 0;
+      const brow = tall - std.select(d.f32(0), d.f32(0.04), away);
+      const world = d.vec3f(p.x, std.select(d.f32(0), brow, high), p.y);
+      return SideVertex({ position: cameras.toClip(world), world, out });
     },
     pixelOf: ({ world, out }) => {
       'use gpu';

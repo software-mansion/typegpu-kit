@@ -126,8 +126,10 @@ export function createWater(root: TgpuRoot, relief: Relief) {
     // Films soak in, so what is left to see is a stream or a pool
     const film = 0.05 * (1 - std.smoothstep(0.006, 0.02, held));
     const drunk = weather.$.thirst / (1 + held * 150) + film;
+    // A pool as deep as this is fed from upstream, so a cloudburst heaps up no hill of water
+    const fed = 1 - std.smoothstep(0.08, 0.2, held);
     const next =
-      held + (weather.$.rain * rained + weather.$.spring * sprung + landing - drunk) * STEP;
+      held + (weather.$.rain * rained * fed + weather.$.spring * sprung + landing - drunk) * STEP;
     // Water at the bubble's edge falls off it
     depth.$[index] = std.select(d.f32(0), std.max(next, 0), bubble(p) < -CELL);
   });

@@ -348,7 +348,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         recording: next,
         front,
         timer: before([at[0], at[1] * open, at[2]], shot, 1.1),
-        timerShown: grown,
+        timerShown: grown ** 4,
         reply: answered,
         drop: fallen,
       });

@@ -106,7 +106,7 @@ export function createCloud(root: TgpuRoot, options: { light: Light; block: Bloc
           let here = light.sun.$.color * (lit * 0.36) + dark * 0.62;
           here +=
             d.vec3f(1.6, 1.75, 2.4) *
-            (storm.$.flash * std.exp(-std.length(p + d.vec3f(0.1, 0.12, 0)) * 4) * 1.8);
+            (storm.$.flash * std.exp(-std.length(p + d.vec3f(0.1, 0.12, 0)) * 4) * 1.1);
           const kept = std.exp(-density * step * 17);
           color += here * (through * (1 - kept));
           through *= kept;
@@ -150,7 +150,7 @@ export function createCloud(root: TgpuRoot, options: { light: Light; block: Bloc
     },
     pixelOf: ({ across, along, alpha }) => {
       'use gpu';
-      const a = (1 - across * across) * std.smoothstep(-1, 0.2, along * -1) * alpha * 0.55;
+      const a = (1 - across * across) * std.smoothstep(-1, 0.2, along * -1) * alpha * 0.42;
       const color = light.sun.$.sky * 0.9 + light.sun.$.color * 0.22;
       return d.vec4f(color * a, a * 0.8);
     },
