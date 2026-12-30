@@ -98,7 +98,7 @@ export function createBill(root: TgpuRoot, font: Font, surface: Surface) {
     let x = left + sign * 2.25;
     const line = eaten > 0 ? `- ${eaten} =` : '';
     x += write(SUM, line, x, base, small) + sign * 0.25;
-    write(HINT, eaten > 0 ? '' : 'Take one. Go on.', left, base, small, 0.62);
+    write(HINT, eaten > 0 ? '' : 'Take one. Go on.', left, base, em * 0.6, 0.62);
     signs = [
       d.vec4f(left + big, middle(top, em), big, 1),
       d.vec4f(left + sign, middle(base, small), sign, eaten > 0 ? 1 : 0),
