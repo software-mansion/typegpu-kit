@@ -51,7 +51,8 @@ export function createPage(root: TgpuRoot, baked: Baked) {
     show(frame: Frame, snoozes: number) {
       if (snoozes === shown) return;
       shown = snoozes;
-      words.write(2, MORNINGS[snoozes % MORNINGS.length], { em: 58 });
+      const name = MORNINGS[snoozes % MORNINGS.length];
+      words.write(2, name, { em: Math.min(78, 1150 / name.length) });
       paint.record(frame);
     },
   };

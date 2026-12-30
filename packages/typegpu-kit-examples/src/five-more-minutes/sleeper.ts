@@ -103,7 +103,7 @@ export function createSleeper(root: TgpuRoot, pool: MeshPool) {
     rod: pool.add(meshes.cylinder({ radius: 1, height: 1, radialSegments: 20 })),
     ring: pool.add(meshes.torus({ radius: 1, tube: 0.055, ringSegments: 72, tubeSegments: 12 })),
     plate: pool.add(meshes.cylinder({ radius: 1, height: 1, radialSegments: 64 })),
-    foot: pool.add(meshes.capsule({ radius: 1, height: 1.2 })),
+    foot: pool.add(meshes.capsule({ radius: 1, height: 1.2, segments: 12 })),
   };
 
   const Dial = instances.define('Dial', {
@@ -171,7 +171,10 @@ export function createSleeper(root: TgpuRoot, pool: MeshPool) {
     right,
   };
 
-  const limbs = Array.from({ length: LIMBS }, () => ({ a: d.vec4f(0, -9, 0, 0.01), b: d.vec4f(0, -9, 0, 0.01) }));
+  const limbs = Array.from({ length: LIMBS }, () => ({
+    a: d.vec4f(0, -9, 0, 0.01),
+    b: d.vec4f(0, -9, 0, 0.01),
+  }));
   const shape = { middle: d.vec4f(), axis: d.vec4f(), limbs };
   const limb = (k: number, a: Vec3, ra: number, b: Vec3, rb: number) => {
     limbs[k].a = d.vec4f(a[0], a[1], a[2], ra);
@@ -201,7 +204,12 @@ export function createSleeper(root: TgpuRoot, pool: MeshPool) {
 
       // Columns are where the mesh's x, y and z point: y out of the dial, z towards six o'clock
       const down = vec3.negate(up);
-      mat3.set(...(right as unknown as Triple), ...(out as unknown as Triple), ...(down as unknown as Triple), basis);
+      mat3.set(
+        ...(right as unknown as Triple),
+        ...(out as unknown as Triple),
+        ...(down as unknown as Triple),
+        basis,
+      );
       const facing = quat.fromMat(basis);
       const swell = 1 + pose.breath / DISC.half;
       metal.write(body, { position: middle, rotation: facing, scale: [1, swell, 1] });

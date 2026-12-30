@@ -137,8 +137,8 @@ export function createNumerals(root: TgpuRoot) {
       const sampled = std.textureSampleLevel(view.$, smooth.$, at, 0).x;
       near = std.min(near, sampled * std.mix(1, flat, 0.5) + beyond);
     }
-    const dots = d.vec2f(p.x - COLON, std.abs(p.y) - 0.19);
-    return std.min(near, std.length(dots) - STROKE * 0.92);
+    const colon = d.vec2f(p.x - COLON, std.abs(p.y) - 0.19);
+    return std.min(near, std.length(colon) - STROKE * 0.92);
   };
 
   let shown = -1;

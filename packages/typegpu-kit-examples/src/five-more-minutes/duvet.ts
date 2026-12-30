@@ -1,4 +1,24 @@
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { createContacts } from './contacts.ts';
+import {
+  bedAt,
+  BEND,
+  brace,
+  DT,
+  FILLING,
+  inside,
+  INVERTS,
+  link,
+  loftAt,
+  REACHES,
+  resist,
+  rowOf,
+  SHEAR,
+  STRETCH,
+  SUBSTEPS,
+  tether,
+  TURN,
+} from './fabric.ts';
 import {
   ACROSS,
   ALONG,
@@ -7,24 +27,15 @@ import {
   CELL,
   DISC,
   FLOOR,
-  HEM,
   LAYER,
   LIMBS,
   PARTICLES,
   SPACING,
-  WIDTH,
 } from './layout.ts';
 
-/** Seconds per step, and the solver's substeps in it. */
-export const STEP = 1 / 120;
-const SUBSTEPS = 10;
-const DT = STEP / SUBSTEPS;
 const GROUP = 64;
 const GROUPS = Math.ceil(PARTICLES / GROUP);
 
-/** Metres the filling holds the layers apart in the middle of a cell, and at a line of stitching. */
-const LOFT = 0.095;
-const SEWN = 0.006;
 /** Metres a layer keeps from what it lies on. */
 const SKIN = 0.012;
 const GRAVITY = 9.8;
@@ -34,46 +45,21 @@ const FALL = 0.84;
 const DRAG = 2.4;
 /** Limits on what a particle moves, in metres a second. */
 const FASTEST = 9;
+/** Share of the way out of a surface of its own that becomes speed. */
+const LEAVES = 0.08;
+/**
+ * A billow: how high it lifts the duvet, how much higher the far edge, its share of the way a
+ * substep, and its top speed.
+ */
+const BILLOW = { high: 0.8, flies: 0.75, gain: 0.006, fastest: 5 };
 /** Coulomb friction against the sleeper and the sheet. */
 const FRICTION = { body: 0.5, bed: 0.32 };
 
 /**
- * The share of a constraint's error each of its two particles takes in one Jacobi pass, from its
- * XPBD compliance in metres per newton for unit masses. `share` divides the pass between the
- * constraints that meet at a particle. With one pass a substep, what the pass moves becomes speed,
- * so the shares a zigzag feels must stay under 4/3 in all, or it grows instead of dying out.
+ * Hands that can hold the duvet: the pointer, the sleeper's left and right, four that spread it
+ * out again, as kicking feet do, and two at the corners of the hem.
  */
-const stiffness = (compliance: number, share: number) => share / (2 + compliance / DT ** 2);
-
-/** Fabric barely stretches, resists shear less and bending least. */
-const STRETCH = stiffness(0, 0.32);
-const SHEAR = stiffness(1e-6, 0.14);
-const BEND = stiffness(1e-6, 0.1);
-/** Constraints across 8 and 32 particles that only stop stretch carry a pull along the duvet. */
-const REACHES = [
-  [8, stiffness(0, 0.08)],
-  [32, stiffness(0, 0.08)],
-] as const;
-/**
- * The filling, as struts between the layers: one straight through at every particle, stiff where it
- * is thread, and braces to the four particles round its foot, which keep the layers from sliding.
- */
-const FILLING = {
-  thread: stiffness(0, 0.4),
-  strut: stiffness(2e-6, 0.36),
-  brace: stiffness(3e-6, 0.12),
-};
-
-/** Loft in metres from which a cushion can turn inside out: near a seam there is no inside. */
-const INVERTS = 0.045;
-/** Metres a substep eases each side of such a cushion back: little, as it becomes speed. */
-const TURN = 0.0003;
-
-/**
- * Hands that can hold the duvet: the pointer, the sleeper's left and right, and four that spread it
- * out again, as kicking feet do.
- */
-export const HANDS = 7;
+export const HANDS = 9;
 
 export const Hand = d.struct({
   /** Where the hand takes the fabric it holds. */
@@ -94,8 +80,14 @@ export const Ray = d.struct({
   /** 1 on the frame a stroke starts, which picks the particle under the ray. */
   picks: d.u32,
   direction: d.vec3f,
-  grip: d.f32,
+  /** 1 while the freed duvet flies off, and the grip leaves the ray. */
+  flies: d.u32,
+  /** Metres a freed duvet carries the grip on this frame. */
+  carry: d.vec3f,
 });
+
+/** World z past which the pointer carries nothing: the duvet would end up behind the sleeper. */
+const HEADBOARD = -0.35;
 
 /** The slope the pointer drags the duvet along: up and towards the foot of the bed. */
 export const DRAG_SLOPE = std.normalize(d.vec3f(0, 1, -0.3));
@@ -105,20 +97,6 @@ const Picked = d.struct({ key: d.atomic(d.u32) });
 const Held = d.struct({ particle: d.u32, at: d.vec3f });
 
 export type Duvet = ReturnType<typeof createDuvet>;
-
-const rowOf = (index: number) => {
-  'use gpu';
-  const flat = index % LAYER;
-  return d.vec2u(flat % ACROSS, std.intdiv(flat, ACROSS));
-};
-
-/** How far apart the filling holds the layers at a particle. */
-const loftAt = (at: d.v2u) => {
-  'use gpu';
-  const cell = d.vec2f(at % CELL) / CELL;
-  const dome = cell * (1 - cell) * 4;
-  return SEWN + LOFT * std.pow(dome.x * dome.y, 0.55);
-};
 
 /**
  * A quilted duvet: two layers of fabric with filling between them, stitched together in cells and
@@ -138,54 +116,22 @@ export function createDuvet(root: TgpuRoot) {
   const settledRW = settled.as('mutable');
   const settledIn = settled.as('readonly');
 
+  const contacts = createContacts(root, settledIn);
   const bodies = root.createUniform(d.arrayOf(Body, 2));
   const hands = root.createUniform(d.arrayOf(Hand, HANDS));
   const ray = root.createUniform(Ray);
   const steps = root.createUniform(d.f32, 1);
+  /** How strongly the sleeper billows the whole duvet back over the bed, from 0 to 1. */
+  const billow = root.createUniform(d.f32, 0);
   const tick = root.createMutable(Tick);
   const picked = root.createMutable(Picked);
   const heldBuffer = root.createBuffer(Held).$usage('storage');
   const held = heldBuffer.as('mutable');
   const heldIn = heldBuffer.as('readonly');
 
-  /**
-   * The correction towards `other`, `flat` metres away along the fabric. Its rest length is the
-   * distance between the two in the stuffed duvet, whose layers bulge by half their loft in w.
-   */
-  const link = (at: d.v4f, other: d.v4f, flat: number, share: number) => {
-    'use gpu';
-    const way = other.xyz - at.xyz;
-    const far = std.max(std.length(way), 1e-6);
-    const rest = std.length(d.vec2f(flat, (other.w - at.w) * 0.5));
-    return way * ((share * (far - rest)) / far);
-  };
-
-  /** As `link`, for a constraint that only pulls. */
-  const tether = (at: d.v4f, other: d.v4f, flat: number, share: number) => {
-    'use gpu';
-    const way = other.xyz - at.xyz;
-    const far = std.max(std.length(way), 1e-6);
-    const rest = std.length(d.vec2f(flat, (other.w - at.w) * 0.5));
-    return way * ((share * std.max(far - rest, 0)) / far);
-  };
-
-  /** The correction along a brace through the filling to a neighbour of the particle opposite. */
-  const brace = (at: d.v4f, other: d.v4f) => {
-    'use gpu';
-    const way = other.xyz - at.xyz;
-    const far = std.max(std.length(way), 1e-6);
-    const rest = std.length(d.vec2f(SPACING, (other.w + at.w) * 0.5));
-    return way * ((FILLING.brace * (far - rest)) / far);
-  };
-
   const read = (i: number, j: number, layer: number) => {
     'use gpu';
     return d.vec4f(guessIn.$[d.u32(layer) * LAYER + d.u32(j) * ACROSS + d.u32(i)]);
-  };
-
-  const inside = (i: number, j: number) => {
-    'use gpu';
-    return i >= 0 && j >= 0 && i < ACROSS && j < ALONG;
   };
 
   /** The way up of a layer at a particle, as long as the fabric there is wide. */
@@ -261,7 +207,8 @@ export function createDuvet(root: TgpuRoot) {
     // A cushion pushed through itself is a mirror image its struts would keep, so ease it back.
     // Both ends take the sum of the layers' normals, so their moves cancel out.
     const over = normalAt(i, j, 0) + normalAt(i, j, 1);
-    const out = over * (std.select(d.f32(-1), d.f32(1), layer === 0) / std.max(std.length(over), 1e-9));
+    const out =
+      over * (std.select(d.f32(-1), d.f32(1), layer === 0) / std.max(std.length(over), 1e-9));
     if (std.dot(through, out) > 0 && p.w > INVERTS) {
       move += out * TURN;
     } else {
@@ -271,23 +218,6 @@ export function createDuvet(root: TgpuRoot) {
     solvedOut.$[gid.x] = d.vec4f(p.xyz + move, p.w);
   });
 
-  /** Moves `p` out of a contact and holds back its slip, where `carried` is how the surface moved. */
-  const resist = (
-    p: d.v3f,
-    before: d.v3f,
-    normal: d.v3f,
-    depth: number,
-    carried: d.v3f,
-    friction: number,
-  ) => {
-    'use gpu';
-    const out = p + normal * depth;
-    const slip = out - before - carried;
-    const along = slip - normal * std.dot(slip, normal);
-    const far = std.length(along);
-    return out - along * std.min(1, (friction * depth) / std.max(far, 1e-7));
-  };
-
   const finish = tgpu.computeFn({
     workgroupSize: [GROUP],
     in: { gid: d.builtin.globalInvocationId },
@@ -295,9 +225,22 @@ export function createDuvet(root: TgpuRoot) {
     'use gpu';
     if (gid.x >= PARTICLES) return;
     const at = rowOf(gid.x);
-    const before = d.vec3f(settledRW.$[gid.x].xyz);
+    // Leaving a surface of its own moves a particle and gives it little speed
+    const apart = contacts.push.$[gid.x] * ((1 - billow.$) / SUBSTEPS);
+    const before = settledRW.$[gid.x].xyz + apart * (1 - LEAVES);
     const loft = solvedIn.$[gid.x].w;
-    let p = d.vec3f(solvedIn.$[gid.x].xyz);
+    let p = solvedIn.$[gid.x].xyz + apart;
+
+    if (billow.$ > 0) {
+      // The far edge and the corners fly highest, and the layers go back to their own sides
+      const part = d.vec2f(at) / d.vec2f(ACROSS - 1, ALONG - 1);
+      const wing = (part.x - 0.5) * (part.x - 0.5) * part.y;
+      const side = std.select(d.f32(-0.5), d.f32(0.5), gid.x < LAYER);
+      const high = BILLOW.high + BILLOW.flies * (part.y * part.y * 0.6 + wing * 2.4);
+      const way = bedAt(at, high + loft * side) - p;
+      const far = std.max(std.length(way), 1e-6);
+      p += way * (billow.$ * std.min(BILLOW.gain, (BILLOW.fastest * DT) / far));
+    }
 
     // Each hand carries the fabric round the particle it holds towards its target
     for (const h of tgpu.unroll(std.range(HANDS))) {
@@ -339,8 +282,7 @@ export function createDuvet(root: TgpuRoot) {
       std.abs(high) - DISC.half - middle.w + DISC.rounding,
     );
     const rim = std.max(corner, d.vec2f());
-    const near =
-      std.length(rim) + std.min(std.max(corner.x, corner.y), 0) - DISC.rounding - SKIN;
+    const near = std.length(rim) + std.min(std.max(corner.x, corner.y), 0) - DISC.rounding - SKIN;
     if (near < 0) {
       let normal = axis * sign;
       if (corner.x > 0 && corner.y > 0) {
@@ -357,9 +299,7 @@ export function createDuvet(root: TgpuRoot) {
       const a = std.mix(was.a, will.a, share);
       const b = std.mix(was.b, will.b, share);
       const bone = b.xyz - a.xyz;
-      const t = std.saturate(
-        std.dot(p - a.xyz, bone) / std.max(std.dot(bone, bone), 1e-8),
-      );
+      const t = std.saturate(std.dot(p - a.xyz, bone) / std.max(std.dot(bone, bone), 1e-8));
       const spot = std.mix(a, b, t);
       const way = p - spot.xyz;
       const far = std.max(std.length(way), 1e-6);
@@ -404,12 +344,7 @@ export function createDuvet(root: TgpuRoot) {
     const at = rowOf(gid.x);
     const loft = loftAt(at);
     const side = std.select(d.f32(-0.5), d.f32(0.5), gid.x < LAYER);
-    const p = d.vec4f(
-      d.f32(at.x) * SPACING - WIDTH / 2,
-      FALL + loft * side,
-      HEM + d.f32(at.y) * SPACING,
-      loft,
-    );
+    const p = d.vec4f(bedAt(at, FALL + loft * side), loft);
     guessOut.$[gid.x] = d.vec4f(p);
     settledRW.$[gid.x] = d.vec4f(p);
   });
@@ -440,12 +375,17 @@ export function createDuvet(root: TgpuRoot) {
       std.atomicStore(picked.$.key, 0xffffffff);
       return;
     }
+    if (ray.$.flies === 1) {
+      held.$.at += ray.$.carry;
+      return;
+    }
     const slope = d.vec3f(DRAG_SLOPE);
     const fall = std.dot(ray.$.direction, slope);
     if (fall > -0.02) return;
     const far = std.dot(held.$.at - ray.$.origin, slope) / fall;
     if (far > 0 && far < 12) {
-      held.$.at = ray.$.origin + ray.$.direction * far;
+      const to = ray.$.origin + ray.$.direction * far;
+      held.$.at = d.vec3f(to.x, to.y, std.max(to.z, HEADBOARD));
     }
   });
 
@@ -465,6 +405,7 @@ export function createDuvet(root: TgpuRoot) {
     held: heldBuffer,
     heldAt: heldIn,
     hands,
+    billow,
     ray,
     bodies,
 
@@ -485,9 +426,12 @@ export function createDuvet(root: TgpuRoot) {
     step(pass: TgpuComputePass, count: number, settling = 0) {
       steps.write(count * SUBSTEPS);
       tick.write({ done: 0 });
-      for (let k = (count + settling) * SUBSTEPS; k > 0; k--) {
-        pipelines.solve.with(pass).dispatchWorkgroups(GROUPS);
-        pipelines.finish.with(pass).dispatchWorkgroups(GROUPS);
+      for (let k = count + settling; k > 0; k--) {
+        contacts.find(pass);
+        for (let part = 0; part < SUBSTEPS; part++) {
+          pipelines.solve.with(pass).dispatchWorkgroups(GROUPS);
+          pipelines.finish.with(pass).dispatchWorkgroups(GROUPS);
+        }
       }
     },
   };

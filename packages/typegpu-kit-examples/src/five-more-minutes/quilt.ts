@@ -5,7 +5,7 @@ import { perlin2d } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import type { Duvet } from './duvet.ts';
 import { ROWS_OF_PAGE, type Page } from './page.ts';
-import { ACROSS, ALONG, CELL, LAYER, LENGTH, PATCHES, SPACING, WIDTH } from './layout.ts';
+import { ACROSS, ALONG, CELL, LAYER, LENGTH, NAME, PATCHES, SPACING, WIDTH } from './layout.ts';
 
 /** Drawn vertices per particle along each side of the duvet. */
 const FINER = 2;
@@ -27,12 +27,16 @@ const HEMS = 2 * (COLS - 1) + 2 * (ROWS - 1);
 const PIPING_INDICES = HEMS * ROUND * 6;
 
 const paint = (r: number, g: number, b: number) => srgbToLinear(d.vec3f(r, g, b));
-const COTTON = paint(0.975, 0.93, 0.86);
+const COTTON = paint(0.93, 0.87, 0.785);
 const GINGHAM = paint(0.36, 0.53, 0.76);
 const THREAD = paint(0.8, 0.66, 0.52);
-const CORAL = paint(0.93, 0.29, 0.17);
-const BUTTER = paint(0.98, 0.76, 0.32);
+const CORAL = paint(0.88, 0.2, 0.12);
+const BUTTER = paint(0.96, 0.64, 0.16);
+const INDIGO = paint(0.15, 0.24, 0.5);
 const COCOA = paint(0.3, 0.16, 0.12);
+
+/** The page's share of height that the name of the morning takes. */
+const NAME_ROWS = ROWS_OF_PAGE.label[1] - ROWS_OF_PAGE.label[0];
 
 const Fabric = d.struct({
   position: d.vec4f,
@@ -58,10 +62,58 @@ const patchAt = (at: d.v2f, patch: d.v4f) => {
   const q = std.abs(at - patch.xy) - patch.zw + round;
   return std.length(std.max(q, d.vec2f())) + std.min(std.max(q.x, q.y), 0) - round;
 };
-const patchOf = (p: (typeof PATCHES)[keyof typeof PATCHES]) =>
-  d.vec4f(p.x, p.y, p.halfX, p.halfY);
+const patchOf = (p: (typeof PATCHES)[keyof typeof PATCHES]) => d.vec4f(p.x, p.y, p.halfX, p.halfY);
 const SNOOZE = patchOf(PATCHES.snooze);
 const STOP = patchOf(PATCHES.stop);
+
+/** Cubic B-spline weights at `t` past the second of four points. */
+const weights = (t: number) => {
+  'use gpu';
+  const s = 1 - t;
+  return (
+    d.vec4f(s * s * s, 3 * t * t * t - 6 * t * t + 4, 3 * s * s * s - 6 * s * s + 4, t * t * t) / 6
+  );
+};
+
+/** Height of the puckers the thread pulls into the fabric. */
+const puckers = (cloth: d.v2f) => {
+  'use gpu';
+  const cell = cloth / ROW;
+  const off = (0.5 - std.abs(std.fract(cell) - 0.5)) * ROW;
+  const wander = perlin2d.sample(cloth * 9) * 2.4;
+  const waves = std.sin((cloth.yx / PUCKER.apart) * (Math.PI * 2) + wander + cell.yx * 2.1);
+  const reach = std.smoothstep(d.vec2f(), d.vec2f(0.012), off) * std.exp(off * (-1 / PUCKER.run));
+  return std.dot(waves, reach) * PUCKER.high;
+};
+
+/** A woven thread pattern, faded where threads are finer than pixels. */
+const weave = (cloth: d.v2f) => {
+  'use gpu';
+  const at = cloth * 420;
+  const seen = std.saturate(1.4 - std.length(std.fwidth(at)) * 0.9);
+  const over = std.sin(at.x * Math.PI) * std.sin(at.y * Math.PI);
+  return over * seen;
+};
+
+/** Dashes of thread along a line `off` metres away, `along` metres down it. */
+const stitches = (off: number, along: number, soft: number) => {
+  'use gpu';
+  const dash = std.abs(std.fract(along / 0.021) - 0.5) * 0.021;
+  const ends = std.smoothstep(0.0075 + soft * 0.5, 0.0075 - soft * 0.5, dash);
+  return std.smoothstep(0.0022 + soft, 0.0022 - soft * 0.3, std.abs(off)) * ends;
+};
+
+/** The vertex of the hem `k` steps round it from the corner at the pillow, on the left. */
+const hemAt = (k: number) => {
+  'use gpu';
+  const at = k % HEMS;
+  if (at < COLS - 1) return d.vec2i(d.i32(at), 0);
+  if (at < COLS + ROWS - 2) return d.vec2i(COLS - 1, d.i32(at - (COLS - 1)));
+  if (at < 2 * COLS + ROWS - 3) {
+    return d.vec2i(d.i32(2 * COLS + ROWS - 3 - at), ROWS - 1);
+  }
+  return d.vec2i(0, d.i32(HEMS - at));
+};
 
 /** Draws the duvet's two layers and its piping, smoothed from the simulated particles. */
 export function createQuilt(root: TgpuRoot, duvet: Duvet, page: Page['ink']) {
@@ -75,36 +127,11 @@ export function createQuilt(root: TgpuRoot, duvet: Duvet, page: Page['ink']) {
   /** How far each patch is pressed in, from 0 to 1. */
   const pressed = root.createUniform(d.vec2f);
 
-  const point = (i: number, j: number, layer: number) => {
+  const particle = (i: number, j: number, layer: number) => {
     'use gpu';
     const x = d.u32(std.clamp(i, 0, ACROSS - 1));
     const y = d.u32(std.clamp(j, 0, ALONG - 1));
     return duvet.points.$[d.u32(layer) * LAYER + y * ACROSS + x].xyz;
-  };
-
-  /** Cubic B-spline weights at `t` past the second of four points. */
-  const weights = (t: number) => {
-    'use gpu';
-    const s = 1 - t;
-    return (
-      d.vec4f(
-        s * s * s,
-        3 * t * t * t - 6 * t * t + 4,
-        3 * s * s * s - 6 * s * s + 4,
-        t * t * t,
-      ) / 6
-    );
-  };
-
-  /** Height of the puckers the thread pulls into the fabric. */
-  const puckers = (cloth: d.v2f) => {
-    'use gpu';
-    const cell = cloth / ROW;
-    const off = (0.5 - std.abs(std.fract(cell) - 0.5)) * ROW;
-    const wander = perlin2d.sample(cloth * 9) * 2.4;
-    const waves = std.sin((cloth.yx / PUCKER.apart) * (Math.PI * 2) + wander + cell.yx * 2.1);
-    const reach = std.smoothstep(d.vec2f(), d.vec2f(0.012), off) * std.exp(off * (-1 / PUCKER.run));
-    return std.dot(waves, reach) * PUCKER.high;
   };
 
   const place = tgpu.computeFn({
@@ -124,12 +151,12 @@ export function createQuilt(root: TgpuRoot, duvet: Duvet, page: Page['ink']) {
     for (const y of tgpu.unroll(std.range(4))) {
       let line = d.vec3f();
       for (const x of tgpu.unroll(std.range(4))) {
-        line += point(base.x + x - 1, base.y + y - 1, layer) * wx[x];
+        line += particle(base.x + x - 1, base.y + y - 1, layer) * wx[x];
       }
       p += line * wy[y];
     }
-    const across = point(base.x + 1, base.y, layer) - point(base.x - 1, base.y, layer);
-    const down = point(base.x, base.y + 1, layer) - point(base.x, base.y - 1, layer);
+    const across = particle(base.x + 1, base.y, layer) - particle(base.x - 1, base.y, layer);
+    const down = particle(base.x, base.y + 1, layer) - particle(base.x, base.y - 1, layer);
     const normal = std.cross(down, across);
     const side = std.select(d.f32(-1), d.f32(1), layer === 0);
     const lift = puckers(d.vec2f(at) * FINE) * side;
@@ -142,7 +169,9 @@ export function createQuilt(root: TgpuRoot, duvet: Duvet, page: Page['ink']) {
   const spot = (x: number, y: number, layer: number) => {
     'use gpu';
     return spotsIn.$[
-      d.u32(layer) * SHEET + d.u32(std.clamp(y, 0, ROWS - 1)) * COLS + d.u32(std.clamp(x, 0, COLS - 1))
+      d.u32(layer) * SHEET +
+        d.u32(std.clamp(y, 0, ROWS - 1)) * COLS +
+        d.u32(std.clamp(x, 0, COLS - 1))
     ].xyz;
   };
 
@@ -186,23 +215,6 @@ export function createQuilt(root: TgpuRoot, duvet: Duvet, page: Page['ink']) {
     buffer.write(list.buffer);
   });
   const sheetIndices = indices.$usage('index');
-
-  /** A woven thread pattern, faded where threads are finer than pixels. */
-  const weave = (cloth: d.v2f) => {
-    'use gpu';
-    const at = cloth * 420;
-    const seen = std.saturate(1.4 - std.length(std.fwidth(at)) * 0.9);
-    const over = std.sin(at.x * Math.PI) * std.sin(at.y * Math.PI);
-    return over * seen;
-  };
-
-  /** Dashes of thread along a line `off` metres away, `along` metres down it. */
-  const stitches = (off: number, along: number, soft: number) => {
-    'use gpu';
-    const dash = std.abs(std.fract(along / 0.021) - 0.5) * 0.021;
-    const ends = std.smoothstep(0.0075 + soft * 0.5, 0.0075 - soft * 0.5, dash);
-    return std.smoothstep(0.0022 + soft, 0.0022 - soft * 0.3, std.abs(off)) * ends;
-  };
 
   const pixelOf = (vertex: d.Infer<typeof Fabric>) => {
     'use gpu';
@@ -262,6 +274,20 @@ export function createQuilt(root: TgpuRoot, duvet: Duvet, page: Page['ink']) {
       felt = std.mix(felt, ink * satin, inked * within);
       color = std.mix(color, felt, cover);
       sewn *= 1 - cover;
+      // The name of the morning, embroidered straight onto the cotton
+      const name = (cloth - d.vec2f(NAME.x, NAME.y)) / d.vec2f(NAME.width, NAME.height) + 0.5;
+      const row = d.vec2f(1 / NAME.width, NAME_ROWS / NAME.height);
+      const written = std.textureSampleGrad(
+        page.$,
+        smooth.$,
+        d.vec2f(name.x, ROWS_OF_PAGE.label[0] + name.y * NAME_ROWS),
+        slopeX * row,
+        slopeY * row,
+      ).x;
+      const inName = std.all(std.gt(name, d.vec2f())) && std.all(std.lt(name, d.vec2f(1)));
+      const floss = written * std.select(d.f32(0), d.f32(0.94), inName);
+      color = std.mix(color, INDIGO * satin, floss);
+      sewn *= 1 - floss;
       rough = std.mix(rough, 0.7, cover);
     }
     color = std.mix(color, THREAD, sewn * 0.75);
@@ -282,11 +308,8 @@ export function createQuilt(root: TgpuRoot, duvet: Duvet, page: Page['ink']) {
     const env = shading.settings();
     const sun = shading.towardsSun();
     const wrap = std.saturate(std.dot(normal, sun) * 0.5 + 0.5);
-    lit +=
-      color *
-      env.skyTop *
-      (graze * 0.35 * env.skyIntensity * open);
-    lit += color * env.sunColor * (env.sunIntensity * wrap * wrap * 0.09 * open);
+    lit += color * env.skyTop * (graze * 0.35 * env.skyIntensity * open);
+    lit += color * env.sunColor * (env.sunIntensity * wrap * wrap * 0.05 * open);
     return d.vec4f(lit, 1);
   };
 
@@ -312,17 +335,6 @@ export function createQuilt(root: TgpuRoot, duvet: Duvet, page: Page['ink']) {
     pixelOf,
   });
 
-  /** The vertex of the hem `k` steps round it from the corner at the pillow, on the left. */
-  const hemAt = (k: number) => {
-    'use gpu';
-    const at = k % HEMS;
-    if (at < COLS - 1) return d.vec2i(d.i32(at), 0);
-    if (at < COLS + ROWS - 2) return d.vec2i(COLS - 1, d.i32(at - (COLS - 1)));
-    if (at < 2 * COLS + ROWS - 3) {
-      return d.vec2i(d.i32(2 * COLS + ROWS - 3 - at), ROWS - 1);
-    }
-    return d.vec2i(0, d.i32(HEMS - at));
-  };
   const hemSpot = (k: number) => {
     'use gpu';
     const at = hemAt(k);

@@ -42,15 +42,29 @@ const ROUND = 12;
 const VERTICES = (RINGS - 1) * ROUND * 6;
 const FINGERS = 4;
 const HAIRS = 5;
-/** Per hand: an arm, a cuff, a palm, a thumb and the fingers. Then the legs and the hair. */
+/** Per hand: an arm, a cuff, a palm, a thumb and the fingers. Then the legs, the hair and the snores. */
 const PER_HAND = 4 + FINGERS;
-const COUNT = PER_HAND * 2 + 2 + HAIRS;
+const SNORES = 3;
+/** The three strokes of a Z, from and to: right and up, in its size. */
+const ZED = [
+  [-1, 1, 1, 1],
+  [1, 1, -1, -1],
+  [-1, -1, 1, -1],
+] as const;
+const COUNT = PER_HAND * 2 + 2 + HAIRS + SNORES * ZED.length;
 
 const paint = (r: number, g: number, b: number) => srgbToLinear(d.vec3f(r, g, b));
 const GLOVE = paint(0.99, 0.96, 0.9);
 const LIMB = paint(0.17, 0.13, 0.19);
 const HAIR = paint(0.36, 0.18, 0.11);
+const INK = paint(0.3, 0.37, 0.6);
 const CUFF = paint(0.93, 0.29, 0.17);
+
+type Dot = readonly [number, number, number];
+
+const mix = (from: number, to: number, t: number) => from + (to - from) * t;
+
+const dot = (p: Vec3): Dot => [p[0], p[1], p[2]];
 
 /** The sleeper's arms, gloves, legs and hair: tubes bent in the vertex shader. */
 export function createNoodles(root: TgpuRoot, quilt: Quilt) {
@@ -124,13 +138,18 @@ export function createNoodles(root: TgpuRoot, quilt: Quilt) {
         a = inHand(noodle.a.xyz, noodle.hand);
         b = inHand(noodle.b.xyz, noodle.hand);
       }
+      if (noodle.frame === 2) {
+        // A long reach arches over what lies between
+        const lift = d.vec3f(0, std.max(std.distance(a, e) - 0.55, 0) * 0.32, 0);
+        b += lift;
+        c += lift;
+      }
       // The first and last rings close the ends with half a sphere
       const start = std.saturate(1 - ring / CAP);
       const end = std.saturate((ring - (RINGS - 1 - CAP)) / CAP);
       const t = std.saturate((ring - CAP) / (RINGS - 1 - 2 * CAP));
       const s = 1 - t;
-      const middle =
-        a * (s * s * s) + b * (3 * s * s * t) + c * (3 * s * t * t) + e * (t * t * t);
+      const middle = a * (s * s * s) + b * (3 * s * s * t) + c * (3 * s * t * t) + e * (t * t * t);
       const along = std.normalize(
         (b - a) * (s * s) + (c - b) * (2 * s * t) + (e - c) * (t * t) + 1e-6,
       );
@@ -169,7 +188,6 @@ export function createNoodles(root: TgpuRoot, quilt: Quilt) {
     frame: 0,
     hand: 0,
   }));
-  type Dot = readonly [number, number, number];
   const put = (k: number, dots: readonly [Dot, Dot, Dot, Dot], from: number, to: number) => {
     const each = state[k];
     each.a = d.vec4f(...dots[0], from);
@@ -183,11 +201,9 @@ export function createNoodles(root: TgpuRoot, quilt: Quilt) {
       each.frame = k % PER_HAND === 0 ? 2 : 1;
       each.color = k % PER_HAND === 0 ? LIMB : k % PER_HAND === 1 ? CUFF : GLOVE;
     } else {
-      each.color = k < PER_HAND * 2 + 2 ? LIMB : HAIR;
+      each.color = k < PER_HAND * 2 + 2 ? LIMB : k < PER_HAND * 2 + 2 + HAIRS ? HAIR : INK;
     }
   }
-  const mix = (from: number, to: number, t: number) => from + (to - from) * t;
-  const dot = (p: Vec3): Dot => [p[0], p[1], p[2]];
 
   return {
     drawing,
@@ -199,7 +215,14 @@ export function createNoodles(root: TgpuRoot, quilt: Quilt) {
     },
 
     /** Bends the limbs between the sleeper's joints. `curls` closes each hand's fingers. */
-    update(sleeper: Sleeper, curls: readonly number[], seconds: number, slack: readonly number[]) {
+    update(
+      sleeper: Sleeper,
+      curls: readonly number[],
+      seconds: number,
+      slack: readonly number[],
+      slapping: number,
+      snores: number,
+    ) {
       const { shoulders, hips, knees, ankles, crown, up, right, out } = sleeper.joints;
       for (const k of [0, 1]) {
         const side = k === 0 ? -1 : 1;
@@ -207,16 +230,22 @@ export function createNoodles(root: TgpuRoot, quilt: Quilt) {
         const curl = curls[k];
         const shoulder = shoulders[k];
         const bow = 0.12 + slack[k] * 0.3;
+        // To slap Snooze the left arm comes out over the hem, not through the duvet
+        const over = k === 0 ? slapping : 0;
         put(
           first,
           [
-            dot(shoulder),
             [
-              shoulder[0] + side * (0.1 + bow),
-              shoulder[1] + 0.1 + slack[k] * 0.12,
-              shoulder[2] + 0.05,
+              mix(shoulder[0], side * 0.34, over),
+              mix(shoulder[1], 0.52, over),
+              mix(shoulder[2], -0.72, over),
             ],
-            [side * bow * 0.6, -0.02, -0.3],
+            [
+              mix(shoulder[0] + side * (0.1 + bow), side * 0.5, over),
+              mix(shoulder[1] + 0.1 + slack[k] * 0.12, 1.05, over),
+              mix(shoulder[2] + 0.05, -0.55, over),
+            ],
+            [side * bow * 0.6, mix(-0.02, 0.34, over), mix(-0.3, -0.34, over)],
             [0, -0.022, -0.1],
           ],
           0.034,
@@ -274,13 +303,13 @@ export function createNoodles(root: TgpuRoot, quilt: Quilt) {
         const hip = hips[k];
         const knee = knees[k];
         const ankle = ankles[k];
-        const over = (from: number, to: number) => knee[to] * 1.34 - (hip[to] + ankle[to]) * from;
+        const bend = (from: number, to: number) => knee[to] * 1.34 - (hip[to] + ankle[to]) * from;
         put(
           PER_HAND * 2 + k,
           [
             dot(hip),
-            [over(0.17, 0), over(0.17, 1), over(0.17, 2) - 0.1],
-            [over(0.17, 0), over(0.17, 1), over(0.17, 2) + 0.1],
+            [bend(0.17, 0), bend(0.17, 1), bend(0.17, 2) - 0.1],
+            [bend(0.17, 0), bend(0.17, 1), bend(0.17, 2) + 0.1],
             dot(ankle),
           ],
           0.042,
@@ -290,7 +319,7 @@ export function createNoodles(root: TgpuRoot, quilt: Quilt) {
       for (let h = 0; h < HAIRS; h++) {
         const lean = (h - (HAIRS - 1) / 2) / HAIRS;
         const wave = Math.sin(seconds * 1.7 + h * 1.9) * 0.012;
-        const long = 0.19 - Math.abs(lean) * 0.1 + ((h * 37) % 5) * 0.01;
+        const long = 0.27 - Math.abs(lean) * 0.12 + ((h * 37) % 5) * 0.01;
         const place = (side: number, high: number, near: number): Dot => [
           crown[0] + right[0] * side + up[0] * high + out[0] * near,
           crown[1] + right[1] * side + up[1] * high + out[1] * near,
@@ -302,11 +331,41 @@ export function createNoodles(root: TgpuRoot, quilt: Quilt) {
             place(lean * 0.05, 0, 0),
             place(lean * 0.16, long * 0.5, 0.05),
             place(lean * 0.5 + wave, long * 0.95, 0.09 + wave),
-            place(lean * 0.95 + wave * 2, long * (1.05 - Math.abs(lean) * 0.5), 0.02 + Math.abs(lean) * 0.12),
+            place(
+              lean * 0.95 + wave * 2,
+              long * (1.05 - Math.abs(lean) * 0.5),
+              0.02 + Math.abs(lean) * 0.12,
+            ),
           ],
-          0.027,
-          0.009,
+          0.032,
+          0.011,
         );
+      }
+      for (let k = 0; k < SNORES; k++) {
+        const rise = (seconds * 0.3 + k / SNORES) % 1;
+        const size = (0.045 + rise * 0.075) * Math.min(1, rise * 6) * snores;
+        const x = 0.5 + rise * 0.75 + Math.sin(rise * 9 + k) * 0.05;
+        const y = 0.6 + rise * 0.62;
+        const turn = Math.sin(rise * 7 + k) * 0.25;
+        const place = (wide: number, high: number): Dot => [
+          x + size * (wide * Math.cos(turn) - high * Math.sin(turn)),
+          y + size * (wide * Math.sin(turn) + high * Math.cos(turn)),
+          -0.75 + rise * 0.1,
+        ];
+        const thick = size * 0.27 * Math.min(1, (1 - rise) * 5);
+        for (const [j, [x0, y0, x1, y1]] of ZED.entries()) {
+          put(
+            COUNT - (SNORES - k) * ZED.length + j,
+            [0, 1 / 3, 2 / 3, 1].map((t) => place(mix(x0, x1, t), mix(y0, y1, t))) as [
+              Dot,
+              Dot,
+              Dot,
+              Dot,
+            ],
+            thick,
+            thick,
+          );
+        }
       }
       noodles.write(state);
     },

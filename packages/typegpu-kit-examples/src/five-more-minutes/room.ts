@@ -7,7 +7,7 @@ import { quat } from 'wgpu-matrix';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { BED, FLOOR, WALL } from './layout.ts';
 import { STROKE, type createNumerals } from './numerals.ts';
-import { ROWS_OF_PAGE, type Page } from './page.ts';
+import { addThings } from './things.ts';
 
 const paint = (r: number, g: number, b: number) => srgbToLinear(d.vec3f(r, g, b));
 const PLASTER = paint(0.97, 0.76, 0.66);
@@ -16,15 +16,13 @@ const SHEET = paint(0.82, 0.83, 0.93);
 const PILLOW = paint(0.97, 0.95, 0.94);
 const OAK = paint(0.72, 0.47, 0.29);
 const VELVET = paint(0.24, 0.43, 0.42);
-const BOARDS = paint(0.62, 0.4, 0.27);
+const BOARDS = paint(0.78, 0.56, 0.41);
 const RUG = paint(0.9, 0.78, 0.66);
 
 /** The clock on the wall: its middle in world x and y, and metres per digit height. */
-export const CLOCK = { x: 0, y: 1.17, size: 0.98 };
+export const CLOCK = { x: -0.09, y: 0.99, size: 1.04 };
 /** How far the numerals stand out from the wall. */
 const PLUMP = 0.13;
-/** The label under them: metres across and high, and its middle. */
-const LABEL = { x: 0, y: 1.84, width: 1.5, height: 0.24 };
 
 type Numerals = ReturnType<typeof createNumerals>;
 
@@ -43,15 +41,11 @@ export const throughWindow = (at: d.v3f) => {
   const pane = d.vec2f((WINDOW.halfZ * 2) / 3, WINDOW.halfY);
   const grid = d.vec2f(off.x + WINDOW.halfZ, off.y + WINDOW.halfY) / pane;
   const bars = std.abs(std.fract(grid + 0.5) - 0.5) * pane;
-  const clear = std.smoothstep(
-    WINDOW.bar - soft,
-    WINDOW.bar + soft,
-    std.min(bars.x, bars.y),
-  );
+  const clear = std.smoothstep(WINDOW.bar - soft, WINDOW.bar + soft, std.min(bars.x, bars.y));
   return std.smoothstep(-soft, soft, inside) * std.mix(0.18, 1, clear);
 };
 
-const Cloth = instances.define('Bedding', {
+export const Cloth = instances.define('Bedding', {
   host: { wrinkle: d.f32 },
   material: (pixel, base) => {
     'use gpu';
@@ -61,7 +55,7 @@ const Cloth = instances.define('Bedding', {
   },
 });
 
-const Wood = instances.define('Wood', {
+export const Wood = instances.define('Wood', {
   material: (pixel, base) => {
     'use gpu';
     const p = pixel.point.position;
@@ -92,8 +86,15 @@ const cushion = meshes.parametric(
   { cols: 72, rows: 40 },
 );
 
+/** Height of the stuffing at `distance` inside the numerals, from 0 to 1. */
+const plump = (distance: number) => {
+  'use gpu';
+  const deep = std.saturate(-distance / STROKE);
+  return std.sqrt(std.max(1 - (1 - deep) * (1 - deep), 0));
+};
+
 /** The bedroom: a bed, pillows, the floor, and a wall whose numerals tell the time. */
-export function createRoom(root: TgpuRoot, pool: MeshPool, numerals: Numerals, page: Page['ink']) {
+export function createRoom(root: TgpuRoot, pool: MeshPool, numerals: Numerals) {
   const box = pool.add(meshes.box({ width: 1, height: 1, depth: 1 }));
   const mattress = pool.add(
     meshes.roundedBox({
@@ -111,8 +112,8 @@ export function createRoom(root: TgpuRoot, pool: MeshPool, numerals: Numerals, p
   const post = pool.add(meshes.cylinder({ radius: 1, height: 1, radialSegments: 24 }));
   const disc = pool.add(meshes.cylinder({ radius: 1, height: 1, radialSegments: 72 }));
 
-  const cloth = instances.create(root, pool, { kind: Cloth, capacity: 16 });
-  const wood = instances.create(root, pool, { kind: Wood, capacity: 16 });
+  const cloth = instances.create(root, pool, { kind: Cloth, capacity: 32 });
+  const wood = instances.create(root, pool, { kind: Wood, capacity: 32 });
 
   const at = BED.middle;
   cloth.add(mattress, { position: at, color: SHEET, wrinkle: 1 });
@@ -148,14 +149,7 @@ export function createRoom(root: TgpuRoot, pool: MeshPool, numerals: Numerals, p
     }
   }
 
-  const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-
-  /** Height of the stuffing at `distance` inside the numerals, from 0 to 1. */
-  const plump = (distance: number) => {
-    'use gpu';
-    const deep = std.saturate(-distance / STROKE);
-    return std.sqrt(std.max(1 - (1 - deep) * (1 - deep), 0));
-  };
+  addThings(pool, { cloth, wood });
 
   const Plaster = d.struct({ position: d.vec4f, world: d.vec3f });
   const wall = passes.drawing({
@@ -196,35 +190,20 @@ export function createRoom(root: TgpuRoot, pool: MeshPool, numerals: Numerals, p
         const own = high * cover * (PLUMP / CLOCK.size);
         shade = std.min(shade, 1 - std.smoothstep(-0.02, 0.03, over - own));
       }
-      const plaster = perlin2d.sample(world.xy * 2.2) * 0.05 + perlin2d.sample(world.xy * 11) * 0.02;
+      const plaster =
+        perlin2d.sample(world.xy * 2.2) * 0.05 + perlin2d.sample(world.xy * 11) * 0.02;
       const tilt = perlin2d.sample(world.xy * 30 + 7) * 0.035;
       let normal = std.normalize(d.vec3f(tilt, tilt * 0.7, 1));
       let color = PLASTER * (1 + plaster);
       let occlusion = 1 - 0.55 * std.exp(-std.max(near, 0) * 16);
 
-      const label =
-        (world.xy - d.vec2f(LABEL.x, LABEL.y)) * d.vec2f(1 / LABEL.width, -1 / LABEL.height) + 0.5;
-      const within = std.all(std.gt(label, d.vec2f())) && std.all(std.lt(label, d.vec2f(1)));
-      const inked = std.textureSampleLevel(
-        page.$,
-        smooth.$,
-        d.vec2f(label.x, std.mix(ROWS_OF_PAGE.label[0], ROWS_OF_PAGE.label[1], label.y)),
-        0,
-      ).x;
-      color = std.mix(color, STUFFED, inked * std.select(d.f32(0), 0.92, within));
-
-      const bulge = std.normalize(
-        d.vec3f(slope * ((1 - deep) / std.max(high, 0.25)) * 1.15, 1),
-      );
+      const bulge = std.normalize(d.vec3f(slope * ((1 - deep) / std.max(high, 0.25)) * 1.15, 1));
       const crinkle = perlin2d.sample(p * 26) * 0.06 * (1 - deep);
       normal = std.normalize(std.mix(normal, bulge + d.vec3f(crinkle), cover));
       color = std.mix(color, STUFFED, cover);
       occlusion = std.mix(occlusion, 0.55 + 0.45 * high, cover);
 
-      const point = shading.pointAt(
-        d.vec3f(world.xy, world.z + high * cover * PLUMP),
-        normal,
-      );
+      const point = shading.pointAt(d.vec3f(world.xy, world.z + high * cover * PLUMP), normal);
       point.view = std.normalize(cameras.current.$.position - point.position);
       const material = shading.Material();
       material.color = d.vec3f(color);
@@ -239,5 +218,8 @@ export function createRoom(root: TgpuRoot, pool: MeshPool, numerals: Numerals, p
     },
   });
 
-  return { drawings: [cloth.renderer(), wood.renderer(), wall], casters: [cloth.renderer(), wood.renderer()] };
+  return {
+    drawings: [cloth.renderer(), wood.renderer(), wall],
+    casters: [cloth.renderer(), wood.renderer()],
+  };
 }
