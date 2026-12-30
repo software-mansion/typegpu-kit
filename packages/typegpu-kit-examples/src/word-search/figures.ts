@@ -300,7 +300,6 @@ export function createFigures(
   return {
     poses,
     cells,
-    cast,
     look,
 
     /** Casts the figures named, by slot, and works out what their cells ask for. */
