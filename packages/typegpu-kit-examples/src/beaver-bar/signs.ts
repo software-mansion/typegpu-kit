@@ -1,7 +1,7 @@
 // The dialog's words, printed on it, and the word on the Done button
 
 import { cameras, text, type Font } from '@typegpu/kit';
-import { d, type TgpuRoot } from 'typegpu';
+import { d, std, type TgpuRoot } from 'typegpu';
 import { DONE } from './models.ts';
 import { DIALOG, onWall } from './stage.ts';
 
@@ -33,11 +33,13 @@ export function createSigns(root: TgpuRoot, sans: Font) {
     const up = d.vec3f(0, tilt.$.x, tilt.$.y);
     const out = d.vec3f(0, -tilt.$.y, tilt.$.x);
     const hinge = d.vec3f(DONE.x, DONE.y, DONE.z);
+    // Printed on both faces: once it lies flat, the back is the one to read
+    const face = std.select(d.f32(1), d.f32(-1), tilt.$.x < 0.33);
     return cameras.toClip(
       hinge +
         position +
-        up * (DONE.tall + 0.035 + offset.y) +
-        out * (DONE.tall * 0.5 + 0.006) +
+        up * (DONE.tall + 0.055 - face * 0.02 + offset.y * face) +
+        out * (DONE.tall * 0.5 + 0.006) * face +
         d.vec3f(offset.x, 0, 0),
     );
   };
