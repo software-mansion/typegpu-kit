@@ -1,4 +1,4 @@
-// The sun over the scheduler's cities against almanac times, and the joke its calendar rests on
+// The sun over the scheduler's cities against almanac times, its calendar, and its loop under a hand
 
 import { d } from 'typegpu';
 import { describe, expect, it } from 'vitest';
@@ -93,5 +93,25 @@ describe('time-zones', () => {
       if (CAST.every((_, i) => show.mailed(i))) out += 1 / 60;
     }
     expect(out).toBeGreaterThan(3);
+  });
+
+  it('answers a tap that calls the letters back, louder each time, and calls no meeting', () => {
+    const show = createShow(
+      CAST.length,
+      { hour: 12, missing: 0 },
+      CAST.map(() => 18),
+    );
+    const run = (seconds: number) => {
+      for (let t = 0; t < seconds; t += 1 / 60) show.update(1 / 60, 1);
+    };
+    run(9);
+    expect(show.mailed(4)).toBe(true);
+    show.poke(4);
+    run(1.2);
+    expect(show).toMatchObject({ asked: 4, asking: true, again: false, times: 1 });
+    show.poke(4);
+    expect(show.times).toBe(2);
+    show.poke(5);
+    expect(show.times).toBe(1);
   });
 });

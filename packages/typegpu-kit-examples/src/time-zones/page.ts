@@ -25,7 +25,7 @@ const Row = d.struct({
   free: d.vec3u,
 });
 
-export const Page = d.struct({
+const Page = d.struct({
   /** Middles and half sizes in pixels. */
   bar: d.vec4f,
   button: d.vec4f,

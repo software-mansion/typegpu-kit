@@ -59,12 +59,12 @@ export const OF = {
 } as const;
 
 /** The head's radius, and where the lamp's bulb hangs. */
-export const HEAD = 0.54;
+const HEAD = 0.54;
 export const LAMP = d.vec3f(1.12, 0.86, -0.1);
 /** The keyboard's middle and half size. */
 export const KEYS = { middle: d.vec3f(0, 0.05, 0.42), half: d.vec3f(0.62, 0.045, 0.2) };
 /** The back and front edges of the desk. */
-export const DESK = { back: -0.62, front: 0.86 };
+const DESK = { back: -0.62, front: 0.86 };
 
 const nearer = (a: d.v2f, b: d.v2f) => {
   'use gpu';
@@ -193,8 +193,7 @@ const headOf = (p: d.v3f) => {
 
   const cap = who.$.leftElbow.w;
   if (cap > 0.02) {
-    // A nightcap that falls to one side
-    // It drops onto the head from above
+    // A nightcap that falls to one side, and drops onto the head from above
     const gone = (1 - cap) * 0.28;
     const c = p - d.vec3f(0, (1 - cap) * 0.7, 0);
     const band =

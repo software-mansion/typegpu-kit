@@ -272,6 +272,13 @@ export function doing(who: Colleague, local: number): Line {
 export const saying = (says: string, midnightSun: boolean): string =>
   (midnightSun ? MIDNIGHT_SUN[says] : undefined) ?? says;
 
+/** An answer to being asked `times` in a row, louder each time. */
+export function louder(answer: string, times: number): string {
+  if (times < 2) return answer;
+  if (times < 3) return answer[0]!.toUpperCase() + answer.slice(1);
+  return `${answer.replace(/[.?!]+$/, '').toUpperCase()}!`;
+}
+
 /** The middle of the longest time of a day when the most can join, and someone who can't. */
 export function bestOf(day: number): { hour: number; count: number; missing: number } {
   const slots = 96;

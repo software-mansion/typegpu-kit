@@ -191,5 +191,3 @@ export function createActing(root: Scope) {
     },
   };
 }
-
-export type { Act };

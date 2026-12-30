@@ -9,7 +9,7 @@ import { d, std, type TgpuBuffer, type TgpuUniform, type UniformFlag } from 'typ
 import { field, KEYS, LAMP, Look, OF, Pose, roomy, row, toHead, who } from './body.ts';
 import { dogFace, faceAt } from './paint.ts';
 import { landAt, Outdoors, outdoors } from './land.ts';
-import { DEGREE, falling, NO, PAPER, YES } from './palette.ts';
+import { DEGREE, falling, INK, NO, PAPER, YES } from './palette.ts';
 import type { Tables } from './tables.ts';
 
 export const COUNT = 9;
@@ -24,7 +24,7 @@ const DEGREES = 26;
 const DISC = { high: 0.055, low: 0.38 };
 const STEPS = 44;
 
-export const Pane = d.struct({
+const Pane = d.struct({
   /** The middle and half size in pixels, from the top left. */
   rect: d.vec4f,
   /** The sun's height and its bearing from the way the window faces, in degrees. */
@@ -48,6 +48,7 @@ export const Panes = d.arrayOf(Pane, COUNT);
 
 const yes = d.vec3f(...YES);
 const no = d.vec3f(...NO);
+const ink = d.vec3f(...INK);
 const paper = d.vec3f(...PAPER);
 
 export interface WindowOptions {
@@ -177,7 +178,10 @@ export function createWindows(root: Scope, options: WindowOptions) {
         exposure,
       });
     },
-    blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: {} },
+    blend: {
+      color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
+      alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
+    },
     pixelOf: (vertex) => {
       'use gpu';
       const pane = panes.$[vertex.row];
@@ -226,14 +230,14 @@ export function createWindows(root: Scope, options: WindowOptions) {
       // The sky, its sun and stars
       let color = d.vec3f();
       // Deeper as the sun gets low, so its disc stands out
-      const golden = falling(1, 14, pane.sun.x) * std.smoothstep(-5, 2, pane.sun.x);
+      const low = falling(1, 14, pane.sun.x);
+      const golden = low * std.smoothstep(-5, 2, pane.sun.x);
       const bright = vertex.exposure * (1 - 0.24 * golden);
       const night = falling(-5, 1.5, pane.sun.x);
       const glare = std.max(std.max(vertex.sun.x, vertex.sun.y), vertex.sun.z);
       const behind = std.cos(pane.sun.y * DEGREE);
       if (made < -0.5 && plate < 1) {
         color = tables.skyAt(std.max(up, 0.05), wrapped, pane.sun.x) * bright;
-        const low = falling(1, 14, pane.sun.x);
         // A low sun stands clear of the roofs once it is up, as posters have it
         const clear = 0.32 * low * std.smoothstep(-0.5, 3, pane.sun.x);
         const sunAt = d.vec2f(pane.sun.y / DEGREES, VIEW.horizon + pane.sun.x / DEGREES + clear);
@@ -372,19 +376,22 @@ export function createWindows(root: Scope, options: WindowOptions) {
           const z = (at - place) / size;
           const bars = std.max(std.abs(std.abs(z.y) - 0.8) - 0.2, std.abs(z.x) - 0.85);
           const slant = std.max(std.abs(z.x - z.y * 0.75) - 0.27, std.abs(z.y) - 0.9);
-          const ink = std.saturate(0.5 - (std.min(bars, slant) * size) / fine);
-          const alpha = ink * pane.asleep * std.smoothstep(0, 0.15, age) * falling(0.75, 1, age);
-          shown = std.mix(shown, d.vec3f(1), alpha * 0.95);
+          const shape = std.min(bars, slant) * size;
+          const letter = std.saturate(0.5 - shape / fine);
+          const alpha = pane.asleep * std.smoothstep(0, 0.15, age) * falling(0.75, 1, age);
+          // A dark rim, for skies as pale as they are
+          shown = std.mix(shown, ink, std.saturate(0.5 - (shape - 0.022) / fine) * alpha * 0.6);
+          shown = std.mix(shown, d.vec3f(1), letter * alpha);
         }
       }
 
       // The caption plate on the front of the desk
       shown = std.mix(
         shown,
-        std.mix(no, yes, std.smoothstep(0.38, 0.62, pane.joins)),
+        std.mix(no, yes, std.smoothstep(0.46, 0.54, pane.joins)),
         std.saturate(plate + 0.5),
       );
-      shown = std.mix(shown, paper, pane.dim * 0.38);
+      shown = std.mix(shown, paper, pane.dim * 0.24);
       const corner = std.min(pane.rect.w, pane.rect.z) * 0.12;
       const edge = sdRoundedBox2d(vertex.at, pane.rect.zw, corner);
       return (

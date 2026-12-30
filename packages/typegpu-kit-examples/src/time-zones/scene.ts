@@ -14,7 +14,7 @@ import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createSound } from './audio.ts';
 import { createActing, type Role } from './acting.ts';
-import { bestOf, CAST, clockFace, doing, joins, localHour, saying } from './cast.ts';
+import { bestOf, CAST, clockFace, doing, joins, localHour, louder, saying } from './cast.ts';
 import { createLabels } from './labels.ts';
 import { createPage, SLOTS } from './page.ts';
 import { DONE, INK, PAPER } from './palette.ts';
@@ -83,16 +83,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   /** Each city's hour UTC when the sun hangs low in its own window. */
   const golden = () =>
     CAST.map(({ faces, golden: aim }, i) => {
-      let best = 12;
+      let chosen = 12;
       let least = Infinity;
       for (let hour = 0; hour < 24; hour += 1 / 12) {
         const sun = sunOver(places[i]!, hour, sunny);
         const cost = Math.abs(sun.x - aim) + Math.max(0, Math.abs(turnTo(sun.y, faces)) - 50);
-        if (cost < least) [best, least] = [hour, cost];
+        if (cost < least) [chosen, least] = [hour, cost];
       }
-      return best;
+      return chosen;
     });
-  const show = createShow(COUNT, bestOf(values.day), golden());
+  let best = bestOf(values.day);
+  const show = createShow(COUNT, best, golden());
 
   /** The quarters of the day each colleague can join, as bits. */
   const freeOf = (i: number) => {
@@ -104,7 +105,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     return d.vec3u(bits[0]! >>> 0, bits[1]! >>> 0, bits[2]! >>> 0);
   };
   let open = CAST.map((_, i) => freeOf(i));
-  let best = bestOf(values.day);
 
   const roles: Role[] = CAST.map(() => ({ act: 'work', night: 0 }));
   /** Eased shares, from 0 to 1, of who joins, parties and sleeps. */
@@ -181,7 +181,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let hourWas = show.hour;
   const targetOf = (aim: Aim): readonly [x: number, y: number] => {
     const { bar, button: box } = stage;
-    if (aim === 'button') return [box.x + box.width * 0.72, box.y + box.height * 0.5];
+    if (aim === 'button') return [box.x + box.width * 0.88, box.y + box.height * 0.62];
     if (aim === 'playhead')
       return [bar.x + (bar.width * show.hour) / 24, bar.y + bar.height * 0.62];
     const { x, y, width, height, side, unit } = stage.panes[show.missing]!;
@@ -293,16 +293,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         joined[i]! += ((free ? 1 : 0) - joined[i]!) * soft;
         partying[i]! += ((act === 'party' ? 1 : 0) - partying[i]!) * soft;
         snoring[i]! += ((act === 'asleep' ? 1 : 0) - snoring[i]!) * soft;
+        const midnightSun = who.place[0] + season.declination > 90.5;
+        const caption = saying(mailed ? who.relieved[1] : says, midnightSun);
         return {
           time: clockFace(local),
-          says: saying(
-            mailed
-              ? who.relieved[1]
-              : act !== planned && planned === 'asleep'
-                ? `was ${says}`
-                : says,
-            who.place[0] + season.declination > 90.5,
-          ),
+          says: act !== planned && planned === 'asleep' && !mailed ? `was ${caption}` : caption,
           joins: joined[i]!,
           hour,
           sun: d.vec2f(sun.x, turnTo(sun.y, who.faces)),
@@ -318,10 +313,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const alone = show.asking && !show.again && show.apart === 0;
       fading += ((alone ? 1 : 0) - fading) * clock.ease(dt, 14);
       const asked = CAST[show.asked]!;
-      const answer = show.mailed(show.asked)
-        ? 'yes.'
-        : doing(asked, localHour(asked, show.hour, values.day))[3];
-      const { at, em, half, tail } = bubbleAt(answer);
+      const plan = doing(asked, localHour(asked, show.hour, values.day));
+      const answer = show.mailed(show.asked) ? 'yes.' : show.again ? 'no.' : plan[3];
+      const reply = louder(answer, show.times);
+      const { at, em, half, tail } = bubbleAt(reply);
       panes.write(
         stage.panes.map((pane, i) => ({
           rect: d.vec4f(
@@ -393,7 +388,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         head: hour / 24,
         pressed: show.pressed,
         sent: happy,
-        bubble: { says: answer, at, em: em * size },
+        bubble: { says: reply, at, em: em * size },
       });
 
       if (stale) {

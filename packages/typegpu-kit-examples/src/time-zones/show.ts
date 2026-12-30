@@ -5,15 +5,15 @@ import type { Act } from './cast.ts';
 
 /** Seconds into the idle loop when each thing happens. */
 const LOOP = {
-  start: 0.75,
-  swept: 5,
-  reach: 5.2,
-  tap: 5.8,
-  leave: 6.95,
-  press: 7.5,
-  send: 7.7,
-  back: 11.7,
-  end: 13,
+  start: 0.65,
+  swept: 4.1,
+  reach: 4.25,
+  tap: 4.8,
+  leave: 5.95,
+  press: 6.5,
+  send: 6.7,
+  back: 10.9,
+  end: 12.2,
 };
 /** Seconds after a touch until the idle loop goes on, and for which a letter sent by hand keeps. */
 const REST = 3.5;
@@ -49,8 +49,6 @@ export interface Best {
 /** What the loop's own pointer goes to. */
 export type Aim = 'playhead' | 'missing' | 'button';
 
-export type Show = ReturnType<typeof createShow>;
-
 /** Runs the hour for `count` colleagues, given the best one and the hour each would choose. */
 export function createShow(count: number, best: Best, own: readonly number[]) {
   let { hour } = best;
@@ -81,6 +79,8 @@ export function createShow(count: number, best: Best, own: readonly number[]) {
     sent = -1;
     again = 0;
     yes = 0;
+    // A hand that calls the letters back has not called a meeting
+    leaving = false;
     // A sweep may be past midnight, but the calendar under a hand never is
     wanted += wrap(hour) - hour;
     hour = wrap(hour);
@@ -94,7 +94,10 @@ export function createShow(count: number, best: Best, own: readonly number[]) {
     // The last letter takes its time
     return apart * 1.85 - (turn / count) * 0.5 - (i === best.missing ? 0.32 : 0);
   };
+  /** How often in a row the same colleague was asked by hand. */
+  let times = 1;
   const poke = (i: number, long: number) => {
+    times = 1;
     asked = i;
     pokes[i] = long;
   };
@@ -153,12 +156,16 @@ export function createShow(count: number, best: Best, own: readonly number[]) {
     },
     /** Makes it an email. */
     send() {
+      touch();
       sent = 0;
       rest = KEEP;
     },
     poke(i: number) {
-      poke(i, 1.5);
-      rest = Math.max(rest, REST);
+      const row = i === asked && rest > 0 ? times + 1 : 1;
+      touch();
+      // Those with a letter come back to their desk first
+      poke(i, apart > 0 ? 2.2 : 1.5);
+      times = row;
     },
     /** Plans another day. */
     plan(nextBest: Best, nextOwn: readonly number[]) {
@@ -193,6 +200,9 @@ export function createShow(count: number, best: Best, own: readonly number[]) {
     /** Who was asked last, and whether they still are. */
     get asked() {
       return asked;
+    },
+    get times() {
+      return times;
     },
     get asking() {
       return yes > 0 || (pokes[asked]! > 0 && wayOf(asked) <= 0);
@@ -251,6 +261,7 @@ export function createShow(count: number, best: Best, own: readonly number[]) {
       apart = between(apart + (letter ? step / PART.away : -step / PART.back));
       if (letter && missed && wayOf(best.missing) > LANDS) {
         asked = best.missing;
+        times = 1;
         yes = GLAD;
       }
     },

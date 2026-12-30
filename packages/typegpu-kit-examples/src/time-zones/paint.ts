@@ -59,7 +59,7 @@ export const dogFace = (point: d.v3f, fur: d.v3f, fine: number) => {
     return d.vec3f(fur);
   }
   const q = d.vec2f(std.abs(p.x), p.y);
-  // A pale blaze, and one brown eye patch
+  // A pale blaze and muzzle
   const pale = std.min(
     std.abs(p.x) - 0.09 - std.max(0, -p.y) * 0.5,
     std.length(p.xy + d.vec2f(0, 0.62)) - 0.3,
