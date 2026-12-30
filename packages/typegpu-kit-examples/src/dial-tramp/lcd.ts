@@ -1,6 +1,6 @@
 // The display's picture: rows of on and off pixels, a small font and the callers' faces
 
-export const LCD = { columns: 104, rows: 29 };
+export const LCD = { columns: 104, rows: 31 };
 const WORDS = 4;
 
 /** Columns of each character, five to one, with the top row in the lowest bit. */
@@ -108,19 +108,21 @@ export function createLcd(): Lcd {
 
   const faces: Record<Caller, (x: number, y: number, mouth: number, blink: boolean) => void> = {
     sheep(x, y, mouth, blink) {
-      // Wool, ears, then a bare face cut out of the wool
-      for (let k = 0; k < 11; k++) {
-        const angle = (k / 11) * Math.PI * 2;
-        disc(x + Math.cos(angle) * 11, y - 2 + Math.sin(angle) * 9, 4.6, 4.6);
-      }
-      disc(x - 13, y + 1, 4, 2.2);
-      disc(x + 13, y + 1, 4, 2.2);
-      disc(x, y + 1, 9.5, 11.5, false);
-      disc(x, y - 9, 5, 3.4);
-      eyes(x, y - 1, 4, 1.6, blink);
-      dot(x - 1, y + 5);
-      dot(x + 1, y + 5);
-      disc(x, y + 8.4, 2 + mouth * 1.6, 0.6 + mouth * 2.6);
+      // A cloud of wool in outline, with a dark face in its middle between two ears
+      const wool = (grow: number, on: boolean) => {
+        for (let k = 0; k < 9; k++) {
+          const angle = ((k + 0.25) / 9) * Math.PI * 2;
+          disc(x + Math.cos(angle) * 11, y + Math.sin(angle) * 8.6, 4.4 + grow, 4.4 + grow, on);
+        }
+      };
+      wool(1, true);
+      wool(0, false);
+      disc(x, y, 10, 8, false);
+      for (const side of [-1, 1]) disc(x + side * 8.4, y - 2, 3.6, 1.7);
+      disc(x, y - 1, 5.4, 5);
+      disc(x, y + 4, 4.2, 5 + mouth);
+      eyes(x, y - 2, 3, 1.4, blink, false);
+      disc(x, y + 5, 1.4 + mouth, 0.4 + mouth * 2, false);
     },
     ghost(x, y, mouth, blink) {
       disc(x, y - 3, 11, 12);

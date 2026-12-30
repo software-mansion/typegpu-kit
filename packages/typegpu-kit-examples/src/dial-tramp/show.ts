@@ -84,11 +84,13 @@ export function createShow(flock: Flock, dial: Dial) {
       for (let ball = 0; ball < 13; ball++) flock.gaze(ball);
       flock.hold(HERO);
     },
-    update(dt: number, layout: Layout) {
+    update(dt: number, layout: Layout, viewer: Point) {
       const before = time;
       time += dt;
       const { keys, display } = layout;
       if (passed(THROW, before)) flock.hold(HERO);
+      if (time > THROW && time < 1.7) flock.gaze(HERO, viewer);
+      else if (passed(1.7, before)) flock.gaze(HERO);
       if (passed(LANDINGS[6] + 0.35, before)) {
         flock.gaze(HERO, [display.x + 3, display.y, display.z]);
       }
@@ -129,8 +131,17 @@ export function createShow(flock: Flock, dial: Dial) {
     /** Where the camera stands, between `close` on the waiting ball and `whole` for the rest. */
     shot(layout: Layout, whole: Shot): Shot {
       const [x, , z] = wait(layout);
-      const near = 1 - smooth(THROW + 0.12, 1.95, time) + smooth(RETURN - 0.15, LOOP - 0.15, time);
-      const close: Shot = { target: [x, -0.25, z], distance: 6.6, pitch: 1.12, yaw: 0.0 };
+      const near = 1 - smooth(1.5, 2.2, time) + smooth(RETURN - 0.15, LOOP - 0.15, time);
+      // The first throw comes straight at the lens, which rises with the ball and lets it go
+      const air = Math.max(time - THROW - 0.1, 0);
+      const lift = Math.max(air * (LANDINGS[0] - THROW - 0.1 - air), 0) * 19;
+      const over = smooth(THROW - 0.3, THROW + 0.25, time) * (1 - smooth(LANDINGS[0], 3, time));
+      const close: Shot = {
+        target: [x, -0.25 + lift * 0.62 * (time < 3 ? 1 : 0), z],
+        distance: 6.4,
+        pitch: mix(1.12, 1.42, over),
+        yaw: 0,
+      };
       // It drifts, so a still picture never stands still
       const drift = Math.sin(((time / LOOP) * 2 - 0.3) * Math.PI) * 0.09;
       const push = smooth(LANDINGS[6], LANDINGS[6] + 1.6, time) * (1 - smooth(7.7, 8.4, time));

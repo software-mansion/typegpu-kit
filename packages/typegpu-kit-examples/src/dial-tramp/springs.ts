@@ -63,7 +63,8 @@ export function createSprings(root: TgpuRoot, { cloth, state }: { cloth: Cloth; 
       'use gpu';
       const steel = materials.metal(PAINT.steel, 0.28);
       const point = shading.pointAt(vertex.world, vertex.normal);
-      return d.vec4f(shading.shade(steel, point), 1);
+      // Sparks this small would only show as the lens's pattern of samples
+      return d.vec4f(std.min(shading.shade(steel, point), d.vec3f(1.6)), 1);
     },
     draw(pass) {
       pass.drawIndexed(corners.length, SPRINGS * KEYS);

@@ -54,15 +54,15 @@ export function createDial(sounds: Sounds) {
       // Signal bars
       for (let k = 0; k < 4; k++) lcd.box(LCD.columns - 14 + k * 4, 5 - k * 2, 2, 2 + k * 2);
       const shown = number.length > 3 ? `${number.slice(0, 3)}-${number.slice(3)}` : number;
-      const end = lcd.write(shown, 4, fresh < 0.06 ? 6 : 8, 2, 3);
+      const end = lcd.write(shown, 4, fresh < 0.06 ? 9 : 10, 2, 3);
       const blink = time % 0.8 < 0.45 && number.length < ROOM;
-      if (blink) lcd.box(number === '' ? 4 : end + 3, 8, 2, 21);
+      if (blink) lcd.box(number === '' ? 4 : end + 3, 10, 2, 21);
       return;
     }
     if (call < CALLING.answer) {
       const dots = '.'.repeat(1 + (Math.floor(call * 4) % 3));
       lcd.write(`CALLING${dots}`, 0, 0);
-      lcd.write(`${number.slice(0, 3)}-${number.slice(3)}`, 4, 8, 2, 3);
+      lcd.write(`${number.slice(0, 3)}-${number.slice(3)}`, 4, 10, 2, 3);
       return;
     }
     if (call > CALLING.end) {
@@ -73,8 +73,8 @@ export function createDial(sounds: Sounds) {
     const loud = call > CALLING.loud;
     lcd.write(name, 0, 0);
     const shake = loud && mouth > 0.4 ? Math.round(Math.sin(time * 70)) : 0;
-    lcd.write(loud ? then : first, 2 + shake, 8, 2, 3);
-    lcd.face(who, 87 + shake, 15, mouth, time % 2.3 < 0.12);
+    lcd.write(loud ? then : first, 2 + shake, 10, 2, 3);
+    lcd.face(who, 86 + shake, 14, mouth, time % 2.3 < 0.12);
   };
 
   return {

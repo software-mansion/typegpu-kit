@@ -26,7 +26,7 @@ const SUN = [-0.55, 1, 0.42] as const;
 /** The vertical field of view: a long lens, as for a small thing close by. */
 export const FOV = 0.5;
 /** The share of the picture's height that a point far out of focus blurs across. */
-const LENS = { aperture: 0.32, limit: 0.014 };
+const LENS = { aperture: 0.3, limit: 0.012 };
 
 /** Softboxes over a warm room, for gloss to reflect: where each hangs, its size and its light. */
 const BOXES = [
@@ -76,7 +76,7 @@ const tableUnder = (occlusion: ao.Ao) => passes.drawing({
     const sun = shading.sunShare(point);
     const open = occlusion.at(vertex.world);
     const shade = std.mix(d.vec3f(0.6, 0.4, 0.42), d.vec3f(1), sun * 0.85 + 0.15);
-    return d.vec4f(PAINT.backdrop * shade * std.mix(0.55, 1, open), 1);
+    return d.vec4f(PAINT.backdrop * shade * (std.mix(0.55, 1, open) * 1.12), 1);
   },
   draw(pass) {
     pass.draw(6);
@@ -133,6 +133,7 @@ export function createStage(root: Scope, surface: Surface) {
     camera: view,
     source: screen.hdr,
     depth: early.depth,
+    rings: 3,
     settings: LENS,
   });
   const glow = bloom.create(root, { source: lens, settings: { threshold: 1.1 } });
@@ -141,7 +142,12 @@ export function createStage(root: Scope, surface: Surface) {
     source: lens,
     glow,
     tone: tone.neutral,
-    settings: { exposure: 1, vignette: 0.16, glowIntensity: 0.05 },
+    grade: (colour) => {
+      'use gpu';
+      const grey = std.dot(colour, d.vec3f(0.2126, 0.7152, 0.0722));
+      return std.saturate(std.mix(d.vec3f(grey), colour, 1.16));
+    },
+    settings: { exposure: 1.08, vignette: 0.14, glowIntensity: 0.05 },
   });
   let lit = false;
 
@@ -161,9 +167,9 @@ export function createStage(root: Scope, surface: Surface) {
       scene.add(table);
       prepass.add(table);
     },
-    /** Sets the distance in focus. */
-    focus(distance: number) {
-      lens.settings.patch({ focus: distance });
+    /** Sets the distance in focus, and how much of the full aperture is open, from 0 to 1. */
+    focus(distance: number, open: number) {
+      lens.settings.patch({ focus: distance, aperture: LENS.aperture * open });
     },
     record(frame: Frame) {
       if (!lit) sky.bake(frame, around);

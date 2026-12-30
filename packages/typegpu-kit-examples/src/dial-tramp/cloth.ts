@@ -153,8 +153,8 @@ export function createCloth(root: TgpuRoot, state: State) {
     const own = index % NODES;
     const first = d.i32(index - own);
     const cell = d.vec2i(d.i32(own % SIDE), d.i32(std.intdiv(own, SIDE)));
-    const across = place(first, cell + d.vec2i(1, 0)) - place(first, cell - d.vec2i(1, 0));
-    const down = place(first, cell + d.vec2i(0, 1)) - place(first, cell - d.vec2i(0, 1));
+    const across = place(first, cell + d.vec2i(2, 0)) - place(first, cell - d.vec2i(2, 0));
+    const down = place(first, cell + d.vec2i(0, 2)) - place(first, cell - d.vec2i(0, 2));
     const node = nodes.$[index];
     const old = skin.$[index];
     skin.$[index] = Skin({

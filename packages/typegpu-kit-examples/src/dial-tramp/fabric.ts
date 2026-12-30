@@ -11,8 +11,8 @@ import { BALLS, NODES, SIDE, type State } from './state.ts';
 /** Knit ribs across a radius of fabric. */
 const RIBS = 30;
 /** Heights of the printed digit and letters, and their strokes' radius, in the fabric's radii. */
-const DIGIT = { height: 0.84, y: -0.13, pen: 0.095 };
-const LETTER = { height: 0.17, y: 0.55, pen: 0.1 };
+const DIGIT = { height: 0.78, y: -0.17, pen: 0.1 };
+const LETTER = { height: 0.165, y: 0.58, pen: 0.1 };
 /** The most letters under a digit. */
 const LONGEST = 4;
 
@@ -160,14 +160,14 @@ export function createFabric(
       colour = std.mix(colour, PAINT.ink, seam);
 
       const open = shaded(vertex.key, vertex.world, normal);
-      const cloth = materials.glossy(colour, 0.5);
+      const cloth = materials.glossy(colour * 0.74, 0.62);
       cloth.occlusion = open;
       cloth.emission = base * (state.places.$[vertex.key].pulse.y * 0.5 * (1 - hem * 0.7));
       const point = shading.pointAt(vertex.world, normal);
       const lit = shading.shade(cloth, point);
       // Satin: light caught along the edge of every fold
       const rim = std.pow(1 - std.saturate(std.dot(normal, eye)), 3);
-      const sheen = (colour * 0.8 + 0.08) * (rim * 0.5 * open);
+      const sheen = (colour * 0.8 + 0.05) * (rim * 0.4 * open);
       return d.vec4f(lit + sheen, 1);
     },
     interpolate: { key: 'flat' },

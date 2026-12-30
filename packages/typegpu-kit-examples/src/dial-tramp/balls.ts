@@ -52,9 +52,8 @@ export function createBalls(root: TgpuRoot, state: State) {
     ball.$.velocity = d.vec3f(way.x, way.y + 0.5 * g * seconds * seconds, way.z) / seconds;
     const level = d.vec3f(way.z, 0, -way.x);
     const flat = std.length(level);
-    if (seconds > 0.45) {
-      const axis = std.select(d.vec3f(-1, 0, 0), level / std.max(flat, 1e-4), flat > 0.4);
-      ball.$.flip = d.vec4f(axis, seconds);
+    if (seconds > 0.45 && flat > 0.4) {
+      ball.$.flip = d.vec4f(level / flat, seconds);
     } else {
       ball.$.flip = d.vec4f(1, 0, 0, 0);
     }
@@ -306,7 +305,8 @@ export function createBalls(root: TgpuRoot, state: State) {
         look = d.vec3f(places.$[ball.goal].at.xyz);
       }
       ball.gaze += (look - ball.gaze) * (1 - std.exp(-STEP * 14));
-      const wide = 1 + std.saturate(-ball.position.y - 0.1) * 0.55;
+      const flown = std.select(d.f32(0), 0.5, ball.riding === 0 && order.gaze.w > 0.5);
+      const wide = 1 + std.max(std.saturate(-ball.position.y - 0.1) * 0.55, flown);
       ball.wide += (wide - ball.wide) * (1 - std.exp(-STEP * 18));
 
       for (let key = 0; key < KEYS; key++) {

@@ -27,7 +27,7 @@ const PATIENCE = 8;
 const MOON = 0.22;
 /** World units the whole toy needs across and up the picture, and how the camera looks at it. */
 const FRAMING = {
-  wide: { across: 15.4, up: 12.3, pitch: 0.88, yaw: 0, ahead: -0.95 },
+  wide: { across: 15.4, up: 13.3, pitch: 0.9, yaw: 0, ahead: -1.05 },
   tall: { across: 9.2, up: 16.6, pitch: 1.0, yaw: 0, ahead: -0.55 },
 } as const;
 
@@ -211,7 +211,7 @@ export async function createScene(root: Scope, surface: Surface) {
           show.begin(now, ticks, true);
         }
       } else {
-        show.update(dt, now);
+        show.update(dt, now, spot);
       }
       throwing();
 
@@ -238,7 +238,9 @@ export async function createScene(root: Scope, surface: Surface) {
       faces.now.write(time);
       faces.eye.write(d.vec4f(...spot, 1));
       const target = view.pose.target;
-      stage.focus(Math.hypot(spot[0] - target[0], spot[1] - target[1], spot[2] - target[2]));
+      const away = Math.hypot(spot[0] - target[0], spot[1] - target[1], spot[2] - target[2]);
+      // Close by, a shallow focus; with the whole toy in view, all of it sharp
+      stage.focus(away, Math.min((7 / away) ** 2, 1));
       display.show(dial.bits);
 
       const pass = frame.encoder.beginComputePass();

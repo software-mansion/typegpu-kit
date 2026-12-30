@@ -129,7 +129,8 @@ export function createFaces(root: TgpuRoot, state: State) {
         flattened(facing + frame.ahead * hit.normal.z, -ball.squash * 0.8),
       );
       const blur = std.max(std.length(std.fwidth(vertex.local)), 1e-4);
-      let colour = d.vec3f(bodies.$[vertex.ball].xyz);
+      const body = bodies.$[vertex.ball].xyz;
+      let colour = d.vec3f(body);
       let rough = d.f32(0.16);
       let open = d.f32(1);
 
@@ -155,16 +156,19 @@ export function createFaces(root: TgpuRoot, state: State) {
         const lid = std.mix(std.mix(0.62, 1.4, std.saturate((ball.wide - 1) * 3)), -1.1, blink);
         const covered = std.smoothstep(lid - soft, lid + soft, hit.normal.y + hit.normal.z * 0.12);
         const inner = std.mix(d.vec3f(0.95), d.vec3f(0.012, 0.012, 0.02), pupil);
-        colour = std.mix(inner, colour * 0.92, covered);
+        // The seam where the eyeball leaves the ball is soft and a little dark
+        const seam = std.smoothstep(0, blur * 1.5 + 0.01, hit.far - 1);
+        colour = std.mix(body * 0.8, std.mix(inner, body * 0.92, covered), seam);
         rough = std.mix(0.05, 0.16, covered);
-        open = std.smoothstep(0, 0.25, hit.far - 1) * 0.35 + 0.65;
+        open = std.smoothstep(0, 0.2, hit.far - 1) * 0.4 + 0.6;
       }
 
       const vinyl = materials.glossy(colour, rough);
       // Down in the fabric, less of the room reaches it
       const sunk = std.saturate((-vertex.world.y + 0.1) * 0.9) * std.saturate(0.6 - normal.y);
       vinyl.occlusion = open * (1 - sunk * 0.6);
-      return d.vec4f(shading.shade(vinyl, shading.pointAt(vertex.world, normal)), 1);
+      const lit = shading.shade(vinyl, shading.pointAt(vertex.world, normal));
+      return d.vec4f(std.min(lit, d.vec3f(2)), 1);
     },
     interpolate: { ball: 'flat' },
     draw(pass) {
