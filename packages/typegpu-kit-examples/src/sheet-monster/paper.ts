@@ -1,6 +1,7 @@
 import { pipelines, type Inject } from '@typegpu/kit';
 import { sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, tgpu, type TgpuRenderCommands, type TgpuRoot, type TgpuUniform } from 'typegpu';
+import type { Creature } from './creature.ts';
 import {
   EDGES,
   FORMULA,
@@ -56,11 +57,12 @@ export function createPaper(
     page: TgpuUniform<typeof Page>;
     membrane: Membrane;
     picture: Picture;
+    creature: Creature;
     fills: Inject;
     format: GPUTextureFormat;
   },
 ) {
-  const { page, membrane, picture, fills, format } = options;
+  const { page, membrane, picture, creature, fills, format } = options;
   const look = root.createUniform(Look);
   /** Whether a column begins at each slot across. */
   const edges = root.createReadonly(d.arrayOf(d.u32, EDGES));
@@ -120,9 +122,11 @@ export function createPaper(
       (p - d.vec2f(LEFT, TOP)) / (d.vec2f(page.$.slots) * d.vec2f(PITCH, ROW));
     const part = std.textureSampleLevel(picture.$, smooth.$, uv, 0);
     if (inside && part.z > 0.01) {
-      const eye = std.saturate(1 - std.abs(part.w / part.z - 1) * 2);
-      const fill = std.mix(AMBER, INK, std.smoothstep(0.4, 0.6, part.x));
-      color = std.mix(color, fill, std.smoothstep(0.2, 0.7, eye) * part.z);
+      const around = std.textureGather(3, picture.$, smooth.$, uv);
+      if (std.any(std.gt(around, d.vec4f(0.5)))) {
+        const eyes = creature.eyesAt(p, soft);
+        color = color * (1 - eyes.x - eyes.y) + AMBER * eyes.x + INK * eyes.y;
+      }
       color = std.mix(color, d.vec3f(1 - part.x), page.$.source);
     }
 

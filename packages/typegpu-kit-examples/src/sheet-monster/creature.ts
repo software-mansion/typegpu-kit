@@ -149,7 +149,7 @@ export function createCreature(root: TgpuRoot, page: TgpuUniform<typeof Page>) {
   const faceAt = (q: d.v3f, ink: number) => {
     'use gpu';
     const m = d.vec3f(q.xy, std.abs(q.z));
-    let shade = ink;
+    let shade = d.f32(ink);
     let part = d.f32(FUR);
     if (q.x > 0.1) {
       // Eyes: almonds of light with a pupil, under lids
@@ -157,8 +157,9 @@ export function createCreature(root: TgpuRoot, page: TgpuUniform<typeof Page>) {
       const e = turned((m.zy - EYE_AT.zy) / EYE_SIZE, -0.16);
       const lid = std.max(cat.$.eyes, 0.02);
       const almond = std.length(d.vec2f(e.x, e.y / lid)) - 1;
-      const rim = std.length(d.vec2f(e.x, e.y / (lid + 0.22)) / 1.24) - 1;
+      const rim = std.length(d.vec2f(e.x, e.y / (lid + 0.1)) / 1.11) - 1;
       if (rim < 0) {
+        part = EYE;
         shade = 1;
       }
       if (almond < 0) {
@@ -212,6 +213,45 @@ export function createCreature(root: TgpuRoot, page: TgpuUniform<typeof Page>) {
     let near = limb(m, from, d.vec3f(0.62, -0.08, 1.5), 0.02, 0.012);
     near = std.min(near, limb(m, from, d.vec3f(0.62, -0.34, 1.55), 0.02, 0.012));
     return near;
+  };
+
+  /**
+   * The eyes at a point of the sheet, as sharp as the page: their light, their ink and how much of
+   * the point they cover. `soft` is the size of a pixel in points.
+   */
+  const eyesAt = (point: d.v2f, soft: d.v2f) => {
+    'use gpu';
+    let light = d.f32(0);
+    let dark = d.f32(0);
+    for (const k of tgpu.unroll(std.range(4))) {
+      const off = d.vec2f(k % 2 === 0 ? -0.125 : 0.375, k < 2 ? -0.375 : 0.125);
+      const at = point + d.vec2f(off.x, k % 3 === 0 ? off.y : -off.y) * soft;
+      const plane = ((at - cat.$.root) / cat.$.scale) * d.vec2f(1, -1);
+      const start = d.vec3f(plane.x, 0, 0) + UP * plane.y;
+      const q = inHead(start + VIEW * std.dot(cat.$.headAt.xyz, VIEW));
+      const way = d.vec3f(
+        std.dot(cat.$.forward.xyz, VIEW),
+        std.dot(cat.$.up.xyz, VIEW),
+        std.dot(cat.$.right.xyz, VIEW),
+      );
+      let t = d.f32(1.3);
+      let near = d.f32(1);
+      for (let i = d.u32(0); i < 18; i++) {
+        near = headAt(q + way * t);
+        if (near < 0.008 || t < -0.5) {
+          break;
+        }
+        t -= near * 0.95;
+      }
+      if (near < 0.05) {
+        const face = faceAt(q + way * t, d.f32(0));
+        if (face.y === EYE) {
+          light += (1 - face.x) / 4;
+          dark += face.x / 4;
+        }
+      }
+    }
+    return d.vec2f(light, dark) * cat.$.glow;
   };
 
   const place = tgpu.vertexFn({
@@ -373,9 +413,11 @@ export function createCreature(root: TgpuRoot, page: TgpuUniform<typeof Page>) {
         glow: shown.glow,
       });
     },
-    onPage,
+    eyesAt,
     draw(pass: TgpuRenderCommands) {
       pipeline.with(pass).draw(4);
     },
   };
 }
+
+export type Creature = ReturnType<typeof createCreature>;

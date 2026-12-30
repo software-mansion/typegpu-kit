@@ -23,7 +23,7 @@ const FULL = 0.7;
 const EDGES = 2.6;
 const CONTRAST = 1.45;
 /** What a sign costs over a digit, so that signs only stand where their shape is needed. */
-const SIGN = 0.05;
+const SIGN = { flat: 0.9, edge: 0.035 };
 /** How much each slot prefers some characters over others that fit as well. */
 const WHIM = { flat: 1.3, edge: 0.05 };
 /** What a slot saves by keeping the character it has. */
@@ -153,10 +153,12 @@ export function createMatcher(
           const region =
             std.intdiv(y * REGIONS.y, TEXELS.y) * REGIONS.x +
             std.intdiv(x * REGIONS.x, TEXELS.x);
-          ink[region] += texel.x;
+          // The sheet fills the eyes in itself, under faint figures
+          const eye = texel.w > 0.5 && texel.w < 1.5;
+          ink[region] += std.select(texel.x, texel.z * 0.14, eye);
           cover += d.vec4f(
             texel.z,
-            std.select(0, 1, texel.w > 0.5 && texel.w < 1.5),
+            std.select(0, 1, eye),
             std.select(0, 1, texel.w > 1.5),
             texel.y,
           );
@@ -199,7 +201,7 @@ export function createMatcher(
       const mark = Mark(drawn.$[slot]);
       mark.fresh *= std.exp(-page.$.gap * 11);
       if (cover.x < TAKEN) {
-        mark.color.w *= 1 - quick;
+        mark.color.w *= std.exp(-page.$.gap * 30);
         if (mark.color.w < 0.01) {
           mark.color.w = 0;
           shown.$[slot] = 0;
@@ -249,14 +251,16 @@ export function createMatcher(
         const off = ask[k] - mean * FULL;
         spread += std.dot(off, off);
       }
-      const free = std.mix(WHIM.flat, WHIM.edge, std.saturate(spread * 2.2));
+      const edgy = std.saturate(spread * 2.2);
+      const free = std.mix(WHIM.flat, WHIM.edge, edgy);
+      const sign = std.mix(SIGN.flat, SIGN.edge, edgy);
 
       const before = shown.$[slot];
       randf.seed2(d.vec2f(gid.xy) + 0.5);
       let best = d.u32(0);
       let least = d.f32(1e9);
       for (let which = d.u32(0); which < glyphs.length; which++) {
-        const whim = randf.sample() * free + std.select(d.f32(0), d.f32(SIGN), which >= digits);
+        const whim = randf.sample() * free + std.select(d.f32(0), sign, which >= digits);
         for (let level = d.u32(0); level < LEVELS.length; level++) {
           const candidate = which * LEVELS.length + level;
           let cost = whim;
