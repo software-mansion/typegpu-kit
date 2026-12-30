@@ -139,13 +139,13 @@ export function createPrints(root: TgpuRoot, font: Font, picture: Picture) {
   interface Taken {
     readonly cell: number;
     age: number;
+    /** Seconds since it began to fall out of the tray, or 0. */
+    leaving: number;
     readonly turn: number;
     readonly shift: number;
   }
   let taken: Taken[] = [];
   let count = 0;
-  /** Seconds since the tray began to empty, or 0. */
-  let leaving = 0;
   let waiting: { verdict: string; stamp: readonly [string, string] } | undefined;
 
   return {
@@ -160,15 +160,11 @@ export function createPrints(root: TgpuRoot, font: Font, picture: Picture) {
     /** Copies the viewfinder if a picture of it was asked for. */
     record(frame: Frame, view: View, face: { x: number; y: number }) {
       if (!waiting) return;
-      // A picture that is taken while the tray empties stays
-      if (leaving > 0) {
-        taken = [];
-        leaving = 0;
-      }
       const cell = count++ % PRINTS;
-      taken = [...taken, { cell, age: 0, turn: Math.sin(count * 5.1) * 0.13, shift: count }].slice(
-        -PRINTS,
-      );
+      taken = [
+        ...taken,
+        { cell, age: 0, leaving: 0, turn: Math.sin(count * 5.1) * 0.13, shift: count },
+      ].slice(-PRINTS);
       // From above its crest to below its knees, unless it lies on the ground
       const half = Math.min(this.closer ? 0.17 : 0.36, view.aspect * 0.49);
       const top = Math.min(
@@ -201,16 +197,13 @@ export function createPrints(root: TgpuRoot, font: Font, picture: Picture) {
       exposing.record(frame, { clear: false });
       waiting = undefined;
     },
-    /** Empties the tray. */
+    /** Empties the tray: what is in it now falls out. */
     clear() {
-      leaving = 1e-3;
+      for (const print of taken) print.leaving = 1e-3;
     },
     update(dt: number, view: View) {
-      if (leaving > 0) leaving += dt;
-      if (leaving > 0.7) {
-        taken = [];
-        leaving = 0;
-      }
+      for (const print of taken) if (print.leaving > 0) print.leaving += dt;
+      taken = taken.filter((print) => print.leaving < 0.7);
       const { scale, size, tray } = view;
       screen.write(d.vec2f(size.x * scale, size.y * scale));
       const small = 96;
@@ -233,7 +226,7 @@ export function createPrints(root: TgpuRoot, font: Font, picture: Picture) {
             up.y +
             (1 - pop) * size.y * 0.5 +
             (tray.y + Math.cos(print.shift * 3.1) * 4 - up.y) * down +
-            leaving * leaving * 420,
+            print.leaving * print.leaving * 420,
         };
         const bounce = Math.exp(-Math.max(print.age - SHOWN - DROP, 0) * 9) * down * 0.1;
         return {

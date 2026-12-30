@@ -21,12 +21,13 @@ const Controls = d.struct({
   turn: d.f32,
   dial: d.vec4f,
   shutter: d.vec3f,
-  /** Seconds that the shutter was held, how far it is pressed in, and what is left of the flash. */
+  /** Seconds that the shutter was held, and how far it is pressed in. */
   held: d.f32,
-  finger: d.vec3f,
   pressed: d.f32,
-  tray: d.vec2f,
+  finger: d.vec3f,
+  /** What is left of the white of the flash. */
   flash: d.f32,
+  tray: d.vec2f,
   /** The ends of the rail. */
   high: d.f32,
   low: d.f32,
@@ -239,7 +240,7 @@ export function createControls(root: TgpuRoot, font: Font) {
         position: d.vec3f(dial.x * scale, (dial.y - 34) * scale, 0),
         color: gold ? d.vec4f(1, 0.66, 0.02, 1) : d.vec4f(1, 1, 1, 1),
       };
-      state.asleep += ((asleep ? 1 : 0) - state.asleep) * near(asleep ? 3 : 40);
+      state.asleep = asleep ? state.asleep + (1 - state.asleep) * near(3) : 0;
       state.snore = (state.snore + dt * 0.32) % 1;
       for (let k = 0; k < SNORES; k++) {
         const t = (state.snore + k / SNORES) % 1;

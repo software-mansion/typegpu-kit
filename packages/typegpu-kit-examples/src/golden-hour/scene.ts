@@ -44,8 +44,8 @@ const rich = (color: d.v3f) => {
 /** How far the camera opens beyond the light it meters, for the sun at an angle, as a factor. */
 function openAt(angle: number) {
   const stops: readonly (readonly [number, number])[] = [
-    [-13, 0.62],
-    [-9, 0.62],
+    [-13, 0.78],
+    [-9, 0.78],
     [-5, 0.34],
     [-1.6, 0.27],
     [0.6, 0.46],
@@ -105,10 +105,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   await root.compile();
 
   let view = viewOf(surface.width, surface.height);
-  /** What is left of the flash, and how far the camera has closed in while the shutter is held. */
+  /** What is left of the flash. */
   let flash = 0;
   /** Whether the frame that comes next is the picture. */
   let taking = false;
+  /** How far the camera has closed in while the shutter is held. */
   let zoom = 1;
   const shoot = () => {
     taking = true;

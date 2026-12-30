@@ -24,9 +24,9 @@ const DAY: readonly (readonly [number, number])[] = [
   [7.9, 0.4],
   [8.3, -4.6],
   [8.7, -9.5],
-  [11.3, -10.5],
+  [12, -10.5],
 ];
-const LOOP = 11.3 + REWIND;
+const LOOP = DAY.at(-1)![0] + REWIND;
 const SHOTS = [
   { from: 5.6, to: 7.2 },
   { from: 9.4, to: 9.6 },
