@@ -154,11 +154,16 @@ export function createAudio() {
     /** Starts the sound, from a press or a drag, where there is any. */
     wake() {
       if (typeof AudioContext === 'undefined') return;
+      // A device without a working output stays silent, and playable
       if (!context) {
-        context = new AudioContext();
-        build(context);
+        try {
+          context = new AudioContext();
+          build(context);
+        } catch {
+          return;
+        }
       }
-      if (context.state === 'suspended') void context.resume();
+      if (context.state === 'suspended') context.resume().catch(() => {});
     },
     set(sound: boolean) {
       on = sound;

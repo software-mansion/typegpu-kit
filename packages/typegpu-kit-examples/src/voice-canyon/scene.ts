@@ -16,6 +16,7 @@ import { d } from 'typegpu';
 import type { Settings } from '../settings.ts';
 import { createAudio } from './audio.ts';
 import { createBlock, gridIndices } from './block.ts';
+import { BOTTOM, createChat, pastAt, SLIDE } from './chat.ts';
 import { createCloud } from './cloud.ts';
 import { ANSWER, FLAT, riverAt, SPRING, xAt } from './layout.ts';
 import { createDrop } from './drop.ts';
@@ -26,7 +27,7 @@ import { createRiver } from './river.ts';
 import { createRock } from './rock.ts';
 import { cloudAt, createShow, shotAt, smooth } from './show.ts';
 import { createSpray, TRIES } from './spray.ts';
-import { BOTTOM, createThread, pastAt, SLIDE } from './thread.ts';
+import { createThread } from './thread.ts';
 import { loudnessAt, stamp } from './voice.ts';
 import { createWater, STEP } from './water.ts';
 
@@ -91,7 +92,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const grid = gridIndices(root);
   const block = createBlock(root, { relief, rock, light, water, grid });
   const river = createRiver(root, { rock, light, water, block, grid });
-  const thread = createThread(root, text.font(root, options.font), { light, rock });
+  const chat = createChat(root, { light, rock });
+  const thread = createThread(root, text.font(root, options.font), light);
   const cloud = createCloud(root, { light, block });
 
   const drop = createDrop(root);
@@ -108,7 +110,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     block.top,
     block.side,
     river.surface,
-    thread.sheet,
+    chat.sheet,
     spray.system.drawing,
     spray.bow,
     cloud.rain,
@@ -146,7 +148,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   /** Seconds since the reply landed. */
   let ring = 9;
   let jolt = 0;
-  let dry = true;
+  let started = 0;
 
   const audio = createAudio();
   root.add(audio);
@@ -259,15 +261,19 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       audio.hear({
         share: show.share,
         // A cloud held still holds her breath
-        speaking: show.playing || (show.held && Math.abs(pace) > 0.2),
+        speaking: show.held ? Math.abs(pace) > 0.2 : show.playing,
         fast: show.speed > 1,
         water: Math.min((weather.spring * open) / 2, 1),
         rain: Math.min(weather.rain * values.rain * 4, 1) * grown,
         rumble: show.rising ? 1 : 0,
       });
       const spring = riverAt(SPRING.x);
-      if (show.phase === 'flat' && !dry) water.clear();
-      dry = show.phase === 'flat';
+      if (show.starts !== started) {
+        started = show.starts;
+        water.clear(frame.encoder);
+        splash = 0;
+        ring = 9;
+      }
       water.weather.write({
         rainAt: d.vec2f(at[0] - lean * 0.4, at[2]),
         rain: weather.rain * values.rain * grown,
@@ -296,7 +302,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       next += ((show.recording ? 1 : 0) - next) * (1 - Math.exp(-dt * 12));
       // While she talks the question waits above the storm, and comes back for its answer
       const slide = SLIDE + 1.7 * (1 - show.calm);
-      thread.page.write({
+      // Tall views look along the block, away from the question: it follows the view
+      const aside = aspect < 1 ? (shot.target[0] - Math.tan(shot.yaw) * 7.4 - 2.45) * show.tilt : 0;
+      chat.page.write({
         half: flatHalf,
         top: BOTTOM - 2 * flatTall,
         slide: slide * open,
@@ -304,6 +312,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         reply: answered,
         time: frame.time,
         next: aspect < 1 ? 0.7 : -0.7,
+        aside,
         recording: next,
       });
       thread.line('status', show.recording ? 'recording audio…' : 'online', {
@@ -330,6 +339,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         time: frame.time % 61,
         amount: open,
         tries: TRIES * dt,
+        surge: weather.surge,
         bowAt: d.vec3f(FALL.x + 0.95, FALL.y, FALL.z + 0.1),
         bow: smooth((show.share - 0.82) / 0.12) * smooth(open * 4 - 3),
       });
@@ -348,6 +358,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         timerShown: grown ** 4 * (1 - smooth(show.settled / 0.2)),
         tapped: show.pressed[1]!,
         slide,
+        aside,
         changed: show.changed,
         arrived: show.arrived,
         reply: answered,

@@ -14,7 +14,7 @@ const BEATS = {
   /** After the last word: the reply leaves, falls this long, and the next message is recorded. */
   reply: 0.45,
   fall: 0.6,
-  recording: 1.55,
+  recording: 1.3,
   fold: 4.6,
   folding: 1.5,
   /** Without a hand on it, a paused message goes on after this. */
@@ -30,12 +30,12 @@ const clamp = (x: number) => Math.min(Math.max(x, 0), 1);
 export const smooth = (x: number) => clamp(x) ** 2 * (3 - 2 * clamp(x));
 
 type Point = readonly [number, number];
-/** The button at a point: as it meets the marks on the plateau, and as it meets the river. */
-function buttonAt([markX, markZ]: Point, [, z]: Point) {
+/** The button at a point: as it meets the marks on the plateau, and as it meets the chat. */
+function buttonAt([markX, markZ]: Point, [, chatZ]: Point) {
   if (Math.hypot(markX - PLAY.x, markZ - PLAY.z) < PLAY.radius * 1.4) return 'play';
   const [x, across] = [Math.abs(markX - CHIP.x), Math.abs(markZ - CHIP.z)];
   if (x < CHIP.half.x * 1.4 && across < CHIP.half.y * 2.2) return 'speed';
-  return z > 1.75 ? 'chat' : undefined;
+  return chatZ > 1.75 ? 'chat' : undefined;
 }
 
 export function createShow() {
@@ -55,6 +55,8 @@ export function createShow() {
   /** Whether a hand chose the speed, and the seconds since it last changed. */
   let chosen = false;
   let changed = Infinity;
+  /** How many times it has played. */
+  let starts = 0;
   let settled = 0;
   let arrived = Infinity;
   /** Whether to play again as soon as the message has folded. */
@@ -70,6 +72,7 @@ export function createShow() {
   };
   const play = () => {
     go('playing');
+    starts++;
     share = 0;
     drawn = 0;
     speed = 1;
@@ -140,6 +143,9 @@ export function createShow() {
       return settled;
     },
     /** Seconds since the speed last changed, and since the last word was reached. */
+    get starts() {
+      return starts;
+    },
     get changed() {
       return changed;
     },
@@ -249,14 +255,14 @@ export function createShow() {
     },
 
     /** A hand on the message: where it meets the marks on the plateau, and where the river. */
-    press(mark: Point, [x, z]: Point) {
+    press(mark: Point, chat: Point, [x, z]: Point) {
       idle = 0;
       if (phase === 'flat') return play();
       if (phase === 'folding') {
         wish = true;
         return;
       }
-      const button = buttonAt(mark, [x, z]);
+      const button = buttonAt(mark, chat);
       if (button === 'play') {
         pressed[0] = 1;
         if (phase === 'ended') return play();
@@ -289,6 +295,7 @@ export function createShow() {
       grabbed = shareAt(x);
     },
     release() {
+      share = grabbed ?? share;
       grabbed = undefined;
       idle = 0;
     },

@@ -21,6 +21,8 @@ const Air = d.struct({
   /** How readily the falls throw spray, and how many puffs this frame tries. */
   amount: d.f32,
   tries: d.f32,
+  /** How much of the first surge of a flood runs. */
+  surge: d.f32,
   /** The middle of the rainbow's circle, and how much of the bow shows. */
   bowAt: d.vec3f,
   bow: d.f32,
@@ -121,7 +123,7 @@ export function createSpray(
           ),
           life: 0.7 + randf.sample() * 1.1,
           color: d.vec4f(lit, 0, 0, 0.035 + 0.02 * std.saturate(fall.drop)),
-          size: 0.1 + (0.12 + randf.sample() * 0.5) * fall.drop,
+          size: (0.1 + (0.12 + randf.sample() * 0.5) * fall.drop) * (1 + air.$.surge * 0.9),
           seed: randf.sample(),
         }),
       );

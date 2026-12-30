@@ -68,7 +68,7 @@ export function riverAt(x: number) {
     0.42 + 0.24 * Math.sin(s * 17 + 0.4) * smooth(0, 0.12, s) + 0.08 * Math.sin(s * 41 + 1);
   let half = 0.25 + 0.04 * Math.sin(s * 29);
   half += 0.13 * bump(0.632, 0.045, s) + 0.14 * bump(0.95, 0.045, s) + 0.08 * bump(0.35, 0.03, s);
-  half += 0.16 * bump(0.76, 0.03, s) - 0.05 * bump(0.3, 0.03, s);
+  half += 0.22 * bump(0.76, 0.03, s) - 0.05 * bump(0.3, 0.03, s);
   return { bed, lip, middle, half };
 }
 

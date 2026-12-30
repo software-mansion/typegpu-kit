@@ -102,7 +102,7 @@ export function createCloud(root: TgpuRoot, options: { light: Light; block: Bloc
           const thick = densityAt(p + sun * 0.09) * 0.6 + densityAt(p + sun * 0.24);
           const lit = std.exp(-thick * 1.7);
           const above = std.smoothstep(-0.3, 0.35, p.y);
-          const dark = std.mix(d.vec3f(0.13, 0.13, 0.21), light.sun.$.sky * 0.85 + 0.12, above);
+          const dark = std.mix(d.vec3f(0.07, 0.07, 0.13), light.sun.$.sky * 0.85 + 0.12, above);
           let here = light.sun.$.color * (lit * 0.36) + dark * 0.62;
           here +=
             d.vec3f(1.6, 1.75, 2.4) *
@@ -132,7 +132,7 @@ export function createCloud(root: TgpuRoot, options: { light: Light; block: Bloc
       const out = std.sqrt(seed.y);
       const fall = std.fract(storm.$.time * (1.5 + seed.z * 0.5) + seed.w);
       const x = storm.$.at.x + std.cos(angle) * out * 0.8 - storm.$.lean * fall * 0.7;
-      const z = storm.$.at.z + std.sin(angle) * out * 0.42;
+      const z = storm.$.at.z + std.sin(angle) * out * 0.36;
       const y = storm.$.at.y - 0.16 - fall * 3.1;
       const eye = cameras.current.$;
       const long = 0.085 + 0.07 * seed.z;
@@ -150,7 +150,7 @@ export function createCloud(root: TgpuRoot, options: { light: Light; block: Bloc
     },
     pixelOf: ({ across, along, alpha }) => {
       'use gpu';
-      const a = (1 - across * across) * std.smoothstep(-1, 0.2, along * -1) * alpha * 0.42;
+      const a = (1 - across * across) * std.smoothstep(-1, 0.2, along * -1) * alpha * 0.36;
       const color = light.sun.$.sky * 0.9 + light.sun.$.color * 0.22;
       return d.vec4f(color * a, a * 0.8);
     },

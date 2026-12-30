@@ -4,7 +4,7 @@ import { cameras, passes } from '@typegpu/kit';
 import { sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { ANSWER, riverAt } from './layout.ts';
-import { MINE } from './thread.ts';
+import { MINE } from './chat.ts';
 
 const HALF = d.vec2f(0.36, 0.29);
 /** Where it lets go, and how far under the water it goes. */

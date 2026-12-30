@@ -1,7 +1,7 @@
 // Water on the relief by virtual pipes: each cell pushes water to its lower neighbours, never more
 // than it holds, so none is made or lost but by the spring, the rain, the ground and the edge.
 
-import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { d, std, type TgpuCommandEncoder, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { bubble, CELL, CELLS } from './layout.ts';
 import { cellAt, cellKernel, COUNT, GROUPS, placeOf, type Relief } from './relief.ts';
 
@@ -129,11 +129,12 @@ export function createWater(root: TgpuRoot, relief: Relief) {
     const film = 0.05 * (1 - std.smoothstep(0.006, 0.02, held));
     const drunk = weather.$.thirst / (1 + held * 150) + film;
     // A pool as deep as this is fed from upstream, so a cloudburst heaps up no hill of water
-    const fed = 1 - std.smoothstep(0.08, 0.2, held);
+    const flood = weather.$.white * 0.16;
+    const fed = 1 - std.smoothstep(0.08 + flood, 0.2 + flood, held);
     const next =
       held +
       (weather.$.rain * rained * fed +
-        weather.$.spring * sprung * (1 - std.smoothstep(0.18, 0.34, held)) +
+        weather.$.spring * sprung * (1 - std.smoothstep(0.18, 0.34, held - flood)) +
         landing -
         drunk) *
         STEP;
@@ -261,10 +262,11 @@ export function createWater(root: TgpuRoot, relief: Relief) {
       remembering[turn].with(pass).dispatchWorkgroups(GROUPS.x, GROUPS.z);
       turn = turn === 0 ? 1 : 0;
     },
-    clear() {
-      depth.buffer.clear();
-      flux.buffer.clear();
-      for (const each of memory) each.buffer.clear();
+    /** Dries all of it, before a compute pass opens. */
+    clear(encoder: TgpuCommandEncoder) {
+      depth.buffer.clear(encoder);
+      flux.buffer.clear(encoder);
+      for (const each of memory) each.buffer.clear(encoder);
     },
   };
 }
