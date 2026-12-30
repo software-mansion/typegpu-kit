@@ -35,6 +35,12 @@ describe('captcha beast', () => {
     wait(3);
     const home = game.cat;
     for (let square = 0; square < 9; square++) if (square !== home) tap(...at(square));
+    const cornered = game.words;
+    const beside = home % 3 > 0 ? home - 1 : home + 1;
+    tap(...at(beside));
+    expect(game.words).not.toEqual(cornered);
+    tap(...at(beside));
+    expect(game.words).toEqual(cornered);
     expect(game.caught).toBe(0);
     tap(...at(home));
     expect(game.caught).toBeGreaterThan(0);
@@ -72,7 +78,7 @@ it('plays the same show in every loop', () => {
   const loops: { reach: number; verdict: number }[] = [];
   let [reach, verdict, frames] = [0, -1, 0];
   let decided = false;
-  while (loops.length < 3) {
+  for (let i = 0; i < 60 * 60 && loops.length < 3; i++) {
     show.update(1 / 60);
     game.update(1 / 60, eye, show.look, true);
     // How far the paw gets that it holds out over the gutter
@@ -85,6 +91,7 @@ it('plays the same show in every loop', () => {
     decided = game.decided;
     frames++;
   }
+  expect(loops).toHaveLength(3);
   for (const { reach: far, verdict: when } of loops) {
     expect(far).toBeLessThan(-0.6);
     expect(Math.abs(when - loops[0]!.verdict)).toBeLessThan(6);

@@ -84,6 +84,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     },
   };
 
+  /** Whether the last touch was a tap or a drag, not a pointer passing over. */
+  let tapped = false;
   const touch = () => {
     quiet = 0;
     if (!alone) return;
@@ -104,22 +106,26 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       // A pointer that only passes by leaves the show alone
       if (alone && placeAt(layout, ...at) === undefined) return;
       touch();
+      tapped = false;
       game.point(...at);
     },
     press(x, y) {
       voice.start();
       touch();
+      tapped = true;
       game.press(...onBoard(x, y));
     },
     drag(x, y, start) {
       if (start) voice.start();
       touch();
+      tapped = true;
       game.point(...onBoard(x, y));
     },
     // Some browsers let sound start only as the finger lifts
     end: voice.start,
     leave() {
-      quiet = Math.max(quiet, PATIENCE - GONE);
+      // Hosts report this after every tap too, when a cat may want to fall asleep
+      if (!tapped) quiet = Math.max(quiet, PATIENCE - GONE);
       game.leave();
     },
   };

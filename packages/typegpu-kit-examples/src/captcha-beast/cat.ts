@@ -31,6 +31,8 @@ export const Body = d.struct({
   gaze: d.vec2f,
   /** How far the lids are down, 0 to 1. */
   lid: d.f32,
+  /** How far the eye on our right is shut beyond that. */
+  wink: d.f32,
   /** How wide the pupils are, 0 to 1. */
   pupil: d.f32,
   /** How far the ears lie back, 0 to 1. */
@@ -126,14 +128,15 @@ export function createCat(root: TgpuRoot) {
     const at = d.vec2f((std.abs(q.x) - 0.46) / 0.37, (q.y - 0.06) / 0.42);
     const tilted = at.y - (at.x - 0.1) * 0.12;
     const round = 1 - std.smoothstep(0.86, 1.02, std.length(d.vec2f(at.x, tilted)));
+    const lid = std.max(body.$.lid, body.$.wink * 1.1 * std.step(0, q.x));
     // The upper lid comes down, and slants inwards when the cat is pleased with itself
-    const open = std.step(tilted, 1 - body.$.lid * 2 - at.x * 0.12 * body.$.lid);
+    const open = std.step(tilted, 1 - lid * 2 - at.x * 0.12 * lid);
     const look = d.vec2f(at.x * std.sign(q.x) - body.$.gaze.x * 0.3, tilted - body.$.gaze.y * 0.28);
     const wide = std.mix(0.2, 0.62, body.$.pupil);
     const slit = 1 - std.smoothstep(0.85, 1.1, std.length(look / d.vec2f(wide, 0.82)));
     // Shut, it is a line that curves down, for a cat that sleeps or is content
     const line = std.abs(tilted + 0.3 - at.x * at.x * 0.55) - 0.2;
-    const shut = std.smoothstep(0.85, 1, body.$.lid) * std.step(std.abs(at.x), 0.95);
+    const shut = std.smoothstep(0.85, 1, lid) * std.step(std.abs(at.x), 0.95);
     const closed = shut * (1 - std.smoothstep(0, 0.08, line));
     const eye = std.max(round * open, closed) * std.step(0.1, q.z);
     return d.vec3f(eye, eye * slit * (1 - closed), std.max(eye, round * shut));

@@ -1,4 +1,4 @@
-// The headline, typed and taken back letter by letter: a small line over one huge word
+// The headline, told word by word: a small line over one huge word
 
 import { text, type Font } from '@typegpu/kit';
 import { d, type TgpuRoot } from 'typegpu';
@@ -6,8 +6,8 @@ import { INK, PAPER } from './colors.ts';
 import { OPENING, type Game } from './game.ts';
 import type { Layout } from './layout.ts';
 
-/** Letters a second, typed and taken back. */
-const PACE = { type: 55, erase: 170 };
+/** Seconds from one word to the next. */
+const PACE = 0.07;
 /** The small line's size, and the most of the huge word's, in ems of the headline. */
 const SMALL = 0.62;
 const HUGE = 2.7;
@@ -25,7 +25,9 @@ export function createWords(root: TgpuRoot, font: Font) {
     [HUGE_LINE]: { color: color(INK) },
     [LABEL]: { color: color(PAPER) },
   });
-  const shown: string[] = [...OPENING];
+  /** The line on show, how many of its words are there, and seconds left over for the next. */
+  let said: Game['words'] = OPENING;
+  let shown = 99;
   let left = 0;
   let laid: Layout | undefined;
   let labelled = '';
@@ -45,27 +47,20 @@ export function createWords(root: TgpuRoot, font: Font) {
         board.size[0]! / board.ratio,
         (board.button.z * 2 * board.pitch) / board.ratio,
       );
-      // A verdict is there at once
-      left += decided ? dt * 5 : dt;
+      left += dt;
       let changed = laid !== layout;
       laid = layout;
-      for (;;) {
-        // The huge word goes first and comes last
-        const [small, huge] = shown as [string, string];
-        const right = words[0].startsWith(small);
-        if (small === words[0] && huge === words[1]) {
-          left = 0;
-          break;
-        }
-        const erase = huge.length > 0 && !(small === words[0] && words[1].startsWith(huge));
-        const cost = 1 / (erase || !right ? PACE.erase : PACE.type);
-        if (left < cost) break;
-        left -= cost;
+      if (said !== words) {
+        said = words;
+        shown = 0;
+        // A verdict is there at once
+        left = decided ? 1 : PACE;
+      }
+      const parts = words[0].split(' ');
+      while (shown <= parts.length && left >= PACE) {
+        left -= PACE;
+        shown++;
         changed = true;
-        if (erase) shown[1] = huge.slice(0, -1);
-        else if (!right) shown[0] = small.slice(0, -1);
-        else if (small !== words[0]) shown[0] = words[0].slice(0, small.length + 1);
-        else shown[1] = words[1].slice(0, huge.length + 1);
       }
       const label = verified > 0.5 ? 'Human' : 'Verify';
       if (label !== labelled) changed = true;
@@ -79,7 +74,7 @@ export function createWords(root: TgpuRoot, font: Font) {
         const lines = typesetter.lines;
         typesetter.set(font, words[1], { em: 1, align: 'left', tracking: -0.05 });
         const huge = Math.min(em * HUGE, wide / Math.max(typesetter.width, 0.1));
-        set.write(SMALL_LINE, shown[0]!, {
+        set.write(SMALL_LINE, parts.slice(0, shown).join(' '), {
           em: small,
           align: 'left',
           baseline: 'cap',
@@ -87,7 +82,7 @@ export function createWords(root: TgpuRoot, font: Font) {
           tracking: -0.02,
           leading: 1.06,
         });
-        set.write(HUGE_LINE, shown[1]!, {
+        set.write(HUGE_LINE, shown > parts.length ? words[1] : '', {
           em: huge,
           align: 'left',
           baseline: 'cap',

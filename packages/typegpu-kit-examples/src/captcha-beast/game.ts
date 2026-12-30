@@ -14,11 +14,14 @@ export const CENTRE = 4;
 
 /** How deep the cat rests behind the bars, and how it passes a gutter: before or behind it. */
 const DEPTH = { rest: -0.2, front: 0.3, behind: -0.24 };
+/** How far a turn on the spot takes it back. */
+const TURN = 0.2;
 /** Seconds in peace until the cat falls asleep. */
 const DROWSY = 5;
 /** Seconds a verdict on the button takes to be told, and until it thinks again. */
 const TOLD = 0.25;
 const DOUBT = 2;
+const WINK = 2.75;
 
 /** What the headline says as the cat gets away again and again: a small line and a huge word. */
 const DESPAIR = [
@@ -30,6 +33,7 @@ const DESPAIR = [
   ['Or let it fall', 'asleep.'],
   ['We can do this all', 'day.'],
 ] as const;
+const CORNERED = ['No exit. Tap the', 'cat.'] as const;
 export const OPENING = ['Select all squares with a', 'cat.'] as const;
 
 const columnOf = (square: number) => square % 3;
@@ -72,7 +76,7 @@ export function createGame(layout: () => Layout, hear: (sound: Sound) => void) {
   };
 
   let heading = -1;
-  const rig = createRig({ ...floorOf(CENTRE), x: -0.12 }, heading);
+  const rig = createRig(floorOf(CENTRE), heading);
   let cat = CENTRE;
   /** Whether each shutter is closed, and how far it is down. */
   const ticked = Array.from({ length: SQUARES }, () => false);
@@ -91,7 +95,7 @@ export function createGame(layout: () => Layout, hear: (sound: Sound) => void) {
   let resting = true;
   let pointer: { x: number; y: number } | undefined;
 
-  const say = (small: string, big: string) => (words = [small, big]);
+  const say = (...line: readonly [string, string]) => (words = line);
   const open = (square: number) => !ticked[square];
 
   /** The way through open squares from the cat's to `to`, without the first one, if there is one. */
@@ -160,11 +164,11 @@ export function createGame(layout: () => Layout, hear: (sound: Sound) => void) {
         const x = to.x - heading * 0.34;
         const { button } = layout().board;
         // Over the grid's edge, in front of its bar, when the button stands beside the grid
-        const over = button.x < -1.5 ? -1.62 : (at.x + x) / 2;
-        knots.push(
-          { x: over, y: Math.max(at.y, to.y) + 0.3, z: DEPTH.front, ground: 0 },
-          { ...to, x },
-        );
+        const over = button.x < -1.5 ? -1.54 : (at.x + x) / 2;
+        knots.push({ x: over, y: Math.max(at.y, to.y) + 0.3, z: DEPTH.front, ground: 0 });
+        // Down along the grid, clear of the headline
+        if (over < -1.5 && at.y > 0.3) knots.push({ x: over, y: 0.1, z: DEPTH.front, ground: 0 });
+        knots.push({ ...to, x });
       } else {
         // Up or down in front of the bar, and a step on, so that it sits on its own feet
         const x = to.x - heading * 0.3;
@@ -181,7 +185,8 @@ export function createGame(layout: () => Layout, hear: (sound: Sound) => void) {
       }
       // Leaves room for the head at the grid's edge, and turns up a wall in a wide bend
       const edge = next !== BUTTON && columnOf(next) - 1 === heading;
-      const ahead = climbs ? -0.36 : !last ? 0 : edge ? -0.06 : 0.08;
+      const turns = last && faces && faces !== heading;
+      const ahead = climbs ? -0.36 : turns ? TURN : last && edge ? -0.06 : 0;
       at = { ...to, x: to.x + heading * ahead };
       knots.push(at);
       place = next;
@@ -189,7 +194,7 @@ export function createGame(layout: () => Layout, hear: (sound: Sound) => void) {
     if (faces && faces !== heading) {
       // Turns on the spot, nearer to us
       heading = faces;
-      at = { ...at, x: at.x + heading * 0.2 };
+      at = { ...at, x: at.x + heading * TURN };
       knots.push(
         { ...at, x: at.x - heading * 0.18, z: at.z + 0.2 },
         { ...at, x: at.x - heading * 0.11, z: at.z + 0.03 },
@@ -303,6 +308,7 @@ export function createGame(layout: () => Layout, hear: (sound: Sound) => void) {
     },
     tick(square: number, on: boolean) {
       ticked[square] = on;
+      if (on) rig.shake();
       hear('tick');
     },
 
@@ -326,7 +332,7 @@ export function createGame(layout: () => Layout, hear: (sound: Sound) => void) {
       const place = placeAt(layout(), x, y);
       if (place === undefined) return;
       if (place === cat && place !== BUTTON && (asleep || exits(cat).length === 0)) {
-        win();
+        if (rig.arrived) win();
         return;
       }
       if (place === BUTTON) {
@@ -349,7 +355,8 @@ export function createGame(layout: () => Layout, hear: (sound: Sound) => void) {
       wake();
       game.tick(place, !ticked[place]);
       if (cat !== BUTTON && place !== cat && ticked[place] && exits(cat).length === 0)
-        say('No exit. Tap the', 'cat.');
+        words = CORNERED;
+      else if (words === CORNERED) say(...OPENING);
     },
 
     /**
@@ -381,6 +388,13 @@ export function createGame(layout: () => Layout, hear: (sound: Sound) => void) {
       const { mood, target } = rig;
       mood.lid = asleep ? 1.1 : caught ? 1.1 : cornered ? 0 : still ? 0.42 : 0.12;
       mood.pupil = cornered ? 1 : still ? 0.25 : 0.4;
+      mood.wink = 0;
+      if (passed > DOUBT) {
+        // Wide awake at us, then a wink
+        mood.lid = 0;
+        mood.pupil = 0.75;
+        mood.wink = passed > WINK ? 1 : 0;
+      }
       mood.ears = cornered ? 0.9 : asleep ? 0.25 : still ? 0 : 0.35;
       if (look) {
         target[0] = look.x;

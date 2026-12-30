@@ -129,8 +129,10 @@ export function createRig(start: Knot, heading: number) {
   let posture: Posture = POSTURES.sit;
   /** The posture taken once the chest arrives. */
   let after: Posture = POSTURES.sit;
-  /** Whether it holds a paw up and all but stops. */
-  let poised = false;
+  /** Whether it holds a paw up, all but stopping, or has slapped it down where it was held. */
+  let held: 'up' | 'down' | undefined;
+  /** Seconds since something shook it. */
+  let shaken = 9;
 
   const paws = Array.from({ length: 4 }, () => ({
     at: [start.x, start.y, start.z] as Point,
@@ -142,8 +144,8 @@ export function createRig(start: Knot, heading: number) {
   const tail = Array.from({ length: TAIL }, (): Point => [start.x, start.y, start.z]);
   const head: Point = [start.x, start.y + 0.5, start.z];
   const facing: Point = [0, 0, 1];
-  const face = { lid: 0.35, pupil: 0.3, ears: 0 };
-  const mood = { lid: 0.35, pupil: 0.3, ears: 0 };
+  const face = { lid: 0.35, pupil: 0.3, ears: 0, wink: 0 };
+  const mood = { lid: 0.35, pupil: 0.3, ears: 0, wink: 0 };
   let blink = 1.4;
   /** What the cat looks at. */
   const target: Point = [0, 0, 3];
@@ -158,6 +160,7 @@ export function createRig(start: Knot, heading: number) {
     ahead: d.vec3f(0, 0, 1),
     gaze: d.vec2f(),
     lid: 0,
+    wink: 0,
     pupil: 0.3,
     ears: 0,
     bounds: d.vec4f(),
@@ -258,16 +261,16 @@ export function createRig(start: Knot, heading: number) {
 
       const on = from.ground > 0.75 && under.ground > 0.75;
       if (!placed) paw.at = [...home];
-      if (poised && i === 0) {
+      if (held && i === 0) {
         // Low over a gutter on the way, high over the button at its end
         const drop = trail.end - chest > 0.1 ? 0.17 : 0.03;
-        const held = [
-          root[0] + from.way[0] * 0.5,
-          root[1] - drop + Math.sin(time * 9) * 0.01,
+        const goal = [
+          root[0] + Math.sign(from.way[0]) * 0.46,
+          held === 'up' ? root[1] - drop + Math.sin(time * 9) * 0.01 : under.y - 0.03,
           root[2] + 0.1,
         ];
-        const rate = clock.ease(dt, 20);
-        for (let k = 0; k < 3; k++) paw.at[k]! += (held[k]! - paw.at[k]!) * rate;
+        const rate = clock.ease(dt, held === 'up' ? 20 : 34);
+        for (let k = 0; k < 3; k++) paw.at[k]! += (goal[k]! - paw.at[k]!) * rate;
         paw.step = 1;
       } else if (!on) {
         // In the air, legs reach out along the way and to both sides of a climb, or down to land
@@ -331,7 +334,7 @@ export function createRig(start: Knot, heading: number) {
     // On the way down it is held back, so that the paws land first
     const falls = Math.max(0, -from.way[1]);
     // Looks up from a paw that it holds out
-    const lifted = poised && trail.end - chest > 0.1 ? 0.07 : 0;
+    const lifted = held === 'up' && trail.end - chest > 0.1 ? 0.07 : 0;
     const goal: Point = [
       from.point[0] + from.way[0] * now.ahead,
       from.point[1] +
@@ -378,9 +381,10 @@ export function createRig(start: Knot, heading: number) {
 
     blink -= dt;
     if (blink < -0.13) blink = 1.6 + Math.random() * 2.6;
-    for (const key of ['lid', 'pupil', 'ears'] as const)
-      face[key] += (mood[key] - face[key]) * clock.ease(dt, 9);
+    for (const key of ['lid', 'pupil', 'ears', 'wink'] as const)
+      face[key] += (mood[key] - face[key]) * clock.ease(dt, key === 'wink' ? 20 : 9);
     body.lid = blink < 0 ? 1.1 : face.lid;
+    body.wink = face.wink;
     body.pupil = face.pupil;
     body.ears = face.ears;
   };
@@ -438,6 +442,7 @@ export function createRig(start: Knot, heading: number) {
     /** Goes along `points`, holding itself as `going` on the way and as `rests` at their end. */
     go(points: readonly Knot[], options: { pace: number; going: PostureName; rests: PostureName }) {
       trail.extend(points);
+      held = undefined;
       top = options.pace;
       posture = POSTURES[options.going];
       after = POSTURES[options.rests];
@@ -447,20 +452,28 @@ export function createRig(start: Knot, heading: number) {
       after = POSTURES[name];
       if (this.arrived) posture = after;
     },
-    /** Whether the near front paw is on the ground. */
+    /** Whether the slap of that paw has landed. */
     get planted() {
-      return !poised && paws[0]!.step >= 1;
+      return held === 'down' && paws[0]!.at[1] < trail.at(chest).y + 0.02;
     },
     /** Holds the near front paw up in the air, or puts it down with a dip of the shoulder. */
     poise(on: boolean) {
-      if (poised && !on) now.chest -= 0.06;
-      poised = on;
+      if (held === 'up' && !on) now.chest -= 0.06;
+      held = on ? 'up' : undefined;
+    },
+    /** Slaps the held paw down and leaves it there. */
+    slap() {
+      held = 'down';
+    },
+    /** Sends a ripple down its back. */
+    shake() {
+      shaken = 0;
     },
 
     update(dt: number, eye: d.v3f) {
       time += dt;
       const left = trail.end - chest;
-      speed += (Math.min(poised ? 0.3 : top, left * 7) - speed) * clock.ease(dt, 11);
+      speed += (Math.min(held ? 0.3 : top, left * 7) - speed) * clock.ease(dt, 11);
       chest = Math.min(trail.end, chest + speed * dt);
       if (left < 0.28) posture = after;
       const settle = clock.ease(dt, 8);
@@ -476,16 +489,25 @@ export function createRig(start: Knot, heading: number) {
       const long = Math.max(0.2, chest - hips);
       const thin = Math.min(1.08, Math.max(0.74, (0.4 / long) ** 0.15));
       const arch = Math.min(0.2, Math.max(0, long - 0.55) * 0.09);
+      // Stretched up a wall it bows, and a ripple runs from the shoulders to the hips
+      shaken += dt;
+      const bow = 0.13 * saturate((long - 0.9) / 1.4);
+      const front = 1.15 - shaken / 0.38;
       for (let i = 0; i < BACK; i++) {
         const share = i / (BACK - 1);
         const height =
           share < 0.5
             ? mix(now.hips, now.middle, share * 2)
             : mix(now.middle, now.chest, share * 2 - 1);
-        const { point } = joint(mix(hips, chest, share), height + Math.sin(Math.PI * share) * arch);
+        const { point, flat, way } = joint(
+          mix(hips, chest, share),
+          height + Math.sin(Math.PI * share) * arch,
+        );
         const at = body.spine[i]!;
-        at.x = point[0];
-        at.y = point[1];
+        const ripple = 0.07 * saturate(long - 0.5) * Math.exp(-(((share - front) / 0.16) ** 2));
+        const aside = Math.sin(Math.PI * share) * bow * (1 - flat) + ripple;
+        at.x = point[0] + aside * Math.abs(way[1]);
+        at.y = point[1] + aside * flat;
         at.z = point[2];
         // Haunches and shoulders keep their size, the waist between them stretches thin
         const ends = Math.abs(share * 2 - 1) ** 3;
