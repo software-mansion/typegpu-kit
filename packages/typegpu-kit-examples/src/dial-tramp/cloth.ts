@@ -2,7 +2,7 @@
 
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { HEIGHT, KEYS, RING, type Layout } from './layout.ts';
-import { NODES, RATE, SIDE, STEP, swap, type State } from './state.ts';
+import { NODES, RATE, SIDE, STEP, swap, THREADS, type State } from './state.ts';
 
 const GROUP = 64;
 /** Fixed-point units of a ball's speed in `pushes`. */
@@ -11,25 +11,14 @@ export const PARTS = 2 ** 22;
 const BALL_MASS = 1.55;
 /** Friction between ball and fabric. */
 const GRIP = 0.5;
-/** Jacobi passes gather up to this many corrections a node, which share the stiffest ones. */
-const SHARE = 4.5;
 /** How much stiffer the hem's webbing is than a thread. */
-const WEBBING = 5;
+const WEBBING = 3;
 /** Where a coil hooks onto the ring, in radii, and its length at rest as a share of the gap. */
 const HOOK = RING.middle - 0.02;
 const COIL_REST = 0.62;
 
-/** Threads and bends that meet at a node: to which neighbour, and whether it is a bend. */
-const THREADS = [
-  [1, 0],
-  [-1, 0],
-  [0, 1],
-  [0, -1],
-  [1, 1],
-  [-1, 1],
-  [1, -1],
-  [-1, -1],
-].map(([x, y]) => d.vec2i(x!, y!));
+const LINKS = THREADS.map((step, index) => ({ step, index }));
+/** Where a node's bends lead, as steps along the grid. */
 const BENDS = [
   [2, 0],
   [-2, 0],
@@ -49,7 +38,7 @@ export const Skin = d.struct({
 const pull = (offset: d.v3f, rest: number, k: number, w: number) => {
   'use gpu';
   const long = std.max(std.length(offset), 1e-6);
-  const share = w / (2 * SHARE * w + RATE * RATE / k);
+  const share = w / (2 * w + RATE * RATE / k);
   return offset * ((-(long - rest) * share) / long);
 };
 
@@ -75,7 +64,7 @@ export function createCloth(root: TgpuRoot, state: State) {
     const cell = d.vec2i(d.i32(own % SIDE), d.i32(std.intdiv(own, SIDE)));
     const at = places.$[key].at;
     const pulse = places.$[key].pulse;
-    const disc = flat.$[own];
+    const disc = flat.$[own].at;
     const here = swap.$.from[index].xyz;
     const before = nodes.$[index].xyz;
     // A node's mass is the fabric it stands for, so its weight falls with the key's area
@@ -84,15 +73,15 @@ export function createCloth(root: TgpuRoot, state: State) {
 
     let moved = d.vec3f();
     let stretch = d.f32(0);
-    for (const link of tgpu.unroll(THREADS)) {
-      const next = cell + link;
+    for (const thread of tgpu.unroll(LINKS)) {
+      const next = cell + thread.step;
       if (inside(next)) {
         const other = next.y * SIDE + next.x;
-        const there = flat.$[other];
+        const there = flat.$[other].at;
         const rest = std.distance(disc.xy, there.xy) * taut;
         const offset = here - swap.$.from[first + other].xyz;
         const hem = disc.z * there.z;
-        moved += pull(offset, rest, world.$.thread * (1 + hem * (WEBBING - 1)), w);
+        moved += pull(offset, rest, world.$.thread * flat.$[own].threads[thread.index]! * (1 + hem * (WEBBING - 1)), w);
         stretch += std.max(std.length(offset) / rest - 1, 0) * 0.125;
       }
     }
@@ -100,7 +89,7 @@ export function createCloth(root: TgpuRoot, state: State) {
       const next = cell + link;
       if (inside(next)) {
         const other = next.y * SIDE + next.x;
-        const rest = std.distance(disc.xy, flat.$[other].xy) * taut;
+        const rest = std.distance(disc.xy, flat.$[other].at.xy) * taut;
         moved += pull(here - swap.$.from[first + other].xyz, rest, world.$.bend, w);
       }
     }
@@ -193,8 +182,8 @@ export function createCloth(root: TgpuRoot, state: State) {
       for (let key = 0; key < KEYS; key++) {
         const { x, z, radius } = keys[key]!;
         for (let i = 0; i < NODES; i++) {
-          lie[(key * NODES + i) * 4] = x + disc[i]!.x * radius;
-          lie[(key * NODES + i) * 4 + 2] = z + disc[i]!.y * radius;
+          lie[(key * NODES + i) * 4] = x + disc[i]!.at.x * radius;
+          lie[(key * NODES + i) * 4 + 2] = z + disc[i]!.at.y * radius;
         }
       }
       state.nodes.write(lie);

@@ -65,10 +65,10 @@ export async function createScene(root: Scope, surface: Surface) {
       const steps = sim.update(dt);
       state.world.write({
         gravity: 38,
-        thread: 2e6,
-        bend: 4e4,
-        coil: 3e6,
-        taut: 0.96,
+        thread: 1.2e5,
+        bend: 1.5e3,
+        coil: 1.6e5,
+        taut: 0.93,
         drag: 2.2,
         hops: 6,
         tick: ticks,

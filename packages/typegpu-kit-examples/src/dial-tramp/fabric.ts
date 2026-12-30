@@ -119,7 +119,7 @@ export function createFabric(
         position: cameras.toClip(node.position),
         world: node.position,
         normal: node.normal,
-        disc: flat.$[vertexIndex].xy,
+        disc: flat.$[vertexIndex].at.xy,
         stretch: node.stretch,
         key: instanceIndex,
       });
@@ -135,7 +135,7 @@ export function createFabric(
 
       // The knit: ribs of small loops, which fade out before they get finer than the pixels
       const rib = disc * RIBS;
-      const fine = std.smoothstep(0.45, 0.12, blur * RIBS);
+      const fine = std.smoothstep(0.2, 0.07, blur * RIBS);
       const row = std.floor(rib.x * 2);
       const loop = d.vec2f(
         std.cos(rib.x * 4 * Math.PI),

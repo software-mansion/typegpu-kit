@@ -40,7 +40,7 @@ export function createSprings(root: TgpuRoot, { cloth, state }: { cloth: Cloth; 
       const key = std.intdiv(instanceIndex, SPRINGS);
       const own = hems.$[instanceIndex % SPRINGS];
       const at = state.places.$[key].at;
-      const disc = state.flat.$[own];
+      const disc = state.flat.$[own].at;
       const thick = std.sqrt(at.w);
       const from = at.xyz + d.vec3f(disc.x, 0, disc.y) * (RING.middle * at.w);
       const to = skin.$[key * NODES + own].position;

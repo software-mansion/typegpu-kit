@@ -113,17 +113,95 @@ export function hemNode(step: number): number {
   return (last - along) * SIDE;
 }
 
-/** Node positions on a flat unit disc in x and y, with z 1 on the hem and w 1 at a coil. */
-export function flatDisc(): d.v4f[] {
+/** A node of the flat unit disc, with a stiffness for each of the threads that `THREADS` lists. */
+export const Flat = d.struct({
+  /** x and y on the disc, with z 1 on the hem and w 1 at a coil. */
+  at: d.vec4f,
+  threads: d.arrayOf(d.f32, 8),
+});
+
+/** The neighbours that threads run to, as steps along a grid's columns and rows. */
+export const THREADS = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+  [1, 1],
+  [-1, 1],
+  [1, -1],
+  [-1, -1],
+].map(([x, y]) => d.vec2i(x!, y!));
+
+/** The ends of a cell's four sides and two diagonals, as corners 0 to 3 in reading order. */
+const LINKS = [
+  [0, 1],
+  [2, 3],
+  [0, 2],
+  [1, 3],
+  [0, 3],
+  [1, 2],
+] as const;
+
+/**
+ * Stiffness of a cell's six links that makes it pull alike in every direction, whatever its shape.
+ * Springs along unit directions n store energy as the sum of k L² n⊗n⊗n⊗n does, and a sheet with
+ * no grain has 3, 0, 1, 0, 3 for that tensor's parts, times its area. Coordinate descent finds the
+ * smallest stiffnesses from 0 up that come closest.
+ */
+function evenly(corners: readonly d.v4f[]): number[] {
+  const parts = LINKS.map(([from, to]) => {
+    const x = corners[to]!.x - corners[from]!.x;
+    const y = corners[to]!.y - corners[from]!.y;
+    const long = Math.hypot(x, y);
+    const c = x / long;
+    const s = y / long;
+    return { long, row: [c ** 4, 2 * c ** 3 * s, 2 * c * c * s * s, 2 * c * s ** 3, s ** 4] };
+  });
+  const left = [3, 0, 2, 0, 3];
+  const share = LINKS.map(() => 0);
+  for (let sweep = 0; sweep < 40; sweep++) {
+    parts.forEach(({ row }, i) => {
+      const along = row.reduce((sum, part, k) => sum + part * left[k]!, 0);
+      const size = row.reduce((sum, part) => sum + part * part, 0.01);
+      const next = Math.max(share[i]! + (along - 0.01 * share[i]!) / size, 0.04);
+      row.forEach((part, k) => (left[k]! -= part * (next - share[i]!)));
+      share[i] = next;
+    });
+  }
+  const area = parts[4]!.long * parts[5]!.long * 0.5;
+  return parts.map(({ long }, i) => (share[i]! * area) / (long * long));
+}
+
+/** The flat unit disc's nodes, with threads of about stiffness 1 along the grid. */
+export function flatDisc(): d.Infer<typeof Flat>[] {
   const last = SIDE - 1;
   const flat = Array.from({ length: NODES }, (_, i) => {
     const column = i % SIDE;
     const row = Math.floor(i / SIDE);
     const [x, z] = onDisc((column / last) * 2 - 1, (row / last) * 2 - 1);
     const hem = column === 0 || row === 0 || column === last || row === last;
-    return d.vec4f(x, z, hem ? 1 : 0, 0);
+    return { at: d.vec4f(x, z, hem ? 1 : 0, 0), threads: Array.from({ length: 8 }, () => 0) };
   });
-  for (let k = 0; k < SPRINGS; k++) flat[hemNode(k * SPRING_EVERY)]!.w = 1;
+  for (let k = 0; k < SPRINGS; k++) flat[hemNode(k * SPRING_EVERY)]!.at.w = 1;
+
+  for (let row = 0; row < last; row++) {
+    for (let column = 0; column < last; column++) {
+      const first = row * SIDE + column;
+      const nodes = [first, first + 1, first + SIDE, first + SIDE + 1];
+      const stiff = evenly(nodes.map((node) => flat[node]!.at));
+      LINKS.forEach(([from, to], i) => {
+        for (const [a, b] of [
+          [from, to],
+          [to, from],
+        ] as const) {
+          const x = (b % 2) - (a % 2);
+          const y = (b >> 1) - (a >> 1);
+          const thread = THREADS.findIndex((step) => step.x === x && step.y === y);
+          flat[nodes[a]!]!.threads[thread]! += stiff[i]! / 2;
+        }
+      });
+    }
+  }
   return flat;
 }
 
@@ -136,7 +214,7 @@ export const swap = tgpu.bindGroupLayout({
 export function createState(root: TgpuRoot) {
   const count = NODES * KEYS;
   const disc = flatDisc();
-  const flat = root.createReadonly(d.arrayOf(d.vec4f, NODES), disc);
+  const flat = root.createReadonly(d.arrayOf(Flat, NODES), disc);
   const predicted = [0, 1].map(() =>
     root.createBuffer(d.arrayOf(d.vec4f, count)).$usage('storage'),
   );
