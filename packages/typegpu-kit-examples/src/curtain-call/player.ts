@@ -157,7 +157,9 @@ export function createPlayer(root: TgpuRoot, light: Light) {
       const card = box(p - d.vec2f(0, middle), half, 0.085);
       const hole = box(p, mood.$.window, WINDOW_CORNER);
 
-      const past = light.pastVelvet(d.vec3f(p, 0.004), d.vec3f(0, 0, 1), 9);
+      // Turned from pixel to pixel, nine taps make one wide soft edge
+      const turn = std.fract(std.sin(std.dot(p, d.vec2f(1271, 3117))) * 4375.5) * Math.PI;
+      const past = light.pastVelvet(d.vec3f(p, 0.004), d.vec3f(0, 0, 1), 9, turn);
       const lit = falls(p, past);
       // Down through amber, as a dimmed lamp goes
       const dusk = std.mix(d.vec3f(0.95, 0.5, 0.32), d.vec3f(1), house * house);

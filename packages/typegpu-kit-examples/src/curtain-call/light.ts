@@ -12,6 +12,8 @@ const STAGE = d.vec3f(1, 0.8, 0.52);
 export const WINDOW_CORNER = 0.045;
 /** Texels along each side of the shadow map, and the world units it covers. */
 const MAP = { texels: 1536, reach: 2.3 };
+/** Radians the taps of a small soft edge are turned by, off the map's own grid. */
+export const TURN = 0.34;
 /** World units a point is lifted along its normal before it is looked up in the shadow map. */
 const LIFT = 0.012;
 
@@ -31,6 +33,8 @@ export const Mood = d.struct({
   nerds: d.f32,
   /** 0 while nothing can be seen of the stage, which then is not marched. */
   awake: d.f32,
+  /** Middle and half width of the part of the window where the stage can be seen. */
+  gap: d.vec2f,
   /** Height of the stage above its place in the wide window, and how near the view is to it. */
   lift: d.f32,
   near: d.f32,
@@ -65,17 +69,17 @@ export function createLight(root: TgpuRoot) {
     minFilter: 'linear',
   });
 
-  /** Share of the lamp's light that reaches a point past the velvet, softened over nine taps. */
-  const pastVelvet = (point: d.v3f, normal: d.v3f, soft: number) => {
+  /** Share of the lamp's light that reaches a point past the velvet, softened over nine taps turned by `turn` radians. */
+  const pastVelvet = (point: d.v3f, normal: d.v3f, soft: number, turn: number) => {
     'use gpu';
     const at = mood.$.shadow * d.vec4f(point + normal * LIFT, 1);
     const uv = d.vec2f(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5);
+    const cos = std.cos(turn) * (soft / MAP.texels);
+    const sin = std.sin(turn) * (soft / MAP.texels);
     let lit = d.f32(0);
     for (let y = -1; y <= 1; y++) {
       for (let x = -1; x <= 1; x++) {
-        const tap =
-          uv +
-          d.vec2f(d.f32(x) + d.f32(y) * 0.35, d.f32(y) - d.f32(x) * 0.35) * (soft / MAP.texels);
+        const tap = uv + d.vec2f(d.f32(x) * cos + d.f32(y) * sin, d.f32(y) * cos - d.f32(x) * sin);
         lit += std.textureSampleCompareLevel(maps.depth.$, compare.$, tap, at.z);
       }
     }
@@ -88,7 +92,8 @@ export function createLight(root: TgpuRoot) {
     const depth = std.max(-point.z, 0);
     const at = point.xy + (TO_LAMP.xy / TO_LAMP.z) * depth;
     const soft = 0.012 + depth * 0.22;
-    return 1 - std.smoothstep(-soft, soft, box(at, mood.$.window, WINDOW_CORNER));
+    const inside = 1 - std.smoothstep(-soft, soft, box(at, mood.$.window, WINDOW_CORNER));
+    return std.max(inside, std.smoothstep(-0.01, 0.02, point.z));
   };
 
   /** The lamp's colour, dimmed and warmed as the house lights go down. */

@@ -19,6 +19,8 @@ export function captionOf(state: Director['state']) {
   const { off, playing } = state;
   if (state.changing) return '[furniture being moved]';
   if (!playing) {
+    if (state.mending) return '[hooks being counted]';
+    if (off.wave > 0.4) return '[awkward silence]';
     if (off.fright > 0.4) return '[shriek]';
     if (state.snatched > 0.2) return '[offended rustling]';
     if (off.poke > 0.5) return state.beat < SWAP ? '[suspicious sniffing]' : '[smug silence]';

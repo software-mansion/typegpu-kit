@@ -20,6 +20,9 @@ const drawn = (layout: Layout) => [layout.window[0] * 0.52, -0.18 + layout.lift 
 /** Where the velvet takes the cursor as it is tugged from its grip, and where that flinches to. */
 const tugged = (layout: Layout) => [layout.window[0] * 0.33, -0.2 + layout.lift * 0.6] as const;
 const recoiled = (layout: Layout) => [layout.window[0] * 0.62, 0.02 + layout.lift * 0.6] as const;
+/** Where the cursor takes the velvet to bring it down, and how far it pulls. */
+const grabbed = (layout: Layout) => [0.09, -0.12 + layout.lift * 0.6] as const;
+const heaved = (layout: Layout) => [layout.window[0] * 0.76, -0.55 + layout.lift * 0.6] as const;
 const large = () => [0.02, 0.13] as const;
 const on = (control: keyof typeof BUTTONS) => (layout: Layout) => {
   const { x } = BUTTONS[control];
@@ -27,14 +30,15 @@ const on = (control: keyof typeof BUTTONS) => (layout: Layout) => {
 };
 
 /**
- * What the demo does while nobody touches it, in seconds. First a peek, for which the curtain is
- * tugged shut, and the show, hauled back once by its scrubber so the magician comes out of the hat
- * by his feet. Then a change of the set with the solver's threads coloured, and a pause that drops
- * the curtain at the best of the trick.
+ * What the demo does while nobody touches it, in seconds. A peek, for which the curtain is tugged
+ * shut. The show, paused as the paws have the magician's nose, then hauled back by its scrubber so
+ * he comes out of the hat by his feet. Then a change of the set seen with the threads' strain, and
+ * a pull that brings the velvet down on it.
  */
-const LENGTH = 40.6;
+const LENGTH = 34.4;
 const PEEK = { from: 0.95, until: 2.95 };
-const SCRUB = { from: 9.7, until: 12.3 };
+const SCRUB = { from: 12.6, until: 15.2 };
+const TEAR = { from: 26.7, until: 28.5 };
 /** Seconds into the scrub, and into the show it hauls to. */
 const HAULED: readonly (readonly [at: number, show: number])[] = [
   [0, 5.2],
@@ -46,13 +50,12 @@ const HAULED: readonly (readonly [at: number, show: number])[] = [
   [2.6, 5.4],
 ];
 const PRESSES: readonly (readonly [at: number, control: Control])[] = [
-  [4, 'big'],
-  [19.6, 'nerds'],
-  [20.4, 'next'],
-  [23.2, 'nerds'],
-  [24.1, 'big'],
-  [26.6, 'play'],
-  [29.4, 'big'],
+  [3.8, 'big'],
+  [8.05, 'play'],
+  [10.4, 'big'],
+  [23.3, 'nerds'],
+  [24, 'next'],
+  [29.3, 'nerds'],
 ];
 const MARKS: readonly Mark[] = [
   { at: 0.1, to: velvet },
@@ -62,28 +65,30 @@ const MARKS: readonly Mark[] = [
   { at: 2.5, to: drawn },
   { at: 2.72, to: tugged },
   { at: 3, to: recoiled },
-  { at: 3.3, to: recoiled },
-  { at: 3.9, to: large },
-  { at: 4.25, to: large },
-  { at: 5.1, to: aside },
-  { at: 18.6, to: aside },
-  { at: 19.5, to: on('nerds') },
-  { at: 19.75, to: on('nerds') },
-  { at: 20.3, to: on('next') },
-  { at: 20.8, to: on('next') },
-  { at: 23, to: on('nerds') },
-  { at: 23.35, to: on('nerds') },
-  { at: 24, to: large },
-  { at: 24.4, to: large },
-  { at: 25.1, to: aside },
-  { at: 25.6, to: aside },
-  { at: 26.45, to: on('play') },
-  { at: 27, to: on('play') },
-  { at: 27.8, to: velvet },
-  { at: 28.7, to: velvet },
-  { at: 29.3, to: large },
-  { at: 29.7, to: large },
-  { at: 30.6, to: aside },
+  { at: 3.2, to: recoiled },
+  { at: 3.7, to: large },
+  { at: 4, to: large },
+  { at: 4.8, to: aside },
+  { at: 7, to: aside },
+  { at: 7.9, to: on('play') },
+  { at: 8.3, to: on('play') },
+  { at: 8.9, to: velvet },
+  { at: 9.7, to: velvet },
+  { at: 10.3, to: large },
+  { at: 10.6, to: large },
+  { at: 11.4, to: aside },
+  { at: 22.3, to: aside },
+  { at: 23.2, to: on('nerds') },
+  { at: 23.45, to: on('nerds') },
+  { at: 23.9, to: on('next') },
+  { at: 24.4, to: on('next') },
+  { at: 26.1, to: grabbed },
+  { at: 26.75, to: grabbed },
+  { at: 27.45, to: heaved },
+  { at: 28.5, to: heaved },
+  { at: 29.2, to: on('nerds') },
+  { at: 29.6, to: on('nerds') },
+  { at: 30.4, to: aside },
   { at: LENGTH - 0.9, to: aside },
   { at: LENGTH, to: velvet },
 ];
@@ -132,8 +137,10 @@ export function createLoop(player: Player) {
       state.cursor.at = [x, y];
       state.cursor.shown += (1 - state.cursor.shown) * clock.ease(dt, 8);
 
-      if (now >= PEEK.from && before < PEEK.until) player.hold(x, y, before < PEEK.from);
-      if (passed(PEEK.until)) player.release();
+      for (const { from: start, until } of [PEEK, TEAR]) {
+        if (now >= start && before < until) player.hold(x, y, before < start);
+        if (passed(until)) player.release();
+      }
       if (now >= LENGTH) now = 0;
     },
   };

@@ -45,8 +45,12 @@ const LDR = 'rgba8unorm';
 const FOV = 0.4;
 /** Radians the view leans after the pointer, and how fast. */
 const LEAN = { yaw: 0.075, pitch: 0.045, rate: 3 };
+/** Steps a late frame may take. One later than that drops the rest. */
+const STEPS = 6;
+/** How far the view drops as the hem lands. */
+const KNOCK = 0.022;
 /** Beats of the act the view closes in for, and how near. */
-const CLOSE = { from: 2.4, until: 7.7, near: 1.2 };
+const CLOSE = { from: 2.4, until: 14, near: 1.2 };
 /** Velvet's dyes in display values. */
 const DYES = {
   crimson: [0.66, 0.02, 0.09],
@@ -55,6 +59,8 @@ const DYES = {
   plum: [0.42, 0.06, 0.4],
 } satisfies Record<string, readonly [number, number, number]>;
 type Dye = keyof typeof DYES;
+/** Half the width of the stage that is drawn while only a gap shows it. */
+const AT_GAP = 0.6;
 /** Depth of the velvet's middle, which the hand and the pointer's strokes are read at. */
 const VELVET = -0.13;
 
@@ -106,7 +112,7 @@ export async function createScene(
   const player = createPlayer(root, light);
   const font = text.font(root, options.font);
   const labels = createLabels(root, font, light);
-  const stats = createStats(root, font);
+  const stats = createStats(root, font, cloth.batches);
   const { pointer, cursor } = createCursor(root);
 
   const shadow = passes.create(root, {
@@ -135,7 +141,7 @@ export async function createScene(
   const smooth = post.fxaa(root, { format: surface.format, source: screen.ldr });
   await root.compile();
 
-  const sim = clock.fixedStep({ step: STEP, maxSteps: 4 });
+  const sim = clock.fixedStep({ step: STEP, maxSteps: STEPS });
   let time = 0;
   let hung = false;
   /** How far the view has closed in on the card, for full screen. */
@@ -240,10 +246,10 @@ export async function createScene(
       lean.y += (lean.toY - lean.y) * clock.ease(dt, LEAN.rate);
       view.goal.yaw = (lean.x + Math.sin(time * 0.31) * 0.35) * LEAN.yaw;
       view.goal.pitch = (lean.y * -1 + Math.sin(time * 0.23) * 0.3) * LEAN.pitch;
-      view.update(dt);
-
       director.update(dt, time, layout);
       const { state } = director;
+      view.goal.target[1]! += state.thud * KNOCK;
+      view.update(dt);
       const [half, high] = layout.window;
       const close =
         layout.near === 1 && state.playing && state.beat > CLOSE.from && state.beat < CLOSE.until;
@@ -263,6 +269,7 @@ export async function createScene(
       const brush = moved > 0 && moved < 1 ? Math.min(1, moved * 14) / moved : 0;
       cloth.rig.patch({
         gravity: (5.2 + state.falling * 9) * values.weight,
+        torn: d.vec2f(...state.torn),
         drawn: state.falling,
         gap: d.vec4f(
           gapX,
@@ -299,6 +306,12 @@ export async function createScene(
 
       nerds += ((state.nerds ? 1 : 0) - nerds) * clock.ease(dt, 9);
       const { off } = state;
+      const ajar =
+        state.playing ||
+        state.grip > 0 ||
+        state.hauled > 0.02 ||
+        state.falling > 0.3 ||
+        state.torn[0] + state.torn[1] > 0;
       const seen =
         state.playing ||
         state.changing ||
@@ -313,6 +326,8 @@ export async function createScene(
         window: d.vec2f(half, high),
         time,
         ...staging,
+        // Shut, the stage is only seen round whoever is at the gap
+        gap: ajar ? d.vec2f(0, half) : d.vec2f(gapX, AT_GAP),
         nerds,
         awake: seen ? 1 : 0,
       });
@@ -324,7 +339,7 @@ export async function createScene(
         gone: state.gone,
         over: state.over,
         pressed: state.pressed,
-        knob: state.knob,
+        knob: state.knob + state.thud * 0.5,
       });
       pointer.write({
         at: d.vec3f(...state.cursor.at, 0.01),
@@ -334,8 +349,12 @@ export async function createScene(
       });
       labels.show(state.show);
       labels.caption(state.captions ? captionOf(state) : '');
-      stats.update(state.nerds, dt, values.velvet, state.changing);
-      audio.update(state, dt);
+      stats.update(state.nerds, dt, values.velvet, {
+        buffering: state.changing,
+        late: dt > STEPS * STEP + 1e-3,
+        hooked: 1 - (state.torn[0] + state.torn[1]) / 2,
+      });
+      audio.update(state, dt, director.alone);
 
       const pass = frame.encoder.beginComputePass();
       if (!hung) {
@@ -351,7 +370,7 @@ export async function createScene(
         state.grasping = false;
       }
       for (let steps = sim.update(dt); steps > 0; steps--) cloth.step(pass);
-      cloth.dress(pass);
+      cloth.prepare(pass);
       pass.end();
 
       shadow.record(frame);

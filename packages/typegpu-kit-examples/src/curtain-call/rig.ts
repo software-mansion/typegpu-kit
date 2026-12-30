@@ -10,7 +10,6 @@ export const H = STEP / SUBSTEPS;
 
 /** What the solver does, for the stats that players keep for nerds. */
 export const SOLVER = {
-  batches: 14,
   substeps: SUBSTEPS,
   rate: Math.round(1 / STEP),
   constraints:
@@ -41,6 +40,8 @@ export const Rig = d.struct({
   hauled: d.vec2f,
   gravity: d.f32,
   time: d.f32,
+  /** Share of each half's width that has come off its hooks, from its leading edge. */
+  torn: d.vec2f,
   /** How hard the closing cord draws the halves back together, from 0 to 1. */
   drawn: d.f32,
   /** The pulley of the right half's cord. The left one mirrors it. */
@@ -69,6 +70,8 @@ export const Thread = d.struct({
   open: d.f32,
   /** Which way its pile has been stroked. */
   nap: d.vec2f,
+  /** How far the threads at it are pulled past their length, as a share of it. */
+  strain: d.f32,
 });
 
 /** A thread's column, row and half, and its place in the buffers. */

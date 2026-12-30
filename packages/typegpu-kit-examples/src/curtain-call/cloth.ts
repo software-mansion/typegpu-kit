@@ -29,6 +29,10 @@ const SHOVE = 0.009;
 const FASTEST = 7;
 /** Air drag along a thread's normal and in every direction, per second. */
 const DRAG = { broadside: 3.2, all: 0.55 };
+/** Height over the sill at which fallen velvet lies, on the footlights. */
+const HEAP = 0.08;
+/** The furthest a hook carries its velvet in a substep, back to its place on the rail. */
+const CARRY = 0.007;
 /** Columns by the wall, which always hang behind the card. */
 const WALL = COLS * 0.4;
 /** Rows of the heading that keep their pleats, stiffened as buckram is. */
@@ -92,6 +96,12 @@ export function createCloth(root: TgpuRoot) {
   const reels = root.createMutable(d.arrayOf(d.f32, HALVES));
   const rig = root.createUniform(Rig);
 
+  /** Columns of `half` still on their hooks, counted from the wall. */
+  const hooked = (half: number) => {
+    'use gpu';
+    return (1 - std.select(rig.$.torn.y, rig.$.torn.x, half === 0)) * COLS;
+  };
+
   const pipelineOf = (body: (thread: d.Infer<typeof Address>) => void) =>
     root.createComputePipeline({ compute: kernel(body) });
 
@@ -106,18 +116,21 @@ export function createCloth(root: TgpuRoot) {
     const here = pin + d.vec3f(askew, -down, askew * 0.5);
     now.$[i] = d.vec4f(here, std.select(weight, d.f32(0), r === 0));
     before.$[i] = d.vec4f(here, 0);
-    threads.$[i] = Thread({ normal: d.vec3f(0, 0, 1), open: 1, nap: d.vec2f() });
+    threads.$[i] = Thread({ normal: d.vec3f(0, 0, 1), open: 1, nap: d.vec2f(), strain: 0 });
     held.$[i] = d.vec4f();
   });
 
   /** Moves every thread by its speed, gravity and the air for a substep. */
-  const move = pipelineOf(({ c, half, i }) => {
+  const move = pipelineOf(({ c, r, half, i }) => {
     'use gpu';
     const here = d.vec4f(now.$[i]);
+    if (r === 0) {
+      here.w = std.select(d.f32(LIGHT), d.f32(0), d.f32(c) < hooked(half));
+    }
     if (here.w === 0) {
-      const pin = pins.$[half * COLS + c].xyz;
+      const way = (pins.$[half * COLS + c].xyz - here.xyz) * 0.18;
       before.$[i] = d.vec4f(here);
-      now.$[i] = d.vec4f(std.mix(here.xyz, pin, 0.18), 0);
+      now.$[i] = d.vec4f(here.xyz + way * std.min(1, CARRY / std.max(std.length(way), 1e-6)), 0);
       return;
     }
     let speed = (here.xyz - before.$[i].xyz) / H;
@@ -147,6 +160,8 @@ export function createCloth(root: TgpuRoot) {
     const byColumn = across !== 0;
     const stride = byColumn ? Math.abs(across) : down;
     const give = compliance / (H * H);
+    // Strands bend where the velvet they hang from would not
+    const limp = pushes && !byColumn ? 12 : 1;
     // Threads of the fringe hang free of their neighbours
     const last = byColumn ? HEM : ROWS - 1;
     const solve = tgpu.computeFn({
@@ -178,7 +193,7 @@ export function createCloth(root: TgpuRoot) {
       const between = b.xyz - a.xyz;
       const length = std.max(std.length(between), 1e-6);
       if (pushes && length >= rest) return;
-      const weights = a.w + b.w + give;
+      const weights = a.w + b.w + give * std.select(d.f32(1), d.f32(limp), second.y > HEM);
       if (weights <= 0) return;
       const pull = between * ((length - rest) / (length * weights));
       now.$[i] = d.vec4f(a.xyz + pull * a.w, a.w);
@@ -222,7 +237,10 @@ export function createCloth(root: TgpuRoot) {
     const pin = pins.$[half * COLS + c].xyz;
     let point = d.vec3f(here.xyz);
 
-    if (r < BUCKRAM) {
+    const on = hooked(half);
+    const hangs = d.f32(c) < on;
+
+    if (hangs && r < BUCKRAM) {
       const stiff = 0.3 * (1 - d.f32(r) / BUCKRAM);
       point.x = std.mix(point.x, pin.x, stiff);
       point.z = std.mix(point.z, pin.z, stiff);
@@ -239,7 +257,7 @@ export function createCloth(root: TgpuRoot) {
       point = leash(point, pulley, std.mix(slack, 0.045 + 0.13 * s, haul), 0.35);
     }
 
-    if (rig.$.drawn > 0) {
+    if (hangs && rig.$.drawn > 0) {
       const home = d.f32(c) / (COLS - 1);
       point.x += std.clamp((pin.x - point.x) * 0.05, -0.006, 0.006) * rig.$.drawn * (0.35 + home);
     }
@@ -255,8 +273,10 @@ export function createCloth(root: TgpuRoot) {
       }
     }
 
+    // A half that comes off its hooks leaves the other to swing back
+    const torn = std.select(rig.$.torn.yx, rig.$.torn, half === 0);
     const grip = held.$[i];
-    if (rig.$.hand.w > 0 && grip.w > 0) {
+    if (rig.$.hand.w > 0 && grip.w > 0 && torn.y === 0) {
       const wanted = rig.$.hand.xyz + grip.xyz;
       const pull = (wanted - point) * (0.3 * grip.w * rig.$.hand.w);
       point += pull * std.min(1, 0.02 / std.max(std.length(pull), 1e-5));
@@ -297,11 +317,24 @@ export function createCloth(root: TgpuRoot) {
     const beyond = std.max(std.abs(point.x) - rig.$.window.x, std.abs(point.y) - rig.$.window.y);
     if (beyond > 0 && point.z > -0.07 && point.z < 0.03) {
       const front = point.z > -0.03 && d.f32(c) > WALL;
-      point.z = std.select(d.f32(-0.07), d.f32(0.03), front);
+      const wanted = std.select(d.f32(-0.07), d.f32(0.03), front);
+      before.$[i].z += wanted - point.z;
+      point.z = wanted;
     }
 
-    // Nothing hangs lower than its own length of velvet
-    point = leash(point, pin, d.f32(r) * rig.$.spacing.y * 1.004, d.f32(1));
+    if (hangs) {
+      // Nothing hangs lower than its own length of velvet
+      point = leash(point, pin, d.f32(r) * rig.$.spacing.y * 1.004, d.f32(1));
+    } else {
+      // Off its hooks it hangs from the last that holds, and lies in a heap on the sill
+      const last = std.max(std.ceil(on) - 1, 0);
+      const reach = std.length(d.vec2f(d.f32(c) - last, d.f32(r)) * rig.$.spacing);
+      point = leash(point, pins.$[half * COLS + d.u32(last)].xyz, reach * 1.004, d.f32(1));
+      const floor = -rig.$.window.y + HEAP;
+      if (point.y < floor && point.z < 0) {
+        point = d.vec3f(std.mix(point.x, start.x, 0.4), floor, std.mix(point.z, start.z, 0.4));
+      }
+    }
     now.$[i] = d.vec4f(point, here.w);
   });
 
@@ -382,7 +415,9 @@ export function createCloth(root: TgpuRoot) {
     const across = place(x + 1, y, half) - place(x - 1, y, half);
     const down = place(x, y + 1, half) - place(x, y - 1, half);
     const facing = std.cross(down, across) * side;
-    const normal = facing / std.max(std.length(facing), 1e-7);
+    // A thread at the turn of a sharp fold faces neither way, and leaves the light to its neighbours
+    const area = std.length(facing) / (4 * rig.$.spacing.x * rig.$.spacing.y);
+    const normal = facing * (std.smoothstep(0.1, 0.9, area) / std.max(std.length(facing), 1e-7));
     const here = now.$[i].xyz;
 
     let hidden = d.f32(0);
@@ -397,12 +432,19 @@ export function createCloth(root: TgpuRoot) {
 
     let nap = threads.$[i].nap * std.exp(-0.15 * rig.$.frame);
     const stroke = rig.$.stroke;
-    const touch = 1 - std.smoothstep(0.02, 0.1, std.distance(here.xy, stroke.xy));
+    const near = 1 - std.smoothstep(0.02, 0.1, std.distance(here.xy, stroke.xy));
+    const touch = near * (1 - std.exp(-90 * rig.$.frame));
     nap += (stroke.zw - nap * std.length(stroke.zw)) * touch * std.saturate(normal.z);
+    const pulled = std.max(
+      std.select(d.f32(0), std.distance(place(x + 1, y, half), here) / rig.$.spacing.x, r <= HEM),
+      std.distance(place(x, y + 1, half), here) / rig.$.spacing.y,
+    );
+    const strain = std.max(pulled - 1, 0);
     threads.$[i] = Thread({
       normal,
       open: std.mix(threads.$[i].open, open, 1 - std.exp(-55 * rig.$.frame)),
       nap,
+      strain: std.mix(threads.$[i].strain, strain, 1 - std.exp(-14 * rig.$.frame)),
     });
   });
 
@@ -416,6 +458,8 @@ export function createCloth(root: TgpuRoot) {
     threads,
     reels,
     rig,
+    /** Batches of constraints solved in each substep. */
+    batches: constraints.length,
 
     /** Writes the window and the velvet's size for it. Follow it with `hang`. */
     fit(layout: Layout) {
@@ -443,7 +487,8 @@ export function createCloth(root: TgpuRoot) {
       cells.sort(pass);
       over(pass, part);
     },
-    dress: (pass: TgpuComputePass) => over(pass, dress),
+    /** Records what the velvet's shading reads of its threads. */
+    prepare: (pass: TgpuComputePass) => over(pass, dress),
   };
 }
 

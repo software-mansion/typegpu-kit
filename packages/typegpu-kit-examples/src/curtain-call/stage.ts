@@ -4,7 +4,7 @@ import { d, std } from 'typegpu';
 import { FLOOR } from './act.ts';
 import { EYE, FUR, GOLD, Near, PAPER, PINK, SKIN, WHITE, type Players } from './cast.ts';
 import { PIVOT } from './staging.ts';
-import { box, TO_LAMP, WINDOW_CORNER, type Light } from './light.ts';
+import { box, TO_LAMP, TURN, WINDOW_CORNER, type Light } from './light.ts';
 
 /** The painted night at the back of the stage. */
 const BACK = -1.75;
@@ -159,7 +159,8 @@ export function createStage(players: Players, light: Light) {
     // Whatever stands out from the window is in the house's light
     const out = std.smoothstep(-0.62, -0.18, p.z);
     if (out > 0) {
-      const past = light.pastVelvet(inWorld(p), n, d.f32(3)) * light.throughWindow(inWorld(p));
+      const past =
+        light.pastVelvet(inWorld(p), n, d.f32(3), TURN) * light.throughWindow(inWorld(p));
       const facing = std.saturate((std.dot(n, TO_LAMP) + 0.2) / 1.2);
       const room = std.mix(d.vec3f(0.07, 0.05, 0.08), d.vec3f(0.62, 0.55, 0.52), mood.$.house);
       color += base * (light.lamp() * (facing * past) + room * (0.6 + 0.4 * n.y)) * out;
@@ -264,6 +265,7 @@ export function createStage(players: Players, light: Light) {
       const first = (toGlass - PROUD / -way.z) / near;
       const last = std.select(toGlass / near, (BACK + 0.02 - eye.z) / way.z, inside);
 
+      const hidden = mood.$.awake < 0.5 || std.abs(world.x - mood.$.gap.x) > mood.$.gap.y;
       let t = first;
       let hit = false;
       let stuff = d.f32(0);
@@ -272,7 +274,7 @@ export function createStage(players: Players, light: Light) {
       let grazed = d.f32(0);
       let grazedStuff = d.f32(0);
       for (let i = 0; i < STEPS; i++) {
-        if (mood.$.awake < 0.5) break;
+        if (hidden) break;
         const met = field(eye + way * t);
         if (met.far < 0.0009) {
           hit = true;

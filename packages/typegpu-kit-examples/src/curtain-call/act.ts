@@ -66,6 +66,8 @@ export interface Cast {
   rabbit: Figure;
   /** How the hat leans to the side and how much it is squashed. */
   hat: { lean: number; squash: number };
+  /** How far the hat's table stands back, out of the way of whoever is at the curtain. */
+  back: number;
 }
 
 /** Stands the magician at `x`, as he waits between his moves. */
@@ -112,8 +114,8 @@ function magicianAt(t: number): Figure {
     [2.3, 0.16, 0.08, 0.05],
     [2.6, 0.12, -0.08, 0],
     [4.3, 0.1, -0.12, 0],
-    [4.55, -0.2, -0.16, 0.02],
-    [5, -0.12, 0, 0],
+    [4.55, -0.12, -0.11, 0.02],
+    [5, -0.08, 0, 0],
     [5.6, 0.2, 0.17, -0.03],
     [6.8, 0.2, 0.16, -0.02],
   ]);
@@ -398,5 +400,10 @@ export function castAt(t: number): Cast {
             ? Math.sin(t * 17) * 0.06 * Math.max(0, Math.sin(t * 2.6))
             : 0;
   const gulp = t > 7.9 && t < 8.4 ? Math.sin(((t - 7.9) / 0.5) * Math.PI * 2) * 0.14 : 0;
-  return { magician: magicianAt(t), rabbit: rabbitAt(t), hat: { lean: knock, squash: gulp } };
+  return {
+    magician: magicianAt(t),
+    rabbit: rabbitAt(t),
+    hat: { lean: knock, squash: gulp },
+    back: 0,
+  };
 }

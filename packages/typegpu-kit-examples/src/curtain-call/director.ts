@@ -1,5 +1,6 @@
 import { clock } from '@typegpu/kit';
 import { beatAt, DURATION, SWAP } from './act.ts';
+import { createHooks, HOOKS } from './hooks.ts';
 import type { Layout } from './layout.ts';
 import { createLoop } from './loop.ts';
 import { between, eased, type V3 } from './math.ts';
@@ -21,6 +22,14 @@ const SNATCH = 1.4;
 /** Seconds he tugs before it slips from the hand, and his nose stays caught after. */
 const TUG = 0.34;
 const CAUGHT = 0.45;
+/** How far the velvet stretches before its hooks give, as a share of the window's half width. */
+const YANK = 0.62;
+/** Seconds of fright once the velvet is down, before he thinks to wave. */
+const AGHAST = 1.15;
+/** Where he stands exposed, as a share of the window's half width. */
+const BESIDE = 0.29;
+/** Seconds until the weight of a falling hem lands. */
+const LANDS = 0.3;
 /** Seconds the stagehands take behind the curtain to change the set. */
 const CHANGING = 2.6;
 
@@ -35,7 +44,9 @@ export type Cue =
   | 'end'
   | 'slip'
   | 'gulp'
-  | 'bow';
+  | 'bow'
+  | 'pop'
+  | 'hook';
 
 export interface Heard {
   /** Takes a cue for its sound. `level` scales it. */
@@ -90,11 +101,17 @@ const createState = () => ({
     seize: 0,
     held: [0, 0, 0],
     press: 0,
+    wave: 0,
   } as {
     -readonly [K in keyof Offstage]: Offstage[K];
   },
   /** Whether the set is being changed behind the curtain. */
   changing: false,
+  /** Share of each half that is off its hooks, and whether it is being hung again. */
+  torn: [0, 0] as [number, number],
+  mending: false,
+  /** The knock of the hem as it lands, dying away. */
+  thud: 0,
   /** 1 as the performer pulls the curtain shut on a peeker. */
   snatched: 0,
 });
@@ -108,6 +125,7 @@ export function createDirector(sound: Heard) {
   const nose = clock.spring({ stiffness: 95, damping: 11 });
   const haul = clock.spring({ stiffness: 17, damping: 7.2 });
   const state = createState();
+  const hooks = createHooks(sound);
   /** Seconds since the curtain last fell, and into a change of the set. */
   let shut = 0;
   let changing = 0;
@@ -185,6 +203,12 @@ export function createDirector(sound: Heard) {
       state.hand[1] = y;
     }
   };
+  /** Whether the hand has pulled the velvet further than its hooks hold. */
+  const yanked = (layout: Layout) =>
+    state.grip > 0 &&
+    !state.playing &&
+    tugging <= 0 &&
+    Math.hypot(state.hand[0] - grasped[0]!, state.hand[1] - grasped[1]!) > YANK * layout.window[0];
   const release = () => {
     if (tugging <= 0) state.grip = 0;
   };
@@ -202,9 +226,16 @@ export function createDirector(sound: Heard) {
   const lurk = (dt: number, time: number, layout: Layout) => {
     const { off } = state;
     const closed = !state.playing;
+    if (shut < LANDS && shut + dt >= LANDS && state.hauled < 0.3) state.thud = 1;
     shut += dt;
+    const bare = hooks.down;
+    if (bare) {
+      peeking = stuck = tugging = 0;
+      shut = 0.35;
+      poked = false;
+    }
     const settled = closed && shut > 0.3;
-    const peeped = settled && state.grip > 0 && tugging <= 0 && opened(layout) > 0.1;
+    const peeped = settled && state.grip > 0 && tugging <= 0 && !bare && opened(layout) > 0.1;
     const before = peeking;
     peeking = peeped || tugging > 0 ? peeking + dt : Math.max(0, peeking - dt * 1.5);
     if (before < NOTICE && peeking >= NOTICE) sound.cue('fright');
@@ -230,7 +261,10 @@ export function createDirector(sound: Heard) {
       }
     }
     stuck -= dt;
-    const seen = tugging > 0 || (peeped && peeking > NOTICE);
+    const aghast = bare && hooks.since < AGHAST;
+    const seen = aghast || tugging > 0 || (peeped && peeking > NOTICE);
+    const waves = bare && !aghast && !hooks.mending;
+    off.wave += ((waves ? 1 : 0) - off.wave) * clock.ease(dt, 8);
     const seizes = tugging > 0 || (peeped && peeking > NOTICE + 0.35);
     off.seize += ((seizes ? 1 : 0) - off.seize) * clock.ease(dt, seizes ? 13 : 9);
     off.held = [state.hand[0], state.hand[1], state.hand[2]];
@@ -239,7 +273,7 @@ export function createDirector(sound: Heard) {
     off.fright += ((seen ? 1 : 0) - off.fright) * clock.ease(dt, seen ? 16 : 5);
 
     const busy = changing > 0;
-    const out = closed && shut > BEAT && !peeped && !busy;
+    const out = closed && shut > BEAT && !peeped && !busy && !bare;
     if (out && !poked) {
       poked = true;
       sound.cue('poke');
@@ -253,7 +287,10 @@ export function createDirector(sound: Heard) {
     const stride = Math.sin(time * 2.1);
     // Caught, he is in the opening, not beside it
     const caught = peeped ? grasped[0]! + (state.hand[0] - grasped[0]!) * 0.3 : 0;
-    const beside = busy ? stride * layout.window[0] * 0.55 : caught;
+    const exposed = bare
+      ? (state.torn[1] > state.torn[0] ? BESIDE : -BESIDE) * layout.window[0]
+      : caught;
+    const beside = busy ? stride * layout.window[0] * 0.55 : exposed;
     off.x += (beside - off.x) * clock.ease(dt, busy ? 5 : 7);
     off.press += ((busy ? 0.75 + 0.25 * Math.sin(time * 11) : 0) - off.press) * clock.ease(dt, 7);
     const eyes: V3 =
@@ -333,7 +370,7 @@ export function createDirector(sound: Heard) {
 
     update(dt: number, time: number, layout: Layout) {
       // Nobody is idle who watches the show they started, or holds on to something
-      const busy = state.playing || state.scrubbing || state.grip > 0 || changing > 0;
+      const busy = hooks.down || state.playing || state.scrubbing || state.grip > 0 || changing > 0;
       if (quiet >= PATIENCE || !busy) quiet += dt;
       else quiet = 0;
       state.haste *= Math.exp(-dt * 10);
@@ -377,8 +414,14 @@ export function createDirector(sound: Heard) {
       }
       last = state.beat;
 
+      if (yanked(layout)) hooks.give(grasped[0]! > -0.06 ? 1 : 0);
+      hooks.update(dt, state.grip > 0, state.playing || changing > 0);
+      state.torn = [hooks.lost[0] / HOOKS, hooks.lost[1] / HOOKS];
+      state.mending = hooks.mending;
+
       if (state.playing) {
-        state.hauled = haul.step(1, dt);
+        // Nothing can be hauled that is not on its hooks
+        state.hauled = haul.step(hooks.down ? 0 : 1, dt);
       } else {
         // The cords are let go: the velvet falls at once
         haul.value *= Math.exp(-dt * 26);
@@ -388,19 +431,22 @@ export function createDirector(sound: Heard) {
       state.changing = changing > 0;
       const { playing } = state;
       state.house += ((playing ? 0 : 1) - state.house) * clock.ease(dt, playing ? 4.5 : 6);
-      const working = peeking > 0 ? 0.55 : 0;
+      const working = hooks.down ? 0.9 : peeking > 0 ? 0.55 : 0;
       state.stage += ((playing ? 1 : working) - state.stage) * clock.ease(dt, playing ? 3.4 : 7);
       state.gone +=
-        ((playing || changing > 0 || state.grip > 0 ? 1 : 0) - state.gone) *
+        ((playing || changing > 0 || state.grip > 0 || stuck > 0 || hooks.down ? 1 : 0) -
+          state.gone) *
         clock.ease(dt, playing ? 13 : 7);
       state.knob += ((state.scrubbing ? 1.35 : 1) - state.knob) * clock.ease(dt, 14);
       state.snatched *= Math.exp(-dt * 3);
+      state.thud *= Math.exp(-dt * 9);
       state.falling = state.playing ? 0 : state.falling * Math.exp(-dt * 1.6);
       if (state.falling < 0.05) state.falling = 0;
       if (changing > 0) state.falling = Math.max(state.falling, 0.5);
       if (state.grip > 0) state.hand[2] += (0.05 - state.hand[2]) * clock.ease(dt, 5);
       lurk(dt, time, layout);
-      state.off.y = state.beat < SWAP ? -0.34 : -0.4;
+      const height = hooks.down ? -0.08 : state.beat < SWAP ? -0.34 : -0.4;
+      state.off.y += (height - state.off.y) * clock.ease(dt, 9);
     },
   };
 }

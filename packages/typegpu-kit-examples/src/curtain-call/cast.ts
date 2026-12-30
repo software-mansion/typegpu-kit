@@ -25,7 +25,14 @@ const Body = d.struct({
   /** A sphere that holds all of it. */
   bounds: d.vec4f,
 });
-const Troupe = d.struct({ magician: Body, rabbit: Body, hatLean: d.f32, hatSquash: d.f32 });
+const Troupe = d.struct({
+  magician: Body,
+  rabbit: Body,
+  hatLean: d.f32,
+  hatSquash: d.f32,
+  /** How far back the hat's table stands. */
+  hatBack: d.f32,
+});
 
 /** What a point of the cast is made of. */
 export const SKIN = 1;
@@ -277,11 +284,16 @@ export function createCast(root: TgpuRoot) {
     );
   };
 
-  const RIM = d.vec3f(...HAT);
+  const home = d.vec3f(...HAT);
+  /** The middle of the hat's mouth. */
+  const rim = () => {
+    'use gpu';
+    return home - d.vec3f(0, 0, troupe.$.hatBack);
+  };
   /** The hat, mouth up on its stand. */
   const hat = (p: d.v3f) => {
     'use gpu';
-    const foot = RIM - d.vec3f(0, 0.27, 0);
+    const foot = rim() - d.vec3f(0, 0.27, 0);
     const outside = std.length(p.xz - foot.xz) - 0.36;
     if (outside > 0.1) {
       return Near({ far: outside + 0.02, stuff: BLACK });
@@ -314,8 +326,8 @@ export function createCast(root: TgpuRoot) {
   /** Distance into what the hat hides of whoever is in it: all below its brim but down its mouth. */
   const hidden = (p: d.v3f) => {
     'use gpu';
-    const deep = RIM.y - 0.005 - p.y;
-    const out = std.length(p.xz - RIM.xz) - 0.165;
+    const deep = home.y - 0.005 - p.y;
+    const out = std.length(p.xz - rim().xz) - 0.165;
     return std.max(std.min(deep, out), deep - 0.24);
   };
 
@@ -401,6 +413,7 @@ export function createCast(root: TgpuRoot) {
         rabbit: bodyOf(cast.rabbit),
         hatLean: cast.hat.lean,
         hatSquash: cast.hat.squash,
+        hatBack: cast.back,
       });
     },
   };

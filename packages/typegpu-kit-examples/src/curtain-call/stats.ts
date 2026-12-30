@@ -1,5 +1,6 @@
-import { cameras, passes, text, type Font } from '@typegpu/kit';
+import { cameras, clock, passes, text, type Font } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
+import { HOOKS } from './hooks.ts';
 import { SOLVER } from './rig.ts';
 import { COUNT, type Layout } from './layout.ts';
 import { box } from './light.ts';
@@ -7,14 +8,12 @@ import { box } from './light.ts';
 const NAMES = 0;
 const FIGURES = 1;
 /** Half the panel's size in world units, and its place from the window's upper left corner. */
-const HALF = d.vec2f(0.64, 0.262);
+const HALF = d.vec2f(0.64, 0.305);
 const INSET = 0.07;
 /** Height of a line of its text, in ems. */
 const LEADING = 1.5;
 /** Seconds between the counts the panel shows, so they can be read. */
 const PATIENCE = 0.5;
-/** Seconds after which a frame counts as dropped. */
-const LATE = 0.025;
 
 const Panel = d.struct({ middle: d.vec3f, shown: d.f32 });
 const Corner = d.struct({ position: d.vec4f, local: d.vec2f });
@@ -22,8 +21,17 @@ const Corner = d.struct({ position: d.vec4f, local: d.vec2f });
 /** A number as the docs write it, with spaces between thousands. */
 const spaced = (value: number) => String(value).replace(/\B(?=(\d{3})+$)/g, ' ');
 
+/** What the panel tells of a frame. */
+interface Now {
+  readonly buffering: boolean;
+  /** Whether it came too late for the cloth to keep up. */
+  readonly late: boolean;
+  /** Share of the hooks that hold. */
+  readonly hooked: number;
+}
+
 /** The panel every video player hides: what the solver does, and what it has dropped. */
-export function createStats(root: TgpuRoot, font: Font) {
+export function createStats(root: TgpuRoot, font: Font, batches: number) {
   const panel = root.createUniform(Panel);
   const lines = text.create(root, font, {
     capacity: 2,
@@ -70,7 +78,7 @@ export function createStats(root: TgpuRoot, font: Font) {
   let shown = 0;
   let waited = PATIENCE;
   let frames = 0;
-  /** Frames that came later than two of a display's at 60 a second. */
+  /** Frames so late that the cloth could not keep up with them. */
   let late = 0;
   const style = { em: 0.054, leading: LEADING, align: 'left', baseline: 'middle' } as const;
 
@@ -91,12 +99,12 @@ export function createStats(root: TgpuRoot, font: Font) {
           color: d.vec4f(0.95, 0.89, 0.78, 1),
         },
       });
-      lines.write(NAMES, 'Velvet\nSolver\nColours\nFrames\nDropped\nBuffering', style);
+      lines.write(NAMES, 'Velvet\nHeld\nSolver\nStrain\nHooks\nFrames\nBuffering', style);
     },
 
     /** Shows or hides the panel, and counts what it says. */
-    update(open: boolean, dt: number, dye: string, buffering: boolean) {
-      shown += ((open ? 1 : 0) - shown) * Math.min(1, dt * 14);
+    update(open: boolean, dt: number, dye: string, now: Now) {
+      shown += ((open ? 1 : 0) - shown) * clock.ease(dt, 14);
       if (shown < 0.01) {
         shown = 0;
         waited = PATIENCE;
@@ -105,7 +113,7 @@ export function createStats(root: TgpuRoot, font: Font) {
       panel.patch({ shown });
       if (!open) return;
       frames++;
-      if (dt > LATE) late++;
+      if (now.late) late++;
       waited += dt;
       if (waited < PATIENCE) return;
       // Opened just now, it has only this frame to go by
@@ -114,12 +122,13 @@ export function createStats(root: TgpuRoot, font: Font) {
       lines.write(
         FIGURES,
         [
-          `${spaced(COUNT)} ${dye} threads, held ${spaced(SOLVER.constraints)} ways`,
-          `XPBD, ${SOLVER.batches} batches x ${SOLVER.substeps} x ${SOLVER.rate} Hz`,
-          'its folds, in 4 batches',
-          `${rate} a second`,
-          `${late} frames, 1 magician`,
-          buffering ? 'someone is moving a table' : 'none',
+          `${spaced(COUNT)} ${dye} threads`,
+          `${spaced(SOLVER.constraints)} ways`,
+          `XPBD, ${batches} batches x ${SOLVER.substeps} x ${SOLVER.rate} Hz`,
+          now.hooked < 1 ? 'yes' : 'blue to white, as it pulls',
+          `${Math.round(now.hooked * HOOKS * 2)} of ${HOOKS * 2}`,
+          `${rate} a second, ${late} dropped`,
+          now.buffering ? 'someone is moving a table' : 'none',
         ].join('\n'),
         style,
       );

@@ -37,10 +37,23 @@ export interface Offstage {
   readonly held: V3;
   /** How far they lean on the velvet, to bulge it. */
   readonly press: number;
+  /** How far a glove is up in a sheepish wave, once the velvet is down. */
+  readonly wave: number;
 }
 
+/** How far back the table is moved while its hat is not wanted. */
+const ASIDE = 0.42;
+/** Beats at which the paws have stretched the magician's nose. */
+const STRETCHED = { from: 6.05, until: 7.35 };
+
 /** A performer behind the gap: a nose or two ears find a way out, then the face follows. */
-function lurking(figure: Figure, off: Offstage, time: number, rabbit: boolean): Figure {
+function lurking(
+  figure: Figure,
+  off: Offstage,
+  time: number,
+  rabbit: boolean,
+  stretched: boolean,
+): Figure {
   const { poke, peer, press, fright, gaze } = off;
   const it = standing(off.x, -0.72 + 0.1 * poke + 0.2 * press, time);
   const sniff = Math.sin(time * 15) * 0.012 * Math.max(0, Math.sin(time * 2.1)) * poke;
@@ -63,8 +76,10 @@ function lurking(figure: Figure, off: Offstage, time: number, rabbit: boolean): 
       [0.08 - sway, 0.3 + sniff * 2, 0.64 * poke * (1 - peer * 0.8)],
     ];
   } else {
-    const out = 0.26 - press * 0.1 + poke * mix(0.3, 0.06, peer);
-    it.nose = [it.face[0] * out + sniff * 0.6, 0.02 + it.face[1] * out + sniff, out];
+    const out =
+      0.26 - press * 0.1 + poke * mix(stretched ? 0.56 : 0.3, stretched ? 0.4 : 0.06, peer);
+    const droop = stretched ? poke * (0.13 + Math.sin(time * 9) * 0.02) : 0;
+    it.nose = [it.face[0] * out + sniff * 0.6, 0.02 + it.face[1] * out + sniff - droop, out];
   }
   // Gloves hold the velvet back on either side of a face
   const grip = Math.max(peer, 0);
@@ -82,7 +97,15 @@ function lurking(figure: Figure, off: Offstage, time: number, rabbit: boolean): 
       grip,
     ),
   ];
-  if (off.seize > 0.01 && !rabbit) {
+  if (off.wave > 0.01) {
+    const wag = Math.sin(time * 13) * 0.07;
+    const up = add(it.chest, 0.27 + wag, 0.3 - Math.abs(wag) * 0.4, 0.12);
+    it.hands = [
+      mix3(it.hands[0], add(it.chest, -0.1, -0.08, 0.17), off.wave),
+      mix3(it.hands[1], up, off.wave),
+    ];
+  }
+  if (off.seize > 0.01) {
     const { held } = off;
     // They haul at it, one glove above the other
     const heave = Math.sin(time * 34) * 0.012;
@@ -100,6 +123,10 @@ function lurking(figure: Figure, off: Offstage, time: number, rabbit: boolean): 
 export function castOff(beat: number, off: Offstage, clock: number): Cast {
   const cast = castAt(beat);
   if (off.away <= 0) return cast;
-  if (beat < SWAP) return { ...cast, magician: lurking(cast.magician, off, clock, false) };
-  return { ...cast, rabbit: lurking(cast.rabbit, off, clock, true) };
+  const back = ASIDE * off.away;
+  if (beat < SWAP) {
+    const stretched = beat > STRETCHED.from && beat < STRETCHED.until;
+    return { ...cast, back, magician: lurking(cast.magician, off, clock, false, stretched) };
+  }
+  return { ...cast, back, rabbit: lurking(cast.rabbit, off, clock, true, false) };
 }

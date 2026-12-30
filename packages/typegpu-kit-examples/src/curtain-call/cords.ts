@@ -39,8 +39,14 @@ export function createCords(cloth: Cloth, velvet: Velvet) {
     const side = std.select(d.f32(1), d.f32(-1), half === 0);
     const pulley = d.vec3f(rig.$.pulley.x * side, rig.$.pulley.yz);
     if (kind === 0) {
-      const hem = now.$[threadAt(COLS - 1, HEM, half)].xyz;
       const knob = rig.$.knob.xyz;
+      // Off its velvet, a cord falls back beside the knob
+      const torn = std.select(rig.$.torn.y, rig.$.torn.x, half === 0);
+      const hem = std.mix(
+        now.$[threadAt(COLS - 1, HEM, half)].xyz,
+        d.vec3f(knob.x + 0.3, -rig.$.window.y + 0.02, 0.03),
+        std.smoothstep(0, 0.2, torn),
+      );
       const long = std.distance(hem, knob);
       const sag = std.mix(0.75, 0.012, rig.$.knob.w) * std.min(long, 1);
       const arc = 4 * t * (1 - t);

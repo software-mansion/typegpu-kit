@@ -34,7 +34,8 @@ interface Hiss {
 export function createAudio(): Heard & {
   on: boolean;
   wake(): void;
-  update(state: Director['state'], dt: number): void;
+  /** Follows the cloth. An unattended player falls silent. */
+  update(state: Director['state'], dt: number, alone: boolean): void;
   close(): void;
 } {
   let context: AudioContext | undefined;
@@ -128,7 +129,7 @@ export function createAudio(): Heard & {
     }
   };
 
-  const cues: Record<Cue, () => void> = {
+  const cues: Record<Cue, (level: number) => void> = {
     press() {
       hiss({ band: 2400, q: 2, seconds: 0.035, gain: 0.35, attack: 0.001 });
       tone({ from: 190, to: 120, seconds: 0.06, gain: 0.2 });
@@ -169,29 +170,41 @@ export function createAudio(): Heard & {
       tone({ from: 340, to: 90, seconds: 0.18, gain: 0.45 });
       tone({ from: 120, to: 260, seconds: 0.12, gain: 0.3, after: 0.2 });
     },
+    pop(level) {
+      hiss({ band: 3200, q: 3, seconds: 0.04, gain: 0.5, attack: 0.001 });
+      tone({ from: 420 + level * 520, to: 180, seconds: 0.09, gain: 0.3, type: 'triangle' });
+    },
+    hook(level) {
+      hiss({ band: 4200, q: 6, seconds: 0.03, gain: 0.4, attack: 0.001 });
+      tone({ from: 700 + level * 700, to: 640 + level * 700, seconds: 0.05, gain: 0.12 });
+    },
     bow: () => applause(1),
     end: () => applause(0.7),
   };
 
   return {
     on: true,
-    cue(name) {
-      if (context && this.on) cues[name]();
+    cue(name, level = 1) {
+      if (context && this.on) cues[name](level);
     },
     /** Starts the sound at a press or a stroke, as browsers require. */
     wake() {
       if (!context) start();
       else if (context.state === 'suspended') void context.resume();
     },
-    update(state, dt) {
+    update(state, dt, alone) {
       if (!context || !rustle || !master || dt <= 0) return;
       const at = context.currentTime;
-      master.gain.setTargetAtTime(this.on ? LEVEL * state.volume * 1.4 : 0, at, 0.03);
+      const level = this.on && !alone ? LEVEL * state.volume * 1.4 : 0;
+      master.gain.setTargetAtTime(level, at, alone ? 0.4 : 0.03);
       const haul = Math.abs(state.hauled - hauled) / dt;
       const drag = state.scrubbing ? Math.abs(state.show - show) / dt / DURATION : 0;
       const pull = state.grip > 0 ? state.haste * 0.5 : 0;
       const quick = between(Math.max(haul * 0.5, drag * 0.9, pull), 0, 1);
+      // It dies away by itself, should no frame follow
+      rustle.gain.gain.cancelScheduledValues(at);
       rustle.gain.gain.setTargetAtTime(quick * 0.5, at, 0.05);
+      rustle.gain.gain.setTargetAtTime(0, at + 0.15, 0.08);
       rustle.filter.frequency.setTargetAtTime(360 + quick * 900, at, 0.06);
       // The pulley ticks as the rope runs over it
       turned += Math.min(0.12, Math.abs(state.hauled - hauled) + drag * dt * 1.2);
