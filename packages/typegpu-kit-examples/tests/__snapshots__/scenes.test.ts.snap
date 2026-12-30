@@ -2,6 +2,8 @@
 
 exports[`afterimage > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `12`;
 
+exports[`air-picker > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `9`;
+
 exports[`area-lights > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `19`;
 
 exports[`benthos > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `12`;
