@@ -2,6 +2,7 @@ import { d } from 'typegpu';
 import { describe, expect, it } from 'vitest';
 import { BUTTON, CENTRE, createGame, OPENING } from '../src/captcha-beast/game.ts';
 import { layOut } from '../src/captcha-beast/layout.ts';
+import { createShow } from '../src/captcha-beast/show.ts';
 
 const layout = layOut({ width: 1280, height: 800 }, 22);
 const button = [layout.board.button.x, layout.board.button.y] as const;
@@ -63,6 +64,31 @@ describe('captcha beast', () => {
     tap(...button);
     expect(game.decided).toBe(true);
   });
+});
+
+it('plays the same show in every loop', () => {
+  const { game } = start();
+  const show = createShow(game, () => layout);
+  const loops: { reach: number; verdict: number }[] = [];
+  let [reach, verdict, frames] = [0, -1, 0];
+  let decided = false;
+  while (loops.length < 3) {
+    show.update(1 / 60);
+    game.update(1 / 60, eye, show.look, true);
+    // How far the paw gets that it holds out over the gutter
+    if (frames >= 0 && frames < 60) reach = Math.min(reach, game.rig.body.legs[2]!.x);
+    if (game.decided && !decided) verdict = frames;
+    if (decided && !game.decided) {
+      loops.push({ reach, verdict });
+      [reach, verdict, frames] = [0, -1, -144];
+    }
+    decided = game.decided;
+    frames++;
+  }
+  for (const { reach: far, verdict: when } of loops) {
+    expect(far).toBeLessThan(-0.6);
+    expect(Math.abs(when - loops[0]!.verdict)).toBeLessThan(6);
+  }
 });
 
 it('keeps the whole picture on any screen', () => {

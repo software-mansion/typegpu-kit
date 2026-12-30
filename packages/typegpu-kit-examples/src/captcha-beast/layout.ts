@@ -82,7 +82,7 @@ export function layOut({ width, height, pixelRatio = 1 }: SizeSource, detail: nu
 
   const half = d.vec2f((wide ? words : side) / 2 / pitch, wide ? 0.2 : 0.22);
   const middle = wide
-    ? d.vec2f((left + words / 2 - centre.x) / pitch, -side / 2 / pitch + half.y)
+    ? d.vec2f((left + words / 2 - centre.x) / pitch, -side / 2 / pitch + half.y + 0.07)
     : d.vec2f(0, -side / 2 / pitch - 1.02);
 
   const cell = d.vec2f(pitch / across, pitch / down);

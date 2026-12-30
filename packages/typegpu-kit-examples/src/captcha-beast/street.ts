@@ -10,7 +10,7 @@ const GROUND = -1.72;
 const LIGHT = std.normalize(d.vec3f(-0.55, 0.75, 0.6));
 
 const HYDRANT = d.vec3f(-1.3, GROUND, -1.4);
-const LAMPS = d.vec3f(1.38, 1.02, -1.7);
+const LAMPS = d.vec3f(1.38, 1.2, -1.7);
 const HOUSE = d.vec3f(-2.6, 0.2, -5.2);
 const CAR = d.vec3f(1.42, GROUND + 0.32, -2.2);
 
@@ -29,17 +29,17 @@ const solids = (p: d.v3f) => {
 
   const l = p - LAMPS;
   const pole = std.max(std.length(l.xz) - 0.035, -l.y);
-  const box = sdRoundedBox3d(l, d.vec3f(0.25, 0.6, 0.12), 0.08);
+  const box = sdRoundedBox3d(l, d.vec3f(0.23, 0.52, 0.12), 0.08);
   const signal = std.min(pole, box);
   if (signal < near.x) {
     near = d.vec2f(signal, 0.92);
   }
 
   const c = p - CAR;
-  const cabin = sdRoundedBox3d(c - d.vec3f(0.04, 0.3, 0), d.vec3f(0.42, 0.24, 0.3), 0.14);
-  const body = opSmoothUnion(sdRoundedBox3d(c, d.vec3f(0.78, 0.17, 0.34), 0.1), cabin, 0.05);
+  const cabin = sdRoundedBox3d(c - d.vec3f(0.03, 0.31, 0), d.vec3f(0.36, 0.22, 0.3), 0.13);
+  const body = opSmoothUnion(sdRoundedBox3d(c, d.vec3f(0.65, 0.14, 0.34), 0.09), cabin, 0.05);
   const wheels = sdCappedCylinder(
-    d.vec3f(std.abs(c.x) - 0.48, c.y + 0.17, c.z - 0.3).xzy,
+    d.vec3f(std.abs(c.x) - 0.38, c.y + 0.17, c.z - 0.3).xzy,
     0.16,
     0.07,
   );
@@ -104,18 +104,18 @@ export const streetInk = (from: d.v3f, way: d.v3f) => {
   let ink = tone * std.mix(1, 0.3, std.smoothstep(0.3, 0.95, lit));
 
   const l = p - LAMPS;
-  if (std.abs(l.x) < 0.26 && std.abs(l.y) < 0.62 && l.z > 0.1) {
+  if (std.abs(l.x) < 0.24 && std.abs(l.y) < 0.54 && l.z > 0.1) {
     const lamp = std.min(
       std.length(l.xy),
-      std.length(l.xy - d.vec2f(0, 0.37)),
-      std.length(l.xy + d.vec2f(0, 0.37)),
+      std.length(l.xy - d.vec2f(0, 0.33)),
+      std.length(l.xy + d.vec2f(0, 0.33)),
     );
-    ink = std.select(ink, 0.04, lamp < 0.14);
+    ink = std.select(ink, 0.04, lamp < 0.13);
   }
   const c = p - CAR;
   if (tone === 0.62 && normal.z > 0.5) {
-    const pane = d.vec2f(std.abs(c.x - 0.04) - 0.18, c.y - 0.32);
-    ink = std.select(0.75, 0, sdBox2d(pane, d.vec2f(0.13, 0.13)) < 0);
+    const pane = d.vec2f(std.abs(c.x - 0.03) - 0.155, c.y - 0.31);
+    ink = std.select(0.75, 0, sdBox2d(pane, d.vec2f(0.115, 0.115)) < 0);
   }
   const h = p - HOUSE;
   if (tone === 0.42) {

@@ -5,21 +5,22 @@ import { BUTTON, CENTRE, OPENING, type Game } from './game.ts';
 import type { Layout } from './layout.ts';
 
 /** Seconds of a loop, and seconds the cat has to come home before the first. */
-const LOOP = 13.4;
-const HOME = 1.3;
+const LOOP = 14.4;
+const HOME = 1.6;
+/** Seconds the paw hangs over the button. */
+const REACH = 0.4;
 
 type Spot = readonly [x: number, y: number];
-/** Where the cursor waits, and what it goes for: when, where, how fast, and whether it clicks. */
-const AWAY: Spot = [1.64, -0.72];
+/** What the cursor goes for: when, where, how fast, and whether it clicks. */
 interface Move {
   readonly at: number;
-  readonly to: Spot | 'button';
+  readonly to: Spot | 'button' | 'away';
   readonly rate: number;
   /** When it clicks there. */
   readonly click?: number;
 }
 const MOVES: readonly Move[] = [
-  { at: 0, to: [0.3, 0.1], rate: 4.5, click: 1.2 },
+  { at: 0, to: [0.3, 0.1], rate: 4.5, click: 1.35 },
   { at: 2.4, to: [0.12, 0.02], rate: 2.5 },
   // Square after square, each a moment after the cat has left it
   { at: 3.7, to: [-0.86, -0.1], rate: 8, click: 4.35 },
@@ -27,13 +28,18 @@ const MOVES: readonly Move[] = [
   { at: 4.85, to: [0.12, -1.12], rate: 11, click: 5.25 },
   { at: 5.3, to: [1.1, -1.12], rate: 11, click: 5.7 },
   { at: 5.75, to: [1.14, -0.14], rate: 11, click: 6.15 },
-  { at: 6.9, to: 'button', rate: 3.4 },
-  { at: 11, to: AWAY, rate: 3 },
+  { at: 8, to: 'button', rate: 3.2 },
+  { at: 12, to: 'away', rate: 3 },
 ];
 
 export function createShow(game: Game, layout: () => Layout) {
   let time = 0;
-  const cursor = { x: AWAY[0], y: AWAY[1], down: 0 };
+  /** Seconds it still holds its paw over the button, and whether the paw is on the way down. */
+  let reach = 0;
+  let pressing = false;
+  /** Where the cursor waits: beside the grid, or under a tall picture's. */
+  const away = (): Spot => (layout().board.button.x < -1.5 ? [1.57, -0.72] : [1.1, -1.8]);
+  const cursor = { x: away()[0], y: away()[1], down: 0 };
   const { rig } = game;
 
   /** What the cat does, and when. */
@@ -41,9 +47,9 @@ export function createShow(game: Game, layout: () => Layout) {
     [0.35, () => game.send([3], { pace: 2.1, going: 'slink', rests: 'smug' })],
     // A paw held over the gutter
     [0.5, () => rig.poise(true)],
-    [0.82, () => rig.poise(false)],
+    [0.95, () => rig.poise(false)],
     [
-      1.2,
+      1.35,
       () => {
         game.tick(CENTRE, true);
         game.say('That is a', 'tail.');
@@ -75,18 +81,16 @@ export function createShow(game: Game, layout: () => Layout) {
       () => {
         // Further to go when the button lies under the grid
         const pace = layout().board.button.x < -1.5 ? 5 : 7.5;
-        game.send([7, 6, BUTTON], { pace, rests: 'perch' });
+        game.send([7, 6, BUTTON], { pace, rests: 'perch', faces: -1 });
       },
     ],
     // Presses the button itself, with the same paw
-    [8.55, () => rig.poise(true)],
-    [8.85, () => rig.poise(false)],
-    [8.96, game.verify],
+    [8.45, () => (reach = REACH)],
     [
-      11.3,
+      12,
       () => {
         game.reset();
-        game.send([3, CENTRE], { pace: 3.6, rests: 'sit' });
+        game.send([3, CENTRE], { pace: 3.6, faces: -1 });
       },
     ],
   ];
@@ -98,29 +102,46 @@ export function createShow(game: Game, layout: () => Layout) {
     restart() {
       time = -HOME;
       rig.poise(false);
+      reach = 0;
+      pressing = false;
       game.reset();
       const way = game.wayTo(CENTRE);
-      if (way && way.length > 0) game.send(way, { pace: 3.6 });
+      if (way) game.send(way, { pace: 3.6, faces: -1 });
       game.say(...OPENING);
     },
 
     update(dt: number) {
       const before = time;
       time += dt;
-      const due = (at: number) => at >= before && at < time;
+      const wraps = time >= LOOP;
+      if (wraps) time -= LOOP;
+      const due = (at: number) => (wraps ? at >= before || at < time : at >= before && at < time);
       for (const [at, act] of acts) if (due(at)) act();
+      // The paw is up until the rig has moved again, so this waits for a frame at least
+      if (pressing && rig.planted) {
+        pressing = false;
+        game.verify();
+      }
+      if (reach > 0 && rig.gathered) {
+        reach -= dt;
+        rig.poise(reach > 0);
+        pressing = reach <= 0;
+      }
 
       const move = MOVES.findLast(({ at }) => at <= time);
       const { button } = layout().board;
       // Beside the button's word, where the cat leaves it room
       const [x, y] =
-        move?.to === 'button' ? [button.x - button.z * 0.85, button.y - 0.02] : (move?.to ?? AWAY);
+        move?.to === 'button'
+          ? [button.x - button.z * 0.85, button.y - 0.02]
+          : move === undefined || move.to === 'away'
+            ? away()
+            : move.to;
       const rate = clock.ease(dt, move?.rate ?? 3);
       cursor.x += (x - cursor.x) * rate;
       cursor.y += (y - cursor.y) * rate;
       if (MOVES.some(({ click = -1 }) => due(click))) cursor.down = 1;
       cursor.down -= cursor.down * clock.ease(dt, 7);
-      if (time >= LOOP) time -= LOOP;
     },
 
     /** What the cat looks at: the cursor, or none for a look at us. */

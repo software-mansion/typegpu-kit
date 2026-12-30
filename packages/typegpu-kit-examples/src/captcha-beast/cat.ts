@@ -9,6 +9,8 @@ export const SPINE = BACK + 2;
 export const TAIL = 10;
 /** How far beside the cat its cover fades out, about two texels. */
 const FADE = 0.02;
+/** From one dark band of its coat to the next, in board units. */
+const BAND = 0.23;
 const STEPS = 40;
 const LIGHT = std.normalize(d.vec3f(-0.45, 0.8, 0.5));
 
@@ -137,6 +139,28 @@ export function createCat(root: TgpuRoot) {
     return d.vec3f(eye, eye * slit * (1 - closed), std.max(eye, round * shut));
   };
 
+  /** How dark the bands across the back are at a point of the body. */
+  const bandsAt = (p: d.v3f) => {
+    'use gpu';
+    let nearest = d.f32(1e3);
+    let along = d.f32(0);
+    let before = d.f32(0);
+    for (const i of tgpu.unroll(std.range(BACK - 1))) {
+      const from = body.$.spine[i]!.xyz;
+      const way = body.$.spine[i + 1]!.xyz - from;
+      const long = std.max(std.length(way), 1e-4);
+      const h = std.saturate(std.dot(p - from, way) / (long * long));
+      const off = std.distance(p, from + way * h);
+      if (off < nearest) {
+        nearest = off;
+        along = before + h * long;
+      }
+      before += long;
+    }
+    const band = std.abs(std.fract(along / BAND) - 0.5) * 2;
+    return std.smoothstep(0.62, 0.74, band) * std.smoothstep(0.24, 0.2, nearest);
+  };
+
   /** Follows a ray from the eye to the cat. */
   const meet = (from: d.v3f, way: d.v3f, board: d.v2f) => {
     'use gpu';
@@ -190,7 +214,11 @@ export function createCat(root: TgpuRoot) {
     let eye = d.f32(0);
     let nose = d.f32(0);
     const q = inHead(p);
-    if (headAt(p) < 0.006 && q.z > 0) {
+    const face = headAt(p) < 0.006;
+    if (!face) {
+      light *= 1 - bandsAt(p) * 0.85;
+    }
+    if (face && q.z > 0) {
       const eyes = eyesAt(q);
       eye = eyes.x - eyes.y;
       light *= 1 - eyes.z;

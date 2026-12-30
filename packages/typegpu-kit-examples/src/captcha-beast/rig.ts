@@ -262,7 +262,7 @@ export function createRig(start: Knot, heading: number) {
         // Low over a gutter on the way, high over the button at its end
         const drop = trail.end - chest > 0.1 ? 0.17 : 0.03;
         const held = [
-          root[0] + from.way[0] * 0.4,
+          root[0] + from.way[0] * 0.5,
           root[1] - drop + Math.sin(time * 9) * 0.01,
           root[2] + 0.1,
         ];
@@ -330,12 +330,15 @@ export function createRig(start: Knot, heading: number) {
     const doze = posture === POSTURES.sleep ? 1 : 0;
     // On the way down it is held back, so that the paws land first
     const falls = Math.max(0, -from.way[1]);
+    // Looks up from a paw that it holds out
+    const lifted = poised && trail.end - chest > 0.1 ? 0.07 : 0;
     const goal: Point = [
       from.point[0] + from.way[0] * now.ahead,
       from.point[1] +
         now.over * mix(0.35, 1, Math.max(from.flat, falls)) +
         Math.max(from.way[1], 0) * now.ahead +
-        stride,
+        stride +
+        lifted,
       from.point[2] + from.way[2] * now.ahead + 0.05 + doze * 0.15,
     ];
     const rate = placed ? clock.ease(dt, 20) : 1;
@@ -387,14 +390,17 @@ export function createRig(start: Knot, heading: number) {
     const box = [1e3, 1e3, -1e3, -1e3];
     const deep = [1e3, -1e3];
     const add = (point: d.v4f, r: number) => {
-      const near = eye.z / (eye.z - point.z - r);
-      const x = eye.x + (point.x - eye.x) * near;
-      const y = eye.y + (point.y - eye.y) * near;
-      const reach = r * near + 0.02;
-      box[0] = Math.min(box[0]!, x - reach);
-      box[1] = Math.min(box[1]!, y - reach);
-      box[2] = Math.max(box[2]!, x + reach);
-      box[3] = Math.max(box[3]!, y + reach);
+      // Its near and its far side lie apart on the board
+      for (const z of [point.z - r, point.z + r]) {
+        const near = eye.z / (eye.z - z);
+        const x = eye.x + (point.x - eye.x) * near;
+        const y = eye.y + (point.y - eye.y) * near;
+        const reach = r * near + 0.02;
+        box[0] = Math.min(box[0]!, x - reach);
+        box[1] = Math.min(box[1]!, y - reach);
+        box[2] = Math.max(box[2]!, x + reach);
+        box[3] = Math.max(box[3]!, y + reach);
+      }
       deep[0] = Math.min(deep[0]!, point.z - r);
       deep[1] = Math.max(deep[1]!, point.z + r);
     };
@@ -440,6 +446,10 @@ export function createRig(start: Knot, heading: number) {
     hold(name: PostureName) {
       after = POSTURES[name];
       if (this.arrived) posture = after;
+    },
+    /** Whether the near front paw is on the ground. */
+    get planted() {
+      return !poised && paws[0]!.step >= 1;
     },
     /** Holds the near front paw up in the air, or puts it down with a dip of the shoulder. */
     poise(on: boolean) {

@@ -304,7 +304,7 @@ Text blends `'over'` the scene, or `'add'` for glow or any `GPUBlendState`, and 
 
 Text sets can share a font; destroy them before it.
 
-Shaders can read both too. The [captcha beast](/examples/captcha-beast/) measures how each character's ink lies in its cell from the atlas, then a compute pass picks the character that fits each cell of a 3D scene and draws it from the same atlas.
+Your own shaders can read the atlas too. The [captcha beast](/examples/captcha-beast/) measures how the ink of each character lies in its cell, matches a 3D scene to those shapes in a compute pass, and draws the characters it picked from `font.atlas`.
 
 <Hidden card="captcha-beast">
   <ExampleFigure

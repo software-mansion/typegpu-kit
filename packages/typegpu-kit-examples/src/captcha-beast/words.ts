@@ -103,12 +103,11 @@ export function createWords(root: TgpuRoot, font: Font) {
       set.labels.patch({
         [LABEL]: {
           position: [
-            board.centre.x +
-              (board.button.x + (verified > 0.5 ? board.label * 0.45 : 0)) * board.pitch,
+            board.centre.x + board.button.x * board.pitch,
             board.centre.y -
               board.button.y * board.pitch -
               size * 0.364 +
-              pushed * 0.05 * board.pitch,
+              pushed * 0.085 * board.pitch,
             0,
           ],
         },

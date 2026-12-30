@@ -122,8 +122,8 @@ export function createPage(root: TgpuRoot, stage: Stage, cat: Cat, source: Sourc
 
       // The button gives in under a paw
       const button = board.$.button;
-      const deep = 0.055;
-      const pushed = state.$.pushed * 0.05;
+      const deep = 0.095;
+      const pushed = state.$.pushed * 0.085;
       const q = p - button.xy;
       const round = 0.075;
       const bed = sdRoundedBox2d(q + d.vec2f(0, deep), button.zw, round);
@@ -132,7 +132,7 @@ export function createPage(root: TgpuRoot, stage: Stage, cat: Cat, source: Sourc
       color = std.mix(color, paint * 0.5, std.saturate(0.5 - bed / soft));
       color = std.mix(color, paint, std.saturate(0.5 - top / soft));
       const em = board.$.label;
-      const mark = (q + d.vec2f(0, pushed)) / em + d.vec2f(2, 0);
+      const mark = (q + d.vec2f(0, pushed)) / em + d.vec2f(2.4, 0);
       const passed = std.min(
         sdLine(mark, d.vec2f(-0.34, 0), d.vec2f(-0.11, -0.25)),
         sdLine(mark, d.vec2f(-0.11, -0.25), d.vec2f(0.38, 0.3)),

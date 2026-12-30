@@ -4,7 +4,7 @@ import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createVoice } from './audio.ts';
 import { createCat } from './cat.ts';
-import { BUTTON, createGame, SQUARES } from './game.ts';
+import { BUTTON, createGame, placeAt, SQUARES } from './game.ts';
 import { createGlyphs } from './glyphs.ts';
 import { layOut, TEXELS, type Layout } from './layout.ts';
 import { createMatcher } from './matcher.ts';
@@ -17,6 +17,8 @@ import { createWords } from './words.ts';
 
 /** Seconds without a touch until the show goes on. */
 const PATIENCE = 14;
+/** Seconds of it that are left once the pointer leaves. */
+const GONE = 3;
 /** Where we look from, and how far the pointer moves us, in board units. */
 const EYE = { y: 0.25, z: 5.2, sway: 0.5 };
 
@@ -86,6 +88,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     quiet = 0;
     if (!alone) return;
     alone = false;
+    game.rig.poise(false);
     game.again();
   };
   const onBoard = (x: number, y: number) => {
@@ -97,8 +100,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   };
   const pointing: Pointing = {
     move(x, y) {
+      const at = onBoard(x, y);
+      // A pointer that only passes by leaves the show alone
+      if (alone && placeAt(layout, ...at) === undefined) return;
       touch();
-      game.point(...onBoard(x, y));
+      game.point(...at);
     },
     press(x, y) {
       voice.start();
@@ -113,6 +119,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     // Some browsers let sound start only as the finger lifts
     end: voice.start,
     leave() {
+      quiet = Math.max(quiet, PATIENCE - GONE);
       game.leave();
     },
   };
