@@ -50,7 +50,7 @@ exports[`platformer > compiles while loading, creates nothing and submits once i
 
 exports[`plume > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `39`;
 
-exports[`pour-over > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `43`;
+exports[`pour-over > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `44`;
 
 exports[`quiver-trees > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `56`;
 

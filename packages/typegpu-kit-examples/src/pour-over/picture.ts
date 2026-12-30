@@ -84,7 +84,7 @@ export function createPicture(
     const stuck = std.smoothstep(0.42, 0.7, water.pastAt(uv).x * (0.55 + grain * 0.7));
     const lift = std.mix(stuck * grain * 0.012, (grain - 0.4) * GRAIN * 0.85, bed);
     // Grounds and water give way under the boat, or they would come through its floor
-    const under = std.smoothstep(0.01, -0.03, afloat.besideAt(place).x) * 0.05;
+    const under = std.smoothstep(0.01, -0.03, afloat.besideHull(place)) * 0.05;
     return d.vec2f(std.max(paper, shape.x) + lift - under, shape.y - under);
   };
 
@@ -286,7 +286,9 @@ export function createPicture(
     const caustic =
       1 + std.clamp(-(rings * 3 + fine.x * 4 + fine.y * 3), -0.5, 1.4) * std.saturate(depth * 14);
     const floor = groundColor(under, bent, sun * caustic, depth);
-    const strong = 0.32 + std.smoothstep(0, 0.1, past.w) * 0.55;
+    // Straight from the kettle, over bare paper, it has no colour yet
+    const brewed = std.saturate(past.z * 1.5 + shape.z * 0.3 + (shape.x - paperAt(place)) * 25);
+    const strong = (0.32 + std.smoothstep(0, 0.1, past.w) * 0.55) * std.mix(0.2, 1, brewed);
     const clear = std.exp(-DARKENS * (strong * (long + depth * 0.6)));
     const silt = std.saturate(past.z * 0.55);
     const light = SUNLIGHT * (0.12 + 0.3 * sun) + softLight(normal) * 0.6;
@@ -329,7 +331,7 @@ export function createPicture(
     const glint = std.pow(std.saturate(std.dot(mirrored, SUN)), 900);
     color += SUNLIGHT * (glint * sun * 5 * (1 - cover * 0.6));
     // The dark line where a hull meets the water
-    return color * (1 - 0.6 * std.smoothstep(0.03, -0.01, beside.x) * beside.y);
+    return color * (1 - 0.6 * std.smoothstep(0.035, 0, std.abs(beside.x)) * beside.y);
   };
 
   const drawing = passes.drawing({

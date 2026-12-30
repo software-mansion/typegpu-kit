@@ -83,7 +83,10 @@ export function createSounds() {
     update(pouring: number, full: number, gas: number, on: boolean) {
       if (!context || !out || !splash || !gurgle || !deep) return;
       const now = context.currentTime;
+      // It falls silent by itself if no frame follows, as in a hidden tab
+      out.gain.cancelScheduledValues(now);
       out.gain.setTargetAtTime(on ? LEVEL : 0, now, 0.08);
+      out.gain.setTargetAtTime(0, now + 0.4, 0.1);
       splash.gain.setTargetAtTime(pouring * 0.1, now, 0.06);
       gurgle.gain.setTargetAtTime(pouring * (0.25 + 0.3 * full), now, 0.09);
       // A vessel sounds higher as it fills

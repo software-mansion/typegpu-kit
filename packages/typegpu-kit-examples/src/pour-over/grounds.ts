@@ -1,6 +1,7 @@
 import { perlin2d, randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { HALF } from './relief.ts';
+import { HOME } from './story.ts';
 
 /** Texels along each side of the grains' texture and of the lie of the land's. */
 const FINE = 2048;
@@ -151,7 +152,11 @@ export function createGrounds(root: TgpuRoot) {
       const swell = perlin2d.sample(place * 1.7 + 3.1) * 0.075;
       const crest = 1 - std.abs(perlin2d.sample(place * d.vec2f(2.1, 3.3) + 11.4));
       const dune = swell + crest * crest * 0.075 - 0.06;
-      const settled = std.mix(dune, 0.02, std.smoothstep(0.42, 0.2, std.length(place - HOUSE)));
+      const settled = std.mix(
+        dune,
+        0.02,
+        std.smoothstep(0.42, 0.2, std.length(place - HOME.house.xy)),
+      );
       const banked = std.mix(settled, 0.02, std.smoothstep(0.75, 1, away));
       const bent =
         place + d.vec2f(perlin2d.sample(place * 5), perlin2d.sample(place * 5 + 4.4)) * 0.09;
@@ -201,8 +206,5 @@ export function createGrounds(root: TgpuRoot) {
     },
   };
 }
-
-/** Where the farmhouse stands on the dry bed. */
-export const HOUSE = d.vec2f(0.34, -0.42);
 
 export type Grounds = ReturnType<typeof createGrounds>;

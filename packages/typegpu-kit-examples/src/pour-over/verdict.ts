@@ -1,3 +1,5 @@
+import { LOST } from './story.ts';
+
 // The tasting notes
 
 export interface Note {
@@ -35,7 +37,7 @@ export function noteOf(cup: Cup, round: number, played: boolean): Note {
   });
 
   if (grams < 70) return note(31, ['Damp.', 'Notes of dust, and of giving up.']);
-  if (played && houseStruck > 0.16) {
+  if (played && houseStruck > LOST) {
     return note(
       12,
       pick([

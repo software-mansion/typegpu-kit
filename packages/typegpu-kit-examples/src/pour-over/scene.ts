@@ -28,6 +28,7 @@ import { createPage } from './page.ts';
 import { createPicture } from './picture.ts';
 import { overRim, SUN } from './relief.ts';
 import { createSteam } from './steam.ts';
+import { HOME } from './story.ts';
 import { createStream } from './stream.ts';
 import { createTaster, UNTASTED } from './taste.ts';
 import { STEP } from './flow.ts';
@@ -44,26 +45,36 @@ const FOV = 0.5;
 /** Height at which the pointer meets the brew, about where the lake stands. */
 const LAKE = 0.18;
 /** Height of the boatman's eyes over his keel. */
-const HEAD = 0.27;
+const EYES = 0.27;
+
+/** How near the lens is for each shot, from 0 for all of the filter to 1, close on the boatman. */
+const NEAR = { wide: 0, man: 1, house: 0.68 };
 
 /**
  * Where the camera looks and from how far: the filter beside the type, or below it on a tall
- * screen. `near` goes from 0 for all of the filter to 1, close on the boatman.
+ * screen, and what stands at x and z of `subject` the more of it the nearer the lens is.
  */
 const framing = (
   { width, height }: { readonly width: number; readonly height: number },
   near: number,
+  subject: readonly [number, number],
 ) => {
   const aspect = width / height;
   const mix = (far: number, close: number) => far + (close - far) * near;
+  const pitch = mix(1, 0.74);
   if (aspect < 1) {
-    const distance = Math.min(11, mix(4.75, 3.2) / aspect);
-    return { x: mix(0, -0.2), z: mix(-0.7, -0.12), distance, pitch: mix(1, 0.86) };
+    const distance = Math.min(11, mix(4.75, 2.7) / aspect);
+    return { x: mix(0, subject[0] + 0.06), z: mix(-0.96, subject[1] - 0.4), distance, pitch };
   }
-  const distance = mix(4.85, 2.9) * Math.max(1, 1.6 / aspect);
+  const distance = mix(4.85, 2.4) * Math.max(1, 1.6 / aspect);
   // Beside the column of type on any wide screen
   const aside = 0.36 * aspect * (distance / 4.85);
-  return { x: mix(-0.1, -0.3) - aside, z: mix(0.07, 0.28), distance, pitch: mix(1, 0.86) };
+  return {
+    x: mix(-0.1, subject[0] + 0.08) - aside,
+    z: mix(0.07, subject[1] - 0.12),
+    distance,
+    pitch,
+  };
 };
 
 /** A coffee timer brewed by hand, on a bed of grounds where somebody keeps a boat. */
@@ -82,7 +93,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   });
   /** How close the camera is on the boatman, and how fast it moves in or out. */
   const zoom = clock.spring({ stiffness: 7, damping: 5.3, value: 1 });
-  const framed = framing(surface, 1);
+  const framed = framing(surface, 1, [HOME.boat.x, HOME.boat.y]);
   const view = cameras.orbit(root, {
     size: surface,
     target: [framed.x, 0.02, framed.z],
@@ -152,15 +163,18 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   print.add(...page.drawings);
   await root.compile();
 
-  /** How far the head of a man in a boat lies in front of the lens, along its axis. */
-  const depthOf = (point: d.v3f) => {
-    const { target, distance, pitch } = view.pose;
-    const y = point.y + HEAD - target[1];
+  /** How much nearer than its target the head of a man in a boat is to the lens. */
+  const nearerBy = (point: d.v3f) => {
+    const { target, pitch } = view.pose;
+    const y = point.y + EYES - target[1];
     const z = point.z - target[2];
-    return distance - (y * Math.sin(pitch) + z * Math.cos(pitch));
+    return y * Math.sin(pitch) + z * Math.cos(pitch);
   };
   /** Follows the boat as a hand on the lens would. */
-  const focus = clock.spring({ stiffness: 60, damping: 15, value: framed.distance });
+  const focus = clock.spring({ stiffness: 60, damping: 15, value: nearerBy(UNTASTED.boatAt) });
+  /** What the close shots are of, followed as smoothly. */
+  const across = clock.spring({ stiffness: 16, damping: 8, value: HOME.boat.x });
+  const down = clock.spring({ stiffness: 16, damping: 8, value: HOME.boat.y });
   const sounds = createSounds();
   root.add(sounds);
   const ray = { origin: [0, 0, 0], direction: [0, 0, 0] };
@@ -178,7 +192,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     cue: (cue) => sounds.cue(cue, (brew.now.note?.score ?? 0) >= 60),
   });
 
-  const sim = clock.fixedStep({ step: STEP, maxSteps: 3 });
+  const sim = clock.fixedStep({ step: STEP, maxSteps: 2 });
   const tasting = clock.cadence({ hz: 12 });
   let laid = false;
   let warm = 0;
@@ -207,11 +221,19 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
     frame(frame: Frame) {
       screen.fit();
-      const dt = Math.min(frame.dt, STEP * 3);
+      const dt = Math.min(frame.dt, STEP * 2);
       brew.update(dt, taster.reader.latest);
       const { now } = brew;
-      const near = zoom.step(now.close ? 1 : 0, dt);
-      const next = framing(surface, near);
+      const { boatAt, houseAt } = taster.reader.latest ?? UNTASTED;
+      const near = zoom.step(NEAR[now.shot], dt);
+      // Far enough towards his house to show what he looks at
+      const share = now.shot === 'house' ? 0.4 : 0;
+      const home = now.home > 0;
+      const subject = [
+        across.step(home ? HOME.boat.x : boatAt.x + (houseAt.x - boatAt.x) * share, dt),
+        down.step(home ? HOME.boat.y : boatAt.z + (houseAt.z - boatAt.z) * share, dt),
+      ] as const;
+      const next = framing(surface, near, subject);
       view.goal.target[0] = next.x;
       view.goal.target[2] = next.z;
       view.goal.distance = next.distance;
@@ -244,7 +266,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       farm.update(now.ripe, dt, sim.time);
       lens.settings.patch({
         aperture: 0.09 * values.blur,
-        focus: focus.step(depthOf(taster.reader.latest?.boatAt ?? UNTASTED.boatAt), dt),
+        focus: next.distance - focus.step(nearerBy(boatAt), dt),
       });
 
       afloat.things.flush(frame);

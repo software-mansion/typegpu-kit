@@ -23,6 +23,8 @@ const HANDLE = {
   tube: 0.075,
 };
 const STEPS = 72;
+/** Radius of a drum that holds all of it. */
+const REACH = 2.1;
 
 /** Distance to a rounded box in a slice. */
 const boxAt = (at: d.v2f, half: d.v2f, round: number) => {
@@ -73,9 +75,18 @@ const normalAt = (point: d.v3f) => {
   );
 };
 
+/** The nearest a ray comes to the middle's axis on its way over a stretch. */
+const nearestOf = (point: d.v3f, direction: d.v3f, most: number) => {
+  'use gpu';
+  const flat = std.dot(direction.xz, direction.xz);
+  const along = std.clamp(-std.dot(point.xz, direction.xz) / flat, 0, most);
+  return std.length(point.xz + direction.xz * along);
+};
+
 /** The sun's share at a point outside, with a penumbra as wide as the window makes it. */
 const shadeAt = (point: d.v3f) => {
   'use gpu';
+  if (nearestOf(point, SUN, (RIM - point.y) / SUN.y) > REACH + 0.3) return d.f32(1);
   let light = d.f32(1);
   // Each pixel starts elsewhere, so that the steps show as grain and not as bands
   randf.seed3(point * 61.3);
@@ -96,6 +107,10 @@ const shadeAt = (point: d.v3f) => {
 /** The way along a ray to what stands outside the filter. */
 export const reachOutside = (origin: d.v3f, direction: d.v3f, start: number) => {
   'use gpu';
+  const from = origin + direction * start;
+  const down = (PAGE - from.y) / direction.y;
+  // Most of the page lies clear of the dripper
+  if (nearestOf(from, direction, down) > REACH) return start + down;
   let along = start;
   for (let i = 0; i < STEPS; i++) {
     const near = outsideAt(origin + direction * along);

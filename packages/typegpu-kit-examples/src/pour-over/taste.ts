@@ -1,7 +1,7 @@
 import { readback } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import type { Afloat } from './afloat.ts';
-import { HOUSE } from './grounds.ts';
+import { BOATED, HOUSED, type Afloat } from './afloat.ts';
+import { HOME } from './story.ts';
 import { paperAt, uvOf } from './relief.ts';
 import type { Water } from './water.ts';
 
@@ -36,8 +36,8 @@ export const UNTASTED: Report = {
   house: 0,
   boatSailed: 0,
   houseSailed: 0,
-  boatAt: d.vec3f(-0.28, 0, 0.3),
-  houseAt: d.vec3f(HOUSE.x, 0, HOUSE.y),
+  boatAt: d.vec3f(HOME.boat.x, 0, HOME.boat.y),
+  houseAt: d.vec3f(HOME.house.x, 0, HOME.house.y),
   boatStruck: 0,
   houseStruck: 0,
 };
@@ -68,8 +68,8 @@ export function createTaster(root: TgpuRoot, water: Water, afloat: Afloat) {
       }
       const mean = sum / std.max(count, 1);
       const spread = std.sqrt(std.max(0, squares / std.max(count, 1) - mean * mean));
-      const boat = afloat.bodies.$[0];
-      const house = afloat.bodies.$[1];
+      const boat = afloat.bodies.$[BOATED];
+      const house = afloat.bodies.$[HOUSED];
       report.$ = Report({
         through: mean,
         uneven: spread / std.max(mean, 0.01),

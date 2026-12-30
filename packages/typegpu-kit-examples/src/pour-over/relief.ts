@@ -12,7 +12,7 @@ export const SLOPE = 1.35;
 export const RIM = 0.62;
 export const RIM_RADIUS = 1 + RIM / SLOPE;
 /** Height the bed rises to in the middle when it blooms. */
-export const PUFF = 0.3;
+export const PUFF = 0.23;
 /** Height of the coarse grains that the water has to run between. */
 export const GRAIN = 0.02;
 /** Unit vector towards the sun, behind the filter and to the left. */

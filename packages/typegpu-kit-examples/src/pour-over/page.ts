@@ -1,6 +1,6 @@
 import { passes, pipelines, text, type Font } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
-import { HASTE, type Brew } from './brew.ts';
+import { HASTE, type Brew, type Shot } from './brew.ts';
 import { hex } from './relief.ts';
 
 const INK = d.vec4f(hex(0x2b1810), 1);
@@ -10,12 +10,15 @@ const ACCENT = d.vec4f(hex(0xd8391c), 1);
 /** Samples of the flow curve, and seconds of the brew it spans. */
 const SAMPLES = 96;
 const SPAN = 9.5;
+const CAPTIONS = { man: 'He knows.', house: 'That was his house.' } satisfies Partial<
+  Record<Shot, string>
+>;
 /** Glyphs in the longest line. */
 const LENGTH = 96;
 
 /** The labels. The timer's digits stand in cells of their own, so that they never shift. */
 const LABELS = [
-  'knows',
+  'caption',
   'name',
   'status',
   'm',
@@ -57,7 +60,7 @@ export const layoutOf = (width: number, height: number) => {
         left,
         wide: width - left * 2,
         name: 40 * u,
-        knows: 92 * u,
+        knows: 62 * u,
         shout: 58 * u,
         status: 84 * u,
         timer: 134 * u,
@@ -73,7 +76,7 @@ export const layoutOf = (width: number, height: number) => {
         left,
         wide: 236 * u,
         name: 64 * u,
-        knows: 126 * u,
+        knows: 90 * u,
         shout: 68 * u,
         status: height / 2 - 132 * u,
         timer: height / 2 - 58 * u,
@@ -174,8 +177,9 @@ export function createPage(root: TgpuRoot, font: Font) {
   let size = '';
   /** How much of the page shows, from 0 while the lens is close on the boatman to 1. */
   let shown = 0;
-  /** How much of the line that opens the story shows. */
+  /** How much of the caption to a close shot shows, and what it says. */
   let called = 1;
+  let caption = '';
   /** Writes a label when it changed. */
   const print = (
     label: Label,
@@ -193,7 +197,7 @@ export function createPage(root: TgpuRoot, font: Font) {
       written.set(label, key);
       labels.write(k, words, { em: pixels / ratio, align: 'left', baseline: 'middle', ...options });
     }
-    const alpha = label === 'name' ? 1 : label === 'knows' ? called : shown;
+    const alpha = label === 'name' ? 1 : label === 'caption' ? called : shown;
     const place = `${x}|${y}|${color.x}|${alpha}`;
     if (placed.get(label) === place) return;
     placed.set(label, place);
@@ -212,16 +216,18 @@ export function createPage(root: TgpuRoot, font: Font) {
     update({ now }: Brew, near: number, width: number, height: number, ratio: number) {
       const from = (start: number, end: number) =>
         Math.round(Math.min(1, Math.max(0, (near - start) / (end - start))) * 64) / 64;
-      shown = from(0.5, 0.25);
-      called = from(0.6, 0.85);
+      shown = from(0.35, 0.12);
+      called = from(0.42, 0.62);
+      if (now.shot !== 'wide') caption = CAPTIONS[now.shot];
       const page = layoutOf(width, height);
       const { u, left } = page;
-      const served = now.note;
-      const counted = Math.floor(now.seconds * HASTE);
+      const served = now.stage === 'served' ? now.note : undefined;
+      const fresh = now.stage === 'dosing';
+      const counted = fresh ? 0 : Math.floor(now.seconds * HASTE);
       const status =
         now.stage === 'waiting'
           ? 'Ready'
-          : now.stage === 'dosing'
+          : fresh
             ? 'Fresh grounds'
             : served
               ? `${Math.floor(counted / 60)}:${`${counted % 60}`.padStart(2, '0')}, ${Math.round(now.grams)} g`
@@ -233,7 +239,12 @@ export function createPage(root: TgpuRoot, font: Font) {
       const clock = [Math.floor(counted / 60) % 10, Math.floor((counted % 60) / 10), counted % 10];
       const tight = { tracking: -0.01 };
       print('name', 'Lower Grounds', left, page.name, 19 * u, ratio, INK, tight);
-      print('knows', 'He knows.', left, page.knows, page.shout, ratio, INK, { tracking: -0.03 });
+      print('caption', caption, left, page.knows, page.shout, ratio, INK, {
+        tracking: -0.03,
+        baseline: 'top',
+        wrap: (page.shout * 4.7) / ratio,
+        leading: 1.02,
+      });
       print('status', status, left + 3 * u, page.status, 19 * u, ratio, FAINT);
       // The timer, or the score in its place
       const digit = page.digits * 0.61;
@@ -261,7 +272,7 @@ export function createPage(root: TgpuRoot, font: Font) {
         print('s', `${s}`, x + digit * 1.4, page.timer, page.digits, ratio, INK, middle);
       }
       print('t', `${t}`, x + digit * 2.42, page.timer, page.digits, ratio, INK, middle);
-      const grams = Math.round(now.grams);
+      const grams = fresh ? 0 : Math.round(now.grams);
       print(
         'grams',
         served ? served.title : `${grams} g`,
@@ -274,12 +285,12 @@ export function createPage(root: TgpuRoot, font: Font) {
       );
       print(
         'line',
-        served?.line ?? (now.lost ? 'That was his house.' : 'of 240 g, 15 g dose'),
+        served?.line ?? 'of 240 g, 15 g dose',
         left + 3 * u,
         page.line,
-        (served || now.lost ? 21 : 17) * u,
+        (served ? 21 : 17) * u,
         ratio,
-        served || now.lost ? INK : FAINT,
+        served ? INK : FAINT,
         { baseline: 'top', wrap: page.wide / ratio, leading: 1.35 },
       );
       print('flow', 'Flow', page.chart.x, page.rate, 14 * u, ratio, FAINT);

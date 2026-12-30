@@ -1,9 +1,9 @@
 import { instances, materials, type MeshPool } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import { HOUSE } from './grounds.ts';
 import { hex, SLOPE, uvOf } from './relief.ts';
 import { boat, BOAT, boatman, hat, head, house, oar, paintOf } from './shapes.ts';
 import { STEP } from './flow.ts';
+import { HOME, LOST } from './story.ts';
 import type { Water } from './water.ts';
 
 /** Something that stands on the grounds until the water lifts it. */
@@ -33,21 +33,20 @@ export const Act = d.struct({
   home: d.f32,
 });
 
-const [BOATED, HOUSED] = [0, 1];
+/** Rows of the two bodies. */
+export const [BOATED, HOUSED] = [0, 1];
 /** How much larger than their models they stand. */
 const SIZE = { boat: 1.34, house: 1.24 };
-/** Where each starts, which way it points, half its length, and how deep it sits in water. */
-const HOME = tgpu.const(d.arrayOf(d.vec4f, 2), [
-  d.vec4f(-0.28, 0.3, -1.02, 0),
-  d.vec4f(HOUSE, -0.34, 0),
-]);
+/** Where each starts and which way it points. */
+const START = tgpu.const(d.arrayOf(d.vec3f, 2), [HOME.boat, HOME.house]);
+/** Half the length of each, and how deep it sits in water. */
 const BUILD = tgpu.const(d.arrayOf(d.vec2f, 2), [
   d.vec2f(BOAT.half * SIZE.boat, 0.014),
   d.vec2f(0.15 * SIZE.house, 0.06),
 ]);
 
 /** How near their middles may come. */
-const APART = 0.58;
+const APART = 0.64;
 /** Half the house's length and depth. */
 const WALLS = d.vec2f(0.125 * SIZE.house, 0.095 * SIZE.house);
 
@@ -113,7 +112,7 @@ const towards = (way: d.v2f, yaw: number) => {
 /** The boat with its boatman and the farmhouse, moved by the water under them. */
 export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
   const things = instances.create(root, pool, { kind: Thing, capacity: 8 });
-  const [BOATROW, MAN, HEAD, HAT, NEAR, FAR, HOUSEROW] = [
+  const [HULL, MAN, CROWN, HAT, NEAR, FAR, WALLED] = [
     boat(),
     boatman(),
     head(),
@@ -122,7 +121,23 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
     oar(),
     house(),
   ].map((shape) => things.slotOf(things.add(pool.add(shape))));
-  const bodies = root.createMutable(d.arrayOf(Body, 2));
+  const bodies = root.createMutable(
+    d.arrayOf(Body, 2),
+    [HOME.boat, HOME.house].map(({ x, y, z }) =>
+      Body({
+        at: d.vec2f(x, y),
+        velocity: d.vec2f(),
+        yaw: z,
+        spin: 0,
+        height: 0,
+        rising: 0,
+        lean: d.vec2f(),
+        afloat: 0,
+        sailed: 0,
+        struck: 0,
+      }),
+    ),
+  );
   const act = root.createUniform(Act, { time: 0, look: 0, hat: 0, home: 1 });
 
   /** Height that holds a body up at a place: the ground, or water less its draught. */
@@ -138,7 +153,7 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
       const before = [d.vec2f(bodies.$[BOATED].at), d.vec2f(bodies.$[HOUSED].at)];
       for (let k = 0; k < 2; k++) {
         const body = Body(bodies.$[k]);
-        const home = HOME.$[k];
+        const home = START.$[k];
         const half = BUILD.$[k].x;
         const draught = BUILD.$[k].y;
         if (act.$.home > 0) {
@@ -180,7 +195,9 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
         const steep = d.vec2f(ahead * (held.y - held.x) + beside * (held.w - held.z) * 1.6);
         const slides = std.saturate(std.length(steep) * 3 - 0.5);
         body.velocity += steep * (STEP * std.mix(1.6 * slides, 3, afloat));
-        body.velocity *= 1 - STEP * std.mix(9, 0.35, afloat);
+        // Once it is knocked off its footing, dry ground no longer holds it
+        const footing = std.select(d.f32(9), d.f32(1.6), body.struck > LOST);
+        body.velocity *= 1 - STEP * std.mix(footing, 0.35, afloat);
         const twist = std.dot(flowBow - flowStern, beside) / (half * 1.6);
         body.spin += (-twist * 1.3 - body.spin) * (STEP * 3 * afloat);
         body.spin *= 1 - STEP * std.mix(10, 0.2, afloat);
@@ -188,7 +205,7 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
         // The stream itself, should it be aimed at one, throws it aside
         const hit = body.at - water.pour.$.at;
         const near = std.length(hit);
-        const struck = std.exp(-(near * near) / 0.045) * water.pour.$.flow;
+        const struck = std.exp(-(near * near) / 0.06) * water.pour.$.flow;
         body.velocity += (hit / std.max(near, 0.02)) * (struck * STEP * 5.5);
         body.spin += struck * STEP * std.select(d.f32(5), d.f32(16), k === HOUSED);
         body.struck += struck * STEP;
@@ -249,12 +266,12 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
       hull.lean += d.vec2f(std.sin(time * 1.9), std.sin(time * 2.6 + 1)) * (0.05 * hull.afloat);
       // The keel rests on the ground, so the boat stands as high as its hull is deep
       hull.height += BOAT.deep * SIZE.boat + 0.014 * (1 - hull.afloat);
-      put(BOATROW, hull, d.vec3f(), still, SIZE.boat);
+      put(HULL, hull, d.vec3f(), still, SIZE.boat);
 
       const stroke = time * 4.4;
       // He turns his head to the lens as he looks up, and after his house once it has sailed
       const home = Body(bodies.$[HOUSED]);
-      const stare = std.smoothstep(0.05, 0.13, home.struck);
+      const stare = std.smoothstep(LOST, LOST + 0.08, home.struck);
       const rowing = hull.afloat * (1 - stare * 0.85);
       const lean = std.sin(stroke) * 0.24 * rowing;
       put(MAN, hull, seat, around(d.vec3f(0, 0, 1), -lean), SIZE.boat);
@@ -274,12 +291,12 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
           std.mix(std.mix(-0.05, 0.5, act.$.look), 0.12, stare) - lean * 0.5,
         ),
       );
-      put(HEAD, hull, neck, nod, SIZE.boat);
+      put(CROWN, hull, neck, nod, SIZE.boat);
       // The hat comes up from behind him in an arc and lands on his crown
       const on = act.$.hat;
       const crown = neck + instances.rotate(nod, d.vec3f(-0.006, 0.062, 0));
       const from = seat + d.vec3f(-0.13, 0.02, 0.02);
-      const fly = std.mix(from, crown, on) + d.vec3f(0, std.sin(on * Math.PI) * 0.13, 0);
+      const fly = std.mix(from, crown, on) + d.vec3f(0, std.sin(on * Math.PI) * 0.2, 0);
       const flip = around(d.vec3f(0, 0, 1), (1 - on) * 2.4);
       put(HAT, hull, fly, turned(nod, flip), SIZE.boat);
 
@@ -296,9 +313,17 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
       put(FAR, hull, lock * d.vec3f(1, 1, -1), right, SIZE.boat);
 
       home.lean += d.vec2f(std.sin(time * 1.3), std.sin(time * 1.7)) * (0.07 * home.afloat);
-      put(HOUSEROW, home, d.vec3f(0, 0.012, 0), still, SIZE.house);
+      put(WALLED, home, d.vec3f(0, 0.012, 0), still, SIZE.house);
     }),
   });
+
+  /** How far a place is outside the hull, in world units. */
+  const besideHull = (place: d.v2f) => {
+    'use gpu';
+    const hull = bodies.$[BOATED];
+    const along = intoBody(place - hull.at, hull.yaw) / d.vec2f(BOAT.half, BOAT.beam);
+    return (std.length(along) / SIZE.boat - 1) * (BOAT.beam * SIZE.boat);
+  };
 
   /**
    * How far a place is outside the hull or the walls of whatever floats nearest, in world units,
@@ -308,11 +333,9 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
     'use gpu';
     const hull = bodies.$[BOATED];
     const walls = bodies.$[HOUSED];
-    const alongHull = intoBody(place - hull.at, hull.yaw);
-    const pointed = std.length(alongHull / d.vec2f(BOAT.half, BOAT.beam)) / SIZE.boat - 1;
     const off = std.abs(intoBody(place - walls.at, walls.yaw)) - WALLS;
     const square = std.length(std.max(off, d.vec2f())) + std.min(0, std.max(off.x, off.y));
-    const nearHull = pointed * (BOAT.beam * SIZE.boat);
+    const nearHull = besideHull(place);
     if (nearHull < square) return d.vec2f(nearHull, hull.afloat);
     return d.vec2f(square, walls.afloat);
   };
@@ -320,6 +343,7 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
   return {
     act,
     besideAt,
+    besideHull,
     bodies,
     renderer: things.renderer(),
     step(pass: TgpuComputePass) {

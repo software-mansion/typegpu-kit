@@ -1,4 +1,5 @@
 import type { Pointing } from '../contract.ts';
+import { LOST } from './story.ts';
 import { UNTASTED, type Report } from './taste.ts';
 import { noteOf, type Note } from './verdict.ts';
 
@@ -16,6 +17,13 @@ const SAVOUR = 4.8;
 const SAVOUR_PLAYED = 7;
 /** Seconds a fresh dose takes to cover the bed. */
 const DOSING = 1.1;
+/** Seconds that the player who takes over is not blamed for what was already falling. */
+const GRACE = 0.4;
+/** Seconds the lens spends with him after his house, once nothing pours. */
+const MOURNING = 2.5;
+
+/** What the lens is on: all of the filter, close on him, or him and what was his house. */
+export type Shot = 'wide' | 'man' | 'house';
 
 type Stage = 'waiting' | 'brewing' | 'served' | 'dosing';
 
@@ -24,22 +32,23 @@ type Stage = 'waiting' | 'brewing' | 'served' | 'dosing';
  * towards the house.
  */
 const recipe = (t: number) => {
-  if (t < 1.25) return undefined;
-  if (t < 2.4) {
-    const turn = 2.6 + (t - 1.25) * 4.4;
+  if (t < 2.1) return undefined;
+  if (t < 3.25) {
+    const turn = 2.6 + (t - 2.1) * 4.4;
     return {
       x: 0.12 + Math.cos(turn) * 0.13,
-      z: 0.1 + Math.sin(turn) * 0.12,
+      z: 0.12 + Math.sin(turn) * 0.12,
       flow: 0.85,
       slips: false,
     };
   }
-  if (t < 3.7) return undefined;
-  if (t < 7.8) {
-    const s = (t - 3.7) / 4.1;
-    const turn = 0.6 - s * 9.2;
+  if (t < 4.5) return undefined;
+  if (t < 8.6) {
+    const s = (t - 4.5) / 4.1;
+    // The circles pass the house while they are small, and come round to it at the end
+    const turn = -0.95 - s * 9.2;
     const out = 0.2 + 0.34 * Math.sin(s * Math.PI * 0.95);
-    return { x: Math.cos(turn) * out, z: Math.sin(turn) * out, flow: 1, slips: s > 0.72 };
+    return { x: Math.cos(turn) * out, z: Math.sin(turn) * out, flow: 1, slips: s > 0.66 };
   }
   return undefined;
 };
@@ -88,10 +97,7 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
     /** Seconds since the note was served. */
     served: 0,
     playing: false,
-    /** Whether the stream has carried his house off. */
-    lost: false,
-    /** Whether the lens is close on the boatman, while nothing pours. */
-    close: true,
+    shot: 'man' as Shot,
   };
   let report: Report = UNTASTED;
   /** Seconds in this stage, and of the app's own brew. */
@@ -109,6 +115,9 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
   let landing = 0;
   /** What the stream had already hit when the player took over. */
   let before = { house: 0, boat: 0 };
+  /** Seconds since the player took over, and spent on his loss. */
+  let taken = 0;
+  let mourned = 0;
 
   const enter = (stage: Stage) => {
     now.stage = stage;
@@ -129,7 +138,7 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
         now.x = at[0];
         now.z = at[1];
       }
-      if (!now.playing) before = { house: report.houseStruck, boat: report.boatStruck };
+      if (!now.playing) taken = 0;
       now.playing = true;
       held = [x, y];
     },
@@ -148,6 +157,10 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
     update(dt: number, measured: Report | undefined) {
       if (measured) report = measured;
       since += dt;
+      taken += dt;
+      if (!now.playing || taken < GRACE) {
+        before = { house: report.houseStruck, boat: report.boatStruck };
+      }
       if ((now.stage === 'waiting' || now.stage === 'brewing') && !now.playing) own += dt;
 
       // Who pours, and where
@@ -196,12 +209,20 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
       // A touch that poured nothing leaves the brew to the app again
       if (now.playing && now.stage === 'waiting' && !held && idle > 2.5) now.playing = false;
 
+      const mourning =
+        now.stage === 'brewing' &&
+        report.houseStruck > LOST &&
+        !pours &&
+        idle > 0.25 &&
+        mourned < MOURNING;
+      if (mourning) mourned += dt;
+
       // The boatman hears it coming
-      const alarmed = now.stage === 'brewing' || pours || own > 0.3;
+      const alarmed = now.stage === 'brewing' || pours || own > 0.75;
       now.look = ease(now.look, now.stage === 'waiting' && alarmed ? 1 : 0, dt / 0.22);
       now.hat = ease(
         now.hat,
-        alarmed && now.stage !== 'dosing' && own + now.seconds > 1.0 ? 1 : 0,
+        alarmed && now.stage !== 'dosing' && own + now.seconds > 1.75 && !mourning ? 1 : 0,
         dt / 0.24,
       );
 
@@ -219,8 +240,8 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
         const drained = idle > 1.1 && report.standing < 0.012;
         // A player who has only wet the bed is waiting for it to bloom
         const rest = now.grams < 120 ? 4.5 : 1.6;
-        const brewed = now.playing ? idle > rest : own > 8;
-        if (brewed && (drained || idle > PATIENCE)) {
+        const brewed = now.playing ? idle > rest : own > 8.8;
+        if (brewed && !mourning && (drained || idle > PATIENCE)) {
           now.note = noteOf(
             {
               grams: now.grams,
@@ -235,16 +256,17 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
           cue('serve');
         }
       }
-      now.lost = report.houseStruck > 0.1 && now.stage === 'brewing';
       if (now.stage === 'served') {
         now.served = since;
         now.ripe = Math.min(1, since / 1.5);
         if (since > (now.playing ? SAVOUR_PLAYED : SAVOUR)) dose();
       }
-      now.close = (now.stage === 'waiting' && !pours) || (now.stage === 'dosing' && since > 0.3);
+      const opening =
+        (now.stage === 'waiting' && !pours) || (now.stage === 'dosing' && since > 0.3);
+      now.shot = opening ? 'man' : mourning ? 'house' : 'wide';
       now.home = 0;
       if (now.stage === 'dosing') {
-        now.fresh = (since / DOSING) * 1.9;
+        now.fresh = (since / DOSING) * 2.7;
         now.home = 1;
         now.ripe = 0;
         if (since > DOSING) {
@@ -258,9 +280,9 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
           own = 0;
           floated = false;
           launched = false;
+          mourned = 0;
           now.playing = held !== undefined;
           report = UNTASTED;
-          before = { house: 0, boat: 0 };
           round++;
         }
       }

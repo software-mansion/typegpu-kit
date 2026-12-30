@@ -100,15 +100,16 @@ export function createStream(root: TgpuRoot, water: Water, aa: Taa) {
       if (rope.w > 0) {
         along = rope.w;
         const edge = std.abs(rope.x);
-        const dark = std.smoothstep(0.55, 1, edge) * 0.62;
+        // The rope twists as it falls, so no line runs down all of it
+        const twist = rope.z * 9 + stream.$.time * 13;
+        const glancing = 0.5 + 0.5 * std.sin(twist) * std.sin(rope.z * 4.3 + stream.$.time * 7);
+        const dark = std.smoothstep(0.5, 1, edge) * (0.14 + 0.24 * glancing);
         // A bright line down one side, where the window bends through it, and its echo
-        const line = std.smoothstep(0.42, 0, std.abs(rope.x + 0.36));
+        const line = std.smoothstep(0.42, 0, std.abs(rope.x + 0.3 + 0.16 * std.sin(twist * 0.7)));
         const echo = std.smoothstep(0.2, 0, std.abs(rope.x - 0.6));
-        const light = SUNLIGHT * (line * 0.3 + echo * 0.05) + d.vec3f(0.08, 0.07, 0.06);
-        color = d.vec4f(
-          d.vec3f(0.1, 0.075, 0.055) * dark + light,
-          0.08 + dark * 0.92 + line * 0.18,
-        );
+        const light =
+          SUNLIGHT * (line * (0.1 + 0.24 * glancing) + echo * 0.05) + d.vec3f(0.08, 0.07, 0.06);
+        color = d.vec4f(d.vec3f(0.1, 0.075, 0.055) * dark + light, 0.07 + dark * 0.9 + line * 0.14);
       }
       color *= 1 - std.max(0, rope.y) * 0.85;
       if (stream.$.front <= 0.1 && stream.$.tail > 0.1) {
