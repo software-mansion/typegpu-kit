@@ -7,6 +7,7 @@ import type { Loaded, Manifest } from './assets.ts';
 import type { ExampleScene } from './contract.ts';
 import type { Bound, Ui } from './ui.ts';
 import afterimage from './afterimage/meta.json';
+import airPicker from './air-picker/meta.json';
 import areaLights from './area-lights/meta.json';
 import fishtank from './fishtank/meta.json';
 import { ui as fishtankUi } from './fishtank/ui.ts';
@@ -227,6 +228,9 @@ const list: Example[] = [
   example('ocean', ocean, () => import('./ocean/scene.ts')),
   example('quiver-trees', quiverTrees, () => import('./quiver-trees/scene.ts'), {
     assets: () => import('./quiver-trees/assets.ts'),
+  }),
+  example('air-picker', airPicker, () => import('./air-picker/scene.ts'), {
+    assets: () => import('./air-picker/assets.ts'),
   }),
   example('raymarch', raymarch, () => import('./raymarch/scene.ts')),
   example('robot-arm', robotArm, () => import('./robot-arm/scene.ts')),
