@@ -23,18 +23,30 @@ const State = d.struct({
   settled: d.f32,
   /** How much of the sun still faces the land, 0 to 1. */
   day: d.f32,
-  /** 1 while a wave runs: what it has yet to reach keeps the light it had. */
+  /**
+   * 1 while a wave runs, when land it has yet to reach flares back to the full day or night it is
+   * about to lose.
+   */
   held: d.f32,
 });
 
 /** What a wave left at a place: 1 for night, and the seconds since it passed. */
-const Passed = d.struct({ night: d.f32, since: d.f32, near: d.f32 });
+const Passed = d.struct({
+  night: d.f32,
+  since: d.f32,
+  /** Seconds since the nearest wave's front passed, below 0 before, and whether it brings night. */
+  near: d.f32,
+  brings: d.f32,
+});
 
 /** A corner in the world. */
 const Placed = d.struct({ position: d.vec3f, normal: d.vec3f });
 
 /** Seconds a thing stays in the air. */
 const FLIGHT = 0.5;
+
+/** Seconds the wave takes to reach the sky after the hills before it. */
+export const SKY_LAG = 0.2;
 
 export type Motion = ReturnType<typeof createMotion>;
 
@@ -74,27 +86,29 @@ const spun = (v: d.v3f, angle: number) => {
 export function createMotion(root: Scope) {
   const state = root.createUniform(State);
 
-  /** Finds the newest wave that has passed a place. */
-  const passed = (place: d.v3f) => {
+  /** Finds the newest wave that has passed a place, `later` seconds after it would. */
+  const passed = (place: d.v3f, later: number) => {
     'use gpu';
     let night = state.$.settled;
     let since = d.f32(100);
     let near = d.f32(-100);
+    let brings = d.f32(0);
     for (let i = 0; i < WAVES; i++) {
       const wave = state.$.waves[i];
       if (wave.w <= 0) {
         continue;
       }
-      const ago = wave.y - runTo(place, wave.x) / WAVE_SPEED;
+      const ago = wave.y - runTo(place, wave.x) / WAVE_SPEED - later;
       if (ago > 0) {
         night = wave.z;
         since = ago;
       }
       if (std.abs(ago) < std.abs(near)) {
         near = ago;
+        brings = wave.z;
       }
     }
-    return Passed({ night, since, near });
+    return Passed({ night, since, near, brings });
   };
 
   /** Height of the swell the waves push through the ground. */
@@ -188,11 +202,11 @@ export function createMotion(root: Scope) {
         std.sin(phase) * 9 - 9,
       );
       // By day only: they fold away as the wave climbs
-      const sky = passed(middle);
+      const sky = passed(middle, d.f32(0));
       const awake = std.mix(1 - sky.night, sky.night, 1 - std.saturate(sky.since * 3));
       position = middle + spun(wing, -heading) * awake;
     } else if (corner.moves === MOVE.twinkle) {
-      const sky = passed(beyond(corner.face.xyz));
+      const sky = passed(beyond(corner.face.xyz), SKY_LAG);
       const on = std.saturate(sky.since * 5 - corner.seed * 3);
       const pop = 1 + 1.2 * std.exp(-sky.since * 5);
       const shown = std.mix(1 - on, on * pop, sky.night);
@@ -205,7 +219,7 @@ export function createMotion(root: Scope) {
     return Placed({ position, normal });
   };
 
-  const scratch = new Float32Array(WAVES * 4);
+  const waves = Array.from({ length: WAVES }, () => d.vec4f());
   /** The light's place, which the shadow map reads. */
   const light = { position: [0, 0, 0] as [number, number, number], range: 110 };
 
@@ -218,10 +232,12 @@ export function createMotion(root: Scope) {
     light,
     /** Uploads where the mechanism is. */
     write(mechanism: Mechanism, time: number) {
-      scratch.fill(0);
-      mechanism.waves.forEach((wave, i) => {
-        const x = (wave.from ? 1 : -1) * (TRAVEL + BALL);
-        scratch.set([x, wave.age, wave.night, wave.strength], i * 4);
+      waves.forEach((row, i) => {
+        const wave = mechanism.waves[i];
+        row.x = wave?.from ? TRAVEL + BALL : -TRAVEL - BALL;
+        row.y = wave?.age ?? 0;
+        row.z = wave?.night ?? 0;
+        row.w = wave?.strength ?? 0;
       });
       const last = mechanism.waves.at(-1);
       const x = (mechanism.place * 2 - 1) * TRAVEL;
@@ -232,9 +248,7 @@ export function createMotion(root: Scope) {
       light.position[2] = RIDE + 2.4;
       const day = Math.min(1, Math.max(0, (shine[2] + 0.62) / 1.35));
       state.write({
-        waves: Array.from({ length: WAVES }, (_, i) =>
-          d.vec4f(scratch[i * 4]!, scratch[i * 4 + 1]!, scratch[i * 4 + 2]!, scratch[i * 4 + 3]!),
-        ),
+        waves,
         shine: d.vec3f(...shine),
         time,
         ball: d.vec3f(x, CENTRE, RIDE),
@@ -242,7 +256,7 @@ export function createMotion(root: Scope) {
         shake: mechanism.shake * 0.5,
         settled: mechanism.settled,
         day: day * day * (3 - 2 * day),
-        held: last ? Math.min(1, last.age * 25, Math.max(0, 3.4 - last.age)) : 0,
+        held: last ? Math.min(1, last.age * 8, Math.max(0, 3.4 - last.age)) : 0,
       });
     },
   };

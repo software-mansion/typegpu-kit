@@ -100,6 +100,17 @@ const placed = (at: V3, yaw = 0) => {
 
 export type Builder = ReturnType<typeof createBuilder>;
 
+/** The `index`th number of an even, scattered sequence from 0 to 1 (Halton). */
+export const scatter = (index: number, base: number) => {
+  let value = 0;
+  let share = 1;
+  for (let i = index; i > 0; i = Math.floor(i / base)) {
+    share /= base;
+    value += share * (i % base);
+  }
+  return value;
+};
+
 export function createBuilder() {
   let floats = new Float32Array(FLOATS * 4096);
   let words = new Uint32Array(floats.buffer);

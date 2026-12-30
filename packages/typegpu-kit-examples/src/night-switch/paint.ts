@@ -13,6 +13,9 @@ import type { Glow } from './town.ts';
 /** Seconds over which windows come on, one by one, once the wave has passed. */
 const LIGHTING_UP = 1.7;
 
+/** Radians between the rays round the sun. */
+const RAY = (Math.PI * 2) / 20;
+
 /** What the painter reads of a pixel. */
 export const Spot = d.struct({
   world: d.vec3f,
@@ -108,7 +111,7 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
     let shade = d.f32(0.97);
     for (let i = 0; i < SEAS.length; i++) {
       const sea = seas.$[i];
-      shade -= 0.22 * std.smoothstep(1, 0.35, std.length(local - sea.xyz) / sea.w);
+      shade -= 0.22 * (1 - std.smoothstep(0.35, 1, std.length(local - sea.xyz) / sea.w));
     }
     for (let i = 0; i < CRATERS.length; i++) {
       const crater = craters.$[i];
@@ -119,8 +122,8 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
       }
       // The bowl's near wall falls into shade and its far wall catches the light
       const slope = std.dot(away / crater.w, d.vec3f(0.62, -0.62, 0)) * -1;
-      const bowl = std.smoothstep(1, 0.72, r);
-      const rim = std.smoothstep(0.86, 1, r) * std.smoothstep(1.25, 1.02, r);
+      const bowl = 1 - std.smoothstep(0.72, 1, r);
+      const rim = std.smoothstep(0.86, 1, r) * (1 - std.smoothstep(1.02, 1.25, r));
       shade = std.mix(shade, 0.62 + slope * 0.72, bowl);
       shade += rim * (0.22 - slope * 0.2);
     }
@@ -134,9 +137,14 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
   const ball = (spot: d.Infer<typeof Spot>) => {
     'use gpu';
     const local = std.normalize(spot.local);
-    const cratered = moon(local, spot.normal);
-    const seam = std.smoothstep(0.045, 0.03, std.abs(local.z));
-    return std.mix(std.select(cratered, d.f32(1), local.z > 0), 0, seam);
+    // At dusk the moon is only a stippled dark side, and it brightens as it comes round
+    const risen = std.mix(0.52, 1, std.smoothstep(0.1, 0.8, -state.$.shine.z));
+    const cratered = moon(local, spot.normal) * risen;
+    // Bare paper, shaded round its lower rim so it reads as a ball
+    const lower = std.dot(spot.normal, std.normalize(d.vec3f(-0.4, 0.55, 0.62)));
+    const sun = 1 - 0.5 * (1 - std.smoothstep(-0.32, 0.34, lower));
+    const seam = 1 - std.smoothstep(0.03, 0.045, std.abs(local.z));
+    return std.mix(std.select(cratered, sun, local.z > 0), 0, seam);
   };
 
   /** Light arriving from the ball: x from its sun, y from its moon, shadows included. */
@@ -160,14 +168,20 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
     return d.vec2f(bright, pale) * (facing * shown * fade);
   };
 
-  /** Rays behind the ball on the track's floor, sharp near the sun and gone by night. */
+  /** The light mode icon's short rays round the ball, on a glow that fades along the track. */
   const rays = (world: d.v3f) => {
     'use gpu';
     const from = world.xy - state.$.ball.xy - d.vec2f(state.$.shake, 0);
-    const angle = std.atan2(from.y, from.x);
-    const wedge = std.smoothstep(-0.12, 0.12, std.sin(angle * 14 + state.$.time * 0.35));
     const far = std.length(from) - BALL;
-    return std.mix(0.42, 1, wedge) * std.saturate(1.25 - far * 0.085);
+    const turn = (std.atan2(from.y, from.x) + state.$.turn * 0.5) / RAY;
+    const spoke = std.round(turn);
+    const aside = std.abs(turn - spoke) * RAY * (far + BALL);
+    // Long and short in turn, with round ends
+    const reach = std.select(d.f32(2.1), d.f32(3.4), std.fract(spoke * 0.5) < 0.25);
+    const along = std.clamp(far, 1.15, reach);
+    const inside = std.length(d.vec2f(far - along, aside)) - 0.34;
+    const glow = std.saturate(0.62 - far * 0.075);
+    return std.max(glow * glow * 1.5, 1 - std.smoothstep(-0.03, 0.03, inside));
   };
 
   /** Returns the share of paper, 0 to 1, that shows at `spot`. */
@@ -203,13 +217,8 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
     if (kind === KIND.figure) {
       return d.f32(0);
     }
-    if (kind === KIND.trim) {
+    if (kind === KIND.trim || kind === KIND.letter) {
       return std.select(d.f32(0), d.f32(1), night > 0.5);
-    }
-    if (kind === KIND.letter) {
-      // Ink by day, and a sign that comes on letter by letter
-      const on = std.step(0.1 + spot.seed * 0.9, spot.since);
-      return std.select(1 - on, on, night > 0.5);
     }
     if (kind === KIND.window) {
       return std.max(lit(spot.seed, night, spot.since, day), 0.03);
@@ -248,7 +257,12 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
       lighting = std.mix(0.1 + 0.2 * open, 0.55 + 0.5 * open, day);
     }
     if (kind === KIND.body) {
-      lighting += std.mix(0.02, 0.5, day) * open;
+      lighting = lighting * 0.8 + std.mix(0.02, 0.42, day) * open;
+    }
+    if (kind === KIND.leaf) {
+      // Moonlight from over the viewer's shoulder keeps trees round on the dark hills
+      const high = std.dot(spot.normal, std.normalize(d.vec3f(-0.5, 0.75, 0.45)));
+      lighting += std.smoothstep(0, 1, high) * 0.62 * night;
     }
     let own = spot.tone;
     if (kind === KIND.land) {

@@ -39,11 +39,20 @@ const SETS = {
   },
 } as const satisfies Readonly<Record<string, Set>>;
 
+/** Seconds the colours take to turn with a wave. */
+const TURNING = 1.1;
+
 export type InkName = keyof typeof SETS;
 export const INKS = Object.keys(SETS) as InkName[];
 
 const parse = (hex: string) =>
   [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
+
+const read = ({ day, dusk, night }: Set) => ({
+  day: [parse(day[0]), parse(day[1])] as const,
+  dusk: [parse(dusk[0]), parse(dusk[1])] as const,
+  night: [parse(night[0]), parse(night[1])] as const,
+});
 
 const Inks = d.struct({ paper: d.vec3f, ink: d.vec3f });
 
@@ -53,8 +62,9 @@ export function createInks(
   source: targets.Target<{ format: 'r8unorm'; sampled: true }>,
 ) {
   const pair = root.createUniform(Inks);
-  let chosen: Set = SETS.poster;
-  /** 0 by day and 1 by night, as far as the last wave has turned the colours. */
+  let parsed = read(SETS.poster);
+  const now = { paper: d.vec3f(), ink: d.vec3f() };
+  /** 0 by day and 1 by night, as far as the waves have turned the colours. */
   let night = 0;
 
   const print = passes.create(root, { color: surface, shared: [source], label: 'inks' });
@@ -69,28 +79,27 @@ export function createInks(
     }),
   );
 
-  const blend = (which: 0 | 1, dusk: number) => {
-    const [a, b, c] = [chosen.day, chosen.night, chosen.dusk].map((each) => parse(each[which]));
-    return d.vec3f(
-      ...([0, 1, 2].map((i) => {
-        const calm = a![i]! + (b![i]! - a![i]!) * night;
-        return calm + (c![i]! - calm) * dusk;
-      }) as [number, number, number]),
-    );
+  /** Writes one ink of the pair: between day's and night's, and towards dusk's. */
+  const blend = (into: d.v3f, which: 0 | 1, dusk: number) => {
+    const { day, night: late, dusk: middle } = parsed;
+    for (const i of [0, 1, 2] as const) {
+      const calm = day[which][i] + (late[which][i] - day[which][i]) * night;
+      into[i] = calm + (middle[which][i] - calm) * dusk;
+    }
   };
 
   return {
     choose(name: InkName) {
-      chosen = SETS[name];
+      parsed = read(SETS[name]);
     },
-    write(mechanism: Mechanism) {
-      const last = mechanism.waves.at(-1);
-      const target = mechanism.night;
-      const turned = last ? Math.min(1, last.age / 1.1) : 1;
-      night = target ? turned : 1 - turned;
+    write(mechanism: Mechanism, dt: number) {
+      const left = mechanism.night - night;
+      night += Math.sign(left) * Math.min(Math.abs(left), dt / TURNING);
       const middle = 1 - Math.abs(mechanism.place * 2 - 1);
       const dusk = Math.min(1, middle * 1.35) ** 1.3;
-      pair.write({ paper: blend(0, dusk), ink: blend(1, dusk) });
+      blend(now.paper, 0, dusk);
+      blend(now.ink, 1, dusk);
+      pair.write(now);
     },
     record: (frame: Frame) => print.record(frame),
   };

@@ -2,7 +2,7 @@
   "title": "Night switch",
   "category": "worlds",
   "rarity": "epic",
-  "description": "A dark mode switch as big as a building stands in a small town, and its ball is the sun. Drag it across and the shadows swing, the ball shows its craters, and a wave turns day to night. Everything is drawn in two inks with surface-stable fractal dithering: the dots stick to the walls and hills, and split as you come closer so they keep their size.",
+  "description": "A dark mode switch as big as a building stands in a small town, and its ball is the sun. Drag it across and the shadows swing, the ball shows its craters, and a wave turns day to night. Everything is drawn in two inks with surface-stable fractal dithering, after Rune Skovbo Johansen's Dither3D: the dots stick to the walls and hills, and split as you come closer so they keep their size.",
   "line": "Dark mode for a whole town, in two inks whose dots stick to every wall.",
   "order": 102,
   "hint": "drag the sun or tap to flip it · drag the land to look around",

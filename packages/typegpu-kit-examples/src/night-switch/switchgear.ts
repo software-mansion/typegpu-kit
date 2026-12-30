@@ -254,7 +254,8 @@ function ball({ use, corner }: Builder) {
     const put = (i: number, j: number) => {
       const a = Math.tan(((i / steps) * 2 - 1) * (Math.PI / 4));
       const b = Math.tan(((j / steps) * 2 - 1) * (Math.PI / 4));
-      const normal = unit([0, 1, 2].map((k) => out[k]! + right[k]! * a + up[k]! * b) as never);
+      const [x, y, z] = [0, 1, 2].map((k) => out[k]! + right[k]! * a + up[k]! * b);
+      const normal = unit([x!, y!, z!]);
       corner([normal[0] * BALL, normal[1] * BALL, normal[2] * BALL], normal, [
         (i / steps) * span,
         (j / steps) * span,

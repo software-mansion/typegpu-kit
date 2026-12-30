@@ -6,7 +6,7 @@ import { Corner, KIND, LEVEL, type Builder } from './builder.ts';
 import type { Dither } from './dither.ts';
 import { gridAt, heightAt, LAND_CORNERS, normalAt } from './land.ts';
 import { WAVE_SPEED } from './mechanism.ts';
-import type { Motion } from './motion.ts';
+import { SKY_LAG, type Motion } from './motion.ts';
 import { Spot, type Paint } from './paint.ts';
 
 const Vertex = d.struct({
@@ -21,6 +21,9 @@ const Vertex = d.struct({
   seed: d.f32,
   kind: d.u32,
 });
+
+/** Half the width of the wave's drawn front in world units. */
+const FRONT = 1.05;
 
 interface Parts {
   /** What stands still enough to cast shadows, and what doesn't: the ball and the sky. */
@@ -62,10 +65,12 @@ export function createDrawings(root: Scope, { solids, others, motion, paint, dit
     const turning = std.fwidth(facing);
 
     let spot = d.vec3f(vertex.world);
+    let later = d.f32(0);
     if (vertex.kind === KIND.sky || vertex.kind === KIND.star || vertex.kind === KIND.cloud) {
       spot = beyond(vertex.world);
+      later = SKY_LAG;
     }
-    const wave = passed(spot);
+    const wave = passed(spot, later);
     const tone = paint.tone(
       Spot({
         world: vertex.world,
@@ -101,11 +106,10 @@ export function createDrawings(root: Scope, { solids, others, motion, paint, dit
     }
     paper = std.mix(paper, std.select(d.f32(0), d.f32(1), night), edge);
 
-    // The front itself: a clean band of ink, then one of paper
+    // The front itself: a band of what comes, then one of what was, so its edge shows both ways
     const run = wave.near * WAVE_SPEED;
-    if (vertex.kind !== KIND.knob && std.abs(run) < 1.5) {
-      const band = std.smoothstep(-0.75, -0.7, run) * std.smoothstep(0.75, 0.7, run);
-      paper = std.mix(paper, std.step(run, 0), band);
+    if (vertex.kind !== KIND.knob && std.abs(run) < FRONT) {
+      paper = std.select(wave.brings, 1 - wave.brings, run < 0);
     }
     return d.vec4f(paper, 0, 0, 1);
   };

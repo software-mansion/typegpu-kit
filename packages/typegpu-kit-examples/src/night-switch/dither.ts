@@ -89,11 +89,13 @@ export function createDither(root: Scope) {
 
   /**
    * Returns how much of a pixel dots cover, 0 or 1 but for their smooth edges, where they cover
-   * `coverage` of the surface around it. `uv` holds world units along the surface, `across` and
+   * `wanted` of the surface around it. `uv` holds world units along the surface, `across` and
    * `down` its change a pixel, and `pixel` the place on screen.
    */
-  const dots = (coverage: number, uv: d.v2f, across: d.v2f, down: d.v2f, pixel: d.v2f) => {
+  const dots = (wanted: number, uv: d.v2f, across: d.v2f, down: d.v2f, pixel: d.v2f) => {
     'use gpu';
+    // Holes between crowded dots are specks no pixel can hold, so ink closes over them
+    const coverage = wanted + (1 - wanted) * std.smoothstep(0.6, 0.86, wanted);
     const stuck = look.$.glued > 0.5;
     const at = std.select(pixel, uv, stuck);
     const dx = std.select(d.vec2f(1, 0), across, stuck);

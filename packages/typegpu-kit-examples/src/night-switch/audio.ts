@@ -156,7 +156,10 @@ export function createAudio(on: () => boolean) {
       const { context, master, rolling, depth, tone } = live;
       const now = context.currentTime;
       master.gain.setTargetAtTime(on() ? LEVEL : 0, now, FADE);
+      rolling.gain.cancelScheduledValues(now);
       rolling.gain.setTargetAtTime(Math.min(0.9, speed * 0.75), now, 0.04);
+      // Dies away by itself when frames stop
+      rolling.gain.setTargetAtTime(0, now + 0.2, 0.05);
       depth.frequency.setTargetAtTime(70 + Math.min(3, speed) * 75, now, 0.05);
       next -= dt;
       if (next > 0 || context.state !== 'running') return;

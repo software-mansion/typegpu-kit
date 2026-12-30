@@ -1,12 +1,12 @@
 // The switch's mechanism, without a GPU: a heavy ball that rolls between two stops, latches with a
 // clunk that sends a wave over the land, and flips itself when nobody touches it
 
-/** Waves in flight at once. A further one retires the oldest. */
-export const WAVES = 4;
+/** Waves in flight at once: more than the ball can clunk in a wave's life. */
+export const WAVES = 8;
 /** World units a wave runs a second. */
 export const WAVE_SPEED = 27;
 /** Seconds a wave takes to cross everything and settle, after which the land forgets it. */
-const LIFE = 5;
+const LIFE = 3.6;
 const SUBSTEP = 1 / 240;
 
 /** How hard the ball falls towards a stop, a second squared, in lengths of the track. */
@@ -17,8 +17,11 @@ const GRIP = { stiffness: 260, damping: 26 };
 const BOUNCE = 0.16;
 const LOUD = 1.6;
 
-/** Seconds of the unattended show: when it lets go of the ball, dwells at dusk and starts again. */
-const SHOW = { night: 0.14, back: 4.3, dusk: 6.5, day: 7.45, loop: 9 };
+/**
+ * Seconds of the unattended show: when it lets go of the ball, starts it back, reaches dusk, lets it
+ * fall into day and begins again.
+ */
+export const SHOW = { night: 0.14, back: 4.5, dusk: 5.6, day: 6.7, loop: 9.6 };
 /** Seconds after the last touch until the show goes on. */
 const PATIENCE = 5;
 
@@ -99,7 +102,7 @@ export function createMechanism(listener: Listener) {
       goal = 1;
     } else if (show < SHOW.day) {
       // Creeps back and lingers at dusk
-      const t = Math.min(1, (show - SHOW.back) / (SHOW.dusk - SHOW.back - 0.9));
+      const t = Math.min(1, (show - SHOW.back) / (SHOW.dusk - SHOW.back));
       const eased = t * t * (3 - 2 * t);
       held = 1 - 0.5 * eased;
     } else {
@@ -132,9 +135,9 @@ export function createMechanism(listener: Listener) {
     get night() {
       return night;
     },
-    /** Whether the unattended show runs. */
-    get unattended() {
-      return idle > PATIENCE;
+    /** Seconds into the unattended show, while it runs. */
+    get show() {
+      return idle > PATIENCE ? show : undefined;
     },
     hold(at: number) {
       touch();
