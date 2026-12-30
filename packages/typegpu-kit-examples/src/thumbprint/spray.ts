@@ -27,6 +27,8 @@ export function createSpray(
   const drops = buffer.as('mutable');
   const seen = buffer.as('readonly');
   const pace = root.createUniform(d.f32);
+  /** The share of drops that may rise. */
+  const rise = root.createUniform(d.f32);
 
   const fly = root.createComputePipeline({
     compute: tgpu.computeFn({
@@ -46,6 +48,10 @@ export function createSpray(
         return;
       }
       randf.seed2(d.vec2f(d.f32(gid.x), day.uniform.$.time));
+      // As many rise in a second at any frame rate
+      if (randf.sample() > rise.$ * std.min(1, pace.$ * 60)) {
+        return;
+      }
       for (let i = 0; i < TRIES; i++) {
         let p = (d.vec2f(randf.sample(), randf.sample()) - 0.5) * SIZE;
         if (randf.sample() < AT_DAM) {
@@ -93,7 +99,8 @@ export function createSpray(
       const along = (head.xy / head.w - tail.xy / tail.w) * shape;
       const axis = std.normalize(along + d.vec2f(1e-5, 0));
       const side = d.vec2f(-axis.y, axis.x);
-      const size = drop.size * std.saturate(drop.left * 6) * std.step(1e-4, drop.left) * 1.6;
+      const size =
+        drop.size * std.saturate(drop.left * 6) * std.step(1e-4, drop.left) * day.risen(p) * 1.6;
       const end = std.mix(tail, head, uv.x * 0.5 + 0.5);
       const spread = ((axis * uv.x + side * uv.y) * size) / shape;
       const light = surface.lightAt(p).x;
@@ -117,8 +124,10 @@ export function createSpray(
 
   return {
     drawing,
-    record(pass: TgpuComputePass, dt: number) {
+    /** Moves the drops `dt` seconds on, and lets a `share` of them rise. */
+    record(pass: TgpuComputePass, dt: number, share: number) {
       pace.write(dt);
+      rise.write(share);
       fly.with(pass).dispatchWorkgroups(DROPS / 64);
     },
   };

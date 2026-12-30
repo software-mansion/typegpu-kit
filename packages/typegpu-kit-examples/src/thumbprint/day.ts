@@ -29,6 +29,8 @@ export const Day = d.struct({
   kindled: d.f32,
   /** How far the glyph's valleys glow without water in them. */
   filled: d.f32,
+  /** How far the padlock in the glyph's core has opened. */
+  opened: d.f32,
   /** The shadow of an aeroplane: its place and heading, of no length when there is none. */
   plane: d.vec4f,
   /** How tall the hills stand, 1 as they were cut. */
@@ -130,7 +132,9 @@ export function createDay(root: TgpuRoot) {
     /** Whether the lamps at a point are lit, from 0 to 1. */
     lit: (p: d.v2f) => {
       'use gpu';
-      return std.smoothstep(0, 0.12, passed(p));
+      // The lighthouse's own rock is lit from all sides
+      const near = std.smoothstep(0.42, 0.3, std.distance(p, CORE));
+      return std.max(std.smoothstep(0, 0.12, passed(p)), near * std.saturate(uniform.$.swept));
     },
     /** The beam's light at a point. */
     beamAt: (p: d.v2f) => {

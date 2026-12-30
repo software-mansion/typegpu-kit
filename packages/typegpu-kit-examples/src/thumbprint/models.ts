@@ -204,19 +204,19 @@ const boat = (b: Builder) => {
   }
   b.face(STUFF.deck, rim);
   b.box(STUFF.trunk, [0, deck, 0.08], [0.03, 1.12, 0.03]);
-  const main: Point[] = [
+  const main: readonly [Point, Point, Point] = [
     [0.0, 0.3, 0.05],
     [0.09, 0.3, -0.58],
     [0, 1.24, 0.05],
   ];
-  const jib: Point[] = [
+  const jib: readonly [Point, Point, Point] = [
     [0, 0.24, 0.66],
     [0.07, 0.28, 0.13],
     [0, 1.02, 0.12],
   ];
-  for (const sail of [main, jib]) {
-    b.face(STUFF.sail, sail);
-    b.face(STUFF.sail, [...sail].toReversed());
+  for (const [foot, back, peak] of [main, jib] as const) {
+    b.face(STUFF.sail, [foot, back, peak]);
+    b.face(STUFF.sail, [peak, back, foot]);
   }
 };
 

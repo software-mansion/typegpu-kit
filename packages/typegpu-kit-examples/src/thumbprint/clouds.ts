@@ -5,7 +5,7 @@ import { randf } from '@typegpu/noise';
 import { d, std } from 'typegpu';
 import type { DayLight } from './day.ts';
 import type { Grain } from './grain.ts';
-import { cornerOf, SIZE } from './grid.ts';
+import { cornerOf, CORE, SIZE } from './grid.ts';
 
 const CLOUDS = 15;
 const PUFFS = 9;
@@ -23,16 +23,19 @@ export function createClouds({ day, grain }: { day: DayLight; grain: Grain }) {
       const its = day.uniform.$;
       const cloud = d.f32(d.u32(instance / PUFFS));
       randf.seed2(d.vec2f(cloud, 3.7));
-      const middle = (d.vec2f(randf.sample(), randf.sample()) - 0.5) * SIZE * 1.25;
+      let middle = (d.vec2f(randf.sample(), randf.sample()) - 0.5) * SIZE * 1.25;
+      // None hides the lighthouse on the way down
+      const away = middle - CORE;
+      const clear = std.max(3.6, std.length(away));
+      middle = CORE + std.normalize(away) * clear;
       const height = std.mix(HEIGHT.x, HEIGHT.y, randf.sample());
       const drift = d.vec2f(0.12, 0.04) * its.time;
       const large = 0.3 + randf.sample() * 0.4;
       randf.seed2(d.vec2f(d.f32(instance), 9.1));
       const off = (d.vec2f(randf.sample(), randf.sample()) - 0.5) * d.vec2f(2.6, 1.3) * large;
       const size = large * (0.45 + randf.sample() * 0.5);
-      const wide = SIZE.x * 1.25;
-      const x = std.fract((middle.x + drift.x) / wide + 0.5) * wide - wide / 2;
-      const p = d.vec2f(x, middle.y + drift.y) + off;
+      const wide = SIZE * 1.25;
+      const p = (std.fract((middle + drift) / wide + 0.5) - 0.5) * wide + off;
       const at = d.vec3f(p.x, height + randf.sample() * 0.1, p.y);
       const uv = cornerOf(vertex);
       // The cards lie flat like the land, so they pass as the eye tips

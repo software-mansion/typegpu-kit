@@ -17,6 +17,7 @@ import type { Settings } from '../settings.ts';
 import type { assets } from './assets.ts';
 import { createSound } from './audio.ts';
 import { createDay, lightAt } from './day.ts';
+import { createCast } from './cast.ts';
 import { createClouds } from './clouds.ts';
 import { createDam } from './dam.ts';
 import { clamp, fly, planeAt, smooth } from './flight.ts';
@@ -36,8 +37,12 @@ import { createWater, STEP } from './water.ts';
 const FULL = 0.24;
 /** Rounds of combing a second while a print grows, and to grow the first. */
 const COMB = { rate: 1 / 180, first: 60 };
+/** Seconds of flood in a second of the story. */
+const PACE = 1.35;
 /** The width a finger digs, in world units. */
 const DIG = 0.17;
+/** Seconds from the unlock until it is dark enough for the beam to set off. */
+const DUSK = 0.75;
 /** Seconds of holding that unlock whatever the water did. */
 const LONGEST = 16;
 /** How far from the middle a press may land, in world units. */
@@ -70,7 +75,8 @@ export async function createScene(
   const day = createDay(root);
   const grain = createGrain(root);
   const land = createSurface(root, water, print, day);
-  const props = createProps(root, { print, surface: land, day });
+  const cast = createCast(root, { print, surface: land, day });
+  const props = createProps(root, { cast, surface: land, day });
   const spray = createSpray(root, { surface: land, day });
   const gauge = createGauge(root, land);
   const labels = createLabels(root, text.font(root, options.font));
@@ -110,7 +116,7 @@ export async function createScene(
 
   const story = createStory();
   const sound = createSound();
-  const steps = clock.fixedStep({ step: STEP, maxSteps: 16 });
+  const steps = clock.fixedStep({ step: STEP, maxSteps: 24 });
   const combs = clock.fixedStep({ step: COMB.rate, maxSteps: 12 });
   let time = 0;
   let seed = 1;
@@ -134,6 +140,10 @@ export async function createScene(
   };
 
   const choose = () => {
+    const at = finger.down ? landAt(0) : undefined;
+    touch = at
+      ? [Math.max(-REACH.x, Math.min(REACH.x, at[0])), Math.max(-REACH.z, Math.min(REACH.z, at[1]))]
+      : [0, 0];
     seed = 1 + random() * 90;
     turn++;
     const kind = values.print === 'surprise' ? kinds[turn % kinds.length]! : values.print;
@@ -161,18 +171,12 @@ export async function createScene(
     settings,
     pointing: {
       drag(x: number, y: number, start: boolean) {
-        Object.assign(finger, { x, y, down: true, moved: !start });
+        Object.assign(finger, { x, y, down: true, moved: finger.moved || !start });
         if (!start) return;
         dug = undefined;
+        finger.moved = false;
+        story.press();
         sound.press();
-        const at = story.dive < 0.05 ? landAt(0) : undefined;
-        if (!story.press()) return;
-        touch = at
-          ? [
-              Math.max(-REACH.x, Math.min(REACH.x, at[0])),
-              Math.max(-REACH.z, Math.min(REACH.z, at[1])),
-            ]
-          : [0, 0];
       },
       end() {
         finger.down = false;
@@ -187,6 +191,7 @@ export async function createScene(
       const { latest } = gauge;
       if (
         story.phase === 'held' &&
+        story.dive === 1 &&
         story.held > 2 &&
         (latest.depth > FULL || story.held > LONGEST)
       ) {
@@ -211,9 +216,9 @@ export async function createScene(
       // Digging follows the finger over the land, once the view has come down to it
       let dig = 0;
       let stroke = d.vec4f();
-      if (finger.down && finger.moved && story.phase === 'held' && story.dive > 0.85) {
+      if ((finger.down || finger.moved) && story.phase === 'held' && story.dive > 0.85) {
         const at = landAt(-0.05);
-        if (at && dug) {
+        if (at && dug && finger.moved) {
           stroke = d.vec4f(dug[0], dug[1], at[0], at[1]);
           dig = DIG;
         }
@@ -241,18 +246,20 @@ export async function createScene(
       if (growing || fresh) water.lay(pass);
       if (dig + gap > 0) water.dig(pass);
       const moving = !story.still || time < 0.1;
-      if (moving) water.step(pass, steps.update(dt * 1.35 * values.flood * dam.pace));
+      const flowed = dt * PACE * values.flood * dam.pace;
+      if (moving) water.step(pass, steps.update(flowed));
 
       const kindled = smooth((0.86 - story.dive) / 0.5);
       const valleys = story.filled ? (story.phase === 'open' ? kindled : 1) : 0;
       filled += (valleys - filled) * clock.ease(dt, 7);
       const unlocked = story.unlocked;
       const hour = lightAt(story.hour);
-      const beam = clamp(unlocked / 0.3) * clamp(story.dive * 2.5) * (0.12 + 0.88 * hour.night);
+      const beam =
+        clamp((unlocked - DUSK + 0.3) / 0.3) * clamp(story.dive * 2.5) * (0.12 + 0.88 * hour.night);
       day.uniform.write({
         ...hour,
         time,
-        swept: Math.max(0, unlocked - 0.15) * 3.6,
+        swept: Math.max(0, unlocked - DUSK) * 3.9,
         beam,
         // The unlock's light spreads from the lighthouse
         touch: story.phase === 'home' ? CORE : d.vec2f(touch[0], touch[1]),
@@ -263,24 +270,27 @@ export async function createScene(
         pulse: story.pulse,
         kindled: kindled * hour.night,
         filled,
+        opened: story.opened,
         plane: planeAt(story.held),
       });
       if (moving) {
-        land.record(pass, dt);
-        if (growing || fresh) props.place(pass, seed);
-        else props.record(pass, dt);
-        spray.record(pass, dt * dam.pace);
+        const laid = growing || fresh;
+        land.record(pass, flowed, laid);
+        if (laid) cast.place(pass, seed);
+        else cast.record(pass, flowed);
+        spray.record(pass, dt * dam.pace, story.flooding ? dam.spray : 0);
         gauge.record(pass);
       }
       pass.end();
-      gauge.capture(frame);
+      if (moving) gauge.capture(frame);
+      props.show(moving);
       fresh = false;
 
       const [towardsX, towardsY] = finger.down ? [finger.x * 2 - 1, finger.y * 2 - 1] : [0, 0];
       const ease = clock.ease(dt, 2.5);
       lean[0] += (towardsX - lean[0]) * ease;
       lean[1] += (towardsY - lean[1]) * ease;
-      fly(view.goal, story.held, story.dive, dam.watched, view.aspect, lean);
+      fly(view.goal, story.held, story.dive, dam.watched, surface.width / surface.height, lean);
       view.jump();
       labels.write({ clock: story.clock, hint: story.hint, alpha: clamp(1 - story.dive * 3.4) });
       sound.update(

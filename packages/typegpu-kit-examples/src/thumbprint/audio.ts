@@ -72,8 +72,13 @@ export function createSound() {
   return {
     /** Opens the audio on a real press, as browsers ask, with a soft tick. */
     press() {
-      open();
-      void context?.resume();
+      try {
+        open();
+        void context?.resume().catch(() => undefined);
+      } catch {
+        // The country does without its sound
+        context = undefined;
+      }
       strike(196, 0, 0.12, 0.35);
     },
     unlock() {
@@ -93,7 +98,7 @@ export function createSound() {
       wind.tone.frequency.setTargetAtTime(200 + fall * 900, now, 0.12);
     },
     destroy() {
-      void context?.close();
+      void context?.close().catch(() => undefined);
       context = undefined;
     },
   };

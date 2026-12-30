@@ -9,6 +9,8 @@ interface Shot {
   readonly distance: number;
   readonly yaw: number;
   readonly pitch: number;
+  /** The height it looks at, under the glass by default. */
+  readonly height?: number;
 }
 
 /** Straight down on the lock screen. */
@@ -17,15 +19,15 @@ const LOCK = { at: [0, -0.95], yaw: 0, pitch: 1.5707 } as const;
 const SCREEN = { height: 14.6, width: 8.6 };
 /** The flight, by seconds since the press. */
 const FLIGHT: readonly (Shot & { readonly time: number })[] = [
-  { time: 2.05, at: [0.3, 3.05], distance: 3.3, yaw: 0.55, pitch: 0.62 },
-  { time: 3.6, at: [-0.5, 1.75], distance: 3.7, yaw: 0.1, pitch: 0.68 },
+  { time: 2.05, at: [0.35, 2.55], distance: 2.35, yaw: 0.62, pitch: 0.4 },
+  { time: 3.6, at: [-0.3, 1.25], distance: 3, yaw: 0.1, pitch: 0.56 },
   { time: 5.2, at: [0, 0.2], distance: 3.5, yaw: -0.3, pitch: 0.72 },
   { time: 7.5, at: [0, -0.3], distance: 3.1, yaw: -0.5, pitch: 0.66 },
   { time: 14, at: [0, -0.35], distance: 3.4, yaw: -1.2, pitch: 0.62 },
 ];
 
 /** Low over the flood before the dam, with the lighthouse behind it. */
-const CLOSE: Shot = { at: [0.12, 0.05], distance: 1.95, yaw: 0.62, pitch: 0.5 };
+const CLOSE = { at: [0.1, -0.02], distance: 2.25, yaw: 0.55, pitch: 0.5, height: 0.02 };
 
 const clamp = (x: number) => Math.min(1, Math.max(0, x));
 const smooth = (x: number) => clamp(x) ** 2 * (3 - 2 * clamp(x));
@@ -93,7 +95,7 @@ export function fly(
   // The target arrives early, so the fall ends where the eye already is
   const aim = 1 - (1 - down) * (pose.distance / lock) ** 0.25;
   pose.target[0] = lerp(LOCK.at[0], shot.at[0], aim);
-  pose.target[1] = -0.12 * tip;
+  pose.target[1] = lerp(-0.12, CLOSE.height, watched) * tip;
   pose.target[2] = lerp(LOCK.at[1], shot.at[1], aim);
   pose.fov = fov;
 }

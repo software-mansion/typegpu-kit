@@ -11,8 +11,8 @@ const WAIT = { first: 0.5, next: 1, after: 3.5 };
 /** Seconds that a new print takes to grow, and that the unlocked screen stays. */
 const GROW = 0.55;
 const HOME = 1.6;
-/** Seconds the view takes to leave the last country when a press begins the next. */
-const LEAVE = 0.6;
+/** Seconds the view takes to climb out after a finger lifts, or to the next print if it presses. */
+const CLIMBS = { lifted: 1.7, pressed: 0.75 };
 /** Seconds the clock takes to run through the night. */
 const ROLL = 0.7;
 /** World units a second that a new print, the land after it, and the unlock's light spread. */
@@ -31,12 +31,15 @@ export function createStory() {
   let hint = 'Hold to unlock';
   let held = 0;
   let dive = 0;
-  let left = 0;
   let hour = 0;
   let from = 0;
   let pressed = false;
   /** Whether the last print let its water go. */
   let spilt = false;
+  /** Whether the finger waits for the next print while the view leaves this one. */
+  let again = false;
+  /** Whether this print has been unlocked. */
+  let spent = false;
 
   const turn = (to: Phase) => {
     phase = to;
@@ -45,10 +48,11 @@ export function createStory() {
 
   const begin = () => {
     turn('held');
-    left = dive;
     held = 0;
+    again = false;
     hour = 0;
     spilt = false;
+    spent = false;
     pressed = true;
   };
 
@@ -91,7 +95,7 @@ export function createStory() {
     },
     /** How high the land stands: it sinks back into the glass at the end of the climb. */
     get relief() {
-      return phase === 'held' || (phase === 'released' && dive > 0.4)
+      return phase === 'held' || (phase === 'released' && dive > 0.4 && !spent)
         ? 1
         : smooth((dive - 0.03) / 0.36);
     },
@@ -99,6 +103,10 @@ export function createStory() {
     get pulse() {
       if (phase === 'home') return Math.exp(-since * 1.1);
       return phase === 'held' ? Math.exp(-held * 2.2) : 0;
+    },
+    /** How far the padlock has opened. */
+    get opened() {
+      return phase === 'home' ? smooth((since - 0.25) / 0.3) : 0;
     },
     /** Whether nothing on the country moves: the glyph shows alone. */
     get still() {
@@ -126,20 +134,21 @@ export function createStory() {
     },
     /**
      * A real finger goes down. It takes over a press the idle screen made, and picks up a print
-     * that is still draining. Returns whether it begins a new one.
+     * that is still draining. After an unlock, the view leaves the country for the next.
      */
     press() {
       idle = false;
-      if (phase === 'held') return false;
-      if (phase === 'released' && held > GROW) {
+      if (phase === 'held') return;
+      if (phase === 'open') {
+        turn('released');
+        again = true;
+      } else if (phase === 'released' && held > GROW && !spent) {
         turn('held');
-        return false;
-      }
-      begin();
-      return true;
+      } else begin();
     },
     release() {
       wait = WAIT.after;
+      again = false;
       if (phase !== 'held') return;
       turn('released');
       spilt = true;
@@ -147,6 +156,7 @@ export function createStory() {
     /** The last ring has filled. */
     unlock() {
       if (phase !== 'held') return;
+      spent = true;
       turn('open');
       from = 0;
     },
@@ -161,8 +171,7 @@ export function createStory() {
         }
       } else if (phase === 'held') {
         held += dt;
-        const leaving = left * (1 - smooth(held / LEAVE));
-        dive = Math.max(leaving, Math.min(clamp(held / DIVE), dive + dt / DIVE));
+        dive = Math.min(clamp(held / DIVE), dive + dt / DIVE);
         hour =
           0.12 +
           clamp(held / 1.3) * 0.3 +
@@ -180,10 +189,14 @@ export function createStory() {
           turn('home');
         }
       } else if (phase === 'released') {
-        dive = Math.max(0, dive - (since > 0.35 ? dt / 1.7 : 0));
+        if (again) dive = Math.max(0, dive - dt / CLIMBS.pressed);
+        else if (since > 0.35) dive = Math.max(0, dive - dt / CLIMBS.lifted);
         minutes = lerp(DAWN, NOON, smooth(held / 4));
         hint = held > 0.5 ? 'Hold a little longer' : 'Press and hold';
-        if (dive === 0) turn('locked');
+        if (dive === 0) {
+          if (again) begin();
+          else turn('locked');
+        }
       } else if (since > HOME) {
         minutes = lerp(NIGHT, DAWN + 24 * 60, smooth((since - HOME) / ROLL));
         if (since > HOME + ROLL) {

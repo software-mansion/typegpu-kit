@@ -1,11 +1,13 @@
-// The land and its water, drawn as one sheet over the grid, and the black glass it is sunk into
+// The land and its water, drawn as one sheet over the grid, and the glass around it
 
 import { cameras, passes } from '@typegpu/kit';
 import { d, std } from 'typegpu';
 import type { DayLight } from './day.ts';
+import { createGlyph } from './glyph.ts';
 import type { Grain } from './grain.ts';
-import { CELLS, floorAt, GRID, insideOval, pointOf, SIZE } from './grid.ts';
+import { CELLS, CORE, floorAt, GRID, insideOval, PERIOD, pointOf, SIZE } from './grid.ts';
 import type { LandSurface } from './surface.ts';
+import { DAM } from './water.ts';
 
 // Linear colours
 const GRAVEL = d.vec3f(0.5, 0.35, 0.2);
@@ -19,13 +21,8 @@ const FOAM = d.vec3f(0.95, 0.97, 0.94);
 /** What a world unit of water takes from light passing through, and the light it sends back. */
 const ABSORB = d.vec3f(11, 2.3, 2.9);
 const TURQUOISE = d.vec3f(0.01, 0.34, 0.33);
-/** Lamplight, and the glyph's lines. */
+/** Lamplight. */
 export const LAMP = d.vec3f(1, 0.56, 0.2);
-const GLYPH = d.vec3f(0.62, 0.19, 0.03);
-/** The middle of a line, where the glyph glows hottest. */
-const HOT = d.vec3f(1.5, 0.72, 0.22);
-const CHANNEL = d.vec3f(0.002, 0.24, 0.27);
-const GLASS = d.vec3f(0.0045, 0.0075, 0.011);
 
 const Sheet = d.struct({ position: d.vec4f, world: d.vec3f });
 
@@ -35,8 +32,32 @@ export interface TerrainOptions {
   readonly grain: Grain;
 }
 
+/** The dam's built face, block on block between the hills it joins. */
+const masonry = (q: d.v2f, height: number, albedo: d.v3f) => {
+  'use gpu';
+  const to = q - CORE;
+  const radius = std.length(to) / PERIOD;
+  const turn = std.atan2(to.y, to.x + 1e-4) - DAM.angle;
+  const built =
+    std.smoothstep(0.31, 0.29, std.abs(turn)) *
+    std.smoothstep(0.74, 0.76, radius) *
+    std.smoothstep(1.62, 1.6, radius);
+  const row = (height - floorAt(q)) * 24;
+  const along = turn * radius * 11 + std.floor(row) * 0.5;
+  const joint = std.max(
+    std.abs(std.fract(row) - 0.5) * 2 - 0.12,
+    std.abs(std.fract(along) - 0.5) * 2,
+  );
+  const tone = std.fract(std.sin(std.floor(row) * 12.9 + std.floor(along) * 78.2) * 43.7);
+  const stone =
+    d.vec3f(0.42, 0.39, 0.35) *
+    ((0.72 + tone * 0.5) * (1 - 0.55 * std.smoothstep(0.78, 0.9, joint)));
+  return std.mix(albedo, stone, built);
+};
+
 export function createTerrain({ day, surface, grain }: TerrainOptions) {
   const light = day.uniform;
+  const { glass, glyphAt } = createGlyph({ day, surface });
 
   /** Air between the eye and a point, which pales what lies far. */
   const haze = (color: d.v3f, world: d.v3f) => {
@@ -45,22 +66,6 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
     const far = std.distance(eye, world);
     const thick = (1 - std.exp(-std.max(0, far - 2.6) * 0.034)) * light.$.relief;
     return std.mix(color, light.$.horizon * 0.8, thick * std.smoothstep(16, 7, far));
-  };
-
-  /** The screen's black glass, with the glyph's glow on it. */
-  const glass = (p: d.v2f, view: d.v3f) => {
-    'use gpu';
-    const fresnel = 0.04 + 0.96 * (1 - std.saturate(-view.y)) ** 5;
-    const seen = day.sky(d.vec3f(view.x, -view.y, view.z));
-    const glint = std.max(0, std.dot(d.vec3f(view.x, -view.y, view.z), light.$.sun)) ** 60;
-    const away = std.distance(p, light.$.touch);
-    const ring = std.exp(-(((away - light.$.front * 0.8) / 0.22) ** 2)) * light.$.pulse;
-    return (
-      GLASS * (1 + std.exp(-std.dot(p, p) * 0.03) * 1.6) +
-      seen * fresnel * light.$.relief * 0.2 +
-      light.$.sunColor * (glint * light.$.relief * 0.02) +
-      GLYPH * (ring * 0.05 + std.smoothstep(-1.8, 1.2, insideOval(p)) * 0.008 * light.$.glyph)
-    );
   };
 
   /** The land as it stands: stone where it is steep, fields where it is level. */
@@ -189,7 +194,7 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
     const normal = std.normalize(d.vec3f(-slope.x, 1, -slope.y));
     // The drawn sheet is truer than the texture where the land is steep
     const height = std.mix(world.y / std.max(day.tall(p), 0.05), under.x, covered);
-    let albedo = ground(q, height, traces, normal, dx, dy);
+    let albedo = masonry(q, height, ground(q, height, traces, normal, dx, dy));
     const reach = surface.lightAt(q);
     const veil = grain.at(p + its.time * d.vec2f(0.09, 0.03), 13, dx, dy).x;
     const cloud = (1 - 0.3 * std.smoothstep(0, 0.7, veil)) * (1 - 0.8 * planeAt(p));
@@ -290,28 +295,6 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
       color = std.mix(color, water, covered);
     }
     return haze(color, world);
-  };
-
-  /** The glyph on the glass: a line along each crest, and the water still in the valleys. */
-  const glyphAt = (p: d.v2f) => {
-    'use gpu';
-    const its = light.$;
-    const traces = surface.tracesAt(p);
-    const here = surface.shapeAt(p);
-    const inside = insideOval(p);
-    const soft = std.fwidth(traces.x) * 1.2 + 0.05;
-    const kept = std.smoothstep(0, 0.24, inside - 0.05);
-    const line = std.smoothstep(0.42 - soft, 0.42 + soft, traces.x - (1 - kept) * 2);
-    const run =
-      std.smoothstep(-0.55 + soft, -0.75 - soft, traces.x) *
-      std.max(its.filled, std.smoothstep(0, 0.03, here.y - here.x));
-    const away = std.distance(p, its.touch);
-    const wave = std.exp(-(((away - its.front * 0.8) / 0.4) ** 2)) * its.pulse;
-    return (
-      std.mix(GLYPH, HOT, std.smoothstep(0.5, 1, traces.x) * 0.8) *
-        (line * its.glyph * (1 + wave * 3.2)) +
-      CHANNEL * (run * kept * its.glyph * (0.6 + wave * 1.2))
-    );
   };
 
   const shade = (world: d.v3f) => {

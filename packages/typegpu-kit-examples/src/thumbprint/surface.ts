@@ -33,6 +33,8 @@ export function createSurface(root: TgpuRoot, water: Water, print: Print, day: D
   const lightWrite = light.createView(stored);
   const linear = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   const pace = root.createUniform(d.f32);
+  /** 0 while new ground is laid, which has no traces of the last flood. */
+  const kept = root.createUniform(d.f32);
 
   const gather = root.createComputePipeline({
     compute: perCell(({ gid }) => {
@@ -98,15 +100,15 @@ export function createSurface(root: TgpuRoot, water: Water, print: Print, day: D
         // Foam rides the front, where water is shallow, fast and new to the ground
         const fresh = std.saturate(1 - damp) * std.smoothstep(0.15, 0.8, speed);
         const torn = std.smoothstep(1.2, 2.4, speed) * std.smoothstep(0.32, 0.06, cell.y);
-        foam = std.saturate(foam + fresh * 0.22 + torn * pace.$ * 6);
-        silt = std.saturate(silt + fresh * 0.8 + torn * pace.$ * 1.5);
+        foam = std.saturate(foam + fresh * pace.$ * 11 + torn * pace.$ * 6);
+        silt = std.saturate(silt + fresh * pace.$ * 40 + torn * pace.$ * 1.5);
       } else {
-        foam *= 0.9;
+        foam *= std.exp(-pace.$ * 5);
       }
       const moist = std.select(damp * slow, std.min(1, damp + pace.$ * 7), cell.y > 0.0012);
       std.textureStore(shapeWrite.$, gid.xy, d.vec4f(ground, level, velocity));
       const ridge = std.textureLoad(print.ridges.$, gid.xy, 0).x;
-      std.textureStore(carriedWrite.$, gid.xy, d.vec4f(ridge, moist, foam, silt));
+      std.textureStore(carriedWrite.$, gid.xy, d.vec4f(ridge, d.vec3f(moist, foam, silt) * kept.$));
     }),
   });
 
@@ -202,8 +204,10 @@ export function createSurface(root: TgpuRoot, water: Water, print: Print, day: D
       'use gpu';
       return std.textureSampleLevel(shapeRead.$, linear.$, uvOf(p), 0).x;
     },
-    record(pass: TgpuComputePass, dt: number) {
+    /** Follows the water over `dt` seconds of its flow, from nothing where ground is `laid`. */
+    record(pass: TgpuComputePass, dt: number, laid: boolean) {
       pace.write(dt);
+      kept.write(laid ? 0 : 1);
       sweep(pass, gather);
       sweep(pass, lighten);
     },
