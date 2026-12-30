@@ -212,7 +212,8 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
         const struck = std.exp(-(near * near) / 0.06) * water.pour.$.flow;
         body.velocity += (hit / std.max(near, 0.02)) * (struck * STEP * 5.5);
         body.spin += struck * STEP * std.select(d.f32(5), d.f32(16), k === HOUSED);
-        body.struck += struck * STEP;
+        // What counts as a hit is no wider than itself, so that a careful circle passes it by
+        body.struck += std.exp(-(near * near) / (half * half * 0.56)) * water.pour.$.flow * STEP;
         body.rising -= struck * STEP * 5;
 
         // The paper keeps it in, and the two keep apart
@@ -304,8 +305,8 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
       // The hat comes up from behind him in an arc and lands on his crown
       const on = act.$.hat;
       const crown = neck + instances.rotate(nod, d.vec3f(-0.006, 0.062, 0));
-      const from = seat + d.vec3f(-0.13, 0.02, 0.02);
-      const fly = std.mix(from, crown, on) + d.vec3f(0, std.sin(on * Math.PI) * 0.2, 0);
+      const from = seat + d.vec3f(-0.185, 0.03, -0.015);
+      const fly = std.mix(from, crown, on) + d.vec3f(0, std.sin(on * Math.PI) * 0.11, 0);
       const flip = around(d.vec3f(0, 0, 1), (1 - on) * 2.4);
       put(HAT, hull, fly, turned(nod, flip), SIZE.boat);
 

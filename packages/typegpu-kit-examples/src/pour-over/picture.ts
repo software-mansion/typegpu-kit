@@ -71,6 +71,8 @@ export function createPicture(
   { water, grounds, afloat, stream: falling, aa }: PictureOptions,
 ) {
   const { stream } = falling;
+  /** How lively the big bubbles are, from 0 to 1. */
+  const bubbling = root.createUniform(d.f32, 0);
 
   /** Ground height with every grain, and the water's level. */
   const surfaceAt = (place: d.v2f) => {
@@ -234,8 +236,8 @@ export function createPicture(
     const fresnel = 0.03 + 0.5 * std.pow(1 - std.saturate(-std.dot(direction, normal)), 5);
     const gloss = std.mix(0.12, 1, wet) * crevice;
     const shine = seenFrom(point, mirrored, std.mix(0.3, 0.06, wet)) * (fresnel * gloss);
-    const glint = std.pow(std.saturate(std.dot(mirrored, SUN)), std.mix(18, 130, wet));
-    const onBed = body + shine + SUNLIGHT * (glint * sun * std.mix(0.03, 0.9, wet));
+    const glint = std.pow(std.saturate(std.dot(mirrored, SUN)), std.mix(18, 60, wet));
+    const onBed = body + shine + SUNLIGHT * (glint * sun * std.mix(0.03, 0.18, wet));
     let covered = std.mix(onPaper, onBed, std.max(bed, stuck));
     // Foam that settled on the crust as the water left
     if (depth <= 0 && shape.z > 0.04) {
@@ -288,7 +290,7 @@ export function createPicture(
     const floor = groundColor(under, bent, sun * caustic, depth);
     // Straight from the kettle, over bare paper, it has no colour yet
     const brewed = std.saturate(past.z * 1.5 + shape.z * 0.3 + (shape.x - paperAt(place)) * 25);
-    const strong = (0.32 + std.smoothstep(0, 0.1, past.w) * 0.55) * std.mix(0.2, 1, brewed);
+    const strong = (0.62 + std.smoothstep(0, 0.1, past.w) * 0.25) * std.mix(0.2, 1, brewed);
     const clear = std.exp(-DARKENS * (strong * (long + depth * 0.6)));
     const silt = std.saturate(past.z * 0.55);
     const light = SUNLIGHT * (0.12 + 0.3 * sun) + softLight(normal) * 0.6;
@@ -382,9 +384,6 @@ export function createPicture(
       return seen.depth;
     },
   });
-
-  /** How lively the big bubbles are, from 0 to 1. */
-  const bubbling = root.createUniform(d.f32, 0);
 
   return { drawing, bubbling };
 }

@@ -9,4 +9,4 @@ export const HOME = {
 };
 
 /** Seconds of the stream that carry his house off, or blame a player who aimed at it. */
-export const LOST = 0.16;
+export const LOST = 0.13;

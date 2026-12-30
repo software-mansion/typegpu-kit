@@ -13,8 +13,8 @@ const FILM = 0.0015;
 const JET = 0.085;
 const THRUST = 1.6;
 const DIG = 1.1;
-const SPREAD = 0.27;
-const FILL = 1.9;
+const SPREAD = 0.34;
+const FILL = 1.2;
 /** Depth of the deepest crater. */
 const DEEPEST = -0.42;
 
@@ -25,7 +25,7 @@ const BYPASS = 0.05;
 /** Water a column of dry grounds drinks. */
 const THIRST = 0.022;
 /** Rate at which the wet front runs through the dry bed, and at which gas leaves it. */
-const CREEP = 9;
+const CREEP = 14;
 const DEGAS = 0.24;
 /** Cells between the samples that spread the wet front. */
 const REACH = 6;
@@ -262,11 +262,14 @@ export function createWater(
     fines += jet * STEP * 4 * bed;
     worn += jet * STEP * 0.8 * bed;
 
+    // A fresh dose falls in from the middle outwards, dry
+    const renewed = std.smoothstep(0.02, -0.12, std.length(place) - pour.$.fresh + lie.z * 0.1);
+
     // The wet front, which paper draws up more slowly
     const under = depth > FILM;
     const dry = wet;
     if (under) wet += STEP * 9 * (1 - wet);
-    const rush = CREEP * (0.2 + lie.z) * bed;
+    const rush = CREEP * (0.2 + lie.z) * bed * (1 - renewed);
     wet = std.saturate(wet + STEP * std.max(0, wet - 0.02) * (1 - wet) * rush);
     if (bed < 0.5 && !under) wet *= 1 - STEP * 0.12;
     depth = std.max(0, depth - std.max(0, wet - dry) * THIRST * bed);
@@ -302,8 +305,6 @@ export function createWater(
     depth -= sunk;
     through += sunk * bed;
 
-    // A fresh dose falls in from the middle outwards
-    const renewed = std.smoothstep(0.02, -0.12, std.length(place) - pour.$.fresh + lie.z * 0.1);
     const keep = 1 - renewed * 0.14;
     top = std.mix(lie.x, top, keep);
     through *= keep;

@@ -110,7 +110,7 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
   /** Seconds since water last left the kettle. */
   let idle = 0;
   let round = 0;
-  /** The pointer on the picture while it pours. */
+  /** Where on the bed the pointer holds the stream, which stays there however the lens moves. */
   let held: readonly [number, number] | undefined;
   let floated = false;
   let launched = false;
@@ -148,7 +148,7 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
       }
       if (!now.playing) taken = 0;
       now.playing = true;
-      held = [x, y];
+      held = at;
     },
     end() {
       held = undefined;
@@ -174,12 +174,12 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
       // Who pours, and where
       const mine = now.playing ? undefined : recipe(own);
       const { houseAt } = report;
-      const aim = held
-        ? bedAt(held[0], held[1])
-        : mine && (mine.slips ? ([houseAt.x, houseAt.z] as const) : ([mine.x, mine.z] as const));
+      const aim =
+        held ??
+        (mine && (mine.slips ? ([houseAt.x, houseAt.z] as const) : ([mine.x, mine.z] as const)));
       const pours = now.stage !== 'served' && now.stage !== 'dosing' && (held ?? mine);
       if (aim) {
-        const pull = Math.min(1, dt * (now.playing ? 16 : mine?.slips ? 5 : 40));
+        const pull = Math.min(1, dt * (now.playing ? 16 : mine?.slips ? 11 : 40));
         const x = now.x + (aim[0] - now.x) * pull;
         const z = now.z + (aim[1] - now.z) * pull;
         now.movingX = dt > 0 ? (x - now.x) / dt : 0;
@@ -291,7 +291,7 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
           launched = false;
           mourned = 0;
           now.playing = held !== undefined;
-          report = UNTASTED;
+          taken = 0;
           round++;
         }
       }

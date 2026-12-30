@@ -25,7 +25,7 @@ export function createSteam(root: TgpuRoot, aa: Taa) {
     const rise = point.y - time * 0.42;
     const bend = perlin3d.sample(d.vec3f(point.x * 1.3, rise * 0.9, point.z * 1.3 + time * 0.08));
     const at = d.vec3f(point.x * 2.3 + bend * 1.5, rise * 1.15 + 7, point.z * 2.3 - bend * 1.2);
-    const ridge = 1 - std.saturate(std.abs(perlin3d.sample(at)) * 4.2);
+    const ridge = 1 - std.saturate(std.abs(perlin3d.sample(at)) * 2.6);
     const fade = std.smoothstep(LOW, 0.45, point.y) * std.smoothstep(HIGH, 0.6, point.y);
     return ridge * ridge * fade * std.smoothstep(1, 0.25, out);
   };

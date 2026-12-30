@@ -61,11 +61,13 @@ const framing = (
 ) => {
   const aspect = width / height;
   const mix = (far: number, close: number) => far + (close - far) * near;
-  const pitch = mix(1, 0.74);
   if (aspect < 1) {
+    // High enough that the lip hides the paper's back
+    const pitch = mix(1, 0.86);
     const distance = Math.min(11, mix(4.75, 2.7) / aspect);
     return { x: mix(0, subject[0] + 0.06), z: mix(-0.96, subject[1] - 0.4), distance, pitch };
   }
+  const pitch = mix(1, 0.74);
   const distance = mix(4.85, 2.5) * Math.max(1, 1.6 / aspect);
   // Beside the column of type on any wide screen
   const aside = 0.36 * aspect * (distance / 4.85);
@@ -258,7 +260,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       });
       const steaming = now.stage === 'brewing' ? 1 : now.stage === 'served' ? 0.4 : 0;
       warm += (steaming - warm) * Math.min(1, dt * 1.1);
-      steam.air.write({ thick: warm * values.steam * 0.9, time: sim.time });
+      steam.air.write({ thick: warm * values.steam * (0.72 - 0.35 * near), time: sim.time });
       const gas = now.stage === 'brewing' ? Math.max(0, 1 - now.seconds / 4) : 0;
       sounds.update(now.landing, Math.min(1, now.grams / 240), gas, values.sound);
       picture.bubbling.write(values.bubbles);

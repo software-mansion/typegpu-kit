@@ -79,7 +79,7 @@ export const layoutOf = (width: number, height: number) => {
         name: 64 * u,
         knows: 90 * u,
         shout: 68 * u,
-        note: { title: 44 * u, line: 24 * u },
+        note: { title: 40 * u, line: 24 * u },
         status: height / 2 - 132 * u,
         timer: height / 2 - 58 * u,
         digits: 124 * u,
@@ -218,7 +218,7 @@ export function createPage(root: TgpuRoot, font: Font) {
     update({ now }: Brew, near: number, width: number, height: number, ratio: number) {
       const from = (start: number, end: number) =>
         Math.round(Math.min(1, Math.max(0, (near - start) / (end - start))) * 64) / 64;
-      shown = from(0.35, 0.12);
+      shown = from(0.24, 0.07);
       called = from(0.42, 0.62);
       if (now.shot !== 'wide') caption = CAPTIONS[now.shot];
       const page = layoutOf(width, height);
