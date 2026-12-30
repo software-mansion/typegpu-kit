@@ -6,6 +6,7 @@ import {
   tgpu,
   type TgpuBuffer,
   type TgpuComputePass,
+  type TgpuMutable,
   type TgpuReadonly,
   type TgpuRoot,
   type TgpuUniform,
@@ -13,6 +14,7 @@ import {
 } from 'typegpu';
 import { Body, turned } from './bodies.ts';
 import { CELL, COLUMNS, HELD, ROWS } from './grid.ts';
+import { bentAt, Stance } from './creatures.ts';
 import type { Cell } from './matching.ts';
 
 /** Every letter on the page, those that never leave their lines too. */
@@ -41,6 +43,8 @@ export const Letter = d.struct({
 export const Flight = d.struct({
   at: d.vec2f,
   going: d.vec2f,
+  /** Where its place was a frame ago. */
+  was: d.vec2f,
   angle: d.f32,
   spin: d.f32,
   size: d.f32,
@@ -75,6 +79,8 @@ export const Tale = d.struct({
   jump: d.f32,
   /** How present the creature is, from 0 to 1. */
   present: d.f32,
+  /** How whole it is, less just after a tap scattered it. */
+  whole: d.f32,
   /** How hard the pointer parts the letters. */
   touch: d.f32,
   pointer: d.vec2f,
@@ -93,7 +99,7 @@ const SLACK = 0.3;
 const GRAVITY = 900;
 const AIR = 2100;
 /** Reach of the pointer and of a tap, in units. */
-const PARTED = 74;
+const PARTED = 92;
 const BLOWN = 210;
 /** Thickness added to letters as text, and in the creature's light and dark, in em. */
 const WEIGHT = { text: -0.011, light: -0.02, dark: 0.036 };
@@ -125,21 +131,38 @@ export interface Rows {
   readonly letters: TgpuBuffer<d.WgslArray<typeof Letter>> & StorageFlag;
   readonly flights: TgpuBuffer<d.WgslArray<typeof Flight>> & StorageFlag;
   readonly pose: TgpuUniform<typeof Pose>;
-  readonly placeOf: (cell: number) => d.v2f;
+  readonly stance: TgpuUniform<typeof Stance>;
+  /** World units of the creature to em. */
+  readonly scale: TgpuMutable<d.F32>;
+  /** Where a cell is, in pixels, the turn of its line there, in radians, and how wide it is drawn. */
+  readonly placeOf: (cell: number) => d.v4f;
 }
 
 /** The rows the letters are kept in, and the creature's place, which the matching reads too. */
 export function createRows(root: TgpuRoot): Rows {
   const pose = root.createUniform(Pose);
+  const stance = root.createUniform(Stance);
+  const scale = root.createMutable(d.f32, 10);
+  const fitted = scale.buffer.as('readonly');
   return {
     letters: root.createBuffer(d.arrayOf(Letter, LETTERS)).$usage('storage'),
     flights: root.createBuffer(d.arrayOf(Flight, LETTERS)).$usage('storage'),
     pose,
+    stance,
+    scale,
     placeOf: (cell) => {
       'use gpu';
       const at = d.vec2f(d.f32(cell % COLUMNS), d.f32(std.intdiv(cell, COLUMNS))) + 0.5;
-      const off = (at - d.vec2f(COLUMNS, ROWS) * 0.5) * CELL * pose.$.em;
-      return pose.$.at + turned(off, pose.$.turn);
+      const off = (at - d.vec2f(COLUMNS, ROWS) * 0.5) * CELL;
+      // The bend is in world units with y up
+      const flat = d.vec2f(off.x, -off.y) / fitted.$;
+      const bent = bentAt(flat, stance.$);
+      const along = bentAt(flat + d.vec2f(0.05, 0), stance.$) - bent;
+      const above = bentAt(flat + d.vec2f(0, 0.05), stance.$) - bent;
+      const lean = std.atan2(-along.y, along.x) + 0.7 * std.atan2(above.x, above.y);
+      const from = d.vec2f(bent.x, -bent.y) * fitted.$ * pose.$.em;
+      const wide = std.clamp(std.length(along) / 0.05, 0.86, 1.08);
+      return d.vec4f(pose.$.at + turned(from, pose.$.turn), pose.$.angle + lean, wide);
     },
   };
 }
@@ -179,7 +202,8 @@ export function createLetters(root: TgpuRoot, rows: Rows, options: LettersOption
     if (now < letter.born || (tale.$.jump > 0 && !away)) {
       flights.$[gid.x] = Flight({
         at: home,
-        going: body.going,
+        going: d.vec2f(),
+        was: home,
         angle: body.angle,
         spin: 0,
         size: letter.em * body.scale,
@@ -200,8 +224,8 @@ export function createLetters(root: TgpuRoot, rows: Rows, options: LettersOption
     const cell = cells.$[places.$[gid.x]!]!;
 
     if (away && out <= dt) {
-      flight.going += d.vec2f(aside * 16, roll * 16) * unit;
-      flight.spin += roll * 1.5;
+      flight.going += body.going + d.vec2f(aside * 16, roll * 16) * unit;
+      flight.spin += roll * 0.5;
     }
     if (away && tale.$.blow > 0) {
       const gap = flight.at - tale.$.burst;
@@ -214,17 +238,25 @@ export function createLetters(root: TgpuRoot, rows: Rows, options: LettersOption
 
     // Most letters find their cell in a second. A few come late
     const late = std.select(d.f32(0), d.f32(0.75), luck > 0.94);
-    const settled = std.smoothstep(0.35, 1.05 + luck * 0.25 + late, out);
+    const settled = std.smoothstep(0.22, 0.95 + luck * 0.2 + late, out);
     const caught = std.smoothstep(0, 0.8, back);
     let goal = d.vec2f(home);
-    let with_ = d.vec2f(body.going);
+    // A held letter is carried by its body, and its speed is what it has beside that
+    let carried = d.vec2f();
+    if (!away) flight.at += body.going * dt;
     let pull = d.f32(26);
     let upright = d.f32(body.angle);
+    let size = letter.em * body.scale;
     if (away) {
-      goal = placeOf(places.$[gid.x]!);
-      with_ = pose.$.going * settled;
-      pull = std.mix(0.8, 15.5, settled) * (1 - 0.93 * flight.loose);
-      upright = pose.$.angle;
+      const place = placeOf(places.$[gid.x]!);
+      goal = place.xy;
+      upright = place.z;
+      size = pose.$.em * place.w;
+      // It moves as its place does, unless it was just given another one
+      const step = goal - flight.was;
+      const rides = std.step(std.length(step), pose.$.em * 0.7);
+      carried = std.mix(pose.$.going, step / std.max(dt, 1e-3), rides) * settled;
+      pull = std.mix(0.8, 18, settled) * (1 - 0.93 * flight.loose);
     } else if (back > 0) {
       pull = std.mix(3.5, 21, caught);
     } else {
@@ -234,13 +266,14 @@ export function createLetters(root: TgpuRoot, rows: Rows, options: LettersOption
       goal.x -= slack ** 3 * 14 * unit;
       upright += slack ** 2 * 0.75;
     }
+    flight.was = d.vec2f(goal);
     flight.angle -= std.round((flight.angle - upright) / TAU) * TAU;
 
     const h = dt / STEPS;
     let turning = d.f32(0);
     const free = std.select(d.f32(0), 1 - settled, away);
     for (let k = 0; k < STEPS; k++) {
-      let push = (goal - flight.at) * pull * pull - (flight.going - with_) * 1.8 * pull;
+      let push = (goal - flight.at) * pull * pull - (flight.going - carried) * 1.8 * pull;
       push.y += GRAVITY * unit * free * std.smoothstep(0.42, 0.1, out);
       if (free > 0.001) {
         // One wind for all of them, so words are carried off as ribbons that turn with it
@@ -252,7 +285,7 @@ export function createLetters(root: TgpuRoot, rows: Rows, options: LettersOption
         );
         const lifted = std.smoothstep(0.1, 0.45, out);
         push += wind * AIR * unit * free * lifted;
-        turning = -std.sin(p.x * 0.0105 - time * 2.2) * 7 * free * lifted;
+        turning = -std.sin(p.x * 0.0105 - time * 2.2) * 2.2 * free * lifted;
       }
       if (away && tale.$.touch > 0) {
         const gap = flight.at - tale.$.pointer;
@@ -269,16 +302,21 @@ export function createLetters(root: TgpuRoot, rows: Rows, options: LettersOption
     flight.loose *= std.exp(-dt * 1.5);
 
     // At rest a letter is where its line has it, to the last pixel
-    if (!away && !(back > 0 && back < 1.2) && std.distance(flight.at, home) < 0.6 * unit && out < -SLACK) {
+    if (
+      !away &&
+      !(back > 0 && back < 1.2) &&
+      std.distance(flight.at, home) < 0.6 * unit &&
+      out < -SLACK
+    ) {
       flight.at = d.vec2f(home);
-      flight.going = d.vec2f(body.going);
+      flight.going = d.vec2f();
       flight.angle = body.angle;
     }
 
     const eased = 1 - std.exp(-dt * 7);
     const part = std.select(1 - caught, settled, away) * std.step(0, out);
     flight.tint += (part - flight.tint) * std.saturate(eased * 1.6);
-    flight.size += (std.select(letter.em * body.scale, pose.$.em, away) - flight.size) * eased;
+    flight.size += (size - flight.size) * eased;
     if (away) {
       flight.ink += (cell.ink - flight.ink) * eased * 1.6;
       flight.hue += (cell.hue - flight.hue) * eased * 1.6;
@@ -332,7 +370,11 @@ export function createLetters(root: TgpuRoot, rows: Rows, options: LettersOption
       if (letter.tone === MUTED || letter.tone === NOTE) text = d.vec3f(COLORS.muted);
       const ink = std.saturate(flight.ink);
       let hue = std.mix(palette.$.light, palette.$.mid, std.smoothstep(0.05, 0.42, ink));
-      hue = std.mix(hue, palette.$.accent * (1.05 - 0.5 * ink), std.smoothstep(0.55, 0.95, flight.hue));
+      hue = std.mix(
+        hue,
+        palette.$.accent * (1.05 - 0.5 * ink),
+        std.smoothstep(0.55, 0.95, flight.hue),
+      );
       hue = std.mix(hue, palette.$.deep, std.smoothstep(0.42, 0.95, ink));
       const thick = std.mix(WEIGHT.light, WEIGHT.dark, ink);
       return Vertex({
@@ -346,8 +388,16 @@ export function createLetters(root: TgpuRoot, rows: Rows, options: LettersOption
     },
     pixelOf: ({ uv, bounds, color, span, thick }) => {
       'use gpu';
-      const texel = std.textureSampleLevel(atlas.$, sampler.$, std.clamp(uv, bounds.xy, bounds.zw), 0);
-      const middle = std.max(std.min(texel.x, texel.y), std.min(std.max(texel.x, texel.y), texel.z));
+      const texel = std.textureSampleLevel(
+        atlas.$,
+        sampler.$,
+        std.clamp(uv, bounds.xy, bounds.zw),
+        0,
+      );
+      const middle = std.max(
+        std.min(texel.x, texel.y),
+        std.min(std.max(texel.x, texel.y), texel.z),
+      );
       const alpha = std.saturate((middle - 0.5) * span + thick + 0.5) * color.w;
       return d.vec4f(color.xyz * alpha, alpha);
     },

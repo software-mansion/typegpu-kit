@@ -13,6 +13,7 @@ export const LONGEST = 1000;
 const QUESTION = 48;
 const ASKED = [LONGEST, LONGEST + QUESTION] as const;
 const LABELS = LONGEST + 2 * QUESTION;
+const NOTED = LABELS + 38;
 const WORDS = d.sizeOf(Letter) / 4;
 
 /** The layout, in units: 800 of them fit a wide picture's height. */
@@ -48,6 +49,8 @@ interface Thing {
   edge: d.v4f;
   lift: number;
   mark: number;
+  /** The share of a push it takes. */
+  give: number;
   /** How fast it moves to a new place, per second. */
   haste: number;
 }
@@ -67,6 +70,7 @@ const thing = (): Thing => ({
   edge: COLORS.none,
   lift: 0,
   mark: PLAIN,
+  give: 1,
   haste: 9,
 });
 
@@ -149,7 +153,7 @@ export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: F
   };
 
   /** Where the parts of the page go, in units from its top. */
-  let marks = { ask: 0, answer: 0, height: 0, chips: 0, box: 0 };
+  let marks = { ask: 0, answer: 0, chips: 0, box: 0 };
 
   /** The bubble of question `bank`, as wide as its words, and its letters. */
   const setQuestion = (bank: number, string: string) => {
@@ -162,6 +166,7 @@ export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: F
     const body = place(FIRST + bank, right - w, marks.ask * unit, w, h);
     body.radius = Math.min(h / 2, 30 * unit);
     body.lift = 0.45;
+    body.give = 1.7;
     set(ASKED[bank]!, QUESTION, string, {
       body: FIRST + bank,
       em,
@@ -172,18 +177,34 @@ export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: F
   };
 
   /** The answer's letters, written from `born`, and the order they let go and come back in. */
-  const setAnswer = (string: string, born: (k: number) => number) => {
-    const card = things[ANSWER]!;
+  const setAnswer = (topic: number, born: (k: number) => number) => {
+    const { answer: string, note } = TOPICS[topic]!;
     const pad = (shape === WIDE ? 32 : 20) * unit;
+    const wideness = shape.column * unit;
+    const em = shape.body * unit;
+    const wrap = wideness - pad * 2;
+    const leading = shape.leading * unit;
+    // The bubble is as tall as its text
+    const laid = setter.set(font, string, { em, align: 'left', wrap, leading: leading / em });
+    const tall = laid.height + pad * 1.7;
+    place(ANSWER, middle() - wideness / 2, marks.answer * unit, wideness, tall);
     const { count } = set(0, LONGEST, string, {
       body: ANSWER,
-      em: shape.body * unit,
+      em,
       tone: INK,
-      left: -card.half[0] + pad,
-      top: -card.half[1] + pad * 0.82,
-      wrap: card.half[0] * 2 - pad * 2,
-      leading: shape.leading * unit,
+      left: -wideness / 2 + pad,
+      top: -tall / 2 + pad * 0.82,
+      wrap,
+      leading,
       born,
+    });
+    const small = shape.label * unit;
+    set(NOTED, 48, note, {
+      body: ANSWER,
+      em: small,
+      tone: NOTE,
+      left: -wideness / 2 + 24 * unit,
+      top: tall / 2 - 22 * unit - small,
     });
     // The full stop lands last. From there the lines let go one after another, each from its end
     let end = 0;
@@ -217,12 +238,10 @@ export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: F
     const box = wide ? 60 : 50;
     const chip = wide ? 38 : 33;
     const top = wide ? 100 : 74;
-    const card = wide ? 372 : 452;
     const lines = wide ? 1 : 2;
     marks = {
       ask: top,
       answer: top + (wide ? 78 : 62),
-      height: card,
       chips: tall - box - (wide ? 34 : 24) - lines * (chip + 8) - 10,
       box: tall - box - (wide ? 30 : 22),
     };
@@ -236,7 +255,13 @@ export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: F
       return laid;
     };
     const em = shape.label * unit;
-    const named = label(8, NAME, { body: HEAD, em: em * 1.22, tone: INK, left: 28 * unit, top: -em * 0.74 });
+    const named = label(8, NAME, {
+      body: HEAD,
+      em: em * 1.22,
+      tone: INK,
+      left: 28 * unit,
+      top: -em * 0.74,
+    });
     label(30, ASIDE, {
       body: HEAD,
       em: em * 0.94,
@@ -245,15 +270,15 @@ export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: F
       top: -em * 0.5,
     });
 
-    const answer = place(ANSWER, left, marks.answer * unit, wideness, marks.height * unit);
-    Object.assign(answer, { radius: 26 * unit, fill: COLORS.card, edge: COLORS.line, lift: 0.6, alpha: 1 });
-    label(48, TOPICS[topic]!.note, {
-      body: ANSWER,
-      em,
-      tone: NOTE,
-      left: -answer.half[0] + 24 * unit,
-      top: answer.half[1] - 24 * unit - em,
+    const answer = place(ANSWER, left, marks.answer * unit, wideness, 300 * unit);
+    Object.assign(answer, {
+      radius: 26 * unit,
+      fill: COLORS.card,
+      edge: COLORS.line,
+      lift: 0.6,
+      alpha: 1,
     });
+    row += 48;
 
     const write = place(BOX, left, marks.box * unit, wideness, box * unit);
     Object.assign(write, {
@@ -262,12 +287,19 @@ export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: F
       fill: COLORS.card,
       edge: COLORS.line,
       lift: 0.35,
+      give: 0.22,
     });
     const round = (box - 16) * unit;
     const go = place(GO, left + wideness - round - 8 * unit, (marks.box + 8) * unit, round, round);
-    Object.assign(go, { radius: round / 2, alpha: 1, mark: SEND });
-    const caret = place(CURSOR, left + 25 * unit, (marks.box + box / 2 - 11) * unit, 2 * unit, 22 * unit);
-    Object.assign(caret, { radius: unit, alpha: 1, mark: CARET });
+    Object.assign(go, { radius: round / 2, alpha: 1, mark: SEND, give: 0 });
+    const caret = place(
+      CURSOR,
+      left + 25 * unit,
+      (marks.box + box / 2 - 11) * unit,
+      2 * unit,
+      22 * unit,
+    );
+    Object.assign(caret, { radius: unit, alpha: 1, mark: CARET, give: 0 });
 
     let x = left;
     let y = marks.chips * unit;
@@ -378,34 +410,26 @@ export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: F
       for (const index of [ANSWER, FIRST + asked]) {
         const body = things[index]!;
         body.goal[1] -= by;
-        body.haste = 5;
+        body.haste = 3;
+        body.alpha = 0;
       }
     },
 
     /** Brings the answer's empty bubble to its place. */
-    open(topic: number) {
+    open() {
       const card = things[ANSWER]!;
-      const wideness = shape.column * unit;
-      place(ANSWER, middle() - wideness / 2, marks.answer * unit, wideness, marks.height * unit);
       jump(ANSWER);
       card.shown = 0;
       card.alpha = 1;
       card.haste = 9;
       card.off = [0, 26 * unit];
-      const em = shape.label * unit;
-      set(LABELS + 38, 48, TOPICS[topic]!.note, {
-        body: ANSWER,
-        em,
-        tone: NOTE,
-        left: -card.half[0] + 24 * unit,
-        top: card.half[1] - 24 * unit - em,
-      });
     },
 
     /** Moves the bodies, and uploads them and any letters written since the last frame. */
     update(dt: number, glow: d.v4f) {
       const steps = Math.max(1, Math.ceil(dt / 0.009));
       const h = dt / steps;
+      const box = things[BOX]!;
       things.forEach((body, i) => {
         const before = [body.rest[0] + body.off[0], body.rest[1] + body.off[1]];
         const ease = 1 - Math.exp(-dt * body.haste);
@@ -419,6 +443,12 @@ export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: F
         for (let k = 0; k < steps; k++) {
           body.spin -= (body.angle * STIFF * 0.8 + body.spin * DAMP * 0.75) * h;
           body.angle += body.spin * h;
+        }
+        // The button and the caret are parts of the box
+        if (i === GO || i === CURSOR) {
+          const aside = body.rest[0] - box.rest[0];
+          body.off = [box.off[0], box.off[1] + aside * Math.sin(box.angle)];
+          body.angle = box.angle;
         }
         body.shown += (body.alpha - body.shown) * (1 - Math.exp(-dt * 9));
         const row = staging[i]!;

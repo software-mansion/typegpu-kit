@@ -1,6 +1,6 @@
 import { passes, targets } from '@typegpu/kit';
-import { d, std, type TgpuRoot } from 'typegpu';
-import { creature, Stance } from './creatures.ts';
+import { d, std, type TgpuReadonly, type TgpuRoot, type TgpuUniform } from 'typegpu';
+import { bentAt, creature, type Stance } from './creatures.ts';
 import { CELL, COLUMNS, ROWS } from './grid.ts';
 
 /** Texels across and down a cell. */
@@ -18,8 +18,11 @@ const LIGHT = std.normalize(d.vec3f(-0.5, 0.72, 0.52));
  * The creature, marched and lit into a small picture that only the matching reads: how dark the ink
  * is in `x`, the place in the palette in `y`, and what the body covers in `w`.
  */
-export function createSource(root: TgpuRoot, scale: () => number) {
-  const stance = root.createUniform(Stance);
+export function createSource(
+  root: TgpuRoot,
+  stance: TgpuUniform<typeof Stance>,
+  scale: TgpuReadonly<d.F32>,
+) {
   const screen = targets.create(root, SIZE, { picture: { format: 'rgba8unorm', sampled: true } });
 
   const field = (p: d.v3f) => {
@@ -46,7 +49,7 @@ export function createSource(root: TgpuRoot, scale: () => number) {
         'use gpu';
         const across = (uv.x - 0.5) * COLUMNS * CELL.x;
         const up = (0.5 - uv.y) * ROWS * CELL.y;
-        const at = d.vec2f(across, up) / scale();
+        const at = bentAt(d.vec2f(across, up) / scale.$, stance.$);
         let far = d.f32(0);
         let hit = false;
         for (let i = d.u32(0); i < STEPS; i++) {
@@ -72,5 +75,5 @@ export function createSource(root: TgpuRoot, scale: () => number) {
     }),
   );
 
-  return { stance, picture: screen.picture, record: pass.record };
+  return { picture: screen.picture, record: pass.record };
 }

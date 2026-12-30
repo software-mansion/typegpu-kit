@@ -1,6 +1,7 @@
 const VOLUME = 0.42;
 /** A calm scale, in hertz. */
 const NOTES = [392, 440, 523.25, 587.33, 659.25, 783.99];
+const note = () => NOTES[Math.floor(Math.random() * NOTES.length)]!;
 
 /** The page's sounds, silent until `wake`, and where there is no Web Audio. */
 export function createSound() {
@@ -47,7 +48,6 @@ export function createSound() {
     noise.start(start);
     noise.stop(start + long + 0.02);
   };
-  const note = () => NOTES[Math.floor(Math.random() * NOTES.length)]!;
 
   return {
     /** Starts the sound, from a press or a drag. */

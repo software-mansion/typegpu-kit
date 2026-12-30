@@ -1,12 +1,11 @@
 import { d, type TgpuUniform } from 'typegpu';
-import type { Stance } from './creatures.ts';
-import { DRAGON, HAND, JELLYFISH, WHALE } from './creatures.ts';
+import { DRAGON, HAND, JELLYFISH, WHALE, type Stance } from './creatures.ts';
 import { ANSWER, type Chat } from './chat.ts';
 import type { Pose } from './letters.ts';
 
 /** A kind's half extent in em, for bumping, and where its head is from its middle. */
 const BUILDS = {
-  [JELLYFISH!]: { reach: [10, 12], head: [0, -9] },
+  [JELLYFISH!]: { reach: [11.5, 14], head: [0, -12] },
   [WHALE!]: { reach: [17, 7], head: [15, 0] },
   [HAND!]: { reach: [9, 13], head: [0, -8] },
   [DRAGON!]: { reach: [17, 8], head: [15, -1] },
@@ -41,7 +40,7 @@ export function createSwim(
 ) {
   const at: [number, number] = [0, 0];
   const going: [number, number] = [0, 0];
-  const trail: [number, number] = [0, 0];
+  let lean = 0;
   let kind = JELLYFISH!;
   let facing = 1;
   let yaw = 0;
@@ -71,8 +70,8 @@ export function createSwim(
       kind = next;
       const card = chat.things[ANSWER]!;
       at[0] = card.goal[0];
-      at[1] = card.goal[1] + 18 * chat.unit;
-      going[0] = going[1] = trail[0] = trail[1] = 0;
+      at[1] = card.goal[1] - card.half[1] + (chat.wide ? 208 : 200) * chat.unit;
+      going[0] = going[1] = lean = 0;
       facing = 1;
       angle = 0;
       yaw = kind === JELLYFISH ? 0.3 : kind === HAND ? 0 : -0.5;
@@ -96,8 +95,9 @@ export function createSwim(
       } else if (!lead.still) {
         // On its own it goes up to the question first, and then round the page
         const turn = (out - 2.2) * 0.62 * pace;
-        const roam = [width * (width > height ? 0.2 : 0.14), height * 0.13] as const;
-        const middle = [width / 2, height * 0.52] as const;
+        const long = kind === WHALE || kind === DRAGON;
+        const roam = [width * (width > height ? (long ? 0.13 : 0.2) : 0.1), height * 0.13] as const;
+        const middle = [width / 2, height * 0.55] as const;
         goal[0] = middle[0] + Math.sin(turn + 0.5) * roam[0];
         goal[1] = middle[1] - Math.cos(turn * 1.3) * roam[1];
       }
@@ -134,8 +134,9 @@ export function createSwim(
         stroke += dt;
       } else if (kind === HAND) {
         toYaw = clamp(vx * 0.003, 0.6);
-        toAngle = clamp(vx * 0.0012, 0.3);
-        stroke += dt * 5.2 * pace;
+        stroke += dt * 5.6 * pace;
+        // It waves, once its letters have gathered
+        toAngle = clamp(vx * 0.0012, 0.3) + Math.sin(stroke) * 0.62 * smooth(1.6, 2.4, out);
       } else {
         toYaw = facing > 0 ? -0.5 : Math.PI + 0.5;
         toAngle = clamp((vy / Math.max(speed, 90)) * 0.55, 0.45) * facing;
@@ -143,10 +144,7 @@ export function createSwim(
       }
       yaw += (toYaw - yaw) * (1 - Math.exp(-dt * 3.2));
       angle += (toAngle - angle) * (1 - Math.exp(-dt * 3));
-      for (const n of [0, 1] as const) {
-        const drag = clamp(-going[n] / (em * 26), 0.5);
-        trail[n] += (drag - trail[n]) * (1 - Math.exp(-dt * 2.2));
-      }
+      lean += (clamp(-going[0] / (em * 22), 0.5) - lean) * (1 - Math.exp(-dt * 2.2));
 
       let beat = 0;
       if (kind === JELLYFISH) {
@@ -166,10 +164,12 @@ export function createSwim(
         pitch: kind === JELLYFISH ? -0.24 : kind === WHALE ? 0.42 : kind === DRAGON ? 0.18 : 0.05,
         beat,
         stroke,
-        trail: d.vec2f(trail[0] * Math.cos(yaw), trail[0] * Math.sin(yaw)),
+        lean,
       });
+      // The hand turns about its wrist, below its middle
+      const wrist = kind === HAND ? 9 * em : 0;
       pose.write({
-        at: d.vec2f(...at),
+        at: d.vec2f(at[0] + Math.sin(angle) * wrist, at[1] + (1 - Math.cos(angle)) * wrist),
         going: d.vec2f(...going),
         turn: d.vec2f(Math.cos(angle), Math.sin(angle)),
         angle,
@@ -179,7 +179,7 @@ export function createSwim(
       if (out < 1 || dt === 0) return 0;
       let bumped = 0;
       chat.things.forEach((body, i) => {
-        if (i === ANSWER || body.shown < 0.3) return;
+        if (i === ANSWER || body.give === 0 || body.shown < 0.3) return;
         const x = body.rest[0] + body.off[0] - at[0];
         const y = body.rest[1] + body.off[1] - at[1];
         // The body's nearest point to the creature, which is an oval
@@ -192,7 +192,7 @@ export function createSwim(
         if (depth <= 0) return;
         const long = Math.max(Math.hypot(x, y), 1);
         const way = [(x / long) * 0.5, Math.sign(y) * 0.9] as const;
-        const hard = PUSH * Math.min(depth, 0.6) * unit * dt * smooth(1, 1.6, out);
+        const hard = PUSH * Math.min(depth, 0.6) * body.give * unit * dt * smooth(1, 1.6, out);
         body.pace[0] += way[0] * hard;
         body.pace[1] += way[1] * hard;
         const lever = clamp((at[0] - body.rest[0]) / body.half[0], 1);

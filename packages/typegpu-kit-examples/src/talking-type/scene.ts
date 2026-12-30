@@ -21,6 +21,8 @@ const LEADS = 3.5;
 export interface SceneOptions {
   /** Inter, as `text.read` returns it. */
   readonly font: text.Baked;
+  /** The question it opens with, by its place in the chips. Default 0, the jellyfish. */
+  readonly topic?: number;
 }
 
 /**
@@ -40,12 +42,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const font = text.font(root, options.font);
   const rows = createRows(root);
   const chat = createChat(root, surface, rows, font);
-  const scale = root.createMutable(d.f32, 10);
-  const size = scale.buffer.as('readonly');
-  const source = createSource(root, () => {
-    'use gpu';
-    return size.$;
-  });
+  const { scale } = rows;
+  const fitted = scale.buffer.as('readonly');
+  const source = createSource(root, rows.stance, fitted);
   const matching = createMatching(root, {
     picture: source.picture.output,
     scale,
@@ -70,6 +69,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     bodies: chat.bodies,
     tale: letters.tale,
     pose: rows.pose,
+    stance: rows.stance,
+    scale: fitted,
     palette: letters.palette,
     cells,
   });
@@ -78,10 +79,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const sound = createSound();
   await root.compile();
 
-  const swim = createSwim(chat, source.stance, rows.pose);
+  const swim = createSwim(chat, rows.stance, rows.pose);
   /** The accent of the bubbles, which eases from one creature's to the next's. */
-  const glow = d.vec4f(...TOPICS[0]!.inks.mid, 1);
-  const story = createStory(chat, (topic) => {
+  const glow = d.vec4f(...TOPICS[options.topic ?? 0]!.inks.mid, 1);
+  const story = createStory(chat, options.topic ?? 0, (topic) => {
     const { kind, scale: initial, inks } = TOPICS[topic]!;
     letters.palette.write(inks);
     scale.write(initial);
@@ -97,6 +98,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let parting = false;
   let pointer: [number, number] = [0, 0];
   let blow = 0;
+  let whole = 1;
   let bumping = false;
 
   const at = (x: number, y: number): [number, number] => [x * surface.width, y * surface.height];
@@ -178,7 +180,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const resized = chat.fit(story.topic);
       if (resized) story.refit(first);
       const letting = story.update(now);
-      const { topic, freed, called, length } = story;
+      const { freed, called, length } = story;
 
       if (now - led > LEADS && !parting) lead.at = undefined;
       lead.still = parting;
@@ -191,8 +193,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       bumping = bumped > 0.02;
       touch += ((parting ? 1 : 0) - touch) * clock.ease(dt, 10);
 
-      const accent = TOPICS[topic]!.inks.mid;
-      const eased = clock.ease(dt, 5);
+      const accent = TOPICS[story.asked]!.inks.mid;
+      const eased = clock.ease(dt, 9);
       glow.x += (accent[0] - glow.x) * eased;
       glow.y += (accent[1] - glow.y) * eased;
       glow.z += (accent[2] - glow.z) * eased;
@@ -205,16 +207,18 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         unit: chat.unit,
         jump: resized ? 1 : 0,
         present: story.present,
+        whole,
         touch,
         pointer: d.vec2f(...pointer),
         burst: d.vec2f(...pointer),
         blow,
       });
+      whole = blow > 0 ? 0.1 : whole + (1 - whole) * clock.ease(dt, 1.6);
       blow = 0;
       matching.rule.write({
         frame: frames++,
         length: length.characters,
-        wanted: length.letters + (length.characters - length.letters) * 0.5,
+        wanted: length.letters,
         shape: values.shape,
         words: values.words,
         contrast: values.contrast,

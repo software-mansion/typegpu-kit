@@ -11,7 +11,12 @@ export interface Topic {
   /** World units to em the creature starts at, before its size is fitted to its letters. */
   readonly scale: number;
   /** Display colours: the ink in shade, in half light and in light, and the accent. */
-  readonly inks: { readonly deep: Rgb; readonly mid: Rgb; readonly light: Rgb; readonly accent: Rgb };
+  readonly inks: {
+    readonly deep: Rgb;
+    readonly mid: Rgb;
+    readonly light: Rgb;
+    readonly accent: Rgb;
+  };
 }
 
 /** The assistant's name. */
@@ -67,7 +72,7 @@ export const TOPICS: readonly Topic[] = [
     kind: DRAGON,
     question: 'Are dragons real?',
     answer:
-      "That depends on how well you tell it. Nobody has found a bone or a tooth or a single dropped scale, and still they fly through the tales of people who never met: long as a river, bright as a lit fuse, with the horns of a stag, the whiskers of a carp and the temper of the weather. They coil round hills, and hold pearls, and bring the rain when they are asked nicely. They sleep on gold, though they never spend it, and they are said to be ticklish just under the third rib, which nobody has lived to confirm. They have their own year, their own dance and a good part of the night sky. So either everyone, all over the world, made up the same animal by accident, or there is something in a line of ink that wants to grow legs, lift its head and see what is over the edge of the page. I could not say. I only write things down, letter after letter after letter, and then I try very hard to sit still, and not look.",
+      'That depends on how well you tell it. Nobody has found a bone or a tooth or a single dropped scale, and still they fly through the tales of people who never met: long as a river, bright as a lit fuse, with the horns of a stag, the whiskers of a carp and the temper of the weather. They coil round hills, and hold pearls, and bring the rain when they are asked nicely. They sleep on gold, though they never spend it, and they are said to be ticklish just under the third rib, which nobody has lived to confirm. They have their own year, their own dance and a good part of the night sky. So either everyone, all over the world, made up the same animal by accident, or there is something in a line of ink that wants to grow legs, lift its head and see what is over the edge of the page. I could not say. I only write things down, letter after letter after letter, and then I try very hard to sit still, and not look.',
     note: 'This answer flew off. Tap to call it back.',
     scale: 9,
     inks: {

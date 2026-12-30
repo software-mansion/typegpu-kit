@@ -79,10 +79,16 @@ export interface MatchingOptions {
   readonly flights: TgpuReadonly<d.WgslArray<typeof Flight>>;
   /** Letters it can place. */
   readonly capacity: number;
-  /** Where a cell is in the picture, in pixels, and the pixels of an em. */
-  readonly placeOf: (cell: number) => d.v2f;
+  /** Where a cell is on the page, in pixels, in `xy`, and the pixels of an em. */
+  readonly placeOf: (cell: number) => d.v4f;
   readonly em: () => number;
 }
+
+/** Ink as the matching sees it: a lit part of the body still counts against bare paper. */
+const weigh = (texel: d.v4f) => {
+  'use gpu';
+  return texel.w * 0.45 + texel.x * 0.55;
+};
 
 /**
  * Gives each cell of the creature the letter whose shape fits it best. There are only the letters of
@@ -114,11 +120,6 @@ export function createMatching(root: TgpuRoot, options: MatchingOptions) {
     let sum = d.vec4f();
     for (const tap of tgpu.unroll(TAPS)) sum += texelAt(at + tap);
     return sum / TAPS.length;
-  };
-  /** Ink as the matching sees it: a lit part of the body still counts against bare paper. */
-  const weigh = (texel: d.v4f) => {
-    'use gpu';
-    return texel.w * 0.45 + texel.x * 0.55;
   };
 
   const look = tgpu.computeFn({
@@ -154,7 +155,8 @@ export function createMatching(root: TgpuRoot, options: MatchingOptions) {
       inks[r] = most * std.pow(inks[r]! / std.max(most, 1e-3), rule.$.contrast);
     }
     const body = std.max(all.w, 1e-3);
-    const off = (d.vec2f(d.f32(column), d.f32(row)) + 0.5) * CELL - d.vec2f(COLUMNS, ROWS) * CELL * 0.5;
+    const off =
+      (d.vec2f(d.f32(column), d.f32(row)) + 0.5) * CELL - d.vec2f(COLUMNS, ROWS) * CELL * 0.5;
     cells.$[gid.x] = Cell({
       left: d.vec3f(inks[0]!, inks[2]!, inks[4]!),
       cover: all.w,
@@ -219,7 +221,7 @@ export function createMatching(root: TgpuRoot, options: MatchingOptions) {
     const shape = shapes.$[letters.$[letter].glyph];
     const left = shape.left - seen.left;
     const right = shape.right - seen.right;
-    const away = std.distance(flights.$[letter].at, placeOf(cell)) / em();
+    const away = std.distance(flights.$[letter].at, placeOf(cell).xy) / em();
     let cost = (std.dot(left, left) + std.dot(right, right)) * edge;
     cost += FILL * (1 - seen.cover) * (0.6 + seen.far);
     cost += TRAVEL * std.min(away, FARTHEST);

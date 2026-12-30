@@ -14,15 +14,18 @@ const OUT = 10;
 const LED = 7;
 /** Seconds from the call until every letter is back, and what the page rests then. */
 const BACK = 2.5;
-const REST = 1.5;
+const REST = 0.7;
+
+/** When a letter that was always there was written. */
+const always = (_k: number) => -1;
 
 /** Who says what, and when: a question is asked, answered, and its answer goes and comes back. */
-export function createStory(chat: Chat, begin: (topic: number) => void) {
-  let topic = 0;
+export function createStory(chat: Chat, opening: number, begin: (topic: number) => void) {
+  let topic = opening;
   let now = 0;
   let freed = NEVER;
   let called = NEVER;
-  let born: (k: number) => number = () => -1;
+  let born = always;
   /** What to do next, in order. */
   let plan: { at: number; run: () => void }[] = [];
   let length = { characters: 0, letters: 0 };
@@ -30,6 +33,9 @@ export function createStory(chat: Chat, begin: (topic: number) => void) {
   /** When the last touch was. */
   let touched = -NEVER;
   let waiting: number | undefined;
+  /** The question in the last bubble, and what is being typed: from when, for how long, how wide. */
+  let asked = opening;
+  let typing = { from: NEVER, long: 1, width: 0 };
 
   const later = (at: number, run: () => void) => {
     plan.push({ at, run });
@@ -50,7 +56,8 @@ export function createStory(chat: Chat, begin: (topic: number) => void) {
       if (part < 0) return -1;
       return k === string.length - 1 ? to + 0.06 : from + (to - from) * part;
     };
-    length = chat.setAnswer(string, born);
+    length = chat.setAnswer(topic, born);
+    if (there === 0) chat.open();
     freed = to + BREATH;
     called = NEVER;
     composed = false;
@@ -60,17 +67,21 @@ export function createStory(chat: Chat, begin: (topic: number) => void) {
   const ask = (next: number) => {
     const { question } = TOPICS[next]!;
     plan = [];
-    freed = NEVER;
-    called = NEVER;
     waiting = undefined;
     const start = now + 0.35;
     const sent = start + question.length * TYPED + 0.28;
-    later(now, () => chat.scroll());
-    later(now + 0.3, () => chat.write(question, start, TYPED));
-    later(sent, () => chat.send(question));
+    later(now, () => {
+      const { width } = chat.write(question, start, TYPED);
+      typing = { from: start, long: question.length * TYPED, width };
+    });
+    later(sent, () => {
+      typing.from = NEVER;
+      asked = next;
+      chat.scroll();
+      chat.send(question);
+    });
     later(sent + 0.42, () => {
       topic = next;
-      chat.open(topic);
       answer(now + 0.25, now + 0.25 + ANSWERING, 0);
     });
   };
@@ -82,6 +93,10 @@ export function createStory(chat: Chat, begin: (topic: number) => void) {
   return {
     get topic() {
       return topic;
+    },
+    /** The topic of the last question sent. */
+    get asked() {
+      return asked;
     },
     get freed() {
       return freed;
@@ -98,7 +113,7 @@ export function createStory(chat: Chat, begin: (topic: number) => void) {
     },
     /** How present the creature is, from 0 to 1. */
     get present() {
-      const rise = Math.min(1, Math.max(0, (now - freed - 0.45) / 0.9));
+      const rise = Math.min(1, Math.max(0, (now - freed - 1.15) / 0.9));
       const fall = Math.min(1, Math.max(0, (now - called) / 0.8));
       return freed === NEVER ? 0 : rise * rise * (3 - 2 * rise) * (1 - fall);
     },
@@ -109,7 +124,7 @@ export function createStory(chat: Chat, begin: (topic: number) => void) {
     /** Asks question `next` once the answer is back in its bubble. */
     ask(next: number) {
       touched = now;
-      if (plan.length > 0 || (now < freed && freed !== NEVER)) return;
+      if (plan.length > 0 || now < freed) return;
       waiting = next;
       call();
     },
@@ -117,7 +132,7 @@ export function createStory(chat: Chat, begin: (topic: number) => void) {
     /** Lays the letters out again after a resize. */
     refit(first: boolean) {
       if (first) answer(0.02, ENDING, WRITTEN);
-      else if (freed !== NEVER) length = chat.setAnswer(TOPICS[topic]!.answer, born);
+      else if (freed !== NEVER) length = chat.setAnswer(topic, born);
     },
 
     /** Moves on to `seconds`. Returns whether the answer lets go in this frame. */
@@ -127,15 +142,19 @@ export function createStory(chat: Chat, begin: (topic: number) => void) {
       plan = plan.filter((step) => step.at > now);
       for (const step of due) step.run();
 
-      const idle = now - touched > LED;
-      if (now > freed + OUT && idle) call();
-      const back = now > called + BACK;
-      if (waiting !== undefined && now > called + BACK - 0.7) ask(waiting);
-      else if (back && now > called + BACK + REST) ask((topic + 1) % TOPICS.length);
-
       const cursor = chat.things[CURSOR]!;
       const box = chat.things[BOX]!;
-      cursor.goal = [box.goal[0] - box.half[0] + 26 * chat.unit, box.goal[1]];
+      const typed = Math.min(1, Math.max(0, (now - typing.from) / typing.long)) * typing.width;
+      const x = box.goal[0] - box.half[0] + 28 * chat.unit + typed;
+      cursor.goal = [x, box.goal[1]];
+      cursor.haste = 40;
+      if (plan.length > 0) return false;
+
+      const idle = now - touched > LED;
+      if (now > freed + OUT && idle) call();
+      if (waiting !== undefined && now > called + BACK - 0.7) ask(waiting);
+      else if (now > called + BACK + REST) ask((topic + 1) % TOPICS.length);
+
       if (composed || now < freed) return false;
       composed = true;
       return true;

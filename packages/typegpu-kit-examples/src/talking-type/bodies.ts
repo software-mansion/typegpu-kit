@@ -1,6 +1,7 @@
 import { passes, pipelines } from '@typegpu/kit';
 import { sdLine, sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, type TgpuReadonly, type TgpuRoot, type TgpuUniform } from 'typegpu';
+import { flatAt, type Stance } from './creatures.ts';
 import { CELL, COLUMNS, ROWS } from './grid.ts';
 import type { Cell } from './matching.ts';
 import type { Palette, Pose, Tale } from './letters.ts';
@@ -51,18 +52,21 @@ export interface PageOptions {
   readonly bodies: TgpuUniform<d.WgslArray<typeof Body>>;
   readonly tale: TgpuUniform<typeof Tale>;
   readonly pose: TgpuUniform<typeof Pose>;
+  readonly stance: TgpuUniform<typeof Stance>;
+  readonly scale: TgpuReadonly<d.F32>;
   readonly palette: TgpuUniform<typeof Palette>;
   readonly cells: TgpuReadonly<d.WgslArray<typeof Cell>>;
 }
 
+const clip = (pixel: d.v2f) => {
+  'use gpu';
+  const ndc = (pixel / passes.viewport.$.size) * 2 - 1;
+  return d.vec4f(ndc.x, -ndc.y, 0, 1);
+};
+
 /** The paper, the bubbles on it and the creature's shadow, all under the letters. */
 export function createPage(_root: TgpuRoot, options: PageOptions) {
-  const { bodies, tale, pose, palette, cells } = options;
-  const clip = (pixel: d.v2f) => {
-    'use gpu';
-    const ndc = (pixel / passes.viewport.$.size) * 2 - 1;
-    return d.vec4f(ndc.x, -ndc.y, 0, 1);
-  };
+  const { bodies, tale, pose, stance, scale, palette, cells } = options;
 
   const paper = passes.drawing({
     ...passes.fullScreen,
@@ -95,7 +99,11 @@ export function createPage(_root: TgpuRoot, options: PageOptions) {
       const unit = tale.$.unit;
       const edge = sdRoundedBox2d(local, body.half, body.radius);
       const inside = std.saturate(0.5 - edge);
-      const under = sdRoundedBox2d(local - d.vec2f(0, 5 + 9 * body.lift) * unit, body.half, body.radius);
+      const under = sdRoundedBox2d(
+        local - d.vec2f(0, 5 + 9 * body.lift) * unit,
+        body.half,
+        body.radius,
+      );
       const soft = (15 + 16 * body.lift) * unit;
       const shadow = (1 - std.smoothstep(-soft, soft, under)) ** 2 * (0.08 + 0.07 * body.lift);
       const line = std.saturate(0.5 + 0.6 * unit - std.abs(edge + 0.6 * unit)) * body.edge.w;
@@ -135,7 +143,8 @@ export function createPage(_root: TgpuRoot, options: PageOptions) {
   /** How much of the creature is over a place, in em from the grid's middle, softly. */
   const over = (local: d.v2f, spread: number) => {
     'use gpu';
-    const at = local / CELL + d.vec2f(COLUMNS, ROWS) * 0.5 - 0.5;
+    const flat = flatAt(d.vec2f(local.x, -local.y) / scale.$, stance.$) * scale.$;
+    const at = d.vec2f(flat.x, -flat.y) / CELL + d.vec2f(COLUMNS, ROWS) * 0.5 - 0.5;
     const first = std.floor(at) - 2;
     let sum = d.f32(0);
     let weights = d.f32(0);
@@ -153,7 +162,7 @@ export function createPage(_root: TgpuRoot, options: PageOptions) {
   const shadeAt = (vertexIndex: number, drop: d.v2f) => {
     'use gpu';
     const corner = d.vec2f(d.f32(vertexIndex & 1), d.f32(vertexIndex >>> 1)) * 2 - 1;
-    const local = corner * (d.vec2f(COLUMNS, ROWS) * CELL * 0.5 + 2);
+    const local = corner * (d.vec2f(COLUMNS, ROWS) * CELL * 0.5 + 6);
     const on = std.select(d.f32(0), d.f32(1), tale.$.present > 0.004);
     return Shade({
       position: clip(pose.$.at + drop * tale.$.unit + turned(local, pose.$.turn) * pose.$.em * on),
@@ -170,7 +179,8 @@ export function createPage(_root: TgpuRoot, options: PageOptions) {
     },
     pixelOf: ({ local }) => {
       'use gpu';
-      const alpha = std.smoothstep(0, 1, over(local, d.f32(1.7))) * 0.15 * tale.$.present;
+      const alpha =
+        std.smoothstep(0, 1, over(local, d.f32(1.7))) * 0.15 * tale.$.present * tale.$.whole;
       return d.vec4f(std.mix(SHADOW, palette.$.deep, 0.5) * alpha, alpha);
     },
     blend: pipelines.blend.over,
@@ -187,7 +197,8 @@ export function createPage(_root: TgpuRoot, options: PageOptions) {
     },
     pixelOf: ({ local }) => {
       'use gpu';
-      const alpha = std.smoothstep(0.1, 0.9, over(local, d.f32(0.75))) * 0.13 * tale.$.present;
+      const alpha =
+        std.smoothstep(0.1, 0.9, over(local, d.f32(0.75))) * 0.13 * tale.$.present * tale.$.whole;
       return d.vec4f(std.mix(palette.$.light, palette.$.mid, 0.4) * alpha, alpha);
     },
     blend: pipelines.blend.over,
