@@ -41,11 +41,11 @@ export function nearest(
       test(mix(ra, rb, k / 4));
     }
   }
-  if (name !== 'dress') return best;
+  if (name === 'hoodie') return best;
   body.at('pelvis', [0, 1, 0], start);
   for (let k = 0; k <= 6; k++) {
-    vec3.set(point, start[0], mix(1, 0.15, k / 6), start[2]);
-    test(mix(0.15, 0.38 + flare, k / 6));
+    vec3.set(point, start[0], mix(1, name === 'coat' ? 0.27 : 0.15, k / 6), start[2]);
+    test(mix(0.15, (name === 'coat' ? 0.26 : 0.38) + flare, k / 6));
   }
   return best;
 }

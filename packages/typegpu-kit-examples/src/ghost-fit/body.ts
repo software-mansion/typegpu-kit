@@ -159,6 +159,12 @@ export interface Pose {
   footR: Vec3;
   pitchL: number;
   pitchR: number;
+  /**
+   * A place in the body's axes that a hand takes hold of, whatever the chest does, and how far it
+   * has gone there: up to 1 for the left hand, down to -1 for the right.
+   */
+  grasp: Vec3;
+  grasping: number;
   /** How firmly the hands smooth the cloth, from 0 to 1. */
   hands: number;
   /** How full the lungs are, from -1 to 1. */
@@ -270,6 +276,9 @@ export function createBody() {
         at('chest', REST[arm], joints[index[arm]]!);
         const hand = side === 'L' ? pose.handL : pose.handR;
         vec3.add(target, vec3.transformQuat(target, hand, chest), joints[index.chest]!);
+        const taking = Math.max(0, side === 'L' ? pose.grasping : -pose.grasping);
+        vec3.add(local, vec3.transformQuat(local, pose.grasp, facing), root);
+        vec3.lerp(target, target, local, taking);
         vec3.transformQuat(pole, side === 'L' ? pose.elbowL : pose.elbowR, chest);
         const along = ARM_REST[side] as Vec3;
         const lower = side === 'L' ? 'forearmL' : 'forearmR';

@@ -201,11 +201,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       paper.x += (wanted.x - paper.x) * by;
       paper.y += (wanted.y - paper.y) * by;
       paper.z += (wanted.z - paper.z) * by;
-      lights.settings.write({ photo: page.photo, paper, page: PAGE, out: show.out });
 
       const compute = frame.encoder.beginComputePass();
       show.advance(compute, sim.update(frame.dt), frame.dt, values.fan, page.tall);
       compute.end();
+      lights.settings.write({
+        photo: page.photo,
+        paper,
+        page: PAGE,
+        out: show.out,
+        ...show.footing(),
+      });
 
       for (const [x, y, z] of show.landed()) page.land(...seenAt(x, y, z));
       const [x, y] = seenAt(show.at.x, 1.2, show.at.z);

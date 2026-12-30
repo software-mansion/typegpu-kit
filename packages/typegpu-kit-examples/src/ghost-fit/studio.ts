@@ -17,6 +17,9 @@ export const Studio = d
     page: d.vec3f,
     /** How much of the shadow falls on the page: none while everything is in the photograph. */
     out: d.f32,
+    /** Where the feet are: x and z of the left, then of the right, and how hard each presses. */
+    feet: d.vec4f,
+    weight: d.vec2f,
   })
   .$name('Studio');
 
@@ -59,6 +62,22 @@ export const bounce = (normal: d.v3f) => {
   );
 };
 
+/** The light left on the floor at `at` close under the clothes and whoever stands in them. */
+const beneath = (at: d.v2f) => {
+  'use gpu';
+  const feet = studio.$.feet;
+  const weight = studio.$.weight;
+  const left = at - feet.xy;
+  const right = at - feet.zw;
+  const middle = at - (feet.xy + feet.zw) * 0.5;
+  const soles = d.vec2f(
+    std.exp(-std.dot(left, left) / 0.009),
+    std.exp(-std.dot(right, right) / 0.009),
+  );
+  const skirts = std.exp(-std.dot(middle, middle) / 0.1) * std.max(weight.x, weight.y);
+  return (1 - std.dot(soles, weight) * 0.75) * (1 - skirts * 0.5);
+};
+
 /** Where a ray meets the paper roll: the floor, the curve or the wall. */
 const roll = (from: d.v3f, way: d.v3f) => {
   'use gpu';
@@ -98,7 +117,7 @@ export function createStudio(root: TgpuRoot) {
       const near = (1 - std.smoothstep(0, 0.35, at.y)) * std.step(at.z, 3);
       const fade = std.select(studio.$.out * near, d.f32(1), inside);
       if (fade < 0.004) return d.vec4f(studio.$.page, 1);
-      const share = shading.sunShare(shading.pointAt(at, normal));
+      const share = shading.sunShare(shading.pointAt(at, normal)) * beneath(at.xz);
 
       if (inside) {
         // Light pools on the roll behind the wearer and falls off toward its edges

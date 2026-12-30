@@ -95,15 +95,18 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
   let unit = 1;
   let laid = '';
   const jolt = createJolt(PLATES + LABELS);
-  /** Where each label belongs, in pixels, and its colour. */
-  let homes: { x: number; y: number; color: d.v4f }[] = [];
+  /** Where each label belongs, in pixels, its colour, and how far off it was last drawn. */
+  let homes: { x: number; y: number; color: d.v4f; dx: number; dy: number }[] = [];
   let [across, down] = [1, 1];
 
   const scaled = ([x, y, w, h]: Box): Box => [x * unit, y * unit, w * unit, h * unit];
   const settle = (i: number) => {
-    const { x, y, color } = homes[i]!;
+    const home = homes[i]!;
+    const { x, y, color } = home;
     const ratio = surface.pixelRatio;
-    const position = d.vec3f(x + jolt.x(PLATES + i) * ratio, y + jolt.y(PLATES + i) * ratio, 0);
+    home.dx = jolt.x(PLATES + i);
+    home.dy = jolt.y(PLATES + i);
+    const position = d.vec3f(x + home.dx * ratio, y + home.dy * ratio, 0);
     words.labels.patch({ [i]: { position, color } });
   };
   const place = () =>
@@ -147,10 +150,10 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
   ) => {
     const i = labels++;
     const wide = widthOf(string, em);
-    const left = look.align === 'right' ? x - wide : x;
+    const left = look.align ? x - wide * (look.align === 'right' ? 1 : 0.5) : x;
     jolt.place(PLATES + i, scaled(box ?? [left, y, wide, em * 0.7]));
     const ratio = surface.pixelRatio;
-    homes[i] = { x: x * unit * ratio, y: y * unit * ratio, color };
+    homes[i] = { x: x * unit * ratio, y: y * unit * ratio, color, dx: 0, dy: 0 };
     settle(i);
     const set = JSON.stringify([string, em, unit, look]);
     if (said[i] === set) return;
@@ -354,7 +357,7 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
         block(x, 344, column, 1, { fill: RULE });
         const next = controls(choice, x, 366, column, 27, true);
         button(x, next + 4, column, bare, swell, [3, 26]);
-        write(note, x, next + 82, 17, INK, { tracking: -0.01 });
+        write(note, x + column / 2, next + 82, 17, INK, { tracking: -0.01, align: 'center' });
       }
       for (let i = labels; i < said.length; i++) {
         words.write(i, '', { em: 1 });
@@ -376,7 +379,10 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
     move(dt: number) {
       if (!jolt.move(dt)) return;
       place();
-      for (let i = 0; i < labels; i++) settle(i);
+      for (let i = 0; i < labels; i++) {
+        const { dx, dy } = homes[i]!;
+        if (jolt.x(PLATES + i) !== dx || jolt.y(PLATES + i) !== dy) settle(i);
+      }
     },
 
     /** What a point of the surface, from 0 to 1, would choose. */

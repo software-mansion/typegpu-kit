@@ -1,6 +1,6 @@
 // How nobody moves: poses as functions of time, each writing the whole body
 
-import type { Vec3 } from 'math';
+import { vec3, type Vec3 } from 'math';
 import type { Pose } from './body.ts';
 
 const TAU = Math.PI * 2;
@@ -36,6 +36,8 @@ export const stand = (): Pose => ({
   footR: [-APART, ANKLE, 0],
   pitchL: 0,
   pitchR: 0,
+  grasp: [0, 1, 0],
+  grasping: 0,
   hands: 0,
   breath: 0,
 });
@@ -344,6 +346,8 @@ export function ease(pose: Pose, goal: Pose, by: number) {
   for (const limb of LIMBS) {
     for (let k = 0; k < 3; k++) pose[limb][k] = mix(pose[limb][k]!, goal[limb][k]!, by);
   }
+  vec3.copy(pose.grasp, goal.grasp);
+  pose.grasping = mix(pose.grasping, goal.grasping, by);
   pose.hands = goal.hands;
   pose.pitchL = mix(pose.pitchL, goal.pitchL, by);
   pose.pitchR = mix(pose.pitchR, goal.pitchR, by);

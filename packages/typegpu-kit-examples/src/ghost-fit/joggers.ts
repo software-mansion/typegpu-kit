@@ -87,8 +87,8 @@ export function joggers(tailor: Tailor) {
       rows,
       closed: true,
       tube: true,
-      girth: (r) => (r > DOWN - 6 ? 0.27 : mix(0.58, 0.35, r / DOWN)),
-      drop: () => 0.0124,
+      girth: (r) => (r > DOWN - 6 ? 0.27 : mix(0.6, 0.38, r / DOWN)),
+      drop: () => 0.0117,
       part: (r) => (r >= DOWN - 6 ? PART.band : PART.second),
     });
     return rows;

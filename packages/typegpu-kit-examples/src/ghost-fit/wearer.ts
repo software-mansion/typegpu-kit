@@ -2,6 +2,7 @@
 // whoever is wearing it
 
 import { vec3, type Vec3 } from 'math';
+import { d } from 'typegpu';
 import {
   curtsy,
   ease,
@@ -51,8 +52,10 @@ export const go = (to: Readonly<Place>, seconds: number, gait: Gait = 'walk'): A
     const way = Math.hypot(to.x - from.x, to.z - from.z);
     // Off a standing start and back to one
     const s = u - Math.sin(u * TAU) * 0.09;
-    goal.x = mix(from.x, to.x, s);
-    goal.z = mix(from.z, to.z, s);
+    // A first step out of a photograph is a long one
+    const gone = gait === 'strut' ? s ** 0.72 : s;
+    goal.x = mix(from.x, to.x, gone);
+    goal.z = mix(from.z, to.z, gone);
     const heading = Math.atan2(to.x - from.x, to.z - from.z) * 0.62;
     const facing = gait === 'back' ? 0 : heading * ramp(0, 0.2, u) * (1 - ramp(0.7, 1, u));
     goal.turn = mix(from.turn, to.turn, ramp(0.5, 1, u)) + facing;
@@ -105,6 +108,11 @@ export function createWearer() {
   const dial = { turn: 0, speed: 0, held: false };
   let shown = 0;
 
+  /** From the wearer's own axes to the world. */
+  const outward = (at: Vec3): Vec3 => {
+    const [x, y, z] = vec3.rotateY(vec3.create(), at, [0, 0, 0], pose.turn);
+    return [x + pose.x, y, z + pose.z];
+  };
   const start = () => {
     playing = queue.shift();
     since = 0;
@@ -118,6 +126,23 @@ export function createWearer() {
   return {
     pose,
     dial,
+
+    /** From the world to the wearer's own axes. */
+    inward(at: Vec3): Vec3 {
+      const off: Vec3 = [at[0] - pose.x, at[1], at[2] - pose.z];
+      return vec3.rotateY(off, off, [0, 0, 0], -pose.turn);
+    },
+    outward,
+    /** Where the feet are on the floor, x and z of the left and the right, and their weight on it. */
+    footing() {
+      const left = outward(pose.footL);
+      const right = outward(pose.footR);
+      return {
+        feet: d.vec4f(left[0], left[2], right[0], right[2]),
+        weight: d.vec2f(1 - ramp(0.1, 0.2, left[1]), 1 - ramp(0.1, 0.2, right[1])),
+      };
+    },
+
     get busy() {
       return playing !== undefined || queue.length > 0;
     },
@@ -147,6 +172,7 @@ export function createWearer() {
       clock += dt;
       if (!playing) start();
       goal.hands = 0;
+      goal.grasping = 0;
       goal.breath = Math.sin(clock * 1.9);
       if (playing) {
         since += dt;
@@ -211,14 +237,13 @@ function heed(goal: Pose, { taken, now, age }: Pull) {
   goal.nod[1] += side * seen * 0.5;
   goal.nod[0] += seen * 0.35;
   const reach = ramp(REACH - 0.35, REACH, age);
-  const hand = side > 0 ? goal.handL : goal.handR;
   const elbow = side > 0 ? goal.elbowL : goal.elbowR;
   // The hand goes out to the cloth stretched between the body and the pointer, and pulls it in
   const root: Vec3 = high ? [...taken] : [side * 0.14, 1.03, taken[2] * 0.5];
-  const grab = vec3.lerp(vec3.create(), root, now, 0.62 - tugAt(age) * 0.5);
-  grab[1] = Math.max(0.72, grab[1]) - 1.2;
-  grab[2] += 0.05;
-  for (let k = 0; k < 3; k++) hand[k] = mix(hand[k]!, grab[k]!, reach);
+  vec3.lerp(goal.grasp, root, now, 0.45 - tugAt(age) * 0.36);
+  goal.grasp[1] = Math.max(0.72, goal.grasp[1] - 0.05);
+  goal.grasp[2] += 0.06;
+  goal.grasping = side * reach;
   elbow[0] = mix(elbow[0], side * 0.9, reach);
   elbow[1] = mix(elbow[1], 0.4, reach);
   elbow[2] = mix(elbow[2], -0.6, reach);

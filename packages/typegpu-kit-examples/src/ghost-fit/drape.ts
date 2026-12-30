@@ -8,6 +8,7 @@ import type { Cloth } from './cloth.ts';
 import { Rest } from './weave.ts';
 import { PART, TUBE, type Pattern } from './pattern.ts';
 import { bounce, softboxes } from './studio.ts';
+import { horn, label, pouch, ribs, thin } from './trims.ts';
 
 /** Quads each quad of the mesh is drawn as, along each side. */
 const SMOOTH = 2;
@@ -166,41 +167,6 @@ const hem = (vertexIndex: number, instanceIndex: number) => {
   });
 };
 
-/** A line across `x` every `every`, `wide` of it raised, faded out where it is finer than a pixel. */
-const ribs = (x: number, every: number) => {
-  'use gpu';
-  const wide = std.fwidth(x) / every;
-  return std.cos((x / every) * Math.PI * 2) * (1 - std.smoothstep(0.25, 0.5, wide));
-};
-
-/** The maker's label: white satin, eight columns of the yoke wide, with a woven name across it. */
-const label = (uv: d.v2f) => {
-  'use gpu';
-  const u = std.fract((uv.x - 0.04) / 0.1);
-  const v = (uv.y - 0.02) / 0.03;
-  const letters = std.step(-0.25, std.sin(u * 95) + std.sin(u * 41) * 0.7);
-  const across = std.step(0.12, u) * std.step(u, 0.68);
-  const down = std.step(0.36, v) * std.step(v, 0.64);
-  return std.mix(d.vec3f(0.86, 0.84, 0.8), d.vec3f(0.03), letters * across * down);
-};
-
-/** How much of a point down a buttoned edge is button, four of them 13 cm apart. */
-const horn = (uv: d.v2f) => {
-  'use gpu';
-  const at = d.vec2f(uv.x - 0.021, (std.fract(uv.y / 0.13) - 0.4) * 0.13);
-  const soft = std.fwidth(uv.x) + 0.0002;
-  const round = 1 - std.smoothstep(0.012 - soft, 0.012 + soft, std.length(at));
-  const holes = std.smoothstep(0.0016, 0.0028, std.length(d.vec2f(std.abs(at.x) - 0.0036, at.y)));
-  return round * holes * std.step(uv.y, 0.55);
-};
-
-/** Metres into the pocket on a hoodie's front, whose sides slant open for the hands. */
-const pouch = (uv: d.v2f) => {
-  'use gpu';
-  const wide = std.mix(d.f32(0.075), d.f32(0.13), std.saturate((uv.y - 0.2) / 0.09));
-  return std.min(wide - std.abs(uv.x - 0.188), uv.y - 0.19);
-};
-
 /** The light of the cloth at a pixel, seen from outside or, at `seen` 1, from in it. */
 const shaded = (vertex: d.Infer<typeof Vertex>, seen: number) => {
   'use gpu';
@@ -224,6 +190,8 @@ const shaded = (vertex: d.Infer<typeof Vertex>, seen: number) => {
   const stitchWide = std.fwidth(vertex.edge);
   const dash = std.smoothstep(-0.2, 0.2, std.cos((vertex.uv.x / 0.007) * Math.PI));
 
+  const signed = label(vertex.uv);
+
   const pocket = pouch(vertex.uv);
 
   let color = std.mix(look.outer, look.inner, inside);
@@ -239,23 +207,22 @@ const shaded = (vertex: d.Infer<typeof Vertex>, seen: number) => {
     relief = rib * 0.55;
     color *= 0.86 + rib * 0.1;
   }
-  if (part === PART.label && seen > 0.5) color = label(vertex.uv);
+  if (part === PART.label && seen > 0.5) color = d.vec3f(signed);
   const button = std.select(d.f32(0), horn(vertex.uv), part === PART.placket && seen < 0.5);
   color = std.mix(color, look.trim * 0.12 + 0.02, button);
   if (part === PART.pouch && seen < 0.5) {
     // The pocket lies on the front: its edge casts a little shade, and a seam runs inside it
     const shade = std.exp(-std.abs(pocket) / 0.0035) * std.step(pocket, 0);
-    const seam = std.smoothstep(0.0011 + stitchWide, 0.0011, std.abs(pocket - 0.006));
+    const seam = thin(std.abs(pocket - 0.006), stitchWide);
     color *= (1 - shade * 0.5) * (1 - seam * (0.12 + 0.22 * dash));
-    relief += std.smoothstep(0.004, 0, std.abs(pocket)) * std.sign(vertex.uv.x - 0.188) * 1.2;
+    relief += (1 - std.smoothstep(0, 0.004, std.abs(pocket))) * std.sign(vertex.uv.x - 0.188) * 1.2;
   }
   // Velvet drinks the light that meets it head on
-  const pile = std.saturate(look.sheen - 1.5) * 0.6;
+  const pile = std.saturate(look.sheen - 1.5) * 0.45;
   if (vertex.edge < 0) color *= 0.9;
   // The hem's turned-up cloth pulls at its stitches, and lies thicker below them
   const nearHem = std.exp(-std.abs(vertex.edge - STITCHES) / 0.006) * (1 - inside);
-  const line =
-    std.smoothstep(0.0011 + stitchWide, 0.0011, std.abs(vertex.edge - STITCHES)) * (1 - inside);
+  const line = thin(std.abs(vertex.edge - STITCHES), stitchWide) * (1 - inside);
   relief += pucker * nearHem * 0.35;
   color *= 1 - line * (0.12 + 0.22 * dash);
   normal = std.normalize(normal + weft * (relief * 0.32) + warp * (slub * look.weave * 0.12));

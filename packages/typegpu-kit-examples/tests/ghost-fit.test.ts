@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GARMENTS, type GarmentName } from '../src/ghost-fit/garments.ts';
+import { createScene } from '../src/ghost-fit/scene.ts';
+import { building } from './utils/examples.ts';
 
 describe.each(Object.keys(GARMENTS) as GarmentName[])('the %s', (name) => {
   const sewn = GARMENTS[name]();
@@ -36,5 +38,52 @@ describe.each(Object.keys(GARMENTS) as GarmentName[])('the %s', (name) => {
       const [a, b, c, e] = sewn.weights.subarray(i, i + 4);
       expect(a! + b! + c! + e!).toBeCloseTo(1, 4);
     }
+  });
+});
+
+describe('the shop', () => {
+  const build = building('ghost-fit', createScene, { gap: 1 / 60 });
+  /** The page's things on a tall surface, from 0 to 1, as the pointer meets them. */
+  const [W, H] = [390, 760];
+  const at = (x: number, y: number) => [x / W, y / H] as const;
+  const HOODIE = at(W - 90, 38);
+  const XS = at(40, H - 180);
+  const BAG = at(W / 2, H - 74);
+  const open = async () => {
+    const built = await build();
+    built.surface.setSize({ width: W, height: H });
+    await built.run(2);
+    return { ...built, values: built.scene.settings.values };
+  };
+
+  it('changes the garment, but not while nobody has nothing on', async () => {
+    const { scene, values, run, end } = await open();
+    scene.pointing!.press!(...HOODIE);
+    await run(30);
+    expect(values.garment).toBe('hoodie');
+    await run(4 * 60);
+
+    scene.pointing!.press!(...BAG);
+    await run(60);
+    values.garment = 'coat';
+    scene.settings!.write!('garment');
+    expect(values.garment).toBe('hoodie');
+    end();
+  });
+
+  it('goes back to the size chosen when a fitting is broken off', async () => {
+    const { scene, values, run, end } = await open();
+    scene.pointing!.press!(...XS);
+    expect(values.size).toBe('XS');
+    // Untouched for long enough, nobody goes out and then tries on what they were not asked to
+    let tried = false;
+    for (let i = 0; i < 40 && !tried; i++) {
+      await run(30);
+      tried = values.size !== 'XS';
+    }
+    expect(tried).toBe(true);
+    scene.pointing!.drag!(0.02, 0.5, true);
+    expect(values.size).toBe('XS');
+    end();
   });
 });

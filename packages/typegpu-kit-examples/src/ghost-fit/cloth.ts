@@ -1,16 +1,25 @@
 // The cloth: extended position-based dynamics over a sewn garment, with friction on the body and
 // the floor, against itself, and held by the pointer or by nobody's hand
 
-import { grid } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { drift, worn, type Limbs } from './limbs.ts';
 import { THREAD, type Pattern } from './pattern.ts';
-import { cloth, Fabric, motion, Orders, Rest, Taken, taking, Thread, weave } from './weave.ts';
+import { createLayers } from './layers.ts';
+import {
+  byPoint,
+  cloth,
+  Fabric,
+  motion,
+  Orders,
+  POINT_BITS,
+  Rest,
+  Taken,
+  taking,
+  Thread,
+  weave,
+  WORKGROUP,
+} from './weave.ts';
 
-const WORKGROUP = 64;
-/** Metres kept between two layers of cloth, and the radius of the patch a point stands for. */
-const LAYER = 0.009;
-const PATCH = 0.014;
 const GRAVITY = 9.81;
 /** No point moves faster, in metres a second, however wild the drag. */
 const FASTEST = 9;
@@ -20,14 +29,7 @@ const CATCHING = 6;
 const SMOOTHING = 0.012;
 /** Metres round the point grabbed that come along. */
 const HANDFUL = 0.075;
-/** Bits of a candidate's rank that name its point. */
-const POINT_BITS = 15;
 const POINT_MASK = 0x7fff;
-
-const byPoint = tgpu.computeFn({
-  workgroupSize: [WORKGROUP],
-  in: { gid: d.builtin.globalInvocationId },
-});
 
 /** Creates the kernels every garment is stepped with, `step` seconds at a time. */
 export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
@@ -218,75 +220,7 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
     }),
   });
 
-  // Cloth against itself: each point keeps to its side of the patch of cloth round any other near it.
-  // The grid sorts whichever garment is bound, just before that garment's steps
-  const cells = grid.create(
-    root,
-    {
-      capacity: 2 ** POINT_BITS,
-      alive: (i) => {
-        'use gpu';
-        return i < std.arrayLength(cloth.$.points);
-      },
-    },
-    {
-      low: d.vec3f(-1.3, -0.02, -1.2),
-      size: d.vec3f(3.2, 2.2, 3.2),
-      sight: 0.025,
-      item: d.u32,
-      position: (i) => {
-        'use gpu';
-        return d.vec3f(cloth.$.points[i].xyz);
-      },
-      itemOf: (i) => {
-        'use gpu';
-        return i;
-      },
-    },
-  );
-  const parting = root.createComputePipeline({
-    compute: byPoint(({ gid }) => {
-      'use gpu';
-      const i = gid.x;
-      if (i >= std.arrayLength(cloth.$.points)) return;
-      const at = d.vec3f(cloth.$.points[i].xyz);
-      const rest = Rest(cloth.$.rest[i]);
-      const normal = d.vec3f(motion.$.normals[i].xyz);
-      // Gathers lie closer together than plain cloth does
-      const left = cloth.$.rest[rest.around.x].worn.xyz;
-      const right = cloth.$.rest[rest.around.y].worn.xyz;
-      const layer = std.min(LAYER, std.distance(left, right) * 0.45);
-      let push = d.vec3f();
-      let pushed = d.f32(0);
-      const near = d.ref(cells.around(at));
-      while (cells.next(near)) {
-        const other = cells.neighbour(near);
-        const beside = d.vec3f(cloth.$.points[other].xyz);
-        const away = at - beside;
-        if (other === i || std.dot(away, away) > PATCH * PATCH + LAYER * LAYER) continue;
-        const out = motion.$.normals[other].xyz;
-        const over = std.dot(away, out);
-        if (std.abs(over) >= layer || std.length(away - out * over) > PATCH) continue;
-        const beneath = cloth.$.rest[other].under;
-        let side = std.sign(over);
-        if (beneath !== rest.under) {
-          // Two pieces worn together keep their order, whichever side they are found on
-          side = beneath - rest.under;
-        } else {
-          // Its own neighbours on the cutting table are no other layer, unless folded on to it
-          const sewn = std.distance(rest.worn.xyz, cloth.$.rest[other].worn.xyz) < 0.02;
-          if (sewn && std.dot(out, normal) > 0) continue;
-          if (std.any(std.eq(rest.around, d.vec4u(other)))) continue;
-          // Lying in one plane and facing one way, it is the same sheet drawn together
-          if (std.dot(out, normal) > 0.4 && std.abs(over) < layer * 0.4) continue;
-        }
-        push += out * (side * layer - over);
-        pushed += 1;
-      }
-      // Moved by the next pass, as its neighbours read where it is now
-      if (pushed > 0) motion.$.speeds[i] = d.vec4f(push * (0.5 / pushed), 0);
-    }),
-  });
+  const layers = createLayers(root);
 
   /** Sews `pattern` up as cloth on the GPU. */
   const sew = (pattern: Pattern) => {
@@ -389,7 +323,7 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
         }
         if (layered) {
           run(pass, feeling);
-          cells.sort(pass);
+          layers.sort(pass);
         }
         for (let k = 0; k < limbs.substeps; k++) {
           limbs.at(pass, tick * limbs.substeps + k);
@@ -398,7 +332,7 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
             pass.setBindGroup(batch.group);
             run(pass, solving, batch.workgroups);
           }
-          if (layered) run(pass, parting);
+          if (layered) run(pass, layers.parting);
           run(pass, resting);
         }
       },

@@ -85,3 +85,11 @@ export const taking = tgpu.bindGroupLayout({
   /** Where each point of the handful was from its middle, and how firmly it is in hand. */
   grips: { storage: d.arrayOf(d.vec4f), access: 'mutable' },
 });
+
+/** Points a workgroup steps, and the bits that name a point. */
+export const WORKGROUP = 64;
+export const POINT_BITS = 15;
+export const byPoint = tgpu.computeFn({
+  workgroupSize: [WORKGROUP],
+  in: { gid: d.builtin.globalInvocationId },
+});

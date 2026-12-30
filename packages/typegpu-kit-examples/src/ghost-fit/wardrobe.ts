@@ -26,7 +26,7 @@ const [ABOVE, LAYERED] = [2.1, 0.3];
 const LANDS = 0.5;
 
 /** The light left deep inside each. */
-const DEPTHS: Record<GarmentName, number> = { dress: 0.3, hoodie: 0.62, coat: 0.3 };
+const DEPTHS: Record<GarmentName, number> = { dress: 0.3, hoodie: 0.5, coat: 0.3 };
 /** Metres above its place from which a garment casts a shadow into the picture. */
 const CASTS = 0.6;
 
@@ -168,12 +168,12 @@ export function createWardrobe(
         piece.cloth.grab();
       } else if (t > 0) {
         // And drags it off
-        const up = 0.1 + 0.5 * ramp(0, 0.4, t);
+        const up = 0.1 + (into ? 0.28 : 0.5) * ramp(0, 0.4, t);
         orders.grip = 0.3;
         orders.eye = into
           ? d.vec3f(mix(x + 0.15, into[0], t * t), up, mix(z + 0.1, into[2], t * t))
           : d.vec3f(x - 0.15 - 6 * t * t, up, z + 0.1);
-        if (into) piece.drawn.look.patch({ into: d.vec4f(...into, ramp(0.1, 1, t)) });
+        if (into) piece.drawn.look.patch({ into: d.vec4f(...into, ramp(0.1, 1.15, t)) });
         orders.along = d.vec3f(0, 1, 0);
         orders.reach = 0.001;
       }
@@ -195,6 +195,11 @@ export function createWardrobe(
       return piece.state === 'worn' && piece.dressing <= 0 ? piece : undefined;
     },
 
+    /** How far, from 0 to 1, someone fills what is worn. */
+    get filled() {
+      const { state, dressing } = chosen();
+      return state === 'worn' ? 1 - ramp(0.1, 0.8, dressing) : 0;
+    },
     /** Whether a garment is being dragged off. */
     get dragging() {
       return pieces.some(({ state, age, way }) => state === 'dropped' && age > way.after);
