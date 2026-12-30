@@ -110,10 +110,10 @@ const boxers = (uv: d.v2f) => {
   // The seam down the front, and the band
   const seam = std.abs(p.x - WIDTH / 2) - 0.02;
   color = std.mix(color, color * 0.72, cover(seam));
-  const band = 0.4;
+  const band = 0.52;
   const elastic = hex('#e3122d') * (0.82 + 0.18 * std.sin(p.x * 60));
   color = std.mix(color, elastic, cover(p.y - band));
-  return std.mix(color, WHITE, cover(std.abs(p.y - band * 0.5) - 0.045));
+  return std.mix(color, WHITE, cover(std.abs(std.abs(p.y - band * 0.5) - 0.2) - 0.02));
 };
 
 /** The outline of a pair of boxers in the square it is cut from, below 0 inside. */
@@ -121,8 +121,8 @@ export const cutBoxers = (uv: d.v2f) => {
   'use gpu';
   const p = d.vec2f(std.abs(uv.x - 0.5), uv.y);
   // Two legs that flare from the waist, and the gap between them
-  const side = p.x - (0.455 + 0.045 * uv.y);
-  const gap = std.max(0.035 + (uv.y - 0.56) * 0.16 - p.x, 0.56 - uv.y);
+  const side = p.x - (0.49 + 0.03 * uv.y);
+  const gap = std.min(0.035 + (uv.y - 0.56) * 0.16 - p.x, uv.y - 0.56);
   return std.max(std.max(side, gap), uv.y - 0.86);
 };
 
@@ -220,6 +220,8 @@ const TYPE: readonly [
   [TABLE, 'clues', 0.27, '#171430', -0.735, 0.46],
   [OBJECT, '[object\nObject]', 0.72, '#7cf2c4', 0.12],
   [DRAFT, 'draft_final_\nFINAL_v7', 0.5, '#171430', 0.1],
+  // Along the waistband, whose cloth is not turned
+  [BOXERS, 'TA-DA  TA-DA  TA-DA', 0.27, '#fffaf2', 0],
 ];
 const GLYPHS = 24;
 
@@ -244,7 +246,10 @@ export function createPrints(root: Scope, font: Font) {
     // Set in the picture, and only on its own print's layer
     place: (position, offset) => {
       'use gpu';
-      const uv = clothOf(position.xy + offset);
+      let uv = clothOf(position.xy + offset);
+      if (position.z > d.f32(BOXERS) - 0.5 && position.z < d.f32(BOXERS) + 0.5) {
+        uv = d.vec2f(0.5 + offset.x / WIDTH, (0.26 - offset.y) / WIDTH);
+      }
       const shown = d.u32(position.z + 0.5) === passes.layer.$;
       return d.vec4f(uv.x * 2 - 1, 1 - uv.y * 2, 0, std.select(d.f32(-1), d.f32(1), shown));
     },

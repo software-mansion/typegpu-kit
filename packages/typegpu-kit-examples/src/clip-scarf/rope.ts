@@ -50,6 +50,8 @@ export const Hand = d.struct({
   breeze: d.f32,
   /** 1 to take hold right at the slot instead of under the pointer. */
   close: d.u32,
+  /** The most rope the button pays out, for a hand that stops at something. */
+  most: d.f32,
   /** The design of handkerchief `n` at `n % HISTORY`, four to a vector. */
   history: d.arrayOf(d.vec4u, HISTORY / 4),
 });
@@ -85,7 +87,7 @@ const NEARER = 0.12;
 /** How far the hand gets ahead before a knot pops out of the slot. */
 const CATCH = 0.16;
 /** Before the hanging silk the rope jams, until it has been strained this much: units × seconds. */
-const JAM = 0.85;
+const JAM = 1.3;
 /** Speeds, in world units a second. */
 const FASTEST = 46;
 const UNDO = { most: 74, gain: 105 };
@@ -167,6 +169,7 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
       speed = 0;
     } else {
       speed *= std.exp(-dt / std.max(hand.$.momentum, 0.02));
+      if (feed >= hand.$.most) speed = 0;
       feed += speed * dt;
       const slip = std.min(rope.$.slip, 1.6 * dt);
       if (rope.$.held < 0 && speed < 0.4) {
@@ -285,6 +288,7 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
           given = std.max(nextAt - 0.01 - feed, 0);
         }
       }
+      given = std.clamp(given, 0, std.max(hand.$.most - feed, 0));
       feed += given;
       if (given > 0) speed += (std.min(given / dt, FASTEST) - speed) * std.min(1, dt * 14);
       strain = std.max(excess - given, 0);

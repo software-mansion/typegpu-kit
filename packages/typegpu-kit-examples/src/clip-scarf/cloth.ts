@@ -35,6 +35,8 @@ const COMPLIANCE = { thread: 0, bias: 6e-6, bend: 5e-5 };
 const DRAG = { across: 7, along: 0.9 };
 /** Pull of the air that fans flying silk open, in world units a second squared. */
 const SPREAD = 34;
+/** Rows of nodes in a waistband. */
+const BAND = 5;
 /** Top speed of a node, in world units a second. */
 const FASTEST = 80;
 /** Neighbours a node keeps for a step, and how far it looks for them. */
@@ -203,6 +205,8 @@ export function createCloth(root: Scope, rope: Rope, desk: Desk) {
       }
     }
     if (!any) return;
+    // The waistband is elastic, and stays flat
+    const elastic = hanks.$[slot].kind === HANGING && corner.y < BAND;
     for (const k of std.range(PAIRS.length)) {
       const pair = pairs.$[k];
       const a = d.vec4f(p[pair.x]);
@@ -215,7 +219,8 @@ export function createCloth(root: Scope, rope: Rope, desk: Desk) {
       // Nodes off the grid weigh -1, and bent silk only resists folding
       if (std.min(a.w, b.w) < 0 || weight === 0) continue;
       if (distance < 1e-5 || (kind === 2 && off > 0)) continue;
-      const fix = apart * (off / distance / (weight + stiffness.$[kind]));
+      const give = std.select(stiffness.$[kind], d.f32(0), elastic);
+      const fix = apart * (off / distance / (weight + give));
       p[pair.x] = d.vec4f(a.xyz - fix * a.w, a.w);
       p[pair.y] = d.vec4f(b.xyz + fix * b.w, b.w);
     }

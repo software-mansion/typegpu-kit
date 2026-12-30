@@ -47,6 +47,8 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
   let home = STUB;
   let swallow = -1;
   let staring = false;
+  /** The most rope the hand means to pull out. */
+  let most = 1e6;
   let focus = 0;
   const pressed = [0, 0];
 
@@ -120,7 +122,7 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
       const wide = desk.layout.half > 5;
       const [mx, , mz] = desk.mouth;
       const near: Point = wide ? [mx + 3, LIFT, mz - 0.4] : [mx + 0.6, LIFT, mz + 3];
-      const far: Point = wide ? [mx + 4.3, 2, mz - 0.5] : [mx + 2.4, 2, mz + 3.6];
+      const far: Point = wide ? [mx + 4.1, 1.75, mz - 0.35] : [mx + 2.4, 1.9, mz + 3.7];
       yield* move(near, 0.45);
       yield* move([near[0] - 0.5, LIFT, near[2] - 0.1], 0.2);
       const through = () => out() >= jam;
@@ -129,7 +131,8 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
         if (!through()) yield* move([near[0] + 0.5, LIFT, near[2]], 0.18, 0, through);
       }
       staring = true;
-      yield* move(far, 0.8);
+      most = (jam + 1) * SPAN + 0.35;
+      yield* move(far, 0.55);
       yield* coroutines.seconds(1.4);
       staring = false;
 
@@ -139,6 +142,7 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
       yield* move([button.x + 0.5, 0.5, button.z + 0.15], 0.42, 0.2);
       yield* coroutines.seconds(0.1);
       undo();
+      most = 1e6;
       while (told.feed > STUB + 0.4) yield* coroutines.nextFrame();
       yield* coroutines.seconds(0.5);
 
@@ -156,6 +160,7 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
     performing?.cancel();
     performing = undefined;
     staring = false;
+    most = 1e6;
     ghost.closed = false;
     idle = 0;
   };
@@ -256,7 +261,7 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
       }
       const start = pointer.start;
       pointer.start = false;
-      return { held, start, target, ray, undo: undoing > 0, close: !!performing, home, copies, copied, card };
+      return { held, start, target, ray, undo: undoing > 0, close: !!performing, most, home, copies, copied, card };
     },
     /** Fills and empties the cards by what hangs on the rope. */
     cards(shown: number[], dt: number) {

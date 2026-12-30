@@ -220,6 +220,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         gravity: values.gravity,
         time,
         breeze: values.breeze,
+        most: wish.most,
         close: wish.close ? 1 : 0,
         history: Array.from({ length: HISTORY / 4 }, (_, i) =>
           d.vec4u(...(act.history.slice(i * 4, i * 4 + 4) as [number, number, number, number])),
