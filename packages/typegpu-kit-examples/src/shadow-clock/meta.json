@@ -1,0 +1,11 @@
+{
+  "title": "Shadow clock",
+  "category": "techniques",
+  "rarity": "legendary",
+  "description": "A clock with no digits on it. Forty-two stones hang between a small sun and a plaster wall, and mean nothing from any side, but their shadow is the time. Each stone is cut so that its outline, seen from the sun, is one piece of a digit; it can then slide anywhere along its ray and the shadow stays put. Everything prints in 1-bit ink dots that stick to the surfaces and keep their size on screen, splitting as a surface comes nearer.",
+  "line": "Floating stones whose shadow tells the time. Drag the sun and it falls apart.",
+  "order": 110,
+  "card": { "start": "09:40:56" },
+  "hint": "drag the sun or a stone · tap to shuffle · right-drag to orbit",
+  "poster": { "seconds": 8 }
+}
