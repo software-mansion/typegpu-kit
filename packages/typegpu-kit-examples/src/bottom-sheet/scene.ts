@@ -33,6 +33,8 @@ export interface SceneOptions {
 /** The page is drawn once for the tallest picture, in units. */
 const TALLEST = 9;
 const FOV = 0.42;
+/** The farthest the view turns to a side, in radians. */
+const WIDEST = 0.9;
 /** Runs of the most steps that settle the sheet before the first picture. */
 const SETTLES = 18;
 /** Seconds after the last touch for which the story sounds. */
@@ -253,6 +255,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
     frame(frame: Frame) {
       fit();
+      // However far it is turned, the phone comes back to face the reader
+      view.goal.yaw = Math.min(Math.max(view.goal.yaw, -WIDEST), WIDEST);
+      view.goal.yaw *= Math.exp(-frame.dt * 0.35);
       view.update(frame.dt);
       let steps = sim.update(frame.dt);
       director.update(steps * STEP, touching, values.story);

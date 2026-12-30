@@ -28,6 +28,8 @@ export interface StageOptions {
 export function createStage(root: TgpuRoot, { cloth, page, tallest }: StageOptions) {
   const smooth = images.sampler(root, { wrap: 'clamp-to-edge' });
   const pool = meshPool.create(root);
+  /** The guest count's size, whose words swell with it. */
+  const swollen = root.createUniform(d.f32, 1);
 
   /** The page's words at a place on the phone, white in x and the guest count in y. */
   const wordsAt = (p: d.v3f) => {
@@ -43,7 +45,9 @@ export function createStage(root: TgpuRoot, { cloth, page, tallest }: StageOptio
       const p = pixel.point.position;
       const look = shading.Material(base);
       const skin = pixel.instance.skin;
-      const words = wordsAt(p) * std.step(0.5, pixel.point.normal.z);
+      const count = d.vec3f(COUNT.x, cloth.place.$.top - COUNT.below, 0);
+      const written = std.select(p, count + (p - count) / swollen.$, skin === LABEL);
+      const words = wordsAt(written) * std.step(0.5, pixel.point.normal.z);
       const middle = d.vec2f(0, cloth.place.$.top - TALL);
       const half = d.vec2f(PHONE.half, TALL) - PHONE.border;
       const edge = sdRoundedBox2d(p.xy - middle, half, PHONE.corner - PHONE.border);
@@ -152,6 +156,7 @@ export function createStage(root: TgpuRoot, { cloth, page, tallest }: StageOptio
     /** Swells the guest count as it changes, `by` a share of its size. */
     swell(by: number) {
       const size = 1 + by;
+      swollen.write(size);
       toys.write(count, { scale: [size, size, size] });
     },
   };

@@ -1,5 +1,5 @@
 // The sheet as cotton: a shell with real thickness and doubled hems over the simulated points,
-// woven, embroidered in red, with two eyes that open onto the dark inside
+// woven, embroidered in red and navy, with a face of two dark eyes and its handle for a mouth
 
 import { images, passes, shading } from '@typegpu/kit';
 import * as cameras from '@typegpu/kit/cameras';
@@ -94,7 +94,7 @@ export interface LinenOptions {
   readonly embroidery: ReturnType<typeof createEmbroidery>;
 }
 
-/** Draws the sheet in any pass, with holes where its eyes are open. */
+/** Draws the sheet in any pass, with dark eyes where they are open. */
 export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions) {
   const points = cloth.position.as('readonly');
   const normals = cloth.normal.as('readonly');
@@ -104,10 +104,10 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
   const smooth = images.sampler(root, { wrap: 'clamp-to-edge' });
 
   /**
-   * Distance to the hole of an eye from its middle, negative in the hole: an ellipse whose lid
+   * Distance to the edge of an eye from its middle, negative inside: an ellipse whose lid
    * closes from above, and whose lower edge rises in glee.
    */
-  const hole = (p: d.v2f, open: number) => {
+  const edgeOf = (p: d.v2f, open: number) => {
     'use gpu';
     const size = d.vec2f(EYE.x * (1 + face.$.gasp * 0.15), EYE.y * std.max(open, 0.02));
     const round = std.length(p / size);
@@ -129,16 +129,16 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
     'use gpu';
     const eye = eyeAt(m);
     if (eye.z < 0.08) return d.f32(1);
-    return hole(eye.xy, eye.z);
+    return edgeOf(eye.xy, eye.z);
   };
 
-  /** Height of the embroidery's thread at a material place, and in y how much of it is dark. */
+  /** Height of the embroidery's thread at a material place, and in y 1 where it is dark. */
   const threadAt = (m: d.v2f, pixel: number) => {
     'use gpu';
     const uv = d.vec2f((m.x + SIDE) / (SIDE * 2), (PATCH.high - m.y) / (PATCH.high - PATCH.low));
     const letters = std.textureSampleLevel(embroidery.thread.$, smooth.$, uv, 0).x;
     const inside = std.step(PATCH.low, m.y) * std.step(m.y, PATCH.high);
-    const words = std.saturate((letters - 0.46) * 5) * inside;
+    const words = std.saturate((letters - 0.5) / std.max(std.fwidth(letters), 0.05) + 0.3) * inside;
     let height = d.f32(0);
 
     // The handle, which bends into a smile and rounds into an o
@@ -152,7 +152,7 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
     let round = d.f32(0);
     const eye = eyeAt(m);
     if (eye.z >= 0.08) {
-      round = std.saturate((0.036 - hole(eye.xy, eye.z)) / 0.02);
+      round = std.saturate((0.036 - edgeOf(eye.xy, eye.z)) / 0.02);
     } else {
       const lash = d.vec2f(std.max(std.abs(eye.x) - 0.1, 0), eye.y + 0.05 - eye.x * eye.x * 5);
       round = std.saturate((0.036 - std.length(lash)) / 0.022);
@@ -172,7 +172,7 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
       height = std.max(height, rule * gap * 0.55 * std.step(std.abs(m.x), 1.9));
     }
     const dark = std.max(round, words);
-    return d.vec2f(std.max(height, dark), std.step(height, dark) * dark);
+    return d.vec2f(std.max(height, dark), std.step(height, dark));
   };
 
   /** Cotton in the sun and under the sky. */
@@ -236,7 +236,7 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
     const bars = std.smoothstep(0.018, 0.036, std.min(spot.x, spot.y));
     const glow =
       std.smoothstep(0.045, 0, beside) * std.mix(0.45, 1, bars) +
-      std.smoothstep(0.32, 0.02, beside) * 0.22;
+      std.smoothstep(0.5, 0.02, beside) * 0.36;
     const lamp =
       std.min(glow, 1) *
       std.smoothstep(1.1, 0.75, pane.z) *
@@ -251,9 +251,9 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
     const linen = std.mix(
       color * light * std.mix(d.vec3f(1), shade, inside),
       LAMP * std.mix(0.7, 1.1, crease * wrapped),
-      std.saturate(lamp * (0.9 - thread * 0.5)),
+      std.saturate(lamp * (0.9 - thread * 0.35)),
     );
-    // Past the holes it is too dark to see, bar a little light on the far side of the head
+    // The eyes are ink, a little lighter above, like eyelets with the dark behind them
     const dark = PAINT.ink * (0.12 + 0.5 * std.saturate(-cut(m) * 2) * std.saturate(n.y));
     return std.mix(linen, dark, std.saturate(0.5 - cut(m) / std.max(width, 1e-4)));
   };

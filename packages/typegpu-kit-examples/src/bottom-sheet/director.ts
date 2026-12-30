@@ -15,9 +15,9 @@ const PATH: readonly Key[] = [
   // Up to where a sheet should stop, and a moment there
   [1.05, 0, 3.27],
   [1.4, 0, 3.2],
-  [1.85, 0, 3.9],
+  [1.8, 0, 3.9],
   // Startled off its face, to one side
-  [2.12, 2.1, 4.3],
+  [2.05, 2.1, 4.3],
   [3.1, 2.25, 4.5],
   [3.6, 3.2, 3.6],
   [8.5, 3.4, 1.6],
@@ -76,6 +76,12 @@ export function createDirector({ ghost, press, guests }: Hands) {
     if (holding) ghost.release();
     holding = false;
   };
+  /** Ends whatever the story has the finger and the ghost in the middle of. */
+  const breakOff = () => {
+    letGo();
+    ghost.raise(0);
+    ghost.shrink(0, 0);
+  };
   const cues: readonly (readonly [number, () => void])[] = [
     [
       TAKES,
@@ -92,8 +98,8 @@ export function createDirector({ ghost, press, guests }: Hands) {
       3.9,
       () => {
         ghost.feel({ left: 0.45, right: 0.7, smile: 1, glee: 0.5 });
-        ghost.shrink(-0.7, 0.2);
-        ghost.raise(0, 0.75);
+        ghost.shrink(-0.55, 0.2);
+        ghost.raise(0, 0.95);
       },
     ],
     // Then it cannot help itself
@@ -122,7 +128,6 @@ export function createDirector({ ghost, press, guests }: Hands) {
       10.35,
       () => {
         ghost.flee();
-        ghost.blank();
       },
     ],
     [10.6, () => guests(2)],
@@ -221,11 +226,7 @@ export function createDirector({ ghost, press, guests }: Hands) {
     },
     /** Stops the story for a touch. */
     interrupt() {
-      if (idle >= PATIENCE && told) {
-        letGo();
-        ghost.raise(0);
-        ghost.shrink(0, 0);
-      }
+      if (idle >= PATIENCE && told) breakOff();
       idle = 0;
       puck.shown = 0;
     },
@@ -246,7 +247,7 @@ export function createDirector({ ghost, press, guests }: Hands) {
     },
     update(dt: number, touching: boolean, telling: boolean) {
       idle = touching ? 0 : idle + dt;
-      if (told && !telling) letGo();
+      if (told && !telling) breakOff();
       told = telling;
       if (idle < PATIENCE || !telling) {
         behave(dt, touching);

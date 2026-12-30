@@ -34,7 +34,9 @@ const FOLD = { radius: 0.075, half: 0.125 };
 /** The farthest a loose fold pulls a point in a substep. */
 const GATHERS = 0.008;
 /** Material radius that sticks to the top of the head, and that a finger pinches. */
-const CAP = 1.45;
+const CAP = { face: 1.85, back: 1.3 };
+/** The angle from the top of the head past which the sheet hangs straight down. */
+const BROW = 1.4;
 const PINCH = 0.34;
 /** How near a ray must pass to a point for a finger to take hold of it. */
 const REACH = 0.2;
@@ -157,15 +159,19 @@ export function createCloth(root: TgpuRoot, options: ClothOptions) {
     const crown = std.mix(old.crown, now.crown, t);
     const cap = m - d.vec2f(0, FACE.crown);
     const out = std.length(cap);
-    if (crown.w > 0 && out < CAP) {
+    const reach = std.mix(CAP.face, CAP.back, std.saturate(cap.y / HEAD + 0.5));
+    if (crown.w > 0 && out < reach) {
       // Laid over the head like a cap, so that the face keeps its place on the front
       const right = std.normalize(std.mix(old.right.xyz, now.right.xyz, t));
       const back = d.vec3f(right.z, 0, -right.x);
-      const angle = out / HEAD;
+      const angle = std.min(out / HEAD, BROW);
+      const hanging = std.max(out - BROW * HEAD, 0);
       const toward = (right * cap.x + back * cap.y) / std.max(out, 1e-4);
       const target =
-        crown.xyz + (toward * std.sin(angle) + d.vec3f(0, std.cos(angle) - 1, 0)) * (HEAD + SKIN);
-      const grip = crown.w * (1 - std.smoothstep(0.3, 1, out / CAP));
+        crown.xyz +
+        (toward * std.sin(angle) + d.vec3f(0, std.cos(angle) - 1, 0)) * (HEAD + SKIN) -
+        d.vec3f(0, hanging, 0);
+      const grip = crown.w * (1 - std.smoothstep(0.3, 1, out / reach));
       // It slides round the head, never through it
       let pull = target - next;
       const outward = std.normalize(next - crown.xyz + d.vec3f(0, HEAD + SKIN, 0));

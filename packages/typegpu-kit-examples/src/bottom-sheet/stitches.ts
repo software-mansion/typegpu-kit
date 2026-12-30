@@ -57,12 +57,12 @@ export function createEmbroidery(root: TgpuRoot, font: Font) {
 
 /** Lines of the page, by their first line's height below the phone's top edge. */
 const LINES = [
-  { text: 'nook', em: 0.56, below: 0.74, x: -3.05 },
-  { text: 'The Old\nMill House', em: 0.8, below: 1.95, x: -3.05 },
-  { text: 'Entire house, quiet nights', em: 0.3, below: 3.72, x: -3.05 },
+  { text: 'nook', em: 0.56, below: 0.7, x: -3.05 },
+  { text: 'The Old\nMill House', em: 0.77, below: 1.68, x: -3.05 },
+  { text: 'Entire house, quiet nights', em: 0.3, below: 3.32, x: -3.05 },
 ];
 /** The label that counts its guests: its middle and half size, below the phone's top edge. */
-export const COUNT = { x: -2.02, below: 4.62, half: [1.04, 0.36] as const, em: 0.42 };
+export const COUNT = { x: -2.02, below: 4.08, half: [1.04, 0.36] as const, em: 0.42 };
 
 /** The phone's page as coverage: white words in red, the guest count in green. */
 export function createPage(root: TgpuRoot, font: Font, tallest: number) {

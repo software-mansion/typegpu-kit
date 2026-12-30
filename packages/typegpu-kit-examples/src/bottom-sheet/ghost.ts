@@ -106,6 +106,7 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     armsGoal = [0, 0];
     shy.turn = 0;
     shy.lean = 0;
+    face.blank();
     play('whoosh');
     enter('sheet');
   };
@@ -168,10 +169,12 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     rail.strength = Math.max(0, rail.strength - dt * 4.5);
     rail.row = mix(rail.row, 0.7, clock.ease(dt, 6));
     rail.y = mix(rail.y, head[1] + HEAD, clock.ease(dt, 10));
-    crown = Math.min(1, crown + dt * 4);
+    crown = Math.min(1, crown + dt * 5);
 
     const bob = Math.sin(time * 2.3) * 0.09;
     const to: Vec3 = [goal[0] + Math.sin(time * 1.1) * 0.05, goal[1] + bob + hop, goal[2]];
+    // It rises at one pace, however high the picture lets it float
+    to[1] = Math.min(to[1], head[1] + 1.8);
     if (calling) {
       // Up in front of the house first, then back over its roof
       const [, ridge, depth] = roofTop();
@@ -236,6 +239,8 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
   /** The body and the holds on the sheet now, as the cloth reads them. */
   const pose = (): PoseInput => {
     const size = Math.max(breath.value, 0);
+    /** How far it has come to rest in its sheet since it burst up, from 0 to 1. */
+    const settled = clamp(since * 2 - 0.6, 0, 1);
     const [vx, , vz] = drift.velocity;
     const [x, y, z] = head;
     const body: Body = {
@@ -261,7 +266,7 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
         finger.at[0],
         finger.at[1],
         Math.max(finger.at[2], mode === 'out' ? z + HEAD * size + 0.12 : 0),
-        finger.strength * (mode === 'sheet' ? strain * 0.5 : mode === 'out' ? 0.2 : 1),
+        finger.strength * (mode === 'sheet' ? strain * 0.5 : mode === 'out' ? 0.2 * settled : 1),
       ],
       // A sheet that drops takes the air down with it, or its front would blow over its fold
       wind: [
@@ -269,7 +274,7 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
         mode === 'sheet' ? Math.min(rail.speed, 0) : 0,
         Math.sin(time * 1.7) * 0.25,
         // Slippery as it rises, so that the sheet slides over its head and never bags round it
-        GRIP * clamp(since * 2 - 0.6, 0, 1),
+        GRIP * settled,
       ],
     } as PoseInput;
   };
@@ -362,7 +367,7 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
       goal[0] = x;
       goal[1] = y + 0.15;
       goal[2] = z + 0.4;
-      drift.velocity[1] = 3;
+      drift.velocity[1] = 2;
       enter('out');
     },
     /** Drops the sheet as if nothing had ever been under it. */
