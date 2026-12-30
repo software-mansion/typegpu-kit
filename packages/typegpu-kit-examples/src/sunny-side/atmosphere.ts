@@ -199,7 +199,11 @@ export function createAtmosphere(root: TgpuRoot, mix: AirMix) {
     const turn = at.x * at.x * Math.PI;
     const out = std.cos(pitch);
     const along = d.vec3f(std.cos(turn) * out, std.sin(pitch), std.sin(turn) * out);
-    std.textureStore(sky.write.$, gid.xy, d.vec4f(gather(ALTITUDE, along, sun.$, d.u32(SKY.steps)), 1));
+    std.textureStore(
+      sky.write.$,
+      gid.xy,
+      d.vec4f(gather(ALTITUDE, along, sun.$, d.u32(SKY.steps)), 1),
+    );
   });
 
   const bakeSkylight = tgpu.computeFn({

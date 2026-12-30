@@ -1,6 +1,14 @@
 import { perlin3d } from '@typegpu/noise';
 import { cameras, finish, skies, type Exposure } from '@typegpu/kit';
-import { common, d, std, tgpu, type TgpuRenderCommands, type TgpuRoot, type TgpuUniform } from 'typegpu';
+import {
+  common,
+  d,
+  std,
+  tgpu,
+  type TgpuRenderCommands,
+  type TgpuRoot,
+  type TgpuUniform,
+} from 'typegpu';
 import { ALTITUDE, type Atmosphere } from './atmosphere.ts';
 import { RAW, SHELL, STEEL, type Iron } from './iron.ts';
 import { CEILING, EGG, PAN, pitched, Shot, sunSine, YOLK } from './shot.ts';
@@ -11,7 +19,7 @@ import type { White } from './white.ts';
 /** Sunlight outside the air, in the units the exposure brings to the screen. */
 const SUNLIGHT = 14;
 const STEPS = { white: 110, refine: 6, iron: 56, haze: 18 };
-const FAR = 9;
+const FAR = 16;
 /** Places around a point that a run of yolk may light it from. */
 const LAMPS = 16;
 /** The shortest step towards the white, in units of floor. */
@@ -51,6 +59,17 @@ interface Parts {
   /** The eye's exposure, which the sign's light allows for. */
   readonly exposure: Pick<Exposure, 'inject'>;
 }
+
+const glint = (normal: d.v3f, half: d.v3f, sharp: number) => {
+  'use gpu';
+  const close = std.max(std.dot(normal, half), 0);
+  return ((sharp + 8) / 25) * close ** sharp;
+};
+
+const fresnel = (cos: number, least: number) => {
+  'use gpu';
+  return least + (1 - least) * (1 - std.saturate(cos)) ** 5;
+};
 
 /**
  * The picture, one ray a pixel: the sky behind, the skillet, the egg white as a height field, the
@@ -98,7 +117,11 @@ export function createPan(root: TgpuRoot, parts: Parts) {
     'use gpu';
     const from = d.vec3f(0, 0.12, 0.15) - point;
     const away = std.length(from);
-    return EMBER * ((shot.$.heat * home() * std.saturate(std.dot(normal, from) / away * 0.7 + 0.3)) / (1 + away * away * 3));
+    return (
+      EMBER *
+      ((shot.$.heat * home() * std.saturate((std.dot(normal, from) / away) * 0.7 + 0.3)) /
+        (1 + away * away * 3))
+    );
   };
 
   /** The yolk as a glossy thing mirrors it. */
@@ -107,7 +130,9 @@ export function createPan(root: TgpuRoot, parts: Parts) {
     const middle = d.vec3f(0, shot.$.yolk + YOLK.half * 0.6, 0) - point;
     const beam = std.max(std.dot(middle, bounce), 0);
     const miss = std.distance(middle, bounce * beam) / YOLK.radius;
-    return yolkGlow(1 - miss) * (SUNLIGHT * shot.$.whole * (1 - std.smoothstep(0.5, 1.1 + soft, miss)));
+    return (
+      yolkGlow(1 - miss) * (SUNLIGHT * shot.$.whole * (1 - std.smoothstep(0.5, 1.1 + soft, miss)))
+    );
   };
 
   /** Share of the sun that clears the clouds between. */
@@ -137,7 +162,7 @@ export function createPan(root: TgpuRoot, parts: Parts) {
   };
 
   /** The world below the pan: a sea of cloud under the same sky, lost in the air far off. */
-  const below = (start: d.v3f, eye: d.v3f) => {
+  const seaBelow = (start: d.v3f, eye: d.v3f) => {
     'use gpu';
     const far = eye.z * std.sin(shot.$.tilt) - eye.y * std.cos(shot.$.tilt);
     const away = (start.y + SEA) / std.max(far, 1e-3);
@@ -150,11 +175,14 @@ export function createPan(root: TgpuRoot, parts: Parts) {
     const deep = std.smoothstep(0.1, 0.85, cloud);
     const sky = air.skylight(mu, d.f32(1), d.f32(0)) * (0.35 + 0.65 * deep);
     const lit = sun * (0.16 + 0.42 * deep) + sky * 1.1;
-    return std.mix(skyIn(eye, shot.$.tilt), lit * 2, std.exp(-away * 0.13)) * (SUNLIGHT * GRADUATED) + NIGHT * (deep * 0.6);
+    return (
+      std.mix(skyIn(eye, shot.$.tilt), lit * 2, std.exp(-away * 0.13)) * (SUNLIGHT * GRADUATED) +
+      NIGHT * (deep * 0.6)
+    );
   };
 
   /** The sky, with its stars and the minutes that stand on the horizon. */
-  const above = (eye: d.v3f, risen: number, seed: d.v2f, disc: number) => {
+  const heavens = (eye: d.v3f, risen: number, seed: d.v2f, disc: number) => {
     'use gpu';
     let color = skyIn(eye, shot.$.tilt) * (SUNLIGHT * GRADUATED);
     // Venus has a lid of cloud, combed out by its winds
@@ -179,17 +207,6 @@ export function createPan(root: TgpuRoot, parts: Parts) {
     const on = std.step(std.abs(board.x - 0.5), 0.5) * std.step(std.abs(board.y - 0.5), 0.5);
     const letters = std.textureSampleLevel(sign.$, smooth.$, board, 0).x * on;
     return std.mix(color, d.vec3f(1, 0.95, 0.85) * (1.6 / finish.current.$), letters);
-  };
-
-  const glint = (normal: d.v3f, half: d.v3f, sharp: number) => {
-    'use gpu';
-    const close = std.max(std.dot(normal, half), 0);
-    return ((sharp + 8) / 25) * close ** sharp;
-  };
-
-  const fresnel = (cos: number, least: number) => {
-    'use gpu';
-    return least + (1 - least) * (1 - std.saturate(cos)) ** 5;
   };
 
   const ironNormal = (point: d.v3f) => {
@@ -224,26 +241,35 @@ export function createPan(root: TgpuRoot, parts: Parts) {
     const stands = std.saturate((point.y - shade.z) * 14 + 0.62);
     const thin = 1 - std.smoothstep(0.02, 0.16, map.w);
 
-    const brown = std.saturate(thin * shot.$.crisp * 1.25 - 0.18 + std.saturate(shot.$.crisp - 1) * 0.8);
+    const brown = std.saturate(
+      thin * shot.$.crisp * 1.25 - 0.18 + std.saturate(shot.$.crisp - 1) * 0.8,
+    );
     let skin = std.mix(WHITE, TOAST, std.saturate(brown * 1.35));
     skin = std.mix(skin, CHAR, std.saturate(brown * shot.$.crisp * 1.1 - 0.75));
 
     // White that lies over the yolk is lit from under, not from the sky's side
     const r = std.length(point.xz);
     const under = 1 - std.smoothstep(YOLK.radius * 0.99, YOLK.radius * 1.09, r);
-    // The eye takes some of the red out of low light on something white
-    const direct = sunAt(point);
+    // The eye takes some of the red out of low light on something white,
+    // and closes a little to the day that stands beside a low yolk
+    const day = sunSine(shot.$.sun, point.y, r) - shot.$.sun;
+    const dawn = 1 - std.smoothstep(0.05, 0.3, shot.$.sun);
+    const direct = sunAt(point) / (1 + std.max(day, 0) * dawn * 30);
     const sun =
-      std.mix(direct, d.vec3f(1.12, 0.95, 0.7) * std.dot(direct, d.vec3f(0.4, 0.5, 0.1)), 0.5) * ((1 - under * 0.94) * std.mix(0.06, 1, std.smoothstep(0, 0.6, r - YOLK.radius)));
+      std.mix(direct, d.vec3f(1.12, 0.95, 0.7) * std.dot(direct, d.vec3f(0.4, 0.5, 0.1)), 0.5) *
+      ((1 - under * 0.94) * std.mix(0.06, 1, std.smoothstep(0, 0.6, r - YOLK.radius)));
     const wrap = std.saturate((std.dot(normal, toSun) + 0.38) / 1.38);
     // Light that comes on through a puff towards the eye: the silver lining
     const through = std.saturate(std.dot(eye, toSun)) ** 3 * stands * stands;
     const lit = sun * (open * (wrap * 0.7 + through * 1.3) + 0.03 * stands);
     // The yolk is a broad lamp, so what it can't reach at a glance still warms
     const broad = YOLK.radius / std.max(std.length(point), YOLK.radius);
-    const fill = std.mix(yolkGlow(d.f32(1)), d.vec3f(yolkGlow(d.f32(1)).x * 0.5), 0.3) * (SUNLIGHT * 0.09 * broad * broad * broad * (0.35 + 0.65 * wrap));
+    const fill =
+      std.mix(yolkGlow(d.f32(1)), d.vec3f(yolkGlow(d.f32(1)).x * 0.5), 0.3) *
+      (SUNLIGHT * 0.09 * broad * broad * broad * (0.35 + 0.65 * wrap));
     const sky = ambientAt(point, normal, toSun) * (0.35 + 0.95 * stands);
-    let color = skin * (lit * 0.6 + sky * (1 - under * 0.75) + fill * (1 - under) * (1 + thin * 2.5));
+    let color =
+      skin * (lit * 0.6 + sky * (1 - under * 0.75) + fill * (1 - under) * (1 + thin * 2.5));
 
     // A wet skin
     const half = std.normalize(toSun - eye);
@@ -251,7 +277,8 @@ export function createPan(root: TgpuRoot, parts: Parts) {
     const bounce = std.reflect(eye, normal);
     const shine = fresnel(-std.dot(eye, normal), 0.03) * wet;
     color += sun * open * glint(normal, half, d.f32(90)) * shine * 1.4;
-    color += skyIn(d.vec3f(bounce.x, std.abs(bounce.y), bounce.z), d.f32(0)) * SUNLIGHT * shine * 0.8;
+    color +=
+      skyIn(d.vec3f(bounce.x, std.abs(bounce.y), bounce.z), d.f32(0)) * SUNLIGHT * shine * 0.8;
 
     // The yolk shows through what little covers it, and warms the white that climbs it
     const cloaked = std.exp(-map.z * 1.1);
@@ -271,7 +298,9 @@ export function createPan(root: TgpuRoot, parts: Parts) {
         core * (shot.$.heat * (0.5 + 0.5 * std.saturate(-std.dot(eye, normal)))) +
         sky * YOLK_SKIN * 0.5 +
         skyIn(d.vec3f(bounce.x, std.abs(bounce.y), bounce.z), d.f32(0)) * SUNLIGHT * shine +
-        d.vec3f(1, 0.8, 0.5) * glint(normal, std.normalize(d.vec3f(-0.4, 0.8, 0.3) - eye), d.f32(120)) * 0.04;
+        d.vec3f(1, 0.8, 0.5) *
+          glint(normal, std.normalize(d.vec3f(-0.4, 0.8, 0.3) - eye), d.f32(120)) *
+          0.04;
       let nearby = d.f32(0);
       for (const k of tgpu.unroll(std.range(LAMPS))) {
         // A sunflower's spiral, so that no direction repeats
@@ -325,10 +354,12 @@ export function createPan(root: TgpuRoot, parts: Parts) {
     const bounce = std.reflect(eye, normal);
     const shine = fresnel(-std.dot(eye, normal), 0.045);
     let color = d.vec3f(0.012, 0.0115, 0.012) * (sun * 0.3 + ambientAt(point, normal, toSun));
-    color += skyIn(d.vec3f(bounce.x, std.abs(bounce.y), bounce.z), d.f32(0)) * SUNLIGHT * shine * 0.75;
+    color +=
+      skyIn(d.vec3f(bounce.x, std.abs(bounce.y), bounce.z), d.f32(0)) * SUNLIGHT * shine * 0.75;
     color += sun * glint(normal, std.normalize(toSun - eye), d.f32(240)) * shine * 2.2;
     // The yolk in the oil, as a low sun in the sea
-    color += yolkIn(point, bounce, d.f32(0)) * (1.6 * shine * home()) + embers(point, bounce) * 0.03;
+    color +=
+      yolkIn(point, bounce, d.f32(0)) * (1.6 * shine * home()) + embers(point, bounce) * 0.03;
     return color;
   };
 
@@ -351,19 +382,25 @@ export function createPan(root: TgpuRoot, parts: Parts) {
       const n = std.normalize(normal + d.vec3f(brushed, brushed * 0.4, 0));
       const back = std.reflect(eye, n);
       const open = std.mix(0.22, 1, std.smoothstep(-0.25, 0.35, back.y));
-      const above = skyIn(d.vec3f(back.x, std.abs(back.y) * 0.8 + 0.12, back.z), d.f32(0)) * (SUNLIGHT * open);
+      const above =
+        skyIn(d.vec3f(back.x, std.abs(back.y) * 0.8 + 0.12, back.z), d.f32(0)) * (SUNLIGHT * open);
       const steel =
-        std.mix(above, d.vec3f(std.dot(above, d.vec3f(0.3, 0.55, 0.15))), 0.7) * (0.8 + brushed * 1.6) * (0.45 + 0.55 * std.saturate(n.y + 0.4)) +
+        std.mix(above, d.vec3f(std.dot(above, d.vec3f(0.3, 0.55, 0.15))), 0.7) *
+          (0.8 + brushed * 1.6) *
+          (0.45 + 0.55 * std.saturate(n.y + 0.4)) +
         sun * d.vec3f(0.5, 0.49, 0.47) * (glint(n, half, d.f32(22)) * 0.6 + lit * 0.05) +
         yolkIn(held, pitched(back, shot.$.carried.w), d.f32(1.6)) * 0.3 +
         NIGHT * 3;
-      const veil = 1 - std.exp(std.max(std.distance(point, cameras.current.$.position) - 2.6, 0) * -0.13);
+      const veil =
+        1 - std.exp(std.max(std.distance(point, cameras.current.$.position) - 2.6, 0) * -0.13);
       return std.mix(steel, skyIn(eye, shot.$.tilt) * (SUNLIGHT * GRADUATED), veil);
     }
     if (kind === SHELL) {
       const speck = perlin3d.sample(point * 60) * 0.06;
       // The yolk shines through its shell, as a lamp through paper
-      const inner = std.exp(std.distance(point, d.vec3f(0, std.min(shot.$.drop.x, shot.$.shells.y), 0)) * -4);
+      const inner = std.exp(
+        std.distance(point, d.vec3f(0, std.min(shot.$.drop.x, shot.$.shells.y), 0)) * -4,
+      );
       const lantern = d.vec3f(1, 0.4, 0.13) * (inner * 0.05 * (0.4 + 0.6 * std.saturate(facing)));
       return (
         d.vec3f(0.86, 0.6, 0.42) * (1 + speck) * (sun * lit * 0.3 + ambient * 1.6) +
@@ -372,7 +409,11 @@ export function createPan(root: TgpuRoot, parts: Parts) {
     }
     if (kind === RAW) {
       const wet = glint(normal, std.normalize(d.vec3f(-0.5, 0.75, 0.3) - eye), d.f32(60));
-      return d.vec3f(0.075, 0.024, 0.0012) * std.saturate(facing) + mirror * fresnel(facing, 0.05) + wet * 0.02;
+      return (
+        d.vec3f(0.075, 0.024, 0.0012) * std.saturate(facing) +
+        mirror * fresnel(facing, 0.05) +
+        wet * 0.02
+      );
     }
     const grain = perlin3d.sample(point * 90) * 0.5 + 0.5;
     return (
@@ -484,9 +525,9 @@ export function createPan(root: TgpuRoot, parts: Parts) {
     if (what < 0) {
       const risen = std.asin(-eye.z * std.sin(shot.$.tilt) + eye.y * std.cos(shot.$.tilt));
       if (risen < 0) {
-        color = below(start, eye);
+        color = seaBelow(start, eye);
       } else {
-        color = above(eye, risen, star.seed.xy, star.disc);
+        color = heavens(eye, risen, star.seed.xy, star.disc);
       }
     } else if (what === 0) {
       color = shadeIron(point, eye);
@@ -509,13 +550,17 @@ export function createPan(root: TgpuRoot, parts: Parts) {
     const to = std.min(std.min(reach, floorAt), nearest + half);
     if (eye.y < 0 && first < to && shot.$.haze > 0) {
       const step = (to - first) / STEPS.haze;
-      const sky = air.skylight(sunSine(shot.$.sun, d.f32(0), d.f32(0.6)), d.f32(1), d.f32(0)) * (SUNLIGHT * 0.2);
+      const sky =
+        air.skylight(sunSine(shot.$.sun, d.f32(0), d.f32(0.6)), d.f32(1), d.f32(0)) *
+        (SUNLIGHT * 0.2);
       let light = d.vec3f();
       let left = d.f32(1);
       for (let i = d.u32(0); i < STEPS.haze; i++) {
         const here = start + eye * (first + (d.f32(i) + jitter) * step);
         const within = 1 - std.smoothstep(0.9, HAZE_WIDE, std.distance(here.xz, PAN.middle));
-        const wisp = perlin3d.sample(d.vec3f(here.x * 3.4, here.y * 7 - shot.$.time * 0.12, here.z * 3.4));
+        const wisp = perlin3d.sample(
+          d.vec3f(here.x * 3.4, here.y * 7 - shot.$.time * 0.12, here.z * 3.4),
+        );
         const thick = std.exp(-here.y / HAZE_HEIGHT) * within * (1 + wisp * 0.9) * shot.$.haze;
         const toSun = std.normalize(d.vec3f(0, shot.$.lamp, 0) - here);
         const lobe = air.phase(std.dot(eye, toSun)) * 0.8 + 0.06;
@@ -530,11 +575,15 @@ export function createPan(root: TgpuRoot, parts: Parts) {
     return d.vec4f(std.min(color, d.vec3f(60)), 1);
   });
 
-  const pipeline = root.pipe(camera.inject()).pipe(noise.inject()).pipe(exposure.inject()).createRenderPipeline({
-    vertex: common.fullScreenTriangle,
-    fragment,
-    targets: { format },
-  });
+  const pipeline = root
+    .pipe(camera.inject())
+    .pipe(noise.inject())
+    .pipe(exposure.inject())
+    .createRenderPipeline({
+      vertex: common.fullScreenTriangle,
+      fragment,
+      targets: { format },
+    });
 
   return {
     draw(pass: TgpuRenderCommands) {

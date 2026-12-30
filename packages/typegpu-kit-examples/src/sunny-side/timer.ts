@@ -1,5 +1,12 @@
 /** Heights of the sun over the floor: under the horizon, at each kind of egg, and past them. */
-export const SUN = { night: -0.05, runny: 0.02, soft: 0.085, medium: 0.17, hard: 0.36, burnt: 0.62 };
+export const SUN = {
+  night: -0.05,
+  runny: 0.02,
+  soft: 0.085,
+  medium: 0.17,
+  hard: 0.36,
+  burnt: 0.62,
+};
 const MARKS = [
   { sun: SUN.night, minutes: 0, word: 'raw' },
   { sun: SUN.runny, minutes: 3, word: 'runny' },
@@ -160,10 +167,16 @@ export function createTimer() {
         /** Seconds since the shells came, or -1. */
         cracking: cracked,
         /** How far the white has run. */
-        spread: cracked < 0 ? 1 : 0.44 + 0.56 * clamp01((1 - Math.exp(-Math.max(0, landed) * 1.9)) * 1.02),
+        spread:
+          cracked < 0
+            ? 1
+            : 0.44 + 0.56 * clamp01((1 - Math.exp(-Math.max(0, landed) * 1.9)) * 1.02),
         gone: cracked >= 0 && landed < 0,
         whole: spent ? 0 : broken === undefined ? 1 : 1 - smooth(0.15, BREAK.run, broken),
-        wound: broken === undefined ? 0 : smooth(0, 0.25, broken) * (1 - smooth(BREAK.run * 0.75, BREAK.run, broken)),
+        wound:
+          broken === undefined
+            ? 0
+            : smooth(0, 0.25, broken) * (1 - smooth(BREAK.run * 0.75, BREAK.run, broken)),
         /** Heat of what ran out. */
         heat: spent ? 0.25 : broken === undefined ? 0 : 1 - 0.75 * smooth(2.5, BREAK.dies, broken),
         venus: smooth(0.42, 0.58, sun),

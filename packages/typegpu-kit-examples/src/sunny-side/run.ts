@@ -28,10 +28,9 @@ export type Bed = (cell: d.v2i) => number;
  */
 export function createRun(root: TgpuRoot, shot: TgpuUniform<typeof Shot>) {
   const map = () => {
-    const texture = root.createTexture({ size: [SIZE, SIZE], format: FORMAT }).$usage(
-      'storage',
-      'sampled',
-    );
+    const texture = root
+      .createTexture({ size: [SIZE, SIZE], format: FORMAT })
+      .$usage('storage', 'sampled');
     return {
       texture,
       read: texture.createView(d.texture2d(d.f32)),

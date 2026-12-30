@@ -1,6 +1,5 @@
 import type { d } from 'typegpu';
-import type { Shot } from './shot.ts';
-import { EGG, YOLK } from './shot.ts';
+import { EGG, type Shot, YOLK } from './shot.ts';
 import { type Moment, SUN } from './timer.ts';
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
@@ -82,11 +81,16 @@ export function posing(
     crisp: crispness * cooked * moment.spread + venus * 1.1,
     film: mix(0.022, -0.08, smooth(-0.03, 0.06, rise)) * whole - (1 - whole) * 0.1,
     // It burns off as the day warms
-    haze: haze * (mix(1.2, 0.4, smooth(0.08, 0.34, sun)) + venus * 3),
+    haze: haze * (mix(1.2, 0.4, smooth(0.08, 0.34, sun)) + venus * 1.5),
     whole: moment.gone ? 0 : whole,
     ...lift(moment.lifting),
     shells: shells
-      ? [0, 0.5 + 0.9 * (1 - smooth(0, 0.3, cracking)) + 1.4 * smooth(1, 1.8, cracking), 0, smooth(OPENS, 1, cracking)]
+      ? [
+          0,
+          0.5 + 0.9 * (1 - smooth(0, 0.3, cracking)) + 1.4 * smooth(1, 1.8, cracking),
+          0,
+          smooth(OPENS, 1, cracking),
+        ]
       : [0, AWAY, 0, 0],
     drop: cracking >= OPENS && cracking < LANDS + 0.1 ? [mix(0.5, 0.04, falls), 0.085] : [AWAY, 0],
     wound: moment.wound,

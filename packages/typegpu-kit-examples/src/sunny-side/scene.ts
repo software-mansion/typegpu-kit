@@ -182,7 +182,11 @@ export async function createScene(
       audio.update(dt, Math.min(1, Math.max(0, moment.sun / 0.4)), values.sound);
 
       const lens = filming(moment, surface.width / surface.height);
-      Object.assign(view.goal, { pitch: lens.pitch, distance: lens.distance * zoom, fov: lens.fov });
+      Object.assign(view.goal, {
+        pitch: lens.pitch,
+        distance: lens.distance * zoom,
+        fov: lens.fov,
+      });
       if (!placed) view.jump();
       placed = true;
       view.update(dt);

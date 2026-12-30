@@ -9,28 +9,33 @@ const COUNT = 110;
 const LIFE = 0.75;
 const PULL = 2.6;
 
+const flight = (index: number, life: number, turn: number) => {
+  'use gpu';
+  randf.seed2(d.vec2f(index, turn));
+  const angle = randf.sample() * 2 * Math.PI;
+  const out = d.vec2f(std.cos(angle), std.sin(angle));
+  const from = d.vec2f(0.03, 0.2) + out * (0.68 + randf.sample() * 0.16);
+  const lean = out * (randf.sample() * 0.4 - 0.08);
+  const up = 0.35 + randf.sample() ** 3 * 0.95;
+  const t = life * LIFE;
+  const place = from + lean * t;
+  return d.vec3f(place.x, 0.02 + up * t - PULL * 0.5 * t * t, place.y);
+};
+
 /**
  * Oil that spits out from under the crust, each droplet on an arc that its number and the time
  * decide, drawn as a streak from where it was a moment ago.
  */
 export function createSparks(
   root: TgpuRoot,
-  options: { camera: cameras.View; format: GPUTextureFormat; shot: TgpuUniform<typeof Shot>; air: Atmosphere },
+  options: {
+    camera: cameras.View;
+    format: GPUTextureFormat;
+    shot: TgpuUniform<typeof Shot>;
+    air: Atmosphere;
+  },
 ) {
   const { camera, format, shot, air } = options;
-
-  const flight = (index: number, life: number, turn: number) => {
-    'use gpu';
-    randf.seed2(d.vec2f(index, turn));
-    const angle = randf.sample() * 2 * Math.PI;
-    const out = d.vec2f(std.cos(angle), std.sin(angle));
-    const from = d.vec2f(0.03, 0.2) + out * (0.68 + randf.sample() * 0.16);
-    const lean = out * (randf.sample() * 0.4 - 0.08);
-    const up = 0.35 + randf.sample() ** 3 * 0.95;
-    const t = life * LIFE;
-    const place = from + lean * t;
-    return d.vec3f(place.x, 0.02 + up * t - PULL * 0.5 * t * t, place.y);
-  };
 
   const vertex = tgpu.vertexFn({
     in: { corner: d.builtin.vertexIndex, index: d.builtin.instanceIndex },
@@ -66,13 +71,14 @@ export function createSparks(
     };
   });
 
-  const fragment = tgpu.fragmentFn({ in: { at: d.vec2f, light: d.vec3f }, out: d.vec4f })(
-    ({ at, light }) => {
-      'use gpu';
-      const edge = std.saturate(1 - at.x * at.x) * std.saturate(1 - at.y ** 4);
-      return d.vec4f(light * (edge * edge * edge), 0);
-    },
-  );
+  const fragment = tgpu.fragmentFn({ in: { at: d.vec2f, light: d.vec3f }, out: d.vec4f })(({
+    at,
+    light,
+  }) => {
+    'use gpu';
+    const edge = std.saturate(1 - at.x * at.x) * std.saturate(1 - at.y ** 4);
+    return d.vec4f(light * (edge * edge * edge), 0);
+  });
 
   const add = { operation: 'add', srcFactor: 'one', dstFactor: 'one' } as const;
   const pipeline = root.pipe(camera.inject()).createRenderPipeline({
