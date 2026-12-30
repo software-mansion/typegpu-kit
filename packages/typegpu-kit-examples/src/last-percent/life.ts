@@ -7,9 +7,7 @@ import { clamp, smooth } from './day.ts';
 export const hillAt = (x: number, z: number) => {
   'use gpu';
   const back = std.max(-z - 9.5, 0);
-  return (
-    0.2 * std.sin(x * 0.42 + 0.6) + 0.07 * std.sin(z * 0.7 + x * 0.3) - 0.03 * back * back
-  );
+  return 0.2 * std.sin(x * 0.42 + 0.6) + 0.07 * std.sin(z * 0.7 + x * 0.3) - 0.03 * back * back;
 };
 
 /** The house, its door and the tree with the swing, in metres from the eye. */
@@ -17,6 +15,8 @@ export const HOUSE = [3.0, -8.5] as const;
 export const DOOR = [3.7, -7.25] as const;
 export const TREE = [-1.35, -7.9] as const;
 export const SWING = { x: -2.65, z: -7.55, height: 3.15, rope: 2.35 } as const;
+/** Half the way between the swing's ropes, across and in depth. */
+export const APART = [0.2, 0.16] as const;
 const MEADOW = [0.6, -7.1] as const;
 const LOOKOUT = [0.25, -7.2] as const;
 const JUMP = [0.7, -6.9] as const;
@@ -74,9 +74,13 @@ export function createLife() {
       else if (charge > 72) doing = 'kite';
       else if (charge < 5.4) doing = 'home';
       else if (charge < 13) doing = 'watch';
-      const to = { kite: MEADOW, swing: [SWING.x, SWING.z], watch: LOOKOUT, home: DOOR, cheer: JUMP }[
-        doing
-      ] as readonly [number, number];
+      const to = {
+        kite: MEADOW,
+        swing: [SWING.x, SWING.z],
+        watch: LOOKOUT,
+        home: DOOR,
+        cheer: JUMP,
+      }[doing] as readonly [number, number];
 
       const away = Math.hypot(to[0] - x, to[1] - z);
       const falling = charge < last - 0.02 ? 1 : 0;
@@ -110,17 +114,18 @@ export function createLife() {
             SWING.x + down[0] * along - down[1] * across,
             top + down[1] * along + down[0] * across,
           ] as const;
-        const kick = Math.cos(now * 2.05) * 0.5;
-        const seat = at(SWING.rope - 0.17, 0);
-        const chest = at(SWING.rope - 0.52, 0.03 + kick * 0.1);
-        const head = at(SWING.rope - 0.87, 0.04 + kick * 0.2);
-        const grip = at(SWING.rope - 0.72, 0);
-        const feet = at(SWING.rope + 0.18, -0.42 - kick * 0.34);
+        // Leaning back with the legs out on the way forward, tucked in on the way back
+        const kick = Math.cos(now * 2.05) * -0.5;
+        const seat = at(SWING.rope - 0.2, 0.02);
+        const chest = at(SWING.rope - 0.52, 0.12 + kick * 0.16);
+        const head = at(SWING.rope - 0.84, 0.13 + kick * 0.28);
+        const grip = at(SWING.rope - 0.78, 0);
+        const feet = at(SWING.rope - 0.02 - kick * 0.16, -0.5 - kick * 0.16);
         put(HIP, seat[0], seat[1], z);
         put(CHEST, chest[0], chest[1], z);
         put(HEAD, head[0], head[1], z);
-        put(LEFT, grip[0], grip[1], z - 0.2);
-        put(RIGHT, grip[0], grip[1], z + 0.2);
+        put(LEFT, grip[0] - APART[0], grip[1], z - APART[1]);
+        put(RIGHT, grip[0] + APART[0], grip[1], z + APART[1]);
         put(LEFT_FOOT, feet[0], feet[1], z - 0.08);
         put(RIGHT_FOOT, feet[0] + 0.05, feet[1] - 0.05, z + 0.08);
         return;
@@ -153,4 +158,3 @@ export function createLife() {
     },
   };
 }
-

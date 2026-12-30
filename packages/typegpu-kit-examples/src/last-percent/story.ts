@@ -13,22 +13,24 @@ const PULL = 0.75;
 const LOOSE = 0.42;
 /** Per cent a second by charge, so noon passes quickly and dusk takes its time. */
 const DRAIN = [
-  [0, 0.9],
-  [2, 1.1],
-  [6, 2],
-  [12, 3.2],
-  [21, 4.2],
-  [29, 8],
-  [50, 15],
-  [100, 28],
+  [0, 1.1],
+  [2, 1.4],
+  [6, 2.8],
+  [12, 4.4],
+  [21, 5],
+  [33, 10],
+  [50, 19],
+  [100, 36],
 ] as const;
 /** Seconds at 1% before the plug comes, of the plug's way in, at 100%, and after a touch. */
-const BREATH = 2.6;
-const APPROACH = 1.15;
-const NOON = 1.6;
+const BREATH = 2.3;
+const APPROACH = 1.05;
+const NOON = 1.3;
 const PATIENCE = 3.5;
+/** Steps a second of the springs, which a slow frame divides into. */
+const RATE = 240;
 /** Seconds from empty to full. */
-const DAWN = 2.9;
+const DAWN = 2.7;
 
 function drainAt(charge: number): number {
   for (let i = 1; i < DRAIN.length; i++) {
@@ -45,7 +47,7 @@ export type Story = ReturnType<typeof createStory>;
 export function createStory(say: (cue: Cue) => void) {
   const plug = [...REST] as [number, number, number];
   const speed = [0, 0, 0];
-  let charge = 62;
+  let charge = 42;
   let plugged = false;
   let held: 'sun' | 'plug' | undefined;
   /** Where the hand holds the plug, on the battery's plane. */
@@ -57,8 +59,9 @@ export function createStory(say: (cue: Cue) => void) {
   let full = 0;
   /** Seconds into the plug's own way in, or -1. */
   let coming = -1;
-  /** Seconds since the plug went in, and how far charging had come then. */
+  /** Seconds since the plug went in, and of charging `from` a charge. */
   let since = 100;
+  let climb = 0;
   let from = 1;
   /** The battery's shove to the side, on a spring. */
   let shove = 0;
@@ -67,6 +70,7 @@ export function createStory(say: (cue: Cue) => void) {
   const connect = () => {
     plugged = true;
     since = 0;
+    climb = 0;
     full = 0;
     from = charge;
     coming = -1;
@@ -84,9 +88,12 @@ export function createStory(say: (cue: Cue) => void) {
 
   const spring = (to: readonly number[], stiffness: number, dt: number) => {
     const damping = 2 * Math.sqrt(stiffness) * 0.82;
-    for (let i = 0; i < 3; i++) {
-      speed[i]! += ((to[i]! - plug[i]!) * stiffness - speed[i]! * damping) * dt;
-      plug[i]! += speed[i]! * dt;
+    const steps = Math.ceil(dt * RATE);
+    for (let k = 0; k < steps; k++) {
+      for (let i = 0; i < 3; i++) {
+        speed[i]! += (((to[i]! - plug[i]!) * stiffness - speed[i]! * damping) * dt) / steps;
+        plug[i]! += (speed[i]! * dt) / steps;
+      }
     }
   };
 
@@ -135,6 +142,8 @@ export function createStory(say: (cue: Cue) => void) {
       hand[1] = y;
     },
     drop() {
+      // Charging goes on from where the sun was let go
+      if (held === 'sun') [from, climb] = [charge, 0];
       homing = held === 'plug' && !plugged && plug[0] - HOME[0] < PULL && plug[1] > HOME[1] - PULL;
       held = undefined;
       quiet = 0;
@@ -147,7 +156,8 @@ export function createStory(say: (cue: Cue) => void) {
 
       if (held !== 'sun') {
         if (plugged) {
-          const t = smooth(0.12, DAWN, since);
+          climb += dt;
+          const t = smooth(0.12, DAWN, climb);
           charge = Math.max(charge, from + (100 - from) * t);
         } else charge = Math.max(1, charge - drainAt(charge) * dt);
       }
@@ -193,8 +203,11 @@ export function createStory(say: (cue: Cue) => void) {
         if (empty > BREATH && quiet > PATIENCE) coming = 0;
       }
 
-      shoving += (-shove * 420 - shoving * 17) * step;
-      shove += shoving * step;
+      const steps = Math.ceil(step * RATE);
+      for (let k = 0; k < steps; k++) {
+        shoving += ((-shove * 420 - shoving * 17) * step) / steps;
+        shove += (shoving * step) / steps;
+      }
     },
   };
 }

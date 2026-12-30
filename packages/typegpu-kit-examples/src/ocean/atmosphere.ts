@@ -336,6 +336,13 @@ export function createAtmosphere(root: TgpuRoot) {
     return color * fog + horizon * ((1 - fog) * opacity);
   };
 
+  const bakeSun = (pass: TgpuComputePass) => {
+    skyViewPipeline
+      .with(pass)
+      .dispatchWorkgroups(Math.ceil(SKY_VIEW_SIZE.x / TILE), Math.ceil(SKY_VIEW_SIZE.y / TILE));
+    lightingPipeline.with(pass).dispatchWorkgroups(1);
+  };
+
   return {
     skyRadiance,
     /** A unit vector towards the sun. */
@@ -375,6 +382,8 @@ export function createAtmosphere(root: TgpuRoot) {
         eyeRadius: GROUND_RADIUS + Math.max(eyeHeight, 0.5) / 1000,
       });
     },
+    /** Records what a moved sun changes, after a `bake` from the same height. */
+    bakeSun,
     /** Records the four bakes; record them again after `place`. */
     bake(pass: TgpuComputePass) {
       transmittancePipeline
@@ -383,10 +392,7 @@ export function createAtmosphere(root: TgpuRoot) {
       multiScatterPipeline
         .with(pass)
         .dispatchWorkgroups(MULTI_SCATTER_SIZE / TILE, MULTI_SCATTER_SIZE / TILE);
-      skyViewPipeline
-        .with(pass)
-        .dispatchWorkgroups(Math.ceil(SKY_VIEW_SIZE.x / TILE), Math.ceil(SKY_VIEW_SIZE.y / TILE));
-      lightingPipeline.with(pass).dispatchWorkgroups(1);
+      bakeSun(pass);
     },
   };
 }

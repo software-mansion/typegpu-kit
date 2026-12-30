@@ -89,15 +89,3 @@ export function sunOf(charge: number): readonly [number, number, number] {
     -Math.cos(azimuth) * Math.cos(elevation),
   ];
 }
-
-/** Optical depth of the air straight up, by Rayleigh and Mie scattering and ozone. */
-const DEPTH = [0.075, 0.155, 0.286] as const;
-
-/** The sun's light through the air, per channel, fading as its disc goes under the horizon. */
-export function sunlightOf(elevation: number): readonly number[] {
-  const degrees = Math.max((elevation * 180) / Math.PI, 0);
-  // Kasten and Young's air mass
-  const mass = 1 / (Math.sin((degrees * Math.PI) / 180) + 0.50572 * (degrees + 6.07995) ** -1.6364);
-  const shown = smooth(-0.055, 0.02, elevation);
-  return DEPTH.map((depth) => Math.exp(-depth * mass) * shown);
-}
