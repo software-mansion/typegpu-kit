@@ -17,6 +17,7 @@ import { Board, TALL, WIDE } from './board.ts';
 import { createBones } from './bones.ts';
 import { createCapMeshes, createCaps } from './caps.ts';
 import { createCells } from './cells.ts';
+import { createGaze } from './gaze.ts';
 import { createKeys } from './keys.ts';
 import { createLegends } from './legends.ts';
 import { createMatching } from './matching.ts';
@@ -69,7 +70,7 @@ export async function createScene(root: Scope, surface: Surface) {
   const legends = createLegends(root);
   const picture = createPicture(root, board, bones);
   const matching = createMatching({ board, palette, picture, legends });
-  const touch = createTouch(root, { board, cells });
+  const touch = createTouch(root, { board, cells, picture });
   const meshes = createCapMeshes(root);
   const keys = createKeys(root, {
     board,
@@ -114,6 +115,7 @@ export async function createScene(root: Scope, surface: Surface) {
   await root.compile();
 
   const audio = root.add(createAudio());
+  const gaze = createGaze(view);
   const show = createShow(bones, {
     onKey(loud) {
       if (values.sound) audio.key(loud);
@@ -128,6 +130,8 @@ export async function createScene(root: Scope, surface: Surface) {
   };
   /** Seconds that a tap still holds its key down. */
   let tapped = 0;
+  /** Where on the surface a finger draws. */
+  let finger: readonly [number, number] | undefined;
   const pointing: Pointing = {
     move(x, y) {
       if (tapped <= 0) touch.move(x, y, false);
@@ -141,9 +145,11 @@ export async function createScene(root: Scope, surface: Surface) {
     },
     drag(x, y, start) {
       tapped = 0;
+      finger = [x, y];
       feel(x, y, start);
     },
     end() {
+      finger = undefined;
       touch.lift();
     },
   };
@@ -176,19 +182,13 @@ export async function createScene(root: Scope, surface: Surface) {
       const aspect = surface.width / surface.height;
       show.update(dt, aspect, values.act);
       close = now.close;
-      Object.assign(view.goal, {
-        yaw: now.yaw,
-        pitch: now.pitch,
-        distance: now.distance,
-        target: now.target,
-      });
-      view.jump();
+      gaze.follow(now.stand, finger, 1 - close, dt);
 
       const size = aspect >= 1 ? WIDE : TALL;
       board.write({
         origin: [
-          Math.floor(now.target[0] - size[0] / 2),
-          Math.floor(now.target[2] - size[1] * AHEAD),
+          Math.floor(now.stand.target[0] - size[0] / 2),
+          Math.floor(now.stand.target[2] - size[1] * AHEAD),
         ],
         size,
         home: now.home,
@@ -214,22 +214,28 @@ export async function createScene(root: Scope, surface: Surface) {
       shown = size;
 
       const compute = frame.encoder.beginComputePass();
-      if (!baked) legends.bake(compute);
-      baked = true;
+      if (!baked) {
+        legends.bake(compute);
+        frame.onSettle((outcome) => {
+          baked ||= outcome === 'submitted';
+        });
+      }
       picture.paint(compute, size);
       touch.record(compute, view);
       keys.step(compute);
       compute.end();
-      keys.moved.capture(frame);
-      const strokes = keys.moved.take();
-      if (strokes && values.sound) audio.crowd(strokes.strokes + strokes.typed * 9, dt);
+      if (values.sound) {
+        keys.moved.capture(frame);
+        const strokes = keys.moved.take();
+        if (strokes) audio.crowd(strokes.strokes + strokes.typed * 9, dt);
+      }
       if (tapped > 0) {
         tapped -= dt;
         if (tapped <= 0) touch.lift();
       }
 
       if (blur.enabled) {
-        blur.settings.patch({ focus: now.distance * 0.985, aperture: APERTURE * close });
+        blur.settings.patch({ focus: now.stand.distance * 0.985, aperture: APERTURE * close });
         prepass.record(frame);
       }
       scene.record(frame);

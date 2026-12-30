@@ -5,7 +5,6 @@ import { Matter } from './palette.ts';
 const SIZE = 9.6;
 /** Strides a second. */
 const PACE = 1.3;
-/** Where the eye sits, in the horse's units, at rest. */
 /** The head's own axes: its poll, then along the face and out of the forehead. */
 const HEAD = { poll: [1.92, 1.2], slope: -0.66 } as const;
 const [ALONG, DROP] = [Math.cos(HEAD.slope), Math.sin(HEAD.slope)];
@@ -25,9 +24,9 @@ interface Leg {
   readonly far: boolean;
 }
 const LEGS: readonly Leg[] = [
-  { hip: [-1.12, -0.12, -0.32], phase: 0.14, hind: true, far: true },
+  { hip: [-1.02, -0.12, -0.32], phase: 0.19, hind: true, far: true },
   { hip: [1.02, -0.22, -0.3], phase: 0.68, hind: false, far: true },
-  { hip: [-1.2, -0.1, 0.3], phase: 0, hind: true, far: false },
+  { hip: [-1.1, -0.1, 0.3], phase: 0, hind: true, far: false },
   { hip: [0.92, -0.24, 0.3], phase: 0.53, hind: false, far: false },
 ];
 /** The share of a stride at which a leg stands straight down. */
@@ -46,8 +45,11 @@ const step = (p: V3, angle: number, length: number): V3 => [
 export type Strike = (x: number, y: number) => void;
 
 /** Poses a horse at full gallop, `lift` keys out of the board, and calls `strike` for each hoof. */
+/** The stride at the start, which has the horse stretched out when the camera has risen. */
+const START = 0.44;
+
 export function createHorse(bones: Bones, strike: Strike) {
-  let stride = 0.08;
+  let stride = START;
 
   const limb = (
     a: V3,
@@ -61,6 +63,11 @@ export function createHorse(bones: Bones, strike: Strike) {
   ) => bones.add(at(a, lift), r0 * SIZE, at(b, lift), r1 * SIZE, matter, melt * SIZE, tone);
 
   return {
+    /** Begins again at the stride that the clip begins with. */
+    restart() {
+      stride = START;
+    },
+
     pose(dt: number, lift: number) {
       const before = stride;
       stride += dt * PACE;
@@ -96,7 +103,7 @@ export function createHorse(bones: Bones, strike: Strike) {
         if (Math.floor(last) !== Math.floor(t - DOWN)) strike(hoof[0] * SIZE, hoof[1] * SIZE);
       }
 
-      limb(rock([-1.18, 0.1, 0]), 0.5, rock([-0.45, 0.06, 0]), 0.4, body, 0.24, 0, lift);
+      limb(rock([-1.06, 0.1, 0]), 0.52, rock([-0.45, 0.06, 0]), 0.4, body, 0.24, 0, lift);
       limb(rock([-0.45, 0.06, 0]), 0.4, rock([0.92, 0.02, 0]), 0.52, body, 0.24, 0, lift);
 
       // The neck stretches against the body's rocking
@@ -106,7 +113,7 @@ export function createHorse(bones: Bones, strike: Strike) {
         const [dx, dy] = [x - 1.1, y - 0.3];
         return rock([1.1 + dx * nc - dy * ns, 0.3 + dx * ns + dy * nc, z]);
       };
-      limb(reach([1.08, 0.24, 0]), 0.42, reach([1.88, 1.12, 0.04]), 0.25, body, 0.2, 0, lift);
+      limb(reach([1.08, 0.24, 0]), 0.47, reach([1.88, 1.12, 0.04]), 0.28, body, 0.2, 0, lift);
       const skull = (a: V3, r0: number, b: V3, r1: number, melt: number, tone = 0) =>
         limb(reach(a), r0, reach(b), r1, body, melt, tone, lift);
       const ear = face(-0.1, 0.24, 0);
@@ -137,7 +144,7 @@ export function createHorse(bones: Bones, strike: Strike) {
       }
 
       const eye = reach(EYE);
-      limb(eye, 0.1, eye, 0.1, dark, 0, 0, lift);
+      limb(eye, 0.12, eye, 0.12, dark, 0, 0, lift);
       const nostril = reach(face(1.12, 0.02, 0.24));
       limb(nostril, 0.06, nostril, 0.06, dark, 0, 0, lift);
     },

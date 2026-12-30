@@ -10,7 +10,7 @@ import { CASE, type Studio } from './studio.ts';
 
 const SIZE = 1200;
 /** How much of the sweep's colour the plate under the open board has. */
-const PLATE = 0.42;
+const PLATE = 0.24;
 const FloorVertex = d.struct({ position: d.vec4f, at: d.vec3f });
 
 /** The case's cross-section: how far out of the keys, how high, and its normal out and up. */

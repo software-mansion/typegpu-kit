@@ -3,8 +3,9 @@
 
 import { cameras } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot, type TgpuUniform } from 'typegpu';
-import { Board, CAP, cellAt } from './board.ts';
+import { Board, CAP, cellAt, TEXELS } from './board.ts';
 import type { Cells } from './cells.ts';
+import type { Picture } from './picture.ts';
 
 const Pointer = d.struct({
   origin: d.vec3f,
@@ -21,6 +22,8 @@ export const Stroke = d.struct({
   last: d.vec2f,
   here: d.vec2f,
   state: d.u32,
+  /** What lies under it. */
+  matter: d.u32,
   /** Where strokes began, how long ago in seconds, and whether they still count. */
   began: d.vec2f,
   age: d.f32,
@@ -37,15 +40,17 @@ export function createTouch(
   options: {
     readonly board: TgpuUniform<typeof Board>;
     readonly cells: Cells;
+    readonly picture: Picture;
   },
 ) {
-  const { board, cells } = options;
+  const { board, cells, picture } = options;
   const { heights, slotOf } = cells;
   const pointer = root.createUniform(Pointer);
   const stroke = root.createMutable(Stroke, {
     last: d.vec2f(),
     here: d.vec2f(),
     state: 0,
+    matter: 0,
     began: d.vec2f(),
     age: 100,
   });
@@ -80,6 +85,8 @@ export function createTouch(
       stroke.$.last = d.vec2f(before.here);
     }
     stroke.$.here = d.vec2f(at);
+    const texel = std.max(d.vec2i((at - d.vec2f(board.$.origin)) * TEXELS), d.vec2i());
+    stroke.$.matter = d.u32(std.textureLoad(picture.view.$, texel, 0).x + 0.5);
   });
   const finding = root.createComputePipeline({ compute: find });
 

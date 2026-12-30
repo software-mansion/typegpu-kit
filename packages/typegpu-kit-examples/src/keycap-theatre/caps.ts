@@ -152,12 +152,10 @@ export function createCaps(options: {
         let x = corner.position.x + centre;
         if (corner.position.x > 0) x = corner.position.x + key.right - 0.5;
         if (corner.position.x < 0) x = corner.position.x + key.left + 0.5;
+        let z = d.f32(corner.position.z);
+        if (z > 0) z += key.deeper;
         const lean = (x - centre) * key.tilt.x + corner.position.z * key.tilt.y;
-        const at = d.vec3f(
-          middle.x + x,
-          key.height + corner.position.y + lean,
-          middle.y + corner.position.z,
-        );
+        const at = d.vec3f(middle.x + x, key.height + corner.position.y + lean, middle.y + z);
         const normal = d.vec3f(
           corner.normal.x - key.tilt.x * corner.normal.y,
           corner.normal.y,
@@ -167,7 +165,7 @@ export function createCaps(options: {
           position: cameras.toClip(at),
           at,
           normal,
-          local: d.vec2f(x - centre, corner.position.z),
+          local: d.vec2f(x - centre, z - key.deeper * 0.5) / (1 + key.deeper),
           rise: corner.position.y,
           top: corner.top,
           cap: key.cap,

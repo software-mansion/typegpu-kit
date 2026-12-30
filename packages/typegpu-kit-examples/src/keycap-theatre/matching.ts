@@ -182,7 +182,15 @@ export function createMatching(options: {
     return best;
   };
 
-  return { read, nearestTo };
+  /** How high the picture stands at a point of the board. */
+  const heightAt = (at: d.v2f) => {
+    'use gpu';
+    const last = board.$.size * TEXELS + d.vec2i(TEXELS - 1, -1);
+    const texel = d.vec2i((at - d.vec2f(board.$.origin)) * TEXELS);
+    return std.textureLoad(picture.view.$, std.clamp(texel, d.vec2i(), last), 0).z;
+  };
+
+  return { read, heightAt, nearestTo };
 }
 
 export type Matching = ReturnType<typeof createMatching>;

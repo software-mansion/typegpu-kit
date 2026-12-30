@@ -15,6 +15,8 @@ export const Key = d.struct({
   /** The cap's edges from the middle of its cell. */
   left: d.f32,
   right: d.f32,
+  /** How much farther than one key it reaches towards the viewer. */
+  deeper: d.f32,
   legend: d.u32,
   before: d.u32,
   /** How far the legend has changed from the one before, from 0 to 1. */
@@ -24,7 +26,8 @@ export const Key = d.struct({
   bold: d.f32,
   /** Which of its matter's caps it wears, and of which matter. */
   worn: d.u32,
-  /** Seconds a key typed by hand stays down. */
+  /** The legend that a finger typed here, and seconds it still stays. */
+  glyph: d.u32,
   typed: d.f32,
   /** How deep a finger has pushed the picture in here, from 0 to 1. */
   dent: d.f32,

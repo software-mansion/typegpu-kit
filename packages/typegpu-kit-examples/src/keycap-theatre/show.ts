@@ -13,24 +13,24 @@ export type Act = (typeof ACTS)[number];
 
 /** When things happen, in seconds from the start of the loop. */
 const AT = {
-  press: 0.35,
-  open: 0.5,
-  near: 1.9,
-  rise: 2.9,
-  wide: 4.7,
-  sea: 6.7,
-  hand: 7.9,
-  drowned: 8.1,
-  flooded: 9,
-  risen: 9.3,
-  point: 10.1,
-  tap: 11.2,
-  home: 11.45,
-  rest: 13.4,
-  end: 13.65,
+  press: 0.3,
+  open: 0.42,
+  near: 1.15,
+  rise: 1.15,
+  wide: 2.5,
+  sea: 5.1,
+  hand: 6.75,
+  drowned: 6.85,
+  flooded: 7.9,
+  risen: 8.1,
+  point: 8.9,
+  tap: 10,
+  home: 10.4,
+  rest: 12.3,
+  end: 12.5,
 };
 /** Where each act waits while it is chosen, or while someone plays with it. */
-const HOLD: Record<Exclude<Act, 'all'>, number> = { keyboard: 0.2, horse: 6.6, hand: 10.5 };
+const HOLD: Record<Exclude<Act, 'all'>, number> = { keyboard: 0.2, horse: 5, hand: 9.3 };
 /** Seconds after a touch that the act stays. */
 const PATIENCE = 2.5;
 
@@ -38,8 +38,8 @@ const PATIENCE = 2.5;
 const DRIFT = 3.2;
 const RUN = 30;
 /** How short of Enter the fingertip waits, and how much nearer it comes to press it. */
-const SHORT = 3;
-const TOUCH = 1.3;
+const SHORT = 3.7;
+const TOUCH = 1.9;
 const SUNK = -17;
 /** How far the open board reaches, in keys. */
 const REACH = 210;
@@ -50,7 +50,7 @@ const SHORE = { away: 78, ashore: -110 };
 export const LENS = 0.5;
 const PRODUCT = { width: 19.6, least: 17.6, tall: 22, pitch: 0.7, yaw: -0.36 };
 /** Low over the horse's mane, and down at the hand's fingertip. */
-const NEAR = { width: 31, least: 25, pitch: 0.66, yaw: -0.1 };
+const NEAR = { width: 36, least: 27, pitch: 0.66, yaw: -0.1 };
 const REACHING = { closer: 0.66, pitch: 0.82 };
 const THEATRE = { width: 74, least: 60, tall: 92, most: 104, pitch: 0.93, steep: 1.1, yaw: 0.05 };
 
@@ -131,10 +131,13 @@ export function createShow(bones: Bones, options: { readonly onKey: (loud: numbe
     drowns: 1,
     run: 0,
     time: 0,
-    yaw: PRODUCT.yaw,
-    pitch: PRODUCT.pitch,
-    distance: 30,
-    target: [0, 0, 0] as [number, number, number],
+    /** Where the camera stands. */
+    stand: {
+      yaw: PRODUCT.yaw,
+      pitch: PRODUCT.pitch,
+      distance: 30,
+      target: [0, 0, 0] as [number, number, number],
+    },
     /** 1 on the ordinary keyboard, 0 on the open board, for the lens. */
     close: 1,
     stage,
@@ -142,6 +145,7 @@ export function createShow(bones: Bones, options: { readonly onKey: (loud: numbe
     source,
     ripples,
   };
+  const { stand } = now;
 
   return {
     now,
@@ -164,48 +168,47 @@ export function createShow(bones: Bones, options: { readonly onKey: (loud: numbe
         t -= AT.end;
         time = t;
         run = 0;
+        horse.restart();
         setStage();
       }
       const passed = (at: number) => from < at && t >= at;
 
       for (const each of ripples) if (each.age >= 0) each.age += dt;
 
-      // Enter goes down, and the board opens from it
       now.pressing =
         ease(t, AT.press - 0.12, AT.press) * (1 - ease(t, AT.open, AT.open + 0.12)) +
-        ease(t, AT.tap - 0.08, AT.tap) * (1 - ease(t, AT.tap + 0.25, AT.tap + 0.45));
+        ease(t, AT.tap - 0.08, AT.tap) * (1 - ease(t, AT.tap + 0.35, AT.tap + 0.55));
       if (passed(AT.press) || passed(AT.tap)) options.onKey(1);
       if (passed(AT.open)) ripple(...enter(), 0.9);
-      if (passed(AT.tap)) ripple(...enter(), 1.5);
+      if (passed(AT.tap + 0.12)) ripple(...enter(), 1.5);
 
       const out = t - AT.open;
-      const closing = clamp((t - AT.tap - 0.25) / 1.9);
+      const closing = clamp((t - AT.tap - 0.4) / 1.75);
       if (out <= 0) now.reach = -1;
       else if (closing > 0) now.reach = mix(96, -1, 1 - (1 - closing) ** 2.2);
       else now.reach = Math.min(out * 9 + out * out * 24, REACH);
       now.enter = ease(t, AT.point - 0.5, AT.point + 0.1);
       now.casing = clamp(1 - (now.reach - 5) / 8) + ease(t, AT.rest - 0.75, AT.rest - 0.2);
 
-      // The board drifts past the horse, and the ground races
       const pace = ease(t, AT.near, AT.wide) * (1 - ease(t, AT.sea + 0.3, AT.flooded));
       stage[0] += DRIFT * pace * dt;
       run += RUN * dt;
       now.run = run;
       now.time = time;
 
-      const flood = ease(t, AT.sea, AT.flooded + 0.2);
+      const flood = clamp((t - AT.sea) / (AT.flooded - AT.sea)) ** 1.15;
       now.shore = mix(SHORE.away, SHORE.ashore, flood);
       now.breaker = Math.sin(clamp((t - AT.sea) / (AT.flooded - AT.sea)) * Math.PI) ** 0.6;
 
       now.drowns = t < AT.drowned ? 1 : 0;
       bones.clear();
       if (t < AT.drowned) {
-        galloping = out > 0.9 && t < AT.sea + 0.9;
+        galloping = out > 0.9 && t < AT.sea + 1.2;
         horse.pose(dt, 0);
       } else {
         if (passed(AT.drowned)) setHome();
         const lift =
-          SUNK * (1 - ease(t, AT.hand, AT.risen)) + SUNK * ease(t, AT.tap + 0.4, AT.tap + 1.05);
+          SUNK * (1 - ease(t, AT.hand, AT.risen)) + SUNK * ease(t, AT.tap + 0.45, AT.tap + 1.1);
         const fist = ease(t, AT.risen + 0.1, AT.point);
         const curl = (finger: number) => {
           const unfolds = ease(t, AT.hand + 0.4, AT.risen + 0.1 + finger * 0.06);
@@ -235,23 +238,23 @@ export function createShow(bones: Bones, options: { readonly onKey: (loud: numbe
         Math.min(Math.max(THEATRE.tall, THEATRE.width / wide / 4), THEATRE.most / wide),
         THEATRE.least / wide,
       );
-      now.distance =
+      stand.distance =
         near * (middle / near) ** low * (far / middle) ** high * REACHING.closer ** lean;
       // A tall picture looks down more steeply, or it would see past the keys there are
       const over = mix(THEATRE.steep, THEATRE.pitch, clamp(aspect * 2 - 0.9));
       const sway = Math.sin(((t - AT.wide) / (AT.home - AT.wide)) * Math.PI * 2) * SWAY;
-      now.pitch = mix(mix(mix(PRODUCT.pitch, NEAR.pitch, low), over, high), REACHING.pitch, lean);
-      now.yaw = mix(
+      stand.pitch = mix(mix(mix(PRODUCT.pitch, NEAR.pitch, low), over, high), REACHING.pitch, lean);
+      stand.yaw = mix(
         mix(PRODUCT.yaw + Math.sin((t / AT.end) * Math.PI * 2) * 0.03, NEAR.yaw, low),
         THEATRE.yaw + sway,
         high,
       );
       const [ex, ez] = enter();
-      const mane = t < AT.drowned ? stage[0] + EYE_AT[0] - 6 : ex;
+      const mane = t < AT.drowned ? stage[0] + EYE_AT[0] - 4 : ex;
       const maneAt = t < AT.drowned ? stage[1] - EYE_AT[1] + 3 : ez;
       const by = Math.max(lean * 0.75, ease(t, AT.home - 0.1, AT.home + 0.9));
-      now.target[0] = mix(mix(home[0] + COLUMNS / 2, mane, low), mix(stage[0], ex, by), high);
-      now.target[2] = mix(
+      stand.target[0] = mix(mix(home[0] + COLUMNS / 2, mane, low), mix(stage[0], ex, by), high);
+      stand.target[2] = mix(
         mix(home[1] + ROWS / 2 + 0.2, maneAt, low),
         mix(stage[1] + 1.5, ez, by),
         high,
