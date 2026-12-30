@@ -2,7 +2,7 @@
   "title": "Avatar busts",
   "category": "animation",
   "rarity": "epic",
-  "description": "A group chat whose eight profile pictures are marble busts, and they watch your pointer. Each head is modelled as a signed distance field, baked into a 3D texture and ray-marched live, with brows, lids and cheeks bent as it is marched. The print has two inks, dithered after runevision's Dither3D: its dots sit at fixed points of the marble, keep their size on the screen and split as a head leans closer. Hover a member and it leans out of its ring; tap it and it sulks, sneezes marble dust or puts on sunglasses.",
+  "description": "A group chat whose eight profile pictures are marble busts, and they watch your pointer. Each head is modelled as a signed distance field, baked into a 3D texture and ray-marched live, with brows, lids and cheeks bent as it is marched. The print has two inks, dithered after runevision's Dither3D: its dots sit at fixed points of the marble, keep their size on the screen and split as a head leans closer. Hover a member and it leans out of its ring; tap it and it sulks, sneezes marble dust or puts on sunglasses. Method: after Rune Skovbo Johansen's Dither3D (https://github.com/runevision/Dither3D).",
   "line": "Eight marble profile pictures that turn their heads to judge you.",
   "order": 107,
   "hint": "move to be watched \u00b7 hover to bring one out \u00b7 tap to annoy it",
