@@ -47,6 +47,7 @@ import raymarch from './raymarch/meta.json';
 import robotArm from './robot-arm/meta.json';
 import skeletons from './skeletons/meta.json';
 import slimeMould from './slime-mould/meta.json';
+import softDelete from './soft-delete/meta.json';
 import solarSystem from './solar-system/meta.json';
 import sphSculpt from './sph-sculpt/meta.json';
 import { ui as sphSculptUi } from './sph-sculpt/ui.ts';
@@ -234,6 +235,9 @@ const list: Example[] = [
     assets: () => import('./skeletons/assets.ts'),
   }),
   example('slime-mould', slimeMould, () => import('./slime-mould/scene.ts')),
+  example('soft-delete', softDelete, () => import('./soft-delete/scene.ts'), {
+    assets: () => import('./soft-delete/assets.ts'),
+  }),
   example('solar-system', solarSystem, () => import('./solar-system/scene.ts'), {
     assets: () => import('./solar-system/assets.ts'),
   }),

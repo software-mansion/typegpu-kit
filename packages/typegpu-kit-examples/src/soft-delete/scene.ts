@@ -1,0 +1,214 @@
+import {
+  bloom,
+  cameras,
+  clock,
+  finish,
+  passes,
+  readback,
+  targets,
+  text,
+  tone,
+  type Baked,
+  type Frame,
+  type Scope,
+  type Surface,
+} from '@typegpu/kit';
+import { mulberry32 } from 'math/random';
+import { d } from 'typegpu';
+import type { Settings } from '../settings.ts';
+import { createBin } from './bin.ts';
+import { Air, STEP } from './canopy.ts';
+import { createCards } from './cards.ts';
+import { createDesk } from './desk.ts';
+import { createFiles } from './files.ts';
+import { BIN } from './ground.ts';
+import { createHands } from './hands.ts';
+import { createLand } from './land.ts';
+import type { ButtonName } from './layout.ts';
+import { createNylon } from './nylon.ts';
+import { createOverlay } from './overlay.ts';
+import { createShade } from './shade.ts';
+import { createSigns } from './signs.ts';
+import { createSim } from './sim.ts';
+import { createSky } from './sky.ts';
+import { createStory } from './story.ts';
+import { createWindow } from './window.ts';
+
+const HDR = 'rgba16float';
+const FOV = 0.87;
+/** Seconds without a touch before the show goes on. */
+const PATIENCE = 9;
+
+export interface SceneOptions {
+  readonly font: Baked;
+  /** Files in all; the window shows the first 24. Default 48. */
+  readonly files?: number;
+}
+
+/** A desktop whose deleted files float down into its wallpaper on parachutes of simulated nylon. */
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
+  const screen = targets.create(root, surface, {
+    color: { format: HDR, samples: 4 },
+    depth: { format: 'depth24plus', samples: 4 },
+    hdr: { format: HDR, sampled: true },
+  });
+  const view = cameras.orbit(root, {
+    size: surface,
+    target: [0, 14, 8],
+    distance: 28,
+    yaw: 0,
+    pitch: 0.18,
+    fov: FOV,
+    near: 0.5,
+    far: 4000,
+    distanceRange: [4, 200],
+  });
+  const values = { wind: 0.4, air: 1, gravity: 1, sound: true };
+
+  const entries = createFiles(options.files ?? 48);
+  const sim = createSim(root, entries.length);
+  const { fleet } = sim;
+  const font = text.font(root, options.font);
+  const sky = createSky(root);
+  const shade = createShade(root);
+  const nylon = createNylon(root, fleet, entries.map(({ dye }) => dye));
+  const cards = createCards(root, fleet, entries);
+  const panel = createWindow(root);
+  const signs = createSigns(root, font, fleet, cards, entries);
+  const overlay = createOverlay(root, font, surface);
+  const scene = passes
+    .create(root, {
+      color: screen.color,
+      resolve: screen.hdr,
+      depth: screen.depth,
+      camera: view,
+      shared: [shade.part],
+    })
+    .pipe(sky.fill)
+    .pipe(shade.fill);
+  scene.add(
+    sky.drawing,
+    createLand(root),
+    createBin(root),
+    panel.drawing,
+    cards.drawing,
+    nylon.canopies,
+    nylon.cords,
+    ...signs.drawings,
+  );
+
+  const glow = bloom.create(root, { source: screen.hdr, settings: { threshold: 1.6 } });
+  const final = finish.create(root, {
+    format: surface.format,
+    source: screen.hdr,
+    tone: tone.aces,
+    glow,
+    settings: { vignette: 0.2, glowIntensity: 0.14, exposure: 0.8 },
+  });
+  const bodies = readback.create(root, fleet.bodies);
+  await root.compile();
+
+  const random = mulberry32.create(4);
+  const desk = createDesk(entries, fleet, cards, panel, () => mulberry32.sample(random));
+  const steps = clock.fixedStep({ step: STEP, maxSteps: 6 });
+  const air: d.Infer<typeof Air> = {
+    wind: d.vec3f(),
+    time: 0,
+    start: d.vec3f(0, 1000, 0),
+    density: 1,
+    along: d.vec3f(0, 0, -1),
+    reach: 4,
+    gust: d.vec3f(),
+    gravity: 10,
+    count: 0,
+  };
+
+  const down = { all: 0, bin: 0 };
+  let untouched = 0;
+  const push = (name: ButtonName) => {
+    down[name] = 0.16;
+    if (name === 'all') {
+      desk.chooseAll();
+    } else if (desk.discard() === 0 && desk.out > 0) {
+      desk.undo();
+    }
+  };
+  const hands = createHands(view, desk, fleet, {
+    touch() {
+      untouched = 0;
+      story.stop();
+    },
+    push,
+    pick() {},
+    drop() {},
+    blow() {},
+  });
+  const story = createStory(view, desk, hands, push);
+
+  const settings: Settings<typeof values> = {
+    values,
+    knobs: {
+      wind: { min: 0, max: 3, step: 0.05 },
+      air: { label: 'thickness of the air', min: 0.3, max: 3, step: 0.05 },
+      gravity: { min: 0.2, max: 2.5, step: 0.05 },
+      sound: {},
+    },
+  };
+  const bin = [0, 0, 0];
+
+  let first = true;
+  return {
+    settings,
+    pointing: hands.pointing,
+
+    frame(frame: Frame) {
+      const dt = Math.min(frame.dt, 0.05);
+      const aspect = surface.width / surface.height;
+      const taken = bodies.take();
+      if (taken) desk.see(taken);
+
+      untouched += dt;
+      if (!story.playing && untouched > PATIENCE) story.resume();
+      story.update(dt, aspect);
+      if (first) view.jump();
+      view.update(dt);
+
+      const { pressed } = desk;
+      for (const name of ['all', 'bin'] as const) {
+        down[name] -= dt;
+        pressed[name] += ((down[name] > 0 ? 1 : 0) - pressed[name]) * (1 - Math.exp(-dt * 30));
+      }
+      const undo = desk.out > 0 && !desk.files.some(({ choose }) => choose);
+      pressed.undo += ((undo ? 1 : 0) - pressed.undo) * (1 - Math.exp(-dt * 12));
+      pressed.welcome += ((hands.carrying ? 0.35 : 0) - pressed.welcome) * (1 - Math.exp(-dt * 8));
+      const count = desk.update(dt);
+      signs.show(desk.inside, undo);
+
+      air.time += dt;
+      air.count = count;
+      air.density = 0.9 * values.air;
+      air.gravity = 10 * values.gravity;
+      air.wind = d.vec3f(-values.wind, 0.25, -values.wind * 0.6);
+      hands.update(dt, air);
+      fleet.air.write(air);
+      nylon.show(count);
+
+      sky.bake(frame.encoder);
+      const compute = frame.encoder.beginComputePass();
+      for (let k = steps.update(dt); k > 0; k--) sim.step(compute, count);
+      sim.dress(compute, count);
+      compute.end();
+      bodies.request();
+      bodies.capture(frame);
+
+      shade.pass.record(frame);
+      scene.record(frame);
+      glow.record(frame);
+      final.record(frame, surface.view(frame));
+      view.projectAt([BIN.x, -0.4, BIN.z + BIN.foot], bin);
+      overlay.update(story.cursor, bin, 1);
+      overlay.record(frame);
+      first = false;
+    },
+  };
+}

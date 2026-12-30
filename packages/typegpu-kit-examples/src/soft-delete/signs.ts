@@ -1,0 +1,105 @@
+import { srgbToLinear } from '@typegpu/color';
+import { cameras, text, type Font } from '@typegpu/kit';
+import { d, std, type TgpuRoot } from 'typegpu';
+import type { Fleet } from './canopy.ts';
+import type { createCards } from './cards.ts';
+import type { Entry } from './files.ts';
+import { BUTTON_Y, BUTTONS, FOOT, HEAD, LEFT, TOP, WINDOW } from './layout.ts';
+
+const INK = srgbToLinear(d.vec3f(0.2, 0.2, 0.25));
+const SOFT = srgbToLinear(d.vec3f(0.5, 0.45, 0.4));
+const [TITLE, ALL, DELETE, UNDO, COUNT] = [0, 1, 2, 3, 4] as const;
+const SIGNS = 5;
+const EM = 0.47;
+
+/** The words in the window, and each file's name, which stays under it wherever it goes. */
+export function createSigns(
+  root: TgpuRoot,
+  font: Font,
+  fleet: Fleet,
+  cards: ReturnType<typeof createCards>,
+  entries: readonly Entry[],
+) {
+  const body = fleet.bodies.as('readonly');
+  const order = fleet.orders.as('readonly');
+  const { moods } = cards;
+
+  const names = text.create(root, font, {
+    capacity: entries.length,
+    length: 14,
+    label: 'file names',
+    place: (_, offset, glyph) => {
+      'use gpu';
+      const file = glyph.label;
+      const middle = (body.$[file].at[0] + body.$[file].at[1]) * 0.5;
+      const down = body.$[file].at[2] - middle;
+      const scale = order.$[file].scale;
+      const view = cameras.current.$;
+      // Under the file as the picture sees it, whichever way it swings
+      const low = std.max(-std.dot(down, view.up), 0.2);
+      const at =
+        middle +
+        view.right * (std.dot(down, view.right) * 0.5 + offset.x * scale * 1.25) +
+        view.up * (-low - scale * 0.52 + offset.y * scale * 1.25);
+      const toEye = std.normalize(view.position - at);
+      return cameras.toClip(at + toEye * 0.12);
+    },
+    shade: (fragment) => {
+      'use gpu';
+      const file = fragment.label;
+      const ink = std.saturate(fragment.distance + 0.5);
+      const parked = moods.$[file].x;
+      const landed = std.saturate(1 - body.$[file].landed * 1.5);
+      const halo = std.saturate(fragment.round * 0.5 + 1.6) * 0.42 * (1 - parked);
+      const color = std.mix(d.vec3f(1.5, 1.42, 1.3), INK, parked) * ink;
+      const alpha = std.max(ink, halo) * std.max(landed, parked) * std.step(0.05, order.$[file].scale);
+      return d.vec4f(color * alpha, alpha);
+    },
+  });
+  for (const [k, { name }] of entries.entries()) {
+    names.write(k, name.length > 14 ? `${name.slice(0, 12)}..` : name, { em: EM });
+  }
+
+  const signs = text.create(root, font, {
+    capacity: SIGNS,
+    length: 18,
+    label: 'window signs',
+    place: (position, offset) => {
+      'use gpu';
+      return cameras.toClip(position + d.vec3f(offset, 0));
+    },
+  });
+  const middle = (name: 'all' | 'bin') => WINDOW.x + (BUTTONS[name][0] + BUTTONS[name][1]) / 2;
+  const button = WINDOW.y + BUTTON_Y;
+  const z = WINDOW.z + 0.03;
+  signs.write(TITLE, 'Documents', { em: 0.78, align: 'left', tracking: -0.01 });
+  signs.write(ALL, 'Select all', { em: 0.5 });
+  const place = (sign: number, x: number, y: number, color: d.v3f, alpha: number) =>
+    signs.labels.patch({ [sign]: { position: [x, y, z], color: d.vec4f(color, alpha) } });
+  place(TITLE, LEFT + 0.75, TOP - HEAD / 2, INK, 1);
+  place(ALL, middle('all'), button, INK, 1);
+  place(COUNT, LEFT + 0.75, WINDOW.y - WINDOW.height / 2 + FOOT / 2, SOFT, 1);
+
+  let undoing: boolean | undefined;
+  let counted = -1;
+  return {
+    drawings: [names.drawing, signs.drawing] as const,
+    /** Shows how many files are left, and whether the second button deletes or undoes. */
+    show(count: number, undo: boolean) {
+      if (undo !== undoing) {
+        undoing = undo;
+        signs.write(DELETE, undo ? '' : 'Delete', { em: 0.56 });
+        signs.write(UNDO, undo ? 'Undo' : '', { em: 0.56 });
+        place(DELETE, middle('bin'), button, d.vec3f(1), 1);
+        place(UNDO, middle('bin'), button, d.vec3f(1), 1);
+      }
+      if (count !== counted) {
+        counted = count;
+        signs.write(COUNT, count === 0 ? 'Nothing here' : `${count} files`, {
+          em: 0.42,
+          align: 'left',
+        });
+      }
+    },
+  };
+}

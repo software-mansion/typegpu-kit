@@ -1,0 +1,259 @@
+import { Body, FREE, HIDDEN, Order, PARKED, type Fleet } from './canopy.ts';
+import type { createCards } from './cards.ts';
+import { CELLS, COWARD, type Entry } from './files.ts';
+import { cellAt, COLUMNS, ICON, ROWS } from './layout.ts';
+import type { createWindow } from './window.ts';
+import { d } from 'typegpu';
+
+type Vec3 = [number, number, number];
+
+/** Seconds a file takes to fly back to its cell, and its canopy to fold away. */
+const RETURN = 0.85;
+const FOLDING = 0.75;
+/** Seconds that a file from further down the list takes to come up in an empty cell. */
+const RISING = 0.3;
+
+interface File {
+  place: 'window' | 'hand' | 'air' | 'back';
+  /** When it falls out of the window, and when its canopy opens, in seconds of the desk's time. */
+  fallAt: number;
+  openAt: number;
+  /** When it started back, and from where. */
+  since: number;
+  start: Vec3;
+  /** When its canopy was folded away. */
+  foldedAt: number;
+  open: boolean;
+  scale: number;
+  shine: number;
+  chosen: number;
+  choose: boolean;
+  kick: Vec3;
+  spin: readonly [number, number];
+}
+
+const ease = (t: number) => t * t * (3 - 2 * t);
+const clamp = (x: number) => Math.min(Math.max(x, 0), 1);
+
+export type Desk = ReturnType<typeof createDesk>;
+
+/** Keeps track of every file: in its cell, in the hand, in the air, or on its way back. */
+export function createDesk(
+  entries: readonly Entry[],
+  fleet: Fleet,
+  cards: ReturnType<typeof createCards>,
+  panel: ReturnType<typeof createWindow>,
+  random: () => number,
+) {
+  const files = entries.map((_, i): File => ({
+    place: 'window',
+    fallAt: Infinity,
+    openAt: Infinity,
+    since: -9,
+    start: [0, 0, 0],
+    foldedAt: -9,
+    open: false,
+    scale: i < CELLS ? ICON : 0,
+    shine: 1,
+    chosen: 0,
+    choose: false,
+    kick: [0, 0, 0],
+    spin: [0, 0],
+  }));
+  const homes = entries.map((_, i) => cellAt(i));
+  const orders = entries.map(() => Order());
+  const moods = entries.map(() => d.vec4f(1, 0, 0, 0));
+  const live = Array.from({ length: entries.length }, () => 0);
+  const cells = Array.from({ length: CELLS }, () => d.vec4f());
+  const pressed = { all: 0, bin: 0, undo: 0, welcome: 0 };
+  fleet.bodies.write(entries.map(() => Object.assign(Body(), { stowed: 9 })));
+
+  let time = 0;
+  /** What the last read of the bodies said of each file. */
+  let seen: readonly d.Infer<typeof Body>[] | undefined;
+  /** How frightened the one that will not jump is, and where it has been pushed to. */
+  const coward = { fear: 0, goal: 0, x: 0, look: [0, -1] as [number, number] };
+
+  const fall = (i: number, kick: Vec3, spin: readonly [number, number], delay = entries[i]!.delay) => {
+    const file = files[i]!;
+    file.place = 'air';
+    file.fallAt = Infinity;
+    file.openAt = file.open ? time : time + delay;
+    file.kick = kick;
+    file.spin = spin;
+    file.choose = false;
+  };
+  const back = (i: number, wait = 0) => {
+    const file = files[i]!;
+    if (file.place === 'window') return;
+    const at = seen?.[i];
+    const home = homes[i]!;
+    file.start = at
+      ? [0, 1, 2].map((k) => (at.at[0]![k]! + at.at[1]![k]!) / 2 - (k === 1 ? 0.8 : 0)) as Vec3
+      : [home[0] + 6, home[1] - 12, home[2] - 9];
+    file.place = 'back';
+    file.since = time + wait;
+    file.choose = false;
+  };
+
+  return {
+    files,
+    coward,
+    pressed,
+    get time() {
+      return time;
+    },
+    /** Where a file was when the GPU last said. */
+    body: (i: number) => seen?.[i],
+    see(bodies: readonly d.Infer<typeof Body>[] | undefined) {
+      seen = bodies;
+    },
+    /** Files that are not in the window. */
+    get out() {
+      return files.reduce((sum, { place }) => sum + (place === 'air' ? 1 : 0), 0);
+    },
+    get inside() {
+      return files.reduce(
+        (sum, { place, fallAt }) => sum + (place === 'window' && fallAt === Infinity ? 1 : 0),
+        0,
+      );
+    },
+    fall,
+    back,
+    /** Takes a file off the page, or out of the air with its canopy as it is. */
+    lift(i: number) {
+      const file = files[i]!;
+      file.place = 'hand';
+      file.kick = [0, 0, 0];
+      file.spin = [0, 0];
+      file.choose = false;
+    },
+    choose(i: number, on = !files[i]!.choose) {
+      if (files[i]!.place === 'window') files[i]!.choose = on;
+    },
+    chooseAll() {
+      for (const [i, file] of files.entries()) if (i < CELLS) file.choose = file.place === 'window';
+    },
+    /** Drops the chosen files in a wave, and every file further down the list after the last cells. */
+    discard() {
+      const chosen = files.flatMap((file, i) => (file.choose && file.place === 'window' ? [i] : []));
+      if (chosen.length === 0) return 0;
+      const all = chosen.length > CELLS / 2;
+      const drop = (i: number, wait: number) => {
+        const file = files[i]!;
+        file.fallAt = time + wait;
+        file.kick = [(random() - 0.35) * 3.2, 0.6 + random() * 1.8, 1.2 + random() * 3];
+        file.spin = [-1.2 - random() * 2.4, (random() - 0.5) * 2.4];
+      };
+      for (const i of chosen) {
+        if (i === COWARD && all) {
+          coward.fear = 0.01;
+          files[i]!.choose = false;
+          continue;
+        }
+        const row = Math.floor(i / COLUMNS);
+        drop(i, all ? (ROWS - 1 - row) * 0.2 + random() * 0.45 : random() * 0.25);
+      }
+      if (all) {
+        for (let i = CELLS; i < files.length; i++) {
+          if (files[i]!.place !== 'window') continue;
+          const row = Math.floor((i % CELLS) / COLUMNS);
+          drop(i, 1.15 + (ROWS - 1 - row) * 0.25 + random() * 1.3);
+        }
+      }
+      return chosen.length;
+    },
+    undo() {
+      coward.goal = 0;
+      for (const [i, { place }] of files.entries()) {
+        if (place === 'air' || place === 'hand') back(i, (i % CELLS) * 0.012 + random() * 0.2);
+      }
+    },
+    /** Moves everything on by `dt` seconds and returns how many canopies are out. */
+    update(dt: number) {
+      time += dt;
+      const settle = (rate: number) => 1 - Math.exp(-dt * rate);
+      const alone = files.filter(({ place }, i) => i < CELLS && place === 'window').length;
+      if (coward.fear > 0) {
+        coward.fear = Math.min(coward.fear + dt * 1.6, 1);
+        if (files[COWARD]!.place === 'window' && coward.goal === 0 && alone > CELLS / 2) coward.fear = 0;
+      }
+      coward.x += (coward.goal - coward.x) * settle(16);
+
+      let count = 0;
+      for (const [i, file] of files.entries()) {
+        const entry = entries[i]!;
+        const home = homes[i]!;
+        const order = orders[i]!;
+        const extra = i >= CELLS;
+        const waiting = file.place === 'window';
+        if (waiting && file.fallAt <= time) fall(i, file.kick, file.spin);
+        if (file.place === 'air' && !file.open && file.openAt <= time) file.open = true;
+
+        const cell: Vec3 = [...home];
+        let size = extra ? 0 : ICON;
+        if (extra && waiting && file.fallAt < Infinity) {
+          size = ICON * ease(clamp((time - file.fallAt + RISING + 0.15) / RISING));
+        }
+        if (file.place === 'back') {
+          const t = clamp((time - file.since) / RETURN);
+          if (t > 0 && file.open) {
+            file.open = false;
+            file.foldedAt = time;
+          }
+          const s = ease(t);
+          // Up in an arc, and in from the front of the window
+          for (const k of [0, 1, 2] as const) cell[k] = file.start[k] + (home[k] - file.start[k]) * s;
+          cell[1] += Math.sin(s * Math.PI) * 2.2;
+          cell[2] += Math.sin(s * Math.PI) * 3.5;
+          size = 1 + (size - 1) * s;
+          if (t >= 1) file.place = 'window';
+        } else if (!waiting) {
+          size = 1;
+        }
+        if (i === COWARD && waiting) {
+          const shake = coward.fear * (1 - 0.3 * Math.sin(time * 2.1));
+          cell[0] += coward.x + Math.sin(time * 47) * 0.035 * shake;
+          cell[1] += Math.sin(time * 39 + 1) * 0.025 * shake;
+          order.lean = Math.sin(time * 31) * 0.035 * shake - Math.min(coward.x * 0.09, 0.3);
+        }
+        file.scale += (size - file.scale) * (extra ? 1 : settle(14));
+        const dark = waiting ? 1 : 0;
+        file.shine += (dark - file.shine) * settle(waiting ? 9 : 5);
+        file.chosen += ((file.choose ? 1 : 0) - file.chosen) * settle(22);
+        if (waiting && file.chosen > 0.01) cell[2] += file.chosen * 0.25;
+
+        const flying = file.place === 'back' && time < file.since;
+        order.cell = d.vec3f(...cell);
+        order.mode =
+          file.place === 'air' || file.place === 'hand' || flying ? FREE : file.scale < 0.02 ? HIDDEN : PARKED;
+        order.kick = d.vec3f(...file.kick);
+        order.spin = d.vec2f(...file.spin);
+        order.open = file.open ? 1 : 0;
+        order.goal = d.vec2f(...entry.target);
+        order.mass = entry.mass;
+        order.size = entry.size;
+        order.scale = file.scale;
+        if (file.open || time - file.foldedAt < FOLDING) live[count++] = i;
+        moods[i]!.x = file.shine;
+        if (i === COWARD) {
+          moods[i]!.y = coward.fear;
+          moods[i]!.z += (coward.look[0] - moods[i]!.z) * settle(12);
+          moods[i]!.w += (coward.look[1] - moods[i]!.w) * settle(12);
+        }
+      }
+      for (const [k, cell] of cells.entries()) {
+        const file = files[k]!;
+        const more = files[k + CELLS];
+        const here = file.place === 'window' ? 1 - Math.abs(k === COWARD ? coward.x : 0) : 0;
+        cell.x = file.chosen;
+        cell.y = Math.max(here, more?.place === 'window' ? more.scale / ICON : 0, 0);
+      }
+      fleet.orders.write(orders);
+      fleet.live.write(live);
+      cards.moods.write(moods);
+      panel.desk.write({ ...pressed, cells });
+      return count;
+    },
+  };
+}

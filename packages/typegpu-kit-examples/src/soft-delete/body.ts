@@ -1,0 +1,261 @@
+import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { windAt } from './air.ts';
+import {
+  AROUND,
+  CLOTH,
+  CORD,
+  CORNERS,
+  FLAT,
+  FREE,
+  NEAR,
+  PANEL,
+  PARTICLES,
+  RINGS,
+  SEAMS,
+  STEP,
+  SUBSTEPS,
+  type Fleet,
+} from './canopy.ts';
+import { pushedOut } from './ground.ts';
+
+const DT = STEP / SUBSTEPS;
+const GRAIN = CLOTH / PARTICLES;
+const WORKGROUP = 8;
+/** Particles in a quarter and an eighth of a turn. */
+const QUARTER = AROUND / 4;
+const EIGHTH = AROUND / 8;
+/** Area of a file, square units. */
+const PAPER = 2.2;
+const FASTEST = 40;
+/** Fastest the air carries a canopy sideways towards its landing. */
+const GLIDE = 3.4;
+
+const [LEFT, RIGHT, FOOT] = CORNERS;
+const HEAD = Math.hypot(LEFT[0] - RIGHT[0], LEFT[1] - RIGHT[1]);
+const SIDE = Math.hypot(LEFT[0] - FOOT[0], LEFT[1] - FOOT[1]);
+const LOCAL = tgpu.const(
+  d.arrayOf(d.vec3f, 3),
+  CORNERS.map(([x, y, z]) => d.vec3f(x, y, z)),
+);
+
+/** Swings the files on their cords, and works out how each canopy fills. */
+export function createBodies(root: TgpuRoot, fleet: Fleet) {
+  const { files, points, orders, bodies, air, hand } = fleet;
+  const position = points.as('mutable');
+  const order = orders.as('readonly');
+  const body = bodies.as('mutable');
+
+  /** Keeps two corners of a file `rest` apart. */
+  const tie = (file: number, i: number, j: number, rest: number) => {
+    'use gpu';
+    const apart = body.$[file].at[j] - body.$[file].at[i];
+    const length = std.max(std.length(apart), 1e-4);
+    const move = apart * ((0.5 * (length - rest)) / length);
+    body.$[file].at[i] += move;
+    body.$[file].at[j] -= move;
+  };
+
+  /** A corner of a file parked in its cell. */
+  const parked = (file: number, corner: number) => {
+    'use gpu';
+    const lean = order.$[file].lean;
+    const local = LOCAL.$[corner];
+    const turned = d.vec3f(
+      local.x * std.cos(lean) - local.y * std.sin(lean),
+      local.x * std.sin(lean) + local.y * std.cos(lean),
+      local.z,
+    );
+    return order.$[file].cell + turned * order.$[file].scale;
+  };
+
+  const swing = tgpu.computeFn({
+    workgroupSize: [WORKGROUP],
+    in: { gid: d.builtin.globalInvocationId },
+  })(({ gid }) => {
+    'use gpu';
+    const file = gid.x;
+    if (file >= files) return;
+    const o = order.$[file];
+    const b = body.$[file];
+    const open = o.open === 1;
+    b.stowed = std.select(std.min(b.stowed + DT, 9), 0, open);
+
+    if (o.mode !== FREE) {
+      for (let c = 0; c < 3; c++) {
+        b.at[c] = parked(file, c);
+        b.was[c] = d.vec3f(b.at[c]);
+      }
+      b.mode = o.mode;
+      b.fill = 0;
+      b.landed = 0;
+      b.pull = 0;
+      b.drift = d.vec3f(0);
+      b.centre = d.vec3f(b.at[0]);
+      b.axis = d.vec3f(0, 1, 0);
+      return;
+    }
+
+    const middle = (b.at[0] + b.at[1] + b.at[2]) / 3;
+    const n = std.normalize(std.cross(b.at[1] - b.at[0], b.at[0] - b.at[2]));
+    const fresh = b.mode !== FREE;
+    b.mode = FREE;
+    const wind = windAt(air.$, middle);
+    // An open canopy shades its file from the wind of the fall
+    const paper = (0.5 * air.$.density * PAPER * std.select(1, 0.35, b.fill > 0.3)) / o.mass;
+    let carried = d.vec3f(0);
+    for (let c = 0; c < 3; c++) {
+      let v = (b.at[c] - b.was[c]) / DT;
+      const arm = b.at[c] - middle;
+      if (fresh) v = o.kick + std.cross(d.vec3f(o.spin, 0), arm);
+      // A falling sheet meets the air with its leading edge, so it tips and flutters
+      const relative = wind - v;
+      const lead = 1 - 0.55 * std.dot(arm, relative) / std.max(std.length(relative), 0.1);
+      const into = std.dot(relative, n);
+      v += n * (into * std.min(std.abs(into) * paper * lead, 60) * DT);
+      v += relative * (0.05 * DT);
+      v.y -= air.$.gravity * DT;
+      v *= std.min(1, FASTEST / std.max(std.length(v), 1e-4));
+      carried += v / 3;
+      b.was[c] = d.vec3f(b.at[c]);
+      b.at[c] += v * DT;
+    }
+
+    let hem = d.vec3f(0);
+    if (open) {
+      const own = 3 / o.mass;
+      const theirs = 1 / (GRAIN * o.size * o.size);
+      const cord = CORD * std.sqrt(o.size);
+      let force = d.f32(0);
+      const rim = file * PARTICLES + (RINGS - 1) * AROUND;
+      for (let k = 0; k < SEAMS; k++) {
+        const i = rim + d.u32(k) * PANEL;
+        const end = d.vec3f(position.$[i].xyz);
+        hem += end / SEAMS;
+        // The cords of each half of the canopy meet at one corner of the file
+        const corner = std.select(d.u32(0), 1, std.cos(((d.f32(k) + 0.5) / SEAMS) * Math.PI * 2) > 0);
+        const apart = end - b.at[corner];
+        const length = std.max(std.length(apart), 1e-4);
+        const over = length - cord;
+        if (over > 0) {
+          const share = over / length / (own + theirs);
+          position.$[i] = d.vec4f(end - apart * (share * theirs), 0);
+          b.at[corner] += apart * (share * own);
+          force += over / (own + theirs);
+        }
+      }
+      const load = force / (DT * DT) / (o.mass * std.max(air.$.gravity, 1));
+      b.pull = std.mix(b.pull, load, 0.06);
+    } else {
+      b.pull = 0;
+    }
+    for (let turn = 0; turn < 3; turn++) {
+      tie(file, 0, 1, d.f32(HEAD));
+      tie(file, 0, 2, SIDE);
+      tie(file, 1, 2, SIDE);
+    }
+
+    const held = hand.$.file === d.i32(file);
+    if (held && hand.$.cloth === 0) {
+      const target = hand.$.start + hand.$.along * hand.$.depth;
+      const pull = (target - (b.at[0] + b.at[1]) * 0.5) * 0.12;
+      b.at[0] += pull;
+      b.at[1] += pull;
+      b.at[2] += pull * 0.3;
+      b.landed = 0;
+    }
+
+    let touching = false;
+    for (let c = 0; c < 3; c++) {
+      const clear = pushedOut(b.at[c], 0.1);
+      const pressed = std.length(clear - b.at[c]);
+      if (pressed > 0) {
+        touching = true;
+        const moved = clear - b.was[c];
+        const slide = std.saturate(1 - (pressed * 0.8 + 0.002) / std.max(std.length(moved), 1e-5));
+        const y = std.max(clear.y, 0);
+        b.at[c] = b.was[c] + moved * slide;
+        b.at[c].y = std.max(b.at[c].y, std.min(y, clear.y));
+      }
+    }
+    if (touching || b.landed > 0) b.landed += DT;
+
+    const top = (b.at[0] + b.at[1]) * 0.5;
+    const home = o.goal - d.vec2f(top.x, top.z);
+    const glide = home * 0.35;
+    const quick = std.length(glide);
+    const limit = std.min(1, GLIDE / std.max(quick, 1e-3));
+    const aloft = std.select(d.f32(1), 0.15, b.landed > 0);
+    b.steer = d.vec3f(glide.x, 0, glide.y) * (limit * aloft);
+
+    if (!open) {
+      b.centre = d.vec3f(top);
+      b.axis = std.normalize(top - b.at[2]);
+      b.drift = d.vec3f(carried);
+      b.fill = 0;
+      b.radius = 0.2;
+      return;
+    }
+    const base = file * PARTICLES;
+    let vent = d.vec3f(0);
+    for (let k = d.u32(0); k < 4; k++) vent += position.$[base + k * QUARTER].xyz * 0.25;
+    let radius = d.f32(0);
+    for (let k = d.u32(0); k < 8; k++) {
+      radius += std.length(position.$[base + (RINGS - 1) * AROUND + k * EIGHTH].xyz - hem) / 8;
+    }
+    const centre = (hem + vent) * 0.5;
+    const drift = (centre - b.centre) / DT;
+    // A canopy streaming out of its pack stretches, which is no speed of its own
+    b.drift = std.mix(b.drift, std.select(carried, drift, b.fill > 0.05), 0.08);
+    b.centre = d.vec3f(centre);
+    b.radius = radius;
+    const axis = vent - top;
+    b.axis = axis / std.max(std.length(axis), 1e-3);
+
+    // Air enters by the mouth, so an open mouth fills faster and opens wider: the snap
+    const rising = std.max(std.dot(b.steer - b.drift, b.axis), 0);
+    const mouth = std.min(radius / (FLAT * 0.62 * o.size), 1.1);
+    let fill = b.fill;
+    fill += std.min(rising, 9) * (0.16 + 0.8 * mouth * mouth) * (1 - fill) * DT;
+    let leak = d.f32(0.25);
+    if (held && hand.$.cloth === 1) leak = 9;
+    if (b.landed > 0) leak = 5;
+    b.fill = fill * (1 - leak * DT);
+  });
+  const swinging = root.createComputePipeline({ compute: swing });
+
+  /** Lists the canopies each canopy is close enough to touch. */
+  const meet = tgpu.computeFn({
+    workgroupSize: [WORKGROUP],
+    in: { gid: d.builtin.globalInvocationId },
+  })(({ gid }) => {
+    'use gpu';
+    const file = gid.x;
+    if (file >= files) return;
+    const near = d.vec3i(-1);
+    let found = 0;
+    if (order.$[file].open === 1) {
+      const centre = body.$[file].centre;
+      const radius = body.$[file].radius;
+      for (let k = d.u32(0); k < files; k++) {
+        if (found >= NEAR) break;
+        if (k === file || order.$[k].mode !== FREE) continue;
+        const middle = body.$[k].at[0];
+        const ball = std.length(body.$[k].centre - centre) - body.$[k].radius - radius;
+        const card = std.length(middle - centre) - radius - 1;
+        if (ball < 0.6 || card < 0.6) {
+          near[found] = d.i32(k);
+          found++;
+        }
+      }
+    }
+    body.$[file].near = d.vec3i(near);
+  });
+  const meeting = root.createComputePipeline({ compute: meet });
+
+  const groups = Math.ceil(files / WORKGROUP);
+  return {
+    swing: (pass: TgpuComputePass) => swinging.with(pass).dispatchWorkgroups(groups),
+    meet: (pass: TgpuComputePass) => meeting.with(pass).dispatchWorkgroups(groups),
+  };
+}
+

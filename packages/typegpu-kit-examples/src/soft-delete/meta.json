@@ -1,0 +1,9 @@
+{
+  "title": "Soft Delete",
+  "category": "simulations",
+  "rarity": "legendary",
+  "description": "Files.",
+  "line": "Delete a file and it floats down to the bin on its own parachute.",
+  "order": 127,
+  "hint": "drag a file out of the window"
+}
