@@ -4,18 +4,23 @@
 import type { post, Scope } from '@typegpu/kit';
 import type { Inject } from '@typegpu/kit/inject';
 import { perlin2d } from '@typegpu/noise';
-import { sdBezier, sdRoundedBox2d, sdRoundedBox3d } from '@typegpu/sdf';
+import { sdRoundedBox2d } from '@typegpu/sdf';
 import { common, d, std, tgpu, type TgpuRenderCommands } from 'typegpu';
+import {
+  BACK,
+  CABLE,
+  COLLAR,
+  CORNER,
+  createShapes,
+  glassAt,
+  glassNormal,
+  INNER,
+  INNER_CORNER,
+  METAL,
+  OUTER,
+  Room,
+} from './shapes.ts';
 
-/** The battery: its middle, half its size, and half the size of the picture inside. */
-export const BATTERY = { x: -0.58, y: 1.13 };
-const OUTER = d.vec3f(2.34, 1.1, 0.42);
-const CORNER = 0.52;
-const BEVEL = 0.13;
-export const INNER = d.vec2f(2.16, 0.9);
-const INNER_CORNER = 0.36;
-/** The picture stands this far behind the battery's middle. */
-const BACK = -0.22;
 /** The wall's depth. */
 export const WALL = -1.35;
 /** Blur levels of the picture: the last with whole texels, and its width in texels. */
@@ -23,47 +28,6 @@ const LAST = 7;
 const TEXELS = 1536;
 /** Lamps across and up the picture that stand for its light. */
 const LAMPS = d.vec2i(6, 2);
-
-export const Room = d.struct({
-  eye: d.vec3f,
-  right: d.vec3f,
-  up: d.vec3f,
-  forward: d.vec3f,
-  /** Tangents of half the view's width and height. */
-  lens: d.vec2f,
-  plug: d.vec3f,
-  /** The battery's shove to the side. */
-  shove: d.f32,
-  /** The sun's place on the picture in the room, and the picture's exposure. */
-  sun: d.vec2f,
-  exposure: d.f32,
-  /** The rim's own light as the charge runs out. */
-  ember: d.vec3f,
-  /** The spark of the plug going home, from 1 to 0. */
-  spark: d.f32,
-  /** The number's paint, and how much of it glows by itself. */
-  paint: d.vec4f,
-  /** The number's corner on the wall, and its height. */
-  number: d.vec3f,
-  charging: d.f32,
-  /** A pixel's size at the battery. */
-  pixel: d.f32,
-  time: d.f32,
-});
-
-const Solid = d.struct({ distance: d.f32, kind: d.f32 });
-const [METAL, PLUG, COLLAR, CABLE] = [0, 1, 2, 3];
-
-const nearer = tgpu.fn(
-  [Solid, d.f32, d.f32],
-  Solid,
-)((a, distance, kind) => {
-  'use gpu';
-  if (distance < a.distance) {
-    return Solid({ distance, kind });
-  }
-  return Solid(a);
-});
 
 const PLASTER = d.vec3f(0.44, 0.365, 0.325);
 const TABLE = d.vec3f(0.33, 0.235, 0.18);
@@ -81,6 +45,7 @@ export interface RoomOptions {
 export function createRoom(root: Scope, options: RoomOptions) {
   const { paintAt, aspect } = options;
   const room = root.createUniform(Room);
+  const { centre, solids, solidNormal } = createShapes(room);
   const sampler = root.createSampler({
     magFilter: 'linear',
     minFilter: 'linear',
@@ -89,89 +54,16 @@ export function createRoom(root: Scope, options: RoomOptions) {
     addressModeV: 'mirror-repeat',
   });
   const picture = options.picture.output.createView(d.texture2d(d.f32));
-  /** The sun's beam, and what the rim carries, worked out once a pixel. */
+  /** The sun's beam, what the rim carries and what the walls return, worked out once a pixel. */
   const sunbeam = tgpu.privateVar(d.vec3f);
   const pipe = tgpu.privateVar(d.vec3f);
+  const bounce = tgpu.privateVar(d.vec3f);
 
   /** The picture's light at a point of its plane, blurred by `level`. */
   const pictureAt = (at: d.v2f, level: number) => {
     'use gpu';
     const uv = (at / (INNER * 2)) * d.vec2f(1, -1) + 0.5;
     return std.textureSampleLevel(picture.$, sampler.$, uv, d.f32(level)).xyz;
-  };
-
-  const centre = () => {
-    'use gpu';
-    return d.vec3f(BATTERY.x + room.$.shove, BATTERY.y, 0);
-  };
-
-  const glassAt = (p: d.v3f) => {
-    'use gpu';
-    const flat = sdRoundedBox2d(p.xy, OUTER.xy - BEVEL, CORNER - BEVEL);
-    const q = d.vec2f(flat, std.abs(p.z) - OUTER.z + BEVEL);
-    return std.min(std.max(q.x, q.y), 0) + std.length(std.max(q, d.vec2f())) - BEVEL;
-  };
-
-  const glassNormal = (p: d.v3f) => {
-    'use gpu';
-    const e = d.vec2f(1, -1) * 0.002;
-    return std.normalize(
-      e.xyy * glassAt(p + e.xyy) +
-        e.yyx * glassAt(p + e.yyx) +
-        e.yxy * glassAt(p + e.yxy) +
-        e.xxx * glassAt(p + e.xxx),
-    );
-  };
-
-  const solids = (p: d.v3f) => {
-    'use gpu';
-    const c = centre();
-    const terminal = p - c - d.vec3f(OUTER.x + 0.1, 0, 0);
-    let hit = Solid({
-      distance: sdRoundedBox3d(terminal, d.vec3f(0.17, 0.4, 0.27), 0.08),
-      kind: METAL,
-    });
-    const at = room.$.plug;
-    const q = p - at;
-    // The plug's face takes the terminal; ribs for the fingers
-    const ribs =
-      0.012 *
-      std.smoothstep(-0.4, 0.4, std.sin(q.x * 52)) *
-      std.smoothstep(0.02, 0.08, q.x) *
-      std.smoothstep(0.34, 0.28, q.x);
-    hit = nearer(hit, sdRoundedBox3d(q, d.vec3f(0.34, 0.46, 0.32), 0.13) + ribs, PLUG);
-    hit = nearer(
-      hit,
-      sdRoundedBox3d(q + d.vec3f(0.33, 0, 0), d.vec3f(0.055, 0.455, 0.305), 0.05),
-      COLLAR,
-    );
-    const neck = std.length(q.yz) - std.mix(0.17, 0.095, std.saturate((q.x - 0.34) / 0.34));
-    hit = nearer(hit, std.max(neck + 0.01 * std.sin(q.x * 75), std.abs(q.x - 0.5) - 0.19), PLUG);
-    // The cable falls to the table in the plug's own plane, and runs off
-    const tail = at.xy + d.vec2f(0.62, 0);
-    const reach = 0.5 + at.y * 0.35;
-    const middle = d.vec2f(tail.x + reach + 0.14, std.mix(0.075, at.y, 0.5));
-    const line = sdBezier(p.xy, tail, d.vec2f(tail.x + reach, at.y + 0.001), middle);
-    const far = sdBezier(
-      p.xy,
-      middle,
-      d.vec2f(tail.x + reach + 0.28, 0.074),
-      d.vec2f(tail.x + reach + 3, 0.075),
-    );
-    const cable = std.length(d.vec2f(std.min(line, far), p.z - at.z)) - 0.075;
-    hit = nearer(hit, cable, CABLE);
-    return hit;
-  };
-
-  const solidNormal = (p: d.v3f) => {
-    'use gpu';
-    const e = d.vec2f(1, -1) * 0.002;
-    return std.normalize(
-      e.xyy * solids(p + e.xyy).distance +
-        e.yyx * solids(p + e.yyx).distance +
-        e.yxy * solids(p + e.yxy).distance +
-        e.xxx * solids(p + e.xxx).distance,
-    );
   };
 
   /** Light the picture throws on a matte surface: its lamps, and the sun's own beam in front. */
@@ -214,13 +106,16 @@ export function createRoom(root: Scope, options: RoomOptions) {
   };
 
   /** What the whole room gives back: the average of the picture, off the walls. */
-  const bounce = () => {
+  const roomLight = () => {
     'use gpu';
-    return (
-      std.min(std.textureSampleLevel(picture.$, sampler.$, d.vec2f(0.5), 10).xyz, d.vec3f(4)) *
-        0.3 +
-      d.vec3f(0.009, 0.013, 0.024)
-    );
+    let sum = d.vec3f();
+    for (const x of tgpu.unroll([1, 3, 5])) {
+      for (const y of tgpu.unroll([1, 3])) {
+        const uv = d.vec2f(x / 6, y / 4);
+        sum += std.min(std.textureSampleLevel(picture.$, sampler.$, uv, LAST).xyz, d.vec3f(4)) / 6;
+      }
+    }
+    return sum * 0.3 + d.vec3f(0.009, 0.013, 0.024);
   };
 
   /** The sun's beam through the glass: a warm pool that sweeps the table as the sun moves. */
@@ -271,7 +166,7 @@ export function createRoom(root: Scope, options: RoomOptions) {
     }
     const albedo = std.mix(PLASTER * (1 + rough * 0.12), room.$.paint.xyz, paint);
     const normal = std.normalize(d.vec3f(rough * 0.06, rough * 0.05 - (paint - low) * 0.5, 1));
-    const light = lightAt(p, normal, 0.25) * 4 + bounce() * 3 + beamAt(p, normal, 0) * 1.3;
+    const light = lightAt(p, normal, 0.25) * 4 + bounce.$ * 3 + beamAt(p, normal, 0) * 1.3;
     return albedo * light + room.$.paint.xyz * (paint * room.$.paint.w);
   };
 
@@ -288,7 +183,7 @@ export function createRoom(root: Scope, options: RoomOptions) {
     const contact = std.smoothstep(-0.12, 0.3, foot);
     const thing = solids(p + d.vec3f(0, 0.09, 0)).distance;
     const shade = 0.3 + 0.7 * std.smoothstep(-0.02, 0.32, thing);
-    const light = (lightAt(p, normal, d.f32(0)) * (0.25 + 0.75 * contact) + bounce()) * shade;
+    const light = (lightAt(p, normal, d.f32(0)) * (0.25 + 0.75 * contact) + bounce.$) * shade;
     let color = albedo * (light * 2.8 + beamAt(p + normal * 0.01, normal, 1));
 
     // The satin mirrors the battery, softer with distance
@@ -309,7 +204,7 @@ export function createRoom(root: Scope, options: RoomOptions) {
       const edge = std.smoothstep(blur, -blur, rim) * (1 - inside);
       const lit = std.smoothstep(0.12, -0.12, at.x - (room.$.sun.x - c.x));
       color += (seen * inside + pipe.$ * (edge * lit * 0.3)) * fresnel * shade;
-      color += bounce() * 1.2 * fresnel * (1 - std.max(inside, edge));
+      color += bounce.$ * 1.2 * fresnel * (1 - std.max(inside, edge));
     }
     return color;
   };
@@ -317,7 +212,7 @@ export function createRoom(root: Scope, options: RoomOptions) {
   /** The room as glass and metal see it: dim walls, and a tall soft window on the left. */
   const reflected = (dir: d.v3f) => {
     'use gpu';
-    const lamp = bounce();
+    const lamp = bounce.$;
     const across = d.vec2f(dir.x / std.max(dir.z, 0.05), dir.y / std.max(dir.z, 0.05));
     const strip =
       std.smoothstep(0.5, 0.36, std.abs(across.x + 1.2)) *
@@ -354,14 +249,14 @@ export function createRoom(root: Scope, options: RoomOptions) {
       const q = p - room.$.plug;
       const braid = std.sin((q.x - q.y) * 70 + q.z * 60) * std.sin((q.x - q.y) * 70 - q.z * 60);
       albedo = std.mix(
-        d.vec3f(0.6, 0.53, 0.43),
-        d.vec3f(0.12, 0.09, 0.08),
+        d.vec3f(0.5, 0.42, 0.34),
+        d.vec3f(0.24, 0.17, 0.14),
         std.smoothstep(0.1, 0.35, braid),
       );
       gloss = 0.01;
     }
     const open = std.saturate(p.y / 0.35) * 0.6 + 0.4;
-    const matte = (lightAt(p, normal, 0.3) * 1.9 + bounce() * 2.2) * open + beamAt(p, normal, 0);
+    const matte = (lightAt(p, normal, 0.3) * 1.9 + bounce.$ * 2.2) * open + beamAt(p, normal, 0);
     const mirror = std.reflect(ray, normal);
     const edge = std.pow(1 - std.saturate(-std.dot(ray, normal)), 5);
     // The picture's lamps as soft highlights
@@ -396,20 +291,20 @@ export function createRoom(root: Scope, options: RoomOptions) {
     // The rim is a lens: the picture's edge folded back, squeezed and upside down
     const inward = std.normalize(p.xy - std.clamp(p.xy, INNER * -0.62, INNER * 0.62) + 1e-4);
     const folded = p.xy - inward * (0.16 + 3.2 * std.max(front, 0) + 0.5 * std.abs(normal.z));
-    const bent = std.min(pictureAt(folded, 2.5), d.vec3f(4));
+    const bent = std.min(pictureAt(folded, 4.4), d.vec3f(4));
     const depth = std.smoothstep(0, 0.2, front);
     const flow = 1 + 0.5 * room.$.charging * std.sin(p.x * 7 - room.$.time * 13);
     // A thread of light runs in the middle of the glass and thins towards its edges
     const core = std.exp(-((depth - 0.5) ** 2) * 26);
     const carried = pipe.$ * ((lit * (0.24 + 1.5 * core) + hot * (0.5 + 1.6 * core)) * flow);
     const glint = std.smoothstep(0.62, 0.8, normal.y) * std.smoothstep(0.97, 0.86, normal.y);
-    const flare = std.exp(-std.length(p.xy - d.vec2f(OUTER.x, 0)) * 1.1) * room.$.spark * 9;
+    const flare = std.exp(-std.length(p.xy - d.vec2f(OUTER.x, 0)) * 1.1) * room.$.spark * 3.2;
     const rim =
       bent * (0.12 + 0.34 * normal.z) * (0.6 + 0.4 * lit) +
       bodyOf * 0.1 +
       carried +
-      (bounce() * 2.4 + 0.015) * glint +
-      d.vec3f(flare);
+      (bounce.$ * 2.4 + 0.015) * glint +
+      d.vec3f(1, 0.86, 0.66) * (flare * (0.12 + 1.5 * core * core));
     const outside = std.smoothstep(-texel, texel, pane);
     color = std.mix(color, bodyOf * 0.3, outside);
     color = std.mix(color, rim, std.smoothstep(-texel, texel, front));
@@ -432,6 +327,7 @@ export function createRoom(root: Scope, options: RoomOptions) {
     const sun = options.sunlight() * room.$.exposure;
     sunbeam.$ = sun * 0.3;
     pipe.$ = sun * 0.26 + room.$.ember;
+    bounce.$ = roomLight();
 
     const floor = -eye.y / std.min(ray.y, -1e-4);
     const wall = (WALL - eye.z) / std.min(ray.z, -1e-4);

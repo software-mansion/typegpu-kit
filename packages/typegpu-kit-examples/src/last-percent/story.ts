@@ -2,29 +2,33 @@
 // touches anything
 
 import { chargeAlong, clamp, smooth } from './day.ts';
+import { HELD } from './flock.ts';
 
 export type Cue = 'grab' | 'clunk' | 'pull' | 'dawn' | 'empty' | 'curtain';
 
 /** The plug's middle in the room: at rest on the table, and pushed home on the terminal. */
-export const REST = [3.04, 0.36, 0.62] as const;
+export const REST = [2.9, 0.36, 0.62] as const;
 export const HOME = [2.3, 1.13, 0] as const;
 /** Units from home where the terminal starts to pull, and where the plug lets go again. */
 const PULL = 0.75;
 const LOOSE = 0.42;
 /** Per cent a second by charge, so noon passes quickly and dusk takes its time. */
 const DRAIN = [
-  [0, 1.1],
-  [2, 1.4],
-  [6, 2.8],
-  [12, 4.4],
-  [21, 5],
+  [0, 1.7],
+  [2, 2.1],
+  [6, 3.6],
+  [12, 5],
+  [21, 6],
   [33, 10],
-  [50, 19],
-  [100, 36],
+  [50, 20],
+  [100, 38],
 ] as const;
+/** The charge that is warned about, and the charge the picture opens on. */
+const WARNING = 20;
+export const START = 11;
 /** Seconds at 1% before the plug comes, of the plug's way in, at 100%, and after a touch. */
-const BREATH = 2.3;
-const APPROACH = 1.05;
+export const BREATH = 3.1;
+const APPROACH = 1.15;
 const NOON = 1.3;
 const PATIENCE = 3.5;
 /** Steps a second of the springs, which a slow frame divides into. */
@@ -47,7 +51,9 @@ export type Story = ReturnType<typeof createStory>;
 export function createStory(say: (cue: Cue) => void) {
   const plug = [...REST] as [number, number, number];
   const speed = [0, 0, 0];
-  let charge = 42;
+  let charge = 100;
+  /** Seconds left of the warning, while the charge stands still. */
+  let warning = 0;
   let plugged = false;
   let held: 'sun' | 'plug' | undefined;
   /** Where the hand holds the plug, on the battery's plane. */
@@ -67,6 +73,8 @@ export function createStory(say: (cue: Cue) => void) {
   let shove = 0;
   let shoving = 0;
 
+  /** How far from home the hand is. */
+  const away = () => Math.hypot(hand[0]! - HOME[0], hand[1]! - HOME[1]);
   const connect = () => {
     plugged = true;
     since = 0;
@@ -115,6 +123,10 @@ export function createStory(say: (cue: Cue) => void) {
     get coming() {
       return coming >= 0 || held === 'plug';
     },
+    /** The plug's own way in, from 0 to 1. */
+    get approach() {
+      return coming < 0 ? 0 : clamp(coming / APPROACH, 0, 1);
+    },
     get shove() {
       return shove;
     },
@@ -133,6 +145,7 @@ export function createStory(say: (cue: Cue) => void) {
     grabSun(along: number) {
       held = 'sun';
       charge = chargeAlong(along);
+      warning = 0;
       coming = -1;
       empty = 0;
     },
@@ -144,7 +157,7 @@ export function createStory(say: (cue: Cue) => void) {
     drop() {
       // Charging goes on from where the sun was let go
       if (held === 'sun') [from, climb] = [charge, 0];
-      homing = held === 'plug' && !plugged && plug[0] - HOME[0] < PULL && plug[1] > HOME[1] - PULL;
+      homing = held === 'plug' && !plugged && away() < PULL;
       held = undefined;
       quiet = 0;
     },
@@ -159,7 +172,13 @@ export function createStory(say: (cue: Cue) => void) {
           climb += dt;
           const t = smooth(0.12, DAWN, climb);
           charge = Math.max(charge, from + (100 - from) * t);
-        } else charge = Math.max(1, charge - drainAt(charge) * dt);
+        } else if (warning > 0) warning -= dt;
+        else {
+          const next = Math.max(1, charge - drainAt(charge) * dt);
+          const warned = charge > WARNING && next <= WARNING;
+          if (warned) warning = HELD;
+          charge = warned ? WARNING : next;
+        }
       }
       if (charge > 1 || plugged) empty = 0;
       else {
@@ -169,10 +188,9 @@ export function createStory(say: (cue: Cue) => void) {
       full = plugged && charge >= 99.9 ? full + dt : 0;
 
       if (held === 'plug') {
-        const away = Math.hypot(hand[0]! - HOME[0], hand[1]! - HOME[1]);
-        if (plugged && away > LOOSE) release();
+        if (plugged && away() > LOOSE) release();
         // The terminal pulls the plug out of the hand as it comes near
-        const near = plugged ? 1 : smooth(PULL, 0.42, away);
+        const near = plugged ? 1 : smooth(PULL, 0.42, away());
         const to = [
           hand[0]! + (HOME[0] - hand[0]!) * near,
           Math.max(hand[1]! + (HOME[1] - hand[1]!) * near, REST[1]),

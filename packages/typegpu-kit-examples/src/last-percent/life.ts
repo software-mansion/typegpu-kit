@@ -17,9 +17,9 @@ export const TREE = [-1.35, -7.9] as const;
 export const SWING = { x: -2.65, z: -7.55, height: 3.15, rope: 2.35 } as const;
 /** Half the way between the swing's ropes, across and in depth. */
 export const APART = [0.2, 0.16] as const;
-const MEADOW = [0.6, -7.1] as const;
-const LOOKOUT = [0.25, -7.2] as const;
-const JUMP = [0.7, -6.9] as const;
+const MEADOW = [0.2, -7.0] as const;
+const LOOKOUT = [0.1, -7.1] as const;
+const JUMP = [0.0, -6.5] as const;
 
 /** Hip, chest, head, two hands and two feet, each a point and a radius. */
 export const JOINTS = 7;
