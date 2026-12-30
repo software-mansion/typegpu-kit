@@ -37,11 +37,46 @@ export const Day = d.struct({
 
 /** The hours the light passes through. Angles in degrees. */
 const HOURS = [
-  { at: 0, sun: [1.5, 0.66, 0.36], zenith: [0.2, 0.3, 0.5], horizon: [0.95, 0.62, 0.45], up: 14, turn: 118 },
-  { at: 0.45, sun: [2.45, 2.02, 1.42], zenith: [0.2, 0.38, 0.66], horizon: [0.72, 0.8, 0.86], up: 38, turn: 150 },
-  { at: 1, sun: [2, 1.22, 0.62], zenith: [0.2, 0.32, 0.56], horizon: [0.8, 0.68, 0.55], up: 27, turn: 205 },
-  { at: 1.5, sun: [1.7, 0.55, 0.22], zenith: [0.12, 0.14, 0.32], horizon: [0.95, 0.42, 0.3], up: 9, turn: 236 },
-  { at: 2, sun: [0.035, 0.06, 0.12], zenith: [0.006, 0.013, 0.035], horizon: [0.02, 0.035, 0.08], up: 32, turn: 250 },
+  {
+    at: 0,
+    sun: [1.5, 0.66, 0.36],
+    zenith: [0.2, 0.3, 0.5],
+    horizon: [0.95, 0.62, 0.45],
+    up: 14,
+    turn: 118,
+  },
+  {
+    at: 0.45,
+    sun: [2.45, 2.02, 1.42],
+    zenith: [0.2, 0.38, 0.66],
+    horizon: [0.72, 0.8, 0.86],
+    up: 38,
+    turn: 150,
+  },
+  {
+    at: 1,
+    sun: [2, 1.22, 0.62],
+    zenith: [0.2, 0.32, 0.56],
+    horizon: [0.8, 0.68, 0.55],
+    up: 27,
+    turn: 205,
+  },
+  {
+    at: 1.5,
+    sun: [1.7, 0.55, 0.22],
+    zenith: [0.12, 0.14, 0.32],
+    horizon: [0.95, 0.42, 0.3],
+    up: 9,
+    turn: 236,
+  },
+  {
+    at: 2,
+    sun: [0.035, 0.06, 0.12],
+    zenith: [0.006, 0.013, 0.035],
+    horizon: [0.02, 0.035, 0.08],
+    up: 32,
+    turn: 250,
+  },
 ] as const;
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;

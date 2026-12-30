@@ -54,11 +54,36 @@ function builder() {
     box(stuff: number, [x, y, z]: Point, [w, h, l]: Point) {
       const [a, b, c, e] = [x - w / 2, x + w / 2, z - l / 2, z + l / 2];
       const top = y + h;
-      face(stuff, [[a, y, e], [b, y, e], [b, top, e], [a, top, e]]);
-      face(stuff, [[b, y, c], [a, y, c], [a, top, c], [b, top, c]]);
-      face(stuff, [[b, y, e], [b, y, c], [b, top, c], [b, top, e]]);
-      face(stuff, [[a, y, c], [a, y, e], [a, top, e], [a, top, c]]);
-      face(stuff, [[a, top, e], [b, top, e], [b, top, c], [a, top, c]]);
+      face(stuff, [
+        [a, y, e],
+        [b, y, e],
+        [b, top, e],
+        [a, top, e],
+      ]);
+      face(stuff, [
+        [b, y, c],
+        [a, y, c],
+        [a, top, c],
+        [b, top, c],
+      ]);
+      face(stuff, [
+        [b, y, e],
+        [b, y, c],
+        [b, top, c],
+        [b, top, e],
+      ]);
+      face(stuff, [
+        [a, y, c],
+        [a, y, e],
+        [a, top, e],
+        [a, top, c],
+      ]);
+      face(stuff, [
+        [a, top, e],
+        [b, top, e],
+        [b, top, c],
+        [a, top, c],
+      ]);
     },
     /** A round of `sides` between two heights and radii. */
     drum(stuff: number, y: readonly [number, number], r: readonly [number, number], sides: number) {
@@ -71,11 +96,7 @@ function builder() {
           Math.sin(angle) * r[end],
         ];
         const out = (angle: number) => unit([Math.cos(angle), lean, Math.sin(angle)]);
-        face(
-          stuff,
-          [at(b, 0), at(a, 0), at(a, 1), at(b, 1)],
-          [out(b), out(a), out(a), out(b)],
-        );
+        face(stuff, [at(b, 0), at(a, 0), at(a, 1), at(b, 1)], [out(b), out(a), out(a), out(b)]);
       }
     },
     /** A ball squashed to `size` around `at`. */
@@ -114,20 +135,48 @@ const cypress = (b: Builder) => {
 const house = (b: Builder) => {
   b.box(STUFF.wall, [0, -0.3, 0], [0.8, 0.85, 1.2]);
   const [w, l, eave, top] = [0.48, 0.68, 0.52, 0.92];
-  b.face(STUFF.roof, [[w, eave, l], [w, eave, -l], [0, top, -l], [0, top, l]]);
-  b.face(STUFF.roof, [[-w, eave, -l], [-w, eave, l], [0, top, l], [0, top, -l]]);
-  b.face(STUFF.wall, [[-0.4, 0.5, 0.6], [0.4, 0.5, 0.6], [0, 0.86, 0.6]]);
-  b.face(STUFF.wall, [[0.4, 0.5, -0.6], [-0.4, 0.5, -0.6], [0, 0.86, -0.6]]);
+  b.face(STUFF.roof, [
+    [w, eave, l],
+    [w, eave, -l],
+    [0, top, -l],
+    [0, top, l],
+  ]);
+  b.face(STUFF.roof, [
+    [-w, eave, -l],
+    [-w, eave, l],
+    [0, top, l],
+    [0, top, -l],
+  ]);
+  b.face(STUFF.wall, [
+    [-0.4, 0.5, 0.6],
+    [0.4, 0.5, 0.6],
+    [0, 0.86, 0.6],
+  ]);
+  b.face(STUFF.wall, [
+    [0.4, 0.5, -0.6],
+    [-0.4, 0.5, -0.6],
+    [0, 0.86, -0.6],
+  ]);
   b.box(STUFF.wall, [0.2, 0.55, 0.25], [0.14, 0.4, 0.14]);
   for (const side of [-1, 1]) {
     for (const z of [-0.34, 0.06, 0.4]) {
       const x = 0.41 * side;
       const near = 0.09 * side;
-      b.face(STUFF.window, [[x, 0.14, z + near], [x, 0.14, z - near], [x, 0.38, z - near], [x, 0.38, z + near]]);
+      b.face(STUFF.window, [
+        [x, 0.14, z + near],
+        [x, 0.14, z - near],
+        [x, 0.38, z - near],
+        [x, 0.38, z + near],
+      ]);
     }
     const z = 0.61 * side;
     const near = 0.1 * side;
-    b.face(STUFF.window, [[-near, 0.1, z], [near, 0.1, z], [near, 0.4, z], [-near, 0.4, z]]);
+    b.face(STUFF.window, [
+      [-near, 0.1, z],
+      [near, 0.1, z],
+      [near, 0.4, z],
+      [-near, 0.4, z],
+    ]);
   }
 };
 
@@ -155,20 +204,30 @@ const boat = (b: Builder) => {
   }
   b.face(STUFF.deck, rim);
   b.box(STUFF.trunk, [0, deck, 0.08], [0.03, 1.12, 0.03]);
-  const main: Point[] = [[0.0, 0.3, 0.05], [0.09, 0.3, -0.58], [0, 1.24, 0.05]];
-  const jib: Point[] = [[0, 0.24, 0.66], [0.07, 0.28, 0.13], [0, 1.02, 0.12]];
+  const main: Point[] = [
+    [0.0, 0.3, 0.05],
+    [0.09, 0.3, -0.58],
+    [0, 1.24, 0.05],
+  ];
+  const jib: Point[] = [
+    [0, 0.24, 0.66],
+    [0.07, 0.28, 0.13],
+    [0, 1.02, 0.12],
+  ];
   for (const sail of [main, jib]) {
     b.face(STUFF.sail, sail);
-    b.face(STUFF.sail, [...sail].reverse());
+    b.face(STUFF.sail, [...sail].toReversed());
   }
 };
 
+/** How wide the lighthouse stands at a height. */
+const girth = (y: number) => 0.22 - y * 0.075;
+
 const lighthouse = (b: Builder) => {
   b.drum(STUFF.wall, [-0.4, 0.06], [0.34, 0.31], 16);
-  const at = (y: number) => 0.22 - y * 0.075;
   for (let i = 0; i < 5; i++) {
     const [low, high] = [0.06 + i * 0.26, 0.06 + (i + 1) * 0.26];
-    b.drum(i % 2 ? STUFF.red : STUFF.wall, [low, high], [at(low), at(high)], 16);
+    b.drum(i % 2 ? STUFF.red : STUFF.wall, [low, high], [girth(low), girth(high)], 16);
   }
   b.drum(STUFF.wall, [1.36, 1.42], [0.12, 0.2], 16);
   b.drum(STUFF.wall, [1.42, 1.46], [0.2, 0], 16);

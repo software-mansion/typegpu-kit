@@ -56,7 +56,11 @@ function series(state: number) {
   };
 }
 
-export async function createScene(root: Scope, surface: Surface, options: Loaded<typeof assets> & Options) {
+export async function createScene(
+  root: Scope,
+  surface: Surface,
+  options: Loaded<typeof assets> & Options,
+) {
   const values = { print: 'surprise' as Kind | 'surprise', flood: 1, hills: 1, sound: 0.6 };
 
   const { random = series(11) } = options;
@@ -164,7 +168,10 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
         const at = story.dive < 0.05 ? landAt(0) : undefined;
         if (!story.press()) return;
         touch = at
-          ? [Math.max(-REACH.x, Math.min(REACH.x, at[0])), Math.max(-REACH.z, Math.min(REACH.z, at[1]))]
+          ? [
+              Math.max(-REACH.x, Math.min(REACH.x, at[0])),
+              Math.max(-REACH.z, Math.min(REACH.z, at[1])),
+            ]
           : [0, 0];
       },
       end() {
@@ -178,7 +185,11 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
       time += dt;
       story.update(dt);
       const { latest } = gauge;
-      if (story.phase === 'held' && story.held > 2 && (latest.depth > FULL || story.held > LONGEST)) {
+      if (
+        story.phase === 'held' &&
+        story.held > 2 &&
+        (latest.depth > FULL || story.held > LONGEST)
+      ) {
         story.unlock();
         if (story.touched) sound.unlock();
       }
@@ -209,7 +220,8 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
         dug = at;
         finger.moved = false;
       }
-      if (story.phase === 'held' || story.phase === 'open') dam.update(dt, latest.outside, story.held);
+      if (story.phase === 'held' || story.phase === 'open')
+        dam.update(dt, latest.outside, story.held);
       const { gap } = dam;
       open = story.flooding ? open + dt : 0;
       water.flow.write({

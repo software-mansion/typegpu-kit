@@ -4,7 +4,7 @@ import { cameras, passes } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import type { DayLight } from './day.ts';
-import { CORE, insideOval, PERIOD, SIZE } from './grid.ts';
+import { cornerOf, CORE, insideOval, PERIOD, SIZE } from './grid.ts';
 import type { LandSurface } from './surface.ts';
 import { DAM } from './water.ts';
 
@@ -50,12 +50,18 @@ export function createSpray(
         let p = (d.vec2f(randf.sample(), randf.sample()) - 0.5) * SIZE;
         if (randf.sample() < AT_DAM) {
           const turn = DAM.angle + (randf.sample() - 0.5) * 1.1;
-          p = CORE + d.vec2f(std.cos(turn), std.sin(turn)) * (PERIOD * (0.4 + randf.sample() * 1.6));
+          p =
+            CORE + d.vec2f(std.cos(turn), std.sin(turn)) * (PERIOD * (0.4 + randf.sample() * 1.6));
         }
         const shape = surface.shapeAt(p);
         const depth = shape.y - shape.x;
         const speed = std.length(shape.zw);
-        if (depth > 0.012 && depth < 0.32 && speed > 1.25 + randf.sample() * 1.2 && insideOval(p) > 0.1) {
+        if (
+          depth > 0.012 &&
+          depth < 0.32 &&
+          speed > 1.25 + randf.sample() * 1.2 &&
+          insideOval(p) > 0.1
+        ) {
           const up = 0.25 + randf.sample() * 0.32 * std.min(speed, 3.2);
           const aside = d.vec2f(randf.sample(), randf.sample()) - 0.5;
           drops.$[gid.x] = Drop({
@@ -76,11 +82,7 @@ export function createSpray(
     at: (vertex, instance) => {
       'use gpu';
       const drop = Drop(seen.$[instance]);
-      const corner = d.vec2f(
-        d.f32((d.u32(0x32) >>> vertex) & 1),
-        d.f32((d.u32(0x2c) >>> vertex) & 1),
-      );
-      const uv = corner * 2 - 1;
+      const uv = cornerOf(vertex);
       const p = drop.at.xz;
       // Drawn from where the drop was to where it is, as a shutter would see it
       const now = d.vec3f(p.x, drop.at.y * day.tall(p), p.y);
@@ -92,7 +94,7 @@ export function createSpray(
       const axis = std.normalize(along + d.vec2f(1e-5, 0));
       const side = d.vec2f(-axis.y, axis.x);
       const size = drop.size * std.saturate(drop.left * 6) * std.step(1e-4, drop.left) * 1.6;
-      const end = std.mix(tail, head, corner.x);
+      const end = std.mix(tail, head, uv.x * 0.5 + 0.5);
       const spread = ((axis * uv.x + side * uv.y) * size) / shape;
       const light = surface.lightAt(p).x;
       return Card({ position: d.vec4f(end.xy + spread, end.zw), uv, light });
@@ -101,7 +103,8 @@ export function createSpray(
       'use gpu';
       const its = day.uniform.$;
       const alpha = std.smoothstep(1, 0.2, std.length(uv)) * 0.6;
-      const color = its.sunColor * (light * 0.75 * std.max(its.sun.y, 0.15)) + its.zenith + its.horizon * 0.3;
+      const color =
+        its.sunColor * (light * 0.75 * std.max(its.sun.y, 0.15)) + its.zenith + its.horizon * 0.3;
       return d.vec4f(color * alpha, alpha);
     },
     blend: {

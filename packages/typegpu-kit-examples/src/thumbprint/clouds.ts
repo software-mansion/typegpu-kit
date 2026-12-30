@@ -5,7 +5,7 @@ import { randf } from '@typegpu/noise';
 import { d, std } from 'typegpu';
 import type { DayLight } from './day.ts';
 import type { Grain } from './grain.ts';
-import { SIZE } from './grid.ts';
+import { cornerOf, SIZE } from './grid.ts';
 
 const CLOUDS = 15;
 const PUFFS = 9;
@@ -34,16 +34,15 @@ export function createClouds({ day, grain }: { day: DayLight; grain: Grain }) {
       const x = std.fract((middle.x + drift.x) / wide + 0.5) * wide - wide / 2;
       const p = d.vec2f(x, middle.y + drift.y) + off;
       const at = d.vec3f(p.x, height + randf.sample() * 0.1, p.y);
-      const corner = d.vec2f(
-        d.f32((d.u32(0x32) >>> vertex) & 1),
-        d.f32((d.u32(0x2c) >>> vertex) & 1),
-      );
-      const uv = corner * 2 - 1;
+      const uv = cornerOf(vertex);
       // The cards lie flat like the land, so they pass as the eye tips
       const world = at + d.vec3f(uv.x * size, 0, uv.y * size);
       const near = std.distance(cameras.current.$.position, at);
       const alpha =
-        day.risen(p) * (1 - its.night) * (1 - its.kindled) * std.smoothstep(0.6, 2.4, near) *
+        day.risen(p) *
+        (1 - its.night) *
+        (1 - its.kindled) *
+        std.smoothstep(0.6, 2.4, near) *
         std.smoothstep(HEIGHT.x + 0.1, HEIGHT.y, cameras.current.$.position.y);
       return Puff({ position: cameras.toClip(world), uv, at: p + uv * size, alpha });
     },
@@ -52,9 +51,9 @@ export function createClouds({ day, grain }: { day: DayLight; grain: Grain }) {
       const its = day.uniform.$;
       const p = at * 0.8;
       const lumps = grain.at(p, 2.2, std.dpdx(p), std.dpdy(p));
-      const body = std.smoothstep(1, 0.1, std.length(uv) + lumps.x * 0.35 + lumps.y * 0.12);
-      const shown = body * alpha * 0.62;
-      const color = its.sunColor * 0.27 + its.zenith * 0.6 + its.horizon * 0.25;
+      const body = std.smoothstep(1, 0.1, std.length(uv) + lumps.x * 0.4 + lumps.y * 0.03);
+      const shown = body * alpha * 0.7;
+      const color = its.sunColor * 0.34 + its.zenith * 0.6 + its.horizon * 0.35;
       return d.vec4f(color * (0.9 + lumps.x * 0.25) * shown, shown);
     },
     blend: {

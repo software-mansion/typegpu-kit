@@ -49,6 +49,12 @@ export const floorAt = (point: d.v2f) => {
   return std.mix(FLOOR.x, FLOOR.y, near);
 };
 
+/** The corner of a card a vertex draws, from -1 to 1, for two triangles. */
+export const cornerOf = (vertex: number) => {
+  'use gpu';
+  return d.vec2f(d.f32((d.u32(0x32) >>> vertex) & 1), d.f32((d.u32(0x2c) >>> vertex) & 1)) * 2 - 1;
+};
+
 /** A kernel that runs once for every cell. */
 export const perCell = tgpu.computeFn({
   workgroupSize: [8, 8],

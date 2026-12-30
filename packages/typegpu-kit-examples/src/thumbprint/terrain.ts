@@ -64,14 +64,7 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
   };
 
   /** The land as it stands: stone where it is steep, fields where it is level. */
-  const ground = (
-    q: d.v2f,
-    height: number,
-    traces: d.v4f,
-    normal: d.v3f,
-    dx: d.v2f,
-    dy: d.v2f,
-  ) => {
+  const ground = (q: d.v2f, height: number, traces: d.v4f, normal: d.v3f, dx: d.v2f, dy: d.v2f) => {
     'use gpu';
     const broad = grain.at(q, 5.2, dx, dy);
     const fine = grain.at(q + 1.7, 0.9, dx, dy);
@@ -89,7 +82,8 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
     }
     const rows = std.fract(traces.x * 13);
     const wide = std.length(dx) + std.length(dy);
-    const furrow = std.smoothstep(0.5, 0.2, std.abs(rows - 0.5)) * std.smoothstep(0.02, 0.006, wide);
+    const furrow =
+      std.smoothstep(0.5, 0.2, std.abs(rows - 0.5)) * std.smoothstep(0.02, 0.006, wide);
     field *= 1 - 0.32 * furrow * std.step(0.45, parcel);
     // Limestone in beds, darker where it weathers
     const bed = std.fract(up * 21 + broad.x * 0.5);
@@ -113,11 +107,7 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
     const down = surface.shapeAt(p + d.vec2f(0, e));
     const upper = surface.shapeAt(p - d.vec2f(0, e));
     return (
-      d.vec2f(
-        std.dot(right.xy - left.xy, channel),
-        std.dot(down.xy - upper.xy, channel),
-      ) /
-      (2 * e)
+      d.vec2f(std.dot(right.xy - left.xy, channel), std.dot(down.xy - upper.xy, channel)) / (2 * e)
     );
   };
 
@@ -235,13 +225,20 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
       const path = thick * (1 + 1 / std.max(-into.y, 0.4));
       const through = std.exp(-ABSORB * path);
       const caustic =
-        1 + std.smoothstep(0.02, 0.1, thick) * 2.2 * std.max(0, swell.x) * std.smoothstep(0.3, 0.1, thick);
+        1 +
+        std.smoothstep(0.02, 0.1, thick) *
+          2.2 *
+          std.max(0, swell.x) *
+          std.smoothstep(0.3, 0.1, thick);
       const murk = std.saturate(top.w * 0.8);
       const deep =
         std.mix(TURQUOISE, SILT * 0.7, murk) *
-        (its.sunColor * (lit.x * cloud * std.max(its.sun.y, 0.05) * 0.75) + its.zenith * lit.y * 0.7 +
+        (its.sunColor * (lit.x * cloud * std.max(its.sun.y, 0.05) * 0.75) +
+          its.zenith * lit.y * 0.7 +
           its.horizon * 0.12);
-      let water = color * through * caustic * (1 - murk * 0.5) + deep * (1 - std.exp(-path * (6 + murk * 14)));
+      let water =
+        color * through * caustic * (1 - murk * 0.5) +
+        deep * (1 - std.exp(-path * (6 + murk * 14)));
       const facing = std.saturate(std.dot(face, view * -1));
       const fresnel = 0.025 + 0.975 * (1 - facing) ** 5;
       const mirror = std.reflect(view, face);
@@ -273,7 +270,10 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
       const foamy =
         FOAM *
         (0.66 + froth * 0.9) *
-        (its.sunColor * (lit.x * cloud * std.max(its.sun.y, 0.1) * 0.85) + its.zenith * lit.y + its.horizon * 0.2 + beam * 0.12);
+        (its.sunColor * (lit.x * cloud * std.max(its.sun.y, 0.1) * 0.85) +
+          its.zenith * lit.y +
+          its.horizon * 0.2 +
+          beam * 0.12);
       water = std.mix(water, foamy, white * 0.92);
       water += beam * 0.07;
       if (its.night > 0) {
@@ -327,8 +327,14 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
     const outside = std.smoothstep(0.004, -0.004, insideOval(p));
     let color = glass(p, view) + glyph * (1 - risen);
     if (risen * (1 - outside) > 0) {
-      const lines = glyph * (light.$.kindled * day.lit(p));
-      color = std.mix(color, land(meet(world, view), view, dx, dy, edge) + lines, risen * (1 - outside));
+      // On the climb the land sinks into the dark, and leaves the lines the lamps drew
+      const lines = glyph * light.$.kindled;
+      const sunk = std.mix(
+        land(meet(world, view), view, dx, dy, edge),
+        glass(p, view),
+        0.95 * light.$.kindled,
+      );
+      color = std.mix(color, sunk + lines, risen * (1 - outside));
     }
     return d.vec4f(color, 1);
   };

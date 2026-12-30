@@ -4,7 +4,7 @@ import { cameras, passes } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import type { DayLight } from './day.ts';
-import { CORE, floorAt, insideOval, PERIOD, SIZE, uvOf } from './grid.ts';
+import { cornerOf, CORE, floorAt, insideOval, PERIOD, SIZE, uvOf } from './grid.ts';
 import { buildModels, Corner, LANTERN, type Model, STUFF } from './models.ts';
 import type { Print } from './print.ts';
 import type { LandSurface } from './surface.ts';
@@ -48,7 +48,7 @@ const COLORS = (() => {
   return tgpu.const(d.arrayOf(d.vec3f, colors.length), colors);
 })();
 
-/** A thing on the land: its foot with its scale in w; its turn, heel, tint, and 1 if it floats. */
+/** A thing on the land: its foot with its scale in w; its turn, heel, tint, and 1 once it floats. */
 const Prop = d.struct({ foot: d.vec4f, pose: d.vec4f });
 const Boat = d.struct({ at: d.vec2f, going: d.vec2f });
 
@@ -68,9 +68,7 @@ export function createProps(
 ) {
   const models = buildModels();
   const corners = root.createReadonly(d.arrayOf(Corner, models.corners.length), models.corners);
-  const props = root
-    .createBuffer(d.arrayOf(Prop, TOTAL))
-    .$usage('storage');
+  const props = root.createBuffer(d.arrayOf(Prop, TOTAL)).$usage('storage');
   const placed = props.as('mutable');
   const seen = props.as('readonly');
   const boats = root.createMutable(d.arrayOf(Boat, CAST.boat.count));
@@ -126,7 +124,8 @@ export function createProps(
       let climbs = d.i32(1);
       let turn = randf.sample() * Math.PI * 2;
       let wander = d.f32(0.12);
-      const wood = std.sin(p.x * 3.1 + seed.$) * std.sin(p.y * 2.7 - seed.$ * 2) + randf.sample() - 0.5;
+      const wood =
+        std.sin(p.x * 3.1 + seed.$) * std.sin(p.y * 2.7 - seed.$ * 2) + randf.sample() - 0.5;
       if (i >= CASTED) {
         scale = 1;
         climbs = 30;
@@ -152,15 +151,18 @@ export function createProps(
       const ridge = ridgeAt(p);
       if (i >= firsts.house && i < firsts.sheep) {
         // Houses face along their ridge
-        turn = std.atan2(ridge.z, ridge.y) * 0.5 + std.select(d.f32(0), Math.PI / 2, randf.sample() > 0.3);
+        turn =
+          std.atan2(ridge.z, ridge.y) * 0.5 +
+          std.select(d.f32(0), Math.PI / 2, randf.sample() > 0.3);
       }
       const shape = surface.shapeAt(p);
-      const slope = std.length(
-        d.vec2f(
-          surface.shapeAt(p + d.vec2f(0.03, 0)).x - surface.shapeAt(p - d.vec2f(0.03, 0)).x,
-          surface.shapeAt(p + d.vec2f(0, 0.03)).x - surface.shapeAt(p - d.vec2f(0, 0.03)).x,
-        ),
-      ) / 0.06;
+      const slope =
+        std.length(
+          d.vec2f(
+            surface.shapeAt(p + d.vec2f(0.03, 0)).x - surface.shapeAt(p - d.vec2f(0.03, 0)).x,
+            surface.shapeAt(p + d.vec2f(0, 0.03)).x - surface.shapeAt(p - d.vec2f(0, 0.03)).x,
+          ),
+        ) / 0.06;
       const fits =
         insideOval(p) > 0.12 &&
         shape.x - floorAt(p) > 0.24 &&
@@ -187,15 +189,22 @@ export function createProps(
       const boat = Boat(boats.$[i]);
       const here = surface.shapeAt(boat.at);
       const depth = here.y - here.x;
-      let pose = d.vec4f(placed.$[firsts.boat + i].pose.xyz, 1);
+      let pose = d.vec4f(placed.$[firsts.boat + i].pose);
+      if (depth > 0.02) {
+        pose.w = 1;
+      }
       if (depth > 0.02) {
         const e = 0.07;
         const right = surface.shapeAt(boat.at + d.vec2f(e, 0));
         const left = surface.shapeAt(boat.at - d.vec2f(e, 0));
         const down = surface.shapeAt(boat.at + d.vec2f(0, e));
         const upper = surface.shapeAt(boat.at - d.vec2f(0, e));
-        const deeper = d.vec2f(right.y - right.x - left.y + left.x, down.y - down.x - upper.y + upper.x);
-        const home = std.normalize(CORE - boat.at) * std.smoothstep(0.3, 0.6, std.distance(CORE, boat.at));
+        const deeper = d.vec2f(
+          right.y - right.x - left.y + left.x,
+          down.y - down.x - upper.y + upper.x,
+        );
+        const home =
+          std.normalize(CORE - boat.at) * std.smoothstep(0.3, 0.6, std.distance(CORE, boat.at));
         let apart = d.vec2f();
         for (let k = d.u32(0); k < CAST.boat.count; k++) {
           const to = boat.at - boats.$[k].at;
@@ -204,7 +213,11 @@ export function createProps(
             apart += (to / std.max(near, 0.001)) * (0.16 - near);
           }
         }
-        const wish = here.zw * 1.05 + home * (0.08 + 0.14 * std.fract(d.f32(i) * 0.755)) + std.clamp(deeper * 3, d.vec2f(-0.7), d.vec2f(0.7)) + apart * 6;
+        const wish =
+          here.zw * 1.05 +
+          home * (0.08 + 0.14 * std.fract(d.f32(i) * 0.755)) +
+          std.clamp(deeper * 3, d.vec2f(-0.7), d.vec2f(0.7)) +
+          apart * 6;
         boat.going = std.mix(boat.going, wish, 1 - std.exp(-pace.$ * 5));
         boat.at += boat.going * pace.$;
         const speed = std.length(boat.going);
@@ -218,12 +231,21 @@ export function createProps(
       } else {
         // Aground, she heels over on her side
         boat.going = d.vec2f();
-        pose.y = std.mix(pose.y, 0.75 * std.sign(std.sin(d.f32(i) * 2.4) + 0.01), 1 - std.exp(-pace.$ * 5));
+        pose.y = std.mix(
+          pose.y,
+          0.75 * std.sign(std.sin(d.f32(i) * 2.4) + 0.01),
+          1 - std.exp(-pace.$ * 5),
+        );
       }
       boats.$[i] = Boat(boat);
       const after = surface.shapeAt(boat.at);
       placed.$[firsts.boat + i] = Prop({
-        foot: d.vec4f(boat.at.x, std.max(after.x, after.y), boat.at.y, CAST.boat.scale * (0.85 + 0.35 * std.fract(d.f32(i) * 0.618))),
+        foot: d.vec4f(
+          boat.at.x,
+          std.max(after.x, after.y),
+          boat.at.y,
+          pose.w * CAST.boat.scale * (0.85 + 0.35 * std.fract(d.f32(i) * 0.618)),
+        ),
         pose,
       });
     }),
@@ -234,7 +256,11 @@ export function createProps(
     'use gpu';
     const p = prop.foot.xz;
     const up = day.risen(p);
-    const gone = std.smoothstep(0.14, 0.04, prop.foot.y - std.mix(surface.groundAt(p), prop.foot.y, prop.pose.w));
+    const gone = std.smoothstep(
+      0.14,
+      0.04,
+      prop.foot.y - std.mix(surface.groundAt(p), prop.foot.y, prop.pose.w),
+    );
     const grown = std.smoothstep(0.35, 0.95, up);
     return d.vec4f(p.x, prop.foot.y * day.tall(p), p.y, prop.foot.w * grown * gone);
   };
@@ -250,18 +276,18 @@ export function createProps(
       // Seen from high up at night, the lamps draw the glyph alone
       foot.w *= std.smoothstep(0.55, 0.15, day.uniform.$.kindled);
       const stuff = d.u32(corner.place.w);
-      let place = corner.place.xyz * foot.w;
+      let spot = corner.place.xyz * foot.w;
       let normal = d.vec3f(corner.normal.xyz);
       const heel = prop.pose.y;
       const cr = std.cos(heel);
       const sr = std.sin(heel);
-      place = d.vec3f(place.x * cr - place.y * sr, place.x * sr + place.y * cr, place.z);
+      spot = d.vec3f(spot.x * cr - spot.y * sr, spot.x * sr + spot.y * cr, spot.z);
       normal = d.vec3f(normal.x * cr - normal.y * sr, normal.x * sr + normal.y * cr, normal.z);
       const c = std.cos(prop.pose.x);
       const s = std.sin(prop.pose.x);
-      place = d.vec3f(place.x * c + place.z * s, place.y, place.z * c - place.x * s);
+      spot = d.vec3f(spot.x * c + spot.z * s, spot.y, spot.z * c - spot.x * s);
       normal = d.vec3f(normal.x * c + normal.z * s, normal.y, normal.z * c - normal.x * s);
-      const world = foot.xyz + place;
+      const world = foot.xyz + spot;
       let color = d.vec3f(COLORS.$[stuff]);
       let glow = d.f32(0);
       if (stuff === STUFF.leaf) {
@@ -303,11 +329,6 @@ export function createProps(
     },
   });
 
-  const cornerOf = (vertex: number) => {
-    'use gpu';
-    return d.vec2f(d.f32((d.u32(0x32) >>> vertex) & 1), d.f32((d.u32(0x2c) >>> vertex) & 1)) * 2 - 1;
-  };
-
   /** Soft shadows that lie along the ground, away from the sun. */
   const shadows = passes.drawing({
     label: 'prop shadows',
@@ -322,12 +343,14 @@ export function createProps(
       const away = (sun.xz / flat) * -1;
       const side = d.vec2f(-away.y, away.x);
       const long = std.min(flat / sun.y, 2.4) * foot.w * 0.5 + foot.w * 0.45;
-      const p = foot.xz + away * (uv.y * long + long - foot.w * 0.45) + side * (uv.x * foot.w * 0.5);
+      const p =
+        foot.xz + away * (uv.y * long + long - foot.w * 0.45) + side * (uv.x * foot.w * 0.5);
       const shape = surface.shapeAt(p);
       const world = d.vec3f(p.x, std.max(shape.x, shape.y) * day.tall(p) + 0.006, p.y);
       // A shadow that runs over a cliff's edge would hang in the air
       const drop = std.smoothstep(0.1, 0.03, foot.y - world.y);
-      const light = surface.lightAt(foot.xz).x * std.saturate(sun.y * 6) * (1 - day.uniform.$.night) * drop;
+      const light =
+        surface.lightAt(foot.xz).x * std.saturate(sun.y * 6) * (1 - day.uniform.$.night) * drop;
       return Card({ position: cameras.toClip(world), uv, light });
     },
     pixelOf: ({ uv, light }) => {
@@ -358,7 +381,11 @@ export function createProps(
       const spread = d.vec2f((size * view.size.y) / view.size.x, size) * clip.w;
       const warmth = 0.6 + prop.pose.z * 0.8;
       const light = day.lit(foot.xz) * day.uniform.$.night * warmth;
-      return Card({ position: d.vec4f(clip.xy + uv * spread, clip.z - 0.0004 * clip.w, clip.w), uv, light });
+      return Card({
+        position: d.vec4f(clip.xy + uv * spread, clip.z - 0.0004 * clip.w, clip.w),
+        uv,
+        light,
+      });
     },
     pixelOf: ({ uv, light }) => {
       'use gpu';
@@ -391,7 +418,11 @@ export function createProps(
       // Turned about its own line to face the eye
       const broad = std.normalize(std.cross(line, cameras.current.$.position - lantern));
       const world = lantern + line * far + broad * uv.x;
-      return Card({ position: cameras.toClip(world), uv, light: day.uniform.$.beam * (1 - day.uniform.$.kindled) });
+      return Card({
+        position: cameras.toClip(world),
+        uv,
+        light: day.uniform.$.beam * (1 - day.uniform.$.kindled),
+      });
     },
     pixelOf: ({ uv, light }) => {
       'use gpu';

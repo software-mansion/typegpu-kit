@@ -9,7 +9,7 @@ import { DAM } from './water.ts';
 const AROUND = 16;
 
 export function createGauge(root: TgpuRoot, surface: LandSurface) {
-  const reading = root.createBuffer(d.vec3f).$usage('storage');
+  const reading = root.createBuffer(d.vec4f).$usage('storage');
   const written = reading.as('mutable');
   const measure = root.createComputePipeline({
     compute: tgpu.computeFn({ workgroupSize: [1] })(() => {
@@ -28,7 +28,7 @@ export function createGauge(root: TgpuRoot, surface: LandSurface) {
       }
       const gate = d.vec2f(Math.cos(DAM.angle), Math.sin(DAM.angle));
       const outer = surface.shapeAt(CORE + gate * (PERIOD * 1.75));
-      written.$ = d.vec3f(depth / AROUND, speed / (AROUND * 4), outer.y - outer.x);
+      written.$ = d.vec4f(depth / AROUND, speed / (AROUND * 4), outer.y - outer.x, 0);
     }),
   });
   const reader = readback.create(root, reading, { hz: 30 });

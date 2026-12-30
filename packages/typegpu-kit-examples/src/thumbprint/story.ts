@@ -163,7 +163,11 @@ export function createStory() {
         held += dt;
         const leaving = left * (1 - smooth(held / LEAVE));
         dive = Math.max(leaving, Math.min(clamp(held / DIVE), dive + dt / DIVE));
-        hour = 0.12 + clamp(held / 1.3) * 0.3 + clamp((held - 1.3) / 5.5) * 0.62 + clamp((held - 7) / 6) * 0.2;
+        hour =
+          0.12 +
+          clamp(held / 1.3) * 0.3 +
+          clamp((held - 1.3) / 5.5) * 0.62 +
+          clamp((held - 7) / 6) * 0.2;
         minutes = lerp(DAWN, NOON, smooth(held / 4));
       } else if (phase === 'open') {
         hour = Math.min(2, hour + dt * 0.85);

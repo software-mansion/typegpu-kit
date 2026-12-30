@@ -85,16 +85,11 @@ export function createSurface(root: TgpuRoot, water: Water, print: Print, day: D
         up = water.discharge.$[index - GRID.x].y;
       }
       const out = d.vec2f(water.discharge.$[index]);
-      let velocity = (d.vec2f(left, up) + out) * 0.5 / std.max(cell.y, 0.01);
+      let velocity = ((d.vec2f(left, up) + out) * 0.5) / std.max(cell.y, 0.01);
       const speed = std.length(velocity);
       velocity *= std.min(1, 4 / std.max(speed, 1e-3));
 
-      const before = std.textureSampleLevel(
-        tracesRead.$,
-        linear.$,
-        uvOf(p - velocity * pace.$),
-        0,
-      );
+      const before = std.textureSampleLevel(tracesRead.$, linear.$, uvOf(p - velocity * pace.$), 0);
       const damp = std.textureLoad(tracesRead.$, gid.xy, 0).y;
       const slow = std.exp(-pace.$ * 0.09);
       let foam = before.z * std.exp(-pace.$ * 1.5);
@@ -141,7 +136,7 @@ export function createSurface(root: TgpuRoot, water: Water, print: Print, day: D
       let stride = d.f32(SHADOW.first);
       for (let i = 0; i < SHADOW.steps; i++) {
         const above = base + far * climb - heightAt(p + heading * far);
-        sunny = std.min(sunny, 0.5 + above / (SHADOW.soft * (0.12 + far)) * 0.5);
+        sunny = std.min(sunny, 0.5 + (above / (SHADOW.soft * (0.12 + far))) * 0.5);
         stride *= SHADOW.growth;
         far += stride;
       }

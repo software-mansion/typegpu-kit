@@ -2,23 +2,28 @@
 
 export type Sound = ReturnType<typeof createSound>;
 
+/** Moves a gain, and lets it fade if the frames that follow it stop coming. */
+const follow = (gain: AudioParam, value: number, now: number, ease: number) => {
+  gain.cancelScheduledValues(now);
+  gain.setTargetAtTime(value, now, ease);
+  if (value > 0) gain.setTargetAtTime(0, now + 0.4, 0.2);
+};
+
 export function createSound() {
   let context: AudioContext | undefined;
   let water: { gain: GainNode; tone: BiquadFilterNode } | undefined;
   let wind: { gain: GainNode; tone: BiquadFilterNode } | undefined;
   let out: GainNode | undefined;
   let level = 0.6;
-  /** Moves a gain, and lets it fade if the frames that follow it stop coming. */
-  const follow = (gain: AudioParam, value: number, now: number, ease: number) => {
-    gain.cancelScheduledValues(now);
-    gain.setTargetAtTime(value, now, ease);
-    if (value > 0) gain.setTargetAtTime(0, now + 0.4, 0.2);
-  };
 
   const open = () => {
     if (context || typeof AudioContext === 'undefined') return;
     context = new AudioContext();
-    const limiter = new DynamicsCompressorNode(context, { threshold: -14, ratio: 12, attack: 0.004 });
+    const limiter = new DynamicsCompressorNode(context, {
+      threshold: -14,
+      ratio: 12,
+      attack: 0.004,
+    });
     out = new GainNode(context, { gain: level });
     out.connect(limiter).connect(context.destination);
     const { sampleRate } = context;
@@ -30,7 +35,11 @@ export function createSound() {
       data[i] = brown * 4;
     }
     const bed = (type: BiquadFilterType, frequency: number, rate: number) => {
-      const source = new AudioBufferSourceNode(context!, { buffer: noise, loop: true, playbackRate: rate });
+      const source = new AudioBufferSourceNode(context!, {
+        buffer: noise,
+        loop: true,
+        playbackRate: rate,
+      });
       const tone = new BiquadFilterNode(context!, { type, frequency, Q: 0.6 });
       const gain = new GainNode(context!, { gain: 0 });
       source.connect(tone).connect(gain).connect(out!);
@@ -44,7 +53,11 @@ export function createSound() {
   const strike = (frequency: number, after: number, loud: number, long: number) => {
     if (!context || !out) return;
     const at = context.currentTime + after;
-    for (const [ratio, share] of [[1, 1], [2.76, 0.35], [5.4, 0.12]] as const) {
+    for (const [ratio, share] of [
+      [1, 1],
+      [2.76, 0.35],
+      [5.4, 0.12],
+    ] as const) {
       const gain = new GainNode(context, { gain: 0 });
       gain.gain.setValueAtTime(0, at);
       gain.gain.linearRampToValueAtTime(loud * share, at + 0.012);

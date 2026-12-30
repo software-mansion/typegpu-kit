@@ -64,6 +64,30 @@ const Flow = d.struct({
   touch: d.vec2f,
 });
 
+/** The discharge across a face between two cells, towards the second when positive. */
+const across = (here: d.v2f, there: d.v2f, before: number) => {
+  'use gpu';
+  const fall = here.x + here.y - there.x - there.y;
+  const depth = std.max(here.x + here.y, there.x + there.y) - std.max(here.x, there.x);
+  if (depth < FILM) {
+    return d.f32(0);
+  }
+  const pushed = before + GRAVITY * depth * fall * CELLS * HALF;
+  // Friction taken implicitly, so a thin film stops instead of turning round
+  const rough = std.pow(depth, 7 / 3);
+  const slowed = pushed / (1 + (GRAVITY * HALF * ROUGHNESS * std.abs(pushed)) / rough);
+  const most = (SHARE / (CELLS * HALF)) as number;
+  return std.clamp(slowed, -there.y * most, here.y * most);
+};
+
+/** How near a point lies to a stroke, 1 at the edge of its width. */
+const nearTo = (p: d.v2f, stroke: d.v4f, width: number) => {
+  'use gpu';
+  const along = stroke.zw - stroke.xy;
+  const t = std.saturate(std.dot(p - stroke.xy, along) / std.max(std.dot(along, along), 1e-6));
+  return std.distance(p, stroke.xy + along * t) / std.max(width, 1e-3);
+};
+
 export function createWater(root: TgpuRoot, print: Print) {
   const count = GRID.x * GRID.z;
   /** Ground height in x and water depth in y. */
@@ -99,23 +123,18 @@ export function createWater(root: TgpuRoot, print: Print) {
       const radius = std.length(to) / PERIOD;
       // The lighthouse's rock stands narrow, to leave the last ring room for its water
       const moat = std.smoothstep(ROCK.x, ROCK.y, radius) * std.smoothstep(0.62, 0.5, radius);
-      const ridge = std.mix(
-        std.textureLoad(print.ridges.$, gid.xy, 0).x,
-        -1,
-        std.max(river, moat),
-      );
+      const ridge = std.mix(std.textureLoad(print.ridges.$, gid.xy, 0).x, -1, std.max(river, moat));
       const turn = std.atan2(to.y, to.x) - DAM.angle;
       const dam =
         std.exp(-((turn / DAM.width) ** 2)) *
         std.smoothstep(0.7, 1, radius) *
         std.smoothstep(1.75, 1.45, radius);
-      const saddle = std.smoothstep(0.12, 0.4, perlin2d.sample(at * 1.05)) *
-        std.smoothstep(1.7, 2.2, radius);
+      const saddle =
+        std.smoothstep(0.12, 0.4, perlin2d.sample(at * 1.05)) * std.smoothstep(1.7, 2.2, radius);
       // By turns to the left and the right, so the way in winds before the eye
       const side = std.select(NOTCH.sides.x, NOTCH.sides.y, std.fract(radius * 0.43) > 0.5);
       const off = (std.atan2(to.y, to.x) - Math.PI / 2 - side) * std.length(to);
-      const notch =
-        std.exp(-((off / NOTCH.half) ** 2)) * std.smoothstep(1.75, 2.1, radius);
+      const notch = std.exp(-((off / NOTCH.half) ** 2)) * std.smoothstep(1.75, 2.1, radius);
       const crest =
         CREST.height +
         perlin2d.sample(at * 0.55 + 9) * CREST.wander -
@@ -132,22 +151,6 @@ export function createWater(root: TgpuRoot, print: Print) {
       cells.$[index] = d.vec2f(height, std.max(0, GATE - height) * flow.$.fill);
     }),
   });
-
-  /** The discharge across a face between two cells, towards the second when positive. */
-  const across = (here: d.v2f, there: d.v2f, before: number) => {
-    'use gpu';
-    const fall = here.x + here.y - there.x - there.y;
-    const depth = std.max(here.x + here.y, there.x + there.y) - std.max(here.x, there.x);
-    if (depth < FILM) {
-      return d.f32(0);
-    }
-    const pushed = before + GRAVITY * depth * fall * CELLS * HALF;
-    // Friction taken implicitly, so a thin film stops instead of turning round
-    const rough = std.pow(depth, 7 / 3);
-    const slowed = pushed / (1 + (GRAVITY * HALF * ROUGHNESS * std.abs(pushed)) / rough);
-    const most = (SHARE / (CELLS * HALF)) as number;
-    return std.clamp(slowed, -there.y * most, here.y * most);
-  };
 
   /** Pushes water from cell to cell, reading the discharges of `from` and writing `to`. */
   const pushing = (from: typeof discharge, to: typeof discharge) =>
@@ -177,51 +180,48 @@ export function createWater(root: TgpuRoot, print: Print) {
   /** Moves the water the discharges of `sent` carry, and lets it in and out. */
   const settling = (sent: typeof discharge) =>
     root.createComputePipeline({
-    compute: perCell(({ gid }) => {
-      'use gpu';
-      const index = indexOf(gid.x, gid.y);
-      const cell = d.vec2f(cells.$[index]);
-      const out = d.vec2f(sent.$[index]);
-      let left = d.f32(0);
-      let up = d.f32(0);
-      if (gid.x > 0) {
-        left = sent.$[index - 1].x;
-      }
-      if (gid.y > 0) {
-        up = sent.$[index - GRID.x].y;
-      }
-      const its = Flow(flow.$);
-      let depth = std.max(0, cell.y + (left - out.x + up - out.y) * CELLS * HALF);
-      const p = pointOf(gid.xy);
-      if (its.gate > 0 && p.y > 2) {
-        const inside = insideOval(p);
-        if (inside > 0.02 && inside < 0.2 && std.abs(p.x) < its.open) {
-          const room = std.max(0, GATE - cell.x - depth);
-          depth += std.min(its.gate * HALF, room);
+      compute: perCell(({ gid }) => {
+        'use gpu';
+        const index = indexOf(gid.x, gid.y);
+        const cell = d.vec2f(cells.$[index]);
+        const out = d.vec2f(sent.$[index]);
+        let left = d.f32(0);
+        let up = d.f32(0);
+        if (gid.x > 0) {
+          left = sent.$[index - 1].x;
         }
-      }
-      if (its.drain + its.plug > 0) {
-        const core = std.smoothstep(1.1, 0.4, std.distance(p, CORE));
-        const rim = std.max(std.abs(p.x) - 3.9, std.abs(p.y) - 4.9);
-        const leak = its.drain + its.plug * core + std.select(d.f32(0), 4, rim > 0);
-        depth = std.max(0, depth - leak * HALF);
-      }
-      // A lip the water runs over fast wears down, so a saddle that spills breaks through
-      const speed = std.length(d.vec2f(left + out.x, up + out.y)) * 0.5 / std.max(depth, 0.01);
-      const lip = std.saturate((cell.x - floorAt(p) - 0.08) * 8);
-      const worn = CUT.rate * std.min(std.max(0, speed - CUT.from), 2) * lip * HALF *
-        std.step(0.004, depth) * std.step(0, insideOval(p));
-      cells.$[index] = d.vec2f(cell.x - worn, depth);
-    }),
-  });
-
-  /** How near a point lies to a stroke, 1 at the edge of its width. */
-  const nearTo = (p: d.v2f, stroke: d.v4f, width: number) => {
-    'use gpu';
-    const along = stroke.zw - stroke.xy;
-    const t = std.saturate(std.dot(p - stroke.xy, along) / std.max(std.dot(along, along), 1e-6));
-    return std.distance(p, stroke.xy + along * t) / std.max(width, 1e-3);
-  };
+        if (gid.y > 0) {
+          up = sent.$[index - GRID.x].y;
+        }
+        const its = Flow(flow.$);
+        let depth = std.max(0, cell.y + (left - out.x + up - out.y) * CELLS * HALF);
+        const p = pointOf(gid.xy);
+        if (its.gate > 0 && p.y > 2) {
+          const inside = insideOval(p);
+          if (inside > 0.02 && inside < 0.2 && std.abs(p.x) < its.open) {
+            const room = std.max(0, GATE - cell.x - depth);
+            depth += std.min(its.gate * HALF, room);
+          }
+        }
+        if (its.drain + its.plug > 0) {
+          const core = std.smoothstep(1.1, 0.4, std.distance(p, CORE));
+          const rim = std.max(std.abs(p.x) - 3.9, std.abs(p.y) - 4.9);
+          const leak = its.drain + its.plug * core + std.select(d.f32(0), 4, rim > 0);
+          depth = std.max(0, depth - leak * HALF);
+        }
+        // A lip the water runs over fast wears down, so a saddle that spills breaks through
+        const speed = (std.length(d.vec2f(left + out.x, up + out.y)) * 0.5) / std.max(depth, 0.01);
+        const lip = std.saturate((cell.x - floorAt(p) - 0.08) * 8);
+        const worn =
+          CUT.rate *
+          std.min(std.max(0, speed - CUT.from), 2) *
+          lip *
+          HALF *
+          std.step(0.004, depth) *
+          std.step(0, insideOval(p));
+        cells.$[index] = d.vec2f(cell.x - worn, depth);
+      }),
+    });
 
   /** Presses the finger's stroke and the breach into the ground, down to the valley floor. */
   const press = root.createComputePipeline({

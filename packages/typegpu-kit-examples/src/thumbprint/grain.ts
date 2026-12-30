@@ -20,6 +20,12 @@ const octaves = (at: d.v2f, count: number, keep: number) => {
   return sum;
 };
 
+const ripple = (at: d.v2f) => {
+  'use gpu';
+  const bent = at + octaves(at + 3.3, 2, 0.5) * 0.35;
+  return 1 - std.abs(octaves(bent * 2, 3, 0.5)) * 1.6;
+};
+
 export function createGrain(root: TgpuRoot) {
   const tile = root
     .createTexture({ size: [TEXELS, TEXELS], format: 'rgba16float', mipLevelCount: 10 })
@@ -36,11 +42,6 @@ export function createGrain(root: TgpuRoot) {
   const lattice = perlin2d.staticCache({ root, size: d.vec2u(LATTICE, LATTICE) });
   const levels = mipmaps.create(root, { output: tile }, { combine: mipmaps.mean });
 
-  const ripple = (at: d.v2f) => {
-    'use gpu';
-    const bent = at + octaves(at + 3.3, 2, 0.5) * 0.35;
-    return 1 - std.abs(octaves(bent * 2, 3, 0.5)) * 1.6;
-  };
   const texel = (uv: d.v2f) => {
     'use gpu';
     const at = uv * LATTICE;
@@ -48,10 +49,8 @@ export function createGrain(root: TgpuRoot) {
     const grit = octaves(at * 8 + 5.1, 4, 0.6);
     const step = 0.03;
     const here = ripple(at);
-    const slope = d.vec2f(
-      ripple(at + d.vec2f(step, 0)) - here,
-      ripple(at + d.vec2f(0, step)) - here,
-    ) / step;
+    const slope =
+      d.vec2f(ripple(at + d.vec2f(step, 0)) - here, ripple(at + d.vec2f(0, step)) - here) / step;
     return d.vec4f(broad, grit, slope);
   };
   const bake = images.baker(root, tile, { texel: tgpu.fn(texel).pipe(lattice.inject()) });

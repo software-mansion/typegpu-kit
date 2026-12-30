@@ -49,16 +49,29 @@ const KINDS = {
   whorl: { loops: [0, 0.35, 0, -0.55], deltas: [-2.6, -3.4, 2.9, -3.1], weights: [1, 1, 1] },
   'left loop': { loops: [0.1, 0.1, 0, 0], deltas: [2.5, -2.6, 0, 0], weights: [0, 1, 0] },
   'right loop': { loops: [-0.1, 0.1, 0, 0], deltas: [-2.5, -2.6, 0, 0], weights: [0, 1, 0] },
-  'double loop': { loops: [-0.6, 0.5, 0.6, -0.6], deltas: [-2.7, -3.3, 2.7, -3], weights: [1, 1, 1] },
+  'double loop': {
+    loops: [-0.6, 0.5, 0.6, -0.6],
+    deltas: [-2.7, -3.3, 2.7, -3],
+    weights: [1, 1, 1],
+  },
 } as const;
 export type Kind = keyof typeof KINDS;
 export const kinds = Object.keys(KINDS) as Kind[];
+
+/** The unit step along a ridge, in grid space, from its doubled direction. */
+const alongOf = (doubled: d.v2f) => {
+  'use gpu';
+  const angle = std.atan2(doubled.y, doubled.x) * 0.5;
+  return d.vec2f(std.cos(angle), -std.sin(angle));
+};
 
 /** The ridges, from -1 on a valley floor to 1 on a crest, with their doubled direction. */
 export function createPrint(root: TgpuRoot) {
   const pattern = root.createUniform(Pattern);
   const texture = () =>
-    root.createTexture({ size: [GRID.x, GRID.z], format: 'rgba16float' }).$usage('sampled', 'storage');
+    root
+      .createTexture({ size: [GRID.x, GRID.z], format: 'rgba16float' })
+      .$usage('sampled', 'storage');
   const [front, back] = [texture(), texture()];
   const read = [front.createView(d.texture2d(d.f32)), back.createView(d.texture2d(d.f32))] as const;
   const write = [
@@ -85,20 +98,17 @@ export function createPrint(root: TgpuRoot) {
     return std.normalize(std.mix(field, rings, ring) + d.vec2f(1e-4, 0));
   };
 
-  /** The unit step along a ridge, in grid space, from its doubled direction. */
-  const alongOf = (doubled: d.v2f) => {
-    'use gpu';
-    const angle = std.atan2(doubled.y, doubled.x) * 0.5;
-    return d.vec2f(std.cos(angle), -std.sin(angle));
-  };
-
   /** Turns each cell to the new pattern where it has spread, and smooths along the ridges. */
   const comb = root.createComputePipeline({
     compute: perCell(({ gid }) => {
       'use gpu';
       const p = pointOf(gid.xy);
       const here = std.textureLoad(read[0].$, gid.xy, 0);
-      const spread = std.smoothstep(0, 0.5, pattern.$.touch.z - std.distance(p, pattern.$.touch.xy));
+      const spread = std.smoothstep(
+        0,
+        0.5,
+        pattern.$.touch.z - std.distance(p, pattern.$.touch.xy),
+      );
       const doubled = std.normalize(
         std.mix(here.yz, orientation(p), std.min(1, spread * 0.5)) + d.vec2f(1e-4, 0),
       );
