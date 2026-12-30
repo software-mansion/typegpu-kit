@@ -97,12 +97,3 @@ export function createLedger() {
     },
   };
 }
-
-/** Where wheel `place` stands, 0 for the units: each turns as the one below passes 9. */
-export const wheelAt = (shown: number, place: number) => {
-  const turns = shown / 10 ** place;
-  if (place === 0) return turns % 10;
-  const whole = Math.floor(turns);
-  const carry = Math.max((turns - whole - (1 - 10 ** -place)) * 10 ** place, 0);
-  return (whole + carry) % 10;
-};

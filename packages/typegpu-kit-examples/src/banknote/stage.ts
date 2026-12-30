@@ -23,6 +23,8 @@ export function createStage(root: TgpuRoot, size: SizeSource) {
   const ray = { origin: vec3.create(), direction: vec3.create() };
 
   const aspectOf = () => size.width / Math.max(size.height, 1);
+  /** Half the height the view shows of the note's plane, with all of the note in it. */
+  const farthest = () => Math.max(layout.half.y, layout.half.x / aspectOf()) * ROOM;
 
   return {
     camera,
@@ -35,6 +37,11 @@ export function createStage(root: TgpuRoot, size: SizeSource) {
     /** Angle a pixel spans, in radians. */
     get pixel() {
       return (2 * Math.tan(FOV / 2)) / size.height;
+    },
+
+    /** Pixels to a unit of the note when all of it is in view. */
+    get unit() {
+      return size.height / (2 * farthest());
     },
 
     /** Lays the note out again after a resize. Returns whether it did. */
@@ -57,22 +64,21 @@ export function createStage(root: TgpuRoot, size: SizeSource) {
       goal.zoom = zoom;
     },
 
-    /** Shakes the paper, as a stamp does. */
-    strike() {
-      struck = 0;
+    /** Shakes the paper after `delay` seconds, as a stamp does. */
+    strike(delay: number) {
+      struck = -delay;
     },
 
     update(dt: number, rate = 6) {
       struck += dt;
-      const shake = struck < 1 ? Math.exp(-struck * 9) * Math.sin(struck * 34) : 0;
+      const shake = struck > 0 && struck < 1 ? Math.exp(-struck * 9) * Math.sin(struck * 34) : 0;
       const ease = 1 - Math.exp(-rate * dt);
       for (const key of ['x', 'y', 'zoom', 'tiltX', 'tiltY'] as const) {
         now[key] += (goal[key] - now[key]) * ease;
       }
       const aspect = aspectOf();
       const spread = Math.tan(FOV / 2);
-      const { half } = layout;
-      const far = (Math.max(half.y, half.x / aspect) * ROOM) / spread;
+      const far = farthest() / spread;
       const eye = [now.x, now.y, far / now.zoom];
       mat4.identity(turn);
       mat4.rotateX(turn, -now.tiltY + shake * 0.045, turn);

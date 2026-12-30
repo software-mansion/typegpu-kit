@@ -57,7 +57,7 @@ export function layoutFor(aspect: number): Placed {
       key: d.vec2f(0.27, 0.075),
     };
   }
-  const tall = Math.min(Math.max(1.02 / aspect, 1.6), 2.08);
+  const tall = Math.min(Math.max(1.02 / aspect, 1.97), 2.08);
   const oval = d.vec4f(0, tall - 1.16, 0.76, 0.86);
   const dial = d.vec2f(0, -tall + 0.98);
   return {

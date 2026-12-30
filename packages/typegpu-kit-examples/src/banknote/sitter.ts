@@ -113,12 +113,15 @@ export function createSitter(start: Wish) {
         wig: axes(turn, lift, lean + fallen * 0.52),
         wigAt: d.vec3f(0.12 * fallen, -0.12 * fallen, 0.44 * fallen),
         gaze: d.vec2f(lookRight, lookUp),
-        lids: d.vec2f(shut, shut),
+        // The eyes stand apart until they fix on you
+        splay: mix(0.12, 0.36, smooth(0.15, 0.8, Math.abs(turn))),
+        bared: smooth(0.1, 0.7, fallen),
+        lids: d.vec2f(mix(shut, Math.min(shut + 0.26, 1), fallen), shut),
         girth: mix(0.6, 1.24, thin) + breath * 0.012,
         cheeks: mix(0.72, 1.12, thin) + proud * 0.12,
         throat: Math.max(full + breath * 0.02, -0.1),
         smile: mouth,
-        scowl: cross * 0.55 - 0.1 + smooth(0.5, 0.1, wish.wealth) * 0.12,
+        scowl: cross * 0.55 + fallen * 0.22 - 0.1 + smooth(0.5, 0.1, wish.wealth) * 0.12,
       };
     },
   };

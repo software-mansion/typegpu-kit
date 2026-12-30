@@ -81,17 +81,17 @@ export function createStamp(root: TgpuRoot, font: Font) {
       words.labels.patch({ 0: { color: d.vec4f(color, 1) } });
     },
 
-    /** Brings the stamp down. */
-    strike(verdict: string) {
+    /** Brings the stamp down on the note `delay` seconds from now. */
+    strike(verdict: string, delay: number) {
       const { width } = words.write(0, verdict, { em: EM, baseline: 'middle', tracking: 0.06 });
       now.half = d.vec2f(width / 2 + 0.065, 0.1);
-      age = 0;
+      age = FALL - delay;
     },
 
     update(dt: number) {
       if (age > FALL + STAY + FADE) return;
       age += dt;
-      const fallen = Math.min(age / FALL, 1);
+      const fallen = Math.min(Math.max(age / FALL, 0), 1);
       now.size = 1 + (1 - fallen * fallen) * 1.1;
       now.shown =
         Math.min(fallen * 1.4, 1) * Math.min(Math.max((FALL + STAY + FADE - age) / FADE, 0), 1);

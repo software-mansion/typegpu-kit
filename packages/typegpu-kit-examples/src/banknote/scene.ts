@@ -14,7 +14,7 @@ import { createAudio } from './audio.ts';
 import { createIdle, LOOP, SITTING } from './idle.ts';
 import { Inks, PRINTINGS, type Printing } from './inks.ts';
 import { Layout } from './layout.ts';
-import { createLedger, MOST, signed, wheelAt, type Entry } from './ledger.ts';
+import { createLedger, MOST, signed, type Entry } from './ledger.ts';
 import { createLettering } from './lettering.ts';
 import { createNote, DIAL, Print } from './note.ts';
 import { createNumerals } from './numerals.ts';
@@ -34,12 +34,14 @@ const TAU = Math.PI * 2;
 const PATIENCE = { hover: 3, entry: 8, gone: 1 };
 /** Radians a second the lace turns, by one of its repeats in a turn of the idle loop. */
 const DRIFT = TAU / 6 / LOOP;
-/** Digits a second past which a wheel blurs. */
-const BLUR = 26;
+/** Seconds after money moves that the stamp comes down. */
+const VERDICT = 0.16;
+/** Shares of the dial's radius: where a finger can wind it, and where it is too near the middle. */
+const [RIM, HUB] = [1.2, 0.2];
 /** Radians the note tilts at the edge of the view, sideways and up. */
 const TILT = [0.2, 0.15] as const;
-/** The view's short side the line spacing is given at, and the least it shrinks to below that. */
-const DRAWN_AT = 800;
+/** Pixels to a unit of the note the line spacing is given at, and the least it shrinks to below that. */
+const DRAWN_AT = 350;
 const FINEST = 0.6;
 
 const clamp = (value: number, most: number) => Math.min(Math.max(value, -most), most);
@@ -73,6 +75,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     camera: stage.camera,
     shared: [screen.portrait],
   });
+  const ledger = createLedger();
+  const numerals = createNumerals(root, ledger.shown);
   page.add(
     createNote({
       portrait: screen.portrait,
@@ -80,7 +84,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       print,
       inks,
       cut,
-      numerals: createNumerals(root),
+      numerals,
       stamp,
     }),
     lettering.drawing,
@@ -88,7 +92,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   );
   await root.compile();
 
-  const ledger = createLedger();
   const idle = createIdle();
   const audio = createAudio();
   const wish: Wish = { ...SITTING, wealth: ledger.shown / MOST };
@@ -109,15 +112,19 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     lettering.enter(entry.item, signed(entry.amount));
     if (entry.amount === 0) return;
     sitter.notice(entry.amount);
-    stamp.strike(entry.amount < 0 ? 'DISAPPROVED' : 'MOST PLEASED');
-    stage.strike();
+    stamp.strike(entry.amount < 0 ? 'DISAPPROVED' : 'MOST PLEASED', VERDICT);
+    stage.strike(VERDICT);
   };
-  lettering.enter('HAT RETURNED', signed(61_250));
+  const rest = () => lettering.enter('SOLVENT, FOR NOW', '');
+  rest();
 
   /** Takes over from the idle loop. */
-  const wake = (rest: number) => {
-    pointer.rest = Math.max(pointer.rest, rest);
+  const wake = (seconds: number) => {
+    pointer.rest = Math.max(pointer.rest, seconds);
+    if (!idling) return;
     idling = false;
+    // The idle loop may have been close to the sitter
+    Object.assign(stage.goal, { x: 0, y: 0, zoom: 1 });
   };
   const spend = () => {
     used = true;
@@ -156,22 +163,27 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     press(x, y) {
       touch(x, y);
       const [on, up] = stage.noteAt(x, y);
-      const { deposit: key, key: half, half: sheet } = stage.layout;
-      if (Math.abs(on) > sheet.x || Math.abs(up) > sheet.y) return;
-      if (Math.abs(on - key.x) < half.x && Math.abs(up - key.y) < half.y * 1.6) deposit();
-      else spend();
+      const { half, key, dial, dialRadius } = stage.layout;
+      const onKey = (at: d.v2f) => Math.abs(on - at.x) < key.x && Math.abs(up - at.y) < key.y * 1.6;
+      if (onKey(stage.layout.deposit)) deposit();
+      else if (onKey(stage.layout.spend)) spend();
+      else if (Math.abs(on) > half.x || Math.abs(up) > half.y) return;
+      // The dial is for winding
+      else if (Math.hypot(on - dial.x, up - dial.y) > dialRadius * RIM) spend();
     },
     drag(x, y, start) {
       touch(x, y);
       const { angle, far } = angleAt(x, y);
       if (start) {
-        const near = far < stage.layout.dialRadius * 1.2;
+        const near = far < stage.layout.dialRadius * RIM;
         winding = near ? { angle, from: ledger.balance } : undefined;
         return;
       }
       if (!winding) return;
       const turned = winding.angle - angle;
       winding.angle = angle;
+      // Across the middle, a small move is half a turn
+      if (far < stage.layout.dialRadius * HUB) return;
       used = true;
       wake(PATIENCE.entry);
       ledger.wind((turned - Math.round(turned / TAU) * TAU) / DIAL.sweep);
@@ -218,10 +230,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         enter(ledger.returnHat());
         pressed[1] = 1;
       }
-      const { upright, half } = stage.layout;
-      goal.zoom = cue.close ? (upright ? 1.15 : 1.62) : 1;
-      goal.x = cue.close ? head.x + (upright ? 0.04 : -0.2) : 0;
-      goal.y = cue.close ? (upright ? half.y * (1 - 1 / goal.zoom) : head.y - 0.09) : 0;
+      if (cue.fresh && cue.does === 'rest') rest();
+      // Upright, the sitter is as wide as the view already
+      const close = cue.close && !stage.layout.upright;
+      goal.zoom = close ? 1.62 : 1;
+      goal.x = close ? head.x + 0.06 : 0;
+      goal.y = close ? head.y - 0.09 : 0;
       return;
     }
     const [on, up] = stage.noteAt(pointer.x, pointer.y);
@@ -267,9 +281,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       direct(dt);
       stage.update(dt, idling ? 4 : 7);
 
-      const before = ledger.shown;
       const shown = ledger.roll(dt);
-      const speed = dt > 0 ? Math.abs(shown - before) / dt / BLUR : 0;
+      numerals.turn(dt, shown);
       stamp.update(dt);
       audio.turn(shown);
       wish.wealth = shown / MOST;
@@ -279,18 +292,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       pressed[0]! *= fade;
       pressed[1]! *= fade;
       held += ((winding ? 1 : 0) - held) * (1 - fade);
-      const short = Math.min(surface.height, surface.width * 1.2) / DRAWN_AT;
       cut.write({
-        spacing: values.spacing * Math.max(short, FINEST),
+        spacing: values.spacing * Math.max(stage.unit / DRAWN_AT, FINEST),
         weight: values.weight,
         pixel: stage.pixel,
       });
       print.write({
         ...stage.axes,
-        wheels: d.vec4f(wheelAt(shown, 4), wheelAt(shown, 3), wheelAt(shown, 2), wheelAt(shown, 1)),
-        units: wheelAt(shown, 0),
-        rush: d.vec4f(speed / 1e4, speed / 1e3, speed / 100, speed / 10),
-        unitsRush: speed,
         wound: shown / MOST,
         spin: (shown / MOST) * 5 + time * DRIFT,
         pressed: d.vec2f(pressed[0], pressed[1]),

@@ -30,12 +30,6 @@ export const Print = d.struct({
   right: d.vec3f,
   up: d.vec3f,
   out: d.vec3f,
-  /** Where the balance's wheels are, thousands first, and the units. */
-  wheels: d.vec4f,
-  units: d.f32,
-  /** How blurred each wheel is by its speed, from 0 to 1, in the same order. */
-  rush: d.vec4f,
-  unitsRush: d.f32,
   /** How far the dial is wound, from 0 to 1, and the turn of its lace in radians. */
   wound: d.f32,
   spin: d.f32,
@@ -135,9 +129,9 @@ export function createNote(options: {
     if (rim > FRAME.inset + FRAME.half * 1.35) {
       const angle = std.atan2(fromDial.y, fromDial.x);
       const near = std.length(fromDial) + std.sin(angle * 9) * 0.012 * r;
-      second = hatch(near, pixel, spacing * 1.4, 0.1);
+      second = hatch(near, pixel, spacing * 1.4, 0.085);
       const other = ovalEdge + std.sin(std.atan2(fromOval.y, fromOval.x) * 12) * 0.012;
-      second = std.max(second, hatch(other, pixel, spacing * 1.4, 0.09));
+      second = std.max(second, hatch(other, pixel, spacing * 1.4, 0.075));
     }
 
     // The dial's lace, wound as far as the balance goes and one bare thread from there
@@ -225,20 +219,8 @@ export function createNote(options: {
     const on = fromDial / height;
     if (std.abs(on.y) < 0.8 && std.abs(on.x) < 2.2) {
       const px = height / pixel;
-      const face = numerals.balanceAt(
-        on,
-        print.$.wheels,
-        print.$.units,
-        print.$.rush,
-        print.$.unitsRush,
-      );
-      const cast = numerals.balanceAt(
-        on + d.vec2f(-0.045, 0.05),
-        print.$.wheels,
-        print.$.units,
-        print.$.rush,
-        print.$.unitsRush,
-      );
+      const face = numerals.balanceAt(on);
+      const cast = numerals.balanceAt(on + d.vec2f(-0.045, 0.05));
       const cleared = 1 - cover((face - 0.05) * px);
       second *= 1 - cleared;
       second = std.max(second, cover(-cast * px));

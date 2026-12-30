@@ -54,9 +54,9 @@ export function createLettering(root: TgpuRoot, font: Font) {
 
   const writeEntry = () => {
     if (!layout) return;
-    const wide = layout.dialRadius * 1.15;
-    write('item', entry.item, 0.05, 0.1, wide);
-    write('amount', entry.amount, 0.072, 0.04, wide);
+    const wide = layout.dialRadius * 1.26;
+    write('item', entry.item, 0.066, 0.06, wide);
+    write('amount', entry.amount, 0.078, 0.04, wide);
   };
 
   return {
@@ -77,7 +77,7 @@ export function createLettering(root: TgpuRoot, font: Font) {
         [LINES.bank]: at(dial.x, top),
         [LINES.heading]: at(dial.x, dial.y + numerals * 0.88),
         [LINES.unit]: at(dial.x, dial.y - numerals * 0.96),
-        [LINES.item]: at(dial.x, dial.y - dialRadius * 0.81),
+        [LINES.item]: at(dial.x, dial.y - dialRadius * 0.795),
         [LINES.amount]: at(dial.x, dial.y - dialRadius * 0.965),
         [LINES.spend]: at(spend.x, spend.y),
         [LINES.deposit]: at(deposit.x, deposit.y),

@@ -16,6 +16,10 @@ export const Pose = d.struct({
   wigAt: d.vec3f,
   /** Where the eyes look, in radians right and up of the head's front. */
   gaze: d.vec2f,
+  /** How far each eye looks out to its own side, in radians. */
+  splay: d.f32,
+  /** How much of the wig is cut away round the right eye, 0 to 1. */
+  bared: d.f32,
   /** How far the lids of its right and left eye are closed. */
   lids: d.vec2f,
   /** Girth of the body, breadth of the cheeks, and how full the throat is. */
@@ -32,8 +36,6 @@ export const Pose = d.struct({
 const EYE = d.vec3f(0.57, 0.5, 0.3);
 const BALL = 0.28;
 const LID = 0.31;
-/** How far each eye looks out to its side at rest, in radians. */
-const SPLAY = 0.36;
 /** The wig's rolls: the middle of the top one, the drop to the next, and their size. */
 const ROLL = { top: d.vec3f(1.03, 0.3, -0.3), drop: 0.42, radius: 0.205, half: 0.12 };
 /** Field units a roll's spiral gains a turn, a power of two so every level of lines closes. */
@@ -176,10 +178,18 @@ export function createToad(root: TgpuRoot) {
     const upper = std.mix(0.95, -0.3, shut);
     const lower = std.mix(0.85, 0.36, shut);
     const slant = pose.$.scowl;
-    const above = d.vec3f(std.sin(slant), std.cos(slant) * std.cos(upper), -std.sin(upper));
+    const above = d.vec3f(-std.sin(slant), std.cos(slant) * std.cos(upper), -std.sin(upper));
     const below = d.vec3f(0, -std.cos(lower), -std.sin(lower));
     const cut = std.min(-std.dot(q, above), -std.dot(q, below));
     return std.max(std.abs(std.length(q) - LID) - 0.024, cut);
+  };
+
+  /** The hair, less what would hang over the right eye. */
+  const wig = (h: d.v3f, w: d.v3f) => {
+    'use gpu';
+    const from = h - EYE - d.vec3f(0.1, 0.02, 0.42);
+    const clear = 0.57 * pose.$.bared - std.length(from);
+    return std.max(hair(w), clear);
   };
 
   const coat = (p: d.v3f) => {
@@ -222,7 +232,7 @@ export function createToad(root: TgpuRoot) {
     } else {
       const h = toHead(p);
       const w = toWig(p);
-      near = std.min(skin(h), ball(h), lids(h), hair(w), rolls(w));
+      near = std.min(skin(h), ball(h), lids(h), wig(h, w), rolls(w));
     }
     const below = p.y + 0.6;
     if (below > 0.3) {
@@ -239,7 +249,7 @@ export function createToad(root: TgpuRoot) {
     const all = d.arrayOf(
       d.f32,
       8,
-    )([skin(h), ball(h), lids(h), hair(w), rolls(w), coat(p), lace(p), sash(p)]);
+    )([skin(h), ball(h), lids(h), wig(h, w), rolls(w), coat(p), lace(p), sash(p)]);
     let part = d.f32(0);
     let near = d.f32(1e3);
     let next = d.f32(1e3);
@@ -260,7 +270,7 @@ export function createToad(root: TgpuRoot) {
     'use gpu';
     const side = std.select(d.f32(1), d.f32(-1), h.x < 0);
     const q = (h - EYE * d.vec3f(side, 1, 1)) / BALL;
-    const yaw = pose.$.gaze.x + side * SPLAY;
+    const yaw = pose.$.gaze.x + side * pose.$.splay;
     const level = d.vec3f(
       q.x * std.cos(yaw) - q.z * std.sin(yaw),
       q.y,

@@ -149,6 +149,11 @@ export function createPortrait(options: {
     const back = std.saturate(-normal.x * 0.4 + normal.y * 0.3) * 0.1;
     let light = tones.$[part] * (0.2 * hollow + 0.95 * lit * (0.5 + 0.5 * hollow) + back);
 
+    if (part === PART.hair) {
+      // Powder is pale in the shade too
+      light = std.max(light, 0.42);
+    }
+
     let solid = d.f32(0);
     if (part === PART.eye) {
       const e = toad.onEye(toad.toHead(p));
@@ -159,7 +164,8 @@ export function createPortrait(options: {
       if (e.z > 0) {
         solid = cover(pupil / wide) * (1 - cover(glint / wide));
         solid = std.max(solid, stroke(rim / wide, 0.9 * cut.$.weight));
-        light = std.min(light + 0.25, 1) - 0.42 * std.smoothstep(0.82, 0.76, std.length(e.xy));
+        light =
+          std.clamp(light + 0.3, 0.72, 1.05) - 0.42 * std.smoothstep(0.82, 0.76, std.length(e.xy));
       }
     }
 
