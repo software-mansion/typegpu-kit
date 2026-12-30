@@ -106,12 +106,12 @@ const GOLDS: readonly Pose[] = [
     centre: [-0.02, 1.0, 0.02],
     bend: [-0.05, 1.5, 0.06],
     head: [0.03, 1.92, 0.04],
-    turn: [0.3, 0.62, 0.16],
+    turn: [0.3, 0.36, 0.2],
     elbowA: [-0.76, 1.3, 0.02],
     handA: [-1.08, 1.52, 0.06],
     elbowB: [0.66, 1.6, 0.1],
     handB: [0.24, 2.04, 0.3],
-    face: [0.68, 0.1, 0.35, 0],
+    face: [0.46, 0.2, 0.35, 0],
     gaze: [0, 0.2],
   },
 ];
@@ -208,8 +208,8 @@ export function createSitter(onPose: (count: number) => void) {
     },
     update(dt: number, angle: number) {
       time += dt;
-      glare = Math.max(glare - dt, 0);
       const mood = moodAt(angle);
+      glare = mood === 'asleep' ? Math.max(glare - dt, 0) : 0;
       let goal: readonly number[];
       let stiff = 60;
       let damp = 11;

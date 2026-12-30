@@ -254,6 +254,8 @@ export function createStage(options: {
       let lit =
         light.sun * shade * (wrap / Math.PI) +
         ambient(n) * closed * ((0.75 + 0.25 * low) * (std.mix(1, 2.3, evening()) + 2 * night()));
+      // Eyes are what a phone's portrait mode lifts out of the shade
+      lit *= 1 + 1.1 * evening() * std.step(parts.eye, hit.gap + 1e-5);
       // The light inside of thin feathers is warmer than on them
       lit *= std.mix(d.vec3f(1), d.vec3f(1.12, 0.94, 0.84), soften * 2 * (1 - std.abs(facing)));
       color = albedo * (lit + flashOn(-std.dot(n, direction) * direct, hit.t));

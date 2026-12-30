@@ -10,30 +10,30 @@ const REWIND = 1.5;
  */
 const DAY: readonly (readonly [number, number])[] = [
   [0, 32],
-  [0.55, 27],
-  [0.95, 8.6],
-  [1.5, 4.8],
-  [2.7, 4.4],
-  [3.2, 62],
-  [3.8, 60],
-  [4.3, 26],
-  [5, 24],
-  [5.4, 6],
-  [5.9, 4],
-  [7.5, 4],
-  [8.2, 0.4],
-  [8.6, -4.6],
-  [9, -9.5],
-  [11.6, -10.5],
+  [0.3, 26],
+  [0.6, 8.6],
+  [1.1, 4.8],
+  [2.4, 4.4],
+  [2.9, 62],
+  [3.5, 60],
+  [4, 26],
+  [4.7, 24],
+  [5.1, 6],
+  [5.6, 4],
+  [7.2, 4],
+  [7.9, 0.4],
+  [8.3, -4.6],
+  [8.7, -9.5],
+  [11.3, -10.5],
 ];
-const LOOP = 11.6 + REWIND;
+const LOOP = 11.3 + REWIND;
 const SHOTS = [
-  { from: 5.9, to: 7.5 },
-  { from: 9.7, to: 9.9 },
+  { from: 5.6, to: 7.2 },
+  { from: 9.4, to: 9.6 },
 ] as const;
 const DRAGS = [
-  { from: -REWIND, to: 5.4 },
-  { from: 7.9, to: 9.1 },
+  { from: -REWIND, to: 5.1 },
+  { from: 7.6, to: 8.8 },
 ] as const;
 
 const clamp = (value: number) => Math.min(Math.max(value, NIGHT), NOON);
@@ -147,8 +147,8 @@ export function createPlay(events: { shoot(): void; restart(): void }) {
       const share = near ? ease(Math.min((show - near.from + 0.6) / 0.5, 1)) : 0;
       const sun = { x: view.rail.x, y: view.rail.yOf(angle) };
       // It holds the sun by its lower edge, not to hide it
-      finger.x = sun.x + 30 + (view.shutter.x - sun.x) * share;
-      finger.y = sun.y + 44 + (view.shutter.y - 20 - sun.y) * share;
+      finger.x = sun.x + 12 + (view.shutter.x - sun.x - 12) * share;
+      finger.y = sun.y + 32 + (view.shutter.y - sun.y - 32) * share;
       const goal = play.dragging || near ? 1 : 0;
       finger.shown += (goal - finger.shown) * (1 - Math.exp(-dt * 14));
     },

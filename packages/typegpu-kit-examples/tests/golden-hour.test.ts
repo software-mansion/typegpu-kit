@@ -68,7 +68,7 @@ test('the show comes back by itself, with two pictures and an empty tray', () =>
   const { play, events, pass } = playing();
   play.drag(view, 0, 0, true);
   play.end();
-  pass(6.1 + 1.5 + 13);
+  pass(6.1 + 1.5 + 12.7);
   expect(events.shoot).toHaveBeenCalledTimes(2);
   expect(events.restart).toHaveBeenCalled();
 });

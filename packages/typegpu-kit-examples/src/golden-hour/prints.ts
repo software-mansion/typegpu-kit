@@ -157,17 +157,22 @@ export function createPrints(root: TgpuRoot, font: Font, picture: Picture) {
     take(verdict: string, stamp: readonly [string, string]) {
       waiting = { verdict, stamp };
     },
-    /** Copies the viewfinder if a picture of it was asked for, and returns whether it did. */
+    /** Copies the viewfinder if a picture of it was asked for. */
     record(frame: Frame, view: View, face: { x: number; y: number }) {
-      if (!waiting) return false;
+      if (!waiting) return;
+      // A picture that is taken while the tray empties stays
+      if (leaving > 0) {
+        taken = [];
+        leaving = 0;
+      }
       const cell = count++ % PRINTS;
       taken = [...taken, { cell, age: 0, turn: Math.sin(count * 5.1) * 0.13, shift: count }].slice(
         -PRINTS,
       );
       // From above its crest to below its knees, unless it lies on the ground
-      const half = Math.min(this.closer ? 0.23 : 0.36, view.aspect * 0.49);
+      const half = Math.min(this.closer ? 0.17 : 0.36, view.aspect * 0.49);
       const top = Math.min(
-        Math.max(face.y / view.size.y - half * (this.closer ? 0.98 : 0.56), 0.01),
+        Math.max(face.y / view.size.y - half * (this.closer ? 1.12 : 0.56), 0.01),
         0.98 - half * 2,
       );
       // The part of the texture that the viewfinder was drawn into
@@ -175,7 +180,7 @@ export function createPrints(root: TgpuRoot, font: Font, picture: Picture) {
       const x0 = region.width / output.props.size[0];
       const y0 = region.height / output.props.size[1];
       crop.write({
-        middle: d.vec2f(0.5 * x0, (top + half) * y0),
+        middle: d.vec2f((this.closer ? face.x / view.size.x : 0.5) * x0, (top + half) * y0),
         half: d.vec2f((half / view.aspect) * x0, half * y0),
         cell,
       });
@@ -195,7 +200,6 @@ export function createPrints(root: TgpuRoot, font: Font, picture: Picture) {
       });
       exposing.record(frame, { clear: false });
       waiting = undefined;
-      return true;
     },
     /** Empties the tray. */
     clear() {
@@ -237,7 +241,7 @@ export function createPrints(root: TgpuRoot, font: Font, picture: Picture) {
           wide: (large + (small - large) * down) * (1 + bounce) * scale,
           turn: -0.07 * lift + print.turn * down + (1 - pop) * 0.5,
           cell: print.cell,
-          developed: ease(Math.min(Math.max((print.age - 0.15) / 0.5, 0), 1)),
+          developed: ease(Math.min(Math.max((print.age - 0.12) / 0.36, 0), 1)),
           lift,
           shown: 1,
         };

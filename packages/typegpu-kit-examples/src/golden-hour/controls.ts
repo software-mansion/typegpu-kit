@@ -131,13 +131,13 @@ export function createControls(root: TgpuRoot, font: Font) {
         std.length(p - u.finger.xy - d.vec2f(0, 5)),
       );
       shade = std.max(shade, under * 0.42 * u.finger.z);
-      const tip = std.saturate(0.5 - (t - size) / soft) * u.finger.z;
-      const round = 0.8 + 0.2 * std.smoothstep(size, size - 7, t);
+      const rim = std.saturate(0.5 - (std.abs(t - size + 1.5) - 1.5) / soft);
+      const tip = std.max(rim * 0.95, std.saturate(0.5 - (t - size) / soft) * 0.34) * u.finger.z;
 
       const drawn = std.max(shade, std.max(ink, white));
       let color = std.mix(d.vec3f(1) * white, YELLOW * ink, std.step(white, ink));
-      color = std.mix(color, d.vec3f(1, 0.74, 0.6) * round, tip * 0.94);
-      const alpha = std.max(drawn, tip * 0.94);
+      color = std.mix(color, d.vec3f(1), tip);
+      const alpha = std.max(drawn, tip);
       color = color * (1 - u.flash) + u.flash;
       return d.vec4f(color, alpha * (1 - u.flash) + u.flash);
     },
@@ -178,7 +178,7 @@ export function createControls(root: TgpuRoot, font: Font) {
       points: number,
     ) {
       const near = (rate: number) => 1 - Math.exp(-dt * rate);
-      const follow = first ? 1 : near(gold ? 20 : 10);
+      const follow = first ? 1 : near(gold ? 45 : 14);
       first = false;
       state.focus.x += (face.x - state.focus.x) * follow;
       state.focus.y += (face.y - state.focus.y) * follow;

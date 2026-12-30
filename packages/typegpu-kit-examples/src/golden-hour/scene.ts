@@ -176,6 +176,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           at < 0 ? 'below' : 'up',
         ]);
         prints.closer = mood === 'asleep';
+        controls.state.flash = 1;
         // The flash fires by itself in the dark
         flash = at < 0 ? 1 : 0;
       }
@@ -221,7 +222,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       scene.record(frame);
       glow.record(frame);
       final.record(frame, screen.ldr);
-      if (prints.record(frame, view, face)) controls.state.flash = 1;
+      prints.record(frame, view, face);
       smooth.record(frame, surface.view(frame));
       app.record(frame, { clear: false });
       flash *= Math.exp(-dt * 4);
