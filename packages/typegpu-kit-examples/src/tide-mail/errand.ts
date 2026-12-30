@@ -17,7 +17,11 @@ const FRIGHT = 0.34;
 const STEP = 0.032;
 const SPREAD = 0.08;
 
-export function createErrand(press: (mark: Mark) => void) {
+export function createErrand(events: {
+  press(mark: Mark): void;
+  /** It has the shell and leaves with it. */
+  taken(): void;
+}) {
   let at: Point = [9, 9];
   let shell: Point | undefined;
   let goal: Point | undefined;
@@ -63,6 +67,7 @@ export function createErrand(press: (mark: Mark) => void) {
         cheer = Math.min(1, cheer + dt * 5);
         if (pause <= 0) {
           carrying = true;
+          events.taken();
           goal = away;
           pace = FLIGHT;
         }
@@ -88,17 +93,27 @@ export function createErrand(press: (mark: Mark) => void) {
         const side = Math.sin(stride) > 0 ? 1 : -1;
         for (const back of [-0.03, 0.012]) {
           const foot = d.vec2f(at[0] + back + side * 0.012, at[1] + side * SPREAD * 0.55 + back);
-          press({ a: foot, b: foot, radius: 0.0045, depth: 0.0035, level: 0, kind: KIND.dent, tail: 0 });
+          events.press({
+            a: foot,
+            b: foot,
+            radius: 0.0045,
+            depth: 0.0035,
+            level: 0,
+            kind: KIND.dent,
+            tail: 0,
+          });
         }
       }
     },
 
+    /** Its feet on the sand, for the sound of them. */
+    get clicks() {
+      return goal && pause <= 0 && Math.sin(stride * 2) > 0.75 ? 1 : 0;
+    },
+
     /** What to draw. */
     get state() {
-      const claw: Point = [
-        at[0] - Math.sin(facing) * 0.07,
-        at[1] + Math.cos(facing) * 0.07,
-      ];
+      const claw: Point = [at[0] - Math.sin(facing) * 0.07, at[1] + Math.cos(facing) * 0.07];
       const held = carrying && goal !== undefined;
       const lying = shell !== undefined && !carrying;
       const spot = held ? claw : (shell ?? [9, 9]);

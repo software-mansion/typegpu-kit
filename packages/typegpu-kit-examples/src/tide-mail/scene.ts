@@ -13,6 +13,7 @@ import {
 import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
+import { createAudio } from './audio.ts';
 import { createBakes } from './bakes.ts';
 import { createBeach, layOut, SLOPE } from './beach.ts';
 import { createChrome } from './chrome.ts';
@@ -52,7 +53,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     reply: 'i do. every day.' as Reply,
     evening: 0.5,
     sea: 1,
-    drying: 11,
+    drying: 7,
+    sound: true,
   };
 
   const sim = clock.fixedStep({ step: STEP });
@@ -90,19 +92,25 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let reach = 0;
   let phase = 0.7;
 
-  const errand = createErrand((mark) => strokes.add(mark));
+  const audio = createAudio();
+  /** How hard a finger scrapes, which fades between moves. */
+  let scratch = 0;
+  const errand = createErrand({
+    press: (mark) => strokes.add(mark),
+    taken: () => chrome.say('Out for delivery'),
+  });
   const teller = createTeller(() => thread, {
     press: (mark) => strokes.add(mark),
     wave(to) {
-      reach = to * values.sea;
+      reach = to * values.sea * thread.farther;
       since = 0;
       phase += 1.9;
       chrome.wave();
     },
-    scratch() {},
+    scratch: () => (scratch = 0.55),
     written() {
       errand.place(thread.mine.stop);
-      chrome.say('Delivered');
+      chrome.say('Sent');
     },
     crab: () => errand.send(plan),
     day(first) {
@@ -153,7 +161,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       Math.floor(sim.time / DRIFT + offset) > Math.floor(before / DRIFT + offset) ? 0 : 1;
     sea.swell.write({ ...swellNow(), keep: d.vec2f(turned(0), turned(0.5)) });
     // Each wave that runs farther digs deeper
-    sand.weather.patch({ fresh, wash: 0.02 + 0.42 * reach * reach });
+    sand.weather.patch({ fresh, wash: 0.02 + 0.42 * (reach / thread.farther) ** 2 });
     strokes.record(frame);
     const pass = frame.encoder.beginComputePass();
     for (let i = 0; i < steps; i++) {
@@ -175,8 +183,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const pointing: Pointing = {
     drag(x, y, start) {
       const at = plan.groundAt(x, y);
-      if (start) last = undefined;
+      if (start) {
+        last = undefined;
+        audio.start();
+      }
       const from = last ?? at;
+      scratch = Math.min(1, scratch + 14 * Math.hypot(at[0] - from[0], at[1] - from[1]));
       teller.touch();
       errand.fright(at);
       strokes.add({
@@ -201,8 +213,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       evening: { min: 0, max: 1, step: 0.01 },
       sea: { min: 0.5, max: 1.5, step: 0.05 },
       drying: { min: 2, max: 40, step: 1, label: 'drying (s)' },
+      sound: {},
     },
     write(key) {
+      audio.on = values.sound;
       if (key === 'reply') begin();
       const light = eveningAt(values.evening);
       evening.uniform.patch(light);
@@ -214,6 +228,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   return {
     settings,
     pointing,
+    destroy: audio.destroy,
     ui: { hand: { write: choose('write'), wall: choose('wall'), dig: choose('dig') } },
     frame(frame: Frame) {
       if (screen.fit()) begin();
@@ -224,6 +239,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       // A fresh beach takes one step, or the next would wipe what the first pressed
       if (steps > 0) advance(frame, fresh ? 1 : steps);
       evening.uniform.patch({ time: sim.time });
+      scratch *= Math.exp(-frame.dt * 14);
+      const run = Math.min(since, 9);
+      audio.update({
+        surge: Math.min(1, run / 0.5) * Math.exp(-run / 1.5) * Math.min(1, 0.5 + reach * 0.5),
+        fizz: Math.min(1, run / 1.8) * Math.exp(-Math.max(0, run - 1.8) / 1.6),
+        scratch,
+        crab: errand.clicks,
+      });
       const pass = frame.encoder.beginComputePass();
       sand.light(pass);
       pass.end();
@@ -231,7 +254,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       shore.update();
       crab.state.write(errand.state);
       // The first wave darkens the sand under the reply
-      chrome.update(frame.dt, teller.time > 5 || teller.visited);
+      chrome.update(
+        frame.dt,
+        teller.time > 5 || teller.visited,
+        teller.time > 14 && !teller.visited,
+      );
       picture.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));

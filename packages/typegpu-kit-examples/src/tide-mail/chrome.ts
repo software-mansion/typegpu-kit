@@ -7,7 +7,12 @@ import type { Plan } from './beach.ts';
 import type { Thread } from './thread.ts';
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-const WAVES = ['', 'Messages disappear after 1 wave', 'Messages disappear after 2 waves', 'Messages disappear after 3 waves'];
+const WAVES = [
+  '',
+  'Messages disappear after 1 wave',
+  'Messages disappear after 2 waves',
+  'Messages disappear after 3 waves',
+];
 /** The labels, in order. */
 const [NAME, SEEN, DAY, NOTICE, STATUS] = [0, 1, 2, 3, 4];
 const LENGTH = 36;
@@ -31,6 +36,8 @@ export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked) {
   /** How far the status has gone from ink on dry sand to pale over the water. */
   let paled = 0;
   let shown = 0;
+  /** The same for the names over the beach, which only the last wave reaches. */
+  let washed = 0;
   let unit = 1;
   let spot: readonly [number, number] = [0, 0];
 
@@ -54,6 +61,11 @@ export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked) {
     });
   };
 
+  const tint = () => {
+    for (const label of [NAME, DAY]) color(label, 0.92, washed);
+    for (const label of [SEEN, NOTICE]) color(label, 0.8, washed);
+  };
+
   const header = () => {
     const wide = surface.width / unit;
     put(NAME, 'Mum', [34, 30], 31, 'left');
@@ -71,10 +83,7 @@ export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked) {
       const { middle, half } = thread.mine;
       const [x, y] = plan.pictureAt(middle[0] + half[0] - 0.06, middle[1] - half[1] - 0.052);
       spot = [(x * surface.width) / unit, (y * surface.height) / unit];
-      color(NAME, 0.92);
-      color(SEEN, 0.62);
-      color(DAY, 0.92);
-      color(NOTICE, 0.62);
+      tint();
       header();
       this.say(status);
     },
@@ -102,8 +111,12 @@ export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked) {
       header();
     },
 
-    /** Fades the status in, and from ink to pale once the sand under it is dark. */
-    update(dt: number, dark: boolean) {
+    /** Fades the status in, and each from ink to pale once the sand under it is dark. */
+    update(dt: number, dark: boolean, darkAbove: boolean) {
+      if (washed !== (darkAbove ? 1 : 0)) {
+        washed = Math.min(1, Math.max(0, washed + (darkAbove ? dt : -dt) * 2));
+        tint();
+      }
       if (!status || (shown >= 1 && paled === (dark ? 1 : 0))) return;
       shown = Math.min(1, shown + dt * 3);
       paled = Math.min(1, Math.max(0, paled + (dark ? dt : -dt) * 4));

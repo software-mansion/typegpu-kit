@@ -62,7 +62,6 @@ export function createSand(
 
   const stands = sands.map((sand) => root.createBindGroup(standing, { sand }));
 
-  
   const load = (cell: d.v2i) => {
     'use gpu';
     const most = d.vec2i(beach.uniform.$.cells * FINER) - 1;
@@ -116,10 +115,16 @@ export function createSand(
     height *= std.exp(-washed * weather.$.wash * 1.6 * weather.$.step);
 
     const marks = std.textureLoad(options.pressed.$, cell, 0);
+    // A finger turns up damp sand
+    let damp = d.f32(0);
     let smoothed = here.w * std.exp(-washed * weather.$.step * 0.8);
     if (marks.z > 0) {
       const target = marks.z - LIFT;
-      height = std.mix(std.max(height, target), std.mix(height, target, marks.w), std.step(1e-4, marks.w));
+      height = std.mix(
+        std.max(height, target),
+        std.mix(height, target, marks.w),
+        std.step(1e-4, marks.w),
+      );
       smoothed = std.max(smoothed, marks.w);
     }
     if (marks.y > 0) {
@@ -131,6 +136,7 @@ export function createSand(
     if (marks.x > 0) {
       const cut = std.min(height, LIFT - marks.x);
       smoothed = std.max(smoothed, std.saturate((height - cut) * 200));
+      damp = std.smoothstep(0.001, 0.007, height - cut) * 0.5;
       height = cut;
     }
 
@@ -140,7 +146,7 @@ export function createSand(
     // Sand stays wet at the sea's edge, where the ground is full
     const low = std.smoothstep(0.011, -0.001, beach.bed(p) + height);
     let wet = here.y * std.exp((-weather.$.step * (1 - here.z * 0.8)) / weather.$.drying);
-    wet = std.max(wet, std.max(over, low));
+    wet = std.max(std.max(wet, damp), std.max(over, low));
     std.textureStore(turning.$.to, gid.xy, d.vec4f(height, wet, shine, smoothed));
   });
 
@@ -170,7 +176,12 @@ export function createSand(
     let lit = d.f32(1);
     let far = d.f32(0.0025);
     for (const i of std.range(0, 15)) {
-      const there = std.textureSampleLevel(turning.$.from, smooth.$, uv + (toward * far) / (wide * size), 0).x;
+      const there = std.textureSampleLevel(
+        turning.$.from,
+        smooth.$,
+        uv + (toward * far) / (wide * size),
+        0,
+      ).x;
       // The sun is a disc, so shadows soften with distance
       const spare = height + far * rise - there;
       lit = std.min(lit, std.saturate(0.5 + spare / (0.0009 + far * 0.05)));
@@ -181,8 +192,18 @@ export function createSand(
     for (const i of std.range(0, 8)) {
       const angle = d.f32(i) * 0.7854 + 0.3;
       const way = d.vec2f(std.cos(angle), std.sin(angle));
-      const near = std.textureSampleLevel(turning.$.from, smooth.$, uv + (way * 0.006) / (wide * size), 0).x;
-      const out = std.textureSampleLevel(turning.$.from, smooth.$, uv + (way * 0.017) / (wide * size), 0).x;
+      const near = std.textureSampleLevel(
+        turning.$.from,
+        smooth.$,
+        uv + (way * 0.006) / (wide * size),
+        0,
+      ).x;
+      const out = std.textureSampleLevel(
+        turning.$.from,
+        smooth.$,
+        uv + (way * 0.017) / (wide * size),
+        0,
+      ).x;
       hidden += std.max(std.saturate((near - height) / 0.008), std.saturate((out - height) / 0.02));
     }
     std.textureStore(turning.$.reliefTo, gid.xy, d.vec4f(lit, 1 - (hidden / 8) * 0.75, lean));

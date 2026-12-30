@@ -24,8 +24,8 @@ const TALLER = 0.42;
 /** Metres of sea below the picture, where waves are made, and of sand past its other edges. */
 const OFFSHORE = 0.3;
 const EDGE = 0.05;
-/** Where the still sea ends, as a share of the way up the picture. */
-const SHORE = 0.13;
+/** Where the still sea ends, as a share of the way up the picture, and up one taller than wide. */
+const SHORE = { wide: 0.13, tall: 0.17 };
 
 export const Beach = d.struct({
   /** Water cells in use across and up. */
@@ -67,6 +67,7 @@ export function layOut(picture: SizeSource, size: number) {
   const width = 2 * (right + EDGE);
   const height = top - bottom + OFFSHORE + EDGE;
   const cell = Math.max(width, height) / size;
+  const shore = bottom + (top - bottom) * (aspect < 1 ? SHORE.tall : SHORE.wide);
   const cells = [Math.ceil(width / cell), Math.ceil(height / cell)] as const;
   const origin = [(-cells[0] * cell) / 2, bottom - OFFSHORE] as const;
 
@@ -76,7 +77,7 @@ export function layOut(picture: SizeSource, size: number) {
     cell,
     bottom,
     top,
-    shore: bottom + (top - bottom) * SHORE,
+    shore,
     groundAt,
     /** Half the width of ground the picture shows at `y`. */
     halfWidthAt: (y: number) => {
@@ -94,7 +95,7 @@ export function layOut(picture: SizeSource, size: number) {
       origin: d.vec2f(...origin),
       cell,
       size,
-      shore: bottom + (top - bottom) * SHORE,
+      shore,
       eye: d.vec2f(...eye),
       half: d.vec2f(...half),
       pixel: tall / picture.height,

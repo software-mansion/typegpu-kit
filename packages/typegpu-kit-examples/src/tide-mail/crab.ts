@@ -96,7 +96,8 @@ export function createCrab(root: TgpuRoot, beach: BeachParts, evening: EveningPa
     const reach = 1.62 * std.sqrt(std.saturate(std.cos(angle * 1.45))) + 0.02;
     const rib = std.cos(angle * 13);
     const out = std.length(q) / std.max(reach, 0.05);
-    const dome = 0.62 * std.sqrt(std.saturate(1 - out * out)) * (0.55 + 0.45 * out) + rib * 0.03 * out;
+    const dome =
+      0.62 * std.sqrt(std.saturate(1 - out * out)) * (0.55 + 0.45 * out) + rib * 0.03 * out;
     const rim = (std.length(q) - reach) * 0.6;
     return std.max(std.max((p.z - dome) * 0.5, -p.z - 0.05), rim);
   };
@@ -133,7 +134,11 @@ export function createCrab(root: TgpuRoot, beach: BeachParts, evening: EveningPa
         const middle = std.select(state.$.shell, state.$.at, instance === 0);
         // One quad holds both while the crab carries the shell
         const near = std.length(state.$.shell - state.$.at) < ROOM * 0.6 && state.$.shown.x > 0.5;
-        const shown = std.select(state.$.shown.y > 0.5 && !near, state.$.shown.x > 0.5, instance === 0);
+        const shown = std.select(
+          state.$.shown.y > 0.5 && !near,
+          state.$.shown.x > 0.5,
+          instance === 0,
+        );
         const p = middle + corner * std.select(d.f32(0), d.f32(ROOM), shown);
         return Vertex({ position: beach.project(d.vec3f(p, 0)), p });
       },
@@ -145,10 +150,15 @@ export function createCrab(root: TgpuRoot, beach: BeachParts, evening: EveningPa
         const length = 0.09 / -ray.z;
         let far = d.f32(0);
         let hit = Hit({ far: 1, kind: 0 });
+        // How near the ray came to what it missed, and where, to soften the edge by a pixel
         let closest = d.f32(1);
+        let nearest = d.f32(0);
         for (const _ of std.range(0, 56)) {
           hit = scene(start + ray * far);
-          closest = std.min(closest, hit.far);
+          if (hit.far < closest) {
+            closest = hit.far;
+            nearest = far;
+          }
           if (hit.far < 0.00012 || far > length) {
             break;
           }
@@ -156,6 +166,9 @@ export function createCrab(root: TgpuRoot, beach: BeachParts, evening: EveningPa
         }
 
         const sun = evening.uniform.$.sun;
+        const covered = std.saturate(1 - closest / (beach.uniform.$.pixel * 0.9));
+        const missed = far > length;
+        far = std.select(far, nearest, missed && covered > 0.02);
         const at = start + ray * std.min(far, length);
         // Toward the sun, for the shadow on the crab and on the sand
         let lit = d.f32(1);
@@ -165,7 +178,7 @@ export function createCrab(root: TgpuRoot, beach: BeachParts, evening: EveningPa
           lit = std.min(lit, std.saturate(0.5 + (spare / along) * 9));
           along += std.clamp(spare, 0.0016, 0.02);
         }
-        if (far > length) {
+        if (missed && covered <= 0.02) {
           const under = std.saturate(1 - scene(d.vec3f(p, 0.004)).far / 0.012);
           const shade = std.max((1 - lit) * 0.66, under * 0.4);
           return d.vec4f(evening.uniform.$.skylight * 0.05 * shade, shade);
@@ -198,10 +211,12 @@ export function createCrab(root: TgpuRoot, beach: BeachParts, evening: EveningPa
         const shine = std.pow(std.saturate(std.dot(normal, halfway)), 50) * gloss * lit;
         const edge = std.pow(1 - std.saturate(std.dot(normal, ray * -1)), 3) * 0.12;
         const color =
-          albedo * (evening.uniform.$.sunlight * facing * 0.75 + evening.uniform.$.skylight * open * 1.3) +
+          albedo *
+            (evening.uniform.$.sunlight * facing * 0.75 + evening.uniform.$.skylight * open * 1.3) +
           evening.uniform.$.sunlight * shine +
           evening.uniform.$.low * edge;
-        return d.vec4f(color, 1);
+        const share = std.select(d.f32(1), covered, missed);
+        return d.vec4f(color * share, share);
       },
       blend: pipelines.blend.over,
       primitive: { topology: 'triangle-strip' },

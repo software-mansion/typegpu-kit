@@ -5,21 +5,24 @@ import type { Plan } from './beach.ts';
 import { widthOf, write, type Stroke } from './glyphs.ts';
 import { KIND, LEVELLED, type Mark } from './strokes.ts';
 
-/** What they ask, and the replies to choose from, each with a line break where it wraps. */
-export const ASKED = 'you never write.';
-export const REPLIES = {
-  'i do. every day.': 'i do.\nevery day.',
-  'wait for me.': 'wait\nfor me.',
-  'i kept your room.': 'i kept\nyour room.',
-  'come home.': 'come\nhome.',
+/** What they ask, and the replies to choose from, each with its line breaks on either shape of picture. */
+const ASKED = { wide: 'you never write.', tall: 'you never\nwrite.' };
+const REPLIES = {
+  'i do. every day.': { wide: 'i do.\nevery day.', tall: 'i do.\nevery\nday.' },
+  'wait for me.': { wide: 'wait\nfor me.', tall: 'wait\nfor\nme.' },
+  'i kept your room.': { wide: 'i kept\nyour room.', tall: 'i kept\nyour\nroom.' },
+  'come home.': { wide: 'come\nhome.', tall: 'come\nhome.' },
 } as const;
 export type Reply = keyof typeof REPLIES;
 
-/** Height of a small letter, in metres, and distance between lines, in those. */
+/** Height of a small letter, in metres, the most it grows to on a tall picture, and distance between lines. */
 const SMALL = { theirs: 0.05, mine: 0.105 };
+const LARGEST = 1.45;
 const LEADING = 2.28;
 /** Metres of pad round a message, beside it and over and under it. */
 const PADDING = { theirs: [0.055, 0.045], mine: [0.085, 0.06] } as const;
+/** Metres from the still sea to the thread's top on a wide picture, that waves are given for. */
+const FARTHEST = 1.1;
 /** How far a pad stands over the beach. */
 const RAISED = 0.006;
 /** Metres a second the finger runs, and metres it loses each time it lifts. */
@@ -65,7 +68,8 @@ function layMessage(plan: Plan, message: string, side: 'theirs' | 'mine', top: n
   const [padX, padY] = PADDING[side];
   const rows = message.split('\n').length;
   const room = 2 * (plan.halfWidthAt(top - 0.3) - 0.075);
-  const small = Math.min(SMALL[side], (room - 2 * padX) / widthOf(message));
+  const most = SMALL[side] * (plan.aspect < 1 ? LARGEST : 1);
+  const small = Math.min(most, (room - 2 * padX) / widthOf(message));
   const width = widthOf(message) * small;
   // From the top of the tall letters to the foot of the hanging ones
   const height = (1.75 + 0.62 + (rows - 1) * LEADING) * small;
@@ -89,14 +93,18 @@ function layMessage(plan: Plan, message: string, side: 'theirs' | 'mine', top: n
 
 /** Where both messages lie for a picture's shape. */
 export function layThread(plan: Plan, reply: Reply) {
-  const mine = REPLIES[reply];
+  const shape = plan.aspect < 1 ? 'tall' : 'wide';
+  const mine = REPLIES[reply][shape];
   // The reply stands just over the reach of the still sea, and their question over it
   const measured = layMessage(plan, mine, 'mine', 0);
   const top = plan.shore + 0.215 + measured.half[1] * 2;
-  const reach = plan.top - plan.shore;
+  const asked = layMessage(plan, ASKED[shape], 'theirs', 0);
+  const over = top + (plan.aspect < 1 ? 0.1 : 0.055) + asked.half[1] * 2;
   return {
     mine: layMessage(plan, mine, 'mine', top),
-    theirs: layMessage(plan, ASKED, 'theirs', top + 0.085 + Math.min(0.24, reach * 0.14)),
+    theirs: layMessage(plan, ASKED[shape], 'theirs', over),
+    /** How much farther than on a wide picture a wave runs to cover it all. */
+    farther: Math.max(1, (over - plan.shore) / FARTHEST) ** 1.4,
   };
 }
 
@@ -106,14 +114,16 @@ export type Thread = ReturnType<typeof layThread>;
 function pen(written: Written, side: 'theirs' | 'mine') {
   const radius = written.small * (side === 'mine' ? 0.098 : 0.125);
   const depth = side === 'mine' ? 0.0132 : 0.0092;
+  // Larger letters take as long as small ones
+  const stride = PEN[side] * (written.small / SMALL[side]);
   let stroke = 0;
   let point = 0;
   let along = 0;
   let rest = 0;
   return {
-    /** Runs the finger on by `metres`, and returns whether it has more to write. */
-    run(metres: number, press: (mark: Mark) => void) {
-      let left = metres;
+    /** Runs the finger on for `dt` seconds, and returns whether it has more to write. */
+    run(dt: number, press: (mark: Mark) => void) {
+      let left = stride * dt;
       while (left > 0 && stroke < written.strokes.length) {
         if (rest > 0) {
           const used = Math.min(rest, left);
@@ -175,8 +185,8 @@ function feet(at: readonly [number, number], size: number): Mark[] {
   for (const side of [-1, 1]) {
     const dent = (x: number, y: number, x2: number, y2: number, radius: number, depth: number) =>
       marks.push({
-        a: d.vec2f(at[0] + (side * (0.62 + x)) * size, at[1] + (y + side * 0.28) * size),
-        b: d.vec2f(at[0] + (side * (0.62 + x2)) * size, at[1] + (y2 + side * 0.28) * size),
+        a: d.vec2f(at[0] + side * (0.62 + x) * size, at[1] + (y + side * 0.28) * size),
+        b: d.vec2f(at[0] + side * (0.62 + x2) * size, at[1] + (y2 + side * 0.28) * size),
         radius: radius * size,
         depth,
         level: 0,
@@ -233,10 +243,10 @@ export function createTeller(thread: () => Thread, events: Events) {
     }
     if (passed(SCRIPT.theirs + SMOOTHING, dt)) theirs = pen(asked, 'theirs');
     if (passed(SCRIPT.mine + SMOOTHING, dt)) mine = pen(said, 'mine');
-    if (theirs && !theirs.run(PEN.theirs * dt, events.press)) theirs = undefined;
+    if (theirs && !theirs.run(dt, events.press)) theirs = undefined;
     if (mine) {
       if (!silent) events.scratch(1);
-      if (!mine.run(PEN.mine * dt, events.press)) {
+      if (!mine.run(dt, events.press)) {
         mine = undefined;
         events.written();
       }
@@ -270,7 +280,6 @@ export function createTeller(thread: () => Thread, events: Events) {
         visitorWave = 0;
       }
       idle = 0;
-      theirs = mine = undefined;
     },
 
     /** Starts over on a smooth beach, with the first message written and the reply half done. */
@@ -286,6 +295,8 @@ export function createTeller(thread: () => Thread, events: Events) {
 
     step(dt: number) {
       if (idle < PATIENCE) {
+        // A sentence begun is finished, for the visitor to save
+        if (theirs || mine) tell(dt, false);
         idle += dt;
         visitorNext -= dt;
         if (visitorNext <= 0) {

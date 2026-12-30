@@ -119,17 +119,22 @@ export function createStrokes(
     'use gpu';
     const mark = marks.$[index];
     // Damp sand breaks in crumbs, not along a line
-    const crumb = perlin2d.sample(p * 190) * 0.6 + perlin2d.sample(p * 83 + 9) * 0.7;
+    const askew = d.vec2f(p.x * 0.83 - p.y * 0.56, p.x * 0.56 + p.y * 0.83);
+    const crumb = perlin2d.sample(askew * 190) * 0.6 + perlin2d.sample(askew * 83 + 9) * 0.7;
     if (mark.kind === KIND.pad) {
-      const far = bubble(p - mark.a, mark.b, mark.radius, mark.tail) + crumb * 0.0011;
+      const far = bubble(p - mark.a, mark.b, mark.radius, mark.tail) + crumb * 0.0007;
       const cut = groove(
         std.abs(far - RIM.out) / RIM.radius,
         d.f32(0),
         RIM.depth,
-        RIM.ridge * (1 + crumb * 0.7),
+        RIM.ridge * (1 + crumb * 0.25),
       );
       const flat = std.smoothstep(0.008, -0.004, far);
-      return d.vec4f(cut, std.select(d.f32(0), LIFT + mark.level + (mark.a.y - p.y) * LEVELLED, flat > 0), flat);
+      return d.vec4f(
+        cut,
+        std.select(d.f32(0), LIFT + mark.level + (mark.a.y - p.y) * LEVELLED, flat > 0),
+        flat,
+      );
     }
     const far = segment(p, mark.a, mark.b) / mark.radius + crumb * 0.085;
     if (mark.kind === KIND.wall) {

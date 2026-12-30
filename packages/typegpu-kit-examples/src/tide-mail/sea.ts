@@ -7,6 +7,8 @@ export const GRAVITY = 13;
 /** Drag of the bed on water that moves over it, and of a film's own viscosity. */
 const BED_DRAG = 0.012;
 const FILM_DRAG = 5e-6;
+/** How much of its neighbours' speed deeper water takes on each substep, which stills short ripples. */
+const EVEN = 0.05;
 /** Depth in metres below which water does not flow. */
 const DRY = 2e-5;
 /** Metres a second that sand drinks. */
@@ -14,9 +16,9 @@ const DRINK = 0.0007;
 /** Metres of the grid's sea edge that waves are pushed from. */
 const PADDLE = 0.2;
 /** Seconds foam lasts on water and on sand. */
-const FOAM = { water: 0.75, sand: 0.35 };
+const FOAM = { water: 0.62, sand: 0.26 };
 /** Seconds between resets of each of the two drifts that carry the foam's pattern. */
-export const DRIFT = 2.6;
+export const DRIFT = 2.1;
 const GROUP = 8;
 
 export const Swell = d.struct({
@@ -72,9 +74,7 @@ export function createSea(
   const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
 
   const state = [0, 1].map(() =>
-    root
-      .createTexture({ size: [size, size], format: 'rgba32float' })
-      .$usage('storage', 'sampled'),
+    root.createTexture({ size: [size, size], format: 'rgba32float' }).$usage('storage', 'sampled'),
   );
   const half = () =>
     root.createTexture({ size: [size, size], format: 'rgba16float' }).$usage('storage', 'sampled');
@@ -116,7 +116,6 @@ export function createSea(
     return beach.uniform.$.origin + (d.vec2f(cell) + 0.5) * beach.uniform.$.cell;
   };
 
-  
   /** Lets the water feel the sand's new shape, drink it, and pushes waves in from the sea. */
   const settle = tgpu.computeFn({
     workgroupSize: [GROUP, GROUP],
@@ -161,6 +160,7 @@ export function createSea(
     across: number,
     along: number,
     beside: number,
+    around: number,
   ) => {
     'use gpu';
     const deep = std.max(a.x + a.w, b.x + b.w) - std.max(a.w, b.w);
@@ -170,10 +170,11 @@ export function createSea(
     const dt = swell.$.dt;
     const per = dt / beach.uniform.$.cell;
     const pushed =
-      speed -
+      std.mix(speed, around, EVEN * std.smoothstep(0.004, 0.014, deep)) -
       per * (speed * along + across * beside) -
       per * GRAVITY * (b.x + b.w - a.x - a.w);
-    const drag = (BED_DRAG * std.sqrt(speed * speed + across * across)) / deep + FILM_DRAG / (deep * deep);
+    const drag =
+      (BED_DRAG * std.sqrt(speed * speed + across * across)) / deep + FILM_DRAG / (deep * deep);
     const limit = 0.25 / per;
     return std.clamp(pushed / (1 + dt * drag), -limit, limit);
   };
@@ -208,6 +209,7 @@ export function createSea(
       acrossU,
       std.select(right.y - u, u - left.y, u > 0),
       std.select(above.y - u, u - below.y, acrossU > 0),
+      (right.y + left.y + above.y + below.y) * 0.25,
     );
     let nextV = accelerate(
       here,
@@ -216,6 +218,7 @@ export function createSea(
       acrossV,
       std.select(above.z - v, v - below.z, v > 0),
       std.select(right.z - v, v - left.z, acrossV > 0),
+      (right.z + left.z + above.z + below.z) * 0.25,
     );
     if (cell.x === most.x - 1) {
       nextU = 0;
@@ -281,7 +284,9 @@ export function createSea(
     for (const y of std.range(-1, 2)) {
       for (const x of std.range(-1, 2)) {
         const near = load(cell + d.vec2i(x, y));
-        const weight = std.smoothstep(0.0001, 0.0014, near.x) * std.select(d.f32(1), d.f32(4), x === 0 && y === 0);
+        // Binomial weights cancel what alternates from cell to cell
+        const share = (2 - std.abs(x)) * (2 - std.abs(y));
+        const weight = std.smoothstep(0.0001, 0.0014, near.x) * d.f32(share);
         level += (near.x + near.w) * weight;
         weights += weight;
       }
@@ -303,7 +308,7 @@ export function createSea(
     const fast = std.length(speed);
     const edge = 1 - std.smoothstep(0.002, 0.014, here.x);
     // Where the wave meets dry sand
-    const front = std.saturate(1.15 - weights / 12) * std.smoothstep(0.12, 0.5, fast);
+    const front = std.saturate(1.15 - weights / 16) * std.smoothstep(0.12, 0.5, fast);
     const churn =
       wet *
       (front * 9 + std.smoothstep(6, 26, squeeze) * 6 + edge * std.smoothstep(0.4, 1, fast) * 3);
