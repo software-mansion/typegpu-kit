@@ -100,7 +100,9 @@ React Native's decoder premultiplies alpha and divides it back, losing colour ne
 
 Some textures are a function of position, such as a sunset behind the dominoes or the shadows props cast on a floor. Rather than compute it in every shader, bake it when its inputs change: `images.baker` takes the function and the texture and writes every texel in your frame.
 
-<BakedTexels />
+<Hidden card="vinyl-relief">
+  <BakedTexels />
+</Hidden>
 
 ```ts twoslash
 import type { TgpuRoot } from 'typegpu';
