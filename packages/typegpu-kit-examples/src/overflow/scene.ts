@@ -170,15 +170,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         layout.dips[0]!.x - width / 2,
         height / 2 - layout.field.at[1] - layout.field.half[1],
       ] as const;
-      view.goal.yaw = 0.07 * close - lean[0] * 0.8;
-      view.goal.pitch = PITCH + (LOW - PITCH) * close + lean[1] * 0.75;
       const wide = width > height;
+      view.goal.yaw = 0.07 * close - lean[0] * 0.8;
+      view.goal.pitch = PITCH + (LOW - PITCH) * close * (wide ? 1 : 0.7) + lean[1] * 0.75;
       view.goal.target = [
-        (rim[0] + 0.05) * close * (wide ? 1 : 0.2),
-        rim[1] * close * (wide ? 1 : 0.35) - 0.012,
+        (rim[0] + (wide ? 0.05 : -0.07)) * close,
+        (rim[1] - (wide ? 0 : 0.06)) * close - 0.012,
         0,
       ];
-      view.goal.distance = far * (1 - close * (wide ? 0.6 : 0.2));
+      view.goal.distance = far * (1 - close * (wide ? 0.6 : 0.38));
       view.update(frame.dt);
       sheet.move(lean[0], lean[1]);
       water.weather.write(weather);
