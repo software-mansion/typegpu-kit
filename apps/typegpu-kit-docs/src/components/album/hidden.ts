@@ -34,6 +34,7 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   fireworks: ['/kit/trails/', 'Trails', 'what moving things leave behind'],
   fishtank: ['/kit/grid/', 'Neighbour grid', 'finding neighbours'],
   'flow-field': ['/kit/pipelines/', 'Pipeline warm-up', 'compiling ahead of time'],
+  'forecast-globe': ['/kit/clock/#springs', 'Clock', 'what gives a thing weight'],
   forest: ['/kit/instances/', 'Instances', 'many copies of one mesh'],
   'hex-isle': ['/kit/environment/', 'Environment light', 'light from all around'],
   jellies: ['/kit/particles/', 'Particles', 'many small things at once'],
