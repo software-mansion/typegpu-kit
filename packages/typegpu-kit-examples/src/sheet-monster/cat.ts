@@ -62,6 +62,7 @@ export function createCat(): Cat {
     belly: 0,
     sway: 0,
     lash: 0.5,
+    tuck: 0,
   };
   return {
     stance,
@@ -116,9 +117,9 @@ export function lookAt(cat: Cat, at: Point | 'reader', depth: number, dt: number
   const want: Vec = [dx / long, dy / long + (reader ? 0.22 : 0.1), depth / long];
   let look = Math.atan2(want[2], want[0]);
   look = clamp(look, ASIDE, Math.PI - ASIDE);
-  const nod = clamp(Math.asin(clamp(want[1], -1, 1)), -0.7, 0.75);
+  const nod = clamp(Math.asin(clamp(want[1], -1, 1)), -0.42, 0.5);
   // A head turns in one quick move, not at an even pace
-  const quick = ease(dt, reader ? 9 : 11);
+  const quick = ease(dt, reader ? 20 : 11);
   stance.look += (look - stance.look) * quick;
   stance.nod += (nod - stance.nod) * quick;
   const { forward, right, up } = cat.pose.head;

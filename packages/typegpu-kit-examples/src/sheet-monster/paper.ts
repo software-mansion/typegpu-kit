@@ -32,6 +32,7 @@ export const GREEN = d.vec3f(0.06, 0.48, 0.29);
 const SHADE = d.vec3f(0.3, 0.37, 0.46);
 const AMBER = d.vec3f(1, 0.8, 0.12);
 const INK = d.vec3f(0.055, 0.075, 0.1);
+const NOSE = d.vec3f(0.9, 0.36, 0.4);
 /** The fills of cells, each by its number in the sheet's `fills`, after none. */
 const FILLS: Record<Fill, d.v3f> = {
   head: d.vec3f(0.88, 0.94, 0.905),
@@ -159,14 +160,16 @@ export function createPaper(
       color = std.mix(color, GREEN, 0.16);
     }
 
-    // The creature's eyes are cells that some rule has filled in
+    // The creature's eyes and nose
+    let painted = d.f32(0);
     const uv = (p - d.vec2f(LEFT, TOP)) / (d.vec2f(page.$.slots) * d.vec2f(PITCH, ROW));
     const part = std.textureSampleLevel(picture.$, smooth.$, uv, 0);
     if (inside && part.z > 0.01) {
       const around = std.textureGather(3, picture.$, smooth.$, uv);
       if (std.any(std.gt(around, d.vec4f(0.5)))) {
-        const eyes = creature.eyesAt(p, soft);
-        color = color * (1 - eyes.x - eyes.y) + AMBER * eyes.x + INK * eyes.y;
+        const face = creature.eyesAt(p, soft);
+        painted = face.x + face.y + face.z;
+        color = color * (1 - painted) + AMBER * face.x + INK * face.y + NOSE * face.z;
       }
       color = std.mix(color, d.vec3f(1 - part.x), page.$.source);
     }
@@ -182,13 +185,13 @@ export function createPaper(
     if (across >= 0) {
       line = std.max(line, stroke(q.y - TOP - across * ROW, 1, soft.y));
     }
-    color = std.mix(color, inside ? LINE : HEADER_LINE, line);
+    color = std.mix(color, inside ? LINE : HEADER_LINE, line * (1 - painted));
     const frame = std.max(stroke(q.x - LEFT, 1, soft.x), stroke(q.y - TOP, 1, soft.y));
     color = std.mix(color, HEADER_LINE, frame);
 
     if (look.$.lit > 0) {
-      const eyes = cellsAt(p, std.max(soft.x, soft.y)) * look.$.lit;
-      color = color * (1 - eyes.x - eyes.y) + AMBER * eyes.x + INK * eyes.y;
+      const light = cellsAt(p, std.max(soft.x, soft.y)).x * look.$.lit;
+      color = std.mix(color, AMBER, light);
     }
 
     // Light from the top left over the stretched skin
@@ -226,6 +229,13 @@ export function createPaper(
     // The cell under the pointer
     const under = stroke(boxed(p, look.$.hovered), 1.25, pixel) * 0.5;
     color = color * (1 - under) + d.vec4f(GREEN * under, under);
+
+    // Cells that turn into eyes: their slits cover the figures at once, their light as they grow
+    if (look.$.lit > 0) {
+      const eyes = cellsAt(p, pixel) * look.$.lit;
+      const light = eyes.x * look.$.round;
+      color = color * (1 - light - eyes.y) + d.vec4f(AMBER * light + INK * eyes.y, light + eyes.y);
+    }
 
     // All borders: the columns inside a cage become its bars
     const cage = look.$.cage;

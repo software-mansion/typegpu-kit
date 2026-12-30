@@ -89,6 +89,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const life = createLife({ size, crumbs, sound, settings: values });
   const { cat, boxOf } = life;
   let seconds = 0;
+  /** How pressed the undo button was as it was last written. */
+  let button = 0;
   const begin = () => {
     let column = -1;
     paper.columns.write(
@@ -102,10 +104,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   begin();
 
   const filling = new Uint32Array(FILLED * FILLED);
-  /** Writes what the sheet and the bars around it say. */
-  const write = () => {
-    const { budget, columns, selected, pressed } = life;
-    writeSheet(cells, budget, size, columns, selected);
+  /** Writes what the bars around the sheet say. */
+  const writeAround = () => {
+    const { budget, selected, pressed } = life;
     const grand = budget.valueOf(budget.total, budget.totals);
     writeBars(bars, size, {
       cell: selected.from,
@@ -113,13 +114,20 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       says: `Year to date: ${grand === undefined ? '#REF!' : budget.grouped(grand)}`,
       undo: pressed,
     });
+    paper.look.patch({ undo: pressed });
+  };
+  /** Writes what the sheet says. */
+  const write = () => {
+    const { budget, columns, selected } = life;
+    writeSheet(cells, budget, size, columns, selected);
+    filling.fill(0);
     for (let row = 0; row < Math.min(budget.rows, FILLED); row++) {
       for (let column = 0; column <= budget.total; column++) {
         filling[row * FILLED + column] = numberOf(budget.fillOf(column, row));
       }
     }
     paper.filling.write(filling);
-    paper.look.patch({ selected: boxOf(selected), undo: pressed });
+    paper.look.patch({ selected: boxOf(selected) });
   };
 
   const settings: Settings<typeof values> = {
@@ -156,11 +164,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         slots: d.vec2u(size.across, size.down),
         seconds,
         gap: dt,
-        relief: values.relief,
+        relief: values.relief * (1 + 0.8 * life.cage.shut),
         shape: values.match === 'shape' ? 1 : 0,
         source: values.source ? 1 : 0,
       });
-      if (life.changed()) write();
+      const changed = life.changed();
+      if (changed) write();
+      if (changed || life.pressed !== button) writeAround();
+      button = life.pressed;
       const { hovered, cage } = life;
       paper.look.patch({
         hovered: hovered ? boxOf({ from: hovered, to: hovered }) : d.vec4f(-99, -99, -98, -98),
@@ -180,7 +191,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         });
       }
       const { hand } = life;
-      pointer.write(hand, hand.shown, hand.pressed);
+      pointer.write(hand, hand);
       creature.write(cat.pose, cat.stance, cat);
 
       const { encoder } = frame;

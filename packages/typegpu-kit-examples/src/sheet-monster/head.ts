@@ -4,7 +4,7 @@ import { d, std, type TgpuUniform } from 'typegpu';
 import { BONES, HEAD } from './pose.ts';
 
 /** Parts of the creature with colours of their own, in the picture's fourth channel. */
-export const [FUR, EYE, MOUTH] = [0, 1, 2];
+export const [FUR, EYE, MOUTH, NOSE] = [0, 1, 2, 3];
 
 const Link = d.struct({ a: d.vec4f, b: d.vec4f, slope: d.vec4f });
 /** The cat as it is now: its bones, its head and what its face does. */
@@ -135,7 +135,7 @@ export function createHead(cat: TgpuUniform<typeof Cat>) {
       // The nose, and the mouth's line under it
       const nose = d.vec2f(std.abs(q.z), q.y + 0.1);
       if (q.x > 0.7 && nose.y < 0.09 && nose.y > -0.12 && nose.x < 0.09 + nose.y) {
-        part = MOUTH;
+        part = NOSE;
         shade = 1;
       }
       if (q.x > 0.7 && std.abs(q.z) < 0.025 && q.y < -0.18 && q.y > -0.36) {
@@ -149,7 +149,7 @@ export function createHead(cat: TgpuUniform<typeof Cat>) {
     // A white muzzle
     const pale = std.length((m - d.vec3f(0.95, -0.36, 0.14)) / d.vec3f(0.6, 0.3, 0.34)) - 1;
     if (part === FUR && q.x > 0.4 && shade < 1) {
-      shade *= std.mix(0.2, 1, std.smoothstep(-0.25, 0.05, pale));
+      shade *= std.mix(0.02, 1, std.smoothstep(-0.25, 0.05, pale));
     }
     // Inside of the open mouth, with a row of teeth
     if (

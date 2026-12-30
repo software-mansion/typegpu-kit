@@ -15,6 +15,16 @@ type Rgb = readonly [number, number, number];
 const INK: Rgb = [0.12, 0.14, 0.18];
 const RED: Rgb = [0.8, 0.12, 0.12];
 
+interface Flight {
+  readonly from: Point;
+  /** Where it goes, wherever that is by then. */
+  readonly to: () => Point;
+  readonly wait: number;
+  readonly long: number;
+  /** Points it rises on the way. */
+  readonly rise: number;
+}
+
 interface Crumb {
   readonly text: string;
   readonly color: Rgb;
@@ -25,7 +35,7 @@ interface Crumb {
   vy: number;
   age: number;
   /** Where it lands, for a figure that flies home. */
-  readonly home?: { readonly from: Point; readonly to: Point; readonly wait: number };
+  readonly home?: Flight;
 }
 
 /** Characters that leave the sheet: crumbs of what is eaten, bars that burst, and figures undone. */
@@ -62,18 +72,24 @@ export function createCrumbs(root: TgpuRoot, font: Font) {
         });
       }
     },
-    /** Sends a figure from one point to another, `wait` seconds from now. */
-    send(text: string, from: Point, to: Point, wait: number) {
+    /** Sends text from one point to another, `wait` seconds from now. */
+    send(
+      text: string,
+      from: Point,
+      to: () => Point,
+      options: { wait: number; long?: number; rise?: number; em?: number; red?: boolean },
+    ) {
+      const { wait, long = FLIGHT, rise = 110, em = 13, red = false } = options;
       crumbs.push({
         text,
-        color: INK,
-        em: 13,
+        color: red ? RED : INK,
+        em,
         x: from.x,
         y: from.y,
         vx: 0,
         vy: 0,
         age: 0,
-        home: { from, to, wait },
+        home: { from, to, wait, long, rise },
       });
     },
     update(dt: number) {
@@ -84,11 +100,12 @@ export function createCrumbs(root: TgpuRoot, font: Font) {
         const { home } = crumb;
         let size = crumb.em;
         if (home) {
-          const t = Math.min(1, Math.max(0, (crumb.age - home.wait) / FLIGHT));
+          const t = Math.min(1, Math.max(0, (crumb.age - home.wait) / home.long));
           if (crumb.age < home.wait) continue;
           const s = t * t * (3 - 2 * t);
-          crumb.x = home.from.x + (home.to.x - home.from.x) * s;
-          crumb.y = home.from.y + (home.to.y - home.from.y) * s - Math.sin(t * Math.PI) * 110;
+          const to = home.to();
+          crumb.x = home.from.x + (to.x - home.from.x) * s;
+          crumb.y = home.from.y + (to.y - home.from.y) * s - Math.sin(t * Math.PI) * home.rise;
           size *= 1 + Math.sin(t * Math.PI) * 0.9;
         } else {
           crumb.vy += GRAVITY * dt;
@@ -104,7 +121,7 @@ export function createCrumbs(root: TgpuRoot, font: Font) {
           align: 'middle',
         });
       }
-      crumbs = crumbs.filter(({ age, home }) => age < (home ? home.wait + FLIGHT : LIFE));
+      crumbs = crumbs.filter(({ age, home }) => age < (home ? home.wait + home.long : LIFE));
       shown = writing.count > 0;
       writing.flush();
     },

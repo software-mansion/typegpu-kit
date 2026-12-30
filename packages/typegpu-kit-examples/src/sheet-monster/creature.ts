@@ -1,6 +1,6 @@
 import { d, std, tgpu, type TgpuRenderCommands, type TgpuRoot, type TgpuUniform } from 'typegpu';
 import { LEFT, Page, PITCH, ROW, TOP } from './layout.ts';
-import { Cat, createHead, EYE, FUR, melt, whiskersAt } from './head.ts';
+import { Cat, createHead, EYE, FUR, melt, NOSE, whiskersAt } from './head.ts';
 import { DOWN, HEAD, onPage, type Pose, type Stance, type Vec } from './pose.ts';
 
 /** The creature's picture: ink, height towards the reader, whether it is there, and what of it. */
@@ -64,13 +64,14 @@ export function createCreature(root: TgpuRoot, page: TgpuUniform<typeof Page>) {
   };
 
   /**
-   * The eyes at a point of the sheet, as sharp as the page: their light, their ink and how much of
-   * the point they cover. `soft` is the size of a pixel in points.
+   * The eyes and nose at a point of the sheet, as sharp as the page: how much of it the eyes' light,
+   * their ink and the nose cover. `soft` is the size of a pixel in points.
    */
   const eyesAt = (point: d.v2f, soft: d.v2f) => {
     'use gpu';
     let light = d.f32(0);
     let dark = d.f32(0);
+    let nose = d.f32(0);
     for (const k of tgpu.unroll(std.range(4))) {
       const off = d.vec2f(k % 2 === 0 ? -0.125 : 0.375, k < 2 ? -0.375 : 0.125);
       const at = point + d.vec2f(off.x, k % 3 === 0 ? off.y : -off.y) * soft;
@@ -97,9 +98,12 @@ export function createCreature(root: TgpuRoot, page: TgpuUniform<typeof Page>) {
           light += (1 - face.x) / 4;
           dark += face.x / 4;
         }
+        if (face.y === NOSE) {
+          nose += 0.25;
+        }
       }
     }
-    return d.vec2f(light, dark) * cat.$.glow;
+    return d.vec3f(light * cat.$.glow, dark * cat.$.glow, nose * cat.$.ink);
   };
 
   const place = tgpu.vertexFn({
@@ -169,13 +173,17 @@ export function createCreature(root: TgpuRoot, page: TgpuUniform<typeof Page>) {
     const sky = 0.5 + 0.5 * n.y;
     let ink = 1 - 0.62 * std.pow(lit, 1.6) - 0.14 * sky;
     ink = std.mix(1, ink, std.smoothstep(0.1, 0.5, facing));
+    // The head's outline is darker, so that it stays a head over the body
+    const face = inHead(p);
+    if (std.length(face) < 1.6) {
+      ink = std.mix(1, ink, std.smoothstep(0.2, 0.62, facing));
+    }
     // Paler limbs on the far side stay apart from the near ones
     const behind = std.dot(cat.$.side.xyz, p) * std.sign(cat.$.side.z) < -0.05;
     if (behind && p.y < 0.62) {
       ink *= 0.42;
     }
     let painted = d.vec2f(ink, FUR);
-    const face = inHead(p);
     if (std.length(face) < 1.75) {
       painted = faceAt(face, ink);
     }

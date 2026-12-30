@@ -40,6 +40,8 @@ export interface Stance {
   /** How the tail swings: its phase and how far. */
   sway: number;
   lash: number;
+  /** How tightly it curls over its back, from 0. */
+  tuck: number;
 }
 
 export interface Pose {
@@ -164,7 +166,7 @@ export function pose(s: Stance): Pose {
   for (let k = 0; k < links; k++) {
     const t = k / links;
     const swing = Math.sin(s.sway - k * 0.62) * s.lash;
-    up += lerp(0.16, 0.34, t) * (1 - s.leap * 0.8) + swing * 0.16;
+    up += lerp(0.16, 0.34, t) * (1 - s.leap * 0.8) * (1 + s.tuck * 0.85) + swing * 0.16;
     const to: Vec = [
       from[0] - Math.cos(up) * 0.2,
       Math.max(0.1 - s.air, from[1] + Math.sin(up) * 0.2),

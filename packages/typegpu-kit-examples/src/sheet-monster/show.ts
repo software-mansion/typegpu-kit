@@ -4,46 +4,58 @@ import type { Point } from './cat.ts';
 import type { Mind } from './mind.ts';
 
 /** Places on the page that the show's pointer goes to. */
-export type Spot = 'start' | 'figure' | 'aside' | 'clear' | 'total' | 'high' | 'undo';
+export type Spot = 'start' | 'figure' | 'aside' | 'clear' | 'total' | 'mouth' | 'undo';
+type Prey = 'figure' | 'total';
 
 interface Stage {
   readonly mind: Mind;
   spot(name: Spot): Point;
-  /** Leaves the last figure of the budget to be typed, then types its first `digits`. */
+  /** Leaves one figure of the budget to be typed, then types its first `digits`. */
   open(): void;
   type(digits: number): void;
-  select(spot: 'figure' | 'total'): void;
+  select(prey: Prey): void;
   /** Has the cat wake where the page shows all of it. */
   wake(): void;
-  hunt(spot: 'figure' | 'total'): void;
+  hunt(prey: Prey): void;
+  eaten(prey: Prey): boolean;
   undo(): void;
+  close(): void;
 }
 
-/** Seconds of the show. */
-const SHOW = 12.2;
+/** Seconds of the show, beside those it waits. */
+const SHOW = 11.4;
+/** When it waits for the cat to have eaten something, and the longest that it does. */
+const WAITS: readonly (readonly [seconds: number, prey: Prey])[] = [
+  [4.8, 'figure'],
+  [6.6, 'total'],
+];
+const PATIENCE = 3.5;
 
 /** The pointer's moves: when each begins and ends, and where it leads. */
 const MOVES: readonly (readonly [from: number, to: number, spot: Spot])[] = [
   [0.02, 0.38, 'figure'],
   [0.95, 1.5, 'aside'],
-  [3.7, 4.15, 'figure'],
-  [4.75, 4.95, 'clear'],
-  [5.9, 6.4, 'total'],
-  [7.15, 7.4, 'high'],
-  [8.75, 9.15, 'undo'],
-  [10.4, 11.4, 'start'],
+  [3.7, 4.1, 'figure'],
+  [4.6, 4.8, 'clear'],
+  [5.75, 6.25, 'total'],
+  // The cat takes the pointer with the total, shakes it and spits it out
+  [6.62, 6.86, 'mouth'],
+  [8.0, 8.42, 'undo'],
+  [9.8, 10.9, 'start'],
 ];
+const [CAUGHT, SPAT, LANDED] = [6.8, 8.0, 8.42];
 /** When it presses. */
-const PRESSES = [0.42, 6.45, 9.2, 9.36, 9.52];
+const PRESSES = [0.42, 6.3, 8.6, 8.76, 9.4];
 
 /**
- * Someone types the last figure of a budget. Two cells light up and follow the pointer, a cat rises
- * around them and turns its head, eats the figure, then the total, and is undone.
+ * Someone types a figure into a budget. Two cells light up and follow the pointer, a cat rises
+ * around them and turns its head, eats the figure, then the total and the pointer, and is undone.
  */
 export function createShow(stage: Stage) {
   const { mind } = stage;
   let seconds = 0;
   let next = 0;
+  let waited = 0;
   /** Whether the cat watches the pointer rather than the reader. */
   let follows = true;
   const watch = (pointer: boolean) => () => {
@@ -56,13 +68,16 @@ export function createShow(stage: Stage) {
     ...[1, 2, 3, 4].map((digits) => [0.42 + digits * 0.1, () => stage.type(digits)] as const),
     [0.95, stage.wake],
     [0.95, watch(true)],
-    // The sheet turns its head
+    // The sheet holds its breath, then turns its head
+    [2.4, () => (follows = false)],
+    [2.4, () => mind.freeze()],
     [2.75, watch(false)],
-    [3.75, watch(true)],
+    [3.8, watch(true)],
     [4.05, () => stage.hunt('figure')],
-    [6.45, () => stage.hunt('total')],
-    [9.2, stage.undo],
-    [9.9, () => mind.leave()],
+    [6.3, () => stage.hunt('total')],
+    [8.6, stage.undo],
+    [9.4, stage.close],
+    [9.4, () => mind.leave()],
   ];
 
   const pointerAt = (): Point => {
@@ -79,28 +94,39 @@ export function createShow(stage: Stage) {
     }
     return at;
   };
+  const angleOf = () => {
+    if (seconds > CAUGHT && seconds < SPAT) return Math.sin((seconds - CAUGHT) * 30) * 0.75;
+    if (seconds < SPAT || seconds > LANDED) return 0;
+    return ((seconds - SPAT) / (LANDED - SPAT)) * Math.PI * 2;
+  };
+  const restart = () => {
+    seconds = 0;
+    next = 0;
+    waited = 0;
+    follows = true;
+  };
 
   return {
-    restart() {
-      seconds = 0;
-      next = 0;
-      follows = true;
-    },
-    /** Moves the show on, and returns where its pointer is and how pressed. */
+    restart,
+    /** Moves the show on, and returns where its pointer is, how pressed and how far it is turned. */
     update(dt: number) {
-      seconds += dt;
-      while (next < moments.length && seconds >= moments[next]![0]) moments[next++]![1]();
-      if (seconds > SHOW) {
-        seconds = 0;
-        next = 0;
+      const wait = WAITS.find(([at, prey]) => {
+        return seconds < at && seconds + dt >= at && !stage.eaten(prey);
+      });
+      if (wait && waited < PATIENCE) waited += dt;
+      else {
+        seconds += dt;
+        if (!wait) waited = 0;
       }
+      while (next < moments.length && seconds >= moments[next]![0]) moments[next++]![1]();
+      if (seconds > SHOW) restart();
       const at = pointerAt();
       if (follows) mind.watch(at);
       const pressed = PRESSES.reduce(
         (most, press) => Math.max(most, 1 - Math.abs(seconds - press) / 0.09),
         0,
       );
-      return { ...at, pressed };
+      return { ...at, pressed, angle: angleOf() };
     },
   };
 }

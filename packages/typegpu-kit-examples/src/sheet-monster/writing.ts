@@ -45,7 +45,7 @@ const STYLES: Record<Shown['style'], { color: Rgb; weight: number; em: number }>
 
 /** The months a page has room for beside the items and totals. */
 export const monthsFor = ({ across }: PageSize) =>
-  Math.max(2, Math.min(12, Math.floor((across - WIDTHS.items - WIDTHS.total) / WIDTHS.month)));
+  Math.max(1, Math.min(12, Math.floor((across - WIDTHS.items - WIDTHS.total) / WIDTHS.month)));
 
 /** The lines a page has room for, with rows to spare for paws. */
 export const linesFor = ({ down }: PageSize) =>
@@ -54,7 +54,7 @@ export const linesFor = ({ down }: PageSize) =>
 /** Where each column begins, in slots, to past the page's right. */
 export function columnsOf({ across }: PageSize, months: number) {
   const starts = [0];
-  while (starts.at(-1)! < across) {
+  while (starts.at(-1)! < across || starts.length < months + 3) {
     const column = starts.length - 1;
     const wide =
       column === 0

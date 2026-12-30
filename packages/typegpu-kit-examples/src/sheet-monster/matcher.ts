@@ -12,8 +12,8 @@ const LEVELS = [
   [11.5, 11.5, -0.034],
   [13, 13.5, -0.012],
   [13.5, 16, 0.016],
-  [14, 18.5, 0.042],
-  [14.6, 20.5, 0.068],
+  [13.4, 18.5, 0.036],
+  [13.4, 20.5, 0.056],
 ] as const;
 /** Samples across each region of a slot, to measure a glyph's coverage. */
 const FINE = 8;
@@ -28,6 +28,8 @@ const SIGN = { flat: 0.9, edge: 0.035 };
 const WHIM = { flat: 1.3, edge: 0.05 };
 /** What a slot saves by keeping the character it has. */
 const LOYAL = 0.07;
+/** Ink under which a slot stays empty. */
+const BLANK = 0.035;
 /** Cover from which the creature takes a slot. */
 const TAKEN = 0.1;
 /** Colours in display values: the creature's ink from light to dark, and its nose and mouth. */
@@ -153,13 +155,14 @@ export function createMatcher(
           const texel = std.textureLoad(picture.$, corner + d.vec2u(x, y), 0);
           const region =
             std.intdiv(y * REGIONS.y, TEXELS.y) * REGIONS.x + std.intdiv(x * REGIONS.x, TEXELS.x);
-          // The sheet fills the eyes in itself, under faint figures
+          // The sheet fills in the eyes and the nose itself
           const eye = texel.w > 0.5 && texel.w < 1.5;
-          ink[region] += std.select(texel.x, texel.z * 0.14, eye);
+          const nose = texel.w > 2.5;
+          ink[region] += std.select(texel.x, 0, eye || nose);
           cover += d.vec4f(
             texel.z,
             std.select(0, 1, eye),
-            std.select(0, 1, texel.w > 1.5),
+            std.select(0, 1, texel.w > 1.5 && !nose),
             texel.y,
           );
         }
@@ -278,6 +281,10 @@ export function createMatcher(
             best = candidate;
           }
         }
+      }
+
+      if (most < BLANK) {
+        best = count - 1;
       }
 
       const which = std.intdiv(best, LEVELS.length);

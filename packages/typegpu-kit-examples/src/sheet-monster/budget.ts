@@ -61,6 +61,8 @@ export const LENGTHS = { min: 6, max: LINES.length };
 /** Seconds a figure that changed stays red, and that an error takes to reach the next cell. */
 const ALARM = 1.6;
 const SPREAD = 0.05;
+/** Seconds before it starts to spread: long enough for a guilty look. */
+const GUILT = 0.5;
 
 /** A column's letters. */
 export function letters(column: number): string {
@@ -85,6 +87,8 @@ export function createBudget(months: number, length: number) {
   const values = new Map<number, number>();
   const torn = new Set<number>();
   const alarms = new Map<number, number>();
+  /** The rows that have something in them. */
+  let rows = totals + 1;
   /** Where the sum of everything was, and when it was eaten: the error spreads from there. */
   let ruin: { readonly from: Place; readonly at: number } | undefined;
   let now = 0;
@@ -141,7 +145,8 @@ export function createBudget(months: number, length: number) {
   /** Whether the error has reached a cell. */
   const ruined = (column: number, row: number) =>
     ruin !== undefined &&
-    now - ruin.at > Math.hypot((column - ruin.from.column) * 1.7, row - ruin.from.row) * SPREAD;
+    now - ruin.at >
+      GUILT + Math.hypot((column - ruin.from.column) * 1.7, row - ruin.from.row) * SPREAD;
   const alarmed = (column: number, row: number) =>
     now - (alarms.get(key(column, row)) ?? -Infinity) < ALARM;
 
@@ -167,6 +172,9 @@ export function createBudget(months: number, length: number) {
     return { text: grouped(value), style, left: false };
   };
 
+  /** The figure that the show has typed and eaten: a line of an office's budget that all know. */
+  const favourite: Place = { column: months, row: Math.min(last - 1, FIRST + 11) };
+
   const fillOf = (column: number, row: number): Fill | undefined => {
     if (column > total) return undefined;
     if (row >= FIRST && row <= totals && column > 0) {
@@ -179,7 +187,10 @@ export function createBudget(months: number, length: number) {
     months,
     total,
     totals,
-    rows: totals + 1,
+    favourite,
+    get rows() {
+      return rows;
+    },
     shown,
     fillOf,
     valueOf,
@@ -221,8 +232,10 @@ export function createBudget(months: number, length: number) {
     type(place: Place, value: number) {
       const cell = key(place.column, place.row);
       if (isSum(place.column, place.row)) torn.delete(cell);
-      else if (value > 0) values.set(cell, value);
-      else values.delete(cell);
+      else if (value > 0) {
+        values.set(cell, value);
+        rows = Math.max(rows, place.row + 1);
+      } else values.delete(cell);
     },
     /** Takes back everything since the file was opened. */
     undo() {
@@ -233,7 +246,7 @@ export function createBudget(months: number, length: number) {
     /** Moves time on, and returns whether that changes how a cell looks. */
     update(seconds: number) {
       now = seconds;
-      if (ruin && now - ruin.at < (total * 1.7 + totals + 1) * SPREAD) return true;
+      if (ruin && now - ruin.at < GUILT + (total * 1.7 + totals + 1) * SPREAD) return true;
       for (const [cell, since] of alarms) {
         if (now - since < ALARM) continue;
         alarms.delete(cell);

@@ -10,6 +10,7 @@ export type Mood =
   | 'stalking'
   | 'wiggling'
   | 'leaping'
+  | 'biting'
   | 'chewing'
   | 'pacing'
   | 'leaving';
@@ -18,16 +19,27 @@ export type Mood =
 const WALK = 1.7;
 const RUSH = 3.4;
 /** Units before its prey that it leaps from. */
-const LEAP = 1.15;
+const LEAP = 0.95;
+/** Units from its mouth to its prey as it bites, and that it then tugs back. */
+const SHORT = 0.42;
+const TUG = 0.3;
 /** Seconds of each part of a hunt. */
-const TIMES = { waking: 1.45, wiggling: 0.55, leaping: 0.38, chewing: 1.0, leaving: 1.0 };
+const TIMES = {
+  waking: 1.45,
+  wiggling: 0.55,
+  leaping: 0.38,
+  biting: 0.42,
+  chewing: 1.0,
+  leaving: 1.0,
+};
 /** Its heading as it faces right, a little towards the reader. */
 const ASIDE = 0.3;
 
 /** A cat that lives in a page, in points. */
 export function createMind(events: {
-  /** It bites its prey. */
+  /** It bites its prey, and shuts its mouth on it. */
   bite(prey: Point): void;
+  gulp(): void;
   /** It leaps, and puts a paw down. */
   leap(): void;
   step(): void;
@@ -52,6 +64,9 @@ export function createMind(events: {
   /** The size it grows to, and the walls that hold it. */
   let full = 1;
   let walls: Box | undefined;
+  /** Holds its breath, and shakes what is in its mouth. */
+  let still = false;
+  let shakes = false;
   let home = 0;
 
   const go = (next: Mood) => {
@@ -74,7 +89,7 @@ export function createMind(events: {
       tilt: 0,
     };
     const mouth = onPage(mouthOf(pose(bite)));
-    return { x: at.x - mouth.x * cat.scale, y: at.y + mouth.y * cat.scale };
+    return { x: at.x - (mouth.x + way * SHORT) * cat.scale, y: at.y + mouth.y * cat.scale };
   };
 
   /** The nearest place to `x` and `y` where it is inside its walls. */
@@ -145,7 +160,7 @@ export function createMind(events: {
         cat.ink += (1 - cat.ink) * ease(dt, 8);
         cat.glow = 1;
         cat.lit = 0;
-        pupil = watched === 'reader' ? 0.72 : 0.6;
+        pupil = watched === 'reader' ? 0.8 : 0.36;
         tilt = watched === 'reader' ? 0.24 * smooth((since - 0.35) / 0.4) : 0;
         crouch = 0.14;
         if (prey && since > 0.12) go('stalking');
@@ -213,20 +228,39 @@ export function createMind(events: {
         jaw = smooth(t * 2);
         pupil = 1;
         if (t >= 1) {
-          if (prey) events.bite(prey);
+          if (prey) {
+            events.bite(prey);
+            watched = prey;
+            from = { x: cat.x, y: cat.y };
+            go('biting');
+          } else go('watching');
           prey = undefined;
+        }
+        break;
+      }
+      case 'biting':
+        // It tugs, and what it bit stretches out of its cell
+        place(from.x - facing * TUG * cat.scale * smooth(since / TIMES.biting), from.y);
+        crouch = 0.4;
+        jaw = 1;
+        pupil = 1;
+        if (since > TIMES.biting) {
+          events.gulp();
           meal = 1;
           go('chewing');
         }
         break;
-      }
       case 'chewing':
         crouch = 0.45 - 0.3 * smooth(since / 0.6);
         jaw = Math.max(0, Math.sin(since * 17)) * 0.55 * smooth((TIMES.chewing - since) / 0.4);
         lids = 0.55;
         pupil = 0.6;
         watched = 'reader';
-        if (since > TIMES.chewing) go('watching');
+        if (shakes) tilt = Math.sin(since * 30) * 0.5;
+        if (since > TIMES.chewing) {
+          shakes = false;
+          go('watching');
+        }
         break;
       case 'leaving':
         crouch = 0.2 + 0.7 * smooth(since / 0.5);
@@ -242,7 +276,8 @@ export function createMind(events: {
 
     blink -= dt;
     if (blink < 0) blink = 1.8 + ((age * 7.31) % 2.4);
-    if (blink < 0.11 && (mood === 'watching' || mood === 'stalking' || mood === 'pacing')) lids = 0;
+    if (blink < 0.11 && !still && (mood === 'watching' || mood === 'stalking' || mood === 'pacing'))
+      lids = 0;
 
     // It turns the way that shows its face
     const yaw = facing > 0 ? ASIDE : Math.PI - ASIDE;
@@ -262,10 +297,11 @@ export function createMind(events: {
     stance.air += (air - stance.air) * ease(dt, 30);
     stance.wiggle += (wiggle - stance.wiggle) * ease(dt, 40);
     stance.jaw += (jaw - stance.jaw) * ease(dt, 28);
-    stance.tilt += (tilt - stance.tilt) * soft;
+    stance.tilt += (tilt - stance.tilt) * (shakes ? ease(dt, 40) : soft);
     stance.eyes += (lids - stance.eyes) * ease(dt, 34);
-    stance.lash += (lash - stance.lash) * soft;
-    stance.sway += dt * (mood === 'wiggling' ? 9 : 3.1);
+    stance.lash += ((still ? 0 : lash) - stance.lash) * soft;
+    stance.tuck += ((walls ? 1 : 0) - stance.tuck) * soft;
+    stance.sway += (still ? 0 : dt) * (mood === 'wiggling' ? 9 : 3.1);
     if (walls) {
       // Pulled inside as the cage shuts around it
       const inside = kept(cat.x, cat.y);
@@ -283,7 +319,9 @@ export function createMind(events: {
     }
     cat.pupil += (pupil - cat.pupil) * ease(dt, 12);
     cat.scale += (full - cat.scale) * ease(dt, 7);
-    const hunting = mood === 'stalking' || mood === 'wiggling' || mood === 'leaping';
+    const hunting =
+      mood === 'stalking' || mood === 'wiggling' || mood === 'leaping' || mood === 'biting';
+    if (hunting && prey) watched = prey;
     lookAt(cat, watched, watched === 'reader' ? 1 : hunting ? 0.75 : 1.15, dt);
     cat.pose = pose(stance);
   };
@@ -296,8 +334,9 @@ export function createMind(events: {
     get since() {
       return since;
     },
-    get hungry() {
-      return prey !== undefined;
+    /** Whether it is too far into a leap to change its mind. */
+    get busy() {
+      return mood === 'leaping' || mood === 'biting';
     },
     /** Has it appear at a place, all at once if it is not to wake first. */
     wake(at: Point, way: 1 | -1) {
@@ -315,6 +354,15 @@ export function createMind(events: {
     },
     watch(at: Point | 'reader') {
       watched = at;
+      still = false;
+    },
+    /** Has it hold still until it next looks elsewhere. */
+    freeze() {
+      still = true;
+    },
+    /** Has it shake what it bites next, or has bitten. */
+    shake() {
+      shakes = true;
     },
     hunt(at: Point) {
       prey = at;
