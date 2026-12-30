@@ -199,11 +199,12 @@ export function createFlakes(
         std.min(speed * std.mix(0.006, 0.03, flow.$.rain), std.mix(0.04, 0.075, flow.$.rain)) *
         (1 - flake.resting);
       const along = std.select(d.vec2f(0, 1), seen / std.max(speed, 1e-4), speed > 1e-3);
-      const size = std.select(
-        d.vec2f(),
-        d.vec2f(flake.size * std.mix(1, 0.2, flow.$.rain), flake.size + streak) + 0.0025,
-        shown,
-      );
+      const size =
+        std.select(
+          d.vec2f(),
+          d.vec2f(flake.size * std.mix(1, 0.2, flow.$.rain), flake.size + streak) + 0.0025,
+          shown,
+        ) * std.min(std.length(world - eye.position) / 3.4, 1);
       const offset = d.vec2f(along.y, -along.x) * (corner.x * size.x) + along * (corner.y * size.y);
       return FlakePoint({
         position: cameras.toClip(world + eye.right * offset.x + eye.up * offset.y),

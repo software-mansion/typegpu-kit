@@ -19,6 +19,22 @@ const MOST = 0.62;
 /** How much of a jolt the liquid takes up, its most, and how fast it calms a second. */
 const STIR = { gain: 0.03, most: 1.25, calm: 1.5 };
 
+/** How stirred the liquid must be to carry things off. */
+const LOOSE = 0.36;
+
+/** The point of the rounded plinth farthest along `down`, both in the globe's frame. */
+function lowest(down: Float32Array, out: Float32Array) {
+  const { y, width, height, depth, corner, bevel } = PLINTH;
+  const [dx, dy, dz] = [down[0]!, down[1]!, down[2]!];
+  const round = (corner - bevel) / Math.max(Math.hypot(dx, dy), 1e-6);
+  return vec3.set(
+    Math.sign(dx) * (width / 2 - corner) + dx * (round + bevel),
+    y + Math.sign(dy) * (height / 2 - corner) + dy * (round + bevel),
+    Math.sign(dz) * (depth / 2 - bevel) + dz * bevel,
+    out,
+  );
+}
+
 /** The globe as a heavy thing full of liquid: where it is, how it leans, and how stirred it is. */
 export function createBody() {
   const across = clock.spring({ ...HAND });
@@ -39,12 +55,16 @@ export function createBody() {
   const matrix = mat4.identity();
   const centre = vec3.create();
   const lever = vec3.create();
+  const down = vec3.create();
+  const foot = vec3.create();
 
   const body = {
     /** Moves the model's frame, the globe's middle at the origin, to the world. */
     matrix,
     rotation,
     centre,
+    /** Its lowest point, where it meets the table. */
+    foot,
     /** How stirred the liquid is, from 0, and which way it turns. */
     whirl: 0,
     spin: 1,
@@ -53,6 +73,10 @@ export function createBody() {
     /** Radians it is turned about its axis, on top of what the springs do. */
     yaw: 0,
     slosh,
+    /** Whether it is stirred enough to pull the dog and the snowman off their feet. */
+    get loose() {
+      return body.whirl > LOOSE;
+    },
     get held() {
       return goal.held;
     },
@@ -123,19 +147,19 @@ export function createBody() {
       slosh[0].step(Math.max(-0.45, Math.min(0.45, -push * 0.006)) - roll.value, dt);
       slosh[1].step(-pitch.value, dt);
 
-      // It rocks on the edge of its foot, which lifts its middle
       const tilt = Math.max(-0.8, Math.min(0.8, roll.value));
       const nod = Math.max(-0.4, Math.min(0.4, pitch.value));
       quat.fromAxisAngle([0, 0, 1], tilt, rotation);
       quat.rotateX(rotation, nod, rotation);
       quat.rotateY(rotation, body.yaw + turn.value, rotation);
       vec3.transformQuat([0, -TABLE, 0], rotation, lever);
-      const edge =
-        Math.abs(Math.sin(tilt)) * (PLINTH.width / 2) +
-        Math.abs(Math.sin(nod)) * (PLINTH.depth / 2);
-      vec3.set(across.value + lever[0]!, TABLE + height + lever[1]! + edge, lever[2]!, centre);
+      vec3.transformQuat([0, -1, 0], quat.conjugate(rotation), down);
+      lowest(down, foot);
+      const under = vec3.dot(foot, down);
+      vec3.set(across.value + lever[0]!, TABLE + height + under, lever[2]!, centre);
       mat4.fromQuat(rotation, matrix);
       mat4.setTranslation(matrix, centre, matrix);
+      vec3.transformMat4(foot, matrix, foot);
     },
   };
   body.step(1 / 240);

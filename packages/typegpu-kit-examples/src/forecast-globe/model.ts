@@ -1,6 +1,6 @@
 import { cameras, passes, targets } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
-import type { Dither } from './dither.ts';
+import { paperOf, type Dither } from './dither.ts';
 import { PART, PARTS } from './parts.ts';
 import { ModelVertex } from './shapes.ts';
 
@@ -32,6 +32,10 @@ export const Stage = d.struct({
   spacing: d.f32,
   whirl: d.f32,
   swimming: d.f32,
+  /** 1 while lightning swaps ink and paper. */
+  flash: d.f32,
+  /** The way the dog heads, along the globe's x and z. */
+  heading: d.vec2f,
   /** Where the globe hit the table, and how far the new inks have run from there. */
   wave: d.vec4f,
   /** Where the glass was last knocked, on its surface, and the seconds since. */
@@ -44,7 +48,7 @@ export const density = tgpu.accessor(d.f32, 1);
 
 const SHADOW = 1536;
 /** World units over which the new inks take the old ones' dots. */
-const FRONT = 1.5;
+const FRONT = 0.9;
 /** Half the width of what the sun's view covers. */
 export const SUN_REACH = 2.5;
 
@@ -86,10 +90,15 @@ export function createModel(root: TgpuRoot, bytes: ArrayBuffer, count: number, d
     const vertex = ModelVertex(model.$[vertexIndex]);
     const matrix = parts.$[vertex.part];
     const world = matrix * d.vec4f(vertex.position, 1);
+    // A squashed part's normals lean the other way
+    const x = matrix.columns[0].xyz;
+    const y = matrix.columns[1].xyz;
+    const z = matrix.columns[2].xyz;
+    const scale = std.max(d.vec3f(std.dot(x, x), std.dot(y, y), std.dot(z, z)), d.vec3f(1e-6));
     return ModelPoint({
       position: cameras.toClip(world.xyz),
       world: world.xyz,
-      normal: (matrix * d.vec4f(vertex.normal, 0)).xyz,
+      normal: (matrix * d.vec4f(vertex.normal / scale, 0)).xyz,
       uv: vertex.uv,
       material: d.vec3f(vertex.tone, vertex.snow, vertex.glow),
       part: vertex.part,
@@ -122,19 +131,24 @@ export function createModel(root: TgpuRoot, bytes: ArrayBuffer, count: number, d
     return 1 - inside * (0.62 - 0.62 * gathered);
   };
 
-  /** Dots of `brightness` at `uv`, as this pass draws them. */
-  const inkOf = (uv: d.v2f, brightness: number, dark: boolean) => {
-    'use gpu';
-    const dx = std.dpdx(uv) * density.$;
-    const dy = std.dpdy(uv) * density.$;
-    return dither.paperAt(uv, dx, dy, brightness, stage.$.spacing, dark);
-  };
-
   /** How far the new inks have taken `world`, from 0 to 1. */
   const takenAt = (world: d.v3f) => {
     'use gpu';
     const wave = stage.$.wave;
     return std.saturate((wave.w - std.length(world - wave.xyz)) / FRONT);
+  };
+
+  /** Dots of `brightness` at `uv`, as this pass draws them, and the share of new inks in them. */
+  const inkOf = (uv: d.v2f, brightness: number, dark: boolean, world: d.v3f) => {
+    'use gpu';
+    const spacing = stage.$.spacing;
+    const dx = std.dpdx(uv) * density.$;
+    const dy = std.dpdy(uv) * density.$;
+    const dots = dither.dotsAt(uv, dx, dy, spacing);
+    return d.vec2f(
+      paperOf(dots, brightness, spacing, dark),
+      paperOf(dots, takenAt(world), spacing, true),
+    );
   };
 
   /** 1 where `world` lies between the eye and the glass. */
@@ -168,8 +182,11 @@ export function createModel(root: TgpuRoot, bytes: ArrayBuffer, count: number, d
     } else if (point.part === PART.table) {
       // A pool of light, with dots gathering away from it
       const far = std.length(point.world - d.vec3f(0, -0.4, 0));
-      const pool = 1 - 0.2 * std.smoothstep(2.1, 5.2, far);
+      const pool = 1 - 0.13 * std.smoothstep(2.1, 5.2, far);
       bright = pool * std.mix(0.16, 1, sunlit(point.world, normal, 5) * throughGlass(point.world));
+    } else if (point.part === PART.bones || point.part === PART.boneHead) {
+      // Paper with a line of ink round it, in the flash and after
+      bright = std.mix(1 - tone, tone, s.flash);
     } else if (glow < -0.5) {
       bright = std.max(tone, s.lamps);
     } else if (glow < 0.5) {
@@ -188,7 +205,7 @@ export function createModel(root: TgpuRoot, bytes: ArrayBuffer, count: number, d
       const depth = std.smoothstep(0.7, -0.5, std.dot(away, s.near));
       const under =
         (1 - s.fog) * std.smoothstep(0.012, -0.012, height - s.level - std.dot(away.xz, s.slope));
-      bright = std.mix(bright, 0.3 - 0.12 * depth, under * (0.3 + 0.45 * depth));
+      bright = std.mix(bright, 0.2 - 0.1 * depth, under * (0.5 + 0.4 * depth));
     }
     // The fog is thickest at the back, and hides outlines too
     if (point.part >= PART.town && point.part !== PART.sky) {
@@ -197,9 +214,8 @@ export function createModel(root: TgpuRoot, bytes: ArrayBuffer, count: number, d
       bright = std.mix(bright, 1, s.fog * low * (0.35 + 0.65 * deep));
     }
     const dark = point.part === PART.sky || (tone >= 0 && tone < 0.45);
-    // The new inks arrive dot by dot, on the same dots
-    const fresh = inkOf(point.uv, takenAt(point.world), true);
-    return d.vec4f(inkOf(point.uv, bright, dark), inFront(point.world), fresh, 1);
+    const ink = inkOf(point.uv, bright, dark, point.world);
+    return d.vec4f(ink.x, inFront(point.world), ink.y, 1);
   };
 
   /** Draws the vertices from `first`, `length` of them. */

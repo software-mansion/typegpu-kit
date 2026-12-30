@@ -5,6 +5,8 @@ import { INNER, PART } from './parts.ts';
 
 const SPOKES = 88;
 const RINGS = 30;
+/** A level under all of the ground, where there is nothing to draw. */
+const DRY = -0.62;
 
 const LevelPoint = d.struct({
   position: d.vec4f,
@@ -17,7 +19,7 @@ const LevelPoint = d.struct({
 });
 
 /** The flood or the fog: a sheet from glass to glass that stays level as the globe leans. */
-export function createLevel(model: Model) {
+export function createLevel(model: Model, look: { readonly level: number }) {
   const { stage } = model;
   const parts: TgpuUniform<d.WgslArray<d.Mat4x4f>> = model.parts;
 
@@ -48,7 +50,9 @@ export function createLevel(model: Model) {
   return passes.drawing({
     label: 'level',
     Vertex: LevelPoint,
-    draw: (pass) => pass.draw(SPOKES * RINGS * 6),
+    draw: (pass) => {
+      if (look.level > DRY) pass.draw(SPOKES * RINGS * 6);
+    },
     primitive: { topology: 'triangle-list', cullMode: 'none' },
     at: (vertexIndex) => {
       'use gpu';
@@ -92,13 +96,22 @@ export function createLevel(model: Model) {
       const lit = std.mix(0.45, 1, model.sunlit(point.world, normal, 1));
       const facing = std.dot(normal, stage.$.sun);
       const glint = std.smoothstep(0.88, 0.93, facing);
-      const water = (0.5 + (facing - 0.8) * 1.7) * lit + glint * 0.5;
-      const fog = 0.74 + point.shape.z * 5 + (facing - 0.82) * 0.55;
+      // The dog drags a V of foam behind it
+      const off = point.uv - stage.$.wake;
+      const heading = stage.$.heading;
+      const behind = -std.dot(off, heading);
+      const side = std.abs(off.x * heading.y - off.y * heading.x);
+      const arm = std.smoothstep(0.035, 0.012, std.abs(side - behind * 0.42 - 0.03));
+      const foam = arm * std.smoothstep(0, 0.06, behind) * std.exp(-behind * 2.6);
+      const water =
+        (0.24 + (facing - 0.8) * 0.9) * lit + glint * 0.6 + foam * 1.5 * stage.$.swimming;
+      const thin = 0.74 + point.shape.z * 5 + (facing - 0.82) * 0.55;
+      const fog = std.mix(thin, 1, std.smoothstep(0.55, 0.9, point.rim));
       // A line of foam where it meets the glass
       const edge = std.smoothstep(0.965, 0.985, point.rim) * (1 - stage.$.fog);
       const bright = std.saturate(std.mix(water, fog, stage.$.fog) + edge);
-      const fresh = model.inkOf(point.uv, model.takenAt(point.world), true);
-      return d.vec4f(model.inkOf(point.uv, bright, false), 0, fresh, 1);
+      const ink = model.inkOf(point.uv, bright, bright < 0.5, point.world);
+      return d.vec4f(ink.x, 0, ink.y, 1);
     },
   });
 }

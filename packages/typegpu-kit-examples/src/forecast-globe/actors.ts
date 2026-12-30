@@ -6,9 +6,9 @@ import { PART, PARTS } from './parts.ts';
 import { landAt } from './town.ts';
 import type { Dog, Look } from './weather.ts';
 
-/** How stirred the liquid must be to pull the dog and the snowman off their feet. */
-const LOOSE = 0.36;
 const DOG = 1.3;
+/** Where lightning shows its bones: side on, a little off the ground. */
+const STRUCK = [-0.07, -0.23, 0.46];
 const TURN = Math.PI * 2;
 
 /** Something the liquid can carry off, which finds its way home as it calms. */
@@ -22,7 +22,7 @@ function createLoose(phase: number) {
     position: position.value,
     angles: turned,
     step(dt: number, body: Body, home: readonly [number, number, number]) {
-      const loose = body.whirl > LOOSE;
+      const { loose } = body;
       const pull = Math.min(body.whirl, 1);
       angle += dt * body.spin * (2.5 + 4 * pull);
       const orbit = [
@@ -62,7 +62,8 @@ export function createActors() {
   ];
   const local = mat4.identity();
   const dogFrame = mat4.identity();
-  let yaw = -0.9;
+  let yaw = -0.62;
+  const heading: [number, number] = [1, 0];
   let clockwise = 0;
   let time = 0;
   /** It looms as it tumbles past. */
@@ -109,6 +110,8 @@ export function createActors() {
     matrices,
     /** Where the dog is in the globe. */
     dog: dog.position,
+    /** The way it heads, along the globe's x and z. */
+    heading,
 
     step(dt: number, body: Body, look: Look, pose: Dog) {
       time += dt;
@@ -132,19 +135,22 @@ export function createActors() {
       else if (pose === 'shade') home = [-0.12, landAt(-0.12, 0.52) - 0.05 * DOG, 0.52];
       else home = [-0.1, landAt(-0.1, 0.52), 0.52];
       dog.step(dt, body, home);
-      size += (DOG * (body.whirl > LOOSE ? 1.35 : 1) - size) * Math.min(1, dt * 6);
+      size += (DOG * (body.loose ? 1.35 : 1) - size) * Math.min(1, dt * 6);
       let apart = facing - yaw;
       apart -= Math.round(apart / TURN) * TURN;
       yaw += apart * Math.min(1, dt * 7);
-      const shaded = pose === 'shade';
-      const onHead = shaded
-        ? ([home[0] + 0.1, home[1] + 0.345, home[2] + 0.1] as const)
-        : ([head.position[0]!, y + 0.385 - 0.25 * m, z + 0.03 * m] as const);
+      heading[0] = Math.cos(yaw);
+      heading[1] = -Math.sin(yaw);
+      // The dog gets the hat once there is no head left under it
+      const onHead =
+        pose === 'shade' && m > 0.6
+          ? ([home[0] + 0.1, home[1] + 0.345, home[2] + 0.1] as const)
+          : ([head.position[0]!, y + 0.385 - 0.25 * m, z + 0.03 * m] as const);
       hat.step(dt, body, onHead);
     },
 
-    /** Writes every matrix. `flash` is above 0 while lightning shows the dog's bones. */
-    write(body: Body, look: Look, pose: Dog, flash: number) {
+    /** Writes every matrix. `bones` shows the dog's skeleton in its place. */
+    write(body: Body, look: Look, pose: Dog, bones: boolean) {
       const m = look.melt;
       mat4.identity(at(PART.table));
       for (const part of [PART.plinth, PART.town, PART.sky]) at(part).set(body.matrix);
@@ -155,22 +161,20 @@ export function createActors() {
         1 + 0.35 * m,
       ]);
       set(body, PART.snowHead, head.position, -0.35, head, [1, 1 - 0.18 * m, 1]);
-      const worn = pose === 'shade' ? 1.25 : 1;
+      const worn = pose === 'shade' ? 1 + 0.25 * m : 1;
       set(body, PART.hat, hat.position, 0, hat, [worn, worn, worn]);
 
-      const loose = body.whirl > LOOSE;
+      const { loose } = body;
       const swims = pose === 'swim' || loose;
       const lies = pose === 'shade' && !loose;
       const bob = pose === 'swim' && !loose ? Math.sin(time * 5) * 0.008 : 0;
       const p = vec3.create(dog.position[0], dog.position[1]! + bob, dog.position[2]);
-      if (flash > 0) {
-        // Bones are seen from the side, limbs out, wherever it was
-        vec3.lerp(p, [-0.05, -0.08, 0.45], 0.6, p);
-        set(body, PART.dogBody, p, -0.25, undefined, [1.9, 1.9, 1.9]);
+      if (bones) {
+        set(body, PART.dogBody, STRUCK, -0.25, undefined, [1.8, 1.8, 1.8]);
       } else set(body, PART.dogBody, p, yaw, dog, [size, size, size]);
       dogFrame.set(at(PART.dogBody));
       const nod = 0.05 * Math.sin(time * 2.1) + (swims ? 0.22 : 0) - (lies ? 0.12 : 0);
-      if (flash > 0) {
+      if (bones) {
         at(PART.bones).set(dogFrame);
         for (const part of [PART.dogBody, PART.dogHead, PART.dogTail, ...PART.dogLegs]) hide(part);
       } else {
@@ -190,7 +194,7 @@ export function createActors() {
         });
       }
       hang(
-        flash > 0 ? PART.boneHead : PART.dogHead,
+        bones ? PART.boneHead : PART.dogHead,
         NECK,
         Math.sin(time * 0.9) * 0.16,
         nod,
@@ -198,8 +202,8 @@ export function createActors() {
       );
     },
 
-    /** Hangs the sun, the cloud and its bolt, `flash` swelling the bolt. */
-    writeSky(body: Body, look: Look, flash: number) {
+    /** Hangs the sun, the cloud and its bolt, which comes down on the dog to show its `bones`. */
+    writeSky(body: Body, look: Look, bones: boolean) {
       const s = look.sunUp;
       mat4.translation([0.42, 0.47 + (1 - s) * 0.4, -0.12], local);
       mat4.rotateZ(local, time * 0.35, local);
@@ -210,8 +214,9 @@ export function createActors() {
       mat4.translation([0.3 + sway, 0.5 + (1 - c) * 0.4, 0.02], local);
       mat4.scale(local, [c, c, c], local);
       mat4.multiply(body.matrix, local, at(PART.cloud));
-      const b = look.lamps * c * (0.95 + flash * 0.45);
-      mat4.translation([0.29 + sway, 0.43 + (1 - c) * 0.4, 0.13], local);
+      const b = look.lamps * c * (bones ? 1.15 : 0.95);
+      const hung = [0.29 + sway, 0.43 + (1 - c) * 0.4, 0.13];
+      mat4.translation(bones ? [0.23, 0.57, 0.5] : hung, local);
       mat4.scale(local, [b, b, b], local);
       mat4.multiply(body.matrix, local, at(PART.bolt));
     },

@@ -64,6 +64,7 @@ export async function createScene(
   addTable(build, TABLE);
 
   const dither = createDither(root);
+  const sheet = { level: -1 };
   const model = createModel(root, build.bytes(), build.count, dither);
   const flakes = createFlakes(root, model, {
     build,
@@ -86,7 +87,7 @@ export async function createScene(
       label: 'inside',
     })
     .pipe((cfg) => cfg.with(density, crop));
-  inside.add(model.drawing(0, plinth), createLevel(model), flakes.drawing);
+  inside.add(model.drawing(0, plinth), createLevel(model, sheet), flakes.drawing);
   const outside = passes.create(root, {
     camera: view,
     color: screen.outsideDrawn,
@@ -151,8 +152,7 @@ export async function createScene(
   const lastCentre = vec3.create();
   const velocity = vec3.create();
   const toEye = vec3.create();
-  // It opens in the middle of a shake
-  let debt = 0.42;
+  let debt = 0;
   let distance = 8;
   let drawn = false;
   const watched = [0, -0.2];
@@ -177,7 +177,7 @@ export async function createScene(
     distance = far * (1 - show.near) + nearest * show.near;
     const { yaw, pitch } = show;
     const tilt = PITCH + pitch;
-    vec3.set(body.centre[0]! * 0.25, FRAME.middle + Math.max(body.centre[1]!, 0) * 0.6, 0, target);
+    vec3.set(body.centre[0]! * 0.25, FRAME.middle + Math.max(body.centre[1]!, 0) * 0.85, 0, target);
     vec3.lerp(
       target,
       [body.centre[0]! + watched[0]!, body.centre[1]! + watched[1]!, 0.1],
@@ -221,17 +221,25 @@ export async function createScene(
       ray.origin[1]! + ray.direction[1]! * t,
     ] as const;
   };
+  /** Whether the ray through x, y meets the glass, and where, into `knocked`. */
+  const touches = (x: number, y: number) => {
+    view.rayAt(x, y, ray);
+    const from = vec3.sub(ray.origin, body.centre);
+    const middle = -vec3.dot(from, ray.direction);
+    const under = 1 - vec3.lenSq(from) + middle * middle;
+    if (under < 0) return false;
+    vec3.addScaled(from, ray.direction, middle - Math.sqrt(under), knocked);
+    return true;
+  };
   const pointing: Pointing = {
     move: (x, y) => show.lean(x - 0.5, y - 0.5),
     leave: () => show.lean(0, 0),
     press(x, y) {
       audio.wake();
+      if (!touches(x, y)) return;
       audio.clink(1);
-      const at = reachAt(x, y);
-      const [px, py] = [at[0] - body.centre[0]!, at[1] - body.centre[1]!];
-      vec3.normalize([px, py, Math.sqrt(Math.max(1 - px * px - py * py, 0))], knocked);
       sinceKnock = 0;
-      show.tap(at[0]);
+      show.tap(knocked[0]!);
     },
     drag(x, y, start) {
       audio.wake();
@@ -249,7 +257,7 @@ export async function createScene(
       const dt = Math.min(frame.dt, 1 / 20);
       // A tall picture has no room to go as near without cutting the widget off
       const { width, height } = surface;
-      show.update(dt, Math.min(1, Math.max(0.35, (width / height) * 0.9)));
+      show.update(dt, Math.min(1, Math.max(0.3, (width / height) * 1.1 - 0.3)));
       debt += dt;
       while (debt >= STEP) {
         debt -= STEP;
@@ -263,6 +271,7 @@ export async function createScene(
         show.felt(STEP);
       }
       const { look } = show;
+      const flash = show.flash > 0 && values.lightning ? 1 : 0;
       actors.step(dt, body, look, show.forecast.dog);
       sinceKnock += dt;
       if (show.struck) audio.thunder();
@@ -281,8 +290,9 @@ export async function createScene(
       intoGlobe(velocity, dragged);
       vec3.normalize(vec3.sub(eye, body.centre, toEye), toEye);
 
-      actors.write(body, look, show.forecast.dog, show.flash);
-      actors.writeSky(body, look, show.flash);
+      actors.write(body, look, show.forecast.dog, show.bones);
+      actors.writeSky(body, look, show.bones);
+      sheet.level = look.level;
       model.parts.write(actors.matrices);
       const slope = [body.slosh[0].value, -body.slosh[1].value] as const;
       model.stage.write({
@@ -305,7 +315,9 @@ export async function createScene(
         sunUp: look.sunUp,
         spacing: values.dots * 6.4 * (Math.min(surface.height, surface.width * 1.25) / HEIGHT),
         whirl: body.whirl,
-        swimming: show.forecast.dog === 'swim' ? 1 : 0,
+        swimming: show.forecast.dog === 'swim' && !body.loose ? 1 : 0,
+        flash,
+        heading: d.vec2f(...actors.heading),
         wave: d.vec4f(show.source[0]!, show.source[1]!, show.source[2]!, show.spread),
         knock: d.vec4f(knocked[0]!, knocked[1]!, knocked[2]!, sinceKnock),
       });
@@ -322,7 +334,7 @@ export async function createScene(
         fall: look.fall,
         rain: look.rain * (1 - stirred),
         // Every shake is a blizzard, whatever it settles as
-        shown: Math.max(look.flakes, stirred * 0.62),
+        shown: Math.max(look.flakes * (show.bones ? 0.3 : 1), stirred * 0.62),
         level: look.level,
       });
       compute.end();
@@ -336,7 +348,7 @@ export async function createScene(
         paper: linear(from.paper),
         nextInk: linear(to.ink),
         nextPaper: linear(to.paper),
-        flash: show.flash > 0 && values.lightning ? 1 : 0,
+        flash,
         pixel: (2 * Math.tan(FOV / 2)) / surface.height,
       });
       glass.record(frame, surface.view(frame));

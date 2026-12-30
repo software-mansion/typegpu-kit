@@ -2,7 +2,7 @@ import { d, std, type TgpuRoot } from 'typegpu';
 
 /** Dots along a side of the pattern's tile, and texels along it. */
 const SIDE = 4;
-const TEXELS = 32;
+const TEXELS = 64;
 const DOTS = SIDE * SIDE;
 /** The order dots join in, by Bayer's matrix: the first 4 are the same grid at twice the spacing. */
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
@@ -30,19 +30,44 @@ function bakePattern() {
     }
     const sorted = new Float32Array(nearest);
     sorted.sort();
-    for (let i = 0; i < nearest.length; i++) {
-      let low = 0;
-      let high = sorted.length;
-      while (low < high) {
-        const middle = (low + high) >> 1;
-        if (sorted[middle]! < nearest[i]!) low = middle + 1;
-        else high = middle;
-      }
-      texels[layer * nearest.length + i] = Math.round((1 - low / sorted.length) * 255);
+    // Texels as far from a dot as each other share the middle of their ranks
+    const ranks = new Map<number, number>();
+    for (let from = 0, to = 0; from < sorted.length; from = to) {
+      while (to < sorted.length && sorted[to] === sorted[from]) to++;
+      ranks.set(sorted[from]!, (from + to) / 2);
+    }
+    for (const [i, far] of nearest.entries()) {
+      texels[layer * nearest.length + i] = Math.round((1 - ranks.get(far)! / sorted.length) * 255);
     }
   }
   return texels;
 }
+
+/** The pattern under a pixel: its height, and how stretched the pixel is on the surface. */
+const Dots = d.struct({ height: d.f32, stretch: d.f32 });
+
+/**
+ * How much paper shows through `dots`, 0 or 1 but for a pixel of antialiasing, for a surface of
+ * `brightness`. `dark` draws dots of paper on ink instead of ink on paper.
+ */
+export const paperOf = (
+  dots: d.Infer<typeof Dots>,
+  brightness: number,
+  spacing: number,
+  dark: boolean,
+) => {
+  'use gpu';
+  const paper = std.saturate(brightness);
+  /** The share the dots cover. */
+  const cover = std.select(1 - paper, paper, dark);
+  // How fast `height` changes over a pixel at the edge of a dot of this size
+  const slope =
+    (2 * std.sqrt(Math.PI * std.clamp(cover, 0.03, 0.8)) * std.pow(dots.stretch, 0.65)) / spacing;
+  const crisp = std.saturate((dots.height - (1 - cover)) / slope + 0.5);
+  const some = std.select(crisp, d.f32(0), cover < 0.012);
+  const drawn = std.select(some, d.f32(1), cover > 0.988);
+  return std.select(1 - drawn, drawn, dark);
+};
 
 /**
  * Surface-stable fractal dither, after Rune Skovbo Johansen's Dither3D. Dots live in a surface's
@@ -64,18 +89,10 @@ export function createDither(root: TgpuRoot) {
   });
 
   /**
-   * How much paper shows at `uv`, 0 or 1 but for a pixel of antialiasing, for a surface of
-   * `brightness`. `dx` and `dy` are the change of `uv` over a pixel of the final picture, and
-   * `spacing` is in those pixels. `dark` draws dots of paper on ink instead of ink on paper.
+   * The dots at `uv`. `dx` and `dy` are its change over a pixel of the final picture, and
+   * `spacing` is in those pixels.
    */
-  const paperAt = (
-    uv: d.v2f,
-    dx: d.v2f,
-    dy: d.v2f,
-    brightness: number,
-    spacing: number,
-    dark: boolean,
-  ) => {
+  const dotsAt = (uv: d.v2f, dx: d.v2f, dy: d.v2f, spacing: number) => {
     'use gpu';
     // The pixel's footprint on the surface is an ellipse; these are its half-axes
     const sum = std.dot(dx, dx) + std.dot(dy, dy);
@@ -96,20 +113,10 @@ export function createDither(root: TgpuRoot) {
       d.vec3f(uv / tile, (dots - 0.5) / DOTS),
       0,
     ).x;
-
-    const paper = std.saturate(brightness);
-    /** The share the dots cover. */
-    const cover = std.select(1 - paper, paper, dark);
-    // How fast `height` changes over a pixel at the edge of a dot of this size
-    const slope =
-      (2 * std.sqrt(Math.PI * std.clamp(cover, 0.03, 0.8)) * std.pow(stretch, 0.65)) / spacing;
-    const crisp = std.saturate((height - (1 - cover)) / slope + 0.5);
-    const some = std.select(crisp, d.f32(0), cover < 0.012);
-    const drawn = std.select(some, d.f32(1), cover > 0.988);
-    return std.select(1 - drawn, drawn, dark);
+    return Dots({ height, stretch });
   };
 
-  return { paperAt };
+  return { dotsAt };
 }
 
 export type Dither = ReturnType<typeof createDither>;

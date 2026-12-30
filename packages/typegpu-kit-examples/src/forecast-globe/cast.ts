@@ -31,9 +31,9 @@ function addSnowman(build: Builder) {
     build.cone(0.008, 0.006, 0.13, COAL, arm, 6);
   }
   build.into(PART.snowHead);
-  build.ball([0.064, 0.06, 0.064], SNOW);
+  build.ball([0.064, 0.06, 0.064], { ...SNOW, tone: 1.5 });
   for (const s of [-1, 1])
-    build.ball([0.011, 0.012, 0.011], COAL, place(s * 0.024, 0.014, 0.056), 3);
+    build.ball([0.0135, 0.015, 0.0135], COAL, place(s * 0.024, 0.014, 0.055), 4);
   build.cone(0.014, 0.002, 0.075, { tone: 0.35, line: 0.004 }, place(0, -0.004, 0.055, 0, HALF), 8);
   build.into(PART.hat);
   build.cone(0.082, 0.082, 0.014, { ...INK, tone: 0.1 }, place(0, 0, 0), 18);
@@ -120,7 +120,6 @@ function addBones(build: Builder) {
   build.box([0.06, 0.014, 0.034], bone, place(0.072, -0.012, 0, 0, 0, -0.18));
   for (const s of [-1, 1])
     build.ball([0.018, 0.019, 0.012], PAPER, place(0.04, 0.042, s * 0.038), 5);
-  build.cone(0.0125, 0.0105, 0.46, bone, place(0.092, 0.006, -0.23, 0, HALF), 8);
 }
 
 /** A paper sun with a face of spikes, a cloud and its bolt. */

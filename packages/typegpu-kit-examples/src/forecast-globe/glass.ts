@@ -110,7 +110,7 @@ export function createGlass(
       // A knock runs round the glass as a ring of light
       const knock = stage.$.knock;
       const gone = std.acos(std.clamp(std.dot(normal, knock.xyz), -1, 1));
-      const ring = std.exp(-(((gone - knock.w * 4.2) * 13) ** 2)) * std.exp(-knock.w * 3.2) * 0.9;
+      const ring = std.exp(-(((gone - knock.w * 4.2) * 13) ** 2)) * std.exp(-knock.w * 3.2) * 0.65;
       const lit = std.saturate(shine + pool + sheen + ring);
       glass = std.mix(glass, d.vec3f(1), lit);
       color = std.mix(color, glass, covered);
