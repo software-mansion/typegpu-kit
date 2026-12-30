@@ -215,9 +215,9 @@ export function createAnimals(pool: meshPool.MeshPool, street: Street) {
     write(time: number, mood: Mood) {
       const [x, y, z] = mood.cat;
       const breath = 1 + Math.sin(time * 1.9) * 0.022;
-      set.write(ids.cat, { position: [x, y, z], scale: [1, breath, breath] });
+      set.write(ids.cat, { position: [x, y, z], scale: [1, breath + mood.awake * 0.1, breath] });
       const swing = Math.sin(time * 1.25) * 0.22 + mood.wind * Math.sin(time * 11) * 0.35;
-      const lift = mood.wind * 0.9;
+      const lift = mood.wind * 0.9 + mood.awake * 1.3;
       set.write(ids.tail, {
         position: [x - 0.345, y + 0.085, z],
         rotation: [

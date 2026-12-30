@@ -6,7 +6,8 @@ import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import type { Cloth } from './cloth.ts';
 import { PIECES } from './pieces.ts';
 
-const LOOKS = 96;
+/** Particles tried for a drop each step. */
+const TRIES = 96;
 
 export function createDrops(root: TgpuRoot, cloth: Cloth, step: number) {
   const wet = root.createUniform(d.arrayOf(d.vec4f, PIECES.length));
@@ -36,15 +37,15 @@ export function createDrops(root: TgpuRoot, cloth: Cloth, step: number) {
 
   /** Tries a few particles a step; the wetter, the lower and the faster, the likelier they drip. */
   const drip = tgpu.computeFn({
-    workgroupSize: [LOOKS],
+    workgroupSize: [TRIES],
     in: { gid: d.builtin.globalInvocationId },
   })(({ gid }) => {
     'use gpu';
     randf.seed2(d.vec2f(d.f32(gid.x), turn.$));
     const i = d.u32(randf.sample() * (cloth.count - 1));
-    const thread = cloth.threads.$[i];
-    const look = d.vec4f(wet.$[thread.piece]);
-    const low = std.smoothstep(0.86, 1, -thread.uv.y / look.y);
+    const knot = cloth.knots.$[i];
+    const look = d.vec4f(wet.$[knot.piece]);
+    const low = std.smoothstep(0.86, 1, -knot.uv.y / look.y);
     const v = cloth.speeds.$[i].xyz;
     const thrown = std.smoothstep(2.4, 7, std.length(v)) * 0.6;
     if (randf.sample() > look.x * look.x * (low * 0.9 + thrown)) {

@@ -1,8 +1,9 @@
-// What the cloth's kernels read of its threads, its pieces, its pegs and the hand on it
+// What the cloth's kernels read of its knots, its pieces, its pegs and the hand on it
 
 import { d } from 'typegpu';
 
-export const Thread = d.struct({
+/** A particle of the cloth, where two threads cross. */
+export const Knot = d.struct({
   uv: d.vec2f,
   piece: d.u32,
   peg: d.u32,
@@ -13,6 +14,7 @@ export const Thread = d.struct({
 });
 
 export const Joint = d.struct({ a: d.u32, b: d.u32, rest: d.f32, give: d.f32 });
+export type Joint = d.Infer<typeof Joint>;
 
 /** How a piece moves this frame. */
 export const Motion = d.struct({

@@ -8,7 +8,7 @@ import type { Wind } from './wind.ts';
 import { NONE, type Pattern, type Range } from './tailor.ts';
 import type { Piece } from './pieces.ts';
 import { createGrip } from './grip.ts';
-import { Joint, Motion, Peg, Thread } from './records.ts';
+import { Joint, Motion, Peg, Knot } from './records.ts';
 
 const WORKGROUP = 64;
 /** Seconds of a step, and the substeps it is solved in. */
@@ -35,7 +35,7 @@ export function createCloth(
   options: { pieces: readonly Piece[]; pattern: Pattern; wind: Wind },
 ) {
   const { pieces, pattern, wind } = options;
-  const count = pattern.particles.length;
+  const count = pattern.knots.length;
   const Points = d.arrayOf(d.vec4f, count);
 
   /** Position, and 0 in w for a particle a peg holds. */
@@ -43,10 +43,11 @@ export function createCloth(
   const before = root.createMutable(Points);
   const speed = root.createBuffer(Points).$usage('storage');
   const normal = root.createBuffer(Points).$usage('storage');
+  /** The wind at each particle, and at the end of a step its calmed speed. */
   const air = root.createMutable(Points);
-  const threads = root.createReadonly(
-    d.arrayOf(Thread, count),
-    pattern.particles.map((p) => ({
+  const knots = root.createReadonly(
+    d.arrayOf(Knot, count),
+    pattern.knots.map((p) => ({
       uv: d.vec2f(...p.uv),
       piece: p.piece,
       peg: p.peg,
@@ -64,7 +65,7 @@ export function createCloth(
   const velocity = speed.as('mutable');
   /** The middle of each piece, which one that flies spreads out from. */
   const middles = root.createMutable(d.arrayOf(d.vec4f, pieces.length));
-  const holding = createGrip(root, { count, points, threads });
+  const holding = createGrip(root, { count, points, knots });
   const { hand, held } = holding;
   const pegUvs = pieces.flatMap((piece) => piece.pegs.map(([u, v]) => d.vec2f(u, v)));
 
@@ -77,24 +78,24 @@ export function createCloth(
     if (gid.x >= count) {
       return;
     }
-    const thread = Thread(threads.$[gid.x]);
-    const motion = Motion(motions.$[thread.piece]);
+    const knot = Knot(knots.$[gid.x]);
+    const motion = Motion(motions.$[knot.piece]);
     if (motion.fresh === 0) {
       return;
     }
-    const uv = thread.uv;
+    const uv = knot.uv;
     const fold =
-      std.sin(uv.x * 9 + d.f32(thread.piece) * 1.7) *
+      std.sin(uv.x * 9 + d.f32(knot.piece) * 1.7) *
       std.min(-uv.y, 0.5) *
-      (0.12 - std.abs(thread.side) * 0.1);
-    const at = motion.origin + d.vec3f(uv.x * motion.slack, uv.y, fold + thread.side * 0.012);
+      (0.12 - std.abs(knot.side) * 0.1);
+    const at = motion.origin + d.vec3f(uv.x * motion.slack, uv.y, fold + knot.side * 0.012);
     points.$[gid.x] = d.vec4f(at, 1);
     before.$[gid.x] = d.vec4f(at, 1);
     velocity.$[gid.x] = d.vec4f();
     normals.$[gid.x] = d.vec4f(0, 0, 1, 0);
   });
 
-  /** Feels the wind at each particle, and its share of its neighbours' speed. */
+  /** Feels the wind at each particle. */
   const feel = tgpu.computeFn({
     workgroupSize: [WORKGROUP],
     in: { gid: d.builtin.globalInvocationId },
@@ -114,7 +115,7 @@ export function createCloth(
     if (gid.x >= count) {
       return;
     }
-    const beside = d.vec4u(threads.$[gid.x].beside);
+    const beside = d.vec4u(knots.$[gid.x].beside);
     const across = points.$[beside.y].xyz - points.$[beside.x].xyz;
     const up = points.$[beside.z].xyz - points.$[beside.w].xyz;
     const n = std.cross(across, up);
@@ -139,8 +140,8 @@ export function createCloth(
     if (gid.x >= count) {
       return;
     }
-    const thread = Thread(threads.$[gid.x]);
-    const motion = Motion(motions.$[thread.piece]);
+    const knot = Knot(knots.$[gid.x]);
+    const motion = Motion(motions.$[knot.piece]);
     const here = points.$[gid.x].xyz;
     before.$[gid.x] = d.vec4f(here, 1);
     const n = normals.$[gid.x].xyz;
@@ -153,20 +154,20 @@ export function createCloth(
     v += n * (facing * (1 - std.exp(-motion.sail * std.abs(facing) * H)));
     v += rushing * (1 - std.exp(-motion.drag * H));
     // The wind that takes a piece spreads it, so its message flies along rather than balls up
-    const off = thread.uv - threads.$[motion.middle].uv;
+    const off = knot.uv - knots.$[motion.middle].uv;
     const lies = motion.right * off.x + motion.up * off.y;
-    const spread = (lies - (here - middles.$[thread.piece].xyz)) * SPREAD;
+    const spread = (lies - (here - middles.$[knot.piece].xyz)) * SPREAD;
     v += (motion.carry.xyz + spread - v) * (1 - std.exp(-motion.carry.w * H));
-    v += n * (thread.side * motion.puff * H);
-    const worn = motion.origin + d.vec3f(thread.uv, 0) - here;
+    v += n * (knot.side * motion.puff * H);
+    const worn = motion.origin + d.vec3f(knot.uv, 0) - here;
     v += d.vec3f(worn.x, std.min(worn.y, 0), 0) * (motion.shape * H);
 
     let at = here + v * H;
     let free = d.f32(1);
-    if (thread.peg !== NONE) {
-      const peg = Peg(pegs.$[thread.peg]);
+    if (knot.peg !== NONE) {
+      const peg = Peg(pegs.$[knot.peg]);
       if (peg.holds > 0.5) {
-        const goal = peg.position + d.vec3f(thread.uv - peg.uv, thread.side * 0.004);
+        const goal = peg.position + d.vec3f(knot.uv - peg.uv, knot.side * 0.004);
         at = here + (goal - here) * 0.25;
         free = 0;
       }
@@ -234,8 +235,8 @@ export function createCloth(
     if (gid.x >= count) {
       return;
     }
-    const thread = Thread(threads.$[gid.x]);
-    const motion = Motion(motions.$[thread.piece]);
+    const knot = Knot(knots.$[gid.x]);
+    const motion = Motion(motions.$[knot.piece]);
     const free = points.$[gid.x].w;
     let at = d.vec3f(points.$[gid.x].xyz);
     let from = d.vec3f(before.$[gid.x].xyz);
@@ -245,7 +246,7 @@ export function createCloth(
         const peg = Peg(pegs.$[motion.firstPeg + i]);
         if (peg.holds > 0.5) {
           const out = at - peg.position;
-          const longest = std.length(thread.uv - peg.uv) * 1.012 + 0.004;
+          const longest = std.length(knot.uv - peg.uv) * 1.012 + 0.004;
           const long = std.length(out);
           if (long > longest) {
             // Moves where it came from along with it, so being pulled back is no speed of its own
@@ -256,8 +257,8 @@ export function createCloth(
           }
         }
       }
-      if (hand.$.piece === thread.piece) {
-        const off = thread.uv - held.$.xy;
+      if (hand.$.piece === knot.piece) {
+        const off = knot.uv - held.$.xy;
         const grip = 1 - std.smoothstep(GRIP * 0.3, GRIP, std.length(off));
         const goal = hand.$.at + d.vec3f(off * 0.6, 0);
         // A hand that outruns the cloth pulls it along no faster than the cloth can follow
@@ -287,7 +288,7 @@ export function createCloth(
     if (gid.x >= count) {
       return;
     }
-    const beside = d.vec4u(threads.$[gid.x].beside);
+    const beside = d.vec4u(knots.$[gid.x].beside);
     const around =
       velocity.$[beside.x].xyz +
       velocity.$[beside.y].xyz +
@@ -353,7 +354,7 @@ export function createCloth(
     points: position.as('readonly'),
     normals: normal.as('readonly'),
     speeds: speed.as('readonly'),
-    threads,
+    knots,
 
     writePegs(states: readonly PegState[]) {
       pegs.write(

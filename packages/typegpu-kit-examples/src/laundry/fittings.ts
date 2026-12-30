@@ -15,7 +15,7 @@ import { hexToLinearRgb } from './colours.ts';
 import type { Layout } from './layout.ts';
 import { sculpt } from './sculpt.ts';
 import { NODES, ROPES } from './ropes.ts';
-import { PIECES } from './pieces.ts';
+import { NOTIFICATIONS, PIECES } from './pieces.ts';
 import type { Street } from './street.ts';
 import type { Washing } from './washing.ts';
 
@@ -24,8 +24,13 @@ const WOOD = hexToLinearRgb('#e0ac66');
 const STEEL = hexToLinearRgb('#8c93a0');
 /** Pegs flying off at once, at most. */
 const SPARE = 24;
+/** Metres across the badge that counts what hangs out. */
+const BADGE = 0.21;
+const RED = hexToLinearRgb('#ff3b30');
 /** Height of the return line above the one the washing hangs on. */
 const RETURN = 0.19;
+/** Metres of iron that hold a pulley off its wall. */
+const ARM = 0.9;
 
 export interface Sign {
   readonly words: string;
@@ -88,14 +93,28 @@ export function createFittings(
     shade: tgpu.fn(cord).pipe(light),
   });
   const run = new Float32Array(NODES * 3);
+  const point = d.vec3f();
 
-  const wheels = Array.from({ length: ROPES * 2 }, () =>
-    set.add(rod, { scale: [0, 0, 0], color: [STEEL.x, STEEL.y, STEEL.z], roughness: 0.4 }),
-  );
+  const iron = { color: [0.02, 0.022, 0.026] as [number, number, number] };
+  const pulleys = Array.from({ length: ROPES * 2 }, (_, i) => ({
+    line: i >> 1,
+    side: i % 2 === 0 ? -1 : 1,
+    wheel: set.add(rod, {
+      rotation: [Math.SQRT1_2, 0, 0, Math.SQRT1_2],
+      scale: [RETURN, 0.035, RETURN],
+      color: [STEEL.x, STEEL.y, STEEL.z],
+      roughness: 0.4,
+    }),
+    arm: set.add(rod, {
+      rotation: [0, 0, Math.SQRT1_2, Math.SQRT1_2],
+      scale: [0.04, ARM, 0.04],
+      ...iron,
+    }),
+  }));
 
   // Enamel plates, hung out from the walls to face down the street
   const lettering = text.create(root, font, {
-    capacity: signs.length,
+    capacity: signs.length + 1,
     length: 20,
     place: (position, offset) => {
       'use gpu';
@@ -121,15 +140,39 @@ export function createFittings(
     const bar = set.add(rod, {
       rotation: [0, 0, Math.SQRT1_2, Math.SQRT1_2],
       scale: [0.025, width + 0.6, 0.025],
-      color: [0.02, 0.022, 0.026],
+      ...iron,
     });
     write(i, sign.words);
     const hooks = [-1, 1].map((end) => ({
       end,
-      id: set.add(rod, { scale: [0.012, 0.09, 0.012], color: [0.02, 0.022, 0.026] }),
+      id: set.add(rod, { scale: [0.012, 0.09, 0.012], ...iron }),
     }));
     return { sign, hooks, rim: plate(0.05, WHITE), face: plate(0.02, BLUE), bar };
   });
+
+  // The badge on the last sign: how many notifications hang out
+  const badge = set.add(rod, {
+    rotation: [Math.SQRT1_2, 0, 0, Math.SQRT1_2],
+    scale: [BADGE, 0.02, BADGE],
+    color: [RED.x, RED.y, RED.z],
+    roughness: 0.3,
+    emission: [RED.x * 0.5, RED.y * 0.5, RED.z * 0.5],
+  });
+  let counted = -1;
+  const tally = () => {
+    const out = washing.garments.filter(
+      (g, i) =>
+        i < NOTIFICATIONS &&
+        g.state === 'hung' &&
+        g.x > -washing.layout.walls &&
+        g.popping.length % PIECES[i]!.pegs.length === 0,
+    ).length;
+    if (out === counted) return;
+    counted = out;
+    lettering.write(signs.length, out > 0 ? String(out) : '', { em: BADGE * 0.72 });
+    const size = out > 0 ? BADGE : 0;
+    set.write(badge, { scale: [size, 0.02, size] });
+  };
 
   return {
     cords: cords.drawing,
@@ -140,8 +183,18 @@ export function createFittings(
       hushed = quiet;
       write(0, quiet ? 'PLEASE\nDISTURB' : signs[0]!.words);
     },
-    /** Hangs the signs `x` metres either side of the middle of the street. */
-    hangSigns({ x, y, z }: Layout['signs']) {
+    /** Hangs the signs and the pulleys where a layout has them. */
+    arrange({ signs: { x, y, z }, ropes, walls }: Layout) {
+      for (const { line, side, wheel, arm } of pulleys) {
+        const rope = ropes[line]!;
+        const at = side * (walls - 0.06);
+        const high = rope.y + RETURN / 2;
+        set.write(wheel, { position: [at, high, rope.z] });
+        set.write(arm, { position: [at + (side * ARM) / 2, high, rope.z - 0.03] });
+      }
+      const last = signs.at(-1)!;
+      const corner = [last.side * x + last.width / 2, y + last.height / 2] as const;
+      set.write(badge, { position: [...corner, z + 0.03] });
       lettering.labels.patch(
         Object.fromEntries(
           hung.map(({ sign, hooks, rim, face, bar }, i) => {
@@ -157,34 +210,22 @@ export function createFittings(
           }),
         ),
       );
+      lettering.labels.patch({
+        [signs.length]: { position: d.vec3f(...corner, z + 0.045), color: d.vec4f(WHITE, 1) },
+      });
     },
     write() {
+      tally();
       const { ropes, layout } = washing;
       for (let i = 0; i < ROPES; i++) {
-        const line = ropes.lines[i];
-        for (const [k, side] of [-1, 1].entries()) {
-          const at = line
-            ? ([side * (layout.walls - 0.06), line.y + RETURN / 2, line.z] as const)
-            : ([0, 0, 0] as const);
-          const size = line ? RETURN : 0;
-          set.write(wheels[i * 2 + k]!, {
-            position: [...at],
-            rotation: [Math.SQRT1_2, 0, 0, Math.SQRT1_2],
-            scale: [size, line ? 0.035 : 0, size],
-          });
-        }
-        if (!line) {
-          cords.write(i * 2, []);
-          cords.write(i * 2 + 1, []);
-          continue;
-        }
+        const line = ropes.lines[i]!;
         const reach = layout.walls - 0.06;
         for (let n = 0; n < NODES; n++) {
           const x = -reach + (n / (NODES - 1)) * reach * 2;
-          const at = ropes.at(i, x);
-          run[n * 3] = at.x;
-          run[n * 3 + 1] = at.y;
-          run[n * 3 + 2] = at.z;
+          ropes.at(i, x, point);
+          run[n * 3] = point.x;
+          run[n * 3 + 1] = point.y;
+          run[n * 3 + 2] = point.z;
         }
         cords.write(i * 2, run, { width: 0.017, color: [CORD.x, CORD.y, CORD.z, 1] });
         for (let n = 0; n < NODES; n++) {

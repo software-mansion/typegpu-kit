@@ -1,7 +1,7 @@
 // Takes hold of the cloth: the particle nearest the ray a hand reaches along
 
 import { d, std, tgpu, type TgpuComputePass, type TgpuReadonly, type TgpuRoot } from 'typegpu';
-import { Hand, Thread } from './records.ts';
+import { Hand, Knot } from './records.ts';
 import { NONE } from './tailor.ts';
 
 const WORKGROUP = 64;
@@ -11,10 +11,10 @@ export function createGrip(
   options: {
     count: number;
     points: { readonly $: d.v4f[] };
-    threads: TgpuReadonly<d.WgslArray<typeof Thread>>;
+    knots: TgpuReadonly<d.WgslArray<typeof Knot>>;
   },
 ) {
-  const { count, points, threads } = options;
+  const { count, points, knots } = options;
   // The kernel packs a distance above a particle's index, 16 bits each
   if (count > 0xffff)
     throw new Error(`laundry: ${count} particles, more than a hand can tell apart`);
@@ -30,7 +30,7 @@ export function createGrip(
     if (gid.x >= count) {
       return;
     }
-    if (threads.$[gid.x]!.piece !== hand.$.piece) {
+    if (knots.$[gid.x]!.piece !== hand.$.piece) {
       return;
     }
     const from = points.$[gid.x]!.xyz - hand.$.eye;
@@ -44,7 +44,7 @@ export function createGrip(
     'use gpu';
     const slot = std.atomicLoad(nearest.$) & 0xffff;
     if (slot < count) {
-      held.$ = d.vec4f(threads.$[slot]!.uv, 0, 0);
+      held.$ = d.vec4f(knots.$[slot]!.uv, 0, 0);
     }
     std.atomicStore(nearest.$, NONE);
   });

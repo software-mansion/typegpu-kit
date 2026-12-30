@@ -23,7 +23,7 @@ import {
   pillowDye,
   towelDye,
 } from './dyes.ts';
-import { PIECES } from './pieces.ts';
+import { PIECE, PIECES } from './pieces.ts';
 import { SCARF, SCARF_AT, SHEET, SHEET_AT, SOCK, SOCK_AT, type Chart } from './stitches.ts';
 
 const SIZE = { width: 1024, height: 1024 };
@@ -47,19 +47,54 @@ const jersey = (piece: number): readonly Print[] => [
 
 /** Sewn-on labels, the head of each notification: the app, and when it came. */
 const LABELS = [
-  { piece: 2, at: [-0.62, -1.19], size: 2.3, words: 'NONNA 2 min', hue: '#d64a3a' },
-  { piece: 3, at: [-0.055, -0.068], size: 1.45, words: 'DIARY now', hue: '#2f7de1' },
-  { piece: 6, at: [-0.08, -0.86], size: 1.95, words: 'LIDO now', hue: '#f2784b' },
-  { piece: 7, at: [-0.07, -0.6], size: 1.75, words: 'SNOOZY 7:10', hue: '#6a5acd' },
+  { piece: PIECE.sheet, at: [-0.1, -1.19], size: 1.8, words: 'NONNA 2 min', hue: '#d64a3a' },
+  { piece: PIECE.boxers, at: [-0.055, -0.068], size: 1.45, words: 'DIARY now', hue: '#2f7de1' },
+  { piece: PIECE.towel, at: [-0.08, -0.86], size: 1.95, words: 'LIDO now', hue: '#f2784b' },
+  { piece: PIECE.pillowcase, at: [-0.07, -0.6], size: 1.75, words: 'SNOOZY 7:10', hue: '#6a5acd' },
 ] as const;
 
 const PRINTS: readonly Print[] = [
-  { piece: 3, words: 'DAILY BRIEF', at: [0, -0.2], em: 0.098, color: '#c22a2f', tracking: 0.01 },
-  { piece: 3, words: 'IN 5 MIN', at: [0, -0.305], em: 0.08, color: '#c22a2f', tracking: 0.03 },
-  { piece: 6, words: 'RESERVED', at: [0, -0.36], em: 0.142, color: '#ffffff', tracking: 0.02 },
-  { piece: 6, words: '06:02', at: [0, -0.56], em: 0.25, color: '#ffffff' },
-  { piece: 7, words: '4h 12m', at: [0, -0.27], em: 0.215, color: '#4b3f9e', tracking: -0.01 },
-  { piece: 7, words: 'NEW LOW', at: [0, -0.45], em: 0.09, color: '#4b3f9e', tracking: 0.18 },
+  {
+    piece: PIECE.boxers,
+    words: 'DAILY BRIEF',
+    at: [0, -0.2],
+    em: 0.098,
+    color: '#c22a2f',
+    tracking: 0.01,
+  },
+  {
+    piece: PIECE.boxers,
+    words: 'IN 5 MIN',
+    at: [0, -0.305],
+    em: 0.08,
+    color: '#c22a2f',
+    tracking: 0.03,
+  },
+  {
+    piece: PIECE.towel,
+    words: 'RESERVED',
+    at: [0, -0.36],
+    em: 0.142,
+    color: '#ffffff',
+    tracking: 0.02,
+  },
+  { piece: PIECE.towel, words: '06:02', at: [0, -0.56], em: 0.25, color: '#ffffff' },
+  {
+    piece: PIECE.pillowcase,
+    words: '4h 12m',
+    at: [0, -0.27],
+    em: 0.215,
+    color: '#4b3f9e',
+    tracking: -0.01,
+  },
+  {
+    piece: PIECE.pillowcase,
+    words: 'NEW LOW',
+    at: [0, -0.45],
+    em: 0.09,
+    color: '#4b3f9e',
+    tracking: 0.18,
+  },
   ...LABELS.map(({ piece, at: [u, v], size, words }): Print => {
     return {
       piece,
@@ -95,7 +130,7 @@ const HALVES = [0.2, 0.135, 0.185, 0.19, 0.2, 0.185, 0.195, 0.175, 0.19, 0.195];
 /** The digits of a number of two, and how far each stands from the number's middle. */
 export function digitsOf(
   calls: number,
-): readonly [tens: number, ones: number, u: number, v: number] {
+): readonly [tens: number, ones: number, tensAt: number, onesAt: number] {
   const [tens, ones] = [Math.floor(calls / 10) % 10, calls % 10];
   return [tens, ones, -HALVES[ones]!, HALVES[tens]!];
 }
@@ -220,19 +255,19 @@ export function createPrints(root: TgpuRoot, font: Font) {
       const size = sizes.$[piece];
       const uv = d.vec2f((corner.uv.x - 0.5) * size.width, -corner.uv.y * size.height);
       let dye = d.vec4f();
-      if (piece < 2) {
+      if (piece <= PIECE.nextJersey) {
         dye = jerseyDye(uv.x, uv.y);
-      } else if (piece === 2) {
+      } else if (piece === PIECE.sheet) {
         dye = sheetDye(uv);
-      } else if (piece === 3) {
+      } else if (piece === PIECE.boxers) {
         dye = boxersDye(uv);
-      } else if (piece === 4) {
+      } else if (piece === PIECE.sock) {
         dye = sockDye(uv);
-      } else if (piece === 5) {
+      } else if (piece === PIECE.scarf) {
         dye = scarfDye(uv);
-      } else if (piece === 6) {
+      } else if (piece === PIECE.towel) {
         dye = towelDye(uv);
-      } else if (piece === 7) {
+      } else if (piece === PIECE.pillowcase) {
         dye = pillowDye(uv);
       } else {
         dye = linenDye(uv, piece);
@@ -276,7 +311,10 @@ export function createPrints(root: TgpuRoot, font: Font) {
   };
 
   const paint = passes.create(root, { color: page.dye });
-  paint.add(cloths, lettered([...PRINTS, ...jersey(0), ...jersey(1)], onPiece, ink));
+  paint.add(
+    cloths,
+    lettered([...PRINTS, ...jersey(PIECE.jersey), ...jersey(PIECE.nextJersey)], onPiece, ink),
+  );
   const count = passes.create(root, { color: numbers.digits });
   count.add(
     lettered(

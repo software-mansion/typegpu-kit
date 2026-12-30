@@ -9,15 +9,13 @@ import type { Pattern } from './tailor.ts';
 
 /** Seconds washing takes to dry. */
 const DRYING = 13;
-/** Seconds a piece flies before it is out of sight. */
-const FLIGHT = 3;
+/** Seconds a piece flies before it is out of sight, over before a gust's washing comes back. */
+const FLIGHT = 2.8;
 /** Metres beyond the wall where washing waits, behind the window. */
 const INDOORS = 1.15;
 /** Metres a second the pulley hauls at. */
 const HAUL = 3.1;
 const FAR = -500;
-/** How far to the left of the camera the last piece of a gust passes, in metres. */
-const PASSING = 0.85;
 /** How far the cloth's edge stands above its line, in metres. */
 const ABOVE = 0.03;
 
@@ -79,7 +77,9 @@ const setState = (g: Garment, state: State) => {
 const lieOf = (g: Garment, i: number) => {
   const t = g.since;
   const lens = g.way === 'lens';
-  const roll = lens ? 0.3 + t * 0.12 : g.side * (0.25 + t * 0.35) + Math.sin(i * 2.4) * 0.3;
+  const tumble = g.side * (0.15 + t * 0.2) + Math.sin(i * 2.4) * 0.25;
+  // Never so far over that its message stops reading
+  const roll = lens ? 0.3 + t * 0.12 : Math.min(Math.max(tumble, -0.5), 0.5);
   const turn = lens ? -0.2 : Math.sin(t * 2.2 + i) * 0.45;
   const tilt = lens ? -0.35 : -0.25 + Math.sin(t * 1.7 + i * 2) * 0.3;
   const [cr, sr] = [Math.cos(roll), Math.sin(roll)];
@@ -89,7 +89,19 @@ const lieOf = (g: Garment, i: number) => {
   };
 };
 
-export function createWashing(cloth: Cloth, pattern: Pattern, layout: Layout, events: Events) {
+/** How a pegged piece lies in a gust: its hem lifted towards the street, never over its line. */
+const liftOf = (blowing: number, i: number, t: number) => {
+  const lift = 0.3 + blowing * 0.55 + Math.sin(t * 7 + i * 2) * 0.12 * blowing;
+  return { right: d.vec3f(1, 0, 0), up: d.vec3f(0, Math.cos(lift), -Math.sin(lift)) };
+};
+
+export function createWashing(options: {
+  cloth: Cloth;
+  pattern: Pattern;
+  layout: Layout;
+  events: Events;
+}) {
+  const { cloth, pattern, layout, events } = options;
   let arranged = layout;
   let ropes = createRopes(layout.ropes);
   const pegs: PegState[] = [];
@@ -117,6 +129,7 @@ export function createWashing(cloth: Cloth, pattern: Pattern, layout: Layout, ev
   });
   const loose: Loose[] = [];
   let laid = true;
+  let blown = 0;
 
   const holding = (g: Garment, i: number) => pegs[g.first + i]!.holds > 0;
 
@@ -183,8 +196,9 @@ export function createWashing(cloth: Cloth, pattern: Pattern, layout: Layout, ev
       return arranged;
     },
 
-    /** Moves everything to the lines of another layout. */
-    arrange(next: Layout) {
+    /** Moves everything to the lines of another layout, with what the last had no room for. */
+    arrange(next: Layout, out: boolean) {
+      const waiting = out ? arranged.idle.filter((i) => !next.idle.includes(i)) : [];
       arranged = next;
       ropes = createRopes(next.ropes);
       for (const [i, g] of garments.entries()) {
@@ -193,6 +207,7 @@ export function createWashing(cloth: Cloth, pattern: Pattern, layout: Layout, ev
         if (g.state === 'hung') Object.assign(g, { rope, x, goal: x, speed: 0, fresh: true });
         g.rope = rope;
       }
+      for (const i of waiting) washing.place(i);
     },
     /** Hangs a piece where it belongs at once, dry. */
     place(i: number) {
@@ -230,7 +245,9 @@ export function createWashing(cloth: Cloth, pattern: Pattern, layout: Layout, ev
       Object.assign(g, { popping: order, wait, way, side, apart });
     },
 
-    step(dt: number, gust: number, held: number) {
+    /** Advances everything while it blows from 0 to 1. */
+    step(dt: number, blowing: number, held: number) {
+      blown = blowing;
       for (const [i, g] of garments.entries()) {
         const piece = PIECES[i]!;
         g.since += dt;
@@ -266,10 +283,11 @@ export function createWashing(cloth: Cloth, pattern: Pattern, layout: Layout, ev
           }
         }
         if (held === i && g.state === 'loose') g.since = 0;
+        if (g.state === 'loose') g.wet = Math.max(g.wet - dt * 0.6, 0);
         if (g.state === 'loose' && g.since > FLIGHT && held !== i) washing.vanish(i);
       }
       ropes.hang(arranged.cat.rope, arranged.cat.x, CAT);
-      ropes.step(dt, gust);
+      ropes.step(dt, blowing * 3 + 0.4);
       follow();
       for (let i = loose.length - 1; i >= 0; i--) {
         const peg = loose[i]!;
@@ -311,12 +329,12 @@ export function createWashing(cloth: Cloth, pattern: Pattern, layout: Layout, ev
             origin,
             fresh,
             gravity: g.state === 'away' ? 0 : flying ? 0.25 : 1,
-            carry: flying ? carryOf(g, i, eye) : d.vec4f(),
-            ...lieOf(g, i),
+            carry: flying ? carryOf(g, i, eye) : d.vec4f(0, 0, 0, held === i ? 0 : blown * 5),
+            ...(flying ? lieOf(g, i) : liftOf(blown, i, g.since)),
             slack: piece.slack,
             sail: g.state === 'away' ? 0 : (piece.layers === 2 ? (flying ? 0.5 : 1.1) : 1.7) / heft,
             drag: g.state === 'away' ? 20 : 0.35 / heft + 0.12,
-            puff: piece.layers === 2 && g.state !== 'away' ? 2.6 / heft : 0,
+            puff: piece.layers === 2 && g.state !== 'away' ? (flying ? 1.1 : 2.6) / heft : 0,
             shape: piece.layers === 2 && whole(g) && held !== i ? 34 : 0,
             middle: pattern.middles[i]!,
             indoors: g.state === 'hung' && g.x < piece.width - arranged.walls ? 1 : 0,
@@ -336,14 +354,14 @@ export function createWashing(cloth: Cloth, pattern: Pattern, layout: Layout, ev
     if (g.way === 'lens') {
       // Past the camera's shoulder, close enough to feel, leaving the street in sight
       const rise = 0.9 + Math.max(t - 0.6, 0) * 8;
-      return d.vec4f((eye.x - PASSING - from) * 1.5, rise, 2.6 + t * 9, 6);
+      return d.vec4f((eye.x - arranged.passing - from) * 1.5, rise, 2.6 + t * 9, 6);
     }
     const spin = Math.sin(t * 5 + i * 2);
-    // Up between the houses, then away over the roofs
+    // Out past its neighbours, up between the houses, then away over the roofs
     return d.vec4f(
       g.side * 0.7 - from * 0.45 + spin * 0.9,
       1.9 + t * 1.5 + Math.cos(t * 4 + i) * 0.5,
-      -0.7 - t * 2.2,
+      2.2 - t * 4.6,
       3,
     );
   };

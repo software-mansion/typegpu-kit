@@ -5,6 +5,22 @@ import { std } from 'typegpu';
 /** The cuts `outlineOf` knows. */
 export const CUT = { cloth: 0, jersey: 1, boxers: 2, sock: 3, scarf: 4 } as const;
 
+/** Where each piece stands in `PIECES`, front line first, the neighbours' own after the pillowcase. */
+export const PIECE = {
+  jersey: 0,
+  nextJersey: 1,
+  sheet: 2,
+  boxers: 3,
+  sock: 4,
+  scarf: 5,
+  towel: 6,
+  pillowcase: 7,
+  blanket: 8,
+  curtain: 9,
+  cloth: 10,
+  dishcloth: 11,
+} as const;
+
 export interface Piece {
   readonly name: string;
   readonly cut: number;
@@ -58,7 +74,7 @@ function linen(width: number, height: number) {
   } as const;
 }
 
-/** The notifications, front line first. Two jerseys, since the next call is hauled out as one goes. */
+/** The notifications, in the order of `PIECE`. Two jerseys, since the next call is hauled out as one goes. */
 export const PIECES: readonly Piece[] = [
   { name: 'jersey', ...jersey },
   { name: 'next jersey', ...jersey },
@@ -165,7 +181,7 @@ export const PIECES: readonly Piece[] = [
 ];
 
 /** The pieces before the neighbours' own. */
-export const NOTIFICATIONS = 8;
+export const NOTIFICATIONS = PIECE.blanket;
 
 const slab = (u: number, v: number, halfWidth: number, halfHeight: number, round: number) => {
   'use gpu';
@@ -234,17 +250,17 @@ export const outlineOf = (
   back: number,
 ) => {
   'use gpu';
-  if (cut === 1) {
+  if (cut === CUT.jersey) {
     return jerseyCut(u, v, back);
   }
-  if (cut === 2) {
+  if (cut === CUT.boxers) {
     return boxersCut(u, v);
   }
-  if (cut === 3) {
+  if (cut === CUT.sock) {
     return sockCut(u, v);
   }
   const edge = slab(u, v + height * 0.5, width * 0.5, height * 0.5, 0.008);
-  if (cut === 4) {
+  if (cut === CUT.scarf) {
     // Fringes, strands 26 mm apart, on the ends of the scarf
     const end = std.abs(u) - (width * 0.5 - 0.13);
     const strand = std.abs(std.fract(v / 0.026) - 0.5) * 0.026 - 0.0085;

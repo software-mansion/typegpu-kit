@@ -97,6 +97,9 @@ export const SCARF = chart(130, 18)
   .border(['2.'], 0, 130, 16)
   .border(['.2'], 0, 130, 17);
 
+/** The scarf's column where its first typing dot begins. */
+export const DOTS = 89;
+
 /** Where a chart lies on its piece: the middle of its top edge, and metres a stitch. */
 export const SHEET_AT = { u: 0, v: -0.1, stitch: 0.0275 };
 export const SOCK_AT = { u: -0.1, v: -0.17, stitch: 0.0152 };

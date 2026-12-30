@@ -6,7 +6,7 @@ import { d, std, type TgpuRoot } from 'typegpu';
 import type { Cloth } from './cloth.ts';
 import { CUT, outlineOf, PIECES } from './pieces.ts';
 import { DIGIT, digitsOf, type Prints } from './prints.ts';
-import { SCARF, SCARF_AT, SOCK_AT } from './stitches.ts';
+import { DOTS, SCARF, SCARF_AT, SOCK_AT } from './stitches.ts';
 import type { Pattern } from './tailor.ts';
 import type { Washing } from './washing.ts';
 
@@ -27,7 +27,7 @@ const Look = d.struct({
   /** 1 soaked, 0 dry. */
   wet: d.f32,
   sewn: d.f32,
-  /** On a jersey, its two digits and how far each stands from the middle. */
+  /** On a jersey, its two digits, then how far each stands from the middle. */
   digits: d.vec4f,
 });
 
@@ -51,7 +51,7 @@ export function createFabric(
   });
   const dyes = prints.dye.output.createView(d.texture2dArray());
   const figures = prints.digits.output.createView(d.texture2dArray());
-  const { points, normals, threads } = cloth;
+  const { points, normals, knots } = cloth;
 
   const cornerAt = (vertexIndex: number) => {
     'use gpu';
@@ -61,9 +61,9 @@ export function createFabric(
       position: cameras.toClip(world),
       world,
       normal: n,
-      uv: threads.$[vertexIndex].uv,
-      piece: threads.$[vertexIndex].piece,
-      side: threads.$[vertexIndex].side,
+      uv: knots.$[vertexIndex].uv,
+      piece: knots.$[vertexIndex].piece,
+      side: knots.$[vertexIndex].side,
     });
   };
 
@@ -91,7 +91,7 @@ export function createFabric(
       return d.vec2f(on, std.floor(turn * 8) / 8);
     }
     if (cut === CUT.scarf) {
-      const from = (89 - SCARF.columns / 2) * SCARF_AT.stitch;
+      const from = (DOTS - SCARF.columns / 2) * SCARF_AT.stitch;
       const at = (uv.x - from) / (SCARF_AT.stitch * 8);
       const dot = std.floor(at);
       const cell = std.floor(
@@ -110,17 +110,25 @@ export function createFabric(
     const off = outlineAt(uv, corner.piece, corner.side);
     const soft = std.max(std.fwidth(off), 1e-5);
     const coverage = std.saturate(0.5 - off / soft);
-    const at = d.vec2f(uv.x / look.width + 0.5, -uv.y / look.height);
+    const view = cameras.towards(cameras.current.$, corner.world);
+    let n = std.normalize(corner.normal);
+    const front = std.dot(n, view);
+    n *= std.select(d.f32(-1), d.f32(1), front > 0);
+    // Printed on both sides, so a message reads from behind too; only the sock has a left and a right
+    const flipped =
+      std.select(front < 0, corner.side < 0, look.sewn > 0.5) && look.cut !== CUT.sock;
+    const print = d.vec2f(uv.x * std.select(d.f32(1), d.f32(-1), flipped), uv.y);
+    const at = d.vec2f(print.x / look.width + 0.5, -print.y / look.height);
     const dyed = std.textureSample(dyes.$, smooth.$, at, corner.piece);
     let dye = d.vec3f(dyed.xyz);
-    const across = std.dpdx(uv);
-    const downward = std.dpdy(uv);
+    const across = std.dpdx(print);
+    const downward = std.dpdy(print);
     if (look.cut === CUT.jersey) {
       const size = d.vec2f(DIGIT.width, -DIGIT.height);
-      const right = uv.x > (look.digits.z + look.digits.w) * 0.5;
+      const right = print.x > (look.digits.z + look.digits.w) * 0.5;
       const digit = std.select(look.digits.x, look.digits.y, right);
       const from = d.vec2f(std.select(look.digits.z, look.digits.w, right), DIGIT.v);
-      const on = (uv - from) / size + 0.5;
+      const on = (print - from) / size + 0.5;
       const figure = std.textureSampleGrad(
         figures.$,
         smooth.$,
@@ -133,7 +141,7 @@ export function createFabric(
     }
     let thick = dyed.w;
 
-    const lit = glint(uv, look.cut);
+    const lit = glint(print, look.cut);
     dye = std.mix(dye, d.vec3f(1, 0.86, 0.62) * (0.18 + lit.y * 1.1), lit.x * 0.92);
 
     // A hem folded over, and the seam that sews it
@@ -144,11 +152,6 @@ export function createFabric(
     const plain = std.select(d.f32(1), d.f32(0), look.cut === CUT.scarf);
     thick += (hem * 0.55 + seam * 0.25) * plain;
 
-    const view = cameras.towards(cameras.current.$, corner.world);
-    let n = std.normalize(corner.normal);
-    const front = std.dot(n, view);
-    n *= std.select(d.f32(-1), d.f32(1), front > 0);
-
     // Threads thicker and thinner than the next, as in linen
     const slub =
       perlin2d.sample(d.vec2f(uv.x * 14, uv.y * 330)) +
@@ -157,9 +160,9 @@ export function createFabric(
     const weave = 1 + slub * 0.17 * near;
 
     // Washing dries from the line down, and drips from its hem
-    const front2 = 1 - look.wet * 1.35;
+    const damp = 1 - look.wet * 1.35;
     const down = -uv.y / look.height + perlin2d.sample(uv * 6) * 0.08;
-    const wet = std.smoothstep(front2 - 0.12, front2 + 0.12, down) * std.step(0.001, look.wet);
+    const wet = std.smoothstep(damp - 0.12, damp + 0.12, down) * std.step(0.001, look.wet);
 
     const env = shading.settings();
     const sunward = shading.towardsSun();

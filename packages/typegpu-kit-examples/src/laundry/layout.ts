@@ -1,5 +1,6 @@
 // Where the lines run and what hangs on them, for a wide picture and for a phone held upright
 
+import { PIECE } from './pieces.ts';
 import type { Rope } from './ropes.ts';
 
 export interface Shot {
@@ -22,6 +23,8 @@ export interface Layout {
   readonly pigeon: number;
   /** The sign on the right; the one on the left mirrors it. */
   readonly signs: { readonly x: number; readonly y: number; readonly z: number };
+  /** How far to the left of the camera the last piece of a gust passes, in metres. */
+  readonly passing: number;
   readonly shots: { readonly open: Shot; readonly wide: Shot; readonly sock: Shot };
 }
 
@@ -36,6 +39,7 @@ const WIDE: Layout = {
   ],
   cat: { rope: 1, x: 1.75 },
   pigeon: 0.42,
+  passing: 0.85,
   signs: { x: 2.66, y: 2.62, z: -0.9 },
   places: [
     [0, -1.98],
@@ -54,7 +58,7 @@ const WIDE: Layout = {
   shots: {
     open: { target: [-1.1, 0.6, 0], distance: 3.9, yaw: 0.2, pitch: -0.1 },
     wide: { target: [0.05, 0.72, 0], distance: 5.1, yaw: 0.03, pitch: -0.1 },
-    sock: { target: [1.9, 0.72, 0], distance: 2.9, yaw: 0.16, pitch: -0.24 },
+    sock: { target: [1.9, 0.67, 0], distance: 2.9, yaw: 0.16, pitch: -0.24 },
   },
 };
 
@@ -63,13 +67,14 @@ const TALL: Layout = {
   ropes: [
     { y: 0.62, z: 0, half: 3 },
     { y: 1.95, z: -0.9, half: 3 },
-    { y: 2.85, z: -1.9, half: 3 },
+    { y: 2.7, z: -1.6, half: 3 },
     { y: 3.7, z: -3.6, half: 3 },
   ],
-  // No room for the scarf, the pillowcase and most of the neighbours' linen
-  idle: [5, 7, 9, 10, 11],
-  cat: { rope: 2, x: 0.06 },
+  // Too narrow for all of it
+  idle: [PIECE.boxers, PIECE.scarf, PIECE.pillowcase, PIECE.curtain, PIECE.cloth, PIECE.dishcloth],
+  cat: { rope: 2, x: 0.46 },
   pigeon: 1.02,
+  passing: 0.25,
   signs: { x: 0.6, y: 3.02, z: -0.5 },
   places: [
     [0, -0.42],
@@ -86,9 +91,9 @@ const TALL: Layout = {
     [3, 0],
   ],
   shots: {
-    open: { target: [-0.1, 0.78, 0], distance: 6, yaw: 0.14, pitch: -0.1 },
+    open: { target: [0.04, 0.78, 0], distance: 6.3, yaw: 0.14, pitch: -0.1 },
     wide: { target: [0, 0.92, 0], distance: 6.7, yaw: 0.02, pitch: -0.1 },
-    sock: { target: [0.4, 0.95, 0], distance: 3.9, yaw: 0.08, pitch: -0.2 },
+    sock: { target: [0.5, 0.78, 0], distance: 3.5, yaw: 0.06, pitch: -0.2 },
   },
 };
 

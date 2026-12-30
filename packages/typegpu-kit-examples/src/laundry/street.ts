@@ -154,7 +154,7 @@ export function createStreet(root: TgpuRoot, { pool, doors }: StreetOptions) {
     }
   };
 
-  const window = (side: number, y: number, z: number, high: number, wide: number, house: House) => {
+  const pane = (side: number, y: number, z: number, high: number, wide: number, house: House) => {
     const face = house.back;
     add(
       box,
@@ -235,7 +235,7 @@ export function createStreet(root: TgpuRoot, { pool, doors }: StreetOptions) {
         const z = from + (to - from) * share;
         for (const floor of [-3.3, -0.35, 2.3]) {
           if (floor + 0.9 > top) continue;
-          window(side, floor, z, 1.25, 0.8, house);
+          pane(side, floor, z, 1.25, 0.8, house);
           if (random() < 0.6) pot(side, back - 0.12, floor - 0.68, z + 0.1, 0.9);
           if (floor < 0 && random() < 0.35) balcony(side, floor - 0.75, z, 1.7, back);
         }
@@ -248,12 +248,12 @@ export function createStreet(root: TgpuRoot, { pool, doors }: StreetOptions) {
   build(1, RIGHT);
   for (const [i, [y, z]] of doors.entries()) {
     door = i;
-    window(-1, y, z, 1.75, 1.0, LEFT[0]!);
+    pane(-1, y, z, 1.75, 1.0, LEFT[0]!);
   }
   door = -1;
-  window(-1, -2.9, -2.2, 1.25, 0.9, LEFT[0]!);
-  window(1, 1.15, -1.95, 1.5, 0.9, RIGHT[0]!);
-  window(1, -1.0, -0.6, 1.3, 0.9, RIGHT[0]!);
+  pane(-1, -2.9, -2.2, 1.25, 0.9, LEFT[0]!);
+  pane(1, 1.15, -1.95, 1.5, 0.9, RIGHT[0]!);
+  pane(1, -1.0, -0.6, 1.3, 0.9, RIGHT[0]!);
   pot(1, -0.14, 0.4, -2.05, 1.05);
   pot(-1, -0.16, -1.05, -2.9, 1.1);
   balcony(1, -1.7, -0.7, 2, 0);
@@ -286,6 +286,20 @@ export function createStreet(root: TgpuRoot, { pool, doors }: StreetOptions) {
     const [to, from] = [moved[through]!, doors[through]!];
     return [to[0] - from[0], to[1] - from[1]];
   };
+  const swing = () => {
+    for (const { id, side, end, open, leaf, hinge, past, y, door: through } of shutters) {
+      const [dy, dz] = offOf(through);
+      const angle = open + (Math.PI - open) * shut;
+      set.write(id, {
+        position: [
+          side * (walls + past - (Math.sin(angle) * leaf) / 2),
+          y + dy,
+          dz + hinge + end * Math.cos(angle) * (leaf / 2),
+        ],
+        rotation: turnY(side * end * angle),
+      });
+    }
+  };
   return {
     renderer: set.renderer(),
     random,
@@ -301,23 +315,13 @@ export function createStreet(root: TgpuRoot, { pool, doors }: StreetOptions) {
         const [dy, dz] = offOf(through);
         set.write(id, { position: [side * (walls + past), y + dy, z + dz] });
       }
+      swing();
     },
     /** Swings the shutters, from 0 open to 1 closed. */
     shutter(next: number) {
       if (Math.abs(next - shut) < 0.002) return;
       shut = next;
-      for (const { id, side, end, open, leaf, hinge, past, y, door: through } of shutters) {
-        const [dy, dz] = offOf(through);
-        const angle = open + (Math.PI - open) * shut;
-        set.write(id, {
-          position: [
-            side * (walls + past - (Math.sin(angle) * leaf) / 2),
-            y + dy,
-            dz + hinge + end * Math.cos(angle) * (leaf / 2),
-          ],
-          rotation: turnY(side * end * angle),
-        });
-      }
+      swing();
     },
   };
 }

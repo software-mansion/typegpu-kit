@@ -71,7 +71,7 @@ export async function createScene(
   const wind = createWind(root);
   const cloth = createCloth(root, { pieces: PIECES, pattern, wind });
   const sound = root.add(createSound());
-  const washing = createWashing(cloth, pattern, layout, sound);
+  const washing = createWashing({ cloth, pattern, layout, events: sound });
   const font = text.font(root, options.font);
   const prints = createPrints(root, font);
   const fabric = createFabric(root, { cloth, pattern, prints, washing });
@@ -95,7 +95,7 @@ export async function createScene(
   });
   const pool = meshPool.create(root);
   const street = createStreet(root, { pool, doors: doorsOf(layout) });
-  createTown(pool, street, street.random);
+  createTown(pool, street);
   const animals = createAnimals(pool, street);
   const signs = [
     { words: 'DO NOT\nDISTURB', side: -1, width: 0.62, height: 0.34 },
@@ -144,7 +144,7 @@ export async function createScene(
 
   const arrange = () => {
     street.arrange(layout.walls, doorsOf(layout));
-    fittings.hangSigns(layout.signs);
+    fittings.arrange(layout);
   };
   arrange();
   day.begin();
@@ -246,7 +246,7 @@ export async function createScene(
       const next = layoutFor(surface.width / surface.height);
       if (next !== layout) {
         layout = next;
-        washing.arrange(next);
+        washing.arrange(next, !values.quiet);
         if (values.quiet) washing.takeIn();
         settled = false;
         arrange();
@@ -259,7 +259,7 @@ export async function createScene(
       day.move(frame.dt);
       for (let i = 0; i < steps; i++) {
         day.step(STEP, settling);
-        washing.step(STEP, day.blowing * 3 + 0.4, day.held);
+        washing.step(STEP, day.blowing, day.held);
       }
       day.listen();
       mood.gust += (day.blowing - mood.gust) * Math.min(frame.dt * 6, 1);
@@ -278,7 +278,7 @@ export async function createScene(
         walls: layout.walls - 0.08,
       });
       fabric.write(time, day.mood.spinner);
-      drops.write(washing.garments.map((g) => (g.state === 'away' ? 0 : g.wet)));
+      drops.write(washing.garments.map((g) => (g.state === 'hung' ? g.wet : 0)));
       fittings.write();
       const { bird, awake } = day.mood;
       animals.write(time, {

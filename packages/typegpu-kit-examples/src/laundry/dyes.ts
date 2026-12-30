@@ -3,6 +3,7 @@
 
 import { perlin2d } from '@typegpu/noise';
 import { d, std } from 'typegpu';
+import { PIECE } from './pieces.ts';
 import { hexToLinearRgb } from './colours.ts';
 
 export const grain = (p: d.v2f) => {
@@ -119,13 +120,13 @@ export const linenDye = (uv: d.v2f, piece: number) => {
   'use gpu';
   const stripe = std.step(0.5, std.fract(uv.x / 0.24));
   const check = std.step(0.5, std.fract(uv.x / 0.2)) + std.step(0.5, std.fract(uv.y / 0.2));
-  if (piece === 8) {
+  if (piece === PIECE.blanket) {
     return d.vec4f(std.mix(WHITE, RED, check * 0.42), 0.1);
   }
-  if (piece === 9) {
+  if (piece === PIECE.curtain) {
     return d.vec4f(MINT * 1, 0.1);
   }
-  if (piece === 10) {
+  if (piece === PIECE.cloth) {
     return d.vec4f(std.mix(WHITE, SEA, stripe), 0.1);
   }
   return d.vec4f(ROSE * 1, 0.1);

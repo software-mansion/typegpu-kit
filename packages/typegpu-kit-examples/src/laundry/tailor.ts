@@ -1,6 +1,7 @@
 // Cuts pieces into particles, sews their layers and sorts what joins them into batches that never
 // share a particle, so a kernel solves each batch at once
 
+import type { Joint } from './records.ts';
 import { isOpen, outlineOf, type Piece } from './pieces.ts';
 
 /** No neighbour, no peg. */
@@ -16,14 +17,7 @@ export interface Range {
   readonly count: number;
 }
 
-export interface Joint {
-  readonly a: number;
-  readonly b: number;
-  readonly rest: number;
-  readonly give: number;
-}
-
-export interface Particle {
+export interface Knot {
   readonly uv: readonly [number, number];
   readonly piece: number;
   readonly peg: number;
@@ -34,7 +28,7 @@ export interface Particle {
 }
 
 export interface Pattern {
-  readonly particles: readonly Particle[];
+  readonly knots: readonly Knot[];
   readonly joints: readonly Joint[];
   /** Threads, then shear, then bends, each a batch without a shared particle. */
   readonly threads: readonly Range[];
@@ -43,8 +37,6 @@ export interface Pattern {
   /** The two layers of sewn pieces: joints whose rest is 0 are seams, others keep them apart. */
   readonly pairs: readonly Joint[];
   readonly indices: Uint32Array;
-  /** The first peg of each piece in the list of all pegs. */
-  readonly firstPeg: readonly number[];
   readonly pegs: number;
   /** The particle nearest the middle of each piece. */
   readonly middles: readonly number[];
@@ -71,12 +63,11 @@ const BENDS: readonly Weave[] = [
   { dx: 0, dy: 2, give: GIVE.bend, batch: (_, y) => (y >> 1) % 2 },
 ];
 
-/** Cuts every piece out of a grid of its own and joins its particles. */
+/** Cuts every piece out of a grid of its own and joins its knots. */
 export function tailor(pieces: readonly Piece[]): Pattern {
-  const particles: Particle[] = [];
+  const knots: Knot[] = [];
   const pairs: Joint[] = [];
   const indices: number[] = [];
-  const firstPeg: number[] = [];
   const woven = [THREADS, SHEARS, BENDS].map((weaves) =>
     weaves.map((): [Joint[], Joint[]] => [[], []]),
   );
@@ -84,7 +75,6 @@ export function tailor(pieces: readonly Piece[]): Pattern {
   const middles: number[] = [];
 
   for (const [index, piece] of pieces.entries()) {
-    firstPeg.push(pegs);
     const { spacing, width, height, cut, layers } = piece;
     const columns = Math.round(width / spacing) + 1;
     const rows = Math.round(height / spacing) + 1;
@@ -94,12 +84,12 @@ export function tailor(pieces: readonly Piece[]): Pattern {
     // Coarse cloth has no particle within a jaw's width
     const hold = Math.max(JAW, spacing * 0.8);
     const grids: Int32Array[] = [];
-    const start = particles.length;
+    const start = knots.length;
 
     for (let layer = 0; layer < layers; layer++) {
       const grid = new Int32Array(columns * rows).fill(-1);
       grids.push(grid);
-      let next = particles.length;
+      let next = knots.length;
       for (let y = 0; y < rows; y++) {
         for (let x = 0; x < columns; x++) {
           const [u, v] = place(x, y);
@@ -118,7 +108,7 @@ export function tailor(pieces: readonly Piece[]): Pattern {
           const [u, v] = place(x, y);
           const held = piece.pegs.findIndex(([pu, pv]) => Math.hypot(u - pu, v - pv) < hold);
           const or = (i: number) => (i < 0 ? self : i);
-          particles.push({
+          knots.push({
             uv: [u, v],
             piece: index,
             peg: held < 0 ? NONE : pegs + held,
@@ -147,11 +137,11 @@ export function tailor(pieces: readonly Piece[]): Pattern {
     }
 
     const offCentre = (i: number) => {
-      const [u, v] = particles[i]!.uv;
+      const [u, v] = knots[i]!.uv;
       return Math.hypot(u, v + height / 2);
     };
     let middle = start;
-    for (let i = start; i < particles.length; i++) if (offCentre(i) < offCentre(middle)) middle = i;
+    for (let i = start; i < knots.length; i++) if (offCentre(i) < offCentre(middle)) middle = i;
     middles.push(middle);
 
     const [front, back] = grids;
@@ -179,14 +169,13 @@ export function tailor(pieces: readonly Piece[]): Pattern {
     }),
   );
   return {
-    particles,
+    knots,
     joints,
     threads: threads!,
     shears: shears!,
     bends: bends!,
     pairs,
     indices: new Uint32Array(indices),
-    firstPeg,
     pegs,
     middles,
   };

@@ -27,8 +27,8 @@ const ALONG: [number, number, number, number] = [-Math.SQRT1_2, 0, 0, Math.SQRT1
 /** Where the bell tower stands. */
 const TOWER = { x: -1.5, z: -33 };
 
-export function createTown(pool: meshPool.MeshPool, street: Street, random: () => number) {
-  const { set, box, rod, ball } = street;
+export function createTown(pool: meshPool.MeshPool, street: Street) {
+  const { random, set, box, rod, ball } = street;
   const gable = pool.add(meshes.cylinder({ radius: 1, height: 1, radialSegments: 3 }));
   const pick = <T>(from: readonly T[]) => from[Math.floor(random() * from.length)]!;
 
