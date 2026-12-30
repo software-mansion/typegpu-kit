@@ -6,7 +6,7 @@ import { d, type TgpuRenderCommands, type TgpuRenderPass, type TgpuRoot } from '
 import { createForms, STRIDE } from './forms.ts';
 import { cornerOf, SHEETS, unshadowed, type Paper } from './paper.ts';
 import { createPen, type Run } from './pen.ts';
-import { behind, Corner, createSolids, Look, Part, Vertex } from './solids.ts';
+import { Corner, createSolids, Look, Part, Vertex } from './solids.ts';
 import { WINDOW } from './ticket.ts';
 
 const CAPACITY = 640;
@@ -67,11 +67,14 @@ export function createDiorama(root: TgpuRoot, paper: Paper) {
   const placedParts = root.createBuffer(d.arrayOf(Part, CAPACITY)).$usage('storage').$name('parts');
   const parts = placedParts.as('readonly');
   const look = root.createUniform(Look);
-  const { body, hull, shade, outline, onStage, onPaper, offPaper, darken } = createSolids(paper, {
-    corners,
-    parts,
-    look,
-  });
+  const { body, hull, shade, outline, kept, onStage, onPaper, offPaper, darken } = createSolids(
+    paper,
+    {
+      corners,
+      parts,
+      look,
+    },
+  );
   const album = createPen(forms, CAPACITY);
   const { pen } = album;
   const drawn = Array.from({ length: SHEETS }, () => album.runs());
@@ -151,7 +154,7 @@ export function createDiorama(root: TgpuRoot, paper: Paper) {
       Vertex,
       at: body,
       pixelOf: shade,
-      cutout: behind,
+      cutout: kept,
       depthStencil: outside,
       primitive: cull('back'),
     });
@@ -160,7 +163,7 @@ export function createDiorama(root: TgpuRoot, paper: Paper) {
       Vertex,
       at: hull,
       pixelOf: outline,
-      cutout: behind,
+      cutout: kept,
       depthStencil: outside,
       primitive: cull('front'),
     });
@@ -195,7 +198,6 @@ export function createDiorama(root: TgpuRoot, paper: Paper) {
           draw(into, runs, stands);
           into.setPipeline(outlines);
           draw(into, runs, stands);
-          if (paper.states[sheet * 8 + 4]! < 0.02) continue;
           into.setPipeline(outShadows);
           draw(into, runs, stands);
           into.setPipeline(outSolids);

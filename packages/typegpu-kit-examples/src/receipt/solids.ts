@@ -86,12 +86,6 @@ const inkOf = (pixel: d.Infer<typeof Vertex>) => {
   return 1 - pixel.tone * light * low;
 };
 
-/** Whether a point is on the far side of the paper. */
-export const behind = (pixel: d.Infer<typeof Vertex>) => {
-  'use gpu';
-  return pixel.local.z < 0;
-};
-
 export interface SolidOptions {
   readonly corners: TgpuBufferReadonly<d.WgslArray<typeof Corner>>;
   readonly parts: TgpuBufferReadonly<d.WgslArray<typeof Part>>;
@@ -178,6 +172,12 @@ export function createSolids(paper: Paper, { corners, parts, look }: SolidOption
     const cover = printedAt(pixel.sheet, pixel.local.x, WINDOW.middle - pixel.local.y);
     return d.vec4f(color * std.mix(d.vec3f(1), INK, cover), 1);
   };
+  /** Whether a point stays in the window: it is past the paper, or its picture is still flat. */
+  const kept = (pixel: d.Infer<typeof Vertex>) => {
+    'use gpu';
+    return pixel.local.z < 0 || sheets.$[pixel.sheet].open < 0.02;
+  };
+
   /** Drops a part's shadow on the stage, down to the floor or back to the wall. */
   const onStage = (vertexIndex: number, instanceIndex: number) => {
     'use gpu';
@@ -244,5 +244,5 @@ export function createSolids(paper: Paper, { corners, parts, look }: SolidOption
     return d.vec4f(std.mix(d.vec3f(1), INK, cover), 1);
   };
 
-  return { body, hull, shade, outline, onStage, onPaper, offPaper, darken };
+  return { body, hull, shade, outline, kept, onStage, onPaper, offPaper, darken };
 }

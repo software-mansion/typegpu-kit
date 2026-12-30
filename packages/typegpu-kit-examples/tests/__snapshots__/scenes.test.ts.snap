@@ -54,6 +54,8 @@ exports[`quiver-trees > compiles while loading, creates nothing and submits once
 
 exports[`raymarch > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `4`;
 
+exports[`receipt > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `22`;
+
 exports[`robot-arm > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `37`;
 
 exports[`skeletons > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `53`;
