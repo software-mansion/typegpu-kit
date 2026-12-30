@@ -6,8 +6,8 @@ import { chargeAlong, clamp, smooth } from './day.ts';
 export type Cue = 'grab' | 'clunk' | 'pull' | 'dawn' | 'empty' | 'curtain';
 
 /** The plug's middle in the room: at rest on the table, and pushed home on the terminal. */
-export const REST = [3.42, 0.3, 0.75] as const;
-export const HOME = [2.62, 1.12, 0] as const;
+export const REST = [3.12, 0.36, 0.62] as const;
+export const HOME = [2.38, 1.13, 0] as const;
 /** Units from home where the terminal starts to pull, and where the plug lets go again. */
 const PULL = 0.75;
 const LOOSE = 0.42;

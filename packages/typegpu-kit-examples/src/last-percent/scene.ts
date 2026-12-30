@@ -10,7 +10,7 @@ import {
   type Scope,
   type Surface,
 } from '@typegpu/kit';
-import { d } from 'typegpu';
+import { d, std } from 'typegpu';
 import type { ExampleScene } from '../contract.ts';
 import { createAtmosphere } from '../ocean/atmosphere.ts';
 import type { Settings } from '../settings.ts';
@@ -32,6 +32,13 @@ const EYE_HEIGHT = 60;
 const CAMERA = { near: 9, far: 14.5, height: 1.72, target: 1.36, wide: 3.85, narrow: 3.2, tall: 2.4 };
 /** Stops the camera's exposure adapts by a second, relative to what is left, and its most lag. */
 const ADAPT = { rate: 2.6, most: 2.1 };
+/** Averages what the room is lit by, less the sun's disc, whose beam the room adds itself. */
+const softened: mipmaps.Combine = (a, b, c, e) => {
+  'use gpu';
+  const most = d.vec4f(5);
+  return (std.min(a, most) + std.min(b, most) + std.min(c, most) + std.min(e, most)) * 0.25;
+};
+
 const EMBER = [1, 0.13, 0.035] as const;
 
 export interface Options {
@@ -50,7 +57,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
   });
   const atmosphere = createAtmosphere(root);
   const world = createWorld(root, { atmosphere, format: HDR });
-  const blur = mipmaps.create(root, picture.world, { combine: mipmaps.mean });
+  const blur = mipmaps.create(root, picture.world, { combine: softened });
   const number = createNumber(root, text.font(root, options.font));
   const { room, draw } = createRoom(root, {
     picture: picture.world,
@@ -76,6 +83,8 @@ export async function createScene(root: Scope, surface: Surface, options: Option
   let exposure = exposureOf(story.charge);
   let curtain = 0;
   let peek = 0;
+  let birds = -1;
+  let last = story.charge;
   /** The camera's place this frame, which the pointer is cast from. */
   const eye = [0, CAMERA.height, CAMERA.near] as [number, number, number];
   let pitch = 0;
@@ -178,6 +187,10 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       const falter =
         empty > 0.7 ? 0.62 + 0.38 * Math.sin(time * 23) * Math.sin(time * 7.1 + Math.sin(time * 3)) : 1;
       const lamp = smooth(10, 6.5, charge) * falter * smooth(1.4, 0.5, story.plugged ? since : 0);
+      // The warning: a flock that takes off as the charge runs through 20%
+      if (charge < 20.5 && last >= 20.5 && birds < 0) birds = 0;
+      else if (birds >= 0) birds = birds > 5.6 || charge > 40 ? -1 : birds + dt;
+      last = charge;
       world.world.write({
         exposure: gain,
         time,
@@ -187,7 +200,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
         curtain,
         kite: life.kite,
         swing: life.swing,
-        birds: -1,
+        birds,
       });
       world.joints.write(life.joints);
 
@@ -195,7 +208,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       const elevation = elevationOf(charge);
       const light = sunlightOf(elevation).map((channel) => channel * gain * (1 - curtain * 0.93));
       const height = (Math.tan(elevation) - BOTTOM) / (TOP - BOTTOM);
-      const ember = smooth(9, 2, charge) * (0.55 + 0.45 * falter) * (story.plugged ? 0 : 1);
+      const ember = smooth(9, 2, charge) * (0.3 + 0.2 * falter) * (story.plugged ? 0 : 1);
       const aspect = surface.width / surface.height;
       const upright = smooth(1.45, 0.55, aspect);
       eye[2] = CAMERA.near + (CAMERA.far - CAMERA.near) * upright;
@@ -222,7 +235,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
           light[1]! * 0.22 + EMBER[1] * ember,
           light[2]! * 0.22 + EMBER[2] * ember,
         ),
-        number: d.vec3f(-2.86, 3.72, 1.2),
+        number: d.vec3f(-3.2, 3.86, 1.4),
         charging: story.plugged ? smooth(100, 92, charge) : 0,
         pixel: (2 * lens[0] * eye[2]) / surface.width,
         time,

@@ -3,10 +3,11 @@
 
 import { skies, type Scope } from '@typegpu/kit';
 import { perlin2d } from '@typegpu/noise';
-import { opSmoothUnion, sdBox3d, sdCapsule, sdSphere } from '@typegpu/sdf';
+import { opSmoothUnion, sdBezier, sdBox3d, sdCapsule, sdSphere } from '@typegpu/sdf';
 import { common, d, std, tgpu, type TgpuRenderCommands } from 'typegpu';
 import type { Atmosphere } from '../ocean/atmosphere.ts';
 import { BOTTOM, SPAN, TOP } from './day.ts';
+import { FLOCK } from './flock.ts';
 import { hillAt, HOUSE, JOINTS, SWING, TREE } from './life.ts';
 
 export const World = d.struct({
@@ -25,7 +26,7 @@ export const World = d.struct({
   birds: d.f32,
 });
 
-const EYE = d.vec3f(0, 2.1, 0);
+export const EYE = d.vec3f(0.05, 1.98, -2);
 /** The lake lies this many metres under the eye. */
 const DROP = 55;
 const STEPS = 72;
@@ -34,13 +35,21 @@ const LIFT = 0.012;
 
 /** The sun drawn larger than it is, as a long lens would: its radius, and its light per solid angle. */
 const SUN_RADIUS = 0.058;
-const SUN_LIGHT = 7;
+const SUN_LIGHT = 4.5;
 /** Light no sun gives: the night's airglow, and the lamp behind the window. */
-const AIRGLOW = d.vec3f(2e-7, 3.2e-7, 6.4e-7);
+const AIRGLOW = d.vec3f(5e-7, 9e-7, 2.1e-6);
 const LAMP = d.vec3f(6e-4, 3.1e-4, 1e-4);
 
 const [GRASS, WALL, ROOF, BARK, LEAF, JUMPER, SKIN, DARK] = [0, 1, 2, 3, 4, 5, 6, 7];
+/** How high each range stands over the lake, as a tangent, farthest first. */
+const PEAKS = tgpu.const(d.arrayOf(d.f32, 4), [0.27, 0.15, 0.075, 0.035]);
+
 const Hit = d.struct({ distance: d.f32, kind: d.f32 });
+
+const FLOCK_AT = tgpu.const(
+  d.arrayOf(d.vec2f, FLOCK.length),
+  FLOCK.map(([x, y]) => d.vec2f(x, y)),
+);
 
 const HOUSE_AT = d.vec3f(HOUSE[0], hillAt(HOUSE[0], HOUSE[1]) - 0.05, HOUSE[1]);
 const HALF = d.vec3f(1.55, 0.95, 1.05);
@@ -154,8 +163,9 @@ export function createWorld(
       const breeze = std.sin(world.$.time * 0.8) * 0.05;
       const leaves =
         perlin2d.sample(q.xy * 3.1 + d.vec2f(breeze, q.z * 2.3)) * 0.2 +
-        perlin2d.sample(q.zy * 7.3 + d.vec2f(q.x * 5.1, breeze)) * 0.1;
-      crown = (crown + leaves) * 0.7;
+        perlin2d.sample(q.zy * 6.1 + d.vec2f(q.x * 5.1, breeze)) * 0.13 +
+        std.abs(perlin2d.sample(q.xy * 13.7 + d.vec2f(q.z * 11.3, 0))) * 0.09;
+      crown = (crown + leaves) * 0.62;
     }
     hit = closer(hit, crown, LEAF);
     // The swing's ropes and seat
@@ -232,19 +242,20 @@ export function createWorld(
   };
 
   /** Four ranges of hills behind the lake, 1.4 to 38 km away, over what is behind them. */
-  const ranges = (behind: d.v3f, look: d.v3f, azimuth: number, sun: d.v3f, light: d.v3f) => {
+  const ranges = (behind: d.v3f, look: d.v3f, azimuth: number, sun: d.v3f) => {
     'use gpu';
     let color = d.vec3f(behind);
     const tangent = look.y / std.max(std.length(look.xz), 1e-3);
-    if (tangent > 0.2) return color;
+    if (tangent > 0.36) return color;
     const edge = 0.0016;
     for (let i = d.u32(0); i < 4; i++) {
       const k = d.f32(i);
       const at = azimuth * (1.6 + 1.5 * k) + k * 13.7 + 2.3;
       // The west stays open for the sunset
       const open = std.smoothstep(-1.25, 0.5, azimuth + k * 0.12);
-      const tall = (0.105 - 0.024 * k) * (0.22 + 0.78 * open);
-      const height = tall * (0.62 + 0.75 * fbm(d.vec2f(at, k * 5.3)));
+      const tall = std.mix(0.03, PEAKS.$[i], open);
+      const crag = 1 - 2 * std.abs(perlin2d.sample(d.vec2f(at * 1.7, k * 3.1 + 0.5)));
+      const height = tall * (0.5 + 0.35 * crag + 0.55 * fbm(d.vec2f(at, k * 5.3)));
       const cover = std.smoothstep(-edge, edge, height - tangent);
       if (cover > 0) {
         const distance = 38000 * std.pow(0.33, k);
@@ -254,7 +265,11 @@ export function createWorld(
         const side = d.vec3f(-look.z, 0, look.x);
         const normal = std.normalize(-level * 0.55 + side * (facing * 1.7) + d.vec3f(0, 0.75, 0));
         const albedo = std.mix(d.vec3f(0.05, 0.075, 0.03), d.vec3f(0.11, 0.095, 0.06), std.saturate(facing + 0.5));
-        const lit = albedo * (light * std.max(std.dot(normal, sun), 0) * 0.32 + skyLight(normal) * 0.9);
+        // Peaks keep the sun after the lake has lost it
+        const up = atmosphere.sunTransmittanceAt(200 + std.saturate(tangent / 0.3) * std.min(distance * 0.1, 3300));
+        const snow = std.smoothstep(0.075, 0.13, tangent + facing * 0.035) * std.smoothstep(1.5, 0.5, k);
+        const face = std.mix(albedo, d.vec3f(0.8, 0.82, 0.88), snow);
+        const lit = face * (up * std.max(std.dot(normal, sun) * 0.8 + 0.2, 0) * 0.32 + skyLight(normal) * 0.9);
         color = std.mix(color, atmosphere.aerialPerspective(lit, std.normalize(level), distance), cover);
       }
     }
@@ -282,6 +297,13 @@ export function createWorld(
     const turned = std.select(azimuth, std.atan2(look.x, -look.z), lake);
     const apart = std.acos(std.clamp(std.dot(look, sun), -1, 1));
     let color = atmosphere.skyRadiance(look) + AIRGLOW * (1 + 2 * std.exp(-std.max(look.y, 0) * 6)) + stars;
+    // Thin high cloud, which the sun still reaches after it has set below
+    const high = look.xz / (std.max(look.y, 0) + 0.09);
+    const drift = d.vec2f(world.$.time * 0.012, 0);
+    const streaks = fbm(high * d.vec2f(0.42, 0.95) + drift + 3) * 0.75 + fbm(high * d.vec2f(1.5, 3.7) - drift + 11) * 0.3;
+    const cloud = std.smoothstep(0.02, 0.85, streaks) * std.smoothstep(0.03, 0.2, look.y) * 0.8;
+    const lift = atmosphere.sunTransmittanceAt(9000) * (0.05 + 0.16 * std.exp(-apart * 2.2)) + skyLight(d.vec3f(0, 1, 0)) * 0.3;
+    color = std.mix(color, lift, cloud);
     // Refraction flattens a sun near the horizon
     const low = std.smoothstep(0.12, 0, sun.y);
     const offset = d.vec2f(turned - std.atan2(sun.x, -sun.z), (look.y - sun.y) * (1 + 0.22 * low));
@@ -289,10 +311,10 @@ export function createWorld(
     const disc = std.smoothstep(1.02, 0.96, radius);
     const limb = 0.55 + 0.45 * std.sqrt(std.max(1 - radius * radius, 0));
     const deep = std.mix(d.vec3f(1), d.vec3f(1, 0.62, 0.4), low * std.saturate(0.5 - offset.y / SUN_RADIUS * 0.5));
-    color += light * deep * (disc * limb * SUN_LIGHT);
+    color += light * deep * (disc * limb * SUN_LIGHT * (1 - 0.45 * low));
     // The sun's aureole in the haze, wider than the tables can hold
-    color += light * (0.5 * std.exp(-apart * 11) + 0.1 * std.exp(-apart * 3.5)) * (0.12 + 0.5 * low);
-    color = ranges(color, look, turned, sun, light);
+    color += light * (0.5 * std.exp(-apart * 11) + 0.1 * std.exp(-apart * 3.5)) * (0.1 + 0.16 * low);
+    color = ranges(color, look, turned, sun);
     if (lake) {
       const grazing = std.pow(1 - std.saturate(-ray.y * 1.0), 5);
       const water = skyLight(d.vec3f(0, 1, 0)) * d.vec3f(0.02, 0.055, 0.07);
@@ -400,13 +422,65 @@ export function createWorld(
     // Leaves and grass let the light through from behind
     const back = through * std.pow(std.saturate(std.dot(ray, sun)), 4) * 0.6;
     const direct = light * shadow * (std.max(facing, 0) * 0.42 + back);
+    const ambient = skyLight(normal) * 1.5;
     const occluded = 0.45 + 0.55 * std.saturate(things(p + normal * 0.35).distance / 0.35);
-    let color = albedo * (direct + skyLight(normal) * occluded) + glow;
+    let color = albedo * (direct + ambient * occluded) + glow;
     const mirrored = std.reflect(ray, normal);
     const edge = std.pow(1 - std.saturate(-std.dot(ray, normal)), 4);
     const rim = std.select(edge * 0.05, 0.12 + edge * 0.6, shine > 0.5);
     color += atmosphere.skyRadiance(std.normalize(d.vec3f(mirrored.x, std.abs(mirrored.y) + 0.05, mirrored.z))) * rim;
     return color;
+  };
+
+  /** Where the panorama shows a point. */
+  const shownAt = (p: d.v3f) => {
+    'use gpu';
+    const q = p - EYE;
+    return d.vec2f(std.atan2(q.x, -q.z), q.y / std.max(std.length(q.xz), 1e-3));
+  };
+
+  /** What flies in front of the sky: the kite on its line, and the flock that spells the warning. */
+  const flown = (color: d.v3f, view: d.v2f, light: d.v3f) => {
+    'use gpu';
+    let result = d.vec3f(color);
+    const now = world.$.time;
+    const up = world.$.kite;
+    const sky = skyLight(d.vec3f(0, 0.4, 1));
+    if (up > 0.02) {
+      const hand = shownAt(joints.$[3].xyz);
+      const sway = d.vec2f(std.sin(now * 0.9) * 0.05, std.sin(now * 1.7) * 0.03);
+      const at = std.mix(hand, d.vec2f(-0.62, 0.56) + sway, up);
+      const sag = std.mix(hand, at, 0.5) + d.vec2f(0.03, -0.07 * up);
+      const line = sdBezier(view, hand, sag, at);
+      result = std.mix(result, sky * 0.25, std.smoothstep(0.0028, 0.001, line) * 0.8);
+      const q = view - at;
+      const turn = 0.45 + sway.x * 4;
+      const local = d.vec2f(q.x * std.cos(turn) + q.y * std.sin(turn), q.y * std.cos(turn) - q.x * std.sin(turn));
+      const cloth = std.abs(local.x) / 0.05 + std.max(local.y / 0.055, -local.y / 0.095) - 1;
+      const tail = std.abs(local.x - std.sin(local.y * 45 + now * 6) * 0.014) - 0.004;
+      const ribbon = std.max(tail, std.max(local.y + 0.08, -local.y - 0.24));
+      result = std.mix(result, d.vec3f(0.9, 0.8, 0.6) * (sky + light * 0.25), std.smoothstep(0.0015, -0.0015, ribbon));
+      const halves = std.select(d.vec3f(0.85, 0.1, 0.05), d.vec3f(0.95, 0.62, 0.12), local.x * local.y > 0);
+      result = std.mix(result, halves * (sky * 1.4 + light * 0.35), std.smoothstep(0.03, -0.03, cloth));
+    }
+    const flight = world.$.birds;
+    if (flight >= 0 && std.abs(view.y - 0.47) < 0.3) {
+      let wings = d.f32(1);
+      const drawn = std.smoothstep(0.9, 2, flight) * std.smoothstep(4.6, 3.6, flight);
+      const middle = d.vec2f(std.mix(1.15, -1.05, std.saturate(flight / 5.6)) * 1.35, 0.47);
+      for (let i = d.u32(0); i < FLOCK.length; i++) {
+        const k = d.f32(i);
+        const loose = d.vec2f(std.sin(k * 12.9 + now * 0.5) * 0.42, std.cos(k * 7.7 - now * 0.7) * 0.17);
+        const place = FLOCK_AT.$[i] + d.vec2f(std.sin(now * 2 + k), std.cos(now * 1.7 + k * 2)) * 0.004;
+        const q = view - middle - std.mix(loose, place, drawn);
+        const flap = std.sin(now * 13 + k * 2.4) * 0.5 + 0.15;
+        const span = std.abs(q.x);
+        const bird = std.max(std.abs(q.y - span * flap) - 0.0052 * (1 - span / 0.022), span - 0.021);
+        wings = std.min(wings, bird);
+      }
+      result = std.mix(result, sky * 0.05, std.smoothstep(0.0012, -0.0012, wings));
+    }
+    return result;
   };
 
   /** Curtains drawn from both sides, thin enough for the day to glow through. */
@@ -429,7 +503,6 @@ export function createWorld(
     return std.mix(color, glow, std.smoothstep(hem + 0.004, hem - 0.004, side));
   };
 
-  /** Birds that leave at dusk and, for a moment, fly in the shape of the warning. */
   const fragment = tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })(({ uv }) => {
     'use gpu';
     const azimuth = (uv.x - 0.5) * SPAN;
@@ -442,10 +515,10 @@ export function createWorld(
     const stars = std.mix(d.vec3f(1, 0.75, 0.55), d.vec3f(0.65, 0.8, 1), star.seed.y) *
       (std.pow(star.seed.x, 5) * star.disc * twinkle * std.smoothstep(0, 0.3, ray.y) * 1.6e-4);
 
-    let t = d.f32(3);
+    let t = d.f32(1.8);
     let kind = d.f32(-1);
     // Only the near hill and what stands on it reach this high
-    if (ray.y < 0.42) {
+    if (ray.y < 0.5) {
       for (let i = d.u32(0); i < STEPS; i++) {
         const hit = sceneAt(EYE + ray * t);
         if (hit.distance < 0.0012 * t) {
@@ -464,6 +537,8 @@ export function createWorld(
     } else {
       color = beyond(ray, azimuth, sun, light, stars);
     }
+    const view = d.vec2f(azimuth, std.mix(TOP, BOTTOM, uv.y));
+    color = flown(color, view, light);
     color = curtains(color, uv, ray);
     return d.vec4f(std.min(color * exposure, d.vec3f(60)), 1);
   });

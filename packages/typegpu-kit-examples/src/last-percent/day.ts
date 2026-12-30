@@ -27,16 +27,16 @@ const ELEVATION: Keys = [
 
 /** The sun's elevation in degrees to the binary logarithm of the exposure. */
 const EXPOSURE: Keys = [
-  [-13, 14.4],
-  [-10.5, 13.6],
-  [-7, 11.6],
-  [-4.2, 9.4],
-  [-0.9, 6.9],
-  [0.8, 5.9],
-  [3.4, 4.9],
-  [6, 4.3],
-  [15, 3.6],
-  [36, 3.2],
+  [-13, 14.6],
+  [-10.5, 14],
+  [-7, 12.3],
+  [-4.2, 10.1],
+  [-0.9, 7.2],
+  [0.8, 6.1],
+  [3.4, 5.1],
+  [6, 4.6],
+  [15, 4],
+  [36, 3.7],
 ];
 
 export const clamp = (x: number, low: number, high: number) => Math.min(Math.max(x, low), high);
