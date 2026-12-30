@@ -63,9 +63,9 @@ const shelves = (at: d.v2f, sharp: number) => {
     const each = BOKEH.$[spot];
     const away = std.length(at - each.xy) / each.z;
     // A lens draws a disc a little brighter at its edge
-    const disc = std.smoothstep(1.08, 0.94, away) * (0.7 + 0.3 * away * away);
+    const disc = std.smoothstep(1.08, 0.94, away) * (0.5 + 0.5 * away * away);
     const warm = std.mix(d.vec3f(0.35, 0.5, 0.75), d.vec3f(1, 0.55, 0.2), each.w);
-    light += warm * (disc * 0.11 * each.w * sharp);
+    light += warm * (disc * 0.13 * each.w * each.w * sharp);
   }
   return light;
 };
@@ -206,6 +206,6 @@ export function createBar(world: TgpuUniform<typeof World>, noise: Noise) {
     return std.smoothstep(0.94, 1.05, closest);
   };
 
-  return { room, lamps, torchAlong, stone, pastGlass, reach: REACH };
+  return { room, lamps, torchAlong, nearTorch, stone, pastGlass, reach: REACH };
 }
 export type Bar = ReturnType<typeof createBar>;

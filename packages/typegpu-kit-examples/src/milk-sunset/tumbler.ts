@@ -53,7 +53,7 @@ export function createTumbler(options: {
       const cell = std.floor(at);
       const seed = noise.at(d.vec3f(cell * 0.137 + layer * 0.31, 0.37)).xyz;
       const spread = std.fract(seed * 17.3);
-      const size = (0.1 + 0.3 * spread.z) * std.step(0.7 + layer * 0.08, spread.x);
+      const size = (0.1 + 0.3 * spread.z) * std.step(0.82 + layer * 0.05, spread.x);
       const middle = 0.5 + (spread.xy - 0.5) * 0.35;
       const local = (at - cell - middle) / std.max(size, 0.01);
       const r = std.length(local * d.vec2f(1, 0.88));
@@ -96,7 +96,7 @@ export function createTumbler(options: {
       const lamp = std.smoothstep(0.45, 0, std.length(bead.xy - d.vec2f(-0.32, 0.4)));
       const foot = std.smoothstep(0.1, 0.8, bead.y * -1);
       const sky = seen(light.glowAt(d.vec3f(p.x * 0.9, SEA + 0.3, p.z * 0.9)));
-      color += d.vec3f(0.42, 0.5, 0.62) * (lamp * 0.17) + sky * (foot * 0.22);
+      color += d.vec3f(0.42, 0.5, 0.62) * (lamp * 0.1) + sky * (foot * 0.22);
     }
 
     const slow = std.refract(dir, n, 1 / GLASS);
@@ -174,20 +174,37 @@ export function createTumbler(options: {
     const sun = std.normalize(world.$.torch - drop.xyz);
     const soft = std.saturate(std.dot(n, sun) * 0.6 + 0.4);
     const key = std.saturate(std.dot(n, std.normalize(d.vec3f(-0.7, 0.4, 0.6))));
-    const color = d.vec3f(1, 0.97, 0.93) * (0.5 + soft * 1.1 + key * 0.7);
+    const color = d.vec3f(1, 0.97, 0.93) * (0.12 + soft * 0.75 + key * 0.3);
     return d.vec4f(color, std.smoothstep(1, 0.9, r));
+  };
+
+  /** Direction of the ray through a point of the picture. */
+  const through = (clip: d.v2f) => {
+    'use gpu';
+    const at = clip - world.$.shift;
+    return std.normalize(
+      world.$.forward +
+        world.$.right * ((at.x * world.$.tan) / world.$.aspect) +
+        world.$.up * (at.y * world.$.tan),
+    );
+  };
+
+  /** Whether something with edges is in sight there: the glass, the torch or the falling drop. */
+  const detailed = (clip: d.v2f) => {
+    'use gpu';
+    const dir = through(clip);
+    return (
+      reachGlass(world.$.eye, dir) >= 0 ||
+      bar.nearTorch(world.$.eye, dir) ||
+      falling(world.$.eye, dir).w > 0
+    );
   };
 
   /** Light along the ray through a point of the picture, its march begun `jitter` of a step in. */
   const pixel = (clip: d.v2f, jitter: number) => {
     'use gpu';
-    const at = clip - world.$.shift;
     let from = d.vec3f(world.$.eye);
-    let dir = std.normalize(
-      world.$.forward +
-        world.$.right * ((at.x * world.$.tan) / world.$.aspect) +
-        world.$.up * (at.y * world.$.tan),
-    );
+    let dir = through(clip);
 
     let hit = Hit({ color: d.vec3f(), far: d.f32(0) });
     let share = d.f32(1);
@@ -219,5 +236,5 @@ export function createTumbler(options: {
     return std.max(color, d.vec3f()) * world.$.gain;
   };
 
-  return { pixel };
+  return { pixel, detailed };
 }

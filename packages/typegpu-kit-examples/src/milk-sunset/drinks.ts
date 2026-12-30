@@ -21,7 +21,7 @@ export const DRINKS: readonly Drink[] = [
     line: 'one drop of milk, one low sun',
     drops: 1,
     dose: 1,
-    fat: 0.05,
+    fat: 0.09,
     violet: 0.36,
     height: 1.13,
   },
@@ -40,7 +40,7 @@ export const DRINKS: readonly Drink[] = [
     drops: 1,
     dose: 0.4,
     fat: 0.02,
-    violet: 0.8,
+    violet: 0.6,
     height: 0.9,
   },
   {

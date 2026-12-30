@@ -36,9 +36,7 @@ export function createCounter(options: {
       d.vec3f(0.8, 1, 0.8);
     const glow = seen(light.glowAt(near)) * (1.6 / (1 + (radius - 0.6) ** 2 * 5));
     const foot = std.smoothstep(0.96, 1.5, radius) * 0.75 + 0.25;
-    return (
-      stone * (d.vec3f(0.05, 0.06, 0.085) + d.vec3f(spill) + glow + cast) * foot + cast * 0.012
-    );
+    return stone * (d.vec3f(0.05, 0.06, 0.085) + d.vec3f(spill) + glow + cast) * foot + cast * 0.05;
   };
 
   /** Light from the counter and the room, with `sharp` of the lights on the shelves. */

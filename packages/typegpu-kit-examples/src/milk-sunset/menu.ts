@@ -140,7 +140,7 @@ export function createMenu(root: TgpuRoot, surface: Surface, baked: Baked) {
 
   let shown = '';
   let hour = '';
-  let hidden = false;
+  let looks = '';
   /** Lays everything out for the surface's shape. */
   const lay = (state: {
     drink: number;
@@ -151,10 +151,6 @@ export function createMenu(root: TgpuRoot, surface: Surface, baked: Baked) {
     const { width, height } = surface;
     const tall = height > width;
     const unit = tall ? Math.min(width / 390, height / 780) : Math.min(width / 1280, height / 800);
-    if (state.fade <= 0 && hidden) {
-      return;
-    }
-    hidden = state.fade <= 0;
     const drink = DRINKS[state.drink]!;
     const key = `${width}:${height}:${state.drink}`;
 
@@ -209,6 +205,11 @@ export function createMenu(root: TgpuRoot, surface: Surface, baked: Baked) {
       });
     }
 
+    const look = `${key}:${state.fade.toFixed(3)}:${state.pressed.map((p) => p.toFixed(2)).join()}`;
+    if (look === looks) {
+      return;
+    }
+    looks = look;
     const at = (label: number, x: number, y: number, color: d.v4f, dim = 1) =>
       labels.labels.patch({
         [label]: {

@@ -38,6 +38,8 @@ const Params = d.struct({
   /** Drops of milk in the glass, and how fast it settles, per second. */
   milk: d.f32,
   settling: d.f32,
+  /** How far it has settled where no milk has come by, from 0 to 1. */
+  spread: d.f32,
   stir: d.vec3f,
   time: d.f32,
   push: d.vec3f,
@@ -290,7 +292,13 @@ export function createMilk(root: TgpuRoot, noise: Noise) {
     const lobes = 0.62 + 0.8 * noise.at(p * 0.55 + params.$.drop.x + params.$.milk * 0.3).x;
     const toDrop = std.length(p - params.$.drop.xyz) / std.max(params.$.drop.w * lobes, 1e-3);
     density += params.$.dropMilk * (1 - std.smoothstep(0.55, 1, toDrop));
-    density = std.mix(density, settled(p), 1 - std.exp(-params.$.settling * STEP));
+    // The sky grows out of the plume: milk settles first where some of it already is
+    let near = own;
+    for (const side of tgpu.unroll(SIDES)) {
+      near += at(p + d.vec3f(side) * 0.24);
+    }
+    const settling = params.$.settling * std.max(std.saturate(near * 0.3), params.$.spread);
+    density = std.mix(density, settled(p), 1 - std.exp(-settling * STEP));
     density *= params.$.keep;
     std.textureStore(intoLayout.$.into, id, d.vec4f(density, 0, 0, 0));
   });

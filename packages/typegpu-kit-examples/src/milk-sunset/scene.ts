@@ -35,7 +35,7 @@ const LOOKS = [1.36, SEA + 0.52] as const;
 /** The least height and width of the bar in view, at the glass. */
 const VIEW = { tall: 4.6, wide: 2.95 };
 /** How much a push of the pointer moves the drink. */
-const SPOON = 0.09;
+const SPOON = 0.15;
 /** The torch's bearing beside the menu, which it never stands behind. */
 const BESIDE_MENU = -0.62;
 
@@ -81,12 +81,15 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
     pixelOf: ({ position, uv }) => {
       'use gpu';
       const clip = d.vec2f(uv.x * 2 - 1, 1 - uv.y * 2);
-      // Two rays a pixel, half a step of the march apart, smooth its edges
-      const off = d.vec2f(0.5, -0.25) * (uv / position.xy);
+      // Two rays a pixel, half a step of the march apart, smooth what has edges
+      const off = d.vec2f(0.5, 0.5) * (uv / position.xy);
       const jitter = std.fract(
         52.9829189 * std.fract(std.dot(position.xy, d.vec2f(0.06711056, 0.00583715))),
       );
       const one = tumbler.pixel(clip + off, jitter);
+      if (!tumbler.detailed(clip)) {
+        return d.vec4f(one, 1);
+      }
       const other = tumbler.pixel(clip - off, std.fract(jitter + 0.5));
       return d.vec4f((one + other) * 0.5, 1);
     },
@@ -293,13 +296,14 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
       show.update(Math.min(frame.dt, 3 * STEP));
       if (steps > 0) {
         // One write serves every step of the frame, so a drop's milk is shared among them
-        const { x, z, radius, density, moves } = show.take();
+        const { x, z, radius, density, moves } = show.take(steps);
         milk.params.write({
           drop: d.vec4f(x, TOP - 0.16, z, radius),
           dropMilk: density / steps,
           dropMoves: d.vec3f(...moves),
           milk: state.milk,
           settling: show.settling,
+          spread: show.spread,
           stir: d.vec3f(state.stir.x, state.stir.y, state.stir.z),
           time: state.time,
           push: d.vec3f(state.stir.px, state.stir.py, state.stir.pz),

@@ -144,6 +144,19 @@ export function createLight(
     return Bands({ low: left.low * way.y, high: left.high * way.y });
   };
 
+  /** What a second and a third scattering bring from the torch, by its light past less milk. */
+  const softAt = (p: d.v3f) => {
+    'use gpu';
+    const way = towards(p);
+    const half = through(way.x * 0.4, world.$.fat, way.z * world.$.violet, d.f32(0));
+    const less = through(way.x * 0.12, world.$.fat, way.z * world.$.violet, d.f32(0));
+    const strength = way.y * 0.0796;
+    return Bands({
+      low: (half.low * 0.5 + less.low * 0.25) * strength,
+      high: (half.high * 0.5 + less.high * 0.25) * strength,
+    });
+  };
+
   /** Light from every side that has already scattered, averaged over direction. */
   const glowAt = (p: d.v3f) => {
     'use gpu';
@@ -250,6 +263,7 @@ export function createLight(
     beamAt,
     towards,
     sunAt,
+    softAt,
     glowAt,
     layout: glowLayout,
     /** Binds the scattered light `glowAt` reads. */

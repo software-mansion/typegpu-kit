@@ -19,7 +19,7 @@ const BEAD = { speed: 1.45, radius: 0.045, pull: 5.8, lasts: 0.5 };
 /** The thread of milk that follows a drop in: when, its radius, and its density a step. */
 const THREAD = { from: 0.1, to: 0.42, radius: 0.075, density: 1.1 };
 /** Seconds after a drop lands until its milk begins to settle, how long it takes, and how fast. */
-const SETTLE = { from: 2.3, over: 2.4, rate: 1.4 };
+const SETTLE = { from: 2, over: 2, rate: 1.5, spreads: 2.6 };
 /** What a step of the flow leaves of the milk while the glass is changed. */
 const RINSE = 0.93;
 /** Seconds between the drops of one drink. */
@@ -94,6 +94,8 @@ export function createShow(onSound: (sound: Sound) => void) {
   let played = 0;
   let rinsing = 0;
   let queued = 0;
+  /** Whether the first glass has been served. */
+  let open = false;
   let wait = 0;
   let moon = false;
   let stirring = 0;
@@ -114,6 +116,27 @@ export function createShow(onSound: (sound: Sound) => void) {
     state.drop.x = x;
     state.drop.z = z;
     state.drop.y = HIGH;
+  };
+
+  /** Pushes the drink at a point, as a spoon would. */
+  const push = (x: number, y: number, z: number, px: number, py: number, pz: number) => {
+    const { stir } = state;
+    // Several pushes between two steps of the flow add up
+    const more = pushed ? 1 : 0;
+    Object.assign(stir, {
+      x,
+      y,
+      z,
+      px: stir.px * more + px,
+      py: stir.py * more + py,
+      pz: stir.pz * more + pz,
+    });
+    pushed = true;
+    const force = Math.hypot(px, py, pz);
+    if (force > 0.004) {
+      state.calm = 0;
+      state.swell = Math.min(2.6, state.swell + force * 0.5);
+    }
   };
 
   /** Changes the glass, then drops the milk of drink `index` into it. */
@@ -141,16 +164,16 @@ export function createShow(onSound: (sound: Sound) => void) {
   const play = (t: number) => {
     const low = DRINKS[state.drink]!.height;
     const again = smooth(CHANGE.from, EVENING, t);
-    const sunk = mix(mix(NOON, low, smooth(1.2, 5.8, t)), DUSK, smooth(7.4, 11, t));
+    const sunk = mix(mix(NOON, low, smooth(1.2, 5.8, t)), DUSK, smooth(9, 12.6, t));
     goal.height = mix(sunk, NOON, again);
     goal.bearing = mix(mix(BESIDE, side * 0.17, smooth(1.1, 4, t)), BESIDE, again);
     goal.zoom =
-      mix(NEAR, 1, smooth(2.2, 5.4, t)) * (1 - smooth(10.8, 13, t)) + NEAR * smooth(15.2, 17, t);
+      mix(NEAR, 0.86, smooth(4.6, 7.4, t)) * (1 - smooth(8.4, 11, t)) + NEAR * smooth(15.2, 17, t);
     if (t < 0.1) {
       side = Math.sin((sailing * Math.PI) / EVENING) < 0 ? -1 : 1;
     }
-    goal.lift = 1 - smooth(1, 2.6, t) + smooth(15.2, 17, t);
-    moon = t > 9.4 && t < CHANGE.from;
+    goal.lift = 1 - smooth(4.4, 6.6, t) + smooth(15.2, 17, t);
+    moon = t > 11 && t < CHANGE.from;
   };
 
   return {
@@ -162,7 +185,7 @@ export function createShow(onSound: (sound: Sound) => void) {
      * The milk that comes in with the next steps, with its place, radius and velocity: a drop that
      * has just landed, the thread that follows it, or none. Ends the pushes so far too.
      */
-    take() {
+    take(steps: number) {
       pushed = false;
       const { drop, since } = state;
       const milk = landing;
@@ -179,7 +202,7 @@ export function createShow(onSound: (sound: Sound) => void) {
         x: drop.x + sway,
         z: drop.z + sway * 0.5,
         radius: head ? DROP * 2.2 : THREAD.radius,
-        density: milk > 0 ? milk * 14 : thread ? THREAD.density : 0,
+        density: milk > 0 ? milk * 14 : thread ? THREAD.density * steps : 0,
         moves,
       };
     },
@@ -187,6 +210,10 @@ export function createShow(onSound: (sound: Sound) => void) {
     get settling() {
       const { from, over, rate } = SETTLE;
       return rate * smooth(from, from + over, state.since) * smooth(1.2, 4.5, state.calm);
+    },
+    /** How far the settled milk has spread to where the plume never went. */
+    get spread() {
+      return smooth(SETTLE.from + 1, SETTLE.from + 1 + SETTLE.spreads, state.since) ** 2;
     },
     /** A hand is on it: stops the evening that plays by itself. */
     touch() {
@@ -205,26 +232,7 @@ export function createShow(onSound: (sound: Sound) => void) {
       goal.bearing = clamp(bearing, Math.max(least, -BEARING), BEARING);
       goal.height = clamp(height, HEIGHTS[0], HEIGHTS[1]);
     },
-    /** Pushes the drink at a point, as a spoon would. */
-    push(x: number, y: number, z: number, px: number, py: number, pz: number) {
-      const { stir } = state;
-      // Several pushes between two steps of the flow add up
-      const more = pushed ? 1 : 0;
-      Object.assign(stir, {
-        x,
-        y,
-        z,
-        px: stir.px * more + px,
-        py: stir.py * more + py,
-        pz: stir.pz * more + pz,
-      });
-      pushed = true;
-      const force = Math.hypot(px, py, pz);
-      if (force > 0.004) {
-        state.calm = 0;
-        state.swell = Math.min(2.6, state.swell + force * 0.5);
-      }
-    },
+    push,
     stir() {
       stirring = STIR.lasts;
       onSound('stir');
@@ -253,7 +261,8 @@ export function createShow(onSound: (sound: Sound) => void) {
         if (played >= EVENING) {
           played -= EVENING;
           serve((state.drink + 1) % DRINKS.length);
-        } else if (before === 0) {
+        } else if (!open) {
+          open = true;
           serve(state.drink);
         }
         play(played);
@@ -279,8 +288,8 @@ export function createShow(onSound: (sound: Sound) => void) {
         state.drop.y -= speed * dt;
         if (state.drop.y < TOP + 0.02) {
           falling = false;
-          landing = dose;
-          state.milk = Math.min(MOST_MILK, state.milk + dose);
+          landing = Math.min(dose, MOST_MILK - state.milk);
+          state.milk += landing;
           state.since = 0;
           state.swell = Math.min(2, state.swell + 0.3);
           onSound('drop');
@@ -299,7 +308,7 @@ export function createShow(onSound: (sound: Sound) => void) {
         const turn = state.time * STIR.turns * Math.PI * 2;
         const strength = 0.22 * smooth(0, 0.4, stirring);
         const r = INNER * 0.5;
-        this.push(
+        push(
           Math.cos(turn) * r,
           SEA + 0.5 + Math.sin(turn * 0.37) * 0.35,
           Math.sin(turn) * r,

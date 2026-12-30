@@ -142,7 +142,7 @@ export function createCaustics(
         const off = d.vec2f(std.cos(turn), std.sin(turn)) * (std.sqrt(d.f32(k) + 1) * soft);
         sum += std.textureSampleLevel(read.$, smooth.$, uv + off, 0).xyz;
       }
-      return sum * (0.1 * edge);
+      return std.min(sum * 0.1, d.vec3f(2.5)) * edge;
     },
     record(frame: Frame) {
       const pass = frame.encoder.beginRenderPass({

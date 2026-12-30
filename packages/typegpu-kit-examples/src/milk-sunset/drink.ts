@@ -4,7 +4,7 @@ import { d, std, type TgpuUniform } from 'typegpu';
 import { fresnel, type Counter } from './counter.ts';
 import { BASE, INNER, LENS, SEA, TOP, toWall, type Noise, type World } from './glass.ts';
 import { Bands, FATTY, FINE, INKY, mie, rayleigh, seen, through, type Light } from './light.ts';
-import type { Milk } from './milk.ts';
+import { SETTLED, type Milk } from './milk.ts';
 import { ICE, NOTHING, OLIVE, SAIL, type Things } from './things.ts';
 
 /**
@@ -15,6 +15,8 @@ export const EASED = 1.09;
 /** Steps through the drink, and the longest of them. */
 const MARCH = 50;
 const STRIDE = 0.078;
+/** Steps after which a dense plume no longer shortens them, so a ray still gets across. */
+const CLOSER = 26;
 /** Radiance of the sun, seen through the drink. */
 const SUN = 48;
 
@@ -85,14 +87,18 @@ export function createDrink(options: {
       });
     }
     if (kind === d.f32(OLIVE)) {
-      const day = std.smoothstep(-0.05, 0.25, facing) * 0.3;
+      const day = std.smoothstep(-0.05, 0.25, facing) * 0.34;
+      // A green olive, stuffed: the pimento looks out of its near side
+      const red = std.smoothstep(0.95, 0.97, std.dot(n, std.normalize(d.vec3f(0.42, -0.3, 0.85))));
+      const skinLow = std.mix(d.vec4f(0.3, 0.42, 0.85, 1.15), d.vec4f(0.12, 0.1, 0.1, 0.14), red);
+      const skinHigh = std.mix(d.vec4f(1.1, 0.8, 0.5, 0.42), d.vec4f(0.35, 1, 1.5, 1.6), red);
       const sea = 0.75 + 0.5 * (noise.at(p * 2.2).w - 0.5);
       // After sunset the bar's own lamp makes a crescent of it
       const side = std.dot(n, d.vec3f(-0.72, 0.42, 0.55));
       const lamp = std.smoothstep(0.1, 0.6, side) * sea * 0.45;
       return Bands({
-        low: sun.low * (day * sea) + open.low * 0.9 + lamp,
-        high: sun.high * (day * sea) + open.high * 0.9 + lamp,
+        low: (sun.low * (day * sea) + open.low * 0.9 + lamp) * skinLow,
+        high: (sun.high * (day * sea) + open.high * 0.9 + lamp) * skinHigh,
       });
     }
     const wood = std.saturate(facing) * 0.05 + 0.004;
@@ -115,6 +121,9 @@ export function createDrink(options: {
     let low = d.vec4f();
     let high = d.vec4f();
     let start = jitter;
+    // A fresh plume has edges that settled milk has not
+    const longest = std.select(d.f32(STRIDE), d.f32(STRIDE * 0.6), world.$.ripple < 3.2);
+    let stride = longest;
     let met = d.f32(NOTHING);
     // 1 once the surface above has turned the ray, 2 once the liqueur has
     let mirrored = d.f32(0);
@@ -126,7 +135,7 @@ export function createDrink(options: {
         met = near.y;
         break;
       }
-      let len = std.min(std.min(near.x, STRIDE) * start, left);
+      let len = std.min(std.min(near.x, stride) * start, left);
       start = 1;
       // The liqueur below and the surface above end a step
       let surface = d.f32(0);
@@ -141,10 +150,19 @@ export function createDrink(options: {
 
       const q = p + dir * (len * 0.5);
       const density = milk.at(q);
+      stride = std.select(longest, d.f32(STRIDE * 0.36), density > 1.2 && i < CLOSER);
       if (density > 0.0015) {
         const cosine = std.dot(std.normalize(world.$.torch - q), dir);
         const sun = light.sunAt(q);
         const glow = light.glowAt(q);
+        // A fresh plume is finer than the glow's cells: where the milk is denser than it will settle,
+        // light scattered again inside it counts as sunlight that met less milk, as film clouds do
+        // after Wrenninge's octaves
+        const calm = world.$.milk * SETTLED.depth * 1.3 * std.exp((SEA - q.y) / SETTLED.height);
+        const fresh = std.saturate((density - calm) * 0.4);
+        const again = light.softAt(q);
+        glow.low += again.low * fresh;
+        glow.high += again.high * fresh;
         const small = rayleigh(cosine);
         const large = mie(cosine) * world.$.fat;
         const fineLow = FINE[0] * density;
@@ -220,13 +238,13 @@ export function createDrink(options: {
       // Even eased, the drink widens what is behind it: narrow the lens to a round sun again
       const off = at - world.$.torch;
       const across = std.dot(off, world.$.right);
-      const miss = std.length(off - world.$.right * (across * -0.34));
+      const miss = std.length(off - world.$.right * (across * -0.27));
       const wide = std.dot(p.xz, world.$.right.xz) / INNER;
       const facing =
         std.step(0, std.dot(dir, to)) *
         std.smoothstep(0.94, 0.72, std.length(from.xz * world.$.right.xz) / INNER);
-      const disc = std.smoothstep(LENS * 1.03, LENS * 0.9, miss) * std.step(mirrored, 0.5);
-      const glitter = std.exp(-((miss / (LENS * 2.2)) ** 2)) * std.step(1.5, mirrored) * 0.7;
+      const disc = std.smoothstep(LENS * 1.04, LENS * 0.84, miss) * std.step(mirrored, 0.5);
+      const glitter = std.exp(-((miss / (LENS * 2.2)) ** 2)) * std.step(1.5, mirrored) * 1.5;
       color += clear * (SUN * facing * (disc + glitter));
       if (disc < 0.5) {
         const bent = std.normalize(dir - world.$.right * (wide * 1.3));
