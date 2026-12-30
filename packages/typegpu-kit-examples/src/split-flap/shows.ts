@@ -59,7 +59,9 @@ const planeAt = (p: d.v3f) => {
   const s = d.vec3f(std.abs(p.x), p.y, p.z);
   // The body tapers up towards the tail
   const back = std.saturate((-p.z - 1) / 2.6);
-  const body = std.length(d.vec3f(p.x, p.y - back * 0.24, std.max(std.abs(p.z - 0.1) - 2.75, 0) * 0.62));
+  const body = std.length(
+    d.vec3f(p.x, p.y - back * 0.24, std.max(std.abs(p.z - 0.1) - 2.75, 0) * 0.62),
+  );
   let shape = (body - 0.46 * (1 - back * 0.78)) * 0.85;
   const wing = d.vec3f(s.x, s.y + 0.18 - s.x * 0.1, s.z - 0.55);
   shape = std.min(shape, fin(wing, 3.7, 1.75, 1.55, 0.42, 0.09));
@@ -75,7 +77,7 @@ const planeAt = (p: d.v3f) => {
 const swimming = (x: number) => {
   'use gpu';
   const back = std.saturate((0.8 - x) / 4);
-  return std.sin(x * 0.75 + show.$.seconds * 1.9) * back * back * 0.95 + back * 0.12;
+  return std.sin(x * 0.75 + show.$.seconds * 1.6) * back * back * 0.95 + back * 0.12;
 };
 
 /** The whale, its head along +z, about 8 long. */
@@ -89,46 +91,102 @@ const whaleAt = (point: d.v3f) => {
   const past = std.max(std.abs(p.z + 0.2) - 3.3, 0);
   let shape = (std.length(d.vec3f(p.x * 0.94, p.y * 1.06 + 0.1 * girth, past)) - girth) * 0.55;
   // Flukes spread flat behind the tail
-  const fluke = fin(d.vec3f(s.x, s.y - s.x * 0.12, s.z + 3.35), 1.75, 0.95, 1.05, 0.2, 0.1);
-  shape = opSmoothUnion(shape, fluke, 0.22);
+  const roll = 0.62;
+  const tail = d.vec2f(
+    p.x * std.cos(roll) + p.y * std.sin(roll),
+    p.y * std.cos(roll) - p.x * std.sin(roll),
+  );
+  const half = std.abs(tail.x);
+  const fluke = fin(d.vec3f(half, tail.y - half * 0.1, s.z + 3.3), 1.8, 1.01, 1.25, 0.24, 0.12);
+  shape = opSmoothUnion(shape, fluke, 0.25);
   // Long flippers sweep down and back, and beat slowly
   const beat = std.sin(show.$.seconds * 1.1) * 0.25 - 0.55;
   const f = d.vec3f(s.x - 0.85, s.y + 0.55, s.z - 1.15);
-  const turned = d.vec3f(f.x * std.cos(beat) + f.y * std.sin(beat), f.y * std.cos(beat) - f.x * std.sin(beat), f.z);
-  shape = opSmoothUnion(shape, fin(turned, 2.5, 1.35, 0.85, 0.25, 0.09), 0.2);
-  const hump = ellipsoid(p - d.vec3f(0, 0.72, -1.05), d.vec3f(0.12, 0.34, 0.42));
+  const turned = d.vec3f(
+    f.x * std.cos(beat) + f.y * std.sin(beat),
+    f.y * std.cos(beat) - f.x * std.sin(beat),
+    f.z,
+  );
+  shape = opSmoothUnion(
+    shape,
+    fin(
+      d.vec3f(turned.x, turned.y + turned.x * turned.x * 0.06, turned.z),
+      2.15,
+      1.35,
+      0.95,
+      0.3,
+      0.1,
+    ),
+    0.2,
+  );
+  const hump = ellipsoid(p - d.vec3f(0, 0.72, -1.05), d.vec3f(0.12, 0.26, 0.36));
   return opSmoothUnion(shape, hump, 0.25);
 };
 
-const EYES = d.vec3f(0.64, 0.3, 1.28);
-const EYEBALL = 0.42;
+const EYES = d.vec3f(0.74, 0.3, 1.28);
+const EYEBALL = 0.54;
+/** The rims of its spectacles. */
+const RIMS = 0.69;
 
 /** The face, looking along +z, about 5 tall. */
 const faceAt = (p: d.v3f) => {
   'use gpu';
   const s = d.vec3f(std.abs(p.x), p.y, p.z);
   let shape = ellipsoid(p - d.vec3f(0, 0.55, -0.2), d.vec3f(1.72, 2.05, 1.85));
-  shape = opSmoothUnion(shape, ellipsoid(p - d.vec3f(0, -1.05, 0.22), d.vec3f(1.16, 1.25, 1.2)), 0.7);
-  shape = opSmoothUnion(shape, ellipsoid(s - d.vec3f(0.86, -0.42, 1.02), d.vec3f(0.42, 0.36, 0.36)), 0.35);
+  shape = opSmoothUnion(
+    shape,
+    ellipsoid(p - d.vec3f(0, -1.05, 0.22), d.vec3f(1.16, 1.25, 1.2)),
+    0.7,
+  );
+  shape = opSmoothUnion(
+    shape,
+    ellipsoid(s - d.vec3f(0.86, -0.42, 1.02), d.vec3f(0.42, 0.36, 0.36)),
+    0.35,
+  );
   shape = opSmoothDifference(shape, sdSphere(s - d.vec3f(0.66, 0.26, 1.78), 0.44), 0.3);
   // Brows, raised as it wonders
-  const worry = 0.05 * std.sin(show.$.seconds * 1.3) + show.$.look.y * 0.1;
-  const brow = sdCapsule(s, d.vec3f(0.3, 0.8 + worry, 1.62), d.vec3f(1.05, 0.86 + worry, 1.3), 0.15);
+  const worry = show.$.look.y * 0.1;
+  const brow = sdCapsule(s, d.vec3f(0.3, 1.1 + worry, 1.6), d.vec3f(1.1, 1.16 + worry, 1.24), 0.16);
   shape = opSmoothUnion(shape, brow, 0.12);
-  shape = opSmoothUnion(shape, sdCapsule(p, d.vec3f(0, 0.55, 1.62), d.vec3f(0, -0.42, 2.12), 0.15), 0.22);
+  shape = opSmoothUnion(
+    shape,
+    sdCapsule(p, d.vec3f(0, 0.55, 1.62), d.vec3f(0, -0.42, 2.12), 0.15),
+    0.22,
+  );
   shape = opSmoothUnion(shape, sdSphere(p - d.vec3f(0, -0.48, 2.08), 0.25), 0.14);
   shape = opSmoothUnion(shape, sdSphere(s - d.vec3f(0.24, -0.55, 1.84), 0.15), 0.1);
-  shape = opSmoothUnion(shape, ellipsoid(p - d.vec3f(0, -1.13, 1.42), d.vec3f(0.56, 0.12, 0.3)), 0.1);
-  shape = opSmoothUnion(shape, ellipsoid(p - d.vec3f(0, -1.4, 1.36), d.vec3f(0.46, 0.14, 0.32)), 0.1);
-  shape = opSmoothUnion(shape, ellipsoid(s - d.vec3f(1.76, 0.1, -0.25), d.vec3f(0.18, 0.5, 0.34)), 0.12);
-  shape = opSmoothUnion(shape, sdCapsule(p, d.vec3f(0, -1.6, -0.5), d.vec3f(0, -4.6, -0.8), 0.82), 0.4);
+  shape = opSmoothUnion(
+    shape,
+    ellipsoid(p - d.vec3f(0, -1.13, 1.42), d.vec3f(0.56, 0.12, 0.3)),
+    0.1,
+  );
+  shape = opSmoothUnion(
+    shape,
+    ellipsoid(p - d.vec3f(0, -1.4, 1.36), d.vec3f(0.46, 0.14, 0.32)),
+    0.1,
+  );
+  shape = opSmoothUnion(
+    shape,
+    ellipsoid(s - d.vec3f(1.76, 0.1, -0.25), d.vec3f(0.18, 0.5, 0.34)),
+    0.12,
+  );
+  shape = opSmoothUnion(
+    shape,
+    sdCapsule(p, d.vec3f(0, -1.6, -0.5), d.vec3f(0, -4.6, -0.8), 0.82),
+    0.4,
+  );
   // Lids over the eyeballs, which close as it blinks
   const eye = s - EYES;
   const open = std.mix(0.3, -0.42, show.$.blink) + show.$.look.y * 0.06;
   const lid = std.max(std.abs(std.length(eye) - EYEBALL - 0.05) - 0.035, open - eye.y);
-  return std.min(std.min(shape, sdSphere(eye, EYEBALL)), lid);
+  const rim = d.vec2f(
+    std.length(s.xy - EYES.xy * d.vec2f(1.06, 1)) - RIMS,
+    s.z - 1.86 + s.x * 0.12,
+  );
+  const bridge = sdCapsule(s, d.vec3f(0, 0.42, 1.9), d.vec3f(0.14, 0.36, 1.86), 0.09);
+  const glasses = std.min(std.length(rim) - 0.12, bridge);
+  return std.min(std.min(std.min(shape, glasses), sdSphere(eye, EYEBALL)), lid);
 };
-
 
 const subjectAt = (p: d.v3f, which: number) => {
   'use gpu';
@@ -165,12 +223,12 @@ const normalAt = (p: d.v3f, which: number) => {
 /** Paint: how light the surface is, how amber, and how much of its own light it gives. */
 const paintPlane = (p: d.v3f) => {
   'use gpu';
-  let paint = d.vec3f(0.9, 0, 0);
+  let paint = d.vec3f(0.62, 0, 0);
   const side = std.abs(p.x);
   if (side < 0.6 && p.y > -0.6) {
     const row = std.abs(p.y - 0.06) < 0.07 && p.z > -2 && p.z < 2;
     if (row && std.fract(p.z * 2.4) > 0.45) paint = d.vec3f(0.02, 0, 0);
-    if (p.z > 2.55 && p.y > 0.08 && p.y < 0.3) paint = d.vec3f(0.02, 0, 0);
+    if (p.z > 2.5 && p.z < 3 && p.y > 0.1 && p.y < 0.3) paint = d.vec3f(0.02, 0, 0);
   }
   if (p.y > 0.42 && p.z < -2) paint = d.vec3f(1, 1, 0.35);
   if (p.y < -0.2 && side > 0.95 && side < 1.75 && p.z > 0.3 && p.z < 1.6) {
@@ -185,12 +243,12 @@ const paintWhale = (point: d.v3f) => {
   const p = d.vec3f(std.abs(point.x), point.y - swimming(point.z), point.z);
   // A pale belly, pleated from the chin to the middle
   const belly = 1 - std.smoothstep(-0.32, -0.02, p.y - std.max(p.z - 1.6, 0) * 0.12);
-  let light = std.mix(0.62, 1, belly);
-  const pleats = std.smoothstep(-0.1, 0.35, std.sin(std.atan2(p.x, -p.y) * 17));
-  if (p.z > -0.6 && p.z < 2.9 && p.x < 1.35) light *= std.mix(1, 0.12 + 0.88 * pleats, belly);
+  let light = std.mix(0.36, 1, belly);
+  const pleats = std.smoothstep(-0.1, 0.35, std.sin(std.atan2(p.x, -p.y) * 11));
+  if (p.z > -0.6 && p.z < 2.9 && p.x < 1.35) light *= std.mix(1, 0.02 + 0.98 * pleats, belly);
   const eye = std.length(p - d.vec3f(1.12, 0.08, 1.72));
-  if (eye < 0.34) light = 0.02;
-  if (eye < 0.2) return d.vec3f(1, 1, 1);
+  if (eye < 0.4) light = 0;
+  if (eye < 0.24) return d.vec3f(1, 1, 1);
   return d.vec3f(light, 0, 0);
 };
 
@@ -198,22 +256,25 @@ const paintFace = (p: d.v3f) => {
   'use gpu';
   const s = d.vec3f(std.abs(p.x), p.y, p.z);
   const eye = p - d.vec3f(EYES.x * std.sign(p.x), EYES.yz);
+  const rim = std.length(
+    d.vec2f(std.length(s.xy - EYES.xy * d.vec2f(1.06, 1)) - RIMS, s.z - 1.86 + s.x * 0.12),
+  );
+  if (rim < 0.135 || (s.x < 0.15 && s.z > 1.82 && s.y > 0.3)) return d.vec3f(1, 1, 0.7);
   if (std.length(eye) < EYEBALL + 0.012) {
-    const look = std.normalize(d.vec3f(show.$.look * d.vec2f(0.62, 0.5), 1));
+    const look = std.normalize(d.vec3f(show.$.look * d.vec2f(0.7, 0.55), 1));
     const off = std.length(std.normalize(eye) - look);
     if (std.length(eye / EYEBALL - look - d.vec3f(-0.14, 0.16, 0)) < 0.13) return d.vec3f(1, 0, 1);
-    if (off < 0.24) return d.vec3f(0, 0, 0);
-    if (off < 0.52) return d.vec3f(1, 1, 0.75);
-    return d.vec3f(1, 0, 0.55);
+    if (off < 0.52) return d.vec3f(0, 0, 0);
+    return d.vec3f(1, 0, 1);
   }
-  if (std.length(eye) < EYEBALL + 0.12) return d.vec3f(0.55, 0, 0);
+  if (std.length(eye) < EYEBALL + 0.12) return d.vec3f(0.12, 0, 0);
   // Brows, the line between the lips, and hair
-  if (s.y > 0.76 && s.y < 1.08 && s.z > 1.25 && s.x > 0.22 && s.x < 1.15) return d.vec3f(0.03, 0, 0);
+  if (s.y > 1.02 && s.y < 1.32 && s.z > 1.1 && s.x > 0.22 && s.x < 1.25) return d.vec3f(0.03, 0, 0);
   if (std.abs(s.y + 1.265) < 0.035 && s.x < 0.6 && s.z > 1) return d.vec3f(0.02, 0, 0);
   if (s.y > 1.75 - s.x * 0.25 - std.max(0.4 - s.z, 0) * 0.8 && s.x < 1.9) {
     return d.vec3f(0.35 + 0.65 * std.smoothstep(-0.2, 0.6, std.sin(p.x * 7 + s.y * 2)), 0, 0);
   }
-  return d.vec3f(0.85, 0, 0);
+  return d.vec3f(0.4, 0, 0);
 };
 
 /** Towards the lamps that light the scenes: one key, high on the left, and a rim from behind. */
@@ -231,26 +292,26 @@ function posed(which: number, t: number, blink: { look: d.v2f }) {
     const near = -34 * (1 - Math.min(s / 0.4, 1)) ** 2 - 2 + Math.max(s - 0.52, 0) ** 2 * 60;
     const away = Math.max(s - 0.52, 0) ** 2;
     return {
-      at: [3.2 - s * 5.2 - away * 14, 0.9 - s * 1.2 + away * 13, near],
+      at: [2.6 - s * 4 - away * 9, 0.9 - s * 1.2 + away * 10, near],
       nose: [-0.52 - 0.25 * Math.sin(s * 3), 0.05 + away, 1],
       bank: 0.42 * Math.sin(s * 5 - 0.6),
-      scale: 1.12,
+      scale: 1.6,
     };
   }
   if (which === WHALE) {
     const gone = Math.max(t - 5.6, 0);
     return {
-      at: [0.5 - t * 0.12 - gone * gone * 0.42, -0.15 + Math.sin(t * 0.8) * 0.22, -1.6],
-      nose: [-1, 0.06 * Math.cos(t * 0.8), 0.5 + 0.12 * Math.sin(t * 0.6)],
-      bank: -0.16 + 0.1 * Math.sin(t * 0.7),
-      scale: 1.12,
+      at: [0.75 - t * 0.12 - gone * gone * 0.55, 0.3 + Math.sin(t * 0.7) * 0.12, -1.6],
+      nose: [-1, 0.06 * Math.cos(t * 0.8), 0.46 + 0.14 * Math.sin(t * 0.6)],
+      bank: -0.14 + 0.1 * Math.sin(t * 0.7),
+      scale: 1.55,
     };
   }
   return {
-    at: [0, 0.35, -0.9],
-    nose: [blink.look.x * 0.32, blink.look.y * 0.16, 1],
-    bank: 0.05 * Math.sin(t * 0.9),
-    scale: 1.02,
+    at: [0, -0.1, -0.9],
+    nose: [blink.look.x * 0.13, blink.look.y * 0.07, 1],
+    bank: 0.03 * Math.sin(t * 0.5),
+    scale: 1.22,
   };
 }
 
@@ -287,9 +348,8 @@ export function createShows(root: TgpuRoot, grid: () => Grid) {
   const createPipeline = (modules: TgpuReadonly<d.WgslArray<typeof Module>>) => {
     const march = tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })(({ uv }) => {
       'use gpu';
-      const size = show.$.grid;
-      const at = d.vec2u(uv * d.vec2f(size));
-      const which = modules.$[at.y * size.x + at.x].show;
+      const at = d.vec2u(uv * d.vec2f(show.$.grid));
+      const which = modules.$[at.y * show.$.grid.x + at.x].show;
       if (which === FLIGHTS) return d.vec4f();
 
       const ndc = (uv * 2 - 1) * d.vec2f(1, -1);
@@ -333,16 +393,14 @@ export function createShows(root: TgpuRoot, grid: () => Grid) {
       const key = std.saturate(std.dot(n, facing(std.normalize(KEY), which)) * 0.85 + 0.15);
       const rim = std.saturate(std.dot(n, facing(std.normalize(RIM), which)) + 0.1);
       const edge = std.pow(1 - std.saturate(std.dot(n, eye)), 3);
-      const lit = paint.x * (0.14 + key * 0.95) + rim * 0.35 * paint.x + edge * 0.25;
+      const lit = paint.x * (0.14 + key * 0.95) + rim * 0.3 * paint.x + edge * 0.5;
       return d.vec4f(std.saturate(std.max(lit, paint.z)), paint.y, 1, 1);
     });
-    return root
-      .with(show, uniform)
-      .createRenderPipeline({
-        vertex: common.fullScreenTriangle,
-        fragment: march,
-        targets: { format: 'rgba8unorm' },
-      });
+    return root.with(show, uniform).createRenderPipeline({
+      vertex: common.fullScreenTriangle,
+      fragment: march,
+      targets: { format: 'rgba8unorm' },
+    });
   };
 
   return {
@@ -369,7 +427,7 @@ export function createShows(root: TgpuRoot, grid: () => Grid) {
         vec3.normalize(vec3.cross([Math.sin(bank), Math.cos(bank), 0], pose.nose), pose.right);
         vec3.cross(pose.nose, pose.right, pose.up);
       }
-      const nap = (frame.time * 0.31) % 1;
+      const nap = (frame.time * 0.23) % 1;
       uniform.write({
         grid: d.vec2u(columns, rows),
         half: d.vec2f(high * aspect, high),

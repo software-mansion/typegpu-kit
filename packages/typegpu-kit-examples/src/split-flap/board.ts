@@ -61,6 +61,9 @@ const Board = d.struct({
 const Regions = d.arrayOf(d.vec4f, REGIONS.x);
 const Shape = d.struct({ ink: Regions, dense: d.f32 });
 
+/** A wave that has not started. */
+const still = () => ({ origin: d.vec2f(), front: -1, before: -1, show: 0, age: 0 });
+
 /** The board a view fits: about as many modules whatever its shape. */
 export function gridFor({ width, height }: SizeSource, modules: number): Grid {
   const aspect = Math.min(Math.max((width / height) * 1.26, 0.52), 2.02);
@@ -191,7 +194,7 @@ export function createBoard(
       const ink = reel.inkOf(flap);
       const tinted = std.select(d.f32(0), d.f32(1.2), ink !== 0 && ink !== wanted);
       // Standing still is free, so a module turns only for a picture worth the clatter
-      const turning = std.select(d.f32(0), 0.03 + 0.0035 * d.f32(ahead), ahead > 0);
+      const turning = std.select(d.f32(0), 0.045 + 0.0045 * d.f32(ahead), ahead > 0);
       const cost = off + tinted * most + turning;
       if (cost < least) {
         least = cost;
@@ -271,7 +274,7 @@ export function createBoard(
     const left = (m.goal + FLAPS - m.flap) % FLAPS;
     if (left > 0 || m.stir >= 1 || m.fall > 0) {
       if (m.fall === 0) m.fall = std.saturate(m.lift / Math.PI);
-      const hurry = 1 + 0.9 * std.saturate((d.f32(left) - 6) / 24);
+      const hurry = 1 + 0.9 * std.saturate((d.f32(left) - 3) / 14);
       m.fall += dt * board.$.pace * hurry * (0.85 + 0.3 * quirk);
       if (m.fall >= 1) {
         const falls = std.floor(m.fall);
@@ -299,7 +302,6 @@ export function createBoard(
   const seen = bindings.share(root, [scene]);
   const turnPipeline = root.pipe(seen.inject()).createComputePipeline({ compute: turn });
 
-  const still = () => ({ origin: d.vec2f(), front: -1, before: -1, show: 0, age: 0 });
   const waves = Array.from({ length: WAVES }, still);
   let next = 0;
   let grid: Grid = { columns: 1, rows: 1 };

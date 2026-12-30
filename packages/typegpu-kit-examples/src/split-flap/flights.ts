@@ -21,32 +21,86 @@ export interface Flight {
 const DEPARTURES: readonly Flight[] = [
   { time: '05:55', number: 'ZZ 001', to: 'BACK TO BED', gate: 'A1', status: 'DELAYED 5 MINUTES' },
   { time: '06:10', number: 'NO 404', to: 'NOWHERE', gate: '--', status: 'NOT FOUND' },
-  { time: '06:15', number: 'UP 012', to: 'ANYWHERE BUT HERE', gate: 'B7', status: 'BOARDING NOW', called: true, show: PLANE },
+  {
+    time: '06:15',
+    number: 'UP 012',
+    to: 'ANYWHERE BUT HERE',
+    gate: 'B7',
+    status: 'BOARDING NOW',
+    called: true,
+    show: PLANE,
+  },
   { time: '06:40', number: 'LT 007', to: 'LAST TUESDAY', gate: 'C3', status: 'ALREADY LEFT' },
-  { time: '07:05', number: 'BL 052', to: 'INSIDE A WHALE', gate: '20', status: 'GATE OPEN', called: true, show: WHALE },
+  {
+    time: '07:05',
+    number: 'BL 052',
+    to: 'INSIDE A WHALE',
+    gate: '20',
+    status: 'GATE OPEN',
+    called: true,
+    show: WHALE,
+  },
   { time: '07:20', number: 'MD 075', to: 'MILDLY PARIS', gate: 'D4', status: 'CLOSE ENOUGH' },
   { time: '07:35', number: 'EX 001', to: 'YOUR EX', gate: 'E9', status: 'DO NOT BOARD' },
-  { time: '08:00', number: 'WH 010', to: 'WHO IS LOOKING', gate: '??', status: 'LAST CALL', called: true, show: FACE },
+  {
+    time: '08:00',
+    number: 'WH 010',
+    to: 'WHO IS LOOKING',
+    gate: '??',
+    status: 'LAST CALL',
+    called: true,
+    show: FACE,
+  },
   { time: '08:25', number: 'MO 039', to: 'THE MOON, ONE WAY', gate: 'M1', status: 'BRING A COAT' },
   { time: '08:40', number: 'AT 009', to: 'ATLANTIS', gate: 'H2', status: 'LANDED, SANK' },
-  { time: '09:15', number: 'SO 050', to: 'SOUTH OF NORTH', gate: 'F6', status: 'ON ITS WAY, SORT OF' },
-  { time: '09:30', number: 'GR 018', to: 'YOUR CHILDHOOD', gate: 'K1', status: 'NO RETURN FLIGHTS' },
-  { time: '10:05', number: 'CL 003', to: 'A SMALL CLOUD', gate: 'G8', status: 'STANDING ROOM ONLY' },
+  {
+    time: '09:15',
+    number: 'SO 050',
+    to: 'SOUTH OF NORTH',
+    gate: 'F6',
+    status: 'ON ITS WAY, SORT OF',
+  },
+  {
+    time: '09:30',
+    number: 'GR 018',
+    to: 'YOUR CHILDHOOD',
+    gate: 'K1',
+    status: 'NO RETURN FLIGHTS',
+  },
+  {
+    time: '10:05',
+    number: 'CL 003',
+    to: 'A SMALL CLOUD',
+    gate: 'G8',
+    status: 'STANDING ROOM ONLY',
+  },
   { time: '10:20', number: 'MN 100', to: 'MONDAY', gate: 'A1', status: 'CANCELLED, HOORAY' },
   { time: '11:45', number: 'XX 999', to: 'THE OTHER GATE', gate: 'Z9', status: 'RUN' },
   { time: '12:00', number: 'LU 012', to: 'LUNCH', gate: 'B2', status: 'ON TIME' },
-  { time: '12:30', number: 'QU 001', to: 'THE FRONT OF THE QUEUE', gate: 'J5', status: 'BEHIND YOU' },
+  {
+    time: '12:30',
+    number: 'QU 001',
+    to: 'THE FRONT OF THE QUEUE',
+    gate: 'J5',
+    status: 'BEHIND YOU',
+  },
   { time: '13:13', number: 'BM 013', to: 'BERMUDA, PROBABLY', gate: '??', status: 'WHERE IS IT' },
-  { time: '14:00', number: 'EA 360', to: 'HERE, THE LONG WAY', gate: 'A2', status: 'BACK BY SUPPER' },
+  {
+    time: '14:00',
+    number: 'EA 360',
+    to: 'HERE, THE LONG WAY',
+    gate: 'A2',
+    status: 'BACK BY SUPPER',
+  },
   { time: '15:10', number: 'VO 451', to: 'A NICE VOLCANO', gate: 'L7', status: 'SMOKING AREA' },
 ];
 
 /** Columns of the wide board: where each field starts. */
-const WIDE = { time: 4, number: 12, to: 21, gate: 46, status: 52 };
+const WIDE = { time: 6, number: 16, to: 28, gate: 56, status: 65 };
 /** The narrow board gives a flight two lines, with the status under its destination. */
 const NARROW = { time: 2, to: 9, gate: 34 };
 /** Columns the wide layout needs. */
-const ENOUGH = 76;
+const ENOUGH = 88;
 /** The row of the column names, and of the first flight. */
 const NAMES = 1;
 const FIRST = 4;

@@ -47,6 +47,19 @@ const FACES = 0;
 const FALLING = 1;
 const EDGE = 2;
 
+/** A surface under the lamps and the windows, with a glint of the lamps as strong as `sheen`. */
+const lit = (surface: d.v3f, normal: d.v3f, eye: d.v3f, sheen: number) => {
+  'use gpu';
+  const lamp = std.normalize(LAMP);
+  const pane = std.normalize(WINDOW);
+  const diffuse =
+    LAMP_LIGHT * std.saturate(std.dot(normal, lamp)) +
+    WINDOW_LIGHT * std.saturate(std.dot(normal, pane)) +
+    0.1;
+  const glint = std.pow(std.saturate(std.dot(normal, std.normalize(lamp + eye))), 26);
+  return surface * diffuse + LAMP_LIGHT * glint * sheen;
+};
+
 /** The board's modules as geometry: a face with two cards, and the card that falls over them. */
 export function createFlaps(
   reel: Reel,
@@ -70,7 +83,7 @@ export function createFlaps(
     return m.lift;
   };
 
-  const at = (vertexIndex: number, index: number) => {
+  const cornerAt = (vertexIndex: number, index: number) => {
     'use gpu';
     const size = look.$.size;
     const part = std.intdiv(vertexIndex, FACE);
@@ -128,25 +141,13 @@ export function createFlaps(
     return std.mix(CARDBOARD * worn, tone * (0.88 + 0.12 * worn), ink);
   };
 
-  const lit = (surface: d.v3f, normal: d.v3f, eye: d.v3f, sheen: number) => {
-    'use gpu';
-    const lamp = std.normalize(LAMP);
-    const pane = std.normalize(WINDOW);
-    const diffuse =
-      LAMP_LIGHT * std.saturate(std.dot(normal, lamp)) +
-      WINDOW_LIGHT * std.saturate(std.dot(normal, pane)) +
-      0.1;
-    const glint = std.pow(std.saturate(std.dot(normal, std.normalize(lamp + eye))), 26);
-    return surface * diffuse + LAMP_LIGHT * glint * sheen;
-  };
-
   return passes.drawing({
     label: 'flaps',
     draw: (pass) => {
       pass.draw(VERTICES, count());
     },
     Vertex: Corner,
-    at,
+    at: cornerAt,
     interpolate: { angle: 'flat', above: 'flat', normal: 'flat' },
     pixelOf: (v) => {
       'use gpu';
@@ -177,7 +178,10 @@ export function createFlaps(
         }
         // Air under the card: the faster it moves the more it catches the lamps
         const air = std.sin(v.angle);
-        return d.vec4f(lit(surface, normal, eye, 0.05 + look.$.flash * air * (0.2 + 0.35 * fine)), 1);
+        return d.vec4f(
+          lit(surface, normal, eye, 0.05 + look.$.flash * air * (0.2 + 0.35 * fine)),
+          1,
+        );
       }
 
       // The module's face: the frame, and the two cards at rest in it
@@ -192,7 +196,11 @@ export function createFlaps(
       let surface = printedAt(flap, at, pixel, std.select(d.f32(1), d.f32(0), upper));
 
       // Lamps from above: the hinge shades the lower card, the frame the upper
-      const under = std.select(std.saturate(0.62 - at.y * 1.6), std.saturate(1.12 - at.y * 0.7), upper);
+      const under = std.select(
+        std.saturate(0.62 - at.y * 1.6),
+        std.saturate(1.12 - at.y * 0.7),
+        upper,
+      );
       let light = std.mix(d.f32(0.86), under, 0.35 + 0.65 * fine);
       // The falling card's shadow, in this module and from the one above
       const slope = LAMP.y / LAMP.z;
@@ -202,9 +210,14 @@ export function createFlaps(
       let shade = d.f32(0);
       if (v.angle > 0.03 && v.angle < 3.1) {
         shade = std.smoothstep(tip - soft, tip + soft, at.y) * std.step(at.y, 0);
-        if (upper) shade = std.smoothstep(0, 0.35, at.y + 0.12 - v.angle * 0.2) * std.step(v.angle, 1.2) * 0.4;
+        if (upper)
+          shade =
+            std.smoothstep(0, 0.35, at.y + 0.12 - v.angle * 0.2) * std.step(v.angle, 1.2) * 0.4;
       }
-      shade = std.max(shade, std.smoothstep(tipAbove - 0.05, tipAbove + 0.05, at.y) * std.step(tipAbove, 0.5));
+      shade = std.max(
+        shade,
+        std.smoothstep(tipAbove - 0.05, tipAbove + 0.05, at.y) * std.step(tipAbove, 0.5),
+      );
       light *= 1 - 0.78 * shade;
 
       const normal = std.normalize(d.vec3f(wobble.x, wobble.y + 0.02, 1));

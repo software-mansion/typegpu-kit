@@ -1,6 +1,5 @@
-import type { FontData } from '@typegpu/kit';
+import type { Font, FontData } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
-import type { Font } from '@typegpu/kit';
 
 /** A module's pitch along the board: its height is the world unit. */
 export const PITCH = d.vec2f(0.66, 1);
@@ -21,13 +20,7 @@ export const AMBER = 2;
  * reel, so that a few flaps ahead of any character there is a blank, a light, a slanted and a
  * dense one, and a picture settles without turning the reel round.
  */
-const CREAMS = [
-  '      ',
-  `.,'-:"_`,
-  '/\\()<>LJ7TVYFP',
-  'I1COXZS235UA469KDE0?',
-  'GQRHNB8MW#&%+=*',
-];
+const CREAMS = ['      ', `.,'-:"_`, '/\\()<>LJ7TVYFP', 'I1COXZS235UA469KDE0?', 'GQRHNB8MW#&%+=*'];
 /** The amber flaps follow one another, so that a cream picture seldom turns through them. */
 const AMBERS = 'ABCDEGILMNOPRSTW./8-#\\';
 
@@ -44,7 +37,8 @@ function interleaved(): readonly Print[] {
       ink: CREAM,
       at: (k + (g + 0.5) / CREAMS.length) / characters.length,
     })),
-  ).toSorted((a, b) => a.at - b.at);
+  );
+  creams.sort((a, b) => a.at - b.at);
   return [...creams, ...[...AMBERS].map((character) => ({ character, ink: AMBER }))];
 }
 
@@ -108,7 +102,11 @@ export function createReel(root: TgpuRoot, font: Font) {
     'use gpu';
     const print = prints.$[flap];
     const across = (at - print.box.xy) / (print.box.zw - print.box.xy);
-    if (print.ink === 0 || std.any(std.lt(across, d.vec2f(0))) || std.any(std.gt(across, d.vec2f(1)))) {
+    if (
+      print.ink === 0 ||
+      std.any(std.lt(across, d.vec2f(0))) ||
+      std.any(std.gt(across, d.vec2f(1)))
+    ) {
       return d.f32(-1);
     }
     const uv = std.mix(print.uv.xw, print.uv.zy, across);

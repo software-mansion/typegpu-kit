@@ -17,7 +17,7 @@ const PROGRAMME = [
 /** Seconds without a touch until the programme goes on. */
 const PATIENCE = 6;
 /** World units across the opening shot, close enough to read. */
-const CLOSE = 27;
+const CLOSE = 31;
 
 interface Parts {
   readonly board: SplitFlaps;
@@ -107,16 +107,17 @@ export function createDirector({ board, shows, view, surface, sound }: Parts) {
       const aspect = surface.width / surface.height;
       const tan = Math.tan(view.goal.fov / 2) * 2;
       const [x, y] = spot(WHALE);
-      const far = Math.max((wide * 1.09) / (tan * aspect), (rows + DROP + SIGN.height + 6.6) / tan);
-      const near = Math.min(CLOSE, wide * 1.02) / (tan * aspect);
+      const far = Math.max((wide * 1.09) / (tan * aspect), (rows + DROP + SIGN.height + 7.4) / tan);
+      const close = Math.min(CLOSE, wide * 1.02);
+      const near = close / (tan * aspect);
       const pulled = back * back * (3 - 2 * back);
       parallax.x += ((pointer.over ? pointer.x - 0.5 : 0) - parallax.x) * Math.min(dt * 3, 1);
       parallax.y += ((pointer.over ? pointer.y - 0.5 : 0) - parallax.y) * Math.min(dt * 3, 1);
       const { goal } = view;
       const mix = (a: number, b: number) => a + (b - a) * pulled;
       goal.distance = Math.exp(mix(Math.log(near), Math.log(far))) * zoomed;
-      goal.target[0] = mix(x + 6.5, 0);
-      goal.target[1] = mix(y - 0.5, (SIGN.up + SIGN.height / 2 - DROP) / 2 - 1.2);
+      goal.target[0] = mix(close < CLOSE ? 0 : x + 9.5, 0);
+      goal.target[1] = mix(y - 0.5, (SIGN.up + SIGN.height / 2 - DROP) / 2 - 1.8);
       goal.yaw = mix(-0.3, 0.05 * Math.sin(time * 0.21)) + parallax.x * 0.16;
       goal.pitch = mix(-0.1, -0.075) + parallax.y * 0.08;
     },
@@ -136,7 +137,10 @@ export function createDirector({ board, shows, view, surface, sound }: Parts) {
       }
 
       const wanted = showing === FLIGHTS && idle && since > 0.6 ? 0 : 1;
-      back = Math.min(Math.max(back + (dt * (wanted === 1 ? 1 : -1)) / (wanted === 1 ? 1.5 : 2.4), 0), 1);
+      back = Math.min(
+        Math.max(back + (dt * (wanted === 1 ? 1 : -1)) / (wanted === 1 ? 1.5 : 2.4), 0),
+        1,
+      );
       if (idle) zoomed += (1 - zoomed) * Math.min(dt * 1.5, 1);
       this.frameUp(dt);
 
@@ -145,8 +149,11 @@ export function createDirector({ board, shows, view, surface, sound }: Parts) {
       board.breath.strength = pointer.over ? pointer.speed * draught : 0;
 
       // The face looks at the pointer, or searches the timetable for its gate
-      const searching = Math.floor(time * 0.7);
-      const wander = [Math.sin(searching * 2.4) * 0.9, Math.sin(searching * 1.7 + 1) * 0.6];
+      const searching = Math.floor(time * 0.42);
+      const wander = [
+        Math.sin(searching * 2.4) > 0 ? 0.85 : -0.85,
+        Math.sin(searching * 1.7 + 1) * 0.5,
+      ];
       const [gx, gy] = pointer.over
         ? [pointer.at[0] / 14, pointer.at[1] / 12]
         : (wander as [number, number]);
