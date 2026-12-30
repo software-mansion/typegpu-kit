@@ -7,6 +7,7 @@ modules: [kit/text, kit/fontBaker]
 import Hidden from '../../../components/album/Hidden.astro';
 import Module from '../../../components/site/Module.astro';
 import Rules from '../../../components/site/Rules.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import Text from '../../../components/viz/Text.astro';
 import { TabItem, Tabs } from '@astrojs/starlight/components';
 
@@ -216,6 +217,17 @@ const { data } = text.read(json, atlas);
 const panel = text.typesetter(32).set(text.metrics(data), 'Game over', { em: 24 });
 const [width, height] = [panel.width, panel.height]; // in points, as em is
 ```
+
+The layout's `pens` and `glyphs` say where each letter goes, so a kernel can move them one by one. The [talking type](/examples/talking-type/) example writes a chat's answer this way, then lets its letters go.
+
+<Hidden card="talking-type">
+  <ExampleFigure
+    example="talking-type"
+    controls={['shape', 'words', 'pace']}
+    says="A chat whose answer lets go of its lines. The letters fly off, gather into a jellyfish that swims round the page, and land back on their pens as text. Shape and words weigh how well each letter fits its place on the body against staying beside the letters of its word."
+    caption="Lower *words* and the sentence dissolves into shading. Raise it and you can read the jellyfish."
+  />
+</Hidden>
 
 ## Placing text
 
