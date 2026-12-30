@@ -7,7 +7,8 @@ import { d } from 'typegpu';
 import { BOXERS, CARDS, COLOUR, PAST } from './designs.ts';
 import { LONGEST } from './cloth.ts';
 import type { Desk } from './desk.ts';
-import { HISTORY, tuckTime } from './rope.ts';
+import { HISTORY } from './pull.ts';
+import { tuckTime } from './rope.ts';
 import { SPAN, STUB } from './silk.ts';
 import { createTrick, ease, LIFT, type Point } from './trick.ts';
 

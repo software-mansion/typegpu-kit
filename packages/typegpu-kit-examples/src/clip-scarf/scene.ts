@@ -27,7 +27,8 @@ import { createPrints } from './designs.ts';
 import { createDesk } from './desk.ts';
 import { createFabric } from './fabric.ts';
 import { createPage } from './page.ts';
-import { createRope, State } from './rope.ts';
+import { State } from './pull.ts';
+import { createRope } from './rope.ts';
 
 const HDR = 'rgba16float';
 const FOV = 0.27;

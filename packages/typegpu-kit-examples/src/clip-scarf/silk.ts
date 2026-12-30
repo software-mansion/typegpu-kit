@@ -1,6 +1,6 @@
 // The silk's dimensions and what the simulation, the drawings and the page share about it
 
-import { d, std } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
 
 /** Nodes along a side of a handkerchief. Odd, so 3 × 3 patches cover it. */
 export const SIDE = 41;
@@ -66,6 +66,13 @@ export const Hank = d.struct({
 });
 export const Hanks = d.arrayOf(Hank, HANKS);
 export const Points = d.arrayOf(d.vec4f, NODES);
+
+/** A kernel that runs once per node or patch. */
+export const WORKGROUP = 64;
+export const kernel = tgpu.computeFn({
+  workgroupSize: [WORKGROUP],
+  in: { gid: d.builtin.globalInvocationId },
+});
 
 /** Where node `node` lies on its square: columns and rows. */
 export const cellOf = (node: number) => {
