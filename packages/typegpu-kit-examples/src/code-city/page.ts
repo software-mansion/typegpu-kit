@@ -222,7 +222,8 @@ export function createPage(
     if (ray.direction.y < 0 && edge < blur) {
       const far = t / 200;
       let page = pageAt(p, blur);
-      if ((shown & SHOWS.shadow) !== 0) page *= std.mix(d.vec3f(0.42, 0.45, 0.55), d.vec3f(1), 0.1);
+      if ((shown & SHOWS.shadow) !== 0)
+        page *= std.mix(d.vec3f(0.47, 0.5, 0.6), d.vec3f(0.74, 0.76, 0.8), look.paper);
       const air = std.mix(look.zenith, look.horizon, 0.3) * 0.22;
       const haze = (1 - std.exp(-far * 1.5)) * 0.6 * w.city * (1 - look.paper);
       page = std.mix(page, air, haze);
@@ -231,10 +232,11 @@ export function createPage(
       out = std.mix(out, page, within(edge, blur));
     }
     if ((shown & SHOWS.solid) !== 0 && w.rise > 0.001) {
+      const tone = std.saturate(seen.w);
       const body = std.mix(
         look.sheet * std.mix(0.45, 0.97, look.paper),
         seen.rgb,
-        m.wash * (0.015 + 0.075 * std.saturate(seen.w)) * (1 + look.paper * 2),
+        m.wash * (0.012 + 0.09 * tone * tone) * (1 + look.paper * 2),
       );
       out = std.mix(out, body, std.saturate(w.rise * 8));
     }

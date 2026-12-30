@@ -138,14 +138,15 @@ export function createBeasts(
         color = std.mix(color, d.vec3f(1), shine * 0.7);
         tone = std.max(tone, shine);
       } else if (v.skin === SKIN.body) {
-        color = std.mix(p.inks[INK.plain]!, p.glow, 0.5);
-        tone = 0.05 + 0.9 * rim + 0.25 * lit;
+        color = std.mix(p.inks[INK.plain]!, p.glow, 0.5 * (1 - p.paper));
+        // Black on a dark page is no ink at all, and on a light one all of it
+        tone = std.mix(0.05 + 0.9 * rim + 0.25 * lit, 0.95 - 0.5 * rim, p.paper);
       } else if (v.skin === SKIN.eye) {
         color = std.mix(p.inks[INK.plain], d.vec3f(1), 0.5);
-        tone = 1;
+        tone = std.mix(1, 0.04, p.paper);
       } else if (v.skin === SKIN.pupil) {
-        color = d.vec3f(0);
-        tone = 0;
+        color = p.inks[INK.plain]! * p.paper;
+        tone = p.paper;
       } else if (v.skin === SKIN.crumb) {
         color = d.vec3f(p.inks[INK.alarm]);
         tone = 0.9;

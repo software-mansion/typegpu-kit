@@ -223,7 +223,11 @@ export async function createScene(
       sound: {},
     },
     write(key) {
-      if (key === undefined || key === 'theme') palette.write(paletteOf(values.theme));
+      if (key !== undefined && key !== 'theme') return;
+      const colours = paletteOf(values.theme);
+      palette.write(colours);
+      // A light page is all brighter than the glow's threshold
+      final.settings.patch({ glowIntensity: GLOW * (1 - colours.paper) });
     },
   };
 
