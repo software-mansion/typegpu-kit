@@ -1,0 +1,207 @@
+import { RADIUS } from './air.ts';
+
+// The way in, on the CPU and in double precision: from a long lens fifty thousand kilometres off,
+// where the planet is a spinner, to a phone's screen five centimetres away, where the next one is
+
+type Key = readonly [at: number, value: number];
+export type Vector = readonly [x: number, y: number, z: number];
+
+/** Seconds from one spinner to the next. */
+export const TURN = 12.4;
+
+/** Latitude of the bench below the ring's top. */
+const BENCH = 0.27;
+
+/** Metres the bench stands above the sea. */
+export const BASE = 1.5;
+/** The phone's screen in metres from the foot of the bench: its middle, size, and where it faces. */
+export const PHONE = {
+  middle: [0.17, 1.04, -0.42] as Vector,
+  width: 0.082,
+  height: 0.172,
+  pitch: 0.62,
+  yaw: 0.2,
+};
+
+/** Half the ring's size against the picture's half height, at the start. */
+export const RING = 0.2;
+
+/** Radians a second the sun runs around the spinner. */
+const PACE = (Math.PI * 2) / 1.25;
+/** When the days begin to lengthen, how fast they do, and how the last one creeps, in seconds. */
+const SLOWS = 0.5;
+const SLOWING = 1.05;
+const CREEP = 0.035;
+/** Where the sun stands when the way in ends, in radians before noon. */
+const ARRIVES = -0.12;
+
+/** Folds any time into one way in. */
+export const wrap = (t: number) => ((t % TURN) + TURN) % TURN;
+
+/** A monotone cubic through keys, flat beyond the first and last. */
+const through = (keys: readonly Key[]) => {
+  const slope = keys.slice(1).map(([t, v], i) => (v - keys[i]![1]) / (t - keys[i]![0]));
+  const tangent = keys.map((_, i) => {
+    const before = slope[i - 1] ?? slope[i]!;
+    const after = slope[i] ?? before;
+    return before * after <= 0 ? 0 : (2 * before * after) / (before + after);
+  });
+  return (t: number) => {
+    const last = keys.length - 1;
+    if (t <= keys[0]![0]) return keys[0]![1];
+    if (t >= keys[last]![0]) return keys[last]![1];
+    const i = keys.findIndex(([at]) => at > t) - 1;
+    const [from, a] = keys[i]!;
+    const [to, b] = keys[i + 1]!;
+    const h = to - from;
+    const s = (t - from) / h;
+    const s2 = s * s;
+    const s3 = s2 * s;
+    return (
+      a * (2 * s3 - 3 * s2 + 1) +
+      tangent[i]! * h * (s3 - 2 * s2 + s) +
+      b * (3 * s2 - 2 * s3) +
+      tangent[i + 1]! * h * (s3 - s2)
+    );
+  };
+};
+
+/** How much of the way out to the planet's axis the eye still stands. */
+const axis = through([[0, 1], [0.9, 1], [1.6, 0.93], [2.6, 0.4], [3.8, 0.04], [4.8, 0]]);
+/** Full angle of the lens over its short side. */
+const lens = through([[0, Math.log(0.1)], [0.6, Math.log(0.105)], [3.6, Math.log(0.8)], [5, Math.log(0.86)]]);
+/** Where the eye stands around the phone. */
+const pitch = through([
+  [0, BENCH], [3.8, BENCH], [5.4, 0.22], [6.8, 0.23], [8, 0.17], [9, 0.12], [10, 0.13], [10.9, 0.3],
+  [11.8, PHONE.pitch],
+]);
+const yaw = through([[7, 0], [9, 0.1], [10.2, 0.34], [11, 0.32], [11.9, PHONE.yaw]]);
+/** How far above the phone the eye looks. */
+const above = through([[3, 0], [4.4, 0.05], [7, 0.02], [8.4, 0.1], [9.6, 0.08], [11.2, 0]]);
+/** Stops of exposure. */
+const stops = through([
+  [0, 7.4], [0.5, 7.2], [1.5, 4.6], [2.6, 3.4], [4.5, 3.2], [7, 3.6], [9, 3.9], [12, 3.9],
+]);
+/** How far the sun stands from the ring's axis: a wide angle darkens the spinner's tail. */
+const tilt = through([[0, 0.4], [0.8, 0.38], [2.6, 0.32], [6, 0.31], [9, 0.294]]);
+/** Brightness of the sun's own disc, and how much of its light blooms in the lens. */
+const glare = through([[2.2, 0], [3.2, 1.5], [5, 2.5], [7, 16], [9, 40]]);
+const glow = through([[0.35, 0], [1.6, 0.1], [11.2, 0.1], [12, 0]]);
+/** Night's own light: airglow, stars and cities. */
+const track = through([[0, 0.00032], [0.6, 0.00028], [1.8, 0.0008], [4, 0.0005], [6, 0.0001], [7, 0]]);
+const stars = through([[0.4, 0], [1.8, 0.2], [5, 0.3], [8, 0.05]]);
+const cities = through([[0.3, 0], [1.5, 0.35], [3, 0.6], [6, 0.4], [8, 0.1]]);
+/** The page's grey behind the spinner. */
+const page = through([[0, 0.0065], [0.5, 0.005], [1.6, 0]]);
+
+const facing = (up: number, round: number): Vector => [
+  Math.cos(up) * Math.sin(round),
+  Math.sin(up),
+  Math.cos(up) * Math.cos(round),
+];
+const cross = (a: Vector, b: Vector): Vector => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+const scaled = (a: Vector, by: number): Vector => [a[0] * by, a[1] * by, a[2] * by];
+const unit = (a: Vector) => scaled(a, 1 / Math.hypot(...a));
+
+/** The way the phone's screen faces. */
+export const PHONE_FACES = facing(PHONE.pitch, PHONE.yaw);
+
+/** The sun's angle around the ring from its top, clockwise, `t` seconds from a spinner's start. */
+export const turnAt = (t: number) => {
+  // Integrated from the end, so that every way in ends at the same hour
+  const slow = Math.exp(-Math.max(t - SLOWS, 0) / SLOWING);
+  const spent = SLOWING * slow - SLOWING * Math.exp(-(TURN - SLOWS) / SLOWING);
+  return ARRIVES - PACE * (spent + Math.max(SLOWS - t, 0)) - CREEP * (TURN - t);
+};
+
+/** The unit vector to the sun at an angle around the ring, `from` radians off its axis. */
+export const sunAt = (turned: number, from: number): Vector => {
+  const u = Math.sin(from) * Math.cos(turned);
+  const a = -Math.cos(from);
+  return [
+    Math.sin(from) * Math.sin(turned),
+    a * Math.sin(BENCH) + u * Math.cos(BENCH),
+    a * Math.cos(BENCH) - u * Math.sin(BENCH),
+  ];
+};
+
+/** Makes the way in for a picture `aspect` times as wide as high. */
+export function chart(aspect: number) {
+  /** The lens over the picture's half height: a narrow picture sees more up and down. */
+  const spread = (t: number) => Math.tan(Math.exp(lens(t)) / 2) * Math.max(1, aspect ** -0.55);
+  /** Kilometres from the phone where its screen just covers the picture. */
+  const end = Math.min(PHONE.width / aspect, PHONE.height) / (2 * spread(TURN) * 1000) / 1.02;
+  const size = (km: number) => RADIUS / km;
+  const reach = through(
+    (
+      [
+        [0, RING * spread(0)],
+        [0.6, RING * 1.09 * spread(0.6)],
+        [1.6, 0.44 * spread(1.6)],
+        [2.6, 0.95 * spread(2.6)],
+        [3.8, 2.5 * spread(3.8)],
+        [5.4, size(130)],
+        [6.8, size(17)],
+        [8, size(1.5)],
+        [9, size(0.09)],
+        [10, size(0.0052)],
+        [11, size(0.00125)],
+        [11.8, size(end * 2.1)],
+        [TURN - 0.35, size(end * 1.05)],
+        [TURN, size(end)],
+      ] satisfies Key[]
+    ).map(([t, v]) => [t, Math.log(v)] as const),
+  );
+
+  const poseAt = (t: number) => {
+    const km = RADIUS / Math.exp(reach(t));
+    const from = facing(pitch(t), yaw(t));
+    const out = axis(t);
+    const position: Vector = [
+      from[0] * km + PHONE.middle[0] / 1000,
+      from[1] * km + (BASE + PHONE.middle[1]) / 1000 - RADIUS * out,
+      from[2] * km + PHONE.middle[2] / 1000,
+    ];
+    const forward = scaled(facing(pitch(t) - above(t), yaw(t)), -1);
+    const right = unit(cross(forward, [0, 1, 0]));
+    const up = cross(right, forward);
+    const half = spread(t);
+    return {
+      position,
+      forward,
+      right: scaled(right, half * aspect),
+      up: scaled(up, half),
+      half,
+      /** Kilometres from the phone. */
+      km,
+      /** The ring's radius against the picture's half height. */
+      ring: Math.exp(reach(t)) / half,
+      exposure: 2 ** stops(t),
+      airglow: track(t),
+      stars: stars(t),
+      cities: cities(t),
+      page: page(t),
+      tilt: tilt(t),
+      glare: glare(t),
+      glow: glow(t),
+      /** The planet's middle against the picture's half height. */
+      middle: ((): number => {
+        const c: Vector = [-position[0], -RADIUS - position[1], -position[2]];
+        const dot = (a: Vector) => a[0] * c[0] + a[1] * c[1] + a[2] * c[2];
+        return dot(up) / Math.max(dot(forward), 1e-9) / half;
+      })(),
+    };
+  };
+
+  return {
+    poseAt,
+    /** Metres of the phone's screen that the next page fills. */
+    span: [2000 * end * spread(TURN) * aspect, 2000 * end * spread(TURN)] as const,
+  };
+}
+
+export type Pose = ReturnType<ReturnType<typeof chart>['poseAt']>;

@@ -51,6 +51,7 @@ import solarSystem from './solar-system/meta.json';
 import sphSculpt from './sph-sculpt/meta.json';
 import { ui as sphSculptUi } from './sph-sculpt/ui.ts';
 import spider from './spider/meta.json';
+import spinnerWorld from './spinner-world/meta.json';
 import stampede from './stampede/meta.json';
 import starMap from './star-map/meta.json';
 import surveyModel from './survey-model/meta.json';
@@ -239,6 +240,9 @@ const list: Example[] = [
   }),
   example('sph-sculpt', sphSculpt, () => import('./sph-sculpt/scene.ts'), {
     ui: sphSculptUi,
+  }),
+  example('spinner-world', spinnerWorld, () => import('./spinner-world/scene.ts'), {
+    assets: () => import('./spinner-world/assets.ts'),
   }),
   example('spider', spider, () => import('./spider/scene.ts')),
   example('stampede', stampede, () => import('./stampede/scene.ts'), {

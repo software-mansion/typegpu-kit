@@ -1,0 +1,189 @@
+import {
+  bloom,
+  finish,
+  mipmaps,
+  passes,
+  targets,
+  text,
+  tone,
+  type Baked,
+  type Frame,
+  type Scope,
+  type Surface,
+} from '@typegpu/kit';
+import { d, std } from 'typegpu';
+import type { Pointing } from '../contract.ts';
+import type { Settings } from '../settings.ts';
+import { createAir } from './air.ts';
+import { chart, RING, sunAt, TURN, turnAt, wrap, type Pose } from './journey.ts';
+import { createNoise } from './land.ts';
+import { createPlace, Shown } from './place.ts';
+import { createPlanet, Eye } from './planet.ts';
+import { createSpin } from './spin.ts';
+import { createWords, Page } from './words.ts';
+
+const HDR = 'rgba16float';
+/** Kilometres from the bench within which it is drawn, and the phone's next page with it. */
+const PLACE_NEAR = 4;
+const PAGE_NEAR = 0.03;
+/** Saturation and contrast after the tone curve. */
+const LOOK = { saturation: 1.5, contrast: 1.2 };
+
+export interface SceneOptions {
+  /** The words' font. */
+  readonly font: Baked;
+}
+
+const grade = (color: d.v3f) => {
+  'use gpu';
+  const grey = tone.luminance(color);
+  const rich = std.max(std.mix(d.vec3f(grey), color, LOOK.saturation), d.vec3f());
+  return std.pow(rich, d.vec3f(LOOK.contrast));
+};
+
+/**
+ * A loading spinner that is a planet's lit air. The eye falls in from a long lens to a phone on a
+ * bench, whose screen shows the next spinner, drawn as this one was: the loop has no seam.
+ */
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
+  const screen = targets.create(root, surface, {
+    hdr: { format: HDR, sampled: true },
+    page: { format: HDR, sampled: true, storage: true, mips: 7 },
+  });
+  const values = { speed: 1, air: 1.7, haze: 1, clouds: 0.6, exposure: 0 };
+  const air = createAir(root, { rayleigh: values.air, haze: values.haze });
+  const noise = createNoise(root);
+  const font = text.font(root, options.font);
+
+  /** One spinner: the page on the screen, or the next one on the phone. */
+  const spinner = () => {
+    const eye = root.createUniform(Eye);
+    const page = root.createUniform(Page);
+    const words = createWords(root, font, page);
+    const planet = createPlanet({ eye, air, noise });
+    return { eye, page, words, planet };
+  };
+  const here = spinner();
+  const next = spinner();
+  const shown = root.createUniform(Shown);
+  const place = createPlace(root, { eye: here.eye, shown, page: screen.page, air, noise });
+
+  const nextPass = passes.create(root, { color: screen.page });
+  nextPass.add(next.planet.drawing, next.words.drawing);
+  const levels = mipmaps.create(root, screen.page, { combine: mipmaps.mean });
+  let near = false;
+  const far = passes.create(root, { color: screen.hdr });
+  far.add(here.planet.drawing, here.words.drawing);
+  const close = passes.create(root, { color: screen.hdr, shared: [screen.page] });
+  close.add(here.planet.drawing, place.drawing, here.words.drawing);
+
+  const glow = bloom.create(root, { source: screen.hdr, settings: { threshold: 1.4 } });
+  const final = finish.create(root, {
+    source: screen.hdr,
+    format: surface.format,
+    tone: tone.agx,
+    glow,
+    grade,
+  });
+  await root.compile();
+
+  const spin = createSpin();
+  let baked = false;
+  let clock = 0;
+  let time = 0;
+  /** Seconds the wheel still has to travel. */
+  let travel = 0;
+  let aspect = 0;
+  let way = chart(1);
+
+  const show = (view: ReturnType<typeof spinner>, pose: Pose, t: number, caption: number) => {
+    const sun = sunAt(turnAt(t) + spin.turned, pose.tilt);
+    view.eye.write({
+      position: d.vec3f(...pose.position),
+      pixel: (2 * pose.half) / screen.height,
+      right: d.vec3f(...pose.right),
+      exposure: pose.exposure * 2 ** values.exposure,
+      up: d.vec3f(...pose.up),
+      stars: pose.stars,
+      forward: d.vec3f(...pose.forward),
+      glare: pose.glare,
+      sun: d.vec3f(...sun),
+      airglow: pose.airglow,
+      clouds: values.clouds,
+      cities: pose.cities,
+      time,
+      page: pose.page,
+    });
+    view.page.write({ size: pose.ring / RING, middle: pose.middle, light: 1, caption });
+    view.words.say(spin.days < 1 ? 'Loading…' : `Loading… day ${spin.days.toLocaleString('en')}`);
+  };
+
+  const settings: Settings<typeof values> = {
+    values,
+    knobs: {
+      speed: { min: 0, max: 3, step: 0.05 },
+      air: { min: 0.3, max: 4, step: 0.05 },
+      haze: { min: 0, max: 5, step: 0.05 },
+      clouds: { min: 0, max: 1, step: 0.01 },
+      exposure: { min: -2, max: 2, step: 0.1 },
+    },
+    write(key) {
+      if (key !== undefined && key !== 'air' && key !== 'haze') return;
+      air.write({ rayleigh: values.air, haze: values.haze });
+      baked = false;
+    },
+  };
+
+  const pointing: Pointing = {
+    drag(x, y, start) {
+      const pose = way.poseAt(clock);
+      spin.drag((x * 2 - 1) * aspect, 1 - y * 2 - pose.middle, start, pose.ring);
+    },
+    end: () => spin.release(),
+    press: () => spin.kick(),
+    zoom(by) {
+      travel -= Math.log(by) * 2.5;
+    },
+  };
+
+  return {
+    settings,
+    pointing,
+
+    frame(frame: Frame) {
+      if (screen.width / screen.height !== aspect) {
+        aspect = screen.width / screen.height;
+        way = chart(aspect);
+      }
+      time += frame.dt;
+      spin.update(frame.dt);
+      const step = travel * (1 - Math.exp(-frame.dt * 7));
+      travel -= step;
+      clock = wrap(clock + (spin.held ? 0 : frame.dt * values.speed) + step);
+      const pose = way.poseAt(clock);
+      show(here, pose, clock, spin.shown * Math.min(1, Math.max(0, pose.ring * 1.6 - 1.2)));
+      final.settings.patch({ glowIntensity: pose.glow });
+      near = pose.km < PLACE_NEAR;
+
+      if (!baked) {
+        const pass = frame.encoder.beginComputePass();
+        air.bake(pass);
+        if (time <= frame.dt) noise.bake(pass);
+        pass.end();
+        baked = true;
+      }
+      if (pose.km < PAGE_NEAR) {
+        const ahead = way.poseAt(clock - TURN);
+        show(next, ahead, clock - TURN, 0);
+        shown.write({ span: d.vec2f(...way.span), rows: screen.height });
+        nextPass.record(frame);
+        const pass = frame.encoder.beginComputePass();
+        levels.record(pass);
+        pass.end();
+      }
+      (near ? close : far).record(frame);
+      glow.record(frame);
+      final.record(frame, surface.view(frame));
+    },
+  };
+}

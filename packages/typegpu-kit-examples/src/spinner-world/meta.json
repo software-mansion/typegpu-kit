@@ -1,0 +1,10 @@
+{
+  "title": "Spinner World",
+  "category": "worlds",
+  "rarity": "legendary",
+  "description": "A loading spinner that is a planet.",
+  "line": "A loading spinner that turns out to be a sunrise.",
+  "order": 147,
+  "hint": "drag to spin the planet · hold to stop time · wheel to travel",
+  "poster": { "seconds": 3 }
+}

@@ -1,0 +1,248 @@
+import { randf } from '@typegpu/noise';
+import { passes, skies } from '@typegpu/kit';
+import { d, std, type TgpuUniform } from 'typegpu';
+import { heightOf, meet, RADIUS, upAt, Veil, type Atmosphere } from './air.ts';
+import type { Noise } from './land.ts';
+
+/** What a view of the planet reads: the eye, the sun and how the picture is exposed. */
+export const Eye = d.struct({
+  /** Kilometres from the bench by the sea, y up. */
+  position: d.vec3f,
+  /** Kilometres a pixel spans at one kilometre. */
+  pixel: d.f32,
+  /** The view's axes, `right` and `up` scaled to the picture's edges. */
+  right: d.vec3f,
+  exposure: d.f32,
+  up: d.vec3f,
+  /** Brightness of the stars, and of the sun's own disc. */
+  stars: d.f32,
+  forward: d.vec3f,
+  glare: d.f32,
+  sun: d.vec3f,
+  /** Night air's own glow, which draws the spinner's track. */
+  airglow: d.f32,
+  /** How cloudy it is, how bright the cities are, and the seconds that move the sea. */
+  clouds: d.f32,
+  cities: d.f32,
+  time: d.f32,
+  /** The page's grey, which gives way to space. */
+  page: d.f32,
+});
+
+/** Kilometres of cloud base. */
+const CLOUD = 6;
+/** Kilometres a tile of noise spans for land, clouds and fine relief. */
+const LAND = 900;
+const WEATHER = 620;
+/** Steps through the air for a pixel, and for a reflection. */
+const STEPS = 30;
+const MIRROR_STEPS = 8;
+/** Kilometres of the brightest airglow above the sea and its depth. */
+const GLOW_HEIGHT = 30;
+const GLOW_DEPTH = 17;
+const AIRGLOW = d.vec3f(0.78, 0.95, 0.9);
+const CITY = d.vec3f(1, 0.56, 0.2);
+/** Cosines of the sun's edge, as large as a sun at a small planet's sunrise should be. */
+const SUN_EDGE = Math.cos(0.0125);
+const SUN_RIM = Math.cos(0.0118);
+
+/** The eye's ray through a picture point, x and y from -1 to 1 with y up. */
+export const rayOf = (eye: d.Infer<typeof Eye>, at: d.v2f) => {
+  'use gpu';
+  return std.normalize(eye.forward + eye.right * at.x + eye.up * at.y);
+};
+
+/** A map of the planet around the bench: kilometres over the ground, east as x and south as z. */
+const mapOf = (up: d.v3f) => {
+  'use gpu';
+  const flat = std.length(up.xz);
+  const angle = std.atan2(flat, up.y);
+  return up.xz * ((angle * RADIUS) / std.max(flat, 1e-7));
+};
+
+/** Draws the planet, its air, its sea and its cities, and the sky behind them, for one eye. */
+export function createPlanet(
+  options: { eye: TgpuUniform<typeof Eye>; air: Atmosphere; noise: Noise },
+) {
+  const { eye, air, noise } = options;
+  const starAt = skies.stars({ cells: 90, chance: 0.2, size: 0.75 });
+
+  /** How far above the sea the land stands at a map point: below 0 is water. */
+  const shore = (map: d.v2f, wide: number) => {
+    'use gpu';
+    const level = std.log2(std.max(wide / LAND, 1e-9) * 1024);
+    const far = noise.level(map / LAND + d.vec2f(0.31, 0.57), level).x + 0.02;
+    const near = noise.level(map / 41, std.log2(std.max(wide / 41, 1e-9) * 1024)).y * 0.12;
+    // Open sea around the islet with the bench, which is a speck of land
+    const sea = std.exp(-std.dot(map, map) / (75 * 75)) * 0.55;
+    const islet = std.smoothstep(0.034, 0.03, std.length(map - d.vec2f(0, 0.025)));
+    return far + near - sea + islet;
+  };
+
+  /** Lamps of towns, in cells that stay a few pixels wide however near the eye comes. */
+  const lamps = (map: d.v2f, wide: number, seed: number) => {
+    'use gpu';
+    const cell = map / wide;
+    const id = std.floor(cell);
+    randf.seed3(d.vec3f(id, seed));
+    const spot = d.vec2f(randf.sample(), randf.sample()) * 0.5 + 0.25;
+    const bright = std.pow(randf.sample(), 5);
+    const apart = std.length(std.fract(cell) - spot);
+    return std.smoothstep(0.24, 0.02, apart) * (0.06 + bright * 1.6);
+  };
+
+  const cities = (map: d.v2f, wide: number) => {
+    'use gpu';
+    const level = std.log2(std.max(wide / 260, 1e-9) * 1024);
+    const web = noise.level(map / 260, level);
+    const fine = noise.level(map / 47, std.log2(std.max(wide / 47, 1e-9) * 1024));
+    const towns = std.smoothstep(0.02, 0.62, web.y + fine.x * 0.5);
+    const roads = std.smoothstep(0.42, 0.56, web.z + fine.z * 0.16) * 0.35;
+    const octave = std.max(std.log2(wide * 3.2), -7);
+    const whole = std.floor(octave);
+    const size = std.exp2(whole);
+    const lit = std.mix(
+      lamps(map, size, whole),
+      lamps(map, size * 2, whole + 1),
+      octave - whole,
+    );
+    return (towns * towns * 1.3 + roads) * lit;
+  };
+
+  /** Clouds over a map point, 0 to 1. */
+  const cover = (map: d.v2f, wide: number) => {
+    'use gpu';
+    const base = noise.level(map / WEATHER + d.vec2f(0.12, 0.4), std.log2(std.max(wide / WEATHER, 1e-9) * 1024));
+    const bend = map + base.xy * 60;
+    const mid = noise.level(bend / 170, std.log2(std.max(wide / 170, 1e-9) * 1024));
+    const fine = noise.level(bend / 23, std.log2(std.max(wide / 23, 1e-9) * 1024));
+    const thick = base.y * 0.9 + mid.x * 0.55 + fine.z * 0.16 - 0.03;
+    return std.smoothstep(0.1, 0.52, thick + (eye.$.clouds - 0.5) * 0.8);
+  };
+
+  /** The cloud layer where a ray crosses it, lit from above or from under by a low sun. */
+  const veilAt = (origin: d.v3f, dir: d.v3f, sun: d.v3f, lead: number, sea: d.v2f) => {
+    'use gpu';
+    const shell = meet(origin, dir, CLOUD);
+    const high = heightOf(origin) > CLOUD;
+    let at = shell.y;
+    if (high) {
+      at = shell.x;
+    }
+    if (shell.x > shell.y || at < 0 || (sea.x < sea.y && sea.x > 0 && at > sea.x)) {
+      return Veil({ at: 1e9, light: d.vec3f(), opacity: 0 });
+    }
+    const p = origin + dir * at;
+    const up = upAt(p);
+    const map = mapOf(up);
+    const slant = std.max(std.abs(std.dot(up, dir)), 0.02);
+    const wide = (eye.$.pixel * (at + lead)) / std.sqrt(slant);
+    const thick = cover(map, wide);
+    const mu = std.dot(up, sun);
+    // The layer's own shade: what stands towards the sun
+    const toward = std.normalize(d.vec3f(sun.x, 0, sun.z)).xz;
+    const before = cover(map + toward * 5, wide + 2);
+    const facing = std.saturate(0.5 + (thick - before) * 0.9);
+    const ahead = std.saturate(std.dot(dir, sun));
+    const silver = 0.1 + 0.5 * std.pow(ahead, 6) * (1 - thick * 0.6);
+    const light =
+      air.sunlight(CLOUD, mu) * ((0.2 + silver) * facing * (0.35 + std.sqrt(std.saturate(mu + 0.1)))) * 0.55 +
+      air.ambient(CLOUD, mu) * 1.3;
+    // Seen edge-on, a thin layer closes up; near the eye it lets the view through
+    const opacity = thick * std.saturate(0.94 - 0.2 * slant) * std.smoothstep(0, 14, at + lead);
+    return Veil({ at, light, opacity });
+  };
+
+  /** Light leaving the sea or the land where a ray ends. */
+  const ground = (origin: d.v3f, dir: d.v3f, at: number, sun: d.v3f, away: number) => {
+    'use gpu';
+    const p = origin + dir * at;
+    const up = upAt(p);
+    const map = mapOf(up);
+    const slant = std.max(-std.dot(up, dir), 0.004);
+    const wide = (eye.$.pixel * away) / std.sqrt(slant);
+    const mu = std.dot(up, sun);
+    const direct = air.sunlight(0, mu);
+    const around = air.ambient(0, mu);
+    const high = shore(map, wide);
+
+    // The sea: a mirror broken by waves, which the pixel blurs with distance
+    const near = noise.level(map / 0.09 + eye.$.time * d.vec2f(0.004, 0.011), std.log2(std.max(wide / 0.09, 1e-9) * 1024));
+    const swell = noise.level(map / 0.9 - eye.$.time * d.vec2f(0.0016, -0.002), std.log2(std.max(wide / 0.9, 1e-9) * 1024));
+    const tilt = (near.xy * 0.07 + swell.xy * 0.05) * std.saturate(slant * 9 + 0.12);
+    const wave = std.normalize(up + d.vec3f(tilt.x, 0, tilt.y));
+    const mirror = std.reflect(dir, wave);
+    const lifted = std.normalize(mirror + up * std.max(0.01 - std.dot(mirror, up), 0));
+    const fresnel = 0.02 + 0.98 * std.pow(1 - std.saturate(-std.dot(wave, dir)), 5);
+    const start = p + up * 0.002;
+    const sky = air.along(start, lifted, 0, air.span(start, lifted).y, sun, Veil({ at: 1e9, light: d.vec3f(), opacity: 0 }), MIRROR_STEPS);
+    const half = std.normalize(sun - dir);
+    const facet = std.max(std.dot(half, up), 1e-3);
+    const rough = 0.012;
+    const spread = (1 - facet * facet) / (facet * facet * rough);
+    const glint = std.exp(-spread) / (Math.PI * rough * std.pow(facet, 4) * 4 * std.max(slant, 0.06));
+    const broken = std.mix(std.saturate(1 + near.x * 2.4 + swell.x * 2), 1, std.saturate(wide * 12));
+    const sea =
+      sky.light * fresnel +
+      direct * glint * std.min(fresnel, 0.6) * broken * 0.35 +
+      around * d.vec3f(0.01, 0.03, 0.045);
+
+    // The land: soil and forest, shaped by the slope of the noise
+    const relief = noise.level(map / 160, std.log2(std.max(wide / 160, 1e-9) * 1024));
+    const beside = noise.level(map / 160 + d.vec2f(0.004, 0), std.log2(std.max(wide / 160, 1e-9) * 1024));
+    const behind = noise.level(map / 160 + d.vec2f(0, 0.004), std.log2(std.max(wide / 160, 1e-9) * 1024));
+    const normal = std.normalize(up - d.vec3f(beside.z - relief.z, 0, behind.z - relief.z) * 1.4);
+    const soil = std.mix(d.vec3f(0.035, 0.05, 0.022), d.vec3f(0.17, 0.12, 0.07), std.saturate(relief.y + 0.4));
+    let land = soil * (direct * (std.saturate(std.dot(normal, sun)) / Math.PI) + around * 0.9);
+    const night = std.smoothstep(0.05, -0.1, mu);
+    land += CITY * (cities(map, wide) * night * eye.$.cities);
+
+    return std.mix(sea, land, std.smoothstep(-0.004, 0.004, high));
+  };
+
+  const drawing = passes.drawing({
+    ...passes.fullScreen,
+    pixelOf: ({ uv }) => {
+    'use gpu';
+    const dir = rayOf(eye.$, d.vec2f(uv.x, 1 - uv.y) * 2 - 1);
+    const star = starAt(dir);
+    const sun = eye.$.sun;
+    // From far away, start near the planet, where single precision still tells metres apart
+    const middle = -(std.dot(eye.$.position, dir) + RADIUS * dir.y);
+    const lead = std.max(middle - RADIUS * 2, 0);
+    const origin = eye.$.position + dir * lead;
+    const ends = air.span(origin, dir);
+    const sea = meet(origin, dir, 0);
+    const solid = sea.x < sea.y && sea.x > 0;
+
+    let color = d.vec3f();
+    if (!solid) {
+      const tint = std.mix(d.vec3f(1, 0.75, 0.52), d.vec3f(0.6, 0.76, 1), star.seed.y);
+      color = tint * (std.pow(star.seed.x, 7) * star.disc * eye.$.stars);
+      const disc = std.smoothstep(SUN_EDGE, SUN_RIM, std.dot(dir, sun));
+      color += d.vec3f(1, 0.93, 0.84) * (disc * eye.$.glare);
+    }
+    if (ends.x < ends.y) {
+      let to = ends.y;
+      if (solid) {
+        to = sea.x;
+        color = ground(origin, dir, sea.x, sun, sea.x + lead);
+      }
+      const veil = veilAt(origin, dir, sun, lead, sea);
+      const sight = air.along(origin, dir, ends.x, to, sun, veil, STEPS);
+      color = color * sight.through + sight.light;
+
+      // Air that glows by itself, thickest where the ray grazes its shell
+      const low = heightOf(origin + dir * std.clamp(middle - lead, ends.x, to));
+      const shell = std.exp(-std.pow((low - GLOW_HEIGHT) / GLOW_DEPTH, 2));
+      if (!solid) {
+        color += AIRGLOW * (shell * eye.$.airglow);
+      }
+    }
+    return d.vec4f(color * eye.$.exposure + eye.$.page, 1);
+  },
+    label: 'planet',
+  });
+
+  return { drawing };
+}
