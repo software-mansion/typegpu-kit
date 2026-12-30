@@ -5,6 +5,7 @@ modules: [kit/text, kit/fontBaker]
 ---
 
 import Hidden from '../../../components/album/Hidden.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import Module from '../../../components/site/Module.astro';
 import Rules from '../../../components/site/Rules.astro';
 import Text from '../../../components/viz/Text.astro';
@@ -302,6 +303,16 @@ Text blends `'over'` the scene, or `'add'` for glow or any `GPUBlendState`, and 
 | `labels`      | A storage buffer of each label's `text.Label`, 32 bytes.                                     |
 
 Text sets can share a font; destroy them before it.
+
+Shaders can read both too. The [captcha beast](/examples/captcha-beast/) measures how each character's ink lies in its cell from the atlas, then a compute pass picks the character that fits each cell of a 3D scene and draws it from the same atlas.
+
+<Hidden card="captcha-beast">
+  <ExampleFigure
+    example="captcha-beast"
+    controls={['detail', 'weight']}
+    caption="A cat drawn in characters, each chosen by its shape. Add characters to a square, or make their strokes heavier, which changes the choice as well as the drawing."
+  />
+</Hidden>
 
 ## Limits
 

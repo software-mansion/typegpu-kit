@@ -129,8 +129,8 @@ export function createRig(start: Knot, heading: number) {
   let posture: Posture = POSTURES.sit;
   /** The posture taken once the chest arrives. */
   let after: Posture = POSTURES.sit;
-  /** How fast the hips may follow, 0 while they are left behind. */
-  let follow = 1;
+  /** Whether it holds a paw up and all but stops. */
+  let poised = false;
 
   const paws = Array.from({ length: 4 }, () => ({
     at: [start.x, start.y, start.z] as Point,
@@ -258,14 +258,27 @@ export function createRig(start: Knot, heading: number) {
 
       const on = from.ground > 0.75 && under.ground > 0.75;
       if (!placed) paw.at = [...home];
-      if (!on) {
-        // In the air, legs trail out along the way
-        const reach = front ? 0.17 : -0.17;
+      if (poised && i === 0) {
+        // Low over a gutter on the way, high over the button at its end
+        const drop = trail.end - chest > 0.1 ? 0.17 : 0.03;
+        const held = [
+          root[0] + from.way[0] * 0.4,
+          root[1] - drop + Math.sin(time * 9) * 0.01,
+          root[2] + 0.1,
+        ];
+        const rate = clock.ease(dt, 20);
+        for (let k = 0; k < 3; k++) paw.at[k]! += (held[k]! - paw.at[k]!) * rate;
+        paw.step = 1;
+      } else if (!on) {
+        // In the air, legs reach out along the way and to both sides of a climb, or down to land
+        const falls = Math.max(0, -from.way[1]);
+        const reach = front ? 0.17 + falls * 0.14 : -0.17;
         const rate = clock.ease(dt, 22);
         const loose = [0, 1, 2].map(
           (k) =>
             root[k]! +
             from.way[k]! * reach +
+            (k === 0 ? near * 0.13 * (1 - from.flat) : 0) +
             (k === 1 ? -0.1 * from.flat : 0) +
             (k === 2 ? 0.02 : 0),
         );
@@ -315,9 +328,14 @@ export function createRig(start: Knot, heading: number) {
     const stride = speed > 0.15 ? Math.sin(chest * 24) * 0.012 : Math.sin(time * 1.7) * 0.006;
     // Asleep, the head lies on the paws, in front of the body
     const doze = posture === POSTURES.sleep ? 1 : 0;
+    // On the way down it is held back, so that the paws land first
+    const falls = Math.max(0, -from.way[1]);
     const goal: Point = [
       from.point[0] + from.way[0] * now.ahead,
-      from.point[1] + now.over * mix(0.35, 1, from.flat) + from.way[1] * now.ahead + stride,
+      from.point[1] +
+        now.over * mix(0.35, 1, Math.max(from.flat, falls)) +
+        Math.max(from.way[1], 0) * now.ahead +
+        stride,
       from.point[2] + from.way[2] * now.ahead + 0.05 + doze * 0.15,
     ];
     const rate = placed ? clock.ease(dt, 20) : 1;
@@ -415,7 +433,6 @@ export function createRig(start: Knot, heading: number) {
     go(points: readonly Knot[], options: { pace: number; going: PostureName; rests: PostureName }) {
       trail.extend(points);
       top = options.pace;
-      follow = 1;
       posture = POSTURES[options.going];
       after = POSTURES[options.rests];
     },
@@ -424,22 +441,23 @@ export function createRig(start: Knot, heading: number) {
       after = POSTURES[name];
       if (this.arrived) posture = after;
     },
-    /** Lets the hips follow, or leaves them where they are. */
-    loosen(on: boolean) {
-      follow = on ? 1 : 0;
+    /** Holds the near front paw up in the air, or puts it down with a dip of the shoulder. */
+    poise(on: boolean) {
+      if (poised && !on) now.chest -= 0.06;
+      poised = on;
     },
 
     update(dt: number, eye: d.v3f) {
       time += dt;
       const left = trail.end - chest;
-      speed += (Math.min(top, left * 7) - speed) * clock.ease(dt, 11);
+      speed += (Math.min(poised ? 0.3 : top, left * 7) - speed) * clock.ease(dt, 11);
       chest = Math.min(trail.end, chest + speed * dt);
       if (left < 0.28) posture = after;
       const settle = clock.ease(dt, 8);
       for (const key of Object.keys(now) as (keyof Posture)[])
         now[key] += (posture[key] - now[key]) * settle;
 
-      const behind = (chest - now.long - hips) * follow;
+      const behind = chest - now.long - hips;
       const wanted = Math.max(-0.5, Math.min(top * 1.5 + 1, behind * 5.5));
       chase += (wanted - chase) * clock.ease(dt, 9);
       hips = Math.min(chest - 0.1, hips + chase * dt);
@@ -447,7 +465,7 @@ export function createRig(start: Knot, heading: number) {
       // The body is as thick as it is long, and no thicker
       const long = Math.max(0.2, chest - hips);
       const thin = Math.min(1.08, Math.max(0.74, (0.4 / long) ** 0.15));
-      const arch = Math.min(0.09, Math.max(0, long - 0.55) * 0.06);
+      const arch = Math.min(0.2, Math.max(0, long - 0.55) * 0.09);
       for (let i = 0; i < BACK; i++) {
         const share = i / (BACK - 1);
         const height =

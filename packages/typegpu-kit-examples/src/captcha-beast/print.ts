@@ -77,6 +77,9 @@ export function createPrint(
       const cursor = state.$.cursor;
       if (cursor.w > 0) {
         const p = stage.onBoard(pixel) - cursor.xy;
+        if (std.any(std.gt(std.abs(p - d.vec2f(0.09, -0.14)), d.vec2f(0.2, 0.25)))) {
+          return color;
+        }
         const size = 1 - cursor.z * 0.16;
         const arrow = arrowAt(p / size) * size * board.$.pitch;
         const shadow = arrowAt((p - d.vec2f(0.016, -0.026)) / size) * size;

@@ -3,6 +3,7 @@
 import { passes } from '@typegpu/kit';
 import { sdLine, sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import type { Cat } from './cat.ts';
 import { BLUE, EYE, GREEN, INK, NOSE, PAPER, SQUARE, WHITE } from './colors.ts';
 import type { Source } from './source.ts';
 import { boxAt, type Stage } from './stage.ts';
@@ -10,12 +11,14 @@ import { boxAt, type Stage } from './stage.ts';
 /** Where the cat's shadow falls, in board units for each unit it stands out. */
 const CAST = d.vec2f(0.17, -0.2);
 const SOFT = 0.035;
+/** How far around the cat its shadow reaches. */
+const REACH = 0.25;
 const RING = Array.from({ length: 8 }, (_, i) => {
   const angle = ((i + 0.5) / 8) * Math.PI * 2;
   return d.vec2f(Math.cos(angle), Math.sin(angle)) as d.v2f;
 });
 
-export function createPage(root: TgpuRoot, stage: Stage, source: Source) {
+export function createPage(root: TgpuRoot, stage: Stage, cat: Cat, source: Source) {
   const { board, state } = stage;
   const sampler = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
 
@@ -137,12 +140,15 @@ export function createPage(root: TgpuRoot, stage: Stage, source: Source) {
       const ticked = std.saturate(0.5 - ((passed - 0.09) * em) / soft);
       color = std.mix(color, WHITE, ticked * state.$.verified);
 
-      const shaded = std.mix(0.3, 0.12, inside);
-      color = std.mix(color, INK, shadowAt(p) * shaded);
-      const fur = furAt(p);
-      color = std.mix(color, INK, fur.x);
-      color = std.mix(color, EYE, fur.y);
-      color = std.mix(color, NOSE, fur.z);
+      const bounds = cat.body.$.bounds;
+      if (std.all(std.gt(p, bounds.xy - REACH)) && std.all(std.lt(p, bounds.zw + REACH))) {
+        const shaded = std.mix(0.3, 0.12, inside);
+        color = std.mix(color, INK, shadowAt(p) * shaded);
+        const fur = furAt(p);
+        color = std.mix(color, INK, fur.x);
+        color = std.mix(color, EYE, fur.y);
+        color = std.mix(color, NOSE, fur.z);
+      }
       return d.vec4f(color, 1);
     },
   });

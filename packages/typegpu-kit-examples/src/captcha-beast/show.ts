@@ -19,8 +19,8 @@ interface Move {
   readonly click?: number;
 }
 const MOVES: readonly Move[] = [
-  { at: 0, to: [0.24, -0.24], rate: 5, click: 0.95 },
-  { at: 2.4, to: [0.16, -0.42], rate: 2.5 },
+  { at: 0, to: [0.3, 0.1], rate: 4.5, click: 1.2 },
+  { at: 2.4, to: [0.12, 0.02], rate: 2.5 },
   // Square after square, each a moment after the cat has left it
   { at: 3.7, to: [-0.86, -0.1], rate: 8, click: 4.35 },
   { at: 4.4, to: [-0.82, -1.1], rate: 11, click: 4.8 },
@@ -39,15 +39,18 @@ export function createShow(game: Game, layout: () => Layout) {
   /** What the cat does, and when. */
   const acts: readonly (readonly [at: number, act: () => void])[] = [
     [0.35, () => game.send([3], { pace: 2.1, going: 'slink', rests: 'smug' })],
+    // A paw held over the gutter
+    [0.5, () => rig.poise(true)],
+    [0.82, () => rig.poise(false)],
     [
-      0.95,
+      1.2,
       () => {
         game.tick(CENTRE, true);
         game.say('That is a', 'tail.');
       },
     ],
     // Takes its time to pull it out
-    [2.5, () => rig.hold('sit')],
+    [2.65, () => rig.hold('sit')],
     [
       3.35,
       () => {
@@ -64,11 +67,21 @@ export function createShow(game: Game, layout: () => Layout) {
       6.5,
       () => {
         rig.hold('smug');
-        game.say('Never mind. Press', 'Verify.');
+        game.say('Forget it. Press', 'Verify.');
       },
     ],
-    [7.1, () => game.send([7, 6, BUTTON], { pace: 5, rests: 'perch' })],
-    [8.85, game.verify],
+    [
+      7.1,
+      () => {
+        // Further to go when the button lies under the grid
+        const pace = layout().board.button.x < -1.5 ? 5 : 7.5;
+        game.send([7, 6, BUTTON], { pace, rests: 'perch' });
+      },
+    ],
+    // Presses the button itself, with the same paw
+    [8.55, () => rig.poise(true)],
+    [8.85, () => rig.poise(false)],
+    [8.96, game.verify],
     [
       11.3,
       () => {
@@ -84,6 +97,7 @@ export function createShow(game: Game, layout: () => Layout) {
     /** Calls the cat home and starts the loop over. */
     restart() {
       time = -HOME;
+      rig.poise(false);
       game.reset();
       const way = game.wayTo(CENTRE);
       if (way && way.length > 0) game.send(way, { pace: 3.6 });

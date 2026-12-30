@@ -12,6 +12,8 @@ export const TEXELS = { across: 4, down: 7 };
 const TALL = TEXELS.down / TEXELS.across;
 /** A gutter's width in board units, before it is rounded to whole cells. */
 const GUTTER = 0.075;
+/** A tall picture's height over its grid's: the headline, the grid and the button. */
+const TALLEST = 2.14;
 
 export const Board = d.struct({
   /** The picture in pixels. */
@@ -50,24 +52,26 @@ export interface Layout {
 
 /** Lays the picture out with `detail` cells across a square. */
 export function layOut({ width, height, pixelRatio = 1 }: SizeSource, detail: number): Layout {
-  const wide = width / height > 1.15;
+  const wide = width / height > 0.9;
   const short = Math.min(width, height);
   const margin = short * (wide ? 0.055 : 0.045);
-  const across = Math.round(detail);
+
+  const side = wide
+    ? Math.min(height - margin * 2, (width - margin * 3) * 0.66)
+    : Math.min(width - margin * 2, (height - margin * 2) / TALLEST);
+  const pitch = side / (3 + GUTTER * 1.4);
+  // As many cells as asked for, if the whole picture may hold them
+  const most = pitch * Math.sqrt((MOST_CELLS * 0.94 * TALL) / (width * height));
+  const across = Math.max(6, Math.min(Math.round(detail), Math.floor(most)));
   const down = Math.round(across / TALL);
   const gutter = d.vec2f(
     Math.max(1, Math.round(GUTTER * across)) / across,
     Math.max(1, Math.round(GUTTER * down)) / down,
   );
-
-  const side = wide
-    ? Math.min(height - margin * 2, (width - margin * 3) * 0.66)
-    : Math.min(width - margin * 2, height * 0.56);
-  const pitch = side / (3 + Math.max(gutter.x, gutter.y));
   // The words and the grid sit together in the middle of a wide picture
   const words = wide ? Math.min(side * 0.72, width - side - margin * 3) : side;
   const left = (width - (wide ? words + margin + side : side)) / 2;
-  const em = wide ? words / 4.72 : Math.min(side / 5.6, (height - side) * 0.15);
+  const em = wide ? words / 4.72 : side / 5.6;
   /** Room under a tall picture's grid, for the button with a cat on it. */
   const room = pitch * 1.3;
   const spare = height - side - em * 4 - room;

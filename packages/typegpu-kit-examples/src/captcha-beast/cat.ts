@@ -126,7 +126,7 @@ export function createCat(root: TgpuRoot) {
     const round = 1 - std.smoothstep(0.86, 1.02, std.length(d.vec2f(at.x, tilted)));
     // The upper lid comes down, and slants inwards when the cat is pleased with itself
     const open = std.step(tilted, 1 - body.$.lid * 2 - at.x * 0.12 * body.$.lid);
-    const look = d.vec2f(at.x * std.sign(q.x) - body.$.gaze.x * 0.4, tilted - body.$.gaze.y * 0.28);
+    const look = d.vec2f(at.x * std.sign(q.x) - body.$.gaze.x * 0.3, tilted - body.$.gaze.y * 0.28);
     const wide = std.mix(0.2, 0.62, body.$.pupil);
     const slit = 1 - std.smoothstep(0.85, 1.1, std.length(look / d.vec2f(wide, 0.82)));
     // Shut, it is a line that curves down, for a cat that sleeps or is content

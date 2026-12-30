@@ -7,7 +7,7 @@ import { OPENING, type Game } from './game.ts';
 import type { Layout } from './layout.ts';
 
 /** Letters a second, typed and taken back. */
-const PACE = { type: 42, erase: 110 };
+const PACE = { type: 55, erase: 170 };
 /** The small line's size, and the most of the huge word's, in ems of the headline. */
 const SMALL = 0.62;
 const HUGE = 2.7;
@@ -37,7 +37,7 @@ export function createWords(root: TgpuRoot, font: Font) {
     update(
       dt: number,
       layout: Layout,
-      { words, pushed, verified }: Pick<Game, 'words' | 'pushed' | 'verified'>,
+      { words, pushed, verified, decided }: Pick<Game, 'words' | 'pushed' | 'verified' | 'decided'>,
     ) {
       const { board, headline } = layout;
       const { em } = headline;
@@ -45,7 +45,8 @@ export function createWords(root: TgpuRoot, font: Font) {
         board.size[0]! / board.ratio,
         (board.button.z * 2 * board.pitch) / board.ratio,
       );
-      left += dt;
+      // A verdict is there at once
+      left += decided ? dt * 5 : dt;
       let changed = laid !== layout;
       laid = layout;
       for (;;) {

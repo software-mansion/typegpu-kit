@@ -7,7 +7,7 @@ export const INK = d.vec3f(0.086, 0.067, 0.118);
 export const WHITE = d.vec3f(1, 0.995, 0.985);
 /** A square and the street printed on it. */
 export const SQUARE = d.vec3f(1, 0.784, 0.129);
-export const STREET = d.vec3f(0.906, 0.369, 0.055);
+export const STREET = d.vec3f(0.85, 0.27, 0.03);
 /** Shutters and the button. */
 export const BLUE = d.vec3f(0.153, 0.227, 0.937);
 export const GREEN = d.vec3f(0.02, 0.62, 0.36);

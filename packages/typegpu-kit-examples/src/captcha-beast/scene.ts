@@ -4,7 +4,7 @@ import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createVoice } from './audio.ts';
 import { createCat } from './cat.ts';
-import { createGame, SQUARES } from './game.ts';
+import { BUTTON, createGame, SQUARES } from './game.ts';
 import { createGlyphs } from './glyphs.ts';
 import { layOut, TEXELS, type Layout } from './layout.ts';
 import { createMatcher } from './matcher.ts';
@@ -48,7 +48,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     shared: [source.front, source.inks],
   });
   picture.add(
-    createPage(root, stage, source),
+    createPage(root, stage, cat, source),
     words.drawing,
     createPrint(root, stage, { glyphs, matcher, source }),
   );
@@ -132,6 +132,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         laid = { width, height, detail };
         layout = layOut(surface, detail);
         stage.board.write(layout.board);
+        // The button may have moved from under it
+        if (game.cat === BUTTON) {
+          if (alone) show.restart();
+          else game.again();
+        }
       }
 
       quiet += frame.dt;
