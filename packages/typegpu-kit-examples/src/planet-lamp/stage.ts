@@ -25,6 +25,8 @@ export const Stage = d.struct({
   planet: d.i32,
   /** How far the lamp leans, in units across for one unit up. */
   rock: d.f32,
+  /** How far the lander is off the ground. */
+  hop: d.f32,
   /** Where the suns' light comes from in the room, and 1 while there are two. */
   first: d.vec3f,
   second: d.vec3f,

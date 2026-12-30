@@ -21,6 +21,8 @@ const VIVID = 1.4;
 /** The room light the camera settles on, and how much of a change it takes out. */
 const KEY = 0.42;
 const ADAPTED = 0.82;
+/** The mean light of the sky in the globe that the camera would settle on for it alone. */
+const SEEN = 0.3;
 
 /** The suns the sky is lit by: their directions and light. */
 export const Suns = d.struct({
@@ -43,6 +45,8 @@ export const Lamp = d.struct({
   firstDisc: d.vec3f,
   secondDisc: d.vec3f,
   exposure: d.f32,
+  /** The exposure for looking into the globe, where the sky counts for more than its sun. */
+  seen: d.f32,
 });
 
 /** Share of light scattered into a direction by dust, for each colour's asymmetry. */
@@ -317,13 +321,16 @@ export function createAir(root: TgpuRoot) {
     const goal = KEY / std.pow(level, ADAPTED);
     const last = lamp.$.exposure;
     const eased = std.mix(goal, last, std.exp(-std.max(suns.$.dt, 0) * 5));
+    const now = std.select(eased, goal, suns.$.dt < 0 || last <= 0);
+    const inside = SEEN / std.pow(std.max(luminance(sky), 1e-5), ADAPTED);
     lamp.$ = Lamp({
       first: vivid(lit),
       second: vivid(lit2),
       sky,
       firstDisc,
       secondDisc,
-      exposure: std.select(eased, goal, suns.$.dt < 0 || last <= 0),
+      exposure: now,
+      seen: std.sqrt(now * inside),
     });
   });
 

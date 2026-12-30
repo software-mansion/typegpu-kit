@@ -100,7 +100,7 @@ export function createRoom(stage: TgpuUniform<typeof Stage>) {
     // Upholstered in upright channels
     const cell = std.fract(p.x / 0.62) - 0.5;
     const puff = std.sqrt(std.max(0.25 - cell * cell, 0)) * 0.24;
-    const q = p - d.vec3f(-5.4, -0.1, WALL + 0.12);
+    const q = p - d.vec3f(-5.4, -0.35, WALL + 0.12);
     return (sdRoundedBox3d(q, d.vec3f(3.3, 1.75, 0.26), 0.2) - puff + 0.08) * 0.85;
   };
 
@@ -167,7 +167,7 @@ export function createRoom(stage: TgpuUniform<typeof Stage>) {
       const wood = std.mix(d.vec3f(0.26, 0.135, 0.07), d.vec3f(0.43, 0.25, 0.14), ring * 0.55 + pore * 0.3);
       return d.vec4f(wood, 0.28 + pore * 0.14);
     }
-    if (kind === BRASS) return d.vec4f(0.78, 0.56, 0.27, 0.22);
+    if (kind === BRASS) return d.vec4f(0.6, 0.36, 0.13, 0.2);
     if (kind === LEAF) {
       const vein = perlin3d.sample(p * 5) * 0.4;
       return d.vec4f(d.vec3f(0.12, 0.3, 0.13) * (1 + vein), 0.45);

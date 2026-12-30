@@ -46,7 +46,12 @@ const between = (a: Point, b: Point, t: number): Point => [
 
 /** The paw `s` seconds from landing. */
 const pawAt = (s: number): Point => {
-  if (s < -0.32) return between(REST, WIND, smooth((s + 0.95) / 0.6));
+  if (s < -0.32) {
+    // Up between its face and the globe
+    const t = smooth((s + 0.95) / 0.6);
+    const [x, y, z] = between(REST, WIND, t);
+    return [x + Math.sin(t * Math.PI) * 0.22, y, z + Math.sin(t * Math.PI) * 0.1];
+  }
   if (s < 0) return between(WIND, LAND, ((s + 0.32) / 0.32) ** 3);
   if (s < 0.16) return between(LAND, THROUGH, 1 - (1 - s / 0.16) ** 2);
   return between(THROUGH, REST, smooth((s - 0.3) / 0.75));
@@ -94,6 +99,7 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
     tail: 0,
     ear: 0,
     rock: 0,
+    hop: 0,
     time: 0,
   };
 
@@ -184,7 +190,9 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
 
       // It opens an eye before it reaches, and looks innocent after
       const up = smooth((swat + 1.15) / 0.5) * (1 - smooth((swat - 0.75) / 0.6));
-      awake += (up - awake) * (1 - Math.exp(-dt * 14));
+      // Somebody else at its lamp keeps it up
+      const watching = quiet < 1.4 ? 0.85 : 0;
+      awake += (Math.max(up, watching) - awake) * (1 - Math.exp(-dt * 14));
       state.planet = planet;
       state.spin = spin;
       state.sun = sun;
@@ -192,10 +200,16 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
       state.paw = pawAt(swat);
       state.head = ASLEEP.map((value, i) => mix(value, AWAKE[i]!, awake));
       const wide = smooth((swat + 1.35) / 0.25) * (1 - smooth((swat - 1.5) / 0.3));
-      state.eyes = [awake * (1 - smooth((swat - 0.6) / 0.3)), wide];
+      const seen = smooth((awake - 0.3) / 0.4);
+      state.eyes = [Math.max(seen * (1 - smooth((swat - 0.6) / 0.3)), watching && seen), Math.max(wide, watching && seen)];
       state.tail = Math.max(0, Math.sin(time * 1.9)) ** 6 * 0.5;
       state.ear = Math.max(0, Math.sin(time * 2.7 + 1)) ** 24;
       state.rock = rock;
+      // The lander leaves the ground with the blow, and bounces once
+      const flight = changing / 0.62;
+      const second = (changing - 0.62) / 0.3;
+      state.hop =
+        flight < 1 ? flight * (1 - flight) * 1.1 : second < 1 ? second * (1 - second) * 0.24 : 0;
       state.time = time;
     },
   };

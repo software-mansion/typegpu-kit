@@ -152,7 +152,7 @@ export function createGlobe(
     'use gpu';
     const cell = d.vec2f(std.atan2(ray.x, -ray.z) * 26, ray.y * 34);
     const grain = perlin2d.sample(cell) * perlin2d.sample(cell * 1.7 + 9.1);
-    const dark = std.smoothstep(0.9, 0.05, std.length(sky) * air.lamp.$.exposure);
+    const dark = std.smoothstep(0.9, 0.05, std.length(sky) * air.lamp.$.seen);
     return std.smoothstep(0.2, 0.32, grain) * dark * std.smoothstep(0.05, 0.4, ray.y);
   };
 
@@ -166,17 +166,17 @@ export function createGlobe(
   /** Distance to the lander, no taller than a grain of rice. */
   const lander = (p: d.v3f) => {
     'use gpu';
-    const q = (p - d.vec3f(LANDER.x, HORIZON + 0.035 * TALL, LANDER.y)) / CRAFT;
+    const q = (p - d.vec3f(LANDER.x, HORIZON + 0.035 * TALL + stage.$.hop, LANDER.y)) / CRAFT;
     const side = d.vec3f(std.abs(q.x), q.y, std.abs(q.z));
-    const hull = std.max(std.length(q.xz) - 0.066, std.abs(q.y - 0.105) - 0.03);
-    const dome = std.length(q - d.vec3f(0, 0.14, 0)) - 0.046;
-    const foot = d.vec3f(0.1, 0, 0.1);
-    const hip = d.vec3f(0.04, 0.1, 0.04);
+    const across = std.length(q.xz);
+    const hull = std.max(across - 0.105 + std.abs(q.y - 0.115) * 0.5, std.abs(q.y - 0.115) - 0.04);
+    const dome = std.length(q - d.vec3f(0, 0.15, 0)) - 0.068;
+    const foot = d.vec3f(0.115, 0.008, 0.115);
+    const hip = d.vec3f(0.05, 0.1, 0.05);
     const t = std.saturate(std.dot(side - foot, hip - foot) / std.dot(hip - foot, hip - foot));
-    const legs = std.length(side - foot - (hip - foot) * t) - 0.009;
-    const mast = std.max(std.length(q.xz - d.vec2f(0.02, 0)) - 0.005, std.abs(q.y - 0.21) - 0.05);
-    const dish = std.length(q - d.vec3f(0.02, 0.265, 0)) - 0.02;
-    return std.min(std.min(std.min(hull, dome), legs), std.min(mast, dish)) * CRAFT;
+    const legs = std.min(std.length(side - foot - (hip - foot) * t) - 0.01, std.length((side - foot) * d.vec3f(1, 2.2, 1)) - 0.028);
+    const mast = std.max(std.length(q.xz) - 0.005, std.abs(q.y - 0.25) - 0.04);
+    return std.min(std.min(std.min(hull, dome), legs), mast) * CRAFT * 0.85;
   };
 
   /** The light of the land where a ray meets it. */
@@ -206,7 +206,11 @@ export function createGlobe(
       color = std.mix(d.vec3f(0.34, 0.22, 0.1) * grit, d.vec3f(0.1, 0.05, 0.02), crack);
     }
     if (craft) {
-      color = d.vec3f(0.85, 0.82, 0.76);
+      // Gold foil under a white dome with one round window
+      const part = at.y - HORIZON - stage.$.hop;
+      color = std.select(d.vec3f(0.85, 0.5, 0.16), d.vec3f(0.9, 0.88, 0.84), part > 0.16);
+      const pane = std.length(d.vec2f(at.x - LANDER.x - 0.01, part - 0.195)) - 0.026;
+      color = std.select(color, d.vec3f(0.05, 0.08, 0.12), pane < 0 && part > 0.16);
       wet = 0;
       const e = d.vec2f(0.003, 0);
       const here = lander(at);
@@ -280,7 +284,7 @@ export function createGlobe(
       }
     }
     // The lander, where a ray passes near it
-    const mid = d.vec3f(LANDER.x, HORIZON + 0.15, LANDER.y);
+    const mid = d.vec3f(LANDER.x, HORIZON + 0.15 + stage.$.hop, LANDER.y);
     const close = std.dot(mid - o, v);
     let craft = false;
     if (std.length(o + v * close - mid) < 0.26) {
@@ -301,14 +305,14 @@ export function createGlobe(
     if (hit > 0) {
       light = landLight(o + v * hit, v, sky, craft);
     } else {
-      light = sky + suns(up) * 0.9 + starsAt(up, sky) * 0.12 / air.lamp.$.exposure;
+      light = sky + suns(up) * 0.9 + starsAt(up, sky) * 0.12 / air.lamp.$.seen;
     }
     // The mast's lamp
-    const beacon = d.vec3f(LANDER.x + 0.02, HORIZON + 0.29, LANDER.y);
+    const beacon = d.vec3f(LANDER.x, HORIZON + 0.305 + stage.$.hop, LANDER.y);
     const off = std.length(o + v * std.dot(beacon - o, v) - beacon);
     const blink = std.pow(std.max(std.sin(stage.$.time * 3.2), 0), 12);
     const glow = std.exp(-off * off * 5000) * blink * 4;
-    return light * air.lamp.$.exposure + d.vec3f(1, 0.12, 0.06) * glow;
+    return light * air.lamp.$.seen + d.vec3f(1, 0.12, 0.06) * glow;
   };
 
   let stale = true;

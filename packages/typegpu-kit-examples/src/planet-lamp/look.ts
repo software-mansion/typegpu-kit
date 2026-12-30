@@ -7,7 +7,7 @@ import { GLOBE, RADIUS, type Stage } from './stage.ts';
 
 const STEPS = 110;
 const FAR = 16;
-const SHADOW_STEPS = 30;
+const SHADOW_STEPS = 40;
 /** Shadow sharpness: a ray that passes `d` off an edge at distance `t` keeps `SHARP × d / t`. */
 const SHARP = 20;
 /** Colours of the lamp's light in the room, against the sky it was summed from. */
@@ -55,7 +55,7 @@ export function createLook(
       const near = room.casters(from + ray * t);
       light = std.min(light, (SHARP * near) / t);
       if (light < 0.004) break;
-      t += std.clamp(near, 0.035, 0.6);
+      t += std.clamp(near * 0.75, 0.03, 0.4);
     }
     const s = std.saturate(light);
     return s * s * (3 - 2 * s);
@@ -115,7 +115,7 @@ export function createLook(
     if (glass > 0 && glass < t) {
       const enter = (eye + ray * glass - globe.globeAt()) / RADIUS;
       const edge = 1 - std.saturate(-std.dot(enter, ray));
-      let light = globe.inside(enter, ray) * (std.min(stage.$.power, 1.6) * 0.85);
+      let light = globe.inside(enter, ray) * std.min(stage.$.power, 1.6);
       // Thick glass at the rim, and the dark room mirrored in it
       const rim = std.pow(edge, 5);
       light *= 1 - rim * 0.65;
@@ -168,7 +168,7 @@ export function createLook(
       const fresnel = std.pow(1 - std.saturate(std.dot(n, view)), 4);
       if (kind === BRASS) {
         const shine = std.saturate(std.dot(back, away / std.sqrt(far2)) * 0.5 + 0.5);
-        const streak = std.smoothstep(0.4, 0.9, std.abs(back.x)) * 0.4 + std.pow(shine, 6) * 1.6;
+        const streak = std.pow(shine, 5) * 2 + std.smoothstep(0.55, 0.9, std.sin(back.x * 5 + 1.2)) * 0.35;
         light += base * (mean + key * 0.7) * (streak * open * 0.8);
       } else if (meet > 0) {
         const enter = p + back * meet - globe.globeAt();

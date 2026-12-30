@@ -155,7 +155,7 @@ export function createCat(stage: TgpuUniform<typeof Stage>) {
   const eyes = (p: d.v3f) => {
     'use gpu';
     const h = toHead(p);
-    if (h.z < 0.1 || std.abs(h.y) > 0.3) return d.vec4f();
+    if (h.z < 0.1 || std.abs(h.y) > 0.3 || head(p) > 0.02) return d.vec4f();
     const open = std.select(stage.$.eyes.x, stage.$.eyes.y, h.x > 0);
     const e = d.vec2f(std.abs(h.x) - 0.2, h.y - 0.045);
     const slant = e.y - e.x * 0.22;
