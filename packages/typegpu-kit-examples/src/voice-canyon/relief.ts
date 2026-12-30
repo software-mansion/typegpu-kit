@@ -146,10 +146,8 @@ export function createRelief(root: TgpuRoot) {
 
     // A rounded brow round the cut keeps the water in
     const edge = -bubble(p);
-    height = std.max(
-      height,
-      std.min(height + 0.02, down.lip + 0.38) * std.smoothstep(0.2, 0.02, edge) * (1 - leaves),
-    );
+    const brow = std.smoothstep(0.24, 0.02, edge) * (1 - leaves) * 0.035;
+    height = std.max(height, std.min(height + brow, down.lip + 0.38));
     canyon.$[gid.y * CELLS.x + gid.x] = height;
   });
 
