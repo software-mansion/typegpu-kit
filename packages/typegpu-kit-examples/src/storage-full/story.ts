@@ -4,7 +4,7 @@ import { d } from 'typegpu';
 export type Scene = 'fill' | 'last' | 'full' | 'arrive' | 'press' | 'burst' | 'alone';
 
 /** Seconds of each scene but `fill` and `last`, which wait for the measured share. */
-const LENGTHS = { full: 0.75, arrive: 0.65, press: 1.15, burst: 1.1, alone: 1.5 } as const;
+const LENGTHS = { full: 0.6, arrive: 0.6, press: 1.05, burst: 1, alone: 1.7 } as const;
 const NEXT = {
   full: 'arrive',
   arrive: 'press',
@@ -24,6 +24,9 @@ const REST = { gap: 0.01, swell: 0.016 };
 
 /** The gap the heart takes, in world units. */
 export const LAST = { x: -0.42, y: 0.04, radius: 0.118 };
+/** Where the heart comes in, above the page, and how long until it drops into the gap. */
+const HIGH = -1.4;
+const HOVER = 0.62;
 
 /** Orders for one step, as `Step` numbers them. */
 export const ORDER = { none: 0, take: 1, bring: 2, release: 3, add: 4, heart: 5 };
@@ -33,7 +36,7 @@ export const SWEEP = { none: 0, burst: 1, tidy: 2 };
 export function createStory(options: { pace: () => number }) {
   let scene: Scene = 'fill';
   /** Seconds into the scene. */
-  let at = 1.1;
+  let at = 0.5;
   let touched = Infinity;
   let holding = false;
   let extra = 0;
@@ -44,6 +47,8 @@ export function createStory(options: { pace: () => number }) {
   let refill = -9;
   /** How long the case has been full but for the last gap. */
   let waiting = 0;
+  /** Whether the heart is still over its gap. */
+  let hovering = false;
   const orders: { order: number; hand?: d.v2f }[] = [];
 
   const state = {
@@ -66,7 +71,9 @@ export function createStory(options: { pace: () => number }) {
   const enter = (next: Scene) => {
     scene = next;
     at = 0;
-    if (next === 'last') orders.push({ order: ORDER.heart, hand: d.vec2f(LAST.x, LAST.y) });
+    waiting = 0;
+    hovering = next === 'last';
+    if (hovering) orders.push({ order: ORDER.heart, hand: d.vec2f(LAST.x, HIGH) });
     if (next === 'arrive') orders.push({ order: ORDER.bring, hand: d.vec2f(-0.55, -1.9) });
     if (next === 'press') orders.push({ order: ORDER.release });
     if (next === 'burst') {
@@ -75,8 +82,14 @@ export function createStory(options: { pace: () => number }) {
     }
   };
 
+  const letGo = () => {
+    if (hovering) orders.push({ order: ORDER.release });
+    hovering = false;
+  };
+
   const touch = () => {
     touched = 0;
+    letGo();
     if (scene === 'arrive') {
       orders.push({ order: ORDER.release });
       scene = 'full';
@@ -120,18 +133,19 @@ export function createStory(options: { pace: () => number }) {
         state.births = at < 1 ? 2 : 4;
         state.last = LAST.radius;
         // The files swell shut the last slivers, slower as they close
-        state.swell = REST.swell * Math.min(Math.max((at - 3.4) / 1.7, 0), 1) ** 1.6;
-        waiting = (at > 4.6 && share > SETTLED) || at > 9 ? waiting + dt : 0;
-        if (waiting > 0.6) enter('last');
+        state.swell = REST.swell * Math.min(Math.max((at - 3.2) / 1.2, 0), 1) ** 1.6;
+        waiting = (at > 4.3 && share > SETTLED) || at > 9 ? waiting + dt : 0;
+        if (waiting > 0.35) enter('last');
       } else if (scene === 'last') {
-        if (share > FULL || at > 2.5) enter('full');
+        if (at > HOVER) letGo();
+        if ((share > FULL && at > HOVER + 0.25) || at > 3) enter('full');
       } else if (scene !== 'full' || alone) {
         if (at > LENGTHS[scene]) enter(NEXT[scene]);
       }
-      if (scene !== 'fill') state.last = 0;
+      if (scene !== 'fill' && !hovering) state.last = 0;
       if (scene === 'last') {
         state.births = 0;
-        state.swell = REST.swell * (1 + Math.max(at - 0.5, 0) * 2);
+        state.swell = REST.swell * (1 + Math.max(at - HOVER - 0.2, 0) * 2);
       }
       if (scene === 'full' || scene === 'arrive' || scene === 'press') {
         state.births = 3;
@@ -146,6 +160,11 @@ export function createStory(options: { pace: () => number }) {
       // Neighbours get a moment to take the room of a file that left, before new ones do
       if (holding || sinceTaken < 1.2 || refill > 0) state.births = 0;
 
+      if (scene === 'last' && hovering) {
+        // Down to the gap, a hover, then in
+        const t = Math.min(at / 0.4, 1);
+        state.hand = d.vec2f(LAST.x, HIGH + (LAST.y - HIGH) * (1 - (1 - t) ** 3));
+      }
       if (scene === 'arrive') {
         const t = Math.min(at / (LENGTHS.arrive - 0.08), 1);
         state.hand = d.vec2f(-0.55 + 0.2 * t, -1.9 + 1.88 * (1 - (1 - t) ** 3));
@@ -167,17 +186,23 @@ export function createStory(options: { pace: () => number }) {
       state.open = Math.abs(Math.min(blinking / 0.07, 1) * 2 - 1);
 
       if (noted > 0) state.status = note;
-      else if (scene === 'fill') state.status = at < 2.4 ? 'Adding 47 screenshots' : 'Making it fit';
+      else if (scene === 'fill')
+        state.status = at < 2.4 ? 'Adding 47 screenshots' : 'Making it fit';
       else if (scene === 'last') state.status = 'One gap left';
       else if (scene === 'full') state.status = 'No space left';
       else if (scene === 'arrive') state.status = 'Adding 1 more photo';
       else if (scene === 'press') state.status = 'It will fit';
       else if (scene === 'burst') state.status = 'It did not fit';
-      else state.status = '1 item left: Other';
+      else state.status = 'Other cannot be deleted';
     },
 
     /** The next order for the simulation, taken once a step. */
     take() {
+      // A sweep ends its step before orders are read, so they wait
+      if (state.sweep !== SWEEP.none) {
+        state.order = ORDER.none;
+        return;
+      }
       const next = orders.shift();
       state.order = next?.order ?? ORDER.none;
       if (next?.hand) state.hand = next.hand;

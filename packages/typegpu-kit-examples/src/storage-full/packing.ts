@@ -2,7 +2,6 @@ import { randf } from '@typegpu/noise';
 import { readback, type Frame } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import {
-  Case,
   GONE,
   HELD,
   Item,
@@ -16,13 +15,17 @@ import {
   sdItem,
   THROWN,
 } from './files.ts';
+import { CAPACITY, createTiles, NONE, Step } from './tiles.ts';
 
-export const CAPACITY = 768;
-const NONE = 0xffffffff;
-/** Files each tile lists, nearest first. */
-const LISTED = 16;
-const MAX_TILES = 7000;
-const TILE = 0.05;
+/** Where Other lives, which never leaves for long. */
+const FIRST = {
+  position: d.vec2f(0.42, 0.06),
+  size: 0.05,
+  goal: 0.23,
+  kind: OTHER,
+  state: PACKED,
+  seed: 0.3,
+};
 /** Cells of the occupancy field across the case and its bulge, and their side. */
 const CELL = 0.0062;
 /** Cells along a block, which offers its deepest gap as a place for the next file. */
@@ -32,7 +35,7 @@ const MAX_BLOCKS = 1200;
 const PARTS = 256;
 const DEPTH_PARTS = 16384;
 /** Room around the case for its bulge. */
-const MARGIN = 0.16;
+const MARGIN = 0.26;
 
 const Sums = d.struct({
   x: d.atomic(d.i32),
@@ -41,129 +44,25 @@ const Sums = d.struct({
   overlap: d.atomic(d.i32),
 });
 
-/** What a step reads: the case, the grids over it and what the hand and the script ask for. */
-export const Step = d.struct({
-  bag: Case,
-  /** World rectangle of the tiles, which cover the screen. */
-  tileOrigin: d.vec2f,
-  tileCount: d.vec2u,
-  cellOrigin: d.vec2f,
-  cellCount: d.vec2u,
-  hand: d.vec2f,
-  tile: d.f32,
-  time: d.f32,
-  dt: d.f32,
-  /** The smallest gap worth a file, as the radius of the circle that fits. */
-  gap: d.f32,
-  /** How far every file swells over its outline to close what no file fits. */
-  swell: d.f32,
-  growth: d.f32,
-  /** Centre and radius of the one gap kept open for the last file, or a radius of 0. */
-  last: d.vec3f,
-  /** 1 takes the file under the hand, 2 brings a new photo, 3 lets go, 4 adds a file there, 5 a heart. */
-  order: d.u32,
-  /** 1 throws every file but the first out of the case, 2 deletes a few of the smallest. */
-  sweep: d.u32,
-  /** The most files one step adds. */
-  births: d.u32,
-});
-
-export const Nearest = d.struct({ a: d.u32, b: d.u32, da: d.f32, db: d.f32 });
-
 /**
  * Packs files of any outline into the case without overlap. Tiles list the files nearest to them,
- * so a cell or pixel finds its two nearest outlines exactly. The nearer owns the point, which is
- * why files never overlap. Each step sums the contacts of every file over the cells, then moves,
+ * and of those the nearest outline owns a cell or pixel, which is why files never overlap. Each step sums the contacts of every file over the cells, then moves,
  * turns and grows it until it touches. The deepest gap of each block gets the next file.
  */
 export function createPacking(root: TgpuRoot) {
   const step = root.createUniform(Step);
   const items = root.createBuffer(d.arrayOf(Item, CAPACITY)).$usage('storage');
-  const tiles = root.createBuffer(d.arrayOf(d.u32, MAX_TILES * LISTED)).$usage('storage');
+  const tiles = createTiles(root, step, items);
   const hand = root.createBuffer(d.arrayOf(d.u32, 2), [NONE, 0]).$usage('storage');
   const sums = root.createMutable(d.arrayOf(Sums, CAPACITY));
   const gaps = root.createMutable(d.arrayOf(d.atomic(d.u32), MAX_BLOCKS));
   // Cells in the case, cells covered, then covered cells per kind
-  const counts = root
-    .createBuffer(d.arrayOf(d.atomic(d.u32), 2 + KINDS.length))
-    .$usage('storage');
+  const counts = root.createBuffer(d.arrayOf(d.atomic(d.u32), 2 + KINDS.length)).$usage('storage');
   const counting = counts.as('mutable');
   const read = readback.create(root, counts, { as: Uint32Array, hz: 60 });
   const moving = items.as('mutable');
   const still = items.as('readonly');
-  const listing = tiles.as('mutable');
-  const listed = tiles.as('readonly');
   const holding = hand.as('mutable');
-
-  /** Where the list of the tile under a point starts. */
-  const listAt = (point: d.v2f) => {
-    'use gpu';
-    const at = std.clamp(
-      d.vec2i(std.floor((point - step.$.tileOrigin) / step.$.tile)),
-      d.vec2i(0),
-      d.vec2i(step.$.tileCount) - 1,
-    );
-    return (d.u32(at.y) * step.$.tileCount.x + d.u32(at.x)) * LISTED;
-  };
-
-  /** The two packed files whose outlines are nearest to a point. */
-  const nearest = (point: d.v2f) => {
-    'use gpu';
-    const from = listAt(point);
-    const found = Nearest({ a: NONE, b: NONE, da: 9, db: 9 });
-    for (let k = d.u32(0); k < LISTED; k++) {
-      const index = listed.$[from + k];
-      if (index === NONE) break;
-      if (still.$[index].state === PACKED) {
-        const distance = sdItem(still.$[index], point, step.$.time);
-        if (distance < found.da) {
-          found.b = found.a;
-          found.db = found.da;
-          found.a = index;
-          found.da = distance;
-        } else if (distance < found.db) {
-          found.b = index;
-          found.db = distance;
-        }
-      }
-    }
-    return found;
-  };
-
-  /** The topmost thrown file over a point and the distance to it, larger ones being nearer the eye. */
-  const topmost = (point: d.v2f, margin: number) => {
-    'use gpu';
-    const from = listAt(point);
-    const found = Nearest({ a: NONE, b: NONE, da: 9, db: 9 });
-    let largest = d.f32(0);
-    for (let k = d.u32(0); k < LISTED; k++) {
-      const index = listed.$[from + k];
-      if (index === NONE) break;
-      if (still.$[index].state !== THROWN || still.$[index].size <= largest) continue;
-      const distance = sdItem(still.$[index], point, step.$.time);
-      if (distance < margin) {
-        found.a = index;
-        found.da = distance;
-        largest = still.$[index].size;
-      }
-    }
-    return found;
-  };
-
-  /** Distance to the nearest thrown file, for its shadow. */
-  const aloft = (point: d.v2f) => {
-    'use gpu';
-    const from = listAt(point);
-    let least = d.f32(9);
-    for (let k = d.u32(0); k < LISTED; k++) {
-      const index = listed.$[from + k];
-      if (index === NONE) break;
-      if (still.$[index].state === THROWN) {
-        least = std.min(least, sdItem(still.$[index], point, step.$.time));
-      }
-    }
-    return least;
-  };
 
   /** Direction away from a file at a point. */
   const away = (index: number, point: d.v2f) => {
@@ -176,47 +75,6 @@ export function createPacking(root: TgpuRoot) {
     );
     return slope / std.max(std.length(slope), 1e-6);
   };
-
-  const listKernel = tgpu.computeFn({
-    workgroupSize: [64],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
-    'use gpu';
-    const columns = step.$.tileCount.x;
-    if (gid.x >= columns * step.$.tileCount.y) return;
-    const tile = d.vec2f(d.f32(gid.x % columns), d.f32(std.intdiv(gid.x, columns)));
-    const centre = step.$.tileOrigin + (tile + 0.5) * step.$.tile;
-    const indices = d.arrayOf(d.u32, LISTED)();
-    const distances = d.arrayOf(d.f32, LISTED)();
-    let count = d.u32(0);
-    for (let i = d.u32(0); i < CAPACITY; i++) {
-      const state = still.$[i].state;
-      if (state === GONE || state === HELD) continue;
-      // Skip outlines that cannot be near before measuring them
-      const loose = std.distance(still.$[i].position, centre) - still.$[i].size * 1.6;
-      if (count === LISTED && loose > distances[LISTED - 1]) continue;
-      if (loose > 0.5) continue;
-      const distance = sdItem(still.$[i], centre, step.$.time);
-      if (count === LISTED && distance >= distances[LISTED - 1]) continue;
-      let k = std.min(count, d.u32(LISTED - 1));
-      while (k > 0) {
-        if (distances[k - 1] <= distance) break;
-        distances[k] = distances[k - 1];
-        indices[k] = indices[k - 1];
-        k -= 1;
-      }
-      distances[k] = distance;
-      indices[k] = i;
-      count = std.min(count + 1, d.u32(LISTED));
-    }
-    // A file farther than the nearest by the tile's diagonal is nearest nowhere in it. A little more
-    // keeps the seams the shading reads, and thrown ones overlap, so all over the tile stay
-    const reach = std.max(distances[0] + step.$.tile * 1.5 + 0.12, step.$.tile);
-    for (let k = d.u32(0); k < LISTED; k++) {
-      const kept = k < count && distances[k] < reach;
-      listing.$[gid.x * LISTED + k] = std.select(d.u32(NONE), indices[k], kept);
-    }
-  });
 
   /** Adds a push at a point to a file's sums. */
   const push = (index: number, point: d.v2f, force: d.v2f) => {
@@ -235,7 +93,7 @@ export function createPacking(root: TgpuRoot) {
     if (gid.x >= step.$.cellCount.x || gid.y >= step.$.cellCount.y) return;
     const point = step.$.cellOrigin + (d.vec2f(gid.xy) + 0.5) * CELL;
     const wall = sdCase(point, step.$.bag);
-    const near = nearest(point);
+    const near = tiles.nearest(point);
     if (wall > 0) {
       if (near.da < 0) {
         const e = CELL;
@@ -306,6 +164,17 @@ export function createPacking(root: TgpuRoot) {
       item.angle += item.spin * dt;
       item.size *= 1 + dt * 0.55;
       if (item.age > 2.2) item.state = GONE;
+      if (item.age > 1.1 && i === 0) {
+        // Nobody gets rid of Other
+        item.position = d.vec2f(FIRST.position);
+        item.velocity = d.vec2f();
+        item.spin = 0;
+        item.angle = 0;
+        item.size = FIRST.size;
+        item.goal = FIRST.goal;
+        item.state = PACKED;
+        item.age = 0;
+      }
     } else {
       // Contacts spread along the outline, whose length in cells is about 7 sizes
       const outline = std.max((item.size * 7) / CELL, 6);
@@ -320,7 +189,8 @@ export function createPacking(root: TgpuRoot) {
       const bears = std.select(d.f32(0.5), d.f32(0.75), item.kind === OTHER);
       const rate = std.clamp(1 - pressure / bears, -1, 1) * step.$.growth;
       item.size += (item.size * 1.5 + 0.02) * rate * dt;
-      if (pressure < 0.2) item.goal = std.min(item.goal * (1 + dt * 0.12), std.max(item.goal, 0.34));
+      if (pressure < 0.2)
+        item.goal = std.min(item.goal * (1 + dt * 0.12), std.max(item.goal, 0.34));
       item.size = std.clamp(item.size, 0.006, item.goal);
       item.pressure = std.mix(item.pressure, pressure, 0.2);
       if (sdCase(item.position, step.$.bag) > 0.12) item.state = THROWN;
@@ -344,6 +214,11 @@ export function createPacking(root: TgpuRoot) {
     const point = d.vec2f(step.$.hand);
     const order = step.$.order;
 
+    // A new grip lets go of whatever the hand held
+    if ((order === 1 || order === 2 || order === 5) && holding.$[0] !== NONE) {
+      moving.$[holding.$[0]].state = PACKED;
+      holding.$[0] = NONE;
+    }
     if (order === 1) {
       let best = d.u32(NONE);
       let least = d.f32(0.03);
@@ -377,7 +252,11 @@ export function createPacking(root: TgpuRoot) {
           continue;
         }
         if (i === 0) continue;
-        if (step.$.sweep === 2 && (moving.$[i].size > 0.05 || moving.$[i].size < 0.026 || cleared >= 6)) continue;
+        if (
+          step.$.sweep === 2 &&
+          (moving.$[i].size > 0.05 || moving.$[i].size < 0.026 || cleared >= 6)
+        )
+          continue;
         cleared += 1;
         const from = moving.$[i].position / step.$.bag.half;
         const kick = d.vec2f(randf.sample() - 0.5, randf.sample() - 0.5);
@@ -409,13 +288,10 @@ export function createPacking(root: TgpuRoot) {
           born.state = PACKED;
         } else if (order === 5) {
           born.kind = LIKE;
-          born.angle = 0;
-          born.size = 0.03;
+          born.size = 0.15;
           born.goal = 0.15;
-          born.state = PACKED;
-        } else {
-          holding.$[0] = slot;
         }
+        if (order !== 4) holding.$[0] = slot;
         moving.$[slot] = Item(born);
         slot += 1;
       }
@@ -483,50 +359,29 @@ export function createPacking(root: TgpuRoot) {
     if (gid.x < 2 + KINDS.length) std.atomicStore(counting.$[gid.x], 0);
   });
 
-  const list = root.createComputePipeline({ compute: listKernel });
   const field = root.createComputePipeline({ compute: fieldKernel });
   const move = root.createComputePipeline({ compute: moveKernel });
   const birth = root.createComputePipeline({ compute: birthKernel });
   const wipe = root.createComputePipeline({ compute: wipeKernel });
 
   // The first file is Other, which never leaves
-  items.patch({
-    0: {
-      position: d.vec2f(0.42, 0.06),
-      size: 0.16,
-      goal: 0.23,
-      kind: OTHER,
-      state: PACKED,
-      seed: 0.3,
-    },
-  });
+  items.patch({ 0: { ...FIRST, size: 0.16 } });
 
   let cells = d.vec2u(1, 1);
-  let tileTotal = 1;
 
   return {
     step,
     items: still,
     hand: hand.as('readonly'),
-    nearest,
-    topmost,
-    aloft,
+    tiles,
     counts: read,
 
     /** Lays the grids over a case of `half` size and a screen from `from` to `to`, in world units. */
     fit(half: d.v2f, from: d.v2f, to: d.v2f) {
-      const width = to.x - from.x;
-      const height = to.y - from.y;
-      let tile = TILE;
-      while (Math.ceil(width / tile) * Math.ceil(height / tile) > MAX_TILES) tile *= 1.1;
-      const across = d.vec2u(Math.ceil(width / tile), Math.ceil(height / tile));
-      tileTotal = across.x * across.y;
+      tiles.fit(from, to);
       const reach = d.vec2f(half.x + MARGIN, half.y + MARGIN);
       cells = d.vec2u(Math.ceil((reach.x * 2) / CELL), Math.ceil((reach.y * 2) / CELL));
       step.patch({
-        tile,
-        tileOrigin: from,
-        tileCount: across,
         cellOrigin: d.vec2f(-reach.x, -reach.y),
         cellCount: cells,
       });
@@ -536,8 +391,7 @@ export function createPacking(root: TgpuRoot) {
     advance(pass: TgpuComputePass) {
       pass.setPipeline(wipe);
       pass.dispatchWorkgroups(Math.ceil(MAX_BLOCKS / 64));
-      pass.setPipeline(list);
-      pass.dispatchWorkgroups(Math.ceil(tileTotal / 64));
+      tiles.list(pass);
       pass.setPipeline(field);
       pass.dispatchWorkgroups(Math.ceil(cells.x / 8), Math.ceil(cells.y / 8));
       pass.setPipeline(move);

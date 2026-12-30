@@ -10,11 +10,13 @@ import { createStory, LAST, SWEEP, type Scene } from './story.ts';
 
 const STEP = 1 / 60;
 /** Steps before the first frame, which opens on a case already filling. */
-const HEAD_START = 45;
+const HEAD_START = 15;
 /** Room between the case and the screen's sides, as a share of its width. */
 const FILLED = 0.93;
 const INK = d.vec4f(0.07, 0.11, 0.22, 1);
 const SOFT = d.vec4f(0.27, 0.35, 0.52, 1);
+/** About where Other sits, so that looking there it looks out of the page. */
+const ALONE = d.vec2f(0.44, 0.08);
 const [TITLE, SHARE, STATUS, FREE] = [0, 1, 2, 3];
 
 export interface SceneOptions {
@@ -30,8 +32,12 @@ const percent = (share: number) => {
   return value >= 90 ? `${value.toFixed(1)}%` : `${value.toFixed(0)}%`;
 };
 
+const place = (x: number, y: number, color: d.v4f) => ({ position: d.vec3f(x, y, 0), color });
+
 const headline = (scene: Scene, share: number) => {
-  if ((scene === 'burst' || scene === 'alone') && share < 0.5) return 'Storage almost empty';
+  if (scene === 'alone') return '1 item left: Other';
+  if (share > 0 && share < 0.4)
+    return scene === 'burst' ? 'Storage almost empty' : 'Storage available';
   return share >= 1 ? 'Storage full' : 'Storage almost full';
 };
 
@@ -89,7 +95,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const tall = height > width * 1.1;
     const u = tall ? Math.min(width / 390, height / 700) : Math.min(width / 1280, height / 800);
     const edge = (tall ? 20 : 46) * u;
-    const head = (tall ? 224 : 168) * u;
+    const head = (tall ? 228 : 176) * u;
     page.half = tall ? d.vec2f(0.92, 1.42) : d.vec2f(1.75, 0.74);
     const { half } = page;
     const room = height - head - (tall ? 24 : 26) * u;
@@ -109,8 +115,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       ? d.vec4f(width - edge - 59 * u, 151 * u, 59 * u, 17 * u)
       : d.vec4f(edge + 82 * u, 100 * u, 82 * u, 20 * u);
     page.button = pill;
-    const barY = (tall ? 190 : 146) * u;
-    const place = (x: number, y: number, color: d.v4f) => ({ position: d.vec3f(x, y, 0), color });
+    const barY = (tall ? 188 : 143) * u;
     words.labels.patch({
       [TITLE]: place(edge, (tall ? 42 : 48) * u, INK),
       [SHARE]: place(tall ? edge : width - edge, (tall ? 108 : 72) * u, INK),
@@ -230,6 +235,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         // An order belongs to one step
         const once = state.order !== 0 || state.sweep !== SWEEP.none;
         for (let i = 0; i < (once ? 1 : runs); i++) packing.advance(compute);
+        packing.tiles.list(compute);
         compute.end();
         packing.capture(frame);
         started = true;
@@ -242,8 +248,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const wander = d.vec2f(Math.sin(time * 1.3) * 1.2, Math.sin(time * 0.9 + 1) * 0.6);
       let gaze = story.scene === 'arrive' || story.scene === 'press' ? state.hand : wander;
       if (story.waiting) gaze = d.vec2f(LAST.x, LAST.y);
+      // The one left looks at us
+      if (story.scene === 'alone') gaze = ALONE;
       if (hovering || story.holding) gaze = pointer;
       const { shake } = state;
+      const { scene } = story;
+      const full = scene === 'full' && share > 0.995 && !story.freeing;
+      const shown = full || scene === 'arrive' || state.over > 0.01 ? 1 : share;
+      // Past full, the bar has no room left to show
+      const stretch = shown === 1 && share > 0.5 ? 1 / share : 1;
+      const part = (k: number) =>
+        d.vec4f(shares[k]!, shares[k + 1]!, shares[k + 2]!, shares[k + 3]!).mul(stretch);
       look.view.patch({
         pressed,
         gaze,
@@ -252,15 +267,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         gloss: values.gloss,
         tilt: Math.sin(time * 71) * 0.006 * shake,
         shake: d.vec2f(Math.sin(time * 83) * 0.012 * shake, Math.sin(time * 97) * 0.01 * shake),
-        shares: [
-          d.vec4f(shares[0]!, shares[1]!, shares[2]!, shares[3]!),
-          d.vec4f(shares[4]!, shares[5]!, shares[6]!, shares[7]!),
-        ],
+        shares: [part(0), part(4)],
       });
 
-      const { scene } = story;
-      const full = scene === 'full' && share > 0.995 && !story.freeing;
-      const shown = full || scene === 'arrive' || state.over > 0.01 ? 1 : share;
       // As it bursts, the page is as late as the counts to notice
       if (scene !== 'burst' || share < 0.5) {
         write(TITLE, headline(scene, shown), sizes.title, 'left');
@@ -273,7 +282,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       write(FREE, 'Free up space', sizes.free, 'center');
 
       // Nothing is in the air in most frames
-      const airborne = story.holding || !['fill', 'last', 'full'].includes(story.scene);
+      const airborne = story.holding || !['fill', 'full'].includes(story.scene);
       screen.record(frame, airborne || falling > 0 ? {} : { drawings: settled });
     },
   };

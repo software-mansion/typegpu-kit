@@ -43,7 +43,7 @@ export const Case = d.struct({ half: d.vec2f, corner: d.f32, bulge: d.f32 });
 export const sdCase = (point: d.v2f, bag: d.Infer<typeof Case>) => {
   'use gpu';
   const along = std.min(std.abs(point / bag.half), d.vec2f(1));
-  const bow = 1 + (1 - along.yx * along.yx) * bag.bulge * d.vec2f(0.5, 0.7);
+  const bow = 1 + (1 - along.yx * along.yx) * bag.bulge * d.vec2f(0.5, 0.55);
   return sdRoundedBox2d(point / bow, bag.half, bag.corner);
 };
 
