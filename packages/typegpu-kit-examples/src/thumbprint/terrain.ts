@@ -133,6 +133,37 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
     );
   };
 
+  /** How far a point stands above the land and its water. */
+  const above = (at: d.v3f) => {
+    'use gpu';
+    const shape = surface.shapeAt(at.xz);
+    return at.y - std.max(shape.x, shape.y) * day.tall(at.xz);
+  };
+
+  /**
+   * Where a line of sight truly meets the land. The drawn sheet has corners between its cells, and
+   * these would show as teeth along a shore.
+   */
+  const meet = (world: d.v3f, view: d.v3f) => {
+    'use gpu';
+    const stride = 0.9 / CELLS;
+    let far = -3 * stride;
+    let gap = above(world + view * far);
+    let found = d.f32(0);
+    if (gap > 0) {
+      for (let i = 0; i < 6; i++) {
+        const next = above(world + view * (far + stride));
+        if (next <= 0) {
+          found = far + (stride * gap) / (gap - next);
+          break;
+        }
+        far += stride;
+        gap = next;
+      }
+    }
+    return world + view * found;
+  };
+
   const land = (world: d.v3f, view: d.v3f, dx: d.v2f, dy: d.v2f, edge: number) => {
     'use gpu';
     const its = light.$;
@@ -174,14 +205,14 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
       const thick = std.clamp(here.y - under.x, 0, 0.5);
       const top = surface.tracesAt(p);
       // Ripples ride the flow in two phases, one fading in as the other starts over
-      const flow = here.zw;
-      const rate = 1.6;
+      const speed = std.length(here.zw);
+      const flow = here.zw * std.min(1, 0.8 / std.max(speed, 0.01));
+      const rate = 2.2;
       const phase = std.fract(its.time * rate);
       const other = std.fract(its.time * rate + 0.5);
       const first = grain.at(p - flow * (phase / rate), 0.62, dx, dy);
       const second = grain.at(p - flow * (other / rate) + 0.31, 0.62, dx, dy);
       const swell = std.mix(first, second, std.abs(phase * 2 - 1));
-      const speed = std.length(flow);
       const rough = 0.022 + std.min(speed, 2) * 0.03;
       const tilt = gradient(p, d.vec2f(0, 1)) * 0.8 + swell.zw * rough;
       const face = std.normalize(d.vec3f(-tilt.x, 1, -tilt.y));
@@ -201,13 +232,19 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
       const mirror = std.reflect(view, face);
       // What the water mirrors: the canyon wall if the ray meets one, else the sky
       let wall = d.f32(0);
+      let bank = d.vec2f(p);
       const heading = mirror.xz;
       for (let i = 1; i <= 7; i++) {
         const far = d.f32(i) * d.f32(i) * 0.009;
         const over = surface.heightAt(p + heading * far) * its.hills - (world.y + mirror.y * far);
+        if (over > 0 && wall === 0) {
+          bank = p + heading * far;
+        }
         wall = std.max(wall, std.saturate(over * 40));
       }
-      const lampwall = LAMP * (its.night * day.lit(p) * 0.9);
+      // By night the banks are dark but for the lamps along them
+      const spot = std.smoothstep(0.15, 0.75, grain.at(bank * 1.7, 0.9, dx, dy).x);
+      const lampwall = LAMP * (its.night * day.lit(p) * (0.1 + spot * 1.5));
       const shore = LIMESTONE * (its.sunColor * 0.16 + its.zenith * 0.4) + lampwall;
       water = std.mix(water, std.mix(day.sky(mirror), shore, wall), std.min(1, fresnel * 1.3));
       const half = std.normalize(its.sun - view);
@@ -215,25 +252,25 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
       water += its.sunColor * (std.min(sparkle, 9) * lit.x * cloud);
       // Foam breaks up into lace as it thins
       const froth = swell.x * 0.42 + swell.y * 0.3;
-      const lace = std.smoothstep(0.08, 0.55, top.z * 1.15 - 0.42 + froth);
+      const lace = std.smoothstep(0.08, 0.55, top.z * 0.95 - 0.36 + froth * 1.3);
       const shoreline = std.smoothstep(0.022, 0.004, depth) * 0.35 * std.step(0.004, thick);
       const white = std.saturate(lace + shoreline);
       const foamy =
         FOAM *
-        (0.82 + froth * 0.5) *
-        (its.sunColor * (lit.x * cloud * std.max(its.sun.y, 0.1) * 0.85) + its.zenith * lit.y + its.horizon * 0.2 + beam * 0.5);
+        (0.66 + froth * 0.9) *
+        (its.sunColor * (lit.x * cloud * std.max(its.sun.y, 0.1) * 0.85) + its.zenith * lit.y + its.horizon * 0.2 + beam * 0.12);
       water = std.mix(water, foamy, white * 0.92);
-      water += beam * 0.3;
+      water += beam * 0.07;
       if (its.night > 0) {
         // Lamps on the far bank draw out into streaks towards the eye
         const away = std.normalize(view.xz) + swell.zw * 0.05;
         let streaks = d.f32(0);
         for (let i = 1; i <= 5; i++) {
           const far = d.f32(i) * 0.075;
-          const bank = p + away * far;
-          streaks += lamplight(bank, surface.tracesAt(bank).x, dx, dy) * (1 - far * 1.7);
+          const across = p + away * far;
+          streaks += lamplight(across, surface.tracesAt(across).x, dx, dy) * (1 - far * 1.7);
         }
-        water += LAMP * (streaks * 0.16);
+        water += LAMP * (streaks * 0.07);
       }
       color = std.mix(color, water, covered);
     }
@@ -274,7 +311,7 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
     let color = glass(p, view) + glyph * (1 - risen);
     if (risen * (1 - outside) > 0) {
       const lines = glyph * (light.$.kindled * day.lit(p));
-      color = std.mix(color, land(world, view, dx, dy, edge) + lines, risen * (1 - outside));
+      color = std.mix(color, land(meet(world, view), view, dx, dy, edge) + lines, risen * (1 - outside));
     }
     return d.vec4f(color, 1);
   };

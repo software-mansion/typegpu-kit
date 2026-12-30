@@ -105,7 +105,7 @@ export function createProps(
       const isBoat = i >= firsts.boat && i < firsts.lighthouse;
       if (isBoat) {
         const k = i - firsts.boat;
-        const x = (randf.sample() * 2 - 1) * 1.5;
+        const x = ((d.f32(k) + 0.5) / CAST.boat.count - 0.5) * 3;
         const reach = 1 - (std.abs(x) / 3.35) ** 2.3;
         boats.$[k] = Boat({
           at: d.vec2f(x, 4.4 * std.pow(reach, 1 / 2.3) - 0.17 + randf.sample() * 0.05),
@@ -200,8 +200,8 @@ export function createProps(
         for (let k = d.u32(0); k < CAST.boat.count; k++) {
           const to = boat.at - boats.$[k].at;
           const near = std.length(to);
-          if (k !== i && near < 0.13) {
-            apart += (to / std.max(near, 0.001)) * (0.13 - near);
+          if (k !== i && near < 0.16) {
+            apart += (to / std.max(near, 0.001)) * (0.16 - near);
           }
         }
         const wish = here.zw * 1.05 + home * 0.16 + std.clamp(deeper * 3, d.vec2f(-0.7), d.vec2f(0.7)) + apart * 6;
@@ -234,9 +234,9 @@ export function createProps(
     'use gpu';
     const p = prop.foot.xz;
     const up = day.risen(p);
-    const gone = std.step(prop.foot.y - 0.05, surface.shapeAt(p).y);
+    const gone = std.smoothstep(0.14, 0.04, prop.foot.y - surface.shapeAt(p).x);
     const grown = std.max(std.smoothstep(0.35, 0.95, up), least);
-    return d.vec4f(p.x, prop.foot.y * day.tall(p), p.y, prop.foot.w * grown * gone);
+    return d.vec4f(p.x, prop.foot.y * day.tall(p), p.y, prop.foot.w * grown * std.max(gone, std.step(0.01, least)));
   };
 
   const bodies = passes.drawing({
@@ -388,15 +388,15 @@ export function createProps(
       const middle = lantern + line * far;
       // Turned about its own line to face the eye
       const broad = std.normalize(std.cross(line, cameras.current.$.position - middle));
-      const world = middle + broad * (uv.x * (0.02 + far * 0.13));
+      const world = middle + broad * (uv.x * (0.02 + far * 0.28));
       return Card({ position: cameras.toClip(world), uv, light: day.uniform.$.beam });
     },
     pixelOf: ({ uv, light }) => {
       'use gpu';
       const far = uv.y * 0.5 + 0.5;
-      const across = 1 - uv.x * uv.x;
-      const fade = (1 - far) ** 1.5 * across * across * (0.25 / (0.12 + far));
-      return d.vec4f(d.vec3f(1, 0.66, 0.3) * (fade * light * 0.42), 0);
+      const across = std.exp(-uv.x * uv.x * 5) - 0.0067;
+      const fade = (1 - far) ** 1.5 * across * (0.1 / (0.06 + far));
+      return d.vec4f(d.vec3f(1, 0.66, 0.3) * (fade * light * 0.36), 0);
     },
     interpolate: { uv: 'linear' },
     blend: {

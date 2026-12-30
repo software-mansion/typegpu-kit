@@ -7,8 +7,9 @@ import { CELLS, GRID, indexOf, insideOval, perCell, pointOf, sweep, uvOf } from 
 import type { Print } from './print.ts';
 import type { Water } from './water.ts';
 
-/** The least depth that shows as water rather than wet ground. */
+/** The least depth that shows as water rather than wet ground, and its share of a cliff's drop. */
 const SHOWN = 0.0035;
+const CLIFF = 0.3;
 /** Steps towards the sun, and the first one's length in world units. */
 const SHADOW = { steps: 22, first: 0.018, growth: 1.13, soft: 0.05 };
 const AROUND = 8;
@@ -39,10 +40,11 @@ export function createSurface(root: TgpuRoot, water: Water, print: Print, day: D
       const index = indexOf(gid.x, gid.y);
       const cell = d.vec2f(water.cells.$[index]);
       const p = pointOf(gid.xy);
-      const wet = cell.y > SHOWN;
       // The ground is shown smoothed over its cells. Water beside dry ground carries its level on
       // under it, for a crisp shore
       let ground = d.f32(0);
+      let lowest = d.f32(cell.x);
+      let highest = d.f32(cell.x);
       let weight = d.f32(0);
       let sum = d.f32(0);
       let found = d.f32(0);
@@ -54,7 +56,9 @@ export function createSurface(root: TgpuRoot, water: Water, print: Print, day: D
             const share = d.f32((2 - std.abs(x)) * (2 - std.abs(y)));
             ground += other.x * share;
             weight += share;
-            if (other.y > SHOWN) {
+            lowest = std.min(lowest, other.x);
+            highest = std.max(highest, other.x);
+            if (other.y > 0.02) {
               sum += other.x + other.y;
               found += 1;
             }
@@ -62,11 +66,14 @@ export function createSurface(root: TgpuRoot, water: Water, print: Print, day: D
         }
       }
       ground /= weight;
+      const wet = cell.y > SHOWN + (highest - lowest) * CLIFF;
       let level = cell.x + cell.y;
       if (!wet) {
         level = ground - 0.03;
         if (found > 0) {
-          level = std.min(sum / found, ground - 0.002);
+          // Against a cliff the shore lies inside the cell
+          const steep = std.smoothstep(0.02, 0.05, highest - lowest);
+          level = std.min(sum / found, ground - 0.002 + steep * 0.2);
         }
       }
       let left = d.f32(0);
