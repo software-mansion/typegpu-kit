@@ -5,8 +5,8 @@ import { perlin2d } from '@typegpu/noise';
 import { d, std, tgpu } from 'typegpu';
 import { NORMALS, SIDES, WEIGHT } from './plane.ts';
 
-/** Rooms the table of clean ones tells apart, a power of two. */
-export const TABLE = 262_144;
+/** Places in the table of clean rooms, a power of two. */
+export const TABLE = 65_536;
 /** Mirrors a pixel may cross. The rim's last visible rooms are about nine away. */
 const FOLDS = 14;
 /** Half the thickness of a wall and half the width of a door. */
@@ -262,7 +262,7 @@ export const floorAt = (at: d.Infer<typeof Folded>, clean: number, swept: number
 
   const boards = std.abs(std.fract(u.y * 7) - 0.5) / 7;
   let bright = tint * (1 - 0.09 * cover(0.066 - boards, size) * detail);
-  bright += 0.2 * std.exp(-front * front * 90) * std.step(1e-4, clean) * (1 - clean);
+  bright += 0.26 * std.exp(-front * front * 90) * std.step(1e-4, clean) * (1 - clean);
   let color = std.mix(dusty, bright, polished);
 
   // Shadows fall away from the light: sample towards it

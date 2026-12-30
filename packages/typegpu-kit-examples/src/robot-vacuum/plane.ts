@@ -81,12 +81,19 @@ export const between = (a: Vec, b: Vec, f: number): Vec => {
   );
 };
 
+/** The translation along the line from the view's middle through `p` that brings `p` nearer by `by`. */
+export const pull = (p: Vec, by: number): Frame =>
+  carry(ORIGIN, polar(by, Math.atan2(-p[1], -p[0])));
+
 /** Half a turn about `c`. */
 const halfTurn = (c: Vec): Frame => {
   const turned = (p: Vec) => plus(times(p, -1), c, -2 * dot(p, c));
   return [turned(IDENTITY[0]), turned(IDENTITY[1]), turned(IDENTITY[2])];
 };
-/** The hyperbolic translation along the geodesic from `a` that carries `a` to `b`: two half turns. */
+/**
+ * The hyperbolic translation along the geodesic from `a` that carries `a` to `b`: two half turns.
+ * Its rounding error grows as e^2d with the distance of `a`, so keep `a` in the visible disk.
+ */
 export const carry = (a: Vec, b: Vec): Frame => compose(halfTurn(between(a, b, 0.5)), halfTurn(a));
 
 /** The mirror in side `i`, in a room's own coordinates. */
@@ -94,6 +101,9 @@ const MIRRORS: readonly Frame[] = NORMALS.map((n) => {
   const mirrored = (p: Vec) => plus(p, n, -2 * dot(p, n));
   return [mirrored(IDENTITY[0]), mirrored(IDENTITY[1]), mirrored(IDENTITY[2])];
 });
+
+/** `p` in the coordinates of the room beyond side `i`. */
+export const mirror = (p: Vec, i: number): Vec => apply(MIRRORS[i]!, p);
 
 /** Weight of the walls that do not touch, in `step`. Any integer from 2 gives a faithful action. */
 export const WEIGHT = 3;
@@ -105,7 +115,7 @@ const HOME: Name = [0x4f452c81, 0x641bd7ca, 0x78f28313, 0x8dc92e5c, 0xa29fd9a5, 
  * commute when their walls touch and are free otherwise. This is its action on integer vectors: the
  * same room gets the same name by whichever doors it is reached, with nothing to round.
  */
-const step = (name: Name, i: number): Name => {
+export const step = (name: Name, i: number): Name => {
   const far = name[(i + 2) % SIDES]! + name[(i + 3) % SIDES]! + name[(i + 4) % SIDES]!;
   return name.map((value, k) => (k === i ? (Math.imul(WEIGHT, far) - value) >>> 0 : value));
 };

@@ -6,6 +6,7 @@ import { cover } from './flat.ts';
 const BODY = d.vec3f(0.17, 0.19, 0.33);
 const RIM = d.vec3f(0.3, 0.33, 0.52);
 const LAMP = d.vec3f(0.45, 1, 0.82);
+const CRUMBS = d.vec3f(0.5, 0.42, 0.38);
 const FUR = d.vec3f(1, 0.62, 0.22);
 const STRIPE = d.vec3f(0.87, 0.41, 0.1);
 const CREAM = d.vec3f(1, 0.94, 0.84);
@@ -19,6 +20,9 @@ export const Pose = d.struct({
   tail: d.f32,
   /** How far one eye is open, 0 to 1. */
   peek: d.f32,
+  /** How dusty the floor ahead is, 0 to 1, and seconds for the brushes. */
+  dust: d.f32,
+  time: d.f32,
   /** The cat's breathing, 0 to 1. */
   breath: d.f32,
   /** Whether the cat came along. */
@@ -138,13 +142,29 @@ export const pair = (under: d.v3f, p: d.v2f, pose: d.Infer<typeof Pose>, size: n
   const shadow = std.length(p - d.vec2f(0.12, -0.17));
   color = std.mix(color, color * d.vec3f(0.35, 0.3, 0.5), std.smoothstep(1.2, 0.85, shadow) * 0.6);
 
-  // The robot, turned to where it drives
+  // The robot, turned to where it drives, with crumbs ahead of its two spinning brushes
   const r = std.length(p);
   const q = turned(p, pose.heading);
+  const side = d.vec2f(q.x, std.abs(q.y));
+  for (let i = 0; i < 7; i++) {
+    const k = d.f32(i);
+    const run = std.fract(pose.time * 1.6 + k * 0.39);
+    const spread = (std.fract(k * 0.618) - 0.5) * 1.5 * (1 - run * 0.5);
+    const crumb = d.vec2f(std.cos(spread), std.sin(spread)) * std.mix(1.65, 0.95, run * run);
+    const grain = std.length(q - crumb) - 0.055 * (1 - run * 0.4);
+    color = std.mix(color, CRUMBS, cover(grain, size) * pose.dust * std.smoothstep(0, 0.2, run));
+  }
+  const hub = turned(side - d.vec2f(0.68, 0.74), pose.time * 9);
+  const petal = std.atan2(hub.y, hub.x) * (3 / (Math.PI * 2));
+  const arm = (std.fract(petal + 0.5) - 0.5) * ((Math.PI * 2) / 3);
+  const bristle = std.length(hub) * d.vec2f(std.cos(arm), std.sin(arm));
+  const brush = std.length(bristle - d.vec2f(std.clamp(bristle.x, 0, 0.27), 0)) - 0.035;
+  color = std.mix(color, BODY, cover(brush - 0.03, size));
+  color = std.mix(color, d.vec3f(1), cover(brush, size));
   color = std.mix(color, d.vec3f(1), cover(r - 1.06, size));
   color = std.mix(color, RIM, cover(r - 1, size));
   color = std.mix(color, BODY, cover(std.length(q + d.vec2f(0.07, 0)) - 0.88, size));
-  const lamp = segment(d.vec2f(q.x, std.abs(q.y)), d.vec2f(0.9, 0.22), d.vec2f(0.82, 0.42)) - 0.055;
+  const lamp = segment(side, d.vec2f(0.9, 0.18), d.vec2f(0.78, 0.48)) - 0.065;
   color = std.mix(color, LAMP, std.max(cover(lamp, size), std.exp(-std.max(lamp, 0) * 14) * 0.35));
   const button = std.abs(std.length(q + d.vec2f(0.1, 0)) - 0.5) - 0.02;
   color = std.mix(color, RIM, cover(button, size));
@@ -155,6 +175,6 @@ export const pair = (under: d.v3f, p: d.v2f, pose: d.Infer<typeof Pose>, size: n
   }
 
   // The cat is a little larger than its seat, and sits up when a room is done
-  const near = p / (1.16 + 0.07 * pose.peek) - d.vec2f(0, 0.05);
-  return cat(color, near, pose, size / 1.16);
+  const near = p / (1.06 + 0.07 * pose.peek) - d.vec2f(0, 0.05);
+  return cat(color, near, pose, size / 1.06);
 };

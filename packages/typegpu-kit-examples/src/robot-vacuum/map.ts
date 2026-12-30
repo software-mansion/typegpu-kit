@@ -10,7 +10,7 @@ import { AHEAD, TRAIL } from './robot.ts';
 import type { Frame, Vec } from './plane.ts';
 
 /** The robot's radius, and half the width it sweeps. */
-export const ROBOT = 0.285;
+export const ROBOT = 0.3;
 const SWEEP = 0.29;
 const LINKS = TRAIL + AHEAD;
 /** Towards the light, up and to the left. */
@@ -69,9 +69,17 @@ const Now = d.struct({
   up: d.vec3f,
   pin: d.vec3f,
   pinned: d.f32,
+  /** The tick over the room finished last, with its own right and up, and its size. */
+  tick: d.vec3f,
+  tickRight: d.vec3f,
+  tickUp: d.vec3f,
+  ticked: d.f32,
   links: d.u32,
   pose: d.align(16, Pose),
 });
+
+/** A room by its whole hash, and how clean it is, 0 to 1. */
+const Clean = d.struct({ room: d.u32, level: d.f32 });
 
 const v = ([x, y, t]: Vec) => d.vec3f(x, y, t);
 const inner = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1] - a[2] * b[2];
@@ -102,14 +110,15 @@ export function createMap(root: TgpuRoot) {
   const page = root.createUniform(Page);
   const now = root.createUniform(Now);
   const links = root.createReadonly(d.arrayOf(Link, LINKS));
-  /** How clean each room is, 0 to 1, by the low bits of its hash. */
-  const cleaned = root.createReadonly(d.arrayOf(d.f32, TABLE));
+  /** The rooms swept so far, by the low bits of their hash. */
+  const cleaned = root.createReadonly(d.arrayOf(Clean, TABLE));
 
-  /** The swept floor at `p` in x, and the drawn route in y. */
+  /** The swept floor at `p` in x, the line behind the robot in y and the beads ahead in z. */
   const passed = (p: d.v3f, size: number) => {
     'use gpu';
     let swept = d.f32(0);
     let drawn = d.f32(0);
+    let ahead = d.f32(0);
     for (let i = d.u32(0); i < now.$.links; i++) {
       const leg = links.$[i]!;
       const start = dot(p, leg.out);
@@ -123,10 +132,10 @@ export function createMap(root: TgpuRoot) {
       } else {
         const beads = (std.fract((leg.before + std.asinh(start)) / 0.15) - 0.5) * 0.15;
         const bead = std.length(d.vec2f(beads, gap)) - 0.026;
-        drawn = std.max(drawn, cover(bead, size) * -leg.shown);
+        ahead = std.max(ahead, cover(bead, size) * -leg.shown);
       }
     }
-    return d.vec2f(swept, drawn);
+    return d.vec3f(swept, drawn, ahead);
   };
 
   /** The bar, the green light and the endless time on the page. */
@@ -192,21 +201,40 @@ export function createMap(root: TgpuRoot) {
       const p = lift(inside);
       const folded = fold(now.$.view, p, tangent(inside, LIGHT));
       const marks = passed(p, size);
-      const clean = cleaned.$[folded.room & (TABLE - 1)]!;
+      const known = cleaned.$[folded.room & (TABLE - 1)]!;
+      const clean = known.level * std.select(d.f32(0), d.f32(1), known.room === folded.room);
       let color = floorAt(folded, clean, marks.x, size);
-      color = std.mix(color, d.vec3f(1), marks.y);
+      color = std.mix(color, d.vec3f(1), marks.y * (1 - 0.7 * clean));
+      color = std.mix(color, INK, marks.z);
 
       // The pin and its ripples
       const away = std.acosh(std.max(-dot(p, now.$.pin), 1));
       const wave = std.fract(at.time * 0.9);
-      const ripple = std.abs(away - wave * 0.42) - 0.02;
-      const mark = std.max(cover(ripple, size) * (1 - wave), cover(away - 0.1, size));
+      const ripple = std.abs(away - wave * 0.5) - 0.022;
+      // Never smaller than a few pixels, so that a far one is still seen
+      const blob = std.max(0.13, (6 * (1 + now.$.pin.z)) / at.radius);
+      const mark = std.max(cover(ripple, size) * (1 - wave), cover(away - blob, size));
+      color = std.mix(color, d.vec3f(1), cover(away - blob * 1.3, size) * now.$.pinned);
       color = std.mix(color, CORAL, mark * now.$.pinned);
-      color = std.mix(color, d.vec3f(1), cover(away - 0.045, size) * now.$.pinned);
+      color = std.mix(color, d.vec3f(1), cover(away - blob * 0.42, size) * now.$.pinned);
 
       const across = d.vec2f(dot(p, now.$.right), dot(p, now.$.up));
       const near = (across * 2) / (1 - dot(p, now.$.robot)) / ROBOT;
       if (std.length(near) < 1.8) color = pair(color, near, now.$.pose, size / ROBOT);
+
+      const badge = d.vec2f(dot(p, now.$.tickRight), dot(p, now.$.tickUp));
+      const b = (badge * 2) / (1 - dot(p, now.$.tick)) / std.max(now.$.ticked, 1e-3);
+      if (std.dot(b, b) < 0.25) {
+        const px = size / now.$.ticked;
+        color = std.mix(color, d.vec3f(1), cover(std.length(b) - 0.32, px));
+        color = std.mix(color, MINT, cover(std.length(b) - 0.275, px));
+        const short = d.vec2f(b.x + 0.035, b.y + 0.105);
+        const s = std.dot(short, d.vec2f(-Math.SQRT1_2, Math.SQRT1_2));
+        const l = std.dot(short, d.vec2f(Math.SQRT1_2, Math.SQRT1_2));
+        const stem = std.length(d.vec2f(s, l - std.clamp(l, 0, 0.255)));
+        const foot = std.length(d.vec2f(l, s - std.clamp(s, 0, 0.115)));
+        color = std.mix(color, d.vec3f(1), cover(std.min(stem, foot) - 0.033, px));
+      }
 
       // The dish darkens under its rim
       color *= 1 - 0.2 * std.smoothstep(0.9, 1.0, r) * d.vec3f(0.8, 1, 0.7);
@@ -219,7 +247,8 @@ export function createMap(root: TgpuRoot) {
     page,
     drawing,
     /** Marks how clean the rooms with this hash are, 0 to 1. */
-    polish: (hash: number, level: number) => cleaned.patch({ [hash % TABLE]: level }),
+    polish: (hash: number, level: number) =>
+      cleaned.patch({ [hash % TABLE]: { room: hash, level } }),
 
     /** Uploads the frame: the room in the middle, the robot's own frame, its trail and its route. */
     write(state: {
@@ -228,9 +257,10 @@ export function createMap(root: TgpuRoot) {
       trail: readonly Vec[];
       ahead: readonly Vec[];
       pin: Vec | undefined;
+      tick: { at: Frame; size: number };
       pose: d.InferInput<typeof Pose>;
     }) {
-      const { middle, robot, trail, ahead, pin } = state;
+      const { middle, robot, trail, ahead, pin, tick } = state;
       const legs: ReturnType<typeof link>[] = [];
       let from = 0;
       const chain = (points: readonly Vec[], shownAt: (i: number) => number) => {
@@ -265,6 +295,10 @@ export function createMap(root: TgpuRoot) {
         robot: v(robot[2]),
         pin: v(pin ?? [0, 0, 1]),
         pinned: pin ? 1 : 0,
+        tick: v(tick.at[2]),
+        tickRight: v(tick.at[0]),
+        tickUp: v(tick.at[1]),
+        ticked: tick.size,
         links: count,
         pose: state.pose,
       });
