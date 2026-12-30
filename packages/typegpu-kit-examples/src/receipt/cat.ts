@@ -8,6 +8,7 @@ const { sin, cos, max, min, abs } = Math;
 export const cat: Draw = (pen, { time, look, pull, done, sway }) => {
   const fur = { tone: 0.42 };
   const white = { tone: 1.05 };
+  const pad = { tone: 0.2 };
   const black = { tone: 0, look: 'flat' } as const;
   stage(pen, 0.9);
 
@@ -51,24 +52,32 @@ export const cat: Draw = (pen, { time, look, pull, done, sway }) => {
   });
 
   // Paws: one holds the frame, the other bats at whoever is looking
-  const bat = max(0, sin(time * 2.5 - 1.1)) ** 2 * (1 - tense);
+  const bat = max(0, sin(time * 2.5 - 2.4)) ** 2 * (1 - tense);
   for (const side of [-1, 1]) {
     pen.apart(() => {
       const up = side > 0 ? bat : 0;
       const paw = [
-        side * (0.15 + up * 0.05 + tense * 0.05),
-        -0.385 + up * 0.3 + up * sin(time * 15) * 0.045,
-        0.075 + up * 0.36,
+        // Between the words of the title, then back in the room
+        (side < 0 ? -0.118 : 0.179 + up * 0.02) + side * tense * 0.03,
+        -0.385 + up * 0.3 + up * sin(time * 15) * 0.045 + glad * 0.055,
+        0.075 + up * 0.36 - glad * 0.15,
       ] as const;
       pen.move(side * 0.1, FLOOR + 0.17, -0.13);
       pen.limb(paw[0] - side * 0.1, paw[1] - FLOOR - 0.17, paw[2] + 0.1, 0.055, 0.045, fur);
       pen
         .scale(1 + up * 0.25)
         .move(0, 0, 0.03)
-        .draw('ball', 0.064, 0.05, 0.066, white);
+        .draw('ball', 0.064, 0.05, 0.066, { tone: 0.85 });
       for (const toe of [-1, 0, 1]) {
-        pen.apart(() => pen.move(toe * 0.03, 0.004, 0.056).draw('ball', 0.02, 0.026, 0.016, white));
+        pen.apart(() => {
+          pen.move(toe * 0.034, 0.012 - abs(toe) * 0.008, 0.056);
+          pen.draw('ball', 0.021, 0.026, 0.016, { tone: 0.95 });
+          // Its pads show once it is raised
+          if (up > 0.02)
+            pen.move(0, 0.002, 0.008).draw('ball', 0.0125 * up, 0.015 * up, 0.0105, pad);
+        });
       }
+      if (up > 0.02) pen.move(0, -0.024, 0.055).draw('ball', 0.029 * up, 0.017 * up, 0.012, pad);
     });
   }
 
@@ -146,7 +155,7 @@ export const cat: Draw = (pen, { time, look, pull, done, sway }) => {
       if (fall <= 0) continue;
       pen.apart(() => {
         const around = k * 2.4;
-        const off = 0.017 * Math.sqrt(k) + (1 - fall) * 0.03;
+        const off = 0.017 * Math.sqrt(k) * (1 + (1 - fall) * 0.6);
         pen.move(cos(around) * off, 0.02 + (k < 4 ? 0.022 : 0) + (1 - fall * fall) * 0.5, 0);
         pen
           .move(0, 0, sin(around) * off)

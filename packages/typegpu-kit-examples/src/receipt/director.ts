@@ -54,6 +54,8 @@ export interface Ticket {
   readonly reach: clock.Spring;
   /** How hard it is pulled, from 0 to 1 as it tears. */
   pull: number;
+  /** Seconds the printer has tugged at it by itself. */
+  tug: number;
   /** How loose things in it trail behind the paper's moves, and where the paper was. */
   readonly sway: clock.Spring;
   x: number;
@@ -87,6 +89,7 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
     depth: clock.spring({ stiffness: 150, damping: 13 }),
     reach: clock.spring({ stiffness: 190, damping: 12 }),
     pull: 0,
+    tug: 0,
     sway: clock.spring({ stiffness: 90, damping: 7 }),
     x: 0,
     side: 1,
@@ -97,7 +100,7 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
     /** Seconds of the show. */
     time: 0,
     /** Seconds a finished ticket stays before the printer tears it off itself. */
-    stay: 3.9,
+    stay: 3.5,
     /** Seconds since the last touch. */
     idle: 1e3,
     current: tickets[0]!,
@@ -162,8 +165,9 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
   };
 
   /** Pulls a finished ticket off along a path of its own. */
-  const tearItself = (ticket: Ticket, since: number) => {
+  const tearItself = (ticket: Ticket) => {
     const { sheet } = ticket;
+    ticket.tug = sheet.state.grab ? ticket.tug + STEP : 0;
     const side = flights % 2 ? -1 : 1;
     const grab = (sheet.state.grab ??= {
       s: 0.2,
@@ -171,10 +175,10 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
       target: sheet.at(0.2, side * 0.38),
       grip: 0.3,
     });
-    const tug = smooth(since / 0.42);
+    const tug = smooth(ticket.tug / 0.42);
     const from = sheet.at(0.2, side * 0.38);
     grab.target = [from[0] + side * 0.05 * tug, from[1] + 0.05 * tug, from[2] + 0.055 * tug];
-    if (since > 0.42) tear(ticket, side > 0 ? 1 : 0);
+    if (ticket.tug > 0.42) tear(ticket, side > 0 ? 1 : 0);
   };
 
   /** Where the hand nobody sees carries a torn ticket: up, out toward the eye and past it. */
@@ -182,12 +186,12 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
     const { grab } = ticket.sheet.state;
     if (!grab || ticket === state.held) return;
     const t = ticket.torn;
-    if (t > 1.5) {
+    if (t > 1.95) {
       ticket.sheet.state.grab = undefined;
       return;
     }
     // Held up for a moment while the pen strikes it out, then away
-    const go = max(t - 0.8, 0) * 1.9;
+    const go = max(t - 1.25, 0) * 2;
     const side = Math.sign(grab.x) || 1;
     grab.target = [
       grab.target[0] + side * (0.12 + go * go * 9) * STEP,
@@ -213,7 +217,7 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
           tear(ticket, pull.x < 0 ? 0 : 1);
         }
         const wait = ticket.finished - FLAT - state.stay;
-        if (wait > 0 && state.idle > PATIENCE && !state.held) tearItself(ticket, wait);
+        if (wait > 0 && state.idle > PATIENCE && !state.held) tearItself(ticket);
         else if (pull && ticket !== state.held) sheet.state.grab = undefined;
       } else {
         const before = ticket.torn;
@@ -251,14 +255,13 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
       }
       if (ticket.torn > 7 && ticket !== state.held) ticket.alive = false;
     }
-    if (!state.current.alive || (state.current.torn > NEXT + 0.1 && state.current.alive))
-      load(state.next);
+    if (!state.current.alive || state.current.torn > NEXT + 0.1) load(state.next);
     for (let k = 0; k < 3; k++) state.gust[k]! *= 0.965;
   };
 
   /** Sets off with a ticket nearly printed. */
   const begin = () => {
-    load(opening);
+    load(opening % TASKS.length);
     const ticket = state.current;
     ticket.age = printing - OPENING * PASS;
     ticket.sheet.state.feed = feedAt(ticket.age);

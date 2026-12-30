@@ -210,7 +210,7 @@ export function createPaper(root: TgpuRoot, titles: readonly string[]) {
     const first = stroke(q, d.vec2f(21, 54), d.vec2f(32, 69), sheet.done * 6);
     const second = stroke(q, d.vec2f(32, 69), d.vec2f(60, 29), sheet.done * 6 - 1);
     const third = stroke(q, d.vec2f(12, 441), d.vec2f(388, 430), sheet.done * 2 - 1);
-    const pen = std.saturate((3.6 - std.min(std.min(first, second), third)) / sharp + 0.5);
+    const pen = std.saturate((5 - std.min(std.min(first, second), third)) / sharp + 0.5);
 
     // The head's glow on the line it burns
     if (sheet.way !== 0) {

@@ -5,8 +5,11 @@ import type { Form, FormName } from './forms.ts';
 /** Floats per part: three axes, each with a value beside it, then the place and the sheet. */
 const FLOATS = 16;
 
-/** How a part is inked: shaded, in one flat tone, or as the stage it all stands on. */
-export const LOOKS = { shaded: 0, flat: 1, stage: 2 } as const;
+/**
+ * How a part is inked: shaded, in one flat tone, as the stage it all stands on, or `light`, shaded
+ * but too light to throw a shadow.
+ */
+export const LOOKS = { shaded: 0, flat: 1, stage: 2, light: 3 } as const;
 
 export interface Ink {
   /** How light it is, from 0 for ink to 1 for paper. */

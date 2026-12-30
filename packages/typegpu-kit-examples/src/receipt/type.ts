@@ -130,10 +130,14 @@ export function createPage(width: number, height: number, scale: number) {
     y: number,
     options: { size: number; weight: number; spacing: number },
   ) => {
-    const { size, weight, spacing } = options;
+    const { size, weight } = options;
     const letters = measure(words, size, 0);
-    const wide = (right - left - weight - spacing * (words.length - 1)) / letters;
-    text(words, left + weight / 2, y, { ...options, wide });
+    const gaps = words.length - 1;
+    const room = right - left - weight;
+    // A short line spreads its letters once they are as wide as they were drawn
+    const wide = Math.min((room - options.spacing * gaps) / letters, 1);
+    const spacing = (room - letters * wide) / gaps;
+    text(words, left + weight / 2, y, { ...options, wide, spacing });
   };
 
   const box = (left: number, top: number, right: number, bottom: number, weight: number) => {

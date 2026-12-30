@@ -40,7 +40,7 @@ const smooth = (t: number) => {
 };
 
 /** How far a ticket is held up, by the seconds since it was torn. */
-const raised = (torn: number) => smooth(torn / 0.3) * (1 - smooth((torn - 0.9) / 0.5));
+const raised = (torn: number) => smooth(torn / 0.3) * (1 - smooth((torn - 1.35) / 0.5));
 
 export interface SceneOptions {
   /** The task on the paper as it starts, from 0. Default 0. */
@@ -58,7 +58,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     /** How deep the pictures are. */
     depth: 1,
     /** Seconds a ticket stays. */
-    stay: 3.9,
+    stay: 3.5,
     sound: true,
   };
 
@@ -152,13 +152,21 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const active = 1 - mine;
     // By itself the view swings round the open picture and dives into it
     const side = current.task % 2 ? -1 : 1;
+    const swung = 0.4 * min(width / height + 0.1, 1);
     const t = max(woken - 0.3, 0);
-    const swing = woken > 0 ? side * 0.4 * sin(t * 1.6) : 0.05 * sin(time * 0.7);
-    const dive = woken > 0 ? smooth((t - 0.6) / 0.9) * (1 - smooth((t - 3.5) / 0.6)) : 0;
-    // Then right up to the dots, as what is nearest comes out
-    const close = woken > 0 ? smooth((t - 2.1) / 0.8) * (1 - smooth((t - 3.3) / 0.6)) : 0;
+    const swing = woken > 0 ? side * swung * sin(t * 1.6) : 0.05 * sin(time * 0.7);
+    const dive = woken > 0 ? smooth((t - 0.4) / 0.8) * (1 - smooth((t - 3.1) / 0.5)) : 0;
+    // First right up to the dots, as what is nearest comes out
+    const close = woken > 0 ? smooth((t - 0.45) / 0.75) * (1 - smooth((t - 1.55) / 0.7)) : 0;
     // A ticket torn off is held up in view while it is ticked
-    const lift = max(...director.tickets.map(({ alive, torn }) => (alive ? raised(torn) : 0)));
+    let lift = 0;
+    let aside = 0;
+    for (const { alive, torn, sheet } of director.tickets) {
+      if (!alive) continue;
+      const up = raised(torn);
+      lift = max(lift, up);
+      aside += up * sheet.middle()[0];
+    }
     const px = pointer.over ? (pointer.x - 0.5) * 2 : 0;
     const py = pointer.over ? (pointer.y - 0.5) * 2 : 0;
     goal.yaw = swing * mine + px * 0.5 * active;
@@ -174,9 +182,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     if (mine === 1) pointer.zoom += (1 - pointer.zoom) * clock.ease(dt, 0.8);
     goal.distance = far * near * pointer.zoom;
     const into = min(max(1 - near * pointer.zoom, 0) * 1.7, 1) * grown;
-    goal.target[0] = 0.06 * close * mine;
+    goal.target[0] = 0.06 * close * mine + 0.75 * aside;
     goal.target[1] =
-      VIEW.middle + (PICTURE - VIEW.middle) * into - 0.3 * (1 - grown) * mine + 0.16 * lift;
+      VIEW.middle +
+      (PICTURE - VIEW.middle) * into -
+      0.3 * (1 - grown) * mine +
+      0.06 * close * mine +
+      0.16 * lift;
     view.update(dt);
 
     const lx = pointer.over && active > 0 ? px : sin(-view.pose.yaw) * -2;
@@ -221,7 +233,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         time: ticket.finished,
         look: ticket === state.held ? hand : look,
         pull: ticket.pull,
-        done: ticket.torn,
+        done: ticket.finished > 0 ? ticket.torn : 0,
         sway: ticket.sway.value,
       });
       diorama.take(k);
@@ -330,6 +342,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       }
       if (state.held) {
         hold(x, y);
+        // Its next move starts from here, not from where it took the paper
+        if (pointer.over) [pointer.x, pointer.y] = [x, y];
       } else {
         pointer.x = x;
         pointer.y = y;

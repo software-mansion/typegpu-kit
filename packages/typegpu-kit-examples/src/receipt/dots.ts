@@ -84,9 +84,5 @@ export const dots = (
   const covered = std.saturate(0.5 - gap / pixel) * std.saturate((size / pixel) * 1.6);
   const solid = std.mix(covered, 1, std.smoothstep(0.86, 0.95, tone));
   // Nearly edge on, dots would smear into lines
-  return std.mix(
-    solid,
-    tone,
-    std.smoothstep(4.5, 11, (wide * wide) / std.max(std.abs(area), 1e-14)),
-  );
+  return std.mix(solid, tone, std.smoothstep(9, 20, (wide * wide) / std.max(std.abs(area), 1e-14)));
 };
