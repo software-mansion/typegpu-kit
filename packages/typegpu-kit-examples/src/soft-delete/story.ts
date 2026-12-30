@@ -34,7 +34,7 @@ const SNAP: Shot = { file: HERO, target: [0.5, 1.1, 0], distance: 15.5, yaw: 0.0
 const PLUMMET: Shot = { file: HEAVY, target: [0.8, 1.6, 0], distance: 18, yaw: 0.3, pitch: 0.24 };
 const WIDE: Shot = {
   target: [2.5, 30.5, 0],
-  distance: 56,
+  distance: 50,
   yaw: -0.06,
   pitch: -0.12,
   aside: 5.2,
@@ -70,7 +70,7 @@ const SHOTS: readonly (readonly [at: number, shot: Shot, rate: number])[] = [
   [8.25, WIDE, 1.9],
   [11, DRIFT, 0.9],
   [13.4, BULLSEYE, 1.9],
-  [16.2, LEDGE, 2.4],
+  [15.7, LEDGE, 2.4],
   [19.3, PLUNGE, 3.4],
   [22.6, LANDING, 1.6],
   [24.1, HOME, 3],

@@ -65,7 +65,7 @@ const NAMES: readonly (readonly [string, Kind, number?, number?])[] = [
   ['cat_01.jpg', 'picture'],
   ['backup.zip', 'zip', 1.4],
   ['todo.txt', 'page', 0.7],
-  ['final_v7.doc', 'page'],
+  ['final_v7.doc', 'page', 1.3],
   ['cv_v3.doc', 'page'],
   ['cat_02.jpg', 'picture'],
   ['temp', 'folder', 1.2],
