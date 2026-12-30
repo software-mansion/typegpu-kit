@@ -40,7 +40,7 @@ export function createToast(screen: TgpuUniform<typeof Screen>) {
     const s = screen.$.scale;
     return d.vec2f(
       (screen.$.size.x - TRACK * s) / 2,
-      screen.$.size.y + (40 - 84 * screen.$.told) * s,
+      screen.$.size.y + (40 - 84 * screen.$.told) * s * screen.$.note.y,
     );
   };
   return passes.drawing({
@@ -49,19 +49,20 @@ export function createToast(screen: TgpuUniform<typeof Screen>) {
     at: (index) => {
       'use gpu';
       const s = screen.$.scale;
-      const half = d.vec2f(150, 40) * s * std.step(1e-3, screen.$.told);
+      const half =
+        d.vec2f(screen.$.note.x + 34, 40) * s * screen.$.note.y * std.step(1e-3, screen.$.told);
       const middle = toastAt();
       return boxed(index, middle - half, middle + half);
     },
     pixelOf: ({ position }) => {
       'use gpu';
-      const s = screen.$.scale;
+      const s = screen.$.scale * screen.$.note.y;
+      const reach = d.vec2f(screen.$.note.x, 22);
       const p = (position.xy - toastAt()) / s;
-      const body = sdRoundedBox2d(p, d.vec2f(116, 22), 22);
-      const shadow =
-        std.smoothstep(16, -6, sdRoundedBox2d(p - d.vec2f(0, 4), d.vec2f(116, 22), 22)) * 0.3;
+      const body = sdRoundedBox2d(p, reach, 22);
+      const shadow = std.smoothstep(16, -6, sdRoundedBox2d(p - d.vec2f(0, 4), reach, 22)) * 0.3;
       const on = cover(body, 1 / s);
-      const q = p - d.vec2f(-92, 0);
+      const q = p - d.vec2f(24 - reach.x, 0);
       const disc = cover(std.length(q) - 11, 1 / s);
       // A tick: a short stroke down, and a long one up
       const a = d.vec2f((q.x + q.y) * Math.SQRT1_2, (q.y - q.x) * Math.SQRT1_2);

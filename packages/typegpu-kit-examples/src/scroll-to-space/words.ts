@@ -30,7 +30,7 @@ export function createWords(root: TgpuRoot, font: Font, air: Air, items: Items) 
   const values = Array.from({ length: COUNT }, () => ({ item: 0, lit: 1 }));
   const set = text.create(root, font, {
     capacity: COUNT,
-    length: 48,
+    length: 56,
     label: 'words',
     place: (position, offset, glyph) => {
       'use gpu';
@@ -50,7 +50,11 @@ export function createWords(root: TgpuRoot, font: Font, air: Air, items: Items) 
       const item = items.uniform.$[tag.item];
       const light = air.lightAt(item.height);
       const facing = std.saturate(std.dot(item.forward, air.sun()));
-      const felt = (light.sun * (facing / Math.PI) + light.side) * air.exposure() + GLOW;
+      // Capped, or ink would fade in the sun
+      const felt = std.min(
+        (light.sun * (facing / Math.PI) + light.side) * air.exposure() + GLOW,
+        d.vec3f(1),
+      );
       // Pale words between the slabs carry a soft shade, to be read over cloud and sea
       const pale = std.step(0.5, fragment.color.x) * (1 - tag.lit) * fragment.color.w;
       const shade =

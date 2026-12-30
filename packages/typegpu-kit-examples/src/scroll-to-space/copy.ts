@@ -64,7 +64,7 @@ export function wordsOf(layout: Layout, sunny: boolean): Word[] {
     -fy + 0.55,
     narrow ? 0.34 : 0.36,
     {
-      color: d.vec3f(0.13, 0.13, 0.14),
+      color: d.vec3f(0.05, 0.055, 0.07),
     },
   );
 
@@ -146,7 +146,7 @@ export function wordsOf(layout: Layout, sunny: boolean): Word[] {
     narrow ? 'Up since\n2000.' : 'Up since 2000.',
     STOPS.station,
     0,
-    narrow ? 5 : 5.4,
+    narrow ? 5 : 4.9,
     large * 0.9,
     WHITE,
     { align: 'center' },
@@ -182,11 +182,8 @@ export function wordsOf(layout: Layout, sunny: boolean): Word[] {
     ITEMS.banner,
     'We need it for basic falling.',
     narrow ? -bx + 0.45 : accept - reach,
-    0.2,
-    text * 0.6,
-    {
-      color: d.vec3f(0.13, 0.13, 0.14),
-    },
+    0.14,
+    text * (narrow ? 0.72 : 0.8),
   );
   on(ITEMS.banner, 'Accept', accept, BANNER_BUTTONS, narrow ? 0.5 : 0.6 * k, {
     at: [accept, BANNER_BUTTONS, ON_BUTTON],

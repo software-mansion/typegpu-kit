@@ -2,10 +2,9 @@ import { passes, text, type Font, type Frame, type Surface } from '@typegpu/kit'
 import { sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { createRuler, createToast } from './notes.ts';
-import { BAR, cover, panes, Screen, TRACK } from './panes.ts';
-import { readable, screensAt, TALL } from './page.ts';
+import { BAR, cover, panes, Screen, THUMB, thumbOn, TRACK } from './panes.ts';
+import { readable, screensAt } from './page.ts';
 
-const THUMB = 74;
 const TALLEST = 800;
 const WIDEST = 620;
 const ADDRESS = 0;
@@ -230,19 +229,19 @@ export function createBar(root: TgpuRoot, font: Font, surface: Surface) {
     told: 0,
     stretch: 0,
     time: 0,
+    note: d.vec2f(116, 1),
     halves: d.vec2f(30, 100),
   };
   let written = ['', ''];
+  let note = 'Preferences saved.';
+  let noted = '';
   let sized = 0;
   /** Where the page was when the ruler's words were last put. */
   let marked = -1;
   /** How far the read-out has grown, in twelfths. */
   let large = 0;
 
-  const spanOf = () => {
-    const height = surface.height / state.scale;
-    return { top: BAR + 6 + THUMB / 2, bottom: height - 6 - THUMB / 2 };
-  };
+  const thumb = () => thumbOn(surface.height / state.scale);
 
   return {
     state,
@@ -250,17 +249,13 @@ export function createBar(root: TgpuRoot, font: Font, surface: Surface) {
     grabs(x: number) {
       return x * surface.width > surface.width - (TRACK + 22) * state.scale;
     },
-    /** Screens from the thumb of a page scrolled `at` to a finger at `y`, or 0 beside the thumb. */
-    grip(y: number, at: number) {
-      const { top, bottom } = spanOf();
-      const away = (y * surface.height) / state.scale - (bottom + (top - bottom) * (at / TALL));
-      return Math.abs(away) < THUMB / 2 + 4 ? (away / (top - bottom)) * TALL : 0;
-    },
-    /** The screens scrolled where the thumb is dragged to `y`, 0 to 1, held `grip` off its middle. */
-    scrolled(y: number, grip: number) {
-      const { top, bottom } = spanOf();
-      const at = (y * surface.height) / state.scale;
-      return Math.min(Math.max(((bottom - at) / (bottom - top)) * TALL - grip, 0), TALL);
+    /** What `thumbOn` measures, for a finger at `y`, 0 to 1. */
+    grip: (y: number, at: number) => thumb().grip((y * surface.height) / state.scale, at),
+    scrolled: (y: number, grip: number) =>
+      thumb().scrolled((y * surface.height) / state.scale, grip),
+    /** What the note says when it next comes up. */
+    tell(what: string) {
+      note = what;
     },
     /** Puts everything in its place for a page scrolled `at` screens. */
     update(at: number, place: string, height: string) {
@@ -270,9 +265,8 @@ export function createBar(root: TgpuRoot, font: Font, surface: Surface) {
         0.62 * surface.pixelRatio,
       );
       state.size = d.vec2f(width, surface.height);
-      const { top, bottom } = spanOf();
       const across = width / state.scale;
-      const y = bottom + (top - bottom) * (at / TALL);
+      const y = thumb().middle(at);
       state.thumb = y;
       const points = state.scale / surface.pixelRatio;
       const fresh = sized !== width * 1e5 + surface.height;
@@ -289,10 +283,15 @@ export function createBar(root: TgpuRoot, font: Font, surface: Surface) {
         state.halves.x = Math.max(set.width / points / 2 + 13 * scale, 28 * scale);
       }
       if (fresh) {
-        words.write(TOAST, 'Preferences saved.', { em: 16 * points });
         marks.forEach(({ name }, k) => words.write(NAMED + k, name, { em: 13 * points }));
       }
       written = [place, height];
+      if (fresh || noted !== note) {
+        noted = note;
+        const larger = across > 900 ? 1.5 : 1.15;
+        const set = words.write(TOAST, note, { em: 16 * points * larger });
+        state.note = d.vec2f(set.width / points / larger / 2 + 34, larger);
+      }
       if (fresh || marked !== at) {
         marked = at;
         const rows: Record<number, { position: d.v3f; color: d.v4f }> = {};
@@ -313,8 +312,8 @@ export function createBar(root: TgpuRoot, font: Font, surface: Surface) {
         },
         [TOAST]: {
           position: [
-            (across - TRACK + 26) * 0.5 * state.scale,
-            surface.height + (40 - 84 * state.told) * state.scale,
+            ((across - TRACK) / 2 + 11 * state.note.y) * state.scale,
+            surface.height + (40 - 84 * state.told) * state.scale * state.note.y,
             0,
           ],
           color: d.vec4f(1, 0.98, 0.94, Math.min(state.told * 2, 1)),

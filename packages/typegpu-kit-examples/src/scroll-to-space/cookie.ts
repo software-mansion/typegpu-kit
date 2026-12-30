@@ -53,7 +53,7 @@ export function placeCookie(
     // Until it joins the fall, and once a hand stops it, it is on its way from or to the banner
     const join = ease(0, 1, ride.company);
     // Over the last of the fall it finds the glass
-    const aim = falling >= 0 ? ease(1.7, 0, at) : 0;
+    const aim = ease(0, 1, ride.landing);
     const loose = join * (1 - aim);
     const beside = falling < 0 ? time : falling;
     const depth = -PAGE + NEARER;

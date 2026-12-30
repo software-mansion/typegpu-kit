@@ -246,7 +246,7 @@ export function createTown(air: Air) {
       const hidden = 1 - 0.55 * std.exp(-std.max(wall, 0) * 0.7);
       const sunny = lit(point + d.vec3f(0, 0.02, 0));
       let light = shaded(color, d.vec3f(0, 1, 0), sunny, hidden);
-      const spill = std.exp(-row * 0.35) * night() * 0.02;
+      const spill = std.exp(-row * 0.2) * night() * 0.055;
       light += color * d.vec3f(1, 0.55, 0.22) * spill;
       return Met({ t: ground, color: merged(light, point, ground * pixel, d.f32(0.05)) });
     },

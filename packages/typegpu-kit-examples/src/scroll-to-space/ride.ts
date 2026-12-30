@@ -1,4 +1,4 @@
-import { ease, TALL } from './page.ts';
+import { ease, STOPS, TALL } from './page.ts';
 
 /** Seconds into the climb, and the screens scrolled by then: slow at the frog, and in the black. */
 const CLIMB: readonly (readonly [number, number])[] = [
@@ -26,6 +26,9 @@ const WHEEL_HANG = 1.4;
 const ORBIT = TALL - 0.75;
 /** Falls from under this many screens end in a bump rather than in the milk. */
 const LOW = 2.6;
+/** Where the cookie passes the frog, and how much time slows down there. */
+const MEETING = STOPS.frog - 0.05;
+const SLOWED = 0.72;
 /** Seconds without a touch before the show goes on. */
 export const PATIENCE = 7;
 
@@ -84,6 +87,10 @@ export function createRide(events: Events) {
     falling: -1,
     /** How much of the cookie has come along on the fall, 0 to 1. */
     company: 0,
+    /** How close a fall is to the glass, 0 to 1. */
+    landing: 0,
+    /** Seconds that the last fall took. */
+    took: 0,
     /** How burnt the cookie is, 0 to 1. */
     char: 0,
     /** Screens that the last fall started from. */
@@ -149,6 +156,7 @@ export function createRide(events: Events) {
     settle(wait: number) {
       ride.falling = -1;
       ride.company = 0;
+      ride.landing = 0;
       ride.enter('rest');
       ride.since = -wait;
     },
@@ -168,9 +176,13 @@ export function createRide(events: Events) {
       hang = WHEEL_HANG;
     },
 
-    update(dt: number) {
+    update(seconds: number) {
+      if (!ride.held) ride.untouched += seconds;
+      if (ride.mode !== 'splash') ride.took = ride.falling >= 0 ? ride.took + seconds : 0;
+      // Time slows down as the cookie falls past the frog
+      const met = ride.falling >= 0 ? ease(0.95, 0.35, Math.abs(ride.at - MEETING)) : 0;
+      const dt = seconds * (1 - SLOWED * met);
       ride.since += dt;
-      if (!ride.held) ride.untouched += dt;
       const before = ride.at;
       if (ride.mode === 'climb') {
         ride.at = climbed(ride.since);
@@ -186,6 +198,9 @@ export function createRide(events: Events) {
         const joining = ride.falling >= 0 ? dt / 0.95 : -dt / 0.5;
         ride.company = Math.min(Math.max(ride.company + joining, 0), 1);
       }
+      const near = ride.mode === 'splash' ? 1 : ride.falling >= 0 ? ease(1.65, 0, ride.at) : 0;
+      // A hand that stops the fall sends the lens back, but not at once
+      ride.landing = Math.max(near, ride.landing - dt / 0.35);
       ride.char = ride.company > 0 ? Math.min(ride.char + ride.heat * dt * 1.2, 1) : 0;
     },
   };

@@ -142,7 +142,7 @@ export function place(items: Items, layout: Layout, ride: Ride, time: number, st
   frog.size = d.vec4f(near, near && -0.9, near && Math.min(Math.max(above, -0.8), 0.8), 0);
   if (near) frog.pressed = -0.25;
 
-  const station = put(ITEMS.station, STOPS.station, 0, narrow ? 0 : -0.6, -PAGE - 2);
+  const station = put(ITEMS.station, STOPS.station, 0, narrow ? 0 : -1.9, -PAGE - 2);
   station.scale = narrow ? 0.52 : 1.22;
   turn(ITEMS.station, 0.55 + time * 0.03, 0.42, 0.24 + 0.02 * Math.sin(time * 0.2));
 

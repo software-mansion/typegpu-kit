@@ -93,7 +93,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   scene.add(
     backdrop.world,
     fire.streaks,
-    seen(station, 5),
+    seen(station, 7),
     seen(plane, 4),
     seen(kite, 6),
     seen(goose, 5),
@@ -157,6 +157,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       state.shake = 1;
       poured = -0.72;
       pouring = true;
+      bar.tell(`Preferences saved. ${readable(heightAt(ride.from))} in ${ride.took.toFixed(1)} s.`);
       audio.splash();
     },
     bump(speed) {
@@ -253,9 +254,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const middle = shiftAt(ride.at) + state.shake * 0.45 * Math.sin(time * 47);
       // The lens closes in on the glass over the last of the fall
       const { position: glass } = items.values[ITEMS.milk]!;
-      const landing =
-        ride.mode === 'splash' ? 1 : ride.falling >= 0 ? Math.max(1 - ride.at / 1.6, 0) : 0;
-      const close = landing * landing * (3 - 2 * landing);
+      const close = ride.landing;
       const zoom = 1 + (aspect < 0.9 ? 0.06 : 0.5) * close;
       const lens = mat4.perspective(FOV, aspect, 0.1, 2000);
       // and brings it nearer to the middle of the picture
@@ -281,7 +280,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         heat: ride.heat,
         speed: ride.speed,
         smoke:
-          ride.falling >= 0 ? ride.char * ease(7.6, 6.2, ride.at) * ease(0.4, 0, state.splash) : 0,
+          ride.falling >= 0
+            ? ride.char *
+              ease(7.6, 6.2, ride.at) *
+              (0.4 + 0.6 * ease(0, 1.5, ride.at)) *
+              ease(0.4, 0, state.splash)
+            : 0,
         aspect,
         milk: poured,
         glass: (glassAt * aspect) / 2,

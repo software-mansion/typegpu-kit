@@ -83,6 +83,8 @@ export function createHands(stage: Stage, wake: () => void) {
       ride.move(wanted);
     },
     end() {
+      // A browser lets sound start as a finger lifts, not as it lands
+      wake();
       // A small move of the thumb is many screens, too many to throw the page by
       ride.release(grabbed === 'page');
       grabbed = undefined;
