@@ -37,6 +37,14 @@ export const GRIP = 0.68;
 /** Teeth round the ratchet, which the crank clicks past. */
 export const TEETH = 16;
 
+/** The two buttons on the lid: where they are, and their radius. */
+export const BUTTONS = [
+  { x: 0.86, z: 1.52, r: 0.2 },
+  { x: 0.42, z: 1.82, r: 0.15 },
+] as const;
+/** How high a button stands, and how far it sinks. */
+export const BUTTON = { high: 0.118, travel: 0.075 };
+
 export const COLORS = {
   vermilion: { case: [0.78, 0.04, 0.016], grip: [0.1, 0.01, 0.016], table: [0.035, 0.2, 0.25] },
   cobalt: { case: [0.012, 0.06, 0.5], grip: [0.8, 0.2, 0.015], table: [0.6, 0.2, 0.085] },
@@ -179,16 +187,14 @@ export function createDevice(root: Scope, pool: meshPool.MeshPool) {
     roughness: 0.4,
   });
 
-  const buttons = [
-    add(turned(48, [[[0.2, 0], ...arc(6, [0.15, 0.06], 0.05, 0, Math.PI / 2), [0, 0.118]]]), {
-      position: [0.86, 0, 1.52],
-      roughness: 0.18,
-    }),
-    add(turned(48, [[[0.15, 0], ...arc(6, [0.1, 0.06], 0.05, 0, Math.PI / 2), [0, 0.118]]]), {
-      position: [0.42, 0, 1.82],
-      roughness: 0.18,
-    }),
-  ];
+  const buttons = BUTTONS.map(({ x, z, r }) =>
+    add(
+      turned(48, [
+        [[r, -0.05], ...arc(6, [r - 0.05, 0.06], 0.05, 0, Math.PI / 2), [0, BUTTON.high]],
+      ]),
+      { position: [x, 0, z], roughness: 0.18 },
+    ),
+  );
   // A thumb wheel lying half in the case, and a fan of holes for the speaker
   const wheel = add(
     turned(64, [
@@ -297,6 +303,14 @@ export function createDevice(root: Scope, pool: meshPool.MeshPool) {
       // The grip turns loose on its pin, so it stays level in the hand
       place(grip, 0.4, y * ARM, z * ARM, sideways);
       place(nut, 0.37, 0, 0, out);
+    },
+
+    /** Sinks each button by a share of its travel. */
+    press(shares: readonly number[]) {
+      buttons.forEach((id, k) => {
+        const { x, z } = BUTTONS[k]!;
+        things.write(id, { position: [x, -BUTTON.travel * shares[k]!, z] });
+      });
     },
 
     paint(name: ColorName) {

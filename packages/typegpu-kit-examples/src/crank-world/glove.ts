@@ -24,14 +24,16 @@ const THUMB: readonly Bone[] = [
 ];
 /** Each finger's place along the grip, its knuckle's height and depth, and how far it splays. */
 const DIGITS = [
-  { x: -0.13, y: 0.17, z: -0.2, splay: -0.24, thick: 0.078, bones: FINGER },
-  { x: 0.02, y: 0.19, z: -0.2, splay: 0, thick: 0.082, bones: FINGER },
-  { x: 0.17, y: 0.17, z: -0.2, splay: 0.24, thick: 0.078, bones: FINGER },
-  { x: -0.23, y: -0.02, z: -0.16, splay: -0.95, thick: 0.08, bones: THUMB },
+  { x: -0.165, y: 0.17, z: -0.2, splay: -0.24, thick: 0.077, bones: FINGER },
+  { x: 0.02, y: 0.19, z: -0.2, splay: 0, thick: 0.08, bones: FINGER },
+  { x: 0.205, y: 0.17, z: -0.2, splay: 0.24, thick: 0.077, bones: FINGER },
+  { x: -0.25, y: -0.02, z: -0.16, splay: -0.95, thick: 0.08, bones: THUMB },
 ] as const;
 
 /** Where the open hand waits, clear of the whirling crank, from the hub. */
 const ASIDE: Vec3 = [GRIP + 0.95, 1.15, 0];
+/** How fast the open hand bobs, in whole swings a show, in radians per second. */
+const BOB = Math.PI * 1.6;
 /** How the hand holds the grip, and how it is held up once off it, its palm to the eye. */
 const HOLDING = turn(1, -0.12);
 const RAISED = times(times(turn(1, Math.PI + 0.5), turn(0, -0.72)), turn(2, Math.PI));
@@ -70,18 +72,18 @@ export function createGlove(bits: Bits, shapes: Shapes) {
   /** How near the hand is to the grip, and how far it has closed on it, from 0 to 1. */
   let near = 1;
   let shut = 1;
-  let clock = 0;
+  let beat = 0;
 
   return {
     /** Follows the grip at the crank's `angle` while `on`, and springs away when not. */
     update(dt: number, angle: number, on: boolean) {
-      clock += dt;
+      beat += dt * BOB;
       // It opens before it leaves, and arrives before it closes
       shut += ((on && near > 0.9 ? 1 : 0) - shut) * (1 - Math.exp(-dt * 26));
       near += ((on || shut > 0.5 ? 1 : 0) - near) * (1 - Math.exp(-dt * (on ? 16 : 11)));
       const reach = near > 0.995 ? 1 : near;
       const grip: Vec3 = [GRIP + 0.07, Math.cos(angle) * ARM, Math.sin(angle) * ARM];
-      const bob = Math.sin(clock * 5) * 0.035;
+      const bob = Math.sin(beat) * 0.035;
       const at: Vec3 = [
         HUB[0] + mix(ASIDE[0], grip[0], reach),
         HUB[1] + mix(ASIDE[1] + bob, grip[1], reach),

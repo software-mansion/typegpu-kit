@@ -9,7 +9,10 @@ import type { World } from './ways.ts';
 const RISE = 0.045;
 /** The well's far wall, a globe of night round the planet. */
 const NIGHT = 4.2;
-const STARS = 420;
+const STARS = 150;
+
+/** The lighthouse's island, around a unit direction. */
+const ISLAND: Vec3 = [-0.15, 0.84, -0.52];
 
 /** Land above 0, sea below it, at a unit direction. */
 const land = ([x, y, z]: Vec3) =>
@@ -18,6 +21,7 @@ const land = ([x, y, z]: Vec3) =>
   0.28 * Math.sin(5.3 * y + 3.1 * z) * Math.cos(4.7 * x - 1.1) +
   0.16 * Math.sin(9 * x + 4 * z) * Math.cos(8 * y - 3 * z) +
   0.07 * Math.sin(19 * x - 7 * y) * Math.sin(17 * z + 5 * x) +
+  1.3 * Math.exp(-7 * ((x - ISLAND[0]) ** 2 + (y - ISLAND[1]) ** 2 + (z - ISLAND[2]) ** 2)) +
   0.03;
 
 const heightAt = (at: Vec3) => 1 + RISE * smooth(-0.04, 0.12, land(at));
@@ -40,8 +44,8 @@ export const isWood = (round: number, along: number) => {
 const onAxle = (skins: readonly Skin[]): Skin[] =>
   skins.map((skin) => skin.map((ring) => ring.map(([x, y, z]): Vec3 => [y, z, x])));
 
-/** Adds the planet, land in paper and sea in ink, and the night it hangs in. */
-export function createPlanet(bits: Bits, pool: meshPool.MeshPool) {
+/** Adds the planet, land in paper and sea in ink, and to `backdrop` the sky it hangs in. */
+export function createPlanet(bits: Bits, backdrop: Bits, pool: meshPool.MeshPool) {
   const globe = pool.add(
     loft(
       onAxle(ball(144, 88)).map((skin) =>
@@ -63,17 +67,17 @@ export function createPlanet(bits: Bits, pool: meshPool.MeshPool) {
     ),
   );
   const world = addPart(bits, globe, { size: 1, wrap: WRAP.round });
-  // The lower half, inside out so it shows its inner face. Below the table it casts no shadow
+  // The lower half, inside out so it shows its inner face
   const night = pool.add(loft(ball(48, 24).map((skin) => skin.slice(0, 13).toReversed())));
-  const sky = addPart(bits, night, { size: NIGHT, wrap: WRAP.plain, tone: 1 });
+  const sky = addPart(backdrop, night, { size: NIGHT, wrap: WRAP.plain, tone: 1 });
   const dot = pool.add(loft(ball(8, 5)));
   const stars = Array.from({ length: STARS }, (_, k) => {
     // Golden-angle steps down a bowl, a little nearer than the night
     const y = -0.12 - 0.86 * ((k + 0.5) / STARS);
     const r = Math.sqrt(1 - y * y) * NIGHT * 0.95;
-    const size = 0.018 + 0.04 * ((k * 0.618) % 1) ** 4;
+    const size = 0.024 + 0.05 * ((k * 0.618) % 1) ** 4;
     const at: Vec3 = [r * Math.cos(k * 2.4), y * NIGHT * 0.95, r * Math.sin(k * 2.4)];
-    return { at, part: addPart(bits, dot, { size, wrap: WRAP.plain, tone: 0 }) };
+    return { at, part: addPart(backdrop, dot, { size, wrap: WRAP.plain, tone: 0 }) };
   });
 
   let placed = false;

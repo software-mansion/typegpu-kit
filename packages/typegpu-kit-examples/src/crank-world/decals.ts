@@ -30,7 +30,7 @@ const deform = (vertex: d.InferGPU<typeof meshes.Vertex>) => {
   return flat;
 };
 
-/** A lighthouse's beam along +z, level with its lamp. */
+/** A lighthouse's beam along +z. */
 const beam: meshPool.Surface = {
   deform,
   show: (point, _where, base) => {
@@ -52,9 +52,9 @@ const ripple: meshPool.Surface = {
     const r = std.length(point.uv) / 0.49;
     const front = 1 - std.exp(-age * 1.9);
     const behind = (front - r) * 13;
-    const wave = std.pow(std.saturate(0.5 + 0.5 * std.cos(behind * 1.9)), 3);
-    const train = std.step(0, behind + 0.5) * std.exp(-std.max(behind, 0) * 0.32);
-    const wane = std.smoothstep(1.5, 0.35, age);
+    const wave = std.pow(std.saturate(0.5 + 0.5 * std.cos(behind * 1.9)), 1.7);
+    const train = std.step(0, behind + 0.5) * std.exp(-std.max(behind, 0) * 0.24);
+    const wane = std.smoothstep(1.5, 0.6, age);
     return inDots(point, base, wave * train * wane);
   },
 };

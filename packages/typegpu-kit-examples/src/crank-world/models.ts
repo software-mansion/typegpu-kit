@@ -78,24 +78,27 @@ export function createShapes(pool: meshPool.MeshPool) {
         ],
       ]),
     ),
-    // A slim pine on a paper trunk
+    // Three skirts of ink with paper hems, on a paper trunk
     pine: add(
       turned(14, [
         [
           [0, 0],
-          [0.16, 0],
-          [0.16, 0.42],
+          [0.13, 0],
+          [0.13, 0.5],
         ],
-        [
-          [0.1, 0.38],
-          [0.52, 0.4],
-          [0.54, 0.47],
-          [0.3, 1.0],
-          [0.05, 1.6],
-          [0, 1.62],
-        ],
+        ...[
+          [0.46, 0.62, 0.58],
+          [0.85, 0.5, 0.54],
+          [1.2, 0.36, 0.55],
+        ].map(([y, r, h]): [number, number][] => [
+          [0, y! + 0.04],
+          [r!, y!],
+          [r! * 0.9, y! + 0.09],
+          [r! * 0.86, y! + 0.1],
+          [0, y! + h!],
+        ]),
       ]),
-      ([, y]) => (y < 0.4 ? PAPER : INK),
+      ([x, y, z], row) => (y < 0.45 || (row > 0 && row < 3 && x * x + z * z > 0.05) ? PAPER : INK),
     ),
     coat: add(
       turned(22, [

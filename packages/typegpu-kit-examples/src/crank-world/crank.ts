@@ -17,7 +17,7 @@ const UNWIND = 15;
 const PAWL = { stiff: 2600, damp: 46 };
 
 /** The idle show in seconds. A hand winds, stops, lets go, watches it unwind and takes hold. */
-const SHOW = { stop: 5, rest: 5.5, spring: 6, still: 7, wind: 7.9, race: 8.6, full: 9.3, end: 10 };
+const SHOW = { stop: 5, rest: 5.5, spring: 6, still: 7, wind: 7.8, race: 8.4, full: 9, end: 10 };
 /** When the show's hand lets go and takes hold again. */
 const HAND = { off: 5.55, on: 7.45 };
 /** The turns the show comes out ahead by, so its last frame leads to its first. */
@@ -70,6 +70,8 @@ export function createCrank(teeth: number, onTooth: (tooth: number, way: number)
   let since = Infinity;
   let pending = 0;
   let speed = 0;
+  /** Whether the spring pulls, as it does once let go with someone out, until all are back. */
+  let pulls = false;
 
   return {
     /** The angle the ratchet holds, springing from tooth to tooth. */
@@ -99,6 +101,7 @@ export function createCrank(teeth: number, onTooth: (tooth: number, way: number)
 
     hold() {
       held = true;
+      pulls = false;
       since = 0;
     },
     /** Turns it by a stroke. */
@@ -126,7 +129,8 @@ export function createCrank(teeth: number, onTooth: (tooth: number, way: number)
       } else if (since < WAIT) {
         since += dt;
         // Coasts to a stop, rests a beat, then the spring lets go for as long as anyone is out
-        const wanted = since > REST && energy > 0.04 ? -UNWIND * smooth(0, 0.25, since - REST) : 0;
+        pulls = pulls ? energy > 0.04 : since > REST && this.out > 0.02;
+        const wanted = pulls ? -UNWIND * smooth(0, 0.25, since - REST) : 0;
         speed += (wanted - speed) * (1 - Math.exp(-dt * (wanted ? 16 : 7)));
         angle += speed * dt;
         if (since >= WAIT) {

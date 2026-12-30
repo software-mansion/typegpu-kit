@@ -45,7 +45,7 @@ const createLegs = (
 ) => {
   const sides = [-1, 1].map((side) => ({
     side,
-    leg: add(shapes.post, { size: [0.026, 1, 0.026], wrap: WRAP.turned, tone: INK }),
+    leg: add(shapes.post, { size: [0.034, 1, 0.034], wrap: WRAP.turned, tone: INK }),
     boot: add(shapes.boot, { size: boot, wrap: WRAP.round, tone: PAPER }),
   }));
   return (pose: Pose) => {

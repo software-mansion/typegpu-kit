@@ -20,6 +20,7 @@ import { createWhale } from './whale.ts';
  * picture, `depth` under the glass, so whoever stands on top is on the screen too.
  */
 const PLANET = { small: 0.6, large: 0.99, height: 0.26, depth: 1.1, low: 0.3 };
+const TAU = Math.PI * 2;
 /** The planet's spring, stiffness and damping, on the way out and on the way back. */
 const OUTWARDS = { stiff: 42, damp: 9 };
 const BACK = { stiff: 90, damp: 17 };
@@ -81,10 +82,10 @@ export interface Moment extends Pick<World, 'dt' | 'angle' | 'out' | 'unwinding'
   readonly looking: Vec3;
 }
 
-/** Everyone goes into `bits`, and what is made of light alone and casts no shadow into `glows`. */
+/** Everyone goes into `bits`, and the sky and what is made of light, which cast no shadow, into `glows`. */
 export function createParade(bits: Bits, glows: Bits, pool: meshPool.MeshPool) {
   const shapes = createShapes(pool);
-  const planet = createPlanet(bits, pool);
+  const planet = createPlanet(bits, glows, pool);
   const decals = createDecals(glows, pool, 6);
   const settlers = createSettlers(bits, shapes, decals);
   const whale = createWhale(bits, shapes, decals);
@@ -95,6 +96,8 @@ export function createParade(bits: Bits, glows: Bits, pool: meshPool.MeshPool) {
   let climbing = 0;
   /** The crank's angle when everyone was last at home. */
   let home = 0;
+  /** Radians the planet has settled by at rest, so that the lighthouse stands on top. */
+  let settled = 0;
 
   return {
     /** How far the planet is out of the screen, from 0 to 1. */
@@ -102,8 +105,19 @@ export function createParade(bits: Bits, glows: Bits, pool: meshPool.MeshPool) {
       return risen;
     },
 
+    /** How far each of the lid's buttons is stepped on, from 0 to 1. */
+    get steps() {
+      return settlers.steps;
+    },
+
     update({ dt, angle, out, unwinding, handled, looking }: Moment) {
-      if (settlers.home && whale.home) home = angle;
+      if (settlers.home && whale.home) {
+        home = angle;
+        if (!handled && !unwinding) {
+          const off = angle * GEARS.roll + settled;
+          settled -= (off - TAU * Math.round(off / TAU)) * (1 - Math.exp(-dt * 4));
+        }
+      }
       // Springs out past its size and settles, and drops back faster
       const { stiff, damp } = unwinding ? BACK : OUTWARDS;
       climbing += ((out - risen) * stiff - climbing * damp) * dt;
@@ -126,7 +140,7 @@ export function createParade(bits: Bits, glows: Bits, pool: meshPool.MeshPool) {
         unwinding,
         middle,
         radius,
-        spun: turn(0, angle * GEARS.roll),
+        spun: turn(0, angle * GEARS.roll + settled),
         within: risen < 0.22 ? 2 : 1,
         facingUs: turn(1, Math.atan2(-looking[0], -looking[2])),
       };
