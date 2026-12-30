@@ -100,18 +100,12 @@ export function createRelief(root: TgpuRoot, options: ReliefOptions) {
     return ReliefVertex({ position: cameras.toClip(world), world, page: d.vec2f(p), down });
   };
 
-  /** Sandstone at a place in the block: soft blotches, thin beds up its height, and pores. */
-  const beds = (p: d.v3f, level: number, layered: number) => {
+  /** Sandstone from its blotches, its pale beds and two rolls of its grain, each 0 to 1. */
+  const sand = (blotch: number, bed: number, speck: number, pore: number) => {
     'use gpu';
-    const blotch = grain.at(p.xz * 0.028 + 0.3, 0).z + 0.5 * grain.at(p.xz * 0.09, 0).z;
-    const layer = p.y * 1.7 + (p.x + p.z * 0.6) * 0.03 + blotch * 0.05;
-    const band = grain.at(d.vec2f(layer * 0.42, 0.37), 1).z * layered;
-    const fine = grain.at(d.vec2f(layer * 2.3, 0.71), 1).z * layered;
-    let color = std.mix(SAND, RUST, std.saturate(blotch * 0.42 + band * 0.9 + 0.32));
-    color = std.mix(color, PALE, std.saturate(fine * 0.9 + 0.18 - blotch * 0.2) * 0.6);
-    const speck = grain.at(p.xz * 1.9 + p.y * 3, level).w;
-    const pore = std.smoothstep(0.72, 0.9, grain.at(p.xz * 0.83 + p.y, level).w);
-    return color * (0.78 + 0.44 * speck) * (1 - 0.45 * pore);
+    let color = std.mix(SAND, RUST, std.saturate(blotch + 0.32));
+    color = std.mix(color, PALE, std.saturate(bed + 0.18) * 0.6);
+    return color * (0.78 + 0.44 * speck) * (1 - 0.45 * std.smoothstep(0.72, 0.9, pore));
   };
 
   /** The place just inside the slab's edge that is nearest to `p`. */
@@ -130,7 +124,15 @@ export function createRelief(root: TgpuRoot, options: ReliefOptions) {
     const normal = std.normalize(facing + d.vec3f(rough.x, rough.y * 1.6, rough.x) * 0.16);
     // Chiselled courses
     const course = std.smoothstep(0.0, 0.03, std.abs(std.fract(p.y * 1.6 + rough.z * 0.16) - 0.5));
-    const stoneColor = beds(p * d.vec3f(1, 1.3, 1), level, d.f32(0.55)) * (0.72 + 0.28 * course);
+    // Beds run through the whole block, a little out of level
+    const blotch = grain.at(p.xz * 0.05 + p.y * 0.045, level).z;
+    const layer = p.y * 1.3 + blotch * 0.35 + p.x * 0.02;
+    const band = grain.at(d.vec2f(layer * 0.42, 0.37), 1).z;
+    const fine = grain.at(d.vec2f(layer * 2.3, 0.71), 1).z;
+    const grit = grain.at(along * 1.9, level).w;
+    const stoneColor =
+      sand(blotch * 0.42 + band * 0.5, fine * 0.5 - blotch * 0.2, grit, rough.w) *
+      (0.72 + 0.28 * course);
     const material = materials.matte(stoneColor);
     material.occlusion = 0.35 + 0.65 * std.smoothstep(0, 0.5, p.y);
     const dry = shading.shade(material, shading.pointAt(p, normal));
@@ -169,7 +171,8 @@ export function createRelief(root: TgpuRoot, options: ReliefOptions) {
     const plaque = page.$.plaque;
     const button = sdf.sdRoundedBox2d(q - plaque.xy, plaque.zw, plaque.w);
 
-    let color = beds(d.vec3f(q.x, form.w, q.y), level + 1, d.f32(0));
+    const blotch = grain.at(q * 0.05, level).z;
+    let color = sand(blotch * 0.42, blotch * -0.2, grit.w, fuzz.w);
     color = color * std.mix(d.vec3f(1), d.vec3f(0.56, 0.48, 0.43), cut);
     color = std.mix(color, GLAZE * 0.92, marks.y * (1 - marks.x) * (1 - under * 0.5));
     // Ground that has been wet and is dry again cracks
@@ -262,18 +265,23 @@ export function createRelief(root: TgpuRoot, options: ReliefOptions) {
     const deep = std.max(state.x, 0) * wet;
 
     const rush = std.length(drift.xy);
-    const waves = ripples(p, drift.xy, level);
-    const calm = std.smoothstep(0.004, 0.06, deep);
-    const slope = state.zw * 0.8 + waves.xy * (0.035 + 0.11 * std.saturate(rush * 0.4)) * calm;
+    let waves = d.vec4f();
+    let slope = state.zw * 0.8;
+    let q = d.vec2f(p);
+    let caustic = d.f32();
+    if (wet > 0) {
+      waves = ripples(p, drift.xy, level);
+      const calm = std.smoothstep(0.004, 0.06, deep);
+      slope += waves.xy * (0.035 + 0.11 * std.saturate(rush * 0.4)) * calm;
+      // Down through the water to the bed, where its waves gather the light
+      const lean = (view.xz / view.y) * 0.72 + slope * 0.35;
+      q = p - lean * deep;
+      const net = grain.at(q * 0.42 + d.vec2f(seconds.$ * 0.021, 0) + slope * 0.02, level);
+      const mesh = grain.at(q * 0.47 - d.vec2f(0, seconds.$ * 0.024) + slope * 0.02, level);
+      const line = 1 - std.saturate(std.abs(net.z + mesh.z) * 3.2);
+      caustic = line * line * line * std.smoothstep(0.01, 0.07, deep) * std.exp(-deep * 7);
+    }
     const normal = std.normalize(d.vec3f(-slope.x, 1, -slope.y));
-
-    // Down through the water to the bed
-    const lean = (view.xz / view.y) * 0.72 + slope * 0.35;
-    const q = p - lean * deep;
-    const net = grain.at(q * 0.42 + d.vec2f(seconds.$ * 0.021, 0) + slope * 0.02, level);
-    const mesh = grain.at(q * 0.47 - d.vec2f(0, seconds.$ * 0.024) + slope * 0.02, level);
-    const line = 1 - std.saturate(std.abs(net.z + mesh.z) * 3.2);
-    const caustic = line * line * line * std.smoothstep(0.01, 0.07, deep) * std.exp(-deep * 7);
 
     const share = shading.sunShare(shading.pointAt(world, std.mix(facing, normal, wet)));
     let color = ground(q, world, state, drift, mud, wet, level, share, caustic * 1.3);
