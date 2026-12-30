@@ -3,16 +3,20 @@
 // the view, back into the line of code they are missing from
 
 import { SKIN, type Beasts } from './beasts.ts';
+import type { Slip } from './bug.ts';
 import { mix, ramp, type Axes } from './flight.ts';
-import { CELL, glyphOf, PEN, piecesOf } from './glyphs.ts';
+import { CELL, PEN, rodsOf } from './glyphs.ts';
 
 /** Seconds from the squash: letters hang, two change places, stand right, and leave for home. */
-export const SPILL = { hung: 0.85, swap: 1.45, right: 1.9, going: 2.75 };
+export const SPILL = { hung: 0.8, swap: 1.75, right: 2.2, going: 2.95 };
 /**
  * Where the word hangs: world units from the eye, near enough for nothing to come between, how far
  * over its middle and the size of a letter as shares of that, and of the view at most.
  */
 const HANGS = { away: 2.4, over: 0.27, letter: 0.135, share: 0.88 };
+
+/** Waves of the squiggle under two letters. */
+const WAVES = 5;
 
 type Point = readonly [number, number, number];
 
@@ -35,7 +39,11 @@ export interface Eye {
 const log = (a: number, b: number, t: number) => Math.exp(mix(Math.log(a), Math.log(b), t));
 
 export function createSpill() {
-  let letters: { readonly glyph: number; readonly place: number; readonly right: number }[] = [];
+  let letters: {
+    readonly rods: ReturnType<typeof rodsOf>;
+    readonly place: number;
+    readonly right: number;
+  }[] = [];
   let from: Point = [0, 0, 0];
 
   return {
@@ -43,29 +51,47 @@ export function createSpill() {
     shown: (since: number) =>
       ramp(0, 0.25, since) * (1 - ramp(SPILL.going, SPILL.going + 0.6, since)),
 
-    /** Throws the letters of `wrong` from a point, to become `right`. */
-    throw(wrong: string, right: string, at: Point) {
+    /** Throws a slip's letters from a point. */
+    throw({ wrong, odd }: Slip, at: Point) {
       from = at;
-      const odd = [...wrong].flatMap((letter, i) => (letter === right[i] ? [] : [i]));
       letters = Array.from(wrong, (letter, i) => ({
-        glyph: glyphOf(letter),
+        rods: rodsOf(letter),
         place: i,
         right: odd.includes(i) ? odd[odd.length - 1 - odd.indexOf(i)]! : i,
       }));
     },
 
     /** Adds the letters `since` seconds after they were thrown, on their way to `home`. */
-    draw(beasts: Beasts, since: number, eye: Eye, home: Home) {
+    addTo(beasts: Beasts, since: number, eye: Eye, home: Home) {
       const { right: across, up, ahead } = eye.axes;
       const count = letters.length;
       const hangs = Math.min(HANGS.letter, (eye.across * HANGS.share) / count) * HANGS.away;
       const skin = since > SPILL.right ? SKIN.right : SKIN.wrong;
       const swapped = ramp(SPILL.swap, SPILL.right, since);
-      const homing = since > SPILL.going ? ramp(0.47, 0.13, eye.dive) : 0;
+      const homing = since > SPILL.going ? ramp(0.5, 0.2, eye.dive) : 0;
 
-      for (const [i, { glyph, place, right }] of letters.entries()) {
+      // A squiggle under the two that are wrong, until they change places
+      const marked = ramp(SPILL.hung, SPILL.hung + 0.3, since) * (1 - swapped);
+      const pair = letters.filter(({ place, right }) => place !== right);
+      if (marked > 0 && pair.length > 0) {
+        const start = pair[0]!.place - count / 2;
+        const long = (pair.at(-1)!.place + 1 - pair[0]!.place) * marked;
+        let last: number[] | undefined;
+        for (let i = 0; i <= WAVES * 4; i++) {
+          const slot = (start + (long * i) / (WAVES * 4)) * hangs;
+          const wave = (Math.sin((i * Math.PI) / 2 + since * 14) * 0.09 - 0.92) * hangs;
+          const high = HANGS.over * HANGS.away + wave;
+          const spot = eye.at.map(
+            (origin, k) => origin + ahead[k]! * HANGS.away + across[k]! * slot + up[k]! * high,
+          );
+          if (last) beasts.add(SKIN.wrong, last, 0.055 * hangs, spot);
+          last = spot;
+        }
+      }
+
+      for (const [i, { rods, place, right }] of letters.entries()) {
         const slot = place + (right - place) * swapped - (count - 1) / 2;
-        const hop = Math.sin(Math.PI * swapped) * Math.sign(right - place) * hangs * 1.6;
+        const hop = Math.sin(Math.PI * swapped) * Math.sign(right - place) * hangs * 1.15;
         const wave = Math.max(0, Math.sin((since - SPILL.right) * 11 - i * 0.5));
         const cheer = since > SPILL.right && since < SPILL.going ? wave * hangs * 0.4 : 0;
         const high = HANGS.over * HANGS.away + hop + cheer;
@@ -93,14 +119,15 @@ export function createSpill() {
         ];
         const at = settles.map((to, k) => mix(thrown[k]!, to, settled));
         const unit = (mix(1.5, wide, settled) / CELL.width) * Math.min(1, since * 12);
-        const tumble = (1 - settled) * (4 + i) * (i % 2 === 0 ? 1 : -1);
+        const restless = right === place ? 0 : Math.sin(since * 42 + i) * 0.09 * marked;
+        const tumble = (1 - settled) * (4 + i) * (i % 2 === 0 ? 1 : -1) + restless;
         const [sin, cos] = [Math.sin(tumble), Math.cos(tumble)];
         const spot = (x: number, y: number) => {
           const [east, north] = [(x - CELL.width / 2) * unit, (CELL.height / 2 - y) * unit];
           const [a, b] = [east * cos - north * sin, east * sin + north * cos];
           return at.map((middle, k) => middle + across[k]! * a + up[k]! * b);
         };
-        for (const [ax, ay, bx, by, fat] of piecesOf(glyph)) {
+        for (const [ax, ay, bx, by, fat] of rods) {
           beasts.add(skin, spot(ax, ay), (PEN * 1.25 + fat) * unit, spot(bx, by));
         }
       }

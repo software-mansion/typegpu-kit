@@ -114,10 +114,10 @@ export function createWords(root: TgpuRoot, source: readonly string[]) {
     },
 
     /**
-     * Places the panels, with the code scrolled down by `scroll` lines, and returns where its first
+     * Writes where the panels are, with the code scrolled down by `scroll` lines, and returns where its first
      * column is and where its first line would be unscrolled.
      */
-    place(layout: Layout, scroll: number) {
+    write(layout: Layout, scroll: number) {
       const { unit, advance, line } = layout;
       const small = advance * 0.87;
       const panel = (name: PanelName, clip: Rect, x: number, y: number, width: number) => ({

@@ -24,9 +24,11 @@ const AHEAD = 14;
  * it looks, x and up in world units and z as a share of the city's length, from how far and which
  * way.
  */
-const VISTA = { x: 24, y: 3, z: 0.52, distance: 140, yaw: 0.5, pitch: 0.29 };
-/** Seconds from page to city. */
-const DIVE = 3.4;
+const VISTA = { x: 25, y: 6, z: 0.5, distance: 150, yaw: 0.26, pitch: 0.29 };
+/** Seconds from page to city, and back. */
+const DIVE = { down: 2.7, up: 2.1 };
+/** How many times nearer the page the view leans in on a word, and how fast. */
+const LEAN = { near: 2.8, rate: 5 };
 /** World units a second along the avenue, and how near the bug lets anyone come. */
 const PACE = 7;
 const KEEP = 15;
@@ -61,6 +63,10 @@ export function createFlight(view: cameras.CustomCamera, lines: number) {
   /** How far the dive has gone, 0 to 1, evenly in time, where it is bound and how fast. */
   let dive = 0;
   let speed = 0;
+  let goal: 0 | 1 = 0;
+  /** How far the view leans in on a point of the page, 0 to 1, and that point. */
+  let lean = 1;
+  let leant = { x: 0, z: 0 };
   /** The pilot in the avenue. */
   const pilot = { x: AVENUE.x, y: 5, z: depth, yaw: 0, pitch: 0 };
   let north = true;
@@ -76,6 +82,76 @@ export function createFlight(view: cameras.CustomCamera, lines: number) {
   let lens = 1;
   const sun: [number, number, number] = [0, 0, 1];
 
+  /** Writes the camera for how far the dive has gone. */
+  const look = (layout: Layout, size: { readonly width: number; readonly height: number }) => {
+    const { width, height } = size;
+    const aspect = width / height;
+    const vista = ramp(0, 0.56, dive);
+    const street = ramp(0.5, 1, dive);
+    const wide = aspect < 1 ? 0.22 : 0;
+    /** Passes from the page through the vista to the street. */
+    const blend = (page: number, middle: number, end: number) =>
+      mix(mix(page, middle, vista), end, street);
+    const fov = blend(FOV.page, FOV.vista, FOV.city + wide);
+
+    // The page fills the screen exactly from here, unless the view leans in
+    const { scale, origin } = layout;
+    const flat = height / 2 / scale / Math.tan(FOV.page / 2);
+    const above = flat / mix(1, LEAN.near, lean);
+    const across = mix((width / 2 - origin[0]) / scale, leant.x, lean);
+    const down = mix((height / 2 - origin[1]) / scale, leant.z, lean);
+    const far = VISTA.distance * Math.max(1, 1.15 / aspect);
+    const distance = Math.exp(blend(Math.log(above), Math.log(far), Math.log(AHEAD)));
+    const pitch = blend(Math.PI / 2, VISTA.pitch, pilot.pitch);
+    const yaw = blend(0, VISTA.yaw, pilot.yaw);
+
+    const [px, py, pz] = facing(pilot.pitch, pilot.yaw);
+    const target = [
+      blend(across, VISTA.x, pilot.x + px * AHEAD),
+      blend(0, VISTA.y, pilot.y + py * AHEAD),
+      blend(down, VISTA.z * depth, pilot.z + pz * AHEAD),
+    ] as const;
+    const [fx, fy, fz] = facing(pitch, yaw);
+    eye[0] = target[0] - fx * distance;
+    eye[1] = target[1] - fy * distance + OVER * Math.sin(Math.PI * street);
+    eye[2] = target[2] - fz * distance;
+
+    const shake = JOLT.by * Math.exp(-jolted * JOLT.settle);
+    eye[0]! += shake * 0.5 * Math.sin(jolted * JOLT.rate * 0.7);
+    eye[1]! += shake * Math.cos(jolted * JOLT.rate);
+
+    const [rx, rz] = [Math.cos(yaw), Math.sin(yaw)];
+    const [ux, uy, uz] = [
+      Math.sin(yaw) * Math.sin(pitch),
+      Math.cos(pitch),
+      -Math.cos(yaw) * Math.sin(pitch),
+    ];
+    axes = { right: [rx, 0, rz], up: [ux, uy, uz], ahead: [fx, fy, fz] };
+    const [ex, ey, ez] = eye as [number, number, number];
+    viewing.set([rx, ux, -fx, 0, 0, uy, -fy, 0, rz, uz, -fz, 0]);
+    viewing.set(
+      [-(rx * ex + rz * ez), -(ux * ex + uy * ey + uz * ez), fx * ex + fy * ey + fz * ez, 1],
+      12,
+    );
+    lens = 2 * Math.tan(fov / 2);
+    mat4.perspectiveReverseZ(fov, aspect, NEAR, Infinity, projection);
+    view.write(viewing, projection);
+
+    // The tab's dot swells into the sun and goes to its place in the sky
+    const [sy, sz] = [Math.sin(SUN.height), -Math.cos(SUN.height)];
+    const toward = sy * fy + sz * fz;
+    const pixels = height / 2 / Math.tan(fov / 2);
+    const before = Math.max(toward, 0.12);
+    const place = [
+      width / 2 + ((sz * rz) / before) * pixels,
+      height / 2 - ((sy * uy + sz * uz) / before) * pixels,
+    ] as const;
+    const rise = ramp(0.08, 0.56, dive);
+    sun[0] = mix(layout.dot[0], toward < 0.05 && dive > 0.9 ? -9999 : place[0], rise);
+    sun[1] = mix(layout.dot[1], clamp(place[1], -height, 2 * height), rise);
+    sun[2] = mix(4.6 * layout.unit, Math.tan(SUN.radius) * pixels, ramp(0.05, 0.56, dive));
+  };
+
   return {
     pilot,
     eye,
@@ -86,8 +162,14 @@ export function createFlight(view: cameras.CustomCamera, lines: number) {
     get axes() {
       return axes;
     },
-    /** 0 on the page and 1 in the city. */
-    goal: 0,
+    /** Where it is bound: 0 for the page and 1 for the city. */
+    get goal() {
+      return goal;
+    },
+    /** Sends the view to the page, 0, or the city, 1. */
+    head(to: 0 | 1) {
+      goal = to;
+    },
     get dive() {
       return dive;
     },
@@ -127,14 +209,20 @@ export function createFlight(view: cameras.CustomCamera, lines: number) {
         readonly pace: number;
         readonly bug: number | undefined;
         readonly slowly: boolean;
+        /** The point of the page to lean in on, and whether to. */
+        readonly word: { readonly x: number; readonly z: number };
+        readonly lean: boolean;
       },
     ) {
       if (!options.held) {
-        const wanted = (this.goal > dive ? 1 : -1) / DIVE;
+        const wanted = goal > dive ? 1 / DIVE.down : -1 / DIVE.up;
         speed += (wanted - speed) * clock.ease(dt, 7);
         dive = clamp(dive + speed * dt, 0, 1);
-        if (dive === this.goal) speed = 0;
+        if (dive === goal) speed = 0;
       }
+
+      lean += ((options.lean ? 1 : 0) - lean) * clock.ease(dt, LEAN.rate);
+      leant = options.word;
 
       // The pilot flies on, turns at the city's ends, and stops short of the bug
       const heading = north ? -1 : 1;
@@ -158,76 +246,7 @@ export function createFlight(view: cameras.CustomCamera, lines: number) {
       pilot.pitch += (down - pilot.pitch) * clock.ease(dt, 6);
 
       jolted += dt;
-      this.look(layout, size);
-    },
-
-    /** Writes the camera for how far the dive has gone. */
-    look(layout: Layout, size: { readonly width: number; readonly height: number }) {
-      const { width, height } = size;
-      const aspect = width / height;
-      const vista = ramp(0, 0.56, dive);
-      const street = ramp(0.5, 1, dive);
-      const wide = aspect < 1 ? 0.22 : 0;
-      /** Passes from the page through the vista to the street. */
-      const blend = (page: number, middle: number, end: number) =>
-        mix(mix(page, middle, vista), end, street);
-      const fov = blend(FOV.page, FOV.vista, FOV.city + wide);
-
-      // The page fills the screen exactly from here
-      const { scale, origin } = layout;
-      const above = height / 2 / scale / Math.tan(FOV.page / 2);
-      const across = (width / 2 - origin[0]) / scale;
-      const down = (height / 2 - origin[1]) / scale;
-      const far = VISTA.distance * Math.max(1, 1.15 / aspect);
-      const distance = Math.exp(blend(Math.log(above), Math.log(far), Math.log(AHEAD)));
-      const pitch = blend(Math.PI / 2, VISTA.pitch, pilot.pitch);
-      const yaw = blend(0, VISTA.yaw, pilot.yaw);
-
-      const [px, py, pz] = facing(pilot.pitch, pilot.yaw);
-      const target = [
-        blend(across, VISTA.x, pilot.x + px * AHEAD),
-        blend(0, VISTA.y, pilot.y + py * AHEAD),
-        blend(down, VISTA.z * depth, pilot.z + pz * AHEAD),
-      ] as const;
-      const [fx, fy, fz] = facing(pitch, yaw);
-      eye[0] = target[0] - fx * distance;
-      eye[1] = target[1] - fy * distance + OVER * Math.sin(Math.PI * street);
-      eye[2] = target[2] - fz * distance;
-
-      const shake = JOLT.by * Math.exp(-jolted * JOLT.settle);
-      eye[0]! += shake * 0.5 * Math.sin(jolted * JOLT.rate * 0.7);
-      eye[1]! += shake * Math.cos(jolted * JOLT.rate);
-
-      const [rx, rz] = [Math.cos(yaw), Math.sin(yaw)];
-      const [ux, uy, uz] = [
-        Math.sin(yaw) * Math.sin(pitch),
-        Math.cos(pitch),
-        -Math.cos(yaw) * Math.sin(pitch),
-      ];
-      axes = { right: [rx, 0, rz], up: [ux, uy, uz], ahead: [fx, fy, fz] };
-      const [ex, ey, ez] = eye as [number, number, number];
-      viewing.set([rx, ux, -fx, 0, 0, uy, -fy, 0, rz, uz, -fz, 0]);
-      viewing.set(
-        [-(rx * ex + rz * ez), -(ux * ex + uy * ey + uz * ez), fx * ex + fy * ey + fz * ez, 1],
-        12,
-      );
-      lens = 2 * Math.tan(fov / 2);
-      mat4.perspectiveReverseZ(fov, aspect, NEAR, Infinity, projection);
-      view.write(viewing, projection);
-
-      // The tab's dot swells into the sun and goes to its place in the sky
-      const [sy, sz] = [Math.sin(SUN.height), -Math.cos(SUN.height)];
-      const toward = sy * fy + sz * fz;
-      const pixels = height / 2 / Math.tan(fov / 2);
-      const before = Math.max(toward, 0.12);
-      const place = [
-        width / 2 + ((sz * rz) / before) * pixels,
-        height / 2 - ((sy * uy + sz * uz) / before) * pixels,
-      ] as const;
-      const rise = ramp(0.08, 0.56, dive);
-      sun[0] = mix(layout.dot[0], toward < 0.05 && dive > 0.9 ? -9999 : place[0], rise);
-      sun[1] = mix(layout.dot[1], clamp(place[1], -height, 2 * height), rise);
-      sun[2] = mix(4.6 * layout.unit, Math.tan(SUN.radius) * pixels, ramp(0.05, 0.56, dive));
+      look(layout, size);
     },
 
     /** How many times nearer the map is than flat on the page. */

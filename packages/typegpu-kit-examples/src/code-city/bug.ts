@@ -19,14 +19,18 @@ export interface Slip {
   readonly wrong: string;
   readonly row: number;
   readonly column: number;
+  /** Where in the word its wrong letters are. */
+  readonly odd: readonly number[];
 }
 
-/** Where each slip falls: at its word's first place in the code. */
+/** Where each slip falls: at its word's last place in the code, where it is used, not declared. */
 export function slipsOf(city: readonly Building[]): Slip[] {
   return SLIPS.flatMap(([right, wrong]) => {
-    const building = city.findIndex(({ text }) => text === right);
+    const building = city.findLastIndex(({ text }) => text === right);
     const found = city[building];
-    return found ? [{ building, right, wrong, row: found.row, column: found.column }] : [];
+    if (!found) return [];
+    const odd = [...wrong].flatMap((letter, i) => (letter === right[i] ? [] : [i]));
+    return [{ building, right, wrong, row: found.row, column: found.column, odd }];
   });
 }
 
@@ -36,6 +40,8 @@ const BEAT = { reach: 9, rate: 0.2 };
 const STRIDE = { walking: 1.5, waiting: 2.5 };
 /** Its size on the page and in the city. */
 const SIZE = { page: 2, city: 1.12 };
+/** How high it leaps over the towers into the avenue, in world units. */
+const LEAP = 42;
 /** How far its middle hangs over the street, in its own size. */
 const LEGROOM = 3.2;
 /** Beads the squiggle is drawn from as it gets up and rolls itself into a shell. */
@@ -43,10 +49,11 @@ const BEADS = 14;
 /** Crumbs that fly when it is squashed. */
 const CRUMBS = 14;
 
-export function createBug() {
+/** A bug that walks the avenue of a city of so many lines, half way down it. */
+export function createBug(lines: number) {
   let time = 0;
-  /** Where it is: its middle on the ground, its size, and the way it faces. */
-  const at = { x: 0, z: 0, size: 0, heading: 0 };
+  /** Where it is: its middle on the ground, its feet's height, its size, and the way it faces. */
+  const at = { x: 0, y: 0, z: 0, size: 0, heading: 0 };
   /** Seconds since it was squashed, or undefined while it lives. */
   let squashed: number | undefined;
   /** How far its legs have swung. */
@@ -67,6 +74,10 @@ export function createBug() {
     get squashed() {
       return squashed ?? 0;
     },
+    /** Whether the squiggle has left its line. */
+    get up() {
+      return rolled > 0;
+    },
     /** Height of its middle over the ground. */
     get height() {
       return LEGROOM * at.size * 1.2;
@@ -83,30 +94,32 @@ export function createBug() {
 
     /**
      * Moves it: at home in the squiggle at `home` while the view is on the page, `out` 0, and in
-     * the avenue at line `row` once the view is in the city, `out` 1.
+     * the avenue once the view is in the city, `out` 1. It gets up as it sets out, or before, as
+     * far as `stirred`. Returns whether it has just come down in the avenue.
      */
     update(
       dt: number,
       out: number,
       home: { readonly x: number; readonly z: number; readonly half: number },
-      row: number,
+      stirred: number,
       startled: boolean,
-    ) {
+    ): boolean {
       if (squashed !== undefined) {
         squashed += dt;
-        return;
+        return false;
       }
       if (out > 0.75) time += dt * (1 - wary);
       const swing = time * BEAT.rate;
       const street = {
         x: AVENUE.x + Math.sin(swing * 2.3) * 0.5,
-        z: (row + 0.5) * LINE + Math.sin(swing) * BEAT.reach,
+        z: (lines / 2) * LINE + Math.sin(swing) * BEAT.reach,
       };
       wary += ((startled ? 1 : 0) - wary) * Math.min(1, dt * 9);
-      rolled = ramp(0.012, 0.1, out);
+      rolled = Math.max(ramp(0.005, 0.1, out), ramp(0.05, 0.6, stirred));
       lay = home;
-      const go = ramp(0.08, 0.62, out);
-      const x = mix(home.x, street.x, go);
+      const go = ramp(0.08, 0.72, out);
+      // Up beside the word, so that can still be read
+      const x = mix(home.x + (home.half + 7) * rolled, street.x, go);
       const z = mix(home.z, street.z, go) - Math.sin(go * Math.PI) * 6;
       // Faces the way it crosses the page, then down the avenue
       const crossing = Math.PI / 2 + Math.cos(go * Math.PI) * 0.3;
@@ -118,15 +131,20 @@ export function createBug() {
           : at.heading + (along - at.heading) * Math.min(1, dt * 1.6);
       const walked = Math.min(2, Math.hypot(x - at.x, z - at.z));
       step += (walked * STRIDE.walking + dt * STRIDE.waiting) * (1 - wary);
+      const leapt = ramp(0.16, 0.76, out);
+      const high = LEAP * 4 * leapt * (1 - leapt);
+      const landed = leapt === 1 && at.y > 0;
       at.x = x;
+      at.y = high;
       at.z = z;
-      grown = ramp(0.05, 0.13, out);
-      at.size = mix(SIZE.page, SIZE.city, go);
+      grown = Math.max(ramp(0.05, 0.13, out), ramp(0.4, 1, stirred));
+      at.size = mix(SIZE.page, SIZE.city, ramp(0.45, 0.76, out));
+      return landed;
     },
 
     /** Adds its body, or its crumbs, to what the frame draws. */
-    draw(beasts: Beasts, seconds: number) {
-      const { x, z, size, heading } = at;
+    addTo(beasts: Beasts, seconds: number) {
+      const { x, y, z, size, heading } = at;
       const [sin, cos] = [Math.sin(heading), Math.cos(heading)];
       const gone = squashed ?? 0;
       const flat = squashed === undefined ? 1 : Math.max(0.05, 1 - gone * 14);
@@ -157,7 +175,7 @@ export function createBug() {
         const s = size * fade;
         return [
           x + (cos * right + sin * ahead) * wide * s,
-          (up + (up > 0.4 ? bob : 0)) * s,
+          y + (up + (up > 0.4 ? bob : 0)) * s,
           z + (-sin * right + cos * ahead) * wide * s,
         ];
       };

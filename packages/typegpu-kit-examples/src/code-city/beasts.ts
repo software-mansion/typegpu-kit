@@ -104,7 +104,7 @@ export function createBeasts(
     draw: (pass: {
       draw(vertices: number, instances: number, first?: number, firstInstance?: number): void;
     }) => {
-      if (used > 0) pass.draw(VERTICES, used);
+      pass.draw(VERTICES, used);
       if (planted) pass.draw(VERTICES, still.length, 0, MOVING);
     },
   };
@@ -170,8 +170,11 @@ export function createBeasts(
     Vertex: Shadow,
     at: (vertexIndex, instanceIndex) => {
       'use gpu';
-      const p = at(vertexIndex, instanceIndex).world;
-      const cast = p.xz + SHADE * p.y;
+      const corner = at(vertexIndex, instanceIndex);
+      const p = corner.world;
+      let cast = p.xz + SHADE * p.y;
+      // Letters in the air cast none
+      if (corner.skin >= SKIN.wrong) cast = d.vec2f(0);
       const flat = d.vec3f(cast.x, 0, cast.y);
       return Shadow({ position: cameras.toClip(flat), world: flat });
     },

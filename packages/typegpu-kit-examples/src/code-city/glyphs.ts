@@ -132,7 +132,7 @@ const BENDS = 6;
 /** How much wider than the pen a dot is. */
 const DOT = 0.42;
 
-function strokeOf(spec: string): Piece[] {
+function strokeOf(spec: string, bends = BENDS): Piece[] {
   const words = spec.split(' ');
   const [first, ...rest] = words;
   const points = rest
@@ -156,8 +156,8 @@ function strokeOf(spec: string): Piece[] {
       return [corner[0] + dx * share, corner[1] + dy * share];
     };
     const [from, to] = [towards(before), towards(after)];
-    for (let k = 0; k <= BENDS; k++) {
-      const t = k / BENDS;
+    for (let k = 0; k <= bends; k++) {
+      const t = k / bends;
       // Between a quadratic curve and a circle's arc, with the squareness of a screen face
       const [a, b, c] = [(1 - t) ** 2, 2 * t * (1 - t), t ** 2];
       path.push([from[0] * a + corner[0] * b + to[0] * c, from[1] * a + corner[1] * b + to[1] * c]);
@@ -167,15 +167,18 @@ function strokeOf(spec: string): Piece[] {
   return path.slice(1).map((to, i) => [...path[i]!, ...to, 0]);
 }
 
-const PIECES = Array.from({ length: GLYPHS }, (_, glyph) =>
-  (STROKES[String.fromCharCode(glyph + FIRST)] ?? '')
+const piecesOf = (character: string, bends?: number) =>
+  (STROKES[character] ?? '')
     .split(';')
     .filter((spec) => spec !== '')
-    .flatMap(strokeOf),
+    .flatMap((spec) => strokeOf(spec, bends));
+
+const PIECES = Array.from({ length: GLYPHS }, (_, glyph) =>
+  piecesOf(String.fromCharCode(glyph + FIRST)),
 );
 
-/** A character's straight pieces, for drawing it as rods. */
-export const piecesOf = (glyph: number) => PIECES[glyph]!;
+/** A character as a few straight rods. */
+export const rodsOf = (character: string) => piecesOf(character, 3);
 
 /** How much of each region of a cell the pen covers, for every character, region by region. */
 export function coverages(): Float32Array[] {

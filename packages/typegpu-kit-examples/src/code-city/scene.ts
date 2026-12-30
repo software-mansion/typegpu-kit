@@ -140,6 +140,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     characters: new Set(Array.from(source.join(''), glyphOf)),
     boxes: towers.boxes,
     letters: towers.letters,
+    camera: view,
+    cornerAt: towers.cornerAt,
   });
   const words = createWords(root, source);
   const page = createPage(root, world, palette, { ...picture, matcher, words, face });
@@ -163,7 +165,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   });
 
   const flight = createFlight(view, lines);
-  const bug = createBug();
+  const bug = createBug(lines);
   const spill = createSpill();
   const sounds = root.add(createSounds(() => values.sound));
   const spell = (building: number, text: string) => {
@@ -189,6 +191,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   let time = 0;
   let baked = false;
+  /** The size the window was last laid out for. */
+  const laid = { width: surface.width, height: surface.height };
   /** Where the grid of characters was last pinned to the map. */
   const pinned = { x: 0, y: 0 };
 
@@ -196,12 +200,16 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const setGrid = (dive: number) => {
     const { width, height } = surface;
     const wanted = LETTER * layout.unit * values.letters;
-    const near = Math.min(wanted, layout.scale * flight.zoom(layout, height));
+    const near = layout.scale * flight.zoom(layout, height);
     // In steps, as every character is picked anew when its cell changes size
     const steps = Math.log(wanted / near) / Math.log(SIZES);
-    const grown = near * SIZES ** Math.min(steps, Math.round(steps * ramp(0.05, 0.34, dive) + 0.2));
-    const cell = Math.max(grown, Math.sqrt((width * height) / (1.7 * CELLS)));
-    const tall = (cell / mapCell(layout)[0]) * mapCell(layout)[1];
+    const rising = ramp(0.05, 0.34, dive);
+    const taken = steps > 0 ? Math.min(steps, Math.round(steps * rising + 0.2)) : steps * rising;
+    const [slim, high] = mapCell(layout);
+    // No more cells than there are, with a tenth to spare for those cut by the edges
+    const least = Math.sqrt((width * height * slim) / high / (CELLS * 0.9));
+    const cell = Math.max(near * SIZES ** taken, least);
+    const tall = (cell / slim) * high;
     if (dive < 0.35) {
       const at = [0, 0, 0];
       view.projectAt([0, 0, 0], at);
@@ -253,30 +261,36 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const { width, height } = surface;
       const dt = Math.min(frame.dt, 0.1);
       time += dt;
-      layout = layOut(width, height, lines);
+      if (width !== laid.width || height !== laid.height) {
+        layout = layOut(width, height, lines);
+        laid.width = width;
+        laid.height = height;
+      }
       const { origin, scale, window, code, unit } = layout;
 
       play.update(dt);
       const { state } = play;
-      flight.update(dt, layout, surface, play.steer, {
-        held: play.holding,
-        pace: values.pace,
-        bug: bug.alive ? bug.at.z : undefined,
-        slowly: !bug.alive && state.wrong,
-      });
-      const { dive, sun } = flight;
       const slip = play.current();
       const wide = slip.right.length;
-      const first = words.place(layout, state.scroll);
+      const first = words.write(layout, state.scroll);
       const home = {
         x: (first.x + (slip.column + wide / 2) * layout.advance - origin[0]) / scale,
         z: (first.y + (slip.row + 0.9 - state.scroll) * layout.line - origin[1]) / scale,
         half: (wide * layout.advance) / 2 / scale,
       };
+      flight.update(dt, layout, surface, play.steer, {
+        held: play.holding,
+        pace: values.pace,
+        bug: bug.alive ? bug.at.z : undefined,
+        word: { x: home.x, z: home.z },
+        lean: state.leaning,
+        slowly: !bug.alive && state.wrong,
+      });
+      const { dive, sun } = flight;
       const rise = ramp(0, 0.32, dive);
-      bug.update(dt, dive, home, slip.row, state.startled);
+      if (bug.update(dt, dive, home, state.stirred, state.startled)) play.shake(bug.at);
       beasts.clear(rise > 0.4);
-      bug.draw(beasts, time);
+      bug.addTo(beasts, time);
       if (!bug.alive && state.wrong) {
         const eye = {
           at: flight.eye,
@@ -284,7 +298,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           across: (width / height) * flight.lens,
           dive,
         };
-        spill.draw(beasts, bug.squashed, eye, {
+        spill.addTo(beasts, bug.squashed, eye, {
           x: home.x,
           z: home.z - (0.4 * layout.line) / scale,
           letter: layout.advance / scale,
@@ -328,7 +342,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         showing: (code[3] - code[1]) / layout.line,
         caret: d.vec2f(state.caret.column, state.caret.row),
         landed: state.landed,
-        squiggle: d.vec4f(slip.column, slip.row, wide, dive > 0.012 ? 0 : state.squiggle),
+        squiggle: d.vec4f(slip.column, slip.row, wide, bug.alive && bug.up ? 0 : state.squiggle),
         restless: bug.alive ? 0.25 + 1.2 * ramp(0, 0.08, dive) : 0,
         cursor: d.vec4f(cursor.x, cursor.y, cursor.shown > 0.02 ? cursor.shown : 0, cursor.pressed),
         heft: cursor.heft,

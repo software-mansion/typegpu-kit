@@ -231,15 +231,18 @@ export function createPage(
       seen += color4 * weight;
       if ((shown & SHOWS.shadow) !== 0) shadow += weight;
       if ((shown & SHOWS.solid) === 0) continue;
-      solid += weight;
+      // Buildings come up through the page as they rise
+      let there = std.saturate(w.rise * 8);
       const tone = std.saturate(color4.w);
       const wash = std.mix(0.012 + 0.09 * tone * tone, 0.42 * tone, 0.3 + 0.7 * w.whole);
       let fill = std.mix(walls, color4.rgb, wash * (1 + look.paper * 1.2));
       // The bug is a thing in the world, more than the buildings are, and is seen from far off
       if ((shown & SHOWS.beast) !== 0) {
         fill = std.mix(walls * look.paper, color4.rgb, tone * std.mix(0.4, 0.75, w.whole));
+        there = 1;
       }
-      body += fill * weight;
+      solid += weight * there;
+      body += fill * weight * there;
     }
     let out = seen.rgb * 0.3;
     if (look.paper > 0.5) out = std.mix(look.sheet, seen.rgb, 0.35);
@@ -259,7 +262,7 @@ export function createPage(
       page = std.mix(page, look.lit * 1.5, rim * 0.7);
       out = std.mix(out, page, within(edge, blur));
     }
-    if (solid > 0) out = std.mix(out, body / solid, solid * std.saturate(w.rise * 8));
+    if (solid > 0) out = std.mix(out, body / solid, solid);
 
     const at = (pixel - g.origin) / g.cell;
     const cell = d.vec2u(std.max(at, d.vec2f(0)));

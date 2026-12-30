@@ -375,6 +375,11 @@ export function createTowers(
   return {
     boxes,
     letters,
+    /** Where a box's upper left corner to the south is, in clip space. */
+    cornerAt: (index: number) => {
+      'use gpu';
+      return cameras.toClip(placed(index, d.vec3f(0, 1, 1)));
+    },
     solids,
     shadows,
     /** Rewrites a token's letters on its roof and walls. */

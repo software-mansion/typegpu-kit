@@ -1,7 +1,7 @@
 // Sets the picture in type: for each cell, the character whose shape is nearest to what the cell
 // shows, found by comparing how much ink lies in each of 15 regions rather than how bright it is
 
-import { bindings, frames, type Frame } from '@typegpu/kit';
+import { bindings, frames, type cameras, type Frame } from '@typegpu/kit';
 import type { Target } from '@typegpu/kit/targets';
 import { d, std, tgpu, type TgpuCommandEncoder, type TgpuReadonly, type TgpuRoot } from 'typegpu';
 import { coverages, REGIONS, SAMPLES } from './glyphs.ts';
@@ -50,9 +50,12 @@ export function createMatcher(
     readonly boxes: TgpuReadonly<d.WgslArray<typeof Box>>;
     /** Every building's word, one after another. */
     readonly letters: TgpuReadonly<d.WgslArray<d.U32>>;
+    readonly camera: cameras.View;
+    /** Where a building's corner is in clip space, for its words to stay on its walls. */
+    readonly cornerAt: (box: number) => d.v4f;
   },
 ) {
-  const { characters, boxes, letters } = options;
+  const { characters, boxes, letters, camera, cornerAt } = options;
   const grid = root.createUniform(Grid);
   const linear = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
 
@@ -179,8 +182,16 @@ export function createMatcher(
       // Where a wall is all one tone no shape fits better than another, so it is set in its word,
       // written over and over
       const from = boxes.$[box - 1];
-      const long = d.u32(from.high.x - from.low.x + 0.5);
-      best = letters.$[from.text + ((gid.x + gid.y * 2) % long)]!;
+      const long = d.i32(from.high.x - from.low.x + 0.5);
+      const corner = cornerAt(box - 1);
+      let begins = d.vec2i(0);
+      if (corner.w > 0.01) {
+        const place = (corner.xy / corner.w) * d.vec2f(0.5, -0.5) + 0.5;
+        begins = d.vec2i(std.floor((place * g.size - g.origin) / g.cell));
+      }
+      const off = d.vec2i(gid.xy) - begins;
+      const letter = (((off.x + off.y * 2) % long) + long) % long;
+      best = letters.$[from.text + d.u32(letter)]!;
     } else if (most > 0.004) {
       // Contrast twice over: against the brightest region of the cell, and against the brightest one
       // next to each, in this cell or the next, so an edge that only grazes a cell still shapes it
@@ -229,7 +240,7 @@ export function createMatcher(
 
   const shared = bindings.share(root, [picture.color, picture.shows]);
   const looking = root.pipe(shared.inject()).createComputePipeline({ compute: look });
-  const matching = root.createComputePipeline({ compute: match });
+  const matching = root.pipe(camera.inject()).createComputePipeline({ compute: match });
 
   return {
     grid,
