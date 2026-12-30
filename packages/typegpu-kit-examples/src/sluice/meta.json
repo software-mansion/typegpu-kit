@@ -2,7 +2,7 @@
   "title": "Sluice",
   "category": "simulations",
   "rarity": "epic",
-  "description": "A settings page carved into one block of sandstone and run by water. Each toggle is a sluice gate: switch them on from the top and water falls from row to row, fills the letters, and moss, grass, poppies and small trees grow wherever it really went. The volume slider uncovers a row of notches, so louder means more waterfalls. The water is a virtual-pipes simulation in compute over about 270 000 cells that loses no water between them, and the plants grow by how damp their ground is.",
+  "description": "A settings page carved into one block of sandstone and run by water. Each toggle is a sluice gate: switch them on from the top and water falls from row to row, fills the letters, and moss, grass, poppies and small trees grow wherever it really went. The volume slider uncovers a row of notches, so louder means more waterfalls. The water is a virtual-pipes simulation in compute over about 270 000 cells that loses no water between them, and the plants grow by how damp their ground is. Method: after virtual pipes, as in Mei, Decaudin and Hu's GPU erosion paper (https://inria.hal.science/inria-00402079). Idea sparked by Cloudburst, a relief map to pour water on (https://tactile.earth/cloudburst/).",
   "line": "A settings page run by water: every toggle is a sluice gate, and a garden grows behind it.",
   "order": 140,
   "hint": "tap a toggle · drag the volume · drag on bare stone to pour",
