@@ -7,6 +7,9 @@ const DOTS = SIDE * SIDE;
 /** The order dots join in, by Bayer's matrix: the first 4 are the same grid at twice the spacing. */
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 
+/** The nearest way round from 0 to `v` on a tile of 1. */
+const wrap = (v: number) => v - Math.round(v);
+
 /**
  * Bakes the tile: layer `n` holds `n + 1` dots, and a texel holds the share of its layer that lies
  * farther from a dot than it does. Ink wherever that is above `1 - coverage` covers exactly
@@ -14,17 +17,19 @@ const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
  */
 function bakePattern() {
   const texels = new Uint8Array(TEXELS * TEXELS * DOTS);
-  const dots = BAYER.map((order, i) => ({ order, x: (i % SIDE) / SIDE, y: Math.floor(i / SIDE) / SIDE }));
-  dots.sort((a, b) => a.order - b.order);
+  const dots = BAYER.map((_, order) => {
+    const i = BAYER.indexOf(order);
+    return { x: (i % SIDE) / SIDE, y: Math.floor(i / SIDE) / SIDE };
+  });
   const nearest = new Float32Array(TEXELS * TEXELS).fill(9);
-  const wrap = (v: number) => v - Math.round(v);
   for (const [layer, dot] of dots.entries()) {
     for (let i = 0; i < nearest.length; i++) {
       const x = wrap(((i % TEXELS) + 0.5) / TEXELS - dot.x);
       const y = wrap((Math.floor(i / TEXELS) + 0.5) / TEXELS - dot.y);
       nearest[i] = Math.min(nearest[i]!, x * x + y * y);
     }
-    const sorted = Float32Array.from(nearest).sort();
+    const sorted = new Float32Array(nearest);
+    sorted.sort();
     for (let i = 0; i < nearest.length; i++) {
       let low = 0;
       let high = sorted.length;
@@ -63,14 +68,21 @@ export function createDither(root: TgpuRoot) {
    * `brightness`. `dx` and `dy` are the change of `uv` over a pixel of the final picture, and
    * `spacing` is in those pixels. `dark` draws dots of paper on ink instead of ink on paper.
    */
-  const paperAt = (uv: d.v2f, dx: d.v2f, dy: d.v2f, brightness: number, spacing: number, dark: boolean) => {
+  const paperAt = (
+    uv: d.v2f,
+    dx: d.v2f,
+    dy: d.v2f,
+    brightness: number,
+    spacing: number,
+    dark: boolean,
+  ) => {
     'use gpu';
     // The pixel's footprint on the surface is an ellipse; these are its half-axes
     const sum = std.dot(dx, dx) + std.dot(dy, dy);
     const area = dx.x * dy.y - dx.y * dy.x;
-    const root = std.sqrt(std.max(sum * sum - 4 * area * area, 0));
-    const long = std.sqrt(std.max((sum + root) * 0.5, 1e-12));
-    const short = std.sqrt(std.max((sum - root) * 0.5, 1e-12));
+    const spread = std.sqrt(std.max(sum * sum - 4 * area * area, 0));
+    const long = std.sqrt(std.max((sum + spread) * 0.5, 1e-12));
+    const short = std.sqrt(std.max((sum - spread) * 0.5, 1e-12));
     const stretch = std.min(long / short, 16);
 
     // Between the two axes, so a grazing surface's dots flatten without merging
@@ -89,7 +101,8 @@ export function createDither(root: TgpuRoot) {
     /** The share the dots cover. */
     const cover = std.select(1 - paper, paper, dark);
     // How fast `height` changes over a pixel at the edge of a dot of this size
-    const slope = (2 * std.sqrt(Math.PI * std.clamp(cover, 0.03, 0.8)) * std.pow(stretch, 0.65)) / spacing;
+    const slope =
+      (2 * std.sqrt(Math.PI * std.clamp(cover, 0.03, 0.8)) * std.pow(stretch, 0.65)) / spacing;
     const crisp = std.saturate((height - (1 - cover)) / slope + 0.5);
     const some = std.select(crisp, d.f32(0), cover < 0.012);
     const drawn = std.select(some, d.f32(1), cover > 0.988);

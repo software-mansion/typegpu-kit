@@ -33,6 +33,8 @@ const FRAME = { width: 2.7, height: 3.06, middle: -0.41 };
 const SUN = vec3.normalize([-0.62, 0.95, 0.62]);
 const STEP = 1 / 240;
 
+const linear = (hex: number) => srgbToLinear(hexToRgb(hex));
+
 /** A weather widget that is a snow globe: shake it, and tomorrow's forecast changes. */
 export async function createScene(
   root: Scope,
@@ -64,7 +66,10 @@ export async function createScene(
   const dither = createDither(root);
   const model = createModel(root, build.bytes(), build.count, dither);
   const flakes = createFlakes(root, model, {
-    build, first: town, end: loose, count: options.flakes ?? 2400,
+    build,
+    first: town,
+    end: loose,
+    count: options.flakes ?? 2400,
   });
   const font = text.font(root, options.font);
   const widget = createWidget(root, model, font);
@@ -159,7 +164,12 @@ export async function createScene(
     const { yaw, pitch } = show;
     const tilt = PITCH + pitch;
     vec3.set(body.centre[0]! * 0.25, FRAME.middle + Math.max(body.centre[1]!, 0) * 0.6, 0, target);
-    vec3.lerp(target, [body.centre[0]! + show.focus[0]!, body.centre[1]! + show.focus[1]!, 0.1], show.near, target);
+    vec3.lerp(
+      target,
+      [body.centre[0]! + show.focus[0]!, body.centre[1]! + show.focus[1]!, 0.1],
+      show.near,
+      target,
+    );
     vec3.set(
       target[0]! + Math.sin(yaw) * Math.cos(tilt) * distance,
       target[1]! + Math.sin(tilt) * distance,
@@ -192,7 +202,10 @@ export async function createScene(
   const reachAt = (x: number, y: number) => {
     view.rayAt(x, y, ray);
     const t = -ray.origin[2]! / Math.min(ray.direction[2]!, -0.05);
-    return [ray.origin[0]! + ray.direction[0]! * t, ray.origin[1]! + ray.direction[1]! * t] as const;
+    return [
+      ray.origin[0]! + ray.direction[0]! * t,
+      ray.origin[1]! + ray.direction[1]! * t,
+    ] as const;
   };
   const pointing: Pointing = {
     move: (x, y) => show.lean(x - 0.5, y - 0.5),
@@ -209,8 +222,6 @@ export async function createScene(
     end: () => show.release(),
     zoom: (by) => show.zoom(by),
   };
-
-  const linear = (hex: number) => srgbToLinear(hexToRgb(hex));
 
   return {
     settings,

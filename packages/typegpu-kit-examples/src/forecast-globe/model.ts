@@ -56,12 +56,7 @@ export const ModelPoint = d.struct({
 export const Ink = d.struct({ color: d.vec4f });
 
 /** The town, its cast, the plinth and the table: one buffer of triangles moved part by part. */
-export function createModel(
-  root: TgpuRoot,
-  bytes: ArrayBuffer,
-  count: number,
-  dither: Dither,
-) {
+export function createModel(root: TgpuRoot, bytes: ArrayBuffer, count: number, dither: Dither) {
   const vertices = root.createBuffer(d.arrayOf(ModelVertex, count)).$usage('storage');
   vertices.write(bytes);
   const model = vertices.as('readonly');
@@ -74,7 +69,11 @@ export function createModel(
     { map: { format: 'depth32float', sampled: true } },
   );
   const sunView = cameras.custom(root);
-  const compare = root.createComparisonSampler({ compare: 'less-equal', magFilter: 'linear', minFilter: 'linear' });
+  const compare = root.createComparisonSampler({
+    compare: 'less-equal',
+    magFilter: 'linear',
+    minFilter: 'linear',
+  });
 
   const at = (vertexIndex: number) => {
     'use gpu';

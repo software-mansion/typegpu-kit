@@ -26,6 +26,8 @@ exports[`fishtank > compiles while loading, creates nothing and submits once in 
 
 exports[`flow-field > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `3`;
 
+exports[`forecast-globe > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `10`;
+
 exports[`forest > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `18`;
 
 exports[`hex-isle > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `12`;

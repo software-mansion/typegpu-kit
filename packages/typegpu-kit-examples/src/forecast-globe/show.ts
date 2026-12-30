@@ -132,7 +132,10 @@ export function createShow(body: Body, widget: ReturnType<typeof createWidget>, 
       if (round > ROUND) round -= ROUND;
       if (round < SHAKE) {
         const t = round / SHAKE;
-        const swing = Math.sin(round * Math.PI * 2 * 3.1) * 0.5 * Math.sin(Math.min(t * 2.4, 1) * (Math.PI / 2));
+        const swing =
+          Math.sin(round * Math.PI * 2 * 3.1) *
+          0.5 *
+          Math.sin(Math.min(t * 2.4, 1) * (Math.PI / 2));
         body.hold(swing, 0.27 * Math.min(1, t * 5) + 0.06 * Math.sin(round * 31));
       } else body.letGo();
     },

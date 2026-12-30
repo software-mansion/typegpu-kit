@@ -26,7 +26,7 @@ function createLoose(phase: number) {
       const pull = Math.min(body.whirl, 1);
       angle += dt * body.spin * (2.5 + 4 * pull);
       const orbit = [
-        Math.cos(angle) * 0.56,
+        Math.cos(angle) * 0.46,
         0.12 + 0.3 * Math.sin(angle * 0.63 + phase * 2.3),
         0.26 + Math.sin(angle) * 0.3,
       ];
@@ -35,7 +35,9 @@ function createLoose(phase: number) {
       position.step(loose ? orbit : home, dt);
       turned.forEach((spring, i) => {
         if (loose) {
-          spring.velocity += ((3 + i * 1.7 + phase) * pull * body.spin * 1.6 - spring.velocity) * Math.min(1, dt * 5);
+          spring.velocity +=
+            ((3 + i * 1.7 + phase) * pull * body.spin * 1.6 - spring.velocity) *
+            Math.min(1, dt * 5);
           spring.value += spring.velocity * dt;
         } else {
           spring.step(Math.round(spring.value / TURN) * TURN, dt);
@@ -51,7 +53,13 @@ type Loose = ReturnType<typeof createLoose>;
 export function createActors() {
   const matrices = new Float32Array(PARTS * 16);
   const at = (part: number) => matrices.subarray(part * 16, part * 16 + 16);
-  const [base, middle, head, hat, dog] = [0.4, 1.7, 2.9, 4.1, 5.2].map(createLoose) as [Loose, Loose, Loose, Loose, Loose];
+  const [base, middle, head, hat, dog] = [0.4, 1.7, 2.9, 4.1, 5.2].map(createLoose) as [
+    Loose,
+    Loose,
+    Loose,
+    Loose,
+    Loose,
+  ];
   const local = mat4.identity();
   const dogFrame = mat4.identity();
   let yaw = -0.9;
@@ -61,7 +69,14 @@ export function createActors() {
   const hide = (part: number) => at(part).fill(0);
 
   /** Places `part` in the globe: moved to `p`, turned by yaw and the tumble, then scaled. */
-  const set = (body: Body, part: number, p: ArrayLike<number>, turn: number, loose: Loose | undefined, scale: readonly number[]) => {
+  const set = (
+    body: Body,
+    part: number,
+    p: ArrayLike<number>,
+    turn: number,
+    loose: Loose | undefined,
+    scale: readonly number[],
+  ) => {
     mat4.translation([p[0]!, p[1]!, p[2]!], local);
     if (loose) {
       mat4.rotateY(local, loose.angles[1]!.value, local);
@@ -74,7 +89,13 @@ export function createActors() {
   };
 
   /** Hangs `part` from the dog's frame at `joint`, turned by angles about y, z and x. */
-  const hang = (part: number, joint: readonly [number, number, number], turnY: number, turnZ: number, turnX = 0) => {
+  const hang = (
+    part: number,
+    joint: readonly [number, number, number],
+    turnY: number,
+    turnZ: number,
+    turnX = 0,
+  ) => {
     mat4.translate(dogFrame, joint, local);
     mat4.rotateY(local, turnY, local);
     mat4.rotateZ(local, turnZ, local);
@@ -99,7 +120,11 @@ export function createActors() {
       let home: readonly [number, number, number];
       let facing = -0.62;
       if (pose === 'swim') {
-        home = [Math.cos(clockwise) * 0.33 - 0.06, look.level - 0.085, 0.5 + Math.sin(clockwise) * 0.13];
+        home = [
+          Math.cos(clockwise) * 0.33 - 0.06,
+          look.level - 0.085,
+          0.5 + Math.sin(clockwise) * 0.13,
+        ];
         facing = Math.atan2(-Math.cos(clockwise) * 0.13, -Math.sin(clockwise) * 0.33);
       } else if (pose === 'roof') home = [0.36, -0.045, -0.2];
       else if (pose === 'shade') home = [-0.12, landAt(-0.12, 0.52) - 0.05 * DOG, 0.52];
@@ -110,8 +135,8 @@ export function createActors() {
       yaw += apart * Math.min(1, dt * 7);
       const shaded = pose === 'shade';
       const onHead = shaded
-        ? [home[0] + 0.1, home[1] + 0.345, home[2] + 0.1] as const
-        : [head.position[0]!, y + 0.385 - 0.25 * m, z + 0.03 * m] as const;
+        ? ([home[0] + 0.1, home[1] + 0.345, home[2] + 0.1] as const)
+        : ([head.position[0]!, y + 0.385 - 0.25 * m, z + 0.03 * m] as const);
       hat.step(dt, body, onHead);
     },
 
@@ -121,7 +146,11 @@ export function createActors() {
       mat4.identity(at(PART.table));
       for (const part of [PART.plinth, PART.town, PART.sky]) at(part).set(body.matrix);
       set(body, PART.snowBase, base.position, 0, base, [1 + 0.75 * m, 1 - 0.8 * m, 1 + 0.55 * m]);
-      set(body, PART.snowMiddle, middle.position, -0.3, middle, [1 + 0.35 * m, 1 - 0.62 * m, 1 + 0.35 * m]);
+      set(body, PART.snowMiddle, middle.position, -0.3, middle, [
+        1 + 0.35 * m,
+        1 - 0.62 * m,
+        1 + 0.35 * m,
+      ]);
       set(body, PART.snowHead, head.position, -0.35, head, [1, 1 - 0.18 * m, 1]);
       const worn = pose === 'shade' ? 1.25 : 1;
       set(body, PART.hat, hat.position, 0, hat, [worn, worn, worn]);
@@ -144,11 +173,23 @@ export function createActors() {
         hang(PART.dogTail, RUMP, 0, 0.25, wag);
         PART.dogLegs.forEach((part, i) => {
           const pair = i === 0 || i === 3 ? 0 : Math.PI;
-          const swing = swims ? Math.sin(time * 13 + pair) * 0.75 : lies ? (i < 2 ? 1.35 : -1.35) : 0;
+          const swing = swims
+            ? Math.sin(time * 13 + pair) * 0.75
+            : lies
+              ? i < 2
+                ? 1.35
+                : -1.35
+              : 0;
           hang(part, HIPS[i]!, 0, swing);
         });
       }
-      hang(flash > 0 ? PART.boneHead : PART.dogHead, NECK, Math.sin(time * 0.9) * 0.16, nod, 0.12 * Math.sin(time * 1.3));
+      hang(
+        flash > 0 ? PART.boneHead : PART.dogHead,
+        NECK,
+        Math.sin(time * 0.9) * 0.16,
+        nod,
+        0.12 * Math.sin(time * 1.3),
+      );
     },
 
     /** Hangs the sun, the cloud and its bolt, `flash` swelling the bolt. */

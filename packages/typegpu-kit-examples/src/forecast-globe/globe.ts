@@ -25,7 +25,10 @@ export function createBody() {
   const roll = clock.spring({ ...RIGHT });
   const pitch = clock.spring({ ...RIGHT });
   const turn = clock.spring({ stiffness: 30, damping: 6 });
-  const slosh = [clock.spring({ stiffness: 60, damping: 2.4 }), clock.spring({ stiffness: 50, damping: 2.2 })] as const;
+  const slosh = [
+    clock.spring({ stiffness: 60, damping: 2.4 }),
+    clock.spring({ stiffness: 50, damping: 2.2 }),
+  ] as const;
 
   let height = 0;
   let rising = 0;
@@ -127,7 +130,9 @@ export function createBody() {
       quat.rotateX(rotation, nod, rotation);
       quat.rotateY(rotation, body.yaw + turn.value, rotation);
       vec3.transformQuat([0, -TABLE, 0], rotation, lever);
-      const edge = Math.abs(Math.sin(tilt)) * (PLINTH.width / 2) + Math.abs(Math.sin(nod)) * (PLINTH.depth / 2);
+      const edge =
+        Math.abs(Math.sin(tilt)) * (PLINTH.width / 2) +
+        Math.abs(Math.sin(nod)) * (PLINTH.depth / 2);
       vec3.set(across.value + lever[0]!, TABLE + height + lever[1]! + edge, lever[2]!, centre);
       mat4.fromQuat(rotation, matrix);
       mat4.setTranslation(matrix, centre, matrix);

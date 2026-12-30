@@ -42,7 +42,12 @@ export function createAudio() {
   const start = () => {
     const audio = new AudioContext();
     context = audio;
-    const limiter = new DynamicsCompressorNode(audio, { threshold: -14, ratio: 12, attack: 0.003, release: 0.2 });
+    const limiter = new DynamicsCompressorNode(audio, {
+      threshold: -14,
+      ratio: 12,
+      attack: 0.003,
+      release: 0.2,
+    });
     out = new GainNode(audio, { gain: on ? LOUD : 0 });
     out.connect(limiter).connect(audio.destination);
     noise = new AudioBuffer({ length: audio.sampleRate * 2, sampleRate: audio.sampleRate });
@@ -55,7 +60,13 @@ export function createAudio() {
   };
 
   /** A short burst of the noise. */
-  const burst = (type: BiquadFilterType, frequency: number, loud: number, seconds: number, attack = 0.004) => {
+  const burst = (
+    type: BiquadFilterType,
+    frequency: number,
+    loud: number,
+    seconds: number,
+    attack = 0.004,
+  ) => {
     if (!context) return;
     const now = context.currentTime;
     const source = new AudioBufferSourceNode(context, { buffer: noise, loop: true });

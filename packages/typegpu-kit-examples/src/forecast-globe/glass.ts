@@ -1,5 +1,4 @@
-import { cameras, post } from '@typegpu/kit';
-import type { targets } from '@typegpu/kit';
+import { cameras, post, type targets } from '@typegpu/kit';
 import { linearToSrgb } from '@typegpu/color';
 import { sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, type TgpuRoot } from 'typegpu';
@@ -27,6 +26,19 @@ export const Print = d.struct({
 });
 type Picture = targets.Target<{ format: 'rgba8unorm'; sampled: true }>;
 
+/** A soft window reflected in the glass, for a reflected direction. */
+const windowIn = (direction: d.v3f) => {
+  'use gpu';
+  const towards = std.normalize(d.vec3f(-0.62, 0.62, 0.62));
+  const right = std.normalize(std.cross(d.vec3f(0, 1, 0), towards));
+  const up = std.cross(towards, right);
+  const ahead = std.dot(direction, towards);
+  const p = d.vec2f(std.dot(direction, right), std.dot(direction, up)) / std.max(ahead, 0.05);
+  const pane = sdRoundedBox2d(std.abs(p) - d.vec2f(0.2, 0.25), d.vec2f(0.17, 0.22), 0.05);
+  const lit = std.smoothstep(0.025, -0.025, pane) * std.smoothstep(-0.65, 0.5, p.y + p.x * 0.3);
+  return std.select(d.f32(0), lit, ahead > 0.05);
+};
+
 /**
  * Prints the picture in its two inks and lays the glass over it, the one smooth thing in the
  * frame. The rays bend into the globe and read what is in it where they cross its middle.
@@ -45,19 +57,6 @@ export function createGlass(
   const { outside, inside, view, close } = options;
   const print = root.createUniform(Print);
   const linear = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-
-  /** A soft window reflected in the glass, for a reflected direction. */
-  const windowIn = (direction: d.v3f) => {
-    'use gpu';
-    const towards = std.normalize(d.vec3f(-0.62, 0.62, 0.62));
-    const right = std.normalize(std.cross(d.vec3f(0, 1, 0), towards));
-    const up = std.cross(towards, right);
-    const ahead = std.dot(direction, towards);
-    const p = d.vec2f(std.dot(direction, right), std.dot(direction, up)) / std.max(ahead, 0.05);
-    const pane = sdRoundedBox2d(std.abs(p) - d.vec2f(0.2, 0.25), d.vec2f(0.17, 0.22), 0.05);
-    const lit = std.smoothstep(0.025, -0.025, pane) * std.smoothstep(-0.65, 0.5, p.y + p.x * 0.3);
-    return std.select(d.f32(0), lit, ahead > 0.05);
-  };
 
   const fragment = (uv: d.v2f) => {
     'use gpu';

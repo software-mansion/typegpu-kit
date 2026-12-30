@@ -36,7 +36,11 @@ function addGround(build: Builder) {
       const angle = -u * Math.PI * 2;
       const r = shoreAt(angle) * (1 - v);
       const [x, z] = [Math.cos(angle) * r, Math.sin(angle) * r];
-      const n = [landAt(x - step, z) - landAt(x + step, z), 2 * step, landAt(x, z - step) - landAt(x, z + step)];
+      const n = [
+        landAt(x - step, z) - landAt(x + step, z),
+        2 * step,
+        landAt(x, z - step) - landAt(x, z + step),
+      ];
       return { p: [x, landAt(x, z), z], n: vec3.normalize(n), uv: [x, z] };
     },
     GROUND,
@@ -67,9 +71,19 @@ function addHouse(build: Builder, x: number, z: number, yaw: number, size: V3, r
   build.box([w, foot, depth], { ...WALL, line: LINE }, on(0, foot / 2, 0));
 
   const [a, b] = [w / 2 + 0.028, depth / 2 + 0.028];
-  const slopes = [[1, 4, 5, 2], [3, 0, 2, 5]];
+  const slopes = [
+    [1, 4, 5, 2],
+    [3, 0, 2, 5],
+  ];
   build.solid(
-    [[-a, 0, b], [a, 0, b], [0, rise, b], [-a, 0, -b], [a, 0, -b], [0, rise, -b]],
+    [
+      [-a, 0, b],
+      [a, 0, b],
+      [0, rise, b],
+      [-a, 0, -b],
+      [a, 0, -b],
+      [0, rise, -b],
+    ],
     [[0, 1, 2], [4, 3, 5], ...slopes, [0, 3, 4, 1]],
     (face) => (face === 2 || face === 3 ? ROOF : WALL),
     on(0, foot - 0.004, 0),
@@ -83,7 +97,11 @@ function addHouse(build: Builder, x: number, z: number, yaw: number, size: V3, r
     build.box([0.012, pane, pane], PANE, on((s * w) / 2, 0.03 + h * 0.55, depth * 0.2));
     build.box([0.012, pane, pane], PANE, on((s * w) / 2, 0.03 + h * 0.55, -depth * 0.2));
   }
-  build.box([0.05, 0.13, 0.05], { tone: 0.55, snow: 1, line: LINE }, on(w * 0.24, foot + rise * 0.72, -depth * 0.2));
+  build.box(
+    [0.05, 0.13, 0.05],
+    { tone: 0.55, snow: 1, line: LINE },
+    on(w * 0.24, foot + rise * 0.72, -depth * 0.2),
+  );
 }
 
 function addChurch(build: Builder, x: number, z: number, yaw: number) {
@@ -92,24 +110,62 @@ function addChurch(build: Builder, x: number, z: number, yaw: number) {
   build.box([0.27, 0.29, 0.44], { ...WALL, line: LINE }, on(0, 0.145, -0.2));
   const [a, b, rise] = [0.165, 0.25, 0.17];
   build.solid(
-    [[-a, 0, b], [a, 0, b], [0, rise, b], [-a, 0, -b], [a, 0, -b], [0, rise, -b]],
-    [[0, 1, 2], [4, 3, 5], [1, 4, 5, 2], [3, 0, 2, 5], [0, 3, 4, 1]],
+    [
+      [-a, 0, b],
+      [a, 0, b],
+      [0, rise, b],
+      [-a, 0, -b],
+      [a, 0, -b],
+      [0, rise, -b],
+    ],
+    [
+      [0, 1, 2],
+      [4, 3, 5],
+      [1, 4, 5, 2],
+      [3, 0, 2, 5],
+      [0, 3, 4, 1],
+    ],
     (face) => (face === 2 || face === 3 ? ROOF : WALL),
     on(0, 0.285, -0.2),
     LINE,
   );
   for (const s of [-1, 1]) {
-    for (const pz of [-0.32, -0.2, -0.08]) build.box([0.012, 0.13, 0.05], PANE, on(s * 0.135, 0.16, pz));
+    for (const pz of [-0.32, -0.2, -0.08])
+      build.box([0.012, 0.13, 0.05], PANE, on(s * 0.135, 0.16, pz));
   }
   build.box([0.17, 0.58, 0.17], { ...WALL, line: LINE }, on(0, 0.29, 0.06));
   build.box([0.075, 0.13, 0.012], DOOR, on(0, 0.1, 0.147));
   build.box([0.05, 0.11, 0.012], PANE, on(0, 0.31, 0.147));
-  build.cone(0.047, 0.047, 0.012, { tone: 0.02 }, mat4.multiply(on(0, 0.475, 0.143), mat4.rotationX(Math.PI / 2)));
-  build.cone(0.036, 0.036, 0.012, { tone: 1, glow: 1 }, mat4.multiply(on(0, 0.475, 0.147), mat4.rotationX(Math.PI / 2)));
+  build.cone(
+    0.047,
+    0.047,
+    0.012,
+    { tone: 0.02 },
+    mat4.multiply(on(0, 0.475, 0.143), mat4.rotationX(Math.PI / 2)),
+  );
+  build.cone(
+    0.036,
+    0.036,
+    0.012,
+    { tone: 1, glow: 1 },
+    mat4.multiply(on(0, 0.475, 0.147), mat4.rotationX(Math.PI / 2)),
+  );
   const c = 0.112;
   build.solid(
-    [[-c, 0, c], [c, 0, c], [c, 0, -c], [-c, 0, -c], [0, 0.42, 0]],
-    [[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4], [3, 2, 1, 0]],
+    [
+      [-c, 0, c],
+      [c, 0, c],
+      [c, 0, -c],
+      [-c, 0, -c],
+      [0, 0.42, 0],
+    ],
+    [
+      [0, 1, 4],
+      [1, 2, 4],
+      [2, 3, 4],
+      [3, 0, 4],
+      [3, 2, 1, 0],
+    ],
     { tone: 0.3, snow: 0.8, line: LINE },
     on(0, 0.575, 0.06),
   );
@@ -121,7 +177,14 @@ function addPine(build: Builder, x: number, z: number, size: number) {
   const y = landAt(x, z) - 0.02;
   build.cone(0.022 * size, 0.018 * size, 0.09 * size, { tone: 0.05 }, place(x, y, z), 8);
   for (const [k, low] of [0.13, 0.105, 0.075].entries()) {
-    build.cone(low * size, 0.004, 0.17 * size, PINE, place(x, y + (0.07 + k * 0.095) * size, z), 14);
+    build.cone(
+      low * size,
+      0.004,
+      0.17 * size,
+      PINE,
+      place(x, y + (0.07 + k * 0.095) * size, z),
+      14,
+    );
   }
 }
 
@@ -138,7 +201,11 @@ export function addTown(build: Builder) {
       const out = Math.sin(from);
       const n = [Math.cos(angle) * out, Math.sin(angle) * out, -Math.cos(from)];
       const chord = 2 * Math.sin(from / 2) * INNER;
-      return { p: n.map((c) => c * INNER), n, uv: [Math.cos(angle) * chord, Math.sin(angle) * chord] };
+      return {
+        p: n.map((c) => c * INNER),
+        n,
+        uv: [Math.cos(angle) * chord, Math.sin(angle) * chord],
+      };
     },
     { tone: 0, glow: 1 },
   );
@@ -191,7 +258,11 @@ export function addPlinth(build: Builder) {
       const ahead = front ? Math.sin(turn) : -Math.cos(turn);
       const { p, n, along } = rim(Math.min(u, 0.99999), bevel * (1 - out));
       const z = (front ? 1 : -1) * (depth / 2 - bevel) + ahead * bevel;
-      return { p: [p[0]!, p[1]!, z], n: [n[0] * out, n[1] * out, ahead], uv: [along, z + turn * bevel * 0.5] };
+      return {
+        p: [p[0]!, p[1]!, z],
+        n: [n[0] * out, n[1] * out, ahead],
+        uv: [along, z + turn * bevel * 0.5],
+      };
     },
     { tone: 0.7, line: 0.009 },
     at,
@@ -209,5 +280,13 @@ export function addPlinth(build: Builder) {
 export function addTable(build: Builder, y: number) {
   build.into(PART.table);
   const far = 14;
-  build.face([[-far, y, far], [far, y, far], [far, y, -far], [-far, y, -far]], { tone: 1 });
+  build.face(
+    [
+      [-far, y, far],
+      [far, y, far],
+      [far, y, -far],
+      [-far, y, -far],
+    ],
+    { tone: 1 },
+  );
 }

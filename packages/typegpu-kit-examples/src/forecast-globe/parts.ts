@@ -25,6 +25,13 @@ export const PARTS = 20;
 /** The glass has a radius of 1, and what it holds ends here. */
 export const INNER = 0.955;
 /** The plinth: its middle and size in the globe's frame, and its corners' radius. */
-export const PLINTH = { y: -1.38, width: 2.36, height: 0.86, depth: 1.4, corner: 0.25, bevel: 0.065 };
+export const PLINTH = {
+  y: -1.38,
+  width: 2.36,
+  height: 0.86,
+  depth: 1.4,
+  corner: 0.25,
+  bevel: 0.065,
+};
 /** Height of the table under the globe's middle. */
 export const TABLE = PLINTH.y - PLINTH.height / 2;

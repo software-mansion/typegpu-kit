@@ -44,12 +44,27 @@ function heightsOf(build: Builder, first: number, end: number) {
   const toCell = (v: number) => ((v + 1) / 2) * CELLS - 0.5;
   for (let i = first; i < end; i += 3) {
     const [a, b, c] = [build.positionOf(i), build.positionOf(i + 1), build.positionOf(i + 2)];
-    const [ax, az, bx, bz, cx, cz] = [a[0], a[2], b[0], b[2], c[0], c[2]].map(toCell) as [number, number, number, number, number, number];
+    const [ax, az, bx, bz, cx, cz] = [a[0], a[2], b[0], b[2], c[0], c[2]].map(toCell) as [
+      number,
+      number,
+      number,
+      number,
+      number,
+      number,
+    ];
     const area = (bx - ax) * (cz - az) - (cx - ax) * (bz - az);
     // Counter-clockwise from above is negative here, since z runs towards the eye
     if (area > -1e-6) continue;
-    for (let z = Math.max(0, Math.ceil(Math.min(az, bz, cz))); z <= Math.min(CELLS - 1, Math.max(az, bz, cz)); z++) {
-      for (let x = Math.max(0, Math.ceil(Math.min(ax, bx, cx))); x <= Math.min(CELLS - 1, Math.max(ax, bx, cx)); x++) {
+    for (
+      let z = Math.max(0, Math.ceil(Math.min(az, bz, cz)));
+      z <= Math.min(CELLS - 1, Math.max(az, bz, cz));
+      z++
+    ) {
+      for (
+        let x = Math.max(0, Math.ceil(Math.min(ax, bx, cx)));
+        x <= Math.min(CELLS - 1, Math.max(ax, bx, cx));
+        x++
+      ) {
         const u = ((bx - x) * (cz - z) - (cx - x) * (bz - z)) / area;
         const v = ((cx - x) * (az - z) - (ax - x) * (cz - z)) / area;
         if (u < 0 || v < 0 || u + v > 1) continue;
@@ -86,7 +101,10 @@ export function createFlakes(
     return heights.$[cell.y * CELLS + cell.x];
   };
 
-  const scatter = tgpu.computeFn({ workgroupSize: [GROUP], in: { gid: d.builtin.globalInvocationId } })(({ gid }) => {
+  const scatter = tgpu.computeFn({
+    workgroupSize: [GROUP],
+    in: { gid: d.builtin.globalInvocationId },
+  })(({ gid }) => {
     'use gpu';
     if (gid.x >= count) return;
     randf.seed2(d.vec2f(d.f32(gid.x), 7));
@@ -95,7 +113,10 @@ export function createFlakes(
     flakes.$[gid.x] = Flake({ position, resting: 0, velocity: d.vec3f(), size });
   });
 
-  const step = tgpu.computeFn({ workgroupSize: [GROUP], in: { gid: d.builtin.globalInvocationId } })(({ gid }) => {
+  const step = tgpu.computeFn({
+    workgroupSize: [GROUP],
+    in: { gid: d.builtin.globalInvocationId },
+  })(({ gid }) => {
     'use gpu';
     if (gid.x >= count) return;
     const w = Flow(flow.$);
@@ -112,11 +133,9 @@ export function createFlakes(
       std.sin(position.x * 5.3 + w.time * 6.1) + std.sin(position.z * 7.7 + w.time * 4.1),
       std.sin(position.x * 6.7 - w.time * 5.7) + std.sin(position.y * 9.1 + w.time * 6.3),
     );
-    const flutter = d.vec3f(
-      std.sin(w.time * 1.9 + d.f32(gid.x)),
-      0,
-      std.cos(w.time * 1.6 + d.f32(gid.x) * 1.7),
-    ) * (0.05 * (1 - w.rain));
+    const flutter =
+      d.vec3f(std.sin(w.time * 1.9 + d.f32(gid.x)), 0, std.cos(w.time * 1.6 + d.f32(gid.x) * 1.7)) *
+      (0.05 * (1 - w.rain));
     const stirred = std.saturate(w.whirl);
     const liquid = (around + eddy * 1.15) * stirred * stirred + w.drag * stirred;
     const heavy = w.fall * std.mix(0.6 + flake.size * 45, 1, w.rain);
@@ -176,7 +195,9 @@ export function createFlakes(
       const motion = (matrix * d.vec4f(flake.velocity, 0)).xyz;
       const seen = d.vec2f(std.dot(motion, eye.right), std.dot(motion, eye.up));
       const speed = std.length(seen);
-      const streak = std.min(speed * std.mix(0.006, 0.03, flow.$.rain), std.mix(0.04, 0.075, flow.$.rain)) * (1 - flake.resting);
+      const streak =
+        std.min(speed * std.mix(0.006, 0.03, flow.$.rain), std.mix(0.04, 0.075, flow.$.rain)) *
+        (1 - flake.resting);
       const along = std.select(d.vec2f(0, 1), seen / std.max(speed, 1e-4), speed > 1e-3);
       const size = std.select(
         d.vec2f(),

@@ -31,13 +31,30 @@ export interface Material {
 const identity = mat4.identity();
 const UP = [0, 1, 0];
 
+/** The outline's shell is drawn inside out, so only what sticks out past the shape shows. */
+const lineOf = (material: Material): Material => ({
+  tone: 0,
+  glow: 1,
+  ...(material.lineTone && { tone: material.lineTone }),
+});
+
+/** `list` from its end, which turns a face over. */
+const backwards = <T>(list: readonly T[]) => list.map((_, i) => list[list.length - 1 - i]!);
+
 /** Collects triangles, counter-clockwise from outside. */
 export function createBuilder() {
   const floats: number[] = [];
   const parts: number[] = [];
   let part = 0;
 
-  const push = (p: ArrayLike<number>, n: ArrayLike<number>, u: number, v: number, m: Material, tone = m.tone) => {
+  const push = (
+    p: ArrayLike<number>,
+    n: ArrayLike<number>,
+    u: number,
+    v: number,
+    m: Material,
+    tone = m.tone,
+  ) => {
     floats.push(p[0]!, p[1]!, p[2]!, 0, n[0]!, n[1]!, n[2]!, tone, u, v, m.snow ?? 0, m.glow ?? 0);
     parts.push(part);
   };
@@ -57,13 +74,6 @@ export function createBuilder() {
     for (let i = 2; i < points.length; i++) [0, i - 1, i].forEach(corner);
   };
 
-  /** The outline's shell is drawn inside out, so only what sticks out past the shape shows. */
-  const lineOf = (material: Material): Material => ({
-    tone: 0,
-    glow: 1,
-    ...(material.lineTone && { tone: material.lineTone }),
-  });
-
   /** A convex solid: corners, and faces as lists of corners. */
   const solid = (
     corners: readonly V3[],
@@ -74,7 +84,10 @@ export function createBuilder() {
   ) => {
     const placed = corners.map((corner) => vec3.transformMat4(corner, at));
     faces.forEach((list, i) => {
-      face(list.map((c) => placed[c]!), typeof material === 'function' ? material(i) : material);
+      face(
+        list.map((c) => placed[c]!),
+        typeof material === 'function' ? material(i) : material,
+      );
     });
     if (line === 0) return;
     const grown = placed.map((corner) => vec3.clone(corner));
@@ -84,14 +97,30 @@ export function createBuilder() {
       for (const k of list) vec3.addScaled(grown[k]!, normal, line, grown[k]);
     }
     const shell = lineOf(typeof material === 'function' ? { tone: 0 } : material);
-    for (const list of faces) face(list.map((c) => grown[c]!).reverse(), shell);
+    for (const list of faces) face(backwards(list.map((c) => grown[c]!)), shell);
   };
 
   const box = (size: V3, material: Material, at: Mat4 = identity) => {
     const [x, y, z] = [size[0] / 2, size[1] / 2, size[2] / 2];
     solid(
-      [[-x, -y, -z], [x, -y, -z], [x, y, -z], [-x, y, -z], [-x, -y, z], [x, -y, z], [x, y, z], [-x, y, z]],
-      [[4, 5, 6, 7], [1, 0, 3, 2], [5, 1, 2, 6], [0, 4, 7, 3], [7, 6, 2, 3], [0, 1, 5, 4]],
+      [
+        [-x, -y, -z],
+        [x, -y, -z],
+        [x, y, -z],
+        [-x, y, -z],
+        [-x, -y, z],
+        [x, -y, z],
+        [x, y, z],
+        [-x, y, z],
+      ],
+      [
+        [4, 5, 6, 7],
+        [1, 0, 3, 2],
+        [5, 1, 2, 6],
+        [0, 4, 7, 3],
+        [7, 6, 2, 3],
+        [0, 1, 5, 4],
+      ],
       material,
       at,
     );
@@ -101,13 +130,23 @@ export function createBuilder() {
   const surface = (
     columns: number,
     rows: number,
-    sample: (u: number, v: number) => { p: ArrayLike<number>; n: ArrayLike<number>; uv: readonly [number, number] },
+    sample: (
+      u: number,
+      v: number,
+    ) => { p: ArrayLike<number>; n: ArrayLike<number>; uv: readonly [number, number] },
     material: Material,
     at: Mat4 = identity,
   ) => {
     const grid = Array.from({ length: (columns + 1) * (rows + 1) }, (_, i) => {
-      const { p, n, uv } = sample((i % (columns + 1)) / columns, Math.floor(i / (columns + 1)) / rows);
-      return { p: vec3.transformMat4(p, at), n: vec3.normalize(vec3.transformMat4Upper3x3(n, at)), uv };
+      const { p, n, uv } = sample(
+        (i % (columns + 1)) / columns,
+        Math.floor(i / (columns + 1)) / rows,
+      );
+      return {
+        p: vec3.transformMat4(p, at),
+        n: vec3.normalize(vec3.transformMat4Upper3x3(n, at)),
+        uv,
+      };
     });
     const line = material.line ?? 0;
     const shell = lineOf(material);
@@ -117,7 +156,7 @@ export function createBuilder() {
         const quad = [k, k + 1, k + columns + 2, k, k + columns + 2, k + columns + 1];
         for (const c of quad) push(grid[c]!.p, grid[c]!.n, ...grid[c]!.uv, material);
         if (line === 0) continue;
-        for (const c of quad.reverse()) {
+        for (const c of backwards(quad)) {
           const { p, n, uv } = grid[c]!;
           push(vec3.addScaled(p, n, line), n, ...uv, shell);
         }
@@ -153,7 +192,14 @@ export function createBuilder() {
   };
 
   /** A cone or a pipe along y from `low` at y = 0 to `high` at `height`, capped. */
-  const cone = (low: number, high: number, height: number, material: Material, at: Mat4 = identity, sides = 16) => {
+  const cone = (
+    low: number,
+    high: number,
+    height: number,
+    material: Material,
+    at: Mat4 = identity,
+    sides = 16,
+  ) => {
     const slope = (low - high) / height;
     const middle = Math.max(low, high) * 0.7;
     surface(
@@ -178,7 +224,7 @@ export function createBuilder() {
         return [Math.cos(angle) * r, y, Math.sin(angle) * r];
       }).map((p) => vec3.transformMat4(p, at));
     if (high > 0) face(ring(high, height), material);
-    if (low > 0) face(ring(low, 0).reverse(), material);
+    if (low > 0) face(backwards(ring(low, 0)), material);
   };
 
   return {

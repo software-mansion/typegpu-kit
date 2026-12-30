@@ -1,6 +1,5 @@
 import { cameras, passes } from '@typegpu/kit';
-import { d, std } from 'typegpu';
-import type { TgpuUniform } from 'typegpu';
+import { d, std, type TgpuUniform } from 'typegpu';
 import type { Model } from './model.ts';
 import { INNER, PART } from './parts.ts';
 
@@ -72,10 +71,11 @@ export function createLevel(model: Model) {
       const at = way * reach * share;
       const height = heightAt(at);
       const step = 0.012;
-      const slope = d.vec2f(
-        heightAt(at + d.vec2f(step, 0)) - height,
-        heightAt(at + d.vec2f(0, step)) - height,
-      ) / step;
+      const slope =
+        d.vec2f(
+          heightAt(at + d.vec2f(step, 0)) - height,
+          heightAt(at + d.vec2f(0, step)) - height,
+        ) / step;
       const world = parts.$[PART.town] * d.vec4f(at.x, height, at.y, 1);
       return LevelPoint({
         position: cameras.toClip(world.xyz),
@@ -101,4 +101,3 @@ export function createLevel(model: Model) {
     },
   });
 }
-
