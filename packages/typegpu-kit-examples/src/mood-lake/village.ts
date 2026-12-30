@@ -12,7 +12,7 @@ const FLEET = BOATS * FACES;
 const BOAT_SIZE = 0.3;
 /** Depth a boat needs to float, and seconds it lies dry before it is put away. */
 const DRAUGHT = 0.02;
-const STRANDED = 2.2;
+const STRANDED = 0.9;
 
 const Boat = d.struct({
   p: d.vec2f,
@@ -127,16 +127,17 @@ export function createVillage(root: TgpuRoot, faces: Faces, water: Water, time: 
     const floating = deep > DRAUGHT;
     if (floating) {
       it.dry = 0;
-      const toward = course.xy + d.vec2f(0, 0.02) - it.p;
-      it.velocity += toward * (STEP * 1.6);
-      it.velocity += (drift - it.velocity) * std.min(STEP * (1.2 + std.length(drift) * 5), 1);
+      const toward = course.xy + d.vec2f(0, course.z * 0.4) - it.p;
+      const sails = std.smoothstep(0, 0.5, own.mood);
+      it.velocity += toward * (STEP * 1.6 * sails);
+      it.velocity += (drift - it.velocity) * std.min(STEP * (1.2 + std.length(drift) * 9), 1);
       // Away from the shallows
       const reach = 0.075;
       const shore = d.vec2f(
         water.skinAt(it.p + d.vec2f(reach, 0), tile).y - water.skinAt(it.p - d.vec2f(reach, 0), tile).y,
         water.skinAt(it.p + d.vec2f(0, reach), tile).y - water.skinAt(it.p - d.vec2f(0, reach), tile).y,
       );
-      it.velocity += shore * (STEP * 9);
+      it.velocity += shore * (STEP * 9 * sails);
     } else {
       it.dry += STEP;
       it.velocity -= slope.xy * (STEP * 1.6 * std.step(0.0025, deep));
@@ -158,16 +159,18 @@ export function createVillage(root: TgpuRoot, faces: Faces, water: Water, time: 
     it.height = std.mix(it.height, lies, std.select(d.f32(0.3), 1, it.grown < 0.02));
 
     // A stranded boat is put away, and set out again once the lake is back
-    if (it.dry > STRANDED || (it.p.y > 1.02 && it.dry > 0.6)) {
+    const home = mouthAt(std.clamp(it.p.x / 0.62, -1, 1), own.mood);
+    const lost = own.mood > 0.3 && std.abs(it.p.y - home.y) > home.z + 0.09;
+    if (lost || it.dry > STRANDED || (it.p.y > 1.02 && it.dry > 0.6)) {
       it.grown = std.max(it.grown - STEP * 2.5, 0);
     } else {
       it.grown = std.min(it.grown + STEP * 2, 1);
     }
     if (it.grown <= 0) {
-      const ready = own.mood > 0.2 && water.skinAt(berth.xy, tile).y > 0.05;
+      const ready = own.mood > 0.2 && water.skinAt(berth.xy + d.vec2f(0, berth.z * 0.5), tile).y > 0.05;
       it.dry = 9;
       if (ready) {
-        it.p = berth.xy + d.vec2f();
+        it.p = berth.xy + d.vec2f(0, berth.z * 0.5);
         it.velocity = d.vec2f();
         it.heading = d.vec2f(which * 2 - 1, 0.2);
         it.dry = 0;

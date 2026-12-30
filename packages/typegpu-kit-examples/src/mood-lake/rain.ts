@@ -8,9 +8,11 @@ export const DROPS = 220;
 export const PERIOD = 0.62;
 export const FALLING = 0.55;
 /** Cells from a landed drop's middle to its edge. */
-const SPLASH = 6;
+const SPLASH = 9;
 /** The share of a drop that stays on dry ground. */
-const DRUNK = 0.12;
+const DRUNK = 0.015;
+/** How much more an eye makes of a drop. */
+const BRIMMING = 1.5;
 
 export const Cloud = d.struct({
   /** Where it rains, in world units on the table's plane. */
@@ -34,7 +36,7 @@ export function createRain(root: TgpuRoot, faces: Faces, water: Water) {
   const scatter = (k: number, turn: number) => {
     'use gpu';
     randf.seed2(d.vec2f(d.f32(k) + 0.5, turn));
-    return randf.inUnitCircle();
+    return randf.inUnitCircle() * d.vec2f(1, 0.62);
   };
   /** How far drop `k` is through its period, plus the number of its fall. */
   const phaseOf = (k: number, time: number) => {
@@ -56,16 +58,17 @@ export function createRain(root: TgpuRoot, faces: Faces, water: Water) {
     for (let tile = d.u32(0); tile < FACES; tile++) {
       const own = faces.$[tile]!;
       const at = d.vec2i(((world - own.place) / own.size - CORNER) / water.cell);
-      const grow = 1 / own.size;
+      const p = (world - own.place) / own.size;
+      // Meadows drink most of a drop. Eyes and mouths keep it all
+      const relief = reliefAt(p, Face(own));
+      const kept = std.mix(DRUNK, 1, std.smoothstep(0.1, 0.5, relief.mouth)) + relief.eye * BRIMMING;
       for (let y = -SPLASH; y <= SPLASH; y++) {
         for (let x = -SPLASH; x <= SPLASH; x++) {
           const cell = at + d.vec2i(x, y);
           if (cell.x < 0 || cell.y < 0 || cell.x >= water.cells || cell.y >= water.cells) continue;
           const away = std.length(d.vec2f(d.f32(x), d.f32(y))) / SPLASH;
           const i = water.indexOf(cell, tile);
-          // Dry ground drinks most of a drop. Eyes and lakes keep it all
-          const kept = std.mix(DRUNK, 1, std.smoothstep(0.006, 0.03, water.water.$[i]!));
-          water.water.$[i]! += sky.drop * grow * kept * std.saturate(1 - away * away) ** 2;
+          water.water.$[i]! += (sky.drop * kept / own.size) * std.saturate(1 - away * away) ** 2;
         }
       }
     }

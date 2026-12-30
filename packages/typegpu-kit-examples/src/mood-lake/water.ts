@@ -9,13 +9,16 @@ export const CORNER = d.vec2f(-1.35, -1.12);
 export const STEP = 1 / 60;
 const SUBSTEPS = 4;
 const DT = STEP / SUBSTEPS;
-/** Seconds ahead that flow answers to, which works as viscosity. */
-const AHEAD = DT * 0.7;
+/**
+ * Seconds ahead that flow answers to, which works as viscosity. With `s` the squared wave speed in
+ * cells a substep times 8, steps stay stable while `s (1 + 2 AHEAD / DT)` is below 4: 3.8 here.
+ */
+const AHEAD = DT * 0.45;
 const WORKGROUP = 8;
 
 const GRAVITY = 4.2;
 /** Depth above which a deeper pipe carries no more, which bounds the fastest wave. */
-const PIPE = 0.09;
+const PIPE = 0.075;
 /** Drag per second on any flow, and what thin films add. */
 const DRAG = { deep: 0.45, film: 0.0035 };
 /** Depth that dry and wet ground hold before water starts to run, which gathers it in rivulets. */
@@ -64,6 +67,11 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
   const slopes = page();
   /** Water's velocity, open sky, and how the surface curves. */
   const drift = page();
+  /** What the ground is painted with: eye, mouth, brow, and washed sand. */
+  const marks = root
+    .createTexture({ size: [CELLS * FACES, CELLS], format: 'rgba8unorm' })
+    .$usage('storage', 'sampled');
+  const marksOut = marks.createView(d.textureStorage2d('rgba8unorm'));
   const skinOut = skin.createView(d.textureStorage2d('rgba16float'));
   const slopesOut = slopes.createView(d.textureStorage2d('rgba16float'));
   const driftOut = drift.createView(d.textureStorage2d('rgba16float'));
@@ -95,7 +103,15 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
     const p = placeOf(at);
     let height = d.f32(0);
     if (std.dot(p, p) < 1) {
-      height = reliefAt(p, Face(faces.$[gid.z]!)).height + roughAt(p) - traces.$[i].carved;
+      const relief = reliefAt(p, Face(faces.$[gid.z]!));
+      height = relief.height + roughAt(p) - traces.$[i]!.carved;
+      const beach = std.smoothstep(0.075, 0.03, std.abs(relief.lip - 0.015) + roughAt(p * 3));
+      const sand = std.max(beach * 0.85, relief.track * 0.55);
+      std.textureStore(
+        marksOut.$,
+        d.vec2i(at.x + d.i32(gid.z * CELLS), at.y),
+        d.vec4f(relief.eye, relief.mouth, relief.brow, sand),
+      );
     }
     ground.$[i] = height;
   });
@@ -164,6 +180,7 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
       flowOf(at - d.vec2i(0, 1), gid.z).z +
       flowOf(at + d.vec2i(0, 1), gid.z).w;
     const leaving = out.x + out.y + out.z + out.w;
+    rising.$[i] = arriving - leaving;
     water.$[i] = std.max(water.$[i] + (arriving - leaving) * DT, 0);
   });
 
@@ -283,12 +300,15 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
   const skinView = skin.createView();
   const slopesView = slopes.createView();
   const driftView = drift.createView();
+  const marksView = marks.createView();
 
   return {
     cells: CELLS,
     cell,
     weather,
     ground,
+    flow: flows[0]!,
+    rising,
     water,
     traces,
     noise,
@@ -317,6 +337,11 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
     slopesAt: (p: d.v2f, tile: number) => {
       'use gpu';
       return std.textureSampleLevel(slopesView.$, smooth.$, uvOf(p, tile), 0);
+    },
+    /** How much the ground at `p` is eye, mouth, brow and washed sand. */
+    marksAt: (p: d.v2f, tile: number) => {
+      'use gpu';
+      return std.textureSampleLevel(marksView.$, smooth.$, uvOf(p, tile), 0);
     },
     driftAt: (p: d.v2f, tile: number) => {
       'use gpu';

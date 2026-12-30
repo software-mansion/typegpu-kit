@@ -7,10 +7,10 @@ export const ink = (hex: string) => srgbToLinear(hexToRgb(hex));
 
 /** Towards the sun, high behind the left shoulder of the table. */
 export const SUN = std.normalize(d.vec3f(-0.5, 0.8, -0.34));
-const SUNLIGHT = d.vec3f(1.12, 1.03, 0.9);
+const SUNLIGHT = d.vec3f(1.3, 1.19, 1.02);
 /** Light from above, and bounced off the pink table. */
-const SKY = d.vec3f(0.42, 0.45, 0.56);
-const BOUNCE = d.vec3f(0.42, 0.22, 0.24);
+const SKY = d.vec3f(0.44, 0.46, 0.55);
+const BOUNCE = d.vec3f(0.46, 0.25, 0.26);
 /** Two long lamps over the table, which glossy things reflect: their height, place and size. */
 const LAMPS = { height: 2.6, x: -0.42, z: -1.2, half: d.vec2f(0.2, 0.42), apart: 0.62, power: 11 };
 

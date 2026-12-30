@@ -36,7 +36,7 @@ export function layoutFor(aspect: number): Layout {
         { x: 1.88, z: 0.5, size: 0.46 },
       ].slice(0, FACES),
       slider: { x: 0.12, z: 1.52, half: 0.72 },
-      title: { x: -2.32, z: -1.3, em: 0.27, text: 'How are\nyou today?', align: 'left' },
+      title: { x: -2.32, z: -1.42, em: 0.25, text: 'How are\nyou today?', align: 'left' },
       target: [0, 0.1, 0.02],
       distance,
     };

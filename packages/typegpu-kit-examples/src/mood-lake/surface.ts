@@ -1,7 +1,7 @@
 import { perlin2d } from '@typegpu/noise';
 import { d, std, type TgpuUniform } from 'typegpu';
 import { glint, ink, lightOn, studio, sunAt } from './light.ts';
-import { eyeAt, Face, reliefAt, type Faces } from './relief.ts';
+import { eyeAt, type Faces } from './relief.ts';
 import type { Water } from './water.ts';
 
 const PAINT = {
@@ -34,8 +34,7 @@ export function createSurface(
   /** The colour of an island's dry ground at `p`. */
   const paintAt = (p: d.v2f, tile: number, height: number, wet: number) => {
     'use gpu';
-    const own = Face(faces.$[tile]!);
-    const relief = reliefAt(p, own);
+    const marks = water.marksAt(p, tile);
     const grain = perlin2d.sample(p * 31) * 0.05 + perlin2d.sample(p * 90) * 0.035;
     let color = std.mix(PAINT.low, PAINT.high, std.smoothstep(0.34, 0.72, height + grain * 0.6));
     // Printed contour lines
@@ -44,12 +43,11 @@ export function createSurface(
     color = std.mix(color, PAINT.line, (1 - std.smoothstep(0.4, 1.4, line)) * 0.3);
     const cheek = d.vec2f(std.abs(p.x) - 0.74, p.y - 0.12) / d.vec2f(0.15, 0.13);
     color = std.mix(color, PAINT.blush, std.exp(-(std.dot(cheek, cheek) ** 2)) * 0.55);
-    color = std.mix(color, PAINT.brow, std.smoothstep(0.35, 0.55, relief.brow + grain) * 0.95);
+    color = std.mix(color, PAINT.brow, std.smoothstep(0.35, 0.55, marks.z + grain) * 0.95);
     // Shores, and beds that streams washed clean
-    const beach = std.smoothstep(0.075, 0.03, std.abs(relief.lip - 0.015) + grain * 0.2);
-    color = std.mix(color, PAINT.sand, std.max(beach * 0.85, relief.track * 0.55));
-    color = std.mix(color, PAINT.mouth, std.smoothstep(0.2, 0.75, relief.mouth));
-    color = std.mix(color, PAINT.eye, std.smoothstep(0.15, 0.5, relief.eye));
+    color = std.mix(color, PAINT.sand, marks.w);
+    color = std.mix(color, PAINT.mouth, std.smoothstep(0.2, 0.75, marks.y));
+    color = std.mix(color, PAINT.eye, std.smoothstep(0.15, 0.5, marks.x));
     return color * (1 + grain) * std.mix(1, 0.72, wet);
   };
 
@@ -106,7 +104,7 @@ export function createSurface(
     const mirrored = std.reflect(view * -1, normal);
     return (
       color +
-      studio(world, mirrored) * (fresnel * open) +
+      studio(world, mirrored) * (fresnel * open * (1 - dark * 0.9)) +
       glint(normal, view, d.f32(420)) * (sun * 5) +
       glint(normal, view, d.f32(50)) * (sun * 0.12)
     );
@@ -146,9 +144,9 @@ export function createSurface(
       glint(groundNormal, view, d.f32(40)) *
         sun *
         (0.12 + sheen);
-    const eyed = std.smoothstep(0.2, 0.6, reliefAt(p, Face(own)).eye);
+    const eyed = std.smoothstep(0.2, 0.6, water.marksAt(p, tile).x);
     const foamy =
-      std.saturate(here.w * 1.2 - 0.25 + perlin2d.sample(p * 60 - drift.xy * clock.$) * 0.35) * 0.8;
+      std.saturate(here.w * 1.2 - 0.25 + perlin2d.sample(p * 34 - drift.xy * (clock.$ % 8)) * 0.4) * 0.6;
     let wet = waterOver(world, litBed, normal, view, depth, sun, open, foamy * cover, eyed);
     // A bright spark in each eye, which its ripples shake
     const eye = eyeAt(std.sign(p.x + 1e-6), own.look);

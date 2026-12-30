@@ -30,20 +30,20 @@ import { createWater, STEP } from './water.ts';
 
 const HDR = 'rgba16float';
 /** The cloud's belly above the table, and half its width. */
-const CLOUD = { height: 1.62, size: 0.46 };
+const CLOUD = { height: 1.62, size: 0.52 };
 /** Table units a second of a stroke that blows the cloud away. */
 const GUST = 9;
 
 export interface SceneOptions {
   /** The title's font, as `text.font` takes it. */
   readonly font: text.Baked;
-  /** Cells along each side of the square around a face. Default 640. */
+  /** Cells along each side of the square around a face. Default 576. */
   readonly cells?: number;
 }
 
 /** A mood picker whose faces are islands: a smile holds a lake, and a frown sheds it. */
 export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
-  const { cells = 640 } = options;
+  const { cells = 576 } = options;
   const values = { mood: 1, rain: 1, sun: 1, sound: true };
 
   let layout = layoutFor(surface.width / surface.height);
@@ -123,7 +123,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   ];
 
   const sans = text.font(root, options.font);
-  const title = text.create(root, sans, { capacity: 1, length: 24, place: text.ground });
+  const title = text.create(root, sans, {
+    capacity: 1,
+    length: 24,
+    // On the table, but leaning so that its stems stand upright in the picture
+    place: (position, offset) => {
+      'use gpu';
+      const eye = cameras.current.$.position;
+      const lean = ((position.x - eye.x) * eye.z) / std.dot(eye, eye);
+      return cameras.toClip(position + d.vec3f(offset.x + offset.y * lean, 0, -offset.y));
+    },
+  });
   const plum = ink('#6b1236');
 
   const islands = createIslands(root, { water, faces, surface: top, clock: time });
@@ -244,6 +254,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   let shown = story.wanted;
   return {
+    debug: water,
     view,
     settings,
     pointing,
@@ -264,6 +275,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           look: d.vec2f(...one.look),
           shut: one.shut,
           frown: one.frown,
+          tears: one.tears,
         })),
       );
       const { slider } = layout;
@@ -274,7 +286,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         place: d.vec2f(cloud.x.value, cloud.z.value),
         radius: 0.44,
         pour: cloud.pour,
-        drop: 0.03 * values.rain,
+        drop: 0.026 * values.rain,
         height: hang,
         time: sim.time,
       });
@@ -284,7 +296,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       sky.weather.write({
         cloud: d.vec4f(cloud.x.value, hang, cloud.z.value, CLOUD.size),
         shape: d.vec4f(2 - puff, puff, std.clamp(-cloud.x.velocity * 0.05, -0.35, 0.35), cloud.dark),
-        rainbow: d.vec4f(middle.x, middle.z - middle.size * 1.0, middle.size * 1.16, story.rainbow),
+        rainbow: d.vec4f(middle.x, middle.z - middle.size * 1.0, middle.size * 1.1, story.rainbow),
       });
 
       const pass = frame.encoder.beginComputePass();

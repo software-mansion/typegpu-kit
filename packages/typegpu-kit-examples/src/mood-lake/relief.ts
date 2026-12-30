@@ -20,6 +20,8 @@ export const Face = d.struct({
   shut: d.f32,
   /** How far its brows are drawn down, or lifted below 0. */
   frown: d.f32,
+  /** How deep tears have cut their way down its cheeks, from 0 to 1. */
+  tears: d.align(16, d.f32),
 });
 
 /** Every face, for shaders. */
@@ -31,11 +33,11 @@ const SLOPE = 0.2;
 const DOME = 0.05;
 const RIM = { from: 0.9, drop: 0.045 };
 
-const EYE = { x: 0.33, z: -0.25, rx: 0.125, rz: 0.17, depth: 0.15 };
+const EYE = { x: 0.33, z: -0.25, rx: 0.135, rz: 0.18, depth: 0.15 };
 const BROW = { x: 0.35, z: -0.6, half: 0.2, width: 0.06, height: 0.075 };
 const MOUTH = { depth: 0.17, bank: 0.05, steps: 9 };
 /** Channels from the eyes to the mouth, and from the mouth's corners off the chin. */
-const TRACK = { width: 0.05, depth: 0.03 };
+const TRACK = { width: 0.085, depth: 0.05 };
 const OUTLET = { width: 0.055, depth: 0.13 };
 
 /** What the ground is at a point: its height, and how much it belongs to each feature. */
@@ -109,11 +111,10 @@ export const reliefAt = (p: d.v2f, own: d.InferGPU<typeof Face>) => {
   const away = (p - eye) / d.vec2f(EYE.rx * std.mix(1, 1.15, own.shut), EYE.rz * open);
   const inEye = std.length(away);
   const crater = 1 - std.smoothstep(0.62, 1.08, inEye);
-  const ring = std.exp(-(((inEye - 1.2) * 5 * open) ** 2)) * 0.012;
 
   // The mouth: the nearest of a few points along it, each with its own thickness
   let lip = d.f32(9);
-  let last = mouthAt(0, mood);
+  let last = mouthAt(d.f32(0), mood);
   for (let i = d.u32(1); i <= MOUTH.steps; i++) {
     const next = mouthAt(d.f32(i) / MOUTH.steps, mood);
     const near = alongSegment(q, last.xy, next.xy);
@@ -125,20 +126,20 @@ export const reliefAt = (p: d.v2f, own: d.InferGPU<typeof Face>) => {
   const bank = std.exp(-(((lip - 0.05) / 0.045) ** 2)) * 0.03 * joy;
 
   // Tears run from below each eye to the mouth's corner, and off the chin where it turns down
-  const corner = mouthAt(1, mood);
-  const under = d.vec2f(EYE.x + 0.05, EYE.z + EYE.rz * 0.8);
+  const corner = mouthAt(d.f32(1), mood);
+  const under = d.vec2f(EYE.x + 0.05, EYE.z + EYE.rz * 0.62);
   const cheek = d.vec2f(EYE.x + 0.2, 0.1);
   const run = std.min(
     alongSegment(q, under, cheek).x,
     alongSegment(q, cheek, corner.xy - d.vec2f(0.02, 0.02)).x,
   );
-  const track = (1 - std.smoothstep(0, TRACK.width, run)) * std.smoothstep(0.75, 0.3, joy);
+  const track = (1 - std.smoothstep(0.004, TRACK.width, run)) * own.tears;
   const chin = alongSegment(q, corner.xy, d.vec2f(corner.x * 0.98, 1.02));
   const outlet = (1 - std.smoothstep(OUTLET.width * 0.35, OUTLET.width, chin.x)) * sorrow;
 
   // Brows: ridges that tilt and lift with the mood
   let ridge = d.f32(9);
-  let from = browAt(-1, mood, own.frown);
+  let from = browAt(d.f32(-1), mood, own.frown);
   for (let i = d.u32(1); i <= 4; i++) {
     const to = browAt(d.f32(i) * 0.5 - 1, mood, own.frown);
     ridge = std.min(ridge, alongSegment(q, from, to).x);
@@ -155,10 +156,9 @@ export const reliefAt = (p: d.v2f, own: d.InferGPU<typeof Face>) => {
   );
   const height =
     base +
-    ring +
     bank * (1 - rolled) +
     brow * BROW.height -
-    std.max(crater * EYE.depth * std.mix(1, 0.12, own.shut), track * TRACK.depth) -
+    std.max(crater * EYE.depth * std.mix(1, 0.12, own.shut), track * TRACK.depth * (1 + 0.5 * std.smoothstep(2.4, 1.2, inEye))) -
     cut;
   return Relief({ height, eye: crater, mouth, brow, track: std.max(track, outlet), lip });
 };

@@ -158,7 +158,7 @@ export function createIslands(
 /** The slider's groove: its middle on the table, half its length, and where the knob is, -1 to 1. */
 export const Groove = d.struct({ place: d.vec2f, half: d.f32, at: d.f32 });
 const WIDTH = 0.075;
-const CHANNEL = ink('#c9446c');
+const CHANNEL = ink('#d35a7c');
 const FILLED = ink('#2aa5f5');
 
 /** The table: matte pink, darker where islands stand, with the puddles they shed. */
@@ -220,7 +220,7 @@ export function createTable(options: {
       const lipped = std.smoothstep(0.02, 0.0, std.abs(rim - 0.008)) * std.smoothstep(-0.05, 0.08, q.y);
       base = std.mix(base * (1 + lipped * 0.18), sunk + d.vec3f(shine), inside);
       const soft = std.fwidth(depth) + 0.0004;
-      const cover = std.smoothstep(0.0022 - soft, 0.0022 + soft, depth);
+      const cover = std.smoothstep(0.004 - soft, 0.004 + soft, depth);
       const ripple = surface.ripplesAt(world.xz, flow, depth);
       const normal = surface.normalOf(std.clamp(slope, d.vec2f(-0.8), d.vec2f(0.8)) + ripple);
       const puddle = surface.waterOver(world, base, normal, view, depth, sun, open, d.f32(0), d.f32(0));

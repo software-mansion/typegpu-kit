@@ -17,6 +17,8 @@ export interface Person {
   look: [number, number];
   shut: number;
   frown: number;
+  /** How deep tears have cut its cheeks. */
+  tears: number;
   /** How wet the last seconds were, from 0 to 1. */
   soaked: number;
 }
@@ -45,6 +47,7 @@ export function createStory(layout: () => Layout) {
     look: [0, 0],
     shut: 0,
     frown: 0,
+    tears: 0,
     soaked: 0,
   }));
   const wanted = people.map((person) => person.mood);
@@ -127,11 +130,11 @@ export function createStory(layout: () => Layout) {
         const t = chapter;
         chapter = (chapter + dt) % LOOP;
         const at = people[hero]!;
-        wanted[hero] = t < 0.9 || t > 7.9 ? 1 : -1;
-        // It drifts in, cries with the face, fills the smile and leaves
-        const away = t > 11.3;
-        goal = away ? [at.x + 4.2, at.z - 1.2] : t > 8.4 ? [at.x, at.z + 0.2] : [at.x, at.z - 0.3];
-        pour = away || t < 1.6 ? 0 : t > 8.2 ? 1 : 0.85;
+        wanted[hero] = t < 0.9 || t > 6.4 ? 1 : -1;
+        // The cloud drifts in, cries with the face until the smile is full, and leaves
+        const away = t > 11;
+        goal = away ? [at.x + 4.2, at.z - 1.2] : [at.x, at.z - 0.3];
+        pour = away || t < 1.6 ? 0 : 1;
         shine = away ? 1 : 0;
       } else if (gone > 0) {
         gone -= dt;
@@ -167,6 +170,8 @@ export function createStory(layout: () => Layout) {
         const far = Math.hypot(dx, dz);
         const rained = far < 1.2 ? cloud.pour : 0;
         one.soaked += (rained - one.soaked) * clock.ease(dt, 1.2);
+        const sorrow = one.soaked > 0.25 && (one.mood < 0 || one.tears > 0.5) ? 1 : 0;
+        one.tears += (sorrow - one.tears) * clock.ease(dt, sorrow ? 1.5 : 0.5);
         const gaze = Math.min(1 / Math.max(far, 0.4), 1) * 0.8;
         const turn = clock.ease(dt, 6);
         one.look[0] += (dx * gaze - one.look[0]) * turn;
@@ -175,8 +180,8 @@ export function createStory(layout: () => Layout) {
         // Everyone blinks. Who cries squeezes both eyes, which pushes a surge of tears out
         const blink = ramp(0.93, 0.96, (time * 0.23 + i * 0.37) % 1) - ramp(0.97, 1, (time * 0.23 + i * 0.37) % 1);
         const beat = (time * 0.62) % 1;
-        const sob = one.soaked * ramp(-0.3, -0.8, one.mood) * (ramp(0.5, 0.66, beat) - ramp(0.76, 0.96, beat));
-        const shut = Math.max(blink * (1 - one.soaked), sob * 0.8);
+        const sob = one.soaked * ramp(-0.3, -0.8, one.mood) * (ramp(0.4, 0.66, beat) - ramp(0.7, 1, beat));
+        const shut = Math.max(blink * (1 - one.soaked), sob * 0.45);
         one.shut += (shut - one.shut) * clock.ease(dt, 24);
         one.frown += (one.soaked * 0.5 + sob * 0.7 - one.frown) * clock.ease(dt, 8);
       }
