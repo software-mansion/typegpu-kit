@@ -72,6 +72,8 @@ export const Set = d.struct({
   reverse: d.vec3f,
   /** The size of the weave's threads, over a satin's. */
   weave: d.f32,
+  /** The verdict's letters on the backdrop. */
+  letters: d.vec3f,
 });
 
 export function createStudio(root: TgpuRoot, verdict: Verdict) {
@@ -86,12 +88,13 @@ export function createStudio(root: TgpuRoot, verdict: Verdict) {
     },
   });
   const source = sky.add(room);
-  const { low, high, print, reverse } = SETS[WALLPAPERS[0]];
+  const { low, high, print, reverse, letters } = SETS[WALLPAPERS[0]];
   const set = root.createUniform(Set, {
     low,
     high,
     print,
     reverse,
+    letters,
     wallpaper: 0,
     rough: 0.5,
     sheen: 1,
@@ -105,7 +108,7 @@ export function createStudio(root: TgpuRoot, verdict: Verdict) {
     const off = (uv - d.vec2f(0.46, 0.66)) * d.vec2f(1.1, 1.35);
     const pool = std.exp(-std.dot(off, off) * 2.6);
     const glow = std.mix(set.$.high, set.$.low, pool) * std.mix(0.62, 1.05, pool);
-    return verdict.over(glow, pixel);
+    return verdict.over(glow, pixel, set.$.letters);
   };
 
   const backdrop = passes.drawing({
@@ -169,8 +172,8 @@ export function createStudio(root: TgpuRoot, verdict: Verdict) {
         to = which;
         come = 0;
       }
-      const { print: ink, reverse: back } = SETS[WALLPAPERS[which]!];
-      set.patch({ print: ink, reverse: back, wallpaper: which, ...look });
+      const { print: ink, reverse: back, letters: lettering } = SETS[WALLPAPERS[which]!];
+      set.patch({ print: ink, reverse: back, letters: lettering, wallpaper: which, ...look });
     },
     /** Eases the backdrop on by `dt` seconds, through a paler light than either end. */
     ease(dt: number) {

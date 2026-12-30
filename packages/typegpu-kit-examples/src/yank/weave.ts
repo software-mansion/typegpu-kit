@@ -37,7 +37,7 @@ export const Moment = d.struct({
   cling: d.f32,
   /** Share of its speed the cloth loses, per second. */
   calm: d.f32,
-  /** 1 while a yank may set the coin spinning. */
+  /** 1 while a yank may set the coin spinning, and -1 once the spin tires. */
   twist: d.f32,
 });
 
@@ -51,7 +51,7 @@ export const at = (column: number, row: number) => {
 export const flatOf = (cell: d.v2u) => {
   'use gpu';
   const middle = d.vec2f(CLOTH_SIZE[0], CLOTH_SIZE[1]) * 0.5;
-  return (d.vec2f(cell) * SPACING - middle) * d.vec2f(1, -1);
+  return (d.vec2f(cell) * SPACING - middle) * d.vec2f(1, -1) + d.vec2f(0, CLOTH.ahead);
 };
 
 /** Where a particle that belongs at `flat` lies on the phone, its margins straight down. */

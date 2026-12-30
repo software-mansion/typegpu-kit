@@ -1,7 +1,7 @@
 // The phone the cloth lies on and the shapes standing on it, in metres: +x right, +y up, +z
 // towards the viewer, with the screen at y = 0
 
-import { d, std } from 'typegpu';
+import { d, std, type TgpuRoot } from 'typegpu';
 
 export type V3 = [number, number, number];
 
@@ -15,8 +15,18 @@ export const PLINTH = { half: [0.27, 0.52], corner: 0.12 } as const;
 export const FLOOR = -0.56;
 export const GRAVITY = 9.81;
 
-/** The cloth: particles along its width and length, and metres between two of them. */
-export const CLOTH = { columns: 128, rows: 224, spacing: 0.0112, thick: 0.004 } as const;
+/**
+ * The cloth: particles along its width and length, metres between two of them, and how far its
+ * middle lies towards the viewer. It leaves the phone's metal bare all round but in front, where it
+ * hangs down.
+ */
+export const CLOTH = {
+  columns: 128,
+  rows: 256,
+  spacing: 0.0083,
+  thick: 0.004,
+  ahead: 0.196,
+} as const;
 export const PARTICLES = CLOTH.columns * CLOTH.rows;
 export const CLOTH_SIZE = [
   (CLOTH.columns - 1) * CLOTH.spacing,
@@ -175,6 +185,21 @@ export const shapes = THINGS.map((thing) => {
     coin: thing.kind === 'coin' ? 1 : 0,
   };
 });
+
+/** Everything at home, a hair above the cloth. */
+export const createBodies = (root: TgpuRoot) =>
+  root.createMutable(
+    Bodies,
+    THINGS.map((thing) => ({
+      position: d.vec3f(...homeOf(thing)),
+      upright: 1,
+      turn: d.vec4f(0, 0, 0, 1),
+      velocity: d.vec3f(),
+      load: thing.mass * GRAVITY,
+      spin: d.vec3f(),
+      knock: 0,
+    })),
+  );
 
 /** Turns `v` by the unit quaternion `q`. */
 export const turned = (q: d.v4f, v: d.v3f) => {

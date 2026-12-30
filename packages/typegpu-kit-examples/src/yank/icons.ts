@@ -126,7 +126,7 @@ export function createIcons(root: TgpuRoot, options: IconsOptions) {
     'use gpu';
     const thing = std.min(d.u32(at.thing + 0.5), COUNT - 1);
     const skin = Skin(skins.$[thing]);
-    // A coin has a face on both sides
+    // Each has its face on both sides
     const turnedSide = std.select(d.f32(1), -1, at.own.z < 0);
     const p = (at.local.xy * d.vec2f(turnedSide, 1)) / skin.half.xy;
     const reach = d.vec2f(skin.cell.z, 1);
@@ -136,7 +136,7 @@ export function createIcons(root: TgpuRoot, options: IconsOptions) {
     let color = d.vec3f(skin.clay);
     let normal = std.normalize(at.normal);
     let rough = d.f32(skin.rough);
-    if (skin.cell.w > 0 && std.abs(at.own.z) > 0.3 && (at.own.z > 0 || skin.metal > 0)) {
+    if (skin.cell.w > 0 && std.abs(at.own.z) > 0.3) {
       const face = std.textureSampleGrad(faces.sheet.$, smooth.$, uv, across, down);
       const step = 0.0035;
       const right = std.textureSampleGrad(
@@ -170,7 +170,8 @@ export function createIcons(root: TgpuRoot, options: IconsOptions) {
     // A little light runs under the glaze, so the clay never looks flat
     // and gold keeps some of the room where it would mirror only black glass
     lit += color * std.mix(0.05, 0.09, skin.metal);
-    return lit;
+    // Gold that mirrors the sun would drown the picture in glow
+    return std.min(lit, d.vec3f(2.6));
   };
 
   const drawing = passes.drawing({

@@ -95,8 +95,8 @@ export function createScreen(root: TgpuRoot, font: Font) {
       return (light + ground) * now.lit;
     },
 
-    /** Rewrites the words when they change. */
-    write(frame: Frame, standing: number, speed: number, word: string) {
+    /** Letters the words when they change. */
+    record(frame: Frame, standing: number, speed: number, word: string) {
       const next = `${standing} ${speed.toFixed(1)} ${word}`;
       if (next === shown) return;
       shown = next;

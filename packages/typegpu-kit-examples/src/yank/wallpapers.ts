@@ -14,27 +14,30 @@ const PRINT_SIZE = d.vec2f(...PRINT.size);
 export const WALLPAPERS = ['swell', 'gingham', 'moons'] as const;
 export type Wallpaper = (typeof WALLPAPERS)[number];
 
-/** Linear colours of the backdrop, low and high in the picture, and of the print. */
+/** Linear colours of the backdrop, low and high in the picture, of the print and of the letters. */
 export const SETS: Readonly<
-  Record<Wallpaper, { low: d.v3f; high: d.v3f; print: d.v3f; reverse: d.v3f }>
+  Record<Wallpaper, { low: d.v3f; high: d.v3f; print: d.v3f; reverse: d.v3f; letters: d.v3f }>
 > = {
   swell: {
     low: d.vec3f(1, 0.55, 0.31),
     high: d.vec3f(0.74, 0.25, 0.13),
     print: d.vec3f(1, 0.93, 0.8),
     reverse: d.vec3f(0.3, 0.42, 0.5),
+    letters: d.vec3f(0.1, 0.03, 0.012),
   },
   gingham: {
     low: d.vec3f(0.2, 0.44, 0.42),
     high: d.vec3f(0.07, 0.23, 0.24),
     print: d.vec3f(1, 0.95, 0.88),
     reverse: d.vec3f(0.6, 0.3, 0.24),
+    letters: d.vec3f(1.15, 1.1, 0.98),
   },
   moons: {
     low: d.vec3f(0.6, 0.47, 0.66),
     high: d.vec3f(0.3, 0.2, 0.42),
     print: d.vec3f(1, 0.9, 0.7),
     reverse: d.vec3f(0.12, 0.09, 0.3),
+    letters: d.vec3f(0.035, 0.015, 0.075),
   },
 };
 

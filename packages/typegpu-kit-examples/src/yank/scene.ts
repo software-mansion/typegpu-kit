@@ -18,14 +18,15 @@ import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createAudio } from './audio.ts';
-import { createBodies, createSolver } from './bodies.ts';
+import { createSolver } from './bodies.ts';
 import { createCloth } from './cloth.ts';
 import { createDirector } from './director.ts';
 import { createFaces } from './faces.ts';
 import { createIcons } from './icons.ts';
+import { createLens } from './lens.ts';
 import { createScreen } from './screen.ts';
-import { COIN, COUNT, DOCK, PARTICLES, PLAYERS, STEPS, type V3 } from './stage.ts';
-import { createShot, REST, type Move } from './shot.ts';
+import { COIN, COUNT, createBodies, DOCK, PARTICLES, PLAYERS, STEPS, type V3 } from './stage.ts';
+import { createShot, PITCHES, REST, type Move } from './shot.ts';
 import { createStudio } from './studio.ts';
 import { createTouch } from './touch.ts';
 import { createVeil } from './veil.ts';
@@ -40,7 +41,7 @@ export interface SceneOptions {
 
 /** What each fabric rubs, folds and shines like. */
 const FABRICS = {
-  silk: { slip: 0.26, body: 0.5, drape: 1, air: 7, rough: 0.42, sheen: 1, weave: 1 },
+  silk: { slip: 0.26, body: 0.5, drape: 1, air: 7, rough: 0.56, sheen: 1, weave: 1 },
   cotton: { slip: 0.4, body: 0.5, drape: 0.5, air: 5, rough: 0.72, sheen: 0.35, weave: 1.7 },
   velvet: { slip: 0.55, body: 0.6, drape: 0.8, air: 6, rough: 0.9, sheen: 1.5, weave: 1.2 },
 } as const;
@@ -60,7 +61,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const values = {
     fabric: 'silk' as Fabric,
     /** Speed of the idle hand's yank, in metres per second. */
-    pull: 7.5,
+    pull: 6.5,
     /** How fast time runs during a yank. */
     slow: 0.13,
     sound: 0.7,
@@ -75,7 +76,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     fov: 0.52,
     near: 0.2,
     far: 40,
-    pitchRange: [0.12, 1.45],
+    pitchRange: PITCHES,
     distanceRange: [1.6, 12],
     damping: 5,
   });
@@ -85,7 +86,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     hdr: { format: 'rgba16float', sampled: true },
   });
   const early = targets.create(root, surface, {
-    depth: { format: 'depth32float', scale: 0.5, sampled: true },
+    depth: { format: 'depth32float', scale: 1, sampled: true },
   });
   const prepass = passes.create(root, { camera: view, depth: early.depth, label: 'prepass' });
   const occlusion = ao.create(root, {
@@ -132,10 +133,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   prepass.add(icons.drawing, veil.drawing, studio.floor);
   studio.light.shadow?.add(icons.drawing, veil.drawing, veil.handle);
 
-  const glow = bloom.create(root, { source: screen.hdr, settings: { threshold: 1.4, knee: 0.6 } });
+  const lens = createLens(root, { view, source: screen.hdr, depth: early.depth });
+  const glow = bloom.create(root, { source: lens.blur, settings: { threshold: 1.4, knee: 0.6 } });
   const final = finish.create(root, {
     format: surface.format,
-    source: screen.hdr,
+    source: lens.blur,
     glow,
     tone: tone.aces,
     settings: { exposure: 0.92, glowIntensity: 0.1, vignette: 0.32 },
@@ -149,16 +151,18 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   await root.compile();
 
   let fresh = true;
+  /** Where the coin is across the phone, in metres. */
+  let coinAt = 0;
   let bare = false;
   /** Whether the coin has come to lie flat. */
   let lies = false;
-  /** The fastest yank of the reader's own that left something standing. */
+  /** The most things a yank of the reader's own left standing. */
   let best = 0;
   let standing: number = PLAYERS;
   let time = 0;
   let lit = 0;
   /** How much of the verdict shows. */
-  let told = 0;
+  let shown = 0;
   let wallpaper = 0;
   const gust = d.vec3f();
 
@@ -173,7 +177,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     knobs: {
       fabric: { options: ['silk', 'cotton', 'velvet'] },
       pull: { label: 'idle yank (m/s)', min: 0.5, max: 10, step: 0.1 },
-      slow: { label: 'slow motion', min: 0.05, max: 1, step: 0.01 },
+      slow: { label: 'slow motion', min: 0.05, max: 0.35, step: 0.01 },
       sound: { min: 0, max: 1, step: 0.05 },
     },
     write() {
@@ -217,8 +221,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const { phase, since } = director;
     if (phase === 'lift' || phase === 'lay') return 'laying';
     if (phase === 'rest' || phase === 'drop') return 'still';
-    if (standing < PLAYERS / 2 || director.slipping) return 'spill';
-    if (phase === 'after') return since > 1.2 ? 'coin' : 'yank';
+    if (director.spilt) return 'spill';
+    if (standing < PLAYERS / 2 || director.slipping) return 'tumble';
+    if (phase === 'after') return since > 0.4 ? 'coin' : 'yank';
     return phase === 'whip' ? 'yank' : 'still';
   };
 
@@ -232,17 +237,22 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const dt = Math.min(frame.dt, 1 / 25);
       time += dt;
       shot.frameUp(surface.width / surface.height);
-      const { take, stack, turnedOver } = director.update(dt, bare, standing, lies);
+      const steps = sim.update(dt);
+      const told = director.phase === 'after';
+      const { take, stack, turnedOver } = director.update(dt, steps / STEPS, bare, standing, lies);
+      // A record stands once everything has stopped falling
+      if (told && director.phase !== 'after' && director.mine) best = Math.max(best, standing);
       if (turnedOver) {
         wallpaper = (wallpaper + 1) % WALLPAPERS.length;
         dress();
       }
       studio.ease(dt);
-      shot.film(move(), dt);
+      shot.film(move(), dt, coinAt);
       view.update(dt);
 
       bare = (covering.take() ?? (bare ? 0 : PARTICLES)) < PARTICLES * BARE;
       const latest = seen.take();
+      if (latest) coinAt = latest[COIN]!.position.x;
       const { phase } = director;
       if (phase === 'rest') standing = PLAYERS;
       else if (latest && phase !== 'lift' && phase !== 'lay' && phase !== 'drop') {
@@ -264,7 +274,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (latest) audio.knocks(latest, dt, director.scale);
       audio.cloth(director.running, director.scale, values.sound);
 
-      const steps = sim.update(dt);
       const dtStep = director.scale / STEPS;
       const span = Math.max(steps * dtStep, 1e-6);
       const { hand, goal } = director;
@@ -288,7 +297,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         gust,
         cling: director.cling,
         calm: director.calm,
-        twist: director.phase === 'whip' ? 1 : 0,
+        twist: director.phase === 'whip' ? 1 : director.tiring ? -1 : 0,
         time,
       });
       cloth.begin();
@@ -305,8 +314,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           direction: take.by === 'ray' ? d.vec3f(...take.direction) : d.vec3f(0, 0, 1),
           chosen: take.by === 'ray' ? -1 : HANDLE,
           // Two hands lay a cloth by its corners, a little slack between them
-          wide: take.by === 'hem' ? 0.6 : 0.62,
-          aside: take.by === 'hem' ? 0.46 : 0,
+          wide: take.by === 'hem' ? 0.5 : 0.66,
+          aside: take.by === 'hem' ? 0.32 : 0,
           apart: take.by === 'hem' ? 0.97 : 1,
           deep: 0.14,
           hand: d.vec3f(...hand),
@@ -319,18 +328,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       compute.end();
 
       const over = phase === 'after';
-      if (over && director.mine && standing > 0) best = Math.max(best, director.speed);
       lit += ((phase === 'lift' || phase === 'lay' ? 0.35 : 1) - lit) * clock.ease(dt, 4);
-      told += ((over ? 1 : 0) - told) * clock.ease(dt, over ? 5 : 8);
-      if (over || fresh) verdict.write(frame, standing, director.speed, best);
-      verdict.show(told, shot.tall);
+      shown += ((over ? 1 : 0) - shown) * clock.ease(dt, over ? 5 : 8);
+      if (over || fresh) verdict.record(frame, standing, director.speed, best);
+      verdict.show(shown, shot.tall);
       fresh = false;
       touch.show(
         director.grip > 0 && (phase === 'tug' || phase === 'held' || phase === 'whip'),
         clock.ease(dt, 14),
       );
       glass.reading.write({ speed: director.speed, lit, standing: standing / PLAYERS });
-      glass.write(frame, standing, director.speed, 'still standing');
+      glass.record(frame, standing, director.speed, 'still standing');
 
       print.print(frame);
       faces.bake(frame);
@@ -340,6 +348,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       occlusion.record(frame);
       under.record(frame);
       scene.record(frame);
+      lens.record(frame, latest?.[COIN]!.position, move() === 'coin', dt);
       glow.record(frame);
       final.record(frame, surface.view(frame));
       seen.capture(frame);

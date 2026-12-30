@@ -12,8 +12,6 @@ const LINES = [
   { y: 390, em: 92, ink: 0.9 },
   { y: 510, em: 92, ink: 0.9 },
 ] as const;
-/** How dark the ink is over the backdrop's own light. */
-const INK = 0.13;
 
 const Place = d.struct({
   /** Where it starts from the top left, as a share of the picture, and its width as one. */
@@ -45,8 +43,8 @@ export function createVerdict(root: TgpuRoot, font: Font) {
     /** The part to share with the pass that draws the backdrop. */
     sheet: sheet.ink,
 
-    /** The backdrop's `light` at a pixel with the letters on it. */
-    over: (light: d.v3f, pixel: d.v2f) => {
+    /** The backdrop's `light` at a pixel with the letters on it, in `color`. */
+    over: (light: d.v3f, pixel: d.v2f, color: d.v3f) => {
       'use gpu';
       const size = passes.viewport.$.size;
       const now = place.$;
@@ -55,12 +53,12 @@ export function createVerdict(root: TgpuRoot, font: Font) {
         (pixel - now.corner * size) / d.vec2f(wide, wide * (SHEET.height / SHEET.width));
       const ink = std.textureSampleLevel(sheet.ink.$, smooth.$, across, 0).x;
       const inside = across.x > 0 && across.y > 0 && across.x < 1 && across.y < 1;
-      return light * std.mix(1, INK, std.select(d.f32(0), ink * now.share, inside));
+      return std.mix(light, color, std.select(d.f32(0), ink * now.share, inside));
     },
 
-    /** Writes the lines when they change. */
-    write(frame: Frame, standing: number, speed: number, best: number) {
-      const record = best > 0 ? `, best ${best.toFixed(1)}` : '';
+    /** Letters the lines when they change. */
+    record(frame: Frame, standing: number, speed: number, best: number) {
+      const record = best > 0 ? `, best ${best}/${PLAYERS}` : '';
       const next = `${standing}/${PLAYERS}|still standing|${speed.toFixed(1)} m/s${record}`;
       if (next === shown) return;
       shown = next;

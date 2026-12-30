@@ -21,7 +21,7 @@ const Weft = d.struct({
 });
 
 /** The handle: columns it spans to each side of the middle, its row, radius and sides. */
-const ROD = { reach: 13, row: HANDLE_ROW, radius: 0.013, sides: 12 } as const;
+const ROD = { reach: 17, row: HANDLE_ROW, radius: 0.013, sides: 12 } as const;
 const ROD_RINGS = ROD.reach * 2 + 1;
 const ROD_FIRST = COLUMNS / 2 - ROD.reach;
 /** Rings that round off each end. */
@@ -29,7 +29,7 @@ const CAP = 4;
 const RINGS = ROD_RINGS + CAP * 2;
 
 /** Where it was ironed flat in its drawer: metres between its folds, and how far one softens. */
-const PRESSED = { every: d.vec2f(0.34, 0.41), soft: 0.014 };
+const PRESSED = { every: d.vec2f(0.7, 0.8), soft: 0.014 };
 
 /** How far the folds it was kept in tilt the cloth at a point of it. */
 const pressedAt = (at: d.v2f) => {
@@ -77,7 +77,7 @@ export function createVeil(root: TgpuRoot, cloth: Cloth, studio: Studio, print: 
       const normal = normals.$[vertexIndex];
       const flat = d.vec2f(
         d.f32(vertexIndex % COLUMNS) * SPACING - CLOTH_SIZE[0] * 0.5,
-        CLOTH_SIZE[1] * 0.5 - d.f32(std.intdiv(vertexIndex, COLUMNS)) * SPACING,
+        CLOTH_SIZE[1] * 0.5 + CLOTH.ahead - d.f32(std.intdiv(vertexIndex, COLUMNS)) * SPACING,
       );
       return Weft({
         position: cameras.toClip(world),
@@ -120,7 +120,7 @@ export function createVeil(root: TgpuRoot, cloth: Cloth, studio: Studio, print: 
 
       const inset = std.min(
         CLOTH_SIZE[0] * 0.5 - std.abs(weft.at.x),
-        CLOTH_SIZE[1] * 0.5 - std.abs(weft.at.y),
+        CLOTH_SIZE[1] * 0.5 - std.abs(weft.at.y - CLOTH.ahead),
       );
       const seam = std.exp(-std.pow((inset - 0.022) / 0.0022, 2));
       const hem = std.smoothstep(0.0225, 0.0215, inset);
@@ -129,7 +129,7 @@ export function createVeil(root: TgpuRoot, cloth: Cloth, studio: Studio, print: 
       // A soft shade round the print sets it off from a light dye
       dye *= 1 - ink.y * 0.78;
       dye = std.mix(dye, look.print, ink.x * 0.96);
-      dye = std.mix(std.mix(dye, look.reverse, 0.72), dye, std.select(d.f32(0), 1, facing));
+      dye = std.mix(std.mix(dye, look.reverse, 0.5), dye, std.select(d.f32(0), 1, facing));
       dye *= 1 - seam * 0.45 - hem * 0.08;
       dye *= 1 + twill * 0.05;
 
@@ -154,7 +154,7 @@ export function createVeil(root: TgpuRoot, cloth: Cloth, studio: Studio, print: 
       const graze = std.pow(1 - std.saturate(std.dot(normal, toEye)), 3.5);
       const silk = std.mix(dye, d.vec3f(1), 0.35);
       light += silk * sun * (shine * lit * share * look.sheen);
-      light += silk * (graze * 0.2 * look.sheen * satin.occlusion);
+      light += silk * (graze * 0.1 * look.sheen * satin.occlusion * (0.35 + 0.65 * share));
       // Light that comes through from behind
       const through = std.saturate(-std.dot(normal, toSun));
       light += dye * dye * sun * (through * 0.5);

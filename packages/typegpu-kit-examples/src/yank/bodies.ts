@@ -9,14 +9,12 @@ import {
   COUNT,
   FLOOR,
   GRAVITY,
-  homeOf,
   PHONE,
   PHONE_HALF,
   roundRect,
   Shape,
   shapes as shapeRows,
   slabOut,
-  THINGS,
   turned,
   unturned,
 } from './stage.ts';
@@ -33,9 +31,9 @@ const REST = { slop: 0.0004, rate: 45, fastest: 0.5 };
 const BOUNCE = { share: 0.22, above: 0.35 };
 /**
  * The coin's rim catches the cloth on one side, which twists it: the cloth's speed it takes, and
- * how fast it is spun up and to, in radians per second.
+ * how fast it is spun up and to, in radians per second. Then how fast it is made to lean.
  */
-const TWIST = { above: 1.6, rate: 300, spin: 36 };
+const TWIST = { above: 1.6, rate: 300, spin: 36, lean: 34 };
 /** How strongly the things are drawn to where they hover, and held upright there. */
 const HOVER = { pull: 90, damp: 15, turn: 110, steady: 18 };
 
@@ -61,22 +59,6 @@ const speeds = tgpu.workgroupVar(V3s);
 const spins = tgpu.workgroupVar(V3s);
 const touches = tgpu.privateVar(d.arrayOf(Touch, TOUCHES));
 const touching = tgpu.privateVar(d.u32);
-
-/** Everything at home, a hair above the cloth. */
-export const standing = () =>
-  THINGS.map((thing) => ({
-    position: d.vec3f(...homeOf(thing)),
-    upright: 1,
-    turn: d.vec4f(0, 0, 0, 1),
-    velocity: d.vec3f(),
-    load: thing.mass * GRAVITY,
-    spin: d.vec3f(),
-    knock: 0,
-  }));
-
-export function createBodies(root: TgpuRoot): TgpuMutable<typeof Bodies> {
-  return root.createMutable(Bodies, standing());
-}
 
 const keep = (
   arm: d.v3f,
@@ -177,7 +159,7 @@ export function createSolver(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>,
       const bob = std.sin(now.time * 2.6 + shape.home.x * 7 + shape.home.z * 5) * 0.012;
       const goal = shape.home + d.vec3f(0, now.hover + bob * std.saturate(now.hover * 8), 0);
       const pull = (goal - body.position) * d.vec3f(clear, 1, clear) * HOVER.pull;
-      velocity += (std.clamp(pull, d.vec3f(-26), d.vec3f(26)) - velocity * HOVER.damp) * now.dt;
+      velocity += (std.clamp(pull, d.vec3f(-34), d.vec3f(34)) - velocity * HOVER.damp) * now.dt;
       const shorter = std.select(d.f32(-1), 1, body.turn.w >= 0);
       const righting = body.turn.xyz * (-2 * shorter * HOVER.turn) - spin * HOVER.steady;
       spin += std.clamp(righting, d.vec3f(-160), d.vec3f(160)) * now.dt;
@@ -347,8 +329,12 @@ export function createSolver(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>,
         // It is spun about the upright, so what lean the cloth gave it dies down
         spin *= d.vec3f(1, 0, 1) * (1 - std.min(40 * now.dt, 0.5)) + d.vec3f(0, 1, 0);
       }
+      // A spin that tires starts to lean, out of the way its face looks
+      if (now.twist < 0 && body.upright > 0.95) {
+        spin += turned(body.turn, d.vec3f(1, 0, 0)) * (TWIST.lean * now.dt);
+      }
       // Rolling friction stops a coin that stands still, and hardly slows one that spins
-      const still = std.length(spin) < 4 && body.upright > 0.97;
+      const still = now.twist === 0 && std.length(spin) < 4 && body.upright > 0.97;
       if (grounded) spin *= 1 - std.min(std.select(d.f32(0.08), 6, still) * now.dt, 0.5);
     } else if (grounded) {
       spin *= 1 - std.min(0.8 * now.dt, 0.5);
