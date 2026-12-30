@@ -2,7 +2,7 @@
   "title": "Planet lamp",
   "category": "worlds",
   "rarity": "legendary",
-  "description": "A smart bulb whose light scenes are other planets. The globe on the bedside table holds a computed sunset: Rayleigh and Mie scattering, absorption and multiple scattering in each planet's own air, baked into tables in compute. That sky, summed on the GPU, lights the room, so the walls, the plant and the cat take its colour. Mars sets blue because its fine dust throws blue light forward. Swipe the globe or wait for the cat to do it.",
+  "description": "A smart bulb whose light scenes are other planets. The globe on the bedside table holds a computed sunset: Rayleigh and Mie scattering, absorption and multiple scattering in each planet's own air, baked into tables in compute. That sky, summed on the GPU, lights the room, so the walls, the plant and the cat take its colour. Mars sets blue because its fine dust throws blue light forward. Swipe the globe or wait for the cat to do it. Method: after Sébastien Hillaire's atmosphere (https://sebh.github.io/publications/egsr2020.pdf). Idea sparked by Maxime Heckel's article on rendering skies (https://blog.maximeheckel.com/posts/on-rendering-the-sky-sunsets-and-planets/).",
   "line": "A bedside lamp with other planets' sunsets in it, and a cat that swats it.",
   "order": 148,
   "hint": "swipe the globe · drag the dimmer · tap the cat",
