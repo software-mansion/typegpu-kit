@@ -76,6 +76,9 @@ export interface Says {
   readonly litres: number;
 }
 
+/** A whole number, its thousands apart. */
+const grouped = (value: number) => String(Math.round(value)).replace(/\B(?=(\d{3})+$)/g, ' ');
+
 const inBox = (p: d.v2f, box: d.v4f, round: number) => {
   'use gpu';
   return sdRoundedBox2d(p - box.xy - box.zw / 2, box.zw / 2, round);
@@ -151,7 +154,7 @@ export function createPanel(
           const line = d.u32(std.select(row - 1.5, row, asks));
           const share = plan.$.sizes[std.intdiv(line, 4)][line % 4];
           const side = std.select(UP, DOWN, asks);
-          const filled = std.step(size.x - book * gone * -1 - share * book * 0.9, p.x);
+          const filled = std.step(size.x + book * gone - share * book * 0.9, p.x);
           const gap = std.step(0.08, std.fract(row));
           colour = std.mix(colour, side, filled * gap * 0.07);
         }
@@ -373,7 +376,7 @@ export function createPanel(
     put(L.stats, 16 * unit, top + 126 * unit, QUIET, loud);
     put(L.stats + 1, 16 * unit, top + 148 * unit, QUIET, loud);
     for (let i = 0; i < L.rows - L.axis; i++) {
-      const alpha = layout.book > 0 ? Math.max(1 - stage.state.lift * 5, 0) * 0.8 : 0;
+      const alpha = layout.book > 0 ? shown * 0.8 : 0;
       put(
         L.axis + i,
         layout.width - layout.book - 5 * unit,
@@ -441,14 +444,9 @@ export function createPanel(
       say(L.hero, quote(price), 66 * unit, { tracking: -0.03 });
       say(L.change, `${change < 0 ? '-' : '+'}${Math.abs(change * 100).toFixed(1)}%`, 15 * unit);
       words.labels.patch({ [L.change]: { color: d.vec4f(change < 0 ? DOWN : UP, 1) } });
-      say(
-        L.liquidity,
-        `${Math.round(says.litres).toLocaleString('en-GB')} L`,
-        (tall ? 25 : 29) * unit,
-        {
-          align: 'right',
-        },
-      );
+      say(L.liquidity, `${grouped(says.litres)} L`, (tall ? 25 : 29) * unit, {
+        align: 'right',
+      });
       if (stage.layout.book === 0 || stage.state.gone > 0.98) return;
       say(L.middle, quote(price), 18 * unit);
       const sizes: number[] = [];

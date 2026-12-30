@@ -3,7 +3,7 @@ import { randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { BACK } from './bulk.ts';
 import type { Skin } from './skin.ts';
-import { FLARE, gridAt, landAt, type StageView, WIDTH } from './stage.ts';
+import { DEPTH, FLARE, gridAt, landAt, type StageView, WIDTH } from './stage.ts';
 import { STEP, type Water } from './water.ts';
 
 const CAPACITY = 6000;
@@ -14,6 +14,8 @@ const GRAVITY = 9;
 const PATCH = 16;
 /** Parts of a cell's depth the gauge counts in. */
 const PARTS = 64;
+/** Parts of a unit of height it reads the level in. */
+const FINE = 1024;
 /** Litres in a cubic unit of water. */
 const LITRES = 42_000;
 
@@ -26,10 +28,11 @@ export function createSpray(
   size: { columns: number; rows: number },
 ) {
   const { columns, rows } = size;
+  const { uniform } = stage;
   const flux = water.flux.createView(d.texture2d(d.f32));
   const depth = water.depth.createView(d.texture2d(d.f32), { sampleType: 'unfilterable-float' });
   const rate = root.createUniform(d.struct({ seed: d.f32, rain: d.f32 }));
-  const counts = readback.counters(root, ['water', 'leaving'], { per: 'frame', hz: 12 });
+  const counts = readback.counters(root, ['water', 'leaving', 'level'], { per: 'frame', hz: 12 });
 
   const drops = particles.create(root, {
     capacity: CAPACITY,
@@ -157,6 +160,14 @@ export function createSpray(
         }
       }
     }
+    // How high the lake stands where the whale is
+    const spot = d.vec2i(
+      d.i32((uniform.$.whale.x / WIDTH + 0.5) * columns),
+      d.i32((BACK / DEPTH) * rows),
+    );
+    const field = skin.load(spot);
+    const own = std.all(std.eq(spot / PATCH, d.vec2i(gid.xy)));
+    counts.add.level(d.u32(std.select(d.f32(0), std.max(field.x + field.y, 0), own) * FINE));
     counts.add.water(d.u32(sum * PARTS));
     counts.add.leaving(d.u32(out * PARTS));
   });
@@ -166,13 +177,17 @@ export function createSpray(
 
   return {
     drops,
-    /** Litres on the relief, as last measured, and the flow over the rim, in cubic units a second. */
+    /**
+     * What was last measured: litres on the relief, the flow over the rim in cubic units a second,
+     * and the height of the water where the whale lies.
+     */
     read() {
       const { latest } = counts;
-      if (!latest) return { litres: 0, leaving: 0 };
+      if (!latest) return { litres: 0, leaving: 0, level: 0 };
       return {
         litres: (latest.water / PARTS) * cell * cell * LITRES,
         leaving: (latest.leaving / PARTS) * cell,
+        level: latest.level / FINE,
       };
     },
     /** Spouts from the whale's back. */

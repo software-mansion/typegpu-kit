@@ -1,4 +1,4 @@
-import { passes, pipelines, type Pass } from '@typegpu/kit';
+import { passes, pipelines } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import type { Ground } from './ground.ts';
 import type { Skin } from './skin.ts';
@@ -93,7 +93,7 @@ export function createFalls(
       wet += deep / 9;
       level = std.max(level, (other.x + other.y) * deep);
     }
-    const rim = std.max(field.x, std.mix(uniform.$.support, 0, uniform.$.broken));
+    const rim = std.max(field.x, std.mix(uniform.$.support, -1, uniform.$.broken));
     rimsOut.$[gid.x] = Rim({ crest: std.max(level, rim), out, wet });
   });
 
@@ -254,7 +254,7 @@ export function createFalls(
   });
 
   return {
-    drawing: drawing as (pass: Pass) => ReturnType<typeof drawing>,
+    drawing,
     sheetAt,
     fit() {
       const { buy, sell, origin, scale } = stage.layout;

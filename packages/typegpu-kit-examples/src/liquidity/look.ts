@@ -14,8 +14,8 @@ import {
   WIDTH,
 } from './stage.ts';
 
-const MOONLIGHT = d.vec3f(2.5, 2.15, 1.75);
-const SKYLIGHT = d.vec3f(0.223, 0.322, 0.484);
+export const MOONLIGHT = d.vec3f(2.5, 2.15, 1.75);
+export const SKYLIGHT = d.vec3f(0.223, 0.322, 0.484);
 const ROCK = hex('#3a4150');
 const ROCK_DARK = hex('#1a1e28');
 /** The whale, deep in the water, and in what the water mirrors. */
@@ -67,8 +67,11 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
     return (colour * (0.3 + 0.55 * std.exp(-down * 1.4)) + colour * rim * 0.75) * live;
   };
 
-  /** Rock or candle at a point of the land, lit. `wet` darkens it and makes it shine. */
-  const rock = (p: d.v3f, uv: d.v2f, wet: number, toEye: d.v3f) => {
+  /**
+   * Rock or candle at a point of the land, lit. `wet` darkens it and makes it shine, and in the
+   * open, where `bare` is 1, it mirrors the sky.
+   */
+  const rock = (p: d.v3f, uv: d.v2f, wet: number, bare: number, toEye: d.v3f) => {
     'use gpu';
     const slopes = skin.slopeAt(uv);
     const back = -p.z;
@@ -115,6 +118,14 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
       base * (MOONLIGHT * facing * lights.x + sky) + glow * (0.35 + 0.65 * open) * base * 6;
     colour += glow * 0.12 + SKYLIGHT * rim * 0.12 * open;
     colour += MOONLIGHT * gleam * lights.x * (0.12 + wet * 0.08) * facing;
+    const film = std.normalize(n + d.vec3f(0, 0.6, 0));
+    const grazing = 0.06 + 0.5 * (1 - std.saturate(std.dot(film, toEye))) ** 3;
+    colour += skyAlong(std.reflect(toEye * -1, film)) * (wet * bare * grazing * open);
+    // The whale lies heavily on what it is stranded on
+    const spot = d.vec2f(grid, back);
+    const whale = uniform.$.whale;
+    const near = std.max(backAt(spot, whale.xy), backAt(spot + d.vec2f(0, 0.45), whale.xy));
+    colour *= 1 - whale.z * 0.75 * std.saturate((near - whale.y) * 1.8);
     return std.min(colour, d.vec3f(3));
   };
 
@@ -159,7 +170,7 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
         std.smoothstep(0.075, 0, one + two * 0.6) *
         std.exp(-field.y * 1.3) *
         std.smoothstep(0.02, 0.3, field.y);
-      colour = rock(at, uv, d.f32(1), toEye) * (1 + threads * 5 * lights.x);
+      colour = rock(at, uv, d.f32(1), d.f32(0), toEye) * (1 + threads * 5 * lights.x);
       colour += d.vec3f(0.1, 0.5, 0.5) * threads * (0.12 + 0.5 * lights.x);
     }
     const kept = std.exp(ABSORB * -far);

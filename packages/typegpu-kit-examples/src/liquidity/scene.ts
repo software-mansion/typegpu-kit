@@ -25,7 +25,7 @@ import { createPanel } from './panel.ts';
 import { BREAKS, createPlay } from './play.ts';
 import { createPointer } from './pointer.ts';
 import { createSkin } from './skin.ts';
-import { createStage, DEPTH, FLARE, LAYER } from './stage.ts';
+import { type Box, createStage, DEPTH, FLARE, LAYER } from './stage.ts';
 import { createSpray } from './spray.ts';
 import { createSwimmer } from './swimmer.ts';
 import { createWhale } from './whale.ts';
@@ -77,6 +77,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   root.add(audio);
   const spray = createSpray(root, stage, skin, water, ground);
   const swimmer = createSwimmer(root, stage, skin, sans);
+  const whale = createWhale(root, stage, ground, skin, sans);
   const play = createPlay(stage, market, swimmer.dropAt, audio.play);
   const fish = createFish(root, stage, ground, sans);
   const pointer = createPointer(root, stage);
@@ -96,7 +97,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     land.sky,
     land.near,
     land.far,
-    createWhale(stage, ground, skin),
+    whale.body,
     land.face,
     passes.drawing({
       ...passes.fullScreen,
@@ -114,8 +115,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     swimmer.figure,
     spray.drops.drawing,
     panel.notice(screen.ui),
-    swimmer.pill,
-    swimmer.words,
+    ...whale.caption.drawings,
+    ...swimmer.caption.drawings,
     ...fish.drawings,
     pointer.drawing,
   );
@@ -156,10 +157,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const wx = ox + ((-z - oz) / dz) * dx;
     return [wx / (1 + z * FLARE), z] as const;
   };
-  const inside = (x: number, y: number, [left, top, width, height]: readonly number[]) => {
+  const inside = (x: number, y: number, [left, top, width, height]: Box) => {
     const px = x * stage.layout.width;
     const py = y * stage.layout.height;
-    return px >= left! && px <= left! + width! && py >= top! && py <= top! + height!;
+    return px >= left && px <= left + width && py >= top && py <= top + height;
   };
   const key = (x: number, y: number) => {
     if (inside(x, y, stage.layout.buy)) play.buy();
@@ -226,13 +227,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     pointing,
 
     frame(frame: Frame) {
-      const { dt } = frame;
+      const dt = Math.min(frame.dt, STEP * MOST_STEPS);
       if (screen.fit()) {
         stage.fit();
         panel.fit();
         falls.fit();
       }
-      const { springs, keep } = play.update(Math.min(dt, STEP * MOST_STEPS), values.pace);
+      const gauge = spray.read();
+      const { springs, keep } = play.update(dt, values.pace, gauge);
       const idle = play.idle ? 1 : 0;
       const time = stage.state.time;
       for (const i of [0, 1] as const) {
@@ -242,7 +244,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       stage.look(sway);
       ground.write(market, stage.state.crash);
       water.pour(springs, keep, values.rain * RAIN);
-      const gauge = spray.read();
       audio.set(values.sound);
       audio.flow(play.pouring, Math.min(gauge.leaving / 9, 1));
       const { banner } = play;
@@ -255,10 +256,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       });
       fish.update(play);
       pointer.update(play);
-      swimmer.say(play.says);
+      swimmer.caption.say(play.says);
+      whale.caption.say(play.holds);
 
       const steps = sim.update(dt);
-      if (play.sinceCrash < 0 && play.whaleSince > 0.7 && play.whaleSince % 2.6 < 1)
+      if (play.sinceCrash < 0 && play.whaleSince > 0.7 && (play.whaleSince - 0.7) % 2.6 < 1)
         spray.spout(steps);
       if (play.poured && stage.state.lift > 0.5) spray.fall(play.poured.x, play.poured.z, steps);
       ground.keep(frame.encoder, water.front);
@@ -266,7 +268,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       ground.record(compute);
       if (stage.state.lift === 1 && stage.state.crash < 0.001) water.carry(compute);
       for (let i = 0; i < steps; i++) water.step(compute);
-      skin.record(compute, Math.min(dt, STEP * MOST_STEPS));
+      skin.record(compute, dt);
       const since = play.sinceCrash - BREAKS;
       falls.record(compute, dt, since > 0 && since < 0.5 ? since * 9 : 0);
       swimmer.record(compute, dt);

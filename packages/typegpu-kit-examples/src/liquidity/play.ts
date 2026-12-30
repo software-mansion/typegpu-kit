@@ -14,12 +14,34 @@ const STREAK = 4;
 /** Seconds after the crash that the dam gives way. */
 export const BREAKS = 0.42;
 /** Seconds after the crash that the whale shuts its eyes, and how long it does. */
-const BLINKS = 1.05;
+const BLINKS = 1.75;
 const BLINK = 0.42;
-/** Height of the whale's middle on the bed of the drained lake. */
+/** Seconds after the crash that it says so. */
+const HOLDS = 3;
+/** Least height of the whale's middle, on the bed of the drained lake. */
 const STRANDED = 0.7;
+/** Litres that a whale needs. */
+const ENOUGH = 1_000_000;
 /** Seconds of a round of the show. */
 const ROUND = 15.6;
+
+/** Where the ridge at the back gives way over the valleys. */
+const RIDGE: readonly Pouring[] = [
+  { x: -3.1, z: 4.9, radius: 0.8, rate: 7 },
+  { x: 2.4, z: 5.2, radius: 0.75, rate: 6 },
+  { x: -3.6, z: 7, radius: 0.6, rate: 4 },
+];
+/** Where a purchase comes in. */
+const ORDERED: readonly Pouring[] = [
+  { x: 2.6, z: 6.6, radius: 0.7, rate: 13 },
+  { x: -2.9, z: 6.6, radius: 0.6, rate: 9 },
+];
+
+interface Lake {
+  readonly litres: number;
+  /** Height of the water where the whale lies. */
+  readonly level: number;
+}
 
 interface Cue {
   /** Seconds into the round. */
@@ -69,6 +91,9 @@ export function createPlay(
   let draining = false;
   /** Whether a crash waits for the picture to have tilted. */
   let doomed = false;
+  /** Whether the whale is on its way. */
+  let called = false;
+  let litres = 0;
   let banner = { line: '', alarm: 0, left: 0 };
   const pressed: [number, number] = [0, 0];
   const cursor = { x: 0.62, y: 1.2, down: 0, shown: 0 };
@@ -85,6 +110,7 @@ export function createPlay(
   const poured: Pouring = { x: 0, z: 1, radius: 0.46, rate: 11 };
   let pouring = false;
   const springs: Pouring[] = [];
+  const ridge = RIDGE.map((spring) => ({ ...spring }));
 
   const announce = (line: string, alarm = 0, seconds = 1.7) => {
     banner = { line, alarm, left: seconds };
@@ -94,6 +120,7 @@ export function createPlay(
     lifted = up ? 1 : 0;
     if (!up) {
       whale = 0;
+      called = false;
       supportAim = SUPPORT;
     }
     liftFrom = state.lift;
@@ -106,6 +133,7 @@ export function createPlay(
   const plunge = () => {
     doomed = false;
     crashed = true;
+    called = false;
     sinceCrash = 0;
     market.plunge();
     announce('SUPPORT BROKEN', 1, 2.4);
@@ -133,7 +161,7 @@ export function createPlay(
     buys = sinceBuy < STREAK ? buys + 1 : 1;
     sinceBuy = 0;
     // Enough of that brings in the big money
-    if (buys === 3) surfaceWhale();
+    if (buys > 2) surfaceWhale();
     bought = Math.min(bought + POUR, POUR * 3);
     tilt(true);
   };
@@ -150,7 +178,14 @@ export function createPlay(
     supportAim = Math.max(supportAim - 0.3, 0.6);
     if (sales > 2 || market.sunk) crash();
   };
+  /** Calls the whale, which comes as soon as there is a lake for it. */
   const surfaceWhale = () => {
+    if (whale > 0 || crashed) return;
+    called = true;
+    if (litres < ENOUGH) bought = Math.max(bought, POUR * 2);
+  };
+  const breach = () => {
+    called = false;
     whale = 1;
     sinceWhale = 0;
     announce('WHALE ALERT', 0, 2.2);
@@ -236,6 +271,7 @@ export function createPlay(
       at: 7.35,
       run() {
         pressed[1] = 1;
+        play('key');
         crash();
       },
     },
@@ -278,6 +314,10 @@ export function createPlay(
       if (crashed && sinceCrash > 0.3) return 'exit liquidity';
       return whale > 0 && !crashed ? 'uh oh' : 'buying the dip';
     },
+    /** What the whale has to say, once it is stranded. */
+    get holds() {
+      return crashed && whale > 0 && sinceCrash > HOLDS ? 'still holding' : '';
+    },
     /** Someone took over. */
     touch() {
       if (alone === Infinity) {
@@ -298,7 +338,10 @@ export function createPlay(
     surfaceWhale,
     /** Drags the support line to a height. */
     support(height: number) {
-      if (crashed) recover();
+      if (crashed) {
+        recover();
+        jump();
+      }
       supportAim = Math.min(Math.max(height, 0.25), 4.4);
       state.support = supportAim;
       held = true;
@@ -314,8 +357,8 @@ export function createPlay(
       poured.z = z;
       pouring = true;
     },
-    /** Moves everything on by `dt`, and says where water comes in. */
-    update(dt: number, pace: number): { springs: readonly Pouring[]; keep: number } {
+    /** Moves everything on by `dt`, over the `lake` as last measured, and says where water comes in. */
+    update(dt: number, pace: number, lake: Lake): { springs: readonly Pouring[]; keep: number } {
       state.time += dt;
       alone += dt;
       if (alone > ALONE && alone !== Infinity && !held && !pouring) {
@@ -339,7 +382,9 @@ export function createPlay(
       const seconds = lifted ? 2.3 : 1.25;
       state.lift = liftFrom + (lifted - liftFrom) * smooth(sinceLift / seconds);
       if (ready && state.lift > 0.6) jump();
+      litres = lake.litres;
       if (doomed && state.lift === 1) plunge();
+      if (called && state.lift === 1 && litres > ENOUGH) breach();
       state.gone = smooth((state.lift - 0.05) * 1.6);
       const before = sinceCrash;
       sinceCrash += dt;
@@ -360,9 +405,11 @@ export function createPlay(
       state.stranded = ease(state.stranded, state.broken > 0.9 ? 1 : 0, dt, 2);
       state.whaleUp = ease(
         state.whaleUp,
-        whale ? (crashed ? STRANDED : state.support + 0.12) : AWAY - 0.1,
+        whale
+          ? Math.max(lake.level + 0.12 - state.stranded * 0.35, crashed ? STRANDED : 0)
+          : AWAY - 0.1,
         dt,
-        whale ? (crashed ? 0.85 : 2.4) : 2.2,
+        whale ? (crashed ? 5 : 2.4) : 2.2,
       );
       // One slow blink once stranded, and quick ones before
       const slow = crashed
@@ -394,17 +441,10 @@ export function createPlay(
 
       springs.length = 0;
       if (pouring) springs.push(poured);
-      if (flood > 0) {
-        // The ridge at the back gives way over the valleys
-        springs.push({ x: -3.1, z: 4.9, radius: 0.8, rate: 7 * flood });
-        springs.push({ x: 2.4, z: 5.2, radius: 0.75, rate: 6 * flood });
-        springs.push({ x: -3.6, z: 7, radius: 0.6, rate: 4 * flood });
-      }
       bought = Math.max(bought - dt, 0);
-      if (bought > 0) {
-        springs.push({ x: 2.6, z: 6.6, radius: 0.7, rate: 13 });
-        springs.push({ x: -2.9, z: 6.6, radius: 0.6, rate: 9 });
-      }
+      for (const [i, spring] of ridge.entries()) spring.rate = RIDGE[i]!.rate * flood;
+      if (flood > 0) springs.push(...ridge);
+      if (bought > 0) springs.push(...ORDERED);
       return { springs, keep: draining ? 0.955 : 1 };
     },
   };

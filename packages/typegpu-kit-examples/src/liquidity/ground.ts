@@ -20,7 +20,8 @@ const GIANT = 1.9;
 const CELLS = 16;
 const GRAIN = 512;
 
-export const Candle = d.struct({
+/** A candle as a block of glass. */
+export const Pillar = d.struct({
   /** Top and bottom of the body, and ends of the wick, as heights. */
   top: d.f32,
   bottom: d.f32,
@@ -55,7 +56,7 @@ export function createGround(
   size: { columns: number; rows: number },
 ) {
   const { columns, rows } = size;
-  const candles = root.createUniform(d.arrayOf(Candle, SLOTS + 1));
+  const candles = root.createUniform(d.arrayOf(Pillar, SLOTS + 1));
   const written = Array.from({ length: SLOTS + 1 }, () => ({
     top: 0,
     bottom: 0,

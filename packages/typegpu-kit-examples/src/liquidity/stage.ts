@@ -82,9 +82,10 @@ export type Box = readonly [number, number, number, number];
 
 export function layoutFor(width: number, height: number): Layout {
   const tall = width / height < 0.85;
+  const fit = Math.min(width / 1280, height / 800);
   const unit = tall
     ? Math.min(Math.max(width / 390, 0.7), 2)
-    : Math.min(Math.max(Math.min(width / 1280, height / 800), 0.5), 3);
+    : Math.min(Math.max(fit, Math.min(fit * 1.28, 0.4)), 3);
   const margin = 14 * unit;
   const keys = (tall ? 62 : 74) * unit;
   const keysTop = height - margin * (tall ? 2.2 : 1.2) - keys;
@@ -113,6 +114,9 @@ export function layoutFor(width: number, height: number): Layout {
     rise: tall ? 12.5 : 11,
   };
 }
+
+/** Where the whale lies along the chart: further right on a phone, so it leaves room by its nose. */
+const whaleAt = ({ tall }: Layout) => (tall ? 4.1 : 2.5);
 
 /** Height of the whale's middle while it is under the ground. */
 export const AWAY = -0.8;
@@ -155,7 +159,7 @@ export function createStage(root: TgpuRoot, surface: Surface) {
     support: 2.3,
     broken: 0,
     crash: 0,
-    whaleX: 2.5,
+    whaleX: whaleAt(layout),
     whaleUp: AWAY,
     stranded: 0,
     blink: 0,
@@ -177,8 +181,7 @@ export function createStage(root: TgpuRoot, surface: Surface) {
     },
     fit() {
       layout = layoutFor(surface.width / surface.pixelRatio, surface.height / surface.pixelRatio);
-      // A phone sees less of the lake
-      state.whaleX = layout.tall ? 3.3 : 2.5;
+      state.whaleX = whaleAt(layout);
     },
     /** World x and y in the chart's plane under a point of the surface. */
     chartAt(x: number, y: number): [number, number] {

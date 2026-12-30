@@ -1,7 +1,6 @@
 import { expect, it } from 'vitest';
 import { gpuRoot } from '@typegpu/kit/testing/dawn';
-import type { Ground } from '../src/liquidity/ground.ts';
-import { Stage, type StageView, WIDTH } from '../src/liquidity/stage.ts';
+import { Stage, WIDTH } from '../src/liquidity/stage.ts';
 import { createWater } from '../src/liquidity/water.ts';
 
 const COLUMNS = 128;
@@ -34,8 +33,8 @@ async function pool(support: number) {
   raise(heights);
   const uniform = root.createUniform(Stage);
   uniform.patch({ support });
-  const ground = { columns: COLUMNS, rows: ROWS, heights, old } as unknown as Ground;
-  const water = createWater(root, { uniform } as unknown as StageView, ground);
+  const ground = { columns: COLUMNS, rows: ROWS, heights, old };
+  const water = createWater(root, { uniform }, ground);
   return {
     water,
     run(steps: number) {

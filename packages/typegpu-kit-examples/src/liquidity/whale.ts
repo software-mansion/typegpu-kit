@@ -1,9 +1,11 @@
-import { cameras, passes, pipelines } from '@typegpu/kit';
+import { cameras, passes, pipelines, type Font } from '@typegpu/kit';
 import { opSmoothUnion } from '@typegpu/sdf';
-import { d, std, tgpu } from 'typegpu';
+import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { BACK } from './bulk.ts';
+import { createCaption } from './caption.ts';
 import { corner, ellipsoid } from './card.ts';
 import type { Ground } from './ground.ts';
+import { MOONLIGHT, SKYLIGHT } from './look.ts';
 import { MOON, type Skin } from './skin.ts';
 import { AWAY, FLARE, gridAt, hex, type StageView } from './stage.ts';
 
@@ -15,11 +17,11 @@ const STEPS = 44;
 const BEFORE = 1.5;
 /** How far it turns its face to the viewer, in radians. */
 const TURN = 0.2;
+const COS = Math.cos(TURN);
+const SIN = Math.sin(TURN);
 
 const BLUE = hex('#2d6590');
 const BELLY = hex('#c9d6da');
-const MOONLIGHT = d.vec3f(2.5, 2.15, 1.75);
-const SKYLIGHT = d.vec3f(0.26, 0.37, 0.52);
 
 const Hit = d.struct({ color: d.vec4f, depth: d.f32 });
 
@@ -28,13 +30,17 @@ const Pane = d.struct({ position: d.vec4f, world: d.vec3f });
 /** Into its own space: its nose along -x, its left side towards the viewer. */
 const own = (way: d.v3f) => {
   'use gpu';
-  const c = std.cos(d.f32(TURN));
-  const s = std.sin(d.f32(TURN));
-  return d.vec3f(way.x * c - way.z * s, way.y, way.x * s + way.z * c);
+  return d.vec3f(way.x * COS - way.z * SIN, way.y, way.x * SIN + way.z * COS);
 };
 
 /** A whale far too big for the lake, all the way round. */
-export function createWhale(stage: StageView, ground: Ground, skin: Skin) {
+export function createWhale(
+  root: TgpuRoot,
+  stage: StageView,
+  ground: Ground,
+  skin: Skin,
+  font: Font,
+) {
   const { uniform } = stage;
 
   const middle = () => {
@@ -51,7 +57,15 @@ export function createWhale(stage: StageView, ground: Ground, skin: Skin) {
     return up * up * (0.42 + uniform.$.whale.z * 0.55 + beat);
   };
 
-  const near = (p: d.v3f) => {
+  /** How high its flukes are, and how far its flippers. */
+  const limbs = () => {
+    'use gpu';
+    // They paddle, and slap the ground once there is no water
+    const slap = std.sin(uniform.$.time * std.mix(2.2, 7, uniform.$.whale.z)) * 0.16;
+    return d.vec2f(swing(d.f32(1)), slap);
+  };
+
+  const near = (p: d.v3f, limb: d.v2f) => {
     'use gpu';
     const s = std.clamp(p.x / LONG, -0.62, 1);
     const lift = swing(s);
@@ -67,15 +81,13 @@ export function createWhale(stage: StageView, ground: Ground, skin: Skin) {
     );
     const side = std.abs(p.z);
     const fluke = ellipsoid(
-      d.vec3f(p.x - 2.72 - side * side * 0.42, p.y - swing(d.f32(1)) - side * 0.16, side - 0.5),
+      d.vec3f(p.x - 2.72 - side * side * 0.42, p.y - limb.x - side * 0.16, side - 0.5),
       d.vec3f(0.3, 0.07, 0.66),
     );
-    // Its flippers paddle, and slap the ground once there is no water
-    const slap = std.sin(uniform.$.time * std.mix(2.2, 7, uniform.$.whale.z)) * 0.16;
     const flipper = ellipsoid(
       d.vec3f(
         p.x + 0.85 - (side - 0.9) * 0.55,
-        p.y + 0.5 + (side - 0.8) * (0.5 - slap),
+        p.y + 0.5 + (side - 0.8) * (0.5 - limb.y),
         side - 1.2,
       ),
       d.vec3f(0.34, 0.09, 0.56),
@@ -100,7 +112,7 @@ export function createWhale(stage: StageView, ground: Ground, skin: Skin) {
       const line = std.abs(up - 0.02 - (s + 0.8) ** 2 * 1.7);
       const lip = std.smoothstep(0.035, 0.016, line) * std.step(s, -0.5) * std.step(-0.93, s);
       base = std.mix(base, BLUE * 0.1, lip);
-      // An eye, under a lid that worries and now and then blinks
+      // An eye, under a lid that is stern until it strands, then worries, and blinks
       const eye = d.vec2f(p.x + 1.55, up - 0.45);
       const round = std.length(eye);
       const white = std.smoothstep(0.21, 0.195, round);
@@ -108,11 +120,15 @@ export function createWhale(stage: StageView, ground: Ground, skin: Skin) {
       let ball = std.mix(d.vec3f(1.5), d.vec3f(0.004), std.smoothstep(0.125, 0.11, pupil));
       const spark = std.length(eye - d.vec2f(-0.01, 0.025));
       ball = std.mix(ball, d.vec3f(2.4), std.smoothstep(0.042, 0.03, spark));
-      const lid = 0.13 + eye.x * 0.38 - uniform.$.whale.w * 0.4;
+      const lid = 0.13 + eye.x * std.mix(0.38, -0.45, uniform.$.whale.z) - uniform.$.whale.w * 0.4;
       const shut = std.smoothstep(lid - 0.012, lid + 0.012, eye.y);
       const edge = std.smoothstep(0.03, 0.012, std.abs(eye.y - lid));
       ball = std.mix(ball, blue * (1.15 - edge * 0.9), std.max(shut, edge));
-      base = std.mix(base, BLUE * 0.25, std.smoothstep(0.245, 0.22, round));
+      base = std.mix(
+        base,
+        BLUE * 0.25,
+        std.smoothstep(0.245, 0.22, round) * (1 - uniform.$.whale.w),
+      );
       base = std.mix(base, ball, white);
       shine = std.mix(shine, 0.1, white);
     }
@@ -138,7 +154,11 @@ export function createWhale(stage: StageView, ground: Ground, skin: Skin) {
     return std.min(std.mix(colour, d.vec3f(0.55, 0.9, 0.95), lap * 0.6), d.vec3f(3));
   };
 
-  return passes.drawing({
+  const caption = createCaption(root, stage, font, 'whale', () => {
+    'use gpu';
+    return d.vec4f(middle() + d.vec3f(-0.6, 1.75, 0), uniform.$.whale.z);
+  });
+  const body = passes.drawing({
     label: 'whale',
     Vertex: Pane,
     blend: pipelines.blend.over,
@@ -158,11 +178,12 @@ export function createWhale(stage: StageView, ground: Ground, skin: Skin) {
       const way = std.normalize(world - uniform.$.eye);
       const start = own(world - middle());
       const ray = own(way);
+      const limb = limbs();
       let far = d.f32(0);
       let least = d.f32(9);
       let best = d.f32(0);
       for (let i = 0; i < STEPS; i++) {
-        const gap = near(start + ray * far);
+        const gap = near(start + ray * far, limb);
         if (gap < least) {
           least = gap;
           best = far;
@@ -186,12 +207,10 @@ export function createWhale(stage: StageView, ground: Ground, skin: Skin) {
         d.vec3f(-1, 1, -1),
         d.vec3f(1, 1, 1),
       ])) {
-        n += side * near(p + side * 0.012);
+        n += side * near(p + side * 0.012, limb);
       }
       // Back out of its own space
-      const c = std.cos(d.f32(TURN));
-      const s = std.sin(d.f32(TURN));
-      const out = std.normalize(d.vec3f(n.x * c + n.z * s, n.y, n.z * c - n.x * s));
+      const out = std.normalize(d.vec3f(n.x * COS + n.z * SIN, n.y, n.z * COS - n.x * SIN));
       const place = world + way * best;
       const clip = cameras.toClip(place);
       const colour = paint(p, place, out, way * -1);
@@ -202,4 +221,5 @@ export function createWhale(stage: StageView, ground: Ground, skin: Skin) {
       return depth;
     },
   });
+  return { body, caption };
 }

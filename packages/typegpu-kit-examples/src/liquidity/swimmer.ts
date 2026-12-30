@@ -1,9 +1,10 @@
-import { cameras, passes, pipelines, text, type Font } from '@typegpu/kit';
-import { opSmoothUnion, sdCapsule, sdRoundedBox2d, sdTorus } from '@typegpu/sdf';
+import { cameras, passes, pipelines, type Font } from '@typegpu/kit';
+import { opSmoothUnion, sdCapsule, sdTorus } from '@typegpu/sdf';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { createCaption } from './caption.ts';
 import { Card, corner } from './card.ts';
 import type { Skin } from './skin.ts';
-import { AWAY, cover, DEPTH, hex, landAt, LAYER, NIGHT, type StageView, WIDTH } from './stage.ts';
+import { AWAY, DEPTH, hex, landAt, type StageView, WIDTH } from './stage.ts';
 
 /** Half the size of the picture, in world units, and how big the swimmer is in it. */
 const HALF = 1;
@@ -50,7 +51,7 @@ export function createSwimmer(root: TgpuRoot, stage: StageView, skin: Skin, font
     const dt = orders.$.dt;
     if (orders.$.drop.w > 0) {
       body.$.at = orders.$.drop.xy;
-      body.$.height = d.f32(5);
+      body.$.height = d.f32(4.4);
       body.$.speed = d.vec2f();
       body.$.rise = 0;
       body.$.here = orders.$.drop.z;
@@ -250,7 +251,13 @@ export function createSwimmer(root: TgpuRoot, stage: StageView, skin: Skin, font
       const rim = std.saturate(1 - n.z * 0.7 - n.y * 0.7) * 0.2;
       // A little nearer than it is, as the water would cut into its far side
       const clip = cameras.toClip(world + std.normalize(uniform.$.eye - world) * 0.4);
-      const colour = base * light + d.vec3f(1, 0.85, 0.7) * rim;
+      // Going down the fall, the water runs over them
+      const under = std.saturate(seen.$.tip * 1.5) * 0.3;
+      const colour = std.mix(
+        base * light + d.vec3f(1, 0.85, 0.7) * rim,
+        d.vec3f(0.5, 0.86, 0.92),
+        under,
+      );
       return Pixel({ color: d.vec4f(colour, 1) * (alpha * dry), depth: clip.z / clip.w });
     },
     depthOf: ({ depth }) => {
@@ -259,68 +266,17 @@ export function createSwimmer(root: TgpuRoot, stage: StageView, skin: Skin, font
     },
   });
 
-  const plate = root.createUniform(d.vec2f, d.vec2f(1));
-  /** A caption over their head, in points from its middle. */
-  const over = (offset: d.v2f) => {
+  const caption = createCaption(root, stage, font, 'swimmer', () => {
     'use gpu';
-    if (seen.$.here <= 0) {
-      return d.vec4f(2, 2, 0, 1);
-    }
-    const size = passes.viewport.$.size;
-    const pixelRatio = passes.viewport.$.pixelRatio;
-    const clip = text.pinned(place() + d.vec3f(0, 1.75, 0.3), d.vec2f());
-    const middle = clip.xy / clip.w;
-    // It stays in sight at the edge, and in front of the candles
-    const reach = 1 - ((plate.$.x + 8) * 2 * pixelRatio) / size.x;
-    const x = std.clamp(middle.x, -reach, reach);
-    return d.vec4f(d.vec2f(x, middle.y) + (offset * 2 * pixelRatio) / size, 0, 1);
-  };
-  const pill = passes.drawing({
-    label: 'caption',
-    Vertex: Card,
-    blend: pipelines.blend.over,
-    depthStencil: LAYER,
-    draw: (pass) => pass.draw(6),
-    at: (vertex) => {
-      'use gpu';
-      const local = corner(vertex) * (plate.$ + 2);
-      return Card({ position: over(local), local });
-    },
-    pixelOf: ({ local }) => {
-      'use gpu';
-      const box = sdRoundedBox2d(local, plate.$, plate.$.y);
-      const alpha = cover(box, 1 / uniform.$.pixelRatio);
-      const edge = cover(std.abs(box + 1) - 1, 1 / uniform.$.pixelRatio);
-      return d.vec4f(std.mix(NIGHT, d.vec3f(0.5, 0.85, 1), edge * 0.5), 1) * alpha * 0.94;
-    },
+    // Clear of the whale's nose
+    const high = 1.75 + uniform.$.scared * 0.25;
+    return d.vec4f(place() + d.vec3f(0, high, 0.3), seen.$.here);
   });
-  const words = text.create(root, font, {
-    capacity: 1,
-    length: 20,
-    label: 'order',
-    place: (_position, offset) => {
-      'use gpu';
-      return over(offset);
-    },
-  });
-  let line = '';
-  let em = 0;
 
   return {
     wake,
     figure,
-    pill,
-    words: words.drawing,
-    /** What they say they are doing. */
-    say(next: string) {
-      const { unit, tall } = stage.layout;
-      const size = (tall ? 24 : 30) * unit;
-      if (next === line && size === em) return;
-      line = next;
-      em = size;
-      const { width } = words.write(0, line, { em, baseline: 'middle' });
-      plate.write(d.vec2f(width / 2 + em * 0.62, em * 0.78));
-    },
+    caption,
     /** Lets the swimmer fall in at grid x and distance z. */
     dropAt(x: number, z: number) {
       drop = [x, z];
@@ -333,7 +289,7 @@ export function createSwimmer(root: TgpuRoot, stage: StageView, skin: Skin, font
         drop: d.vec4f(x, z, there, drop ? 1 : 0),
         dt: Math.min(dt, 1 / 30),
         // Off to the side of what comes up
-        home: tall ? 2 : 2.2 - stage.state.scared * 3.3,
+        home: tall ? 2 - stage.state.scared * 0.8 : 2.2 - stage.state.scared * 3.3,
         exit: tall ? 5.4 : -2.2,
       });
       drop = undefined;

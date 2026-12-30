@@ -2,9 +2,9 @@ import { d, std } from 'typegpu';
 import { AWAY } from './stage.ts';
 
 /** Half its length, half its width and half its height, in world units. */
-const LONG = 2.2;
-const WIDE = 0.9;
-const TALL = 1;
+const HULL_LONG = 2.2;
+const HULL_WIDE = 0.9;
+const HULL_TALL = 1;
 /** How far back from the glass it lies. */
 export const BACK = 1.95;
 
@@ -21,16 +21,16 @@ const girth = (s: number) => {
  */
 export const backAt = (at: d.v2f, whale: d.v2f) => {
   'use gpu';
-  const s = (at.x - whale.x) / LONG;
+  const s = (at.x - whale.x) / HULL_LONG;
   if (whale.y <= AWAY || std.abs(s) >= 1) {
     return d.f32(-9);
   }
   const full = girth(s);
-  const side = (at.y - BACK) / (WIDE * full + 0.001);
+  const side = (at.y - BACK) / (HULL_WIDE * full + 0.001);
   if (std.abs(side) >= 1) {
     return d.f32(-9);
   }
-  return whale.y + TALL * full * std.sqrt(1 - side * side);
+  return whale.y + HULL_TALL * full * std.sqrt(1 - side * side);
 };
 
 /**

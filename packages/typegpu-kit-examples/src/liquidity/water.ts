@@ -43,7 +43,11 @@ export interface Pouring {
  * Water on the relief, by virtual pipes: every cell pushes water to its four neighbours along the
  * slope of the surface, never more than it holds, so none is made or lost.
  */
-export function createWater(root: TgpuRoot, stage: StageView, ground: Ground) {
+export function createWater(
+  root: TgpuRoot,
+  stage: Pick<StageView, 'uniform'>,
+  ground: Pick<Ground, 'columns' | 'rows' | 'heights' | 'old'>,
+) {
   const { columns, rows } = ground;
   const cell = WIDTH / columns;
   const { uniform } = stage;

@@ -1,6 +1,7 @@
 import { cameras, passes, pipelines } from '@typegpu/kit';
 import { sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std } from 'typegpu';
+import { corner } from './card.ts';
 import type { Ground } from './ground.ts';
 import { DUSK, SKY_HIGH, SKY_LOW, type Look } from './look.ts';
 import type { Skin } from './skin.ts';
@@ -66,7 +67,7 @@ export function createLand(stage: StageView, ground: Ground, skin: Skin, look: L
         const shore = std.smoothstep(0.004, 0.011, field.y);
         let colour = d.vec3f();
         if (shore < 1) {
-          colour = look.rock(world, uv, skin.skinAt(uv).y, toEye);
+          colour = look.rock(world, uv, skin.skinAt(uv).y, d.f32(1), toEye);
         }
         if (shore > 0) {
           colour = std.mix(colour, look.surface(world, uv, field, toEye), shore);
@@ -126,12 +127,7 @@ export function createLand(stage: StageView, ground: Ground, skin: Skin, look: L
     draw: (pass) => pass.draw(6),
     at: (vertex) => {
       'use gpu';
-      const right = vertex === 1 || vertex === 3 || vertex === 4;
-      const high = vertex === 2 || vertex === 4 || vertex === 5;
-      const at = d.vec2f(
-        std.select(d.f32(-WIDTH / 2), d.f32(WIDTH / 2), right),
-        std.select(d.f32(0), d.f32(TOP), high),
-      );
+      const at = d.vec2f(0, TOP / 2) + corner(vertex) * d.vec2f(WIDTH / 2, TOP / 2);
       return Face({ position: cameras.toClip(d.vec3f(at, 0)), at });
     },
     pixelOf: ({ at }) => {

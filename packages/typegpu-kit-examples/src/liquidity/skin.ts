@@ -12,7 +12,7 @@ const FOAM_LIFE = 0.9;
 const WET_LIFE = 7;
 /** Steps towards the moon, and how far they reach in world units. */
 const MARCH = 26;
-const REACH = 5;
+const REACH = 3.2;
 
 /**
  * What the water and the land look like, from what the solver left: slopes, currents, foam, wet
@@ -183,9 +183,9 @@ export function createSkin(root: TgpuRoot, stage: StageView, ground: Ground, wat
       if (spot.x < 0 || spot.x > 1 || spot.y > 1) {
         break;
       }
-      // What stands far off throws a fainter shadow
-      const faint = part * part * 0.9;
-      lit = std.min(lit, 0.5 + faint + ((start + MOON.y * far - crestAt(spot)) / far) * 5);
+      // What stands far off throws a softer shadow
+      const over = (start + MOON.y * far - crestAt(spot)) / far;
+      lit = std.min(lit, 0.5 + over * std.mix(5, 1.5, part));
     }
     let shut = d.f32(0);
     for (const side of tgpu.unroll([

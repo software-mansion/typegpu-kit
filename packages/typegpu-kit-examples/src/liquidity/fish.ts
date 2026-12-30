@@ -12,7 +12,7 @@ const HALF = d.vec2f(1.75, 1.2);
 const SIZE = 118;
 const STEPS = 34;
 const GOLD = hex('#ff9a2e');
-const FIN = hex('#ff5a1f');
+const FIN = hex('#e26a0c');
 const PALE = hex('#ffe2a8');
 const INK_RED = hex('#f0142f');
 /** Seconds after the crash that it comes over the edge, once the swimmer is through. */
