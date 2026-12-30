@@ -25,16 +25,16 @@ const OPENS: readonly Cue[] = [
   { at: 3.5, row: AIRPLANE, value: 1 },
 ];
 const TURNS: readonly Cue[] = [
-  { at: 10, row: NOTIFICATIONS, value: 0 },
-  { at: 12, row: APPEARANCE, value: 0 },
-  { at: 13.2, row: NOTIFICATIONS, value: 1 },
+  { at: 11.4, row: NOTIFICATIONS, value: 0 },
+  { at: 13.4, row: APPEARANCE, value: 0 },
+  { at: 14.6, row: NOTIFICATIONS, value: 1 },
 ];
 interface Cue {
   readonly at: number;
   readonly row: number;
   readonly value: number;
 }
-const FLOOD = { short: 10.6, long: 19, rests: 4.2 };
+const FLOOD = { short: 11, long: 20.4, rests: 4.2 };
 /** Where the play waits for the water to come down the page, and for how long at most. */
 const HOLD = { at: 7.6, longest: 14 };
 /** The camera's part: it comes to the first gate, follows the water down and draws back. */

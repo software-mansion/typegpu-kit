@@ -50,7 +50,7 @@ const MARGIN = 0.955;
 /** How far the camera comes in on the row it looks at, and turns to it. */
 const CLOSE = { in: 0.13, down: 0.4 };
 /** The same for the frog and its plane. */
-const FROG = { in: 0.4, down: 0.85 };
+const FROG = { in: 0.4, down: 0.58 };
 /** Change of shape that lays the page out again, and the seconds it has to last. */
 const RESHAPE = 0.06;
 const SETTLED = 0.25;
