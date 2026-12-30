@@ -1,0 +1,192 @@
+// The battery's charge, its plug and the pointer, on the CPU, with the day that runs when nobody
+// touches anything
+
+import { chargeAlong, clamp, smooth } from './day.ts';
+
+export type Cue = 'grab' | 'clunk' | 'pull' | 'dawn' | 'empty' | 'curtain';
+
+/** The plug's middle in the room: at rest on the table, and pushed home on the terminal. */
+export const REST = [3.42, 0.3, 0.75] as const;
+export const HOME = [2.62, 1.12, 0] as const;
+/** Units from home where the terminal starts to pull, and where the plug lets go again. */
+const PULL = 0.75;
+const LOOSE = 0.42;
+/** Per cent a second by charge, so noon passes quickly and dusk takes its time. */
+const DRAIN = [
+  [0, 0.9],
+  [2, 1.1],
+  [6, 2],
+  [12, 3.6],
+  [25, 7.5],
+  [50, 14],
+  [100, 26],
+] as const;
+/** Seconds at 1% before the plug comes, of the plug's way in, at 100%, and after a touch. */
+const BREATH = 2.6;
+const APPROACH = 1.15;
+const NOON = 1.6;
+const PATIENCE = 3.5;
+/** Seconds from empty to full. */
+const DAWN = 2.9;
+
+function drainAt(charge: number): number {
+  for (let i = 1; i < DRAIN.length; i++) {
+    const [x1, y1] = DRAIN[i]!;
+    if (charge > x1) continue;
+    const [x0, y0] = DRAIN[i - 1]!;
+    return y0 + ((y1 - y0) * (charge - x0)) / (x1 - x0);
+  }
+  return DRAIN.at(-1)![1];
+}
+
+export type Story = ReturnType<typeof createStory>;
+
+export function createStory(say: (cue: Cue) => void) {
+  const plug = [...REST] as [number, number, number];
+  const speed = [0, 0, 0];
+  let charge = 62;
+  let plugged = false;
+  let held: 'sun' | 'plug' | undefined;
+  /** Where the hand holds the plug, on the battery's plane. */
+  const hand = [0, 0];
+  let quiet = PATIENCE;
+  let empty = 0;
+  let full = 0;
+  /** Seconds into the plug's own way in, or -1. */
+  let coming = -1;
+  /** Seconds since the plug went in, and how far charging had come then. */
+  let since = 100;
+  let from = 1;
+  /** The battery's shove to the side, on a spring. */
+  let shove = 0;
+  let shoving = 0;
+
+  const connect = () => {
+    plugged = true;
+    since = 0;
+    full = 0;
+    from = charge;
+    coming = -1;
+    shoving = -1.5;
+    say('clunk');
+    say('dawn');
+  };
+  const release = () => {
+    plugged = false;
+    full = 0;
+    empty = 0;
+    say('pull');
+  };
+
+  const spring = (to: readonly number[], stiffness: number, dt: number) => {
+    const damping = 2 * Math.sqrt(stiffness) * 0.82;
+    for (let i = 0; i < 3; i++) {
+      speed[i]! += ((to[i]! - plug[i]!) * stiffness - speed[i]! * damping) * dt;
+      plug[i]! += speed[i]! * dt;
+    }
+  };
+
+  return {
+    plug: plug as readonly number[],
+    get charge() {
+      return charge;
+    },
+    get plugged() {
+      return plugged;
+    },
+    get since() {
+      return since;
+    },
+    /** Seconds spent at 1%. */
+    get empty() {
+      return empty;
+    },
+    get coming() {
+      return coming >= 0 || held === 'plug';
+    },
+    get shove() {
+      return shove;
+    },
+    get held() {
+      return held;
+    },
+
+    grabPlug(x: number, y: number) {
+      held = 'plug';
+      coming = -1;
+      hand[0] = x;
+      hand[1] = y;
+      say('grab');
+    },
+    /** Moves the sun to `along` the picture, from 0 to 1. */
+    grabSun(along: number) {
+      held = 'sun';
+      charge = chargeAlong(along);
+      coming = -1;
+      empty = 0;
+    },
+    drag(x: number, y: number, along: number) {
+      if (held === 'sun') charge = chargeAlong(along);
+      hand[0] = x;
+      hand[1] = y;
+    },
+    drop() {
+      held = undefined;
+      quiet = 0;
+    },
+
+    update(dt: number) {
+      const step = Math.min(dt, 1 / 30);
+      since += dt;
+      quiet = held ? 0 : quiet + dt;
+
+      if (held !== 'sun') {
+        if (plugged) {
+          const t = smooth(0.12, DAWN, since);
+          charge = Math.max(charge, from + (100 - from) * t);
+        } else charge = Math.max(1, charge - drainAt(charge) * dt);
+      }
+      if (charge > 1 || plugged) empty = 0;
+      else {
+        if (empty === 0) say('empty');
+        empty += dt;
+      }
+      full = plugged && charge >= 99.9 ? full + dt : 0;
+
+      if (held === 'plug') {
+        const away = Math.hypot(hand[0]! - HOME[0], hand[1]! - HOME[1]);
+        if (plugged && away > LOOSE) release();
+        // The terminal pulls the plug out of the hand as it comes near
+        const near = plugged ? 1 : smooth(PULL, 0.2, away);
+        const to = [
+          hand[0]! + (HOME[0] - hand[0]!) * near,
+          Math.max(hand[1]! + (HOME[1] - hand[1]!) * near, REST[1]),
+          0.35 * (1 - near),
+        ];
+        to[0] = Math.max(to[0]!, HOME[0]);
+        spring(to, plugged ? 900 : 260, step);
+        if (!plugged && Math.hypot(plug[0] - HOME[0], plug[1] - HOME[1]) < 0.07) connect();
+      } else if (plugged) {
+        spring(HOME, 900, step);
+        if (full > NOON && quiet > PATIENCE) release();
+      } else if (coming >= 0) {
+        coming += dt;
+        const t = clamp(coming / APPROACH, 0, 1);
+        const lift = smooth(0, 0.55, t);
+        const push = smooth(0.5, 1, t) ** 1.6;
+        const back = REST[0] + 0.12;
+        for (let i = 0; i < 3; i++) speed[i] = 0;
+        plug[0] = back + (HOME[0] - back) * push;
+        plug[1] = REST[1] + (HOME[1] - REST[1]) * lift;
+        plug[2] = REST[2] + (HOME[2] - REST[2]) * lift;
+        if (t >= 1) connect();
+      } else {
+        spring(REST, 60, step);
+        if (empty > BREATH && quiet > PATIENCE) coming = 0;
+      }
+
+      shoving += (-shove * 420 - shoving * 17) * step;
+      shove += shoving * step;
+    },
+  };
+}

@@ -37,6 +37,7 @@ import jellies from './jellies/meta.json';
 import jellyWorld from './jelly-world/meta.json';
 import jumpFlood from './jump-flood/meta.json';
 import kinetic from './kinetic/meta.json';
+import lastPercent from './last-percent/meta.json';
 import lattice from './lattice/meta.json';
 import nightMarket from './night-market/meta.json';
 import ocean from './ocean/meta.json';
@@ -219,6 +220,9 @@ const list: Example[] = [
   example('jump-flood', jumpFlood, () => import('./jump-flood/scene.ts')),
   example('kinetic', kinetic, () => import('./kinetic/scene.ts'), {
     assets: () => import('./kinetic/assets.ts'),
+  }),
+  example('last-percent', lastPercent, () => import('./last-percent/scene.ts'), {
+    assets: () => import('./last-percent/assets.ts'),
   }),
   example('lattice', lattice, () => import('./lattice/scene.ts')),
   example('night-market', nightMarket, () => import('./night-market/scene.ts'), {
