@@ -7,7 +7,7 @@ const FOOT = 26;
 /** Code: a character's width and a line's height, and columns of line numbers. */
 const CODE = { advance: 9.4, line: 21.5 };
 export const GUTTER = 5;
-const SIDE = 176;
+const SIDEBAR = 176;
 /** Columns of the map, its margins, and the width of one. */
 const MAP = { columns: 64, before: 12, after: 14, column: 4.4 };
 /** A character's width in the map as a share of its height. */
@@ -46,7 +46,7 @@ export function layOut(width: number, height: number): Layout {
   const across = MAP.columns + (MAP.before + MAP.after) / MAP.column;
   const scale = Math.min(MAP.column * unit, ((right - left) * 0.42) / across);
   const mapLeft = right - scale * across;
-  const codeLeft = left + (narrow ? 0 : SIDE * unit);
+  const codeLeft = left + (narrow ? 0 : SIDEBAR * unit);
   return {
     unit,
     window: [left, top, right, bottom],

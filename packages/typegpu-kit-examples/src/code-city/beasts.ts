@@ -8,14 +8,14 @@ import { Shaded, SHOWS } from './towers.ts';
 import { LIGHT, SHADE, type Air, type World } from './world.ts';
 
 /** What a capsule is made of. */
-export const SKIN = { leaf: 0, shell: 1, body: 2, eye: 3, pupil: 4, crumb: 5 };
+export const SKIN = { leaf: 0, shell: 1, body: 2, eye: 3, pupil: 4, wrong: 5, right: 6 };
 
 /** A capsule in floats: its end `a` and radius there, its end `b` and radius there, its skin,
  * and how much of its height it keeps. */
 const FLOATS = 12;
 
 /** The most capsules that move. */
-const MOVING = 72;
+const MOVING = 260;
 /** Rings and segments of a capsule's sphere, an even number of rings. */
 const RINGS = 10;
 const SEGMENTS = 14;
@@ -30,11 +30,11 @@ function trees(city: readonly Building[]) {
         const letter = text.charCodeAt(i * 2);
         const x = column + aside + 0.8 + i * 2;
         const z = (row + 0.3 + (letter % 5) * 0.1) * LINE;
-        const tall = 0.9 + (letter % 7) * 0.16;
-        const thick = 0.5 + (letter % 3) * 0.12;
+        const tall = 1.5 + (letter % 7) * 0.4;
+        const thick = 0.62 + (letter % 3) * 0.14;
         const [low, high] = [
           [x, tall * 0.7, z, thick],
-          [x, tall + 0.7, z, thick * 0.45],
+          [x, tall + 1.3, z, thick * 0.45],
         ];
         return [...low, ...high, SKIN.leaf, 1, 0, 0];
       }),
@@ -140,19 +140,23 @@ export function createBeasts(
       } else if (v.skin === SKIN.body) {
         color = std.mix(p.inks[INK.plain]!, p.glow, 0.5 * (1 - p.paper));
         // Black on a dark page is no ink at all, and on a light one all of it
-        tone = std.mix(0.05 + 0.9 * rim + 0.25 * lit, 0.95 - 0.5 * rim, p.paper);
+        tone = std.mix(0.16 + 0.8 * rim + 0.3 * lit, 0.95 - 0.5 * rim, p.paper);
+        color = std.mix(color * 0.3, color, std.saturate(rim * 2 + p.paper));
       } else if (v.skin === SKIN.eye) {
         color = std.mix(p.inks[INK.plain], d.vec3f(1), 0.5);
         tone = std.mix(1, 0.04, p.paper);
       } else if (v.skin === SKIN.pupil) {
         color = p.inks[INK.plain]! * p.paper;
         tone = p.paper;
-      } else if (v.skin === SKIN.crumb) {
+      } else if (v.skin === SKIN.wrong) {
         color = d.vec3f(p.inks[INK.alarm]);
-        tone = 0.9;
+        tone = 1;
+      } else if (v.skin === SKIN.right) {
+        color = d.vec3f(p.inks[INK.right]);
+        tone = 1;
       }
       const shade = air.hazed(d.vec4f(color, tone), v.world);
-      return Shaded({ color: shade, shows: d.u32(SHOWS.solid) });
+      return Shaded({ color: shade, shows: d.u32(SHOWS.solid | SHOWS.beast) });
     },
   });
 
@@ -167,6 +171,10 @@ export function createBeasts(
       return Shadow({ position: cameras.toClip(flat), world: flat });
     },
     ...draw,
+    cutout: (v) => {
+      'use gpu';
+      return air.offPage(v.world.xz);
+    },
     pixelOf: (v) => {
       'use gpu';
       const shade = air.groundAt(v.world, d.f32(1));
@@ -184,13 +192,13 @@ export function createBeasts(
     /** Adds a capsule for this frame. */
     add(skin: number, a: readonly number[], thickA: number, b = a, thickB = thickA, kept = 1) {
       if (used === MOVING) return;
-      const at = used * FLOATS;
-      floats.set(a, at);
-      floats[at + 3] = thickA;
-      floats.set(b, at + 4);
-      floats[at + 7] = thickB;
-      floats[at + 8] = skin;
-      floats[at + 9] = kept;
+      const from = used * FLOATS;
+      floats.set(a, from);
+      floats[from + 3] = thickA;
+      floats.set(b, from + 4);
+      floats[from + 7] = thickB;
+      floats[from + 8] = skin;
+      floats[from + 9] = kept;
       used++;
     },
     /** Uploads the frame's capsules. */

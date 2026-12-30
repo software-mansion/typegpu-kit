@@ -18,6 +18,8 @@ export const World = d.struct({
   city: d.f32,
   /** 1 while the city is seen whole, when it stands taller and in plainer light. */
   whole: d.f32,
+  /** How far the city's lights are down, 0 to 1, for something else to be read. */
+  hush: d.f32,
   /** Lines of source. */
   lines: d.f32,
   /** Where the city was grabbed, so it rises from there outwards: x and z. */
@@ -44,7 +46,7 @@ export const LIGHT = std.normalize(d.vec3f(0.62, 0.62, -0.5));
 /** How far a shadow falls for each unit of height, along x and z. */
 export const SHADE = d.vec2f(-LIGHT.x / LIGHT.y, -LIGHT.z / LIGHT.y);
 /** Depth of haze in world units: a thing this far keeps 1/e of its colour. */
-const CLEAR = 105;
+const HAZE = 105;
 
 export function createAir(world: TgpuUniform<typeof World>, palette: TgpuUniform<typeof Palette>) {
   /** Colour of the air along a ray, and how much ink it takes, in `w`. */
@@ -83,7 +85,11 @@ export function createAir(world: TgpuUniform<typeof World>, palette: TgpuUniform
     const away = position - cameras.current.$.position;
     const distance = std.length(away);
     const ahead = std.saturate(-away.z / distance);
-    const haze = (1 - std.exp(-distance / CLEAR)) * world.$.city * (0.4 + 0.5 * ahead) * (1 - 0.75 * world.$.whole);
+    const haze =
+      (1 - std.exp(-distance / HAZE)) *
+      world.$.city *
+      (0.4 + 0.5 * ahead) *
+      (1 - 0.75 * world.$.whole);
     const air = std.mix(palette.$.horizon, palette.$.glow, 0.25 * ahead);
     return std.mix(shade, d.vec4f(air, 0.3), haze);
   };
@@ -107,10 +113,17 @@ export function createAir(world: TgpuUniform<typeof World>, palette: TgpuUniform
     const ink = std.max(middle * 0.9, kerb * 0.45) * (1 - shadow * 0.5) + wet * 0.55 + 0.06;
     const color = std.mix(p.inks[0], p.glow, std.saturate(wet * 1.6 + 0.15));
     const distance = std.length(position - cameras.current.$.position);
-    return d.vec4f(color, ink * inside * w.city * std.exp(-distance / CLEAR));
+    return d.vec4f(color, ink * inside * w.city * std.exp(-distance / HAZE));
   };
 
-  return { skyAt, hazed, groundAt };
+  /** Whether a point of the ground lies off the editor's page. */
+  const offPage = (p: d.v2f) => {
+    'use gpu';
+    const page = world.$.page;
+    return p.x < page.x || p.y < page.y || p.x > page.z || p.y > page.w;
+  };
+
+  return { skyAt, hazed, groundAt, offPage };
 }
 
 export type Air = ReturnType<typeof createAir>;

@@ -6,6 +6,7 @@ import { randf } from '@typegpu/noise';
 import { d, std, type TgpuRoot, type TgpuUniform } from 'typegpu';
 import { AVENUE, LINE, STOREY, type Building } from './city.ts';
 import { glyphOf, PEN, type Face } from './glyphs.ts';
+import { KINDS } from './lexer.ts';
 import { INK, type Palette } from './palette.ts';
 import { SHADE, type Air, type World } from './world.ts';
 
@@ -26,7 +27,13 @@ export const Box = d.struct({
 });
 
 /** What a pixel of the picture shows besides its colour, packed in a `u32`. */
-export const SHOWS = { glyph: 13, shadow: 1 << 21, solid: 1 << 22, letter: 1 << 23 };
+export const SHOWS = {
+  glyph: 13,
+  shadow: 1 << 21,
+  solid: 1 << 22,
+  letter: 1 << 23,
+  beast: 1 << 24,
+};
 
 /** A pixel of the picture: its colour, its ink in `w`, and what it shows. */
 export const Shaded = d.struct({ color: d.vec4f, shows: d.u32 });
@@ -43,11 +50,19 @@ const Vertex = d.struct({
 /** Sides of a box, in the order its vertices go. */
 const SIDE = { top: 0, south: 1, north: 2, east: 3, west: 4 };
 const VERTICES = 30;
+/** How many times its height the city stands while it is seen whole, `whole` 1, and in between. */
+export const standing = (whole: number) => {
+  'use gpu';
+  return 1 + 0.75 * whole;
+};
+
 /** World units of the avenue's cars and the train's cars, and the gaps between those. */
 const CAR = { wide: 0.9, high: 0.75, long: 1.9 };
-const TRAIN = { cars: 6, long: 7.4, gap: 0.5, high: 1.9, wide: 1.5, run: 130 };
+const TRAIN = { cars: 6, long: 7.4, gap: 0.5, high: 1.9, wide: 1.5, run: 135 };
 /** Height of the viaduct's deck, and the world units between its piers. */
 const DECK = 9.5;
+/** Where it starts and ends, in columns. */
+const VIADUCT = [-12, 74] as const;
 
 type BoxInput = d.InferInput<typeof Box>;
 
@@ -81,13 +96,31 @@ function traffic(lines: number, bridge: number): BoxInput[] {
       19,
     );
   }
-  add(BOX.stone, d.vec3f(-60, DECK - 0.5, middle - 0.9), d.vec3f(74, DECK, middle + 0.9));
-  for (let x = -58; x < 74; x += 6) {
+  // The deck, and a hall at each end that swallows the train
+  const [west, east] = VIADUCT;
+  add(BOX.stone, d.vec3f(west, DECK - 0.5, middle - 0.9), d.vec3f(east, DECK, middle + 0.9));
+  for (const x of [west - 2, east - 1]) {
+    add(BOX.stone, d.vec3f(x, 0, middle - 1.3), d.vec3f(x + 3, DECK + 3.4, middle + 1.3));
+  }
+  for (let x = west + 5; x < east - 2; x += 6) {
     if (Math.abs(x + 0.4 - AVENUE.x) < AVENUE.half) continue;
     add(BOX.stone, d.vec3f(x, 0, middle - 0.5), d.vec3f(x + 0.8, DECK - 0.5, middle + 0.5));
   }
   return boxes;
 }
+
+const cornerOf = (vertexIndex: number) => {
+  'use gpu';
+  const side = std.intdiv(vertexIndex, 6);
+  const k = vertexIndex % 6;
+  const u = std.select(d.f32(0), d.f32(1), k === 1 || k === 3 || k === 4);
+  const v = std.select(d.f32(0), d.f32(1), k === 2 || k === 4 || k === 5);
+  if (side === SIDE.top) return d.vec3f(u, 1, v);
+  if (side === SIDE.south) return d.vec3f(u, v, 1);
+  if (side === SIDE.north) return d.vec3f(u, v, 0);
+  if (side === SIDE.east) return d.vec3f(1, v, u);
+  return d.vec3f(0, v, u);
+};
 
 export function createTowers(
   root: TgpuRoot,
@@ -119,9 +152,7 @@ export function createTowers(
       return {
         low: d.vec3f(column, 0, row * LINE + 0.1),
         high: d.vec3f(column + text.length, height, (row + 1) * LINE - 0.2),
-        kind: ['mark', 'name', 'keyword', 'call', 'type', 'string', 'number', 'comment'].indexOf(
-          kind,
-        ),
+        kind: KINDS.indexOf(kind),
         text: starts[i]!,
         aside,
         letters: bits,
@@ -146,25 +177,25 @@ export function createTowers(
       const t = std.saturate(front) - 1;
       const swell = std.length(middle - w.swell.xy) / 6.5;
       const risen = 1 + 2.4 * t * t * t + 1.4 * t * t;
-      const swollen = w.swell.z * std.exp(-swell * swell) * 2.4 * (1 - w.city);
+      const swollen = w.swell.z * std.exp(-swell * swell) * 0.12 * (1 - w.city);
       // A heavy landing shakes the towers like jelly
       const away = std.length(middle - w.quake.xy);
       const since = w.quake.z - away * 0.022;
       const shaking = std.sin(since * 15) * std.exp(-since * 3.2 - away * 0.03);
       const shaken = std.select(d.f32(0), shaking * 0.45, since > 0);
-      p.y *= std.max(risen * (1 + 0.75 * w.whole), swollen) * (1 + shaken);
+      p.y *= std.max(risen * standing(w.whole), swollen) * (1 + shaken);
     } else {
       const there = std.smoothstep(0.5, 0.95, w.rise);
       const home = (box.low + box.high) * 0.5;
       if (box.kind === BOX.car) {
         const z = box.low.z + w.time * box.aside;
         p.z += z - std.floor(z / depth) * depth - box.low.z;
-        const size = d.vec3f(there);
-        p.x = std.mix(home.x, p.x, size.x);
+        p.x = std.mix(home.x, p.x, there);
         p.y *= there;
       } else if (box.kind === BOX.train) {
         const x = box.low.x + w.time * box.aside;
-        p.x += x - std.floor(x / TRAIN.run) * TRAIN.run - box.low.x - 60;
+        p.x += x - std.floor(x / TRAIN.run) * TRAIN.run - box.low.x + VIADUCT[0] - 49;
+        p.x = std.clamp(p.x, VIADUCT[0], VIADUCT[1]);
         p.y = p.y * there;
         p.z = std.mix(home.z, p.z, there);
       } else {
@@ -173,19 +204,6 @@ export function createTowers(
       }
     }
     return p;
-  };
-
-  const cornerOf = (vertexIndex: number) => {
-    'use gpu';
-    const side = std.intdiv(vertexIndex, 6);
-    const k = vertexIndex % 6;
-    const u = std.select(d.f32(0), d.f32(1), k === 1 || k === 3 || k === 4);
-    const v = std.select(d.f32(0), d.f32(1), k === 2 || k === 4 || k === 5);
-    if (side === SIDE.top) return d.vec3f(u, 1, v);
-    if (side === SIDE.south) return d.vec3f(u, v, 1);
-    if (side === SIDE.north) return d.vec3f(u, v, 0);
-    if (side === SIDE.east) return d.vec3f(1, v, u);
-    return d.vec3f(0, v, u);
   };
 
   const at = (vertexIndex: number, instanceIndex: number) => {
@@ -254,7 +272,7 @@ export function createTowers(
       // Seen from afar the sides tell buildings apart, and up close their windows and lines do
       const away = std.length(v.world - cameras.current.$.position);
       const plain = std.max(w.whole, std.smoothstep(25, 80, away));
-      let color = std.mix(p.inks[std.min(kind, 7)], p.glow, 0);
+      let color = d.vec3f(p.inks[std.min(kind, 7)]!);
       let tone = d.f32(0.24);
       if (top) {
         tone = std.mix(0.42, 1, plain) * w.city;
@@ -323,7 +341,8 @@ export function createTowers(
       const own = p.inks[std.min(kind, 7)];
       color = std.mix(color, own, std.max(ink, lined * 0.7));
 
-      const shade = air.hazed(d.vec4f(color, tone), v.world);
+      let shade = air.hazed(d.vec4f(color, tone), v.world);
+      shade *= 1 - 0.6 * w.hush;
       let shows = SHOWS.solid | (v.box + 1) | (glyph << SHOWS.glyph);
       if (top) shows = shows | SHOWS.letter;
       return Shaded({ color: shade, shows });
@@ -343,9 +362,7 @@ export function createTowers(
     draw: (pass) => pass.draw(VERTICES, all.length),
     cutout: (v) => {
       'use gpu';
-      const page = world.$.page;
-      const p = v.world.xz;
-      return p.x < page.x || p.y < page.y || p.x > page.z || p.y > page.w;
+      return air.offPage(v.world.xz);
     },
     pixelOf: (v) => {
       'use gpu';
@@ -357,6 +374,7 @@ export function createTowers(
 
   return {
     boxes,
+    letters,
     solids,
     shadows,
     /** Rewrites a token's letters on its roof and walls. */

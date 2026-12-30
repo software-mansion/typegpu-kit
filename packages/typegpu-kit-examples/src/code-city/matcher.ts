@@ -1,16 +1,18 @@
 // Sets the picture in type: for each cell, the character whose shape is nearest to what the cell
 // shows, found by comparing how much ink lies in each of 15 regions rather than how bright it is
 
-import { bindings } from '@typegpu/kit';
+import { bindings, frames, type Frame } from '@typegpu/kit';
 import type { Target } from '@typegpu/kit/targets';
-import { d, std, tgpu, type TgpuReadonly, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu, type TgpuCommandEncoder, type TgpuReadonly, type TgpuRoot } from 'typegpu';
 import { coverages, REGIONS, SAMPLES } from './glyphs.ts';
-import { Box, SHOWS } from './towers.ts';
+import { BOX, Box, SHOWS } from './towers.ts';
 
 /** The most cells a picture is set in. */
-const CELLS = 1 << 16;
+export const CELLS = 1 << 16;
 const COUNT = REGIONS.x * REGIONS.y;
 const GROUP = 8;
+/** Ink the regions of a cell may differ by for it to count as one tone. */
+const EVEN = 0.16;
 
 export const Grid = d.struct({
   /** A cell's size and the first one's top left, in pixels of the surface, and that surface. */
@@ -22,6 +24,8 @@ export const Grid = d.struct({
   contrast: d.f32,
   /** How strongly a letter that stands on the spot is preferred to its look-alikes, 0 to 1. */
   exact: d.f32,
+  /** 1 to pick characters by brightness alone, as ASCII art without shapes does. */
+  plain: d.u32,
 });
 
 /** What a cell shows: ink by region, the colour, and what stands there. */
@@ -44,9 +48,11 @@ export function createMatcher(
     /** Characters the source is written in, the only ones it may be drawn with. */
     readonly characters: ReadonlySet<number>;
     readonly boxes: TgpuReadonly<d.WgslArray<typeof Box>>;
+    /** Every building's word, one after another. */
+    readonly letters: TgpuReadonly<d.WgslArray<d.U32>>;
   },
 ) {
-  const { characters, boxes } = options;
+  const { characters, boxes, letters } = options;
   const grid = root.createUniform(Grid);
   const linear = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
 
@@ -56,7 +62,7 @@ export function createMatcher(
   const usable = shapes
     .map((shape, glyph) => ({ shape, glyph }))
     .filter(({ glyph }) => glyph === 0 || characters.has(glyph));
-  const Glyph = d.struct({ ink: d.arrayOf(d.vec4f, 4), glyph: d.u32 });
+  const Glyph = d.struct({ ink: d.arrayOf(d.vec4f, 4), glyph: d.u32, mean: d.f32 });
   const glyphs = root.createReadonly(
     d.arrayOf(Glyph, usable.length),
     usable.map(({ shape, glyph }) => ({
@@ -69,6 +75,7 @@ export function createMatcher(
         ),
       ),
       glyph,
+      mean: shape.reduce((sum, ink) => sum + ink, 0) / COUNT / fullest,
     })),
   );
 
@@ -135,16 +142,18 @@ export function createMatcher(
 
     const own = d.arrayOf(d.f32, COUNT)();
     let most = d.f32(0);
+    let fewest = d.f32(1);
     let total = d.f32(0);
     for (let r = d.u32(0); r < COUNT; r++) {
       own[r] = seen.$[index]!.ink[r >>> 2]![r & 3]!;
       most = std.max(most, own[r]!);
+      fewest = std.min(fewest, own[r]!);
       total += own[r]!;
     }
     const mean = total / COUNT;
 
-    // Contrast twice over: against the brightest region of the cell, and at the cell's border
-    // against the region next door, so an edge that only grazes a cell still shapes it
+    // Contrast twice over: against the brightest region of the cell, and against the brightest one
+    // next to each, in this cell or the next, so an edge that only grazes a cell still shapes it
     const shape = d.arrayOf(d.vec4f, 4)();
     for (let r = d.u32(0); r < COUNT; r++) {
       const x = d.i32(gid.x * REGIONS.x + (r % REGIONS.x));
@@ -165,8 +174,8 @@ export function createMatcher(
     const box = shows & 0x1fff;
     const standing = (shows >>> SHOWS.glyph) & 0x7f;
     const roof = (shows & SHOWS.letter) !== 0;
-    let letters = d.vec3u(0);
-    if (box > 0) letters = d.vec3u(boxes.$[box - 1]!.letters);
+    let word = d.vec3u(0);
+    if (box > 0) word = d.vec3u(boxes.$[box - 1]!.letters);
 
     let best = d.u32(0);
     let least = d.f32(1e9);
@@ -178,15 +187,27 @@ export function createMatcher(
       }
       const glyph = glyphs.$[i]!.glyph;
       // A building is set in the letters of its own word where they fit nearly as well
-      const word = glyph >>> 5;
-      const bit = (letters[word]! >>> (glyph & 31)) & 1;
+      const bit = (word[glyph >>> 5]! >>> (glyph & 31)) & 1;
       if (bit === 1) far *= 0.62;
       if (glyph === standing && standing > 0) {
         far *= std.select(d.f32(0.75), 1 - g.exact, roof);
       }
+      if (g.plain === 1) {
+        const off = mean - glyphs.$[i]!.mean;
+        far = off * off;
+      }
       if (far < least) {
         least = far;
         best = glyph;
+      }
+    }
+    // Where a wall is all one tone no shape fits better than another, so it is set in its word,
+    // written over and over
+    if (box > 0 && !roof && g.plain === 0 && most - fewest < EVEN && mean > 0.05) {
+      const wall = boxes.$[box - 1];
+      if (wall.kind < BOX.car) {
+        const long = d.u32(wall.high.x - wall.low.x + 0.5);
+        best = letters.$[wall.text + ((gid.x + gid.y * 2) % long)]!;
       }
     }
     // The map lies flat: its letters are the page's own
@@ -207,8 +228,8 @@ export function createMatcher(
     grid,
     cells: cells.buffer.as('readonly'),
     /** Sets the picture into a grid of `columns` by `rows` cells. */
-    record(encoder: Encoder, columns: number, rows: number) {
-      const pass = encoder.beginComputePass();
+    record(target: Frame | TgpuCommandEncoder, columns: number, rows: number) {
+      const pass = frames.encoderOf(target).beginComputePass();
       shared.bind(pass);
       const [x, y] = [Math.ceil(columns / GROUP), Math.ceil(rows / GROUP)];
       for (const pipeline of [looking, matching]) {
@@ -220,5 +241,4 @@ export function createMatcher(
   };
 }
 
-type Encoder = ReturnType<TgpuRoot['createCommandEncoder']>;
 export type Matcher = ReturnType<typeof createMatcher>;

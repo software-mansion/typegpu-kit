@@ -100,14 +100,14 @@ export function createWords(root: TgpuRoot, source: readonly string[]) {
       upload('code', row, 1);
     },
 
-    /** Says in the status line how many problems there are and where the caret is. */
-    say(problems: number, row: number, column: number) {
+    /** Says in the status line how many problems there are, where the caret is, and the score. */
+    say(problems: number, row: number, column: number, squashed: number) {
       const found = `${problems} problem${problems === 1 ? '' : 's'}`;
-      const said = `${found}   Ln ${row + 1}, Col ${column + 1}   ${source.length} streets`;
+      const said = `${found}   Ln ${row + 1}, Col ${column + 1}   ${source.length} streets   ${squashed} squashed`;
       if (said === status) return;
       status = said;
       put('foot', 0, 0, said.padEnd(PANELS.foot.columns), INK.dim);
-      put('foot', 0, 0, found, problems > 0 ? INK.alarm : 4);
+      put('foot', 0, 0, found, problems > 0 ? INK.alarm : INK.right);
       upload('foot');
     },
 

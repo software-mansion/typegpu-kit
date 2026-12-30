@@ -33,6 +33,8 @@ export const Marks = d.struct({
   restless: d.f32,
   /** The shown cursor: its tip in pixels, whether it shows, and seconds since it pressed. */
   cursor: d.vec4f,
+  /** How many times its size the cursor is, as it comes down on the bug. */
+  heft: d.f32,
 });
 
 /** The arrow's corners, from its tip, in units of the design. */
@@ -45,6 +47,18 @@ const ARROW = tgpu.const(d.arrayOf(d.vec2f, 7), [
   d.vec2f(6.8, 12.4),
   d.vec2f(12, 12),
 ]);
+
+/** Distance to a rectangle given by its left, top, right and bottom. */
+const boxAt = (p: d.v2f, rect: d.v4f) => {
+  'use gpu';
+  return sdBox2d(p - (rect.xy + rect.zw) * 0.5, (rect.zw - rect.xy) * 0.5);
+};
+
+/** 1 inside a shape and 0 outside, softened over the pixels it is seen at. */
+const within = (distance: number, blur: number) => {
+  'use gpu';
+  return std.saturate(0.5 - distance / blur);
+};
 
 export function createPage(
   root: TgpuRoot,
@@ -63,22 +77,12 @@ export function createPage(
   const { grid, cells } = matcher;
   const { panels, characters } = words;
 
-  /** Distance to a rectangle given by its left, top, right and bottom. */
-  const boxAt = (p: d.v2f, rect: d.v4f) => {
-    'use gpu';
-    return sdBox2d(p - (rect.xy + rect.zw) * 0.5, (rect.zw - rect.xy) * 0.5);
-  };
   /** Distance to the window, whose corners are round. */
   const windowAt = (p: d.v2f) => {
     'use gpu';
     const rect = marks.$.window;
     const half = (rect.zw - rect.xy) * 0.5;
     return sdRoundedBox2d(p - (rect.xy + rect.zw) * 0.5, half, marks.$.unit * 11);
-  };
-  /** 1 inside a shape and 0 outside, softened over the pixels it is seen at. */
-  const within = (distance: number, blur: number) => {
-    'use gpu';
-    return std.saturate(0.5 - distance / blur);
   };
 
   /** Colour and ink of the page's words at a point of it, seen `blur` pixels wide. */
@@ -132,7 +136,7 @@ export function createPage(
     const above = first.y + m.caret.y * line;
     const lit = within(boxAt(p, d.vec4f(m.code.x, above, m.code.z, above + line)), blur) * inCode;
     out = std.mix(out, look.lit, lit * 0.8);
-    out = std.mix(out, look.inks[INK.sun]!, lit * m.landed * 0.3);
+    out = std.mix(out, look.inks[INK.sun]!, lit * m.landed * 0.12);
 
     // The part of the map the window shows
     const top = w.origin.y + m.scroll * LINE * w.scale;
@@ -176,7 +180,7 @@ export function createPage(
   const cursorAt = (pixel: d.v2f) => {
     'use gpu';
     const m = marks.$;
-    const p = (pixel - m.cursor.xy) / (m.unit * 1.25);
+    const p = (pixel - m.cursor.xy) / (m.unit * 1.25 * m.heft);
     let near = d.f32(1e6);
     let inside = false;
     for (let i = d.u32(0); i < 7; i++) {
@@ -209,8 +213,34 @@ export function createPage(
 
     // What the city hides, and its light on what it doesn't
     const size = d.vec2f(std.textureDimensions(shows.$));
-    const shown = std.textureLoad(shows.$, d.vec2u(std.min(uv * size, size - 1)), 0).x;
-    const seen = std.textureLoad(color.$, d.vec2u(std.min(uv * size, size - 1)), 0);
+    const spot = std.clamp(uv * size - 0.5, d.vec2f(0), size - 1.001);
+    const first = std.floor(spot);
+    const part = spot - first;
+    const walls = look.sheet * std.mix(0.45, 0.97, look.paper);
+    let seen = d.vec4f(0);
+    let shadow = d.f32(0);
+    let solid = d.f32(0);
+    let body = d.vec3f(0);
+    for (let i = d.u32(0); i < 4; i++) {
+      const next = d.vec2u(i & 1, i >>> 1);
+      const texel = d.vec2u(first) + next;
+      const share = std.mix(1 - part.x, part.x, d.f32(next.x));
+      const weight = share * std.mix(1 - part.y, part.y, d.f32(next.y));
+      const color4 = std.textureLoad(color.$, texel, 0);
+      const shown = std.textureLoad(shows.$, texel, 0).x;
+      seen += color4 * weight;
+      if ((shown & SHOWS.shadow) !== 0) shadow += weight;
+      if ((shown & SHOWS.solid) === 0) continue;
+      solid += weight;
+      const tone = std.saturate(color4.w);
+      const wash = std.mix(0.012 + 0.09 * tone * tone, 0.42 * tone, 0.3 + 0.7 * w.whole);
+      let fill = std.mix(walls, color4.rgb, wash * (1 + look.paper * 1.2));
+      // The bug is a thing in the world, more than the buildings are, and is seen from far off
+      if ((shown & SHOWS.beast) !== 0) {
+        fill = std.mix(walls * look.paper, color4.rgb, tone * std.mix(0.4, 0.75, w.whole));
+      }
+      body += fill * weight;
+    }
     let out = seen.rgb * 0.3;
     if (look.paper > 0.5) out = std.mix(look.sheet, seen.rgb, 0.35);
 
@@ -220,8 +250,8 @@ export function createPage(
     if (ray.direction.y < 0 && edge < blur) {
       const far = t / 200;
       let page = pageAt(p, blur);
-      if ((shown & SHOWS.shadow) !== 0)
-        page *= std.mix(d.vec3f(0.47, 0.5, 0.6), d.vec3f(0.74, 0.76, 0.8), look.paper);
+      const shade = std.mix(d.vec3f(0.47, 0.5, 0.6), d.vec3f(0.74, 0.76, 0.8), look.paper);
+      page *= std.mix(d.vec3f(1), shade, shadow);
       const air = std.mix(look.zenith, look.horizon, 0.3) * 0.22;
       const haze = (1 - std.exp(-far * 1.5)) * 0.6 * w.city * (1 - look.paper);
       page = std.mix(page, air, haze);
@@ -229,15 +259,7 @@ export function createPage(
       page = std.mix(page, look.lit * 1.5, rim * 0.7);
       out = std.mix(out, page, within(edge, blur));
     }
-    if ((shown & SHOWS.solid) !== 0 && w.rise > 0.001) {
-      const tone = std.saturate(seen.w);
-      const body = std.mix(
-        look.sheet * std.mix(0.45, 0.97, look.paper),
-        seen.rgb,
-        std.mix(0.012 + 0.09 * tone * tone, 0.42 * tone, 0.3 + 0.7 * w.whole) * (1 + look.paper * 1.2),
-      );
-      out = std.mix(out, body, std.saturate(w.rise * 8));
-    }
+    if (solid > 0) out = std.mix(out, body / solid, solid * std.saturate(w.rise * 8));
 
     const at = (pixel - g.origin) / g.cell;
     const cell = d.vec2u(std.max(at, d.vec2f(0)));
@@ -262,9 +284,8 @@ export function createPage(
       const pulse = std.saturate(1.6 - std.abs(ring - wide)) * std.saturate(1 - press * 1.8);
       out = std.mix(out, look.inks[INK.plain]!, pulse * m.cursor.z);
       const arrow = cursorAt(pixel);
-      const soft = 1 / (m.unit * 1.25);
-      const dark = std.mix(look.panel, d.vec3f(0.02), look.paper);
-      out = std.mix(out, dark, within(arrow - 1.5, soft) * m.cursor.z);
+      const soft = 1 / (m.unit * 1.25 * m.heft);
+      out = std.mix(out, look.panel * (1 - look.paper), within(arrow - 1.5, soft) * m.cursor.z);
       out = std.mix(out, d.vec3f(1), within(arrow, soft) * m.cursor.z);
     }
     return d.vec4f(out, 1);

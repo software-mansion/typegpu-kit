@@ -18,11 +18,12 @@ import { raise } from './city.ts';
 import { createFlight, ramp } from './flight.ts';
 import { createFace, glyphOf } from './glyphs.ts';
 import { layOut, mapCell } from './layout.ts';
-import { createMatcher } from './matcher.ts';
+import { CELLS, createMatcher } from './matcher.ts';
 import { createPage } from './page.ts';
 import { Palette, paletteOf, themes, type ThemeName } from './palette.ts';
 import { createPlay } from './play.ts';
 import source from './source.json';
+import { createSpill } from './spill.ts';
 import { createTowers, Shaded } from './towers.ts';
 import { createWords } from './words.ts';
 import { createAir, World } from './world.ts';
@@ -30,8 +31,14 @@ import { createAir, World } from './world.ts';
 /** Rows of pixels the city is rendered in before it is set in type, at least and at most. */
 const PICTURE = { least: 900, most: 1300 };
 /** A cell in the city, in units of the design: a map's character grows to this and no further. */
-const CELL = 7.6;
+const LETTER = 9.2;
+/** How many times larger each size of characters is than the last, as they grow to that. */
+const SIZES = 1.35;
 const GLOW = 0.16;
+
+/** What a character is picked by. */
+const matches = ['shape', 'brightness'] as const;
+type Match = (typeof matches)[number];
 
 export interface SceneOptions {
   readonly theme?: ThemeName;
@@ -49,6 +56,7 @@ export async function createScene(
   const values = {
     theme: options.theme ?? 'dusk',
     letters: 1,
+    match: 'shape' as Match,
     contrast: 1.7,
     pace: 1,
     sound: true,
@@ -135,6 +143,7 @@ export async function createScene(
   const matcher = createMatcher(root, picture, {
     characters: new Set(Array.from(source.join(''), glyphOf)),
     boxes: towers.boxes,
+    letters: towers.letters,
   });
   const words = createWords(root, source);
   const page = createPage(root, world, palette, { ...picture, matcher, words, face });
@@ -159,6 +168,7 @@ export async function createScene(
 
   const flight = createFlight(view, lines);
   const bug = createBug();
+  const spill = createSpill();
   const sounds = root.add(createSounds(() => values.sound));
   const spell = (building: number, text: string) => {
     const { row, column } = city[building]!;
@@ -172,6 +182,7 @@ export async function createScene(
     view,
     flight,
     bug,
+    spill,
     layout: () => layout,
     size: surface,
     spell,
@@ -188,9 +199,12 @@ export async function createScene(
   /** Lays the characters' grid over the screen: on the map's own while it is flat. */
   const setGrid = (dive: number) => {
     const { width, height } = surface;
-    const wanted = CELL * layout.unit * values.letters;
+    const wanted = LETTER * layout.unit * values.letters;
     const near = Math.min(wanted, layout.scale * flight.zoom(layout, height));
-    const cell = near + (wanted - near) * ramp(0.12, 0.5, dive);
+    // In steps, as every character is picked anew when its cell changes size
+    const steps = Math.log(wanted / near) / Math.log(SIZES);
+    const grown = near * SIZES ** Math.min(steps, Math.round(steps * ramp(0.05, 0.34, dive) + 0.2));
+    const cell = Math.max(grown, Math.sqrt((width * height) / (1.7 * CELLS)));
     const tall = (cell / mapCell(layout)[0]) * mapCell(layout)[1];
     if (dive < 0.35) {
       const at = [0, 0, 0];
@@ -209,6 +223,7 @@ export async function createScene(
       count: d.vec2u(columns, rows),
       contrast: values.contrast,
       exact: 1 - ramp(0.04, 0.3, dive),
+      plain: values.match === 'shape' ? 0 : 1,
     });
     return { columns, rows, cell };
   };
@@ -217,6 +232,7 @@ export async function createScene(
     values,
     knobs: {
       theme: { options: themes },
+      match: { label: 'characters by', options: matches },
       letters: { label: 'letter size', min: 0.7, max: 2.4, step: 0.05 },
       contrast: { label: 'shape contrast', min: 1, max: 4, step: 0.05 },
       pace: { label: 'flying speed', min: 0, max: 3, step: 0.05 },
@@ -248,6 +264,7 @@ export async function createScene(
         held: play.holding,
         pace: values.pace,
         bug: bug.alive ? bug.at.z : undefined,
+        slowly: !bug.alive && state.wrong,
       });
       const { dive, sun } = flight;
       const slip = play.current();
@@ -260,18 +277,27 @@ export async function createScene(
       bug.update(dt, dive, home, slip.row);
       beasts.clear();
       bug.draw(beasts, time);
+      if (!bug.alive && state.wrong) {
+        const across = (width / height) * flight.lens;
+        spill.draw(beasts, bug.squashed, flight.eye, {
+          north: flight.north,
+          yaw: play.steer.yaw + play.steer.x * 0.3,
+          across,
+        });
+      }
       beasts.flush();
-      words.say(state.wrong ? 1 : 0, state.caret.row, state.caret.column);
+      words.say(state.wrong ? 1 : 0, state.caret.row, state.caret.column, state.score);
 
       const { columns, rows, cell } = setGrid(dive);
       const density = picture.height / height;
-      const whole = 1 - ramp(0.5, 0.82, dive);
-      const rise = ramp(0, 0.46, dive);
+      const { whole } = flight;
+      const rise = ramp(0, 0.32, dive);
       world.write({
         time,
         rise,
         city: ramp(0.12, 0.6, dive),
         whole,
+        hush: !bug.alive && state.wrong ? spill.shown(bug.squashed) : 0,
         lines,
         grab: d.vec2f(state.grab.x, state.grab.z),
         swell: d.vec3f(state.swell.x, state.swell.z, state.swell.by),
@@ -306,12 +332,13 @@ export async function createScene(
         ),
         restless: bug.alive ? 0.25 + 1.2 * ramp(0, 0.08, dive) : 0,
         cursor: d.vec4f(cursor.x, cursor.y, cursor.shown > 0.02 ? cursor.shown : 0, cursor.pressed),
+        heft: cursor.heft,
       });
 
       if (!baked) face.baking.record(frame.encoder);
       baked = true;
       scene.record(frame, { discard: ['depth'] });
-      matcher.record(frame.encoder, columns, rows);
+      matcher.record(frame, columns, rows);
       front.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));

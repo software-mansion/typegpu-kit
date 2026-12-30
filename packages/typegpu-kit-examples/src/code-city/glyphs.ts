@@ -174,6 +174,9 @@ const PIECES = Array.from({ length: GLYPHS }, (_, glyph) =>
     .flatMap(strokeOf),
 );
 
+/** A character's straight pieces, for drawing it as rods. */
+export const piecesOf = (glyph: number) => PIECES[glyph]!;
+
 /** How much of each region of a cell the pen covers, for every character, region by region. */
 export function coverages(): Float32Array[] {
   const { x: columns, y: rows } = SAMPLES;

@@ -3,20 +3,38 @@
 import { cameras, clock } from '@typegpu/kit';
 import type { Pointing } from '../contract.ts';
 import { AVENUE, LINE, type Building } from './city.ts';
+import { standing } from './towers.ts';
 import { slipsOf, type Bug } from './bug.ts';
 import { ramp, type Flight, type Steer } from './flight.ts';
 import { GUTTER, type Layout, type Rect } from './layout.ts';
+import { SPILL, type Spill } from './spill.ts';
 
-/** The show, in seconds: when it grabs the map, treads on the bug, goes home and errs again. */
-const SHOW = { grab: 0.12, aim: 7.2, tread: 8.8, home: 10.6, slip: 15.8, loop: 17.2 };
-/** Seconds without the reader before the show goes on, and where in it, over page and city. */
-const REST = { after: 9, page: -1.6, city: 4 };
+/**
+ * The show, in seconds: when it grabs the map, hides its cursor, aims at the bug, treads on it, goes
+ * home, points at the map again and errs again.
+ */
+const SHOW = {
+  grab: 0.02,
+  hide: 1.6,
+  aim: 5.7,
+  tread: 6.8,
+  home: 9.9,
+  back: 12.6,
+  slip: 13.9,
+  loop: 14.8,
+};
+/** Seconds before the show goes on after a press and after a mere move, and where, over the page. */
+const REST = { press: 9, move: 3, page: -1.2 };
+/** A tread, in seconds: the cursor swells, comes down, and is itself again; and how it swells. */
+const TREAD = { fall: 0.3, over: 0.85, most: 6, least: 3.4 };
+/** Seconds after a word is put right that a reader's next slip comes. */
+const RELAPSE = 2.4;
 /** World units from the bug the show sets down, and how far a dive elsewhere does. */
 const RUNWAY = { show: 45, reader: 16 };
 /** Seconds between treading on the bug and going home to see the word put right. */
-const ADMIRE = 1.8;
+const ADMIRE = 2.7;
 
-export type Sound = 'lift' | 'land' | 'squash' | 'type';
+export type Sound = 'lift' | 'land' | 'squash' | 'right' | 'type';
 
 const inside = ([left, top, right, bottom]: Rect, x: number, y: number) =>
   x >= left && x <= right && y >= top && y <= bottom;
@@ -27,6 +45,7 @@ export function createPlay(options: {
   readonly view: cameras.CpuView;
   readonly flight: Flight;
   readonly bug: Bug;
+  readonly spill: Spill;
   readonly layout: () => Layout;
   readonly size: { readonly width: number; readonly height: number };
   /** Misspells or corrects a word. */
@@ -35,12 +54,15 @@ export function createPlay(options: {
   readonly wake: () => void;
   readonly sound: (sound: Sound) => void;
 }) {
-  const { city, lines, view, flight, bug, layout, size, spell, wake, sound } = options;
+  const { city, lines, view, flight, bug, spill, layout, size, spell, wake } = options;
   const slips = slipsOf(city);
   let slip = 0;
   let show = 0;
-  /** Seconds since the reader last touched anything, or undefined while the show plays. */
-  let rested: number | undefined;
+  /** Seconds the reader keeps the pointer without touching it, or undefined while the show plays. */
+  let kept: number | undefined;
+  /** Seconds since the cursor began to tread on the bug, and seconds until the next slip. */
+  let treading: number | undefined;
+  let relapse: number | undefined;
   let hovering = true;
   let holding: { x: number; y: number } | undefined;
   let last = { x: 0, y: 0 };
@@ -53,9 +75,9 @@ export function createPlay(options: {
   const steer: Steer = { x: 0, y: 0, yaw: 0, pitch: 0 };
   const state = {
     /** The show's cursor, in pixels, whether it shows, and seconds since it pressed. */
-    cursor: { x: 0, y: 0, shown: 1, pressed: 9 },
+    cursor: { x: 0, y: 0, shown: 1, pressed: 9, heft: 1 },
     /** The point of the map under the pointer, in world units, and how far roofs swell to it. */
-    swell: { x: AVENUE.x, z: 0, by: 0.9 },
+    swell: { x: AVENUE.x, z: 0, by: 0 },
     grab: { x: AVENUE.x, z: 0 },
     quake: { x: 0, z: 0, since: 99 },
     scroll: 0,
@@ -66,6 +88,12 @@ export function createPlay(options: {
     squiggle: 1,
     /** Whether the slip's word is still wrong. */
     wrong: true,
+    /** Bugs squashed. */
+    score: 0,
+  };
+  /** The show is silent: it goes on for as long as the page is open. */
+  const sound = (name: Sound) => {
+    if (kept !== undefined) options.sound(name);
   };
 
   const showing = () => {
@@ -97,20 +125,38 @@ export function createPlay(options: {
     flight.goal = 0;
     goingHome = undefined;
   };
+  /** Slips again: the show on the same word, so that it ends where it began. */
   const err = () => {
-    slip = (slip + 1) % slips.length;
+    if (kept !== undefined) slip = (slip + 1) % slips.length;
     spell(current().building, current().wrong);
     state.wrong = true;
     state.squiggle = 0;
     bug.hatch();
     sound('type');
   };
+  const correct = () => {
+    const { building, right } = current();
+    spell(building, right);
+    state.wrong = false;
+    relapse = RELAPSE;
+  };
   const tread = () => {
-    if (!bug.alive) return;
+    if (bug.alive) treading ??= 0;
+  };
+  const squash = () => {
+    const { x, z } = bug.at;
     bug.squash();
-    state.quake = { x: bug.at.x, z: bug.at.z, since: 0 };
+    flight.jolt();
+    spill.throw(current().wrong, current().right, [x, 1, z]);
+    state.quake = { x, z, since: 0 };
+    state.score++;
     goingHome = ADMIRE;
     sound('squash');
+  };
+  const bugAt = (up: number) => {
+    const at = [0, 0, 0];
+    view.projectAt([bug.at.x, up, bug.at.z], at);
+    return { x: at[0]! * size.width, y: at[1]! * size.height };
   };
 
   spell(current().building, current().wrong);
@@ -122,22 +168,24 @@ export function createPlay(options: {
   const ray = { origin: [0, 0, 0], direction: [0, 0, 0] };
   /** What a tap in the city lands on: the bug, a building, or the page. */
   const tapped = (x: number, y: number) => {
-    view.rayAt(x * size.width, y * size.height, ray);
+    view.rayAt(x, y, ray);
     const [ox, oy, oz] = ray.origin as [number, number, number];
     const [dx, dy, dz] = ray.direction as [number, number, number];
+    let bugFar = Infinity;
     if (bug.alive) {
       const [cx, cy, cz] = [bug.at.x - ox, bug.height + 1 - oy, bug.at.z - oz];
       const along = cx * dx + cy * dy + cz * dz;
       const miss = Math.sqrt(Math.max(0, cx * cx + cy * cy + cz * cz - along * along));
-      if (along > 0 && miss < 5.5 * bug.at.size) return 'bug';
+      if (along > 0 && miss < 5.5 * bug.at.size) bugFar = along - 4 * bug.at.size;
     }
     let nearest = Infinity;
     let hit: Building | undefined;
     for (const building of city) {
       const west = building.column + building.aside;
+      const height = building.height * standing(flight.whole);
       const spans = [
         [west - ox, west + building.text.length - ox, dx],
-        [-oy, building.height - oy, dy],
+        [-oy, height - oy, dy],
         [building.row * LINE - oz, (building.row + 1) * LINE - oz, dz],
       ] as const;
       let [enter, leave] = [0, nearest];
@@ -151,18 +199,18 @@ export function createPlay(options: {
         hit = building;
       }
     }
-    return hit;
+    return bugFar < nearest ? 'bug' : hit;
   };
 
-  /** The reader has the pointer. */
-  const take = (x: number, y: number) => {
-    rested = 0;
+  /** The reader has the pointer, for at least so many seconds. */
+  const take = (x: number, y: number, seconds: number) => {
+    kept = Math.max(kept ?? 0, seconds);
     last = { x: x * size.width, y: y * size.height };
   };
 
   const pointing: Pointing = {
     move(x, y) {
-      take(x, y);
+      take(x, y, REST.move);
       hovering = true;
       steer.x = x * 2 - 1;
       steer.y = 1 - y * 2;
@@ -173,14 +221,15 @@ export function createPlay(options: {
       steer.y = 0;
     },
     press(x, y) {
-      take(x, y);
+      take(x, y, REST.press);
       wake();
       const { code, map, line, advance } = layout();
       if (flight.dive > 0.5) {
+        // The word is put right first
+        if (goingHome !== undefined) return;
         const hit = tapped(x, y);
         if (hit === 'bug') tread();
         else if (hit) land(hit.row, hit.column);
-        else land(state.caret.row, state.caret.column);
         return;
       }
       if (inside(map, last.x, last.y)) {
@@ -193,19 +242,18 @@ export function createPlay(options: {
           row: Math.min(lines - 1, Math.max(0, row)),
           column: Math.max(0, column),
         };
-        const { building, right } = current();
-        const near = column >= current().column - 1 && column <= current().column + right.length;
+        const { right, column: from } = current();
+        const near = column >= from - 1 && column <= from + right.length;
         if (row === current().row && near && bug.alive) {
           bug.squash();
-          spell(building, right);
-          state.wrong = false;
+          correct();
           sound('type');
         }
       }
     },
     drag(x, y, start) {
       const before = last;
-      take(x, y);
+      take(x, y, REST.press);
       hovering = true;
       const { map, line } = layout();
       if (start) {
@@ -236,7 +284,7 @@ export function createPlay(options: {
       holding = undefined;
     },
     zoom(by) {
-      rested = 0;
+      kept = REST.press;
       if (flight.dive > 0.5) {
         if (by > 1.01) land(state.caret.row, state.caret.column);
       } else if (inside(layout().map, last.x, last.y) && by < 1) {
@@ -266,7 +314,6 @@ export function createPlay(options: {
       dive(AVENUE.x, z, z + RUNWAY.show);
     }
     if (passes(SHOW.tread) && bug.alive) {
-      state.cursor.pressed = 0;
       tread();
     }
     if (passes(SHOW.home) && flight.goal === 1) land(current().row, current().column);
@@ -278,7 +325,7 @@ export function createPlay(options: {
 
     // Where the cursor is bound: the map, the middle of the view, the bug, and back to the map
     let to = rest;
-    let pace = 4;
+    let pace = 5;
     if (show > SHOW.grab && show < SHOW.aim) {
       const lifted = ramp(SHOW.grab, 2.6, show);
       to = {
@@ -287,11 +334,9 @@ export function createPlay(options: {
       };
       pace = 6;
     } else if (show >= SHOW.aim && show < SHOW.home) {
-      const at = [0, 0, 0];
-      view.projectAt([bug.at.x, bug.height + 1.5, bug.at.z], at);
-      to = { x: at[0]! * width, y: at[1]! * height };
-      pace = 3.6;
-    } else if (show >= SHOW.home && show < 14.2) {
+      to = bugAt(bug.height + 1.5);
+      pace = 5;
+    } else if (show >= SHOW.home && show < SHOW.back) {
       to = { x: width * 0.52, y: height * 0.66 };
       pace = 2;
     }
@@ -299,8 +344,8 @@ export function createPlay(options: {
     state.cursor.x += (to.x - state.cursor.x) * near;
     state.cursor.y += (to.y - state.cursor.y) * near;
     steer.x = Math.sin(show * 0.8) * 0.35;
-    steer.y = 0.05 + 0.22 * ramp(4.6, 3, show);
-    return show < SHOW.grab + 1.5 || show > 14.8 ? rest : undefined;
+    steer.y = 0.05 + 0.14 * ramp(4.6, 3, show);
+    return show > SHOW.slip ? rest : undefined;
   };
 
   const start = () => {
@@ -319,21 +364,26 @@ export function createPlay(options: {
     get holding() {
       return holding !== undefined;
     },
-    get homing() {
-      return scrollTo;
-    },
 
     update(dt: number) {
       let over: { readonly x: number; readonly y: number } | undefined;
-      if (rested === undefined) {
+      if (kept === undefined) {
         over = perform(dt);
       } else {
-        rested += dt;
+        kept -= dt;
         if (hovering && flight.dive < 0.5) over = last;
-        if (rested > REST.after && !holding) {
-          rested = undefined;
-          show = flight.goal === 1 ? REST.city : REST.page;
-          if (!bug.alive && flight.goal === 0) err();
+        if (kept < 0 && !holding) {
+          kept = undefined;
+          relapse = undefined;
+          if (flight.goal === 0) {
+            show = REST.page;
+            if (!bug.alive) err();
+          } else if (bug.alive && flight.north && flight.pilot.z > bug.at.z + 8) {
+            show = SHOW.aim - 1.5;
+          } else {
+            show = SHOW.home;
+            land(current().row, current().column);
+          }
           state.cursor.x = last.x;
           state.cursor.y = last.y;
           state.grab = { x: AVENUE.x, z: current().row * LINE };
@@ -341,7 +391,38 @@ export function createPlay(options: {
       }
       const { cursor, swell, quake } = state;
       cursor.pressed += dt;
-      cursor.shown += ((rested === undefined ? 1 : 0) - cursor.shown) * clock.ease(dt, 8);
+      const performing =
+        kept === undefined && (show < SHOW.hide || (show > SHOW.aim && show < SHOW.tread + 1));
+      const shows =
+        performing || treading !== undefined || (kept === undefined && show > SHOW.home);
+      cursor.shown += ((shows ? 1 : 0) - cursor.shown) * clock.ease(dt, 8);
+      if (treading !== undefined) {
+        // Up towards the eye and down on the bug, and only then is it squashed
+        const before = treading;
+        treading += dt;
+        if (before < TREAD.fall && treading >= TREAD.fall) squash();
+        const up = Math.sin(Math.min(1, treading / TREAD.fall) ** 0.6 * Math.PI);
+        const landed = Math.max(0, treading - TREAD.fall);
+        const rest = treading < TREAD.fall ? treading / TREAD.fall : Math.exp(-landed * 4);
+        cursor.heft = 1 + (TREAD.least - 1) * rest + (TREAD.most - TREAD.least) * up;
+        const at = bugAt(treading < TREAD.fall ? bug.height + 1 : 0.6);
+        cursor.x = at.x;
+        cursor.y = at.y - up * size.height * 0.12;
+        if (treading > TREAD.over) {
+          treading = undefined;
+          cursor.heft = 1;
+        }
+      }
+      if (!bug.alive && state.wrong) {
+        if (bug.squashed > SPILL.right && bug.squashed - dt <= SPILL.right) sound('right');
+      }
+      if (relapse !== undefined && kept !== undefined && flight.dive < 0.05) {
+        relapse -= dt;
+        if (relapse < 0) {
+          relapse = undefined;
+          err();
+        }
+      }
 
       const on = over !== undefined && inside(layout().map, over.x, over.y);
       if (on) {
@@ -365,10 +446,7 @@ export function createPlay(options: {
         state.landed = 1;
         sound('land');
         // The word is put right where it can be seen, once the page is back
-        if (!bug.alive && state.wrong) {
-          spell(current().building, current().right);
-          state.wrong = false;
-        }
+        if (!bug.alive && state.wrong) correct();
       }
       state.landed -= state.landed * clock.ease(dt, 1.1);
       const drawn = bug.alive || state.wrong ? 1 : 0;

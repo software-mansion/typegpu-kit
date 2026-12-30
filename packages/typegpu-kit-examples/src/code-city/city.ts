@@ -46,11 +46,12 @@ function heightOf(token: Token): number {
   return Math.max(0.25, storeys * stature * STOREY);
 }
 
+const middle = ({ column, text }: Token) => {
+  return column + text.length / 2;
+};
+
 /** Moves a line's west and east sides off the avenue. */
 function partingOf(tokens: readonly Token[]) {
-  const middle = ({ column, text }: Token) => {
-    return column + text.length / 2;
-  };
   let [west, east] = [AVENUE.half, AVENUE.half];
   for (const token of tokens) {
     const end = token.column + token.text.length;

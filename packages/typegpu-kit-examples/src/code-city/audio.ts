@@ -95,6 +95,10 @@ export function createSounds(on: () => boolean) {
       for (const [i, pitch] of [587.3, 880].entries())
         note('sine', [pitch, pitch], { at: 0.05 + i * 0.1, length: 0.9, level: 0.12 });
     },
+    right() {
+      for (const [i, pitch] of [440, 587.3, 880].entries())
+        note('triangle', [pitch, pitch], { at: i * 0.07, length: 0.5, level: 0.1 });
+    },
     type() {
       for (let i = 0; i < 4; i++) key(i * 0.09);
     },
@@ -108,7 +112,7 @@ export function createSounds(on: () => boolean) {
       if (context?.state === 'suspended') void context.resume();
     },
     play(name: Sound) {
-      if (on() && context?.state === 'running') sounds[name]();
+      if (on() && context && context.state !== 'closed') sounds[name]();
     },
     destroy() {
       void context?.close();

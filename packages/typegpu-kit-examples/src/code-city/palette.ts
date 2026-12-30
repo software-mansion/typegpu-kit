@@ -3,8 +3,9 @@
 import { hexToRgb, srgbToLinear } from '@typegpu/color';
 import { d } from 'typegpu';
 
-/** Inks after the lexer's eight kinds of token, for the editor's own words. */
-export const INK = { dim: 8, plain: 9, alarm: 10, sun: 11 };
+/** Inks after the lexer's eight kinds of token, for the editor's own words, and the one of theirs
+ * that says all is well. */
+export const INK = { right: 4, dim: 8, plain: 9, alarm: 10, sun: 11 };
 const INKS = 12;
 
 /** Linear colours. */
