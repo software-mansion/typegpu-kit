@@ -62,7 +62,8 @@ const engine = (q: d.v3f) => {
   const across = std.length(q.yz);
   const along = (q.x - NACELLE.lip) / (NACELLE.end - NACELLE.lip);
   // Fullest a third of the way back, with a rounded lip
-  const body = NACELLE.radius * (1 - 0.32 * std.pow(std.abs(along - 0.3), 2) - 0.05 * std.exp(-along * 22));
+  const body =
+    NACELLE.radius * (1 - 0.32 * std.pow(std.abs(along - 0.3), 2) - 0.05 * std.exp(-along * 22));
   const ring = std.length(d.vec2f(q.x - NACELLE.lip - 0.06, across - body + 0.06)) - 0.06;
   const shell = std.max(std.max(across - body, NACELLE.lip + 0.06 - q.x), q.x - NACELLE.end);
   const mouth = std.max(across - body + 0.09 + (q.x - NACELLE.lip) * 0.05, q.x - NACELLE.fan);
@@ -83,9 +84,16 @@ const wing = (p: d.v3f, middleAt5: number) => {
   const across = (p.x - middle) / chord;
   const camber = std.sqrt(std.max(1 - across * across, 0)) * (0.15 - 0.09 * run);
   const slab = std.length(
-    std.max(d.vec3f(std.abs(p.x - middle) - chord, std.abs(p.y - top) - camber, out - 16.4), d.vec3f()),
+    std.max(
+      d.vec3f(std.abs(p.x - middle) - chord, std.abs(p.y - top) - camber, out - 16.4),
+      d.vec3f(),
+    ),
   );
-  const tip = d.vec3f(p.x - middle - (p.y - top) * 0.45, p.y - top - 0.8, out - 16.4 - (p.y - top) * 0.16);
+  const tip = d.vec3f(
+    p.x - middle - (p.y - top) * 0.45,
+    p.y - top - 0.8,
+    out - 16.4 - (p.y - top) * 0.16,
+  );
   const fin = std.length(std.max(std.abs(tip) - d.vec3f(0.42, 0.8, 0.03), d.vec3f()));
   return (std.min(slab, fin) - 0.012) * 0.8;
 };
@@ -105,16 +113,30 @@ export function createFittings(root: TgpuRoot) {
     const c = std.cos(lean);
     const s = std.sin(lean);
     const h = d.vec3f(q.x * c - q.z * s, q.y - 0.5, q.x * s + q.z * c);
-    const tuft = std.sin(q.x * 41 + q.y * 9) * std.sin(q.y * 37 + q.z * 11) * std.sin(q.z * 43) * 0.012;
+    const tuft =
+      std.sin(q.x * 41 + q.y * 9) * std.sin(q.y * 37 + q.z * 11) * std.sin(q.z * 43) * 0.012;
     let body = std.length(q * d.vec3f(1, 0.82, 1) - d.vec3f(0, 0.09, 0)) - 0.3;
     body = opSmoothUnion(body, std.length(h * d.vec3f(0.94, 1.08, 1)) - 0.29, 0.1);
     const side = d.vec3f(std.abs(h.x), h.y, h.z);
-    const ear = sdCapsule(side, d.vec3f(0.2, 0.18, 0), d.vec3f(0.36, 0.46, -0.03), 0.055 - side.y * 0.06);
+    const ear = sdCapsule(
+      side,
+      d.vec3f(0.2, 0.18, 0),
+      d.vec3f(0.36, 0.46, -0.03),
+      0.055 - side.y * 0.06,
+    );
     body = opSmoothUnion(body, ear, 0.07);
     const legs = d.vec3f(std.abs(q.x), q.y, q.z);
-    body = opSmoothUnion(body, sdCapsule(legs, d.vec3f(0.14, -0.1, 0.18), d.vec3f(0.17, -0.34, 0.34), 0.075), 0.06);
+    body = opSmoothUnion(
+      body,
+      sdCapsule(legs, d.vec3f(0.14, -0.1, 0.18), d.vec3f(0.17, -0.34, 0.34), 0.075),
+      0.06,
+    );
     // One arm rests, the other waves
-    body = opSmoothUnion(body, sdCapsule(q, d.vec3f(0.24, 0.16, 0.08), d.vec3f(0.36, -0.12, 0.2), 0.058), 0.05);
+    body = opSmoothUnion(
+      body,
+      sdCapsule(q, d.vec3f(0.24, 0.16, 0.08), d.vec3f(0.36, -0.12, 0.2), 0.058),
+      0.05,
+    );
     const hand = std.mix(
       d.vec3f(-0.36, -0.12, 0.2),
       d.vec3f(-0.52 - g.swing * 0.12, 0.62, 0.12),
@@ -123,7 +145,8 @@ export function createFittings(root: TgpuRoot) {
     body = opSmoothUnion(body, sdCapsule(q, d.vec3f(-0.24, 0.16, 0.08), hand, 0.058), 0.05);
     let hit = Hit({ away: body + tuft, what: FUR });
     hit = nearer(hit, sdSphere(side - d.vec3f(0.115, 0.035, 0.235), 0.098), EYE);
-    const smile = std.length(d.vec2f(std.length(h.xy - d.vec2f(0, -0.02)) - 0.13, h.z - 0.262)) - 0.011;
+    const smile =
+      std.length(d.vec2f(std.length(h.xy - d.vec2f(0, -0.02)) - 0.13, h.z - 0.262)) - 0.011;
     hit = nearer(hit, std.max(smile, h.y + 0.1), PALE);
     return Hit({ away: hit.away * g.size * 0.8, what: hit.what });
   };
@@ -195,7 +218,9 @@ export function createFittings(root: TgpuRoot) {
         base = std.mix(base, d.vec3f(0.75, 0.13, 0.07), band);
         const seam = std.min(std.abs(q.x - 0.12), std.abs(q.x - 1.1));
         base *= 0.55 + 0.45 * std.smoothstep(0.004, 0.011, seam);
-        const rivet = std.length(d.vec2f(std.abs(q.x - 0.12) - 0.035, (std.fract(std.atan2(q.y, q.z) * 14) - 0.5) * 0.08));
+        const rivet = std.length(
+          d.vec2f(std.abs(q.x - 0.12) - 0.035, (std.fract(std.atan2(q.y, q.z) * 14) - 0.5) * 0.08),
+        );
         base *= 0.7 + 0.3 * std.smoothstep(0.005, 0.009, rivet);
         shine = 0.5 + lip * 0.9;
       }
@@ -207,13 +232,17 @@ export function createFittings(root: TgpuRoot) {
         base = d.vec3f(0.05 + 0.2 * blade * blade) * std.smoothstep(0.75, 0.3, r);
         // The white swirl painted on a spinner
         const swirl = std.fract(turn / (2 * Math.PI) + r * 4);
-        const paint = std.smoothstep(0.16, 0.14, r) * std.smoothstep(0.2, 0.16, std.abs(swirl - 0.5));
+        const paint =
+          std.smoothstep(0.16, 0.14, r) * std.smoothstep(0.2, 0.16, std.abs(swirl - 0.5));
         base = std.mix(base, d.vec3f(0.9), paint);
         shine = 0.12;
       }
       if (what === METAL && kind === DUSK) {
         const middle = guest.$.wing - (p.z + 5) * 0.3;
-        const line = std.min(std.abs(p.x - middle - 0.75), std.abs(std.fract(-p.z * 0.42) - 0.5) * 2);
+        const line = std.min(
+          std.abs(p.x - middle - 0.75),
+          std.abs(std.fract(-p.z * 0.42) - 0.5) * 2,
+        );
         base *= 0.72 + 0.28 * std.smoothstep(0.004, 0.02, line);
       }
       if (what === FUR) {
@@ -234,7 +263,11 @@ export function createFittings(root: TgpuRoot) {
         const lid = std.smoothstep(-0.03, 0.03, n.y - 1.05 + g.blink * 2.1);
         const lamp = d.vec3f(1.5, 0.98, 0.22);
         glow = std.mix(lamp * (0.75 + 0.5 * on), d.vec3f(0.01), pupil);
-        const gleam = std.smoothstep(0.93, 0.96, std.dot(n, std.normalize(d.vec3f(-0.35, 0.5, 0.8))));
+        const gleam = std.smoothstep(
+          0.93,
+          0.96,
+          std.dot(n, std.normalize(d.vec3f(-0.35, 0.5, 0.8))),
+        );
         glow = std.mix(glow, d.vec3f(2), gleam);
         color = std.mix(glow, d.vec3f(0.05, 0.025, 0.07) + sky * 0.05, lid);
       }

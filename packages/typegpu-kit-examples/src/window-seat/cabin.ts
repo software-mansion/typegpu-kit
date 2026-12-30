@@ -47,6 +47,8 @@ export const Cabin = d.struct({
   last: d.i32,
   /** Where the sign's text is centred along the strip. */
   signX: d.f32,
+  /** The text's size beside the strip's. */
+  signScale: d.f32,
   /** The cabin's own lamps. */
   lamps: d.f32,
   time: d.f32,
@@ -100,7 +102,12 @@ export interface Signs {
 export type Room = ReturnType<typeof createRoom>;
 
 /** The room's shape, surfaces and light. */
-export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (p: d.v3f) => d.v4f) {
+export function createRoom(
+  root: TgpuRoot,
+  meter: Meter,
+  signs: Signs,
+  sample: (p: d.v3f) => d.v4f,
+) {
   const cabin = root.createUniform(Cabin);
   const { views, lights } = meter;
 
@@ -132,7 +139,11 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
       d.vec3f(0.05, 0.1, 0.16),
       0.046,
     );
-    const base = sdRoundedBox3d(p - d.vec3f(p.x - x - 0.24, -1.2, 0.4), d.vec3f(0.24, 0.1, 0.22), 0.05);
+    const base = sdRoundedBox3d(
+      p - d.vec3f(p.x - x - 0.24, -1.2, 0.4),
+      d.vec3f(0.24, 0.1, 0.22),
+      0.05,
+    );
     return std.min(opSmoothUnion(back, head, 0.035), base) * 0.94;
   };
 
@@ -176,7 +187,8 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
       0.012,
     );
     hit = nearer(hit, strip, TICKER);
-    const gap = 0.006 * std.smoothstep(0.006, 0.002, std.abs(p.x - PITCH * 2 * std.round(p.x / (PITCH * 2))));
+    const gap =
+      0.006 * std.smoothstep(0.006, 0.002, std.abs(p.x - PITCH * 2 * std.round(p.x / (PITCH * 2))));
     const bin = sdRoundedBox2d(d.vec2f(p.y - 0.99, p.z - 0.2), d.vec2f(0.3, 0.32), 0.09) + gap;
     hit = nearer(hit, bin, BIN);
     return nearer(hit, seats(p), SEAT);
@@ -245,7 +257,10 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
         const back = landed - p;
         const reach = std.dot(back, back);
         const cosine = std.saturate(std.dot(n, back / std.sqrt(reach)) * 0.7 + 0.3);
-        light += lamp.sun * d.vec3f(1, 0.84, 0.66) * ((entering * cosine * 0.15) / (reach * reach * 0.9 + 0.28));
+        light +=
+          lamp.sun *
+          d.vec3f(1, 0.84, 0.66) *
+          ((entering * cosine * 0.15) / (reach * reach * 0.9 + 0.28));
       }
       // The glow close round an opening
       const around = p - d.vec3f(view.x, 0, 0.25);
@@ -255,7 +270,9 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
     const lamps = cabin.$.lamps;
     const cove = std.saturate(0.5 + 0.5 * n.y) * 0.3 + 0.2 + std.exp(-std.abs(p.y - 0.5) * 7) * 0.5;
     light += d.vec3f(0.3, 0.2, 0.62) * (lamps * cove);
-    light += d.vec3f(0.95, 0.42, 0.3) * (lamps * 0.13 * std.saturate(0.4 - n.y) * std.smoothstep(0.1, -0.9, p.y));
+    light +=
+      d.vec3f(0.95, 0.42, 0.3) *
+      (lamps * 0.13 * std.saturate(0.4 - n.y) * std.smoothstep(0.1, -0.9, p.y));
     return light * (0.35 + 0.65 * open);
   };
 
@@ -296,7 +313,7 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
       const glow = 0.1 + 0.55 / std.pow(std.max(1.3 - 1.1 * mu, 0.1), 1.5);
       caught += lights.$[i].sun * (chord * glow * std.exp(-std.max(z, 0) * 0.75));
     }
-    return caught * (cabin.$.haze * 0.016);
+    return caught * (cabin.$.haze * 0.012);
   };
 
   const surface = (what: number, p: d.v3f, n: d.v3f, dir: d.v3f, open: number) => {
@@ -341,10 +358,15 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
       const cover = std.smoothstep(-0.215, -0.21, p.y);
       const stitch = std.smoothstep(0.004, 0.0015, std.abs(p.y + 0.218));
       const cloth = d.vec3f(0.86, 0.79, 0.7);
-      base = std.mix(cloth, d.vec3f(0.83, 0.23, 0.15), cover * std.smoothstep(0.151, 0.146, std.abs(p.z - 0.4)));
+      base = std.mix(
+        cloth,
+        d.vec3f(0.83, 0.23, 0.15),
+        cover * std.smoothstep(0.151, 0.146, std.abs(p.z - 0.4)),
+      );
       base *= 1 - stitch * 0.5;
       const channel = std.abs(std.fract((p.z - 0.4) * 8.4) - 0.5);
-      base *= 1 - 0.3 * std.smoothstep(0.46, 0.5, channel) * (1 - cover) * std.smoothstep(0, -0.02, x);
+      base *=
+        1 - 0.3 * std.smoothstep(0.46, 0.5, channel) * (1 - cover) * std.smoothstep(0, -0.02, x);
       base *= 0.94 + grain * 0.24;
       gloss = 0.1;
     }
@@ -352,7 +374,11 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
       base = d.vec3f(0.78, 0.74, 0.7);
       const joint = std.abs(p.x - PITCH * 2 * std.round(p.x / (PITCH * 2)));
       base *= 1 - 0.7 * std.smoothstep(0.005, 0.002, joint);
-      const latch = sdRoundedBox2d(d.vec2f(std.abs(joint - PITCH), p.y - 0.755), d.vec2f(0.06, 0.013), 0.012);
+      const latch = sdRoundedBox2d(
+        d.vec2f(std.abs(joint - PITCH), p.y - 0.755),
+        d.vec2f(0.06, 0.013),
+        0.012,
+      );
       base = std.mix(base, d.vec3f(0.2, 0.16, 0.24), std.smoothstep(0.002, 0, latch));
       gloss = 0.3;
     }
@@ -360,7 +386,8 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
       base = d.vec3f(0.035, 0.028, 0.045);
       gloss = 0.5;
       if (n.z > 0.5) {
-        const uv = d.vec2f((p.x - c.signX) / SIGN_WIDTH + 0.5, 0.5 - (p.y - STRIP.y) / (STRIP.half * 2));
+        const at = d.vec2f(p.x - c.signX, STRIP.y - p.y) / c.signScale;
+        const uv = at / d.vec2f(SIGN_WIDTH, STRIP.half * 2) + 0.5;
         const fade = std.smoothstep(0, 0.03, uv.x) * std.smoothstep(1, 0.97, uv.x);
         glow = d.vec3f(1.9, 0.86, 0.2) * (signs.header(uv) * fade);
         glow += d.vec3f(0.03, 0.013, 0.004);
@@ -375,7 +402,8 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
       const card = std.mix(d.vec3f(0.07, 0.03, 0.09), d.vec3f(0.75, 0.19, 0.1), sold);
       base = d.vec3f(card);
       gloss = 0.35;
-      glow = card * 0.3 + d.vec3f(1.05, 0.96, 0.84) * (ink.x * 0.95) + d.vec3f(1.25, 0.72, 0.24) * ink.y;
+      glow =
+        card * 0.3 + d.vec3f(1.05, 0.96, 0.84) * (ink.x * 0.95) + d.vec3f(1.25, 0.72, 0.24) * ink.y;
     }
 
     const light = lightAt(p, n, open);
@@ -385,7 +413,8 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
     const rim = std.pow(1 - std.saturate(std.dot(n, dir * -1)), 5);
     color += light * (gloss * (0.05 + 0.4 * rim));
     if (what === LIP || what === TAG || what === BIN) {
-      color += d.vec3f(0.3, 0.2, 0.55) * (gloss * 0.35 * c.lamps * std.smoothstep(0.35, 0.9, mirrored.y));
+      color +=
+        d.vec3f(0.3, 0.2, 0.55) * (gloss * 0.35 * c.lamps * std.smoothstep(0.35, 0.9, mirrored.y));
     }
     return color + glow;
   };
@@ -416,7 +445,8 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
     shade: (what: number, p: d.v3f, dir: d.v3f) => {
       'use gpu';
       const n = normalAt(p);
-      const open = std.saturate(field(p + n * 0.05).away / 0.05) * 0.5 +
+      const open =
+        std.saturate(field(p + n * 0.05).away / 0.05) * 0.5 +
         std.saturate(field(p + n * 0.16).away / 0.16) * 0.5;
       return surface(what, p, n, dir, open);
     },

@@ -32,6 +32,8 @@ const LDR = 'rgba8unorm';
 const FOV = 0.56;
 /** Size of the clouds' own picture beside the screen's. */
 const CLOUD_SCALE = 0.7;
+/** Metres of wall a letter of the sign needs, with some room at the ends. */
+const LETTER = 0.053;
 /** Kilometres a second past the clouds, faster than life so they move. */
 const SPEED = 0.9;
 /** Where the guest sits each time the shade opens: out on the wing, near, and at the glass. */
@@ -155,7 +157,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       strike = 0;
       nextStrike = 1.3 + ((flown * 7.13) % 1) * 2.2;
     }
-    const beat = (at: number, size: number) => size * Math.exp(-Math.max(strike - at, 0) * 13) * (strike >= at ? 1 : 0);
+    const beat = (at: number, size: number) =>
+      size * Math.exp(-Math.max(strike - at, 0) * 13) * (strike >= at ? 1 : 0);
     return Math.min(beat(0, 1) + beat(0.13, 0.7) + beat(0.31, 0.9), 1.2);
   };
 
@@ -184,7 +187,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           x: flight.windowX(i),
           haze: offer.haze,
           glow: offer.glow,
-          pad: 0,
+          gain: offer.gain,
           deck: offer.deck,
           travel: [flown + i * 31, i * 17] as const,
           pad2: [0, 0] as const,
@@ -248,6 +251,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         slides: flight.parted.slides,
         last: flight.parted.last,
         signX: flight.shot.x,
+        signScale: Math.min(
+          1,
+          (flight.shot.height * surface.width) / surface.height / (flight.words.length * LETTER),
+        ),
         lamps: values.lamps,
         time: t,
         frost: values.frost,
@@ -270,7 +277,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
       // The eye opens in the dark and closes a moment after the gold comes in
       let bright = 0.16;
-      for (let i = 0; i < WINDOWS; i++) bright += shades.openness(i) * OFFERS[i]!.key * (i === DAWN ? 0.7 : 0.35);
+      for (let i = 0; i < WINDOWS; i++)
+        bright += shades.openness(i) * OFFERS[i]!.key * (i === DAWN ? 0.7 : 0.35);
       used += (bright - used) * (1 - Math.exp(-dt * (bright > used ? 1.7 : 1.1)));
       final.settings.patch({ exposure: 1.1 / Math.pow(used / 0.16, 0.42) });
 
@@ -281,7 +289,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         baked = true;
       }
       if (sunsMoved) {
-        air.airs.write(OFFERS.map((o) => ({ sun: sunOf(o.height + values.sun * 9, 0)[1], haze: o.haze })));
+        air.airs.write(
+          OFFERS.map((o) => ({ sun: sunOf(o.height + values.sun * 9, 0)[1], haze: o.haze })),
+        );
         air.record(compute);
         sunsMoved = false;
       }

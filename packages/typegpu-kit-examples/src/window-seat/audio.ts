@@ -21,7 +21,11 @@ export function createSounds() {
   const open = () => {
     if (context || typeof AudioContext === 'undefined') return;
     context = new AudioContext();
-    const limiter = new DynamicsCompressorNode(context, { threshold: -14, ratio: 12, release: 0.2 });
+    const limiter = new DynamicsCompressorNode(context, {
+      threshold: -14,
+      ratio: 12,
+      release: 0.2,
+    });
     master = new GainNode(context, { gain: 0 });
     master.connect(limiter).connect(context.destination);
     master.gain.setTargetAtTime(on ? LOUD : 0, context.currentTime, 0.4);
@@ -40,7 +44,11 @@ export function createSounds() {
     air.connect(wall).connect(rush).connect(master);
     air.start();
 
-    const scrape = new AudioBufferSourceNode(context, { buffer: noise, loop: true, playbackRate: 2.4 });
+    const scrape = new AudioBufferSourceNode(context, {
+      buffer: noise,
+      loop: true,
+      playbackRate: 2.4,
+    });
     const plastic = new BiquadFilterNode(context, { type: 'bandpass', frequency: 1500, Q: 0.8 });
     rail = new GainNode(context, { gain: 0 });
     scrape.connect(plastic).connect(rail).connect(master);
@@ -48,7 +56,13 @@ export function createSounds() {
   };
 
   /** A struck, dying tone. */
-  const strike = (frequency: number, at: number, loud: number, length: number, type: OscillatorType) => {
+  const strike = (
+    frequency: number,
+    at: number,
+    loud: number,
+    length: number,
+    type: OscillatorType,
+  ) => {
     if (!context || !master) return;
     const tone = new OscillatorNode(context, { frequency, type });
     const gain = new GainNode(context, { gain: 0 });
@@ -72,7 +86,11 @@ export function createSounds() {
       const now = context.currentTime;
       const loud = Math.min(force / 3, 1) * 0.5;
       const snap = new AudioBufferSourceNode(context, { buffer: noise, playbackRate: 5 });
-      const band = new BiquadFilterNode(context, { type: 'bandpass', frequency: opened ? 2300 : 1500, Q: 1.4 });
+      const band = new BiquadFilterNode(context, {
+        type: 'bandpass',
+        frequency: opened ? 2300 : 1500,
+        Q: 1.4,
+      });
       const gain = new GainNode(context, { gain: loud * 2.4 });
       gain.gain.exponentialRampToValueAtTime(1e-3, now + 0.045);
       snap.connect(band).connect(gain).connect(master);

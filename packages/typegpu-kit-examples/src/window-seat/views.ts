@@ -23,6 +23,8 @@ export interface Offer {
   readonly haze: number;
   /** Brightness its sky is exposed to: a camera's meter, set a window at a time. */
   readonly key: number;
+  /** Share of its sun let into the cabin, so that no window drowns its neighbours. */
+  readonly gain: number;
   /** Sky light the sun has no part in, such as airglow. */
   readonly glow: readonly [number, number, number];
   /** The cloud deck: its base and top in kilometres, its cover and the width of its billows. */
@@ -30,12 +32,72 @@ export interface Offer {
 }
 
 export const OFFERS: readonly Offer[] = [
-  { seat: '11A', price: 9, height: 42, azimuth: -38, haze: 1, key: 0.3, glow: [0, 0, 0], deck: [1, 3.4, 0.36, 10] },
-  { seat: '12A', price: 89, height: -1.4, azimuth: 5.5, haze: 1.6, key: 0.17, glow: [0, 0, 0], deck: [6.2, 9.7, 0.62, 13] },
-  { seat: '14A', price: 140, height: -40, azimuth: 20, haze: 1, key: 0.05, glow: [0.0012, 0.0032, 0.0026], deck: [1, 2, 0, 10] },
-  { seat: '15A', price: 60, height: 9, azimuth: -64, haze: 3, key: 0.12, glow: [0, 0, 0], deck: [3, 7.4, 0.6, 15] },
-  { seat: '16A', price: 1440, height: -2.2, azimuth: 27, haze: 2, key: 0.15, glow: [0, 0, 0], deck: [7, 7.9, 0.2, 18] },
-  { seat: '17A', price: 1, height: -6.2, azimuth: 176, haze: 1.2, key: 0.26, glow: [0, 0, 0], deck: [2, 4.2, 0.5, 14] },
+  {
+    seat: '11A',
+    price: 9,
+    height: 42,
+    azimuth: -38,
+    haze: 1,
+    key: 0.3,
+    gain: 0.7,
+    glow: [0, 0, 0],
+    deck: [1, 3.4, 0.36, 10],
+  },
+  {
+    seat: '12A',
+    price: 89,
+    height: -1.4,
+    azimuth: 5.5,
+    haze: 1.6,
+    key: 0.17,
+    gain: 0.85,
+    glow: [0, 0, 0],
+    deck: [6.2, 9.7, 0.62, 13],
+  },
+  {
+    seat: '14A',
+    price: 140,
+    height: -40,
+    azimuth: 20,
+    haze: 1,
+    key: 0.05,
+    gain: 1,
+    glow: [0.0012, 0.0032, 0.0026],
+    deck: [1, 2, 0, 10],
+  },
+  {
+    seat: '15A',
+    price: 60,
+    height: 9,
+    azimuth: -64,
+    haze: 3,
+    key: 0.12,
+    gain: 0.6,
+    glow: [0, 0, 0],
+    deck: [3, 7.4, 0.6, 15],
+  },
+  {
+    seat: '16A',
+    price: 1440,
+    height: -2.2,
+    azimuth: 27,
+    haze: 2,
+    key: 0.15,
+    gain: 0.32,
+    glow: [0, 0, 0],
+    deck: [7, 7.9, 0.2, 18],
+  },
+  {
+    seat: '17A',
+    price: 1,
+    height: -6.2,
+    azimuth: 176,
+    haze: 1.2,
+    key: 0.26,
+    gain: 1,
+    glow: [0, 0, 0],
+    deck: [2, 4.2, 0.5, 14],
+  },
 ];
 
 /** A window as shaders read it. Cabin axes: x to the tail, y up, z into the cabin. */
@@ -56,7 +118,8 @@ export const View = d.struct({
   sunIn: d.vec3f,
   haze: d.f32,
   glow: d.vec3f,
-  pad: d.f32,
+  /** Share of the sun's strength it lets into the cabin. */
+  gain: d.f32,
   deck: d.vec4f,
   /** Kilometres flown. */
   travel: d.vec2f,
@@ -114,7 +177,7 @@ export function createMeter(root: TgpuRoot, air: Atmosphere) {
     const top = air.skyAt(d.i32(gid.x), std.normalize(d.vec3f(0.1, 1, -0.2)), view.sun);
     const sun = air.sunlight(d.f32(6360 + CRUISE), view.sun.y);
     lights.$[gid.x] = Light({
-      sun: sun * exposure,
+      sun: sun * (exposure * view.gain),
       exposure,
       sky: mean * exposure,
       top: (top + view.glow) * exposure,

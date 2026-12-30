@@ -64,7 +64,8 @@ export function createShades(clicked: (index: number, open: boolean, force: numb
           if (past <= 0) continue;
           // It meets the stop: a click, and a bounce that dies away
           shade.edge = shade.goal;
-          if (Math.abs(shade.speed) > 0.25) clicked(index, shade.goal === OPEN, Math.abs(shade.speed));
+          if (Math.abs(shade.speed) > 0.25)
+            clicked(index, shade.goal === OPEN, Math.abs(shade.speed));
           shade.speed *= -0.22;
           if (Math.abs(shade.speed) < 0.12) shade.speed = 0;
         }

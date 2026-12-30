@@ -64,7 +64,13 @@ export function createPicture(root: TgpuRoot, options: PictureOptions) {
   });
 
   /** The sea under the haze, with the sun's path on it, or a country's lamps at night. */
-  const ground = (index: number, view: d.Infer<typeof View>, light: d.Infer<typeof Light>, dir: d.v3f, t: number) => {
+  const ground = (
+    index: number,
+    view: d.Infer<typeof View>,
+    light: d.Infer<typeof Light>,
+    dir: d.v3f,
+    t: number,
+  ) => {
     'use gpu';
     const at = d.vec3f(0, EYE, 0) + dir * t;
     const up = std.normalize(at);
@@ -86,7 +92,8 @@ export function createPicture(root: TgpuRoot, options: PictureOptions) {
       const dot = std.smoothstep(0.17, 0.02, std.length(off));
       const road = std.abs(weather.sample(d.vec3f(flat.x, 31, flat.y) / 160).z - 0.5);
       const lined = std.smoothstep(0.03, 0, road) * 0.5;
-      const lamps = dot * std.step(1 - towns * towns * 0.6 - lined * 0.9 - 0.006, spots) * (0.5 + spots) * 3.4;
+      const lamps =
+        dot * std.step(1 - towns * towns * 0.6 - lined * 0.9 - 0.006, spots) * (0.5 + spots) * 3.4;
       const warm = std.mix(d.vec3f(1, 0.5, 0.16), d.vec3f(1, 0.82, 0.55), spots);
       return warm * (lamps * far * 0.8);
     }
@@ -135,7 +142,10 @@ export function createPicture(root: TgpuRoot, options: PictureOptions) {
     }
     // Forward haze round the sun, wider than the tables resolve
     const near = std.saturate(std.dot(dir, view.sun));
-    color += light.sun * (0.05 * std.pow(near, 180) + 0.012 * std.pow(near, 24)) * std.smoothstep(-0.09, -0.04, dir.y);
+    color +=
+      light.sun *
+      (0.05 * std.pow(near, 180) + 0.012 * std.pow(near, 24)) *
+      std.smoothstep(-0.09, -0.04, dir.y);
     const cloud = clouds(uv);
     color = color * cloud.w + cloud.xyz;
     if (index === STORM) color += d.vec3f(0.4, 0.46, 0.75) * (view.flash * 0.16);
@@ -169,7 +179,11 @@ export function createPicture(root: TgpuRoot, options: PictureOptions) {
       const pane = glass(q, spot, light.sun, light.sky, room.cabin.$.frost, opening(q));
       color = outside(index, uv, d.vec3f(q, PANE), ray.direction, starlight) * pane.w + pane.xyz;
       // The gap between the sheets darkens the view at its edge
-      color *= std.mix(0.35, 1, std.smoothstep(0.002, -0.022, std.max(opening(q), q.y - view.edge)));
+      color *= std.mix(
+        0.35,
+        1,
+        std.smoothstep(0.002, -0.022, std.max(opening(q), q.y - view.edge)),
+      );
     }
     color += room.shafts(ray.origin, ray.direction, hit.x);
     return d.vec4f(color, 1);

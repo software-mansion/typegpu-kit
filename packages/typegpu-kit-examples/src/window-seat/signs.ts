@@ -6,7 +6,10 @@ import { OFFERS } from './views.ts';
 
 /** The sheet the cabin's lettering is printed on, in texels: the strip's line, then six plaques. */
 const SHEET = { width: 2048, height: 512, line: 2048 * ((STRIP.half * 2) / SIGN_WIDTH) };
-const CARD = { width: SHEET.width / 3, height: (SHEET.width / 3) * (PLAQUE.half.y / PLAQUE.half.x) };
+const CARD = {
+  width: SHEET.width / 3,
+  height: (SHEET.width / 3) * (PLAQUE.half.y / PLAQUE.half.x),
+};
 const TOP = SHEET.line + 6;
 const ROWS = SHEET.height - TOP;
 /** Shrinks the cards so two rows of three fit under the line. */
@@ -37,7 +40,12 @@ export function createSigns(root: TgpuRoot, font: Font) {
   OFFERS.forEach((offer, i) => {
     const { x, y } = cornerOf(i);
     const middle = y + CARD.height * FIT * 0.5;
-    cards.write(i * 2, offer.seat, { em: 132 * FIT, align: 'left', baseline: 'middle', tracking: -0.02 });
+    cards.write(i * 2, offer.seat, {
+      em: 132 * FIT,
+      align: 'left',
+      baseline: 'middle',
+      tracking: -0.02,
+    });
     cards.labels.patch({
       [i * 2]: { position: [x + 40, middle, 0], color: WHITE },
       [i * 2 + 1]: { position: [x + CARD.width - 40, middle, 0], color: AMBER },
@@ -81,7 +89,12 @@ export function createSigns(root: TgpuRoot, font: Font) {
       const row = std.floor(d.f32(index) / 3);
       const inside = std.saturate(uv) * d.vec2f(CARD.width, CARD.height * FIT);
       const at = d.vec2f(column * CARD.width, TOP + row * CARD.height * FIT) + inside;
-      const ink = std.textureSampleLevel(sheet.ink.$, linear.$, at / d.vec2f(SHEET.width, SHEET.height), 0);
+      const ink = std.textureSampleLevel(
+        sheet.ink.$,
+        linear.$,
+        at / d.vec2f(SHEET.width, SHEET.height),
+        0,
+      );
       return ink.xy;
     },
   };

@@ -92,7 +92,8 @@ export function createWeather(root: TgpuRoot, air: Atmosphere) {
   })(({ gid }) => {
     'use gpu';
     const p = (d.vec3f(gid) + 0.5) / SIZE;
-    const coarse = billow(p, d.f32(4)) * 0.6 + billow(p, d.f32(8)) * 0.28 + billow(p, d.f32(16)) * 0.12;
+    const coarse =
+      billow(p, d.f32(4)) * 0.6 + billow(p, d.f32(8)) * 0.28 + billow(p, d.f32(16)) * 0.12;
     const fine = billow(p, d.f32(8)) * 0.6 + billow(p, d.f32(16)) * 0.4;
     const smooth = ripple(p, d.f32(4));
     const grain = swell(p, d.f32(32));
@@ -241,7 +242,7 @@ export function createWeather(root: TgpuRoot, air: Atmosphere) {
       const at = dir.xz * t + d.vec2f(travel.x * 1.5, 0);
       const bend = sample(d.vec3f(at / 1900, time * 0.012)).z - 0.5;
       const fold = sample(d.vec3f(at.yx / 640, time * 0.02 + 0.4)).z - 0.5;
-      const line = at.y / 700 + bend * 2.6 + fold * 0.7;
+      const line = at.y / 340 + bend * 2.6 + fold * 0.7;
       const sheet = std.pow(1 - std.abs(std.fract(line) * 2 - 1), 14);
       const rays = sample(d.vec3f(at.x / 330 + fold * 0.4, 0.3, time * 0.03)).x;
       const fade = std.exp(-up * 3.1) * std.smoothstep(0, 0.05, up);
@@ -249,7 +250,7 @@ export function createWeather(root: TgpuRoot, air: Atmosphere) {
       color += tint * (sheet * fade * (0.25 + 1.6 * rays * rays));
     }
     const veil = std.smoothstep(-0.02, 0.04, dir.y) * std.smoothstep(1.2, 0.3, dir.y);
-    return d.vec4f(color * (veil * 11) / CURTAIN.steps, 1);
+    return d.vec4f((color * (veil * 11)) / CURTAIN.steps, 1);
   };
 
   return {

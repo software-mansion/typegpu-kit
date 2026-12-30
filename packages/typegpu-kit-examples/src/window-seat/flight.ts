@@ -66,11 +66,22 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
   let guestShut = true;
   let aspect = 1.6;
 
-  const near = (): Shot => ({ x: xOf(DAWN) + 0.06, y: 0.12, height: Math.max(1.2, 0.74 / aspect), yaw: 0.1 });
+  const near = (): Shot => ({
+    x: xOf(DAWN) + 0.06,
+    y: 0.12,
+    height: Math.max(1.2, 0.74 / aspect),
+    yaw: 0.1,
+  });
   const wide = (): Shot =>
     aspect > 1
       ? { x: -0.12, y: 0.09, height: Math.max(1.6, 3.12 / aspect), yaw: 0.26 }
-      : { x: -0.1, y: 0.06, height: 1.75, yaw: 0.72 };
+      : {
+          // A phone shows two windows at a time, so it walks the row
+          x: xOf(0) + (xOf(WINDOWS - 1) - xOf(0)) * smooth(SHOW.back, SHOW.buy - 0.4, show),
+          y: 0.06,
+          height: 1.7,
+          yaw: 0.42,
+        };
   const seat = (index: number): Shot => ({ ...near(), x: xOf(index) + 0.02, yaw: 0.1 });
 
   const buy = (index: number) => {
@@ -91,7 +102,8 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
       if (passed(SHOW.shut + (WINDOWS - i) * 0.06)) shades.set(i, false);
     }
     if (passed(SHOW.buy)) buy(SUNSET);
-    const banking = smooth(SHOW.bank, SHOW.bank + 0.9, show) * smooth(SHOW.buy + 0.4, SHOW.buy - 0.5, show);
+    const banking =
+      smooth(SHOW.bank, SHOW.bank + 0.9, show) * smooth(SHOW.buy + 0.4, SHOW.buy - 0.5, show);
     const turn = (show - SHOW.bank) * 2.5;
     steer.roll = (Math.sin(turn) * 0.055 - 0.025) * banking;
     steer.heading = Math.sin(turn * 0.8 + 0.4) * 0.22 * banking;
@@ -133,7 +145,8 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
       return sale < SALE.end;
     },
     /** Euros a window costs by now: the sunset is billed as you watch it. */
-    price: (index: number) => OFFERS[index]!.price + (index === SUNSET ? Math.floor(meter * 3) * 7 : 0),
+    price: (index: number) =>
+      OFFERS[index]!.price + (index === SUNSET ? Math.floor(meter * 3) * 7 : 0),
     get time() {
       return time;
     },
@@ -187,7 +200,10 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
       parted.slides = [-0.75 * PITCH * open, -0.25 * PITCH * open];
       parted.x = xOf(parted.last) + PITCH * (0.5 - 0.5 * open);
 
-      drawing = Math.max(tape.step(sale > SALE.print + 0.25 && sale < SALE.end - 0.25 ? 1 : 0, dt), 0);
+      drawing = Math.max(
+        tape.step(sale > SALE.print + 0.25 && sale < SALE.end - 0.25 ? 1 : 0, dt),
+        0,
+      );
       if (drawing < 0.02) drawing = 0;
 
       if (!steer.held && idle < PATIENCE) {
