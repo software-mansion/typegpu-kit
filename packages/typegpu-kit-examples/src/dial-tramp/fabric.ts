@@ -9,7 +9,7 @@ import { PAINT } from './palette.ts';
 import { BALLS, NODES, SIDE, type State } from './state.ts';
 
 /** Knit ribs across a radius of fabric. */
-const RIBS = 46;
+const RIBS = 30;
 /** Heights of the printed digit and letters, and their strokes' radius, in the fabric's radii. */
 const DIGIT = { height: 0.84, y: -0.13, pen: 0.095 };
 const LETTER = { height: 0.17, y: 0.55, pen: 0.1 };
@@ -135,7 +135,7 @@ export function createFabric(
 
       // The knit: ribs of small loops, which fade out before they get finer than the pixels
       const rib = disc * RIBS;
-      const fine = std.smoothstep(0.2, 0.07, blur * RIBS);
+      const fine = std.smoothstep(0.32, 0.09, blur * RIBS);
       const row = std.floor(rib.x * 2);
       const loop = d.vec2f(
         std.cos(rib.x * 4 * Math.PI),
@@ -148,7 +148,7 @@ export function createFabric(
       const ink = printed(vertex.key, disc, blur);
       const base = colours.$[vertex.key].xyz;
       // Stretched threads open up, and the pale core of the knit shows
-      let colour = std.mix(base, base * 0.45 + d.vec3f(0.55, 0.5, 0.48), tight * 0.55);
+      let colour = std.mix(base, base * 0.6 + d.vec3f(0.32, 0.26, 0.24), tight * 0.5);
       colour = std.mix(colour, PAINT.ink, ink);
       colour *= 1 - (1 - loop.x * loop.y) * 0.14 * fine;
       // The hem: a folded band with a line of stitches
@@ -160,14 +160,14 @@ export function createFabric(
       colour = std.mix(colour, PAINT.ink, seam);
 
       const open = shaded(vertex.key, vertex.world, normal);
-      const cloth = materials.glossy(colour, 0.46);
+      const cloth = materials.glossy(colour, 0.5);
       cloth.occlusion = open;
       cloth.emission = base * (state.places.$[vertex.key].pulse.y * 0.5 * (1 - hem * 0.7));
       const point = shading.pointAt(vertex.world, normal);
       const lit = shading.shade(cloth, point);
       // Satin: light caught along the edge of every fold
       const rim = std.pow(1 - std.saturate(std.dot(normal, eye)), 3);
-      const sheen = (colour * 0.6 + 0.25) * (rim * 0.55 * open);
+      const sheen = (colour * 0.8 + 0.08) * (rim * 0.5 * open);
       return d.vec4f(lit + sheen, 1);
     },
     interpolate: { key: 'flat' },

@@ -1,18 +1,37 @@
-import { clock, type Frame, type Scope, type Surface } from '@typegpu/kit';
+import { cameras, clock, type Frame, type Scope, type Surface } from '@typegpu/kit';
 import { d } from 'typegpu';
+import type { Pointing } from '../contract.ts';
+import type { Settings } from '../settings.ts';
+import { createAudio } from './audio.ts';
 import { createBalls } from './balls.ts';
 import { createCloth } from './cloth.ts';
+import { CALLING, createDial } from './dial.ts';
 import { createDisplay } from './display.ts';
 import { createFabric } from './fabric.ts';
 import { createFaces } from './faces.ts';
+import { createFlock } from './flock.ts';
 import { createGlyphs } from './glyphs.ts';
-import { TALL, WIDE } from './layout.ts';
-import { createLcd } from './lcd.ts';
+import { CALL, KEYS, TALL, WIDE, type Layout } from './layout.ts';
+import { createPlay } from './play.ts';
+import { createShow, type Shot } from './show.ts';
 import { createSprings } from './springs.ts';
-import { createStage } from './stage.ts';
-import { BALLS, createState, HOPS, STEP, type OrderInput } from './state.ts';
+import { createStage, FOV } from './stage.ts';
+import { createState, STEP } from './state.ts';
 import { createToy } from './toy.ts';
 
+/** Steps before the first frame, which push the waiting ball into its key. */
+const WARM_UP = 600;
+/** Quiet seconds after the last touch until the show begins again. */
+const PATIENCE = 8;
+/** The share of its strength that gravity keeps on the moon. */
+const MOON = 0.22;
+/** World units the whole toy needs across and up the picture, and how the camera looks at it. */
+const FRAMING = {
+  wide: { across: 15.4, up: 12.3, pitch: 0.88, yaw: 0, ahead: -0.95 },
+  tall: { across: 9.2, up: 16.6, pitch: 1.0, yaw: 0, ahead: -0.55 },
+} as const;
+
+/** A phone whose keys are trampolines: thirteen fabrics solved on the GPU, dialled by bouncing. */
 export async function createScene(root: Scope, surface: Surface) {
   const state = createState(root);
   const cloth = createCloth(root, state);
@@ -20,62 +39,208 @@ export async function createScene(root: Scope, surface: Surface) {
   const stage = createStage(root, surface);
   const glyphs = createGlyphs(root);
   const toy = createToy(root, state);
-  const fabric = createFabric(root, { cloth, state, glyphs });
-  const springs = createSprings(root, { cloth, state });
   const faces = createFaces(root, state);
   const display = createDisplay(root);
-  stage.add(toy.renderer, fabric, springs, faces.drawing);
+  stage.add(
+    toy.renderer,
+    createFabric(root, { cloth, state, glyphs }),
+    createSprings(root, { cloth, state }),
+    faces.drawing,
+  );
   stage.addFlat(display.drawing);
   stage.addTable();
   await root.compile();
 
-  const lcd = createLcd();
-  const layout = surface.width >= surface.height ? WIDE : TALL;
-  state.arrange(layout);
-  cloth.lay(layout);
-  toy.arrange(layout);
-  display.arrange(layout);
-  balls.deck.write(d.vec4f(layout.deck.x, layout.deck.z, layout.deck.w, layout.deck.d));
-  lcd.write('555-2468', 4, 8, 2, 3);
-  lcd.face('sheep', 88, 17, 1, false);
-  display.show(lcd.bits);
+  const audio = createAudio();
+  const dial = createDial(audio);
+  const flock = createFlock(root, state);
+  const show = createShow(flock, dial);
+  const play = createPlay(flock, dial);
+  const { view } = stage;
+
+  const values = {
+    /** Pull of the fabric at rest, from slack to drum tight. */
+    tautness: 0.35,
+    /** Hops a flung ball makes before it settles. */
+    hops: 6,
+    /** Gravity, 1 for the toy's own. */
+    gravity: 1,
+    /** Speed of time. */
+    speed: 1,
+    sound: true,
+  };
+  const settings: Settings<typeof values> = {
+    values,
+    knobs: {
+      tautness: { min: 0, max: 1, step: 0.01 },
+      hops: { label: 'bounces', min: 1, max: 16, step: 1 },
+      gravity: { min: 0.2, max: 1.6, step: 0.01 },
+      speed: { min: 0.1, max: 1.5, step: 0.01 },
+      sound: {},
+    },
+    write() {
+      audio.enabled = values.sound;
+    },
+  };
 
   const sim = clock.fixedStep({ step: STEP });
+  let layout: Layout | undefined;
   let ticks = 0;
   let time = 0;
-  const orders: OrderInput[] = Array.from({ length: BALLS }, (_, i) => ({
-    position: d.vec3f(layout.keys[i % 13]!.x, 3 + i * 0.2, layout.keys[i % 13]!.z),
-    stamp: 1,
-    velocity: d.vec3f(),
-    live: i < 6 ? 1 : 0,
-    hold: d.vec4f(),
-    gaze: d.vec4f(),
-    next: Array.from({ length: HOPS }, () => d.vec4f(0, 0, 0, -1)),
-  }));
-  state.orders.write(orders);
-  Object.assign(stage.view.goal, { distance: 27, target: [layout.deck.x, -0.2, layout.deck.z - 0.6] });
-  stage.view.jump();
+  let playing = false;
+  /** The camera's goal as last set here, which differs from the view's once somebody orbits. */
+  let aimed: Shot | undefined;
+  let orbited = false;
+
+  /** The view of the whole toy that fits the picture. */
+  const whole = ({ name, deck }: Layout): Shot => {
+    const { across, up, pitch, yaw, ahead } = FRAMING[name];
+    const reach = 2 * Math.tan(FOV / 2);
+    const aspect = surface.width / surface.height;
+    return {
+      target: [deck.x, 0, deck.z + ahead],
+      distance: Math.max(across / (reach * aspect), up / reach),
+      pitch,
+      yaw,
+    };
+  };
+
+  const aim = (shot: Shot, jump = false) => {
+    const { goal } = view;
+    orbited ||=
+      aimed !== undefined &&
+      Math.abs(goal.yaw - aimed.yaw) +
+        Math.abs(goal.pitch - aimed.pitch) +
+        Math.abs(goal.distance - aimed.distance) >
+        1e-3;
+    if (orbited) return;
+    Object.assign(goal, shot);
+    aimed = shot;
+    if (jump) view.jump();
+  };
+
+  /** Lays the keys out again when the picture turns from wide to tall or back. */
+  const arrange = () => {
+    const next = surface.width >= surface.height * 0.95 ? WIDE : TALL;
+    if (next === layout) return;
+    layout = next;
+    cloth.lay(next);
+    toy.arrange(next);
+    display.arrange(next);
+    balls.deck.write(d.vec4f(next.deck.x, next.deck.z, next.deck.w, next.deck.d));
+    playing = false;
+    show.begin(next, ticks + WARM_UP, false);
+    sim.reset();
+    aimed = undefined;
+    orbited = false;
+    aim(show.shot(next, whole(next)), true);
+    warming = WARM_UP;
+  };
+  let warming = 0;
+
+  const ray = { origin: [0, 0, 0] as cameras.Out3, direction: [0, 0, 1] as cameras.Out3 };
+  const spot: [number, number, number] = [0, 0, 0];
+  const onKeys = (x: number, y: number) => {
+    view.rayAt(x, y, ray);
+    return cameras.hitHeight(ray, 0, spot, { grazing: 1e-3 }) !== undefined;
+  };
+
+  const touch = (x: number, y: number) => {
+    if (!layout || !onKeys(x, y)) return;
+    audio.wake();
+    if (!playing) {
+      playing = true;
+      show.stop();
+      dial.clear();
+    }
+    play.press(layout, spot[0], spot[2], ticks);
+  };
+
+  const pointing: Pointing = {
+    press(x, y) {
+      touch(x, y);
+      play.end();
+    },
+    drag(x, y, start) {
+      if (start) touch(x, y);
+      else if (onKeys(x, y)) play.move(spot[0], spot[2]);
+    },
+    end() {
+      play.end();
+    },
+  };
+
+  const pulses = new Float32Array(KEYS);
+  /** What throws the fabrics this frame: the caller's voice on the call key, and everything at once. */
+  const throwing = () => {
+    pulses.fill(0);
+    const { call, mouth } = dial;
+    if (call === undefined) return;
+    const word = (call - CALLING.loud) % 0.72;
+    if (call > CALLING.loud && call < CALLING.end && word < 0.07) pulses[CALL] = 300;
+    else pulses[CALL] = Math.sin(time * 95) * mouth * 70;
+    if (playing && play.throwing) pulses.fill(420);
+  };
 
   return {
-    view: stage.view,
+    view,
+    settings,
+    pointing,
+
     frame(frame: Frame) {
-      const dt = Math.min(frame.dt, 0.1);
+      arrange();
+      const now = layout!;
+      const dt = Math.min(frame.dt, 0.1) * values.speed;
       time += dt;
-      stage.view.update(dt);
-      const steps = sim.update(dt);
-      state.world.write({
-        gravity: 38,
-        thread: 1.2e5,
-        bend: 1.5e3,
-        coil: 1.6e5,
-        taut: 0.93,
-        drag: 2.2,
-        hops: 6,
-        tick: ticks,
+
+      flock.landings((landing) => {
+        dial.hit(landing.key, Math.min(landing.speed / 14, 1));
+        if (playing) play.landed(now, landing);
       });
+      const gravity = 38 * values.gravity * (play.moon ? MOON : 1);
+      flock.gravity = gravity;
+      dial.update(dt);
+      if (playing) {
+        play.update(dt, now, ticks);
+        if (play.quiet > PATIENCE && !dial.calling) {
+          play.stop(now, ticks);
+          dial.clear();
+          playing = false;
+          orbited = false;
+          aimed = undefined;
+          show.begin(now, ticks, true);
+        }
+      } else {
+        show.update(dt, now);
+      }
+      throwing();
+
+      aim(playing ? whole(now) : show.shot(now, whole(now)));
+      view.update(dt);
+      cameras.eyeOf(view.pose, spot);
+
+      const steps = sim.update(dt) + warming;
+      warming = 0;
+      state.world.write({
+        viewer: d.vec4f(...spot, 1),
+        gravity,
+        thread: 9e5,
+        bend: 8e3,
+        coil: 1.2e6,
+        taut: 1.02 - 0.17 * values.tautness,
+        drag: 2.2,
+        hops: values.hops,
+      });
+      state.dress(now, pulses, dial.lit);
+      flock.flush();
       ticks += steps;
-      const { position } = stage.view.pose as never as { position: number[] };
-      void position;
+
+      faces.now.write(time);
+      faces.eye.write(d.vec4f(...spot, 1));
+      const target = view.pose.target;
+      stage.focus(Math.hypot(spot[0] - target[0], spot[1] - target[1], spot[2] - target[2]));
+      display.show(dial.bits);
+
       const pass = frame.encoder.beginComputePass();
       for (let i = 0; i < steps; i++) {
         balls.step(pass);
@@ -83,17 +248,12 @@ export async function createScene(root: Scope, surface: Surface) {
       }
       cloth.dress(pass);
       pass.end();
-      faces.now.write(time);
-      const { yaw, pitch, distance, target } = stage.view.pose;
-      const eye = d.vec4f(
-        target[0] + Math.sin(yaw) * Math.cos(pitch) * distance,
-        target[1] + Math.sin(pitch) * distance,
-        target[2] + Math.cos(yaw) * Math.cos(pitch) * distance,
-        1,
-      );
-      faces.eye.write(eye);
-      stage.focus(distance);
+      flock.capture(frame);
       stage.record(frame);
+    },
+
+    destroy() {
+      audio.destroy();
     },
   };
 }

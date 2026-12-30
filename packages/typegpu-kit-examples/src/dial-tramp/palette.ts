@@ -7,12 +7,12 @@ const paint = (hex: string): d.v3f => srgbToLinear(hexToRgb(hex));
 
 export const PAINT = {
   backdrop: paint('#ffc93c'),
-  deck: paint('#1f4fe0'),
+  deck: paint('#1740d8'),
   ring: paint('#fff3dc'),
   well: paint('#0c1c5c'),
-  digit: paint('#ff4b3e'),
-  odd: paint('#8b4dff'),
-  call: paint('#12b76a'),
+  digit: paint('#f5281c'),
+  odd: paint('#6a2cf0'),
+  call: paint('#00a352'),
   ink: paint('#fff6e2'),
   steel: paint('#c9ced8'),
   lcd: paint('#c6e34a'),

@@ -7,7 +7,7 @@ import { LCD } from './lcd.ts';
 import { PAINT } from './palette.ts';
 
 /** Pixels of bare panel around the picture. */
-const MARGIN = { x: 4, y: 3 };
+const MARGIN = { x: 4, y: 2.5 };
 /** How far a pixel's shadow falls, in pixels. */
 const DROP = d.vec2f(0.32, 0.42);
 

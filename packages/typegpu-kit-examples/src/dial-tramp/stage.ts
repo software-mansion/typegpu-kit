@@ -23,14 +23,16 @@ import { PAINT } from './palette.ts';
 const SAMPLES = 4;
 const HDR = 'rgba16float';
 const SUN = [-0.55, 1, 0.42] as const;
+/** The vertical field of view: a long lens, as for a small thing close by. */
+export const FOV = 0.5;
 /** The share of the picture's height that a point far out of focus blurs across. */
 const LENS = { aperture: 0.32, limit: 0.014 };
 
 /** Softboxes over a warm room, for gloss to reflect: where each hangs, its size and its light. */
 const BOXES = [
-  { towards: d.vec3f(-0.5, 1, 0.1), size: d.vec2f(0.55, 0.3), light: d.vec3f(4.6, 4.5, 4.4) },
+  { towards: d.vec3f(-0.75, 0.75, 0.6), size: d.vec2f(0.42, 0.3), light: d.vec3f(5.2, 5, 4.8) },
   { towards: d.vec3f(0.9, 0.55, -0.35), size: d.vec2f(0.16, 0.7), light: d.vec3f(3, 3.2, 3.6) },
-  { towards: d.vec3f(0.1, 0.35, -1), size: d.vec2f(0.9, 0.12), light: d.vec3f(2.6, 2.4, 2) },
+  { towards: d.vec3f(0.1, 0.16, -1), size: d.vec2f(0.9, 0.09), light: d.vec3f(2.6, 2.4, 2) },
 ].map(({ towards, ...box }) => {
   const front = std.normalize(towards);
   const right = std.normalize(std.cross(d.vec3f(0, 1, 0), front));
@@ -40,7 +42,7 @@ const BOXES = [
 const room = (direction: d.v3f) => {
   'use gpu';
   const high = std.smoothstep(-0.25, 0.7, direction.y);
-  let light = std.mix(PAINT.backdrop * 0.62, d.vec3f(0.5, 0.52, 0.56), high);
+  let light = std.mix(PAINT.backdrop * 0.5, d.vec3f(0.34, 0.36, 0.42), high);
   for (const box of tgpu.unroll(BOXES)) {
     const ahead = std.dot(direction, box.front);
     const at =
@@ -87,7 +89,7 @@ export function createStage(root: Scope, surface: Surface) {
     target: [0, 0, 0],
     distance: 24,
     pitch: 0.85,
-    fov: 0.5,
+    fov: FOV,
     near: 0.5,
     far: 160,
     pitchRange: [0.25, 1.45],
@@ -109,7 +111,7 @@ export function createStage(root: Scope, surface: Surface) {
     settings: { radius: 0.75, power: 1.7 },
   });
   const table = tableUnder(occlusion);
-  const sky = environment.create(root, { size: 128, settings: { intensity: 0.72 } });
+  const sky = environment.create(root, { size: 128, settings: { intensity: 0.62 } });
   const light = lighting.create(root, {
     settings: { sunDirection: SUN, sunIntensity: 2.1, sunColor: [1, 0.93, 0.82] },
     shading: { ambient: sky.ambient, sunShadow: shading.softSun(0.07) },

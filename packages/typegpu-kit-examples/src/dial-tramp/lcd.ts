@@ -1,6 +1,6 @@
 // The display's picture: rows of on and off pixels, a small font and the callers' faces
 
-export const LCD = { columns: 104, rows: 32 };
+export const LCD = { columns: 104, rows: 29 };
 const WORDS = 4;
 
 /** Columns of each character, five to one, with the top row in the lowest bit. */

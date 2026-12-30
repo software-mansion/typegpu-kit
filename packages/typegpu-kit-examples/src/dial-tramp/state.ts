@@ -13,7 +13,7 @@ export const BALLS = 16;
 /** Landings a ball knows its orders for in advance. */
 export const HOPS = 8;
 /** Steps a second. The solver takes one iteration in each. */
-export const RATE = 960;
+export const RATE = 1920;
 export const STEP = 1 / RATE;
 
 export const Place = d.struct({
@@ -52,9 +52,8 @@ export const Ball = d.struct({
   /** 1 from a landing to the launch that follows. */
   riding: d.u32,
   hops: d.u32,
-  /** Turn of its face about the vertical axis. */
-  yaw: d.f32,
-  spare: d.f32,
+  /** The tick its flight is timed to end at, 0 for none. */
+  due: d.f32,
 });
 
 /** What a ball does when it leaves a key. */
@@ -76,6 +75,8 @@ export const Order = d.struct({
 });
 
 export const World = d.struct({
+  /** The viewer's eye, which a ball with nothing else to see looks at. */
+  viewer: d.vec4f,
   gravity: d.f32,
   /** Stiffness of a thread, of a bend and of a coil, for a node of mass 1. */
   thread: d.f32,
@@ -87,8 +88,6 @@ export const World = d.struct({
   drag: d.f32,
   /** Hops a flung ball makes before it settles. */
   hops: d.f32,
-  /** Ticks simulated before this frame. */
-  tick: d.u32,
 });
 
 export type OrderInput = d.InferInput<typeof Order>;
@@ -239,9 +238,13 @@ export function createState(root: TgpuRoot) {
     orders: root.createUniform(d.arrayOf(Order, BALLS)),
     ticks: root.createMutable(d.u32),
 
-    arrange({ keys }: Layout) {
+    /** Places the keys, each with the upward pull on its fabric and how lit it is. */
+    dress({ keys }: Layout, pulls: ArrayLike<number>, lit: ArrayLike<number>) {
       places.write(
-        keys.map(({ x, z, radius }) => ({ at: d.vec4f(x, 0, z, radius), pulse: d.vec4f() })),
+        keys.map(({ x, z, radius }, i) => ({
+          at: d.vec4f(x, 0, z, radius),
+          pulse: d.vec4f(pulls[i]!, lit[i]!, 0, 0),
+        })),
       );
     },
   };

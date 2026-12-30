@@ -81,14 +81,14 @@ export const WIDE: Layout = {
   name: 'wide',
   keys: grid([-5.15, -2.6, -0.05], [-3.45, -0.95, 1.55, 4.05], { x: 4.2, z: 1.75, radius: 2.3 }),
   deck: { x: 0.18, z: 0.2, w: 14.2, d: 10.7 },
-  display: { x: 0.18, y: 1.75, z: -5.5, pixel: 0.117, lean: 0.3 },
+  display: { x: 0.18, y: 1.3, z: -5.35, pixel: 0.112, lean: 0.42 },
 };
 
 export const TALL: Layout = {
   name: 'tall',
   keys: grid([-2.55, 0, 2.55], [-5, -2.5, 0, 2.5], { x: 0, z: 6.15, radius: 1.95 }),
   deck: { x: 0, z: 0.9, w: 8.3, d: 14.6 },
-  display: { x: 0, y: 1.35, z: -6.95, pixel: 0.073, lean: 0.35 },
+  display: { x: 0, y: 0.95, z: -6.9, pixel: 0.072, lean: 0.42 },
 };
 
 /** The key whose fabric or ring holds a point of the deck, or -1. */

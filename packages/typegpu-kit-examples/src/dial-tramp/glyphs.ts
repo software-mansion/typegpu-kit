@@ -8,8 +8,8 @@ type Stroke = readonly [points: readonly Point[], extra?: number];
 
 /** Points along an ellipse's arc, in degrees clockwise from the right. */
 const arc = (x: number, y: number, rx: number, ry: number, from: number, to: number): Point[] =>
-  Array.from({ length: 13 }, (_, i) => {
-    const angle = ((from + ((to - from) * i) / 12) * Math.PI) / 180;
+  Array.from({ length: 29 }, (_, i) => {
+    const angle = ((from + ((to - from) * i) / 28) * Math.PI) / 180;
     return [x + Math.cos(angle) * rx, y + Math.sin(angle) * ry];
   });
 const line = (...points: number[]): Point[] =>

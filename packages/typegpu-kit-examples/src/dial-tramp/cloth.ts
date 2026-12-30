@@ -8,7 +8,7 @@ const GROUP = 64;
 /** Fixed-point units of a ball's speed in `pushes`. */
 export const PARTS = 2 ** 22;
 /** A ball's mass, in fabrics of a digit's key. */
-const BALL_MASS = 1.55;
+const BALL_MASS = 0.55;
 /** Friction between ball and fabric. */
 const GRIP = 0.5;
 /** How much stiffer the hem's webbing is than a thread. */

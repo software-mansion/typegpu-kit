@@ -16,6 +16,8 @@ const FOLLOW = 26;
 const SHORTEST = 0.3;
 /** Launch speeds a flung ball keeps between, squared over twice gravity: the height of a hop. */
 const APEX = { low: 1.05, high: 4.6, boost: 1.3 };
+/** The height at which the fabric has thrown a rising ball as far as it will. */
+const LEAVES = -0.05;
 /** How much speed the hard parts and other balls give back. */
 const BOUNCE = 0.45;
 /** Below this speed a landing is just settling. */
@@ -58,6 +60,7 @@ export function createBalls(root: TgpuRoot, state: State) {
     }
     ball.$.riding = 0;
     ball.$.air = 0;
+    ball.$.due = d.f32(ticks.$) + seconds / STEP;
   };
 
   /** What `ball` does as it leaves the fabric of `key`, once the fabric throws it. */
@@ -74,6 +77,7 @@ export function createBalls(root: TgpuRoot, state: State) {
       ball.$.velocity = d.vec3f(ball.$.velocity.x * 0.2, 26, ball.$.velocity.z * 0.2 + 1);
       ball.$.flip = d.vec4f(-1, 0, 0, 0.8);
       ball.$.goal = -1;
+      ball.$.due = 0;
       ball.$.riding = 0;
       ball.$.air = 0;
       return;
@@ -133,7 +137,7 @@ export function createBalls(root: TgpuRoot, state: State) {
         const spot = out * (middle / std.max(far, 1e-4));
         const from = p - d.vec3f(at.x + spot.x, 0, at.z + spot.y);
         const deep = std.length(from) - r - tube;
-        if (deep < 0 && ball.$.riding === 0) {
+        if (deep < 0 && ball.$.riding === 0 && ball.$.velocity.y < 0) {
           const normal = std.normalize(from);
           const into = std.dot(ball.$.velocity, normal);
           ball.$.position -= normal * deep;
@@ -195,6 +199,7 @@ export function createBalls(root: TgpuRoot, state: State) {
         ball.size = 0;
         ball.squash = 0;
         ball.squashing = 0;
+        ball.due = 0;
         ball.flip = d.vec4f(1, 0, 0, 0);
         ball.gaze = order.position + d.vec3f(0, 0, 20);
       }
@@ -224,6 +229,15 @@ export function createBalls(root: TgpuRoot, state: State) {
       } else {
         ball.velocity += push;
         ball.velocity.y -= g * STEP;
+        const left = (ball.due - d.f32(ticks.$)) * STEP;
+        if (ball.riding === 0 && ball.goal >= 0 && left > 0.08) {
+          // Knocked off its way, it still finds its key in time
+          const at = places.$[ball.goal].at;
+          const way = at.xyz + d.vec3f(0, ball.radius, 0) - ball.position;
+          const need = d.vec3f(way.x, way.y + 0.5 * g * left * left, way.z) / left;
+          const off = std.max(std.length(need - ball.velocity) - 0.8, 0);
+          ball.velocity += (need - ball.velocity) * std.min(off, 1) * (1 - std.exp(-STEP * 12));
+        }
       }
       ball.position += ball.velocity * STEP;
 
@@ -249,7 +263,7 @@ export function createBalls(root: TgpuRoot, state: State) {
           ball.velocity *= std.exp(-STEP * d.vec3f(9, 7, 9));
           ball.velocity += (at.xyz - ball.position) * d.vec3f(26 * STEP, 0, 26 * STEP);
         }
-        if (ball.velocity.y > 0.6 && ball.position.y > ball.radius * 0.55) {
+        if (ball.velocity.y > 0.6 && ball.position.y > LEAVES) {
           launch(d.ref(ball), i);
         }
         if (ball.riding === 1) {
@@ -285,7 +299,7 @@ export function createBalls(root: TgpuRoot, state: State) {
       // What shows: the dent of an impact springs back, and the eyes find where it is going
       ball.squashing += ((press - ball.squash) * 900 - ball.squashing * 26) * STEP;
       ball.squash = std.clamp(ball.squash + ball.squashing * STEP, -0.18, 0.3);
-      let look = ball.position + d.vec3f(0, 6, 9);
+      let look = d.vec3f(world.$.viewer.xyz);
       if (order.gaze.w > 0.5) {
         look = d.vec3f(order.gaze.xyz);
       } else if (ball.goal >= 0 && ball.riding === 0) {
