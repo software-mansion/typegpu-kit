@@ -150,6 +150,11 @@ function batches(bend: number): d.InferInput<typeof Batch>[] {
   return list;
 }
 
+const cellOf = (p: d.v3f) => {
+  'use gpu';
+  return d.vec3i(std.floor(p / CELL));
+};
+
 export interface ClothOptions {
   readonly place: d.InferInput<typeof Scenery>;
   /** How stiff the cotton is to bend, from 0 for silk to 1 for starch. */
@@ -374,10 +379,6 @@ export function createCloth(root: TgpuRoot, options: ClothOptions) {
     speed.$[gid.x] = d.vec4f((p - start) / DT, 0);
   });
 
-  const cellOf = (p: d.v3f) => {
-    'use gpu';
-    return d.vec3i(std.floor(p / CELL));
-  };
   const bucketOf = (cell: d.v3i) => {
     'use gpu';
     const mixed = (cell.x * 73856093) ^ (cell.y * 19349663) ^ (cell.z * 83492791);

@@ -79,6 +79,12 @@ function shell() {
   return list;
 }
 
+/** Material distance to the nearest hem. */
+const fromHem = (m: d.v2f) => {
+  'use gpu';
+  return std.min(SIDE - std.abs(m.x), m.y - SHEET.low, HIGH - m.y);
+};
+
 export interface LinenOptions {
   readonly cloth: Cloth;
   readonly embroidery: ReturnType<typeof createEmbroidery>;
@@ -92,12 +98,6 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
   indices.write(shell().buffer as ArrayBuffer);
   const face = root.createUniform(Face);
   const smooth = images.sampler(root, { wrap: 'clamp-to-edge' });
-
-  /** Material distance to the nearest hem. */
-  const fromHem = (m: d.v2f) => {
-    'use gpu';
-    return std.min(SIDE - std.abs(m.x), m.y - SHEET.low, HIGH - m.y);
-  };
 
   /**
    * Distance to the hole of an eye from its middle, negative in the hole: an ellipse whose lid

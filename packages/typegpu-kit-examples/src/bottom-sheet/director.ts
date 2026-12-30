@@ -42,6 +42,15 @@ const BEARS = 0.8;
 
 const smooth = (t: number) => t * t * (3 - 2 * t);
 
+const along = (t: number): Vec3 => {
+  let k = 0;
+  while (k + 1 < PATH.length && PATH[k + 1][0] <= t) k++;
+  const [from, x, y] = PATH[k];
+  const [to, nx, ny] = PATH[Math.min(k + 1, PATH.length - 1)];
+  const share = to > from ? smooth(Math.min((t - from) / (to - from), 1)) : 0;
+  return [x + (nx - x) * share, y + (ny - y) * share, RAIL.z + 0.3];
+};
+
 /** Hands of the scene the story moves. */
 export interface Hands {
   readonly ghost: Ghost;
@@ -115,14 +124,6 @@ export function createDirector({ ghost, press, guests }: Hands) {
   let resuming = false;
   const puck = { at: [0, HANDLE, RAIL.z] as Vec3, shown: 1, pressed: 1 };
 
-  const along = (t: number): Vec3 => {
-    let k = 0;
-    while (k + 1 < PATH.length && PATH[k + 1][0] <= t) k++;
-    const [from, x, y] = PATH[k];
-    const [to, nx, ny] = PATH[Math.min(k + 1, PATH.length - 1)];
-    const share = to > from ? smooth(Math.min((t - from) / (to - from), 1)) : 0;
-    return [x + (nx - x) * share, y + (ny - y) * share, RAIL.z + 0.3];
-  };
   const seek = (t: number) => {
     time = t;
     next = cues.findIndex(([at]) => at >= t);
