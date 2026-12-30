@@ -19,6 +19,7 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   'area-lights': ['/kit/area-lights/', 'Area lights', 'light from a whole rectangle'],
   benthos: ['/kit/clock/', 'Clock', 'keeping time'],
   blockfall: ['/kit/table/#removing-rows', 'Tables', 'rows that come and go'],
+  'bottom-sheet': ['/kit/ao/', 'Ambient occlusion', 'where the sky does not reach'],
   censer: ['/kit/targets/', 'Render targets', 'textures that share a size'],
   classroom: ['/kit/history/#where-last-frames-value-comes-from', 'History', "last frame's state"],
   cloister: ['/kit/bindings/', 'Shared bindings', 'resources that modules share'],

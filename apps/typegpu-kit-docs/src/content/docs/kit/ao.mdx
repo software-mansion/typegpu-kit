@@ -7,6 +7,7 @@ modules: [kit/ao]
 import Bridge from '../../../components/site/Bridge.astro';
 import AoHorizons from '../../../components/viz/AoHorizons.astro';
 import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
+import Hidden from '../../../components/album/Hidden.astro';
 
 `shading.hemisphere` gives every point the whole sky, so the floor under a domino is as bright as open floor and the domino seems to hover. Ambient occlusion measures how much sky each pixel sees past nearby surfaces and dims it.
 
@@ -19,7 +20,9 @@ import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 
 `ao.create` reads a depth prepass, often at half resolution. A trace pass walks the depth around each pixel to find its horizons (GTAO), and a denoise pass blurs over neighbours on the same surface and blends with the previous frame's occlusion.
 
-<AoHorizons />
+<Hidden card="bottom-sheet">
+  <AoHorizons />
+</Hidden>
 
 <Bridge hint="Three.js · Babylon.js · Unity">
   Three.js offers the TSL `ao` node, Babylon.js has `SSAO2RenderingPipeline` and Unity URP has an
