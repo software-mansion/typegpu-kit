@@ -2,7 +2,7 @@
   "title": "ASCII call",
   "category": "animation",
   "rarity": "epic",
-  "description": "A video call whose people are made of what they say. Each is a ray-marched figure, and a compute pass measures the light in twelve parts of every cell, sharpens it where it meets an edge, and picks the letter of that shape, or the next letter of the sentence where the body is even. New lines stream out of the mouth. On mute there is only punctuation. Allow the camera and your tile goes through the same matcher; its frames never leave your device.",
+  "description": "A video call whose people are made of what they say. Each is a ray-marched figure, and a compute pass measures the light in twelve parts of every cell, sharpens it where it meets an edge, and picks the letter of that shape, or the next letter of the sentence where the body is even. New lines stream out of the mouth. On mute there is only punctuation. Allow the camera and your tile goes through the same matcher; its frames never leave your device. Method: after Alex Harri's article ASCII characters are not pixels (https://alexharri.com/blog/ascii-rendering).",
   "line": "A video call where a goose talks itself into existence.",
   "order": 118,
   "hint": "hover to be looked at · tap to give the floor · tap a mic to mute · drag to wreck a connection",
