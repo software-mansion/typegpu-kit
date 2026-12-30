@@ -192,7 +192,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let rising = 0;
   /** Seconds since the page last said that it saved what the visitor chose. */
   let saved = 9;
-  let sun = towardsSun(values.hour);
+  let sun = towardsSun(values.hour, surface.width / surface.height);
   /** What the air's tables were last baked for. */
   let hour = -1;
   let haze = -1;
@@ -238,7 +238,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         if (poured > WAVE) pouring = false;
       }
 
-      sun = towardsSun(values.hour);
+      sun = towardsSun(values.hour, aspect);
       if (shape !== aspect || sunny !== sun.y > -0.02) {
         shape = aspect;
         sunny = sun.y > -0.02;

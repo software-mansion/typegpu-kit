@@ -78,15 +78,18 @@ const FACING = (303 * Math.PI) / 180;
 const LATITUDE = (48 * Math.PI) / 180;
 const SEASON = (14 * Math.PI) / 180;
 
-/** A unit vector towards the sun at an hour of the day, where the page faces -z. */
-export function towardsSun(hour: number) {
+/**
+ * A unit vector towards the sun at an hour of the day, where the page faces -z. A tall page turns
+ * a little, to keep the evening sun in its picture.
+ */
+export function towardsSun(hour: number, aspect: number) {
   const turn = ((hour - 12) * Math.PI) / 12;
   const up =
     Math.sin(LATITUDE) * Math.sin(SEASON) + Math.cos(LATITUDE) * Math.cos(SEASON) * Math.cos(turn);
   const south =
     Math.sin(LATITUDE) * Math.cos(SEASON) * Math.cos(turn) - Math.cos(LATITUDE) * Math.sin(SEASON);
   const west = Math.cos(SEASON) * Math.sin(turn);
-  const bearing = Math.atan2(west, south) + Math.PI - FACING;
+  const bearing = Math.atan2(west, south) + Math.PI - FACING + 0.17 * ease(1.1, 0.6, aspect);
   const flat = Math.hypot(south, west);
   return d.vec3f(Math.sin(bearing) * flat, up, -Math.cos(bearing) * flat);
 }
