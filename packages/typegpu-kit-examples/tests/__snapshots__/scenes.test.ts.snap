@@ -72,6 +72,8 @@ exports[`stampede > compiles while loading, creates nothing and submits once in 
 
 exports[`star-map > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `8`;
 
+exports[`storage-full > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `8`;
+
 exports[`survey-model > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `16`;
 
 exports[`turntable > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `18`;

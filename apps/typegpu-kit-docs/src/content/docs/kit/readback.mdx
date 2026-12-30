@@ -8,6 +8,7 @@ import Hidden from '../../../components/album/Hidden.astro';
 import Rules from '../../../components/site/Rules.astro';
 import ReadbackTimeline from '../../../components/viz/ReadbackTimeline.astro';
 import CountersTimeline from '../../../components/viz/CountersTimeline.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 
 The GPU runs commands after the CPU records them, so a result such as the object under a cursor reaches the CPU a frame or more later. Where TypeGPU's `buffer.read()` makes a staging buffer, submit and promise per call, a **readback** reuses a ring of staging buffers, records copies into your frame's encoder and maps them after submit.
 
@@ -133,6 +134,17 @@ probe.destroy();
 - A table's changes land at the first submit after its `flush`, so compare `latestFrame` with that frame's index. Device loss rejects every map and later capture, keeping `latest`; recreate the modules on another root.
 
 A capture placed before the filling pass reads last frame's value unnoticed, and a readback reads one fixed buffer, not a varying list.
+
+This suitcase copies ten counts a frame, `hz: 60`: the cells of its field, the cells files cover, and those of each kind. The percentage and the bar are those counts, a frame or two old.
+
+<Hidden card="storage-full">
+  <ExampleFigure
+    example="storage-full"
+    controls={['pace', 'gloss']}
+    says="Glossy toy files grow inside an open red suitcase until they touch, and smaller ones fill the gaps while a percentage climbs to 100. One more photo lands, the case bulges and bursts, and a grey blob with eyes is left."
+    caption="Tap to add a file, drag one out, or try to free up space."
+  />
+</Hidden>
 
 ## Counters
 

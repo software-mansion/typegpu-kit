@@ -23,6 +23,7 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   classroom: ['/kit/history/#where-last-frames-value-comes-from', 'History', "last frame's state"],
   cloister: ['/kit/bindings/', 'Shared bindings', 'resources that modules share'],
   turntable: ['/kit/splats/', 'Gaussian splats', 'splats sorted on the GPU'],
+  'storage-full': ['/kit/readback/#rate-and-staleness', 'Readback', 'how fresh an answer is'],
   'splat-world': ['/kit/sorter/', 'Sorter', 'sorting keys and payloads on the GPU'],
   dominoes: [
     '/tutorials/domino-run/#going-further-with-a-portrait',
