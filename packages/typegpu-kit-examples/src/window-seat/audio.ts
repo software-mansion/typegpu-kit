@@ -74,6 +74,19 @@ export function createSounds() {
     tone.stop(at + length + 0.02);
   };
 
+  /** Noise through a filter, dying over `length` seconds. */
+  const burst = (type: BiquadFilterType, frequency: number, loud: number, length: number) => {
+    if (!context || !master || !noise) return;
+    const now = context.currentTime;
+    const source = new AudioBufferSourceNode(context, { buffer: noise });
+    const filter = new BiquadFilterNode(context, { type, frequency, Q: 0.6 });
+    const gain = new GainNode(context, { gain: loud });
+    gain.gain.setValueAtTime(loud, now);
+    gain.gain.exponentialRampToValueAtTime(1e-3, now + length);
+    source.connect(filter).connect(gain).connect(master);
+    source.start(now, Math.random() * (3 - length), length);
+  };
+
   return {
     open,
     set on(value: boolean) {
@@ -96,6 +109,15 @@ export function createSounds() {
       snap.connect(band).connect(gain).connect(master);
       snap.start(now, Math.random() * 2, 0.06);
       strike(opened ? 210 : 145, now, loud * 0.7, 0.09, 'triangle');
+    },
+    /** Paper slapped on a wall. */
+    slap() {
+      burst('lowpass', 1900, 0.9, 0.09);
+      if (context) strike(92, context.currentTime, 0.4, 0.12, 'sine');
+    },
+    /** Thunder, through a wall and a pane. */
+    thunder() {
+      burst('lowpass', 130, 1.5, 2.6);
     },
     chime(kind: 'buy' | 'print') {
       if (!context) return;

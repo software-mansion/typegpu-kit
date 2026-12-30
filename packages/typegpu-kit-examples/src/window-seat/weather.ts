@@ -214,7 +214,7 @@ export function createWeather(root: TgpuRoot, air: Atmosphere) {
             h - 8.6,
             flat.y + TOWER.ahead + std.abs(slot % 2) * 13 - 3,
           );
-          lit += d.vec3f(0.55, 0.62, 1) * (view.flash * 2.2 * std.exp(-std.dot(off, off) * 0.07));
+          lit += d.vec3f(0.55, 0.62, 1) * (view.flash * 0.9 * std.exp(-std.dot(off, off) * 0.07));
         }
         const kept = std.exp(-density * THICK * step);
         // Air between here and there turns the far clouds the colour of the horizon

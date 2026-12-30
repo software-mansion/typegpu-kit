@@ -1,5 +1,6 @@
 import { clock } from '@typegpu/kit';
 import { WINDOWS } from './atmosphere.ts';
+import type { Sounds } from './audio.ts';
 import { OPEN, PITCH, SHUT } from './shape.ts';
 import type { Shades } from './shades.ts';
 import { DAWN, DUSK, OFFERS, SUNSET } from './views.ts';
@@ -27,8 +28,8 @@ const SHOW = {
 const AJAR = 0.3;
 /** Seconds after the last touch before the show takes over again. */
 const PATIENCE = 9;
-/** Beats of a sale: the wall slides, the small print appears, and it is over. */
-const SALE = { slide: 0.35, print: 1.05, end: 4.9 };
+/** Beats of a sale: the wall slides, the small print appears, a drawing goes up, and it is over. */
+const SALE = { slide: 0.35, print: 1.05, tape: 1.17, end: 4.9 };
 
 const PROMPT = 'CHOOSE YOUR WINDOW SEAT';
 const VIEWS = [
@@ -57,7 +58,7 @@ export interface Shot {
 
 export type Flight = ReturnType<typeof createFlight>;
 
-export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'print'): void }) {
+export function createFlight(shades: Shades, sounds: Pick<Sounds, 'chime' | 'slap'>) {
   const shot: Shot = { x: xOf(DAWN) + 0.06, y: 0.15, height: 1.2, yaw: 0.1 };
   /** Where the camera goes while someone has the controls. */
   const chosen: Shot = { ...shot };
@@ -216,6 +217,7 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
           words = '*WINDOW NOT INCLUDED';
           sounds.chime('print');
         }
+        if (before < SALE.tape && sale >= SALE.tape) sounds.slap();
         if (sale >= SALE.end) {
           sold = -1;
           words = idle < PATIENCE ? 'NO REFUNDS. CHOOSE AGAIN' : PROMPT;
@@ -226,10 +228,7 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
       parted.slides = [-PITCH * open, 0];
       parted.x = xOf(parted.last) + PITCH * (0.5 - 0.5 * open);
 
-      drawing = Math.max(
-        tape.step(sale > SALE.print + 0.12 && sale < SALE.end - 0.25 ? 1 : 0, dt),
-        0,
-      );
+      drawing = Math.max(tape.step(sale > SALE.tape && sale < SALE.end - 0.25 ? 1 : 0, dt), 0);
       if (drawing < 0.02) drawing = 0;
 
       if (!steer.held && idle < PATIENCE) {

@@ -46,7 +46,7 @@ export function createGlass({ sample }: GlassOptions) {
     const crystal = 0.35 + 1.1 * sample(d.vec3f(q * 23, 0.8)).y;
     const ice = std.saturate((grown + rimmed * 0.7) * crystal) * std.saturate(frost * 3);
     added += (std.min(sky, d.vec3f(0.2)) * 0.85 + sun * (0.02 + 0.09 * near)) * (ice * 0.62);
-    let kept = 1 - ice * 0.72;
+    let kept = 1 - ice * 0.45;
 
     const hole = std.length(q - d.vec2f(0, HOLE));
     const dot = std.smoothstep(0.0034, 0.0018, hole);

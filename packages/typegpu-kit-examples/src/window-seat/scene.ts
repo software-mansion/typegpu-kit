@@ -161,6 +161,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     if (strike > nextStrike) {
       strike = 0;
       strikes = (strikes + 1) % 32;
+      if (shades.openness(STORM) > 0.3) sounds.thunder();
       nextStrike = 0.8 + ((flown * 7.13) % 1) * 1.3;
     }
     const beat = (at: number, size: number) =>
