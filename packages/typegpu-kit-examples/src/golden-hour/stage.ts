@@ -1,10 +1,12 @@
 import { passes } from '@typegpu/kit';
-import { perlin2d, perlin3d, randf } from '@typegpu/noise';
+import { perlin2d, perlin3d } from '@typegpu/noise';
 import { d, std, type TgpuUniform } from 'typegpu';
 import type { Air } from './air.ts';
 import type { Bird, createBird } from './bird.ts';
 import type { createFar } from './far.ts';
+import { flareAt } from './lens.ts';
 import { plumeAt, Plume } from './plumes.ts';
+import { crust } from './salt.ts';
 
 /** The camera, which looks along -z with its lens shifted, so that upright things stay upright. */
 export const Shot = d.struct({
@@ -29,10 +31,8 @@ export const Shot = d.struct({
 /** A sphere that holds the sitter: how high its middle is and its radius, standing and melted. */
 const STANDING = d.vec2f(1.02, 1.28);
 const LYING = d.vec2f(0.3, 1.62);
-const SALT = d.vec3f(0.84, 0.75, 0.7);
 
 const Hit = d.struct({ t: d.f32, gap: d.f32, near: d.vec3f });
-const Ground = d.struct({ albedo: d.vec3f, wet: d.f32, normal: d.vec3f });
 
 /** The way into a sphere round the sitter, and out of it. */
 const bounds = (from: d.v3f, direction: d.v3f, melt: number) => {
@@ -46,63 +46,6 @@ const bounds = (from: d.v3f, direction: d.v3f, melt: number) => {
   }
   const root = std.sqrt(disc);
   return d.vec2f(std.max(-b - root, 0), -b + root);
-};
-
-/** The crust of a salt flat, in plates with raised edges, under water here and there. */
-const crust = (p: d.v2f, soft: number) => {
-  'use gpu';
-  const blur = soft * 1.2;
-  let seam = d.f32(1);
-  // Far plates are thinner than a pixel
-  if (soft < 0.4) {
-    const q = p * 0.82 + d.vec2f(perlin2d.sample(p * 1.3), perlin2d.sample(p * 1.3 + 7)) * 0.16;
-    const cell = std.floor(q);
-    let first = d.f32(9);
-    let second = d.f32(9);
-    for (let x = -1; x <= 1; x++) {
-      for (let y = -1; y <= 1; y++) {
-        const c = cell + d.vec2f(d.f32(x), d.f32(y));
-        randf.seed2(c * 0.137 + 0.5);
-        const away = std.distance(q, c + d.vec2f(randf.sample(), randf.sample()));
-        if (away < first) {
-          second = first;
-          first = away;
-        } else {
-          second = std.min(second, away);
-        }
-      }
-    }
-    seam = (second - first) * 0.7;
-  }
-  const line = std.smoothstep(0.075 + blur, 0, seam) * (0.05 / (0.05 + blur * 0.6));
-  const low = perlin2d.sample(p * 0.42 + d.vec2f(2.3, 0.7)) + 0.3 * perlin2d.sample(p * 1.7);
-  // Dry under its feet, and a mirror before them
-  const front = p - d.vec2f(0.2, 2.1);
-  const feet = p - d.vec2f(-0.15, -0.15);
-  const pond =
-    low * 1.1 +
-    0.08 +
-    0.6 * std.exp(-std.dot(front * front, d.vec2f(0.09, 0.28))) -
-    0.5 * std.exp(-std.dot(feet * feet, d.vec2f(1.1, 2.6)));
-  const wet = std.smoothstep(0.02, 0.1 + blur, pond) * (1 - line * 0.35);
-  const rough = std.saturate(1 - soft * 9);
-  let tilt = d.vec2f();
-  if (rough * (1 - wet) > 0) {
-    const grain =
-      perlin2d.sampleWithGradient(p * 7).yz * 0.03 + perlin2d.sampleWithGradient(p * 31).yz * 0.012;
-    tilt = grain * (rough * (1 - wet));
-  }
-  const tone = 0.93 + 0.1 * perlin2d.sample(p * 3.1);
-  return Ground({
-    albedo:
-      SALT *
-      tone *
-      std.mix(1, 1.18, line) *
-      std.mix(1, 0.42, wet) *
-      (1 - 0.12 * std.smoothstep(0.1, 0.02, seam) * rough),
-    wet,
-    normal: std.normalize(d.vec3f(-tilt.x, 1, -tilt.y)),
-  });
 };
 
 /** The scene that a ray from the camera meets: the salt, the sitter and the sky behind them. */
@@ -415,34 +358,8 @@ export function createStage(options: {
       }
       color = sitter(s.eye, direction, color, limit, s.pixel, true);
 
-      // What the sun does in the lens: a glow, rays, a ring and ghosts across the middle
-      const p = (at - s.sun) * d.vec2f(s.aspect, 1);
-      const away = std.length(p);
-      const angle = std.atan2(p.y, p.x);
-      const rays =
-        std.pow(std.abs(std.cos(angle * 4 + 0.3)), 90) +
-        0.5 * std.pow(std.abs(std.cos(angle * 7 + 1.1)), 60);
-      let flare =
-        d.vec3f(1, 0.82, 0.6) *
-        (0.5 * std.exp(-away * 13) +
-          0.024 * std.exp(-away * 2.4) +
-          rays * 0.22 * std.exp(-away * 6.5));
-      flare += d.vec3f(1, 0.5, 0.3) * (0.035 * std.exp(-std.pow((away - 0.62) * 26, 2)));
-      for (let i = 0; i < 5; i++) {
-        const k = d.f32(i);
-        const centre = s.sun * (-0.5 - 0.2 * k - 0.03 * k * k);
-        const q = (at - centre) * d.vec2f(s.aspect, 1);
-        const size = 0.035 + 0.028 * std.abs(k - 2.2);
-        // Seven blades
-        const turn = std.fract(std.atan2(q.y, q.x) / (Math.PI / 3.5)) - 0.5;
-        const r = (std.length(q) * std.cos(turn * (Math.PI / 3.5))) / size;
-        const disc = std.smoothstep(1, 0.92, r) * (0.35 + 0.65 * std.smoothstep(0.3, 1, r));
-        flare +=
-          std.mix(d.vec3f(1, 0.45, 0.2), d.vec3f(0.3, 0.8, 0.62), std.fract(k * 0.41)) *
-          (disc * 0.028);
-      }
       const inside = std.smoothstep(1.5, 0.9, std.length(s.sun));
-      color += light.sun * seen * flare * (inside * s.flare);
+      color += light.sun * seen * flareAt(at, s.sun, s.aspect) * (inside * s.flare);
       return d.vec4f(std.min(color * (light.exposure * s.open), d.vec3f(60)), 1);
     },
   });
