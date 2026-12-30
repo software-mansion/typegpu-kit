@@ -2,7 +2,7 @@
   "title": "Window seat",
   "category": "techniques",
   "rarity": "legendary",
-  "description": "An airline's seat map is the cabin wall itself. Each of six windows has its own atmosphere behind the shade, computed after Hillaire (2020) with Rayleigh and Mie scattering, ozone and multiple scattering, seen from 11 km. Lift a shade and that window's sun and sky light the cabin: patches on the seats, shafts in the haze and a bounce on the wall, all moving as the plane banks. Clouds, a storm and an aurora are marched through one baked noise.",
+  "description": "An airline's seat map is the cabin wall itself. Each of six windows has its own atmosphere behind the shade, computed after Hillaire (2020) with Rayleigh and Mie scattering, ozone and multiple scattering, seen from 11 km. Lift a shade and that window's sun and sky light the cabin: patches on the seats, shafts in the haze and a bounce on the wall, all moving as the plane banks. Clouds, a storm and an aurora are marched through one baked noise. Method: after Sébastien Hillaire's atmosphere (https://sebh.github.io/publications/egsr2020.pdf). Idea sparked by Maxime Heckel's article on rendering skies (https://blog.maximeheckel.com/posts/on-rendering-the-sky-sunsets-and-planets/).",
   "line": "Pick a seat by its sky: six atmospheres, one cabin.",
   "order": 144,
   "hint": "drag a shade \u00b7 drag inside a window to bank \u00b7 tap a price to buy",
