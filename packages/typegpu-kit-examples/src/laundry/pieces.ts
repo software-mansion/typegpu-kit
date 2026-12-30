@@ -37,6 +37,23 @@ const jersey = {
   thin: 0.72,
 } as const;
 
+function linen(width: number, height: number) {
+  const edge = width / 2 - 0.03;
+  return {
+    cut: CUT.cloth,
+    width,
+    height,
+    spacing: 0.052,
+    layers: 1,
+    pegs: [
+      [-edge, -0.02],
+      [edge, -0.02],
+    ],
+    weight: 1,
+    thin: 0.8,
+  } as const;
+}
+
 /** The notifications, front line first. Two jerseys, since the next call is hauled out as one goes. */
 export const PIECES: readonly Piece[] = [
   { name: 'jersey', ...jersey },
@@ -129,7 +146,15 @@ export const PIECES: readonly Piece[] = [
     weight: 0.9,
     thin: 0.75,
   },
+  // Other people's washing, further down the street
+  { name: 'blanket', ...linen(1.3, 1) },
+  { name: 'curtain', ...linen(1, 1.25) },
+  { name: 'cloth', ...linen(1.2, 0.85) },
+  { name: 'dishcloth', ...linen(0.8, 1.05) },
 ];
+
+/** The pieces before the neighbours' own. */
+export const NOTIFICATIONS = 8;
 
 const slab = (u: number, v: number, halfWidth: number, halfHeight: number, round: number) => {
   'use gpu';

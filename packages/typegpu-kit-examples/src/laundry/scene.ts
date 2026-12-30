@@ -1,62 +1,291 @@
-import { cameras, clock, finish, bloom, lighting, passes, targets, text, type Frame, type Scope, type Surface } from '@typegpu/kit';
-import { d, std } from 'typegpu';
+import {
+  bloom,
+  cameras,
+  clock,
+  finish,
+  lighting,
+  meshPool,
+  passes,
+  shading,
+  targets,
+  text,
+  tone,
+  type Frame,
+  type Scope,
+  type Surface,
+} from '@typegpu/kit';
+import { perlin2d } from '@typegpu/noise';
+import { d } from 'typegpu';
+import type { Pointing } from '../contract.ts';
+import type { Settings } from '../settings.ts';
+import { createAnimals } from './animals.ts';
+import { createSound } from './audio.ts';
 import { createCloth, STEP } from './cloth.ts';
+import { createDay } from './day.ts';
+import { createDrops } from './drops.ts';
 import { createFabric } from './fabric.ts';
+import { createFittings } from './fittings.ts';
 import { layoutFor } from './layout.ts';
 import { PIECES } from './pieces.ts';
 import { createPrints } from './prints.ts';
-import { tailor } from './tailor.ts';
+import { airOf, sky, SUN } from './sky.ts';
+import { createStreet } from './street.ts';
+import { NONE, tailor } from './tailor.ts';
 import { createWashing } from './washing.ts';
 import { createWind } from './wind.ts';
 
-export async function createScene(root: Scope, surface: Surface, options: { font: text.Baked }) {
+const LIGHT = {
+  sunDirection: SUN,
+  sunIntensity: 5.2,
+  sunColor: [1, 0.76, 0.47],
+  skyTop: [0.5, 0.68, 1],
+  skyBottom: [0.86, 0.56, 0.4],
+  skyIntensity: 0.62,
+  fogDensity: 0.012,
+  fogFalloff: 0.05,
+  fogStart: 6,
+} as const;
+/** Steps run before the first picture, so the washing already hangs. */
+const SETTLED = 40;
+
+/** Notifications pegged out as washing across a street, each a cloth the wind can take. */
+export async function createScene(
+  root: Scope,
+  surface: Surface,
+  options: { readonly font: text.Baked },
+) {
+  const values = {
+    /** The breeze and the gusts, against an ordinary day's. */
+    wind: 1,
+    /** Do not disturb: the washing is taken in. */
+    quiet: false,
+    sound: true,
+  };
   const pattern = tailor(PIECES);
-  const layout = layoutFor(surface.width / surface.height);
+  let layout = layoutFor(surface.width / surface.height);
+  const noise = perlin2d.staticCache({ root, size: d.vec2u(128) });
   const wind = createWind(root);
   const cloth = createCloth(root, { pieces: PIECES, pattern, wind });
-  const washing = createWashing(cloth, layout, { pop() {}, land() {} });
-  const prints = createPrints(root, text.font(root, options.font));
+  const sound = createSound();
+  const washing = createWashing(cloth, layout, sound);
+  const font = text.font(root, options.font);
+  const prints = createPrints(root, font);
   const fabric = createFabric(root, { cloth, pattern, prints, washing });
-  const { wide } = layout.shots;
-  const view = cameras.orbit(root, { size: surface, target: [...wide.target], distance: wide.distance, yaw: wide.yaw, pitch: wide.pitch, fov: 0.72 });
-  const light = lighting.create(root, {
-    shadow: { extent: 10, size: 2048 },
-    settings: {
-      sunDirection: [0.42, 0.42, -0.8], sunIntensity: 5, sunColor: [1, 0.78, 0.5],
-      skyTop: [0.42, 0.62, 1], skyBottom: [0.75, 0.5, 0.36], skyIntensity: 0.75,
-    },
+  const drops = createDrops(root, cloth, STEP);
+  const day = createDay({ washing, wind, prints, sound, values });
+
+  const view = cameras.orbit(root, {
+    size: surface,
+    target: [...layout.shots.open.target],
+    distance: layout.shots.open.distance,
+    yaw: layout.shots.open.yaw,
+    pitch: layout.shots.open.pitch,
+    fov: 0.72,
+    far: 80,
+    damping: 2.6,
   });
+  const light = lighting.create(root, {
+    shadow: { extent: 11, center: [0, 0.8, -1.2], size: 2048, reach: 16, filter: 9 },
+    shading: { fog: shading.fogIn(airOf) },
+    settings: LIGHT,
+  });
+  const pool = meshPool.create(root);
+  const street = createStreet(root, {
+    pool,
+    doors: layout.ropes.slice(0, 2).map(({ y, z }) => [y - 0.5, z] as const),
+  });
+  const animals = createAnimals(pool, street);
+  const { x, y, z } = layout.signs;
+  const signs = [
+    { words: 'DO NOT\nDISTURB', x: -x, y, z, width: 0.62, height: 0.34 },
+    { words: 'CLEAR ALL', x, y, z, width: 0.88, height: 0.3 },
+  ];
+  const fittings = createFittings(root, {
+    pool,
+    street,
+    washing,
+    font,
+    signs,
+    light: light.inject(),
+  });
+
   const screen = targets.create(root, surface, {
     color: { format: 'rgba16float', samples: 4 },
     depth: { format: 'depth24plus', samples: 4 },
     hdr: { format: 'rgba16float', sampled: true },
   });
-  const scene = passes.create(root, { color: screen.color, resolve: screen.hdr, depth: screen.depth, camera: view }).pipe(light.inject());
-  scene.add(fabric.drawing, passes.drawing({ ...passes.fullScreen, at: (i: number) => { 'use gpu'; const c = passes.fullScreen.at(i, 0); return passes.ScreenVertex({ position: d.vec4f(c.position.xy, 1, 1), uv: c.uv }); }, depthStencil: { depthCompare: 'less-equal', depthWriteEnabled: false }, pixelOf: (c) => { 'use gpu'; return d.vec4f(std.mix(d.vec3f(0.1,0.3,0.8), d.vec3f(0.6,0.7,0.8), c.uv.y), 1); }, only: 'color' }));
-  light.shadow.add(fabric.caster);
-  const glow = bloom.create(root, { source: screen.hdr });
-  const final = finish.create(root, { format: surface.format, source: screen.hdr, glow, settings: { vignette: 0.3 } });
-  for (const i of PIECES.keys()) if (i !== 1) washing.place(i);
+  const scene = passes
+    .create(root, {
+      color: screen.color,
+      resolve: screen.hdr,
+      depth: screen.depth,
+      camera: view,
+    })
+    .pipe(light.inject())
+    .pipe(noise.inject());
+  scene.add(
+    street.renderer,
+    fabric.drawing,
+    sky,
+    fittings.cords,
+    fittings.lettering,
+    drops.drawing,
+  );
+  light.shadow.add(street.renderer, fabric.caster);
+  const glow = bloom.create(root, { source: screen.hdr, settings: { threshold: 1.1 } });
+  const final = finish.create(root, {
+    format: surface.format,
+    source: screen.hdr,
+    glow,
+    tone: tone.agx,
+    settings: { vignette: 0.28, glowIntensity: 0.1, exposure: 1.1 },
+  });
+
+  day.begin();
   await root.compile();
   prints.record();
+
   const sim = clock.fixedStep({ step: STEP });
-  let time = 0;
   const eye = d.vec3f();
-  cloth.hand.write({ at: d.vec3f(), piece: 0xffffffff, eye: d.vec3f(), toward: d.vec3f(0,0,1), walls: 3.1 });
+  const mood = { gust: 0 };
+  let time = 0;
+  let settled = false;
+  let grasping = false;
+  let grabbed = -1;
+
+  const aimAt = (px: number, py: number) => view.rayAt(px, py, day.ray);
+  /** Whether the pointer's ray meets a plate `width` by `height` around a point. */
+  const hits = (at: readonly [number, number, number], width: number, height: number) => {
+    const { origin, direction } = day.ray;
+    const t = (at[2] - origin[2]!) / direction[2]!;
+    const dx = origin[0]! + direction[0]! * t - at[0];
+    const dy = origin[1]! + direction[1]! * t - at[1];
+    return Math.abs(dx) < width / 2 && Math.abs(dy) < height / 2;
+  };
+  const catAt = () => {
+    const { rope, x: along } = layout.cat;
+    const line = washing.ropes.at(rope, along);
+    return [line.x, line.y - 0.015, line.z] as const;
+  };
+
+  const pointing = {
+    press(px, py) {
+      day.touch();
+      aimAt(px, py);
+      const [shush, clear] = signs;
+      const bird = day.mood.bird;
+      if (hits([clear!.x, clear!.y, clear!.z], clear!.width + 0.1, clear!.height + 0.1)) {
+        day.clearAll();
+      } else if (hits([shush!.x, shush!.y, shush!.z], shush!.width + 0.1, shush!.height + 0.1)) {
+        values.quiet = !values.quiet;
+      } else if (hits(catAt(), 1.05, 0.6)) {
+        day.wakeCat();
+      } else if (bird.away === 0 && hits([bird.x, bird.y + 0.15, bird.z], 0.5, 0.4)) {
+        day.startle();
+      } else day.puff();
+    },
+    drag(px, py, start) {
+      day.touch();
+      aimAt(px, py);
+      if (start) grasping = day.grab();
+    },
+    end() {
+      day.release();
+    },
+  } satisfies Pointing;
+
+  const settings: Settings<typeof values> = {
+    values,
+    knobs: {
+      wind: { min: 0, max: 2, step: 0.05 },
+      quiet: { label: 'do not disturb', live: true },
+      sound: {},
+    },
+    write(key) {
+      if (key) day.touch();
+      sound.setOn(values.sound);
+    },
+    actions: {
+      'clear all': () => {
+        day.touch();
+        day.clearAll();
+      },
+    },
+  };
+
+  const pose = (frame: Frame) => {
+    const { target, distance, yaw, pitch } = day.shot;
+    const drift = Math.sin(time * 0.31);
+    view.goal.target = [target[0] + drift * 0.05, target[1], target[2]];
+    view.goal.distance = distance;
+    view.goal.yaw = yaw + drift * 0.03;
+    view.goal.pitch = pitch + Math.sin(time * 0.23) * 0.01;
+    view.update(frame.dt);
+    const { pose: now } = view;
+    eye.x = now.target[0] + now.distance * Math.sin(now.yaw) * Math.cos(now.pitch);
+    eye.y = now.target[1] + now.distance * Math.sin(now.pitch);
+    eye.z = now.target[2] + now.distance * Math.cos(now.yaw) * Math.cos(now.pitch);
+  };
+
   return {
+    settings,
+    pointing,
+    destroy: () => sound.destroy(),
+
     frame(frame: Frame) {
       time += frame.dt;
-      view.update(frame.dt);
-      const steps = sim.update(frame.dt);
-      wind.state.breeze = d.vec3f(0.5, 0.2, 2.2);
-      for (let i = 0; i < steps; i++) washing.step(STEP, 1, -1);
-      wind.write(frame.dt);
-      const fresh = washing.write(eye, -1);
+      const next = layoutFor(surface.width / surface.height);
+      if (next !== layout) {
+        layout = next;
+        washing.arrange(next);
+      }
+      street.widen(layout.walls);
+      pose(frame);
+
+      const steps = settled ? sim.update(frame.dt) : SETTLED;
+      settled = true;
+      day.move(frame.dt);
+      for (let i = 0; i < steps; i++) {
+        day.step(STEP);
+        washing.step(STEP, day.blowing * 3 + 0.4, day.held);
+      }
+      mood.gust += (day.blowing - mood.gust) * Math.min(frame.dt * 6, 1);
+      wind.write(steps * STEP);
+      const fresh = washing.write(eye, day.held);
+      cloth.hand.write({
+        at: day.hand,
+        piece: day.held < 0 ? NONE : day.held,
+        eye: d.vec3f(...(day.ray.origin as [number, number, number])),
+        toward: d.vec3f(...(day.ray.direction as [number, number, number])),
+        walls: layout.walls - 0.08,
+      });
       fabric.write(time);
+      drops.write(washing.garments.map((g) => (g.state === 'away' ? 0 : g.wet)));
+      fittings.write();
+      const { bird, awake } = day.mood;
+      animals.write(time, {
+        cat: catAt(),
+        tilt: 0,
+        awake,
+        pigeon: [bird.x, bird.y, bird.z],
+        facing: bird.away > 4.2 ? -1 : 1,
+        flying: bird.away > 0 ? 1 : 0,
+        wind: mood.gust,
+      });
+
       const compute = frame.encoder.beginComputePass();
       if (fresh) cloth.lay(compute);
-      for (let i = 0; i < steps; i++) cloth.step(compute);
+      if (grasping && grabbed !== day.held) cloth.grasp(compute);
+      grabbed = day.held;
+      grasping = false;
+      drops.spawn(compute, frame);
+      for (let i = 0; i < steps; i++) {
+        cloth.step(compute);
+        drops.step(compute);
+      }
+      drops.compact(compute, sim.ahead);
       compute.end();
+
       light.shadow.record(frame);
       scene.record(frame);
       glow.record(frame);

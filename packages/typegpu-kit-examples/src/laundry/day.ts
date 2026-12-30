@@ -1,0 +1,309 @@
+// The course of a washing day: what happens by itself, what a hand does, and what the wind does
+
+import { cameras } from '@typegpu/kit';
+import { d } from 'typegpu';
+import type { Sound } from './audio.ts';
+import type { Shot } from './layout.ts';
+import { NOTIFICATIONS, PIECES } from './pieces.ts';
+import type { Prints } from './prints.ts';
+import type { Washing, Way } from './washing.ts';
+import type { Wind } from './wind.ts';
+
+const NEXT = 1;
+const SHEET = 2;
+const SOCK = 4;
+/** Seconds of the day that plays by itself, and when each part of it begins. */
+const DAY = 13.4;
+const AT = { swipe: 0.9, next: 1.35, gust: 4.1, haul: 7.9 };
+/** Seconds without a touch before the day goes on by itself. */
+const REST = 6;
+/** Seconds a gust takes to build, to blow and to die down. */
+const GUST = { build: 0.45, blow: 1.35, fade: 1.1 };
+/** A pull this far, in metres, or this fast, in metres a second, takes a piece off its pegs. */
+const TUG = { far: 0.6, fast: 5 };
+/** The height of a line above the cloth's own edge, where a hand still finds the piece. */
+const NEARBY = 0.08;
+
+export interface Values {
+  wind: number;
+  quiet: boolean;
+}
+
+export function createDay(options: {
+  washing: Washing;
+  wind: Wind;
+  prints: Prints;
+  sound: Sound;
+  values: Values;
+}) {
+  const { washing, wind, prints, sound, values } = options;
+  const { garments } = washing;
+  let calls = 15;
+  let jersey = 0;
+  let clock = 0;
+  let untouched = REST + 1;
+  let gusting = -1;
+  let scattered = 0;
+  let awake = 0;
+  let glance = 0;
+  let bird = { away: 0, x: 0, y: 0, z: 0 };
+  let returning = 0;
+  let quiet = false;
+  let held = -1;
+  const from = d.vec3f();
+  const hand = d.vec3f();
+  const last = d.vec3f();
+  const pull = d.vec3f();
+  const puffed = d.vec3f();
+  const ray: cameras.CpuRay<number[]> = { origin: [0, 0, 0], direction: [0, 0, -1] };
+
+  const isOut = (i: number) => garments[i]!.state === 'hung';
+  const spare = () => (jersey === 0 ? NEXT : 0);
+
+  /** Hauls out the next call from Mamma, one more than the last. */
+  const ring = (wet: number, behind = 0) => {
+    const next = spare();
+    if (garments[next]!.state !== 'away') return;
+    prints.count(next, calls++);
+    prints.record();
+    jersey = next;
+    washing.haul(next, wet, behind);
+  };
+
+  const gust = () => {
+    if (gusting >= 0) return;
+    gusting = 0;
+    scattered = 0;
+    const { walls } = washing.layout;
+    for (const [i, g] of garments.entries()) {
+      if (g.state !== 'hung' || i === SOCK || i === held) continue;
+      const across = (g.x + walls) / (walls * 2);
+      const last = i === SHEET;
+      const way: Way = last ? 'lens' : 'roofs';
+      washing.unpeg(i, 1, way, last ? 1.05 : 0.42 + across * 0.5, last ? 0.07 : 0.09);
+    }
+    startle();
+  };
+
+  const startle = () => {
+    if (bird.away === 0) bird.away = 0.001;
+  };
+
+  const haulAll = (wet: number) => {
+    let behind = 0;
+    if (garments[jersey]!.state !== 'hung') ring(1);
+    for (const i of PIECES.keys()) {
+      if (i <= NEXT || garments[i]!.state !== 'away') continue;
+      washing.haul(i, i < NOTIFICATIONS ? wet : 0.1, garments[i]!.rope === 0 ? behind : 0);
+      behind = 0;
+    }
+  };
+
+  const reach = (z: number, out: d.v3f) => {
+    const [ox, oy, oz] = ray.origin as [number, number, number];
+    const [dx, dy, dz] = ray.direction as [number, number, number];
+    const t = (z - oz) / dz;
+    out.x = ox + dx * t;
+    out.y = oy + dy * t;
+    out.z = z;
+    return out;
+  };
+
+  /** The piece under the ray, nearest first. */
+  const pick = () => {
+    let found = -1;
+    let nearest = -Infinity;
+    for (const [i, g] of garments.entries()) {
+      if (g.state !== 'hung' || g.popping.length > 0) continue;
+      const line = washing.ropes.at(g.rope, g.x);
+      if (line.z <= nearest) continue;
+      const at = reach(line.z, from);
+      const piece = PIECES[i]!;
+      const within =
+        Math.abs(at.x - g.x) < piece.width / 2 + 0.05 &&
+        at.y < line.y + NEARBY &&
+        at.y > line.y - piece.height - 0.1;
+      if (!within) continue;
+      found = i;
+      nearest = line.z;
+    }
+    return found;
+  };
+
+  const day = {
+    ray,
+    hand,
+    /** The piece a hand holds, or -1. */
+    get held() {
+      return held;
+    },
+    /** How hard it blows, from 0 to 1. */
+    get blowing() {
+      if (gusting < 0) return 0;
+      const { build, blow, fade } = GUST;
+      if (gusting < build) return (gusting / build) ** 2;
+      return Math.min(Math.max(1 - (gusting - build - blow) / fade, 0), 1);
+    },
+    get shot(): Shot {
+      const { open, wide, sock } = washing.layout.shots;
+      if (untouched < REST) return wide;
+      if (clock < AT.swipe + 0.3 || clock > DAY - 1.6) return open;
+      if (clock > AT.gust + 1.5 && clock < AT.haul + 0.4) return sock;
+      return wide;
+    },
+    get mood() {
+      return { awake, bird };
+    },
+    begin() {
+      for (const i of PIECES.keys()) if (i !== NEXT) washing.place(i);
+    },
+    touch() {
+      sound.wake();
+      untouched = 0;
+    },
+    /** Clears every notification but one. */
+    clearAll: gust,
+    /** A tap: a puff of air at what is there. */
+    puff() {
+      const at = reach(-0.3, from);
+      wind.state.puffAt = d.vec3f(at.x, at.y, at.z);
+      puffed.x = 0;
+      puffed.y = 2;
+      puffed.z = -13;
+    },
+    wakeCat() {
+      glance = 2.2;
+      sound.meow();
+    },
+    startle() {
+      startle();
+      sound.coo();
+    },
+    grab() {
+      held = pick();
+      if (held < 0) {
+        const at = reach(0, last);
+        wind.state.puffAt = d.vec3f(at.x, at.y, at.z);
+        return false;
+      }
+      const z = washing.ropes.at(garments[held]!.rope, garments[held]!.x).z;
+      reach(z + 0.12, hand);
+      for (const axis of ['x', 'y', 'z'] as const) {
+        last[axis] = hand[axis];
+        from[axis] = hand[axis];
+      }
+      return true;
+    },
+    move(dt: number) {
+      if (held < 0) {
+        // A hand through empty air drags the air with it
+        const at = reach(0, hand);
+        const speed = Math.max(dt, 1 / 120);
+        puffed.x = Math.min(Math.max(((at.x - last.x) / speed) * 1.6, -15), 15);
+        puffed.y = Math.min(Math.max(((at.y - last.y) / speed) * 1.6, -15), 15);
+        puffed.z = Math.hypot(puffed.x, puffed.y) * -0.35;
+        wind.state.puffAt = d.vec3f(at.x, at.y, -0.2);
+        last.x = at.x;
+        last.y = at.y;
+        return;
+      }
+      const g = garments[held]!;
+      const z = washing.ropes.at(g.rope, g.x).z;
+      reach(z + 0.3, hand);
+      const [dx, dy] = [hand.x - from.x, hand.y - from.y];
+      const step = Math.max(dt, 1 / 120);
+      pull.x += ((hand.x - last.x) / step - pull.x) * 0.35;
+      pull.y += ((hand.y - last.y) / step - pull.y) * 0.35;
+      last.x = hand.x;
+      last.y = hand.y;
+      if (Math.hypot(dx, dy) > TUG.far || Math.hypot(pull.x, pull.y) > TUG.fast) {
+        washing.unpeg(held, dx < 0 ? -1 : 1, 'roofs', 0, 0.12);
+      }
+    },
+    release() {
+      held = -1;
+      pull.x = 0;
+      pull.y = 0;
+    },
+
+    step(dt: number) {
+      untouched += dt;
+      const before = clock;
+      if (values.quiet !== quiet) {
+        quiet = values.quiet;
+        for (const i of PIECES.keys()) if (quiet) washing.takeIn(i);
+        if (!quiet) haulAll(0.5);
+      }
+      if (untouched > REST && !quiet) {
+        const past = (at: number) => before < at && clock >= at;
+        clock += dt;
+        if (past(AT.swipe) && isOut(jersey)) washing.unpeg(jersey, 1, 'roofs', 0, 0.2);
+        if (past(AT.next)) ring(1);
+        if (past(AT.gust)) gust();
+        if (past(AT.haul)) haulAll(0.55);
+        if (clock > DAY) clock = 0;
+      } else if (!quiet) {
+        // While someone plays, what they swiped away comes back after a while
+        clock = AT.haul - 0.5;
+        returning = garments.some((g, i) => i > NEXT && g.state === 'away') ? returning + dt : 0;
+        if (garments[jersey]!.state !== 'hung' && garments[spare()]!.state === 'away') ring(1);
+        if (returning > 3.2 && gusting < 0) {
+          haulAll(0.7);
+          returning = 0;
+        }
+      }
+
+      if (gusting >= 0) {
+        gusting += dt;
+        if (gusting > GUST.build + GUST.blow + GUST.fade) gusting = -1;
+      }
+      const blowing = day.blowing;
+      scattered += dt;
+      const lull = 0.75 + Math.sin(scattered * 0.9) * 0.3;
+      const { breeze } = wind.state;
+      breeze.x = (0.35 * lull + blowing * 2.2) * values.wind;
+      breeze.y = (0.1 + blowing * 1.6) * values.wind;
+      breeze.z = (1.5 * lull + blowing * 8.5) * values.wind;
+      wind.state.rough = (0.9 + blowing * 3.6) * (0.3 + values.wind * 0.7);
+      for (const axis of ['x', 'y', 'z'] as const) {
+        puffed[axis] *= Math.exp(-dt * 6);
+        wind.state.puff[axis] = puffed[axis];
+      }
+
+      // The gust wakes the cat for a look at what is left
+      const since = untouched > REST ? clock - AT.gust : -1;
+      if (since > 2.1 && since < 3.5) glance = Math.max(glance, 0.1);
+      glance = Math.max(glance - dt, 0);
+      awake += ((glance > 0 ? 1 : 0) - awake) * Math.min(dt * 9, 1);
+      fly(dt);
+      sound.air(blowing, garments.filter((g) => g.state !== 'away').length / PIECES.length);
+      for (const g of garments) {
+        if (g.state === 'hung' && Math.abs(g.speed) > 0.8) {
+          sound.squeak(g.x / washing.layout.walls, Math.abs(g.speed));
+          break;
+        }
+      }
+    },
+  };
+
+  const fly = (dt: number) => {
+    const { pigeon } = washing.layout;
+    const line = washing.ropes.at(0, pigeon);
+    if (bird.away > 0) {
+      bird.away += dt;
+      const t = bird.away;
+      if (t < 4.2) {
+        bird = { away: t, x: line.x + t * 1.4 + t * t * 0.4, y: 1.05 + t * 1.5, z: -t * t * 1.3 };
+      } else if (t < 6.4) {
+        // Comes back the way it went
+        const s = 1 - (t - 4.2) / 2.2;
+        const ease = s * s * (3 - 2 * s);
+        bird = { away: t, x: line.x + ease * 5, y: line.y + 0.02 + ease * 2.6, z: line.z - ease * 5 };
+      } else bird.away = 0;
+    }
+    if (bird.away === 0) bird = { away: 0, x: line.x, y: line.y + 0.008, z: line.z };
+  };
+  return day;
+}
+
+export type Day = ReturnType<typeof createDay>;

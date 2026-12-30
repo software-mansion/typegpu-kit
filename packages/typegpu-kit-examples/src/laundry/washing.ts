@@ -202,6 +202,7 @@ export function createWashing(cloth: Cloth, layout: Layout, events: Events) {
             if (g.popping.length === 0) setState(g, 'loose');
           }
         }
+        if (held === i && g.state === 'loose') g.since = 0;
         if (g.state === 'loose' && g.since > FLIGHT && held !== i) washing.vanish(i);
       }
       ropes.step(dt, gust);

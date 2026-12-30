@@ -248,6 +248,22 @@ export function createPrints(root: TgpuRoot, font: Font) {
     return d.vec4f(dye, 0.1);
   };
 
+  const linenDye = (uv: d.v2f, piece: number) => {
+    'use gpu';
+    const stripe = std.step(0.5, std.fract(uv.x / 0.24));
+    const check = std.step(0.5, std.fract(uv.x / 0.2)) + std.step(0.5, std.fract(uv.y / 0.2));
+    if (piece === 8) {
+      return d.vec4f(std.mix(WHITE, RED, check * 0.42), 0.1);
+    }
+    if (piece === 9) {
+      return d.vec4f(YELLOW * 1, 0.1);
+    }
+    if (piece === 10) {
+      return d.vec4f(std.mix(WHITE, SEA, stripe), 0.1);
+    }
+    return d.vec4f(ROSE * 1, 0.1);
+  };
+
   const labels = root.createReadonly(
     d.arrayOf(d.vec4f, LABELS.length * 2),
     LABELS.flatMap(({ piece, at, hue }) => [
@@ -276,8 +292,10 @@ export function createPrints(root: TgpuRoot, font: Font) {
         dye = scarfDye(uv);
       } else if (piece === 6) {
         dye = towelDye(uv);
-      } else {
+      } else if (piece === 7) {
         dye = pillowDye(uv);
+      } else {
+        dye = linenDye(uv, piece);
       }
       for (let i = d.u32(0); i < LABELS.length; i++) {
         const label = d.vec4f(labels.$[i * 2]);

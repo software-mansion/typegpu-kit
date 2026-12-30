@@ -15,6 +15,11 @@ export interface Layout {
   readonly ropes: readonly Rope[];
   /** The line each piece hangs on, and where along it. */
   readonly places: readonly (readonly [rope: number, x: number])[];
+  /** Where the cat sleeps, and where along the front line the pigeon sits. */
+  readonly cat: { readonly rope: number; readonly x: number };
+  readonly pigeon: number;
+  /** The sign on the right; the one on the left mirrors it. */
+  readonly signs: { readonly x: number; readonly y: number; readonly z: number };
   readonly shots: { readonly open: Shot; readonly wide: Shot; readonly sock: Shot };
 }
 
@@ -23,7 +28,12 @@ const WIDE: Layout = {
   ropes: [
     { y: 1.02, z: 0, half: 4.6 },
     { y: 2.2, z: -1.7, half: 4.6 },
+    { y: 3.1, z: -3.4, half: 4.6 },
+    { y: 3.5, z: -6.8, half: 4.6 },
   ],
+  cat: { rope: 2, x: -0.55 },
+  pigeon: 0.42,
+  signs: { x: 2.66, y: 2.62, z: -0.9 },
   places: [
     [0, -1.98],
     [0, -1.98],
@@ -32,7 +42,11 @@ const WIDE: Layout = {
     [0, 2.12],
     [1, 0.1],
     [1, -1.95],
-    [1, 2.15],
+    [1, 2.12],
+    [2, -2.1],
+    [2, 2.2],
+    [3, -0.9],
+    [3, 1.1],
   ],
   shots: {
     open: { target: [-1.35, 0.5, 0], distance: 3.4, yaw: 0.2, pitch: -0.1 },
@@ -46,8 +60,12 @@ const TALL: Layout = {
   ropes: [
     { y: 0.62, z: 0, half: 3 },
     { y: 1.95, z: -0.9, half: 3 },
-    { y: 2.75, z: -1.9, half: 3 },
+    { y: 2.85, z: -1.9, half: 3 },
+    { y: 3.7, z: -3.6, half: 3 },
   ],
+  cat: { rope: 3, x: -0.3 },
+  pigeon: 1.02,
+  signs: { x: 1.12, y: 3.0, z: -0.5 },
   places: [
     [0, -0.42],
     [0, -0.42],
@@ -56,7 +74,11 @@ const TALL: Layout = {
     [0, 0.68],
     [1, 6],
     [2, -0.6],
-    [1, 6],
+    [1, 7],
+    [3, 1.1],
+    [3, 6],
+    [3, 7],
+    [3, 8],
   ],
   shots: {
     open: { target: [-0.3, 0.3, 0], distance: 4.1, yaw: 0.14, pitch: -0.1 },

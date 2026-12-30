@@ -80,7 +80,7 @@ export function createCloth(
   /** Position, and 0 in w for a particle a peg holds. */
   const position = root.createBuffer(Points).$usage('storage');
   const before = root.createMutable(Points);
-  const velocity = root.createMutable(Points);
+  const speed = root.createBuffer(Points).$usage("storage");
   const normal = root.createBuffer(Points).$usage('storage');
   const air = root.createMutable(Points);
   const threads = root.createReadonly(
@@ -103,6 +103,7 @@ export function createCloth(
 
   const points = position.as('mutable');
   const normals = normal.as('mutable');
+  const velocity = speed.as("mutable");
   const pegUvs = pieces.flatMap((piece) => piece.pegs.map(([u, v]) => d.vec2f(u, v)));
 
   /** Lays a piece out below its line in loose folds. */
@@ -387,6 +388,7 @@ export function createCloth(
     /** Read-only members for vertex stages. */
     points: position.as('readonly'),
     normals: normal.as('readonly'),
+    speeds: speed.as("readonly"),
     threads,
 
     writePegs(states: readonly PegState[]) {
