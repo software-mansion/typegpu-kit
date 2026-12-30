@@ -86,8 +86,8 @@ const FARTHEST = 24;
 /** World z past which the pointer carries nothing: the duvet would end up behind the sleeper. */
 const HEADBOARD = -0.35;
 
-/** The slope the pointer drags the duvet along: up and towards the foot of the bed. */
-export const DRAG_SLOPE = std.normalize(d.vec3f(0, 1, -0.3));
+/** The normal of the slope the pointer drags the duvet along, up and towards the foot of the bed. */
+export const DRAG_NORMAL = std.normalize(d.vec3f(0, 1, -0.3));
 
 const Picked = d.struct({ key: d.atomic(d.u32) });
 const Held = d.struct({ particle: d.u32, at: d.vec3f });
@@ -326,7 +326,7 @@ export function createDuvet(root: TgpuRoot) {
       held.$.at += ray.$.carry;
       return;
     }
-    const slope = d.vec3f(DRAG_SLOPE);
+    const slope = d.vec3f(DRAG_NORMAL);
     const fall = std.dot(ray.$.direction, slope);
     if (fall > -0.02) return;
     const far = std.dot(held.$.at - ray.$.origin, slope) / fall;

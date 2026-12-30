@@ -223,8 +223,6 @@ export function createRoom(root: TgpuRoot, pool: MeshPool, numerals: Numerals) {
     },
   });
 
-  return {
-    drawings: [cloth.renderer(), wood.renderer(), wall],
-    casters: [cloth.renderer(), wood.renderer()],
-  };
+  const casters = [cloth.renderer(), wood.renderer()];
+  return { drawings: [...casters, wall], casters };
 }

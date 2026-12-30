@@ -45,7 +45,7 @@ const SPANS = 2.6;
 /** Metres from the camera to the bed on a wide screen. */
 const NEAREST = 4.65;
 /** Steps the duvet has fallen towards the sleeper when the first frame shows. */
-const SETTLING = 16;
+const SETTLING = 42;
 /** Snoozes until the morning starts over at seven. */
 const MORNING = 24;
 /** The most steps of the duvet a frame takes. */
@@ -54,7 +54,12 @@ const STEPS = 5;
 const CLOSE = 0.12;
 /** What the camera looks at, and on the caught face, on wide and tall screens. */
 const TARGET = [0, 0.6, 0] as const;
-const CLOSE_UP = { near: 0.36, wide: [0, 0.78, -0.4], tall: [0, 0.75, -0.2] } as const;
+const CLOSE_UP = {
+  near: 0.36,
+  tallNear: 0.3,
+  wide: [0, 0.78, -0.4],
+  tall: [0, 0.75, -0.2],
+} as const;
 /** How much farther away the camera steps from the flying duvet. */
 const STEPS_BACK = 0.14;
 /** The duvet before its first report. */
@@ -68,11 +73,14 @@ const Touch = d.struct({
   press: d.f32,
 });
 
+/** Snoozes over which the sun moves on; later, it would leave the bed. */
+const SUNRISE = 12;
+
 /** How the light moves on with every snooze: the sun's height and turn, and its colour. */
 const sunAt = (late: number) => {
-  const high = 0.5 + late * 0.03;
-  const round = -1.2 + late * 0.05;
-  const warm = Math.min(1, late / 12);
+  const warm = Math.min(1, late / SUNRISE);
+  const high = 0.5 + warm * 0.2;
+  const round = -1.2 + warm * 0.3;
   return {
     direction: [
       Math.cos(high) * Math.sin(round),
@@ -176,7 +184,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     grade: (color, uv) => {
       'use gpu';
       const off = (uv - touch.$.at) * d.vec2f(1 / touch.$.aspect, 1);
-      const radius = (0.036 - touch.$.press * 0.007) * std.min(1, 1 / std.sqrt(touch.$.aspect));
+      const radius = (0.045 - touch.$.press * 0.008) * std.min(1, 1 / std.sqrt(touch.$.aspect));
       const far = std.length(off) - radius;
       const disc = std.smoothstep(0.0018, -0.0018, far) * 0.42;
       const rim = std.smoothstep(0.0022, 0.0006, std.abs(far)) * 0.9;
@@ -216,13 +224,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   /** The hour the light has reached, in snoozes. */
   let hour = 0;
 
-  const settledBody = { middle: d.vec4f(), axis: d.vec4f(0, 1, 0, 0), limbs: sleeper.shape.limbs };
   const copyBody = () => ({
     middle: d.vec4f(sleeper.shape.middle),
     axis: d.vec4f(sleeper.shape.axis),
     limbs: sleeper.shape.limbs.map(({ a, b }) => ({ a: d.vec4f(a), b: d.vec4f(b) })),
   });
-  let before: ReturnType<typeof copyBody> = settledBody;
+  let before = copyBody();
   let seconds = 0;
   let pulled = 0;
 
@@ -244,7 +251,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       // Whoever plays may zoom, on top of where the story has the camera
       zoom *= view.goal.distance / asked;
       const close = tall ? now.closer : now.close;
-      const away = (1 + now.back * STEPS_BACK) * (1 - close * CLOSE_UP.near) * zoom;
+      const away =
+        (1 + now.back * STEPS_BACK) *
+        (1 - close * (tall ? CLOSE_UP.tallNear : CLOSE_UP.near)) *
+        zoom;
       const [nearest, farthest] = view.distanceRange;
       asked = Math.min(farthest, Math.max(nearest, distanceOf(surface) * away));
       view.goal.distance = asked;
@@ -325,7 +335,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       scene.record(frame);
       glow.record(frame);
       const pressing = player.now.touches ? 1 : 0;
-      dot += (pressing - dot) * clock.ease(dt, 14);
+      dot += (pressing - dot) * clock.ease(dt, 26);
       touch.write({
         at: player.now.finger,
         aspect: surface.height / surface.width,

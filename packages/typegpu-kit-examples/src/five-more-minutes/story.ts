@@ -1,6 +1,6 @@
 import { clock } from '@typegpu/kit';
 import { bump, mix, smooth } from './easing.ts';
-import type { Pose } from './sleeper.ts';
+import { createStage } from './stage.ts';
 
 /** Seconds into its waking at which the exposed clock does things. */
 const WAKING = {
@@ -11,9 +11,9 @@ const WAKING = {
   haul: 2.8,
   over: 3.25,
   raise: 3.35,
-  slap: 4.1,
-  lift: 4.25,
-  done: 4.75,
+  slap: 3.9,
+  lift: 4.05,
+  done: 4.55,
 };
 /** Seconds the glove takes to come down on Snooze. */
 const STRIKE = 0.09;
@@ -31,6 +31,8 @@ const STILL = 1;
 const HEAP = { wide: 1.5, covers: 0.35, for: 0.6 };
 /** Reported particles behind the dial that make a billow come through the sleeper. */
 const BEHIND = 20;
+/** Seconds after which a billow has landed. */
+const SETTLED = 1.6;
 /** Metres of pull it takes to expose the sleeper, and the slack before its arms feel any. */
 const FREE = 0.62;
 const SLACK = 0.1;
@@ -58,20 +60,6 @@ export interface Sensed {
 
 export type Story = ReturnType<typeof createStory>;
 
-const makeHand = () => ({
-  /** Where it takes the hem, and how strongly, from 0 to 1. */
-  target: [0, 0, 0] as [number, number, number],
-  grip: 1,
-  /** From 0, free, to 1, on the duvet, and which part of it: the hem or Snooze. */
-  held: 1,
-  on: 'hem' as 'hem' | 'snooze',
-  curl: 1,
-  slack: 0,
-  /** How far it is raised to strike, from 0 to 1, and how much bigger that makes it. */
-  raised: 0,
-  size: 1,
-});
-
 /**
  * The fight over the duvet, on the CPU: what the sleeper does as the alarm rings, how far its arms
  * give and when it lets go. It writes a pose, a face and two hands for the frame.
@@ -89,6 +77,7 @@ export function createStory(tell: (cue: Cue) => void) {
   /** What is left of the sleeper's strength, from 1 to 0. */
   let stamina = 1;
   let pulled = false;
+  let held = false;
   /** Seconds since anybody held the duvet. */
   let loose = 9;
   /** Seconds the duvet has lain in a heap. */
@@ -106,69 +95,8 @@ export function createStory(tell: (cue: Cue) => void) {
   const rolling = clock.spring({ stiffness: 34, damping: 7 });
   const leaning = clock.spring({ stiffness: 60, damping: 11, value: 0.62 });
 
-  const pose: Pose = {
-    x: 0,
-    y: 0.34,
-    z: -0.1,
-    lean: 0.62,
-    roll: 0,
-    tilt: 0,
-    breath: 0,
-    knees: 0.75,
-    sway: 0,
-    hammer: 0,
-  };
-  const face = {
-    gaze: [0, 0] as [number, number],
-    lids: [1, 1] as [number, number],
-    brow: 0,
-    mouth: 0,
-    smile: 0,
-    pupil: 1,
-  };
-  const hands = [makeHand(), makeHand()];
-
-  const now = {
-    pose,
-    face,
-    hands,
-    ringing: 0,
-    snoozes: 0,
-    /** How far each button is pressed, from 0 to 1. */
-    pressed: [0, 0] as [number, number],
-    /** How brightly Snooze lights up as it is hit, from 0 to 1. */
-    lit: 0,
-    /** How fast the freed duvet flies off, in metres a second: up and towards the feet. */
-    carry: [0, 0] as [number, number],
-    /** How hard the sleeper's feet spread the duvet out again, from 0 to 1. */
-    spread: 0,
-    /** How strongly the sleeper billows the whole duvet back over the bed, from 0 to 1. */
-    toss: 0,
-    /** How far the billow has run from the hem to the feet, from 0 to 1. */
-    wave: 0,
-    /** 1 when the billow finds the duvet off the dial, maybe behind it. */
-    through: 0,
-    /** Where the rest of the hem goes as the sleeper hauls it over, how strongly, and its drape. */
-    hem: { y: 0, z: 0, grip: 0, drape: 0 },
-    /** Whether the freed duvet is flying, whoever holds it. */
-    flying: false,
-    exposed: false,
-    /** Whether the sleeper has torn the duvet from whoever holds it. */
-    torn: false,
-    /** How far the camera steps back from the flying duvet, and comes close to the caught face, from 0 to 1. */
-    back: 0,
-    close: 0,
-    /** How far it has come to the stare alone, once the time has been read. */
-    closer: 0,
-    /** How firmly each button is held up by its sides to be read, Snooze and Stop, from 0 to 1. */
-    shown: [0, 0] as [number, number],
-    /** How hard the wall shakes. */
-    shake: 0,
-    /** 1 while the left hand is out over the duvet to slap Snooze. */
-    slapping: 0,
-    /** How fast asleep the sleeper is, from 0 to 1. */
-    snores: 0,
-  };
+  const now = createStage();
+  const { pose, face, hands } = now;
 
   const startle = () => {
     startled = 0;
@@ -177,7 +105,6 @@ export function createStory(tell: (cue: Cue) => void) {
 
   const snooze = () => {
     snoozes++;
-    until = 0;
     now.snoozes = snoozes;
   };
 
@@ -205,9 +132,11 @@ export function createStory(tell: (cue: Cue) => void) {
     const holding = pull !== undefined;
     const effort = Math.max(0, (pull ?? 0) - SLACK);
     if (effort > 0 && !pulled) tell('grab');
-    // Left alone, it billows the duvet straight again
-    if (effort > 0) loose = 0;
-    else if (!holding) loose += dt;
+    // Left alone, it billows the duvet straight again, until somebody takes hold
+    if (effort > 0 || (held && !holding)) loose = 0;
+    else if (holding) loose = Math.max(loose, SETTLED);
+    else loose += dt;
+    held = holding;
     const messy = sensed.wide < HEAP.wide || sensed.cover < HEAP.covers;
     if (loose < 0.3) now.through = sensed.behind >= BEHIND || sensed.cover < HEAP.covers ? 1 : 0;
     heaped = !holding && loose > 1.8 && messy ? heaped + dt : 0;
@@ -226,10 +155,10 @@ export function createStory(tell: (cue: Cue) => void) {
     );
     // It heaves the hem back up the bed, less each time
     const back = bump(heave, 0.12, 0.42) * (0.42 + 0.22 * stamina);
-    const give = effort * mix(0.92, 0.66, stamina);
+    const give = effort * mix(0.95, 0.76, stamina);
     const dodge = bump(dodged - 0.07, 0.1, 0.4) * 0.42;
     const burrow = bump(snoozed, 0.3, 1.2) * 0.16;
-    drawn.step(Math.min(give - back * Math.min(1, effort * 4), FREE + 0.1) - dodge - burrow, dt);
+    drawn.step(Math.min(give - back * Math.min(1, effort * 4), FREE + 0.16) - dodge - burrow, dt);
     // A pull to the side can bare it too, whatever its arms have left
     bare = holding && sensed.cover < BARE.share ? bare + dt : 0;
     if ((stamina <= 0 && drawn.value > FREE * 0.7) || bare > BARE.for) {
@@ -244,6 +173,11 @@ export function createStory(tell: (cue: Cue) => void) {
     }
 
     const tug = Math.min(1, strain * 1.4);
+    // The middle of the hem goes over the bells, where it would catch, and lies across the dial
+    const down = Math.max(0, drawn.value);
+    now.hem.tug = smooth(0.04, 0.2, down);
+    now.hem.y = 0.6 - 0.18 * down + 0.4 * Math.sin(Math.min(1, down / 0.5) * Math.PI);
+    now.hem.z = -0.56 + down;
     const breath = Math.sin(seconds * 1.85);
     pose.breath = mix(0.014 + breath * 0.016, 0.01 + Math.sin(seconds * 9) * 0.004, tug);
     leaning.step(0.62 + drawn.value * 0.35 - back * 0.4, dt);
@@ -274,6 +208,7 @@ export function createStory(tell: (cue: Cue) => void) {
 
   const waking = (dt: number) => {
     const w = WAKING;
+    now.hem.tug = 0;
     now.ringing = t < w.slap + 0.12 ? 1 : 0;
     now.flying = t < FLIGHT;
     const left = Math.max(0, 1 - t / FLIGHT);
@@ -337,7 +272,8 @@ export function createStory(tell: (cue: Cue) => void) {
         : smooth(w.haul - 0.1, w.haul + 0.15, t) * (1 - away);
       hand.curl = mix(mix(0.5, 0.1, horror), 1 - away, smooth(w.haul - 0.1, w.haul, t));
       hand.slack = 0.35 * (1 - hand.held);
-      hand.raised = away;
+      // It swings up a little farther before it strikes
+      hand.raised = away * (1 + 0.14 * smooth(w.slap - 0.32, w.slap - 0.12, t) * (1 - strike));
       hand.size = 1 + away * 0.4;
       hand.target[0] = side * mix(0.36, GRASP, haul);
       hand.target[1] = height;
@@ -392,7 +328,8 @@ export function createStory(tell: (cue: Cue) => void) {
           : snoozes > 0
             ? 1 - smooth(0.6, 1.1, t)
             : 0;
-      now.toss = phase === 'asleep' ? smooth(0.3, 0.45, loose) * (1 - smooth(1.3, 1.6, loose)) : 0;
+      now.toss =
+        phase === 'asleep' ? smooth(0.3, 0.45, loose) * (1 - smooth(1.3, SETTLED, loose)) : 0;
       now.wave = Math.min(1, Math.max(0, (loose - 0.3) / 1.2));
       now.shake = now.ringing * 1.2 + (bump(heave, 0.05, 0.3) + bump(slapped, 0.03, 0.4)) * 2;
       now.lit = bump(Math.min(slapped, snoozed), 0.03, 0.5);

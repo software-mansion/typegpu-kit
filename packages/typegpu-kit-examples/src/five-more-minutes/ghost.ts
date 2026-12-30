@@ -1,23 +1,23 @@
 /** Where the touch dot takes hold: on Stop, in world space. */
 const HOLD = [0.3, 0.27, 0.9] as const;
 /** The way it pulls: up and towards the feet, along the slope the pointer drags on. */
-const WAY = [0.03, 0.2873, 0.9578] as const;
+const WAY = [-0.1, 0.2859, 0.953] as const;
 /** The pull over time, in seconds and metres: it gains, loses ground to each heave, and wins. */
 const PULL = [
   [0, 0],
   [0.32, 0.78],
   [0.98, 0.88],
   [1.12, 0.42],
-  [1.5, 1.04],
-  [1.92, 1.1],
+  [1.5, 0.98],
+  [1.92, 1.02],
   [2.06, 0.62],
-  [2.45, 1.32],
-  [3, 1.42],
-  [9, 1.45],
+  [2.45, 1.07],
+  [3, 1.11],
+  [9, 1.13],
 ] as const;
 /** Seconds the alarm rings before the dot taps Stop, how long it presses, and when it takes hold. */
 const TAPS = { at: 0.22, for: 0.3 };
-const LATE = 0.86;
+const LATE = 0.62;
 
 const pullAt = (t: number) => {
   const next = PULL.findIndex(([at]) => at > t);

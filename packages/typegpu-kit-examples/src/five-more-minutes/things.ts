@@ -32,11 +32,11 @@ export function addThings(pool: MeshPool, { cloth, wood }: Kinds) {
           const angle = u * Math.PI * 2;
           // Down its outside and back up its inside
           const down = 1 - std.abs(v * 2 - 1);
-          const radius = std.mix(0.62, 1, down) - std.step(0.501, v) * 0.03;
+          const radius = std.mix(0.62, 1, down) - std.step(0.501, v) * 0.08;
           return d.vec3f(std.cos(angle) * radius, 0.5 - down, std.sin(angle) * radius);
         },
       },
-      { cols: 48, rows: 8 },
+      { cols: 96, rows: 8 },
     ),
   );
   const slab = pool.add(

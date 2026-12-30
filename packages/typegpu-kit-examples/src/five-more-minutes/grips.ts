@@ -20,12 +20,13 @@ const SPREADS = [-1, 1].flatMap((side) => [
     goal: [side * 1.2, 0.05, 0.25] as const,
   },
 ]);
-/** Where else the hem is taken, across the bed in metres: near the hands and at its corners. */
-const HEMS = [-1.24, -0.78, -GRASP, GRASP, 0.78, 1.24].map((x) => ({
+/** Where else the hem is taken, across the bed in metres: between the hands and out to its corners. */
+const HEMS = [-1.24, -0.78, -0.13, 0.13, 0.78, 1.24].map((x) => ({
   particle: particleAt(WIDTH / 2 + x, 0),
   x,
   /** The corners trail the hands. */
   low: Math.max(0, Math.abs(x) - 0.7),
+  middle: Math.abs(x) < GRASP,
 }));
 const BUTTON = {
   vertex: vertexAt(PATCHES.snooze.x, PATCHES.snooze.y),
@@ -74,9 +75,9 @@ export const gripsOf = (now: Now, grip: number) => [
     pull: 4.5,
     fist: 0.3,
   })),
-  ...HEMS.map(({ particle, x, low }) => ({
+  ...HEMS.map(({ particle, x, low, middle }) => ({
     goal: [x, now.hem.y - low * now.hem.drape, now.hem.z] as Triple,
-    grip: now.hem.grip,
+    grip: middle ? Math.max(now.hem.grip, now.hem.tug) : now.hem.grip,
     particle,
     pull: 9,
     fist: 0.2,

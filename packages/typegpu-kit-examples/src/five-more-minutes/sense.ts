@@ -64,6 +64,7 @@ export function createSense(root: TgpuRoot, duvet: Duvet) {
       });
     }),
   });
+  // Asks for every frame
   const reader = readback.create(root, report, { hz: 1000 });
 
   return {

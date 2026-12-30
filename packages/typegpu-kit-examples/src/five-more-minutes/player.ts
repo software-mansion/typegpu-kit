@@ -21,7 +21,7 @@ const PATIENCE = 5;
 /** Seconds after which a stroke that took no hold of the duvet has missed. */
 const MISSES = 0.3;
 /** Metres from a patch's middle that a tap still presses it. */
-const NEAR = 0.36;
+const NEAR = 0.4;
 /** Metres up at which the ray's place on the bed is taken. */
 const HIGH = 0.25;
 /** Where the patches rest, until the duvet's first report. */
@@ -147,6 +147,7 @@ export function createPlayer({ view, story, audio, sense }: Parts) {
     press(x, y) {
       quiet = 0;
       audio.wake();
+      now.starts = false;
       point(x, y);
       const seen = sense.latest;
       const [snooze, stop] = [seen?.snooze, seen?.stop].map((p, k) =>

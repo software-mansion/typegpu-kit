@@ -50,4 +50,4 @@ export const PATCHES = {
 } as const;
 
 /** The embroidered name of the morning: its middle, width and height on the fabric, in metres. */
-export const NAME = { x: WIDTH / 2, y: LENGTH * 0.4, width: 1.25, height: 0.2 };
+export const NAME = { x: WIDTH / 2, y: LENGTH * 0.4, width: 1.56, height: 0.25 };
