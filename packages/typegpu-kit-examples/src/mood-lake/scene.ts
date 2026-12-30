@@ -102,7 +102,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       });
     },
   });
-  const sign = (shape: Parameters<typeof createToy>[1]['shape'], side: number, size: number, tint: d.v3f) =>
+  const sign = (
+    shape: Parameters<typeof createToy>[1]['shape'],
+    side: number,
+    size: number,
+    tint: d.v3f,
+  ) =>
     createToy(root, {
       label: 'sign',
       shape,
@@ -164,8 +169,16 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const lay = () => {
     layout = layoutFor(surface.width / surface.height);
     const { title: words, target, distance } = layout;
-    title.write(0, words.text, { em: words.em, align: words.align, baseline: 'top', leading: 1.0, tracking: -0.02 });
-    title.labels.patch({ 0: { position: [words.x, 0.004, words.z], color: [plum.x, plum.y, plum.z, 1] } });
+    title.write(0, words.text, {
+      em: words.em,
+      align: words.align,
+      baseline: 'top',
+      leading: 1.0,
+      tracking: -0.02,
+    });
+    title.labels.patch({
+      0: { position: [words.x, 0.004, words.z], color: [plum.x, plum.y, plum.z, 1] },
+    });
     Object.assign(view.goal, { target: [...target], distance });
     view.jump();
   };
@@ -313,14 +326,22 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const middle = layout.places[0]!;
       sky.weather.write({
         cloud: d.vec4f(cloud.x.value, hang, cloud.z.value, CLOUD.size),
-        shape: d.vec4f(2 - puff, puff, std.clamp(-cloud.x.velocity * 0.05, -0.35, 0.35), cloud.dark),
+        shape: d.vec4f(
+          2 - puff,
+          puff,
+          std.clamp(-cloud.x.velocity * 0.05, -0.35, 0.35),
+          cloud.dark,
+        ),
         rainbow: d.vec4f(middle.x, middle.z - middle.size * 1.0, middle.size * 1.1, story.rainbow),
       });
 
       const pass = frame.encoder.beginComputePass();
       if (!started) {
         started = true;
-        rain.fill.write({ eyes: d.vec4f(0.47, 0.47, 0.47, 0), mouths: d.vec4f(0.385, 0, 0.385, 0) });
+        rain.fill.write({
+          eyes: d.vec4f(0.47, 0.47, 0.47, 0),
+          mouths: d.vec4f(0.385, 0, 0.385, 0),
+        });
         rain.flood(pass);
         water.still(pass);
       }

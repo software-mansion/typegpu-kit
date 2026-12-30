@@ -28,21 +28,21 @@ export const Cloud = d.struct({
   time: d.f32,
 });
 
+/** Where drop `k` lands in its fall number `turn`, from the cloud's middle, up to 1 away. */
+export const scatter = (k: number, turn: number) => {
+  'use gpu';
+  randf.seed2(d.vec2f(d.f32(k) + 0.5, turn));
+  return randf.inUnitCircle() * d.vec2f(1, 0.62);
+};
+/** How far drop `k` is through its period, plus the number of its fall. */
+export const phaseOf = (k: number, time: number) => {
+  'use gpu';
+  return time / PERIOD + std.fract(d.f32(k) * 0.61803);
+};
+
 /** Rain whose every drop lands in the water, where and when the eye sees it land. */
 export function createRain(root: TgpuRoot, faces: Faces, water: Water) {
   const cloud = root.createUniform(Cloud);
-
-  /** Where drop `k` lands in its fall number `turn`, from the cloud's middle, up to 1 away. */
-  const scatter = (k: number, turn: number) => {
-    'use gpu';
-    randf.seed2(d.vec2f(d.f32(k) + 0.5, turn));
-    return randf.inUnitCircle() * d.vec2f(1, 0.62);
-  };
-  /** How far drop `k` is through its period, plus the number of its fall. */
-  const phaseOf = (k: number, time: number) => {
-    'use gpu';
-    return time / PERIOD + std.fract(d.f32(k) * 0.61803);
-  };
 
   const land = tgpu.computeFn({
     workgroupSize: [1],
@@ -73,7 +73,7 @@ export function createRain(root: TgpuRoot, faces: Faces, water: Water) {
             std.mix(DRUNK, 1, std.smoothstep(0.1, 0.5, relief.mouth)) +
             std.smoothstep(0.35, 0.8, relief.eye) * BRIMMING;
           const i = water.indexOf(cell, tile);
-          water.water.$[i]! += (sky.drop * kept / own.size) * (1 - away * away) ** 2;
+          water.water.$[i]! += ((sky.drop * kept) / own.size) * (1 - away * away) ** 2;
         }
       }
     }
@@ -102,8 +102,6 @@ export function createRain(root: TgpuRoot, faces: Faces, water: Water) {
   return {
     cloud,
     fill,
-    scatter,
-    phaseOf,
     record(pass: TgpuComputePass) {
       landing.with(pass).dispatchWorkgroups(DROPS);
     },

@@ -1,5 +1,13 @@
 import { perlin2d } from '@typegpu/noise';
-import { d, std, tgpu, type TgpuComputePass, type TgpuComputePipeline, type TgpuMutable, type TgpuRoot } from 'typegpu';
+import {
+  d,
+  std,
+  tgpu,
+  type TgpuComputePass,
+  type TgpuComputePipeline,
+  type TgpuMutable,
+  type TgpuRoot,
+} from 'typegpu';
 import { Face, FACES, reliefAt, roughAt, type Faces } from './relief.ts';
 
 /** The square of table simulated around each face, in the face's units, and its left back corner. */
@@ -209,14 +217,16 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
     const sun = weather.$.sun;
     const film = 1 - std.smoothstep(0.002, 0.006, depth);
     depth -=
-      STEP * (LOSS.film * film + (LOSS.table + depth * 0.6) * std.select(d.f32(0), 1, onTable) + LOSS.sun * sun * film);
+      STEP *
+      (LOSS.film * film +
+        (LOSS.table + depth * 0.6) * std.select(d.f32(0), 1, onTable) +
+        LOSS.sun * sun * film);
     depth = std.max(depth, 0);
     water.$[i] = depth;
 
     const covered = std.smoothstep(0.0006, 0.002, depth);
     trace.wet = std.max(trace.wet - STEP * (0.12 + sun * 0.4), covered);
-    const churn =
-      std.smoothstep(0.35, 1.1, speed) * std.smoothstep(0.0015, 0.006, depth) * covered;
+    const churn = std.smoothstep(0.35, 1.1, speed) * std.smoothstep(0.0015, 0.006, depth) * covered;
     trace.foam = std.max(trace.foam * std.exp(-STEP * 1.8), churn);
     const biting = std.smoothstep(0.15, 0.8, speed) * covered * std.select(d.f32(1), 0, onTable);
     const around =
@@ -225,7 +235,8 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
       traces.$[indexOf(at - down, gid.z)]!.carved +
       traces.$[indexOf(at + down, gid.z)]!.carved;
     trace.carved = std.clamp(
-      std.mix(trace.carved, around / 4, 0.5) + STEP * (biting * CARVE.rate * 0.05 - CARVE.heal * CARVE.most * (1 - covered)),
+      std.mix(trace.carved, around / 4, 0.5) +
+        STEP * (biting * CARVE.rate * 0.05 - CARVE.heal * CARVE.most * (1 - covered)),
       0,
       CARVE.most,
     );
@@ -266,8 +277,7 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
       hidden += std.saturate((ground.$[j] + water.$[j] - surface) / std.length(off) - 0.1);
     }
     const curve =
-      (depths.x + depths.y + depths.z + depths.w + beds.x + beds.y + beds.z + beds.w) -
-      4 * surface;
+      depths.x + depths.y + depths.z + depths.w + beds.x + beds.y + beds.z + beds.w - 4 * surface;
     std.textureStore(
       driftOut.$,
       texel,
@@ -325,9 +335,9 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
       run(pass, shaping);
       rain(pass);
       for (let i = 0; i < SUBSTEPS; i++) {
-        const { push, settle } = ways[i % 2]!;
-        run(pass, push);
-        run(pass, settle);
+        const way = ways[i % 2]!;
+        run(pass, way.push);
+        run(pass, way.settle);
       }
       run(pass, weaving);
     },

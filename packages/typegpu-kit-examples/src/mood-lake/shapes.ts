@@ -15,7 +15,12 @@ function quad(into: Corners, corners: readonly d.v3f[], normals: readonly d.v3f[
 }
 
 /** Turns a profile of radius and height, listed upwards, about the y axis. */
-function lathe(into: Corners, profile: readonly (readonly [number, number])[], color: d.v3f, sides = 14) {
+function lathe(
+  into: Corners,
+  profile: readonly (readonly [number, number])[],
+  color: d.v3f,
+  sides = 14,
+) {
   for (let i = 0; i + 1 < profile.length; i++) {
     const [r0, y0] = profile[i]!;
     const [r1, y1] = profile[i + 1]!;
@@ -36,13 +41,18 @@ function lathe(into: Corners, profile: readonly (readonly [number, number])[], c
   }
 }
 
+/** `sum` and the normal of a triangle, as long as twice its area. */
+const fanned = (sum: d.v3f, a: d.v3f, b: d.v3f, c: d.v3f) => {
+  'use gpu';
+  return sum + std.cross(b - a, c - a);
+};
+
 /** A flat face through its corners. */
 function face(into: Corners, corners: readonly d.v3f[], color: d.v3f) {
   // Summed over the fan, since corners may coincide
   let sum = d.vec3f();
   for (let k = 1; k + 1 < corners.length; k++) {
-    const a = std.sub(corners[k]!, corners[0]!);
-    sum = std.add(sum, std.cross(a, std.sub(corners[k + 1]!, corners[0]!)));
+    sum = fanned(sum, corners[0]!, corners[k]!, corners[k + 1]!);
   }
   const normal = std.normalize(sum);
   for (let k = 1; k + 1 < corners.length; k++) {
@@ -65,12 +75,30 @@ function box(into: Corners, low: d.v3f, high: d.v3f, color: d.v3f) {
 /** A pine 1 tall. */
 export function pine(): Corners {
   const into: Corners = [];
-  lathe(into, [[0.07, -0.2], [0.07, 0.25]], ink('#7a4424'), 8);
+  lathe(
+    into,
+    [
+      [0.07, -0.2],
+      [0.07, 0.25],
+    ],
+    ink('#7a4424'),
+    8,
+  );
   const greens = ['#1f7a4a', '#259053', '#30a75f'].map(ink);
   for (const [k, color] of greens.entries()) {
     const y = 0.16 + k * 0.24;
     const r = 0.34 - k * 0.075;
-    lathe(into, [[0, y], [r * 0.94, y], [r, y + 0.03], [0, y + 0.38]], color, 12);
+    lathe(
+      into,
+      [
+        [0, y],
+        [r * 0.94, y],
+        [r, y + 0.03],
+        [0, y + 0.38],
+      ],
+      color,
+      12,
+    );
   }
   return into;
 }
@@ -93,7 +121,12 @@ export function house(): Corners {
     const x = s * (w + eave);
     const y = h - (eave * (peak - h)) / w;
     const z = l + eave;
-    const top = [vec(0, peak + thick, z), vec(x, y + thick, z), vec(x, y + thick, -z), vec(0, peak + thick, -z)];
+    const top = [
+      vec(0, peak + thick, z),
+      vec(x, y + thick, z),
+      vec(x, y + thick, -z),
+      vec(0, peak + thick, -z),
+    ];
     const front = [vec(0, peak, z), vec(x, y, z), vec(x, y + thick, z), vec(0, peak + thick, z)];
     const rim = [vec(x, y, z), vec(x, y, -z), vec(x, y + thick, -z), vec(x, y + thick, z)];
     for (const side of [top, front, rim]) face(into, s > 0 ? side : side.toReversed(), roof);
@@ -103,13 +136,16 @@ export function house(): Corners {
   return into;
 }
 
+/** Half a boat's width, `t` of the way from its stern to its bow. */
+const beam = (t: number) =>
+  0.2 * Math.sqrt(Math.max(1 - Math.max(t * 1.6 - 0.6, 0) ** 2, 0)) * (t < 0.12 ? 0.8 : 1);
+
 /** A sailing boat 1 long, its bow towards +z and its waterline at 0. */
 export function boat(): Corners {
   const into: Corners = [];
   const hull = ink('#e63b2e');
   const deck = ink('#ffe3a8');
   const ribs = 9;
-  const beam = (t: number) => 0.2 * Math.sqrt(Math.max(1 - Math.max(t * 1.6 - 0.6, 0) ** 2, 0)) * (t < 0.12 ? 0.8 : 1);
   const at = (i: number, side: number, up: number) => {
     const t = i / ribs;
     const sheer = 0.16 + 0.1 * (t - 0.35) ** 2 * 2;
@@ -122,7 +158,15 @@ export function boat(): Corners {
     face(into, [at(i, -1, 1), at(i, 1, 1), at(i + 1, 1, 1), at(i + 1, -1, 1)].toReversed(), deck);
   }
   face(into, [at(0, -1, 0), at(0, 1, 0), at(0, 1, 1), at(0, -1, 1)].toReversed(), hull);
-  lathe(into, [[0.022, 0.1], [0.018, 1.12]], ink('#8a5a34'), 6);
+  lathe(
+    into,
+    [
+      [0.022, 0.1],
+      [0.018, 1.12],
+    ],
+    ink('#8a5a34'),
+    6,
+  );
   // The sail bellies out to one side, seen from both
   const sail = ink('#ffffff');
   const stripe = ink('#2f8df0');
@@ -130,7 +174,12 @@ export function boat(): Corners {
     vec(0.1 * Math.sin(u * Math.PI) * (1 - t) + 0.02, 0.26 + t * 0.84, -0.02 - u * 0.5 * (1 - t));
   for (let i = 0; i < 5; i++) {
     for (let j = 0; j < 4; j++) {
-      const patch = [cloth(i / 5, j / 4), cloth(i / 5, (j + 1) / 4), cloth((i + 1) / 5, (j + 1) / 4), cloth((i + 1) / 5, j / 4)];
+      const patch = [
+        cloth(i / 5, j / 4),
+        cloth(i / 5, (j + 1) / 4),
+        cloth((i + 1) / 5, (j + 1) / 4),
+        cloth((i + 1) / 5, j / 4),
+      ];
       const color = i === 1 ? stripe : sail;
       face(into, i === 4 ? patch.slice(0, 3) : patch, color);
       face(into, (i === 4 ? patch.slice(0, 3) : patch).toReversed(), color);
@@ -167,40 +216,54 @@ export function cloud(): Corners {
     [0.1, 0.0, -0.34, 0.34],
   ] as const;
   const melt = 0.028;
-  const distance = (p: d.v3f) => {
+  const distance = (px: number, py: number, pz: number) => {
     let sum = 0;
     for (const [x, y, z, r] of puffs) {
-      sum += Math.exp(-(Math.hypot(p.x - x, p.y - y, p.z - z) - r) / melt);
+      sum += Math.exp(-(Math.sqrt((px - x) ** 2 + (py - y) ** 2 + (pz - z) ** 2) - r) / melt);
     }
     const round = -melt * Math.log(sum);
-    const belly = -p.y - 0.2;
+    const belly = -py - 0.2;
     // A soft edge between the puffs and the belly
     const k = 0.12;
     const h = Math.max(k - Math.abs(round - belly), 0) / k;
     return Math.max(round, belly) + (h * h * k) / 4;
   };
-  const rings = 56;
-  const sides = 104;
+  const rings = 44;
+  const sides = 80;
   const spot = (i: number, j: number) => {
     const up = (i / rings) * Math.PI;
     const turn = (j / sides) * Math.PI * 2;
-    const way = vec(Math.sin(up) * Math.cos(turn), Math.cos(up), Math.sin(up) * Math.sin(turn));
+    const [wx, wy, wz] = [
+      Math.sin(up) * Math.cos(turn),
+      Math.cos(up),
+      Math.sin(up) * Math.sin(turn),
+    ];
+    // Marches in from outside until it touches
     let far = 1.4;
-    for (let n = 0; n < 60; n++) far -= Math.max(distance(std.mul(way, far)) * 0.7, 0);
-    const p = std.mul(way, far);
+    for (let n = 0; n < 60; n++) {
+      const left = distance(wx * far, wy * far, wz * far);
+      if (left < 1e-4) break;
+      far -= left * 0.7;
+    }
+    const p = vec(wx * far, wy * far, wz * far);
     const e = 0.01;
     const slope = (x: number, y: number, z: number) =>
-      distance(vec(p.x + x, p.y + y, p.z + z)) - distance(vec(p.x - x, p.y - y, p.z - z));
+      distance(p.x + x, p.y + y, p.z + z) - distance(p.x - x, p.y - y, p.z - z);
     const normal = std.normalize(vec(slope(e, 0, 0), slope(0, e, 0), slope(0, 0, e)));
     return { position: p, normal, color: vec(1, 1, 1) };
   };
-  const spots = Array.from({ length: rings + 1 }, (_, i) =>
-    Array.from({ length: sides + 1 }, (_, j) => spot(i, j % sides)),
+  const spots = Array.from({ length: rings + 1 }, (_row, i) =>
+    Array.from({ length: sides }, (_side, j) => spot(i, j)),
   );
   const into: Corners = [];
   for (let i = 0; i < rings; i++) {
     for (let j = 0; j < sides; j++) {
-      const [a, b, c, e] = [spots[i]![j]!, spots[i + 1]![j]!, spots[i + 1]![j + 1]!, spots[i]![j + 1]!];
+      const [a, b, c, e] = [
+        spots[i]![j]!,
+        spots[i + 1]![j]!,
+        spots[i + 1]![(j + 1) % sides]!,
+        spots[i]![(j + 1) % sides]!,
+      ];
       into.push(a, c, b, a, e, c);
     }
   }
@@ -211,7 +274,10 @@ export function cloud(): Corners {
 export function button(): Corners {
   const into: Corners = [];
   const cream = ink('#fffaf0');
-  const profile = [[1, 0], [1, 0.5]] as [number, number][];
+  const profile = [
+    [1, 0],
+    [1, 0.5],
+  ] as [number, number][];
   for (let i = 1; i <= 6; i++) {
     const turn = (i / 6) * (Math.PI / 2);
     profile.push([0.75 + 0.25 * Math.cos(turn), 0.5 + 0.22 * Math.sin(turn)]);
@@ -225,7 +291,17 @@ export function button(): Corners {
 export function sunSign(): Corners {
   const into: Corners = [];
   const gold = ink('#ffc21a');
-  lathe(into, [[0.56, 0], [0.56, 0.2], [0.48, 0.3], [0, 0.3]], gold, 28);
+  lathe(
+    into,
+    [
+      [0.56, 0],
+      [0.56, 0.2],
+      [0.48, 0.3],
+      [0, 0.3],
+    ],
+    gold,
+    28,
+  );
   for (let k = 0; k < 8; k++) {
     const turn = (k / 8) * Math.PI * 2;
     const ray: Corners = [];

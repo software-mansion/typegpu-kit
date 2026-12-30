@@ -26,14 +26,23 @@ const Boat = d.struct({
 });
 
 /** What lives on the faces: pines for brows, a house for a nose, and boats on every smile. */
-export function createVillage(root: TgpuRoot, faces: Faces, water: Water, time: { readonly $: number }) {
+export function createVillage(
+  root: TgpuRoot,
+  faces: Faces,
+  water: Water,
+  time: { readonly $: number },
+) {
   const boats = root.createMutable(d.arrayOf(Boat, FLEET));
   const sailors = boats.buffer.as('readonly');
 
   const placed = (tile: number, p: d.v2f, height: number) => {
     'use gpu';
     const own = faces.$[tile]!;
-    return d.vec3f(own.place.x + p.x * own.size, height * own.size + own.lift, own.place.y + p.y * own.size);
+    return d.vec3f(
+      own.place.x + p.x * own.size,
+      height * own.size + own.lift,
+      own.place.y + p.y * own.size,
+    );
   };
 
   const pines = createToy(root, {
@@ -134,10 +143,16 @@ export function createVillage(root: TgpuRoot, faces: Faces, water: Water, time: 
       // Away from the shallows
       const reach = 0.075;
       const shore = d.vec2f(
-        water.skinAt(it.p + d.vec2f(reach, 0), tile).y - water.skinAt(it.p - d.vec2f(reach, 0), tile).y,
-        water.skinAt(it.p + d.vec2f(0, reach), tile).y - water.skinAt(it.p - d.vec2f(0, reach), tile).y,
+        water.skinAt(it.p + d.vec2f(reach, 0), tile).y -
+          water.skinAt(it.p - d.vec2f(reach, 0), tile).y,
+        water.skinAt(it.p + d.vec2f(0, reach), tile).y -
+          water.skinAt(it.p - d.vec2f(0, reach), tile).y,
       );
       it.velocity += shore * (STEP * 9 * sails);
+      // And from its mate
+      const apart = it.p - boats.$[tile * BOATS + ((gid.x + 1) % BOATS)]!.p;
+      const gap = std.length(apart) + 1e-4;
+      it.velocity += (apart / gap) * (STEP * 3 * std.smoothstep(0.34, 0.12, gap));
     } else {
       it.dry += STEP;
       it.velocity -= slope.xy * (STEP * 1.6 * std.step(0.0025, deep));
@@ -161,13 +176,14 @@ export function createVillage(root: TgpuRoot, faces: Faces, water: Water, time: 
     // A stranded boat is put away, and set out again once the lake is back
     const home = mouthAt(std.clamp(it.p.x / 0.62, -1, 1), own.mood);
     const lost = own.mood > 0.3 && std.abs(it.p.y - home.y) > home.z + 0.09;
-    if (lost || it.dry > STRANDED || (it.p.y > 1.02 && it.dry > 0.6)) {
+    if (lost || it.dry > STRANDED || it.p.y > 1.14) {
       it.grown = std.max(it.grown - STEP * 2.5, 0);
     } else {
       it.grown = std.min(it.grown + STEP * 2, 1);
     }
     if (it.grown <= 0) {
-      const ready = own.mood > 0.2 && water.skinAt(berth.xy + d.vec2f(0, berth.z * 0.5), tile).y > 0.05;
+      const ready =
+        own.mood > 0.2 && water.skinAt(berth.xy + d.vec2f(0, berth.z * 0.5), tile).y > 0.05;
       it.dry = 9;
       if (ready) {
         it.p = berth.xy + d.vec2f(0, berth.z * 0.5);

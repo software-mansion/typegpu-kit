@@ -22,15 +22,50 @@ const FOAM = d.vec3f(0.95, 0.99, 1);
 /** Depth at which water covers its bed. */
 const SHORE = 0.0032;
 
+export const normalOf = (slope: d.v2f) => {
+  'use gpu';
+  return std.normalize(d.vec3f(-slope.x, 1, -slope.y));
+};
+
+/**
+ * Shades water over a bed. `bed` is the bed's own colour where the bent view meets it, already
+ * lit, and `dye` how blue the water there is, less over an eye.
+ */
+export const waterOver = (
+  world: d.v3f,
+  bed: d.v3f,
+  normal: d.v3f,
+  view: d.v3f,
+  depth: number,
+  sun: number,
+  open: number,
+  foam: number,
+  dark: number,
+) => {
+  'use gpu';
+  const facing = std.saturate(std.dot(normal, view));
+  const path = depth * (1 + 0.6 * (1 - facing)) + 0.002;
+  const through = std.exp(ABSORB * -path);
+  const murk = 1 - std.exp(-path * 110);
+  const light = lightOn(normal, sun, open);
+  const body = std.mix(SCATTER, DEEP, std.smoothstep(0.02, 0.16, path)) * std.mix(1, 0.25, dark);
+  let color = std.mix(bed * through, body * light, murk * std.mix(0.9, 0.75, dark));
+  color = std.mix(color, FOAM * light, foam);
+  const fresnel = 0.03 + 0.97 * (1 - facing) ** 5;
+  const mirrored = std.reflect(view * -1, normal);
+  return (
+    color +
+    studio(world, mirrored) * (fresnel * open * (1 - dark * 0.9)) +
+    glint(normal, view, d.f32(420)) * (sun * 5) +
+    glint(normal, view, d.f32(50)) * (sun * 0.12)
+  );
+};
+
 /**
  * The top of an island and the water on it, for a pixel of either: painted ground, its wet and dry
  * parts, and water that bends the view of its bed, dyes it with depth and mirrors the studio.
  */
-export function createSurface(
-  water: Water,
-  faces: Faces,
-  clock: TgpuUniform<d.F32>,
-) {
+export function createSurface(water: Water, faces: Faces, clock: TgpuUniform<d.F32>) {
   /** The colour of an island's dry ground at `p`. */
   const paintAt = (p: d.v2f, tile: number, height: number, wet: number) => {
     'use gpu';
@@ -51,11 +86,6 @@ export function createSurface(
     return color * (1 + grain) * std.mix(1, 0.72, wet);
   };
 
-  const normalOf = (slope: d.v2f) => {
-    'use gpu';
-    return std.normalize(d.vec3f(-slope.x, 1, -slope.y));
-  };
-
   /** Ripples carried along by the flow: slopes to add to the surface's own. */
   const ripplesAt = (p: d.v2f, velocity: d.v2f, depth: number) => {
     'use gpu';
@@ -73,40 +103,6 @@ export function createSurface(
     return (
       slope * (0.08 * std.saturate(speed * 1.6)) +
       (still + still2) * (0.03 * std.smoothstep(0.004, 0.04, depth))
-    );
-  };
-
-  /**
-   * Shades water over a bed. `bed` is the bed's own colour where the bent view meets it, already
-   * lit, and `dye` how blue the water there is, less over an eye.
-   */
-  const waterOver = (
-    world: d.v3f,
-    bed: d.v3f,
-    normal: d.v3f,
-    view: d.v3f,
-    depth: number,
-    sun: number,
-    open: number,
-    foam: number,
-    dark: number,
-  ) => {
-    'use gpu';
-    const facing = std.saturate(std.dot(normal, view));
-    const path = depth * (1 + 0.6 * (1 - facing)) + 0.002;
-    const through = std.exp(ABSORB * -path);
-    const murk = 1 - std.exp(-path * 110);
-    const light = lightOn(normal, sun, open);
-    const body = std.mix(SCATTER, DEEP, std.smoothstep(0.02, 0.16, path)) * std.mix(1, 0.25, dark);
-    let color = std.mix(bed * through, body * light, murk * std.mix(0.9, 0.75, dark));
-    color = std.mix(color, FOAM * light, foam);
-    const fresnel = 0.03 + 0.97 * (1 - facing) ** 5;
-    const mirrored = std.reflect(view * -1, normal);
-    return (
-      color +
-      studio(world, mirrored) * (fresnel * open * (1 - dark * 0.9)) +
-      glint(normal, view, d.f32(420)) * (sun * 5) +
-      glint(normal, view, d.f32(50)) * (sun * 0.12)
     );
   };
 
@@ -139,11 +135,7 @@ export function createSurface(
     const caustic = 1 + web * 0.9 * std.smoothstep(0.004, 0.03, depth) * sun;
     const litBed = bed * lightOn(bedNormal, sun, open) * std.mix(1, caustic, cover);
     const sheen = here.z * 0.25 * (1 - cover);
-    const dry =
-      litBed +
-      glint(groundNormal, view, d.f32(40)) *
-        sun *
-        (0.12 + sheen);
+    const dry = litBed + glint(groundNormal, view, d.f32(40)) * sun * (0.12 + sheen);
     const eyed = std.smoothstep(0.2, 0.6, water.marksAt(p, tile).x);
     // Foam drawn out into threads along the flow
     const speed = std.length(drift.xy) + 1e-4;
@@ -169,7 +161,7 @@ export function createSurface(
     return std.mix(dry, wet, cover);
   };
 
-  return { topAt, waterOver, ripplesAt, normalOf };
+  return { topAt, ripplesAt };
 }
 
 export type Surfaces = ReturnType<typeof createSurface>;

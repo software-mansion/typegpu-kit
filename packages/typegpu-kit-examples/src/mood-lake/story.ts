@@ -185,9 +185,12 @@ export function createStory(layout: () => Layout) {
         one.look[1] += (Math.min(dz * gaze, 0.4) - one.look[1]) * turn;
 
         // Everyone blinks. Who cries squeezes both eyes, which pushes a surge of tears out
-        const blink = ramp(0.93, 0.96, (time * 0.23 + i * 0.37) % 1) - ramp(0.97, 1, (time * 0.23 + i * 0.37) % 1);
+        const blink =
+          ramp(0.93, 0.96, (time * 0.23 + i * 0.37) % 1) -
+          ramp(0.97, 1, (time * 0.23 + i * 0.37) % 1);
         const beat = (time * 0.62) % 1;
-        const sob = one.soaked * ramp(-0.3, -0.8, one.mood) * (ramp(0.4, 0.66, beat) - ramp(0.7, 1, beat));
+        const sob =
+          one.soaked * ramp(-0.3, -0.8, one.mood) * (ramp(0.4, 0.66, beat) - ramp(0.7, 1, beat));
         const shut = Math.max(blink * (1 - one.soaked), sob * 0.45);
         one.shut += (shut - one.shut) * clock.ease(dt, 24);
         one.frown += (one.soaked * 0.5 + sob * 0.7 - one.frown) * clock.ease(dt, 8);

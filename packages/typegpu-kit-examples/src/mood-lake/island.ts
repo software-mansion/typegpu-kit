@@ -3,7 +3,7 @@ import { perlin2d } from '@typegpu/noise';
 import { d, std, type TgpuRoot, type TgpuUniform } from 'typegpu';
 import { FACES, type Faces } from './relief.ts';
 import { ink, lightOn, painted, PINK, studio, sunAt } from './light.ts';
-import type { Surfaces } from './surface.ts';
+import { normalOf, waterOver, type Surfaces } from './surface.ts';
 import type { Water } from './water.ts';
 
 /** Quads across an island's top, and the rows of its side. */
@@ -69,90 +69,89 @@ export function createIslands(
   }
   const indices = root.createBuffer(d.arrayOf(d.u32, list.length), list).$usage('index');
 
-  return passes
-    .drawing({
-      label: 'islands',
-      Vertex: Corner,
-      indices,
-      at: (vertexIndex: number, instanceIndex: number) => {
-        'use gpu';
-        const own = faces.$[instanceIndex]!;
-        let p = d.vec2f();
-        let side = d.f32(0);
-        let down = d.f32(0);
-        if (vertexIndex < TOP) {
-          const x = vertexIndex % (GRID + 1);
-          const y = std.intdiv(vertexIndex, d.u32(GRID + 1));
-          p = discOf((d.vec2f(d.f32(x), d.f32(y)) / GRID) * 2 - 1);
-        } else {
-          const k = vertexIndex - TOP;
-          const turn = (d.f32(k % AROUND) / AROUND) * (Math.PI * 2);
-          p = d.vec2f(std.cos(turn), std.sin(turn));
-          side = 1;
-          down = d.f32(std.intdiv(k, d.u32(AROUND))) / (ROWS - 1);
-        }
-        const radius = std.length(p);
-        const skin = water.skinAt(p * std.min(1, WITHIN / std.max(radius, 1e-4)), instanceIndex);
-        const top = skin.x + skin.y;
-        const rise = top * (1 - down);
-        const world = d.vec3f(
-          own.place.x + p.x * own.size,
-          rise * own.size + own.lift,
-          own.place.y + p.y * own.size,
-        );
-        return Corner({
-          position: cameras.toClip(world),
-          world,
-          p,
-          rise: d.vec2f(rise, top),
-          tile: instanceIndex,
-          side,
-        });
-      },
-      pixelOf: (corner) => {
-        'use gpu';
-        const view = std.normalize(cameras.current.$.position - corner.world);
-        const radius = std.length(corner.p);
-        const at = corner.p * std.min(1, WITHIN / std.max(radius, 1e-4));
-        const top = surface.topAt(at, corner.tile, corner.world, view);
+  return passes.drawing({
+    label: 'islands',
+    Vertex: Corner,
+    indices,
+    at: (vertexIndex: number, instanceIndex: number) => {
+      'use gpu';
+      const own = faces.$[instanceIndex]!;
+      let p = d.vec2f();
+      let side = d.f32(0);
+      let down = d.f32(0);
+      if (vertexIndex < TOP) {
+        const x = vertexIndex % (GRID + 1);
+        const y = std.intdiv(vertexIndex, d.u32(GRID + 1));
+        p = discOf((d.vec2f(d.f32(x), d.f32(y)) / GRID) * 2 - 1);
+      } else {
+        const k = vertexIndex - TOP;
+        const turn = (d.f32(k % AROUND) / AROUND) * (Math.PI * 2);
+        p = d.vec2f(std.cos(turn), std.sin(turn));
+        side = 1;
+        down = d.f32(std.intdiv(k, d.u32(AROUND))) / (ROWS - 1);
+      }
+      const radius = std.length(p);
+      const skin = water.skinAt(p * std.min(1, WITHIN / std.max(radius, 1e-4)), instanceIndex);
+      const top = skin.x + skin.y;
+      const rise = top * (1 - down);
+      const world = d.vec3f(
+        own.place.x + p.x * own.size,
+        rise * own.size + own.lift,
+        own.place.y + p.y * own.size,
+      );
+      return Corner({
+        position: cameras.toClip(world),
+        world,
+        p,
+        rise: d.vec2f(rise, top),
+        tile: instanceIndex,
+        side,
+      });
+    },
+    pixelOf: (corner) => {
+      'use gpu';
+      const view = std.normalize(cameras.current.$.position - corner.world);
+      const radius = std.length(corner.p);
+      const at = corner.p * std.min(1, WITHIN / std.max(radius, 1e-4));
+      const top = surface.topAt(at, corner.tile, corner.world, view);
 
-        // The cut side: layers like a cake's
-        const turn = std.atan2(corner.p.y, corner.p.x);
-        const wave =
-          perlin2d.sample(d.vec2f(turn * 5 + 9, 3)) * 0.02 +
-          perlin2d.sample(d.vec2f(turn * 17 + 9, 8)) * 0.006;
-        const level = corner.rise.y - corner.rise.x;
-        const soft = std.fwidth(level) + 0.001;
-        const cut = level + wave;
-        let color = std.mix(LAYERS.turf, LAYERS.cream, std.smoothstep(0.07 - soft, 0.07 + soft, cut));
-        color = std.mix(color, LAYERS.clay, std.smoothstep(0.105 - soft, 0.105 + soft, cut));
-        const low = std.smoothstep(0.13 - soft, 0.13 + soft, corner.rise.x + wave);
-        color = std.mix(LAYERS.deep, color, low);
-        const grain = perlin2d.sample(d.vec2f(turn * 40, corner.rise.x * 60)) * 0.06;
-        const outward = std.normalize(d.vec3f(corner.p.x, 0.12, corner.p.y));
-        const open = 0.45 + 0.55 * std.smoothstep(0, 0.35, corner.rise.x);
-        const rock = painted(color * (1 + grain), corner.world, outward, view, open, 0.25);
+      // The cut side: layers like a cake's
+      const turn = std.atan2(corner.p.y, corner.p.x);
+      const wave =
+        perlin2d.sample(d.vec2f(turn * 5 + 9, 3)) * 0.02 +
+        perlin2d.sample(d.vec2f(turn * 17 + 9, 8)) * 0.006;
+      const level = corner.rise.y - corner.rise.x;
+      const soft = std.fwidth(level) + 0.001;
+      const cut = level + wave;
+      let color = std.mix(LAYERS.turf, LAYERS.cream, std.smoothstep(0.07 - soft, 0.07 + soft, cut));
+      color = std.mix(color, LAYERS.clay, std.smoothstep(0.105 - soft, 0.105 + soft, cut));
+      const low = std.smoothstep(0.13 - soft, 0.13 + soft, corner.rise.x + wave);
+      color = std.mix(LAYERS.deep, color, low);
+      const grain = perlin2d.sample(d.vec2f(turn * 40, corner.rise.x * 60)) * 0.06;
+      const outward = std.normalize(d.vec3f(corner.p.x, 0.12, corner.p.y));
+      const open = 0.45 + 0.55 * std.smoothstep(0, 0.35, corner.rise.x);
+      const rock = painted(color * (1 + grain), corner.world, outward, view, open, 0.25);
 
-        // Where water runs over the rim it falls down the side
-        const flow = water.driftAt(at, corner.tile).xy;
-        const depth = water.skinAt(at, corner.tile).y;
-        const over = std.dot(flow, corner.p) * depth;
-        const strand = perlin2d.sample(d.vec2f(turn * 34, corner.rise.x * 5 + clock.$ * 7));
-        const fine = perlin2d.sample(d.vec2f(turn * 80, corner.rise.x * 14 + clock.$ * 12));
-        const sheet = std.smoothstep(0.0008, 0.0032, over * (1 + strand * 1.3 + fine * 0.5));
-        const white = std.saturate(0.32 + strand * 0.7 + fine * 0.6);
-        const bulge = std.normalize(outward + d.vec3f(strand * 0.4, fine * 0.2, 0));
-        const sun = sunAt(corner.world, outward);
-        const falling =
-          std.mix(FALL, d.vec3f(0.95, 0.99, 1), white) * lightOn(bulge, sun, d.f32(1)) * 1.15 +
-          std.min(studio(corner.world, std.reflect(view * -1, bulge)), d.vec3f(2)) * 0.12;
-        const wall = std.mix(rock, falling, sheet);
-        return d.vec4f(std.mix(top, wall, std.step(0.5, corner.side)), 1);
-      },
-      draw(pass) {
-        pass.drawIndexed(list.length, FACES);
-      },
-    });
+      // Where water runs over the rim it falls down the side
+      const flow = water.driftAt(at, corner.tile).xy;
+      const depth = water.skinAt(at, corner.tile).y;
+      const over = std.dot(flow, corner.p) * depth;
+      const strand = perlin2d.sample(d.vec2f(turn * 34, corner.rise.x * 5 + clock.$ * 7));
+      const fine = perlin2d.sample(d.vec2f(turn * 80, corner.rise.x * 14 + clock.$ * 12));
+      const sheet = std.smoothstep(0.0008, 0.0032, over * (1 + strand * 1.3 + fine * 0.5));
+      const white = std.saturate(0.32 + strand * 0.7 + fine * 0.6);
+      const bulge = std.normalize(outward + d.vec3f(strand * 0.4, fine * 0.2, 0));
+      const sun = sunAt(corner.world, outward);
+      const falling =
+        std.mix(FALL, d.vec3f(0.95, 0.99, 1), white) * lightOn(bulge, sun, d.f32(1)) * 1.15 +
+        std.min(studio(corner.world, std.reflect(view * -1, bulge)), d.vec3f(2)) * 0.12;
+      const wall = std.mix(rock, falling, sheet);
+      return d.vec4f(std.mix(top, wall, std.step(0.5, corner.side)), 1);
+    },
+    draw(pass) {
+      pass.drawIndexed(list.length, FACES);
+    },
+  });
 }
 
 /** The slider's groove: its middle on the table, half its length, and where the knob is, -1 to 1. */
@@ -186,6 +185,7 @@ export function createTable(options: {
       const up = d.vec3f(0, 1, 0);
       let open = d.f32(1);
       let depth = d.f32(0);
+      let wet = d.f32(0);
       let slope = d.vec2f();
       let flow = d.vec2f();
       for (let i = d.u32(0); i < FACES; i++) {
@@ -202,6 +202,7 @@ export function createTable(options: {
         const deep = there.y * far * std.step(1.0, std.length(p));
         if (deep > depth) {
           depth = deep;
+          wet = there.z;
           slope = water.slopesAt(p, i).zw;
           flow = water.driftAt(p, i).xy;
         }
@@ -216,17 +217,37 @@ export function createTable(options: {
       const rim = std.distance(q, nearest) - WIDTH;
       const pixel = std.fwidth(rim) + 1e-4;
       const inside = 1 - std.smoothstep(-pixel, pixel, rim);
-      const shade = std.smoothstep(0.05, -0.05, std.distance(q - d.vec2f(0.022, 0.03), nearest) - WIDTH);
+      const shade = std.smoothstep(
+        0.05,
+        -0.05,
+        std.distance(q - d.vec2f(0.022, 0.03), nearest) - WIDTH,
+      );
       const filled = 1 - std.smoothstep(-pixel, pixel, q.x - bar.at * bar.half);
       const sunk = std.mix(CHANNEL, FILLED, filled) * lightOn(up, 0.25 + 0.75 * shade, open);
       const shine = std.smoothstep(0.012, 0.004, std.abs(q.y + 0.035)) * filled * 0.35;
-      const lipped = std.smoothstep(0.02, 0.0, std.abs(rim - 0.008)) * std.smoothstep(-0.05, 0.08, q.y);
+      const lipped =
+        std.smoothstep(0.02, 0.0, std.abs(rim - 0.008)) * std.smoothstep(-0.05, 0.08, q.y);
       base = std.mix(base * (1 + lipped * 0.18), sunk + d.vec3f(shine), inside);
       const soft = std.fwidth(depth) + 0.0012;
-      const cover = std.smoothstep(0.003 - soft, 0.003 + soft, depth) * std.smoothstep(0.02, 0.09, rim);
+      // Waves leave no holes in a puddle
+      const film = std.max(
+        std.smoothstep(0.003 - soft, 0.003 + soft, depth),
+        std.smoothstep(0.86, 0.97, wet),
+      );
+      const cover = film * std.smoothstep(0.02, 0.09, rim);
       const ripple = surface.ripplesAt(world.xz, flow, depth);
-      const normal = surface.normalOf(std.clamp(slope, d.vec2f(-0.8), d.vec2f(0.8)) + ripple);
-      const puddle = surface.waterOver(world, base, normal, view, depth + 0.006, sun, open, d.f32(0), d.f32(0));
+      const normal = normalOf(std.clamp(slope, d.vec2f(-0.8), d.vec2f(0.8)) + ripple);
+      const puddle = waterOver(
+        world,
+        base,
+        normal,
+        view,
+        depth + 0.006,
+        sun,
+        open,
+        d.f32(0),
+        d.f32(0),
+      );
       return d.vec4f(std.mix(base, puddle, cover), 1);
     },
     draw(pass) {

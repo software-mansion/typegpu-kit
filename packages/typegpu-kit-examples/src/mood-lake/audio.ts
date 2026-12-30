@@ -16,6 +16,8 @@ export interface Sounds {
   destroy(): void;
 }
 
+const pick = () => SCALE[Math.floor(Math.random() * SCALE.length)]!;
+
 /** Rain, rushing water and drops, made as they sound. Silent where there is no `AudioContext`. */
 export function createSounds(): Sounds {
   let context: AudioContext | undefined;
@@ -71,7 +73,6 @@ export function createSounds(): Sounds {
     tone.start(at);
     tone.stop(at + length + 0.02);
   };
-  const pick = () => SCALE[Math.floor(Math.random() * SCALE.length)]!;
 
   return {
     wake() {

@@ -7,6 +7,7 @@ modules: [kit/clock]
 import Hidden from '../../../components/album/Hidden.astro';
 import Rules from '../../../components/site/Rules.astro';
 import Cadence from '../../../components/viz/Cadence.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import FixedStep from '../../../components/viz/FixedStep.astro';
 
 A simulation stepped by frame time behaves differently at each display rate. With a **fixed step** it advances in steps of one length, and `clock.fixedStep` says how many to run this frame. A **cadence** says when rarer work is due, and easing and springs keep their pace at any rate.
@@ -158,6 +159,15 @@ import { clock } from '@typegpu/kit';
 // Half the gap closes every 87 ms, ln 2 / 8 seconds
 follow += (goal - follow) * clock.ease(frame.dt, 8);
 ```
+
+<Hidden card="mood-lake">
+  <ExampleFigure
+    example="mood-lake"
+    controls={['mood', 'rain', 'sun']}
+    says="A round yellow face is an island whose smile holds a lake. The mood slider moves its mouth, the cloud and the sun ease in and out, and the water spills when the smile turns down."
+    caption="Drag the slider under the face. The rain, the sun, the brows and the tears each ease towards what the mood asks for, at a rate of their own."
+  />
+</Hidden>
 
 ## Springs
 

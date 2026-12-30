@@ -41,6 +41,7 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   'jump-flood': ['/tutorials/write-a-module/', 'Write a module', 'writing your own module'],
   kinetic: ['/kit/images/', 'Textures from images', 'pictures made into textures'],
   lattice: ['/kit/taa/', 'Temporal antialiasing', 'smoothing over several frames'],
+  'mood-lake': ['/kit/clock/#easing-towards-a-goal', 'Clock', 'getting there at the same pace'],
   'night-market': ['/kit/dof/', 'Depth of field', 'what the focus leaves soft'],
   ocean: ['/kit/cameras/', 'Cameras', 'where the eye looks from'],
   'open-roads': ['/kit/frames/', 'Frames', 'many steps in one frame'],

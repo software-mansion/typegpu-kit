@@ -2,7 +2,7 @@ import { cameras, passes } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { ink, painted } from './light.ts';
-import { DROPS, FALLING, type Rain } from './rain.ts';
+import { DROPS, FALLING, phaseOf, scatter, type Rain } from './rain.ts';
 import { FACES, type Faces } from './relief.ts';
 import { cloud, drop } from './shapes.ts';
 import { createToy, Stand } from './toys.ts';
@@ -28,10 +28,7 @@ const Bow = d.struct({
 });
 
 /** The cloud, the rain that falls from it and the rainbow after it. */
-export function createSky(
-  root: TgpuRoot,
-  options: { rain: Rain; faces: Faces; water: Water },
-) {
+export function createSky(root: TgpuRoot, options: { rain: Rain; faces: Faces; water: Water }) {
   const { rain, faces, water } = options;
   const weather = root.createUniform(Weatherman);
 
@@ -60,10 +57,10 @@ export function createSky(
     stand: (i) => {
       'use gpu';
       const sky = rain.cloud.$;
-      const phase = rain.phaseOf(i, sky.time);
+      const phase = phaseOf(i, sky.time);
       // Each fall ends as its splash lands in the water
       const fallen = std.fract(phase) / FALLING;
-      const off = rain.scatter(i, std.floor(phase));
+      const off = scatter(i, std.floor(phase));
       const land = sky.place + off * sky.radius;
       let floor = d.f32(0);
       for (let tile = d.u32(0); tile < FACES; tile++) {
@@ -125,11 +122,15 @@ export function createSky(
     },
     pixelOf: (at) => {
       'use gpu';
-            const level = std.clamp(at.band, 0, 0.999) * BANDS.length;
+      const level = std.clamp(at.band, 0, 0.999) * BANDS.length;
       const soft = std.fwidth(level) + 0.001;
       const k = d.u32(level);
       const next = std.min(k + 1, BANDS.length - 1);
-      const color = std.mix(paints.$[k]!, paints.$[next]!, std.smoothstep(1 - soft, 1, std.fract(level)));
+      const color = std.mix(
+        paints.$[k]!,
+        paints.$[next]!,
+        std.smoothstep(1 - soft, 1, std.fract(level)),
+      );
       const view = std.normalize(cameras.current.$.position - at.world);
       const front = std.normalize(at.normal + d.vec3f(0, 0.35, 0));
       return d.vec4f(painted(color, at.world, front, view, d.f32(1), 0.5), 1);

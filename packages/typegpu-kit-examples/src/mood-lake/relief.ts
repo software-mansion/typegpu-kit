@@ -154,8 +154,7 @@ export const reliefAt = (p: d.v2f, own: d.InferGPU<typeof Face>) => {
   const brow = std.exp(-((ridge / BROW.width) ** 2));
 
   const rolled = std.smoothstep(RIM.from, 1, radius);
-  const base =
-    CHIN + SLOPE * (1 - p.y) + DOME * (1 - radius * radius) - RIM.drop * rolled * rolled;
+  const base = CHIN + SLOPE * (1 - p.y) + DOME * (1 - radius * radius) - RIM.drop * rolled * rolled;
   const cut = std.max(
     mouth * std.mix(0.085, MOUTH.depth, joy),
     outlet * std.mix(OUTLET.depth, 0.085, chin.y),
@@ -165,7 +164,10 @@ export const reliefAt = (p: d.v2f, own: d.InferGPU<typeof Face>) => {
     bank * (1 - rolled) +
     lid +
     brow * BROW.height -
-    std.max(crater * EYE.depth * std.mix(1, 0.12, own.shut), track * TRACK.depth * (1 + 0.5 * std.smoothstep(2.4, 1.2, inEye))) -
+    std.max(
+      crater * EYE.depth * std.mix(1, 0.12, own.shut),
+      track * TRACK.depth * (1 + 0.5 * std.smoothstep(2.4, 1.2, inEye)),
+    ) -
     cut;
   return Relief({ height, eye: crater, mouth, brow, track: std.max(track, outlet), lip });
 };
