@@ -1,0 +1,250 @@
+import {
+  ao,
+  bloom,
+  cameras,
+  clock,
+  finish,
+  lighting,
+  passes,
+  shading,
+  targets,
+  text,
+  type Baked,
+  type Frame,
+  type Scope,
+  type Surface,
+} from '@typegpu/kit';
+import type { Pointing } from '../contract.ts';
+import type { Settings } from '../settings.ts';
+import { createCloth, MOST_STEPS, STEP, type PoseInput } from './cloth.ts';
+import { createDirector } from './director.ts';
+import { createGhost } from './ghost.ts';
+import { RAIL, stageOf, type Vec3 } from './layout.ts';
+import { createLinen } from './linen.ts';
+import { createPuck } from './puck.ts';
+import { createStage } from './stage.ts';
+import { createEmbroidery, createPage } from './stitches.ts';
+
+export interface SceneOptions {
+  /** The font of the app and of the embroidery, as `text.font` takes it. */
+  readonly font: Baked;
+}
+
+/** The page is drawn once for the tallest picture, in units. */
+const TALLEST = 9;
+const FOV = 0.42;
+/** A bright morning from the upper left. */
+const LIGHT = {
+  sunDirection: [-0.62, 0.78, 0.8] as Vec3,
+  sunColor: [1, 0.9, 0.76] as Vec3,
+  sunIntensity: 2.45,
+  skyTop: [0.6, 0.72, 1] as Vec3,
+  skyBottom: [0.62, 0.44, 0.46] as Vec3,
+  skyIntensity: 0.55,
+  skyReflection: 0.5,
+};
+
+/**
+ * The bottom sheet of a phone is a bed sheet, and there is a ghost under it. Pull the sheet past
+ * where a sheet should stop.
+ */
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
+  const values = { starch: 0.35, story: true };
+  let stage = stageOf(surface);
+
+  const screen = targets.create(root, surface, {
+    scene: { format: 'rgba16float', samples: 4 },
+    depth: { format: 'depth24plus', samples: 4 },
+    hdr: { format: 'rgba16float', sampled: true },
+  });
+  const early = targets.create(root, surface, {
+    depth: { format: 'depth32float', scale: 0.5, sampled: true },
+  });
+  const view = cameras.orbit(root, {
+    size: surface,
+    target: [0, stage.height / 2, 0],
+    distance: 20,
+    yaw: 0,
+    pitch: 0.1,
+    fov: FOV,
+    near: 1,
+    far: 200,
+    pitchRange: [-0.1, 0.7],
+    distanceRange: [8, 80],
+  });
+  const occlusion = ao.create(root, {
+    camera: view,
+    depth: early.depth,
+    settings: { radius: 0.7, power: 1.8 },
+  });
+  const light = lighting.create(root, {
+    settings: LIGHT,
+    shading: { sunShadow: shading.softSun(0.05) },
+    shadow: { size: 3072, extent: 20, reach: 30 },
+  });
+  const font = text.font(root, options.font);
+  const embroidery = createEmbroidery(root, font);
+  const page = createPage(root, font, TALLEST);
+  const plan = { camera: view, label: 'scene' };
+  const prepass = passes.create(root, { ...plan, depth: early.depth, label: 'prepass' });
+  const scene = passes
+    .create(root, {
+      ...plan,
+      color: screen.scene,
+      depth: screen.depth,
+      resolve: screen.hdr,
+      shared: [occlusion, embroidery.thread, page.ink],
+    })
+    .pipe(light.inject());
+
+  const cloth = createCloth(root, {
+    place: { ground: stage.ground, top: stage.top },
+    starch: values.starch,
+  });
+  const app = createStage(root, { cloth, page, tallest: TALLEST });
+  const linen = createLinen(root, { cloth, embroidery });
+  const puck = createPuck(root);
+
+  scene.add(app.renderer, linen.drawing, puck.drawing);
+  prepass.add(app.renderer, linen.drawing);
+  light.shadow.add(app.renderer, linen.drawing);
+
+  const glow = bloom.create(root, { source: screen.hdr, settings: { threshold: 1.1, knee: 0.4 } });
+  const final = finish.create(root, {
+    format: surface.format,
+    source: screen.hdr,
+    glow,
+    settings: { exposure: 1, glowIntensity: 0.06, vignette: 0.22 },
+  });
+  await root.compile();
+
+  const ghost = createGhost(() => stage);
+  let guests = 2;
+  /** How far the guest count is swollen, as it counts. */
+  const pop = clock.spring({ stiffness: 260, damping: 11 });
+
+  /** A finger's ray waiting to take hold of the sheet. */
+  let taking: { origin: number[]; direction: number[] } | undefined;
+  const seen = { origin: [0, 0, 0], direction: [0, 0, 0] };
+  const eyeRay = (at: Vec3) => {
+    const spot = [0, 0, 0];
+    view.projectAt(at, spot);
+    view.rayAt(spot[0], spot[1], seen);
+    return seen;
+  };
+  const take = (ray: typeof seen) => {
+    taking = { origin: [...ray.origin], direction: [...ray.direction] };
+  };
+
+  const director = createDirector({
+    ghost,
+    press(at) {
+      take(eyeRay(at));
+      ghost.press(at);
+    },
+    guests(count) {
+      if (count === guests) return;
+      guests = count;
+      pop.velocity = 5;
+    },
+  });
+
+  /** Where a point of the picture meets the plane the sheet hangs in. */
+  const reach = (x: number, y: number): Vec3 => {
+    view.rayAt(x, y, seen);
+    const { origin, direction } = seen;
+    const z = RAIL.z + 0.3;
+    const far = (z - origin[2]) / Math.min(direction[2], -1e-3);
+    return [origin[0] + direction[0] * far, origin[1] + direction[1] * far, z];
+  };
+  let touching = false;
+  const pointing = {
+    drag(x, y, start) {
+      const at = reach(x, y);
+      if (start) {
+        director.interrupt();
+        touching = true;
+        view.rayAt(x, y, seen);
+        take(seen);
+        ghost.press(at);
+      }
+      ghost.drag(at);
+    },
+    end() {
+      touching = false;
+      ghost.release();
+    },
+  } satisfies Pointing;
+
+  const settings: Settings<typeof values> = {
+    values,
+    knobs: {
+      starch: { min: 0, max: 1, step: 0.05 },
+      story: { label: 'play by itself' },
+    },
+    write(key) {
+      if (key === 'starch') cloth.starch(values.starch);
+    },
+  };
+
+  const sim = clock.fixedStep({ step: STEP, maxSteps: MOST_STEPS });
+  let last: PoseInput | undefined;
+  let fitted = 0;
+
+  /** Frames the phone for the surface's proportions. */
+  const fit = () => {
+    const aspect = surface.width / Math.max(surface.height, 1);
+    if (aspect === fitted) return;
+    fitted = aspect;
+    stage = stageOf(surface);
+    app.fit(stage);
+    view.goal.target = [0, stage.height / 2 - 0.1, 0];
+    view.goal.distance = stage.height / 2 / Math.tan(FOV / 2) + 0.6;
+    view.jump();
+  };
+  fit();
+
+  return {
+    view,
+    settings,
+    pointing, debug: { cloth, ghost },
+
+    frame(frame: Frame) {
+      fit();
+      view.update(frame.dt);
+      if (values.story) director.update(frame.dt, touching);
+
+      const compute = frame.encoder.beginComputePass();
+      if (!last) {
+        last = ghost.pose();
+        cloth.lay(compute, last);
+      }
+      if (taking) cloth.grab(compute, taking.origin, taking.direction);
+      taking = undefined;
+      const steps = sim.update(frame.dt);
+      if (steps > 0) {
+        const between = [last];
+        for (let i = 0; i < steps; i++) {
+          ghost.advance(STEP);
+          between.push(ghost.pose());
+        }
+        last = between[steps];
+        cloth.step(compute, between);
+      }
+      compute.end();
+
+      app.swell(pop.step(0, Math.min(frame.dt, 1 / 30)));
+      linen.show(ghost.look, ghost.full);
+      puck.show(director.puck.at, director.puck.shown, director.puck.pressed);
+      if (frame.index === 0) embroidery.record(frame);
+      page.show(frame, guests);
+
+      light.shadow.record(frame);
+      prepass.record(frame);
+      occlusion.record(frame);
+      scene.record(frame);
+      glow.record(frame);
+      final.record(frame, surface.view(frame));
+    },
+  };
+}

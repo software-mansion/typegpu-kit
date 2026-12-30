@@ -1,0 +1,12 @@
+{
+  "title": "Bottom sheet",
+  "category": "simulations",
+  "rarity": "legendary",
+  "description": "The bottom sheet of a phone app is a real bed sheet, and there is a ghost under it. The cotton is 29,440 points solved with extended position-based dynamics (XPBD) in compute: coloured stretch, shear and bend constraints in 1/960 s substeps, friction, and a spatial hash that keeps its layers apart. The ghost has no mesh. All you see of it is what the cloth does over its moving body.",
+  "line": "Pull the sheet past where a sheet should stop.",
+  "order": 121,
+  "hint": "drag the sheet up · pull it off · right-drag to orbit",
+  "poster": {
+    "seconds": 3.3
+  }
+}
