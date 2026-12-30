@@ -53,6 +53,7 @@ import { ui as sphSculptUi } from './sph-sculpt/ui.ts';
 import spider from './spider/meta.json';
 import stampede from './stampede/meta.json';
 import starMap from './star-map/meta.json';
+import avatarBust from './avatar-bust/meta.json';
 import surveyModel from './survey-model/meta.json';
 
 /** The gallery's sections, in order. */
@@ -248,6 +249,9 @@ const list: Example[] = [
     assets: () => import('./star-map/assets.ts'),
   }),
   example('survey-model', surveyModel, () => import('./survey-model/scene.ts')),
+  example('avatar-bust', avatarBust, () => import('./avatar-bust/scene.ts'), {
+    assets: () => import('./avatar-bust/assets.ts'),
+  }),
   example('open-roads', openRoads, () => import('./open-roads/scene.ts'), {
     assets: () => import('./open-roads/assets.ts'),
     ui: openRoadsUi,

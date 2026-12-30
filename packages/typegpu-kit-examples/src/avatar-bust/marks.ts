@@ -1,0 +1,161 @@
+// What lies flat over the wall: each ring's presence badge, the wall's own cursor, and marble dust
+
+import { passes, pipelines } from '@typegpu/kit';
+import { randf } from '@typegpu/noise';
+import { d, std, tgpu, type TgpuUniform } from 'typegpu';
+import { REST, RING } from './bust.ts';
+import type { Look } from './print.ts';
+
+/** A badge or the cursor: its place in pixels, size in points, and kind, 0 for none. */
+export const Mark = d.struct({ at: d.vec2f, size: d.f32, kind: d.u32 });
+export const ONLINE = 1;
+export const BUSY = 2;
+export const CURSOR = 3;
+
+/** One sneeze: the mouth's place in pixels, pixels per head unit, and when it went off. */
+export const Sneeze = d.struct({ at: d.vec2f, unit: d.f32, since: d.f32 });
+/** The rings a grain of dust can be over, which decides its ink. */
+export const Ring = d.struct({ at: d.vec2f, radius: d.f32 });
+
+/** Grains a sneeze throws, how long they fly in seconds, and how fast they fall. */
+const GRAINS = 420;
+export const FLIGHT = 1.9;
+const GRAVITY = 5.2;
+const DRAG = 2.4;
+
+const Flat = d.struct({ position: d.vec4f, local: d.vec2f, index: d.u32 });
+const Grain = d.struct({ position: d.vec4f, local: d.vec2f, tone: d.f32 });
+
+/** An arrow cursor's outline, 1 high from its tip at the origin, y down. */
+const ARROW = tgpu.const(d.arrayOf(d.vec2f, 7), [
+  d.vec2f(0, 0),
+  d.vec2f(0, 0.84),
+  d.vec2f(0.195, 0.655),
+  d.vec2f(0.325, 0.96),
+  d.vec2f(0.475, 0.895),
+  d.vec2f(0.345, 0.6),
+  d.vec2f(0.61, 0.6),
+]);
+
+/** Distance to the arrow, negative inside. */
+const arrow = (p: d.v2f) => {
+  'use gpu';
+  let near = d.f32(1e3);
+  let sign = d.f32(1);
+  for (let i = d.u32(0); i < 7; i++) {
+    const a = ARROW.$[i];
+    const b = ARROW.$[(i + 1) % 7];
+    const edge = b - a;
+    const to = p - a;
+    const off = to - edge * std.saturate(std.dot(to, edge) / std.dot(edge, edge));
+    near = std.min(near, std.dot(off, off));
+    const above = p.y >= a.y;
+    const under = p.y < b.y;
+    const left = edge.x * to.y > edge.y * to.x;
+    if ((above && under && left) || (!above && !under && !left)) {
+      sign = -sign;
+    }
+  }
+  return sign * std.sqrt(near);
+};
+
+export function createMarks(options: {
+  readonly marks: TgpuUniform<d.WgslArray<typeof Mark>>;
+  readonly count: number;
+  readonly look: TgpuUniform<typeof Look>;
+}) {
+  const { marks, count, look } = options;
+  return passes.drawing({
+    label: 'badges and cursor',
+    Vertex: Flat,
+    at: (vertexIndex, instanceIndex) => {
+      'use gpu';
+      const mark = marks.$[instanceIndex];
+      const local = (d.vec2f(d.f32(vertexIndex & 1), d.f32(vertexIndex >>> 1)) * 2 - 1) * 1.3;
+      const drawn = std.select(d.f32(0), mark.size * look.$.scale, mark.kind > 0);
+      const clip = ((mark.at + local * drawn) / look.$.size) * 2 - 1;
+      return Flat({ position: d.vec4f(clip.x, -clip.y, 0, 1), local, index: instanceIndex });
+    },
+    pixelOf: ({ local, index }) => {
+      'use gpu';
+      const mark = marks.$[index];
+      const pixels = mark.size * look.$.scale;
+      if (mark.kind === CURSOR) {
+        const shape = arrow(local) * pixels;
+        const cast = arrow(local - d.vec2f(0.1, 0.13)) * pixels;
+        const line = 0.055 * pixels;
+        const body = std.saturate(0.5 - shape);
+        const rim = std.saturate(0.5 - shape + line);
+        const under = std.saturate(0.5 - cast + line);
+        const top = d.vec4f(std.mix(look.$.marble.rgb, look.$.accent.rgb, body), 1);
+        return std.mix(d.vec4f(look.$.ink.rgb, 1) * under, top, rim);
+      }
+      // A dot in a gap of wall: whole for present, with a bar for do not disturb
+      const from = std.length(local);
+      const gap = std.saturate((1 - from) * pixels + 0.5);
+      const dot = std.saturate((0.72 - from) * pixels + 0.5);
+      const bar = std.max(std.abs(local.x) - 0.36, std.abs(local.y) - 0.1);
+      const busy = std.select(d.f32(0), std.saturate(0.5 - bar * pixels), mark.kind === BUSY);
+      const fill = std.select(look.$.present.rgb, look.$.accent.rgb, mark.kind === BUSY);
+      const color = std.mix(look.$.wall.rgb, std.mix(fill, look.$.wall.rgb, busy), dot);
+      return d.vec4f(color, 1) * gap;
+    },
+    interpolate: { local: 'linear' },
+    primitive: { topology: 'triangle-strip' },
+    blend: pipelines.blend.over,
+    draw: (pass) => pass.draw(4, count),
+  });
+}
+
+/** Marble dust: dots thrown from a sneeze, in marble over the niches and in ink over the wall. */
+export function createDust(options: {
+  readonly sneezes: TgpuUniform<d.WgslArray<typeof Sneeze>>;
+  readonly rings: TgpuUniform<d.WgslArray<typeof Ring>>;
+  readonly count: number;
+  readonly look: TgpuUniform<typeof Look>;
+  /** How many of the sneezes are still in the air. */
+  readonly flying: () => number;
+}) {
+  const { sneezes, rings, count, look, flying } = options;
+  return passes.drawing({
+    label: 'marble dust',
+    Vertex: Grain,
+    at: (vertexIndex, instanceIndex) => {
+      'use gpu';
+      const sneeze = sneezes.$[std.intdiv(instanceIndex, GRAINS)];
+      randf.seed2(d.vec2f(d.f32(instanceIndex), 7));
+      const t = sneeze.since - randf.sample() * 0.09;
+      const life = FLIGHT * (0.35 + 0.65 * randf.sample());
+      const angle = -Math.PI / 2 + randf.normal(0, 0.75);
+      const speed = 1.2 + 7.5 * randf.sample() ** 2;
+      // Air stops them, then they sink
+      const glide = (1 - std.exp(-DRAG * t)) / DRAG;
+      const sink = (GRAVITY / DRAG) * (t - glide);
+      const flown = d.vec2f(std.cos(angle), std.sin(angle)) * speed * glide - d.vec2f(0, sink * 0.6);
+      const at = sneeze.at + d.vec2f(flown.x, -flown.y) * sneeze.unit;
+      let tone = d.f32(0);
+      for (let i = d.u32(0); i < count; i++) {
+        const ring = rings.$[i];
+        tone = std.max(tone, std.step(std.distance(at, ring.at), ring.radius));
+      }
+      const grown = std.saturate(t * 20) * std.saturate((life - t) * 4) * (0.8 + randf.sample());
+      const local = (d.vec2f(d.f32(vertexIndex & 1), d.f32(vertexIndex >>> 1)) * 2 - 1) * 1.6;
+      const clip = ((at + local * look.$.dot * grown) / look.$.size) * 2 - 1;
+      return Grain({ position: d.vec4f(clip.x, -clip.y, 0, 1), local, tone });
+    },
+    pixelOf: ({ local, tone }) => {
+      'use gpu';
+      const color = std.mix(look.$.ink.rgb, look.$.marble.rgb, tone);
+      return d.vec4f(color, 1) * std.saturate((1 - std.length(local)) * look.$.dot + 0.5);
+    },
+    interpolate: { tone: 'flat' },
+    primitive: { topology: 'triangle-strip' },
+    blend: pipelines.blend.over,
+    draw: (pass) => {
+      if (flying() > 0) pass.draw(4, flying() * GRAINS);
+    },
+  });
+}
+
+/** Where a member's mouth is on the wall, from its ring's centre in head units. */
+export const MOUTH = { x: REST.x, y: REST.y - 0.5, ring: RING };
