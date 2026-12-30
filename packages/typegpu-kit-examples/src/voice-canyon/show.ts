@@ -150,7 +150,7 @@ export function createShow() {
       return {
         surge,
         rain: rain * (speed > 1 ? 3 + 5 * surge : 1),
-        spring: phase === 'playing' && opened > 0.7 ? (paused ? 0.25 : 0.46 * flood) + first : 0.08,
+        spring: phase === 'playing' && opened > 0.7 ? (paused ? 0.25 : 0.46 * flood) + first : 0.32,
       };
     },
 
@@ -189,6 +189,7 @@ export function createShow() {
       if (phase === 'folding' && since > BEATS.folding + 0.1) {
         go('flat');
         share = 0;
+        speed = 1;
         reply = -1;
       }
       if (reply >= 0) {
