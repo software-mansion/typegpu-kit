@@ -1,0 +1,12 @@
+{
+  "title": "Robot vacuum",
+  "category": "techniques",
+  "rarity": "epic",
+  "description": "A robot vacuum's app map of a flat that never ends. The rooms are right-angled hexagons, four to a corner, which only fit in the hyperbolic plane; each pixel of the Poincaré disk is folded into one room by reflections, and exact integers name the room it came from. The robot drives at a constant speed, but the map grows exponentially, so its progress runs backwards. The cat doesn't mind.",
+  "line": "It cleans at a constant speed. The flat grows exponentially.",
+  "order": 155,
+  "hint": "drag the flat · tap a room to send the robot",
+  "poster": {
+    "seconds": 4
+  }
+}
