@@ -66,7 +66,7 @@ export function createCrowd(values: { readonly drift: number; readonly contagion
   /** How far the hand went since the last frame, as a hyperbolic distance each way. */
   let gone: Point = [0, 0];
   let pointer: Point | undefined;
-  const gaze = { x: 0.3, y: 0.62 };
+  const gaze = { x: 0.06, y: 0.34 };
 
   const move = (by: Isometry) => {
     place = moved(place, by, (turned) => {
@@ -128,11 +128,11 @@ export function createCrowd(values: { readonly drift: number; readonly contagion
 
     /** Someone at `at` starts a mood, `mood` or the next one round. Returns it, if they're there. */
     tap(at: Point, mood?: Mood) {
-      if (Math.hypot(...at) > 0.985) return undefined;
-      touched = time;
       // A tap ends as a drag does, and the little it moved is no throw
       thrown = undefined;
       held = undefined;
+      if (Math.hypot(...at) > 0.985) return undefined;
+      touched = time;
       const started = mood ?? following();
       start(started, at);
       return started;
