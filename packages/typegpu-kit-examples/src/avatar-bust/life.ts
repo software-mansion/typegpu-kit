@@ -8,12 +8,15 @@ import {
   CLICK,
   cursorAt,
   HOVER,
+  GREETING,
   LOOM,
-  OUTBURST,
+  OPENING,
+  pairOf,
+  POKE,
   ROUND,
-  SHOWN,
+  SHADES,
   STARE,
-  STARS,
+  WATCHED,
   within,
 } from './script.ts';
 
@@ -51,8 +54,11 @@ export interface Events {
   click?(x: number, y: number): void;
 }
 
-/** Head units from the wall to the plane the pointer moves in. */
+/** Head units to the plane the pointer moves in, from the wall and from a bust that is out. */
 const NEAR = 2.8;
+const CLOSE = 1.7;
+/** Seconds everyone's eyes are behind the pointer. */
+const GLANCE = 0.02;
 /** The farthest aside anyone looks, as a slope: past it, pupils would leave the reader's sight. */
 const ASIDE = 1.7;
 /** Seconds a pointer may rest before they lose interest, and before the wall runs its own. */
@@ -60,6 +66,8 @@ const BORED = 2.4;
 const ALONE = 7;
 /** Seconds a sleeper takes to come out, once an eye is open. */
 const WAKING = 0.55;
+/** Seconds it stays out after a tap, whether or not the pointer stays: a finger does not. */
+const UPRIGHT = 3.4;
 /** How far a hovered member comes out, against the sleeper's all the way. */
 const CURIOUS = 0.62;
 /** Pointer samples kept, for members to lag behind it by. */
@@ -86,18 +94,20 @@ export function createLife(tempers: readonly Temper[], events: Events, random = 
 
   let time = 0;
   /** The pointer in pixels, when it last moved, and whether it is a reader's. */
-  const pointer = { x: 0, y: 0, moved: -99, held: false, real: false };
+  const pointer = { x: 0, y: 0, turn: 0, moved: -99, held: false, real: false };
+  /** Whether all of them watch the wall's own cursor. */
   let shown = false;
+  /** The sleeper a tap woke, and until when it stays up. */
+  const woken = { member: -1, until: 0 };
   /** When this round of the script began, and how many there have been. */
   let began = 0;
   let round = 0;
   /** Seconds into the round at the last frame. */
   let last = -1;
   let hovered = -1;
-  const trail = new Float32Array(TRAIL * 3).fill(-99);
+  const trail = new Float32Array(TRAIL * 3);
   let head = 0;
   const seen = { x: 0, y: 0 };
-  const wall = { x: 0, y: 0 };
 
   /** Where the pointer was `lag` seconds ago. */
   const lagged = (lag: number) => {
@@ -172,15 +182,25 @@ export function createLife(tempers: readonly Temper[], events: Events, random = 
     if (m.reaction === 'sneeze' && passed(SNEEZE_AT)) {
       m.speed.pitch += 6;
       events.sneeze?.(index);
+      const away = (j: number) =>
+        Math.hypot(spots[j]!.x - spots[index]!.x, spots[j]!.y - spots[index]!.y) / unit;
+      // The two nearest who are up wish it well
+      const polite = members
+        .map((_, j) => j)
+        .filter((j) => j !== index && !members[j]!.temper.aloof)
+        .sort((a, b) => away(a) - away(b))
+        .slice(0, 2);
       members.forEach((other, j) => {
         if (other === m) return;
         const across = spots[j]!.x - spots[index]!.x;
-        const near = Math.hypot(across, spots[j]!.y - spots[index]!.y) / unit < 4.4;
+        const near = away(j) < 4.4;
         give(other, near ? 'startled' : 'doubt', between(0.9, 1.6));
         other.focus = index;
         other.turns = time + between(1.1, 2);
         if (near) {
           other.speed.yaw += (across > 0 ? 1 : -1) * 3;
+        }
+        if (polite.includes(j)) {
           const from = time + between(0.5, 0.95);
           other.blessing = [from, from + 1.3];
         }
@@ -196,21 +216,21 @@ export function createLife(tempers: readonly Temper[], events: Events, random = 
   };
 
   /** Runs the wall's own cursor, `t` seconds into the round. */
-  const perform = (t: number, star: number, layout: Layout) => {
-    const { spots, unit, width, height } = layout;
-    const at = spots[star]!;
-    cursorAt(t, [(at.x + unit * 0.85) / width, (at.y + unit * 0.75) / height], wall);
-    pointer.x = wall.x * width;
-    pointer.y = wall.y * height;
+  const perform = (t: number, layout: Layout) => {
+    const { victim } = pairOf(round);
+    cursorAt(t, POKE + SNEEZE_AT, round, layout, pointer);
     const passed = (moment: number) => last < moment && t >= moment;
-    if (passed(CLICK)) events.click?.(pointer.x, pointer.y);
-    if (passed(OUTBURST)) react((star + 3) % members.length, round % 2 ? 'shades' : 'sneeze');
+    if (passed(CLICK) || passed(POKE)) events.click?.(pointer.x, pointer.y);
+    if (passed(POKE)) react(victim, 'sneeze');
+    if (passed(SHADES)) react(victim, 'shades');
+    if (within(t, OPENING)) for (const m of members) m.blinks = Math.max(m.blinks, time + 0.5);
     last = t;
   };
 
   const update = (dt: number, layout: Layout) => {
     time += dt;
     const { spots, unit, columns } = layout;
+    const first = time === dt;
     const idle = time - pointer.moved;
     const real = pointer.real && (pointer.held || idle < ALONE);
     if ((!real && pointer.real) || time - began > ROUND) {
@@ -220,17 +240,22 @@ export function createLife(tempers: readonly Temper[], events: Events, random = 
       last = -1;
     }
     const t = time - began;
-    const star = STARS[round % STARS.length]!;
-    if (!real) perform(t, star, layout);
-    shown = !real && within(t, SHOWN);
+    const { star } = pairOf(round);
+    if (real) pointer.turn = 0;
+    else perform(t, layout);
+    shown = !real && within(t, WATCHED);
+    // Nobody has seen it anywhere else yet
+    if (first) for (let i = 0; i < TRAIL; i++) trail.set([pointer.x, pointer.y, -99], i * 3);
 
     head = (head + 1) % TRAIL;
     trail.set([pointer.x, pointer.y, time], head * 3);
 
     const watched = shown || (real && (idle < BORED || pointer.held));
     const before = hovered;
-    if (real) hovered = watched ? under(layout, pointer.x, pointer.y) : -1;
-    else hovered = within(t, HOVER) ? star : -1;
+    if (real) {
+      hovered = watched ? under(layout, pointer.x, pointer.y) : -1;
+      if (hovered < 0 && time < woken.until) hovered = woken.member;
+    }     else hovered = within(t, HOVER) ? star : -1;
     if (hovered >= 0 && hovered !== before) members[hovered]!.roused = time;
     const looming = !real && within(t, LOOM);
 
@@ -249,7 +274,7 @@ export function createLife(tempers: readonly Temper[], events: Events, random = 
       } else if (watched && (!temper.aloof || on)) {
         if (m.focus !== 'pointer') {
           m.focus = 'pointer';
-          if (random() < 0.6) m.blinks = Math.min(m.blinks, time + between(0.02, 0.25));
+          if (real && random() < 0.4) m.blinks = Math.min(m.blinks, time + between(0.02, 0.25));
         }
         m.turns = time + between(0, 0.9);
       } else if (!real && t > STARE) {
@@ -265,16 +290,25 @@ export function createLife(tempers: readonly Temper[], events: Events, random = 
 
       // The way there, in head units, from between the eyes
       let toward: readonly [number, number, number] = [0, 0, 1];
-      if (m.focus === 'pointer' && !(looming && on)) {
-        lagged(m.lag);
-        const across = clamp((seen.x - spot.x) / unit, -ASIDE * NEAR, ASIDE * NEAR);
-        toward = [across, -(seen.y - spot.y) / unit - 0.3, NEAR];
+      let eyes = toward;
+      const facing = looming && on && t < GREETING;
+      if (m.focus === 'pointer' && !facing) {
+        const { middle, swell } = leaned(layout, i, m.lean);
+        const near = NEAR + (CLOSE - NEAR) * clamp(m.lean, 0, 1);
+        const wayTo = (lag: number) => {
+          lagged(lag);
+          const across = clamp((seen.x - middle.x) / unit / swell, -ASIDE * near, ASIDE * near);
+          return [across, -(seen.y - middle.y) / unit / swell - 0.06, near] as const;
+        };
+        toward = wayTo(m.lag);
+        eyes = wayTo(GLANCE);
       } else if (m.focus === 'floor') {
         toward = [0.35 * m.side, -0.6, 1];
       } else if (typeof m.focus === 'number') {
         const them = spots[m.focus]!;
         toward = [clamp((them.x - spot.x) / unit, -1.5, 1.5), -(them.y - spot.y) / unit, 0.9];
       }
+      if (m.focus !== 'pointer') eyes = toward;
 
       const waking = !!temper.aloof && on && time - m.roused < WAKING;
       const curious = temper.aloof ? 1 : CURIOUS;
@@ -282,8 +316,8 @@ export function createLife(tempers: readonly Temper[], events: Events, random = 
       let mood: MoodName = asleep ? 'asleep' : on ? 'doubt' : 'calm';
       if (waking) mood = 'waking';
       mood = doing?.mood ?? (on ? undefined : m.given) ?? mood;
-      const resting = m.focus === 'viewer' || (looming && on);
-      settle(m, { toward, resting, asleep, doing, mood, side: m.side, hovered: on, lean }, time, dt, random);
+      const resting = m.focus === 'viewer' || facing;
+      settle(m, { toward, eyes, resting, asleep, doing, mood, side: m.side, hovered: on, lean }, time, dt, random);
 
       m.doing = doing?.does;
       const blessing = time > m.blessing[0] && time < m.blessing[1] ? 'bless you' : undefined;
@@ -295,8 +329,14 @@ export function createLife(tempers: readonly Temper[], events: Events, random = 
     members: members as readonly (Pose &
       Pick<Member, 'focus' | 'temper' | 'doing' | 'speech'>)[],
     /** The pointer in pixels, the wall's own while no reader has one here. */
-    pointer: pointer as { readonly x: number; readonly y: number },
+    pointer: pointer as { readonly x: number; readonly y: number; readonly turn: number },
     react,
+    /** A reader tapped a member: it reacts, but a sleeper is only woken. */
+    poke(index: number) {
+      const m = members[index]!;
+      if (!m.temper.aloof || m.lean > 0.3) react(index);
+      else Object.assign(woken, { member: index, until: time + UPRIGHT });
+    },
     update,
     under,
     /** The member the pointer is on, or -1. */
@@ -305,7 +345,7 @@ export function createLife(tempers: readonly Temper[], events: Events, random = 
     },
     /** Whether the wall's own cursor is on it. */
     get shown() {
-      return shown;
+      return !pointer.real;
     },
     /** Whether any pointer has their attention. */
     get attended() {

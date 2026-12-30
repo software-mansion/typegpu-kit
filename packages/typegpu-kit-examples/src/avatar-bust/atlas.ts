@@ -18,6 +18,15 @@ const PROBES = 6;
 const PROBE = 0.055;
 const DARKEN = 1.5;
 
+/** What the second half of an odd last volume holds. */
+const nothing = tgpu.fn(
+  [d.vec3u],
+  d.vec2f,
+)(() => {
+  'use gpu';
+  return d.vec2f();
+});
+
 export const WORKGROUP = [4, 4, 4] as const;
 
 /**
@@ -82,7 +91,8 @@ export function createAtlas(
 
   const bakers = Array.from({ length: volumes }, (_, layer) => {
     const first = measured(models[layer * 2]!);
-    const second = measured(models[layer * 2 + 1] ?? models[layer * 2]!);
+    const other = models[layer * 2 + 1];
+    const second = other ? measured(other) : nothing;
     const bake = tgpu.computeFn({
       workgroupSize: [...WORKGROUP],
       in: { id: d.builtin.globalInvocationId },

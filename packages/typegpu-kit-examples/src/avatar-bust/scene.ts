@@ -66,7 +66,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const audio = root.add(createAudio());
   /** The last sneezes, each in a place of its own until its dust has settled. */
-  const air = Array.from({ length: SNEEZES }, () => ({ member: 0, at: -FLIGHT }));
+  const air = Array.from({ length: SNEEZES }, () => ({ x: 0, y: 0, at: -FLIGHT }));
   let sneezed = 0;
   const flying = () => air.some(({ at }) => time - at < FLIGHT);
   const click = { x: 0, y: 0, at: -CLICKED };
@@ -77,7 +77,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       tap: (_, reaction) => audio.tap(reaction),
       land: () => audio.land(),
       sneeze: (member) => {
-        air[sneezed++ % SNEEZES] = { member, at: time };
+        air[sneezed++ % SNEEZES] = { ...mouthOf(member), at: time };
         audio.sneeze();
       },
       click: clicked,
@@ -202,18 +202,18 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         kind: since < 1 ? RIPPLE : 0,
         age: since,
       },
-      { place: d.vec3f(pointer.x, pointer.y, radius * POINTER), kind: shown ? CURSOR : 0, age: 0 },
+      { place: d.vec3f(pointer.x, pointer.y, radius * POINTER), kind: shown ? CURSOR : 0, age: pointer.turn },
     ]);
 
     if (flying()) {
       sneezes.write(
-        air.map(({ member, at }) => ({ at: d.vec2f(...mouthOf(member)), unit, since: time - at })),
+        air.map(({ x, y, at }) => ({ at: d.vec2f(x, y), unit, since: time - at })),
       );
     }
   };
 
   /** Where a member's mouth is on the wall, in pixels, however it holds its head. */
-  const mouthOf = (index: number): [number, number] => {
+  const mouthOf = (index: number) => {
     const { yaw, pitch, lean } = life.members[index]!;
     const [, y, z] = CAST[index]!.mouth;
     const [up, front] = [y - JOINT.y, z + 0.1 - JOINT.z];
@@ -227,7 +227,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     ] as const;
     const near = (layout.unit * EYE) / (EYE - at[2]);
     const spot = layout.spots[index]!;
-    return [spot.x + at[0] * near, spot.y - at[1] * near];
+    return { x: spot.x + at[0] * near, y: spot.y - at[1] * near };
   };
 
   /** What the wall says of itself, and each member of itself and out loud. */
@@ -288,7 +288,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       point(x, y);
       clicked(x * width, y * height);
       const member = life.under(layout, x * width, y * height);
-      if (member >= 0) life.react(member);
+      if (member >= 0) life.poke(member);
     },
     drag(x, y, start) {
       if (start) audio.wake();

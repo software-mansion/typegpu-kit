@@ -1,54 +1,100 @@
-// What happens on the wall while nobody touches it: a cursor of its own crosses it, picks on one
-// member and leaves, and they are left to each other
+// What happens on the wall while nobody touches it: a cursor of its own whips across it, wakes one
+// member, pokes another once too often, and lies where it was blown while they pretend not to look
+
+import { leaned, type Layout } from './layout.ts';
 
 /** Seconds a round takes. */
-export const ROUND = 10.4;
+export const ROUND = 12.6;
 
-/** Whom the cursor picks on, round by round. */
-export const STARS = [5, 4, 7, 6] as const;
+/** Whom the cursor wakes and whom it pokes, round by round. */
+const PAIRS = [
+  { star: 5, victim: 0 },
+  { star: 4, victim: 2 },
+  { star: 6, victim: 1 },
+  { star: 7, victim: 3 },
+] as const;
+export const pairOf = (round: number) => PAIRS[round % PAIRS.length]!;
 
-/** Where the cursor is headed: a point of the wall from 0 to 1, or the member it picks on. */
-type Stop = readonly [x: number, y: number] | 'star';
+/** While all of them watch the cursor; while it is on the star; and while the star is out. */
+export const WATCHED: Span = [0, 9.2];
+export const HOVER: Span = [2, 5.95];
+export const LOOM: Span = [2.9, 5.85];
+/** Until when the star only has eyes for you. */
+export const GREETING = 3.9;
+/** While they keep their eyes wide open, so that all of them are seen to jump. */
+export const OPENING: Span = [0, 1.5];
+/** When it clicks on the star, when it pokes the victim, and when the victim puts glasses on. */
+export const CLICK = 2.35;
+export const POKE = 6.55;
+export const SHADES = 9.2;
+/** From when they stare at you again. */
+export const STARE = 11.9;
 
-/** The cursor's stops, with when it leaves the last one and when it gets there. */
+type Span = readonly [number, number];
+export const within = (t: number, [from, to]: Span) => t >= from && t < to;
+
+/** Where the cursor is headed: a point of the wall from 0 to 1, or a place by the star or victim. */
+type Stop = readonly [x: number, y: number] | 'chin' | 'left brow' | 'right brow' | 'nose';
+
+/** The cursor's stops until it is blown away, with when it sets off for each and gets there. */
 const PATH: readonly { readonly from: number; readonly by: number; readonly to: Stop }[] = [
-  { from: 0, by: 0, to: [0.97, 0.12] },
-  { from: 0.05, by: 0.5, to: [0.03, 0.5] },
-  { from: 0.95, by: 1.4, to: [0.97, 0.12] },
-  { from: 1.8, by: 2.3, to: 'star' },
-  { from: 5.7, by: 6.15, to: [0.52, 0.52] },
-  { from: 6.4, by: 6.9, to: [0.6, 1.2] },
+  { from: 0.06, by: 0.36, to: [0.04, 0.5] },
+  { from: 0.95, by: 1.3, to: [0.91, 0.1] },
+  { from: 1.75, by: 2.2, to: 'chin' },
+  { from: 3.9, by: 4.35, to: 'left brow' },
+  { from: 4.65, by: 5.35, to: 'right brow' },
+  { from: 5.85, by: 6.35, to: 'nose' },
 ];
+/** Where it lands, from which it also starts, and how it flies there. */
+const FLOOR = [0.485, 0.91] as const;
+const FLOWN = 1.15;
+/** How it lies, in radians, and when it gets up again. */
+const LYING = 1.95;
+const UP = 11.9;
 
-/** When the cursor is on the wall, and on its star; when it clicks; and while the star is out. */
-export const SHOWN: readonly [number, number] = [0, 6.8];
-export const HOVER: readonly [number, number] = [2.15, 5.85];
-export const CLICK = 2.45;
-export const LOOM: readonly [number, number] = [3, 5.75];
-/** When one of them reacts to nothing at all, and from when they stare at you again. */
-export const OUTBURST = 7.1;
-export const STARE = 9.7;
-
-export const within = (t: number, [from, to]: readonly [number, number]) => t >= from && t < to;
-
-/** The cursor's place at `t`, in wall coordinates, with `star` where the one picked on is. */
+/** Puts the cursor where it is at `t` in `out`, in pixels and radians, blown away at `blast`. */
 export function cursorAt(
   t: number,
-  star: readonly [number, number],
-  out: { x: number; y: number },
+  blast: number,
+  round: number,
+  layout: Layout,
+  out: { x: number; y: number; turn: number },
 ) {
-  const placeOf = (stop: Stop) => (stop === 'star' ? star : stop);
-  let [x, y] = placeOf(PATH[0]!.to);
+  const { spots, unit, width, height } = layout;
+  const { star, victim } = pairOf(round);
+  const placeOf = (stop: Stop): readonly [number, number] => {
+    if (stop === 'chin') return [spots[star]!.x + unit * 0.85, spots[star]!.y + unit * 0.75];
+    if (stop === 'nose') return [spots[victim]!.x + unit * 0.1, spots[victim]!.y + unit * 0.2];
+    if (typeof stop !== 'string') return [stop[0] * width, stop[1] * height];
+    const { middle, swell } = leaned(layout, star, 1);
+    const side = stop === 'left brow' ? -0.6 : 0.3;
+    return [middle.x + side * unit * swell, middle.y - 0.86 * unit * swell];
+  };
+  const [toX, toY] = [FLOOR[0] * width, FLOOR[1] * height];
+  let [x, y] = [toX, toY];
+  out.turn = 0;
   for (const { from, by, to } of PATH) {
     if (t <= from) break;
     const [nextX, nextY] = placeOf(to);
-    const s = by > from ? Math.min((t - from) / (by - from), 1) : 1;
-    // Off fast, then settling, as a hand moves
-    const eased = 1 - (1 - s) ** 3;
-    // Along an arc, not a ruler
-    const bow = Math.sin(eased * Math.PI) * 0.06;
+    // Off fast, then settling, as a hand moves, and along an arc
+    const eased = 1 - (1 - Math.min((t - from) / (by - from), 1)) ** 3;
+    const bow = Math.sin(eased * Math.PI) * 0.05 * height;
     x += (nextX - x) * eased;
     y += (nextY - y) * eased + bow * (nextX > x ? -1 : 1);
+  }
+  const poked = t - POKE;
+  // A nudge at every poke
+  if (poked > -0.1 && poked < 0.1) y -= unit * 0.12 * (1 - Math.abs(poked) / 0.1);
+  if (t > blast) {
+    const s = Math.min((t - blast) / FLOWN, 1);
+    // Up, over and down, with one bounce
+    const fall = s < 0.72 ? (s / 0.72) ** 2 : 1 - 0.1 * Math.sin(((s - 0.72) / 0.28) * Math.PI);
+    x += (toX - x) * (1 - (1 - s) ** 1.6);
+    y += (toY - y) * fall - height * 0.16 * Math.sin(Math.min(s / 0.72, 1) * Math.PI);
+    // Tumbling, from upright to how it lies
+    const way = toX > spots[victim]!.x ? 1 : -1;
+    out.turn = way * (LYING + 2 * Math.PI) * (1 - (1 - s) ** 1.7);
+    if (t > UP) out.turn *= Math.max(1 - (t - UP) / 0.35, 0);
   }
   out.x = x;
   out.y = y;

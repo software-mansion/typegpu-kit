@@ -13,7 +13,7 @@ export function createLabels(
   font: Font,
   names: readonly string[],
   /** The inks of names and of the lines under them. */
-  colors: () => { readonly ink: readonly number[]; readonly soft: readonly number[] },
+  colors: () => { readonly type: readonly number[]; readonly soft: readonly number[] },
 ) {
   const set = text.create(root, font, {
     capacity: 2 + names.length * 2,
@@ -36,7 +36,7 @@ export function createLabels(
     place(layout: Layout, pixelRatio: number) {
       const { header, spots, type, unit } = layout;
       const shown = type > 0;
-      const { ink, soft } = colors();
+      const { type: ink, soft } = colors();
       const at = (label: number, x: number, y: number, color: readonly number[]) => {
         set.labels.patch({
           [label]: { position: [x, y, 0], color: [color[0]!, color[1]!, color[2]!, 1] },

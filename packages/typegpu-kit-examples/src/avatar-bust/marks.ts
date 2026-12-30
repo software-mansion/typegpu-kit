@@ -5,7 +5,8 @@ import { randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuUniform } from 'typegpu';
 import type { Look } from './print.ts';
 
-/** A mark: its place in pixels and size in points, a ripple's age, 0 to 1, and its kind, 0 for none. */
+/** A mark: its place in pixels and size in points, a ripple's age, 0 to 1, or the
+ * cursor's turn, and its kind, 0 for none. */
 export const Mark = d.struct({ place: d.vec3f, age: d.f32, kind: d.align(16, d.u32) });
 export const ONLINE = 1;
 export const BUSY = 2;
@@ -25,7 +26,7 @@ const GRAVITY = 5.2;
 const DRAG = 2.4;
 
 const Flat = d.struct({ position: d.vec4f, local: d.vec2f, index: d.u32 });
-const Grain = d.struct({ position: d.vec4f, local: d.vec2f, tone: d.f32 });
+const Grain = d.struct({ position: d.vec4f, local: d.vec2f, tone: d.f32, pixels: d.f32 });
 
 /** An arrow cursor's outline, 1 high from its tip at the origin, y down. */
 const ARROW = tgpu.const(d.arrayOf(d.vec2f, 7), [
@@ -72,9 +73,13 @@ export function createMarks(options: {
     at: (vertexIndex, instanceIndex) => {
       'use gpu';
       const mark = marks.$[instanceIndex];
-      const local = (d.vec2f(d.f32(vertexIndex & 1), d.f32(vertexIndex >>> 1)) * 2 - 1) * 1.3;
+      const flat = (d.vec2f(d.f32(vertexIndex & 1), d.f32(vertexIndex >>> 1)) * 2 - 1) * 1.45;
+      const angle = std.select(d.f32(0), mark.age, mark.kind === CURSOR);
+      const c = std.cos(angle);
+      const s = std.sin(angle);
+      const local = d.vec2f(flat.x * c + flat.y * s, flat.y * c - flat.x * s);
       const drawn = std.select(d.f32(0), mark.place.z * look.$.scale, mark.kind > 0);
-      const clip = ((mark.place.xy + local * drawn) / look.$.size) * 2 - 1;
+      const clip = ((mark.place.xy + flat * drawn) / look.$.size) * 2 - 1;
       return Flat({ position: d.vec4f(clip.x, -clip.y, 0, 1), local, index: instanceIndex });
     },
     pixelOf: ({ local, index }) => {
@@ -87,7 +92,10 @@ export function createMarks(options: {
       }
       if (mark.kind === CURSOR) {
         const shape = arrow(local) * pixels;
-        const cast = arrow(local - d.vec2f(0.1, 0.13)) * pixels;
+        const c = std.cos(mark.age);
+        const s = std.sin(mark.age);
+        const fall = d.vec2f(0.1 * c + 0.13 * s, 0.13 * c - 0.1 * s);
+        const cast = arrow(local - fall) * pixels;
         const line = 0.055 * pixels;
         const body = std.saturate(0.5 - shape);
         const rim = std.saturate(0.5 - shape + line);
@@ -131,29 +139,32 @@ export function createDust(options: {
       randf.seed2(d.vec2f(d.f32(instanceIndex), 7));
       const t = sneeze.since - randf.sample() * 0.09;
       const life = FLIGHT * (0.35 + 0.65 * randf.sample());
-      const angle = -Math.PI / 2 + randf.normal(0, 0.75);
-      const speed = 1.2 + 7.5 * randf.sample() ** 2;
+      // Down, and in toward the middle of the wall, so that none of it is lost
+      const inward = (look.$.size / 2 - sneeze.at) * d.vec2f(1, -1) * (0.35 / sneeze.unit);
+      const angle = std.atan2(inward.y - 1, inward.x) + randf.normal(0, 0.5);
+      const speed = 0.8 + 10 * randf.sample() ** 1.6;
+      const weight = 0.25 + 1.1 * randf.sample();
       // Air stops them, then they sink
       const glide = (1 - std.exp(-DRAG * t)) / DRAG;
       const sink = (GRAVITY / DRAG) * (t - glide);
-      const flown = d.vec2f(std.cos(angle), std.sin(angle)) * speed * glide - d.vec2f(0, sink * 0.6);
+      const flown = d.vec2f(std.cos(angle), std.sin(angle)) * speed * glide - d.vec2f(0, sink * weight);
       const at = sneeze.at + d.vec2f(flown.x, -flown.y) * sneeze.unit;
       let tone = d.f32(0);
       for (let i = d.u32(0); i < count; i++) {
         const ring = rings.$[i];
         tone = std.max(tone, std.step(std.distance(at, ring.at), ring.radius));
       }
-      const grown = std.saturate(t * 20) * std.saturate((life - t) * 4) * (0.9 + 1.1 * randf.sample());
+      const grown = std.saturate(t * 20) * std.saturate((life - t) * 4) * (0.7 + 2 * randf.sample() ** 3);
       const local = (d.vec2f(d.f32(vertexIndex & 1), d.f32(vertexIndex >>> 1)) * 2 - 1) * 1.6;
       const clip = ((at + local * look.$.dot * grown) / look.$.size) * 2 - 1;
-      return Grain({ position: d.vec4f(clip.x, -clip.y, 0, 1), local, tone });
+      return Grain({ position: d.vec4f(clip.x, -clip.y, 0, 1), local, tone, pixels: look.$.dot * grown });
     },
-    pixelOf: ({ local, tone }) => {
+    pixelOf: ({ local, tone, pixels }) => {
       'use gpu';
       const color = std.mix(look.$.ink.rgb, look.$.marble.rgb, tone);
-      return d.vec4f(color, 1) * std.saturate((1 - std.length(local)) * look.$.dot + 0.5);
+      return d.vec4f(color, 1) * std.saturate((1 - std.length(local)) * pixels + 0.5);
     },
-    interpolate: { tone: 'flat' },
+    interpolate: { tone: 'flat', pixels: 'flat' },
     primitive: { topology: 'triangle-strip' },
     blend: pipelines.blend.over,
     draw: (pass) => {

@@ -17,6 +17,8 @@ export interface Layout {
   readonly spots: Spot[];
   /** Pixels per head unit. */
   unit: number;
+  /** How far busts come out, less where a screen has no room for them. */
+  readonly out: number;
   /** Points per em of the names, 0 where the rings are too small for any. */
   type: number;
   /** The header's left edge and top, in pixels, and its points per em. */
@@ -61,6 +63,7 @@ export function layOut(count: number, width: number, height: number, pixelRatio:
     columns,
     spots,
     unit: (diameter / 2 / RING) * pixelRatio,
+    out: OUT * clamp((w * 2 * RING) / diameter / 8, 0.6, 1),
     type: named ? Math.max(11, Math.min(diameter * 0.064, 22)) : 0,
     header: {
       x: spots[0]!.x - (diameter / 2) * pixelRatio,
@@ -74,9 +77,9 @@ export function layOut(count: number, width: number, height: number, pixelRatio:
  * Where a bust is that has come `lean` of the way out of its ring: toward the middle of the wall as
  * well, so that all of it stays in the picture. `shift` is in head units, `middle` in pixels.
  */
-export function leaned({ spots, unit, width, height }: Layout, index: number, lean: number) {
+export function leaned({ spots, unit, out, width, height }: Layout, index: number, lean: number) {
   const spot = spots[index]!;
-  const z = Math.max(lean, 0) * OUT;
+  const z = Math.max(lean, 0) * out;
   const swell = EYE / (EYE - z);
   const room = 1.15 * unit * (EYE / (EYE - z - 0.4));
   const inside = (at: number, size: number) =>

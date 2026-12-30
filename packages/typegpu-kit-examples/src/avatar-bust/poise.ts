@@ -54,6 +54,8 @@ export interface Body extends Pose {
 export interface Aim {
   /** The way to what it watches, in head units from between its eyes. */
   readonly toward: readonly [number, number, number];
+  /** The same for the eyes, which are quicker. */
+  readonly eyes: readonly [number, number, number];
   /** Whether it is only facing the viewer, its head held its own way. */
   readonly resting: boolean;
   readonly asleep: boolean;
@@ -130,7 +132,7 @@ function swing(m: Body, aim: Aim, time: number, dt: number) {
 /** Points the eyes, which get there before the head and stay there while it catches up. */
 function look(m: Body, aim: Aim, dt: number) {
   const { gaze } = m;
-  let [dx, dy, dz] = aim.toward;
+  let [dx, dy, dz] = aim.eyes;
   if (aim.doing?.away) {
     dx = Math.sin(m.yaw + 0.25 * aim.side);
     dy = -0.2;
@@ -143,7 +145,7 @@ function look(m: Body, aim: Aim, dt: number) {
   const ez = (cp * sy * dx - sp * dy + cp * cy * dz) / length;
   const reach = Math.hypot(ex / EYES.side, ey / (ey > 0 ? EYES.up : EYES.down));
   const kept = 1 / Math.max(reach, ez > 0 ? 1 : 0.001);
-  const snap = 1 - Math.exp(-34 * dt);
+  const snap = 1 - Math.exp(-48 * dt);
   gaze[0] += (ex * kept + m.flick[0] - gaze[0]) * snap;
   gaze[1] += (ey * kept + m.flick[1] - gaze[1]) * snap;
   gaze[2] = Math.sqrt(Math.max(1 - gaze[0] ** 2 - gaze[1] ** 2, 0.1));

@@ -72,7 +72,7 @@ export interface Act {
 /** Seconds from the tap until the sneeze goes off, and until the glasses land. */
 export const SNEEZE_AT = 0.85;
 export const LANDED = 0.42;
-const LENGTHS: Record<Reaction, number> = { sulk: 4.4, sneeze: 2.6, shades: 6.4 };
+const LENGTHS: Record<Reaction, number> = { sulk: 4.4, sneeze: 2.6, shades: 4.4 };
 
 /** What a member does `t` seconds after a tap, or none once it is over it. `side` is away from the tap. */
 export function act(reaction: Reaction, t: number, side: number): Act | undefined {
@@ -93,7 +93,7 @@ export function act(reaction: Reaction, t: number, side: number): Act | undefine
   const since = t - LANDED;
   const bounce = 0.16 * Math.abs(Math.sin(since * 13)) * Math.exp(-since * 7);
   // Down the nose for a look over the rims, then back up
-  const peek = since > 3 && since < 4.1 ? -0.13 : 0;
+  const peek = since > 2 && since < 3 ? -0.13 : 0;
   const leaving = left < 0.4 ? 3 * (1 - left / 0.4) ** 2 : 0;
   return {
     mood: peek ? 'doubt' : 'cool',
