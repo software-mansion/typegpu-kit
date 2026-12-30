@@ -44,16 +44,17 @@ export const Mark = d.struct({
   z: d.f32,
 });
 
+/** Distance to a bone whose joints hold their radii in w. */
+const bone = (p: d.v3f, a: d.v4f, b: d.v4f) => {
+  'use gpu';
+  const along = b.xyz - a.xyz;
+  const from = p - a.xyz;
+  const h = std.saturate(std.dot(from, along) / std.max(std.dot(along, along), 1e-5));
+  return std.length(from - along * h) - std.mix(a.w, b.w, h);
+};
+
 export function createCat(root: TgpuRoot) {
   const body = root.createUniform(Body);
-
-  const bone = (p: d.v3f, a: d.v4f, b: d.v4f) => {
-    'use gpu';
-    const along = b.xyz - a.xyz;
-    const from = p - a.xyz;
-    const h = std.saturate(std.dot(from, along) / std.max(std.dot(along, along), 1e-5));
-    return std.length(from - along * h) - std.mix(a.w, b.w, h);
-  };
 
   /** A point in the head's own space, in its radii: x to the right, y up and z out of the face. */
   const inHead = (p: d.v3f) => {
@@ -95,11 +96,12 @@ export function createCat(root: TgpuRoot) {
       trunk = opSmoothUnion(trunk, bone(p, body.$.spine[i]!, body.$.spine[i + 1]!), 0.05);
     }
     for (const i of tgpu.unroll(std.range(4))) {
-      const root = body.$.legs[i * 3]!;
+      const top = body.$.legs[i * 3]!;
       const middle = body.$.legs[i * 3 + 1]!;
       const paw = body.$.legs[i * 3 + 2]!;
-      const leg = std.min(bone(p, root, middle), bone(p, middle, paw));
-      const toes = std.length((p - paw.xyz - d.vec3f(0, 0.004, 0.012)) * d.vec3f(0.85, 1.2, 1)) - paw.w * 1.28;
+      const leg = std.min(bone(p, top, middle), bone(p, middle, paw));
+      const toes =
+        std.length((p - paw.xyz - d.vec3f(0, 0.004, 0.012)) * d.vec3f(0.85, 1.2, 1)) - paw.w * 1.28;
       trunk = opSmoothUnion(trunk, std.min(leg, toes), 0.045);
     }
     let tail = d.f32(1e3);
@@ -121,8 +123,12 @@ export function createCat(root: TgpuRoot) {
     const look = d.vec2f(at.x * std.sign(q.x) - body.$.gaze.x * 0.4, tilted - body.$.gaze.y * 0.28);
     const wide = std.mix(0.2, 0.62, body.$.pupil);
     const slit = 1 - std.smoothstep(0.85, 1.1, std.length(look / d.vec2f(wide, 0.82)));
-    const eye = round * open * std.step(0.1, q.z);
-    return d.vec2f(eye, eye * slit);
+    // Shut, it is a line that curves down, for a cat that sleeps or is content
+    const line = std.abs(tilted + 0.35 - at.x * at.x * 0.45) - 0.13;
+    const shut = std.smoothstep(0.85, 1, body.$.lid) * std.step(std.abs(at.x), 0.95);
+    const closed = shut * (1 - std.smoothstep(0, 0.08, line));
+    const eye = std.max(round * open, closed) * std.step(0.1, q.z);
+    return d.vec2f(eye, eye * slit * (1 - closed));
   };
 
   /** Follows a ray from the eye to the cat. */

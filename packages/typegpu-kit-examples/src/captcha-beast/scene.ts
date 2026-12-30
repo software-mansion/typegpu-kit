@@ -2,6 +2,7 @@ import { clock, passes, text, type Frame, type Scope, type Surface } from '@type
 import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
+import { createVoice } from './audio.ts';
 import { createCat } from './cat.ts';
 import { createGame, SQUARES } from './game.ts';
 import { createGlyphs } from './glyphs.ts';
@@ -41,17 +42,27 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   });
   const matcher = createMatcher(root, stage.board, glyphs, source.inks);
   const words = createWords(root, font);
-  const picture = passes.create(root, { label: 'picture', color: surface, shared: [source.front, source.inks] });
+  const picture = passes.create(root, {
+    label: 'picture',
+    color: surface,
+    shared: [source.front, source.inks],
+  });
   picture.add(
     createPage(root, stage, source),
     words.drawing,
-    createPrint(stage, glyphs, matcher),
+    createPrint(root, stage, { glyphs, matcher, source }),
   );
   await root.compile();
 
+  const voice = createVoice();
+  /** Seconds since the last touch, and whether the show has the stage, which plays in silence. */
+  let quiet = PATIENCE;
+  let alone = true;
   const game = createGame(
     () => layout,
-    () => {},
+    (sound) => {
+      if (!alone) voice.play(sound);
+    },
   );
   const show = createShow(game, () => layout);
 
@@ -66,13 +77,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     },
     write(key) {
       if (key === undefined || key === 'weight') glyphs.set(values.weight);
+      voice.set(values.sound);
       matcher.settings.write({ edges: values.edges, contrast: values.contrast, hold: 0.012 });
     },
   };
 
-  /** Seconds since the last touch, and whether the show has the stage. */
-  let quiet = PATIENCE;
-  let alone = true;
   const touch = () => {
     quiet = 0;
     if (!alone) return;
@@ -81,7 +90,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   };
   const onBoard = (x: number, y: number) => {
     const { centre, pitch } = layout.board;
-    return [(x * surface.width - centre.x) / pitch, (centre.y - y * surface.height) / pitch] as const;
+    return [
+      (x * surface.width - centre.x) / pitch,
+      (centre.y - y * surface.height) / pitch,
+    ] as const;
   };
   const pointing: Pointing = {
     move(x, y) {
@@ -89,13 +101,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       game.point(...onBoard(x, y));
     },
     press(x, y) {
+      voice.start();
       touch();
       game.press(...onBoard(x, y));
     },
-    drag(x, y) {
+    drag(x, y, start) {
+      if (start) voice.start();
       touch();
       game.point(...onBoard(x, y));
     },
+    // Some browsers let sound start only as the finger lifts
+    end: voice.start,
     leave() {
       game.leave();
     },
@@ -125,6 +141,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         show.restart();
       }
       if (alone) show.update(frame.dt);
+      if (alone || !(game.asleep || game.caught)) voice.hush();
       const { rig } = game;
       const toward = alone ? show.cursor : (game.pointer ?? { x: 0, y: 0 });
       const ease = clock.ease(frame.dt, 2.5);
@@ -152,5 +169,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       matching.end();
       picture.record(frame);
     },
+
+    destroy: voice.destroy,
   };
 }

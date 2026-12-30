@@ -7,7 +7,7 @@ import { OPENING } from './game.ts';
 import type { Layout } from './layout.ts';
 
 /** Letters a second, typed and taken back. */
-const PACE = { type: 34, erase: 70 };
+const PACE = { type: 42, erase: 110 };
 /** The small line's size, and the most of the huge word's, in ems of the headline. */
 const SMALL = 0.62;
 const HUGE = 2.7;
@@ -16,9 +16,10 @@ const SMALL_LINE = 0;
 const HUGE_LINE = 1;
 const LABEL = 2;
 
+const color = (c: d.v3f) => [c.x, c.y, c.z, 1] as const;
+
 export function createWords(root: TgpuRoot, font: Font) {
   const set = text.create(root, font, { capacity: 3, length: 48, place: text.screen });
-  const color = (c: d.v3f) => [c.x, c.y, c.z, 1] as const;
   set.labels.patch({
     [SMALL_LINE]: { color: color(INK) },
     [HUGE_LINE]: { color: color(INK) },
@@ -36,7 +37,10 @@ export function createWords(root: TgpuRoot, font: Font) {
     update(dt: number, layout: Layout, words: readonly [string, string], pushed: number) {
       const { board, headline } = layout;
       const { em } = headline;
-      wide = Math.min(board.size[0]! / board.ratio, (board.button.z * 2 * board.pitch) / board.ratio);
+      wide = Math.min(
+        board.size[0]! / board.ratio,
+        (board.button.z * 2 * board.pitch) / board.ratio,
+      );
       left += dt;
       let changed = laid !== layout;
       laid = layout;
@@ -92,7 +96,10 @@ export function createWords(root: TgpuRoot, font: Font) {
         [LABEL]: {
           position: [
             board.centre.x + board.button.x * board.pitch,
-            board.centre.y - board.button.y * board.pitch - size * 0.364 + pushed * 0.05 * board.pitch,
+            board.centre.y -
+              board.button.y * board.pitch -
+              size * 0.364 +
+              pushed * 0.05 * board.pitch,
             0,
           ],
         },

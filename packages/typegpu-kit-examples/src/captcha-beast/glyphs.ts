@@ -135,10 +135,7 @@ export function createGlyphs(root: TgpuRoot, font: Font, baked: Baked, aspect: n
     );
     const inside = std.all(std.gt(local, d.vec2f())) && std.all(std.lt(local, d.vec2f(1)));
     const texel = std.textureSampleLevel(atlas.$, sampler.$, std.mix(uv.xy, uv.zw, local), 0);
-    const middle = std.max(
-      std.min(texel.x, texel.y),
-      std.min(std.max(texel.x, texel.y), texel.z),
-    );
+    const middle = std.max(std.min(texel.x, texel.y), std.min(std.max(texel.x, texel.y), texel.z));
     const em = ((middle - 0.5) * distanceRange) / texels + heavy.$;
     return std.select(0, std.saturate(em * tall * EM + 0.5), inside);
   };

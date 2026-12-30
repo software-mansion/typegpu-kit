@@ -23,14 +23,84 @@ interface Posture {
 }
 
 export const POSTURES = {
-  stand: { hips: 0.32, middle: 0.31, chest: 0.32, long: 0.42, over: 0.17, ahead: 0.16, lift: 0.85, hang: 0, wrap: 0 },
-  slink: { hips: 0.33, middle: 0.27, chest: 0.27, long: 0.46, over: 0.12, ahead: 0.2, lift: 0.2, hang: 0, wrap: 0 },
-  sit: { hips: 0.14, middle: 0.22, chest: 0.32, long: 0.21, over: 0.21, ahead: 0.05, lift: 0, hang: 0, wrap: 1 },
+  stand: {
+    hips: 0.32,
+    middle: 0.31,
+    chest: 0.32,
+    long: 0.42,
+    over: 0.17,
+    ahead: 0.16,
+    lift: 0.85,
+    hang: 0,
+    wrap: 0,
+  },
+  slink: {
+    hips: 0.33,
+    middle: 0.27,
+    chest: 0.27,
+    long: 0.46,
+    over: 0.12,
+    ahead: 0.2,
+    lift: 0.2,
+    hang: 0,
+    wrap: 0,
+  },
+  sit: {
+    hips: 0.14,
+    middle: 0.22,
+    chest: 0.32,
+    long: 0.21,
+    over: 0.21,
+    ahead: 0.05,
+    lift: 0,
+    hang: 0,
+    wrap: 1,
+  },
   /** Sits with its tail still where it came from. */
-  smug: { hips: 0.14, middle: 0.22, chest: 0.32, long: 0.21, over: 0.2, ahead: 0.05, lift: 0, hang: 0, wrap: 0 },
-  perch: { hips: 0.14, middle: 0.22, chest: 0.32, long: 0.21, over: 0.2, ahead: 0.05, lift: 0, hang: 1, wrap: 0 },
-  sleep: { hips: 0.15, middle: 0.17, chest: 0.13, long: 0.3, over: 0.02, ahead: 0.16, lift: 0, hang: 0, wrap: 1 },
-  long: { hips: 0.28, middle: 0.27, chest: 0.27, long: 3.35, over: 0.16, ahead: 0.17, lift: 0.9, hang: 0, wrap: 0 },
+  smug: {
+    hips: 0.14,
+    middle: 0.22,
+    chest: 0.32,
+    long: 0.21,
+    over: 0.2,
+    ahead: 0.05,
+    lift: 0,
+    hang: 0,
+    wrap: 0,
+  },
+  perch: {
+    hips: 0.14,
+    middle: 0.22,
+    chest: 0.32,
+    long: 0.21,
+    over: 0.2,
+    ahead: 0.05,
+    lift: 0,
+    hang: 1,
+    wrap: 0,
+  },
+  sleep: {
+    hips: 0.15,
+    middle: 0.17,
+    chest: 0.14,
+    long: 0.32,
+    over: 0.05,
+    ahead: 0.06,
+    lift: 0,
+    hang: 0,
+    wrap: 1,
+  },
+  long: {
+    hips: 0.28,
+    middle: 0.27,
+    chest: 0.27,
+    long: 3.35,
+    over: 0.16,
+    ahead: 0.17,
+    lift: 0.9,
+    hang: 0,
+    wrap: 0,
+  },
 } satisfies Record<string, Posture>;
 export type PostureName = keyof typeof POSTURES;
 
@@ -43,6 +113,8 @@ const GAIT = { lead: 0.07, stride: 0.12, seconds: 0.15, lift: 0.07, over: 0.15 }
 
 type Point = [number, number, number];
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+/** The gutter nearest to `x`. */
+const bar = (x: number) => Math.round(x - 0.5) + 0.5;
 const saturate = (x: number) => Math.max(0, Math.min(1, x));
 
 export function createRig(start: Knot, heading: number) {
@@ -132,7 +204,8 @@ export function createRig(start: Knot, heading: number) {
         behind.point[2] + wave * 0.02 * share,
       );
       const [x, y, z] = root.point;
-      const raised = 0.35 + share * 1.7 + (share > 0.65 ? (share - 0.65) * 3.6 : 0) + wave * 0.16 * share;
+      const raised =
+        0.35 + share * 1.7 + (share > 0.65 ? (share - 0.65) * 3.6 : 0) + wave * 0.16 * share;
       if (i > 0) {
         up += Math.sin(raised) * LINK;
         over += Math.cos(raised) * LINK;
@@ -147,7 +220,9 @@ export function createRig(start: Knot, heading: number) {
       add(
         now.wrap,
         x + side * (0.12 + Math.cos(turn) * 0.27),
-        root.floor.y + mix(0.1, 0.05, share) + Math.max(0, wave) * 0.05 * Math.max(0, share - 0.6) * 2.5,
+        root.floor.y +
+          mix(0.1, 0.05, share) +
+          Math.max(0, wave) * 0.05 * Math.max(0, share - 0.6) * 2.5,
         z + 0.04 + Math.sin(Math.min(turn, Math.PI)) * 0.2,
       );
       const rate = clock.ease(dt, mix(26, 9, share));
@@ -188,12 +263,19 @@ export function createRig(start: Knot, heading: number) {
         const reach = front ? 0.17 : -0.17;
         const rate = clock.ease(dt, 22);
         const loose = [0, 1, 2].map(
-          (k) => root[k]! + from.way[k]! * reach + (k === 1 ? -0.1 * from.flat : 0) + (k === 2 ? 0.02 : 0),
+          (k) =>
+            root[k]! +
+            from.way[k]! * reach +
+            (k === 1 ? -0.1 * from.flat : 0) +
+            (k === 2 ? 0.02 : 0),
         );
         for (let k = 0; k < 3; k++) paw.at[k]! += (loose[k]! - paw.at[k]!) * rate;
         paw.step = 1;
       } else if (paw.step < 1) {
-        paw.step = Math.min(1, paw.step + dt / (GAIT.seconds / Math.max(0.7, Math.min(1.8, speed))));
+        paw.step = Math.min(
+          1,
+          paw.step + dt / (GAIT.seconds / Math.max(0.7, Math.min(1.8, speed))),
+        );
         const t = paw.step * paw.step * (3 - 2 * paw.step);
         for (let k = 0; k < 3; k++) paw.at[k] = mix(paw.from[k]!, home[k]!, t);
         paw.at[1] += Math.sin(Math.PI * paw.step) * paw.lift;
@@ -204,7 +286,6 @@ export function createRig(start: Knot, heading: number) {
           paw.from = [...paw.at];
           paw.step = 0;
           // A high, careful step over a gutter
-          const bar = (x: number) => Math.round(x - 0.5) + 0.5;
           const crossing = (paw.at[0] - bar(home[0])) * (home[0] - bar(home[0])) < 0.002;
           paw.lift = crossing && front ? GAIT.over : GAIT.lift;
         }
@@ -328,13 +409,13 @@ export function createRig(start: Knot, heading: number) {
     get gathered() {
       return this.arrived && chest - hips < now.long + 0.12;
     },
-    /** Goes along `points`, holding itself as `going` on the way and as `then` at their end. */
-    go(points: readonly Knot[], options: { pace: number; going: PostureName; then: PostureName }) {
+    /** Goes along `points`, holding itself as `going` on the way and as `rests` at their end. */
+    go(points: readonly Knot[], options: { pace: number; going: PostureName; rests: PostureName }) {
       trail.extend(points);
       top = options.pace;
       follow = 1;
       posture = POSTURES[options.going];
-      after = POSTURES[options.then];
+      after = POSTURES[options.rests];
     },
     /** Takes a posture where it is. */
     hold(name: PostureName) {
@@ -364,7 +445,12 @@ export function createRig(start: Knot, heading: number) {
       // The body is as thick as it is long, and no thicker
       const long = Math.max(0.2, chest - hips);
       const thin = Math.min(1.08, Math.max(0.74, (0.4 / long) ** 0.15));
-      const heights = [now.hips, mix(now.hips, now.middle, 0.8), mix(now.middle, now.chest, 0.4), now.chest];
+      const heights = [
+        now.hips,
+        mix(now.hips, now.middle, 0.8),
+        mix(now.middle, now.chest, 0.4),
+        now.chest,
+      ];
       const radii = [RADII.hips, RADII.middle, RADII.middle, RADII.chest];
       for (let i = 0; i < 4; i++) {
         const { point } = joint(mix(hips, chest, i / 3), heights[i]!);

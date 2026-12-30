@@ -25,7 +25,7 @@ export function createShow(game: Game, layout: () => Layout) {
 
   /** What the cat does, and when. */
   const acts: readonly (readonly [at: number, act: () => void])[] = [
-    [0.35, () => game.send([3], { pace: 2.1, going: 'slink', then: 'smug' })],
+    [0.35, () => game.send([3], { pace: 2.1, going: 'slink', rests: 'smug' })],
     [
       0.95,
       () => {
@@ -36,7 +36,7 @@ export function createShow(game: Game, layout: () => Layout) {
     [
       3.45,
       () => {
-        game.send([0, 1, 2, 5], { pace: 3.4, going: 'long', then: 'long' });
+        game.send([0, 1, 2, 5], { pace: 3.4, going: 'long', rests: 'long' });
         game.say('Fine. Select all of the', 'cat.');
       },
     ],
@@ -47,13 +47,13 @@ export function createShow(game: Game, layout: () => Layout) {
         game.say('Never mind. Press', 'Verify.');
       },
     ],
-    [7.1, () => game.send([2, 1, 0, BUTTON], { pace: 4.6, then: 'perch' })],
+    [7.1, () => game.send([2, 1, 0, BUTTON], { pace: 4.6, rests: 'perch' })],
     [8.7, () => game.say('Verified. The cat is', 'human.')],
     [
       10.3,
       () => {
         game.tick(CENTRE, false);
-        game.send([0, 1, CENTRE], { pace: 4.4, then: 'sit' });
+        game.send([0, 1, CENTRE], { pace: 4.4, rests: 'sit' });
         game.say(...OPENING);
       },
     ],

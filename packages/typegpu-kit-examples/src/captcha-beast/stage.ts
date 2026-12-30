@@ -27,6 +27,13 @@ export const Spot = d.struct({
   shut: d.f32,
 });
 
+/** Signed distance to a box around the origin. */
+export const boxAt = (p: d.v2f, half: d.v2f) => {
+  'use gpu';
+  const q = std.abs(p) - half;
+  return std.length(std.max(q, d.vec2f())) + std.min(std.max(q.x, q.y), 0);
+};
+
 export function createStage(root: TgpuRoot) {
   const board = root.createUniform(Board);
   const state = root.createUniform(State);
@@ -35,12 +42,6 @@ export function createStage(root: TgpuRoot) {
   const onBoard = (pixel: d.v2f) => {
     'use gpu';
     return ((pixel - board.$.centre) * d.vec2f(1, -1)) / board.$.pitch;
-  };
-
-  const boxAt = (p: d.v2f, half: d.v2f) => {
-    'use gpu';
-    const q = std.abs(p) - half;
-    return std.length(std.max(q, d.vec2f())) + std.min(std.max(q.x, q.y), 0);
   };
 
   /** What of the grid is at a point of the board. */
@@ -61,6 +62,6 @@ export function createStage(root: TgpuRoot) {
     });
   };
 
-  return { board, state, onBoard, boxAt, spotAt };
+  return { board, state, onBoard, spotAt };
 }
 export type Stage = ReturnType<typeof createStage>;
