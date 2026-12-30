@@ -16,6 +16,8 @@ export const SOURCE = { x: -4.35, z: -0.35 } as const;
 export const DAM = { x: 3.55, z: 0.55 } as const;
 /** Where the river's front stands at 0 and at 100 %. */
 export const FRONT = { from: SOURCE.x + 0.5, to: DAM.x } as const;
+/** The red farmhouse in the way of the lake. */
+export const FARM = { x: 1.72, z: 0.62 } as const;
 /** Radius of the last bend. */
 const BEND = 0.55;
 /** The walled basin below the dam: its left wall. */

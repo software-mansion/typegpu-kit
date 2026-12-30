@@ -74,7 +74,7 @@ export const POSES = {
   },
   /** Straight at you, with nothing on its face. */
   stare: {
-    ...both(0.27, 0.46, 0.27),
+    ...both(0.27, 0.5, 0.27),
     smile: 0,
     lids: 0.2,
     headPitch: -0.16,
@@ -209,7 +209,7 @@ export function createActing(beaver: Beaver) {
       ] as const;
       return [d.vec4f(...shoulder, 0), d.vec4f(...elbow, 0), d.vec4f(x, y, z, 0)];
     };
-    const apart = 0.125 + now.sit * 0.09;
+    const apart = 0.125 + now.sit * 0.04;
     const feet = [-1, 1].map((side) =>
       d.vec4f(
         side * apart,

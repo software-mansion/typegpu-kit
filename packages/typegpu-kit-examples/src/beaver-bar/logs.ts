@@ -37,7 +37,15 @@ export interface Log {
   placed: readonly number[];
 }
 
-export function createLogs(models: Models, water: Water, height: (x: number, z: number) => number) {
+interface Parts {
+  readonly models: Models;
+  readonly water: Water;
+  readonly height: (x: number, z: number) => number;
+  /** Called where a log falls into the river. */
+  readonly onSplash: (x: number, y: number, z: number) => void;
+}
+
+export function createLogs({ models, water, height, onSplash }: Parts) {
   const bed = height(DAM.x, DAM.z + 0.05);
   // Two logs a course, so one can be on its way while the other floats off
   const logs: Log[] = Array.from({ length: LOGS }, (_, k) => {
@@ -148,6 +156,7 @@ export function createLogs(models: Models, water: Water, height: (x: number, z: 
           v[1] -= GRAVITY * dt;
           for (let k = 0; k < 3; k++) p[k]! += v[k]! * dt;
           if (p[1] < floor) {
+            if (v[1] < -1.2 && surface > ground + 0.02) onSplash(p[0], surface, p[2]);
             p[1] += (floor - p[1]) * Math.min(dt * 18, 1);
             v[1] = Math.max(v[1], 0) + (floor - p[1]) * 6;
             const ease = Math.min(dt * 5, 1);

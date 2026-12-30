@@ -110,6 +110,10 @@ export function createSigns(root: TgpuRoot, sans: Font) {
 
   return {
     drawings: [words.drawing, done.drawing] as const,
+    /** Whether the dialog is too narrow for a close-up, which would cut the words off. */
+    get narrow() {
+      return layout.left > 0.5;
+    },
 
     say(line: Line, value: string) {
       if (shown[line] === value) return;

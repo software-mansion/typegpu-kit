@@ -16,7 +16,7 @@ const HOME = { x: DAM.x, z: DAM.z - 0.5 } as const;
 /** Where it drops in, on the bank. */
 const BANK = 1.05;
 /** The percentage at which it drops in, and the one it has been waiting for. */
-const CUE = { enter: 80, dam: 96.6 } as const;
+const CUE = { enter: 60, dam: 96.6 } as const;
 /** Seconds without headway before the ground heals and the rain comes home. */
 const STALLS = 4;
 /** The dam gives once the lake stands this far over its bed and the last line has been read, and
@@ -195,7 +195,6 @@ export function createStory(parts: Parts) {
   }
 
   function* burst() {
-    hurry = false;
     report.free();
     stage.close = 0.6;
     stage.shake = 1.5;
@@ -204,12 +203,12 @@ export function createStory(parts: Parts) {
     drop();
     acting.soak(0.7);
     // One log is its boat. The rest go on their own
-    const boat = logs.inCourse(0) ?? logs.inCourse(1) ?? logs.inCourse(2) ?? logs.take(1);
+    const boat = logs.inCourse(1) ?? logs.inCourse(0) ?? logs.inCourse(2) ?? logs.take(1);
     for (const log of logs.all) {
       if (log !== boat && log.state === 'set') {
         // The top one high to the left, the one under it hard and flat to the right
         const top = log.slot === 2;
-        logs.free(log, top ? [-1.5, 4.3, 0.3] : [3.1, 1.9, 0.9], top ? 7 : -3);
+        logs.free(log, top ? [-2.7, 4.1, 0.5] : [3.3, 2.1, 1], top ? 7 : -3);
       }
     }
     boat.state = 'held';
@@ -230,15 +229,15 @@ export function createStory(parts: Parts) {
     let up = 0.5;
     let time = 0;
     let past = false;
+    let over = false;
     let spurt = 0.1;
     let side = 1;
     while (y > -4.2) {
-      const dt = yield* coroutines.nextFrame();
+      const dt = (yield* coroutines.nextFrame()) * (hurry && past ? 2.5 : 1);
       tickled = false;
       time += dt;
       // The lake runs off sooner than the gorge alone would let it
       stage.dry = 0.011;
-      if (hurry) stage.tempo = 3;
       spurt -= dt;
       if (spurt < 0 && time < 1.5) {
         // Off the gorge's walls, clear of the rider
@@ -257,7 +256,7 @@ export function createStory(parts: Parts) {
         // Done lights up just before the log is on it, and is read before it falls
         if (z > DONE.z - 0.72) stage.lit = 1;
         if (z > DONE.z - 0.42 && turnTo === 0) {
-          stage.hold = 0.16;
+          stage.hold = 0.2;
           stage.tempo = 0.62;
           stage.shake = 0.8;
           stage.close = 0;
@@ -269,18 +268,28 @@ export function createStory(parts: Parts) {
       } else {
         if (!past) {
           past = true;
+          report.announce();
           up = 0.95;
           rest('ride', { jaw: 1, brow: -1.2, lids: -0.1 }, 1.4);
         }
         // Slow while it hangs there, and no slower than it must be on the way down
-        if (y < 0 && !hurry) stage.tempo = 1;
+        if (y < 0) stage.tempo = 1;
         up -= 5.8 * dt;
         y += up * dt;
+        if (y < -1.7 && !over) {
+          over = true;
+          report.restart();
+        }
       }
       const rock = Math.sin(time * 9) * 0.07;
       const bow = Math.sin(time * 6.1) * 0.12;
-      logs.hold(boat, [DAM.x + bow * 0.3, y, z + 0.12], 0.1, Math.PI / 2 + 0.95 + bow);
-      at(DAM.x + bow * 0.3, y + boat.radius - 0.2, z - 0.1);
+      // It swings round on its way out, until it lies across under its rider's knees
+      const turned = Math.min(Math.max((z - DAM.z) / 0.55, 0), 1);
+      const yaw = Math.PI * 1.05 - (1 - turned) ** 2 * 1.1;
+      // And rides up on the button
+      const high = y + turned * 0.2;
+      logs.hold(boat, [DAM.x + bow * 0.3, high, z + 0.12 + turned * 0.2], rock * 0.8, yaw + bow);
+      at(DAM.x + bow * 0.3, high + boat.radius - 0.16, z - 0.1);
       goal.roll = rock;
       goal.pitch = past ? Math.min((z - lip) * 0.5, 0.5) : -0.08;
       goal.yaw = bow;
@@ -367,10 +376,12 @@ export function createStory(parts: Parts) {
         // The dam groans, and it knows
         hear('creak');
         rest('brace', {}, 1);
-        stage.close = 0.7;
-        report.hush();
         for (let left = 0.95; left > 0;) {
           left -= yield* coroutines.nextFrame();
+          if (left < 0.6 && stage.close === 0) {
+            stage.close = 0.7;
+            report.hush();
+          }
           logs.tremble(1 - left / 0.95);
           if (empty() !== undefined) break;
           if (left < 0.4) rest('shock', {}, 1);
@@ -382,6 +393,7 @@ export function createStory(parts: Parts) {
   }
 
   function* round() {
+    hurry = false;
     report.begin();
     stage.close = 0;
     yield* arrives(CUE.enter);
@@ -402,16 +414,21 @@ export function createStory(parts: Parts) {
     stage.rain = 3.3;
     yield* coroutines.seconds(0.16);
     rest('stare', {}, 0.8);
-    yield* wait(0.3);
-    // Closer still, and one blink
-    stage.close = 1;
-    yield* wait(0.55);
-    acting.blink();
-    yield* wait(0.65);
+    // Closer still, and one blink, unless someone has the log out already
+    let blinked = false;
+    for (let stared = 0; stared < 1.5 && logs.inCourse(0);) {
+      stared += yield* coroutines.nextFrame();
+      if (tickled) yield* giggle();
+      if (stared > 0.3) stage.close = 1;
+      if (stared > 0.85 && !blinked) {
+        blinked = true;
+        acting.blink();
+      }
+    }
     stage.close = 0;
     yield* wait(0.32);
     report.regret();
-    for (let slot = 1; slot < SLOTS; slot++) {
+    for (let slot = 0; slot < SLOTS; slot++) {
       if (logs.inCourse(slot)) continue;
       yield* build(slot, 1.6);
       yield* wait(0.12);
@@ -420,9 +437,8 @@ export function createStory(parts: Parts) {
     yield* tend();
     yield* burst();
 
-    report.restart();
     stage.close = 0;
-    yield* coroutines.seconds(0.6);
+    yield* coroutines.seconds(hurry ? 0.05 : 0.35);
     logs.clear();
     // The landscape heals and dries while nobody is on it
     turnTo = 0;
@@ -453,7 +469,7 @@ export function createStory(parts: Parts) {
     /** Someone pressed Done, which works only once it is lit. */
     pressDone() {
       if (stage.lit > 0) {
-        hurry = turnTo > 0;
+        hurry = true;
         return;
       }
       spinning += 5;
@@ -500,8 +516,11 @@ export function createStory(parts: Parts) {
       }
 
       // The button falls on its hinge, with a bounce, and stands up again
-      spinning += ((turnTo - swing) * (turnTo > 0 ? 130 : 90) - spinning * 7) * dt;
-      swing += spinning * dt;
+      const pieces = Math.max(1, Math.ceil(dt * 120));
+      for (let k = 0; k < pieces; k++) {
+        spinning += ((turnTo - swing) * (turnTo > 0 ? 130 : 90) - spinning * 7) * (dt / pieces);
+        swing += spinning * (dt / pieces);
+      }
       if (Math.abs(spinning) + Math.abs(turnTo - swing) < 1e-4) {
         swing = turnTo;
         spinning = 0;

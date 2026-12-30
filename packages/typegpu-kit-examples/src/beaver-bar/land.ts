@@ -275,7 +275,8 @@ export function createLand(
       color,
       std.mix(FOAM * d.vec3f(0.5, 0.74, 0.9), FOAM, std.saturate(0.55 + small.x * 1.4)) *
         (0.34 + 0.66 * sunlit),
-      foam * 0.92,
+      // Quieter up in the hills, so the eye stays below
+      foam * std.mix(0.5, 0.92, std.smoothstep(-2.6, -0.8, world.x)),
     );
 
     // The room and the sun on its skin

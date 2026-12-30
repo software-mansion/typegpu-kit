@@ -25,8 +25,9 @@ import { createHands } from './hands.ts';
 import { createLand } from './land.ts';
 import { createLogs } from './logs.ts';
 import { createModels } from './models.ts';
-import { carve, courseAt, FRONT, sampler, SOURCE } from './relief.ts';
+import { carve, courseAt, FARM, FRONT, sampler, SOURCE } from './relief.ts';
 import { createReport } from './report.ts';
+import { createRoof } from './roof.ts';
 import { createSigns } from './signs.ts';
 import { createSpray } from './spray.ts';
 import { createStage, DIALOG } from './stage.ts';
@@ -96,7 +97,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const stage = createStage(root);
   const gauge = createGauge(root, water);
   const acting = createActing(beaver);
-  const logs = createLogs(models, water, height);
+  const roof = createRoof(models, height);
+  const logs = createLogs({
+    models,
+    water,
+    height,
+    onSplash: (x, y, z) => spray.splash([x, y, z], [0, 1.9, 0.2], 1, 0.022),
+  });
   const audio = createAudio();
 
   const values = { rain: 1, sound: true, slow: 1 };
@@ -132,8 +139,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     stage.tray,
     stage.wall,
     ...signs.drawings,
-    spray.fall,
     beaver.drawing,
+    spray.fall,
     spray.drops,
     spray.rain,
   );
@@ -163,6 +170,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let taller = 0;
   /** Whether the cloud is on its way home. */
   let homing = false;
+  /** Seconds since the floating roof last sent out a ring. */
+  let sinceRipple = 0;
   let pressed = '';
   let filled = '';
   /** A slap on the water that waits for the next step. */
@@ -196,7 +205,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const trembling = Math.sin(sim.time * 71) * shake;
     goal.target = [
       middle + trembling * 0.03,
-      1.42 + (1 - wide) * 0.95 + close * wide * 0.22 + Math.sin(sim.time * 53) * shake * 0.035,
+      1.42 +
+        Math.max((1 - wide) * 0.95, taller * 0.3) +
+        close * wide * 0.22 +
+        Math.sin(sim.time * 53) * shake * 0.035,
       0,
     ];
     goal.pitch = 0.46 + Math.sin(sim.time * 0.23) * 0.012;
@@ -207,7 +219,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const from = Math.max((1 - wide) * 3.25 - whole / 2 + 0.475, -5.45);
     if (from === left) return;
     left = from;
-    const tall = wide < 0.6;
+    // Side by side once the words and the number both fit
+    const tall = from > -4.5;
     taller = tall ? 1.6 : 0;
     signs.lay({
       left,
@@ -225,7 +238,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const { stage: now } = story;
       const still = now.hold > 0 ? 0.08 : now.tempo;
       now.hold -= frame.dt;
-      const dt = Math.min(frame.dt, 0.1) * values.slow * still;
+      // No more than the water can step through in a frame
+      const dt = Math.min(frame.dt * values.slow * still, STEP * 4);
       pouring += (story.stage.rain - pouring) * clock.ease(dt, 0.9);
       gauge.update(INFLOW * values.rain * Math.max(pouring, 1));
       story.update(dt);
@@ -260,8 +274,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         stage.panel.write(panel);
       }
       logs.update(dt, (x, z) => gauge.besideAt(x, z));
+      if (now.fresh || now.heal > 0.05) roof.mend();
+      roof.update(dt, gauge.besideAt(roof.now.x, FARM.z));
+      sinceRipple += dt;
+      if (roof.afloat && sinceRipple > 0.45 && now.push[3] === 0) {
+        sinceRipple = 0;
+        now.push = [roof.now.x, roof.now.z, 0.3, 0.02];
+      }
       spray.update(dt);
-      spray.air.write({
+      spray.set({
         cloud: d.vec4f(cloud.x, cloud.y - 0.1, cloud.z, Math.min(now.rain * values.rain * 0.5, 1)),
         ground: height(cloud.x, cloud.z),
         fall: Math.min(Math.max(gauge.out, 0) * 0.45, 1.8),
@@ -290,7 +311,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       }
       if (opened && now.fresh) water.reset(compute, -9);
       for (let k = 0; k < steps; k++) water.step(compute);
-      if (steps > 0 || !opened) water.finish(compute);
+      if (steps > 0 || !opened || now.fresh) water.finish(compute);
       compute.end();
       opened = true;
       if (steps > 0) slap = d.vec4f();

@@ -6,7 +6,7 @@ import type { Inject } from '@typegpu/kit/inject';
 import { perlin2d, perlin3d } from '@typegpu/noise';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { quat, vec3, type Quat, type QuatArg } from 'wgpu-matrix';
-import { courseAt, DAM, DEPTH, LENGTH } from './relief.ts';
+import { courseAt, DAM, DEPTH, FARM, LENGTH } from './relief.ts';
 
 /** What a model is made of. */
 const STUFF = { paint: 0, bark: 1, leaves: 2, wall: 3, roof: 4, cotton: 5, button: 6 } as const;
@@ -65,6 +65,13 @@ const Model = instances.define('Model', {
       soft.emission = soft.color * 0.22;
       return soft;
     }
+    if (row.stuff === STUFF.wall && facing.y > 0.7) {
+      // Joists over a dark room, seen once the roof is gone
+      const rim = std.max(std.abs(local.x / row.scale.x), std.abs(local.z / row.scale.z));
+      const joist = std.step(0.62, std.fract((local.x / row.scale.x) * 7 + 0.3));
+      const attic = std.mix(d.vec3f(0.025, 0.018, 0.014), d.vec3f(0.36, 0.2, 0.09), joist);
+      return materials.matte(std.mix(attic, color, std.step(0.43, rim)));
+    }
     if (row.stuff === STUFF.wall) {
       const across = std.select(
         local.x / row.scale.x,
@@ -96,6 +103,14 @@ const Model = instances.define('Model', {
 
 type Vec3 = [number, number, number];
 type Id = ReturnType<Instances<typeof Model>['add']>;
+export interface Turned {
+  x: number;
+  y: number;
+  z: number;
+  pitch: number;
+  yaw: number;
+  roll: number;
+}
 /** A log and its twigs, each with its place on the log. */
 export type LogParts = readonly { readonly id: Id; readonly at: Vec3; readonly turn: Quat }[];
 
@@ -109,8 +124,6 @@ export const CLOTH = {
 };
 /** The Done button's hinge, and half its size. */
 export const DONE = { x: DAM.x, y: 0.21, z: DEPTH / 2 + 0.15, wide: 0.66, tall: 0.225 } as const;
-/** The red farmhouse in the way of the lake. */
-export const FARM = { x: 1.72, z: 0.62 } as const;
 
 const PUFFS: readonly (readonly [number, number, number, number])[] = [
   [0, 0, 0, 0.36],
@@ -212,6 +225,8 @@ export function createModels(
     );
   };
 
+  /** The parts of the last house's roof: where they sit on it and how they are turned. */
+  let roof: LogParts = [];
   const house = (x: number, z: number, size: number, yaw: number, paint: Vec3, tiles: Vec3) => {
     const y = height(x, z) - 0.01;
     const turn = turned(yaw);
@@ -225,21 +240,28 @@ export function createModels(
     add(box, STUFF.wall, at(0, 0.5, 0), [size * 1.5, size, size], paint, turn);
     // A box on its edge is a gable roof, its lower half inside the walls
     const gable = quat.mul(turn, quat.fromEuler(Math.PI / 4, 0, 0, 'xyz'));
-    add(box, STUFF.roof, at(0, 0.98, 0), [size * 1.64, size * 0.78, size * 0.78], tiles, gable);
-    add(
-      box,
-      STUFF.wall,
-      at(0.42, 1.6, -0.12),
-      [size * 0.2, size * 0.75, size * 0.2],
-      [0.42, 0.2, 0.14],
-      turn,
-    );
+    const tiled: Vec3 = [size * 1.64, size * 0.78, size * 0.78];
+    const stack: Vec3 = [size * 0.2, size * 0.75, size * 0.2];
+    const top = at(0, 0.98, 0);
+    const chimney = at(0.42, 1.6, -0.12);
+    const from = (part: Vec3): Vec3 => [part[0] - x, part[1] - top[1], part[2] - z];
+    roof = [
+      { id: add(box, STUFF.roof, top, tiled, tiles, gable), at: from(top), turn: gable },
+      {
+        id: add(box, STUFF.wall, chimney, stack, [0.42, 0.2, 0.14], turn),
+        at: from(chimney),
+        turn,
+      },
+    ];
+    return top[1];
   };
 
-  house(FARM.x, FARM.z, 0.34, 0.32, [0.82, 0.76, 0.62], [0.4, 0.022, 0.012]);
   house(0.55, -0.72, 0.17, -0.3, [0.78, 0.7, 0.52], [0.52, 0.13, 0.06]);
   house(1.0, -0.86, 0.15, 0.2, [0.75, 0.55, 0.25], [0.45, 0.12, 0.06]);
   house(0.2, -0.98, 0.16, 0.5, [0.55, 0.62, 0.62], [0.4, 0.1, 0.05]);
+  const farm: Vec3 = [0.82, 0.76, 0.62];
+  const roofHome = house(FARM.x, FARM.z, 0.34, 0.32, farm, [0.4, 0.022, 0.012]);
+  const farmRoof = roof;
 
   for (let i = 0; i < 420; i++) {
     const x = (spread(i, 0) - 0.5) * (LENGTH - 0.5);
@@ -301,6 +323,14 @@ export function createModels(
   }
 
   const renderer = things.renderer();
+  const place = (parts: LogParts, position: Vec3, rotation: QuatArg) => {
+    for (const { id, at, turn } of parts) {
+      things.write(id, {
+        position: vec3.add(vec3.transformQuat(at, rotation), position),
+        rotation: quat.mul(rotation, turn),
+      });
+    }
+  };
 
   return {
     drawing: renderer.pipe(noise),
@@ -343,13 +373,13 @@ export function createModels(
       }
       return parts;
     },
-    placeLog(parts: LogParts, position: Vec3, rotation: QuatArg) {
-      for (const { id, at, turn } of parts) {
-        things.write(id, {
-          position: vec3.add(vec3.transformQuat(at, rotation), position),
-          rotation: quat.mul(rotation, turn),
-        });
-      }
+    placeLog: place,
+
+    /** The farmhouse roof's height on its walls. */
+    roofHome,
+    /** Puts the farmhouse's roof somewhere, turned from how it sat. */
+    placeRoof({ x, y, z, pitch, yaw, roll }: Turned) {
+      place(farmRoof, [x, y, z], quat.fromEuler(pitch, yaw, roll, 'xyz'));
     },
 
     placeCloud(x: number, y: number, z: number, time: number, dark: number) {
@@ -362,10 +392,10 @@ export function createModels(
           color: [shade, shade * 1.01, shade * 1.05],
         });
       });
-      things.write(post, { position: [x, y / 2 - 0.08, RAIL], scale: [0.02, y - 0.13, 0.02] });
+      things.write(post, { position: [x, y / 2 - 0.08, RAIL], scale: [0.012, y - 0.13, 0.012] });
       things.write(boom, {
         position: [x, y - 0.16, (RAIL + z) / 2],
-        scale: [0.02, z - RAIL, 0.02],
+        scale: [0.012, z - RAIL, 0.012],
       });
     },
 

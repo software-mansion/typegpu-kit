@@ -13,6 +13,8 @@ const STREAKS = 170;
 const GRAVITY = 5.2;
 /** The fall's columns and rows. */
 const FALL = { across: 22, down: 44 } as const;
+/** What blends hides nothing, so it is drawn after what doesn't. */
+const SEEN_THROUGH = { depthWriteEnabled: false, depthCompare: 'less' } as const;
 
 const Splash = d.struct({
   /** Where it started and how long ago, in seconds. */
@@ -45,6 +47,9 @@ export function createSpray(
   root: TgpuRoot,
   { time, noise }: { time: TgpuUniform<d.F32>; noise: Inject },
 ) {
+  /** Seconds until the last drop is gone, and whether anything runs over the lip. */
+  let flying = 0;
+  let falling = false;
   const splashes = root.createUniform(d.arrayOf(Splash, SPLASHES));
   const air = root.createUniform(Air);
 
@@ -70,8 +75,8 @@ export function createSpray(
       const corner = cornerOf(vertexIndex);
       const view = cameras.current.$;
       // Fast water draws out into threads, and chips do not
-      const flying = speed - d.vec3f(0, GRAVITY * age, 0);
-      const heading = d.vec2f(std.dot(flying, view.right), std.dot(flying, view.up));
+      const flight = speed - d.vec3f(0, GRAVITY * age, 0);
+      const heading = d.vec2f(std.dot(flight, view.right), std.dot(flight, view.up));
       const fast = std.length(heading);
       const long = std.normalize(heading + d.vec2f(1e-4, 0));
       const drawn = size * (1 + fast * 0.8 * (1 - splash.look.y));
@@ -115,8 +120,9 @@ export function createSpray(
       color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
       alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
     },
+    depthStencil: SEEN_THROUGH,
     draw(pass) {
-      pass.draw(6, SPLASHES * DROPS);
+      if (flying > 0) pass.draw(6, SPLASHES * DROPS);
     },
   });
 
@@ -147,7 +153,7 @@ export function createSpray(
       color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
       alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
     },
-    depthStencil: { depthWriteEnabled: false, depthCompare: 'less' },
+    depthStencil: SEEN_THROUGH,
     draw(pass) {
       pass.draw(6, STREAKS);
     },
@@ -212,8 +218,9 @@ export function createSpray(
         color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
         alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
       },
+      depthStencil: SEEN_THROUGH,
       draw(pass) {
-        pass.draw(6, FALL.across * FALL.down);
+        if (falling) pass.draw(6, FALL.across * FALL.down);
       },
     })
     .pipe(noise);
@@ -225,14 +232,17 @@ export function createSpray(
   }));
   splashes.write(kept);
   let next = 0;
-  /** Seconds until the last drop is gone. */
-  let flying = 0;
 
   return {
     drops,
     rain,
     fall,
-    air,
+
+    /** Sets the cloud, and what runs over the lip. */
+    set(values: d.InferInput<typeof Air>) {
+      falling = values.fall > 0.08;
+      air.write(values);
+    },
 
     /** Throws up drops at a place, towards `push`, scattered by `scatter`. */
     splash(

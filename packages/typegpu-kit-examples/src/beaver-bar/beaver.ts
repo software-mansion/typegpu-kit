@@ -156,9 +156,11 @@ export function createBeaver(root: TgpuRoot, { noise }: { noise: { inject(): Inj
     const p = h - d.vec3f(0, 0.17 + pose.$.look.z, -0.012);
     const dome = std.max(ellipsoid(p, d.vec3f(0.205, 0.165, 0.215)), -p.y);
     const brim = ellipsoid(p - d.vec3f(0, 0.004, 0.035), d.vec3f(0.243, 0.019, 0.275));
+    const beside = std.min(std.abs(p.x), std.abs(std.abs(p.x) - 0.095));
+    // Rounded over, so the ribs swell out of the dome
     const rib = std.max(
-      ellipsoid(p, d.vec3f(0.22, 0.184, 0.23)),
-      std.max(std.min(std.abs(p.x), std.abs(std.abs(p.x) - 0.095)) - 0.013, -p.y),
+      opSmoothUnion(ellipsoid(p, d.vec3f(0.22, 0.184, 0.23)) * -1, 0.014 - beside, 0.016) * -1,
+      -p.y,
     );
     return opSmoothUnion(opSmoothUnion(dome, brim, 0.02), rib, 0.012);
   };
@@ -394,7 +396,11 @@ export function createBeaver(root: TgpuRoot, { noise }: { noise: { inject(): Inj
         std.step(from.y, std.mix(-1.1, -0.3, pose.$.face.w)),
       );
       if (shut > 0.5) {
+        // Shut, the lids meet in a dark curve
+        const seam = std.abs(from.y + 0.42 - from.x * from.x * 0.5);
+        const closed = std.smoothstep(0.75, 0.95, pose.$.face.x);
         color = std.mix(COAT[0], COAT[1], 0.35);
+        color = std.mix(color, COAT[0] * 0.12, std.smoothstep(0.17, 0.08, seam) * closed);
         gloss = 0;
       }
     }

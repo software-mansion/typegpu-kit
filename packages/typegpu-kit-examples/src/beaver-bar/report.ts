@@ -24,6 +24,7 @@ export function createReport(signs: Signs) {
 
   /** Leaves the number alone on the dialog, for a close-up. */
   const hush = () => {
+    if (signs.narrow) return;
     for (const line of ['bar', 'title', 'wait'] as const) signs.say(line, '');
   };
 
@@ -67,6 +68,9 @@ export function createReport(signs: Signs) {
     },
     done() {
       stage = 'done';
+    },
+    /** Says so, once the camera is back far enough. */
+    announce() {
       signs.say('bar', `Update ${update} of ${UPDATES}`);
       signs.say('title', 'Done');
       signs.say('wait', 'About 0 seconds remaining');

@@ -270,12 +270,15 @@ export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Arr
     );
     const from = std.length(at - edits.$.dig.xy - stroke * t) / edits.$.spade.x;
     const trench =
-      std.smoothstep(1, 0.35, from) - std.smoothstep(0.5, 0, std.abs(from - 1.35)) * 0.22;
+      std.smoothstep(1, 0.35, from) - std.smoothstep(0.5, 0, std.abs(from - 1.35)) * 0.09;
     // Deep enough to cut through the dam's walls, and a ditch everywhere else
     const deepest = std.mix(d.f32(0.24), 0.5, std.smoothstep(BASIN - 0.5, BASIN - 0.25, at.x));
     const lowest = std.max(base.$[i] - deepest, 0.14);
     const heaped = std.max(base.$[i] + 0.05, ground);
-    ground = std.clamp(ground - edits.$.spade.y * trench, std.min(ground, lowest), heaped);
+    const dug = std.clamp(ground - edits.$.spade.y * trench, std.min(ground, lowest), heaped);
+    // Earth dug under water clouds it
+    soil += std.max(ground - dug, 0) * std.min(water, 0.1);
+    ground = dug;
 
     // A current digs until it carries all it can, and sets down what it can't
     const speed = std.length(velocityAt(d.i32(gid.x), d.i32(gid.y), water));
@@ -421,8 +424,7 @@ export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Arr
     blocked.$[i] = 0;
   });
 
-  const forth = substep(cells[0], cells[1]);
-  const again = substep(cells[1], cells[0]);
+  const both = [...substep(cells[0], cells[1]), ...substep(cells[1], cells[0])];
   const editing = root.createComputePipeline({ compute: edit });
   const deriving = root.createComputePipeline({ compute: derive });
   const measuring = root.createComputePipeline({ compute: measure });
@@ -451,7 +453,7 @@ export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Arr
     step(pass: TgpuComputePass) {
       over(pass, editing);
       for (let k = 0; k < SUBSTEPS / 2; k++) {
-        for (const pipeline of [...forth, ...again]) over(pass, pipeline);
+        for (const pipeline of both) over(pass, pipeline);
       }
     },
 

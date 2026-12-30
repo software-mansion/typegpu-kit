@@ -8,15 +8,15 @@ import type { Audio } from './audio.ts';
 import { TALL } from './beaver.ts';
 import type { Log, Logs } from './logs.ts';
 import { DONE } from './models.ts';
-import { DAM, outside } from './relief.ts';
+import { BASIN, DAM, outside } from './relief.ts';
 import type { Spray } from './spray.ts';
 import type { Story } from './story.ts';
 
 type Vec3 = [number, number, number];
 type Grip = 'cloud' | 'spade' | 'beaver' | 'done' | Log;
 
-/** Metres a step of a tap and of a stroke takes. */
-const DEEP = { tap: 0.05, stroke: 0.12 } as const;
+/** Metres a tap takes, and a step of a stroke. */
+const DEEP = { tap: 0.15, stroke: 0.24 } as const;
 
 interface Parts {
   readonly view: ReturnType<typeof cameras.orbit>;
@@ -30,8 +30,10 @@ interface Parts {
 }
 
 export function createHands({ view, cloud, story, logs, acting, spray, audio, height }: Parts) {
-  /** A stroke of the spade no step has dug yet, and how many steps it stays down. */
-  const spade = { from: d.vec2f(9, 9), to: d.vec2f(9, 9), down: 0, deep: 0 };
+  /** A stroke of the spade no step has dug yet: how deep a step of it goes, and all of a tap. */
+  const spade = { from: d.vec2f(9, 9), to: d.vec2f(9, 9), stroke: 0, tap: 0 };
+  /** Whether the pointer was on land, so the stroke goes on from there. */
+  let digging = false;
   let grip: Grip | undefined;
   /** Where the pointer wants the log it holds, and how fast the log gets there. */
   let wanted: Vec3 | undefined;
@@ -58,7 +60,11 @@ export function createHands({ view, cloud, story, logs, acting, spray, audio, he
   /** What lies under the pointer. */
   const pick = (): Grip => {
     if (near(cloud.x, cloud.y, cloud.z, 0.6)) return 'cloud';
-    if (near(DONE.x, DONE.y + DONE.tall, DONE.z, 0.5)) return 'done';
+    const { button } = story.stage;
+    for (const across of [-0.4, -0.13, 0.13, 0.4]) {
+      const y = DONE.y + Math.cos(button) * DONE.tall;
+      if (near(DONE.x + across, y, DONE.z + Math.sin(button) * DONE.tall, 0.27)) return 'done';
+    }
     const log = logs.under(ray.origin, ray.direction, 0.06);
     if (log) return log;
     const { x, y, z } = acting.now;
@@ -88,8 +94,7 @@ export function createHands({ view, cloud, story, logs, acting, spray, audio, he
         if (!at) return;
         spade.from = d.vec2f(at[0]!, at[2]!);
         spade.to = d.vec2f(at[0]!, at[2]!);
-        spade.down = 3;
-        spade.deep = DEEP.tap;
+        spade.tap = DEEP.tap;
         spray.splash([at[0]!, at[1]! + 0.05, at[2]!], [0, 1.1, 0.3], 0.7, 0.012, 1);
       }
     },
@@ -101,11 +106,7 @@ export function createHands({ view, cloud, story, logs, acting, spray, audio, he
         // Only a stroke acts here, as a tap also starts one
         grip = pick();
         moved.fill(0);
-        const at = grip === 'spade' ? onLand() : undefined;
-        if (at) {
-          spade.from = d.vec2f(at[0]!, at[2]!);
-          spade.to = d.vec2f(at[0]!, at[2]!);
-        }
+        digging = false;
         return;
       }
       if (grip === 'cloud') {
@@ -117,10 +118,10 @@ export function createHands({ view, cloud, story, logs, acting, spray, audio, he
         grip = undefined;
       } else if (grip === 'spade') {
         const at = onLand();
-        if (!at) return;
-        spade.to = d.vec2f(at[0]!, at[2]!);
-        spade.down = 3;
-        spade.deep = DEEP.stroke;
+        if (at) spade.to = d.vec2f(at[0]!, at[2]!);
+        if (at && !digging) spade.from = d.vec2f(spade.to);
+        digging = at !== undefined;
+        if (at) spade.stroke = DEEP.stroke;
       } else if (typeof grip === 'object') {
         if (grip.state === 'set') grip.state = 'pulled';
         wanted = atDepth(DAM.z + 0.55);
@@ -129,7 +130,9 @@ export function createHands({ view, cloud, story, logs, acting, spray, audio, he
     end() {
       if (typeof grip === 'object' && grip.state === 'pulled') {
         const up = Math.max(moved[1]! * 0.7, 0.4);
-        logs.free(grip, [moved[0]! * 0.7, up, 1], moved[0]! * -1.5);
+        // Back over the lake, or off the bar in front of the dam
+        const out = grip.position[0] + moved[0]! * 0.2 < BASIN ? -0.9 : 1;
+        logs.free(grip, [moved[0]! * 0.7, up, out], moved[0]! * -1.5);
       }
       grip = undefined;
       wanted = undefined;
@@ -156,9 +159,10 @@ export function createHands({ view, cloud, story, logs, acting, spray, audio, he
     /** The stroke for the next `steps` steps, which use it up. */
     dig(steps: number) {
       const stroke = d.vec4f(spade.from, spade.to);
-      const deep = spade.down > 0 ? spade.deep : 0;
+      const deep = Math.max(spade.stroke, spade.tap / Math.max(steps, 1));
       if (steps > 0) {
-        spade.down -= steps;
+        spade.stroke = 0;
+        spade.tap = 0;
         spade.from = d.vec2f(spade.to);
       }
       return { dig: stroke, spade: d.vec2f(0.16, deep) };
