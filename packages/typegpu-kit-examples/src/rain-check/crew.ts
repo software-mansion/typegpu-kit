@@ -6,7 +6,7 @@ import { groundAt } from './ground.ts';
 import { HERE, poseOf, type Meetings } from './meetings.ts';
 import { brolly, duck, PART, person, ring, SHOULDER } from './toys.ts';
 import { TICK, type Water } from './water.ts';
-import { COUNT, DUCK, INKS, LIP, MEETINGS, PAGE, slotOf } from './week.ts';
+import { COUNT, DUCK, INKS, LIP, MEETINGS, PAGE, slotOf, SYNC } from './week.ts';
 
 /** Where somebody is: on their meeting, in the air, in the water, or waiting for next week. */
 const ATTENDING = 0;
@@ -131,7 +131,9 @@ export function createCrew(
       arms = body.afloat * rocked;
       shelter = std.saturate(now.rain * 3);
 
-      const leaving = body.life !== HERE || at.z > LIP.from - 0.2 || std.length(body.lean) > 0.55;
+      // Those in the sync stay until the end of it
+      const spills = at.z > LIP.from - 0.2 && seat.meeting !== SYNC;
+      const leaving = body.life !== HERE || spills;
       const basking = lounger && now.rain < 0.05 && body.afloat > 0.5;
       if (body.afloat > 0.5 && body.wait <= 0 && (leaving || basking)) {
         it.mode = FLYING;

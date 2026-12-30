@@ -16,7 +16,13 @@ export const CORNER = 0.1;
 const HEAVE = 9;
 const FALL = 11;
 /** How far a block leans before it is over the edge. */
-const STEEPEST = 0.32;
+const STEEPEST = 0.24;
+/** How far below the lip a block may float and still scrape over it. */
+const CLIMB = 0.22;
+/** How fast the water over the lip takes along what lies on it, and lifts it there. */
+const WEIR = { speed: 0.9, lift: 0.012 };
+/** How far inside its sides a block hides the water, clear of its waterline. */
+const HIDES = 0.05;
 /** How fast water carries a block along, and drags it round. */
 const CARRY = 3.4;
 const TWIST = 5;
@@ -154,6 +160,7 @@ export function createMeetings(root: TgpuRoot) {
     'use gpu';
     let raised = d.f32(0);
     let pressed = d.f32(0);
+    let hidden = d.f32(99);
     for (let i = 0; i < COUNT; i++) {
       const it = seen.$[i];
       const plan = plans.$[i];
@@ -162,11 +169,24 @@ export function createMeetings(root: TgpuRoot) {
         continue;
       }
       const edge = sdf.sdRoundedBox2d(unturned(away, it.facing), plan.half * it.scale, CORNER);
-      const cover = std.saturate(0.5 - edge / (CELL * 1.5));
+      const cover = std.saturate(0.5 - edge / (CELL * 3));
       raised = std.max(raised, cover * (1 - it.afloat) * plan.height * it.scale);
       pressed = std.max(pressed, cover * it.afloat * it.sunk);
+      if (edge < -HIDES && it.afloat > 0.5 && it.sunk < plan.height * 0.9) {
+        hidden = std.min(hidden, it.at.y + 0.04);
+      }
     }
-    return d.vec2f(raised, pressed);
+    // The big one plugs the spout when it jams there
+    if (at.y > LIP.from - 0.06 && std.abs(at.x - SPOUT.x) < SPOUT.half + 0.12) {
+      const plug = seen.$[SYNC];
+      const near =
+        std.smoothstep(1.2, 0.95, LIP.from - plug.at.z) *
+        std.smoothstep(0.75, 0.35, std.abs(plug.at.x - SPOUT.x)) *
+        std.smoothstep(0.35, 0.2, plug.at.y);
+      const seals = std.select(d.f32(0), near, plug.life === HERE);
+      raised = std.max(raised, seals * (LIP.height - SPOUT.height));
+    }
+    return d.vec3f(raised, pressed, hidden);
   };
 
   /** Picks the meeting under the pointer's ray. */
@@ -212,9 +232,9 @@ export function createMeetings(root: TgpuRoot) {
     } else {
       // A tap dunks it, or squashes one that stands
       const it = body.$[found];
-      it.velocity.y -= 3.2 * it.afloat;
-      it.squashing -= 5;
-      it.leaning += d.vec2f(1.2, -0.8) * it.afloat;
+      it.velocity.y = std.mix(it.velocity.y, -3.2, it.afloat);
+      it.squashing = -5;
+      it.leaning = std.mix(it.leaning, d.vec2f(1.6, -1.1), it.afloat);
     }
   });
 
@@ -283,9 +303,13 @@ export function createMeetings(root: TgpuRoot) {
         twist += torque(offset, relative) * deep;
         weight += deep;
       }
+      // Hemmed in, it feels the water under it
+      const under = water.read(it.at.xz);
+      const hemmed = std.saturate(1 - count / 4) * it.afloat * std.step(0.02, under.pressed);
       const known = std.max(count, 1);
+      const around = std.select(sum / known, floorAt(it.at.xz), count < 0.5);
       return Felt({
-        level: std.select(sum / known, floorAt(it.at.xz), count < 0.5),
+        level: std.mix(around, std.select(it.at.y, under.level, under.depth > 0.01), hemmed),
         slope: std.clamp(rise / spread, d.vec2f(-0.8), d.vec2f(0.8)),
         along: along / weight,
         twist: twist / weight / std.max(std.dot(half, half), 0.05),
@@ -390,7 +414,8 @@ export function createMeetings(root: TgpuRoot) {
         !inHand &&
         felt.level - under < draft * 0.35 &&
         it.at.y < under + 0.02 &&
-        it.at.z + plan.half.y < LIP.from + 0.25
+        // Not on the lip, where the water still has it
+        under < floorAt(it.at.xz) + 0.08
       ) {
         it.free = 0;
       }
@@ -415,9 +440,12 @@ export function createMeetings(root: TgpuRoot) {
       } else {
         const heave = std.clamp(deep / draft - 1, -FALL / HEAVE, 2.4) * HEAVE;
         const falls = std.mix(-FALL, heave, d.f32(it.free));
-        const wetness = std.saturate(deep / 0.1) * d.f32(it.free);
+        // Water running under one on the lip still takes it along
+        const slides = std.step(LIP.from + 0.02, it.at.z + plan.half.y) * felt.wet;
+        const wetness = std.max(std.saturate(deep / 0.1), slides) * d.f32(it.free);
         it.velocity.y += (falls - it.velocity.y * 3.2 * wetness) * TICK;
-        const carried = (felt.along - it.velocity.xz) * CARRY - felt.slope * 5;
+        const along = std.max(felt.along, d.vec2f(-99, slides * WEIR.speed - (1 - slides) * 99));
+        const carried = (along - it.velocity.xz) * CARRY - felt.slope * 5;
         it.velocity.x += carried.x * wetness * TICK;
         it.velocity.z += carried.y * wetness * TICK;
         it.spin += (felt.twist * TWIST - it.spin * 0.5) * wetness * TICK;
@@ -443,9 +471,14 @@ export function createMeetings(root: TgpuRoot) {
           it.squashing += it.velocity.y * 1.1;
           it.leaning += chance.yx * 0.8;
         }
-        it.at.y = std.min(std.max(it.at.y, under - 0.02) + 0.02, under);
+        const lifted = std.select(
+          std.max(it.at.y, under - 0.02) + 0.02,
+          it.at.y + WEIR.lift,
+          it.free === 1,
+        );
+        it.at.y = std.min(lifted, under);
         it.velocity.y = std.max(-it.velocity.y * 0.18, 0);
-        const rubs = std.exp(-TICK * 5);
+        const rubs = std.exp(-TICK * std.mix(5, 0.8, felt.wet * d.f32(it.free)));
         it.velocity.x *= rubs;
         it.velocity.z *= rubs;
         it.spin *= rubs;
@@ -528,8 +561,7 @@ export function createMeetings(root: TgpuRoot) {
           j === i ||
           other.life !== HERE ||
           std.length(apart.xz) > std.length(half) + std.length(theirs.half) ||
-          apart.y > theirs.height ||
-          -apart.y > plan.height
+          std.abs(apart.y) > 0.5
         ) {
           continue;
         }
@@ -576,7 +608,8 @@ export function createMeetings(root: TgpuRoot) {
           touch(d.ref(shove), offset, d.vec2f(0, 1), behind, moving, 1, inertia);
         }
         const over = corner.y - LIP.from;
-        if (over > 0 && it.at.y < lipAt(corner.x, open) - 0.015) {
+        const stuck = i === SYNC && held.$ !== SYNC;
+        if (over > 0 && (stuck || it.at.y < lipAt(corner.x, open) - CLIMB)) {
           const aside = std.abs(corner.x - SPOUT.x) - SPOUT.half;
           if (aside > 0 && aside < over && i !== SYNC) {
             const normal = d.vec2f(-std.sign(corner.x - SPOUT.x), 0);

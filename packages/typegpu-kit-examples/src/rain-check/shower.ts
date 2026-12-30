@@ -3,6 +3,7 @@ import { randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { cloud } from './toys.ts';
 import type { Water } from './water.ts';
+import { PAGE } from './week.ts';
 
 /** How high the cloud hangs over the week. */
 export const CLOUD_HEIGHT = 1.95;
@@ -88,7 +89,9 @@ export function createShower(root: TgpuRoot, pool: MeshPool, water: Water) {
       const level = water.surfaceAt(at).x;
       const eye = cameras.current.$;
       const world = d.vec3f(at.x, std.max(y, level), at.y) + eye.right * (local.x * STREAK.width);
-      const shown = std.step(d.f32(instance) / DROPS, now.rain / 2.6);
+      const half = d.vec2f(PAGE.width, PAGE.depth) / 2;
+      const inside = std.step(std.abs(at.x), half.x) * std.step(std.abs(at.y), half.y);
+      const shown = std.step(d.f32(instance) / DROPS, now.rain / 2.6) * inside;
       return Streak({
         position: cameras.toClip(world) * shown,
         local,

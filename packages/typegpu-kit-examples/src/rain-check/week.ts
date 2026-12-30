@@ -16,8 +16,8 @@ export const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'] as const;
 export const DATES = [16, 17, 18, 19, 20, 21, 22] as const;
 
 /** The front edge the week spills over, and the spout in it. */
-export const LIP = { from: 2.36, height: 0.33 } as const;
-export const SPOUT = { x: 0.62, half: 0.82, height: 0.2 } as const;
+export const LIP = { from: 2.36, height: 0.29 } as const;
+export const SPOUT = { x: 0.05, half: 0.82, height: 0.17 } as const;
 
 const ink = (hex: string) => {
   const channel = (at: number) => Number.parseInt(hex.slice(at, at + 2), 16) / 255;
@@ -64,7 +64,7 @@ export const MEETINGS: readonly Meeting[] = [
     from: 12.5,
     hours: 3,
     height: 0.62,
-    draft: 0.29,
+    draft: 0.25,
     ink: 'tomato',
     people: 5,
   },

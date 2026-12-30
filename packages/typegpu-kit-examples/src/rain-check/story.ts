@@ -56,6 +56,8 @@ export function createStory() {
     sun: 1,
     open: 0,
     drying: 0,
+    /** How far the lake has come to rest, from 0 to 1. */
+    still: 0,
     mood: 'booked' as Mood,
     /** 1 in the frame next week is booked, 2 in the frame the duck comes back. */
     cue: 0,
@@ -133,6 +135,8 @@ export function createStory() {
 
       const draining = now.at >= VISIT.drains && now.at < VISIT.ends - 0.2;
       now.open += ((draining ? 1 : 0) - now.open) * clock.ease(dt, draining ? 3 : 6);
+      const resting = !raining && !draining && now.at >= VISIT.clears;
+      now.still += ((resting ? 1 : 0) - now.still) * clock.ease(dt, resting ? 1.2 : 8);
       now.drying = draining ? 0.16 : 0.0012;
 
       if (now.at >= VISIT.books) now.mood = 'back';

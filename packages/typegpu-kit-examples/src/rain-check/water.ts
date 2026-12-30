@@ -19,7 +19,8 @@ const DEEPEST = 0.32;
 /** Drag on thin films, and on everything. */
 const DRAG = 0.16;
 const CALM = 0.45;
-const LOSS = 0.999;
+/** What is left of the flow after a step, while it storms and once the lake settles. */
+const LOSS = { storm: 0.999, still: 0.9935 };
 /** The fastest speed a cell reports, in day columns a second. */
 const TOP_SPEED = 4;
 /** Below this a cell counts as dry. */
@@ -45,6 +46,8 @@ export const Weather = d.struct({
   open: d.f32,
   /** Height a second that dries off everywhere. */
   drying: d.f32,
+  /** How far the water comes to rest, from 0 in a storm to 1. */
+  still: d.f32,
   seconds: d.f32,
 });
 
@@ -73,8 +76,11 @@ export const uvOf = (at: d.v2f) => {
 
 type Flow = TgpuMutable<d.WgslArray<d.Vec4f>>;
 
-/** What stands on a cell: how far it raises the bed, and how hard it presses on the water. */
-export type Standing = (at: d.v2f) => d.v2f;
+/**
+ * What stands on a cell: how far it raises the bed, how hard it presses on the water, and the
+ * height above which it hides the water.
+ */
+export type Standing = (at: d.v2f) => d.v3f;
 
 /** What the bodies read of the water at a point. */
 export const Reading = d.struct({
@@ -100,8 +106,8 @@ export function createWater(root: TgpuRoot, standing: Standing) {
   /** Outflow of each cell towards -x, +x, -z and +z, per unit of its edge. */
   const flows = [0, 1].map(() => root.createMutable(d.arrayOf(d.vec4f, COUNT)));
   const flow = flows[0]!;
-  /** Bed height and the head pressed onto it, refreshed once a tick. */
-  const bed = root.createMutable(d.arrayOf(d.vec2f, COUNT));
+  /** Bed height, the head pressed onto it and the height it is hidden above, refreshed once a tick. */
+  const bed = root.createMutable(d.arrayOf(d.vec3f, COUNT));
 
   const size = [CELLS.x, CELLS.z] as [number, number];
   const texture = () =>
@@ -134,7 +140,7 @@ export function createWater(root: TgpuRoot, standing: Standing) {
     }
     const at = placeOf(cell);
     const stands = standing(at);
-    bed.$[indexOf(cell)] = d.vec2f(groundAt(at, weather.$.open) + stands.x, stands.y);
+    bed.$[indexOf(cell)] = d.vec3f(groundAt(at, weather.$.open) + stands.x, stands.yz);
   });
 
   /** The flow from a cell towards one neighbour after a step. */
@@ -147,7 +153,11 @@ export function createWater(root: TgpuRoot, standing: Standing) {
     }
     const drop = from.x + from.y + from.z + from.w - (to.x + to.y + to.z + to.w);
     const held = before + ((DT * GRAVITY) / CELL) * std.min(between, DEEPEST) * drop;
-    return std.max((held * LOSS) / (1 + (DT * DRAG) / (between + 0.002)), 0);
+    return std.max(
+      (held * std.mix(LOSS.storm, LOSS.still, weather.$.still)) /
+        (1 + (DT * DRAG) / (between + 0.002)),
+      0,
+    );
   };
 
   /** Bed, load and depth of a cell, and the head its rising adds, which calms the finest waves. */
@@ -155,7 +165,7 @@ export function createWater(root: TgpuRoot, standing: Standing) {
     'use gpu';
     const i = indexOf(cell);
     const now = depth.$[i];
-    return d.vec4f(bed.$[i], now.x, now.y * CALM);
+    return d.vec4f(bed.$[i].xy, now.x, now.y * CALM);
   };
 
   /** Pushes water from the flow in one buffer to the flow in the other. */
@@ -302,7 +312,8 @@ export function createWater(root: TgpuRoot, standing: Standing) {
     const back = levelOr(cell - d.vec2i(0, 1), here.x);
     const front = levelOr(cell + d.vec2i(0, 1), here.x);
     const slope = d.vec2f(right - left, front - back) / (2 * CELL);
-    std.textureStore(surfaceOut.$, cell, d.vec4f(here, slope));
+    const shown = here.y * std.step(here.x, bed.$[indexOf(cell)].z);
+    std.textureStore(surfaceOut.$, cell, d.vec4f(here.x, shown, slope));
 
     const velocity = velocityOf(cell);
     const speed = std.length(velocity) * std.smoothstep(DRY, 0.02, here.y);

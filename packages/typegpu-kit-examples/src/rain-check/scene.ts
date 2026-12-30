@@ -53,12 +53,22 @@ const AIR = {
 } as const;
 
 /** The camera: a long lens high over the front edge. */
-const SHOT = { fov: 0.42, pitch: 0.92, target: [0, 0.1, -0.5], wide: 9.3, tall: 6.9 } as const;
+const SHOT = {
+  fov: 0.42,
+  pitch: 0.92,
+  steep: 1.12,
+  target: [0, 0.1, -0.5],
+  wide: 9.3,
+  tall: 6.9,
+} as const;
 
 export interface SceneOptions {
   /** The font of the calendar, as `text.font` takes it. */
   readonly font: Baked;
 }
+
+/** How much of a cloud at `x` hangs over the page. */
+const overPage = (x: number) => std.saturate((PAGE.width / 2 - Math.abs(x)) / 0.5);
 
 const mixed = (a: readonly number[], b: readonly number[], t: number) =>
   a.map((from, i) => from + (b[i]! - from) * t) as [number, number, number];
@@ -81,10 +91,11 @@ export async function createScene(
     size: surface,
     target: SHOT.target,
     distance: 20,
+    distanceRange: [8, 58],
     pitch: SHOT.pitch,
     fov: SHOT.fov,
     near: 4,
-    far: 60,
+    far: 70,
     damping: 3,
   });
   /** Stands far enough back for the week to fit the picture's narrower side. */
@@ -92,6 +103,8 @@ export async function createScene(
     const aspect = surface.width / surface.height;
     const half = Math.tan(SHOT.fov / 2);
     view.goal.distance = Math.max(SHOT.wide / 2 / (half * aspect), SHOT.tall / 2 / half);
+    // A tall picture has room to look further down into the week
+    view.goal.pitch = SHOT.pitch + (SHOT.steep - SHOT.pitch) * std.saturate((1.1 - aspect) * 2);
   };
   frameShot();
   view.jump();
@@ -283,12 +296,13 @@ export async function createScene(
       water.weather.write({
         at: d.vec2f(now.cloud[0], now.cloud[1]),
         radius: values.storm,
-        rain: now.rain * values.rain,
+        rain: now.rain * values.rain * overPage(now.cloud[0]),
         finger: hand.holds === 'week' ? d.vec2f(...hand.at) : d.vec2f(99),
         push: d.vec2f(...hand.push),
         pour: hand.holds === 'week' ? 0.12 : 0,
         open: now.open,
         drying: now.drying,
+        still: now.still,
         seconds: sim.time,
       });
       shower.state.write({

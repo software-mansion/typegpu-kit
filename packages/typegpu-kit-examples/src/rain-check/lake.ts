@@ -13,7 +13,7 @@ const QUAD_CORNERS = tgpu.const(d.arrayOf(d.u32, 6), [0, 2, 1, 1, 2, 3]);
 const ABSORB = d.vec3f(4.6, 0.78, 0.5);
 /** Light the water scatters back, per depth. */
 const SCATTER = d.vec3f(0.004, 0.17, 0.22);
-const FOAM = d.vec3f(0.93, 0.97, 1);
+const FOAM = d.vec3f(0.95, 0.98, 1);
 const REFLECTANCE = 0.025;
 
 /** The waterfall: how long it falls, its rows and how fast. */
@@ -92,7 +92,7 @@ export function createLake(
     const glint = std.pow(std.saturate(std.dot(mirrored, toSun)), 900);
     const sheen = std.pow(std.saturate(std.dot(mirrored, toSun)), 60);
     color += sun.sunColor * (sun.sunIntensity * lit * (glint * 26 + sheen * 0.12));
-    return std.mix(color, FOAM * bright * 0.8, foam);
+    return std.mix(color, FOAM * bright * 1.15, foam);
   };
 
   const Skin = d.struct({ position: d.vec4f, world: d.vec3f });
