@@ -19,15 +19,15 @@ export const SETS: Readonly<
   Record<Wallpaper, { low: d.v3f; high: d.v3f; print: d.v3f; reverse: d.v3f }>
 > = {
   swell: {
-    low: d.vec3f(0.93, 0.5, 0.29),
-    high: d.vec3f(0.72, 0.27, 0.15),
+    low: d.vec3f(1, 0.55, 0.31),
+    high: d.vec3f(0.74, 0.25, 0.13),
     print: d.vec3f(1, 0.93, 0.8),
     reverse: d.vec3f(0.62, 0.2, 0.12),
   },
   gingham: {
     low: d.vec3f(0.2, 0.44, 0.42),
     high: d.vec3f(0.07, 0.23, 0.24),
-    print: d.vec3f(0.13, 0.012, 0.014),
+    print: d.vec3f(1, 0.95, 0.88),
     reverse: d.vec3f(0.6, 0.3, 0.24),
   },
   moons: {
@@ -54,8 +54,8 @@ const swell = (at: d.v2f, edge: number) => {
   let dye = d.vec3f(0.012, 0.05, 0.115);
   dye = std.mix(d.vec3f(0.015, 0.17, 0.215), dye, soft(edge, roll + 0.62));
   dye = std.mix(d.vec3f(0.045, 0.36, 0.36), dye, soft(edge, roll + 0.3));
-  dye = std.mix(d.vec3f(0.93, 0.74, 0.47), dye, soft(edge, roll + 0.03));
-  dye = std.mix(d.vec3f(0.95, 0.36, 0.1), dye, soft(edge, roll - 0.2));
+  dye = std.mix(d.vec3f(0.8, 0.6, 0.35), dye, soft(edge, roll + 0.03));
+  dye = std.mix(d.vec3f(0.9, 0.3, 0.06), dye, soft(edge, roll - 0.2));
   dye = std.mix(d.vec3f(0.78, 0.085, 0.05), dye, soft(edge, roll - 0.46));
   dye = std.mix(d.vec3f(0.3, 0.018, 0.045), dye, soft(edge, roll - 0.82));
   return dye;
@@ -67,7 +67,7 @@ const gingham = (at: d.v2f, edge: number) => {
   const wave = std.abs(std.fract(at / (check * 2)) - 0.5) * 2 * check - check * 0.5;
   const threads = d.vec2f(soft(edge, wave.x), soft(edge, wave.y));
   const amount = (threads.x + threads.y) * 0.5;
-  return std.mix(d.vec3f(0.92, 0.82, 0.68), d.vec3f(0.76, 0.03, 0.022), amount);
+  return std.mix(d.vec3f(0.74, 0.64, 0.5), d.vec3f(0.66, 0.018, 0.014), amount);
 };
 
 const moons = (at: d.v2f, edge: number) => {
@@ -107,7 +107,7 @@ const signs = (at: d.v2f) => {
     ink = std.min(ink, sdRoundedBox2d(bar, d.vec2f(0.0042, tall), 0.002));
   }
   for (let k = -1; k <= 1; k++) {
-    const dot = std.length(at - d.vec2f(0.034 * d.f32(k), 0.4)) - 0.0085;
+    const dot = std.length(at - d.vec2f(0.034 * d.f32(k), 0.285)) - 0.0085;
     ink = std.min(ink, std.select(std.abs(dot) - 0.0013, dot, k === -1));
   }
   return ink;
@@ -163,13 +163,14 @@ export function createPrint(root: TgpuRoot, font: Font) {
   return {
     /** The part to share with the pass that draws the cloth. */
     sheet: sheet.ink,
-    /** How much ink lies at a point of the cloth, in metres from its middle. */
+    /** The ink at a point of the cloth, in metres from its middle, and in `y` how near ink is. */
     inkAt: (at: d.v2f) => {
       'use gpu';
       const uv = at / PRINT_SIZE + 0.5;
       const ink = std.textureSample(sheet.ink.$, smooth.$, uv).x;
+      const near = std.textureSampleLevel(sheet.ink.$, smooth.$, uv, 4.2).x;
       const inside = std.abs(uv.x - 0.5) < 0.499 && std.abs(uv.y - 0.5) < 0.499;
-      return std.select(d.f32(0), ink, inside);
+      return std.select(d.vec2f(), d.vec2f(ink, std.saturate(near * 2.6)), inside);
     },
     print(frame: Frame) {
       if (printed) return;

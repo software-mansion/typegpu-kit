@@ -5,14 +5,14 @@ import { d, std } from 'typegpu';
 
 export type V3 = [number, number, number];
 
-/** The phone: half its width and length, its corners' radius and its thickness. */
-export const PHONE = { half: [0.56, 0.9], corner: 0.17, thick: 0.075 } as const;
+/** The phone: half its width and length, its corners' radius, its thickness and its rim's radius. */
+export const PHONE = { half: [0.56, 0.9], corner: 0.17, thick: 0.075, rim: 0.026 } as const;
 /** Half its width and length, for shaders. */
 export const PHONE_HALF = d.vec2f(0.56, 0.9);
 /** The plinth under the phone, a smaller block down to the floor. */
-export const PLINTH = { half: [0.4, 0.72], corner: 0.1 } as const;
+export const PLINTH = { half: [0.27, 0.52], corner: 0.12 } as const;
 /** Height of the studio floor. */
-export const FLOOR = -0.62;
+export const FLOOR = -0.56;
 export const GRAVITY = 9.81;
 
 /** The cloth: particles along its width and length, and metres between two of them. */
@@ -58,9 +58,9 @@ export interface Thing {
 }
 
 const COLUMN = 0.245;
-const ROWS = [-0.62, -0.235, 0.14, 0.585] as const;
+const ROWS = [-0.67, -0.31, 0.045, 0.45] as const;
 const column = (k: number) => (k - 1.5) * COLUMN;
-const TILE = { half: [0.088, 0.088, 0.034] as V3, corner: 0.034, mass: 0.42 };
+const TILE = { half: [0.09, 0.09, 0.033] as V3, corner: 0.034, mass: 0.42 };
 
 const tile = (kind: Kind, label: string, k: number, row: number): Thing => ({
   kind,
@@ -71,7 +71,7 @@ const tile = (kind: Kind, label: string, k: number, row: number): Thing => ({
 const docked = (kind: Kind, k: number): Thing => ({
   kind,
   ...TILE,
-  half: [0.08, 0.08, 0.032],
+  half: [0.082, 0.082, 0.032],
   mass: 0.36,
   at: [column(k) * 0.93, ROWS[3]],
   on: 0.046,

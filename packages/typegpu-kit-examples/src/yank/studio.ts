@@ -17,7 +17,7 @@ import { SETS, WALLPAPERS } from './wallpapers.ts';
 export const KEY = {
   direction: [-0.62, 0.74, -0.32] as [number, number, number],
   color: [1, 0.93, 0.84] as [number, number, number],
-  intensity: 1.75,
+  intensity: 1.6,
   angle: 0.1,
 };
 
@@ -26,7 +26,7 @@ const PANELS = [
   { towards: d.vec3f(-0.62, 0.74, -0.42), size: d.vec2f(0.42, 0.28), light: d.vec3f(5, 4.6, 4.1) },
   { towards: d.vec3f(0.9, 0.42, 0.25), size: d.vec2f(0.14, 0.75), light: d.vec3f(2.6, 2.9, 3.5) },
   { towards: d.vec3f(-0.75, 0.3, 0.75), size: d.vec2f(0.1, 0.5), light: d.vec3f(2.4, 2, 1.7) },
-  { towards: d.vec3f(0.12, 0.62, 0.9), size: d.vec2f(0.6, 0.12), light: d.vec3f(1.7, 1.6, 1.5) },
+  { towards: d.vec3f(0.12, 0.62, 0.9), size: d.vec2f(0.75, 0.24), light: d.vec3f(1.9, 1.75, 1.55) },
 ].map(({ towards, ...panel }) => {
   const front = std.normalize(towards);
   const right = std.normalize(std.cross(d.vec3f(0, 1, 0), front));
@@ -69,7 +69,7 @@ export const Set = d.struct({
 });
 
 export function createStudio(root: TgpuRoot) {
-  const sky = environment.create(root, { size: 128, settings: { intensity: 0.62 } });
+  const sky = environment.create(root, { size: 128, settings: { intensity: 0.56 } });
   const light = lighting.create(root, {
     shadow: { extent: 3.4, size: 2048, reach: 3, center: [0, -0.15, 0], format: 'depth32float' },
     shading: { ambient: sky.ambient, sunShadow: shading.softSun(KEY.angle, 16) },

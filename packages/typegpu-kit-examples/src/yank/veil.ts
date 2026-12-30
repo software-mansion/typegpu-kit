@@ -3,7 +3,7 @@
 
 import { cameras, materials, passes, shading } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
-import type { Cloth } from './cloth.ts';
+import { HANDLE_ROW, type Cloth } from './cloth.ts';
 import { CLOTH, CLOTH_SIZE } from './stage.ts';
 import type { Studio } from './studio.ts';
 import { dyeAt, type Print } from './wallpapers.ts';
@@ -20,7 +20,7 @@ const Weft = d.struct({
 });
 
 /** The handle: columns it spans to each side of the middle, its row, radius and sides. */
-const ROD = { reach: 13, row: 2, radius: 0.0125, sides: 12 } as const;
+const ROD = { reach: 13, row: HANDLE_ROW, radius: 0.013, sides: 12 } as const;
 const ROD_RINGS = ROD.reach * 2 + 1;
 const ROD_FIRST = COLUMNS / 2 - ROD.reach;
 /** Rings that round off each end. */
@@ -94,8 +94,8 @@ export function createVeil(root: TgpuRoot, cloth: Cloth, studio: Studio, print: 
       const cross = std.cross(smooth, thread);
 
       // Threads, seen until they are finer than two pixels
-      const fine = 520 / look.weave;
-      const near = std.saturate(1.4 - edge * fine * 0.5);
+      const fine = 1100 / look.weave;
+      const near = std.saturate(1.6 - edge * fine * 0.9);
       const ply = weft.at * fine;
       const twill = std.sin(ply.x + ply.y * 0.5) * near;
       const nap = std.sin(ply.y * 1.7 - ply.x * 0.3) * near;
@@ -106,7 +106,9 @@ export function createVeil(root: TgpuRoot, cloth: Cloth, studio: Studio, print: 
       const hem = std.smoothstep(0.0225, 0.0215, inset);
 
       let dye = dyeAt(look.wallpaper, weft.at, edge);
-      dye = std.mix(dye, look.print, ink * 0.94);
+      // A soft shade round the print sets it off from a light dye
+      dye *= 1 - ink.y * 0.6;
+      dye = std.mix(dye, look.print, ink.x * 0.96);
       dye = std.mix(std.mix(dye, look.reverse, 0.72), dye, std.select(d.f32(0), 1, facing));
       dye *= 1 - seam * 0.45 - hem * 0.08;
       dye *= 1 + twill * 0.05;
@@ -128,11 +130,11 @@ export function createVeil(root: TgpuRoot, cloth: Cloth, studio: Studio, print: 
 
       const half = std.normalize(toSun + toEye);
       const lit = std.saturate(std.dot(normal, toSun) * 1.5 + 0.1);
-      const shine = gloss(thread, half, d.f32(90)) * 0.55 + gloss(cross, half, d.f32(26)) * 0.16;
+      const shine = gloss(thread, half, d.f32(90)) * 0.24 + gloss(cross, half, d.f32(26)) * 0.1;
       const graze = std.pow(1 - std.saturate(std.dot(normal, toEye)), 3.5);
       const silk = std.mix(dye, d.vec3f(1), 0.35);
       light += silk * sun * (shine * lit * share * look.sheen);
-      light += silk * (graze * 0.32 * look.sheen * cloth.occlusion);
+      light += silk * (graze * 0.2 * look.sheen * cloth.occlusion);
       // Light that comes through from behind
       const through = std.saturate(-std.dot(normal, toSun));
       light += dye * dye * sun * (through * 0.5);

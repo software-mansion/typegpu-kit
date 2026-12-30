@@ -136,8 +136,8 @@ export function createShells(root: TgpuRoot) {
     thing: PHONE_ROW,
     half: [phoneX, PHONE.thick / 2, phoneZ],
     corner: PHONE.corner,
-    rim: 0.02,
-    full: 2.2,
+    rim: PHONE.rim,
+    full: 2,
     flat: true,
     middle: [0, -PHONE.thick / 2, 0],
   });

@@ -14,7 +14,7 @@ export type Take =
   | { readonly by: 'ray'; readonly origin: V3; readonly direction: V3 };
 
 /** Seconds of the viewer's time each phase lasts. */
-const LASTS = { rest: 0.45, tug: 0.75, slack: 5, after: 3.6, lift: 0.75, lay: 1.25, drop: 0.55 };
+const LASTS = { rest: 0.45, tug: 0.75, slack: 5, after: 3.3, lift: 0.7, lay: 1.2, drop: 1 };
 /** Seconds after the last touch before the idle hand pulls again. */
 const PATIENCE = 6;
 /** Where the idle hand tugs and yanks, towards the viewer and to the right. */
@@ -28,15 +28,17 @@ const SNATCH = { rate: 160, reach: 5.5 };
 /** Seconds after a flick begins in which its top speed still counts. */
 const MEASURE = 0.055;
 /** Metres the things hover over the glass while a cloth is laid. */
-const HOVER = 0.46;
+const HOVER = 0.36;
+/** The share of the drop in which they come down, before they are let go. */
+const DOWN = 0.62;
 
 /** The hem's way over the phone as the next cloth is laid: share of the time, then the place. */
 const SWEEP: readonly (readonly [number, V3])[] = [
   [0, [0, -0.06, -PHONE.half[1] - 0.32]],
   [0.16, [0, 0.17, -PHONE.half[1] - 0.05]],
   [0.72, [0, 0.21, PHONE.half[1] - 0.15]],
-  [0.86, [0, 0.06, PHONE.half[1] + 0.13]],
-  [1, [0, -0.27, PHONE.half[1] + 0.06]],
+  [0.84, [0, 0.07, PHONE.half[1] + 0.1]],
+  [1, [0, -0.3, PHONE.half[1] + 0.05]],
 ];
 
 const smooth = (t: number) => t * t * (3 - 2 * t);
@@ -77,7 +79,9 @@ export function createDirector(tempo: Tempo) {
   let take: Take | undefined;
   let stack = false;
   let turnedOver = false;
+  /** Whether the cloth was yanked away, and whether it is off the glass. */
   let clear = false;
+  let off = false;
 
   const enter = (next: Phase) => {
     phase = next;
@@ -99,6 +103,15 @@ export function createDirector(tempo: Tempo) {
   };
   /** The idle hand is too slow this round. */
   const clumsy = () => round % FAILS_EVERY === FAILS_EVERY - 1;
+
+  /** Carries the hand on the way it was yanked, until the cloth is well out of the picture. */
+  const follow = (dt: number) => {
+    if (grip === 0) return;
+    speed = Math.min(speed + SNATCH.rate * dt * scale, measured);
+    for (let i = 0; i < 3; i++) goal[i] = hand[i]! + way[i]! * speed * dt * scale;
+    travelled += speed * dt * scale;
+    if (travelled > SNATCH.reach) grip = 0;
+  };
 
   const phases: Record<Phase, (dt: number) => void> = {
     rest() {
@@ -130,8 +143,8 @@ export function createDirector(tempo: Tempo) {
       for (let i = 0; i < 3; i++) pace[i] = (goal[i]! - hand[i]!) / Math.max(dt, 1e-3);
       const now = Math.hypot(...pace);
       speed += (now - speed) * clock.ease(dt, 30);
-      const follow = clock.ease(dt, 30);
-      for (let i = 0; i < 3; i++) way[i] = way[i]! + (pace[i]! - way[i]!) * follow;
+      const turn = clock.ease(dt, 30);
+      for (let i = 0; i < 3; i++) way[i] = way[i]! + (pace[i]! - way[i]!) * turn;
       measured = speed;
       if (speed > PACE.rides * 1.15 && since > 0.03) whip([...way], speed);
     },
@@ -139,16 +152,14 @@ export function createDirector(tempo: Tempo) {
       if (since > LASTS.slack) enter('lift');
     },
     whip(dt) {
-      speed = Math.min(speed + SNATCH.rate * dt * scale, measured);
-      for (let i = 0; i < 3; i++) goal[i] = hand[i]! + way[i]! * speed * dt * scale;
-      travelled += speed * dt * scale;
-      if (travelled > SNATCH.reach) {
-        grip = 0;
+      follow(dt);
+      if (grip === 0 || (off && travelled > 0.6)) {
         clear = true;
         enter('after');
       }
     },
-    after() {
+    after(dt) {
+      if (clear) follow(dt);
       if (since > LASTS.after) enter('lift');
     },
     lift(dt) {
@@ -210,11 +221,17 @@ export function createDirector(tempo: Tempo) {
     get touched() {
       return quiet < PATIENCE;
     },
+    /** How strongly the glass draws the cloth into place. */
+    get cling() {
+      if (phase === 'lay') return 14 * clamp(since / LASTS.lay - 0.55);
+      if (phase === 'drop') return 9;
+      return phase === 'rest' ? 3 : 0;
+    },
     /** Height the things hover at, below 0 while they stand by themselves. */
     get hover() {
       if (phase === 'lift') return HOVER * smooth(clamp(since / LASTS.lift));
       if (phase === 'lay') return HOVER;
-      if (phase === 'drop') return Math.max(HOVER * (1 - smooth(clamp(since / LASTS.drop))), 0.001);
+      if (phase === 'drop') return HOVER * (1 - smooth(clamp(since / LASTS.drop / DOWN)));
       return -1;
     },
 
@@ -249,8 +266,12 @@ export function createDirector(tempo: Tempo) {
       enter('lift');
     },
 
-    /** Moves on by `dt` seconds of the viewer's time, and says what to do to the cloth. */
-    update(dt: number) {
+    /**
+     * Moves on by `dt` seconds of the viewer's time, with the glass `bare` or not, and says what to
+     * do to the cloth.
+     */
+    update(dt: number, bare: boolean) {
+      off = bare;
       since += dt;
       quiet += dt;
       phases[phase](dt);

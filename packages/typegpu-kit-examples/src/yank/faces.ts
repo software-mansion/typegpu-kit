@@ -44,7 +44,7 @@ const mint = d.vec3f(0.03, 0.42, 0.21);
 const sky = d.vec3f(0.06, 0.32, 0.84);
 const lilac = d.vec3f(0.35, 0.18, 0.86);
 const blush = d.vec3f(0.95, 0.36, 0.38);
-const gold = d.vec3f(1, 0.62, 0.17);
+const gold = d.vec3f(1, 0.7, 0.27);
 export const GLAZES = { ink, cream, tomato, mustard, mint, sky, lilac, blush, gold };
 
 /** Lays a shape over what is there, with `color`, standing `height` out of the face. */
@@ -91,7 +91,9 @@ const weatherFace = (p: d.v2f) => {
   face = laid(face, dot(p, -1.0, 0.2, 0.46), mustard, 1);
   const puff = std.min(dot(p, -0.86, -0.3, 0.3), dot(p, -0.46, -0.16, 0.36));
   const cloud = std.min(std.min(puff, dot(p, -0.12, -0.34, 0.24)), box(p, -0.5, -0.44, 0.62, 0.15, 0.14));
-  return laid(face, cloud, d.vec3f(0.95, 0.92, 0.86), 1);
+  face = laid(face, cloud, d.vec3f(0.95, 0.92, 0.86), 1);
+  // The degree sign, which the font lacks
+  return laid(face, std.abs(dot(p, 1.36, 0.24, 0.075)) - 0.028, d.vec3f(0.95, 0.92, 0.86), 1);
 };
 
 const cameraFace = (p: d.v2f) => {
@@ -186,10 +188,10 @@ const musicFace = (p: d.v2f) => {
 const phoneFace = (p: d.v2f) => {
   'use gpu';
   // A handset: a bowl between two cups, leaning
-  const q = d.vec2f(p.x + p.y, p.y - p.x) * Math.SQRT1_2;
-  const arc = std.abs(std.length(q - d.vec2f(0, 0.62)) - 0.95) - 0.13;
-  let set = std.max(arc, std.abs(q.x) - 0.6);
-  set = std.min(set, box(d.vec2f(std.abs(q.x), q.y), 0.52, 0.0, 0.17, 0.2, 0.08));
+  const q = d.vec2f(p.x - p.y, p.x + p.y) * Math.SQRT1_2 + d.vec2f(0, 0.1);
+  const far = d.vec2f(std.abs(q.x), q.y);
+  let set = std.max(std.abs(std.length(q - d.vec2f(0, 0.5)) - 0.78) - 0.12, std.max(far.x - 0.52, q.y - 0.1));
+  set = std.min(set, box(far, 0.5, 0.03, 0.18, 0.2, 0.09));
   return laid(d.vec4f(mint, 0), set, cream, 1);
 };
 
@@ -227,7 +229,7 @@ const mailFace = (p: d.v2f) => {
 /** The face in a cell of the atlas, at a point from -1 to 1 up and across one cell. */
 const faceIn = (cell: d.v2i, p: d.v2f) => {
   'use gpu';
-  const wide = p + d.vec2f(std.select(d.f32(1), -1, (cell.x & 1) === 1), 0);
+  const wide = p + d.vec2f(std.select(d.f32(-1), 1, (cell.x & 1) === 1), 0);
   switch (cell.y * CELLS + cell.x) {
     case 0:
     case 1:
@@ -285,11 +287,11 @@ export function createFaces(root: TgpuRoot, font: Font) {
   paint.add(words.drawing);
   words.write(0, '10', { em: TEXELS * 0.72, baseline: 'middle' });
   words.write(1, '09', { em: TEXELS * 0.72, baseline: 'middle' });
-  words.write(2, '21°', { em: TEXELS * 0.4, baseline: 'middle' });
+  words.write(2, '21', { em: TEXELS * 0.4, baseline: 'middle' });
   words.labels.patch({
     0: { position: [TEXELS * 0.56, TEXELS * 0.5, 0.5], color: [0.93, 0.82, 0.62, 1] },
     1: { position: [TEXELS * 1.44, TEXELS * 0.5, 0.5], color: [0.93, 0.82, 0.62, 1] },
-    2: { position: [TEXELS * 3.42, TEXELS * 0.5, 0.5], color: [0.95, 0.92, 0.86, 1] },
+    2: { position: [TEXELS * 3.4, TEXELS * 0.5, 0.5], color: [0.95, 0.92, 0.86, 1] },
   });
   const smaller = mipmaps.create(root, sheet.faces, { combine: mipmaps.mean });
   let baked = false;

@@ -155,7 +155,7 @@ export function createIcons(root: TgpuRoot, options: IconsOptions) {
 
       const point = shading.pointAt(at.world, at.normal);
       if (at.thing > PHONE_ROW + 0.5) {
-        const stone = materials.matte(d.vec3f(0.3, 0.2, 0.17));
+        const stone = materials.matte(d.vec3f(0.55, 0.3, 0.2));
         return d.vec4f(shading.shade(stone, point), 1);
       }
       // Metal round the edge, then glass
@@ -173,11 +173,11 @@ export function createIcons(root: TgpuRoot, options: IconsOptions) {
       const facing = std.saturate(std.dot(point.normal, point.view));
       const fresnel = 0.06 + 0.94 * std.pow(1 - facing, 5);
       let around = environment.reflection(std.reflect(point.view * -1, point.normal), 0.04);
-      around = std.mix(around * 0.45, mirrored.xyz, mirrored.w);
+      around = around * (0.45 * (1 - mirrored.w)) + mirrored.xyz;
       let open = d.f32(1);
       if (shading.occlusion.$ !== null) open = shading.occlusion.$(at.world);
       const lamp = screen.lightAt(spot) * std.smoothstep(-0.001, 0.001, lens);
-      const glass = lamp * std.mix(0.4, 1, open) + around * (fresnel * 2.6);
+      const glass = lamp * std.mix(0.4, 1, open) + around * (fresnel * 1.9);
       const inside = std.smoothstep(0.001, -0.001, inset) * d.f32(at.own.y > 0.5);
       return d.vec4f(std.mix(steel, glass, inside), 1);
     },
@@ -201,7 +201,8 @@ export function createIcons(root: TgpuRoot, options: IconsOptions) {
       'use gpu';
       const eye = cameras.current.$.position * d.vec3f(1, -1, 1);
       // It fades with height, as a polished screen's reflection does
-      return d.vec4f(glazed(at, eye), std.exp(-at.world.y * 2.2));
+      const seen = std.exp(-at.world.y * 2.2);
+      return d.vec4f(std.min(glazed(at, eye), d.vec3f(1.6)) * seen, seen);
     },
     draw: (pass) => pass.drawIndexed(shells.parts[PHONE_ROW].first),
   });

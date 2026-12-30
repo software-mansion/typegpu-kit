@@ -26,7 +26,7 @@ const TOUCHES = 30;
 /** Rounds of impulses in a step. */
 const ROUNDS = 6;
 /** Friction of glass, of the floor and of the things against each other. */
-const RUB = { glass: 0.24, floor: 0.5, things: 0.35 };
+const RUB = { glass: 0.32, floor: 0.5, things: 0.35 };
 /** How deep a contact rests, in metres, and how fast a deeper one is pushed out, per second. */
 const REST = { slop: 0.0004, rate: 45, fastest: 0.5 };
 /** Share of a knock given back, for knocks faster than `above`, in metres per second. */
@@ -318,7 +318,7 @@ export function createSolver(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>,
 
     const grounded = touching.$ > 0;
     if (shape.coin > 0 && !hovering) {
-      if (gripped > TWIST.above && spin.y < TWIST.spin && body.upright > 0.8) {
+      if (now.twist > 0 && gripped > TWIST.above && spin.y < TWIST.spin && body.upright > 0.8) {
         spin.y += TWIST.rate * now.dt;
       }
       // Rolling friction stops a coin that stands still, and hardly slows one that spins

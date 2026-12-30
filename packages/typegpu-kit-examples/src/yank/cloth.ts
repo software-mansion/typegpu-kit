@@ -58,11 +58,17 @@ export const Moment = d.struct({
   air: d.f32,
   /** How easily it bends and shears, 0 for stiff. */
   drape: d.f32,
+  /** How firmly its thickness smooths fine creases, from 0 to 1. */
+  body: d.f32,
   /** Height the things hover at, below 0 while they stand. */
   hover: d.f32,
+  time: d.f32,
   /** The gust under a sheet being laid. */
   gust: d.vec3f,
-  time: d.f32,
+  /** How strongly the glass draws the cloth to where it belongs on it, per second. */
+  cling: d.f32,
+  /** 1 while a yank may set the coin spinning. */
+  twist: d.f32,
 });
 
 /** A grab: the point of the hand and the ray it came along, or the particle it takes. */
@@ -82,6 +88,13 @@ const Points = d.arrayOf(d.vec4f, PARTICLES);
 const at = (column: number, row: number) => {
   'use gpu';
   return row * COLUMNS + column;
+};
+
+/** Where a particle belongs on the glass, in metres right and towards the viewer. */
+const flatOf = (cell: d.v2u) => {
+  'use gpu';
+  const middle = d.vec2f(CLOTH_SIZE[0], CLOTH_SIZE[1]) * 0.5;
+  return (d.vec2f(cell) * SPACING - middle) * d.vec2f(1, -1);
 };
 
 export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) {
@@ -129,6 +142,12 @@ export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) 
     velocity.y -= GRAVITY * now.dt;
 
     let next = start + velocity * now.dt;
+    if (now.cling > 0 && std.abs(start.y) < UNDERFOOT) {
+      const flat = flatOf(gid.xy);
+      const inside = std.smoothstep(0, -0.05, roundRect(flat, PHONE_HALF, PHONE.corner));
+      const drawn = (flat - start.xz) * (inside * std.min(now.cling * now.dt, 0.2));
+      next += d.vec3f(drawn.x, 0, drawn.y);
+    }
     const hold = holds.$[i];
     const firm = hold.w * now.grip;
     const hand = now.hand + now.pull * (now.dt * d.f32(tick.$ + 1));
@@ -241,13 +260,20 @@ export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) 
         sum += pulled(p, x + 1, y - 1, cross, give, 0.5);
         sum += pulled(p, x - 1, y + 1, cross, give, 0.5);
         sum += pulled(p, x + 1, y + 1, cross, give, 0.5);
-        const bend = 14 * moment.$.drape + 1.5;
+        const bend = 7 * moment.$.drape + 1.5;
         sum += pulled(p, x - 3, y, rest * 3, bend, 1);
         sum += pulled(p, x + 3, y, rest * 3, bend, 1);
         sum += pulled(p, x, y - 3, rest * 3, bend, 1);
         sum += pulled(p, x, y + 3, rest * 3, bend, 1);
       }
-      to.$[i] = d.vec4f(p.xyz + sum.xyz * (RELAX / std.max(sum.w, 1)), p.w);
+      let next = p.xyz + sum.xyz * (RELAX / std.max(sum.w, 1));
+      if (stride === 1 && x > 0 && y > 0 && x < COLUMNS - 1 && y < ROWS - 1) {
+        // Its thickness keeps it from creasing as finely as its particles could
+        const around =
+          from.$[i - 1].xyz + from.$[i + 1].xyz + from.$[i - COLUMNS].xyz + from.$[i + COLUMNS].xyz;
+        next += (around * 0.25 - p.xyz) * (moment.$.body * p.w);
+      }
+      to.$[i] = d.vec4f(next, p.w);
     });
   });
 
@@ -308,11 +334,12 @@ export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) 
     if (plinth.w < THICK) p = rubbed(p, from, plinth.xyz, THICK - plinth.w, still, 0);
     const slab = plateOut(
       p + d.vec3f(0, PHONE.thick * 0.5, 0),
-      d.vec3f(PHONE.half[0], PHONE.thick * 0.5, PHONE.half[1]),
-      PHONE.corner,
+      d.vec3f(PHONE.half[0], PHONE.thick * 0.5, PHONE.half[1]) - PHONE.rim,
+      PHONE.corner - PHONE.rim,
     );
-    if (slab.w < THICK * 0.5) {
-      p = rubbed(p, from, slab.xyz, THICK * 0.5 - slab.w, still, pressed);
+    const above = slab.w - PHONE.rim;
+    if (above < THICK * 0.5) {
+      p = rubbed(p, from, slab.xyz, THICK * 0.5 - above, still, pressed);
     }
     if (p.y < FLOOR + THICK) {
       p = rubbed(p, from, d.vec3f(0, 1, 0), FLOOR + THICK - p.y, still, 0);
@@ -392,7 +419,7 @@ export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) 
         d.f32(gid.y) - d.f32(std.intdiv(middle, COLUMNS)),
       ) * SPACING;
     const reach = std.length(off / d.vec2f(grab.$.wide, grab.$.deep));
-    const firm = 1 - std.smoothstep(0.75, 1, reach);
+    const firm = 1 - std.smoothstep(0.4, 1, reach);
     holds.$[i] = d.vec4f(main.$[i].xyz - grab.$.hand, firm);
   });
 
@@ -401,10 +428,7 @@ export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) 
     'use gpu';
     if (gid.x >= COLUMNS || gid.y >= ROWS) return;
     const i = at(gid.x, gid.y);
-    const flat = d.vec2f(
-      d.f32(gid.x) * SPACING - CLOTH_SIZE[0] * 0.5,
-      CLOTH_SIZE[1] * 0.5 - d.f32(gid.y) * SPACING,
-    );
+    const flat = flatOf(gid.xy);
     const half = d.vec2f(PHONE_HALF);
     const over = std.max(roundRect(flat, half, PHONE.corner), 0);
     const q = std.abs(flat) - half + PHONE.corner;
@@ -482,7 +506,9 @@ export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) 
   };
 }
 
+/** The row the handle is sewn to, a little up from the front hem. */
+export const HANDLE_ROW = 8;
 /** The particle at the middle of the front hem, which the handle is sewn to. */
-export const HANDLE = Math.floor(COLUMNS / 2) + COLUMNS * 2;
+export const HANDLE = Math.floor(COLUMNS / 2) + COLUMNS * HANDLE_ROW;
 
 export type Cloth = ReturnType<typeof createCloth>;

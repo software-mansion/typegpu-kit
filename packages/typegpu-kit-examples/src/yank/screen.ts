@@ -7,11 +7,11 @@ import { d, std, type TgpuRoot } from 'typegpu';
 import { PHONE, PLAYERS } from './stage.ts';
 
 /** The glass inside the frame, in metres, and texels a metre. */
-export const GLASS = { half: [PHONE.half[0] - 0.026, PHONE.half[1] - 0.026], corner: 0.146 } as const;
+export const GLASS = { half: [PHONE.half[0] - PHONE.rim, PHONE.half[1] - PHONE.rim], corner: 0.144 } as const;
 export const GLASS_HALF = d.vec2f(...GLASS.half);
 const TEXELS = 760;
 /** The gauge: its place, half its length, and the speed at its end, in metres per second. */
-const GAUGE = { z: 0.79, half: 0.33, top: 10 } as const;
+const GAUGE = { z: 0.825, half: 0.36, top: 10 } as const;
 /** Ticks along it. */
 const TICKS = 40;
 
@@ -48,10 +48,10 @@ export function createScreen(root: TgpuRoot, font: Font) {
     0.5,
   ];
   words.labels.patch({
-    0: { position: spot(-0.42, 0.335), color: [1, 1, 1, 1] },
-    1: { position: spot(-0.415, 0.425), color: [1, 1, 1, 0.55] },
-    2: { position: spot(0.42, 0.335), color: [1, 1, 1, 1] },
-    3: { position: spot(0.415, 0.425), color: [1, 1, 1, 0.55] },
+    0: { position: spot(-0.44, 0.685), color: [1, 1, 1, 1] },
+    1: { position: spot(-0.435, 0.766), color: [1, 1, 1, 0.55] },
+    2: { position: spot(0.44, 0.685), color: [1, 1, 1, 1] },
+    3: { position: spot(0.435, 0.766), color: [1, 1, 1, 0.55] },
   });
   let shown = '';
 
@@ -94,9 +94,9 @@ export function createScreen(root: TgpuRoot, font: Font) {
       const next = `${standing} ${speed.toFixed(1)} ${word}`;
       if (next === shown) return;
       shown = next;
-      words.write(0, `${standing}/${PLAYERS}`, { em: 0.13 * TEXELS, align: 'left' });
+      words.write(0, `${standing}/${PLAYERS}`, { em: 0.145 * TEXELS, align: 'left' });
       words.write(1, word, { em: 0.042 * TEXELS, align: 'left' });
-      words.write(2, speed.toFixed(1), { em: 0.13 * TEXELS, align: 'right' });
+      words.write(2, speed.toFixed(1), { em: 0.145 * TEXELS, align: 'right' });
       words.write(3, 'metres a second', { em: 0.042 * TEXELS, align: 'right' });
       paint.record(frame);
     },

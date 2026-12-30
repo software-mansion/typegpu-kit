@@ -23,7 +23,7 @@ import { createDirector } from './director.ts';
 import { createFaces } from './faces.ts';
 import { createIcons } from './icons.ts';
 import { createScreen } from './screen.ts';
-import { COUNT, DOCK, PLAYERS, STEPS, type V3 } from './stage.ts';
+import { COUNT, DOCK, PARTICLES, PLAYERS, STEPS, type V3 } from './stage.ts';
 import { createStudio } from './studio.ts';
 import { createVeil } from './veil.ts';
 import { createPrint, SETS, WALLPAPERS } from './wallpapers.ts';
@@ -35,21 +35,23 @@ export interface SceneOptions {
 
 /** What each fabric rubs, folds and shines like. */
 const FABRICS = {
-  silk: { slip: 0.2, drape: 1, air: 7, rough: 0.42, sheen: 1, weave: 1 },
-  cotton: { slip: 0.32, drape: 0.5, air: 5, rough: 0.72, sheen: 0.35, weave: 1.7 },
-  velvet: { slip: 0.5, drape: 0.8, air: 6, rough: 0.9, sheen: 1.5, weave: 1.2 },
+  silk: { slip: 0.26, body: 0.5, drape: 1, air: 7, rough: 0.42, sheen: 1, weave: 1 },
+  cotton: { slip: 0.4, body: 0.5, drape: 0.5, air: 5, rough: 0.72, sheen: 0.35, weave: 1.7 },
+  velvet: { slip: 0.55, body: 0.6, drape: 0.8, air: 6, rough: 0.9, sheen: 1.5, weave: 1.2 },
 } as const;
 type Fabric = keyof typeof FABRICS;
 
 /** The camera at rest, and what a yank adds to it. */
 const SHOT = {
-  rest: { yaw: 0.4, pitch: 0.74, distance: 4.15 },
-  yank: { yaw: 0.16, pitch: -0.3, distance: -0.55 },
-  target: [0.02, -0.03, 0.06],
+  rest: { yaw: 0.38, pitch: 0.76, distance: 3.55 },
+  yank: { yaw: 0.14, pitch: -0.24, distance: -0.25 },
+  target: [-0.03, -0.05, 0.1],
   fov: 0.52,
 } as const;
 /** Steps that settle the first cloth before the first picture. */
 const SETTLE = 260;
+/** The share of the cloth on the glass under which it counts as bare. */
+const BARE = 0.004;
 /** A body leaning past this no longer stands: the cosine of its lean. */
 const STANDS = 0.86;
 
@@ -58,9 +60,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const values = {
     fabric: 'silk' as Fabric,
     /** Speed of the idle hand's yank, in metres per second. */
-    pull: 7,
+    pull: 8,
     /** How fast time runs during a yank. */
-    slow: 0.1,
+    slow: 0.13,
   };
 
   const view = cameras.orbit(root, {
@@ -133,11 +135,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   });
 
   const seen = readback.create(root, bodies.buffer, { hz: 60 });
+  const covering = readback.create(root, cloth.covering.buffer, { hz: 60 });
   const sim = clock.fixedStep({ step: 1 / STEPS, maxSteps: 24 });
   const director = createDirector(values);
   await root.compile();
 
   let fresh = true;
+  let bare = false;
   let standing: number = PLAYERS;
   let time = 0;
   let lit = 0;
@@ -146,10 +150,25 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let shot = 0;
   const gust = d.vec3f();
 
+  /** The backdrop's colours, easing from one wallpaper's to the next's. */
+  const low = d.vec3f(SETS.swell.low);
+  const high = d.vec3f(SETS.swell.high);
+
   const dress = () => {
     const name = WALLPAPERS[wallpaper % WALLPAPERS.length]!;
     const { rough, sheen, weave } = FABRICS[values.fabric];
-    studio.set.write({ ...SETS[name], wallpaper: wallpaper % WALLPAPERS.length, rough, sheen, weave });
+    studio.set.write({ ...SETS[name], low, high, wallpaper: wallpaper % WALLPAPERS.length, rough, sheen, weave });
+  };
+
+  const repaint = (dt: number) => {
+    const to = SETS[WALLPAPERS[wallpaper % WALLPAPERS.length]!];
+    if (std.distance(low, to.low) + std.distance(high, to.high) < 1e-3) return;
+    const share = clock.ease(dt, 3.2);
+    for (let k = 0; k < 3; k++) {
+      low[k]! += (to.low[k]! - low[k]!) * share;
+      high[k]! += (to.high[k]! - high[k]!) * share;
+    }
+    studio.set.patch({ low, high });
   };
 
   const settings: Settings<typeof values> = {
@@ -223,14 +242,16 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const dt = Math.min(frame.dt, 0.1);
       time += dt;
       frameUp();
-      const { take, stack, turnedOver } = director.update(dt);
+      const { take, stack, turnedOver } = director.update(dt, bare);
       if (turnedOver) {
         wallpaper++;
         dress();
       }
+      repaint(dt);
       film(dt);
       view.update(dt);
 
+      bare = (covering.take() ?? (bare ? 0 : PARTICLES)) < PARTICLES * BARE;
       const latest = seen.take();
       if (latest) {
         standing = 0;
@@ -259,11 +280,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         slip: fabric.slip,
         air: fabric.air,
         drape: fabric.drape,
+        body: fabric.body * Math.min(1, 0.3 + director.scale),
         hover: director.hover,
         gust,
+        cling: director.cling,
+        twist: director.phase === 'whip' ? 1 : 0,
         time,
       });
       cloth.tick.write(0);
+      cloth.covering.write(0);
 
       const compute = frame.encoder.beginComputePass();
       if (fresh) {
@@ -276,8 +301,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           origin: take.by === 'ray' ? d.vec3f(...take.origin) : d.vec3f(),
           direction: take.by === 'ray' ? d.vec3f(...take.direction) : d.vec3f(0, 0, 1),
           chosen: take.by === 'ray' ? -1 : HANDLE,
-          wide: take.by === 'hem' ? 4 : 0.34,
-          deep: take.by === 'hem' ? 0.05 : 0.12,
+          wide: take.by === 'hem' ? 6 : 0.62,
+          deep: 0.14,
           hand: d.vec3f(...hand),
         });
       }
@@ -303,7 +328,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       glow.record(frame);
       final.record(frame, surface.view(frame));
       seen.capture(frame);
+      covering.capture(frame);
     },
   };
 }
-void std;
