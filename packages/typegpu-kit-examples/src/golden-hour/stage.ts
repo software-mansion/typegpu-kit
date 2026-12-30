@@ -20,6 +20,8 @@ export const Shot = d.struct({
   time: d.f32,
   /** Stops that the camera opens beyond what the light asks for, as a factor. */
   open: d.f32,
+  /** How much the camera warms a low sun, 0 to 1. */
+  gold: d.f32,
   /** The sun in the picture, from -1 to 1. */
   sun: d.vec2f,
   /** How much of a picture's glare is in the lens, 0 to 1. */
@@ -174,8 +176,9 @@ export function createStage(options: {
     return front + back;
   };
 
-  /** Draws the sitter over what is behind it. */
+  /** Draws the sitter that a ray hit, or came near, over what is behind it. */
   const sitter = (
+    hit: d.InferGPU<typeof Hit>,
     from: d.v3f,
     direction: d.v3f,
     behind: d.v3f,
@@ -186,7 +189,6 @@ export function createStage(options: {
     'use gpu';
     const light = air.light();
     const sun = air.sun();
-    const hit = march(from, direction, std.select(d.i32(34), d.i32(84), fine), soft);
     const solid = hit.t > 0 && hit.t < limit;
     const direct = std.select(d.f32(0.12), d.f32(1), fine);
     let color = d.vec3f(behind);
@@ -205,7 +207,13 @@ export function createStage(options: {
       for (let i = 0; i < 3; i++) {
         const plume = plumes[i];
         const inFront = solid && plume.t < hit.t;
-        if (plume.cover <= 0 || plume.t < 0 || plume.t > limit || inFront !== (pass === 1)) {
+        if (
+          plume.cover <= 0 ||
+          plume.t < 0 ||
+          plume.t > limit ||
+          solid !== inFront ||
+          inFront !== (pass === 1)
+        ) {
           continue;
         }
         const lit =
@@ -312,7 +320,8 @@ export function createStage(options: {
       const up = std.normalize(d.vec3f(mirrored.x, std.max(mirrored.y, 0.002), mirrored.z));
       let seen = far.seen(up, shot.$.pixel * 2, stars);
       if (near) {
-        seen = sitter(p, up, seen, d.f32(60), shot.$.pixel * 2, false);
+        const mirror = shot.$.pixel * 2;
+        seen = sitter(march(p, up, 34, mirror), p, up, seen, d.f32(60), mirror, false);
       }
       const fresnel = 0.1 + 0.9 * std.pow(1 - std.saturate(-direction.y), 3.2);
       color = std.mix(color, seen, ground.wet * fresnel);
@@ -348,18 +357,25 @@ export function createStage(options: {
       const light = air.light();
       // The flat water holds the same stars, upside down
       const stars = far.stars(d.vec3f(direction.x, std.abs(direction.y), direction.z));
+      const limit = std.select(d.f32(1e5), s.eye.y / -direction.y, direction.y < -1e-4);
+      const hit = march(s.eye, direction, 84, s.pixel);
       let color = d.vec3f();
-      let limit = d.f32(1e5);
-      if (direction.y < -1e-4) {
-        limit = s.eye.y / -direction.y;
-        color = land(s.eye, direction, std.min(limit, 4000), stars);
-      } else {
-        color = far.seen(direction, s.pixel, stars);
+      if (hit.t <= 0 || hit.t >= limit) {
+        // Hot air over the salt bends what is far away
+        const heat = std.smoothstep(0.2, 0.5, air.sun().y) * std.exp(std.abs(direction.y) * -16);
+        const wave = perlin2d.sample(d.vec2f(at.x * 11, at.y * 34 - s.time * 3));
+        const bent = std.normalize(direction + d.vec3f(0.004, 0.011, 0) * (wave * heat));
+        if (bent.y < -1e-4) {
+          color = land(s.eye, bent, std.min(s.eye.y / -bent.y, 4000), stars);
+        } else {
+          color = far.seen(bent, s.pixel, stars);
+        }
       }
-      color = sitter(s.eye, direction, color, limit, s.pixel, true);
+      color = sitter(hit, s.eye, direction, color, limit, s.pixel, true);
 
       const inside = std.smoothstep(1.5, 0.9, std.length(s.sun));
       color += light.sun * seen * flareAt(at, s.sun, s.aspect) * (inside * s.flare);
+      color *= std.mix(d.vec3f(1), d.vec3f(1.18, 0.97, 0.86), s.gold);
       return d.vec4f(std.min(color * (light.exposure * s.open), d.vec3f(60)), 1);
     },
   });

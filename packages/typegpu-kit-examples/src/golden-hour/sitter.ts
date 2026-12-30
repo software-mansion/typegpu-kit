@@ -111,7 +111,7 @@ const GOLDS: readonly Pose[] = [
     handA: [-1.08, 1.52, 0.06],
     elbowB: [0.66, 1.6, 0.1],
     handB: [0.24, 2.04, 0.3],
-    face: [1, 0, 0.35, 0],
+    face: [0.68, 0.1, 0.35, 0],
     gaze: [0, 0.2],
   },
 ];
@@ -124,8 +124,8 @@ const LATE: Pose = {
   handB: [0.4, 0.6, 0.12],
   face: [0.4, 0.1, 0.1, 0],
   gaze: [0, -0.2],
-  tail: [0.7, 1.0],
-  crest: [0.3, 1.1],
+  tail: [0.35, 1.5],
+  crest: [0.3, 0.8],
 };
 const ASLEEP: Pose = {
   ...HARSH,
@@ -168,12 +168,16 @@ const POSES = {
   asleep: numbers(ASLEEP),
   gold: GOLDS.map(numbers),
 };
-/** Seconds that it holds a pose while the light is gold. */
+/** Seconds that it holds a pose while the light is gold, and that it glares when it is woken. */
 const HOLD = 1.5;
+const GLARE = 1.3;
 
-/** The sitter's vanity: it moves towards the pose that the light deserves, on springs. */
-export function createSitter() {
-  const now = [...POSES.harsh];
+/**
+ * The sitter's vanity: it moves towards the pose that the light deserves, on springs. `onPose` is
+ * called as it strikes one, with how many came before it in this light.
+ */
+export function createSitter(onPose: (count: number) => void) {
+  const now = [...POSES.melted];
   const speed = now.map(() => 0);
   const at = (name: keyof Pose): [number, number, number] => {
     const k = starts[name];
@@ -187,16 +191,24 @@ export function createSitter() {
   /** 1 as it opens its eyes at the camera, below 0 as it lowers its lids. */
   let glance = 0;
   let glancing = 0;
+  /** Seconds that are left of its glare. */
+  let glare = 0;
 
   const sitter = {
-    /** Called as it strikes a pose, with which one. */
-    onPose: (_pose: number) => {},
     /** Whether a blink has just shut eyes that were open. */
     get blinks() {
-      return blinking > 0.45 && now[starts.face]! < 0.7;
+      return blinking > 0.45;
+    },
+    get awake() {
+      return glare > 0;
+    },
+    /** Wakes it with a flash, at once: the picture shows it. */
+    wake() {
+      glare = GLARE;
     },
     update(dt: number, angle: number) {
       time += dt;
+      glare = Math.max(glare - dt, 0);
       const mood = moodAt(angle);
       let goal: readonly number[];
       let stiff = 60;
@@ -205,7 +217,7 @@ export function createSitter() {
         const before = Math.floor(gold / HOLD);
         gold = gold < 0 ? 0 : gold + dt;
         const count = Math.floor(gold / HOLD);
-        if (gold === 0 || count !== before) sitter.onPose(count);
+        if (gold === 0 || count !== before) onPose(count);
         pose = count % POSES.gold.length;
         goal = POSES.gold[pose]!;
         // It snaps out of the heat, and moves from pose to pose with more grace
@@ -221,8 +233,8 @@ export function createSitter() {
           stiff = angle < GOLD.high + 6 ? 90 : 34;
         } else {
           goal = POSES[mood];
-          stiff = 26;
-          damp = 9;
+          stiff = mood === 'asleep' ? 55 : 30;
+          damp = 10;
         }
       }
       const steps = Math.max(Math.ceil(dt / 0.008), 1);
@@ -236,7 +248,7 @@ export function createSitter() {
       // A look at whoever holds the camera, and then the lids come down
       const into = (gold % HOLD) / HOLD;
       if (gold < 0 || pose === 2) glance = 0;
-      else glance = into > 0.22 && into < 0.55 ? 1 : into < 0.8 ? -0.7 : 0;
+      else glance = into < 0.2 ? 0 : into < 0.6 ? 1 : into < 0.85 ? -0.7 : 0;
       glancing += (glance - glancing) * (1 - Math.exp(-dt * 16));
       nextBlink -= dt;
       if (nextBlink < 0) nextBlink = 1.7 + (Math.sin(time * 37) + 1) * 0.9;
@@ -248,7 +260,14 @@ export function createSitter() {
       const centre = at('centre');
       const size = at('size');
       const head = at('head');
-      const [turn, lift, tilt] = at('turn');
+      const angry = Math.min(glare * 5, 1);
+      const calm = 1 - angry;
+      const look = Math.max(glancing, 0);
+      let [turn, lift, tilt] = at('turn');
+      turn *= calm * (1 - 0.62 * look);
+      lift = (lift * calm + 0.02 * angry) * (1 - 0.7 * look);
+      tilt *= calm;
+      head[1] += 0.12 * angry;
       centre[1] += breath * 0.008;
       size[0] += breath * 0.006;
       head[1] += Math.sin(time * 2.1 - 0.5) * 0.012;
@@ -266,7 +285,9 @@ export function createSitter() {
       const [upper, low, beak] = at('face');
       const melt = now[starts.face + 3]!;
       const [tail, lean] = at('tail');
-      const [crest, back] = at('crest');
+      let [crest, back] = at('crest');
+      crest += (0.95 - crest) * angry;
+      back += (0.2 - back) * angry;
       const flutter = Math.sin(time * 5.3) * 0.012;
       const seat: Vec = [centre[0], centre[1] + 0.02, centre[2] - size[2] * 0.72];
       const plane = (tilted: number) => ({
@@ -283,7 +304,8 @@ export function createSitter() {
         base: vec(seat),
         spread: Math.max(share, 0.04),
         right: d.vec3f(1, 0, 0),
-        length,
+        // Folded, it hides behind the back
+        length: length * (0.5 + 0.5 * Math.min(share / 0.9, 1)),
         up: vec(plane(tilted).up),
         width,
         normal: vec(plane(tilted).normal),
@@ -295,15 +317,16 @@ export function createSitter() {
         size: vec(size),
         bend: vec(at('bend')),
         head: vec(head),
-        lid: Math.min(Math.max(upper - glancing * 0.26, blinking), 1),
+        lid: Math.min(Math.max(upper - glancing * 0.32, blinking * calm), 1),
+        glare: angry,
         low,
         beak: Math.max(beak, 0) * (1 + 0.25 * melt * Math.sin(time * 9)),
         melt: Math.max(melt, 0),
         headRight: vec(right),
         headUp: vec(up),
         headForward: vec(forward),
-        gazeX: now[starts.gaze]!,
-        gazeY: now[starts.gaze + 1]!,
+        gazeX: now[starts.gaze]! * calm * (1 - look),
+        gazeY: now[starts.gaze + 1]! * calm * (1 - look),
         time,
         elbowA: vec(at('elbowA')),
         elbowB: vec(at('elbowB')),

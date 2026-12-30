@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import { clockOf, GOLD, moodAt, NIGHT, NOON, verdictOf } from '../src/golden-hour/day.ts';
 import { createPlay } from '../src/golden-hour/play.ts';
+import { createSitter } from '../src/golden-hour/sitter.ts';
 import { viewOf } from '../src/golden-hour/view.ts';
 
 const DT = 1 / 60;
@@ -67,7 +68,7 @@ test('the show comes back by itself, with two pictures and an empty tray', () =>
   const { play, events, pass } = playing();
   play.drag(view, 0, 0, true);
   play.end();
-  pass(6.1 + 1.5 + 13.4);
+  pass(6.1 + 1.5 + 13);
   expect(events.shoot).toHaveBeenCalledTimes(2);
   expect(events.restart).toHaveBeenCalled();
 });
@@ -78,4 +79,37 @@ test('a print is honest about its light', () => {
   expect([70, 30, 5, -2, -9].map(moodAt)).toEqual(['harsh', 'melted', 'gold', 'late', 'asleep']);
   expect(verdictOf(5, true)).toBe('Blinked.');
   expect(verdictOf(5, false)).toBe('Perfect.');
+});
+
+function sitting(angle: number) {
+  const onPose = vi.fn();
+  const sitter = createSitter(onPose);
+  const wait = (seconds: number, at = angle) => {
+    for (let t = 0; t < seconds; t += DT) sitter.update(DT, at);
+  };
+  wait(3);
+  return { sitter, onPose, wait };
+}
+
+test('the sitter snaps out of a puddle within a quarter of a second of the gold', () => {
+  const { sitter, onPose, wait } = sitting(30);
+  expect(sitter.pose().melt).toBeGreaterThan(0.95);
+  expect(sitter.pose().head.y).toBeLessThan(0.5);
+  wait(0.25, 8);
+  expect(sitter.pose().melt).toBeLessThan(0.1);
+  expect(sitter.pose().head.y).toBeGreaterThan(1.7);
+  expect(onPose).toHaveBeenCalledExactlyOnceWith(0);
+  wait(1.5, 8);
+  expect(onPose).toHaveBeenLastCalledWith(1);
+});
+
+test('a flash wakes the sleeper at once, for a moment', () => {
+  const { sitter, wait } = sitting(-9);
+  expect(sitter.pose()).toMatchObject({ glare: 0 });
+  expect(sitter.pose().lid).toBeGreaterThan(0.95);
+  sitter.wake();
+  expect(sitter.pose().glare).toBe(1);
+  wait(2);
+  expect(sitter.awake).toBe(false);
+  expect(sitter.pose().glare).toBe(0);
 });

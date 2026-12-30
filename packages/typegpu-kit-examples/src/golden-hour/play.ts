@@ -9,29 +9,31 @@ const REWIND = 1.5;
  * sitter fall apart, and in again, and holds the shutter while it stands still.
  */
 const DAY: readonly (readonly [number, number])[] = [
-  [0, 64],
-  [0.9, 30],
-  [1.6, 13],
-  [1.9, 8.6],
-  [3.1, 7.6],
-  [3.6, 24],
-  [4.3, 23],
-  [4.75, 7.2],
-  [5.35, 6.4],
-  [6.9, 6.4],
-  [8.3, 1.4],
-  [9.3, -3.5],
-  [10.2, -9.5],
-  [12, -10.5],
+  [0, 32],
+  [0.55, 27],
+  [0.95, 8.6],
+  [1.5, 4.8],
+  [2.7, 4.4],
+  [3.2, 62],
+  [3.8, 60],
+  [4.3, 26],
+  [5, 24],
+  [5.4, 6],
+  [5.9, 4],
+  [7.5, 4],
+  [8.2, 0.4],
+  [8.6, -4.6],
+  [9, -9.5],
+  [11.6, -10.5],
 ];
-const LOOP = 12 + REWIND;
+const LOOP = 11.6 + REWIND;
 const SHOTS = [
-  { from: 5.35, to: 6.9 },
-  { from: 10.5, to: 10.75 },
+  { from: 5.9, to: 7.5 },
+  { from: 9.7, to: 9.9 },
 ] as const;
 const DRAGS = [
-  { from: -REWIND, to: 4.9 },
-  { from: 7.9, to: 10.1 },
+  { from: -REWIND, to: 5.4 },
+  { from: 7.9, to: 9.1 },
 ] as const;
 
 const clamp = (value: number) => Math.min(Math.max(value, NIGHT), NOON);
@@ -145,8 +147,8 @@ export function createPlay(events: { shoot(): void; restart(): void }) {
       const share = near ? ease(Math.min((show - near.from + 0.6) / 0.5, 1)) : 0;
       const sun = { x: view.rail.x, y: view.rail.yOf(angle) };
       // It holds the sun by its lower edge, not to hide it
-      finger.x = sun.x + 12 + (view.shutter.x - sun.x) * share;
-      finger.y = sun.y + 34 + (view.shutter.y - 20 - sun.y) * share;
+      finger.x = sun.x + 30 + (view.shutter.x - sun.x) * share;
+      finger.y = sun.y + 44 + (view.shutter.y - 20 - sun.y) * share;
       const goal = play.dragging || near ? 1 : 0;
       finger.shown += (goal - finger.shown) * (1 - Math.exp(-dt * 14));
     },

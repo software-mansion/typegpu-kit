@@ -6,5 +6,5 @@
   "line": "Drag the little yellow sun, and wait for the pose.",
   "order": 150,
   "hint": "drag the little sun or the dial · hold the shutter to stop time, let go to shoot",
-  "poster": { "seconds": 2.7 }
+  "poster": { "seconds": 1.7 }
 }

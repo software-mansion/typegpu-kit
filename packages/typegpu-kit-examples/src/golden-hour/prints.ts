@@ -149,6 +149,8 @@ export function createPrints(root: TgpuRoot, font: Font, picture: Picture) {
   let waiting: { verdict: string; stamp: readonly [string, string] } | undefined;
 
   return {
+    /** Whether the next picture is of the face alone. */
+    closer: false,
     drawing: table,
     shared: [sheet.cards] as const,
     /** Takes a picture of the frame that is being drawn, stamped with degrees and a word. */
@@ -163,8 +165,11 @@ export function createPrints(root: TgpuRoot, font: Font, picture: Picture) {
         -PRINTS,
       );
       // From above its crest to below its knees, unless it lies on the ground
-      const half = Math.min(0.36, view.aspect * 0.49);
-      const top = Math.min(Math.max(face.y / view.size.y - half * 0.56, 0.01), 0.98 - half * 2);
+      const half = Math.min(this.closer ? 0.23 : 0.36, view.aspect * 0.49);
+      const top = Math.min(
+        Math.max(face.y / view.size.y - half * (this.closer ? 0.98 : 0.56), 0.01),
+        0.98 - half * 2,
+      );
       // The part of the texture that the viewfinder was drawn into
       const { region, output } = picture;
       const x0 = region.width / output.props.size[0];
@@ -232,7 +237,7 @@ export function createPrints(root: TgpuRoot, font: Font, picture: Picture) {
           wide: (large + (small - large) * down) * (1 + bounce) * scale,
           turn: -0.07 * lift + print.turn * down + (1 - pop) * 0.5,
           cell: print.cell,
-          developed: ease(Math.min(Math.max((print.age - 0.18) / 0.75, 0), 1)),
+          developed: ease(Math.min(Math.max((print.age - 0.15) / 0.5, 0), 1)),
           lift,
           shown: 1,
         };

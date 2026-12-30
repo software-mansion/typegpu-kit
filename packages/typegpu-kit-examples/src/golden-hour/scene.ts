@@ -27,8 +27,8 @@ import { viewOf } from './view.ts';
 
 const HDR = 'rgba16float';
 const LDR = 'rgba8unorm';
-/** The most pixels that the viewfinder is drawn with. */
-const PIXELS = 1_700_000;
+/** The most pixels that the viewfinder is drawn with, on a desktop and on a phone. */
+const PIXELS = { wide: 1_700_000, dense: 1_000_000 };
 
 export interface SceneOptions {
   readonly font: Baked;
@@ -51,7 +51,7 @@ function openAt(angle: number) {
     [0.6, 0.46],
     [5, 0.68],
     [12, 0.85],
-    [30, 1],
+    [30, 1.12],
   ];
   const k = stops.findIndex(([at]) => at > angle);
   if (k < 1) return stops[k < 0 ? stops.length - 1 : 0]![1];
@@ -60,6 +60,10 @@ function openAt(angle: number) {
   return v0 + ((v1 - v0) * (angle - a0)) / (a1 - a0);
 }
 
+/** How much of the gold a phone adds to a low sun, 0 to 1. */
+const goldAt = (angle: number) =>
+  Math.min(Math.max((13 - angle) / 6, 0), 1) * Math.min(Math.max((angle + 3) / 3, 0), 1);
+
 /** A camera app whose exposure slider is the sun, and a sitter who waits for the right light. */
 export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const screen = targets.create(
@@ -67,10 +71,16 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     surface,
     { hdr: { format: HDR, sampled: true }, ldr: { format: LDR, sampled: true } },
     // The viewfinder is marched, so a large screen gets it enlarged under sharp controls
-    { resolution: () => Math.min(Math.sqrt(PIXELS / (surface.width * surface.height)), 1) },
+    {
+      resolution: () => {
+        const most = surface.pixelRatio > 2 ? PIXELS.dense : PIXELS.wide;
+        return Math.min(Math.sqrt(most / (surface.width * surface.height)), 1);
+      },
+    },
   );
   const values = { haze: 1.5, pace: 1, flare: 1, sound: true };
-  const sitter = createSitter();
+  const audio = root.add(createAudio());
+  const sitter = createSitter((count) => audio.pose(count));
   const shot = root.createUniform(Shot);
   const pose = root.createUniform(Bird, sitter.pose());
   const air = createAir(root);
@@ -94,7 +104,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   app.add(...controls.drawings, prints.drawing);
   await root.compile();
 
-  const audio = root.add(createAudio());
   let view = viewOf(surface.width, surface.height);
   /** What is left of the flash, and how far the camera has closed in while the shutter is held. */
   let flash = 0;
@@ -106,7 +115,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     audio.shutter();
   };
   const play = createPlay({ shoot, restart: () => prints.clear() });
-  sitter.onPose = (k) => audio.pose(k);
 
   const settings: Settings<typeof values> = {
     values,
@@ -154,6 +162,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (tick !== ticks) audio.tick();
       ticks = tick;
 
+      const mood = moodAt(play.angle);
+      if (taking && mood === 'asleep') sitter.wake();
       sitter.update(dt, play.angle);
       const posed = sitter.pose();
       pose.write(posed);
@@ -165,6 +175,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           `${clockOf(at)}   sun ${height.toFixed(1)}`,
           at < 0 ? 'below' : 'up',
         ]);
+        prints.closer = mood === 'asleep';
         // The flash fires by itself in the dark
         flash = at < 0 ? 1 : 0;
       }
@@ -179,12 +190,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         pixel: pixel * (surface.height / screen.hdr.region.height),
         time: time % 3600,
         open: openAt(play.angle),
+        gold: goldAt(play.angle),
         sun: d.vec2f(sun.x / ahead / aspect, sun.y / ahead + shift),
         flare: values.flare,
         flash,
       });
       const { head } = posed;
-      const mood = moodAt(play.angle);
       const face = view.project(head.x, head.y, head.z);
       controls.update(
         dt,
@@ -192,7 +203,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         play,
         face,
         mood === 'gold',
-        mood === 'asleep',
+        mood === 'asleep' && !sitter.awake,
         view.scale / surface.pixelRatio,
       );
       prints.update(dt, view);
@@ -213,7 +224,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (prints.record(frame, view, face)) controls.state.flash = 1;
       smooth.record(frame, surface.view(frame));
       app.record(frame, { clear: false });
-      flash *= Math.exp(-dt * 14);
+      flash *= Math.exp(-dt * 4);
     },
   };
 }

@@ -21,6 +21,8 @@ export const Bird = d.struct({
   gazeX: d.f32,
   headUp: d.vec3f,
   gazeY: d.f32,
+  /** How far one eye alone is open, in a rage, 0 to 1. */
+  glare: d.f32,
   headForward: d.vec3f,
   time: d.f32,
   elbowA: d.vec3f,
@@ -180,8 +182,10 @@ export function createBird(bird: TgpuUniform<typeof Bird>) {
     const e = m - EYE;
     const eye = std.length(e) - EYE_SIZE;
     const shell = std.length(e) - LID;
-    const edge = std.mix(0.1, -0.075, b.lid);
-    const drop = e.y + e.x * 0.32;
+    const rage = b.glare * std.step(0, q.x);
+    const edge = std.mix(0.1, -0.075, std.mix(b.lid, 0.3, rage));
+    // Lids hang to the outside, and in a rage to the beak
+    const drop = e.y + e.x * std.mix(0.32, -0.55, rage);
     let lid = std.max(shell, edge - drop);
     lid = std.min(lid, std.max(shell, e.y + 0.085 - b.low * 0.075));
     // Lashes, three to an eye
@@ -257,7 +261,7 @@ export function createBird(bird: TgpuUniform<typeof Bird>) {
         std.smoothstep(b.size.y * 1.1, b.size.y * 0.3, std.abs(from.y)) *
         std.smoothstep(1.2, 1.02, std.length(from.xz / b.size.xz)) *
         (1 - b.melt * 0.7);
-      return base * (1 - 0.12 * on * std.smoothstep(-0.12, 0.08, scale));
+      return base * (1 - 0.07 * on * std.smoothstep(-0.12, 0.08, scale));
     },
   };
 }

@@ -13,6 +13,8 @@ const Controls = d.struct({
   focus: d.vec2f,
   half: d.f32,
   locked: d.f32,
+  /** How far it is seen: it leaves a sleeper alone. */
+  focused: d.f32,
   /** The little sun, and how much larger a finger makes it. */
   sun: d.vec2f,
   grown: d.f32,
@@ -62,7 +64,7 @@ export function createControls(root: TgpuRoot, font: Font) {
       // No sides between its corners until it locks
       const open = std.step(std.mix(u.half * 0.55, 0, u.locked), low);
       const square = std.saturate(0.5 - (std.abs(box) - 0.95) / soft) * open;
-      ink = std.max(ink, std.max(square, std.saturate(0.5 - tick / soft)));
+      ink = std.max(ink, std.max(square, std.saturate(0.5 - tick / soft)) * u.focused);
 
       // The rail and the sun on it
       const s = p - u.sun;
@@ -196,6 +198,7 @@ export function createControls(root: TgpuRoot, font: Font) {
         focus: d.vec2f(state.focus.x, state.focus.y),
         half: state.half * (size.x < 600 ? 0.8 : 1),
         locked: state.locked,
+        focused: 1 - state.asleep,
         sun: d.vec2f(sun.x, sun.y),
         grown: state.grown,
         turn: state.turn,
@@ -236,7 +239,7 @@ export function createControls(root: TgpuRoot, font: Font) {
         position: d.vec3f(dial.x * scale, (dial.y - 34) * scale, 0),
         color: gold ? d.vec4f(1, 0.66, 0.02, 1) : d.vec4f(1, 1, 1, 1),
       };
-      state.asleep += ((asleep ? 1 : 0) - state.asleep) * near(3);
+      state.asleep += ((asleep ? 1 : 0) - state.asleep) * near(asleep ? 3 : 40);
       state.snore = (state.snore + dt * 0.32) % 1;
       for (let k = 0; k < SNORES; k++) {
         const t = (state.snore + k / SNORES) % 1;
