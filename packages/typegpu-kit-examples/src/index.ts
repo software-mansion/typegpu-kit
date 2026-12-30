@@ -28,6 +28,7 @@ import dominoes from './dominoes/meta.json';
 import { ui as dominoesUi } from './dominoes/ui.ts';
 import fallingSand from './falling-sand/meta.json';
 import fireworks from './fireworks/meta.json';
+import goldenHour from './golden-hour/meta.json';
 import emberMirror from './ember-mirror/meta.json';
 import { ui as emberMirrorUi } from './ember-mirror/ui.ts';
 import flowField from './flow-field/meta.json';
@@ -209,6 +210,9 @@ const list: Example[] = [
   }),
   example('flow-field', flowField, () => import('./flow-field/scene.ts')),
   example('forest', forest, () => import('./forest/scene.ts')),
+  example('golden-hour', goldenHour, () => import('./golden-hour/scene.ts'), {
+    assets: () => import('./golden-hour/assets.ts'),
+  }),
   example('hex-isle', hexIsle, () => import('./hex-isle/scene.ts'), {
     assets: () => import('./hex-isle/assets.ts'),
   }),
