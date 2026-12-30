@@ -52,7 +52,8 @@ const createLegs = (
     const tall = height * pose.up;
     const bob = Math.abs(Math.sin(pose.stride * TAU)) * height * 0.16 * pose.up;
     for (const { side, leg, boot: foot } of sides) {
-      const phase = (pose.stride + (side > 0 ? 0.5 : 0)) * TAU;
+      // A boot on the ground goes back under the figure, and swings forward in the air
+      const phase = -(pose.stride + (side > 0 ? 0.5 : 0)) * TAU;
       const z = Math.cos(phase) * step * pose.up;
       const y = Math.max(Math.sin(phase), 0) * height * 0.55 * pose.up;
       const hip: Vec3 = [side * apart, tall + bob, 0];
@@ -60,7 +61,7 @@ const createLegs = (
       const [q, length] = along(ankle, hip);
       const shown = pose.up > 0.02 ? 1 : 0;
       leg.put(pose, ankle, q, [shown, length * shown, shown]);
-      const tip = Math.sin(phase) > 0 ? 0.45 * Math.cos(phase) - 0.1 : 0;
+      const tip = Math.sin(phase) > 0 ? 0.35 * Math.cos(phase) - 0.1 : 0;
       foot.put(pose, [ankle[0], y, z], turn(0, -tip), smooth(0, 0.4, pose.up));
     }
     return { lift: tall + bob, roll: Math.cos(pose.stride * TAU) * 0.07 * pose.up };
@@ -146,11 +147,11 @@ const createHouse = (add: AddPart, shapes: Shapes): Figure => {
 const createKeeper = (add: AddPart, shapes: Shapes): Figure => {
   const legs = createLegs(add, shapes, { height: 0.24, apart: 0.07, boot: 0.1, step: 0.17 });
   const coat = add(shapes.coat, { size: [0.18, 0.4, 0.16], wrap: WRAP.turned, tone: PAPER });
-  const head = add(shapes.ball, { size: 0.125, wrap: WRAP.round, tone: PAPER });
+  const head = add(shapes.ball, { size: 0.13, wrap: WRAP.plain, tone: PAPER });
   const hat = add(shapes.hat, { size: [0.2, 0.18, 0.2], wrap: WRAP.round, tone: INK });
   const eyes = [-1, 1].map((side) => ({
     side,
-    part: add(shapes.ball, { size: [0.016, 0.024, 0.01], wrap: WRAP.round, tone: INK }),
+    part: add(shapes.ball, { size: [0.02, 0.032, 0.012], wrap: WRAP.plain, tone: INK }),
   }));
   const arms = [-1, 1].map((side) => ({
     side,
@@ -184,12 +185,12 @@ const createKeeper = (add: AddPart, shapes: Shapes): Figure => {
 
 const createSheep = (add: AddPart, shapes: Shapes): Figure => {
   const wool = add(shapes.wool, { size: [0.2, 0.18, 0.26], wrap: WRAP.round, tone: PAPER });
-  const head = add(shapes.ball, { size: [0.085, 0.1, 0.12], wrap: WRAP.round, tone: INK });
+  const head = add(shapes.ball, { size: [0.095, 0.105, 0.125], wrap: WRAP.plain, tone: INK });
   const tuft = add(shapes.wool, { size: [0.085, 0.06, 0.08], wrap: WRAP.round, tone: PAPER });
   const ears = [-1, 1].map((side) => ({
     side,
-    ear: add(shapes.ball, { size: [0.06, 0.022, 0.03], wrap: WRAP.round, tone: INK }),
-    eye: add(shapes.ball, { size: 0.02, wrap: WRAP.round, tone: PAPER }),
+    ear: add(shapes.ball, { size: [0.07, 0.025, 0.035], wrap: WRAP.plain, tone: INK }),
+    eye: add(shapes.ball, { size: 0.03, wrap: WRAP.plain, tone: PAPER }),
   }));
   const legs = [0, 1, 2, 3].map((k) => ({
     x: k % 2 ? 0.1 : -0.1,
@@ -205,11 +206,15 @@ const createSheep = (add: AddPart, shapes: Shapes): Figure => {
       const on: Pose = { ...raised(pose, hop, 0) };
       const tilted: Pose = { ...on, turned: times(on.turned, turn(0, -tip)) };
       wool.put(tilted, [0, 0.29, 0]);
-      head.put(tilted, [0, 0.4, 0.27], turn(0, 0.35));
-      tuft.put(tilted, [0, 0.49, 0.23]);
+      const neck: Pose = {
+        ...raised(tilted, 0.4, 0),
+        turned: times(tilted.turned, turn(1, pose.look ?? 0)),
+      };
+      head.put(neck, [0, 0.02, 0.27], turn(0, 0.25));
+      tuft.put(neck, [0, 0.12, 0.22]);
       for (const { side, ear, eye } of ears) {
-        ear.put(tilted, [side * 0.1, 0.43, 0.23], turn(2, side * -0.4));
-        eye.put(tilted, [side * 0.055, 0.425, 0.35]);
+        ear.put(neck, [side * 0.115, 0.05, 0.23], turn(2, side * -0.4));
+        eye.put(neck, [side * 0.05, 0.065, 0.36]);
       }
       for (const { x, z, leg } of legs) {
         const swing = Math.cos(phase + (z > 0 ? 0 : 2.4)) * 0.5 * pose.up;

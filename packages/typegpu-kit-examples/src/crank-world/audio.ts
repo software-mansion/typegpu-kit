@@ -1,7 +1,10 @@
 // A ratchet and a music box. Every tooth clicks, and every other one plucks the next note of the
 // tune, so the crank is its tempo and turning back plays it backwards
 
-/** The tune in semitones over the root, one entry per plucked tooth; `null` rests. */
+/**
+ * The tune in semitones over the root, one entry per plucked tooth; `null` rests. Its 40 entries
+ * are the 80 teeth that the idle show gains, so it repeats with the show.
+ */
 const TUNE = [
   0,
   7,
@@ -35,9 +38,17 @@ const TUNE = [
   null,
   7,
   4,
+  5,
+  9,
+  12,
+  17,
+  16,
+  14,
+  11,
+  null,
 ] as const;
 /** Low notes under the start of each bar. */
-const BASS = [-12, -7, -12, -5] as const;
+const BASS = [-12, -7, -12, -5, -7] as const;
 /** The root, C5, in hertz. */
 const ROOT = 523.25;
 const LOUD = 0.5;

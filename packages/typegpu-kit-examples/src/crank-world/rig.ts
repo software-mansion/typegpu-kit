@@ -60,6 +60,8 @@ export interface Pose {
   readonly stride: number;
   /** How far it has got up on its legs, from 0 to 1. */
   readonly up: number;
+  /** How far it turns its head, in radians. Default 0. */
+  readonly look?: number;
 }
 
 /** The pose of a thing that only stands, or flies, at a point. */

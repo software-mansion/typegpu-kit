@@ -101,25 +101,31 @@ export const Bit = instances.define('Bit', {
       }
     }
 
-    let place = Mapped();
-    if (part.wrap < 0.5) {
-      place = mapRound(at, dx, dy);
-    } else if (part.wrap < 1.5) {
-      place = mapFlat(at, dx, dy, flat);
-    } else {
-      place = mapTurned(at, dx, dy);
-    }
-
-    const facing = std.dot(point.normal, shading.towardsSun());
-    const open = std.max(shading.sunShare(point), std.min(part.inside, 1));
-    const lit = std.saturate(facing * 0.62 + 0.38) * (0.3 + 0.7 * open);
     const paper = std.saturate(paint / edge + 0.5);
-    const shades = std.select(look.$.depth, d.f32(0), part.wrap > 2.5);
-    // Ink dots darken paper, paper dots light ink
-    const inked = (1 - std.smoothstep(0.08, 0.8, lit)) * 0.52 * shades;
-    const papered = std.pow(lit, 2.6) * 0.46 * shades;
-    const dots = dotted(place, std.mix(papered, inked, paper), look.$.spacing);
-    let shown = std.mix(dots, 1 - dots, paper);
+    let shown = paper;
+    if (part.wrap < 2.5 && point.uv.y <= 0.5) {
+      let place = Mapped();
+      if (part.wrap < 0.5) {
+        place = mapRound(at, dx, dy);
+      } else if (part.wrap < 1.5) {
+        place = mapFlat(at, dx, dy, flat);
+      } else {
+        place = mapTurned(at, dx, dy);
+      }
+
+      const facing = std.dot(point.normal, shading.towardsSun());
+      let open = d.f32(1);
+      if (part.inside < 0.5) {
+        open = shading.sunShare(point);
+      }
+      const lit = std.saturate(facing * 0.62 + 0.38) * (0.3 + 0.7 * open);
+      // Ink dots darken paper, paper dots light ink
+      const inked = (1 - std.smoothstep(0.08, 0.8, lit)) * 0.52;
+      const papered = std.pow(lit, 2.6) * 0.46;
+      const share = std.mix(papered, inked, paper) * look.$.depth;
+      const dots = dotted(place, share, look.$.spacing);
+      shown = std.mix(dots, 1 - dots, paper);
+    }
     shown = std.select(shown, d.f32(0), point.uv.y > 0.5);
     shown = std.mix(shown, 1 - shown, look.$.negative);
     return shading.Material({

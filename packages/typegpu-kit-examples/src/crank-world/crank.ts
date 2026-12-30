@@ -88,7 +88,7 @@ export function createCrank(teeth: number, onTooth: (tooth: number, way: number)
     },
     /** Whether the spring is taking everything back. */
     get unwinding() {
-      return !held && speed < -1 && (since < Infinity || show < SHOW.still);
+      return since < Infinity ? pulls : speed < -1 && show < SHOW.still;
     },
     /** Whether a hand is on it: the pointer's, or the show's. */
     get handled() {

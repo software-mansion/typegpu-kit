@@ -58,9 +58,9 @@ const SETTLERS: readonly Settler[] = [
     who: 'lighthouse',
     round: -0.7,
     along: -0.2,
-    home: 0.82,
+    home: 0.72,
     out: 1.75,
-    at: 1.55,
+    at: 1.88,
     waits: 0.7,
     lane: 0.72,
     pace: 0.3,
@@ -85,7 +85,7 @@ const SETTLERS: readonly Settler[] = [
     at: 3.4,
     waits: 1.25,
     lane: 0.8,
-    pace: 0.65,
+    pace: 0.42,
   },
   {
     who: 'house',
@@ -93,7 +93,7 @@ const SETTLERS: readonly Settler[] = [
     along: -0.5,
     home: 0.55,
     out: 1.05,
-    at: 4.4,
+    at: 4.7,
     waits: 1.35,
     lane: 0.72,
     pace: 0.8,
@@ -114,7 +114,7 @@ const SETTLERS: readonly Settler[] = [
     round: 0.9,
     along: 0.05,
     home: 0.42,
-    out: 0.8,
+    out: 0.92,
     at: LAST,
     waits: 1.05,
     lane: 'case',
@@ -132,7 +132,17 @@ const SETTLERS: readonly Settler[] = [
     lane: 0.6,
     pace: 0.45,
   },
-  { who: 'sheep', round: 1.05, along: 0.5, home: 0.42, out: 0.84, at: 1.0, waits: 1.25, lane: 0.6 },
+  {
+    who: 'sheep',
+    round: 1.05,
+    along: 0.5,
+    home: 0.42,
+    out: 0.84,
+    at: 1.0,
+    waits: 1.25,
+    lane: 0.6,
+    pace: 0.3,
+  },
   { who: 'house', round: 2.3, along: 0.1, home: 0.44 },
   { who: 'house', round: 1.55, along: -0.1, home: 0.4 },
   { who: 'house', round: 2.75, along: -0.42, home: 0.46 },
@@ -145,7 +155,13 @@ const SETTLERS: readonly Settler[] = [
 ];
 
 /** How high the last sheep jumps, `alone` seconds after the others were called. */
-const fright = (alone: number) => 0.4 * Math.sin(Math.PI * clamp((alone - 0.92) / 0.23));
+const fright = (alone: number) => 0.42 * Math.sin(Math.PI * clamp((alone - 0.82) / 0.36)) ** 0.6;
+/** Where it looks meanwhile: after the others, then at us. */
+const glance = (alone: number) => -1.1 * (smooth(0.1, 0.25, alone) - smooth(0.5, 0.65, alone));
+
+/** The hero's stride over the bezel: one boot down on the lid, the other held high above the rim. */
+const stepping = (p: number) =>
+  0.16 * smooth(ASTRIDE.from * 0.6, ASTRIDE.from, p) + 0.34 * smooth(ASTRIDE.to, 0.55, p);
 
 /** Settles the planet. The lighthouse throws its beam on `decals`. */
 export function createSettlers(bits: Bits, shapes: Shapes, decals: Decals) {
@@ -201,7 +217,7 @@ export function createSettlers(bits: Bits, shapes: Shapes, decals: Decals) {
     }
     if (settler.who === 'lighthouse') {
       const { from, to } = ASTRIDE;
-      const bezel = round(1.02, 0.1);
+      const bezel = round(1.27, 0.01);
       if (p < to) return leap(homely, bezel, smooth(0, from, p), 0.6);
       if (p < 0.55) return leap(bezel, round(brink - 0.1, 0.01), smooth(to, 0.55, p), 0.08);
     } else if (p < 0.4) {
@@ -214,14 +230,14 @@ export function createSettlers(bits: Bits, shapes: Shapes, decals: Decals) {
   };
 
   /** Steps on the buttons in its way, and returns how high it stands on them. */
-  const overButtons = (settler: Living, [x, , z]: Vec3, p: number) => {
+  const overButtons = (settler: Living, [x, , z]: Vec3, p: number, jump: number) => {
     if (settler.lane !== 'case') return 0;
     let high = 0;
     BUTTONS.forEach((button, k) => {
       const near =
         1 - smooth(button.r * 0.8, button.r + 0.16, Math.hypot(x - button.x, z - button.z));
       const on = near * smooth(0.5, 0.75, p);
-      steps[k] = Math.max(steps[k]!, on);
+      steps[k] = Math.max(steps[k]!, on * (1 - smooth(0, 0.12, jump)));
       high = Math.max(high, on * (BUTTON.high - BUTTON.travel));
     });
     return high;
@@ -290,21 +306,21 @@ export function createSettlers(bits: Bits, shapes: Shapes, decals: Decals) {
         const alone = halted ? -settler.waited : 0;
         const flown = settler.flying ? clamp(p / left.progress) : 1;
         if (settler.flying) {
-          const ends = leap(DRAIN, left.at, smooth(0, 1, flown), 1.2 * left.progress);
+          // High enough to clear the case from the table
+          const ends = leap(DRAIN, left.at, smooth(0, 1, flown), 2.1 * left.progress);
           settler.astray = [ends[0] - at[0], ends[1] - at[1], ends[2] - at[2]];
           at = ends;
         } else {
           const [x, y, z] = settler.astray;
-          at = [at[0] + x, at[1] + y + overButtons(settler, at, p), at[2] + z];
-          if (alone > 0) at = [at[0], at[1] + fright(alone), at[2]];
+          const jump = alone > 0 ? fright(alone) : 0;
+          at = [at[0] + x, at[1] + y + overButtons(settler, at, p, jump) + jump, at[2] + z];
           left.at = at;
           left.progress = p;
         }
 
         const leaving = turn(1, Math.atan2(Math.cos(course), Math.sin(course)));
-        const look = 0.75 * Math.sin(smooth(0.25, 0.95, alone) * TAU);
         const onwards = halted
-          ? times(facingUs, turn(1, look))
+          ? times(facingUs, turn(1, 0.3))
           : marching(settler, course, facingUs);
         const facing = between(leaving, onwards, smooth(0.7, 1, p));
         const upright = hero ? ASTRIDE.from : 0.35;
@@ -317,7 +333,8 @@ export function createSettlers(bits: Bits, shapes: Shapes, decals: Decals) {
           scale: mix(home * radius, size, smooth(0, upright * 1.3, p)) * smooth(0, 0.7, flown),
           inside: p < 0.08 && !settler.flying ? within : 0,
           pull: settler.flying ? Math.sin(Math.PI * flown) * 0.5 : 0,
-          stride: striding ? 0.5 * smooth(ASTRIDE.to, 0.55, p) : walked,
+          stride: striding ? stepping(p) : walked,
+          look: alone > 0 ? glance(alone) - 0.3 : 0,
           up: smooth(0.05, hero ? ASTRIDE.from : 0.4, p) * (striding ? 1.25 : 1),
         };
         figure.draw(pose);

@@ -32,7 +32,7 @@ const FOV = 0.5;
 const FITS = 1.08;
 /** Where the camera looks from while everyone is out, and once they are all in the screen. */
 const FAR = { target: [0.25, -0.4, 0.95], distance: 12.6 } as const;
-const NEAR = { target: [0.34, -0.2, 0.55], distance: 8.7 } as const;
+const NEAR = { target: [0.3, -0.1, 0.24], distance: 6 } as const;
 /** The width of an outline in pixels of that height. */
 const OUTLINE = 1.7;
 /** The fewest pixels that still read as dots and as a line. */
@@ -60,7 +60,7 @@ export async function createScene(root: Scope, surface: Surface) {
     near: 1,
     far: 160,
     pitchRange: [0.45, 1.3],
-    distanceRange: [6, 40],
+    distanceRange: [3, 40],
     damping: 5,
   });
 
@@ -210,7 +210,7 @@ export async function createScene(root: Scope, surface: Surface) {
       const dt = Math.min(frame.dt, 0.05);
       if (!baked) {
         // The show opens on the last moment of its loop, which it plays up to unseen
-        while (crank.remaining > LEAD) move(LEAD);
+        while (crank.remaining > LEAD && crank.remaining < Infinity) move(LEAD);
       }
       move(dt);
 

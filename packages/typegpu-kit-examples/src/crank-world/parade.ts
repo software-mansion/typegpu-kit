@@ -37,7 +37,7 @@ function createCloud(bits: Bits, shapes: Shapes) {
     update({ dt, gone, out, unwinding, middle, radius, within }: World) {
       progress = onward(progress, dt, 1.6, 0.8, out > 0.4 && !unwinding);
       const c = smooth(0, 1, progress);
-      const drift = 4.35 - gone * 0.02;
+      const drift = 4.95 - gone * 0.02;
       const sky: Vec3 = [Math.cos(drift) * 1.5, 1.35, Math.sin(drift) * 1.25 + 0.2];
       const low: Vec3 = [
         middle[0] - radius * 0.4,

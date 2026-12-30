@@ -95,7 +95,7 @@ export const studio = tgpu.fn(
   const bars = std.smoothstep(0.012, 0.022, std.abs(slant - 0.13));
   const pane = std.smoothstep(0.0, 0.03, slant) * std.smoothstep(0.5, 0.46, slant) * bars;
   const window = pane * std.smoothstep(0.75, 0.7, std.abs(across)) * std.step(0, direction.y);
-  light += d.vec3f(1, 0.96, 0.9) * window * 2.6;
+  light += d.vec3f(1, 0.96, 0.9) * window * 1.5;
   const right = std.dot(direction, std.normalize(d.vec3f(0.9, 0.35, -0.1)));
   light += d.vec3f(0.85, 0.93, 1) * std.smoothstep(0.93, 0.965, right) * 2.2;
   return light;
