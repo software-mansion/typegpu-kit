@@ -44,7 +44,15 @@ export function createEmbroidery(root: TgpuRoot, font: Font) {
   }
   const paint = passes.create(root, { color: page.thread, label: 'embroidery' });
   paint.add(words.drawing);
-  return { thread: page.thread, record: (frame: Frame) => paint.record(frame) };
+  let sewn = false;
+  return {
+    thread: page.thread,
+    /** Draws the letters once. */
+    show(frame: Frame) {
+      if (!sewn) paint.record(frame);
+      sewn = true;
+    },
+  };
 }
 
 /** Lines of the page, by their first line's height below the phone's top edge. */

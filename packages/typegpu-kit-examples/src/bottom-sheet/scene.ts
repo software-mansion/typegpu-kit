@@ -1,6 +1,5 @@
 import {
   ao,
-  bloom,
   cameras,
   clock,
   finish,
@@ -16,7 +15,7 @@ import {
 } from '@typegpu/kit';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
-import { createAudio } from './audio.ts';
+import { createAudio, type Sound } from './audio.ts';
 import { createCloth, MOST_STEPS, STEP, type PoseInput } from './cloth.ts';
 import { createDirector } from './director.ts';
 import { createGhost } from './ghost.ts';
@@ -50,7 +49,7 @@ const LIGHT = {
  * where a sheet should stop.
  */
 export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
-  const values = { starch: 0.35, story: true, sound: true };
+  const values = { starch: 0.7, story: true, sound: true };
   let stage = stageOf(surface);
 
   const screen = targets.create(root, surface, {
@@ -110,17 +109,22 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   prepass.add(app.renderer, linen.drawing);
   light.shadow.add(app.renderer, linen.drawing);
 
-  const glow = bloom.create(root, { source: screen.hdr, settings: { threshold: 1, knee: 0.4 } });
   const final = finish.create(root, {
     format: surface.format,
     source: screen.hdr,
-    glow,
-    settings: { exposure: 1, glowIntensity: 0.06, vignette: 0.22 },
+    settings: { exposure: 1, vignette: 0.22 },
   });
   await root.compile();
 
   const audio = createAudio();
-  const ghost = createGhost(() => stage, audio.play);
+  const ghost = createGhost(
+    () => stage,
+    (sound) => hear(sound),
+  );
+  /** Plays a sound to a reader who is there, not to the story. */
+  const hear = (sound: Sound) => {
+    if (!director.running) audio.play(sound);
+  };
   let guests = 2;
   /** How far the guest count is swollen, as it counts. */
   const pop = clock.spring({ stiffness: 260, damping: 11 });
@@ -148,7 +152,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (count === guests) return;
       guests = count;
       pop.velocity = 5;
-      audio.play('count');
+      hear('count');
     },
   });
 
@@ -204,7 +208,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     },
   };
 
-  const sim = clock.fixedStep({ step: STEP, maxSteps: MOST_STEPS });
+  const sim = clock.fixedStep({ step: STEP, maxSteps: MOST_STEPS, steady: true });
   let last: PoseInput | undefined;
   let fitted = 0;
 
@@ -232,16 +236,19 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     frame(frame: Frame) {
       fit();
       view.update(frame.dt);
-      director.update(frame.dt, touching, values.story);
+      const steps = sim.update(frame.dt);
+      director.update(steps * STEP, touching, values.story);
 
       const compute = frame.encoder.beginComputePass();
       if (!last) {
         last = ghost.pose();
         cloth.lay(compute, last);
+        // Hangs a second, so that the picture opens on a sheet at rest
+        const still = Array.from({ length: MOST_STEPS + 1 }, () => last!);
+        for (let i = 0; i < 1 / STEP / MOST_STEPS; i++) cloth.step(compute, still);
       }
       if (taking) cloth.grab(compute, taking.origin, taking.direction);
       taking = undefined;
-      const steps = sim.update(frame.dt);
       if (steps > 0) {
         const between = [last];
         for (let i = 0; i < steps; i++) {
@@ -252,19 +259,18 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         cloth.step(compute, between);
       }
       compute.end();
-      audio.move(ghost.quick);
+      audio.move(director.running ? 0 : ghost.quick);
 
       app.swell(pop.step(0, Math.min(frame.dt, 1 / 30)));
       linen.show(ghost.look, ghost.full);
       puck.show(director.puck.at, director.puck.shown, director.puck.pressed);
-      if (frame.index === 0) embroidery.record(frame);
+      embroidery.show(frame);
       page.show(frame, guests);
 
       light.shadow.record(frame);
       prepass.record(frame);
       occlusion.record(frame);
       scene.record(frame);
-      glow.record(frame);
       final.record(frame, surface.view(frame));
     },
   };

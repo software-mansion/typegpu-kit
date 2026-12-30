@@ -123,8 +123,11 @@ export function createStage(root: TgpuRoot, { cloth, page, tallest }: StageOptio
   ground(roof, [0, roofY, 0], { rotation: [...TURNED], color: PAINT.coral });
   ground(stack, [chimney.x, chimney.top - 0.55, chimney.z], { color: PAINT.cream });
   ground(door, [0, 0.38, wallZ], { color: PAINT.pine });
-  for (const x of [-0.55, 0.55]) {
-    ground(pane, [x, 0.62, wallZ], { color: PAINT.butter, emission: [0.5, 0.3, 0.06] });
+  for (const side of [-1, 1]) {
+    ground(pane, [side * HOUSE.pane.x, HOUSE.pane.y, wallZ], {
+      color: PAINT.butter,
+      emission: [0.5, 0.3, 0.06],
+    });
   }
   ground(moon, [0, 1.35, -HOUSE.z + 0.05], { color: PAINT.butter });
   ground(cloud, [-1.35, 2.35, -HOUSE.z + 0.3], { color: PAINT.cream });

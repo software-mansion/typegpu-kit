@@ -9,30 +9,35 @@ type Key = readonly [seconds: number, x: number, y: number];
 
 const HANDLE = RAIL.rest + FACE.mouth;
 const PATH: readonly Key[] = [
-  [0, 0, HANDLE],
-  [0.7, 0, 3.6],
-  [1, 0.05, 4.1],
-  [1.35, 0.05, 4.7],
-  [1.6, 0.9, 4.5],
-  [2.1, 2.3, 4.9],
-  [3.1, 2.35, 5],
-  [3.7, 3.4, 3.2],
-  [7.4, 3.4, 1.6],
-  [8.3, 0.2, 5],
-  [9.2, 0.3, 4.7],
-  [10.6, 0.5, 3.5],
-  [11.1, 0.42, 3.2],
-  [11.9, 0, HANDLE],
+  [0, 1.5, 1.1],
+  [0.4, 0, HANDLE],
+  [0.55, 0, HANDLE],
+  // Up to where a sheet should stop, and a moment there
+  [1.1, 0, 3.6],
+  [1.45, 0, 3.52],
+  [1.95, 0, 4.4],
+  [2.1, 0.1, 4.5],
+  [2.5, 2, 4.6],
+  [3.1, 2.2, 4.7],
+  [3.6, 3.2, 3.6],
+  [8.5, 3.4, 1.6],
+  [9.4, 0.5, 5],
+  [10.3, 0.5, 4.6],
+  [11.8, 0.8, 3.95],
+  [12.4, 0.7, 3.7],
+  [13.2, 1.5, 1.1],
 ];
 /** When the finger shows, as the seconds it comes and goes. */
 const SHOWN = [
-  [-1, 3.5],
-  [7.5, 13],
+  [0, 3.1],
+  [8.6, 14],
 ] as const;
-const LIFT = 1.36;
-const LENGTH = 12.2;
+/** When it takes the handle, and lets go. */
+const TAKES = 0.45;
+const LIFTS = 2.05;
+const LENGTH = 13.2;
 /** Where the story picks up when the reader lets go of a ghost that is out and about. */
-const ABOUT = 4.4;
+const ABOUT = 5.4;
 /** Seconds without a touch before the story goes on. */
 const PATIENCE = 3;
 
@@ -40,6 +45,7 @@ const PATIENCE = 3;
 const NOTICED = 1.5;
 const BEARS = 0.8;
 
+const clamp = (t: number) => Math.min(Math.max(t, 0), 1);
 const smooth = (t: number) => t * t * (3 - 2 * t);
 
 const along = (t: number): Vec3 => {
@@ -60,12 +66,24 @@ export interface Hands {
 }
 
 export function createDirector({ ghost, press, guests }: Hands) {
+  const letGo = () => {
+    if (holding) ghost.release();
+    holding = false;
+  };
   const cues: readonly (readonly [number, () => void])[] = [
-    [1.5, () => ghost.feel({ gaze: [0, -1] })],
-    [2.2, () => ghost.feel({ gaze: [1, 0.35] })],
-    [2.95, () => ghost.feel({ gaze: [0, 0], smile: 1, glee: 0.4 })],
     [
-      3.25,
+      TAKES,
+      () => {
+        press([0, HANDLE, RAIL.z + 0.3]);
+        holding = true;
+      },
+    ],
+    [LIFTS, letGo],
+    [2.2, () => ghost.feel({ gaze: [0, -1] })],
+    [2.8, () => ghost.feel({ gaze: [1, 0.1] })],
+    [3.4, () => ghost.feel({ gaze: [0, 0], smile: 1, glee: 0.4 })],
+    [
+      3.9,
       () => {
         ghost.feel({ smile: 1, glee: 1 });
         ghost.raise(1);
@@ -73,19 +91,20 @@ export function createDirector({ ghost, press, guests }: Hands) {
       },
     ],
     [
-      4.4,
+      5.4,
       () => {
         ghost.raise(0);
-        ghost.feel({ smile: 1, gaze: [1, 0.2] });
+        ghost.feel({ smile: 1, gaze: [0.7, 0.2] });
         ghost.visit();
       },
     ],
-    [5.85, () => ghost.nap()],
-    [6.05, () => ghost.feel({ left: 0, right: 0, smile: 0.7 })],
-    [6.6, () => guests(3)],
-    [7.75, () => ghost.feel({ left: 0, right: 1, gaze: [-0.6, 0], smile: 0.4 })],
+    [6.1, () => ghost.feel({ smile: 1, glee: 0.6 })],
+    [7, () => ghost.nap()],
+    [7.2, () => ghost.feel({ left: 0, right: 0, smile: 0.7 })],
+    [7.7, () => guests(3)],
+    [8.9, () => ghost.feel({ left: 0, right: 1, gaze: [-0.6, 0], smile: 0.4 })],
     [
-      8.25,
+      9.4,
       () => {
         ghost.feel({ gaze: [-1, 0.2], gasp: 1 });
         ghost.raise(1);
@@ -94,22 +113,22 @@ export function createDirector({ ghost, press, guests }: Hands) {
       },
     ],
     [
-      8.85,
+      10.05,
       () => {
         ghost.flee();
         ghost.blank();
       },
     ],
-    [9.1, () => guests(2)],
+    [10.3, () => guests(2)],
     [
-      10.15,
+      11.4,
       () => {
         ghost.feel({ left: 0, right: 1, gaze: [0, 0.6] });
         ghost.peek(0.62);
       },
     ],
     [
-      11.05,
+      12.4,
       () => {
         ghost.blank();
         ghost.peek(0);
@@ -122,7 +141,9 @@ export function createDirector({ ghost, press, guests }: Hands) {
   let idle = PATIENCE;
   let holding = false;
   let resuming = false;
-  const puck = { at: [0, HANDLE, RAIL.z] as Vec3, shown: 1, pressed: 1 };
+  /** Whether the story may play. */
+  let told = true;
+  const puck = { at: [0, HANDLE, RAIL.z] as Vec3, shown: 0, pressed: 0 };
 
   const seek = (t: number) => {
     time = t;
@@ -149,7 +170,7 @@ export function createDirector({ ghost, press, guests }: Hands) {
       guests(2);
       if (!ghost.settled) return;
       hiding += dt;
-      const close = watching && Math.abs(watching[0]) < 3.6 && watching[1] < 3.4;
+      const close = watching && Math.abs(watching[0]) < 3.6 && watching[1] < 3.9;
       if (hiding > 1.1 && !close) {
         ghost.feel({ left: 0, gaze: [0, 0.6] });
         ghost.peek(0.62);
@@ -178,20 +199,15 @@ export function createDirector({ ghost, press, guests }: Hands) {
     else ghost.feel({ gaze, smile: 0.8 });
   };
 
-  const letGo = () => {
-    if (holding) ghost.release();
-    holding = false;
-  };
-
   return {
     puck,
     /** Whether the story runs, and not the reader. */
     get running() {
-      return idle >= PATIENCE;
+      return idle >= PATIENCE && told;
     },
     /** Stops the story for a touch. */
     interrupt() {
-      if (idle >= PATIENCE) letGo();
+      if (idle >= PATIENCE && told) letGo();
       idle = 0;
       puck.shown = 0;
     },
@@ -211,6 +227,8 @@ export function createDirector({ ghost, press, guests }: Hands) {
     },
     update(dt: number, touching: boolean, telling: boolean) {
       idle = touching ? 0 : idle + dt;
+      if (told && !telling) letGo();
+      told = telling;
       if (idle < PATIENCE || !telling) {
         behave(dt, touching);
         resuming = true;
@@ -222,24 +240,23 @@ export function createDirector({ ghost, press, guests }: Hands) {
         resuming = false;
         ghost.blank();
         ghost.peek(0);
-        if (ghost.mode === 'sheet') seek(11.1);
+        if (ghost.mode === 'sheet') seek(12.45);
         else seek(ABOUT);
       }
-      const start = time === 0;
       time += dt;
       if (time >= LENGTH) seek(0);
       const at = along(time);
-      if (start || (time < 0.1 && !holding)) {
-        press(at);
-        holding = true;
-      }
+      // Out of the sheet's reach it follows the ghost, which floats higher in a tall picture
+      const aloft = smooth(clamp((time - LIFTS) * 2)) * (1 - smooth(clamp((time - 10.3) / 1.4)));
+      at[1] += (ghost.home - 4.45) * aloft;
       if (holding) ghost.drag(at);
-      if (holding && time >= LIFT) letGo();
       while (next < cues.length && cues[next][0] <= time) cues[next++][1]();
       puck.at = at;
       const present = SHOWN.some(([from, to]) => time > from && time < to);
       puck.shown += ((present ? 1 : 0) - puck.shown) * (1 - Math.exp(-dt * 9));
-      puck.pressed += ((holding || time > 11.95 ? 1 : 0) - puck.pressed) * (1 - Math.exp(-dt * 16));
+      puck.pressed +=
+        ((holding || (time > TAKES - 0.1 && time < TAKES) ? 1 : 0) - puck.pressed) *
+        (1 - Math.exp(-dt * 16));
     },
   };
 }

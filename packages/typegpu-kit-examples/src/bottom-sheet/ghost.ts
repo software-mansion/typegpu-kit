@@ -35,7 +35,10 @@ export interface Look {
 }
 
 const PLAIN: Look = { left: 0, right: 0, glee: 0, gaze: [0, 0], smile: 0, gasp: 0 };
-const AWAKE: Look = { ...PLAIN, left: 1, right: 1 };
+/** Awake, it smiles just enough to keep its mouth level over the curve of its head. */
+const AWAKE: Look = { ...PLAIN, left: 1, right: 1, smile: 0.35 };
+/** How far it turns its body to look aside, in radians. */
+const TURNS = 0.5;
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const clamp = (x: number, low: number, high: number) => Math.min(Math.max(x, low), high);
@@ -72,6 +75,8 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
 
   /** The finger on the cloth, where on the body or the fold it took hold, and its pull. */
   const finger = { down: false, at: [0, 0, 0] as Vec3, grip: [0, 0, 0] as Vec3, strength: 0 };
+  /** How hard the finger strains the fold past its stop, from 0 to 1. */
+  let strain = 0;
 
   const enter = (next: Mode) => {
     mode = next;
@@ -130,22 +135,22 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     rail.strength = Math.min(1, rail.strength + dt * 1.7);
     rail.row = mix(rail.row, rail.rowGoal, clock.ease(dt, 7));
     let target: number = RAIL.rest;
+    let past = 0;
     if (finger.down) {
       const wish = finger.at[1] - finger.grip[1];
-      const past = Math.max(wish - RAIL.stop, 0);
+      past = Math.max(wish - RAIL.stop, 0);
       target = Math.max(wish - past, RAIL.rest - 1.2) + past * 0.28;
       if (past > GIVES) return rise();
     }
     const stiffness = finger.down ? 700 : 120;
     const damping = finger.down ? 48 : 15;
-    rail.speed += clamp((target - rail.y) * stiffness, -60, 400) * dt;
+    rail.speed += clamp((target - rail.y) * stiffness, finger.down ? -200 : -42, 400) * dt;
     rail.speed *= Math.exp(-damping * dt);
     rail.y += rail.speed * dt;
     rail.x *= Math.exp(-6 * dt);
     rail.z = mix(rail.z, RAIL.z, clock.ease(dt, 6));
-    const lag = finger.down
-      ? 0.16 + clamp(rail.speed * 0.14, 0, 0.7) + (rail.y > RAIL.stop ? 0.25 : 0)
-      : 0;
+    strain = clamp(past / GIVES, 0, 1);
+    const lag = clamp(rail.speed * 0.06, 0, 0.25) * (finger.down ? 1 : 0) + strain * 0.7;
     rail.lag = mix(rail.lag, lag, clock.ease(dt, finger.down ? 9 : 5));
   };
 
@@ -163,6 +168,8 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
       const above = clamp((head[1] - ridge + 0.5) / 0.7, 0, 1);
       to[1] = ridge + 0.75 - above * clamp(1 - Math.abs(head[2] - depth) * 1.2, 0, 1) * 0.9;
       to[2] = mix(RAIL.z + 0.5, depth + 0.05, above);
+      // At an unhurried pace, so that the sheet hangs and does not stream
+      for (let k = 0; k < 2; k++) to[k] = head[k] + clamp(to[k] - head[k], -0.75, 0.75);
     }
     if (finger.down) {
       for (let k = 0; k < 2; k++) to[k] = finger.at[k] - finger.grip[k];
@@ -177,11 +184,14 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     }
     drift.step(to, dt);
     hop *= Math.exp(-5 * dt);
-    const turning =
-      Math.sign(turns) * Math.min(Math.abs(turns), dt * (1.5 + Math.abs(turns) * 1.6));
+    let turning = Math.sign(turns) * Math.min(Math.abs(turns), dt * (1.6 + Math.abs(turns)));
+    turns -= turning;
+    if (turns === 0) {
+      const off = wanted.gaze[0] * TURNS - yaw;
+      turning += (off - Math.PI * 2 * Math.round(off / (Math.PI * 2))) * clock.ease(dt, 5);
+    }
     spin = turning;
     yaw += turning;
-    turns -= turning;
   };
 
   const advance = (dt: number) => {
@@ -255,15 +265,25 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
         finger.at[0],
         finger.at[1],
         Math.max(finger.at[2], mode === 'out' ? z + HEAD * size + 0.12 : 0),
-        finger.strength,
+        finger.strength * (mode === 'sheet' ? strain * 0.5 : 1),
       ],
-      wind: [Math.sin(time * 0.9) * 0.3, 0, Math.sin(time * 1.7) * 0.25, 0],
+      // A sheet that drops takes the air down with it, or its front would blow over its fold
+      wind: [
+        Math.sin(time * 0.9) * 0.3,
+        mode === 'sheet' ? Math.min(rail.speed, 0) : 0,
+        Math.sin(time * 1.7) * 0.25,
+        0,
+      ],
     } as PoseInput;
   };
 
   return {
     look,
     head,
+    /** The height it floats at. */
+    get home() {
+      return home();
+    },
     /** How full the body is, 0 when nothing is under the sheet. */
     get full() {
       return Math.max(breath.value, 0);
@@ -291,8 +311,8 @@ export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void)
     press(at: Vec3) {
       finger.down = true;
       finger.at = [...at];
-      const anchor = mode === 'out' ? head : [0, rail.y, 0];
       if (mode === 'draped') this.wake();
+      const anchor = mode === 'out' ? head : [0, rail.y, 0];
       finger.grip = [at[0] - anchor[0], at[1] - anchor[1], at[2] - anchor[2]];
     },
     drag(at: Vec3) {

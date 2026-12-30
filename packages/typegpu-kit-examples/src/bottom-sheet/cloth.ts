@@ -34,7 +34,7 @@ const PINCH = 0.34;
 /** How near a ray must pass to a point for a finger to take hold of it. */
 const REACH = 0.2;
 /** Steps of depth a picked point is told apart by, per unit. */
-const DEPTH_STEPS = 2500;
+const DEPTH_STEPS = 1000;
 
 /** Distance two layers of the sheet keep, and the hash that finds them. */
 const THICK = 0.04;

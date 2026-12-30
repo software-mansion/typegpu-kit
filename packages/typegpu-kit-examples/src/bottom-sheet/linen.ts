@@ -6,7 +6,7 @@ import * as cameras from '@typegpu/kit/cameras';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import type { Cloth } from './cloth.ts';
 import type { Look } from './ghost.ts';
-import { DRAWN, FACE, HIGH, PAINT, SHEET, SIDE } from './layout.ts';
+import { DRAWN, FACE, HIGH, HOUSE, PAINT, SHEET, SIDE } from './layout.ts';
 import { PATCH, type createEmbroidery } from './stitches.ts';
 
 const { columns: COLUMNS, rows: ROWS } = DRAWN;
@@ -23,7 +23,7 @@ const INDICES = (QUADS * 2 + RIM) * 6;
 const EYE = d.vec2f(0.125, 0.185);
 const HANDLE = d.vec2f(0.4, 0.062);
 /** Threads of the weave, and of the satin stitch, per unit. */
-const WEAVE = 62;
+const WEAVE = 30;
 const SATIN = 34;
 
 export const Face = d.struct({
@@ -117,7 +117,7 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
     'use gpu';
     const side = std.select(d.f32(-1), d.f32(1), m.x > 0);
     const open = std.select(face.$.open.x, face.$.open.y, m.x > 0);
-    const middle = d.vec2f(side * FACE.apart, FACE.eyes) + face.$.gaze * d.vec2f(0.075, 0.06);
+    const middle = d.vec2f(side * FACE.apart, FACE.eyes) + face.$.gaze * d.vec2f(0.1, 0.09);
     return d.vec3f(m - middle, open);
   };
 
@@ -128,7 +128,7 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
     return hole(eye.xy, eye.z);
   };
 
-  /** Height of the embroidery's thread at a material place, 0 where there is none. */
+  /** Height of the embroidery's thread at a material place, and in y how much of it is dark. */
   const threadAt = (m: d.v2f, pixel: number) => {
     'use gpu';
     const uv = d.vec2f((m.x + SIDE) / (SIDE * 2), (PATCH.high - m.y) / (PATCH.high - PATCH.low));
@@ -144,13 +144,13 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
     height = std.max(height, std.saturate((half.y - std.length(bar)) / 0.045));
 
     // A button stitch round each eyelet, or the slit's own stitch while it is shut
+    let round = d.f32(0);
     const eye = eyeAt(m);
     if (eye.z >= 0.08) {
-      const edge = hole(eye.xy, eye.z);
-      height = std.max(height, std.saturate((0.05 - edge) / 0.03));
+      round = std.saturate((0.036 - hole(eye.xy, eye.z)) / 0.02);
     } else {
       const lash = d.vec2f(std.max(std.abs(eye.x) - 0.1, 0), eye.y + 0.05 - eye.x * eye.x * 5);
-      height = std.max(height, std.saturate((0.026 - std.length(lash)) / 0.02));
+      round = std.saturate((0.036 - std.length(lash)) / 0.022);
     }
 
     // Two running stitches along the hem, dashed
@@ -166,7 +166,7 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
       const gap = std.smoothstep(0.2, 0.3, std.abs(std.fract(m.x / 0.13) - 0.5));
       height = std.max(height, rule * gap * 0.55 * std.step(std.abs(m.x), 1.9));
     }
-    return height;
+    return d.vec2f(std.max(height, round), std.step(height, round) * round);
   };
 
   /** Cotton in the sun and under the sky. */
@@ -176,12 +176,13 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
     const width = std.length(std.fwidth(m));
     const eye = cameras.towards(cameras.current.$, vertex.world);
     let n = std.normalize(vertex.normal);
-    const stitch = threadAt(m, width);
+    const sewn = threadAt(m, width);
+    const stitch = sewn.x;
 
     // The weave and the satin stitch tilt the normal where a pixel can show them
     const right = std.normalize(std.cross(d.vec3f(0, 1, 0.01), n));
     const up = std.cross(n, right);
-    const weave = std.sin(m * (WEAVE * Math.PI * 2)) * std.saturate(1.2 - width * WEAVE * 1.6);
+    const weave = std.sin(m * (WEAVE * Math.PI * 2)) * std.saturate(1.5 - width * WEAVE * 4);
     n = std.normalize(n + (right * weave.x + up * weave.y) * 0.1);
     const lay = (m.x * 0.5 + m.y) * SATIN;
     const satin =
@@ -190,23 +191,28 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
       std.saturate(stitch * 2);
     n = std.normalize(n + (up - right * 0.5) * (satin * 0.4));
 
-    const point = shading.pointAt(vertex.world, n);
     const env = shading.settings();
     const sun = shading.towardsSun();
     const lit = std.dot(n, sun);
-    const share = shading.sunShare(point);
+    // Off the cloth by its own thickness, so that its curve casts no shadow on itself
+    const smoothed = std.normalize(vertex.normal);
+    const share = shading.sunShare(shading.pointAt(vertex.world + smoothed * 0.03, smoothed));
     let open = d.f32(1);
     if (shading.occlusion.$ !== null) open = shading.occlusion.$(vertex.world);
     // Folds a few threads deep, finer than the occlusion sees
     const crease = std.saturate(1 - std.max(vertex.cloth.z, 0) * 2.6) * open;
 
     const thread = std.smoothstep(0.1, 0.5, stitch);
-    let color = std.mix(PAINT.cotton, PAINT.thread * (0.8 + 0.35 * stitch), thread);
+    let color = std.mix(
+      PAINT.cotton,
+      std.mix(PAINT.thread, PAINT.ink, sewn.y) * (0.8 + 0.35 * stitch),
+      thread,
+    );
     // A hem folded double is a little denser
     color *= 1 - 0.05 * std.smoothstep(HEM.wide + 0.012, HEM.wide, fromHem(m));
 
     const wrapped = std.saturate((lit + 0.18) / 1.18);
-    const direct = wrapped * std.mix(share, 1, 0) * std.smoothstep(-0.18, 0.12, lit);
+    const direct = wrapped * share * std.smoothstep(-0.18, 0.12, lit);
     // Light through one layer: the point just above it must be in the sun
     const above = shading.pointAt(vertex.world + sun * 0.22, sun);
     const through = std.saturate(0.35 - lit) * shading.sunShare(above) * 0.55;
@@ -216,6 +222,11 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
     const sunlight = env.sunColor * env.sunIntensity;
     let light = sunlight * direct * std.mix(0.75, 1, crease);
     light += sunlight * d.vec3f(1, 0.82, 0.66) * (through * (1 - thread) * 0.6);
+    // The house's lit windows show through what lies over them
+    const house = d.vec3f(HOUSE.x, cloth.place.$.ground + HOUSE.pane.y, HOUSE.z + HOUSE.walls[1]);
+    const pane = vertex.world - house;
+    const near = d.vec3f(std.abs(pane.x) - HOUSE.pane.x, pane.yz);
+    light += d.vec3f(1.5, 0.72, 0.16) * (std.exp(-std.dot(near, near) * 11) * (1 - thread));
     // Light that bounces between folds keeps their depths warm
     const bounce = std.mix(d.vec3f(1.0, 0.86, 0.8), d.vec3f(1), crease);
     light += sky * bounce * (std.mix(0.24, 1, crease) + rim * 0.5 * crease);

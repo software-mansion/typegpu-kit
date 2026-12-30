@@ -112,7 +112,12 @@ export function createAudio() {
     move(quick: number) {
       if (!context || !rustle) return;
       const level = Math.min(quick / 14, 1);
-      rustle.gain.gain.setTargetAtTime(level * level * 0.16, context.currentTime, 0.05);
+      const { gain } = rustle.gain;
+      const now = context.currentTime;
+      gain.cancelScheduledValues(now);
+      gain.setTargetAtTime(level * level * 0.16, now, 0.05);
+      // Falls silent by itself when no frame follows
+      gain.setTargetAtTime(0, now + 0.15, 0.08);
       rustle.filter.frequency.setTargetAtTime(1400 + level * 2600, context.currentTime, 0.08);
     },
     volume(value: number) {
