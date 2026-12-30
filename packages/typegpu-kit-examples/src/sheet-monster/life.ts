@@ -55,7 +55,7 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
   let hand = { x: 0, y: 0, pressed: 0 };
   let handed = 1;
   /** The two cells that stand in for the cat's eyes as it wakes. */
-  let lights: [Point, Point] | undefined;
+  let lights: readonly d.v4f[] | undefined;
   /** The cage's cells and how long it has held. */
   let cage: { range: Range; held: number } | undefined;
   let caged = 0;
@@ -90,6 +90,7 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
       crumbs.burst(all ? text + text + text : text + text.slice(0, 4), at, {
         red: all,
         em: all ? 30 : 17,
+        wide: all ? 120 : 30,
       });
       hunted = undefined;
       dirty = true;
@@ -289,25 +290,21 @@ export function createLife({ size, crumbs, sound, settings }: Stage) {
   /** The cells or the eyes they turn into, with the middle and half the size of each. */
   const standIns = () => {
     const eyes = eyesOf(cat);
-    const apart = 5 * PITCH;
     if (!lights) {
       const left = eyes.at[0];
       const from = cellAt(left.x / size.width, left.y / size.height) ?? HOME_CELL;
       const to = { ...from, column: from.column + 1 };
-      const middle = (place: Place) => {
-        const box = boxOf({ from: place, to: place });
-        return { x: box.z - apart, y: (box.y + box.w) / 2 };
-      };
-      lights = [middle(from), middle(to)];
+      lights = [from, to].map((place) => boxOf({ from: place, to: place }));
     }
     const { round } = cat;
+    const mix = (a: number, b: number) => a + (b - a) * round;
     return lights.map((cell, k) => {
       const eye = eyes.at[k]!;
       return d.vec4f(
-        cell.x + (eye.x - cell.x) * round,
-        cell.y + (eye.y - cell.y) * round,
-        apart + (eyes.size - apart) * round,
-        (ROW / 2 + (eyes.size - ROW / 2) * round) * Math.max(0.06, cat.stance.eyes),
+        mix((cell.x + cell.z) / 2, eye.x),
+        mix((cell.y + cell.w) / 2, eye.y),
+        mix((cell.z - cell.x) / 2, eyes.size),
+        mix(ROW / 2, eyes.size) * Math.max(0.06, cat.stance.eyes),
       );
     });
   };
