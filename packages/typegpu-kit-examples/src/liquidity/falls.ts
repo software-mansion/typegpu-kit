@@ -88,7 +88,7 @@ export function createFalls(
     // The keys stand out of the glass and break the fall
     const onKey = std.step(start, at.x) * std.step(at.x, end);
     const ledge = std.exp(-std.abs(at.y - top - 0.03) * 22) * onKey;
-    const target = std.mix(FASTEST, 1.4, ledge) * std.saturate(0.12 + before.x * 14);
+    const target = std.mix(FASTEST, 1.4, ledge) * std.saturate(0.3 + before.x * 22);
     const speed = std.min(before.y + PULL * dt, std.max(target, before.y - 40 * dt));
     const thinned = before.x * std.clamp((before.y + 0.6) / (speed + 0.6), 0.9, 1.06);
     let thick = std.max(thinned - (0.0035 + before.x * 0.35) * dt, 0);
@@ -183,10 +183,10 @@ export function createFalls(
       body *= 0.75 + n.y * 0.9 + grain.x * 0.5;
       const lace = std.smoothstep(0.1, 0.62, sheet.z * 1.05 + strong * 0.12 + grain.x * 0.6 - fine.w * 1.1 - 0.1);
       const white = std.saturate(lace * (0.25 + strong));
-      const light = LIGHT * (glint ** 60 * 2.4 + glint ** 9 * 0.16) + LIGHT * (1 - n.z) * 0.35;
+      const light = LIGHT * (glint ** 60 * 2.4 + glint ** 9 * 0.1 + (1 - n.z) * 0.6);
 
       let colour = d.vec3f(body);
-      let alpha = std.saturate(0.16 + deep * 0.72);
+      let alpha = std.saturate(0.05 + deep * 0.8);
       if (at.y < 0) {
         const bent = spot - d.vec2f(tilt.x, -tilt.y) * (26 / scale / 80);
         const under = std.textureLoad(behind.$, d.vec2i(std.clamp(bent, d.vec2f(), size - 1) * pixelRatio), 0);

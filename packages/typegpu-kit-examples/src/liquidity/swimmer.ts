@@ -55,7 +55,8 @@ export function createSwimmer(root: TgpuRoot, stage: StageView, skin: Skin, font
       body.$.speed *= std.exp(-dt * (0.4 + (1 - afloat) * 5));
       // Keeps off the glass, unless the water goes over it
       if (body.$.at.y < 0.7 && uniform.$.broken < 0.5) {
-        body.$.speed.y += dt * 3;
+        body.$.speed.y += dt * 6;
+        body.$.at.y = std.max(body.$.at.y, 0.55);
       }
       const under = level + 0.02 - body.$.height;
       body.$.rise += (std.select(d.f32(-8), under * 110, under > 0) - body.$.rise * 7) * dt;

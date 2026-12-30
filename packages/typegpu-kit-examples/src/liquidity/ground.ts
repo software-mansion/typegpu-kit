@@ -1,5 +1,10 @@
 import { perlin2d } from '@typegpu/noise';
-import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import {
+  d,
+  std,
+  tgpu,
+  type TgpuCommandEncoder,
+  type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import type { Market } from './market.ts';
 import { SLOT, SLOTS } from './market.ts';
 import { CANDLE_DEPTH, DEPTH, type StageView, WIDTH } from './stage.ts';
@@ -30,8 +35,10 @@ export const Candle = d.struct({
   volume: d.f32,
   /** Glow of the live candle. */
   live: d.f32,
+  /** World x of the right side of the live candle, past which nothing has happened yet. */
+  end: d.f32,
   /** Fills the stride a uniform array needs. */
-  pad: d.vec2f,
+  pad: d.f32,
 });
 
 /** The candle nearest a point of the chart, and how far inside its sides the point lies. */
@@ -59,12 +66,16 @@ export function createGround(
     half: 0,
     volume: 0,
     live: 0,
-    pad: [0, 0] as [number, number],
+    end: 0,
+    pad: 0,
   }));
 
   const heights = root
     .createTexture({ size: [columns, rows], format: 'r32float' })
     .$usage('storage', 'sampled');
+  const old = root
+    .createTexture({ size: [columns, rows], format: 'r32float' })
+    .$usage('sampled');
   const writing = heights.createView(d.textureStorage2d('r32float', 'write-only'));
   const rough = root
     .createTexture({ size: [columns / 2, rows / 2], format: 'rgba16float' })
@@ -174,6 +185,13 @@ export function createGround(
     std.textureStore(grainWriting.$, gid.xy, d.vec4f(value, slope, lace));
   });
 
+  /** Bare rock where the market has yet to go. */
+  const unwritten = (x: number, n: d.v2f) => {
+    'use gpu';
+    const past = std.smoothstep(0, 0.9, x - candles.$[0].end - 0.1);
+    return past * ((n.x - 0.35) * 0.9 + n.y * 0.5) * uniform.$.lift;
+  };
+
   const heightOf = (x: number, z: number) => {
     'use gpu';
     const at = d.vec2f(x / WIDTH + 0.5, z / DEPTH);
@@ -197,7 +215,7 @@ export function createGround(
     const risen = std.smoothstep(0, 1, lift * 1.7 - back * 0.7 + n.y * 0.25);
     land = std.mix(d.f32(0.05), land, risen);
 
-    const gap = std.mix(price - 0.42, (price - 0.42) * 0.25, crash);
+    const gap = std.mix(price - 0.42, (price - 0.42) * 0.25, crash) + unwritten(x, n.xy);
     if (z > CANDLE_DEPTH) {
       return std.mix(gap, land, std.smoothstep(CANDLE_DEPTH, CANDLE_DEPTH + 0.5, z));
     }
@@ -238,6 +256,8 @@ export function createGround(
     columns,
     rows,
     heights,
+    /** The heights of the frame before. */
+    old,
     candles,
     candleAt,
     /** The fine noise at `uv`, one tile a unit: its value, slope and foam cells. */
@@ -285,7 +305,17 @@ export function createGround(
         slot.volume = shown.volume * grown;
         slot.live = candle === last ? 1 : 0;
       });
+      const live = written[list.length - 1]!;
+      written[0]!.end = live.x + live.half;
       candles.write(written);
+    },
+    /** Keeps the last heights. Call it before `record`, outside passes. */
+    keep(encoder: TgpuCommandEncoder) {
+      root.unwrap(encoder).copyTextureToTexture(
+        { texture: root.unwrap(heights) },
+        { texture: root.unwrap(old) },
+        [columns, rows],
+      );
     },
     record(pass: TgpuComputePass) {
       raising.with(pass).dispatchWorkgroups(Math.ceil(columns / 8), Math.ceil(rows / 8));

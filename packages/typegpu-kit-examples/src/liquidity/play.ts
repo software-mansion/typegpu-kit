@@ -1,4 +1,6 @@
+import type { Noise } from './audio.ts';
 import type { Market } from './market.ts';
+import { LANDS, STAMPED } from './fish.ts';
 import type { StageView } from './stage.ts';
 import type { Pouring } from './water.ts';
 
@@ -7,6 +9,12 @@ const ALONE = 7;
 const SUPPORT = 2.3;
 /** Seconds of a round of the show. */
 const ROUND = 15;
+
+/** What is heard after a crash, as the fish lands and is stamped. */
+const AFTER = [
+  [LANDS, 'splash'],
+  [STAMPED, 'stamp'],
+] as const;
 
 const ease = (value: number, to: number, dt: number, rate: number) =>
   to + (value - to) * Math.exp(-dt * rate);
@@ -19,7 +27,12 @@ const smooth = (t: number) => {
  * What happens on the market and to the landscape: the show it plays by itself, and what whoever
  * touches it does. Both go through the same orders.
  */
-export function createPlay(stage: StageView, market: Market, dive: (x: number, z: number) => void) {
+export function createPlay(
+  stage: StageView,
+  market: Market,
+  dive: (x: number, z: number) => void,
+  play: (noise: Noise) => void,
+) {
   const { state } = stage;
   /** Seconds since someone touched it, or `Infinity` while the show runs. */
   let alone = Infinity;
@@ -41,6 +54,8 @@ export function createPlay(stage: StageView, market: Market, dive: (x: number, z
   let way: { x: number; y: number } = { x: 0.6, y: 1.2 };
   let held = false;
   let bought = 0;
+  let sales = 0;
+  let sinceSale = Infinity;
   const poured: Pouring = { x: 0, z: 1, radius: 0.34, rate: 0 };
   let pouring = false;
 
@@ -60,6 +75,7 @@ export function createPlay(stage: StageView, market: Market, dive: (x: number, z
     market.plunge();
     whale = 0;
     announce('SUPPORT BROKEN', 1, 2.4);
+    play('crash');
   };
   const recover = () => {
     crashed = false;
@@ -72,20 +88,29 @@ export function createPlay(stage: StageView, market: Market, dive: (x: number, z
       recover();
       announce('BUY THE DIP', 0, 1.6);
     }
+    play('key');
+    play('bell');
     market.trade(0.42);
     bought = 1.1;
     tilt(true);
   };
   const sell = () => {
     pressed[1] = 1;
+    play('key');
     tilt(true);
-    market.trade(-0.75);
-    if (market.sunk) crash();
+    if (crashed) return;
+    market.trade(-0.6);
+    // Each sale lowers the dam, and the third in a row is too much for it
+    sales = sinceSale < 3 ? sales + 1 : 1;
+    sinceSale = 0;
+    supportAim = Math.max(supportAim - 0.3, 0.6);
+    if (sales > 2 || market.sunk) crash();
   };
   const surfaceWhale = () => {
     whale = 1;
     sinceWhale = 0;
     announce('WHALE ALERT', 0, 2.2);
+    play('whale');
   };
 
   const at = (box: readonly [number, number, number, number], px = 0.5, py = 0.55) => ({
@@ -150,6 +175,14 @@ export function createPlay(stage: StageView, market: Market, dive: (x: number, z
   ];
 
   return {
+    /** Whether someone pours or buys, from 0 to 1. */
+    get pouring() {
+      return pouring ? 1 : Math.min(bought, 1);
+    },
+    /** Where someone pours, along the grid. */
+    get poured() {
+      return pouring ? poured : undefined;
+    },
     cursor,
     pressed,
     get banner() {
@@ -222,8 +255,15 @@ export function createPlay(stage: StageView, market: Market, dive: (x: number, z
       const seconds = lifted ? 2.3 : 1.25;
       state.lift = liftFrom + (lifted - liftFrom) * smooth(sinceLift / seconds);
       state.gone = smooth((state.lift - 0.05) * 1.6);
+      const before = sinceCrash;
       sinceCrash += dt;
+      if (crashed) {
+        for (const [when, noise] of AFTER) {
+          if (before < when && sinceCrash >= when) play(noise);
+        }
+      }
       sinceWhale += dt;
+      sinceSale += dt;
       const falling = crashed && lifted ? 1 : 0;
       state.crash = falling ? smooth((sinceCrash - 0.3) / 0.9) : ease(state.crash, 0, dt, 2.5);
       state.broken = falling ? smooth((sinceCrash - 0.42) / 0.16) : ease(state.broken, 0, dt, 5);

@@ -2,7 +2,7 @@ import { type Frame, Particle, particles, readback } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import type { Skin } from './skin.ts';
-import { landAt, type StageView, WIDTH } from './stage.ts';
+import { FLARE, landAt, type StageView, WIDTH } from './stage.ts';
 import { STEP, type Water } from './water.ts';
 
 const CAPACITY = 6000;
@@ -23,7 +23,7 @@ export function createSpray(root: TgpuRoot, stage: StageView, skin: Skin, water:
   const { columns, rows } = size;
   const flux = water.flux.createView(d.texture2d(d.f32));
   const depth = water.depth.createView(d.texture2d(d.f32), { sampleType: 'unfilterable-float' });
-  const seed = root.createUniform(d.f32);
+  const rate = root.createUniform(d.struct({ seed: d.f32, rain: d.f32 }));
   const counts = readback.counters(root, ['water', 'leaving'], { per: 'frame', hz: 12 });
 
   const drops = particles.create(root, {
@@ -39,7 +39,7 @@ export function createSpray(root: TgpuRoot, stage: StageView, skin: Skin, water:
       const speed = std.length(drop.velocity.xy);
       const along = d.vec2f(drop.velocity.xy) / std.max(speed, 0.01);
       const across = d.vec2f(-along.y, along.x);
-      const long = drop.size * (0.5 + std.min(speed * 0.16, 1.3));
+      const long = drop.size * (0.5 + std.min(speed * speed * 0.055, 3.4));
       const off = along * corner.y * long + across * corner.x * drop.size * 0.42;
       return drop.position + d.vec3f(off, 0);
     },
@@ -61,7 +61,7 @@ export function createSpray(root: TgpuRoot, stage: StageView, skin: Skin, water:
     if (gid.x >= TRIES) {
       return;
     }
-    randf.seed3(d.vec3f(d.f32(gid.x), seed.$, 3.7));
+    randf.seed3(d.vec3f(d.f32(gid.x), rate.$.seed, 3.7));
     const spin = d.vec3f(randf.sample(), randf.sample(), randf.sample()) * 2 - 1;
     const uv = d.vec2f(randf.sample(), randf.sample());
     const small = randf.sample();
@@ -82,6 +82,21 @@ export function createSpray(root: TgpuRoot, stage: StageView, skin: Skin, water:
           life: 0.7 + small * 0.8,
           color: d.vec4f(0.7, 0.93, 1, 0.75),
           size: 0.025 + small * small * 0.07,
+          seed: small,
+        }),
+      );
+      return;
+    }
+    if (small < rate.$.rain * 0.5) {
+      const cloud = landAt(uv);
+      drops.emit(
+        Particle({
+          position: d.vec3f(cloud.x, 6 + spin.y, cloud.y),
+          age: 0,
+          velocity: d.vec3f(-0.6, -7, 0),
+          life: 0.75,
+          color: d.vec4f(0.5, 0.75, 0.9, 0.4),
+          size: 0.045,
           seed: small,
         }),
       );
@@ -162,12 +177,26 @@ export function createSpray(root: TgpuRoot, stage: StageView, skin: Skin, water:
         color: [0.85, 0.97, 1, 0.75],
       });
     },
+    /** What is poured at a grid x and distance from the glass, falling in from above. */
+    fall(x: number, z: number) {
+      drops.burst({
+        count: 26,
+        position: [x * (1 + z * FLARE), 5.2, -z],
+        area: [0.1, 0.5, 0.1],
+        velocity: [0, -7, 0],
+        scatter: [0.2, 1, 0.2],
+        life: 0.5,
+        size: 0.075,
+        variance: 0.5,
+        color: [0.4, 0.85, 1, 0.4],
+      });
+    },
     step(pass: TgpuComputePass) {
       tossing.with(pass).dispatchWorkgroups(Math.ceil(TRIES / 64));
       drops.step(pass);
     },
-    finish(pass: TgpuComputePass, frame: Frame, ahead: number, time: number) {
-      seed.write(time % 97);
+    finish(pass: TgpuComputePass, frame: Frame, ahead: number, time: number, rain: number) {
+      rate.write({ seed: time % 97, rain });
       adding
         .with(pass)
         .dispatchWorkgroups(Math.ceil(columns / PATCH / 8), Math.ceil(rows / PATCH / 8));

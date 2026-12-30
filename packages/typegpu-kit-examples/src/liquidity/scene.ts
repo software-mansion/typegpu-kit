@@ -14,6 +14,7 @@ import {
 import { d, std } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
+import { createAudio } from './audio.ts';
 import { createFalls } from './falls.ts';
 import { createFish } from './fish.ts';
 import { createGround } from './ground.ts';
@@ -32,6 +33,8 @@ const HDR = 'rgba16float';
 const SAMPLES = 4;
 /** Steps of the water a frame takes at most. */
 const MOST_STEPS = 4;
+/** Depth that falls in a second of the heaviest rain. */
+const RAIN = 0.07;
 
 /** The interface keeps its colours; what shines brighter than its white rolls off. */
 const KNEE = 0.72;
@@ -66,9 +69,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const skin = createSkin(root, stage, ground, water);
   const look = createLook(stage, ground, skin);
   const land = createLand(stage, ground, skin, look);
+  const audio = createAudio();
+  root.add(audio);
   const spray = createSpray(root, stage, skin, water, ground);
   const swimmer = createSwimmer(root, stage, skin, sans);
-  const play = createPlay(stage, market, swimmer.dropAt);
+  const play = createPlay(stage, market, swimmer.dropAt, audio.play);
   const fish = createFish(root, stage, ground, sans);
   const falls = createFalls(root, stage, ground, water, skin, screen.ui);
 
@@ -163,6 +168,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       lean[1] = 0;
     },
     press(x, y) {
+      audio.open();
       play.touch();
       if (key(x, y)) return;
       const [gx, gz] = landUnder(x, y);
@@ -171,6 +177,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     drag(x, y, start) {
       play.touch();
       if (start) {
+        audio.open();
         if (key(x, y)) dragging = 'key';
         else dragging = nearSupport(y) || inside(x, y, panel.tagAt(stage.state.support)) ? 'support' : 'pour';
       }
@@ -213,27 +220,33 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       }
       stage.look(sway);
       ground.write(market, stage.state.crash);
-      water.pour(springs, keep);
+      water.pour(springs, keep, values.rain * RAIN);
+      const gauge = spray.read();
+      audio.set(values.sound);
+      audio.flow(play.pouring, Math.min(gauge.leaving / 9, 1));
       const { banner } = play;
       panel.update(dt, market, stage.state.support, {
         banner: banner.line,
         alarm: banner.alarm,
         shown: banner.left > 0 ? 1 : 0,
         pressed: play.pressed,
-        litres: spray.read().litres,
+        litres: gauge.litres,
       });
       fish.update(play);
       if (play.whaleSince > 0.7) spray.spout(play.whaleSince % 2.6 < 1 ? 1 : 0);
+      if (play.poured) spray.fall(play.poured.x, play.poured.z);
 
       const steps = sim.update(dt);
+      ground.keep(frame.encoder);
       const compute = frame.encoder.beginComputePass();
       ground.record(compute);
+      if (stage.state.lift === 1 && stage.state.crash < 0.001) water.carry(compute);
       for (let i = 0; i < steps; i++) water.step(compute);
       skin.record(compute, dt);
       falls.record(compute, dt);
       swimmer.record(compute, dt);
       for (let i = 0; i < steps; i++) spray.step(compute);
-      spray.finish(compute, frame, sim.ahead, time);
+      spray.finish(compute, frame, sim.ahead, time, values.rain);
       compute.end();
       spray.capture(frame);
 

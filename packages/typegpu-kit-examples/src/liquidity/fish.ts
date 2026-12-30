@@ -15,9 +15,9 @@ const FIN = hex('#ff5a1f');
 const PALE = hex('#ffe2a8');
 const INK_RED = hex('#f0142f');
 /** Seconds after the crash that it lands, that it flops, and that the stamp comes down. */
-const LANDS = 1.75;
+export const LANDS = 1.75;
 const FLOPS = 2.55;
-const STAMPED = 3.25;
+export const STAMPED = 3.25;
 
 const Pose = d.struct({
   /** Middle of the fish on screen, in points, its turn and how plainly it shows. */

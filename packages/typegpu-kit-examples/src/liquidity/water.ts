@@ -5,6 +5,8 @@ import { type StageView, WIDTH } from './stage.ts';
 /** Seconds of a step, and the substeps it takes. An even number leaves the state where it began. */
 export const STEP = 1 / 120;
 export const SUBSTEPS = 4;
+/** Share of its neighbours' flux a cell takes on, a substep. */
+const VISCOUS = 0.05;
 const DT = STEP / SUBSTEPS;
 const GRAVITY = 9.5;
 /** Fastest that water runs, in world units a second. */
@@ -14,6 +16,8 @@ const FILM = 0.0006;
 /** Depth past which waves run no faster, which keeps the deep pools steady. */
 const FULL = 1;
 const SPRINGS = 5;
+/** How far back from the glass candles stir the water. */
+const CANDLES = 1;
 
 /** A place where water comes out: grid x and z in world units, radius, and depth a second. */
 const Spring = d.struct({ at: d.vec2f, radius: d.f32, rate: d.f32 });
@@ -21,6 +25,8 @@ const Taps = d.struct({
   springs: d.arrayOf(Spring, SPRINGS),
   /** Share of the water that stays, each substep. */
   keep: d.f32,
+  /** Depth a second that falls everywhere. */
+  rain: d.f32,
 });
 
 /** Water that comes in at grid x and distance z from the glass. */
@@ -46,7 +52,7 @@ export function createWater(root: TgpuRoot, stage: StageView, ground: Ground) {
   const { columns, rows } = ground;
   const cell = WIDTH / columns;
   const { uniform } = stage;
-  const taps = root.createUniform(Taps, { springs: springsOf([]), keep: 1 });
+  const taps = root.createUniform(Taps, { springs: springsOf([]), keep: 1, rain: 0 });
 
   const size: [number, number] = [columns, rows];
   const depthTexture = () =>
@@ -68,6 +74,13 @@ export function createWater(root: TgpuRoot, stage: StageView, ground: Ground) {
     settled: { storageTexture: d.textureStorage2d('r32float', 'write-only') },
   });
 
+  const carryLayout = tgpu.bindGroupLayout({
+    ground: { texture: d.texture2d(d.f32), sampleType: 'unfilterable-float' },
+    old: { texture: d.texture2d(d.f32), sampleType: 'unfilterable-float' },
+    before: { texture: d.texture2d(d.f32), sampleType: 'unfilterable-float' },
+    carried: { storageTexture: d.textureStorage2d('r32float', 'write-only') },
+  });
+
   /** Flux to one side after a substep, from the fall of the surface towards it. */
   const pipe = (flux: number, fall: number, deep: number) => {
     'use gpu';
@@ -83,6 +96,12 @@ export function createWater(root: TgpuRoot, stage: StageView, ground: Ground) {
     'use gpu';
     const deep = std.textureLoad(pushLayout.$.depth, at, 0).x;
     return d.vec2f(std.textureLoad(pushLayout.$.ground, at, 0).x, deep);
+  };
+
+  const fluxAt = (at: d.v2i) => {
+    'use gpu';
+    const inside = std.clamp(at, d.vec2i(), d.vec2i(columns - 1, rows - 1));
+    return std.textureLoad(pushLayout.$.flux, inside, 0);
   };
 
   /** What flows out of a cell to its left, right, front and back. */
@@ -101,7 +120,13 @@ export function createWater(root: TgpuRoot, stage: StageView, ground: Ground) {
       return;
     }
     const level = here.x + here.y;
-    const flux = std.textureLoad(pushLayout.$.flux, at, 0);
+    // Currents rub along each other, which calms waves too short for the grid
+    const beside =
+      fluxAt(at - d.vec2i(1, 0)) +
+      fluxAt(at + d.vec2i(1, 0)) +
+      fluxAt(at - d.vec2i(0, 1)) +
+      fluxAt(at + d.vec2i(0, 1));
+    const flux = std.mix(fluxAt(at), beside / 4, VISCOUS);
     let out = d.vec4f();
     if (at.x > 0) {
       const side = surfaceAt(at - d.vec2i(1, 0));
@@ -163,9 +188,60 @@ export function createWater(root: TgpuRoot, stage: StageView, ground: Ground) {
       poured += spring.rate * std.max(1 - std.dot(off, off), 0);
     }
     const before = std.textureLoad(settleLayout.$.before, at, 0).x;
-    const deep = std.max(before + (gain * DT) / cell + poured * DT, 0) * taps.$.keep;
+    const deep = std.max(before + (gain * DT) / cell + (poured + taps.$.rain) * DT, 0) * taps.$.keep;
     std.textureStore(settleLayout.$.settled, gid.xy, d.vec4f(deep, 0, 0, 1));
   });
+
+  const wasAt = (at: d.v2i) => {
+    'use gpu';
+    return d.vec2f(
+      std.textureLoad(carryLayout.$.old, at, 0).x,
+      std.textureLoad(carryLayout.$.before, at, 0).x,
+    );
+  };
+
+  /**
+   * As the candles slide past, the water keeps its level: a cell that sinks takes in what the one
+   * that rises beside it gives up.
+   */
+  const carry = tgpu.computeFn({
+    workgroupSize: [16, 8],
+    in: { gid: d.builtin.globalInvocationId },
+  })(({ gid }) => {
+    'use gpu';
+    const at = d.vec2i(gid.xy);
+    const next = std.textureLoad(carryLayout.$.ground, at, 0).x;
+    const was = wasAt(at);
+    let deep = d.f32(was.y);
+    if (deep > FILM) {
+      deep = std.max(was.x + was.y - next, 0);
+    } else if (next < was.x - 0.01) {
+      const left = wasAt(std.max(at - d.vec2i(1, 0), d.vec2i()));
+      const right = wasAt(std.min(at + d.vec2i(1, 0), d.vec2i(columns - 1, rows - 1)));
+      const level = std.max(
+        std.select(d.f32(-9), left.x + left.y, left.y > FILM),
+        std.select(d.f32(-9), right.x + right.y, right.y > FILM),
+      );
+      deep = std.max(std.min(level, was.x) - next, deep);
+    }
+    std.textureStore(carryLayout.$.carried, gid.xy, d.vec4f(deep, 0, 0, 1));
+  });
+  const carrying = root.createComputePipeline({ compute: carry });
+  const carried = [
+    root.createBindGroup(carryLayout, {
+      ground: ground.heights,
+      old: ground.old,
+      before: depths[0],
+      carried: depths[1],
+    }),
+    // The way back, over ground that no longer moves
+    root.createBindGroup(carryLayout, {
+      ground: ground.heights,
+      old: ground.heights,
+      before: depths[1],
+      carried: depths[0],
+    }),
+  ] as const;
 
   const pushing = root.createComputePipeline({ compute: push });
   const settling = root.createComputePipeline({ compute: settle });
@@ -192,11 +268,19 @@ export function createWater(root: TgpuRoot, stage: StageView, ground: Ground) {
     flux: fluxes[0],
     cell,
     /** Opens the springs, by grid x and distance from the glass, until the next call. */
-    pour(springs: readonly Pouring[], keep = 1) {
+    pour(springs: readonly Pouring[], keep = 1, rain = 0) {
       taps.write({
         springs: springsOf(springs),
         keep: keep ** (1 / SUBSTEPS),
+        rain,
       });
+    },
+    /** Keeps the water by the glass level while the candles in it move. */
+    carry(pass: TgpuComputePass) {
+      const down = Math.ceil(CANDLES / cell / 8);
+      for (const group of carried) {
+        carrying.with(pass).with(group).dispatchWorkgroups(Math.ceil(columns / 16), down);
+      }
     },
     step(pass: TgpuComputePass) {
       const across = Math.ceil(columns / 16);

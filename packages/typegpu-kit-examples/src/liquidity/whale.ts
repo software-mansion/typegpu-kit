@@ -46,14 +46,13 @@ export const whaleTop = (at: d.v2f, whale: d.v2f) => {
   if (std.abs(p.y) < 0.07 * std.sqrt(fin)) {
     top = std.max(top, middle + 0.5 + lean * 0.75);
   }
-  // Its flukes stand out of the water
-  const spread = std.abs(p.y);
-  const reach = std.saturate(1 - spread / 1.15);
-  const sweep = 0.95 + spread * 0.13;
-  const blade = 0.085 * std.sqrt(reach) + 0.02;
-  if (std.abs(p.x - sweep) < blade && spread < 1.15) {
-    const notch = std.smoothstep(0, 0.22, spread) * 0.25;
-    top = std.max(top, middle + 0.55 + notch + spread * 0.55);
+  // Its flukes lie flat on the water, their tips swept back and up
+  const spread = std.abs(p.y) / 1.15;
+  const lead = 0.86 + spread * spread * 0.2;
+  const trail = 1.03 + spread * 0.1 + 0.05 * std.sin(std.min(spread * 5, 3.14));
+  if (spread < 1 && p.x > lead && p.x < trail) {
+    const thick = std.saturate(std.min(p.x - lead, trail - p.x) * 14);
+    top = std.max(top, middle - 0.06 + 0.14 * std.sqrt(thick) + spread * spread * 0.22);
   }
   return top;
 };

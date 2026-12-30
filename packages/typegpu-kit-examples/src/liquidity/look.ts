@@ -29,7 +29,7 @@ export const skyAlong = (way: d.v3f) => {
   const up = std.saturate(way.y);
   let sky = std.mix(SKY_LOW * 0.75, SKY_HIGH, std.sqrt(up));
   const toMoon = std.saturate(std.dot(way, MOON));
-  sky += DUSK * (toMoon ** 5 * 0.3 + std.smoothstep(0.975, 0.99, toMoon) * 1.6);
+  sky += DUSK * (toMoon ** 5 * 0.26 + std.smoothstep(0.975, 0.99, toMoon) * 0.9);
   return sky;
 };
 
@@ -129,7 +129,7 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
     const sky = SKYLIGHT * (0.45 + 0.55 * n.y) * open;
     let colour = base * (MOONLIGHT * facing * lights.x + sky) + glow * (0.35 + 0.65 * open) * base * 6;
     colour += glow * 0.12 + SKYLIGHT * rim * 0.12 * open;
-    colour += MOONLIGHT * gleam * lights.x * (shine + wet * 0.16) * facing;
+    colour += MOONLIGHT * gleam * lights.x * (shine + wet * 0.08) * facing;
     return std.min(colour, d.vec3f(most));
   };
 
@@ -170,7 +170,7 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
       const drift = d.vec2f(uniform.$.time * 0.05, uniform.$.time * -0.035);
       const one = ground.grainLevel(d.vec2f(at.x, at.z) * 0.32 + drift, 1).w;
       const two = ground.grainLevel(d.vec2f(at.z, at.x) * 0.27 - drift, 1).w;
-      const threads = std.smoothstep(0.075, 0, one + two * 0.6) * std.exp(-field.y * 1.3);
+      const threads = std.smoothstep(0.075, 0, one + two * 0.6) * std.exp(-field.y * 1.3) * std.smoothstep(0.02, 0.3, field.y);
       colour = rock(at, uv, d.f32(1), toEye) * (1 + threads * 5 * lights.x);
       colour += d.vec3f(0.1, 0.5, 0.5) * threads * (0.12 + 0.5 * lights.x);
     }
@@ -236,7 +236,10 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
     const lights = skin.lightAt(uv);
     const half = std.normalize(MOON + toEye);
     const glint = std.saturate(std.dot(n, half));
-    colour += MOONLIGHT * (glint ** 700 * 16 + glint ** 90 * 0.35) * lights.x * (0.12 + 0.88 * calm);
+    // Moonlight breaks up on the ripples, and hardly shows on a film over rock
+    const broken = std.smoothstep(-0.1, 0.25, ripple.x);
+    const shining = std.min(glint ** 700 * 12 * broken + glint ** 90 * 0.14, 1.1);
+    colour += MOONLIGHT * shining * lights.x * (0.03 + 0.97 * calm);
 
     // Foam breaks into lace as it thins
     const lace = std.mix(one.w, two.w, blend);
