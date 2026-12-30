@@ -50,7 +50,8 @@ export const dotsAt = tgpu.fn(
     const edge = (radius * grown - distance) / std.max(pixel, 1e-6);
     covered = std.max(covered, std.saturate(edge + 0.5) * std.saturate(grown * 8));
   }
-  // Where a dot is thinner than a pixel, only its tone is left
+  // Where a dot is thinner than a pixel, only the nearer ink is left
   const thin = (radius * cell) / most;
-  return std.mix(shown, covered, std.smoothstep(0.35, 0.8, thin)) * std.saturate(tone * 60);
+  const flat = std.smoothstep(0.3, 0.7, shown);
+  return std.mix(flat, covered, std.smoothstep(0.35, 0.8, thin)) * std.saturate(tone * 60);
 });

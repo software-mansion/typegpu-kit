@@ -88,7 +88,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const pointing: Pointing = {
     press(x, y) {
-      needle.start();
+      needle.start(deck.played);
       shots.touch();
       const at = under(x, y);
       if (shots.country < 0.3 && at && at.r > LABEL + 0.05 && at.r < OUTER) deck.seek(at.r);
@@ -102,7 +102,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const at = under(x, y);
       const angle = at && at.r < HOLD.reach && at.r > 0.05 ? at.angle : undefined;
       if (start) {
-        needle.start();
+        needle.start(deck.played);
         deck.grab();
       } else if (last) {
         let turns = (x - last.x) * -SWIPE;
