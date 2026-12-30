@@ -1,0 +1,170 @@
+import { perlin2d } from '@typegpu/noise';
+import { d, std, type TgpuUniform } from 'typegpu';
+
+/** Faces on the table, the chosen one and those waiting beside it. */
+export const FACES = 3;
+
+/**
+ * One face. Its own coordinates run right and towards the chin, with the island's rim at 1.
+ */
+export const Face = d.struct({
+  /** Where it stands on the table, x and z in world units. */
+  place: d.vec2f,
+  /** World units to one of its own. */
+  size: d.f32,
+  /** From -1, sad, to 1, happy. */
+  mood: d.f32,
+  /** Where its eyes look, in its own units. */
+  look: d.vec2f,
+  /** How far its eyes are shut, from 0 to 1. */
+  shut: d.f32,
+  /** How far its brows are drawn down, or lifted below 0. */
+  frown: d.f32,
+});
+
+/** Every face, for shaders. */
+export type Faces = TgpuUniform<d.WgslArray<typeof Face>>;
+
+/** The lowest ground on an island, at its chin, and how far the forehead stands above it. */
+const CHIN = 0.3;
+const SLOPE = 0.2;
+const DOME = 0.05;
+const RIM = { from: 0.9, drop: 0.045 };
+
+const EYE = { x: 0.33, z: -0.25, rx: 0.125, rz: 0.17, depth: 0.15 };
+const BROW = { x: 0.35, z: -0.6, half: 0.2, width: 0.06, height: 0.075 };
+const MOUTH = { depth: 0.17, bank: 0.05, steps: 9 };
+/** Channels from the eyes to the mouth, and from the mouth's corners off the chin. */
+const TRACK = { width: 0.05, depth: 0.03 };
+const OUTLET = { width: 0.055, depth: 0.13 };
+
+/** What the ground is at a point: its height, and how much it belongs to each feature. */
+export const Relief = d.struct({
+  height: d.f32,
+  eye: d.f32,
+  mouth: d.f32,
+  brow: d.f32,
+  track: d.f32,
+  /** Distance outside the mouth's edge, negative within. */
+  lip: d.f32,
+});
+
+/** The share of happiness in a mood, from 0 to 1. */
+const joyOf = (mood: number) => {
+  'use gpu';
+  return std.smoothstep(-1, 1, mood);
+};
+
+/** A point along the mouth, from -1 at its left corner to 1, with half its thickness in z. */
+export const mouthAt = (t: number, mood: number) => {
+  'use gpu';
+  const joy = joyOf(mood);
+  const reach = std.mix(0.5, 0.62, std.abs(mood));
+  const bend = t * t;
+  const sad = 0.3 + 0.27 * bend;
+  const glad = 0.54 - 0.4 * bend;
+  const thick = std.mix(0.06, 0.155, joy * joy) * std.sqrt(std.max(1 - bend * 0.96, 0));
+  return d.vec3f(t * reach, std.mix(sad, glad, joy), thick);
+};
+
+/** A point along the right brow, from -1 beside the nose to 1. */
+export const browAt = (t: number, mood: number, frown: number) => {
+  'use gpu';
+  const joy = joyOf(mood);
+  const tilt = std.mix(0.13, 0.0, joy) - frown * 0.07;
+  const arch = std.mix(0.02, 0.06, joy);
+  return d.vec2f(
+    BROW.x + BROW.half * t,
+    BROW.z + tilt * t + arch * t * t + frown * 0.05 - joy * 0.03,
+  );
+};
+
+/** Distance from `p` to the segment `a` to `b`, and how far along it the nearest point is. */
+const alongSegment = (p: d.v2f, a: d.v2f, b: d.v2f) => {
+  'use gpu';
+  const way = b - a;
+  const t = std.saturate(std.dot(p - a, way) / std.dot(way, way));
+  return d.vec2f(std.distance(p, a + way * t), t);
+};
+
+/** Where an eye sits, for the left at `side` -1 and the right at 1. */
+export const eyeAt = (side: number, look: d.v2f) => {
+  'use gpu';
+  return d.vec2f(EYE.x * side, EYE.z) + look * 0.05;
+};
+
+/** The ground of an island at `p`, in its own units, without the noise and what water carved. */
+export const reliefAt = (p: d.v2f, own: d.InferGPU<typeof Face>) => {
+  'use gpu';
+  const mood = own.mood;
+  const joy = joyOf(mood);
+  const sorrow = 1 - std.smoothstep(0.1, 0.45, joy);
+  const radius = std.length(p);
+  const side = p.x < 0 ? d.f32(-1) : d.f32(1);
+  const q = d.vec2f(std.abs(p.x), p.y);
+
+  // Eyes: craters that close to a slit, which lifts what fills them
+  const eye = eyeAt(side, own.look);
+  const open = std.mix(1, 0.16, own.shut);
+  const away = (p - eye) / d.vec2f(EYE.rx * std.mix(1, 1.15, own.shut), EYE.rz * open);
+  const inEye = std.length(away);
+  const crater = 1 - std.smoothstep(0.62, 1.08, inEye);
+  const ring = std.exp(-(((inEye - 1.2) * 5 * open) ** 2)) * 0.012;
+
+  // The mouth: the nearest of a few points along it, each with its own thickness
+  let lip = d.f32(9);
+  let last = mouthAt(0, mood);
+  for (let i = d.u32(1); i <= MOUTH.steps; i++) {
+    const next = mouthAt(d.f32(i) / MOUTH.steps, mood);
+    const near = alongSegment(q, last.xy, next.xy);
+    lip = std.min(lip, near.x - std.mix(last.z, next.z, near.y));
+    last = d.vec3f(next);
+  }
+  const mouth = 1 - std.smoothstep(-MOUTH.bank * 1.5, 0.012, lip);
+  // The bank the lake leans on, all around a smile
+  const bank = std.exp(-(((lip - 0.05) / 0.045) ** 2)) * 0.03 * joy;
+
+  // Tears run from below each eye to the mouth's corner, and off the chin where it turns down
+  const corner = mouthAt(1, mood);
+  const under = d.vec2f(EYE.x + 0.05, EYE.z + EYE.rz * 0.8);
+  const cheek = d.vec2f(EYE.x + 0.2, 0.1);
+  const run = std.min(
+    alongSegment(q, under, cheek).x,
+    alongSegment(q, cheek, corner.xy - d.vec2f(0.02, 0.02)).x,
+  );
+  const track = (1 - std.smoothstep(0, TRACK.width, run)) * std.smoothstep(0.75, 0.3, joy);
+  const chin = alongSegment(q, corner.xy, d.vec2f(corner.x * 0.98, 1.02));
+  const outlet = (1 - std.smoothstep(OUTLET.width * 0.35, OUTLET.width, chin.x)) * sorrow;
+
+  // Brows: ridges that tilt and lift with the mood
+  let ridge = d.f32(9);
+  let from = browAt(-1, mood, own.frown);
+  for (let i = d.u32(1); i <= 4; i++) {
+    const to = browAt(d.f32(i) * 0.5 - 1, mood, own.frown);
+    ridge = std.min(ridge, alongSegment(q, from, to).x);
+    from = d.vec2f(to);
+  }
+  const brow = std.exp(-((ridge / BROW.width) ** 2));
+
+  const rolled = std.smoothstep(RIM.from, 1, radius);
+  const base =
+    CHIN + SLOPE * (1 - p.y) + DOME * (1 - radius * radius) - RIM.drop * rolled * rolled;
+  const cut = std.max(
+    mouth * std.mix(0.085, MOUTH.depth, joy),
+    outlet * std.mix(OUTLET.depth, 0.1, chin.y),
+  );
+  const height =
+    base +
+    ring +
+    bank * (1 - rolled) +
+    brow * BROW.height -
+    std.max(crater * EYE.depth * std.mix(1, 0.12, own.shut), track * TRACK.depth) -
+    cut;
+  return Relief({ height, eye: crater, mouth, brow, track: std.max(track, outlet), lip });
+};
+
+/** Fine unevenness that makes water choose its way. */
+export const roughAt = (p: d.v2f) => {
+  'use gpu';
+  return perlin2d.sample(p * 7 + 20) * 0.006 + perlin2d.sample(p * 23 + 40) * 0.0016;
+};

@@ -1,0 +1,10 @@
+{
+  "title": "Mood lake",
+  "category": "simulations",
+  "rarity": "rare",
+  "description": "A mood picker whose faces are islands.",
+  "line": "A smile holds a lake. A frown cannot.",
+  "order": 135,
+  "hint": "drag the slider",
+  "poster": { "seconds": 4 }
+}
