@@ -78,7 +78,7 @@ export function createPlanet(bits: Bits, pool: meshPool.MeshPool) {
   return {
     draw(pose: Pose) {
       world.put(pose, [0, 0, 0]);
-      const still: Pose = { ...pose, at: [0, TABLE, 0], turned: [0, 0, 0, 1], scale: 1 };
+      const still: Pose = { ...pose, inside: 1, at: [0, TABLE, 0], turned: [0, 0, 0, 1], scale: 1 };
       sky.put(still, [0, 0, 0]);
       for (const star of stars) star.part.put(still, star.at);
     },

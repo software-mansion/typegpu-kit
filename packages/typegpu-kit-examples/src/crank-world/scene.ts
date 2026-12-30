@@ -27,6 +27,8 @@ const HDR = 'rgba16float';
 const SAMPLES = 4;
 /** The picture height that `spacing` is in pixels of, so a poster and a phone show equal dots. */
 const DRAWN = 800;
+/** The fewest pixels between dots that still read as dots. */
+const LEAST = 2.4;
 /** Paper and ink as light before the tone curve. */
 const PAPER = [1.16, 1.0, 0.76] as const;
 const INK = [0.012, 0.009, 0.014] as const;
@@ -155,11 +157,12 @@ export async function createScene(root: Scope, surface: Surface) {
       const aspect = surface.width / surface.height;
       if (aspect !== fitted) {
         // A narrow picture steps back until the parade fits its width
-        view.goal.distance = 12.2 * Math.max(1, 1.28 / aspect);
+        view.goal.distance = 12.2 * Math.max(1, 1.1 / aspect);
         fitted = aspect;
         view.jump();
       }
-      const spacing = values.dots * (Math.sqrt(surface.width * surface.height) / (DRAWN * 1.265));
+      const drawn = Math.min(surface.height, surface.width / 1.1) / DRAWN;
+      const spacing = Math.max(values.dots * drawn, LEAST);
       if (spacing !== spaced) {
         looks.patch({ spacing });
         spaced = spacing;

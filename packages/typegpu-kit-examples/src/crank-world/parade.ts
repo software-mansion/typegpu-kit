@@ -101,6 +101,8 @@ export function createParade(bits: Bits, pool: meshPool.MeshPool) {
     figure: createFigure(bits, shapes, settler.who),
     progress: 0,
     waited: 0,
+    /** Where it stood when the screen called it back, and how far out that was. */
+    left: { at: [0, 0, 0] as Vec3, progress: 1 },
   }));
 
   const whale = { figure: createFigure(bits, shapes, 'whale'), progress: 0.36, above: true };
@@ -175,11 +177,12 @@ export function createParade(bits: Bits, pool: meshPool.MeshPool) {
       ];
       const roll = angle * GEARS.roll;
       const spun = turn(0, roll);
+      const within = risen < 0.22 ? 2 : 1;
       planet.draw({
         at: middle,
         turned: spun,
         scale: radius,
-        inside: true,
+        inside: within,
         pull: 0,
         stride: 0,
         up: 0,
@@ -200,23 +203,27 @@ export function createParade(bits: Bits, pool: meshPool.MeshPool) {
           middle[2] + up[2] * high,
         ];
         const lane = settler.lane;
+        let flying = false;
         const goes = settler.dares !== undefined && out > settler.dares && !unwinding;
         if (goes) {
           settler.progress = Math.min(settler.progress + dt / 1.7, 1);
           settler.waited = 0;
         } else if (out < 0.5 || unwinding) {
           settler.waited += dt;
-          if (settler.waited > (settler.late ?? 0)) {
-            settler.progress = Math.max(settler.progress - dt / 0.75, 0);
+          // It runs backwards with the crank first, then flies
+          if (settler.waited > (settler.late ?? (settler.along + 0.5) * 0.35)) {
+            settler.progress = Math.max(settler.progress - dt / 0.62, 0);
+            flying = true;
           }
         }
         const p = settler.progress;
+        const { left } = settler;
         if (p <= 0 || lane === undefined || settler.at === undefined) {
           figure.draw({
             at: homely,
             turned: times(stand, turn(1, along * 3)),
             scale: home * radius,
-            inside: true,
+            inside: within,
             pull: 0,
             stride,
             up: 0,
@@ -247,6 +254,13 @@ export function createParade(bits: Bits, pool: meshPool.MeshPool) {
           at = leap(from, [x, TABLE, z], smooth(0.5, 0.74, p), 0.3);
         }
 
+        if (flying) {
+          const t = clamp(p / left.progress);
+          at = leap(homely, left.at, smooth(0, 1, t), 1.1 * left.progress);
+        } else {
+          settler.left = { at, progress: p };
+        }
+
         // Faces the way it marches: along the lane, or straight out while it leaves
         const [ax, az] = beside(course + 0.04, 0.6);
         const [bx, bz] = beside(course - 0.04, 0.6);
@@ -259,8 +273,8 @@ export function createParade(bits: Bits, pool: meshPool.MeshPool) {
           at,
           turned: between(stand, facing, smooth(0, 0.35, p)),
           scale: mix(home * radius, size, smooth(0, 0.55, p)),
-          inside: p < 0.12,
-          pull: unwinding ? Math.sin(Math.PI * clamp(p)) * 0.55 : 0,
+          inside: p < 0.12 ? within : 0,
+          pull: flying ? Math.sin(Math.PI * clamp(p / left.progress)) * 0.5 : 0,
           stride: stride * (0.75 / size + 0.25) + round,
           up: smooth(0.1, 0.4, p),
         };
@@ -298,7 +312,7 @@ export function createParade(bits: Bits, pool: meshPool.MeshPool) {
         at,
         turned: between(diving, swimming, smooth(0.75, 1, w)),
         scale: mix(0.16, 1.22, smooth(0, 0.7, w)) * (w > 0 ? 1 : 0),
-        inside: w < 0.14,
+        inside: w < 0.14 ? within : 0,
         pull: unwinding ? Math.sin(Math.PI * w) * 0.5 : 0,
         stride: stride * 0.45,
         up: 1,
@@ -321,7 +335,7 @@ export function createParade(bits: Bits, pool: meshPool.MeshPool) {
         at: cloudAt,
         turned: upright,
         scale: cloudSize,
-        inside: c < 0.2,
+        inside: c < 0.2 ? within : 0,
         pull: unwinding ? Math.sin(Math.PI * c) * 0.5 : 0,
         stride: 0,
         up: 0,
@@ -337,7 +351,7 @@ export function createParade(bits: Bits, pool: meshPool.MeshPool) {
             at: [x, mix(cloudAt[1] - 0.2, floor, fall), z],
             turned: [0, 0, 0, 1],
             scale: 1,
-            inside: false,
+            inside: 0,
             pull: 0,
             stride: 0,
             up: 0,
@@ -348,7 +362,7 @@ export function createParade(bits: Bits, pool: meshPool.MeshPool) {
         );
       });
 
-      const still = { turned: [0, 0, 0, 1] as Quat, inside: false, stride: 0, up: 0, pull: 0 };
+      const still = { turned: [0, 0, 0, 1] as Quat, inside: 0, stride: 0, up: 0, pull: 0 };
       for (const ripple of ripples) {
         ripple.age += dt * (unwinding ? 2 : 1);
         const shown = ripple.age < 1.1;

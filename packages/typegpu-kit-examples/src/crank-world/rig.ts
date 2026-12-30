@@ -52,8 +52,8 @@ export interface Pose {
   readonly at: Vec3;
   readonly turned: Readonly<Quat>;
   readonly scale: number;
-  /** Whether it is still behind the glass. */
-  readonly inside: boolean;
+  /** Where it shows, as the kind's `inside` says. */
+  readonly inside: number;
   /** How strongly the screen draws it in. */
   readonly pull: number;
   /** Turns through a walk's two steps as this grows by 1. */
@@ -101,7 +101,7 @@ export function addPart(bits: Bits, model: meshPool.Model, options: PartLook): P
       rotation.set(id, q[0], q[1], q[2], q[3]);
       scale.set(id, size[0] * gx * s, size[1] * gy * s, size[2] * gz * s);
       pull.set(id, DRAIN[0], DRAIN[1], DRAIN[2], pose.pull);
-      inside.set(id, pose.inside ? 1 : 0);
+      inside.set(id, pose.inside);
     },
   };
 }

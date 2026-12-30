@@ -51,7 +51,10 @@ export const Bit = instances.define('Bit', {
     wrap: d.f32,
     /** Paper at 1, ink at 0, or the mesh's own paint below 0. */
     tone: d.f32,
-    /** 1 while it is in the screen and sees the outside's shadows for nothing. */
+    /**
+     * 0 outside. 1 in the screen: it shows only there while under the glass, and takes no shadow
+     * from outside. 2 while all of it must stay in the screen, even what stands over the glass.
+     */
     inside: d.f32,
     /** A point that draws the part's near end towards it, and by how much. */
     pull: d.vec4f,
@@ -93,7 +96,7 @@ export const Bit = instances.define('Bit', {
     const flat = std.cross(dx, dy);
 
     if (part.inside > 0.5) {
-      if (isUnder(point.position)) {
+      if (isUnder(point.position) || part.inside > 1.5) {
         if (!throughScreen(point.position)) std.discard();
       }
     }
@@ -108,7 +111,7 @@ export const Bit = instances.define('Bit', {
     }
 
     const facing = std.dot(point.normal, shading.towardsSun());
-    const open = std.max(shading.sunShare(point), part.inside);
+    const open = std.max(shading.sunShare(point), std.min(part.inside, 1));
     const lit = std.saturate(facing * 0.62 + 0.38) * (0.3 + 0.7 * open);
     const paper = std.saturate(paint / edge + 0.5);
     const shades = std.select(look.$.depth, d.f32(0), part.wrap > 2.5);
