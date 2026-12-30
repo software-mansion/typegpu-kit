@@ -4,6 +4,7 @@ description: Darker sky light in creases and contacts, read from a depth prepass
 modules: [kit/ao]
 ---
 
+import Hidden from '../../../components/album/Hidden.astro';
 import Bridge from '../../../components/site/Bridge.astro';
 import AoHorizons from '../../../components/viz/AoHorizons.astro';
 import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
@@ -19,7 +20,9 @@ import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 
 `ao.create` reads a depth prepass, often at half resolution. A trace pass walks the depth around each pixel to find its horizons (GTAO), and a denoise pass blurs over neighbours on the same surface and blends with the previous frame's occlusion.
 
-<AoHorizons />
+<Hidden card="dial-tramp">
+  <AoHorizons />
+</Hidden>
 
 <Bridge hint="Three.js · Babylon.js · Unity">
   Three.js offers the TSL `ao` node, Babylon.js has `SSAO2RenderingPipeline` and Unity URP has an

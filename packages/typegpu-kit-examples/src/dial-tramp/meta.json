@@ -2,11 +2,11 @@
   "title": "Dial tramp",
   "category": "simulations",
   "rarity": "legendary",
-  "description": "A toy phone whose keys are trampolines.",
-  "line": "A phone keypad of trampolines, dialled by a bouncing ball.",
+  "description": "A toy phone whose keys are thirteen trampolines, each a sheet of 4,096 nodes solved 1,920 times a second on the GPU and held in its ring by coil springs. Tap a key and a ball drops into it, plays the key's real dialling tones and types the digit as it lands. Hold a key longer to fling the ball from key to key, or pull it back like a sling to aim it. Star turns gravity down and hash adds two more balls. Wrong numbers get answered by whoever picks up, but Mum is on 555-0199.",
+  "line": "A phone with trampolines for keys. Each landing dials a digit.",
   "order": 130,
-  "hint": "press a key and let go",
+  "hint": "tap a key to dial · hold and let go to fling the ball · pull back to aim · call 555-0199",
   "poster": {
-    "seconds": 3
+    "seconds": 8.8
   }
 }
