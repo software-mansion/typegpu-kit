@@ -2,7 +2,7 @@
   "title": "Badge life",
   "category": "simulations",
   "rarity": "epic",
-  "description": "A home screen whose 4 812 unread notifications have had enough. The badge bursts, and every dot becomes one of five species that chase and shun each other by a matrix that is not symmetric, stepped on the GPU in a neighbour grid. Cells, worms and hunters come from those rules alone. Each badge counts the dots in its app's land. Mark them all as read and one is left, and it divides.",
+  "description": "A home screen whose 4 812 unread notifications have had enough. The badge bursts, and every dot becomes one of five species that chase and shun each other by a matrix that is not symmetric, stepped on the GPU in a neighbour grid. Cells, worms and hunters come from those rules alone. Each badge counts the dots in its app's land. Mark them all as read and one is left, and it divides. Method: after Particle Life, as in lisyarus's WebGPU article (https://lisyarus.github.io/blog/posts/particle-life-simulation-in-browser-using-webgpu.html).",
   "line": "4 812 notifications burst out of their badge and come alive.",
   "order": 151,
   "hint": "drag to feed the dots, tap Post to call them all home",
