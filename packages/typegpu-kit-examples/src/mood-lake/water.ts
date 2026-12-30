@@ -411,10 +411,10 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
       let heights = d.f32(0);
       for (let k = -3; k <= 3; k++) {
         const at = std.normalize(way + along * (d.f32(k) * 0.02)) * WITHIN;
-        const skin = skinAt(at, tile);
-        const share = std.max(std.dot(driftAt(at, tile).xy, way), 0) * skin.y;
+        const here = skinAt(at, tile);
+        const share = std.max(std.dot(driftAt(at, tile).xy, way), 0) * here.y;
         sum += share;
-        heights += share * (skin.x + skin.y);
+        heights += share * (here.x + here.y);
       }
       return d.vec2f(sum / 7, heights / std.max(sum, 1e-6));
     },
