@@ -7,6 +7,7 @@ modules: [kit/text, kit/fontBaker]
 import Hidden from '../../../components/album/Hidden.astro';
 import Module from '../../../components/site/Module.astro';
 import Rules from '../../../components/site/Rules.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import Text from '../../../components/viz/Text.astro';
 import { TabItem, Tabs } from '@astrojs/starlight/components';
 
@@ -302,6 +303,17 @@ Text blends `'over'` the scene, or `'add'` for glow or any `GPUBlendState`, and 
 | `labels`      | A storage buffer of each label's `text.Label`, 32 bytes.                                     |
 
 Text sets can share a font; destroy them before it.
+
+Your kernels and shaders can read `font.atlas` and `font.glyphs` too, so text can come from a picture as well as from a string.
+
+<Hidden card="sheet-monster">
+  <ExampleFigure
+    example="sheet-monster"
+    controls={['match', 'source']}
+    says="A cat made of digits walks under a budget. A kernel measures every glyph of the font's atlas in twelve regions once, then picks for each slot the glyph whose regions are nearest to the picture's, and one draw takes the glyphs' quads from the font."
+    caption="Match by brightness and the edges fall apart. By shape, a slot takes the glyph whose ink lies where the cat's does."
+  />
+</Hidden>
 
 ## Limits
 
