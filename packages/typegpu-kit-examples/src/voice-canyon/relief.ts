@@ -50,6 +50,15 @@ export const bedding = (p: d.v3f) => {
   return p.y + p.x * 0.035 - p.z * 0.05;
 };
 
+/** Ledges: the rock climbs in steps, sheer below each hard bed and sloping above it. */
+const ledged = (height: number, p: d.v2f, amount: number) => {
+  'use gpu';
+  const tilt = bedding(d.vec3f(p.x, 0, p.y));
+  const bed = (height + tilt) / STEP;
+  const climb = std.smoothstep(0.3, 0.72, std.fract(bed));
+  return std.mix(height, (std.floor(bed) + climb) * STEP - tilt, amount);
+};
+
 const Rising = d.struct({
   /** How far each bar has risen: 0 flat, 1 risen, with a spring's overshoot between. */
   bars: d.arrayOf(d.vec4f, Math.ceil((BARS + 2) / 4)),
@@ -69,15 +78,6 @@ export function createRelief(root: TgpuRoot) {
   const loudOf = (bar: number) => {
     'use gpu';
     return loud.$[d.u32(std.clamp(bar, 0, BARS - 1))];
-  };
-
-  /** Ledges: the rock climbs in steps, sheer below each hard bed and sloping above it. */
-  const ledged = (height: number, p: d.v2f, amount: number) => {
-    'use gpu';
-    const tilt = bedding(d.vec3f(p.x, 0, p.y));
-    const bed = (height + tilt) / STEP;
-    const climb = std.smoothstep(0.3, 0.72, std.fract(bed));
-    return std.mix(height, (std.floor(bed) + climb) * STEP - tilt, amount);
   };
 
   const carve = cellKernel(function carveCanyon({ gid }) {

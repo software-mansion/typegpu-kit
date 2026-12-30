@@ -127,7 +127,7 @@ export function createAudio() {
       tone.connect(level);
       tone.start(now);
       tone.stop(now + 0.55);
-      tone.onended = () => level.disconnect();
+      tone.addEventListener('ended', () => level.disconnect());
     };
   };
 

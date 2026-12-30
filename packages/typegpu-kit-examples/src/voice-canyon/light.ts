@@ -102,9 +102,9 @@ export function createLight(root: TgpuRoot, relief: Relief) {
   /** How much sun reaches `p`, and how much sky: softer the farther the shadow falls. */
   const reaching = (p: d.v3f, normal: d.v3f) => {
     'use gpu';
-    const cast = shadeOf(p.xz + normal.xz * 0.025);
-    const soft = 0.018 + cast.y * 0.03;
-    const lit = std.smoothstep(-soft, soft, p.y + 0.02 + normal.y * 0.01 - cast.x);
+    const shadow = shadeOf(p.xz + normal.xz * 0.025);
+    const soft = 0.018 + shadow.y * 0.03;
+    const lit = std.smoothstep(-soft, soft, p.y + 0.02 + normal.y * 0.01 - shadow.x);
     // A cliff sees more sky the higher up it is
     const foot = shadeOf(p.xz + normal.xz * 0.07);
     const high = std.saturate((p.y - foot.w) * 1.1);

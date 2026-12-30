@@ -52,7 +52,7 @@ export function createSpray(
     },
   });
 
-  const Bow = d.struct({ position: d.vec4f, local: d.vec2f });
+  const Bow = d.struct({ position: d.vec4f, local: d.vec2f, falling: d.f32 });
   const bow = passes.drawing({
     label: 'rainbow',
     draw: (pass) => pass.draw(6),
@@ -63,16 +63,23 @@ export function createSpray(
       const local = corner * (BOW.radius + BOW.band * 4);
       const eye = cameras.current.$;
       const world = air.$.bowAt + eye.right * local.x + eye.up * local.y;
-      return Bow({ position: cameras.toClip(world), local });
+      // No water over the fall, no bow
+      let falling = d.f32(0);
+      for (let i = 0; i < 6; i++) {
+        const p = air.$.bowAt.xz + d.vec2f(-0.9, d.f32(i) * 0.08 - 0.25);
+        const cell = d.vec2u(std.saturate(uvOf(p)) * d.vec2f(CELLS.x - 1, CELLS.z - 1));
+        falling += std.smoothstep(0.004, 0.03, std.textureLoad(river.$, cell, 0).x) / 3;
+      }
+      return Bow({ position: cameras.toClip(world), local, falling: std.saturate(falling) });
     },
-    pixelOf: ({ local }) => {
+    pixelOf: ({ local, falling }) => {
       'use gpu';
       const off = std.length(local) - BOW.radius;
       const bands = (d.vec3f(off) - d.vec3f(1.5, 0, -1.5) * BOW.band) / BOW.band;
       const drift = rock.noise(local * 0.06 + d.vec2f(air.$.time * 0.006, 0)).x;
       // Brightest over the fall, where the air is full of water
       const wet = std.smoothstep(1.5, -1.1, local.x) * std.smoothstep(-0.3, 0.35, local.y);
-      const shown = air.$.bow * BOW.strength * wet * (0.8 + drift * 0.7);
+      const shown = air.$.bow * falling * BOW.strength * wet * (0.8 + drift * 0.7);
       return d.vec4f(std.exp(bands * bands * -0.7) * std.max(shown, 0), 0);
     },
     blend: pipelines.blend.over,

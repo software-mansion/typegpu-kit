@@ -3,7 +3,7 @@
 import { cameras, passes, text, type Font } from '@typegpu/kit';
 import { sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, type TgpuRoot } from 'typegpu';
-import type { Block } from './block.ts';
+import { pixelAt } from './block.ts';
 import { bubble, CHIP, FLAT, PLATEAU, WAVE, xAt } from './layout.ts';
 import type { Light } from './light.ts';
 import { INK, PAPER, type Rock } from './rock.ts';
@@ -102,15 +102,12 @@ const LINES = [
   'old5',
 ] as const;
 type Line = (typeof LINES)[number];
+const indexOf = (name: Line) => LINES.indexOf(name);
 const CAPACITY = LINES.length + words.length;
 const LENGTH = 28;
 
-export function createThread(
-  root: TgpuRoot,
-  font: Font,
-  options: { light: Light; rock: Rock; block: Block },
-) {
-  const { light, rock, block } = options;
+export function createThread(root: TgpuRoot, font: Font, options: { light: Light; rock: Rock }) {
+  const { light, rock } = options;
   const page = root.createUniform(Page);
   const bubbles = root.createReadonly(d.arrayOf(Bubble, BUBBLES.length), BUBBLES);
 
@@ -179,7 +176,7 @@ export function createThread(
     pixelOf: ({ world }) => {
       'use gpu';
       const p = world.xz;
-      const pixel = block.pixelAt(world);
+      const pixel = pixelAt(world);
       const desert = light.sun.$.desert;
       const broad = rock.noise(p * 0.06 + 0.2);
       const fine = rock.noise(p * 0.55);
@@ -296,7 +293,6 @@ export function createThread(
     set.labels.patch({ [index]: { color, position: d.vec3f() } });
     kept[index]!.em = em;
   };
-  const indexOf = (name: Line) => LINES.indexOf(name);
 
   line(indexOf('title'), 'Mum', { em: 0.36 });
   line(indexOf('question'), 'what time is dinner?', { em: 0.42, color: LIGHT, align: 'center' });
@@ -350,8 +346,8 @@ export function createThread(
       at('title').place = d.vec3f(-half + 1.45, 0, top - back + HEADER / 2 - 0.13);
       at('status').place = d.vec3f(-half + 1.45, 0, top - back + HEADER / 2 + 0.2);
       at('question').place = d.vec3f(BUBBLES[0]!.middle.x, 0, BUBBLES[0]!.middle.y - back);
-      for (const [name, , bubble] of olds) {
-        const { middle } = BUBBLES[bubble]!;
+      for (const [name, , held] of olds) {
+        const { middle } = BUBBLES[held]!;
         const z = middle.y - pastAt(top);
         at(name).place = d.vec3f(middle.x, 0, z - back);
         // Lines above the view's top would show through the bar with her name

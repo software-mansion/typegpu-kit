@@ -25,21 +25,21 @@ const SCALE = 1.3;
 /** Half the size of the box the cloud is marched in. */
 const BOX = d.vec3f(1.02, 0.62, 0.62);
 
+const puff = (q: d.v3f, at: d.v3f, radius: number) => {
+  'use gpu';
+  return std.length(q - at) - radius;
+};
+
+const smin = (a: number, b: number) => {
+  'use gpu';
+  const h = std.saturate(0.5 + (b - a) * 3.6);
+  return std.mix(b, a, h) - (h * (1 - h)) / 7.2;
+};
+
 export function createCloud(root: TgpuRoot, options: { light: Light; block: Block }) {
   const { light, block } = options;
   const storm = root.createUniform(Storm);
   const cache = perlin3d.staticCache({ root, size: d.vec3u(24, 24, 24) });
-
-  const puff = (q: d.v3f, at: d.v3f, radius: number) => {
-    'use gpu';
-    return std.length(q - at) - radius;
-  };
-
-  const smin = (a: number, b: number) => {
-    'use gpu';
-    const h = std.saturate(0.5 + (b - a) * 3.6);
-    return std.mix(b, a, h) - (h * (1 - h)) / 7.2;
-  };
 
   /** A flat-bottomed heap of puffs, dense from 0 to 1. */
   const densityAt = (p: d.v3f) => {

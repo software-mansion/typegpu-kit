@@ -50,6 +50,14 @@ export const vertexAt = (index: number) => {
   return (cell + 0.5) * CELL - HALF;
 };
 
+/** A pixel's size at `p`, in world units. */
+export const pixelAt = (p: d.v3f) => {
+  'use gpu';
+  const eye = cameras.current.$.position;
+  const lens = cameras.lensOf(cameras.current.$);
+  return (2 * std.distance(eye, p)) / (lens.y * passes.viewport.$.size.y);
+};
+
 const WorldVertex = d.struct({ position: d.vec4f, world: d.vec3f });
 
 export function createBlock(
@@ -67,31 +75,23 @@ export function createBlock(
     return std.textureSampleLevel(land.$, linear.$, uvOf(p), 0);
   };
 
-  /** A pixel's size at `p`, in world units. */
-  const pixelAt = (p: d.v3f) => {
-    'use gpu';
-    const eye = cameras.current.$.position;
-    const lens = cameras.lensOf(cameras.current.$);
-    return (2 * std.distance(eye, p)) / (lens.y * passes.viewport.$.size.y);
-  };
-
   /** The marks that stay on the plateau, over `color`: the play button and the chip. */
   const marked = (color: d.v3f, p: d.v2f, pixel: number) => {
     'use gpu';
     const q = p - d.vec2f(PLAY.x, PLAY.z);
     const disc = std.length(q) - PLAY.radius * (1 - look.$.pressed.x * 0.12);
-    let marked = std.mix(color, INK, std.saturate(0.5 - disc / pixel));
+    let shown = std.mix(color, INK, std.saturate(0.5 - disc / pixel));
     // A rounded triangle, or two bars while it plays
     const r = q / PLAY.radius;
     const edge = std.max(std.abs(r.y) * 0.86 + r.x * 0.5, -r.x) - 0.24;
     const bars = d.vec2f(std.abs(std.abs(r.x) - 0.2) - 0.09, std.abs(r.y) - 0.34);
     const pause = std.max(bars.x, bars.y);
     const icon = std.mix(edge, pause, look.$.playing) * PLAY.radius;
-    marked = std.mix(marked, PAPER, std.saturate(0.5 - icon / pixel));
+    shown = std.mix(shown, PAPER, std.saturate(0.5 - icon / pixel));
     const c =
       std.abs(p - d.vec2f(CHIP.x, CHIP.z)) - CHIP.half * (1 - look.$.pressed.y * 0.1) + CHIP.half.y;
     const chip = std.length(std.max(c, d.vec2f())) - CHIP.half.y;
-    return std.mix(marked, INK, std.saturate(0.5 - chip / pixel));
+    return std.mix(shown, INK, std.saturate(0.5 - chip / pixel));
   };
 
   const top = passes.drawing({
@@ -187,7 +187,7 @@ export function createBlock(
     },
   });
 
-  return { look, top, side, landAt, pixelAt, marked };
+  return { look, top, side, landAt };
 }
 
 export type Block = ReturnType<typeof createBlock>;

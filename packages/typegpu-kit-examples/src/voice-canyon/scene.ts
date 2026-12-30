@@ -91,7 +91,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const grid = gridIndices(root);
   const block = createBlock(root, { relief, rock, light, water, grid });
   const river = createRiver(root, { rock, light, water, block, grid });
-  const thread = createThread(root, text.font(root, options.font), { light, rock, block });
+  const thread = createThread(root, text.font(root, options.font), { light, rock });
   const cloud = createCloud(root, { light, block });
 
   const drop = createDrop(root);

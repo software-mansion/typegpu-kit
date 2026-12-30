@@ -2,8 +2,7 @@
 
 import { cameras, passes } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
-import type { Block, Grid } from './block.ts';
-import { vertexAt } from './block.ts';
+import { pixelAt, vertexAt, type Block, type Grid } from './block.ts';
 import { bubble, CELLS, uvOf } from './layout.ts';
 import type { Light } from './light.ts';
 import type { Rock } from './rock.ts';
@@ -79,7 +78,7 @@ export function createRiver(
       const uv = uvOf(world.xz);
       const flow = std.textureSampleLevel(river.$, linear.$, uv, 0);
       const level = std.textureSampleLevel(face.$, linear.$, uv, 0);
-      const pixel = block.pixelAt(world);
+      const pixel = pixelAt(world);
       const speed = std.length(flow.yz);
       const v = std.normalize(cameras.current.$.position - world);
 
