@@ -115,9 +115,10 @@ export function createMatching(
 
   const printed = root.createReadonly(d.arrayOf(Printed, LETTERS));
   /** The letter in each cell and the cell of each letter, one past the index, 0 for none. */
-  const holder = root.createMutable(d.arrayOf(d.u32, CELLS));
-  const post = root.createMutable(d.arrayOf(d.u32, LETTERS));
-  const turn = root.createUniform(d.vec2f);
+  const letterIn = root.createMutable(d.arrayOf(d.u32, CELLS));
+  const cellOf = root.createMutable(d.arrayOf(d.u32, LETTERS));
+  /** Numbers that change each frame, for the rounds to draw from. */
+  const seed = root.createUniform(d.vec2f);
   const asked = figures.cells;
   const cells = asked.buffer.as('readonly');
   const layout = tgpu.bindGroupLayout({ round: { uniform: d.u32 } });
@@ -167,12 +168,12 @@ export function createMatching(
     if (gid.x >= CELLS) return;
     // Cells that want a letter are only written here, by the one they are paired with
     if (cells.$[gid.x].want > 0) return;
-    const own = holder.$[gid.x];
+    const own = letterIn.$[gid.x];
     if (own === 0) return;
     const slot = std.intdiv(gid.x, COLUMNS * ROWS);
     const at = gid.x % (COLUMNS * ROWS);
     const place = d.vec2i(d.i32(at % COLUMNS), d.i32(std.intdiv(at, COLUMNS)));
-    randf.seed3(d.vec3f(turn.$.x, d.f32(layout.$.round) + 90.5, turn.$.y));
+    randf.seed3(d.vec3f(seed.$.x, d.f32(layout.$.round) + 90.5, seed.$.y));
     const wide = 2 + std.intdiv(layout.$.round * 2, 3);
     const near = d.f32(wide);
     const tile = d.vec2i(d.i32(wide));
@@ -182,12 +183,12 @@ export function createMatching(
     const other = place - within + ((mirror - within + tile) % tile);
     if (other.x < 0 || other.y < 0 || other.x >= COLUMNS || other.y >= ROWS) return;
     const pair = slot * COLUMNS * ROWS + d.u32(other.y) * COLUMNS + d.u32(other.x);
-    if (holder.$[pair] !== 0) return;
+    if (letterIn.$[pair] !== 0) return;
     const there = Cell(cells.$[pair]);
     if (there.want <= 0 || misfitOf(there, own - 1) > there.best + LOYAL) return;
-    holder.$[pair] = own;
-    holder.$[gid.x] = 0;
-    post.$[own - 1] = pair + 1;
+    letterIn.$[pair] = own;
+    letterIn.$[gid.x] = 0;
+    cellOf.$[own - 1] = pair + 1;
   });
 
   /** Lets go of letters whose cells no longer want one. */
@@ -197,10 +198,10 @@ export function createMatching(
   })(({ gid }) => {
     'use gpu';
     if (gid.x >= CELLS) return;
-    const held = holder.$[gid.x];
+    const held = letterIn.$[gid.x];
     if (held === 0 || cells.$[gid.x].want > 0) return;
-    post.$[held - 1] = 0;
-    holder.$[gid.x] = 0;
+    cellOf.$[held - 1] = 0;
+    letterIn.$[gid.x] = 0;
   });
 
   /** Offers each empty cell one letter of the page, a different one to each. */
@@ -209,22 +210,21 @@ export function createMatching(
     in: { gid: d.builtin.globalInvocationId },
   })(({ gid }) => {
     'use gpu';
-    if (gid.x >= CELLS || holder.$[gid.x] !== 0) return;
+    if (gid.x >= CELLS || letterIn.$[gid.x] !== 0) return;
     const cell = Cell(cells.$[gid.x]);
     if (cell.want <= 0) return;
-    randf.seed3(d.vec3f(turn.$.x, d.f32(layout.$.round), turn.$.y));
+    randf.seed3(d.vec3f(seed.$.x, d.f32(layout.$.round), seed.$.y));
     const shift = d.u32(randf.sample() * PRIME);
     const letter = (gid.x * STRIDE + shift) % PRIME;
-    if (letter >= LETTERS || post.$[letter] !== 0) return;
+    if (letter >= LETTERS || cellOf.$[letter] !== 0) return;
     const print = Printed(printed.$[letter]);
     if (print.kind !== LOOSE || print.kept === 1) return;
     const figure = figures.poses.$[std.intdiv(gid.x, COLUMNS * ROWS)];
-    // Outlines wait for a letter that fits, bulk takes most
-    randf.seed2(d.vec2f(d.f32(gid.x), turn.$.x + d.f32(layout.$.round)));
+    randf.seed2(d.vec2f(d.f32(gid.x), seed.$.x + d.f32(layout.$.round)));
     // The word's own letters always go, into the thick of it
     if (print.turn > 0 && cell.want > 0.3) {
-      holder.$[gid.x] = letter + 1;
-      post.$[letter] = gid.x + 1;
+      letterIn.$[gid.x] = letter + 1;
+      cellOf.$[letter] = gid.x + 1;
       return;
     }
     // The nearest answer first, so the page empties outward from the word
@@ -232,9 +232,10 @@ export function createMatching(
     if (randf.sample() > std.exp(-far * far * far)) return;
     // Whatever has waited a while takes what there is
     const patience = std.min(figure.time, 2.5) * 0.35;
+    // Outlines wait for a letter that fits, bulk takes most
     if (misfitOf(cell, letter) > cell.best + 0.35 + patience + 2.5 * randf.sample() ** 4) return;
-    holder.$[gid.x] = letter + 1;
-    post.$[letter] = gid.x + 1;
+    letterIn.$[gid.x] = letter + 1;
+    cellOf.$[letter] = gid.x + 1;
   });
 
   /**
@@ -251,7 +252,7 @@ export function createMatching(
     const at = gid.x % (COLUMNS * ROWS);
     const x = d.i32(at % COLUMNS);
     const y = d.i32(std.intdiv(at, COLUMNS));
-    randf.seed3(d.vec3f(turn.$.y, d.f32(layout.$.round) + 40.5, turn.$.x));
+    randf.seed3(d.vec3f(seed.$.y, d.f32(layout.$.round) + 40.5, seed.$.x));
     const mirror = d.vec2i(
       d.i32(randf.sample() * (2 * COLUMNS - 1)),
       d.i32(randf.sample() * (2 * ROWS - 1)),
@@ -261,8 +262,8 @@ export function createMatching(
     const pair = slot * COLUMNS * ROWS + d.u32(other.y) * COLUMNS + d.u32(other.x);
     // The first of the two sees to both
     if (pair <= gid.x) return;
-    const own = holder.$[gid.x];
-    const their = holder.$[pair];
+    const own = letterIn.$[gid.x];
+    const their = letterIn.$[pair];
     if (own === 0 || their === 0) return;
     const here = Cell(cells.$[gid.x]);
     const there = Cell(cells.$[pair]);
@@ -273,10 +274,10 @@ export function createMatching(
       misfitOf(there, own - 1);
     const far = std.length(d.vec2f(other - d.vec2i(x, y)));
     if (saved < TRADE.least + TRADE.far * far) return;
-    holder.$[gid.x] = their;
-    holder.$[pair] = own;
-    post.$[their - 1] = gid.x + 1;
-    post.$[own - 1] = pair + 1;
+    letterIn.$[gid.x] = their;
+    letterIn.$[pair] = own;
+    cellOf.$[their - 1] = gid.x + 1;
+    cellOf.$[own - 1] = pair + 1;
   });
 
   const judging = root.createComputePipeline({ compute: judge });
@@ -290,8 +291,8 @@ export function createMatching(
   return {
     glyphs,
     printed,
-    post,
-    holder,
+    cellOf,
+    letterIn,
 
     /** Sets where letters live, and which may leave. */
     print(page: Page, found: readonly boolean[], latest = -1) {
@@ -323,14 +324,18 @@ export function createMatching(
 
     /** Forgets who went where, for a page whose letters are not the last one's. */
     clear() {
-      holder.write(new Uint32Array(CELLS));
-      post.write(new Uint32Array(LETTERS));
+      letterIn.write(new Uint32Array(CELLS));
+      cellOf.write(new Uint32Array(LETTERS));
     },
 
-    /** Finds letters for the cells the figures ask with now. */
+    /**
+     * Finds letters for the cells the figures ask with now. Letters whose figure moved step over to
+     * a cell nearby, the rest whose cell wants none go home, and then rounds of offers fill the
+     * empty cells while trades improve the full ones.
+     */
     prepare(pass: TgpuComputePass) {
       frames = (frames + 1) % 65521;
-      turn.write(d.vec2f(frames * 0.618, (frames * 7919) % 1013));
+      seed.write(d.vec2f(frames * 0.618, (frames * 7919) % 1013));
       judging.with(pass).dispatchWorkgroups(groups);
       for (const round of rounds.slice(0, SLIDES)) {
         sliding.with(pass).with(round).dispatchWorkgroups(groups);

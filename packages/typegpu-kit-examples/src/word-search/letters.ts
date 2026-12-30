@@ -4,6 +4,7 @@
 import { cameras, passes, pipelines, type Font } from '@typegpu/kit';
 import { perlin2d } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { HOLD } from './acting.ts';
 import { acrossOf, CELL_EM, COLUMNS, ROWS, upOf, type FiguresOf } from './figures.ts';
 import { LETTERS, LOOSE } from './layout.ts';
 import type { Matching } from './matching.ts';
@@ -13,6 +14,8 @@ import { TOWARD } from './stage.ts';
 
 /** How letters fly: springs' rates to a figure and back home, and how far flights arch. */
 const FLIGHT = { out: 13, home: 8.5, arch: 0.3, step: 1.4 };
+/** The most height that moves a shadow away, which keeps it by its figure. */
+const FALL = 1.8;
 const toward = d.vec3f(...TOWARD);
 
 const Moving = d.struct({
@@ -77,7 +80,7 @@ export function createLetters(
   parts: { sheet: Sheet; figures: FiguresOf; matching: Matching },
 ) {
   const { sheet, figures, matching } = parts;
-  const { glyphs, printed, post } = matching;
+  const { glyphs, printed, cellOf } = matching;
   const moving = root.createMutable(d.arrayOf(Moving, LETTERS));
   const drawn = moving.buffer.as('readonly');
   const tick = root.createUniform(Clock);
@@ -100,7 +103,7 @@ export function createLetters(
     const dt = tick.$.dt;
     const chance = std.fract(d.f32(gid.x) * 0.61803);
     const other = std.fract(d.f32(gid.x) * 0.75488);
-    const held = post.$[gid.x];
+    const held = cellOf.$[gid.x];
 
     // Home, on the paper as it lies now
     const lie = sheet.at(print.at);
@@ -130,8 +133,8 @@ export function createLetters(
     // The word that was found hops off the paper letter by letter, then a ring runs out from it
     let hop = d.f32(0);
     if (held === 0 && tick.$.since < 3) {
-      const ring = tick.$.since * 10 - 1.5 - std.distance(print.at, tick.$.source);
-      const ringing = std.exp(-ring * ring * 0.9) * tick.$.loud;
+      const ring = (tick.$.since - HOLD) * 10 - 1 - std.distance(print.at, tick.$.source);
+      const ringing = std.exp(-ring * ring * 1.6) * tick.$.loud;
       hop = ringing * std.select(std.max(tick.$.loud - 0.4, 0), d.f32(1), print.kind === LOOSE);
       if (print.turn > 0) {
         // Up one after the other, and held there until the figure takes them
@@ -240,9 +243,10 @@ export function createLetters(
     let soft = d.f32(0);
     if (shadow) {
       const drop = std.max(letter.lift, 0);
-      const wide = 1 + std.min(drop * 0.7, 2.2);
+      const wide = 1 + std.min(drop * 0.9, 3.2);
       world += (letter.right * flat.x + letter.up * flat.y) * letter.em * (wide - 1);
-      const across = world.xy - (SUN.xy / SUN.z) * std.max(world.z - sheet.at(world.xy).x, 0);
+      const across =
+        world.xy - (SUN.xy / SUN.z) * std.clamp(world.z - sheet.at(world.xy).x, 0, FALL);
       world = d.vec3f(across, sheet.at(across).x);
       soft = drop;
     }
@@ -329,7 +333,7 @@ export function createLetters(
       // The sun is as wide as a thumb: a letter near the paper casts itself, a high one a soft spot
       const blur = 0.03 + vertex.soft * 0.11;
       const sharp = std.smoothstep(-blur, blur, edgeAt(vertex.uv));
-      const spot = std.smoothstep(1, 0, std.length(vertex.local)) * 0.3;
+      const spot = std.smoothstep(1, 0, std.length(vertex.local)) * 0.2;
       const high = std.smoothstep(0.25, 0.95, vertex.soft);
       const dark = (0.62 * std.smoothstep(0, 0.12, vertex.soft)) / (1 + vertex.soft * 0.3);
       const alpha = std.mix(sharp, spot, high) * dark * vertex.heavy;
@@ -350,10 +354,10 @@ export function createLetters(
     loud: 0,
   };
 
-  /** Sends a ring through the print from a point of the page, which throws letters `loud` high. */
-  const ring = (x: number, y: number, loud = 0.16) => {
+  /** Throws the word found last up, and then a ring out through the print from there, `loud` high. */
+  const ring = (x: number, y: number, loud = 0.16, since = 0) => {
     state.source = d.vec2f(x, y);
-    state.since = 0;
+    state.since = since;
     state.loud = loud;
   };
 
@@ -374,7 +378,7 @@ export function createLetters(
     /** Blows every loose letter off the page from a point of it, on the next frame. */
     burst(x: number, y: number) {
       state.burst = 1;
-      ring(x, y, 1.1);
+      ring(x, y, 1.1, HOLD);
     },
 
     ring,

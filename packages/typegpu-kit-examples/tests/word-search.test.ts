@@ -47,12 +47,9 @@ it('keeps every letter from one edition to the next', () => {
 function directed() {
   let edition = 0;
   const heard: string[] = [];
+  const goal = { x: 0, y: 0, near: 0, atX: 0, atY: 0 };
   const director = createDirector({
-    stage: {
-      goal: { x: 0, y: 0, near: 0, atX: 0, atY: 0 },
-      knock() {},
-      cut() {},
-    } as unknown as Stage,
+    stage: { goal, knock() {}, cut() {} } as unknown as Stage,
     ink: { trace() {}, show() {}, flush() {} } as unknown as Ink,
     shuffle: () => layPage(font, 1.6, ++edition),
     release() {},
@@ -75,7 +72,7 @@ function directed() {
     director.draw(endX - 0.1, endY, false);
     return director.lift();
   };
-  return { director, page, run, stroke, heard, editions: () => edition };
+  return { director, goal, page, run, stroke, heard, editions: () => edition };
 }
 
 it('solves the puzzle by itself, then sets another', () => {
@@ -150,4 +147,15 @@ it('keeps a whale that is up for the umbrella found after it', () => {
   run(3);
   expect(director.troupe.shown).toEqual(['WHALE', 'UMBRELLA']);
   expect(director.troupe.lead?.body).toBe(director.troupe.bodyOf(3));
+});
+
+it('films the word a visitor found once they let go', () => {
+  const { director, goal, page, run, stroke } = directed();
+  stroke(1);
+  director.leave();
+  run(0.1);
+  const { column, row } = page.words[1]!;
+  const [x, y] = page.middleOf(column, row);
+  expect(goal.near).toBeGreaterThan(0.2);
+  expect([Math.sign(goal.atX), Math.sign(goal.atY)]).toEqual([Math.sign(x), Math.sign(y)]);
 });

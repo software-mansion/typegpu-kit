@@ -15,7 +15,7 @@ import { catPose, pawOf } from './cat.ts';
 import type { Word } from './layout.ts';
 import { spiderPose } from './spider.ts';
 import { TOWARD, UP } from './stage.ts';
-import { umbrellaPose } from './umbrella.ts';
+import { sheltered, umbrellaPose } from './umbrella.ts';
 import { volcanoPose } from './volcano.ts';
 import { whalePose } from './whale.ts';
 
@@ -33,7 +33,7 @@ const whale: Act = {
     const u = k + 0.125 * Math.sin(k * Math.PI * 2);
     const arc = Math.sin(u * Math.PI);
     const x = middle + mix(-1.8, 2.1, u) * (body.scale / 4.9);
-    const y = clamp(hy, bottom + 3.7, top - 4.2) - 0.7 + 1.9 * arc;
+    const y = clamp(hy, bottom + 3.7, top - 4.2) - 1.2 + 1.9 * arc;
     over(body, x, y, mix(-2.5, 2.3, arc ** 0.75));
     body.roll = mix(0.72, -0.72, u);
     Object.assign(
@@ -44,6 +44,7 @@ const whale: Act = {
         beat: Math.sin(t * 4.4) * 0.3,
         arms: Math.sin(t * 2.6 + 0.6) * 0.35,
         roll: mix(-0.55, 0.3, u),
+        blow: 0.55 * smooth(0.8, 1.1, t) * (1 - smooth(1.9, 2.3, t)),
       }),
     );
 
@@ -87,9 +88,9 @@ const cat: Act = {
     const [px, py] = hands.pen;
     const [dx, dy] = [(px - x) / body.scale, (py - y) / body.scale - 0.36];
     hands.each(1.95, 1.5, 2, () => {
-      body.aim = [clamp(dx, -0.6, 0.6), clamp(dy, -0.6, 0.6)];
+      body.aim = [clamp(dx, -0.4, 0.4), clamp(dy, -0.4, 0.4)];
     });
-    glance(body, hands.dt);
+    glance(body, dx * smooth(1.2, 1.5, t), hands.dt);
     // The paw comes up, feints twice and bats
     const paw = smooth(2.25, 2.6, t) * (1 - smooth(3.7, 4.1, t));
     const bat = Math.sin(clamp((t - 2.7) / 0.3, 0, 2) * Math.PI) ** 2 * 0.09;
@@ -98,6 +99,7 @@ const cat: Act = {
       body,
       catPose({
         look: body.look,
+        gaze: body.gaze,
         tail: Math.sin(t * 2.4),
         paw: [clamp(dx, 0.6, 0.78) + swat, clamp(dy + 0.36, 0, 0.3) - bat],
         raised: paw,
@@ -122,7 +124,7 @@ const cat: Act = {
   },
   // In on its face while it stares
   film: (t) => ({
-    near: 0.44 * smooth(0.4, 0.8, t) * (1 - smooth(2, 2.4, t)),
+    near: 0.44 * smooth(0.6, 1.1, t) * (1 - smooth(2.1, 2.5, t)),
     up: 0.4,
   }),
   // Dangled in front of it
@@ -148,9 +150,13 @@ const cat: Act = {
   },
 };
 
-/** Turns a head smartly to where it means to look, and holds it there for its face to settle. */
-const glance = (body: Body, dt: number) => {
+/**
+ * Turns a head smartly to where it means to look, and holds it there for its face to settle. Its
+ * pupils follow what it watches all the while.
+ */
+const glance = (body: Body, watched: number, dt: number) => {
   const ease = 1 - Math.exp(-dt * 16);
+  body.gaze = mix(body.gaze, clamp(watched, -1, 1), 1 - Math.exp(-dt * 7));
   body.look = [mix(body.look[0], body.aim[0], ease), mix(body.look[1], body.aim[1], ease)];
 };
 
@@ -159,19 +165,20 @@ const catWatches: Join = (body, t, page, hands, lead) => {
   const { right, top, bottom } = roomOf(page);
   body.scale = page.upright ? 2.4 : 2.65;
   const x = right - body.scale * 0.95;
-  const y = (top + bottom) / 2 + (page.upright ? 3.8 : 1.7);
+  const y = (top + bottom) / 2 + (page.upright ? 3.8 : 1.25);
   const long = ACTS.SPIDER.long;
   over(body, x, y, mix(-2.6, 1, above(t, 0.8, long - 0.7, long)));
   body.roll = 0;
   const [dx, dy] = [(lead.origin[0] - x) / body.scale, (lead.origin[1] - y) / body.scale];
   hands.each(0, 1.2, 5, () => (body.aim = [clamp(dx, -1, 1), clamp(dy * 1.2, -1, 1)]));
-  glance(body, hands.dt);
+  glance(body, dx, hands.dt);
   const near = 1 - smooth(0.9, 1.7, Math.hypot(dx, dy));
   const paw = near * Math.max(Math.sin(t * 7), 0) ** 0.6;
   Object.assign(
     body,
     catPose({
       look: body.look,
+      gaze: body.gaze,
       tail: Math.sin(t * 3.4),
       paw: [clamp(dx, -0.1, 0.7), clamp(dy, -0.8, 0.3)],
       raised: paw,
@@ -204,7 +211,7 @@ const spider: Act = {
     const s = Math.min((Math.floor(run) + smooth(0.32, 1, run % 1)) / dashes, 1);
     const way = (k: number): [number, number] => {
       const turn = k * Math.PI * 2;
-      const [middleX, middleY] = [left + room + 0.1, (top + bottom) / 2 - 0.9];
+      const [middleX, middleY] = [left + room + 0.1, (top + bottom) / 2 - 0.55];
       const settle = smooth(0, 0.16, k) * (1 - smooth(0.84, 1, k));
       return [
         mix(homeX, middleX + Math.sin(turn + 0.4) * 0.2, settle),
@@ -248,7 +255,7 @@ const whaleBlows: Join = (body, t, page, _hands, lead) => {
   body.scale = page.upright ? 2.7 : 3.1;
   const up = above(t - 0.9, 0.9, long - 2.0, long - 1.1);
   const { left, right, top, bottom } = roomOf(page);
-  const x = clamp(lead.origin[0] + 0.28 * body.scale, left + body.scale * 0.8, right - body.scale);
+  const x = clamp(lead.origin[0] + 0.55 * body.scale, left + body.scale * 0.8, right - body.scale);
   const y = Math.max(top - 8.8, bottom + 0.6 + body.scale * 0.45);
   over(body, x, y + Math.sin(t * 2.2) * 0.12, mix(-2.4, 1.1, up));
   body.roll = 0.12 + 0.06 * Math.sin(t * 1.9);
@@ -268,6 +275,8 @@ const whaleBlows: Join = (body, t, page, _hands, lead) => {
     smooth(2.15, 2.35, t) *
     (1 - smooth(long - 2, long - 1.4, t)) *
     (1 + 0.45 * Math.exp(-since * 3) * Math.cos(since * 13));
+  // Nothing rains on a fountain
+  Object.assign(lead, sheltered(lead, smooth(1.7, 2.1, t)));
   lead.roll += 0.3 * hit;
   lead.origin[1] += 0.45 * hit;
 };

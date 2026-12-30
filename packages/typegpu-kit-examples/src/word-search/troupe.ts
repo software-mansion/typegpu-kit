@@ -1,6 +1,6 @@
 // The figures that are up, two at most, with what they do to the paper, the pen and the ears
 
-import type { Act, Body, Push, Stagehands } from './acting.ts';
+import { HOLD, type Act, type Body, type Push, type Stagehands } from './acting.ts';
 import { ACTS } from './acts.ts';
 import { WORDS, type Page, type Word } from './layout.ts';
 import { PUSHES } from './sheet.ts';
@@ -10,8 +10,6 @@ import type { Stage } from './stage.ts';
 const KICK = 6;
 /** Seconds of its act a figure has left once another is called. */
 const LEAVE = 1.1;
-/** Seconds a found word has to itself, its letters up off the page, before its figure comes. */
-export const HOLD = 0.5;
 
 interface Playing {
   readonly hands: Stagehands;
@@ -40,6 +38,7 @@ const rest = (): Body => ({
   aim: [0, 0],
   look: [0, 0],
   walked: 0,
+  gaze: 0,
 });
 
 const held = (at: [number, number], radius: number, height: number): Push => ({
@@ -89,8 +88,8 @@ export function createTroupe({
       },
     };
   };
-  const enter = (slot: number, part: Omit<Playing, 'hands' | 't' | 'from'>) => {
-    const clock = { t: -HOLD, from: -HOLD };
+  const enter = (slot: number, part: Omit<Playing, 'hands' | 't' | 'from'>, t = -HOLD) => {
+    const clock = { t, from: t };
     onstage[slot] = Object.assign(clock, part, { hands: handsFor(clock) });
   };
 
@@ -144,14 +143,16 @@ export function createTroupe({
         return;
       }
       if (!before) Object.assign(bodies[other]!, rest(), { heart: [...heart] });
-      enter(other, {
+      const guest = {
         word: index,
-        play: (guest, t, on, hands) => join(guest, t, on, hands, body),
+        play: (own: Body, t: number, on: Page, hands: Stagehands) => join(own, t, on, hands, body),
         film: act.film,
         long: act.long,
         done: Infinity,
         guest: true,
-      });
+      };
+      // One that is up already goes straight to its new part
+      enter(other, guest, before ? 0 : -HOLD);
     },
 
     update(dt: number, page: Page) {

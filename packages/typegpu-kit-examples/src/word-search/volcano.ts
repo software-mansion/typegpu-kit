@@ -79,7 +79,10 @@ const ink = (p: d.v3f, normal: d.v3f, part: number) => {
   if (part > 1.5) return 1;
   // Smoke is drawn by its edges
   if (part > 0.5) return -0.1 + 0.45 * std.smoothstep(0.1, -0.7, normal.y);
-  const q = own(p) + d.vec3f(0, (1 - pose.$.a.x) * 0.72, 0);
+  const grown = pose.$.a.x;
+  const angry = pose.$.a.y;
+  const since = pose.$.a.z;
+  const q = own(p) + d.vec3f(0, (1 - grown) * 0.72, 0);
   const down = CRATER - q.y;
   const angle = std.atan2(q.x, q.z);
   // Lava runs down three gullies, and stays the colour of the paper
@@ -87,7 +90,7 @@ const ink = (p: d.v3f, normal: d.v3f, part: number) => {
   for (const i of tgpu.unroll(std.range(3))) {
     const way = (d.f32(i) - 1) * 0.95 + std.sin(q.y * 11 + d.f32(i) * 2) * 0.12;
     const wide = 0.13 + 0.06 * std.sin(q.y * 17 + pose.$.time * 3);
-    const run = std.min(pose.$.a.z * 0.45, 0.42 + 0.12 * d.f32(i)) * pose.$.a.y;
+    const run = std.min(since * 0.45, 0.42 + 0.12 * d.f32(i)) * angry;
     lava = std.max(
       lava,
       std.smoothstep(wide, wide * 0.6, std.abs(angle - way)) *

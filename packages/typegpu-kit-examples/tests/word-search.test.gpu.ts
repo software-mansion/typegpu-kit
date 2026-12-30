@@ -35,8 +35,8 @@ it('sends each letter to one cell at most, and none of a word still to be found'
     encoder.submit();
   }
 
-  const posts = await matching.post.read();
-  const holders = await matching.holder.read();
+  const posts = await matching.cellOf.read();
+  const holders = await matching.letterIn.read();
   const held = posts.flatMap((cell, letter) => (cell > 0 ? [[cell - 1, letter] as const] : []));
   expect(held.length).toBeGreaterThan(800);
   expect(holders.filter((letter) => letter > 0)).toHaveLength(held.length);

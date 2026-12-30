@@ -126,7 +126,7 @@ export async function createScene(root: Scope, surface: Surface) {
       const way = director.update(dt);
       stage.update(dt);
       const [x, y, z] = director.hand.tip;
-      pen.pose.write({ tip: d.vec3f(x, y, z), size: 1, way: d.vec3f(...way), shown: 1 });
+      pen.pose.write({ tip: d.vec3f(x, y, z), way: d.vec3f(...way) });
       figures.poses.write(troupe.bodies);
 
       const under = frame.encoder.beginComputePass();

@@ -41,6 +41,8 @@ const field = (p: d.v3f) => {
   const bound = std.length(p) - 1.3;
   if (bound > 0.3) return d.vec2f(bound, 0);
   const beat = pose.$.a.z;
+  const swing = pose.$.b.x;
+  const blow = pose.$.b.y;
   // Head, girdle and tail stock
   let body = capsule(q, d.vec3f(0.62, 0.05, 0), d.vec3f(0.14, 0.05, 0), 0.19, 0.3);
   body = opSmoothUnion(
@@ -63,7 +65,7 @@ const field = (p: d.v3f) => {
 
   // Flukes, twisted to show themselves
   let f = tail - d.vec3f(-0.82, 0.09, 0);
-  const twist = spun(f.yz, 0.95);
+  const twist = spun(f.yz, 0.85);
   f = d.vec3f(f.x, twist);
   const side = std.abs(f.z);
   const fluke = d.vec3f(
@@ -75,7 +77,7 @@ const field = (p: d.v3f) => {
   // Arms as long as a third of it, swept back
   const mirrored = d.vec3f(q.x, q.y, std.abs(q.z));
   let arm = mirrored - d.vec3f(0.2, -0.14, 0.24);
-  const sweep = spun(arm.xy, -0.85 + pose.$.b.x);
+  const sweep = spun(arm.xy, -0.85 + swing);
   arm = d.vec3f(sweep, arm.z + sweep.x * 0.3);
   fins = std.min(fins, blob(arm - d.vec3f(-0.23, 0, 0), d.vec3f(0.29, 0.085, 0.04)));
 
@@ -83,16 +85,21 @@ const field = (p: d.v3f) => {
     opSmoothUnion(body, fins, 0.035),
     std.select(d.f32(BODY), d.f32(FIN), fins < body),
   );
-  if (pose.$.b.y > 0) {
-    // A column that breaks into drops at its top
-    const blow = d.vec3f(0.3, 0.3, 0.05);
-    const crown = blow + d.vec3f(0, 1.02 * pose.$.b.y, 0);
-    let spout = capsule(p, blow, crown, 0.035, 0.075);
+  if (blow > 0) {
+    // A column that forks into two falling plumes, with drops about them
+    const from = p - d.vec3f(0.3, 0.3, 0.05);
+    const half = d.vec3f(std.abs(from.x), from.yz);
+    const fork = d.vec3f(0, 0.6 * blow, 0);
+    const top = d.vec3f(0.24 * blow, 1.0 * blow, 0);
+    const end = d.vec3f(0.52 * blow, 0.78 * blow, 0);
+    let spout = capsule(half, d.vec3f(), fork, 0.03, 0.05);
+    spout = std.min(spout, capsule(half, fork, top, 0.05, 0.055));
+    spout = std.min(spout, capsule(half, top, end, 0.055, 0.03));
     for (const i of tgpu.unroll(std.range(DROPS))) {
       const age = std.fract(pose.$.time * 0.95 + d.f32(i) / DROPS);
       const out = std.sin(d.f32(i) * 2.4) * 0.5 * age * age;
-      const at = d.vec3f(0.3 + out, 0.3 + 2.1 * age - 1.05 * age * age, 0.05);
-      spout = std.min(spout, std.length(p - at) - (0.045 + 0.045 * age) * pose.$.b.y);
+      const at = d.vec3f(0.3 + out, 0.3 + (2.1 * age - 1.05 * age * age) * blow, 0.05);
+      spout = std.min(spout, std.length(p - at) - (0.045 + 0.045 * age) * blow);
     }
     if (spout < near.x) near = d.vec2f(spout, WATER);
   }

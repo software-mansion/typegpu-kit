@@ -31,7 +31,7 @@ const profile = tgpu.const(
   PROFILE.map(([along, thick, stuff]) => d.vec3f(along, thick, stuff)),
 );
 
-const Pose = d.struct({ tip: d.vec3f, size: d.f32, way: d.vec3f, shown: d.f32 });
+const Pose = d.struct({ tip: d.vec3f, way: d.vec3f });
 const Vertex = d.struct({
   position: d.vec4f,
   normal: d.vec3f,
@@ -64,7 +64,7 @@ export function createPen(root: TgpuRoot, sheet: Sheet) {
       const other = std.cross(side, way);
       const out = side * std.cos(angle) + other * std.sin(angle);
       const flare = std.normalize(d.vec2f(top.x - low.x + 1e-4, top.y - low.y));
-      const world = pose.$.tip + (way * point.x + out * point.y) * pose.$.size;
+      const world = pose.$.tip + way * point.x + out * point.y;
       return Vertex({
         position: cameras.toClip(world),
         normal: std.normalize(out * flare.x - way * flare.y),
@@ -100,7 +100,7 @@ export function createPen(root: TgpuRoot, sheet: Sheet) {
       // Paper lights it from below
       const bounce = std.saturate(-normal.z * 0.5 + 0.4) * 0.16;
       const lit = color * (fill + sun * 0.78 + bounce) + std.pow(mirror, tight) * shine;
-      return d.vec4f(lit * pose.$.shown, pose.$.shown);
+      return d.vec4f(lit, 1);
     },
     blend: pipelines.blend.over,
   });
@@ -113,7 +113,7 @@ export function createPen(root: TgpuRoot, sheet: Sheet) {
     at: (vertexIndex: number) => {
       'use gpu';
       const tip = pose.$.tip;
-      const end = tip + pose.$.way * LENGTH * pose.$.size;
+      const end = tip + pose.$.way * LENGTH;
       const drop = SUN.xy / SUN.z;
       const a = tip.xy - drop * std.max(tip.z, 0);
       const b = end.xy - drop * std.max(end.z, 0);
@@ -126,18 +126,18 @@ export function createPen(root: TgpuRoot, sheet: Sheet) {
     pixelOf: (vertex) => {
       'use gpu';
       const tip = pose.$.tip;
-      const end = tip + pose.$.way * LENGTH * pose.$.size;
+      const end = tip + pose.$.way * LENGTH;
       const drop = SUN.xy / SUN.z;
       const a = tip.xy - drop * std.max(tip.z, 0);
       const b = end.xy - drop * std.max(end.z, 0);
       const along = b - a;
       const h = std.saturate(std.dot(vertex.at - a, along) / std.max(std.dot(along, along), 1e-4));
-      const thick = std.mix(0.02, 0.125, std.smoothstep(0, 0.25, h)) * pose.$.size;
+      const thick = std.mix(0.02, 0.125, std.smoothstep(0, 0.25, h));
       const high = std.max(std.mix(tip.z, end.z, h), 0);
       const blur = 0.012 + high * 0.13;
       const away = std.length(vertex.at - a - along * h) - thick;
       const dark = std.smoothstep(blur, -blur, away) * 0.55 * std.saturate(1.25 - high * 0.22);
-      const alpha = dark * pose.$.shown;
+      const alpha = dark;
       return d.vec4f(d.vec3f(0.13, 0.1, 0.14) * alpha, alpha);
     },
     blend: pipelines.blend.over,

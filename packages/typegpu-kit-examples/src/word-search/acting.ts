@@ -5,6 +5,9 @@ import type { Sound } from './audio.ts';
 import type { Pose } from './figures.ts';
 import type { Page, Word } from './layout.ts';
 
+/** Seconds a found word has to itself, its letters up off the page, before its figure comes. */
+export const HOLD = 0.65;
+
 /** A figure as the CPU moves it. */
 export interface Body extends Pose {
   origin: [number, number, number];
@@ -17,6 +20,8 @@ export interface Body extends Pose {
   look: [number, number];
   aim: [number, number];
   walked: number;
+  /** Where its pupils are, which follow what it watches all the while. */
+  gaze: number;
 }
 
 export interface Push {

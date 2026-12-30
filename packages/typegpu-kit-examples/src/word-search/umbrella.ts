@@ -15,6 +15,12 @@ export const umbrellaPose = (held: {
   rain: number;
 }): Pose => ({ a: [held.open, held.spin, held.lean, held.rain], b: [0, 0, 0, 0] });
 
+/** Keeps `share` of the rain off a pose. */
+export const sheltered = ({ a: [open, spin, lean, rain], b }: Pose, share: number): Pose => ({
+  a: [open, spin, lean, rain * (1 - share)],
+  b,
+});
+
 const own = (p: d.v3f) => {
   'use gpu';
   let q = p - d.vec3f(0, -0.02, 0);

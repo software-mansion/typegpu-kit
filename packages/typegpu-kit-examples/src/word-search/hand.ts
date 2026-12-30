@@ -7,6 +7,8 @@ const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 
 /** How the pen leans when it writes: from the tip up to the right, and toward the reader. */
 const LEAN: Three = [0.5, -0.12, 0.62];
+/** Seconds it flies once knocked away. */
+const FLIGHT = 0.95;
 
 export function createHand() {
   const tip: Three = [3, 1, 2];
@@ -29,7 +31,7 @@ export function createHand() {
     /** Knocks the pen out of the hand at `velocity`, to come down again. */
     toss([x, y, z]: Three, turns = 1) {
       if (loose > 0) return;
-      loose = 1.25;
+      loose = FLIGHT;
       speed[0] = x;
       speed[1] = y;
       speed[2] = z;
@@ -59,7 +61,7 @@ export function createHand() {
         speed[2] -= 13 * dt;
         for (let i = 0; i < 3; i++) tip[i]! += speed[i]! * dt;
         tip[2] = Math.max(tip[2], 0.5);
-        spin = Math.min(spin + (dt / 1.15) * tumble, tumble);
+        spin = Math.min(spin + (dt / (FLIGHT * 0.92)) * tumble, tumble);
       } else {
         const rate = mix(7, 60, firm);
         for (let i = 0; i < 3; i++) {

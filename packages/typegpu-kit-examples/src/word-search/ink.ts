@@ -16,6 +16,7 @@ const POINTS = PIECES + 1;
 const WIDTH = 0.034;
 export const RED = d.vec3f(0.84, 0.13, 0.085);
 
+/** Padded to the 16 bytes between elements of a uniform array. */
 const Mark = d.struct({ drawn: d.f32, alpha: d.f32, pad: d.vec2f });
 const Vertex = d.struct({
   position: d.vec4f,

@@ -1,12 +1,13 @@
 // Runs the puzzle: who holds the pen, what it draws, and which words are found
 
+import { HOLD } from './acting.ts';
 import { ACTS } from './acts.ts';
 import type { Sound } from './audio.ts';
 import { createHand } from './hand.ts';
 import { loopRound, resampled, strikeThrough, type Ink, type Path } from './ink.ts';
 import { WORDS, type Page } from './layout.ts';
 import type { Stage } from './stage.ts';
-import { createTroupe, HOLD } from './troupe.ts';
+import { createTroupe } from './troupe.ts';
 
 /** Marks on the page: a loop and a line for each word, and the line being drawn. */
 export const MARKS = WORDS.length * 2 + 1;
@@ -14,8 +15,8 @@ const LIVE = WORDS.length * 2;
 /** Seconds the hand waits after a visitor's last touch, and how many more after one finds a word. */
 const PATIENCE = 4;
 const PRAISE = 5;
-/** Seconds to draw a loop, to cross a word off, and between a word and the next. */
-const PACE = { loop: 0.85, strike: 0.28, reach: 0.55, rest: 0.5 };
+/** Seconds to reach a word, to draw its loop, to get back to the list and to cross it off there. */
+const PACE = { reach: 0.42, loop: 0.75, back: 0.3, strike: 0.28 };
 /** How much nearer the view comes for a loop, as a share of the way to the page. */
 const CLOSE = 0.42;
 
@@ -99,6 +100,8 @@ export function createDirector(options: {
   const answer = (word: number) => {
     found[word] = true;
     latest = word;
+    closing = 0;
+    for (const lines of drawn) lines.alpha = 1;
     release(found, word);
     const [from, to] = endsOf(word);
     const [x, y] = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
@@ -108,6 +111,17 @@ export function createDirector(options: {
 
   const go = (word: number, does: typeof task.does) => {
     task = { word, does, t: 0 };
+  };
+
+  /** Waits with the pen where a word's act wants it. */
+  const wait = (word: number) => {
+    const body = troupe.bodyOf(word);
+    const { lead } = troupe;
+    if (!body || !lead) return;
+    // Out of the way first, for the word to be read
+    const aside = [Math.min(body.heart[0] + 2.4, page.half[0] - 1), body.heart[1] - 1.3, 0.9];
+    const at = lead.t > 0 ? ACTS[WORDS[word]!].pen(lead.t, body, page) : aside;
+    for (let i = 0; i < 3; i++) hand.goal[i] = at[i]!;
   };
 
   /** Solves the next word by itself. Returns how firmly the hand holds the pen, 1 while it writes. */
@@ -125,7 +139,7 @@ export function createDirector(options: {
       return 0;
     }
     if (does === 'loop') {
-      if (t === dt || lines.loop === 0) sound('pen');
+      if (lines.loop === 0) sound('pen');
       lines.loop = Math.min(ease(Math.min(t / PACE.loop, 1)), 1);
       const [x, y] = along(loops[word]!, lines.loop);
       hand.put(x, y, 0);
@@ -136,25 +150,20 @@ export function createDirector(options: {
       return 1;
     }
     if (does === 'watch') {
-      const body = troupe.bodyOf(word);
-      if (body) {
-        const wait = ACTS[WORDS[word]!].pen(t - HOLD, body, page);
-        for (let i = 0; i < 3; i++) hand.goal[i] = wait[i]!;
-      }
+      wait(word);
       if (t > ACTS[WORDS[word]!].done + HOLD && !hand.loose) go(word, 'strike');
       return 0;
     }
     if (does === 'strike') {
       const [x, y] = strikes[word]![0]!;
-      const there = 0.42;
-      if (t < there) {
+      if (t < PACE.back) {
         hand.goal[0] = x;
         hand.goal[1] = y;
         hand.goal[2] = Math.max(0, 0.6 - t * 1.8);
         return 0.12;
       }
       if (lines.strike === 0) sound('strike');
-      lines.strike = Math.min((t - there) / PACE.strike, 1);
+      lines.strike = Math.min((t - PACE.back) / PACE.strike, 1);
       const at = along(strikes[word]!, lines.strike);
       hand.put(at[0], at[1], 0);
       if (lines.strike >= 1) go(word, 'rest');
@@ -162,7 +171,7 @@ export function createDirector(options: {
     }
     hand.goal[2] = 0.7;
     // Whatever is up has the page to itself until it is nearly done
-    if (t > PACE.rest * 0.4 && troupe.ending(1)) {
+    if (troupe.ending(1.2)) {
       const next = found.findIndex((each) => !each);
       if (next >= 0) go(next, 'reach');
     }
@@ -207,20 +216,25 @@ export function createDirector(options: {
     let [x, y] = [0, 0];
     let orbit = 0;
     const alone = !visited();
-    if (alone && (task.does === 'loop' || task.does === 'reach' || (lead && lead.t < 0))) {
+    const called = lead && lead.t < 0;
+    if (alone && (called || task.does === 'loop' || task.does === 'reach')) {
       near = CLOSE;
-      const [from, to] = endsOf(task.word);
+      const [from, to] = endsOf(called ? latest : task.word);
       [x, y] = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
     } else if (alone && lead && lead.t < lead.done) {
       const shot = lead.film?.(lead.t);
-      near = shot?.near ?? 0;
+      // An upright page has its headline across it, which a nearer view would cut
+      near = page.upright ? 0 : (shot?.near ?? 0);
       x = lead.body.origin[0];
       y = lead.body.origin[1] + (shot?.up ?? 0) * lead.body.scale;
       orbit = 1;
     }
-    // Never past the edge of the page
+    // Hardly past the edge of the page
     const [halfX, halfY] = page.half;
-    const within = (at: number, half: number) => Math.min(Math.max(at, -half * near), half * near);
+    const within = (at: number, half: number) => {
+      const most = (half + 2.4) * near;
+      return Math.min(Math.max(at, -most), most);
+    };
     goal.near = near;
     goal.atX = within(x, halfX);
     goal.atY = within(y, halfY);
@@ -315,6 +329,8 @@ export function createDirector(options: {
         if (hover) [hand.goal[0], hand.goal[1]] = hover;
         hand.goal[2] = writing ? 0 : hover ? 0.32 : 0.9;
         firm = writing ? 1 : 0.3;
+        // Let go of, the pen is the page's again
+        if (!hover && !live) wait(latest);
         // The hand picks the puzzle up where the visitor leaves it
         const next = found.findIndex((each) => !each);
         go(Math.max(next, 0), 'rest');

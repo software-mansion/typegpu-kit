@@ -18,6 +18,8 @@ const BIG = 1.36;
 export const catPose = (held: {
   /** Where it looks, across and up. */
   look: readonly [number, number];
+  /** How far its pupils slide after what it watches, from -1 to 1. */
+  gaze: number;
   tail: number;
   /** Where its paw goes, across and up, and how far it is raised. */
   paw: readonly [number, number];
@@ -25,7 +27,7 @@ export const catPose = (held: {
   /** How low its head is. */
   crouch: number;
 }): Pose => ({
-  a: [...held.look, held.tail, 0],
+  a: [...held.look, held.tail, held.gaze],
   b: [...held.paw, held.raised, held.crouch],
 });
 
@@ -119,8 +121,9 @@ const ink = (p: d.v3f, _normal: d.v3f, part: number) => {
   if (part > 0.5) {
     // Round pupils, wide with interest, that slide toward what it watches
     const side = std.sign(q.x);
-    const from = q.xy - d.vec2f(0.162 * side, 0.05) - pose.$.a.xy * d.vec2f(0.026, 0.026);
-    const pupil = std.smoothstep(0.074, 0.064, std.length(from * d.vec2f(1.12, 0.9)));
+    const from =
+      q.xy - d.vec2f(0.162 * side + pose.$.a.w * 0.04, 0.064) - pose.$.a.xy * d.vec2f(0.026, 0.026);
+    const pupil = std.smoothstep(0.069, 0.06, std.length(from * d.vec2f(1.12, 0.9)));
     const glint = std.smoothstep(0.022, 0.014, std.length(from - d.vec2f(-0.03, 0.034)));
     return std.mix(CLEAN, 1, pupil * (1 - glint));
   }
