@@ -42,7 +42,7 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   kinetic: ['/kit/images/', 'Textures from images', 'pictures made into textures'],
   lattice: ['/kit/taa/', 'Temporal antialiasing', 'smoothing over several frames'],
   'night-market': ['/kit/dof/', 'Depth of field', 'what the focus leaves soft'],
-  'night-switch': ['/kit/passes/#recording-each-frame', 'Passes', 'drawing into textures'],
+  'night-switch': ['/kit/passes/', 'Passes', 'drawing into textures'],
   ocean: ['/kit/cameras/', 'Cameras', 'where the eye looks from'],
   'open-roads': ['/kit/frames/', 'Frames', 'many steps in one frame'],
   platformer: ['/kit/lists/', 'Live lists', 'who is still alive'],
