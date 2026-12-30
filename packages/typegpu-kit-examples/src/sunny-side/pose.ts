@@ -32,10 +32,10 @@ export function filming({ sun, cracking, lifting, heat }: Moment, aspect: number
 
 /** The blade's middle and pitch over the lift: up behind the horizon, over the egg, at the eye. */
 const LIFT = [
-  { at: 0, pose: [0, -2.6, -4.4, 1.25] },
-  { at: 0.45, pose: [0, 0.3, -3.6, 1.05] },
-  { at: 0.78, pose: [0, 0.62, -0.7, 0.2] },
-  { at: 1, pose: [0, 1, 1.5, 0.6] },
+  { at: 0, pose: [0, -2.9, -4.6, 1.3] },
+  { at: 0.45, pose: [0, -0.05, -3.9, 1.12] },
+  { at: 0.78, pose: [0, 0.75, -1.1, 0.25] },
+  { at: 1, pose: [0, 1.05, 1.2, 0.5] },
 ] as const;
 
 function spatula(lifting: number): d.v4f | [number, number, number, number] {

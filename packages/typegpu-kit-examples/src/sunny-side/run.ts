@@ -12,9 +12,9 @@ const STEPS = 12;
  * The share of a difference in level that flows in a step, how thickness frees that, and how fast
  * a slope carries it, in cells a step for a slope of one cell's height in units of floor.
  */
-const FLOW = { rate: 0.2, free: 30, fall: 5.5 };
+const FLOW = { rate: 0.2, free: 30, fall: 11 };
 /** Yolk that wells up from the wound in a step, in units of floor. */
-const WELL = 0.0011;
+const WELL = 0.0014;
 /** Where the wound is, before the yolk's middle, and how wide. */
 const WOUND = { at: d.vec2f(0.03, YOLK.radius * 0.72), wide: 0.13 };
 

@@ -117,7 +117,7 @@ export function createWhite(root: TgpuRoot, shot: TgpuUniform<typeof Shot>, run:
     const inside = OUTLINE.radius * spread * (1 + still.w) - away;
     // Lace: bubbles that burst in the thin crust and left holes
     const thin = 1 - std.smoothstep(0.02, 0.15, inside);
-    const holes = (1 - std.smoothstep(0.16, 0.34, still.z)) * thin * std.smoothstep(0.004, 0.03, inside);
+    const holes = (1 - std.smoothstep(0.16, 0.34, still.z)) * thin * std.smoothstep(0.035, 0.06, inside);
     const cover = std.smoothstep(0, 0.012, inside) * (1 - holes);
 
     const sheet = 0.026 * (1 - std.exp(-std.max(inside, 0) / 0.03));
@@ -214,8 +214,22 @@ export function createWhite(root: TgpuRoot, shot: TgpuUniform<typeof Shot>, run:
   const castPipeline = root.createComputePipeline({ compute: cast });
   let baked = false;
 
+  const tiled = root.createSampler({
+    magFilter: 'linear',
+    minFilter: 'linear',
+    addressModeU: 'mirror-repeat',
+    addressModeV: 'mirror-repeat',
+  });
+
   return {
     at,
+
+    /** Height of the puffs without the egg's outline, over a plane that they tile. */
+    puffsAt: (uv: d.v2f) => {
+      'use gpu';
+      const shape = std.textureSampleLevel(shapes.read.$, tiled.$, uv, 0);
+      return shape.x * (0.35 + shape.y * 0.65);
+    },
 
     /** Over a place: the height the sun clears, the depth of that edge, and the height around. */
     shadeAt: (place: d.v2f) => {

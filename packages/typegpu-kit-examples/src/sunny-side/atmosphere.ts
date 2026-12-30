@@ -260,9 +260,10 @@ export function createAtmosphere(root: TgpuRoot, mix: AirMix) {
       return std.mix(side, above.xyz, std.saturate(up * 0.6 + 0.3));
     },
 
+    /** Haze close by, whose light has scattered more than once and lost some of its aim. */
     phase: (cos: number) => {
       'use gpu';
-      return phaseMie(cos, air.$.forward);
+      return phaseMie(cos, air.$.forward * 0.72);
     },
 
     /** Changes the air, which bakes again at the next `bake`. */

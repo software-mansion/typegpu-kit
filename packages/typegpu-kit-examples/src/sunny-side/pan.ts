@@ -10,8 +10,10 @@ import type { White } from './white.ts';
 
 /** Sunlight outside the air, in the units the exposure brings to the screen. */
 const SUNLIGHT = 14;
-const STEPS = { white: 56, refine: 6, iron: 56, haze: 18 };
+const STEPS = { white: 110, refine: 6, iron: 56, haze: 18 };
 const FAR = 9;
+/** The shortest step towards the white, in units of floor. */
+const STRIDE = 0.0065;
 /** A photographer's graduated filter over the bright half of the picture. */
 const GRADUATED = 0.17;
 /** Starlight, in the units of `SUNLIGHT`. */
@@ -24,7 +26,7 @@ const SEA = 1.5;
 /** Height in which the pan's haze thins by a factor of e. */
 const HAZE_HEIGHT = 0.075;
 const WHITE = d.vec3f(0.94, 0.925, 0.88);
-const TOAST = d.vec3f(0.62, 0.27, 0.06);
+const TOAST = d.vec3f(0.7, 0.34, 0.09);
 const CHAR = d.vec3f(0.035, 0.018, 0.01);
 const YOLK_SKIN = d.vec3f(1, 0.25, 0.008);
 
@@ -56,13 +58,11 @@ export function createPan(root: TgpuRoot, parts: Parts) {
   const noise = perlin3d.staticCache({ root, size: d.vec3u(32, 32, 32) });
   const starAt = skies.stars({ cells: 90, chance: 0.16, size: 0.75 });
 
-  const seaAt = (place: d.v2f, slow: number) => {
+  const seaAt = (place: d.v2f) => {
     'use gpu';
-    const large = std.abs(perlin3d.sample(d.vec3f(place, slow)));
-    const middle = std.abs(perlin3d.sample(d.vec3f(place * 2.3 + 5, slow * 2)));
-    const small = std.abs(perlin3d.sample(d.vec3f(place * 5.1 + 9, slow * 3)));
-    const fine = std.abs(perlin3d.sample(d.vec3f(place * 11 + 3, slow * 4)));
-    return 0.62 - large * 1.7 - middle * 0.75 - small * 0.4 - fine * 0.2;
+    const swell = perlin3d.sample(d.vec3f(place * 0.55, 4.5)) * 0.5 + 0.5;
+    const near = white.puffsAt(place * 0.21) * 4.6;
+    return swell * 0.35 + (near + white.puffsAt(place.yx * 0.083 + 0.31) * 3) * (0.35 + swell * 0.65);
   };
 
   /** Sunlight at a place in the pan before anything shades it. */
@@ -101,15 +101,15 @@ export function createPan(root: TgpuRoot, parts: Parts) {
     'use gpu';
     const far = -eye.y;
     const away = (start.y + SEA) / std.max(far, 1e-3);
-    const place = (start.xz + eye.xz * away) * 0.42;
-    const slow = shot.$.time * 0.02;
-    const cloud = seaAt(place, slow);
-    // Lit from ahead, by how the tops fall towards the sun
-    const lee = seaAt(place + d.vec2f(0, -0.09), slow);
+    const place = start.xz + eye.xz * away + d.vec2f(shot.$.time * 0.03, 0);
+    const cloud = seaAt(place);
+    // Lit from ahead, by how the tops fall towards the sun, and lost in their own shade below
+    const lee = seaAt(place + d.vec2f(0.02, -0.1));
     const mu = sunSine(shot.$.sun, d.f32(0), d.f32(0.45));
-    const sun = air.sunlight(ALTITUDE, mu) * std.saturate(0.32 + (cloud - lee) * 2.6);
-    const sky = air.skylight(mu, d.f32(1), d.f32(0)) * (0.25 + 0.75 * std.saturate(cloud + 0.5));
-    const lit = (sun * 0.34 + sky * 0.8) * std.mix(0.3, 1, std.smoothstep(-0.35, 0.3, cloud));
+    const sun = air.sunlight(ALTITUDE, mu) * std.saturate(0.42 + (cloud - lee) * 2.2);
+    const deep = std.smoothstep(0.1, 0.85, cloud);
+    const sky = air.skylight(mu, d.f32(1), d.f32(0)) * (0.35 + 0.65 * deep);
+    const lit = sun * (0.16 + 0.42 * deep) + sky * 1.1;
     return std.mix(skyIn(eye, shot.$.tilt), lit, std.exp(-away * 0.11)) * (SUNLIGHT * GRADUATED);
   };
 
@@ -141,7 +141,7 @@ export function createPan(root: TgpuRoot, parts: Parts) {
     const low = air.sunlight(ALTITUDE, sunSine(shot.$.sun, d.f32(0), 0.42));
     const limb = 0.22 + 0.78 * std.saturate(facing) ** 0.7;
     // Even before it rises its core is warm
-    return (low * 0.24 + d.vec3f(0.018, 0.012, 0.008)) * YOLK_SKIN * limb;
+    return (low * 0.2 + d.vec3f(0.018, 0.012, 0.008)) * YOLK_SKIN * limb;
   };
 
   const shadeWhite = (point: d.v3f, eye: d.v3f, map: d.v4f) => {
@@ -273,15 +273,22 @@ export function createPan(root: TgpuRoot, parts: Parts) {
     const sun = sunAt(point);
     const facing = -std.dot(eye, normal);
     const bounce = std.reflect(eye, normal);
-    const mirror = skyIn(bounce, shot.$.tilt * 0.6) * SUNLIGHT;
+    const mirror = skyIn(bounce, shot.$.tilt * 0.6) * SUNLIGHT + NIGHT * 4;
     const ambient = ambientAt(point, normal, toSun);
     const lit = std.saturate(std.dot(normal, toSun));
     const half = std.normalize(toSun - eye);
     if (kind === STEEL) {
-      return (
-        mirror * d.vec3f(0.55, 0.57, 0.6) * fresnel(facing, 0.75) +
-        sun * d.vec3f(0.5, 0.5, 0.52) * (glint(normal, half, d.f32(40)) * 0.5 + lit * 0.12)
-      );
+      // Brushed along its length, and so far off that the air lies over it
+      const brushed = perlin3d.sample(d.vec3f(point.x * 70, point.yz * 1.2)) * 0.13;
+      const n = std.normalize(normal + d.vec3f(brushed, brushed * 0.4, 0));
+      const back = std.reflect(eye, n);
+      const above = skyIn(d.vec3f(back.x, std.abs(back.y) * 0.8 + 0.12, back.z), d.f32(0)) * SUNLIGHT;
+      const steel =
+        above * d.vec3f(0.62, 0.65, 0.7) * (0.45 + 0.55 * std.saturate(n.y + 0.4)) +
+        sun * d.vec3f(0.5, 0.49, 0.47) * (glint(n, half, d.f32(22)) * 0.6 + lit * 0.05) +
+        NIGHT * 3;
+      const veil = 1 - std.exp(std.max(std.distance(point, cameras.current.$.position) - 2.6, 0) * -0.13);
+      return std.mix(steel, skyIn(eye, shot.$.tilt) * (SUNLIGHT * GRADUATED), veil);
     }
     if (kind === SHELL) {
       const speck = perlin3d.sample(point * 60) * 0.06;
@@ -294,7 +301,8 @@ export function createPan(root: TgpuRoot, parts: Parts) {
       );
     }
     if (kind === RAW) {
-      return d.vec3f(0.09, 0.034, 0.003) * (0.4 + 0.6 * std.saturate(facing)) + mirror * fresnel(facing, 0.05);
+      const wet = glint(normal, std.normalize(d.vec3f(-0.5, 0.75, 0.3) - eye), d.f32(60));
+      return d.vec3f(0.075, 0.024, 0.0012) * std.saturate(facing) + mirror * fresnel(facing, 0.05) + wet * 0.02;
     }
     const grain = perlin3d.sample(point * 90) * 0.5 + 0.5;
     return (
@@ -381,10 +389,9 @@ export function createPan(root: TgpuRoot, parts: Parts) {
     const leave = std.min(reach, floorAt);
     let map = d.vec4f();
     if (eye.y < 0 && enter < leave) {
-      const stride = (leave - enter) / STEPS.white;
       let before = enter;
-      for (let i = d.u32(1); i <= STEPS.white; i++) {
-        const next = enter + stride * d.f32(i);
+      let next = enter;
+      for (let i = d.u32(0); i < STEPS.white; i++) {
         const point = start + eye * next;
         const here = white.at(point.xz);
         if (here.y > 0.5 && point.y < here.x) {
@@ -405,7 +412,12 @@ export function createPan(root: TgpuRoot, parts: Parts) {
           map = white.at((start + eye * below).xz);
           break;
         }
+        if (next >= leave) {
+          break;
+        }
         before = next;
+        // Longer strides high over the clouds
+        next = std.min(leave, next + std.max(STRIDE, (point.y - here.x) * 0.55));
       }
     }
 
