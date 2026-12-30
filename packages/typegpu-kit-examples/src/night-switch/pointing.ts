@@ -1,4 +1,4 @@
-// Hands on the switch: a tap flips it, a stroke on the track rolls its ball, any other turns the view
+// Hands on the switch: a tap flips it, a stroke on its track rolls the ball, others turn the view
 
 import { cameras } from '@typegpu/kit';
 import type { Pointing } from '../contract.ts';
@@ -49,6 +49,11 @@ export function createPointing({ view, mechanism, audio }: Parts) {
     get rolling() {
       return stroke?.moved === true && stroke.offset !== undefined;
     },
+    /** Flips the switch from the panel. */
+    flip() {
+      audio.wake();
+      mechanism.flip(mechanism.heading);
+    },
     press() {
       // Hosts may press before they end the tap's stroke, which must not let go of the ball again
       stroke = undefined;
@@ -88,5 +93,5 @@ export function createPointing({ view, mechanism, audio }: Parts) {
       if (stroke?.moved && stroke.offset !== undefined) mechanism.release();
       stroke = undefined;
     },
-  } satisfies Pointing & { busy: boolean; rolling: boolean };
+  } satisfies Pointing & { busy: boolean; rolling: boolean; flip(): void };
 }

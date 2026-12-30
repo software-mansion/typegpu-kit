@@ -36,9 +36,9 @@ interface Parts {
 export function createDrawings(root: Scope, { solids, others, motion, paint, dither }: Parts) {
   const { passed, beyond, place, swell } = motion;
   /** Width of outlines in pixels, half of it on each face. */
-  const line = root.createUniform(d.f32, 1.1);
+  const line = root.createUniform(d.f32);
 
-  /** Returns 1 where an outline runs: along the edges of flat faces, and round ones' silhouettes. */
+  /** Returns 1 where an outline runs along the edges of a flat face. */
   const outlined = (vertex: d.Infer<typeof Vertex>, slope: d.v2f) => {
     'use gpu';
     const face = vertex.face;

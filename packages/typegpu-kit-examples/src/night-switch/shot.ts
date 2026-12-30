@@ -14,7 +14,7 @@ const TALL = 26.6;
 const DRIFT = { yaw: 0.17, pace: (Math.PI * 2) / SHOW.loop };
 /** The close-up: its share of the distance, where it looks, and when it comes and goes. */
 const CLOSE = { distance: 0.4, x: TRAVEL * 0.8, y: CENTRE + 0.4, from: 4.3, to: 5.9, back: 6.7 };
-/** The close-up on an upright phone, which looks over the sign. */
+/** The close-up on an upright phone, which aims over the ball to leave the stars their sky. */
 const CLOSE_UPRIGHT = { distance: 0.34, x: TRAVEL, y: CENTRE + 3.6 };
 /** How much nearer a clunk throws the view, and how fast it recovers, a second. */
 const PUNCH = { depth: 0.09, recovery: 6 };
@@ -40,8 +40,9 @@ export function createShot(root: Scope, surface: Surface) {
     const mix = (key: keyof typeof LANDSCAPE) =>
       LANDSCAPE[key] + (PORTRAIT[key] - LANDSCAPE[key]) * upright;
     const fov = mix('fov');
-    const half = Math.tan(fov / 2) * 2;
-    const distance = Math.max(TALL / half, mix('wide') / (half * aspect));
+    /** Height of the picture for each unit of distance. */
+    const spread = Math.tan(fov / 2) * 2;
+    const distance = Math.max(TALL / spread, mix('wide') / (spread * aspect));
     return { fov, distance, pitch: mix('pitch'), height: mix('height'), upright };
   };
   const rest = fitted();
@@ -62,6 +63,8 @@ export function createShot(root: Scope, surface: Surface) {
   const written = { yaw: 0, pitch: rest.pitch, distance: rest.distance };
   let quiet = Infinity;
   let close = 0;
+  /** Whether the show has run up to its close-up, rather than gone on from after it. */
+  let due = false;
   let punch = 0;
   let phase = 0;
 
@@ -71,9 +74,9 @@ export function createShot(root: Scope, surface: Surface) {
     get upright() {
       return fitted().upright;
     },
-    /** The clunk is felt in the camera. */
+    /** The clunk is felt in the camera, as hard as `strength`, 0 to 1. */
     kick(strength: number) {
-      punch = strength;
+      punch = Math.max(punch, strength);
     },
     /**
      * Moves the view on. `show` holds the seconds into the unattended show, while it runs, and
@@ -95,8 +98,10 @@ export function createShot(root: Scope, surface: Surface) {
       turned.pitch = (turned.pitch + by.pitch) * home;
       turned.distance = (turned.distance + by.distance) * home;
 
+      if (show === undefined) due = false;
+      else if (show < CLOSE.from) due = true;
       const near =
-        show === undefined
+        show === undefined || !due
           ? 0
           : smooth((show - CLOSE.from) / (CLOSE.to - CLOSE.from)) *
             (1 - smooth((show - CLOSE.back) / (SHOW.day - CLOSE.back)));

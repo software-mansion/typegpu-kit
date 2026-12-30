@@ -169,9 +169,7 @@ export function createMechanism(listener: Listener) {
       throwTo(from ? 0 : 1);
     },
     /** Moves everything on. The show waits while somebody's hand is `busy`. */
-    update(seconds: number, busy: boolean) {
-      // After a hitch the ball, its waves and the show go on together from where they were
-      const dt = Math.min(seconds, 0.1);
+    update(dt: number, busy: boolean) {
       idle += dt;
       if (held !== undefined && idle <= PATIENCE) idle = 0;
       if (!busy && idle > PATIENCE) perform(dt);

@@ -15,12 +15,12 @@ import { createPointing } from './pointing.ts';
 import { createShot } from './shot.ts';
 import { buildSky } from './sky.ts';
 import { buildBall, buildSwitch } from './switchgear.ts';
-import { buildTown } from './town.ts';
+import { buildCyclist, buildTown } from './town.ts';
 
 /** Side of a square as large as a 1280 × 800 picture, whose dots and lines others scale from. */
 const STANDARD = Math.sqrt(1280 * 800);
 
-/** A dark mode switch as big as a building: its ball is the sun, and flipping it turns day to night. */
+/** A dark mode switch as big as a building, whose ball is the sun: flipping it brings the night. */
 export async function createScene(root: Scope, surface: Surface) {
   const values = {
     /** Pixels between dots at half tone, on a 1280 × 800 picture. */
@@ -52,6 +52,8 @@ export async function createScene(root: Scope, surface: Surface) {
   const glows = buildTown(solids);
   const others = createBuilder();
   buildBall(others);
+  // Its strokes are too thin for the shadow map to hold
+  buildCyclist(others);
   buildSky(others);
   buildCursor(others);
 
@@ -94,7 +96,7 @@ export async function createScene(root: Scope, surface: Surface) {
       fitLook();
       inks.choose(values.inks);
     },
-    actions: { flip: () => pointing.press() },
+    actions: { flip: () => pointing.flip() },
   };
 
   const fitLook = () => {
@@ -110,6 +112,7 @@ export async function createScene(root: Scope, surface: Surface) {
 
   const pointing = createPointing({ view, mechanism, audio });
   root.add(audio);
+  let time = 0;
 
   return {
     view,
@@ -118,12 +121,18 @@ export async function createScene(root: Scope, surface: Surface) {
 
     frame(frame: Frame) {
       if (screen.fit()) fitLook();
-      mechanism.update(frame.dt, pointing.busy);
-      cursor.update(frame.dt, mechanism.show);
-      motion.write(mechanism, cursor, shot.upright, frame.time);
-      audio.update(frame.dt, Math.abs(mechanism.speed), mechanism.night === 1);
-      shot.update(frame.dt, mechanism.show, pointing.rolling);
-      inks.write(mechanism, frame.dt);
+      // After a hitch everything goes on together from where it was
+      const dt = Math.min(frame.dt, 0.1);
+      time += dt;
+      mechanism.update(dt, pointing.busy);
+      if (cursor.update(dt, mechanism.show)) {
+        audio.click();
+        shot.kick(0.3);
+      }
+      motion.write(mechanism, cursor, shot.upright, time);
+      audio.update(dt, Math.abs(mechanism.speed), mechanism.night === 1);
+      shot.update(dt, mechanism.show, pointing.rolling);
+      inks.write(mechanism, dt);
 
       shadow.record(frame);
       world.record(frame);

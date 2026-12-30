@@ -3,12 +3,14 @@
 
 import { KIND, MOVE, scatter, type Builder, type V2, type V3 } from './builder.ts';
 import { AVENUE, heightAt } from './land.ts';
+import { RIDER } from './motion.ts';
 
 /** A small light that comes on at night: its place and reach, and when it does, 0 to 1. */
 export interface Glow {
   readonly at: V3;
   readonly reach: number;
   readonly seed: number;
+  /** Share of light it gives beside itself. */
   readonly power: number;
 }
 
@@ -110,7 +112,7 @@ function house(build: Builder, spec: House, index: number, glows: Glow[]) {
     p(top[0], top[1] + thick, f),
     p(top[0], top[1] + thick, g),
   ]);
-  // Barge boards along the gable, ink by day and paper by night, so the roofline reads against walls and sky
+  // Barge boards along the gable, ink by day and paper by night, so rooflines stand out
   use({ kind: KIND.trim });
   for (const [side, end] of [
     [f, 1],
@@ -270,8 +272,9 @@ function neighbour(build: Builder, at: V2, size: number) {
   blob([ground[0], ground[1] + 0.74 * size, ground[2]], 0.13 * size, 1, 10);
 }
 
-/** A flat silhouette riding along x: strokes and rings in its own plane. */
-function cyclist(build: Builder, z: number) {
+/** Adds a flat silhouette riding along x: strokes and rings in its own plane. */
+export function buildCyclist(build: Builder) {
+  const { z } = RIDER;
   const { use, quad, blob } = build;
   // Ink by day and paper by night, or its thin strokes would vanish in the dark
   use({ kind: KIND.figure, tone: 1, pivot: [0, z], seed: 0, lift: 1.5, move: MOVE.ride });
@@ -372,6 +375,5 @@ export function buildTown(build: Builder) {
     [-7.4, 7.6],
   ];
   people.forEach((at, i) => neighbour(build, at, 0.68 + scatter(i + 1, 2) * 0.2));
-  cyclist(build, 11);
   return glows;
 }

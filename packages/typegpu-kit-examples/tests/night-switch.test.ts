@@ -122,6 +122,35 @@ it('holds the ball halfway without latching, and falls to the nearer stop when l
   expect(mechanism.night).toBe(1);
 });
 
+it('flips from the panel after a stroke, whatever the stroke did', () => {
+  const { mechanism, pointing, run } = switchgear();
+  pointing.drag(0.36, 0.45, true);
+  pointing.drag(0.66, 0.45, false);
+  run(1);
+  pointing.end();
+  run(2);
+  expect(mechanism.night).toBe(1);
+  pointing.flip();
+  run(2);
+  expect(mechanism.night).toBe(0);
+});
+
+it('stays wide when the show goes on from a night somebody made', async () => {
+  const { scene, end, run, warmUp } = await build();
+  await warmUp();
+  await run(30, 1 / 60);
+  scene.settings.actions?.['flip']?.();
+  await run(60 * 3, 1 / 60);
+  const { distance } = scene.view.goal;
+  let nearest = distance;
+  for (let i = 0; i < 60 * 3; i++) {
+    await run(1, 1 / 60);
+    nearest = Math.min(nearest, scene.view.goal.distance);
+  }
+  expect(nearest).toBeGreaterThan(distance * 0.85);
+  end();
+});
+
 it('turns the view off the switch, back at once from its limits, and home without unwinding', async () => {
   const { scene, end, run, warmUp } = await build();
   await warmUp();

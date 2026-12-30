@@ -5,7 +5,7 @@ import { d, std } from 'typegpu';
 import type { Mechanism } from './mechanism.ts';
 
 type Pair = readonly [paper: string, ink: string];
-interface Set {
+interface Palette {
   readonly day: Pair;
   readonly dusk: Pair;
   readonly night: Pair;
@@ -37,7 +37,7 @@ const SETS = {
     dusk: ['#ff9d3c', '#2e1204'],
     night: ['#ffb000', '#140a02'],
   },
-} as const satisfies Readonly<Record<string, Set>>;
+} as const satisfies Readonly<Record<string, Palette>>;
 
 /** Seconds the colours take to turn with a wave. */
 const TURNING = 1.1;
@@ -48,7 +48,7 @@ export const INKS = Object.keys(SETS) as InkName[];
 const parse = (hex: string) =>
   [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
 
-const read = ({ day, dusk, night }: Set) => ({
+const read = ({ day, dusk, night }: Palette) => ({
   day: [parse(day[0]), parse(day[1])] as const,
   dusk: [parse(dusk[0]), parse(dusk[1])] as const,
   night: [parse(night[0]), parse(night[1])] as const,

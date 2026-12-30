@@ -139,7 +139,7 @@ export function createAudio(on: () => boolean) {
 
     /** The ball hits a stop: a thump and the latch's iron, then air rushing over the land. */
     clunk(strength: number, night: boolean, latched: boolean) {
-      if (!live || !on()) return;
+      if (!live || live.context.state !== 'running' || !on()) return;
       const { tone, hush } = live;
       const pan = night ? 0.25 : -0.25;
       const hit = Math.max(0.05, strength);
@@ -155,9 +155,17 @@ export function createAudio(on: () => boolean) {
       next = 1.5;
     },
 
+    /** The pointer's click. */
+    click() {
+      if (!live || live.context.state !== 'running' || !on()) return;
+      live.tone({ from: 2600, to: 1500, length: 0.03, level: 0.12, pan: 0.25 });
+      live.tone({ from: 1900, to: 1200, length: 0.025, level: 0.08, delay: 0.085, pan: 0.25 });
+    },
+
     /** Follows the ball's speed, and lets birds or crickets have their turn. */
     update(dt: number, speed: number, night: boolean) {
-      if (!live) return;
+      // Before a touch allows sound, events would pile up at the time it starts
+      if (!live || live.context.state !== 'running') return;
       const { context, master, rolling, depth, tone } = live;
       const now = context.currentTime;
       master.gain.setTargetAtTime(on() ? LEVEL : 0, now, FADE);
@@ -167,7 +175,7 @@ export function createAudio(on: () => boolean) {
       rolling.gain.setTargetAtTime(0, now + 0.2, 0.05);
       depth.frequency.setTargetAtTime(70 + Math.min(3, speed) * 75, now, 0.05);
       next -= dt;
-      if (next > 0 || context.state !== 'running') return;
+      if (next > 0) return;
       next = between(night ? CHIRP : SONG);
       if (!on()) return;
       if (night) cricket(tone);

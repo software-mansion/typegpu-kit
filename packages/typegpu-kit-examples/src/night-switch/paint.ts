@@ -29,7 +29,7 @@ export const Spot = d.struct({
   since: d.f32,
 });
 
-/** Craters as a direction from the moon's middle and the cosine-free radius of each. */
+/** Craters by x, y and radius on the moon's near side, in shares of its radius. */
 const CRATERS = [
   [0.1, 0.42, 0.24],
   [-0.46, 0.2, 0.17],
@@ -88,6 +88,10 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
   const lamplight = (spot: d.Infer<typeof Spot>, day: number) => {
     'use gpu';
     let sum = d.f32(0);
+    // None is lit by day
+    if (spot.night < 0.5 && day > 0.7) {
+      return sum;
+    }
     for (let i = 0; i < glows.length; i++) {
       const lamp = lamps.$[i];
       const to = lamp.at - spot.world;
@@ -147,7 +151,14 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
   };
 
   /** Light arriving from the ball: x from its sun, y from its moon, shadows included. */
-  const ballLight = (world: d.v3f, normal: d.v3f, wrap: number, night: number, held: number) => {
+  const ballLight = (
+    world: d.v3f,
+    normal: d.v3f,
+    wrap: number,
+    night: number,
+    held: number,
+    own: number,
+  ) => {
     'use gpu';
     const middle = state.$.ball + d.vec3f(0, 0, AHEAD);
     const to = middle - world;
@@ -160,7 +171,9 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
     }
     // Which half of the ball faces this place
     const side = -std.dot(towards, state.$.shine);
-    const seen = std.smoothstep(-0.12, 0.42, side + 0.1);
+    // The hidden sun reaches round to the switch it glows in, but not over the land at night
+    const spill = std.mix(-0.22, 0.2, night * (1 - own));
+    const seen = std.smoothstep(spill, spill + 0.5, side);
     const bright = std.mix(std.max(seen, held), seen * (1 - held), night);
     const pale = std.smoothstep(0, 0.5, -side + 0.1);
     const fade = 1 / (1 + (far * far) / 1500);
@@ -247,11 +260,10 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
 
     const soft = std.select(d.f32(0.04), d.f32(0.3), kind === KIND.leaf);
     // The switch is lit at once, and by night the hidden sun still glows round the moon
-    const near = std.select(state.$.held, d.f32(0), kind === KIND.body);
-    const light = ballLight(world, spot.normal, soft, night, near);
+    const own = std.select(d.f32(0), d.f32(1), kind === KIND.body);
+    const light = ballLight(world, spot.normal, soft, night, state.$.held * (1 - own), own);
     const small = lamplight(spot, day);
 
-    // Shade is nearly solid ink and sunlit planes nearly bare paper, as on a printed poster
     // The sky lights walls, and the land beside and behind the switch. Before it only the ball
     // does, so shadows there are solid ink
     const before = std.smoothstep(2, 9, world.z);
@@ -275,26 +287,26 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
       const high = std.dot(spot.normal, std.normalize(d.vec3f(-0.5, 0.75, 0.45)));
       lighting += std.smoothstep(0, 1, high) * 0.62 * night;
     }
-    let own = spot.tone;
+    let shine = spot.tone;
     if (kind === KIND.land) {
       const aside = std.abs(world.x);
       const paved =
         std.step(aside, AVENUE.half) * std.step(AVENUE.start, world.z) * std.step(world.z, 60);
       const meadow = 0.86 + 0.24 * perlin3d.sample(d.vec3f(world.x * 0.16, 0.5, world.z * 0.16));
-      own = std.mix(meadow, 1.06, paved);
+      shine = std.mix(meadow, 1.06, paved);
       // The rider crosses a patch of dark, to be seen against
       const beside = (world.xz - rider() - d.vec2f(0, -1.9)) / d.vec2f(1.9, 3.4);
-      own *= std.mix(1, std.smoothstep(0.1, 1.5, std.length(beside)), night);
+      shine *= std.mix(1, std.smoothstep(0.1, 1.5, std.length(beside)), night);
       // Starlight shows how the hills lie
       lighting += 0.2 * night * (1 - paved);
       // A kerb of ink along both sides
       const kerb = std.step(std.abs(aside - AVENUE.half), 0.07) * std.step(AVENUE.start, world.z);
-      own *= 1 - kerb;
+      shine *= 1 - kerb;
     }
     if (kind === KIND.roof) {
-      own *= 0.92;
+      shine *= 0.92;
     }
-    const value = own * lighting;
+    const value = shine * lighting;
     return std.saturate((value - 0.09) * 1.17);
   };
 

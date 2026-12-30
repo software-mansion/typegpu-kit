@@ -1,4 +1,5 @@
-// The waves on the GPU: which side of them a place is on, and how they throw what they pass
+// Everything that moves, on the GPU: the waves and what they throw into the air, the ball, the
+// cyclist, the birds, clouds and stars, and the pointer among them
 
 import { cameras, type Scope } from '@typegpu/kit';
 import { d, std } from 'typegpu';
@@ -29,7 +30,7 @@ const State = d.struct({
    * about to lose.
    */
   held: d.f32,
-  /** Where the pointer's tip rests, how far it has come down to the ball, and how hard it presses. */
+  /** Where the pointer's tip rests, how far it has come down to the ball, and its press. */
   rest: d.vec3f,
   reach: d.f32,
   press: d.f32,
@@ -50,20 +51,21 @@ const Placed = d.struct({ position: d.vec3f, normal: d.vec3f });
 /** Seconds a thing stays in the air. */
 const FLIGHT = 0.5;
 
-/** Seconds until land the wave has yet to reach may lose the light, by when it is off the picture. */
+/** Seconds until land still ahead of the wave may lose the light, by when it is out of sight. */
 const HOLDING = 2.8;
 /** How far the lamp in the ball shines from before its middle, so the track's wall stays lit. */
 export const AHEAD = 2.4;
 
 /** The cyclist crosses the avenue twice a show, and meets the first wave until someone flips it. */
 const RIDE_PACE = (Math.PI * 2) / SHOW.loop;
+const RIDE_START = 1.42;
 /** How far the cyclist rears up, in radians. */
 const WHEELIE = 0.85;
 /** How far before the switch the cyclist rides, and how large. */
-const RIDER = { z: 11, size: 1.35 };
+export const RIDER = { z: 11, size: 1.35 };
 /** The pointer's size for each unit it is away from the eye, which keeps it the same on screen. */
 const POINTER_SIZE = 0.0105;
-/** Units a wave runs before it speeds up, so it is soon over the hills, and what later ones count. */
+/** Units a wave runs before it speeds up over the hills, and how much each later one counts. */
 const SPEEDUP = { from: 30, share: 0.55 };
 
 /** Seconds the wave takes to reach the sky after the hills before it. */
@@ -186,7 +188,7 @@ export function createMotion(root: Scope) {
   /** Where the cyclist is: to and fro across the avenue, turning round behind the houses. */
   const rider = () => {
     'use gpu';
-    return d.vec2f(std.sin(state.$.time * RIDE_PACE + 1.42) * 6.4, RIDER.z);
+    return d.vec2f(std.sin(state.$.time * RIDE_PACE + RIDE_START) * 6.4, RIDER.z);
   };
 
   /** Moves a corner to where it is now. */
@@ -218,7 +220,7 @@ export function createMotion(root: Scope) {
       normal = spun(normal, state.$.turn);
     } else if (corner.moves === MOVE.ride) {
       const x = rider().x;
-      const facing = std.select(d.f32(-1), d.f32(1), std.cos(time * RIDE_PACE + 1.42) > 0);
+      const facing = std.select(d.f32(-1), d.f32(1), std.cos(time * RIDE_PACE + RIDE_START) > 0);
       const thrown = jump(d.vec2f(x, pivot.y));
       // The wave lifts the front wheel, and it stays up a while
       const since = passed(d.vec3f(x, 1, pivot.y), d.f32(0)).since;

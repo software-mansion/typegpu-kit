@@ -6,10 +6,13 @@ import { KIND, MOVE, unit, type Builder, type V2, type V3 } from './builder.ts';
 /** The ball's radius, and how far its centre travels to either side. */
 export const BALL = 5;
 export const TRAVEL = 5.6;
-/** Height of the plinth, and of the ball's centre over the ground. */
+/** Height and depth of the plinth. */
 const PLINTH = 3;
+const DEEP = 8.2;
+/** Half the pill's height, and half that of the hole in it. */
 const RIM = 6.45;
 const HOLE = 5.35;
+/** Height of the ball's centre over the ground. */
 export const CENTRE = PLINTH + RIM - 0.25;
 /** Depths of the pill's back, its front and the track's floor, along z. */
 const BACK = -3.4;
@@ -17,7 +20,6 @@ const FRONT = 1.7;
 const FLOOR = -2.9;
 /** Where the ball's centre rides, resting against the track's floor. */
 export const RIDE = FLOOR + BALL;
-const PLINTH_FRONT = 4.6;
 
 /** Points round the pill's outline at `radius`, with outward normals and the way along it. */
 function outline(radius: number, round = 28) {
@@ -205,16 +207,15 @@ function lettering(build: Builder, words: string, y: number, z: number, unitSize
 function plinth(build: Builder) {
   const { use, box } = build;
   use({ kind: KIND.wall, tone: 1.2, move: MOVE.still, pivot: [0, 0], lift: 0, seed: 0.3 });
-  const deep = PLINTH_FRONT * 2 - 1;
-  box([0, -1, 0], [27.4, 1.35, deep + 2.4]);
+  box([0, -1, 0], [27.4, 1.35, DEEP + 2.4]);
   use({ kind: KIND.sign });
-  box([0, 0.35, 0], [25.6, PLINTH - 0.7, deep]);
+  box([0, 0.35, 0], [25.6, PLINTH - 0.7, DEEP]);
   use({ kind: KIND.wall });
-  box([0, PLINTH - 0.35, 0], [26.4, 0.35, deep + 0.8]);
-  lettering(build, 'DARK MODE', 0.62, deep / 2 + 0.02, 0.262);
+  box([0, PLINTH - 0.35, 0], [26.4, 0.35, DEEP + 0.8]);
+  lettering(build, 'DARK MODE', 0.62, DEEP / 2 + 0.02, 0.262);
 }
 
-/** A ball from a cube, each face an even grid of whole cells so the dots run on across its edges. */
+/** Adds the ball: a cube blown up, whose faces hold whole cells so the dots cross its edges. */
 export function buildBall({ use, corner }: Builder) {
   use({ kind: KIND.knob, tone: 1, move: MOVE.roll, pivot: [0, 0], seed: 0, lift: 0 });
   const steps = 32;
