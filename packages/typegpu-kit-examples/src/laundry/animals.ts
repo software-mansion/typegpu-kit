@@ -23,19 +23,30 @@ const NOSE = rgb('#d9606a');
 const INK = rgb('#2b1a16');
 
 const HEAD = [0.39, 0.035, 0.07] as const;
+/** The far legs, limp, then the near ones, folded along the line. */
+const LEGS = [
+  {
+    elbow: [0.24, -0.08, -0.105],
+    paw: [0.2, -0.2, -0.1],
+    knee: [-0.24, -0.06, -0.13],
+    foot: [-0.16, -0.19, -0.12],
+  },
+  {
+    elbow: [0.13, -0.035, 0.13],
+    paw: [0.27, -0.055, 0.15],
+    knee: [-0.12, 0.0, 0.15],
+    foot: [-0.05, -0.055, 0.155],
+  },
+] as const;
 
-/** Lies along its line on its belly, legs dangling either side, facing the street. */
+/** Lies along its line on its belly, the near legs tucked up on it, the far ones dangling. */
 function catField(x: number, y: number, z: number): number {
   let body = egg(x, y, z, [0, 0.075, 0], [0.3, 0.115, 0.125]);
   body = melt(body, egg(x, y, z, [-0.23, 0.075, 0], [0.14, 0.13, 0.135]), 0.08);
   body = melt(body, egg(x, y, z, [0.22, 0.07, 0], [0.13, 0.11, 0.115]), 0.08);
   for (const [i, side] of [-1, 1].entries()) {
-    // Limp legs, no two hanging alike
-    const [fx, hind] = [0.2 + i * 0.075, -0.2 - i * 0.06];
-    const elbow = [fx + 0.03, -0.09, side * 0.105] as const;
-    const paw = [fx - 0.015 + i * 0.03, -0.235 + i * 0.03, side * 0.11] as const;
-    const knee = [hind - 0.05, -0.075, side * 0.13] as const;
-    const foot = [hind + 0.01 - i * 0.05, -0.215 - i * 0.02, side * 0.125] as const;
+    const [fx, hind] = [0.2 - i * 0.03, -0.2 - i * 0.02];
+    const { elbow, paw, knee, foot } = LEGS[i]!;
     const legs = Math.min(
       melt(
         limb(x, y, z, [fx, 0.04, side * 0.075], elbow, 0.05, 0.04),
@@ -84,7 +95,10 @@ function catPaint(x: number, y: number, z: number): Rgb {
   let coat = mixed(GINGER, STRIPE, (bands - 0.55) * 3.2 * (y > 0.02 ? 1 : 0.35));
   if (face) coat = mixed(GINGER, STRIPE, v > 0.045 ? (Math.cos(u * 170) - 0.2) * 2 : 0);
   const pale = Math.max(
-    (-0.19 - y) * 60,
+    (-0.155 - y) * 60,
+    ...[LEGS[1].paw, LEGS[1].foot].map(
+      ([px, py, pz]) => (0.066 - Math.hypot(x - px - 0.015, y - py + 0.02, z - pz)) * 80,
+    ),
     (0.052 - Math.hypot(u, (v + 0.045) * 1.2)) * (z > hz + 0.03 ? 90 : 0),
     (0.035 - y) * (x > 0.1 && x < 0.34 && Math.abs(z) < 0.07 ? 30 : 0),
   );

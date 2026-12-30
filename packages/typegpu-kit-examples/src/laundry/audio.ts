@@ -6,6 +6,8 @@ export interface Sound {
   pop(side: number): void;
   land(side: number, wet: number): void;
   squeak(side: number, speed: number): void;
+  /** A phone against a wall, twice. */
+  buzz(side: number): void;
   meow(): void;
   coo(): void;
   /** Follows the wind, from 0 to 1, and the washing still out in it. */
@@ -116,6 +118,13 @@ export function createSound(): Sound {
       const pitch = 1250 + speed * 90 + Math.random() * 160;
       tone('triangle', pitch, pitch * 1.35, voice(side, 0.045, 0.03, 0.09));
       tone('sine', pitch * 2.02, pitch * 2.6, voice(side, 0.02, 0.03, 0.07, 0.05));
+    },
+    buzz(side) {
+      if (!ready()) return;
+      for (const after of [0, 0.5]) {
+        tone('sawtooth', 148, 144, voice(side, 0.09, 0.015, 0.34, after));
+        tone('square', 74, 73, voice(side, 0.05, 0.015, 0.34, after));
+      }
     },
     meow() {
       if (!ready()) return;

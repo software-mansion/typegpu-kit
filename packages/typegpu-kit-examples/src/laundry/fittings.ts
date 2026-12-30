@@ -17,7 +17,7 @@ import { sculpt } from './sculpt.ts';
 import { NODES, ROPES } from './ropes.ts';
 import { NOTIFICATIONS, PIECES } from './pieces.ts';
 import type { Street } from './street.ts';
-import type { Washing } from './washing.ts';
+import type { Garment, Washing } from './washing.ts';
 
 const CORD = hexToLinearRgb('#efe6d2');
 const WOOD = hexToLinearRgb('#e0ac66');
@@ -159,19 +159,45 @@ export function createFittings(
     emission: [RED.x * 0.5, RED.y * 0.5, RED.z * 0.5],
   });
   let counted = -1;
+  /** Whether a notification hangs out with every peg still on it. */
+  const isPegged = (g: Garment, i: number) => {
+    const all = PIECES[i]!.pegs.length;
+    const popped = g.popping.length > 0 && g.popping.length < all;
+    return g.state === 'hung' && g.x > -washing.layout.walls && !popped;
+  };
   const tally = () => {
-    const out = washing.garments.filter(
-      (g, i) =>
-        i < NOTIFICATIONS &&
-        g.state === 'hung' &&
-        g.x > -washing.layout.walls &&
-        g.popping.length % PIECES[i]!.pegs.length === 0,
-    ).length;
+    const out = washing.garments.filter((g, i) => i < NOTIFICATIONS && isPegged(g, i)).length;
     if (out === counted) return;
     counted = out;
     lettering.write(signs.length, out > 0 ? String(out) : '', { em: BADGE * 0.72 });
     const size = out > 0 ? BADGE : 0;
     set.write(badge, { scale: [size, 0.02, size] });
+  };
+  let pressed = false;
+  /** Rocks the last sign on its hooks and lights it up, `since` seconds after it set off a gust. */
+  const press = (since: number) => {
+    const rocks = since >= 0 && since < 1.2;
+    if (!rocks && !pressed) return;
+    pressed = rocks;
+    const force = rocks ? Math.exp(-since * 4) : 0;
+    const back = force * Math.cos(since * 17) * 0.14;
+    const { x, y, z } = washing.layout.signs;
+    const { sign, rim, face } = hung.at(-1)!;
+    const at = sign.side * x;
+    const glow = 0.32 + force * 2.2;
+    set.write(rim, { position: [at, y, z - back] });
+    set.write(face, {
+      position: [at, y, z + 0.004 - back],
+      emission: [BLUE.x * glow, BLUE.y * glow, BLUE.z * glow],
+    });
+    const size = counted > 0 ? BADGE * (1 + force * 0.9) : 0;
+    const corner = [at + sign.width / 2, y + sign.height / 2] as const;
+    set.write(badge, { position: [...corner, z + 0.03 - back], scale: [size, 0.02, size] });
+    lettering.write(signs.length, counted > 0 ? String(counted) : '', { em: size * 0.72 || 0.1 });
+    lettering.labels.patch({
+      [hung.length - 1]: { position: d.vec3f(at, y, z + 0.022 - back), color: d.vec4f(WHITE, 1) },
+      [signs.length]: { position: d.vec3f(...corner, z + 0.045 - back), color: d.vec4f(WHITE, 1) },
+    });
   };
 
   return {
@@ -214,8 +240,9 @@ export function createFittings(
         [signs.length]: { position: d.vec3f(...corner, z + 0.045), color: d.vec4f(WHITE, 1) },
       });
     },
-    write() {
+    write(since: number) {
       tally();
+      press(since);
       const { ropes, layout } = washing;
       for (let i = 0; i < ROPES; i++) {
         const line = ropes.lines[i]!;

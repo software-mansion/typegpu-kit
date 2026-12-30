@@ -9,17 +9,17 @@ import type { Washing, Way } from './washing.ts';
 import type { Wind } from './wind.ts';
 
 /** Seconds of the day that plays by itself, and when each part of it begins. */
-const DAY = 13.4;
-const AT = { swipe: 1.7, next: 2.4, gust: 4.8 };
+const DAY = 14.8;
+const AT = { swipe: 1.7, next: 2.4, gust: 5.6 };
 /**
- * Seconds after a gust begins: the camera goes to the sock left behind, its spinner stalls, starts
- * again and wakes the cat, and everything is hauled back.
+ * Seconds after a gust begins: the camera goes to the sock left behind, its pairing fails and wakes
+ * the cat, it tries again, and everything is hauled back.
  */
-const CLEARED = { look: 2.05, stall: 2.6, start: 3.25, haul: 4.2 };
+const CLEARED = { look: 2.2, stall: 2.9, start: 3.5, haul: 4.9 };
 /** Seconds without a touch before the day goes on by itself. */
 const REST = 6;
 /** Seconds a gust takes to build, to blow and to die down. */
-const GUST = { build: 0.45, blow: 1.15, fade: 0.8 };
+const GUST = { build: 0.6, blow: 1.15, fade: 0.8 };
 /** A pull this far, in metres, or this fast, in metres a second, takes a piece off its pegs. */
 const TUG = { far: 0.6, fast: 5 };
 /** The height of a line above the cloth's own edge, where a hand still finds the piece. */
@@ -83,10 +83,12 @@ export function createDay(options: { washing: Washing; wind: Wind; sound: Sound;
       const across = (g.x + walls) / (walls * 2);
       const final = i === PIECE.sheet;
       const way: Way = final ? 'lens' : 'roofs';
-      washing.unpeg(i, 1, way, final ? 1.05 : 0.3 + across * 0.8, final ? 0.02 : 0.09);
+      washing.unpeg(i, 1, way, final ? 1.2 : 0.45 + across * 0.8, final ? 0.02 : 0.09);
     }
     startle();
   };
+
+  const stalled = () => cleared > CLEARED.stall && cleared < CLEARED.start;
 
   const startle = () => {
     if (bird.away === 0) bird.away = 0.001;
@@ -152,7 +154,11 @@ export function createDay(options: { washing: Washing; wind: Wind; sound: Sound;
     if (cleared >= 0) {
       const then = cleared;
       cleared += dt;
-      if (then < CLEARED.start && cleared >= CLEARED.start) glance = 1.1;
+      if (then < CLEARED.stall && cleared >= CLEARED.stall) {
+        const { rope, x } = garments[PIECE.sock]!;
+        washing.ropes.knock(rope, x, 1.6, 0.8);
+        glance = 1.5;
+      }
       if (cleared > CLEARED.haul) {
         cleared = -1;
         haulAll(0.55);
@@ -188,6 +194,14 @@ export function createDay(options: { washing: Washing; wind: Wind; sound: Sound;
     get held() {
       return held;
     },
+    /** Seconds since a gust began, or -1. */
+    get gusting() {
+      return gusting;
+    },
+    /** Whether what a gust took is still gone. */
+    get cleared() {
+      return cleared >= 0;
+    },
     /** How hard it blows, from 0 to 1. */
     get blowing() {
       if (gusting < 0) return 0;
@@ -202,7 +216,7 @@ export function createDay(options: { washing: Washing; wind: Wind; sound: Sound;
       return clock < AT.swipe + 0.5 || clock > DAY - 1.6 ? open : wide;
     },
     get mood() {
-      return { awake, bird, spinner };
+      return { awake, bird, spinner: stalled() ? -1 : spinner };
     },
     /** Hangs the washing out, the sheet still on its way from the window. */
     begin() {
@@ -313,8 +327,7 @@ export function createDay(options: { washing: Washing; wind: Wind; sound: Sound;
         wind.state.puff[axis] = puffed[axis];
       }
 
-      const stalled = cleared > CLEARED.stall && cleared < CLEARED.start;
-      spinner += stalled ? 0 : dt * (cleared > CLEARED.start ? 2.2 : 0.9);
+      spinner += stalled() ? 0 : dt * (cleared > CLEARED.start ? 2.2 : 0.9);
       glance = Math.max(glance - dt, 0);
       awake += ((glance > 0 ? 1 : 0) - awake) * Math.min(dt * 9, 1);
       fly(dt);
@@ -328,7 +341,7 @@ export function createDay(options: { washing: Washing; wind: Wind; sound: Sound;
       bird.away += dt;
       const t = bird.away;
       if (t < 4.2) {
-        bird = { away: t, x: line.x + t * 1.4 + t * t * 0.4, y: 1.05 + t * 1.5, z: -t * t * 1.3 };
+        bird = { away: t, x: line.x + t * 1.4 + t * t * 0.4, y: line.y + t * 1.5, z: -t * t * 1.3 };
       } else if (t < 6.4) {
         // Comes back the way it went
         const s = 1 - (t - 4.2) / 2.2;

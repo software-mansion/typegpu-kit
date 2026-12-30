@@ -3,14 +3,16 @@
 import { d } from 'typegpu';
 import type { Cloth, PegState } from './cloth.ts';
 import type { Layout } from './layout.ts';
-import { PIECES } from './pieces.ts';
+import { PIECE, PIECES } from './pieces.ts';
 import { createRopes } from './ropes.ts';
 import type { Pattern } from './tailor.ts';
 
 /** Seconds washing takes to dry. */
 const DRYING = 13;
-/** Seconds a piece flies before it is out of sight, over before a gust's washing comes back. */
+/** Seconds a piece flies before it is out of sight. */
 const FLIGHT = 2.8;
+/** Seconds a call rings for, and the pause between its two pulses. */
+const RING = { long: 0.9, from: 0.36, to: 0.52 };
 /** Metres beyond the wall where washing waits, behind the window. */
 const INDOORS = 1.15;
 /** Metres a second the pulley hauls at. */
@@ -41,6 +43,8 @@ export interface Garment {
   /** Seconds in its state. */
   since: number;
   fresh: boolean;
+  /** Seconds it still rings for, shaking on its pegs. */
+  ringing: number;
   /** Pegs still to pop, first one first, and the seconds until it does. */
   popping: number[];
   wait: number;
@@ -64,6 +68,8 @@ export interface Events {
   readonly pop: (x: number) => void;
   /** A piece came to rest on its line. */
   readonly land: (x: number, wet: number) => void;
+  /** A jersey rings: another call missed. */
+  readonly buzz: (x: number) => void;
 }
 
 const whole = (g: Garment) => g.state === 'hung' && g.popping.length === 0;
@@ -119,6 +125,7 @@ export function createWashing(options: {
       wet: 0,
       since: 0,
       fresh: true,
+      ringing: 0,
       popping: [],
       wait: 0,
       apart: 0,
@@ -146,6 +153,7 @@ export function createWashing(options: {
       since: 0,
       passes: false,
       fresh: true,
+      ringing: 0,
     });
     g.popping = [];
     for (const k of PIECES[i]!.pegs.keys()) pegs[g.first + k]!.holds = 1;
@@ -175,10 +183,13 @@ export function createWashing(options: {
     for (const [i, g] of garments.entries()) {
       if (g.state !== 'hung') continue;
       const { slack } = PIECES[i]!;
+      const rung = RING.long - g.ringing;
+      const rings = g.ringing > 0 && (rung < RING.from || rung > RING.to);
+      const shake = rings ? Math.sin(rung * 150) * 0.016 : 0;
       const out = g.passes ? Math.min(Math.abs(g.goal - g.x) * 0.5, 0.34) : 0;
       for (const [k, [u, v]] of PIECES[i]!.pegs.entries()) {
         const peg = pegs[g.first + k]!;
-        ropes.at(g.rope, g.x + u * slack, peg.position);
+        ropes.at(g.rope, g.x + u * slack + shake, peg.position);
         peg.position.y += v + ABOVE;
         peg.position.z += out;
       }
@@ -196,7 +207,7 @@ export function createWashing(options: {
       return arranged;
     },
 
-    /** Moves everything to the lines of another layout, with what the last had no room for. */
+    /** Moves everything to the lines of another layout, with what the last had no room for if `out`. */
     arrange(next: Layout, out: boolean) {
       const waiting = out ? arranged.idle.filter((i) => !next.idle.includes(i)) : [];
       arranged = next;
@@ -215,6 +226,11 @@ export function createWashing(options: {
     },
     /** Hauls pieces out of their windows, spaced as they will hang so none runs into the next. */
     haul(pieces: readonly number[], wetOf: (i: number) => number) {
+      for (const i of pieces) {
+        // On its way in: back out again
+        const g = garments[i]!;
+        if (g.state === 'hung') g.goal = arranged.places[i]![1];
+      }
       const out = pieces.filter((i) => garments[i]!.state !== 'hung' && !arranged.idle.includes(i));
       const first = arranged.ropes.map((_, rope) =>
         Math.max(...out.map((i) => arranged.places[i]!).map(([on, x]) => (on === rope ? x : -9))),
@@ -263,8 +279,13 @@ export function createWashing(options: {
           if (moving && Math.abs(g.goal - g.x) <= 0.03) {
             events.land(g.x / arranged.walls, g.wet);
             ropes.knock(g.rope, g.x, 0.5 + g.wet, 0);
+            if (i <= PIECE.nextJersey) {
+              g.ringing = RING.long;
+              events.buzz(g.x / arranged.walls);
+            }
           }
           g.wet = Math.max(g.wet - dt / DRYING, 0);
+          g.ringing = Math.max(g.ringing - dt, 0);
           if (g.x < -arranged.walls - INDOORS - 0.9 && g.goal < g.x + 0.1) washing.vanish(i);
         }
         const weight = piece.weight * piece.width * piece.height * piece.layers * (0.24 + g.wet);
@@ -329,7 +350,9 @@ export function createWashing(options: {
             origin,
             fresh,
             gravity: g.state === 'away' ? 0 : flying ? 0.25 : 1,
-            carry: flying ? carryOf(g, i, eye) : d.vec4f(0, 0, 0, held === i ? 0 : blown * 5),
+            carry: flying
+              ? carryOf(g, i, eye)
+              : d.vec4f(0, 0, 0, held === i ? 0 : Math.sqrt(blown) * 6),
             ...(flying ? lieOf(g, i) : liftOf(blown, i, g.since)),
             slack: piece.slack,
             sail: g.state === 'away' ? 0 : (piece.layers === 2 ? (flying ? 0.5 : 1.1) : 1.7) / heft,
@@ -353,13 +376,13 @@ export function createWashing(options: {
     const from = arranged.places[i]![1];
     if (g.way === 'lens') {
       // Past the camera's shoulder, close enough to feel, leaving the street in sight
-      const rise = 0.9 + Math.max(t - 0.6, 0) * 8;
-      return d.vec4f((eye.x - arranged.passing - from) * 1.5, rise, 2.6 + t * 9, 6);
+      const rise = arranged.passing.rise + Math.max(t - 0.6, 0) * 8;
+      return d.vec4f((eye.x - arranged.passing.left - from) * 1.5, rise, 2.6 + t * 9, 6);
     }
     const spin = Math.sin(t * 5 + i * 2);
     // Out past its neighbours, up between the houses, then away over the roofs
     return d.vec4f(
-      g.side * 0.7 - from * 0.45 + spin * 0.9,
+      g.side * arranged.walls * 0.22 - from * 0.45 + spin * 0.9,
       1.9 + t * 1.5 + Math.cos(t * 4 + i) * 0.5,
       2.2 - t * 4.6,
       3,

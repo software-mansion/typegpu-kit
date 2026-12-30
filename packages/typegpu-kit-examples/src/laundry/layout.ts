@@ -23,8 +23,8 @@ export interface Layout {
   readonly pigeon: number;
   /** The sign on the right; the one on the left mirrors it. */
   readonly signs: { readonly x: number; readonly y: number; readonly z: number };
-  /** How far to the left of the camera the last piece of a gust passes, in metres. */
-  readonly passing: number;
+  /** How the last piece of a gust passes the camera: metres to its left, and metres a second up. */
+  readonly passing: { readonly left: number; readonly rise: number };
   readonly shots: { readonly open: Shot; readonly wide: Shot; readonly sock: Shot };
 }
 
@@ -39,8 +39,8 @@ const WIDE: Layout = {
   ],
   cat: { rope: 1, x: 1.75 },
   pigeon: 0.42,
-  passing: 0.85,
-  signs: { x: 2.66, y: 2.62, z: -0.9 },
+  passing: { left: 0.85, rise: 0.9 },
+  signs: { x: 2.55, y: 2.62, z: -0.9 },
   places: [
     [0, -1.98],
     [0, -1.98],
@@ -56,9 +56,9 @@ const WIDE: Layout = {
     [3, 1.1],
   ],
   shots: {
-    open: { target: [-1.1, 0.6, 0], distance: 3.9, yaw: 0.2, pitch: -0.1 },
+    open: { target: [-0.95, 0.66, 0], distance: 4.4, yaw: 0.2, pitch: -0.1 },
     wide: { target: [0.05, 0.72, 0], distance: 5.1, yaw: 0.03, pitch: -0.1 },
-    sock: { target: [1.9, 0.67, 0], distance: 2.9, yaw: 0.16, pitch: -0.24 },
+    sock: { target: [1.9, 0.6, 0], distance: 2.9, yaw: 0.16, pitch: -0.24 },
   },
 };
 
@@ -67,14 +67,14 @@ const TALL: Layout = {
   ropes: [
     { y: 0.62, z: 0, half: 3 },
     { y: 1.95, z: -0.9, half: 3 },
-    { y: 2.7, z: -1.6, half: 3 },
+    { y: 2.52, z: -1.4, half: 3 },
     { y: 3.7, z: -3.6, half: 3 },
   ],
   // Too narrow for all of it
   idle: [PIECE.boxers, PIECE.scarf, PIECE.pillowcase, PIECE.curtain, PIECE.cloth, PIECE.dishcloth],
   cat: { rope: 2, x: 0.46 },
   pigeon: 1.02,
-  passing: 0.25,
+  passing: { left: 0.25, rise: -0.1 },
   signs: { x: 0.6, y: 3.02, z: -0.5 },
   places: [
     [0, -0.42],

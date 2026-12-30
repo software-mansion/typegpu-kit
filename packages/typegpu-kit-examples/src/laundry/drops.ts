@@ -6,7 +6,7 @@ import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import type { Cloth } from './cloth.ts';
 import { PIECES } from './pieces.ts';
 
-/** Particles tried for a drop each step. */
+/** Particles tried for a drop, for each step of the cloth. */
 const TRIES = 96;
 
 export function createDrops(root: TgpuRoot, cloth: Cloth, step: number) {
@@ -35,7 +35,7 @@ export function createDrops(root: TgpuRoot, cloth: Cloth, step: number) {
     label: 'drops',
   });
 
-  /** Tries a few particles a step; the wetter, the lower and the faster, the likelier they drip. */
+  /** Tries a few particles; the wetter, the lower and the faster, the likelier they drip. */
   const drip = tgpu.computeFn({
     workgroupSize: [TRIES],
     in: { gid: d.builtin.globalInvocationId },
@@ -76,9 +76,10 @@ export function createDrops(root: TgpuRoot, cloth: Cloth, step: number) {
       turn.write(turns * 0.137);
       wet.write(PIECES.map(({ height }, i) => d.vec4f(soaked[i]!, height, 0, 0)));
     },
-    step(pass: TgpuComputePass) {
-      dripping.with(pass).dispatchWorkgroups(1);
-      system.step(pass);
+    /** Lets fall what drips in `steps` steps. */
+    drip(pass: TgpuComputePass, steps: number) {
+      if (steps > 0) dripping.with(pass).dispatchWorkgroups(steps);
     },
+    step: system.step,
   };
 }

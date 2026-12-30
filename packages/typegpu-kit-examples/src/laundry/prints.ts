@@ -2,7 +2,7 @@
 
 import { passes, targets, text, type Font } from '@typegpu/kit';
 import { hexToLinearRgb } from './colours.ts';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std, type TgpuCommandEncoder, type TgpuRoot } from 'typegpu';
 import {
   CORAL,
   CREAM,
@@ -331,11 +331,12 @@ export function createPrints(root: TgpuRoot, font: Font) {
     /** A jersey's digits, a layer each, in premultiplied colour. */
     digits: numbers.digits,
     /** Dyes every piece, once, while the scene is made. */
-    record() {
-      const encoder = root.createCommandEncoder();
+    record(encoder: TgpuCommandEncoder) {
       paint.record(encoder);
       count.record(encoder);
-      encoder.submit();
+    },
+    /** Shrinks the dyed pages into their mips, after the submit. */
+    shrink() {
       page.dye.output.generateMipmaps();
       numbers.digits.output.generateMipmaps();
     },

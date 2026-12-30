@@ -149,7 +149,10 @@ export async function createScene(
   arrange();
   day.begin();
   await root.compile();
-  prints.record();
+  const setup = root.createCommandEncoder();
+  prints.record(setup);
+  setup.submit();
+  prints.shrink();
 
   const sim = clock.fixedStep({ step: STEP });
   const eye = d.vec3f();
@@ -157,7 +160,6 @@ export async function createScene(
   let time = 0;
   let settled = false;
   let grasping = false;
-  let grabbed = -1;
 
   const aimAt = (px: number, py: number) => view.rayAt(px, py, day.ray);
   /** Whether the pointer's ray meets a plate `width` by `height` around a point. */
@@ -246,7 +248,7 @@ export async function createScene(
       const next = layoutFor(surface.width / surface.height);
       if (next !== layout) {
         layout = next;
-        washing.arrange(next, !values.quiet);
+        washing.arrange(next, !values.quiet && !day.cleared);
         if (values.quiet) washing.takeIn();
         settled = false;
         arrange();
@@ -279,7 +281,7 @@ export async function createScene(
       });
       fabric.write(time, day.mood.spinner);
       drops.write(washing.garments.map((g) => (g.state === 'hung' ? g.wet : 0)));
-      fittings.write();
+      fittings.write(day.gusting);
       const { bird, awake } = day.mood;
       animals.write(time, {
         cat: catAt(),
@@ -292,10 +294,10 @@ export async function createScene(
 
       const compute = frame.encoder.beginComputePass();
       if (fresh) cloth.lay(compute);
-      if (grasping && grabbed !== day.held) cloth.grasp(compute);
-      grabbed = day.held;
+      if (grasping) cloth.grasp(compute);
       grasping = false;
       drops.spawn(compute, frame);
+      drops.drip(compute, steps);
       for (let i = 0; i < steps; i++) {
         cloth.step(compute);
         drops.step(compute);

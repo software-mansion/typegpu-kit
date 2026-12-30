@@ -346,6 +346,8 @@ export function createCloth(
     }
   };
 
+  let steps = 0;
+
   return {
     count,
     motions,
@@ -373,11 +375,12 @@ export function createCloth(
       for (let i = 0; i < SUBSTEPS; i++) {
         run(pass, moving);
         pass.setPipeline(joining);
-        solve(pass, turns[i % 2]!);
+        solve(pass, turns[(i + steps) % 2]!);
         solve(pass, threading);
         run(pass, sewing, pairGroups);
         run(pass, settling);
       }
+      steps++;
       run(pass, calming);
       run(pass, keeping);
       run(pass, facing);

@@ -41,7 +41,7 @@ export function createFabric(
     .$usage('index');
   const looks = root.createUniform(d.arrayOf(Look, PIECES.length));
   const seconds = root.createUniform(d.f32);
-  /** Turns the sock's spinner has made. */
+  /** Turns the sock's spinner has made, or -1 when pairing failed. */
   const spinner = root.createUniform(d.f32);
   const smooth = root.createSampler({
     magFilter: 'linear',
@@ -85,6 +85,12 @@ export function createFabric(
     if (cut === CUT.sock) {
       const p = (uv - d.vec2f(SOCK_AT.u, SOCK_AT.v - 0.105)) / 0.082;
       const cell = std.floor(p * 5.4) + 0.5;
+      if (spinner.$ < 0) {
+        // A cross, two stitches thick
+        const wide = std.max(std.abs(cell.x), std.abs(cell.y));
+        const off = std.abs(std.abs(cell.x) - std.abs(cell.y));
+        return d.vec2f(std.step(off, 1.1) * std.step(wide, 4.6), 1);
+      }
       const ring = std.length(cell) / 5.4;
       const on = std.step(0.66, ring) * std.step(ring, 1.06);
       const turn = std.fract(std.atan2(cell.y, cell.x) / (Math.PI * 2) + spinner.$);
@@ -216,7 +222,7 @@ export function createFabric(
     caster: passes.drawing({ ...shape, cutout: isCut, only: 'depth', label: 'cloth shadow' }),
     write(time: number, turns: number) {
       seconds.write(time);
-      spinner.write(turns % 1);
+      spinner.write(turns < 0 ? -1 : turns % 1);
       looks.write(
         PIECES.map(({ width, height, thin, cut, layers }, i) => ({
           width,
