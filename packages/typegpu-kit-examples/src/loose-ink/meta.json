@@ -2,7 +2,7 @@
   "title": "Loose ink",
   "category": "techniques",
   "rarity": "legendary",
-  "description": "A rabbit shaded only by ink dots that stick to its surface. Tap it and the shading falls off: every dot becomes a bead that bounces, piles up and climbs back to its place.",
+  "description": "A rabbit shaded only by ink dots that stick to its surface. Tap it and the shading falls off: every dot becomes a bead that bounces, piles up and climbs back to its place. Method: after Rune Skovbo Johansen's Dither3D (https://github.com/runevision/Dither3D).",
   "line": "Tap the drawing and its shading falls off.",
   "order": 101,
   "hint": "tap to spill the ink · rub to scrape it off · drag the paper to turn · wheel to zoom",
