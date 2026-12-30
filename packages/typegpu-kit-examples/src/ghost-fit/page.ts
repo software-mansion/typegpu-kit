@@ -121,6 +121,11 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
     said[i] = set;
     words.write(i, string, { em: em * unit, align: 'left', baseline: 'cap', ...look });
   };
+  const widthOf = (string: string, em: number) => {
+    let wide = 0;
+    for (const letter of string) wide += font.advance(font.glyphOf(letter.codePointAt(0)!)) ?? 0;
+    return wide * em;
+  };
   const tappable = (x: number, y: number, w: number, h: number, tap: Tap) =>
     taps.push({ x, y, w, h, tap });
 
@@ -175,10 +180,9 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
     fabrics.forEach((name, i) => {
       const chosen = name === fabric;
       const left = x + i * span;
-      write(name[0]!.toUpperCase() + name.slice(1), left, at + 9, 17, chosen ? INK : SOFT, {
-        baseline: 'middle',
-      });
-      if (chosen) block(left, at + 22, span - 24, 1.5, { fill: INK });
+      const word = name[0]!.toUpperCase() + name.slice(1);
+      write(word, left, at + 9, 17, chosen ? INK : SOFT, { baseline: 'middle' });
+      if (chosen) block(left, at + 22, widthOf(word, 17), 1.5, { fill: INK });
       tappable(left - 6, at - 10, span, 40, { kind: 'fabric', value: name });
     });
     return at + 24 + row;
@@ -196,18 +200,19 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
   const tabs = (choice: Choice, right: number, y: number, gap: number, bag: number) => {
     let x = right;
     if (bag) {
-      write(`Bag ${bag}`, x, y, 16, INK, { align: 'right' });
-      x -= 38 + 8.6 * String(bag).length + gap;
+      const holds = `Bag ${bag}`;
+      write(holds, x, y, 16, INK, { align: 'right' });
+      x -= widthOf(holds, 16) + gap;
     }
     const names = keys(STORY);
     for (let i = names.length - 1; i >= 0; i--) {
       const name = names[i]!;
       const chosen = name === choice.garment;
       const { tab } = STORY[name];
-      const wide = tab.length * 8.6;
+      const wide = widthOf(tab, 16);
       x -= wide;
       write(tab, x, y, 16, chosen ? INK : SOFT);
-      if (chosen) block(x, y + 19, wide - 4, 1.5, { fill: INK });
+      if (chosen) block(x, y + 19, wide, 1.5, { fill: INK });
       tappable(x - 8, y - 14, wide + 14, 44, { kind: 'garment', value: name });
       x -= gap;
     }

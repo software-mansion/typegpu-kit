@@ -53,6 +53,7 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
   let chapter = 0;
   let bare = false;
   let bag = 0;
+  let outside = 0;
   let changed: (() => void) | undefined;
   const out = () => (tall ? OUT_TALL : OUT);
 
@@ -275,6 +276,10 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
       wearer.dial.held = false;
     },
 
+    /** How far, from 0 to 1, what is seen has come out of the photograph. */
+    get out() {
+      return outside;
+    },
     /** The middle of what is seen, for its shadow. */
     middle(): Vec3 {
       return [wearer.pose.x * 0.6 + 0.2, 0.8, wearer.pose.z * 0.6];
@@ -293,6 +298,9 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
         wearer.perform(chapters[chapter % chapters.length]!());
         chapter++;
       }
+
+      const leaving = wearer.away || wardrobe.dragging || pull !== undefined;
+      outside += (Number(leaving) - outside) * (1 - Math.exp(-dt * 5));
 
       limbs.write(body, -1);
       for (let k = 0; k < ticks; k++) {

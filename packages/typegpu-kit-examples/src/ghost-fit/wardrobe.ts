@@ -168,6 +168,11 @@ export function createWardrobe(
       return piece.state === 'worn' && piece.dressing <= 0 ? piece : undefined;
     },
 
+    /** Whether a garment is being dragged off. */
+    get dragging() {
+      return pieces.some(({ state, age, way }) => state === 'dropped' && age > way.after);
+    },
+
     /** Lets what is worn fall round whoever is at `x`, `z`, to leave by `way`. */
     drop({ x, z }: Pose, way: Piece['way']) {
       const piece = chosen();

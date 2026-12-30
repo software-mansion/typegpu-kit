@@ -15,6 +15,8 @@ export const Studio = d
     /** The paper roll's colour, and the page's. */
     paper: d.vec3f,
     page: d.vec3f,
+    /** How much of the shadow falls on the page: none while everything is in the photograph. */
+    out: d.f32,
   })
   .$name('Studio');
 
@@ -109,7 +111,7 @@ export function createStudio(root: TgpuRoot) {
       const onFloor = ray.direction.y < -1e-3 && floorAt.z > -WALL && floorAt.z < 3;
       const share = shading.sunShare(shading.pointAt(floorAt, d.vec3f(0, 1, 0)));
       const fade =
-        std.smoothstep(-WALL, -WALL + 0.8, floorAt.z) * std.select(d.f32(0), d.f32(1), onFloor);
+        std.smoothstep(-WALL, -WALL + 0.8, floorAt.z) * std.select(d.f32(0), studio.$.out, onFloor);
       const shadow = std.mix(d.vec3f(1), d.vec3f(0.66, 0.65, 0.68), (1 - share) * fade);
       return d.vec4f(studio.$.page * shadow, 1);
     },
