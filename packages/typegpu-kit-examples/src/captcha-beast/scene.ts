@@ -1,0 +1,156 @@
+import { clock, passes, text, type Frame, type Scope, type Surface } from '@typegpu/kit';
+import { d } from 'typegpu';
+import type { Pointing } from '../contract.ts';
+import type { Settings } from '../settings.ts';
+import { createCat } from './cat.ts';
+import { createGame, SQUARES } from './game.ts';
+import { createGlyphs } from './glyphs.ts';
+import { layOut, TEXELS, type Layout } from './layout.ts';
+import { createMatcher } from './matcher.ts';
+import { createPage } from './page.ts';
+import { createPrint } from './print.ts';
+import { createShow } from './show.ts';
+import { createSource } from './source.ts';
+import { createStage } from './stage.ts';
+import { createWords } from './words.ts';
+
+/** Seconds without a touch until the show goes on. */
+const PATIENCE = 9;
+/** Where we look from, and how far the pointer moves us, in board units. */
+const EYE = { y: 0.25, z: 5.2, sway: 0.5 };
+
+export interface SceneOptions {
+  readonly font: text.Baked;
+}
+
+/** A picture challenge whose cat will not be selected, drawn in characters matched by shape. */
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
+  const values = { detail: 28, weight: 0.03, edges: 2, contrast: 1.4, sound: true };
+  let layout: Layout = layOut(surface, values.detail);
+  const stage = createStage(root);
+  const font = text.font(root, options.font);
+  const glyphs = createGlyphs(root, font, options.font, TEXELS.across / TEXELS.down);
+  const cat = createCat(root);
+  const source = createSource(root, stage, cat, {
+    get width() {
+      return layout.source.width;
+    },
+    get height() {
+      return layout.source.height;
+    },
+  });
+  const matcher = createMatcher(root, stage.board, glyphs, source.inks);
+  const words = createWords(root, font);
+  const picture = passes.create(root, { label: 'picture', color: surface, shared: [source.front, source.inks] });
+  picture.add(
+    createPage(root, stage, source),
+    words.drawing,
+    createPrint(stage, glyphs, matcher),
+  );
+  await root.compile();
+
+  const game = createGame(
+    () => layout,
+    () => {},
+  );
+  const show = createShow(game, () => layout);
+
+  const settings: Settings<typeof values> = {
+    values,
+    knobs: {
+      detail: { label: 'characters a square', min: 12, max: 48, step: 1 },
+      weight: { label: 'stroke weight', min: -0.02, max: 0.08, step: 0.005 },
+      edges: { label: 'edge contrast', min: 1, max: 5, step: 0.1 },
+      contrast: { label: 'shape contrast', min: 1, max: 4, step: 0.1 },
+      sound: {},
+    },
+    write(key) {
+      if (key === undefined || key === 'weight') glyphs.set(values.weight);
+      matcher.settings.write({ edges: values.edges, contrast: values.contrast, hold: 0.012 });
+    },
+  };
+
+  /** Seconds since the last touch, and whether the show has the stage. */
+  let quiet = PATIENCE;
+  let alone = true;
+  const touch = () => {
+    quiet = 0;
+    if (!alone) return;
+    alone = false;
+    game.reset();
+  };
+  const onBoard = (x: number, y: number) => {
+    const { centre, pitch } = layout.board;
+    return [(x * surface.width - centre.x) / pitch, (centre.y - y * surface.height) / pitch] as const;
+  };
+  const pointing: Pointing = {
+    move(x, y) {
+      touch();
+      game.point(...onBoard(x, y));
+    },
+    press(x, y) {
+      touch();
+      game.press(...onBoard(x, y));
+    },
+    drag(x, y) {
+      touch();
+      game.point(...onBoard(x, y));
+    },
+    leave() {
+      game.leave();
+    },
+  };
+
+  const eye = d.vec3f(0, EYE.y, EYE.z);
+  let laid = { width: 0, height: 0, detail: 0 };
+  const shutters = Array.from({ length: SQUARES }, () => d.vec4f());
+
+  return {
+    settings,
+    pointing,
+
+    frame(frame: Frame) {
+      const { width, height } = surface;
+      const { detail } = values;
+      if (laid.width !== width || laid.height !== height || laid.detail !== detail) {
+        laid = { width, height, detail };
+        layout = layOut(surface, detail);
+        stage.board.write(layout.board);
+      }
+
+      quiet += frame.dt;
+      if (!alone && quiet > PATIENCE) {
+        alone = true;
+        game.reset();
+        show.restart();
+      }
+      if (alone) show.update(frame.dt);
+      const { rig } = game;
+      const toward = alone ? show.cursor : (game.pointer ?? { x: 0, y: 0 });
+      const ease = clock.ease(frame.dt, 2.5);
+      eye.x += (Math.max(-1.5, Math.min(1.5, toward.x)) * EYE.sway - eye.x) * ease;
+      eye.y += (EYE.y + Math.max(-1.5, Math.min(1.5, toward.y)) * EYE.sway * 0.4 - eye.y) * ease;
+      game.update(frame.dt, eye);
+      if (alone && !show.aside) {
+        rig.target[0] = show.cursor.x;
+        rig.target[1] = show.cursor.y;
+      }
+      words.update(frame.dt, layout, game.words, game.pushed);
+
+      cat.body.write(rig.body);
+      shutters.forEach((shutter, i) => (shutter.x = game.shutters[i]!));
+      stage.state.write({
+        eye,
+        pushed: game.pushed,
+        cursor: d.vec4f(show.cursor.x, show.cursor.y, show.cursor.down, alone ? 1 : 0),
+        shutters,
+      });
+
+      source.pass.record(frame);
+      const matching = frame.encoder.beginComputePass();
+      matcher.record(matching, layout.board.cells[0]!, layout.board.cells[1]!);
+      matching.end();
+      picture.record(frame);
+    },
+  };
+}

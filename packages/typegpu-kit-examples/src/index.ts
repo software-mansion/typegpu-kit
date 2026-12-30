@@ -13,6 +13,7 @@ import { ui as fishtankUi } from './fishtank/ui.ts';
 import platformer from './platformer/meta.json';
 import { ui as platformerUi } from './platformer/ui.ts';
 import blockfall from './blockfall/meta.json';
+import captchaBeast from './captcha-beast/meta.json';
 import censer from './censer/meta.json';
 import { ui as blockfallUi } from './blockfall/ui.ts';
 import cloister from './cloister/meta.json';
@@ -194,6 +195,9 @@ const list: Example[] = [
   }),
   example('blockfall', blockfall, () => import('./blockfall/scene.ts'), {
     ui: blockfallUi,
+  }),
+  example('captcha-beast', captchaBeast, () => import('./captcha-beast/scene.ts'), {
+    assets: () => import('./captcha-beast/assets.ts'),
   }),
   example('censer', censer, () => import('./censer/scene.ts')),
   example('benthos', benthos, () => import('./benthos/scene.ts')),

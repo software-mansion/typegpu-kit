@@ -1,0 +1,181 @@
+// The cat's body as one smooth distance field over its joints, and the ink it leaves on a ray
+
+import { opSmoothUnion } from '@typegpu/sdf';
+import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+
+export const SPINE = 6;
+export const TAIL = 10;
+const STEPS = 40;
+const LIGHT = std.normalize(d.vec3f(-0.45, 0.8, 0.5));
+
+/** The cat's joints in board units, each with its radius in w. */
+export const Body = d.struct({
+  /** From the hips to the neck. */
+  spine: d.arrayOf(d.vec4f, SPINE),
+  /** From the hips to the tip. */
+  tail: d.arrayOf(d.vec4f, TAIL),
+  /** Four legs, front ones first: where each leaves the body, its middle joint and its paw. */
+  legs: d.arrayOf(d.vec4f, 12),
+  /** The head's middle, and its radius. */
+  head: d.vec4f,
+  right: d.vec3f,
+  up: d.vec3f,
+  ahead: d.vec3f,
+  /** Where the pupils sit in the eyes, across and up from -1 to 1. */
+  gaze: d.vec2f,
+  /** How far the lids are down, 0 to 1. */
+  lid: d.f32,
+  /** How wide the pupils are, 0 to 1. */
+  pupil: d.f32,
+  /** How far the ears lie back, 0 to 1. */
+  ears: d.f32,
+  /** What a ray must pass through to meet the cat: left, bottom, right and top on the board. */
+  bounds: d.vec4f,
+  /** The farthest and nearest z of the cat. */
+  depth: d.vec2f,
+});
+
+/** What a ray leaves in the source picture. */
+export const Mark = d.struct({
+  ink: d.f32,
+  eye: d.f32,
+  covered: d.f32,
+  /** How far the cat's surface is in front of the bars. */
+  z: d.f32,
+});
+
+export function createCat(root: TgpuRoot) {
+  const body = root.createUniform(Body);
+
+  const bone = (p: d.v3f, a: d.v4f, b: d.v4f) => {
+    'use gpu';
+    const along = b.xyz - a.xyz;
+    const from = p - a.xyz;
+    const h = std.saturate(std.dot(from, along) / std.max(std.dot(along, along), 1e-5));
+    return std.length(from - along * h) - std.mix(a.w, b.w, h);
+  };
+
+  /** A point in the head's own space, in its radii: x to the right, y up and z out of the face. */
+  const inHead = (p: d.v3f) => {
+    'use gpu';
+    const from = p - body.$.head.xyz;
+    return (
+      d.vec3f(std.dot(from, body.$.right), std.dot(from, body.$.up), std.dot(from, body.$.ahead)) /
+      body.$.head.w
+    );
+  };
+
+  const headAt = (p: d.v3f) => {
+    'use gpu';
+    const q = inHead(p);
+    const skull = std.length(q * d.vec3f(0.86, 1.05, 1)) - 0.97;
+    // Cheeks and muzzle push the face wider and forward
+    const side = d.vec3f(std.abs(q.x), q.yz);
+    const cheek = std.length(side - d.vec3f(0.5, -0.34, 0.4)) - 0.5;
+    const muzzle = std.length(side - d.vec3f(0.16, -0.4, 0.86)) - 0.22;
+    let near = opSmoothUnion(skull, cheek, 0.25);
+    near = opSmoothUnion(near, muzzle, 0.14);
+    const back = body.$.ears;
+    const base = d.vec3f(0.62, 0.62, -0.05);
+    const tip = d.vec3f(0.9 + back * 0.45, 1.5 - back * 0.55, -0.12 - back * 0.3);
+    const along = tip - base;
+    const from = side - base;
+    const h = std.saturate(std.dot(from, along) / std.dot(along, along));
+    const off = from - along * h;
+    const ear = std.length(off * d.vec3f(1, 1, 1.5)) - std.mix(0.4, 0.04, h);
+    near = opSmoothUnion(near, ear * 0.75, 0.1);
+    return near * body.$.head.w * 0.9;
+  };
+
+  /** Distance to the cat, and to its far legs alone. */
+  const catAt = (p: d.v3f) => {
+    'use gpu';
+    let trunk = d.f32(1e3);
+    for (const i of tgpu.unroll(std.range(SPINE - 1))) {
+      trunk = opSmoothUnion(trunk, bone(p, body.$.spine[i]!, body.$.spine[i + 1]!), 0.05);
+    }
+    for (const i of tgpu.unroll(std.range(4))) {
+      const root = body.$.legs[i * 3]!;
+      const middle = body.$.legs[i * 3 + 1]!;
+      const paw = body.$.legs[i * 3 + 2]!;
+      const leg = std.min(bone(p, root, middle), bone(p, middle, paw));
+      const toes = std.length((p - paw.xyz - d.vec3f(0, 0.004, 0.012)) * d.vec3f(0.85, 1.2, 1)) - paw.w * 1.28;
+      trunk = opSmoothUnion(trunk, std.min(leg, toes), 0.045);
+    }
+    let tail = d.f32(1e3);
+    for (const i of tgpu.unroll(std.range(TAIL - 1))) {
+      tail = std.min(tail, bone(p, body.$.tail[i]!, body.$.tail[i + 1]!));
+    }
+    trunk = opSmoothUnion(trunk, tail, 0.03);
+    return opSmoothUnion(trunk, headAt(p), 0.05);
+  };
+
+  /** Whether an eye is at a point of the face, its iris in x and its pupil in y. */
+  const eyesAt = (q: d.v3f) => {
+    'use gpu';
+    const at = d.vec2f((std.abs(q.x) - 0.46) / 0.37, (q.y - 0.06) / 0.42);
+    const tilted = at.y - (at.x - 0.1) * 0.12;
+    const round = 1 - std.smoothstep(0.86, 1.02, std.length(d.vec2f(at.x, tilted)));
+    // The upper lid comes down, and slants inwards when the cat is pleased with itself
+    const open = std.step(tilted, 1 - body.$.lid * 2 - at.x * 0.12 * body.$.lid);
+    const look = d.vec2f(at.x * std.sign(q.x) - body.$.gaze.x * 0.4, tilted - body.$.gaze.y * 0.28);
+    const wide = std.mix(0.2, 0.62, body.$.pupil);
+    const slit = 1 - std.smoothstep(0.85, 1.1, std.length(look / d.vec2f(wide, 0.82)));
+    const eye = round * open * std.step(0.1, q.z);
+    return d.vec2f(eye, eye * slit);
+  };
+
+  /** Follows a ray from the eye to the cat. */
+  const meet = (from: d.v3f, way: d.v3f, board: d.v2f) => {
+    'use gpu';
+    const bounds = body.$.bounds;
+    if (board.x < bounds.x || board.y < bounds.y || board.x > bounds.z || board.y > bounds.w) {
+      return Mark();
+    }
+    let t = (body.$.depth.y - from.z) / way.z;
+    const last = (body.$.depth.x - from.z) / way.z;
+    let hit = false;
+    for (let i = d.u32(0); i < STEPS; i++) {
+      const near = catAt(from + way * t);
+      if (near < 0.0025) {
+        hit = true;
+        break;
+      }
+      t += near;
+      if (t > last) {
+        break;
+      }
+    }
+    if (!hit) {
+      return Mark();
+    }
+    const p = from + way * t;
+    const e = d.vec2f(1, -1) * 0.004;
+    const normal = std.normalize(
+      e.xyy * catAt(p + e.xyy) +
+        e.yyx * catAt(p + e.yyx) +
+        e.yxy * catAt(p + e.yxy) +
+        e.xxx * catAt(p + e.xxx),
+    );
+    // Black fur: solid ink with a sheen along the back, and lines where one part ends before another
+    const sheen = std.smoothstep(0.55, 1, std.dot(normal, LIGHT));
+    const facing = std.saturate(-std.dot(normal, way));
+    let ink = 1 - sheen * 0.5 - std.smoothstep(0.35, 0.05, facing) * 0.2;
+
+    let eye = d.f32(0);
+    const q = inHead(p);
+    if (headAt(p) < 0.006 && q.z > 0) {
+      const eyes = eyesAt(q);
+      eye = eyes.x - eyes.y;
+      ink = std.mix(ink, eyes.y, eyes.x);
+      const nose = std.length(d.vec2f(q.x, (q.y + 0.27) * 1.3)) - 0.12;
+      ink *= std.smoothstep(-0.02, 0.05, nose);
+      const mouth = std.abs(std.length(d.vec2f(std.abs(q.x) - 0.17, q.y + 0.45)) - 0.17);
+      ink *= std.select(1, std.smoothstep(0.02, 0.07, mouth), q.y < -0.45);
+    }
+    return Mark({ ink, eye, covered: 1, z: p.z });
+  };
+
+  return { body, meet };
+}
+export type Cat = ReturnType<typeof createCat>;
