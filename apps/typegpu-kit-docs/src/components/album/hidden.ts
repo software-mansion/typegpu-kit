@@ -33,6 +33,7 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   'falling-sand': ['/kit/readback/#counters', 'Readback', 'counting what kernels saw'],
   fireworks: ['/kit/trails/', 'Trails', 'what moving things leave behind'],
   fishtank: ['/kit/grid/', 'Neighbour grid', 'finding neighbours'],
+  'five-more-minutes': ['/kit/grid/#a-neighbour-walk', 'Neighbour grid', 'who touches whom'],
   'flow-field': ['/kit/pipelines/', 'Pipeline warm-up', 'compiling ahead of time'],
   forest: ['/kit/instances/', 'Instances', 'many copies of one mesh'],
   'hex-isle': ['/kit/environment/', 'Environment light', 'light from all around'],

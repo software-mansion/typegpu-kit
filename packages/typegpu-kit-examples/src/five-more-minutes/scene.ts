@@ -360,6 +360,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         before = copyBody();
         duvet.bodies.write([before, before]);
         duvet.lay(compute);
+        // Runs the kernels a stroke needs once, so that a later one creates nothing
+        duvet.follow(compute, true);
       }
       if (holding !== undefined || now.flying) duvet.follow(compute, started);
       started = false;
