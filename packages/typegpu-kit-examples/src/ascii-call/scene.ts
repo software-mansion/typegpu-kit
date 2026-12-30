@@ -1,0 +1,369 @@
+import {
+  passes,
+  targets,
+  text,
+  type Baked,
+  type Frame,
+  type Scope,
+  type Surface,
+} from '@typegpu/kit';
+import { d, std } from 'typegpu';
+import type { Pointing } from '../contract.ts';
+import type { Settings } from '../settings.ts';
+import { Glyph, measure, Shape } from './alphabet.ts';
+import { createAudio } from './audio.ts';
+import { createCall } from './call.ts';
+import { CAST, createLines, GERDA, GRUMBLE, MUTTER, PAGE, SHARE, YOU } from './cast.ts';
+import { Pose } from './clay.ts';
+import { createDesk } from './desk.ts';
+import { layOut, type Rect } from './layout.ts';
+import { createMatcher } from './matcher.ts';
+import { Page, placed, underPointer, type Placing } from './page.ts';
+import { createScript, SCRIPTED } from './script.ts';
+import { createSeats, SCREEN } from './seats.ts';
+import { createShare } from './share.ts';
+import { createSheet } from './sheet.ts';
+import { createShout } from './shout.ts';
+import { createPortrait, createStage } from './stage.ts';
+import { Cell, CELLS, Tiles } from './tiles.ts';
+import { createWebcam } from './webcam.ts';
+
+/** Seconds without a touch before the call goes back to its script. */
+const IDLE = 5;
+/** Seconds you are gone for after you leave. */
+const AWAY = 2.6;
+/** The page while a screen is shared: its turn in radians, its zoom, and where it stands. */
+const SHARED = { yaw: 0.62, zoom: 0.4, at: 0.415 };
+
+export interface SceneOptions {
+  /** The font of the glyphs and of the app. */
+  readonly font: Baked;
+  /** Draws when they blink. Default `Math.random`. */
+  readonly random?: () => number;
+}
+
+/** A video call whose people are drawn in the letters of what they say. */
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
+  const { random = Math.random } = options;
+  const values = { size: 1, words: 1, edges: 1.6, detail: 0.6, relief: 0.35, sound: true };
+
+  const lines = createLines();
+  const said = CAST.flatMap(({ replies }) => replies);
+  for (const line of [GRUMBLE, MUTTER, SHARE, ...SCRIPTED, ...said]) lines.place(line);
+
+  const measured = measure(options.font);
+  const font = text.font(root, options.font);
+  const glyphs = root.createReadonly(d.arrayOf(Glyph, measured.glyphs.length), measured.glyphs);
+  const shapes = root.createReadonly(d.arrayOf(Shape, measured.shapes.length), measured.shapes);
+  const letters = root.createReadonly(d.arrayOf(d.u32, lines.letters.length), lines.letters);
+  const tiles = root.createUniform(Tiles);
+  const cells = root.createMutable(d.arrayOf(Cell, CELLS));
+  const poses = root.createUniform(d.arrayOf(Pose, CAST.length + 1));
+  const page = root.createUniform(Page);
+  const sampler = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+
+  const audio = root.add(createAudio());
+  let [width, height] = [surface.width, surface.height];
+  let layout = layOut(CAST.length, GERDA, width, height, surface.pixelRatio);
+  const rects: Rect[] = layout.tiles.map((rect) => ({ ...rect }));
+
+  const call = createCall(
+    {
+      word(who, word) {
+        const { muted } = call.people[who]!;
+        const { pitch, paper, inks } = CAST[who]!;
+        if (word === 'ROAR!') {
+          audio.roar();
+          call.jolt(1);
+          CAST.forEach((_, i) => {
+            if (i !== who) call.blow(i, seats.mouth(who));
+          });
+        } else if (word === 'HONK!') {
+          audio.honk();
+          call.jolt(0.4);
+        } else {
+          audio.word(word, pitch, muted);
+        }
+        if (word === 'ROAR!' || word === 'HONK!') {
+          const [x, y] = seats.mouth(who);
+          const body = [inks[0].x, inks[0].y, inks[0].z];
+          const high = Math.min(height * 0.62, width / (word.length * 0.7));
+          // Over the page, but on the one who shouts where the page is tall
+          const across = layout.wide ? height / 2 : rects[who]!.y + rects[who]!.h / 2;
+          shout.shout(word, [x, y], [width / 2, across], high, body, paper);
+        }
+      },
+      mute: (_, on) => audio.click(!on),
+    },
+    random,
+  );
+  const script = createScript(call);
+  const seats = createSeats(tiles, poses, lines);
+
+  const stage = createStage(root);
+  const screen = targets.create(root, surface, {
+    picture: { format: 'rgba8unorm', sampled: true },
+  });
+  const webcam = createWebcam(root, { who: YOU, poses, ink: CAST[YOU]!.inks[0] });
+  CAST.forEach(({ sculpt, inks, air }, who) => {
+    const visible = () => who !== YOU || !webcam.live;
+    stage.pass.add(createPortrait({ who, sculpt, inks, poses, air, visible }));
+  });
+  stage.pass.add(webcam.drawing);
+  const matcher = createMatcher(root, { tiles, cells, shapes, letters, stage });
+
+  const desk = createDesk(root, font, page);
+  const shout = createShout(root, { glyphs, font, page });
+  const canvas = passes.create(root, { color: screen.picture, clearColor: [...PAGE.back, 1] });
+  canvas.add(
+    createSheet({ tiles, cells, glyphs, font, page, sampler, count: () => seats.instances }),
+    ...desk.drawings,
+    shout.drawing,
+  );
+  const share = passes.create(root, {
+    color: stage.ink,
+    outputs: stage.pass.outputs,
+    shared: [screen.picture],
+  });
+  share.add(
+    createShare(root, {
+      who: SCREEN,
+      poses,
+      picture: screen.picture,
+      visible: () => call.sharing > 0.01,
+    }),
+  );
+  const final = passes.create(root, { color: surface, shared: [screen.picture] });
+  final.add(
+    passes.drawing({
+      ...passes.fullScreen,
+      label: 'to the screen',
+      pixelOf: ({ position }) => {
+        'use gpu';
+        return d.vec4f(std.textureLoad(screen.picture.$, d.vec2u(position.xy), 0).rgb, 1);
+      },
+    }),
+  );
+  await root.compile();
+
+  const settings: Settings<typeof values> = {
+    values,
+    knobs: {
+      size: { label: 'glyph size', min: 0.75, max: 2.5, step: 0.05 },
+      words: { label: 'words over shapes', min: 0, max: 1, step: 0.05 },
+      edges: { label: 'edge contrast', min: 1, max: 4, step: 0.1 },
+      detail: { label: 'split cells', min: 0, max: 0.9, step: 0.05 },
+      relief: { min: 0, max: 1, step: 0.05 },
+      sound: {},
+    },
+    write() {
+      audio.on = values.sound;
+      matcher.settings.write({
+        edges: values.edges,
+        words: values.words * 14,
+        hold: 0.12,
+        split: 1 - values.detail,
+      });
+    },
+  };
+
+  const lean = { yaw: 0, pitch: 0 };
+  let placing: Placing = {
+    yaw: 0,
+    pitch: 0,
+    zoom: 1,
+    pivot: [width / 2, height / 2],
+    shift: [width / 2, height / 2],
+    eye: width * 1.6,
+  };
+  /** The pointer in pixels, whose tile it is over, and seconds since it did anything. */
+  let pointer: { x: number; y: number } | undefined;
+  let hovered = -1;
+  let alone = IDLE;
+  let idle = false;
+  /** Whose connection a drag is wrecking, and where it began. */
+  let wrecked = { who: -1, from: 0 };
+
+  const tileUnder = (x: number, y: number) => {
+    const [u, v] = underPointer(placing, x, y);
+    return rects.findIndex((r) => u >= r.x && u < r.x + r.w && v >= r.y && v < r.y + r.h);
+  };
+
+  /** Where a member would look, as slopes across and down: the pointer, or whoever has the floor. */
+  const watch = (who: number): readonly [number, number] => {
+    const own = rects[who]!;
+    const [x, y] = [own.x + own.w / 2, own.y + own.h * 0.4];
+    const depth = Math.min(width, height) * 0.55;
+    if (pointer && hovered >= 0) {
+      const at = underPointer(placing, pointer.x, pointer.y);
+      return [(at[0] - x) / depth, (at[1] - y) / depth];
+    }
+    // Whoever calls a mute out looks at him
+    const { line, since } = call.people[GERDA]!;
+    if (who === GERDA && call.hero === GERDA && line.startsWith('BO') && since >= 0) {
+      return [1.1, -0.15];
+    }
+    const to = rects[call.speaker]!;
+    if (call.speaker === who || call.hero === who) return [0, 0];
+    return [(to.x + to.w / 2 - x) / depth, (to.y + to.h * 0.4 - y) / depth];
+  };
+
+  const point = (x: number, y: number) => {
+    pointer = { x: x * width, y: y * height };
+    hovered = tileUnder(pointer.x, pointer.y);
+    alone = 0;
+    // Nobody stays half formed once someone is there to look
+    if (idle) {
+      idle = false;
+      call.gather();
+    }
+  };
+
+  const act = {
+    mute: () => call.mute(YOU, !call.people[YOU]!.muted),
+    share: () => (call.shared = !call.shared),
+    grid: () => (call.hero = call.hero < 0 ? GERDA : -1),
+    leave() {
+      call.left = 0;
+      call.jolt(0.3);
+      audio.click(false);
+      CAST.forEach((_, who) => call.blow(who, [width, height]));
+    },
+  };
+
+  const pointing: Pointing = {
+    move: point,
+    leave() {
+      pointer = undefined;
+      hovered = -1;
+    },
+    press(x, y) {
+      audio.wake();
+      point(x, y);
+      const action = desk.buttonAt(x * width, y * height);
+      if (action) {
+        act[action]();
+        return;
+      }
+      const mic = desk.micAt(...underPointer(placing, x * width, y * height));
+      if (mic >= 0) {
+        const { muted } = call.people[mic]!;
+        call.mute(mic, !muted);
+        // A mic that comes back on has something to say
+        if (muted) call.reply(mic);
+        return;
+      }
+      if (hovered < 0) return;
+      if (call.hero >= 0) call.hero = hovered;
+      call.reply(hovered);
+    },
+    drag(x, y, start) {
+      if (start) {
+        audio.wake();
+        point(x, y);
+        wrecked = { who: hovered, from: x };
+        return;
+      }
+      point(x, y);
+      if (wrecked.who >= 0)
+        call.connect(wrecked.who, Math.min(Math.abs(x - wrecked.from) * 3.2, 1));
+    },
+    end() {
+      if (wrecked.who >= 0) call.connect(wrecked.who, 0);
+      wrecked.who = -1;
+    },
+  };
+
+  /** Moves the tiles to their places and the page to its lean. */
+  const settle = (dt: number) => {
+    layout = layOut(CAST.length, call.hero, width, height, surface.pixelRatio);
+    const ease = 1 - Math.exp(-10 * dt);
+    rects.forEach((rect, i) => {
+      const to = layout.tiles[i]!;
+      for (const key of ['x', 'y', 'w', 'h'] as const) rect[key] += (to[key] - rect[key]) * ease;
+    });
+    const [px, py] = pointer ? [pointer.x / width - 0.5, pointer.y / height - 0.5] : [0, 0];
+    const still = 1 - Math.exp(-5 * dt);
+    const drift = pointer ? 0 : Math.sin((call.time * Math.PI) / 4) * 0.055;
+    lean.yaw += (px * 0.26 + drift - lean.yaw) * still;
+    lean.pitch += (py * 0.18 - lean.pitch) * still;
+    const s = call.sharing;
+    const shake = call.shake * Math.sin(call.time * 47);
+    placing = {
+      yaw: lean.yaw * (1 - s * 0.6) + SHARED.yaw * s,
+      pitch: lean.pitch * (1 - s * 0.6) + shake * 0.05,
+      zoom: 1 + (SHARED.zoom - 1) * s + shake * 0.012,
+      pivot: [width * (0.5 + 0.5 * s), height / 2],
+      shift: [width * (0.5 + (SHARED.at - 0.5) * s), height / 2],
+      eye: Math.max(width, height) * 1.6,
+    };
+  };
+
+  let seen = '';
+  return {
+    settings,
+    pointing,
+    ui: { camera: webcam.camera },
+
+    frame(frame: Frame) {
+      const dt = Math.min(frame.dt, 0.1);
+      ({ width, height } = surface);
+      const size = `${width} ${height}`;
+      if (seen !== size) {
+        // A new size takes its layout at once
+        layout = layOut(CAST.length, call.hero, width, height, surface.pixelRatio);
+        layout.tiles.forEach((rect, i) => Object.assign(rects[i]!, rect));
+        seen = size;
+      }
+
+      alone += pointer && wrecked.who >= 0 ? 0 : dt;
+      if (alone >= IDLE && !idle) {
+        idle = true;
+        script.restart();
+      }
+      if (idle) script.update(dt);
+      if (call.left >= 0) {
+        call.left += dt;
+        if (call.left > AWAY) call.rejoin();
+      }
+      call.update(dt, watch);
+      settle(dt);
+
+      page.write({
+        ...placed(placing),
+        size: d.vec2f(width, height),
+        scale: layout.unit,
+        time: call.time,
+        relief: values.relief,
+      });
+      const slope = Math.tan(placing.yaw);
+      const wide = (0.57 * width * Math.cos(placing.yaw)) / SHARED.zoom;
+      const high = (0.57 * height) / SHARED.zoom;
+      seats.write(
+        call,
+        {
+          width,
+          height,
+          rects,
+          screen: { x: width + 30 * layout.unit, y: (height - high) / 2, w: wide, h: high },
+          slope,
+          unit: layout.unit,
+          hovered: pointer ? hovered : -1,
+        },
+        values.size,
+        dt,
+      );
+      desk.lay(call, layout, rects, width, height);
+      shout.update(dt);
+
+      webcam.update(frame);
+      stage.pass.record(frame);
+      if (call.sharing > 0.01) share.record(frame, { clear: false });
+      const compute = frame.encoder.beginComputePass();
+      matcher.record(compute, seats.instances);
+      compute.end();
+      canvas.record(frame);
+      final.record(frame);
+    },
+  };
+}

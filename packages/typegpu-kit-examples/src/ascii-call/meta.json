@@ -1,0 +1,10 @@
+{
+  "title": "ASCII call",
+  "category": "animation",
+  "rarity": "epic",
+  "description": "A video call whose people are made of what they say.",
+  "line": "A video call where a goose talks itself into existence.",
+  "order": 118,
+  "hint": "hover to be looked at · tap to give the floor · tap a mic to mute · drag to wreck a connection",
+  "poster": { "seconds": 2.6 }
+}

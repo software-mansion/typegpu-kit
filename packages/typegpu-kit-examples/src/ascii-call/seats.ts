@@ -1,0 +1,201 @@
+// Seats the call for the GPU: where each tile is, how fine its cells are, where in the stage its
+// picture goes, and how its member is posed
+
+import { d, type TgpuUniform } from 'typegpu';
+import { ASPECT } from './alphabet.ts';
+import type { Call } from './call.ts';
+import { CAST, type createLines, FERN, PAGE, SHARE, type Member } from './cast.ts';
+import type { Pose } from './clay.ts';
+import type { Rect } from './layout.ts';
+import { EYE, STAGE, TEXELS } from './stage.ts';
+import { CELLS, PARTS, TILES, type TileInput, type Tiles } from './tiles.ts';
+
+/** The shared screen's tile, and rows of cells on it. */
+export const SCREEN = CAST.length;
+const SCREEN_ROWS = 50;
+/** A cell's height against the tile's mean side when the tile is as large as `LARGE` of the page. */
+const FINENESS = 0.0275;
+const LARGE = 0.72;
+
+type Poses = d.InferInput<typeof Pose>;
+
+/** The page as the seats see it. */
+export interface Room {
+  readonly width: number;
+  readonly height: number;
+  readonly rects: readonly Rect[];
+  /** The shared screen's rectangle, and its slope toward the viewer. */
+  readonly screen: Rect;
+  readonly slope: number;
+  /** Points to pixels. */
+  readonly unit: number;
+  readonly hovered: number;
+}
+
+/** The middle of a member's picture and half its height, so that all it must show fits. */
+const framed = ({ frame }: Member, aspect: number) => {
+  const [x, y, half, across] = frame;
+  return [x, y, Math.max(half, across / aspect)] as const;
+};
+
+/** Where a mouth is on its tile, through the head's turn and the eye's perspective. */
+const mouthOf = (who: number, aspect: number, call: Call) => {
+  const { joint, mouth } = CAST[who]!;
+  const { yaw, pitch, bob } = call.people[who]!;
+  const [cx, cy, view] = framed(CAST[who]!, aspect);
+  const out = mouth[2] * Math.cos(pitch) + mouth[1] * Math.sin(pitch);
+  const x = joint[0] + out * Math.sin(yaw);
+  const y = joint[1] + bob + mouth[1] * Math.cos(pitch) - mouth[2] * Math.sin(pitch);
+  const z = joint[2] + out * Math.cos(yaw);
+  const near = EYE / (EYE - z) / view / 2;
+  return [aspect / 2 + (x - cx) * near, 0.5 - (y - cy) * near] as const;
+};
+
+const posed = (call: Call, who: number, stage: d.v4f, aspect: number): Poses => {
+  const person = call.people[who]!;
+  const { yaw, pitch, roll } = person;
+  const [cy, sy, cp, sp] = [Math.cos(yaw), Math.sin(yaw), Math.cos(pitch), Math.sin(pitch)];
+  const [cr, sr] = [Math.cos(roll), Math.sin(roll)];
+  const right = [cy, 0, -sy] as const;
+  const up = [sp * sy, cp, sp * cy] as const;
+  const [gx, gy] = person.gaze;
+  const long = Math.hypot(gx, gy, 1);
+  // A frozen camera has no time
+  const time = who === FERN ? 0 : call.time % 1000;
+  return {
+    right: d.vec4f(right[0] * cr + up[0] * sr, up[1] * sr, right[2] * cr + up[2] * sr, time),
+    up: d.vec4f(up[0] * cr - right[0] * sr, up[1] * cr, up[2] * cr - right[2] * sr, person.open),
+    front: d.vec4f(cp * sy, -sp, cp * cy, person.blink),
+    gaze: d.vec4f(gx / long, -gy / long, 1 / long, 0),
+    lean: d.vec4f(0, person.bob, 0, person.loud),
+    act: d.vec4f(person.act, person.extra, 0, person.temper),
+    frame: d.vec4f(...framed(CAST[who]!, aspect), CAST[who]!.dark ? 1 : 0),
+    stage,
+  };
+};
+
+export function createSeats(
+  tiles: TgpuUniform<typeof Tiles>,
+  poses: TgpuUniform<d.WgslArray<typeof Pose>>,
+  lines: ReturnType<typeof createLines>,
+) {
+  /** Each member's tile lift, and mouth on its tile in pixels. */
+  const lifts = CAST.map(() => 0);
+  const mouths = CAST.map(() => [0, 0] as [number, number]);
+  let instances = 0;
+
+  /** Lays every tile out with cells `scale` as large as they should be, or not if they don't fit. */
+  const pack = (call: Call, room: Room, size: number, scale: number) => {
+    const { rects, screen, width, height } = room;
+    const page = Math.sqrt(width * height);
+    const shown = call.sharing > 0.01;
+    const all = [...rects, screen];
+    const order = all.map((_, i) => i).filter((i) => i !== SCREEN || shown);
+    order.sort((a, b) => all[a]!.w * all[a]!.h - all[b]!.w * all[b]!.h || a - b);
+    const stages: d.v4f[] = Array.from({ length: SCREEN + 1 }, () => d.vec4f());
+    const written: TileInput[] = [];
+    let [penX, penY, shelf, first] = [0, 0, 0, 0];
+
+    for (const who of order) {
+      const rect = all[who]!;
+      const mean = Math.sqrt(rect.w * rect.h);
+      const fine =
+        who === SCREEN
+          ? rect.h / SCREEN_ROWS
+          : mean * FINENESS * (mean / page / LARGE) ** -0.2 * size * call.coarseness(who);
+      const rows = Math.max(Math.round(rect.h / (fine * scale)), 2);
+      const cell = d.vec2f((rect.h / rows) * ASPECT, rect.h / rows);
+      const columns = Math.ceil(rect.w / cell.x) + 1;
+      const [w, h] = [(columns - 1) * TEXELS[0], rows * TEXELS[1]];
+      if (penX + w > STAGE[0]) [penX, penY, shelf] = [0, penY + shelf, 0];
+      stages[who] = d.vec4f(penX, penY, w, h);
+      const tile = {
+        rect: d.vec4f(rect.x, rect.y, rect.w, rect.h),
+        cell,
+        columns,
+        rows,
+        first,
+        stage: d.vec2f(penX, penY),
+        blast: d.vec2f(...call.blast),
+      };
+      if (who === SCREEN) {
+        const line = lines.place(SHARE);
+        const place = d.vec2u(line.start, line.length);
+        written.push({
+          ...tile,
+          slide: call.time * 0.8,
+          lift: (rect.w / 2) * room.slope,
+          muted: 0,
+          mouth: d.vec2f(),
+          line: place,
+          before: place,
+          reach: 99,
+          formed: 99,
+          blown: -1,
+          loud: 0,
+          slope: d.vec2f(room.slope, 0),
+          paper: d.vec4f(0.03, 0.028, 0.05, 1),
+          ring: d.vec4f(...PAGE.live, 1),
+        });
+      } else {
+        const person = call.people[who]!;
+        const line = lines.place(person.line);
+        const before = lines.place(person.before);
+        const aspect = rect.w / rect.h;
+        const mouth = mouthOf(who, aspect, call);
+        mouths[who] = [rect.x + mouth[0] * rect.h, rect.y + mouth[1] * rect.h];
+        const talking = who === call.speaker && person.since >= 0;
+        written.push({
+          ...tile,
+          slide: person.slide,
+          lift: lifts[who]! * 26 * room.unit,
+          muted: (person.muted ? 1 : 0) + (person.wasMuted ? 2 : 0),
+          mouth: d.vec2f(mouth[0] * rect.h, mouth[1] * rect.h),
+          line: d.vec2u(line.start, line.length),
+          before: d.vec2u(before.start, before.length),
+          reach: person.reach,
+          formed: person.formed,
+          blown: person.blown,
+          loud: person.loud,
+          slope: d.vec2f(),
+          paper: d.vec4f(...CAST[who]!.paper, 1),
+          ring: d.vec4f(...(person.muted ? PAGE.alarm : PAGE.live), talking ? 1 : 0),
+        });
+      }
+      first += columns * rows * PARTS + 1;
+      penX += w;
+      shelf = Math.max(shelf, h);
+    }
+    if (first > CELLS || penY + shelf > STAGE[1]) return undefined;
+    while (written.length < TILES) written.push({ ...written[0]!, first: 0xffffffff });
+    return { written, stages, count: first };
+  };
+
+  return {
+    /** Instances to match and draw: every tile, and every cell and quarter of one. */
+    get instances() {
+      return instances;
+    },
+    /** Where a member's words leave it, on the page in pixels. */
+    mouth: (who: number) => mouths[who]!,
+
+    /** Writes everyone's tile and pose, with cells `size` as large as usual. */
+    write(call: Call, room: Room, size: number, dt: number) {
+      lifts.forEach((lift, who) => {
+        const to = who === room.hovered ? 1 : 0;
+        lifts[who] = lift + (to - lift) * (1 - Math.exp(-12 * dt));
+      });
+      let scale = 1;
+      let packed = pack(call, room, size, scale);
+      while (!packed) packed = pack(call, room, size, (scale *= 1.12));
+      instances = packed.count;
+      tiles.write(packed.written);
+      const { stages } = packed;
+      const people = CAST.map((_, who) => {
+        const rect = room.rects[who]!;
+        return posed(call, who, stages[who]!, rect.w / rect.h);
+      });
+      poses.write([...people, { ...people[0]!, stage: stages[SCREEN]! }]);
+    },
+  };
+}

@@ -23,6 +23,8 @@ import turntable from './turntable/meta.json';
 import { ui as turntableUi } from './turntable/ui.ts';
 import plume from './plume/meta.json';
 import { ui as plumeUi } from './plume/ui.ts';
+import asciiCall from './ascii-call/meta.json';
+import { ui as asciiCallUi } from './ascii-call/ui.ts';
 import benthos from './benthos/meta.json';
 import dominoes from './dominoes/meta.json';
 import { ui as dominoesUi } from './dominoes/ui.ts';
@@ -248,6 +250,10 @@ const list: Example[] = [
     assets: () => import('./star-map/assets.ts'),
   }),
   example('survey-model', surveyModel, () => import('./survey-model/scene.ts')),
+  example('ascii-call', asciiCall, () => import('./ascii-call/scene.ts'), {
+    assets: () => import('./ascii-call/assets.ts'),
+    ui: asciiCallUi,
+  }),
   example('open-roads', openRoads, () => import('./open-roads/scene.ts'), {
     assets: () => import('./open-roads/assets.ts'),
     ui: openRoadsUi,
