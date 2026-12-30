@@ -6,10 +6,10 @@ import { bubble, CELL, CELLS, HALF } from './layout.ts';
 import type { Relief } from './relief.ts';
 
 /** The part of the chat the shadows can reach, in world units, and the map's texels. */
-const REGION = { x: -7, z: -7.4, wide: 17.5, deep: 10 };
+const REGION = { x: -11.5, z: -7.4, wide: 17.5, deep: 10 };
 const MAP = { x: 896, z: 512 };
 const WORKGROUP = 8;
-const SHADOW_STEPS = 72;
+const SHADOW_STEPS = 88;
 const LONGEST = 6.5;
 const SKY = { turns: 10, steps: 6, reach: 0.9 };
 
@@ -20,6 +20,8 @@ export const Sun = d.struct({
   sky: d.vec3f,
   /** The light the rock throws on itself. */
   bounce: d.vec3f,
+  /** Where the storm hangs, and how much of the sun it takes. */
+  cloud: d.vec4f,
   /** 0 for a flat, unlit chat, 1 for the desert. */
   desert: d.f32,
 });
@@ -67,7 +69,7 @@ export function createLight(root: TgpuRoot, relief: Relief) {
     let distance = d.f32(0);
     for (let i = d.u32(1); i <= SHADOW_STEPS; i++) {
       const t = d.f32(i) / SHADOW_STEPS;
-      const far = 0.02 + LONGEST * t * (0.35 + 0.65 * t);
+      const far = 0.02 + LONGEST * t;
       const over = heightAt(p + flat * far) - far * climb;
       if (over > needed) {
         needed = over;
@@ -109,7 +111,26 @@ export function createLight(root: TgpuRoot, relief: Relief) {
     const foot = shadeOf(p.xz + normal.xz * 0.07);
     const high = std.saturate((p.y - foot.w) * 1.1);
     const open = std.mix(foot.z, 1, high * high * 0.8);
-    return d.vec2f(lit, open);
+    const over = sun.$.cloud.xyz - p;
+    const beside = over - sun.$.direction * std.dot(over, sun.$.direction);
+    const shaded = std.exp(-std.dot(beside, beside) * 1.9) * sun.$.cloud.w;
+    return d.vec2f(lit * (1 - shaded), open);
+  };
+
+  /** `reaching` on the chat, where long shadows have a soft edge. */
+  const resting = (p: d.v2f) => {
+    'use gpu';
+    const up = d.vec3f(0, 1, 0);
+    const reach = reaching(d.vec3f(p.x, 0, p.y), up);
+    const wide = 0.012 + shadeOf(p).y * 0.014;
+    let lit = reach.x;
+    for (let i = 0; i < 6; i++) {
+      const angle = d.f32(i) * 2.4;
+      const out = std.sqrt((d.f32(i) + 0.7) / 6) * wide;
+      const q = p + d.vec2f(std.cos(angle), std.sin(angle)) * out;
+      lit += reaching(d.vec3f(q.x, 0, q.y), up).x;
+    }
+    return d.vec2f(lit / 7, reach.y);
   };
 
   /** Light falling on a face, to multiply its colour by; 1 where the chat is still flat. */
@@ -125,8 +146,7 @@ export function createLight(root: TgpuRoot, relief: Relief) {
 
   return {
     sun,
-    /** Towards the sun, as `sun` was last written. */
-    direction: [0, 1, 0] as [number, number, number],
+    resting,
     reaching,
     falling,
     /** Casts the shadows and the sky again, after the ground or the sun moved. */

@@ -88,10 +88,14 @@ export function createBlock(
     const pause = std.max(bars.x, bars.y);
     const icon = std.mix(edge, pause, look.$.playing) * PLAY.radius;
     shown = std.mix(shown, PAPER, std.saturate(0.5 - icon / pixel));
-    const c =
-      std.abs(p - d.vec2f(CHIP.x, CHIP.z)) - CHIP.half * (1 - look.$.pressed.y * 0.1) + CHIP.half.y;
-    const chip = std.length(std.max(c, d.vec2f())) - CHIP.half.y;
-    return std.mix(shown, INK, std.saturate(0.5 - chip / pixel));
+    const grown = 1 + look.$.pressed.y * 0.45;
+    const c = std.abs(p - d.vec2f(CHIP.x, CHIP.z)) - CHIP.half * grown + CHIP.half.y * grown;
+    const chip = std.length(std.max(c, d.vec2f())) - CHIP.half.y * grown;
+    shown = std.mix(shown, INK, std.saturate(0.5 - chip / pixel));
+    // A tap leaves a ring
+    const tap = look.$.pressed.y;
+    const ring = std.abs(std.length(p - d.vec2f(CHIP.x, CHIP.z)) - 0.42 - (1 - tap) * 0.14) - 0.035;
+    return std.mix(shown, PAPER * 1.3, std.saturate(0.5 - ring / pixel) * std.saturate(tap * 1.6));
   };
 
   const top = passes.drawing({
@@ -129,12 +133,13 @@ export function createBlock(
       const stone = std.smoothstep(0.06, 0.5, up);
       const color = marked(std.mix(paper, rough.color, stone), world.xz, pixel);
       const normal = std.normalize(std.mix(smooth, rough.normal, stone));
-      const lit = light.falling(normal, light.reaching(world, smooth));
+      const reach = light.reaching(world, smooth);
+      const lit = light.falling(normal, reach);
       // Wet rock glistens
       const v = std.normalize(cameras.current.$.position - world);
       const h = std.normalize(v + light.sun.$.direction);
       const sheen = std.pow(std.saturate(std.dot(normal, h)), 60) * found.w * stone;
-      const glisten = light.sun.$.color * (sheen * 0.35 * light.reaching(world, smooth).x);
+      const glisten = light.sun.$.color * (sheen * 0.35 * reach.x);
       return d.vec4f(color * lit + glisten, 1);
     },
   });

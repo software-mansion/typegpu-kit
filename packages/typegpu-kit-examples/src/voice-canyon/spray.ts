@@ -48,7 +48,7 @@ export function createSpray(
       const wisp = rock.noise(local * 0.05 + puff.seed + d.vec2f(0, age * 0.03)).y;
       const soft = std.saturate(1 - std.length(local) + wisp * 0.45);
       const alpha = soft * soft * puff.color.w * std.smoothstep(0, 0.15, age) * (1 - age);
-      const color = light.sun.$.color * 0.5 + light.sun.$.sky * 0.9;
+      const color = light.sun.$.color * (0.12 + 0.33 * puff.color.x) + light.sun.$.sky * 0.7;
       return d.vec4f(color * alpha, alpha);
     },
   });
@@ -103,6 +103,7 @@ export function createSpray(
         return;
       }
       const level = std.textureLoad(face.$, cell, 0).x;
+      const lit = light.reaching(d.vec3f(p.x, level + 0.3, p.y), d.vec3f(0, 1, 0)).x;
       mist.emit(
         Particle({
           position: d.vec3f(p.x, level + 0.03, p.y),
@@ -113,8 +114,8 @@ export function createSpray(
             flow.z * 0.2 + randf.normal(0, 0.12),
           ),
           life: 0.7 + randf.sample() * 1.1,
-          color: d.vec4f(1, 1, 1, 0.06 + 0.07 * std.saturate(fall.drop * 1.4)),
-          size: 0.12 + (0.1 + randf.sample() * 0.75) * std.sqrt(fall.drop),
+          color: d.vec4f(lit, 0, 0, 0.055 + 0.05 * std.saturate(fall.drop)),
+          size: 0.1 + (0.1 + randf.sample() * 0.6) * fall.drop,
           seed: randf.sample(),
         }),
       );

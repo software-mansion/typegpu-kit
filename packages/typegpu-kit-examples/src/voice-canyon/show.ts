@@ -9,13 +9,13 @@ type Phase = 'flat' | 'playing' | 'ended' | 'folding';
 /** Seconds of the story's beats. */
 const BEATS = {
   /** The flat chat before play, and how long after it the voice begins. */
-  flat: 0.9,
-  breath: 0.55,
+  flat: 0.55,
+  breath: 0.95,
   /** After the last word: the reply leaves, falls this long, and the next message is recorded. */
-  reply: 0.8,
-  fall: 0.75,
-  recording: 2.5,
-  fold: 5.4,
+  reply: 0.35,
+  fall: 0.6,
+  recording: 1.5,
+  fold: 4.6,
   folding: 1.5,
   /** Without a hand on it, a paused message goes on after this. */
   patience: 7,
@@ -23,7 +23,7 @@ const BEATS = {
 /** Where the story loses patience and taps 2×. */
 const HURRY = 0.365;
 /** How fast bars rise one after another, and how they swing as they arrive. */
-const RISE = { apart: 0.032, stiffness: 6.4, swing: 8.5 };
+const RISE = { lag: 0.38, apart: 0.036, stiffness: 6.4, swing: 8.5 };
 const FAST = 2;
 
 const clamp = (x: number) => Math.min(Math.max(x, 0), 1);
@@ -99,7 +99,13 @@ export function createShow() {
     get open() {
       if (phase === 'flat') return 0;
       if (phase === 'folding') return 1 - smooth(since / BEATS.folding);
-      return smooth((opened - 0.12) / 1.75);
+      return smooth((opened - 0.25) / 1.4);
+    },
+    /** How far the camera has come down to the canyon: ahead of the rock, to watch it rise. */
+    get tilt() {
+      if (phase === 'flat') return 0;
+      if (phase === 'folding') return 1 - smooth(since / BEATS.folding);
+      return smooth(opened / 1.05);
     },
     /** How far the ending has settled, from the last word on. */
     get calm() {
@@ -117,21 +123,24 @@ export function createShow() {
     get landed() {
       return landed;
     },
+    /** Whether the reply lies in the chat. */
+    get answered() {
+      return phase === 'ended' && since > BEATS.reply + BEATS.fall + 0.05;
+    },
     /** Whether the next message is on its way. */
     get recording() {
       return phase === 'ended' && since > BEATS.recording;
     },
     /** How loudly it rains and how hard the spring runs. */
     weather() {
-      const wet = phase === 'playing' && opened > 0.5;
+      const wet = phase === 'playing' && opened > 0.8;
       const loud = loudnessAt(drawn);
       const rain = wet && (!paused || grabbed !== undefined) ? 0.06 + loud * 0.2 : 0;
-      const first = Math.exp(-(((opened - 1.15) / 0.55) ** 2)) * 1.6;
+      const first = Math.exp(-(((opened - 1.35) / 0.5) ** 2)) * 1.6;
       const flood = speed > 1 ? 5.5 : 1;
       return {
-        rain: rain * (speed > 1 ? 1.9 : 1),
-        spring:
-          phase === 'playing' && opened > 0.35 ? (paused ? 0.25 : 0.46 * flood) + first : 0.08,
+        rain: rain * (speed > 1 ? 4 : 1),
+        spring: phase === 'playing' && opened > 0.7 ? (paused ? 0.25 : 0.46 * flood) + first : 0.08,
       };
     },
 
@@ -140,7 +149,7 @@ export function createShow() {
       idle += dt;
       landed = false;
       pressed[0] *= Math.exp(-dt * 7);
-      pressed[1] *= Math.exp(-dt * 7);
+      pressed[1] *= Math.exp(-dt * 4);
       if (phase === 'flat' && since > BEATS.flat) play();
       if (phase === 'playing') {
         opened += dt;
@@ -185,7 +194,7 @@ export function createShow() {
         else if (phase === 'folding') {
           risen[bar] = 1 - smooth((since - (BARS + 1 - bar) * 0.016) / 0.85);
         } else {
-          const t = Math.max(opened - 0.12 - bar * RISE.apart, 0);
+          const t = Math.max(opened - RISE.lag - bar * RISE.apart, 0);
           const left = Math.exp(-t * RISE.stiffness);
           risen[bar] = left < 1e-3 ? 1 : 1 - left * Math.cos(t * RISE.swing) - left * t * 1.2;
         }
@@ -193,17 +202,20 @@ export function createShow() {
       rising = risen.some((each, bar) => Math.abs(each - was[bar]!) > 1e-5);
     },
 
-    /** A hand on the chat at `x`, `z`, lying flat or risen. */
-    press(x: number, z: number) {
+    /** A hand on the message: where it meets the marks on the plateau, and where the river. */
+    press([markX, markZ]: readonly [number, number], [x, z]: readonly [number, number]) {
       idle = 0;
       if (phase === 'flat' || phase === 'folding') return play();
-      if (Math.hypot(x - PLAY.x, z - PLAY.z) < PLAY.radius * 1.4) {
+      if (Math.hypot(markX - PLAY.x, markZ - PLAY.z) < PLAY.radius * 1.4) {
         pressed[0] = 1;
         if (phase === 'ended') return play();
         paused = !paused;
         return;
       }
-      if (Math.abs(x - CHIP.x) < CHIP.half.x * 1.3 && Math.abs(z - CHIP.z) < CHIP.half.y * 2) {
+      if (
+        Math.abs(markX - CHIP.x) < CHIP.half.x * 1.4 &&
+        Math.abs(markZ - CHIP.z) < CHIP.half.y * 2.2
+      ) {
         pressed[1] = 1;
         speed = speed === 1 ? FAST : 1;
         back();
@@ -241,7 +253,7 @@ export function cloudAt(s: number, time: number) {
 
 /** The camera: from straight above the chat to low over the canyon, by how far it is open. */
 export function shotAt(show: Show, aspect: number, flatHalf: number, flatMiddle: number) {
-  const open = show.open;
+  const open = show.tilt;
   const tall = aspect < 1;
   const travel = smooth(show.share);
   const near = tall ? 5.6 : 11.3;
@@ -251,15 +263,18 @@ export function shotAt(show: Show, aspect: number, flatHalf: number, flatMiddle:
   const mix = (a: number, b: number) => a + (b - a) * open;
   const head = xAt(show.share);
   const follow = tall ? head * 0.72 : -0.35 + travel * 0.65;
-  const half = Math.exp(Math.log(flatHalf) * (1 - open) + Math.log(wide / 2) * open);
+  const half = Math.exp(
+    Math.log(flatHalf) * (1 - open) +
+      Math.log((wide / 2) * (tall ? 1 + calm * 0.1 : 1 - calm * 0.02)) * open,
+  );
   return {
     halfWidth: half,
-    yaw: mix(0, tall ? 0.42 : -0.14 + travel * 0.3),
-    pitch: mix(Math.PI / 2 - 1e-3, (tall ? 0.78 : 0.68) + calm * 0.2),
+    yaw: mix(0, tall ? 0.95 - calm * 0.72 : -0.14 + travel * 0.3),
+    pitch: mix(Math.PI / 2 - 1e-3, (tall ? 0.78 : 0.68) + calm * 0.16),
     target: [
-      mix(0, follow),
-      mix(0, 1.85),
-      mix(flatMiddle, (tall ? 0 : 0.05) - calm * 0.7),
+      mix(0, follow + calm * (tall ? -0.95 : 0.75)),
+      mix(0, (tall ? 2.7 : 1.85) - calm * 0.55),
+      mix(flatMiddle, (tall ? 0 : 0.05) + calm * (tall ? 0.7 : 0.3)),
     ] as const,
   };
 }

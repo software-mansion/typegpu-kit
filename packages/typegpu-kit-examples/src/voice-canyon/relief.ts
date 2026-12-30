@@ -85,7 +85,9 @@ export function createRelief(root: TgpuRoot) {
     const p = placeOf(gid);
     const river = column.$[gid.x];
     // The falls turn towards the reader: a point nearer them is farther down the river
-    const skew = std.clamp((p.y - river.middle) * FACE, -0.3, 0.3);
+    const said = (p.x - WAVE.from) / (WAVE.to - WAVE.from);
+    const last = std.smoothstep(0.7, 0.73, said) * (1 - std.smoothstep(0.84, 0.88, said));
+    const skew = std.clamp((p.y - river.middle) * (FACE + last * 0.5), -0.3, 0.3);
     const down = column.$[cellAt(d.i32(gid.x) + d.i32(std.round(skew / CELL)), 0)];
     const rough = perlin2d.sample(p * 3.1) * 0.6 + perlin2d.sample(p * 8.3 + 4) * 0.4;
     const fine = perlin2d.sample(p * 21 + 9);
@@ -114,7 +116,7 @@ export function createRelief(root: TgpuRoot) {
     const far = ledged(wall, p, 0.75 * behind);
 
     // Before it only stumps, so the water shows
-    const stump = down.lip + 0.28 + 0.2 * tall + rough * 0.05;
+    const stump = down.lip + 0.28 + 0.2 * tall * (1 - last) + rough * 0.05;
     const low = std.mix(down.lip + 0.25, stump, pillar);
     const reach = std.smoothstep(-0.03, 0.12, 0.62 + 0.62 * tall - p.y);
     const near = std.mix(down.lip + 0.31 + rough * 0.04 + fine * 0.008, ledged(low, p, 0.6), reach);
@@ -128,7 +130,6 @@ export function createRelief(root: TgpuRoot) {
     let height = std.mix(bed, side, cliff);
 
     // Boulders make the laugh a set of rapids
-    const said = (p.x - WAVE.from) / (WAVE.to - WAVE.from);
     const laugh = std.smoothstep(0.41, 0.43, said) * (1 - std.smoothstep(0.56, 0.58, said));
     const stones = std.smoothstep(0.24, 0.5, perlin2d.sample(p * 6.7 + 31));
     height += laugh * stones * 0.1 * (1 - cliff);

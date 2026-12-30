@@ -57,7 +57,8 @@ const BUBBLES = [
 export const pastAt = (top: number) => (top + HEADER > -5 ? -3.3 - top : 0);
 
 const REPLY = row(2.3, 0.45, true);
-export const REPLY_AT = [REPLY.middle.x, REPLY.middle.y] as const;
+/** The next message, already on its way: nearer the middle than hers are, to stay in view. */
+const NEXT = { z: 2.95, half: d.vec2f(1.95, 0.39) };
 
 const Page = d.struct({
   /** Half the flat view's width, and where its top lies. */
@@ -70,6 +71,8 @@ const Page = d.struct({
   /** How much of the reply's bubble shows. */
   reply: d.f32,
   time: d.f32,
+  /** The middle of the bubble that says she records, along x, and how much of it shows. */
+  next: d.f32,
   recording: d.f32,
 });
 
@@ -93,6 +96,7 @@ const LINES = [
   'chip',
   'composer',
   'reply',
+  'next',
   'timer',
   'drop',
   'old1',
@@ -111,8 +115,7 @@ export function createThread(root: TgpuRoot, font: Font, options: { light: Light
   const page = root.createUniform(Page);
   const bubbles = root.createReadonly(d.arrayOf(Bubble, BUBBLES.length), BUBBLES);
 
-  const lines = root.createMutable(d.arrayOf(Note, CAPACITY));
-  const notes = lines.buffer.as('readonly');
+  const notes = root.createReadonly(d.arrayOf(Note, CAPACITY));
   const kept = Array.from({ length: CAPACITY }, () => ({
     place: d.vec3f(),
     em: 1,
@@ -202,6 +205,22 @@ export function createThread(root: TgpuRoot, font: Font, options: { light: Light
         pixel,
       );
 
+      color = bubbled(
+        color,
+        p,
+        Bubble({
+          middle: d.vec2f(page.$.next, NEXT.z),
+          half: d.vec2f(NEXT.half),
+          mine: 0,
+          voice: 0,
+        }),
+        page.$.recording,
+        pixel,
+      );
+      const lamp = std.length(p - d.vec2f(page.$.next - NEXT.half.x + 0.45, NEXT.z)) - 0.13;
+      const pulse = 0.55 + 0.45 * std.cos(page.$.time * 7);
+      color = std.mix(color, INK, std.saturate(0.5 - lamp / pixel) * page.$.recording * pulse);
+
       // The bar with her name, and the field at the bottom
       const under = page.$.top + HEADER;
       const bar = std.abs(above.y - under + HEADER / 2) - HEADER / 2;
@@ -215,9 +234,9 @@ export function createThread(root: TgpuRoot, font: Font, options: { light: Light
         d.vec2f(page.$.half - 0.6, 0.33),
         0.33,
       );
-      color = std.mix(color, BAR, std.saturate(0.5 - field / pixel));
+      color = std.mix(color, BAR, std.saturate(0.5 - field / pixel) * (1 - desert));
 
-      const reach = light.reaching(world, d.vec3f(0, 1, 0));
+      const reach = light.resting(world.xz);
       // The voice message's own thin shadow, while it lies flat
       const soft = std.smoothstep(0.1, -0.02, bubble(p - d.vec2f(0, 0.05))) * 0.16 * (1 - desert);
       // The desert falls away into dusk round the block
@@ -261,7 +280,7 @@ export function createThread(root: TgpuRoot, font: Font, options: { light: Light
       const lip = std.dot(slope, d.vec2f(0.55, 0.83)) * (1 - depth);
       const chalk = std.mix(d.vec3f(0.13, 0.035, 0.02), d.vec3f(1, 0.93, 0.8), note.said);
       const cut = chalk * lit * (1 - std.saturate(lip) * 0.65) + lit * std.saturate(-lip) * 0.4;
-      const alpha = inside * note.shown * std.mix(0.55, 1, std.min(note.said, 1));
+      const alpha = inside * note.shown * std.min(note.said * 1.4, 1);
       return d.vec4f(cut * alpha, alpha);
     }
     const world = note.place + d.vec3f(local.x, 0, -local.y);
@@ -298,6 +317,7 @@ export function createThread(root: TgpuRoot, font: Font, options: { light: Light
   line(indexOf('question'), 'what time is dinner?', { em: 0.42, color: LIGHT, align: 'center' });
   line(indexOf('composer'), 'Message', { em: 0.3, color: SOFT });
   line(indexOf('reply'), 'k', { em: 0.44, color: LIGHT, align: 'center' });
+  line(indexOf('next'), 'recording audio…', { em: 0.4 });
   line(indexOf('drop'), 'k', { em: 0.4, color: LIGHT, align: 'center' });
   const olds = [
     ['old1', 'k', 2],
@@ -333,7 +353,8 @@ export function createThread(root: TgpuRoot, font: Font, options: { light: Light
       /** How far the block's far end, under the chip, has risen. */
       end: number;
       share: number;
-      recording: boolean;
+      next: number;
+      recording: number;
       front: (x: number) => number;
       timer: readonly [number, number, number];
       timerShown: number;
@@ -362,6 +383,9 @@ export function createThread(root: TgpuRoot, font: Font, options: { light: Light
       at('length').place = d.vec3f(CHIP.x + 0.3, plateau, CHIP.z + 0.5);
       at('reply').place = d.vec3f(REPLY.middle.x, 0, REPLY.middle.y);
       at('reply').shown = state.reply;
+      at('composer').shown = 1 - open;
+      at('next').place = d.vec3f(state.next - NEXT.half.x + 0.75, 0, NEXT.z);
+      at('next').shown = state.recording;
       at('timer').place = d.vec3f(...state.timer);
       at('timer').stands = FACING;
       at('timer').shown = state.timerShown;
@@ -369,15 +393,15 @@ export function createThread(root: TgpuRoot, font: Font, options: { light: Light
         const note = kept[LINES.length + i]!;
         const x = Math.min(xAt(word.at), WAVE.to + 0.35);
         const face = state.front(x);
-        note.place = d.vec3f(x, Math.max(face * 0.47, 0), 1.752);
+        note.place = d.vec3f(x, Math.max(face * word.high, 0), 1.752);
         note.shown = open ** 3;
         const said = Math.min(Math.max((state.share - word.said) / 0.03, 0), 1);
         // The answer is left alone in the light
         const last = i === words.length - 1;
         const answered = Math.min(Math.max((state.share - WORDS.seven.said) / 0.05, 0), 1);
-        note.said = last ? said * 1.6 : said * (1 - answered * 0.75);
+        note.said = last ? said * 1.6 : said * (1 - answered * 0.6);
       }
-      lines.write(kept);
+      notes.write(kept);
     },
   };
 }

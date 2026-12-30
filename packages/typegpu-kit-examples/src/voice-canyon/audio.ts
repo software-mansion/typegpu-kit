@@ -6,6 +6,8 @@ import { soundingAt, VOWELS } from './voice.ts';
 /** Her resting pitch in hertz, and the seconds in which her mouth moves. */
 const REST = 196;
 const GLIDE = 0.022;
+/** Seconds without a frame after which all goes quiet. */
+const PATIENCE = 0.25;
 
 interface Heard {
   /** The playhead, a share of the message, and whether she is speaking there. */
@@ -94,6 +96,12 @@ export function createAudio() {
       const now = made.currentTime;
       const ease = (param: AudioParam, value: number, time: number) =>
         param.setTargetAtTime(value, now, time);
+      // A host that pauses the scene stops calling: whatever sounds then dies away by itself
+      const sound = (param: AudioParam, value: number, time: number) => {
+        param.cancelScheduledValues(now);
+        ease(param, value, time);
+        param.setTargetAtTime(0, now + PATIENCE, 0.06);
+      };
       const syllable = heard.speaking ? soundingAt(heard.share) : undefined;
       if (syllable) {
         const t = (heard.share - syllable.at) / syllable.long;
@@ -104,16 +112,16 @@ export function createAudio() {
           ease(formants[i]!.frequency, hertz * 1.08, GLIDE),
         );
         const early = Math.max(1 - t * 5, 0);
-        ease(breath.gain, (syllable.breath ?? 0) * early * 0.3, 0.012);
-        ease(voice.gain, (0.25 + syllable.loud * 0.75) * (1 - early * 0.6) * 0.8, 0.018);
+        sound(breath.gain, (syllable.breath ?? 0) * early * 0.3, 0.012);
+        sound(voice.gain, (0.25 + syllable.loud * 0.75) * (1 - early * 0.6) * 0.8, 0.018);
       } else {
-        ease(breath.gain, 0, 0.02);
-        ease(voice.gain, 0, 0.03);
+        sound(breath.gain, 0, 0.02);
+        sound(voice.gain, 0, 0.03);
       }
-      ease(stream.gain, heard.water * 0.32, 0.25);
+      sound(stream.gain, heard.water * 0.32, 0.25);
       ease(body.frequency, 380 + heard.water * 900, 0.25);
-      ease(patter.gain, heard.rain * 0.035, 0.1);
-      ease(stone.gain, heard.rumble * 1.5, 0.08);
+      sound(patter.gain, heard.rain * 0.035, 0.1);
+      sound(stone.gain, heard.rumble * 1.5, 0.08);
     };
     plink = () => {
       const now = made.currentTime;

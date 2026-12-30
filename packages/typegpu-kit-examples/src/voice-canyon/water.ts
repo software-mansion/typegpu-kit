@@ -123,7 +123,9 @@ export function createWater(root: TgpuRoot, relief: Relief) {
     const held = depth.$[index] + (into - (out.x + out.y + out.z + out.w)) * (STEP / CELL);
     const splash = p - weather.$.dropAt;
     const landing = weather.$.drop * std.exp(-std.dot(splash, splash) / DROP_RADIUS ** 2);
-    const drunk = weather.$.thirst / (1 + held * 150);
+    // Films soak in, so what is left to see is a stream or a pool
+    const film = 0.05 * (1 - std.smoothstep(0.006, 0.02, held));
+    const drunk = weather.$.thirst / (1 + held * 150) + film;
     const next =
       held + (weather.$.rain * rained + weather.$.spring * sprung + landing - drunk) * STEP;
     // Water at the bubble's edge falls off it
@@ -200,8 +202,10 @@ export function createWater(root: TgpuRoot, relief: Relief) {
           std.saturate(held * 260),
           std.saturate(weather.$.rain * rained * 12),
         );
-        const damp = here.y + (std.max(soaked - here.y, 0) * 9 - here.y * 0.16) * dt;
-        const tide = std.max(here.z - dt * 0.012, held);
+        const damp =
+          here.y +
+          (std.max(soaked - here.y, 0) * 9 - here.y * (0.16 + weather.$.thirst * 0.5)) * dt;
+        const tide = std.max(here.z - dt * (0.012 + weather.$.thirst * 0.05), held);
         const silt = carried.w + (std.saturate(speed * 0.4) - carried.w) * std.min(dt * 1.5, 1);
         after.$[index] = d.vec4f(foam, std.saturate(damp), tide, silt);
 

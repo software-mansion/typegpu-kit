@@ -40,7 +40,7 @@ export const FALLS = [
   { s: 0.472, drop: 0.036, over: 0.006 },
   { s: 0.508, drop: 0.036, over: 0.006 },
   { s: 0.544, drop: 0.036, over: 0.006 },
-  { s: 0.765, drop: 1.16, over: 0.011 },
+  { s: 0.765, drop: 1.06, over: 0.011 },
 ] as const;
 
 /** Hollows that stay full: how deep, where, how long. The last one is the answer. */
@@ -68,7 +68,7 @@ export function riverAt(x: number) {
     0.42 + 0.24 * Math.sin(s * 17 + 0.4) * smooth(0, 0.12, s) + 0.08 * Math.sin(s * 41 + 1);
   let half = 0.25 + 0.04 * Math.sin(s * 29);
   half += 0.13 * bump(0.632, 0.045, s) + 0.14 * bump(0.95, 0.045, s) + 0.08 * bump(0.35, 0.03, s);
-  half += 0.05 * bump(0.77, 0.04, s) - 0.05 * bump(0.3, 0.03, s);
+  half += 0.16 * bump(0.76, 0.03, s) - 0.05 * bump(0.3, 0.03, s);
   return { bed, lip, middle, half };
 }
 

@@ -14,7 +14,7 @@ const TEAL = d.vec3f(0.015, 0.42, 0.4);
 const MUD = d.vec3f(0.42, 0.17, 0.07);
 const FOAM = d.vec3f(0.98, 0.97, 0.93);
 /** Depths, in units, below which there is no water to see, and at which it is all there. */
-const SHORE = 0.004;
+const SHORE = 0.007;
 const MIRROR = { steps: 14, far: 2.4 };
 /** Seconds a patch of ripples is carried before it starts again. */
 const CARRY = 0.7;
@@ -109,7 +109,7 @@ export function createRiver(
       let way = flow.x / std.max(-bent.y, 0.3);
       for (let i = 0; i < 2; i++) {
         const under = block.landAt(world.xz + bent.xz * way).x;
-        way = std.clamp((world.y - under) / std.max(-bent.y, 0.3), 0, 0.7);
+        way = std.clamp((world.y - under) / std.max(-bent.y, 0.3), 0, std.min(flow.x * 3, 0.7));
       }
       const bed = world + bent * way;
       const found = block.landAt(bed.xz);
@@ -125,12 +125,15 @@ export function createRiver(
       const caustic = std.pow(1 - std.saturate(std.abs(net.y + net.x * 0.4) * 1.6), 5);
       const depth = std.smoothstep(0.02, 0.07, flow.x);
       const dappled = light.falling(stone.normal, reach) * (0.85 + caustic * 1.5 * depth * reach.x);
-      const kept = std.exp(ABSORB * -(way * 1.35));
+      // A film only darkens the rock and glints
+      const full = std.smoothstep(0.008, 0.04, flow.x);
+      const kept = std.exp(ABSORB * -(way * 1.35 * full));
       const white = light.falling(d.vec3f(0, 1, 0), reach);
-      const silt = std.smoothstep(0.9, 2.6, speed) * 0.35;
+      const silt = std.smoothstep(0.5, 2.4, speed) * 0.42;
       const body = std.mix(TEAL, MUD, silt) * white;
       let color =
-        stone.color * dappled * kept + body * (1 - std.exp(-way * (1.2 + way * 34))) * 0.75;
+        stone.color * dappled * kept +
+        body * ((1 - std.exp(-way * (1.2 + way * 34))) * full * 0.75);
 
       // The cliffs and the sky in the mirror
       const back = std.reflect(v * -1, normal);
@@ -157,7 +160,8 @@ export function createRiver(
       );
       const torn = std.mix(lace.y * 0.5 + lace.x * 0.3, comb.y * 0.75, steep) + 0.5;
       const amount = std.saturate(
-        flow.w * 0.86 + steep * std.smoothstep(0.004, 0.02, flow.x) * 0.8,
+        flow.w * 0.86 +
+          steep * std.smoothstep(0.01, 0.03, flow.x) * std.smoothstep(0.5, 1.4, speed) * 0.8,
       );
       const foam =
         std.smoothstep(1 - amount, 1.42 - amount, torn) * std.smoothstep(0, 0.012, flow.x);

@@ -2,7 +2,7 @@
 // voice all read. Pure data and maths, without a GPU.
 
 /** Seconds the message takes at 1×. The bubble says 4:37, as they always do. */
-export const DURATION = 7;
+export const DURATION = 6;
 /** What the bubble says, in seconds. */
 export const CLAIMED = 277;
 
@@ -36,6 +36,8 @@ export interface Word {
   /** Its middle and the capitals' height on the rock face, in world units. */
   readonly at: number;
   readonly tall: number;
+  /** How high it stands on the face, a share of it. */
+  readonly high: number;
   readonly said: number;
 }
 
@@ -73,12 +75,12 @@ export const SCORE: readonly Syllable[] = [
 ];
 
 export const WORDS = {
-  hi: { text: 'hi love', at: 0.065, tall: 0.34, said: 0.02 },
-  erm: { text: 'erm', at: 0.185, tall: 0.13, said: 0.155 },
-  linda: { text: 'so LINDA', at: 0.3, tall: 0.24, said: 0.24 },
-  laugh: { text: 'hahaha', at: 0.44, tall: 0.15, said: 0.43 },
-  anyway: { text: 'ANYWAY', at: 0.675, tall: 0.5, said: 0.7 },
-  seven: { text: 'seven.', at: 0.965, tall: 0.36, said: 0.925 },
+  hi: { text: 'hi love', at: 0.075, tall: 0.4, high: 0.64, said: 0.02 },
+  erm: { text: 'erm', at: 0.2, tall: 0.2, high: 0.3, said: 0.155 },
+  linda: { text: 'so LINDA', at: 0.3, tall: 0.31, high: 0.62, said: 0.24 },
+  laugh: { text: 'hahaha', at: 0.45, tall: 0.22, high: 0.26, said: 0.43 },
+  anyway: { text: 'ANYWAY', at: 0.572, tall: 0.46, high: 0.6, said: 0.7 },
+  seven: { text: 'seven.', at: 0.94, tall: 0.44, high: 0.5, said: 0.925 },
 } as const satisfies Record<string, Word>;
 
 /** The syllable sounding at `s`, a share of the message, if one is. */

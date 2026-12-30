@@ -18,7 +18,7 @@ import type { Settings } from '../settings.ts';
 import { createAudio } from './audio.ts';
 import { createBlock, gridIndices } from './block.ts';
 import { createCloud } from './cloud.ts';
-import { ANSWER, FLAT, riverAt, SPRING, xAt } from './layout.ts';
+import { ANSWER, FLAT, PLATEAU, riverAt, SPRING, xAt } from './layout.ts';
 import { createDrop } from './drop.ts';
 import { createLight } from './light.ts';
 import { createRelief } from './relief.ts';
@@ -36,8 +36,8 @@ const SAMPLES = 4;
 const FOV = 0.42;
 /** Half the width of the chat, seen straight on: at least the bubbles, wider on wide screens. */
 const FLAT_HALF = { tall: 5.35, wide: 6.9 };
-/** Height at which the pointer meets the open canyon. */
-const TOUCH = 1.9;
+/** Heights at which the pointer meets the open canyon: the river, the marks, and the cloud. */
+const TOUCH = { river: 1.9, marks: PLATEAU, cloud: 4.4 };
 
 /** The highest fall, which holds the rainbow. */
 const FALL = { x: xAt(0.765), y: riverAt(xAt(0.79)).bed, z: riverAt(xAt(0.77)).middle };
@@ -131,7 +131,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   let baked = false;
   let casting = true;
+  let late = false;
   let head = 0;
+  let loudest = 0;
+  let answered = 0;
+  let next = 0;
   let lean = 0;
   let flash = 0;
   let splash = 0;
@@ -140,7 +144,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   /** Seconds since the reply landed. */
   let ring = 9;
   let jolt = 0;
-  let sunAt = -1;
 
   const audio = createAudio();
   root.add(audio);
@@ -159,26 +162,28 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     },
   };
 
-  /** Where the pointer meets the chat, or the canyon once it has risen. */
-  const touch = (x: number, y: number): [number, number] => {
-    const ray = { origin: [0, 0, 0], direction: [0, 0, 0] };
+  const ray = { origin: [0, 0, 0], direction: [0, 0, 0] };
+  /** Where the pointer passes `height`, which rises with the canyon. */
+  const touch = (x: number, y: number, height: number): [number, number] => {
     view.rayAt(x, y, ray);
-    const at = (height: number) => {
-      const t = (height - ray.origin[1]!) / ray.direction[1]!;
-      return [ray.origin[0]! + ray.direction[0]! * t, ray.origin[2]! + ray.direction[2]! * t];
-    };
-    const high = at(TOUCH * show.open) as [number, number];
-    // Before the block's front, the pointer is on the chat
-    return high[1] > 2.4 ? (at(0) as [number, number]) : high;
+    const t = (height * show.open - ray.origin[1]!) / ray.direction[1]!;
+    return [ray.origin[0]! + ray.direction[0]! * t, ray.origin[2]! + ray.direction[2]! * t];
   };
+  /** The height a drag holds on to: the cloud's, where it began on the cloud. */
+  let held = TOUCH.river;
   const pointing: Pointing = {
     press(x, y) {
       audio.wake();
-      show.press(...touch(x, y));
+      const cloudy = touch(x, y, TOUCH.cloud);
+      const [headX, , headZ] = cloudAt(show.share, 0);
+      const onCloud = Math.abs(cloudy[0] - headX) < 1.2 && Math.abs(cloudy[1] - headZ) < 0.9;
+      held = onCloud && show.open > 0.5 ? TOUCH.cloud : TOUCH.river;
+      if (held === TOUCH.cloud) return show.drag(cloudy[0]);
+      show.press(touch(x, y, TOUCH.marks), touch(x, y, TOUCH.river));
     },
     drag(x, y) {
       audio.wake();
-      show.drag(touch(x, y)[0]);
+      show.drag(touch(x, y, held)[0]);
     },
     end: () => show.release(),
   };
@@ -215,23 +220,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
       // Light turns from the flat white of a screen to a low sun
       const height = (values.sun * Math.PI) / 180;
-      if (open !== sunAt || casting) {
-        sunAt = open;
-        casting = true;
-        const azimuth = 0.42;
-        light.direction = [
-          Math.cos(azimuth) * Math.cos(height),
-          Math.sin(height),
-          Math.sin(azimuth) * Math.cos(height),
-        ];
-        light.sun.write({
-          direction: d.vec3f(...light.direction),
-          color: d.vec3f(1.95, 1.33, 0.8),
-          sky: d.vec3f(0.17, 0.2, 0.36),
-          bounce: d.vec3f(0.2, 0.075, 0.04),
-          desert: smooth(open * 1.3),
-        });
-      }
 
       // The cloud, its weather, and the drop that is the reply
       const at = cloudAt(show.share, frame.time);
@@ -239,7 +227,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       head = at[0];
       lean += (Math.max(Math.min(pace * 0.16, 0.55), -0.55) - lean) * (1 - Math.exp(-dt * 5));
       const loud = loudnessAt(show.share);
-      flash = Math.max(flash * Math.exp(-dt * 9), show.playing && loud > 0.86 ? 1 : 0);
+      flash *= Math.exp(-dt * 11);
+      if (show.playing && loud > 0.84 && loudest <= 0.84) flash = 1;
+      loudest = loud;
       const weather = show.weather();
       const fast = show.speed > 1 && show.playing ? 1 : 0;
       if (fast > 0 && hurry < 0.02) jolt = 1;
@@ -247,7 +237,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (hurry < 1e-3) hurry = 0;
       const grown =
         show.phase === 'playing' || show.phase === 'ended'
-          ? smooth((show.opened - 0.45) / 0.7) *
+          ? smooth((show.opened - 0.8) / 0.55) *
             (show.phase === 'ended' ? 1 - smooth((show.since - 0.1) / 0.6) : 1)
           : 0;
       cloud.storm.write({
@@ -257,6 +247,20 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         flash,
         time: frame.time,
         lean,
+      });
+      const azimuth = 0.42;
+      const bolt = 1 + flash * 0.7;
+      light.sun.write({
+        direction: d.vec3f(
+          Math.cos(azimuth) * Math.cos(height),
+          Math.sin(height),
+          Math.sin(azimuth) * Math.cos(height),
+        ),
+        color: d.vec3f(1.95, 1.33, 0.8).mul(bolt),
+        sky: d.vec3f(0.17, 0.2, 0.36).mul(1 + flash * 1.6),
+        bounce: d.vec3f(0.2, 0.075, 0.04),
+        cloud: d.vec4f(at[0], at[1] * open, at[2], 0.72 * grown),
+        desert: smooth(open * 1.3),
       });
       if (show.landed) {
         splash = 0.05;
@@ -295,16 +299,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       });
 
       const front = (x: number) => FLAT + (riverAt(x).lip + 0.27 - FLAT) * open;
-      const reply =
-        show.phase === 'ended' && show.since > 1.55 ? smooth((show.since - 1.55) / 0.25) : 0;
+      answered += ((show.answered ? 1 : 0) - answered) * (1 - Math.exp(-dt * 12));
+      next += ((show.recording ? 1 : 0) - next) * (1 - Math.exp(-dt * 12));
       thread.page.write({
         half: flatHalf,
         top: BOTTOM - 2 * flatTall,
         slide: SLIDE * open,
         past: pastAt(BOTTOM - 2 * flatTall),
-        reply,
+        reply: answered,
         time: frame.time,
-        recording: show.recording ? 1 : 0,
+        next: aspect < 1 ? 0.7 : -0.7,
+        recording: next,
       });
       thread.line('status', show.recording ? 'recording audio…' : 'online', {
         em: 0.23,
@@ -323,7 +328,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       thread.line('timer', stamp(show.share), {
         em: 0.34,
         align: 'center',
-        color: d.vec4f(0.12, 0.045, 0.03, 1),
+        color: d.vec4f(1, 0.97, 0.9, 1),
       });
       spray.air.write({
         time: frame.time,
@@ -339,11 +344,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         open,
         end: show.risen.at(-1)!,
         share: show.share,
-        recording: show.recording,
+        next: aspect < 1 ? 0.7 : -0.7,
+        recording: next,
         front,
         timer: before([at[0], at[1] * open, at[2]], shot, 1.1),
         timerShown: grown,
-        reply,
+        reply: answered,
         drop: fallen,
       });
 
@@ -359,8 +365,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       spray.system.spawn(compute, frame);
       for (let steps = puffs.update(dt); steps > 0; steps--) spray.system.step(compute);
       spray.system.compact(compute, puffs.ahead);
-      if (casting) light.cast(compute);
-      casting = false;
+      // While the rock moves, its shadows follow on every other frame
+      late = show.rising && !late;
+      if (casting && !late) {
+        light.cast(compute);
+        casting = false;
+      }
       compute.end();
 
       scene.record(frame);
