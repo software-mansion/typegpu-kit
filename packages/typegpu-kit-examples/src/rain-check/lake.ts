@@ -54,8 +54,8 @@ export function createLake(
     return cameras.fromEye(cameras.current.$, ndc, depth);
   };
 
-  /** Light off the water: the bent picture through it, the sky off it and foam on it. */
-  const shaded = (world: d.v3f, normal: d.v3f, foam: number, thick: number) => {
+  /** Light off the water: the bent picture through it, the sky off it, foam on it and air in it. */
+  const shaded = (world: d.v3f, normal: d.v3f, foam: number, thick: number, air: number) => {
     'use gpu';
     const eye = cameras.current.$;
     const toEye = eye.position - world;
@@ -83,7 +83,8 @@ export function createLake(
     const lit = shading.sunShadow.$(point);
     const bright =
       sun.sunColor * (sun.sunIntensity * lit * 0.75) + sun.skyTop * sun.skyIntensity * 0.9;
-    let color = picture * kept + SCATTER * bright * (1 - std.exp(-deep * 1.7));
+    let color =
+      picture * kept * (1 - air) + SCATTER * (1 + air * 3) * bright * (1 - std.exp(-deep * 1.7));
 
     const cosine = std.saturate(std.dot(normal, view));
     const fresnel = REFLECTANCE + (1 - REFLECTANCE) * std.pow(1 - cosine, 5);
@@ -139,7 +140,7 @@ export function createLake(
       const normal = std.normalize(d.vec3f(-slope.x, 1, -slope.y));
       const bubbles = perlin2d.sample(at * 34) * 0.5 + perlin2d.sample(at * 71) * 0.3 + 0.5;
       const foam = std.smoothstep(bubbles * 0.7, bubbles * 0.7 + 0.45, trace.x) * 0.85;
-      return d.vec4f(shaded(world, normal, foam, here.y) * shore, shore);
+      return d.vec4f(shaded(world, normal, foam, here.y, d.f32(0)) * shore, shore);
     },
     draw(pass) {
       pass.draw(NET.x * NET.z * 6);
@@ -201,7 +202,7 @@ export function createLake(
       const lean = perlin2d.sample(d.vec2f(x * 17 + 3, left * 12)) * 0.5;
       const normal = std.normalize(d.vec3f(lean, 0.5 - t * 0.3, 0.9));
       const foam = std.saturate(0.22 + t * 0.6 + strand * 0.9);
-      const color = shaded(world, normal, foam * 0.7, 0.34 * full);
+      const color = shaded(world, normal, foam * 0.7, 0.34 * full, 0.6 * full);
       // A trickle is spray before it is far down
       const lasts = FALLS.seconds * std.mix(0.3, 1, full);
       const fade = std.smoothstep(lasts, lasts * 0.45, t);
