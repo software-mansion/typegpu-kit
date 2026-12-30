@@ -1,0 +1,100 @@
+import { shading } from '@typegpu/kit';
+import { d, std } from 'typegpu';
+import { hex } from './animals.ts';
+import { PAGE, type Cards } from './cards.ts';
+import type { Cloth } from './cloth.ts';
+import { animalOf, type Faces } from './faces.ts';
+import { POST } from './layout.ts';
+import type { Thread } from './page.ts';
+
+/** Towards the lamp, from the upper left in front of the page. */
+export const SUN = d.vec3f(-0.46, 0.6, 0.86);
+/** Light from all round and from the lamp, which together show a flat page in its own colours. */
+const ROUND = d.vec3f(0.4, 0.42, 0.5);
+const LAMP = d.vec3f(0.6, 0.58, 0.5);
+/** How directly the lamp meets a flat page. */
+const HEAD_ON = SUN.z / Math.hypot(SUN.x, SUN.y, SUN.z);
+/** Stitches of the knit in a world unit, across and down. */
+const KNIT = d.vec2f(84, 118);
+/** Width of the hem, and its thread. */
+const HEM = 0.036;
+const COTTON = hex('#2f5bea');
+
+/** The jersey the feed is printed on: its print, its knit, its hem and how it takes the light. */
+export function createFabric(cloth: Cloth, cards: Cards, faces: Faces) {
+  const { plan } = cloth;
+
+  /** What is printed at a place on the page. */
+  const printAt = (print: d.v2f, dx: d.v2f, dy: d.v2f) => {
+    'use gpu';
+    const step = plan.$.post + plan.$.gap;
+    const across = (print.x + plan.$.half - plan.$.gap) / step;
+    const column = std.floor(across);
+    const below = (print.y - plan.$.gap) / plan.$.pitch;
+    const onPage = std.floor(below);
+    const at = d.vec2f((across - column) * step, (below - onPage) * plan.$.pitch) / plan.$.post;
+    const line = d.i32(onPage) - faces.notice.$.rows;
+    if (column < 0 || column >= d.f32(plan.$.columns) || at.x > 1 || at.y > POST.height) {
+      return PAGE;
+    }
+    const which = animalOf(d.i32(column), line, d.i32(plan.$.columns));
+    const printed = cards.sample(which, at, dx / plan.$.post, dy / plan.$.post);
+    if (at.y > POST.portrait) {
+      return printed;
+    }
+    const pixel = ((std.length(dx) + std.length(dy)) / plan.$.post) * 1.1;
+    const p = d.vec2f(at.x * 2 - 1, POST.portrait - at.y * 2);
+    return faces.over(printed, p, pixel, d.i32(column), line);
+  };
+
+  /** Lit colour of the page at a thread. */
+  return (thread: d.Infer<typeof Thread>) => {
+    'use gpu';
+    const print = thread.print;
+    const dx = std.dpdx(print);
+    const dy = std.dpdy(print);
+    const point = shading.pointAt(thread.world, std.normalize(thread.normal));
+    const behind = std.dot(point.normal, point.view) < 0;
+    let normal = d.vec3f(point.normal);
+    if (behind) {
+      normal *= -1;
+    }
+
+    let color = printAt(print, dx, dy);
+    // Stretched jersey shows its white core between the inked stitches
+    const pull = std.saturate((std.max(thread.look.y, thread.look.z) - 1.12) * 0.75);
+    color = std.mix(color, PAGE, pull * 0.42);
+    if (behind) {
+      color = std.mix(PAGE * 0.8, color, 0.22);
+    }
+
+    // The knit: columns of interlocked Vs, faded out before they get finer than the pixels
+    const stitch = print * KNIT;
+    const lean = std.abs(std.fract(stitch.x) - 0.5);
+    const loop = std.abs(std.fract(stitch.y + lean * 1.2) - 0.5) * 2;
+    const seen = std.smoothstep(0.55, 0.16, std.max(std.length(dx * KNIT), std.length(dy * KNIT)));
+    const depth = std.smoothstep(0.1, 0.6, loop) * std.smoothstep(0.5, 0.38, lean);
+    color *= 1 - seen * (0.1 + pull * 0.4) * (1 - depth);
+
+    // The hem, folded over and sewn down
+    const lower = d.f32(plan.$.size.y - 1) * plan.$.spacing - plan.$.rolled - print.y;
+    const side = plan.$.reach - std.abs(print.x);
+    const edge = std.min(lower, side);
+    const along = std.select(print.x, print.y, side < lower);
+    const thin = std.max(std.length(dx), std.length(dy));
+    const fold = std.smoothstep(thin * 1.5, 0, std.abs(edge - HEM));
+    const seam = std.smoothstep(0.0035 + thin * 0.5, 0.0035 - thin * 0.5, std.abs(edge - HEM * 0.72));
+    color *= 1 - 0.22 * fold;
+    color = std.mix(color, COTTON, seam * std.step(0.35, std.fract(along * 28)));
+
+    const facing = std.dot(normal, shading.towardsSun());
+    const lit = shading.sunShare(shading.pointAt(thread.world, normal));
+    // A little light comes through from the other side
+    const lamp = (std.max(facing, 0) * lit) / HEAD_ON + std.max(-facing, 0) * 0.16;
+    const graze = 1 - std.saturate(std.dot(normal, point.view));
+    const sheen = graze * graze * graze * (0.1 + 0.25 * lit) * thread.look.x;
+    const open = thread.look.x;
+    const light = ROUND * (open * (0.55 + 0.45 * open)) + LAMP * lamp;
+    return d.vec4f(color * light + PAGE * sheen, 1);
+  };
+}

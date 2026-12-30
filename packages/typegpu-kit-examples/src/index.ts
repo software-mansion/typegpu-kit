@@ -226,7 +226,9 @@ const list: Example[] = [
     assets: () => import('./night-market/assets.ts'),
   }),
   example('ocean', ocean, () => import('./ocean/scene.ts')),
-  example('pull-to-refresh', pullToRefresh, () => import('./pull-to-refresh/scene.ts')),
+  example('pull-to-refresh', pullToRefresh, () => import('./pull-to-refresh/scene.ts'), {
+    assets: () => import('./pull-to-refresh/assets.ts'),
+  }),
   example('quiver-trees', quiverTrees, () => import('./quiver-trees/scene.ts'), {
     assets: () => import('./quiver-trees/assets.ts'),
   }),

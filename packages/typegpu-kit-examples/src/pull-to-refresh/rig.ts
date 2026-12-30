@@ -1,3 +1,4 @@
+import { ANIMALS } from './animals.ts';
 import { ACROSS, type Layout } from './layout.ts';
 import { STEP, type Cloth } from './cloth.ts';
 
@@ -261,7 +262,8 @@ export function createRig(cloth: Cloth, first: Layout, happen: (what: Happening,
       since = 0;
       if (wait > GONE.load) {
         allHooks(true);
-        rows += 1;
+        // Rows come round every so many posts, so the page opens as it began
+        rows = (Math.floor(rows / ANIMALS.length) + 1) * ANIMALS.length;
         fed = -(layout.size.y * layout.spacing);
         fedFrom = fed;
         goal = 0;
@@ -296,6 +298,10 @@ export function createRig(cloth: Cloth, first: Layout, happen: (what: Happening,
     /** Rows of posts the last pull brought. */
     get brought() {
       return brought;
+    },
+    /** Whether the hooks are giving for good. */
+    get giving() {
+      return giving;
     },
     get strain() {
       return strain;

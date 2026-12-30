@@ -1,4 +1,4 @@
-import { cameras, passes, type Inject } from '@typegpu/kit';
+import { cameras, passes } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import type { Cloth } from './cloth.ts';
 import { CAPACITY, type Layout } from './layout.ts';
@@ -133,8 +133,8 @@ export function createPage(root: TgpuRoot, cloth: Cloth, layout: Layout) {
     /** Casts the page's shadow. */
     shadow: passes.drawing({ ...shape, label: 'page shadow' }),
     /** The page in the colours `pixelOf` gives. */
-    drawing: (pixelOf: (thread: d.Infer<typeof Thread>) => d.v4f, fill: Inject) =>
-      passes.drawing({ ...shape, pixelOf, label: 'page' }).pipe(fill),
+    drawing: (pixelOf: (thread: d.Infer<typeof Thread>) => d.v4f) =>
+      passes.drawing({ ...shape, pixelOf, label: 'page' }),
     measure(pass: TgpuComputePass, { size }: Layout) {
       measuring
         .with(pass)
