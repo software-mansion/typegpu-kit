@@ -220,7 +220,7 @@ export function createStage(options: {
         if (hit.gap < 0.045 && bird.partsAt(hit.near).down <= hit.gap + 0.004) {
           const p = hit.near;
           const strands = 0.62 + 0.75 * perlin3d.sample(p * d.vec3f(85, 60, 85));
-          const thick = std.saturate(1 - hit.gap / 0.034) * std.saturate(strands);
+          const thick = std.saturate(1 - hit.gap / 0.034) * std.saturate(strands) * std.smoothstep(0.02, 0.2, p.y);
           const ahead = std.saturate(std.dot(direction, sun));
           const lit =
             light.sun * (0.12 + 0.5 * std.pow(ahead, 3)) + (light.near + light.up) * 0.45;
@@ -243,7 +243,7 @@ export function createStage(options: {
       // The light inside of thin feathers is warmer than on them
       lit *= std.mix(d.vec3f(1), d.vec3f(1.12, 0.94, 0.84), soften * 2 * (1 - std.abs(facing)));
       color = albedo * lit;
-      const edge = std.pow(std.saturate(1 + std.dot(n, direction)), 4);
+      const edge = std.pow(std.saturate(1 + std.dot(n, direction)), 4) * std.smoothstep(0, 0.2, p.y);
       const ahead = std.saturate(std.dot(direction, sun));
       if (soften > 0) {
         color += light.sun * (edge * std.pow(ahead, 2) * 0.5) + (light.near + light.up) * (edge * 0.12);

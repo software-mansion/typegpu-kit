@@ -5,7 +5,7 @@ import type { Air } from './air.ts';
 import { GROUND, miePhase } from './medium.ts';
 
 /** Sky radiance, exposed, that drowns the stars. */
-const DAZZLE = 0.02;
+const DAZZLE = 0.06;
 /** Height of the thin clouds, in kilometres. */
 const CIRRUS = 4.2;
 const starAt = skies.stars({ cells: 70, chance: 0.22, size: 1.1 });

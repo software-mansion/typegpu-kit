@@ -19,6 +19,8 @@ const CLEAR_SIZE = d.vec2f(256, 64);
 const MANY_SIZE = 32;
 const CLEAR_STEPS = 40;
 const MANY_STEPS = 20;
+/** Light is stored this many times brighter, or half floats would show steps at night. */
+export const LIFT = 2048;
 export const RINGS = 8;
 export const TILE = 8;
 
@@ -84,7 +86,7 @@ export function createTables(root: TgpuRoot) {
     'use gpu';
     const uv = d.vec2f(mu * 0.5 + 0.5, std.saturate(h / TOP));
     const at = (uv * (MANY_SIZE - 1) + 0.5) / MANY_SIZE;
-    return std.textureSampleLevel(many.from.$, smooth.$, at, 0).xyz;
+    return std.textureSampleLevel(many.from.$, smooth.$, at, 0).xyz / LIFT;
   };
 
   /**
@@ -192,7 +194,7 @@ export function createTables(root: TgpuRoot) {
     }
     const samples = d.f32(RINGS * RINGS);
     const escaped = d.vec3f(samples) - std.min(again, d.vec3f(RINGS * RINGS * 0.95));
-    std.textureStore(many.into.$, gid.xy, d.vec4f(light / escaped, 1));
+    std.textureStore(many.into.$, gid.xy, d.vec4f((light / escaped) * LIFT, 1));
   });
 
   const clearPipeline = root.createComputePipeline({ compute: bakeClear });

@@ -115,9 +115,9 @@ export function createPrints(root: TgpuRoot, font: Font, picture: Picture) {
       const scale = CARD.x / print.wide;
       const p = (uv - 0.5) * CARD;
       const edge = std.saturate(0.5 - sdRoundedBox2d(p, CARD * 0.5, 9) / scale);
-      const drop = 26 + 60 * print.lift;
+      const drop = 20 + 32 * print.lift;
       const shade =
-        std.smoothstep(drop * 1.5, -drop, sdRoundedBox2d(p - d.vec2f(0, drop * 0.5), CARD * 0.5, 9)) *
+        std.smoothstep(drop, -drop, sdRoundedBox2d(p - d.vec2f(0, drop * 0.5), CARD * 0.5, 9)) *
         (0.5 - 0.15 * print.lift);
       let seen = d.vec3f();
       for (let i = 0; i < 16; i++) {

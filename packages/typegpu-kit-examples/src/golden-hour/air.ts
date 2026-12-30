@@ -9,7 +9,7 @@ import {
   toGround,
   TOP,
 } from './medium.ts';
-import { createTables, RINGS, TILE } from './tables.ts';
+import { createTables, LIFT, RINGS, TILE } from './tables.ts';
 
 const SEEN_SIZE = d.vec2f(128, 256);
 const SEEN_STEPS = 56;
@@ -84,7 +84,7 @@ export function createAir(root: TgpuRoot) {
     const flat = std.sin(angle) * std.sqrt(std.max(1 - sunMu * sunMu, 0));
     const cosine = mu * sunMu + flat * std.cos(u * u * Math.PI);
     const light = scattered(h, mu, sunMu, cosine, SEEN_STEPS);
-    std.textureStore(seen.into.$, gid.xy, d.vec4f(light, 1));
+    std.textureStore(seen.into.$, gid.xy, d.vec4f(light * LIFT, 1));
   });
 
   /** Light on a surface from the half of the sky, or of the ground, round a direction. */
@@ -155,7 +155,7 @@ export function createAir(root: TgpuRoot) {
     const sun = settings.$.sun.xz / std.max(std.length(settings.$.sun.xz), 1e-5);
     const u = std.sqrt(std.acos(std.clamp(std.dot(flat, sun), -1, 1)) / Math.PI);
     const uv = d.vec2f((u * (SEEN_SIZE.x - 1) + 0.5) / SEEN_SIZE.x, v / SEEN_SIZE.y);
-    return std.textureSampleLevel(seen.from.$, smooth.$, uv, 0).xyz;
+    return std.textureSampleLevel(seen.from.$, smooth.$, uv, 0).xyz / LIFT;
   };
 
   /** What `t` kilometres of air along `direction` let through and add. */
