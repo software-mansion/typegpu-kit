@@ -13,6 +13,8 @@ const PATIENCE = 1.2;
 const RETURN = 1.6;
 /** Radians a second a tap adds. */
 const KICK = 7;
+/** Most seconds a tap lasts. */
+const TAPS = 0.35;
 /** Most radians a second around the spinner, and where the whole picture turns to night and back. */
 const FASTEST = 60;
 const CALMEST = 7;
@@ -23,6 +25,8 @@ export function createSpin() {
   let last: readonly [x: number, y: number] = [0, 0];
   let pulled = 0;
   let speed = 0;
+  /** Seconds the last touch has rested here. */
+  let holding = 0;
   /** The speed a touch caught, which a tap adds to. */
   let caught = 0;
   let rested = PATIENCE;
@@ -56,6 +60,7 @@ export function createSpin() {
     drag(x: number, y: number, start: boolean, ring: number) {
       if (start) {
         held = true;
+        holding = 0;
         caught = speed;
         speed = 0;
         if (rested >= PATIENCE) run = 0;
@@ -75,6 +80,8 @@ export function createSpin() {
     },
     /** A tap sends the planet round once or so. */
     kick() {
+      // Letting go of a moment held still keeps it
+      if (holding > TAPS) return;
       if (caught === 0) caught = speed;
       if (rested >= PATIENCE) run = 0;
       speed = Math.min(FASTEST, caught + KICK);
@@ -89,11 +96,12 @@ export function createSpin() {
       let by = speed * dt;
       // A flick can end between two frames, with its last move still to run
       if (held || pulled !== 0) {
-        by = pulled;
-        const now = Math.max(-FASTEST, Math.min(FASTEST, pulled / dt));
+        by = Math.max(-most * 2 * dt, Math.min(most * 2 * dt, pulled));
+        const now = by / dt;
         speed += (now - speed) * (1 - Math.exp(-dt * 12));
         pulled = 0;
         caught *= Math.exp(-dt * 8);
+        holding += dt;
       } else {
         speed *= Math.exp(-dt * DRAG);
         if (Math.abs(speed) < RESTS) {

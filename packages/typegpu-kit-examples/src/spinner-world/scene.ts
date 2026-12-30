@@ -226,9 +226,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         const pass = frame.encoder.beginComputePass();
         air.bake(pass);
         if (!grown) noise.bake(pass);
-        grown = true;
         pass.end();
-        baked = true;
+        frame.afterSubmit(() => {
+          grown = true;
+          baked = true;
+        });
       }
       if (pose.km < PAGE_NEAR) {
         const ahead = way.poseAt(clock - TURN);

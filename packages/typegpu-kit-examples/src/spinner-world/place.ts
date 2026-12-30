@@ -12,14 +12,15 @@ import { rayOf, type Eye } from './planet.ts';
 /** The islet's middle, south of the bench, its radius, and how high it stands. */
 const ISLE = d.vec3f(0, 0, 25);
 const ISLE_RADIUS = 38;
-const ISLE_HEIGHT = BASE / (1 - (ISLE.z / ISLE_RADIUS) ** 2);
+const BENCH_EDGE = ISLE_RADIUS * (1 + 0.09 * Math.cos(0.6) + 0.05);
+const ISLE_HEIGHT = BASE / (1 - (ISLE.z / BENCH_EDGE) ** 2);
 
 /** What light the stars and the air give at night, once the eye has opened to it. */
 const NIGHT = d.vec3f(0.1, 0.17, 0.36);
 /** Metres beyond which nothing here can be hit. */
 const BOUND = 56;
 const STEPS = 88;
-const SHADE_STEPS = 24;
+const SHADE_STEPS = 36;
 /** Metres a shadow falls. */
 const SHADE_FAR = 40.5;
 
@@ -29,7 +30,7 @@ const [SOIL, JACKET, DENIM, WOOD, SHOE, SKIN, IRON, LAMP, PHONES, LEAF, HAT, BOB
 const Hit = d.struct({ distance: d.f32, kind: d.i32 });
 
 const LAMP_AT = d.vec3f(-1.32, 2.79, 0.02);
-const LAMP_LIGHT = d.vec3f(1, 0.6, 0.26);
+const LAMP_LIGHT = d.vec3f(1, 0.62, 0.34);
 const HEAD = d.vec3f(0.02, 1.265, -0.05);
 const NECK = d.vec3f(0, 1.15, 0);
 
@@ -203,9 +204,9 @@ const person = (p: d.v3f, before: d.Infer<typeof Hit>, held: d.Infer<typeof Show
   const h = d.vec3f(std.abs(q.x) - half.x + PHONE.short / 2, q.y + half.y - PHONE.long / 2, q.z);
   const taps = held.tap * std.step(0, q.x);
   const thumb = d.vec3f(
-    0.045 - taps * 0.012 + held.parted * 0.024,
-    -0.062 + taps * 0.01,
-    0.019 - taps * 0.008 - held.parted * 0.02,
+    0.045 - taps * 0.026 + held.parted * 0.024,
+    -0.062 + taps * 0.024,
+    0.026 - taps * 0.016 - held.parted * 0.02,
   );
   let mittens = sdCapsule(h, d.vec3f(0.062, -0.115, -0.03), d.vec3f(0.036, -0.04, -0.034), 0.027);
   mittens = opSmoothUnion(
@@ -291,7 +292,7 @@ export function createPlace(
     if (body > 0.2) {
       return nearer(hit, body, JACKET);
     }
-    const held = onPhone(q) + d.vec3f(0, 0, THICK);
+    const held = onPhone(q) + d.vec3f(0, 0, THICK + shown.$.tap * 0.005);
     const size = d.vec3f(shown.$.half + BEZEL, THICK);
     hit = nearer(hit, sdRoundedBox3d(held, size, 0.0038), PHONES);
     return person(q, hit, shown.$);
@@ -427,13 +428,13 @@ export function createPlace(
         const fine = std.log2(std.max(best * pixel, 1e-6) * 1024);
         // Blades: streaks along the view's depth, without the tile's own large shapes
         const tuft = noise.level(p.xz / 5.3, fine - 2.4);
-        const askew = d.vec2f(p.x + tuft.x * 0.05, p.z * 0.42 + p.x * 0.12) / 0.5;
+        const askew = d.vec2f(p.x + tuft.x * 0.05, p.z * 0.75 + p.x * 0.12) / 0.5;
         const streak = noise.level(askew, fine + 1) - noise.level(askew, 6);
-        const blades = tuft * 0.45 + streak * 1.5;
+        const blades = tuft * 0.6 + streak * 1.1;
         const sand = std.smoothstep(0.55, 0.2, p.y + patchy.x * 0.4);
         const green = std.mix(
           d.vec3f(0.045, 0.08, 0.035),
-          d.vec3f(0.09, 0.115, 0.045),
+          d.vec3f(0.095, 0.105, 0.055),
           std.saturate(patchy.y + 0.5),
         );
         albedo = std.mix(

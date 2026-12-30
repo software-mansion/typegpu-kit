@@ -324,7 +324,8 @@ export function createPlanet(options: {
 
         // Air that glows by itself, thickest where the ray grazes its shell
         const low = heightOf(origin + dir * std.clamp(middle - lead, ends.x, to));
-        const shell = std.exp(-std.pow((low - GLOW_HEIGHT) / GLOW_DEPTH, 2));
+        const off = (low - GLOW_HEIGHT) / GLOW_DEPTH;
+        const shell = std.exp(off * off * -1);
         if (!solid) {
           color += AIRGLOW * (shell * eye.$.airglow) + dark(std.dot(upAt(origin), dir));
         }

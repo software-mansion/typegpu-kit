@@ -32,9 +32,9 @@ const PACE = (Math.PI * 2) / 1.25;
 const SLOWS = 0.5;
 const SLOWING = 1.0;
 const CREEP = 0.035;
-/** When whoever waits taps the phone, twice, and the radians its spinner then runs ahead. */
-const TAP = 9.55;
-const TAPPED = Math.PI * 4;
+/** When whoever waits last taps the phone, and how long after the first time. */
+const TAP = 9.6;
+const AGAIN = 0.5;
 /** Where the sun stands when the way in ends, in radians before noon. */
 const ARRIVES = -0.12;
 
@@ -91,10 +91,11 @@ const pitch = through([
   [3.8, BENCH],
   [5.1, 0.22],
   [5.8, 0.23],
-  [6.4, 0.17],
-  [7, 0.13],
-  [7.7, 0.13],
-  [8.8, 0.32],
+  [6.2, 0.17],
+  [6.7, 0.13],
+  [7.3, 0.125],
+  [8.4, 0.2],
+  [9, 0.36],
   [9.8, 0.5],
   [10.7, PHONE.pitch],
 ]);
@@ -110,14 +111,14 @@ const edge = through([
 ]);
 /** How far the eye has turned from that edge to the phone. */
 const turned = through([
-  [6.3, 0],
-  [8.4, 1],
+  [6.1, 0],
+  [8.2, 1],
 ]);
 /** Stops of exposure. */
 const stops = through([
   [0, 6.9],
-  [0.5, 6.7],
-  [1.4, 3.9],
+  [0.4, 6.7],
+  [1.15, 3.9],
   [2.4, 3.2],
   [3.6, 4.6],
   [4.4, 4.6],
@@ -128,8 +129,8 @@ const stops = through([
 /** How far the sun stands from the ring's axis: a wide angle darkens the spinner's tail. */
 const tilt = through([
   [0, 0.3],
-  [0.4, 0.33],
-  [1.4, 0.72],
+  [0.3, 0.33],
+  [1.1, 0.72],
   [2.2, 0.68],
   [3.5, 0.33],
   [7.6, 0.294],
@@ -172,43 +173,44 @@ const stars = through([
 ]);
 const cities = through([
   [0.3, 0],
-  [1.5, 0.2],
-  [2.6, 0.6],
+  [1.2, 0.35],
+  [2.4, 0.8],
   [3.6, 0.45],
   [5, 0.4],
   [6.4, 0.1],
 ]);
 /** How much weather there is: a page has none. */
 const weather = through([
-  [0.4, 0],
-  [1.6, 1],
+  [0.3, 0],
+  [1.2, 1],
 ]);
 /** How much colour shows: a page is grey, its spinner too. */
 const tint = through([
-  [0.25, 0],
-  [1.3, 1],
+  [0.2, 0],
+  [1, 1],
 ]);
 /** The page's grey behind the spinner. */
 const page = through([
   [0, 0.02],
-  [0.4, 0.016],
-  [1.5, 0],
+  [0.35, 0.016],
+  [1.2, 0],
 ]);
 
 /** How far a thumb is down on the glass, and how far both have left it. */
 const tap = through([
-  [TAP - 0.62, 0],
-  [TAP - 0.44, 1],
-  [TAP - 0.24, 0.25],
+  [TAP - AGAIN - 0.16, 0],
+  [TAP - AGAIN, 1],
+  [TAP - AGAIN + 0.2, 0],
+  [TAP - 0.13, 0],
   [TAP, 1],
   [TAP + 0.3, 0],
 ]);
 /** How far whoever waits has looked up at the sun. */
 const glance = through([
-  [6.9, 0],
+  [7, 0],
   [7.5, 1],
   [8.1, 1],
-  [8.6, 0],
+  [8.5, 0],
 ]);
 const parted = through([
   [TAP + 0.4, 0],
@@ -231,11 +233,14 @@ const unit = (a: Vector) => scaled(a, 1 / Math.hypot(...a));
 /** The way the phone's screen faces. */
 export const PHONE_FACES = facing(PHONE.pitch, PHONE.yaw);
 
+/** How much of a turn is left of the one that a tap at `at` gives the phone's spinner. */
+const left = (t: number, at: number) => (1 - Math.min(1, Math.max(0, (t + TURN - at) / 1.1))) ** 3;
+
 /** The sun's angle around the ring from its top, clockwise, `t` seconds from a spinner's start. */
 export const turnAt = (t: number) => {
   // Integrated from the end, so that every way in ends at the same hour
   const slow = Math.exp(-Math.max(t - SLOWS, 0) / SLOWING);
-  const tapped = TAPPED * (1 - Math.min(1, Math.max(0, (t - TAP + TURN) / 1.2))) ** 3;
+  const tapped = Math.PI * 2 * (left(t, TAP - AGAIN) + left(t, TAP));
   const spent = SLOWING * slow - SLOWING * Math.exp(-(TURN - SLOWS) / SLOWING);
   return ARRIVES - PACE * (spent + Math.max(SLOWS - t, 0)) - CREEP * (TURN - t) - tapped;
 };
@@ -264,8 +269,8 @@ export function chart(aspect: number) {
   const swing = 0.36 * Math.min(1, 0.2 + 0.6 * aspect);
   const yaw = through([
     [5.8, 0],
-    [7, swing * 0.3],
-    [7.9, swing],
+    [6.7, swing * 0.3],
+    [7.6, swing],
     [9, swing],
     [10.3, PHONE.yaw],
   ]);
@@ -280,11 +285,12 @@ export function chart(aspect: number) {
         [2.6, 0.95 * spread(2.6)],
         [3.8, 2.5 * spread(3.8)],
         [5.2, size(130)],
-        [5.8, size(14)],
-        [6.4, size(1)],
-        [7, size(0.075)],
-        [7.7, size(0.0062)],
-        [8.7, size(0.0014)],
+        [5.7, size(14)],
+        [6.2, size(1)],
+        [6.7, size(0.08)],
+        [7.35, size(0.0062)],
+        [8.4, size(0.0022)],
+        [9, size(0.001)],
         [9.5, size(end * 4)],
         [10.4, size(end * 2.7)],
         [TURN - 0.3, size(end * 1.08)],
