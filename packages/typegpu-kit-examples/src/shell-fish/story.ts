@@ -54,9 +54,15 @@ export function createStory(parts: {
   let level = LEVEL.dry;
   let draining = false;
   let puffed = 0;
+  /** How fast the puffer swells. */
+  let swell = 0;
   let answered = 0;
   /** What the crab is up to with the cursor. */
   let errand: 'none' | 'fetch' = 'none';
+  /** Seconds until the crab, just refused to `rm`, goes for the cursor. */
+  let offended = 0;
+  /** Seconds left of its run with it. */
+  let theft = 0;
   const removed: Removed[] = [];
 
   const begin = () => {
@@ -64,6 +70,9 @@ export function createStory(parts: {
     level = LEVEL.dry;
     draining = false;
     puffed = 0;
+    swell = 0;
+    offended = 0;
+    theft = 0;
     errand = 'none';
     removed.length = 0;
     terminal.reset();
@@ -92,6 +101,7 @@ export function createStory(parts: {
     const refusal = REFUSALS[file];
     if (refusal) {
       answer(refusal, 3.4);
+      if (file === 'crab') offended = 0.7;
       return;
     }
     tank.chase(file);
@@ -127,8 +137,10 @@ export function createStory(parts: {
   };
   const caught = () => tank.hunted === undefined;
   const inflate = () => {
-    puffed = 3.4;
+    if (files.puffer.present) puffed = 2.5;
+    else answer('unzip: cannot find puffer.zip', 2.5);
   };
+  const deflated = () => puffed === 0;
 
   const command = (file: FileKey) => {
     const folder = files[file].mode.startsWith('d') ? '-r ' : '';
@@ -146,12 +158,11 @@ export function createStory(parts: {
   /** Each step of the idle story, as its time comes. Time stands still during a command or a hunt. */
   const steps: readonly (readonly [number, () => void])[] = [
     [ENTRANCE, () => (crab.goal = room.aspect * 0.6)],
-    [2.9, () => command('sardines')],
+    [2.9, () => files.sardines.present && command('sardines')],
     [3.2, () => (crab.goal = room.aspect * 0.4)],
-    [4.4, () => terminal.type('unzip puffer.zip', inflate)],
-    [6.4, () => command('crab')],
-    [7, () => (errand = 'fetch')],
-    [10, reset],
+    [4.8, () => terminal.type('unzip puffer.zip', inflate, deflated)],
+    [5.3, () => command('crab')],
+    [8.4, reset],
   ];
 
   return {
@@ -195,25 +206,38 @@ export function createStory(parts: {
         if (answered <= 0) terminal.answer = '';
       }
 
-      puffed = Math.max(0, puffed - dt);
-      const ease = 1 - Math.exp(-dt * (puffed > 0 ? 7 : 2.2));
-      puffer.card.puff += ((puffed > 0 ? 1 : 0) - puffer.card.puff) * ease;
+      puffed = files.puffer.present ? Math.max(0, puffed - dt) : 0;
+      // Up with a bounce, and slowly down
+      const stiff = puffed > 0 ? 130 : 16;
+      swell += ((puffed > 0 ? 1 : 0) - puffer.card.puff) * stiff * dt;
+      swell *= Math.exp(-dt * (puffed > 0 ? 9 : 8));
+      puffer.card.puff = Math.max(0, puffer.card.puff + swell * dt);
 
       // The crab walks off with the cursor, and has to give it up for a command
       const spot = listing.cursor.x + 0.02;
       const near = Math.abs(crab.x - spot) < 0.04;
+      if (offended > 0) {
+        offended -= dt;
+        if (offended <= 0) errand = 'fetch';
+      }
       if (terminal.busy) {
         crab.holding = false;
         errand = 'none';
+        offended = 0;
       } else if (errand === 'fetch') {
         crab.goal = spot;
         if (near) {
           crab.holding = true;
-          terminal.answer = '';
-          crab.goal = room.aspect * 0.7;
+          theft = 2.6;
+          answered = Math.max(answered, 1.2);
+          crab.goal = room.aspect * 0.74;
           errand = 'none';
         }
       }
+
+      crab.keen = errand === 'fetch';
+      theft = crab.holding ? theft - dt : 0;
+      tank.hush(crab.keen || theft > 0 || offended > 0);
 
       for (const each of removed) each.left -= dt;
       const back = removed.find(({ left }) => left <= 0);

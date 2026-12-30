@@ -127,6 +127,7 @@ export async function createScene(root: Scope, surface: Surface) {
   const hand = { x: 0, y: 0, over: false, since: 9, dragging: false };
   const tap = { x: 0, y: 9, age: 9 };
   let hover: FileKey | undefined;
+  const stroke = { x: 0, y: 0 };
   let crumbs = 0;
   /** Drops the surface still owes. */
   let splashes = 0;
@@ -179,7 +180,9 @@ export async function createScene(root: Scope, surface: Surface) {
     drag(x, y, start) {
       reach(x, y);
       if (start) audio.wake();
-      hand.dragging = true;
+      if (start) Object.assign(stroke, { x: hand.x, y: hand.y });
+      // A tap is a short stroke too, and feeds nobody
+      if (Math.hypot(hand.x - stroke.x, hand.y - stroke.y) > 0.05) hand.dragging = true;
     },
     end() {
       hand.dragging = false;
@@ -249,11 +252,10 @@ export async function createScene(root: Scope, surface: Surface) {
       tank.update(dt, food);
       floor.update(dt, tank.scale(), wake, listing.prompt);
 
-      crumbs -= dt;
-      if (hand.dragging && crumbs <= 0) {
+      crumbs = hand.dragging ? crumbs + dt : 0;
+      for (; crumbs >= CRUMBS; crumbs -= CRUMBS) {
         const { x, y, z } = behind(0.35);
         flecks.crumb(x, y, z);
-        crumbs = CRUMBS;
       }
       for (const self of tank.swimmers) {
         const mouth = tank.mouthOf(self);
@@ -271,7 +273,7 @@ export async function createScene(root: Scope, surface: Surface) {
       letters.clear();
       const { crab } = floor;
       const held = crab.holding
-        ? { x: crab.x, y: crab.card.origin.y + crab.card.size * 0.86, z: 0.01 }
+        ? { x: crab.x, y: crab.card.origin.y + crab.card.size * 0.7, z: 0.01 }
         : null;
       listing.place(room, dt, tank.swimmers, {
         hover,
@@ -279,6 +281,7 @@ export async function createScene(root: Scope, surface: Surface) {
         hunted: tank.hunted,
         fresh: flecks.fresh,
         rows: story.rows,
+        dim: tank.solo,
       });
       const { place, card } = tank.tuna;
       const over = {
@@ -316,7 +319,7 @@ export async function createScene(root: Scope, surface: Surface) {
         tap: d.vec3f(tap.x, tap.y, tap.age),
       });
 
-      glyphs.bake(frame.encoder);
+      glyphs.bake(frame);
       const tiles = frame.encoder.beginRenderPass({ colorAttachments: { view: cards.into } });
       for (const picture of pictures) picture.draw(tiles);
       tiles.end();

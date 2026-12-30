@@ -147,13 +147,15 @@ export function createListing(terminal: Terminal, letters: Letters) {
         cursor: { x: number; y: number; z: number } | null;
         /** The file being hunted, whose row stays bright beside the hunter's. */
         hunted: FileKey | undefined;
+        /** Whether the rows step back for what happens in the water. */
+        dim: boolean;
         /** How lately the tuna has grown, 0 to 1. */
         fresh: number;
         /** Rows printed so far, from the top. */
         rows: number;
       },
     ) {
-      dimmed += ((options.hunted ? 1 : 0) - dimmed) * (1 - Math.exp(-dt * 5));
+      dimmed += ((options.dim ? 1 : 0) - dimmed) * (1 - Math.exp(-dt * 5));
       let dim = 1;
       grid = layout(room.aspect);
       const { narrow, height, length } = grid;
@@ -200,8 +202,9 @@ export function createListing(terminal: Terminal, letters: Letters) {
         const fall = Math.min(1, Math.max(0, fallen.get(key)! + (each.present ? -dt : dt) * 1.1));
         fallen.set(key, fall);
         const followed = options.hunted && (options.hunted === key || key === 'tuna');
-        dim = followed ? 1 : (1 - 0.2 * room.wake) * (1 - 0.6 * dimmed);
         const lit = options.hover === key;
+        const quieter = narrow ? 0.5 : 0.3;
+        dim = followed || lit ? 1 : (1 - quieter * room.wake) * (1 - 0.6 * dimmed);
         const swimmer = swimmers.find((other) => other.file === key && leads(other));
         const flown = swimmer ? smooth(0, 1, swimmer.named) : 0;
 
@@ -223,11 +226,12 @@ export function createListing(terminal: Terminal, letters: Letters) {
         const grown = key === 'tuna' && options.fresh > 0;
         const size = sizeOf(each.size);
         const scale = grown ? 1 + options.fresh * 0.45 : 1;
-        const color = grown ? GAIN : TEXT;
+        const color = grown || lit ? GAIN : TEXT;
         line(row, 4 + 11 * open - (size.length - 1) * scale, size, { color, fall, scale });
         const column = 6 + 24 * open;
         // The name's letters fly from the row to the swimmer's side
-        line(row, column, each.name, { color: each.color, alpha: 1 - flown * 0.55, fall });
+        const alpha = lit ? 1 : 1 - flown * 0.55;
+        line(row, column, each.name, { color: lit ? TEXT : each.color, alpha, fall });
         if (swimmer && flown > 0 && flown < 1) {
           const { origin, right, up, name, grid: cells } = swimmer.card;
           for (let c = 0; c < each.name.length; c++) {

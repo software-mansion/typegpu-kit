@@ -38,18 +38,18 @@ const kind = (
   debut,
 });
 
-const SCHOOL = Array.from({ length: SARDINES }, (_, i) =>
-  kind('sardine', 'sardines', `0${i + 1}`, [0.19, 14, 0.56], [0.35, 1.3], [0.86, 0.5, 1.25]),
+const SCHOOL = Array.from({ length: SARDINES }, () =>
+  kind('sardine', 'sardines', '', [0.21, 16, 0.56], [0.35, 1.3], [0.86, 0.5, 1.65]),
 );
 export const KINDS: readonly Kind[] = [
-  kind('tuna', 'tuna', 'tuna.mov', [0.86, 46, 0.5], [0.3, 0.75], [0.45, 0.14, 0]),
-  kind('koi', 'koi', 'koi.json', [0.43, 30, 0.42], [0.2, 1.2], [0.86, -0.4, 1.15]),
-  kind('clown', 'clown', 'clown.gif', [0.34, 28, 0.46], [0.15, 0.9], [0.1, -0.46, 1.6]),
-  kind('angel', 'angel', 'angel.svg', [0.34, 28, 0.34], [0.7, 1.7], [0.4, 0.72, 1.7]),
-  kind('puffer', 'puffer', 'puffer.zip', [0.35, 32, 0.27], [0.3, 1.1], [0.62, -0.7, 1.4]),
-  kind('eel', 'env', '.env', [0.52, 36, 0.24], [1.35, 1.6], [0.95, -0.5, 2.1]),
+  kind('tuna', 'tuna', 'tuna.mov', [0.86, 46, 0.5], [0.12, 0.6], [0.42, 0.14, 0]),
+  kind('koi', 'koi', 'koi.json', [0.43, 30, 0.42], [0.2, 1.2], [0.86, -0.4, 1.55]),
+  kind('clown', 'clown', 'clown.gif', [0.34, 28, 0.46], [0.15, 0.9], [0.1, -0.46, 2.0]),
+  kind('angel', 'angel', 'angel.svg', [0.34, 28, 0.34], [0.7, 1.7], [0.4, 0.72, 2.1]),
+  kind('puffer', 'puffer', 'puffer.zip', [0.35, 32, 0.27], [0.3, 1.1], [0.62, -0.7, 1.8]),
+  kind('eel', 'env', '.env', [0.52, 36, 0.24], [1.35, 1.6], [0.95, -0.5, 2.5]),
   ...SCHOOL,
-  kind('turtle', 'turtle', 'turtle.sh', [0.6, 38, 0.3], [0.9, 1.7], [0.05, 0.1, 2]),
+  kind('turtle', 'turtle', 'turtle.sh', [0.6, 38, 0.3], [0.9, 1.7], [0.05, 0.1, 2.4]),
 ];
 
 /** Room round a creature in its tile, in half-lengths. */

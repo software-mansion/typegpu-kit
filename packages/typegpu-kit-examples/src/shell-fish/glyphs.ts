@@ -1,7 +1,8 @@
 // The font on the GPU: a distance to the pen's path for every glyph, which stays sharp at any size,
 // and how much ink each glyph has in six regions of its cell, which the matcher compares
 
-import { common, d, std, tgpu, type TgpuCommandEncoder, type TgpuRoot } from 'typegpu';
+import { common, d, std, tgpu, type TgpuRoot } from 'typegpu';
+import type { Frame } from '@typegpu/kit';
 import { BLOCK, EM, flatten, GLYPHS } from './font.ts';
 
 /** Texels of a glyph's tile in the distance atlas, and glyphs across it. */
@@ -164,10 +165,14 @@ export function createGlyphs(root: TgpuRoot) {
     ink,
     /** Every glyph's ink by region, for kernels. */
     shapes: shapes.as('readonly'),
-    /** Draws and measures the font, once. */
-    bake(encoder: TgpuCommandEncoder) {
+    /** Draws and measures the font, once, or again if that frame came to nothing. */
+    bake(frame: Frame) {
       if (measured) return;
       measured = true;
+      frame.onSettle((outcome) => {
+        measured = outcome !== 'discarded';
+      });
+      const { encoder } = frame;
       draw.with(encoder).withColorAttachment({ view: atlas }).draw(3);
       measure.with(encoder).dispatchWorkgroups(Math.ceil(GLYPHS / 8));
       level.with(encoder).dispatchWorkgroups(1);

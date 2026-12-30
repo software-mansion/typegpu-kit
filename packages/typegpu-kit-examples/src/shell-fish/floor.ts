@@ -4,8 +4,9 @@ import type { Cards } from './cards.ts';
 import { CRAB, FLOOR, WALL, WEED, WEEDS } from './kinds.ts';
 import { DEPTH, EYE, SAND } from './stage.ts';
 
-/** How fast the crab walks. */
-const WALK = 0.8;
+/** How fast the crab walks, and runs with the cursor. */
+const WALK = 0.85;
+const RUN = 1.25;
 
 export type Floor = ReturnType<typeof createFloor>;
 
@@ -14,8 +15,11 @@ export function createFloor(cards: Cards, room: { aspect: number }) {
     card: cards.states[cards.span('crab')[0]]!,
     x: 0,
     goal: 0,
-    /** Whether it has the cursor. */
+    /** Whether it is after the cursor, and whether it has it. */
+    keen: false,
     holding: false,
+    /** How much larger it stands for that, 0 to 1. */
+    proud: 0,
   };
   crab.card.fill = 0.2;
   crab.card.haze = 0;
@@ -64,7 +68,7 @@ export function createFloor(cards: Cards, room: { aspect: number }) {
     },
     reset() {
       const beyond = room.aspect * 1.25;
-      Object.assign(crab, { x: beyond, goal: beyond, holding: false });
+      Object.assign(crab, { x: beyond, goal: beyond, keen: false, holding: false, proud: 0 });
       time = 0;
     },
     /** Walks the crab along the prompt's row at `prompt`. `wake` is 0 while the window is dry. */
@@ -72,9 +76,12 @@ export function createFloor(cards: Cards, room: { aspect: number }) {
       time += dt;
       settle(small);
       const { card } = crab;
-      const step = Math.max(-WALK * dt, Math.min(WALK * dt, crab.goal - crab.x));
+      const most = dt * (crab.holding ? RUN : WALK);
+      const step = Math.max(-most, Math.min(most, crab.goal - crab.x));
+      const proud = crab.keen || crab.holding ? 1 : 0;
+      crab.proud += (proud - crab.proud) * (1 - Math.exp(-dt * 3));
       crab.x += step;
-      card.size = CRAB.size * (0.7 + 0.3 * small);
+      card.size = CRAB.size * (0.7 + 0.3 * small) * (1 + crab.proud * 0.55);
       card.phase += dt * (Math.abs(step) > 1e-5 ? 7 : 1.1);
       card.gape += ((crab.holding ? 1 : 0.15) - card.gape) * (1 - Math.exp(-dt * 5));
       card.yaw = Math.sin(time * 0.6) * 0.25;

@@ -2,6 +2,7 @@
 
 import { fitName, type CardState } from './cards.ts';
 import { MARGIN, type Kind } from './kinds.ts';
+import { DEPTH, EYE, SAND } from './stage.ts';
 import type { FileKey } from './terminal.ts';
 
 export type Point = { x: number; y: number; z: number };
@@ -88,5 +89,47 @@ export function pose(self: Swimmer, dt: number, chasing: number | undefined) {
   card.up.x = -s * 2;
   card.up.y = c * 2;
   Object.assign(card.origin, place);
-  fitName(card, kind.name.length, self.named < 0.93 ? 0 : Math.abs(Math.cos(card.yaw)));
+  fitName(
+    card,
+    kind.name.length,
+    self.named < 0.93 ? 0 : Math.abs(Math.cos(card.yaw)) * (1 + card.puff),
+  );
+}
+
+/** Pushes `self` away from the neighbours it is too close to. */
+function giveWay(self: Swimmer, neighbours: readonly Swimmer[], dt: number) {
+  const { place, speed, member } = self;
+  for (const other of neighbours) {
+    if (other === self || other.eaten || !other.out) continue;
+    const x = place.x - other.place.x;
+    const y = (place.y - other.place.y) * 1.8;
+    const z = place.z - other.place.z;
+    const gap = Math.hypot(x, y, z) + 1e-3;
+    const close = member >= 0 && other.member >= 0 ? 0.6 : 0.95;
+    const berth = (self.card.size + other.card.size) * close;
+    if (gap > berth) continue;
+    const push = ((berth - gap) / berth) * dt * 1.5;
+    speed.x += (x / gap) * push;
+    speed.y += (y / gap) * push * 1.4;
+    speed.z += (z / gap) * push;
+  }
+}
+
+/** Moves `self` towards its aim, inside the water. */
+export function swim(self: Swimmer, aim: Aim, neighbours: readonly Swimmer[], dt: number) {
+  const { place, speed } = self;
+  const { size } = self.card;
+  const [x, y, z] = [aim.x - place.x, aim.y - place.y, aim.z - place.z];
+  const far = Math.hypot(x, y, z) + 1e-3;
+  const pace = (aim.pace * (aim.calm ? Math.min(1, far / (size * 1.4 + 0.05)) : 1)) / far;
+  const ease = follow(dt, aim.ease);
+  speed.x += (x * pace - speed.x) * ease;
+  speed.y += (y * pace * 0.75 - speed.y) * ease;
+  speed.z += (z * pace * 0.6 - speed.z) * ease;
+  if (aim.calm && self.eager === 0) giveWay(self, neighbours, dt);
+  place.x += speed.x * dt;
+  place.z = clamp(place.z + speed.z * dt, 0.1 + size * 0.12, DEPTH - 0.35);
+  // The further back, the higher the glass lets them be seen
+  const top = (0.95 * (EYE + place.z)) / EYE - size * 0.4;
+  place.y = clamp(place.y + speed.y * dt, SAND + size * 0.42, top);
 }
