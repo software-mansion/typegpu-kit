@@ -5,7 +5,7 @@ import { cameras, passes } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { mulberry32 } from 'math/random';
 import type { createLand } from './land.ts';
-import { COUNT, EIGHTHS, hits, TURNS } from './score.ts';
+import { COUNT, EIGHTHS, hits } from './score.ts';
 import { createSolids, faceOf, INKS, SolidVertex } from './solids.ts';
 import { INK, LIGHT, OUTER, PAPER, PITCH, RED, type createStage } from './stage.ts';
 
@@ -60,7 +60,11 @@ export function createTown(
 
       // Eighths since the needle passed. It runs backwards as the record does
       const since = now.$.played * EIGHTHS - thing.eighth;
-      const struck = std.select(d.f32(0), d.f32(1), thing.eighth >= 0 && std.abs(since - 0.2) < 0.45);
+      const struck = std.select(
+        d.f32(0),
+        d.f32(1),
+        thing.eighth >= 0 && std.abs(since - 0.2) < 0.45,
+      );
       const swing = std.saturate((since + 0.25) / 0.9);
       const hop = struck * 4 * swing * (1 - swing);
       const squash = d.vec3f(1 - hop * 0.18, 1 + hop * 0.35, 1 - hop * 0.18);
@@ -70,7 +74,7 @@ export function createTown(
       const s = std.sin(heading);
       const own = vertex.position * thing.size;
       const solid = own + vertex.out * outline * now.$.country;
-      const grown = solid * squash * (0.35 + 0.65 * now.$.country);
+      const grown = solid * squash * std.saturate(now.$.country * 2.5);
       const ground = land.read(turn, r).x * now.$.relief - thing.size * 0.12;
       const world = d.vec3f(
         std.cos(angle) * r + grown.x * c - grown.z * s,
@@ -86,7 +90,7 @@ export function createTown(
         glow: hop,
         distance: std.distance(world, cameras.current.$.position),
       });
-        };
+    };
     const body = passes.drawing({
       label,
       Vertex,
@@ -164,10 +168,14 @@ export function createTown(
       heading: random(0, 6),
       eighth: -1,
     }),
-  ).filter(({ turns }) => turns < TURNS);
+  );
 
   return [
-    ...crowd('churches', church, kicks.map(({ at }) => beside(at, 0.19, 0.017))),
+    ...crowd(
+      'churches',
+      church,
+      kicks.map(({ at }) => beside(at, 0.19, 0.017)),
+    ),
     ...crowd(
       'huts',
       hut,

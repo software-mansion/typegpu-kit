@@ -115,6 +115,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       last = { x, angle };
     },
     end() {
+      // Some browsers let sound start only as the finger lifts
+      needle.start(deck.played);
       shots.touch();
       deck.release();
       last = undefined;
@@ -147,7 +149,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const { country } = shots;
       const relief = land.height * values.relief * (PRESSED + (1 - PRESSED) * country);
       const tip = deck.needle(relief);
-      if (shots.update(frame.dt, values.view, tip) && !needle.started) deck.scratch();
+      const { pose, kick } = deck;
+      // Nobody asked for a scratch in the middle of the music
+      if (shots.update(frame.dt, values.view, tip, { kick, lean: pose.lean }) && !needle.started)
+        deck.scratch();
       needle.follow(deck.played, deck.pace, values.sound);
 
       stage.write({
@@ -155,14 +160,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         relief,
         country: shots.country,
         spacing:
-          values.dots * (Math.max(Math.min(width, height), PICTURE.least * pixelRatio) / PICTURE.side),
+          values.dots *
+          (Math.max(Math.min(width, height), PICTURE.least * pixelRatio) / PICTURE.side),
         time: time % 600,
         played: deck.played,
         needle: d.vec3f(...tip),
-        pace: deck.pace,
-        kick: deck.kick,
+        waves: deck.waves,
       });
-      rig.write(tip, deck.pose);
+      rig.update(frame.dt, tip, pose);
       strip.show(deck.played);
 
       if (!baked) land.baking.record(frame.encoder);

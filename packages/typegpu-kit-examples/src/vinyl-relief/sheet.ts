@@ -16,7 +16,10 @@ export function createSheet(root: TgpuRoot, stage: ReturnType<typeof createStage
     Vertex: Desk,
     at: (vertexIndex) => {
       'use gpu';
-      const corner = d.vec2f(d.f32((d.u32(0x32) >>> vertexIndex) & 1), d.f32((d.u32(0x2c) >>> vertexIndex) & 1));
+      const corner = d.vec2f(
+        d.f32((d.u32(0x32) >>> vertexIndex) & 1),
+        d.f32((d.u32(0x2c) >>> vertexIndex) & 1),
+      );
       const flat = (corner * 2 - 1) * DESK;
       return Desk({ position: cameras.toClip(d.vec3f(flat.x, -THICKNESS, flat.y)), flat });
     },
@@ -25,7 +28,9 @@ export function createSheet(root: TgpuRoot, stage: ReturnType<typeof createStage
       // The record's shadow, softer the farther it falls
       const fall = (-LIGHT.xz / LIGHT.y) * THICKNESS * 1.6;
       const near = 1 - std.smoothstep(-0.03, 0.09, std.length(flat - fall) - 1);
-      const shade = stage.dots(flat, std.dpdx(flat), std.dpdy(flat), near * 0.7, 0.9);
+      // A line of paper keeps the record's edge clean
+      const clear = std.step(1.012, std.length(flat));
+      const shade = stage.dots(flat, std.dpdx(flat), std.dpdy(flat), near * 0.7, 0.9) * clear;
       return d.vec4f(std.mix(PAPER, INK, shade), 1);
     },
     draw: (pass) => pass.draw(6),
@@ -54,7 +59,7 @@ export function createSheet(root: TgpuRoot, stage: ReturnType<typeof createStage
       const sun = std.normalize(d.vec3f(0, LABEL * 0.35, 0) - eye.position);
       const away = std.acos(std.clamp(std.dot(ray, sun), -1, 1));
       // From above the paper is bare
-      const high = std.smoothstep(-0.5, -0.1, ray.y) * country;
+      const high = std.smoothstep(-0.25, -0.02, ray.y) * country;
       const glow = std.saturate(1 - away / 1.05) ** 2.2 * 0.62 * high;
       const night = std.smoothstep(0.16, 0.75, ray.y) * 0.34 * high;
       const dx = std.dpdx(around);
@@ -84,7 +89,12 @@ export function createSheet(root: TgpuRoot, stage: ReturnType<typeof createStage
         });
       });
       const small = em * 0.115;
-      title.write(3, 'Drag the record. Every hill is a note.', { em: small, align: 'left', baseline: 'cap', tracking: 0.01 });
+      title.write(3, 'Drag the record. Every hill is a note.', {
+        em: small,
+        align: 'left',
+        baseline: 'cap',
+        tracking: 0.01,
+      });
       title.labels.patch({
         3: {
           position: [left + em * 0.04, y, top + (TITLE.length * LEADING + 0.02) * em],

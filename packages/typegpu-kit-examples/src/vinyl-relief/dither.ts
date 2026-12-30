@@ -9,6 +9,8 @@ import { d, std, tgpu } from 'typegpu';
 const DOTS = [d.vec2f(0, 0), d.vec2f(0.5, 0.5), d.vec2f(0.5, 0), d.vec2f(0, 0.5)];
 /** Which way a stretched pattern leans: 0 keeps the long side of its cells the wanted size, 1 the short. */
 const LEAN = 0.42;
+/** How round dots stay on a slope: 0 lies them flat on it, 1 turns them to the eye. */
+const ROUND = 0.5;
 /** How much sparser dots stand in the dark, where they would otherwise only shrink. */
 const SPARSER = 0.22;
 
@@ -39,19 +41,26 @@ export const dotsAt = tgpu.fn(
   const radius =
     std.mix(std.sqrt(shown / Math.PI), 0.72, std.smoothstep(0.62, 1, shown)) * (step / cell);
   const at = uv / cell;
+  /** Radius in pixels of a round dot of the same area. */
+  const round = (radius * cell) / std.sqrt(std.max(std.abs(area), 1e-14));
+  const turn = std.select(d.f32(-1), d.f32(1), area > 0) / std.max(std.abs(area), 1e-14);
   let covered = d.f32(0);
   for (const k of tgpu.unroll(std.range(4))) {
     const grown = std.sqrt(std.saturate(count - k));
     const away = std.fract(at - DOTS[k]! + 0.5) - 0.5;
-    const distance = std.length(away);
-    const out = away / std.max(distance, 1e-5);
-    // Lattice units a pixel crosses along the way to the dot
-    const pixel = std.length(d.vec2f(std.dot(dx, out), std.dot(dy, out))) / cell;
-    const edge = (radius * grown - distance) / std.max(pixel, 1e-6);
+    // The same way in pixels, through the inverse of [dx dy]
+    const pixels =
+      d.vec2f(dy.y * away.x - dy.x * away.y, dx.x * away.y - dx.y * away.x) * (cell * turn);
+    const far = std.length(pixels);
+    // A dot lies on the surface, but rounder than the surface shows it on a steep slope
+    const lying = std.length(away) / (radius * grown + 1e-5);
+    const facing = far / (round * grown + 1e-5);
+    const out = std.max(lying ** (1 - ROUND) * facing ** ROUND, 1e-3);
+    const edge = ((1 - out) / out) * std.max(far, 0.5);
     covered = std.max(covered, std.saturate(edge + 0.5) * std.saturate(grown * 8));
   }
   // Where a dot is thinner than a pixel, only the nearer ink is left
-  const thin = (radius * cell) / most;
+  const thin = ((radius * cell) / most) ** (1 - ROUND) * round ** ROUND;
   const flat = std.smoothstep(0.3, 0.7, shown);
   return std.mix(flat, covered, std.smoothstep(0.35, 0.8, thin)) * std.saturate(tone * 60);
 });

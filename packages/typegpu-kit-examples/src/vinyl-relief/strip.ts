@@ -55,7 +55,7 @@ export function createStrip(
     pixelOf: ({ shade }) => {
       'use gpu';
       const bar = std.mix(INK, RED, shade.x);
-      return d.vec4f(std.mix(bar, PAPER, std.saturate(shade.y * 3)), 1);
+      return d.vec4f(std.mix(bar, PAPER, std.smoothstep(0.2, 0.45, shade.y)), 1);
     },
     draw: (pass) => pass.draw(6, EIGHTHS),
   });
@@ -79,7 +79,10 @@ export function createStrip(
       const color = d.vec4f(INK, 1);
       small.labels.patch({
         0: { position: [left, Y, bottom + em * 0.6], color },
-        1: { position: [left + width * (1 - (1 - BAR.wide) / EIGHTHS), Y, bottom + em * 0.6], color },
+        1: {
+          position: [left + width * (1 - (1 - BAR.wide) / EIGHTHS), Y, bottom + em * 0.6],
+          color,
+        },
       });
       shown = '';
     },

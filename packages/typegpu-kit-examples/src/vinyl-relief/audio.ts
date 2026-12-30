@@ -92,8 +92,8 @@ async function press(groove: number): Promise<Float32Array> {
 
 export interface Needle {
   /**
-   * Starts the sound `turns` into the side, from a gesture. Does nothing where there is no Web
-   * Audio, or a second time.
+   * Starts the sound `turns` into the side, from a gesture, or wakes it if the browser held it.
+   * Does nothing where there is no Web Audio.
    */
   start(turns: number): void;
   /** Follows the needle: turns into the side, and turns a second as a share of speed 1. */
@@ -111,25 +111,31 @@ export function createNeedle(): Needle {
   let heard = 0;
   let since = 0;
   let rate = 0;
-  /** Whether a groove was pressed since the sound was last set down. */
-  let fresh = false;
+  /** Grooves pressed so far, and the groove and their number when the sound was last set down. */
+  let grooves = 0;
+  let down = { groove: 0, grooves: 0 };
 
   /** Presses the side a groove at a time, the one under the needle first. */
   const cut = async (made: AudioContext, turns: number) => {
     const length = SECONDS * RATE;
     const side = new Float32Array(length);
-    const ahead = made.createBuffer(1, length, RATE);
-    const back = made.createBuffer(1, length, RATE);
+    sides = { ahead: made.createBuffer(1, length, RATE), back: made.createBuffer(1, length, RATE) };
+    /** Copies the samples from `from` to `to` into both directions. */
+    const copy = (from: number, to: number) => {
+      const part = side.slice(from, to);
+      sides?.ahead.copyToChannel(part, 0, from);
+      sides?.back.copyToChannel(part.toReversed(), 0, length - to);
+    };
     for (let k = 0; k < TURNS; k++) {
       const groove = (Math.floor(turns) + k) % TURNS;
       const pressed = await press(groove);
       if (made.state === 'closed') return;
       const from = groove * TURN_SECONDS * RATE;
       for (let i = 0; i < pressed.length; i++) side[(from + i) % length]! += pressed[i]!;
-      ahead.copyToChannel(side, 0);
-      back.copyToChannel(side.slice().reverse(), 0);
-      sides = { ahead, back };
-      fresh = true;
+      const to = from + pressed.length;
+      copy(from, Math.min(to, length));
+      if (to > length) copy(0, to - length);
+      grooves++;
     }
   };
 
@@ -152,7 +158,7 @@ export function createNeedle(): Needle {
     source.connect(loud).connect(master);
     source.start(0, Math.min(SECONDS - 0.01, Math.max(0, back ? SECONDS - at : at)));
     playing = { source, loud, back };
-    fresh = false;
+    down = { groove: Math.floor(at / TURN_SECONDS), grooves };
     heard = at;
     since = context.currentTime;
   };
@@ -163,7 +169,12 @@ export function createNeedle(): Needle {
     },
 
     start(turns) {
-      if (context || typeof AudioContext === 'undefined' || typeof OfflineAudioContext === 'undefined')
+      if (context?.state === 'suspended') void context.resume();
+      if (
+        context ||
+        typeof AudioContext === 'undefined' ||
+        typeof OfflineAudioContext === 'undefined'
+      )
         return;
       const made = new AudioContext();
       context = made;
@@ -178,7 +189,7 @@ export function createNeedle(): Needle {
     },
 
     follow(turns, pace, on) {
-      if (!context || !master || !sides) return;
+      if (context?.state !== 'running' || !master || grooves === 0) return;
       const now = context.currentTime;
       heard += (now - since) * rate;
       since = now;
@@ -193,7 +204,14 @@ export function createNeedle(): Needle {
         return;
       }
       const stray = at - heard;
-      if (!playing || fresh || playing.back !== back || Math.abs(stray) > STRAY * Math.max(1, speed))
+      // A buffer plays as it was when it was set down, so grooves pressed since need another
+      const stale = down.grooves < grooves && down.groove !== Math.floor(turns);
+      if (
+        !playing ||
+        stale ||
+        playing.back !== back ||
+        Math.abs(stray) > STRAY * Math.max(1, speed)
+      )
         set(at, back);
       // Leans towards the needle, so small errors heal without a click
       const fix = Math.max(-0.08, Math.min(0.08, (at - heard) * (back ? -2 : 2)));

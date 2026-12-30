@@ -5,8 +5,20 @@
 import { cameras, images, passes } from '@typegpu/kit';
 import { perlin2d } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
-import { COUNT, DIP, EIGHTHS, heights } from './score.ts';
-import { HEIGHT, INK, LABEL, LIGHT, OUTER, PAPER, PITCH, THICKNESS, type createStage } from './stage.ts';
+import { COUNT, DIP, EIGHTHS, heights, ROAD_SHARE } from './score.ts';
+import {
+  HEIGHT,
+  INK,
+  LABEL,
+  LIGHT,
+  OUTER,
+  PAPER,
+  PITCH,
+  RED,
+  THICKNESS,
+  WAVES,
+  type createStage,
+} from './stage.ts';
 
 /** Texels around the record and from the label to the rim. */
 const MAP = [4096, 768] as const;
@@ -16,8 +28,11 @@ const ROWS = { first: -2, grooves: 13, each: 16 };
 const COLUMNS = 1536;
 /** Peaks in a unit of the record, at the first octave of the ranges. */
 const PEAKS = 13;
-/** Half the width of the road, in grooves. */
-const ROAD = 0.045;
+/** Half the width of the road, in grooves, and turns until what the needle played has faded. */
+const ROAD = 0.062;
+const PLAYED = 0.9;
+/** A beat's wave: world units an eighth it runs, its width, and how fast it fades. */
+const WAVE = { speed: 0.052, width: 0.017, fade: 0.55 };
 /** Steps towards the light, and how far the last one reaches. */
 const SHADE = { steps: 9, reach: 0.17 };
 /** Skylight on the slopes the sun leaves, from the side the camera is on. */
@@ -73,14 +88,15 @@ export function createLand(root: TgpuRoot, stage: ReturnType<typeof createStage>
     const fine = 1 - std.abs(perlin2d.sample(place * PEAKS * 2.7 + 7)) * 1.8;
     const pass = std.smoothstep(-0.42, 0.25, perlin2d.sample(place * 5.3 + 11));
     const loud = 0.45 + 0.75 * (swell(wall - 0.5) + swell(wall + 0.5)) * 0.5;
-    const peak = loud * (0.16 + pass * (0.5 * ridged * ridged + 0.3 * std.max(fine, 0)) + 0.12 * pass);
+    const peak =
+      loud * (0.16 + pass * (0.5 * ridged * ridged + 0.3 * std.max(fine, 0)) + 0.12 * pass);
 
     const side = std.saturate((std.abs(off) * 2 - 0.24 + bend) / (0.76 + bend));
-    const road = melody(turns) * 0.55;
+    const road = melody(turns) * ROAD_SHARE;
     const high = std.max(peak, 0) + road * 0.35;
     const land = std.mix(road, high, side * std.sqrt(side));
     // Flat at the rim, and by the label where the needle runs out
-    const rim = std.smoothstep(RIM - 0.004, OUTER - 0.012, r);
+    const rim = 1 - std.smoothstep(OUTER - 0.012, RIM - 0.004, r);
     const shore = std.smoothstep(LABEL + 0.03, LABEL + 0.115, r);
     return land * rim * shore;
   };
@@ -92,20 +108,20 @@ export function createLand(root: TgpuRoot, stage: ReturnType<typeof createStage>
     [d.vec2f, d.u32],
     d.vec4f,
   )((uv) => {
-      'use gpu';
-      const r = std.mix(d.f32(LABEL), d.f32(RIM), uv.y);
-      const h = 0.0008;
-      const around = h / (TURN * r);
-      const outward = (rise(uv.x, r + h) - rise(uv.x, r - h)) / (2 * h);
-      const along = (rise(uv.x - around, r) - rise(uv.x + around, r)) / (2 * h);
-      // How deep the place lies below its surroundings
-      let open = d.f32(0);
-      for (const k of tgpu.unroll(std.range(8))) {
-        const turn = (k * TURN) / 8;
-        const far = d.vec2f(std.cos(turn), std.sin(turn)) * 0.02;
-        open += rise(uv.x + far.x / (TURN * r), r + far.y);
-      }
-      return d.vec4f(rise(uv.x, r), outward, along, open / 8);
+    'use gpu';
+    const r = std.mix(d.f32(LABEL), d.f32(RIM), uv.y);
+    const h = 0.0008;
+    const around = h / (TURN * r);
+    const outward = (rise(uv.x, r + h) - rise(uv.x, r - h)) / (2 * h);
+    const along = (rise(uv.x - around, r) - rise(uv.x + around, r)) / (2 * h);
+    // How deep the place lies below its surroundings
+    let open = d.f32(0);
+    for (const k of tgpu.unroll(std.range(8))) {
+      const turn = (k * TURN) / 8;
+      const far = d.vec2f(std.cos(turn), std.sin(turn)) * 0.02;
+      open += rise(uv.x + far.x / (TURN * r), r + far.y);
+    }
+    return d.vec4f(rise(uv.x, r), outward, along, open / 8);
   });
   const baking = images.baker(root, map, { texel: baked.pipe(noise.inject()) });
   const seen = map.createView();
@@ -167,7 +183,8 @@ export function createLand(root: TgpuRoot, stage: ReturnType<typeof createStage>
       const sun = std.saturate(std.dot(normal, LIGHT));
       const hollow = std.saturate((land.x - land.w) * 2.2 + 0.62);
       const fill = std.saturate(std.dot(normal, FILL));
-      const country = 0.03 + sun ** 1.25 * lit * 1.25 + hollow * (0.12 * normal.y + 0.2 * fill ** 2);
+      const country =
+        0.03 + sun ** 1.25 * lit * 1.25 + hollow * (0.12 * normal.y + 0.2 * fill ** 2);
 
       // Vinyl shines across its grooves, in two wedges
       const half = std.normalize(view + LIGHT);
@@ -181,11 +198,28 @@ export function createLand(root: TgpuRoot, stage: ReturnType<typeof createStage>
       const haze = std.saturate(far * (1.15 - 0.75 * std.saturate(land.x * 1.4)));
       const tone = std.mix(std.mix(vinyl, country, now.$.country), 0.96, haze);
 
+      // Beats run out through the dots, which grow and shrink in place
+      let wave = d.f32(0);
+      for (const k of tgpu.unroll(std.range(WAVES))) {
+        const beat = now.$.waves[k]!;
+        const front = (std.distance(flat, beat.xy) - beat.z * WAVE.speed) / WAVE.width;
+        wave += beat.w * std.exp(-front * front - beat.z * WAVE.fade);
+      }
+      const beaten = std.mix(tone, 0.92, std.saturate(wave) * (0.35 + 0.5 * now.$.country));
+
       const width = std.fwidth(groove);
-      const road = std.saturate((ROAD - groove) / std.max(width, 1e-4) + 0.5);
-      const paved = road * std.saturate(ROAD / width) * std.step(LABEL + 0.1, r) * (0.35 + 0.65 * now.$.country);
-      const color = std.mix(INK, PAPER, stage.dots(uv, dx, dy, tone, 1));
-      return d.vec4f(std.mix(color, PAPER, paved), 1);
+      const road =
+        std.saturate((ROAD - groove) / std.max(width, 1e-4) + 0.5) *
+        std.saturate(ROAD / width) *
+        std.step(LABEL + 0.1, r) *
+        (0.35 + 0.65 * now.$.country);
+      // The road behind the needle is red, as far back as it is fresh
+      const turns = std.floor((OUTER - r) / PITCH - along.x) + along.x;
+      const since = now.$.played - turns;
+      const fresh = std.step(0, since) * std.step(since, PLAYED);
+      const inked = std.saturate((ROAD * 1.5 - groove) / std.max(width, 1e-4) + 0.5) * fresh;
+      const color = std.mix(INK, PAPER, stage.dots(uv, dx, dy, beaten, 1));
+      return d.vec4f(std.mix(std.mix(color, PAPER, road), RED, inked), 1);
     },
     draw: (pass) => pass.draw((COLUMNS + 1) * 2, ROWS.grooves * ROWS.each),
   });

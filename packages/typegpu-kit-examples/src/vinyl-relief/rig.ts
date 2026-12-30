@@ -2,6 +2,7 @@
 
 import { cameras, passes } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
+import { createScarf } from './scarf.ts';
 import { createSolids, faceOf, INKS, SolidVertex } from './solids.ts';
 import { INK, LIGHT, PAPER, PIVOT, RED, THICKNESS, type createStage } from './stage.ts';
 
@@ -9,22 +10,20 @@ import { INK, LIGHT, PAPER, PIVOT, RED, THICKNESS, type createStage } from './st
 const PARTS = { head: 0, arm: 1, base: 2, rider: 3 } as const;
 /** Top of the headshell above the needle's tip, where the traveller stands. */
 const DECK = 0.047;
-/** The scarf: links, length and half-width in world units, and how high the neck is. */
-const SCARF = { links: 40, length: 0.15, width: 0.0036, neck: 0.0445 };
 /** The traveller's size, as a share of the one drawn in `build`. */
-const GROWN = 1.2;
+const GROWN = 1.65;
+/** Height of the traveller's neck, before that. */
+const NECK = 0.0435;
+/** Which way the traveller's scarf blows at pace 1, in the head's own coordinates: back and out. */
+const BLOWN = [-0.62, 0.2, 0.76] as const;
 /** Where along the headshell the traveller stands. */
 const STAND = 0.004;
 
 export const Rig = d.struct({
   /** Unit direction from the needle to the pivot, flat on the record. */
   ahead: d.vec2f,
-  /** Flat distance between them. */
-  length: d.f32,
   /** The traveller's lean against the pull, in radians. */
   lean: d.f32,
-  /** Wind along the scarf: 1 streams back at speed 1, negative forwards. */
-  wind: d.f32,
   /** How deep the traveller's knees bend, 0 to 1. */
   crouch: d.f32,
 });
@@ -69,11 +68,16 @@ function build() {
   return solids;
 }
 
+/** A direction of the head's own coordinates in the world's, as the shader's `turned` has it. */
+const aimed = ([ax, az]: readonly [number, number], x: number, y: number, z: number) =>
+  [-az * x - ax * z, y, ax * x - az * z] as [number, number, number];
+
 export function createRig(root: TgpuRoot, stage: ReturnType<typeof createStage>) {
   const { now } = stage;
   const solids = build();
   const vertices = solids.upload(root);
   const rig = root.createUniform(Rig);
+  const scarf = createScarf(root);
 
   /** Turns the head's own x, y and z to the world's: -z ahead, along the arm. */
   const turned = (v: d.v3f) => {
@@ -201,60 +205,31 @@ export function createRig(root: TgpuRoot, stage: ReturnType<typeof createStage>)
     draw: (pass) => pass.draw(solids.vertices.length),
   });
 
-  /** The scarf's middle `t` along it. */
-  const trail = (t: number) => {
-    'use gpu';
-    const wind = rig.$.wind;
-    const blown = std.clamp(wind, -1.4, 1.4);
-    const calm = 1 - std.saturate(Math.abs(wind) * 1.6);
-    const wave = std.sin(t * 8 - now.$.time * 9) * t * 0.012 + std.sin(t * 13 - now.$.time * 13) * t * 0.003;
-    const away = now.$.needle + turned(d.vec3f(0, DECK, STAND)) + posed(crouched(d.vec3f(0, SCARF.neck, 0)) * GROWN);
-    // Behind the head is +z, with a little to the open side
-    const back = d.vec3f(-0.5, 0.16 - calm * 0.85, 0.85 * std.sign(blown));
-    const flow = back * (SCARF.length * t * (1 - 0.45 * calm));
-    return away + turned(flow + d.vec3f(wave * 1.1, wave * 1.3 - t * t * 0.012, 0));
-  };
-
-  const Ribbon = d.struct({ position: d.vec4f, across: d.vec2f });
-  const scarf = passes.drawing({
-    label: 'scarf',
-    Vertex: Ribbon,
-    primitive: { topology: 'triangle-strip' },
-    at: (vertexIndex) => {
-      'use gpu';
-      const t = d.f32(vertexIndex >>> 1) / SCARF.links;
-      const v = d.f32(vertexIndex & 1) * 2 - 1;
-      const middle = trail(t);
-      // Turned to the eye, and twisting as it waves
-      const along = trail(t + 0.02) - middle;
-      const eye = cameras.current.$.position - middle;
-      const side = std.normalize(std.cross(along, eye));
-      const wide = SCARF.width * (0.75 + 0.45 * t) * (0.82 + 0.18 * std.sin(t * 13 - now.$.time * 8));
-      const world = middle + side * v * wide;
-      return Ribbon({ position: cameras.toClip(world), across: d.vec2f(t, v) });
-    },
-    // Two tails
-    cutout: ({ across }) => {
-      'use gpu';
-      return across.x > 0.86 + Math.abs(across.y) * 0.14;
-    },
-    pixelOf: ({ across }) => {
-      'use gpu';
-      const width = std.fwidth(across.y);
-      const seam = std.saturate((Math.abs(across.y) - 1) / width + 2.1);
-      return d.vec4f(std.mix(RED, PAPER, seam), 1);
-    },
-    draw: (pass) => pass.draw((SCARF.links + 1) * 2),
-  });
-
   return {
-    drawings: [outline, body, scarf],
-    /** Aims the arm at its pivot from the needle's place. */
-    write(needle: ArrayLike<number>, pose: { lean: number; wind: number; crouch: number }) {
-      const x = PIVOT[0] - needle[0]!;
-      const z = PIVOT[2] - needle[2]!;
+    drawings: [outline, body, scarf.drawing],
+
+    /** Aims the arm at its pivot from the needle's place, and moves the traveller. */
+    update(
+      dt: number,
+      needle: readonly [number, number, number],
+      { lean, wind, crouch }: { lean: number; wind: number; crouch: number },
+    ) {
+      const x = PIVOT[0] - needle[0];
+      const z = PIVOT[2] - needle[2];
       const length = Math.hypot(x, z);
-      rig.write({ ahead: d.vec2f(x / length, z / length), length, ...pose });
+      const ahead = [x / length, z / length] as const;
+      rig.write({ ahead: d.vec2f(...ahead), lean, crouch });
+
+      // The neck, by the same bends as the shader's
+      const tall = NECK * (1 - 0.22 * crouch) * GROWN;
+      const [up, over] = [tall * Math.cos(lean), tall * Math.sin(lean)];
+      const neck = aimed(ahead, over * 0.34, DECK + up, STAND + over * 0.94);
+      const force = Math.abs(wind);
+      scarf.update(
+        dt,
+        [needle[0] + neck[0], needle[1] + neck[1], needle[2] + neck[2]],
+        aimed(ahead, BLOWN[0] * force, BLOWN[1] * force, BLOWN[2] * wind),
+      );
     },
   };
 }

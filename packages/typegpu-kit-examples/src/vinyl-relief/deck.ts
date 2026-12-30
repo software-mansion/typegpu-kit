@@ -1,8 +1,9 @@
 // The turntable's motion, without a GPU: the motor, a hand on the record, and the needle's place
 
 import { clock } from '@typegpu/kit';
-import { EIGHTHS, heightAt, hits, TURN_SECONDS, TURNS } from './score.ts';
-import { NEEDLE, roadAt } from './stage.ts';
+import { d } from 'typegpu';
+import { EIGHTHS, heightAt, hits, ROAD_SHARE, TURN_SECONDS, TURNS } from './score.ts';
+import { NEEDLE, roadAt, WAVES } from './stage.ts';
 
 /** Seconds the motor needs to bring the record back to speed. */
 const MOTOR = 0.32;
@@ -10,10 +11,10 @@ const MOTOR = 0.32;
 const GRIP = 26;
 /** How fast the arm reaches another groove, a second, and how high it lifts on the way. */
 const SEEK = { rate: 5, lift: 0.09 };
-/** The road's share of the land's height, as `land.ts` lays it. */
-const ROAD = 0.55;
 /** A record scratched by itself: seconds, seconds a stroke, and the pace it reaches. */
 const SHOW = { seconds: 2.2, stroke: 0.55, pace: 5.5 };
+
+const wrapped = (turns: number) => ((turns % TURNS) + TURNS) % TURNS;
 
 export function createDeck() {
   let played = 0.012;
@@ -27,8 +28,8 @@ export function createDeck() {
   let lean = 0;
   let wind = 1;
 
-  const wrapped = (turns: number) => ((turns % TURNS) + TURNS) % TURNS;
   const kicks = hits.filter(({ drum }) => drum === 'kick').map(({ at }) => at + 0.5);
+  const waves = Array.from({ length: WAVES }, () => d.vec4f());
 
   return {
     get played() {
@@ -101,7 +102,7 @@ export function createDeck() {
       const lift = SEEK.lift * Math.min(1, Math.abs(away) * 1.5);
       return [
         Math.cos(NEEDLE) * r,
-        heightAt(played) * ROAD * relief + lift,
+        heightAt(played) * ROAD_SHARE * relief + lift,
         Math.sin(NEEDLE) * r,
       ];
     },
@@ -112,6 +113,29 @@ export function createDeck() {
       let last = Infinity;
       for (const at of kicks) if (at <= eighth) last = eighth - at;
       return Math.exp(-last * 2.2);
+    },
+    /**
+     * The last beats, as waves running out over the land: each one's place in the world, its
+     * eighths of age and its strength. They run back in as the record turns back.
+     */
+    get waves() {
+      const eighth = played * EIGHTHS;
+      const last = hits.findLastIndex(({ at }) => at + 0.5 <= eighth);
+      waves.forEach((wave, k) => {
+        const hit = hits[last - k];
+        if (!hit) {
+          wave.w = 0;
+          return;
+        }
+        const age = eighth - hit.at - 0.5;
+        const angle = NEEDLE + (age / EIGHTHS) * Math.PI * 2;
+        const r = roadAt((hit.at + 0.5) / EIGHTHS);
+        wave.x = Math.cos(angle) * r;
+        wave.y = Math.sin(angle) * r;
+        wave.z = age;
+        wave.w = hit.drum === 'kick' ? 1 : 0.6;
+      });
+      return waves;
     },
     get pose() {
       return { lean, wind, crouch: Math.min(1, this.kick + Math.abs(lean) * 0.8) };

@@ -30,6 +30,9 @@ export const roadAt = (turns: number) => OUTER - PITCH * (turns + 0.5);
 const length = Math.hypot(0.62, 0.5, 0.42);
 export const LIGHT = d.vec3f(-0.62 / length, 0.5 / length, -0.42 / length);
 
+/** Beats whose waves still run over the land. */
+export const WAVES = 4;
+
 export const Stage = d.struct({
   /** Turns into the side under the needle, wrapped to one. */
   spun: d.f32,
@@ -45,10 +48,8 @@ export const Stage = d.struct({
   played: d.f32,
   /** World place of the needle's tip. */
   needle: d.vec3f,
-  /** Turns a second, 1 at speed 1, negative backwards. */
-  pace: d.f32,
-  /** How hard the last kick still shakes, 0 to 1. */
-  kick: d.f32,
+  /** The last beats: flat place, eighths of age and strength. */
+  waves: d.arrayOf(d.vec4f, WAVES),
 });
 
 export type StageBuffer = ReturnType<typeof createStage>;
@@ -101,7 +102,9 @@ export function createStage(root: TgpuRoot) {
   const printed = (fragment: d.Infer<typeof text.Fragment>) => {
     'use gpu';
     const bold = std.saturate(fragment.distance + std.min(fragment.reach * 0.32, 2.4));
-    const fill = bold * (1 - std.smoothstep(0.35, 0.6, now.$.country));
+    // The fourth channel has none of the specks a corner leaves in the others
+    const near = std.saturate(fragment.round + 4);
+    const fill = bold * near * (1 - std.smoothstep(0.2, 0.45, now.$.country));
     return d.vec4f(fragment.color.xyz * fill, fill);
   };
 

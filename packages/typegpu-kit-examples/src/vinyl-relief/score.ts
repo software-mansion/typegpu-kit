@@ -52,7 +52,9 @@ export const notes: readonly Note[] = cells.flatMap((cell, at) => {
 
 export const hits: readonly Hit[] = Array.from({ length: COUNT }, (_, at) => {
   const drum = BEATS[(at >> 3) % BEATS.length]![at % 8];
-  return drum === 'k' || drum === 's' ? [{ at, drum: drum === 'k' ? 'kick' : 'snare' } as const] : [];
+  return drum === 'k' || drum === 's'
+    ? [{ at, drum: drum === 'k' ? 'kick' : 'snare' } as const]
+    : [];
 }).flat();
 
 /** The chord of the bar at eighth `at`. */
@@ -81,6 +83,9 @@ export function heightAt(turns: number) {
   const dip = (1 - held) * DIP * Math.sin(Math.PI * t) ** 2 * Math.min(from, to);
   return from + (to - from) * t * t * (3 - 2 * t) - dip;
 }
+
+/** The road's share of the land's height at the loudest note. */
+export const ROAD_SHARE = 0.55;
 
 /** How far the road drops between two notes, as a share of the lower one. */
 export const DIP = 0.5;

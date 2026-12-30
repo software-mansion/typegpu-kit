@@ -5,9 +5,9 @@ import { cameras, type Surface } from '@typegpu/kit';
 import type { TgpuRoot } from 'typegpu';
 
 /** Seconds the camera takes from one shot to the other. */
-const FALL = 2.3;
+const FALL = 1.75;
 /** Seconds of each part of the show when nobody touches it. */
-const SHOW = { first: 0.55, country: 10, record: 2.4, scratch: 5.2 };
+const SHOW = { first: 0.35, country: 10, record: 2.4, scratch: 5.2 };
 /** Seconds after the last touch until the show goes on. */
 const PATIENCE = 12;
 const SQUARE = 1.15;
@@ -25,7 +25,7 @@ export function layout(aspect: number) {
     const height = 2.34;
     const width = height * aspect;
     // The title and the strip fill what the record leaves
-    const right = 1.14;
+    const right = 1.18;
     const room = width - right - 1;
     const left = right - width + room * 0.075;
     const em = Math.min(room * 0.86, 1.9) / TITLE.width;
@@ -88,12 +88,17 @@ export function createShots(root: TgpuRoot, surface: Surface) {
       clock = 0;
     },
     fly(by: number) {
-      fallen = clamp(fallen - Math.log(by) * 0.55);
+      fallen = clamp(fallen - Math.log(Math.max(by, 0.01)) * 0.55);
       goal = fallen;
     },
 
-    /** Moves the camera, and returns true when the show wants a scratch. */
-    update(dt: number, shot: Shot, needle: readonly [number, number, number]) {
+    /** Moves the camera, shaken by beats and scratches, and returns true when the show wants one. */
+    update(
+      dt: number,
+      shot: Shot,
+      needle: readonly [number, number, number],
+      shaken: { readonly kick: number; readonly lean: number },
+    ) {
       idle += dt;
       let scratch = false;
       if (shot !== 'auto') goal = shot === 'country' ? 1 : 0;
@@ -120,15 +125,18 @@ export function createShots(root: TgpuRoot, surface: Surface) {
       // Narrow pictures stand further out, where the needle comes before the sun
       const narrow = clamp((1.5 - aspect) / 0.9);
       const at = view.goal;
-      const lens = mix(0.5, mix(0.84, 1.18, narrow), q);
+      const lens = mix(0.5, mix(0.84, 1.12, narrow), q);
       const flat = cover.height / 2 / Math.tan(0.25);
       at.fov = lens;
-      at.distance = Math.exp(mix(Math.log(flat), Math.log(mix(0.47, 0.6, narrow)), q));
-      at.pitch = mix(Math.PI / 2, mix(0.3, 0.24, narrow), q ** 0.8);
+      at.distance = Math.exp(mix(Math.log(flat), Math.log(mix(0.47, 0.56, narrow)), q));
+      at.pitch = mix(Math.PI / 2, mix(0.3, 0.15, narrow), q ** 0.8);
       at.yaw = mix(0, mix(0.74, 1, narrow), q);
-      at.target[0] = mix(cover.x, reach * 0.98 - mix(0.19, 0.17, narrow), q ** 0.7);
-      at.target[1] = mix(0, 0.06, q);
+      at.target[0] = mix(cover.x, reach * 0.98 - mix(0.19, 0.125, narrow), q ** 0.7);
+      at.target[1] = mix(0, mix(0.075, 0.09, narrow), q);
       at.target[2] = mix(cover.z, reach * 0.2 + mix(0.06, 0.01, narrow), q ** 0.7);
+      // A beat nudges the view, a scratch pulls it in
+      at.distance *= 1 - (0.012 * shaken.kick + 0.09 * Math.abs(shaken.lean)) * q;
+      at.yaw += 0.05 * shaken.lean * q;
       view.jump();
       return scratch;
     },
