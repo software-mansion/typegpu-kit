@@ -61,10 +61,10 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
   let guestShut = true;
   let aspect = 1.6;
 
-  const near = (): Shot => ({ x: xOf(DAWN) + 0.06, y: 0.12, height: Math.max(1.22, 0.74 / aspect), yaw: 0.3 });
+  const near = (): Shot => ({ x: xOf(DAWN) + 0.06, y: 0.12, height: Math.max(1.2, 0.74 / aspect), yaw: 0.1 });
   const wide = (): Shot =>
     aspect > 1
-      ? { x: 0.02, y: 0.1, height: Math.max(1.5, 2.9 / aspect), yaw: 0.44 }
+      ? { x: -0.12, y: 0.09, height: Math.max(1.6, 3.12 / aspect), yaw: 0.26 }
       : { x: -0.1, y: 0.06, height: 1.75, yaw: 0.72 };
   const seat = (index: number): Shot => ({ ...near(), x: xOf(index), yaw: 0.16 });
 

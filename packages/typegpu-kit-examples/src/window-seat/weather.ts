@@ -16,7 +16,7 @@ const SUN_STEPS = 4;
 const THICK = 5.5;
 
 /** The storm: how far ahead and to the side of straight out it stands, its foot's radius, and its top. */
-const TOWER = { ahead: 27, side: 1.5, radius: 5.2, base: 3, top: 14.2 };
+const TOWER = { ahead: 27, side: 6.5, radius: 5.2, base: 3, top: 14.2 };
 
 /** Where the aurora's curtains hang, in kilometres, and how many samples cross them. */
 const CURTAIN = { low: 96, high: 210, steps: 26 };
@@ -199,7 +199,7 @@ export function createWeather(root: TgpuRoot, air: Atmosphere) {
         const direct = std.exp(-depth * THICK) * forward + std.exp(-depth * THICK * 0.22) * 0.055;
         const powder = 1 - std.exp(-density * 3.5);
         const sun = air.sunlight(d.f32(EARTH) + h, view.sun.y - 0.0001) * light.exposure;
-        let lit = sun * (direct * (0.45 + powder * 0.75) * 2.4);
+        let lit = sun * (direct * (0.45 + powder * 0.75) * 1.5);
         lit += light.top * (0.3 + 0.85 * level) + light.sky * 0.2;
         if (kind === STORM) {
           const off = d.vec3f(flat.x - TOWER.side - 1.6, h - 7.2, flat.y + TOWER.ahead - 3.4);
@@ -219,7 +219,7 @@ export function createWeather(root: TgpuRoot, air: Atmosphere) {
   /** Curtains of light over the night side, as long rays that ripple along the horizon. */
   const aurora = (dir: d.v3f, travel: d.v2f, time: number, jitter: number) => {
     'use gpu';
-    if (dir.y < 0.005) return d.vec4f(0, 0, 0, 1);
+    if (dir.y < -0.03) return d.vec4f(0, 0, 0, 1);
     let color = d.vec3f();
     for (let i = d.u32(0); i < CURTAIN.steps; i++) {
       const up = (d.f32(i) + jitter) / CURTAIN.steps;
@@ -230,15 +230,15 @@ export function createWeather(root: TgpuRoot, air: Atmosphere) {
       const at = dir.xz * t + d.vec2f(travel.x * 1.5, 0);
       const bend = sample(d.vec3f(at / 1900, time * 0.012)).z - 0.5;
       const fold = sample(d.vec3f(at.yx / 640, time * 0.02 + 0.4)).z - 0.5;
-      const line = at.y / 210 + bend * 9 + fold * 2.2;
-      const sheet = std.pow(1 - std.abs(std.fract(line) * 2 - 1), 9);
+      const line = at.y / 700 + bend * 2.6 + fold * 0.7;
+      const sheet = std.pow(1 - std.abs(std.fract(line) * 2 - 1), 14);
       const rays = sample(d.vec3f(at.x / 330 + fold * 0.4, 0.3, time * 0.03)).x;
       const fade = std.exp(-up * 3.1) * std.smoothstep(0, 0.05, up);
       const tint = std.mix(LOWER, UPPER, std.smoothstep(0.18, 0.75, up));
       color += tint * (sheet * fade * (0.25 + 1.6 * rays * rays));
     }
-    const veil = std.smoothstep(0.005, 0.07, dir.y) * std.smoothstep(1.2, 0.3, dir.y);
-    return d.vec4f(color * (veil * 7) / CURTAIN.steps, 1);
+    const veil = std.smoothstep(-0.02, 0.04, dir.y) * std.smoothstep(1.2, 0.3, dir.y);
+    return d.vec4f(color * (veil * 11) / CURTAIN.steps, 1);
   };
 
   return {

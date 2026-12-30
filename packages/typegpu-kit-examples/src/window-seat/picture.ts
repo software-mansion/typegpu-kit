@@ -70,13 +70,17 @@ export function createPicture(root: TgpuRoot, options: PictureOptions) {
     const beyond = air.transmittance(d.f32(EYE), std.max(-dir.y, 0.0));
     const clear = std.saturate(through / std.max(beyond, d.vec3f(1e-3)));
     if (index === AURORA) {
-      const towns = std.smoothstep(0.5, 0.74, weather.sample(d.vec3f(flat.x, 5, flat.y) / 210).z);
-      const spots = weather.sample(d.vec3f(flat.x, 2, flat.y) / 26).w;
-      const near = weather.sample(d.vec3f(flat.y, 8, flat.x) / 9).w;
-      const roads = std.smoothstep(0.02, 0, std.abs(weather.sample(d.vec3f(flat.x, 31, flat.y) / 120).z - 0.5));
-      const lamps = std.pow(spots, 5) * 5 * near + std.smoothstep(0.76, 0.95, near) * 2 * (0.1 + towns) + roads * near * 0.9;
+      const towns = std.smoothstep(0.47, 0.7, weather.sample(d.vec3f(flat.x, 5, flat.y) / 230).z);
+      const far = std.exp(-t * 0.006);
+      const near = weather.sample(d.vec3f(flat.x, 2, flat.y) / 34).w;
+      const spots = weather.sample(d.vec3f(flat.y, 9, flat.x) / 90).w;
+      const road = std.abs(weather.sample(d.vec3f(flat.x, 31, flat.y) / 160).z - 0.5);
+      const lamps =
+        std.smoothstep(0.62, 0.95, near) * towns * 2.6 +
+        std.smoothstep(0.7, 1, spots) * 1.6 * towns +
+        std.smoothstep(0.012, 0, road) * (0.12 + near * near) * 0.7;
       const warm = std.mix(d.vec3f(1, 0.5, 0.16), d.vec3f(1, 0.82, 0.55), spots);
-      return warm * (lamps * (0.05 + towns) * 1.25) * std.exp(-t * 0.0045);
+      return warm * (lamps * far * 0.8);
     }
     const chop = weather.sample(d.vec3f(flat.x, 3, flat.y) / 7).w - 0.5;
     const half = std.normalize(view.sun - dir);

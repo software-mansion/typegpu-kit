@@ -96,8 +96,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     format: LDR,
     source: screen.hdr,
     glow,
-    tone: tone.agx,
-    settings: { vignette: 0.32, glowIntensity: 0.16 },
+    tone: tone.aces,
+    settings: { vignette: 0.32, glowIntensity: 0.12 },
   });
   const smoothed = post.fxaa(root, { format: surface.format, source: screen.ldr });
   await root.compile();
@@ -199,8 +199,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
       const seat = SEATS[flight.stage]!;
       const t = flight.time;
+      // It shuffles along the wing to stay in the window
+      const past = Math.sin(flight.shot.yaw) * (5 / Math.cos(flight.shot.yaw));
+      const along = flight.stage === 0 ? Math.min(Math.max(past * 1.2, 0.3), 2) : seat.seat[0];
       fittings.guest.write({
-        seat: seat.seat,
+        seat: [along, seat.seat[1], seat.seat[2]],
         size: seat.size,
         gaze: touch.gaze(),
         blink: Math.max(0, 1 - Math.abs((t % 3.7) - 3.55) * 12),
@@ -219,14 +222,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         blink: flight.blink,
       });
       signs.say(flight.words);
-      for (let i = 0; i < WINDOWS; i++) signs.price(i, `€${flight.price(i)}`);
+      for (let i = 0; i < WINDOWS; i++) signs.price(i, `$${flight.price(i)}`);
       signs.record(frame);
 
       // The eye opens in the dark and closes a moment after the gold comes in
       let bright = 0.16;
       for (let i = 0; i < WINDOWS; i++) bright += shades.openness(i) * OFFERS[i]!.key * (i === DAWN ? 0.7 : 0.35);
       used += (bright - used) * (1 - Math.exp(-dt * (bright > used ? 1.7 : 1.1)));
-      final.settings.patch({ exposure: 1.35 / Math.pow(used / 0.16, 0.42) });
+      final.settings.patch({ exposure: 1.1 / Math.pow(used / 0.16, 0.42) });
 
       const compute = frame.encoder.beginComputePass();
       if (!baked) {

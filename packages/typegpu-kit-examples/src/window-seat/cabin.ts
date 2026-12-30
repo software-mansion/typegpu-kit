@@ -98,18 +98,18 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
     'use gpu';
     const x = p.x - PITCH * std.round(p.x / PITCH);
     const lean = x - (p.y + 0.6) * 0.15;
-    const wing = (p.z - 0.42) / 0.24;
+    const wing = (p.z - 0.4) / 0.22;
     const back = sdRoundedBox3d(
-      d.vec3f(lean + wing * wing * 0.03, p.y + 0.66, p.z - 0.42),
-      d.vec3f(0.052, 0.52, 0.235),
+      d.vec3f(lean + wing * wing * 0.03, p.y + 0.76, p.z - 0.4),
+      d.vec3f(0.052, 0.52, 0.22),
       0.05,
     );
     const head = sdRoundedBox3d(
-      d.vec3f(lean + 0.014 + wing * wing * 0.05, p.y + 0.055, p.z - 0.42),
-      d.vec3f(0.05, 0.105, 0.17),
+      d.vec3f(lean + 0.014 + wing * wing * 0.05, p.y + 0.165, p.z - 0.4),
+      d.vec3f(0.05, 0.1, 0.16),
       0.046,
     );
-    const base = sdRoundedBox3d(p - d.vec3f(p.x - x - 0.24, -1.12, 0.42), d.vec3f(0.24, 0.1, 0.235), 0.05);
+    const base = sdRoundedBox3d(p - d.vec3f(p.x - x - 0.24, -1.2, 0.4), d.vec3f(0.24, 0.1, 0.22), 0.05);
     return std.min(opSmoothUnion(back, head, 0.035), base) * 0.94;
   };
 
@@ -203,7 +203,7 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
             clear = std.min(clear, (near * 26) / t);
             t += std.max(near, 0.028);
           }
-          light += lamp.sun * (facing * lit * std.saturate(clear));
+          light += lamp.sun * (facing * 0.62 * lit * std.saturate(clear));
         }
       }
       const area = 2 * HALF.x * std.max(height, 0) * 0.92;
@@ -212,7 +212,7 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
       const towards = from / std.sqrt(far);
       const sky = lamp.sky + d.vec3f(0.5, 0.6, 1) * (view.flash * 1.6);
       const meets = std.saturate(std.dot(n, towards)) * std.saturate(-towards.z);
-      light += sky * ((area * meets * 1.35) / (far + 0.035));
+      light += sky * ((area * meets * 1.1) / (far + 0.035));
       // Sun that crossed the cabin and came back off whatever it landed on, warmer for it
       const entering = std.max(-view.sunIn.z, 0) * area;
       if (entering > 0) {
@@ -220,9 +220,9 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
         const back = landed - p;
         const reach = std.dot(back, back);
         const cosine = std.saturate(std.dot(n, back / std.sqrt(reach)) * 0.7 + 0.3);
-        light += lamp.sun * d.vec3f(1, 0.84, 0.66) * ((entering * cosine * 0.36) / (reach + 0.3));
+        light += lamp.sun * d.vec3f(1, 0.84, 0.66) * ((entering * cosine * 0.17) / (reach + 0.3));
       }
-      light += sky * d.vec3f(1, 0.95, 0.9) * ((area * 0.12) / (std.dot(p - d.vec3f(view.x, 0, 0.5), p - d.vec3f(view.x, 0, 0.5)) + 0.5));
+      light += sky * d.vec3f(1, 0.95, 0.9) * ((area * 0.05) / (std.dot(p - d.vec3f(view.x, 0, 0.5), p - d.vec3f(view.x, 0, 0.5)) + 0.5));
     }
     // The airline's mood lighting, from a cove over the bins and under the strip
     const lamps = cabin.$.lamps;
@@ -269,7 +269,7 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
       const glow = 0.1 + 0.55 / std.pow(std.max(1.3 - 1.1 * mu, 0.1), 1.5);
       caught += lights.$[i].sun * (chord * glow * std.exp(-std.max(z, 0) * 0.75));
     }
-    return caught * (cabin.$.haze * 0.115);
+    return caught * (cabin.$.haze * 0.016);
   };
 
   const surface = (what: number, p: d.v3f, n: d.v3f, dir: d.v3f, open: number) => {
@@ -295,7 +295,7 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
       base = d.vec3f(0.8, 0.74, 0.66) * (1 - 0.13 * std.smoothstep(0.1, 0, std.min(rib, 1 - rib)));
       // Thin plastic: daylight behind it comes through warm
       const lamp = lights.$[index];
-      const through = lamp.sun * (std.max(-view.sunIn.z, 0) * 0.05) + lamp.sky * 0.085;
+      const through = lamp.sun * (std.max(-view.sunIn.z, 0) * 0.02) + lamp.sky * 0.05;
       const rail = 0.45 + 0.55 * std.smoothstep(0.14, 0.02, std.abs(local.x));
       glow = through * d.vec3f(1, 0.62, 0.34) * rail;
     }
@@ -305,12 +305,12 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
     }
     if (what === SEAT) {
       const x = p.x - PITCH * std.round(p.x / PITCH) - (p.y + 0.6) * 0.15;
-      const cover = std.smoothstep(-0.105, -0.1, p.y);
-      const stitch = std.smoothstep(0.004, 0.0015, std.abs(p.y + 0.108));
+      const cover = std.smoothstep(-0.215, -0.21, p.y);
+      const stitch = std.smoothstep(0.004, 0.0015, std.abs(p.y + 0.218));
       const cloth = d.vec3f(0.86, 0.79, 0.7);
-      base = std.mix(cloth, d.vec3f(0.83, 0.23, 0.15), cover * std.smoothstep(0.16, 0.155, std.abs(p.z - 0.42)));
+      base = std.mix(cloth, d.vec3f(0.83, 0.23, 0.15), cover * std.smoothstep(0.151, 0.146, std.abs(p.z - 0.4)));
       base *= 1 - stitch * 0.5;
-      const channel = std.abs(std.fract((p.z - 0.42) * 8.4) - 0.5);
+      const channel = std.abs(std.fract((p.z - 0.4) * 8.4) - 0.5);
       base *= 1 - 0.3 * std.smoothstep(0.46, 0.5, channel) * (1 - cover) * std.smoothstep(0, -0.02, x);
       base *= 0.94 + grain * 0.24;
       gloss = 0.1;
@@ -328,11 +328,9 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
       gloss = 0.5;
       if (n.z > 0.5) {
         const uv = d.vec2f((p.x - c.signX) / SIGN_WIDTH + 0.5, 0.5 - (p.y - STRIP.y) / (STRIP.half * 2));
-        const dots = std.fract(d.vec2f(p.x, p.y) * 430) - 0.5;
-        const cell = 0.72 + 0.4 * std.smoothstep(0.5, 0.2, std.length(dots));
         const fade = std.smoothstep(0, 0.03, uv.x) * std.smoothstep(1, 0.97, uv.x);
-        glow = d.vec3f(1.9, 0.86, 0.2) * (signs.header(uv) * cell * fade);
-        glow += d.vec3f(0.05, 0.022, 0.006) * cell;
+        glow = d.vec3f(1.9, 0.86, 0.2) * (signs.header(uv) * fade);
+        glow += d.vec3f(0.03, 0.013, 0.004);
       }
     }
     if (what === TAG) {
