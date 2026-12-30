@@ -25,7 +25,7 @@ import { createGarden } from './garden.ts';
 import { createGauges, POND } from './gauges.ts';
 import { createGrain } from './grain.ts';
 import { createGrowth } from './growth.ts';
-import { BASE, DROP, plan as planPage, ROWS, type Plan } from './layout.ts';
+import { BASE, DROP, plan as planPage, ROWS, terraceOf, TOP, type Plan } from './layout.ts';
 import { drawPlants } from './plants.ts';
 import { createProps } from './props.ts';
 import { createRelief } from './relief.ts';
@@ -37,6 +37,12 @@ const SUN = [-0.62, 0.66, -0.42] as const;
 const LENS = { fov: 0.36, pitch: 1.0 };
 /** Room left around the slab, as a share of the picture. */
 const MARGIN = 0.955;
+/** How far the camera comes in on the gate it looks at, and turns to it. */
+const CLOSE = { in: 0.42, turn: 0.72 };
+/** Change of shape that lays the page out again, and the seconds it has to last. */
+const RESHAPE = 0.06;
+const SETTLED = 0.25;
+type Vec3 = [number, number, number];
 
 export interface SceneOptions {
   /** The labels' font. */
@@ -91,9 +97,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const gauges = createGauges(root, stone, water);
   const audio = createAudio();
   const controls = createControls();
-  const director = createDirector(controls, {
-    touched: () => audio.wake(),
-    clicked: () => audio.click(values.sound),
+  const director = createDirector(controls, (at, k) => {
+    props.tap(at, k);
+    audio.click(values.sound);
   });
 
   const screen = targets.create(root, surface, {
@@ -124,18 +130,27 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   grain.bake();
 
   let page: Plan;
+  let framed = 0;
   let shaped = 0;
+  let settled = 0;
   let bare = false;
-  /** Lays the page out again when the surface takes another shape. */
-  const fit = () => {
+  let whole: { distance: number; target: Vec3 } = { distance: 30, target: [0, 0, 0] };
+  /**
+   * Keeps the slab in the picture, and lays the page out again for another shape. That starts the
+   * garden over, so it waits until the surface has settled, and small changes only move the camera.
+   */
+  const fit = (dt: number) => {
     const aspect = surface.width / Math.max(1, surface.height);
-    if (Math.abs(aspect / shaped - 1) < 0.02) return;
-    shaped = aspect;
-    page = planPage(aspect, font);
-    stone.carve(page);
-    water.fit(...page.grid);
-    relief.fit(page);
-    bare = true;
+    settled = aspect === framed ? settled + dt : 0;
+    if (Math.abs(aspect / shaped - 1) > RESHAPE && (shaped === 0 || settled > SETTLED)) {
+      shaped = aspect;
+      page = planPage(aspect, font);
+      stone.carve(page);
+      water.fit(...page.grid);
+      relief.fit(page);
+      bare = true;
+    } else if (aspect === framed) return;
+    framed = aspect;
     frameSlab(aspect);
   };
 
@@ -144,14 +159,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const { pitch, fov } = view.goal;
     const [sin, cos] = [Math.sin(pitch), Math.cos(pitch)];
     const tall = Math.tan(fov / 2) * MARGIN;
-    const top = BASE + DROP * ROWS;
+
     let [low, high] = [4, 80];
     let shift = 0;
     for (let i = 0; i < 40; i++) {
       const distance = (low + high) / 2;
       let [up, down, side] = [-Infinity, Infinity, 0];
       for (const z of [-page.height / 2, page.height / 2]) {
-        for (const y of [0, z < 0 ? top : BASE]) {
+        for (const y of [0, z < 0 ? TOP : BASE]) {
           const near = distance - (y * sin + z * cos);
           const rise = (y * cos - z * sin) / near;
           [up, down] = [Math.max(up, rise), Math.min(down, rise)];
@@ -162,11 +177,25 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if ((up - down) / 2 < tall && side < tall * aspect) high = distance;
       else low = distance;
     }
-    view.goal.distance = high;
-    view.goal.target = [0, shift * cos, -shift * sin];
+    whole = { distance: high, target: [0, shift * cos, -shift * sin] };
+    look();
     view.jump();
   };
-  fit();
+  /** Points the camera at the whole slab, or nearer to where the director looks. */
+  const look = () => {
+    const { close, at } = director.shot;
+    const near = [at[0] - page.width / 2, BASE + DROP * 2, at[1] - page.height / 2] as const;
+    const [x, y, z] = whole.target;
+    const share = close * CLOSE.turn;
+    view.goal.target = [
+      x + (near[0] - x) * share,
+      y + (near[1] - y) * share,
+      z + (near[2] - z) * share,
+    ];
+    view.goal.distance = whole.distance * (1 - close * CLOSE.in);
+    view.goal.yaw = values.sway ? Math.sin(sim.time * 0.31) * 0.045 : 0;
+  };
+  fit(0);
 
   const settings: Settings<typeof values> = {
     values,
@@ -180,28 +209,36 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     actions: { reset: () => director.reset() },
   };
 
-  const spot: [number, number, number] = [0, 0, 0];
+  const spot: Vec3 = [0, 0, 0];
   const ray = { origin: [0, 0, 0], direction: [0, 0, 0] };
+  /** Height of the terraces under a place in the world. */
+  const terrace = (_x: number, z: number) => {
+    const k = Math.floor((z + page.height / 2 - page.header) / page.row);
+    return k < 0 ? TOP : terraceOf(Math.min(k, ROWS - 1));
+  };
   /** The place on the page under a point of the picture. */
   const under = (x: number, y: number) => {
     view.rayAt(x, y, ray);
-    const hit = cameras.hitHeight(ray, BASE + DROP * 2, spot);
+    const hit = cameras.hitHeight(ray, terrace, spot, { reach: 90, step: 0.05 });
     return hit ? ([spot[0] + page.width / 2, spot[2] + page.height / 2] as const) : undefined;
   };
   const pointing: Pointing = {
     press(x, y) {
+      audio.wake();
       const at = under(x, y);
       if (at) director.press(page, at);
     },
     drag(x, y, start) {
+      audio.wake();
       const at = under(x, y);
       if (at) director.drag(page, at, start);
     },
-    end: () => director.end(),
+    end: () => director.end(page),
   };
 
   const thirst = Array.from({ length: ROWS + 1 }, () => d.vec4f());
   const pucks = Array.from({ length: ROWS }, () => d.vec4f());
+  const paddles = Array.from({ length: ROWS }, () => d.vec4f());
 
   return {
     view,
@@ -210,11 +247,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
     frame(frame: Frame) {
       screen.fit();
-      fit();
+      fit(frame.dt);
       const steps = sim.update(frame.dt);
-      director.update(frame.dt, gauges.at(POND) > 0.05);
+      director.update(frame.dt, page, gauges.at(POND) > 0.05);
       controls.update(frame.dt);
       seconds.write(sim.time);
+      garden.orchard.write(controls.orchard);
 
       for (let k = -1; k < ROWS; k++) thirst[k + 1]!.x = controls.thirst(k) * values.drought;
       for (let k = 0; k < ROWS; k++) {
@@ -223,9 +261,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         puck.x = x;
         puck.y = y;
         puck.z = page.tracks[k]!.radius;
+        const paddle = page.paddles[k];
+        if (paddle) paddles[k] = d.vec4f(...paddle.at, paddle.half, controls.shut(k));
       }
       water.controls.write({
         pucks,
+        paddles,
         thirst,
         pour: director.pour,
         level: controls.level + (values.spring - 1) * 0.06,
@@ -237,8 +278,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
       const compute = frame.encoder.beginComputePass();
       if (bare) {
-        water.rinse(compute);
-        growth.clean(compute);
+        water.clear(compute);
+        growth.clear(compute);
         garden.sow(compute);
         bare = false;
       }
@@ -247,7 +288,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         growth.step(compute);
         garden.step(compute);
       }
-      if (steps > 0) gauges.record(compute);
+      if (steps > 0) gauges.step(compute);
       compute.end();
       gauges.capture(frame);
 
@@ -255,7 +296,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       for (let k = 0; k < ROWS; k++) running += Math.min(1, gauges.at(k) / 0.12) / ROWS;
       audio.follow(running, controls.flooding, values.sound);
       props.update(frame.dt, page, controls, gauges, sim.time);
-      view.goal.yaw = values.sway ? Math.sin(sim.time * 0.31) * 0.045 : 0;
+      look();
       view.update(frame.dt);
       light.shadow!.record(frame);
       scene.record(frame);

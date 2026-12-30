@@ -3,6 +3,24 @@
 
 const LOUDNESS = 0.5;
 
+/** Two seconds of noise that loops without a seam. */
+const noise = (on: AudioContext) => {
+  const length = on.sampleRate * 2;
+  const buffer = on.createBuffer(1, length, on.sampleRate);
+  const data = buffer.getChannelData(0);
+  let low = 0;
+  for (let i = 0; i < length; i++) {
+    low = low * 0.96 + (Math.random() * 2 - 1) * 0.04;
+    data[i] = low * 5;
+  }
+  const fade = Math.floor(on.sampleRate * 0.1);
+  for (let i = 0; i < fade; i++) {
+    const t = i / fade;
+    data[i] = data[i]! * t + data[length - fade + i]! * (1 - t);
+  }
+  return buffer;
+};
+
 export function createAudio() {
   let context: AudioContext | undefined;
   let master: GainNode | undefined;
@@ -10,25 +28,13 @@ export function createAudio() {
   let trickle: GainNode | undefined;
   let rumble: GainNode | undefined;
 
-  /** Two seconds of noise that loops without a seam. */
-  const noise = (on: AudioContext) => {
-    const length = on.sampleRate * 2;
-    const buffer = on.createBuffer(1, length, on.sampleRate);
-    const data = buffer.getChannelData(0);
-    let low = 0;
-    for (let i = 0; i < length; i++) {
-      low = low * 0.96 + (Math.random() * 2 - 1) * 0.04;
-      data[i] = low * 5;
-    }
-    const fade = Math.floor(on.sampleRate * 0.1);
-    for (let i = 0; i < fade; i++) {
-      const t = i / fade;
-      data[i] = data[i]! * t + data[length - fade + i]! * (1 - t);
-    }
-    return buffer;
-  };
-
-  const voice = (on: AudioContext, from: AudioBuffer, type: BiquadFilterType, hertz: number, rate: number) => {
+  const voice = (
+    on: AudioContext,
+    from: AudioBuffer,
+    type: BiquadFilterType,
+    hertz: number,
+    rate: number,
+  ) => {
     const source = on.createBufferSource();
     source.buffer = from;
     source.loop = true;

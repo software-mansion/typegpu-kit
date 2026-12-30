@@ -4,6 +4,7 @@ description: Boxes, planes, spheres and other shapes, computed in the vertex sha
 modules: [kit/meshes, kit/meshPool]
 ---
 
+import Hidden from '../../../components/album/Hidden.astro';
 import Bridge from '../../../components/site/Bridge.astro';
 import Deep from '../../../components/site/Deep.astro';
 import Module from '../../../components/site/Module.astro';
@@ -13,7 +14,9 @@ import MeshPool from '../../../components/viz/MeshPool.astro';
 
 <Module id="kit/meshes" />
 
-<MeshBuild says="Each primitive shape computes its vertex position, outward normal and UV from a vertex index, with counter-clockwise front faces and shared vertices across corners." />
+<Hidden card="sluice">
+  <MeshBuild says="Each primitive shape computes its vertex position, outward normal and UV from a vertex index, with counter-clockwise front faces and shared vertices across corners." />
+</Hidden>
 
 Build primitive shapes from `@typegpu/kit/geometry` and pack your scene's meshes into one GPU [mesh pool](#mesh-pool), so one pipeline draws any of them. Shapes compute vertices from indices on the GPU, so you can bake them into a pool or standalone buffers, or draw simple ones with no buffer at all.
 

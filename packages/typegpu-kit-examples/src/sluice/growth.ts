@@ -79,15 +79,19 @@ export function createGrowth(root: TgpuRoot, stone: Stone, water: Water) {
     const i = indexOf(at);
     const p = (d.vec2f(gid.xy) + 0.5) / page.$.cells;
     const was = d.vec4f(life.$[i]);
-    const held = depth.$[i];
+    // Water in a pipe under the stone wets nothing
+    const held = depth.$[i] * std.step(rock.$[i].y - 0.004, bed.$[i] + depth.$[i]);
     const patchy = perlin2d.sample(p * 1.7 + 31) + 0.6 * perlin2d.sample(p * 5.3 + 3);
 
     // The title and the labels keep their stone
     const inRow = std.fract((p.y - page.$.header) / page.$.row) * page.$.row;
     const clear = page.$.clear;
-    const named = std.step(clear.x, p.x) * std.step(p.x, clear.y) *
-      std.smoothstep(clear.z - 0.1, clear.z, inRow) * std.smoothstep(clear.w + 0.1, clear.w, inRow);
-    const reach = 1 + 2.2 * std.max(named, std.step(p.y, page.$.header - 0.05));
+    const named =
+      std.step(clear.x, p.x) *
+      std.step(p.x, clear.y) *
+      std.smoothstep(clear.z - 0.1, clear.z, inRow) *
+      std.smoothstep(clear.w + 0.1, clear.w, inRow);
+    const reach = 1 + 1.2 * named + 5 * std.step(p.y, page.$.header - 0.05);
 
     let near = d.f32();
     let mossy = d.f32();
@@ -101,14 +105,14 @@ export function createGrowth(root: TgpuRoot, stone: Stone, water: Water) {
         continue;
       }
       const other = life.$[indexOf(there)];
-      const step = std.select(d.f32(1), d.f32(1.414), k > 3);
+      const step = std.select(d.f32(1), d.f32(Math.SQRT2), k > 3);
       near = std.max(near, other.x - step * (FADE / page.$.cells) * reach * (1 + patchy * 0.9));
       mossy = std.max(mossy, other.y - step * 0.04);
       froth += other.z / 8;
-      const water = depth.$[indexOf(there)];
-      if (water > FILM) {
-        highest = std.max(highest, bed.$[indexOf(there)] + water);
-        lowest = std.min(lowest, bed.$[indexOf(there)] + water);
+      const beside = depth.$[indexOf(there)];
+      if (beside > FILM) {
+        highest = std.max(highest, bed.$[indexOf(there)] + beside);
+        lowest = std.min(lowest, bed.$[indexOf(there)] + beside);
       }
     }
 
@@ -119,7 +123,7 @@ export function createGrowth(root: TgpuRoot, stone: Stone, water: Water) {
     // Moss follows its neighbours, or starts from the water's edge
     const start = std.smoothstep(0.86, 0.97, damp);
     const drowned = std.smoothstep(0.02, 0.05, held);
-    const room = std.smoothstep(0.34, 0.75, damp + patchy * 0.24 - named * 0.3) * (1 - drowned);
+    const room = std.smoothstep(0.34, 0.75, damp + patchy * 0.24 - named * 0.5) * (1 - drowned);
     const goal = std.min(room, std.max(start, mossy + 0.02));
     let moss = was.y;
     if (goal > moss) {
@@ -136,9 +140,9 @@ export function createGrowth(root: TgpuRoot, stone: Stone, water: Water) {
     if (inside(from)) {
       foam = life.$[indexOf(from)].z;
     }
-    const fall = std.smoothstep(0.01, 0.045, highest - lowest) * std.step(0.0008, held);
-    const rush = std.smoothstep(2, 6, std.length(speed));
-    foam = std.max(std.mix(foam, froth, 0.45) * 0.93 - 0.002, rush * std.max(fall, 0.12) * wet);
+    const fall = std.smoothstep(0.018, 0.06, highest - lowest) * std.step(0.0008, held);
+    const rush = std.smoothstep(2.6, 7, std.length(speed));
+    foam = std.max(std.mix(foam, froth, 0.65) * 0.935 - 0.002, rush * std.max(fall, 0.12) * wet);
 
     const mud = std.max(was.w - CAKING * TICK * pace.$.y, damp);
     next.$[i] = d.vec4f(std.saturate(damp), std.saturate(moss), std.saturate(foam), mud);
@@ -169,7 +173,9 @@ export function createGrowth(root: TgpuRoot, stone: Stone, water: Water) {
     // A dry cell on the shore takes its neighbour's level, so that the waterline falls between
     let level = bed.$[i] + depth.$[i];
     let slope = d.vec2f();
-    if (depth.$[i] < FILM) {
+    // Nothing shows of what a puck lifts as it slides under
+    const lifted = bed.$[i] > rock.$[i].x + 0.12;
+    if (depth.$[i] < FILM || lifted) {
       level = -1;
       for (let k = 0; k < 8; k++) {
         level = std.max(level, levelNear(at + RING.$[k]!, d.f32(-1)));
@@ -188,7 +194,7 @@ export function createGrowth(root: TgpuRoot, stone: Stone, water: Water) {
     std.textureStore(cake.writing.$, gid.xy, d.vec4f(now.w));
   });
 
-  const clean = gridKernel(function clean({ gid }) {
+  const wipe = gridKernel(function wipe({ gid }) {
     'use gpu';
     const at = d.vec2i(gid.xy);
     if (!inside(at)) {
@@ -199,7 +205,7 @@ export function createGrowth(root: TgpuRoot, stone: Stone, water: Water) {
   });
 
   const noisy = root.pipe(stone.noise.inject());
-  const [living, showing, cleaning] = [live, show, clean].map((compute) =>
+  const [living, showing, wiping] = [live, show, wipe].map((compute) =>
     noisy.createComputePipeline({ compute }),
   );
 
@@ -223,8 +229,8 @@ export function createGrowth(root: TgpuRoot, stone: Stone, water: Water) {
       return std.textureSampleLevel(cake.reading.$, smooth.$, (p * page.$.cells) / SIZE, 0).x;
     },
     /** Turns the page back to bare stone. */
-    clean(pass: TgpuComputePass) {
-      cleaning!.with(pass).dispatchWorkgroups(...water.groups);
+    clear(pass: TgpuComputePass) {
+      wiping!.with(pass).dispatchWorkgroups(...water.groups);
     },
     /** Grows one tick, after the water's. */
     step(pass: TgpuComputePass) {

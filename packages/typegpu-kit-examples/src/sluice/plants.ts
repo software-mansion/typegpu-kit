@@ -32,22 +32,26 @@ const QUAD = tgpu.const(d.arrayOf(d.vec2f, 6), [
   d.vec2f(1, -1),
   d.vec2f(1, 1),
 ]);
-/** Petals: poppies, daisies, cornflowers, marigolds. */
-const PETALS = tgpu.const(d.arrayOf(d.vec3f, 5), [
-  srgb(0.93, 0.2, 0.14),
-  srgb(0.99, 0.97, 0.93),
-  srgb(0.42, 0.4, 0.93),
-  srgb(1, 0.72, 0.13),
-  srgb(0.98, 0.5, 0.66),
+/** Petals of each row, in its tile's glaze, and the white ones between. */
+const PETALS = tgpu.const(d.arrayOf(d.vec3f, 6), [
+  srgb(0.26, 0.5, 1),
+  srgb(0.96, 0.17, 0.12),
+  srgb(1, 0.46, 0.68),
+  srgb(0.6, 0.42, 1),
+  srgb(1, 0.76, 0.12),
+  srgb(1, 0.98, 0.94),
 ]);
 /** Crowns: cherry in bloom, two greens and an early gold. */
 const CROWNS = tgpu.const(d.arrayOf(d.vec3f, 4), [
   srgb(0.98, 0.66, 0.74),
-  srgb(0.32, 0.52, 0.2),
+  srgb(0.36, 0.56, 0.2),
   srgb(0.47, 0.6, 0.2),
   srgb(0.96, 0.72, 0.3),
 ]);
 const BARK = srgb(0.36, 0.25, 0.19);
+/** Tips of the grass, from shoot to shoot. */
+const TIP = srgb(0.6, 0.72, 0.24);
+const SUNNY = srgb(0.76, 0.8, 0.34);
 const STALK = srgb(0.36, 0.5, 0.16);
 
 const LEAVES = 420;
@@ -55,6 +59,37 @@ const LIMBS = 5;
 const SIDES = 5;
 const JOINTS = 3;
 const WOOD = LIMBS * SIDES * JOINTS * 6;
+
+/** Size of a plant as it springs up, a little past its full size and back. */
+const springing = (grown: number) => {
+  'use gpu';
+  const t = grown * std.sqrt(grown) - 1;
+  return std.max(0, 1 + 2.4 * t * t * t + 1.4 * t * t) * std.step(0.001, grown);
+};
+
+/** Petals around a heart, for `uv` from -1 to 1 across a flower. */
+const petalAt = (uv: d.v2f) => {
+  'use gpu';
+  const angle = std.atan2(uv.y, uv.x);
+  return 0.74 + 0.24 * std.abs(std.cos(angle * 2.5));
+};
+
+/** Middle of a crown's clump `k` and its radius, in tree heights. */
+const clumpOf = (k: number, seed: number) => {
+  'use gpu';
+  if (k === 0) {
+    return d.vec4f(0, 0.86, 0, 0.27);
+  }
+  randf.seed2(d.vec2f(d.f32(k) + 0.5, seed));
+  const angle = (d.f32(k) + 0.6 * randf.sample()) * (TAU / (LIMBS - 1)) + seed;
+  const out = 0.22 + 0.1 * randf.sample();
+  return d.vec4f(
+    std.cos(angle) * out,
+    0.58 + 0.2 * randf.sample(),
+    std.sin(angle) * out,
+    0.17 + 0.07 * randf.sample(),
+  );
+};
 
 /** The grass, the flowers and the trees of a garden. */
 export function drawPlants(
@@ -65,13 +100,6 @@ export function drawPlants(
 ) {
   const { plants } = garden;
   const { page } = stone;
-
-  /** Size of a plant as it springs up, a little past its full size and back. */
-  const springing = (grown: number) => {
-    'use gpu';
-    const t = grown - 1;
-    return std.max(0, 1 + 2.4 * t * t * t + 1.4 * t * t) * std.step(0.001, grown);
-  };
 
   const breeze = (at: d.v2f, seed: number) => {
     'use gpu';
@@ -119,10 +147,11 @@ export function drawPlants(
         const sway = breeze(plant.place, plant.seed) * 0.25;
         const root = way * 0.03 * randf.sample();
         const bend = corner.y * corner.y * height;
-        const flat = root + (lean + sway) * bend + d.vec2f(-way.y, way.x) * corner.x * 0.0085 * size;
+        const flat =
+          root + (lean + sway) * bend + d.vec2f(-way.y, way.x) * corner.x * 0.0085 * size;
         const world = worldOf(plant) + d.vec3f(flat.x, corner.y * height, flat.y);
         const low = srgbToLinear(d.vec3f(0.2, 0.34, 0.1));
-        const high = std.mix(d.vec3f(0.36, 0.5, 0.07), d.vec3f(0.55, 0.62, 0.12), plant.hue);
+        const high = std.mix(TIP, SUNNY, plant.hue);
         return PlantVertex({
           position: cameras.toClip(world),
           world,
@@ -143,13 +172,6 @@ export function drawPlants(
     })
     .pipe(fill);
 
-  /** Petals around a heart, for `uv` from -1 to 1 across a flower. */
-  const petalAt = (uv: d.v2f) => {
-    'use gpu';
-    const angle = std.atan2(uv.y, uv.x);
-    return 0.74 + 0.24 * std.abs(std.cos(angle * 2.5));
-  };
-
   const flowers = passes
     .drawing({
       Vertex: PlantVertex,
@@ -169,14 +191,15 @@ export function drawPlants(
         let kind = d.f32();
         if (vertexIndex >= 6) {
           // A head tilted a little to the sun
-          const reach = 0.088 * size * std.smoothstep(0.35, 1, plant.grown);
+          const reach = 0.112 * size * std.smoothstep(0.35, 1, plant.grown);
           const turned = d.vec2f(
             corner.x * way.x - corner.y * way.y,
             corner.x * way.y + corner.y * way.x,
           );
           const tilt = d.vec2f(way.x * 0.25 - 0.12, way.y * 0.25 + 0.22);
           world =
-            top + d.vec3f(turned.x, -(turned.x * tilt.x + turned.y * tilt.y) + 0.05, turned.y) * reach;
+            top +
+            d.vec3f(turned.x, -(turned.x * tilt.x + turned.y * tilt.y) + 0.05, turned.y) * reach;
           normal = std.normalize(d.vec3f(tilt.x, 1, tilt.y));
           color = d.vec3f(PETALS.$[d.u32(plant.hue)]!);
           kind = 1;
@@ -210,23 +233,6 @@ export function drawPlants(
       label: 'flowers',
     })
     .pipe(fill);
-
-  /** Middle of a crown's clump `k` and its radius, in tree heights. */
-  const clumpOf = (k: number, seed: number) => {
-    'use gpu';
-    if (k === 0) {
-      return d.vec4f(0, 0.86, 0, 0.27);
-    }
-    randf.seed2(d.vec2f(d.f32(k) + 0.5, seed));
-    const angle = (d.f32(k) + 0.6 * randf.sample()) * (TAU / (LIMBS - 1)) + seed;
-    const out = 0.22 + 0.1 * randf.sample();
-    return d.vec4f(
-      std.cos(angle) * out,
-      0.58 + 0.2 * randf.sample(),
-      std.sin(angle) * out,
-      0.17 + 0.07 * randf.sample(),
-    );
-  };
 
   const trees = passes
     .drawing({

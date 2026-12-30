@@ -2,16 +2,19 @@
 // and the words. Each grows by how damp its own ground has become, and withers when it dries
 
 import { byStage } from '@typegpu/kit/inject';
-import { randf } from '@typegpu/noise';
+import { perlin2d, randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { FILM, type Growth } from './growth.ts';
-import { ROWS } from './layout.ts';
+import { APPEARANCE, ROWS } from './layout.ts';
 import { outlineOf, type Stone } from './stone.ts';
 import { TICK, type Water } from './water.ts';
 
 export const GRASS = 15_000;
-export const FLOWERS = 1500;
-export const TREES = 30;
+export const FLOWERS = 1100;
+/** Trees of the rows above the orchard, and of the rows it blossoms in. */
+const WILD = 14;
+const ORCHARD = 26;
+export const TREES = WILD + ORCHARD;
 const ALL = GRASS + FLOWERS + TREES;
 const TAU = Math.PI * 2;
 
@@ -33,6 +36,8 @@ export function createGarden(root: TgpuRoot, stone: Stone, water: Water, growth:
   const List = d.arrayOf(Plant, ALL);
   const buffer = root.createBuffer(List).$usage('storage');
   const writable = buffer.as('mutable');
+  /** From a meadow, 0, to an orchard, 1. */
+  const orchard = root.createUniform(d.f32);
 
   /** Whether something can root at `p`: on level bare stone, off the words. */
   const roomAt = (p: d.v2f, tall: number) => {
@@ -53,11 +58,27 @@ export function createGarden(root: TgpuRoot, stone: Stone, water: Water, growth:
     if (taken > 0.05 || std.max(plaque.x, plaque.y) < 0) {
       return false;
     }
-    const inRow = (p.y - page.$.header) - std.floor((p.y - page.$.header) / page.$.row) * page.$.row;
+    // Nothing grows in front of a control, nor under the plane
+    for (let k = 0; k < ROWS; k++) {
+      const control = page.$.controls[k]!;
+      const aside = std.max(control.x - p.x, p.x - control.y) - 0.04 - tall * 0.3;
+      const below = p.y - control.z - control.w - 0.04 - tall * 0.75;
+      const above = control.z - control.w - 0.04 - p.y;
+      if (tall > 0 && std.max(aside, std.max(below, above)) < 0) {
+        return false;
+      }
+    }
+    if (tall > 0 && std.distance(p, page.$.stand) < 0.75 * page.$.unit + tall * 0.2) {
+      return false;
+    }
+    const inRow = p.y - page.$.header - std.floor((p.y - page.$.header) / page.$.row) * page.$.row;
     const clear = page.$.clear;
     const named =
       p.y < page.$.header ||
-      (p.x > clear.x && p.x < clear.y && inRow > clear.z - tall * 0.1 && inRow < clear.w + tall * 0.7);
+      (p.x > clear.x &&
+        p.x < clear.y &&
+        inRow > clear.z - tall * 0.1 &&
+        inRow < clear.w + tall * 0.7);
     return !(named && randf.sample() > 0.12 * (1 - tall));
   };
 
@@ -77,18 +98,24 @@ export function createGarden(root: TgpuRoot, stone: Stone, water: Water, growth:
     if (tree) {
       tall = 1;
     }
+    if (flower) {
+      tall = 0.18;
+    }
     const size = page.$.size;
     let place = d.vec2f();
     let found = false;
     for (let k = 0; k < 24; k++) {
       let p = d.vec2f(randf.sample(), randf.sample()) * size;
       if (tree) {
-        // One tree after the other along the rows, right of the words or by the left edge
+        // One tree after the other along the rows
         const slot = i - GRASS - FLOWERS;
-        const row = d.f32(slot % ROWS);
-        const share = (d.f32(std.intdiv(slot, ROWS)) + randf.sample()) / (TREES / ROWS);
-        p.x = std.mix(page.$.clear.y - 0.3, size.x, share);
+        const wild = slot < WILD;
+        const row = std.select(d.f32(APPEARANCE + (slot % 2)), d.f32(slot % APPEARANCE), wild);
         p.y = page.$.header + (row + randf.sample()) * page.$.row;
+      }
+      // Flowers stand in drifts
+      if (flower && perlin2d.sample(p * 0.85 + 53) + 0.3 * randf.sample() < 0.1) {
+        continue;
       }
       if (roomAt(p, tall)) {
         place = d.vec2f(p);
@@ -102,11 +129,12 @@ export function createGarden(root: TgpuRoot, stone: Stone, water: Water, growth:
       full = 0.62 + 0.5 * randf.sample();
     }
     let hue = randf.sample();
+    if (tree) {
+      hue = std.select(hue * 0.24, 0.26 + 0.73 * hue, i - GRASS - FLOWERS < WILD);
+    }
     if (flower) {
-      // The row of notifications blooms in badge red
-      const row = stone.rowAt(place.y);
-      const kind = std.floor(randf.sample() * 5);
-      hue = std.select(kind, d.f32(0), row === 1 || randf.sample() < 0.25);
+      // Each row blooms in the glaze of its icon, with some white in between
+      hue = std.select(stone.rowAt(place.y), d.f32(ROWS), randf.sample() < 0.2);
     }
     if (!found) {
       full = 0;
@@ -138,10 +166,15 @@ export function createGarden(root: TgpuRoot, stone: Stone, water: Water, growth:
     const own = std.fract(plant.seed);
     const wants = 0.22 + 0.4 * own;
     let pace = 0.55 + 0.6 * own;
+    // Appearance decides between a meadow and an orchard, from its own row down
+    let season = d.f32(1);
     if (i >= GRASS + FLOWERS) {
-      pace = 0.34 + 0.2 * own;
+      pace = 0.3 + 0.16 * own;
+      season = std.select(d.f32(1), orchard.$, i >= GRASS + FLOWERS + WILD);
+    } else if (i >= GRASS && plant.place.y > page.$.header + APPEARANCE * page.$.row) {
+      season = 1 - orchard.$;
     }
-    const goal = std.smoothstep(wants - 0.1, wants + 0.16, damp) * (1 - drowned);
+    const goal = std.smoothstep(wants - 0.1, wants + 0.16, damp) * (1 - drowned) * season;
     if (goal > plant.grown) {
       plant.grown = std.min(goal, plant.grown + pace * growth.pace.$.x * TICK);
     } else {
@@ -149,12 +182,14 @@ export function createGarden(root: TgpuRoot, stone: Stone, water: Water, growth:
     }
   });
 
-  const [sowing, growing] = [sow, grow].map((compute) => root.createComputePipeline({ compute }));
+  const noisy = root.pipe(stone.noise.inject());
+  const [sowing, growing] = [sow, grow].map((compute) => noisy.createComputePipeline({ compute }));
   const groups = Math.ceil(ALL / 64);
 
   return {
     /** Every plant: the grass, then the flowers, then the trees. */
     plants: tgpu.accessor(List, byStage(buffer)),
+    orchard,
     /** Sows the garden over a newly carved page. */
     sow(pass: TgpuComputePass) {
       sowing!.with(pass).dispatchWorkgroups(groups);

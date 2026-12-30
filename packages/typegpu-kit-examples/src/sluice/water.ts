@@ -3,7 +3,7 @@
 // hollows and spills at the lowest lip. Pucks stand in the bed as dams
 
 import { d, std, type TgpuComputePass, type TgpuMutable, type TgpuRoot } from 'typegpu';
-import { BASE, DROP, MOST, ROWS } from './layout.ts';
+import { MOST, ROWS, TOP } from './layout.ts';
 import { gridKernel, outlineOf, type Stone } from './stone.ts';
 
 /** Water steps in one tick of the scene's clock, an even number since depths change places. */
@@ -21,6 +21,8 @@ const YIELD = 0.85;
 /** Flow kept from step to step, and the depth at which the bed holds back half of it. */
 const GLIDE = 0.996;
 const CLING = 0.0008;
+/** Depth that uncut stone drinks in a second, so that what runs over a full channel stays near it. */
+const DRINK = 0.3;
 /** Depth a dry bed takes in a second, and the share it takes of what stands on it. */
 const SOAK = 0.0075;
 const SEEP = 0.05;
@@ -29,6 +31,8 @@ export const PUCKS = 5;
 const DAM = 0.34;
 
 const Controls = d.struct({
+  /** The paddles in the toggles' lips: middle, half width, and how far each is shut. */
+  paddles: d.arrayOf(d.vec4f, ROWS),
   /** Where each puck stands, and its radius. */
   pucks: d.arrayOf(d.vec4f, PUCKS),
   /** How thirsty each row is, from 1 while it is fed. */
@@ -43,6 +47,26 @@ const Controls = d.struct({
 /** Lowest bed, for the drop around the slab. */
 const VOID = -1;
 
+/** What a face carries from the cell on its low side, limited by the one it leaves. */
+const carried = (flowing: number, from: number, into: number) => {
+  'use gpu';
+  return std.max(flowing, 0) * from + std.min(flowing, 0) * into;
+};
+
+/** The flow through the face between two cells a step later, from their beds and depths. */
+const pushed = (flowing: number, from: d.v2f, into: d.v2f) => {
+  'use gpu';
+  const levels = d.vec2f(from.x + from.y, into.x + into.y);
+  // Water stands in the face as deep as it clears both beds
+  const held = std.max(levels.x, levels.y) - std.max(from.x, into.x);
+  if (held <= 0) {
+    return d.f32();
+  }
+  const calm = 1 - 0.03 * std.smoothstep(0.16, 0.34, held);
+  const next = flowing + (levels.x - levels.y) * PULL * std.min(held, CAP);
+  return (next * GLIDE * calm * held) / (held + CLING);
+};
+
 export function createWater(root: TgpuRoot, stone: Stone) {
   const { page, rock } = stone;
   const controls = root.createUniform(Controls);
@@ -51,6 +75,8 @@ export function createWater(root: TgpuRoot, stone: Stone) {
   const depth = root.createMutable(cells);
   /** Depth that crosses a cell's right and lower face in a step, below 0 the other way. */
   const flow = root.createMutable(d.arrayOf(d.vec2f, MOST.cells));
+  /** Share of what wants to leave each cell that it holds. */
+  const shares = root.createMutable(cells);
   /** Depths a step later, which every other step reads. */
   const later = root.createMutable(cells);
 
@@ -80,6 +106,11 @@ export function createWater(root: TgpuRoot, stone: Stone) {
       const away = std.distance(p, puck.xy) - puck.z;
       dam = std.max(dam, std.smoothstep(0.03, 0, away));
     }
+    for (let k = 0; k < ROWS; k++) {
+      const paddle = controls.$.paddles[k]!;
+      const away = std.abs(p - paddle.xy) - d.vec2f(paddle.z, 0.05);
+      dam = std.max(dam, std.step(std.max(away.x, away.y), 0) * paddle.w * 1.5);
+    }
     height += dam * DAM;
     if (outlineOf(p, page.$.size) > 0) {
       height = VOID;
@@ -87,21 +118,22 @@ export function createWater(root: TgpuRoot, stone: Stone) {
     bed.$[i] = height;
   });
 
-  /** The flow through the face between two cells a step later, from their beds and depths. */
-  const pushed = (flowing: number, from: d.v2f, into: d.v2f) => {
+  const flowAt = (at: d.v2i) => {
     'use gpu';
-    const levels = d.vec2f(from.x + from.y, into.x + into.y);
-    // Water stands in the face as deep as it clears both beds
-    const held = std.max(levels.x, levels.y) - std.max(from.x, into.x);
-    if (held <= 0) {
-      return d.f32();
+    if (!inside(at)) {
+      return d.vec2f();
     }
-    const calm = 1 - 0.03 * std.smoothstep(0.16, 0.34, held);
-    const next = flowing + (levels.x - levels.y) * PULL * std.min(held, CAP);
-    return (next * GLIDE * calm * held) / (held + CLING);
+    return d.vec2f(flow.$[indexOf(at)]);
+  };
+  const shareAt = (at: d.v2i) => {
+    'use gpu';
+    if (!inside(at)) {
+      return d.f32(1);
+    }
+    return shares.$[indexOf(at)];
   };
 
-  /** The two kernels of a step that reads depths from `now` and writes them to `next`. */
+  /** The three kernels of a step that reads depths from `now` and writes them to `next`. */
   const stepping = (now: TgpuMutable<typeof cells>, next: TgpuMutable<typeof cells>) => {
     const bedAt = (at: d.v2i) => {
       'use gpu';
@@ -126,32 +158,19 @@ export function createWater(root: TgpuRoot, stone: Stone) {
       );
     });
 
-    const flowAt = (at: d.v2i) => {
+    const limit = gridKernel(function limit({ gid }) {
       'use gpu';
+      const at = d.vec2i(gid.xy);
       if (!inside(at)) {
-        return d.vec2f();
+        return;
       }
-      return d.vec2f(flow.$[indexOf(at)]);
-    };
-
-    /** Share of what wants to leave a cell that it holds. */
-    const yieldOf = (at: d.v2i) => {
-      'use gpu';
-      if (!inside(at)) {
-        return d.f32(1);
-      }
-      const own = flow.$[indexOf(at)];
+      const i = indexOf(at);
+      const own = flow.$[i];
       const left = flowAt(at + d.vec2i(-1, 0)).x;
       const above = flowAt(at + d.vec2i(0, -1)).y;
       const out = std.max(own.x, 0) + std.max(own.y, 0) - std.min(left, 0) - std.min(above, 0);
-      return std.min(1, (YIELD * now.$[indexOf(at)]) / std.max(out, 1e-6));
-    };
-
-    /** What a face carries from the cell on its low side, limited by the one it leaves. */
-    const carried = (flowing: number, from: number, into: number) => {
-      'use gpu';
-      return std.max(flowing, 0) * from + std.min(flowing, 0) * into;
-    };
+      shares.$[i] = std.min(1, (YIELD * now.$[i]) / std.max(out, 1e-6));
+    });
 
     const move = gridKernel(function move({ gid }) {
       'use gpu';
@@ -165,21 +184,20 @@ export function createWater(root: TgpuRoot, stone: Stone) {
         return;
       }
       const p = (d.vec2f(gid.xy) + 0.5) / page.$.cells;
-      const mine = yieldOf(at);
+      const mine = shares.$[i];
       const left = at + d.vec2i(-1, 0);
       const above = at + d.vec2i(0, -1);
       const own = flow.$[i];
       let held = now.$[i];
-      held += carried(flowAt(left).x, yieldOf(left), mine);
-      held += carried(flowAt(above).y, yieldOf(above), mine);
-      held -= carried(own.x, mine, yieldOf(at + d.vec2i(1, 0)));
-      held -= carried(own.y, mine, yieldOf(at + d.vec2i(0, 1)));
+      held += carried(flowAt(left).x, shareAt(left), mine);
+      held += carried(flowAt(above).y, shareAt(above), mine);
+      held -= carried(own.x, mine, shareAt(at + d.vec2i(1, 0)));
+      held -= carried(own.y, mine, shareAt(at + d.vec2i(0, 1)));
 
       // The reservoir: springs in the title's stone hold its level, and flood the whole header
-      const top = d.f32(BASE + DROP * ROWS);
-      if (p.y < page.$.header - 0.16) {
-        const spring = std.max(std.step(bed.$[i], top - 0.09), controls.$.flood);
-        held += (std.max(0, top + controls.$.level - bed.$[i]) - held) * 0.05 * spring;
+      if (p.y < page.$.header - 0.1) {
+        const spring = std.max(std.step(bed.$[i], TOP - 0.09), controls.$.flood);
+        held += (std.max(0, TOP + controls.$.level - bed.$[i]) - held) * 0.05 * spring;
       }
       const pour = controls.$.pour;
       held += pour.w * STEP * std.smoothstep(pour.z, pour.z * 0.4, std.distance(p, pour.xy));
@@ -187,10 +205,11 @@ export function createWater(root: TgpuRoot, stone: Stone) {
       const row = std.clamp(std.floor((p.y - page.$.header) / page.$.row), -1, ROWS - 1);
       const thirst = controls.$.thirst[d.u32(row + 1)]!.x;
       held -= (SOAK + SEEP * held) * thirst * STEP;
+      held -= DRINK * rock.$[i].z * (1 - controls.$.flood) * STEP;
       next.$[i] = std.max(0, held);
     });
 
-    return [push, move].map((compute) => root.createComputePipeline({ compute }));
+    return [push, limit, move].map((compute) => root.createComputePipeline({ compute }));
   };
 
   const rinse = gridKernel(function rinse({ gid }) {
@@ -222,7 +241,7 @@ export function createWater(root: TgpuRoot, stone: Stone) {
       return groups;
     },
     /** Empties the page. */
-    rinse(pass: TgpuComputePass) {
+    clear(pass: TgpuComputePass) {
       rinsing!.with(pass).dispatchWorkgroups(...groups);
     },
     /** Runs one tick, in a compute pass you opened. */

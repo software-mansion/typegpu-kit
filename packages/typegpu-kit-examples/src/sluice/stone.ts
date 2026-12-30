@@ -6,7 +6,6 @@ import { randf, perlin2d } from '@typegpu/noise';
 import * as sdf from '@typegpu/sdf';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import {
-  BASE,
   Channel,
   CHANNELS,
   DROP,
@@ -14,6 +13,7 @@ import {
   Page,
   ROWS,
   TILT,
+  TOP,
   Trough,
   TROUGHS,
   type Plan,
@@ -92,27 +92,26 @@ export function createStone(root: TgpuRoot, font: Font) {
   writing.add(labels.drawing);
 
   const heights = root.createMutable(d.arrayOf(d.f32, MOST.cells * FINE * FINE));
-  /** Per cell, the height the water runs over, and the one that shows. */
-  const rock = root.createMutable(d.arrayOf(d.vec2f, MOST.cells));
+  /** Per cell, the height the water runs over, the one that shows, and whether it is uncut stone. */
+  const rock = root.createMutable(d.arrayOf(d.vec3f, MOST.cells));
 
-  const sheet = () => {
-    const texture = root
-      .createTexture({
-        size: [SHEET.width, SHEET.height],
-        format: 'rgba16float',
-        mipLevelCount: 4,
-      })
-      .$usage('storage', 'sampled', 'render');
-    return {
-      texture,
-      writing: texture.createView(d.textureStorage2d('rgba16float'), { mipLevelCount: 1 }),
-      reading: texture.createView(d.texture2d(d.f32)),
-    };
-  };
+  const FULL = [SHEET.width, SHEET.height] as const;
+  const formed = root
+    .createTexture({ size: FULL, format: 'rgba16float', mipLevelCount: 4 })
+    .$usage('storage', 'sampled', 'render');
+  const marked = root
+    .createTexture({ size: FULL, format: 'rgba8unorm', mipLevelCount: 4 })
+    .$usage('storage', 'sampled', 'render');
   /** Slopes in x and y, the share of sky seen, and the height. */
-  const form = sheet();
+  const form = {
+    writing: formed.createView(d.textureStorage2d('rgba16float'), { mipLevelCount: 1 }),
+    reading: formed.createView(d.texture2d(d.f32)),
+  };
   /** The icon tiles, their symbols, what is cut into the stone, and cracks. */
-  const marks = sheet();
+  const marks = {
+    writing: marked.createView(d.textureStorage2d('rgba8unorm'), { mipLevelCount: 1 }),
+    reading: marked.createView(d.texture2d(d.f32)),
+  };
   const smooth = root.createSampler({
     magFilter: 'linear',
     minFilter: 'linear',
@@ -128,7 +127,7 @@ export function createStone(root: TgpuRoot, font: Font) {
   const terrace = (p: d.v2f) => {
     'use gpu';
     const wander = perlin2d.sample(p * 0.9 + 3.7) * 0.05;
-    let height = d.f32(BASE + DROP * ROWS);
+    let height = d.f32(TOP);
     for (let k = 0; k < ROWS; k++) {
       const lip = page.$.header + d.f32(k) * page.$.row + wander;
       height -= (DROP - TILT) * std.smoothstep(lip - 0.045, lip + 0.045, p.y);
@@ -225,8 +224,7 @@ export function createStone(root: TgpuRoot, font: Font) {
     const tile = tileAt(p);
     const bare = 1 - std.saturate(std.abs(cut) / 0.05);
     const worn = perlin2d.sample(p * 2.1) * 0.012 + perlin2d.sample(p * 11 + 5) * 0.0035;
-    const height =
-      terrace(p) - cut + worn * bare * (1 - tile) + 0.05 * tile - 0.018 * symbolAt(p);
+    const height = terrace(p) - cut + worn * bare * (1 - tile) + 0.05 * tile - 0.018 * symbolAt(p);
     heights.$[gid.y * grid.x + gid.x] = height;
   });
 
@@ -294,7 +292,11 @@ export function createStone(root: TgpuRoot, font: Font) {
     }
     const p = (d.vec2f(gid.xy) + 0.5) / page.$.cells;
     const piped = std.min(shown, terrace(p) - channelAt(p, d.f32(1)));
-    rock.$[gid.y * page.$.grid.x + gid.x] = d.vec2f(piped, shown);
+    rock.$[gid.y * page.$.grid.x + gid.x] = d.vec3f(
+      piped,
+      shown,
+      std.step(terrace(p) - 0.03, piped),
+    );
   });
 
   const noise = perlin2d.staticCache({ root, size: d.vec2u(256, 256) });
@@ -307,11 +309,21 @@ export function createStone(root: TgpuRoot, font: Font) {
   /** Samples a baked sheet at a place on the page, from the mip level its `footprint` needs. */
   const sampleForm = (p: d.v2f, level: number) => {
     'use gpu';
-    return std.textureSampleLevel(form.reading.$, smooth.$, (p * texels()) / SHEET_SIZE, d.f32(level));
+    return std.textureSampleLevel(
+      form.reading.$,
+      smooth.$,
+      (p * texels()) / SHEET_SIZE,
+      d.f32(level),
+    );
   };
   const sampleMarks = (p: d.v2f, level: number) => {
     'use gpu';
-    return std.textureSampleLevel(marks.reading.$, smooth.$, (p * texels()) / SHEET_SIZE, d.f32(level));
+    return std.textureSampleLevel(
+      marks.reading.$,
+      smooth.$,
+      (p * texels()) / SHEET_SIZE,
+      d.f32(level),
+    );
   };
 
   return {
@@ -342,9 +354,9 @@ export function createStone(root: TgpuRoot, font: Font) {
       });
 
       const encoder = root.createCommandEncoder();
-      writing.record(encoder as never);
+      writing.record(encoder);
       const pass = encoder.beginComputePass();
-            kernels.forEach((kernel, i) => {
+      kernels.forEach((kernel, i) => {
         kernel
           .with(pass)
           .dispatchWorkgroups(
@@ -354,8 +366,8 @@ export function createStone(root: TgpuRoot, font: Font) {
       });
       pass.end();
       encoder.submit();
-      form.texture.generateMipmaps();
-      marks.texture.generateMipmaps();
+      formed.generateMipmaps();
+      marked.generateMipmaps();
     },
   };
 }

@@ -36,10 +36,10 @@ export function createGauges(root: TgpuRoot, stone: Stone, water: Water) {
   return {
     /** Depth over the lip of row `k`, or in the `POND`, a few frames late. */
     at: (k: number) => reading.latest?.[k] ?? 0,
-    record(pass: TgpuComputePass) {
+    step(pass: TgpuComputePass) {
       measuring.with(pass).dispatchWorkgroups(1);
     },
-    /** Copies the gauges, after the pass that recorded them. */
+    /** Copies the gauges, after the pass that measured them. */
     capture(frame: Frame) {
       reading.capture(frame);
     },

@@ -51,6 +51,7 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   'robot-arm': ['/kit/lighting/#shadows', 'Lighting', 'where the light does not reach'],
   skeletons: ['/kit/gltf/', 'glTF models', 'models from files'],
   'slime-mould': ['/tutorials/slime-mould/', 'Slime mould', 'growing something from nothing'],
+  sluice: ['/kit/meshes/', 'Meshes', 'shapes worked out from a number'],
   'solar-system': ['/kit/text/', 'Text', 'words on the GPU'],
   'sph-sculpt': ['/kit/readback/', 'Readback', 'answers back from the GPU'],
   spider: ['/kit/lighting/', 'Lighting', 'lamps, the sun and the sky'],

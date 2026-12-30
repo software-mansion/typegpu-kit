@@ -15,12 +15,12 @@ const SHUT = 0.08;
 /** Thirst of the stone in rows the water reaches, in rows it doesn't, and after a flood. */
 const THIRST = { fed: 0.35, cut: 9, after: 26 };
 /** Seconds the dam stays open, and the page takes to dry behind the flood. */
-const FLOOD = { open: 0.95, over: 1.7, dry: 4.2 };
+const FLOOD = { open: 0.95, over: 1.7, dry: 4 };
 /**
  * Level of the reservoir over the stone, in page units: behind a shut gate, which builds up a head,
  * while it runs, and in a flood. `settles` is how fast it comes down once the gate opens.
  */
-const LEVEL = { held: -0.035, runs: -0.076, flood: 0.17, settles: 0.3 };
+const LEVEL = { held: -0.035, runs: -0.05, flood: 0.17, settles: 0.3 };
 
 export function createControls() {
   const goals: Values = [...OPENING];
@@ -68,6 +68,14 @@ export function createControls() {
       const pull = clock.ease(dt, SLIDE);
       for (let k = 0; k < ROWS; k++) shown[k] = shown[k]! + (goals[k]! - shown[k]!) * pull;
     },
+    /** How far the page has turned from a meadow, 0, to an orchard, 1. */
+    get orchard() {
+      return 1 - shown[APPEARANCE];
+    },
+    /** Whether the last flood was this many seconds ago. */
+    washed: (seconds: number) => flooded < seconds,
+    /** How far the paddle of row `k` is shut, from 0 to 1. */
+    shut: (k: number) => 1 - shown[k]!,
     /** Middle of the puck in row `k` on the page. */
     puck(plan: Plan, k: number): V2 {
       const { from, to } = plan.tracks[k]!;
