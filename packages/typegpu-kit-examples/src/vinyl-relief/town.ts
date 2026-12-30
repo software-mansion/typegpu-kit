@@ -49,65 +49,86 @@ export function createTown(
   ) => {
     const vertices = solids.upload(root);
     const rows = root.createReadonly(d.arrayOf(Thing, things.length), [...things]);
-    return passes.drawing({
+    /** A vertex of a thing, moved out of its solid by `outline`, in world units. */
+    const placed = (vertexIndex: number, instanceIndex: number, outline: number) => {
+      'use gpu';
+      const vertex = SolidVertex(vertices.$[vertexIndex]!);
+      const thing = Thing(rows.$[instanceIndex]!);
+      const turn = std.fract(thing.turns);
+      const r = OUTER - PITCH * (thing.turns + 0.5 + thing.across);
+      const angle = stage.angleOf(turn);
+
+      // Eighths since the needle passed. It runs backwards as the record does
+      const since = now.$.played * EIGHTHS - thing.eighth;
+      const struck = std.select(d.f32(0), d.f32(1), thing.eighth >= 0 && std.abs(since - 0.2) < 0.45);
+      const swing = std.saturate((since + 0.25) / 0.9);
+      const hop = struck * 4 * swing * (1 - swing);
+      const squash = d.vec3f(1 - hop * 0.18, 1 + hop * 0.35, 1 - hop * 0.18);
+
+      const heading = angle + thing.heading;
+      const c = std.cos(heading);
+      const s = std.sin(heading);
+      const own = vertex.position * thing.size;
+      const solid = own + vertex.out * outline * now.$.country;
+      const grown = solid * squash * (0.35 + 0.65 * now.$.country);
+      const ground = land.read(turn, r).x * now.$.relief - thing.size * 0.12;
+      const world = d.vec3f(
+        std.cos(angle) * r + grown.x * c - grown.z * s,
+        ground + grown.y + hop * HOP * thing.size,
+        std.sin(angle) * r + grown.x * s + grown.z * c,
+      );
+      const n = vertex.normal;
+      return Vertex({
+        position: cameras.toClip(world),
+        own,
+        normal: d.vec3f(n.x * c - n.z * s, n.y, n.x * s + n.z * c),
+        ink: vertex.ink,
+        glow: hop,
+        distance: std.distance(world, cameras.current.$.position),
+      });
+        };
+    const body = passes.drawing({
       label,
       Vertex,
       interpolate: { normal: 'flat', ink: 'flat', glow: 'flat' },
       at: (vertexIndex, instanceIndex) => {
         'use gpu';
-        const vertex = SolidVertex(vertices.$[vertexIndex]!);
-        const thing = Thing(rows.$[instanceIndex]!);
-        const turn = std.fract(thing.turns);
-        const r = OUTER - PITCH * (thing.turns + 0.5 + thing.across);
-        const angle = stage.angleOf(turn);
-
-        // Eighths since the needle passed. It runs backwards as the record does
-        const since = now.$.played * EIGHTHS - thing.eighth;
-        const struck = std.select(d.f32(0), d.f32(1), thing.eighth >= 0 && since > -0.35 && since < 1.3);
-        const swing = std.saturate((since + 0.35) / 1.65);
-        const hop = struck * 4 * swing * (1 - swing);
-        const squash = d.vec3f(1 - hop * 0.18, 1 + hop * 0.35, 1 - hop * 0.18);
-
-        const heading = angle + thing.heading;
-        const c = std.cos(heading);
-        const s = std.sin(heading);
-        const own = vertex.position * thing.size;
-        const grown = own * squash * (0.35 + 0.65 * now.$.country);
-        const ground = land.read(turn, r).x * now.$.relief - thing.size * 0.12;
-        const world = d.vec3f(
-          std.cos(angle) * r + grown.x * c - grown.z * s,
-          ground + grown.y + hop * HOP * thing.size,
-          std.sin(angle) * r + grown.x * s + grown.z * c,
-        );
-        const n = vertex.normal;
-        return Vertex({
-          position: cameras.toClip(world),
-          own,
-          normal: d.vec3f(n.x * c - n.z * s, n.y, n.x * s + n.z * c),
-          ink: vertex.ink,
-          glow: hop,
-          distance: std.distance(world, cameras.current.$.position),
-        });
+        return placed(vertexIndex, instanceIndex, d.f32(0));
       },
       pixelOf: ({ own, normal, ink, glow, distance }) => {
         'use gpu';
         const sun = std.saturate(std.dot(normal, LIGHT));
-        const haze = std.smoothstep(0.5, 2, distance) * now.$.country;
-        const light = std.select(0.02 + sun * 0.75, 0.5 + sun * 0.9, ink > 0.5);
-        const tone = std.mix(light, 0.95, haze);
-        // Only the lights of a struck house change its ink
-        const alight = std.step(1.5, ink) * std.step(0.04, glow);
+        const haze = std.smoothstep(0.7, 2.2, distance) * now.$.country;
+        // Roofs are red, and all of a house while it hops
+        const red = std.max(std.step(1.5, ink), std.step(0.5, ink) * std.step(0.04, glow));
+        const light = std.mix(std.select(sun * 0.55, 0.72 + sun, ink > 0.5), 0.8 + sun, red);
         const covered = stage.dots(
           faceOf(own, normal),
           faceOf(std.dpdx(own), normal),
           faceOf(std.dpdy(own), normal),
-          std.max(tone, alight),
-          0.7,
+          std.mix(light, 0.95, haze * (1 - red)),
+          0.6,
         );
-        return d.vec4f(std.mix(INK, std.mix(PAPER, RED, alight), covered), 1);
+        return d.vec4f(std.mix(INK, std.mix(PAPER, RED, red), covered), 1);
       },
       draw: (pass) => pass.draw(solids.vertices.length, things.length),
     });
+    const Outline = d.struct({ position: d.vec4f });
+    const outline = passes.drawing({
+      label: `${label} outline`,
+      Vertex: Outline,
+      primitive: { cullMode: 'front' },
+      at: (vertexIndex, instanceIndex) => {
+        'use gpu';
+        return Outline({ position: placed(vertexIndex, instanceIndex, 0.0011).position });
+      },
+      pixelOf: () => {
+        'use gpu';
+        return d.vec4f(INK, 1);
+      },
+      draw: (pass) => pass.draw(solids.vertices.length, things.length),
+    });
+    return [outline, body];
   };
 
   const beside = (at: number, across: number, size: number) =>
@@ -146,12 +167,12 @@ export function createTown(
   ).filter(({ turns }) => turns < TURNS);
 
   return [
-    crowd('churches', church, kicks.map(({ at }) => beside(at, 0.17, 0.0125))),
-    crowd(
+    ...crowd('churches', church, kicks.map(({ at }) => beside(at, 0.19, 0.017))),
+    ...crowd(
       'huts',
       hut,
-      snares.flatMap(({ at }) => [beside(at, -0.16, 0.0105), beside(at, -0.29, 0.0085)]),
+      snares.flatMap(({ at }) => [beside(at, -0.18, 0.0145), beside(at, -0.33, 0.0115)]),
     ),
-    crowd('trees', tree, trees),
+    ...crowd('trees', tree, trees),
   ];
 }

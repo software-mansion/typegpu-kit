@@ -5,8 +5,8 @@ export const TURNS = 8;
 /** Eighth notes in a turn. */
 export const EIGHTHS = 32;
 export const COUNT = TURNS * EIGHTHS;
-/** Seconds a turn lasts at speed 1: sixteen beats at 96 a minute. */
-export const TURN_SECONDS = 10;
+/** Seconds a turn lasts at speed 1: sixteen beats at 80 a minute. */
+export const TURN_SECONDS = 12;
 
 /** The melody's scale, D major pentatonic from D4, in hertz. */
 const SCALE = [293.66, 329.63, 369.99, 440, 493.88, 587.33, 659.26, 739.99, 880, 987.77];
@@ -26,8 +26,8 @@ const CHORDS = [
   [110, 196, 277.18, 329.63],
 ] as const;
 
-/** A bar of drums in eighths: `k` a kick, `s` a snare. */
-const BEATS = ['k..ks...', 'k..ks..k'];
+/** Bars of drums in eighths: `k` a kick, `s` a snare. */
+const BEATS = ['k..ks...', 'k.kks..k', '.k.ks.k.', 'k..s.ks.', 'k.k.s..s', '..kks.k.', 'k...s.ks'];
 
 export interface Note {
   /** Eighths from the start of the side. */
@@ -51,7 +51,7 @@ export const notes: readonly Note[] = cells.flatMap((cell, at) => {
 });
 
 export const hits: readonly Hit[] = Array.from({ length: COUNT }, (_, at) => {
-  const drum = BEATS[(at >> 3) % 2]![at % 8];
+  const drum = BEATS[(at >> 3) % BEATS.length]![at % 8];
   return drum === 'k' || drum === 's' ? [{ at, drum: drum === 'k' ? 'kick' : 'snare' } as const] : [];
 }).flat();
 

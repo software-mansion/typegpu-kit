@@ -23,7 +23,12 @@ export const SolidVertex = d.struct({
 export function createSolids() {
   const vertices: d.Infer<typeof SolidVertex>[] = [];
 
-  const add = (faces: readonly (readonly V3[])[], ink: number, part: number) => {
+  const add = (
+    faces: readonly (readonly V3[])[],
+    ink: number,
+    part: number,
+    away?: (corner: V3) => ArrayLike<number>,
+  ) => {
     const corners = faces.flat();
     const middle: V3 = [0, 0, 0];
     for (const corner of corners) vec3n.addScaled(middle, corner, 1 / corners.length, middle);
@@ -38,7 +43,7 @@ export function createSolids() {
         }
         vec3n.normalize(normal, normal);
         for (const corner of [a, b, c]) {
-          const out = vec3n.normalize(vec3n.sub(corner, middle));
+          const out = vec3n.normalize(away?.(corner) ?? vec3n.sub(corner, middle));
           vertices.push({
             position: d.vec3f(...corner),
             ink,
@@ -112,6 +117,13 @@ export function createSolids() {
         ],
         ink,
         part,
+        // From the axis, and off its ends
+        (corner) => {
+          const along = vec3n.dot(vec3n.sub(corner, from), axis);
+          const end = along < 1e-6 ? -0.7 : along > vec3n.distance(from, to) - 1e-6 ? 0.7 : 0;
+          const radial = vec3n.sub(corner, vec3n.addScaled(from, axis, along));
+          return vec3n.addScaled(vec3n.normalize(radial), axis, end);
+        },
       );
     },
 
@@ -132,11 +144,15 @@ export function createSolids() {
   };
 }
 
-/** A solid's own coordinates for dots, along the two axes its face spans most. */
+/** A solid's own coordinates for dots, along the two axes its face spans most, at 45 degrees. */
 export const faceOf = (position: d.v3f, normal: d.v3f) => {
   'use gpu';
   const facing = d.vec3f(Math.abs(normal.x), Math.abs(normal.y), Math.abs(normal.z));
-  if (facing.y > facing.x && facing.y > facing.z) return position.xz;
-  if (facing.x > facing.z) return position.zy;
-  return position.xy;
+  let face = d.vec2f(position.xy);
+  if (facing.y > facing.x && facing.y > facing.z) {
+    face = d.vec2f(position.xz);
+  } else if (facing.x > facing.z) {
+    face = d.vec2f(position.zy);
+  }
+  return d.vec2f(face.x + face.y, face.y - face.x) * Math.SQRT1_2;
 };

@@ -3,16 +3,16 @@
 import { cameras, passes } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { createSolids, faceOf, INKS, SolidVertex } from './solids.ts';
-import { INK, LIGHT, NEEDLE, PAPER, RED, THICKNESS, type createStage } from './stage.ts';
+import { INK, LIGHT, PAPER, PIVOT, RED, THICKNESS, type createStage } from './stage.ts';
 
-/** The arm's pivot beside the record, in world units. */
-export const PIVOT = [1.3, 0.17, -0.98] as const;
 /** What moves each solid. */
 const PARTS = { head: 0, arm: 1, base: 2, rider: 3 } as const;
 /** Top of the headshell above the needle's tip, where the traveller stands. */
 const DECK = 0.047;
 /** The scarf: links, length and half-width in world units, and how high the neck is. */
 const SCARF = { links: 40, length: 0.15, width: 0.0036, neck: 0.0445 };
+/** The traveller's size, as a share of the one drawn in `build`. */
+const GROWN = 1.2;
 /** Where along the headshell the traveller stands. */
 const STAND = 0.004;
 
@@ -39,21 +39,20 @@ function build() {
   solids.box([0, 0.0135, -0.008], [0.0034, 0.0045, 0.022], ink, head);
   solids.box([0, 0.026, -0.017], [0.026, 0.02, 0.036], red, head);
   solids.box([0, 0.0262, 0.0014], [0.018, 0.011, 0.002], paper, head);
-  solids.box([0, 0.0385, -0.018], [0.03, 0.005, 0.042], ink, head);
-  solids.box([0, 0.0445, -0.022], [0.037, 0.005, 0.062], paper, head, [0.92, 0.97]);
-  solids.box([0.028, 0.0455, -0.01], [0.022, 0.0025, 0.006], paper, head);
-  solids.lathe([0.011, 0.047, 0], [0.011, 0.049, 0], [0.003, 0.003], ink, head, 8);
-  solids.lathe([-0.011, 0.047, 0], [-0.011, 0.049, 0], [0.003, 0.003], ink, head, 8);
+  solids.box([0, 0.0385, -0.018], [0.03, 0.005, 0.042], paper, head);
+  solids.box([0, 0.0445, -0.022], [0.037, 0.005, 0.062], ink, head, [0.92, 0.97]);
+  solids.box([0.028, 0.0455, -0.01], [0.022, 0.0025, 0.006], ink, head);
+  solids.lathe([0.0125, 0.047, 0.004], [0.0125, 0.049, 0.004], [0.003, 0.003], paper, head, 8);
+  solids.lathe([-0.0125, 0.047, 0.004], [-0.0125, 0.049, 0.004], [0.003, 0.003], paper, head, 8);
   solids.lathe([0, 0.0445, -0.05], [0, 0.0445, -0.068], [0.0085, 0.0085], ink, head, 12);
 
   // The arm: z runs from 0 at the head to 1 at the pivot and beyond, to the counterweight
-  solids.lathe([0, 0, 0], [0, 0, 1.12], [0.0062, 0.0075], paper, arm, 12);
-  solids.lathe([0, 0, 1.1], [0, 0, 1.2], [0.052, 0.052], ink, arm, 20);
-  solids.lathe([0, 0, 1.205], [0, 0, 1.225], [0.046, 0.046], paper, arm, 20);
+  solids.lathe([0, 0, 0], [0, 0, 1.1], [0.0085, 0.0095], ink, arm, 12);
+  solids.lathe([0, 0, 1.09], [0, 0, 1.17], [0.042, 0.042], red, arm, 20);
 
   const [x, y, z] = PIVOT;
-  solids.lathe([x, -THICKNESS, z], [x, 0.02, z], [0.19, 0.18], ink, base, 40);
-  solids.lathe([x, 0.02, z], [x, 0.035, z], [0.165, 0.16], paper, base, 40);
+  solids.lathe([x, -THICKNESS, z], [x, 0.02, z], [0.155, 0.15], ink, base, 40);
+  solids.lathe([x, 0.02, z], [x, 0.035, z], [0.135, 0.13], paper, base, 40);
   solids.lathe([x, 0.035, z], [x, y + 0.035, z], [0.062, 0.055], ink, base, 24);
   solids.lathe([x, y + 0.035, z], [x, y + 0.042, z], [0.03, 0.028], red, base, 16);
 
@@ -100,28 +99,39 @@ export function createRig(root: TgpuRoot, stage: ReturnType<typeof createStage>)
     return turned(d.vec3f(v.x * 0.94 + v.z * 0.34, v.y, v.z * 0.94 - v.x * 0.34));
   };
 
+  const armFrom = () => {
+    'use gpu';
+    return now.$.needle + turned(d.vec3f(0, 0.0445, -0.06));
+  };
+  const armOf = () => {
+    'use gpu';
+    return d.vec3f(PIVOT[0], PIVOT[1], PIVOT[2]) - armFrom();
+  };
+  /** Turns the arm's own x, y and z to the world's: z from the head to the pivot. */
+  const alongArm = (v: d.v3f) => {
+    'use gpu';
+    const forward = std.normalize(armOf());
+    const side = std.normalize(std.cross(forward, d.vec3f(0, 1, 0)));
+    return side * v.x + std.cross(forward, side) * v.y + forward * v.z;
+  };
+
   const placed = (position: d.v3f, part: number) => {
     'use gpu';
     const needle = now.$.needle;
     if (part < 0.5) return needle + turned(position);
     if (part < 1.5) {
-      const from = needle + turned(d.vec3f(0, 0.0445, -0.06));
-      const to = d.vec3f(PIVOT[0], PIVOT[1], PIVOT[2]);
-      const axis = to - from;
-      const forward = std.normalize(axis);
-      const side = std.normalize(std.cross(forward, d.vec3f(0, 1, 0)));
-      const up = std.cross(side, forward);
-      return from + axis * position.z + side * position.x + up * position.y;
+      const reach = armOf();
+      return armFrom() + reach * position.z + alongArm(d.vec3f(position.xy, 0));
     }
     if (part < 2.5) return d.vec3f(position);
-    return needle + turned(d.vec3f(0, DECK, STAND)) + posed(crouched(position));
+    return needle + turned(d.vec3f(0, DECK, STAND)) + posed(crouched(position) * GROWN);
   };
 
   const faced = (normal: d.v3f, part: number) => {
     'use gpu';
     if (part > 1.5 && part < 2.5) return d.vec3f(normal);
     if (part > 2.5) return posed(leaned(normal));
-    if (part > 0.5) return turned(d.vec3f(normal.x, normal.y, -normal.z));
+    if (part > 0.5) return alongArm(normal);
     return turned(normal);
   };
 
@@ -131,11 +141,12 @@ export function createRig(root: TgpuRoot, stage: ReturnType<typeof createStage>)
     normal: d.vec3f,
     facing: d.vec3f,
     ink: d.f32,
+    part: d.f32,
   });
   const body = passes.drawing({
     label: 'rig',
     Vertex,
-    interpolate: { normal: 'flat', ink: 'flat', facing: 'flat' },
+    interpolate: { normal: 'flat', ink: 'flat', facing: 'flat', part: 'flat' },
     at: (vertexIndex) => {
       'use gpu';
       const vertex = SolidVertex(vertices.$[vertexIndex]!);
@@ -145,15 +156,18 @@ export function createRig(root: TgpuRoot, stage: ReturnType<typeof createStage>)
         normal: vertex.normal,
         facing: faced(vertex.normal, vertex.part),
         ink: vertex.ink,
+        part: vertex.part,
       });
     },
-    pixelOf: ({ own, normal, facing, ink }) => {
+    pixelOf: ({ own, normal, facing, ink, part }) => {
       'use gpu';
       const sun = std.saturate(std.dot(facing, LIGHT) * 1.2);
       const top = std.saturate(facing.y);
       const red = std.step(1.5, ink);
       const light = std.select(sun * 0.3 + top * 0.05, 0.42 + sun * 0.6 + top * 0.2, ink > 0.5);
-      const tone = std.select(light, 0.5 + sun + top * 0.6, ink > 1.5);
+      // The traveller is too small for half tones, but for the coat
+      const small = std.step(2.5, part) * std.step(0.5, ink);
+      const tone = std.max(std.select(light, 0.62 + sun + top * 0.6, ink > 1.5), small);
       const covered = stage.dots(
         faceOf(own, normal),
         faceOf(std.dpdx(own), normal),
@@ -193,8 +207,8 @@ export function createRig(root: TgpuRoot, stage: ReturnType<typeof createStage>)
     const wind = rig.$.wind;
     const blown = std.clamp(wind, -1.4, 1.4);
     const calm = 1 - std.saturate(Math.abs(wind) * 1.6);
-    const wave = std.sin(t * 9 - now.$.time * 9) * t * 0.011 + std.sin(t * 17 - now.$.time * 14) * t * 0.004;
-    const away = now.$.needle + turned(d.vec3f(0, DECK, STAND)) + posed(crouched(d.vec3f(0, SCARF.neck, 0)));
+    const wave = std.sin(t * 8 - now.$.time * 9) * t * 0.012 + std.sin(t * 13 - now.$.time * 13) * t * 0.003;
+    const away = now.$.needle + turned(d.vec3f(0, DECK, STAND)) + posed(crouched(d.vec3f(0, SCARF.neck, 0)) * GROWN);
     // Behind the head is +z, with a little to the open side
     const back = d.vec3f(-0.5, 0.16 - calm * 0.85, 0.85 * std.sign(blown));
     const flow = back * (SCARF.length * t * (1 - 0.45 * calm));
@@ -219,6 +233,11 @@ export function createRig(root: TgpuRoot, stage: ReturnType<typeof createStage>)
       const world = middle + side * v * wide;
       return Ribbon({ position: cameras.toClip(world), across: d.vec2f(t, v) });
     },
+    // Two tails
+    cutout: ({ across }) => {
+      'use gpu';
+      return across.x > 0.86 + Math.abs(across.y) * 0.14;
+    },
     pixelOf: ({ across }) => {
       'use gpu';
       const width = std.fwidth(across.y);
@@ -239,5 +258,3 @@ export function createRig(root: TgpuRoot, stage: ReturnType<typeof createStage>)
     },
   };
 }
-/** Flat direction of travel at the needle, against the turning record. */
-export const TRAVEL = [Math.sin(NEEDLE), -Math.cos(NEEDLE)] as const;

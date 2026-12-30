@@ -20,6 +20,8 @@ const PEAKS = 13;
 const ROAD = 0.045;
 /** Steps towards the light, and how far the last one reaches. */
 const SHADE = { steps: 9, reach: 0.17 };
+/** Skylight on the slopes the sun leaves, from the side the camera is on. */
+const FILL = d.vec3f(0.36, 0.48, 0.8);
 const TURN = Math.PI * 2;
 
 export function createLand(root: TgpuRoot, stage: ReturnType<typeof createStage>) {
@@ -158,12 +160,14 @@ export function createLand(root: TgpuRoot, stage: ReturnType<typeof createStage>
         const over = height * now.$.relief - world.y - step * climb;
         lit = std.min(lit, 1 - std.saturate(over / (0.004 + step * 0.06)));
       }
+      lit = std.min(lit, stage.underArm(world));
       const eye = cameras.current.$.position - world;
       const distance = std.length(eye);
       const view = eye / distance;
       const sun = std.saturate(std.dot(normal, LIGHT));
       const hollow = std.saturate((land.x - land.w) * 2.2 + 0.62);
-      const country = 0.03 + sun ** 1.25 * lit * 1.25 + 0.16 * hollow * normal.y;
+      const fill = std.saturate(std.dot(normal, FILL));
+      const country = 0.03 + sun ** 1.25 * lit * 1.25 + hollow * (0.12 * normal.y + 0.2 * fill ** 2);
 
       // Vinyl shines across its grooves, in two wedges
       const half = std.normalize(view + LIGHT);
@@ -206,5 +210,5 @@ export function createLand(root: TgpuRoot, stage: ReturnType<typeof createStage>
     draw: (pass) => pass.draw(257 * 2),
   });
 
-  return { baking, read, relief, edge, height: HEIGHT };
+  return { baking, tune, read, relief, edge, height: HEIGHT };
 }

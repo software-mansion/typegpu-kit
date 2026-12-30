@@ -1,5 +1,6 @@
 // What the systems share: the inks, the record's measures, and the frame's uniform
 
+import type { text } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { dotsAt } from './dither.ts';
 
@@ -18,6 +19,8 @@ export const HEIGHT = 0.085;
 export const THICKNESS = 0.035;
 /** World angle of the needle about the spindle, clockwise from +x as seen from above. */
 export const NEEDLE = 0.2;
+/** The tonearm's pivot beside the record. */
+export const PIVOT = [0.96, 0.17, -0.86] as const;
 const TURN = Math.PI * 2;
 
 /** Radius of the road `turns` into the side. */
@@ -79,5 +82,28 @@ export function createStage(root: TgpuRoot) {
     return dotsAt(uv, dx, dy, tone, now.$.spacing * size);
   });
 
-  return { now, angleOf, welded, dots, write: now.write.bind(now) };
+  /** Light left in the shadow of the tonearm: a thin arm, wider at its head. */
+  const underArm = (point: d.v3f) => {
+    'use gpu';
+    const from = now.$.needle + d.vec3f(0, 0.044, 0);
+    const to = d.vec3f(PIVOT[0], PIVOT[1], PIVOT[2]);
+    const fall = LIGHT.xz / LIGHT.y;
+    const start = from.xz - fall * (from.y - point.y);
+    const end = to.xz - fall * (to.y - point.y);
+    const along = end - start;
+    const off = point.xz - start;
+    const t = std.clamp(std.dot(off, along) / std.dot(along, along), 0, 1);
+    const wide = std.mix(d.f32(0.021), d.f32(0.01), std.smoothstep(0.05, 0.07, t));
+    return std.smoothstep(wide - 0.003, wide + 0.004, std.length(off - along * t));
+  };
+
+  /** Text on the desk, a little bolder than its font, gone before the desk is the horizon. */
+  const printed = (fragment: d.Infer<typeof text.Fragment>) => {
+    'use gpu';
+    const bold = std.saturate(fragment.distance + std.min(fragment.reach * 0.32, 2.4));
+    const fill = bold * (1 - std.smoothstep(0.35, 0.6, now.$.country));
+    return d.vec4f(fragment.color.xyz * fill, fill);
+  };
+
+  return { now, printed, angleOf, underArm, welded, dots, write: now.write.bind(now) };
 }

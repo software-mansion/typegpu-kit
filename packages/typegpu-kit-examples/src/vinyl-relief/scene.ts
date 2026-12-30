@@ -9,6 +9,7 @@ import { createRig } from './rig.ts';
 import { createSheet } from './sheet.ts';
 import { createShots, layout, type Shot } from './shots.ts';
 import { createStage, LABEL, OUTER } from './stage.ts';
+import { createStrip } from './strip.ts';
 import { createSun } from './sun.ts';
 import { createTown } from './town.ts';
 
@@ -40,6 +41,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const rig = createRig(root, stage);
   const sun = createSun(root, stage, font);
   const sheet = createSheet(root, stage, font);
+  const strip = createStrip(root, stage, land, font);
 
   const scene = passes.create(root, {
     color: screen.color,
@@ -54,6 +56,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     land.edge,
     ...rig.drawings,
     ...sheet.drawings,
+    ...strip.drawings,
     sun.print,
   );
   await root.compile();
@@ -136,8 +139,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const { width, height, pixelRatio } = surface;
       if (width / height !== shape) {
         shape = width / height;
-        const { left, top, em } = layout(shape);
-        sheet.set(left, top, em);
+        const { title, strip: skyline } = layout(shape);
+        sheet.set(title.left, title.top, title.em);
+        strip.set(skyline.left, skyline.bottom, skyline.width, skyline.tall);
       }
       deck.update(frame.dt, values.speed);
       const { country } = shots;
@@ -159,6 +163,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         kick: deck.kick,
       });
       rig.write(tip, deck.pose);
+      strip.show(deck.played);
 
       if (!baked) land.baking.record(frame.encoder);
       baked = true;

@@ -51,7 +51,7 @@ export function createSun(root: TgpuRoot, stage: ReturnType<typeof createStage>,
       const low = 1 - std.saturate(world.y / (LABEL * TALL));
       const haze = std.smoothstep(0.35, 1.05, low) * 0.72 * now.$.country;
       let color = std.mix(RED, PAPER, stage.dots(uv, std.dpdx(uv), std.dpdy(uv), haze, 1.1));
-      const flat = 1 - now.$.country;
+      const flat = 1 - std.saturate(now.$.country * 3);
       color = std.mix(color, PAPER, ringed(r, LABEL * 0.93, 0.0022, width) * flat);
       color = std.mix(color, INK, std.saturate((0.016 - r) / width + 0.5) * flat);
       return d.vec4f(color, 1);

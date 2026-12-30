@@ -16,30 +16,42 @@ const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const smoother = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
 const clamp = (t: number) => Math.min(1, Math.max(0, t));
 
-/** Where the album cover sits on the desk for a picture of this shape. */
+/** The title's widest line and its height with the line under it, in em. */
+const TITLE = { width: 4.05, height: 2.95 };
+
+/** Where things lie on the desk in the album cover, for a picture of this shape. */
 export function layout(aspect: number) {
   if (aspect > SQUARE) {
     const height = 2.34;
     const width = height * aspect;
-    // The record bleeds off the right of the cover, the title fills what is left of it
+    // The title and the strip fill what the record leaves
     const right = 1.14;
     const room = width - right - 1;
-    const em = Math.min(room * 0.86, 1.72) / 4.05;
+    const left = right - width + room * 0.075;
+    const em = Math.min(room * 0.86, 1.9) / TITLE.width;
+    const wide = em * (TITLE.width - 0.1);
     return {
       height,
       x: right - width / 2,
       z: 0,
-      em,
-      left: right - width + room * 0.075,
-      top: -height / 2 + room * 0.085,
+      title: { left, top: -height / 2 + room * 0.085, em },
+      strip: { left, bottom: height / 2 - 0.05 - wide * 0.09, width: wide, tall: wide * 0.24 },
     };
   }
-  const width = Math.max(2.16, 4.05 * aspect);
+  const need = { width: 2.16, height: 4.5 };
+  const width = Math.max(need.width, need.height * aspect);
   const height = width / aspect;
-  const em = (width * 0.9) / 4.05;
-  const block = em * 2.95;
-  const top = -1.04 - block;
-  return { height, x: 0, z: (top + 1.05) / 2, em, left: -width * 0.45, top };
+  const em = Math.min(0.48, (height - 2.9) / TITLE.height);
+  const wide = 1.95;
+  const top = -1.06 - TITLE.height * em;
+  const bottom = 1.06 + wide * 0.26;
+  return {
+    height,
+    x: 0,
+    z: (top + bottom + wide * 0.09) / 2,
+    title: { left: -wide / 2, top, em },
+    strip: { left: -wide / 2, bottom, width: wide, tall: wide * 0.17 },
+  };
 }
 
 export type Shot = 'auto' | 'record' | 'country';
@@ -108,15 +120,15 @@ export function createShots(root: TgpuRoot, surface: Surface) {
       // Narrow pictures stand further out, where the needle comes before the sun
       const narrow = clamp((1.5 - aspect) / 0.9);
       const at = view.goal;
-      const lens = mix(0.5, mix(0.8, 1.05, narrow), q);
+      const lens = mix(0.5, mix(0.84, 1.18, narrow), q);
       const flat = cover.height / 2 / Math.tan(0.25);
       at.fov = lens;
-      at.distance = Math.exp(mix(Math.log(flat), Math.log(mix(0.46, 0.5, narrow)), q));
-      at.pitch = mix(Math.PI / 2, 0.2, q ** 0.8);
-      at.yaw = mix(0, mix(0.68, 0.78, narrow), q);
-      at.target[0] = mix(cover.x, reach * 0.98 - mix(0.17, 0.05, narrow), q ** 0.7);
-      at.target[1] = mix(0, 0.075, q);
-      at.target[2] = mix(cover.z, reach * 0.2 + 0.06, q ** 0.7);
+      at.distance = Math.exp(mix(Math.log(flat), Math.log(mix(0.47, 0.6, narrow)), q));
+      at.pitch = mix(Math.PI / 2, mix(0.3, 0.24, narrow), q ** 0.8);
+      at.yaw = mix(0, mix(0.74, 1, narrow), q);
+      at.target[0] = mix(cover.x, reach * 0.98 - mix(0.19, 0.17, narrow), q ** 0.7);
+      at.target[1] = mix(0, 0.06, q);
+      at.target[2] = mix(cover.z, reach * 0.2 + mix(0.06, 0.01, narrow), q ** 0.7);
       view.jump();
       return scratch;
     },

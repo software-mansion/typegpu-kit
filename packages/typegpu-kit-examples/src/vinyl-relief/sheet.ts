@@ -5,8 +5,8 @@ import { d, std, type TgpuRoot } from 'typegpu';
 import { INK, LABEL, LIGHT, PAPER, RED, THICKNESS, type createStage } from './stage.ts';
 
 const TITLE = ['HILLS', 'YOU CAN', 'HEAR'];
-/** Reach of the desk, far enough to meet the sky. */
-const DESK = 60;
+/** Reach of the record's shadow on the desk. Beyond it paper is the sky. */
+const DESK = 1.35;
 const LEADING = 0.86;
 
 export function createSheet(root: TgpuRoot, stage: ReturnType<typeof createStage>, font: Font) {
@@ -45,12 +45,18 @@ export function createSheet(root: TgpuRoot, stage: ReturnType<typeof createStage
     pixelOf: (corner) => {
       'use gpu';
       const eye = cameras.current.$;
+      const country = stage.now.$.country;
       const ray = cameras.rayOf(eye, corner.uv * d.vec2f(2, -2) + d.vec2f(-1, 1)).direction;
-      const around = d.vec2f(std.atan2(ray.x, -ray.z), std.asin(ray.y));
+      // Around the horizon and up, at 45 degrees as a printer's screen is
+      const turn = std.atan2(ray.x, -ray.z);
+      const up = std.asin(ray.y);
+      const around = d.vec2f(turn + up, up - turn) * Math.SQRT1_2;
       const sun = std.normalize(d.vec3f(0, LABEL * 0.35, 0) - eye.position);
       const away = std.acos(std.clamp(std.dot(ray, sun), -1, 1));
-      const glow = std.saturate(1 - away / 1.05) ** 2.2 * 0.62;
-      const night = std.smoothstep(0.16, 0.75, ray.y) * 0.34;
+      // From above the paper is bare
+      const high = std.smoothstep(-0.5, -0.1, ray.y) * country;
+      const glow = std.saturate(1 - away / 1.05) ** 2.2 * 0.62 * high;
+      const night = std.smoothstep(0.16, 0.75, ray.y) * 0.34 * high;
       const dx = std.dpdx(around);
       const dy = std.dpdy(around);
       const red = std.mix(PAPER, RED, stage.dots(around, dx, dy, glow, 1));
@@ -62,11 +68,7 @@ export function createSheet(root: TgpuRoot, stage: ReturnType<typeof createStage
     capacity: 4,
     length: 44,
     place: text.ground,
-    shade: (fragment) => {
-      'use gpu';
-      const fill = std.saturate(fragment.distance + std.min(fragment.reach * 0.32, 2.4));
-      return d.vec4f(fragment.color.xyz * fill, fill);
-    },
+    shade: stage.printed,
   });
 
   return {
@@ -90,7 +92,5 @@ export function createSheet(root: TgpuRoot, stage: ReturnType<typeof createStage
         },
       });
     },
-    /** Width of the title's longest line, in em. */
-    width: 4.05,
   };
 }
