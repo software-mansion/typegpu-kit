@@ -18,7 +18,7 @@ export const FIRST = { day: 16, week: 12 } as const;
 
 /** The front edge the week spills over, and the spout in it. */
 export const LIP = { from: 2.36, height: 0.29 } as const;
-export const SPOUT = { x: -0.42, half: 0.68, height: 0.16 } as const;
+export const SPOUT = { x: -0.42, half: 0.66, height: 0.1 } as const;
 
 const ink = (hex: string) => {
   const channel = (at: number) => Number.parseInt(hex.slice(at, at + 2), 16) / 255;
@@ -146,7 +146,7 @@ export const MEETINGS: readonly Meeting[] = [
     hours: 1.75,
     height: 0.46,
     draft: 0.18,
-    ink: 'tangerine',
+    ink: 'peacock',
     people: 1,
   },
   {
@@ -165,18 +165,18 @@ export const MEETINGS: readonly Meeting[] = [
     from: 10.75,
     hours: 1.25,
     height: 0.38,
-    draft: 0.14,
+    draft: 0.17,
     ink: 'flamingo',
     people: 1,
   },
   {
     title: 'Could be\nan email',
-    day: 3,
-    from: 9.75,
+    day: 4,
+    from: 11,
     hours: 2.25,
-    height: 0.44,
-    draft: 0.1,
-    ink: 'peacock',
+    height: 0.46,
+    draft: 0.095,
+    ink: 'tangerine',
     people: 2,
   },
   {
@@ -186,7 +186,7 @@ export const MEETINGS: readonly Meeting[] = [
     hours: 1,
     height: 0.36,
     draft: 0.13,
-    ink: 'tangerine',
+    ink: 'flamingo',
     people: 1,
   },
   {
@@ -201,21 +201,21 @@ export const MEETINGS: readonly Meeting[] = [
   },
   {
     title: 'All hands',
-    day: 4,
-    from: 11,
-    hours: 2,
+    day: 3,
+    from: 9.75,
+    hours: 2.25,
     height: 0.58,
-    draft: 0.22,
+    draft: 0.24,
     ink: 'blueberry',
     people: 2,
   },
   {
     title: 'Nap\n(tentative)',
     day: 5,
-    from: 12,
+    from: 14,
     hours: 1.5,
     height: 0.32,
-    draft: 0.11,
+    draft: 0.13,
     ink: 'flamingo',
     people: 1,
   },
@@ -255,10 +255,10 @@ export const timesOf = ({ from, hours }: Meeting) => `${clockOf(from)} - ${clock
 
 /** Slots left free, sunk a little into the page so that water finds them: left, top, right, bottom. */
 export const HOLLOWS = [
-  [5.04, 9, 5.96, 11.75],
-  [5.04, 13.75, 5.96, 16.9],
+  [5.04, 9, 5.96, 13.75],
+  [5.04, 15.75, 5.96, 16.9],
   [6.04, 9, 6.96, 15.25],
-  [4.04, 13.25, 4.96, 16.9],
+  [4.04, 13.5, 4.96, 16.9],
   [2.04, 15.75, 2.96, 16.9],
 ].map(([left = 0, top = 0, right = 0, bottom = 0]) => ({
   x: GRID.left + (left + right) / 2,

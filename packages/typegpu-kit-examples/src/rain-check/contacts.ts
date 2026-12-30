@@ -1,6 +1,6 @@
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { Body, HERE, swept, torque, turned, unturned, cornerOf, probeOf } from './bodies.ts';
-import { GIVES } from './floating.ts';
+import { GIVES, REACHES } from './floating.ts';
 import { lipAt } from './ground.ts';
 import type { Meetings } from './meetings.ts';
 import type { Water } from './water.ts';
@@ -143,7 +143,8 @@ export function createContacts(root: TgpuRoot, meetings: Meetings, water: Water)
         touch(d.ref(shove), offset, d.vec2f(0, 1), behind, moving, 1, inertia);
       }
       const over = corner.y - LIP.from;
-      const stuck = i === SYNC && held.$ !== SYNC && open < GIVES;
+      const stuck =
+        i === SYNC && held.$ !== SYNC && open < GIVES && std.abs(it.at.x - SPOUT.x) < REACHES;
       if (
         over > std.select(d.f32(0), d.f32(JAMS), stuck) &&
         (stuck || it.at.y < lipAt(corner.x, open) - CLIMB)

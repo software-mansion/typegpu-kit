@@ -1,7 +1,8 @@
 import { cameras, passes, pipelines, shading, type targets } from '@typegpu/kit';
 import { perlin2d } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
-import { DRY, type Water } from './water.ts';
+import { TICK } from './cells.ts';
+import { DRY, EDGE, type Water } from './water.ts';
 import { CELL, CELLS, PAGE } from './week.ts';
 
 /** The mesh of the surface: a vertex every other cell. */
@@ -17,7 +18,7 @@ const FOAM = d.vec3f(0.95, 0.98, 1);
 const REFLECTANCE = 0.025;
 
 /** The waterfall: how long it falls, its rows and how fast. */
-const FALLS = { seconds: 0.95, rows: 28, columns: CELLS.x / 2, gravity: 9 };
+const FALLS = { seconds: 0.95, rows: 28, columns: EDGE.columns, gravity: 9 };
 
 type Sampled = targets.Target<{ format: 'rgba16float'; sampled: true }>;
 type Far = targets.Target<{ format: 'depth32float'; sampled: true }>;
@@ -123,7 +124,8 @@ export function createLake(
       // The mesh hangs down the sides of what stands in the water: nothing is wet there
       const face = std.normalize(std.cross(std.dpdx(world), std.dpdy(world)));
       const cliff = std.smoothstep(0.42, 0.2, std.abs(face.y));
-      const shore = std.saturate((here.y - DRY * 1.6) / soft + 0.5) * (1 - cliff);
+      const film = std.smoothstep(DRY * 1.5, 0.011, here.y);
+      const shore = std.min(std.saturate((here.y - DRY * 1.6) / soft + 0.5), film) * (1 - cliff);
       if (shore <= 0) {
         std.discard();
       }
@@ -155,11 +157,11 @@ export function createLake(
       const column = d.f32((quad % FALLS.columns) + (corner & 1));
       const row = d.f32(std.intdiv(quad, FALLS.columns) + (corner >>> 1));
       const x = (column / FALLS.columns - 0.5) * (PAGE.width - 2 * CELL);
-      const edge = d.vec2f(x, PAGE.depth / 2 - CELL * 1.5);
-      const here = water.surfaceAt(edge);
-      const speed = water.traceAt(edge).w;
       const t = (row / FALLS.rows) * FALLS.seconds;
-      const out = std.clamp(speed * 0.55, 0.25, 1.7);
+      // What is down here now went over the edge a while ago
+      const here = water.edgeAt(d.u32(column), d.u32(t / TICK));
+      const speed = here.z;
+      const out = std.clamp(speed * 0.5, 0.3, 1.3);
       const world = d.vec3f(
         x,
         here.x - 0.5 * FALLS.gravity * t * t - t * 0.3,
@@ -179,18 +181,18 @@ export function createLake(
       const x = fall.x;
       const t = fall.y;
       const deep = fall.z;
-      const down = t * t * 4.5 + t;
-      // Strands that stretch as they fall, and tear the sheet
+      // Strands, set when they left the edge, stretch as they fall and tear the sheet
+      const left = time - t;
       const strand =
-        perlin2d.sample(d.vec2f(x * 13, down * 1.5 - time * 7)) * 0.6 +
-        perlin2d.sample(d.vec2f(x * 31, down * 2.6 - time * 9)) * 0.4;
-      const full = std.smoothstep(0.004, 0.05, deep);
-      const torn = std.saturate(full * 1.5 - t * 0.75 + strand * (0.35 + t * 1.6) + 0.1);
-      const cover = std.smoothstep(0.02, 0.3, torn) * std.step(DRY * 2, deep);
+        perlin2d.sample(d.vec2f(x * 11, left * 7)) * 0.6 +
+        perlin2d.sample(d.vec2f(x * 27, left * 19)) * 0.4;
+      const full = std.smoothstep(0.002, 0.075, deep);
+      const torn = std.saturate(full * 1.5 - t * 0.5 + strand * (0.55 + t * 1.4) - 0.04);
+      const cover = std.smoothstep(0, 0.8, torn) * std.smoothstep(DRY, 0.012, deep);
       if (cover <= 0.003) {
         std.discard();
       }
-      const lean = perlin2d.sample(d.vec2f(x * 17 + 3, down * 2 - time * 7)) * 0.5;
+      const lean = perlin2d.sample(d.vec2f(x * 17 + 3, left * 12)) * 0.5;
       const normal = std.normalize(d.vec3f(lean, 0.5 - t * 0.3, 0.9));
       const foam = std.saturate(0.34 + t * 0.7 + strand * 0.9);
       const color = shaded(world, normal, foam * 0.85, 0.1 * full);

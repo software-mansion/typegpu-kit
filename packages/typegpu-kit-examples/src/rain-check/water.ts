@@ -25,12 +25,14 @@ const TOP_SPEED = 4;
 /** Below this a cell counts as dry. */
 export const DRY = 0.0015;
 const FINGER = 0.2;
+/** What the waterfall remembers of the front edge: its columns, and how many ticks. */
+export const EDGE = { columns: CELLS.x / 2, ages: 64 } as const;
 
 type Flow = TgpuMutable<d.WgslArray<d.Vec4f>>;
 
 /**
  * What stands on a cell: how far it raises the bed, how hard it presses on the water, and the
- * height above which it hides the water.
+ * height above which it hides the water, or below 0 the depth under which it does.
  */
 export type Standing = (at: d.v2f) => d.v3f;
 
@@ -63,8 +65,20 @@ export function createWater(
   /** Outflow of each cell towards -x, +x, -z and +z, per unit of its edge. */
   const flows = [0, 1].map(() => root.createMutable(d.arrayOf(d.vec4f, COUNT)));
   const flow = flows[0]!;
-  /** Bed height, the head pressed onto it and the height it is hidden above, refreshed once a tick. */
-  const bed = root.createMutable(d.arrayOf(d.vec3f, COUNT));
+  /**
+   * Bed height, the head pressed onto it, the height it is hidden above and the rain on it, in
+   * height a second, refreshed once a tick.
+   */
+  const bed = root.createMutable(d.arrayOf(d.vec4f, COUNT));
+
+  /** Height, depth and speed of what went over the front edge, a row for each of the last ticks. */
+  const edges = root.createBuffer(d.arrayOf(d.vec4f, EDGE.columns * EDGE.ages)).$usage('storage');
+  const edge = edges.as('mutable');
+  const edgeSeen = edges.as('readonly');
+  /** The row of the last tick. */
+  const turns = root.createBuffer(d.u32).$usage('storage');
+  const turn = turns.as('mutable');
+  const turnSeen = turns.as('readonly');
 
   const size = [CELLS.x, CELLS.z] as [number, number];
   const texture = () =>
@@ -89,6 +103,19 @@ export function createWater(
   });
   const groups = [Math.ceil(CELLS.x / WG), Math.ceil(CELLS.z / WG)] as const;
 
+  /** Rain on a cell, in height a second. */
+  const rainOn = (cell: d.v2i, at: d.v2f) => {
+    'use gpu';
+    const wind = weather.$;
+    const spread = std.length(at - wind.at) / std.max(wind.radius, 0.01);
+    const under = std.smoothstep(1.15, 0.55, spread);
+    if (wind.rain * under <= 0) {
+      return d.f32(0);
+    }
+    const area = Math.PI * 0.72 * wind.radius * wind.radius;
+    return (wind.rain / area) * under * dropAt(cell, wind.seconds);
+  };
+
   const lay = each(({ gid }) => {
     'use gpu';
     const cell = d.vec2i(gid.xy);
@@ -97,7 +124,11 @@ export function createWater(
     }
     const at = placeOf(cell);
     const stands = standing(at);
-    bed.$[indexOf(cell)] = d.vec3f(groundAt(at, weather.$.open) + stands.x, stands.yz);
+    bed.$[indexOf(cell)] = d.vec4f(
+      groundAt(at, weather.$.open) + stands.x,
+      stands.yz,
+      rainOn(cell, at),
+    );
   });
 
   /** The flow from a cell towards one neighbour after a step. */
@@ -159,7 +190,14 @@ export function createWater(
       const reach = std.length(placeOf(cell) - wind.finger) / FINGER;
       if (reach < 1 && held() < 0) {
         const shove = wind.push * ((1 - reach) * here.z * DT * 8);
-        out += std.max(d.vec4f(-shove.x, shove.x, -shove.y, shove.y), d.vec4f());
+        // The rim on three sides stays shut
+        const shut = d.vec4f(
+          std.step(1, d.f32(cell.x)),
+          std.step(d.f32(cell.x), CELLS.x - 2),
+          std.step(1, d.f32(cell.y)),
+          1,
+        );
+        out += std.max(d.vec4f(-shove.x, shove.x, -shove.y, shove.y), d.vec4f()) * shut;
       }
 
       const leaving = (out.x + out.y + out.z + out.w) * DT * CELL;
@@ -192,13 +230,7 @@ export function createWater(
 
       const wind = weather.$;
       const at = placeOf(cell);
-      const spread = std.length(at - wind.at) / std.max(wind.radius, 0.01);
-      const under = std.smoothstep(1.15, 0.55, spread);
-      const area = Math.PI * 0.72 * wind.radius * wind.radius;
-      let falls = d.f32(0);
-      if (wind.rain * under > 0) {
-        falls = (wind.rain / area) * under * dropAt(cell, wind.seconds);
-      }
+      let falls = bed.$[i].w;
       const reach = std.length(at - wind.finger) / FINGER;
       if (held() < 0) {
         falls += (wind.pour / (Math.PI * FINGER * FINGER * 0.5)) * std.saturate(1 - reach * reach);
@@ -260,7 +292,8 @@ export function createWater(
     const back = levelOr(cell - d.vec2i(0, 1), here.x);
     const front = levelOr(cell + d.vec2i(0, 1), here.x);
     const slope = d.vec2f(right - left, front - back) / (2 * CELL);
-    const shown = here.y * std.step(here.x, bed.$[indexOf(cell)].z);
+    const above = bed.$[indexOf(cell)].z;
+    const shown = here.y * std.select(std.step(here.x, above), std.step(-above, here.y), above < 0);
     std.textureStore(surfaceOut.$, cell, d.vec4f(here.x, shown, slope));
 
     const velocity = velocityOf(cell);
@@ -276,7 +309,7 @@ export function createWater(
       std.smoothstep(0.3, 1, std.length(slope)) * std.smoothstep(0.6, 1.8, speed) +
       std.smoothstep(1.7, 3.4, speed) * 0.5;
     const ragged = 0.55 + 0.9 * std.abs(perlin2d.sample(at * 9 + weather.$.seconds * 0.7));
-    const foam = std.saturate(carried.x * 0.975 - 0.0015 + breaking * 0.14 * ragged);
+    const foam = std.saturate(carried.x * 0.965 - 0.0015 + breaking * 0.11 * ragged);
 
     const damp = std.select(rested.y - TICK * 0.055, 1, here.y > 0.004);
     // Light gathers under crests and thins under troughs
@@ -285,7 +318,9 @@ export function createWater(
       0.4,
       3.2,
     );
-    const light = std.mix(rested.z, focus, 0.4);
+    // Nothing gathers light in the shade of what floats
+    const shaded = std.select(focus, d.f32(0.75), bed.$[indexOf(cell)].y > 0.01);
+    const light = std.mix(rested.z, shaded, 0.4);
     std.textureStore(
       traceOut.$,
       cell,
@@ -301,7 +336,32 @@ export function createWater(
     }
   });
 
+  /** Turns to the next row of what went over the front edge. */
+  const turnOver = tgpu.computeFn({ workgroupSize: [1] })(() => {
+    'use gpu';
+    turn.$ = (turn.$ + 1) % EDGE.ages;
+  });
+  const spill = tgpu.computeFn({
+    workgroupSize: [16],
+    in: { gid: d.builtin.globalInvocationId },
+  })(({ gid }) => {
+    'use gpu';
+    if (gid.x >= EDGE.columns) {
+      return;
+    }
+    let sum = d.vec3f();
+    for (let k = -2; k <= 2; k++) {
+      const x = std.clamp(d.i32(gid.x) * 2 + k, 0, CELLS.x - 1);
+      const cell = d.vec2i(x, CELLS.z - 2);
+      const here = headAt(cell);
+      sum += d.vec3f(here, std.length(velocityOf(cell)));
+    }
+    edge.$[turn.$ * EDGE.columns + gid.x] = d.vec4f(sum / 5, 0);
+  });
+
   const kernels = {
+    turnOver: root.createComputePipeline({ compute: turnOver }),
+    spill: root.createComputePipeline({ compute: spill }),
     lay: root.createComputePipeline({ compute: lay }),
     skin: root.createComputePipeline({ compute: skin }),
     keep: root.createComputePipeline({ compute: keep }),
@@ -330,6 +390,8 @@ export function createWater(
     shape(pass: TgpuComputePass) {
       run(pass, kernels.skin);
       run(pass, kernels.keep);
+      kernels.turnOver.with(pass).dispatchWorkgroups(1);
+      kernels.spill.with(pass).dispatchWorkgroups(Math.ceil(EDGE.columns / 16));
     },
     /** Reads the water at a point of the page, from a kernel. */
     read: (at: d.v2f) => {
@@ -349,6 +411,12 @@ export function createWater(
     surfaceAt: (at: d.v2f) => {
       'use gpu';
       return std.textureSampleLevel(surfaceView.$, smooth.$, uvOf(at), 0);
+    },
+    /** Height, depth and speed at a column of the front edge, some ticks ago, from a vertex stage. */
+    edgeAt: (column: number, ago: number) => {
+      'use gpu';
+      const row = (turnSeen.$ + EDGE.ages - std.min(ago, EDGE.ages - 1)) % EDGE.ages;
+      return edgeSeen.$[row * EDGE.columns + std.min(column, EDGE.columns - 1)].xyz;
     },
     /** Foam, wetness, caustic light and speed at a point of the page. */
     traceAt: (at: d.v2f) => {

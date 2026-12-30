@@ -61,7 +61,8 @@ const SHOT = {
   pitch: 0.92,
   steep: 1.12,
   push: 0.15,
-  first: [0.1, 0.1, -0.9],
+  tallPush: 0.38,
+  first: [0.6, 0.1, -0.9],
   target: [0, 0.1, -0.2],
   wide: 9.3,
   tall: 7.5,
@@ -121,9 +122,10 @@ export async function createScene(
     const aspect = surface.width / surface.height;
     const half = Math.tan(SHOT.fov / 2);
     const fits = Math.max(SHOT.wide / 2 / (half * aspect), SHOT.tall / 2 / half);
-    const distance = fits * (1 - close * SHOT.push);
+    const tall = std.saturate((1.1 - aspect) * 2);
+    const distance = fits * (1 - close * std.mix(SHOT.push, SHOT.tallPush, tall));
     // A tall picture has room to look further down into the week
-    const pitch = SHOT.pitch + (SHOT.steep - SHOT.pitch) * std.saturate((1.1 - aspect) * 2);
+    const pitch = SHOT.pitch + (SHOT.steep - SHOT.pitch) * tall;
     view.goal.distance *= distance / shot.distance;
     view.goal.pitch += pitch - shot.pitch;
     shot.distance = distance;
@@ -231,6 +233,9 @@ export async function createScene(
 
   const ray = { origin: [0, 0, 0], direction: [0, -1, 0] };
   const spot = [0, 0, 0];
+  /** The ray of a press or of a stroke's first point, kept until a tick has heard it. */
+  const aim = { origin: d.vec3f(), direction: d.vec3f(0, -1, 0) };
+  let beat = 0;
   const hand = {
     /** What the stroke holds: the cloud, or the week. */
     holds: undefined as 'cloud' | 'week' | undefined,
@@ -247,12 +252,18 @@ export async function createScene(
     return cameras.hitHeight(ray, height, spot) ? ([spot[0]!, spot[2]!] as const) : undefined;
   };
 
+  const order = (grab: number) => {
+    hand.grab = grab;
+    aim.origin = d.vec3f(ray.origin[0]!, ray.origin[1]!, ray.origin[2]!);
+    aim.direction = d.vec3f(ray.direction[0]!, ray.direction[1]!, ray.direction[2]!);
+  };
+
   const pointing: Pointing = {
     press(x, y) {
       sounds.open();
       if (!reach(x, y, 0.35)) return;
       story.touch();
-      hand.grab = 2;
+      order(2);
     },
     drag(x, y, start) {
       sounds.open();
@@ -261,7 +272,10 @@ export async function createScene(
         const near = reach(x, y, CLOUD_HEIGHT);
         const far = near ? Math.hypot(near[0] - cloud[0], (near[1] - cloud[1]) * 0.8) : 9;
         hand.holds = far < 0.95 ? 'cloud' : 'week';
-        if (hand.holds === 'week') hand.grab = 1;
+        if (hand.holds === 'week') {
+          reach(x, y, 0.35);
+          order(1);
+        }
       }
       if (hand.holds === 'cloud') {
         const at = reach(x, y, CLOUD_HEIGHT);
@@ -345,9 +359,10 @@ export async function createScene(
         lean: -now.drift * 0.05,
       });
       meetings.orders.write({
-        origin: d.vec3f(ray.origin[0]!, ray.origin[1]!, ray.origin[2]!),
+        origin: aim.origin,
         holding: hand.holds === 'week' ? 1 : 0,
-        direction: d.vec3f(ray.direction[0]!, ray.direction[1]!, ray.direction[2]!),
+        direction: aim.direction,
+        beat,
         weight: values.importance,
         reach: d.vec2f(...hand.at),
         grab: hand.grab,
@@ -356,8 +371,9 @@ export async function createScene(
 
       const compute = frame.encoder.beginComputePass();
       for (let i = 0; i < steps; i++) {
+        float.listen(compute);
         water.step(compute);
-        float(compute);
+        float.step(compute);
         part(compute);
         crew.step(compute);
         water.shape(compute);
@@ -365,6 +381,7 @@ export async function createScene(
       compute.end();
       if (steps > 0) {
         hand.grab = 0;
+        beat++;
       }
       if (now.cue === 2) sounds.quack();
       sounds.follow({

@@ -24,7 +24,7 @@ const SUBMERGED = { swimmer: 0.2, lounger: 0.1 };
 const SKINS = [0xf2c6a0, 0x8d5a3b, 0xd89b6c, 0x5c3a28, 0xf7d7bd, 0xb97c50];
 const HAIRS = [0x2a1a14, 0x111111, 0x6b3a1e, 0xd9a441, 0x8a8a90, 0xa33a1c];
 const SHIRTS = [0xf7f7f2, 0x27324f, 0xffd447, 0x35b59a, 0xff7a59, 0xbfd6ff, 0x7a5cff];
-const BROLLIES = [INKS.tomato, INKS.banana, d.vec3f(0.9), INKS.peacock, INKS.flamingo];
+const BROLLIES = [INKS.tomato, INKS.banana, INKS.basil, INKS.peacock, INKS.flamingo];
 
 const linear = (hex: number) =>
   d.vec3f(
@@ -64,6 +64,14 @@ const Person = d.struct({
   mode: d.u32,
 });
 const Seat = d.struct({ place: d.vec3f, meeting: d.u32 });
+
+/** A pose leaned forwards by an angle, about its own feet. */
+const tipped = (pose: d.v4f, angle: number) => {
+  'use gpu';
+  const s = std.sin(angle / 2);
+  const c = std.cos(angle / 2);
+  return d.vec4f(pose.xyz * c + d.vec3f(pose.w, pose.z, -pose.y) * s, pose.w * c - pose.x * s);
+};
 
 /** The people in the meetings, who stand, open umbrellas, jump and swim. */
 export function createCrew(
@@ -123,12 +131,14 @@ export function createCrew(
       const pose = poseOf(body.yaw, body.lean);
       const lift = d.vec3f(seat.place.x, plan.height * (1 + body.squash) + 0.012, seat.place.z);
       const at = body.at + instances.rotate(pose, lift);
+      // A knock throws them forward, or back, and they straighten up again
+      const jolt = std.clamp((it.velocity.z - body.velocity.z) * 0.45, -0.5, 0.5);
+      it.lie = std.clamp(it.lie * 0.94 + jolt, -0.7, 0.9);
       it.velocity = d.vec3f(body.velocity);
       it.at = d.vec3f(at);
-      it.pose = d.vec4f(pose);
+      it.pose = tipped(pose, it.lie);
       it.yaw = body.yaw + (mine.x - 0.5) * 0.9;
       it.scale = std.select(body.scale, d.f32(0), body.life > 1);
-      it.lie = 0;
       const rocked = std.saturate(std.length(body.velocity) * 0.9 - 0.1);
       // A wave goes through those who sit side by side
       const wave = std.smoothstep(
@@ -192,6 +202,14 @@ export function createCrew(
       it.velocity.x += (goes.x - it.velocity.x) * 3 * TICK;
       it.velocity.z += (goes.y - it.velocity.z) * 3 * TICK;
       it.at += it.velocity * TICK;
+      // and keep out of each other's way
+      for (let j = d.u32(0); j < CREW; j++) {
+        const apart = it.at.xz - crew.$[j].at.xz;
+        const near = std.length(apart);
+        if (j !== i && crew.$[j].mode === SWIMMING && near < 0.42) {
+          it.at += (d.vec3f(apart.x, 0, apart.y) * ((0.42 - near) * 0.06)) / std.max(near, 0.05);
+        }
+      }
       // Nobody is washed over the lip or through a meeting
       for (let j = 0; j < COUNT; j++) {
         const other = meetings.bodyOf(j);
@@ -226,12 +244,7 @@ export function createCrew(
       const lies = std.select(d.f32(0.7), d.f32(-0.85), lounger) * deep;
       it.lie += (lies - it.lie) * 4 * TICK;
       const upright = poseOf(it.yaw, d.vec2f());
-      const s = std.sin(it.lie / 2);
-      const tip = d.vec4f(s, 0, 0, std.cos(it.lie / 2));
-      it.pose = d.vec4f(
-        upright.xyz * tip.w + tip.xyz * upright.w + std.cross(upright.xyz, tip.xyz),
-        upright.w * tip.w - std.dot(upright.xyz, tip.xyz),
-      );
+      it.pose = tipped(upright, it.lie);
       arms = std.select(d.f32(1), d.f32(0.55), lounger);
     }
     it.arms += (arms - it.arms) * 8 * TICK;
@@ -253,7 +266,7 @@ export function createCrew(
     host: { who: d.u32, skin: d.vec3f, hair: d.vec3f },
     place: (it) => {
       'use gpu';
-      return placed(it.who, 1.12);
+      return placed(it.who, d.f32(1));
     },
     deform: (vertex, it) => {
       'use gpu';
@@ -303,7 +316,7 @@ export function createCrew(
     place: (it) => {
       'use gpu';
       const open = seen.$[it.who].brolly;
-      const stand = placed(it.who, std.smoothstep(0.02, 0.9, open) * 0.98);
+      const stand = placed(it.who, std.smoothstep(0.02, 0.9, open));
       stand.position += instances.rotate(stand.rotation, d.vec3f(0.095, 0.02, 0.03));
       return stand;
     },
@@ -313,6 +326,13 @@ export function createCrew(
       made.roughness = 0.4;
       if (pixel.point.uv.x > 0.5) {
         made.color = d.vec3f(0.08, 0.07, 0.07);
+      } else {
+        // Every other panel is white
+        made.color = std.mix(
+          base.color,
+          d.vec3f(0.92),
+          std.step(0.5, std.fract(pixel.point.uv.y / 2)),
+        );
       }
       return made;
     },

@@ -5,13 +5,13 @@ import type { Mood } from './print.ts';
 
 /** Where the cloud waits, and where it goes to rain: beside Thursday's meeting, not before it. */
 const CORNER = [3.95, -1.2] as const;
-const THURSDAY = [0.95, -0.75] as const;
+const THURSDAY = [0.6, -0.85] as const;
 /** Its way along the back once the week floats, to wash it over the front: seconds and places. */
 const SWEEP = [
-  [3.6, -2.4, -1.9],
-  [5.6, -0.4, -2],
-  [7, 2.6, -1.8],
-  [8.6, 0.4, -1.4],
+  [3.4, -2.4, -1.9],
+  [4.9, -0.4, -2],
+  [6.1, 2.6, -1.8],
+  [7.4, 0.4, -1.4],
 ] as const;
 
 /** Seconds into the visit at which things happen when nobody touches it. */
@@ -20,17 +20,17 @@ const VISIT = {
   leaves: 0.3,
   rains: 0.75,
   /** The flood is up, and the shower goes on lighter. */
-  eases: 8.8,
+  eases: 7.6,
   /** The rain stops. */
-  clears: 10.5,
+  clears: 8.6,
   /** The stand-up goes under, and comes back a duck. */
-  dives: 11.6,
-  quacks: 12.9,
+  dives: 9.6,
+  quacks: 10.7,
   /** The lip sinks and the lake runs out, then the page dries. */
-  drains: 16.6,
-  dries: 18.4,
-  books: 19,
-  ends: 22,
+  drains: 13.8,
+  dries: 15.5,
+  books: 16,
+  ends: 18.8,
 } as const;
 
 /** When the camera leans in on the first meetings to lift. */
@@ -150,9 +150,11 @@ export function createStory() {
       const shining = !away;
       now.sun += ((shining ? 1 : 0) - now.sun) * clock.ease(dt, shining ? 1.6 : 4);
 
+      const resting = !raining && now.at < VISIT.drains && now.at >= VISIT.clears;
       const draining = now.at >= VISIT.drains && now.at < VISIT.ends - 0.2;
-      now.open += ((draining ? 1 : 0) - now.open) * clock.ease(dt, draining ? 7 : 6);
-      const resting = !raining && !draining && now.at >= VISIT.clears;
+      // Risen a little, the lip holds the lake once the storm is over
+      now.open +=
+        ((draining ? 1 : resting ? -0.35 : 0) - now.open) * clock.ease(dt, draining ? 7 : 6);
       now.still += ((resting ? 1 : 0) - now.still) * clock.ease(dt, resting ? 1.2 : 8);
       now.drying = draining && now.at > VISIT.dries ? 0.09 : 0.0012;
 

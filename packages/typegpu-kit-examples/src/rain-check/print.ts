@@ -68,33 +68,38 @@ export function createPrint(root: TgpuRoot, font: Font) {
   sheet.add(labels.drawing);
   const sheetMips = mipmaps.create(root, sheets.ink, { combine: mipmaps.mean });
 
+  const measure = text.typesetter(32);
   MEETINGS.forEach((meeting, i) => {
     const { x, z, halfX, halfZ } = slotOf(meeting);
     const big = (meeting.days ?? 1) > 1 ? 1.75 : 1;
     const left = x - halfX + TITLE.margin * big;
     const top = z - halfZ + TITLE.margin * big;
     const lines = meeting.title.split('\n').length;
+    const style = { leading: TITLE.leading, tracking: -0.01 };
+    measure.set(font, meeting.title, { em: TITLE.em * big, ...style });
+    // Set smaller where its block is narrower than its title
+    const room = (halfX - TITLE.margin * big) * 2;
+    const em = TITLE.em * big * Math.min(1, room / measure.width);
     labels.write(i * 2, meeting.title, {
-      em: TITLE.em * DENSITY * big,
+      em: em * DENSITY,
       align: 'left',
       baseline: 'cap',
-      leading: TITLE.leading,
-      tracking: -0.01,
+      ...style,
     });
     labels.write(i * 2 + 1, timesOf(meeting), {
       em: TITLE.small * DENSITY * big,
       align: 'left',
       baseline: 'cap',
     });
-    const below = top + (TITLE.em * TITLE.leading * lines + 0.015) * big;
+    const below = top + em * TITLE.leading * lines + 0.015 * big;
     labels.labels.patch({
       [i * 2]: { position: px(left, top), color: [0, 1, 0, 1] },
       [i * 2 + 1]: { position: px(left, below), color: [0, 0.82, 0, 1] },
     });
   });
-  for (let hour = 0; hour <= GRID.hours; hour++) {
+  for (let hour = 0; hour < GRID.hours; hour++) {
     const row = COUNT * 2 + hour;
-    labels.write(row, `${GRID.from + hour}:00`, { em: 0.12 * DENSITY, align: 'right' });
+    labels.write(row, `${GRID.from + hour}:00`, { em: 0.14 * DENSITY, align: 'right' });
     labels.labels.patch({
       [row]: {
         position: px(GRID.left - 0.1, GRID.top + hour * GRID.hour + 0.012),
@@ -152,7 +157,6 @@ export function createPrint(root: TgpuRoot, font: Font) {
     sign(2 + i * 2, day, middleOf(i) - 0.03, 1.1, 0.165, i > 4 ? FAINT : GREY, 'right');
   });
 
-  const measure = text.typesetter(32);
   /** Writes the month, the week's number and its dates, `later` weeks after the first. */
   const signWeek = (later: number) => {
     const dayOf = (i: number) => new Date(Date.UTC(2026, 2, FIRST.day + later * 7 + i));

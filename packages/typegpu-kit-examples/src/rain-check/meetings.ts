@@ -7,6 +7,8 @@ import { CELL, COUNT, DUCK, LIP, MEETINGS, slotOf, SPOUT, SYNC } from './week.ts
 const CORNER = 0.1;
 /** How far inside its sides a block hides the water, clear of its waterline. */
 const HIDES = 0.05;
+/** Water thinner than this on a standing block only makes it shine. */
+const FILM = 0.022;
 const LANDING = { pause: 0.55, stagger: 0.07 };
 
 const placed = () =>
@@ -71,21 +73,26 @@ export function createMeetings(root: TgpuRoot) {
       }
       const edge = sdf.sdRoundedBox2d(unturned(away, it.facing), plan.half * it.scale, CORNER);
       const cover = std.saturate(0.5 - edge / (CELL * 3));
-      raised = std.max(raised, cover * (1 - it.afloat) * plan.height * it.scale);
+      // One still falling into its slot dams nothing yet
+      const grounded = (1 - it.afloat) * std.smoothstep(0.3, 0.05, it.at.y);
+      raised = std.max(raised, cover * grounded * plan.height * it.scale);
       pressed = std.max(pressed, cover * it.afloat * it.sunk);
       if (edge < -HIDES && it.afloat > 0.5 && it.sunk < plan.height * 0.9) {
-        hidden = std.min(hidden, it.at.y + 0.04);
+        hidden = std.min(hidden, it.at.y + plan.height * 0.7);
+      }
+      if (cover * grounded > 0.5) {
+        hidden = -FILM;
       }
     }
     // The big one plugs the spout when it jams there
     if (at.y > LIP.from - 0.06 && std.abs(at.x - SPOUT.x) < SPOUT.half + 0.12) {
       const plug = seen.$[SYNC];
       const near =
-        std.smoothstep(1.2, 0.95, LIP.from - plug.at.z) *
+        std.smoothstep(0.95, 0.78, LIP.from - plug.at.z) *
         std.smoothstep(0.75, 0.35, std.abs(plug.at.x - SPOUT.x)) *
-        std.smoothstep(0.35, 0.2, plug.at.y);
+        std.smoothstep(0.8, 0.55, plug.at.y);
       const seals = std.select(d.f32(0), near, plug.life === HERE);
-      raised = std.max(raised, seals * (LIP.height - SPOUT.height));
+      raised = std.max(raised, seals * (LIP.height - SPOUT.height + 0.12));
     }
     return d.vec3f(raised, pressed, hidden);
   };

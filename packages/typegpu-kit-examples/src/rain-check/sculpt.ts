@@ -48,7 +48,7 @@ export const blend =
     return near;
   };
 
-interface Net {
+export interface Net {
   readonly vertices: { position: d.v3f; normal: d.v3f; uv: d.v2f }[];
   readonly indices: number[];
 }
@@ -58,7 +58,7 @@ const CORNERS = Array.from({ length: 8 }, (_, i) => [i & 1, (i >> 1) & 1, i >> 2
 const EDGES = CORNERS.flatMap((_, i) => [1, 2, 4].filter((b) => !(i & b)).map((b) => [i, i | b]));
 
 /** Adds the surface of a part to a net: a vertex per crossed cell and a quad per crossed edge. */
-function mesh({ field, low, high, cell, id = 0 }: Part, { vertices, indices }: Net) {
+export function mesh({ field, low, high, cell, id = 0 }: Part, { vertices, indices }: Net) {
   const size = low.map((from, a) => Math.ceil((high[a]! - from) / cell) + 1) as [
     number,
     number,
@@ -128,9 +128,14 @@ function mesh({ field, low, high, cell, id = 0 }: Part, { vertices, indices }: N
 }
 
 /** Meshes parts into one shape for the pool. */
-export function sculpt(root: TgpuRoot, parts: readonly Part[]): meshes.IndexedGeometry {
+export function sculpt(root: TgpuRoot, parts: readonly Part[]) {
   const net: Net = { vertices: [], indices: [] };
   for (const part of parts) mesh(part, net);
+  return shaped(root, net);
+}
+
+/** Uploads a net as a shape for the pool. */
+export function shaped(root: TgpuRoot, net: Net): meshes.IndexedGeometry {
   const vertices = root.createReadonly(d.arrayOf(meshes.Vertex, net.vertices.length), net.vertices);
   const indices = root.createReadonly(d.arrayOf(d.u32, net.indices.length), net.indices);
   return {

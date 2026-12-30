@@ -28,6 +28,8 @@ const SURFACES = { x: 1.25, z: 0.1 };
 const LANDING = { height: 3.4, speed: 5 };
 /** How far the lip sinks to let the sync go. */
 export const GIVES = 0.35;
+/** How far beside the spout the sync still jams in it. */
+export const REACHES = 1.15;
 
 const Felt = d.struct({ level: d.f32, slope: d.vec2f, along: d.vec2f, twist: d.f32, wet: d.f32 });
 
@@ -48,6 +50,9 @@ const underneath = (it: d.InferGPU<typeof Body>, half: d.v2f, open: number) => {
 /** Moves the meetings through the water: it lifts, carries, turns and leans them. */
 export function createFloating(root: TgpuRoot, meetings: Meetings, water: Water) {
   const { bodies: body, plans, orders, hand: held, comeback: quacks } = meetings;
+  /** The beat of the last orders heard, and whether this tick is their first. */
+  const heard = root.createMutable(d.u32, 0xffffffff);
+  const fresh = root.createMutable(d.u32, 0);
   /** Picks the meeting under the pointer's ray. */
   const pick = tgpu.computeFn({ workgroupSize: [1] })(() => {
     'use gpu';
@@ -55,7 +60,10 @@ export function createFloating(root: TgpuRoot, meetings: Meetings, water: Water)
     if (order.holding < 0.5) {
       held.$ = -1;
     }
-    if (order.grab === 0) {
+    // An order counts in the first tick it is given in
+    fresh.$ = std.select(d.u32(0), d.u32(1), heard.$ !== order.beat);
+    heard.$ = order.beat;
+    if (order.grab === 0 || fresh.$ === 0) {
       return;
     }
     let nearest = d.f32(1e6);
@@ -114,6 +122,7 @@ export function createFloating(root: TgpuRoot, meetings: Meetings, water: Water)
     let count = d.f32(0);
     let wet = d.f32(0);
     let sum = d.f32(0);
+    let middle = d.vec2f();
     let rise = d.vec2f();
     let spread = d.vec2f(1e-4);
     let along = d.vec2f();
@@ -138,6 +147,7 @@ export function createFloating(root: TgpuRoot, meetings: Meetings, water: Water)
       sum += here.level;
       rise += offset * here.level;
       spread += offset * offset;
+      middle += offset;
       const deep = std.saturate(here.depth / 0.09);
       wet += std.step(0.012, here.depth);
       const relative = here.velocity - it.velocity.xz - swept(offset, it.spin);
@@ -152,7 +162,12 @@ export function createFloating(root: TgpuRoot, meetings: Meetings, water: Water)
     const around = std.select(sum / known, floorAt(it.at.xz), count < 0.5);
     return Felt({
       level: std.mix(around, std.select(it.at.y, under.level, under.depth > 0.01), hemmed),
-      slope: std.clamp(rise / spread, d.vec2f(-0.8), d.vec2f(0.8)),
+      slope: std.clamp(
+        (rise - (middle * sum) / known) /
+          std.max(spread - (middle * middle) / known, d.vec2f(0.02)),
+        d.vec2f(-0.8),
+        d.vec2f(0.8),
+      ),
       along: along / weight,
       twist: twist / weight / std.max(std.dot(half, half), 0.05),
       wet: wet / known,
@@ -171,12 +186,13 @@ export function createFloating(root: TgpuRoot, meetings: Meetings, water: Water)
     const it = body.$[i];
     const plan = plans.$[i];
     const order = orders.$;
+    const cue = std.select(d.u32(0), order.cue, fresh.$ === 1);
     const me = d.i32(i);
     const open = water.weather.$.open;
     randf.seed2(d.vec2f(d.f32(i) + 0.3, 1.7));
     const chance = d.vec3f(randf.sample(), randf.sample(), randf.sample()) * 2 - 1;
 
-    if (order.cue === 1) {
+    if (cue === 1) {
       it.wait = plan.wait;
     }
     if (it.wait > 0) {
@@ -200,7 +216,7 @@ export function createFloating(root: TgpuRoot, meetings: Meetings, water: Water)
         }
       }
     }
-    if (order.cue === 2 && i === DUCK) {
+    if (cue === 2 && i === DUCK) {
       // Up from the bottom of the lake, like a bath toy let go
       quacks.$ = 1;
       it.at = d.vec3f(SURFACES.x, -0.3, SURFACES.z);
@@ -216,7 +232,7 @@ export function createFloating(root: TgpuRoot, meetings: Meetings, water: Water)
       it.scale = 0.4;
       it.squashing = 4;
     }
-    if (order.cue === 3 && i === DUCK && it.life === HERE) {
+    if (cue === 3 && i === DUCK && it.life === HERE) {
       it.life = FALLING;
       it.velocity = d.vec3f(0, -0.6, 0);
     }
@@ -249,7 +265,8 @@ export function createFloating(root: TgpuRoot, meetings: Meetings, water: Water)
     if (it.free === 0) {
       if (inHand || (felt.level - it.at.y > draft * 1.12 && felt.wet > 0.7 && it.at.y < 0.2)) {
         it.free = 1;
-        it.velocity.y += 0.75;
+        // The lighter it is, the more it bobs up
+        it.velocity.y += 0.35 + 0.1 / plan.draft;
         it.leaning += chance.xy * 1.6;
         it.spin += chance.z * 0.5;
         it.squashing += 3;
@@ -294,7 +311,12 @@ export function createFloating(root: TgpuRoot, meetings: Meetings, water: Water)
       it.velocity.z += carried.y * wetness * TICK;
       it.spin += (felt.twist * TWIST - it.spin * 0.5) * wetness * TICK;
       const level = d.vec2f(-felt.slope.y, felt.slope.x) * 0.9 * wetness;
-      if (i === SYNC && open < GIVES && it.at.z + plan.half.y > LIP.from - 0.04) {
+      if (
+        i === SYNC &&
+        open < GIVES &&
+        std.abs(it.at.x - SPOUT.x) < REACHES &&
+        it.at.z + plan.half.y > LIP.from - 0.04
+      ) {
         // Run aground on the lip, its nose in the air
         level.x -= 0.1;
         // and the draw of the spout keeps it there
@@ -348,9 +370,14 @@ export function createFloating(root: TgpuRoot, meetings: Meetings, water: Water)
 
   const picking = root.createComputePipeline({ compute: pick });
   const moving = root.createComputePipeline({ compute: move });
-  /** Moves every meeting one tick, in a compute pass. */
-  return (pass: TgpuComputePass) => {
-    picking.with(pass).dispatchWorkgroups(1);
-    moving.with(pass).dispatchWorkgroups(COUNT);
+  return {
+    /** Hears the orders of a tick, before the water steps. */
+    listen(pass: TgpuComputePass) {
+      picking.with(pass).dispatchWorkgroups(1);
+    },
+    /** Moves every meeting one tick. */
+    step(pass: TgpuComputePass) {
+      moving.with(pass).dispatchWorkgroups(COUNT);
+    },
   };
 }

@@ -6,14 +6,14 @@ import { poseOf } from './bodies.ts';
 import type { Meetings } from './meetings.ts';
 import { BOARD, type Print } from './print.ts';
 import type { Water } from './water.ts';
-import { COUNT, GRID, INKS, MEETINGS, PAGE, slotOf } from './week.ts';
+import { COUNT, GRID, INKS, LIP, MEETINGS, PAGE, slotOf, SPOUT } from './week.ts';
 
 const PAPER = d.vec3f(0.86, 0.85, 0.83);
 const SHELL = d.vec3f(0.9, 0.89, 0.88);
 const INK = d.vec3f(0.13, 0.15, 0.22);
 const LINE = d.vec3f(0.42, 0.47, 0.58);
 /** The page's thickness, and the rim's height and width. */
-const SLAB = { under: -0.62 };
+const SLAB = { under: -0.46 };
 const RIM = { top: 0.8, wide: 0.24, round: 0.11 };
 /** Vertices of the page along each side: 20 a day column. */
 const NET = 20;
@@ -73,8 +73,10 @@ export function createTray(root: TgpuRoot, pool: MeshPool, water: Water, print: 
       'use gpu';
       const made = shading.Material(base);
       const at = pixel.point.position.xz;
-      if (at.y > HALF.y - 0.002) {
-        made.color = d.vec3f(SHELL);
+      if (at.y > LIP.from - 0.03) {
+        // The spout is enamelled, so that what jams it shows
+        const beside = std.abs(at.x - SPOUT.x) - SPOUT.half;
+        made.color = std.mix(INKS.peacock, SHELL, std.smoothstep(0.05, 0.07, beside));
         made.roughness = 0.35;
         return made;
       }

@@ -52,9 +52,11 @@ export const Orders = d.struct({
   weight: d.f32,
   /** Where the hand holds a meeting. */
   reach: d.vec2f,
-  /** 1 in the tick a stroke begins, 2 in the tick of a tap. */
+  /** Changes with every frame that ticks, so orders count once. */
+  beat: d.u32,
+  /** 1 as a stroke begins, 2 at a tap. */
   grab: d.u32,
-  /** 1 in the tick next week is booked, 3 as the stand-up dives and 2 as it comes back a duck. */
+  /** 1 as next week is booked, 3 as the stand-up dives and 2 as it comes back a duck. */
   cue: d.u32,
 });
 

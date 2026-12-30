@@ -48,7 +48,17 @@ export function createShower(root: TgpuRoot, pool: MeshPool, water: Water) {
       made.color = d.vec3f(color);
       made.roughness = 0.95;
       // Light finds its way through the thin tops
-      made.emission = color * (0.1 * (1 - dark * 0.7));
+      const away =
+        1 -
+        std.saturate(
+          std.dot(
+            pixel.point.normal,
+            std.normalize(cameras.current.$.position - pixel.point.position),
+          ),
+        );
+      const rim = std.pow(away, 2.5) * std.saturate(pixel.point.normal.y + 0.6);
+      made.emission =
+        color * (0.1 * (1 - dark * 0.7)) + d.vec3f(0.55, 0.7, 0.95) * (rim * 0.55 * dark);
       return made;
     },
   });

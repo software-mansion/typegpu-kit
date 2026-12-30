@@ -1,7 +1,7 @@
 // The shapes of the small things in the week, sculpted once
 
-import type { TgpuRoot } from 'typegpu';
-import { ball, blend, limb, sculpt, type Field, type Part } from './sculpt.ts';
+import { d, std, type TgpuRoot } from 'typegpu';
+import { ball, blend, limb, mesh, sculpt, shaped, type Net, type Part } from './sculpt.ts';
 
 /** What a vertex of a person belongs to, in its `uv.x`. */
 export const PART = {
@@ -39,7 +39,7 @@ export const personMesh = (root: TgpuRoot) =>
       ),
       low: box(-0.09, 0.06, -0.08),
       high: box(0.09, 0.3, 0.08),
-      cell: 0.013,
+      cell: 0.017,
       id: PART.shirt,
     },
     {
@@ -50,14 +50,14 @@ export const personMesh = (root: TgpuRoot) =>
       ),
       low: box(-0.08, -0.01, -0.05),
       high: box(0.08, 0.17, 0.05),
-      cell: 0.011,
+      cell: 0.014,
       id: PART.trousers,
     },
     {
       field: ball(0, 0.335, 0, 0.066),
       low: box(-0.09, 0.25, -0.09),
       high: box(0.09, 0.42, 0.09),
-      cell: 0.013,
+      cell: 0.017,
       id: PART.skin,
     },
     {
@@ -66,7 +66,7 @@ export const personMesh = (root: TgpuRoot) =>
         Math.max(Math.hypot(x, y - 0.34, z + 0.006) - 0.074, (0.35 - y) * 0.8 + (z - 0.004) * 0.75),
       low: box(-0.1, 0.25, -0.1),
       high: box(0.1, 0.44, 0.1),
-      cell: 0.011,
+      cell: 0.014,
       id: PART.hair,
     },
     ...([-1, 1] as const).map((side): Part => ({
@@ -80,28 +80,63 @@ export const personMesh = (root: TgpuRoot) =>
     arm(1),
   ]);
 
-/** An umbrella held at the origin: `uv.x` is 1 on its pole. */
+/** The umbrella: its radius, the height of its rim and of its dome, and how round it is. */
+const CLOTH = { radius: 0.2, rim: 0.4, dome: 0.15, bend: 1.2, around: 32, rings: 6, ribs: 8 };
+
+/**
+ * An umbrella held at the origin. `uv.x` is 1 on its pole, and `uv.y` counts its panels round.
+ */
 export const brollyMesh = (root: TgpuRoot) => {
-  const RADIUS = 0.2;
-  const dome: Field = (x, y, z) => {
-    const across = Math.hypot(x, z);
-    const angle = Math.atan2(z, x);
-    // Eight ribs, with the cloth scalloped between them
-    const scallop = 0.014 * Math.abs(Math.sin(angle * 4));
-    const outside = Math.hypot(across, (y - 0.4) * 1.25) - RADIUS;
-    const inside = Math.hypot(across, (y - 0.38) * 1.35) - RADIUS * 0.86;
-    return Math.max(outside, -inside, 0.425 + scallop - y);
+  const { radius, rim, dome, bend, around, rings, ribs } = CLOTH;
+  const net: Net = { vertices: [], indices: [] };
+  /** A point of the cloth, `u` from its tip to its rim: it hangs in from rib to rib. */
+  const cloth = (u: number, turn: number) => {
+    const slack = Math.abs(Math.sin(turn * ribs * Math.PI)) * u * u;
+    const r = ((radius * Math.sin(u * bend)) / Math.sin(bend)) * (1 - slack * 0.09);
+    const fall = (1 - Math.cos(u * bend)) / (1 - Math.cos(bend));
+    const angle = turn * Math.PI * 2;
+    return [
+      Math.cos(angle) * r,
+      rim + dome * (1 - fall) + slack * 0.022,
+      Math.sin(angle) * r,
+    ] as const;
   };
-  return sculpt(root, [
-    { field: dome, low: box(-0.24, 0.38, -0.24), high: box(0.24, 0.6, 0.24), cell: 0.0115 },
+  for (const side of [1, -1]) {
+    const first = net.vertices.length;
+    for (let k = 0; k <= rings; k++)
+      for (let i = 0; i <= around; i++) {
+        const [u, turn] = [Math.max(k / rings, 0.02), i / around];
+        const [x, y, z] = cloth(u, turn);
+        const [a, b] = [cloth(u + 0.01, turn), cloth(u - 0.01, turn)];
+        const [c, e] = [cloth(u, turn + 0.002), cloth(u, turn - 0.002)];
+        const along = d.vec3f(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+        const across = d.vec3f(c[0] - e[0], c[1] - e[1], c[2] - e[2]);
+        const up = std.normalize(std.cross(across, along));
+        net.vertices.push({
+          position: d.vec3f(x, y - (side < 0 ? 0.006 : 0), z),
+          normal: d.vec3f(up.x * side, up.y * side, up.z * side),
+          uv: d.vec2f(0, turn * ribs),
+        });
+      }
+    for (let k = 0; k < rings; k++)
+      for (let i = 0; i < around; i++) {
+        const at = first + k * (around + 1) + i;
+        const [b, c, e] = [at + 1, at + around + 1, at + around + 2];
+        if (side > 0) net.indices.push(at, b, c, b, e, c);
+        else net.indices.push(at, c, b, b, c, e);
+      }
+  }
+  mesh(
     {
-      field: limb([0, 0.2, 0], [0, 0.585, 0], 0.0085),
+      field: limb([0, 0.2, 0], [0, 0.575, 0], 0.0095),
       low: box(-0.03, 0.17, -0.03),
-      high: box(0.03, 0.62, 0.03),
-      cell: 0.0075,
+      high: box(0.03, 0.61, 0.03),
+      cell: 0.011,
       id: 1,
     },
-  ]);
+    net,
+  );
+  return shaped(root, net);
 };
 
 /** A swimming ring round the origin. */
@@ -153,7 +188,7 @@ export const duckMesh = (root: TgpuRoot) =>
 /** The cloud, about 1.7 wide: billows over a flatter base. */
 export const cloudMesh = (root: TgpuRoot) => {
   const billows = blend(
-    0.16,
+    0.075,
     ball(0, 0.12, 0, 0.42),
     ball(-0.42, 0, 0.05, 0.3),
     ball(0.44, 0.02, 0.02, 0.32),
