@@ -4,6 +4,7 @@
 
 import { clock, grid, type Scope } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass } from 'typegpu';
+import { cutBoxers } from './designs.ts';
 import type { Desk } from './desk.ts';
 import type { Rope } from './rope.ts';
 import {
@@ -35,9 +36,11 @@ const COMPLIANCE = { thread: 0, bias: 6e-6, bend: 5e-5 };
 /** Air drag per second, across the silk and along it. */
 const DRAG = { across: 7, along: 0.9 };
 /** Pull of the air that fans flying silk open, in world units a second squared. */
-const SPREAD = 34;
+const SPREAD = 46;
 /** Rows of nodes in a waistband. */
 const BAND = 8;
+/** Cloth kept past the cut of what hangs, as a share of the square. */
+const SPARE = 0.09;
 /** Top speed of a node, in world units a second. */
 const FASTEST = 80;
 /** Neighbours a node keeps for a step, and how far it looks for them. */
@@ -140,6 +143,13 @@ export function createCloth(root: Scope, rope: Rope, desk: Desk) {
       return;
     }
 
+    if (hank.kind === HANGING && cutBoxers(rest / WIDTH) > SPARE) {
+      // Cut away, past the threads that shape the hem
+      now.$[node] = d.vec4f(0, -30, 0, -1);
+      was.$[node] = d.vec4f(0, -30, 0, -1);
+      return;
+    }
+
     const start = was.$[node].xyz;
     let p = now.$[node].xyz + pushes.$[node].xyz;
     if (hank.live === 1) {
@@ -171,8 +181,12 @@ export function createCloth(root: Scope, rope: Rope, desk: Desk) {
       const run = hank.lead - hank.trail;
       const side = d.vec3f(run.z, 0, -run.x) / std.max(std.length(run), 0.5);
       let fan = std.clamp(along.y * 1.5, -1, 1) * SPREAD;
-      if (hank.kind === HANGING) fan = -SPREAD * 1.5 * (rest.y / WIDTH);
-      weight += side * (fan * std.smoothstep(0.12, 0.8, p.y));
+      let way = d.vec3f(side);
+      if (hank.kind === HANGING) {
+        fan = SPREAD * 1.7 * (rest.y / WIDTH);
+        way = d.vec3f(0, 0, 1);
+      }
+      weight += way * (fan * std.smoothstep(0.12, 0.8, p.y));
     }
     velocity += weight * DT;
     was.$[node] = d.vec4f(p, 1);
@@ -243,7 +257,7 @@ export function createCloth(root: Scope, rope: Rope, desk: Desk) {
     'use gpu';
     const node = gid.x;
     if (node >= NODES) return;
-    if (nowIn.$[node].w === 0) return;
+    if (nowIn.$[node].w <= 0) return;
     const first = node - (node % PER_HANK);
     const at = cellOf(node);
     const low = d.vec2u(std.max(at.x, 1) - 1, std.max(at.y, 1) - 1);
@@ -266,8 +280,11 @@ export function createCloth(root: Scope, rope: Rope, desk: Desk) {
       position: (i: number) => {
         'use gpu';
         const p = nowIn.$[i];
-        // Silk in the sleeve waits in a corner nothing visits
-        if (p.w === 0) return d.vec3f(ROOM.low);
+        // Silk in the sleeve waits apart, under a ceiling nothing visits
+        if (p.w <= 0) {
+          const at = d.vec3f(d.f32(d.u32(i) % 180), 0, d.f32(std.intdiv(d.u32(i), d.u32(180))));
+          return ROOM.low + d.vec3f(0, ROOM.size.y, 0) + at * LOOK;
+        }
         return d.vec3f(p.xyz);
       },
       itemOf: (i: number) => {
@@ -309,6 +326,10 @@ export function createCloth(root: Scope, rope: Rope, desk: Desk) {
     'use gpu';
     const node = gid.x;
     if (node >= NODES) return;
+    if (nowIn.$[node].w <= 0) {
+      pushes.$[node] = d.vec4f();
+      return;
+    }
     const p = nowIn.$[node].xyz;
     const moved = p - wasIn.$[node].xyz;
     const mine = faceIn.$[node].w;

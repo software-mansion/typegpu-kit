@@ -78,6 +78,8 @@ export const State = d.struct({
   hold: d.vec3f,
   /** How hard the rope strains against a knot stuck in the slot, in world units. */
   strain: d.f32,
+  /** The hand's goal as the silk follows it, so that no frame rate makes it jump. */
+  aim: d.vec3f,
   knots: d.arrayOf(d.vec4f, KNOTS),
   were: d.arrayOf(d.vec4f, KNOTS),
 });
@@ -88,11 +90,18 @@ const NEARER = 0.12;
 /** How far the hand gets ahead before a knot pops out of the slot. */
 const CATCH = 0.16;
 /** Before the hanging silk the rope jams, until it has been strained this much: units × seconds. */
-const JAM = 2;
+const JAM = 1.3;
 /** Speeds, in world units a second. */
 const FASTEST = 46;
+/** How fast the silk's goal follows the hand's, per second. */
+const FOLLOW = 70;
 const UNDO = { most: 74, gain: 105 };
 const TUCK = { most: 17, gain: 30 };
+/** Rope wound in after a copy whose card lies `far` from the slot. */
+const wound = (far: number) => far + SPAN * 0.5 + 1.2;
+/** Seconds a copied silk flies until its last corner is in. */
+export const tuckTime = (far: number) =>
+  TUCK.most / TUCK.gain / 2 + (wound(far) + TAIL) / TUCK.most;
 
 export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
   const hand = root.createUniform(Hand);
@@ -219,7 +228,9 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
     let ahead = d.f32(0);
     const from = rope.$.knots[slotOf(last)].xyz;
     if (grip >= 0) {
-      const step = hand.$.goal - hold;
+      const aim = std.mix(rope.$.aim, hand.$.goal, std.min(1, dt * FOLLOW));
+      rope.$.aim = d.vec3f(aim);
+      const step = aim - hold;
       ahead = std.length(step);
       hold += step * std.min(1, (FASTEST * dt) / std.max(std.length(step), 1e-4)) * 0.6;
       const at = alongOf(rest, list.$[d.u32(grip) % ROPE].kind);
@@ -388,7 +399,7 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
     const node = gid.x;
     if (node >= NODES - PER_HANK) return;
     const hank = listIn.$[std.intdiv(node, d.u32(PER_HANK))];
-    if (hank.live === 0 || hank.fade > 0) return;
+    if (hank.live === 0 || hank.fade > 0 || points.$[node].w <= 0) return;
     const rest = d.vec2f(cellOf(node)) * GAP;
     const out = hank.reach - alongOf(rest, hank.kind).x;
     if (out < 0.12) return;
@@ -408,6 +419,7 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
     const node = found & 0xffff;
     rope.$.held = d.i32(node);
     rope.$.hold = d.vec3f(points.$[node].xyz);
+    rope.$.aim = d.vec3f(points.$[node].xyz);
   });
 
   const solving = root.createComputePipeline({ compute: solve });
@@ -428,6 +440,7 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
     worked: 0,
     hold: d.vec3f(),
     strain: 0,
+    aim: d.vec3f(),
     knots: Array.from({ length: KNOTS }, () => d.vec4f()),
     were: Array.from({ length: KNOTS }, () => d.vec4f()),
   });

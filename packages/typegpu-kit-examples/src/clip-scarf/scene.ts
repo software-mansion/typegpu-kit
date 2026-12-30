@@ -23,11 +23,11 @@ import type { Settings } from '../settings.ts';
 import { createAct } from './act.ts';
 import { createSounds } from './audio.ts';
 import { createCloth, DT } from './cloth.ts';
-import { BOXERS, createPrints } from './designs.ts';
+import { createPrints } from './designs.ts';
 import { createDesk } from './desk.ts';
 import { createFabric } from './fabric.ts';
 import { createPage } from './page.ts';
-import { createRope, HISTORY, State } from './rope.ts';
+import { createRope, State } from './rope.ts';
 
 const HDR = 'rgba16float';
 const FOV = 0.27;
@@ -74,8 +74,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     // Leans in on what should not have come out
     const { focus } = act;
     const [x, , z] = desk.mouth;
-    const near = half > 5 ? [x + 3.7, z + 0.9] : [x + 1.3, z + 5];
-    const closer = half > 5 ? 0.34 : 0.22;
+    const near = half > 5 ? [x + 3.7, z + 0.9] : [x + 2.1, z + 4];
+    const closer = half > 5 ? 0.34 : 0.2;
     const to = (from: number, at: number) => from + (at - from) * focus;
     view.goal.distance = (half / (Math.tan(FOV / 2) * across)) * (1 - closer * focus);
     view.goal.target = [to(aim.x, near[0]!), 0, to(aim.z, near[1]!)];
@@ -146,6 +146,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       return {
         feed: f[0]!,
         speed: f[1]!,
+        first: i[3]!,
         held: i[4]!,
         popped: i[5]!,
         hold: [f[12]!, f[13]!, f[14]!] as const,
@@ -210,45 +211,38 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const latest = told.latest;
       if (latest) {
         act.tell(latest);
-        const tada = act.history[latest.popped % HISTORY] === BOXERS;
-        sounds.follow(latest.speed, latest.popped, tada, values.sound ? 0.8 : 0);
+        sounds.follow(latest.speed, latest.popped, act.embarrassing(latest.popped), values.sound ? 0.8 : 0);
       }
       const wish = act.update(frame.dt, warm);
       act.cards(shown, frame.dt);
-      desk.flush();
+      if (desk.flush()) page.place();
+      const { ray, held, undo, start, ...rest } = wish;
       rope.hand.write({
-        goal: wish.target,
-        held: wish.held ? 1 : 0,
-        origin: wish.ray.origin,
-        undo: wish.undo ? 1 : 0,
-        direction: wish.ray.direction,
-        home: wish.home,
+        ...rest,
+        held: held ? 1 : 0,
+        undo: undo ? 1 : 0,
+        origin: ray.origin,
+        direction: ray.direction,
         mouth: desk.mouth,
         momentum: values.momentum,
-        card: wish.card,
-        copied: wish.copied,
-        copies: wish.copies,
         gravity: values.gravity,
-        time,
         breeze: values.breeze,
-        most: wish.most,
-        close: wish.close,
-        history: act.packed,
+        time,
       });
 
       const { ghost } = act;
-      if (view.projectAt(act.seen, tips)) {
+      if (view.projectAt(ghost.at, tips)) {
         page.hand.write({
           at: d.vec2f(tips[0] * surface.width, tips[1] * surface.height),
           scale: surface.pixelRatio * Math.max(1, surface.height / surface.pixelRatio / 900) * 1.15,
           shown: ghost.shown,
-          closed: ghost.closed ? 1 : 0,
+          closed: wish.held ? 1 : 0,
         });
       }
 
       const compute = frame.encoder.beginComputePass();
       if (warm) cloth.warm(compute, 0.15);
-      if (wish.start) cloth.pick(compute);
+      if (start) cloth.pick(compute);
       if (warm) cloth.warm(compute, WARM);
       cloth.update(compute, frame.dt);
       fabric.weave(compute);

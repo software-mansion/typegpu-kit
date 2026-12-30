@@ -161,7 +161,7 @@ export function createPage(root: Scope, desk: Desk, prints: Prints, font: Font) 
         const print = std.textureSampleLevel(prints.sheets.$, smooth.$, uv, block.design, 1.2).rgb;
         // Out on the rope, it leaves its window empty: a recess with a shaded upper edge
         const shade = std.smoothstep(0.02, 0.22, WINDOW.half.y - at.y) * 0.16 + 0.84;
-        const inside = std.mix(print, RECESS * shade, block.gone);
+        const inside = std.mix(print, RECESS * shade, block.gone * 0.9);
         look = materials.matte(std.mix(CARD_PAPER, inside, cover(window, pixel)));
       } else if (block.kind === PASTE) {
         const at = d.vec2f(v.local.x, v.local.y - block.slot);
@@ -193,9 +193,22 @@ export function createPage(root: Scope, desk: Desk, prints: Prints, font: Font) 
   });
 
   const type = text.create(root, font, { capacity: LINES, length: GLYPHS, place: text.ground });
-  const set = () => {
+  /** Lays the labels where their lines stand, on tops that sink when pressed. */
+  const place = () => {
     const { lines } = desk.layout;
     const labels = Array.from({ length: LINES }, (_, i) => {
+      const line = lines[i];
+      const top = line?.on === undefined ? (line?.y ?? 0) : desk.top(line.on);
+      return {
+        position: d.vec3f(line?.x ?? 0, top + 0.008, line?.z ?? 0),
+        color: TONES[line?.tone ?? 'ink'],
+      };
+    });
+    type.labels.write(labels);
+  };
+  const set = () => {
+    const { lines } = desk.layout;
+    for (let i = 0; i < LINES; i++) {
       const line = lines[i];
       type.write(i, line?.text ?? '', {
         em: line?.em ?? 1,
@@ -203,12 +216,8 @@ export function createPage(root: Scope, desk: Desk, prints: Prints, font: Font) 
         leading: 1.02,
         tracking: line && line.em > 1 ? -0.03 : 0,
       });
-      return {
-        position: d.vec3f(line?.x ?? 0, (line?.y ?? 0) + 0.008, line?.z ?? 0),
-        color: TONES[line?.tone ?? 'ink'],
-      };
-    });
-    type.labels.write(labels);
+    }
+    place();
   };
   set();
 
@@ -264,6 +273,7 @@ export function createPage(root: Scope, desk: Desk, prints: Prints, font: Font) 
     hand,
     /** Lays the type out again after the desk moved. */
     set,
+    place,
   };
 }
 export type Page = ReturnType<typeof createPage>;

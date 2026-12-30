@@ -40,6 +40,8 @@ export interface Line extends Place {
   readonly em: number;
   readonly tone: 'ink' | 'faint' | 'pale' | 'label';
   readonly y?: number;
+  /** The block it is printed on, which it moves with. */
+  readonly on?: number;
   readonly align?: 'left' | 'center';
 }
 
@@ -69,8 +71,8 @@ const captions = (cards: readonly Place[]): Line[] =>
     tone: 'faint',
   }));
 const buttons = (paste: Place, word: number, undo: Place): Line[] => [
-  { x: paste.x, z: paste.z + word, y: PASTE_HEIGHT, text: 'Paste', em: 0.72, tone: 'pale' },
-  { x: undo.x + 0.18, z: undo.z, y: UNDO_HEIGHT, text: 'Undo', em: 0.42, tone: 'ink' },
+  { x: paste.x, z: paste.z + word, y: PASTE_HEIGHT, text: 'Paste', em: 0.72, tone: 'pale', on: CARDS.length },
+  { x: undo.x + 0.18, z: undo.z, y: UNDO_HEIGHT, text: 'Undo', em: 0.42, tone: 'ink', on: CARDS.length + 1 },
 ];
 
 const wide: Layout = (() => {
@@ -105,7 +107,7 @@ const wide: Layout = (() => {
 })();
 
 const tall: Layout = (() => {
-  const paste = { x: -1.25, z: -5.6 };
+  const paste = { x: -1.85, z: -5.6 };
   const undo = { x: 2.1, z: -5.1 };
   const cards = CARDS.map((_, i) => ({
     x: (i % 3) * 2.45 - 2.45,
@@ -129,12 +131,12 @@ const tall: Layout = (() => {
       ...buttons(paste, -0.3, undo),
     ],
     pulls: [
-      { x: 1.8, z: 4.6 },
-      { x: -2, z: 3.4 },
-      { x: 2.4, z: 1.6 },
-      { x: -1.2, z: 5.4 },
-      { x: 1.2, z: 2.6 },
-      { x: 2.2, z: 4.4 },
+      { x: 1.8, z: 4.8 },
+      { x: 0.7, z: 5.4 },
+      { x: 2.3, z: 3.9 },
+      { x: 1.2, z: 5.8 },
+      { x: 2.4, z: 4.8 },
+      { x: 0.4, z: 4.4 },
     ],
   };
 })();
@@ -229,6 +231,9 @@ export function createDesk(root: TgpuRoot, aspect: number) {
   return {
     blocks,
     count: BLOCKS,
+    /** Which blocks the buttons are, after the cards. */
+    paste: CARDS.length,
+    undo: CARDS.length + 1,
     boxers: BOXERS,
     contact,
     get layout() {
@@ -256,10 +261,14 @@ export function createDesk(root: TgpuRoot, aspect: number) {
       if (row.kind === PASTE) row.height = PASTE_HEIGHT * (1 - SINK.paste * gone);
       if (row.kind === UNDO) row.height = UNDO_HEIGHT * (1 - SINK.undo * gone);
     },
-    /** Uploads what changed since the last frame. */
+    /** The height of block `at`'s top. */
+    top: (at: number) => rows[at]!.height,
+    /** Uploads what changed since the last frame, and returns whether anything did. */
     flush() {
-      if (changed) blocks.write(rows);
+      const had = changed;
+      if (had) blocks.write(rows);
       changed = false;
+      return had;
     },
     /** The block under a point on the desk, or -1. */
     at(x: number, z: number) {
