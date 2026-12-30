@@ -23,29 +23,29 @@ interface Stage {
 }
 
 /** Seconds of the show, beside those it waits. */
-const SHOW = 11.4;
+const SHOW = 10.8;
 /** When it waits for the cat to have eaten something, and the longest that it does. */
 const WAITS: readonly (readonly [seconds: number, prey: Prey])[] = [
   [4.8, 'figure'],
-  [6.6, 'total'],
+  [5.8, 'total'],
 ];
 const PATIENCE = 3.5;
 
 /** The pointer's moves: when each begins and ends, and where it leads. */
 const MOVES: readonly (readonly [from: number, to: number, spot: Spot])[] = [
   [0.02, 0.38, 'figure'],
-  [0.95, 1.5, 'aside'],
+  [0.86, 1.4, 'aside'],
   [3.7, 4.1, 'figure'],
   [4.6, 4.8, 'clear'],
-  [5.75, 6.25, 'total'],
+  [5.0, 5.45, 'total'],
   // The cat takes the pointer with the total, shakes it and spits it out
-  [6.62, 6.86, 'mouth'],
-  [8.0, 8.42, 'undo'],
-  [9.8, 10.9, 'start'],
+  [5.84, 6.04, 'mouth'],
+  [7.56, 7.98, 'undo'],
+  [9.3, 10.3, 'start'],
 ];
-const [CAUGHT, SPAT, LANDED] = [6.8, 8.0, 8.42];
+const [CAUGHT, SPAT, LANDED] = [5.98, 7.56, 7.98];
 /** When it presses. */
-const PRESSES = [0.42, 6.3, 8.6, 8.76, 9.4];
+const PRESSES = [0.42, 5.5, 8.14, 8.3, 8.95];
 
 /**
  * Someone types a figure into a budget. Two cells light up and follow the pointer, a cat rises
@@ -66,18 +66,18 @@ export function createShow(stage: Stage) {
     [0, stage.open],
     [0.42, () => stage.select('figure')],
     ...[1, 2, 3, 4].map((digits) => [0.42 + digits * 0.1, () => stage.type(digits)] as const),
-    [0.95, stage.wake],
-    [0.95, watch(true)],
+    [0.85, stage.wake],
+    [0.85, watch(true)],
     // The sheet holds its breath, then turns its head
     [2.4, () => (follows = false)],
     [2.4, () => mind.freeze()],
     [2.75, watch(false)],
     [3.8, watch(true)],
     [4.05, () => stage.hunt('figure')],
-    [6.3, () => stage.hunt('total')],
-    [8.6, stage.undo],
-    [9.4, stage.close],
-    [9.4, () => mind.leave()],
+    [5.5, () => stage.hunt('total')],
+    [8.14, stage.undo],
+    [8.95, stage.close],
+    [8.95, () => mind.leave()],
   ];
 
   const pointerAt = (): Point => {
@@ -95,7 +95,8 @@ export function createShow(stage: Stage) {
     return at;
   };
   const angleOf = () => {
-    if (seconds > CAUGHT && seconds < SPAT) return Math.sin((seconds - CAUGHT) * 30) * 0.75;
+    // It hangs still from a mouth that is still, and swings as far again as one that shakes
+    if (seconds > CAUGHT && seconds < SPAT) return mind.cat.stance.tilt * 1.6;
     if (seconds < SPAT || seconds > LANDED) return 0;
     return ((seconds - SPAT) / (LANDED - SPAT)) * Math.PI * 2;
   };
@@ -108,7 +109,7 @@ export function createShow(stage: Stage) {
 
   return {
     restart,
-    /** Moves the show on, and returns where its pointer is, how pressed, turned and large, and whether it is caught. */
+    /** Moves the show on, and returns where its pointer is, how pressed, turned and large, and how far it is held. */
     update(dt: number) {
       const wait = WAITS.find(([at, prey]) => {
         return seconds < at && seconds + dt >= at && !stage.eaten(prey);
@@ -126,15 +127,15 @@ export function createShow(stage: Stage) {
         (most, press) => Math.max(most, 1 - Math.abs(seconds - press) / 0.09),
         0,
       );
-      const [held, spat] = [(seconds - CAUGHT) / 0.12, (seconds - SPAT) / (LANDED - SPAT)];
+      const [caught, spat] = [(seconds - CAUGHT) / 0.12, (seconds - SPAT) / (LANDED - SPAT)];
       // The larger it is, the better it shows in a mouth
-      const size = 1 + Math.min(1, Math.max(0, held)) * Math.min(1, Math.max(0, 1 - spat));
+      const size = 1 + Math.min(1, Math.max(0, caught)) * Math.min(1, Math.max(0, 1 - spat));
       return {
         ...at,
         pressed,
         angle: angleOf(),
         size,
-        caught: seconds > CAUGHT && seconds < LANDED,
+        held: seconds < SPAT ? Math.min(1, Math.max(0, caught)) : 0,
       };
     },
   };

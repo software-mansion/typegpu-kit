@@ -32,9 +32,19 @@ export const Mark = d.struct({
 export type Mark = d.InferInput<typeof Mark>;
 export type Marks = TgpuBuffer<d.WgslArray<typeof Mark>> & StorageFlag;
 
-export const medianOf = (texel: d.v4f) => {
+const medianOf = (texel: d.v4f) => {
   'use gpu';
   return std.max(std.min(texel.x, texel.y), std.min(std.max(texel.x, texel.y), texel.z));
+};
+
+/**
+ * Em inside a glyph's edge that has `weight` em added, where the atlas holds `texel` and spans
+ * `range` em. The rounded distance carries further from the letter than its sharp corners do.
+ */
+export const edgeOf = (texel: d.v4f, weight: number, range: number) => {
+  'use gpu';
+  const near = std.mix(medianOf(texel), texel.w, std.saturate(weight * 14));
+  return (near - 0.5) * range + weight;
 };
 
 /** What a pen needs of the page, shared by every set of marks. */
@@ -117,9 +127,7 @@ export function createPen(root: TgpuRoot, desk: Desk, marks: Marks) {
     // Pixels to a texel, from both ways the quad is stretched
     const step = std.fwidth(uv * texels);
     const pixels = 0.5 * std.dot(1 / std.max(step, d.vec2f(1e-4)), d.vec2f(1));
-    // The rounded distance carries further from the letter than its sharp corners do
-    const sharp = medianOf(texel);
-    const edge = (std.mix(sharp, texel.w, std.saturate(weight * 14)) - 0.5) * range + weight;
+    const edge = edgeOf(texel, weight, range);
     const alpha = std.saturate(edge * pixels * font.data.source.emSize + 0.5) * color.w;
     return d.vec4f(color.xyz * alpha, alpha);
   });

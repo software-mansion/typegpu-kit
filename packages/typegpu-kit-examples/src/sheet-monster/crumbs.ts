@@ -1,7 +1,8 @@
 import type { Font } from '@typegpu/kit';
-import type { TgpuRoot } from 'typegpu';
+import type { d, TgpuRoot } from 'typegpu';
 import { FLAT } from './glyphs.ts';
 import type { Point } from './cat.ts';
+import { ROW } from './layout.ts';
 import { createSheetOfMarks } from './writing.ts';
 
 /** Most characters in the air at once. */
@@ -53,26 +54,39 @@ export function createCrumbs(root: TgpuRoot, font: Font) {
     return turn / 2147483647;
   };
 
+  /** Breaks `text` up at a point. */
+  const burst = (
+    text: string,
+    at: Point,
+    options: { red?: boolean; wide?: number; em?: number } = {},
+  ) => {
+    const { red = false, wide = 30, em = 15 } = options;
+    for (const character of text) {
+      if (character === ' ' || crumbs.length >= MOST) continue;
+      crumbs.push({
+        text: character,
+        color: red ? RED : INK,
+        em: em * (0.75 + some() * 0.6),
+        x: at.x + (some() - 0.5) * wide,
+        y: at.y + (some() - 0.5) * 12,
+        vx: (some() - 0.5) * 420,
+        vy: -140 - some() * 330,
+        age: 0,
+      });
+    }
+  };
+
   return {
     marks: writing.marks,
     get count() {
       return writing.count;
     },
-    /** Breaks `text` up at a point. */
-    burst(text: string, at: Point, options: { red?: boolean; wide?: number; em?: number } = {}) {
-      const { red = false, wide = 30, em = 15 } = options;
-      for (const character of text) {
-        if (character === ' ' || crumbs.length >= MOST) continue;
-        crumbs.push({
-          text: character,
-          color: red ? RED : INK,
-          em: em * (0.75 + some() * 0.6),
-          x: at.x + (some() - 0.5) * wide,
-          y: at.y + (some() - 0.5) * 12,
-          vx: (some() - 0.5) * 420,
-          vy: -140 - some() * 330,
-          age: 0,
-        });
+    burst,
+    /** Breaks up bars that stand at `xs` in a box: left, top, right and bottom. */
+    shatter(xs: readonly number[], box: d.v4f) {
+      for (const x of xs) {
+        for (let y = box.y + ROW; y < box.w; y += ROW * 3)
+          burst('|', { x, y }, { em: 26, wide: 6 });
       }
     },
     /** Sends text from one point to another, `wait` seconds from now. */
@@ -94,6 +108,9 @@ export function createCrumbs(root: TgpuRoot, font: Font) {
         age: 0,
         home: { from, to, wait, long, rise, rim },
       });
+    },
+    clear() {
+      crumbs = [];
     },
     update(dt: number) {
       if (crumbs.length === 0 && !shown) return;

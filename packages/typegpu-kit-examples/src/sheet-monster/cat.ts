@@ -1,6 +1,8 @@
 // The cat as the page sees it: where it is, how much of it shows and what it looks at
 
-import { HEAD, onPage, pose, type Pose, type Stance, type Vec } from './pose.ts';
+import { d } from 'typegpu';
+import { ROW } from './layout.ts';
+import { HEAD, mouthOf, onPage, pose, type Pose, type Stance, type Vec } from './pose.ts';
 
 export interface Point {
   readonly x: number;
@@ -50,7 +52,6 @@ export function createCat(): Cat {
     gait: 0,
     stride: 0,
     crouch: 0.8,
-    sit: 0,
     wiggle: 0,
     leap: 0,
     air: 0,
@@ -81,11 +82,44 @@ export function createCat(): Cat {
   };
 }
 
+/** How quickly each part of a stance gets to where its mind wants it. */
+const RATES = {
+  crouch: 9,
+  leap: 26,
+  air: 30,
+  wiggle: 40,
+  jaw: 28,
+  tilt: 10,
+  eyes: 34,
+  lash: 10,
+  tuck: 10,
+};
+type Part = keyof typeof RATES;
+const PARTS = Object.keys(RATES) as Part[];
+
+/** Moves a cat's stance towards one, with a head that shakes in haste. */
+export function settle({ stance }: Cat, to: Record<Part, number>, dt: number, shakes: boolean) {
+  for (const part of PARTS) {
+    const rate = shakes && part === 'tilt' ? 40 : RATES[part];
+    stance[part] += (to[part] - stance[part]) * ease(dt, rate);
+  }
+}
+
 /** Where on the page a point of the cat is. */
 export const seen = (cat: Cat, p: Vec): Point => {
   const { x, y } = onPage(p);
   return { x: cat.x + x * cat.scale, y: cat.y - y * cat.scale };
 };
+
+/** The nearest place to `x` and `y` for the feet of a cat of this scale to have all of it in a box. */
+export function within({ left, top, right, bottom }: Box, scale: number, x: number, y: number) {
+  const room = Math.min(1.65 * scale, (right - left) / 2);
+  const lowest = bottom - 0.16 * scale;
+  return {
+    x: room < 1 ? (left + right) / 2 : clamp(x, left + room, right - room),
+    y: clamp(y, Math.min(top + 2.05 * scale, lowest), lowest),
+  };
+}
 
 /** The middles of its eyes on the page, from left to right, and how big they are. */
 export function eyesOf(cat: Cat) {
@@ -102,8 +136,48 @@ export function eyesOf(cat: Cat) {
   return { at, size: 0.28 * HEAD * cat.scale };
 }
 
+/**
+ * The two cells or the eyes that they turn into, with the middle and half the size of each.
+ * `cells` are the boxes of the cells.
+ */
+export function standIns(cat: Cat, cells: readonly d.v4f[]) {
+  const eyes = eyesOf(cat);
+  const mix = (a: number, b: number) => a + (b - a) * cat.round;
+  return cells.map((cell, k) => {
+    const eye = eyes.at[k]!;
+    return d.vec4f(
+      mix((cell.x + cell.z) / 2, eye.x),
+      mix((cell.y + cell.w) / 2, eye.y),
+      mix((cell.z - cell.x) / 2, eyes.size),
+      mix(ROW / 2, eyes.size) * Math.max(0.06, cat.stance.eyes),
+    );
+  });
+}
+
 /** The least that its head turns from the page's plane: both eyes always show. */
 const ASIDE = 0.78;
+/** Its heading as it faces right, a little towards the reader. */
+const HEADING = 0.3;
+export const headingOf = (way: number) => (way > 0 ? HEADING : Math.PI - HEADING);
+/** Units from its mouth to its prey as it bites. */
+const SHORT = 0.42;
+
+/** Where its feet are as it bites what is at a point of the page at the end of a leap. */
+export function landingOf(cat: Cat, at: Point, way: number): Point {
+  const bite = pose({
+    ...cat.stance,
+    yaw: headingOf(way),
+    leap: 0.55,
+    crouch: 0.35,
+    air: 0,
+    wiggle: 0,
+    look: way > 0 ? ASIDE : Math.PI - ASIDE,
+    nod: -0.25,
+    tilt: 0,
+  });
+  const mouth = onPage(mouthOf(bite));
+  return { x: at.x - (mouth.x + way * SHORT) * cat.scale, y: at.y + mouth.y * cat.scale };
+}
 
 /** Turns its head and pupils to a point of the page `depth` units in front of it, or to the reader. */
 export function lookAt(cat: Cat, at: Point | 'reader', depth: number, dt: number) {

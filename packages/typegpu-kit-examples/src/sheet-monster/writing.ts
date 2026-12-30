@@ -188,14 +188,19 @@ export function writeSheet(
   writing.flush();
 }
 
+export interface Flag {
+  readonly box: d.v4f;
+  readonly name: string;
+}
+
 /** What the bars around the sheet say. */
 export interface Status {
   readonly cell: Place;
   readonly formula: string;
   readonly says: string;
   readonly undo: number;
-  /** The box of the flag of whoever else has the sheet open. */
-  readonly flag: d.v4f | undefined;
+  /** The box and name on the flag of whoever else has the sheet open. */
+  readonly flag: Flag | undefined;
 }
 
 /** Sets the menu, the formula bar and the tabs. */
@@ -225,8 +230,9 @@ export function writeBars(writing: Writing, page: PageSize, status: Status) {
   if (page.width > 620) writing.set('do not open', next + 24, foot, { ...flat, color: SOFT });
   const { flag } = status;
   if (flag) {
-    const name = { ...flat, em: 10.5, color: WHITE, weight: BOLD, align: 'middle' } as const;
-    writing.set('Anonymous cat', (flag.x + flag.z) / 2, flag.w - 4, name);
+    const { box, name } = flag;
+    const style = { ...flat, em: 10.5, color: WHITE, weight: BOLD, align: 'middle' } as const;
+    writing.set(name, (box.x + box.z) / 2, box.w - 4, style);
   }
   writing.set(status.says, page.width - 12, foot, { ...flat, color: SOFT, align: 'right' });
   writing.flush();

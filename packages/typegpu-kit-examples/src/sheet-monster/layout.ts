@@ -5,6 +5,8 @@ import { d } from 'typegpu';
 
 /** Points on a page at 100%, 880 by 550: a budget large enough to read on a phone. */
 const AREA = 880 * 550;
+/** The smallest page that shows a month, the totals and the fewest lines, whatever the zoom. */
+const LEAST = { width: 372, height: 310 };
 
 /** A character's slot in the sheet, in points: figures and the creature share these slots. */
 export const PITCH = 8;
@@ -51,7 +53,11 @@ export const Page = d.struct({
 /** The page's size in points for a surface: the same area in every shape, less as it zooms in. */
 export function pageOf(surface: Pick<Surface, 'width' | 'height'>, zoom: number) {
   const { width, height } = surface;
-  const pixels = Math.sqrt((width * height) / AREA) * zoom;
+  const pixels = Math.min(
+    Math.sqrt((width * height) / AREA) * zoom,
+    width / LEAST.width,
+    height / LEAST.height,
+  );
   const page = { width: width / pixels, height: height / pixels };
   const across = Math.ceil((page.width - LEFT) / PITCH);
   const down = Math.ceil((page.height - TOP - TABS) / ROW);

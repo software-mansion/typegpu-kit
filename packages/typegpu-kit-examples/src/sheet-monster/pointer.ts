@@ -16,8 +16,17 @@ const ARROW = [
 /** Points around the arrow for its border and shadow. */
 const ROOM = 5;
 const REACH = d.vec2f(12, 19);
+/** Points of the page under its tip that a mouth hides, once it is held. */
+const LIP = 9;
 
-const Hand = d.struct({ at: d.vec2f, shown: d.f32, pressed: d.f32, turn: d.vec2f, size: d.f32 });
+const Hand = d.struct({
+  at: d.vec2f,
+  shown: d.f32,
+  pressed: d.f32,
+  turn: d.vec2f,
+  size: d.f32,
+  held: d.f32,
+});
 
 /** The mouse pointer of whoever has the sheet open while no visitor does. */
 export function createPointer(
@@ -50,7 +59,7 @@ export function createPointer(
   const pipeline = root.createRenderPipeline({
     vertex: tgpu.vertexFn({
       in: { i: d.builtin.vertexIndex },
-      out: { position: d.builtin.position, p: d.vec2f },
+      out: { position: d.builtin.position, p: d.vec2f, drop: d.f32 },
     })(({ i }) => {
       'use gpu';
       const p = std.mix(d.vec2f(-ROOM), REACH + ROOM, d.vec2f(d.f32(i & 1), d.f32(i >>> 1)));
@@ -58,9 +67,9 @@ export function createPointer(
       const turned = d.vec2f(p.x * turn.x - p.y * turn.y, p.x * turn.y + p.y * turn.x);
       const point = hand.$.at + turned * (hand.$.size - 0.14 * hand.$.pressed);
       const clip = (point / page.$.size) * d.vec2f(2, -2) + d.vec2f(-1, 1);
-      return { position: d.vec4f(clip, 0, 1), p };
+      return { position: d.vec4f(clip, 0, 1), p, drop: point.y - hand.$.at.y };
     }),
-    fragment: tgpu.fragmentFn({ in: { p: d.vec2f }, out: d.vec4f })(({ p }) => {
+    fragment: tgpu.fragmentFn({ in: { p: d.vec2f, drop: d.f32 }, out: d.vec4f })(({ p, drop }) => {
       'use gpu';
       const soft = std.fwidth(p.x);
       const off = arrow(p);
@@ -69,18 +78,25 @@ export function createPointer(
       const body = std.saturate(0.5 - off / soft);
       const color = d.vec3f(1) * (border - body) + d.vec3f(0.04) * body;
       const alpha = border + shadow * (1 - border);
-      return d.vec4f(color, alpha) * hand.$.shown;
+      // What is past the lips does not show, and they shade what is just outside
+      const out = drop - LIP * hand.$.held;
+      const open = std.mix(d.f32(1), std.saturate(out / std.fwidth(drop) + 0.5), hand.$.held);
+      const shaded = 1 - 0.6 * hand.$.held * std.saturate(1 - out / 5);
+      return d.vec4f(color * shaded, alpha) * hand.$.shown * open;
     }),
     primitive: { topology: 'triangle-strip' },
     targets: { format, blend: pipelines.blend.over },
   });
 
   return {
-    /** Moves it and turns it about its tip by `angle` radians, `size` times its own, from the next frame on. */
-    write(at: Point, state: { shown: number; pressed: number; angle: number; size: number }) {
-      const { shown, pressed, angle, size } = state;
+    /** Moves it and turns it about its tip by `angle` radians, `size` times its own, and `held` by the tip. */
+    write(
+      at: Point,
+      state: { shown: number; pressed: number; angle: number; size: number; held: number },
+    ) {
+      const { shown, pressed, angle, size, held } = state;
       const turn = d.vec2f(Math.cos(angle), Math.sin(angle));
-      hand.write({ at: d.vec2f(at.x, at.y), shown, pressed, turn, size });
+      hand.write({ at: d.vec2f(at.x, at.y), shown, pressed, turn, size, held });
     },
     draw(pass: TgpuRenderCommands) {
       pipeline.with(pass).draw(4);

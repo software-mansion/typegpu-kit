@@ -20,8 +20,6 @@ export interface Stance {
   stride: number;
   /** 0 stands tall, 1 lies flat to the ground. */
   crouch: number;
-  /** Its haunches down on the ground and its chest up, from 0 to 1. */
-  sit: number;
   /** Side to side of the haunches before a leap. */
   wiggle: number;
   /** 0 on its feet, 1 stretched out in the air. */
@@ -104,13 +102,13 @@ export function pose(s: Stance): Pose {
 
   const bob = Math.sin(s.gait * Math.PI * 4) * 0.025 * s.stride;
   const low = 1 - s.crouch;
-  const hipsUp = lerp(lerp(0.5, 1.06, low), 0.42, s.sit) + s.crouch * 0.12 * (1 - s.sit) + bob;
-  const chestUp = lerp(lerp(0.42, 1.04, low), 1.1, s.sit) - bob + s.leap * 0.12;
+  const hipsUp = lerp(0.5, 1.06, low) + s.crouch * 0.12 + bob;
+  const chestUp = lerp(0.42, 1.04, low) - bob + s.leap * 0.12;
   const side = s.wiggle * 0.12;
-  const long = 1 + s.leap * 0.22 - s.sit * 0.28;
+  const long = 1 + s.leap * 0.22;
   const hips: Vec = [-0.78 * long, hipsUp, side];
   const chest: Vec = [0.62 * long, chestUp, 0];
-  const arch = 0.03 + s.sit * 0.08 - s.leap * 0.04;
+  const arch = 0.03 - s.leap * 0.04;
   const middle = add(mix(hips, chest, 0.48), [0, arch, side * 0.3]);
   const fat = s.belly;
 
@@ -145,11 +143,11 @@ export function pose(s: Stance): Pose {
 
     const hip = add(hips, [0.02, -0.04, z]);
     const planted: Vec = [
-      lerp(hips[0] - 0.02 + back.ahead + s.crouch * 0.26 + s.sit * 0.42, hips[0] - 0.95, s.leap),
+      lerp(hips[0] - 0.02 + back.ahead + s.crouch * 0.26, hips[0] - 0.95, s.leap),
       lerp(paw + back.over, hipsUp - 0.22 + right * 0.05, s.leap),
-      z * (1.05 + s.crouch * 0.25 + s.sit * 0.35),
+      z * (1.05 + s.crouch * 0.25),
     ];
-    const lift = 1 - 0.75 * Math.max(s.crouch, s.sit);
+    const lift = 1 - 0.75 * s.crouch;
     const hock = add(planted, [-0.2 + s.leap * 0.42, 0.34 * lift * (1 - s.leap) + 0.05, 0]);
     const bend = knee(hip, hock, 0.48, 0.46, [1, 0.2, right * 0.3]);
     put(hip, 0.26, bend, 0.16, 0.12);
@@ -162,7 +160,7 @@ export function pose(s: Stance): Pose {
   const links = 8;
   const lowered = Math.max(s.crouch * 1.4, s.leap);
   let from: Vec = add(hips, [-0.24, 0.14, 0]);
-  let up = lerp(0.45, -0.35, Math.min(1, lowered)) - s.sit * 0.6;
+  let up = lerp(0.45, -0.35, Math.min(1, lowered));
   for (let k = 0; k < links; k++) {
     const t = k / links;
     const swing = Math.sin(s.sway - k * 0.62) * s.lash;
@@ -177,10 +175,9 @@ export function pose(s: Stance): Pose {
   }
 
   // The head sits ahead of the chest, lower as it stalks, and turns on its own
-  const stalk = s.crouch * (1 - s.sit);
   const perch = add(chest, [
-    lerp(0.5, 0.56, stalk) - s.sit * 0.22 + s.leap * 0.12,
-    lerp(0.42, 0.3, stalk) + s.sit * 0.2 - s.leap * 0.1,
+    lerp(0.5, 0.56, s.crouch) + s.leap * 0.12,
+    lerp(0.42, 0.3, s.crouch) - s.leap * 0.1,
     0,
   ]);
   const at = turn(perch);

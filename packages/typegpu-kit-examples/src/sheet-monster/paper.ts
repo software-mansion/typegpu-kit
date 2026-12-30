@@ -136,6 +136,12 @@ export function createPaper(
     return d.vec2f(light, dark);
   };
 
+  /** Where a point of the page is in the picture. */
+  const slotsAt = (p: d.v2f) => {
+    'use gpu';
+    return (p - d.vec2f(LEFT, TOP)) / (d.vec2f(page.$.slots) * d.vec2f(PITCH, ROW));
+  };
+
   const paper = tgpu.fragmentFn({ in: { p: d.vec2f }, out: d.vec4f })(({ p }) => {
     'use gpu';
     const soft = std.max(std.fwidth(p), d.vec2f(1e-3));
@@ -164,17 +170,9 @@ export function createPaper(
       color = std.mix(color, GREEN, 0.16);
     }
 
-    // The creature's eyes and nose
-    let painted = d.f32(0);
-    const uv = (p - d.vec2f(LEFT, TOP)) / (d.vec2f(page.$.slots) * d.vec2f(PITCH, ROW));
-    const part = std.textureSampleLevel(picture.$, smooth.$, uv, 0);
+    // The picture that the glyphs are matched to
+    const part = std.textureSampleLevel(picture.$, smooth.$, slotsAt(p), 0);
     if (inside && part.z > 0.01) {
-      const around = std.textureGather(3, picture.$, smooth.$, uv);
-      if (std.any(std.gt(around, d.vec4f(0.5)))) {
-        const face = creature.eyesAt(p, soft);
-        painted = face.x + face.y + face.z + face.w;
-        color = color * (1 - painted) + AMBER * face.x + INK * face.y + NOSE * face.z + face.w;
-      }
       color = std.mix(color, d.vec3f(1 - part.x), page.$.source);
     }
 
@@ -189,7 +187,7 @@ export function createPaper(
     if (across >= 0) {
       line = std.max(line, stroke(q.y - TOP - across * ROW, 1, soft.y));
     }
-    color = std.mix(color, inside ? LINE : HEADER_LINE, line * (1 - painted));
+    color = std.mix(color, inside ? LINE : HEADER_LINE, line);
     const frame = std.max(stroke(q.x - LEFT, 1, soft.x), stroke(q.y - TOP, 1, soft.y));
     color = std.mix(color, HEADER_LINE, frame);
 
@@ -242,7 +240,7 @@ export function createPaper(
     // Cells that turn into eyes: their slits cover the figures at once, their light as they grow
     if (look.$.lit > 0) {
       const eyes = cellsAt(p, pixel) * look.$.lit;
-      const light = eyes.x * look.$.round;
+      const light = eyes.x * std.max(look.$.round, look.$.slit);
       color = color * (1 - light - eyes.y) + d.vec4f(AMBER * light + INK * eyes.y, light + eyes.y);
     }
 
@@ -259,6 +257,17 @@ export function createPaper(
       }
       bar *= look.$.caged;
       color = color * (1 - bar) + d.vec4f(d.vec3f(0.09, 0.1, 0.12) * bar, bar);
+    }
+
+    // The creature's eyes and nose, over its digits and through its bars
+    if (p.x > LEFT && p.y > TOP) {
+      const around = std.textureGather(3, picture.$, smooth.$, slotsAt(p));
+      if (std.any(std.gt(around, d.vec4f(0.5)))) {
+        const face = creature.eyesAt(p, soft) * (1 - page.$.source);
+        const painted = face.x + face.y + face.z + face.w;
+        const tint = AMBER * face.x + INK * face.y + NOSE * face.z + face.w;
+        color = color * (1 - painted) + d.vec4f(tint, painted);
+      }
     }
     return color;
   });

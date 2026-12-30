@@ -96,7 +96,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let seconds = 0;
   /** How pressed the undo button was as it was last written. */
   let button = 0;
-  let flagged = false;
+  let flagged: string | undefined;
   const begin = () => {
     let column = -1;
     paper.columns.write(
@@ -125,7 +125,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     paper.look.patch({
       undo: pressed,
       flagged: life.flag ? 1 : 0,
-      ...(life.flag && { flag: life.flag }),
+      ...(life.flag && { flag: life.flag.box }),
     });
   };
   /** Writes what the sheet says. */
@@ -182,10 +182,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       });
       const changed = sheet.changed();
       if (changed) write();
-      if (changed || life.pressed !== button || flagged !== (life.flag !== undefined))
-        writeAround();
+      if (changed || life.pressed !== button || flagged !== life.flag?.name) writeAround();
       button = life.pressed;
-      flagged = life.flag !== undefined;
+      flagged = life.flag?.name;
       const { hovered, cage } = life;
       paper.look.patch({
         hovered: hovered ? boxOf({ from: hovered, to: hovered }) : d.vec4f(-99, -99, -98, -98),
@@ -194,7 +193,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         lit: cat.lit,
       });
       if (cat.lit > 0) {
-        const eyes = life.standIns();
+        const eyes = life.eyes();
         const from = (eyes[0]!.x + eyes[1]!.x) / 2;
         const { x } = cat.focus;
         paper.look.patch({

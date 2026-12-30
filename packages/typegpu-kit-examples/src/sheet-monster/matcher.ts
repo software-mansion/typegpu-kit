@@ -1,7 +1,7 @@
 import { bindings, type Font } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot, type TgpuUniform } from 'typegpu';
-import { BODY, FLAT, Mark, medianOf, type Marks } from './glyphs.ts';
+import { BODY, edgeOf, FLAT, Mark, type Marks } from './glyphs.ts';
 import { LEFT, Page, PITCH, REGIONS, ROW, SLOTS, TEXELS, TOP } from './layout.ts';
 import type { Picture } from './membrane.ts';
 
@@ -32,10 +32,10 @@ const LOYAL = 0.07;
 const BLANK = 0.035;
 /** Cover from which the creature takes a slot. */
 const TAKEN = 0.1;
-/** Colours in display values: the creature's ink from light to dark, and its nose and mouth. */
+/** Colours in display values: the creature's ink from light to dark, and its open mouth. */
 const PALE = d.vec3f(0.36, 0.41, 0.46);
 const INK = d.vec3f(0.055, 0.075, 0.1);
-const RED = d.vec3f(0.78, 0.1, 0.12);
+const JAW = d.vec3f(0.36, 0.05, 0.08);
 
 const COUNT = REGIONS.x * REGIONS.y;
 /** The regions' values, four to a vector. */
@@ -124,7 +124,7 @@ export function createMatcher(
               std.mix(shape.uv.xy, shape.uv.zw, std.saturate(uv)),
               0,
             );
-            const edge = (medianOf(texel) - 0.5) * range + level.z;
+            const edge = edgeOf(texel, level.z, range);
             const inside = std.all(std.eq(uv, std.saturate(uv))) && inked.$[which] === 1;
             sum += std.select(d.f32(0), std.saturate(edge * 24 + 0.5), inside);
           }
@@ -205,8 +205,8 @@ export function createMatcher(
       const mark = Mark(drawn.$[slot]);
       mark.fresh *= std.exp(-page.$.gap * 11);
       if (cover.x < TAKEN) {
-        mark.color.w *= std.exp(-page.$.gap * 30);
-        if (mark.color.w < 0.01) {
+        mark.color.w *= std.exp(-page.$.gap * 70);
+        if (mark.color.w < 0.06) {
           mark.color.w = 0;
           shown.$[slot] = 0;
         }
@@ -302,7 +302,7 @@ export function createMatcher(
       mark.em += (level.xy - mark.em) * quick;
       mark.weight += (level.z - mark.weight) * quick;
       const tone = std.saturate(mean * 1.5 + 0.1);
-      const ink = std.mix(std.mix(PALE, INK, tone), RED, std.saturate(cover.z * 2.5));
+      const ink = std.mix(std.mix(PALE, INK, tone), JAW, std.saturate(cover.z * 2.5));
       const presence = std.saturate((cover.w / std.max(cover.x, 0.01)) * 4);
       mark.color.rgb = d.vec3f(ink);
       mark.color.w += (presence - mark.color.w) * sudden;
