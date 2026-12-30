@@ -139,6 +139,20 @@ export function createSolver(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>,
       keep(arm, deep, up, std.mix(RUB.glass, now.slip, under.w), drift, -1, -velocity.y);
       return;
     }
+    const aside = roundRect(p.xz, PHONE_HALF, PHONE.corner);
+    if (p.y > -PHONE.thick && aside < 0) {
+      // Under the glass already, so out through the phone's side
+      const e = d.vec2f(0.002, 0);
+      const out = std.normalize(
+        d.vec2f(
+          roundRect(p.xz + e, PHONE_HALF, PHONE.corner) - aside,
+          roundRect(p.xz + e.yx, PHONE_HALF, PHONE.corner) - aside,
+        ) + 1e-7,
+      );
+      const side = d.vec3f(out.x, 0, out.y);
+      keep(arm, -aside, side, RUB.glass, d.vec3f(), -1, -std.dot(velocity, side));
+      return;
+    }
     const deep = FLOOR - p.y;
     if (deep < -reach) return;
     keep(arm, deep, up, RUB.floor, d.vec3f(), -1, -velocity.y);
@@ -188,26 +202,28 @@ export function createSolver(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>,
         }
       }
 
-      // The phone's edge under a thing that hangs over it
+      // The phone's edge under a thing that hangs over it, nearest to five places along the thing
       const half = d.vec2f(PHONE_HALF);
-      const inside = roundRect(body.position.xz, half, PHONE.corner);
       const span = std.length(shape.half);
-      if (std.abs(inside) < span && body.position.y > -0.1 && body.position.y < span) {
-        const e = d.vec2f(0.002, 0);
-        const slope = d.vec2f(
-          roundRect(body.position.xz + e, half, PHONE.corner) - inside,
-          roundRect(body.position.xz + e.yx, half, PHONE.corner) - inside,
-        );
-        const out = slope / std.max(std.length(slope), 1e-6);
+      if (body.position.y > -0.1 && body.position.y < span) {
         for (let k = -2; k <= 2; k++) {
-          const along = d.vec2f(-out.y, out.x) * (d.f32(k) * 0.45 * shape.half.x);
-          const edge = body.position.xz - out * (inside + 0.001) + along;
+          const along = turned(body.turn, d.vec3f(d.f32(k) * 0.48 * shape.half.x, 0, 0));
+          const spot = body.position.xz + along.xz;
+          const inside = roundRect(spot, half, PHONE.corner);
+          if (std.abs(inside) > span) continue;
+          const e = d.vec2f(0.002, 0);
+          const slope = d.vec2f(
+            roundRect(spot + e, half, PHONE.corner) - inside,
+            roundRect(spot + e.yx, half, PHONE.corner) - inside,
+          );
+          const out = slope / std.max(std.length(slope), 1e-6);
+          const edge = spot - out * (inside + 0.001);
           const under = underfoot(d.vec3f(edge.x, 0, edge.y));
           const arm = d.vec3f(edge.x, under.z, edge.y) - body.position;
           const way = slabOut(unturned(body.turn, arm), shape.half, shape.corner);
           if (way.w > 0.001) continue;
           const normal = turned(body.turn, way.xyz) * -1;
-          if (normal.y < 0.15) continue;
+          if (normal.y < 0.15 && std.dot(normal.xz, out) < 0.2) continue;
           const closing = -std.dot(velocity + std.cross(spin, arm), normal);
           const drift = d.vec3f(under.x, 0, under.y);
           const rub = std.mix(RUB.glass, now.slip, under.w);

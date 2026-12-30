@@ -23,7 +23,7 @@ import { createDirector } from './director.ts';
 import { createFaces } from './faces.ts';
 import { createIcons } from './icons.ts';
 import { createScreen } from './screen.ts';
-import { COUNT, DOCK, PARTICLES, PLAYERS, STEPS, type V3 } from './stage.ts';
+import { COIN, COUNT, DOCK, PARTICLES, PLAYERS, STEPS, type V3 } from './stage.ts';
 import { createStudio } from './studio.ts';
 import { createVeil } from './veil.ts';
 import { createPrint, SETS, WALLPAPERS } from './wallpapers.ts';
@@ -44,7 +44,11 @@ type Fabric = keyof typeof FABRICS;
 /** The camera at rest, and what a yank adds to it. */
 const SHOT = {
   rest: { yaw: 0.38, pitch: 0.76, distance: 3.55 },
-  yank: { yaw: 0.14, pitch: -0.24, distance: -0.25 },
+  yank: { yaw: 0.14, pitch: -0.24, distance: -0.25, height: 0 },
+  /** While the things hang in the air, and while they lie on the floor. */
+  laying: { yaw: 0.04, pitch: -0.06, distance: 0.55, height: 0.1 },
+  spill: { yaw: 0.1, pitch: 0.06, distance: 1.7, height: -0.42 },
+  still: { yaw: 0, pitch: 0, distance: 0, height: 0 },
   target: [-0.03, -0.05, 0.1],
   fov: 0.52,
 } as const;
@@ -54,6 +58,8 @@ const SETTLE = 260;
 const BARE = 0.004;
 /** A body leaning past this no longer stands: the cosine of its lean. */
 const STANDS = 0.86;
+/** The same for the coin, which leans as it spins. */
+const LEANS = 0.5;
 
 /** The tablecloth trick: a phone's wallpaper as a real cloth, and its icons standing on it. */
 export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
@@ -146,8 +152,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let time = 0;
   let lit = 0;
   let wallpaper = 0;
-  /** What the shot adds to the camera now, and what it added last frame. */
-  let shot = 0;
+  /** What the shot adds to the camera now. */
+  const shot = { yaw: 0, pitch: 0, distance: 0, height: 0 };
   const gust = d.vec3f();
 
   /** The backdrop's colours, easing from one wallpaper's to the next's. */
@@ -214,14 +220,21 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   /** Moves the camera down and in as the cloth goes, on top of the reader's own orbit. */
   const film = (dt: number) => {
-    const { phase, since } = director;
-    const near = phase === 'whip' || (phase === 'after' && since < 2.6) ? 1 : 0;
-    const before = shot;
-    shot += (near - shot) * clock.ease(dt, near ? 1.7 : 1.3);
-    const step = shot - before;
-    view.goal.yaw += SHOT.yank.yaw * step;
-    view.goal.pitch += SHOT.yank.pitch * step;
-    view.goal.distance += SHOT.yank.distance * step * fit;
+    const { phase } = director;
+    let to: Readonly<typeof shot> = SHOT.still;
+    if (phase === 'lift' || phase === 'lay') to = SHOT.laying;
+    else if (phase !== 'rest' && phase !== 'drop' && standing < PLAYERS / 2) to = SHOT.spill;
+    else if (phase === 'whip' || phase === 'after') to = SHOT.yank;
+    const share = clock.ease(dt, 1.7);
+    const by = (part: keyof typeof shot) => {
+      const step = (to[part] - shot[part]) * share;
+      shot[part] += step;
+      return step;
+    };
+    view.goal.yaw += by('yaw');
+    view.goal.pitch += by('pitch');
+    view.goal.distance += by('distance') * fit;
+    view.goal.target[1] += by('height');
   };
   /** How much farther the eye stands in a narrow picture. */
   let fit = 1;
@@ -242,7 +255,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const dt = Math.min(frame.dt, 0.1);
       time += dt;
       frameUp();
-      const { take, stack, turnedOver } = director.update(dt, bare);
+      const { take, stack, turnedOver } = director.update(dt, bare, standing);
       if (turnedOver) {
         wallpaper++;
         dress();
@@ -253,12 +266,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
       bare = (covering.take() ?? (bare ? 0 : PARTICLES)) < PARTICLES * BARE;
       const latest = seen.take();
-      if (latest) {
-        standing = 0;
+      const { phase } = director;
+      if (phase === 'rest') standing = PLAYERS;
+      else if (latest && phase !== 'lift' && phase !== 'lay' && phase !== 'drop') {
+        let up = 0;
         for (let k = 0; k < COUNT; k++) {
           const body = latest[k]!;
-          if (k !== DOCK && body.upright > STANDS && body.position.y > -0.05) standing++;
+          const least = k === COIN ? LEANS : STANDS;
+          if (k !== DOCK && body.upright > least && body.position.y > -0.05) up++;
         }
+        // What fell stays fallen
+        standing = Math.min(standing, up);
       }
 
       const steps = sim.update(dt);
@@ -284,6 +302,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         hover: director.hover,
         gust,
         cling: director.cling,
+        calm: director.calm,
         twist: director.phase === 'whip' ? 1 : 0,
         time,
       });

@@ -58,7 +58,7 @@ export interface Thing {
 }
 
 const COLUMN = 0.245;
-const ROWS = [-0.67, -0.31, 0.045, 0.45] as const;
+const ROWS = [-0.67, -0.31, 0.045, 0.42] as const;
 const column = (k: number) => (k - 1.5) * COLUMN;
 const TILE = { half: [0.09, 0.09, 0.033] as V3, corner: 0.034, mass: 0.42 };
 

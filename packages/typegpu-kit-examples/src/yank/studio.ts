@@ -27,6 +27,8 @@ const PANELS = [
   { towards: d.vec3f(0.9, 0.42, 0.25), size: d.vec2f(0.14, 0.75), light: d.vec3f(2.6, 2.9, 3.5) },
   { towards: d.vec3f(-0.75, 0.3, 0.75), size: d.vec2f(0.1, 0.5), light: d.vec3f(2.4, 2, 1.7) },
   { towards: d.vec3f(0.12, 0.62, 0.9), size: d.vec2f(0.75, 0.24), light: d.vec3f(1.9, 1.75, 1.55) },
+  // A card low in front, which the coin's upright face mirrors
+  { towards: d.vec3f(0.1, -0.6, 0.8), size: d.vec2f(0.7, 0.34), light: d.vec3f(1.5, 1.3, 1.05) },
 ].map(({ towards, ...panel }) => {
   const front = std.normalize(towards);
   const right = std.normalize(std.cross(d.vec3f(0, 1, 0), front));

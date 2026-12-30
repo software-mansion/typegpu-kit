@@ -14,7 +14,7 @@ export type Take =
   | { readonly by: 'ray'; readonly origin: V3; readonly direction: V3 };
 
 /** Seconds of the viewer's time each phase lasts. */
-const LASTS = { rest: 0.45, tug: 0.75, slack: 5, after: 3.3, lift: 0.7, lay: 1.2, drop: 1 };
+const LASTS = { rest: 0.45, tug: 0.75, slack: 5, after: 3.3, spill: 2.1, lift: 0.7, lay: 1.2, drop: 1 };
 /** Seconds after the last touch before the idle hand pulls again. */
 const PATIENCE = 6;
 /** Where the idle hand tugs and yanks, towards the viewer and to the right. */
@@ -27,6 +27,8 @@ const FAILS_EVERY = 3;
 const SNATCH = { rate: 160, reach: 5.5 };
 /** Seconds after a flick begins in which its top speed still counts. */
 const MEASURE = 0.055;
+/** The fastest a pointer pulls, in metres per second. */
+const FASTEST = 14;
 /** Metres the things hover over the glass while a cloth is laid. */
 const HOVER = 0.36;
 /** The share of the drop in which they come down, before they are let go. */
@@ -71,6 +73,10 @@ export function createDirector(tempo: Tempo) {
   const hand: V3 = [0, 0, 0];
   const goal: V3 = [0, 0, 0];
   const way: V3 = [0, 0, 0];
+  /** Where the pointer is on the glass, and where it was a frame ago. */
+  const finger: V3 = [0, 0, 0];
+  const lately: V3 = [0, 0, 0];
+  let pressed = false;
   let speed = 0;
   /** The speed a yank was measured at. */
   let measured = 0;
@@ -82,6 +88,8 @@ export function createDirector(tempo: Tempo) {
   /** Whether the cloth was yanked away, and whether it is off the glass. */
   let clear = false;
   let off = false;
+  /** Whether nothing stands any more. */
+  let spilt = false;
 
   const enter = (next: Phase) => {
     phase = next;
@@ -140,7 +148,10 @@ export function createDirector(tempo: Tempo) {
     },
     held(dt) {
       const pace: V3 = [0, 0, 0];
-      for (let i = 0; i < 3; i++) pace[i] = (goal[i]! - hand[i]!) / Math.max(dt, 1e-3);
+      for (let i = 0; i < 3; i++) {
+        pace[i] = (finger[i]! - lately[i]!) / Math.max(dt, 1e-3);
+        goal[i] = finger[i]!;
+      }
       const now = Math.hypot(...pace);
       speed += (now - speed) * clock.ease(dt, 30);
       const turn = clock.ease(dt, 30);
@@ -152,6 +163,10 @@ export function createDirector(tempo: Tempo) {
       if (since > LASTS.slack) enter('lift');
     },
     whip(dt) {
+      if (pressed && since < MEASURE) {
+        const pace = Math.hypot(finger[0] - lately[0], finger[2] - lately[2]) / Math.max(dt, 1e-3);
+        measured = Math.min(Math.max(measured, pace), FASTEST);
+      }
       follow(dt);
       if (grip === 0 || (off && travelled > 0.6)) {
         clear = true;
@@ -160,7 +175,7 @@ export function createDirector(tempo: Tempo) {
     },
     after(dt) {
       if (clear) follow(dt);
-      if (since > LASTS.after) enter('lift');
+      if (since > (spilt ? LASTS.spill : LASTS.after)) enter('lift');
     },
     lift(dt) {
       if (!clear && since > 0.3) {
@@ -227,6 +242,11 @@ export function createDirector(tempo: Tempo) {
       if (phase === 'drop') return 9;
       return phase === 'rest' ? 3 : 0;
     },
+    /** How soon the cloth comes to rest: a flutter lasts while it flies, and dies as it lies. */
+    get calm() {
+      if (phase === 'whip' || phase === 'after' || phase === 'lay') return 0.35;
+      return phase === 'held' ? 2.5 : 5;
+    },
     /** Height the things hover at, below 0 while they stand by themselves. */
     get hover() {
       if (phase === 'lift') return HOVER * smooth(clamp(since / LASTS.lift));
@@ -240,7 +260,8 @@ export function createDirector(tempo: Tempo) {
       quiet = 0;
       if (phase === 'after' && since > 0.6) enter('lift');
       if (phase !== 'rest' && phase !== 'tug' && phase !== 'slack') return false;
-      for (let i = 0; i < 3; i++) hand[i] = goal[i] = at[i]!;
+      for (let i = 0; i < 3; i++) hand[i] = goal[i] = finger[i] = lately[i] = at[i]!;
+      pressed = true;
       for (let i = 0; i < 3; i++) way[i] = 0;
       speed = 0;
       reach({ by: 'ray', origin, direction });
@@ -249,11 +270,11 @@ export function createDirector(tempo: Tempo) {
     },
     drag(at: V3) {
       quiet = 0;
-      if (phase !== 'held') return;
-      for (let i = 0; i < 3; i++) goal[i] = at[i]!;
+      for (let i = 0; i < 3; i++) finger[i] = at[i]!;
     },
     letGo() {
       quiet = 0;
+      pressed = false;
       if (phase !== 'held') return;
       grip = 0;
       enter('slack');
@@ -267,14 +288,16 @@ export function createDirector(tempo: Tempo) {
     },
 
     /**
-     * Moves on by `dt` seconds of the viewer's time, with the glass `bare` or not, and says what to
-     * do to the cloth.
+     * Moves on by `dt` seconds of the viewer's time, with the glass `bare` or not and so many things
+     * `standing`, and says what to do to the cloth.
      */
-    update(dt: number, bare: boolean) {
+    update(dt: number, bare: boolean, standing: number) {
       off = bare;
+      spilt = standing === 0;
       since += dt;
       quiet += dt;
       phases[phase](dt);
+      for (let i = 0; i < 3; i++) lately[i] = finger[i]!;
       // The clock drops as a yank bites, and picks up once the cloth is gone
       const biting = phase === 'whip' && since > MEASURE;
       const lingering = phase === 'after' && clear && since < 0.35;

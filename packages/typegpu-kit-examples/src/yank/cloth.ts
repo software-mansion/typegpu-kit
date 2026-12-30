@@ -67,6 +67,8 @@ export const Moment = d.struct({
   gust: d.vec3f,
   /** How strongly the glass draws the cloth to where it belongs on it, per second. */
   cling: d.f32,
+  /** Share of its speed the cloth loses, per second. */
+  calm: d.f32,
   /** 1 while a yank may set the coin spinning. */
   twist: d.f32,
 });
@@ -95,6 +97,18 @@ const flatOf = (cell: d.v2u) => {
   'use gpu';
   const middle = d.vec2f(CLOTH_SIZE[0], CLOTH_SIZE[1]) * 0.5;
   return (d.vec2f(cell) * SPACING - middle) * d.vec2f(1, -1);
+};
+
+/** Where a particle that belongs at `flat` lies on the phone, its margins straight down. */
+const laidAt = (flat: d.v2f) => {
+  'use gpu';
+  const half = d.vec2f(PHONE_HALF);
+  const over = std.max(roundRect(flat, half, PHONE.corner), 0);
+  const outer = std.max(std.abs(flat) - half + PHONE.corner, d.vec2f());
+  const side = std.select(d.vec2f(-1), d.vec2f(1), std.ge(flat, d.vec2f()));
+  const out = (outer / std.max(std.length(outer), 1e-6)) * side;
+  const place = flat - out * (over * 0.96 - 0.004);
+  return d.vec3f(place.x, THICK * 0.5 - over, place.y);
 };
 
 export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) {
@@ -132,21 +146,36 @@ export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) 
     if (gid.x >= COLUMNS || gid.y >= ROWS) return;
     const i = at(gid.x, gid.y);
     const now = moment.$;
-    const start = main.$[i].xyz;
+    let start = main.$[i].xyz;
     const normal = normals.$[i].xyz;
     let velocity = velocities.$[i].xyz;
 
     const through = velocity - now.gust;
     velocity -= normal * std.dot(through, normal) * std.min(now.air * now.dt, 0.5);
-    velocity *= 1 - std.min(0.35 * now.dt, 0.5);
+    velocity *= 1 - std.min(now.calm * now.dt, 0.5);
     velocity.y -= GRAVITY * now.dt;
 
     let next = start + velocity * now.dt;
-    if (now.cling > 0 && std.abs(start.y) < UNDERFOOT) {
+    if (now.cling > 0) {
       const flat = flatOf(gid.xy);
-      const inside = std.smoothstep(0, -0.05, roundRect(flat, PHONE_HALF, PHONE.corner));
-      const drawn = (flat - start.xz) * (inside * std.min(now.cling * now.dt, 0.2));
-      next += d.vec3f(drawn.x, 0, drawn.y);
+      const inside = std.smoothstep(0.1, -0.05, roundRect(flat, PHONE_HALF, PHONE.corner));
+      const drawn = std.min(now.cling * now.dt, 0.2) * (0.25 + 0.75 * inside);
+      next += (laidAt(flat) - start) * drawn;
+      // Whatever slipped into the phone comes out on the side it belongs to
+      const sunk = roundRect(next.xz, PHONE_HALF, PHONE.corner);
+      if (sunk < 0 && next.y < 0) {
+        const core = PHONE_HALF - PHONE.corner;
+        const outward = flat - std.clamp(flat, core * -1, core);
+        const over = roundRect(flat, PHONE_HALF, PHONE.corner);
+        if (over < -PHONE.rim && next.y < -0.005) {
+          next.y = THICK * 0.5;
+          start = d.vec3f(next);
+        } else if (over > 0 && next.y < -PHONE.rim && next.y > -PHONE.thick) {
+          const out = std.normalize(outward + d.vec2f(0, 1e-5)) * std.min(THICK * 0.5 - sunk, 0.02);
+          next += d.vec3f(out.x, 0, out.y);
+          start = d.vec3f(next);
+        }
+      }
     }
     const hold = holds.$[i];
     const firm = hold.w * now.grip;
@@ -428,15 +457,7 @@ export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) 
     'use gpu';
     if (gid.x >= COLUMNS || gid.y >= ROWS) return;
     const i = at(gid.x, gid.y);
-    const flat = flatOf(gid.xy);
-    const half = d.vec2f(PHONE_HALF);
-    const over = std.max(roundRect(flat, half, PHONE.corner), 0);
-    const q = std.abs(flat) - half + PHONE.corner;
-    const outer = std.max(q, d.vec2f());
-    const side = std.select(d.vec2f(-1), d.vec2f(1), std.ge(flat, d.vec2f()));
-    const out = (outer / std.max(std.length(outer), 1e-6)) * side;
-    const place = flat - out * (over * 0.96 - 0.004);
-    main.$[i] = d.vec4f(place.x, THICK * 0.5 - over, place.y, 1);
+    main.$[i] = d.vec4f(laidAt(flatOf(gid.xy)), 1);
     velocities.$[i] = d.vec4f();
     holds.$[i] = d.vec4f();
     normals.$[i] = d.vec4f(0, 1, 0, 0);
