@@ -32,6 +32,9 @@ const PACE = (Math.PI * 2) / 1.25;
 const SLOWS = 0.5;
 const SLOWING = 1.0;
 const CREEP = 0.035;
+/** When whoever waits taps the phone, twice, and the radians its spinner then runs ahead. */
+const TAP = 9.55;
+const TAPPED = Math.PI * 4;
 /** Where the sun stands when the way in ends, in radians before noon. */
 const ARRIVES = -0.12;
 
@@ -72,21 +75,21 @@ const axis = through([[0, 1], [1.2, 1], [2.6, 0.82], [3.8, 0.4], [5, 0.06], [5.8
 const lens = through([[0, Math.log(0.1)], [0.6, Math.log(0.105)], [3.6, Math.log(0.8)], [5, Math.log(0.86)]]);
 /** Where the eye stands around the phone. */
 const pitch = through([
-  [0, BENCH], [3.8, BENCH], [5.2, 0.22], [6, 0.23], [6.7, 0.17], [7.4, 0.13], [8.2, 0.13], [9.4, 0.3],
-  [10.6, PHONE.pitch],
+  [0, BENCH], [3.8, BENCH], [5.1, 0.22], [5.8, 0.23], [6.4, 0.17], [7, 0.13], [7.7, 0.13], [8.8, 0.32],
+  [9.8, 0.5], [10.7, PHONE.pitch],
 ]);
 /** Where the planet's edge ahead stands in the picture, in half pictures above its middle. */
 const edge = through([
   [0, RING], [0.6, RING * 1.09], [1.6, 0.41], [2.6, 0.5], [3.8, 0.42], [5.4, 0.3], [7.4, 0.3],
 ]);
 /** How far the eye has turned from that edge to the phone. */
-const turned = through([[6.6, 0], [8.8, 1]]);
+const turned = through([[6.3, 0], [8.4, 1]]);
 /** Stops of exposure. */
 const stops = through([
-  [0, 6.9], [0.5, 6.7], [1.5, 4.6], [2.6, 3.7], [3.6, 4.7], [4.4, 4.6], [5.2, 3.5], [6.4, 3.5], [7.6, 3.75],
+  [0, 6.9], [0.5, 6.7], [1.4, 3.9], [2.4, 3.2], [3.6, 4.6], [4.4, 4.6], [5.2, 3.5], [6.4, 3.5], [7.6, 3.75],
 ]);
 /** How far the sun stands from the ring's axis: a wide angle darkens the spinner's tail. */
-const tilt = through([[0, 0.3], [0.8, 0.32], [2.6, 0.3], [7.6, 0.294]]);
+const tilt = through([[0, 0.3], [0.4, 0.33], [1.4, 0.72], [2.2, 0.68], [3.5, 0.33], [7.6, 0.294]]);
 /** Brightness of the sun's own disc, and how much of its light blooms in the lens. */
 const glare = through([[3, 0], [3.6, 3], [5, 5], [6, 12], [7.4, 30]]);
 const glow = through([[0.35, 0], [1.6, 0.1], [10, 0.1], [11, 0]]);
@@ -94,13 +97,19 @@ const grounded = through([[4.6, 0], [6.2, 1], [10.6, 1], [11.2, 0]]);
 /** Night's own light: airglow, stars and cities. */
 const track = through([[0, 0.00032], [0.6, 0.00028], [1.8, 0.0008], [4, 0.0005], [6, 0.0001], [7, 0]]);
 const stars = through([[0.4, 0], [1.8, 0.2], [4.2, 0.3], [5.1, 0.06], [7, 0.03]]);
-const cities = through([[0.3, 0], [1.5, 0.35], [2.6, 0.7], [3.6, 0.45], [5, 0.4], [6.4, 0.1]]);
+const cities = through([[0.3, 0], [1.5, 0.2], [2.6, 0.6], [3.6, 0.45], [5, 0.4], [6.4, 0.1]]);
 /** How much weather there is: a page has none. */
 const weather = through([[0.4, 0], [1.6, 1]]);
 /** How much colour shows: a page is grey, its spinner too. */
 const tint = through([[0.25, 0], [1.3, 1]]);
 /** The page's grey behind the spinner. */
 const page = through([[0, 0.02], [0.4, 0.016], [1.5, 0]]);
+
+/** How far a thumb is down on the glass, and how far both have left it. */
+const tap = through([
+  [TAP - 0.62, 0], [TAP - 0.44, 1], [TAP - 0.24, 0.25], [TAP, 1], [TAP + 0.3, 0],
+]);
+const parted = through([[TAP + 0.4, 0], [TAP + 1.2, 1]]);
 
 const facing = (up: number, round: number): Vector => [
   Math.cos(up) * Math.sin(round),
@@ -122,8 +131,9 @@ export const PHONE_FACES = facing(PHONE.pitch, PHONE.yaw);
 export const turnAt = (t: number) => {
   // Integrated from the end, so that every way in ends at the same hour
   const slow = Math.exp(-Math.max(t - SLOWS, 0) / SLOWING);
+  const tapped = TAPPED * (1 - Math.min(1, Math.max(0, (t - TAP + TURN) / 1.2))) ** 3;
   const spent = SLOWING * slow - SLOWING * Math.exp(-(TURN - SLOWS) / SLOWING);
-  return ARRIVES - PACE * (spent + Math.max(SLOWS - t, 0)) - CREEP * (TURN - t);
+  return ARRIVES - PACE * (spent + Math.max(SLOWS - t, 0)) - CREEP * (TURN - t) - tapped;
 };
 
 /** The unit vector to the sun at an angle around the ring, `from` radians off its axis. */
@@ -146,10 +156,10 @@ export function chart(aspect: number) {
   // A narrow picture swings less far round, which keeps the sun in it
   const swing = 0.36 * Math.min(1, 0.2 + 0.6 * aspect);
   const yaw = through([
-    [6, 0], [7.4, swing * 0.3], [8.4, swing], [9.5, swing], [10.7, PHONE.yaw],
+    [5.8, 0], [7, swing * 0.3], [7.9, swing], [9, swing], [10.3, PHONE.yaw],
   ]);
   /** Kilometres from the phone where its screen just covers the picture. */
-  const end = Math.min(width / aspect, height) / (2 * spread(TURN) * 1000) / 1.02;
+  const end = Math.min(width / aspect, height) / (2 * spread(TURN) * 1000) / 1.09;
   const size = (km: number) => RADIUS / km;
   const reach = through(
     (
@@ -160,13 +170,14 @@ export function chart(aspect: number) {
         [2.6, 0.95 * spread(2.6)],
         [3.8, 2.5 * spread(3.8)],
         [5.2, size(130)],
-        [6, size(14)],
-        [6.7, size(1)],
-        [7.4, size(0.075)],
-        [8.2, size(0.0062)],
-        [9.4, size(0.0014)],
-        [10.6, size(end * 2.1)],
-        [TURN - 0.35, size(end * 1.05)],
+        [5.8, size(14)],
+        [6.4, size(1)],
+        [7, size(0.075)],
+        [7.7, size(0.0062)],
+        [8.7, size(0.0014)],
+        [9.5, size(end * 4)],
+        [10.4, size(end * 2.7)],
+        [TURN - 0.3, size(end * 1.08)],
         [TURN, size(end)],
       ] satisfies Key[]
     ).map(([t, v]) => [t, Math.log(v)] as const),
@@ -213,6 +224,8 @@ export function chart(aspect: number) {
       weather: weather(t),
       tint: tint(t),
       tilt: tilt(t),
+      tap: tap(t),
+      parted: parted(t),
       glare: glare(t),
       glow: glow(t),
       /** The planet's middle against the picture's half height. */

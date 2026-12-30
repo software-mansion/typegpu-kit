@@ -44,7 +44,7 @@ export function createWords(root: TgpuRoot, font: Font, page: TgpuUniform<typeof
   let shown = -1;
   return {
     drawing: words.drawing,
-    /** Says that it loads, and for how many days. */
+    /** Says that it loads, and on which day once there is one to say. */
     say(days: number) {
       if (days === shown) return;
       shown = days;

@@ -18,7 +18,7 @@ import { createAir } from './air.ts';
 import { createAudio } from './audio.ts';
 import { chart, RING, sunAt, TURN, turnAt, wrap, type Pose } from './journey.ts';
 import { createNoise } from './land.ts';
-import { createPlace, Shown } from './place.ts';
+import { createPlace, onIslet, Shown } from './place.ts';
 import { createPlanet, Eye } from './planet.ts';
 import { createSpin } from './spin.ts';
 import { createWords, Page } from './words.ts';
@@ -40,6 +40,12 @@ export interface SceneOptions {
   readonly font: Baked;
 }
 
+/** The next page has no bench before it yet. */
+const nothing = (_origin: d.v3f, _dir: d.v3f) => {
+  'use gpu';
+  return false;
+};
+
 const unit = (value: number) => Math.min(1, Math.max(0, value));
 
 const grade = (color: d.v3f) => {
@@ -58,21 +64,21 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     hdr: { format: HDR, sampled: true },
     page: { format: HDR, sampled: true, storage: true, mips: 7 },
   });
-  const values = { speed: 1, air: 1.4, haze: 0.8, clouds: 0.6, exposure: 0, sound: true };
+  const values = { speed: 1, air: 1.4, haze: 0.8, clouds: 0.6, sound: true };
   const air = createAir(root, { rayleigh: values.air, haze: values.haze });
   const noise = createNoise(root);
   const font = text.font(root, options.font);
 
   /** One spinner: the page on the screen, or the next one on the phone. */
-  const spinner = () => {
+  const spinner = (hidden: (origin: d.v3f, dir: d.v3f) => boolean) => {
     const eye = root.createUniform(Eye);
     const page = root.createUniform(Page);
     const words = createWords(root, font, page);
-    const planet = createPlanet({ eye, air, noise });
+    const planet = createPlanet({ eye, air, noise, hidden });
     return { eye, page, words, planet };
   };
-  const here = spinner();
-  const next = spinner();
+  const here = spinner(onIslet);
+  const next = spinner(nothing);
   const shown = root.createUniform(Shown);
   const place = createPlace(root, { eye: here.eye, shown, page: screen.page, air, noise });
 
@@ -120,7 +126,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       position: d.vec3f(...pose.position),
       pixel: (2 * pose.half) / screen.height,
       right: d.vec3f(...pose.right),
-      exposure: pose.exposure * 2 ** (values.exposure + adapted * pose.grounded * NIGHT_STOPS),
+      exposure: pose.exposure * 2 ** (adapted * pose.grounded * NIGHT_STOPS),
       up: d.vec3f(...pose.up),
       stars: pose.stars,
       forward: d.vec3f(...pose.forward),
@@ -136,7 +142,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       night: adapted * pose.grounded,
     });
     view.page.write({ size: pose.ring / RING, middle: pose.middle, light: 1, caption });
-    view.words.say(spin.days);
+    view.words.say(spin.shown > 0.01 ? spin.days + 1 : 0);
   };
 
   const settings: Settings<typeof values> = {
@@ -146,7 +152,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       air: { min: 0.3, max: 4, step: 0.05 },
       haze: { min: 0, max: 5, step: 0.05 },
       clouds: { min: 0, max: 1, step: 0.01 },
-      exposure: { min: -2, max: 2, step: 0.1 },
       sound: {},
     },
     write(key) {
@@ -181,11 +186,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (screen.width / screen.height !== aspect) {
         aspect = screen.width / screen.height;
         way = chart(aspect);
-        shown.write({
-          half: d.vec2f(...way.half),
-          span: d.vec2f(...way.span),
-          rows: screen.height,
-        });
       }
       time += frame.dt;
       spin.update(frame.dt);
@@ -201,6 +201,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       open += (dark - open) * (1 - Math.exp(-frame.dt * 4));
       const caption = spin.shown * unit(pose.ring * 1.6 - 1.2) * unit(pose.km / 0.0012 - 1);
       show(here, pose, clock, caption, open);
+      shown.write({
+        half: d.vec2f(...way.half),
+        span: d.vec2f(...way.span),
+        rows: screen.height,
+        tap: pose.tap,
+        parted: pose.parted,
+      });
       final.settings.patch({ glowIntensity: pose.glow });
       near = pose.km < PLACE_NEAR;
 

@@ -38,6 +38,7 @@ const CLOUD = 6;
 /** Kilometres a tile of noise spans for land, clouds and fine relief. */
 const LAND = 900;
 const WEATHER = 620;
+const SYSTEMS = 2100;
 /** Steps through the air for a pixel, and for a reflection. */
 const STEPS = 30;
 const MIRROR_STEPS = 8;
@@ -70,9 +71,15 @@ const mapOf = (up: d.v3f) => {
 
 /** Draws the planet, its air, its sea and its cities, and the sky behind them, for one eye. */
 export function createPlanet(
-  options: { eye: TgpuUniform<typeof Eye>; air: Atmosphere; noise: Noise },
+  options: {
+    eye: TgpuUniform<typeof Eye>;
+    air: Atmosphere;
+    noise: Noise;
+    /** Whether something drawn over the planet hides it along a ray from the eye. */
+    hidden: (origin: d.v3f, dir: d.v3f) => boolean;
+  },
 ) {
-  const { eye, air, noise } = options;
+  const { eye, air, noise, hidden } = options;
   const starAt = skies.stars({ cells: 90, chance: 0.2, size: 0.75 });
 
   /** How far above the sea the land stands at a map point: below 0 is water. */
@@ -104,7 +111,8 @@ export function createPlanet(
     const level = std.log2(std.max(wide / 260, 1e-9) * 1024);
     const web = noise.level(map / 260, level);
     const fine = noise.level(map / 47, std.log2(std.max(wide / 47, 1e-9) * 1024));
-    const towns = std.smoothstep(0.05, 0.6, web.y * 0.8 + fine.x * 0.75);
+    const lands = noise.level(map / SYSTEMS, std.log2(std.max(wide / SYSTEMS, 1e-9) * 1024)).z;
+    const towns = std.smoothstep(0.05, 0.6, web.y * 0.8 + fine.x * 0.75 + lands * std.smoothstep(0.6, 5, wide));
     const roads = std.smoothstep(0.5, 0.62, web.z + fine.z * 0.12) * 0.7;
     const octave = std.max(std.log2(wide * 3.2), -7);
     const whole = std.floor(octave);
@@ -114,7 +122,8 @@ export function createPlanet(
       lamps(map, size * 2, whole + 1),
       octave - whole,
     );
-    return (towns * towns * 2.2 + roads) * lit;
+    // Towns glow as a whole around their lamps
+    return (towns * towns * 2.2 + roads) * lit + std.pow(towns, 4) * 0.05;
   };
 
   /** Clouds over a map point, 0 to 1. */
@@ -126,7 +135,10 @@ export function createPlanet(
     const fine = noise.level(bend / 23, std.log2(std.max(wide / 23, 1e-9) * 1024));
     // Weather gathers around the islet, which the eye falls through
     const gathers = 0.03 * std.exp(-std.dot(map - d.vec2f(0, 30), map - d.vec2f(0, 30)) / (60 * 60));
-    const thick = base.y * 0.55 + mid.x * 1.05 + fine.z * 0.34 - 0.1 + gathers;
+    // From afar the large systems show
+    const afar = std.smoothstep(0.6, 5, wide);
+    const systems = noise.level(bend / SYSTEMS, std.log2(std.max(wide / SYSTEMS, 1e-9) * 1024)).y * 1.5 * afar;
+    const thick = systems + base.y * 0.55 + mid.x * (1.05 - 0.55 * afar) + fine.z * 0.34 - 0.1 + gathers;
     const wisps = noise.level(bend / 6.1, std.log2(std.max(wide / 6.1, 1e-9) * 1024)).z * 0.2;
     return std.smoothstep(0.08, 0.6, thick + wisps + (eye.$.clouds - 0.5) * 0.8) * eye.$.weather;
   };
@@ -160,7 +172,7 @@ export function createPlanet(
     const light =
       air.sunlight(CLOUD, mu) * ((0.2 + silver) * facing * (0.35 + std.sqrt(std.saturate(mu + 0.1)))) * 0.55 +
       air.ambient(CLOUD, mu) * 1.3 +
-      NIGHT * (0.0022 * eye.$.cities * (0.4 + facing));
+      NIGHT * (0.004 * eye.$.cities * (0.4 + facing));
     // Seen edge-on, a thin layer closes up; near the eye it lets the view through
     const opacity = thick * std.saturate(0.94 - 0.2 * slant) * std.smoothstep(0, 3, at + lead);
     return Veil({ at, light, opacity });
@@ -183,7 +195,10 @@ export function createPlanet(
     const mu = std.dot(up, sun);
     const direct = air.sunlight(0, mu);
     const around = air.ambient(0, mu);
-    const high = shore(map, wide);
+    const land = std.smoothstep(-0.004, 0.004, shore(map, wide));
+    if (land >= 1) {
+      return soil(up, map, wide, sun);
+    }
 
     // The sea: a mirror broken by waves, which the pixel blurs with distance
     const near = noise.level(map / 0.09 + eye.$.time * d.vec2f(0.004, 0.011), std.log2(std.max(wide / 0.09, 1e-9) * 1024));
@@ -201,22 +216,28 @@ export function createPlanet(
     const spread = (1 - facet * facet) / (facet * facet * rough);
     const glint = std.exp(-spread) / (Math.PI * rough * std.pow(facet, 4) * 4 * std.max(slant, 0.06));
     const broken = std.mix(std.saturate(1 + near.x * 2.4 + swell.x * 2), 1, std.saturate(wide * 12));
-    const sea =
+    const water =
       (sky.light + dark(std.dot(lifted, up))) * fresnel +
       direct * glint * std.min(fresnel, 0.6) * broken * 0.35 +
       around * d.vec3f(0.01, 0.03, 0.045);
+    if (land <= 0) {
+      return water;
+    }
+    return std.mix(water, soil(up, map, wide, sun), land);
+  };
 
-    // The land: soil and forest, shaped by the slope of the noise
+  /** The land: soil and forest, shaped by the slope of the noise, and its cities. */
+  const soil = (up: d.v3f, map: d.v2f, wide: number, sun: d.v3f) => {
+    'use gpu';
+    const mu = std.dot(up, sun);
     const relief = noise.level(map / 160, std.log2(std.max(wide / 160, 1e-9) * 1024));
     const beside = noise.level(map / 160 + d.vec2f(0.004, 0), std.log2(std.max(wide / 160, 1e-9) * 1024));
     const behind = noise.level(map / 160 + d.vec2f(0, 0.004), std.log2(std.max(wide / 160, 1e-9) * 1024));
     const normal = std.normalize(up - d.vec3f(beside.z - relief.z, 0, behind.z - relief.z) * 1.4);
-    const soil = std.mix(d.vec3f(0.035, 0.05, 0.022), d.vec3f(0.17, 0.12, 0.07), std.saturate(relief.y + 0.4));
-    let land = soil * (direct * (std.saturate(std.dot(normal, sun)) / Math.PI) + around * 0.9);
+    const albedo = std.mix(d.vec3f(0.035, 0.05, 0.022), d.vec3f(0.17, 0.12, 0.07), std.saturate(relief.y + 0.4));
+    const light = air.sunlight(0, mu) * (std.saturate(std.dot(normal, sun)) / Math.PI) + air.ambient(0, mu) * 0.9;
     const night = std.smoothstep(0.05, -0.1, mu);
-    land += CITY * (cities(map, wide) * night * eye.$.cities);
-
-    return std.mix(sea, land, std.smoothstep(-0.004, 0.004, high));
+    return albedo * light + CITY * (cities(map, wide) * night * eye.$.cities);
   };
 
   const drawing = passes.drawing({
@@ -225,6 +246,9 @@ export function createPlanet(
     'use gpu';
     const dir = rayOf(eye.$, d.vec2f(uv.x, 1 - uv.y) * 2 - 1);
     const star = starAt(dir);
+    if (hidden(eye.$.position, dir)) {
+      return d.vec4f(0, 0, 0, 1);
+    }
     const sun = eye.$.sun;
     // From far away, start near the planet, where single precision still tells metres apart
     const middle = -(std.dot(eye.$.position, dir) + RADIUS * dir.y);

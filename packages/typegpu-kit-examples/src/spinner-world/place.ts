@@ -26,7 +26,7 @@ const [SOIL, JACKET, DENIM, WOOD, SHOE, SKIN, IRON, LAMP, PHONES, LEAF, HAT, BOB
 ];
 const Hit = d.struct({ distance: d.f32, kind: d.i32 });
 
-const LAMP_AT = d.vec3f(-1.32, 2.72, 0.02);
+const LAMP_AT = d.vec3f(-1.32, 2.79, 0.02);
 const LAMP_LIGHT = d.vec3f(1, 0.6, 0.26);
 const HEAD = d.vec3f(0.02, 1.265, -0.05);
 
@@ -46,9 +46,25 @@ const CORNER = 0.011;
 
 /**
  * The phone's half size as it is held, and the page it shows, which fills a stretch of its plane
- * `span` metres wide and high with `rows` pixels.
+ * `span` metres wide and high with `rows` pixels. `tap` is how far a thumb is down on the glass,
+ * and `parted` how far both have left it.
  */
-export const Shown = d.struct({ half: d.vec2f, span: d.vec2f, rows: d.f32 });
+export const Shown = d.struct({ half: d.vec2f, span: d.vec2f, rows: d.f32, tap: d.f32, parted: d.f32 });
+
+/** Whether a ray from the eye, in kilometres, surely ends on the islet's soil. */
+export const onIslet = (eye: d.v3f, dir: d.v3f) => {
+  'use gpu';
+  // A dome inside the real one, `y = top - bend * |q|^2`
+  const top = ISLE_HEIGHT - 0.12;
+  const bend = ISLE_HEIGHT / (ISLE_RADIUS * 0.84) ** 2;
+  const origin = eye * 1000 - ISLE;
+  const a = bend * std.dot(dir.xz, dir.xz);
+  const b = bend * std.dot(origin.xz, dir.xz) + dir.y / 2;
+  const c = bend * std.dot(origin.xz, origin.xz) + origin.y - top;
+  const inside = b * b - a * c;
+  const t = (std.sqrt(std.max(inside, 0)) * -1 - b) / std.max(a, 1e-9);
+  return inside > 0 && c > 0 && t > 0 && origin.y + dir.y * t > 0.05 && std.length(eye) < 2;
+};
 
 const nearer = (a: d.Infer<typeof Hit>, distance: number, kind: number) => {
   'use gpu';
@@ -65,6 +81,10 @@ const pine = tgpu.fn(
 )((p, height) => {
   'use gpu';
   const out = std.length(p.xz);
+  const bound = std.max(out - height * 0.28, p.y - height);
+  if (bound > 0.5) {
+    return bound;
+  }
   const up = p.y / height;
   const tier = std.fract(up * 7);
   const turn = std.sin(std.atan2(p.z, p.x) * 9 + std.floor(up * 7) * 2.4) * 0.09;
@@ -86,12 +106,13 @@ const quilt = (p: d.v3f, a: d.v3f, b: d.v3f, radius: number, every: number) => {
   const way = b - a;
   const along = std.dot(p - a, way) / std.dot(way, way);
   const puff = std.abs(std.sin((along * std.length(way) * Math.PI) / every));
-  return sdCapsule(p, a, b, radius) - std.sqrt(puff) * 0.016 + 0.008;
+  return sdCapsule(p, a, b, radius) - std.sqrt(puff) * 0.01 + 0.005;
 };
 
 /** Somebody in a quilted jacket and a bobble hat, bent over a phone. */
-const person = (p: d.v3f, before: d.Infer<typeof Hit>, half: d.v2f) => {
+const person = (p: d.v3f, before: d.Infer<typeof Hit>, held: d.Infer<typeof Shown>) => {
   'use gpu';
+  const half = held.half;
   // Hands go where the phone's lower corners are, upright or on its side
   const apart = across * (half.x - PHONE.short / 2);
   const raised = along * (PHONE.long / 2 - half.y);
@@ -114,7 +135,8 @@ const person = (p: d.v3f, before: d.Infer<typeof Hit>, half: d.v2f) => {
   jacket = opSmoothUnion(jacket, collar, 0.03);
   hit = nearer(hit, jacket, JACKET);
 
-  const head = p - HEAD;
+  // The head nods with each tap, and the bobble after it
+  const head = p - HEAD + d.vec3f(0, 0.4, 1) * (held.tap * 0.012);
   hit = nearer(hit, sdSphere(head * d.vec3f(1.1, 0.88, 1), 0.098), SKIN);
   // The hat: ribs, a turned-up brim and its bobble
   const tip = d.vec3f(head.x, head.y - 0.03 - head.z * 0.18, head.z);
@@ -122,7 +144,7 @@ const person = (p: d.v3f, before: d.Infer<typeof Hit>, half: d.v2f) => {
   let hat = std.max(sdSphere(tip * d.vec3f(1.05, 0.86, 1), 0.108), -tip.y) + ribs;
   hat = opSmoothUnion(hat, std.length(d.vec2f(std.length(tip.xz) - 0.1, std.max(std.abs(tip.y - 0.012) - 0.022, 0))) - 0.012 + ribs, 0.008);
   hit = nearer(hit, hat, HAT);
-  hit = nearer(hit, sdSphere(tip - d.vec3f(0, 0.145, 0), 0.036), BOBBLE);
+  hit = nearer(hit, sdSphere(tip - d.vec3f(held.tap * 0.012, 0.145 - held.tap * 0.008, held.tap * -0.02), 0.036), BOBBLE);
 
   const legs = std.min(
     sdCapsule(side, d.vec3f(0.09, 0.53, 0.02), d.vec3f(0.11, 0.55, -0.4), 0.075),
@@ -131,10 +153,12 @@ const person = (p: d.v3f, before: d.Infer<typeof Hit>, half: d.v2f) => {
   hit = nearer(hit, legs, DENIM);
   hit = nearer(hit, sdCapsule(side, d.vec3f(0.13, 0.055, -0.42), d.vec3f(0.14, 0.045, -0.58), 0.05), SHOE);
   // Mittens around the phone, in its own frame: palms behind it and thumbs before
-  const held = onPhone(p);
-  const h = d.vec3f(std.abs(held.x) - half.x + PHONE.short / 2, held.y + half.y - PHONE.long / 2, held.z);
+  const q = onPhone(p);
+  const h = d.vec3f(std.abs(q.x) - half.x + PHONE.short / 2, q.y + half.y - PHONE.long / 2, q.z);
+  const taps = held.tap * std.step(0, q.x);
+  const thumb = d.vec3f(0.045 - taps * 0.012 + held.parted * 0.024, -0.062 + taps * 0.01, 0.019 - taps * 0.008 - held.parted * 0.02);
   let mittens = sdCapsule(h, d.vec3f(0.062, -0.115, -0.03), d.vec3f(0.036, -0.04, -0.034), 0.027);
-  mittens = opSmoothUnion(mittens, sdCapsule(h, d.vec3f(0.058, -0.088, -0.012), d.vec3f(0.045, -0.062, 0.011), 0.0125), 0.016);
+  mittens = opSmoothUnion(mittens, sdCapsule(h, d.vec3f(0.058, -0.088, -0.012), thumb, 0.0125), 0.016);
   return nearer(hit, mittens, HAT);
 };
 
@@ -165,11 +189,10 @@ export function createPlace(
     return dome + bump * std.smoothstep(0.6, 3, std.length(at));
   };
 
-  const field = (p: d.v3f) => {
+  /** All that stands on the soil, which alone casts shadows: the soil is a dome. */
+  const standing = (p: d.v3f, before: d.Infer<typeof Hit>) => {
     'use gpu';
-    const floor = soil(p.xz, p.y);
-    let hit = Hit({ distance: (p.y - floor) * 0.7, kind: SOIL });
-    hit = nearer(hit, std.min(pine(p - d.vec3f(-9, 0.8, 7), 7.5), std.min(pine(p - d.vec3f(11, 0.8, 13), 6), pine(p - d.vec3f(-14, 0.6, 21), 9))), LEAF);
+    let hit = nearer(before, std.min(pine(p - d.vec3f(-9, 0.8, 7), 7.5), std.min(pine(p - d.vec3f(11, 0.8, 13), 6), pine(p - d.vec3f(-14, 0.6, 21), 9))), LEAF);
 
     const q = p - d.vec3f(0, BASE, 0);
     const bound = std.length(q - d.vec3f(-0.3, 1.3, 0)) - 1.9;
@@ -204,7 +227,13 @@ export function createPlace(
     const held = onPhone(q) + d.vec3f(0, 0, THICK);
     const size = d.vec3f(shown.$.half + BEZEL, THICK);
     hit = nearer(hit, sdRoundedBox3d(held, size, 0.0038), PHONES);
-    return person(q, hit, shown.$.half);
+    return person(q, hit, shown.$);
+  };
+
+  const field = (p: d.v3f) => {
+    'use gpu';
+    const floor = soil(p.xz, p.y);
+    return standing(p, Hit({ distance: (p.y - floor) * 0.7, kind: SOIL }));
   };
 
   const normalAt = (p: d.v3f, step: number) => {
@@ -223,10 +252,10 @@ export function createPlace(
     let light = d.f32(1);
     let t = d.f32(0.03);
     for (let i = 0; i < SHADE_STEPS; i++) {
-      const near = field(p + sun * t).distance;
+      const near = standing(p + sun * t, Hit({ distance: 4, kind: SOIL })).distance;
       light = std.min(light, (18 * near) / t);
-      t += std.clamp(near, 0.02, 1.2);
-      if (light < 0.01 || t > 14) {
+      t += std.clamp(near, 0.02, 4);
+      if (light < 0.01 || t > 40) {
         break;
       }
     }
@@ -314,12 +343,15 @@ export function createPlace(
         const fine = std.log2(std.max(best * pixel, 1e-6) * 1024);
         // Blades: streaks along the view's depth, without the tile's own large shapes
         const tuft = noise.level(p.xz / 5.3, fine - 2.4);
-        const askew = d.vec2f(p.x + tuft.x * 0.05, p.z * 0.2 + p.x * 0.05) / 0.5;
+        const askew = d.vec2f(p.x + tuft.x * 0.05, p.z * 0.42 + p.x * 0.12) / 0.5;
         const streak = noise.level(askew, fine + 1) - noise.level(askew, 6);
         const blades = tuft * 0.45 + streak * 1.5;
         const sand = std.smoothstep(0.55, 0.2, p.y + patchy.x * 0.4);
         const green = std.mix(d.vec3f(0.045, 0.08, 0.035), d.vec3f(0.09, 0.115, 0.045), std.saturate(patchy.y + 0.5));
         albedo = std.mix(green * std.max(1 + blades.z * 1.1 + blades.w * 0.7, 0.16), d.vec3f(0.1, 0.095, 0.085) * (1 + patchy.w), sand);
+        // Foam where the sea comes and goes
+        const wash = p.y - 0.05 - tuft.x * 0.07 - std.sin(eye.$.time * 0.9 + patchy.z * 5) * 0.02;
+        albedo += d.vec3f(0.5) * std.smoothstep(0.05, 0.01, std.abs(wash));
         normal = std.normalize(normal + d.vec3f(blades.x, 0.4, blades.y) * (0.8 * (1 - sand)));
       } else if (kind === JACKET) {
         albedo = d.vec3f(0.62, 0.3, 0.05);
@@ -346,7 +378,12 @@ export function createPlace(
         albedo = d.vec3f(0.03);
       }
 
-      const lit = std.saturate(std.dot(normal, sun)) * shadow(p + normal * 0.012, sun);
+      let lit = std.saturate(std.dot(normal, sun));
+      let shade = d.f32(0);
+      if (sun.y > -0.03) {
+        shade = shadow(p + normal * 0.012, sun);
+        lit *= shade;
+      }
       const direct = air.sunlight(0, sun.y);
       // The same sky that is behind it, gathered from where the surface faces
       const up = std.normalize(normal + d.vec3f(0, 0.55, 0));
@@ -354,7 +391,7 @@ export function createPlace(
       const open = d.vec3f(up.x, std.abs(up.y) + 0.08, up.z);
       const way = std.normalize(open);
       const none = Veil({ at: 1e9, light: d.vec3f(), opacity: 0 });
-      const sky = air.along(start, way, 0, air.span(start, way).y, sun, none, 6).light;
+      const sky = air.along(start, way, 0, air.span(start, way).y, sun, none, 6).light + air.ambient(0, sun.y) * 0.35;
       const crease = std.saturate(field(p + normal * 0.14).distance / 0.14) * 0.75 + 0.25;
       let light = direct * lit + sky * (Math.PI * 0.75 * crease);
       light += NIGHT * (eye.$.night * lamps * crease * (1.4 + normal.y));
@@ -372,9 +409,9 @@ export function createPlace(
       const rim = std.pow(1 - std.saturate(-std.dot(normal, dir)), 3) * std.pow(std.saturate(std.dot(dir, sun)), 5);
       if (kind === SOIL || kind === LEAF) {
         // Leaves and blades let a low sun through
-        color += direct * albedo * d.vec3f(0.9, 1, 0.3) * (0.3 * std.pow(std.saturate(std.dot(dir, sun)), 4));
+        color += direct * albedo * d.vec3f(0.75, 1, 0.3) * (0.3 * shade * std.pow(std.saturate(std.dot(dir, sun)), 4));
       } else if (kind !== IRON) {
-        color += direct * (albedo * 0.5 + 0.04) * (rim * 0.9);
+        color += direct * (albedo * 0.5 + 0.04) * (rim * 0.4 * (0.3 + 0.7 * shade));
       }
       return d.vec4f(color * eye.$.exposure, 1) * cover;
     },

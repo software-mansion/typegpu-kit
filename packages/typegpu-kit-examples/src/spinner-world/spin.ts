@@ -78,7 +78,8 @@ export function createSpin() {
     update(dt: number) {
       if (dt <= 0) return;
       let by = speed * dt;
-      if (held) {
+      // A flick can end between two frames, with its last move still to run
+      if (held || pulled !== 0) {
         by = pulled;
         const now = Math.max(-FASTEST, Math.min(FASTEST, pulled / dt));
         speed += (now - speed) * (1 - Math.exp(-dt * 12));
