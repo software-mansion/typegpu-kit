@@ -104,7 +104,7 @@ export async function createScene(
     camera: light.view,
     bias: { constant: 2, slope: 2 },
   });
-  shadow.add(velvet.velvet, velvet.fringe);
+  shadow.add(velvet.velvet);
   const scene = passes.create(root, {
     color: screen.scene,
     resolve: screen.hdr,
