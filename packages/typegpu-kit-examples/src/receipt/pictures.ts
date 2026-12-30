@@ -69,7 +69,7 @@ const plant: Draw = (pen, { time, sway }) => {
           0.02 - fall * 0.14,
         );
         pen.move(0, 0, spread * 0.06);
-        const r = 0.014 * smooth(fall * 8) * (1 - smooth(fall * 8 - 7));
+        const r = 0.021 * smooth(fall * 8) * (1 - smooth(fall * 8 - 7));
         pen.draw('drop', r, r * 1.1, r, { tone: 1 });
       });
     }
@@ -165,7 +165,7 @@ const CLOUD = [
 
 const coffee: Draw = (pen, { time, sway }) => {
   const china = { tone: 1.02 };
-  stage(pen, 0.72);
+  stage(pen, 0.5);
   pen.apart(() => {
     pen.move(-0.02, FLOOR, -0.2);
     pen.draw('saucer', 0.29, 0.22, 0.29, china);

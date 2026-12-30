@@ -26,8 +26,8 @@ export interface Mood {
   readonly look: readonly [number, number];
   /** How hard the paper is pulled, from 0 to 1 as it tears. */
   readonly pull: number;
-  /** 1 as it tears, then fading. */
-  readonly fright: number;
+  /** Seconds since it was torn off, which does the task, and 0 before. */
+  readonly done: number;
   /** How far loose things trail behind the paper's moves to the right, from -1 to 1. */
   readonly sway: number;
 }

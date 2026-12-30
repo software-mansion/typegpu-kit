@@ -138,14 +138,16 @@ export function createPrinter(root: TgpuRoot) {
     drawings: [backdrop.renderer(), things.renderer()],
     casters: [things.renderer()],
 
-    /** Places what moves: the head, the button from 0 up to 1 pressed, and how bright the lamps are. */
-    write(headAt: number, pressed: number, glow: number) {
-      const key = `${headAt.toFixed(4)} ${pressed.toFixed(3)} ${glow.toFixed(2)}`;
+    /** Places what moves: the head, the button from 0 up to 1 pressed, how bright the lamps
+     * are, and how hard a tear jolts the head. */
+    write(headAt: number, pressed: number, glow: number, jolt: number) {
+      const key = `${headAt.toFixed(4)} ${pressed.toFixed(3)} ${glow.toFixed(2)} ${jolt.toFixed(3)}`;
       if (key === kept) return;
       kept = key;
       const emission = LAMP.map((c) => c * glow) as [number, number, number];
-      things.write(head, { position: [headAt, HEAD, 0.06] });
-      things.write(spark, { position: [headAt, HEAD - 0.012, 0.1], emission });
+      const high = HEAD + jolt * Math.abs(Math.sin(jolt * 9)) * 0.06;
+      things.write(head, { position: [headAt, high, 0.06] });
+      things.write(spark, { position: [headAt, high - 0.012, 0.1], emission });
       things.write(light, {
         emission: LAMP.map((c) => c * (0.25 + 0.75 * glow)) as typeof emission,
       });

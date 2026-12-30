@@ -39,6 +39,45 @@ export interface Hit {
   readonly distance: number;
 }
 
+/** Strips a row's cell is cut in to find what a ray meets, since a twisted cell is not flat. */
+const ACROSS = 4;
+
+/** Where a ray crosses a triangle, `u` of the way from `a` to `b` and `v` to `c`. */
+const cross = (
+  origin: ArrayLike<number>,
+  direction: ArrayLike<number>,
+  ...[a, b, c]: [Vec3, Vec3, Vec3]
+) => {
+  const bx = b[0] - a[0];
+  const by = b[1] - a[1];
+  const bz = b[2] - a[2];
+  const cx = c[0] - a[0];
+  const cy = c[1] - a[1];
+  const cz = c[2] - a[2];
+  const [dx, dy, dz] = [direction[0]!, direction[1]!, direction[2]!];
+  const px = dy * cz - dz * cy;
+  const py = dz * cx - dx * cz;
+  const pz = dx * cy - dy * cx;
+  const facing = bx * px + by * py + bz * pz;
+  if (Math.abs(facing) < 1e-9) return undefined;
+  const ox = origin[0]! - a[0];
+  const oy = origin[1]! - a[1];
+  const oz = origin[2]! - a[2];
+  const u = (ox * px + oy * py + oz * pz) / facing;
+  const qx = oy * bz - oz * by;
+  const qy = oz * bx - ox * bz;
+  const qz = ox * by - oy * bx;
+  const v = (dx * qx + dy * qy + dz * qz) / facing;
+  const distance = (cx * qx + cy * qy + cz * qz) / facing;
+  if (u < 0 || v < 0 || u + v > 1 || distance <= 0) return undefined;
+  const point: Vec3 = [
+    origin[0]! + dx * distance,
+    origin[1]! + dy * distance,
+    origin[2]! + dz * distance,
+  ];
+  return { u, v, distance, point };
+};
+
 export type Sheet = ReturnType<typeof createSheet>;
 
 export function createSheet() {
@@ -288,32 +327,29 @@ export function createSheet() {
       let best: Hit | undefined;
       const out = Math.min(state.rows - 1, Math.floor(state.feed / SPACING));
       for (let row = 0; row < out; row++) {
-        const a = at(row * SPACING, -0.5);
-        const right = at(row * SPACING, 0.5).map((v, k) => v - a[k]!) as [number, number, number];
-        const down = at((row + 1) * SPACING, -0.5).map((v, k) => v - a[k]!) as [
-          number,
-          number,
-          number,
-        ];
-        const nx = right[1] * down[2] - right[2] * down[1];
-        const ny = right[2] * down[0] - right[0] * down[2];
-        const nz = right[0] * down[1] - right[1] * down[0];
-        const facing = nx * direction[0]! + ny * direction[1]! + nz * direction[2]!;
-        if (Math.abs(facing) < 1e-6) continue;
-        const from = a.map((v, k) => v - origin[k]!);
-        const distance = (from[0]! * nx + from[1]! * ny + from[2]! * nz) / facing;
-        if (distance <= 0 || (best && distance > best.distance)) continue;
-        const point = a.map((_, k) => origin[k]! + direction[k]! * distance);
-        const local = point.map((v, k) => v - a[k]!);
-        const x = local.reduce((sum, v, k) => sum + v * right[k]!, 0);
-        const s = local.reduce((sum, v, k) => sum + v * down[k]!, 0) / (SPACING * SPACING);
-        if (x < 0 || x > 1 || s < -0.01 || s > 1.01) continue;
-        best = {
-          s: (row + s) * SPACING,
-          x: x - 0.5,
-          point: point as unknown as Vec3,
-          distance,
-        };
+        const s = row * SPACING;
+        for (let k = 0; k < ACROSS; k++) {
+          const x = k / ACROSS - 0.5;
+          const a = at(s, x);
+          const b = at(s, x + 1 / ACROSS);
+          const c = at(s + SPACING, x);
+          const e = at(s + SPACING, x + 1 / ACROSS);
+          // Two triangles, the second measured back from the far corner
+          for (const [p, q, r, way] of [
+            [a, b, c, 1],
+            [e, c, b, -1],
+          ] as const) {
+            const found = cross(origin, direction, p, q, r);
+            if (!found || (best && found.distance > best.distance)) continue;
+            const from = way > 0 ? 0 : 1;
+            best = {
+              s: s + (from + way * found.v) * SPACING,
+              x: x + (from + way * found.u) / ACROSS,
+              point: found.point,
+              distance: found.distance,
+            };
+          }
+        }
       }
       return best;
     },
@@ -330,7 +366,11 @@ export function createSheet() {
           const j = (inner * 2 + column) * 3;
           const o = offset + (k * 2 + column) * 4;
           for (let axis = 0; axis < 3; axis++) {
-            const value = points[i + axis]!;
+            let value = points[i + axis]!;
+            if (past === 0 && row > 0 && row < last) {
+              // Creases of a single row come from the solver, not from paper
+              value += (points[i - 6 + axis]! + points[i + 6 + axis]! - 2 * value) / 4;
+            }
             out[o + axis] = past === 0 ? value : 2 * value - points[j + axis]!;
           }
         }

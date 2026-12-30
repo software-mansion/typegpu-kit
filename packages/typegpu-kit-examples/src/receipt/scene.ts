@@ -39,6 +39,9 @@ const smooth = (t: number) => {
   return s * s * (3 - 2 * s);
 };
 
+/** How far a ticket is held up, by the seconds since it was torn. */
+const raised = (torn: number) => smooth(torn / 0.3) * (1 - smooth((torn - 0.9) / 0.5));
+
 export interface SceneOptions {
   /** The task on the paper as it starts, from 0. Default 0. */
   readonly first?: number;
@@ -55,7 +58,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     /** How deep the pictures are. */
     depth: 1,
     /** Seconds a ticket stays. */
-    stay: 3.2,
+    stay: 3.9,
     sound: true,
   };
 
@@ -151,19 +154,29 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const side = current.task % 2 ? -1 : 1;
     const t = max(woken - 0.3, 0);
     const swing = woken > 0 ? side * 0.4 * sin(t * 1.6) : 0.05 * sin(time * 0.7);
-    const dive = woken > 0 ? smooth((t - 0.75) / 1.1) * (1 - smooth((t - 2.7) / 0.7)) : 0;
+    const dive = woken > 0 ? smooth((t - 0.6) / 0.9) * (1 - smooth((t - 3.5) / 0.6)) : 0;
+    // Then right up to the dots, as what is nearest comes out
+    const close = woken > 0 ? smooth((t - 2.1) / 0.8) * (1 - smooth((t - 3.3) / 0.6)) : 0;
+    // A ticket torn off is held up in view while it is ticked
+    const lift = max(...director.tickets.map(({ alive, torn }) => (alive ? raised(torn) : 0)));
     const px = pointer.over ? (pointer.x - 0.5) * 2 : 0;
     const py = pointer.over ? (pointer.y - 0.5) * 2 : 0;
     goal.yaw = swing * mine + px * 0.5 * active;
     goal.pitch = 0.13 + 0.05 * dive * mine + py * 0.16 * active;
     // While it prints, the view starts at the blade and backs off as the paper grows
-    const grown = woken > 0 ? 1 : smooth(current.torn > 0 ? 1 : current.sheet.state.feed / 1.1);
+    const grown =
+      woken > 0 ? 1 : smooth(current.torn > 0 ? 1 : current.sheet.state.feed / 1.1 + lift);
     const deepest = max(0.6, PAPER_WIDE / ((far * wide * width) / height));
-    const near = (1 - (1 - deepest) * dive * mine) * (1 - 0.3 * (1 - grown) * mine);
+    const near =
+      (1 - ((1 - deepest) * dive + 0.24 * close) * mine) *
+      (1 - 0.3 * (1 - grown) * mine) *
+      (1 + 0.2 * lift);
     if (mine === 1) pointer.zoom += (1 - pointer.zoom) * clock.ease(dt, 0.8);
     goal.distance = far * near * pointer.zoom;
     const into = min(max(1 - near * pointer.zoom, 0) * 1.7, 1) * grown;
-    goal.target[1] = VIEW.middle + (PICTURE - VIEW.middle) * into - 0.3 * (1 - grown) * mine;
+    goal.target[0] = 0.06 * close * mine;
+    goal.target[1] =
+      VIEW.middle + (PICTURE - VIEW.middle) * into - 0.3 * (1 - grown) * mine + 0.16 * lift;
     view.update(dt);
 
     const lx = pointer.over && active > 0 ? px : sin(-view.pose.yaw) * -2;
@@ -208,7 +221,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         time: ticket.finished,
         look: ticket === state.held ? hand : look,
         pull: ticket.pull,
-        fright: ticket.torn > 0 ? max(1 - ticket.torn * 1.3, 0) : 0,
+        done: ticket.torn,
         sway: ticket.sway.value,
       });
       diorama.take(k);
@@ -251,6 +264,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (hit && (!best || hit.distance < best.hit.distance)) best = { ticket, hit };
     }
     return best;
+  };
+  const hold = (x: number, y: number) => {
+    hand[0] = x * 2 - 1;
+    hand[1] = y * 2 - 1;
   };
   const letGo = () => {
     const { held } = director.state;
@@ -312,8 +329,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         }
       }
       if (state.held) {
-        hand[0] = (x - 0.5) * 2;
-        hand[1] = (y - 0.5) * 2;
+        hold(x, y);
       } else {
         pointer.x = x;
         pointer.y = y;
@@ -338,13 +354,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (grab) {
         // The hand comes toward the eye as it pulls, as an arm does
         plane += (0.35 - plane) * clock.ease(dt, 2.4);
+        cast((hand[0] + 1) / 2, (hand[1] + 1) / 2);
         grab.target = onPlane();
       }
       director.update(dt);
       aim(dt);
       draw();
       const { state } = director;
-      printer.write(state.head, state.pressed, director.printing() ? 1 : 0.12);
+      printer.write(state.head, state.pressed, director.printing() ? 1 : 0.12, state.jolt);
 
       const { width, height } = surface;
       if (shown.width !== width || shown.height !== height) {

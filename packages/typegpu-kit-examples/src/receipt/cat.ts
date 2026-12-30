@@ -2,10 +2,10 @@
 
 import { BACK, cycle, FLOOR, smooth, stage, type Draw } from './room.ts';
 
-const { sin, max, abs } = Math;
+const { sin, cos, max, min, abs } = Math;
 
 /** A cat that leans out of its picture to be fed. */
-export const cat: Draw = (pen, { time, look, pull, fright, sway }) => {
+export const cat: Draw = (pen, { time, look, pull, done, sway }) => {
   const fur = { tone: 0.42 };
   const white = { tone: 1.05 };
   const black = { tone: 0, look: 'flat' } as const;
@@ -22,7 +22,9 @@ export const cat: Draw = (pen, { time, look, pull, fright, sway }) => {
   const breath = sin(time * 2.4) * 0.006;
   // It leans out of the frame to see who is there
   const out = smooth((time - 0.35) / 0.7);
-  const tense = max(pull, fright);
+  // The tear startles it, then its bowl fills
+  const tense = max(pull, done > 0 ? 1 - done * 3 : 0);
+  const glad = smooth((done - 0.22) / 0.25);
   const lean = 0.02 + out * (0.2 - tense * 0.16) + sin(time * 1.3) * 0.03 * out * (1 - tense);
 
   // Tail, a chain that swishes
@@ -30,8 +32,15 @@ export const cat: Draw = (pen, { time, look, pull, fright, sway }) => {
     pen.move(0.15, FLOOR + 0.07, -0.36);
     for (let k = 0; k < 11; k++) {
       const swish = sin(time * 2.6 - k * 0.42) * 0.028 * (k / 5) + sway * 0.006 * k;
-      pen.move(0.024 - k * 0.002 + swish * 0.6, 0.012 + k * 0.0052, swish * 0.4);
-      pen.ball((0.047 - k * 0.0014) * (1 + tense * 0.35), k > 8 ? white : fur);
+      const r = (0.047 - k * 0.0014) * (1 + tense * 0.35);
+      pen.limb(
+        0.024 - k * 0.002 + swish * 0.6,
+        0.012 + k * 0.0052,
+        swish * 0.4,
+        r,
+        r,
+        k > 8 ? white : fur,
+      );
     }
   });
 
@@ -71,10 +80,10 @@ export const cat: Draw = (pen, { time, look, pull, fright, sway }) => {
 
   // Head, turned toward whoever is looking
   pen.apart(() => {
-    pen.move(0, FLOOR + 0.42 + breath + out * 0.02, -0.12 + lean);
+    pen.move(-0.07 * glad, FLOOR + 0.42 + breath + out * 0.02 - 0.05 * glad, -0.12 + lean);
     pen
-      .yaw(look[0] * 0.5)
-      .pitch(look[1] * 0.28 + 0.06)
+      .yaw(look[0] * 0.5 * (1 - glad) - 0.45 * glad)
+      .pitch(look[1] * 0.28 * (1 - glad) + 0.06 + glad * (0.3 + 0.08 * sin(time * 22)))
       .roll(sin(time * 1.1) * 0.09);
     // Its poles are at the nose and the nape, so its fur runs back from the nose
     pen.apart(() => pen.pitch(Math.PI / 2 + 0.3).draw('ball', 0.215, 0.165, 0.172, fur));
@@ -127,9 +136,24 @@ export const cat: Draw = (pen, { time, look, pull, fright, sway }) => {
     }
   });
 
-  // An empty bowl, tapped by nobody
+  // The bowl is empty until the task is done
   pen.apart(() => {
     pen.move(-0.32, FLOOR, -0.12).draw('can', 0.1, 0.062, 0.1, { tone: 0.8 });
     pen.move(0, 0.06, 0).draw('can', 0.08, 0.006, 0.08, { tone: 0, look: 'flat' });
+    if (done === 0) return;
+    for (let k = 0; k < 9; k++) {
+      const fall = min((done - k * 0.045) / 0.22, 1);
+      if (fall <= 0) continue;
+      pen.apart(() => {
+        const around = k * 2.4;
+        const off = 0.017 * Math.sqrt(k) + (1 - fall) * 0.03;
+        pen.move(cos(around) * off, 0.02 + (k < 4 ? 0.022 : 0) + (1 - fall * fall) * 0.5, 0);
+        pen
+          .move(0, 0, sin(around) * off)
+          .yaw(around)
+          .pitch(1 - fall);
+        pen.draw('pillow', 0.03, 0.02, 0.024, { tone: 0.75 });
+      });
+    }
   });
 };

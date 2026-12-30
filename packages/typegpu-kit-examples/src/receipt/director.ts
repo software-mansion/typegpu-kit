@@ -21,7 +21,9 @@ const PATIENCE = 4;
 /** How far a hand must pull past the paper's reach to tear it. */
 const TEAR = 0.11;
 /** Seconds the tear takes to run from one edge to the other. */
-const RIP = 0.11;
+const RIP = 0.22;
+/** Seconds after a tear until the next ticket prints, once this one is clear of the blade. */
+const NEXT = 0.6;
 /** Feed under which a ticket is too short to tear. */
 const SHORT = 0.3;
 
@@ -41,6 +43,8 @@ export interface Ticket {
   age: number;
   finished: number;
   torn: number;
+  /** Its age when it was torn, past which nothing more is printed. */
+  burnt: number;
   /** Which edge tears first. */
   first: 0 | 1;
   /** Whether its picture has woken, and how deep it is, on a spring. */
@@ -77,6 +81,7 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
     age: 0,
     finished: 0,
     torn: 0,
+    burnt: Infinity,
     first: 0,
     open: false,
     depth: clock.spring({ stiffness: 150, damping: 13 }),
@@ -92,7 +97,7 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
     /** Seconds of the show. */
     time: 0,
     /** Seconds a finished ticket stays before the printer tears it off itself. */
-    stay: 3.2,
+    stay: 3.9,
     /** Seconds since the last touch. */
     idle: 1e3,
     current: tickets[0]!,
@@ -100,6 +105,8 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
     held: undefined as Ticket | undefined,
     head: PARKED,
     pressed: 0,
+    /** The jolt a tear gives the head, fading. */
+    jolt: 0,
     /** Air the pointer stirs, fading. */
     gust: [0, 0, 0] as [number, number, number],
     next: 0,
@@ -118,6 +125,7 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
     ticket.age = 0;
     ticket.finished = 0;
     ticket.torn = 0;
+    ticket.burnt = Infinity;
     ticket.open = false;
     ticket.pull = 0;
     ticket.x = 0;
@@ -144,6 +152,8 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
     ticket.sheet.cut();
     ticket.first = first;
     ticket.torn = 1e-4;
+    ticket.burnt = ticket.age;
+    state.jolt = 1;
     ticket.side = first === 0 ? 1 : -1;
     flights++;
     const done = ticket.finished > 0;
@@ -172,12 +182,12 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
     const { grab } = ticket.sheet.state;
     if (!grab || ticket === state.held) return;
     const t = ticket.torn;
-    if (t > 1.35) {
+    if (t > 1.5) {
       ticket.sheet.state.grab = undefined;
       return;
     }
     // Held up for a moment while the pen strikes it out, then away
-    const go = max(t - 0.55, 0) * 1.7;
+    const go = max(t - 0.8, 0) * 1.9;
     const side = Math.sign(grab.x) || 1;
     grab.target = [
       grab.target[0] + side * (0.12 + go * go * 9) * STEP,
@@ -212,7 +222,7 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
         if (ticket.torn > RIP) sheet.release(ticket.first === 0 ? 1 : 0);
         carry(ticket);
         // The next ticket starts once this one is clear of the blade
-        if (before < 0.42 && ticket.torn >= 0.42 && ticket === state.current) load(state.next);
+        if (before < NEXT && ticket.torn >= NEXT && ticket === state.current) load(state.next);
       }
       const { grab } = sheet.state;
       const free = ticket.torn > 0 && !grab;
@@ -241,7 +251,8 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
       }
       if (ticket.torn > 7 && ticket !== state.held) ticket.alive = false;
     }
-    if (!state.current.alive || (state.current.torn > 0.5 && state.current.alive)) load(state.next);
+    if (!state.current.alive || (state.current.torn > NEXT + 0.1 && state.current.alive))
+      load(state.next);
     for (let k = 0; k < 3; k++) state.gust[k]! *= 0.965;
   };
 
@@ -282,6 +293,7 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
         state.head += (home - state.head) * clock.ease(dt, 20);
       }
       state.pressed += (0 - state.pressed) * clock.ease(dt, 9);
+      state.jolt += (0 - state.jolt) * clock.ease(dt, 7);
     },
 
     /** Whether the head is at work. */
@@ -289,8 +301,9 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
 
     /** Units of a ticket that are printed whole, and which way the head runs. */
     print(ticket: Ticket) {
-      if (ticket.age >= printing) return { printed: 9, way: 1 };
-      const pass = floor(ticket.age / PASS);
+      const age = min(ticket.age, ticket.burnt);
+      if (age >= printing) return { printed: 9, way: 1 };
+      const pass = floor(age / PASS);
       return { printed: pass * BAND, way: pass % 2 ? 1 : -1 };
     },
 
