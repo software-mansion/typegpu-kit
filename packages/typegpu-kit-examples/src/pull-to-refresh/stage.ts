@@ -73,7 +73,9 @@ export function createStage(root: TgpuRoot, cloth: Cloth, faces: Faces, cards: C
   /** How much the field grows as the page is pulled, and how it shakes past the limit. */
   const swellOf = () => {
     'use gpu';
-    return 1 + 0.1 * bar.$.swell + 0.08 * bar.$.alarm;
+    // On a phone there is less room before the logo
+    const room = (plan.$.half - 0.152) / fieldOf(plan.$.half) - 1;
+    return 1 + std.min(room, 0.18) * (0.55 * bar.$.swell + 0.45 * bar.$.alarm);
   };
   const shakeAt = () => {
     'use gpu';
@@ -222,7 +224,8 @@ export function createStage(root: TgpuRoot, cloth: Cloth, faces: Faces, cards: C
       const disc = std.saturate(0.5 - (far - 1) / thin);
       const rim = std.saturate(0.5 - (std.abs(far - 0.94) - 0.07) / thin);
       const shadow = std.smoothstep(1.4, 0.9, std.length(local - d.vec2f(0.06, -0.1))) * 0.35;
-      const white = disc * std.mix(std.mix(0.4, 0.05, bar.$.held), 1, rim);
+      const white =
+        disc * std.mix(std.mix(0.4, 0.05, bar.$.held), std.mix(1, 0.62, bar.$.held), rim);
       const alpha = std.max(white, shadow * (1 - white)) * bar.$.finger.w;
       return d.vec4f(d.vec3f(white * bar.$.finger.w), alpha);
     },
@@ -230,6 +233,17 @@ export function createStage(root: TgpuRoot, cloth: Cloth, faces: Faces, cards: C
 
   const ink = d.vec4f(INK, 1);
   let shown = '';
+  /** Length of a line of text, in em. */
+  const lengthOf = (line: string) => {
+    const glyphs = Array.from(line, (character) => font.glyphOf(character.codePointAt(0)!));
+    return glyphs.reduce(
+      (sum, glyph, i) =>
+        sum + font.advance(glyph) + (i > 0 ? font.kerning(glyphs[i - 1]!, glyph) : 0),
+      0,
+    );
+  };
+  /** World units the line in the field may take. */
+  let room = 1;
   return {
     bar,
     wall,
@@ -242,6 +256,8 @@ export function createStage(root: TgpuRoot, cloth: Cloth, faces: Faces, cards: C
       const narrow = layout.half < 1.1;
       words.write(0, narrow ? '' : 'fizzog', { em: 0.088, align: 'left', tracking: -0.02 });
       const wide = fieldOf(layout.half);
+      room = wide * 2 - 0.135;
+      shown = '';
       words.labels.patch({
         0: { position: d.vec3f(layout.gap - layout.half + 0.125, y + 0.004, 0), color: ink },
         1: { position: d.vec3f(0.1 - wide, y, 0), color: ink },
@@ -250,7 +266,7 @@ export function createStage(root: TgpuRoot, cloth: Cloth, faces: Faces, cards: C
     say(line: string) {
       if (line === shown) return;
       shown = line;
-      words.write(1, line, { em: 0.055, align: 'left' });
+      words.write(1, line, { em: Math.min(0.055, room / lengthOf(line)), align: 'left' });
     },
   };
 }

@@ -156,6 +156,8 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
   /** Where the page's own finger is, while it shows itself. */
   let own: Aim | undefined;
   let refitted = true;
+  /** Whether the finger came down beside the page, which holds nothing until it lands again. */
+  let missed = false;
   /** How far the page is off the flat, which the view leans by. */
   let stir = 0;
   let shown = 0;
@@ -182,6 +184,8 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
       touch();
       const aim = aimAt(x, y);
       hover = aim;
+      if (start) missed = false;
+      if (missed) return;
       if (start || !rig.holding) rig.grab(aim, eyeOf());
       else rig.drag(aim);
     },
@@ -267,6 +271,10 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
         own = undefined;
       }
 
+      if (grip.slipped() && rig.holding) {
+        rig.miss();
+        missed = true;
+      }
       const steps = sim.update(dt);
       rig.update(steps, sim.time, { wind: values.draught, stretch: values.stretch });
       audio.pull(rig.holding ? rig.strain : 0);
@@ -313,6 +321,7 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
       refitted = false;
       faces.feel(compute);
       compute.end();
+      grip.capture(frame);
       light.shadow.record(frame);
       scene.record(frame, { discard: ['depth'] });
       final.record(frame, surface.view(frame));

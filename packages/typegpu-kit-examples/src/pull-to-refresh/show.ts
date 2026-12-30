@@ -6,8 +6,10 @@ type Stop = readonly [seconds: number, x: number, y: number];
 interface Stroke {
   /** Seconds into the round that the finger lands. */
   readonly at: number;
-  /** Where it lands, from the middle portrait's eyes, in post widths. */
-  readonly land: readonly [number, number];
+  /** Height it lands at above the middle portrait's eyes, in post widths. */
+  readonly land: number;
+  /** Whether it lands on the portrait to the left, or if there is none, left of the eyes. */
+  readonly beside?: boolean;
   readonly stops: readonly Stop[];
   /** Height it goes down to, on every shape of view, if that matters more than how far. */
   readonly to?: number;
@@ -19,17 +21,18 @@ interface Stroke {
 const STROKES: readonly Stroke[] = [
   {
     at: 1,
-    land: [0, -0.13],
+    land: -0.13,
     stops: [
-      [0.65, -0.04, -0.62],
-      [0.8, -0.03, -0.64],
+      [0.5, -0.04, -0.62],
+      [0.68, -0.03, -0.64],
       [1.25, -0.02, -0.86],
     ],
     to: -0.6,
   },
   {
     at: 3.7,
-    land: [-0.85, -0.13],
+    land: -0.13,
+    beside: true,
     stops: [
       [0.7, 1.15, -0.1],
       [0.95, 1.2, -0.12],
@@ -39,7 +42,7 @@ const STROKES: readonly Stroke[] = [
   },
   {
     at: 6.6,
-    land: [0, -0.1],
+    land: -0.1,
     stops: [
       [0.1, 0, -0.05],
       [0.32, 0.03, -0.96],
@@ -49,7 +52,7 @@ const STROKES: readonly Stroke[] = [
   },
   {
     at: 9.7,
-    land: [0, -0.13],
+    land: -0.13,
     stops: [
       [0.6, 0, -0.85],
       [1, 0.02, -0.97],
@@ -80,7 +83,8 @@ export function createShow() {
       if (time >= ROUND) time -= ROUND;
       const eyes = layout.slot - layout.gap - (POST.portrait / 2 - 0.05) * layout.post;
       const middle = layout.columns % 2 === 0 ? (layout.post + layout.gap) / 2 : 0;
-      for (const { at, land, stops, to, flung } of STROKES) {
+      const aside = layout.columns > 1 ? layout.post + layout.gap : layout.post * 0.25;
+      for (const { at, land, beside, stops, to, flung } of STROKES) {
         const since = time - at;
         const last = stops[stops.length - 1]!;
         if (since < -APPEAR || since > last[0] + APPEAR) continue;
@@ -96,7 +100,7 @@ export function createShow() {
           before = stop;
         }
         const scale = layout.half / 1.6;
-        const top = eyes + land[1] * layout.post;
+        const top = eyes + land * layout.post;
         const deep = to === undefined ? 1 : (to - top) / last[2];
         const holds = since >= 0 && since < last[0];
         const landed = holds && !down;
@@ -104,7 +108,7 @@ export function createShow() {
         down = holds;
         const shown = since < 0 ? 1 + since / APPEAR : 1 - Math.max(0, since - last[0]) / APPEAR;
         return {
-          x: middle + land[0] * layout.post * Math.min(1, scale) + x * scale,
+          x: middle - (beside ? aside : 0) + x * scale,
           y: Math.max(top + y * deep, -0.985),
           holds,
           landed,

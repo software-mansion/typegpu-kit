@@ -96,11 +96,16 @@ export function createFabric(cloth: Cloth, cards: Cards, faces: Faces) {
     const stitch = print * KNIT;
     const lean = std.abs(std.fract(stitch.x) - 0.5);
     const loop = std.abs(std.fract(stitch.y + lean * 1.2) - 0.5) * 2;
-    const seen = std.smoothstep(0.55, 0.16, std.max(std.length(dx * KNIT), std.length(dy * KNIT)));
+    // Nor where the cloth is sheared so far that its Vs run into zigzags
+    const fine = std.length(dx * KNIT);
+    const tall = std.length(dy * KNIT);
+    const sheared = std.abs(dx.x * dy.y - dx.y * dy.x) * KNIT.x * KNIT.y * 2;
+    const even = std.smoothstep(0.3, 0.75, sheared / (fine * fine + tall * tall + 1e-6));
+    const seen = std.smoothstep(0.55, 0.16, std.max(fine, tall)) * even;
     const depth = std.smoothstep(0.1, 0.6, loop) * std.smoothstep(0.5, 0.38, lean);
     // Pressed flat it hardly shows, so that the page passes for a screen
     const worked = std.saturate((1 - thread.look.x) * 6 + std.abs(thread.look.z - 1) * 5);
-    const relief = 0.03 + 0.09 * worked + pull * 0.4 + std.select(d.f32(0), d.f32(0.14), behind);
+    const relief = 0.03 + 0.09 * worked + pull * 0.3 + std.select(d.f32(0), d.f32(0.14), behind);
     color *= 1 - seen * relief * (1 - depth);
 
     // The hem, folded over and sewn down

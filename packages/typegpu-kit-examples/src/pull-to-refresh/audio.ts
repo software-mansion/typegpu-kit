@@ -13,7 +13,7 @@ export function createAudio() {
   let on = true;
 
   const open = () => {
-    if (context || typeof AudioContext === 'undefined') return;
+    if (context || !on || typeof AudioContext === 'undefined') return;
     context = new AudioContext();
     const limiter = new DynamicsCompressorNode(context, {
       threshold: -14,
@@ -76,12 +76,13 @@ export function createAudio() {
     },
     /** How hard the cloth is pulled, from 0. */
     pull(hard: number) {
-      if (!context || !strain) return;
+      if (!on || !context || !strain) return;
       const t = context.currentTime;
       strain.gain.gain.setTargetAtTime(Math.min(hard * 0.5, 0.35), t, 0.05);
       strain.filter.frequency.setTargetAtTime(260 + hard * 1500, t, 0.05);
     },
     play(what: Noise, how = 1) {
+      if (!on) return;
       if (what === 'click') {
         burst(2600 + how * 500, 1400, 0.035, 0.5, 5);
       } else if (what === 'pop') {

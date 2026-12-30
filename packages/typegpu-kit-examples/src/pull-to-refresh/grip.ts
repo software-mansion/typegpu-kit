@@ -1,4 +1,5 @@
-import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { readback, type Frame, type Scope } from '@typegpu/kit';
+import { d, std, tgpu, type TgpuComputePass } from 'typegpu';
 import type { Cloth } from './cloth.ts';
 import type { Layout } from './layout.ts';
 
@@ -7,11 +8,14 @@ const REACH = 12;
 const FINE = 90;
 
 /** Takes hold of the particle under the finger, seen from the eye. */
-export function createGrip(root: TgpuRoot, cloth: Cloth) {
+export function createGrip(root: Scope, cloth: Cloth) {
   const { plan, rig } = cloth;
   const state = cloth.live.as('mutable');
   const nearest = root.createMutable(d.atomic(d.u32), 0xffffffff);
   const eye = root.createUniform(d.vec4f);
+  /** 1 once the finger has come down on the bare wall. */
+  const missed = root.createMutable(d.u32);
+  const probe = readback.create(root, missed.buffer, { decode: (value) => value === 1 });
 
   const seek = tgpu.computeFn({
     workgroupSize: [8, 8],
@@ -37,7 +41,9 @@ export function createGrip(root: TgpuRoot, cloth: Cloth) {
     const best = std.atomicLoad(nearest.$);
     std.atomicStore(nearest.$, 0xffffffff);
     // On the bare wall there is nothing to hold, which is far off the page
+    missed.$ = d.u32(0);
     if (best >>> 16 > REACH * FINE) {
+      missed.$ = 1;
       state.$.grip = d.vec2f(-1e4);
       return;
     }
@@ -53,6 +59,7 @@ export function createGrip(root: TgpuRoot, cloth: Cloth) {
     grab(from: ArrayLike<number>) {
       eye.write(d.vec4f(from[0]!, from[1]!, from[2]!, 0));
       reaching = true;
+      probe.reset();
     },
     /** Finds what the finger took hold of, once after each `grab`, before the cloth's steps. */
     prepare(pass: TgpuComputePass, { size }: Layout) {
@@ -60,7 +67,14 @@ export function createGrip(root: TgpuRoot, cloth: Cloth) {
       reaching = false;
       seeking.with(pass).dispatchWorkgroups(Math.ceil(size.x / 8), Math.ceil(size.y / 8));
       taking.with(pass).dispatchWorkgroups(1);
+      probe.request();
     },
+    /** Copies what came of the last `grab`, after the pass it was prepared in. */
+    capture(frame: Frame) {
+      probe.capture(frame);
+    },
+    /** Says once, a few frames after a `grab`, that it took hold of nothing. */
+    slipped: () => probe.take() === true,
   };
 }
 export type Grip = ReturnType<typeof createGrip>;

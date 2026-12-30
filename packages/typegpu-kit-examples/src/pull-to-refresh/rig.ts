@@ -33,9 +33,11 @@ const GONE = {
   weight: 2.4,
   gravity: 26,
   most: 4.8,
-  whip: 2.2,
-  breath: 2.2,
+  whip: 1.5,
+  breath: 1.1,
 };
+/** Seconds that the app says for that the page is a new one. */
+const NEWS = 1.2;
 /** Seconds after the last touch from which the page is ironed flat, and how hard. */
 const IRON = { after: 1.1, over: 1.6, most: 5 };
 
@@ -375,6 +377,16 @@ export function createRig(
       aim = at;
     },
     letGo,
+    /** Takes the last `grab` back, which found no cloth under the finger. */
+    miss() {
+      if (mode !== 'held') return;
+      aim = undefined;
+      askew = false;
+      since = 0;
+      mode = hooks.loose > 0 || giving ? 'hanging' : 'winding';
+      goal = Math.round(fed / layout.pitch) * layout.pitch;
+      spin = 0;
+    },
     /** Pushes the cloth at a point, away from the eye below 0. */
     poke(x: number, y: number, push: number, radius: number) {
       poke = [x, y, push, radius];
@@ -387,8 +399,9 @@ export function createRig(
       mode = 'calm';
       giving = false;
       fed = fedFrom = goal = spin = hold = 0;
-      origin = 0;
-      strain = 0;
+      origin = rows = turned = brought = notch = 0;
+      strain = speed = pace = wait = breath = 0;
+      since = 10;
       whirl = PLAIN;
       askew = renewed = mended = false;
       refit = true;
@@ -403,8 +416,9 @@ export function createRig(
       brought = renewed ? 0 : brought + rows - was;
       if (mode === 'calm' && since > 3) {
         brought = 0;
-        renewed = mended = false;
+        mended = false;
       }
+      if (since > NEWS) renewed = false;
       since += dt;
       breath = mode === 'fresh' ? GONE.breath : breath * Math.exp(-dt * 2);
       const ironing =

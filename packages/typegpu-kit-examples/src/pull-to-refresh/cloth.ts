@@ -362,6 +362,7 @@ export function createCloth(root: TgpuRoot, layout: Layout) {
     /** Runs `steps` steps, with `between` after each. */
     step(pass: TgpuComputePass, steps: number, between?: (pass: TgpuComputePass) => void) {
       const [across, down] = groups(false);
+      const [x, y] = groups(true);
       if (rehooked) hooks.write(hooked);
       rehooked = false;
       if (laying) {
@@ -376,7 +377,6 @@ export function createCloth(root: TgpuRoot, layout: Layout) {
           .dispatchWorkgroups(across, down);
         const sheeted = kernels.solve.with(pass).with(sheets[(i + 1) % 2]!);
         for (const { group, sideways } of families) {
-          const [x, y] = groups(true);
           sheeted
             .with(group)
             .dispatchWorkgroups(
