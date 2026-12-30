@@ -145,10 +145,10 @@ export function createDisk(root: TgpuRoot, pages: Pages, format: GPUTextureForma
       const bar = std.floor(across * bars);
       const wave =
         std.sin(view.$.time * (7 + bar * 1.3) + bar * 2.1) * std.sin(view.$.time * 3.1 + bar);
-      const high = (0.16 + 0.24 * std.abs(wave) + 0.1 * beat) * view.$.loud;
+      const high = (0.1 + 0.2 * std.abs(wave) + 0.1 * beat) * view.$.loud;
       const from = d.vec2f(
         ((std.fract(across * bars) - 0.5) / bars) * half.x * 2,
-        local.y + half.y - high / 2,
+        local.y + half.y - 0.055 - high / 2,
       );
       const lit = std.saturate(0.5 - sdRoundedBox2d(from, d.vec2f(0.048, high / 2), 0.02) / width);
       const dim = std.smoothstep(0.1, -half.y, local.y) * 0.75 * view.$.loud;

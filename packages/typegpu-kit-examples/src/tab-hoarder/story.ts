@@ -3,15 +3,18 @@ import { CELLS, depth, KLEIN_X, KLEIN_Y, type Point } from './plane.ts';
 import { cell, neighbours, same, type Place, type Travel } from './travel.ts';
 
 /** Seconds of each beat. */
-const BEATS = { dwell: 1.15, close: 0.3, peace: 0.5, second: 0.28, open: 1.1 };
+const BEATS = { dwell: 0.95, close: 0.3, peace: 0.6, second: 0.28, open: 1.1 };
 /** How far neighbours close in, as a hyperbolic distance: most of the way, with room to read them. */
 const PULL = 0.5;
 /** Seconds without a touch before the story goes on by itself. */
 const PATIENCE = 4;
 /** Turns between one music page's direction and the next: across, and never the same twice. */
 const TURNS = 0.5 + 0.117;
-/** How far out in the disk the next music starts. */
+/** How far out in the disk the music starts: nearer the first time, then almost at the rim. */
+const FIRST_OUT = 0.955;
 const FAR_OUT = 0.978;
+/** What the headline says once two more tabs are open, a line a round. */
+const REMARKS = ['I closed ONE.', 'Again?!', 'Who keeps opening these?', 'This is fine.'];
 /** How far away the music is lost, as a hyperbolic distance. */
 const LOST = 12;
 const REST: Point = [0, 0];
@@ -92,7 +95,8 @@ export function createStory(
   const playElsewhere = () => {
     bearing += TURNS;
     const angle = bearing * 2 * Math.PI;
-    const place = travel.pageAt([Math.cos(angle) * FAR_OUT, Math.sin(angle) * FAR_OUT]);
+    const out = played === 0 ? FIRST_OUT : FAR_OUT;
+    const place = travel.pageAt([Math.cos(angle) * out, Math.sin(angle) * out]);
     travel.mark('music', place);
     cells[cell(place)] = NOISY[played % NOISY.length]!;
     played += 1;
@@ -114,8 +118,10 @@ export function createStory(
   };
   /** The second new tab takes the cell below the first. */
   const openSecond = () => {
-    if (owed) open('second', neighbours(travel.marked('hole')!)[3]!);
+    if (!owed) return;
     owed = false;
+    open('second', neighbours(travel.marked('hole')!)[3]!);
+    if (caught) playElsewhere();
   };
   /** Ends the opening, however far it got. */
   const settle = () => {
@@ -156,8 +162,8 @@ export function createStory(
     },
     /** What the headline says about the music. */
     get line() {
-      if (caught && (phase === 'close' || phase === 'peace')) return 'Ah. Silence.';
-      if (caught && phase === 'open') return 'I closed ONE.';
+      if (caught && (phase === 'close' || phase === 'peace' || owed)) return 'Ah. Silence.';
+      if (caught && phase === 'open') return REMARKS[(played - 2) % REMARKS.length]!;
       if (depth(travel.where('music')) < 0.35) return 'Found it!';
       return 'Which one is playing music?';
     },
@@ -207,10 +213,7 @@ export function createStory(
         owed = true;
         enter('open');
       }
-      if (phase === 'open' && owed && since > BEATS.second) {
-        openSecond();
-        if (caught) playElsewhere();
-      }
+      if (phase === 'open' && since > BEATS.second) openSecond();
       if (phase === 'open' && since > BEATS.open) {
         settle();
         enter(idle < PATIENCE ? 'rest' : 'seek');

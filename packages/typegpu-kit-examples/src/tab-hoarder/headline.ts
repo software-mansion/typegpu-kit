@@ -27,7 +27,7 @@ export function layoutOf({ width, height, pixelRatio = 1 }: SizeSource) {
   const top = Math.max(height * 0.035, (height - width) * 0.12);
   const room = height - top - em * 3.75;
   const radius = Math.min(width * 0.475, room * 0.485);
-  const middle = [width / 2, top + em * 3.75 + Math.min(room / 2, radius * 1.1)] as const;
+  const middle = [width / 2, top + em * 3.75 + Math.min(room / 2, radius * 1.16)] as const;
   return {
     wide,
     radius,
@@ -62,35 +62,35 @@ export function createHeadline(root: TgpuRoot, font: Font, format: GPUTextureFor
     return d.vec4f(at(1), at(3), at(5), 1);
   };
   const colors = [tint('#1b1730'), tint('#1b1730'), tint('#e2431d'), tint('#6f6257')];
-  let written = '';
+  /** What each label shows, so a frame writes only the ones that change. */
+  const written = ['', '', '', ''];
+  let weight = 0;
 
   return {
     drawing: set.drawing,
     /** Writes what changed. */
     update(size: SizeSource, open: number, flash: number, ask: string, log: string) {
-      const key = `${size.width} ${size.height} ${open} ${flash.toFixed(2)} ${ask} ${log}`;
-      if (key === written) return;
-      written = key;
       const { wide, left, top, em } = layoutOf(size);
       const align = wide ? 'left' : 'center';
       const small = wide ? em * 0.4 : em * 0.36;
       const y = wide ? top - em * 1.6 : top;
-      heavy.write(em * (size.pixelRatio ?? 1) * 0.021);
-      const place = (label: number, line: string, points: number, at: number) => {
-        set.write(label, line, {
-          em: points,
-          align,
-          baseline: 'cap',
-          tracking: label <= OPEN ? -0.012 : 0,
-        });
-        set.labels.patch({ [label]: { position: d.vec3f(left, at, 0), color: colors[label]! } });
+      const heft = em * (size.pixelRatio ?? 1) * 0.021;
+      if (heft !== weight) heavy.write(heft);
+      weight = heft;
+      const place = (label: number, line: string, points: number, at: number, hot = 0) => {
+        const key = `${line} ${points.toFixed(2)} ${left} ${at.toFixed(1)} ${hot.toFixed(2)}`;
+        if (key === written[label]) return;
+        written[label] = key;
+        const tracking = label <= OPEN ? -0.012 : 0;
+        set.write(label, line, { em: points, align, baseline: 'cap', tracking });
+        const [ink, red] = [colors[label]!, colors[ASK]!];
+        const mixed = (i: 'x' | 'y' | 'z') => ink[i] + (red[i] - ink[i]) * hot;
+        const color = d.vec4f(mixed('x'), mixed('y'), mixed('z'), 1);
+        set.labels.patch({ [label]: { position: d.vec3f(left, at, 0), color } });
       };
       // The count jumps and turns red as it changes
-      place(COUNT, spaced(open), em * (1 + flash * 0.07), y - em * flash * 0.05);
-      const [ink, red] = [colors[COUNT]!, colors[ASK]!];
-      const hot = Math.min(1, flash * 2.2);
-      const mixed = (i: 'x' | 'y' | 'z') => ink[i] + (red[i] - ink[i]) * hot;
-      set.labels.patch({ [COUNT]: { color: d.vec4f(mixed('x'), mixed('y'), mixed('z'), 1) } });
+      const jump = em * (1 + flash * 0.07);
+      place(COUNT, spaced(open), jump, y - em * flash * 0.05, Math.min(1, flash * 2.2));
       place(OPEN, 'tabs open', em, y + em * 1.08);
       place(ASK, ask, small, y + em * 2.24);
       place(LOG, log, small * 0.82, y + em * 2.24 + small * 1.7);

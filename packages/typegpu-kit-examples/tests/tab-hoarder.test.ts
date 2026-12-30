@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { depth, origin, step, type Point } from '../src/tab-hoarder/plane.ts';
 import { createScene } from '../src/tab-hoarder/scene.ts';
+import { createStory } from '../src/tab-hoarder/story.ts';
 import { createTravel } from '../src/tab-hoarder/travel.ts';
 import { building } from './utils/examples.ts';
 
@@ -49,4 +50,17 @@ it('closes the tab in the middle on a click, as hosts send one', async () => {
   click(0.68, 0.5);
   await run(2);
   expect(closed()).toBe(1);
+});
+
+it('finds the music by itself, closes it for two more tabs, and hears it elsewhere', () => {
+  const travel = createTravel();
+  const story = createStory(travel, { speed: () => 1, gap: () => 0.03, onPop: () => {} });
+  const first = [...travel.marked('music')!.address];
+  const counts = [story.open];
+  for (let i = 0; i < 6 * 60; i++) {
+    story.update(1 / 60);
+    if (counts.at(-1) !== story.open) counts.push(story.open);
+  }
+  expect(counts).toEqual([2 ** 32, 2 ** 32 - 1, 2 ** 32, 2 ** 32 + 1]);
+  expect([...travel.marked('music')!.address]).not.toEqual(first);
 });
