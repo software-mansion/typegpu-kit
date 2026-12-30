@@ -24,6 +24,7 @@ import { ui as turntableUi } from './turntable/ui.ts';
 import plume from './plume/meta.json';
 import { ui as plumeUi } from './plume/ui.ts';
 import benthos from './benthos/meta.json';
+import curtainCall from './curtain-call/meta.json';
 import dominoes from './dominoes/meta.json';
 import { ui as dominoesUi } from './dominoes/ui.ts';
 import fallingSand from './falling-sand/meta.json';
@@ -197,6 +198,9 @@ const list: Example[] = [
   }),
   example('censer', censer, () => import('./censer/scene.ts')),
   example('benthos', benthos, () => import('./benthos/scene.ts')),
+  example('curtain-call', curtainCall, () => import('./curtain-call/scene.ts'), {
+    assets: () => import('./curtain-call/assets.ts'),
+  }),
   example('dominoes', dominoes, () => import('./dominoes/scene.ts'), {
     ui: dominoesUi,
   }),

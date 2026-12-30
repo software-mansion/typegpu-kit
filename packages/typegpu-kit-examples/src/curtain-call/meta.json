@@ -1,0 +1,10 @@
+{
+  "title": "Curtain call",
+  "category": "simulations",
+  "rarity": "legendary",
+  "description": "A video player whose video hangs behind a velvet theatre curtain.",
+  "line": "A video player behind a velvet curtain.",
+  "order": 125,
+  "hint": "press play · drag the velvet, or the scrubber tied to it",
+  "poster": { "seconds": 3 }
+}
