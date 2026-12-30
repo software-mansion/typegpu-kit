@@ -17,7 +17,12 @@ const EDGES = CORNERS.flatMap((_, a) =>
 );
 
 /** Meshes `field` where it is zero inside `bounds`, in cells of `cell`, coloured by `paint`. */
-export function sculpt(field: Field, bounds: Bounds, cell: number, paint: Paint): meshPool.MeshData {
+export function sculpt(
+  field: Field,
+  bounds: Bounds,
+  cell: number,
+  paint: Paint,
+): meshPool.MeshData {
   const { low, high } = bounds;
   const size = low.map((from, i) => Math.ceil((high[i]! - from) / cell) + 1) as [
     number,
@@ -87,7 +92,8 @@ export function sculpt(field: Field, bounds: Bounds, cell: number, paint: Paint)
     for (let y = 1; y < ny - 1; y++) {
       for (let x = 1; x < nx - 1; x++) {
         const inside = values[at(x, y, z)]! < 0;
-        const cellAt = (dx: number, dy: number, dz: number) => vertexOf[at(x - dx, y - dy, z - dz)]!;
+        const cellAt = (dx: number, dy: number, dz: number) =>
+          vertexOf[at(x - dx, y - dy, z - dz)]!;
         if (inside !== values[at(x + 1, y, z)]! < 0) {
           quad(cellAt(0, 1, 1), cellAt(0, 0, 1), cellAt(0, 1, 0), cellAt(0, 0, 0), !inside);
         }
@@ -129,10 +135,7 @@ export function limb(
 ): number {
   const [dx, dy, dz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
   const [px, py, pz] = [x - a[0], y - a[1], z - a[2]];
-  const t = Math.min(
-    Math.max((px * dx + py * dy + pz * dz) / (dx * dx + dy * dy + dz * dz), 0),
-    1,
-  );
+  const t = Math.min(Math.max((px * dx + py * dy + pz * dz) / (dx * dx + dy * dy + dz * dz), 0), 1);
   return Math.hypot(px - dx * t, py - dy * t, pz - dz * t) - ra - (rb - ra) * t;
 }
 

@@ -7,6 +7,7 @@ import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import type { Wind } from './wind.ts';
 import { NONE, type Pattern, type Range } from './tailor.ts';
 import type { Piece } from './pieces.ts';
+import { Hand, Joint, Motion, Peg, Thread } from './records.ts';
 
 const WORKGROUP = 64;
 /** Seconds of a step, and the substeps it is solved in. */
@@ -18,51 +19,6 @@ const FASTEST = 16;
 /** The hand's reach on the cloth from the point it took, in metres. */
 const GRIP = 0.09;
 const GRAVITY = 9.8;
-
-const Thread = d.struct({
-  uv: d.vec2f,
-  piece: d.u32,
-  peg: d.u32,
-  /** The particles left, right, above and below, itself where the cloth ends. */
-  beside: d.vec4u,
-  /** 1 on the front of a sewn piece, -1 on its back, 0 on a single cloth. */
-  side: d.f32,
-});
-
-const Joint = d.struct({ a: d.u32, b: d.u32, rest: d.f32, give: d.f32 });
-
-/** How a piece moves this frame. */
-export const Motion = d.struct({
-  /** The middle of its top edge, where it is laid out afresh. */
-  origin: d.vec3f,
-  /** The share of gravity it feels. */
-  gravity: d.f32,
-  /** A velocity that carries it off, and how fast it takes it on, per second. */
-  carry: d.vec4f,
-  /** How fast the wind takes it face on and along its face, per second and metre a second. */
-  sail: d.f32,
-  drag: d.f32,
-  /** How hard the air in a sewn piece pushes its layers apart, in metres per second squared. */
-  puff: d.f32,
-  firstPeg: d.u32,
-  pegs: d.u32,
-  /** 1 lays it out afresh. */
-  fresh: d.u32,
-  /** Metres between its pegs against the cloth between them. */
-  slack: d.f32,
-});
-
-const Peg = d.struct({ position: d.vec3f, holds: d.f32, uv: d.vec2f });
-
-const Hand = d.struct({
-  at: d.vec3f,
-  /** The piece it holds, or `NONE`. */
-  piece: d.u32,
-  /** The ray it reached along when it took hold. */
-  eye: d.vec3f,
-  toward: d.vec3f,
-  walls: d.f32,
-});
 
 const Span = tgpu.bindGroupLayout({ span: { uniform: d.vec2u } });
 
@@ -82,7 +38,7 @@ export function createCloth(
   /** Position, and 0 in w for a particle a peg holds. */
   const position = root.createBuffer(Points).$usage('storage');
   const before = root.createMutable(Points);
-  const speed = root.createBuffer(Points).$usage("storage");
+  const speed = root.createBuffer(Points).$usage('storage');
   const normal = root.createBuffer(Points).$usage('storage');
   const air = root.createMutable(Points);
   const threads = root.createReadonly(
@@ -105,7 +61,7 @@ export function createCloth(
 
   const points = position.as('mutable');
   const normals = normal.as('mutable');
-  const velocity = speed.as("mutable");
+  const velocity = speed.as('mutable');
   const pegUvs = pieces.flatMap((piece) => piece.pegs.map(([u, v]) => d.vec2f(u, v)));
 
   /** Lays a piece out below its line in loose folds. */
@@ -123,7 +79,10 @@ export function createCloth(
       return;
     }
     const uv = thread.uv;
-    const fold = std.sin(uv.x * 9 + d.f32(thread.piece) * 1.7) * std.min(-uv.y, 0.5) * (0.12 - std.abs(thread.side) * 0.1);
+    const fold =
+      std.sin(uv.x * 9 + d.f32(thread.piece) * 1.7) *
+      std.min(-uv.y, 0.5) *
+      (0.12 - std.abs(thread.side) * 0.1);
     const at = motion.origin + d.vec3f(uv.x * motion.slack, uv.y, fold + thread.side * 0.012);
     points.$[gid.x] = d.vec4f(at, 1);
     before.$[gid.x] = d.vec4f(at, 1);
@@ -181,6 +140,8 @@ export function createCloth(
     v += rushing * (1 - std.exp(-motion.drag * H));
     v += (motion.carry.xyz - v) * (1 - std.exp(-motion.carry.w * H));
     v += n * (thread.side * motion.puff * H);
+    const worn = motion.origin + d.vec3f(thread.uv, 0) - here;
+    v += d.vec3f(worn.x, std.min(worn.y, 0), 0) * (motion.shape * H);
 
     let at = here + v * H;
     let free = d.f32(1);
@@ -292,8 +253,8 @@ export function createCloth(
 
     let v = (at - from) / H;
     v -= taut * std.max(std.dot(v, taut), 0);
-    const speed = std.length(v);
-    v *= std.min(1, FASTEST / std.max(speed, 1e-5));
+    const pace = std.length(v);
+    v *= std.min(1, FASTEST / std.max(pace, 1e-5));
     velocity.$[gid.x] = d.vec4f(v, 0);
   });
 
@@ -366,10 +327,7 @@ export function createCloth(
   // Shear and bends hold less than threads do, so each substep takes one direction of each
   const half = (ranges: readonly Range[], turn: number) =>
     ranges.filter((_, i) => i >> 1 === turn).map(batchOf);
-  const turns = [0, 1].map((turn) => [
-    ...half(pattern.shears, turn),
-    ...half(pattern.bends, turn),
-  ]);
+  const turns = [0, 1].map((turn) => [...half(pattern.shears, turn), ...half(pattern.bends, turn)]);
 
   const groups = Math.ceil(count / WORKGROUP);
   const pairGroups = Math.ceil(pattern.pairs.length / WORKGROUP);
@@ -390,7 +348,7 @@ export function createCloth(
     /** Read-only members for vertex stages. */
     points: position.as('readonly'),
     normals: normal.as('readonly'),
-    speeds: speed.as("readonly"),
+    speeds: speed.as('readonly'),
     threads,
 
     writePegs(states: readonly PegState[]) {

@@ -147,11 +147,14 @@ export function createFabric(
 
     const albedo = dye * (weave * std.mix(1, 0.5, wet)) * (1 - seam * plain * sewn * 0.3);
     const behind = std.select(d.f32(1), d.f32(0.62), look.sewn > 0.5 && inside > 0.02);
-    const through = look.thin * std.exp(-thick * 3.2) * behind * std.mix(1, 1.15, wet);
+    // Light that crosses a fold slantwise meets more thread, which is what draws the folds
+    const slant = 1 / std.max(std.abs(facing), 0.25);
+    const through =
+      look.thin * std.exp(-thick * 3.2 - (slant - 1.05) * 0.9) * behind * std.mix(1, 1.15, wet);
     // Cotton scatters what passes, so it glows wherever the sun is behind it, most towards the sun
     const past = std.saturate(-facing * 0.85 + 0.15);
     const straight = std.saturate(-std.dot(view, sunward));
-    const glow = past * (0.3 + 0.55 * straight ** 10);
+    const glow = past * past * (0.27 + 0.5 * straight ** 10);
     const stained = albedo * (0.25 + 0.75 * albedo) * 1.15;
     let light = stained * sun * (through * glow * weave);
     light += albedo * sun * (std.saturate(facing) * 0.42);
@@ -165,7 +168,7 @@ export function createFabric(
     light += (albedo * 0.5 + 0.12) * sky * (rim ** 4 * 0.8);
     const half = std.normalize(sunward + view);
     const gloss = std.saturate(std.dot(n, half));
-    light += sun * (wet * (gloss ** 60 * 0.9 + rim ** 3 * 0.05));
+    light += sun * (wet * (gloss ** 40 * 0.3 + rim ** 3 * 0.05));
     light += sky * (wet * (0.05 + rim ** 3 * 0.5));
 
     return d.vec4f(light, coverage);
@@ -181,6 +184,7 @@ export function createFabric(
   } as const;
 
   return {
+    seconds,
     drawing: passes.drawing({ ...shape, pixelOf: clothOf, alphaToCoverage: true, label: 'cloth' }),
     /** What casts the shadow: the same cloth, cut out of the depth alone. */
     caster: passes.drawing({ ...shape, cutout: isCut, only: 'depth', label: 'cloth shadow' }),

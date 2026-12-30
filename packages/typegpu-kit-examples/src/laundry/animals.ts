@@ -21,21 +21,37 @@ const MILK = rgb('#fff1df');
 const NOSE = rgb('#d9606a');
 const INK = rgb('#2b1a16');
 
-const HEAD = [0.4, 0.075, 0.05] as const;
+const HEAD = [0.39, 0.035, 0.07] as const;
 
 /** Lies along its line on its belly, legs dangling either side, facing the street. */
 function catField(x: number, y: number, z: number): number {
   let body = egg(x, y, z, [0, 0.075, 0], [0.3, 0.115, 0.125]);
   body = melt(body, egg(x, y, z, [-0.23, 0.075, 0], [0.14, 0.13, 0.135]), 0.08);
   body = melt(body, egg(x, y, z, [0.22, 0.07, 0], [0.13, 0.11, 0.115]), 0.08);
-  for (const side of [-1, 1]) {
-    const fore = limb(x, y, z, [0.23, 0.03, side * 0.08], [0.25, -0.21, side * 0.115], 0.045, 0.034);
-    const hind = limb(x, y, z, [-0.24, 0.03, side * 0.1], [-0.27, -0.17, side * 0.13], 0.058, 0.036);
-    const paws = Math.min(
-      egg(x, y, z, [0.255, -0.24, side * 0.125], [0.042, 0.036, 0.05]),
-      egg(x, y, z, [-0.275, -0.2, side * 0.14], [0.044, 0.036, 0.055]),
+  for (const [i, side] of [-1, 1].entries()) {
+    // Limp legs, no two hanging alike
+    const [fx, hind] = [0.2 + i * 0.075, -0.2 - i * 0.06];
+    const elbow = [fx + 0.03, -0.09, side * 0.105] as const;
+    const paw = [fx - 0.015 + i * 0.03, -0.235 + i * 0.03, side * 0.11] as const;
+    const knee = [hind - 0.05, -0.075, side * 0.13] as const;
+    const foot = [hind + 0.01 - i * 0.05, -0.215 - i * 0.02, side * 0.125] as const;
+    const legs = Math.min(
+      melt(
+        limb(x, y, z, [fx, 0.04, side * 0.075], elbow, 0.05, 0.04),
+        limb(x, y, z, elbow, paw, 0.038, 0.03),
+        0.02,
+      ),
+      melt(
+        limb(x, y, z, [hind, 0.04, side * 0.09], knee, 0.07, 0.045),
+        limb(x, y, z, knee, foot, 0.04, 0.03),
+        0.02,
+      ),
     );
-    body = melt(body, melt(Math.min(fore, hind), paws, 0.03), 0.05);
+    const paws = Math.min(
+      egg(x, y, z, [paw[0] + 0.006, paw[1] - 0.022, paw[2] + 0.01], [0.04, 0.036, 0.046]),
+      egg(x, y, z, [foot[0] + 0.006, foot[1] - 0.022, foot[2] + 0.01], [0.041, 0.036, 0.048]),
+    );
+    body = melt(body, melt(legs, paws, 0.03), 0.05);
   }
   const [hx, hy, hz] = HEAD;
   let head = egg(x, y, z, HEAD, [0.118, 0.098, 0.1]);
@@ -67,7 +83,7 @@ function catPaint(x: number, y: number, z: number): Rgb {
   let coat = mixed(GINGER, STRIPE, (bands - 0.55) * 3.2 * (y > 0.02 ? 1 : 0.35));
   if (face) coat = mixed(GINGER, STRIPE, v > 0.045 ? (Math.cos(u * 170) - 0.2) * 2 : 0);
   const pale = Math.max(
-    (-0.165 - y) * 60,
+    (-0.19 - y) * 60,
     (0.052 - Math.hypot(u, (v + 0.045) * 1.2)) * (z > hz + 0.03 ? 90 : 0),
     (0.035 - y) * (x > 0.1 && x < 0.34 && Math.abs(z) < 0.07 ? 30 : 0),
   );
@@ -172,7 +188,12 @@ export function createAnimals(pool: meshPool.MeshPool, street: Street) {
     ),
   );
   const pigeon = model(
-    sculpt(pigeonField, { low: [-0.34, -0.03, -0.12], high: [0.23, 0.33, 0.12] }, 0.0085, pigeonPaint),
+    sculpt(
+      pigeonField,
+      { low: [-0.34, -0.03, -0.12], high: [0.23, 0.33, 0.12] },
+      0.0085,
+      pigeonPaint,
+    ),
   );
   const wing = model(
     sculpt(wingField, { low: [-0.14, -0.03, -0.04], high: [0.1, 0.03, 0.42] }, 0.0085, (x, _y, z) =>

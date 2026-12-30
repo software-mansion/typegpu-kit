@@ -25,12 +25,13 @@ import { createDay } from './day.ts';
 import { createDrops } from './drops.ts';
 import { createFabric } from './fabric.ts';
 import { createFittings } from './fittings.ts';
-import { layoutFor } from './layout.ts';
+import { layoutFor, type Layout } from './layout.ts';
 import { PIECES } from './pieces.ts';
 import { createPrints } from './prints.ts';
-import { airOf, sky, SUN } from './sky.ts';
+import { airOf, createSky, SUN } from './sky.ts';
 import { createStreet } from './street.ts';
 import { NONE, tailor } from './tailor.ts';
+import { createTown } from './town.ts';
 import { createWashing } from './washing.ts';
 import { createWind } from './wind.ts';
 
@@ -47,6 +48,9 @@ const LIGHT = {
 } as const;
 /** Steps run before the first picture, so the washing already hangs. */
 const SETTLED = 90;
+
+/** The windows washing comes out of, one for each of the two front lines. */
+const doorsOf = ({ ropes }: Layout) => ropes.slice(0, 2).map(({ y, z }) => [y - 0.5, z] as const);
 
 /** Notifications pegged out as washing across a street, each a cloth the wind can take. */
 export async function createScene(
@@ -90,16 +94,13 @@ export async function createScene(
     settings: LIGHT,
   });
   const pool = meshPool.create(root);
-  const street = createStreet(root, {
-    pool,
-    doors: layout.ropes.slice(0, 2).map(({ y, z }) => [y - 0.5, z] as const),
-  });
+  const street = createStreet(root, { pool, doors: doorsOf(layout) });
+  createTown(pool, street, street.random);
   const animals = createAnimals(pool, street);
-  const { x, y, z } = layout.signs;
   const signs = [
-    { words: 'DO NOT\nDISTURB', x: -x, y, z, width: 0.62, height: 0.34 },
-    { words: 'CLEAR ALL', x, y, z, width: 0.88, height: 0.3 },
-  ];
+    { words: 'DO NOT\nDISTURB', side: -1, width: 0.62, height: 0.34 },
+    { words: 'CLEAR ALL', side: 1, width: 0.88, height: 0.3 },
+  ] as const;
   const fittings = createFittings(root, {
     pool,
     street,
@@ -126,7 +127,7 @@ export async function createScene(
   scene.add(
     street.renderer,
     fabric.drawing,
-    sky,
+    createSky(fabric.seconds),
     fittings.cords,
     fittings.lettering,
     drops.drawing,
@@ -141,13 +142,18 @@ export async function createScene(
     settings: { vignette: 0.28, glowIntensity: 0.1, exposure: 0.95 },
   });
 
+  const arrange = () => {
+    street.arrange(layout.walls, doorsOf(layout));
+    fittings.hangSigns(layout.signs);
+  };
+  arrange();
   day.begin();
   await root.compile();
   prints.record();
 
   const sim = clock.fixedStep({ step: STEP });
   const eye = d.vec3f();
-  const mood = { gust: 0 };
+  const mood = { gust: 0, shut: 0 };
   let time = 0;
   let settled = false;
   let grasping = false;
@@ -174,9 +180,13 @@ export async function createScene(
       aimAt(px, py);
       const [shush, clear] = signs;
       const bird = day.mood.bird;
-      if (hits([clear!.x, clear!.y, clear!.z], clear!.width + 0.1, clear!.height + 0.1)) {
+      const onSign = ({ side, width, height }: (typeof signs)[number]) => {
+        const { x, y, z } = layout.signs;
+        return hits([side * x, y, z], width + 0.1, height + 0.1);
+      };
+      if (onSign(clear)) {
         day.clearAll();
-      } else if (hits([shush!.x, shush!.y, shush!.z], shush!.width + 0.1, shush!.height + 0.1)) {
+      } else if (onSign(shush)) {
         values.quiet = !values.quiet;
       } else if (hits(catAt(), 1.05, 0.6)) {
         day.wakeCat();
@@ -238,8 +248,8 @@ export async function createScene(
       if (next !== layout) {
         layout = next;
         washing.arrange(next);
+        arrange();
       }
-      street.widen(layout.walls);
       pose(frame);
 
       const steps = settled ? sim.update(frame.dt) : SETTLED;
@@ -250,6 +260,8 @@ export async function createScene(
         washing.step(STEP, day.blowing * 3 + 0.4, day.held);
       }
       mood.gust += (day.blowing - mood.gust) * Math.min(frame.dt * 6, 1);
+      mood.shut += ((values.quiet ? 1 : 0) - mood.shut) * Math.min(frame.dt * 2.6, 1);
+      street.shutter(mood.shut);
       wind.write(steps * STEP);
       const fresh = washing.write(eye, day.held);
       cloth.hand.write({

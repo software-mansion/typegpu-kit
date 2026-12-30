@@ -64,7 +64,8 @@ export function createRopes(ropes: readonly Rope[]) {
           const bend = drop[i - 1]! - 2 * drop[i]! + drop[i + 1]!;
           const lean = sway[i - 1]! - 2 * sway[i]! + sway[i + 1]!;
           dropSpeed[i]! += (bend * pull - load[i]! - OWN - dropSpeed[i]! * LOSS) * dt;
-          swaySpeed[i]! += (lean * pull + wind * (0.25 + load[i]! * 0.1) - swaySpeed[i]! * LOSS) * dt;
+          swaySpeed[i]! +=
+            (lean * pull + wind * (0.25 + load[i]! * 0.1) - swaySpeed[i]! * LOSS) * dt;
         }
         for (let i = 1; i < NODES - 1; i++) {
           drop[i]! += dropSpeed[i]! * dt;

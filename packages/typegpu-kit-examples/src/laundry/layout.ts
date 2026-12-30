@@ -15,6 +15,8 @@ export interface Layout {
   readonly ropes: readonly Rope[];
   /** The line each piece hangs on, and where along it. */
   readonly places: readonly (readonly [rope: number, x: number])[];
+  /** The pieces that stay in the basket. */
+  readonly idle: readonly number[];
   /** Where the cat sleeps, and where along the front line the pigeon sits. */
   readonly cat: { readonly rope: number; readonly x: number };
   readonly pigeon: number;
@@ -25,6 +27,7 @@ export interface Layout {
 
 const WIDE: Layout = {
   walls: 3.15,
+  idle: [],
   ropes: [
     { y: 1.02, z: 0, half: 4.6 },
     { y: 2.2, z: -1.7, half: 4.6 },
@@ -63,27 +66,29 @@ const TALL: Layout = {
     { y: 2.85, z: -1.9, half: 3 },
     { y: 3.7, z: -3.6, half: 3 },
   ],
-  cat: { rope: 3, x: -0.3 },
+  // No room for the pillowcase and most of the neighbours' linen
+  idle: [7, 9, 10, 11],
+  cat: { rope: 2, x: 0.06 },
   pigeon: 1.02,
-  signs: { x: 1.12, y: 3.0, z: -0.5 },
+  signs: { x: 0.6, y: 3.02, z: -0.5 },
   places: [
     [0, -0.42],
     [0, -0.42],
     [1, 0.05],
-    [2, 0.75],
+    [2, 0.98],
     [0, 0.68],
-    [1, 6],
-    [2, -0.6],
-    [1, 7],
-    [3, 1.1],
-    [3, 6],
-    [3, 7],
-    [3, 8],
+    [3, 0.05],
+    [2, -0.88],
+    [1, 0],
+    [3, 1.9],
+    [3, 0],
+    [3, 0],
+    [3, 0],
   ],
   shots: {
-    open: { target: [-0.3, 0.3, 0], distance: 4.1, yaw: 0.14, pitch: -0.1 },
-    wide: { target: [0, 0.75, 0], distance: 5.6, yaw: 0.02, pitch: -0.1 },
-    sock: { target: [0.55, 0.2, 0], distance: 3.6, yaw: -0.14, pitch: -0.1 },
+    open: { target: [-0.3, 0.3, 0], distance: 4.3, yaw: 0.14, pitch: -0.1 },
+    wide: { target: [0, 0.92, 0], distance: 6.7, yaw: 0.02, pitch: -0.1 },
+    sock: { target: [0.55, 0.2, 0], distance: 3.8, yaw: -0.14, pitch: -0.1 },
   },
 };
 

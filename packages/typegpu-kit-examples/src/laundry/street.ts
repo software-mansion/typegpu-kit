@@ -1,5 +1,5 @@
 // The street the washing hangs across: two rows of plastered houses with windows, shutters, pots
-// and tiled eaves, and a town with a bell tower at its end
+// and tiled eaves
 
 import { instances, shading, type meshPool } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
@@ -9,7 +9,16 @@ import { d, std, type TgpuRoot } from 'typegpu';
 import { hexToLinearRgb } from './colours.ts';
 
 /** What `Stone` paints a thing as. */
-export const FINISH = { plain: 0, plaster: 1, slats: 2, tile: 3, leaf: 4, glass: 5, fur: 6 } as const;
+export const FINISH = {
+  plain: 0,
+  plaster: 1,
+  slats: 2,
+  tile: 3,
+  leaf: 4,
+  glass: 5,
+  fur: 6,
+  roof: 7,
+} as const;
 
 /** Houses, trims and pots, painted by their finish from where they stand. */
 const Stone = instances.define('Stone', {
@@ -54,6 +63,12 @@ const Stone = instances.define('Stone', {
       const behind = std.saturate(0.35 - std.dot(pixel.point.view, shading.towardsSun()));
       made.color = base.color * (1 + speck * 0.25);
       made.emission = (base.color + 0.08) * d.vec3f(2.6, 1.9, 1.1) * (rim * behind);
+    } else if (finish === FINISH.roof) {
+      // Rows of half-round tiles down the slope, each its own shade of clay
+      const rib = std.abs(std.fract(p.x / 0.3) - 0.5) * 2;
+      const own = perlin2d.sample(d.vec2f(std.floor(p.x / 0.3) * 1.7, std.floor(p.z / 0.34) * 2.3));
+      const lap = std.smoothstep(0.7, 1, std.fract(p.z / 0.34)) * 0.35;
+      made.color = base.color * ((0.45 + rib * 0.75) * (1 + own * 0.6 - lap));
     } else if (finish === FINISH.glass) {
       made.color = base.color * (0.6 + 0.4 * std.saturate(blotch + 0.5));
     }
@@ -67,7 +82,8 @@ const DARK = colour('#2a1c1c');
 const TILE = colour('#c4643a');
 const IRON = colour('#23262b');
 const POT = colour('#b9552f');
-const LEAF = colour('#3f7d34');
+const LEAVES = ['#3f7d34', '#5b963c', '#2f6a35'].map(colour);
+const BRACTS = ['#e8307f', '#ff4f9a', '#d61f74', '#ff7fb4'].map(colour);
 const PETALS = ['#ff4d5a', '#ff8fb0', '#ff5a3c', '#ffffff'].map(colour);
 
 interface House {
@@ -109,10 +125,21 @@ const turnZ = (angle: number): [number, number, number, number] => [
 
 type Vec3 = readonly [number, number, number];
 
+type Doors = readonly (readonly [y: number, z: number])[];
+
+/** Where bougainvillea grows: its middle along the street, its top, how far it hangs, its leaves. */
+const BUSHES = [
+  [-2.6, 4.05, 2.4, 900],
+  [-1.3, 4.05, 0.8, 380],
+  [0.35, 4.0, 2.5, 500],
+] as const;
+/** Patches of flowers among the leaves. */
+const patch = (y: number, z: number) => Math.sin(y * 5.1 + z * 3) * Math.sin(z * 7.3) * 0.5 + 0.5;
+
 export interface StreetOptions {
   readonly pool: meshPool.MeshPool;
   /** Windows on the left where washing comes out: the height and depth of their middles. */
-  readonly doors: readonly (readonly [y: number, z: number])[];
+  readonly doors: Doors;
 }
 
 export function createStreet(root: TgpuRoot, { pool, doors }: StreetOptions) {
@@ -121,13 +148,24 @@ export function createStreet(root: TgpuRoot, { pool, doors }: StreetOptions) {
   const box = pool.add(meshes.box({ width: 1, height: 1, depth: 1 }));
   const rod = pool.add(meshes.cylinder({ radius: 0.5, height: 1, radialSegments: 14 }));
   const ball = pool.add(meshes.icosphere({ radius: 0.5, segments: 3 }));
-  const set = instances.create(root, pool, { kind: Stone, capacity: 2600 });
+  const set = instances.create(root, pool, { kind: Stone, capacity: 6400 });
   type Model = typeof box;
 
   /** What moves with a wall as the street gets wider: its id, side and distance past the wall. */
-  const placed: { id: ReturnType<typeof set.add>; side: number; past: number; y: number; z: number }[] =
-    [];
-  const shutters: { id: ReturnType<typeof set.add>; side: number; way: number; open: number }[] = [];
+  type Id = ReturnType<typeof set.add>;
+  const placed: { id: Id; side: number; past: number; y: number; z: number; door: number }[] = [];
+  const shutters: {
+    id: Id;
+    side: number;
+    end: number;
+    open: number;
+    leaf: number;
+    hinge: number;
+    past: number;
+    y: number;
+  }[] = [];
+  /** The door that what is added next belongs to, or -1. */
+  let door = -1;
   let walls = 3;
 
   const add = (
@@ -148,35 +186,57 @@ export function createStreet(root: TgpuRoot, { pool, doors }: StreetOptions) {
       roughness,
       finish,
     });
-    placed.push({ id, side, past, y, z });
+    placed.push({ id, side, past, y, z, door });
     return id;
+  };
+
+  /** A leaf or petal, turned any way. */
+  const sprig = (side: number, at: Vec3, size: number, paint: d.v3f) => {
+    const [a, b, c, e] = [random() - 0.5, random() - 0.5, random() - 0.5, random() - 0.5];
+    const long = Math.hypot(a, b, c, e);
+    add(ball, side, at, [0.1 * size, 0.016, 0.075 * size], paint, FINISH.leaf, [
+      a / long,
+      b / long,
+      c / long,
+      e / long,
+    ]);
   };
 
   const pot = (side: number, past: number, y: number, z: number, size: number) => {
     add(rod, side, [past, y + 0.09 * size, z], [0.2 * size, 0.18 * size, 0.2 * size], POT, 0);
     add(rod, side, [past, y + 0.175 * size, z], [0.235 * size, 0.035 * size, 0.235 * size], POT, 0);
-    for (let i = 0; i < 9; i++) {
-      const [a, b, c] = [random() - 0.5, random(), random() - 0.5];
-      const wide = (0.13 + random() * 0.1) * size;
-      const at: Vec3 = [past + a * 0.24 * size, y + (0.22 + b * 0.17) * size, z + c * 0.3 * size];
-      add(ball, side, at, [wide, wide * 0.75, wide], LEAF, FINISH.leaf);
-    }
-    for (let i = 0; i < 7; i++) {
-      const [a, b, c] = [random() - 0.5, random(), random() - 0.5];
-      const at: Vec3 = [past + a * 0.3 * size, y + (0.3 + b * 0.2) * size, z + c * 0.38 * size];
-      const petal = PETALS[Math.floor(Math.abs(z) * 7) % PETALS.length]!;
-      add(ball, side, at, [0.055 * size, 0.05 * size, 0.055 * size], petal, FINISH.leaf);
+    const petal = PETALS[Math.floor(Math.abs(z) * 7) % PETALS.length]!;
+    for (let i = 0; i < 46; i++) {
+      const [turn, out, up] = [random() * 6.3, random() ** 0.6, random()];
+      const wide = 0.17 * out * (1.1 - up * 0.5) * size;
+      const flowers = up > 0.55 && random() < 0.6;
+      const at: Vec3 = [
+        past + Math.cos(turn) * wide,
+        y + (0.17 + up * 0.26) * size,
+        z + Math.sin(turn) * wide * 1.25,
+      ];
+      const green = LEAVES[Math.floor(random() * LEAVES.length)]!;
+      sprig(side, at, (flowers ? 0.55 : 0.8) * size, flowers ? petal : green);
     }
   };
 
   const window = (side: number, y: number, z: number, high: number, wide: number, house: House) => {
     const face = house.back;
-    add(box, side, [face + 0.02, y, z], [0.1, high, wide], DARK, FINISH.glass, undefined, 0.35);
+    add(
+      box,
+      side,
+      [face + 0.02, y, z],
+      [0.1, high, wide],
+      DARK,
+      FINISH.glass,
+      undefined,
+      door < 0 ? 0.35 : 1,
+    );
     for (const end of [-1, 1]) {
       add(box, side, [face, y, z + end * (wide / 2 + 0.05)], [0.12, high + 0.2, 0.1], TRIM, 0);
       const hinge = z + end * (wide / 2 + 0.06);
       const leaf = wide * 0.52;
-      const open = 0.16 + random() * 0.3;
+      const open = door < 0 ? 0.16 + random() * 0.3 : 0.05;
       const id = add(
         box,
         side,
@@ -187,7 +247,7 @@ export function createStreet(root: TgpuRoot, { pool, doors }: StreetOptions) {
         turnY(side * end * open),
         0.7,
       );
-      shutters.push({ id, side, way: end, open });
+      if (door < 0) shutters.push({ id, side, end, open, leaf, hinge, past: face - 0.06, y });
     }
     add(box, side, [face, y + high / 2 + 0.06, z], [0.16, 0.12, wide + 0.28], TRIM, 0);
     add(box, side, [face - 0.05, y - high / 2 - 0.05, z], [0.32, 0.08, wide + 0.34], TRIM, 0);
@@ -252,7 +312,11 @@ export function createStreet(root: TgpuRoot, { pool, doors }: StreetOptions) {
 
   build(-1, LEFT);
   build(1, RIGHT);
-  for (const [y, z] of doors) window(-1, y, z, 1.75, 1.0, LEFT[0]!);
+  for (const [i, [y, z]] of doors.entries()) {
+    door = i;
+    window(-1, y, z, 1.75, 1.0, LEFT[0]!);
+  }
+  door = -1;
   window(-1, -2.9, -2.2, 1.25, 0.9, LEFT[0]!);
   window(1, 1.15, -1.95, 1.5, 0.9, RIGHT[0]!);
   window(1, -1.0, -0.6, 1.3, 0.9, RIGHT[0]!);
@@ -261,93 +325,55 @@ export function createStreet(root: TgpuRoot, { pool, doors }: StreetOptions) {
   balcony(1, -1.7, -0.7, 2, 0);
   balcony(-1, -1.15, -2.9, 1.6, 0);
 
-  // The town at the end of the street, and its bell tower
-  const town = (x: number, z: number, wide: number, top: number, coat: string) => {
-    set.add(box, {
-      position: [x, (top - 9) / 2, z],
-      scale: [wide, top + 9, 4],
-      color: [...colour(coat)] as [number, number, number],
-      finish: FINISH.plaster,
-    });
-    set.add(box, {
-      position: [x, top + 0.1, z],
-      scale: [wide + 0.4, 0.35, 4.5],
-      color: [...TILE] as [number, number, number],
-      finish: FINISH.tile,
-    });
-    for (let k = 0; k < 3; k++) {
-      for (let floor = 0; floor < 4; floor++) {
-        const at: [number, number, number] = [
-          x + (k - 1) * wide * 0.3,
-          top - 1.25 - floor * 2,
-          z + 2.02,
-        ];
-        set.add(box, {
-          position: at,
-          scale: [0.62, 1.15, 0.06],
-          color: [...DARK] as [number, number, number],
-          finish: FINISH.plain,
-        });
-        for (const side of [-1, 1]) {
-          set.add(box, {
-            position: [at[0] + side * 0.5, at[1], at[2]],
-            scale: [0.34, 1.15, 0.1],
-            color: [...colour(k % 2 ? '#2a7568' : '#35618f')] as [number, number, number],
-            finish: FINISH.slats,
-          });
-        }
-      }
-    }
-  };
-  town(-4.2, -27, 4.4, 1.3, '#efc08a');
-  town(0.9, -30, 4.6, -1.4, '#e89c7c');
-  town(5.2, -27, 4.4, 0.4, '#f3d8ae');
-  town(-1.4, -36, 6, 0.5, '#dcab93');
-  town(4.4, -38, 6, -0.4, '#f0bd7d');
-  const tower = (part: Model, y: number, scale: Vec3, coat: d.v3f, turned = 0) => {
-    set.add(part, {
-      position: [-1.35, y, -33],
-      rotation: turnY(turned),
-      scale: [...scale] as [number, number, number],
-      color: [coat.x, coat.y, coat.z],
-      finish: FINISH.plaster,
-    });
-  };
-  tower(box, 2, [2.1, 11, 2.1], colour('#f1cf9b'));
-  tower(box, 7.6, [2.5, 0.25, 2.5], TRIM);
-  for (const x of [-1, 1]) {
-    for (const z of [-1, 1]) {
-      set.add(box, {
-        position: [-1.35 + x * 0.82, 8.5, -33 + z * 0.82],
-        scale: [0.42, 1.7, 0.42],
-        color: [...colour('#f1cf9b')] as [number, number, number],
-        finish: FINISH.plaster,
-      });
+  // Bougainvillea let go over the right-hand house, which the sun reaches only through its leaves
+  for (const [middle, top, long, many] of BUSHES) {
+    for (let i = 0; i < many; i++) {
+      const down = random() ** 1.6;
+      const spread = (1 - down * 0.8) * 0.55;
+      const at: Vec3 = [
+        -0.04 - random() ** 1.5 * 0.34 * (1 - down * 0.6),
+        top - down * long + (random() - 0.5) * 0.1,
+        middle + (random() - 0.5) * 2 * spread + Math.sin(down * 6 + middle) * 0.1,
+      ];
+      const colours = patch(at[1], at[2]) + random() * 0.8 > 0.55 ? BRACTS : LEAVES;
+      const paint = colours[Math.floor(random() * colours.length)]!;
+      sprig(1, at, 0.7 + random() * 0.6, paint);
     }
   }
-  tower(box, 9.45, [2.5, 0.25, 2.5], TRIM);
-  tower(ball, 9.6, [2.1, 2.7, 2.1], colour('#4f9a94'));
-  tower(rod, 11.3, [0.06, 1, 0.06], IRON);
-  tower(ball, 8.35, [0.75, 0.9, 0.75], colour('#6b4a2a'));
-  set.add(box, {
-    position: [0, -9, -10],
-    scale: [16, 0.4, 60],
-    color: [...colour('#a98d74')] as [number, number, number],
-    finish: FINISH.plaster,
-  });
 
+  let shut = 0;
   return {
     renderer: set.renderer(),
+    random,
     box,
     rod,
     ball,
     set,
-    /** Moves the houses to `next` metres from the middle of the street. */
-    widen(next: number) {
-      if (next === walls) return;
+    /** Moves the houses to `next` metres from the middle of the street, and the doors to theirs. */
+    arrange(next: number, at: Doors) {
       walls = next;
-      for (const { id, side, past, y, z } of placed) {
-        set.write(id, { position: [side * (walls + past), y, z] });
+      for (const { id, side, past, y, z, door: through } of placed) {
+        const [dy, dz] =
+          through < 0
+            ? [0, 0]
+            : [at[through]![0] - doors[through]![0], at[through]![1] - doors[through]![1]];
+        set.write(id, { position: [side * (walls + past), y + dy, z + dz] });
+      }
+    },
+    /** Swings the shutters, from 0 open to 1 closed. */
+    shutter(next: number) {
+      if (Math.abs(next - shut) < 0.002) return;
+      shut = next;
+      for (const { id, side, end, open, leaf, hinge, past, y } of shutters) {
+        const angle = open + (Math.PI - open) * shut;
+        set.write(id, {
+          position: [
+            side * (walls + past - (Math.sin(angle) * leaf) / 2),
+            y,
+            hinge + end * Math.cos(angle) * (leaf / 2),
+          ],
+          rotation: turnY(side * end * angle),
+        });
       }
     },
   };

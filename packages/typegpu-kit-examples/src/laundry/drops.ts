@@ -27,10 +27,9 @@ export function createDrops(root: TgpuRoot, cloth: Cloth, step: number) {
       const alpha = std.saturate((1 - r) * 3) * 0.8;
       // The sun behind it gathers at the bottom of a drop
       const gleam = std.smoothstep(0.6, 0.1, std.length(local - d.vec2f(0, -0.25)));
-      return d.vec4f(
-        d.vec3f(0.55, 0.68, 0.8) * (0.35 + r * 0.3) + d.vec3f(4, 3, 1.8) * gleam,
-        1,
-      ) * alpha;
+      return (
+        d.vec4f(d.vec3f(0.55, 0.68, 0.8) * (0.35 + r * 0.3) + d.vec3f(4, 3, 1.8) * gleam, 1) * alpha
+      );
     },
     label: 'drops',
   });
@@ -82,4 +81,3 @@ export function createDrops(root: TgpuRoot, cloth: Cloth, step: number) {
     },
   };
 }
-

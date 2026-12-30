@@ -60,14 +60,16 @@ export function createDay(options: {
   const isOut = (i: number) => garments[i]!.state === 'hung';
   const spare = () => (jersey === 0 ? NEXT : 0);
 
-  /** Hauls out the next call from Mamma, one more than the last. */
-  const ring = (wet: number, behind = 0) => {
-    const next = spare();
-    if (garments[next]!.state === 'hung') return;
-    prints.count(next, calls++);
+  /** Prints the next call from Mamma, one more than the last, on the jersey that is not out. */
+  const count = () => {
+    jersey = spare();
+    prints.count(jersey, calls++);
     prints.record();
-    jersey = next;
-    washing.haul(next, wet, behind);
+  };
+  const ring = () => {
+    if (garments[spare()]!.state === 'hung') return;
+    count();
+    washing.haul([jersey], () => 1);
   };
 
   const gust = () => {
@@ -78,9 +80,9 @@ export function createDay(options: {
     for (const [i, g] of garments.entries()) {
       if (g.state !== 'hung' || i === SOCK || i === held) continue;
       const across = (g.x + walls) / (walls * 2);
-      const last = i === SHEET;
-      const way: Way = last ? 'lens' : 'roofs';
-      washing.unpeg(i, 1, way, last ? 0.95 : 0.4 + across * 0.45, last ? 0.02 : 0.09);
+      const final = i === SHEET;
+      const way: Way = final ? 'lens' : 'roofs';
+      washing.unpeg(i, 1, way, final ? 0.95 : 0.4 + across * 0.45, final ? 0.02 : 0.09);
     }
     startle();
   };
@@ -90,13 +92,9 @@ export function createDay(options: {
   };
 
   const haulAll = (wet: number) => {
-    let behind = 0;
-    if (garments[jersey]!.state !== 'hung') ring(1);
-    for (const i of PIECES.keys()) {
-      if (i <= NEXT || garments[i]!.state === 'hung') continue;
-      washing.haul(i, i < NOTIFICATIONS ? wet : 0.1, garments[i]!.rope === 0 ? behind : 0);
-      behind = 0;
-    }
+    if (garments[jersey]!.state !== 'hung') count();
+    const out = [...PIECES.keys()].filter((i) => i > NEXT || i === jersey);
+    washing.haul(out, (i) => (i === jersey ? 1 : i < NOTIFICATIONS ? wet : 0.1));
   };
 
   const reach = (z: number, out: d.v3f) => {
@@ -231,22 +229,26 @@ export function createDay(options: {
       const before = clock;
       if (values.quiet !== quiet) {
         quiet = values.quiet;
-        for (const i of PIECES.keys()) if (quiet) washing.takeIn(i);
+        if (quiet) washing.takeIn();
         if (!quiet) haulAll(0.5);
       }
       if (untouched > REST && !quiet) {
         const past = (at: number) => before < at && clock >= at;
         clock += dt;
         if (past(AT.swipe) && isOut(jersey)) washing.unpeg(jersey, 1, 'roofs', 0, 0.2);
-        if (past(AT.next)) ring(1);
+        if (past(AT.next)) ring();
         if (past(AT.gust)) gust();
         if (past(AT.haul)) haulAll(0.55);
         if (clock > DAY) clock = 0;
       } else if (!quiet) {
         // While someone plays, what they swiped away comes back after a while
         clock = AT.haul - 0.5;
-        returning = garments.some((g, i) => i > NEXT && g.state === 'away') ? returning + dt : 0;
-        if (garments[jersey]!.state !== 'hung' && garments[spare()]!.state === 'away') ring(1);
+        returning = garments.some(
+          (g, i) => i > NEXT && g.state === 'away' && !washing.layout.idle.includes(i),
+        )
+          ? returning + dt
+          : 0;
+        if (garments[jersey]!.state !== 'hung' && garments[spare()]!.state === 'away') ring();
         if (returning > 3.2 && gusting < 0) {
           haulAll(0.7);
           returning = 0;
@@ -298,7 +300,12 @@ export function createDay(options: {
         // Comes back the way it went
         const s = 1 - (t - 4.2) / 2.2;
         const ease = s * s * (3 - 2 * s);
-        bird = { away: t, x: line.x + ease * 5, y: line.y + 0.02 + ease * 2.6, z: line.z - ease * 5 };
+        bird = {
+          away: t,
+          x: line.x + ease * 5,
+          y: line.y + 0.02 + ease * 2.6,
+          z: line.z - ease * 5,
+        };
       } else bird.away = 0;
     }
     if (bird.away === 0) bird = { away: 0, x: line.x, y: line.y + 0.008, z: line.z };

@@ -128,7 +128,8 @@ export function tailor(pieces: readonly Piece[]): Pattern {
                 a: self,
                 b: other,
                 rest: Math.hypot(weave.dx * across, weave.dy * down),
-                give: weave.give,
+                // Seams and two layers keep a garment in shape
+                give: kind === 2 && layers === 2 ? weave.give * 0.2 : weave.give,
               });
             }
           }
