@@ -31,6 +31,11 @@ type Picture = targets.Target<{ format: 'rgba8unorm'; sampled: true }>;
 const ease = (t: number) => t * t * (3 - 2 * t);
 const settle = (t: number) => 1 + 2.2 * (t - 1) ** 3 + 1.2 * (t - 1) ** 2;
 
+const corner = (index: number) => {
+  'use gpu';
+  return d.vec2f(d.f32(index & 1), d.f32(index >>> 1));
+};
+
 /** The pictures that were taken: each is copied from the viewfinder once, and lands in a tray. */
 export function createPrints(root: TgpuRoot, font: Font, picture: Picture) {
   const sheet = targets.create(
@@ -43,10 +48,6 @@ export function createPrints(root: TgpuRoot, font: Font, picture: Picture) {
   const screen = root.createUniform(d.vec2f);
   const prints = root.createUniform(d.arrayOf(Print, PRINTS));
 
-  const corner = (index: number) => {
-    'use gpu';
-    return d.vec2f(d.f32(index & 1), d.f32(index >>> 1));
-  };
   const strip = { topology: 'triangle-strip' } as const;
   const exposing = passes.create(root, { color: sheet.cards, shared: [picture], label: 'print' });
   exposing.add(

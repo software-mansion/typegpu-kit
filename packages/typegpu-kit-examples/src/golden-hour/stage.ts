@@ -2,8 +2,7 @@ import { passes } from '@typegpu/kit';
 import { perlin2d, perlin3d, randf } from '@typegpu/noise';
 import { d, std, type TgpuUniform } from 'typegpu';
 import type { Air } from './air.ts';
-import type { createBird } from './bird.ts';
-import { Bird } from './bird.ts';
+import type { Bird, createBird } from './bird.ts';
 import type { createFar } from './far.ts';
 import { plumeAt, type Plume } from './plumes.ts';
 
@@ -32,6 +31,58 @@ const SALT = d.vec3f(0.84, 0.75, 0.7);
 const Hit = d.struct({ t: d.f32, gap: d.f32, near: d.vec3f });
 const Ground = d.struct({ albedo: d.vec3f, wet: d.f32, normal: d.vec3f });
 
+/** The way into a sphere round the sitter, and out of it. */
+const bounds = (from: d.v3f, direction: d.v3f) => {
+  'use gpu';
+  const o = from - MIDDLE;
+  const b = std.dot(o, direction);
+  const disc = b * b - std.dot(o, o) + REACH * REACH;
+  if (disc < 0) {
+    return d.vec2f(1, -1);
+  }
+  const root = std.sqrt(disc);
+  return d.vec2f(std.max(-b - root, 0), -b + root);
+};
+
+/** The crust of a salt flat, in plates with raised edges, under water here and there. */
+const crust = (p: d.v2f, soft: number) => {
+  'use gpu';
+  const q = p * 0.82 + d.vec2f(perlin2d.sample(p * 1.3), perlin2d.sample(p * 1.3 + 7)) * 0.16;
+  const cell = std.floor(q);
+  let first = d.f32(9);
+  let second = d.f32(9);
+  for (let x = -1; x <= 1; x++) {
+    for (let y = -1; y <= 1; y++) {
+      const c = cell + d.vec2f(d.f32(x), d.f32(y));
+      randf.seed2(c * 0.137 + 0.5);
+      const away = std.distance(q, c + d.vec2f(randf.sample(), randf.sample()));
+      if (away < first) {
+        second = first;
+        first = away;
+      } else {
+        second = std.min(second, away);
+      }
+    }
+  }
+  const blur = soft * 1.2;
+  const seam = (second - first) * 0.7;
+  const line = std.smoothstep(0.075 + blur, 0, seam) * (0.05 / (0.05 + blur * 0.6));
+  const low = perlin2d.sample(p * 0.42 + d.vec2f(2.3, 0.7)) + 0.3 * perlin2d.sample(p * 1.7);
+  const front = p - d.vec2f(0.5, 1.7);
+  const pond = low * 1.1 + 0.08 + 0.35 * std.exp(-std.dot(front * front, d.vec2f(0.28, 1.1)));
+  const wet = std.smoothstep(0.02, 0.1 + blur, pond) * (1 - line * 0.35);
+  const rough = std.saturate(1 - soft * 9);
+  const grain = perlin2d.sampleWithGradient(p * 7).yz * 0.03 + perlin2d.sampleWithGradient(p * 31).yz * 0.012;
+  const tilt = grain * (rough * (1 - wet));
+  const tone = 0.93 + 0.1 * perlin2d.sample(p * 3.1);
+  return Ground({
+    albedo: SALT * tone * std.mix(1, 1.18, line) * std.mix(1, 0.42, wet) * (1 - 0.12 * std.smoothstep(0.1, 0.02, seam) * rough),
+    wet,
+    normal: std.normalize(d.vec3f(-tilt.x, 1, -tilt.y)),
+  });
+};
+
+/** The scene that a ray from the camera meets: the salt, the sitter and the sky behind them. */
 export function createStage(options: {
   shot: TgpuUniform<typeof Shot>;
   pose: TgpuUniform<typeof Bird>;
@@ -40,19 +91,6 @@ export function createStage(options: {
   far: ReturnType<typeof createFar>;
 }) {
   const { shot, pose, bird, air, far } = options;
-
-  /** The way into a sphere round the sitter, and out of it. */
-  const bounds = (from: d.v3f, direction: d.v3f) => {
-    'use gpu';
-    const o = from - MIDDLE;
-    const b = std.dot(o, direction);
-    const disc = b * b - std.dot(o, o) + REACH * REACH;
-    if (disc < 0) {
-      return d.vec2f(1, -1);
-    }
-    const root = std.sqrt(disc);
-    return d.vec2f(std.max(-b - root, 0), -b + root);
-  };
 
   /** The first hit along a ray, or a `t` of -1 and how near it came. */
   const march = (from: d.v3f, direction: d.v3f, steps: number, soft: number) => {
@@ -223,44 +261,6 @@ export function createStage(options: {
       }
     }
     return color;
-  };
-
-  /** The crust of a salt flat, in plates with raised edges, under water here and there. */
-  const crust = (p: d.v2f, soft: number) => {
-    'use gpu';
-    const q = p * 0.82 + d.vec2f(perlin2d.sample(p * 1.3), perlin2d.sample(p * 1.3 + 7)) * 0.16;
-    const cell = std.floor(q);
-    let first = d.f32(9);
-    let second = d.f32(9);
-    for (let x = -1; x <= 1; x++) {
-      for (let y = -1; y <= 1; y++) {
-        const c = cell + d.vec2f(d.f32(x), d.f32(y));
-        randf.seed2(c * 0.137 + 0.5);
-        const away = std.distance(q, c + d.vec2f(randf.sample(), randf.sample()));
-        if (away < first) {
-          second = first;
-          first = away;
-        } else {
-          second = std.min(second, away);
-        }
-      }
-    }
-    const blur = soft * 1.2;
-    const seam = (second - first) * 0.7;
-    const line = std.smoothstep(0.075 + blur, 0, seam) * (0.05 / (0.05 + blur * 0.6));
-    const low = perlin2d.sample(p * 0.42 + d.vec2f(2.3, 0.7)) + 0.3 * perlin2d.sample(p * 1.7);
-    const front = p - d.vec2f(0.5, 1.7);
-    const pond = low * 1.1 + 0.08 + 0.35 * std.exp(-std.dot(front * front, d.vec2f(0.28, 1.1)));
-    const wet = std.smoothstep(0.02, 0.1 + blur, pond) * (1 - line * 0.35);
-    const rough = std.saturate(1 - soft * 9);
-    const grain = perlin2d.sampleWithGradient(p * 7).yz * 0.03 + perlin2d.sampleWithGradient(p * 31).yz * 0.012;
-    const tilt = grain * (rough * (1 - wet));
-    const tone = 0.93 + 0.1 * perlin2d.sample(p * 3.1);
-    return Ground({
-      albedo: SALT * tone * std.mix(1, 1.18, line) * std.mix(1, 0.42, wet) * (1 - 0.12 * std.smoothstep(0.1, 0.02, seam) * rough),
-      wet,
-      normal: std.normalize(d.vec3f(-tilt.x, 1, -tilt.y)),
-    });
   };
 
   const land = (from: d.v3f, direction: d.v3f, t: number, stars: d.v3f) => {

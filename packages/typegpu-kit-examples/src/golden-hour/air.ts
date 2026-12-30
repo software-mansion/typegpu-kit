@@ -57,9 +57,9 @@ export function createAir(root: TgpuRoot) {
   const tables = createTables(root);
   const { settings, smooth, clearTo, sunAt, clearOver, manyAt, scattered } = tables;
   const seen = tables.table(SEEN_SIZE.x, SEEN_SIZE.y);
-  const light = root.createBuffer(Light).$usage('storage');
-  const lightIn = light.as('mutable');
-  const lightOut = light.as('readonly');
+  const lamp = root.createBuffer(Light).$usage('storage');
+  const lightIn = lamp.as('mutable');
+  const lightOut = lamp.as('readonly');
 
   /** The sky from the eye, by azimuth from the sun, and height packed towards the horizon. */
   const bakeSeen = tgpu.computeFn({

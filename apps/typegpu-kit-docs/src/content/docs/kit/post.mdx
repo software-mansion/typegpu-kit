@@ -99,6 +99,28 @@ smooth.record(frame, surface.view(frame));
 - FXAA reads display-range colour, so an `-srgb` source throws; an `-srgb` output works.
 - A source's `region`, below full [resolution](/kit/targets/#resolution-scale), comes along or can be overridden, stretched over the output.
 
+### A HUD over it
+
+Text and thin lines carry smooth edges of their own, which FXAA would soften. Draw them last, in a pass over the surface that keeps what is there:
+
+<Hidden card="golden-hour">
+  <ExampleFigure
+    example="golden-hour"
+    controls={['haze', 'pace', 'flare']}
+    says="A camera app shows a white bird on a salt flat. FXAA smooths the bird, and the yellow focus square, the dial and its numbers are drawn over the smoothed picture."
+    caption="Drag the little yellow sun down until the light turns gold, hold the shutter, and let go. FXAA smooths the bird, and the camera's square, dial and prints are drawn after it, so their thin lines stay sharp."
+  />
+</Hidden>
+
+```ts
+const hud = passes.create(root, { color: surface });
+hud.add(dial, numbers.drawing);
+
+// Each frame
+smooth.record(frame, surface.view(frame));
+hud.record(frame, { clear: false });
+```
+
 ### Settings
 
 `smooth.settings` is a uniform to `patch`, as the [final pass](/kit/finish/#settings)'s is. Raise `edge` and `floor`, the least contrast FXAA smooths, to keep fine texture edges, and set `subpixel` to 0 to keep sub-pixel detail. Edge-search quality is FXAA 3.11's default.

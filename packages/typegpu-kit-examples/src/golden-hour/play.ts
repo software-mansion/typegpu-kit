@@ -27,6 +27,7 @@ const DRAGS = [
   { from: 6.5, to: 9.1 },
 ] as const;
 
+const clamp = (value: number) => Math.min(Math.max(value, NIGHT), NOON);
 const ease = (t: number) => t * t * (3 - 2 * t);
 
 function scripted(at: number) {
@@ -49,8 +50,6 @@ export function createPlay(shoot: () => void) {
   let wound = NOON;
   let angle = DAY[0]![1];
   const finger = { x: 0, y: 0, shown: 0 };
-
-  const clamp = (value: number) => Math.min(Math.max(value, NIGHT), NOON);
 
   const play = {
     /** Where a finger is, for the show's own, in points, and how far it can be seen. */

@@ -28,6 +28,8 @@ exports[`flow-field > compiles while loading, creates nothing and submits once i
 
 exports[`forest > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `18`;
 
+exports[`golden-hour > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `15`;
+
 exports[`hex-isle > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `12`;
 
 exports[`jellies > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `21`;
