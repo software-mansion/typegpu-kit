@@ -1,0 +1,12 @@
+{
+  "title": "Shell fish",
+  "category": "techniques",
+  "rarity": "epic",
+  "description": "A terminal you can look into. Its listing fills with water, the rows sway at depths of their own, and the files swim out from between them as fish made of characters, each with its name along its side. Every creature is marched on the GPU into a grid of cells, and a compute pass picks each cell's glyph by the shape of what is in it: six regions of the cell are compared with the ink of every glyph, after edges are sharpened against the cells around. The glyphs are signed distances, so they stay sharp at any depth. Tap the glass to scatter the fish, drag to feed them, and tap a file to remove it, which means that something bigger eats it.",
+  "line": "A terminal whose listing is an aquarium, with fish drawn in characters matched by shape.",
+  "order": 114,
+  "hint": "tap a file to remove it · tap the glass to scatter the fish · drag to feed them",
+  "poster": {
+    "seconds": 5
+  }
+}
