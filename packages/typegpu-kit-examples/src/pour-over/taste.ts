@@ -115,10 +115,10 @@ export function noteOf(report: Report, grams: number, round: number): Note {
   }
   if (report.houseSailed > 0.6) {
     return {
-      score: Math.min(score, 64),
+      score: Math.min(Math.round(score * 0.9), 64),
       title: pick(['Full-bodied.', 'Structural.']),
       line: pick([
-        'Cedar, dark chocolate, and somebody’s roof.',
+        'Cedar, dark chocolate, and somebody\'s roof.',
         'Brick, warm lamplight, a hint of chimney.',
       ]),
     };

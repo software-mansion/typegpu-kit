@@ -3,6 +3,7 @@ import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { HOUSE } from './grounds.ts';
 import { uvOf } from './relief.ts';
 import { bush, paintOf } from './shapes.ts';
+import type { Afloat } from './afloat.ts';
 import type { Water } from './water.ts';
 
 /** Bushes a well-brewed bed can hold, and the space between them. */
@@ -42,7 +43,7 @@ const planted = () => {
 };
 
 /** The coffee farm that sprouts where the brew went through the bed evenly. */
-export function createFarm(root: TgpuRoot, pool: MeshPool, water: Water) {
+export function createFarm(root: TgpuRoot, pool: MeshPool, water: Water, afloat: Afloat) {
   const plants = instances.create(root, pool, { kind: Bush, capacity: MOST });
   const model = pool.add(bush());
   for (const [k, [x, z]] of planted().entries()) {
@@ -63,7 +64,14 @@ export function createFarm(root: TgpuRoot, pool: MeshPool, water: Water) {
     const fed = std.smoothstep(0.04, 0.1, past.w) * std.smoothstep(0.85, 0.55, past.y);
     const shown = std.smoothstep(seed * 0.7, seed * 0.7 + 0.3, season.$.ripe) * fed;
     const aground = std.step(shape.y - shape.x, 0.012);
-    const goal = shown * aground;
+    // None come up through the boat or the house, wherever they went aground
+    const boat = afloat.bodies.$[0];
+    const house = afloat.bodies.$[1];
+    const off = row.position.xz - boat.at;
+    const ahead = d.vec2f(std.cos(boat.yaw), -std.sin(boat.yaw));
+    const hull = d.vec2f(std.dot(off, ahead) / 0.5, (off.x * ahead.y - off.y * ahead.x) / 0.26);
+    const clear = std.step(1, std.length(hull)) * std.step(0.25, std.length(row.position.xz - house.at));
+    const goal = shown * aground * clear;
     const speed = std.select(dt / WITHERING, dt / GROWING, goal > row.grown);
     row.grown += std.clamp(goal - row.grown, -speed, speed);
     // It overshoots as it unfolds

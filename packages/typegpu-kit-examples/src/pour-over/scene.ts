@@ -20,12 +20,14 @@ import {
 import { d } from 'typegpu';
 import type { Settings } from '../settings.ts';
 import { createAfloat } from './afloat.ts';
-import { createBrew } from './brew.ts';
+import { createSounds } from './audio.ts';
+import { createBrew, HIGH } from './brew.ts';
 import { createFarm } from './farm.ts';
 import { createGrounds } from './grounds.ts';
 import { createPage } from './page.ts';
 import { createPicture } from './picture.ts';
 import { overRim, SUN } from './relief.ts';
+import { createSteam } from './steam.ts';
 import { createTaster } from './taste.ts';
 import { createWater, STEP } from './water.ts';
 
@@ -41,7 +43,7 @@ const FOV = 0.5;
 /** Where the camera looks and from how far: the filter beside the type, or between it. */
 const framing = ({ width, height }: { readonly width: number; readonly height: number }) => {
   const aspect = width / height;
-  if (aspect < 1) return { x: 0, z: -0.12, distance: Math.min(11.5, 4.75 / aspect) };
+  if (aspect < 1) return { x: 0, z: -0.5, distance: Math.min(11.5, 5 / aspect) };
   const distance = 4.85 * Math.max(1, 1.6 / aspect);
   // Beside the column of type on any wide screen
   return { x: -0.36 * aspect * (distance / 4.85) - 0.1, z: 0.07, distance };
@@ -103,13 +105,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const picture = createPicture(root, { water, grounds, aa });
   const pool = meshPool.create(root);
   const afloat = createAfloat(root, pool, water);
-  const farm = createFarm(root, pool, water);
+  const farm = createFarm(root, pool, water, afloat);
   const taster = createTaster(root, water, afloat);
 
   const scene = passes
     .create(root, { color: screen.hdr, depth: screen.depth, camera: view, jitter: aa.jitter })
     .pipe(light.inject());
-  scene.add(picture.drawing, afloat.renderer, farm.renderer);
+  const steam = createSteam(root, aa);
+  scene.add(picture.drawing, afloat.renderer, farm.renderer, steam.drawing);
   light.shadow.add(afloat.renderer, farm.renderer);
 
   const lens = dof.create(root, {
@@ -131,6 +134,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   print.add(...page.drawings);
   await root.compile();
 
+  const sounds = createSounds();
+  root.add(sounds);
   const ray = { origin: [0, 0, 0], direction: [0, 0, 0] };
   const brew = createBrew({
     bedAt(x, y) {
@@ -143,11 +148,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const pull = Math.min(1, 1 / Math.max(out, 0.001));
       return [px * pull, pz * pull];
     },
-    cue() {},
+    cue: (cue) => sounds.cue(cue, (brew.now.note?.score ?? 0) >= 60),
   });
 
   const sim = clock.fixedStep({ step: STEP, maxSteps: 3 });
   let laid = false;
+  let warm = 0;
 
   const settings: Settings<typeof values> = {
     values,
@@ -163,7 +169,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   return {
     settings,
-    pointing: brew.pointing,
+    pointing: {
+      ...brew.pointing,
+      drag(x: number, y: number, start: boolean) {
+        if (start) sounds.wake();
+        brew.pointing.drag?.(x, y, start);
+      },
+    },
 
     frame(frame: Frame) {
       if (screen.fit()) {
@@ -190,9 +202,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         at: d.vec2f(now.x, now.z),
         flow: now.flow > 0 || now.tail > 0 ? Math.max(0.3, now.flow) : 0,
         front: now.front,
-        tail: now.tail,
+        // Until it is cut off it comes from beyond the picture
+        tail: now.tail < HIGH ? now.tail : 99,
         time: sim.time,
       });
+      const steaming = now.stage === 'brewing' ? 1 : now.stage === 'served' ? 0.4 : 0;
+      warm += (steaming - warm) * Math.min(1, dt * 1.1);
+      steam.air.write({ thick: warm * values.steam * 0.9, time: sim.time });
+      const gas = now.stage === 'brewing' ? Math.max(0, 1 - now.seconds / 4) : 0;
+      sounds.update(now.landing, Math.min(1, now.grams / 240), gas, values.sound);
       picture.bubbling.write(values.bubbles);
       afloat.act.write({ time: sim.time, look: now.look, hat: now.hat, home: now.home });
       farm.season.write({ ripe: now.ripe, dt, time: sim.time });

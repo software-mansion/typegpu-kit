@@ -236,6 +236,10 @@ export function createWater(
     let y = pushed(old.y, here, below);
     if (gid.x + 1 >= size) x = 0;
     if (gid.y + 1 >= size) y = 0;
+    // The limit is a circle, or water would spread in squares
+    const slower = std.min(1, fastest / std.max(std.length(d.vec2f(x, y)), 1e-5));
+    x *= slower;
+    y *= slower;
     sides.$[at] = d.vec4f(
       x,
       y,
@@ -339,7 +343,7 @@ export function createWater(
     const crater = (1 - reach) * std.exp(-reach) * pour.$.flow;
     const room = std.smoothstep(DEEPEST, DEEPEST + 0.25, top);
     top -= crater * DIG * STEP * cushion * room * bed * 0.4;
-    foam += jet * STEP * 5 * std.smoothstep(0.02, 0.12, depth);
+    foam += jet * STEP * 3.6 * std.smoothstep(0.02, 0.12, depth);
     fines += jet * STEP * 4 * bed;
     worn += jet * STEP * 0.8 * bed;
 
@@ -373,7 +377,7 @@ export function createWater(
       fines *= 1 - STEP * 10;
       foam *= 1 - STEP * 3.2;
     }
-    foam = std.clamp(foam * (1 - STEP * 0.1), 0, 1.4);
+    foam = std.clamp(foam * (1 - STEP * 0.24), 0, 1.2);
     worn = std.saturate(worn * (1 - STEP * 0.05));
 
     // The drain: thin and worn places let the most through
@@ -427,7 +431,7 @@ export function createWater(
     const mean = sum.x / std.max(sum.y, 1);
     let water = here.x - 0.02;
     if (here.y > FILM) {
-      water = std.mix(here.x + here.y, mean, 0.35);
+      water = std.mix(here.x + here.y, mean, std.mix(0.35, 0.85, std.saturate(here.y * 20)));
     } else if (sum.y > 0) {
       water = std.min(mean, here.x - 0.0005);
     }

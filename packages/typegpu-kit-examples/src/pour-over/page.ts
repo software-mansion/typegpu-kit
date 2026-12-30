@@ -29,7 +29,7 @@ const Chart = d.struct({
 });
 const Corner = d.struct({ position: d.vec4f, at: d.vec2f });
 
-/** Sizes in pixels of the page for a screen, a column on wide ones and two bands on tall ones. */
+/** Sizes in pixels of the page for a screen, a column on wide ones and a band above the filter on tall ones. */
 export const layoutOf = (width: number, height: number) => {
   const tall = height > width;
   const u = tall ? Math.min(width / 390, height / 780) : Math.min(height / 800, width / 1280);
@@ -46,8 +46,8 @@ export const layoutOf = (width: number, height: number) => {
         digits: 92 * u,
         grams: 196 * u,
         line: 224 * u,
-        chart: { y: height - 118 * u, height: 74 * u },
-        rate: height - 134 * u,
+        chart: { x: width - 134 * u, wide: 106 * u, y: 106 * u, height: 58 * u },
+        rate: 84 * u,
       }
     : {
         tall,
@@ -60,7 +60,7 @@ export const layoutOf = (width: number, height: number) => {
         digits: 124 * u,
         grams: height / 2 + 32 * u,
         line: height / 2 + 66 * u,
-        chart: { y: height - 172 * u, height: 108 * u },
+        chart: { x: left + 3 * u, wide: 233 * u, y: height - 172 * u, height: 108 * u },
         rate: height - 196 * u,
       };
 };
@@ -168,46 +168,50 @@ export function createPage(root: TgpuRoot, font: Font) {
       const page = layoutOf(width, height);
       const { u, left } = page;
       const served = now.note;
+      const counted = Math.floor(now.seconds * HASTE);
       const status =
         now.stage === 'waiting'
           ? 'He knows.'
           : now.stage === 'dosing'
             ? 'Fresh grounds'
             : served
-              ? `${served.score} out of 100`
+              ? `${Math.floor(counted / 60)}:${`${counted % 60}`.padStart(2, '0')}, ${Math.round(now.grams)} g`
               : now.seconds < 2.6
                 ? 'Bloom'
                 : now.landing > 0
                   ? 'Pour'
                   : 'Drawdown';
-      const counted = Math.floor(now.seconds * HASTE);
-      const m = `${Math.floor(counted / 60) % 10}`;
-      const s = `${Math.floor((counted % 60) / 10)}`;
-      const t = `${counted % 10}`;
+      const clock = [Math.floor(counted / 60) % 10, Math.floor((counted % 60) / 10), counted % 10];
       const tight = { tracking: -0.01 };
       print('name', 'Lower Grounds', left, page.name, 19 * u, ratio, INK, tight);
-      print('status', status, left, page.status, 19 * u, ratio, served ? ACCENT : FAINT);
+      print('status', status, left + 3 * u, page.status, 19 * u, ratio, FAINT);
+      // The timer, or the score in its place
       const digit = page.digits * 0.61;
       const middle = { align: 'center' } as const;
       const x = left + digit * 0.44;
-      print('m', m, x, page.timer, page.digits, ratio, INK, middle);
-      print('colon', ':', x + digit * 0.7, page.timer - page.digits * 0.05, page.digits, ratio, INK, middle);
-      print('s', s, x + digit * 1.4, page.timer, page.digits, ratio, INK, middle);
-      print('t', t, x + digit * 2.42, page.timer, page.digits, ratio, INK, middle);
+      const score = `${served?.score ?? ''}`.padStart(2, '0');
+      const big = served ? ACCENT : INK;
+      const [m, s, t] = served ? [score[0], '', ''] : clock;
+      print('m', `${m}`, x, page.timer, page.digits, ratio, big, middle);
+      const second = served ? 1.02 : 0.7;
+      const colon = page.timer - (served ? 0 : page.digits * 0.05);
+      print('colon', served ? `${score[1]}` : ':', x + digit * second, colon, page.digits, ratio, big, middle);
+      print('s', `${s}`, x + digit * 1.4, page.timer, page.digits, ratio, INK, middle);
+      print('t', `${t}`, x + digit * 2.42, page.timer, page.digits, ratio, INK, middle);
       const grams = Math.round(now.grams);
-      print('grams', served ? served.title : `${grams} g`, left + 3 * u, page.grams, 30 * u, ratio, INK, tight);
+      print('grams', served ? served.title : `${grams} g`, left + 3 * u, page.grams, (served ? 34 : 30) * u, ratio, INK, tight);
       print(
         'line',
         served ? served.line : now.stage === 'waiting' ? 'Hold to pour.' : `of 240 g, 15 g dose`,
         left + 3 * u,
         page.line,
-        17 * u,
+        (served ? 21 : 17) * u,
         ratio,
-        FAINT,
+        served ? INK : FAINT,
         { baseline: 'top', wrap: page.wide / ratio, leading: 1.35 },
       );
-      print('flow', 'Flow', left + 3 * u, page.rate, 14 * u, ratio, FAINT);
-      print('rate', `${(now.landing * 6.2).toFixed(1)} g/s`, left + page.wide, page.rate, 14 * u, ratio, INK, {
+      print('flow', 'Flow', page.chart.x, page.rate, 14 * u, ratio, FAINT);
+      print('rate', `${(now.landing * 6.2).toFixed(1)} g/s`, page.chart.x + page.chart.wide, page.rate, 14 * u, ratio, INK, {
         align: 'right',
       });
 
@@ -223,11 +227,11 @@ export function createPage(root: TgpuRoot, font: Font) {
       if (key === size) return;
       size = key;
       chart.write({
-        corner: d.vec2f(left + 3 * u, page.chart.y + page.chart.height),
-        size: d.vec2f(page.wide - 3 * u, page.chart.height),
+        corner: d.vec2f(page.chart.x, page.chart.y + page.chart.height),
+        size: d.vec2f(page.chart.wide, page.chart.height),
         screen: d.vec2f(width, height),
         head,
-        width: 3 * u,
+        width: (page.tall ? 2 : 3) * u,
         flows: Array.from({ length: SAMPLES / 4 }, (_, k) =>
           d.vec4f(flows[k * 4] ?? 0, flows[k * 4 + 1] ?? 0, flows[k * 4 + 2] ?? 0, flows[k * 4 + 3] ?? 0),
         ),

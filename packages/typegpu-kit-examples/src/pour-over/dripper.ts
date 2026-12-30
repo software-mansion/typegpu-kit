@@ -1,3 +1,4 @@
+import { randf } from '@typegpu/noise';
 import { d, std } from 'typegpu';
 import { PAPER, roomFrom, softLight, SUNLIGHT } from './air.ts';
 import { hex, RIM, RIM_RADIUS, SLOPE, SUN } from './relief.ts';
@@ -70,14 +71,16 @@ const normalAt = (point: d.v3f) => {
 const shadeAt = (point: d.v3f) => {
   'use gpu';
   let light = d.f32(1);
-  let along = d.f32(0.03);
-  for (let i = 0; i < 22; i++) {
+  // Each pixel starts elsewhere, so that the steps show as grain and not as bands
+  randf.seed3(point * 61.3);
+  let along = 0.02 + 0.13 * randf.sample();
+  for (let i = 0; i < 26; i++) {
     const near = std.min(
       glazeAt(point + SUN * along),
       shellAt(d.vec2f(std.length(point.xz + SUN.xz * along), point.y + SUN.y * along)),
     );
     light = std.min(light, 0.5 + (0.5 * near) / (0.09 * along + 0.004));
-    along += std.clamp(near, 0.035, 0.3);
+    along += std.clamp(near * 0.8, 0.035, 0.22);
     if (light < 0.01 || along > 3.4) break;
   }
   const s = std.saturate(light);

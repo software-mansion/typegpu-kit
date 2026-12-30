@@ -160,6 +160,14 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
       body.spin += (-twist * 1.3 - body.spin) * (STEP * 3 * afloat);
       body.spin *= 1 - STEP * std.mix(10, 0.2, afloat);
 
+      // The stream itself, should it be aimed at one, throws it aside
+      const hit = body.at - water.pour.$.at;
+      const near = std.length(hit);
+      const struck = std.exp(-(near * near) / 0.045) * water.pour.$.flow;
+      body.velocity += (hit / std.max(near, 0.02)) * (struck * STEP * 5.5);
+      body.spin += struck * STEP * std.select(d.f32(5), d.f32(16), k === HOUSED);
+      body.rising -= struck * STEP * 5;
+
       // The paper keeps it in, and the two keep apart
       const edge = 0.97 + std.max(0, here.y) / SLOPE - half * 0.95;
       const out = std.length(body.at);
@@ -265,3 +273,5 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
     things,
   };
 }
+
+export type Afloat = ReturnType<typeof createAfloat>;

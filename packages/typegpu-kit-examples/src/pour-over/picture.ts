@@ -19,10 +19,10 @@ const WET = [hex(0x0d0705), hex(0x2a170d)] as const;
 const CHAFF = hex(0xb98a58);
 const SOAKED = hex(0xc58d4c);
 const SILT = hex(0x2a170e);
-const CREMA = [hex(0x8a5026), hex(0xdcaa70)] as const;
+const CREMA = [hex(0x93592c), hex(0xe9c08c)] as const;
 /** What a unit of coffee takes from red, green and blue. */
-const DARKENS = d.vec3f(1.25, 4.9, 14);
-const DEEP = hex(0x5c1c08);
+const DARKENS = d.vec3f(0.9, 4.2, 13);
+const DEEP = hex(0x96380c);
 
 /** Radius of the falling stream. */
 const STREAM = 0.021;
@@ -258,8 +258,13 @@ export function createPicture(root: TgpuRoot, { water, grounds, aa }: PictureOpt
       std.smoothstep(0.38, 0.85, shape.z),
     );
     const cover = std.smoothstep(0.1, 0.42, film) * lace * std.smoothstep(0.001, 0.012, depth);
-    const domed = std.normalize(d.vec3f(-froth.z * 0.32 - tilt.x, 1, -froth.w * 0.32 - tilt.y));
-    const cream = std.mix(CREMA[0], CREMA[1], std.saturate(shape.z * 0.8 + froth.x * 0.5 - 0.25));
+    // Foam lies stiff over the small waves
+    const calm = std.clamp(slopes.zw, d.vec2f(-0.3), d.vec2f(0.3)) * 0.45;
+    const domed = std.normalize(d.vec3f(-froth.z * 0.32 - calm.x, 1, -froth.w * 0.32 - calm.y));
+    // Fines streak it darker along the current
+    const cream = std.mix(
+      CREMA[0], CREMA[1], std.saturate(shape.z * 0.7 + froth.x * 0.6 - 0.2 - silt * 0.42),
+    );
     const wall = std.smoothstep(0, 0.1, froth.y);
     const foamLit = SUNLIGHT * (std.saturate(std.dot(domed, SUN)) * sun * 0.26) + softLight(domed) * 0.55;
     const foamy = cream * foamLit * std.mix(0.55, 1, wall);

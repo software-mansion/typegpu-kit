@@ -40,6 +40,7 @@ export type Cue = 'start' | 'land' | 'stop' | 'float' | 'launch' | 'serve' | 'do
 export interface BrewOptions {
   /** Where a point of the picture meets the bed, or undefined off it. */
   readonly bedAt: (x: number, y: number) => readonly [number, number] | undefined;
+  /** Hears each turn of the story. */
   readonly cue: (cue: Cue) => void;
 }
 
@@ -164,6 +165,8 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
         cue('stop');
       }
       idle = lands || pours ? 0 : idle + dt;
+      // A touch that poured nothing leaves the brew to the app again
+      if (now.playing && now.stage === 'waiting' && !held && idle > 2.5) now.playing = false;
 
       // The boatman hears it coming
       const alarmed = now.stage === 'brewing' || pours || own > 0.3;
