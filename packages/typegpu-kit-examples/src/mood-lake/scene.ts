@@ -367,7 +367,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       );
       time.write(sim.time);
       const hang = CLOUD.height + Math.sin(story.time * 1.3) * 0.03;
-      const pour = cloud.pour < 0.01 ? 0 : cloud.pour * Math.min(values.rain, 1);
+      // The last drops land before the cloud is off
+      const pour = Math.max((cloud.pour - 0.35) / 0.65, 0) * Math.min(values.rain, 1);
       falling = Math.ceil(pour * DROPS);
       rain.cloud.write({
         place: d.vec2f(cloud.x.value, cloud.z.value),

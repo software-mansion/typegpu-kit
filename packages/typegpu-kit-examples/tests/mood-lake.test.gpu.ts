@@ -26,7 +26,7 @@ async function pour(moods: readonly number[], spill: number) {
     };
     faces.write([face, face, face]);
   };
-  const water = createWater(root, faces, 256);
+  const water = createWater(root, faces, 576);
   const rain = createRain(root, faces, water);
   const record = (steps: (pass: Parameters<typeof water.step>[0]) => void) => {
     const encoder = root.createCommandEncoder();
@@ -39,12 +39,14 @@ async function pour(moods: readonly number[], spill: number) {
     const [depths, ground] = await Promise.all([water.water.read(), water.ground.read()]);
     let island = 0;
     let all = 0;
+    let least = 0;
     const below = Math.ceil((0.1 - CORNER.y) / water.cell);
     for (let i = below * water.cells; i < water.cells ** 2; i++) {
-      expect(depths[i]).toBeGreaterThanOrEqual(0);
+      least = Math.min(least, depths[i]!);
       all += depths[i]!;
       if (ground[i]! > 0) island += depths[i]!;
     }
+    expect(least).toBe(0);
     return { island, all };
   };
 

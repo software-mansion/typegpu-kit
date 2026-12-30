@@ -83,7 +83,7 @@ export function createSurface(water: Water, faces: Faces, clock: TgpuUniform<d.F
     color = std.mix(color, PAINT.sand, marks.w);
     color = std.mix(color, PAINT.mouth, std.smoothstep(0.2, 0.75, marks.y));
     color = std.mix(color, PAINT.eye, std.smoothstep(0.15, 0.5, marks.x));
-    return color * (1 + grain) * std.mix(1, 0.72, wet);
+    return color * (1 + grain) * std.mix(1, 0.88, wet);
   };
 
   /** Ripples carried along by the flow: slopes to add to the surface's own. */
@@ -137,7 +137,10 @@ export function createSurface(water: Water, faces: Faces, clock: TgpuUniform<d.F
     const drift = water.driftAt(p, tile);
     const depth = here.y;
     const soft = change.y + 0.0002;
-    const cover = std.smoothstep(SHORE - soft, SHORE + soft, depth);
+    // What drains leaves a film, and no hollow outline
+    const film = std.smoothstep(0.86, 0.97, here.z) * std.smoothstep(0.0016, 0.003, depth);
+    const body = std.smoothstep(SHORE - soft, SHORE + soft, depth);
+    const cover = std.max(body, film * 0.8);
 
     const groundNormal = normalOf(slopes.xy);
     const open = drift.z;
@@ -180,7 +183,8 @@ export function createSurface(water: Water, faces: Faces, clock: TgpuUniform<d.F
       std.smoothstep(SHORE * 3, SHORE * 1.4, depth) *
       std.smoothstep(0.12, 0.4, brink) *
       (1 - eyed) *
-      0.8;
+      body *
+      0.7;
     let wet = waterOver(
       world,
       litBed,

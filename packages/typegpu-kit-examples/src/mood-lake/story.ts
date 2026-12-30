@@ -211,7 +211,7 @@ export function createStory(layout: () => Layout) {
         // Goes on from the mood it was left in
         if (!telling) {
           telling = true;
-          chapter = wanted[hero]! > 0 ? CHEERS : SADDENS + 1;
+          chapter = wanted[hero]! > 0 ? CLEARS : SADDENS + 1;
         }
         const t = chapter;
         chapter = (chapter + dt) % LOOP;
@@ -332,8 +332,8 @@ export function createStory(layout: () => Layout) {
       if (now.mood < -0.4 && now.soaked > 0.3) grieved = 9;
       grieved = Math.max(grieved - dt, 0);
       const folds = telling && (chapter > FOLDS || chapter < CHEERS);
-      const show = grieved > 0 && now.mood > 0.4 && sun > 0.2 && !folds ? 1 : 0;
-      bow += Math.min(Math.max(show - bow, -dt * 1.6), dt * 0.9);
+      const show = grieved > 0 && now.mood > 0.4 && sun > 0.05 && !folds ? 1 : 0;
+      bow += Math.min(Math.max(show - bow, -dt * 1.6), dt * 2);
     },
   };
 }
