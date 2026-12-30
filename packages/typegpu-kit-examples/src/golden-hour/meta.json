@@ -2,7 +2,7 @@
   "title": "Golden Hour",
   "category": "worlds",
   "rarity": "legendary",
-  "description": "A camera app whose exposure slider is the sun. Drag the little yellow sun and the light runs through the day, from Hillaire's lookup tables of a real atmosphere, over a very vain bird who has waited since noon for the gold. Hold the shutter and time waits.",
+  "description": "A camera app whose exposure slider is the sun. Drag the little yellow sun and the light runs through the day, from Hillaire's lookup tables of a real atmosphere, over a very vain bird who has waited since noon for the gold. Hold the shutter and time waits. Method: after Sébastien Hillaire's atmosphere (https://sebh.github.io/publications/egsr2020.pdf). Idea sparked by Maxime Heckel's article on rendering skies (https://blog.maximeheckel.com/posts/on-rendering-the-sky-sunsets-and-planets/).",
   "line": "Drag the little yellow sun, and wait for the pose.",
   "order": 150,
   "hint": "drag the little sun or the dial · hold the shutter to stop time, let go to shoot",
