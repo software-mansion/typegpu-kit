@@ -47,6 +47,7 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   platformer: ['/kit/lists/', 'Live lists', 'who is still alive'],
   plume: ['/kit/splats/#shader-hooks', 'Gaussian splats', 'shading and reading splats on the GPU'],
   'quiver-trees': ['/kit/impostors/', 'Impostors', 'models as flat cards'],
+  'rain-check': ['/kit/ao/', 'Ambient occlusion', 'shade where things meet'],
   raymarch: ['/kit/post/#fxaa', 'Post effects', 'smoothing in one pass'],
   'robot-arm': ['/kit/lighting/#shadows', 'Lighting', 'where the light does not reach'],
   skeletons: ['/kit/gltf/', 'glTF models', 'models from files'],
