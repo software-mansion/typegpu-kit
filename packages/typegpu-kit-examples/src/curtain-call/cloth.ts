@@ -235,8 +235,8 @@ export function createCloth(root: TgpuRoot) {
     root,
     { capacity: COUNT },
     {
-      low: d.vec3f(-2.6, -1.7, -0.75),
-      size: d.vec3f(5.2, 3.2, 1.9),
+      low: d.vec3f(-2.6, -2, -0.75),
+      size: d.vec3f(5.2, 3.6, 1.9),
       sight: 0.04,
       position: (i) => {
         'use gpu';

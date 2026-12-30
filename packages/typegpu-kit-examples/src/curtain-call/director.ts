@@ -12,6 +12,8 @@ export type Control = keyof typeof BUTTONS | 'big';
 
 /** Seconds without a touch before the demo plays itself again. */
 const PATIENCE = 9;
+/** How far in from the side of the window fallen velvet buries the controls. */
+const BURIED = 0.62;
 /** Seconds the stagehands take behind the curtain to change the set. */
 const CHANGING = 2.6;
 
@@ -28,12 +30,20 @@ export type Cue =
   | 'gulp'
   | 'bow'
   | 'pop'
-  | 'hook';
+  | 'hook'
+  | 'honk'
+  | 'muffle';
 
 export interface Heard {
   /** Takes a cue for its sound. `level` scales it. */
   cue(name: Cue, level?: number): void;
 }
+
+/** Seconds into the show at a point along the scrubber. */
+const playedAt = (layout: Layout, x: number) => {
+  const [half] = layout.window;
+  return between((x + half - 0.035) / (half * 2 - 0.07), 0, 1) * DURATION;
+};
 
 /** The player at rest, its curtain shut. */
 const createState = () => ({
@@ -96,6 +106,9 @@ const createState = () => ({
   mending: false,
   /** The knock of the hem as it lands, dying away. */
   thud: 0,
+  /** 1 as a nose is pressed, and as a control is under the velvet that lies on it. */
+  honked: 0,
+  muffled: 0,
   /** 1 as the performer pulls the curtain shut on a peeker. */
   snatched: 0,
 });
@@ -142,15 +155,27 @@ export function createDirector(sound: Heard) {
     state.falling = 1;
     sound.cue('change');
   };
-  const use = (control: Control) => {
+  /** Whether velvet that has come down lies over a control. */
+  const isUnder = (control: Control) => {
+    if (control === 'big') return false;
+    const { x } = BUTTONS[control];
+    return state.torn[x > 0 ? 0 : 1]! > 0.5 && Math.abs(x) < BURIED;
+  };
+  /** Presses a control. `to` is what it should be after, or it turns to what it was not. */
+  const use = (control: Control, to?: boolean) => {
+    if (isUnder(control)) {
+      state.muffled = 1;
+      sound.cue('muffle');
+      return;
+    }
     click(control);
     if (control === 'next') rewind();
-    else if (control === 'captions') state.captions = !state.captions;
-    else if (control === 'nerds') state.nerds = !state.nerds;
+    else if (control === 'captions') state.captions = to ?? !state.captions;
+    else if (control === 'nerds') state.nerds = to ?? !state.nerds;
     else if (control === 'full') state.full = !state.full;
     else if (control === 'volume') state.volume = state.volume > 0.02 ? 0 : 0.7;
-    else if (state.playing) pause();
-    else play();
+    else if (to ?? !state.playing) play();
+    else pause();
   };
   const wake = () => {
     if (quiet >= PATIENCE) {
@@ -162,7 +187,14 @@ export function createDirector(sound: Heard) {
     quiet = 0;
   };
 
-  const loop = createLoop({ state, use, hold: tussle.hold, release: tussle.release });
+  /** Presses a nose that is out at a point. */
+  const boop = (layout: Layout, x: number, y: number) => {
+    if (!tussle.boop(layout, x, y)) return false;
+    clicked = state.honked = 1;
+    sound.cue('honk');
+    return true;
+  };
+  const loop = createLoop({ state, use, boop, hold: tussle.hold, release: tussle.release });
 
   return {
     state,
@@ -206,6 +238,13 @@ export function createDirector(sound: Heard) {
     press(layout: Layout, x: number, y: number) {
       wake();
       const control = this.at(layout, x, y);
+      if (control === undefined) {
+        if (this.onScrubber(layout, x, y)) {
+          state.show = playedAt(layout, x);
+          return undefined;
+        }
+        if (boop(layout, x, y)) return undefined;
+      }
       const [half, high] = layout.window;
       if (control === undefined && (Math.abs(x) > half || Math.abs(y) > high)) return undefined;
       use(control ?? 'big');
@@ -214,9 +253,8 @@ export function createDirector(sound: Heard) {
     /** Moves the scrubber to a point along it, dragging the cords. */
     scrub(layout: Layout, x: number) {
       wake();
-      const [half] = layout.window;
       state.scrubbing = true;
-      state.show = between((x + half - 0.035) / (half * 2 - 0.07), 0, 1) * DURATION;
+      state.show = playedAt(layout, x);
     },
     turnVolume(layout: Layout, x: number) {
       wake();
@@ -248,6 +286,8 @@ export function createDirector(sound: Heard) {
           state.show = 0;
           state.grip = 0;
           state.nerds = false;
+          state.full = false;
+          state.captions = true;
         }
         loop.update(dt, layout);
       } else {
@@ -300,6 +340,8 @@ export function createDirector(sound: Heard) {
         clock.ease(dt, open ? 13 : 7);
       state.knob += ((state.scrubbing ? 1.35 : 1) - state.knob) * clock.ease(dt, 14);
       state.snatched *= Math.exp(-dt * 3);
+      state.honked *= Math.exp(-dt * 2.4);
+      state.muffled *= Math.exp(-dt * 2.4);
       state.thud *= Math.exp(-dt * 9);
       state.falling = open ? 0 : state.falling * Math.exp(-dt * 1.6);
       if (state.falling < 0.05) state.falling = 0;
@@ -312,7 +354,8 @@ export function createDirector(sound: Heard) {
 /** What the idle loop may do to the player. */
 export interface Player {
   readonly state: State;
-  use(control: Control): void;
+  use(control: Control, to?: boolean): void;
+  boop(layout: Layout, x: number, y: number): boolean;
   hold(x: number, y: number, start: boolean): void;
   release(): void;
 }

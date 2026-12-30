@@ -61,7 +61,7 @@ export function createCords(cloth: Cloth, velvet: Velvet) {
       const at = d.vec3f(line.x, y, line.z + 0.17 * arc * (1 - lies * 0.75));
       // Over the sill it lies on the card, before it goes in through the window
       const over = 1 - std.smoothstep(0, 0.14, at.y + rig.$.window.y);
-      return d.vec3f(at.xy, std.max(at.z, std.mix(at.z, 0.03, over)));
+      return d.vec3f(at.xy, std.max(at.z, std.mix(at.z, 0.02, over)));
     }
     if (kind === 1) {
       const row = d.u32(cordRow(COLS - 1));

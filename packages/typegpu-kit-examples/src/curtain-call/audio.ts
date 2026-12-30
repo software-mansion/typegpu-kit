@@ -45,6 +45,8 @@ export function createAudio(): Heard & {
   let hauled = 0;
   let show = 0;
   let turned = 0;
+  /** Whether nobody listens. */
+  let unheard = false;
   /** When the applause has died down. */
   let quietAt = 0;
 
@@ -170,6 +172,14 @@ export function createAudio(): Heard & {
       tone({ from: 340, to: 90, seconds: 0.18, gain: 0.45 });
       tone({ from: 120, to: 260, seconds: 0.12, gain: 0.3, after: 0.2 });
     },
+    honk() {
+      tone({ from: 330, to: 300, seconds: 0.16, gain: 0.3, type: 'square' });
+      tone({ from: 440, to: 250, seconds: 0.2, gain: 0.3, type: 'sawtooth', after: 0.13 });
+    },
+    muffle() {
+      tone({ from: 110, to: 60, seconds: 0.12, gain: 0.5 });
+      hiss({ band: 260, q: 0.8, seconds: 0.1, gain: 0.3 });
+    },
     pop(level) {
       hiss({ band: 3200, q: 3, seconds: 0.04, gain: 0.5, attack: 0.001 });
       tone({ from: 420 + level * 520, to: 180, seconds: 0.09, gain: 0.3, type: 'triangle' });
@@ -185,7 +195,7 @@ export function createAudio(): Heard & {
   return {
     on: true,
     cue(name, level = 1) {
-      if (context && this.on) cues[name](level);
+      if (context && this.on && !unheard) cues[name](level);
     },
     /** Starts the sound at a press or a stroke, as browsers require. */
     wake() {
@@ -194,6 +204,7 @@ export function createAudio(): Heard & {
     },
     update(state, dt, alone) {
       if (!context || !rustle || !master || dt <= 0) return;
+      unheard = alone;
       const at = context.currentTime;
       const level = this.on && !alone ? LEVEL * state.volume * 1.4 : 0;
       master.gain.setTargetAtTime(level, at, alone ? 0.4 : 0.03);

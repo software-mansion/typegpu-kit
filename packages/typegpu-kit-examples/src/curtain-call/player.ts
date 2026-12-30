@@ -37,6 +37,8 @@ export const BUTTONS = {
   full: { index: 4, x: -0.1 },
   nerds: { index: 5, x: -0.5 },
 } as const;
+/** Height of the knob's face over the card: under velvet that lies there, and over the cords. */
+export const KNOB = 0.028;
 /** Radius of a button's target, and of the large one. */
 export const TARGET = 0.095;
 export const BIG = 0.17;
@@ -163,7 +165,10 @@ export function createPlayer(root: TgpuRoot, light: Light) {
       // Turned from pixel to pixel, nine taps make one wide soft edge
       randf.seed2(p);
       const turn = randf.sample() * Math.PI;
-      const past = light.pastVelvet(d.vec3f(p, 0.004), d.vec3f(0, 0, 1), 9, turn);
+      const above = d.vec3f(p, 0.004);
+      const wide = light.pastVelvet(above, d.vec3f(0, 0, 1), 10, turn);
+      const close = light.pastVelvet(above, d.vec3f(0, 0, 1), 6, turn + 0.8);
+      const past = (wide + close) * 0.5;
       const lit = falls(p, past);
       // Down through amber, as a dimmed lamp goes
       const dusk = std.mix(d.vec3f(0.95, 0.5, 0.32), d.vec3f(1), house * house);
@@ -245,7 +250,7 @@ export function createPlayer(root: TgpuRoot, light: Light) {
   const beads = passes.drawing({
     label: 'knob and play button',
     draw: (pass) => pass.draw(6, 2),
-    depthStencil: { depthWriteEnabled: false, depthCompare: 'always' },
+    depthStencil: { depthWriteEnabled: false, depthCompare: 'less-equal' },
     Vertex: Bead,
     at: (vertex, instance) => {
       'use gpu';
@@ -256,11 +261,13 @@ export function createPlayer(root: TgpuRoot, light: Light) {
       const long = mood.$.window.x * 2 - 0.07;
       const big = instance === 1;
       const size = std.select(0.05 * at.knob, BIG * 1.15 * (1 - at.gone * 0.35), big);
-      const middle = std.select(d.vec3f(start + long * at.played, at.scrubber, 0.03), at.big, big);
+      const middle = std.select(d.vec3f(start + long * at.played, at.scrubber, KNOB), at.big, big);
       const shown = std.select(d.f32(1), std.step(at.gone, 0.99), big);
       const world = middle + d.vec3f(x, y, 0) * (size * shown);
+      // Velvet that falls over the controls hides the knob, and nothing hides the button
+      const clip = cameras.toClip(world);
       return Bead({
-        position: cameras.toClip(world),
+        position: d.vec4f(clip.xy, std.select(clip.z, d.f32(0), big), clip.w),
         local: d.vec2f(x, y) * std.select(d.f32(1), d.f32(1.15), big),
         kind: d.f32(instance),
       });

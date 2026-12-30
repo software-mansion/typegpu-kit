@@ -153,6 +153,8 @@ export function createVelvet(root: TgpuRoot, cloth: Cloth, light: Light) {
     color += dye * dye * ((1 - deep) * open * 0.1 * (mood.$.house + 0.2));
     color *= std.mix(0.42, 1, open) * (1 + fuzz * 0.3);
     if (mood.$.nerds > 0.01) {
+      // It comes and goes from the hooks down
+      const seen = std.saturate(mood.$.nerds * 2.2 - 1.2 + (thread.y % ROWS) / HEM);
       // How hard each thread is pulled, over the blocks of threads whose folds are solved together
       const block = std.floor(thread / BEND);
       const which = (block.x % 2) + (block.y % 2) * 2;
@@ -164,7 +166,11 @@ export function createVelvet(root: TgpuRoot, cloth: Cloth, light: Light) {
       const low = d.u32(std.min(std.floor(heat), 3));
       const hue = std.mix(STRAIN.$[low], STRAIN.$[low + 1], heat - d.f32(low));
       const plain = 0.12 + (lit * 0.7 + tips * 0.5 * past + room.x * 0.5) * open;
-      color = std.mix(color, hue * (plain * lights * std.mix(0.3, 1.2, seam)), mood.$.nerds);
+      color = std.mix(
+        color,
+        hue * (plain * lights * std.mix(0.3, 1.2, seam)),
+        std.max(seen, std.smoothstep(0.97, 1, mood.$.nerds)),
+      );
     }
     return color;
   };

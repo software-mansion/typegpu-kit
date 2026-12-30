@@ -4,6 +4,8 @@ import type { Heard, State } from './director.ts';
 import { createHooks, HOOKS } from './hooks.ts';
 import type { Layout } from './layout.ts';
 import { between, eased, type V3 } from './math.ts';
+import { isStretched } from './offstage.ts';
+import { toWorld } from './staging.ts';
 
 /** How far behind the shut curtain the performer waits before the nose comes out, in seconds. */
 const BEAT = 0.75;
@@ -21,6 +23,9 @@ const CAUGHT = 0.45;
 const YANK = 0.62;
 /** Seconds of fright once the velvet is down, before he thinks to wave. */
 const AGHAST = 1.15;
+/** How near to a nose a press is on it, and how fast that sends it back in. */
+const NOSE = 0.13;
+const BOOP = 15;
 /** Where he stands exposed, as a share of the window's half width. */
 const BESIDE = 0.29;
 /** Seconds until the weight of a falling hem lands. */
@@ -44,6 +49,8 @@ export function createTussle(state: State, sound: Heard) {
   /** Seconds left of the tug for the velvet, and of a nose caught between the halves. */
   let tugging = 0;
   let stuck = 0;
+  /** How far the hand trembles from where it is held. */
+  let tremble = 0;
 
   const hold = (x: number, y: number, start: boolean) => {
     if (start) {
@@ -101,12 +108,15 @@ export function createTussle(state: State, sound: Heard) {
       sound.cue('snatch');
       snatched = true;
       tugging = TUG;
+      tremble = 0;
     }
     if (tugging > 0) {
       // Both gloves on it, he hauls the edge back where it hung
       tugging -= dt;
       const pull = tugging > TUG - HOLDS ? 0 : clock.ease(dt, 12);
-      state.hand[0] += Math.sin(time * 40) * 0.006;
+      const trembled = Math.sin(time * 40) * 0.014;
+      state.hand[0] += trembled - tremble;
+      tremble = trembled;
       state.hand[0] += (grasped[0]! * 0.3 - state.hand[0]) * pull;
       state.hand[1] += (grasped[1]! - state.hand[1]) * pull;
       if (tugging <= 0) {
@@ -161,6 +171,16 @@ export function createTussle(state: State, sound: Heard) {
   return {
     hold,
     release,
+    /** Pushes a nose back in that is out at a point, for it to spring out again. */
+    boop({ lift, near }: Layout, x: number, y: number) {
+      const { off } = state;
+      if (off.poke < 0.5 || hooks.down) return false;
+      const droop = isStretched(state.beat) ? 0.13 : 0;
+      const [noseX, noseY] = toWorld({ lift, near }, [off.x, off.y - droop, 0]);
+      if (Math.hypot(x - noseX, y - noseY) > NOSE * near) return false;
+      nose.velocity = -BOOP;
+      return true;
+    },
     /** The curtain has been let go. */
     fell() {
       shut = 0;
@@ -182,7 +202,8 @@ export function createTussle(state: State, sound: Heard) {
     /** How far the stage's working light is up. */
     get light() {
       if (hooks.down) return 0.9;
-      return peeking > 0 ? 0.55 : 0;
+      if (peeking > 0) return 0.55;
+      return state.off.poke > 0.5 ? 0.3 : 0;
     },
 
     /** `busy` while the set is being changed. */

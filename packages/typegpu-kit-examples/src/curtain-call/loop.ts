@@ -23,6 +23,8 @@ const recoiled = (layout: Layout) => [layout.window[0] * 0.62, 0.02 + layout.lif
 /** Where the cursor takes the velvet to bring it down, and how far it pulls. */
 const grabbed = (layout: Layout) => [0.09, -0.12 + layout.lift * 0.6] as const;
 const heaved = (layout: Layout) => [layout.window[0] * 0.76, -0.55 + layout.lift * 0.6] as const;
+/** On the nose that he pokes out, stretched as it is then. */
+const nose = (layout: Layout) => [0.01, -0.47 * layout.near + layout.lift] as const;
 const large = () => [0.02, 0.13] as const;
 const on = (control: keyof typeof BUTTONS) => (layout: Layout) => {
   const { x } = BUTTONS[control];
@@ -35,13 +37,15 @@ const on = (control: keyof typeof BUTTONS) => (layout: Layout) => {
  * he comes out of the hat by his feet. Then a change of the set seen with the threads' strain, and
  * a pull that brings the velvet down on it.
  */
-const LENGTH = 34.4;
+export const LENGTH = 34.4;
+/** When the cursor presses the nose that is out. */
+const BOOP = 9.65;
 const PEEK = { from: 0.95, until: 2.95 };
-const SCRUB = { from: 12.6, until: 15.2 };
+const SCRUB = { from: 12.45, until: 15.2 };
 const TEAR = { from: 26.7, until: 28.5 };
 /** Seconds into the scrub, and into the show it hauls to. */
 const HAULED: readonly (readonly [at: number, show: number])[] = [
-  [0, 5.45],
+  [0, 5.55],
   [0.25, 5.3],
   [0.65, 5.22],
   [1.2, 2.3],
@@ -50,12 +54,13 @@ const HAULED: readonly (readonly [at: number, show: number])[] = [
   [2.25, 4.3],
   [2.6, 5.6],
 ];
-const PRESSES: readonly (readonly [at: number, control: Control])[] = [
-  [3.8, 'big'],
-  [8.05, 'play'],
-  [10.4, 'big'],
-  [23.3, 'nerds'],
+const PRESSES: readonly (readonly [at: number, control: Control, to?: boolean])[] = [
+  [3.8, 'big', true],
+  [8.05, 'play', false],
+  [10.5, 'big', true],
+  [23.3, 'nerds', true],
   [24, 'next'],
+  [29.9, 'captions', true],
 ];
 const MARKS: readonly Mark[] = [
   { at: 0.1, to: velvet },
@@ -73,9 +78,11 @@ const MARKS: readonly Mark[] = [
   { at: 7.9, to: on('play') },
   { at: 8.3, to: on('play') },
   { at: 8.9, to: velvet },
-  { at: 9.7, to: velvet },
-  { at: 10.3, to: large },
-  { at: 10.6, to: large },
+  { at: 9.1, to: velvet },
+  { at: 9.55, to: nose },
+  { at: 9.85, to: nose },
+  { at: 10.4, to: large },
+  { at: 10.7, to: large },
   { at: 11.4, to: aside },
   { at: 22.3, to: aside },
   { at: 23.2, to: on('nerds') },
@@ -85,8 +92,10 @@ const MARKS: readonly Mark[] = [
   { at: 26.1, to: grabbed },
   { at: 26.75, to: grabbed },
   { at: 27.45, to: heaved },
-  { at: 28.5, to: heaved },
-  { at: 29.7, to: aside },
+  { at: 28.9, to: heaved },
+  { at: 29.8, to: on('captions') },
+  { at: 30.2, to: on('captions') },
+  { at: 30.9, to: aside },
   { at: LENGTH - 0.9, to: aside },
   { at: LENGTH, to: velvet },
 ];
@@ -106,9 +115,11 @@ export function createLoop(player: Player) {
       const before = now;
       now += dt;
       const passed = (at: number) => before < at && now >= at;
-      for (const [at, control] of PRESSES) {
-        if (passed(at)) player.use(control);
+      for (const [at, control, to] of PRESSES) {
+        if (passed(at)) player.use(control, to);
       }
+
+      if (passed(BOOP)) player.boop(layout, ...nose(layout));
 
       if (passed(SCRUB.from)) state.scrubbing = true;
       if (passed(SCRUB.until)) state.scrubbing = false;

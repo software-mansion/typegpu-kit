@@ -27,7 +27,7 @@ import { createDirector } from './director.ts';
 import { createLabels } from './labels.ts';
 import { layoutFor } from './layout.ts';
 import { limbsOf } from './limbs.ts';
-import { captionOf } from './captions.ts';
+import { captionOf, GULPED, TITLES } from './captions.ts';
 import { createLight } from './light.ts';
 import { mix } from './math.ts';
 import { castOff, isStretched } from './offstage.ts';
@@ -262,6 +262,7 @@ export async function createScene(
       );
       players.pose(cast);
 
+      const bare = state.torn[0] + state.torn[1] > 0;
       // A stretched nose needs more of a gap than a nose does
       const nosy = isStretched(state.beat);
       const [gapX, gapY] = toWorld(staging, [state.off.x, state.off.y, 0]);
@@ -280,7 +281,7 @@ export async function createScene(
             Math.max(
               state.off.poke *
                 (nosy ? mix(0.13, 0.25, state.off.peer) : 0.06 + state.off.peer * 0.19),
-              state.off.wave * 0.27,
+              Math.max(state.off.wave, bare ? state.off.fright : 0) * 0.27,
             ),
           0.2 + state.off.peer * 0.12 + state.off.wave * 0.3,
         ),
@@ -292,7 +293,7 @@ export async function createScene(
         knob: d.vec4f(
           knobAt(layout, state.show / DURATION),
           layout.scrubber,
-          0.035,
+          0.012,
           state.scrubbing ? 1 : 0,
         ),
         stroke: d.vec4f(
@@ -313,8 +314,7 @@ export async function createScene(
       stroked[1] = strokes[1];
 
       // The dye comes back as the hooks give: what falls is velvet
-      nerds +=
-        ((state.nerds && state.torn[0] + state.torn[1] === 0 ? 1 : 0) - nerds) * clock.ease(dt, 6);
+      nerds += ((state.nerds && !bare ? 1 : 0) - nerds) * clock.ease(dt, 4.5);
       const { off } = state;
       const ajar =
         state.playing ||
@@ -322,7 +322,7 @@ export async function createScene(
         state.grip > 0 ||
         state.hauled > 0.02 ||
         state.falling > 0.3 ||
-        state.torn[0] + state.torn[1] > 0;
+        bare;
       const seen =
         state.playing ||
         state.scrubbing ||
@@ -360,6 +360,7 @@ export async function createScene(
         touch: layout.lift < 0 ? 1 : 0,
       });
       labels.show(state.show);
+      labels.title(state.beat < GULPED ? TITLES.before : TITLES.after);
       labels.caption(state.captions ? captionOf(state) : '');
       stats.update(state.nerds, dt, values.velvet, {
         buffering: state.changing,

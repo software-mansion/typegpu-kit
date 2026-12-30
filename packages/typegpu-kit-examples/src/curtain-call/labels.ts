@@ -40,6 +40,7 @@ export function createLabels(root: TgpuRoot, font: Font, light: Light) {
   });
   let shown = -1;
   let said = '';
+  let titled = '';
 
   return {
     drawing: (pass: passes.Pass) => set.drawing(pass),
@@ -57,10 +58,17 @@ export function createLabels(root: TgpuRoot, font: Font, light: Light) {
         [CAPTION]: { position: d.vec3f(0, -layout.window[1] + 0.135, 0.62), color: d.vec4f(1) },
       });
       const style = { align: 'left', baseline: 'middle' } as const;
-      set.write(TITLE, 'Man pulls rabbit from hat', { em: 0.128, tracking: -0.012, ...style });
       set.write(LINE, 'The Velvet Player   214 in the stalls', { em: 0.074, ...style });
       shown = -1;
-      said = '';
+      said = titled = '';
+    },
+
+    /** Titles the video. */
+    title(words: string) {
+      if (words === titled) return;
+      titled = words;
+      const style = { align: 'left', baseline: 'middle' } as const;
+      set.write(TITLE, words, { em: 0.128, tracking: -0.012, ...style });
     },
 
     /** Shows a caption over the foot of the video, or none. */
