@@ -10,9 +10,11 @@ import { createStory, LAST, SWEEP, type Scene } from './story.ts';
 
 const STEP = 1 / 60;
 /** Steps before the first frame, which opens on a case already filling. */
-const HEAD_START = 15;
+const HEAD_START = 20;
 /** Seconds a thrown file is drawn for, a little over its life. */
 const FALL = 2.4;
+/** How far a drag goes before it lifts a file, in world units. */
+const LIFT = 0.03;
 /** Room between the case and the screen's sides, as a share of its width. */
 const FILLED = 0.93;
 const INK = d.vec4f(0.07, 0.11, 0.22, 1);
@@ -38,7 +40,10 @@ const place = (x: number, y: number, color: d.v4f) => ({ position: d.vec3f(x, y,
 
 const headline = (scene: Scene, share: number) => {
   if (scene === 'alone') return 'Other cannot be deleted';
-  if (share < 0.25) return scene === 'burst' ? 'Storage almost empty' : 'Storage available';
+  if (scene === 'arrive') return 'Just one more photo';
+  if (scene === 'press') return 'It will fit';
+  if (scene === 'burst') return 'It did not fit';
+  if (share < 0.25) return 'Storage available';
   return share >= 1 ? 'Storage full' : 'Storage almost full';
 };
 
@@ -74,6 +79,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const shares = new Float32Array(KINDS.length);
   let pointer = d.vec2f(0, 0.3);
   let hovering = false;
+  /** Where a drag began that has not lifted a file yet. */
+  let from: d.v2f | undefined;
   let pressed = 0;
   let heard = 0;
   let creaked = 0;
@@ -170,7 +177,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       audio.wake();
       if (onButton(x, y)) {
         pressed = 1;
-        story.tidy();
+        story.tidy(share);
         return;
       }
       const point = worldAt(x, y);
@@ -182,10 +189,16 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const point = worldAt(x, y);
       pointer = point;
       if (start) audio.wake();
-      if (start) story.grab(point);
-      else story.carry(point);
+      // A tap starts as a drag that goes nowhere, and lifts nothing
+      if (start) from = point;
+      else if (from && Math.hypot(point.x - from.x, point.y - from.y) > LIFT) {
+        story.grab(from);
+        from = undefined;
+      }
+      if (story.holding) story.carry(point);
     },
     end() {
+      from = undefined;
       story.drop();
     },
   };
@@ -277,7 +290,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const { shake } = state;
       const { scene } = story;
       const full = scene === 'full' && share > 0.995 && !story.freeing;
-      const shown = full || scene === 'arrive' || state.over > 0.01 ? 1 : share;
+      const shown = full || (scene === 'arrive' && share > 0.98) || state.over > 0.01 ? 1 : share;
       // Past full, the bar has no room left to show
       const stretch = shown === 1 && share > 0.5 ? 1 / share : 1;
       const part = (k: number) =>
@@ -302,8 +315,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         const number = past ? `${(100 + state.over * 13).toFixed(0)}%` : percent(shown);
         const tall = page.height > page.width * 1.1;
         write(SHARE, number, sizes.share * (1 + state.kick * 0.22), tall ? 'left' : 'right');
+        write(STATUS, state.status, sizes.status, 'left');
       }
-      write(STATUS, state.status, sizes.status, 'left');
       write(FREE, 'Free up space', sizes.free, 'center');
 
       // Nothing is in the air in most frames

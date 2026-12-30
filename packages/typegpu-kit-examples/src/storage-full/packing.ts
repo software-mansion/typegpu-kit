@@ -251,7 +251,10 @@ export function createPacking(root: TgpuRoot) {
     if (step.$.sweep !== 0) {
       let cleared = d.u32(0);
       for (let i = d.u32(0); i < CAPACITY; i++) {
-        if (moving.$[i].state !== PACKED) continue;
+        // A burst takes what the hand holds too
+        const grabbed = moving.$[i].state === HELD && step.$.sweep === 1 && i !== 0;
+        if (moving.$[i].state !== PACKED && !grabbed) continue;
+        if (grabbed) holding.$[0] = NONE;
         if (moving.$[i].kind === OTHER && step.$.sweep === 2) {
           moving.$[i].goal = std.min(moving.$[i].goal * 1.12, 0.34);
           continue;
@@ -268,10 +271,13 @@ export function createPacking(root: TgpuRoot) {
         moving.$[i].state = THROWN;
         moving.$[i].age = 0;
         moving.$[i].spin = (randf.sample() - 0.5) * 14;
-        // The other Others clear the stage first
-        const haste = std.select(d.f32(1), d.f32(1.9), moving.$[i].kind === OTHER);
         moving.$[i].velocity =
-          from * d.vec2f(3.4, 2.6) * (0.7 + randf.sample()) * haste + kick * 1.6 + d.vec2f(0, -1.1);
+          from * d.vec2f(3.4, 2.6) * (0.7 + randf.sample()) + kick * 1.6 + d.vec2f(0, -1.1);
+        if (moving.$[i].kind === OTHER) {
+          // The other Others leave the stage first, wherever they stood
+          const out = from / std.max(std.length(from), 0.05);
+          moving.$[i].velocity = out * d.vec2f(5, 4.2) * (0.9 + randf.sample() * 0.4);
+        }
       }
       return;
     }

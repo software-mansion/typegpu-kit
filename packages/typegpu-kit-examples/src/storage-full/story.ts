@@ -26,7 +26,9 @@ const REST = { gap: 0.01, swell: 0.016 };
 export const LAST = { x: -0.42, y: 0.04, radius: 0.118 };
 /** Where the heart comes in, above the page, and how long until it drops into the gap. */
 const HIGH = -1.4;
-const HOVER = 0.62;
+const HOVER = 0.78;
+/** How far over the gap it waits. */
+const ABOVE = 0.3;
 
 /** Orders for one step, as `Step` numbers them. */
 export const ORDER = { none: 0, take: 1, bring: 2, release: 3, add: 4, heart: 5 };
@@ -79,7 +81,7 @@ export function createStory(options: { pace: () => number }) {
     hovering = next === 'last';
     if (next === 'full') state.kick = 1;
     if (hovering) orders.push({ order: ORDER.heart, hand: d.vec2f(LAST.x, HIGH) });
-    if (next === 'arrive') orders.push({ order: ORDER.bring, hand: d.vec2f(-0.55, -1.9) });
+    if (next === 'arrive') orders.push({ order: ORDER.bring, hand: d.vec2f(0.1, -1.9) });
     if (next === 'press') orders.push({ order: ORDER.release });
     if (next === 'burst') {
       state.sweep = SWEEP.burst;
@@ -145,7 +147,7 @@ export function createStory(options: { pace: () => number }) {
       } else if (scene === 'last') {
         if (at > HOVER) letGo();
         if ((share > FULL && at > HOVER + 0.25) || at > 3) enter('full');
-      } else if (scene !== 'full' || alone) {
+      } else if (scene !== 'full' || (alone && share > 0.98)) {
         if (at > LENGTHS[scene]) enter(NEXT[scene]);
       }
       if (scene !== 'fill' && !hovering) state.last = 0;
@@ -167,13 +169,15 @@ export function createStory(options: { pace: () => number }) {
       if (holding || sinceTaken < 1.2 || refill > 0) state.births = 0;
 
       if (scene === 'last' && hovering) {
-        // Down to the gap, a hover, then in
+        // Down to over the gap, a wait, then in at once
         const t = Math.min(at / 0.4, 1);
-        state.hand = d.vec2f(LAST.x, HIGH + (LAST.y - HIGH) * (1 - (1 - t) ** 3));
+        const waits = LAST.y - ABOVE;
+        const fall = Math.min(Math.max((at - HOVER + 0.12) / 0.1, 0), 1) ** 2;
+        state.hand = d.vec2f(LAST.x, HIGH + (waits - HIGH) * (1 - (1 - t) ** 3) + ABOVE * fall);
       }
       if (scene === 'arrive') {
         const t = Math.min(at / (LENGTHS.arrive - 0.08), 1);
-        state.hand = d.vec2f(-0.55 + 0.2 * t, -1.9 + 1.88 * (1 - (1 - t) ** 3));
+        state.hand = d.vec2f(0.1 - 0.4 * t * t, -1.9 + 1.88 * (1 - (1 - t) ** 3));
       }
       const pressing = scene === 'press' ? Math.min(at / 0.9, 1) : 0;
       const past = Math.max(pressing, extra * 0.08);
@@ -198,10 +202,9 @@ export function createStory(options: { pace: () => number }) {
       else if (scene === 'fill')
         state.status = at < 2.4 ? 'Adding 47 screenshots' : 'Making it fit';
       else if (scene === 'last') state.status = 'One gap left';
-      else if (scene === 'full') state.status = 'No space left';
-      else if (scene === 'arrive') state.status = 'Adding 1 more photo';
-      else if (scene === 'press') state.status = 'It will fit';
-      else if (scene === 'burst') state.status = 'It did not fit';
+      else if (scene === 'full') state.status = share > 0.99 ? 'No space left' : 'Making it fit';
+      else if (scene === 'burst') state.status = 'Storage almost empty';
+      else if (scene !== 'alone') state.status = 'Storage full';
       else state.status = '1 item left';
     },
 
@@ -218,7 +221,10 @@ export function createStory(options: { pace: () => number }) {
     },
 
     add(point: d.v2f, share: number) {
+      if (scene === 'burst') return;
       touch();
+      // The first file beside Other starts the next load
+      if (scene === 'alone') enter('fill');
       if (scene === 'full' && share > 0.99) extra += 1;
       if (extra >= STRAIN) {
         enter('burst');
@@ -248,9 +254,13 @@ export function createStory(options: { pace: () => number }) {
     },
 
     /** Deletes a few tiny files, whose room is gone as fast. */
-    tidy() {
+    tidy(share: number) {
       if (state.sweep === SWEEP.burst) return;
       touch();
+      if (scene === 'burst' || scene === 'alone' || share < 0.5) {
+        say('Nothing left to free but Other', 2);
+        return;
+      }
       state.sweep = SWEEP.tidy;
       extra = Math.max(extra - 1, 0);
       refill = 0.7;
