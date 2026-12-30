@@ -5,6 +5,7 @@ import { srgbToLinear } from '@typegpu/color';
 import { randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuUniform } from 'typegpu';
 import { FLOWERS, GRASS, Plant, TREES, type Garden } from './garden.ts';
+import type { Growth } from './growth.ts';
 import type { Stone } from './stone.ts';
 import { sunlit } from './sunlight.ts';
 
@@ -96,6 +97,7 @@ const clumpOf = (k: number, seed: number) => {
 export function drawPlants(
   stone: Stone,
   garden: Garden,
+  growth: Growth,
   seconds: TgpuUniform<d.F32>,
   fill: Inject,
 ) {
@@ -105,7 +107,10 @@ export function drawPlants(
   const breeze = (at: d.v2f, seed: number) => {
     'use gpu';
     const wave = std.sin(at.x * 1.1 + at.y * 0.7 + seconds.$ * 1.7);
-    return d.vec2f(0.7, 0.35) * (wave * 0.6 + 0.4 * std.sin(seconds.$ * 3.1 + seed));
+    const wind = d.vec2f(0.7, 0.35) * (wave * 0.6 + 0.4 * std.sin(seconds.$ * 3.1 + seed));
+    // A flood bends them its way
+    const current = growth.drift(at).xy * 0.9;
+    return wind + current * (std.min(std.length(current), 5) / std.max(std.length(current), 0.001));
   };
 
   const worldOf = (plant: d.InferGPU<typeof Plant>) => {
@@ -126,10 +131,14 @@ export function drawPlants(
 
   const lit = (vertex: d.InferGPU<typeof PlantVertex>, color: d.v3f, through: number) => {
     'use gpu';
-    const material = materials.matte(color);
+    // Samples past a thin triangle's edge would read colours beyond its corners
+    const material = materials.matte(std.saturate(color));
     const point = shading.pointAt(vertex.world, std.normalize(vertex.normal));
     const share = shading.sunShare(point);
-    return d.vec4f(sunlit(material, point, share) + color * (share * through), 1);
+    return d.vec4f(
+      sunlit(material, point, share) + material.color * (share * std.saturate(through)),
+      1,
+    );
   };
 
   const grass = passes

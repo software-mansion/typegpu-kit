@@ -135,11 +135,16 @@ export function createGrowth(root: TgpuRoot, stone: Stone, water: Water) {
       foam = life.$[indexOf(from)].z;
     }
     const fall = std.smoothstep(0.018, 0.06, highest - lowest) * std.step(0.0008, held);
-    const rush = std.smoothstep(2.6, 7, std.length(speed));
-    foam = std.max(std.mix(foam, froth, 0.65) * 0.935 - 0.002, rush * std.max(fall, 0.12) * wet);
+    const flood = water.controls.$.flood;
+    const rush = std.smoothstep(2.6 - 0.5 * flood, 7 - 1.5 * flood, std.length(speed));
+    foam = std.max(
+      std.mix(foam, froth, 0.65) * 0.935 - 0.002,
+      rush * std.max(fall, 0.12 + 0.16 * flood) * wet,
+    );
 
     const pour = water.controls.$.pour;
-    const splash = std.smoothstep(pour.z, pour.z * 0.3, std.distance(p, pour.xy));
+    const beat = std.abs(std.distance(p, pour.xy) - pour.z * 0.8) / (pour.z * 0.35);
+    const splash = std.smoothstep(1, 0.2, beat) * (0.35 + 0.5 * patchy);
     foam = std.max(foam, splash * std.step(0.001, pour.w));
 
     const mud = std.max(was.w - CAKING * TICK * pace.$.y, damp);

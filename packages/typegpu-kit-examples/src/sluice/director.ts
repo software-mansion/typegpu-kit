@@ -3,24 +3,50 @@
 import { clock } from '@typegpu/kit';
 import { d } from 'typegpu';
 import type { Controls } from './controls.ts';
-import { AIRPLANE, APPEARANCE, REFRESH, ROWS, VOLUME, type Plan, type V2 } from './layout.ts';
+import {
+  AIRPLANE,
+  APPEARANCE,
+  NOTIFICATIONS,
+  REFRESH,
+  ROWS,
+  VOLUME,
+  type Plan,
+  type V2,
+} from './layout.ts';
 
 /**
- * The play, in seconds: the first gate opens, the garden grows and the dam breaks. Every second
- * round, the volume sinks and comes back and the stream turns to the orchard before that.
+ * The play: when a control is set, and to what. The gates open one after the other and the frog
+ * flies. Every second round goes on: a shut gate dries the rows below it, and the next stream that
+ * reaches them grows an orchard. Then the dam breaks.
  */
-const PLAY = { open: 0.7, quiet: [9, 10], loud: [11.6, 12.4], orchard: 13.4 } as const;
-const FLOOD = { short: 10.2, long: 18.2, rests: 3.4 };
+const OPENS: readonly Cue[] = [
+  { at: 0.7, row: REFRESH, value: 1 },
+  { at: 1.9, row: NOTIFICATIONS, value: 1 },
+  { at: 3.5, row: AIRPLANE, value: 1 },
+];
+const TURNS: readonly Cue[] = [
+  { at: 10, row: NOTIFICATIONS, value: 0 },
+  { at: 12, row: APPEARANCE, value: 0 },
+  { at: 13.2, row: NOTIFICATIONS, value: 1 },
+];
+interface Cue {
+  readonly at: number;
+  readonly row: number;
+  readonly value: number;
+}
+const FLOOD = { short: 10.6, long: 19, rests: 4.2 };
+/** Where the play waits for the water to come down the page, and for how long at most. */
+const HOLD = { at: 7.6, longest: 14 };
 /** The camera's part: it comes to the first gate, follows the water down and draws back. */
-const SHOT = { near: [0.1, 0.75], down: [1.2, 4.4], far: [2.2, 5.4] } as const;
+const SHOT = { near: [0.1, 0.75], down: [1.2, 4.8], far: [3.4, 5.6] } as const;
+/** Its look at the frog, from when the water calls it. */
+const FROG = { near: [0, 0.7], far: [2.1, 3.1] } as const;
+/** Depth over the last lip that counts as arrived. */
+const FLOWS = 0.03;
 /** Seconds without a touch before the play goes on. */
 const PATIENCE = 16;
-/** Longest it waits for the water to come down the page. */
-const LATEST = 14;
 /** What the pointer pours: its radius on the page, and the depth it adds in a second. */
 const POUR = { radius: 0.34, rate: 1.7 };
-const LOUD = 0.86;
-const QUIET = 0.12;
 /** How far the pointer moves on a control before it slides it, in page units. */
 const GRIP = 0.12;
 
@@ -52,7 +78,8 @@ export function createDirector(controls: Controls, tapped: Tapped) {
   let idle = Infinity;
   /** Seconds the play has waited for the water. */
   let late = 0;
-  let arrived = false;
+  /** Seconds since the water came down the page in this round. */
+  let arrived = 0;
   let playing = true;
   /** Whether this round shows the volume and the orchard too. */
   let long = false;
@@ -61,8 +88,10 @@ export function createDirector(controls: Controls, tapped: Tapped) {
   let slid = false;
   /** Whether the pointer went down on a control, which a tap works, and not on the stone. */
   let pressing = false;
-  /** How near the camera is, and the place it looks at. */
-  const shot = { close: 0, at: [0, 0] as V2 };
+  /** Whether this stroke worked its control: some hosts press before its end, others after. */
+  let worked = false;
+  /** How near the camera is to the rows and to the frog, and the row it looks at. */
+  const shot = { close: 0, frog: 0, at: 0 };
 
   const touch = () => {
     idle = 0;
@@ -79,6 +108,19 @@ export function createDirector(controls: Controls, tapped: Tapped) {
     tapped([plan.plaque.x, plan.plaque.y], -1);
   };
 
+  /** Works the control under `at`, as a tap does. */
+  const work = (plan: Plan, at: V2) => {
+    const k = under(plan, at);
+    if (k === undefined) return;
+    if (k === 'reset') {
+      flood(plan);
+      return;
+    }
+    if (k === VOLUME || k === APPEARANCE) slide(plan, k, at);
+    else controls.flip(k);
+    tapped(k === APPEARANCE || k === VOLUME ? at : controls.puck(plan, k), k);
+  };
+
   return {
     pour,
     shot,
@@ -88,15 +130,8 @@ export function createDirector(controls: Controls, tapped: Tapped) {
     },
     press(plan: Plan, at: V2) {
       touch();
-      const k = under(plan, at);
-      if (k === undefined) return;
-      if (k === 'reset') {
-        flood(plan);
-        return;
-      }
-      if (k === VOLUME || k === APPEARANCE) slide(plan, k, at);
-      else controls.flip(k);
-      tapped(k === APPEARANCE || k === VOLUME ? at : controls.puck(plan, k), k);
+      if (!worked) work(plan, at);
+      worked = true;
     },
     drag(plan: Plan, at: V2, start: boolean) {
       touch();
@@ -106,6 +141,7 @@ export function createDirector(controls: Controls, tapped: Tapped) {
         pressing = k !== undefined;
         grabbed = at;
         slid = false;
+        worked = false;
       }
       if (held !== undefined) {
         slid ||= Math.hypot(at[0] - grabbed[0], at[1] - grabbed[1]) > GRIP;
@@ -117,61 +153,57 @@ export function createDirector(controls: Controls, tapped: Tapped) {
       pour.w = POUR.rate;
     },
     end(plan: Plan) {
-      // A toggle let go halfway falls to its nearer side
       if (held !== undefined && slid) {
+        // A toggle let go halfway falls to its nearer side
         if (held !== VOLUME) controls.set(held, controls.goals[held]! > 0.5 ? 1 : 0);
         tapped(controls.puck(plan, held), held);
+        worked = true;
+      } else if (pressing && !worked) {
+        work(plan, grabbed);
+        worked = true;
       }
       held = undefined;
+      pressing = false;
       pour.w = 0;
     },
-    /** Moves on. The play waits for the water, which stands `deep` in the last row. */
+    /** Moves on. The play waits for the water, which runs `deep` over the last lip. */
     update(dt: number, plan: Plan, deep: number) {
       if (!playing) {
-        shot.close -= shot.close * clock.ease(dt, 4);
+        const eased = clock.ease(dt, 4);
+        shot.close -= shot.close * eased;
+        shot.frog -= shot.frog * eased;
         if (held === undefined && pour.w === 0) idle += dt;
         if (idle < PATIENCE) return;
         // A flood wipes what was left, unless one just did, and the play starts over
         playing = true;
         long = false;
+        late = HOLD.longest;
+        arrived = FROG.far[1];
         time = controls.washed(PATIENCE + 1) ? 0 : FLOOD.short - 0.01;
       }
-      arrived ||= deep > 0.05;
+      if (arrived > 0 || (time > OPENS[0]!.at && deep > FLOWS)) arrived += dt;
       const before = time;
-      const waits = !arrived && controls.fed(AIRPLANE) && late < LATEST;
-      if (time + dt < PLAY.quiet[0] || !waits) time += dt;
+      if (time + dt < HOLD.at || arrived > 0 || late >= HOLD.longest) time += dt;
       else late += dt;
 
-      const at = (moment: number) => before < moment && time >= moment;
-      if (at(PLAY.open)) {
-        controls.set(REFRESH, 1);
-        tapped(plan.tracks[REFRESH]!.from, REFRESH);
-        arrived = false;
-        late = 0;
-      }
-      if (long) {
-        if (time > PLAY.quiet[0] && time < PLAY.quiet[1]) {
-          controls.set(VOLUME, LOUD + (QUIET - LOUD) * ease(time, PLAY.quiet));
-        }
-        if (time > PLAY.loud[0] && time < PLAY.loud[1]) {
-          controls.set(VOLUME, QUIET + (LOUD - QUIET) * ease(time, PLAY.loud));
-        }
-        if (at(PLAY.orchard)) {
-          controls.set(APPEARANCE, 0);
-          tapped(plan.tracks[APPEARANCE]!.from, APPEARANCE);
-        }
+      for (const cue of long ? [...OPENS, ...TURNS] : OPENS) {
+        if (before >= cue.at || time < cue.at) continue;
+        controls.set(cue.row, cue.value);
+        tapped(controls.puck(plan, cue.row), cue.row);
       }
       const breaks = long ? FLOOD.long : FLOOD.short;
-      if (at(breaks)) flood(plan);
+      if (before < breaks && time >= breaks) flood(plan);
       if (time >= breaks + FLOOD.rests) {
         time = 0;
+        arrived = 0;
+        late = 0;
         long = !long;
       }
 
       shot.close = ease(time, SHOT.near) * (1 - ease(time, SHOT.far));
-      const [top, bottom] = [plan.tracks[REFRESH]!.from, plan.tracks[AIRPLANE]!.from];
-      const down = ease(time, SHOT.down);
-      shot.at = [top[0] - plan.unit * 1.2 * down, top[1] + (bottom[1] - top[1]) * down];
+      shot.frog = ease(arrived, FROG.near) * (1 - ease(arrived, FROG.far));
+      const [top, bottom] = [plan.tracks[REFRESH]!.from[1], plan.tracks[AIRPLANE]!.from[1]];
+      shot.at = top + (bottom - top) * ease(time, SHOT.down);
     },
   };
 }

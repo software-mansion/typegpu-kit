@@ -2,23 +2,18 @@
 
 import { instances, meshPool } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
+import { srgbToLinear } from '@typegpu/color';
 import { d, std, type TgpuRoot } from 'typegpu';
 import type { Controls } from './controls.ts';
 import { createShapes } from './figure.ts';
 import { createFlight, FLIGHT_PARTS } from './flight.ts';
 import type { Gauges } from './gauges.ts';
-import { AIRPLANE, DROP, ROWS, terraceOf, TOP, type Plan, type V2 } from './layout.ts';
+import { AIRPLANE, DROP, GLAZES, ROWS, terraceOf, TOP, type Plan, type V2 } from './layout.ts';
 
 const TAU = Math.PI * 2;
 const PORCELAIN = [0.8, 0.77, 0.7] as const;
 /** The pucks' glazes while water runs past them, as their tiles'. */
-const GLAZES = [
-  [0.03, 0.26, 0.72],
-  [0.82, 0.07, 0.04],
-  [0.84, 0.08, 0.24],
-  [0.2, 0.1, 0.62],
-  [0.01, 0.36, 0.18],
-] as const;
+const GLAZED = GLAZES.map(([r, g, b]) => srgbToLinear(d.vec3f(r, g, b)));
 /** Seconds the ring of a tap spreads. */
 const TAP = 0.5;
 
@@ -59,8 +54,8 @@ export function createProps(root: TgpuRoot) {
     things.add(puck, { color: [...PORCELAIN], roughness: 0.14 }),
   );
   const board = pool.add(meshes.roundedBox({ radius: 0.12, segments: 3 }));
-  const paddles = Array.from({ length: ROWS }, () =>
-    things.add(board, { color: [...PORCELAIN], roughness: 0.2, scale: [0, 0, 0] }),
+  const paddles = GLAZED.map(({ x, y, z }) =>
+    things.add(board, { color: [x, y, z], roughness: 0.2, scale: [0, 0, 0] }),
   );
   const glazed = pucks.map(() => 0);
   const ring = things.add(pool.add(hoop), { color: [1, 1, 1], roughness: 0.6, scale: [0, 0, 0] });
@@ -84,7 +79,7 @@ export function createProps(root: TgpuRoot) {
         const runs = controls.fed(k) && gauges.at(k) > 0.015 ? 1 : 0;
         const own = glazed[k]! + (runs - glazed[k]!) * Math.min(1, dt * 7);
         glazed[k] = own;
-        const [r, g, b] = PORCELAIN.map((from, i) => from + (GLAZES[k]![i]! - from) * own);
+        const [r, g, b] = PORCELAIN.map((from, i) => from + (GLAZED[k]![i]! - from) * own);
         things.write(id, {
           position: [x - plan.width / 2, terraceOf(k) - 0.21, y - plan.height / 2],
           scale: [size, 0.37 - (tap.row === k ? 0.1 * press : 0), size],
@@ -101,7 +96,6 @@ export function createProps(root: TgpuRoot) {
             paddle.at[1] - plan.height / 2,
           ],
           scale: [paddle.half * 2, 0.4, 0.1],
-          color: GLAZES[k]!.map((channel) => channel) as [number, number, number],
         });
       });
 

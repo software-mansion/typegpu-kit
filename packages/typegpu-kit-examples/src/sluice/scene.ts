@@ -22,10 +22,11 @@ import { createAudio } from './audio.ts';
 import { createControls } from './controls.ts';
 import { createDirector } from './director.ts';
 import { createGarden } from './garden.ts';
-import { createGauges, POND } from './gauges.ts';
+import { createGauges } from './gauges.ts';
 import { createGrain } from './grain.ts';
 import { createGrowth } from './growth.ts';
 import {
+  AIRPLANE,
   APPEARANCE,
   BASE,
   DROP,
@@ -47,7 +48,9 @@ const LENS = { fov: 0.36, pitch: 1.0 };
 /** Room left around the slab, as a share of the picture. */
 const MARGIN = 0.955;
 /** How far the camera comes in on the row it looks at, and turns to it. */
-const CLOSE = { in: 0.17, down: 0.55 };
+const CLOSE = { in: 0.13, down: 0.4 };
+/** The same for the frog and its plane. */
+const FROG = { in: 0.4, down: 0.85 };
 /** Change of shape that lays the page out again, and the seconds it has to last. */
 const RESHAPE = 0.06;
 const SETTLED = 0.25;
@@ -102,7 +105,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const garden = createGarden(root, stone, water, growth);
   const { orchard } = garden;
   const relief = createRelief(root, { stone, growth, grain, seconds, orchard, fill });
-  const plants = drawPlants(stone, garden, seconds, fill);
+  const plants = drawPlants(stone, garden, growth, seconds, fill);
   const props = createProps(root);
   const gauges = createGauges(root, stone, water);
   const audio = createAudio();
@@ -191,15 +194,22 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   };
   /** Points the camera at the whole slab, or nearer to where the director looks. */
   const look = () => {
-    const { close, at } = director.shot;
-    const near = [BASE + DROP * 2, at[1] - page.height / 2] as const;
+    const { close, frog, at } = director.shot;
     const [x, y, z] = whole.target;
-    view.goal.target = [
+    const goal: Vec3 = [
       x,
-      y + (near[0] - y) * close * CLOSE.down,
-      z + (near[1] - z) * close * CLOSE.down,
+      y + (BASE + DROP * 2 - y) * close * CLOSE.down,
+      z + (at - page.height / 2 - z) * close * CLOSE.down,
     ];
-    view.goal.distance = whole.distance * (1 - close * CLOSE.in);
+    const [left, top] = page.stand;
+    const stand = [left - page.width / 2, BASE, top - page.height / 2] as const;
+    const share = frog * FROG.down;
+    view.goal.target = [
+      goal[0] + (stand[0] - goal[0]) * share,
+      goal[1] + (stand[1] - goal[1]) * share,
+      goal[2] + (stand[2] - goal[2]) * share,
+    ];
+    view.goal.distance = whole.distance * (1 - close * CLOSE.in) * (1 - frog * FROG.in);
     view.goal.yaw = values.sway ? Math.sin(sim.time * 0.31) * 0.045 : 0;
   };
   fit(0);
@@ -257,7 +267,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       fit(frame.dt);
       const steps = sim.update(frame.dt);
       const dt = steps * TICK;
-      director.update(dt, page, gauges.at(POND));
+      director.update(dt, page, gauges.at(AIRPLANE));
       controls.update(dt);
       seconds.write(sim.time);
       orchard.write(controls.orchard);
@@ -271,7 +281,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         puck.z = page.tracks[k]!.radius;
         puck.w = k === APPEARANCE ? 0.42 * page.unit : 0;
         const paddle = page.paddles[k];
-        if (paddle) paddles[k] = d.vec4f(...paddle.at, paddle.half, controls.shut(k));
+        if (!paddle) continue;
+        const board = paddles[k]!;
+        [board.x, board.y] = paddle.at;
+        board.z = paddle.half;
+        board.w = controls.shut(k);
       }
       water.controls.write({
         pucks,
@@ -281,9 +295,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         level: controls.level + (values.spring - 1) * 0.06,
         flood: controls.flooding ? 1 : 0,
       });
-      growth.pace.write(
-        d.vec2f(values.growth, controls.drying ? 9 : controls.flooding ? 6 : values.drought),
-      );
+      growth.pace.write(d.vec2f(values.growth, values.drought * controls.withers));
 
       if (bare) {
         grain.record(frame.encoder);

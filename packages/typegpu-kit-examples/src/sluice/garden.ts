@@ -77,7 +77,7 @@ export function createGarden(root: TgpuRoot, stone: Stone, water: Water, growth:
       stone.wordsAway(p),
       std.min(stone.wordsAway(p - rises), stone.wordsAway(p - rises * 2)),
     );
-    return away > 0.05 + tall * 0.3;
+    return away > 0.07 + tall * 0.3;
   };
 
   const sow = tgpu.computeFn({

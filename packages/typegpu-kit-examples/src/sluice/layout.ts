@@ -26,6 +26,14 @@ export const LABELS = [
   'Appearance',
   'Airplane mode',
 ] as const;
+/** The glaze of each row's tile and puck, in sRGB. */
+export const GLAZES = [
+  [0.12, 0.54, 0.87],
+  [0.93, 0.27, 0.21],
+  [0.93, 0.29, 0.52],
+  [0.42, 0.32, 0.8],
+  [0.05, 0.62, 0.46],
+] as const;
 export const [REFRESH, NOTIFICATIONS, VOLUME, APPEARANCE, AIRPLANE] = [0, 1, 2, 3, 4] as const;
 const SIDES = ['Meadow', 'Orchard'] as const;
 /** Openings along the volume trough, each a waterfall while the puck is past it. */
@@ -72,7 +80,7 @@ export const Page = d.struct({
   /** Middle and half size of the button in the header. */
   plaque: d.vec4f,
   /** Where the stream comes over each row's lip. */
-  lips: d.arrayOf(d.vec4f, ROWS + 1),
+  lips: d.arrayOf(d.vec4f, ROWS),
   /** What each control takes of its row: left, right, middle and half height. */
   controls: d.arrayOf(d.vec4f, ROWS),
   /** Where the plane is parked. */
@@ -157,7 +165,9 @@ export function plan(aspect: number, font: Font) {
       pipe(0.045 * size, [at, y - 0.3 * size], [at, y - 0.68 * size]);
     }
     pipe(0.13 * size, [x + 0.1 * size, y - 0.1 * size], [x + set.width + thin, y - 0.1 * size]);
-    boxes.push(d.vec4f(x, x + set.width, y - 0.76 * size, y + 0.23 * size));
+    boxes.push(
+      d.vec4f(boxes.length > 0 ? left : x, x + set.width, y - 0.76 * size, y + 0.23 * size),
+    );
     return x + set.width;
   };
 
@@ -256,9 +266,9 @@ export function plan(aspect: number, font: Font) {
         });
         texts.push({
           text: SIDES[side < 0 ? 0 : 1],
-          x: x + side * (segment.half + gap) * 0.54,
+          x: x + side * (segment.half + gap) * (side < 0 ? 0.53 : 0.57),
           y: y + 0.15 * unit,
-          em: mix(0.27, 0.46, wide),
+          em: mix(0.235, 0.43, wide),
           align: 'center',
           raised: true,
         });
@@ -269,8 +279,8 @@ export function plan(aspect: number, font: Font) {
       dig(0.19 * stream, CHUTE, [mix(near, x, 0.38), y], [mix(near, x, 0.45), low], [next, low]);
       dig(sill, LIP, [next, low], [next, top + row]);
       dig(0.19 * stream, CHUTE, [far - 0.1, y], [next + 0.25 * unit, y + 0.05], [next, low]);
-      const swing = 0.34 * unit;
-      tracks.push({ from: [x - swing, y], to: [x + swing, y], radius: 0.26 * unit });
+      const swing = 0.24 * unit;
+      tracks.push({ from: [x - swing, y], to: [x + swing, y], radius: 0.24 * unit });
       controls.push(d.vec4f(near, far, y, radius));
     } else {
       paddles[k] = { at: [x, top], half: (k === 0 ? gate : sill) + 0.1 };
@@ -323,8 +333,7 @@ export function plan(aspect: number, font: Font) {
     mix(width * 0.3, words + 8.6 * em, wide),
     topOf(AIRPLANE) + mix(row * 0.82, middle, wide),
   ];
-  /** Where the pond is measured, and where the frog waits for it, by its plane. */
-  const pad: V2 = [pond.x + 0.72 * unit, pond.y - 0.02];
+  /** Where the frog waits for the water, by its plane. */
   const wait: V2 = [
     mix(stand[0] - 0.95, pond.x - 1.75 * unit, wide),
     height - mix(0.55, 0.24, wide),
@@ -344,7 +353,7 @@ export function plan(aspect: number, font: Font) {
     troughs: troughs.length,
     words: boxes,
     plaque: d.vec4f(plaque.x, plaque.y, ...plaque.half),
-    lips: [...drops.map((x, k) => d.vec4f(x, topOf(k), 0, 0)), d.vec4f(...pad, 0, 0)],
+    lips: drops.map((x, k) => d.vec4f(x, topOf(k), 0, 0)),
     controls,
     stand: d.vec2f(...stand),
   };

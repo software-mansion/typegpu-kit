@@ -7,7 +7,7 @@ import * as sdf from '@typegpu/sdf';
 import { d, std, tgpu, type TgpuRoot, type TgpuUniform } from 'typegpu';
 import type { Grain } from './grain.ts';
 import { FILM, type Growth } from './growth.ts';
-import { APPEARANCE, MOST, ROWS, type Plan } from './layout.ts';
+import { APPEARANCE, GLAZES, MOST, ROWS, type Plan } from './layout.ts';
 import { CORNER, outlineOf, type Stone } from './stone.ts';
 import { sunlit } from './sunlight.ts';
 
@@ -23,13 +23,10 @@ const CLAY = srgb(0.62, 0.52, 0.42);
 const GLAZE = srgb(0.99, 0.97, 0.91);
 const BRICK = srgb(0.7, 0.18, 0.1);
 /** Tile glazes from the first row to the last. */
-const GLAZES = tgpu.const(d.arrayOf(d.vec3f, ROWS), [
-  srgb(0.1, 0.55, 0.86),
-  srgb(0.93, 0.25, 0.2),
-  srgb(0.93, 0.28, 0.5),
-  srgb(0.36, 0.3, 0.78),
-  srgb(0.02, 0.6, 0.45),
-]);
+const GLAZED = tgpu.const(
+  d.arrayOf(d.vec3f, ROWS),
+  GLAZES.map(([r, g, b]) => srgb(r, g, b)),
+);
 
 /** Light a unit of water swallows, and the light it gives back once deep. */
 const ABSORBS = d.vec3f(7.5, 1.7, 1.1);
@@ -166,7 +163,7 @@ export function createRelief(root: TgpuRoot, options: ReliefOptions) {
     const grit = grain.at(q * 1.7, level + 1.5);
     const damp = std.max(drift.w, under);
     const cut = marks.z;
-    const tile = marks.x * (1 - under);
+    const tile = marks.x;
 
     const plaque = page.$.plaque;
     const button = sdf.sdRoundedBox2d(q - plaque.xy, plaque.zw, plaque.w);
@@ -200,7 +197,7 @@ export function createRelief(root: TgpuRoot, options: ReliefOptions) {
     // Icon tiles: dusty clay that turns to glaze as the water comes
     const row = d.u32(stone.rowAt(q.y));
     const awake = std.smoothstep(0.25, 0.75, drift.w);
-    const glaze = GLAZES.$[row]!;
+    const glaze = GLAZED.$[row]!;
     const dull = std.mix(CLAY, glaze, 0.72);
     const enamel = std.mix(std.mix(dull, glaze, awake), GLAZE, marks.y);
     color = std.mix(color, enamel, tile);
@@ -222,7 +219,7 @@ export function createRelief(root: TgpuRoot, options: ReliefOptions) {
     const letters = marks.y * (1 - marks.x) * std.step(within, 0.04);
     color = std.mix(color, GLAZE * std.mix(d.f32(0.42), d.f32(1.12), chosen), letters);
     const inlay = std.smoothstep(0.02, -0.2, within) * chosen * cut * (1 - letters);
-    color = std.mix(color, GLAZES.$[APPEARANCE]!, 0.7 * inlay);
+    color = std.mix(color, GLAZED.$[APPEARANCE]!, 0.7 * inlay);
 
     const normal = std.normalize(d.vec3f(-slope.x, 1, -slope.y));
     const material = materials.glossy(color, rough);

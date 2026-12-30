@@ -6,8 +6,8 @@ import { APPEARANCE, REFRESH, ROWS, VOLUME, type Plan, type V2 } from './layout.
 /** Each control from 0, off or at its start, to 1. */
 type Values = [number, number, number, number, number];
 
-/** What the page opens with: everything is on, but the first gate is shut. */
-export const OPENING: Readonly<Values> = [0, 1, 0.86, 1, 1];
+/** What the page opens with: every gate is shut, and the volume is up. */
+export const OPENING: Readonly<Values> = [0, 0, 0.86, 1, 0];
 /** How fast pucks slide, per second. */
 const SLIDE = 11;
 /** Slider value under which every notch is behind the puck. */
@@ -15,7 +15,9 @@ const SHUT = 0.08;
 /** Thirst of the stone in rows the water reaches, in rows it doesn't, and after a flood. */
 const THIRST = { fed: 0.35, cut: 9, after: 26 };
 /** Seconds the dam stays open, and the page takes to dry behind the flood. */
-const FLOOD = { open: 0.95, over: 1.7, dry: 4 };
+const FLOOD = { open: 1.6, over: 2.4, dry: 4.8 };
+/** How many times faster than usual the garden withers in a flood, and behind it. */
+const WITHERS = { under: 2.5, behind: 9 };
 /**
  * Level of the reservoir over the stone, in page units: behind a shut gate, which builds up a head,
  * while it runs, and in a flood. `settles` is how fast it comes down once the gate opens.
@@ -41,9 +43,10 @@ export function createControls() {
     get flooding() {
       return flooded < FLOOD.open;
     },
-    /** Whether the page is drying after a flood. */
-    get drying() {
-      return flooded >= FLOOD.open && flooded < FLOOD.dry;
+    /** How many times faster than usual the garden withers. */
+    get withers() {
+      if (flooded < FLOOD.open) return WITHERS.under;
+      return flooded < FLOOD.dry ? WITHERS.behind : 1;
     },
     set(k: number, value: number) {
       goals[k] = Math.min(1, Math.max(0, value));

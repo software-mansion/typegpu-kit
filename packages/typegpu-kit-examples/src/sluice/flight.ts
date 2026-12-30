@@ -65,8 +65,8 @@ export const FLIGHT_PARTS = PLANE.length + FROG.length;
 /** Depth over the lip that calls the frog. */
 const FLOWS = 0.03;
 /** Seconds of its hop, and of the engine warming up. */
-const HOP = 0.65;
-const WARMING = 0.5;
+const HOP = 0.45;
+const WARMING = 0.3;
 /** Seconds of a round over the page, and how high it goes. */
 const ROUND = 7.5;
 const HEIGHT = 1.35;
@@ -96,13 +96,13 @@ export function createFlight(things: instances.Instances, shapes: Shapes) {
       else if (landed) seated = Math.max(0, seated - dt / HOP);
       warm = called && seated === 1 ? Math.min(WARMING, warm + dt) : Math.max(0, warm - dt * 2);
       const flying = warm === WARMING;
-      aloft += ((flying ? 1 : 0) - aloft) * clock.ease(dt, flying ? 0.9 : 1.6);
+      aloft += ((flying ? 1 : 0) - aloft) * clock.ease(dt, 1.6);
       if (landed && !flying) round = 0;
       else round += (dt / ROUND) * Math.min(1, aloft * 2.5);
       if (warm > 0 || !landed) spin += dt * (5 + 45 * Math.max(aloft, warm / WARMING));
 
       // From its stand onto a round over the right of the page, clear of the words
-      const size = 1.02 * Math.max(0.72, plan.unit);
+      const size = 1.22 * Math.max(0.72, plan.unit);
       const lift = aloft * aloft * (3 - 2 * aloft);
       const angle = round * Math.PI * 2 + 0.9;
       const [wide, deep] = [plan.width * 0.3, plan.height * 0.34];
@@ -119,7 +119,7 @@ export function createFlight(things: instances.Instances, shapes: Shapes) {
 
       const arc = Math.sin(seated * Math.PI);
       const wait = [plan.wait[0] - plan.width / 2, plan.wait[1] - plan.height / 2] as const;
-      const seat = [x - Math.sin(-heading) * 0.1 * size, z + Math.cos(heading) * 0.1 * size];
+      const seat = [x + Math.sin(heading) * 0.1 * size, z + Math.cos(heading) * 0.1 * size];
       const sits = y - 0.06 * size;
       const lands = Math.max(0, 1 - Math.abs(seated - 0.94) * 12) * (seated < 1 ? 1 : 0);
       frog.pose({
@@ -128,7 +128,7 @@ export function createFlight(things: instances.Instances, shapes: Shapes) {
           ground - 0.03 + (sits - ground + 0.03) * seated + arc * 0.8,
           wait[1] + (seat[1]! - wait[1]) * seated,
         ],
-        size: (0.58 - 0.08 * seated) * Math.max(0.8, plan.unit),
+        size: (0.78 - 0.14 * seated) * Math.max(0.8, plan.unit),
         pitch: pitch * seated + arc * 0.3,
         heading: towards(WAITING, heading, seated),
         roll: roll * seated,

@@ -26,7 +26,6 @@ const DRINK = 0.3;
 /** Depth a dry bed takes in a second, and the share it takes of what stands on it. */
 const SOAK = 0.0075;
 const SEEP = 0.05;
-export const PUCKS = 5;
 /** How far a puck rises over the bed, in the way of the water. */
 const DAM = 0.34;
 
@@ -34,7 +33,7 @@ const Controls = d.struct({
   /** The paddles in the toggles' lips: middle, half width, and how far each is shut. */
   paddles: d.arrayOf(d.vec4f, ROWS),
   /** Where each puck stands, its radius, and the half height of the board it slides across. */
-  pucks: d.arrayOf(d.vec4f, PUCKS),
+  pucks: d.arrayOf(d.vec4f, ROWS),
   /** How thirsty each row is, from 1 while it is fed. */
   thirst: d.arrayOf(d.vec4f, ROWS + 1),
   /** Where the pointer pours, its radius, and the depth it adds a second. */
@@ -101,7 +100,7 @@ export function createWater(root: TgpuRoot, stone: Stone) {
     const i = indexOf(at);
     let height = rock.$[i].x;
     let dam = d.f32();
-    for (let k = 0; k < PUCKS; k++) {
+    for (let k = 0; k < ROWS; k++) {
       const puck = controls.$.pucks[k]!;
       const away = std.distance(p, puck.xy) - puck.z;
       const board = std.abs(p - puck.xy) - d.vec2f(0.05, puck.w);
