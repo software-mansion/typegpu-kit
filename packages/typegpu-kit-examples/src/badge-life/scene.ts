@@ -58,7 +58,7 @@ export async function createScene(
     ),
   );
   const screen = targets.create(root, finer, {
-    home: PICTURE,
+    home: { format: 'rgba8unorm-srgb', sampled: true },
     field: PICTURE,
     lit: PICTURE,
     shade: { ...PICTURE, scale: 0.25 },

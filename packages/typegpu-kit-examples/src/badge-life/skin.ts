@@ -82,7 +82,7 @@ export function createSkin(
   },
 ) {
   const { life, sharp, home, field, shade } = options;
-  const { dots, kinds, will } = life;
+  const { dots, fates, will } = life;
   const { badges } = options;
   const colors = root.createReadonly(
     d.arrayOf(d.vec4f, KINDS.length),
@@ -93,8 +93,8 @@ export function createSkin(
   const lookOf = (i: number) => {
     'use gpu';
     const dot = dots.$[i];
-    const kind = colors.$[kinds.$[i]];
-    let color = std.mix(RED, kind.xyz, std.smoothstep(0.55, 0.95, dot.tint));
+    const kind = colors.$[fates.$[i].kind];
+    let color = std.mix(RED, kind.xyz, std.smoothstep(0.25, 0.75, dot.tint));
     if (dot.state === 3) color = std.mix(STALE, color, dot.size * 0.5);
     return d.vec4f(color, BEAD * std.mix(1.08, kind.w, dot.tint) * dot.size);
   };

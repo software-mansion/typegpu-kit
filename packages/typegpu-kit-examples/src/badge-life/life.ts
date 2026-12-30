@@ -1,7 +1,7 @@
 import { grid, type Frame } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import { APPS, BEAD, DOTS, FOLDER, type BoardGpu } from './board.ts';
+import { APPS, BEAD, DOTS, FOLDER, POST, type BoardGpu } from './board.ts';
 import { KINDS, type Matrix } from './species.ts';
 
 const WORKGROUP = 64;
@@ -30,14 +30,23 @@ const FASTEST = 2.6;
 /** How far from an icon dots feel its edge, and how hard it pushes. */
 const SHY = BEAD * 2.4;
 const WALL = 26;
-/** The last dot's size, and how a tint starts for a dot born awake but still red. */
+/** The last dot's size, which its children share out, and how much harder they keep apart. */
 const GIANT = 6.5;
-const BORN = 0.52;
+const FIRST = 2.2;
+/** How far a dot is from its badge when it goes in. */
+const DOOR = 0.026;
 /** How far a finger is felt. */
 const FINGER = 0.17;
 /** Where the eyes look for a body, and the fewest dots one has. */
 const BODY = 0.052;
-const FEWEST = 26;
+const FEWEST = 40;
+/** The fewest neighbours that draw the eyes to a new body. */
+const WORTHY = 110;
+/** An eye's radius on the smallest and the largest body, and on the last dot. */
+const SMALL = 0.0098;
+const LARGE = 0.019;
+const LONE = 0.0092;
+const COLONY = 0.036;
 /** Fixed point for summing offsets as integers. */
 const FIXED = 2e5;
 
@@ -55,14 +64,17 @@ const Dot = d.struct({
   tint: d.f32,
 });
 
+/** What a slot keeps for good: its species, and the app whose badge it starts in. */
+const Fate = d.struct({ kind: d.u32, app: d.u32 });
+
 /** What a neighbour sees of a dot. */
 const Seen = d.struct({ position: d.vec2f, kind: d.u32, size: d.f32 });
 
 export const Eyes = d.struct({
   position: d.vec2f,
   velocity: d.vec2f,
-  /** Dots in the body, smoothed, and how open the eyes are from 0 to 1. */
-  mass: d.f32,
+  radius: d.f32,
+  /** From 0 to 1. */
   open: d.f32,
 });
 
@@ -82,7 +94,7 @@ export const Will = d.struct({
   pull: d.f32,
   /** The app that calls its dots home, or `APPS.length` for none. */
   calling: d.u32,
-  /** The chance each step that a held dot leaves its badge, by app. */
+  /** The chance this frame that a held dot leaves its badge, by app. */
   leaving: d.arrayOf(d.vec4f, 4),
   /** The wave that reads: its middle, radius, and 1 while it runs. */
   wave: d.vec2f,
@@ -95,8 +107,13 @@ export const Will = d.struct({
   alone: d.f32,
   /** 1 while the last dot's children stay one red colony. */
   colony: d.f32,
+  /** 1 while every dot flies back to the badge it started in, and 2 to put the late ones there. */
+  homing: d.f32,
+  /** 1 as the colony bursts. */
+  scatter: d.f32,
   energy: d.f32,
-  /** Multiplies the random seed. */
+  /** Seconds this frame simulates, and its random seed. */
+  elapsed: d.f32,
   tick: d.f32,
 });
 
@@ -117,15 +134,16 @@ function kindsOf() {
 
 /** The dots: Particle Life in a neighbour grid, with badges that hold them and icons in the way. */
 export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, solid }: BoardGpu) {
-  const first: d.InferInput<typeof Dot>[] = [];
-  APPS.forEach(({ unread }, home) => {
-    for (let i = 0; i < unread; i++) {
-      const dot = { position: [0, 0], velocity: [0, 0], state: HELD, home, size: 0, tint: 0 };
-      first.push(dot as unknown as d.InferInput<typeof Dot>);
-    }
-  });
-  const dots = root.createMutable(d.arrayOf(Dot, DOTS), first);
-  const kinds = root.createReadonly(d.arrayOf(d.u32, DOTS), kindsOf());
+  const homes = APPS.flatMap(({ unread }, app) => Array.from({ length: unread }, () => app));
+  const rest = { position: d.vec2f(), velocity: d.vec2f(), size: 0, tint: 0 };
+  const dots = root.createMutable(
+    d.arrayOf(Dot, DOTS),
+    homes.map((home) => ({ ...rest, state: HELD, home })),
+  );
+  const fates = root.createReadonly(
+    d.arrayOf(Fate, DOTS),
+    kindsOf().map((kind, i) => ({ kind, app: homes[i] })),
+  );
   const tastes = root.createUniform(d.arrayOf(d.vec4f, 7));
   const will = root.createUniform(Will);
   const eyes = root.createMutable(Eyes);
@@ -149,7 +167,7 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
       itemOf: (i: number) => {
         'use gpu';
         const dot = shown.$[i];
-        return Seen({ position: dot.position, kind: kinds.$[i], size: dot.size });
+        return Seen({ position: dot.position, kind: fates.$[i].kind, size: dot.size });
       },
     },
   );
@@ -177,6 +195,7 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
     // The wave reads what it reaches, but always leaves one
     const crest = std.length(dot.position - will.$.wave) - will.$.radius;
     const reads = will.$.reading > 0 && i > 0;
+    if (dot.state === HELD && i === 0 && will.$.alone > 0) dot.state = LOOSE;
     if (dot.state === HELD) {
       dot.position = badgeAt(dot.home);
       dot.size = 0;
@@ -184,13 +203,12 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
       if (reads && std.length(dot.position - will.$.wave) < will.$.radius) {
         dot.state = GONE;
       } else if (randf.sample() < will.$.leaving[dot.home >>> 2][dot.home & 3]) {
-        // Out through the badge's rim, away from its icon
+        // Out through the badge's rim, and a little towards the middle of the screen
         const way = randf.inUnitCircle();
-        const out = std.normalize(dot.position - iconAt(dot.home));
         dot.state = LOOSE;
         dot.size = 0.45;
         dot.position += way * d.vec2f(0.032, 0.014);
-        dot.velocity = (way * 1.5 + out * 0.25) * (0.35 + 1.35 * randf.sample());
+        dot.velocity = (way * 1.5 + d.vec2f(-0.14, 0.24)) * (0.35 + 1.35 * randf.sample());
       }
       dots.$[i] = Dot(dot);
       return;
@@ -209,7 +227,8 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
     }
 
     // Particle Life: everyone too near pushes, and further out tastes decide
-    const kind = kinds.$[i];
+    const kind = fates.$[i].kind;
+    const lone = will.$.alone + will.$.colony;
     const position = d.vec3f(dot.position, 0);
     let push = d.vec2f();
     let pull = d.vec2f();
@@ -222,16 +241,22 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
       if (distance >= 1 || distance < 1e-5) continue;
       const toward = offset / (distance * REACH);
       close += 1;
-      if (distance < NEAR) {
-        push -= toward * (1 - distance / NEAR) * PUSH * other.size;
+      // Only the last dot's first children are larger than 1
+      const room = NEAR * std.max(1, (dot.size + other.size) * 0.36);
+      if (distance < room) {
+        const firm = PUSH * std.mix(1, FIRST, will.$.colony);
+        push -= toward * (1 - distance / room) * firm * std.min(other.size, 1);
       } else {
-        const swell = 1 - std.abs(2 * distance - 1 - NEAR) / (1 - NEAR);
+        const swell = 1 - std.abs(2 * distance - 1 - room) / (1 - room);
         pull +=
-          toward * std.mix(tasteOf(kind, other.kind), 0.12, will.$.colony) * swell * other.size;
+          toward *
+          std.mix(tasteOf(kind, other.kind), 0.12, will.$.colony) *
+          swell *
+          std.min(other.size, 1);
       }
     }
     // A dot just thrown flies over everything before it feels anything
-    const awake = std.smoothstep(0.15, 0.5, dot.tint + will.$.alone);
+    const awake = std.smoothstep(0.2, 0.6, dot.tint + lone);
     const crowd = d.f32(close);
     const share = (FULL / std.max(FULL, crowd)) * std.smoothstep(CRUSHED, PACKED, crowd);
     push += pull * PULL * share * will.$.energy * awake;
@@ -241,16 +266,20 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
     const far = std.max(std.length(finger), 1e-4);
     if (far < FINGER) push += (finger / far) * will.$.pull * std.smoothstep(FINGER, 0.02, far);
 
-    // A called dot goes home, and its badge swallows it
-    const badge = badgeAt(will.$.calling % APPS.length);
-    const way = badge - dot.position;
-    const called = will.$.calling < APPS.length && appAt(dot.position) === will.$.calling;
+    // A called dot spirals home, and its badge swallows it
+    const homing = will.$.homing > 0;
+    const caller = std.select(will.$.calling, fates.$[i].app, homing);
+    const called = homing || (caller < APPS.length && appAt(dot.position) === caller);
     if (called) {
+      const way = badgeAt(caller % APPS.length) - dot.position;
       const left = std.max(std.length(way), 1e-4);
-      push += (way / left) * (5 + 0.3 / (left + 0.03));
-      if (left < 0.02) {
+      const ahead = way / left;
+      const swirl = d.vec2f(-ahead.y, ahead.x) * std.min(left * 2.4, 0.8);
+      const eager = 0.95 + 0.6 * std.fract(d.f32(i) * 0.618);
+      push += ((ahead + swirl) * (eager + left) - dot.velocity) * 11;
+      if (left < DOOR || will.$.homing > 1) {
         dot.state = HELD;
-        dot.home = will.$.calling;
+        dot.home = caller;
       }
     }
 
@@ -260,16 +289,15 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
       push += away * std.smoothstep(0.13, 0, crest) * 16;
     }
 
-    // The last one waits in the open below the middle icon
-    if (i === 0) {
-      const open = iconAt(7) + d.vec2f(board.$.cell.x * 0.5, 0);
-      push += (open - dot.position) * 90 * will.$.alone;
-    }
+    // The last one waits in the open beside the middle icon, and its children stay round there
+    const open = iconAt(POST) + d.vec2f(board.$.cell.x * 0.47, 0);
+    if (i === 0) push += (open - dot.position) * 90 * will.$.alone;
+    push += (open - dot.position) * 34 * will.$.colony;
 
     // Icons and the button are solid, and the folder holds on a little
     const e = BEAD * 0.25;
     const edge = solid(dot.position);
-    if (edge < SHY && !called && will.$.alone === 0) {
+    if (edge < SHY && !called && lone === 0) {
       const slope = d.vec2f(
         solid(dot.position + d.vec2f(e, 0)) - solid(dot.position - d.vec2f(e, 0)),
         solid(dot.position + d.vec2f(0, e)) - solid(dot.position - d.vec2f(0, e)),
@@ -285,18 +313,28 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
     const room = board.$.half - BEAD * 3;
     push += (std.clamp(dot.position, room * -1, room) - dot.position) * 900;
 
+    if (will.$.scatter > 0) {
+      dot.velocity = randf.inUnitCircle() * 2.2;
+      dot.tint = 0;
+    }
+
     let velocity = (dot.velocity + push * STEP) * 0.5 ** (STEP / std.mix(THROWN, HALVING, awake));
     const speed = std.length(velocity);
     if (speed > FASTEST) velocity *= FASTEST / speed;
     dot.velocity = d.vec2f(velocity);
     dot.position = std.clamp(dot.position + velocity * STEP, board.$.half * -1, board.$.half);
-    // Sizes settle at 1, but the last dot grows into a giant with a face
-    const full = std.mix(1, GIANT, will.$.alone);
-    dot.size += std.clamp(full - dot.size, STEP * -9, STEP * std.mix(3.2, 5, will.$.alone));
-    if (will.$.alone + will.$.colony > 0) dot.tint = BORN;
-    else dot.tint = std.min(1, dot.tint + STEP * (0.5 + 0.7 * randf.sample()));
+    // Sizes settle at 1, but the last dot grows into a giant, whose area its children share
+    let full = d.f32(1);
+    if (lone > 0) full = std.max(1, GIANT / std.sqrt(d.f32(will.$.living)));
+    dot.size += std.clamp(full - dot.size, STEP * -12, STEP * std.mix(3.2, 8, will.$.alone));
+    if (lone > 0) dot.tint = 0;
+    else if (homing) dot.tint = std.max(0, dot.tint - STEP * 2.4);
+    else dot.tint = std.min(1, dot.tint + STEP * (0.9 + 1.1 * randf.sample()));
     dots.$[i] = Dot(dot);
-    std.atomicMax(tally.$.crowd, (d.u32(std.min(crowd, 400) * awake) << 13) | i);
+    // The eyes would rather have a body near the middle
+    const wide = dot.position / board.$.half;
+    const middling = 1 - 0.6 * std.min(1, std.dot(wide, wide));
+    std.atomicMax(tally.$.crowd, (d.u32(std.min(crowd, 400) * awake * middling) << 13) | i);
   });
 
   /** Splits every living dot in two. */
@@ -307,10 +345,9 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
     randf.seed2(d.vec2f(d.f32(i) * 0.618, will.$.tick));
     const child = Dot(dots.$[i - will.$.parents]);
     const way = randf.onUnitCircle();
-    child.position += way * BEAD * 0.6;
+    child.position += way * BEAD * 0.6 * child.size;
     child.velocity += way * 0.12;
-    child.size = std.min(child.size, 1) * 0.7;
-    child.tint = BORN;
+    child.size *= 0.7;
     dots.$[i] = Dot(child);
   });
 
@@ -325,7 +362,7 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
     if (dot.state === LOOSE) app = appAt(dot.position);
     std.atomicAdd(tally.$.apps[app], 1);
     const offset = dot.position - eyes.$.position;
-    if (dot.state === LOOSE && dot.tint > 0.6 && std.length(offset) < BODY) {
+    if (dot.state === LOOSE && dot.tint + will.$.colony > 0.6 && std.length(offset) < BODY) {
       std.atomicAdd(tally.$.mass, 1);
       std.atomicAdd(tally.$.x, d.i32(offset.x * FIXED));
       std.atomicAdd(tally.$.y, d.i32(offset.y * FIXED));
@@ -338,24 +375,32 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
     const eye = Eyes(eyes.$);
     const mass = d.f32(std.atomicLoad(tally.$.mass));
     const sum = d.vec2f(d.f32(std.atomicLoad(tally.$.x)), d.f32(std.atomicLoad(tally.$.y)));
-    eye.mass = std.mix(eye.mass, mass, 0.06);
+    // Shares and speeds below are for a 60th of a second
+    const time = will.$.elapsed * 60;
+    const grown = std.saturate((mass - 60) / 280);
+    let radius = std.mix(std.mix(SMALL, LARGE, grown), LONE, will.$.alone);
+    if (will.$.colony > 0) {
+      radius = std.mix(LONE, COLONY, std.sqrt(d.f32(will.$.living) / DOTS));
+    }
+    eye.radius = std.mix(radius, eye.radius, 0.94 ** time);
     const best = std.atomicLoad(tally.$.crowd);
     const most = d.f32(best >>> 13);
-    const settled = mass > FEWEST && will.$.reading + will.$.colony === 0;
-    if (will.$.alone > 0) {
+    const settled = mass > FEWEST && will.$.reading + will.$.homing === 0;
+    if (will.$.alone > 0 || (will.$.colony > 0 && !settled)) {
       // The last dot has a face of its own
       const last = Dot(dots.$[0]);
       eye.position = d.vec2f(last.position);
-      if (last.size > GIANT * 0.7) eye.open = std.min(1, eye.open + 0.06);
-      else eye.open = 0;
+      const awake = will.$.colony > 0 || last.size > GIANT * 0.7;
+      eye.open = std.select(0, std.min(1, eye.open + 0.06 * time), awake);
+      eye.velocity = d.vec2f();
     } else if (settled && mass > most * 0.5) {
-      const move = (sum / FIXED / mass) * 0.12;
-      eye.velocity = std.mix(eye.velocity, move, 0.2);
-      eye.position += eye.velocity;
-      eye.open = std.min(1, eye.open + 0.03);
+      const move = (sum / FIXED / mass) * 0.3;
+      eye.velocity = std.mix(move, eye.velocity, 0.55 ** time);
+      eye.position += eye.velocity * time;
+      eye.open = std.min(1, eye.open + 0.04 * time);
     } else {
-      eye.open = std.max(0, eye.open - 0.08);
-      if (eye.open === 0 && most > FEWEST) {
+      eye.open = std.max(0, eye.open - 0.08 * time);
+      if (eye.open === 0 && most > WORTHY) {
         eye.position = d.vec2f(dots.$[best & 8191].position);
         eye.velocity = d.vec2f();
       }
@@ -376,7 +421,7 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
 
   return {
     dots: shown,
-    kinds,
+    fates,
     eyes: eyes.buffer.as('readonly'),
     tally: tally.buffer,
     will,
@@ -390,11 +435,6 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
           ),
         ),
       );
-    },
-
-    /** Puts every dot back in the badge it started in. */
-    reset() {
-      dots.write(first);
     },
 
     /** Runs `steps` steps, dividing first when `births` says so, then counts. */

@@ -6,10 +6,6 @@ import type { Life } from './life.ts';
 
 const WHITE = hex(0xfffefa);
 const PUPIL = hex(0x0f1418);
-/** An eye's radius on the smallest and the largest body, and on the last dot. */
-const SMALL = 0.0098;
-const LARGE = 0.0165;
-const LONE = 0.0092;
 /** Half the distance between the eyes, and the quad round them, in eye radii. */
 const APART = 1.02;
 const QUAD = d.vec2f(3, 2);
@@ -38,7 +34,7 @@ export function createEyes(
   sharp: TgpuUniform<typeof Sharp>,
 ) {
   const gaze = root.createUniform(Gaze);
-  const { eyes, will } = life;
+  const { eyes } = life;
 
   const drawing = passes.drawing({
     label: 'eyes',
@@ -48,10 +44,7 @@ export function createEyes(
     at: (vertex) => {
       'use gpu';
       const eye = eyes.$;
-      const grown = std.saturate((eye.mass - 30) / 160);
-      const radius =
-        std.mix(std.mix(SMALL, LARGE, grown), LONE, will.$.alone) *
-        std.smoothstep(0, 0.6, eye.open);
+      const radius = eye.radius * std.smoothstep(0, 0.6, eye.open);
       const local = (d.vec2f(d.f32(vertex & 1), d.f32(vertex >>> 1)) * 2 - 1) * QUAD;
       const position = toClip(eye.position + local * radius);
       return Face({ position, local, middle: eye.position, radius, open: eye.open });

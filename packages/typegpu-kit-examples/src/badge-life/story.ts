@@ -1,31 +1,36 @@
 import { d } from 'typegpu';
-import { APPS, badgeOf, DOTS, hitOf, POST, type BoardPlan } from './board.ts';
-import { STEP, type Life } from './life.ts';
+import { APPS, DOTS, hitOf, POST, type BoardPlan } from './board.ts';
+import type { Life } from './life.ts';
 import type { Sounds } from './audio.ts';
 
 /** Seconds into the first act at which the full badge bursts, and the others follow. */
 const BURST = 0.5;
 const FOLLOW = 0.85;
 /** Seconds the dots live before the matrix changes and before the phone reads itself, untouched. */
-const CHANGE = 14;
-const LIVE = 24;
+const CHANGE = 9;
+const LIVE = 17;
+/** Seconds the colony's dots live before they all go home, and the seconds that takes. */
+const AGAIN = 9;
+const HOME = 1.6;
 /** Seconds without a touch before the story goes on. */
 const PATIENCE = 7;
 /** How fast the wave that reads spreads. */
 const WAVE = 0.62;
 /** Seconds the last dot waits, and between two divisions at first and at last. */
-const WAIT = 2.8;
-const DIVIDE = [0.36, 0.22] as const;
+const WAIT = 1.7;
+const DIVIDE = [0.42, 0.2] as const;
 /** Seconds a called badge pulls, and holds what it swallowed. */
 const CALL = 1.5;
 const HOLD = 0.5;
 /** Share of the held dots that leave a badge each second. */
 const RUSH = 7;
+/** The same for the few in the small badges. */
+const STRAGGLE = 12;
 /** The pull of a finger that drags, and of one that only hovers. */
 const DRAG = 11;
 const HOVER = 3.5;
 
-type Act = 'full' | 'living' | 'reading' | 'alone' | 'dividing';
+type Act = 'full' | 'living' | 'reading' | 'alone' | 'dividing' | 'homing';
 
 export interface StoryOptions {
   readonly life: Life;
@@ -47,6 +52,8 @@ export function createStory({ life, plan, values, sounds, shuffle }: StoryOption
   let living = 1;
   /** Whether every dot is back. */
   let grownUp = false;
+  /** Whether these dots descend from the last one. */
+  let reborn = false;
   let nextDivision = 0;
   let parents = 0;
   const finger = { at: d.vec2f(), pull: 0, near: false };
@@ -60,6 +67,7 @@ export function createStory({ life, plan, values, sounds, shuffle }: StoryOption
   const read = () => {
     if (act !== 'living' && act !== 'full') return;
     enter('reading');
+    call.app = APPS.length;
     sounds.wave();
   };
   const at = (x: number, y: number) => {
@@ -67,13 +75,20 @@ export function createStory({ life, plan, values, sounds, shuffle }: StoryOption
     return d.vec2f((x * 2 - 1) * half.x, (y * 2 - 1) * half.y);
   };
 
-  const leavingOf = (app: number) => {
-    if (app === call.app) return 0;
+  const gather = () => {
+    enter('homing');
+    call.app = APPS.length;
+    sounds.call();
+  };
+
+  /** The chance that a held dot leaves its badge within `dt` seconds. */
+  const leavingOf = (app: number, dt: number) => {
+    if (app === call.app || act === 'homing') return 0;
     if (act === 'full') {
-      if (app === POST) return time > BURST ? 1 - Math.exp(-STEP * RUSH) : 0;
-      return time > FOLLOW + (app % 5) * 0.05 ? 0.1 : 0;
+      if (app === POST) return time > BURST ? 1 - Math.exp(-dt * RUSH) : 0;
+      return time > FOLLOW + (app % 5) * 0.05 ? 1 - Math.exp(-dt * STRAGGLE) : 0;
     }
-    return 1 - Math.exp(-STEP * RUSH);
+    return 1 - Math.exp(-dt * RUSH);
   };
 
   return {
@@ -83,14 +98,14 @@ export function createStory({ life, plan, values, sounds, shuffle }: StoryOption
     get finger() {
       return finger.near ? finger.at : undefined;
     },
-    get alone() {
-      return act === 'alone';
-    },
 
     /** A badge's twitch: before the burst, and while it swallows what it called. */
     twitchOf(app: number) {
       if (app === call.app && call.app < APPS.length) {
         return { turn: Math.sin(total * 46) * 0.05, swell: 0.3 };
+      }
+      if (act === 'homing' && app === POST) {
+        return { turn: Math.sin(total * 52) * 0.06, swell: 0.5 * Math.min(1, time / HOME) };
       }
       if (act !== 'full' || app !== POST || time > BURST + 0.7) return { turn: 0, swell: 0 };
       const nerve = time < BURST ? Math.max(0, time - 0.08) / BURST : 0;
@@ -114,6 +129,7 @@ export function createStory({ life, plan, values, sounds, shuffle }: StoryOption
       idle = 0;
       const hit = hitOf(plan(), at(x, y));
       if (hit === 'button') read();
+      else if (hit === POST && act === 'living') gather();
       else if (hit !== undefined && act === 'living') {
         Object.assign(call, { app: hit, left: CALL, hold: HOLD });
         sounds.call();
@@ -129,26 +145,38 @@ export function createStory({ life, plan, values, sounds, shuffle }: StoryOption
 
       if (act === 'full') {
         if (time - dt <= BURST && time > BURST) sounds.burst();
-        if (time > 2.2) enter('living');
+        if (time > 2.2) {
+          enter('living');
+          reborn = false;
+        }
       } else if (act === 'living') {
-        if (!changed && time > CHANGE && idle > PATIENCE) {
+        if (reborn && time > AGAIN && idle > PATIENCE) gather();
+        else if (!changed && time > CHANGE && idle > PATIENCE) {
           changed = true;
           shuffle();
         }
-        if (time > LIVE && idle > PATIENCE) read();
+        if (!reborn && time > LIVE && idle > PATIENCE) read();
       } else if (act === 'reading') {
         const { half, button } = plan();
-        if (time * WAVE > Math.hypot(half.x, half.y + button.y) + 0.1) enter('alone');
+        if (time * WAVE > Math.hypot(half.x, half.y + button.y) + 0.1) {
+          enter('alone');
+          living = 1;
+        }
       } else if (act === 'alone') {
         if (time > WAIT) {
           enter('dividing');
-          living = 1;
           grownUp = false;
           nextDivision = 0.1;
           shuffle();
         }
+      } else if (act === 'homing') {
+        if (time > HOME + 0.1) enter('full');
       } else if (grownUp) {
-        if (time > nextDivision + 0.5) enter('living');
+        if (time > nextDivision + 0.75) {
+          enter('living');
+          reborn = true;
+          sounds.burst();
+        }
       } else if (time > nextDivision) {
         parents = living;
         living = Math.min(living * 2, DOTS);
@@ -174,7 +202,12 @@ export function createStory({ life, plan, values, sounds, shuffle }: StoryOption
         pull: finger.pull * sign,
         calling: call.app,
         leaving: [0, 4, 8, 12].map((app) =>
-          d.vec4f(leavingOf(app), leavingOf(app + 1), leavingOf(app + 2), leavingOf(app + 3)),
+          d.vec4f(
+            leavingOf(app, dt),
+            leavingOf(app + 1, dt),
+            leavingOf(app + 2, dt),
+            leavingOf(app + 3, dt),
+          ),
         ),
         wave: button,
         radius: act === 'reading' ? time * WAVE : 0,
@@ -183,17 +216,14 @@ export function createStory({ life, plan, values, sounds, shuffle }: StoryOption
         living,
         alone: act === 'alone' ? 1 : 0,
         colony: act === 'dividing' ? 1 : 0,
+        homing: act !== 'homing' ? 0 : time > HOME ? 2 : 1,
+        scatter: act === 'living' && reborn && time < 0.04 ? 1 : 0,
         energy: values.energy,
+        elapsed: dt,
         tick: (total * 61.7) % 977,
       });
       return births;
     },
-
-    /** The radius of the wave that reads, or 0. */
-    get radius() {
-      return act === 'reading' ? time * WAVE : 0;
-    },
-    badge: (app: number) => badgeOf(plan(), app),
   };
 }
 export type Story = ReturnType<typeof createStory>;
