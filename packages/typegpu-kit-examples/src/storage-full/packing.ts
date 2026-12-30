@@ -34,6 +34,15 @@ const MAX_BLOCKS = 1200;
 /** Fixed-point steps of a unit push, as atomics add integers only. */
 const PARTS = 256;
 const DEPTH_PARTS = 16384;
+/** Where the counts keep each number: cells, filled cells, each kind's cells, then files out of the pack. */
+export const COUNT = {
+  cells: 0,
+  filled: 1,
+  kinds: 2,
+  thrown: 2 + KINDS.length,
+  held: 3 + KINDS.length,
+};
+const COUNTED = 4 + KINDS.length;
 /** Room around the case for its bulge. */
 const MARGIN = 0.26;
 
@@ -57,7 +66,7 @@ export function createPacking(root: TgpuRoot) {
   const sums = root.createMutable(d.arrayOf(Sums, CAPACITY));
   const gaps = root.createMutable(d.arrayOf(d.atomic(d.u32), MAX_BLOCKS));
   // Cells in the case, cells covered, then covered cells per kind
-  const counts = root.createBuffer(d.arrayOf(d.atomic(d.u32), 2 + KINDS.length)).$usage('storage');
+  const counts = root.createBuffer(d.arrayOf(d.atomic(d.u32), COUNTED)).$usage('storage');
   const counting = counts.as('mutable');
   const read = readback.create(root, counts, { as: Uint32Array, hz: 60 });
   const moving = items.as('mutable');
@@ -106,7 +115,7 @@ export function createPacking(root: TgpuRoot) {
       }
       return;
     }
-    std.atomicAdd(counting.$[0], 1);
+    std.atomicAdd(counting.$[COUNT.cells], 1);
     const fromLast = point - step.$.last.xy;
     const kept = std.length(fromLast) < step.$.last.z;
     if (kept && near.da < 0) {
@@ -114,8 +123,8 @@ export function createPacking(root: TgpuRoot) {
       std.atomicAdd(sums.$[near.a].overlap, 1);
     }
     if (near.da < step.$.swell) {
-      std.atomicAdd(counting.$[1], 1);
-      std.atomicAdd(counting.$[2 + still.$[near.a].kind], 1);
+      std.atomicAdd(counting.$[COUNT.filled], 1);
+      std.atomicAdd(counting.$[COUNT.kinds + still.$[near.a].kind], 1);
     }
     if (near.db < 0) {
       push(near.a, point, away(near.b, point));
@@ -200,6 +209,8 @@ export function createPacking(root: TgpuRoot) {
         item.velocity /= dt;
       }
     }
+    if (item.state === THROWN) std.atomicAdd(counting.$[COUNT.thrown], 1);
+    if (item.state === HELD) std.atomicAdd(counting.$[COUNT.held], 1);
     moving.$[i] = Item(item);
   });
 
@@ -369,7 +380,7 @@ export function createPacking(root: TgpuRoot) {
   })(({ gid }) => {
     'use gpu';
     if (gid.x < MAX_BLOCKS) std.atomicStore(gaps.$[gid.x], 0);
-    if (gid.x < 2 + KINDS.length) std.atomicStore(counting.$[gid.x], 0);
+    if (gid.x < COUNTED) std.atomicStore(counting.$[gid.x], 0);
   });
 
   const field = root.createComputePipeline({ compute: fieldKernel });

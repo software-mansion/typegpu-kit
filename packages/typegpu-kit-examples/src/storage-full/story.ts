@@ -41,12 +41,18 @@ export function createStory(options: { pace: () => number }) {
   let at = 0.5;
   let touched = Infinity;
   let holding = false;
+  /** Seconds since the hand closed, and whether it found a file. */
+  let grabbed = 0;
+  let lifted = false;
   let extra = 0;
   let note = '';
   let noted = 0;
   let speed = 0;
   let sinceTaken = 9;
   let refill = -9;
+  /** The measured share when space was asked for, and its lowest since. */
+  let asked = 0;
+  let lowest = 0;
   /** How long the case has been full but for the last gap. */
   let waiting = 0;
   /** Whether the heart is still over its gap. */
@@ -78,6 +84,7 @@ export function createStory(options: { pace: () => number }) {
     scene = next;
     at = 0;
     waiting = 0;
+    noted = 0;
     hovering = next === 'last';
     if (next === 'full') state.kick = 1;
     if (hovering) orders.push({ order: ORDER.heart, hand: d.vec2f(LAST.x, HIGH) });
@@ -86,6 +93,8 @@ export function createStory(options: { pace: () => number }) {
     if (next === 'burst') {
       state.sweep = SWEEP.burst;
       extra = 0;
+      // The burst takes what the hand holds
+      holding = false;
     }
   };
 
@@ -126,13 +135,21 @@ export function createStory(options: { pace: () => number }) {
       return holding;
     },
 
-    update(dt: number, share: number) {
+    update(dt: number, share: number, held: boolean) {
       const pace = options.pace();
       at += dt * (scene === 'fill' ? pace : 1);
       touched += dt;
       sinceTaken += dt;
       refill -= dt;
       noted -= dt;
+      grabbed += dt;
+      // The counts tell a moment later whether the hand found a file
+      if (grabbed > 0.2) lifted = holding && held;
+      if (refill > 0) {
+        lowest = Math.min(lowest, share);
+        const freed = ((asked - lowest) * 100).toFixed(1);
+        if (refill < 0.4 && freed !== '0.0') note = `Freed ${freed}%. Other took it`;
+      }
       const alone = touched > PATIENCE && !holding;
 
       if (scene === 'fill') {
@@ -153,7 +170,7 @@ export function createStory(options: { pace: () => number }) {
       if (scene !== 'fill' && !hovering) state.last = 0;
       if (scene === 'last') {
         state.births = 0;
-        state.swell = REST.swell * (1 + Math.max(at - HOVER - 0.2, 0) * 2);
+        state.swell = REST.swell * (1 + Math.min(Math.max(at - HOVER - 0.2, 0) * 2, 0.5));
       }
       if (scene === 'full' || scene === 'arrive' || scene === 'press') {
         state.births = 3;
@@ -166,7 +183,7 @@ export function createStory(options: { pace: () => number }) {
         state.gap = 1;
       }
       // Neighbours get a moment to take the room of a file that left, before new ones do
-      if (holding || sinceTaken < 1.2 || refill > 0) state.births = 0;
+      if (lifted || sinceTaken < 1.2 || refill > 0) state.births = 0;
 
       if (scene === 'last' && hovering) {
         // Down to over the gap, a wait, then in at once
@@ -238,6 +255,8 @@ export function createStory(options: { pace: () => number }) {
     grab(point: d.v2f) {
       touch();
       holding = true;
+      lifted = true;
+      grabbed = 0;
       orders.push({ order: ORDER.take, hand: point });
     },
 
@@ -249,7 +268,8 @@ export function createStory(options: { pace: () => number }) {
     drop() {
       if (!holding) return;
       holding = false;
-      sinceTaken = 0;
+      if (lifted) sinceTaken = 0;
+      lifted = false;
       orders.push({ order: ORDER.release });
     },
 
@@ -264,7 +284,9 @@ export function createStory(options: { pace: () => number }) {
       state.sweep = SWEEP.tidy;
       extra = Math.max(extra - 1, 0);
       refill = 0.7;
-      say('Freed 0.1%. Other took it', 2.4);
+      asked = share;
+      lowest = share;
+      say('Freeing up space', 2.4);
     },
   };
 }

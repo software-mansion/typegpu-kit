@@ -280,7 +280,7 @@ export function createLook(root: TgpuRoot, packing: Packing) {
       const lean = std.clamp((at.y - bar.y) / bar.w, -0.95, 0.95);
       const lit = tube(fill, d.vec3f(0, lean, std.sqrt(1 - lean * lean)), 0.7);
       const cut = std.mix(WHITE, lit, std.smoothstep(0.4, 1.6, gap));
-      color = std.mix(color, std.mix(cut, WHITE, view.$.flash * 0.8), cover(track, 1));
+      color = std.mix(color, std.mix(cut, WHITE, view.$.flash * 0.35), cover(track, 1));
     }
 
     const button = view.$.button;

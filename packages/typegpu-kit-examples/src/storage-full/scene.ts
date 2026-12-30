@@ -5,7 +5,7 @@ import type { Settings } from '../settings.ts';
 import { createAudio } from './audio.ts';
 import { KINDS } from './files.ts';
 import { createLook, RIM } from './look.ts';
-import { createPacking } from './packing.ts';
+import { COUNT, createPacking } from './packing.ts';
 import { createStory, LAST, SWEEP, type Scene } from './story.ts';
 
 const STEP = 1 / 60;
@@ -76,6 +76,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   };
   const written: string[] = [];
   let share = 0;
+  let held = false;
+  /** Seconds left in which a thrown file may still fall. */
+  let falling = 0;
   const shares = new Float32Array(KINDS.length);
   let pointer = d.vec2f(0, 0.3);
   let hovering = false;
@@ -84,8 +87,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let pressed = 0;
   let heard = 0;
   let creaked = 0;
-  /** Seconds left in which a thrown file may still fall. */
-  let falling = 0;
   const sizes = { title: 1, share: 1, status: 1, free: 1 };
 
   const write = (label: number, value: string, em: number, align: 'left' | 'right' | 'center') => {
@@ -96,9 +97,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   };
 
   const measure = (counts: ArrayLike<number>) => {
-    const cells = Math.max(counts[0]!, 1);
-    share = counts[1]! / cells;
-    for (let k = 0; k < shares.length; k++) shares[k] = counts[2 + k]! / cells;
+    const cells = Math.max(counts[COUNT.cells]!, 1);
+    share = counts[COUNT.filled]! / cells;
+    for (let k = 0; k < shares.length; k++) shares[k] = counts[COUNT.kinds + k]! / cells;
+    held = counts[COUNT.held]! > 0;
+    // A file squeezed out over the wall falls too
+    if (counts[COUNT.thrown]! > 0) falling = Math.max(falling, 0.2);
   };
 
   /** Lays the page out for the surface's size: words and bar above, the case filling the rest. */
@@ -242,7 +246,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
       const runs = Math.min(steps, 2);
       const before = story.scene;
-      if (runs > 0) story.update(runs * STEP, share);
+      if (runs > 0) story.update(runs * STEP, share, held);
       if (story.scene !== before) {
         if (story.scene === 'full' && before === 'last') audio.done();
         if (story.scene === 'burst') audio.burst();
