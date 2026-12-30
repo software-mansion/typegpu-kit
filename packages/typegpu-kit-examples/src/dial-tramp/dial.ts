@@ -3,16 +3,30 @@
 import { createLcd, LCD, widthOf, type Caller } from './lcd.ts';
 import { CALL, FACES, HASH, KEYS, STAR } from './layout.ts';
 
-/** Who answers a wrong number, and what they say: at first, then once they get going. */
-const CALLERS: readonly { who: Caller; name: string; first: string; shout: string }[] = [
-  { who: 'sheep', name: 'A SHEEP', first: 'BAA?', shout: 'BAA!' },
-  { who: 'ghost', name: 'NOBODY', first: 'BOO?', shout: 'BOOO!' },
-  { who: 'cat', name: 'THE CAT', first: 'MEW?', shout: 'MEOW!' },
-  { who: 'alien', name: 'NOT EARTH', first: 'ZORP', shout: 'ZORP!' },
+/**
+ * Who answers a wrong number, the digits that spell a word of theirs and reach them for certain, and
+ * what they say: at first, then once they get going.
+ */
+const CALLERS: readonly {
+  who: Caller;
+  name: string;
+  spelled: string;
+  first: string;
+  shout: string;
+}[] = [
+  { who: 'sheep', name: 'A SHEEP', spelled: '222', first: 'BAA?', shout: 'BAA!' },
+  { who: 'ghost', name: 'NOBODY', spelled: '266', first: 'BOO?', shout: 'BOOO!' },
+  { who: 'cat', name: 'THE CAT', spelled: '639', first: 'MEW?', shout: 'MEOW!' },
+  { who: 'alien', name: 'NOT EARTH', spelled: '967', first: 'ZORP', shout: 'ZORP!' },
 ];
 /** The number worth dialling. */
 const MUM = { who: 'heart', name: 'MUM', first: 'HI!', shout: 'LUV U' } as const;
 export const RIGHT = '5550199';
+
+/** Who picks up at `number`: whoever it spells, or else always the same one for the same number. */
+const callerAt = (number: string) =>
+  CALLERS.find(({ spelled }) => number.includes(spelled)) ??
+  CALLERS[[...number].reduce((sum, digit) => sum + Number(digit), 0) % CALLERS.length]!;
 
 /** Seconds into a call: when it is picked up, when the caller gets loud, and when it ends. */
 export const CALLING = { answer: 1.15, loud: 1.95, end: 5.7, clear: 6.5, rings: [0.12, 0.62] };
@@ -37,8 +51,7 @@ export function createDial(sounds: Sounds) {
   let number = '';
   /** Seconds since the call began, or undefined while typing. */
   let call: number | undefined;
-  let caller = 0;
-  let mum = false;
+  let speaker: (typeof CALLERS)[number] | typeof MUM = MUM;
   /** Whether the show plays without a sound until somebody taps. */
   let muted = false;
   /** How bright the display flashes, from 1 to 0. */
@@ -50,8 +63,6 @@ export function createDial(sounds: Sounds) {
   let mouth = 0;
   let note = '';
   let noted = 0;
-
-  const speaker = () => (mum ? MUM : CALLERS[caller % CALLERS.length]!);
 
   const spaced = () => (number.length > 3 ? `${number.slice(0, 3)}-${number.slice(3)}` : number);
 
@@ -78,7 +89,7 @@ export function createDial(sounds: Sounds) {
       lcd.write('CALL ENDED', (LCD.columns - widthOf('CALL ENDED')) / 2, 12);
       return;
     }
-    const { who, name, first, shout } = speaker();
+    const { who, name, first, shout } = speaker;
     const loud = call > CALLING.loud;
     lcd.write(name, 0, 0);
     const shake = loud && mouth > 0.4 ? Math.round(Math.sin(time * 70)) : 0;
@@ -105,10 +116,6 @@ export function createDial(sounds: Sounds) {
     get mouth() {
       return mouth;
     },
-    /** Whoever answers next, counted from the first caller. */
-    set caller(value: number) {
-      caller = value;
-    },
     /** A finger pushes a key, which sounds without typing. */
     press(key: number) {
       lit[key] = 1;
@@ -121,7 +128,7 @@ export function createDial(sounds: Sounds) {
       if (call !== undefined) return;
       if (key === CALL) {
         if (number === '') return;
-        mum = number === RIGHT;
+        speaker = number === RIGHT ? MUM : callerAt(number);
         call = 0;
         return;
       }
@@ -169,7 +176,7 @@ export function createDial(sounds: Sounds) {
         const before = call;
         call += dt;
         for (const at of CALLING.rings) if (passed(at, before, call)) sounds.ring();
-        const { who } = speaker();
+        const { who } = speaker;
         if (passed(CALLING.answer, before, call)) sounds.voice(who, false);
         for (let at = CALLING.loud; at < CALLING.end - 0.3; at += 0.72) {
           if (passed(at, before, call)) sounds.voice(who, true);
@@ -183,10 +190,7 @@ export function createDial(sounds: Sounds) {
           open = Math.max(Math.sin((((call - CALLING.loud) % 0.72) / 0.5) * Math.PI), 0);
         }
         mouth = open;
-        if (call > CALLING.clear) {
-          this.clear();
-          caller++;
-        }
+        if (call > CALLING.clear) this.clear();
       }
       draw();
     },

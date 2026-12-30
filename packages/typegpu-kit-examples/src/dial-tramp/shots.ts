@@ -1,6 +1,7 @@
 // The idle loop's camera: close on a flying ball, low beside its landing, over the keypad, and wide
 
 import { RADIUS } from './balls.ts';
+import { CALLING } from './dial.ts';
 import type { Point } from './flock.ts';
 import { CALL, type Layout } from './layout.ts';
 import { BACK, CROWD, LANDINGS, LEAVES, LOOP, mix, NUMBERS, smooth, THROW } from './story.ts';
@@ -14,19 +15,21 @@ export interface Shot {
   readonly focus?: Point | undefined;
 }
 
-/** Half of gravity: a flight of `t` seconds rises this times a quarter of `t` squared. */
-const RISE = 19;
 /** How deep the waiting ball is held, at first and at the moment it is let go. */
-export const DEEP = { from: -0.84, to: -1.04 };
+export const DEEP = { from: -0.72, to: -0.92 };
 /** How far the camera stands from the waiting ball, from one at the lens, and from a landing. */
 const AWAY = { waiting: 6.2, lens: 2.35, landing: 5 };
 /** How it looks down on the ball: waiting, in flight, and low beside the landing. */
 const PITCH = { waiting: 1.12, flight: 1.4, landing: 0.7 };
-/** Shares of the whole view's distance, and how far the camera follows the dialling ball. */
+/** Shares of the whole view's distance, how far the camera follows the dialling
+ *  ball, and how low it is for the chord. */
 const NEARER = {
-  wide: { dialling: 0.66, follows: 0.6, crowd: 0.74 },
-  tall: { dialling: 0.88, follows: 0.2, crowd: 0.88 },
+  wide: { dialling: 0.54, follows: 0.72, crowd: 0.8, low: 0.55 },
+  tall: { dialling: 0.88, follows: 0.2, crowd: 1, low: 0.78 },
 } as const;
+
+/** When the call begins. */
+const CALLS = LANDINGS[6];
 
 /** How deep the waiting ball sits at `time`, pushed a little further before the throw. */
 export const depthAt = (time: number) =>
@@ -51,8 +54,9 @@ export function shotAt(
   layout: Layout,
   whole: Shot,
   aspect: number,
+  gravity: number,
 ): Shot {
-  const { keys } = layout;
+  const { keys, display } = layout;
   const five = keys[5]!;
   const call = keys[CALL]!;
   const near = NEARER[layout.name];
@@ -64,8 +68,8 @@ export function shotAt(
   const [from, to] = ending ? [BACK.leaves, BACK.lands] : [LEAVES, LANDINGS[0]];
   const flight = to - from;
   const air = Math.min(Math.max(time - from, 0), flight);
-  const lift = air * (flight - air) * RISE;
-  const high = (4 * lift) / (RISE * flight * flight);
+  const lift = (air * (flight - air) * gravity) / 2;
+  const high = (4 * air * (flight - air)) / (flight * flight);
   const along = ending ? 1 - air / flight : 0;
   const flying = air > 0 && air < flight;
   const landing = ending ? 0 : smooth(LANDINGS[0] - 0.5, LANDINGS[0] - 0.03, time);
@@ -95,31 +99,49 @@ export function shotAt(
   }
   // It drifts, so a still picture never stands still, and leans in while somebody answers
   const drift = Math.sin(((time / LOOP) * 2 - 0.3) * Math.PI) * 0.09;
-  const push = smooth(LANDINGS[6], LANDINGS[6] + 1.4, time) * 0.1;
-  const wide: Shot = { ...whole, distance: whole.distance * (1 - push), yaw: whole.yaw + drift };
+  const wide: Shot = { ...whole, yaw: whole.yaw + drift };
   const dialling: Shot = {
     target: [
       mix(whole.target[0], follow.x, near.follows),
       whole.target[1],
-      mix(whole.target[2], follow.z - 2.5, near.follows),
+      mix(whole.target[2] - 0.9, follow.z - 2.5, near.follows * 0.6),
     ],
     distance: whole.distance * near.dialling,
-    pitch: whole.pitch,
+    pitch: whole.pitch - 0.1,
     yaw: whole.yaw + drift,
   };
 
-  // For the chord it falls onto the twelve keys with the crowd, which kicks it back a little
+  // Whoever answers is seen from low behind the ball that called, which goes soft as they speak
+  const away = { x: call.x - display.x, z: call.z - display.z };
+  const heard = smooth(CALLS + CALLING.answer - 0.12, CALLS + CALLING.answer + 0.12, time);
+  const caller: Shot =
+    layout.name === 'wide'
+      ? {
+          target: [call.x - away.x * 0.4, 0.68, call.z - away.z * 0.36],
+          distance: 13 * Math.max(Math.sqrt(1.6 / aspect), 1),
+          pitch: 0.36,
+          yaw: Math.atan2(away.x, away.z) * 0.72,
+          focus: [
+            mix(call.x, display.x, heard),
+            mix(-0.2, display.y, heard),
+            mix(call.z, display.z, heard),
+          ],
+        }
+      : wide;
+
+  // The chord is seen low across the rows, under what the caller shouts, and kicks the camera
   const kick = time > CROWD.all ? Math.exp((CROWD.all - time) * 9) * 0.05 : 0;
-  const middle = { x: keys[8]!.x, z: (keys[2]!.z + keys[0]!.z) / 2 };
   const crowd: Shot = {
-    target: [mix(middle.x, whole.target[0], 0.72), 0, middle.z - 0.35],
-    distance: whole.distance * near.crowd * (1 - kick),
-    pitch: 1.05,
+    target: [whole.target[0] + 0.05, 0.4, whole.target[2] + 0.95],
+    distance:
+      whole.distance * near.crowd * (1 - kick) * (1 - 0.1 * smooth(CROWD.first, CROWD.all, time)),
+    pitch: near.low,
     yaw: 0,
   };
 
   let shot = between(close, dialling, smooth(LANDINGS[0] + 0.2, LANDINGS[1] - 0.1, time));
   shot = between(shot, wide, smooth(LANDINGS[5] + 0.15, LANDINGS[6] + 0.1, time));
-  shot = between(shot, crowd, smooth(CROWD.all - 0.75, CROWD.all - 0.02, time));
+  shot = between(shot, caller, smooth(CALLS + 0.3, CALLS + 0.95, time));
+  shot = between(shot, crowd, smooth(CROWD.first - 0.4, CROWD.first + 0.35, time));
   return between(shot, close, smooth(BACK.leaves - 0.12, BACK.leaves + 0.4, time));
 }

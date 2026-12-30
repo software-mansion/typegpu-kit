@@ -89,7 +89,9 @@ export function createDisplay(root: TgpuRoot) {
       light = std.mix(light, PAINT.pixel, dark * 0.93);
       const glass = materials.glossy(d.vec3f(0.01), 0.08);
       glass.emission = light * panel.$.up.w;
-      return d.vec4f(shading.shade(glass, shading.pointAt(vertex.world, front())), 1);
+      const lit = shading.shade(glass, shading.pointAt(vertex.world, front()));
+      // The glass is coated, so what it reflects never hides who is calling
+      return d.vec4f(std.mix(glass.emission, lit, 0.45), 1);
     },
     draw(pass) {
       pass.draw(6);

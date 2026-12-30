@@ -81,9 +81,9 @@ export function createFabric(
       const away = std.max(std.length(way), ball.radius);
       const facing = std.saturate(std.dot(normal, way / away) * 0.8 + 0.2);
       const share = (ball.radius * ball.size) / away;
-      open *= 1 - facing * share * share * 0.92;
+      open *= 1 - facing * share * share * 0.8;
     }
-    return open;
+    return std.max(open, 0.38);
   };
 
   /** How much ink is printed at `disc` on `key`, in x, and the distance to its edge in y. */

@@ -23,7 +23,7 @@ import { createToy } from './toy.ts';
 
 /** Steps before the first frame, which push the waiting ball into its key. */
 const WARM_UP = 600;
-/** Quiet seconds after the last touch until the show begins again. */
+/** Quiet seconds after the last touch until the show, or its camera, begins again. */
 const PATIENCE = 8;
 /** The share of its strength that gravity keeps on the moon. */
 const MOON = 0.22;
@@ -98,7 +98,8 @@ export async function createScene(root: Scope, surface: Surface) {
   let playing = false;
   /** The camera's goal as last set here, which differs from the view's once somebody orbits. */
   let aimed: Shot | undefined;
-  let orbited = false;
+  /** Seconds for which the camera is still in somebody's hands. */
+  let orbited = 0;
   /** Seconds left for the camera to glide back into the show. */
   let settling = 0;
 
@@ -115,16 +116,29 @@ export async function createScene(root: Scope, surface: Surface) {
     };
   };
 
-  const aim = (shot: Shot, jump = false) => {
+  const aim = (shot: Shot, dt: number, jump = false) => {
     const { goal } = view;
-    orbited ||=
+    const [x, y, z] = goal.target;
+    const moved =
       aimed !== undefined &&
       Math.abs(goal.yaw - aimed.yaw) +
         Math.abs(goal.pitch - aimed.pitch) +
-        Math.abs(goal.distance - aimed.distance) >
+        Math.abs(goal.distance - aimed.distance) +
+        Math.hypot(x - aimed.target[0], y - aimed.target[1], z - aimed.target[2]) >
         1e-3;
-    if (orbited) return;
-    Object.assign(goal, shot);
+    if (moved) {
+      // Somebody orbits, so the camera is theirs until they have left it alone for a while
+      orbited = PATIENCE;
+      const { yaw, pitch, distance } = goal;
+      aimed = { target: [x, y, z], yaw, pitch, distance };
+    }
+    orbited -= dt;
+    if (orbited > 0) {
+      settling = 1;
+      return;
+    }
+    const { target, yaw, pitch, distance } = shot;
+    Object.assign(goal, { target: [...target], yaw, pitch, distance });
     aimed = shot;
     if (jump) view.jump();
   };
@@ -143,8 +157,8 @@ export async function createScene(root: Scope, surface: Surface) {
     show.begin(next, ticks + WARM_UP, false);
     sim.reset();
     aimed = undefined;
-    orbited = false;
-    aim(show.shot(next, whole(next), surface.width / surface.height), true);
+    orbited = 0;
+    aim(show.shot(next, whole(next), surface.width / surface.height, 38), 0, true);
     warming = WARM_UP;
   };
   let warming = 0;
@@ -158,8 +172,11 @@ export async function createScene(root: Scope, surface: Surface) {
     return cameras.hitHeight(ray, 0, spot, { grazing: 1e-3 }) !== undefined;
   };
 
+  /** Where the finger came down in the picture, as the camera may move while it is held. */
+  let began: readonly [x: number, y: number] = [0, 0];
   const touch = (x: number, y: number) => {
     audio.wake();
+    began = [x, y];
     if (!layout || !onKeys(x, y) || keyAt(layout, spot[0], spot[2]) < 0) return;
     if (!playing) {
       playing = true;
@@ -177,7 +194,10 @@ export async function createScene(root: Scope, surface: Surface) {
     },
     drag(x, y, start) {
       if (start) touch(x, y);
-      else if (onKeys(x, y)) play.move(spot[0], spot[2]);
+      else if (onKeys(...began)) {
+        const from = [...spot] as const;
+        if (onKeys(x, y)) play.move(spot[0], spot[2], from);
+      }
     },
     end() {
       play.end();
@@ -197,7 +217,7 @@ export async function createScene(root: Scope, surface: Surface) {
       now.keys.forEach((key, i) => {
         const late = since - Math.hypot(key.x - x, key.z - z) / 26;
         if (i === CALL || late < 0 || late > 0.07) return;
-        pulses[i] = 260;
+        pulses[i] = 110;
         dial.light(i, 0.9);
       });
     }
@@ -219,6 +239,7 @@ export async function createScene(root: Scope, surface: Surface) {
       time += dt;
 
       flock.landings((landing) => {
+        if (playing && play.caught(landing)) return;
         dial.hit(landing.key, Math.min(landing.speed / 14, 1));
         if (playing) play.landed(now, landing);
       });
@@ -232,7 +253,7 @@ export async function createScene(root: Scope, surface: Surface) {
           play.stop();
           dial.clear();
           playing = false;
-          orbited = false;
+          orbited = 0;
           aimed = undefined;
           show.begin(now, ticks, true);
         }
@@ -245,7 +266,8 @@ export async function createScene(root: Scope, surface: Surface) {
       // The show's camera is exact, but glides in from wherever a player left it
       settling = playing ? 1 : Math.max(settling - dt, 0);
       aim(
-        playing ? whole(now) : show.shot(now, whole(now), surface.width / surface.height),
+        playing ? whole(now) : show.shot(now, whole(now), surface.width / surface.height, gravity),
+        dt,
         settling === 0,
       );
       view.update(dt);
@@ -270,7 +292,7 @@ export async function createScene(root: Scope, surface: Surface) {
       faces.now.write(time);
       const { target: middle } = view.pose;
       faces.eye.write(d.vec4f(...seat, Math.atan2(seat[0] - middle[0], seat[2] - middle[2])));
-      const target = (!playing && !orbited && aimed?.focus) || middle;
+      const target = (!playing && orbited <= 0 && aimed?.focus) || middle;
       const away = Math.hypot(seat[0] - target[0], seat[1] - target[1], seat[2] - target[2]);
       // Close by, a shallow focus; with the whole toy in view, all of it sharp
       stage.focus(away, Math.min((7 / away) ** 2, away / 6, 1));

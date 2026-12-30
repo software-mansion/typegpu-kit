@@ -26,7 +26,7 @@ const SUN = [-0.55, 1, 0.42] as const;
 /** The vertical field of view: a long lens, as for a small thing close by. */
 export const FOV = 0.5;
 /** The share of the picture's height that a point far out of focus blurs across. */
-const LENS = { aperture: 0.3, limit: 0.012 };
+const LENS = { aperture: 0.22, limit: 0.012 };
 
 /** Softboxes over a warm room, for gloss to reflect: where each hangs, its size and its light. */
 const BOXES = [

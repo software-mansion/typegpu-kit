@@ -33,7 +33,16 @@ const keyOf = (layout: Layout, x: number, z: number) =>
 export function createPlay(flock: Flock, dial: Dial) {
   /** The ball under the finger, its key, and where the finger is on the plane of the keys. */
   let held:
-    | { ball: number; key: number; from: Point; x: number; z: number; since: number }
+    | {
+        ball: number;
+        key: number;
+        from: Point;
+        x: number;
+        z: number;
+        since: number;
+        /** Whether the press caught it in the air, which has typed its digit already. */
+        caught: boolean;
+      }
     | undefined;
   let releasing = false;
   let moon = 0;
@@ -41,12 +50,12 @@ export function createPlay(flock: Flock, dial: Dial) {
   let quiet = 0;
   let turn = 0;
 
-  /** The ball that rests on `key`, else one that is away, else the next in turn. */
+  /** The ball that rests on `key` or is on its way there, else one that is away, else the next. */
   const pick = (key: number) => {
     let away = -1;
     for (let ball = 0; ball < BALLS; ball++) {
       const seen = flock.at(ball);
-      if (seen?.riding && seen.key === key) return ball;
+      if (seen && (seen.riding ? seen.key : seen.goal) === key) return ball;
       if (away < 0 && flock.isAway(ball)) away = ball;
     }
     if (away >= 0 && away < MOST) return away;
@@ -109,16 +118,22 @@ export function createPlay(flock: Flock, dial: Dial) {
       quiet = 0;
       if (held) release(layout, tick);
       const ball = pick(key);
-      const { x: kx, z: kz } = layout.keys[key]!;
-      if (!flock.at(ball)?.riding || flock.at(ball)?.key !== key) {
+      const seen = flock.at(ball);
+      // Caught on its way down, a ball counts as landed, so quick taps on a key all type
+      const caught = seen?.riding === false && seen.goal === key;
+      if (!caught && !(seen?.riding && seen.key === key)) {
+        const { x: kx, z: kz } = layout.keys[key]!;
         flock.place(ball, [kx, 0.5, kz]);
       }
-      held = { ball, key, from: [x, 0, z], x, z, since: 0 };
+      held = { ball, key, from: [x, 0, z], x, z, since: 0, caught };
       releasing = false;
-      dial.press(key);
+      if (caught) dial.hit(key, 0.6);
+      else dial.press(key);
     },
-    move(x: number, z: number) {
+    /** Moves the finger, given where it is and where it came down as the camera sees both now. */
+    move(x: number, z: number, from: Point) {
       if (!held || releasing) return;
+      held.from = from;
       held.x = x;
       held.z = z;
       quiet = 0;
@@ -142,6 +157,8 @@ export function createPlay(flock: Flock, dial: Dial) {
       return to && { from: [own.x, 0, own.z] as Point, to: [to.x, 0, to.z] as Point, seconds };
     },
 
+    /** Whether a landing is of the ball the finger has just caught, and so typed already. */
+    caught: ({ ball }: Landing) => held?.caught === true && held.ball === ball,
     /** What a landing starts, beyond the digit it types. */
     landed(layout: Layout, { ball, key }: Landing) {
       if (dial.calling && key !== STAR) return;
@@ -169,7 +186,7 @@ export function createPlay(flock: Flock, dial: Dial) {
       const { at, goal } = aimOf(layout);
       flock.hold(held.ball, at);
       if (goal >= 0) {
-        dial.light(goal, 2);
+        dial.light(goal, 3);
         const { x, z } = layout.keys[goal]!;
         flock.gaze(held.ball, [x, 0.4, z]);
       } else {

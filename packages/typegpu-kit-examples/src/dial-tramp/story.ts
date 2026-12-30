@@ -1,11 +1,11 @@
 // The idle loop's timetable, in seconds: when the ball lands where, and when the crowd joins in
 
-/** The numbers dialled, one a loop, and whom each reaches. Each begins where the ball waits. */
+/** The numbers dialled, one a loop, each to somebody else. All begin where the ball waits. */
 export const NUMBERS = [
-  [5, 5, 5, 2, 4, 6, 8],
-  [5, 5, 1, 9, 3, 7, 0],
-  [5, 5, 2, 6, 8, 4, 2],
-  [5, 5, 8, 0, 9, 6, 3],
+  [5, 5, 5, 2, 4, 6, 9],
+  [5, 5, 1, 9, 3, 6, 0],
+  [5, 5, 2, 6, 8, 4, 0],
+  [5, 5, 8, 0, 9, 6, 2],
 ] as const;
 
 /** When the waiting ball is let go, and when it leaves the fabric after that. */

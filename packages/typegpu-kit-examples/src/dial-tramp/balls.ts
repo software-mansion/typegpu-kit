@@ -75,11 +75,12 @@ export function createBalls(root: TgpuRoot, state: State) {
       return;
     }
     if (go === GO.away) {
-      // Past the viewer's ears, every ball a little to its own side
-      const aside = ball.$.position.xz * 1.5;
+      // Past the viewer's ears, every ball a little to its own side of the lens
+      const middle = places.$[8].at.xz + d.vec2f(-0.35, 0.6);
+      const aside = (ball.$.position.xz - middle) * 0.8;
       const way = world.$.viewer.xyz + d.vec3f(aside.x, 0, aside.y) - ball.$.position;
       ball.$.velocity = std.normalize(way) * 33;
-      ball.$.flip = d.vec4f(-1, 0, 0, 0.8);
+      ball.$.flip = d.vec4f(1, 0, 0, 0);
       ball.$.goal = GONE;
       ball.$.due = 0;
       ball.$.riding = 0;

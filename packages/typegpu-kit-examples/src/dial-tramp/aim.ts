@@ -6,7 +6,9 @@ import type { Point } from './flock.ts';
 import { PAINT } from './palette.ts';
 
 const DOTS = 10;
-const RADIUS = 0.17;
+const RADIUS = 0.24;
+/** Seconds of a flight that go by before the ball leaves the fabric. */
+const THROW = 0.1;
 
 const Arc = d.struct({
   start: d.vec3f,
@@ -48,7 +50,7 @@ export function createAim(root: TgpuRoot) {
       const right = std.normalize(std.cross(d.vec3f(0, 1, 0), ahead));
       const up = std.cross(ahead, right);
       // The dots grow out of one key and shrink into the other
-      const shown = arc.$.size * std.smoothstep(0, 0.12, t) * std.smoothstep(1, 0.88, t);
+      const shown = arc.$.size * std.step(0.09, t) * std.smoothstep(1, 0.86, t);
       const world = spot + (right * corner.x + up * corner.y) * (RADIUS * shown);
       return Vertex({ position: cameras.toClip(world), corner });
     },
@@ -59,7 +61,7 @@ export function createAim(root: TgpuRoot) {
       return d.vec4f(std.mix(PAINT.ink, PAINT.deck * 0.5, std.smoothstep(0.66, 0.74, far)), 1);
     },
     draw(pass) {
-      if (size > 0.01) pass.draw(6, DOTS);
+      if (size > 0.25) pass.draw(6, DOTS);
     },
   });
 
@@ -72,7 +74,7 @@ export function createAim(root: TgpuRoot) {
       if (!last || size < 0.01) return;
       arc.write({
         start: d.vec3f(...last.from),
-        rise: (gravity * last.seconds ** 2) / 8,
+        rise: (gravity * (last.seconds - THROW) ** 2) / 8,
         end: d.vec3f(...last.to),
         size,
         crept: time * 5,

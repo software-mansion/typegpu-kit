@@ -33,7 +33,6 @@ export function createShow(flock: Flock, dial: Dial) {
     const number = NUMBERS[loop % NUMBERS.length]!;
     dial.clear();
     dial.type(5);
-    dial.caller = loop;
     start = flock.at(HERO)?.landings ?? 0;
     LANDINGS.forEach((at, i) => {
       flock.order(HERO, start + i, 'key', number[i + 1] ?? CALL, tickAt(at));
@@ -107,8 +106,8 @@ export function createShow(flock: Flock, dial: Dial) {
     },
 
     /** Where the camera stands, for a picture of an `aspect` that `whole` fits. */
-    shot: (layout: Layout, whole: Shot, aspect: number) =>
-      shotAt(time, loop, layout, whole, aspect),
+    shot: (layout: Layout, whole: Shot, aspect: number, gravity: number) =>
+      shotAt(time, loop, layout, whole, aspect, gravity),
   };
 }
 
