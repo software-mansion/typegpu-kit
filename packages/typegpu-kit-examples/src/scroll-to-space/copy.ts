@@ -46,7 +46,7 @@ export function wordsOf(layout: Layout, dark: boolean, sunny: boolean): Word[] {
         on(
           ITEMS.footer,
           text,
-          left + (3.45 + c * 2) * k,
+          left + (3.3 + c * 2.25) * k,
           fy - 0.75 - r * 0.56,
           (r ? 0.34 : 0.37) * Math.max(k, 0.8),
           {
@@ -97,7 +97,7 @@ export function wordsOf(layout: Layout, dark: boolean, sunny: boolean): Word[] {
     narrow ? 'Painless\nmigration.' : 'Painless migration.',
     STOPS.geese,
     0,
-    narrow ? 5 : -3.1,
+    narrow ? 5 : -4.6,
     large,
     low,
     { align: 'center' },
@@ -117,12 +117,12 @@ export function wordsOf(layout: Layout, dark: boolean, sunny: boolean): Word[] {
     narrow ? 'Not a\nlanding\npage.' : 'Not a landing page.',
     STOPS.plane,
     0,
-    narrow ? 5 : 4.3,
+    narrow ? -4.6 : 4.3,
     large,
     WHITE,
     { align: 'center' },
   );
-  page('Zero\npressure.', STOPS.frog, side, narrow ? 5.9 : 0.3, large, WHITE, { align });
+  page('Zero\npressure.', STOPS.frog, side, narrow ? -5.7 : -3.4, large, WHITE, { align });
   page(
     'You have reached the edge\nof our service area.',
     STOPS.edge,

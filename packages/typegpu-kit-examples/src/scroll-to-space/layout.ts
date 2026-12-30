@@ -1,17 +1,9 @@
 import { d } from 'typegpu';
+import { placeCookie } from './cookie.ts';
 import { EYE, FOV, heightAt, PAGE, SCREEN, shiftAt, STOPS } from './page.ts';
 import { GEESE, ITEMS, type Items } from './props.ts';
 import type { Ride } from './ride.ts';
-import { GLASS } from './snack.ts';
 import { BANNER_BUTTONS, FOOTER_BUTTON, GAP, THICK } from './slabs.ts';
-
-/** Metres in front of the page that the cookie falls. */
-const NEARER = 4.5;
-
-const ease = (from: number, to: number, x: number) => {
-  const t = Math.min(Math.max((x - from) / (to - from), 0), 1);
-  return t * t * (3 - 2 * t);
-};
 
 /** Sizes of everything on the page for a screen of some shape, in metres. */
 export function layOut(aspect: number) {
@@ -33,14 +25,23 @@ export function layOut(aspect: number) {
 }
 export type Layout = ReturnType<typeof layOut>;
 
+/** What presses and falls have stirred up: seconds of splash, and buttons down from 0 to 1. */
+export interface Stirred {
+  splash: number;
+  footer: number;
+  banner: number;
+  /** How far the button beside Accept is pressed. */
+  float: number;
+  /** How weightless the page is after that, 0 to 1. */
+  drift: number;
+  shake: number;
+  /** Where the cookie was, and how far it had rolled, as it reached the glass. */
+  drop: number;
+  roll: number;
+}
+
 /** Puts everything on the page where it is for a page scrolled so far, `time` seconds in. */
-export function place(
-  items: Items,
-  layout: Layout,
-  ride: Ride,
-  time: number,
-  state: { splash: number; footer: number; banner: number; shake: number },
-) {
+export function place(items: Items, layout: Layout, ride: Ride, time: number, state: Stirred) {
   const { values, turn } = items;
   const { narrow, k, half } = layout;
   const at = ride.at;
@@ -69,8 +70,7 @@ export function place(
   );
   footer.time = state.footer;
 
-  const glassX = narrow ? half * 0.62 : 6.5 * k;
-  const milk = street(ITEMS.milk, glassX, 0, -PAGE + 2);
+  const milk = street(ITEMS.milk, narrow ? half * 0.62 : 6.7 * k, 0, -PAGE + 2);
   milk.scale = narrow ? 0.66 : 1.12;
   milk.time = state.splash;
   // Its box grows with the crown
@@ -126,16 +126,24 @@ export function place(
     ITEMS.frog,
     STOPS.frog,
     narrow ? 0 : half * 0.42,
-    0.2 + 0.18 * Math.sin(time * 0.7),
+    (narrow ? 0.6 : 1.4) + 0.18 * Math.sin(time * 0.7),
     -PAGE + 0.5,
   );
   frog.scale = narrow ? 0.86 : 1.5;
   turn(ITEMS.frog, -0.28 + 0.24 * Math.sin(time * 0.31), 0.02, 0.035 * Math.sin(time * 0.53));
+  // One slow blink as the page passes, and the rest when he likes; a falling cookie lifts his scarf
+  const met = ride.mode === 'climb' ? (at - STOPS.frog - 0.08) / 0.09 : 4 * Math.sin(time * 0.6);
+  frog.pressed = Math.exp(-(met * met));
+  const near = Math.max(1 - Math.abs(at - STOPS.frog + 0.3) / 0.9, 0);
+  frog.size = d.vec4f(ride.falling >= 0 ? near : 0, 0, 0, 0);
 
   const station = put(ITEMS.station, STOPS.station, 0, narrow ? 0 : -0.6, -PAGE - 2);
   station.scale = narrow ? 0.52 : 1.22;
   turn(ITEMS.station, 0.55 + time * 0.03, 0.42, 0.24 + 0.02 * Math.sin(time * 0.2));
 
+  // Whoever chooses to float sees the header and the banner tumble for a while
+  const { drift } = state;
+  const loose = drift * Math.sin(drift * 5);
   const sway = Math.sin(time * 0.6);
   const header = put(ITEMS.header, STOPS.top, 0, 5.2);
   header.size = d.vec4f(
@@ -144,85 +152,33 @@ export function place(
   );
   turn(
     ITEMS.header,
-    0.045 * sway,
+    0.045 * sway - loose * 0.12,
     0.06 + 0.02 * Math.sin(time * 0.43),
-    0.012 * Math.sin(time * 0.5),
+    0.012 * Math.sin(time * 0.5) + loose * 0.1,
   );
   const banner = put(
     ITEMS.banner,
     STOPS.top,
     0,
-    (narrow ? -1.6 : -2.1) + 0.1 * Math.sin(time * 0.7),
+    (narrow ? -1.6 : -2.1) + 0.1 * Math.sin(time * 0.7) + drift * 0.7,
     -PAGE + 1,
   );
   banner.size = d.vec4f(
     ...(layout.banner.half as [number, number]),
     ...(layout.banner.button as [number, number]),
   );
-  banner.time = state.banner;
+  banner.time = state.banner - state.float;
   turn(
     ITEMS.banner,
-    -0.07 * Math.sin(time * 0.5),
+    -0.07 * Math.sin(time * 0.5) + loose * 0.35,
     0.05 * Math.sin(time * 0.62) + 0.03,
-    0.02 * Math.sin(time * 0.41),
+    0.02 * Math.sin(time * 0.41) - loose * 0.3,
   );
 
   // Words between the slabs hang from the top of the page
   put(ITEMS.page, STOPS.top, 0, 0);
-
-  // The cookie waits at the banner, comes along on every fall, and ends in the milk
-  const cookie = values[ITEMS.cookie]!;
-  const { falling } = ride;
-  const homeX = narrow ? half - 1.1 : -layout.banner.half[0]! + 1.62 * k;
-  const homeY = narrow ? 2.2 : 0;
-  const homeZ = -PAGE + 1 + THICK + 0.42;
-  const home = [banner.position.x + homeX, banner.position.y + homeY, homeZ] as const;
-  cookie.pressed = ride.heat;
-  cookie.height = metres / 1000;
-  cookie.time = time;
-  const size = narrow ? 0.85 : 1.25 * k;
-  if (ride.mode === 'splash') {
-    const sunk =
-      GLASS.milk * milk.scale -
-      0.12 +
-      0.14 * Math.sin(Math.min(state.splash, 3) * 9) * Math.exp(-state.splash * 2.5);
-    const bob = ease(0, 0.12, ride.since);
-    cookie.scale = 0.8 * milk.scale;
-    cookie.position = d.vec3f(glassX, sunk + 0.35 - metres + (1 - bob) * 6, milk.position.z);
-    turn(ITEMS.cookie, 0.5, -0.5, 0.45);
-  } else {
-    // Until it joins the fall, and once a hand stops it, it is on its way from or to the banner
-    const join = ease(0, 1, ride.company);
-    const beside = ride.falling < 0 ? time : falling;
-    const z = -PAGE + NEARER;
-    const share = -z / PAGE;
-    const goal = [
-      0.35 * Math.sin(beside * 1.9),
-      (middle + 0.4 + 0.5 * Math.sin(beside * 1.3)) * share,
-      z,
-    ] as const;
-    const start = [home[0], Math.min(home[1] + join * 1.5, goal[1] + 11), home[2]] as const;
-    // Over the last of the fall it finds the glass
-    const aim = falling >= 0 ? ease(1.7, 0, at) : 0;
-    const x = start[0] + (goal[0] - start[0]) * join;
-    const y = start[1] + (goal[1] - start[1]) * join;
-    const depth = start[2] + (goal[2] - start[2]) * join;
-    cookie.position = d.vec3f(x + (glassX - x) * aim, y, depth + (milk.position.z - depth) * aim);
-    cookie.scale = size * (1 + 0.12 * join) * (1 - aim) + 0.8 * milk.scale * aim;
-    // It wheels as it falls, its face to the eye
-    turn(
-      ITEMS.cookie,
-      0.25 + 0.25 * Math.sin(time * 1.4),
-      0.1 - join * (0.42 + 0.14 * Math.sin(time * 2.3)),
-      time * 0.35 + spin(falling),
-    );
-  }
-  // Which way is down in its own plane, for its front to glow
-  cookie.size = d.vec4f(-cookie.right.y, -cookie.up.y, ride.char, 0);
+  placeCookie(items, layout, ride, time, state);
 }
-
-/** Radians that the cookie has rolled `falling` seconds into a fall. */
-const spin = (falling: number) => 1.1 * Math.max(falling, 0) ** 1.5;
 
 /** Where the buttons are in the world, for a hand to find. */
 export function buttonOf(items: Items, layout: Layout, name: 'top' | 'accept' | 'float') {

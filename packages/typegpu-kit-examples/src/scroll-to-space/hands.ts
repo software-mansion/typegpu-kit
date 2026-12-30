@@ -58,7 +58,8 @@ export function createHands(stage: Stage, wake: () => void) {
 
   const press = (x: number, y: number) => {
     if (ride.at < 1 && ride.mode !== 'climb' && over('top', x, y)) ride.climb();
-    else if (ride.at > TALL - 0.5 && (over('accept', x, y) || over('float', x, y))) ride.accept();
+    else if (ride.at > TALL - 0.5 && over('accept', x, y)) ride.accept();
+    else if (ride.at > TALL - 0.5 && over('float', x, y)) ride.float();
   };
   /** How far the stroke has gone up and down, and where it began. */
   let strokes = 0;

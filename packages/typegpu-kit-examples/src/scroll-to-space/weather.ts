@@ -92,7 +92,7 @@ export function createWeather(root: TgpuRoot) {
       const c = lumps(uv, d.f32(16));
       const puffs = std.saturate(a * 0.625 + b * 0.25 + c * 0.125);
       const wisps = std.saturate(b * 0.55 + c * 0.45);
-      std.textureStore(into.$, gid, d.vec4f(puffs, wisps, soft * 0.5 + 0.5, a));
+      std.textureStore(into.$, gid, d.vec4f(puffs, wisps, soft * 0.5 + 0.5, 1));
     }),
   });
 

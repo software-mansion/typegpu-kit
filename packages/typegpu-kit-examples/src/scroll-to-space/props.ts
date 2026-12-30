@@ -81,9 +81,11 @@ export function createItems(root: TgpuRoot) {
       value.up = d.vec3f(sy * sp * cr - cy * sr, cp * cr, sy * sr + cy * sp * cr);
       value.forward = d.vec3f(sy * cp, -sp, cy * cp);
     },
-    /** Whether an item of `radius` metres can be seen `reach` metres up and down the page. */
-    shown(item: number, radius: number, reach: number) {
-      return Math.abs(values[item]!.position.y) < radius * values[item]!.scale + reach;
+    /** Whether one of `count` items of `radius` metres is `reach` metres up or down the page. */
+    shown(item: number, radius: number, reach: number, count = 1) {
+      return values
+        .slice(item, item + count)
+        .some(({ position, scale }) => Math.abs(position.y) < radius * scale + reach);
     },
     write() {
       uniform.write(values);
@@ -112,7 +114,7 @@ export interface Shape {
 }
 
 /** Light that the page itself throws on what is on it, as a screen does, as the camera sees it. */
-export const GLOW = 0.27;
+export const GLOW = 0.32;
 
 /** Draws a distance field in the light of its height, marched within its own box. */
 export function createProp(air: Air, items: Items, pixel: { readonly $: number }, shape: Shape) {

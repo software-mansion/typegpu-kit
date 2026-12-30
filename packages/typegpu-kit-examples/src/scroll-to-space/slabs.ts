@@ -101,7 +101,10 @@ export const header: Look = {
   },
 };
 
-/** The cookie banner: the button that accepts, and beside it the one that will not help. */
+/**
+ * The cookie banner: the button that accepts, down as `pressed` nears 1, and beside it the one
+ * that declines, down as it nears -1.
+ */
 export const banner: Look = {
   label: 'cookie banner',
   item: ITEMS.banner,
@@ -110,15 +113,25 @@ export const banner: Look = {
   field: (p, pressed, size) => {
     'use gpu';
     const half = d.vec2f(size.w, SMALL);
-    const yes = button(p, d.vec2f(size.z, BANNER_BUTTONS), half, pressed);
-    const no = button(p, d.vec2f(size.z + 2 * size.w + GAP, BANNER_BUTTONS), half, d.f32(0.5));
+    const yes = button(p, d.vec2f(size.z, BANNER_BUTTONS), half, std.max(pressed, 0));
+    const no = button(
+      p,
+      d.vec2f(size.z + 2 * size.w + GAP, BANNER_BUTTONS),
+      half,
+      0.5 + 0.5 * std.max(-pressed, 0),
+    );
     return std.min(slab(p, size.xy), std.min(yes, no));
   },
   skin: (p, pressed, size) => {
     'use gpu';
     const half = d.vec2f(size.w, SMALL);
-    const yes = button(p, d.vec2f(size.z, BANNER_BUTTONS), half, pressed);
-    const no = button(p, d.vec2f(size.z + 2 * size.w + GAP, BANNER_BUTTONS), half, d.f32(0.5));
+    const yes = button(p, d.vec2f(size.z, BANNER_BUTTONS), half, std.max(pressed, 0));
+    const no = button(
+      p,
+      d.vec2f(size.z + 2 * size.w + GAP, BANNER_BUTTONS),
+      half,
+      0.5 + 0.5 * std.max(-pressed, 0),
+    );
     const base = slab(p, size.xy);
     let color = d.vec3f(PAPER);
     let gloss = d.f32(0.08);

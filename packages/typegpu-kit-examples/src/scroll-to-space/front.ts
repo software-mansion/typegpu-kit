@@ -32,7 +32,17 @@ export const front = (house: d.InferGPU<typeof House>, p: d.v2f, soft: number, s
   const pitch = WIDE / across;
   const column = std.floor(p.x / pitch);
   const storey = std.floor((p.y - 0.5) / STOREY);
-  const upstairs = std.step(0.5, storey) * std.step(p.y, house.walls + house.gabled * 1.4 - 0.3);
+  // Under a gable a window needs its corners below the roof
+  const lintel = 0.5 + (storey + 0.53) * STOREY + 1.1;
+  const room =
+    (WIDE / 2) * (1 - std.max(lintel - house.walls, 0) / house.rise) -
+    std.abs((column + 0.5) * pitch - WIDE / 2);
+  const roofed = std.select(
+    std.step(lintel, house.walls),
+    std.step(0.95, room),
+    house.gabled > 0.5,
+  );
+  const upstairs = std.step(0.5, storey) * roofed;
   const q = d.vec2f(p.x - (column + 0.5) * pitch, p.y - 0.5 - (storey + 0.53) * STOREY);
   const half = d.vec2f(0.62 + 0.12 * (3 - across), 0.95);
   const frame = edge(slab(q, half + 0.14), soft) * upstairs;

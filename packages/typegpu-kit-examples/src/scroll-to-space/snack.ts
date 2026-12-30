@@ -10,7 +10,7 @@ const CHIPS = Array.from({ length: 13 }, (_, k) => {
   return d.vec3f(
     Math.cos(k * 2.4) * out * 0.88,
     Math.sin(k * 2.4) * out * 0.88,
-    0.085 + 0.03 * (k % 3),
+    0.05 + 0.055 * (((k * 5) % 7) / 3),
   );
 });
 const chipsAt = tgpu.const(d.arrayOf(d.vec3f, CHIPS.length), CHIPS);
@@ -24,7 +24,7 @@ const chips = (p: d.v3f) => {
     gap = std.min(
       gap,
       sdSphere(
-        (q - d.vec3f(chipsAt.$[k].xy, 0.16)) * d.vec3f(1, 1, 1.3),
+        (q - d.vec3f(chipsAt.$[k].xy, 0.16)) * d.vec3f(1, 1 + 0.3 * chipsAt.$[k].x, 1.05),
         0.075 + chipsAt.$[k].z * 0.45,
       ),
     );
@@ -67,7 +67,7 @@ export const cookie: Look = {
     color *= 1 - 0.5 * size.z;
     let gloss = d.f32(0.12);
     if (chip) {
-      color = d.vec3f(0.05, 0.018, 0.008);
+      color = d.vec3f(0.085, 0.032, 0.014) * (1 - 0.5 * size.z);
       gloss = 0.6;
     }
     // It chars, and glows through its cracks
@@ -128,17 +128,21 @@ const crown = (p: d.v3f, splash: number) => {
   const k = std.floor(angle / sector + 0.5);
   const off = angle - k * sector;
   const lively = 0.82 + 0.18 * std.sin(k * 5.3 + 1);
-  const high = std.max(splash * 10.6 - 9.8 * splash * splash, -0.4) * lively;
+  const least = std.max(splash * 10.6 - 9.8 * splash * splash, -0.4);
+  const high = least * lively;
   const lean = 0.4 + splash * 0.7;
   const point = std.pow(std.abs(std.cos((off / sector) * Math.PI)), 1.6);
-  const top = high * (0.66 + 0.34 * point);
-  const wallAcross = out - 0.84 - std.pow(std.max(up - 0.6, 0), 1.25) * lean;
+  const top = std.mix(least * 0.52, high, point);
+  const wallAcross =
+    out - 0.95 - 0.18 * std.saturate(up) - std.pow(std.max(up - 0.6, 0), 1.25) * lean;
   const thick = 0.24 * std.exp(-splash * 0.9) * std.mix(1, 0.6, std.saturate(up / 2.4));
   const wall = std.max(std.abs(wallAcross) - thick, up - top, -up - 0.3);
+  // It keeps to the inside of the glass until it is over the rim
+  const held = std.min(out - wallAt(p.y) + 0.07, GLASS.tall + 0.04 - p.y);
   // A bead gathers at each point
-  const tip = 0.84 + std.pow(std.max(high - 0.6, 0), 1.25) * lean;
+  const tip = 0.95 + 0.18 * std.saturate(high) + std.pow(std.max(high - 0.6, 0), 1.25) * lean;
   const bead = d.vec3f(out - tip, up - high, off * out);
-  let gap = opSmoothUnion(wall, std.length(bead) - 0.2 * lively, 0.26);
+  let gap = opSmoothUnion(std.max(wall, held), std.length(bead) - 0.2 * lively, 0.26);
   // More have left it already
   const wide = (2 * Math.PI) / DROPS;
   const n = std.floor(angle / wide + 0.5);

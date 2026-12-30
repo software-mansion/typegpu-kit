@@ -27,7 +27,7 @@ import { goose, kite } from './flyers.ts';
 import { frog } from './frog.ts';
 import { createHands } from './hands.ts';
 import { createLand } from './land.ts';
-import { layOut, place } from './layout.ts';
+import { layOut, place, type Stirred } from './layout.ts';
 import { FOV, heightAt, layerAt, PAGE, readable, shiftAt, towardsSun } from './page.ts';
 import { createItems, createProp, ITEMS } from './props.ts';
 import { createRide } from './ride.ts';
@@ -79,7 +79,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const seen = (look: Look, radius: number) =>
     createProp(air, items, pixel, {
       ...look,
-      shown: () => first || items.shown(look.item, radius, 9.5),
+      shown: () => first || items.shown(look.item, radius, 9.5, look.count),
     });
 
   const veil = passes.create(root, { color: screen.veil, camera: view, label: 'clouds' });
@@ -120,10 +120,21 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   await root.compile();
 
   const audio = root.add(createAudio());
-  const state = { splash: 0, footer: 0, banner: 0, shake: 0 };
+  const state: Stirred = {
+    splash: 0,
+    footer: 0,
+    banner: 0,
+    float: 0,
+    drift: 0,
+    shake: 0,
+    drop: 0,
+    roll: 0,
+  };
   /** Seconds that a button stays down. */
-  const down = { footer: 0, banner: 0 };
+  const down = { footer: 0, banner: 0, float: 0 };
   let trip = 0;
+  /** The hour that this trip began with. */
+  let shown = values.hour;
   /** Seconds since the milk began to cover the page. */
   let poured = -1;
   let pouring = false;
@@ -135,6 +146,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     accept() {
       down.banner = 0.22;
       audio.crunch();
+    },
+    float() {
+      down.float = 0.22;
+      state.drift = 1;
+      audio.click();
     },
     splash() {
       state.splash = 1e-3;
@@ -169,8 +185,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const ray = { size: surface, ride, items, bar, layout: layOut(surface.width / surface.height) };
   const hands = createHands(ray, () => audio.wake());
   let shape = 0;
-  let dark = true;
+  /** How many of the page's words are dark: none by night, those on the clouds at dusk, most by day. */
+  let dark = -1;
   let time = 0;
+  /** How much the read-out has grown for a climb, 0 to 1. */
+  let rising = 0;
   let sun = towardsSun(values.hour);
   /** What the air's tables were last baked for. */
   let hour = -1;
@@ -193,7 +212,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const slow = ride.mode === 'splash' ? 0.35 + 0.65 * Math.min(ride.since / 0.6, 1) : 1;
       if (ride.mode === 'splash') state.splash += dt * slow;
       state.shake *= Math.exp(-dt * 6);
-      for (const name of ['footer', 'banner'] as const) {
+      state.drift = Math.max(state.drift - dt / 3.2, 0);
+      for (const name of ['footer', 'banner', 'float'] as const) {
         down[name] -= dt;
         state[name] += ((down[name] > 0 ? 1 : 0) - state[name]) * (1 - Math.exp(-dt * 34));
       }
@@ -202,10 +222,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         const before = poured;
         poured += dt * slow;
         if (before < COVERED && poured >= COVERED) {
-          // Behind the milk the page is put back, at another hour when nobody is there
-          if (ride.playing) {
+          // Behind the milk the page is put back at another hour, unless the visitor chose one
+          if (values.hour === shown) {
             trip++;
-            values.hour = HOURS[trip % HOURS.length]!;
+            shown = HOURS[trip % HOURS.length]!;
+            values.hour = shown;
           }
           state.splash = 0;
           ride.settle(WAVE - COVERED - 0.25);
@@ -214,12 +235,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       }
 
       sun = towardsSun(values.hour);
-      const inked = sun.y > 0.12;
-      if (shape !== aspect || dark !== inked || first) {
+      const inks = Number(sun.y > 0.12) + Number(sun.y > -0.02);
+      if (shape !== aspect || dark !== inks) {
         shape = aspect;
-        dark = inked;
+        dark = inks;
         ray.layout = layOut(aspect);
-        words.write(wordsOf(ray.layout, dark, sun.y > -0.02));
+        words.write(wordsOf(ray.layout, dark > 1, dark > 0));
       }
       place(items, ray.layout, ride, time, state);
       items.write();
@@ -229,17 +250,23 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const { position: glass } = items.values[ITEMS.milk]!;
       const landing =
         ride.mode === 'splash' ? 1 : ride.falling >= 0 ? Math.max(1 - ride.at / 1.6, 0) : 0;
-      const zoom = 1 + 0.55 * landing * landing * (3 - 2 * landing);
+      const close = landing * landing * (3 - 2 * landing);
+      const zoom = 1 + (aspect < 0.9 ? 0.25 : 0.5) * close;
       const lens = mat4.perspective(FOV, aspect, 0.1, 2000);
-      const besides = glass.x / (-glass.z * TAN * aspect);
-      const above = (glass.y + GLASS.milk) / (-glass.z * TAN) - middle / (PAGE * TAN);
+      // and brings it nearer to the middle of the picture
+      const across = glass.x / (-glass.z * TAN * aspect);
+      const up = (glass.y + GLASS.milk) / (-glass.z * TAN);
+      const lift = middle / (PAGE * TAN);
+      const glassAt = across + ((aspect < 0.9 ? 0 : 0.22) - across) * close;
       lens[0]! *= zoom;
       lens[5]! *= zoom;
-      lens[8] = besides * (zoom - 1);
-      lens[9] = (zoom * middle) / (PAGE * TAN) + above * (zoom - 1);
+      lens[8] = zoom * across - glassAt;
+      lens[9] = zoom * up - (up - lift) - close * 0.08;
       view.write(mat4.identity(), lens);
       pixel.write((2 * TAN) / surface.height / zoom);
       const metres = heightAt(ride.at);
+      const climbing = ride.mode === 'climb' && ride.since < 10.6 ? 1 : 0;
+      rising += (climbing - rising) * (1 - Math.exp(-dt * 6));
 
       air.place(sun, values.haze);
       air.raise(metres / 1000);
@@ -250,11 +277,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         speed: ride.speed,
         aspect,
         milk: poured,
+        glass: (glassAt * aspect) / 2,
       });
       fire.write();
       Object.assign(bar.state, {
         time,
         heat: ride.heat,
+        rise: rising,
+        beyond: ride.speed > 0 ? Math.exp(-(((ride.at - 11.35) / 0.4) ** 2)) : 0,
         stretch: Math.min(Math.abs(ride.speed) / 6, 1),
       });
       hands.point(bar.state);
@@ -264,7 +294,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
       if (first) weather.bake(frame.encoder);
       const compute = frame.encoder.beginComputePass();
-      if (hour !== values.hour || haze !== values.haze) air.bake(compute);
+      if (haze !== values.haze) air.bake(compute);
+      if (hour !== values.hour || haze !== values.haze) air.light(compute);
       if (hour !== values.hour || haze !== values.haze || eye !== metres) air.look(compute);
       ({ hour, haze } = values);
       eye = metres;

@@ -69,6 +69,7 @@ export type Mode = 'rest' | 'climb' | 'top' | 'free' | 'splash';
 export interface Events {
   readonly climb: () => void;
   readonly accept: () => void;
+  readonly float: () => void;
   readonly splash: () => void;
   readonly bump: (speed: number) => void;
 }
@@ -130,6 +131,10 @@ export function createRide(events: Events) {
       hang = 0;
       ride.enter('free');
       events.accept();
+    },
+    /** Declines the cookie: nothing falls. */
+    float() {
+      events.float();
     },
     /** Takes hold of the page. */
     hold() {

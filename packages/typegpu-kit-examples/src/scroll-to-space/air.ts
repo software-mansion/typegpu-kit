@@ -425,10 +425,13 @@ export function createAir(root: TgpuRoot) {
     raise(eye: number) {
       settings.patch({ eye });
     },
-    /** Records what depends on the sun and the haze. */
+    /** Records what depends on the haze alone. */
     bake(pass: TgpuComputePass) {
       clearPipeline.with(pass).dispatchWorkgroups(CLEAR_SIZE.x / TILE, CLEAR_SIZE.y / TILE);
       manyPipeline.with(pass).dispatchWorkgroups(MANY_SIZE / TILE, MANY_SIZE / TILE);
+    },
+    /** Records the light at every height, which depends on the sun too. */
+    light(pass: TgpuComputePass) {
       lightsPipeline.with(pass).dispatchWorkgroups(FLOORS / TILE);
     },
     /** Records what depends on the eye too. */

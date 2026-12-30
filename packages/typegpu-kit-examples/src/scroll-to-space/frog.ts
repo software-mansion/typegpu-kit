@@ -1,8 +1,10 @@
 import { opSmoothUnion, sdCapsule, sdRoundedBox3d, sdSphere, sdTorus } from '@typegpu/sdf';
 import { d, std } from 'typegpu';
 import { ITEMS } from './props.ts';
-import { CORAL, CREAM, egg, matte, type Look } from './shapes.ts';
+import { CORAL, CREAM, egg, matte, turned, type Look } from './shapes.ts';
 
+/** How much bigger the frog is than its leaf was made for. */
+const BIG = 1.35;
 const LEAF = -0.02;
 
 const frogBody = (point: d.v3f, time: number) => {
@@ -28,8 +30,15 @@ const eyes = (point: d.v3f) => {
   return sdSphere(d.vec3f(std.abs(point.x), point.yz) - d.vec3f(0.35, 1.52, 0.24), 0.165);
 };
 
-const scarf = (p: d.v3f, time: number) => {
+/** `gust` from 0 to 1 blows its end upwards. */
+const scarf = (point: d.v3f, time: number, gust: number) => {
   'use gpu';
+  const lifted = turned(point.xy - d.vec2f(0.4, 0.93), gust * 1.15 * std.step(0.4, point.x));
+  const p = std.mix(
+    point,
+    d.vec3f(lifted + d.vec2f(0.4, 0.93), point.z),
+    std.saturate((point.x - 0.4) * 8 + 0.5),
+  );
   const ring = sdTorus((p - d.vec3f(0, 0.93, 0.06)) * d.vec3f(1, 0.8, 1.12), 0.47, 0.115) * 0.8;
   // Its end streams out in what little wind there is
   const x = std.saturate((p.x - 0.35) / 1.3);
@@ -71,31 +80,32 @@ export const frog: Look = {
   label: 'frog',
   item: ITEMS.frog,
   bounds: d.vec3f(2.3, 4.6, 2.2),
-  field: (point, time) => {
+  field: (point, time, size) => {
     'use gpu';
     const p = point + d.vec3f(0, 4.1, 0);
     const balloon = std.min(envelope(p), cords(p));
-    if (p.y > 3) {
+    if (p.y > 3.2) {
       // Up here the frog is farther than its height tells
-      return std.min(balloon, p.y - 1.8);
+      return std.min(balloon, p.y - 2.5);
     }
-    const creature = std.min(std.min(frogBody(p, time), eyes(p)), std.min(scarf(p, time), pad(p)));
-    return std.min(balloon, creature);
+    const q = p / BIG;
+    const creature = std.min(frogBody(q, time), eyes(q), scarf(q, time, size.x));
+    return std.min(balloon, creature * BIG, pad(p));
   },
-  skin: (point, time) => {
+  skin: (point, time, size, lids) => {
     'use gpu';
-    const p = point + d.vec3f(0, 4.1, 0);
-    const body = frogBody(p, time);
-    const eye = eyes(p);
-    const wool = scarf(p, time);
-    const leaf = pad(p);
-    const bag = envelope(p);
-    const least = std.min(std.min(body, eye), std.min(wool, leaf), std.min(bag, cords(p)));
+    const whole = point + d.vec3f(0, 4.1, 0);
+    const p = whole / BIG;
+    const body = frogBody(p, time) * BIG;
+    const eye = eyes(p) * BIG;
+    const wool = scarf(p, time, size.x) * BIG;
+    const leaf = pad(whole);
+    const bag = envelope(whole);
+    const least = std.min(body, eye, wool, leaf, bag, cords(whole));
     if (eye <= least) {
-      // Heavy lids, that close now and then
+      // Heavy lids, that close slowly
       const q = d.vec3f(std.abs(p.x) - 0.35, p.y - 1.52, p.z - 0.24);
-      const blink = std.smoothstep(0.93, 0.98, std.sin(time * 0.9) * 0.5 + 0.5);
-      if (q.y > 0.035 - blink * 0.3 || q.y < -0.12) {
+      if (q.y > 0.035 - lids * 0.3 || q.y < -0.12) {
         return matte(d.vec3f(0.17, 0.4, 0.07), d.f32(0.6));
       }
       const pupil = std.length(d.vec2f(q.x * 0.75, q.y * 1.35)) < 0.085;
@@ -131,14 +141,14 @@ export const frog: Look = {
       const vein = std.smoothstep(
         0.03,
         0.01,
-        std.abs(std.sin(std.atan2(p.z, p.x) * 5)) * std.length(p.xz) * 0.2,
+        std.abs(std.sin(std.atan2(whole.z, whole.x) * 5)) * std.length(whole.xz) * 0.2,
       );
       return matte(std.mix(d.vec3f(0.06, 0.28, 0.12), d.vec3f(0.25, 0.5, 0.22), vein), d.f32(0.45));
     }
     if (bag <= least) {
-      const gore = std.floor((std.atan2(p.z, p.x) / (2 * Math.PI)) * 16 + 0.5);
+      const gore = std.floor((std.atan2(whole.z, whole.x) / (2 * Math.PI)) * 16 + 0.5);
       const odd = std.step(0.5, std.fract(gore * 0.5 + 0.25));
-      const band = std.step(std.abs(p.y - 5.6), 0.34);
+      const band = std.step(std.abs(whole.y - 5.6), 0.34);
       let color = std.mix(d.vec3f(0.9, 0.42, 0.1), CREAM, odd);
       color = std.mix(color, d.vec3f(0.07, 0.2, 0.32), band);
       return matte(color, d.f32(0.4));

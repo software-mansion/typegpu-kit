@@ -11,6 +11,8 @@ const TALLEST = 800;
 const WIDEST = 620;
 const ADDRESS = 0;
 const HEIGHT = 1;
+/** The share that the read-out grows by on the way up. */
+const GROWN = 0.45;
 
 const Screen = d.struct({
   size: d.vec2f,
@@ -19,10 +21,13 @@ const Screen = d.struct({
   cursor: d.vec2f,
   shown: d.f32,
   heat: d.f32,
-  /** Middle of the thumb, and how far it is stretched by its speed. */
-  thumb: d.vec2f,
+  /** Height of the thumb's middle, and how far it is stretched by its speed. */
+  thumb: d.f32,
   stretch: d.f32,
   time: d.f32,
+  /** How much the read-out has grown, and how bright the thumb trails as it leaves the air. */
+  rise: d.f32,
+  beyond: d.f32,
   /** Half the width of the read-out, and of the address, in points. */
   halves: d.vec2f,
 });
@@ -111,7 +116,7 @@ export function createBar(root: TgpuRoot, font: Font, surface: Surface) {
       const p = position.xy / s;
       const size = screen.$.size / s;
       const heat = screen.$.heat;
-      const middle = d.vec2f(size.x - TRACK / 2, screen.$.thumb.y);
+      const middle = d.vec2f(size.x - TRACK / 2, screen.$.thumb);
       // The groove that the thumb runs in
       const track = cover(size.x - TRACK - p.x, soft);
       const groove = 0.5 + 0.5 * std.smoothstep(0, 6, p.x - size.x + TRACK);
@@ -162,9 +167,22 @@ export function createBar(root: TgpuRoot, font: Font, surface: Surface) {
       color = color * (1 - flame) + d.vec3f(1, 0.42 + 0.4 * flame, 0.1 + 0.3 * flame) * flame;
       alpha = std.max(alpha, flame);
 
+      // Past the edge of the air it leaves a trail of light below it
+      const below = q.y + half.y;
+      const trace =
+        std.saturate(
+          std.exp(-std.max(below, 0) / 150) *
+            std.exp((q.x * q.x) / -46) *
+            std.smoothstep(-9, 30, below),
+        ) *
+        (screen.$.beyond * (1 - on));
+      color = std.mix(color, d.vec3f(0.42, 0.72, 1) + 0.5 * trace, trace);
+      alpha = std.max(alpha, trace);
+
       // The read-out, whose corner points at the thumb
       const tag = p - d.vec2f(size.x - TRACK - 11 - screen.$.halves.x, middle.y);
-      const pill = sdRoundedBox2d(tag, d.vec2f(screen.$.halves.x, 15), 15);
+      const tall = 15 * (1 + GROWN * screen.$.rise);
+      const pill = sdRoundedBox2d(tag, d.vec2f(screen.$.halves.x, tall), tall);
       const beak = std.max(
         std.abs(tag.y) * 0.9 + tag.x - screen.$.halves.x - 6,
         screen.$.halves.x - 12 - tag.x,
@@ -174,7 +192,7 @@ export function createBar(root: TgpuRoot, font: Font, surface: Surface) {
         std.smoothstep(
           12,
           -4,
-          sdRoundedBox2d(tag - d.vec2f(0, 3), d.vec2f(screen.$.halves.x, 15), 15),
+          sdRoundedBox2d(tag - d.vec2f(0, 3), d.vec2f(screen.$.halves.x, tall), tall),
         ) *
         0.25 *
         (1 - body) *
@@ -229,13 +247,17 @@ export function createBar(root: TgpuRoot, font: Font, surface: Surface) {
     cursor: d.vec2f(),
     shown: 0,
     heat: 0,
-    thumb: d.vec2f(),
+    thumb: 0,
+    rise: 0,
+    beyond: 0,
     stretch: 0,
     time: 0,
     halves: d.vec2f(30, 100),
   };
   let written = ['', ''];
   let sized = 0;
+  /** How far the read-out has grown, in twelfths. */
+  let large = 0;
 
   const spanOf = () => {
     const height = surface.height / state.scale;
@@ -265,7 +287,7 @@ export function createBar(root: TgpuRoot, font: Font, surface: Surface) {
       const { top, bottom } = spanOf();
       const across = width / state.scale;
       const y = bottom + (top - bottom) * (at / TALL);
-      state.thumb = d.vec2f(across - TRACK / 2, y);
+      state.thumb = y;
       const points = state.scale / surface.pixelRatio;
       const fresh = sized !== width * 1e5 + surface.height;
       sized = width * 1e5 + surface.height;
@@ -273,9 +295,12 @@ export function createBar(root: TgpuRoot, font: Font, surface: Surface) {
         const set = words.write(ADDRESS, place, { em: 14 * points });
         state.halves.y = Math.max(set.width / points / 2 + 18, Math.min(150, across * 0.25));
       }
-      if (fresh || written[HEIGHT] !== height) {
-        const set = words.write(HEIGHT, height, { em: 17 * points });
-        state.halves.x = Math.max(set.width / points / 2 + 13, 28);
+      const grown = Math.round(state.rise * 12) / 12;
+      if (fresh || written[HEIGHT] !== height || grown !== large) {
+        large = grown;
+        const scale = 1 + GROWN * grown;
+        const set = words.write(HEIGHT, height, { em: 17 * points * scale });
+        state.halves.x = Math.max(set.width / points / 2 + 13 * scale, 28 * scale);
       }
       written = [place, height];
       words.labels.patch({

@@ -97,8 +97,10 @@ export function createClouds(root: TgpuRoot, air: Air, weather: Weather) {
       const wisps = weather.solid(point / 520);
       dense -= (1 - wisps.y) * 0.2 * (1 - std.saturate(dense * 1.6));
       // Within a cloud the eye sees it torn
-      const torn = std.smoothstep(0.5, 0.64, weather.solid(point / d.vec3f(2600, 1100, 2600)).z);
-      dense *= std.mix(1, 0.03 + torn, std.smoothstep(1500, 300, t));
+      if (t < 1500) {
+        const torn = std.smoothstep(0.5, 0.64, weather.solid(point / d.vec3f(2600, 1100, 2600)).z);
+        dense *= std.mix(1, 0.03 + torn, std.smoothstep(1500, 300, t));
+      }
     }
     return std.saturate(dense * 2.4);
   };

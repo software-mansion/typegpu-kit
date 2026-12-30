@@ -55,7 +55,7 @@ export function createFire(root: TgpuRoot, items: Items, weather: Weather) {
       ).w;
       const bent = local.x + (flow - 0.5) * 0.55 * std.saturate(up * 0.4 + 0.3);
       const front = std.length(d.vec2f(bent, up * std.select(d.f32(1), d.f32(0.8), up < 0)));
-      const shock = std.exp(-std.abs(front - 1.28) * 5.5) * std.smoothstep(0.7, -0.9, up);
+      const shock = std.exp(-std.abs(front - 1.17) * 5.5) * std.smoothstep(0.7, -0.9, up);
       const halo = std.exp(-std.max(front - 1, 0) * 1.9) * 0.4;
       const wide = std.mix(1.16, 0.12, std.saturate((up - 0.2) / 8.2));
       const inside = std.exp(-std.pow(std.abs(bent) / wide, 2) * 1.7);
