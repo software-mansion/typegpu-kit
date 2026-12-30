@@ -36,6 +36,7 @@ import hexIsle from './hex-isle/meta.json';
 import jellies from './jellies/meta.json';
 import jellyWorld from './jelly-world/meta.json';
 import jumpFlood from './jump-flood/meta.json';
+import keycapTheatre from './keycap-theatre/meta.json';
 import kinetic from './kinetic/meta.json';
 import lattice from './lattice/meta.json';
 import nightMarket from './night-market/meta.json';
@@ -217,6 +218,7 @@ const list: Example[] = [
     assets: () => import('./jelly-world/assets.ts'),
   }),
   example('jump-flood', jumpFlood, () => import('./jump-flood/scene.ts')),
+  example('keycap-theatre', keycapTheatre, () => import('./keycap-theatre/scene.ts')),
   example('kinetic', kinetic, () => import('./kinetic/scene.ts'), {
     assets: () => import('./kinetic/assets.ts'),
   }),

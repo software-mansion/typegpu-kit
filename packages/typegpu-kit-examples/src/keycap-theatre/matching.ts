@@ -1,0 +1,187 @@
+// Shape-aware ASCII, after Alex Harri's "ASCII characters are not pixels": a cell takes its glyph by
+// what lies where in it. The picture's nine regions in a cell, sharpened at edges against the ring of
+// regions around them, are compared with what each glyph covers of its own nine
+
+import { randf } from '@typegpu/noise';
+import { d, std, type TgpuUniform } from 'typegpu';
+import { Board, TEXELS } from './board.ts';
+import { REGIONS, Shape, SIDE, type Legends } from './legends.ts';
+import { lightnessOf, MATTERS, Palette } from './palette.ts';
+import type { Picture } from './picture.ts';
+
+/** Regions across a cell with the ring of its neighbours' around it, and samples in one region. */
+const RING = SIDE + 2;
+const TAPS = TEXELS / SIDE;
+
+/** Contrast: against what lies past the cell, and within it. */
+const EDGE_POWER = 2.6;
+const OWN_POWER = 1.35;
+/** The difference in lightness that calls for a legend at full strength, and the least for one. */
+export const FULL = 0.3;
+export const LEAST = 0.05;
+/** How far an engraved line is from its cap in lightness. */
+const LINE = 0.3;
+/** How much farther a glyph may be than the nearest one and still be chosen. */
+const TASTE = 0.9;
+/** A legend stays until another is this much nearer. */
+const KEEP = 0.72;
+
+export const Wanted = d.struct({
+  shape: Shape,
+  /** Over 0 when the legend is lighter than the cap. */
+  way: d.f32,
+  /** The largest difference in lightness between the cap and a region. */
+  most: d.f32,
+  matter: d.u32,
+  level: d.u32,
+  /** The matter the legend is of. */
+  other: d.u32,
+  height: d.f32,
+});
+
+export function createMatching(options: {
+  readonly board: TgpuUniform<typeof Board>;
+  readonly palette: TgpuUniform<typeof Palette>;
+  readonly picture: Picture;
+  readonly legends: Legends;
+}) {
+  const { board, palette, picture, legends } = options;
+
+  /** Reads a cell of the picture: its cap, and the shape that is left for the legend. */
+  const read = (middle: d.v2f, worn: number) => {
+    'use gpu';
+    const corner = d.vec2i(std.round((middle - d.vec2f(board.$.origin) - 0.5) * TEXELS));
+    const votes = d.arrayOf(d.f32, MATTERS)();
+    const tones = d.arrayOf(d.f32, MATTERS)();
+    let height = d.f32(0);
+    for (let i = d.u32(0); i < TEXELS * TEXELS; i++) {
+      const at = corner + d.vec2i(d.vec2u(i % TEXELS, std.intdiv(i, TEXELS)));
+      const texel = std.textureLoad(picture.view.$, std.max(at, d.vec2i()), 0);
+      const matter = d.u32(texel.x + 0.5);
+      votes[matter] += 1;
+      tones[matter] += texel.y;
+      height += texel.z;
+    }
+    let matter = d.u32(0);
+    for (let i = d.u32(1); i < MATTERS; i++) {
+      if (votes[i] > votes[matter]) matter = i;
+    }
+    const tone = tones[matter] / votes[matter];
+    let level = d.u32(std.clamp(tone * 3, 0, 2.99));
+    // A cap that sits near the border of two shades keeps the one it has
+    if (std.intdiv(worn, 3) === matter && std.abs(tone * 3 - (d.f32(worn % 3) + 0.5)) < 0.68) {
+      level = worn % 3;
+    }
+    const cap = lightnessOf(palette.$.ramps[matter * 3 + level]);
+
+    const way = std.select(d.f32(-1), d.f32(1), cap < 0.52);
+
+    // Lightness over the cap's in each region, and in the ring of regions around them
+    const over = d.arrayOf(d.f32, RING * RING)();
+    let sum = d.f32(0);
+    let strongest = d.f32(0);
+    let other = matter;
+    for (let r = d.u32(0); r < RING * RING; r++) {
+      const at = d.vec2i(d.i32(r % RING), d.i32(std.intdiv(r, RING))) - 1;
+      let total = d.f32(0);
+      for (let tap = d.u32(0); tap < TAPS * TAPS; tap++) {
+        const inside = d.vec2i(d.vec2u(tap % TAPS, std.intdiv(tap, TAPS)));
+        const texel = std.textureLoad(
+          picture.view.$,
+          std.max(corner + at * TAPS + inside, d.vec2i()),
+          0,
+        );
+        const ramp = d.u32(texel.x + 0.5) * 3;
+        const along = std.saturate(texel.y) * 2;
+        const lower = d.u32(std.min(along, 1));
+        const color = std.mix(
+          palette.$.ramps[ramp + lower],
+          palette.$.ramps[ramp + lower + 1],
+          along - d.f32(lower),
+        );
+        // Lines are cut dark into light caps and light into dark ones
+        const apart = lightnessOf(color) - cap + texel.w * way * LINE;
+        total += apart;
+        const own = at.x >= 0 && at.y >= 0 && at.x < SIDE && at.y < SIDE;
+        if (own && std.abs(apart) > strongest) {
+          strongest = std.abs(apart);
+          other = d.u32(texel.x + 0.5);
+        }
+        if (own) sum += apart * std.abs(apart);
+      }
+      over[r] = total / (TAPS * TAPS);
+    }
+
+    const found = Wanted();
+    found.way = std.select(d.f32(-1), d.f32(1), sum > 0);
+    found.matter = matter;
+    found.level = level;
+    found.other = other;
+    found.height = height / (TEXELS * TEXELS);
+    for (let k = d.u32(0); k < REGIONS; k++) {
+      const x = (k % SIDE) + 1;
+      const y = std.intdiv(k, SIDE) + 1;
+      let value = std.max(over[y * RING + x] * found.way, 0);
+      // An edge that goes on past the cell is sharpened against what is there
+      let beyond = value;
+      for (let n = d.u32(0); n < 9; n++) {
+        const nx = x + (n % 3) - 1;
+        const ny = y + std.intdiv(n, 3) - 1;
+        if (nx === 0 || ny === 0 || nx === RING - 1 || ny === RING - 1) {
+          beyond = std.max(beyond, over[ny * RING + nx] * found.way);
+        }
+      }
+      if (beyond > 1e-3) {
+        value = beyond * std.pow(value / beyond, 1 + (EDGE_POWER - 1) * board.$.sharpness);
+      }
+      found.shape[k] = value;
+      found.most = std.max(found.most, value);
+    }
+    const strength = std.min(found.most / FULL, 1);
+    for (let k = d.u32(0); k < REGIONS; k++) {
+      const share = found.shape[k] / std.max(found.most, 1e-3);
+      found.shape[k] = strength * std.pow(share, 1 + (OWN_POWER - 1) * board.$.sharpness);
+    }
+    return found;
+  };
+
+  /** How unlike a glyph's shape and the wanted one are. */
+  const apartFrom = (legend: number, wanted: d.Infer<typeof Wanted>) => {
+    'use gpu';
+    let shape = d.f32(0);
+    let weight = d.f32(0);
+    for (let k = d.u32(0); k < REGIONS; k++) {
+      const off = wanted.shape[k] - legends.shapes.$[legend][k];
+      shape += off * off;
+      weight += off;
+    }
+    // By brightness alone, as plain ASCII art does it, only the total counts
+    return std.mix(weight * weight, shape, board.$.byShape);
+  };
+
+  /**
+   * The glyph nearest to a shape. `seed` favours other glyphs in each cell among those that are
+   * about as near, so a long edge reads as text and not as one letter over and over.
+   */
+  const nearestTo = (wanted: d.Infer<typeof Wanted>, now: number, seed: number) => {
+    'use gpu';
+    randf.seed(seed);
+    let best = d.u32(now);
+    let least = d.f32(1e3);
+    if (now < legends.choices) {
+      least = apartFrom(now, wanted) * KEEP;
+    }
+    for (let legend = d.u32(0); legend < legends.choices; legend++) {
+      const apart = apartFrom(legend, wanted) * (1 + randf.sample() * TASTE);
+      if (apart < least) {
+        least = apart;
+        best = legend;
+      }
+    }
+    return best;
+  };
+
+  return { read, nearestTo };
+}
+
+export type Matching = ReturnType<typeof createMatching>;

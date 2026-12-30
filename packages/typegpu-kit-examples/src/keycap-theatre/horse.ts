@@ -1,0 +1,132 @@
+import type { Bones, V3 } from './bones.ts';
+import { Matter } from './palette.ts';
+
+/** Keys in one of the horse's own units, of which it is about five long. */
+const SIZE = 9.6;
+/** Strides a second. */
+const PACE = 1.3;
+/** Where the eye sits, in the horse's units, at rest. */
+const EYE = [2.13, 1.32] as const;
+export const EYE_AT = [EYE[0] * SIZE, EYE[1] * SIZE] as const;
+
+interface Leg {
+  readonly hip: V3;
+  /** When it leaves the ground, as a share of a stride. */
+  readonly phase: number;
+  readonly hind: boolean;
+  readonly far: boolean;
+}
+const LEGS: readonly Leg[] = [
+  { hip: [-1.12, -0.12, -0.32], phase: 0.14, hind: true, far: true },
+  { hip: [1.02, -0.22, -0.3], phase: 0.68, hind: false, far: true },
+  { hip: [-1.2, -0.1, 0.3], phase: 0, hind: true, far: false },
+  { hip: [0.92, -0.24, 0.3], phase: 0.53, hind: false, far: false },
+];
+/** The share of a stride at which a leg stands straight down. */
+const DOWN = 0.25;
+const FAR_TONE = -0.3;
+
+const at = (p: V3, lift: number): V3 => [p[0] * SIZE, p[1] * SIZE, p[2] * SIZE + lift];
+/** The end of a bone from `p` at an angle from straight down. */
+const step = (p: V3, angle: number, length: number): V3 => [
+  p[0] + Math.sin(angle) * length,
+  p[1] - Math.cos(angle) * length,
+  p[2],
+];
+
+/** Where the hooves struck since the last frame, in keys from the horse's middle. */
+export type Strike = (x: number, y: number) => void;
+
+/** Poses a horse at full gallop, `lift` keys out of the board, and calls `strike` for each hoof. */
+export function createHorse(bones: Bones, strike: Strike) {
+  let stride = 0.08;
+
+  const limb = (
+    a: V3,
+    r0: number,
+    b: V3,
+    r1: number,
+    matter: number,
+    melt: number,
+    tone: number,
+    lift: number,
+  ) => bones.add(at(a, lift), r0 * SIZE, at(b, lift), r1 * SIZE, matter, melt * SIZE, tone);
+
+  return {
+    pose(dt: number, lift: number) {
+      const before = stride;
+      stride += dt * PACE;
+      const turn = stride * Math.PI * 2;
+      const bob = Math.cos(turn - 0.6) * 0.09;
+      const pitch = Math.sin(turn - 0.2) * 0.085;
+      const [c, s] = [Math.cos(pitch), Math.sin(pitch)];
+      /** Rocks a point of the body with the gallop. */
+      const rock = ([x, y, z]: V3): V3 => [x * c - y * s, x * s + y * c + bob, z];
+      const { body, hair, dark } = Matter;
+
+      for (const leg of LEGS) {
+        const t = stride - leg.phase;
+        const phase = t - Math.floor(t);
+        const swing = Math.cos(phase * Math.PI * 2);
+        const fold = phase > 0.5 ? Math.sin((phase - 0.5) * 2 * Math.PI) ** 1.4 : 0;
+        const tone = leg.far ? FAR_TONE : 0;
+        const hip = rock(leg.hip);
+        const upper = leg.hind ? 0.1 + swing * 0.78 : 0.08 + swing * 0.86;
+        const [l0, l1, l2] = leg.hind ? [0.72, 0.68, 0.32] : [0.76, 0.6, 0.28];
+        // A hind leg's hock points back, and a foreleg's knee forward
+        const lower = leg.hind ? upper - 0.4 - fold * 0.8 : upper - 0.04 - fold * 1.45;
+        const foot = lower + (leg.hind ? 0.35 : 0.15) - fold * 0.6;
+        const knee = step(hip, upper, l0);
+        const ankle = step(knee, lower, l1);
+        const hoof = step(ankle, foot, l2);
+        const thick = leg.hind ? 0.36 : 0.26;
+        limb(hip, thick, knee, 0.135, body, 0.16, tone, lift);
+        limb(knee, 0.13, ankle, 0.085, body, 0.06, tone, lift);
+        limb(ankle, 0.095, hoof, 0.13, dark, 0.02, tone, lift);
+
+        const last = before - leg.phase - DOWN;
+        if (Math.floor(last) !== Math.floor(t - DOWN)) strike(hoof[0] * SIZE, hoof[1] * SIZE);
+      }
+
+      // Quarters, the tucked belly and the chest
+      limb(rock([-1.18, 0.1, 0]), 0.5, rock([-0.45, 0.06, 0]), 0.4, body, 0.24, 0, lift);
+      limb(rock([-0.45, 0.06, 0]), 0.4, rock([0.92, 0.02, 0]), 0.52, body, 0.24, 0, lift);
+
+      // The neck stretches against the body's rocking
+      const nod = -pitch * 0.9 + Math.sin(turn + 0.5) * 0.05;
+      const reach = ([x, y, z]: V3): V3 => {
+        const [nc, ns] = [Math.cos(nod), Math.sin(nod)];
+        const [dx, dy] = [x - 1.1, y - 0.3];
+        return rock([1.1 + dx * nc - dy * ns, 0.3 + dx * ns + dy * nc, z]);
+      };
+      limb(reach([1.08, 0.24, 0]), 0.42, reach([1.86, 1.12, 0.04]), 0.23, body, 0.2, 0, lift);
+      limb(reach([1.98, 1.3, 0.06]), 0.23, reach([2.3, 1.0, 0.06]), 0.185, body, 0.1, 0, lift);
+      limb(reach([2.3, 1.0, 0.06]), 0.17, reach([2.6, 0.68, 0.06]), 0.135, body, 0.06, 0, lift);
+      limb(reach([2.04, 1.1, 0.08]), 0.21, reach([2.2, 0.98, 0.08]), 0.17, body, 0.1, 0, lift);
+      limb(reach([1.9, 1.46, 0.2]), 0.1, reach([1.86, 1.86, 0.24]), 0.03, body, 0.04, 0, lift);
+
+      // Mane and tail stream behind in waves
+      for (let i = 0; i < 6; i++) {
+        const k = i / 5;
+        const root: V3 = reach([1.84 - k * 0.86, 1.4 - k * 0.8, 0.16]);
+        const wave = Math.sin(turn * 1 - k * 2.4) * 0.16;
+        const long = 0.62 + 0.18 * Math.sin(k * Math.PI);
+        const mid: V3 = [root[0] - long * 0.55, root[1] + 0.12 + wave * 0.5, 0.2];
+        const tip: V3 = [root[0] - long * 1.15, root[1] + 0.02 + wave * 1.5, 0.16];
+        limb(root, 0.17, mid, 0.13, hair, 0.05, 0, lift);
+        limb(mid, 0.13, tip, 0.035, hair, 0.03, 0, lift);
+      }
+      let last = rock([-1.6, 0.34, 0.05]);
+      for (let i = 0; i < 5; i++) {
+        const wave = Math.sin(turn - i * 0.85);
+        const next: V3 = [last[0] - 0.36, last[1] + 0.1 - i * 0.06 + wave * 0.13, 0.05];
+        const width = [0.12, 0.19, 0.22, 0.19, 0.12, 0.03];
+        limb(last, width[i]!, next, width[i + 1]!, hair, 0.05, 0, lift);
+        last = next;
+      }
+
+      const eye = reach([EYE[0], EYE[1], 0.32]);
+      limb(eye, 0.07, eye, 0.07, dark, 0, 0, lift);
+    },
+  };
+}
