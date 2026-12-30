@@ -41,6 +41,8 @@ export interface Forecast {
   readonly look: Look;
   /** What changes once the globe has calmed, for all to see. */
   readonly later?: Partial<Look>;
+  /** How far into the glass the camera goes to see it, from 0 to 1, when not as far as usual. */
+  readonly peek?: number;
   readonly dog: Dog;
   /** The glyph on the widget. */
   readonly glyph: number;
@@ -140,7 +142,8 @@ export const forecasts: readonly Forecast[] = [
     ink: 0x5c1a52,
     paper: 0xf8c3d8,
     dog: 'roof',
-    later: { level: 0.1 },
+    later: { level: 0.02 },
+    peek: 0.1,
     glyph: GLYPH.fog,
     look: {
       sun: 0.6,

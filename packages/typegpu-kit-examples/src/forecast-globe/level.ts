@@ -104,12 +104,18 @@ export function createLevel(model: Model, look: { readonly level: number }) {
       const arm = std.smoothstep(0.035, 0.012, std.abs(side - behind * 0.42 - 0.03));
       const foam = arm * std.smoothstep(0, 0.06, behind) * std.exp(-behind * 2.6);
       const water =
-        (0.2 + (facing - 0.8) * 0.9 + 0.45 * std.exp(-std.length(off) * 5) * stage.$.swimming) *
+        (0.13 + (facing - 0.8) * 0.9 + 0.45 * std.exp(-std.length(off) * 5) * stage.$.swimming) *
           lit +
         glint * 0.6 +
         foam * 1.5 * stage.$.swimming;
+      // Seen along its surface, fog is plain paper
+      const graze = std.dot(normal, std.normalize(cameras.current.$.position - point.world));
       const thin = 0.74 + point.shape.z * 5 + (facing - 0.82) * 0.55;
-      const fog = std.mix(thin, 1, std.smoothstep(0.55, 0.9, point.rim));
+      const fog = std.mix(
+        thin,
+        1,
+        std.max(std.smoothstep(0.55, 0.9, point.rim), std.smoothstep(0.2, 0.07, graze)),
+      );
       // A line of foam where it meets the glass
       const edge = std.smoothstep(0.965, 0.985, point.rim) * (1 - stage.$.fog);
       const bright = std.saturate(std.mix(water, fog, stage.$.fog) + edge);

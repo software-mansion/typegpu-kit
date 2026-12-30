@@ -140,11 +140,11 @@ export function createActors() {
       let facing = -0.62;
       if (swims) {
         home = [
-          Math.cos(clockwise) * 0.27 - 0.05,
+          Math.cos(clockwise) * 0.22 - 0.04,
           look.level - 0.085,
           0.5 + Math.sin(clockwise) * 0.13,
         ];
-        facing = Math.atan2(-Math.cos(clockwise) * 0.13, -Math.sin(clockwise) * 0.27);
+        facing = Math.atan2(-Math.cos(clockwise) * 0.13, -Math.sin(clockwise) * 0.22);
       } else if (pose === 'roof') home = [0.3, Math.max(-0.045, look.level - 0.1), -0.05];
       else if (pose === 'shade') home = [-0.12, landAt(-0.12, 0.52) - 0.05 * DOG, 0.52];
       else home = [-0.1, landAt(-0.1, 0.52), 0.52];
@@ -193,7 +193,7 @@ export function createActors() {
       const bob = pose === 'swim' && !loose ? Math.sin(time * 5) * 0.008 : 0;
       const p = vec3.create(dog.position[0], dog.position[1]! + bob, dog.position[2]);
       if (bones) {
-        set(body, PART.dogBody, STRUCK, -0.25, undefined, [1.8, 1.8, 1.8]);
+        set(body, PART.dogBody, STRUCK, -0.25, undefined, [1.55, 1.55, 1.55]);
       } else set(body, PART.dogBody, p, yaw, dog, [size, size, size]);
       dogFrame.set(at(PART.dogBody));
       // It drops the stick, ears flat, and bends down for it in the end
@@ -244,7 +244,7 @@ export function createActors() {
       const skull = at(PART.dogHead);
       const flat = Math.max(1 - ramp(0.9, 1.2, dazed), ramp(0.7, 1, toss));
       mat4.translate(skull, EARS, local);
-      mat4.rotateZ(local, flat * 1.25, at(PART.dogEars));
+      mat4.rotateZ(local, flat * 1.9, at(PART.dogEars));
       const drop = ramp(0.08, 0.3, dazed) * (1 - ramp(1.12, 1.22, dazed));
       if (drop > 0) {
         const y = NECK[1] * (1 - drop) + 0.012 * drop;
@@ -265,9 +265,9 @@ export function createActors() {
       mat4.translation([0.3 + sway, 0.5 + (1 - c) * 0.4, 0.02], local);
       mat4.scale(local, [c, c, c], local);
       mat4.multiply(body.matrix, local, at(PART.cloud));
-      const b = look.lamps * c * (bones ? 1.15 : 0.95);
+      const b = look.lamps * c * 0.95;
       const hung = [0.29 + sway, 0.43 + (1 - c) * 0.4, 0.13];
-      mat4.translation(bones ? [0.23, 0.61, 0.5] : hung, local);
+      mat4.translation(bones ? [0.19, 0.48, 0.5] : hung, local);
       mat4.scale(local, [b, b, b], local);
       mat4.multiply(body.matrix, local, at(PART.bolt));
     },

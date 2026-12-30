@@ -44,7 +44,6 @@ export const Stage = d.struct({
   /** Where the glass was last knocked, on its surface, and the seconds since. */
   knock: d.vec4f,
 });
-export type StageValues = d.InferInput<typeof Stage>;
 
 /** Pixels a pass draws for each pixel of the final picture. */
 export const density = tgpu.accessor(d.f32, 1);
@@ -64,9 +63,6 @@ export const ModelPoint = d.struct({
   material: d.vec3f,
   part: d.u32,
 });
-
-/** What a pass leaves: how much paper shows, and whether it lies in front of the glass. */
-export const Ink = d.struct({ color: d.vec4f });
 
 /** The town, its cast, the plinth and the table: one buffer of triangles moved part by part. */
 export function createModel(root: TgpuRoot, bytes: ArrayBuffer, count: number, dither: Dither) {

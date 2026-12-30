@@ -20,7 +20,7 @@ const BONES = 0.4;
 /** Seconds of calm until the dog is on its feet again. */
 const SETTLES = 0.3;
 /** Seconds of calm until a forecast does what it does later. */
-const LATER = 1.3;
+const LATER = 0.9;
 /** World units a second that new inks spread, and where they stop counting. */
 const SPREAD = 14;
 /** How far they run until they have taken the picture. */
@@ -70,12 +70,12 @@ export function createShow(body: Body, widget: ReturnType<typeof createWidget>, 
     sinceChange = 0;
     pending = true;
     ready = false;
+    late = false;
   };
   /** Prints it: the inks spread and the widget shows it. */
   const land = () => {
     pending = false;
     sinceLand = 0;
-    late = false;
     printed = shown;
     shown = forecast;
     show.spread = 0;
@@ -214,8 +214,8 @@ export function createShow(body: Body, widget: ReturnType<typeof createWidget>, 
 
       // It leans in for a look at what it got, then out again
       if (!holding) sinceLand += dt;
-      const push = smooth(1.25, 1.8, sinceLand) * (1 - smooth(3.6, 4.2, sinceLand));
-      const near = Math.max(userZoom, push * PEEK * reach);
+      const push = smooth(1.25, 1.8, sinceLand) * (1 - smooth(3.75, 4.3, sinceLand));
+      const near = Math.max(userZoom, push * (shown.peek ?? PEEK) * reach);
       show.near += (near - show.near) * (1 - Math.exp(-dt * 6));
       const sway = Math.sin(show.time * 0.55) * 0.13;
       show.yaw += (sway - lean.x * 0.5 - show.yaw) * (1 - Math.exp(-dt * 4));
@@ -226,8 +226,6 @@ export function createShow(body: Body, widget: ReturnType<typeof createWidget>, 
   widget.settle(1, forecast.glyph);
   return show;
 }
-
-export type Show = ReturnType<typeof createShow>;
 
 function smooth(low: number, high: number, x: number) {
   const t = Math.max(0, Math.min(1, (x - low) / (high - low)));

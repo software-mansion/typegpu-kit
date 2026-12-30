@@ -178,12 +178,13 @@ export async function createScene(
     vec3.set(vec3.dot(v, right), vec3.dot(v, up), vec3.dot(v, back), out);
 
   const aim = (dt: number) => {
-    // The camera watches the dog
+    const aspect = surface.width / surface.height;
+    // The camera watches the dog, and in a tall picture keeps the widget out from under it
+    const lift = Math.max(1 - aspect, 0) * 0.5;
     const [dogX = 0, dogY = 0] = actors.dog;
     const follow = 1 - Math.exp(-dt * 3);
-    watched[0]! += (dogX * 0.9 + 0.07 - watched[0]!) * follow;
-    watched[1]! += (dogY * 0.9 + 0.19 - watched[1]!) * follow;
-    const aspect = surface.width / surface.height;
+    watched[0]! += (dogX * 1.15 + actors.heading[0] * 0.14 - watched[0]!) * follow;
+    watched[1]! += (dogY * 0.9 + 0.19 + lift - watched[1]!) * follow;
     const tall = Math.tan(FOV / 2);
     const far = Math.max(FRAME.height / 2 / tall, FRAME.width / 2 / (tall * aspect)) + 0.6;
     const nearest = NEAREST * Math.max(1, 1 / aspect);

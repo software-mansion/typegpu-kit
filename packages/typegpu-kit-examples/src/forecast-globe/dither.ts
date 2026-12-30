@@ -64,7 +64,8 @@ export const paperOf = (
   const slope =
     (2 * std.sqrt(Math.PI * std.clamp(cover, 0.03, 0.8)) * std.pow(dots.stretch, 0.65)) / spacing;
   const crisp = std.saturate((dots.height - (1 - cover)) / slope + 0.5);
-  const some = std.select(crisp, d.f32(0), cover < 0.012);
+  // The smallest dots fade in, so a gradient has no edge where they start
+  const some = crisp * std.saturate((cover - 0.008) / 0.03);
   const drawn = std.select(some, d.f32(1), cover > 0.988);
   return std.select(1 - drawn, drawn, dark);
 };

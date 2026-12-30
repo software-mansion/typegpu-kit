@@ -13,7 +13,7 @@ const LINES = [
   { em: 0.37, x: -0.965, y: 0.158, tracking: -0.035 },
   { em: 0.158, x: -0.95, y: -0.168, tracking: -0.01 },
 ] as const;
-const GLYPH = { x: 0.74, y: 0.06, size: 0.29 };
+const MARK = { x: 0.74, y: 0.06, size: 0.29 };
 /** Just off the front, so the lines never fight it for depth. */
 const FRONT = PLINTH.depth / 2 + 0.003;
 /** Changes of the number and the plea a second while the globe is shaken. */
@@ -122,7 +122,7 @@ export function createWidget(root: TgpuRoot, model: Model, font: Font) {
     at: (vertexIndex, instanceIndex) => {
       'use gpu';
       const local = (d.vec2f(d.f32(vertexIndex & 1), d.f32(vertexIndex >>> 1)) * 2 - 1) * 1.1;
-      let at = d.vec2f(GLYPH.x, GLYPH.y) + local * (GLYPH.size * glyph.$.y);
+      let at = d.vec2f(MARK.x, MARK.y) + local * (MARK.size * glyph.$.y);
       if (instanceIndex === 1) {
         at = glyph.$.zw + local * DEGREE.radius;
       }
