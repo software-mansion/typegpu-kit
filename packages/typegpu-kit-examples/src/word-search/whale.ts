@@ -86,17 +86,17 @@ const field = (p: d.v3f) => {
   if (pose.$.b.y > 0) {
     // A column that breaks into drops at its top
     const blow = d.vec3f(0.3, 0.3, 0.05);
-    const crown = blow + d.vec3f(0, 0.72 * pose.$.b.y, 0);
+    const crown = blow + d.vec3f(0, 1.02 * pose.$.b.y, 0);
     let spout = capsule(p, blow, crown, 0.035, 0.075);
     for (const i of tgpu.unroll(std.range(DROPS))) {
       const age = std.fract(pose.$.time * 0.95 + d.f32(i) / DROPS);
       const out = std.sin(d.f32(i) * 2.4) * 0.5 * age * age;
-      const at = d.vec3f(0.3 + out, 0.3 + 1.5 * age - 0.75 * age * age, 0.05);
+      const at = d.vec3f(0.3 + out, 0.3 + 2.1 * age - 1.05 * age * age, 0.05);
       spout = std.min(spout, std.length(p - at) - (0.045 + 0.045 * age) * pose.$.b.y);
     }
     if (spout < near.x) near = d.vec2f(spout, WATER);
   }
-  const eye = std.length(mirrored - d.vec3f(0.49, 0.0, 0.238)) - 0.07;
+  const eye = std.length(mirrored - d.vec3f(0.49, 0.0, 0.238)) - 0.078;
   if (eye < near.x) near = d.vec2f(eye, EYE);
   return near;
 };
@@ -107,7 +107,7 @@ const ink = (p: d.v3f, _normal: d.v3f, part: number) => {
   if (part > 2.5) return 0.9;
   if (part > 1.5) {
     // A wet black eye with a light in it
-    return 1 - std.smoothstep(0.018, 0.012, std.length(q.xy - d.vec2f(0.475, 0.018)));
+    return 1 - 1.4 * std.smoothstep(0.024, 0.018, std.length(q.xy - d.vec2f(0.472, 0.024)));
   }
   if (part > 0.5) {
     return 0.8 - 0.7 * std.smoothstep(-0.5, -0.4, q.x) * std.smoothstep(-0.3, -0.42, q.y);
@@ -118,10 +118,10 @@ const ink = (p: d.v3f, _normal: d.v3f, part: number) => {
   const around = std.atan2(q.y + 0.02, std.abs(q.z)) * 13;
   const pleat = std.smoothstep(0.2, 0.6, std.sin(around)) * std.smoothstep(-0.2, 0, q.x);
   const mouth = std.smoothstep(0.024, 0.012, std.abs(q.y - jaw)) * std.smoothstep(0.3, 0.42, q.x);
-  const patch = std.smoothstep(0.16, 0.145, std.length(q.xy - d.vec2f(0.49, 0)));
+  const patch = std.smoothstep(0.175, 0.16, std.length(q.xy - d.vec2f(0.49, 0)));
   let dark = std.mix(0.85, 0.26 + pleat * 0.56, belly);
-  dark = std.mix(dark, 0, patch);
-  return std.max(dark, mouth);
+  // Bare paper round the eye, whatever the light
+  return std.mix(std.max(dark, mouth), -0.45, patch);
 };
 
 export const whale: Creature = { field, ink };

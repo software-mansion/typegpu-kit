@@ -75,17 +75,18 @@ function directed() {
     director.draw(endX - 0.1, endY, false);
     return director.lift();
   };
-  return { director, run, stroke, heard, editions: () => edition };
+  return { director, page, run, stroke, heard, editions: () => edition };
 }
 
 it('solves the puzzle by itself, then sets another', () => {
   const { director, run, editions } = directed();
   run(1);
   expect(director.found).toEqual([true, false, false, false, false]);
-  while (editions() === 0) {
+  for (let i = 0; i < 60 && editions() === 0; i++) {
     run(1);
     expect(director.troupe.bodies.every((body) => body.origin.every(Number.isFinite))).toBe(true);
   }
+  expect(editions()).toBe(1);
   expect(director.found).toEqual([false, false, false, false, false]);
 });
 
@@ -107,4 +108,46 @@ it('solves on under a pointer left on the page', () => {
   director.hover(0, 0);
   run(50);
   expect(editions()).toBeGreaterThan(0);
+});
+
+it('finds a word in a loop drawn round it', () => {
+  const { director, page, run } = directed();
+  director.hover(0, 0);
+  const [x, y] = page.middleOf(page.words[2]!.column, page.words[2]!.row);
+  const long = page.grid.pitch * (page.words[2]!.length - 1);
+  for (let i = 0; i <= 24; i++) {
+    const angle = (i / 24) * Math.PI * 2;
+    const at = [x + Math.sin(angle) * 0.3, y - long / 2 + Math.cos(angle) * (long / 2 + 0.3)];
+    director.draw(at[0]!, at[1]!, i === 0);
+    run(1 / 60);
+  }
+  expect(director.lift()).toBe(true);
+  expect(director.found).toEqual([false, false, true, false, false]);
+});
+
+it('waits as long as a stroke is held', () => {
+  const { director, run } = directed();
+  director.draw(0, 0, true);
+  run(20);
+  expect(director.found.some(Boolean)).toBe(false);
+});
+
+it('drops the cues of an act that is cut short', () => {
+  const { run, stroke, heard } = directed();
+  stroke(2);
+  run(1);
+  heard.length = 0;
+  stroke(4);
+  run(1 / 30);
+  expect(heard.filter((name) => name === 'tick')).toEqual([]);
+});
+
+it('keeps a whale that is up for the umbrella found after it', () => {
+  const { director, run, stroke } = directed();
+  run(2);
+  expect(director.troupe.shown[0]).toBe('WHALE');
+  stroke(3);
+  run(3);
+  expect(director.troupe.shown).toEqual(['WHALE', 'UMBRELLA']);
+  expect(director.troupe.lead?.body).toBe(director.troupe.bodyOf(3));
 });

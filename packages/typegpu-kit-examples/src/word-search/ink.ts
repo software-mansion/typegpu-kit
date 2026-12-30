@@ -23,6 +23,8 @@ const Vertex = d.struct({
   along: d.f32,
   widths: d.vec2f,
   alpha: d.f32,
+  /** 1 where the line begins or ends with this piece, and has a round end. */
+  ends: d.vec2f,
   at: d.vec2f,
 });
 
@@ -136,6 +138,10 @@ export function createInk(root: TgpuRoot, sheet: Sheet, count: number) {
         along: long,
         widths: d.vec2f(a.z, end.z),
         alpha: mark.alpha,
+        ends: d.vec2f(
+          std.select(d.f32(0), d.f32(1), piece === 0),
+          std.select(d.f32(0), d.f32(1), mark.drawn * PIECES <= d.f32(piece + 1)),
+        ),
         at,
       });
     },
@@ -147,6 +153,10 @@ export function createInk(root: TgpuRoot, sheet: Sheet, count: number) {
       const cover = std.saturate(
         (std.mix(vertex.widths.x, vertex.widths.y, h) - away) / pixel + 0.5,
       );
+      // Pieces meet without overlapping, or a pale line would show a bead at each
+      const before = vertex.local.x < 0 && vertex.ends.x < 0.5;
+      const after = vertex.local.x > vertex.along && vertex.ends.y < 0.5;
+      if (before || after) return d.vec4f();
       const pulp = perlin2d.sample(vertex.at * 30);
       const alpha = cover * vertex.alpha * (0.95 - 0.25 * std.saturate(pulp * 2 - 0.3));
       return d.vec4f(RED * alpha, alpha);

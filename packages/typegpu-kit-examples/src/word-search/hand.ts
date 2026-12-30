@@ -37,6 +37,12 @@ export function createHand() {
       tumble = turns * Math.PI * 2;
     },
 
+    /** Takes hold of the pen again, wherever it flies. */
+    grasp() {
+      loose = 0;
+      speed.fill(0);
+    },
+
     /** Puts the pen at a point at once. */
     put(x: number, y: number, z: number) {
       goal[0] = tip[0] = x;

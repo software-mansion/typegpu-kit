@@ -6,7 +6,7 @@ import { createHand } from './hand.ts';
 import { loopRound, resampled, strikeThrough, type Ink, type Path } from './ink.ts';
 import { WORDS, type Page } from './layout.ts';
 import type { Stage } from './stage.ts';
-import { createTroupe } from './troupe.ts';
+import { createTroupe, HOLD } from './troupe.ts';
 
 /** Marks on the page: a loop and a line for each word, and the line being drawn. */
 export const MARKS = WORDS.length * 2 + 1;
@@ -138,10 +138,10 @@ export function createDirector(options: {
     if (does === 'watch') {
       const body = troupe.bodyOf(word);
       if (body) {
-        const wait = ACTS[WORDS[word]!].pen(t, body, page);
+        const wait = ACTS[WORDS[word]!].pen(t - HOLD, body, page);
         for (let i = 0; i < 3; i++) hand.goal[i] = wait[i]!;
       }
-      if (t > ACTS[WORDS[word]!].done && !hand.loose) go(word, 'strike');
+      if (t > ACTS[WORDS[word]!].done + HOLD && !hand.loose) go(word, 'strike');
       return 0;
     }
     if (does === 'strike') {
@@ -207,7 +207,7 @@ export function createDirector(options: {
     let [x, y] = [0, 0];
     let orbit = 0;
     const alone = !visited();
-    if (alone && (task.does === 'loop' || task.does === 'reach')) {
+    if (alone && (task.does === 'loop' || task.does === 'reach' || (lead && lead.t < 0))) {
       near = CLOSE;
       const [from, to] = endsOf(task.word);
       [x, y] = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
@@ -259,6 +259,7 @@ export function createDirector(options: {
       hover = [x, y];
       if (start || !live) {
         live = { path: [[x, y]], from: [x, y], fading: 0 };
+        hand.grasp();
         sound('pen');
       }
       const [lastX, lastY] = live.path.at(-1)!;
@@ -305,11 +306,12 @@ export function createDirector(options: {
     },
 
     update(dt: number) {
-      idle += dt;
+      const writing = live !== undefined && live.fading === 0;
+      // A stroke held still is still a stroke
+      if (!writing) idle += dt;
       let firm = 0;
       const visiting = idle < PATIENCE;
       if (visiting) {
-        const writing = live && live.fading === 0;
         if (hover) [hand.goal[0], hand.goal[1]] = hover;
         hand.goal[2] = writing ? 0 : hover ? 0.32 : 0.9;
         firm = writing ? 1 : 0.3;
@@ -329,7 +331,7 @@ export function createDirector(options: {
           lines.strike = Math.min(lines.strike + dt / PACE.strike, 1);
         }
         // Loops step back while something is up, the last one once its figure is out
-        const dim = troupe.busy && (i !== latest || (troupe.lead?.t ?? 0) > 0.9) ? 0.3 : 1;
+        const dim = troupe.busy && (i !== latest || (troupe.lead?.t ?? 0) > 0.9) ? 0.2 : 1;
         lines.shown += (dim - lines.shown) * (1 - Math.exp(-dt * 5));
         ink.show(i, lines.loop, lines.alpha * lines.shown);
         ink.show(WORDS.length + i, lines.strike, lines.alpha);

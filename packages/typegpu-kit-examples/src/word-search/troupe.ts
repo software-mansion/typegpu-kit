@@ -10,6 +10,8 @@ import type { Stage } from './stage.ts';
 const KICK = 6;
 /** Seconds of its act a figure has left once another is called. */
 const LEAVE = 1.1;
+/** Seconds a found word has to itself, its letters up off the page, before its figure comes. */
+export const HOLD = 0.5;
 
 interface Playing {
   readonly hands: Stagehands;
@@ -22,6 +24,8 @@ interface Playing {
   /** Whether it only joins another's act. */
   readonly guest: boolean;
   t: number;
+  /** Cues before this are let go: its act was cut short. */
+  from: number;
 }
 
 const rest = (): Body => ({
@@ -62,10 +66,10 @@ export function createTroupe({
     void kicks.push({ at: [x, y], radius, height: 0, kick: strength, left: KICK });
 
   /** What an act may do, with a memory of what it has done. */
-  const handsFor = (now: { readonly t: number }): Stagehands => {
+  const handsFor = (now: Pick<Playing, 't' | 'from'>): Stagehands => {
     const past = new Set<number>();
     const once = (at: number, does: () => void) => {
-      if (now.t < at || past.has(at)) return;
+      if (now.t < at || at < now.from || past.has(at)) return;
       past.add(at);
       does();
     };
@@ -74,12 +78,7 @@ export function createTroupe({
       kick,
       once,
       each(from, gap, count, does) {
-        for (let i = 0; i < count && now.t >= from + i * gap; i++) {
-          const at = from + i * gap;
-          if (past.has(at)) continue;
-          past.add(at);
-          does(i);
-        }
+        for (let i = 0; i < count; i++) once(from + i * gap, () => does(i));
       },
       toss,
       knock: (by) => stage.knock(by),
@@ -90,8 +89,8 @@ export function createTroupe({
       },
     };
   };
-  const enter = (slot: number, part: Omit<Playing, 'hands' | 't'>) => {
-    const clock = { t: 0 };
+  const enter = (slot: number, part: Omit<Playing, 'hands' | 't' | 'from'>) => {
+    const clock = { t: -HOLD, from: -HOLD };
     onstage[slot] = Object.assign(clock, part, { hands: handsFor(clock) });
   };
 
@@ -134,12 +133,17 @@ export function createTroupe({
 
       const { friend, join } = act;
       const other = 1 - slot;
-      // Whoever is up already makes way
       const before = onstage[other];
-      if (before) before.t = Math.max(before.t, before.long - LEAVE);
       const index = friend ? WORDS.indexOf(friend) : -1;
-      if (!join || index < 0 || !found[index] || onstage[other]) return;
-      Object.assign(bodies[other]!, rest(), { heart: [...heart] });
+      const joins = join && found[index] && (!before || before.word === index);
+      if (!joins) {
+        // Whoever is up already makes way
+        if (before && before.t < before.long - LEAVE) {
+          before.t = before.from = before.long - LEAVE;
+        }
+        return;
+      }
+      if (!before) Object.assign(bodies[other]!, rest(), { heart: [...heart] });
       enter(other, {
         word: index,
         play: (guest, t, on, hands) => join(guest, t, on, hands, body),
@@ -153,21 +157,25 @@ export function createTroupe({
     update(dt: number, page: Page) {
       step = dt;
       swells.length = 0;
-      onstage.forEach((now, slot) => {
-        if (!now) return;
+      // Guests last, for what they do to the figure they join
+      const order = onstage[0]?.guest ? [1, 0] : [0, 1];
+      for (const slot of order) {
+        const now = onstage[slot];
+        if (!now) continue;
         const body = bodies[slot]!;
         now.t += dt;
+        if (now.t < 0) continue;
         const { t, long } = now;
         body.time = t;
         // The word's own letters first, then all round it
         const reach = t < 0.2 ? 0.5 : 2.4 + (t - 0.2) * 6.5;
         body.reach = t < long ? reach : 0;
         now.play(body, t, page, now.hands);
-        if (t < long + 0.05) return;
+        if (t < long + 0.05) continue;
         onstage[slot] = undefined;
         body.reach = 0;
         sound('home');
-      });
+      }
     },
 
     /** Sends everyone away at once. */

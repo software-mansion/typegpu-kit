@@ -14,8 +14,11 @@ const ROUNDS = 24;
 const SLIDES = 12;
 /** How much worse than the best letter one may fit and still step over. */
 const LOYAL = 2.6;
-/** A prime past the number of cells: `cell × STRIDE + shift` modulo it gives each cell a letter of its own. */
-const PRIME = 9949;
+/**
+ * `cell × STRIDE + shift` modulo `PRIME` gives each cell a letter of its own, which is what keeps two
+ * cells from taking one letter at once. It holds while the prime is past the number of cells.
+ */
+export const PRIME = 9949;
 const STRIDE = 3571;
 /** Shape error a letter saves before two cells trade, more for each cell between them. */
 const TRADE = { least: 0.45, far: 0.04 };

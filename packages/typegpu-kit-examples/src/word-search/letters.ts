@@ -134,10 +134,14 @@ export function createLetters(
       const ringing = std.exp(-ring * ring * 0.9) * tick.$.loud;
       hop = ringing * std.select(std.max(tick.$.loud - 0.4, 0), d.f32(1), print.kind === LOOSE);
       if (print.turn > 0) {
-        const share = std.saturate((tick.$.since - d.f32(print.turn - 1) * 0.04) / 0.5);
-        hop = std.max(hop, std.sin(share * Math.PI) * 0.8);
+        // Up one after the other, and held there until the figure takes them
+        const since = tick.$.since - d.f32(print.turn - 1) * 0.045;
+        const raised = std.smoothstep(0, 0.2, since) * std.smoothstep(1.5, 1, since);
+        hop = std.max(hop, raised);
+        em *= 1 + raised * 0.4;
       }
-      goal.z += hop;
+      // Straight at the reader, to stay over the place it left
+      goal += (toward / toward.z) * hop;
     }
 
     if (tick.$.start > 0) {
@@ -219,7 +223,7 @@ export function createLetters(
       print.kind === LOOSE && held === 0 && print.found === 0,
     );
     own.pale += (paling - own.pale) * (1 - std.exp(-dt * 3.5));
-    own.red += (d.f32(print.found) - own.red) * (1 - std.exp(-dt * 6));
+    own.red += (d.f32(print.found) - own.red) * (1 - std.exp(-dt * 16));
     moving.$[gid.x] = Moving(own);
   });
   const flying = root.createComputePipeline({ compute: fly });
@@ -291,7 +295,7 @@ export function createLetters(
     // A sliver of bare paper keeps letters in the air apart from what is behind them
     const trap = std.saturate((edge + 0.06) / pixel + 0.5) * vertex.away * 0.55;
     const under = PAPER * trap;
-    return d.vec4f(std.mix(under, color, alpha), std.max(alpha, trap));
+    return d.vec4f(std.mix(under, color, alpha), alpha + trap * (1 - alpha));
   };
 
   const drawing = (label: string, wanted: 0 | 1) =>
@@ -347,7 +351,7 @@ export function createLetters(
   };
 
   /** Sends a ring through the print from a point of the page, which throws letters `loud` high. */
-  const ring = (x: number, y: number, loud = 0.3) => {
+  const ring = (x: number, y: number, loud = 0.16) => {
     state.source = d.vec2f(x, y);
     state.since = 0;
     state.loud = loud;

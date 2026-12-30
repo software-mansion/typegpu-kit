@@ -7,6 +7,10 @@ import { blob, capsule, turnX, turnY, turnZ } from './shapes.ts';
 
 const [FUR, EYE, NOSE] = [0, 1, 2];
 const HEAD = d.vec3f(0, 0.38, 0.2);
+/** How far in front of it a raised paw is. */
+const REACHES = 0.62;
+/** Less than no ink, for what stays bare paper even in the shade. */
+const CLEAN = -0.45;
 /** How much bigger its head is than a cat's, for the face to be read in letters. */
 const BIG = 1.36;
 
@@ -24,6 +28,9 @@ export const catPose = (held: {
   a: [...held.look, held.tail, 0],
   b: [...held.paw, held.raised, held.crouch],
 });
+
+/** Where its raised paw is, across and up, and how far in front of it. */
+export const pawOf = ({ b: [x, y] }: Pose) => [x, y, REACHES] as const;
 
 /** A point in the frame of its head, which turns to look. */
 const inHead = (p: d.v3f) => {
@@ -61,7 +68,7 @@ const field = (p: d.v3f) => {
     capsule(p, d.vec3f(-0.13, -0.25, 0.22), d.vec3f(-0.14, -0.84, 0.36), 0.105, 0.085),
     0.05,
   );
-  const paw = std.mix(d.vec3f(0.14, -0.84, 0.36), d.vec3f(pose.$.b.xy, 0.62), pose.$.b.z);
+  const paw = std.mix(d.vec3f(0.14, -0.84, 0.36), d.vec3f(pose.$.b.xy, REACHES), pose.$.b.z);
   const elbow = std.mix(d.vec3f(0.14, -0.5, 0.3), d.vec3f(0.3, -0.2, 0.5), pose.$.b.z);
   body = opSmoothUnion(body, capsule(p, d.vec3f(0.14, -0.2, 0.2), elbow, 0.105, 0.09), 0.05);
   body = opSmoothUnion(body, capsule(p, elbow, paw, 0.09, 0.105), 0.04);
@@ -115,13 +122,17 @@ const ink = (p: d.v3f, _normal: d.v3f, part: number) => {
     const from = q.xy - d.vec2f(0.162 * side, 0.05) - pose.$.a.xy * d.vec2f(0.026, 0.026);
     const pupil = std.smoothstep(0.074, 0.064, std.length(from * d.vec2f(1.12, 0.9)));
     const glint = std.smoothstep(0.022, 0.014, std.length(from - d.vec2f(-0.03, 0.034)));
-    return pupil * (1 - glint);
+    return std.mix(CLEAN, 1, pupil * (1 - glint));
   }
   let dark = d.f32(0.88);
   if (q.y > -0.29 && std.length(q) < 0.6) {
     // White from the brow down round the mouth, the inside of the ears pale
     const blaze = std.smoothstep(0.01, -0.02, half.x - 0.03 - std.max(-0.02 - q.y, 0) * 1.5);
-    dark = std.mix(dark, 0, blaze * std.smoothstep(0.05, 0.02, q.y) * std.smoothstep(0, 0.1, q.z));
+    dark = std.mix(
+      dark,
+      -0.2,
+      blaze * std.smoothstep(0.05, 0.02, q.y) * std.smoothstep(0, 0.1, q.z),
+    );
     const inner = std.abs(half.x - 0.24 - (q.y - 0.24) * 0.22) - 0.055 + (q.y - 0.24) * 0.2;
     dark = std.mix(
       dark,
@@ -130,18 +141,16 @@ const ink = (p: d.v3f, _normal: d.v3f, part: number) => {
         std.smoothstep(0.2, 0.24, q.y) *
         std.smoothstep(-0.05, 0, q.z),
     );
-    const mouth = std.abs(std.length(half - d.vec2f(0.05, -0.1)) - 0.05) - 0.008;
-    const lip = std.smoothstep(0.008, 0, mouth) * std.smoothstep(-0.095, -0.11, q.y);
+    const mouth = std.abs(std.length(half - d.vec2f(0.05, -0.1)) - 0.05) - 0.016;
+    const lip = std.smoothstep(0.012, 0, mouth) * std.smoothstep(-0.095, -0.11, q.y);
     dark = std.max(dark, lip * 0.9 * std.smoothstep(0.1, 0.2, q.z));
     return dark;
   }
   const bib = std.length((p.xy - d.vec2f(0, -0.1)) * d.vec2f(1, 0.55)) - 0.15;
   dark = std.mix(dark, 0, std.smoothstep(0.02, -0.02, bib) * std.smoothstep(0.1, 0.16, p.z));
   const socks = std.smoothstep(-0.68, -0.72, p.y) * std.smoothstep(0.18, 0.24, p.z);
-  const raised = d.vec3f(pose.$.b.xy, 0.62) - p;
-  const mitten = std.smoothstep(0.2, 0.17, std.length(raised)) * pose.$.b.z;
-  dark = std.mix(dark, 0.02, std.max(socks, mitten));
-  const tip = std.smoothstep(-0.16, -0.1, p.y) * std.smoothstep(0.5, 0.56, p.x) * (1 - mitten);
+  dark = std.mix(dark, 0.02, socks);
+  const tip = std.smoothstep(-0.16, -0.1, p.y) * std.smoothstep(0.5, 0.56, p.x);
   return std.mix(dark, 0.02, tip * std.smoothstep(0.35, 0.3, p.z));
 };
 

@@ -18,6 +18,12 @@ export const CELL_EM = 0.142;
 const RAYS = d.vec2u(6, 8);
 const REGIONS = d.vec2u(3, 4);
 export const REGION_COUNT = REGIONS.x * REGIONS.y;
+const RAY_COUNT = RAYS.x * RAYS.y;
+/** Rays of a region, across and down. */
+const SHARE = d.vec2u(RAYS.x / REGIONS.x, RAYS.y / REGIONS.y);
+/** The sum of squares of how far a cell's rays are from its middle, in rays, for a slope by least squares. */
+const squares = (n: number) => (n * (n * n - 1)) / 12;
+const SPREAD = d.vec2f(squares(RAYS.x) * RAYS.y, squares(RAYS.y) * RAYS.x);
 const WIDTH = COLUMNS * RAYS.x;
 const HEIGHT = ROWS * RAYS.y;
 
@@ -199,22 +205,22 @@ export function createFigures(
     for (let y = d.u32(0); y < RAYS.y; y++) {
       for (let x = d.u32(0); x < RAYS.x; x++) {
         const texel = std.textureLoad(rays.$, gid.xy * RAYS + d.vec2u(x, y), 0);
-        const region = std.intdiv(y, 2) * REGIONS.x + std.intdiv(x, 2);
-        ink[region] += texel.x * texel.y * 0.25;
+        const region = std.intdiv(y, SHARE.y) * REGIONS.x + std.intdiv(x, SHARE.x);
+        ink[region] += (texel.x * texel.y) / (SHARE.x * SHARE.y);
         cover += texel.y;
         z += texel.z * texel.y;
-        const from = d.vec2f(d.f32(x) - 2.5, 3.5 - d.f32(y));
+        const from = d.vec2f(d.f32(x) - (RAYS.x - 1) / 2, (RAYS.y - 1) / 2 - d.f32(y));
         slope += from * texel.z * texel.y;
       }
     }
-    const spread = d.vec2f(140, 252) * (CELL / d.vec2f(RAYS));
-    const whole = cover > 47;
+    const spread = SPREAD * (CELL / d.vec2f(RAYS));
+    const whole = cover > RAY_COUNT - 1;
     gathered.$[gid.y * COLUMNS + gid.x] = Gathered({
       a: d.vec4f(ink[0], ink[1], ink[2], ink[3]),
       b: d.vec4f(ink[4], ink[5], ink[6], ink[7]),
       c: d.vec4f(ink[8], ink[9], ink[10], ink[11]),
       z: z / std.max(cover, 1),
-      cover: cover / 48,
+      cover: cover / RAY_COUNT,
       slope: std.select(d.vec2f(), slope / spread, whole),
     });
   });
