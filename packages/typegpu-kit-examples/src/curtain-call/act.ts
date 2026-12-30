@@ -4,8 +4,21 @@
 export type V3 = [number, number, number];
 
 /** Seconds the show lasts. */
-export const DURATION = 14;
-/** When the rabbit has the stage to itself. */
+export const DURATION = 11;
+/** The show's seconds, and the beats of the act they fall on: it hurries to the nose. */
+const PACE = [
+  [0, 0], [0.7, 1.45], [1.2, 2.3], [2.5, 4.4], [3, 5.2], [3.7, 6.05], [4.6, 6.85], [5.5, 8.1],
+  [6, 8.6], [6.5, 9.4], [7.2, 10.25], [7.7, 10.85], [DURATION, 14],
+] as const;
+/** The beat of the act `seconds` into the show. */
+export function beatAt(seconds: number) {
+  let k = 1;
+  while (k < PACE.length - 1 && PACE[k]![0] < seconds) k++;
+  const [from, a] = PACE[k - 1]!;
+  const [until, b] = PACE[k]!;
+  return a + (b - a) * Math.min(1, Math.max(0, (seconds - from) / (until - from)));
+}
+/** The beat at which the rabbit has the stage to itself. */
 export const SWAP = 7.4;
 
 /** Height of the boards, and where the hat stands: the middle of its mouth. */
@@ -321,9 +334,8 @@ function rabbitAt(t: number): Figure {
   return it;
 }
 
-/** Everyone's pose at `time` in the show. */
-export function castAt(time: number): Cast {
-  const t = Math.min(DURATION, Math.max(0, time));
+/** Everyone's pose at a beat of the act. */
+export function castAt(t: number): Cast {
   const knock =
     t > 1.5 && t < 2.3 ? Math.sin(t * 21) * 0.05
     : t > 2.6 && t < 4.4 ? -0.1 + Math.sin(t * 27) * 0.02
@@ -372,7 +384,7 @@ export interface Offstage {
 /** A performer behind the gap: a nose or two ears find a way out, then the face follows. */
 function lurking(figure: Figure, off: Offstage, time: number, rabbit: boolean): Figure {
   const { poke, peer, press, fright, gaze } = off;
-  const it = standing(off.x, -0.72 + 0.1 * Math.max(poke, press), time);
+  const it = standing(off.x, -0.72 + 0.1 * poke + 0.2 * press, time);
   const sniff = Math.sin(time * 15) * 0.012 * Math.max(0, Math.sin(time * 2.1)) * poke;
   const sway = Math.sin(time * 3.1) * 0.025 * poke;
   const height = off.y + (rabbit ? mix(-0.24, 0, peer) : 0.02) + peer * 0.05 + fright * 0.04;
@@ -402,12 +414,12 @@ function lurking(figure: Figure, off: Offstage, time: number, rabbit: boolean): 
   const beat = Math.sin(time * 5) * 0.06 * press;
   it.hands = [
     mix3(
-      add(it.chest, -0.26, raise - 0.05, 0.1 + press * 0.2),
+      add(it.chest, -0.26, raise - 0.05, 0.1 - press * 0.06),
       [off.x - 0.24, height - 0.17, 0.02],
       grip,
     ),
     mix3(
-      add(it.chest, 0.26, raise - 0.05 + beat, 0.1 + press * 0.24),
+      add(it.chest, 0.26, raise - 0.05 + beat, 0.1 - press * 0.06),
       [off.x + 0.24, height - 0.13, 0.02],
       grip,
     ),
@@ -415,10 +427,10 @@ function lurking(figure: Figure, off: Offstage, time: number, rabbit: boolean): 
   return blend(figure, it, off.away);
 }
 
-/** The pose at `time` in the show, with whoever has the stage slipping off to the gap. */
-export function castOff(time: number, off: Offstage, clock: number): Cast {
-  const cast = castAt(time);
+/** The pose at a beat of the act, with whoever has the stage slipping off to the gap. */
+export function castOff(beat: number, off: Offstage, clock: number): Cast {
+  const cast = castAt(beat);
   if (off.away <= 0) return cast;
-  if (time < SWAP) return { ...cast, magician: lurking(cast.magician, off, clock, false) };
+  if (beat < SWAP) return { ...cast, magician: lurking(cast.magician, off, clock, false) };
   return { ...cast, rabbit: lurking(cast.rabbit, off, clock, true) };
 }

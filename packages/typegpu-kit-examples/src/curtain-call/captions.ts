@@ -1,7 +1,7 @@
 import { DURATION, SWAP } from './act.ts';
 import type { Director } from './director.ts';
 
-/** What the captions say as the show passes each time. */
+/** What the captions say as the act passes each beat. */
 const LINES: readonly (readonly [number, string])[] = [
   [0, '[expectant hush]'],
   [1.5, '[rummaging]'],
@@ -21,10 +21,10 @@ export function captionOf(state: Director['state']) {
   if (!playing) {
     if (off.fright > 0.4) return '[shriek]';
     if (state.snatched > 0.2) return '[offended rustling]';
-    if (off.poke > 0.5) return state.show < SWAP ? '[suspicious sniffing]' : '[smug silence]';
+    if (off.poke > 0.5) return state.beat < SWAP ? '[suspicious sniffing]' : '[smug silence]';
     return state.falling > 0.3 ? '[disappointed groan]' : '';
   }
   if (state.hauled < 0.4) return '[pulley squeaks]';
   if (state.show >= DURATION - 0.1) return '';
-  return LINES.filter(([at]) => state.show >= at).at(-1)?.[1] ?? '';
+  return LINES.filter(([at]) => state.beat >= at).at(-1)?.[1] ?? '';
 }

@@ -27,6 +27,10 @@ export const Mood = d.struct({
   stage: d.f32,
   sheen: d.f32,
   time: d.f32,
+  /** How far the velvet shows its solver's batches instead of its dye. */
+  nerds: d.f32,
+  /** 0 while nothing can be seen of the stage, which then is not marched. */
+  awake: d.f32,
   /** Height of the stage above its place in the wide window. */
   lift: d.f32,
 });

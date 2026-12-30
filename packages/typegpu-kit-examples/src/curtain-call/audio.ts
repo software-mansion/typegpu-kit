@@ -1,3 +1,4 @@
+import { DURATION } from './act.ts';
 import { between } from './math.ts';
 import type { Cue, Director, Heard } from './director.ts';
 
@@ -43,6 +44,8 @@ export function createAudio(): Heard & {
   let hauled = 0;
   let show = 0;
   let turned = 0;
+  /** When the applause has died down. */
+  let quietAt = 0;
 
   const start = () => {
     if (typeof AudioContext === 'undefined') return;
@@ -109,6 +112,9 @@ export function createAudio(): Heard & {
   };
 
   const applause = (level: number) => {
+    // A scrub back and forth over the bow starts no second round
+    if (!context || context.currentTime < quietAt) return;
+    quietAt = context.currentTime + CLAPS.over;
     for (let k = 0; k < CLAPS.count; k++) {
       const t = Math.random() ** 1.4;
       hiss({
@@ -182,7 +188,7 @@ export function createAudio(): Heard & {
       const at = context.currentTime;
       master.gain.setTargetAtTime(this.on ? LEVEL * state.volume * 1.4 : 0, at, 0.03);
       const haul = Math.abs(state.hauled - hauled) / dt;
-      const drag = state.scrubbing ? Math.abs(state.show - show) / dt / 14 : 0;
+      const drag = state.scrubbing ? Math.abs(state.show - show) / dt / DURATION : 0;
       const pull = state.grip > 0 ? state.haste * 0.5 : 0;
       const quick = between(Math.max(haul * 0.5, drag * 0.9, pull), 0, 1);
       rustle.gain.gain.setTargetAtTime(quick * 0.5, at, 0.05);

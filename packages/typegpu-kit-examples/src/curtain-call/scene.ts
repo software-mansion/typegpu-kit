@@ -31,6 +31,7 @@ import { captionOf } from './captions.ts';
 import { createLight } from './light.ts';
 import { createPlayer, knobAt } from './player.ts';
 import { createStage } from './stage.ts';
+import { createStats } from './stats.ts';
 import { createVelvet } from './velvet.ts';
 
 const HDR = 'rgba16float';
@@ -96,7 +97,9 @@ export async function createScene(
   const players = createCast(root);
   const stage = createStage(players, light);
   const player = createPlayer(root, light);
-  const labels = createLabels(root, text.font(root, options.font), light);
+  const font = text.font(root, options.font);
+  const labels = createLabels(root, font, light);
+  const stats = createStats(root, font);
   const { pointer, cursor } = createCursor(root);
 
   const shadow = passes.create(root, {
@@ -113,7 +116,7 @@ export async function createScene(
     shared: [light.map],
   });
   scene.add(velvet.velvet, velvet.fringe, cords, player.sheet, stage);
-  scene.add(player.beads, labels.drawing, cursor);
+  scene.add(player.beads, labels.drawing, ...stats.drawings, cursor);
   const glow = bloom.create(root, { source: screen.hdr, settings: { threshold: 1.1 } });
   const final = finish.create(root, {
     format: LDR,
@@ -125,11 +128,13 @@ export async function createScene(
   const smooth = post.fxaa(root, { format: surface.format, source: screen.ldr });
   await root.compile();
 
-  const sim = clock.fixedStep({ step: STEP });
+  const sim = clock.fixedStep({ step: STEP, maxSteps: 4 });
   let time = 0;
   let hung = false;
   /** How far the view has closed in on the card, for full screen. */
   let zoomed = 0;
+  /** How far the velvet shows its solver's colours. */
+  let nerds = 0;
   const lean = { x: 0, y: 0, toX: 0, toY: 0 };
   const stroked: [number, number] = [9, 9];
 
@@ -229,7 +234,7 @@ export async function createScene(
       director.update(dt, time, layout);
       const { state } = director;
       const [half, high] = layout.window;
-      const cast = castOff(state.show, state.off, time);
+      const cast = castOff(state.beat, state.off, time);
       players.pose(cast);
 
       cloth.slide(layout, 0.05 - Math.max(0, state.hauled) * half * 0.36);
@@ -255,12 +260,16 @@ export async function createScene(
         stroke: d.vec4f(
           ...strokes, (strokes[0] - stroked[0]) * brush, (strokes[1] - stroked[1]) * brush,
         ),
+        frame: dt,
         draught: d.vec3f(0, 0, values.draught),
-        limbs: limbsOf(state.show < SWAP ? cast.magician : cast.rabbit, state.show >= SWAP, layout.lift),
+        limbs: limbsOf(state.beat < SWAP ? cast.magician : cast.rabbit, state.beat >= SWAP, layout.lift),
       });
       stroked[0] = strokes[0];
       stroked[1] = strokes[1];
 
+      nerds += ((state.nerds ? 1 : 0) - nerds) * clock.ease(dt, 9);
+      const { off } = state;
+      const seen = state.playing || state.changing || state.falling > 0.02 || state.grip > 0 || off.poke > 0.01 || state.stage > 0.01;
       light.mood.patch({
         house: state.house,
         stage: state.stage,
@@ -268,6 +277,8 @@ export async function createScene(
         window: d.vec2f(half, high),
         time,
         lift: layout.lift,
+        nerds,
+        awake: seen ? 1 : 0,
       });
       player.controls.patch({
         played: state.show / DURATION,
@@ -283,9 +294,11 @@ export async function createScene(
         at: d.vec3f(...state.cursor.at, 0.01),
         shown: state.cursor.shown,
         pressed: state.cursor.pressed,
+        touch: layout.lift < 0 ? 1 : 0,
       });
       labels.show(state.show);
       labels.caption(state.captions ? captionOf(state) : '');
+      stats.update(state.nerds, dt, values.velvet, state.changing);
       audio.update(state, dt);
 
       const pass = frame.encoder.beginComputePass();
@@ -293,6 +306,7 @@ export async function createScene(
         cloth.fit(layout);
         player.fit(layout);
         labels.fit(layout);
+        stats.fit(layout);
         cloth.hang(pass);
         hung = true;
       }

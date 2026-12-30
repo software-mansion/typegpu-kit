@@ -1,5 +1,5 @@
 import { cameras, passes } from '@typegpu/kit';
-import tgpu, { d, std } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
 import { cordRow, threadAt, type Cloth } from './cloth.ts';
 import { COLS, HALVES, HEM } from './layout.ts';
 import type { Velvet } from './velvet.ts';
@@ -36,9 +36,15 @@ export function createCords(cloth: Cloth, velvet: Velvet) {
       const hem = now.$[threadAt(COLS - 1, HEM, half)].xyz;
       const knob = rig.$.knob.xyz;
       const long = std.distance(hem, knob);
-      const sag = std.mix(0.13, 0.012, rig.$.knob.w) * std.min(long, 1);
+      const sag = std.mix(0.75, 0.012, rig.$.knob.w) * std.min(long, 1);
       const arc = 4 * t * (1 - t);
-      const at = std.mix(knob, hem, t) + d.vec3f(0, -sag * arc, 0.17 * arc);
+      const line = std.mix(knob, hem, t);
+      // Slack, it lies along the sill; the knob pulls it taut
+      const sill = std.mix(knob.y, -rig.$.window.y + 0.014, std.smoothstep(0, 0.16, t));
+      const low = line.y - sag * arc;
+      const lies = std.smoothstep(-0.05, 0.05, sill - low);
+      const y = std.mix(low, std.max(sill, low), lies);
+      const at = d.vec3f(line.x, y, line.z + 0.17 * arc);
       // Over the sill it lies on the card, before it goes in through the window
       const over = 1 - std.smoothstep(0, 0.14, at.y + rig.$.window.y);
       return d.vec3f(at.xy, std.max(at.z, std.mix(at.z, 0.03, over)));

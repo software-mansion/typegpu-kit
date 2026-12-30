@@ -9,6 +9,8 @@ import { box, TO_LAMP, WINDOW_CORNER, type Light } from './light.ts';
 const BACK = -1.75;
 /** The follow spot's lamp, high at the front of the house. */
 const SPOT = d.vec3f(-0.55, 1.75, 1.15);
+/** Where the moon hangs across the wide stage. */
+const MOON = -0.62;
 /** Ray steps, for the picture and for a shadow. */
 const STEPS = 72;
 const SHADOW_STEPS = 22;
@@ -34,6 +36,12 @@ export function createStage(players: Players, light: Light) {
     return d.vec3f(0, mood.$.lift, 0);
   };
 
+  /** How far apart the props hang, for the width of the window. */
+  const spread = () => {
+    'use gpu';
+    return 0.25 + 0.75 * (mood.$.window.x / 1.6);
+  };
+
   /** Moon and stars of gilt card, hung on threads, and the shells of the footlights. */
   const props = (p: d.v3f) => {
     'use gpu';
@@ -41,13 +49,13 @@ export function createStage(players: Players, light: Light) {
     let near = Near({ far: std.max(p.z + 1.3, 0.02), stuff: PAPER });
     if (p.z < -1.28) {
       const sway = std.sin(mood.$.time * 0.7) * 0.02;
-      const m = p - d.vec3f(-0.62 + sway, 0.36, -1.42);
+      const m = p - d.vec3f(MOON * spread() + sway, 0.36, -1.42);
       const crescent = std.max(std.length(m.xy) - 0.2, 0.17 - std.length(m.xy - d.vec2f(0.09, 0.04)));
       const thread = std.max(std.length(m.xz + d.vec2f(0.1, 0)) - 0.0035, -m.y);
       near.far = std.min(std.max(crescent, std.abs(m.z) - 0.018), thread) * 0.9;
       for (let k = 0; k < 3; k++) {
         const f = d.f32(k);
-        const s = p - d.vec3f(0.12 + f * 0.36 + std.sin(mood.$.time * 0.8 + f * 2) * 0.015, 0.52 - std.abs(f - 1) * 0.16, -1.35);
+        const s = p - d.vec3f((0.12 + f * 0.36) * spread() + std.sin(mood.$.time * 0.8 + f * 2) * 0.015, 0.52 - std.abs(f - 1) * 0.16, -1.35);
         const turn = std.atan2(s.y, s.x) + 0.3 * f;
         const star = std.length(s.xy) - 0.042 - 0.018 * std.cos(turn * 5 - Math.PI / 2);
         const string = std.max(std.length(s.xz) - 0.003, -s.y);
@@ -91,6 +99,7 @@ export function createStage(players: Players, light: Light) {
   /** Share of the spot's light past the cast. */
   const shadow = (p: d.v3f) => {
     'use gpu';
+    if (mood.$.awake < 0.5) return d.f32(1);
     const way = std.normalize(SPOT - p);
     let lit = d.f32(1);
     let t = d.f32(0.03);
@@ -163,7 +172,7 @@ export function createStage(players: Players, light: Light) {
     'use gpu';
     const h = p.y - FLOOR;
     let color = std.mix(d.vec3f(0.05, 0.33, 0.36), d.vec3f(0.006, 0.045, 0.1), std.saturate(h / 1.7));
-    const halo = std.length(p - d.vec2f(-0.62, 0.36));
+    const halo = std.length(p - d.vec2f(MOON * spread(), 0.36));
     color += d.vec3f(0.28, 0.3, 0.2) * std.exp(-halo * halo * 7);
     const brush = perlin2d.sample(p * d.vec2f(3, 11)) * 0.12 + perlin2d.sample(p * d.vec2f(16, 40)) * 0.07;
     color *= 1 + brush;
@@ -232,6 +241,7 @@ export function createStage(players: Players, light: Light) {
       let grazed = d.f32(0);
       let grazedStuff = d.f32(0);
       for (let i = 0; i < STEPS; i++) {
+        if (mood.$.awake < 0.5) break;
         const near = field(eye + way * t);
         if (near.far < 0.0009) {
           hit = true;

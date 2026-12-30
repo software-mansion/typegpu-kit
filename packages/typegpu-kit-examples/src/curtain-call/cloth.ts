@@ -17,14 +17,28 @@ const BEND = 4;
 /** Inverse masses of the velvet, and of its gold: the braid at the hem and the fringe's strands. */
 const LIGHT = 1;
 const HEAVY = 0.45;
+/** The furthest a limb shoves a thread in a substep, whatever the frame moved it by. */
+const SHOVE = 0.009;
 /** The fastest a thread moves, in world units a second. */
-const FASTEST = 9;
+const FASTEST = 7;
 /** Air drag along a thread's normal and in every direction, per second. */
 const DRAG = { broadside: 3.2, all: 0.55 };
 /** Columns by the wall, which always hang behind the card. */
 const WALL = COLS * 0.4;
 /** Rows of the heading that keep their pleats, stiffened as buckram is. */
 const BUCKRAM = 9;
+
+/** What the solver does, for the stats that players keep for nerds. */
+export const SOLVER = {
+  batches: 14,
+  substeps: SUBSTEPS,
+  rate: Math.round(1 / STEP),
+  constraints:
+    HALVES *
+    ((COLS - 1) * (HEM + 1) + COLS * (ROWS - 1) +
+      2 * (COLS - 1) * HEM +
+      (COLS - BEND) * (HEM + 1) + COLS * (ROWS - BEND) + COLS * (ROWS - 2)),
+};
 
 /** Performer's limbs that push the cloth, as round cones. */
 export const LIMBS = 5;
@@ -58,6 +72,8 @@ export const Rig = d.struct({
   knob: d.vec4f,
   /** Where the pointer strokes the pile in x and y, and which way. */
   stroke: d.vec4f,
+  /** Seconds of the frame, which the pile and the light in the folds take to settle. */
+  frame: d.f32,
   /** Draught from the stage. */
   draught: d.vec3f,
   limbs: d.arrayOf(Limb, LIMBS),
@@ -221,7 +237,7 @@ export function createCloth(root: TgpuRoot) {
     const lines = byColumn ? ROWS : ROWS / 2;
     return (pass: TgpuComputePass) => {
       pass.setPipeline(pipeline);
-      pass.dispatchWorkgroups(Math.ceil((columns + stride) / 16), Math.ceil((lines + stride) / 8), HALVES);
+      pass.dispatchWorkgroups(Math.ceil(columns / 16), Math.ceil(lines / 8), HALVES);
     };
   };
   const both = (options: { across: number; down: number; compliance: number; pushes?: boolean }) => [
@@ -231,6 +247,7 @@ export function createCloth(root: TgpuRoot) {
   const constraints = [
     ...both({ across: BEND, down: 0, compliance: COMPLIANCE.fold, pushes: true }),
     ...both({ across: 0, down: BEND, compliance: COMPLIANCE.fold, pushes: true }),
+    ...both({ across: 0, down: 2, compliance: COMPLIANCE.fold, pushes: true }),
     ...both({ across: 1, down: 1, compliance: COMPLIANCE.bias }),
     ...both({ across: 1, down: -1, compliance: COMPLIANCE.bias }),
     ...both({ across: 1, down: 0, compliance: COMPLIANCE.weave }),
@@ -301,12 +318,12 @@ export function createCloth(root: TgpuRoot) {
 
     // Each half's leading corner is tied to the scrubber's knob by a cord on a reel
     if (c >= COLS - CORNER.cols && r <= HEM && r > HEM - CORNER.rows) {
-      const paid = reels.$[half];
-      if (c === COLS - 1 && r === HEM && rig.$.knob.w < 0.5) {
-        reels.$[half] = std.distance(point, rig.$.knob.xyz) + 0.015;
-      }
-      if (rig.$.knob.w > 0.5) {
-        const pulled = leash(point, rig.$.knob.xyz, paid, 0.25);
+      if (rig.$.knob.w < 0.5) {
+        if (c === COLS - 1 && r === HEM) {
+          reels.$[half] = std.distance(point, rig.$.knob.xyz) + 0.015;
+        }
+      } else {
+        const pulled = leash(point, rig.$.knob.xyz, reels.$[half], 0.25);
         const pull = pulled - point;
         point += pull * std.min(1, 0.012 / std.max(std.length(pull), 1e-5));
       }
@@ -323,7 +340,7 @@ export function createCloth(root: TgpuRoot) {
       const far = std.length(out);
       const radius = std.mix(limb.baseRadius, limb.tipRadius, t) + rig.$.thick * 0.5;
       if (far < radius) {
-        point += out * ((radius - far) / std.max(far, 1e-5));
+        point += out * (std.min(radius - far, SHOVE) / std.max(far, 1e-5));
         const slide = point - start;
         const outward = out / std.max(far, 1e-5);
         point -= (slide - outward * std.dot(slide, outward)) * 0.25;
@@ -429,11 +446,11 @@ export function createCloth(root: TgpuRoot) {
     }
     const open = std.saturate(1 - (hidden / AROUND.length) * 2.6);
 
-    let nap = threads.$[i].nap * (1 - 0.0025);
+    let nap = threads.$[i].nap * std.exp(-0.15 * rig.$.frame);
     const stroke = rig.$.stroke;
     const touch = 1 - std.smoothstep(0.02, 0.1, std.distance(here.xy, stroke.xy));
     nap += (stroke.zw - nap * std.length(stroke.zw)) * touch * std.saturate(normal.z);
-    threads.$[i] = Thread({ normal, open: std.mix(threads.$[i].open, open, 0.6), nap });
+    threads.$[i] = Thread({ normal, open: std.mix(threads.$[i].open, open, 1 - std.exp(-55 * rig.$.frame)), nap });
   });
 
   const over = (pass: TgpuComputePass, pipeline: ReturnType<typeof pipelineOf>) => {
@@ -459,8 +476,7 @@ export function createCloth(root: TgpuRoot) {
     },
     /** Slides each half's leading edge `lead` past the middle, negative when parted. */
     slide(layout: Layout, lead: number) {
-      for (let half = 0; half < HALVES; half++) pleats.lay(layout, half, lead);
-      pins.write(pleats.pins);
+      if (pleats.lay(layout, lead)) pins.write(pleats.pins);
     },
     hang: (pass: TgpuComputePass) => over(pass, hang),
     grasp: (pass: TgpuComputePass) => over(pass, grasp),

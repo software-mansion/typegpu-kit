@@ -1,4 +1,4 @@
-import tgpu, { d, std, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { FLOOR, HAT, type Cast, type Figure, type V3 } from './act.ts';
 
 /** A performer's joints, with the frame of the head worked out. */

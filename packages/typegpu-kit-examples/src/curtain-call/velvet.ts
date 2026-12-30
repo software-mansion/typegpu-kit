@@ -1,8 +1,8 @@
 import { cameras, passes } from '@typegpu/kit';
 import { perlin2d } from '@typegpu/noise';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { threadAt, type Cloth } from './cloth.ts';
-import { COLS, COUNT, HALVES, HEM, ROWS } from './layout.ts';
+import { COLS, HALVES, HEM, ROWS } from './layout.ts';
 import { TO_LAMP, type Light } from './light.ts';
 
 /** Rows of the gold braid sewn above the fringe. */
@@ -10,6 +10,14 @@ const BRAID = 6;
 /** Strands of fringe to a thread's width, and the segments each bends in. */
 const STRANDS = 2;
 const BENDS = ROWS - 1 - HEM;
+
+/** Colours of the four batches that keep the folds open, in linear values. */
+const BATCHES = tgpu.const(d.arrayOf(d.vec3f, 4), [
+  d.vec3f(1, 0.16, 0.2),
+  d.vec3f(1, 0.62, 0.08),
+  d.vec3f(0.06, 0.62, 0.66),
+  d.vec3f(0.32, 0.2, 0.85),
+]);
 
 /** A point of the velvet. */
 const Point = d.struct({
@@ -80,11 +88,12 @@ export function createVelvet(root: TgpuRoot, cloth: Cloth, light: Light) {
     'use gpu';
     const view = std.normalize(cameras.current.$.position - point);
     const crush = perlin2d.sample(thread * d.vec2f(0.06, 0.034) + 3.7);
-    const crease = perlin2d.sample(thread * d.vec2f(0.21, 0.06) + 11.3);
+    const warp = d.vec2f(crush, perlin2d.sample(thread * d.vec2f(0.05, 0.09) + 31.1)) * 5;
+    const crease = perlin2d.sample((thread + warp) * d.vec2f(0.21, 0.075) + 11.3);
     const fuzz = perlin2d.sample(thread * 2.3) * 0.6 + perlin2d.sample(thread * 5.1) * 0.4;
     const lie =
       nap * 0.75 +
-      d.vec2f(crease * 0.24 + fuzz * 0.2, -0.12 + crush * 0.34 + crease * 0.12 + fuzz * 0.16);
+      d.vec2f(crease * 0.42 + fuzz * 0.2, -0.12 + crush * 0.5 + crease * 0.3 + fuzz * 0.16);
     const normal = std.normalize(face + d.vec3f(lie, 0));
 
     const toEye = std.saturate(std.dot(normal, view));
@@ -97,7 +106,9 @@ export function createVelvet(root: TgpuRoot, cloth: Cloth, light: Light) {
     // Fibres catch light that runs across them: the sheen of an inverted lobe about the half vector
     const middle = std.normalize(TO_LAMP + view);
     const skew = std.saturate(1 - std.dot(normal, middle) ** 2);
-    const lobe = std.pow(skew, 1.1);
+    // Crushed pile lies in patches, some of which turn their tips to the light
+    const patches = std.saturate(0.62 + crease * 0.85 + crush * 0.55);
+    const lobe = std.pow(skew, 1.35) * patches;
 
     const dye = mood.$.dye;
     const bright = std.mix(dye, d.vec3f(1, 0.4, 0.4), 0.13) * mood.$.sheen;
@@ -114,7 +125,17 @@ export function createVelvet(root: TgpuRoot, cloth: Cloth, light: Light) {
     const room = std.mix(d.vec3f(0.07, 0.05, 0.09), d.vec3f(0.42, 0.4, 0.42), mood.$.house);
     color += room * (dye * deep * 0.55 + bright * (tips * deep * 0.5));
     color += dye * dye * ((1 - deep) * open * 0.1 * (mood.$.house + 0.2));
-    return color * std.mix(0.42, 1, open) * (1 + fuzz * 0.3);
+    color *= std.mix(0.42, 1, open) * (1 + fuzz * 0.3);
+    if (mood.$.nerds > 0.01) {
+      // The batches of the folds' constraints: blocks of threads that are solved together
+      const block = std.floor(thread / 4);
+      const which = d.u32((block.x % 2) + (block.y % 2) * 2);
+      const cell = std.fract(thread / 4) - 0.5;
+      const seam = std.smoothstep(0.5, 0.36, std.max(std.abs(cell.x), std.abs(cell.y)));
+      const plain = 0.05 + (lit * 0.5 + tips * 0.35 * past + room.x * 0.4) * open;
+      color = std.mix(color, BATCHES.$[which] * (plain * std.mix(0.35, 1.25, seam)), mood.$.nerds);
+    }
+    return color;
   };
 
   /** Gold thread: a warm metal under the lamp, the footlights and the room. */
@@ -244,7 +265,7 @@ export function createVelvet(root: TgpuRoot, cloth: Cloth, light: Light) {
     },
   });
 
-  return { velvet, fringe, gold, count: COUNT };
+  return { velvet, fringe, gold };
 }
 
 export type Velvet = ReturnType<typeof createVelvet>;

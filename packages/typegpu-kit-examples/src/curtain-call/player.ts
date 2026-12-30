@@ -34,6 +34,7 @@ export const BUTTONS = {
   volume: { index: 2, x: 0.48 },
   captions: { index: 3, x: -0.3 },
   full: { index: 4, x: -0.1 },
+  nerds: { index: 5, x: -0.5 },
 } as const;
 /** Radius of a button's target, and of the large one. */
 export const TARGET = 0.095;
@@ -101,6 +102,11 @@ export function createPlayer(root: TgpuRoot, light: Light) {
       );
       return std.min(frame, lines - 0.0042);
     }
+    if (index === BUTTONS.nerds.index) {
+      const r = std.length(p);
+      const teeth = std.smoothstep(-0.35, 0.35, std.cos(std.atan2(p.y, p.x) * 8)) * 0.009;
+      return std.max(r - 0.034 - teeth, 0.0155 - r);
+    }
     const q = std.abs(p);
     const corner = std.abs(box(q, d.vec2f(0.045, 0.036), 0.004)) - 0.0052;
     return std.max(corner, std.max(0.018 - q.x, 0.012 - q.y));
@@ -114,6 +120,7 @@ export function createPlayer(root: TgpuRoot, light: Light) {
     if (index === BUTTONS.volume.index) x = left + BUTTONS.volume.x;
     if (index === BUTTONS.captions.index) x = -left + BUTTONS.captions.x;
     if (index === BUTTONS.full.index) x = -left + BUTTONS.full.x;
+    if (index === BUTTONS.nerds.index) x = -left + BUTTONS.nerds.x;
     return d.vec2f(x, controls.$.buttons);
   };
 
@@ -149,7 +156,9 @@ export function createPlayer(root: TgpuRoot, light: Light) {
 
       const past = light.pastVelvet(d.vec3f(p, 0.004), d.vec3f(0, 0, 1), 9);
       const lit = falls(p, past);
-      let page = std.mix(d.vec3f(0.013, 0.007, 0.018), d.vec3f(0.79, 0.665, 0.53), house);
+      // Down through amber, as a dimmed lamp goes
+      const dusk = std.mix(d.vec3f(0.95, 0.5, 0.32), d.vec3f(1), house * house);
+      let page = std.mix(d.vec3f(0.013, 0.007, 0.018), d.vec3f(0.79, 0.665, 0.53) * dusk, house * house);
       // The card's shadow on the page, thrown away from the lamp
       const away = p - d.vec2f(0.05, middle - 0.075);
       const drop = 1 - std.smoothstep(-0.16, 0.2, box(away, half, 0.1));
@@ -158,7 +167,7 @@ export function createPlayer(root: TgpuRoot, light: Light) {
       const spill = std.exp(-std.max(card, 0) * 2.4) * mood.$.stage * (1 - house);
       page += d.vec3f(0.036, 0.012, 0.012) * spill;
 
-      let face = std.mix(d.vec3f(0.034, 0.018, 0.036), d.vec3f(0.93, 0.89, 0.83), house);
+      let face = std.mix(d.vec3f(0.034, 0.018, 0.036), d.vec3f(0.93, 0.89, 0.83) * dusk, house);
       const edge = std.smoothstep(-0.012, 0, card);
       face += std.mix(0.05, 0.06, house) * edge * std.saturate((p.y - middle) / half.y + 0.4);
       // A dark lip round the window, lighter on the side that faces the lamp
@@ -183,7 +192,7 @@ export function createPlayer(root: TgpuRoot, light: Light) {
       const track = std.mix(std.mix(face, dark, 0.17 + 0.16 * ready), red, done);
       face = std.mix(face, track, ink(rail, px));
 
-      for (let k = 0; k < 5; k++) {
+      for (let k = 0; k < 6; k++) {
         const index = d.f32(k);
         const on = std.select(d.f32(0), d.f32(1), at.over === index);
         const q = p - buttonAt(k);

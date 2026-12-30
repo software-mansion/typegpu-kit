@@ -55,9 +55,9 @@ const layout = (x: number, y: number, fit: readonly [number, number], middle: nu
   half: x + 0.13,
 });
 
-/** A wide video, and a tall one for a phone held upright. */
+/** A wide video, and a tall one that fills a phone held upright. */
 export const WIDE = layout(1.6, 0.9, [3.6, 2.76], -0.285);
-export const TALL = layout(0.96, 1.24, [2.2, 3.52], -0.3);
+export const TALL = layout(0.96, 1.46, [2.12, 3.98], -0.27);
 
 /** Aspect ratios below this take the tall window. */
 const UPRIGHT = 0.95;
