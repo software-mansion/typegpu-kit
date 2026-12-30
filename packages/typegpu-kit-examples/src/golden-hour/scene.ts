@@ -27,6 +27,8 @@ import { viewOf } from './view.ts';
 
 const HDR = 'rgba16float';
 const LDR = 'rgba8unorm';
+/** The most pixels that the viewfinder is drawn with. */
+const PIXELS = 1_700_000;
 
 export interface SceneOptions {
   readonly font: Baked;
@@ -44,9 +46,9 @@ function openAt(angle: number) {
   const stops: readonly (readonly [number, number])[] = [
     [-13, 0.62],
     [-9, 0.62],
-    [-5, 0.45],
-    [-1.6, 0.36],
-    [0.6, 0.5],
+    [-5, 0.34],
+    [-1.6, 0.27],
+    [0.6, 0.46],
     [5, 0.68],
     [12, 0.85],
     [30, 1],
@@ -60,10 +62,13 @@ function openAt(angle: number) {
 
 /** A camera app whose exposure slider is the sun, and a sitter who waits for the right light. */
 export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
-  const screen = targets.create(root, surface, {
-    hdr: { format: HDR, sampled: true },
-    ldr: { format: LDR, sampled: true },
-  });
+  const screen = targets.create(
+    root,
+    surface,
+    { hdr: { format: HDR, sampled: true }, ldr: { format: LDR, sampled: true } },
+    // The viewfinder is marched, so a large screen gets it enlarged under sharp controls
+    { resolution: () => Math.min(Math.sqrt(PIXELS / (surface.width * surface.height)), 1) },
+  );
   const values = { haze: 1.5, pace: 1, flare: 1, sound: true };
   const sitter = createSitter();
   const shot = root.createUniform(Shot);
@@ -91,7 +96,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const audio = root.add(createAudio());
   let view = viewOf(surface.width, surface.height);
-  const play = createPlay(() => {
+  /** What is left of the flash, and how far the camera has closed in while the shutter is held. */
+  let flash = 0;
+  let zoom = 1;
+  const shoot = () => {
     const { angle } = play;
     const height = Math.abs(Math.asin(view.sunAt(angle).y) * (180 / Math.PI));
     prints.take(verdictOf(angle, sitter.blinks), [
@@ -99,7 +107,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       angle < 0 ? 'below' : 'up',
     ]);
     audio.shutter();
-  });
+    // It fires by itself in the dark
+    flash = angle < 0 ? 1 : 0;
+  };
+  const play = createPlay({ shoot, restart: () => prints.clear() });
   sitter.onPose = (k) => audio.pose(k);
 
   const settings: Settings<typeof values> = {
@@ -138,8 +149,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       time += dt;
       const size = `${surface.width} ${surface.height}`;
       const resized = shape !== size;
-      if (resized) view = viewOf(surface.width, surface.height);
       shape = size;
+      const close = play.held > 0.12 ? 1.09 : 1;
+      zoom += (close - zoom) * (1 - Math.exp(-dt * 3.2));
+      view = viewOf(surface.width, surface.height, zoom);
       audio.on = values.sound;
       play.update(dt, view, values.pace);
       const tick = Math.round(hourOf(play.angle) * 6);
@@ -157,15 +170,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         tan,
         aspect,
         shift,
-        pixel,
-        time,
+        pixel: pixel * (surface.height / screen.hdr.region.height),
+        time: time % 3600,
         open: openAt(play.angle),
         sun: d.vec2f(sun.x / ahead / aspect, sun.y / ahead + shift),
         flare: values.flare,
+        flash,
       });
       const { head } = posed;
+      const mood = moodAt(play.angle);
       const face = view.project(head.x, head.y, head.z);
-      controls.update(dt, view, play, face, moodAt(play.angle) === 'gold', view.scale / surface.pixelRatio);
+      controls.update(dt, view, play, face, mood === 'gold', mood === 'asleep', view.scale / surface.pixelRatio);
       prints.update(dt, view);
 
       const hazier = haze !== values.haze;
@@ -181,9 +196,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       scene.record(frame);
       glow.record(frame);
       final.record(frame, screen.ldr);
-      if (prints.record(frame, view)) controls.state.flash = 1;
+      if (prints.record(frame, view, face)) controls.state.flash = 1;
       smooth.record(frame, surface.view(frame));
       app.record(frame, { clear: false });
+      flash *= Math.exp(-dt * 14);
     },
   };
 }

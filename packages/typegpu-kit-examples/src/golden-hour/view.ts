@@ -7,20 +7,21 @@ const EYE = 0.92;
 const TALLEST = 800;
 const NARROWEST = 520;
 /** The angle up to which the icon sits right on the sun. */
-const EXACT = 12;
-const TOP = 0.86;
+const EXACT = 14;
+const TOP = 0.9;
 
 export type View = ReturnType<typeof viewOf>;
 
-/** The picture's framing for a surface, and where its controls lie, in points from the top left. */
-export function viewOf(width: number, height: number) {
+/** The picture's framing for a surface and a zoom, and where its controls lie, in points from the top left. */
+export function viewOf(width: number, height: number, zoom = 1) {
   const aspect = width / height;
-  const tan = Math.max(0.36, 0.262 / aspect);
-  const shift = aspect < 1 ? 0.06 : -0.03;
+  const tan = Math.max(0.36, 0.262 / aspect) / zoom;
+  // Closing in keeps the face where it is
+  const shift = (aspect < 1 ? 0.06 : 0) - (zoom - 1) * (aspect < 1 ? 0.35 : 0.8);
   const scale = Math.min(height / TALLEST, width / NARROWEST);
   const size = { x: width / scale, y: height / scale };
   /** Where the sun goes down, from the middle, in halves of the picture's height. */
-  const across = Math.min(0.6, aspect * 0.8);
+  const across = Math.min(0.74, aspect * 0.8) * zoom;
   const azimuth = Math.atan(across * tan);
   const sunAt = (angle: number) => towardsSun(angle, azimuth);
   const project = (x: number, y: number, z: number) => ({
@@ -55,6 +56,7 @@ export function viewOf(width: number, height: number) {
       return (low + high) / 2;
     },
   };
+  const tray = { x: Math.min(100, size.x * 0.16), y: size.y - 78 };
   return {
     aspect,
     tan,
@@ -66,8 +68,8 @@ export function viewOf(width: number, height: number) {
     sunAt,
     project,
     rail,
-    dial: { x: size.x / 2, y: size.y - 128, half: Math.min(200, size.x / 2 - 24), hour: 108 },
-    shutter: { x: size.x / 2, y: size.y - 58, r: 32 },
-    tray: { x: Math.min(100, size.x * 0.16), y: size.y - 82 },
+    dial: { x: size.x / 2, y: size.y - 120, half: Math.min(200, size.x / 2 - tray.x - 64), hour: 108 },
+    shutter: { x: size.x / 2, y: size.y - 54, r: 32 },
+    tray,
   };
 }

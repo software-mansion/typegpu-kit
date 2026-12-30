@@ -47,19 +47,19 @@ const HARSH: Pose = {
   crest: [0.12, 1.5],
 };
 const MELTED: Pose = {
-  centre: [0.06, 0.34, 0],
-  size: [0.6, 0.33, 0.5],
-  bend: [-0.16, 0.78, 0.1],
-  head: [-0.4, 0.66, 0.42],
-  turn: [-0.15, -0.12, 0.42],
-  elbowA: [-0.66, 0.2, 0.2],
-  handA: [-0.86, 0.06, 0.52],
-  elbowB: [0.72, 0.24, 0.2],
-  handB: [0.92, 0.06, 0.5],
-  kneeA: [-0.3, 0.12, 0.5],
-  kneeB: [0.34, 0.12, 0.5],
-  footA: [-0.36, 0.04, 0.86],
-  footB: [0.44, 0.04, 0.84],
+  centre: [0.26, 0.3, 0],
+  size: [0.5, 0.31, 0.46],
+  bend: [-0.26, 1.42, 0.06],
+  head: [-0.66, 0.42, 0.46],
+  turn: [-0.05, -0.05, 0.55],
+  elbowA: [-0.4, 0.1, 0.26],
+  handA: [-1.16, 0.03, 0.3],
+  elbowB: [0.86, 0.14, 0.2],
+  handB: [1.34, 0.03, 0.42],
+  kneeA: [0.02, 0.14, 0.5],
+  kneeB: [0.46, 0.14, 0.5],
+  footA: [-0.08, 0.04, 0.88],
+  footB: [0.6, 0.04, 0.84],
   face: [0.6, 0.15, 1, 1],
   gaze: [-0.1, 0.32],
   tail: [0.35, 1.85],
@@ -185,14 +185,11 @@ export function createSitter() {
   let nextBlink = 2;
 
   const sitter = {
-    /** Seconds in the gold, or -1. */
-    get posing() {
-      return gold;
-    },
     /** Called as it strikes a pose, with which one. */
     onPose: (_pose: number) => {},
+    /** Whether a blink has just shut eyes that were open. */
     get blinks() {
-      return blinking > 0.45 && now[starts.face]! > 0.7;
+      return blinking > 0.45 && now[starts.face]! < 0.7;
     },
     update(dt: number, angle: number) {
       time += dt;

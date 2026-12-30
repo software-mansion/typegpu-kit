@@ -143,6 +143,8 @@ export function createPrints(root: TgpuRoot, font: Font, picture: Picture) {
   }
   let taken: Taken[] = [];
   let count = 0;
+  /** Seconds since the tray began to empty, or 0. */
+  let leaving = 0;
   let waiting: { verdict: string; stamp: readonly [string, string] } | undefined;
 
   return {
@@ -153,14 +155,20 @@ export function createPrints(root: TgpuRoot, font: Font, picture: Picture) {
       waiting = { verdict, stamp };
     },
     /** Copies the viewfinder if a picture of it was asked for, and returns whether it did. */
-    record(frame: Frame, view: View) {
+    record(frame: Frame, view: View, face: { x: number; y: number }) {
       if (!waiting) return false;
       const cell = count++ % PRINTS;
       taken = [...taken, { cell, age: 0, turn: Math.sin(count * 5.1) * 0.13, shift: count }].slice(-PRINTS);
-      const half = Math.min(0.42, view.aspect * 0.49);
+      // From above its crest to below its knees, unless it lies on the ground
+      const half = Math.min(0.36, view.aspect * 0.49);
+      const top = Math.min(Math.max(face.y / view.size.y - half * 0.56, 0.01), 0.98 - half * 2);
+      // The part of the texture that the viewfinder was drawn into
+      const { region, output } = picture;
+      const x0 = region.width / output.props.size[0];
+      const y0 = region.height / output.props.size[1];
       crop.write({
-        middle: d.vec2f(0.5, Math.min(0.02 + half, 0.42)),
-        half: d.vec2f(half / view.aspect, half),
+        middle: d.vec2f(0.5 * x0, (top + half) * y0),
+        half: d.vec2f((half / view.aspect) * x0, half * y0),
         cell,
       });
       const { verdict, stamp } = waiting;
@@ -181,11 +189,20 @@ export function createPrints(root: TgpuRoot, font: Font, picture: Picture) {
       waiting = undefined;
       return true;
     },
+    /** Empties the tray. */
+    clear() {
+      leaving = 1e-3;
+    },
     update(dt: number, view: View) {
+      if (leaving > 0) leaving += dt;
+      if (leaving > 0.7) {
+        taken = [];
+        leaving = 0;
+      }
       const { scale, size, tray } = view;
       screen.write(d.vec2f(size.x * scale, size.y * scale));
       const small = 96;
-      const large = Math.min(size.y * 0.36, size.x * 0.52);
+      const large = Math.min(size.y * 0.32, size.x * 0.4);
       const rows = Array.from({ length: PRINTS }, (_, k) => {
         const print = taken[k - (PRINTS - taken.length)];
         if (!print) return { ...NONE };
@@ -194,10 +211,11 @@ export function createPrints(root: TgpuRoot, font: Font, picture: Picture) {
         const down = ease(Math.min(Math.max((print.age - SHOWN) / DROP, 0), 1));
         const lift = 1 - down;
         // Held up beside the sitter, or before it on a narrow screen
-        const up = { x: size.x < 700 ? size.x * 0.33 : size.x * 0.19, y: size.y * 0.47 };
+        const up = size.x < 700 ? { x: size.x * 0.24, y: size.y * 0.7 } : { x: large * 0.68, y: size.y * 0.46 };
         const at = {
           x: up.x + (tray.x + Math.sin(print.shift * 2.3) * 5 - up.x) * down,
-          y: up.y + (1 - pop) * size.y * 0.5 + (tray.y + Math.cos(print.shift * 3.1) * 4 - up.y) * down,
+          y: up.y + (1 - pop) * size.y * 0.5 + (tray.y + Math.cos(print.shift * 3.1) * 4 - up.y) * down +
+            leaving * leaving * 420,
         };
         const bounce = Math.exp(-Math.max(print.age - SHOWN - DROP, 0) * 9) * down * 0.1;
         return {

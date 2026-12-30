@@ -239,14 +239,16 @@ export function createBird(bird: TgpuUniform<typeof Bird>) {
       const base = std.mix(d.vec3f(0.86, 0.82, 0.78), d.vec3f(0.95, 0.4, 0.33), blush * 0.75);
       // Rows of scales, each a feather, over the body alone
       const from = p - b.centre;
-      const row = from.y * 15;
-      const turn = std.atan2(from.x, from.z) * 5.2;
+      const row = from.y * 12;
+      const turn = std.atan2(from.x, from.z) * 4.14;
       const line = std.floor(row);
       const shift = 0.5 * std.fract(line * 0.5) * 2;
       const cell = d.vec2f(std.fract(turn + shift) - 0.5, std.fract(row));
       const scale = std.length(d.vec2f(cell.x * 1.5, cell.y - 0.75)) - 0.62;
-      const on = std.smoothstep(b.size.y * 1.1, b.size.y * 0.3, std.abs(from.y)) * (1 - b.melt * 0.7);
-      return base * (1 - 0.2 * on * std.smoothstep(-0.12, 0.08, scale));
+      const on = std.smoothstep(b.size.y * 1.1, b.size.y * 0.3, std.abs(from.y)) *
+        std.smoothstep(1.2, 1.02, std.length(from.xz / b.size.xz)) *
+        (1 - b.melt * 0.7);
+      return base * (1 - 0.12 * on * std.smoothstep(-0.12, 0.08, scale));
     },
   };
 }

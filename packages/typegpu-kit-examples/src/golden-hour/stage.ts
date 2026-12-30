@@ -22,6 +22,8 @@ export const Shot = d.struct({
   sun: d.vec2f,
   /** How much of a picture's glare is in the lens, 0 to 1. */
   flare: d.f32,
+  /** What is left of the camera's flash, 0 to 1. */
+  flash: d.f32,
 });
 
 const REACH = 1.28;
@@ -68,8 +70,11 @@ const crust = (p: d.v2f, soft: number) => {
   const seam = (second - first) * 0.7;
   const line = std.smoothstep(0.075 + blur, 0, seam) * (0.05 / (0.05 + blur * 0.6));
   const low = perlin2d.sample(p * 0.42 + d.vec2f(2.3, 0.7)) + 0.3 * perlin2d.sample(p * 1.7);
-  const front = p - d.vec2f(0.5, 1.7);
-  const pond = low * 1.1 + 0.08 + 0.35 * std.exp(-std.dot(front * front, d.vec2f(0.28, 1.1)));
+  // Dry under its feet, and a mirror before them
+  const front = p - d.vec2f(0.2, 2.1);
+  const feet = p - d.vec2f(-0.15, -0.15);
+  const pond =
+    low * 1.1 + 0.08 + 0.6 * std.exp(-std.dot(front * front, d.vec2f(0.09, 0.28))) - 0.5 * std.exp(-std.dot(feet * feet, d.vec2f(1.1, 2.6)));
   const wet = std.smoothstep(0.02, 0.1 + blur, pond) * (1 - line * 0.35);
   const rough = std.saturate(1 - soft * 9);
   const grain = perlin2d.sampleWithGradient(p * 7).yz * 0.03 + perlin2d.sampleWithGradient(p * 31).yz * 0.012;
@@ -173,6 +178,19 @@ export function createStage(options: {
     return std.smoothstep(0.5, 0.12, air.sun().y);
   };
 
+  /** Rises to 1 once the sun is well down. */
+  const night = () => {
+    'use gpu';
+    return std.smoothstep(-0.05, -0.16, air.sun().y);
+  };
+
+  /** The camera's own light, already as bright as the camera is open for. */
+  const flashOn = (facing: number, t: number) => {
+    'use gpu';
+    const near = shot.$.eye.z / std.max(t, 1);
+    return (shot.$.flash * 0.5 * near * near * std.saturate(facing)) / (air.light().exposure * shot.$.open);
+  };
+
   const featherLight = (plume: d.InferGPU<typeof Plume>, normal: d.v3f, direction: d.v3f) => {
     'use gpu';
     const light = air.light();
@@ -199,6 +217,7 @@ export function createStage(options: {
     const sun = air.sun();
     const hit = march(from, direction, std.select(d.i32(34), d.i32(84), fine), soft);
     const solid = hit.t > 0 && hit.t < limit;
+    const direct = std.select(d.f32(0.12), d.f32(1), fine);
     let color = d.vec3f(behind);
     for (let pass = 0; pass < 2; pass++) {
       for (let i = 0; i < 3; i++) {
@@ -208,7 +227,8 @@ export function createStage(options: {
         if (plume.cover <= 0 || plume.t < 0 || plume.t > limit || inFront !== (pass === 1)) {
           continue;
         }
-        const lit = featherLight(plume, fan.normal, direction);
+        const lit =
+          featherLight(plume, fan.normal, direction) + plume.tint * flashOn(0.6 * direct, plume.t);
         const through = color * (plume.tint * plume.tint) * 0.3;
         color = std.mix(color, lit + through, plume.cover);
       }
@@ -239,10 +259,10 @@ export function createStage(options: {
       // Light that bounces off the lit salt, and less of it near the sitter's own feet
       const low = std.saturate(p.y * 0.9);
       const closed = 0.5 + 0.5 * std.saturate(bird.gapAt(p + n * 0.12) / 0.12);
-      let lit = light.sun * shade * (wrap / Math.PI) + ambient(n) * closed * ((0.75 + 0.25 * low) * std.mix(1, 2.3, evening()));
+      let lit = light.sun * shade * (wrap / Math.PI) + ambient(n) * closed * ((0.75 + 0.25 * low) * (std.mix(1, 2.3, evening()) + 2 * night()));
       // The light inside of thin feathers is warmer than on them
       lit *= std.mix(d.vec3f(1), d.vec3f(1.12, 0.94, 0.84), soften * 2 * (1 - std.abs(facing)));
-      color = albedo * lit;
+      color = albedo * (lit + flashOn(-std.dot(n, direction) * direct, hit.t));
       const edge = std.pow(std.saturate(1 + std.dot(n, direction)), 4) * std.smoothstep(0, 0.2, p.y);
       const ahead = std.saturate(std.dot(direction, sun));
       if (soften > 0) {
@@ -279,7 +299,9 @@ export function createStage(options: {
     const under = p - d.vec3f(c.x, 0, c.z);
     const covered = 1 - (0.5 * std.exp(-std.dot(under, under) * 2.6)) / (0.55 + c.y * 0.7);
     const facing = std.saturate(std.dot(ground.normal, sun));
-    let color = ground.albedo * (light.sun * open * (facing / Math.PI) + light.up * covered * std.mix(1, 1.9, evening()));
+    let color = ground.albedo * (light.sun * open * (facing / Math.PI) +
+        light.up * covered * std.mix(1, 1.9, evening()) +
+        flashOn(d.f32(0.32), t));
     if (ground.wet > 0.01) {
       const wave = perlin2d.sampleWithGradient(p.xz * 3 + shot.$.time * 0.25).yz * 0.004;
       const n = std.normalize(d.vec3f(wave.x, 1, wave.y));

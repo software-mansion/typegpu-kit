@@ -186,11 +186,6 @@ export function createAir(root: TgpuRoot) {
       'use gpu';
       return d.vec3f(settings.$.sun);
     },
-    /** The camera's exposure where the eye is. */
-    exposure: () => {
-      'use gpu';
-      return lightOut.$.exposure;
-    },
     between,
     /** `color` seen through `t` kilometres of air along `direction`. */
     through: (color: d.v3f, direction: d.v3f, t: number) => {

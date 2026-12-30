@@ -33,6 +33,8 @@ const Controls = d.struct({
 const YELLOW = d.vec3f(1, 0.82, 0.12);
 const HOURS = [12, 13, 14, 15, 16, 17, 18, 19];
 const CLOCK = HOURS.length;
+/** Letters that rise from a sleeper. */
+const SNORES = 3;
 const [DAWN_OF_GOLD, END_OF_GOLD] = [hourOf(GOLD.high), hourOf(GOLD.low)];
 
 /** What the camera app draws over its viewfinder, in points. */
@@ -71,7 +73,7 @@ export function createControls(root: TgpuRoot, font: Font) {
       const beam = std.max(std.abs(spoke) * (Math.PI / 4) * r - 1.25, std.abs(r - 17.5) - 3.2);
       const body = std.min(r - 9.5, beam);
       ink = std.max(ink, std.saturate(0.5 - (body * u.grown) / soft));
-      shade = std.max(shade, 0.3 * std.smoothstep(30, 8, r));
+      shade = std.max(shade, 0.16 * std.smoothstep(24, 10, r));
 
       // The dial, whose ticks run under its pointer, gold where the light is
       const q = p - u.dial.xy;
@@ -106,18 +108,23 @@ export function createControls(root: TgpuRoot, font: Font) {
 
       // The finger of the show
       const t = std.length(p - u.finger.xy);
-      const touch = (std.smoothstep(31, 30, t) * 0.3 + std.saturate(1 - std.abs(t - 30) / 1.6) * 0.65) * u.finger.z;
-      white = std.max(white, touch);
+      const size = 23 - 3 * u.pressed;
+      const under = std.smoothstep(size + 16, size - 4, std.length(p - u.finger.xy - d.vec2f(0, 5)));
+      shade = std.max(shade, under * 0.42 * u.finger.z);
+      const tip = std.saturate(0.5 - (t - size) / soft) * u.finger.z;
+      const round = 0.8 + 0.2 * std.smoothstep(size, size - 7, t);
 
-      const alpha = std.max(shade, std.max(ink, white));
+      const drawn = std.max(shade, std.max(ink, white));
       let color = std.mix(d.vec3f(1) * white, YELLOW * ink, std.step(white, ink));
+      color = std.mix(color, d.vec3f(1, 0.74, 0.6) * round, tip * 0.94);
+      const alpha = std.max(drawn, tip * 0.94);
       color = color * (1 - u.flash) + u.flash;
       return d.vec4f(color, alpha * (1 - u.flash) + u.flash);
     },
   });
 
   const words = text.create(root, font, {
-    capacity: HOURS.length + 1,
+    capacity: HOURS.length + 1 + SNORES,
     length: 16,
     place: text.screen,
     label: 'camera words',
@@ -131,6 +138,8 @@ export function createControls(root: TgpuRoot, font: Font) {
     pressed: 0,
     flash: 0,
     turn: 0,
+    asleep: 0,
+    snore: 0,
   };
   let sized = 0;
   let stamp = '';
@@ -139,7 +148,7 @@ export function createControls(root: TgpuRoot, font: Font) {
   return {
     drawings: [drawing, words.drawing] as const,
     state,
-    update(dt: number, view: View, play: ReturnType<typeof createPlay>, face: { x: number; y: number }, gold: boolean, points: number) {
+    update(dt: number, view: View, play: ReturnType<typeof createPlay>, face: { x: number; y: number }, gold: boolean, asleep: boolean, points: number) {
       const near = (rate: number) => 1 - Math.exp(-dt * rate);
       const follow = first ? 1 : near(9);
       first = false;
@@ -176,7 +185,12 @@ export function createControls(root: TgpuRoot, font: Font) {
       });
       const fresh = sized !== size.x * scale + scale * 1e4;
       sized = size.x * scale + scale * 1e4;
-      if (fresh) HOURS.forEach((h, k) => words.write(k, String(h), { em: 14 * points }));
+      if (fresh) {
+        HOURS.forEach((h, k) => words.write(k, String(h), { em: 14 * points }));
+        for (let k = 0; k < SNORES; k++) {
+          words.write(CLOCK + 1 + k, 'z', { em: (30 + k * 12) * points });
+        }
+      }
       const now = clockOf(play.angle);
       if (fresh || now !== stamp) {
         stamp = now;
@@ -196,6 +210,18 @@ export function createControls(root: TgpuRoot, font: Font) {
         position: d.vec3f(dial.x * scale, (dial.y - 34) * scale, 0),
         color: gold ? d.vec4f(1, 0.66, 0.02, 1) : d.vec4f(1, 1, 1, 1),
       };
+      state.asleep += ((asleep ? 1 : 0) - state.asleep) * near(3);
+      state.snore = (state.snore + dt * 0.32) % 1;
+      for (let k = 0; k < SNORES; k++) {
+        const t = (state.snore + k / SNORES) % 1;
+        const place = d.vec3f(
+          (state.focus.x + 46 + t * 60 + Math.sin(t * 9 + k) * 8) * scale,
+          (state.focus.y - 44 - t * 110) * scale,
+          0,
+        );
+        const seen = Math.min(t * 5, 1) * (1 - t) * 1.5 * state.asleep;
+        labels[CLOCK + 1 + k] = { position: place, color: d.vec4f(1, 0.94, 0.86, Math.min(seen, 1)) };
+      }
       words.labels.patch(labels);
     },
   };

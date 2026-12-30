@@ -4,27 +4,34 @@ import type { View } from './view.ts';
 /** Seconds without a touch before the show goes on by itself, and that it takes to wind back. */
 const PATIENCE = 6;
 const REWIND = 1.5;
-/** The show: seconds and the angle of the sun, which a finger drags, lets sink and drags on. */
+/**
+ * The show: seconds and the angle of the sun. A finger drags it into the gold, back out to see the
+ * sitter fall apart, and in again, and holds the shutter while it stands still.
+ */
 const DAY: readonly (readonly [number, number])[] = [
-  [0, 80],
-  [0.35, 80],
-  [1.5, 42],
-  [2.5, 15],
-  [3.0, 8.6],
-  [5.2, 5.2],
-  [6.4, 3.6],
-  [7.6, -1.6],
-  [9.2, -9],
-  [10.6, -11],
+  [0, 64],
+  [0.9, 30],
+  [1.6, 13],
+  [1.9, 8.6],
+  [3.1, 7.6],
+  [3.6, 24],
+  [4.3, 23],
+  [4.75, 7.2],
+  [5.35, 6.4],
+  [6.9, 6.4],
+  [8.3, 1.4],
+  [9.3, -3.5],
+  [10.2, -9.5],
+  [12, -10.5],
 ];
-const LOOP = 10.6 + REWIND;
+const LOOP = 12 + REWIND;
 const SHOTS = [
-  { from: 3.9, to: 5.0 },
-  { from: 9.4, to: 9.7 },
+  { from: 5.35, to: 6.9 },
+  { from: 10.5, to: 10.75 },
 ] as const;
 const DRAGS = [
-  { from: 0, to: 3.2 },
-  { from: 6.5, to: 9.1 },
+  { from: -REWIND, to: 4.9 },
+  { from: 7.9, to: 10.1 },
 ] as const;
 
 const clamp = (value: number) => Math.min(Math.max(value, NIGHT), NOON);
@@ -42,7 +49,7 @@ function scripted(at: number) {
  * The hour of the day, and who moves it: a finger on the sun or the dial, time itself, or the show
  * that runs while nobody touches the camera.
  */
-export function createPlay(shoot: () => void) {
+export function createPlay(events: { shoot(): void; restart(): void }) {
   let grip: { on: 'sun' | 'dial' | 'shutter'; from: number; at: number } | undefined;
   let idle = PATIENCE + 1;
   /** Seconds into the show, below 0 while it winds back to noon. */
@@ -58,10 +65,6 @@ export function createPlay(shoot: () => void) {
     held: 0,
     get angle() {
       return angle;
-    },
-    set angle(value: number) {
-      angle = clamp(value);
-      idle = 0;
     },
     /** Whether the sun is being moved by hand, by the show's or by the visitor's. */
     get dragging() {
@@ -92,10 +95,10 @@ export function createPlay(shoot: () => void) {
     press(view: View, x: number, y: number) {
       idle = 0;
       const { shutter } = view;
-      if (!grip && Math.hypot(x - shutter.x, y - shutter.y) < shutter.r + 16) shoot();
+      if (!grip && Math.hypot(x - shutter.x, y - shutter.y) < shutter.r + 16) events.shoot();
     },
     end() {
-      if (grip?.on === 'shutter') shoot();
+      if (grip?.on === 'shutter') events.shoot();
       grip = undefined;
       idle = 0;
     },
@@ -117,6 +120,7 @@ export function createPlay(shoot: () => void) {
       if (show >= LOOP - REWIND) {
         show -= LOOP;
         wound = angle;
+        events.restart();
       }
       if (show < 0) {
         angle = wound + (DAY[0]![1] - wound) * ease(1 + show / REWIND);
@@ -125,13 +129,14 @@ export function createPlay(shoot: () => void) {
       }
       const shot = SHOTS.find(({ from, to }) => show >= from && show < to);
       if (shot) play.held = show - shot.from;
-      if (SHOTS.some(({ to }) => last < to && show >= to)) shoot();
+      if (SHOTS.some(({ to }) => last < to && show >= to)) events.shoot();
       // The show's finger, on the sun or on its way to the shutter
       const near = SHOTS.find(({ from, to }) => show > from - 0.6 && show < to + 0.25);
       const share = near ? ease(Math.min((show - near.from + 0.6) / 0.5, 1)) : 0;
       const sun = { x: view.rail.x, y: view.rail.yOf(angle) };
-      finger.x = sun.x + (view.shutter.x - sun.x) * share;
-      finger.y = sun.y + (view.shutter.y - sun.y) * share;
+      // It holds the sun by its lower edge, not to hide it
+      finger.x = sun.x + 12 + (view.shutter.x - sun.x) * share;
+      finger.y = sun.y + 34 + (view.shutter.y - 20 - sun.y) * share;
       const goal = play.dragging || near ? 1 : 0;
       finger.shown += (goal - finger.shown) * (1 - Math.exp(-dt * 14));
     },
