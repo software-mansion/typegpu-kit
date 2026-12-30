@@ -224,9 +224,9 @@ export function createThread(root: TgpuRoot, font: Font, light: Light) {
       // The new speed jumps off the storm, large enough for a phone
       const rush = Math.min(state.changed / 0.8, 1);
       const [timerX, timerY, timerZ] = state.timer;
-      at('rush').place = d.vec3f(timerX + 1.25, timerY + 0.45 * rush, timerZ);
+      at('rush').place = d.vec3f(timerX + 1.25, timerY + 0.22 * rush, timerZ);
       at('rush').stands = FACING;
-      at('rush').shown = (1 - rush ** 3) * state.timerShown;
+      at('rush').shown = (1 - rush ** 2) * state.timerShown;
       at('rush').grown = 1 + 0.5 * Math.exp(-state.changed * 14);
       at('timer').stands = FACING;
       at('timer').shown = state.timerShown;

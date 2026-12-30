@@ -265,7 +265,12 @@ export function createShow() {
       const button = buttonAt(mark, chat);
       if (button === 'play') {
         pressed[0] = 1;
-        if (phase === 'ended') return play();
+        // To play again it folds first
+        if (phase === 'ended') {
+          wish = true;
+          go('folding');
+          return;
+        }
         paused = !paused;
         return;
       }
