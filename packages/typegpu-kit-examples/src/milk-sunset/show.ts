@@ -11,11 +11,13 @@ const CHANGE = { from: 14, to: 16.2 };
 /** Seconds without a touch before it plays by itself again. */
 const PATIENCE = 8;
 /** Where a drop starts, its radius and the pull on it. */
-const HIGH = 3.95;
-export const DROP = 0.09;
-const FALL = 5.2;
+const HIGH = 3.86;
+const DROP = 0.12;
+/** Radius of the milk a drop brings in. */
+const HEAD = 0.198;
+const FALL = 3.7;
 /** The bead a landing throws back up: its speed, its radius and the seconds it is out. */
-const BEAD = { speed: 1.45, radius: 0.045, pull: 5.8, lasts: 0.5 };
+const BEAD = { speed: 1.45, radius: 0.055, pull: 5.8, lasts: 0.5 };
 /** The thread of milk that follows a drop in: when, its radius, and its density a step. */
 const THREAD = { from: 0.1, to: 0.42, radius: 0.075, density: 1.1 };
 /** Seconds after a drop lands until its milk begins to settle, how long it takes, and how fast. */
@@ -32,10 +34,10 @@ const HEIGHTS = [0.6, 2.8] as const;
 /** Where it stands over a clear glass. */
 const NOON = 2.6;
 /** Where it stands beside the glass before that, and after the sun has set. */
-const BESIDE = 0.86;
+const BESIDE = { wide: 0.86, tall: 0.64 };
 const DUSK = 0.6;
 /** How close the evening starts, between the whole bar and a sky alone. */
-const NEAR = 0.4;
+const NEAR = 0.3;
 const MOST_MILK = 3.6;
 /** How far above the liqueur the olive hangs, and where it waits. */
 const MOON = 1.12;
@@ -54,11 +56,13 @@ export function createShow(onSound: (sound: Sound) => void) {
   const first = DRINKS[0]!;
   const state = {
     time: 0,
-    bearing: BESIDE,
+    bearing: BESIDE.wide,
     height: NOON,
     zoom: NEAR,
     /** How far the eye looks up to the rim, for a drop on its way. */
     lift: 1,
+    /** How much of the light the boat shows itself in. */
+    shown: 0,
     drink: 0,
     /** Milk in the glass, in drops, with its fat and the violette in the spirit. */
     milk: 0,
@@ -78,10 +82,11 @@ export function createShow(onSound: (sound: Sound) => void) {
     olive: AWAY,
   };
   const goal = {
-    bearing: BESIDE,
+    bearing: BESIDE.wide,
     height: NOON,
     zoom: NEAR,
     lift: 1,
+    shown: 0,
     fat: first.fat,
     violet: first.violet,
   };
@@ -90,6 +95,8 @@ export function createShow(onSound: (sound: Sound) => void) {
   let dose = first.dose;
   /** Milk that lands with the next step. */
   let landing = 0;
+  /** How much of its dose the last drop could bring, from 0 to 1. */
+  let brought = 1;
   let touched = -1e3;
   let played = 0;
   let rinsing = 0;
@@ -161,17 +168,18 @@ export function createShow(onSound: (sound: Sound) => void) {
    * The evening at `t` seconds: a drop beside the torch, the torch going round behind it and down
    * into the sea, the moon, and the way back out to the bar.
    */
-  const play = (t: number) => {
+  const play = (t: number, beside: number) => {
     const low = DRINKS[state.drink]!.height;
     const again = smooth(CHANGE.from, EVENING, t);
     const sunk = mix(mix(NOON, low, smooth(1.2, 5.8, t)), DUSK, smooth(9, 12.6, t));
     goal.height = mix(sunk, NOON, again);
-    goal.bearing = mix(mix(BESIDE, side * 0.17, smooth(1.1, 4, t)), BESIDE, again);
+    goal.bearing = mix(mix(beside, side * 0.17, smooth(1.1, 4, t)), beside, again);
     goal.zoom =
       mix(NEAR, 0.86, smooth(4.6, 7.4, t)) * (1 - smooth(8.4, 11, t)) + NEAR * smooth(15.2, 17, t);
     if (t < 0.1) {
       side = Math.sin((sailing * Math.PI) / EVENING) < 0 ? -1 : 1;
     }
+    goal.shown = smooth(2.2, 3.8, t) * (1 - smooth(CHANGE.from, CHANGE.to, t));
     goal.lift = 1 - smooth(4.4, 6.6, t) + smooth(15.2, 17, t);
     moon = t > 11 && t < CHANGE.from;
   };
@@ -193,16 +201,16 @@ export function createShow(onSound: (sound: Sound) => void) {
       const head = since < 0.12;
       const thread = since > THREAD.from && since < THREAD.to;
       const moves: readonly [number, number, number] = head
-        ? [0.75, -2.5, 0.35]
+        ? [0.75 * brought, -2.5 * brought, 0.35 * brought]
         : thread
-          ? [0.15, -1.1, 0.05]
+          ? [0.15 * brought, -1.1 * brought, 0.05 * brought]
           : [0, 0, 0];
       const sway = thread ? 0.06 * Math.sin(since * 17) : 0;
       return {
         x: drop.x + sway,
         z: drop.z + sway * 0.5,
-        radius: head ? DROP * 2.2 : THREAD.radius,
-        density: milk > 0 ? milk * 14 : thread ? THREAD.density * steps : 0,
+        radius: head ? HEAD : THREAD.radius,
+        density: milk > 0 ? milk * 14 : thread ? THREAD.density * steps * brought : 0,
         moves,
       };
     },
@@ -225,6 +233,7 @@ export function createShow(onSound: (sound: Sound) => void) {
       touched = state.time;
       goal.zoom = 0;
       goal.lift = 0;
+      goal.shown = 1;
     },
     /** Sends the torch to a bearing, no further round to the left than `least`, and a height. */
     aim(bearing: number, height: number, least: number) {
@@ -242,8 +251,8 @@ export function createShow(onSound: (sound: Sound) => void) {
       moon = !moon;
       onSound('olive');
     },
-    /** Moves everything on by a frame of `dt` seconds. */
-    update(dt: number) {
+    /** Moves everything on by a frame of `dt` seconds, for a picture that is `tall` or wide. */
+    update(dt: number, tall: boolean) {
       state.time += dt;
       if (state.time - touched > PATIENCE) {
         if (touched > 0) {
@@ -265,7 +274,7 @@ export function createShow(onSound: (sound: Sound) => void) {
           open = true;
           serve(state.drink);
         }
-        play(played);
+        play(played, tall ? BESIDE.tall : BESIDE.wide);
       }
 
       if (queued > 0 && !falling) {
@@ -289,6 +298,7 @@ export function createShow(onSound: (sound: Sound) => void) {
         if (state.drop.y < TOP + 0.02) {
           falling = false;
           landing = Math.min(dose, MOST_MILK - state.milk);
+          brought = landing / dose;
           state.milk += landing;
           state.since = 0;
           state.swell = Math.min(2, state.swell + 0.3);
@@ -306,7 +316,7 @@ export function createShow(onSound: (sound: Sound) => void) {
       if (stirring > 0) {
         stirring -= dt;
         const turn = state.time * STIR.turns * Math.PI * 2;
-        const strength = 0.22 * smooth(0, 0.4, stirring);
+        const strength = 0.22 * dt * 60 * smooth(0, 0.4, stirring);
         const r = INNER * 0.5;
         push(
           Math.cos(turn) * r,
@@ -335,6 +345,7 @@ export function createShow(onSound: (sound: Sound) => void) {
       state.fat += (goal.fat - state.fat) * clock.ease(dt, 3);
       state.violet += (goal.violet - state.violet) * clock.ease(dt, 3);
       state.zoom += (goal.zoom - state.zoom) * clock.ease(dt, 5);
+      state.shown += (goal.shown - state.shown) * clock.ease(dt, 5);
       state.lift += (goal.lift - state.lift) * clock.ease(dt, 5);
       state.used += (state.milk - state.used) * clock.ease(dt, state.milk > state.used ? 0.55 : 2);
       state.swell += (1 - state.swell) * clock.ease(dt, 0.7);

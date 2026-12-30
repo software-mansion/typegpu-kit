@@ -52,6 +52,8 @@ export const World = d.struct({
   swell: d.f32,
   /** The olive's height, above the rim when there is none. */
   olive: d.f32,
+  /** How much of its light the boat gives back, 0 while it waits in the dark. */
+  shown: d.f32,
   /** Exposure, which opens as the evening darkens. */
   gain: d.f32,
 });

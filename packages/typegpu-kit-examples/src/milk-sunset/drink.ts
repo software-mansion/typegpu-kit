@@ -13,10 +13,10 @@ import { ICE, NOTHING, OLIVE, SAIL, type Things } from './things.ts';
  */
 export const EASED = 1.09;
 /** Steps through the drink, and the longest of them. */
-const MARCH = 50;
+const MARCH = 60;
 const STRIDE = 0.078;
 /** Steps after which a dense plume no longer shortens them, so a ray still gets across. */
-const CLOSER = 26;
+const CLOSER = 32;
 /** Radiance of the sun, seen through the drink. */
 const SUN = 48;
 
@@ -56,34 +56,35 @@ export function createDrink(options: {
       const inner = light.sunAt(p + toSun * 0.16);
       const cloudy = noise.at(p * 1.7).w;
       const lets = 0.008 + 0.03 * std.saturate(facing) + 0.02 * cloudy;
-      const glint = std.pow(std.saturate(std.dot(std.reflect(dir, n), toSun)), 60) * 1.4;
+      const glint = std.pow(std.saturate(std.dot(std.reflect(dir, n), toSun)), 90) * 2.6;
       const far = light.glowAt(p + std.reflect(dir, n) * 0.4);
       const above = light.glowAt(d.vec3f(p.x, TOP - 0.7, p.z));
       return Bands({
         low:
           sun.low * (lets + glint) +
           inner.low * d.vec4f(0.03, 0.03, 0.028, 0.026) +
-          open.low * 0.8 +
+          open.low * 0.5 +
           above.low * (std.saturate(n.y) * 0.7) +
-          far.low * edge * 1.2 +
+          far.low * edge * 1.9 +
           0.004 +
           edge * 0.02,
         high:
           sun.high * (lets + glint) +
           inner.high * d.vec4f(0.024, 0.02, 0.018, 0.016) +
-          open.high * 0.62 +
+          open.high * 0.42 +
           above.high * (std.saturate(n.y) * 0.5) +
-          far.high * edge * 1.2 +
+          far.high * edge * 1.9 +
           0.003 +
           edge * 0.014,
       });
     }
     if (kind === d.f32(SAIL)) {
       // Canvas lets some of the sun through
-      const cloth = 0.1 * std.abs(facing) + 0.02;
+      const cloth = (0.1 * std.abs(facing) + 0.02) * world.$.shown;
+      const air = world.$.shown;
       return Bands({
-        low: sun.low * cloth * 0.8 + open.low * 0.6 + 0.004,
-        high: sun.high * cloth + open.high * 0.7 + 0.005,
+        low: sun.low * cloth * 0.8 + (open.low * 0.6 + 0.004) * air,
+        high: sun.high * cloth + (open.high * 0.7 + 0.005) * air,
       });
     }
     if (kind === d.f32(OLIVE)) {
@@ -101,10 +102,10 @@ export function createDrink(options: {
         high: (sun.high * (day * sea) + open.high * 0.9 + lamp) * skinHigh,
       });
     }
-    const wood = std.saturate(facing) * 0.05 + 0.004;
+    const wood = (std.saturate(facing) * 0.05 + 0.004) * world.$.shown;
     return Bands({
-      low: sun.low * wood * 0.5 + open.low * 0.12,
-      high: sun.high * wood + open.high * 0.2,
+      low: sun.low * wood * 0.5 + open.low * (0.12 * world.$.shown),
+      high: sun.high * wood + open.high * (0.2 * world.$.shown),
     });
   };
 
@@ -122,7 +123,7 @@ export function createDrink(options: {
     let high = d.vec4f();
     let start = jitter;
     // A fresh plume has edges that settled milk has not
-    const longest = std.select(d.f32(STRIDE), d.f32(STRIDE * 0.6), world.$.ripple < 3.2);
+    const longest = std.select(d.f32(STRIDE), d.f32(STRIDE * 0.5), world.$.ripple < 3.2);
     let stride = longest;
     let met = d.f32(NOTHING);
     // 1 once the surface above has turned the ray, 2 once the liqueur has
@@ -210,6 +211,10 @@ export function createDrink(options: {
         const ring = std.length(round) - world.$.ripple * 0.9;
         const wave = std.sin(ring * 26) * std.exp(-ring * ring * 26 - world.$.ripple * 1.6) * 0.3;
         const outward = round / std.max(std.length(round), 0.05);
+        // The first ring catches the torch
+        const crest = std.exp(-((ring * 13) ** 2) - world.$.ripple * 5) * 1.6;
+        low += passed.low * crest;
+        high += passed.high * crest;
         dir = std.reflect(dir, std.normalize(d.vec3f(outward.x * wave, -1, outward.y * wave)));
         p.y = TOP - 0.002;
         left = toWall(p, dir, INNER);

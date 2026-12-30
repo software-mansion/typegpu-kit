@@ -13,7 +13,7 @@ export const OLIVE = 4;
 
 /** The ice cubes: centre above the liqueur, half-size and turn. */
 const CUBES = [
-  { at: d.vec3f(-0.53, 0.035, -0.3), half: d.vec3f(0.2, 0.17, 0.18), turn: 0.5, lean: 0.16 },
+  { at: d.vec3f(-0.55, 0.035, -0.34), half: d.vec3f(0.18, 0.17, 0.16), turn: 0.5, lean: 0.16 },
   { at: d.vec3f(0.6, -0.01, -0.12), half: d.vec3f(0.14, 0.13, 0.15), turn: -0.7, lean: -0.22 },
 ] as const;
 /** The boat's half-length, half-beam and depth, and its mast's height. */
@@ -109,7 +109,7 @@ export function createThings(world: TgpuUniform<typeof World>, noise: Noise) {
         q = d.vec3f(leant.x, leant.y, turned.y);
         // Melting has rounded the faces and left them uneven
         const melt = noise.at(q * 0.42 + cube.at).xyz - 0.5;
-        nearest = std.min(nearest, sdRoundedBox3d(q + melt * 0.085, cube.half, 0.035) * 0.85);
+        nearest = std.min(nearest, sdRoundedBox3d(q + melt * 0.055, cube.half, 0.02) * 0.85);
       } else {
         nearest = std.min(nearest, std.length(q) - 0.36);
       }

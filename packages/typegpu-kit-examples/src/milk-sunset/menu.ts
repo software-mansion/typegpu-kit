@@ -161,7 +161,7 @@ export function createMenu(root: TgpuRoot, surface: Surface, baked: Baked) {
           motto: 0,
           title: 92,
           line: 122,
-          clock: 148,
+          clock: 143,
           buttons: height / unit - 128,
           drinks: height / unit - 58,
         }

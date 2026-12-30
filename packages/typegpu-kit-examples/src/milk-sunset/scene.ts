@@ -151,6 +151,7 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
       ripple: state.since,
       swell: state.swell,
       olive: state.olive,
+      shown: state.shown,
       gain:
         1.05 /
         (1 + (1.05 + 0.4 * Math.abs(Math.sin(state.bearing)) + state.fat) * state.used ** 0.6),
@@ -293,7 +294,7 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
         noise.bake(compute);
       }
       const steps = sim.update(frame.dt);
-      show.update(Math.min(frame.dt, 3 * STEP));
+      show.update(Math.min(frame.dt, 3 * STEP), surface.height > surface.width);
       if (steps > 0) {
         // One write serves every step of the frame, so a drop's milk is shared among them
         const { x, z, radius, density, moves } = show.take(steps);
@@ -306,7 +307,7 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
           spread: show.spread,
           stir: d.vec3f(state.stir.x, state.stir.y, state.stir.z),
           time: state.time,
-          push: d.vec3f(state.stir.px, state.stir.py, state.stir.pz),
+          push: d.vec3f(state.stir.px / steps, state.stir.py / steps, state.stir.pz / steps),
           keep: state.keep,
         });
         for (let i = 0; i < steps; i++) milk.step(compute);

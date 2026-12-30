@@ -24,7 +24,7 @@ const ITERATIONS = 19;
 const WEIGHT = 1.5;
 /** The most a dense drop's weight counts, so it doesn't fall like a stone. */
 const HEAVIEST = 3.4;
-const VORTICITY = 0.42;
+const VORTICITY = 0.55;
 const DRAG = 0.35;
 /** The settled milk: optical depth a unit at the liqueur for each drop, and its scale height. */
 export const SETTLED = { depth: 4.3, height: 0.44, haze: 0.015 };
@@ -163,8 +163,8 @@ export function createMilk(root: TgpuRoot, noise: Noise) {
     v += confined * (VORTICITY * (EXTENT / CELLS) * STEP * 6);
 
     // Eddies too small for the grid, which fray the plume's edge
-    const eddy = noise.at(p * 0.62 + d.vec3f(0, params.$.time * 0.05, 0)).xyz - 0.5;
-    v += eddy * (std.saturate(extra) * 7 * STEP);
+    const eddy = noise.at(p * 0.95 + d.vec3f(0, params.$.time * 0.05, 0)).xyz - 0.5;
+    v += eddy * (std.saturate(extra) * 11 * STEP);
 
     const toDrop = p - params.$.drop.xyz;
     const near = std.exp(-std.dot(toDrop, toDrop) / (params.$.drop.w ** 2 * 1.4 + 1e-4));
@@ -288,17 +288,24 @@ export function createMilk(root: TgpuRoot, noise: Noise) {
     }
     let density = std.clamp(guess + (own - again) * 0.5, low, high);
 
-    // A drop breaks into lobes that differ, as it is never quite round when it lands
-    const lobes = 0.62 + 0.8 * noise.at(p * 0.55 + params.$.drop.x + params.$.milk * 0.3).x;
-    const toDrop = std.length(p - params.$.drop.xyz) / std.max(params.$.drop.w * lobes, 1e-3);
-    density += params.$.dropMilk * (1 - std.smoothstep(0.55, 1, toDrop));
-    // The sky grows out of the plume: milk settles first where some of it already is
-    let near = own;
-    for (const side of tgpu.unroll(SIDES)) {
-      near += at(p + d.vec3f(side) * 0.24);
+    if (params.$.dropMilk > 0) {
+      // A drop breaks into lobes that differ, as it is never quite round when it lands
+      const lobes = 0.62 + 0.8 * noise.at(p * 0.55 + params.$.drop.x + params.$.milk * 0.3).x;
+      const toDrop = std.length(p - params.$.drop.xyz) / std.max(params.$.drop.w * lobes, 1e-3);
+      density += params.$.dropMilk * (1 - std.smoothstep(0.55, 1, toDrop));
     }
-    const settling = params.$.settling * std.max(std.saturate(near * 0.3), params.$.spread);
-    density = std.mix(density, settled(p), 1 - std.exp(-settling * STEP));
+    if (params.$.settling > 0) {
+      // The sky grows out of the plume: milk settles first where some of it already is
+      let share = params.$.spread;
+      if (share < 1) {
+        let near = own;
+        for (const side of tgpu.unroll(SIDES)) {
+          near += at(p + d.vec3f(side) * 0.24);
+        }
+        share = std.max(share, std.saturate(near * 0.3));
+      }
+      density = std.mix(density, settled(p), 1 - std.exp(-params.$.settling * share * STEP));
+    }
     density *= params.$.keep;
     std.textureStore(intoLayout.$.into, id, d.vec4f(density, 0, 0, 0));
   });
