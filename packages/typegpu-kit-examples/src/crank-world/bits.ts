@@ -116,7 +116,7 @@ export const Bit = instances.define('Bit', {
     const paper = std.saturate(paint / edge + 0.5);
     const shades = std.select(look.$.depth, d.f32(0), part.wrap > 2.5);
     // Ink dots darken paper, paper dots light ink
-    const inked = (1 - std.smoothstep(0.08, 0.8, lit)) * 0.62 * shades;
+    const inked = (1 - std.smoothstep(0.08, 0.8, lit)) * 0.52 * shades;
     const papered = std.pow(lit, 2.6) * 0.46 * shades;
     const dots = dotted(place, std.mix(papered, inked, paper), look.$.spacing);
     let shown = std.mix(dots, 1 - dots, paper);

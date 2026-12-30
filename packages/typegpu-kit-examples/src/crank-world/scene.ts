@@ -27,8 +27,13 @@ const HDR = 'rgba16float';
 const SAMPLES = 4;
 /** The picture height that `spacing` is in pixels of, so a poster and a phone show equal dots. */
 const DRAWN = 800;
-/** The fewest pixels between dots that still read as dots. */
-const LEAST = 2.4;
+/** The vertical field of view, and the narrowest picture that holds the parade at full size. */
+const FOV = 0.5;
+const FITS = 1.02;
+/** The width of an outline in pixels of that height. */
+const OUTLINE = 1.7;
+/** The fewest pixels that still read as dots and as a line. */
+const LEAST = { spacing: 3, outline: 1.2 };
 /** Paper and ink as light before the tone curve. */
 const PAPER = [1.16, 1.0, 0.76] as const;
 const INK = [0.012, 0.009, 0.014] as const;
@@ -42,11 +47,11 @@ export async function createScene(root: Scope, surface: Surface) {
   });
   const view = cameras.orbit(root, {
     size: surface,
-    target: [0.2, -0.4, 0.55],
-    distance: 13,
+    target: [0.25, -0.4, 0.95],
+    distance: 12.4,
     yaw: 0.42,
     pitch: 0.86,
-    fov: 0.5,
+    fov: FOV,
     near: 1,
     far: 160,
     pitchRange: [0.45, 1.3],
@@ -69,7 +74,7 @@ export async function createScene(root: Scope, surface: Surface) {
 
   const values = {
     color: 'vermilion' as ColorName,
-    dots: 3.6,
+    dots: 4.8,
     gearing: 1,
     negative: false,
     sound: true,
@@ -146,7 +151,9 @@ export async function createScene(root: Scope, surface: Surface) {
 
   let baked = false;
   let fitted = 0;
+  let stepped = 1;
   let spaced = 0;
+  let outlined = 0;
 
   return {
     view,
@@ -157,24 +164,30 @@ export async function createScene(root: Scope, surface: Surface) {
       const aspect = surface.width / surface.height;
       if (aspect !== fitted) {
         // A narrow picture steps back until the parade fits its width
-        view.goal.distance = 12.2 * Math.max(1, 1.1 / aspect);
+        const back = Math.max(1, FITS / aspect);
+        view.goal.distance *= back / stepped;
+        stepped = back;
         fitted = aspect;
-        view.jump();
+        if (!baked) view.jump();
       }
-      const drawn = Math.min(surface.height, surface.width / 1.1) / DRAWN;
-      const spacing = Math.max(values.dots * drawn, LEAST);
-      if (spacing !== spaced) {
-        looks.patch({ spacing });
+      const size = Math.min(surface.height, surface.width / FITS) / DRAWN;
+      const spacing = Math.max(values.dots * size, LEAST.spacing);
+      const wide = Math.max(OUTLINE * size, LEAST.outline);
+      const outline = (wide * view.pose.distance * 2 * Math.tan(FOV / 2)) / surface.height;
+      if (spacing !== spaced || Math.abs(outline - outlined) > 1e-4) {
+        looks.patch({ spacing, outline });
         spaced = spacing;
+        outlined = outline;
       }
 
-      crank.update(frame.dt, values.gearing);
+      const dt = Math.min(frame.dt, 0.05);
+      crank.update(dt, values.gearing);
       device.crank(crank.shown);
       view.update(frame.dt);
       const { yaw, pitch } = view.pose;
       parade.update({
-        dt: Math.min(frame.dt, 0.05),
-        turned: crank.shown,
+        dt,
+        angle: crank.shown,
         out: crank.out,
         unwinding: crank.unwinding,
         looking: [

@@ -62,6 +62,17 @@ export interface Pose {
   readonly up: number;
 }
 
+/** The pose of a thing that only stands, or flies, at a point. */
+export const standing = (at: Vec3, scale: number, turned: Readonly<Quat> = IDENTITY): Pose => ({
+  at,
+  turned,
+  scale,
+  inside: 0,
+  pull: 0,
+  stride: 0,
+  up: 0,
+});
+
 export interface PartLook {
   readonly size: number | Vec3;
   readonly wrap: number;
@@ -75,16 +86,20 @@ export type Bits = instances.Instances<typeof Bit>;
 export interface Part {
   /** Places it at `at`, turned and grown by `grow`, 1 by default. */
   put(pose: Pose, at: Vec3, turned?: Readonly<Quat>, grow?: number | Vec3): void;
+  /** Sets three numbers a surface of the part's own reads. */
+  grain(x: number, y: number, z: number): void;
 }
 
 /** Where the screen draws figures to: a little under its middle. */
-const DRAIN: Vec3 = [0, -0.35, 0];
+export const DRAIN: Vec3 = [0, -0.35, 0];
 
 /** Adds a part to `bits` and returns its handle. */
 export function addPart(bits: Bits, model: meshPool.Model, options: PartLook): Part {
   const size: Vec3 =
-    typeof options.size === 'number' ? [options.size, options.size, options.size] : [...options.size];
-  const { position, rotation, scale, pull, inside } = bits.fields;
+    typeof options.size === 'number'
+      ? [options.size, options.size, options.size]
+      : [...options.size];
+  const { position, rotation, scale, pull, inside, grain } = bits.fields;
   const id = bits.add(model, {
     scale: 0,
     grain: size,
@@ -92,6 +107,7 @@ export function addPart(bits: Bits, model: meshPool.Model, options: PartLook): P
     tone: options.tone ?? -1,
   });
   return {
+    grain: (x, y, z) => grain.set(id, x, y, z),
     put(pose, at, turned = IDENTITY, grow = 1) {
       const [x, y, z] = rotated(pose.turned, at);
       const s = pose.scale;

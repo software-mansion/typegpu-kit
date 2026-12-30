@@ -3,12 +3,10 @@ import type { Crank } from './crank.ts';
 import { ARM, HUB } from './device.ts';
 
 const TAU = Math.PI * 2;
-/** Seconds the middle of a free circle takes to follow the pointer. */
-const FOLLOW = 0.45;
+/** How far the pointer goes, in radii of its circle, before the circle's middle follows it. */
+const FOLLOW = 4;
 /** The least radius a stroke turns about, as a share of the picture's height. */
 const LEAST = 0.05;
-/** Pointer moves a second, about, for the middle of a free circle. */
-const MOVES = 60;
 
 const nearest = (angle: number) => angle - TAU * Math.round(angle / TAU);
 
@@ -69,7 +67,8 @@ export function createStroke(view: Pick<cameras.CpuView, 'projectAt'>, crank: Cr
         const r = Math.max(Math.hypot(rx, ry), LEAST);
         // Counter-clockwise in the picture is forwards, as seen from the crank's side
         crank.turn((ry * (px - last.x) - rx * (y - last.y)) / (r * r));
-        const ease = 1 - Math.exp(-1 / (FOLLOW * MOVES));
+        const moved = Math.hypot(px - last.x, y - last.y);
+        const ease = 1 - Math.exp(-moved / (FOLLOW * r));
         middle.x += (px - middle.x) * ease;
         middle.y += (y - middle.y) * ease;
       }

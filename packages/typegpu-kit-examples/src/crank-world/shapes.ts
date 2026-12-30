@@ -131,7 +131,9 @@ export const arc = (
 
 /** A ball of radius 1. */
 export const ball = (around = 28, rows = 16): Skin[] =>
-  turned(around, [arc(rows, [0, 0], 1, -Math.PI / 2, Math.PI / 2).map(([r, y]) => [Math.max(r, 0), y])]);
+  turned(around, [
+    arc(rows, [0, 0], 1, -Math.PI / 2, Math.PI / 2).map(([r, y]) => [Math.max(r, 0), y]),
+  ]);
 
 /** A cylinder of radius 1 from y = 0 to 1, with rounded rims and the top `taper` as wide. */
 export const post = (taper = 1, around = 20, rim = 0.1): Skin[] =>

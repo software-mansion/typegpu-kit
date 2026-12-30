@@ -1,8 +1,9 @@
 import type { meshPool } from '@typegpu/kit';
 import { WRAP } from './bits.ts';
 import { TABLE } from './device.ts';
-import { addPart, clamp, smooth, type Bits, type Pose } from './rig.ts';
+import { addPart, clamp, smooth, standing, type Bits, type Pose } from './rig.ts';
 import { ball, loft, type Skin, type Vec3 } from './shapes.ts';
+import type { World } from './ways.ts';
 
 /** How far the land stands over the sea, in planet radii. */
 const RISE = 0.045;
@@ -75,10 +76,14 @@ export function createPlanet(bits: Bits, pool: meshPool.MeshPool) {
     return { at, part: addPart(bits, dot, { size, wrap: WRAP.plain, tone: 1 }) };
   });
 
+  let placed = false;
+
   return {
-    draw(pose: Pose) {
-      world.put(pose, [0, 0, 0]);
-      const still: Pose = { ...pose, inside: 1, at: [0, TABLE, 0], turned: [0, 0, 0, 1], scale: 1 };
+    update({ middle, radius, spun }: World) {
+      world.put({ ...standing(middle, radius, spun), inside: 1 }, [0, 0, 0]);
+      if (placed) return;
+      placed = true;
+      const still: Pose = { ...standing([0, TABLE, 0], 1), inside: 1 };
       sky.put(still, [0, 0, 0]);
       for (const star of stars) star.part.put(still, star.at);
     },

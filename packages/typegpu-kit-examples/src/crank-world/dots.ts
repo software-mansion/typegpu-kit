@@ -30,6 +30,7 @@ export const dotted = (place: Mapped, share: number, spacing: number) => {
   // Past the point where neighbours touch, grow faster so a full share leaves no gap
   const s2 = share * share;
   const most = (share + 0.9 * s2 * s2 * s2) / Math.PI;
+  const flattened = std.inverseSqrt(area);
   let cover = d.f32(-1);
   for (const j of std.range(-1, 2)) {
     for (const i of std.range(-1, 2)) {
@@ -40,9 +41,11 @@ export const dotted = (place: Mapped, share: number, spacing: number) => {
       const grown = std.saturate(count - rank);
       const radius = spacing * std.sqrt(grown * most);
       const off = (point - fine) * (cell * 0.5);
-      const pixels =
-        d.vec2f(dy.y * off.x - dy.x * off.y, dx.x * off.y - dx.y * off.x) * inverse;
-      cover = std.max(cover, std.min(radius - std.length(pixels), radius * 2 - 0.5));
+      const pixels = d.vec2f(dy.y * off.x - dy.x * off.y, dx.x * off.y - dx.y * off.x) * inverse;
+      // Halfway between a dot round on the screen, which would run into its neighbours where the
+      // surface turns away, and one round on the surface, which would thin to a line
+      const across = std.sqrt(std.length(pixels) * std.length(off) * flattened);
+      cover = std.max(cover, std.min(radius - across, radius * 2 - 0.5));
     }
   }
   return std.saturate(cover + 0.5);
