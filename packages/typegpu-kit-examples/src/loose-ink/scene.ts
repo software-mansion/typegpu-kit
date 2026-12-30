@@ -263,7 +263,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     if (before > shown) directed = true;
     else if (KEPT.some((key) => view.goal[key] !== directing[key])) directed = false;
     if (directed) {
-      directing.distance = DISTANCE * fitted * goal.near;
+      // A narrow picture has less room beside the form to come closer
+      const closer = (1 - goal.near) * (fitted > 1 ? 0.45 : 1);
+      directing.distance = DISTANCE * fitted * (1 - closer);
       directing.pitch = goal.pitch;
       Object.assign(view.goal, directing);
       view.goal.target[0] = goal.x;
