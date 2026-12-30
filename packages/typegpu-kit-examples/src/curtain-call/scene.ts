@@ -33,6 +33,7 @@ import { mix } from './math.ts';
 import { castOff } from './offstage.ts';
 import { createPlayer, knobAt } from './player.ts';
 import { STEP } from './rig.ts';
+import { toStage, toWorld } from './staging.ts';
 import { createStage } from './stage.ts';
 import { createStats } from './stats.ts';
 import { createVelvet } from './velvet.ts';
@@ -44,6 +45,8 @@ const LDR = 'rgba8unorm';
 const FOV = 0.4;
 /** Radians the view leans after the pointer, and how fast. */
 const LEAN = { yaw: 0.075, pitch: 0.045, rate: 3 };
+/** Beats of the act the view closes in for, and how near. */
+const CLOSE = { from: 2.4, until: 7.7, near: 1.2 };
 /** Velvet's dyes in display values. */
 const DYES = {
   crimson: [0.66, 0.02, 0.09],
@@ -92,6 +95,7 @@ export async function createScene(
   });
 
   const audio = createAudio();
+  root.add(() => audio.close());
   const director = createDirector(audio);
   const light = createLight(root);
   const cloth = createCloth(root);
@@ -138,6 +142,8 @@ export async function createScene(
   let zoomed = 0;
   /** How far the velvet shows its solver's colours. */
   let nerds = 0;
+  /** Where the stage is. The view closes in on it for the best of the trick. */
+  const staging = { lift: layout.lift, near: layout.near };
   const lean = { x: 0, y: 0, toX: 0, toY: 0 };
   const stroked: [number, number] = [9, 9];
 
@@ -202,11 +208,13 @@ export async function createScene(
       if (start) {
         if (director.onScrubber(layout, px, py)) holding = 'scrubber';
         else if (director.onVolume(layout, px, py)) holding = 'volume';
-        else holding = 'velvet';
+        else if (Math.abs(px) < layout.window[0] && Math.abs(py) < layout.window[1]) {
+          holding = 'velvet';
+        }
       }
       if (holding === 'scrubber') director.scrub(layout, px);
       else if (holding === 'volume') director.turnVolume(layout, px);
-      else director.hold(...at(x, y, VELVET), start);
+      else if (holding === 'velvet') director.hold(...at(x, y, VELVET), start);
     },
     end() {
       holding = undefined;
@@ -237,10 +245,19 @@ export async function createScene(
       director.update(dt, time, layout);
       const { state } = director;
       const [half, high] = layout.window;
-      const cast = castOff(state.beat, state.off, time);
+      const close =
+        layout.near === 1 && state.playing && state.beat > CLOSE.from && state.beat < CLOSE.until;
+      staging.lift = layout.lift;
+      staging.near += (layout.near * (close ? CLOSE.near : 1) - staging.near) * clock.ease(dt, 4);
+      const cast = castOff(
+        state.beat,
+        { ...state.off, held: toStage(staging, state.off.held) },
+        time,
+      );
       players.pose(cast);
 
-      cloth.slide(layout, 0.05 - Math.max(0, state.hauled) * half * 0.36);
+      const [gapX, gapY] = toWorld(staging, [state.off.x, state.off.y, 0]);
+      cloth.slide(layout, 0.085 - Math.max(0, state.hauled) * half * 0.36);
       const strokes = director.alone ? state.cursor.at : state.pointer;
       const moved = Math.hypot(strokes[0] - stroked[0], strokes[1] - stroked[1]);
       const brush = moved > 0 && moved < 1 ? Math.min(1, moved * 14) / moved : 0;
@@ -248,15 +265,15 @@ export async function createScene(
         gravity: (5.2 + state.falling * 9) * values.weight,
         drawn: state.falling,
         gap: d.vec4f(
-          state.off.x,
-          state.off.y - 0.02 + layout.lift,
-          state.off.poke * (0.06 + state.off.peer * 0.19),
+          gapX,
+          gapY - 0.02,
+          staging.near * state.off.poke * (0.06 + state.off.peer * 0.19),
           0.2 + state.off.peer * 0.12,
         ),
         hauled: d.vec2f(state.hauled),
         time,
         pulley: d.vec3f(half - 0.03, high * 0.1, -0.2),
-        hand: d.vec4f(...state.hand, state.grip),
+        hand: d.vec4f(...(state.grasping ? state.from : state.hand), state.grip),
         knob: d.vec4f(
           knobAt(layout, state.show / DURATION),
           layout.scrubber,
@@ -273,7 +290,8 @@ export async function createScene(
         limbs: limbsOf(
           state.beat < SWAP ? cast.magician : cast.rabbit,
           state.beat >= SWAP,
-          layout.lift,
+          state.off.seize > 0.2,
+          staging,
         ),
       });
       stroked[0] = strokes[0];
@@ -294,7 +312,7 @@ export async function createScene(
         foot: Math.max(0, state.stage),
         window: d.vec2f(half, high),
         time,
-        lift: layout.lift,
+        ...staging,
         nerds,
         awake: seen ? 1 : 0,
       });
@@ -341,10 +359,6 @@ export async function createScene(
       glow.record(frame);
       final.record(frame, screen.ldr);
       smooth.record(frame, surface.view(frame));
-    },
-
-    destroy() {
-      audio.close();
     },
   };
 }

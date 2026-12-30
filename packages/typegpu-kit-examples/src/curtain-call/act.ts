@@ -19,6 +19,7 @@ const PACE = [
   [6.5, 9.4],
   [7.2, 10.25],
   [7.7, 10.85],
+  [9.6, 12.7],
   [DURATION, 14],
 ] as const;
 /** The beat of the act `seconds` into the show. */
@@ -191,8 +192,8 @@ function magicianAt(t: number): Figure {
   ])[0];
   const [ear, other] = tugged(t);
   him.hands = [
-    mix3(left, add(other, 0, -0.05, 0.02), tug),
-    mix3(right, add(ear, 0, -0.04, 0.02), tug),
+    mix3(left, [HAT[0] - 0.24, HAT[1] - 0.02, HAT[2] + 0.17], tug),
+    mix3(right, mix3(ear, other, 0.45), tug),
   ];
   const flung = along<[number]>(t, [
     [4.4, 0],
@@ -210,7 +211,7 @@ function magicianAt(t: number): Figure {
   ])[0];
   him.hands = [
     mix3(him.hands[0], [x - 0.24, y - 0.02, z + 0.16], leaning),
-    mix3(him.hands[1], [HAT[0] - 0.2, HAT[1] + 0.02, HAT[2] + 0.12], leaning),
+    mix3(him.hands[1], [HAT[0] - 0.25, HAT[1] + 0.03, HAT[2] + 0.14], leaning),
   ];
 
   // The paws have him by the nose: he stretches, then goes in head first
@@ -220,7 +221,7 @@ function magicianAt(t: number): Figure {
   ])[0];
   if (pulled > 0) {
     const jerk = Math.sin(t * 31) * 0.012 * pulled;
-    const tip: V3 = [HAT[0] - 0.02 + jerk, HAT[1] + 0.05, HAT[2] + 0.02];
+    const tip: V3 = [HAT[0] + jerk, HAT[1] + 0.11, HAT[2] + 0.04];
     const own = him.face.map((v, i) => him.head[i]! + v * 0.3) as V3;
     const to = mix3(own, tip, pulled);
     him.nose = [to[0] - him.head[0], to[1] - him.head[1], to[2] - him.head[2]];
@@ -288,7 +289,7 @@ function rabbitAt(t: number): Figure {
   const it = standing(HAT[0], HAT[2], t);
   const inside: V3 = [HAT[0], HAT[1] - 0.16, HAT[2]];
   it.girth = 0.25;
-  it.tucked = t < 9.7;
+  it.tucked = t < 9.84;
   it.hips = inside;
   it.chest = inside;
   it.head = [...inside];
@@ -314,58 +315,67 @@ function rabbitAt(t: number): Figure {
       [7.1, 0],
     ]);
     it.hands = [
-      [HAT[0] - 0.08, HAT[1] - 0.14 + out * 0.2, HAT[2] + 0.03],
-      [HAT[0] + 0.05, HAT[1] - 0.14 + out * 0.2, HAT[2] + 0.05],
+      [HAT[0] - 0.055, HAT[1] - 0.14 + out * 0.22, HAT[2] + 0.1],
+      [HAT[0] + 0.095, HAT[1] - 0.14 + out * 0.25, HAT[2] + 0.03],
     ];
     return it;
   }
 
-  // Up out of the hat, a hop to the front, and two bows
+  // Up out of the hat, a hop to the front, one deep bow, and a hand to his new tie
   const [rise] = along<[number]>(t, [
     [8.2, 0],
-    [8.6, 0.45],
-    [9.1, 0.45],
+    [8.6, 0.82],
+    [9.1, 0.82],
     [9.6, 1],
   ]);
   const [x, y, z] = along<V3>(t, [
     [9.6, HAT[0], HAT[1] - 0.02, HAT[2]],
+    [9.8, HAT[0] - 0.03, HAT[1] + 0.32, HAT[2]],
     [9.95, 0.18, 0.12, -0.7],
     [10.25, -0.02, FLOOR + 0.24, -0.62],
   ]);
   const jump = t > 10.25 && t < 10.7 ? Math.sin(((t - 10.25) / 0.45) * Math.PI) * 0.1 : 0;
   const [bow] = along<[number]>(t, [
     [10.8, 0],
-    [11.15, 1],
-    [11.6, 1],
-    [11.95, 0],
-    [12.4, 0],
-    [12.7, 1],
-    [13.1, 1],
-    [13.45, 0],
+    [11.2, 1],
+    [12.1, 1],
+    [12.6, 0],
   ]);
-  const hips: V3 = [x, y - 0.18 * (1 - rise) + jump, z];
+  const hips: V3 = [x, y - 0.55 * (1 - rise) + jump, z];
   const landed = t > 10.2;
   it.hips = hips;
   it.girth = mix(0.25, 1, rise);
   it.chest = add(hips, 0, 0.17 - bow * 0.03, bow * 0.08);
   it.head = add(hips, 0, 0.4 - bow * 0.2, 0.02 + bow * 0.24);
   it.face = [0, -bow * 0.7, 1];
+  const [preen] = along<[number]>(t, [
+    [12.7, 0],
+    [13, 1],
+  ]);
+  if (preen > 0.5) it.wide = 0.62;
   it.gaze = t < 9.3 ? [Math.sin(t * 7) * 0.6, 0, 1] : [0, 0, 1];
-  const flop = Math.sin(t * 6.5) * 0.02 + (landed ? 0 : t > 9.6 ? -0.12 : 0);
+  const flop = Math.sin(t * 6.5) * 0.02 + (landed ? 0 : t > 9.6 ? -0.05 : 0);
+  const up = Math.min(1, rise * 1.3);
   it.ears = [
-    [-0.08 - flop * 0.5, 0.38 - bow * 0.16, -0.03 + bow * 0.3],
-    [0.09 + flop, 0.36 - bow * 0.18, -0.03 + bow * 0.3],
+    [-0.1 - flop * 0.5, mix(0.1, 0.38, up) - bow * 0.16, (-0.03 + bow * 0.3) * up],
+    [0.11 + flop, mix(0.1, 0.36, up) - bow * 0.18, (-0.03 + bow * 0.3) * up],
   ];
-  const wave = t > 12 && t < 12.4 ? Math.sin(t * 24) * 0.05 : 0;
   it.hands = landed
     ? [
         add(it.chest, -0.24 - 0.08 * (1 - bow), 0.02 + 0.2 * (1 - bow), 0.06),
-        add(it.chest, 0.24 - bow * 0.2 + wave, 0.02 + (1 - bow) * 0.2, 0.08 + bow * 0.08),
+        add(it.chest, 0.24 - bow * 0.2, 0.02 + (1 - bow) * 0.2, 0.08 + bow * 0.08),
       ]
     : [
         [HAT[0] - 0.13, HAT[1] - 0.14 + 0.17 * Math.min(1, rise * 2), HAT[2] + 0.14],
         [HAT[0] + 0.13, HAT[1] - 0.14 + 0.17 * Math.min(1, rise * 2), HAT[2] + 0.14],
       ];
+  if (preen > 0) {
+    const tweak = Math.sin(t * 16) * 0.016;
+    it.hands = [
+      mix3(it.hands[0], add(it.chest, -0.1 + tweak, 0.09, 0.15), preen),
+      mix3(it.hands[1], add(it.chest, 0.1 + tweak, 0.09, 0.15), preen),
+    ];
+  }
   if (t > 9.6 && !landed) it.hands = [add(it.chest, -0.24, 0.16, 0), add(it.chest, 0.24, 0.16, 0)];
   const tuck = landed ? 0 : 1;
   it.feet = [

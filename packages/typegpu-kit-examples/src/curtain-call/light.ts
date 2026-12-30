@@ -31,8 +31,9 @@ export const Mood = d.struct({
   nerds: d.f32,
   /** 0 while nothing can be seen of the stage, which then is not marched. */
   awake: d.f32,
-  /** Height of the stage above its place in the wide window. */
+  /** Height of the stage above its place in the wide window, and how near the view is to it. */
   lift: d.f32,
+  near: d.f32,
 });
 
 /** Distance from `p` to a rounded box of half size `half`, negative inside. */

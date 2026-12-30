@@ -259,7 +259,10 @@ export function createPlayer(root: TgpuRoot, light: Light) {
         kind: d.f32(instance),
       });
     },
-    alphaToCoverage: true,
+    blend: {
+      color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+      alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+    },
     pixelOf: ({ local, kind }) => {
       'use gpu';
       const px = std.fwidth(local.x);
@@ -276,13 +279,15 @@ export function createPlayer(root: TgpuRoot, light: Light) {
         const ring = std.smoothstep(0.56, 0.62, r);
         const jewel = d.vec3f(0.55, 0.012, 0.03) * (0.25 + toLamp) * lamp;
         const gilt = d.vec3f(0.95, 0.52, 0.13) * (0.22 + toLamp * 0.85) * lamp;
-        return d.vec4f(std.mix(jewel, gilt, ring) + spark * 0.6 * lamp, ink(r - 1, px));
+        const cover = ink(r - 1, px);
+        return d.vec4f((std.mix(jewel, gilt, ring) + spark * 0.6 * lamp) * cover, cover);
       }
       const face = std.mix(d.vec3f(0.55, 0.47, 0.42), d.vec3f(0.97, 0.93, 0.87), mood.$.house);
       const rim = std.smoothstep(0.86, 1, r) * (local.y * -0.5 + 0.5) * 0.35;
       const mark = ink(wedge(local + d.vec2f(-0.04, 0), 0.4) - 0.05, px);
       const color = std.mix(face * (1 - rim), d.vec3f(0.62, 0.012, 0.03), mark);
-      return d.vec4f(color, ink(r - 1, px) * (1 - controls.$.gone));
+      const cover = ink(r - 1, px) * (1 - controls.$.gone);
+      return d.vec4f(color * cover, cover);
     },
   });
 

@@ -83,7 +83,7 @@ export function createCords(cloth: Cloth, velvet: Velvet) {
       const right = std.normalize(std.cross(along, eye));
       // The hauling cords are out of sight until they pull
       const shown = std.select(
-        std.smoothstep(0.12, 0.4, rig.$.hauled.x),
+        std.smoothstep(0.3, 0.6, rig.$.hauled.x),
         d.f32(1),
         instance < HALVES,
       );

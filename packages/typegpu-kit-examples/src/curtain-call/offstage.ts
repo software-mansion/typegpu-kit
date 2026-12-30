@@ -32,6 +32,9 @@ export interface Offstage {
   /** Where they look when somebody peeks, and how startled they are. */
   readonly gaze: V3;
   readonly fright: number;
+  /** How far both gloves have seized the velvet somebody pulls aside, and where, in the world. */
+  readonly seize: number;
+  readonly held: V3;
   /** How far they lean on the velvet, to bulge it. */
   readonly press: number;
 }
@@ -51,7 +54,7 @@ function lurking(figure: Figure, off: Offstage, time: number, rabbit: boolean): 
   it.chest[2] += press * 0.12 + peer * 0.3;
   it.gaze = gaze;
   it.face = mix3([sway * 2, -0.02 + sniff * 3, 1], gaze, 0.55 * fright + 0.25 * peer);
-  it.wide = Math.max(it.wide * (1 - fright), 1 + fright * 0.45);
+  it.wide = Math.max(it.wide * (1 - fright), 1 + fright * 0.6);
   if (it.wide > 1 && fright < 0.1 && Math.sin(time * 1.9) > 0.97) it.wide = 0.05;
   it.mouth = fright;
   if (rabbit) {
@@ -79,6 +82,17 @@ function lurking(figure: Figure, off: Offstage, time: number, rabbit: boolean): 
       grip,
     ),
   ];
+  if (off.seize > 0.01 && !rabbit) {
+    const { held } = off;
+    // They haul at it, one glove above the other
+    const heave = Math.sin(time * 34) * 0.012;
+    it.hands = [
+      mix3(it.hands[0], add(held, -0.21 + heave, 0.06, 0.02), off.seize),
+      mix3(it.hands[1], add(held, -0.17 + heave, -0.08, 0.03), off.seize),
+    ];
+    it.chest[2] += 0.18 * off.seize;
+    it.head[2] += 0.12 * off.seize;
+  }
   return blend(figure, it, off.away);
 }
 

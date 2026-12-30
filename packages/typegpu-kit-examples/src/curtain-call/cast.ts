@@ -188,12 +188,16 @@ export function createCast(root: TgpuRoot) {
     const bridge = him.head + him.face * 0.12 - him.up * 0.02;
     skin = union(skin, limb(p, bridge, him.nose, 0.05, 0.036), 0.03);
     skin = union(skin, std.length(p - him.nose) - 0.07, 0.022);
-    if (him.mouth > 0.01) {
-      const gape =
-        std.length((local - d.vec3f(0, -0.115, 0.125)) * d.vec3f(1, 1.1 / him.mouth, 1)) - 0.042;
-      skin = std.max(skin, -gape);
-    }
     near = nearer(near, skin, SKIN);
+    if (him.mouth > 0.01) {
+      // A cry: a dark round mouth, under a moustache that turns down at its ends
+      const open = him.mouth;
+      const cry =
+        (local - d.vec3f(0, -0.115 - 0.012 * open, 0.112)) * d.vec3f(1.15, 1.25 - 0.45 * open, 2.1);
+      near = nearer(near, (std.length(cry) - 0.02 - 0.045 * open) * 0.45, BLACK);
+      const tongue = (local - d.vec3f(0, -0.15 - 0.014 * open, 0.122)) * d.vec3f(1, 1.5, 1.6);
+      near = nearer(near, (std.length(tongue) - 0.034 * open) * 0.6, RED);
+    }
     const tuft = d.vec3f(std.abs(local.x) - 0.15, local.y - 0.075, local.z + 0.03);
     const curl = std.min(
       std.length(tuft) - 0.045,
@@ -201,7 +205,7 @@ export function createCast(root: TgpuRoot) {
     );
     const lip = d.vec3f(
       std.abs(local.x),
-      local.y + 0.075 - std.abs(local.x) ** 2 * 5,
+      local.y + 0.075 - 0.02 * him.mouth - std.abs(local.x) ** 2 * std.mix(5, -4.5, him.mouth),
       local.z - 0.135 + local.x * local.x * 3,
     );
     const whisker = limb(lip, d.vec3f(0.01, 0, 0), d.vec3f(0.105, 0.012, 0), 0.024, 0.006);
@@ -263,11 +267,12 @@ export function createCast(root: TgpuRoot) {
     const teeth = std.abs(local - d.vec3f(0, -0.095, 0.132)) - d.vec3f(0.017, 0.02, 0.006);
     near = nearer(near, std.length(std.max(teeth, d.vec3f())) - 0.005, WHITE);
     // It takes his bow tie with the stage
-    const knot = p - it.chest - d.vec3f(0, 0.1, 0.105);
+    const knot = (p - it.chest - d.vec3f(0, 0.1, 0.112)) * 0.74;
     const wing = d.vec3f(std.abs(knot.x) - 0.045, knot.yz);
     return nearer(
       near,
-      std.length(wing * d.vec3f(0.8, 1 + std.saturate(0.05 - std.abs(knot.x)) * 14, 1.4)) - 0.034,
+      std.length(wing * d.vec3f(0.8, 1 + std.saturate(0.05 - std.abs(knot.x)) * 14, 1.4)) * 1.3 -
+        0.0442,
       RED,
     );
   };

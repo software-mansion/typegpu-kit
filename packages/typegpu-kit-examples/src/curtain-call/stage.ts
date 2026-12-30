@@ -3,6 +3,7 @@ import { perlin2d } from '@typegpu/noise';
 import { d, std } from 'typegpu';
 import { FLOOR } from './act.ts';
 import { EYE, FUR, GOLD, Near, PAPER, PINK, SKIN, WHITE, type Players } from './cast.ts';
+import { PIVOT } from './staging.ts';
 import { box, TO_LAMP, WINDOW_CORNER, type Light } from './light.ts';
 
 /** The painted night at the back of the stage. */
@@ -38,16 +39,16 @@ const pool = (p: d.v3f) => {
 export function createStage(players: Players, light: Light) {
   const { mood } = light;
 
-  /** From the stage's own places to the world's. */
-  const rise = () => {
+  /** A place on the stage, in the world. */
+  const inWorld = (p: d.v3f) => {
     'use gpu';
-    return d.vec3f(0, mood.$.lift, 0);
+    return PIVOT + (p - PIVOT) * mood.$.near + d.vec3f(0, mood.$.lift, 0);
   };
 
   /** How far apart the props hang, for the width of the window. */
   const spread = () => {
     'use gpu';
-    return 0.25 + 0.75 * (mood.$.window.x / 1.6);
+    return 1.5 * (mood.$.window.x / 1.6) - 0.5;
   };
 
   /** Moon and stars of gilt card, hung on threads, and the shells of the footlights. */
@@ -83,16 +84,18 @@ export function createStage(players: Players, light: Light) {
     if (sill > 0.02) {
       near.far = std.min(near.far, sill);
     } else {
+      // The lamps are the player's: they stay put as the view closes in
+      const w = PIVOT + (p - PIVOT) * mood.$.near;
       const gap = (mood.$.window.x * 2) / LAMPS;
-      const slot = std.clamp(std.floor(p.x / gap + 0.5), -(LAMPS - 1) / 2, (LAMPS - 1) / 2);
-      const q = p - d.vec3f(slot * gap, SILL - 0.006, -0.095);
+      const slot = std.clamp(std.floor(w.x / gap + 0.5), -(LAMPS - 1) / 2, (LAMPS - 1) / 2);
+      const q = w - d.vec3f(slot * gap, SILL - 0.006, -0.095);
       // A gilt shell stands between each lamp and the house
       const ribs = std.cos(std.atan2(q.x, q.y) * 14) * 0.0022;
       const shell = std.max(
         std.abs(std.length(q * d.vec3f(0.92, 1, 1)) - 0.072 - ribs) - 0.004,
         -q.z,
       );
-      near = Near({ far: shell * 0.85, stuff: GOLD });
+      near = Near({ far: (shell * 0.85) / mood.$.near, stuff: GOLD });
     }
     return near;
   };
@@ -156,7 +159,7 @@ export function createStage(players: Players, light: Light) {
     // Whatever stands out from the window is in the house's light
     const out = std.smoothstep(-0.62, -0.18, p.z);
     if (out > 0) {
-      const past = light.pastVelvet(p + rise(), n, d.f32(3)) * light.throughWindow(p + rise());
+      const past = light.pastVelvet(inWorld(p), n, d.f32(3)) * light.throughWindow(inWorld(p));
       const facing = std.saturate((std.dot(n, TO_LAMP) + 0.2) / 1.2);
       const room = std.mix(d.vec3f(0.07, 0.05, 0.08), d.vec3f(0.62, 0.55, 0.52), mood.$.house);
       color += base * (light.lamp() * (facing * past) + room * (0.6 + 0.4 * n.y)) * out;
@@ -220,8 +223,13 @@ export function createStage(players: Players, light: Light) {
       const tone = 0.95 + 0.4 * perlin2d.sample(d.vec2f(board * 1.37 + 0.5, 0.5));
       const grain = 1 + perlin2d.sample(d.vec2f(p.x * 60, p.z * 5)) * 0.18;
       const wood = d.vec3f(0.36, 0.17, 0.065) * (tone * grain * std.smoothstep(0.5, 0.47, seam));
-      const lit = shadow(p);
-      return d.vec4f(shade(p, d.vec3f(0, 1, 0), way * -1, wood, d.f32(0), lit), toFloor);
+      // Dark where something stands on the boards
+      const clear = std.saturate(players.field(p + d.vec3f(0, 0.07, 0)).far / 0.075);
+      const lit = shadow(p) * std.mix(0.25, 1, clear);
+      return d.vec4f(
+        shade(p, d.vec3f(0, 1, 0), way * -1, wood * std.mix(0.45, 1, clear), d.f32(0), lit),
+        toFloor,
+      );
     }
     const p = from + way * toBack;
     const wings = std.smoothstep(1.35, 1.8, std.abs(p.x));
@@ -248,11 +256,13 @@ export function createStage(players: Players, light: Light) {
       'use gpu';
       const way = std.normalize(world - cameras.current.$.position);
       const toGlass = std.distance(world, cameras.current.$.position);
-      const eye = cameras.current.$.position - rise();
-      const pixel = std.fwidth(world.x) * 0.75;
+      // The ray in the stage's own places, whose lengths are the world's over how near it is
+      const near = mood.$.near;
+      const eye = PIVOT + (cameras.current.$.position - d.vec3f(0, mood.$.lift, 0) - PIVOT) / near;
+      const pixel = (std.fwidth(world.x) * 0.75) / near;
       const inside = box(world.xy, mood.$.window, WINDOW_CORNER) < 0.004;
-      const first = toGlass - PROUD / -way.z;
-      const last = std.select(toGlass, toGlass + (BACK + 0.02) / way.z, inside);
+      const first = (toGlass - PROUD / -way.z) / near;
+      const last = std.select(toGlass / near, (BACK + 0.02 - eye.z) / way.z, inside);
 
       let t = first;
       let hit = false;
@@ -263,18 +273,18 @@ export function createStage(players: Players, light: Light) {
       let grazedStuff = d.f32(0);
       for (let i = 0; i < STEPS; i++) {
         if (mood.$.awake < 0.5) break;
-        const near = field(eye + way * t);
-        if (near.far < 0.0009) {
+        const met = field(eye + way * t);
+        if (met.far < 0.0009) {
           hit = true;
-          stuff = near.stuff;
+          stuff = met.stuff;
           break;
         }
-        if (near.far < pixel * least) {
-          least = near.far / pixel;
+        if (met.far < pixel * least) {
+          least = met.far / pixel;
           grazed = t;
-          grazedStuff = near.stuff;
+          grazedStuff = met.stuff;
         }
-        t += near.far;
+        t += met.far;
         if (t > last) break;
       }
       if (!hit && !inside && least >= 1) {
@@ -286,7 +296,7 @@ export function createStage(players: Players, light: Light) {
       if (!hit) {
         const back = set(eye, way);
         color = d.vec3f(back.xyz);
-        deep = std.max(back.w, toGlass - CURTAIN / way.z);
+        deep = std.max(back.w, (toGlass - CURTAIN / way.z) / near);
         t = grazed;
         stuff = grazedStuff;
       }
@@ -299,7 +309,7 @@ export function createStage(players: Players, light: Light) {
         color = std.mix(color, shade(p, n, way * -1, base, stuff, lit), cover);
         if (cover > 0.5) deep = t;
       }
-      const clip = cameras.toClip(eye + rise() + way * deep);
+      const clip = cameras.toClip(inWorld(eye + way * deep));
       return Pixel({ color: d.vec4f(color, 1), depth: clip.z / clip.w });
     },
     depthOf: (pixel) => {

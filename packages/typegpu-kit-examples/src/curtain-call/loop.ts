@@ -2,7 +2,7 @@ import { clock } from '@typegpu/kit';
 import { DURATION } from './act.ts';
 import type { Control, Player } from './director.ts';
 import type { Layout } from './layout.ts';
-import { between, eased } from './math.ts';
+import { along, between, eased } from './math.ts';
 import { BUTTONS, knobAt } from './player.ts';
 
 /** A place the cursor goes: `at` seconds into the loop, by when it has arrived. */
@@ -17,6 +17,9 @@ const velvet = (layout: Layout) => [layout.window[0] * 0.5, -0.36] as const;
 /** The velvet's leading edge, and where the cursor pulls it to. */
 const edge = (layout: Layout) => [0.09, -0.3 + layout.lift * 0.6] as const;
 const drawn = (layout: Layout) => [layout.window[0] * 0.52, -0.18 + layout.lift * 0.6] as const;
+/** Where the velvet takes the cursor as it is tugged from its grip, and where that flinches to. */
+const tugged = (layout: Layout) => [layout.window[0] * 0.33, -0.2 + layout.lift * 0.6] as const;
+const recoiled = (layout: Layout) => [layout.window[0] * 0.62, 0.02 + layout.lift * 0.6] as const;
 const large = () => [0.02, 0.13] as const;
 const on = (control: keyof typeof BUTTONS) => (layout: Layout) => {
   const { x } = BUTTONS[control];
@@ -25,48 +28,62 @@ const on = (control: keyof typeof BUTTONS) => (layout: Layout) => {
 
 /**
  * What the demo does while nobody touches it, in seconds. First a peek, for which the curtain is
- * snatched shut, and the whole show. Then a change of the set with the solver's threads coloured,
- * a pause at the best of the trick, a scrub, and the end.
+ * tugged shut, and the show, hauled back once by its scrubber so the magician comes out of the hat
+ * by his feet. Then a change of the set with the solver's threads coloured, and a pause that drops
+ * the curtain at the best of the trick.
  */
-const LENGTH = 34.6;
-const PEEK = { from: 0.95, until: 2.6 };
-const SCRUB = { from: 28, until: 31 };
+const LENGTH = 40.6;
+const PEEK = { from: 0.95, until: 2.95 };
+const SCRUB = { from: 9.7, until: 12.3 };
+/** Seconds into the scrub, and into the show it hauls to. */
+const HAULED: readonly (readonly [at: number, show: number])[] = [
+  [0, 5.2],
+  [0.25, 5.15],
+  [1, 2.3],
+  [1.3, 2.3],
+  [1.9, 4.4],
+  [2.15, 4.2],
+  [2.6, 5.4],
+];
 const PRESSES: readonly (readonly [at: number, control: Control])[] = [
-  [3.35, 'big'],
-  [17.4, 'nerds'],
-  [18.2, 'next'],
-  [21, 'nerds'],
-  [21.9, 'big'],
-  [24.25, 'play'],
-  [27, 'big'],
+  [4, 'big'],
+  [19.6, 'nerds'],
+  [20.4, 'next'],
+  [23.2, 'nerds'],
+  [24.1, 'big'],
+  [26.6, 'play'],
+  [29.4, 'big'],
 ];
 const MARKS: readonly Mark[] = [
   { at: 0.1, to: velvet },
   { at: 0.8, to: edge },
   { at: 0.95, to: edge },
   { at: 1.55, to: drawn },
-  { at: 2.6, to: drawn },
-  { at: 3.25, to: large },
-  { at: 3.6, to: large },
-  { at: 4.5, to: aside },
-  { at: 16.4, to: aside },
-  { at: 17.3, to: on('nerds') },
-  { at: 17.55, to: on('nerds') },
-  { at: 18.1, to: on('next') },
-  { at: 18.6, to: on('next') },
-  { at: 20.8, to: on('nerds') },
-  { at: 21.15, to: on('nerds') },
-  { at: 21.8, to: large },
-  { at: 22.2, to: large },
-  { at: 22.9, to: aside },
-  { at: 23.3, to: aside },
-  { at: 24.1, to: on('play') },
-  { at: 24.6, to: on('play') },
-  { at: 25.5, to: velvet },
-  { at: 26.2, to: velvet },
-  { at: 26.9, to: large },
-  { at: 27.2, to: large },
-  { at: 28.4, to: aside },
+  { at: 2.5, to: drawn },
+  { at: 2.72, to: tugged },
+  { at: 3, to: recoiled },
+  { at: 3.3, to: recoiled },
+  { at: 3.9, to: large },
+  { at: 4.25, to: large },
+  { at: 5.1, to: aside },
+  { at: 18.6, to: aside },
+  { at: 19.5, to: on('nerds') },
+  { at: 19.75, to: on('nerds') },
+  { at: 20.3, to: on('next') },
+  { at: 20.8, to: on('next') },
+  { at: 23, to: on('nerds') },
+  { at: 23.35, to: on('nerds') },
+  { at: 24, to: large },
+  { at: 24.4, to: large },
+  { at: 25.1, to: aside },
+  { at: 25.6, to: aside },
+  { at: 26.45, to: on('play') },
+  { at: 27, to: on('play') },
+  { at: 27.8, to: velvet },
+  { at: 28.7, to: velvet },
+  { at: 29.3, to: large },
+  { at: 29.7, to: large },
+  { at: 30.6, to: aside },
   { at: LENGTH - 0.9, to: aside },
   { at: LENGTH, to: velvet },
 ];
@@ -93,9 +110,7 @@ export function createLoop(player: Player) {
       if (passed(SCRUB.from)) state.scrubbing = true;
       if (passed(SCRUB.until)) state.scrubbing = false;
       if (state.scrubbing) {
-        const t = between((now - SCRUB.from) / (SCRUB.until - SCRUB.from), 0, 1);
-        const swing = Math.sin(Math.PI * 3 * eased(t)) * Math.sin(Math.PI * t);
-        state.show = between(3.4 + 3 * t + swing * 4.4 * (1 - t * 0.25), 0.3, DURATION - 0.6);
+        [state.show] = along<[number]>(now - SCRUB.from, HAULED);
       }
 
       let k = 0;

@@ -54,7 +54,7 @@ export function createLabels(root: TgpuRoot, font: Font, light: Light) {
           position: d.vec3f(-layout.window[0] + 0.95, layout.buttons, 0.002),
           color: d.vec4f(1, 1, 1, 0.8),
         },
-        [CAPTION]: { position: d.vec3f(0, -layout.window[1] + 0.2, 0.75), color: d.vec4f(1) },
+        [CAPTION]: { position: d.vec3f(0, -layout.window[1] + 0.135, 0.62), color: d.vec4f(1) },
       });
       const style = { align: 'left', baseline: 'middle' } as const;
       set.write(TITLE, 'Man pulls rabbit from hat', { em: 0.128, tracking: -0.012, ...style });

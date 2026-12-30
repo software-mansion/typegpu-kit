@@ -7,12 +7,14 @@ import { box } from './light.ts';
 const NAMES = 0;
 const FIGURES = 1;
 /** Half the panel's size in world units, and its place from the window's upper left corner. */
-const HALF = d.vec2f(0.6, 0.262);
+const HALF = d.vec2f(0.64, 0.262);
 const INSET = 0.07;
 /** Height of a line of its text, in ems. */
 const LEADING = 1.5;
 /** Seconds between the counts the panel shows, so they can be read. */
 const PATIENCE = 0.5;
+/** Seconds after which a frame counts as dropped. */
+const LATE = 0.025;
 
 const Panel = d.struct({ middle: d.vec3f, shown: d.f32 });
 const Corner = d.struct({ position: d.vec4f, local: d.vec2f });
@@ -60,7 +62,7 @@ export function createStats(root: TgpuRoot, font: Font) {
     pixelOf: ({ local }) => {
       'use gpu';
       const far = box(local, HALF, 0.03);
-      const cover = std.saturate(0.5 - far / std.fwidth(local.x)) * panel.$.shown * 0.74;
+      const cover = std.saturate(0.5 - far / std.fwidth(local.x)) * panel.$.shown * 0.86;
       return d.vec4f(d.vec3f(0.006, 0.004, 0.007) * cover, cover);
     },
   });
@@ -68,6 +70,8 @@ export function createStats(root: TgpuRoot, font: Font) {
   let shown = 0;
   let waited = PATIENCE;
   let frames = 0;
+  /** Frames that came later than two of a display's at 60 a second. */
+  let late = 0;
   const style = { em: 0.054, leading: LEADING, align: 'left', baseline: 'middle' } as const;
 
   return {
@@ -87,7 +91,7 @@ export function createStats(root: TgpuRoot, font: Font) {
           color: d.vec4f(0.95, 0.89, 0.78, 1),
         },
       });
-      lines.write(NAMES, 'Velvet\nThreads\nSolver\nFrames\nDropped\nBuffering', style);
+      lines.write(NAMES, 'Velvet\nSolver\nColours\nFrames\nDropped\nBuffering', style);
     },
 
     /** Shows or hides the panel, and counts what it says. */
@@ -101,6 +105,7 @@ export function createStats(root: TgpuRoot, font: Font) {
       panel.patch({ shown });
       if (!open) return;
       frames++;
+      if (dt > LATE) late++;
       waited += dt;
       if (waited < PATIENCE) return;
       // Opened just now, it has only this frame to go by
@@ -109,11 +114,11 @@ export function createStats(root: TgpuRoot, font: Font) {
       lines.write(
         FIGURES,
         [
-          `${dye}, two halves`,
-          `${spaced(COUNT)}, held ${spaced(SOLVER.constraints)} ways`,
+          `${spaced(COUNT)} ${dye} threads, held ${spaced(SOLVER.constraints)} ways`,
           `XPBD, ${SOLVER.batches} batches x ${SOLVER.substeps} x ${SOLVER.rate} Hz`,
+          'its folds, in 4 batches',
           `${rate} a second`,
-          '0 frames, 1 magician',
+          `${late} frames, 1 magician`,
           buffering ? 'someone is moving a table' : 'none',
         ].join('\n'),
         style,

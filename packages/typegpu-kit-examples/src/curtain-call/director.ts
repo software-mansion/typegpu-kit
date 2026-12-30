@@ -17,7 +17,10 @@ const BEAT = 0.75;
 const CURIOUS = 1.75;
 /** Seconds of peeking before the performer notices, and before he shuts the curtain on you. */
 const NOTICE = 0.55;
-const SNATCH = 1.25;
+const SNATCH = 1.4;
+/** Seconds he tugs before it slips from the hand, and his nose stays caught after. */
+const TUG = 0.34;
+const CAUGHT = 0.45;
 /** Seconds the stagehands take behind the curtain to change the set. */
 const CHANGING = 2.6;
 
@@ -66,6 +69,8 @@ const createState = () => ({
   pressed: 0,
   /** Where the hand holds the velvet, and how firmly. */
   hand: [0, 0, 0] as V3,
+  /** Where it took hold, which may be a few moves behind it. */
+  from: [0, 0, 0] as V3,
   grip: 0,
   /** How fast the hand moves, in world units a second or so. */
   haste: 0,
@@ -74,7 +79,18 @@ const createState = () => ({
   /** Where the pointer strokes the pile. */
   pointer: [9, 9] as [number, number],
   cursor: { at: [0, 0] as [number, number], shown: 0, pressed: 0 },
-  off: { away: 1, poke: 0, peer: 0, x: 0, y: -0.26, gaze: [0, 0, 1], fright: 0, press: 0 } as {
+  off: {
+    away: 1,
+    poke: 0,
+    peer: 0,
+    x: 0,
+    y: -0.26,
+    gaze: [0, 0, 1],
+    fright: 0,
+    seize: 0,
+    held: [0, 0, 0],
+    press: 0,
+  } as {
     -readonly [K in keyof Offstage]: Offstage[K];
   },
   /** Whether the set is being changed behind the curtain. */
@@ -104,6 +120,9 @@ export function createDirector(sound: Heard) {
   let snatched = false;
   /** Where the hand took hold of the velvet. */
   const grasped = [0, 0];
+  /** Seconds left of the tug for the velvet, and of a nose caught between the halves. */
+  let tugging = 0;
+  let stuck = 0;
 
   const click = (control: Control) => {
     clicked = 1;
@@ -153,9 +172,11 @@ export function createDirector(sound: Heard) {
   const hold = (x: number, y: number, start: boolean) => {
     if (start) {
       state.hand = [x, y, -0.16];
+      state.from = [x, y, -0.16];
       state.grip = 1;
       state.grasping = true;
       snatched = false;
+      tugging = 0;
       grasped[0] = x;
       grasped[1] = y;
     } else if (!snatched) {
@@ -165,7 +186,7 @@ export function createDirector(sound: Heard) {
     }
   };
   const release = () => {
-    state.grip = 0;
+    if (tugging <= 0) state.grip = 0;
   };
   const loop = createLoop({ state, use, hold, release });
 
@@ -183,21 +204,36 @@ export function createDirector(sound: Heard) {
     const closed = !state.playing;
     shut += dt;
     const settled = closed && shut > 0.3;
-    const peeped = settled && state.grip > 0 && opened(layout) > 0.1;
+    const peeped = settled && state.grip > 0 && tugging <= 0 && opened(layout) > 0.1;
     const before = peeking;
-    peeking = peeped ? peeking + dt : Math.max(0, peeking - dt * 1.5);
+    peeking = peeped || tugging > 0 ? peeking + dt : Math.max(0, peeking - dt * 1.5);
     if (before < NOTICE && peeking >= NOTICE) sound.cue('fright');
     if (before < SNATCH && peeking >= SNATCH) {
       sound.cue('snatch');
-      state.grip = 0;
       snatched = true;
-      state.falling = 1;
-      state.snatched = 1;
-      peeking = 0;
-      shut = 0.2;
-      poked = false;
+      tugging = TUG;
     }
-    const seen = peeped && peeking > NOTICE;
+    if (tugging > 0) {
+      // Both gloves on it, he hauls the edge back where it hung
+      tugging -= dt;
+      const pull = clock.ease(dt, 12);
+      state.hand[0] += (grasped[0]! * 0.3 - state.hand[0]) * pull;
+      state.hand[1] += (grasped[1]! - state.hand[1]) * pull;
+      if (tugging <= 0) {
+        state.grip = 0;
+        state.falling = 1;
+        state.snatched = 1;
+        peeking = 0;
+        shut = 0.2;
+        poked = false;
+        stuck = CAUGHT;
+      }
+    }
+    stuck -= dt;
+    const seen = tugging > 0 || (peeped && peeking > NOTICE);
+    const seizes = tugging > 0 || (peeped && peeking > NOTICE + 0.35);
+    off.seize += ((seizes ? 1 : 0) - off.seize) * clock.ease(dt, seizes ? 13 : 9);
+    off.held = [state.hand[0], state.hand[1], state.hand[2]];
     const awayGoal = closed ? (settled ? 1 : 0) : 0;
     off.away += (awayGoal - off.away) * clock.ease(dt, closed ? 6 : 3.2);
     off.fright += ((seen ? 1 : 0) - off.fright) * clock.ease(dt, seen ? 16 : 5);
@@ -210,7 +246,7 @@ export function createDirector(sound: Heard) {
     }
     if (nose.value < 0 && !out) nose.velocity = 0;
     off.poke = Math.max(0, nose.step(out ? 1 : 0, dt));
-    if (!out) off.poke = nose.value = nose.value * Math.exp(-dt * 16);
+    if (!out) off.poke = nose.value = stuck > 0 ? 1 : nose.value * Math.exp(-dt * 16);
 
     off.peer += ((out && shut > CURIOUS ? 1 : 0) - off.peer) * clock.ease(dt, out ? 5 : 15);
 
@@ -296,7 +332,10 @@ export function createDirector(sound: Heard) {
     },
 
     update(dt: number, time: number, layout: Layout) {
-      quiet += dt;
+      // Nobody is idle who watches the show they started, or holds on to something
+      const busy = state.playing || state.scrubbing || state.grip > 0 || changing > 0;
+      if (quiet >= PATIENCE || !busy) quiet += dt;
+      else quiet = 0;
       state.haste *= Math.exp(-dt * 10);
       if (quiet >= PATIENCE) {
         if (quiet - dt < PATIENCE) {
@@ -361,7 +400,7 @@ export function createDirector(sound: Heard) {
       if (changing > 0) state.falling = Math.max(state.falling, 0.5);
       if (state.grip > 0) state.hand[2] += (0.05 - state.hand[2]) * clock.ease(dt, 5);
       lurk(dt, time, layout);
-      state.off.y = state.beat < SWAP ? -0.34 : -0.28;
+      state.off.y = state.beat < SWAP ? -0.34 : -0.4;
     },
   };
 }

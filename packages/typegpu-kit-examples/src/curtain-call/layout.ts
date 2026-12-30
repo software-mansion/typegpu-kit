@@ -35,6 +35,8 @@ export interface Layout {
   readonly tips: number;
   /** Height of the stage above its place in the wide window. */
   readonly lift: number;
+  /** How much nearer the stage stands than in the wide window. */
+  readonly near: number;
   /** Width each half hangs in when shut. */
   readonly half: number;
 }
@@ -42,7 +44,13 @@ export interface Layout {
 /** World units of card round the window. */
 export const RIM = 0.075;
 
-const layout = (x: number, y: number, fit: readonly [number, number], middle: number): Layout => ({
+const layout = (
+  x: number,
+  y: number,
+  fit: readonly [number, number],
+  middle: number,
+  near: number,
+): Layout => ({
   window: [x, y],
   card: { x: x + RIM, top: y + RIM, bottom: -y - 0.36 },
   scrubber: -y - 0.105,
@@ -52,12 +60,13 @@ const layout = (x: number, y: number, fit: readonly [number, number], middle: nu
   top: y + 0.07,
   tips: -y + 0.012,
   lift: 0.9 - y,
+  near,
   half: x + 0.13,
 });
 
 /** A wide video, and a tall one that fills a phone held upright. */
-export const WIDE = layout(1.6, 0.9, [3.6, 2.76], -0.285);
-export const TALL = layout(0.96, 1.46, [2.12, 3.98], -0.27);
+export const WIDE = layout(1.6, 0.9, [3.6, 2.76], -0.285, 1);
+export const TALL = layout(0.96, 1.46, [2.12, 3.98], -0.27, 1.14);
 
 /** Aspect ratios below this take the tall window. */
 const UPRIGHT = 0.95;
