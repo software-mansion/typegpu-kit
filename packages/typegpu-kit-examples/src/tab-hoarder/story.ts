@@ -4,18 +4,20 @@ import { cell, neighbours, same, type Place, type Travel } from './travel.ts';
 
 /** Seconds of each beat. */
 const BEATS = { dwell: 1.15, close: 0.3, peace: 0.45, open: 0.9 };
-/** How far neighbours close in: past a page's middle to its side, so they meet. */
-const PULL = 0.95;
+/** How far neighbours close in, as a hyperbolic distance: most of the way, with room to read them. */
+const PULL = 0.5;
 /** Seconds without a touch before the story goes on by itself. */
 const PATIENCE = 4;
 /** Turns between one music page's direction and the next: across, and never the same twice. */
 const TURNS = 0.5 + 0.117;
 /** How far out in the disk the next music starts. */
 const FAR_OUT = 0.978;
+/** How far away the music is lost, as a hyperbolic distance. */
+const LOST = 12;
 const REST: Point = [0, 0];
 
 /** 0 to 1 with a wobble past it. */
-const spring = (t: number) => 1 - Math.exp(-7.5 * t) * Math.cos(13 * t);
+const spring = (t: number) => 1 - Math.exp(-8.5 * t) * Math.cos(13 * t);
 
 type Phase = 'seek' | 'dwell' | 'close' | 'peace' | 'open' | 'rest';
 
@@ -91,6 +93,7 @@ export function createStory(
   const close = (place: Place) => {
     caught = same(place, travel.marked('music'));
     travel.mark('hole', place);
+    travel.forget('second');
     closed += 1;
     extra -= 1;
     options.onPop(false);
@@ -110,6 +113,10 @@ export function createStory(
     },
     get closed() {
       return closed;
+    },
+    /** 1 as the count changes, then falling to 0. */
+    get flash() {
+      return phase === 'close' || phase === 'open' ? Math.exp(-since * 3.2) : 0;
     },
     get loud() {
       return loud;
@@ -158,15 +165,16 @@ export function createStory(
         if (far > 1e-4) travel.pull(at, REST, Math.min(1, (speed * dt) / far));
         if (far < 0.03) enter(goal === 'music' ? 'dwell' : 'rest');
       }
+      // Someone who flings far from the music finds it on the rim again, before rounding loses it
+      if (depth(travel.where('music')) > LOST) playElsewhere();
       const music = travel.marked('music')!;
       if (phase === 'dwell' && since > BEATS.dwell) close(music);
       if (phase === 'close' && since > BEATS.close) enter('peace');
       if (phase === 'peace' && since > BEATS.peace) {
         const hole = travel.marked('hole')!;
         deal(hole);
-        const [x, y] = travel.where('hole');
         // The second new tab takes the cell below
-        const below = travel.pageAt([x * 0.9, Math.max(-0.9, y - 0.55)]);
+        const below = neighbours(hole)[3]!;
         travel.mark('second', below);
         deal(below);
         extra += 2;
@@ -187,7 +195,7 @@ export function createStory(
         const fade = Math.max(0, 1 - since / BEATS.open);
         const up = 1 + (spring(since) - 1) * Math.min(1, fade * 3);
         const later = since < 0.12 ? 0 : 1 + (spring(since - 0.12) - 1) * Math.min(1, fade * 3);
-        return { pull: PULL * (1 - up), grow: Math.min(up, 1.02), second: Math.min(later, 1.02) };
+        return { pull: PULL * (1 - up), grow: up, second: later };
       }
       return { pull: 0, grow: 1, second: 1 };
     },

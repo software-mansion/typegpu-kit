@@ -34,8 +34,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const story = createStory(travel, { speed: () => values.speed, onPop: audio.pop });
 
   let finger: Point | undefined;
-  /** Where the last stroke let go, and the point it would reach in the next second. */
+  /** Where the last stroke let go, and how far it moves in a 60th of a second. */
   let fling: { at: Point; move: Point } | undefined;
+  /** The stroke since the last frame, and its smoothed length per 60th of a second. */
+  let stroke: Point = [0, 0];
   let moved: Point = [0, 0];
 
   /** A point of the surface in the disk, kept off the rim. */
@@ -66,11 +68,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (!start && finger) {
         travel.pull(finger, to);
         const step = apply(inverse(carry([0, 0], finger)), to);
-        moved = [moved[0] * 0.5 + step[0] * 0.5, moved[1] * 0.5 + step[1] * 0.5];
-      } else moved = [0, 0];
+        stroke = [stroke[0] + step[0], stroke[1] + step[1]];
+      } else {
+        moved = [0, 0];
+        stroke = [0, 0];
+      }
       finger = to;
     },
     end() {
+      audio.wake();
       if (finger) fling = { at: finger, move: moved };
       finger = undefined;
     },
@@ -136,6 +142,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     pointing,
     frame(frame: Frame) {
       const { dt } = frame;
+      if (finger && dt > 0) {
+        const per = 0.4 / (dt * 60);
+        moved = [moved[0] * 0.6 + stroke[0] * per, moved[1] * 0.6 + stroke[1] * per];
+        stroke = [0, 0];
+      }
       if (fling) {
         const { at, move } = fling;
         const next = apply(carry([0, 0], at), move);
@@ -153,6 +164,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       headline.update(
         surface,
         story.open,
+        story.flash,
         story.line,
         story.closed === 0
           ? 'Drag to look around'

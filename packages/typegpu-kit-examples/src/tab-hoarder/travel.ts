@@ -81,6 +81,7 @@ export function createTravel() {
     },
     /** Follows a page by name from now on. */
     mark: (name: string, place: Place) => void marks.set(name, place),
+    forget: (name: string) => void marks.delete(name),
     marked: (name: string) => marks.get(name),
     /** Where a place's middle is in the disk now. */
     at: ({ fromMiddle }: Place): Point => apply(after(view, fromMiddle), [0, 0]),

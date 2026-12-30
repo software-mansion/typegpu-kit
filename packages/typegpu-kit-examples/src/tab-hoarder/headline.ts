@@ -24,10 +24,10 @@ export function layoutOf({ width, height, pixelRatio = 1 }: SizeSource) {
     };
   }
   const em = Math.min((width * 0.88) / COUNT_WIDTH, height * 0.09);
-  const top = Math.max(height * 0.035, (height - width) * 0.26);
-  const room = height - top - em * 3.1;
+  const top = Math.max(height * 0.035, (height - width) * 0.12);
+  const room = height - top - em * 3.75;
   const radius = Math.min(width * 0.475, room * 0.485);
-  const middle = [width / 2, top + em * 3.1 + Math.min(room / 2, radius * 1.12)] as const;
+  const middle = [width / 2, top + em * 3.75 + Math.min(room / 2, radius * 1.22)] as const;
   return {
     wide,
     radius,
@@ -67,8 +67,8 @@ export function createHeadline(root: TgpuRoot, font: Font, format: GPUTextureFor
   return {
     drawing: set.drawing,
     /** Writes what changed. */
-    update(size: SizeSource, open: number, ask: string, log: string) {
-      const key = `${size.width} ${size.height} ${open} ${ask} ${log}`;
+    update(size: SizeSource, open: number, flash: number, ask: string, log: string) {
+      const key = `${size.width} ${size.height} ${open} ${flash.toFixed(2)} ${ask} ${log}`;
       if (key === written) return;
       written = key;
       const { wide, left, top, em } = layoutOf(size);
@@ -85,10 +85,15 @@ export function createHeadline(root: TgpuRoot, font: Font, format: GPUTextureFor
         });
         set.labels.patch({ [label]: { position: d.vec3f(left, at, 0), color: colors[label]! } });
       };
-      place(COUNT, spaced(open), em, y);
+      // The count jumps and turns red as it changes
+      place(COUNT, spaced(open), em * (1 + flash * 0.07), y - em * flash * 0.05);
+      const [ink, red] = [colors[COUNT]!, colors[ASK]!];
+      const hot = Math.min(1, flash * 2.2);
+      const mixed = (i: 'x' | 'y' | 'z') => ink[i] + (red[i] - ink[i]) * hot;
+      set.labels.patch({ [COUNT]: { color: d.vec4f(mixed('x'), mixed('y'), mixed('z'), 1) } });
       place(OPEN, 'tabs open', em, y + em * 1.08);
       place(ASK, ask, small, y + em * 2.24);
-      place(LOG, wide ? log : '', small * 0.82, y + em * 2.24 + small * 1.7);
+      place(LOG, log, small * 0.82, y + em * 2.24 + small * 1.7);
     },
   };
 }

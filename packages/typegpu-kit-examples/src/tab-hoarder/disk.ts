@@ -113,7 +113,7 @@ export function createDisk(root: TgpuRoot, pages: Pages, format: GPUTextureForma
     'use gpu';
     let size = d.f32(1);
     for (const hole of view.$.holes) {
-      if (hole.id.x === id.x && hole.id.y === id.y) size = hole.state.y;
+      if (hole.id.x === id.x && hole.id.y === id.y) size = std.min(size, hole.state.y);
     }
     const playing = view.$.musicId.x === id.x && view.$.musicId.y === id.y;
     const beat = std.exp(-std.fract(view.$.time * 1.867) * 5) * view.$.loud;
@@ -159,7 +159,7 @@ export function createDisk(root: TgpuRoot, pages: Pages, format: GPUTextureForma
     }
     color = std.mix(color, page, cover);
     // Past a pixel a page, every page is the same grey-rose crowd
-    return std.mix(color, MEAN, std.smoothstep(0.35, 1.3, foot));
+    return std.mix(color, MEAN, std.smoothstep(0.2, 0.9, foot));
   };
 
   /** The tiled plane at a point of the disk. */
