@@ -124,7 +124,7 @@ export function createLetters(
       for (let i = 0; i < count; i++) order[i] = i;
       order.sort((a, b) => depths[b]! - depths[a]!);
       order.forEach((from, to) => {
-        sorted.set(raw.subarray(from * FLOATS, (from + 1) * FLOATS), to * FLOATS);
+        for (let i = 0; i < FLOATS; i++) sorted[to * FLOATS + i] = raw[from * FLOATS + i]!;
       });
       if (count > 0)
         buffer.write(sorted.subarray(0, count * FLOATS), { endOffset: count * FLOATS * 4 });

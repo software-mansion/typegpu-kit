@@ -101,7 +101,13 @@ export function createMatcher(root: TgpuRoot, cards: Cards, glyphs: Glyphs) {
     const local = index - card.first;
     const cell = d.vec2u(local % card.grid.x, std.intdiv(local, card.grid.x));
 
-    if (self.covered < 0.03) {
+    // The letter of the name that lies here. Cells before the name wrap round to large numbers
+    const large = card.name.y >>> 8;
+    const from = cell - card.name.zw;
+    const letter = std.intdiv(from.x, std.max(large, 1));
+    const naming = from.y < large && letter < (card.name.y & 0xff);
+
+    if (self.covered < 0.03 && !naming) {
       cells.$[index] = cards.Cell();
       return;
     }
@@ -161,13 +167,8 @@ export function createMatcher(root: TgpuRoot, cards: Cards, glyphs: Glyphs) {
     }
     if (last !== 0 && kept * look.$.hold < nearest) glyph = last;
 
-    // The name lies along the side, wherever there is a side to lie on
     let named = d.u32(0);
-    const large = card.name.y >>> 8;
-    const from = cell - card.name.zw;
-    const letter = std.intdiv(from.x, std.max(large, 1));
-    // Cells before the name wrap round to large numbers
-    if (from.y < large && letter < (card.name.y & 0xff) && self.covered > 0.5) {
+    if (naming) {
       glyph = cards.names.$[card.name.x + letter];
       named = NAMED;
       if (large === 2) named |= LARGE | ((from.x % 2) << PART) | (from.y << (PART + 1));

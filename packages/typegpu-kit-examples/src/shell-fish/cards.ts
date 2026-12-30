@@ -57,14 +57,18 @@ export const NAMED = 0x200;
 export const LARGE = 0x400;
 export const PART = 11;
 
+/** The share of a card's columns that a creature's side takes up, seen flat on. */
+const SIDE = 0.78;
+
 /**
- * Lays a card's name of `count` letters across the middle, twice as large as the cells where that
- * fits in `share` of the columns, and hides it where even the small one doesn't.
+ * Lays a card's name of `count` letters across the middle, twice as large as the cells if the
+ * creature is long enough, and hides it while the creature is turned too far for all of it to fit.
+ * `flat` is 1 when it is seen flat on and 0 from the front.
  */
-export function fitName({ name, grid }: CardState, count: number, share: number) {
-  const space = grid.x * share;
+export function fitName({ name, grid }: CardState, count: number, flat: number) {
+  const space = grid.x * SIDE;
   const large = count * 2 <= space && grid.y > 3 ? 2 : 1;
-  name.y = (count <= space ? count : 0) + large * 256;
+  name.y = (count * large <= space * flat * 1.12 ? count : 0) + large * 256;
   name.z = Math.max(0, Math.round((grid.x - count * large) / 2));
   name.w = Math.floor((grid.y - large + 1) / 2);
 }
@@ -141,7 +145,7 @@ export function createCards(
       haze: 1,
       name: d.vec4u(start, 0, 0, 0),
     };
-    fitName(state, name.length, 0.77);
+    fitName(state, name.length, 1);
     return state;
   });
   const owners = new Uint32Array(cells);

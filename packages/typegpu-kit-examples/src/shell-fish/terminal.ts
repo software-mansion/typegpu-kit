@@ -53,6 +53,7 @@ export function createTerminal() {
   let typing = '';
   let typed = 0;
   let entered: (() => void) | undefined;
+  let finished: (() => boolean) | undefined;
   let wait = 0;
 
   return {
@@ -66,8 +67,16 @@ export function createTerminal() {
     get busy() {
       return typing !== '';
     },
-    /** Types `command`, then runs `then`. A command half typed is dropped. */
-    type(command: string, then: () => void) {
+    /** Letters the command will have. */
+    get length() {
+      return typing.length;
+    },
+    /**
+     * Types `command`, then runs `then`, and leaves the command standing until `done`. A command
+     * half typed is dropped.
+     */
+    type(command: string, then: () => void, done?: () => boolean) {
+      finished = done;
       typing = command;
       typed = 0;
       wait = 0.32;
@@ -83,12 +92,13 @@ export function createTerminal() {
       }
       wait -= dt;
       if (wait > 0) return false;
-      typing = '';
-      typed = 0;
       const run = entered;
       entered = undefined;
       run?.();
-      return true;
+      if (finished?.() === false) return false;
+      typing = '';
+      typed = 0;
+      return run !== undefined;
     },
     reset() {
       for (const each of Object.values(files)) {

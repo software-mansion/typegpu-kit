@@ -164,7 +164,7 @@ export async function createScene(root: Scope, surface: Surface) {
       Object.assign(tap, { x: hand.x, y: hand.y, age: 0 });
       const { x: atX, y: atY } = behind(0.7);
       tank.startle(atX, atY);
-      const puffer = tank.swimmers.find((each) => each.file === 'puffer')!;
+      const { puffer } = tank;
       const away = (EYE + puffer.place.z) / EYE;
       const across = room.eye.x + (puffer.place.x - room.eye.x) / away - hand.x;
       const up = room.eye.y + (puffer.place.y - room.eye.y) / away - hand.y;
@@ -269,11 +269,17 @@ export async function createScene(root: Scope, surface: Surface) {
       const held = crab.holding
         ? { x: crab.x, y: crab.card.origin.y + crab.card.size * 0.86, z: 0.01 }
         : null;
-      listing.place(room, dt, tank.swimmers, { hover, cursor: held, hunted: tank.hunted });
+      listing.place(room, dt, tank.swimmers, {
+        hover,
+        cursor: held,
+        hunted: tank.hunted,
+        fresh: flecks.fresh,
+      });
       const { place, card } = tank.tuna;
       const over = {
         x: Math.min(room.aspect - 0.35, Math.max(0.3 - room.aspect, place.x * 0.85)),
         y: Math.min(0.74, place.y * 0.85 + card.size * 0.52),
+        scale: tank.scale(),
       };
       flecks.update(dt, letters, over, level);
       if (level > -1.1 && level < 1.1) {

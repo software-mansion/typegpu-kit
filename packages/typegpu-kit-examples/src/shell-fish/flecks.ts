@@ -102,6 +102,10 @@ export function createFlecks() {
       sum.amount = sum.age > SHOWN ? amount : sum.amount + amount;
       sum.age = 0;
     },
+    /** How lately the hunter has swallowed something, from 1 down to 0. */
+    get fresh() {
+      return Math.max(0, 1 - sum.age / SHOWN);
+    },
     /** Foam along the surface while it stands on the glass between `-aspect` and `aspect`. */
     foam(letters: Letters, aspect: number, surface: (x: number) => number, time: number) {
       const count = Math.ceil(aspect * 34);
@@ -138,10 +142,15 @@ export function createFlecks() {
      * Moves everything on and adds its letters. `over` is where the sum of a meal is shown, and
      * `level` the height of the water, past which only drops go.
      */
-    update(dt: number, letters: Letters, over: { x: number; y: number }, level: number) {
+    update(
+      dt: number,
+      letters: Letters,
+      over: { x: number; y: number; scale: number },
+      level: number,
+    ) {
       sum.age += dt;
       if (sum.age < SHOWN) {
-        const pop = 1 + 0.5 * Math.exp(-sum.age * 9);
+        const pop = over.scale * (1 + 0.5 * Math.exp(-sum.age * 9));
         const text = `+${sum.amount}M`;
         Array.from(text, (character, i) =>
           letters.add({

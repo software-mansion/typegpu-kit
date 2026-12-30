@@ -22,6 +22,9 @@ export interface Food extends Point {
 /** Whether it takes its file's name from the listing, as the first of a school does. */
 export const leads = ({ member }: Swimmer) => member < 1;
 
+/** Seconds between two bites, at least. */
+const GULP = 0.24;
+
 export type Tank = ReturnType<typeof createTank>;
 
 /** Puts everyone in. `aspect` is read each frame: half the glass's width over its height. */
@@ -61,6 +64,7 @@ export function createTank(cards: Cards, room: { aspect: number }) {
     };
   });
   const tuna = swimmers[0]!;
+  const puffer = swimmers.find(({ file }) => file === 'puffer')!;
   const guide = swimmers[firstOfSchool]!;
 
   const events = { meal: undefined as ((meal: Meal) => void) | undefined };
@@ -70,10 +74,16 @@ export function createTank(cards: Cards, room: { aspect: number }) {
 
   /** Half the tank's width at a depth, as far as a swimmer of `size` goes. */
   const side = (z: number, size: number) =>
-    Math.max(0.1, (room.aspect * (EYE + z)) / EYE - size * 0.55);
+    Math.max(0.1, (room.aspect * (EYE + z)) / EYE - size * 0.85);
 
   /** Whether it is hunted, or its school is. */
   const isPrey = ({ file }: Swimmer) => hunt?.prey.file === file;
+
+  /** Whoever everybody else makes room for: the tuna on a hunt, or a blown up puffer. */
+  const star = () => {
+    if (hunt) return tuna;
+    return puffer.card.puff > 0.3 ? puffer : undefined;
+  };
 
   const wander = (self: Swimmer) => {
     const { goal, kind, place } = self;
@@ -108,9 +118,12 @@ export function createTank(cards: Cards, room: { aspect: number }) {
         calm: false,
       };
     }
+    if (star() === self) {
+      return { x: room.aspect * 0.42, y: 0.08, z: 0.12, pace: 0.8, ease: 2, calm: true };
+    }
     if (isPrey(self)) {
-      // Into the open water, away from the listing
-      const turn = time * 1.9 + i;
+      // Into the open water, away from the listing, one behind the other
+      const turn = time * 1.9 - member * 0.3;
       const x = room.aspect * (0.5 + 0.36 * Math.cos(turn));
       return {
         x,
@@ -122,12 +135,21 @@ export function createTank(cards: Cards, room: { aspect: number }) {
       };
     }
 
+    if (star()) {
+      // Out of the way, behind the listing
+      const [across, up] = [(i * 0.618) % 1, (i * 0.382) % 1];
+      // The puffer is on next, so it waits on the open side
+      const waits = self === puffer;
+      const x = room.aspect * (waits ? 0.95 : -0.2 - across * 1.05);
+      return { x, y: waits ? -0.55 : 0.62 - up * 1.05, z: 1.95, pace: 1.3, ease: 3, calm: true };
+    }
+
     const hurry = (self.scared > 0 ? 2.4 : 1) * (self.eager > 0 ? 2.3 : 1);
     const pace = kind.speed * (0.6 + 0.4 * small) * hurry;
     const curious = kind.species === 'koi' || kind.species === 'clown' || member >= 0;
     if (food && self.scared === 0 && (food.crumbs ? kind.species !== 'eel' : curious)) {
       const turn = i * 2.4 + time * 0.5;
-      const ring = size * 1.1 + 0.16;
+      const ring = size * 1.25 + 0.2 + (i % 3) * 0.09;
       return {
         x: food.x + Math.cos(turn) * ring,
         y: food.y + Math.sin(turn) * ring * 0.55,
@@ -204,13 +226,15 @@ export function createTank(cards: Cards, room: { aspect: number }) {
     // Turns round once it has overshot
     if ((prey.place.x - place.x) * hunt.facing < -card.size * 0.3) hunt.facing *= -1;
     const front = mouthOf(tuna);
-    const away = ({ place: at }: Swimmer) => Math.hypot(front.x - at.x, front.y - at.y);
+    const away = ({ place: at }: Swimmer) =>
+      Math.hypot(front.x - at.x, front.y - at.y, (front.z - at.z) * 0.5);
     const gap = away(prey);
     const pull = follow(dt, 7) * Math.max(0, 1 - gap / (card.size * (1.1 + since * 0.3)));
     prey.place.x += (front.x - prey.place.x) * pull;
     prey.place.y += (front.y - prey.place.y) * pull;
+    prey.place.z += (front.z - prey.place.z) * pull;
     card.gape += ((gap < card.size * 0.75 ? 1 : 0) - card.gape) * follow(dt, 12);
-    if (gap >= 0.13 + prey.card.size * 0.6) return;
+    if (gap >= 0.13 + prey.card.size * 0.6 || since < GULP) return;
 
     prey.eaten = true;
     prey.card.suck = 0.01;
@@ -221,7 +245,7 @@ export function createTank(cards: Cards, room: { aspect: number }) {
     tuna.bored = 1.4;
     others.sort((a, b) => away(a) - away(b));
     const following = others.shift();
-    hunt = following && { ...hunt, prey: following, since: Math.min(since, 0.9) };
+    hunt = following && { ...hunt, prey: following, since: 0 };
     events.meal?.({ prey, last: !following });
   };
 
@@ -231,6 +255,7 @@ export function createTank(cards: Cards, room: { aspect: number }) {
     events,
     mouthOf,
     scale,
+    puffer,
     /** The file being hunted. */
     get hunted() {
       return hunt?.prey.file;
@@ -314,7 +339,8 @@ export function createTank(cards: Cards, room: { aspect: number }) {
       if (hunt) hunt.since += dt;
       swimmers.forEach((self, i) => {
         const { card, place, goal } = self;
-        card.size = self.kind.size * small;
+        card.size = self.kind.size * small * (1 + card.puff * 0.5);
+        card.haze += ((self === star() || isPrey(self) ? 0 : 1) - card.haze) * follow(dt, 5);
         if (self.out) self.wait = Math.max(0, self.wait - dt);
         if (!self.out || self.wait > 0) return;
         self.named = Math.min(1, self.named + dt * 1.15);

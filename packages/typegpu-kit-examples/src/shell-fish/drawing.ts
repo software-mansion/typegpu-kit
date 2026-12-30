@@ -31,7 +31,8 @@ export function createCells(
     haze: d.vec4f,
     light: d.f32,
     fill: d.f32,
-    corner: d.interpolate('flat', d.vec2f),
+    /** How much of the water's shade it takes: nothing right behind the glass. */
+    shade: d.interpolate('flat', d.f32),
     glyph: d.interpolate('flat', d.u32),
   };
 
@@ -82,7 +83,7 @@ export function createCells(
       haze: d.vec4f(stage.water(point.y), far),
       light: std.mix(1, 0.72 + stage.shafts(point) * 1.1, card.haze),
       fill: card.fill * fill.$ * (1 - std.saturate(gone * 30)) * std.smoothstep(0.35, 0.7, code.w),
-      corner: d.vec2f(card.tile) * d.vec2f(SAMPLES.across, SAMPLES.down),
+      shade: std.saturate(card.haze),
       glyph: self.glyph & 0xff,
     };
   });
@@ -102,7 +103,10 @@ export function createCells(
     const body = std.mix(tint, input.haze.xyz * 0.4, input.haze.w * 0.6 + 0.25);
     const color = std.mix(input.ink.xyz * input.light, input.haze.xyz, input.haze.w);
     const wet = std.saturate(stage.under(glass) * stage.uniform.$.pixels);
-    return d.vec4f(body * under * (1 - ink) + color * ink, under * (1 - ink) + ink) * wet;
+    const picked = d.vec4f(body * under * (1 - ink) + color * ink, under * (1 - ink) + ink) * wet;
+    // Dark enough along the bottom to read the prompt on
+    const dark = std.smoothstep(-0.66, -0.88, glass.y) * input.shade * 0.68;
+    return d.vec4f(picked.xyz * (1 - dark), picked.w);
   });
 
   const pipeline = root.createRenderPipeline({

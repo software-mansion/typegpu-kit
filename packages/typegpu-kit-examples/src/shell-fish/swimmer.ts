@@ -46,11 +46,14 @@ export const follow = (dt: number, rate: number) => 1 - Math.exp(-dt * rate);
 export const clamp = (x: number, low: number, high: number) => Math.min(high, Math.max(low, x));
 
 /** The front of a swimmer, where its mouth is. */
-export const mouthOf = ({ place, card }: Swimmer) => ({
-  x: place.x + card.size * 0.98 * Math.cos(card.yaw),
-  y: place.y - card.size * 0.03,
-  z: place.z,
-});
+export const mouthOf = ({ place, card, tilt }: Swimmer) => {
+  const reach = card.size * 0.98 * Math.cos(card.yaw);
+  return {
+    x: place.x + reach * Math.cos(tilt),
+    y: place.y + reach * Math.sin(tilt) - card.size * 0.03,
+    z: place.z,
+  };
+};
 
 /** Turns `self` the way it goes, moves its fins and stands its card there. `chasing` is
  * the side its prey is on, if it has any. */
@@ -67,7 +70,7 @@ export function pose(self: Swimmer, dt: number, chasing: number | undefined) {
   turn -= Math.round(turn / (Math.PI * 2)) * Math.PI * 2;
   const most = dt * (chasing || self.scared > 0 ? 9 : 5.5);
   card.yaw += clamp(turn * follow(dt, 7), -most, most);
-  const climb = clamp(speed.y / (rate + 0.12), -0.45, 0.45);
+  const climb = clamp(speed.y / (rate + 0.2), -0.32, 0.32);
   self.tilt += (climb * Math.cos(card.yaw) - self.tilt) * follow(dt, 4);
 
   if (kind.species === 'turtle') {
@@ -85,5 +88,5 @@ export function pose(self: Swimmer, dt: number, chasing: number | undefined) {
   card.up.x = -s * 2;
   card.up.y = c * 2;
   Object.assign(card.origin, place);
-  fitName(card, kind.name.length, Math.abs(Math.cos(card.yaw)) * 0.78);
+  fitName(card, kind.name.length, Math.abs(Math.cos(card.yaw)));
 }

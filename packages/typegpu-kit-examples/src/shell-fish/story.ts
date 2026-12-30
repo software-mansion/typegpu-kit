@@ -9,15 +9,16 @@ import type { Listing } from './listing.ts';
 import type { Tank } from './tank.ts';
 import { SARDINE, type FileKey, type Terminal } from './terminal.ts';
 
-/** Seconds after the last touch that the idle story goes on, and where in it. */
-const RESUME = { after: 9, at: 9.5 };
+/** Seconds after the last touch that the idle story goes on. */
+const RESUME = 8;
 /** Seconds until a removed file is back. */
 const RESTORED = 13;
 /** The water's height when the window is dry and when it is full, and how fast it rises and falls. */
 const LEVEL = { dry: -1.12, full: 1.2, rise: 1.75, fall: 1.9 };
 
-/** When the crab comes in, whoever watches. */
+/** When the crab comes in, whoever watches. Whoever touches the glass before `HELD` holds the rest. */
 const ENTRANCE = 1.5;
+const HELD = 2;
 
 /** What the shell says to a file nothing in the tank can swallow. */
 const REFUSALS: Partial<Record<FileKey, string>> = {
@@ -26,6 +27,13 @@ const REFUSALS: Partial<Record<FileKey, string>> = {
   turtle: 'rm: turtle.sh: shell is in use',
   crab: 'rm: crab.rs: still borrowed',
 };
+
+interface Removed {
+  readonly file: FileKey;
+  /** Seconds until it is restored, and what the tuna gained by it. */
+  left: number;
+  size: number;
+}
 
 export function createStory(parts: {
   terminal: Terminal;
@@ -40,7 +48,7 @@ export function createStory(parts: {
   const { files } = terminal;
   const { crab } = floor;
   const keys = Object.keys(files) as FileKey[];
-  const puffer = tank.swimmers.find(({ file }) => file === 'puffer')!;
+  const { puffer } = tank;
   let clock = 0;
   let quiet = Infinity;
   let level = LEVEL.dry;
@@ -48,8 +56,8 @@ export function createStory(parts: {
   let puffed = 0;
   let answered = 0;
   /** What the crab is up to with the cursor. */
-  let errand: 'none' | 'fetch' | 'return' = 'none';
-  const removed: { file: FileKey; left: number; size: number }[] = [];
+  let errand: 'none' | 'fetch' = 'none';
+  const removed: Removed[] = [];
 
   const begin = () => {
     clock = 0;
@@ -96,10 +104,21 @@ export function createStory(parts: {
     audio.gulp();
   };
 
+  const restore = ({ file, size }: Removed) => {
+    files[file].present = true;
+    if (file === 'sardines') files.sardines.size += size;
+    files.tuna.size -= size;
+    tank.restore(file);
+  };
+  const caught = () => tank.hunted === undefined;
+  const inflate = () => {
+    puffed = 3.4;
+  };
+
   const command = (file: FileKey) => {
     const folder = files[file].mode.startsWith('d') ? '-r ' : '';
     terminal.answer = '';
-    terminal.type(`rm ${folder}${files[file].name}`, () => remove(file));
+    terminal.type(`rm ${folder}${files[file].name}`, () => remove(file), caught);
   };
   const relist = () => {
     terminal.type('ls -la', () => {
@@ -110,12 +129,11 @@ export function createStory(parts: {
   /** Each step of the idle story, as its time comes. */
   const steps: readonly (readonly [number, () => void])[] = [
     [ENTRANCE, () => (crab.goal = room.aspect * 0.6)],
-    [2.7, () => command('sardines')],
-    [8, () => (crab.goal = -room.aspect * 0.05)],
-    [11, () => terminal.type('unzip puffer.zip', () => (puffed = 6))],
-    [14, () => (errand = 'fetch')],
-    [19.5, () => (errand = 'return')],
-    [23, relist],
+    [2.9, () => command('sardines')],
+    [6, () => (crab.goal = -room.aspect * 0.25)],
+    [7, () => terminal.type('unzip puffer.zip', inflate)],
+    [9.2, () => (errand = 'fetch')],
+    [12.6, relist],
   ];
 
   return {
@@ -129,17 +147,15 @@ export function createStory(parts: {
       quiet = 0;
     },
     remove: command,
-    unzip() {
-      puffed = 6;
-    },
+    unzip: inflate,
     relist,
 
     update(dt: number) {
       const before = clock;
-      const idle = quiet > RESUME.after;
+      const idle = quiet > RESUME;
       quiet += dt;
       // A visitor sees the window fill, and the rest waits until they have gone
-      clock = idle ? clock + dt : Math.min(clock + dt, Math.max(clock, RESUME.at));
+      clock = idle ? clock + dt : Math.max(clock, Math.min(clock + dt, HELD));
       for (const [at, run] of steps) {
         if (before < at && clock >= at && (idle || at === ENTRANCE)) run();
       }
@@ -172,24 +188,13 @@ export function createStory(parts: {
           crab.goal = room.aspect * 0.7;
           errand = 'none';
         }
-      } else if (errand === 'return') {
-        crab.goal = spot;
-        if (near) {
-          crab.holding = false;
-          crab.goal = spot + 0.35;
-          errand = 'none';
-        }
       }
 
-      for (let i = removed.length - 1; i >= 0; i--) {
-        const each = removed[i]!;
-        each.left -= dt;
-        if (each.left > 0 || tank.hunted) continue;
-        removed.splice(i, 1);
-        files[each.file].present = true;
-        if (each.file === 'sardines') files.sardines.size += each.size;
-        files.tuna.size -= each.size;
-        tank.restore(each.file);
+      for (const each of removed) each.left -= dt;
+      const back = removed.findIndex(({ left }) => left <= 0);
+      if (back >= 0 && !terminal.busy && !tank.hunted) {
+        const [each] = removed.splice(back, 1);
+        terminal.type(`git restore ${files[each!.file].name}`, () => restore(each!));
       }
     },
   };
