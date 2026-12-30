@@ -152,7 +152,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       meals: { label: 'feeds itself' },
       sound: {},
     },
-    actions: { feed: () => feeding.drop([0, 0], tile, swum, beat) },
+    actions: { feed: () => feeding.drop([0, 0]) },
   };
 
   let pulled: Complex = [0, 0];
@@ -162,7 +162,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       rested = 0;
       coast = [0, 0];
       if (values.sound) sound.plop();
-      feeding.drop(diskAt(x, y), tile, swum, beat);
+      feeding.drop(diskAt(x, y));
     },
     drag(x, y, start) {
       if (start ? !wet(x, y) : !held) return;
@@ -211,7 +211,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         // It rushes along the lane before a meal, then goes with the fish
         const dash = Math.min(1, Math.max(0, 1 - Math.max(0, meal) / DASH.seconds));
         const rush = values.drift * (1 + DASH.speed * 2 * Math.sin(dash * Math.PI) ** 2);
-        const on: Complex = wake > 0 ? follow(rush * wake * dt, wake * dt) : [0, 0];
+        const on: Complex = wake > 0 && rush > 0 ? follow(rush * wake * dt, wake * dt) : [0, 0];
         const go: Complex = [coast[0] * dt + on[0], coast[1] * dt + on[1]];
         const most = Math.min(1, 0.2 / Math.max(Math.hypot(...go), 1e-9));
         glide(slide([go[0] * most, go[1] * most]));
@@ -219,9 +219,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         if (rested > REST && meal <= 0) {
           meal = ROUND;
           // Into the open water in the middle of the tile, with lanes all round it
-          if (values.meals) feeding.drop(apply(inverse(tile.move), [0, 0]), tile, swum, beat);
+          if (values.meals) feeding.drop(apply(inverse(tile.move), [0, 0]));
         }
       }
+
+      feeding.call(tile, swum, beat);
 
       const blank = { now: d.vec4f(), home: d.vec4f(), name: 0, beat: 0 };
       bowl.water.write({

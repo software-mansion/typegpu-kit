@@ -94,19 +94,28 @@ export function createFeeding(limits: { fish: number; drops: number }) {
     drops,
     home,
 
-    drop(at: Complex, tile: Tile, swum: number, beat: number) {
-      const food: Food = { at, age: 0, size: 0.1 };
+    drop(at: Complex) {
       // The oldest goes, and the fish after it turn home
       if (drops.length === limits.drops) drops.shift()!.size = 0;
+      const food: Food = { at, age: 0, size: 0.1 };
       drops.push(food);
-      // Fish already out turn round for it first
+      // Fish on their way home turn round for it first
       for (const one of fish) one.food ??= food;
-      for (const { fish: one, far } of around(tile, at, swum)) {
-        if (fish.length === limits.fish || far > SIGHT) break;
-        const place = apply(inverse(one.now), [0, 0]);
-        if (fish.some((other) => apart(apply(inverse(home(other)), [0, 0]), place) < 0.05))
-          continue;
-        fish.push({ ...one, beat, food });
+    },
+
+    /** Calls the nearest lane fish to food nobody is after, while there are places. */
+    call(tile: Tile, swum: number, beat: number) {
+      for (const food of drops) {
+        if (fish.length === limits.fish) return;
+        if (food.size === 0 || fish.some((one) => one.food === food)) continue;
+        for (const { fish: one, far } of around(tile, food.at, swum)) {
+          if (fish.length === limits.fish || far > SIGHT) break;
+          const place = apply(inverse(one.now), [0, 0]);
+          if (fish.some((other) => apart(apply(inverse(home(other)), [0, 0]), place) < 0.05)) {
+            continue;
+          }
+          fish.push({ ...one, beat, food });
+        }
       }
     },
 
