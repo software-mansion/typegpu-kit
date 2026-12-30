@@ -204,7 +204,13 @@ export const portrait = (
   const lower = mood.smile * n * n - mood.open * 0.75 * (1 - n * n);
   // Round at the corners of the lips
   const lips = d.vec2f(std.max(m.y - upper, lower - m.y) * 0.8, std.abs(m.x) - width);
-  const gap = std.length(std.max(lips, d.vec2f())) + std.min(std.max(lips.x, lips.y), 0) - 0.026;
+  const grin = std.length(std.max(lips, d.vec2f())) + std.min(std.max(lips.x, lips.y), 0) - 0.026;
+  // Without a smile it opens into an oval
+  const oval = ellipse(
+    m + d.vec2f(0, mood.open * 0.24),
+    d.vec2f(width + 0.02, mood.open * 0.53 + 0.03),
+  );
+  const gap = grin + (oval - grin) * std.saturate(mood.open * 10) * (1 - mood.teeth);
   const mouth = cover(gap, pixel);
   let inside = d.vec3f(0.34, 0.07, 0.12);
   inside = laid(

@@ -35,6 +35,7 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   fishtank: ['/kit/grid/', 'Neighbour grid', 'finding neighbours'],
   'flow-field': ['/kit/pipelines/', 'Pipeline warm-up', 'compiling ahead of time'],
   forest: ['/kit/instances/', 'Instances', 'many copies of one mesh'],
+  'group-photo': ['/kit/clock/#easing-towards-a-goal', 'Clock', 'following without a jerk'],
   'hex-isle': ['/kit/environment/', 'Environment light', 'light from all around'],
   jellies: ['/kit/particles/', 'Particles', 'many small things at once'],
   'jelly-world': ['/kit/profiler/', 'Profiler', 'timing the GPU'],

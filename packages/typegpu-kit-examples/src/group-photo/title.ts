@@ -16,8 +16,8 @@ const NEWS: Record<Mood, string> = {
 const INK = d.vec4f(0.13, 0.1, 0.14, 1);
 const QUIET = d.vec4f(0.13, 0.1, 0.14, 0.62);
 const GREEN = d.vec4f(0.08, 0.55, 0.3, 1);
-/** The space the infinity sign takes, in em. */
-export const SIGN = 1.62;
+/** The space the infinity sign takes, in em: 1.3 for itself, and the rest a gap. */
+export const SIGN = 1.6;
 
 /** The group's name, its members and the news, under the photo. */
 export function createTitle(root: TgpuRoot, baked: Baked) {
@@ -46,7 +46,7 @@ export function createTitle(root: TgpuRoot, baked: Baked) {
         1: { position: d.vec3f(x + shift, line, 0), color: QUIET },
         2: { position: d.vec3f(x, line + small * 1.62 * pixels, 0), color: GREEN },
       });
-      return [x + shift - (width * pixels) / 2 - (SIGN / 2) * small * pixels, line];
+      return [x + shift - (width * pixels) / 2 - (SIGN - 0.65) * small * pixels, line];
     },
     /** Tells which mood is going round. */
     tell(mood: Mood) {
