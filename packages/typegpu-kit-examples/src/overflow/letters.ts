@@ -15,7 +15,7 @@ import { TEXELS, type SheetState } from './sheet.ts';
 import type { Water } from './water.ts';
 
 /** Most letters at once. The oldest makes room for the next. */
-export const LETTERS = 40;
+export const LETTERS = 64;
 /** How thick a letter is, and how much of it lies under water, in units. */
 const THICKNESS = 0.016;
 const DRAFT = 0.006;
@@ -139,7 +139,7 @@ export function createLetters(
     const hold = std.max(std.min(own.held, 1) * drive.$.held, pin);
     // What pins a letter lets it bob and sway, but the stream can't take it
     // Only water and wet paper carry it to its goal, but for the last bit
-    const near = std.step(std.distance(own.at, own.goal.xy), 0.4 - 0.34 * own.goal.z);
+    const near = std.step(std.distance(own.at, own.goal.xy), 0.6 - 0.54 * own.goal.z);
     const slides = own.goal.z * std.saturate(wet / 3 + water.marks(own.at).x * 0.7);
     const led =
       drive.$.pinned * std.step(hold, 0.5) * std.max(slides, near * std.step(0.01, own.goal.z));
@@ -154,9 +154,11 @@ export function createLetters(
     velocity *= std.exp(-hold * dt * 7);
 
     if (led > 0.05) {
-      // Down past the controls first, then across
+      // Down between the controls first, then across
       const across = std.step(own.goal.y - 0.22, own.at.y);
-      const way = d.vec2f(std.mix(own.goal.w, own.goal.x, across), own.goal.y) - own.at;
+      const aside = std.step(0.03, std.abs(own.goal.w - own.at.x)) * std.step(0.9, own.goal.z);
+      const down = std.mix(own.goal.y, own.at.y + 0.06, aside * (1 - across));
+      const way = d.vec2f(std.mix(own.goal.w, own.goal.x, across), down) - own.at;
       const far = std.max(std.length(way), 1e-4);
       velocity = std.mix(
         velocity,

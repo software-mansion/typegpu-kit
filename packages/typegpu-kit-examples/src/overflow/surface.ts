@@ -184,7 +184,21 @@ export function createSurface(
     const up = at(d.vec2i(cell.x, std.max(cell.y - 1, 0)));
     const across = surface.$[right]! - surface.$[left]!;
     const along = surface.$[down]! - surface.$[up]!;
-    const slope = d.vec2f(across, along) / (2 * sheetU.$.cell);
+    let slope = d.vec2f(across, along) / (2 * sheetU.$.cell);
+    if (depth.$[i] > FILM) {
+      // Thin water is taut, so its slope is taken from further around
+      const wide = sheetU.$.cells - 1;
+      const east = at(d.vec2i(std.min(cell.x + 3, wide.x), cell.y));
+      const west = at(d.vec2i(std.max(cell.x - 3, 0), cell.y));
+      const south = at(d.vec2i(cell.x, std.min(cell.y + 3, wide.y)));
+      const north = at(d.vec2i(cell.x, std.max(cell.y - 3, 0)));
+      const far = d.vec2f(
+        surface.$[east]! - surface.$[west]!,
+        surface.$[south]! - surface.$[north]!,
+      );
+      const thin = 1 - std.smoothstep(0.006, 0.02, depth.$[i]);
+      slope = std.mix(slope, far / (6 * sheetU.$.cell), thin * 0.8);
+    }
     std.textureStore(skinStore.$, cell, d.vec4f(surface.$[i], slope, depth.$[i]));
 
     const q = settled(cell);

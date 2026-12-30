@@ -31,6 +31,14 @@ export const SPOTS = 6;
  */
 export const Spot = d.struct({ at: d.vec2f, radius: d.f32, rate: d.f32, push: d.size(16, d.f32) });
 
+/** A spring of `volume` a second, or a drain below 0. */
+export const springOf = (
+  at: readonly [number, number],
+  radius: number,
+  volume: number,
+  push: number,
+) => ({ at: d.vec2f(...at), radius, rate: volume / (Math.PI * radius * radius), push });
+
 /** What the water does this frame besides flow. */
 export const Weather = d.struct({
   spots: d.arrayOf(Spot, SPOTS),

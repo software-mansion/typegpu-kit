@@ -24,6 +24,8 @@ const SUN = d.vec3f(2.5, 2.32, 2.05);
 const SKY = d.vec3f(0.46, 0.53, 0.62);
 /** Highest point a ray can meet. */
 const TOP = 0.072;
+/** Where letters that float reach up to. */
+const AFLOAT = 0.042;
 /** Highest thing that casts a shadow. */
 const CASTS = 0.05;
 /** Most of the relief lies between these heights, and the print under the middle one. */
@@ -140,7 +142,7 @@ export function createGlaze(
     'use gpu';
     const skin = water.skin(p);
     const bend = ripple(p * 0.6 + ripple(p * 0.35) * 0.5) * 8;
-    return skin.yz + bend * std.smoothstep(0.012, 0.045, skin.w);
+    return skin.yz + bend * std.smoothstep(0.006, 0.036, skin.w);
   };
 
   /** Light that waves gather on the ground `under` the surface: how much they squeeze a beam. */
@@ -165,7 +167,8 @@ export function createGlaze(
     let far = (-THICK - 0.001 - origin.z) / way.z;
     for (let i = 1; i <= STEPS; i++) {
       const k = d.f32(i);
-      let height = std.mix(TOP, UPPER, k / 15);
+      let height = std.mix(TOP, AFLOAT, k / 5);
+      if (k > 5) height = std.mix(AFLOAT, UPPER, (k - 5) / 10);
       if (k > 15) height = std.mix(UPPER, PRINT, (k - 15) / 7);
       if (k > 22) height = std.mix(PRINT, d.f32(0), (k - 22) / 8);
       if (k > 30) height = std.mix(d.f32(0), LOWER, (k - 30) / 14);
@@ -341,7 +344,9 @@ export function createGlaze(
     const q = pageOf(hit.at);
     const slope = slopeAt(q);
     const normal = std.normalize(d.vec3f(-slope.x, slope.y, 1));
-    const bent = std.refract(way, normal, 1 / WATER_IOR);
+    // Thin water lies on what is printed there, too close to bend it
+    const flat = slope * std.smoothstep(0.002, 0.014, water.skin(q).w);
+    const bent = std.refract(way, std.normalize(d.vec3f(-flat.x, flat.y, 1)), 1 / WATER_IOR);
     const path = dive(hit.at, bent);
     const floor = hit.at + bent * path;
     const below = std.max(hit.at.z - floor.z, 0.00005);

@@ -21,7 +21,7 @@ export interface Scene {
   readonly grip: number;
   /** How far it hangs out over the rim's dips, in units. */
   readonly hang: number;
-  /** How fast time goes: slower as the lobe gives way, and quicker after. */
+  /** How fast time goes: slower while the lobe holds, and quicker after. */
   readonly pace: number;
 }
 
@@ -83,18 +83,18 @@ export function createStory(acts: {
       if (time > TIPS + 0.8) dry = 0.045;
       if (time > EMPTY + 1) dry = 0.0014;
       // A lobe swells over the rim, holds, and gives way before the rest of the rim does
-      const grip = 1 + 4 * Math.exp(-Math.max(time - BREAKS, 0) * 1.1);
+      const grip = 1 + 4 * Math.exp(-Math.max(time - BREAKS, 0) * 5);
       const swells = clamp01((time - 0.7) / 1.2);
       const hang = time < BREAKS ? 0.022 + 0.05 * swells * (2 - swells) : 9;
-      const slow = clamp01((time - BREAKS + 0.2) / 0.12) * clamp01((BREAKS + 0.6 - time) / 0.25);
+      const slow = clamp01((time - BREAKS + 0.45) / 0.1) * clamp01((BREAKS + 0.08 - time) / 0.08);
       // Once it is out, time makes up for the wait
-      const hurry = clamp01((time - BREAKS - 1) / 0.4) * clamp01(TIPS - 1.5 - time);
-      const pace = 1 - 0.66 * slow + 0.35 * hurry;
+      const hurry = clamp01((time - BREAKS - 0.9) / 0.4) * clamp01(TIPS - 1.5 - time);
+      const pace = 1 - 0.66 * slow + 0.42 * hurry;
       if (time > LENGTH) {
         time -= LENGTH;
         told = 0;
       }
-      const near = time > 0.6 && time < BREAKS + 0.35 ? 1 : 0;
+      const near = time > 0.6 && time < BREAKS + 0.75 ? 1 : 0;
       return { swell, tip, dry, near, grip, hang, pace };
     },
   };

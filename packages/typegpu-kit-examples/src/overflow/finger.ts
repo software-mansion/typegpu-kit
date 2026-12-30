@@ -8,6 +8,12 @@ const DRIFT = 0.015;
 /** Seconds between letters while a finger holds the field. */
 const PACE = 0.17;
 
+/** Most the page tips by a finger. */
+const STEEPEST = 0.34;
+
+/** A tilt within what the page can take. */
+export const most = (value: number) => Math.min(Math.max(value, -STEEPEST), 0.6);
+
 type Does = 'pour' | 'gate' | 'tip' | 'dam' | 'press';
 
 /** What a finger that lands at `at` begins to do, or the control it presses. */
@@ -28,6 +34,7 @@ export function createFinger() {
   let from: Point = at;
   let last: Point = at;
   let start: Point = at;
+  let base: Point = at;
   let lean: Point = at;
   let since = 0;
 
@@ -49,12 +56,14 @@ export function createFinger() {
       from = to;
       last = to;
       start = screen;
+      base = now;
       lean = now;
       since = 0;
     },
     move(to: Point, screen: Point) {
       at = to;
-      if (does === 'tip') lean = [(screen[0] - start[0]) * 1.1, (screen[1] - start[1]) * 1.1];
+      if (does === 'tip')
+        lean = [base[0] + (screen[0] - start[0]) * 1.1, base[1] + (screen[1] - start[1]) * 1.1];
     },
     lift() {
       does = undefined;

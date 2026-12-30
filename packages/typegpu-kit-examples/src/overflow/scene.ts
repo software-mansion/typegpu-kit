@@ -178,7 +178,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         (rim[1] - (wide ? 0 : 0.06)) * close - 0.012,
         0,
       ];
-      view.goal.distance = far * (1 - close * (wide ? 0.6 : 0.38));
+      view.goal.distance = far * (1 - close * (wide ? 0.6 : 0.46));
       view.update(frame.dt);
       sheet.move(lean[0], lean[1]);
       water.weather.write(weather);

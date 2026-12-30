@@ -3,16 +3,14 @@
 
 import { clock, type Font } from '@typegpu/kit';
 import { d } from 'typegpu';
-import { createFinger, touched } from './finger.ts';
+import { createFinger, most, touched } from './finger.ts';
 import { LIMIT, LIP, type Layout, type Mode, type Point } from './layout.ts';
 import type { Letters } from './letters.ts';
 import { BRIM, createPen } from './pen.ts';
 import type { Relief } from './relief.ts';
 import { SLOPE } from './sheet.ts';
 import { ANSWER, createStory, TIPS } from './story.ts';
-import { RIDGE, SPOTS, type Weather } from './water.ts';
-
-type Spot = d.InferInput<typeof Weather>['spots'][number];
+import { RIDGE, springOf, SPOTS } from './water.ts';
 
 /** How far water must stand over a dry spot to wet it, at a tension of 1. */
 const TENSION = 0.02;
@@ -20,7 +18,9 @@ const TENSION = 0.02;
 const PATIENCE = 9;
 /** Water a letter brings, and one past the limit. */
 const DROP = 0.0001;
-const SURGE = 0.001;
+const SURGE = 0.0022;
+/** Water that fills a wide page's field again once an answer is sent. */
+const REFILL = 0.021;
 /** Water a second under a finger. */
 const POUR = 0.003;
 /** Water a second the plug lets out. */
@@ -29,13 +29,11 @@ const DRAIN = 0.02;
 const SHUT = 0.013;
 /** Seconds what the lid held bursts out for, all around the rim. */
 const BURST = 1.1;
-/** Most the page tips by a finger. */
-const STEEPEST = 0.34;
+
+/** A spot far off the page. */
+const AWAY: Point = [-9, -9];
 
 export type Sound = 'key' | 'plop' | 'spill' | 'click' | 'glass' | 'whoosh';
-
-/** A tilt within what the page can take. */
-const most = (value: number) => Math.min(Math.max(value, -STEEPEST), 0.6);
 
 export function createDirector(parts: {
   font: Font;
@@ -56,6 +54,8 @@ export function createDirector(parts: {
   /** Seconds until letters past the limit let go. */
   let loosens = Infinity;
   let sending = 0;
+  /** Seconds until a page that was sent fills its field again. */
+  let thirst = 0;
   /** Water shut in under the lid since it closed. */
   let shut = 0;
   let gateAt = 0;
@@ -212,21 +212,17 @@ export function createDirector(parts: {
       letters.clear();
       told = true;
       gateAt = to.field.at[0] + to.field.half[0] * 0.45;
-      typed = '';
       surge = 0;
       filling = BRIM;
-      drained = false;
       sending = 0;
+      thirst = 0;
       shut = 0;
       bursts = 0;
       landing.length = 0;
       finger.lift();
       playing = true;
       mode = 'visible';
-      floats.held = 1;
-      floats.shrink = 0;
-      floats.pinned = 1;
-      loosens = Infinity;
+      empty();
       story.from(0);
       alone = PATIENCE;
       close = 0;
@@ -239,12 +235,9 @@ export function createDirector(parts: {
       interrupt();
       if (start) {
         const on = touched(layout, at, mode, gateAt);
-        const now: Point = [tips[0]!.value, tips[1]!.value];
-        if (on === 'gate' || on === 'pour' || on === 'tip') {
-          finger.land(on, at, screen, now);
-          return;
-        }
-        finger.land('press', at, screen, now);
+        const holds = on === 'gate' || on === 'pour' || on === 'tip';
+        finger.land(holds ? on : 'press', at, screen, [tips[0]!.value, tips[1]!.value]);
+        if (holds) return;
         if (on === 'send') send();
         else if (on === 'check') {
           drained = !drained;
@@ -264,15 +257,10 @@ export function createDirector(parts: {
 
     /** Moves `dt` seconds on and says what the water, the page and its lean do. */
     update(dt: number, values: { tension: number; story: boolean }) {
-      const spots: Spot[] = [];
+      const spots: ReturnType<typeof springOf>[] = [];
       const { field, check, plug } = layout;
       const spring = (at: Point, radius: number, volume: number, push = 0) =>
-        spots.push({
-          at: d.vec2f(...at),
-          radius,
-          rate: volume / (Math.PI * radius * radius),
-          push,
-        });
+        spots.push(springOf(at, radius, volume, push));
       let swell = 0;
       let dry = 0.0014;
       const wants: [number, number] = [0, 0];
@@ -315,6 +303,7 @@ export function createDirector(parts: {
       if (finger.does === 'tip') [wants[0], wants[1]] = finger.lean;
       if (beat) {
         type(`${ANSWER} `[typed.length % (ANSWER.length + 1)]!, undefined, finger.at);
+        told = false;
         label();
       }
       if (finger.does === 'pour') spring(finger.at, 0.05, full ? 0 : POUR, -0.024 * dt);
@@ -327,8 +316,14 @@ export function createDirector(parts: {
           letters.clear();
           landing.length = 0;
           surge = 0;
+          thirst = 0.9;
           empty();
         }
+      }
+
+      if (thirst > 0) {
+        thirst -= dt;
+        if (thirst <= 0) surge += REFILL * breadth();
       }
 
       for (const drop of landing) {
@@ -363,7 +358,7 @@ export function createDirector(parts: {
       }
       lid.step(mode === 'hidden' ? 1 : 0, dt);
       bulge.step(mode === 'hidden' ? (shut / breadth()) * 6 : 0, dt);
-      while (spots.length < SPOTS) spots.push({ at: d.vec2f(-9), radius: 0.1, rate: 0, push: 0 });
+      spots.push({ at: d.vec2f(...AWAY), radius: 0.1, rate: 0, push: 0 });
 
       lean[0] = tips[0]!.step(most(wants[0]), dt);
       lean[1] = SLOPE + tips[1]!.step(most(wants[1]), dt);
@@ -382,9 +377,9 @@ export function createDirector(parts: {
         lean,
         close,
         weather: {
-          spots: spots.slice(0, SPOTS),
-          strokeFrom: d.vec2f(...(stroke?.[0] ?? ([-9, -9] as const))),
-          strokeTo: d.vec2f(...(stroke?.[1] ?? ([-9, -9] as const))),
+          spots: Array.from({ length: SPOTS }, (_, k) => spots[k] ?? springOf(AWAY, 0.1, 0, 0)),
+          strokeFrom: d.vec2f(...(stroke?.[0] ?? AWAY)),
+          strokeTo: d.vec2f(...(stroke?.[1] ?? AWAY)),
           ridge: stroke ? RIDGE : 0,
           width: 0.03,
           tension: TENSION * values.tension * (bursts > 0 ? 0.06 : 1),
