@@ -9,7 +9,9 @@ const NIGHT = 21 * 60 + 7;
 const WAIT = { first: 0.5, next: 1, after: 3.5 };
 /** Seconds that a new print takes to grow, and that the unlocked screen stays. */
 const GROW = 0.55;
-const HOME = 2;
+const HOME = 1.6;
+/** Seconds the view takes to leave the last country when a press begins the next. */
+const LEAVE = 0.6;
 /** Seconds the clock takes to run through the night. */
 const ROLL = 0.7;
 /** World units a second that a new print, and the land after it, spread from the finger. */
@@ -28,6 +30,7 @@ export function createStory() {
   let hint = 'Hold to unlock';
   let held = 0;
   let dive = 0;
+  let left = 0;
   let hour = 0;
   let from = 0;
   let pressed = false;
@@ -39,6 +42,7 @@ export function createStory() {
 
   const begin = () => {
     turn('held');
+    left = dive;
     held = 0;
     hour = 0;
     pressed = true;
@@ -103,12 +107,14 @@ export function createStory() {
       pressed = false;
       return was;
     },
-    /** A real finger goes down. It takes over a press the idle screen made. */
+    /**
+     * A real finger goes down. It takes over a press the idle screen made, and picks up a print
+     * that is still draining.
+     */
     press() {
       idle = false;
-      if (phase === 'held') return false;
-      begin();
-      return true;
+      if (phase === 'released' && held > GROW) turn('held');
+      else if (phase !== 'held') begin();
     },
     release() {
       wait = WAIT.after;
@@ -131,7 +137,8 @@ export function createStory() {
         }
       } else if (phase === 'held') {
         held += dt;
-        dive = clamp(held / DIVE);
+        const leaving = left * (1 - smooth(held / LEAVE));
+        dive = Math.max(leaving, Math.min(clamp(held / DIVE), dive + dt / DIVE));
         hour = 0.12 + clamp(held / 1.3) * 0.3 + clamp((held - 1.3) / 5.5) * 0.62 + clamp((held - 7) / 6) * 0.2;
         minutes = lerp(DAWN, NIGHT, clamp(hour / 2));
       } else if (phase === 'open') {
