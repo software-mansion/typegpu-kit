@@ -31,11 +31,11 @@ export function createBadges(root: TgpuRoot, font: Font, { board }: BoardGpu) {
   });
 
   const states = APPS.map(({ unread }) => ({
-    count: unread,
-    shown: '',
+    /** The count on the badge, which waits for `PACE`. */
+    shown: 0,
     width: 0,
     half: HALF,
-    since: 0,
+    since: PACE,
     scale: clock.spring({ stiffness: 420, damping: 22, value: unread > 0 ? 1 : 0 }),
   }));
 
@@ -53,14 +53,12 @@ export function createBadges(root: TgpuRoot, font: Font, { board }: BoardGpu) {
       const rows = states.map((state, app) => {
         state.since += dt;
         const count = counts[app];
-        if (count > 0 && (state.shown === '' || (count !== state.count && state.since > PACE))) {
-          const shown = format(count);
+        if (count > 0 && count !== state.shown && state.since >= PACE) {
           state.half = HALF + GROWTH * Math.log10(count);
           const style = { em: state.half * EM, baseline: 'middle', tracking: -0.01 } as const;
-          state.width = numbers.write(app, shown, style).width;
-          Object.assign(state, { shown, since: 0 });
+          state.width = numbers.write(app, format(count), style).width;
+          Object.assign(state, { shown: count, since: 0 });
         }
-        state.count = count;
         const twitch = twitchOf(app);
         const scale = Math.max(0, state.scale.step(count > 0 ? 1 + twitch.swell : 0, dt));
         const at = badgeOf(plan, app);
