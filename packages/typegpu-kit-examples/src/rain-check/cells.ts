@@ -25,6 +25,8 @@ export const Weather = d.struct({
   pour: d.f32,
   /** How far the front lip has sunk, from 0 to 1. */
   open: d.f32,
+  /** How hard the wind blows what floats over the front, but for the sync and the stand-up. */
+  gale: d.f32,
   /** Height a second that dries off everywhere. */
   drying: d.f32,
   /** How far the water comes to rest, from 0 in a storm to 1. */

@@ -1,6 +1,7 @@
 // What happens to the week and when: the cloud's visit, the lake after it and the week that follows
 
 import { clock } from '@typegpu/kit';
+import { std } from 'typegpu';
 import type { Mood } from './print.ts';
 
 /** Where the cloud waits, and where it goes to rain: beside Thursday's meeting, not before it. */
@@ -43,11 +44,12 @@ const FLOOD = 3.5;
 /** Once the week floats, enough to wash it over the lip. */
 const TORRENT = 3.6;
 const SHOWER = 1.25;
+/** The wind until the rain stops: when it rises, and its push in day columns a second squared. */
+const GALE = { from: 4.8, full: 7, force: 4.2 } as const;
 
 /** What the CPU hears of the meetings. */
 export interface Told {
   readonly afloat: number;
-  readonly here: number;
   /** Whether rain falls on the page. */
   readonly wet: boolean;
 }
@@ -67,6 +69,8 @@ export function createStory() {
     sun: 1,
     open: 0,
     drying: 0,
+    /** The wind that clears the lake, but for the sync and the duck. */
+    gale: 0,
     /** How far the lake has come to rest, from 0 to 1. */
     still: 0,
     mood: 'booked' as Mood,
@@ -87,6 +91,8 @@ export function createStory() {
     drift: 0,
   };
   let hand: readonly [number, number] | undefined;
+  /** Whether a hand holds a meeting, which halts the visit. */
+  let carrying = false;
   let idle = Infinity;
   /** Whether a hand has made it rain since the week was booked. */
   let handled = false;
@@ -105,11 +111,14 @@ export function createStory() {
       hand = at;
       if (at) handled = true;
     },
-    /** Notes any other touch, so that the story waits. */
-    touch() {
+    /** Notes any other touch, and whether it holds a meeting, so that the story waits. */
+    touch(holding = false) {
       idle = 0;
+      carrying = holding;
     },
     update(dt: number, told: Told) {
+      // Without a tick nobody would hear a cue
+      if (dt <= 0) return;
       const flooded = told.afloat > 2;
       idle += dt;
       now.cue = 0;
@@ -125,7 +134,7 @@ export function createStory() {
         // Let go: the sun comes out over what it left, or the week goes on as if nothing happened
         if (idle > 0.35) now.at = flooded ? VISIT.clears : idle > PATIENCE ? 0 : now.at;
         if (now.at === 0) handled = false;
-      } else if (idle > PATIENCE || before < VISIT.quacks) {
+      } else if (!carrying && (idle > PATIENCE || before < VISIT.quacks)) {
         now.at += dt;
       }
 
@@ -166,6 +175,7 @@ export function createStory() {
       now.open +=
         ((draining ? 1 : resting ? -0.5 : 0) - now.open) * clock.ease(dt, draining ? 7 : 6);
       now.still += ((resting ? 1 : 0) - now.still) * clock.ease(dt, resting ? 1.2 : 8);
+      now.gale = visits ? std.smoothstep(GALE.from, GALE.full, now.at) * GALE.force : 0;
       now.drying = draining && now.at > VISIT.dries ? 0.09 : 0.0012;
 
       if (now.at >= VISIT.books) now.mood = 'back';

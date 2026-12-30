@@ -27,7 +27,7 @@ const ink = (hex: string) => {
 
 export const INKS = {
   tomato: ink('e8442f'),
-  tangerine: ink('f6821f'),
+  tangerine: ink('ef6c0c'),
   banana: ink('f9bd12'),
   basil: ink('159a63'),
   peacock: ink('1c8fe3'),
@@ -50,6 +50,8 @@ export interface Meeting {
   readonly ink: keyof typeof INKS;
   /** How many sit in it. */
   readonly people: number;
+  /** Whether its title fills it, without its times. */
+  readonly loud?: boolean;
 }
 
 /** The meeting nobody can get past, first in the list. */
@@ -181,7 +183,8 @@ export const MEETINGS: readonly Meeting[] = [
     height: 0.46,
     draft: 0.095,
     ink: 'tangerine',
-    people: 2,
+    people: 1,
+    loud: true,
   },
   {
     title: 'Follow-up',

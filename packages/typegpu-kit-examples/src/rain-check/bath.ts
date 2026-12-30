@@ -63,8 +63,8 @@ export function createBath(
       const grown = meetings.quacks.$ * body.scale;
       return instances.Placement({
         rotation: pose,
-        position: body.at + instances.rotate(pose, d.vec3f(0.19, top - 0.03, 0.13)),
-        scale: d.vec3f(0.8 + body.squash * 0.5) * std.select(grown, d.f32(0), body.life !== HERE),
+        position: body.at + instances.rotate(pose, d.vec3f(0.22, top - 0.05, 0.1)),
+        scale: d.vec3f(1.08 + body.squash * 0.5) * std.select(grown, d.f32(0), body.life !== HERE),
       });
     },
     material: (pixel, base) => {

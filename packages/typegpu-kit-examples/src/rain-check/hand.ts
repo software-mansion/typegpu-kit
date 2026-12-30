@@ -11,9 +11,11 @@ import { PAGE } from './week.ts';
 /** How high over the page the finger reaches for the meetings. */
 const REACH = 0.35;
 /** What a tap drops into the water: for how long, in cubic day columns a second. */
-const PLOP = { seconds: 0.1, pour: 0.32 } as const;
+const PLOP = { seconds: 0.1, pour: 0.5 } as const;
 /** What a finger drawn through the water pours. */
 const TRICKLE = 0.12;
+/** A stroke picks a meeting up once it has gone this far, or rested this many seconds: a tap doesn't. */
+const PICKS = { far: 0.07, after: 0.16 } as const;
 const NOWHERE = 99;
 
 const kept = ([x, z]: readonly [number, number]) =>
@@ -31,6 +33,9 @@ export function createHand(view: cameras.OrbitCamera, story: Story, sounds: Soun
   /** What the stroke holds. */
   let holds: 'cloud' | 'week' | undefined;
   let grab = 0;
+  /** Seconds until the stroke picks up what it began on, while it hasn't. */
+  let picks: number | undefined;
+  let from: readonly [number, number] = [NOWHERE, NOWHERE];
   let beat = 0;
   /** Seconds a tap still splashes. */
   let plop = 0;
@@ -44,10 +49,15 @@ export function createHand(view: cameras.OrbitCamera, story: Story, sounds: Soun
     view.rayAt(x, y, ray);
     return cameras.hitHeight(ray, height, spot) ? ([spot[0]!, spot[2]!] as const) : undefined;
   };
-  const order = (kind: number) => {
-    grab = kind;
+  const aimed = () => {
     aim.origin = d.vec3f(ray.origin[0]!, ray.origin[1]!, ray.origin[2]!);
     aim.direction = d.vec3f(ray.direction[0]!, ray.direction[1]!, ray.direction[2]!);
+  };
+
+  const pickUp = () => {
+    if (picks === undefined) return;
+    picks = undefined;
+    grab = 1;
   };
 
   const pointing: Pointing = {
@@ -56,7 +66,9 @@ export function createHand(view: cameras.OrbitCamera, story: Story, sounds: Soun
       const tapped = reach(x, y, REACH);
       if (!tapped) return;
       story.touch();
-      order(2);
+      aimed();
+      grab = 2;
+      picks = undefined;
       at = tapped;
       plop = PLOP.seconds;
     },
@@ -68,8 +80,9 @@ export function createHand(view: cameras.OrbitCamera, story: Story, sounds: Soun
         const far = near ? Math.hypot(near[0] - cloud[0], (near[1] - cloud[1]) * 0.8) : 9;
         holds = far < 0.95 ? 'cloud' : 'week';
         if (holds === 'week') {
-          reach(x, y, REACH);
-          order(1);
+          from = reach(x, y, REACH) ?? from;
+          aimed();
+          picks = PICKS.after;
         }
       }
       if (holds === 'cloud') {
@@ -85,10 +98,13 @@ export function createHand(view: cameras.OrbitCamera, story: Story, sounds: Soun
         moved[1] += now[1] - at[1];
       }
       at = now;
+      if (Math.hypot(now[0] - from[0], now[1] - from[1]) > PICKS.far) pickUp();
     },
     end() {
       if (holds === 'cloud') story.hold(undefined);
+      else story.touch();
       holds = undefined;
+      picks = undefined;
     },
   };
 
@@ -96,8 +112,12 @@ export function createHand(view: cameras.OrbitCamera, story: Story, sounds: Soun
     pointing,
     /** Follows the finger through the seconds that tick this frame. */
     update(seconds: number) {
-      if (holds === 'week') story.touch();
+      if (holds === 'week') story.touch(true);
       if (seconds <= 0) return;
+      if (picks !== undefined) {
+        picks -= seconds;
+        if (picks <= 0) pickUp();
+      }
       // Eased, since pointers report less often than the water steps
       const eased = clock.ease(seconds, 24);
       for (const a of [0, 1] as const) {

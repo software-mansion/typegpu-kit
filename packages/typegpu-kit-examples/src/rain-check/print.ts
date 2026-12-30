@@ -79,14 +79,14 @@ export function createPrint(root: TgpuRoot, font: Font) {
     measure.set(font, meeting.title, { em: TITLE.em * big, ...style });
     // Set smaller where its block is narrower than its title
     const room = (halfX - TITLE.margin * big) * 2;
-    const em = TITLE.em * big * Math.min(1, room / measure.width);
+    const em = TITLE.em * big * Math.min(meeting.loud ? 1.4 : 1, room / measure.width);
     labels.write(i * 2, meeting.title, {
       em: em * DENSITY,
       align: 'left',
       baseline: 'cap',
       ...style,
     });
-    labels.write(i * 2 + 1, timesOf(meeting), {
+    labels.write(i * 2 + 1, meeting.loud ? '' : timesOf(meeting), {
       em: TITLE.small * DENSITY * big,
       align: 'left',
       baseline: 'cap',

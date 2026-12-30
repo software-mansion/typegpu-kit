@@ -8,7 +8,7 @@ import type { Meetings } from './meetings.ts';
 import { brollyMesh, PART, personMesh, SHOULDER } from './toys.ts';
 import { TICK } from './cells.ts';
 import type { Water } from './water.ts';
-import { COUNT, INKS, LIP, MEETINGS, PAGE, NAP, slotOf, SYNC } from './week.ts';
+import { COUNT, INKS, LIP, MEETINGS, PAGE, NAP, slotOf, STAR, SYNC } from './week.ts';
 
 /** Where somebody is: on their meeting, in the air, in the water, or waiting for next week. */
 const ATTENDING = 0;
@@ -150,6 +150,10 @@ export function createCrew(
       arms = std.step(0.35, body.afloat * std.max(rocked, wave));
       const near = std.smoothstep(1.55, 1.15, std.length(at.xz - now.at) / now.radius);
       shelter = near * std.saturate(now.rain * 3);
+      if (seat.meeting === STAR) {
+        // Nothing hides the first lift
+        shelter *= std.step(0.6, body.afloat);
+      }
 
       // Those in the sync stay until the end of it
       const spills = at.z > LIP.from - 0.2 && seat.meeting !== SYNC;
@@ -169,6 +173,7 @@ export function createCrew(
       it.velocity.y -= FALL * TICK;
       it.at += it.velocity * TICK;
       it.lie += (0.4 - it.lie) * 0.05;
+      it.pose = tipped(poseOf(it.yaw, d.vec2f()), it.lie);
       if (it.at.y > 0 && it.at.z < LIP.from) {
         it.at.x = std.clamp(it.at.x, -PAGE.width / 2 + 0.15, PAGE.width / 2 - 0.15);
         it.at.z = std.max(it.at.z, -PAGE.depth / 2 + 0.15);
@@ -290,7 +295,7 @@ export function createCrew(
         const who = seen.$[it.who];
         const beat = water.weather.$.seconds * 7 + d.f32(it.who) * 1.9 + side * 1.3;
         const holds = std.select(d.f32(0), who.brolly * 1.5, side > 0);
-        const raised = std.max(who.arms * (2.3 + std.sin(beat) * 0.55), holds) * side;
+        const raised = std.max(who.arms * (2.6 + std.sin(beat) * 0.3), holds) * side;
         const c = std.cos(raised);
         const s = std.sin(raised);
         const from = vertex.position - d.vec3f(SHOULDER.x * side, SHOULDER.y, 0);
@@ -329,7 +334,7 @@ export function createCrew(
     place: (it) => {
       'use gpu';
       const open = seen.$[it.who].brolly;
-      const stand = placed(it.who, std.smoothstep(0.02, 0.9, open));
+      const stand = placed(it.who, std.smoothstep(0.02, 0.9, open) * 0.86);
       stand.position += instances.rotate(stand.rotation, d.vec3f(0.095, 0.02, 0.03));
       return stand;
     },

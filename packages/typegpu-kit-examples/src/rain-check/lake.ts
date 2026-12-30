@@ -126,7 +126,7 @@ export function createLake(
       const soft = std.max(std.fwidth(here.y), 1e-5);
       // The mesh hangs down the sides of what stands in the water: nothing is wet there
       const face = std.normalize(std.cross(std.dpdx(world), std.dpdy(world)));
-      const cliff = std.smoothstep(0.42, 0.2, std.abs(face.y)) * std.smoothstep(0.2, 0.1, here.y);
+      const cliff = std.smoothstep(0.26, 0.12, std.abs(face.y)) * std.smoothstep(0.2, 0.1, here.y);
       const film = std.smoothstep(DRY * 1.5, 0.011, here.y);
       const shore = std.min(std.saturate((here.y - DRY * 1.6) / soft + 0.5), film) * (1 - cliff);
       if (shore <= 0) {
@@ -138,7 +138,9 @@ export function createLake(
           perlin2d.sample(at * 23 - 7),
         ) *
         (0.02 + std.min(trace.w, 2) * 0.05);
-      const slope = std.clamp(here.zw, d.vec2f(-1.4), d.vec2f(1.4)) + fine;
+      // A film lies flat: its steep last cell would draw a dotted rim
+      const lies = std.smoothstep(DRY, 0.035, here.y);
+      const slope = (std.clamp(here.zw, d.vec2f(-1.4), d.vec2f(1.4)) + fine) * lies;
       const normal = std.normalize(d.vec3f(-slope.x, 1, -slope.y));
       const bubbles = perlin2d.sample(at * 19) * 0.55 + perlin2d.sample(at * 43) * 0.3 + 0.5;
       const lace = std.smoothstep(bubbles * 0.6, bubbles * 0.6 + 0.7, trace.x);
@@ -163,7 +165,9 @@ export function createLake(
       const x = (column / FALLS.columns - 0.5) * (PAGE.width - 2 * CELL);
       const t = (row / FALLS.rows) * FALLS.seconds;
       // What is down here now went over the edge a while ago
-      const ago = d.u32(t / TICK);
+      // Some strands run ahead, so that no pulse falls as one straight edge
+      const ahead = perlin2d.sample(d.vec2f(x * 5.3, 0.4)) + perlin2d.sample(d.vec2f(x * 17, 3.7));
+      const ago = d.u32((t * (1 + ahead * 0.35)) / TICK);
       const here = water.edgeAt(d.u32(column), ago);
       // A pulse loosens on its way down, so its ends thin out instead of being cut
       const loose = 2 + std.intdiv(ago, 5);

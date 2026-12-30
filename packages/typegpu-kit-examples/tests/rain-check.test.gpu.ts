@@ -17,6 +17,7 @@ const CALM = {
   open: 0,
   drying: 0,
   still: 0,
+  gale: 0,
   seconds: 0,
 };
 

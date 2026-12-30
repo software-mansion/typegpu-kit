@@ -26,6 +26,7 @@ import { createFloating } from './floating.ts';
 import { createHand } from './hand.ts';
 import { createMeetings } from './meetings.ts';
 import { createNews } from './news.ts';
+import { createListener } from './orders.ts';
 import { createPrint } from './print.ts';
 import { CLOUD_HEIGHT, createShower } from './shower.ts';
 import { createBlocks, createTray } from './stage.ts';
@@ -64,7 +65,7 @@ const SHOT = {
   pitch: 0.92,
   steep: 1.12,
   push: 0.19,
-  tallPush: 0.2,
+  tallPush: 0.1,
   /** Over the first meeting to lift, and how much lower a tall picture looks, to see the fall. */
   first: [STAR_SLOT.x, 0.1, STAR_SLOT.z],
   below: 2,
@@ -131,7 +132,9 @@ export async function createScene(
     shot.pitch = pitch;
     SHOT.target.forEach((from, a) => {
       view.goal.target[a] =
-        from + (SHOT.first[a]! - from) * close * 0.7 + (a === 2 ? SHOT.below * tall : 0);
+        from +
+        (SHOT.first[a]! - from) * close * (a === 0 ? 0.7 - tall * 0.55 : 0.7) +
+        (a === 2 ? SHOT.below * tall : 0);
     });
   };
   frameShot(0);
@@ -139,6 +142,7 @@ export async function createScene(
 
   const meetings = createMeetings(root);
   const water = createWater(root, meetings.standing, meetings.held);
+  const listen = createListener(root, meetings);
   const float = createFloating(root, meetings, water);
   const part = createContacts(root, meetings, water);
   const print = createPrint(root, text.font(root, options.font));
@@ -276,6 +280,7 @@ export async function createScene(
         ...hand.stirs(),
         open: now.open,
         drying: now.drying,
+        gale: now.gale,
         still: now.still,
         seconds: sim.time,
       });
@@ -293,16 +298,16 @@ export async function createScene(
 
       const compute = frame.encoder.beginComputePass();
       for (let i = 0; i < steps; i++) {
-        float.listen(compute);
+        listen(compute);
         water.step(compute);
-        float.step(compute);
+        float(compute);
         part(compute);
         crew.step(compute);
         water.shape(compute);
       }
       compute.end();
       if (steps > 0) hand.heard(steps * TICK);
-      if (now.cue === 2) sounds.quack();
+      if (steps > 0 && now.cue === 2) sounds.quack();
       sounds.follow({
         rain: Math.min(now.rain / 3, 1),
         spill: Math.min(told.latest.afloat / COUNT + now.open, 1),
