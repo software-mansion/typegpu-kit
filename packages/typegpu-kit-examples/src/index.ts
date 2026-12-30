@@ -31,6 +31,7 @@ import fireworks from './fireworks/meta.json';
 import emberMirror from './ember-mirror/meta.json';
 import { ui as emberMirrorUi } from './ember-mirror/ui.ts';
 import flowField from './flow-field/meta.json';
+import forecastGlobe from './forecast-globe/meta.json';
 import forest from './forest/meta.json';
 import hexIsle from './hex-isle/meta.json';
 import jellies from './jellies/meta.json';
@@ -208,6 +209,9 @@ const list: Example[] = [
     ui: emberMirrorUi,
   }),
   example('flow-field', flowField, () => import('./flow-field/scene.ts')),
+  example('forecast-globe', forecastGlobe, () => import('./forecast-globe/scene.ts'), {
+    assets: () => import('./forecast-globe/assets.ts'),
+  }),
   example('forest', forest, () => import('./forest/scene.ts')),
   example('hex-isle', hexIsle, () => import('./hex-isle/scene.ts'), {
     assets: () => import('./hex-isle/assets.ts'),

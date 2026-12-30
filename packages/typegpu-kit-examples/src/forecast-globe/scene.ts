@@ -1,0 +1,309 @@
+import { cameras, passes, targets, text, type Frame, type Scope, type Surface } from '@typegpu/kit';
+import { hexToRgb, srgbToLinear } from '@typegpu/color';
+import { mat4, vec3 } from 'wgpu-matrix';
+import { d } from 'typegpu';
+import type { Loaded } from '../assets.ts';
+import type { Pointing } from '../contract.ts';
+import type { Settings } from '../settings.ts';
+import { createActors } from './actors.ts';
+import { createAudio } from './audio.ts';
+import type { assets } from './assets.ts';
+import { addCast } from './cast.ts';
+import { createDither } from './dither.ts';
+import { createFlakes } from './flakes.ts';
+import { createGlass } from './glass.ts';
+import { createBody } from './globe.ts';
+import { createLevel } from './level.ts';
+import { createModel, density, SUN_REACH } from './model.ts';
+import { TABLE } from './parts.ts';
+import { createBuilder } from './shapes.ts';
+import { createShow } from './show.ts';
+import { addPlinth, addTable, addTown } from './town.ts';
+import { createWidget } from './widget.ts';
+
+/** Height of the picture the dots are sized for. */
+const HEIGHT = 800;
+const FOV = 0.46;
+const PITCH = 0.15;
+/** World units the picture must show across and up, and the height of its middle. */
+const FRAME = { width: 2.7, height: 3.06, middle: -0.41 };
+/** Towards the sun: from the left, above and in front. */
+const SUN = vec3.normalize([-0.62, 0.95, 0.62]);
+const STEP = 1 / 240;
+
+/** A weather widget that is a snow globe: shake it, and tomorrow's forecast changes. */
+export async function createScene(
+  root: Scope,
+  surface: Surface,
+  options: Loaded<typeof assets> & { readonly flakes?: number },
+) {
+  const screen = targets.create(root, surface, {
+    outsideDrawn: { format: 'rgba8unorm', samples: 4, transient: true },
+    outsideDepth: { format: 'depth24plus', samples: 4, transient: true },
+    outside: { format: 'rgba8unorm', sampled: true },
+    insideDrawn: { format: 'rgba8unorm', samples: 4, transient: true },
+    insideDepth: { format: 'depth24plus', samples: 4, transient: true },
+    inside: { format: 'rgba8unorm', sampled: true },
+  });
+  const view = cameras.custom(root);
+  /** The same view, cropped to the globe, so its picture has pixels to spare for the glass. */
+  const close = cameras.custom(root);
+  const crop = root.createUniform(d.f32, 1);
+
+  const build = createBuilder();
+  const town = addTown(build);
+  const loose = build.count;
+  addCast(build);
+  const plinth = build.count;
+  addPlinth(build);
+  const table = build.count;
+  addTable(build, TABLE);
+
+  const dither = createDither(root);
+  const model = createModel(root, build.bytes(), build.count, dither);
+  const flakes = createFlakes(root, model, {
+    build, first: town, end: loose, count: options.flakes ?? 2400,
+  });
+  const font = text.font(root, options.font);
+  const widget = createWidget(root, model, font);
+
+  model.casting.add(model.drawing(town, table - town));
+  const inside = passes
+    .create(root, {
+      camera: close,
+      color: screen.insideDrawn,
+      resolve: screen.inside,
+      depth: screen.insideDepth,
+      shared: [model.shade.map],
+      clearColor: [0, 0, 0, 1],
+      label: 'inside',
+    })
+    .pipe((cfg) => cfg.with(density, crop));
+  inside.add(model.drawing(0, plinth), createLevel(model), flakes.drawing);
+  const outside = passes.create(root, {
+    camera: view,
+    color: screen.outsideDrawn,
+    resolve: screen.outside,
+    depth: screen.outsideDepth,
+    shared: [model.shade.map],
+    clearColor: [1, 0, 0, 1],
+    label: 'outside',
+  });
+  outside.add(model.drawing(plinth, build.count - plinth), ...widget.drawings);
+  const glass = createGlass(root, {
+    outside: screen.outside,
+    inside: screen.inside,
+    format: surface.format,
+    view,
+    close,
+  });
+  await root.compile();
+
+  const values = {
+    /** Size of the dots. */
+    dots: 1,
+    /** Shakes itself while nobody touches it. */
+    restless: true,
+    /** Lets lightning swap the inks. */
+    lightning: true,
+    sound: true,
+  };
+  const settings: Settings<typeof values> = {
+    values,
+    knobs: {
+      dots: { min: 0.6, max: 3, step: 0.05 },
+      restless: { label: 'shakes itself' },
+      lightning: { label: 'lightning flips the ink' },
+      sound: {},
+    },
+    write: () => audio.mute(!values.sound),
+    actions: { shake: () => show.shake() },
+  };
+
+  const audio = root.add(createAudio());
+  const body = createBody();
+  const actors = createActors();
+  const show = createShow(body, widget, values);
+
+  const eye = vec3.create();
+  const target = vec3.create();
+  const lookAt = mat4.identity();
+  const projection = mat4.identity();
+  const cropped = mat4.identity();
+  const crops = mat4.identity();
+  const sunLook = mat4.lookAt(vec3.mulScalar(SUN, 6), [0, 0, 0], [0, 1, 0]);
+  const up = vec3.create();
+  const right = vec3.create();
+  const back = vec3.create();
+  const downhill = vec3.create();
+  const dragged = vec3.create();
+  const lastCentre = vec3.create();
+  const velocity = vec3.create();
+  const toEye = vec3.create();
+  let debt = 0;
+  let distance = 8;
+
+  /** Turns a world direction into the globe's frame. */
+  const intoGlobe = (v: ArrayLike<number>, out: Float32Array) =>
+    vec3.set(vec3.dot(v, right), vec3.dot(v, up), vec3.dot(v, back), out);
+
+  const aim = () => {
+    const aspect = surface.width / surface.height;
+    const tall = Math.tan(FOV / 2);
+    const far = Math.max(FRAME.height / 2 / tall, FRAME.width / 2 / (tall * aspect)) + 0.6;
+    distance = far * (1 - show.near) + 2.15 * show.near;
+    const { yaw, pitch } = show;
+    const tilt = PITCH + pitch;
+    vec3.set(body.centre[0]! * 0.25, FRAME.middle + Math.max(body.centre[1]!, 0) * 0.6, 0, target);
+    vec3.lerp(target, [body.centre[0]! + show.focus[0]!, body.centre[1]! + show.focus[1]!, 0.1], show.near, target);
+    vec3.set(
+      target[0]! + Math.sin(yaw) * Math.cos(tilt) * distance,
+      target[1]! + Math.sin(tilt) * distance,
+      target[2]! + Math.cos(yaw) * Math.cos(tilt) * distance,
+      eye,
+    );
+    mat4.lookAt(eye, target, [0, 1, 0], lookAt);
+    mat4.perspective(FOV, aspect, 0.2, 40, projection);
+    view.write(lookAt, projection);
+
+    // The globe's bounds in clip space, and a window of the picture's shape round them
+    const seen = vec3.transformMat4(body.centre, lookAt);
+    const reach = 1.03 / Math.sqrt(Math.max(seen[2]! * seen[2]! - 1, 0.2)) / tall;
+    const [x, y] = [-seen[0]! / seen[2]! / tall / aspect, -seen[1]! / seen[2]! / tall];
+    const half = Math.min(Math.max(reach, reach / aspect), 1);
+    const slack = 1 - half;
+    const cx = Math.max(-slack, Math.min(slack, x));
+    const cy = Math.max(-slack, Math.min(slack, y));
+    mat4.identity(crops);
+    crops[0] = crops[5] = 1 / half;
+    crops[12] = -cx / half;
+    crops[13] = -cy / half;
+    mat4.multiply(crops, projection, cropped);
+    close.write(lookAt, cropped);
+    crop.write(1 / half);
+  };
+
+  const ray = { origin: [0, 0, 0], direction: [0, 0, 0] };
+  /** Where the ray through x, y crosses the upright plane through the globe's axis. */
+  const reachAt = (x: number, y: number) => {
+    view.rayAt(x, y, ray);
+    const t = -ray.origin[2]! / Math.min(ray.direction[2]!, -0.05);
+    return [ray.origin[0]! + ray.direction[0]! * t, ray.origin[1]! + ray.direction[1]! * t] as const;
+  };
+  const pointing: Pointing = {
+    move: (x, y) => show.lean(x - 0.5, y - 0.5),
+    leave: () => show.lean(0, 0),
+    press(x, y) {
+      audio.wake();
+      audio.clink(1);
+      show.tap(reachAt(x, y)[0]);
+    },
+    drag(x, y, start) {
+      audio.wake();
+      show.drag(...reachAt(x, y), start);
+    },
+    end: () => show.release(),
+    zoom: (by) => show.zoom(by),
+  };
+
+  const linear = (hex: number) => srgbToLinear(hexToRgb(hex));
+
+  return {
+    settings,
+    pointing,
+
+    frame(frame: Frame) {
+      const dt = Math.min(frame.dt, 1 / 20);
+      show.update(dt);
+      debt += dt;
+      while (debt >= STEP) {
+        debt -= STEP;
+        show.drive(STEP);
+        body.step(STEP);
+        if (body.landed > 0.6) {
+          const hard = Math.min(body.landed / 4, 1);
+          audio.thud(hard);
+          audio.clink(hard * 0.5);
+        }
+        show.felt(STEP);
+        actors.step(STEP, body, show.look, show.forecast.dog);
+      }
+      const { look } = show;
+      if (show.struck) audio.thunder();
+      audio.follow({ whirl: body.whirl, rain: look.rain, storm: look.lamps });
+      aim();
+
+      const m = body.matrix;
+      vec3.set(m[0]!, m[1]!, m[2]!, right);
+      vec3.set(m[4]!, m[5]!, m[6]!, up);
+      vec3.set(m[8]!, m[9]!, m[10]!, back);
+      if (dt > 0) vec3.scale(vec3.sub(body.centre, lastCentre, velocity), -0.6 / dt, velocity);
+      vec3.copy(body.centre, lastCentre);
+      intoGlobe([0, -1, 0], downhill);
+      intoGlobe(velocity, dragged);
+      vec3.normalize(vec3.sub(eye, body.centre, toEye), toEye);
+
+      actors.write(body, look, show.forecast.dog, show.flash);
+      actors.writeSky(body, look, show.flash);
+      model.parts.write(actors.matrices);
+      const slope = [body.slosh[0].value, -body.slosh[1].value] as const;
+      model.stage.write({
+        sun: d.vec3f(SUN[0], SUN[1], SUN[2]),
+        time: show.time,
+        centre: d.vec3f(body.centre[0], body.centre[1], body.centre[2]),
+        level: look.level,
+        up: d.vec3f(up[0], up[1], up[2]),
+        fog: look.fog,
+        near: d.vec3f(toEye[0], toEye[1], toEye[2]),
+        slope: d.vec2f(slope[0], slope[1]),
+        wake: d.vec2f(actors.dog[0], actors.dog[2]),
+        direct: look.sun,
+        ambient: look.ambient,
+        zenith: look.zenith,
+        horizon: look.horizon,
+        ground: look.ground,
+        snow: look.snow,
+        lamps: look.lamps,
+        sunUp: look.sunUp,
+        spacing: values.dots * 5 * (Math.min(surface.height, surface.width * 1.25) / HEIGHT),
+        whirl: body.whirl,
+        swimming: show.forecast.dog === 'swim' ? 1 : 0,
+      });
+      const reach = SUN_REACH;
+      model.sunView.write(sunLook, mat4.ortho(-reach, reach, -reach, reach, 1, 11));
+
+      const compute = frame.encoder.beginComputePass();
+      flakes.step(compute, {
+        down: d.vec3f(downhill[0], downhill[1], downhill[2]),
+        dt,
+        drag: d.vec3f(dragged[0], dragged[1], dragged[2]),
+        whirl: body.whirl,
+        time: show.time,
+        spin: body.spin,
+        fall: look.fall,
+        rain: look.rain,
+        shown: look.flakes,
+        level: look.level,
+      });
+      compute.end();
+
+      model.casting.record(frame);
+      inside.record(frame);
+      outside.record(frame);
+      const [from, to] = show.inks;
+      glass.print.write({
+        ink: linear(from.ink),
+        paper: linear(from.paper),
+        nextInk: linear(to.ink),
+        nextPaper: linear(to.paper),
+        aspect: surface.width / surface.height,
+        spread: show.spread,
+        flash: show.flash > 0 && values.lightning ? 1 : 0,
+        pixel: (2 * Math.tan(FOV / 2)) / surface.height,
+        centre: d.vec3f(body.centre[0], body.centre[1], body.centre[2]),
+        source: d.vec2f(0.5, 0.86),
+      });
+      glass.record(frame, surface.view(frame));
+    },
+  };
+}
