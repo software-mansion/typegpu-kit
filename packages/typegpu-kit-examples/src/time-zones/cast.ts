@@ -217,12 +217,12 @@ export const CAST: readonly Colleague[] = [
     trim: '#f25f5c',
     relieved: ['free', 'can go home'],
     day: [
-      [0, 'asleep', 'ggggggggggggggg', 'gggg.'],
+      [0, 'asleep', 'asleep on the G key', 'gggg.'],
       [7, 'yawn', 'one more dream', 'no, dream.'],
       [8.5, 'work', 'free', 'hey!'],
       [19, 'coffee', 'last train missed', 'help.'],
       [21.5, 'yawn', 'typing with one eye', 'yes. zzz.'],
-      [23, 'asleep', 'ggggggggggggggg', 'gggg.'],
+      [23, 'asleep', 'asleep on the G key', 'gggg.'],
     ],
   },
   {
@@ -299,6 +299,6 @@ const two = (n: number) => String(n).padStart(2, '0');
 
 /** `13:45` of 13.75 hours. */
 export function clockFace(hours: number): string {
-  const minutes = Math.floor((((hours % 24) + 24) % 24) * 60 + 0.01);
+  const minutes = Math.floor((((hours % 24) + 24) % 24) * 60 + 0.01) % 1440;
   return `${two(Math.floor(minutes / 60))}:${two(minutes % 60)}`;
 }

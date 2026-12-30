@@ -24,18 +24,6 @@ import { seasonOf, sunOver } from './sun.ts';
 import { createTables } from './tables.ts';
 import { COUNT, createWindows, Panes } from './window.ts';
 
-const NOTES = [
-  '',
-  '',
-  'Two of you.',
-  'Not even half.',
-  'Not even half.',
-  'A bare majority.',
-  'Still no.',
-  'So close.',
-  'So close.',
-];
-
 export interface SceneOptions {
   readonly font: Baked;
 }
@@ -116,6 +104,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     return d.vec3u(bits[0]! >>> 0, bits[1]! >>> 0, bits[2]! >>> 0);
   };
   let open = CAST.map((_, i) => freeOf(i));
+  let best = bestOf(values.day);
 
   const roles: Role[] = CAST.map(() => ({ act: 'work', night: 0 }));
   /** Eased shares, from 0 to 1, of who joins, parties and sleeps. */
@@ -147,13 +136,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         season = seasonOf(values.day);
         sunny = d.vec2f(season.declination, season.ahead);
         open = CAST.map((_, i) => freeOf(i));
-        show.plan(bestOf(values.day), golden());
+        best = bestOf(values.day);
+        show.plan(best, golden());
       }
     },
     actions: { 'make it an email': () => show.send() },
   };
 
-  const sound = createSound();
+  const sound = root.add(createSound());
   const joining = new Uint8Array(COUNT);
   let from = 0;
   let onBar = false;
@@ -233,13 +223,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     return d.vec4f(
       start[0] + (to[0] - start[0]) * t,
       start[1] + (to[1] - start[1]) * t - lift,
-      size * (stage.wide ? 19 : 13) * scale,
+      size * (stage.wide ? 19 : 11) * scale,
       Math.sin(t * Math.PI * 2 + i) * 0.35,
     );
   };
 
   /** The speech bubble's size, from 0 to 1, and its place beside the head of whoever was asked. */
   const pop = clock.spring({ stiffness: 420, damping: 20, value: 0 });
+  /** How far everyone else has faded behind whoever was asked. */
+  let fading = 0;
   const bubbleAt = (says: string) => {
     const { x, y, width, side, unit } = stage.panes[show.asked]!;
     const { scale, wide } = stage;
@@ -303,7 +295,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         snoring[i]! += ((act === 'asleep' ? 1 : 0) - snoring[i]!) * soft;
         return {
           time: clockFace(local),
-          says: saying(mailed ? who.relieved[1] : says, who.place[0] + season.declination > 90.5),
+          says: saying(
+            mailed
+              ? who.relieved[1]
+              : act !== planned && planned === 'asleep'
+                ? `was ${says}`
+                : says,
+            who.place[0] + season.declination > 90.5,
+          ),
           joins: joined[i]!,
           hour,
           sun: d.vec2f(sun.x, turnTo(sun.y, who.faces)),
@@ -316,8 +315,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       acting.update(roles, frame.time, dt);
       pop.step(show.asking ? 1 : 0, dt);
       const size = Math.max(0, pop.value);
+      const alone = show.asking && !show.again && show.apart === 0;
+      fading += ((alone ? 1 : 0) - fading) * clock.ease(dt, 14);
       const asked = CAST[show.asked]!;
-      const answer = doing(asked, localHour(asked, show.hour, values.day))[3];
+      const answer = show.mailed(show.asked)
+        ? 'yes.'
+        : doing(asked, localHour(asked, show.hour, values.day))[3];
       const { at, em, half, tail } = bubbleAt(answer);
       panes.write(
         stage.panes.map((pane, i) => ({
@@ -333,7 +336,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           party: partying[i]!,
           asleep: snoring[i]!,
           side: pane.side,
-          dim: i === show.asked ? 0 : Math.min(1, size),
+          dim: fading * (i === show.asked ? 0 : 1),
           plate: stage.plate,
         })),
       );
@@ -362,6 +365,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       }
       bounce.step(1, dt);
       const hour = show.hour;
+      const verdict =
+        count < best.count
+          ? `Best so far: ${best.count}`
+          : count === COUNT - 1
+            ? 'So close.'
+            : 'As good as it gets.';
       labels.update(stage, {
         title: happy
           ? 'This could have been an email'
@@ -371,11 +380,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         count: String(count),
         note: happy
           ? stage.wide
-            ? 'Everyone replies at their own golden hour.'
-            : 'Everyone replies later.'
+            ? 'Everyone gets it\non their own time.'
+            : 'On their\nown time.'
           : show.apart > 0
             ? ''
-            : `${clockFace(hour)} UTC${stage.wide ? ` works for ${count}` : ''}. ${NOTES[count]}`,
+            : `${clockFace(hour)} UTC\n${verdict}`,
         button: happy ? 'Sent' : 'Make it an email',
         clock: show.apart > 0 ? '' : clockFace(hour),
         each,
@@ -400,6 +409,5 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       smooth.record(frame.encoder, surface.view(frame));
       words.record(frame, { clear: false });
     },
-    destroy: () => sound.destroy(),
   };
 }

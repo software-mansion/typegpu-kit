@@ -250,8 +250,11 @@ export function createPage(root: Scope, tables: Tables) {
       const cloud = sdRoundedBox2d(at, half, half.y * 0.72);
       // The tail narrows from the bubble's foot towards whoever speaks
       const p = d.vec2f(at.x * page.$.tail, at.y) / half.y;
-      const along = std.saturate((p.y - 0.6) / 0.8);
-      const tail = sdLine(p, d.vec2f(0.55, 0.6), d.vec2f(1.15, 1.4)) - std.mix(0.36, 0.03, along);
+      const end = half.x / half.y;
+      const foot = d.vec2f(end - 0.5, 0.45);
+      const tip = d.vec2f(end + 0.42, 1);
+      const along = std.saturate((p.x - foot.x) / (tip.x - foot.x));
+      const tail = sdLine(p, foot, tip) - std.mix(0.34, 0.03, along);
       const shape = std.min(cloud, tail * half.y);
       const alpha = std.saturate(0.5 - (shape - rim)) * std.step(1, half.y);
       const color = std.mix(ink, d.vec3f(1), std.saturate(0.5 - shape));

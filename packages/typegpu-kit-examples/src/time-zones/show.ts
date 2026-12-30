@@ -12,14 +12,16 @@ const LOOP = {
   leave: 6.95,
   press: 7.5,
   send: 7.7,
-  back: 11.3,
-  end: 12.6,
+  back: 11.7,
+  end: 13,
 };
 /** Seconds after a touch until the idle loop goes on, and for which a letter sent by hand keeps. */
 const REST = 3.5;
 const KEEP = 6;
 /** Seconds the skies take to part, and to meet again. */
-const PART = { away: 1.9, back: 0.75 };
+const PART = { away: 2.35, back: 0.75 };
+/** Seconds of joy at a meeting that is off. */
+const GLAD = 1.5;
 /** Seconds the next meeting is announced for. */
 const AGAIN = 2.15;
 /** Where between the shared hour and their own a colleague's letter lands. */
@@ -67,6 +69,8 @@ export function createShow(count: number, best: Best, own: readonly number[]) {
   let ghost = 1;
   /** Seconds left of the next meeting's announcement. */
   let again = 0;
+  /** Seconds left of whoever was missing being glad. */
+  let yes = 0;
   /** Who was asked last. */
   let asked = best.missing;
   /** Each colleague's seconds left of being asked. */
@@ -76,6 +80,10 @@ export function createShow(count: number, best: Best, own: readonly number[]) {
     rest = REST;
     sent = -1;
     again = 0;
+    yes = 0;
+    // A sweep may be past midnight, but the calendar under a hand never is
+    wanted += wrap(hour) - hour;
+    hour = wrap(hour);
   };
   /**
    * How far a colleague is on the way to their own hour. They leave one after another, and whoever
@@ -83,7 +91,8 @@ export function createShow(count: number, best: Best, own: readonly number[]) {
    */
   const wayOf = (i: number) => {
     const turn = (i - best.missing - 1 + count) % count;
-    return apart * 1.5 - (turn / count) * 0.5;
+    // The last letter takes its time
+    return apart * 1.85 - (turn / count) * 0.5 - (i === best.missing ? 0.32 : 0);
   };
   const poke = (i: number, long: number) => {
     asked = i;
@@ -135,7 +144,7 @@ export function createShow(count: number, best: Best, own: readonly number[]) {
     /** Slides the hour to `to`, on the same day. */
     seek(to: number) {
       touch();
-      wanted = Math.min(23.98, Math.max(0, to));
+      wanted = Math.min(23.999, Math.max(0, to));
     },
     /** Moves the hour, round the clock and past midnight. */
     nudge(by: number) {
@@ -186,7 +195,7 @@ export function createShow(count: number, best: Best, own: readonly number[]) {
       return asked;
     },
     get asking() {
-      return pokes[asked]! > 0 && wayOf(asked) <= 0;
+      return yes > 0 || (pokes[asked]! > 0 && wayOf(asked) <= 0);
     },
     /** Whether the next meeting was just called. */
     get again() {
@@ -208,13 +217,13 @@ export function createShow(count: number, best: Best, own: readonly number[]) {
     /** What someone is seen doing, given their plan and how they take the news. */
     actOf(i: number, planned: Act, relieved: Act): Act {
       if (wayOf(i) > LANDS) return relieved;
-      if (pokes[i]! <= 0 || planned === 'dog') return planned;
+      // To the next meeting they say no without getting up
+      if (pokes[i]! <= 0 || planned === 'dog' || again > 0) return planned;
       if (planned === 'asleep' || planned === 'yawn') return 'yawn';
       return planned === 'coffee' ? 'cheers' : planned === 'shades' ? 'shades' : 'party';
     },
 
     update(dt: number, pace: number) {
-      for (let i = 0; i < count; i++) pokes[i] = Math.max(0, pokes[i]! - dt);
       const resting = rest > 0;
       if (!held) rest = Math.max(0, rest - dt);
       const idle = !held && rest === 0;
@@ -226,12 +235,24 @@ export function createShow(count: number, best: Best, own: readonly number[]) {
         while (clock < LOOP.swept && sweptAt(clock) < share) clock += 0.02;
       }
       const { down, letter } = idle ? play(dt * pace) : follow(dt);
-      const step = idle ? dt * pace : dt;
+      // Nothing stays half done while the loop stands still
+      const step = idle ? dt * (pace || 1) : dt;
+      for (let i = 0; i < count; i++) pokes[i] = Math.max(0, pokes[i]! - step);
+      const missed = wayOf(best.missing) <= LANDS;
       ghost += ((idle && pace > 0 ? 1 : 0) - ghost) * (1 - Math.exp(-dt * 9));
       pressed += ((down ? 1 : 0) - pressed) * (1 - Math.exp(-dt * 30));
-      again = leaving && !letter ? AGAIN : Math.max(0, again - step);
+      again = Math.max(0, again - step);
+      yes = letter ? Math.max(0, yes - step) : 0;
+      if (leaving && !letter) {
+        again = AGAIN;
+        poke(best.missing, AGAIN);
+      }
       leaving = letter;
       apart = between(apart + (letter ? step / PART.away : -step / PART.back));
+      if (letter && missed && wayOf(best.missing) > LANDS) {
+        asked = best.missing;
+        yes = GLAD;
+      }
     },
   };
 }

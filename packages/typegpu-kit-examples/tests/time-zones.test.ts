@@ -33,11 +33,12 @@ describe('time-zones', () => {
 
   it('finds no hour of any day that works for everyone, and one in June that misses one', () => {
     for (let day = 1; day <= 365; day += 7) {
+      const most = bestOf(day).count;
       for (let hour = 0; hour < 24; hour += 0.25) {
         const free = CAST.filter((who) => joins(doing(who, localHour(who, hour, day))[1]));
-        expect(free.length).toBeLessThanOrEqual(bestOf(day).count);
+        expect(free.length).toBeLessThanOrEqual(most);
       }
-      expect(bestOf(day).count).toBeLessThan(CAST.length);
+      expect(most).toBeLessThan(CAST.length);
     }
     const { hour, count, missing } = bestOf(JUNE);
     expect(count).toBe(CAST.length - 1);
@@ -52,7 +53,7 @@ describe('time-zones', () => {
       CAST.map(() => 18),
     );
     const landed: number[] = [];
-    for (let t = 0; t < 11; t += 1 / 60) {
+    for (let t = 0; t < 11.5; t += 1 / 60) {
       show.update(1 / 60, 1);
       CAST.forEach((_, i) => {
         if (show.mailed(i) && !landed.includes(i)) landed.push(i);
@@ -60,6 +61,21 @@ describe('time-zones', () => {
     }
     expect(landed).toHaveLength(CAST.length);
     expect(landed.at(-1)).toBe(missing);
+  });
+
+  it('leaves the playhead where a hand takes it, also after midnight', () => {
+    const show = createShow(
+      CAST.length,
+      { hour: 12, missing: 0 },
+      CAST.map(() => 18),
+    );
+    for (let t = 0; t < 3.6; t += 1 / 60) show.update(1 / 60, 1);
+    const { hour } = show;
+    expect(hour).toBeLessThan(12);
+    show.hold();
+    show.seek(hour);
+    show.update(1 / 60, 1);
+    expect(show.hour).toBeCloseTo(hour, 5);
   });
 
   it('keeps a letter sent by hand out for seconds, also when the press ends a drag', () => {
