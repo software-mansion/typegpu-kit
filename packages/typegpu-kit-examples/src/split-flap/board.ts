@@ -1,0 +1,383 @@
+import { bindings, readback, type Frame, type SizeSource, type Target } from '@typegpu/kit';
+import { randf } from '@typegpu/noise';
+import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { FLIGHTS, typeset, type Grid, type Place } from './flights.ts';
+import { FLAPS, PITCH, type Reel } from './reel.ts';
+
+/** The most modules a board has. */
+export const MOST = 3600;
+/** Regions of a module that its ink and the scene are compared in, and their texels in the scene. */
+const REGIONS = d.vec2u(3, 4);
+const TEXELS = 2;
+/** Texels of the scene a module covers. */
+export const TILE = d.vec2u(REGIONS.x * TEXELS, REGIONS.y * TEXELS);
+/** Waves under way at once, the oldest replaced first. */
+const WAVES = 4;
+/** Radians a draught lifts a card before it tips over the hinge. */
+const TIPPING = 0.85;
+
+/** One module: its reel's place, the flap that falls and what the module is showing. */
+export const Module = d.struct({
+  /** The flap on show, or the one falling away. */
+  flap: d.u32,
+  /** The flap it turns to. */
+  goal: d.u32,
+  /** How far the flap has fallen, from 0 to 1. */
+  fall: d.f32,
+  /** Seconds since a flap last landed. */
+  rest: d.f32,
+  /** Flaps that still fall whatever they show, from a wave or a draught. */
+  stir: d.f32,
+  /** Radians a draught holds the upper card off its stack. */
+  lift: d.f32,
+  /** The scene it takes part in, or `FLIGHTS`. */
+  show: d.u32,
+});
+
+const Wave = d.struct({
+  /** Where it starts, in world units on the board. */
+  origin: d.align(16, d.vec2f),
+  /** How far its front has come, now and last frame. */
+  front: d.f32,
+  before: d.f32,
+  show: d.u32,
+});
+
+const Board = d.struct({
+  size: d.vec2u,
+  dt: d.f32,
+  seed: d.f32,
+  /** Flaps a second a reel turns. */
+  pace: d.f32,
+  /** How much the match sharpens contrast in a module and at its borders. */
+  contrast: d.f32,
+  /** The pointer's draught: its middle and its strength, 0 in still air. */
+  breath: d.vec2f,
+  breathing: d.f32,
+  waves: d.arrayOf(Wave, WAVES),
+});
+
+/** Ink or light per region: a column of four for each of the three across. */
+const Regions = d.arrayOf(d.vec4f, REGIONS.x);
+const Shape = d.struct({ ink: Regions, dense: d.f32 });
+
+/** The board a view fits: about as many modules whatever its shape. */
+export function gridFor({ width, height }: SizeSource, modules: number): Grid {
+  const aspect = Math.min(Math.max((width / height) * 1.26, 0.52), 2.02);
+  const rows = Math.round(Math.sqrt((modules * PITCH.x) / aspect));
+  return { rows, columns: Math.min(Math.round(modules / rows), Math.floor(MOST / rows)) };
+}
+
+export type SplitFlaps = ReturnType<typeof createBoard>;
+
+/**
+ * The board's modules, stepped on the GPU. Each reads what it should show, a character of the
+ * timetable or the flap whose ink best has the shape of the scene behind it, and turns its reel to
+ * it one flap at a time, forwards, as the real ones do.
+ */
+export function createBoard(
+  root: TgpuRoot,
+  reel: Reel,
+  /** The scene: how bright, how amber and how solid it is, `TILE` texels a module. */
+  scene: Target<{ format: 'rgba8unorm'; sampled: true }>,
+) {
+  const buffer = root.createBuffer(d.arrayOf(Module, MOST)).$usage('storage');
+  const modules = buffer.as('mutable');
+  const words = root.createReadonly(d.arrayOf(d.u32, MOST));
+  const shapes = root.createMutable(d.arrayOf(Shape, FLAPS));
+  const board = root.createUniform(Board);
+  const sampler = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+  const heard = readback.counters(root, ['falls', 'across'], { hz: 60, per: 'frame' });
+
+  /** The light each module sends into the hall, for the floor. */
+  const [wide, high] = [128, 96];
+  const glowing = root
+    .createTexture({ size: [wide, high], format: 'rgba16float' })
+    .$usage('storage', 'sampled');
+  const glowWrite = glowing.createView(d.textureStorage2d('rgba16float', 'write-only'));
+
+  const middleOf = (index: number) => {
+    'use gpu';
+    const size = board.$.size;
+    const at = d.vec2f(d.f32(index % size.x), d.f32(std.intdiv(index, size.x)));
+    return (at + 0.5 - d.vec2f(size) / 2) * d.vec2f(PITCH.x, -PITCH.y);
+  };
+
+  // ---- The ink of each flap, measured once in the same regions the scene is
+
+  const FINE = 6;
+  const measure = tgpu.computeFn({
+    workgroupSize: [8],
+    in: { gid: d.builtin.globalInvocationId },
+  })(({ gid }) => {
+    'use gpu';
+    if (gid.x >= FLAPS) return;
+    const all = Regions();
+    let sum = d.f32(0);
+    for (let y = d.u32(0); y < REGIONS.y; y++) {
+      for (let x = d.u32(0); x < REGIONS.x; x++) {
+        let ink = d.f32(0);
+        for (let j = d.u32(0); j < FINE; j++) {
+          for (let i = d.u32(0); i < FINE; i++) {
+            const inside = (d.vec2f(d.f32(i), d.f32(j)) + 0.5) / FINE;
+            const at = (d.vec2f(d.f32(x), d.f32(y)) + inside) / d.vec2f(REGIONS) - 0.5;
+            ink += reel.coverage(gid.x, at * d.vec2f(PITCH.x, -PITCH.y) * 0.86, 0.03);
+          }
+        }
+        ink /= FINE * FINE;
+        all[x][y] = ink;
+        sum += ink;
+      }
+    }
+    shapes.$[gid.x] = Shape({ ink: all, dense: sum / (REGIONS.x * REGIONS.y) });
+  });
+
+  /** The brightest a region of any flap gets, which stands for a scene's full light. */
+  const FULL = 0.62;
+
+  /** The scene's light in a region, counted across the module's borders. */
+  const regionAt = (corner: d.v2i, region: d.v2i) => {
+    'use gpu';
+    const at = (d.vec2f(corner + region * TEXELS) + TEXELS / 2) / d.vec2f(board.$.size * TILE);
+    return std.textureSampleLevel(scene.$, sampler.$, at, 0);
+  };
+
+  /**
+   * The flap whose ink has the shape of the scene in the module. It compares regions, not the
+   * average: contrast is first raised within the module and against what lies past its borders, so
+   * an edge picks a character that runs along it. Flaps further round the reel cost more.
+   */
+  const matched = (index: number, from: number) => {
+    'use gpu';
+    const size = board.$.size;
+    const corner = d.vec2i(d.vec2u(index % size.x, std.intdiv(index, size.x)) * TILE);
+    const light = Regions();
+    let most = d.f32(0);
+    let amber = d.f32(0);
+    let solid = d.f32(0);
+    for (let y = d.i32(0); y < 4; y++) {
+      for (let x = d.i32(0); x < 3; x++) {
+        const texel = regionAt(corner, d.vec2i(x, y));
+        // Ink covers less than half a card, so mid tones are lifted for it
+        light[x][y] = std.sqrt(texel.x);
+        most = std.max(most, std.sqrt(texel.x));
+        amber += texel.x * texel.y;
+        solid = std.max(solid, texel.z);
+      }
+    }
+    if (solid < 0.02) return d.i32(-1);
+    let total = d.f32(0.001);
+    for (let y = d.i32(0); y < 4; y++) {
+      for (let x = d.i32(0); x < 3; x++) {
+        const outward = d.vec2i(x - 1, std.select(d.i32(-1), d.i32(1), y > 1));
+        const beyond = regionAt(corner, d.vec2i(x, y) + outward * d.vec2i(1, 1)).x;
+        const peak = std.max(std.max(most, std.sqrt(beyond)), 0.001);
+        const here = light[x][y];
+        total += here;
+        light[x][y] = std.pow(here / peak, board.$.contrast) * peak * FULL;
+      }
+    }
+    const wanted = std.select(d.u32(1), d.u32(2), amber / total > 0.5);
+
+    let best = from;
+    let least = d.f32(1e9);
+    for (let ahead = d.u32(0); ahead < FLAPS; ahead++) {
+      const flap = (from + ahead) % FLAPS;
+      let off = d.f32(0);
+      for (const x of tgpu.unroll([0, 1, 2])) {
+        const apart = shapes.$[flap].ink[x] - light[x];
+        off += std.dot(apart, apart);
+      }
+      const ink = reel.inkOf(flap);
+      const tinted = std.select(d.f32(0), d.f32(1.2), ink !== 0 && ink !== wanted);
+      // Standing still is free, so a module turns only for a picture worth the clatter
+      const turning = std.select(d.f32(0), 0.03 + 0.0035 * d.f32(ahead), ahead > 0);
+      const cost = off + tinted * most + turning;
+      if (cost < least) {
+        least = cost;
+        best = flap;
+      }
+    }
+    return d.i32(best);
+  };
+
+  /** The next blank flap round the reel from `flap`, or that flap when it is blank. */
+  const nextBlank = (flap: number) => {
+    'use gpu';
+    for (let ahead = d.u32(0); ahead < FLAPS; ahead++) {
+      const candidate = (flap + ahead) % FLAPS;
+      if (reel.inkOf(candidate) === 0) return candidate;
+    }
+    return flap;
+  };
+
+  // ---- A step of every reel
+
+  const turn = tgpu.computeFn({
+    workgroupSize: [64],
+    in: { gid: d.builtin.globalInvocationId },
+  })(({ gid }) => {
+    'use gpu';
+    const size = board.$.size;
+    const index = gid.x;
+    if (index >= size.x * size.y) return;
+    const m = Module(modules.$[index]);
+    const middle = middleOf(index);
+    const dt = board.$.dt;
+    randf.seed2(d.vec2f(d.f32(index), 0.37));
+    const quirk = randf.sample();
+    randf.seed2(d.vec2f(d.f32(index), board.$.seed));
+
+    let swept = false;
+    for (let w = d.u32(0); w < WAVES; w++) {
+      const wave = Wave(board.$.waves[w]);
+      const away = std.distance(middle, wave.origin) + quirk * 2.4;
+      if (away <= wave.front && away > wave.before) {
+        m.show = wave.show;
+        swept = true;
+      }
+    }
+
+    // The draught presses on cards near the pointer, in gusts, until they tip over
+    const near = (middle - board.$.breath) / 3.4;
+    const gust = board.$.breathing * std.exp(-std.dot(near, near));
+    m.lift += (gust * (0.5 + randf.sample()) * 1.5 - m.lift) * std.saturate(dt * 14);
+    if (m.lift > TIPPING && m.stir < 1) {
+      m.stir = 1 + std.floor(randf.sample() * 3);
+    }
+
+    // What to show: the scene where it is, the timetable everywhere else
+    m.goal = words.$[index];
+    let scenic = false;
+    if (m.show !== FLIGHTS) {
+      const match = matched(index, m.flap);
+      if (match >= 0) {
+        m.goal = d.u32(match);
+        scenic = true;
+      }
+    }
+    // Any of the reel's blanks will do where nothing is written
+    if (!scenic && reel.inkOf(m.goal) === 0) m.goal = nextBlank(m.flap);
+    if (swept) {
+      // A wave rattles what is written and whirls the rest
+      if (scenic || reel.inkOf(m.goal) === 0) {
+        m.stir = std.max(m.stir, 1 + std.floor(randf.sample() * 6));
+      } else {
+        m.rest = 0;
+      }
+    }
+
+    m.rest += dt;
+    const left = (m.goal + FLAPS - m.flap) % FLAPS;
+    if (left > 0 || m.stir >= 1 || m.fall > 0) {
+      if (m.fall === 0) m.fall = std.saturate(m.lift / Math.PI);
+      const hurry = 1 + 0.9 * std.saturate((d.f32(left) - 6) / 24);
+      m.fall += dt * board.$.pace * hurry * (0.85 + 0.3 * quirk);
+      if (m.fall >= 1) {
+        const falls = std.floor(m.fall);
+        m.flap = (m.flap + d.u32(falls)) % FLAPS;
+        m.fall -= falls;
+        m.stir = std.max(m.stir - falls, 0);
+        m.rest = 0;
+        heard.add.falls(d.u32(falls));
+        heard.add.across(d.u32(falls) * std.intdiv((index % size.x) * 100, size.x));
+        if (m.flap === m.goal && m.stir < 1) m.fall = 0;
+      }
+    }
+    modules.$[index] = Module(m);
+
+    const ink = reel.inkOf(m.flap);
+    const tone = std.select(d.vec3f(0.95, 0.8, 0.56), d.vec3f(1, 0.42, 0.04), ink === 2);
+    std.textureStore(
+      glowWrite.$,
+      d.vec2u(index % size.x, std.intdiv(index, size.x)),
+      d.vec4f(tone * shapes.$[m.flap].dense, 1),
+    );
+  });
+
+  const measurePipeline = root.createComputePipeline({ compute: measure });
+  const seen = bindings.share(root, [scene]);
+  const turnPipeline = root.pipe(seen.inject()).createComputePipeline({ compute: turn });
+
+  const still = () => ({ origin: d.vec2f(), front: -1, before: -1, show: 0, age: 0 });
+  const waves = Array.from({ length: WAVES }, still);
+  let next = 0;
+  let grid: Grid = { columns: 1, rows: 1 };
+  let places: readonly Place[] = [];
+  let measured = false;
+  const breath = { at: d.vec2f(), strength: 0 };
+
+  return {
+    /** The modules, for the drawing. */
+    modules: buffer.as('readonly'),
+    glow: glowing.createView(d.texture2d(d.f32)),
+    glowSize: [wide, high] as const,
+    heard,
+    breath,
+
+    get grid() {
+      return grid;
+    },
+    /** Where each flight is on the board. */
+    get places() {
+      return places;
+    },
+
+    /** Lays the board out anew, its flights already on show. */
+    lay(size: Grid) {
+      grid = size;
+      const set = typeset(grid);
+      places = set.places;
+      const padded = new Uint32Array(MOST);
+      padded.set(set.flaps);
+      words.write(padded);
+      buffer.write(
+        Array.from(padded, (flap) => ({
+          flap,
+          goal: flap,
+          fall: 0,
+          rest: 9,
+          stir: 0,
+          lift: 0,
+          show: FLIGHTS,
+        })),
+      );
+      for (const wave of waves) Object.assign(wave, still());
+    },
+
+    /** Sends a wave of falling flaps out from a point, leaving `show` behind it. */
+    send(x: number, y: number, show: number) {
+      waves[next] = { origin: d.vec2f(x, y), front: 0, before: 0, show, age: 0 };
+      next = (next + 1) % WAVES;
+    },
+
+    step(frame: Frame, { pace, contrast }: { readonly pace: number; readonly contrast: number }) {
+      const { dt } = frame;
+      for (const wave of waves) {
+        if (wave.front < 0) continue;
+        wave.age += dt;
+        wave.before = wave.front;
+        // It leaves slowly and runs away
+        wave.front = 9 * wave.age + 11 * wave.age * wave.age;
+        if (wave.before > 400) Object.assign(wave, still());
+      }
+      board.write({
+        size: d.vec2u(grid.columns, grid.rows),
+        dt,
+        seed: (frame.time * 0.618) % 1,
+        pace,
+        contrast,
+        breath: breath.at,
+        breathing: breath.strength,
+        waves,
+      });
+      const pass = frame.encoder.beginComputePass();
+      if (!measured) measurePipeline.with(pass).dispatchWorkgroups(Math.ceil(FLAPS / 8));
+      measured = true;
+      seen.bind(pass);
+      turnPipeline.with(pass).dispatchWorkgroups(Math.ceil((grid.columns * grid.rows) / 64));
+      pass.end();
+      heard.capture(frame);
+    },
+  };
+}

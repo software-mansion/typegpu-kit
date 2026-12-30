@@ -51,6 +51,7 @@ import solarSystem from './solar-system/meta.json';
 import sphSculpt from './sph-sculpt/meta.json';
 import { ui as sphSculptUi } from './sph-sculpt/ui.ts';
 import spider from './spider/meta.json';
+import splitFlap from './split-flap/meta.json';
 import stampede from './stampede/meta.json';
 import starMap from './star-map/meta.json';
 import surveyModel from './survey-model/meta.json';
@@ -241,6 +242,9 @@ const list: Example[] = [
     ui: sphSculptUi,
   }),
   example('spider', spider, () => import('./spider/scene.ts')),
+  example('split-flap', splitFlap, () => import('./split-flap/scene.ts'), {
+    assets: () => import('./split-flap/assets.ts'),
+  }),
   example('stampede', stampede, () => import('./stampede/scene.ts'), {
     assets: () => import('./stampede/assets.ts'),
   }),

@@ -1,0 +1,12 @@
+{
+  "title": "Split flap",
+  "category": "techniques",
+  "rarity": "legendary",
+  "description": "A departures board of 3 000 split-flap modules, whose flights to nowhere turn into the places they go. A compute pass compares the shape of the scene behind each module with the ink of every flap on its reel, picks the letter that fits, and turns the reel there one falling flap at a time. Move to blow on the flaps, and tap a flight to depart.",
+  "line": "A departures board whose falling letters turn into a whale.",
+  "order": 112,
+  "hint": "move to blow on the flaps · tap a flight to depart · wheel to look closer",
+  "poster": {
+    "seconds": 6
+  }
+}
