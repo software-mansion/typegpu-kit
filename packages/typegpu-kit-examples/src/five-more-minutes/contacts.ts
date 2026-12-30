@@ -11,6 +11,11 @@ const WIDE = 0.036;
 const NEAR = 7;
 /** The most one step pushes a particle, in metres. */
 const MOST = 0.008;
+/**
+ * Contacts add up in whole steps of this fraction, since a grid lists neighbours in any order and a
+ * sum of floats would depend on it.
+ */
+const FINE = 2 ** 20;
 
 /** A point of the duvet's surface, as the ones round it see it. */
 const Touch = d.struct({
@@ -20,6 +25,18 @@ const Touch = d.struct({
   /** Unit normal out of the filling. */
   out: d.vec3f,
 });
+
+const isParticle = (index: number) => {
+  'use gpu';
+  return index < PARTICLES;
+};
+
+/** Whether a particle is the one in four that the grid sorts. */
+const isSorted = (index: number) => {
+  'use gpu';
+  const flat = index % LAYER;
+  return isParticle(index) && (((flat % ACROSS) | std.intdiv(flat, ACROSS)) & 1) === 0;
+};
 
 /**
  * Keeps the duvet from passing through itself. A grid sorts one particle in four by place once a
@@ -56,11 +73,7 @@ export function createContacts(root: TgpuRoot, points: { readonly $: d.v4f[] }) 
     root,
     {
       capacity: PARTICLES,
-      alive: (index) => {
-        'use gpu';
-        const flat = index % LAYER;
-        return index < PARTICLES && (((flat % ACROSS) | std.intdiv(flat, ACROSS)) & 1) === 0;
-      },
+      alive: isSorted,
     },
     {
       low: d.vec3f(-2, -0.62, -1.6),
@@ -77,20 +90,14 @@ export function createContacts(root: TgpuRoot, points: { readonly $: d.v4f[] }) 
 
   const pushing = rows.each(
     root,
-    {
-      capacity: PARTICLES,
-      alive: (index) => {
-        'use gpu';
-        return index < PARTICLES;
-      },
-    },
+    { capacity: PARTICLES, alive: isParticle },
     (index) => {
       'use gpu';
       const me = touchAt(index);
       const x = d.i32(me.place & 1023);
       const y = d.i32((me.place >>> 10) & 1023);
-      let sum = d.vec3f();
-      let seen = d.f32(0);
+      let sum = d.vec3i();
+      let seen = d.i32(0);
       const near = d.ref(cells.around(me.at));
       while (cells.next(near)) {
         const other = cells.neighbour(near);
@@ -104,11 +111,11 @@ export function createContacts(root: TgpuRoot, points: { readonly $: d.v4f[] }) 
         const wide = std.length(off - other.out * high);
         if (high > GAP || high < -DEEPEST || wide > WIDE) continue;
         const weight = 1 - wide / WIDE;
-        sum += other.out * ((GAP - high) * weight);
-        seen += weight;
+        sum += d.vec3i(other.out * ((GAP - high) * weight * FINE));
+        seen += d.i32(weight * FINE);
       }
       // The surface it meets moves the other half of the way
-      const way = sum * (0.5 / std.max(seen, 0.4));
+      const way = d.vec3f(sum) * (0.5 / std.max(d.f32(seen), 0.4 * FINE));
       pushOut.$[index] = way * std.min(1, MOST / std.max(std.length(way), 1e-9));
     },
     { label: 'self-contact' },
