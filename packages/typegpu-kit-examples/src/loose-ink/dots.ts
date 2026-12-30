@@ -1,5 +1,5 @@
 import { d, std } from 'typegpu';
-import { distanceTo, outward, paintAt } from './form.ts';
+import { EYES, distanceTo, outward, paintAt } from './form.ts';
 import type { Patch } from './points.ts';
 
 /** The paper that takes the form's shadow, away from the light. */
@@ -38,7 +38,11 @@ export const Look = d.struct({
   depth: d.f32,
   /** Dots kept per square world unit. */
   density: d.f32,
+  /** How far the eyes are shut, 0 to 1. */
+  blink: d.f32,
+  /** Simulated seconds. */
   time: d.f32,
+  /** Seconds since the last frame. */
   dt: d.f32,
 });
 export type Look = d.Infer<typeof Look>;
@@ -109,7 +113,7 @@ export const formTone = (look: Look, dot: d.Infer<typeof Dot>, home: d.v3f, norm
     lit = facing * sunlit(dot.home + dot.normal * 0.02, light);
   }
   // Light the paper throws back, from below and from the side away from the sun
-  const back = std.saturate(0.5 - 0.5 * normal.y) * 0.16 + std.saturate(-facing) * 0.12;
+  const back = std.saturate(0.5 - 0.5 * normal.y) * 0.24 + std.saturate(-facing) * 0.14;
   const sky = (0.5 + 0.5 * normal.y) * 0.16;
   const light = std.saturate(lit * 1.12 + (back + sky) * dot.open);
   let ink = std.pow(1 - light, 1.7) * std.mix(1.15, 0.92, dot.open);
@@ -118,7 +122,9 @@ export const formTone = (look: Look, dot: d.Infer<typeof Dot>, home: d.v3f, norm
   const edge = 1 - std.saturate(std.dot(normal, toEye));
   ink = std.max(ink, edge * edge * edge * 0.62);
   ink = std.saturate(ink * look.depth);
-  return std.max(ink, dot.paint);
+  const lid = std.abs(dot.home.y - EYES.y);
+  const shut = dot.home.y > EYES.low && lid > EYES.half * (1 - look.blink) + 0.014;
+  return std.max(ink, std.select(dot.paint, 0, shut));
 };
 
 /** How dark the form's shadow is on the paper at `home`, fading out at the patch's rim. */

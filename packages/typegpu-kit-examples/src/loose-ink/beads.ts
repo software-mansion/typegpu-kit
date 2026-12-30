@@ -23,8 +23,14 @@ const SHOCK = 3.4;
 const CLIMB = 2.1;
 /** Seconds after which a climbing bead is drawn straight to its place. */
 const LATE = 1.5;
-/** Above this height on the form, a few beads take longer to fall. */
-const BALANCED = 2.36;
+/** The area of dots that covers a place in solid ink, overlaps included. */
+const DARKEST = 1.7;
+/** The height on the form where its ears begin. */
+const EARS = 1.62;
+
+const GOLDEN = 0.618034;
+/** The part of the beads that cling to the form and run down it, and how slowly. */
+const CLINGING = { part: 0.5, drag: 7 };
 
 /** What a bead does, in `state`. */
 const PRINTED = 0;
@@ -125,6 +131,11 @@ export function createBeads(root: TgpuRoot, { places, look, touch, struck, place
     'use gpu';
     const dot = Dot(dotsIn.$[i]);
     const settings = Look(look.$);
+    const size = settings.dot * settings.pixel * std.distance(home, settings.eye);
+    const room = 1 / (Math.PI * size * size * settings.density);
+    if (dot.rank > DARKEST * room) {
+      return 0;
+    }
     let ink = d.f32(0);
     if (dot.paper === 1) {
       ink = paperTone(settings, home);
@@ -134,10 +145,9 @@ export function createBeads(root: TgpuRoot, { places, look, touch, struck, place
     if (ink < 0.012) {
       return 0;
     }
-    const size = settings.dot * settings.pixel * std.distance(home, settings.eye);
     // Dots overlap more the closer they get, so covering most of the paper takes more than its area
-    const cover = ink * (0.95 + 0.75 * ink * ink);
-    const share = cover / (Math.PI * size * size * settings.density);
+    const cover = ink * (0.95 + (DARKEST - 0.95) * ink * ink);
+    const share = cover * room;
     const grown = std.saturate((share - dot.rank) / (share * 0.16));
     // Past the last dot, those there are grow instead
     return size * std.sqrt(grown) * std.clamp(std.sqrt(share), 1, 2.2);
@@ -152,8 +162,8 @@ export function createBeads(root: TgpuRoot, { places, look, touch, struck, place
     const dt = look.$.dt;
     randf.seed2(d.vec2f(d.f32(i), now));
     const luck = randf.sample();
-    // The feet come first and the ears last, a little out of step
-    const queue = home.y * 0.62 + luck * 0.35;
+    // The feet come first, the ears late and the eyes last, a little out of step
+    const queue = home.y * 0.55 + luck * 0.35 + dotsIn.$[i].paint * 0.55;
     const homing = bead.state === LOOSE && now > bead.wake;
 
     if (bead.state === PRINTED || homing) {
@@ -197,9 +207,9 @@ export function createBeads(root: TgpuRoot, { places, look, touch, struck, place
       bead.round = 0;
       if (bead.release > 0 && now >= bead.release) {
         bead.release = now + 0.07 + luck * 0.1;
-        // A few at the ear's tip keep their balance longer than the rest
-        if (dotsIn.$[i].home.y > BALANCED && normal.y > 0.35 && luck < 0.3) {
-          bead.release += 1.1 + luck * 4;
+        // Some on the ears keep their hold and drop one by one, tracing them a while longer
+        if (dotsIn.$[i].home.y > EARS && luck < 0.4) {
+          bead.release += 0.4 + luck * 4.5;
         }
         bead.state = BLANK;
         if (bead.radius > bead.print * 0.3 && bead.radius > look.$.bead * 0.12) {
@@ -211,6 +221,7 @@ export function createBeads(root: TgpuRoot, { places, look, touch, struck, place
       bead.radius *= std.exp(-dt * 20);
       if (now > bead.wake + 1.1) {
         bead.state = PRINTED;
+        bead.release = 0;
         bead.radius = 0;
       }
     }
@@ -250,7 +261,10 @@ export function createBeads(root: TgpuRoot, { places, look, touch, struck, place
     'use gpu';
     const bead = Bead(before);
     bead.round += (1 - bead.round) * (1 - std.exp(-STEP * 9));
-    bead.radius += (look.$.bead - bead.radius) * (1 - std.exp(-STEP * 9));
+    // Beads of several sizes heap up without falling into rows
+    const kind = std.fract(d.f32(i) * GOLDEN);
+    const size = look.$.bead * (0.8 + 0.4 * kind);
+    bead.radius += (size - bead.radius) * (1 - std.exp(-STEP * 9));
     if (look.$.time < bead.release) {
       bead.position = homeOf(i) + normalOf(i) * (bead.radius * bead.round);
       return bead;
@@ -282,16 +296,22 @@ export function createBeads(root: TgpuRoot, { places, look, touch, struck, place
     }
     if (touching > 0) {
       velocity += jolt / std.max(1, touching * 0.6);
-      velocity *= 0.985;
+      velocity *= 0.94;
       const length = std.length(shove);
       position += shove * (std.min(length, bead.radius * 0.6) / std.max(length, 1e-6));
     }
 
     const at = unturned(position, look.$.turn);
     const gap = distanceTo(at) - bead.radius;
-    if (gap < 0) {
+    const clings = std.fract(kind * 7) < CLINGING.part;
+    if (gap < 0 || (clings && gap < bead.radius)) {
       const out = turned(outward(at), look.$.turn);
-      position -= out * gap;
+      if (clings) {
+        // Runs down the skin like a drop, showing a shape that has no ink left
+        velocity *= std.exp(-STEP * CLINGING.drag * (0.5 + std.fract(kind * 31)));
+        velocity -= out * (std.max(std.dot(velocity, out), 0) * 0.35);
+      }
+      position -= out * std.min(gap, 0);
       const into = std.dot(velocity, out);
       if (into < 0) {
         const kept = std.select(d.f32(0), BOUNCE.form, into < -SOFT);
@@ -313,7 +333,7 @@ export function createBeads(root: TgpuRoot, { places, look, touch, struck, place
         );
       } else {
         velocity.y = std.max(velocity.y, 0);
-        velocity *= std.exp(-STEP * 4.2);
+        velocity *= std.exp(-STEP * 6);
       }
     }
     bead.position = d.vec3f(position);
@@ -399,7 +419,7 @@ export function createBeads(root: TgpuRoot, { places, look, touch, struck, place
       measuring.dispatch(pass);
     },
     /** Reads the touch, prints the dots and lists what is loose, once a frame. */
-    settle(pass: TgpuComputePass) {
+    prepare(pass: TgpuComputePass) {
       settling.dispatch(pass);
       shown.finish(pass);
       adrift.finish(pass);

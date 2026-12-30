@@ -93,9 +93,9 @@ export function createDrawing(root: TgpuRoot, { beads, look, colours, triangles 
       const soft = vertex.pixels;
       const cover = std.saturate((1 - far) * soft + 0.5);
       // A loose bead has a rim of paper around it and catches the light
-      const rim = std.saturate((far - 0.88) * soft + 0.5);
+      const rim = std.saturate((far - 0.9) * soft + 0.5);
       const glint = std.saturate(
-        (0.24 - std.distance(vertex.at, d.vec2f(-0.32, 0.36))) * soft + 0.5,
+        (0.22 - std.distance(vertex.at, d.vec2f(-0.32, 0.36))) * soft + 0.5,
       );
       const bare = std.max(rim, glint) * std.smoothstep(0.25, 0.8, vertex.round);
       return d.vec4f(std.mix(colours.$.ink, colours.$.paper, bare), cover);

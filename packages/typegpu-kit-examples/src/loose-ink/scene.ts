@@ -15,7 +15,7 @@ import { createSound } from './audio.ts';
 import { BIGGEST, createBeads, NOTHING, RUB, SPILL, STEP, Touch } from './beads.ts';
 import { LIGHT, Look, PATCH } from './dots.ts';
 import { createDrawing } from './drawing.ts';
-import { act, createFinger, RESUME, SHOW, swing } from './finger.ts';
+import { act, blink, createFinger, pose, RESUME, SHOW } from './finger.ts';
 import { distanceAt, type Vec } from './form.ts';
 import { spread } from './points.ts';
 
@@ -26,13 +26,17 @@ const INKS = {
   vermilion: { ink: d.vec3f(0.84, 0.19, 0.1), paper: d.vec3f(0.965, 0.945, 0.906) },
   chalk: { ink: d.vec3f(0.945, 0.93, 0.89), paper: d.vec3f(0.085, 0.09, 0.13) },
 };
+type Point = [number, number, number];
 type Ink = keyof typeof INKS;
 const TAU = Math.PI * 2;
 
 /** The camera's distance in a landscape picture. */
-const DISTANCE = 7.4;
+const DISTANCE = 7;
+/** The height it looks at and its angle above the paper. */
+const LEVEL = 1.06;
+const PITCH = 0.21;
 /** Below this width to height, the camera steps back to keep the heap in view. */
-const NARROW = 1.15;
+const NARROW = 1.02;
 /** A loose bead's radius beside its printed dot's. */
 const SWELL = 1.55;
 /** Seconds without a touch before the show goes on. */
@@ -59,8 +63,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     dot: 3.2,
     /** How dark the shading is. */
     shading: 1,
-    /** Radians the form turns by and back during the show. */
-    turning: 1.7,
+    /** How far the form turns during the show, 1 as directed. */
+    turning: 1,
     /** Seconds the beads lie before they climb. */
     rest: 2.4,
     sound: true,
@@ -69,9 +73,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const view = cameras.orbit(root, {
     size: surface,
-    target: [0.08, 1.02, 0],
+    target: [0.08, LEVEL, 0],
     distance: DISTANCE,
-    pitch: 0.21,
+    pitch: PITCH,
     fov: 0.46,
     pitchRange: [0.04, 1.2],
     distanceRange: [2.2, 18],
@@ -117,27 +121,28 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   measuring.end();
   first.submit();
 
-  const sim = clock.fixedStep({ step: STEP, maxSteps: 4 });
-  let time = 0;
+  const sim = clock.fixedStep({ step: STEP });
   let turn = START;
-  /** Radians a second that a visitor's drag left the form turning with. */
+  /** Radians a visitor's drag turned the form since the last frame, and those a second it left. */
+  let dragged = 0;
   let spin = 0;
   /** Seconds into the show, and since a visitor last touched. */
   let shown = 0;
   let idle = Infinity;
+  /** How far back a narrow picture puts the camera, 1 in a wide one. */
+  let fitted = 1;
+  /** Whether the show moves the camera, until a visitor touches. */
+  let directed = true;
   /** When the last beads start back. */
   let spilled = -Infinity;
   let pending: d.InferInput<typeof Touch> | undefined;
 
-  const ray: { origin: number[]; direction: number[] } = {
-    origin: [0, 0, 0],
-    direction: [0, 0, 0],
-  };
+  const ray = { origin: [0, 0, 0] as Point, direction: [0, 0, 0] as Point };
   /** The place a point of the picture shows, on the form or the paper. */
   const hit = (x: number, y: number): { at: Vec; form: boolean } | undefined => {
     view.rayAt(x, y, ray);
-    const [ox, oy, oz] = ray.origin as unknown as Vec;
-    const [dx, dy, dz] = ray.direction as unknown as Vec;
+    const [ox, oy, oz] = ray.origin;
+    const [dx, dy, dz] = ray.direction;
     const [c, s] = [Math.cos(turn), Math.sin(turn)];
     let far = 0;
     for (let k = 0; k < 96 && far < 30; k++) {
@@ -155,7 +160,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const spill = (x: number, y: number) => {
     const found = hit(x, y);
     if (!found) return;
-    const [dx, , dz] = ray.direction as unknown as Vec;
+    const [dx, , dz] = ray.direction;
     pending = {
       start: d.vec3f(...found.at),
       end: d.vec3f(...found.at),
@@ -165,7 +170,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       push: found.form ? d.vec3f(dx * -0.7, 0.9, dz * -0.7) : d.vec3f(0, 2.6, 0),
       hold: values.rest,
     };
-    spilled = time + values.rest + 2;
+    spilled = sim.time + values.rest + 2;
   };
 
   /** The last place of a stroke that rubs, or `turn` for one that turns the form. */
@@ -173,11 +178,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let last = { x: 0, y: 0 };
   const rub = (x: number, y: number, start: boolean) => {
     const found = hit(x, y);
-    if (start) stroke = found && (found.form || time < spilled) ? found.at : 'turn';
+    if (start) stroke = found && (found.form || sim.time < spilled) ? found.at : 'turn';
     if (stroke === 'turn' || !stroke || !found) return;
-    const by = found.at.map((v, n) => v - (stroke as Vec)[n]!) as unknown as Vec;
+    const by = found.at.map((v, n) => v - (stroke as Vec)[n]!);
     const pace = Math.min(20, 0.9 / Math.max(Math.hypot(...by), 1e-3));
-    const [dx, , dz] = ray.direction as unknown as Vec;
+    const [dx, , dz] = ray.direction;
     pending = {
       start: d.vec3f(...stroke),
       end: d.vec3f(...found.at),
@@ -192,6 +197,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const touched = () => {
     idle = 0;
+    directed = false;
     shown = RESUME;
     if (values.sound) sound.wake();
   };
@@ -204,9 +210,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       touched();
       rub(x, y, start);
       if (stroke === 'turn' && !start) {
-        const by = (x - last.x) * (surface.width / surface.height) * 3.4;
-        turn += by;
-        spin = by * 60;
+        dragged += (x - last.x) * (surface.width / surface.height) * 3.4;
         view.goal.pitch = Math.min(1.2, Math.max(0.04, view.goal.pitch + (y - last.y) * 1.6));
       }
       last = { x, y };
@@ -222,7 +226,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       ink: { options: Object.keys(INKS) as Ink[] },
       dot: { label: 'dot size', min: 1.6, max: 8, step: 0.1 },
       shading: { min: 0.4, max: 1.6, step: 0.01 },
-      turning: { label: 'turns by (radians)', min: 0, max: 3.1, step: 0.05 },
+      turning: { min: 0, max: 3, step: 0.05 },
       rest: { label: 'seconds on the floor', min: 0.5, max: 8, step: 0.1 },
       sound: {},
     },
@@ -241,15 +245,24 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const show = (dt: number) => {
     const before = shown;
     shown = (shown + dt) % SHOW;
-    const off = START + values.turning * swing(shown) - turn;
-    turn += (off - Math.round(off / TAU) * TAU) * (1 - Math.exp(-dt * 3));
+    const goal = pose(shown);
+    const off = START + values.turning * goal.turn - turn;
+    turn += (off - Math.round(off / TAU) * TAU) * clock.ease(dt, 6);
+    // A visitor's own zoom and angle stay until the hand is back at the nose
+    if (before > shown) directed = true;
+    if (directed) {
+      view.goal.distance = DISTANCE * fitted * goal.near;
+      view.goal.target[1] = LEVEL + (1 - goal.near) * 0.45;
+      view.goal.pitch = PITCH;
+      view.goal.yaw = 0;
+    }
     const now = act(before, shown, turn);
     const at: number[] = [0, 0, 0];
     if (!now || !view.projectAt([...now.at], at)) {
       finger.place(undefined, surface);
       return;
     }
-    const [x, y] = at as unknown as Vec;
+    const [x, y] = at;
     finger.place({ x, y }, surface);
     if (now.tap) spill(x, y);
     if (now.rub) rub(x, y, now.rub === 'start');
@@ -257,12 +270,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   };
 
   let printed = false;
-  let fitted = 0;
   /** Steps back in a narrow picture, keeping what a visitor zoomed. */
   const fit = () => {
     const back = Math.max(1, NARROW / (surface.width / surface.height));
     if (back === fitted) return back;
-    view.goal.distance *= back / (fitted || 1);
+    view.goal.distance *= back / fitted;
     fitted = back;
     view.jump();
     return back;
@@ -275,10 +287,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
     frame(frame: Frame) {
       const { dt } = frame;
-      time += dt;
       idle += dt;
-      spin *= Math.exp(-dt * 2.5);
-      if (stroke !== 'turn') turn += spin * dt;
+      if (stroke === 'turn' && dt > 0) spin += (dragged / dt - spin) * 0.4;
+      else spin *= Math.exp(-dt * 2.5);
+      turn += stroke === 'turn' ? dragged : spin * dt;
+      dragged = 0;
+      const steps = sim.update(dt);
       const back = fit();
       view.update(dt);
       if (idle > PATIENCE) show(dt);
@@ -301,7 +315,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         bead: Math.min(BIGGEST, Math.max(dot * pixel * DISTANCE * back * SWELL, 0.009)),
         depth: values.shading,
         density: points.density,
-        time,
+        blink: idle > PATIENCE ? blink(shown) : 0,
+        time: sim.time,
         // Every dot is there in the first frame
         dt: printed ? dt : 1,
       });
@@ -320,14 +335,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       pending = undefined;
 
       const compute = frame.encoder.beginComputePass();
-      beads.settle(compute);
-      for (let steps = sim.update(dt); steps > 0; steps--) beads.step(compute);
+      beads.prepare(compute);
+      for (let k = 0; k < steps; k++) beads.step(compute);
       compute.end();
       counts.capture(frame);
       const heard = values.sound ? counts.take() : undefined;
       if (heard) {
         sound.fall(heard.struck);
-        sound.place(heard.placed, Math.min(1, Math.max(0, (time - spilled + 2) / 3)));
+        sound.place(heard.placed, Math.min(1, Math.max(0, (sim.time - spilled + 2) / 3)));
       }
       scene.record(frame);
     },

@@ -79,7 +79,7 @@ export function createFinger(root: TgpuRoot, colours: Colours) {
     drawing,
     /** Puts the fingertip at `x` and `y` on a picture of `width` by `height`, or hides the hand. */
     place(at: { x: number; y: number } | undefined, size: { width: number; height: number }) {
-      const pixel = Math.max(1, Math.round(Math.min(size.height, size.width * 1.3) / 260));
+      const pixel = Math.max(1, Math.round(Math.min(size.height, size.width * 1.3) / 200));
       place.write({
         tip: at
           ? d.vec2f(
@@ -101,12 +101,12 @@ export interface Act {
   readonly rub?: 'start' | 'on' | 'end';
 }
 
-const TAP = 0.22;
-/** The rub: when it starts, how long it takes, and its zigzag's height and width. */
-const RUBBING = { from: 8.1, for: 2.3, top: 1.0, bottom: 0.34, wide: 0.46, turns: 2.5 };
+const TAP = 0.3;
+/** The rub: when it starts, how long it takes, and its zigzag's middle, height and width. */
+const RUBBING = { from: 9.1, for: 2.2, x: 0.4, top: 1.0, bottom: 0.3, wide: 0.34, turns: 2.5 };
 /** Seconds the show takes, and where it picks up again after a visitor leaves. */
 export const SHOW = 13.2;
-export const RESUME = 6.6;
+export const RESUME = 5.6;
 
 const ease = (t: number) => {
   const x = Math.min(1, Math.max(0, t));
@@ -116,7 +116,7 @@ const zigzag = (t: number) => {
   const phase = t * RUBBING.turns;
   const swing = 1 - 4 * Math.abs(phase - Math.floor(phase + 0.5));
   return {
-    x: Math.sin((swing * Math.PI) / 2) * -RUBBING.wide,
+    x: RUBBING.x + Math.sin((swing * Math.PI) / 2) * -RUBBING.wide,
     y: RUBBING.top + (RUBBING.bottom - RUBBING.top) * t,
   };
 };
@@ -124,8 +124,32 @@ const zigzag = (t: number) => {
 /** The nose, in the form's space. */
 const NOSE: Vec = [0, 1.17, 0.92];
 
-/** How far the form has turned `now` seconds into the show, 0 to 1 and back to 0. */
-export const swing = (now: number) => 0.5 - 0.5 * Math.cos((now / SHOW) * Math.PI * 2);
+/** The form's turn past its first, the camera's part of its distance and the eyelids, by second. */
+const KEYS = [
+  { at: 0, turn: 0, near: 1 },
+  { at: 2.6, turn: 0.08, near: 1 },
+  { at: 5.5, turn: 0.35, near: 0.96 },
+  { at: 7.4, turn: 1.0, near: 0.58 },
+  { at: 9.0, turn: -0.38, near: 0.84 },
+  { at: 11.3, turn: -0.42, near: 0.84 },
+  { at: SHOW, turn: 0, near: 1 },
+];
+const BLINKS = [6.6, 8.4, 12.3];
+
+/** The pose of the form and the camera `now` seconds into the show. */
+export function pose(now: number) {
+  const next = Math.max(
+    1,
+    KEYS.findIndex(({ at }) => at >= now),
+  );
+  const [a, b] = [KEYS[next - 1]!, KEYS[next]!];
+  const t = ease((now - a.at) / (b.at - a.at));
+  return { turn: a.turn + (b.turn - a.turn) * t, near: a.near + (b.near - a.near) * t };
+}
+
+/** How far the eyes are shut `now` seconds into the show, 0 to 1. */
+export const blink = (now: number) =>
+  Math.max(0, ...BLINKS.map((at) => 1 - Math.abs(now - at) / 0.14));
 
 /**
  * The show without a visitor: a tap on the nose that spills everything, a pause for the ink to
@@ -142,7 +166,7 @@ export function act(before: number, now: number, turn: number): Act | undefined 
     nose[2],
   ];
   if (now < 1.4) {
-    const up = 0.06 * (1 - ease(now / TAP));
+    const up = -0.13 * (1 - ease(now / TAP));
     return { at: leaving(ease((now - 0.55) / 0.85), up), tap: passed(TAP) };
   }
   const { from: start, for: long } = RUBBING;
@@ -151,10 +175,10 @@ export function act(before: number, now: number, turn: number): Act | undefined 
     const away = ease((start - now) / 0.9) + ease((now - start - long) / 0.8);
     const rub = passed(start) ? 'start' : passed(start + long) ? 'end' : 'on';
     return {
-      at: [on.x + away * 1.4, on.y - away * 1.6, 0.4],
+      at: [on.x + away * 1.2, on.y - away * 1.6, 0.4],
       ...(now >= start && now <= start + long + 0.1 && { rub }),
     };
   }
-  if (now > SHOW - 1.1) return { at: leaving(1 - ease((now - SHOW + 1.1) / 1.05), 0.06) };
+  if (now > SHOW - 1.1) return { at: leaving(1 - ease((now - SHOW + 1.1) / 1.05), -0.13) };
   return undefined;
 }

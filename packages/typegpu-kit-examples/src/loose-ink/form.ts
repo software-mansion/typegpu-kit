@@ -86,6 +86,9 @@ const SPOTS: readonly { readonly at: Vec; readonly radius: number }[] = [
   { at: [0, 1.185, 0.9], radius: 0.055 },
 ];
 
+/** The height of the eyes' middle, half their height, and a height between them and the nose. */
+export const EYES = { y: 1.28, half: 0.1, low: 1.2 };
+
 /** The box the form fills, with room for a cell around it. */
 export const BOUNDS = { low: [-1.02, -0.1, -1.28], high: [0.86, 2.62, 1.02] } as const;
 /** The form's height, and the middle that the camera looks at. */
