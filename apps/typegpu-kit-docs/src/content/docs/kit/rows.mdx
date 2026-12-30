@@ -4,9 +4,20 @@ description: One way to run a function over the live rows of a table, a list, a 
 modules: [kit/rows]
 ---
 
+import Hidden from '../../../components/album/Hidden.astro';
 import Rules from '../../../components/site/Rules.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 
 Moving a school of fish, ageing sparks and stepping a crowd all ask the same thing of the GPU: run this function once per row that is alive. **`rows.each`** builds that kernel. You give it the rows and a function of a row's slot, and it finds the threads to run, skips the holes and returns something you dispatch in a pass you opened.
+
+<Hidden card="loose-ink">
+  <ExampleFigure
+    example="loose-ink"
+    controls={['spill', 'dot', 'rest']}
+    says="A rabbit is shaded only by ink dots. A tap turns every dot into a bead that falls, piles up and climbs back. Each dot is one row of a buffer, and one kernel visits all of them while another steps only the loose ones."
+    caption="Tap the rabbit to spill its shading. Every dot is a row: one kernel visits them all each frame, and another steps only those that are loose."
+  />
+</Hidden>
 
 ```ts twoslash
 import { d, tgpu } from 'typegpu';
