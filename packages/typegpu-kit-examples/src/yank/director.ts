@@ -1,0 +1,275 @@
+// Who pulls the cloth and when: the pointer's hand, or the idle one that shows the trick, the slow
+// motion round a yank, and the laying of the next wallpaper. Plain numbers, no GPU
+
+import { clock } from '@typegpu/kit';
+import { PACE } from './screen.ts';
+import { PHONE, type V3 } from './stage.ts';
+
+export type Phase = 'rest' | 'tug' | 'held' | 'slack' | 'whip' | 'after' | 'lift' | 'lay' | 'drop';
+
+/** How the cloth is to be taken hold of this frame. */
+export type Take =
+  | { readonly by: 'handle' }
+  | { readonly by: 'hem' }
+  | { readonly by: 'ray'; readonly origin: V3; readonly direction: V3 };
+
+/** Seconds of the viewer's time each phase lasts. */
+const LASTS = { rest: 0.45, tug: 0.75, slack: 5, after: 3.6, lift: 0.75, lay: 1.25, drop: 0.55 };
+/** Seconds after the last touch before the idle hand pulls again. */
+const PATIENCE = 6;
+/** Where the idle hand tugs and yanks, towards the viewer and to the right. */
+const AWAY: V3 = [0.5, -0.02, 0.866];
+/** The idle hand's slow pull, which takes everything with it, in metres per second. */
+const SLOW = 0.95;
+/** Every so many idle rounds the hand is too slow. */
+const FAILS_EVERY = 3;
+/** How fast a yank reaches its speed, in metres per second squared, and how far it goes on. */
+const SNATCH = { rate: 160, reach: 5.5 };
+/** Seconds after a flick begins in which its top speed still counts. */
+const MEASURE = 0.055;
+/** Metres the things hover over the glass while a cloth is laid. */
+const HOVER = 0.46;
+
+/** The hem's way over the phone as the next cloth is laid: share of the time, then the place. */
+const SWEEP: readonly (readonly [number, V3])[] = [
+  [0, [0, -0.06, -PHONE.half[1] - 0.32]],
+  [0.16, [0, 0.17, -PHONE.half[1] - 0.05]],
+  [0.72, [0, 0.21, PHONE.half[1] - 0.15]],
+  [0.86, [0, 0.06, PHONE.half[1] + 0.13]],
+  [1, [0, -0.27, PHONE.half[1] + 0.06]],
+];
+
+const smooth = (t: number) => t * t * (3 - 2 * t);
+const clamp = (x: number, low = 0, high = 1) => Math.min(Math.max(x, low), high);
+
+const sweepAt = (share: number, out: V3) => {
+  let k = 0;
+  while (k + 2 < SWEEP.length && share > SWEEP[k + 1]![0]) k++;
+  const [from, a] = SWEEP[k]!;
+  const [to, b] = SWEEP[k + 1]!;
+  const t = clamp((share - from) / (to - from));
+  for (let i = 0; i < 3; i++) out[i] = a[i]! + (b[i]! - a[i]!) * t;
+};
+
+export interface Tempo {
+  /** Speed of the idle hand's yank, in metres per second. */
+  pull: number;
+  /** How fast time runs during a yank. */
+  slow: number;
+}
+
+export function createDirector(tempo: Tempo) {
+  let phase: Phase = 'rest';
+  let since = 0;
+  let round = 0;
+  /** Seconds since the pointer last touched anything. */
+  let quiet = Infinity;
+  /** How fast time runs. */
+  let scale = 1;
+  const hand: V3 = [0, 0, 0];
+  const goal: V3 = [0, 0, 0];
+  const way: V3 = [0, 0, 0];
+  let speed = 0;
+  /** The speed a yank was measured at. */
+  let measured = 0;
+  let travelled = 0;
+  let grip = 0;
+  let take: Take | undefined;
+  let stack = false;
+  let turnedOver = false;
+  let clear = false;
+
+  const enter = (next: Phase) => {
+    phase = next;
+    since = 0;
+  };
+  const whip = (velocity: V3, fast: number) => {
+    const far = Math.max(Math.hypot(velocity[0], velocity[2]), 1e-4);
+    // A yank goes level or a little down, whichever way the pointer came
+    way[0] = velocity[0] / far;
+    way[1] = -0.02;
+    way[2] = velocity[2] / far;
+    measured = fast;
+    travelled = 0;
+    enter('whip');
+  };
+  const reach = (by: Take) => {
+    take = by;
+    grip = 1;
+  };
+  /** The idle hand is too slow this round. */
+  const clumsy = () => round % FAILS_EVERY === FAILS_EVERY - 1;
+
+  const phases: Record<Phase, (dt: number) => void> = {
+    rest() {
+      if (since < LASTS.rest || quiet < PATIENCE) return;
+      hand[0] = hand[1] = hand[2] = 0;
+      goal[0] = goal[1] = goal[2] = 0;
+      reach({ by: 'handle' });
+      enter('tug');
+    },
+    tug(dt) {
+      if (clumsy()) {
+        const pace = SLOW * smooth(clamp(since / 0.5));
+        for (let i = 0; i < 3; i++) goal[i] = goal[i]! + AWAY[i]! * pace * dt;
+        measured = pace;
+        if (since > 2.6) {
+          grip = 0;
+          enter('after');
+        }
+        return;
+      }
+      // Two small tugs, then the yank
+      const t = since / LASTS.tug;
+      const strain = 0.028 * Math.sin(clamp(t * 1.15) * Math.PI) ** 2;
+      for (let i = 0; i < 3; i++) goal[i] = AWAY[i]! * strain;
+      if (t >= 1) whip(AWAY, tempo.pull);
+    },
+    held(dt) {
+      const pace: V3 = [0, 0, 0];
+      for (let i = 0; i < 3; i++) pace[i] = (goal[i]! - hand[i]!) / Math.max(dt, 1e-3);
+      const now = Math.hypot(...pace);
+      speed += (now - speed) * clock.ease(dt, 30);
+      const follow = clock.ease(dt, 30);
+      for (let i = 0; i < 3; i++) way[i] = way[i]! + (pace[i]! - way[i]!) * follow;
+      measured = speed;
+      if (speed > PACE.rides * 1.15 && since > 0.03) whip([...way], speed);
+    },
+    slack() {
+      if (since > LASTS.slack) enter('lift');
+    },
+    whip(dt) {
+      speed = Math.min(speed + SNATCH.rate * dt * scale, measured);
+      for (let i = 0; i < 3; i++) goal[i] = hand[i]! + way[i]! * speed * dt * scale;
+      travelled += speed * dt * scale;
+      if (travelled > SNATCH.reach) {
+        grip = 0;
+        clear = true;
+        enter('after');
+      }
+    },
+    after() {
+      if (since > LASTS.after) enter('lift');
+    },
+    lift(dt) {
+      if (!clear && since > 0.3) {
+        // Whatever is left of the old cloth goes the way of the idle hand's
+        if (grip === 0) {
+          for (let i = 0; i < 3; i++) hand[i] = goal[i] = 0;
+          reach({ by: 'handle' });
+        }
+        for (let i = 0; i < 3; i++) goal[i] = goal[i]! + AWAY[i]! * 8 * dt;
+      }
+      if (since < LASTS.lift + (clear ? 0 : 0.5)) return;
+      clear = false;
+      round++;
+      stack = true;
+      turnedOver = true;
+      sweepAt(0, hand);
+      sweepAt(0, goal);
+      reach({ by: 'hem' });
+      enter('lay');
+    },
+    lay() {
+      sweepAt(clamp(since / LASTS.lay), goal);
+      if (since < LASTS.lay) return;
+      grip = 0;
+      enter('drop');
+    },
+    drop() {
+      if (since > LASTS.drop) {
+        measured = 0;
+        speed = 0;
+        enter('rest');
+      }
+    },
+  };
+
+  return {
+    hand,
+    goal,
+    get phase() {
+      return phase;
+    },
+    get since() {
+      return since;
+    },
+    get scale() {
+      return scale;
+    },
+    get grip() {
+      return grip;
+    },
+    get round() {
+      return round;
+    },
+    /** The speed of this round's pull so far, in metres per second. */
+    get speed() {
+      return measured;
+    },
+    get touched() {
+      return quiet < PATIENCE;
+    },
+    /** Height the things hover at, below 0 while they stand by themselves. */
+    get hover() {
+      if (phase === 'lift') return HOVER * smooth(clamp(since / LASTS.lift));
+      if (phase === 'lay') return HOVER;
+      if (phase === 'drop') return Math.max(HOVER * (1 - smooth(clamp(since / LASTS.drop))), 0.001);
+      return -1;
+    },
+
+    /** The pointer takes the cloth. Returns whether there is any to take. */
+    grab(origin: V3, direction: V3, at: V3) {
+      quiet = 0;
+      if (phase === 'after' && since > 0.6) enter('lift');
+      if (phase !== 'rest' && phase !== 'tug' && phase !== 'slack') return false;
+      for (let i = 0; i < 3; i++) hand[i] = goal[i] = at[i]!;
+      for (let i = 0; i < 3; i++) way[i] = 0;
+      speed = 0;
+      reach({ by: 'ray', origin, direction });
+      enter('held');
+      return true;
+    },
+    drag(at: V3) {
+      quiet = 0;
+      if (phase !== 'held') return;
+      for (let i = 0; i < 3; i++) goal[i] = at[i]!;
+    },
+    letGo() {
+      quiet = 0;
+      if (phase !== 'held') return;
+      grip = 0;
+      enter('slack');
+    },
+    /** Lays the next wallpaper now. */
+    next() {
+      quiet = 0;
+      if (phase === 'lift' || phase === 'lay' || phase === 'drop') return;
+      grip = 0;
+      enter('lift');
+    },
+
+    /** Moves on by `dt` seconds of the viewer's time, and says what to do to the cloth. */
+    update(dt: number) {
+      since += dt;
+      quiet += dt;
+      phases[phase](dt);
+      // The clock drops as a yank bites, and picks up once the cloth is gone
+      const biting = phase === 'whip' && since > MEASURE;
+      const lingering = phase === 'after' && clear && since < 0.35;
+      const wanted = biting || lingering ? tempo.slow : 1;
+      scale += (wanted - scale) * clock.ease(dt, wanted < scale ? 26 : 2.6);
+      const said = { take, stack, turnedOver };
+      take = undefined;
+      stack = false;
+      turnedOver = false;
+      return said;
+    },
+    /** Says the hand is where it was going, once the cloth has been stepped there. */
+    arrive() {
+      for (let i = 0; i < 3; i++) hand[i] = goal[i]!;
+    },
+  };
+}
+
+export type Director = ReturnType<typeof createDirector>;
