@@ -190,9 +190,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (screen.fit()) fit();
       const { dt } = frame;
       time += dt;
-      beat = (beat + dt * (4 + values.speed * 12)) % BEATS;
+      const stroke = dt * (4 + values.speed * 12);
+      beat = (beat + stroke) % BEATS;
       swum = (swum + dt * values.speed) % SIDE;
-      if (feeding.update(dt, dt * values.speed) && values.sound) sound.nibble();
+      const finished = feeding.update(dt, dt * values.speed, beat, stroke);
+      if (finished && values.sound) sound.nibble();
 
       if (held || pulled[0] !== 0 || pulled[1] !== 0) {
         if (dt > 0) {

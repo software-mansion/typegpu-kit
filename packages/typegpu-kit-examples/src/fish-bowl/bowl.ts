@@ -135,7 +135,7 @@ export function createBowl(
     }
     for (let i = d.u32(0); i < water.$.feeders; i++) {
       const fish = water.$.fish[i];
-      const at = strip(moved(fish.now, z)) + turned(fish.now, z, SUN) * DEPTH * 1.3;
+      const at = strip(moved(fish.now, z)) + turned(fish.now, z, SUN) * DEPTH;
       if (std.dot(at, at) < 1) shade = std.max(shade, shadowAt(at, fish.name, fish.beat, blur));
     }
     color = color * (1 - shade * d.vec3f(0.78, 0.62, 0.52));

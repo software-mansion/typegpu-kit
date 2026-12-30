@@ -54,6 +54,12 @@ export interface Food {
   called: boolean;
 }
 
+/** How much of a stroke a fish's tail lags the lanes', from -π to π. */
+const behind = (one: Fish, beat: number) => {
+  const strokes = (beat - one.beat) / (2 * Math.PI);
+  return (strokes - Math.round(strokes)) * 2 * Math.PI;
+};
+
 export function createFeeding(limits: { fish: number; drops: number }) {
   const fish: Fish[] = [];
   const drops: Food[] = [];
@@ -111,6 +117,7 @@ export function createFeeding(limits: { fish: number; drops: number }) {
         food.called = true;
         for (const { fish: one, far } of around(tile, food.at, swum)) {
           if (fish.length === limits.fish || far > SIGHT) break;
+          if (Math.hypot(...one.now.a) > FAR) continue;
           const place = apply(inverse(one.now), [0, 0]);
           if (fish.some((other) => apart(apply(inverse(home(other)), [0, 0]), place) < 0.05)) {
             continue;
@@ -135,12 +142,12 @@ export function createFeeding(limits: { fish: number; drops: number }) {
       for (let i = drops.length - 1; i >= 0; i--) {
         const drop = drops[i]!;
         drop.at = apply(move, drop.at);
-        if (Math.hypot(...drop.at) > 0.995) drops.splice(i, 1)[0]!.size = 0;
+        if (Math.hypot(...drop.at) > 0.97) drops.splice(i, 1)[0]!.size = 0;
       }
     },
 
     /** Swims on, and tells whether the last of a pellet went. */
-    update(dt: number, swimming: number) {
+    update(dt: number, swimming: number, beat: number, stroke: number) {
       let finished = false;
       for (const drop of drops) {
         drop.age += dt;
@@ -176,7 +183,8 @@ export function createFeeding(limits: { fish: number; drops: number }) {
                     STILL,
                   ),
                 );
-          one.beat += dt * 9;
+          // Its tail falls in with the lane's
+          one.beat += stroke + behind(one, beat) * (1 - keep);
           continue;
         }
         const angle = Math.atan2(seen[1], seen[0]);
@@ -204,7 +212,8 @@ export function createFeeding(limits: { fish: number; drops: number }) {
       for (let i = fish.length - 1; i >= 0; i--) {
         const one = fish[i]!;
         const off = chain(inverse(home(one)), one.now);
-        if (!one.food && Math.hypot(...off.b) + Math.abs(off.a[1]) < 0.005) fish.splice(i, 1);
+        const settled = Math.hypot(...off.b) + Math.abs(off.a[1]) < 0.005;
+        if (!one.food && settled && Math.abs(behind(one, beat)) < 0.1) fish.splice(i, 1);
       }
       while (drops[0] && drops[0].size === 0 && drops[0].age > 3) drops.shift();
       return finished;
