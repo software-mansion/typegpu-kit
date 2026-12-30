@@ -114,17 +114,29 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let time = 0;
   let idling = true;
 
+  const atEnd = () => ledger.balance === 0 || ledger.balance === MOST;
+  /** Brings the stamp down, with a verdict of its own at either end of the dial. */
+  const judge = (pleased: boolean, delay: number) => {
+    const { balance } = ledger;
+    const verdict =
+      balance === 0
+        ? 'OVERDRAWN'
+        : balance === MOST
+          ? 'POND IS FULL'
+          : pleased
+            ? 'MOST PLEASED'
+            : 'DISAPPROVED';
+    stamp.strike(verdict, delay);
+    stage.strike(delay);
+  };
   const enter = (entry: Entry) => {
     lettering.enter(entry.item, signed(entry.amount));
-    if (entry.amount === 0) return;
-    sitter.notice(entry.amount);
-    const hat = entry.item === HAT_BOUGHT;
-    if (hat) sitter.wear(true);
+    const pleased = entry.amount > 0 || ledger.balance === MOST;
+    sitter.notice(pleased ? 1 : -1);
+    if (entry.item === HAT_BOUGHT) sitter.wear(true);
     if (entry.item === HAT_RETURNED) sitter.wear(false);
     // The hat lands first
-    const delay = hat ? VERDICT.hat : VERDICT.money;
-    stamp.strike(entry.amount < 0 ? 'DISAPPROVED' : 'MOST PLEASED', delay);
-    stage.strike(delay);
+    judge(pleased, entry.item === HAT_BOUGHT ? VERDICT.hat : VERDICT.money);
   };
   const rest = () => lettering.enter('SOLVENT, FOR NOW', '');
   rest();
@@ -190,7 +202,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       touch(x, y);
       const { what, angle, far } = under(x, y);
       if (start) {
-        winding = what === 'dial' ? { from: ledger.balance } : undefined;
+        winding = what === 'dial' ? { from: ledger.balance, ended: atEnd() } : undefined;
         if (winding && far > HUB) winding.angle = angle;
         return;
       }
@@ -206,10 +218,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const { balance } = ledger;
       const amount = balance - winding.from;
       lettering.enter(amount < 0 ? 'UNWOUND' : 'WOUND UP', signed(amount));
-      const end = balance === 0 || balance === MOST;
+      const end = atEnd();
       if (end && !winding.ended) {
-        stamp.strike(balance === 0 ? 'OVERDRAWN' : 'POND IS FULL', VERDICT.money);
-        stage.strike(VERDICT.money);
+        judge(balance > 0, VERDICT.money);
         sitter.notice(balance === 0 ? -1 : 1);
         if (balance === 0) audio.spend();
         else audio.deposit();
@@ -243,7 +254,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       Object.assign(goal, { x: 0, y: 0, zoom: 1, tiltX: 0, tiltY: 0 });
       sitter.wear(false);
       const short = ledger.balance < ledger.opening;
-      const entry = ledger.returnHat();
+      const entry = ledger.settle();
       if (short) enter(entry);
       else rest();
     }

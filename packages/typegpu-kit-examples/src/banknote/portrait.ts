@@ -202,12 +202,14 @@ export function createPortrait(options: {
     const tone = std.max(1 - std.smoothstep(-0.12, 0.88, light), floors.$[part]) * cut.$.weight;
     const spacing = cut.$.spacing;
     const first = std.smoothstep(0.02, 0.1, tone) * std.mix(0.12, 0.7, tone);
-    const second = std.smoothstep(0.5, 0.9, tone) * 0.5;
-    const third = std.smoothstep(0.76, 1, tone) * 0.45;
+    // On the thin strip of a lid they would be a row of ticks
+    const crossed = std.select(d.f32(1), d.f32(0), part === PART.lid);
+    const second = std.smoothstep(0.5, 0.9, tone) * 0.5 * crossed;
+    const third = std.smoothstep(0.76, 1, tone) * 0.45 * crossed;
     // A line can be cut only so fine. Lighter than that, it breaks into dashes, then dots
     const dashed = std.saturate(first / FINEST);
     let ink = hatch(at.x, slope.x, spacing, std.max(first, FINEST));
-    ink *= hatch(at.y, slope.y, spacing * 1.6, dashed);
+    ink *= std.max(hatch(at.y, slope.y, spacing * 1.6, dashed), std.step(1, dashed));
     ink = over(ink, hatch(at.y, slope.y, spacing, second));
     ink = over(ink, hatch(at.z, slope.z, spacing, third));
     // A stroke where one part meets another

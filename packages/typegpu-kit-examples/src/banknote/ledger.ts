@@ -15,6 +15,8 @@ const SETTLE = 0.42;
 export const HAT_BOUGHT = 'ONE VERY SMALL HAT';
 export const HAT_RETURNED = 'HAT RETURNED';
 
+/** The least a purchase costs, so that a few of them empty the account. */
+const CHEAPEST = 6_500;
 /** Things a toad buys, and the most each costs as a share of the balance. */
 const WANTS: readonly (readonly [string, number])[] = [
   [HAT_BOUGHT, 0.45],
@@ -82,11 +84,13 @@ export function createLedger() {
     /** The idle loop's two entries. */
     buyHat: () => book(HAT_BOUGHT, OPENING - HAT - balance),
     returnHat: () => book(HAT_RETURNED, OPENING - balance),
+    /** Sets the balance back to what the idle loop starts from. */
+    settle: () => book('DEBTS FORGIVEN', OPENING - balance),
 
     spend(): Entry {
       if (balance === 0) return { item: 'INSUFFICIENT FLIES', amount: 0 };
       const [item, most] = WANTS[bought++ % WANTS.length]!;
-      const price = Math.max(Math.round(balance * most * (0.75 + 0.25 * Math.random())), 900);
+      const price = Math.max(Math.round(balance * most * (0.75 + 0.25 * Math.random())), CHEAPEST);
       return book(item, -price);
     },
 

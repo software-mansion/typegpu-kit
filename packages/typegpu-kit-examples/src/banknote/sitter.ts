@@ -84,7 +84,8 @@ export function createSitter(start: Wish) {
     notice(amount: number) {
       temper = amount > 0 ? 1 : -1;
       noticed = 0;
-      blinked = -0.5;
+      // Pleased, it shuts its eyes a moment. Cross, it does not so much as blink
+      blinked = amount > 0 ? -0.5 : 9;
       nextBlink = 3.3;
     },
 
@@ -134,7 +135,7 @@ export function createSitter(start: Wish) {
       const lift = pitch.step(wish.pitch + proud * 0.16 - cross * 0.1, dt);
       const lean = -0.05 * turn + fallen * 0.04;
       const half = lid.step(noticed < 0.45 ? -0.5 : 0.16 + cross * 0.32 + proud * 0.2, dt);
-      const shut = Math.max(half, blinkAt(blinked), blinkAt(blinked - 0.3) * cross);
+      const shut = Math.max(half, blinkAt(blinked));
       const thin = clamp(w, 0, 1.15);
       const [lookRight, lookUp] = [lookX.step(wish.lookX, dt), lookY.step(wish.lookY, dt)];
 

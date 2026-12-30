@@ -163,6 +163,12 @@ export function createToad(root: TgpuRoot) {
     return std.min(-opSmoothUnion(-hair(w), -clear, 0.1), tail(w));
   };
 
+  /** The bow, out of sight while the wig is askew, when it would swing out by the jaw. */
+  const ribbon = (w: d.v3f) => {
+    'use gpu';
+    return bow(w) + pose.$.bared * 0.4;
+  };
+
   const coat = (p: d.v3f) => {
     'use gpu';
     const g = pose.$.girth;
@@ -200,7 +206,7 @@ export function createToad(root: TgpuRoot) {
     let near = std.length(p - d.vec3f(0, 0.1, -0.1)) - 1.65;
     if (near < 0.3) {
       const h = toHead(p);
-      near = std.min(skin(h), ball(h), lids(h), wig(h, w), rolls(w), bow(w));
+      near = std.min(skin(h), ball(h), lids(h), wig(h, w), rolls(w), ribbon(w));
     }
     if (pose.$.hat < HATLESS) {
       near = std.min(near, hat(w, pose.$.hat));
@@ -228,7 +234,7 @@ export function createToad(root: TgpuRoot) {
       rolls(w),
       coat(p),
       lace(p),
-      std.min(sash(p), bow(w), hat(w, pose.$.hat)),
+      std.min(sash(p), ribbon(w), hat(w, pose.$.hat)),
     ]);
     let part = d.f32(0);
     let near = d.f32(1e3);
@@ -273,7 +279,7 @@ export function createToad(root: TgpuRoot) {
     if (part === PART.sash && p.y > -0.95) {
       const w = toWig(p);
       const lifted = pose.$.hat;
-      if (hat(w, lifted) < bow(w)) {
+      if (hat(w, lifted) < ribbon(w)) {
         const q = onHat(w, lifted);
         return d.vec3f(q.x - q.y, w.x, w.z);
       }
