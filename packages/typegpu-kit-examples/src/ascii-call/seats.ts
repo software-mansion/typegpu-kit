@@ -18,10 +18,10 @@ export const SCREEN_PAPER: Rgb = [0.03, 0.028, 0.05];
 /** A cell's height against the tile's mean side when the tile is as large as `LARGE` of the page. */
 const FINENESS = 0.0275;
 const LARGE = 0.72;
+/** How far a tile that is pointed at stands out, in points. */
+const LIFT = 26;
 /** Seconds a wipe takes to go over a tile and back. */
 const WIPE = 1.7;
-
-type Poses = d.InferInput<typeof Pose>;
 
 /** The page as the seats see it. */
 export interface Room {
@@ -63,7 +63,7 @@ const mouthOf = (who: number, aspect: number, call: Call) => {
   return [aspect / 2 + (x - cx) * near, 0.5 - (y - cy) * near] as const;
 };
 
-const posed = (call: Call, who: number, stage: d.v4f, aspect: number): Poses => {
+const posed = (call: Call, who: number, stage: d.v4f, aspect: number) => {
   const person = call.people[who]!;
   const { yaw, pitch, roll } = person;
   const [cy, sy, cp, sp] = [Math.cos(yaw), Math.sin(yaw), Math.cos(pitch), Math.sin(pitch)];
@@ -97,13 +97,15 @@ export function createSeats(
 ) {
   /** How far each member's tile is lifted. */
   const lifts = CAST.map(() => 0);
+  /** How much of each member's tile is wiped clear. */
+  const bares = CAST.map(() => 0);
   let instances = 0;
 
   /** Lays every tile out with cells `scale` as large as they should be, or not if they don't fit. */
   const pack = (call: Call, room: Room, size: number, scale: number) => {
     const { rects, screen, width, height } = room;
     const page = Math.sqrt(width * height);
-    const shown = call.sharing > 0.01;
+    const shown = call.sharable;
     const all = [...rects, screen];
     const order = all.map((_, i) => i).filter((i) => i !== SCREEN || shown);
     order.sort((a, b) => all[a]!.w * all[a]!.h - all[b]!.w * all[b]!.h || a - b);
@@ -174,7 +176,7 @@ export function createSeats(
         written.push({
           ...tile,
           slide: person.slide,
-          lift: lifts[who]! * 26 * room.unit,
+          lift: lifts[who]! * room.unit,
           muted: (person.muted ? 1 : 0) + (person.wasMuted ? 2 : 0),
           mouth: d.vec2f(mouth[0] * rect.h, mouth[1] * rect.h),
           line: d.vec2u(line.start, line.length),
@@ -186,7 +188,7 @@ export function createSeats(
           formed: person.formed,
           blown: person.blown,
           loud: person.loud,
-          bare: Math.max(room.bare, uncovered(call, who)),
+          bare: bares[who]!,
           blocks: person.lag > 0.125 ? person.lag : 0,
           slope: d.vec2f(),
           paper: d.vec4f(...(room.live && who === YOU ? SCREEN_PAPER : CAST[who]!.paper), 1),
@@ -207,6 +209,8 @@ export function createSeats(
     get instances() {
       return instances;
     },
+    /** How much of a member's tile is wiped clear of glyphs, 0 to 1. */
+    bareness: (who: number) => bares[who]!,
     /** Where words leave a member whose tile is `rect`, on the page in pixels. */
     mouth(call: Call, who: number, rect: Rect): [number, number] {
       const [x, y] = mouthOf(who, rect.w / rect.h, call);
@@ -216,9 +220,10 @@ export function createSeats(
     /** Writes everyone's tile and pose, with cells `size` as large as usual. */
     write(call: Call, room: Room, size: number, dt: number) {
       lifts.forEach((lift, who) => {
-        const to = who === room.hovered ? 1 : 0;
+        const to = who === room.hovered ? LIFT : 0;
         lifts[who] = lift + (to - lift) * (1 - Math.exp(-12 * dt));
       });
+      bares.forEach((_, who) => (bares[who] = Math.max(room.bare, uncovered(call, who))));
       let scale = 1;
       let packed = pack(call, room, size, scale);
       while (!packed) packed = pack(call, room, size, (scale *= 1.12));
@@ -227,7 +232,12 @@ export function createSeats(
       const { stages } = packed;
       const people = CAST.map((_, who) => {
         const rect = room.rects[who]!;
-        return posed(call, who, stages[who]!, rect.w / rect.h);
+        return {
+          ...posed(call, who, stages[who]!, rect.w / rect.h),
+          tile: d.vec4f(rect.x, rect.y, rect.w, rect.h),
+          lift: lifts[who]! * room.unit,
+          bare: bares[who]!,
+        };
       });
       poses.write([...people, { ...people[0]!, stage: stages[SCREEN]! }]);
     },

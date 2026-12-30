@@ -31,6 +31,7 @@ const CUES: readonly Cue[] = [
     run(call, loud) {
       call.shared = false;
       call.connect(OLIVE, 0);
+      call.people[OLIVE]!.raised = true;
       // Whatever the viewer did to the mics, only one is off
       CAST.forEach((_, who) => {
         if (call.people[who]!.muted !== (who === loud)) call.mute(who, who === loud);

@@ -48,7 +48,7 @@ export function createSigns(root: Scope, font: Font, page: TgpuUniform<typeof Pa
   const clip = onPage(page);
   const tags = labels(
     text.create(root, font, {
-      capacity: CAST.length + 1,
+      capacity: CAST.length,
       length: 28,
       place: (position, offset) => {
         'use gpu';
@@ -59,7 +59,7 @@ export function createSigns(root: Scope, font: Font, page: TgpuUniform<typeof Pa
   );
   const over = labels(
     text.create(root, font, {
-      capacity: 4,
+      capacity: 3,
       length: LENGTH,
       place: (position, offset) => {
         'use gpu';

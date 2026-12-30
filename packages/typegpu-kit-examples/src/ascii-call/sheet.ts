@@ -8,7 +8,7 @@ import { d, std, type TgpuMutable, type TgpuReadonly, type TgpuUniform } from 't
 import { ACROSS, DOWN, Glyph } from './alphabet.ts';
 import { onPage, onTile, type Page } from './page.ts';
 import { FINE, STAGE, type createStage, type Sampler } from './stage.ts';
-import { spotOf, tileOf, type Cell, type Tiles } from './tiles.ts';
+import { RADIUS, spotOf, tileOf, type Cell, type Tiles } from './tiles.ts';
 
 /** How long a letter takes to fly from the mouth to its place, in tile heights of reach. */
 const FLIGHT = 0.42;
@@ -16,8 +16,7 @@ const FLIGHT = 0.42;
 const SHOUT = 2.2;
 /** The weight of the darkest and the brightest glyph, as an offset of its edge in em / 40. */
 const WEIGHTS = d.vec2f(-0.055, 0.1);
-/** A tile's corner radius and the highlight's width, in points. */
-const RADIUS = 14;
+/** The highlight's width, in points. */
 const RING = 4;
 const SIZE = d.vec2f(...STAGE);
 
@@ -179,18 +178,14 @@ export function createSheet(options: {
         // Where glyphs give way, the picture itself; on a bad connection, blocks of it under them
         const cell = std.select(std.floor(at / its.cell) + 0.5, at / its.cell, its.blocks <= 0);
         const spot = (its.stage + cell * d.vec2f(ACROSS, DOWN) * FINE) / SIZE;
-        // The picture is as coarse as its cells, so its steps are softened
-        let tone = d.f32(0);
-        let ink = d.vec3f();
-        for (let i = d.u32(0); i < 4; i++) {
-          const beside = spot + (d.vec2f(d.f32(i & 1), d.f32(i >>> 1)) - 0.5) / SIZE;
-          tone += std.textureSampleLevel(stage.form.$, sampler.$, beside, 0).x / 4;
-          ink += std.textureSampleLevel(stage.ink.$, sampler.$, beside, 0).rgb / 4;
-        }
+        const tone = std.textureSampleLevel(stage.form.$, sampler.$, spot, 0).x;
+        const ink = std.textureSampleLevel(stage.ink.$, sampler.$, spot, 0).rgb;
         const edgeAt = its.bare * its.rect.z;
         const bare = std.select(its.blocks * 0.5, d.f32(1), at.x < edgeAt);
         const wipe =
-          std.step(std.abs(at.x - edgeAt), 1.5 * page.$.scale) * std.step(0.001, its.bare);
+          std.step(std.abs(at.x - edgeAt), 1.5 * page.$.scale) *
+          std.step(0.001, its.bare) *
+          std.step(its.bare, 0.999);
         const ground = std.mix(std.mix(color.rgb, ink, tone * bare), d.vec3f(1), wipe);
         return d.vec4f(ground, 1) * inside + d.vec4f(its.ring.rgb, 1) * lit * (1 - inside);
       }

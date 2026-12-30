@@ -4,7 +4,7 @@ exports[`afterimage > compiles while loading, creates nothing and submits once i
 
 exports[`area-lights > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `19`;
 
-exports[`ascii-call > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `16`;
+exports[`ascii-call > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `22`;
 
 exports[`benthos > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `12`;
 

@@ -118,6 +118,10 @@ export function createCall(events: Events, random: () => number) {
     /** How far the page has leaned aside for a shared screen, and where that is headed. */
     sharing: 0,
     shared: false,
+    /** Whether any of a shared screen shows. */
+    get sharable() {
+      return state.sharing > 0.01;
+    },
     /** Where a roar came from on the page, in pixels. */
     blast: [0, 0] as [number, number],
     /** Whose mic to show large, for how long already, and whether it is stuck. */
@@ -216,11 +220,9 @@ export function createCall(events: Events, random: () => number) {
     /** Comes back after leaving, to a call that has to form again. */
     rejoin() {
       state.left = -1;
-      for (const person of people) {
-        person.blown = -1;
-        person.formed = 0;
-        person.forming = 1.05;
-      }
+      people.forEach((person, who) => {
+        if (who !== FERN) Object.assign(person, { blown: -1, formed: 0, forming: 1.05 });
+      });
       say(GERDA, BACK);
     },
 

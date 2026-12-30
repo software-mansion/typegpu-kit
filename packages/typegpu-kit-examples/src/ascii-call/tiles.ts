@@ -2,6 +2,8 @@
 
 import { d, std, type TgpuUniform } from 'typegpu';
 
+/** A tile's corner radius, in points. */
+export const RADIUS = 14;
 /** Tiles there can be: six people and a shared screen. */
 export const TILES = 7;
 /** Cells in all tiles together. */

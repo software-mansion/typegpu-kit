@@ -44,7 +44,7 @@ const Word = d.struct({
 const Letter = d.struct({
   position: d.vec4f,
   uv: d.vec2f,
-  color: d.vec4f,
+  color: d.vec3f,
   /** The colour of the line round it, and 1 in w on the front of a letter. */
   rim: d.vec4f,
 });
@@ -90,7 +90,7 @@ export function createWords(
     return Letter({
       position: d.vec4f(2, 2, 0, 1),
       uv: d.vec2f(),
-      color: d.vec4f(),
+      color: d.vec3f(),
       rim: d.vec4f(),
     });
   };
@@ -115,7 +115,9 @@ export function createWords(
       const s = std.mix(std.smoothstep(0, 1, t), rush, word.loud);
       const path = std.mix(std.mix(word.start, word.by, s), std.mix(word.by, word.goal, s), s);
       const swell = std.smoothstep(0, 0.3, t) * std.mix(1, 0.14, std.smoothstep(0.55, 1, t));
-      const grown = word.size * std.mix(swell, 0.12 + 0.88 * rush, word.loud);
+      // It leaves by shrinking, since a letter that fades shows its sides through its front
+      const leaving = std.smoothstep(1, 0.88, word.flown);
+      const grown = word.size * std.mix(swell, 0.12 + 0.88 * rush, word.loud) * leaving;
       const spread = word.places[which >>> 2][which & 3];
       const wave = std.sin(d.f32(which) * 1.7 + word.age * 26) * 0.05 * (1 - t);
       const corner = d.vec2f(d.f32(vertexIndex & 1), d.f32(vertexIndex >>> 1));
@@ -123,11 +125,10 @@ export function createWords(
       const at = path + (local + d.vec2f(spread, wave) + d.vec2f(0.007, 0.013) * echo) * grown;
       const out = std.mix(0.4, rush * 0.35 + t * t * 0.3, word.loud) * word.size;
       const front = std.step(echo, 0.5);
-      const alpha = std.saturate((1 - word.flown) * 14);
       return Letter({
         position: clip(d.vec3f(at, out - echo * 0.022 * grown)),
         uv: std.mix(glyph.uv.xy, glyph.uv.zw, corner),
-        color: d.vec4f(std.mix(word.side.rgb, word.color.rgb, front), alpha),
+        color: std.mix(word.side.rgb, word.color.rgb, front),
         rim: d.vec4f(word.rim.rgb, front),
       });
     },
@@ -139,8 +140,8 @@ export function createWords(
       const sharpness = range / std.max((step.x + step.y) / 2, 0.0001);
       const inside = std.saturate((sharp - 0.42) * sharpness + 0.5);
       const around = std.saturate((texel.w - 0.17) * sharpness + 0.5) * rim.w;
-      const cover = std.max(inside, around) * color.w;
-      return d.vec4f(std.mix(rim.rgb, color.rgb, inside), 1) * cover;
+      const cover = std.max(inside, around);
+      return d.vec4f(std.mix(rim.rgb, color, inside), 1) * cover;
     },
     interpolate: { color: 'flat', rim: 'flat' },
     primitive: { topology: 'triangle-strip' },

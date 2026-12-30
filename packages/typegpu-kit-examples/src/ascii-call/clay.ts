@@ -19,6 +19,11 @@ export const Pose = d.struct({
   frame: d.vec4f,
   /** Where it is drawn in the stage: left, top, width and height in texels. */
   stage: d.vec4f,
+  /** Its tile on the page: left, top, width and height in pixels, and how far it is lifted. */
+  tile: d.vec4f,
+  lift: d.f32,
+  /** How much of the tile's width shows the figure itself. */
+  bare: d.f32,
 });
 
 /** The pose of whoever is being drawn. */
