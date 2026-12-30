@@ -96,7 +96,7 @@ export async function createScene(root: Scope, surface: Surface) {
     const { width, height, pixelRatio } = surface;
     const point = Math.max(pixelRatio, Math.min(width, height) / 800);
     const margin = Math.min(width, height) * 0.05;
-    const bar = Math.max(30 * point, height * 0.046);
+    const bar = Math.max(Math.min(30 * point, height * 0.08), height * 0.046);
     const half = d.vec2f(width / 2 - margin, height / 2 - margin);
     const unit = half.y - bar / 2;
     layout.unit = unit;
