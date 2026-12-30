@@ -197,7 +197,7 @@ export function createTable(options: {
         // Fades out before the simulated square ends
         const far =
           std.smoothstep(1.34, 1.2, std.abs(p.x)) *
-          std.smoothstep(1.61, 1.45, p.y) *
+          std.smoothstep(1.46, 1.3, p.y) *
           std.smoothstep(0.02, 0, own.lift);
         const deep = there.y * far * std.step(1.0, std.length(p));
         if (deep > depth) {
@@ -232,7 +232,7 @@ export function createTable(options: {
       // Waves leave no holes in a puddle
       const film = std.max(
         std.smoothstep(0.003 - soft, 0.003 + soft, depth),
-        std.smoothstep(0.86, 0.97, wet),
+        std.smoothstep(0.86, 0.97, wet) * std.smoothstep(0.0012, 0.0026, depth),
       );
       const cover = film * std.smoothstep(0.02, 0.09, rim);
       const ripple = surface.ripplesAt(world.xz, flow, depth);
