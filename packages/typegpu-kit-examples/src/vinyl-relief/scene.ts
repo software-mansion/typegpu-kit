@@ -1,0 +1,170 @@
+import { cameras, passes, targets, text, type Frame, type Scope, type Surface } from '@typegpu/kit';
+import { d } from 'typegpu';
+import type { Pointing } from '../contract.ts';
+import type { Settings } from '../settings.ts';
+import { createNeedle } from './audio.ts';
+import { createDeck } from './deck.ts';
+import { createLand } from './land.ts';
+import { createRig } from './rig.ts';
+import { createSheet } from './sheet.ts';
+import { createShots, layout, type Shot } from './shots.ts';
+import { createStage, LABEL, OUTER } from './stage.ts';
+import { createSun } from './sun.ts';
+import { createTown } from './town.ts';
+
+const SAMPLES = 4;
+/** Share of the relief that shows from above, where the record should look like one. */
+const PRESSED = 0.45;
+/** Radius a hand can still hold the record at, and the most it turns it in one move, in turns. */
+const HOLD = { reach: 1.25, most: 0.12 };
+/** Turns a stroke across the whole picture gives where the pointer misses the record. */
+const SWIPE = 0.35;
+/** Pixels a side the dots are sized for, and the least of it, in points. */
+const PICTURE = { side: 800, least: 500 };
+
+export interface SceneOptions {
+  readonly font: text.Baked;
+}
+
+/** A 1-bit record whose grooves are the mountains of its tune, and a needle that walks them. */
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
+  const screen = targets.create(root, surface, {
+    color: { format: surface.format, samples: SAMPLES },
+    depth: { format: 'depth24plus', samples: SAMPLES },
+  });
+  const stage = createStage(root);
+  const font = text.font(root, options.font);
+  const shots = createShots(root, surface);
+  const land = createLand(root, stage);
+  const town = createTown(root, stage, land);
+  const rig = createRig(root, stage);
+  const sun = createSun(root, stage, font);
+  const sheet = createSheet(root, stage, font);
+
+  const scene = passes.create(root, {
+    color: screen.color,
+    resolve: surface,
+    depth: screen.depth,
+    camera: shots.view,
+  });
+  scene.add(
+    land.relief,
+    ...town,
+    sun.dome,
+    land.edge,
+    ...rig.drawings,
+    ...sheet.drawings,
+    sun.print,
+  );
+  await root.compile();
+
+  const deck = createDeck();
+  const needle = createNeedle();
+  const values = { speed: 1, relief: 1, dots: 6.5, view: 'auto' as Shot, sound: true };
+  const settings: Settings<typeof values> = {
+    values,
+    knobs: {
+      speed: { min: 0, max: 4, step: 0.05 },
+      relief: { min: 0.2, max: 2, step: 0.05 },
+      dots: { label: 'dot spacing', min: 3, max: 20, step: 0.5 },
+      view: { options: ['auto', 'record', 'country'] },
+      sound: {},
+    },
+  };
+
+  const ray = { origin: [0, 0, 0], direction: [0, 0, 0] };
+  const hit = [0, 0, 0];
+  /** The point of the record under the pointer, seen from above, or none above the horizon. */
+  const under = (x: number, y: number) => {
+    shots.view.rayAt(x, y, ray);
+    if (cameras.hitHeight(ray, 0.02, hit, { grazing: 0.02 }) === undefined) return undefined;
+    const r = Math.hypot(hit[0]!, hit[2]!);
+    return { r, angle: Math.atan2(hit[2]!, hit[0]!) };
+  };
+  let last: { x: number; angle: number | undefined } | undefined;
+
+  const pointing: Pointing = {
+    press(x, y) {
+      needle.start();
+      shots.touch();
+      const at = under(x, y);
+      if (shots.country < 0.3 && at && at.r > LABEL + 0.05 && at.r < OUTER) deck.seek(at.r);
+      else {
+        values.view = 'auto';
+        shots.flip();
+      }
+    },
+    drag(x, y, start) {
+      shots.touch();
+      const at = under(x, y);
+      const angle = at && at.r < HOLD.reach && at.r > 0.05 ? at.angle : undefined;
+      if (start) {
+        needle.start();
+        deck.grab();
+      } else if (last) {
+        let turns = (x - last.x) * -SWIPE;
+        if (angle !== undefined && last.angle !== undefined) {
+          turns = (angle - last.angle) / (Math.PI * 2);
+          turns -= Math.round(turns);
+        }
+        deck.move(Math.max(-HOLD.most, Math.min(HOLD.most, turns)));
+      }
+      last = { x, angle };
+    },
+    end() {
+      shots.touch();
+      deck.release();
+      last = undefined;
+    },
+    zoom(by) {
+      shots.touch();
+      values.view = 'auto';
+      shots.fly(by);
+    },
+  };
+
+  let time = 0;
+  let shape = 0;
+  let baked = false;
+
+  return {
+    settings,
+    pointing,
+
+    frame(frame: Frame) {
+      time += frame.dt;
+      const { width, height, pixelRatio } = surface;
+      if (width / height !== shape) {
+        shape = width / height;
+        const { left, top, em } = layout(shape);
+        sheet.set(left, top, em);
+      }
+      deck.update(frame.dt, values.speed);
+      const { country } = shots;
+      const relief = land.height * values.relief * (PRESSED + (1 - PRESSED) * country);
+      const tip = deck.needle(relief);
+      if (shots.update(frame.dt, values.view, tip) && !needle.started) deck.scratch();
+      needle.follow(deck.played, deck.pace, values.sound);
+
+      stage.write({
+        spun: deck.played % 1,
+        relief,
+        country: shots.country,
+        spacing:
+          values.dots * (Math.max(Math.min(width, height), PICTURE.least * pixelRatio) / PICTURE.side),
+        time: time % 600,
+        played: deck.played,
+        needle: d.vec3f(...tip),
+        pace: deck.pace,
+        kick: deck.kick,
+      });
+      rig.write(tip, deck.pose);
+
+      if (!baked) land.baking.record(frame.encoder);
+      baked = true;
+      scene.record(frame);
+    },
+
+    destroy: needle.destroy,
+  };
+}
