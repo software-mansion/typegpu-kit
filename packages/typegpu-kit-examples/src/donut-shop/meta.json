@@ -2,7 +2,7 @@
   "title": "Donut shop",
   "category": "techniques",
   "rarity": "epic",
-  "description": "The spinning text donut finally gets ordered: iced, sprinkled, bitten, boxed and driven round a donut-shaped planet, all as characters. A compute pass reads 32 samples behind every cell and picks the glyph shaped like them, with its own ink and paper, from a typeface the scene draws itself. The icing is a thin film that runs with gravity.",
+  "description": "The spinning text donut finally gets ordered: iced, sprinkled, bitten, boxed and driven round a donut-shaped planet, all as characters. A compute pass reads 32 samples behind every cell and picks the glyph shaped like them, with its own ink and paper, from a typeface the scene draws itself. The icing is a thin film that runs with gravity. Method: after Alex Harri's article ASCII characters are not pixels (https://alexharri.com/blog/ascii-rendering). Idea sparked by Andy Sloane's donut.c (https://www.a1k0n.net/2011/07/20/donut-math.html).",
   "line": "The spinning text donut finally gets ordered. The driver is eating it.",
   "order": 117,
   "hint": "drag the donut to pour icing · drag beside it to spin · tap to bite or drop sprinkles",
