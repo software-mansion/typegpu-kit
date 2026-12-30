@@ -388,17 +388,17 @@ export function createProps(
       const line = std.normalize(d.vec3f(along.x, -0.34, along.y));
       // Turned about its own line to face the eye
       const broad = std.normalize(std.cross(line, cameras.current.$.position - lantern));
-      const world = lantern + line * far + broad * (uv.x * (0.03 + far * 0.2));
+      const world = lantern + line * far + broad * uv.x;
       return Card({ position: cameras.toClip(world), uv, light: day.uniform.$.beam });
     },
     pixelOf: ({ uv, light }) => {
       'use gpu';
       const far = uv.y * 0.5 + 0.5;
-      const across = std.exp(-uv.x * uv.x * 5) - 0.0067;
+      // The card is as wide as the beam's far end, and the beam narrows to the lantern in it
+      const across = std.exp(-((uv.x / (0.012 + far * 0.36)) ** 2));
       const fade = (1 - far) ** 1.5 * across * (0.1 / (0.06 + far));
       return d.vec4f(d.vec3f(1, 0.66, 0.3) * (fade * light * 0.36), 0);
     },
-    interpolate: { uv: 'linear' },
     blend: {
       color: { srcFactor: 'one', dstFactor: 'one' },
       alpha: { srcFactor: 'zero', dstFactor: 'one' },
