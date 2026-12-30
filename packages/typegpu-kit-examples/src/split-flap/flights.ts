@@ -96,7 +96,7 @@ const DEPARTURES: readonly Flight[] = [
 ];
 
 /** Columns of the wide board: where each field starts. */
-const WIDE = { time: 6, number: 16, to: 28, gate: 56, status: 65 };
+const COLUMNS = { time: 6, number: 16, to: 28, gate: 56, status: 65 };
 /** The narrow board gives a flight two lines, with the status under its destination. */
 const NARROW = { time: 2, to: 9, gate: 34 };
 /** Columns the wide layout needs. */
@@ -117,8 +117,14 @@ export interface Place {
   readonly row: number;
 }
 
-/** Sets the flights on a board: the flap each module should show, and where every flight is. */
-export function typeset({ columns, rows }: Grid): {
+/**
+ * Sets the flights on a board: the flap each module should show, and where every flight is. The
+ * flight that shows `departed` has left.
+ */
+export function typeset(
+  { columns, rows }: Grid,
+  departed: number,
+): {
   readonly flaps: Uint32Array;
   readonly places: readonly Place[];
 } {
@@ -135,24 +141,26 @@ export function typeset({ columns, rows }: Grid): {
   const each = wide ? 2 : 3;
   const last = rows - 2;
   if (wide) {
-    print(NAMES, WIDE.time, 'TIME', AMBER);
-    print(NAMES, WIDE.number, 'NO.', AMBER);
-    print(NAMES, WIDE.to, 'DESTINATION', AMBER);
-    print(NAMES, WIDE.gate, 'GATE', AMBER);
-    print(NAMES, WIDE.status, 'STATE', AMBER);
+    print(NAMES, COLUMNS.time, 'TIME', AMBER);
+    print(NAMES, COLUMNS.number, 'NO.', AMBER);
+    print(NAMES, COLUMNS.to, 'DESTINATION', AMBER);
+    print(NAMES, COLUMNS.gate, 'GATE', AMBER);
+    print(NAMES, COLUMNS.status, 'STATE', AMBER);
   }
   for (const [i, flight] of DEPARTURES.entries()) {
     const row = (wide ? FIRST : 2) + i * each;
     if (row + each - 2 > last) break;
-    const ink = flight.called ? AMBER : CREAM;
-    const at = wide ? WIDE : NARROW;
+    const gone = flight.show !== undefined && flight.show === departed;
+    const status = gone ? 'DEPARTED' : flight.status;
+    const ink = flight.called && !gone ? AMBER : CREAM;
+    const at = wide ? COLUMNS : NARROW;
     print(row, at.time, flight.time);
     print(row, at.to, flight.to);
     print(row, at.gate, flight.gate);
     if (wide) {
-      print(row, WIDE.number, flight.number);
-      print(row, WIDE.status, flight.status, ink);
-    } else print(row + 1, NARROW.to, flight.status, ink);
+      print(row, COLUMNS.number, flight.number);
+      print(row, COLUMNS.status, status, ink);
+    } else print(row + 1, NARROW.to, status, ink);
     places.push({ flight, column: at.to, row });
   }
   return { flaps, places };

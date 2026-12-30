@@ -45,7 +45,9 @@ function interleaved(): readonly Print[] {
 /** The flaps of a reel in the order they fall. Every module has the same reel. */
 export const PRINTS = interleaved();
 export const FLAPS = PRINTS.length;
-const BLANK = PRINTS.findIndex(({ character }) => character === ' ');
+/** Its flaps with nothing printed on them. */
+export const BLANKS = PRINTS.flatMap(({ character }, i) => (character === ' ' ? [i] : []));
+const BLANK = BLANKS[0]!;
 
 const places = new Map(PRINTS.map(({ character, ink }, i) => [`${ink}${character}`, i]));
 

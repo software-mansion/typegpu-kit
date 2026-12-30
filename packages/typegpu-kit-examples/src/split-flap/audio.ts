@@ -1,10 +1,10 @@
-/** Most single clacks started per frame. Denser clatter comes from the bed. */
-const SINGLES = 9;
+/** Most single clacks started a second. Denser clatter comes from the bed. */
+const SINGLES = 540;
 /** Seconds of the bed's loop, and the clacks a second mixed into it. */
 const BED = 2.6;
 const DENSITY = 1400;
-/** Falls a frame at which the bed is at full level. */
-const ROAR = 700;
+/** Falls a second at which the bed is at full level. */
+const ROAR = 42_000;
 const VARIANTS = 12;
 
 export type Sound = ReturnType<typeof createSound>;
@@ -104,24 +104,25 @@ export function createSound() {
       if (on.context.state === 'suspended') void on.context.resume();
     },
 
-    /** Plays this frame's falls, `pan` from the left, -1, to the right, 1. */
-    hear(falls: number, pan: number) {
+    /** Plays the falls of the last `seconds`, `pan` from the left, -1, to the right, 1. */
+    hear(falls: number, seconds: number, pan: number) {
       if (!on || muted) return;
       const { context, clacks, dry, level, side } = on;
       const now = context.currentTime;
-      level.gain.setTargetAtTime(Math.min(Math.sqrt(falls / ROAR), 1.2) * 0.9, now, 0.04);
+      const rate = falls / seconds;
+      level.gain.setTargetAtTime(Math.min(Math.sqrt(rate / ROAR), 1.2) * 0.9, now, 0.04);
       side.pan.setTargetAtTime(Math.max(-0.7, Math.min(0.7, pan * 0.8)), now, 0.1);
-      const singles = Math.min(falls, SINGLES);
+      const singles = Math.min(falls, Math.ceil(SINGLES * seconds));
       for (let k = 0; k < singles; k++) {
         const source = context.createBufferSource();
         source.buffer = clacks[Math.floor(Math.random() * VARIANTS)]!;
         source.playbackRate.value = 0.8 + Math.random() * 0.45;
         const gain = context.createGain();
-        gain.gain.value = (0.05 + 0.16 * Math.random() ** 2) / Math.sqrt(1 + falls / 40);
+        gain.gain.value = (0.05 + 0.16 * Math.random() ** 2) / Math.sqrt(1 + rate / 2400);
         const place = context.createStereoPanner();
         place.pan.value = Math.max(-1, Math.min(1, pan + (Math.random() - 0.5) * 0.8));
         source.connect(gain).connect(place).connect(dry);
-        source.start(now + Math.random() / 60);
+        source.start(now + Math.random() * seconds);
       }
     },
 

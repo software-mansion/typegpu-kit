@@ -17,11 +17,11 @@ const RAYS = 10;
 /** Quads for people: each stands and is mirrored in the floor. */
 const PEOPLE = 7;
 
-const SIGN_LIGHT = d.vec3f(1.9, 0.62, 0.05);
+const SIGN_LIGHT = d.vec3f(1.45, 0.47, 0.04);
 const LAMPS = d.vec3f(1, 0.86, 0.66);
 const DUSK = d.vec3f(0.1, 0.2, 0.3);
 
-const Hall = d.struct({
+const Room = d.struct({
   /** Half the board's size, in world units. */
   half: d.vec2f,
   /** Modules across and down. */
@@ -93,7 +93,7 @@ export function createHall(
   glow: TgpuTextureView<d.WgslTexture2d<d.F32>>,
   [glowWide, glowHigh]: readonly [number, number],
 ) {
-  const hall = root.createUniform(Hall);
+  const hall = root.createUniform(Room);
   const crowd = root.createReadonly(
     d.arrayOf(d.vec4f, PEOPLE),
     CROWD.map((one) => d.vec4f(...one)),
@@ -115,7 +115,7 @@ export function createHall(
     if (inside > 0) return d.vec3f(0.01);
     const cell = ((at / half) * d.vec2f(0.5, -0.5) + 0.5) * hall.$.grid;
     const uv = std.clamp(cell, d.vec2f(0.5), hall.$.grid - 0.5) / d.vec2f(glowWide, glowHigh);
-    return std.textureSampleLevel(glow.$, sampler.$, uv, 0).xyz * 1.5 + 0.02;
+    return std.textureSampleLevel(glow.$, sampler.$, uv, 0).xyz * 0.5 + 0.015;
   };
 
   const wallAt = (at: d.v2f) => {
@@ -165,7 +165,7 @@ export function createHall(
         for (let i = 0; i < RAYS; i++) {
           // Polished stone smears a reflection along the view
           const spread = (d.f32(i) + start) / RAYS - 0.5;
-          const tilt = d.vec3f((randf.sample() - 0.5) * 0.05, 0, spread * 0.17);
+          const tilt = d.vec3f((randf.sample() - 0.5) * 0.035, 0, spread * 0.11);
           const out = std.normalize(ray.direction * d.vec3f(1, -1, 1) + tilt);
           const reach = -at.z / std.min(out.z, -0.01);
           const hit = at.xy + out.xy * reach;

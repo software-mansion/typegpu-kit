@@ -7,8 +7,8 @@ import { CARD, FLAPS, PITCH, type Reel } from './reel.ts';
 /** World units a card is thick. */
 const THICK = 0.02;
 /** Vertices of a module: its face, the falling card and the card's lower edge. */
-const FACE = 6;
-const VERTICES = FACE * 3;
+const QUAD = 6;
+const VERTICES = QUAD * 3;
 /** Seconds a landed card keeps rattling, and how far it bounces off the stack in radians. */
 const RATTLE = 0.26;
 const BOUNCE = 0.34;
@@ -86,8 +86,8 @@ export function createFlaps(
   const cornerAt = (vertexIndex: number, index: number) => {
     'use gpu';
     const size = look.$.size;
-    const part = std.intdiv(vertexIndex, FACE);
-    const k = vertexIndex % FACE;
+    const part = std.intdiv(vertexIndex, QUAD);
+    const k = vertexIndex % QUAD;
     // Two triangles: 0 1 2 and 2 1 3
     const corner = std.select(k, 5 - k, k > 2) + std.select(d.u32(0), d.u32(1), k > 2);
     const unit = d.vec2f(d.f32(corner & 1), d.f32((corner >>> 1) & 1));
@@ -131,13 +131,21 @@ export function createFlaps(
     });
   };
 
-  /** A card's surface: board and ink, unlit. */
-  const printedAt = (flap: number, at: d.v2f, pixel: number, half: number) => {
+  /** A card's surface, unlit: board and ink, which run together as a reel hurries past. */
+  const printedAt = (
+    flap: number,
+    at: d.v2f,
+    pixel: number,
+    half: number,
+    blur: number,
+    called: boolean,
+  ) => {
     'use gpu';
     randf.seed2(d.vec2f(d.f32(flap) * 0.13, half));
     const worn = 0.75 + 0.5 * randf.sample();
-    const ink = reel.coverage(flap, at, pixel);
-    const tone = std.select(CREAM_INK, AMBER_INK, reel.inkOf(flap) === 2);
+    const ink = std.mix(reel.coverage(flap, at, pixel), 0.13, blur);
+    const amber = called && reel.inkOf(flap) === 2 && blur < 0.3;
+    const tone = std.select(CREAM_INK, AMBER_INK, amber);
     return std.mix(CARDBOARD * worn, tone * (0.88 + 0.12 * worn), ink);
   };
 
@@ -161,8 +169,15 @@ export function createFlaps(
       // Detail finer than a pixel fades instead of shimmering
       const fine = std.saturate(1.3 - pixel * 16);
 
+      // An open shutter smears the flaps of a reel with far to go
+      const ahead = std.max(d.f32((m.goal + FLAPS - m.flap) % FLAPS), m.stir);
+      // An amber flap that only passes by is over before it is seen
+      const called = reel.inkOf(m.goal) === 2;
+      const blur = std.smoothstep(1.5, 5, ahead) * std.mix(0.85, 0.6, fine);
+
       if (v.part === EDGE) {
-        return d.vec4f(lit(d.vec3f(0.3, 0.28, 0.24), v.normal, eye, d.f32(0)), 1);
+        const side = d.vec3f(0.16, 0.15, 0.13) * (0.3 + 0.7 * fine);
+        return d.vec4f(lit(side, v.normal, eye, d.f32(0)), 1);
       }
       if (v.part === FALLING) {
         const over = v.angle > Math.PI / 2;
@@ -171,13 +186,13 @@ export function createFlaps(
         if (over) {
           let flap = next;
           if (m.fall === 0) flap = m.flap;
-          surface = printedAt(flap, d.vec2f(v.at.x, -v.at.y), pixel, 1);
+          surface = printedAt(flap, d.vec2f(v.at.x, -v.at.y), pixel, 1, blur, called);
           normal *= -1;
         } else {
-          surface = printedAt(m.flap, v.at, pixel, 0);
+          surface = printedAt(m.flap, v.at, pixel, 0, blur, called);
         }
         // Air under the card: the faster it moves the more it catches the lamps
-        const air = std.sin(v.angle);
+        const air = std.sin(v.angle) * std.mix(0.3, 1, std.smoothstep(0, CARD.y, std.abs(v.at.y)));
         return d.vec4f(
           lit(surface, normal, eye, 0.05 + look.$.flash * air * (0.2 + 0.35 * fine)),
           1,
@@ -193,7 +208,7 @@ export function createFlaps(
       if (upper && v.angle > 0.01 && v.angle < Math.PI / 2 + 1.6 && m.fall > 0) flap = next;
       if (upper && m.fall === 0 && m.lift > 0.01) flap = next;
       if (!upper && m.fall === 0 && m.rest < RATTLE) flap = (m.flap + FLAPS - 1) % FLAPS;
-      let surface = printedAt(flap, at, pixel, std.select(d.f32(1), d.f32(0), upper));
+      let surface = printedAt(flap, at, pixel, std.select(d.f32(1), d.f32(0), upper), blur, called);
 
       // Lamps from above: the hinge shades the lower card, the frame the upper
       const under = std.select(

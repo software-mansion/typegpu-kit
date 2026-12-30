@@ -20,7 +20,7 @@ import { createDirector } from './director.ts';
 import { createFlaps, Look } from './flaps.ts';
 import { createHall } from './hall.ts';
 import { createReel } from './reel.ts';
-import { createShows } from './shows.ts';
+import { createShows, createStage } from './shows.ts';
 import { createSound } from './audio.ts';
 
 const HDR = 'rgba16float';
@@ -48,9 +48,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const inter = root.add(text.font(root, options.font));
   const reel = createReel(root, inter);
   const layout = { grid: gridFor(surface, modules) };
-  const shows = createShows(root, () => layout.grid);
-  const board = createBoard(root, reel, shows.scene);
-  const marching = shows.createPipeline(board.modules);
+  const stage = createStage(root, () => layout.grid);
+  const board = createBoard(root, reel, stage.scene);
+  const shows = createShows(root, stage.scene, board.modules, () => layout.grid);
   const look = root.createUniform(Look);
   const hall = createHall(root, inter, board.glow, board.glowSize);
   const count = () => layout.grid.columns * layout.grid.rows;
@@ -151,8 +151,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       moment.write(frame.time % 1);
       hall.update(frame.time, director.sign);
 
-      shows.record(frame, marching);
-      board.step(frame, values);
+      shows.record(frame);
+      board.record(frame, values);
       pass.record(frame, { discard: ['depth'] });
       glow.record(frame);
       final.record(frame, surface.view(frame));
