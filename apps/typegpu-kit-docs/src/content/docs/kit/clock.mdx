@@ -7,6 +7,7 @@ modules: [kit/clock]
 import Hidden from '../../../components/album/Hidden.astro';
 import Rules from '../../../components/site/Rules.astro';
 import Cadence from '../../../components/viz/Cadence.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import FixedStep from '../../../components/viz/FixedStep.astro';
 
 A simulation stepped by frame time behaves differently at each display rate. With a **fixed step** it advances in steps of one length, and `clock.fixedStep` says how many to run this frame. A **cadence** says when rarer work is due, and easing and springs keep their pace at any rate.
@@ -164,6 +165,16 @@ follow += (goal - follow) * clock.ease(frame.dt, 8);
 {/* words: spring, bounce, overshoot, tween */}
 
 A spring has speed of its own, so it overshoots and settles; knock it through its `velocity`. `clock.spring` solves each step exactly, stable at any rate and through long frames. `damping` of `2 * Math.sqrt(stiffness)` settles fastest without bouncing. A vector spring moves the `value` you pass in place without allocating. Setting a scalar spring's `value`, or editing a vector spring's elements in place, jumps while keeping `velocity`.
+
+<Hidden card="forecast-globe">
+  <ExampleFigure
+    example="forecast-globe"
+    controls={['shake', 'sound']}
+    values={{ sound: false }}
+    says="A snow globe on a table follows the hand that drags it a little late, and rocks upright once it is let go. Springs move it, so each shake carries on after the hand stops."
+    caption="Drag the globe to shake it, then let go. It trails your hand and rocks before it settles, because springs carry its speed on."
+  />
+</Hidden>
 
 ## Limits
 
