@@ -8,6 +8,7 @@ import type { ExampleScene } from './contract.ts';
 import type { Bound, Ui } from './ui.ts';
 import afterimage from './afterimage/meta.json';
 import areaLights from './area-lights/meta.json';
+import badgeLife from './badge-life/meta.json';
 import fishtank from './fishtank/meta.json';
 import { ui as fishtankUi } from './fishtank/ui.ts';
 import platformer from './platformer/meta.json';
@@ -213,6 +214,9 @@ const list: Example[] = [
     assets: () => import('./hex-isle/assets.ts'),
   }),
   example('jellies', jellies, () => import('./jellies/scene.ts')),
+  example('badge-life', badgeLife, () => import('./badge-life/scene.ts'), {
+    assets: () => import('./badge-life/assets.ts'),
+  }),
   example('jelly-world', jellyWorld, () => import('./jelly-world/scene.ts'), {
     assets: () => import('./jelly-world/assets.ts'),
   }),
