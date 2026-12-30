@@ -1,12 +1,12 @@
 import { cameras, passes, pipelines, text, type Font } from '@typegpu/kit';
-import { opSmoothUnion, sdCapsule, sdTorus } from '@typegpu/sdf';
+import { opSmoothUnion, sdCapsule, sdRoundedBox2d, sdTorus } from '@typegpu/sdf';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { Card, corner } from './card.ts';
 import type { Skin } from './skin.ts';
-import { DEPTH, hex, landAt, type StageView, WIDTH } from './stage.ts';
+import { cover, DEPTH, hex, landAt, LAYER, NIGHT, type StageView, WIDTH } from './stage.ts';
 
 /** Half the size of the picture, in world units, and how big the swimmer is in it. */
-const HALF = 0.8;
+const HALF = 1;
 const STEPS = 26;
 const RING = hex('#ff5fa2');
 const SKIN = hex('#f2b98a');
@@ -46,7 +46,7 @@ export function createSwimmer(root: TgpuRoot, stage: StageView, skin: Skin, font
     const dt = orders.$.dt;
     if (orders.$.drop.w > 0) {
       body.$.at = orders.$.drop.xy;
-      body.$.height = d.f32(6);
+      body.$.height = d.f32(5);
       body.$.speed = d.vec2f();
       body.$.rise = 0;
       body.$.here = orders.$.drop.z;
@@ -165,36 +165,66 @@ export function createSwimmer(root: TgpuRoot, stage: StageView, skin: Skin, font
     },
   });
 
-  /** What they are doing, over their head. */
+  const plate = root.createUniform(d.vec2f, d.vec2f(1));
+  /** A caption over their head, in points from its middle. */
+  const over = (offset: d.v2f) => {
+    'use gpu';
+    if (seen.$.here <= 0) {
+      return d.vec4f(2, 2, 0, 1);
+    }
+    const size = passes.viewport.$.size;
+    const pixelRatio = passes.viewport.$.pixelRatio;
+    const clip = text.pinned(place() + d.vec3f(0, 1.75, 0.3), d.vec2f());
+    const middle = clip.xy / clip.w;
+    // It stays in sight at the edge, and in front of the candles
+    const reach = 1 - ((plate.$.x + 8) * 2 * pixelRatio) / size.x;
+    const x = std.clamp(middle.x, -reach, reach);
+    return d.vec4f(d.vec2f(x, middle.y) + (offset * 2 * pixelRatio) / size, 0, 1);
+  };
+  const pill = passes.drawing({
+    label: 'caption',
+    Vertex: Card,
+    blend: pipelines.blend.over,
+    depthStencil: LAYER,
+    draw: (pass) => pass.draw(6),
+    at: (vertex) => {
+      'use gpu';
+      const local = corner(vertex) * (plate.$ + 2);
+      return Card({ position: over(local), local });
+    },
+    pixelOf: ({ local }) => {
+      'use gpu';
+      const box = sdRoundedBox2d(local, plate.$, plate.$.y);
+      const alpha = cover(box, 1 / uniform.$.pixelRatio);
+      const edge = cover(std.abs(box + 1) - 1, 1 / uniform.$.pixelRatio);
+      return d.vec4f(std.mix(NIGHT, d.vec3f(0.5, 0.85, 1), edge * 0.5), 1) * alpha * 0.94;
+    },
+  });
   const words = text.create(root, font, {
     capacity: 1,
     length: 20,
     label: 'order',
     place: (_position, offset) => {
       'use gpu';
-      const size = uniform.$.unit;
-      if (seen.$.here <= 0) {
-        return d.vec4f(2, 2, 0, 1);
-      }
-      return text.pinned(place() + d.vec3f(0, 1.55, 0.3), offset * size);
-    },
-    shade: (fragment) => {
-      'use gpu';
-      const fill = std.saturate(fragment.distance + 0.5);
-      const alpha = std.saturate(fragment.round + 2.6) * 0.75;
-      return d.vec4f(d.vec3f(1) * fill, std.max(alpha, fill));
+      return over(offset);
     },
   });
   let line = '';
+  let em = 0;
 
   return {
     figure,
+    pill,
     words: words.drawing,
     /** What they say they are doing. */
     say(next: string) {
-      if (next === line) return;
+      const { unit, tall } = stage.layout;
+      const size = (tall ? 24 : 30) * unit;
+      if (next === line && size === em) return;
       line = next;
-      words.write(0, line, { em: 21, baseline: 'bottom' });
+      em = size;
+      const { width } = words.write(0, line, { em, baseline: 'middle' });
+      plate.write(d.vec2f(width / 2 + em * 0.62, em * 0.78));
     },
     /** Lets the swimmer fall in at grid x and distance z. */
     dropAt(x: number, z: number) {
@@ -207,7 +237,7 @@ export function createSwimmer(root: TgpuRoot, stage: StageView, skin: Skin, font
       orders.write({
         drop: d.vec4f(x, z, there, drop ? 1 : 0),
         dt: Math.min(dt, 1 / 30),
-        home: tall ? 3.7 : 2.2,
+        home: tall ? 2.5 : 2.2,
         exit: tall ? 2 : -2.2,
       });
       drop = undefined;

@@ -12,7 +12,7 @@ const POUR = 1.1;
 /** Seconds between sales that still count as a run on the pool. */
 const STREAK = 4;
 /** Height of the whale's middle on the bed of the drained lake. */
-const STRANDED = 0.5;
+const STRANDED = 0.7;
 /** Seconds of a round of the show. */
 const ROUND = 15.6;
 
@@ -68,11 +68,16 @@ export function createPlay(
   let way: { x: number; y: number } = { x: 0.6, y: 1.2 };
   let held = false;
   let swimming = false;
+  /** Whether someone is to jump in, once there is something to jump into. */
+  let ready = false;
   let bought = 0;
+  let buys = 0;
+  let sinceBuy = Infinity;
   let sales = 0;
   let sinceSale = Infinity;
-  const poured: Pouring = { x: 0, z: 1, radius: 0.46, rate: 0 };
+  const poured: Pouring = { x: 0, z: 1, radius: 0.46, rate: 11 };
   let pouring = false;
+  const springs: Pouring[] = [];
 
   const announce = (line: string, alarm = 0, seconds = 1.7) => {
     banner = { line, alarm, left: seconds };
@@ -80,7 +85,10 @@ export function createPlay(
   const tilt = (up: boolean) => {
     if (lifted === (up ? 1 : 0)) return;
     lifted = up ? 1 : 0;
-    if (!up) whale = 0;
+    if (!up) {
+      whale = 0;
+      supportAim = SUPPORT;
+    }
     liftFrom = state.lift;
     sinceLift = 0;
   };
@@ -110,6 +118,10 @@ export function createPlay(
     play('bell');
     market.trade(0.42);
     sales = 0;
+    buys = sinceBuy < STREAK ? buys + 1 : 1;
+    sinceBuy = 0;
+    // Enough of that brings in the big money
+    if (buys === 3) surfaceWhale();
     bought = Math.min(bought + POUR, POUR * 3);
     tilt(true);
   };
@@ -137,12 +149,13 @@ export function createPlay(
     y: (box[1] + box[3] * py) / stage.layout.height,
   });
   const onSupport = (support: number) => ({
-    x: (118 * stage.layout.unit) / stage.layout.width,
+    x: (30 * stage.layout.unit) / stage.layout.width,
     y: (stage.layout.origin[1] - support / stage.layout.scale) / stage.layout.height,
   });
 
   const jump = () => {
     swimming = true;
+    ready = false;
     dive(stage.layout.tall ? 3.5 : 2.5, 1.3);
   };
 
@@ -251,7 +264,7 @@ export function createPlay(
       alone = 0;
       tilt(true);
       flood = 0;
-      if (!swimming) jump();
+      ready ||= !swimming;
     },
     buy,
     sell,
@@ -276,7 +289,7 @@ export function createPlay(
       pouring = true;
     },
     /** Moves everything on by `dt`, and says where water comes in. */
-    update(dt: number, pace: number): { springs: Pouring[]; keep: number } {
+    update(dt: number, pace: number): { springs: readonly Pouring[]; keep: number } {
       state.time += dt;
       alone += dt;
       if (alone > ALONE && alone !== Infinity && !held && !pouring) {
@@ -299,6 +312,7 @@ export function createPlay(
       sinceLift += dt;
       const seconds = lifted ? 2.3 : 1.25;
       state.lift = liftFrom + (lifted - liftFrom) * smooth(sinceLift / seconds);
+      if (ready && state.lift > 0.6) jump();
       state.gone = smooth((state.lift - 0.05) * 1.6);
       const before = sinceCrash;
       sinceCrash += dt;
@@ -312,6 +326,7 @@ export function createPlay(
       }
       sinceWhale += dt;
       sinceSale += dt;
+      sinceBuy += dt;
       const falling = crashed && lifted ? 1 : 0;
       state.crash = falling ? smooth((sinceCrash - 0.3) / 0.9) : ease(state.crash, 0, dt, 2.5);
       state.broken = falling ? smooth((sinceCrash - 0.42) / 0.16) : ease(state.broken, 0, dt, 5);
@@ -319,10 +334,10 @@ export function createPlay(
         state.whaleUp,
         whale ? (crashed ? STRANDED : state.support + 0.12) : AWAY - 0.1,
         dt,
-        whale ? (crashed ? 1.7 : 2.4) : 2.2,
+        whale ? (crashed ? 0.85 : 2.4) : 2.2,
       );
       if (whale === 0 && state.whaleUp < AWAY) state.whaleUp = AWAY;
-      if (whale > 0 && alone !== Infinity && sinceWhale > 7) whale = 0;
+      if (whale > 0 && alone !== Infinity && !crashed && sinceWhale > 9) whale = 0;
       state.support = ease(state.support, supportAim, dt, held && alone !== Infinity ? 40 : 3.2);
       const alarm = crashed && sinceCrash < 0.5 ? 1 : 0;
       state.hot = ease(state.hot, held ? 1 : alarm, dt, 10);
@@ -337,7 +352,8 @@ export function createPlay(
 
       market.update(dt, state.time, 3.6 / pace, crashed ? 7 : 4);
 
-      const springs: Pouring[] = [];
+      springs.length = 0;
+      if (pouring) springs.push(poured);
       if (flood > 0) {
         // The ridge at the back gives way over the valleys
         springs.push({ x: -3.1, z: 4.9, radius: 0.8, rate: 7 * flood });
@@ -349,8 +365,7 @@ export function createPlay(
         springs.push({ x: 2.6, z: 6.6, radius: 0.7, rate: 13 });
         springs.push({ x: -2.9, z: 6.6, radius: 0.6, rate: 9 });
       }
-      if (pouring) springs.push({ ...poured, rate: 11 });
-      return { springs: springs.slice(0, 5), keep: draining ? 0.955 : 1 };
+      return { springs, keep: draining ? 0.955 : 1 };
     },
   };
 }

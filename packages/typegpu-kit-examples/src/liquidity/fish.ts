@@ -34,6 +34,8 @@ const Pose = d.struct({
   mouth: d.f32,
   /** The stamp's size, from 0 while it hangs in the air, and its opacity. */
   stamp: d.vec2f,
+  /** Middle of the stamp on screen, in points. */
+  seat: d.vec2f,
 });
 const ellipsoid = (p: d.v3f, r: d.v3f) => {
   'use gpu';
@@ -133,7 +135,7 @@ export function createFish(root: TgpuRoot, stage: StageView, ground: Ground, fon
       const arc = std.abs(std.length(scale * d.vec2f(1, 0.8) - d.vec2f(0.25, 0)) - 0.42);
       const scaly = std.smoothstep(-0.5, -0.3, p.x) * std.smoothstep(0.9, 0.5, p.x) * (1 - made.y);
       base *= 1 - std.smoothstep(0.1, 0.0, arc) * 0.28 * scaly;
-      const rays = 0.75 + 0.25 * std.sin((p.y * 1.3 - p.x * 0.4) * 42);
+      const rays = 0.75 + 0.25 * std.sin((p.y * 1.3 - p.x * 0.4) * 26);
       base = std.mix(base, FIN * rays, made.y);
       const gill = std.abs(std.length(d.vec2f(p.x + 0.78, p.y * 0.8)) - 0.36);
       base *=
@@ -169,6 +171,7 @@ export function createFish(root: TgpuRoot, stage: StageView, ground: Ground, fon
     },
   });
 
+  const frame = d.vec2f(176, 41);
   /** A corner of the stamp, tilted over the fish. */
   const stamped = (local: d.v2f) => {
     'use gpu';
@@ -176,17 +179,14 @@ export function createFish(root: TgpuRoot, stage: StageView, ground: Ground, fon
     const s = std.sin(0.16);
     const at = local * pose.$.stamp.x;
     const turned = d.vec2f(at.x * c - at.y * s, at.x * s + at.y * c);
-    // Low on its side, clear of the eye
-    const spot = pose.$.at + d.vec2f(0.42, 0.5) * pose.$.size.x;
-    return toScreen(uniform.$.size, spot + d.vec2f(turned.x, -turned.y));
+    return toScreen(uniform.$.size, pose.$.seat + d.vec2f(turned.x, -turned.y));
   };
   /** Ink that did not take everywhere. */
   const worn = (local: d.v2f) => {
     'use gpu';
-    const grain = ground.grainAt(local * 0.0045);
-    return std.smoothstep(-0.36, -0.2, grain.x) * pose.$.stamp.y;
+    const grain = ground.grainAt(local * 0.0045 + 0.41);
+    return std.smoothstep(-0.42, -0.28, grain.x) * pose.$.stamp.y;
   };
-  const frame = d.vec2f(176, 41);
   const plate = passes.drawing({
     label: 'stamp',
     Vertex: Card,
@@ -240,10 +240,10 @@ export function createFish(root: TgpuRoot, stage: StageView, ground: Ground, fon
     update({ sinceCrash: t }: Play) {
       const { sell, unit, width } = stage.layout;
       const { lift } = stage.state;
-      const size = SIZE * unit * (stage.layout.tall ? 0.82 : 1.25);
+      const size = SIZE * unit * (stage.layout.tall ? 0.76 : 1.25);
       const floor = sell[1] - size * 0.42;
       const start = stage.layout.origin[1] - 2.2 / stage.layout.scale;
-      const middle = stage.layout.tall ? width * 0.5 : sell[0] + sell[2] * 0.36;
+      const middle = stage.layout.tall ? width * 0.58 : sell[0] + sell[2] * 0.36;
       let y = start;
       let x = middle;
       let turn = 0;
@@ -272,6 +272,7 @@ export function createFish(root: TgpuRoot, stage: StageView, ground: Ground, fon
       const press = Math.min(Math.max((t - STAMPED) / 0.13, 0), 1);
       const jolt = Math.max(0, 1 - Math.abs(t - STAMPED - 0.13) / 0.12);
       const away = Math.min(Math.max((lift - 0.12) * 5, 0), 1);
+      const inked = unit * (stage.layout.tall ? 0.8 : 1.12);
       pose.write({
         at: [x, y + jolt * 5 * unit],
         turn,
@@ -279,10 +280,9 @@ export function createFish(root: TgpuRoot, stage: StageView, ground: Ground, fon
         size: [size * (1 + squash), size * (1 - squash - jolt * 0.12)],
         bend,
         mouth: 0.5 + 0.5 * Math.sin(t * 7),
-        stamp: [
-          unit * (stage.layout.tall ? 0.8 : 1.12) * (1 + (1 - press) * 2.4),
-          t > STAMPED ? press * away : 0,
-        ],
+        stamp: [inked * (1 + (1 - press) * 2.4), t > STAMPED ? press * away : 0],
+        // Low on its side, clear of the eye, and whole
+        seat: [Math.min(x + size * 0.42, width - (frame.x + 10) * inked), y + size * 0.5],
       });
     },
   };

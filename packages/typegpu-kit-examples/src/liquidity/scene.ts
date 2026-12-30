@@ -34,6 +34,8 @@ const HDR = 'rgba16float';
 const SAMPLES = 4;
 /** Steps of the water a frame takes at most. */
 const MOST_STEPS = 4;
+/** Seconds after the crash that the dam gives way. */
+const BREAKS = 0.45;
 /** Depth that falls in a second of the heaviest rain. */
 const RAIN = 0.07;
 
@@ -47,13 +49,15 @@ const plainly = (colour: d.v3f) => {
 
 export interface SceneOptions {
   readonly font: Baked;
-  /** Cells of the solver along the chart, half as many away from it. Default 1024. */
+  /** Cells of the solver along the chart, half as many away from it, in
+   * steps of 32. Default 1024. */
   readonly columns?: number;
 }
 
 /** A trading terminal whose chart is a mountain range, and whose liquidity is water. */
 export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
-  const { font, columns = 1024 } = options;
+  const { font } = options;
+  const columns = Math.max(Math.round((options.columns ?? 1024) / 32), 2) * 32;
   const values = { pace: 1, rain: 0, sound: true };
 
   const stage = createStage(root, surface);
@@ -107,8 +111,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     }),
     falls.drawing,
     swimmer.figure,
-    swimmer.words,
     spray.drops.drawing,
+    swimmer.pill,
+    swimmer.words,
     ...fish.drawings,
     pointer.drawing,
   );
@@ -160,10 +165,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     else return false;
     return true;
   };
-  const nearSupport = (y: number) =>
-    stage.state.broken < 0.5 &&
-    Math.abs(stage.chartAt(0, y)[1] - stage.state.support) <
-      24 * stage.layout.unit * stage.layout.scale;
+  const onSupport = (x: number, y: number) => {
+    const { support, broken } = stage.state;
+    const { unit, scale } = stage.layout;
+    if (broken > 0.5) return false;
+    const off = Math.abs(stage.chartAt(0, y)[1] - support);
+    return off < 24 * unit * scale || inside(x, y, panel.tagAt(support));
+  };
 
   const pointing: Pointing = {
     move(x, y) {
@@ -179,9 +187,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (start) {
         audio.open();
         if (key(x, y)) dragging = 'key';
-        else
-          dragging =
-            nearSupport(y) || inside(x, y, panel.tagAt(stage.state.support)) ? 'support' : 'pour';
+        else dragging = onSupport(x, y) ? 'support' : 'pour';
       }
       if (dragging === 'support') play.support(stage.chartAt(x, y)[1]);
       else if (dragging === 'pour') play.pour(...landUnder(x, y));
@@ -192,6 +198,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     },
   };
 
+  /** Does what someone asks for by a button beside the scene. */
+  const take = (order: () => void) => {
+    play.touch();
+    order();
+  };
   const settings: Settings<typeof values> = {
     values,
     knobs: {
@@ -199,7 +210,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       rain: { min: 0, max: 1, step: 0.02 },
       sound: {},
     },
-    actions: { whale: play.surfaceWhale, crash: play.crash },
+    actions: {
+      buy: () => take(play.buy),
+      sell: () => take(play.sell),
+      whale: () => take(play.surfaceWhale),
+      crash: () => take(play.crash),
+    },
   };
 
   return {
@@ -247,8 +263,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       ground.record(compute);
       if (stage.state.lift === 1 && stage.state.crash < 0.001) water.carry(compute);
       for (let i = 0; i < steps; i++) water.step(compute);
-      skin.record(compute, dt);
-      falls.record(compute, dt);
+      skin.record(compute, Math.min(dt, STEP * MOST_STEPS));
+      const since = play.sinceCrash - BREAKS;
+      falls.record(compute, dt, since > 0 && since < 0.5 ? since * 9 : 0);
       swimmer.record(compute, dt);
       if (steps > 0) spray.toss(compute, steps, time, values.rain);
       for (let i = 0; i < steps; i++) spray.step(compute);

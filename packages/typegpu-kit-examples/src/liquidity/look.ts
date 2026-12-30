@@ -238,7 +238,8 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
     const turn = std.fract(time * 0.9);
     const other = std.fract(time * 0.9 + 0.5);
     const flow = field.zw * 0.55;
-    const spot = d.vec2f(p.x, -p.z);
+    // Down a steep face they run with the height, so they do not stretch there
+    const spot = d.vec2f(p.x, p.y * 0.7 - p.z);
     const one = ground.grainLevel((spot - flow * turn) * 0.5, spot.y * 0.3);
     const two = ground.grainLevel((spot - flow * other) * 0.5 + 0.37, spot.y * 0.3);
     const blend = std.abs(turn * 2 - 1);
@@ -266,7 +267,7 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
     // A bright line where it meets the rock
     const level = std.smoothstep(0.4, 0.12, std.length(slopes.xy));
     // Shallows of a pool keep the colour of water up to its edge; films on rock have none
-    colour += SHALLOW * level * std.exp(-field.y * 5) * (0.07 + 0.16 * lights.x);
+    colour += SHALLOW * level * std.exp(-field.y * 4) * (0.12 + 0.26 * lights.x);
     const shelf = std.length(slopes.xy - slopes.zw);
     const ashore = field.y / std.max(shelf, 0.02);
     const rim = std.smoothstep(0.06, 0.025, ashore) * std.smoothstep(2, 0.9, shelf) * level;

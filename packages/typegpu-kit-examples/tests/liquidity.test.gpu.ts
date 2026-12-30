@@ -14,19 +14,24 @@ async function pool(support: number) {
   const texture = () =>
     root.createTexture({ size: [COLUMNS, ROWS], format: 'r32float' }).$usage('storage', 'sampled');
   const heights = texture();
-  root.device.queue.writeTexture(
-    { texture: root.unwrap(heights) },
-    Float32Array.from({ length: COLUMNS * ROWS }, (_, i) => {
-      const x = (i % COLUMNS) / COLUMNS;
-      const z = Math.floor(i / COLUMNS) / ROWS;
-      return 1 + Math.cos(x * 12) * 0.6 + z * z * 2 + (Math.floor(x * 40) % 2) * 0.3;
-    }),
-    { bytesPerRow: COLUMNS * 4 },
-    [COLUMNS, ROWS],
-  );
+  const old = texture();
+  /** Valleys, with walls between them like candles, `slid` cells along. */
+  const raise = (target: typeof heights, slid = 0) =>
+    root.device.queue.writeTexture(
+      { texture: root.unwrap(target) },
+      Float32Array.from({ length: COLUMNS * ROWS }, (_, i) => {
+        const x = (i % COLUMNS) / COLUMNS;
+        const z = Math.floor(i / COLUMNS) / ROWS;
+        const wall = Math.floor(((i % COLUMNS) + slid) / 4) % 2;
+        return 1 + Math.cos(x * 12) * 0.6 + z * z * 2 + (z < 0.1 ? wall * 0.6 : 0);
+      }),
+      { bytesPerRow: COLUMNS * 4 },
+      [COLUMNS, ROWS],
+    );
+  raise(heights);
   const uniform = root.createUniform(Stage);
   uniform.patch({ support });
-  const ground = { columns: COLUMNS, rows: ROWS, heights, old: heights } as unknown as Ground;
+  const ground = { columns: COLUMNS, rows: ROWS, heights, old } as unknown as Ground;
   const water = createWater(root, { uniform } as unknown as StageView, ground);
   return {
     water,
@@ -34,6 +39,18 @@ async function pool(support: number) {
       const encoder = root.createCommandEncoder();
       const pass = encoder.beginComputePass();
       for (let i = 0; i < steps; i++) water.step(pass);
+      pass.end();
+      encoder.submit();
+    },
+    /** Slides the walls by a cell, as the market moves on, and steps. */
+    slide(by: number) {
+      raise(old, by - 1);
+      raise(heights, by);
+      const encoder = root.createCommandEncoder();
+      const pass = encoder.beginComputePass();
+      water.carry(pass);
+      water.step(pass);
+      water.step(pass);
       pass.end();
       encoder.submit();
     },
@@ -89,13 +106,31 @@ it('comes to rest at one level', async () => {
 });
 
 it('lets out over the glass only what stands above the support line', async () => {
-  const { water, run, depths } = await pool(1.6);
+  const support = 1.6;
+  const { water, run, depths } = await pool(support);
   water.pour([{ x: 1, z: 1, radius: 1, rate: 40 }]);
   run(120);
   const full = volume(await depths());
   water.pour([]);
-  run(120 * 10);
+  run(120 * 12);
   const kept = await depths();
   expect(volume(kept)).toBeLessThan(full);
-  expect(volume(kept)).toBeGreaterThan(1);
+  // The valley at the glass stands just over the line
+  const floor = 1 - 0.6;
+  const deepest = Math.max(...kept.slice(0, COLUMNS));
+  expect(deepest).toBeGreaterThan(support - floor - 0.05);
+  expect(deepest).toBeLessThan(support - floor + 0.05);
+});
+
+it('hardly gains or loses any as the candles slide through it', async () => {
+  const { water, run, slide, depths } = await pool(20);
+  water.pour([{ x: 1, z: 1, radius: 1, rate: 60 }]);
+  run(240);
+  water.pour([]);
+  run(120 * 10);
+  const before = volume(await depths());
+  for (let i = 1; i <= 40; i++) slide(i);
+  const after = await depths();
+  expect(volume(after) / before).toBeCloseTo(1, 1);
+  expect(Math.max(...after)).toBeLessThan(6);
 });

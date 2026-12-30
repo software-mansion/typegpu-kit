@@ -165,11 +165,11 @@ export function createSpray(
       const { whaleX, whaleUp } = stage.state;
       if (whaleUp <= 0 || steps === 0) return;
       drops.burst({
-        count: steps * 40,
+        count: steps * 26,
         position: [whaleX - 1.2, whaleUp + 1.05, -1.75],
         area: [0.05, 0.02, 0.05],
         velocity: [0, 6.6, 0.2],
-        scatter: [0.45, 1.1, 0.4],
+        scatter: [1, 3, 0.8],
         life: 1.35,
         size: 0.055,
         variance: 0.4,
@@ -180,15 +180,15 @@ export function createSpray(
     fall(x: number, z: number, steps: number) {
       if (steps === 0) return;
       drops.burst({
-        count: steps * 13,
+        count: steps * 18,
         position: [x * (1 + z * FLARE), 5.2, -z],
-        area: [0.1, 0.5, 0.1],
+        area: [0.2, 0.7, 0.2],
         velocity: [0, -7, 0],
         scatter: [0.2, 1, 0.2],
         life: 0.5,
-        size: 0.075,
-        variance: 0.5,
-        color: [0.4, 0.85, 1, 0.4],
+        size: 0.045,
+        variance: 0.6,
+        color: [0.5, 0.9, 1, 0.5],
       });
     },
     /** Throws up what `steps` steps of the water do. */

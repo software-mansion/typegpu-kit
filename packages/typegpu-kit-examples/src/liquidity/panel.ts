@@ -8,6 +8,7 @@ import { AMBER, type Box, cover, DOWN, hex, NIGHT, type StageView, UP } from './
 const PANEL = hex('#10141d');
 const EDGE = hex('#232a38');
 const INK = hex('#eef2f8');
+const ON_AMBER = hex('#2b1500');
 const QUIET = hex('#7f8ba3');
 const FIELD = hex('#181e2a');
 /** Rows of each side of the order book. */
@@ -403,9 +404,9 @@ export function createPanel(
       put(L.banner, width / 2, bannerY(), INK, alpha);
       const held = Math.max(1 - stage.state.broken * 4, 0);
       say(L.tag, 'SUPPORT', 12 * unit, { tracking: 0.05 });
-      put(L.tag, tag[0] + 27 * unit, tag[1] + 17 * unit, hex('#2b1500'), held);
+      put(L.tag, tag[0] + 27 * unit, tag[1] + 17 * unit, ON_AMBER, held);
       say(L.tagPrice, quote(support), 14 * unit, { align: 'right' });
-      put(L.tagPrice, tag[0] + tag[2] - 9 * unit, tag[1] + 17 * unit, hex('#2b1500'), held);
+      put(L.tagPrice, tag[0] + tag[2] - 9 * unit, tag[1] + 17 * unit, ON_AMBER, held);
 
       // Prices tick a few times a second, as they do
       clock += dt;

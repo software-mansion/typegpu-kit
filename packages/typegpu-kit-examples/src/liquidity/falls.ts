@@ -23,6 +23,8 @@ const Keys = d.struct({
   start: d.f32,
   end: d.f32,
   dt: d.f32,
+  /** Height the wall of water has fallen since the dam broke, or 0. */
+  burst: d.f32,
 });
 
 const uvOf = (at: d.v2f) => {
@@ -109,7 +111,14 @@ export function createFalls(
     const rim = std.max(field.x, std.mix(uniform.$.support, 0, uniform.$.broken));
     const crest = std.max(level, rim);
     let fresh = speed;
-    if (at.y <= crest + 0.02 && at.y >= crest - 0.16 && out > 0.0004) {
+    const burst = keys.$.burst;
+    const front = crest - burst * (0.75 + 0.35 * grain.x + 0.25 * grain.w);
+    if (burst > 0 && at.y <= crest + 0.02 && at.y > front && level > field.x + 0.02) {
+      // The whole lake comes at once
+      thick = std.max(thick, 0.24 + grain.x * 0.3);
+      fresh = std.max(speed, FASTEST * 0.7);
+      foam = std.max(foam, 0.5 + grain.x * 0.5);
+    } else if (at.y <= crest + 0.02 && at.y >= crest - 0.16 && out > 0.0004) {
       const started = 0.9 + std.min(out, 3) * 0.6;
       thick = std.max(thick, std.min(out / started, 0.5) * (0.8 + grain.x * 0.9));
       fresh = started;
@@ -231,8 +240,9 @@ export function createFalls(
         end: (sell[0] + sell[2] - origin[0]) * scale,
       });
     },
-    record(pass: TgpuComputePass, dt: number) {
-      keys.patch({ dt: Math.min(dt, 1 / 20) });
+    /** `burst` is how far a wall of water has fallen since the dam broke, or 0. */
+    record(pass: TgpuComputePass, dt: number, burst: number) {
+      keys.patch({ dt: Math.min(dt, 1 / 20), burst });
       running.with(pass).dispatchWorkgroups(COLUMNS / 8, ROWS / 8);
       settling.with(pass).dispatchWorkgroups(COLUMNS / 8, ROWS / 8);
     },

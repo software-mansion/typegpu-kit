@@ -209,7 +209,7 @@ export function createGround(
     // The rim that nothing runs over
     land += std.smoothstep(DEPTH - 0.6, DEPTH, z) * (0.35 + n.x * 0.6);
     // The market takes the land down with it, tilting it towards the viewer
-    land = std.mix(land, land * 0.42 + z * 0.2 - 0.2, crash);
+    land = std.mix(land, land * 0.4 + z * 0.34 - 0.25, crash);
     // It comes up from the front to the back
     const risen = std.smoothstep(0, 1, lift * 1.7 - back * 0.7 + n.y * 0.25);
     land = std.mix(d.f32(0.05), land, risen);
@@ -284,7 +284,7 @@ export function createGround(
     shrink: () => grain.generateMipmaps(),
     write({ candles: list, scroll }: Market, crash: number) {
       const last = list.at(-1)!;
-      written.forEach((slot, i) => {
+      for (const [i, slot] of written.entries()) {
         const candle = list[i];
         slot.x = (i + 0.5 - scroll) * SLOT - WIDTH / 2;
         const shown = candle ?? last;
@@ -300,7 +300,7 @@ export function createGround(
         slot.half = (SLOT * (BODY + (GIANT - BODY) * giant)) / 2;
         slot.volume = shown.volume * grown;
         slot.live = candle === last || giant > 0 ? 1 : 0;
-      });
+      }
       const live = written[list.length - 1]!;
       written[0]!.end = live.x + live.half;
       candles.write(written);

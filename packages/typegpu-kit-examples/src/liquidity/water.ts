@@ -15,7 +15,8 @@ const RUSH = 5.5;
 const FILM = 0.0006;
 /** Depth past which waves run no faster, which keeps the deep pools steady. */
 const FULL = 1;
-const SPRINGS = 5;
+/** Places water can come in at once. */
+export const SPRINGS = 6;
 /** How far back from the glass candles stir the water. */
 const CANDLES = 1;
 
@@ -38,12 +39,6 @@ export interface Pouring {
   rate: number;
 }
 
-const springsOf = (pourings: readonly Pouring[]) =>
-  Array.from({ length: SPRINGS }, (_, i) => {
-    const { x, z, radius, rate } = pourings[i] ?? { x: 0, z: 0, radius: 1, rate: 0 };
-    return { at: d.vec2f(x, z), radius, rate };
-  });
-
 /**
  * Water on the relief, by virtual pipes: every cell pushes water to its four neighbours along the
  * slope of the surface, never more than it holds, so none is made or lost.
@@ -52,7 +47,9 @@ export function createWater(root: TgpuRoot, stage: StageView, ground: Ground) {
   const { columns, rows } = ground;
   const cell = WIDTH / columns;
   const { uniform } = stage;
-  const taps = root.createUniform(Taps, { springs: springsOf([]), keep: 1, rain: 0 });
+  const springs = Array.from({ length: SPRINGS }, () => ({ at: d.vec2f(), radius: 1, rate: 0 }));
+  const taps = root.createUniform(Taps, { springs, keep: 1, rain: 0 });
+  const front = Math.ceil(CANDLES / cell);
 
   const size: [number, number] = [columns, rows];
   const depthTexture = () =>
@@ -214,6 +211,9 @@ export function createWater(root: TgpuRoot, stage: StageView, ground: Ground) {
     in: { gid: d.builtin.globalInvocationId },
   })(({ gid }) => {
     'use gpu';
+    if (gid.y >= front) {
+      return;
+    }
     const at = d.vec2i(gid.xy);
     const next = std.textureLoad(carryLayout.$.ground, at, 0).x;
     const was = wasAt(at);
@@ -273,18 +273,26 @@ export function createWater(root: TgpuRoot, stage: StageView, ground: Ground) {
     flux: fluxes[0],
     cell,
     /** Rows of cells that `carry` works on. */
-    front: Math.ceil(CANDLES / cell),
+    front,
     /** Opens the springs, by grid x and distance from the glass, until the next call. */
-    pour(springs: readonly Pouring[], keep = 1, rain = 0) {
+    pour(pourings: readonly Pouring[], keep = 1, rain = 0) {
+      for (const [i, spring] of springs.entries()) {
+        const pouring = pourings[i];
+        spring.rate = pouring?.rate ?? 0;
+        if (!pouring) continue;
+        spring.at.x = pouring.x;
+        spring.at.y = pouring.z;
+        spring.radius = pouring.radius;
+      }
       taps.write({
-        springs: springsOf(springs),
+        springs,
         keep: keep ** (1 / SUBSTEPS),
         rain,
       });
     },
     /** Keeps the water by the glass level while the candles in it move. */
     carry(pass: TgpuComputePass) {
-      const down = Math.ceil(CANDLES / cell / 8);
+      const down = Math.ceil(front / 8);
       for (const group of carried) {
         carrying
           .with(pass)
