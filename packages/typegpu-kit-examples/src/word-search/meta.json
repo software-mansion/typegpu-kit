@@ -2,7 +2,7 @@
   "title": "Word search",
   "category": "techniques",
   "rarity": "epic",
-  "description": "A newspaper puzzle that keeps its promises.",
+  "description": "A newspaper puzzle that keeps its promises. Circle a word and what it names comes up out of the page, made of nothing but the page's own letters: each figure is a distance field cast on the GPU, each cell of it asks for the letter whose shape fits, and a parallel assignment finds one on the page to send. No letter is copied, so what is up there is missing down here, and every one of them flies home.",
   "line": "Circle WHALE and the page gives you one, made of its own letters.",
   "order": 120,
   "hint": "drag over a word to circle it · tap a word in the list to have it found · tap the paper"

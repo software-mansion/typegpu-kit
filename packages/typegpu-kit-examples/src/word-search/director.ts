@@ -232,7 +232,8 @@ export function createDirector(options: {
       return 1;
     }
     hand.goal[2] = 0.7;
-    if (t > PACE.rest * 0.4) {
+    // Whatever is up has the page to itself until it is nearly done
+    if (t > PACE.rest * 0.4 && playing.every((each) => !each || each.t > each.long - 1)) {
       const next = found.findIndex((each) => !each);
       if (next >= 0) go(next, 'reach');
     }

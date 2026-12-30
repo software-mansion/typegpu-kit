@@ -157,11 +157,11 @@ const cat: Act = {
     });
   },
   // Dangled in front of it
-  pen(t, body) {
+  pen(t, body, page) {
     const [x, y] = body.origin;
     const s = body.scale;
     return [
-      x + s * (0.98 + 0.26 * Math.sin(t * 1.9 - 1.2)),
+      Math.min(x + s * (0.98 + 0.26 * Math.sin(t * 1.9 - 1.2)), page.half[0] - 1.9),
       y + s * (0.34 + 0.3 * Math.sin(t * 2.9)),
       2.6,
     ];
@@ -236,7 +236,7 @@ const spider: Act = {
       hands.sound('splash');
     });
   },
-  pen: (_t, _body, page) => [page.half[0] * 0.62, page.half[1] * 0.45, 1.8],
+  pen: (_t, _body, page) => [-page.half[0] * 0.05, page.half[1] * 0.78, 1.8],
 };
 
 /** The whale comes up under the umbrella and blows. */
