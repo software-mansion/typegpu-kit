@@ -93,24 +93,25 @@ describe('the shop', () => {
   });
 });
 
-describe('nobody', () => {
-  const open = () => {
-    const { root } = recordingRoot();
-    const show = createShow(root, createDrapes(root), createAudio());
-    /** Goes on for `seconds`, or until `done`. */
-    const wait = (seconds: number, done = () => false) => {
-      const pass = root.createCommandEncoder().beginComputePass();
-      for (let t = 0; t < seconds && !done(); t += TICK * 2) {
-        show.advance(pass, 2, TICK * 2, 0, false);
-      }
-      pass.end();
-    };
-    wait(0.1);
-    return { show, wait };
+/** The show by itself, and a way to let it go on. */
+const dressed = () => {
+  const { root } = recordingRoot();
+  const show = createShow(root, createDrapes(root), createAudio());
+  /** Goes on for `seconds`, or until `done`. */
+  const wait = (seconds: number, done = () => false) => {
+    const pass = root.createCommandEncoder().beginComputePass();
+    for (let t = 0; t < seconds && !done(); t += TICK * 2) {
+      show.advance(pass, 2, TICK * 2, 0, false);
+    }
+    pass.end();
   };
+  wait(0.1);
+  return { show, wait };
+};
 
+describe('nobody', () => {
   it('takes the cloth back from a hand that will not let go', () => {
-    const { show, wait } = open();
+    const { show, wait } = dressed();
     vec3.set(show.ray.origin, 0, 0.9, 7);
     vec3.set(show.ray.direction, 0, 0, -1);
     show.hold(0.5);
@@ -121,7 +122,7 @@ describe('nobody', () => {
   });
 
   it('is sold one garment at a time, and dresses again', () => {
-    const { show, wait } = open();
+    const { show, wait } = dressed();
     vec3.set(show.till.origin, 0, 1.35, 7);
     vec3.set(show.till.direction, 0.1, -0.14, -0.98);
     show.choose({ kind: 'bag' });
