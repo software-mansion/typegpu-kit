@@ -48,6 +48,8 @@ const NEAREST = 4.65;
 const SETTLING = 16;
 /** Snoozes until the morning starts over at seven. */
 const MORNING = 24;
+/** The most steps of the duvet a frame takes. */
+const STEPS = 5;
 /** Seconds from a stroke's start over which the fingers close on the fabric. */
 const CLOSE = 0.12;
 /** What the camera looks at, and on the caught face, on wide and tall screens. */
@@ -56,7 +58,7 @@ const CLOSE_UP = { near: 0.36, wide: [0, 0.78, -0.4], tall: [0, 0.75, -0.2] } as
 /** How much farther away the camera steps from the flying duvet. */
 const STEPS_BACK = 0.14;
 /** The duvet before its first report. */
-const COVERED = { cover: 1, wide: WIDTH };
+const COVERED = { cover: 1, wide: WIDTH, behind: 0 };
 
 const Touch = d.struct({
   at: d.vec2f,
@@ -201,7 +203,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   };
 
   const audio = root.add(createAudio());
-  const sim = clock.fixedStep({ step: STEP, maxSteps: 5 });
+  const sim = clock.fixedStep({ step: STEP, maxSteps: STEPS });
   const story = createStory((cue) => audio.cue(cue));
   const player = createPlayer({ view, story, audio, sense });
   let laid = false;
@@ -230,7 +232,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     pointing: player.pointing,
 
     frame(frame: Frame) {
-      const dt = Math.min(frame.dt, 1 / 15);
+      // A slow frame slows the story down with the duvet
+      const dt = Math.min(frame.dt, STEP * STEPS);
       seconds += dt;
       view.update(dt);
       player.update(dt);
@@ -240,11 +243,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const tall = surface.height > surface.width;
       // Whoever plays may zoom, on top of where the story has the camera
       zoom *= view.goal.distance / asked;
-      const near = 1 - now.close * (tall ? STEPS_BACK : CLOSE_UP.near);
-      view.goal.distance = distanceOf(surface) * (1 + now.back * STEPS_BACK) * near * zoom;
-      asked = view.goal.distance;
+      const close = tall ? now.closer : now.close;
+      const away = (1 + now.back * STEPS_BACK) * (1 - close * CLOSE_UP.near) * zoom;
+      const [nearest, farthest] = view.distanceRange;
+      asked = Math.min(farthest, Math.max(nearest, distanceOf(surface) * away));
+      view.goal.distance = asked;
       for (const [k, to] of (tall ? CLOSE_UP.tall : CLOSE_UP.wide).entries()) {
-        view.goal.target[k] = TARGET[k] + (to - TARGET[k]) * now.close;
+        view.goal.target[k] = TARGET[k] + (to - TARGET[k]) * close;
       }
       if (tall !== wasTall) view.goal.pitch = pitchOf(surface);
       wasTall = tall;
@@ -274,7 +279,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         flies: now.flying ? 1 : 0,
         carry: [0, now.carry[0] * dt, now.carry[1] * dt],
       });
-      duvet.billow.write(d.vec2f(now.toss, now.wave));
+      duvet.billow.write(d.vec4f(now.toss, now.wave, now.through, 0));
       duvet.hands.write(gripsOf(now, grip));
       noodles.grasps.write(graspsOf(now, sleeper.joints));
       noodles.update(sleeper, now, seconds, tall ? 0.72 : 1);

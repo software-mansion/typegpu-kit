@@ -29,7 +29,7 @@ export const WALL = -1.62;
 /** The round body of the sleeper: its radius, half thickness and rim, in metres. */
 export const DISC = { radius: 0.37, half: 0.14, rounding: 0.07 };
 /** Round cones the duvet lies on besides the disc. */
-export const LIMBS = 10;
+export const LIMBS = 9;
 
 /** Capsule with a radius at either end. */
 export const Limb = d.struct({ a: d.vec4f, b: d.vec4f });

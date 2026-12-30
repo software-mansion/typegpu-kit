@@ -1,5 +1,5 @@
 import { passes, targets, text, type Baked, type Frame } from '@typegpu/kit';
-import type { TgpuRoot } from 'typegpu';
+import type { TgpuCommandEncoder, TgpuRoot } from 'typegpu';
 
 /** Pixels of the page the duvet's patches and the wall read their words from. */
 const PAGE = { width: 640, height: 640 };
@@ -48,7 +48,7 @@ export function createPage(root: TgpuRoot, baked: Baked) {
   return {
     ink: page.ink,
     /** Names the morning after `snoozes`. */
-    record(frame: Frame, snoozes: number) {
+    record(frame: Frame | TgpuCommandEncoder, snoozes: number) {
       if (snoozes === shown) return;
       shown = snoozes;
       const name = MORNINGS[Math.min(snoozes, MORNINGS.length - 1)];

@@ -140,7 +140,7 @@ export function createSewing(root: TgpuRoot, page: Page['ink']) {
       const push = std.select(pressed.$.x, pressed.$.y, isStop);
       // Satin stitch runs across the letters
       const satin = 0.93 + 0.07 * std.sin(cloth.x * 900) * std.saturate(1.2 - soft * 900);
-      let felt = dye * (1 + thread * 0.1) * (1 - push * 0.18);
+      let felt = dye * (1 + thread * 0.1) * (1 - push * 0.32);
       const border = stitches(patch + 0.02, cloth.x + cloth.y, soft);
       felt = std.mix(felt, std.mix(dye, COTTON, 0.65), border * 0.9);
       felt = std.mix(felt, ink * satin, inked * within);

@@ -17,8 +17,8 @@ export function createLanding(root: TgpuRoot) {
   const steps = root.createUniform(d.f32, 1);
   const tick = root.createMutable(Tick);
 
-  /** Keeps a particle that was at `before` out of everything, with friction. */
-  const land = (at: d.v3f, before: d.v3f) => {
+  /** Keeps a particle that was at `before` out of everything, with friction, or `through` the sleeper. */
+  const land = (at: d.v3f, before: d.v3f, through: boolean) => {
     'use gpu';
     let p = d.vec3f(at);
     // What the sleeper's body did since the last frame, one substep of it
@@ -40,7 +40,7 @@ export function createLanding(root: TgpuRoot) {
     );
     const rim = std.max(corner, d.vec2f());
     const near = std.length(rim) + std.min(std.max(corner.x, corner.y), 0) - DISC.rounding - SKIN;
-    if (near < 0) {
+    if (near < 0 && !through) {
       let normal = axis * sign;
       if (corner.x > 0 && corner.y > 0) {
         normal = std.normalize(out * rim.x + axis * (sign * rim.y));
@@ -61,7 +61,7 @@ export function createLanding(root: TgpuRoot) {
       const way = p - spot.xyz;
       const far = std.max(std.length(way), 1e-6);
       const deep = spot.w + SKIN - far;
-      if (deep > 0) {
+      if (deep > 0 && !through) {
         const carried = std.mix(will.a.xyz - was.a.xyz, will.b.xyz - was.b.xyz, t) / whole;
         p = resist(p, before, way / far, deep, carried, FRICTION.body);
       }

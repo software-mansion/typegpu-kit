@@ -18,6 +18,8 @@ interface Parts {
 
 /** Seconds without a pointer until the touch dot comes back. */
 const PATIENCE = 5;
+/** Seconds after which a stroke that took no hold of the duvet has missed. */
+const MISSES = 0.3;
 /** Metres from a patch's middle that a tap still presses it. */
 const NEAR = 0.36;
 /** Metres up at which the ray's place on the bed is taken. */
@@ -94,6 +96,9 @@ export function createPlayer({ view, story, audio, sense }: Parts) {
     now.finger.y = spot[1];
   };
 
+  /** Whether the duvet has reported that this stroke took hold of it. */
+  const holdsFabric = () => sense.latest?.stroke === now.stroke;
+
   /** Lets the touch dot pull while nobody else does. */
   const haunt = (dt: number) => {
     ghost.update(dt, story.now.ringing > 0, story.now.torn);
@@ -120,6 +125,7 @@ export function createPlayer({ view, story, audio, sense }: Parts) {
     // Once the duvet flies, it takes the dot along
     show(story.now.exposed && held ? [held.x, held.y, held.z] : at);
     if (starts) grab();
+    else if ((now.holding ?? 0) > MISSES && !story.now.exposed && !holdsFabric()) ghost.leave();
   };
 
   const pointing: Pointing = {
@@ -183,9 +189,7 @@ export function createPlayer({ view, story, audio, sense }: Parts) {
         return;
       }
       now.holding += dt;
-      // A stroke counts once the duvet reports that it holds fabric
-      const sure = ghost.now.holds || sense.latest?.stroke === now.stroke;
-      now.pull = sure ? to[1] - from[1] + Math.abs(to[0] - from[0]) * 0.5 : undefined;
+      now.pull = holdsFabric() ? to[1] - from[1] + Math.abs(to[0] - from[0]) * 0.5 : undefined;
     },
   };
 }

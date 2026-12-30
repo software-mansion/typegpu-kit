@@ -35,15 +35,24 @@ const FASTEST = 11;
 const LEAVES = 0.08;
 /**
  * A billow: how high it lifts the duvet, how much higher the wave that runs down it, how far its
- * sides hang below its middle, the height of the ripples through it, its share of the way a substep, and its top speed.
+ * sides hang below its middle, the height of the ripples through it, how far the wave runs before
+ * it lands on the sleeper, its share of the way a substep, and its top speed.
  */
-const BILLOW = { high: 0.45, flies: 0.5, trails: 0.7, ripples: 0.13, gain: 0.006, fastest: 5 };
+const BILLOW = {
+  high: 0.45,
+  flies: 0.5,
+  trails: 0.7,
+  ripples: 0.13,
+  rises: 0.34,
+  gain: 0.006,
+  fastest: 5,
+};
 
 /**
  * Hands that can hold the duvet: the pointer, the sleeper's left and right, four that spread it
- * out again, as kicking feet do, and four along the hem.
+ * out again, as kicking feet do, six along the hem, and two at the sides of either button.
  */
-export const HANDS = 11;
+export const HANDS = 17;
 
 export const Hand = d.struct({
   /** Where the hand takes the fabric it holds. */
@@ -72,6 +81,8 @@ export const Ray = d.struct({
   stroke: d.u32,
 });
 
+/** Metres from the eye at which a pointer still drags: past the farthest the camera goes. */
+const FARTHEST = 24;
 /** World z past which the pointer carries nothing: the duvet would end up behind the sleeper. */
 const HEADBOARD = -0.35;
 
@@ -105,8 +116,11 @@ export function createDuvet(root: TgpuRoot) {
   const { bodies, steps, tick, land } = createLanding(root);
   const hands = root.createUniform(d.arrayOf(Hand, HANDS));
   const ray = root.createUniform(Ray);
-  /** How strongly the sleeper billows the duvet back over the bed, and how far the wave is, from 0 to 1. */
-  const billow = root.createUniform(d.vec2f);
+  /**
+   * How strongly the sleeper billows the duvet back over the bed and how far the wave is, from 0 to
+   * 1, and 1 when it has to come through the sleeper.
+   */
+  const billow = root.createUniform(d.vec4f);
   const picked = root.createMutable(Picked);
   const heldBuffer = root.createBuffer(Held).$usage('storage');
   const held = heldBuffer.as('mutable');
@@ -252,7 +266,9 @@ export function createDuvet(root: TgpuRoot) {
       }
     }
 
-    p = land(p, before);
+    // A billow that starts behind the sleeper rises through them
+    const rises = billow.$.x * billow.$.z > 0 && billow.$.y < BILLOW.rises;
+    p = land(p, before, rises);
 
     let velocity = (p - before) / DT;
     const speed = std.length(velocity);
@@ -314,7 +330,7 @@ export function createDuvet(root: TgpuRoot) {
     const fall = std.dot(ray.$.direction, slope);
     if (fall > -0.02) return;
     const far = std.dot(held.$.at - ray.$.origin, slope) / fall;
-    if (far > 0 && far < 12) {
+    if (far > 0 && far < FARTHEST) {
       const to = ray.$.origin + ray.$.direction * far;
       // Stopped at the headboard, it stays on the slope
       const back = std.max(HEADBOARD - to.z, 0);

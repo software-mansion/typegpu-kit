@@ -65,7 +65,7 @@ export function createContacts(root: TgpuRoot, points: { readonly $: d.v4f[] }) 
     {
       low: d.vec3f(-2, -0.62, -1.6),
       size: d.vec3f(4, 2.4, 5),
-      sight: DEEPEST + 0.005,
+      sight: Math.hypot(DEEPEST, WIDE),
       item: Touch,
       position: (index) => {
         'use gpu';

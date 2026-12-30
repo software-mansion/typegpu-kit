@@ -21,11 +21,11 @@ const SPREADS = [-1, 1].flatMap((side) => [
   },
 ]);
 /** Where else the hem is taken, across the bed in metres: near the hands and at its corners. */
-const HEMS = [-1.24, -0.78, 0.78, 1.24].map((x) => ({
+const HEMS = [-1.24, -0.78, -GRASP, GRASP, 0.78, 1.24].map((x) => ({
   particle: particleAt(WIDTH / 2 + x, 0),
   x,
   /** The corners trail the hands. */
-  low: Math.abs(x) - 0.7,
+  low: Math.max(0, Math.abs(x) - 0.7),
 }));
 const BUTTON = {
   vertex: vertexAt(PATCHES.snooze.x, PATCHES.snooze.y),
@@ -34,6 +34,23 @@ const BUTTON = {
 
 /** Where the sleeper holds Snooze up to be read, and where its slap presses it to, in the world. */
 const SHOWN: Triple = [-0.47, 0.36, 0.86];
+/** The sides of both buttons, on the fabric and where they are held up to be read. */
+const SIDES = (['snooze', 'stop'] as const).flatMap((name, button) =>
+  [-1, 1].map((side) => {
+    const { x, y, halfX } = PATCHES[name];
+    const off = side * halfX * 0.85;
+    return {
+      button,
+      particle: particleAt(x + off, y),
+      goal: [
+        (button === 0 ? SHOWN[0] : -SHOWN[0]) + off * 0.92,
+        // Its outer end hangs lower, as the duvet does
+        SHOWN[1] - (side === (button === 0 ? -1 : 1) ? 0.1 : 0),
+        SHOWN[2],
+      ] as Triple,
+    };
+  }),
+);
 const DENT: Triple = [-0.45, 0.12, 0.84];
 
 /** Who holds the duvet, for its solver: the pointer by `grip`, the sleeper's hands and its feet. */
@@ -64,6 +81,13 @@ export const gripsOf = (now: Now, grip: number) => [
     pull: 9,
     fist: 0.2,
   })),
+  ...SIDES.map(({ button, particle, goal }) => ({
+    goal,
+    grip: now.shown[button],
+    particle,
+    pull: 3,
+    fist: 0.24,
+  })),
 ];
 
 /** Where the sleeper's gloves are drawn: on the duvet, or raised beside its shoulders as it turns. */
@@ -77,7 +101,7 @@ export const graspsOf = (now: Now, { shoulders, right }: Joints) => {
   return now.hands.map((hand, k) => {
     const side = k === 0 ? -1 : 1;
     const slaps = hand.on === 'snooze';
-    const beside = turned(side * 0.08, 0.14, 0.24);
+    const beside = turned(side * 0.17, 0.1, 0.14);
     return {
       free: beside.map(
         (off, axis) => (shoulders[k][axis] + off) * (1 - hand.raised) + RAISED[axis] * hand.raised,

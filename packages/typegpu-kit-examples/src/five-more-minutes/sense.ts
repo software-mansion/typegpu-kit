@@ -21,6 +21,8 @@ const Sense = d.struct({
   stop: d.vec3f,
   /** Metres between the duvet's sides, across its patches. */
   wide: d.f32,
+  /** How many particles are behind the dial. */
+  behind: d.f32,
 });
 
 const SNOOZE = particleAt(PATCHES.snooze.x, PATCHES.snooze.y);
@@ -37,15 +39,15 @@ export function createSense(root: TgpuRoot, duvet: Duvet) {
       'use gpu';
       const body = duvet.bodies.$[1];
       let over = d.f32(0);
-      // Only a pull asks for the cover
-      const rows = std.select(d.u32(0), d.u32(ALONG), duvet.hands.$[0].grip > 0);
-      for (let j = d.u32(0); j < rows; j += SPARSE) {
+      let behind = d.f32(0);
+      for (let j = d.u32(0); j < ALONG; j += SPARSE) {
         for (let i = d.u32(0); i < ACROSS; i += SPARSE) {
           const off = duvet.points.$[j * ACROSS + i].xyz - body.middle.xyz;
           const high = std.dot(off, body.axis.xyz);
           const wide = std.length(off - body.axis.xyz * high);
-          if (high > 0 && high < 0.5 && wide < DISC.radius * 0.85) {
-            over += 1;
+          if (wide < DISC.radius * 0.85) {
+            over += std.select(d.f32(0), d.f32(1), high > 0 && high < 0.5);
+            behind += std.select(d.f32(0), d.f32(1), high < 0 && high > -0.5);
           }
         }
       }
@@ -55,9 +57,10 @@ export function createSense(root: TgpuRoot, duvet: Duvet) {
         held: duvet.points.$[std.select(particle, 0, missed)].xyz,
         stroke: std.select(duvet.ray.$.stroke, 0, missed),
         snooze: duvet.points.$[SNOOZE].xyz,
-        cover: std.select(d.f32(1), std.saturate(over / COVERS), rows > 0),
+        cover: std.saturate(over / COVERS),
         stop: duvet.points.$[STOP].xyz,
         wide: std.distance(duvet.points.$[LEFT].xyz, duvet.points.$[RIGHT].xyz),
+        behind,
       });
     }),
   });

@@ -11,13 +11,13 @@ const PULL = [
   [1.5, 1.04],
   [1.92, 1.1],
   [2.06, 0.62],
-  [2.45, 1.36],
-  [3, 1.5],
-  [9, 1.55],
+  [2.45, 1.32],
+  [3, 1.42],
+  [9, 1.45],
 ] as const;
 /** Seconds the alarm rings before the dot taps Stop, how long it presses, and when it takes hold. */
-const TAPS = { at: 0.1, for: 0.22 };
-const LATE = 0.62;
+const TAPS = { at: 0.22, for: 0.3 };
+const LATE = 0.86;
 
 const pullAt = (t: number) => {
   const next = PULL.findIndex(([at]) => at > t);

@@ -52,6 +52,8 @@ const HAIRS = 5;
 const PER_HAND = 4 + FINGERS;
 /** How much bigger the gloves are than their points below say. */
 const GLOVES = 1.22;
+/** Metres from its shoulder at which a hand begins to let go, and has. */
+const REACH = { lets: 1.5, ends: 1.9 };
 /** How far over the fabric a slapping hand's middle lies, in metres. */
 const LIES = 0.105;
 const COUNT = PER_HAND * 2 + 2 + HAIRS + MARKS;
@@ -83,7 +85,9 @@ export function createNoodles(root: TgpuRoot, quilt: Quilt) {
     if (k >= 2) return;
     const grasp = grasps.$[k];
     const spot = quilt.frameAt(grasp.vertex);
-    const held = grasp.held;
+    // An arm lets go before it stretches across the room
+    const far = std.distance(grasp.free, spot.at);
+    const held = grasp.held * (1 - std.smoothstep(REACH.lets, REACH.ends, far));
     // A slap keeps its own direction and lies on the fabric rather than closing round its edge
     const closes = held * (1 - grasp.slaps);
     const over = d.vec3f(0, grasp.slaps * LIES, 0);
@@ -348,10 +352,10 @@ export function createNoodles(root: TgpuRoot, quilt: Quilt) {
           PER_HAND * 2 + 2 + h,
           [
             place(lean * 0.05, 0, 0),
-            place(lean * 0.16, long * 0.5, 0.05),
-            place(lean * 0.5 + wave, long * 0.95, 0.09 + wave),
+            place(lean * 0.12, long * 0.5, 0.05),
+            place(lean * 0.3 + wave, long * 0.95, 0.09 + wave),
             place(
-              lean * 0.95 + wave * 2,
+              lean * 0.5 + wave * 2,
               long * (1.05 - Math.abs(lean) * 0.5),
               0.02 + Math.abs(lean) * 0.12,
             ),
