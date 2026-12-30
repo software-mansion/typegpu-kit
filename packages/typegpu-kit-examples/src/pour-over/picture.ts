@@ -30,10 +30,38 @@ const STREAM = 0.021;
 const BUBBLES = 6.2;
 
 /** The stream, seen: where it lands, its flow from 0 to 1, its top and the time. */
-export const Stream = d.struct({ at: d.vec2f, flow: d.f32, front: d.f32, tail: d.f32, time: d.f32 });
+export const Stream = d.struct({
+  at: d.vec2f,
+  flow: d.f32,
+  front: d.f32,
+  tail: d.f32,
+  time: d.f32,
+});
 
 const Seen = d.struct({ color: d.vec4f, depth: d.f32 });
 const Bubble = d.struct({ normal: d.vec3f, along: d.f32, id: d.f32, life: d.f32 });
+
+/** A coffee-brown soap film over what lies behind it. */
+const bubbleColor = (
+  point: d.v3f,
+  direction: d.v3f,
+  bubble: d.Infer<typeof Bubble>,
+  sun: number,
+  behind: d.v3f,
+) => {
+  'use gpu';
+  const edge = 1 - std.saturate(-std.dot(direction, bubble.normal));
+  const rim = edge * edge * edge;
+  const mirrored = std.reflect(direction, bubble.normal);
+  // The far side of the film mirrors the window too, upside down
+  const inner = std.reflect(direction, std.normalize(bubble.normal * d.vec3f(-1, 1, -1)));
+  const hue = edge * 11 + bubble.id * 6 + bubble.normal.y * 5 + bubble.life * 4;
+  const film = 0.5 + 0.5 * std.cos(d.vec3f(0, 2.1, 4.2) + hue);
+  const shine =
+    seenFrom(point, mirrored, 0.015) * (0.05 + rim * 0.5) + roomFrom(inner, 0.03) * 0.012;
+  const skin = CREMA[0] * (0.05 + rim * 0.75) * (0.3 + sun * 0.9);
+  return behind * (1 - rim * 0.55) * 0.92 + shine * (0.45 + film) + skin;
+};
 
 interface PictureOptions {
   readonly water: Water;
@@ -220,8 +248,7 @@ export function createPicture(root: TgpuRoot, { water, grounds, aa }: PictureOpt
     const time = stream.$.time;
     const off = place - stream.$.at;
     const ring = std.length(off);
-    const rings =
-      std.sin(ring * 95 - time * 26) * std.exp(-ring * 5.5) * stream.$.flow * 0.17;
+    const rings = std.sin(ring * 95 - time * 26) * std.exp(-ring * 5.5) * stream.$.flow * 0.17;
     const outward = (off / std.max(ring, 0.01)) * rings;
     const fine = grounds.frothAt(place * 1.3 + time * 0.03).zw * (0.006 + speed * 0.05);
     const lip = std.exp(-depth / 0.007);
@@ -263,10 +290,13 @@ export function createPicture(root: TgpuRoot, { water, grounds, aa }: PictureOpt
     const domed = std.normalize(d.vec3f(-froth.z * 0.32 - calm.x, 1, -froth.w * 0.32 - calm.y));
     // Fines streak it darker along the current
     const cream = std.mix(
-      CREMA[0], CREMA[1], std.saturate(shape.z * 0.7 + froth.x * 0.6 - 0.2 - silt * 0.42),
+      CREMA[0],
+      CREMA[1],
+      std.saturate(shape.z * 0.7 + froth.x * 0.6 - 0.2 - silt * 0.42),
     );
     const wall = std.smoothstep(0, 0.1, froth.y);
-    const foamLit = SUNLIGHT * (std.saturate(std.dot(domed, SUN)) * sun * 0.26) + softLight(domed) * 0.55;
+    const foamLit =
+      SUNLIGHT * (std.saturate(std.dot(domed, SUN)) * sun * 0.26) + softLight(domed) * 0.55;
     const foamy = cream * foamLit * std.mix(0.55, 1, wall);
 
     const top = std.normalize(std.mix(normal, domed, cover * 0.8));
@@ -279,29 +309,6 @@ export function createPicture(root: TgpuRoot, { water, grounds, aa }: PictureOpt
     return color + SUNLIGHT * (glint * sun * 5 * (1 - cover * 0.6));
   };
 
-  /** A coffee-brown soap film over what lies behind it. */
-  const bubbleColor = (
-    point: d.v3f,
-    direction: d.v3f,
-    bubble: d.Infer<typeof Bubble>,
-    sun: number,
-    behind: d.v3f,
-  ) => {
-    'use gpu';
-    const edge = 1 - std.saturate(-std.dot(direction, bubble.normal));
-    const rim = edge * edge * edge;
-    const mirrored = std.reflect(direction, bubble.normal);
-    // The far side of the film mirrors the window too, upside down
-    const inner = std.reflect(direction, std.normalize(bubble.normal * d.vec3f(-1, 1, -1)));
-    const hue = edge * 11 + bubble.id * 6 + bubble.normal.y * 5 + bubble.life * 4;
-    const film = 0.5 + 0.5 * std.cos(d.vec3f(0, 2.1, 4.2) + hue);
-    const shine =
-      seenFrom(point, mirrored, 0.015) * (0.05 + rim * 0.5) +
-      roomFrom(inner, 0.03) * 0.012;
-    const skin = CREMA[0] * (0.05 + rim * 0.75) * (0.3 + sun * 0.9);
-    return behind * (1 - rim * 0.55) * 0.92 + shine * (0.45 + film) + skin;
-  };
-
   /** Lays the glassy stream from the kettle over what lies behind it. */
   const withStream = (origin: d.v3f, direction: d.v3f, along: number, behind: d.v3f) => {
     'use gpu';
@@ -309,10 +316,12 @@ export function createPicture(root: TgpuRoot, { water, grounds, aa }: PictureOpt
     const a = std.dot(direction.xz, direction.xz);
     const nearest = -std.dot(from, direction.xz) / a;
     const height = origin.y + direction.y * nearest;
-    if (nearest > along || height < stream.$.front || height > stream.$.tail) return d.vec3f(behind);
+    if (nearest > along || height < stream.$.front || height > stream.$.tail)
+      return d.vec3f(behind);
     const time = stream.$.time;
     const beads = std.sin(height * 21 + time * 34) * 0.12 + std.sin(height * 47 + time * 61) * 0.06;
-    const radius = STREAM * std.sqrt(stream.$.flow) * (1 + beads) * (1.35 - 0.25 * std.saturate(height));
+    const radius =
+      STREAM * std.sqrt(stream.$.flow) * (1 + beads) * (1.35 - 0.25 * std.saturate(height));
     const side = from + direction.xz * nearest;
     const across = std.length(side) / std.max(radius, 0.0001);
     if (across >= 1) return d.vec3f(behind);
@@ -326,59 +335,62 @@ export function createPicture(root: TgpuRoot, { water, grounds, aa }: PictureOpt
     const edge = std.pow(across, 5);
     const through = behind * std.mix(d.vec3f(0.98, 0.95, 0.9), d.vec3f(0.35, 0.28, 0.24), edge);
     const shine = seenFrom(d.vec3f(0, RIM, 0), std.normalize(mirrored + d.vec3f(0, 0.9, 0)), 0.05);
-    return through + shine * (0.07 + 0.35 * edge) + d.vec3f(0.5) * std.smoothstep(0.75, 0.95, bulge) * 0.25;
+    return (
+      through +
+      shine * (0.07 + 0.35 * edge) +
+      d.vec3f(0.5) * std.smoothstep(0.75, 0.95, bulge) * 0.25
+    );
   };
 
-  const drawing = passes
-    .drawing({
-      ...passes.fullScreen,
-      label: 'pour-over',
-      pixelOf: (corner) => {
-        'use gpu';
-        const uv = aa.unjitter(corner.uv);
-        const camera = cameras.current.$;
-        const ray = cameras.rayOf(camera, d.vec2f(uv.x, 1 - uv.y) * 2 - 1);
-        const origin = ray.origin;
-        const direction = ray.direction;
-        const rim = (RIM - origin.y) / direction.y;
-        const entry = origin + direction * rim;
-        let along = rim;
-        let color = d.vec3f();
-        if (std.length(entry.xz) < RIM_RADIUS - 0.006) {
-          along = reachRelief(origin, direction, rim);
-          const point = origin + direction * along;
-          const surface = surfaceAt(point.xz);
-          const depth = surface.y - surface.x;
-          const lit = shading.sunShare(shading.pointAt(point, d.vec3f(0, 1, 0)));
-          const sun = lit * overDunes(point);
-          const shape = water.shapeAt(uvOf(point.xz));
-          if (depth > 0) {
-            color = waterColor(point, direction, depth, sun);
-          } else {
-            color = groundColor(point, direction, sun, d.f32(0));
-          }
-          const gas = shape.w * std.smoothstep(0.004, 0.05, shape.x - paperAt(point.xz));
-          const chance = gas * bubbling.$ * 0.75;
-          if (chance > 0.01) {
-            const bubble = bubbleAt(origin, direction, along, chance);
-            if (bubble.along > 0) {
-              color = bubbleColor(origin + direction * bubble.along, direction, bubble, sun, color);
-              along = bubble.along;
-            }
-          }
+  const drawing = passes.drawing({
+    ...passes.fullScreen,
+    label: 'pour-over',
+    pixelOf: (corner) => {
+      'use gpu';
+      const uv = aa.unjitter(corner.uv);
+      const camera = cameras.current.$;
+      const ray = cameras.rayOf(camera, d.vec2f(uv.x, 1 - uv.y) * 2 - 1);
+      const origin = ray.origin;
+      const direction = ray.direction;
+      const rim = (RIM - origin.y) / direction.y;
+      const entry = origin + direction * rim;
+      let along = rim;
+      let color = d.vec3f();
+      if (std.length(entry.xz) < RIM_RADIUS - 0.006) {
+        along = reachRelief(origin, direction, rim);
+        const point = origin + direction * along;
+        const surface = surfaceAt(point.xz);
+        const depth = surface.y - surface.x;
+        const lit = shading.sunShare(shading.pointAt(point, d.vec3f(0, 1, 0)));
+        const sun = lit * overDunes(point);
+        const shape = water.shapeAt(uvOf(point.xz));
+        if (depth > 0) {
+          color = waterColor(point, direction, depth, sun);
         } else {
-          along = reachOutside(origin, direction, std.max(0, rim - 0.05));
-          color = colorOutside(origin + direction * along, direction);
+          color = groundColor(point, direction, sun, d.f32(0));
         }
-        color = withStream(origin, direction, along, color);
-        const clip = camera.viewProjection * d.vec4f(origin + direction * along, 1);
-        return Seen({ color: d.vec4f(color, 1), depth: std.saturate(clip.z / clip.w) });
-      },
-      depthOf: (seen) => {
-        'use gpu';
-        return seen.depth;
-      },
-    });
+        const gas = shape.w * std.smoothstep(0.004, 0.05, shape.x - paperAt(point.xz));
+        const chance = gas * bubbling.$ * 0.75;
+        if (chance > 0.01) {
+          const bubble = bubbleAt(origin, direction, along, chance);
+          if (bubble.along > 0) {
+            color = bubbleColor(origin + direction * bubble.along, direction, bubble, sun, color);
+            along = bubble.along;
+          }
+        }
+      } else {
+        along = reachOutside(origin, direction, std.max(0, rim - 0.05));
+        color = colorOutside(origin + direction * along, direction);
+      }
+      color = withStream(origin, direction, along, color);
+      const clip = camera.viewProjection * d.vec4f(origin + direction * along, 1);
+      return Seen({ color: d.vec4f(color, 1), depth: std.saturate(clip.z / clip.w) });
+    },
+    depthOf: (seen) => {
+      'use gpu';
+      return seen.depth;
+    },
+  });
 
   /** How lively the big bubbles are, from 0 to 1. */
   const bubbling = root.createUniform(d.f32, 0);

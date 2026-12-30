@@ -1,6 +1,6 @@
 import { readback } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import type { createAfloat } from './afloat.ts';
+import type { Afloat } from './afloat.ts';
 import { paperAt, uvOf } from './relief.ts';
 import type { Water } from './water.ts';
 
@@ -12,16 +12,16 @@ const Report = d.struct({
   /** Water drained through a place on average, and how unevenly, from 0. */
   through: d.f32,
   uneven: d.f32,
-  /** Water still standing, in world units cubed, and the share of the bed that is worn through. */
+  /** Water still standing, in world units cubed. */
   standing: d.f32,
-  worn: d.f32,
-  /** Share of the bed that is wet. */
-  wet: d.f32,
   /** How far the boat and the house are afloat, and seconds each has sailed. */
   boat: d.f32,
   house: d.f32,
   boatSailed: d.f32,
   houseSailed: d.f32,
+  /** Seconds the stream has spent on each. */
+  boatStruck: d.f32,
+  houseStruck: d.f32,
 });
 export type Report = d.Infer<typeof Report>;
 
@@ -29,20 +29,16 @@ export const UNTASTED: Report = {
   through: 0,
   uneven: 0,
   standing: 0,
-  worn: 0,
-  wet: 0,
   boat: 0,
   house: 0,
   boatSailed: 0,
   houseSailed: 0,
+  boatStruck: 0,
+  houseStruck: 0,
 };
 
 /** Measures the bed on the GPU and brings the result back a few times a second. */
-export function createTaster(
-  root: TgpuRoot,
-  water: Water,
-  afloat: ReturnType<typeof createAfloat>,
-) {
+export function createTaster(root: TgpuRoot, water: Water, afloat: Afloat) {
   const report = root.createMutable(Report);
   const tasting = root.createComputePipeline({
     compute: tgpu.computeFn({ workgroupSize: [1] })(() => {
@@ -50,8 +46,6 @@ export function createTaster(
       let sum = d.f32(0);
       let squares = d.f32(0);
       let count = d.f32(0);
-      let worn = d.f32(0);
-      let wet = d.f32(0);
       let standing = d.f32(0);
       for (let j = 0; j < SAMPLES; j++) {
         for (let i = 0; i < SAMPLES; i++) {
@@ -63,8 +57,6 @@ export function createTaster(
             const past = water.pastAt(uv);
             sum += past.w;
             squares += past.w * past.w;
-            worn += std.smoothstep(0.35, 0.6, past.y);
-            wet += shape.w;
             count += 1;
           }
         }
@@ -77,12 +69,12 @@ export function createTaster(
         through: mean,
         uneven: spread / std.max(mean, 0.01),
         standing: (standing * 2.8 * 2.8) / (SAMPLES * SAMPLES),
-        worn: worn / std.max(count, 1),
-        wet: wet / std.max(count, 1),
         boat: boat.afloat,
         house: house.afloat,
         boatSailed: boat.sailed,
         houseSailed: house.sailed,
+        boatStruck: boat.struck,
+        houseStruck: house.struck,
       });
     }),
   });
@@ -102,56 +94,69 @@ export interface Note {
   readonly line: string;
 }
 
-/** The tasting note, honest to a fault. `grams` is the water poured, and `round` picks a wording. */
-export function noteOf(report: Report, grams: number, round: number): Note {
-  const pick = (lines: readonly string[]) => lines[round % lines.length] ?? '';
-  const even = Math.max(0, 1 - report.uneven);
+/**
+ * The tasting note, honest to a fault. `grams` is the water poured, `round` picks a wording, and
+ * `played` tells a brew by hand from one that the app poured itself.
+ */
+export function noteOf(report: Report, grams: number, round: number, played: boolean): Note {
+  const pick = (lines: readonly (readonly [string, string])[]) => lines[round % lines.length]!;
+  // Slow circles wet the bed to about 0.4, and a stream held still leaves it past 1
+  const even = Math.min(1, Math.max(0, 1.3 - report.uneven * 1.2));
   const strength = Math.min(1, grams / 190) * Math.min(1, 380 / Math.max(grams, 1));
-  const score = Math.round(
-    Math.min(99, 38 + 58 * Math.min(1, even * 1.5) * strength - report.worn * 160),
-  );
-  if (grams < 70) {
-    return { score: Math.min(score, 31), title: 'Damp.', line: 'Notes of dust, and of giving up.' };
-  }
-  if (report.houseSailed > 0.6) {
-    return {
-      score: Math.min(Math.round(score * 0.9), 64),
-      title: pick(['Full-bodied.', 'Structural.']),
-      line: pick([
-        'Cedar, dark chocolate, and somebody\'s roof.',
-        'Brick, warm lamplight, a hint of chimney.',
+  const best = Math.round(34 + 65 * even * strength);
+  const note = (most: number, [title, line]: readonly [string, string]): Note => ({
+    score: Math.max(3, Math.min(most, best)),
+    title,
+    line,
+  });
+
+  if (grams < 70) return note(31, ['Damp.', 'Notes of dust, and of giving up.']);
+  if (played && report.houseStruck > 0.16) {
+    return note(
+      12,
+      pick([
+        ['You aimed.', 'Brick, plaster, and a letter from his lawyer.'],
+        ['Again?', 'He has started parking the house elsewhere.'],
       ]),
-    };
+    );
   }
-  if (grams > 400) {
-    return { score: Math.min(score, 47), title: 'A lake.', line: 'Mostly lake. He has asked for a motor.' };
+  if (played && report.boatStruck > 1.1) {
+    return note(38, ['Personal.', 'Bright acidity. He was sitting right there.']);
   }
-  if (report.worn > 0.06 || even < 0.3) {
-    return {
-      score: Math.min(score, 58),
-      title: pick(['Channelled.', 'Hollow.']),
-      line: pick([
-        'It all left by one hole. So would I.',
-        'Sour, then bitter, then gone.',
+  if (grams > 400) return note(47, ['A lake.', 'Mostly lake. He has asked for a motor.']);
+  if (!played) {
+    return note(
+      64,
+      pick([
+        ['Full-bodied.', "Cedar, dark chocolate, and somebody's roof."],
+        ['Structural.', 'Warm lamplight, brick, a hint of chimney.'],
+        ['Decent.', 'Toffee, red apple, and one damp fisherman.'],
       ]),
-    };
+    );
   }
-  if (score >= 80) {
-    return {
-      score,
-      title: pick(['Transcendent.', 'Oh, wow.']),
-      line: pick([
-        'Apricot, jasmine, a standing ovation.',
-        'Peach, bergamot. He wept into the boat.',
+  if (even < 0.45) {
+    return note(
+      58,
+      pick([
+        ['Channelled.', 'It all left by one hole. So would I.'],
+        ['Hollow.', 'Sour, then bitter, then gone.'],
       ]),
-    };
+    );
   }
-  return {
-    score,
-    title: pick(['Decent.', 'Drinkable.']),
-    line: pick([
-      'Toffee, red apple, and one damp fisherman.',
-      'Hazelnut, brown sugar, wet oars.',
+  if (best >= 80) {
+    return note(
+      99,
+      pick([
+        ['Transcendent.', 'Apricot, jasmine, a standing ovation.'],
+        ['Oh, wow.', 'Peach, bergamot. He wept into the boat.'],
+      ]),
+    );
+  }
+  return note(
+    79,
+    pick([
+      ['Drinkable.', 'Hazelnut, brown sugar, wet oars.'],
+      ['Decent.', 'Toffee, red apple, and one damp fisherman.'],
     ]),
-  };
+  );
 }

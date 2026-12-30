@@ -70,7 +70,8 @@ export function createFarm(root: TgpuRoot, pool: MeshPool, water: Water, afloat:
     const off = row.position.xz - boat.at;
     const ahead = d.vec2f(std.cos(boat.yaw), -std.sin(boat.yaw));
     const hull = d.vec2f(std.dot(off, ahead) / 0.5, (off.x * ahead.y - off.y * ahead.x) / 0.26);
-    const clear = std.step(1, std.length(hull)) * std.step(0.25, std.length(row.position.xz - house.at));
+    const clear =
+      std.step(1, std.length(hull)) * std.step(0.25, std.length(row.position.xz - house.at));
     const goal = shown * aground * clear;
     const speed = std.select(dt / WITHERING, dt / GROWING, goal > row.grown);
     row.grown += std.clamp(goal - row.grown, -speed, speed);

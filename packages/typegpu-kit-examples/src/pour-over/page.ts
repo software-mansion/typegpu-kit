@@ -1,7 +1,6 @@
 import { passes, pipelines, text, type Font } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
-import type { Brew } from './brew.ts';
-import { HASTE } from './brew.ts';
+import { HASTE, type Brew } from './brew.ts';
 import { hex } from './relief.ts';
 
 const INK = d.vec4f(hex(0x2b1810), 1);
@@ -126,7 +125,8 @@ export function createPage(root: TgpuRoot, font: Font) {
       const done = std.step(at.x, (head / (SAMPLES - 1)) * size.x) * std.step(0, at.x);
       const under = done * std.step(0, at.y) * std.saturate(top - at.y + 0.5);
       const fill = under * (0.08 + (0.26 * at.y) / size.y);
-      const base = std.saturate(1 - std.abs(at.y)) * 0.3 * std.step(0, at.x) * std.step(at.x, size.x);
+      const base =
+        std.saturate(1 - std.abs(at.y)) * 0.3 * std.step(0, at.x) * std.step(at.x, size.x);
       const dot = std.saturate(width * 2.1 - std.length(at - pointAt(head)) + 0.5);
       const accent = std.max(std.max(line, dot), fill);
       const alpha = std.max(accent, base);
@@ -195,11 +195,29 @@ export function createPage(root: TgpuRoot, font: Font) {
       print('m', `${m}`, x, page.timer, page.digits, ratio, big, middle);
       const second = served ? 1.02 : 0.7;
       const colon = page.timer - (served ? 0 : page.digits * 0.05);
-      print('colon', served ? `${score[1]}` : ':', x + digit * second, colon, page.digits, ratio, big, middle);
+      print(
+        'colon',
+        served ? `${score[1]}` : ':',
+        x + digit * second,
+        colon,
+        page.digits,
+        ratio,
+        big,
+        middle,
+      );
       print('s', `${s}`, x + digit * 1.4, page.timer, page.digits, ratio, INK, middle);
       print('t', `${t}`, x + digit * 2.42, page.timer, page.digits, ratio, INK, middle);
       const grams = Math.round(now.grams);
-      print('grams', served ? served.title : `${grams} g`, left + 3 * u, page.grams, (served ? 34 : 30) * u, ratio, INK, tight);
+      print(
+        'grams',
+        served ? served.title : `${grams} g`,
+        left + 3 * u,
+        page.grams,
+        (served ? 34 : 30) * u,
+        ratio,
+        INK,
+        tight,
+      );
       print(
         'line',
         served ? served.line : now.stage === 'waiting' ? 'Hold to pour.' : `of 240 g, 15 g dose`,
@@ -211,15 +229,25 @@ export function createPage(root: TgpuRoot, font: Font) {
         { baseline: 'top', wrap: page.wide / ratio, leading: 1.35 },
       );
       print('flow', 'Flow', page.chart.x, page.rate, 14 * u, ratio, FAINT);
-      print('rate', `${(now.landing * 6.2).toFixed(1)} g/s`, page.chart.x + page.chart.wide, page.rate, 14 * u, ratio, INK, {
-        align: 'right',
-      });
+      print(
+        'rate',
+        `${(now.landing * 6.2).toFixed(1)} g/s`,
+        page.chart.x + page.chart.wide,
+        page.rate,
+        14 * u,
+        ratio,
+        INK,
+        {
+          align: 'right',
+        },
+      );
 
       const head = Math.min(SAMPLES - 1, (now.seconds / SPAN) * (SAMPLES - 1));
       const at = Math.floor(head);
       if (now.seconds === 0) flows.fill(0);
       if (now.stage === 'brewing') {
-        const wobble = 0.86 + Math.sin(now.seconds * 7.3) * 0.05 + Math.sin(now.seconds * 3.1) * 0.06;
+        const wobble =
+          0.86 + Math.sin(now.seconds * 7.3) * 0.05 + Math.sin(now.seconds * 3.1) * 0.06;
         flows[at] = now.landing * wobble;
         flows[Math.min(SAMPLES - 1, at + 1)] = flows[at] ?? 0;
       }
@@ -233,7 +261,12 @@ export function createPage(root: TgpuRoot, font: Font) {
         head,
         width: (page.tall ? 2 : 3) * u,
         flows: Array.from({ length: SAMPLES / 4 }, (_, k) =>
-          d.vec4f(flows[k * 4] ?? 0, flows[k * 4 + 1] ?? 0, flows[k * 4 + 2] ?? 0, flows[k * 4 + 3] ?? 0),
+          d.vec4f(
+            flows[k * 4] ?? 0,
+            flows[k * 4 + 1] ?? 0,
+            flows[k * 4 + 2] ?? 0,
+            flows[k * 4 + 3] ?? 0,
+          ),
         ),
       });
     },

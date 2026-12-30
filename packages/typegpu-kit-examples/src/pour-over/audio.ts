@@ -30,7 +30,13 @@ export function createSounds() {
     const samples = noise.getChannelData(0);
     for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
     /** Endless noise through a filter, and the gain that lets it be heard. */
-    const band = (ctx: AudioContext, to: AudioNode, type: BiquadFilterType, hz: number, q: number) => {
+    const band = (
+      ctx: AudioContext,
+      to: AudioNode,
+      type: BiquadFilterType,
+      hz: number,
+      q: number,
+    ) => {
       const source = ctx.createBufferSource();
       source.buffer = noise;
       source.loop = true;

@@ -18,6 +18,8 @@ const Body = d.struct({
   /** From 0 on the ground to 1 afloat, and the longest it has floated since the brew began. */
   afloat: d.f32,
   sailed: d.f32,
+  /** How much of the stream has hit it, in seconds. */
+  struck: d.f32,
 });
 
 /** The boatman's part in the story. */
@@ -108,90 +110,91 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
   };
 
   const float = root.createComputePipeline({
-    compute: tgpu.computeFn({ workgroupSize: [2], in: { gid: d.builtin.globalInvocationId } })(({
-      gid,
-    }) => {
-      'use gpu';
-      const k = gid.x;
-      const body = Body(bodies.$[k]);
-      const home = HOME.$[k];
-      const half = BUILD.$[k].x;
-      const draught = BUILD.$[k].y;
-      if (act.$.home > 0) {
-        const back = std.min(1, act.$.home * 0.12);
-        body.at = std.mix(body.at, home.xy, back);
-        body.yaw = std.mix(body.yaw, home.z, back);
-        body.velocity *= 1 - back;
-        body.spin *= 1 - back;
-        body.sailed *= 1 - back;
-      }
-      const ahead = d.vec2f(std.cos(body.yaw), -std.sin(body.yaw));
-      const beside = d.vec2f(-ahead.y, ahead.x);
-      const bow = body.at + ahead * half * 0.8;
-      const stern = body.at - ahead * half * 0.8;
-      const port = body.at + beside * half * 0.45;
-      const board = body.at - beside * half * 0.45;
-      const held = d.vec4f(
-        heldAt(bow, draught),
-        heldAt(stern, draught),
-        heldAt(port, draught),
-        heldAt(board, draught),
-      );
-      const here = water.shapeAt(uvOf(body.at));
-      const middle = heldAt(body.at, draught);
-      const support = std.max(middle, (held.x + held.y + held.z + held.w) * 0.25);
-      const deep = here.y - here.x;
-      const afloat = std.smoothstep(draught * 0.8, draught * 1.2 + 0.015, deep);
-      body.afloat = std.mix(body.afloat, afloat, 0.2);
-      body.sailed += afloat * STEP;
+    compute: tgpu.computeFn({ workgroupSize: [2], in: { gid: d.builtin.globalInvocationId } })(
+      ({ gid }) => {
+        'use gpu';
+        const k = gid.x;
+        const body = Body(bodies.$[k]);
+        const home = HOME.$[k];
+        const half = BUILD.$[k].x;
+        const draught = BUILD.$[k].y;
+        if (act.$.home > 0) {
+          const back = std.min(1, act.$.home * 0.12);
+          body.at = std.mix(body.at, home.xy, back);
+          body.yaw = std.mix(body.yaw, home.z, back);
+          body.velocity *= 1 - back;
+          body.spin *= 1 - back;
+          body.sailed *= 1 - back;
+          body.struck *= 1 - back;
+        }
+        const ahead = d.vec2f(std.cos(body.yaw), -std.sin(body.yaw));
+        const beside = d.vec2f(-ahead.y, ahead.x);
+        const bow = body.at + ahead * half * 0.8;
+        const stern = body.at - ahead * half * 0.8;
+        const port = body.at + beside * half * 0.45;
+        const board = body.at - beside * half * 0.45;
+        const held = d.vec4f(
+          heldAt(bow, draught),
+          heldAt(stern, draught),
+          heldAt(port, draught),
+          heldAt(board, draught),
+        );
+        const here = water.shapeAt(uvOf(body.at));
+        const middle = heldAt(body.at, draught);
+        const support = std.max(middle, (held.x + held.y + held.z + held.w) * 0.25);
+        const deep = here.y - here.x;
+        const afloat = std.smoothstep(draught * 0.8, draught * 1.2 + 0.015, deep);
+        body.afloat = std.mix(body.afloat, afloat, 0.2);
+        body.sailed += afloat * STEP;
 
-      // The current carries it, turns it and lets it go aground
-      const flowBow = water.driftAt(uvOf(bow)).xy;
-      const flowStern = water.driftAt(uvOf(stern)).xy;
-      const current = (flowBow + flowStern + water.driftAt(uvOf(body.at)).xy) / 3;
-      body.velocity += (current * 1.25 - body.velocity) * (STEP * 4 * afloat);
-      const steep = d.vec2f(
-        ahead * (held.y - held.x) + beside * (held.w - held.z) * 1.6,
-      );
-      const slides = std.saturate(std.length(steep) * 3 - 0.5);
-      body.velocity += steep * (STEP * std.mix(1.6 * slides, 3, afloat));
-      body.velocity *= 1 - STEP * std.mix(9, 0.35, afloat);
-      const twist = std.dot(flowBow - flowStern, beside) / (half * 1.6);
-      body.spin += (-twist * 1.3 - body.spin) * (STEP * 3 * afloat);
-      body.spin *= 1 - STEP * std.mix(10, 0.2, afloat);
+        // The current carries it, turns it and lets it go aground
+        const flowBow = water.driftAt(uvOf(bow)).xy;
+        const flowStern = water.driftAt(uvOf(stern)).xy;
+        const current = (flowBow + flowStern + water.driftAt(uvOf(body.at)).xy) / 3;
+        body.velocity += (current * 1.25 - body.velocity) * (STEP * 4 * afloat);
+        const steep = d.vec2f(ahead * (held.y - held.x) + beside * (held.w - held.z) * 1.6);
+        const slides = std.saturate(std.length(steep) * 3 - 0.5);
+        body.velocity += steep * (STEP * std.mix(1.6 * slides, 3, afloat));
+        body.velocity *= 1 - STEP * std.mix(9, 0.35, afloat);
+        const twist = std.dot(flowBow - flowStern, beside) / (half * 1.6);
+        body.spin += (-twist * 1.3 - body.spin) * (STEP * 3 * afloat);
+        body.spin *= 1 - STEP * std.mix(10, 0.2, afloat);
 
-      // The stream itself, should it be aimed at one, throws it aside
-      const hit = body.at - water.pour.$.at;
-      const near = std.length(hit);
-      const struck = std.exp(-(near * near) / 0.045) * water.pour.$.flow;
-      body.velocity += (hit / std.max(near, 0.02)) * (struck * STEP * 5.5);
-      body.spin += struck * STEP * std.select(d.f32(5), d.f32(16), k === HOUSED);
-      body.rising -= struck * STEP * 5;
+        // The stream itself, should it be aimed at one, throws it aside
+        const hit = body.at - water.pour.$.at;
+        const near = std.length(hit);
+        const struck = std.exp(-(near * near) / 0.045) * water.pour.$.flow;
+        body.velocity += (hit / std.max(near, 0.02)) * (struck * STEP * 5.5);
+        body.spin += struck * STEP * std.select(d.f32(5), d.f32(16), k === HOUSED);
+        body.struck += struck * STEP;
+        body.rising -= struck * STEP * 5;
 
-      // The paper keeps it in, and the two keep apart
-      const edge = 0.97 + std.max(0, here.y) / SLOPE - half * 0.95;
-      const out = std.length(body.at);
-      if (out > edge) {
-        body.velocity -= (body.at / out) * ((out - edge) * STEP * 40);
-      }
-      const other = bodies.$[1 - k].at;
-      const apart = body.at - other;
-      const gap = std.length(apart);
-      if (gap < 0.5) {
-        body.velocity += (apart / std.max(gap, 0.01)) * ((0.5 - gap) * STEP * 26);
-      }
-      body.at += body.velocity * STEP;
-      body.yaw += body.spin * STEP;
+        // The paper keeps it in, and the two keep apart
+        const edge = 0.97 + std.max(0, here.y) / SLOPE - half * 0.95;
+        const out = std.length(body.at);
+        if (out > edge) {
+          body.velocity -= (body.at / out) * ((out - edge) * STEP * 40);
+        }
+        const other = bodies.$[1 - k].at;
+        const apart = body.at - other;
+        const gap = std.length(apart);
+        if (gap < 0.5) {
+          body.velocity += (apart / std.max(gap, 0.01)) * ((0.5 - gap) * STEP * 26);
+        }
+        body.at += body.velocity * STEP;
+        body.yaw += body.spin * STEP;
 
-      // It heaves and leans with what holds it
-      const lift = support - body.height;
-      body.rising += (lift * 130 - body.rising * 15) * STEP;
-      body.height = std.max(body.height + body.rising * STEP, middle - 0.012);
-      const steepest = std.select(d.f32(0.45), d.f32(0.24), k === HOUSED);
-      const lean = d.vec2f((held.x - held.y) / (half * 1.6), (held.z - held.w) / (half * 0.9));
-      body.lean += (std.clamp(lean, d.vec2f(-steepest), d.vec2f(steepest)) - body.lean) * (STEP * 7);
-      bodies.$[k] = Body(body);
-    }),
+        // It heaves and leans with what holds it
+        const lift = support - body.height;
+        body.rising += (lift * 130 - body.rising * 15) * STEP;
+        body.height = std.max(body.height + body.rising * STEP, middle - 0.012);
+        const steepest = std.select(d.f32(0.45), d.f32(0.24), k === HOUSED);
+        const lean = d.vec2f((held.x - held.y) / (half * 1.6), (held.z - held.w) / (half * 0.9));
+        body.lean +=
+          (std.clamp(lean, d.vec2f(-steepest), d.vec2f(steepest)) - body.lean) * (STEP * 7);
+        bodies.$[k] = Body(body);
+      },
+    ),
   });
 
   const rows = things.gpu.device;

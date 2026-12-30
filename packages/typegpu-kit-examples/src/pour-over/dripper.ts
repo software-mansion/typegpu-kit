@@ -15,7 +15,13 @@ const LIP = { at: d.vec2f(1.475, 0.3), half: d.vec2f(0.115, 0.04), round: 0.036 
 /** The saucer it stands on. */
 const FOOT = { at: d.vec2f(1.05, PAGE + 0.05), half: d.vec2f(0.62, 0.035), round: 0.03 };
 /** The handle, a ring standing on its edge out along this way. */
-const HANDLE = { way: std.normalize(d.vec2f(0.86, 0.5)), out: 1.72, y: -0.02, ring: 0.27, tube: 0.075 };
+const HANDLE = {
+  way: std.normalize(d.vec2f(0.86, 0.5)),
+  out: 1.72,
+  y: -0.02,
+  ring: 0.27,
+  tube: 0.075,
+};
 const STEPS = 72;
 
 /** Distance to a rounded box in a slice. */
@@ -122,6 +128,7 @@ export const colorOutside = (point: d.v3f, direction: d.v3f) => {
   const fresnel = 0.04 + 0.96 * std.pow(1 - facing, 5);
   const inside = std.saturate(glazeAt(point + normal * 0.1) / 0.1);
   const lifted = std.smoothstep(-0.75, 0.25, point.y);
-  const body = GLAZE * (SUNLIGHT * (sun * 0.26) + softLight(normal) * (0.8 * inside)) * (0.35 + 0.65 * lifted);
+  const body =
+    GLAZE * (SUNLIGHT * (sun * 0.26) + softLight(normal) * (0.8 * inside)) * (0.35 + 0.65 * lifted);
   return body + std.min(roomFrom(mirrored, 0.012), d.vec3f(2.4)) * (fresnel * inside * lifted);
 };

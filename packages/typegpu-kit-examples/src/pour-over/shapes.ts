@@ -49,15 +49,19 @@ interface Placing {
   readonly scale?: readonly [number, number, number];
 }
 
+const placing = (at: d.v3f, turn: d.v3f, scale: d.v3f) => {
+  'use gpu';
+  const turned = std.rotationZ4(turn.z) * std.rotationY4(turn.y) * std.rotationX4(turn.x);
+  return std.translation4(at) * turned * std.scaling4(scale);
+};
+
 const placed = (shape: Shape, paint: Paint, { at, turn, scale }: Placing = {}): Shape => {
   const number = NAMES.indexOf(paint) + 0.5;
-  let place = std.scaling4(d.vec3f(...(scale ?? [1, 1, 1])));
-  if (turn) {
-    place = std.mul(std.rotationX4(turn[0]), place);
-    place = std.mul(std.rotationY4(turn[1]), place);
-    place = std.mul(std.rotationZ4(turn[2]), place);
-  }
-  if (at) place = std.mul(std.translation4(d.vec3f(...at)), place);
+  const place = placing(
+    d.vec3f(...(at ?? [0, 0, 0])),
+    d.vec3f(...(turn ?? [0, 0, 0])),
+    d.vec3f(...(scale ?? [1, 1, 1])),
+  );
   const painted = meshes.map(shape, meshes.Vertex, (vertex) => {
     'use gpu';
     return meshes.Vertex({
@@ -174,9 +178,13 @@ export const oar = () =>
       at: [0, 0, 0.09],
       turn: [Math.PI / 2, 0, 0],
     }),
-    placed(meshes.roundedBox({ width: 0.036, height: 0.008, depth: 0.09, radius: 0.004 }), 'stripe', {
-      at: [0, 0, 0.27],
-    }),
+    placed(
+      meshes.roundedBox({ width: 0.036, height: 0.008, depth: 0.09, radius: 0.004 }),
+      'stripe',
+      {
+        at: [0, 0, 0.27],
+      },
+    ),
   );
 
 export const house = () => {

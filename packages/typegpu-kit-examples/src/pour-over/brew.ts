@@ -35,6 +35,10 @@ const recipe = (t: number) => {
   return undefined;
 };
 
+/** Moves a value towards another by `most` at most. */
+const ease = (from: number, to: number, most: number) =>
+  from + Math.max(-most, Math.min(most, to - from));
+
 export type Cue = 'start' | 'land' | 'stop' | 'float' | 'launch' | 'serve' | 'dose';
 
 export interface BrewOptions {
@@ -90,9 +94,6 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
     now.stage = stage;
     since = 0;
   };
-  const ease = (from: number, to: number, most: number) =>
-    from + Math.max(-most, Math.min(most, to - from));
-
   const dose = () => {
     if (now.stage === 'dosing') return;
     enter('dosing');
@@ -170,8 +171,16 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
 
       // The boatman hears it coming
       const alarmed = now.stage === 'brewing' || pours || own > 0.3;
-      now.look = ease(now.look, (now.stage === 'waiting' && alarmed) || since < 0.5 ? 1 : 0, dt / 0.22);
-      now.hat = ease(now.hat, alarmed && now.stage !== 'dosing' && own + now.seconds > 0.5 ? 1 : 0, dt / 0.34);
+      now.look = ease(
+        now.look,
+        (now.stage === 'waiting' && alarmed) || since < 0.5 ? 1 : 0,
+        dt / 0.22,
+      );
+      now.hat = ease(
+        now.hat,
+        alarmed && now.stage !== 'dosing' && own + now.seconds > 0.5 ? 1 : 0,
+        dt / 0.34,
+      );
 
       if (now.stage === 'brewing') {
         now.seconds += dt;
@@ -187,7 +196,7 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
         const drained = idle > 1.1 && report.standing < 0.012;
         const brewed = now.playing ? idle > 1.6 : own > 8;
         if (brewed && (drained || idle > PATIENCE)) {
-          now.note = noteOf(report, now.grams, round);
+          now.note = noteOf(report, now.grams, round, now.playing);
           enter('served');
           cue('serve');
         }
