@@ -6,12 +6,11 @@ import { d } from 'typegpu';
 
 export type Vec3 = [number, number, number];
 
-const paint = (r: number, g: number, b: number) =>
-  srgbToLinear(d.vec3f(r / 255, g / 255, b / 255));
+const paint = (r: number, g: number, b: number) => srgbToLinear(d.vec3f(r / 255, g / 255, b / 255));
 
 /** Linear colours. */
 export const PAINT = {
-  wall: paint(255, 150, 78),
+  wall: paint(255, 176, 112),
   shell: paint(38, 30, 92),
   screen: paint(84, 104, 244),
   cotton: paint(250, 248, 243),
@@ -27,7 +26,7 @@ export const PAINT = {
 /** The phone's half width, corner radius and thickness, and the border round its screen. */
 export const PHONE = { half: 3.72, corner: 0.85, thick: 0.8, border: 0.24 };
 /** How far the wall stands behind the phone's screen. */
-export const WALL = -1.9;
+export const WALL = -1.25;
 
 /**
  * The sheet's grid. Its material coordinates run across it, 0 at the middle, and up it, 0 at the
@@ -43,6 +42,8 @@ export const SHEET = {
   low: -2.95,
 };
 export const POINTS = SHEET.columns * SHEET.rows;
+/** The grid the sheet is drawn with, a point between every two the solver moves. */
+export const DRAWN = { columns: SHEET.columns * 2 - 1, rows: SHEET.rows * 2 - 1 };
 /** Half the sheet's width. */
 export const SIDE = ((SHEET.columns - 1) * SHEET.gap) / 2;
 /** Material height of the hem at the back. */
@@ -90,5 +91,6 @@ export interface Stage {
 export function stageOf(size: { readonly width: number; readonly height: number }): Stage {
   const aspect = size.width / Math.max(size.height, 1);
   const height = Math.max(8.3, 8.1 / aspect);
-  return { height, width: height * aspect, top: height - 0.45, ground: Math.max(3.75, height * 0.5) };
+  const ground = Math.min(height * 0.5, 7.2);
+  return { height, width: height * aspect, top: height - 0.45, ground };
 }

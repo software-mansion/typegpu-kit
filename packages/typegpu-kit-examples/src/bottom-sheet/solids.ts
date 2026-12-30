@@ -35,11 +35,23 @@ export const houseAt = (p: d.v3f) => {
   return std.min(walls, roof, chimney);
 };
 
-/** Distance to everything that stands still. */
-export const sceneryAt = (p: d.v3f, place: d.Infer<typeof Scenery>) => {
+/** Whether a point is over the house or its hill, however far out of the phone. */
+export const overHouse = (p: d.v3f, place: d.Infer<typeof Scenery>) => {
   'use gpu';
-  const house = houseAt(p - d.vec3f(HOUSE.x, place.ground, HOUSE.z));
-  const hill = std.length((p - d.vec3f(HOUSE.x, place.ground - 0.3, HOUSE.z)) / d.vec3f(1.7, 0.42, 1)) - 1;
+  const off = std.abs(p.xy - d.vec2f(HOUSE.x, place.ground + 0.9));
+  return off.x < 1.75 && off.y < 1.7;
+};
+
+/** Distance to everything that stands still, with the house or without. */
+export const sceneryAt = (p: d.v3f, place: d.Infer<typeof Scenery>, housed: boolean) => {
+  'use gpu';
+  let house = houseAt(p - d.vec3f(HOUSE.x, place.ground, HOUSE.z));
+  let hill =
+    std.length((p - d.vec3f(HOUSE.x, place.ground - 0.3, HOUSE.z)) / d.vec3f(1.7, 0.42, 1)) - 1;
+  if (!housed) {
+    house = 1e3;
+    hill = 1e3;
+  }
   const half = (place.top + 4) / 2;
   const phone = sdBox3d(
     p - d.vec3f(0, place.top - half, -PHONE.thick / 2),

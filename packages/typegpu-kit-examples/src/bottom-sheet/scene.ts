@@ -16,6 +16,7 @@ import {
 } from '@typegpu/kit';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
+import { createAudio } from './audio.ts';
 import { createCloth, MOST_STEPS, STEP, type PoseInput } from './cloth.ts';
 import { createDirector } from './director.ts';
 import { createGhost } from './ghost.ts';
@@ -35,13 +36,13 @@ const TALLEST = 9;
 const FOV = 0.42;
 /** A bright morning from the upper left. */
 const LIGHT = {
-  sunDirection: [-0.62, 0.78, 0.8] as Vec3,
+  sunDirection: [-0.5, 0.72, 0.95] as Vec3,
   sunColor: [1, 0.9, 0.76] as Vec3,
-  sunIntensity: 2.45,
+  sunIntensity: 1.12,
   skyTop: [0.6, 0.72, 1] as Vec3,
-  skyBottom: [0.62, 0.44, 0.46] as Vec3,
-  skyIntensity: 0.55,
-  skyReflection: 0.5,
+  skyBottom: [0.62, 0.42, 0.5] as Vec3,
+  skyIntensity: 0.4,
+  skyReflection: 0.3,
 };
 
 /**
@@ -49,7 +50,7 @@ const LIGHT = {
  * where a sheet should stop.
  */
 export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
-  const values = { starch: 0.35, story: true };
+  const values = { starch: 0.35, story: true, sound: true };
   let stage = stageOf(surface);
 
   const screen = targets.create(root, surface, {
@@ -80,7 +81,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const light = lighting.create(root, {
     settings: LIGHT,
     shading: { sunShadow: shading.softSun(0.05) },
-    shadow: { size: 3072, extent: 20, reach: 30 },
+    shadow: { size: 3072, extent: 17, reach: 34 },
   });
   const font = text.font(root, options.font);
   const embroidery = createEmbroidery(root, font);
@@ -109,7 +110,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   prepass.add(app.renderer, linen.drawing);
   light.shadow.add(app.renderer, linen.drawing);
 
-  const glow = bloom.create(root, { source: screen.hdr, settings: { threshold: 1.1, knee: 0.4 } });
+  const glow = bloom.create(root, { source: screen.hdr, settings: { threshold: 1, knee: 0.4 } });
   const final = finish.create(root, {
     format: surface.format,
     source: screen.hdr,
@@ -118,7 +119,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   });
   await root.compile();
 
-  const ghost = createGhost(() => stage);
+  const audio = createAudio();
+  const ghost = createGhost(() => stage, audio.play);
   let guests = 2;
   /** How far the guest count is swollen, as it counts. */
   const pop = clock.spring({ stiffness: 260, damping: 11 });
@@ -146,6 +148,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (count === guests) return;
       guests = count;
       pop.velocity = 5;
+      audio.play('count');
     },
   });
 
@@ -159,9 +162,21 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   };
   let touching = false;
   const pointing = {
+    move(x, y) {
+      director.hover(reach(x, y));
+    },
+    leave() {
+      director.hover(undefined);
+    },
+    press(x, y) {
+      audio.wake();
+      director.interrupt();
+      director.tap(reach(x, y));
+    },
     drag(x, y, start) {
       const at = reach(x, y);
       if (start) {
+        audio.wake();
         director.interrupt();
         touching = true;
         view.rayAt(x, y, seen);
@@ -181,9 +196,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     knobs: {
       starch: { min: 0, max: 1, step: 0.05 },
       story: { label: 'play by itself' },
+      sound: {},
     },
     write(key) {
       if (key === 'starch') cloth.starch(values.starch);
+      if (key === 'sound') audio.volume(values.sound ? 0.7 : 0);
     },
   };
 
@@ -201,18 +218,21 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     view.goal.target = [0, stage.height / 2 - 0.1, 0];
     view.goal.distance = stage.height / 2 / Math.tan(FOV / 2) + 0.6;
     view.jump();
+    light.shadow.follow([0, stage.height / 2, 0]);
+    light.shadow.setExtent(Math.max(17, stage.height * 1.3), 34);
   };
   fit();
 
   return {
     view,
     settings,
-    pointing, debug: { cloth, ghost },
+    pointing,
+    destroy: audio.destroy,
 
     frame(frame: Frame) {
       fit();
       view.update(frame.dt);
-      if (values.story) director.update(frame.dt, touching);
+      director.update(frame.dt, touching, values.story);
 
       const compute = frame.encoder.beginComputePass();
       if (!last) {
@@ -232,6 +252,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         cloth.step(compute, between);
       }
       compute.end();
+      audio.move(ghost.quick);
 
       app.swell(pop.step(0, Math.min(frame.dt, 1 / 30)));
       linen.show(ghost.look, ghost.full);

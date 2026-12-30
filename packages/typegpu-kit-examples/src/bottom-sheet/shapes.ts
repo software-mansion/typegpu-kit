@@ -5,7 +5,8 @@ import type { meshPool } from '@typegpu/kit';
 type Vec2 = readonly [number, number];
 
 /** Points round a convex polygon with its corners rounded, counter-clockwise, with normals. */
-function rounded(corners: readonly Vec2[], radius: number, steps = 10) {
+function rounded(corners: readonly Vec2[], radius: number) {
+  const steps = Math.ceil(5 + radius * 16);
   const outline: { x: number; y: number; nx: number; ny: number }[] = [];
   for (const [i, [x, y]] of corners.entries()) {
     const [ax, ay] = corners.at(i - 1)!;

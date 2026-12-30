@@ -2,10 +2,11 @@
 // substeps, its constraints coloured into batches whose pairs share no point
 
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import { FACE, HEAD, POINTS, SHEET, SIDE } from './layout.ts';
-import { Cone, CONES, Scenery, sceneryAt } from './solids.ts';
+import { DRAWN, FACE, HEAD, HOUSE, POINTS, SHEET, SIDE } from './layout.ts';
+import { Cone, CONES, overHouse, Scenery, sceneryAt } from './solids.ts';
 
 const { columns: COLUMNS, rows: ROWS, gap: GAP } = SHEET;
+const ROOF = HOUSE.roof[0];
 
 /** Seconds per fixed step, the substeps of each, and the most steps a frame runs. */
 export const STEP = 1 / 120;
@@ -22,6 +23,9 @@ const FASTEST = 60;
 const SKIN = 0.03;
 /** Grip on the body and on the scenery: the share of the depth pushed that slides back. */
 const GRIP = { body: 0.55, scenery: 0.5 };
+/** How far out of the phone the house ends, and how fast a sheet called back slides there. */
+const CLEAR = 2.22;
+const SLIDE = 0.012;
 /** Radius of the U the fold hangs in, and half the length of cloth round it. */
 const FOLD = { radius: 0.075, half: 0.125 };
 /** Material radius that sticks to the top of the head, and that a finger pinches. */
@@ -88,6 +92,24 @@ export const materialOf = (index: number) => {
   );
 };
 
+/** The point of the drawn grid that lies on a point of the solver's. */
+const drawnAt = (index: number) => {
+  'use gpu';
+  return std.intdiv(index, COLUMNS) * 2 * DRAWN.columns + (index % COLUMNS) * 2;
+};
+
+/** Weights of a uniform cubic B-spline's four points, a share t past the second, and their slopes. */
+const weightsAt = (t: number) => {
+  'use gpu';
+  const s = 1 - t;
+  return d.vec4f(s * s * s, 4 - 3 * t * t * (1 + s), 4 - 3 * s * s * (1 + t), t * t * t) / 6;
+};
+const slopesAt = (t: number) => {
+  'use gpu';
+  const s = 1 - t;
+  return d.vec4f(-s * s, t * (3 * t - 4), s * (4 - 3 * s), t * t) * 0.5;
+};
+
 /** The batches of a substep, long reaches first and the threads themselves last. */
 function batches(bend: number): d.InferInput<typeof Batch>[] {
   const list: d.InferInput<typeof Batch>[] = [];
@@ -139,9 +161,11 @@ const softnessOf = (starch: number) => 60 * (1 - starch) ** 2 + 1.5;
 /** Simulates the sheet. Step it with the poses of the frame's steps, then read `position`. */
 export function createCloth(root: TgpuRoot, options: ClothOptions) {
   const Points = d.arrayOf(d.vec4f, POINTS);
-  const position = root.createBuffer(Points).$usage('storage').$name('sheet position');
-  const normal = root.createBuffer(Points).$usage('storage').$name('sheet normal');
-  const at = position.as('mutable');
+  const Surface = d.arrayOf(d.vec4f, DRAWN.columns * DRAWN.rows);
+  const position = root.createBuffer(Surface).$usage('storage').$name('sheet drawn');
+  const normal = root.createBuffer(Surface).$usage('storage').$name('sheet normal');
+  const drawn = position.as('mutable');
+  const at = root.createMutable(Points).$name('sheet position');
   const facing = normal.as('mutable');
   const before = root.createMutable(Points).$name('sheet before');
   const speed = root.createMutable(Points).$name('sheet speed');
@@ -178,7 +202,7 @@ export function createCloth(root: TgpuRoot, options: ClothOptions) {
     at.$[gid.x] = d.vec4f(p, 1);
     before.$[gid.x] = d.vec4f(p, 1);
     speed.$[gid.x] = d.vec4f();
-    facing.$[gid.x] = d.vec4f(0, 0, side, 0);
+    facing.$[drawnAt(gid.x)] = d.vec4f(0, 0, side, 0);
   });
 
   /** Moves every point by its speed, then pulls those that something holds towards it. */
@@ -195,7 +219,7 @@ export function createCloth(root: TgpuRoot, options: ClothOptions) {
 
     const fold = std.mix(old.fold, now.fold, t);
     const wind = std.mix(old.wind.xyz, now.wind.xyz, t);
-    const n = facing.$[gid.x].xyz;
+    const n = facing.$[drawnAt(gid.x)].xyz;
     const slip = v - wind;
     const across = n * std.dot(n, slip);
     v -= across * (AIR.across * DT) + (slip - across) * (AIR.along * DT);
@@ -218,7 +242,10 @@ export function createCloth(root: TgpuRoot, options: ClothOptions) {
         rail.y - lag - FOLD.radius * (1 - std.cos(turn)),
         rail.z - FOLD.radius * std.sin(turn) - lag * 0.15,
       );
-      next += (target - next) * (rail.w * rail.w * 0.5);
+      // Over a roof only the middle is held, and the rest falls round it
+      const middle = std.smoothstep(ROOF, ROOF * 0.7, std.abs(m.x));
+      const grip = std.select(d.f32(1), middle, fold.z === 0);
+      next += (target - next) * (rail.w * rail.w * 0.5 * grip);
     }
 
     const crown = std.mix(old.crown, now.crown, t);
@@ -231,8 +258,7 @@ export function createCloth(root: TgpuRoot, options: ClothOptions) {
       const angle = out / HEAD;
       const toward = (right * cap.x + back * cap.y) / std.max(out, 1e-4);
       const target =
-        crown.xyz +
-        (toward * std.sin(angle) + d.vec3f(0, std.cos(angle) - 1, 0)) * (HEAD + SKIN);
+        crown.xyz + (toward * std.sin(angle) + d.vec3f(0, std.cos(angle) - 1, 0)) * (HEAD + SKIN);
       const grip = crown.w * (1 - std.smoothstep(0.3, 1, out / CAP));
       // It slides round the head, never through it
       let pull = target - next;
@@ -282,16 +308,16 @@ export function createCloth(root: TgpuRoot, options: ClothOptions) {
     at.$[b] = d.vec4f(pb - push, 1);
   });
 
-  const slopeAt = (p: d.v3f) => {
+  const slopeAt = (p: d.v3f, housed: boolean) => {
     'use gpu';
     const k = d.vec2f(1, -1);
     const e = d.f32(0.01);
     const scene = place.$;
     return std.normalize(
-      k.xyy * sceneryAt(p + k.xyy * e, scene) +
-        k.yyx * sceneryAt(p + k.yyx * e, scene) +
-        k.yxy * sceneryAt(p + k.yxy * e, scene) +
-        k.xxx * sceneryAt(p + k.xxx * e, scene),
+      k.xyy * sceneryAt(p + k.xyy * e, scene, housed) +
+        k.yyx * sceneryAt(p + k.yyx * e, scene, housed) +
+        k.yxy * sceneryAt(p + k.yxy * e, scene, housed) +
+        k.xxx * sceneryAt(p + k.xxx * e, scene, housed),
     );
   };
 
@@ -331,9 +357,12 @@ export function createCloth(root: TgpuRoot, options: ClothOptions) {
       p -= sideways * std.min(1, (GRIP.body * depth) / far + 0.02);
     }
 
-    const depth = SKIN - sceneryAt(p, place.$);
+    // A sheet called back to its fold slides off the front of the house, never round it
+    const housed = poses.$[step + 1].fold.z === 0;
+    if (!housed && p.z < CLEAR && overHouse(p, place.$)) p.z += std.min(CLEAR - p.z, SLIDE);
+    const depth = SKIN - sceneryAt(p, place.$, housed);
     if (depth > 0) {
-      const n = slopeAt(p);
+      const n = slopeAt(p, housed);
       p += n * std.min(depth, 0.12);
       const slid = p - start;
       const sideways = slid - n * std.dot(slid, n);
@@ -403,25 +432,51 @@ export function createCloth(root: TgpuRoot, options: ClothOptions) {
     speed.$[gid.x] *= 0.985;
   });
 
-  /** Takes each point's normal in xyz, and in w how deep in a fold it lies. */
-  const turn = eachPoint(({ gid }) => {
+  /** A point of the solver's grid, which goes on straight past the hems. */
+  const pointAt = (column: number, row: number) => {
     'use gpu';
-    if (gid.x >= POINTS) return;
-    const column = d.i32(gid.x % COLUMNS);
-    const row = d.i32(std.intdiv(gid.x, COLUMNS));
-    const left = at.$[row * COLUMNS + std.max(column - 1, 0)].xyz;
-    const right = at.$[row * COLUMNS + std.min(column + 1, COLUMNS - 1)].xyz;
-    const down = at.$[std.max(row - 1, 0) * COLUMNS + column].xyz;
-    const up = at.$[std.min(row + 1, ROWS - 1) * COLUMNS + column].xyz;
-    const n = std.cross(right - left, up - down);
+    const c = std.clamp(column, 0, COLUMNS - 1);
+    const r = std.clamp(row, 0, ROWS - 1);
+    const p = at.$[r * COLUMNS + c].xyz;
+    if (c === column && r === row) return d.vec3f(p);
+    return p * 2 - at.$[(2 * r - row) * COLUMNS + 2 * c - column].xyz;
+  };
+
+  /**
+   * Draws a cubic spline surface through the sheet, which also irons out ripples of a single
+   * thread, and takes its normals in xyz, with how deep in a fold each point lies in w.
+   */
+  const iron = eachPoint(({ gid }) => {
+    'use gpu';
+    if (gid.x >= DRAWN.columns * DRAWN.rows) return;
+    const fine = d.vec2i(d.i32(gid.x % DRAWN.columns), d.i32(std.intdiv(gid.x, DRAWN.columns)));
+    const base = d.vec2i(fine.x >> 1, fine.y >> 1);
+    const share = d.vec2f(fine - base * 2) * 0.5;
+    const wx = weightsAt(share.x);
+    const wy = weightsAt(share.y);
+    const sx = slopesAt(share.x);
+    const sy = slopesAt(share.y);
+    let p = d.vec3f();
+    let across = d.vec3f();
+    let along = d.vec3f();
+    for (let j = 0; j < 4; j++) {
+      for (let i = 0; i < 4; i++) {
+        const q = pointAt(base.x + i - 1, base.y + j - 1);
+        p += q * (wx[i] * wy[j]);
+        across += q * (sx[i] * wy[j]);
+        along += q * (wx[i] * sy[j]);
+      }
+    }
+    const n = std.cross(across, along);
     const unit = n / std.max(std.length(n), 1e-7);
     const far = 4;
-    const sum =
-      at.$[row * COLUMNS + std.max(column - far, 0)].xyz +
-      at.$[row * COLUMNS + std.min(column + far, COLUMNS - 1)].xyz +
-      at.$[std.max(row - far, 0) * COLUMNS + column].xyz +
-      at.$[std.min(row + far, ROWS - 1) * COLUMNS + column].xyz;
-    const hollow = std.dot(sum * 0.25 - at.$[gid.x].xyz, unit) / (GAP * d.f32(far));
+    const ring =
+      pointAt(std.max(base.x - far, 0), base.y) +
+      pointAt(std.min(base.x + far, COLUMNS - 1), base.y) +
+      pointAt(base.x, std.max(base.y - far, 0)) +
+      pointAt(base.x, std.min(base.y + far, ROWS - 1));
+    const hollow = std.dot(ring * 0.25 - p, unit) / (GAP * d.f32(far));
+    drawn.$[gid.x] = d.vec4f(p, 1);
     facing.$[gid.x] = d.vec4f(unit, hollow);
   });
 
@@ -437,7 +492,11 @@ export function createCloth(root: TgpuRoot, options: ClothOptions) {
   const take = tgpu.computeFn({ workgroupSize: [1] })(() => {
     'use gpu';
     const found = std.atomicExchange(nearest.$, EMPTY);
-    held.$ = d.vec4f(materialOf(found & 0x7fff), 0, std.select(d.f32(1), d.f32(0), found === EMPTY));
+    held.$ = d.vec4f(
+      materialOf(found & 0x7fff),
+      0,
+      std.select(d.f32(1), d.f32(0), found === EMPTY),
+    );
   });
 
   const kernel = (compute: typeof lay) => root.createComputePipeline({ compute });
@@ -450,7 +509,7 @@ export function createCloth(root: TgpuRoot, options: ClothOptions) {
     link: kernel(link),
     part: kernel(part),
     parted: kernel(parted),
-    turn: kernel(turn),
+    iron: kernel(iron),
     feel: kernel(feel),
     take: root.createComputePipeline({ compute: take }),
   };
@@ -482,7 +541,7 @@ export function createCloth(root: TgpuRoot, options: ClothOptions) {
   };
 
   return {
-    /** Points in xyz, and their normals with how deep in a fold each lies. */
+    /** The drawn grid's points, and their normals with how deep in a fold each lies. */
     position,
     normal,
     /** The scenery the sheet touches. */
@@ -492,6 +551,7 @@ export function createCloth(root: TgpuRoot, options: ClothOptions) {
     lay(pass: TgpuComputePass, pose: PoseInput) {
       poses.patch({ 0: pose });
       run(pass, 'lay');
+      run(pass, 'iron', DRAWN.columns * DRAWN.rows);
     },
 
     /** Sets how stiff the cotton is, from 0 to 1. */
@@ -528,7 +588,7 @@ export function createCloth(root: TgpuRoot, options: ClothOptions) {
         run(pass, 'link');
         run(pass, 'part');
         run(pass, 'parted');
-        run(pass, 'turn');
+        run(pass, 'iron', DRAWN.columns * DRAWN.rows);
       }
     },
   };

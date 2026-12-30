@@ -56,7 +56,8 @@ export function createStage(root: TgpuRoot, { cloth, page, tallest }: StageOptio
       }
       if (skin === SCREEN) {
         const down = std.saturate((cloth.place.$.top - p.y) / 9);
-        const screen = PAINT.screen * std.mix(d.vec3f(1.08, 1.05, 1.02), d.vec3f(0.9, 0.86, 1), down);
+        const screen =
+          PAINT.screen * std.mix(d.vec3f(1.08, 1.05, 1.02), d.vec3f(0.9, 0.86, 1), down);
         look.color = std.mix(base.color, std.mix(screen, PAINT.cream, words.x), inside);
         look.roughness = std.mix(base.roughness, 0.8, inside);
       }

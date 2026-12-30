@@ -98,9 +98,11 @@ export function createPage(root: TgpuRoot, font: Font, tallest: number) {
     show(frame: Frame, guests: number) {
       if (guests === shown) return;
       shown = guests;
-      words.write(LINES.length, `Sleeps ${guests}`, { em: COUNT.em * PAGE.texels, tracking: -0.01 });
+      words.write(LINES.length, `Sleeps ${guests}`, {
+        em: COUNT.em * PAGE.texels,
+        tracking: -0.01,
+      });
       paint.record(frame);
     },
   };
 }
-

@@ -2,7 +2,8 @@
 // the CPU in the sheet's own fixed steps and gives the cloth a pose for each
 
 import { clock } from '@typegpu/kit';
-import type { PoseInput } from './cloth.ts';
+import { STEP, type PoseInput } from './cloth.ts';
+import type { Sound } from './audio.ts';
 import { HEAD, HOUSE, RAIL, type Stage, type Vec3 } from './layout.ts';
 
 /** How far past its stop the sheet stretches before something under it stands up. */
@@ -40,7 +41,7 @@ const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const clamp = (x: number, low: number, high: number) => Math.min(Math.max(x, low), high);
 
 /** Makes the ghost and the fold its sheet hangs from. */
-export function createGhost(stageNow: () => Stage) {
+export function createGhost(stageNow: () => Stage, play: (sound: Sound) => void) {
   let mode: Mode = 'sheet';
   /** Seconds since the mode changed, and since the start. */
   let since = 0;
@@ -50,6 +51,10 @@ export function createGhost(stageNow: () => Stage) {
   const head: Vec3 = [0, RAIL.rest, RAIL.z];
   const drift = clock.spring({ value: head, stiffness: 42, damping: 9 });
   const goal: Vec3 = [0, 4.45, RAIL.z];
+  /** Whether it is on its way over the house. */
+  let calling = false;
+  /** Where it floats: level with the house. */
+  const home = () => 4.45 + (stageNow().ground - 4.15) * 0.8;
   /** How full the body is, which overshoots as it pops up. */
   const breath = clock.spring({ stiffness: 130, damping: 13 });
   let full = 0;
@@ -86,6 +91,7 @@ export function createGhost(stageNow: () => Stage) {
     full = 0;
     crown = 0;
     armsGoal = 0;
+    play('whoosh');
     enter('sheet');
   };
 
@@ -101,12 +107,14 @@ export function createGhost(stageNow: () => Stage) {
     yaw = 0;
     turns = 0;
     goal[0] = 0;
-    goal[1] = 4.45;
+    goal[1] = home();
+    calling = false;
     goal[2] = RAIL.z;
     wanted = AWAKE;
+    play('pop');
     enter('out');
     if (finger.down) {
-      finger.grip = [finger.at[0] - head[0], finger.at[1] - goal[1], 0.9];
+      finger.grip = [finger.at[0] - head[0], finger.at[1] - 4.45, 0.9];
       finger.grip[0] = clamp(finger.grip[0], -1, 1);
       finger.grip[1] = clamp(finger.grip[1], -1.2, 0.4);
     }
@@ -135,7 +143,9 @@ export function createGhost(stageNow: () => Stage) {
     rail.y += rail.speed * dt;
     rail.x *= Math.exp(-6 * dt);
     rail.z = mix(rail.z, RAIL.z, clock.ease(dt, 6));
-    const lag = finger.down ? 0.16 + clamp(rail.speed * 0.14, 0, 0.7) + (rail.y > RAIL.stop ? 0.25 : 0) : 0;
+    const lag = finger.down
+      ? 0.16 + clamp(rail.speed * 0.14, 0, 0.7) + (rail.y > RAIL.stop ? 0.25 : 0)
+      : 0;
     rail.lag = mix(rail.lag, lag, clock.ease(dt, finger.down ? 9 : 5));
   };
 
@@ -147,6 +157,13 @@ export function createGhost(stageNow: () => Stage) {
 
     const bob = Math.sin(time * 2.3) * 0.09;
     const to: Vec3 = [goal[0] + Math.sin(time * 1.1) * 0.05, goal[1] + bob + hop, goal[2]];
+    if (calling) {
+      // Up in front of the house first, then back over its roof
+      const [, ridge, depth] = roofTop();
+      const above = clamp((head[1] - ridge + 0.5) / 0.7, 0, 1);
+      to[1] = ridge + 0.75 - above * clamp(1 - Math.abs(head[2] - depth) * 1.2, 0, 1) * 0.9;
+      to[2] = mix(RAIL.z + 0.5, depth + 0.05, above);
+    }
     if (finger.down) {
       for (let k = 0; k < 2; k++) to[k] = finger.at[k] - finger.grip[k];
       const ahead = Math.hypot(to[0] - head[0], to[1] - head[1]);
@@ -154,12 +171,14 @@ export function createGhost(stageNow: () => Stage) {
         full = 0;
         crown = 0;
         wanted = PLAIN;
+        play('eep');
         return enter('off');
       }
     }
     drift.step(to, dt);
     hop *= Math.exp(-5 * dt);
-    const turning = Math.sign(turns) * Math.min(Math.abs(turns), dt * (1.5 + Math.abs(turns) * 1.6));
+    const turning =
+      Math.sign(turns) * Math.min(Math.abs(turns), dt * (1.5 + Math.abs(turns) * 1.6));
     spin = turning;
     yaw += turning;
     turns -= turning;
@@ -171,7 +190,9 @@ export function createGhost(stageNow: () => Stage) {
     if (mode === 'sheet') hang(dt);
     if (mode === 'out') hover(dt);
     if (mode === 'draped') {
-      crown = Math.max(0, crown - dt * 5);
+      crown = Math.max(0, crown - dt * 2.5);
+      // The ridge holds the sheet by its middle, so that the face stays on the front
+      rail.strength = Math.min(0.4, rail.strength + dt);
       drift.step(goal, dt);
     }
     if (mode === 'off') {
@@ -228,8 +249,14 @@ export function createGhost(stageNow: () => Stage) {
       crown: [x + tilt * 0.6, y + HEAD * size + 0.03, z, crown],
       right: [Math.cos(yaw), 0, -Math.sin(yaw), mode === 'out' ? spin : 0],
       rail: [rail.x, rail.y, rail.z, rail.strength],
-      fold: [rail.lag, rail.row, mode === 'sheet' ? 5 * rail.strength : 0, HUNG],
-      hold: [...finger.at, finger.strength],
+      fold: [rail.lag, rail.row, mode === 'sheet' ? 0.5 + 4.5 * rail.strength : 0, HUNG],
+      // A finger holds the cloth over the body, never inside it
+      hold: [
+        finger.at[0],
+        finger.at[1],
+        Math.max(finger.at[2], mode === 'out' ? z + HEAD * size + 0.12 : 0),
+        finger.strength,
+      ],
       wind: [Math.sin(time * 0.9) * 0.3, 0, Math.sin(time * 1.7) * 0.25, 0],
     } as PoseInput;
   };
@@ -243,6 +270,11 @@ export function createGhost(stageNow: () => Stage) {
     },
     get mode() {
       return mode;
+    },
+    /** How fast the sheet is being moved, in units a second. */
+    get quick() {
+      if (mode === 'sheet') return Math.abs(rail.speed);
+      return Math.hypot(drift.velocity[0], drift.velocity[1]) + Math.abs(spin / STEP) * 1.5;
     },
     /** Height of the fold. */
     get fold() {
@@ -268,30 +300,37 @@ export function createGhost(stageNow: () => Stage) {
     },
     release() {
       if (finger.down && mode === 'out') {
+        calling = false;
         goal[0] = head[0];
-        goal[1] = clamp(head[1], 3.9, stageNow().height - 1.5);
+        goal[2] = RAIL.z;
+        goal[1] = clamp(head[1], since < 1 ? home() : 3.9, stageNow().height - 1.5);
       }
       finger.down = false;
     },
 
     rise,
     /** Goes off to a place, given for its head. */
-    go(x: number, y: number, z = RAIL.z as number) {
+    go(x: number) {
       goal[0] = x;
-      goal[1] = y;
-      goal[2] = z;
+      goal[1] = home();
+      goal[2] = RAIL.z;
+      calling = false;
     },
     /** Goes over the house. */
     visit() {
-      const [x, y, z] = roofTop();
-      goal[0] = x;
-      goal[1] = y - 0.15;
-      goal[2] = z + 0.05;
+      goal[0] = HOUSE.x;
+      calling = true;
     },
     /** Lets go of its shape, so that the sheet falls over the house. */
     nap() {
       if (mode !== 'out') return;
       full = 0;
+      calling = false;
+      const [x, y, z] = roofTop();
+      goal[0] = x;
+      goal[1] = y - 0.15;
+      goal[2] = z;
+      Object.assign(rail, { x, y: y + 0.05, z, strength: 0, lag: 0, row: 1.05 });
       enter('draped');
     },
     /** Fills the sheet again where it lies. */
@@ -300,7 +339,11 @@ export function createGhost(stageNow: () => Stage) {
       full = 1;
       head[1] = roofTop()[1] - 0.1;
       drift.velocity.fill(0);
-      goal[1] = roofTop()[1] + 0.5;
+      crown = 0.6;
+      goal[1] = roofTop()[1] + 0.6;
+      goal[2] = RAIL.z;
+      drift.velocity[1] = 6;
+      drift.velocity[2] = 3;
       enter('out');
     },
     /** Drops the sheet as if nothing had ever been under it. */
@@ -313,6 +356,7 @@ export function createGhost(stageNow: () => Stage) {
       rail.rowGoal = row;
     },
     twirl(count = 1) {
+      play('hello');
       turns += Math.PI * 2 * count;
       drift.velocity[1] += 3.5;
     },

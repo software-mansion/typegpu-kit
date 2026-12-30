@@ -1,15 +1,16 @@
 // The sheet as cotton: a shell with real thickness and doubled hems over the simulated points,
-// woven, embroidered in red, with two eyelets that open
+// woven, embroidered in red, with two eyes that open onto the dark inside
 
 import { images, passes, shading } from '@typegpu/kit';
 import * as cameras from '@typegpu/kit/cameras';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
-import { materialOf, type Cloth } from './cloth.ts';
+import type { Cloth } from './cloth.ts';
 import type { Look } from './ghost.ts';
-import { FACE, HIGH, PAINT, POINTS, SHEET, SIDE } from './layout.ts';
+import { DRAWN, FACE, HIGH, PAINT, SHEET, SIDE } from './layout.ts';
 import { PATCH, type createEmbroidery } from './stitches.ts';
 
-const { columns: COLUMNS, rows: ROWS } = SHEET;
+const { columns: COLUMNS, rows: ROWS } = DRAWN;
+const POINTS = COLUMNS * ROWS;
 /** Half the cloth's thickness, and how much thicker the turned hem is, over what width. */
 const THIN = 0.012;
 const HEM = { extra: 0.02, wide: 0.17 };
@@ -35,6 +36,12 @@ export const Face = d.struct({
   /** How full the body is, which keeps light from inside the sheet. */
   full: d.f32,
 });
+
+const materialOf = (index: number) => {
+  'use gpu';
+  const across = d.f32(index % COLUMNS) * (SHEET.gap / 2) - SIDE;
+  return d.vec2f(across, d.f32(std.intdiv(index, COLUMNS)) * (SHEET.gap / 2) + SHEET.low);
+};
 
 const Vertex = d.struct({
   position: d.vec4f,
@@ -100,7 +107,7 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
     'use gpu';
     const size = d.vec2f(EYE.x * (1 + face.$.gasp * 0.15), EYE.y * std.max(open, 0.02));
     const round = std.length(p / size);
-    const oval = (round - 1) * std.min(size.x, size.y);
+    const oval = (round * (round - 1)) / std.max(std.length(p / (size * size)), 1e-3);
     // A grin pushes a round cheek up from below
     const cheek = 0.24 - std.length(p - d.vec2f(0, -0.24 - EYE.y + face.$.glee * 0.2));
     return std.max(oval, cheek);
@@ -124,10 +131,7 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
   /** Height of the embroidery's thread at a material place, 0 where there is none. */
   const threadAt = (m: d.v2f, pixel: number) => {
     'use gpu';
-    const uv = d.vec2f(
-      (m.x + SIDE) / (SIDE * 2),
-      (PATCH.high - m.y) / (PATCH.high - PATCH.low),
-    );
+    const uv = d.vec2f((m.x + SIDE) / (SIDE * 2), (PATCH.high - m.y) / (PATCH.high - PATCH.low));
     const letters = std.textureSampleLevel(embroidery.thread.$, smooth.$, uv, 0).x;
     const inside = std.step(PATCH.low, m.y) * std.step(m.y, PATCH.high);
     let height = std.saturate((letters - 0.46) * 5) * inside;
@@ -181,7 +185,9 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
     n = std.normalize(n + (right * weave.x + up * weave.y) * 0.1);
     const lay = (m.x * 0.5 + m.y) * SATIN;
     const satin =
-      std.cos(lay * Math.PI * 2) * std.saturate(1.2 - width * SATIN * 1.6) * std.saturate(stitch * 2);
+      std.cos(lay * Math.PI * 2) *
+      std.saturate(1.2 - width * SATIN * 1.6) *
+      std.saturate(stitch * 2);
     n = std.normalize(n + (up - right * 0.5) * (satin * 0.4));
 
     const point = shading.pointAt(vertex.world, n);
@@ -214,10 +220,13 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
     const bounce = std.mix(d.vec3f(1.0, 0.86, 0.8), d.vec3f(1), crease);
     light += sky * bounce * (std.mix(0.24, 1, crease) + rim * 0.5 * crease);
 
-    // Inside a full sheet, the light fades from the hem up
+    // Inside a full sheet the light fades from the hem up
     const inside = std.saturate(-front) * std.saturate(face.$.full * 1.5);
-    const dark = std.exp(-std.max(fromHem(m), 0) * 1.7);
-    return std.mix(color * light, color * light * dark * 0.6 + PAINT.ink * 0.12 * (1 - dark), inside);
+    const shade = std.mix(d.vec3f(0.55, 0.47, 0.54), d.vec3f(1), std.exp(-fromHem(m)));
+    const linen = color * light * std.mix(d.vec3f(1), shade, inside);
+    // Past the holes it is too dark to see, bar a little light on the far side of the head
+    const dark = PAINT.ink * (0.12 + 0.5 * std.saturate(-cut(m) * 2) * std.saturate(n.y));
+    return std.mix(linen, dark, std.saturate(0.5 - cut(m) / std.max(width, 1e-4)));
   };
 
   const drawing = passes.drawing({
@@ -239,10 +248,6 @@ export function createLinen(root: TgpuRoot, { cloth, embroidery }: LinenOptions)
         normal: n.xyz * side,
         cloth: d.vec4f(m, n.w * side, side),
       });
-    },
-    cutout: (vertex) => {
-      'use gpu';
-      return cut(vertex.cloth.xy) < 0;
     },
     pixelOf: (vertex) => {
       'use gpu';
