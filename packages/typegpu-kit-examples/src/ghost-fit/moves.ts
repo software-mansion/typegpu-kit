@@ -1,0 +1,255 @@
+// How nobody moves: poses as functions of time, each writing the whole body
+
+import type { Vec3 } from 'math';
+import type { Pose } from './body.ts';
+
+const TAU = Math.PI * 2;
+export const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+export const ramp = (from: number, to: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - from) / (to - from)));
+  return t * t * (3 - 2 * t);
+};
+const set = (out: Vec3, x: number, y: number, z: number) => {
+  out[0] = x;
+  out[1] = y;
+  out[2] = z;
+};
+
+/** Metres of a full walking cycle, two steps. */
+export const STRIDE = 1.16;
+/** Ankle height standing, and half the way between the feet. */
+const [ANKLE, APART] = [0.09, 0.1];
+
+export const stand = (): Pose => ({
+  x: 0,
+  z: 0,
+  turn: 0,
+  hips: [0, -0.01, 0],
+  tilt: [0, 0, 0],
+  bend: [0, 0, 0],
+  nod: [0, 0, 0],
+  handL: [0.25, -0.27, 0.04],
+  handR: [-0.25, -0.27, 0.04],
+  elbowL: [0.5, -0.1, -1],
+  elbowR: [-0.5, -0.1, -1],
+  footL: [APART, ANKLE, 0],
+  footR: [-APART, ANKLE, 0],
+  pitchL: 0,
+  pitchR: 0,
+  breath: 0,
+});
+
+/** Arms hanging, a little away from the body. */
+function hang(pose: Pose, t: number) {
+  const drift = Math.sin(t * 1.3) * 0.012;
+  set(pose.handL, 0.27, -0.26, 0.05 + drift);
+  set(pose.handR, -0.27, -0.26, 0.05 - drift);
+  set(pose.elbowL, 0.6, 0, -1);
+  set(pose.elbowR, -0.6, 0, -1);
+}
+/** A hand on the hip of `side`, 1 for the wearer's left, its elbow out. */
+function akimbo(pose: Pose, side: 1 | -1) {
+  set(side > 0 ? pose.handL : pose.handR, side * 0.205, -0.19, 0.045);
+  set(side > 0 ? pose.elbowL : pose.elbowR, side, 0.15, -0.32);
+}
+
+/** All the weight on one leg: the hip pushed out over it, the shoulders tipped the other way. */
+function lean(pose: Pose, side: number, depth = 1) {
+  set(pose.hips, side * 0.062 * depth, -0.018, 0.012);
+  set(pose.tilt, -0.02, -side * 0.1 * depth, side * 0.13 * depth);
+  set(pose.bend, -0.03, side * 0.12 * depth, -side * 0.2 * depth);
+  set(pose.nod, 0, side * 0.1, side * 0.06);
+  const free = -side;
+  const standing = side > 0 ? pose.footL : pose.footR;
+  const resting = side > 0 ? pose.footR : pose.footL;
+  set(standing, side * 0.055, ANKLE, 0);
+  set(resting, free * 0.15, ANKLE + 0.012, 0.15 * depth);
+  pose.pitchL = side > 0 ? 0 : 0.16;
+  pose.pitchR = side > 0 ? 0.16 : 0;
+}
+
+/** Breathing, weight on one hip and a hand on it, now and then changing over. */
+export function idle(pose: Pose, t: number) {
+  const shift = Math.sin(t * 0.62 + 1.7);
+  const side = Math.sign(shift || 1) * Math.min(1, Math.abs(shift) * 3.2);
+  lean(pose, -side);
+  hang(pose, t);
+  akimbo(pose, side > 0 ? -1 : 1);
+  pose.tilt[1] += Math.sin(t * 0.9) * 0.03;
+}
+
+/** A catwalk step, `cycles` full strides in, the feet almost on one line. */
+export function walk(pose: Pose, cycles: number, back = false) {
+  const swing = Math.sin(cycles * TAU);
+  const feet = (offset: number, side: 1 | -1, out: Vec3) => {
+    const p = (((cycles + offset) % 1) + 1) % 1;
+    const stance = 0.58;
+    const half = (STRIDE * stance) / 2;
+    if (p < stance) {
+      set(out, side * 0.035, ANKLE, mix(half, -half, p / stance));
+      return Math.max(0, p / stance - 0.72) * 1.6;
+    }
+    const s = (p - stance) / (1 - stance);
+    const lift = Math.sin(s * Math.PI);
+    set(out, side * (0.035 + lift * 0.035), ANKLE + lift * 0.1, mix(-half, half, ramp(0, 1, s)));
+    return mix(0.6, -0.25, s);
+  };
+  pose.pitchL = feet(0, 1, pose.footL);
+  pose.pitchR = feet(0.5, -1, pose.footR);
+  if (back) {
+    pose.pitchL *= 0.4;
+    pose.pitchR *= 0.4;
+  }
+  // Over the leg that bears the weight: p 0.29 is the middle of the left one's stance
+  const over = Math.cos((cycles - 0.29) * TAU);
+  set(pose.hips, over * 0.045, -0.032 + Math.cos((cycles - 0.29) * 2 * TAU) * 0.018, 0.01);
+  set(pose.tilt, 0.02, -swing * 0.16 - Math.cos(cycles * TAU) * 0.12, over * 0.13);
+  set(pose.bend, -0.05, swing * 0.12 + Math.cos(cycles * TAU) * 0.26, -over * 0.15);
+  set(pose.nod, 0, 0, 0);
+  const arm = Math.cos(cycles * TAU);
+  set(pose.handL, 0.265, -0.25 + Math.abs(arm) * 0.03, 0.03 - arm * 0.2);
+  set(pose.handR, -0.265, -0.25 + Math.abs(arm) * 0.03, 0.03 + arm * 0.2);
+  set(pose.elbowL, 0.55, 0, -1);
+  set(pose.elbowR, -0.55, 0, -1);
+}
+
+/** On one toe, arms rising as a skirt does, `u` through the spin. */
+export function twirl(pose: Pose, u: number) {
+  const up = ramp(0, 0.25, u) * (1 - ramp(0.82, 1, u));
+  set(pose.hips, -0.03, -0.03 + up * 0.075, 0);
+  set(pose.tilt, -0.02, 0, -0.04);
+  set(pose.bend, -0.08, 0.14, 0.05);
+  set(pose.nod, 0, 0.3, 0);
+  set(pose.footR, -0.03, ANKLE + up * 0.07, 0);
+  set(pose.footL, mix(0.12, 0.05, up), ANKLE + up * 0.16, mix(0.1, -0.05, up));
+  pose.pitchR = up * 0.6;
+  pose.pitchL = up * 0.8;
+  set(pose.handL, 0.4 + up * 0.12, -0.12 + up * 0.32, 0.18);
+  set(pose.handR, -0.38 - up * 0.12, -0.14 + up * 0.26, 0.16);
+  set(pose.elbowL, 0.3, -0.7, -0.7);
+  set(pose.elbowR, -0.3, -0.7, -0.7);
+}
+
+/** An editorial pose held still: a hip far out, one hand on it, the other to the unseen hair. */
+export function vogue(pose: Pose, t: number) {
+  lean(pose, -1, 1.25);
+  akimbo(pose, -1);
+  set(pose.handL, 0.19, 0.42 + Math.sin(t * 1.4) * 0.006, 0.08);
+  set(pose.elbowL, 1, 0.35, 0.1);
+  pose.bend[0] = -0.1;
+}
+
+/** Both hands smooth the skirt down over the thighs, twice, `u` through it. */
+export function smoothDown(pose: Pose, u: number) {
+  const stroke = ((u * 2) % 1) * 1.15;
+  const down = ramp(0.1, 0.8, stroke);
+  const bow = ramp(0, 0.12, u) * (1 - ramp(0.86, 1, u));
+  set(pose.hips, Math.sin(u * TAU) * 0.02, -0.03, -0.05 * bow);
+  set(pose.tilt, 0.1 * bow, Math.sin(u * TAU * 2) * 0.1, 0);
+  set(pose.bend, 0.24 * bow, 0, Math.sin(u * TAU) * 0.05);
+  set(pose.nod, 0.4 * bow, 0, 0);
+  const out = 0.02 * Math.sin(down * Math.PI);
+  set(pose.handL, 0.17 + out, mix(-0.12, -0.36, down), 0.16);
+  set(pose.handR, -0.17 - out, mix(-0.12, -0.36, down), 0.16);
+  set(pose.elbowL, 0.9, 0, -0.6);
+  set(pose.elbowR, -0.9, 0, -0.6);
+  set(pose.footL, 0.08, ANKLE, 0.02);
+  set(pose.footR, -0.08, ANKLE, -0.02);
+  pose.pitchL = pose.pitchR = 0;
+}
+
+/** A slow, wide sway with the arms overhead, for a skirt that swings. */
+export function sway(pose: Pose, t: number) {
+  const beat = t * TAU * 0.9;
+  const s = Math.sin(beat);
+  const c = Math.cos(beat);
+  lean(pose, s * 0.95, 1.2);
+  pose.hips[1] = -0.045 + Math.abs(s) * 0.03;
+  pose.tilt[1] = c * 0.5;
+  pose.bend[1] = -c * 0.35;
+  set(pose.footL, 0.13, ANKLE + Math.max(0, -s) * 0.05, 0.03);
+  set(pose.footR, -0.13, ANKLE + Math.max(0, s) * 0.05, 0.03);
+  pose.pitchL = Math.max(0, -s) * 0.5;
+  pose.pitchR = Math.max(0, s) * 0.5;
+  set(pose.handL, 0.3 + s * 0.08, 0.5 + c * 0.08, 0.1 + c * 0.1);
+  set(pose.handR, -0.3 + s * 0.08, 0.5 - c * 0.08, 0.1 - c * 0.1);
+  set(pose.elbowL, 1, -0.3, 0.1);
+  set(pose.elbowR, -1, -0.3, 0.1);
+}
+
+/** A bounce from foot to foot with pumping arms, for a hoodie. */
+export function groove(pose: Pose, t: number) {
+  const beat = t * TAU * 0.95;
+  const s = Math.sin(beat);
+  const dip = Math.cos(beat * 2);
+  set(pose.hips, s * 0.09, -0.075 + dip * 0.045, 0);
+  set(pose.tilt, 0.06, s * 0.3, s * 0.12);
+  set(pose.bend, 0.08 + dip * 0.07, -s * 0.45, -s * 0.14);
+  set(pose.nod, 0.12 + dip * 0.16, -s * 0.2, s * 0.1);
+  const left = Math.max(0, -s);
+  const right = Math.max(0, s);
+  set(pose.footL, 0.17 + left * 0.03, ANKLE + left * 0.12, 0.02 + left * 0.1);
+  set(pose.footR, -0.17 - right * 0.03, ANKLE + right * 0.12, 0.02 + right * 0.1);
+  pose.pitchL = left * 0.4;
+  pose.pitchR = right * 0.4;
+  set(pose.handL, 0.26 + left * 0.06, -0.02 + s * 0.17, 0.27 + s * 0.08);
+  set(pose.handR, -0.26 - right * 0.06, -0.02 - s * 0.17, 0.27 - s * 0.08);
+  set(pose.elbowL, 0.9, -0.8, -0.5);
+  set(pose.elbowR, -0.9, -0.8, -0.5);
+}
+
+/** Arms straight up, wriggling into something that comes down over them, `u` through it. */
+export function putOn(pose: Pose, u: number) {
+  const up = 1 - ramp(0.62, 0.95, u);
+  const wriggle = Math.sin(u * TAU * 3.5) * ramp(0.35, 0.5, u) * (1 - ramp(0.85, 1, u));
+  set(pose.hips, wriggle * 0.05, -0.012, 0);
+  set(pose.tilt, 0, 0, wriggle * 0.14);
+  set(pose.bend, 0, wriggle * 0.1, -wriggle * 0.22);
+  set(pose.nod, 0, 0, 0);
+  set(pose.handL, mix(0.27, 0.2, up), mix(-0.26, 0.7, up), mix(0.05, 0.02, up) + Math.sin(up * Math.PI) * 0.2);
+  set(pose.handR, mix(-0.27, -0.2, up), mix(-0.26, 0.7, up), mix(0.05, 0.02, up) + Math.sin(up * Math.PI) * 0.2);
+  set(pose.elbowL, 1, 0, -0.4);
+  set(pose.elbowR, -1, 0, -0.4);
+  set(pose.footL, 0.09, ANKLE, 0);
+  set(pose.footR, -0.09, ANKLE, 0);
+  pose.pitchL = pose.pitchR = 0;
+}
+
+/** A small curtsy, holding the skirt out, `u` through it. */
+export function curtsy(pose: Pose, u: number) {
+  const dip = Math.sin(ramp(0, 1, u) * Math.PI);
+  set(pose.hips, 0, -0.015 - dip * 0.13, -0.02);
+  set(pose.tilt, 0.06 * dip, 0, 0);
+  set(pose.bend, 0.16 * dip, 0, 0.1 * dip);
+  set(pose.nod, 0.35 * dip, 0, 0.12 * dip);
+  set(pose.footL, 0.06, ANKLE, 0.1 * dip);
+  set(pose.footR, -0.03, ANKLE + 0.04 * dip, -0.22 * dip);
+  pose.pitchL = 0;
+  pose.pitchR = 0.7 * dip;
+  set(pose.handL, 0.27 + dip * 0.14, -0.26 + dip * 0.06, 0.05);
+  set(pose.handR, -0.27 - dip * 0.14, -0.26 + dip * 0.06, 0.05);
+  set(pose.elbowL, 0.7, 0.2, -0.8);
+  set(pose.elbowR, -0.7, 0.2, -0.8);
+}
+
+const LIMBS = [
+  'hips',
+  'tilt',
+  'bend',
+  'nod',
+  'handL',
+  'handR',
+  'elbowL',
+  'elbowR',
+  'footL',
+  'footR',
+] as const satisfies readonly (keyof Pose)[];
+
+/** Moves `pose` a share `by` of the way to `goal`, but for where it stands and faces. */
+export function ease(pose: Pose, goal: Pose, by: number) {
+  for (const limb of LIMBS) {
+    for (let k = 0; k < 3; k++) pose[limb][k] = mix(pose[limb][k]!, goal[limb][k]!, by);
+  }
+  pose.pitchL = mix(pose.pitchL, goal.pitchL, by);
+  pose.pitchR = mix(pose.pitchR, goal.pitchR, by);
+}
