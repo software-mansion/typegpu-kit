@@ -96,7 +96,7 @@ export function createHall(
   const hall = root.createUniform(Hall);
   const crowd = root.createReadonly(
     d.arrayOf(d.vec4f, PEOPLE),
-    CROWD.map((person) => d.vec4f(...person)),
+    CROWD.map((one) => d.vec4f(...one)),
   );
   const sampler = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
 

@@ -119,7 +119,7 @@ export function createDirector({ board, shows, view, surface, sound }: Parts) {
       goal.target[0] = mix(close < CLOSE ? 0 : x + 9.5, 0);
       goal.target[1] = mix(y - 0.5, (SIGN.up + SIGN.height / 2 - DROP) / 2 - 1.8);
       goal.yaw = mix(-0.3, 0.05 * Math.sin(time * 0.21)) + parallax.x * 0.16;
-      goal.pitch = mix(-0.1, -0.075) + parallax.y * 0.08;
+      goal.pitch = mix(-0.1, -0.015) + parallax.y * 0.08;
     },
 
     update(frame: Frame, { draught }: { readonly draught: number }) {
