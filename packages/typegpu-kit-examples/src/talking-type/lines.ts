@@ -1,12 +1,25 @@
 import { text, type Font } from '@typegpu/kit';
 import { d } from 'typegpu';
 import { BLANK, HELD } from './grid.ts';
-import { ANY, Letter, LETTERS, NEVER, NONE, type Rows } from './rows.ts';
+import { ANY, Letter, LETTERS, NEVER, NONE, type Flock } from './flock.ts';
 
 const WORDS = d.sizeOf(Letter) / 4;
-/** Where the fields of a letter are in its row, in words. */
-const [EM, BODY, GLYPH, BORN, LEAVE, BACK, TONE, PART, PENS, ENDS] = [
-  2, 3, 4, 5, 6, 7, 8, 9, 10, 12,
+const wordOf = (field: Exclude<keyof typeof Letter.propTypes, 'home'>) =>
+  d.memoryLayoutOf(Letter, (letter) => letter[field]).offset / 4;
+/** Where the fields of a letter are in its row after `home`, in words. */
+const [EM, BODY, GLYPH, BORN, LEAVE] = [
+  wordOf('em'),
+  wordOf('body'),
+  wordOf('glyph'),
+  wordOf('born'),
+  wordOf('leave'),
+];
+const [BACK, TONE, PART, PENS, ENDS] = [
+  wordOf('back'),
+  wordOf('tone'),
+  wordOf('part'),
+  wordOf('pens'),
+  wordOf('ends'),
 ];
 
 /** How a text is set on a body, in pixels. */
@@ -24,7 +37,7 @@ export interface Line {
 }
 
 /** The rows of the page's letters, which texts are set into and which are uploaded when they change. */
-export function createLines(rows: Rows, font: Font, longest: number) {
+export function createLines(flock: Flock, font: Font, longest: number) {
   const setter = text.typesetter(longest);
   const bytes = new ArrayBuffer(LETTERS * WORDS * 4);
   const floats = new Float32Array(bytes);
@@ -100,7 +113,7 @@ export function createLines(rows: Rows, font: Font, longest: number) {
 
     /** Uploads the rows set since the last time. */
     flush() {
-      if (dirty) rows.letters.write(bytes);
+      if (dirty) flock.letters.write(bytes);
       dirty = false;
     },
   };

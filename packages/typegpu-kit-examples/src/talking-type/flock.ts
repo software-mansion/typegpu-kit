@@ -17,7 +17,7 @@ export const LETTERS = 1408;
 /** A letter that isn't there, and a time that never comes. */
 export const NONE = 0xffff;
 export const NEVER = 1e6;
-/** What a letter is written in: ink, paper on a coloured bubble, muted, or muted while away. */
+/** What a letter is written in: ink, paper on a coloured bubble, muted, or ink while away. */
 export const [INK, PAPER, MUTED, NOTE] = [0, 1, 2, 3];
 
 /** What a letter is in the creature: one of many, of the phrase it keeps, or its eye. */
@@ -83,6 +83,8 @@ export const Tale = d.struct({
   jump: d.f32,
   /** How present the creature is, from 0 to 1. */
   present: d.f32,
+  /** How much of its note the bubble shows, from 0 to 1. */
+  noted: d.f32,
   /** How whole it is, less just after a tap scattered it. */
   whole: d.f32,
   /** How hard the pointer parts the letters. */
@@ -109,7 +111,7 @@ export const Place = d.struct({
   pitch: d.f32,
 });
 
-export interface Rows {
+export interface Flock {
   readonly letters: TgpuBuffer<d.WgslArray<typeof Letter>> & StorageFlag;
   readonly flights: TgpuBuffer<d.WgslArray<typeof Flight>> & StorageFlag;
   readonly pose: TgpuUniform<typeof Pose>;
@@ -124,7 +126,7 @@ export interface Rows {
 }
 
 /** The rows the letters are kept in, and the creature's place, which the matching reads too. */
-export function createRows(root: TgpuRoot): Rows {
+export function createFlock(root: TgpuRoot): Flock {
   const pose = root.createUniform(Pose);
   const stance = root.createUniform(Stance);
   const scale = root.createMutable(d.f32, 10);

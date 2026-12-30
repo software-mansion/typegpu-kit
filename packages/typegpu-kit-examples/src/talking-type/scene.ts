@@ -7,7 +7,7 @@ import { createPage } from './bodies.ts';
 import { createChat } from './chat.ts';
 import { createLetters } from './letters.ts';
 import { createMatching } from './matching.ts';
-import { createRows, LETTERS } from './rows.ts';
+import { createFlock, LETTERS } from './flock.ts';
 import { createShapes } from './shapes.ts';
 import { createSource } from './source.ts';
 import { createStory } from './story.ts';
@@ -39,33 +39,33 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const values = {
     /** How much a letter's shape counts, against keeping the words of the answer together. */
     shape: 1.6,
-    words: 0.8,
+    words: 2.4,
     /** How far edges are sharpened before letters are compared with them. */
     contrast: 1.2,
     pace: 1,
     sound: true,
   };
   const font = text.font(root, options.font);
-  const rows = createRows(root);
-  const chat = createChat(root, surface, rows, font);
-  const { scale, fitted } = rows;
-  const source = createSource(root, rows.stance, fitted);
+  const flock = createFlock(root);
+  const chat = createChat(root, surface, flock, font);
+  const { scale, fitted } = flock;
+  const source = createSource(root, flock.stance, fitted);
   const matching = createMatching(root, {
     picture: source.picture.output,
     scale,
     shapes: createShapes(root, options.font),
-    letters: rows.letters.as('readonly'),
-    flights: rows.flights.as('readonly'),
+    letters: flock.letters.as('readonly'),
+    flights: flock.flights.as('readonly'),
     capacity: LETTERS,
-    placeOf: rows.placeOf,
-    gazeAt: rows.gazeAt,
+    placeOf: flock.placeOf,
+    gazeAt: flock.gazeAt,
     em: () => {
       'use gpu';
-      return rows.pose.$.em;
+      return flock.pose.$.em;
     },
   });
   const cells = matching.cells.buffer.as('readonly');
-  const letters = createLetters(root, rows, {
+  const letters = createLetters(root, flock, {
     font,
     bodies: chat.bodies,
     cells,
@@ -75,8 +75,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const page = createPage(root, {
     bodies: chat.bodies,
     tale: letters.tale,
-    pose: rows.pose,
-    stance: rows.stance,
+    pose: flock.pose,
+    stance: flock.stance,
     scale: fitted,
     palette: letters.palette,
     coverage: matching.coverage,
@@ -86,7 +86,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const sound = createSound();
   await root.compile();
 
-  const swim = createSwim(chat, rows.stance, rows.pose);
+  const swim = createSwim(chat, flock.stance, flock.pose);
   /** The accent of the bubbles, which eases from one creature's to the next's. */
   const glow = d.vec4f(...TOPICS[options.topic ?? 0]!.inks.mid, 1);
   const story = createStory(chat, options.topic ?? 0, (topic) => {
@@ -223,6 +223,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         unit: chat.unit,
         jump: resized ? 1 : 0,
         present: story.present,
+        noted: chat.noted,
         whole,
         touch,
         pointer: d.vec2f(...pointer),

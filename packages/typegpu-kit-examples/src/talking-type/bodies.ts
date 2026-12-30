@@ -12,7 +12,7 @@ import {
 } from 'typegpu';
 import { flatAt, type Stance } from './creatures.ts';
 import { CELL, COLUMNS, ROWS } from './grid.ts';
-import type { Palette, Pose, Tale } from './rows.ts';
+import type { Palette, Pose, Tale } from './flock.ts';
 
 /** Bubbles, chips and the box to write in, each a body the creature can bump. */
 export const BODIES = 11;

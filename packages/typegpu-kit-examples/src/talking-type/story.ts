@@ -1,5 +1,5 @@
 import type { Chat } from './chat.ts';
-import { NEVER } from './rows.ts';
+import { NEVER } from './flock.ts';
 import { ANSWER, BOX, CURSOR, LINES } from './things.ts';
 import { TOPICS } from './words.ts';
 
@@ -12,15 +12,20 @@ const BREATH = 0.62;
 const WRITTEN = 0.8;
 /** Seconds the letters are out without a touch, and with one. */
 const OUT = 11;
+/** The same for the first answer, so that the page is a loop of its own from the start. */
+const GLIMPSE = 4.6;
 const LED = 7;
 /** Seconds the creature is there before it is seen, more than the first answer takes to let go. */
 const AHEAD = 1.3;
 /** Seconds from the call until every letter is back, and what the page rests then. */
 const BACK = 2.5;
 const REST = 0.7;
+/** Seconds the bubble takes to be whole again. */
+const RETURNING = 1.3;
 /** Seconds from the call until a question that waits is typed. */
-const NEXT = 0.65;
+const NEXT = 0.9;
 
+const clamped = (x: number) => Math.min(1, Math.max(0, x));
 /** When a letter that was always there was written. */
 const always = (_k: number) => -1;
 
@@ -35,6 +40,7 @@ export function createStory(chat: Chat, opening: number, begin: (topic: number) 
   let plan: { at: number; run: () => void }[] = [];
   let length = { characters: 0, letters: 0, phrase: [0, 0, 0], leaving: 1 };
   let composed = false;
+  let asks = 0;
   /** When the last touch was. */
   let touched = -NEVER;
   let waiting: number | undefined;
@@ -76,6 +82,7 @@ export function createStory(chat: Chat, opening: number, begin: (topic: number) 
     plan = [];
     waiting = undefined;
     coming = next;
+    asks++;
     // An answer cut short stays in its lines
     if (now < freed) freed = NEVER;
     const start = now + 0.35;
@@ -123,8 +130,8 @@ export function createStory(chat: Chat, opening: number, begin: (topic: number) 
     },
     /** How present the creature is, from 0 to 1. */
     get present() {
-      const rise = Math.min(1, Math.max(0, (now - freed - 1) / 1.7));
-      const fall = Math.min(1, Math.max(0, (now - called) / 0.8));
+      const rise = clamped((now - freed - 1) / 1.7);
+      const fall = clamped((now - called) / 0.8);
       return rise * (1 - fall);
     },
     call,
@@ -145,6 +152,7 @@ export function createStory(chat: Chat, opening: number, begin: (topic: number) 
     refit(first: boolean) {
       if (first) answer(0.02, ENDING, WRITTEN);
       else length = chat.setAnswer(topic, born);
+      chat.jump(ANSWER);
       if (coming === undefined) return;
       // What was being typed was laid out for the old size
       if (asked === coming) chat.hide();
@@ -168,14 +176,16 @@ export function createStory(chat: Chat, opening: number, begin: (topic: number) 
       const x = typing.ends[typed] ?? 28 * chat.unit - box.half[0];
       cursor.goal = [box.goal[0] + x, box.goal[1]];
       cursor.haste = 400;
-      const left = Math.min(1, Math.max(0, (now - freed - 0.25) / length.leaving)) * LINES;
-      const small = now > freed + length.leaving + 0.5 ? 1 : left;
-      chat.things[ANSWER]!.tuck = now > freed && now < called ? small : 0;
+      const left = clamped((now - freed - 0.25) / length.leaving) * LINES;
+      // It grows just ahead of the lines that come home, from the first one down
+      const growing = called === NEVER ? 0 : 1 - clamped((now - called - 0.1) / RETURNING);
+      const small = now > freed + length.leaving + 0.15 ? 1 : left;
+      chat.things[ANSWER]!.tuck = now > freed && now < called ? small : LINES * growing;
       if (plan.length > 0) return false;
       if (waiting !== undefined && now >= freed) call();
 
       const idle = now - touched > LED;
-      if (now > freed + OUT && idle) call();
+      if (now > freed + (asks > 0 ? OUT : GLIMPSE) && idle) call();
       if (waiting !== undefined && (now < freed || now > called + NEXT)) ask(waiting);
       else if (now > called + BACK + REST) ask((topic + 1) % TOPICS.length);
 

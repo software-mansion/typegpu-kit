@@ -1,23 +1,70 @@
 import { d, type TgpuUniform } from 'typegpu';
 import { DRAGON, HAND, JELLYFISH, WHALE, type Stance } from './creatures.ts';
 import type { Chat } from './chat.ts';
-import type { Pose } from './rows.ts';
+import type { Pose } from './flock.ts';
 import { ANSWER } from './things.ts';
 
-/** A kind's half extent in em, for bumping, where its head is from its middle, and
- * the units of an em on a narrow page. */
-const BUILDS = {
-  [JELLYFISH!]: { reach: [14, 14], head: [0, -12], em: 11.8 },
-  [WHALE!]: { reach: [17, 7], head: [15, 0], em: 11.2 },
-  [HAND!]: { reach: [9, 13], head: [0, -8], em: 13.6 },
-  [DRAGON!]: { reach: [20, 9], head: [18, -1], em: 9.6 },
-} as const;
-/** How far below the top of the answer each kind gathers, in units. */
-const START = { wide: [234, 318, 238, 318], narrow: [272, 318, 262, 318] };
-/** How large each kind gathers on a wide page, where it has room between the bubbles. */
-const SNUG = [0.72, 0.87, 0.77, 0.87];
-/** How far down the page each kind roams. */
-const MIDDLE = [0.55, 0.57, 0.53, 0.57];
+/** How a kind is built, and where it goes on the page. */
+interface Build {
+  /** Its half extent for bumping, how much of the page it keeps clear, and its head, in em. */
+  readonly reach: readonly [number, number];
+  readonly keeps: number;
+  readonly head: readonly [number, number];
+  /** The units of an em on a wide page and a narrow one. */
+  readonly em: readonly [number, number];
+  /** How far below the top of the answer it gathers, in units, and how small, on either page. */
+  readonly start: readonly [number, number];
+  readonly snug: readonly [number, number];
+  /** How far down the page it roams, as a share of it. */
+  readonly level: number;
+  /** Whether it is long, and so turns round to swim the other way. */
+  readonly long: boolean;
+}
+
+const JELLY: Build = {
+  reach: [14, 14],
+  keeps: 14,
+  head: [0, -12],
+  em: [20, 11.8],
+  start: [240, 272],
+  snug: [0.72, 0.87],
+  level: 0.55,
+  long: false,
+};
+/** The builds by kind, in the order of `creatures.ts`. */
+const BUILDS: readonly Build[] = [
+  JELLY,
+  {
+    reach: [17, 7],
+    keeps: 18,
+    head: [15, 0],
+    em: [20, 10.3],
+    start: [318, 318],
+    snug: [0.87, 0.87],
+    level: 0.57,
+    long: true,
+  },
+  {
+    reach: [9, 13],
+    keeps: 10,
+    head: [0, -8],
+    em: [20, 13.6],
+    start: [238, 262],
+    snug: [0.77, 0.87],
+    level: 0.53,
+    long: false,
+  },
+  {
+    reach: [20, 9],
+    keeps: 25,
+    head: [18, -1],
+    em: [20, 9.6],
+    start: [318, 318],
+    snug: [0.87, 0.87],
+    level: 0.57,
+    long: true,
+  },
+];
 /** Seconds of a jellyfish's beat, and the part of it that contracts. */
 const BEAT = 2.1;
 const CLOSING = 0.24;
@@ -65,6 +112,7 @@ export function createSwim(
   const going: [number, number] = [0, 0];
   let lean = 0;
   let kind = JELLYFISH!;
+  let build = JELLY;
   let facing = 1;
   let yaw = 0;
   let angle = 0;
@@ -75,8 +123,6 @@ export function createSwim(
   /** When it last answered a tap. */
   let replied = -Infinity;
 
-  const buildOf = () => BUILDS[kind as keyof typeof BUILDS]!;
-
   return {
     get at(): readonly [number, number] {
       return at;
@@ -86,11 +132,11 @@ export function createSwim(
     },
     /** Whether it is turning round, seen from its end. */
     get turning() {
-      return (kind === WHALE || kind === DRAGON) && Math.abs(Math.cos(yaw)) < 0.85;
+      return build.long && Math.abs(Math.cos(yaw)) < 0.85;
     },
     /** Whether a point of the page, in pixels, is on the creature. */
     holds(x: number, y: number) {
-      const { reach } = buildOf();
+      const { reach } = build;
       const [dx, dy] = [x - middle[0], y - middle[1]];
       const along = Math.cos(angle) * dx + Math.sin(angle) * dy;
       const over = Math.cos(angle) * dy - Math.sin(angle) * dx;
@@ -106,10 +152,11 @@ export function createSwim(
     /** Waits over the answer's bubble as a creature of `next` kind. */
     wait(next: number) {
       kind = next;
+      build = BUILDS[next]!;
       facing = 1;
       const card = chat.things[ANSWER]!;
       at[0] = card.goal[0];
-      at[1] = card.goal[1] - card.half[1] + START[chat.wide ? 'wide' : 'narrow'][kind]! * chat.unit;
+      at[1] = card.goal[1] - card.half[1] + build.start[chat.wide ? 0 : 1] * chat.unit;
       going[0] = going[1] = lean = 0;
       middle[0] = at[0];
       middle[1] = at[1];
@@ -146,10 +193,10 @@ export function createSwim(
       const { dt, out, back } = times;
       const { unit } = chat;
       const [width, height] = size;
-      const build = buildOf();
+      const page = chat.wide ? 0 : 1;
       // It gathers a little small, holds that pose, and then grows
-      const snug = chat.wide ? SNUG[kind]! : 0.87;
-      em = (chat.wide ? 20 : build.em) * unit * (snug + (1 - snug) * smooth(2.9, 4.5, out));
+      const snug = build.snug[page];
+      em = build.em[page] * unit * (snug + (1 - snug) * smooth(2.9, 4.5, out));
       time += dt;
       const since = time - replied;
       const five = smooth(0, 0.09, since) * (1 - smooth(0.12, 0.6, since));
@@ -158,28 +205,26 @@ export function createSwim(
 
       const free = smooth(2.7, 3.9, out) * (1 - smooth(0, 0.5, back));
       const goal: [number, number] = [at[0], at[1]];
-      const sideways = kind === WHALE || kind === DRAGON;
       if (lead.at && !lead.still) {
         // It turns once the pointer is well behind it
         const behind = (lead.at[0] - at[0]) * facing;
-        if (sideways && time - replied > 1.6 && behind < -6 * em) facing = -facing;
+        if (build.long && time - replied > 1.6 && behind < -6 * em) facing = -facing;
         goal[0] = lead.at[0] - build.head[0] * em * facing;
         goal[1] = lead.at[1] - build.head[1] * em;
       } else if (!lead.still) {
         // On its own it goes up to the question first, and then round the page
         const turn = (out - 3) * 0.62 * pace;
-        const long = kind === WHALE || kind === DRAGON;
         const roam = [
-          width * (width > height ? (long ? 0.13 : 0.2) : 0.1),
+          width * (width > height ? (build.long ? 0.13 : 0.2) : 0.1),
           height * 0.105,
         ] as const;
         goal[0] = width / 2 + Math.sin(turn + 0.5) * roam[0];
-        goal[1] = height * MIDDLE[kind]! - Math.cos(turn * 1.3) * roam[1];
+        goal[1] = height * build.level - Math.cos(turn * 1.3) * roam[1];
       }
 
       // It stays on the page
       const [half, low] = [width * 0.5, height * 0.5];
-      goal[0] = half + clamp(goal[0] - half, Math.max(half - build.reach[0] * em, 0));
+      goal[0] = half + clamp(goal[0] - half, Math.max(half - build.keeps * em, 0));
       goal[1] = low + clamp(goal[1] - low, Math.max(low - build.reach[1] * em * 0.7, 0));
 
       let thrust = 1;
@@ -202,7 +247,7 @@ export function createSwim(
 
       const [vx, vy] = [going[0] / unit, going[1] / unit];
       const thrown = time - replied < 1.6;
-      if (sideways && !lead.at && !thrown && Math.abs(vx) > 26) facing = Math.sign(vx);
+      if (build.long && !lead.at && !thrown && Math.abs(vx) > 26) facing = Math.sign(vx);
       const speed = Math.hypot(vx, vy);
       let toYaw = yaw;
       let toAngle = 0;
@@ -221,7 +266,7 @@ export function createSwim(
         toAngle = clamp((vy / Math.max(speed, 90)) * 0.55, 0.45) * facing;
         stroke += dt * (kind === WHALE ? 2 + speed * 0.008 : 3.4 + speed * 0.008) * pace;
       }
-      yaw += (toYaw - yaw) * (1 - Math.exp(-dt * (sideways ? 4.5 : 3.2)));
+      yaw += (toYaw - yaw) * (1 - Math.exp(-dt * (build.long ? 4.5 : 3.2)));
       angle += (toAngle - angle) * (1 - Math.exp(-dt * 3));
       lean += (clamp(-going[0] / (em * 22), 0.5) - lean) * (1 - Math.exp(-dt * 2.2));
 

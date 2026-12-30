@@ -3,7 +3,7 @@ import { d, type TgpuRoot } from 'typegpu';
 import { BODIES, CARET, MARK, SEND } from './bodies.ts';
 import { DRAGON, WHALE } from './creatures.ts';
 import { BLANK, CELL } from './grid.ts';
-import { EYE, INK, MUTED, NOTE, PAPER, PHRASE, type Rows } from './rows.ts';
+import { EYE, INK, MUTED, NOTE, PAPER, PHRASE, type Flock } from './flock.ts';
 import { createLines, type Line } from './lines.ts';
 import { ANSWER, BOX, CHIPS, createThings, CURSOR, FIRST, GO, TITLE } from './things.ts';
 import { ASIDE, NAME, TOPICS } from './words.ts';
@@ -16,8 +16,8 @@ const LABELS = ROOM + 2 * QUESTION;
 const NOTED = LABELS + 38;
 
 /** The layout, in units: 800 of them fit a wide picture's height. */
-const WIDE = { page: 800, column: 740, body: 16.6, leading: 25.6, ask: 25, label: 14.6 };
-const NARROW = { page: 430, column: 394, body: 13.6, leading: 19, ask: 20, label: 13 };
+const WIDE = { page: 800, column: 740, body: 16.6, leading: 25.6, ask: 25, label: 14.6, note: 17 };
+const NARROW = { page: 430, column: 394, body: 13.6, leading: 19, ask: 20, label: 13, note: 14.2 };
 const COLORS = {
   card: d.vec4f(1, 0.99, 0.973, 1),
   line: d.vec4f(0.87, 0.815, 0.75, 0.75),
@@ -32,9 +32,9 @@ const PEEL = 0.42 / 680;
 const shows = (topic: number) => [WHALE, DRAGON].includes(TOPICS[topic]!.kind);
 
 /** The page of the chat: where its bubbles are, and the rows of all its letters. */
-export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: Font) {
+export function createChat(root: TgpuRoot, surface: Surface, flock: Flock, font: Font) {
   const { bodies, things, covers, step } = createThings(root);
-  const lines = createLines(rows, font, ROOM);
+  const lines = createLines(flock, font, ROOM);
   const { set, setter, sequence } = lines;
 
   let unit = 1;
@@ -104,7 +104,7 @@ export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: F
       leading,
       born,
     });
-    const small = shape.label * unit;
+    const small = shape.note * unit;
     const noted = set(NOTED, 48, said, {
       body: ANSWER,
       em: small,
@@ -279,8 +279,13 @@ export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: F
     get wide() {
       return shape === WIDE;
     },
+    /** How much of its note the answer's bubble shows. */
+    get noted() {
+      return Math.min(1, Math.max(0, (things[ANSWER]!.tucked - 0.86) / 0.12));
+    },
     covers,
     fit,
+    jump,
     setAnswer,
 
     /** Writes `question` in the box, a letter at a time from `from`, for the bubble it goes to. */

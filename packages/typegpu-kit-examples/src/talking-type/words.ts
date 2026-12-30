@@ -57,8 +57,8 @@ export const TOPICS: readonly Topic[] = [
     inks: {
       deep: [0.04, 0.12, 0.32],
       mid: [0.1, 0.38, 0.68],
-      light: [0.32, 0.64, 0.8],
-      accent: [0.42, 0.7, 0.78],
+      light: [0.2, 0.52, 0.76],
+      accent: [0.27, 0.57, 0.72],
     },
   },
   {

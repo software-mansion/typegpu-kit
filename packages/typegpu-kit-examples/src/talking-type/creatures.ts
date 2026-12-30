@@ -290,8 +290,10 @@ const dragon = (p: d.v3f, stance: d.Infer<typeof Stance>) => {
   if (head * 0.8 < best.x) {
     best = d.vec3f(head * 0.8, 0.3, std.smoothstep(0.02, -0.03, nose) * 0.5);
   }
-  const loose = std.min(horns, mane) * LARGE * 0.7;
-  if (loose < best.x) best = d.vec3f(loose, 0.95, 0.3);
+  const hair = mane * LARGE * 0.7;
+  if (hair < best.x) best = d.vec3f(hair, 0.3, 0.75);
+  const horn = horns * LARGE * 0.7;
+  if (horn < best.x) best = d.vec3f(horn, 0.95, 0.3);
   return best;
 };
 
