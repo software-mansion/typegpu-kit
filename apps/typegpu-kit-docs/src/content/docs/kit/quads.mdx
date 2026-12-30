@@ -4,8 +4,10 @@ description: Draw pictures, sprites, panels, bars, tiles and upright cards as on
 modules: [kit/quads]
 ---
 
+import Hidden from '../../../components/album/Hidden.astro';
 import Deep from '../../../components/site/Deep.astro';
 import Rules from '../../../components/site/Rules.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 
 A photo on a wall, a health bar and the panel behind a menu are all a rectangle with something in it. A shader makes each from a row, as a `Quad`, and `quads.each` gives [`passes.drawing`](/kit/passes/#drawings) the vertices. Blending, depth and colour stay the drawing's, so a quad does all that other drawings do.
 
@@ -51,6 +53,17 @@ frames.animate(frames.create(root, (frame) => canvas.record(frame)));
 - `moved` and `turned` change any of them. Move a sprite up by half its height to stand it on its position.
 
 Anything can lie on a quad. Give [text](/kit/text/#placing-text) a `place` that returns `quads.toClip(cardOf(glyph.label), offset)`, and the caption turns with its card.
+
+An app over a scene is a few anchored quads. This lamp's tiles and dimmer are six rows of one drawing, laid out in points and told apart by `row`:
+
+<Hidden card="planet-lamp">
+  <ExampleFigure
+    example="planet-lamp"
+    controls={['cat', 'exposure']}
+    says="A globe on a bedside table holds a sunset on Earth and lights the room gold. A cat swats it, and the sunset on Mars turns the room blue. Tiles for five planets lie along the bottom, with a dimmer at the right."
+    caption="Tap a planet, drag the dimmer, or leave it to the cat."
+  />
+</Hidden>
 
 ## Pictures and sheets
 

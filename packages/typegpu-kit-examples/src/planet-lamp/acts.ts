@@ -10,8 +10,8 @@ const PATIENCE = 5;
 const TURNING = 1.15;
 const DARK = 0.12;
 /** The sun's lowest height in radians, and how much the dimmer adds. */
-const LOW = -0.045;
-const SPAN = 0.57;
+const LOW = -0.03;
+const SPAN = 0.55;
 /** The lamp's stutter after a change: seconds, and how bright it burns from then on. */
 const STUTTER = [
   [0, 1.5],

@@ -44,6 +44,11 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   'night-market': ['/kit/dof/', 'Depth of field', 'what the focus leaves soft'],
   ocean: ['/kit/cameras/', 'Cameras', 'where the eye looks from'],
   'open-roads': ['/kit/frames/', 'Frames', 'many steps in one frame'],
+  'planet-lamp': [
+    '/kit/quads/#where-a-quad-goes',
+    'Sprites and cards',
+    'flat things held to the screen',
+  ],
   platformer: ['/kit/lists/', 'Live lists', 'who is still alive'],
   plume: ['/kit/splats/#shader-hooks', 'Gaussian splats', 'shading and reading splats on the GPU'],
   'quiver-trees': ['/kit/impostors/', 'Impostors', 'models as flat cards'],

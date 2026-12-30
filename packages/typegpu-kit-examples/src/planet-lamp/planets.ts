@@ -94,7 +94,7 @@ export const PLANETS: readonly Planet[] = [
       layerWidth: 1,
       gas: [0.00006, 0.00015, 0.00037],
       dust: [0.034, 0.0255, 0.021],
-      dustLoss: [0.0006, 0.0062, 0.0105],
+      dustLoss: [0.0006, 0.007, 0.0105],
       forward: [0.62, 0.74, 0.9],
       layer: [0, 0, 0],
       albedo: [0.32, 0.16, 0.08],
