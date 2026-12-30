@@ -318,6 +318,35 @@ describe('splats on Dawn GPU', () => {
     cloud.destroy();
     screen.destroy();
   });
+
+  it('narrows the quads of splats to `cutoff`, each cloud of a group to its own', async () => {
+    const root = await gpuRoot();
+    const size = { width: SIZE, height: SIZE };
+    const screen = targets.create(root, size, { color: { format: 'rgba8unorm', sampled: true } });
+    const clouds = [0, 1].map(() => splats.create(root, single(0.9, 0.2), { antialias: false }));
+    const both = splats.group(root, clouds);
+    const pass = passes.create(root, {
+      camera: look(root, SIZE, { fov: 0.8 }),
+      color: screen.color,
+    });
+    pass.add(both.drawing);
+    await pipelines.compile([both, pass]);
+
+    const litAt = async (...cutoffs: number[]) => {
+      clouds.forEach((cloud, i) => cloud.settings.patch({ cutoff: cutoffs[i]! }));
+      submit(root, both.sort, (frame) => pass.record(frame));
+      const pixels = await readTexels(root, root.unwrap(screen.color.output), Uint8Array, 4);
+      return pixels.filter((value, i) => i % 4 === 0 && value > 0).length;
+    };
+    const sigma = 0.2 * FOCAL;
+    expect(Math.sqrt(await litAt(1, 1)) / 2).toBeCloseTo(sigma, 0);
+    expect(Math.sqrt(await litAt(1, 2)) / 2).toBeCloseTo(sigma * 2, 0);
+    // Past the profile's end it changes nothing
+    expect(Math.sqrt((await litAt(9, 9)) / Math.PI)).toBeCloseTo(sigma * sigmas(1 / 255), 0);
+    both.destroy();
+    for (const cloud of clouds) cloud.destroy();
+    screen.destroy();
+  });
 });
 
 /** Renders `drawings` once from `yaw` around the origin, after `sort`, and reads every texel. */

@@ -214,6 +214,7 @@ Captures are trained in display sRGB. `create` and `stream` clamp their colours 
 Fill rate dominates: cost grows with covered screen area and overlap, so a close-up costs several times a framed view.
 
 - Clamp `distanceRange`, or scale the scene with [`targets.resolution`](/kit/targets/#resolution-scale).
+- Set `settings.cutoff` to `2`. It narrows every splat's quad, so less of the screen is drawn over and only the faintest edges go.
 - Cap `maxCount` or `capacity`, and pass `degree: 0` or `1` when view-dependent sheen is not needed.
 - Call `cloud.sort(pass)` every frame: it projects and sorts nothing while the camera, `settings`, target size and stream hold still. A cloud with hooks (`edit`, `shade` or `untone`), or from `splats.from`, does the work every time, since those can read anything, so skip the call yourself while what they read holds still.
 - `antialias` follows what the capture declares, else `false`; `from` always has it. Match it to how the capture was trained.
