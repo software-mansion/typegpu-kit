@@ -7,7 +7,9 @@ import type { Skin } from './skin.ts';
 import { AMBER, cover, hex, landAt, LAYER, NIGHT, type StageView, WIDTH } from './stage.ts';
 
 /** Rows of cells behind the glass drawn at full detail, for the edges of the candles. */
-const NEAR_ROWS = 56;
+const NEAR_ROWS = 32;
+/** Cells across a triangle behind them: slopes and shores come from textures, by the pixel. */
+const COARSE = 4;
 /** Heights between lines of the price grid. */
 const GRID = 0.8;
 const CHALK = hex('#8fa3c4');
@@ -97,6 +99,7 @@ export function createLand(stage: StageView, ground: Ground, skin: Skin, look: L
       const grain = ground.grainAt((at - middle) * 0.11 + 0.3);
       const seas = std.smoothstep(-0.12, 0.2, grain.x) * 0.3 + 0.7;
       const disc = cover(off - radius, scale / uniform.$.pixelRatio);
+      colour *= 0.25 + 0.75 * std.smoothstep(0.35, 0.68, up);
       colour += DUSK * (std.exp(-std.max(off - radius, 0) * 0.95) * 0.34) * (1 - disc);
       colour = std.mix(colour, d.vec3f(1.25, 1.06, 0.84) * seas, disc);
       colour = std.mix(NIGHT, colour, lift * lift);
@@ -212,5 +215,5 @@ export function createLand(stage: StageView, ground: Ground, skin: Skin, look: L
     },
   });
 
-  return { sky, near: sheet(1, 0, nearRows), far: sheet(2, nearRows, rows), face, cell };
+  return { sky, near: sheet(1, 0, nearRows), far: sheet(COARSE, nearRows - COARSE, rows), face, cell };
 }

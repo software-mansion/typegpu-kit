@@ -86,22 +86,25 @@ export function createSkin(root: TgpuRoot, stage: StageView, ground: Ground, wat
     const speed = std.clamp(flow / (2 * std.max(here.y, 0.012)), d.vec2f(-7), d.vec2f(7));
     std.textureStore(fieldOut.$, gid.xy, d.vec4f(here, speed));
 
-    const farLeft = load(at - d.vec2i(3, 0));
-    const farRight = load(at + d.vec2i(3, 0));
-    const farFront = load(at - d.vec2i(0, 3));
-    const farBack = load(at + d.vec2i(0, 3));
-
+    // The line through nine cells each way: finer waves than the solver carries well fall away.
     // At a shore the surface runs on level, instead of up the rock
     const level = here.x + here.y;
-    const wet = d.vec4f(farLeft.y, farRight.y, farFront.y, farBack.y);
-    const levelAt = d.vec4f(farLeft.x, farRight.x, farFront.x, farBack.x) + wet;
-    const near = std.select(d.vec4f(level), levelAt, std.gt(wet, d.vec4f(0.004)));
+    let rise = d.vec2f();
+    for (const k of tgpu.unroll([1, 2, 3, 4])) {
+      const west = load(at - d.vec2i(k, 0));
+      const east = load(at + d.vec2i(k, 0));
+      const south = load(at - d.vec2i(0, k));
+      const north = load(at + d.vec2i(0, k));
+      const wet = d.vec4f(west.y, east.y, south.y, north.y);
+      const levels = d.vec4f(west.x, east.x, south.x, north.x) + wet;
+      const near = std.select(d.vec4f(level), levels, std.gt(wet, d.vec4f(0.004)));
+      rise += d.vec2f(near.y - near.x, near.w - near.z) * (d.f32(k) / 30);
+    }
     std.textureStore(
       slopeOut.$,
       gid.xy,
       d.vec4f(
-        (near.y - near.x) / 3,
-        (near.w - near.z) / 3,
+        rise,
         right.x - left.x,
         back.x - front.x,
       ) / (2 * cell),

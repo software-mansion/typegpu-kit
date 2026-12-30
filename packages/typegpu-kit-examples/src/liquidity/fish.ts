@@ -8,7 +8,7 @@ import { cover, hex, LAYER, type StageView } from './stage.ts';
 /** Half the size of the fish's picture, in its own units. */
 const HALF = d.vec2f(1.75, 1.2);
 /** Its size on the screen: points a unit, for an interface at its design size. */
-const SIZE = 92;
+const SIZE = 118;
 const STEPS = 34;
 const GOLD = hex('#ff9a2e');
 const FIN = hex('#ff5a1f');
@@ -181,7 +181,9 @@ export function createFish(root: TgpuRoot, stage: StageView, ground: Ground, fon
     const s = std.sin(0.16);
     const at = local * pose.$.stamp.x;
     const turned = d.vec2f(at.x * c - at.y * s, at.x * s + at.y * c);
-    return toScreen(pose.$.at + d.vec2f(turned.x, -turned.y - 6 * uniform.$.unit));
+    // Low on its side, clear of the eye
+    const spot = pose.$.at + d.vec2f(0.34, 0.5) * pose.$.size.x;
+    return toScreen(spot + d.vec2f(turned.x, -turned.y));
   };
   /** Ink that did not take everywhere. */
   const worn = (local: d.v2f) => {
@@ -274,7 +276,7 @@ export function createFish(root: TgpuRoot, stage: StageView, ground: Ground, fon
       const { sell, unit, width, height } = stage.layout;
       const { lift } = stage.state;
       const size = SIZE * unit * (stage.layout.tall ? 0.82 : 1.25);
-      const floor = sell[1] + sell[3] * 0.12 - size * 0.42;
+      const floor = sell[1] - size * 0.42;
       const start = stage.layout.origin[1] - 2.2 / stage.layout.scale;
       const middle = stage.layout.tall ? width * 0.5 : sell[0] + sell[2] * 0.36;
       let y = start;

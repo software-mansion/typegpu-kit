@@ -170,7 +170,7 @@ export function createFalls(
         sheetAt(at + d.vec2f(0, e)).x - sheetAt(at - d.vec2f(0, e)).x,
       ) / (2 * e);
       const strong = std.saturate(sheet.x * 9);
-      const streaks = d.vec2f(grain.y, grain.z * 0.3) * 0.035 + d.vec2f(fine.y, fine.z * 0.3) * 0.012;
+      const streaks = d.vec2f(grain.y, grain.z * 0.3) * 0.085 + d.vec2f(fine.y, fine.z * 0.3) * 0.03;
       const tilt = slope * 1.5 + streaks * (0.25 + strong);
       const n = std.normalize(d.vec3f(tilt * -1, 1));
       const edge = std.smoothstep(0.0008, 0.0035, sheet.x);
@@ -191,7 +191,7 @@ export function createFalls(
         const bent = spot - d.vec2f(tilt.x, -tilt.y) * (26 / scale / 80);
         const under = std.textureLoad(behind.$, d.vec2i(std.clamp(bent, d.vec2f(), size - 1) * pixelRatio), 0);
         const kept = std.exp(d.vec3f(-7, -1.6, -1.2) * sheet.x * 2.2);
-        colour = under.xyz * kept * (1.05 + std.max(-tilt.y, 0) * 0.8) + body * (1 - std.exp(-sheet.x * 6)) * 0.85;
+        colour = under.xyz * kept * (1.05 + std.max(-tilt.y, 0) * 0.8) + body * (1 - std.exp(-sheet.x * 4)) * 0.7;
         alpha = d.f32(1);
       }
       colour = std.mix(colour, d.vec3f(0.78, 0.94, 1.0) * (0.72 + fine.x * 0.5), white);

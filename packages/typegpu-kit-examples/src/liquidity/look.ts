@@ -12,12 +12,12 @@ const SKIN = hex('#24425c');
 const BELLY = hex('#c9d6da');
 /** Colour water takes from light on its way through, a unit of depth. */
 const ABSORB = d.vec3f(2.1, 0.42, 0.3);
-const SHALLOW = d.vec3f(0.008, 0.5, 0.56);
-const DEEP = d.vec3f(0.002, 0.075, 0.19);
+const SHALLOW = d.vec3f(0.006, 0.4, 0.46);
+const DEEP = d.vec3f(0.002, 0.06, 0.17);
 const FOAM = d.vec3f(0.82, 0.96, 1.0);
 /** Steps through water to the ground, and along a reflection. */
-const THROUGH = 14;
-const MIRROR = 14;
+const THROUGH = 11;
+const MIRROR = 9;
 
 export const SKY_LOW = hex('#2f6f8f');
 export const SKY_HIGH = hex('#0a1020');
@@ -145,7 +145,7 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
     for (let i = 0; i < THROUGH; i++) {
       last = far;
       far += step;
-      step *= 1.28;
+      step *= 1.4;
       at = p + way * far;
       const here = heightAt(at);
       const under = here.x - at.y;
@@ -176,7 +176,7 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
     }
     const kept = std.exp(ABSORB * -far);
     const lit = 0.4 + 0.75 * lights.x;
-    const body = std.mix(SHALLOW, DEEP, 1 - std.exp(-far * 1.15)) * (1 - std.exp(-far * 2.6));
+    const body = std.mix(SHALLOW, DEEP, 1 - std.exp(-far * 1.15)) * (1 - std.exp(-far * 1.35));
     return d.vec4f(colour * kept + body * lit, far);
   };
 
@@ -187,7 +187,7 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
     let at = p + way * 0.05;
     for (let i = 0; i < MIRROR; i++) {
       at += way * step;
-      step *= 1.3;
+      step *= 1.55;
       if (-at.z > DEPTH || at.z > 0) {
         break;
       }
@@ -231,12 +231,12 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
     const down = std.refract(toEye * -1, n, 1 / 1.33);
     const seen = through(p, down, toEye);
     const mirrored = mirror(p, std.reflect(toEye * -1, n));
-    let colour = std.mix(seen.xyz, mirrored, std.saturate(fresnel * 2.2));
+    let colour = std.mix(seen.xyz, mirrored, std.saturate(fresnel * 2.2) * (0.35 + 0.65 * calm));
 
     const lights = skin.lightAt(uv);
     const half = std.normalize(MOON + toEye);
     const glint = std.saturate(std.dot(n, half));
-    colour += MOONLIGHT * (glint ** 700 * 26 + glint ** 90 * 0.5) * lights.x;
+    colour += MOONLIGHT * (glint ** 700 * 16 + glint ** 90 * 0.35) * lights.x * (0.12 + 0.88 * calm);
 
     // Foam breaks into lace as it thins
     const lace = std.mix(one.w, two.w, blend);
