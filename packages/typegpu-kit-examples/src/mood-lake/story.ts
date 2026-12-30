@@ -15,7 +15,7 @@ const SADDENS = 0.6;
 const CHEERS = 4.8;
 /** Where the cloud leaves, and how long it stays after a sad face cheers up. */
 const CLEARS = 6.7;
-const LINGERS = 2.4;
+const LINGERS = 2.1;
 /** Where the rainbow folds away, so that the story starts over as it began. */
 const FOLDS = 9.2;
 /** Seconds a falling lake has the stage to itself, before the cloud comes. */

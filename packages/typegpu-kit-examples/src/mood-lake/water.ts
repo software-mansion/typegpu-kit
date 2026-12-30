@@ -41,6 +41,8 @@ const HOLD = { dry: 0.0035, wet: 0.0018, table: 0.014 };
 /** Depth lost each second: by films, by everything on the table, by films in
  * the sun, and by whatever lies on the meadows of a face that smiles. */
 const LOSS = { film: 0.0035, table: 0.0008, sun: 0.004, meadow: 0.05 };
+/** How deep an eye keeps itself wet, and how fast it wells up. */
+const MOIST = { depth: 0.02, rate: 0.01 };
 /** The most that water carves, how fast, and how fast the ground heals. */
 const CARVE = { most: 0.01, rate: 0.3, heal: 0.12 };
 
@@ -127,6 +129,7 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
     const p = placeOf(at);
     let height = d.f32(0);
     let meadow = d.f32(0);
+    let moist = d.f32(0);
     if (std.dot(p, p) < 1) {
       const relief = reliefAt(p, Face(faces.$[tile]!));
       const carved =
@@ -139,11 +142,16 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
       height = relief.height + roughAt(p) - carved;
       const beach = std.smoothstep(0.075, 0.03, std.abs(relief.lip - 0.015) + roughAt(p * 3));
       const own = faces.$[tile]!;
+      moist = MOIST.depth * std.smoothstep(0.5, 1, relief.eye) * (1 - own.shut);
+      const drinks = std.max(
+        std.smoothstep(0, 0.5, own.mood) * (1 - own.spill),
+        // Around eyes that do not cry, what a blink pushes out
+        std.smoothstep(0.1, 0, p.y) * (1 - std.max(own.tears.x, own.tears.y)),
+      );
       meadow =
-        std.smoothstep(0, 0.5, own.mood) *
+        drinks *
         std.smoothstep(0.06, 0.1, relief.lip) *
-        (1 - std.max(std.saturate(relief.track * 2), std.saturate(relief.eye * 4))) *
-        (1 - own.spill);
+        (1 - std.max(std.saturate(relief.track * 2), std.saturate(relief.eye * 4)));
       const sand = std.max(beach * 0.85, relief.track * 0.55);
       std.textureStore(
         marksOut.$,
@@ -157,6 +165,7 @@ export function createWater(root: TgpuRoot, faces: Faces, cells: number) {
     const depth = water.$[i]!;
     const film = 1 - std.smoothstep(0.003, 0.008, depth);
     let loss = (LOSS.film + LOSS.sun * weather.$.sun) * film + LOSS.meadow * meadow;
+    if (depth < moist) loss = -MOIST.rate;
     if (height <= 0)
       loss = LOSS.table + depth * (0.2 + weather.$.sun + 30 * std.step(0.02, faces.$[tile]!.lift));
     water.$[i] = std.max(depth - STEP * loss, 0);

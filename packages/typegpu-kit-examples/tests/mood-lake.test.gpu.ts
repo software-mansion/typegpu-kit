@@ -3,9 +3,12 @@ import { d } from 'typegpu';
 import { expect, it } from 'vitest';
 import { createRain } from '../src/mood-lake/rain.ts';
 import { Face, FACES } from '../src/mood-lake/relief.ts';
-import { createWater } from '../src/mood-lake/water.ts';
+import { CORNER, createWater } from '../src/mood-lake/water.ts';
 
-/** How much water each second leaves in the mouth and on the whole table, from a full smile. */
+/**
+ * How much water each second leaves on the face and in all, from a full smile, below the eyes,
+ * which make their own.
+ */
 async function pour(moods: readonly number[], spill: number) {
   const root = await gpuRoot();
   const faces = root.createUniform(d.arrayOf(Face, FACES));
@@ -36,7 +39,8 @@ async function pour(moods: readonly number[], spill: number) {
     const [depths, ground] = await Promise.all([water.water.read(), water.ground.read()]);
     let island = 0;
     let all = 0;
-    for (let i = 0; i < water.cells ** 2; i++) {
+    const below = Math.ceil((0.1 - CORNER.y) / water.cell);
+    for (let i = below * water.cells; i < water.cells ** 2; i++) {
       expect(depths[i]).toBeGreaterThanOrEqual(0);
       all += depths[i]!;
       if (ground[i]! > 0) island += depths[i]!;

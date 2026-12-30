@@ -212,6 +212,8 @@ export function createVillage(
         const sails = std.smoothstep(0, 0.5, own.mood);
         it.velocity += toward * (STEP * 1.6 * sails);
         it.velocity += (drift - it.velocity) * std.min(STEP * (1.2 + std.length(drift) * 9), 1);
+        // With the fall, so that none runs aground on the chin
+        it.velocity.y += STEP * 3 * own.spill;
         // Away from the shallows
         const reach = 0.075;
         const shore = d.vec2f(
@@ -230,6 +232,8 @@ export function createVillage(
         it.dry += STEP;
         it.velocity -= slope.xy * (STEP * 1.6 * std.step(0.0025, deep));
         it.velocity *= std.exp(-STEP * 5);
+        const ashore = std.step(0.6, it.p.y) * std.step(std.dot(it.p, it.p), 1.1);
+        it.velocity.y += STEP * 5 * std.step(0.1, own.spill) * ashore;
       }
       it.p += it.velocity * STEP;
       it.p = std.clamp(it.p, d.vec2f(-1.25, -1), d.vec2f(1.25, 1.09));
@@ -242,8 +246,8 @@ export function createVillage(
       it.heading = std.normalize(std.mix(it.heading, way, std.min(STEP * (1 + speed * 8), 1)));
       const keel = d.vec2f(0.12 * it.heading.x, 0.3);
       const onTable = std.dot(it.p, it.p) > 1;
-      const ashore = std.select(slope.xy + keel, keel, onTable);
-      const tilt = std.select(ashore, slope.zw * std.select(d.f32(0.8), 0.15, onTable), floating);
+      const lying = std.select(slope.xy + keel, keel, onTable);
+      const tilt = std.select(lying, slope.zw * std.select(d.f32(0.8), 0.15, onTable), floating);
       const lean = std.clamp(tilt, d.vec2f(-0.5), d.vec2f(0.5));
       // Over the edge it tips after the water
       const tips = std.smoothstep(0.9, 1, it.p.y) * std.smoothstep(1.12, 1.04, it.p.y);
