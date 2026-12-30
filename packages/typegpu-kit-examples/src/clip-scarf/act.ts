@@ -128,11 +128,13 @@ export function createAct(root: Scope, desk: Desk, view: cameras.OrbitCamera) {
     return [x, LIFT, z];
   };
   const out = () => Math.floor(told.feed / SPAN);
+  const tidy = () => told.feed <= STUB + 0.4;
+  const flying = () => swallow > 0;
 
   function* perform(warm: boolean): coroutines.Routine {
     let first = warm;
     // Whatever a visitor left out goes back in before the trick
-    while (!warm && told.feed > STUB + 0.4) yield* coroutines.nextFrame();
+    if (!warm) while (!tidy()) yield* coroutines.nextFrame();
     for (;;) {
       const jam = history.indexOf(BOXERS);
       const stuck = () => out() >= jam - 1;
@@ -153,7 +155,9 @@ export function createAct(root: Scope, desk: Desk, view: cameras.OrbitCamera) {
         first = false;
         if (k === 0) {
           // A little slack, so the silks open and can be read
-          const slack: Point = wide() ? [to[0] - 0.9, LIFT - 0.35, to[2]] : [to[0], LIFT, to[2] - 0.9];
+          const slack: Point = wide()
+            ? [to[0] - 0.9, LIFT - 0.35, to[2]]
+            : [to[0], LIFT, to[2] - 0.9];
           yield* move(slack, 0.3);
           yield* coroutines.seconds(0.4);
         }
@@ -202,7 +206,7 @@ export function createAct(root: Scope, desk: Desk, view: cameras.OrbitCamera) {
       yield* coroutines.seconds(0.2);
       undo();
       most = 1e6;
-      while (told.feed > STUB + 0.4) yield* coroutines.nextFrame();
+      while (!tidy()) yield* coroutines.nextFrame();
       yield* coroutines.seconds(0.3);
 
       // And copies something decent
@@ -211,7 +215,7 @@ export function createAct(root: Scope, desk: Desk, view: cameras.OrbitCamera) {
       copy(CARDS.indexOf(COLOUR));
       yield* coroutines.seconds(0.3);
       yield* move([desk.mouth[0] + 1.3, LIFT, desk.mouth[2] + 0.9], 0.5, 0.2);
-      while (swallow > 0) yield* coroutines.nextFrame();
+      while (flying()) yield* coroutines.nextFrame();
       yield* coroutines.seconds(0.05);
       setHistory(whole());
     }

@@ -143,7 +143,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     decode: (bytes) => {
       const f = new Float32Array(bytes);
       const i = new Int32Array(bytes);
-      return { feed: f[0]!, speed: f[1]!, held: i[4]!, popped: i[5]!, hold: [f[12]!, f[13]!, f[14]!] as const, strain: f[15]! };
+      return {
+        feed: f[0]!,
+        speed: f[1]!,
+        held: i[4]!,
+        popped: i[5]!,
+        hold: [f[12]!, f[13]!, f[14]!] as const,
+        strain: f[15]!,
+      };
     },
   });
 

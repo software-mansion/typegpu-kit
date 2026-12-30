@@ -12,6 +12,8 @@ exports[`censer > compiles while loading, creates nothing and submits once in a 
 
 exports[`classroom > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `19`;
 
+exports[`clip-scarf > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `40`;
+
 exports[`cloister > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `15`;
 
 exports[`dominoes > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `26`;
