@@ -125,7 +125,7 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
       const wide = desk.layout.half > 5;
       const [mx, , mz] = desk.mouth;
       const near: Point = wide ? [mx + 3, LIFT, mz - 0.4] : [mx + 0.6, LIFT, mz + 3];
-      const far: Point = wide ? [mx + 4.1, 1.75, mz - 0.35] : [mx + 2.4, 1.9, mz + 3.7];
+      const far: Point = wide ? [mx + 4.45, 1.75, mz - 0.35] : [mx + 2.4, 1.9, mz + 3.7];
       yield* move(near, 0.45);
       yield* move([near[0] - 0.5, LIFT, near[2] - 0.1], 0.2);
       const through = () => out() >= jam;

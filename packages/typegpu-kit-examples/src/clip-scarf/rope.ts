@@ -194,7 +194,7 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
       const knot = rope.$.knots[at].xyz;
       let velocity = (knot - rope.$.were[at].xyz) / dt;
       const pace = std.length(velocity);
-      velocity *= std.min(1, 70 / std.max(pace, 1e-4)) * std.exp(-dt * 1.6);
+      velocity *= std.min(1, 70 / std.max(pace, 1e-4)) * std.exp(-dt * 3);
       velocity += d.vec3f(0, -hand.$.gravity, hand.$.gravity * 0.12) * dt;
       let p = knot + velocity * dt;
       let mean = gathered(d.u32(n) % ROPE, 0);
