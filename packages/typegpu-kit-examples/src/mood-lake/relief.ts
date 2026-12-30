@@ -47,7 +47,7 @@ const OUTLET = { width: 0.12, depth: 0.06 };
  * The way out over the chin that a dropped lip opens: half its width and its floor, each at the
  * mouth and at the rim, where the banks are low.
  */
-const SPOUT = { half: 0.34, end: 0.25, from: 0.235, to: 0.1 };
+const SPOUT = { half: 0.34, end: 0.28, from: 0.235, to: 0.1 };
 
 /** What the ground is at a point: its height, and how much it belongs to each feature. */
 export const Relief = d.struct({

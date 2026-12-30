@@ -185,6 +185,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     sky.feet,
     sky.drops,
     spray.drops,
+    village.splashes,
     sky.cloud,
   );
   light.shadow.add(islands, ...village.drawings, knob, ...signs, hand);
@@ -366,13 +367,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       );
       time.write(sim.time);
       const hang = CLOUD.height + Math.sin(story.time * 1.3) * 0.03;
-      const pour = cloud.pour * Math.min(values.rain, 1);
+      const pour = cloud.pour < 0.01 ? 0 : cloud.pour * Math.min(values.rain, 1);
       falling = Math.ceil(pour * DROPS);
       rain.cloud.write({
         place: d.vec2f(cloud.x.value, cloud.z.value),
         radius: WIDE,
         pour,
-        drop: 0.034 * Math.max(values.rain, 1),
+        drop: 0.04 * Math.max(values.rain, 1),
         height: hang,
         time: sim.time,
         span: steps * STEP,
@@ -410,7 +411,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         rain.flood(pass);
         water.still(pass);
       }
-      if (steps > 0) rain.record(pass);
+      if (steps > 0 && falling > 0) rain.record(pass);
       for (let i = 0; i < steps; i++) {
         water.step(pass);
         village.step(pass);

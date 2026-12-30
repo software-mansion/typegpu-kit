@@ -4,20 +4,22 @@ import { WIDE } from './rain.ts';
 import { FACES } from './relief.ts';
 
 /** Seconds the scene tells its own story before it starts over, and before it takes over again. */
-export const LOOP = 12;
+export const LOOP = 10;
 const PATIENCE = 5;
 /** World units a second of a stroke that blows the cloud away. */
 const GUST = 6;
 /** Seconds a face's water moves after its land came to rest. */
 const SETTLES = 3;
 /** Where in the loop the face turns sad, and where it cheers up. */
-const SADDENS = 0.8;
-const CHEERS = 5.8;
+const SADDENS = 0.6;
+const CHEERS = 4.8;
 /** Where the cloud leaves, and how long it stays after a sad face cheers up. */
-const CLEARS = 8.6;
-const LINGERS = 2.8;
+const CLEARS = 6.7;
+const LINGERS = 2.4;
+/** Where the rainbow folds away, so that the story starts over as it began. */
+const FOLDS = 9.2;
 /** Seconds a falling lake has the stage to itself, before the cloud comes. */
-const SOLO = 1.3;
+const SOLO = 1.1;
 /** The fastest a face changes its mind, in moods a second: land moves slowly. */
 const DRIFT = 1.5;
 
@@ -282,7 +284,8 @@ export function createStory(layout: () => Layout) {
         one.lift += (hop - one.lift) * clock.ease(dt, hop > one.lift ? 14 : 9);
         // A lip that drops goes ahead of the mouth, so that the lake leaves over the chin
         const full = one.mood > 0.15 || (one.spill > 0.3 && one.mood > -0.3);
-        const spills = full && mind < one.mood - 0.12 && wanted[i]! < 0.6 ? 1 : 0;
+        const lake = !waits || Math.abs(wanted[i]!) >= 0.4;
+        const spills = lake && full && mind < one.mood - 0.12 && wanted[i]! < 0.6 ? 1 : 0;
         one.spill += (spills - one.spill) * clock.ease(dt, spills ? 9 : 2.5);
         const most = DRIFT * dt * (spills ? 0.35 + 0.65 * ramp(0.75, 0.2, one.mood) : 1);
         one.mood += Math.min(Math.max((mind - one.mood) * dt * 5, -most), most);
@@ -328,7 +331,8 @@ export function createStory(layout: () => Layout) {
       const now = people[hero]!;
       if (now.mood < -0.4 && now.soaked > 0.3) grieved = 9;
       grieved = Math.max(grieved - dt, 0);
-      const show = grieved > 0 && now.mood > 0.4 && sun > 0.3 ? 1 : 0;
+      const folds = telling && (chapter > FOLDS || chapter < CHEERS);
+      const show = grieved > 0 && now.mood > 0.4 && sun > 0.2 && !folds ? 1 : 0;
       bow += Math.min(Math.max(show - bow, -dt * 1.6), dt * 0.9);
     },
   };

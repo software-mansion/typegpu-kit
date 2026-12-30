@@ -106,6 +106,19 @@ export function createSurface(water: Water, faces: Faces, clock: TgpuUniform<d.F
     );
   };
 
+  /** Foam in patches that a flow carries, two sets of them taking turns. */
+  const patchesAt = (p: d.v2f, velocity: d.v2f) => {
+    'use gpu';
+    let patches = d.f32(0);
+    for (let k = d.u32(0); k < 2; k++) {
+      const phase = std.fract(clock.$ * 1.7 + d.f32(k) * 0.5);
+      const q = p - velocity * ((phase - 0.5) * 0.55);
+      const weight = 1 - std.abs(phase * 2 - 1);
+      patches += perlin2d.sample(q * d.vec2f(24, 13) + d.f32(k) * 31) * weight;
+    }
+    return patches;
+  };
+
   /**
    * An island's top at `p`, whose place in the world is `world`, from what `skinAt` says there and
    * how much of that changes from pixel to pixel.
@@ -156,14 +169,7 @@ export function createSurface(water: Water, faces: Faces, clock: TgpuUniform<d.F
       std.smoothstep(0.2, 0.6, water.marksAt(p, tile).x),
       own.shut * std.smoothstep(1.4, 1.1, std.length(pupil)),
     );
-    // Foam in patches that the flow carries, two sets of them taking turns
-    let patches = d.f32(0);
-    for (let k = d.u32(0); k < 2; k++) {
-      const phase = std.fract(clock.$ * 1.7 + d.f32(k) * 0.5);
-      const q = p - drift.xy * ((phase - 0.5) * 0.55);
-      const weight = 1 - std.abs(phase * 2 - 1);
-      patches += perlin2d.sample(q * d.vec2f(24, 13) + d.f32(k) * 31) * weight;
-    }
+    const patches = patchesAt(p, drift.xy);
     const foamy =
       std.smoothstep(0.02, 0.34, patches * 1.3 + here.w * 0.34 - 0.2) *
       std.smoothstep(0.1, 0.5, here.w) *
@@ -198,7 +204,7 @@ export function createSurface(water: Water, faces: Faces, clock: TgpuUniform<d.F
     return std.mix(dry, wet, cover);
   };
 
-  return { topAt, ripplesAt };
+  return { topAt, ripplesAt, patchesAt };
 }
 
 export type Surfaces = ReturnType<typeof createSurface>;

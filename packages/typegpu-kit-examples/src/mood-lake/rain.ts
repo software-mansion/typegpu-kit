@@ -11,8 +11,8 @@ export const PERIOD = 0.62;
 export const FALLING = 0.55;
 /** How far behind the place it rains on the cloud hangs, so that it hides no eyes. */
 export const BEHIND = 0.36;
-/** Cells from a landed drop's middle to its edge. */
-const SPLASH = 9;
+/** From a landed drop's middle to its edge, in a face's units, which are at least a few cells. */
+const SPLASH = 0.042;
 /** The share of a drop that stays on dry ground. */
 const DRUNK = 0.005;
 /** How much more an eye makes of a drop. */
@@ -91,6 +91,7 @@ export function createRain(root: TgpuRoot, faces: Faces, water: Water) {
   });
   const listing = root.createComputePipeline({ compute: list });
 
+  const reach = Math.max(SPLASH, water.cell * 3);
   /** Every cell takes its share of each of them, so none is lost where two splashes meet. */
   const land = tgpu.computeFn({
     workgroupSize: [8, 8],
@@ -105,7 +106,7 @@ export function createRain(root: TgpuRoot, faces: Faces, water: Water) {
     const world = own.place + p * own.size;
     let sum = d.f32(0);
     for (let n = d.u32(0); n < count; n++) {
-      const off = (landed.$.places[n]! - world) / (own.size * SPLASH * water.cell);
+      const off = (landed.$.places[n]! - world) / (own.size * reach);
       sum += std.max(1 - std.dot(off, off), 0) ** 2;
     }
     if (sum <= 0) return;
