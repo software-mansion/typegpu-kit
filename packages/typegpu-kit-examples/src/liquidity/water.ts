@@ -272,6 +272,8 @@ export function createWater(root: TgpuRoot, stage: StageView, ground: Ground) {
     depth: depths[0],
     flux: fluxes[0],
     cell,
+    /** Rows of cells that `carry` works on. */
+    front: Math.ceil(CANDLES / cell),
     /** Opens the springs, by grid x and distance from the glass, until the next call. */
     pour(springs: readonly Pouring[], keep = 1, rain = 0) {
       taps.write({

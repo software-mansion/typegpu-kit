@@ -12,7 +12,7 @@ const QUIET = hex('#7f8ba3');
 const FIELD = hex('#181e2a');
 /** Rows of each side of the order book. */
 const DEEP = 8;
-const LENGTH = 34;
+const LENGTH = 42;
 
 const Plan = d.struct({
   buy: d.vec4f,
@@ -54,10 +54,14 @@ const L = {
   banner: 15,
   advice: 16,
   middle: 17,
-  volume: 18,
-  axis: 19,
-  rows: 25,
+  tabs: 18,
+  legend: 19,
+  times: 20,
+  axis: 25,
+  rows: 31,
 } as const;
+/** Hours named along the chart. */
+const TIMES = L.axis - L.times;
 const LABELS = L.rows + DEEP * 4;
 
 export interface Says {
@@ -86,6 +90,8 @@ export function createPanel(
   const { uniform } = stage;
   const plan = root.createUniform(Plan);
   let opened = 0;
+  /** How plainly the flat chart's own words show. */
+  let plain = -1;
   let clock = 0;
   const said = new Map<number, string>();
 
@@ -273,9 +279,13 @@ export function createPanel(
     put(L.pair, start, second, hex('#aab6cc'));
     put(L.price, start + 108 * unit, second, INK);
     put(L.change, start + 108 * unit + 98 * unit, second, UP);
-    say(L.liquidityName, 'Liquidity', 11 * unit, { align: 'right' });
-    put(L.liquidityName, width - 16 * unit, mid - 11 * unit, QUIET);
-    put(L.liquidity, width - 16 * unit, mid + 8 * unit, INK);
+    say(L.liquidityName, 'Liquidity', 12 * unit, { align: 'right' });
+    put(L.liquidityName, width - 16 * unit, mid - 16 * unit, hex('#9fb2c9'));
+    put(L.liquidity, width - 16 * unit, mid + 8 * unit, hex('#8ff0ff'));
+    say(L.tabs, '1m     5m     1h     1d     1w', 12.5 * unit);
+    say(L.legend, 'PUDL perpetual puddle · 1h · mean of 3', 12.5 * unit);
+    for (let i = 0; i < TIMES; i++) say(L.times + i, `${9 + i * 3}:00`.padStart(5, '0'), 11 * unit);
+    plain = -1;
 
     const [bx, by] = middleOf(buy);
     const [sx, sy] = middleOf(sell);
@@ -320,6 +330,22 @@ export function createPanel(
     return header + (tall ? 66 : 40) * unit;
   };
 
+  /** What only a flat chart says goes as it tilts. */
+  const fade = () => {
+    const shown = Math.max(1 - stage.state.lift * 5, 0);
+    if (shown === plain) return;
+    plain = shown;
+    const { layout } = stage;
+    const { unit, header, tall } = layout;
+    const top = header + (tall ? 44 : 20) * unit;
+    put(L.tabs, 16 * unit, top, INK, shown * 0.75);
+    put(L.legend, 16 * unit, top + 24 * unit, QUIET, shown);
+    for (let i = 0; i < TIMES; i++) {
+      const x = layout.origin[0] + (-6.6 + i * 3) / layout.scale;
+      put(L.times + i, x, layout.origin[1] - 10 * unit, QUIET, shown * 0.8);
+    }
+  };
+
   /** The tag of the support line, as a box in points. */
   const tagAt = (support: number): Box => {
     const { origin, scale, unit } = stage.layout;
@@ -332,7 +358,8 @@ export function createPanel(
     fit,
     tagAt,
     update(dt: number, market: Market, support: number, says: Says) {
-      const { unit, width } = stage.layout;
+      const { unit, width, tall } = stage.layout;
+      fade();
       const { price } = market;
       if (opened === 0) opened = market.candles[0]!.open;
       const tag = tagAt(support);
@@ -370,9 +397,14 @@ export function createPanel(
       say(L.price, quote(price), 21 * unit);
       say(L.change, `${change < 0 ? '-' : '+'}${Math.abs(change * 100).toFixed(1)}%`, 15 * unit);
       words.labels.patch({ [L.change]: { color: d.vec4f(change < 0 ? DOWN : UP, 1) } });
-      say(L.liquidity, `${Math.round(says.litres).toLocaleString('en-GB')} L`, 17 * unit, {
-        align: 'right',
-      });
+      say(
+        L.liquidity,
+        `${Math.round(says.litres).toLocaleString('en-GB')} L`,
+        (tall ? 25 : 29) * unit,
+        {
+          align: 'right',
+        },
+      );
       if (stage.layout.book === 0 || stage.state.gone > 0.98) return;
       say(L.middle, quote(price), 18 * unit);
       const sizes: number[] = [];

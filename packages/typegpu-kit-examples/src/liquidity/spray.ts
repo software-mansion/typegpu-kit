@@ -6,10 +6,8 @@ import { FLARE, landAt, type StageView, WIDTH } from './stage.ts';
 import { STEP, type Water } from './water.ts';
 
 const CAPACITY = 6000;
-/** Columns of the rim and spots of the land tried for a drop, each step. */
-const TRIES = 192;
-/** Half of them for the rim. */
-const HALF_OF_THEM = 96;
+/** Workgroups of 64 that try a column of the rim or a spot of the land for a drop, each step. */
+const GROUPS = 3;
 const GRAVITY = 9;
 /** Steps of a side of the square a thread of the gauge adds up. */
 const PATCH = 16;
@@ -64,14 +62,11 @@ export function createSpray(
     in: { gid: d.builtin.globalInvocationId },
   })(({ gid }) => {
     'use gpu';
-    if (gid.x >= TRIES) {
-      return;
-    }
     randf.seed3(d.vec3f(d.f32(gid.x), rate.$.seed, 3.7));
     const spin = d.vec3f(randf.sample(), randf.sample(), randf.sample()) * 2 - 1;
     const uv = d.vec2f(randf.sample(), randf.sample());
     const small = randf.sample();
-    if (gid.x < HALF_OF_THEM) {
+    if (gid.x % 2 === 0) {
       // Over the rim
       const column = d.i32(uv.x * columns);
       const out = std.textureLoad(flux.$, d.vec2i(column, 0), 0).z;
@@ -166,13 +161,11 @@ export function createSpray(
       };
     },
     /** Spouts from the whale's back. */
-    spout(strength: number) {
+    spout(steps: number) {
       const { whaleX, whaleUp } = stage.state;
-      if (whaleUp <= 0) return;
-      const count = Math.round(strength * 16);
-      if (count < 1) return;
+      if (whaleUp <= 0 || steps === 0) return;
       drops.burst({
-        count,
+        count: steps * 8,
         position: [whaleX - 1.2, whaleUp + 1.05, -1.75],
         area: [0.05, 0.02, 0.05],
         velocity: [0, 4.4, 0.2],
@@ -184,9 +177,10 @@ export function createSpray(
       });
     },
     /** What is poured at a grid x and distance from the glass, falling in from above. */
-    fall(x: number, z: number) {
+    fall(x: number, z: number, steps: number) {
+      if (steps === 0) return;
       drops.burst({
-        count: 26,
+        count: steps * 13,
         position: [x * (1 + z * FLARE), 5.2, -z],
         area: [0.1, 0.5, 0.1],
         velocity: [0, -7, 0],
@@ -197,12 +191,15 @@ export function createSpray(
         color: [0.4, 0.85, 1, 0.4],
       });
     },
+    /** Throws up what `steps` steps of the water do. */
+    toss(pass: TgpuComputePass, steps: number, time: number, rain: number) {
+      rate.write({ seed: time % 97, rain });
+      tossing.with(pass).dispatchWorkgroups(steps * GROUPS);
+    },
     step(pass: TgpuComputePass) {
-      tossing.with(pass).dispatchWorkgroups(Math.ceil(TRIES / 64));
       drops.step(pass);
     },
-    finish(pass: TgpuComputePass, frame: Frame, ahead: number, time: number, rain: number) {
-      rate.write({ seed: time % 97, rain });
+    finish(pass: TgpuComputePass, frame: Frame, ahead: number) {
       adding
         .with(pass)
         .dispatchWorkgroups(Math.ceil(columns / PATCH / 8), Math.ceil(rows / PATCH / 8));

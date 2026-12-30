@@ -1,4 +1,5 @@
 import { d, std } from 'typegpu';
+import { AWAY } from './stage.ts';
 
 /** Half its length, half its width and half its height, in world units. */
 const LONG = 2.55;
@@ -23,12 +24,12 @@ const girth = (s: number) => {
 
 /**
  * Height of the whale's back over a point of the land, or far below where it is not. `whale` holds
- * where it lies along the chart and the height of its middle, 0 while it is away.
+ * where it lies along the chart and the height of its middle, `AWAY` while there is none.
  */
 export const whaleTop = (at: d.v2f, whale: d.v2f) => {
   'use gpu';
   const p = onWhale(at, whale.x);
-  if (whale.y <= 0 || std.abs(p.x) > 1.2 || std.abs(p.y) > 1.6) {
+  if (whale.y <= AWAY || std.abs(p.x) > 1.2 || std.abs(p.y) > 1.6) {
     return d.f32(-9);
   }
   const middle = whale.y;

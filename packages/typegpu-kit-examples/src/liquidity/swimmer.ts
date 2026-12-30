@@ -1,11 +1,12 @@
 import { cameras, passes, pipelines, text, type Font } from '@typegpu/kit';
 import { opSmoothUnion, sdCapsule, sdTorus } from '@typegpu/sdf';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { Card, corner } from './card.ts';
 import type { Skin } from './skin.ts';
 import { DEPTH, hex, landAt, type StageView, WIDTH } from './stage.ts';
 
 /** Half the size of the picture, in world units, and how big the swimmer is in it. */
-const HALF = 0.46;
+const HALF = 0.8;
 const STEPS = 26;
 const RING = hex('#ff5fa2');
 const SKIN = hex('#f2b98a');
@@ -23,7 +24,6 @@ const Body = d.struct({
   turn: d.f32,
 });
 const Orders = d.struct({ drop: d.vec4f, dt: d.f32 });
-const Card = d.struct({ position: d.vec4f, local: d.vec2f });
 
 /** Someone in a rubber ring, buying the dip. The water carries them where it goes. */
 export function createSwimmer(root: TgpuRoot, stage: StageView, skin: Skin, font: Font) {
@@ -58,10 +58,15 @@ export function createSwimmer(root: TgpuRoot, stage: StageView, skin: Skin, font
         body.$.speed.y += dt * 6;
         body.$.at.y = std.max(body.$.at.y, 0.55);
       }
+      // Once the dam is gone there is one way out
+      body.$.speed.y -= dt * 7 * uniform.$.broken;
+      // They stay in the picture
+      body.$.speed.x -= std.max(body.$.at.x - 3.6, 0) * dt * 14;
+      body.$.speed.x -= (body.$.at.x + 0.6) * dt * 2.5 * uniform.$.broken;
       const under = level + 0.02 - body.$.height;
       body.$.rise += (std.select(d.f32(-8), under * 110, under > 0) - body.$.rise * 7) * dt;
     } else {
-      body.$.rise -= dt * 9;
+      body.$.rise -= dt * 4;
     }
     body.$.at += body.$.speed * dt;
     body.$.height += body.$.rise * dt;
@@ -98,12 +103,7 @@ export function createSwimmer(root: TgpuRoot, stage: StageView, skin: Skin, font
     draw: (pass) => pass.draw(6),
     at: (vertex) => {
       'use gpu';
-      const right = vertex === 1 || vertex === 3 || vertex === 4;
-      const high = vertex === 2 || vertex === 4 || vertex === 5;
-      const local = d.vec2f(
-        std.select(d.f32(-1), d.f32(1), right),
-        std.select(d.f32(-1), d.f32(1), high),
-      );
+      const local = corner(vertex);
       const world = place() + d.vec3f(local.x * HALF, (local.y + 0.36) * HALF, 0.3);
       const clip = cameras.toClip(world);
       if (seen.$.here <= 0) {
@@ -165,10 +165,10 @@ export function createSwimmer(root: TgpuRoot, stage: StageView, skin: Skin, font
     place: (_position, offset) => {
       'use gpu';
       const size = uniform.$.unit;
-      if (seen.$.here <= 0 || uniform.$.broken > 0.5) {
+      if (seen.$.here <= 0) {
         return d.vec4f(2, 2, 0, 1);
       }
-      return text.pinned(place() + d.vec3f(0, 0.95, 0.3), offset * size);
+      return text.pinned(place() + d.vec3f(0, 1.55, 0.3), offset * size);
     },
     shade: (fragment) => {
       'use gpu';
@@ -177,11 +177,17 @@ export function createSwimmer(root: TgpuRoot, stage: StageView, skin: Skin, font
       return d.vec4f(d.vec3f(1) * fill, std.max(alpha, fill));
     },
   });
-  words.write(0, 'buying the dip', { em: 14.5, baseline: 'bottom' });
+  let line = '';
 
   return {
     figure,
     words: words.drawing,
+    /** What they say they are doing. */
+    say(next: string) {
+      if (next === line) return;
+      line = next;
+      words.write(0, line, { em: 21, baseline: 'bottom' });
+    },
     /** Lets the swimmer fall in at grid x and distance z. */
     dropAt(x: number, z: number) {
       drop = [x, z];

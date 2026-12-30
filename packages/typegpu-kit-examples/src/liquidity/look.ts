@@ -1,7 +1,17 @@
 import { d, std } from 'typegpu';
 import type { Ground } from './ground.ts';
 import { MOON, type Skin } from './skin.ts';
-import { CANDLE_DEPTH, DEPTH, DOWN, FLARE, gridAt, hex, type StageView, UP } from './stage.ts';
+import {
+  AWAY,
+  CANDLE_DEPTH,
+  DEPTH,
+  DOWN,
+  FLARE,
+  gridAt,
+  hex,
+  type StageView,
+  UP,
+} from './stage.ts';
 import { onWhale, whaleTop } from './whale.ts';
 
 const MOONLIGHT = d.vec3f(2.5, 2.15, 1.75);
@@ -12,8 +22,8 @@ const SKIN = hex('#24425c');
 const BELLY = hex('#c9d6da');
 /** Colour water takes from light on its way through, a unit of depth. */
 const ABSORB = d.vec3f(2.1, 0.42, 0.3);
-const SHALLOW = d.vec3f(0.006, 0.4, 0.46);
-const DEEP = d.vec3f(0.002, 0.06, 0.17);
+const SHALLOW = d.vec3f(0.01, 0.66, 0.74);
+const DEEP = d.vec3f(0.004, 0.14, 0.38);
 const FOAM = d.vec3f(0.82, 0.96, 1.0);
 /** Steps through water to the ground, and along a reflection. */
 const THROUGH = 11;
@@ -63,7 +73,7 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
     const slopes = skin.slopeAt(uv);
     const back = -p.z;
     const grid = (uv.x - 0.5) * 16;
-    const grain = ground.grainLevel(d.vec2f(grid, back + p.y * 0.8) * 0.45, 0);
+    const grain = ground.grainLevel(d.vec2f(grid, back + p.y * 0.8) * 0.45, back * 0.3);
     const n = std.normalize(d.vec3f(-slopes.z - grain.y * 0.045, 1, slopes.w - grain.z * 0.045));
     const lights = skin.lightAt(uv);
 
@@ -79,17 +89,16 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
     if (found.index >= 0) {
       const colour = colourOf(found.index);
       const inside = std.smoothstep(-0.1, 0.12, found.inside);
-      const vein = std.smoothstep(0.62, 0.82, rough.x + grain.x * 0.35) * std.exp(-back * 0.42);
+      const vein = std.smoothstep(0.62, 0.82, rough.x + grain.x * 0.35) * std.exp(-back * 1.1);
       base = std.mix(base, colour * 0.5, vein * 0.75 * inside);
       glow = colour * std.exp(-(back - CANDLE_DEPTH) * 1.9) * 0.42 * inside;
     }
     let shine = d.f32(0.12);
     let sharp = d.f32(24);
-    let most = d.f32(3);
 
     const whale = uniform.$.whale;
     const spot = d.vec2f(grid, back);
-    if (whale.y > 0 && whaleTop(spot, whale) > p.y - 0.12) {
+    if (whale.y > AWAY && whaleTop(spot, whale) > p.y - 0.12) {
       const on = onWhale(spot, whale.x);
       const above = p.y - whale.y;
       const belly = std.smoothstep(0.32, 0.18, above + on.x * 0.25);
@@ -113,11 +122,8 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
       sharp = 70;
     } else if (back < CANDLE_DEPTH + 0.02 && found.index >= 0 && found.inside > -0.02) {
       const down = std.max(ground.candles.$[found.index].top - p.y, 0);
-      base = glass(found.index, found.inside, down) * 0.55;
-      glow = base * 0.9;
-      shine = 0.25;
-      sharp = 60;
-      most = 1;
+      const lid = glass(found.index, found.inside, down);
+      return std.min(lid * (0.55 + 0.35 * lights.x + 0.15 * lights.y), d.vec3f(1));
     }
 
     base *= 1 - 0.5 * wet;
@@ -131,7 +137,7 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
       base * (MOONLIGHT * facing * lights.x + sky) + glow * (0.35 + 0.65 * open) * base * 6;
     colour += glow * 0.12 + SKYLIGHT * rim * 0.12 * open;
     colour += MOONLIGHT * gleam * lights.x * (shine + wet * 0.08) * facing;
-    return std.min(colour, d.vec3f(most));
+    return std.min(colour, d.vec3f(3));
   };
 
   /** What is seen from `p` in the water along `way`: the ground, through all the water before it. */
@@ -180,7 +186,10 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
     }
     const kept = std.exp(ABSORB * -far);
     const lit = 0.4 + 0.75 * lights.x;
-    const body = std.mix(SHALLOW, DEEP, 1 - std.exp(-far * 1.15)) * (1 - std.exp(-far * 1.35));
+    const body =
+      std.mix(SHALLOW, DEEP, 1 - std.exp(-far * 1.15)) *
+      (1 - std.exp(-far * far * 18)) *
+      (1 - std.exp(-far * 2.6));
     return d.vec4f(colour * kept + body * lit, far);
   };
 
@@ -221,8 +230,8 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
     const other = std.fract(time * 0.9 + 0.5);
     const flow = field.zw * 0.55;
     const spot = d.vec2f(p.x, -p.z);
-    const one = ground.grainLevel((spot - flow * turn) * 0.5, 0);
-    const two = ground.grainLevel((spot - flow * other) * 0.5 + 0.37, 0);
+    const one = ground.grainLevel((spot - flow * turn) * 0.5, spot.y * 0.3);
+    const two = ground.grainLevel((spot - flow * other) * 0.5 + 0.37, spot.y * 0.3);
     const blend = std.abs(turn * 2 - 1);
     const ripple = std.mix(one, two, blend);
     const calm = std.smoothstep(0.0, 0.35, field.y);
@@ -244,6 +253,13 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
     const broken = std.smoothstep(-0.1, 0.25, ripple.x);
     const shining = std.min(glint ** 700 * 12 * broken + glint ** 90 * 0.14, 1.1);
     colour += MOONLIGHT * shining * lights.x * (0.03 + 0.97 * calm);
+
+    // A bright line where it meets the rock
+    const shelf = std.length(slopes.xy - slopes.zw);
+    const ashore = field.y / std.max(shelf, 0.02);
+    const rim = std.smoothstep(0.06, 0.025, ashore) * std.smoothstep(2, 0.9, shelf);
+    colour +=
+      d.vec3f(0.12, 0.62, 0.7) * rim * std.saturate(1.2 - speed * 0.8) * (0.08 + 0.22 * lights.x);
 
     // Foam breaks into lace as it thins
     const lace = std.mix(one.w, two.w, blend);

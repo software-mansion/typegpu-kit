@@ -3,6 +3,7 @@ import { opSmoothUnion, sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, type TgpuRoot } from 'typegpu';
 import type { Ground } from './ground.ts';
 import type { Play } from './play.ts';
+import { Card, corner, toScreen } from './card.ts';
 import { cover, hex, LAYER, type StageView } from './stage.ts';
 
 /** Half the size of the fish's picture, in its own units. */
@@ -31,18 +32,7 @@ const Pose = d.struct({
   mouth: d.f32,
   /** The stamp's size, from 0 while it hangs in the air, and its opacity. */
   stamp: d.vec2f,
-  /** The pointer: place in points, how far pressed, and how plainly it shows. */
-  pointer: d.vec4f,
 });
-const Card = d.struct({ position: d.vec4f, local: d.vec2f });
-
-const corner = (vertex: number) => {
-  'use gpu';
-  const right = vertex === 1 || vertex === 3 || vertex === 4;
-  const high = vertex === 2 || vertex === 4 || vertex === 5;
-  return d.vec2f(std.select(d.f32(-1), d.f32(1), right), std.select(d.f32(-1), d.f32(1), high));
-};
-
 const ellipsoid = (p: d.v3f, r: d.v3f) => {
   'use gpu';
   const a = std.length(p / r);
@@ -50,16 +40,10 @@ const ellipsoid = (p: d.v3f, r: d.v3f) => {
   return (a * (a - 1)) / std.max(b, 1e-4);
 };
 
-/** What the crash leaves behind: a very wet fish and its stamp. Also the pointer of the show. */
+/** What the crash leaves behind: a very wet fish and its stamp. */
 export function createFish(root: TgpuRoot, stage: StageView, ground: Ground, font: Font) {
   const { uniform } = stage;
   const pose = root.createUniform(Pose);
-
-  const toScreen = (points: d.v2f) => {
-    'use gpu';
-    const at = points / uniform.$.size;
-    return d.vec4f(at.x * 2 - 1, 1 - at.y * 2, 0, 1);
-  };
 
   /** Distance to the fish, head to the left, and what it is made of: 0 body, 1 fins. */
   const fishAt = (point: d.v3f) => {
@@ -101,7 +85,7 @@ export function createFish(root: TgpuRoot, stage: StageView, ground: Ground, fon
       const c = std.cos(pose.$.turn);
       const s = std.sin(pose.$.turn);
       const turned = d.vec2f(local.x * c - local.y * s, local.x * s + local.y * c) * pose.$.size;
-      const position = toScreen(pose.$.at + d.vec2f(turned.x, -turned.y));
+      const position = toScreen(uniform.$.size, pose.$.at + d.vec2f(turned.x, -turned.y));
       if (pose.$.shown <= 0) {
         return Card({ position: d.vec4f(2, 2, 0, 1), local });
       }
@@ -191,8 +175,8 @@ export function createFish(root: TgpuRoot, stage: StageView, ground: Ground, fon
     const at = local * pose.$.stamp.x;
     const turned = d.vec2f(at.x * c - at.y * s, at.x * s + at.y * c);
     // Low on its side, clear of the eye
-    const spot = pose.$.at + d.vec2f(0.34, 0.5) * pose.$.size.x;
-    return toScreen(spot + d.vec2f(turned.x, -turned.y));
+    const spot = pose.$.at + d.vec2f(0.42, 0.5) * pose.$.size.x;
+    return toScreen(uniform.$.size, spot + d.vec2f(turned.x, -turned.y));
   };
   /** Ink that did not take everywhere. */
   const worn = (local: d.v2f) => {
@@ -248,44 +232,11 @@ export function createFish(root: TgpuRoot, stage: StageView, ground: Ground, fon
   });
   words.write(0, 'LIQUIDATED', { em: 55, baseline: 'middle', tracking: 0.02 });
 
-  /** The arrow of the show's own hand. */
-  const pointer = passes.drawing({
-    label: 'pointer',
-    Vertex: Card,
-    blend: pipelines.blend.over,
-    depthStencil: LAYER,
-    draw: (pass) => pass.draw(6),
-    at: (vertex) => {
-      'use gpu';
-      const local = corner(vertex) * 26;
-      const big = 1.25 * uniform.$.unit * (1 - 0.12 * pose.$.pointer.z);
-      return Card({ position: toScreen(pose.$.pointer.xy + local * big), local });
-    },
-    pixelOf: ({ local }) => {
-      'use gpu';
-      const p = local;
-      // The head's two sides, and the stem
-      const head = std.max(
-        -p.x,
-        std.max((p.x - p.y) * Math.SQRT1_2, (p.y + p.x * 0.42 - 17.2) * 0.92),
-      );
-      const q = d.vec2f(p.x * 0.92 - p.y * 0.39, p.x * 0.39 + p.y * 0.92);
-      const stem = std.max(std.abs(q.x + 0.4) - 2, std.max(q.y - 21, 8 - q.y));
-      const arrow = std.min(head, stem);
-      const thin = 1 / uniform.$.pixelRatio;
-      const inner = cover(arrow, thin);
-      const outer = cover(arrow - 1.6, thin);
-      const shade = std.saturate(1 - (arrow - 1) / 6) * 0.3;
-      const alpha = std.max(outer, shade) * pose.$.pointer.w;
-      return d.vec4f(d.vec3f(inner) * alpha, alpha);
-    },
-  });
-
   return {
-    drawings: [fish, plate, words.drawing, pointer],
+    drawings: [fish, plate, words.drawing],
     /** Poses it by the seconds since the crash. */
-    update({ sinceCrash: t, cursor }: Play) {
-      const { sell, unit, width, height } = stage.layout;
+    update({ sinceCrash: t }: Play) {
+      const { sell, unit, width } = stage.layout;
       const { lift } = stage.state;
       const size = SIZE * unit * (stage.layout.tall ? 0.82 : 1.25);
       const floor = sell[1] - size * 0.42;
@@ -330,7 +281,6 @@ export function createFish(root: TgpuRoot, stage: StageView, ground: Ground, fon
           unit * (stage.layout.tall ? 0.8 : 1.12) * (1 + (1 - press) * 2.4),
           t > STAMPED ? press * away : 0,
         ],
-        pointer: [cursor.x * width, cursor.y * height, cursor.down, cursor.shown],
       });
     },
   };

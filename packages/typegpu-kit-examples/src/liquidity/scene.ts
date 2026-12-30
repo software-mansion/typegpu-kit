@@ -23,6 +23,7 @@ import { createLook } from './look.ts';
 import { createMarket } from './market.ts';
 import { createPanel } from './panel.ts';
 import { createPlay } from './play.ts';
+import { createPointer } from './pointer.ts';
 import { createSkin } from './skin.ts';
 import { createStage, DEPTH, FLARE, LAYER } from './stage.ts';
 import { createSpray } from './spray.ts';
@@ -60,7 +61,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const screen = targets.create(root, surface, {
     color: { format: HDR, samples: SAMPLES },
     depth: { format: 'depth24plus', samples: SAMPLES },
-    ui: { format: HDR, sampled: true },
+    ui: { format: 'rgba8unorm-srgb', sampled: true },
     hdr: { format: HDR, sampled: true },
   });
   const sans = text.font(root, font);
@@ -75,6 +76,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const swimmer = createSwimmer(root, stage, skin, sans);
   const play = createPlay(stage, market, swimmer.dropAt, audio.play);
   const fish = createFish(root, stage, ground, sans);
+  const pointer = createPointer(root, stage);
   const falls = createFalls(root, stage, ground, water, skin, screen.ui);
 
   const flat = passes.create(root, { color: screen.ui, label: 'terminal' });
@@ -91,9 +93,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     land.sky,
     land.near,
     land.far,
-    swimmer.figure,
     land.face,
-    swimmer.words,
     passes.drawing({
       ...passes.fullScreen,
       label: 'terminal over the land',
@@ -105,9 +105,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         return std.textureLoad(screen.ui.$, d.vec2i(position.xy), 0);
       },
     }),
+    swimmer.figure,
+    swimmer.words,
     falls.drawing,
     spray.drops.drawing,
     ...fish.drawings,
+    pointer.drawing,
   );
   const glow = bloom.create(root, {
     source: screen.hdr,
@@ -166,13 +169,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     leave() {
       lean[0] = 0;
       lean[1] = 0;
-    },
-    press(x, y) {
-      audio.open();
-      play.touch();
-      if (key(x, y)) return;
-      const [gx, gz] = landUnder(x, y);
-      play.pour(gx, gz);
     },
     drag(x, y, start) {
       play.touch();
@@ -235,11 +231,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         litres: gauge.litres,
       });
       fish.update(play);
-      if (play.whaleSince > 0.7) spray.spout(play.whaleSince % 2.6 < 1 ? 1 : 0);
-      if (play.poured) spray.fall(play.poured.x, play.poured.z);
+      pointer.update(play);
+      swimmer.say(play.sinceCrash > 0.3 ? 'exit liquidity' : 'buying the dip');
 
       const steps = sim.update(dt);
-      ground.keep(frame.encoder);
+      if (play.sinceCrash < 0 && play.whaleSince > 0.7 && play.whaleSince % 2.6 < 1)
+        spray.spout(steps);
+      if (play.poured && stage.state.lift > 0.5) spray.fall(play.poured.x, play.poured.z, steps);
+      ground.keep(frame.encoder, water.front);
       const compute = frame.encoder.beginComputePass();
       ground.record(compute);
       if (stage.state.lift === 1 && stage.state.crash < 0.001) water.carry(compute);
@@ -247,8 +246,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       skin.record(compute, dt);
       falls.record(compute, dt);
       swimmer.record(compute, dt);
+      if (steps > 0) spray.toss(compute, steps, time, values.rain);
       for (let i = 0; i < steps; i++) spray.step(compute);
-      spray.finish(compute, frame, sim.ahead, time, values.rain);
+      spray.finish(compute, frame, sim.ahead);
       compute.end();
       spray.capture(frame);
 

@@ -207,7 +207,7 @@ export function createGround(
     const high = std.smoothstep(0.2, 2.2, land - z * z * 0.014 - 0.7);
     land += (n.x - 0.45) * (0.3 + 1.5 * back) * (0.16 + high) + n.y * 0.12;
     // The rim that nothing runs over
-    land += std.smoothstep(DEPTH - 0.4, DEPTH, z) * 0.7;
+    land += std.smoothstep(DEPTH - 0.6, DEPTH, z) * (0.35 + n.x * 0.6);
     // The market takes the land down with it, tilting it towards the viewer
     land = std.mix(land, land * 0.42 + z * 0.2 - 0.2, crash);
     // It comes up from the front to the back
@@ -259,6 +259,7 @@ export function createGround(
     old,
     candles,
     candleAt,
+    priceAt,
     /** The fine noise at `uv`, one tile a unit: its value, slope and foam cells. */
     grainAt: (uv: d.v2f) => {
       'use gpu';
@@ -292,7 +293,7 @@ export function createGround(
         slot.x = (i + 0.5 - scroll) * SLOT - WIDTH / 2;
         const shown = candle ?? last;
         const { open, close, grown } = shown;
-        const giant = candle === last ? crash : 0;
+        const giant = candle?.fell ? crash : 0;
         slot.top = Math.max(open, close, Math.min(open, close) + 0.05) * (0.4 + 0.6 * grown);
         slot.bottom = Math.min(open, close) * (0.4 + 0.6 * grown);
         slot.high = shown.high * (0.4 + 0.6 * grown);
@@ -302,19 +303,19 @@ export function createGround(
         slot.way = candle ? (close >= open ? 1 : -1) : 0;
         slot.half = (SLOT * (BODY + (GIANT - BODY) * giant)) / 2;
         slot.volume = shown.volume * grown;
-        slot.live = candle === last ? 1 : 0;
+        slot.live = candle === last || giant > 0 ? 1 : 0;
       });
       const live = written[list.length - 1]!;
       written[0]!.end = live.x + live.half;
       candles.write(written);
     },
-    /** Keeps the last heights. Call it before `record`, outside passes. */
-    keep(encoder: TgpuCommandEncoder) {
+    /** Keeps the last heights of the first rows. Call it before `record`, outside passes. */
+    keep(encoder: TgpuCommandEncoder, kept: number) {
       root
         .unwrap(encoder)
         .copyTextureToTexture({ texture: root.unwrap(heights) }, { texture: root.unwrap(old) }, [
           columns,
-          rows,
+          Math.min(kept, rows),
         ]);
     },
     record(pass: TgpuComputePass) {

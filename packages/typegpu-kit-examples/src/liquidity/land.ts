@@ -12,6 +12,7 @@ const NEAR_ROWS = 32;
 const COARSE = 4;
 /** Heights between lines of the price grid. */
 const GRID = 0.8;
+const MEAN = hex('#7c6cff');
 const CHALK = hex('#8fa3c4');
 /** Top of the cut face, above every candle and wave. */
 const TOP = 6;
@@ -110,6 +111,12 @@ export function createLand(stage: StageView, ground: Ground, skin: Skin, look: L
     },
   });
 
+  /** The average of the last few prices. */
+  const meanAt = (x: number) => {
+    'use gpu';
+    return (ground.priceAt(x) + ground.priceAt(x - 0.8) + ground.priceAt(x - 1.6)) / 3;
+  };
+
   /** The chart itself: candles in section, the water behind the glass, and the support line. */
   const face = passes.drawing({
     label: 'cut face',
@@ -171,6 +178,17 @@ export function createLand(stage: StageView, ground: Ground, skin: Skin, look: L
         water += d.vec3f(0.03, 0.2, 0.22) * std.exp(std.min(at.y - level, 0) * 5);
         colour = std.mix(colour, water, inWater / std.max(inWater + inRock, 1e-4));
         alpha = std.max(alpha, inWater);
+      }
+
+      // The average shows while it is only a chart
+      if (lift < 0.3 && at.x < ground.candles.$[0].end) {
+        const mean = meanAt(at.x);
+        const steep = (meanAt(at.x + 0.05) - mean) / 0.05;
+        const lean = std.sqrt(1 + steep * steep);
+        const average = cover(std.abs(at.y - mean) / lean - scale * 0.8, thin);
+        const plainly = average * (1 - std.smoothstep(0, 0.25, lift)) * 0.85;
+        colour = std.mix(colour, MEAN, plainly);
+        alpha = std.max(alpha, plainly);
       }
 
       // Candles

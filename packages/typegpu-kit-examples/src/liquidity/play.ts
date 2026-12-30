@@ -1,20 +1,30 @@
 import type { Noise } from './audio.ts';
 import type { Market } from './market.ts';
 import { LANDS, STAMPED } from './fish.ts';
-import type { StageView } from './stage.ts';
+import { AWAY, type StageView } from './stage.ts';
 import type { Pouring } from './water.ts';
 
 /** Seconds after the last touch until the show goes on by itself. */
 const ALONE = 7;
 const SUPPORT = 2.3;
+/** Height of the whale's middle on the bed of the drained lake. */
+const STRANDED = 0.5;
 /** Seconds of a round of the show. */
 const ROUND = 15;
+
+interface Cue {
+  /** Seconds into the round. */
+  readonly at: number;
+  readonly run: () => void;
+}
 
 /** What is heard after a crash, as the fish lands and is stamped. */
 const AFTER = [
   [LANDS, 'splash'],
   [STAMPED, 'stamp'],
 ] as const;
+/** Seconds after the crash that the app confirms the order. */
+const FILLED = STAMPED + 0.45;
 
 const ease = (value: number, to: number, dt: number, rate: number) =>
   to + (value - to) * Math.exp(-dt * rate);
@@ -65,6 +75,7 @@ export function createPlay(
   const tilt = (up: boolean) => {
     if (lifted === (up ? 1 : 0)) return;
     lifted = up ? 1 : 0;
+    if (!up) whale = 0;
     liftFrom = state.lift;
     sinceLift = 0;
   };
@@ -73,11 +84,11 @@ export function createPlay(
     crashed = true;
     sinceCrash = 0;
     market.plunge();
-    whale = 0;
     announce('SUPPORT BROKEN', 1, 2.4);
     play('crash');
   };
   const recover = () => {
+    if (crashed) whale = 0;
     crashed = false;
     sinceCrash = 0;
     supportAim = SUPPORT;
@@ -123,91 +134,66 @@ export function createPlay(
   });
 
   /** The show, second by second. */
-  const cues: readonly (readonly [number, () => void])[] = [
-    [
-      0,
-      () => {
+  const cues: readonly Cue[] = [
+    {
+      at: 0,
+      run() {
         market.reset();
         recover();
         state.support = SUPPORT;
         draining = false;
         dive(0, 0);
       },
-    ],
-    [
-      0.55,
-      () => {
+    },
+    {
+      at: 0.55,
+      run() {
         announce('BREAKOUT', 0, 1.8);
         tilt(true);
       },
-    ],
-    [
-      0.75,
-      () => {
-        flood = 1;
-      },
-    ],
-    [2.75, () => dive(2.9, 1.5)],
-    [
-      3.0,
-      () => {
-        cursor.shown = 1;
+    },
+    { at: 0.75, run: () => (flood = 1) },
+    { at: 1.75, run: () => dive(2.5, 1.3) },
+    {
+      at: 3,
+      run() {
+        cursor.shown = stage.layout.tall ? 0 : 1;
         way = onSupport(SUPPORT);
       },
-    ],
-    [
-      3.6,
-      () => {
+    },
+    {
+      at: 3.6,
+      run() {
         held = true;
-        supportAim = 2.95;
+        supportAim = 3.05;
       },
-    ],
-    [
-      4.3,
-      () => {
-        flood = 0.45;
-      },
-    ],
-    [
-      4.9,
-      () => {
+    },
+    { at: 4, run: () => (flood = 0.3) },
+    {
+      at: 4.9,
+      run() {
+        flood = 0;
         held = false;
         way = { x: 0.5, y: 0.78 };
       },
-    ],
-    [5.1, surfaceWhale],
-    [
-      6.2,
-      () => {
-        flood = 0;
-      },
-    ],
-    [
-      6.7,
-      () => {
-        way = at(stage.layout.sell, 0.42);
-      },
-    ],
-    [
-      7.35,
-      () => {
+    },
+    { at: 5.1, run: surfaceWhale },
+    { at: 6.7, run: () => (way = at(stage.layout.sell, 0.42)) },
+    {
+      at: 7.35,
+      run() {
         pressed[1] = 1;
         crash();
       },
-    ],
-    [
-      8.0,
-      () => {
-        way = { x: 0.86, y: 1.2 };
-      },
-    ],
-    [
-      12.6,
-      () => {
+    },
+    { at: 8, run: () => (way = { x: 0.86, y: 1.2 }) },
+    {
+      at: 12.9,
+      run() {
         draining = true;
         tilt(false);
       },
-    ],
+    },
   ];
 
   return {
@@ -243,7 +229,7 @@ export function createPlay(
       }
       alone = 0;
       tilt(true);
-      flood = Math.max(flood, 0);
+      flood = 0;
     },
     buy,
     sell,
@@ -284,7 +270,7 @@ export function createPlay(
           t -= ROUND;
           cue = 0;
         }
-        while (cue < cues.length && t >= cues[cue]![0]) cues[cue++]![1]();
+        while (cue < cues.length && t >= cues[cue]!.at) cues[cue++]!.run();
       }
 
       sinceLift += dt;
@@ -297,14 +283,22 @@ export function createPlay(
         for (const [when, noise] of AFTER) {
           if (before < when && sinceCrash >= when) play(noise);
         }
+        if (before < FILLED && sinceCrash >= FILLED) {
+          announce('ORDER FILLED: 1 FISH', 0, 2.4);
+        }
       }
       sinceWhale += dt;
       sinceSale += dt;
       const falling = crashed && lifted ? 1 : 0;
       state.crash = falling ? smooth((sinceCrash - 0.3) / 0.9) : ease(state.crash, 0, dt, 2.5);
       state.broken = falling ? smooth((sinceCrash - 0.42) / 0.16) : ease(state.broken, 0, dt, 5);
-      state.whaleUp = ease(state.whaleUp, whale * (state.support + 0.12), dt, whale ? 1.5 : 3);
-      if (whale === 0 && state.whaleUp < 0.1) state.whaleUp = 0;
+      state.whaleUp = ease(
+        state.whaleUp,
+        whale ? (crashed ? STRANDED : state.support + 0.12) : AWAY - 0.1,
+        dt,
+        whale ? 1.7 : 2.2,
+      );
+      if (whale === 0 && state.whaleUp < AWAY) state.whaleUp = AWAY;
       if (whale > 0 && alone !== Infinity && sinceWhale > 7) whale = 0;
       state.support = ease(state.support, supportAim, dt, held && alone !== Infinity ? 40 : 3.2);
       const alarm = crashed && sinceCrash < 0.5 ? 1 : 0;
@@ -318,7 +312,7 @@ export function createPlay(
       cursor.y = ease(cursor.y, way.y, dt, held ? 30 : 5.5);
       cursor.down = ease(cursor.down, held || pressed[1] > 0.3 ? 1 : 0, dt, 20);
 
-      market.update(dt, state.time, 2.4 / pace, crashed ? 7 : 4);
+      market.update(dt, state.time, 3.6 / pace, crashed ? 7 : 4);
 
       const springs: Pouring[] = [];
       if (flood > 0) {

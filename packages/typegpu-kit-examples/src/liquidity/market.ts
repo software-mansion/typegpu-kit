@@ -12,6 +12,8 @@ export interface Candle {
   volume: number;
   /** How far it has risen, 0 to 1. */
   grown: number;
+  /** Whether it is the one that crashed. */
+  fell: boolean;
 }
 
 /** Prices the session opens on, in world units: a peak, two dips with a saddle between, a climb. */
@@ -21,6 +23,8 @@ const OPENING = [
 ];
 /** Prices of the candles that come in as the show goes on. */
 const NEXT = [3.0, 3.55, 3.95];
+/** Seconds after a crash until the next candle. */
+const PAUSE = 5;
 const HIGHEST = 4.5;
 const LOWEST = 0.42;
 /** What a world unit of height is worth in DRIP. */
@@ -56,6 +60,7 @@ export function createMarket() {
       low: Math.min(open, close) - spread * (0.3 + random()),
       volume: Math.min(0.24 + Math.abs(close - open) * 0.62 + random() * 0.22, 1),
       grown,
+      fell: false,
     };
   };
 
@@ -103,7 +108,11 @@ export function createMarket() {
       const { open } = candles.at(-1)!;
       if (candles.at(-1)!.grown > 0.9 && open < 2.4) next(LOWEST);
       aim = LOWEST;
-      candles.at(-1)!.volume = 1;
+      // It has the chart to itself for a while
+      age = -PAUSE;
+      const live = candles.at(-1)!;
+      live.volume = 1;
+      live.fell = true;
     },
     /** `period` is how many seconds a candle lasts. */
     update(dt: number, seconds: number, period: number, fast: number) {

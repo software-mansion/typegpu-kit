@@ -15,7 +15,6 @@ const FORMAT = 'rgba16float';
 const PULL = 15;
 /** Speed a fall reaches, in world units a second. */
 const FASTEST = 8.5;
-/** Thickness a sheet keeps, as it creeps down the glass. */
 const LIGHT = d.vec3f(0.62, 0.95, 1.0);
 
 const Keys = d.struct({
@@ -160,8 +159,8 @@ export function createFalls(
       const at = (spot - origin) * d.vec2f(scale, -scale);
       let sheet = sheetAt(at);
       // Where it runs thin it parts into rivulets
-      const run = ground.grainAt(d.vec2f(at.x * 0.42 + 0.2, at.y * 0.045 + time * 0.09));
-      const parted = std.smoothstep(0.16, -0.12, run.x) * 0.03;
+      const thread = ground.grainAt(d.vec2f(at.x * 0.42 + 0.2, at.y * 0.045 + time * 0.09));
+      const parted = std.smoothstep(0.16, -0.12, thread.x) * 0.03;
       sheet = d.vec4f(std.max(sheet.x - parted, 0), sheet.yzw);
       const grain = ground.grainAt(d.vec2f(at.x * 0.95, at.y * 0.24 + time * 0.55));
       const fine = ground.grainAt(d.vec2f(at.x * 2.3, at.y * 0.42 + time * 1.15));
@@ -179,7 +178,7 @@ export function createFalls(
       const streaks =
         d.vec2f(grain.y, grain.z * 0.3) * 0.085 + d.vec2f(fine.y, fine.z * 0.3) * 0.03;
       const bank = std.smoothstep(0.05, 0.0, sheet.x);
-      const tilt = slope * 1.5 + streaks * (0.25 + strong) + d.vec2f(run.y * 0.16 * bank, 0);
+      const tilt = slope * 1.5 + streaks * (0.25 + strong) + d.vec2f(thread.y * 0.16 * bank, 0);
       const n = std.normalize(d.vec3f(tilt * -1, 1));
       const edge = std.smoothstep(0.0008, 0.004, sheet.x);
 
@@ -200,7 +199,7 @@ export function createFalls(
       let colour = d.vec3f(body);
       let alpha = std.saturate(0.05 + deep * 0.8);
       if (at.y < 0) {
-        const bent = spot - d.vec2f(tilt.x, -tilt.y) * (26 / scale / 80);
+        const bent = spot - d.vec2f(tilt.x, -tilt.y) * (17 / scale / 80);
         const under = std.textureLoad(
           behind.$,
           d.vec2i(std.clamp(bent, d.vec2f(), size - 1) * pixelRatio),
