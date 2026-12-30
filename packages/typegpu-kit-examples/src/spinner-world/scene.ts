@@ -105,6 +105,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const audio = createAudio();
   let day = 0;
   let baked = false;
+  let grown = false;
   let clock = 0;
   let time = 0;
   /** Seconds the wheel still has to travel. */
@@ -141,7 +142,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       tint: pose.tint,
       night: adapted * pose.grounded,
     });
-    view.page.write({ size: pose.ring / RING, middle: pose.middle, light: 1, caption });
+    view.page.write({
+      size: pose.ring / RING,
+      middle: pose.middle,
+      light: unit(2.2 - pose.ring / RING / 1.2),
+      caption,
+    });
     view.words.say(spin.shown > 0.01 ? spin.days + 1 : 0);
   };
 
@@ -167,7 +173,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const pose = way.poseAt(clock);
       spin.drag((x * 2 - 1) * aspect, 1 - y * 2 - pose.middle, start, pose.ring);
     },
-    end: () => spin.release(),
+    end() {
+      // A touch may start sound only as it lifts
+      audio.wake();
+      spin.release();
+    },
     press() {
       audio.wake();
       spin.kick();
@@ -188,13 +198,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         way = chart(aspect);
       }
       time += frame.dt;
-      spin.update(frame.dt);
-      audio.update(spin.speed, spin.days > day, values.sound);
-      day = spin.days;
       const step = travel * (1 - Math.exp(-frame.dt * 7));
       travel -= step;
       clock = wrap(clock + (spin.held ? 0 : frame.dt * values.speed) + step);
       const pose = way.poseAt(clock);
+      spin.update(frame.dt, pose.grounded);
+      audio.update(spin.speed, spin.days > day, values.sound);
+      day = spin.days;
       // The eye opens as the sun goes under at the bench, as a camera's exposure does
       const [, height] = sunAt(turnAt(clock) + spin.turned, pose.tilt);
       const dark = unit((0.01 - height) / DARK);
@@ -207,6 +217,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         rows: screen.page.output.props.size[1] ?? 1,
         tap: pose.tap,
         parted: pose.parted,
+        glance: pose.glance,
       });
       final.settings.patch({ glowIntensity: pose.glow });
       near = pose.km < PLACE_NEAR;
@@ -214,7 +225,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (!baked) {
         const pass = frame.encoder.beginComputePass();
         air.bake(pass);
-        if (time <= frame.dt) noise.bake(pass);
+        if (!grown) noise.bake(pass);
+        grown = true;
         pass.end();
         baked = true;
       }

@@ -165,6 +165,9 @@ export function createPlanet(options: {
     const slant = std.max(std.abs(std.dot(up, dir)), 0.02);
     const wide = (eye.$.pixel * (at + lead)) / std.sqrt(slant);
     const thick = cover(map, wide);
+    if (thick <= 0) {
+      return Veil({ at: 1e9, light: d.vec3f(), opacity: 0 });
+    }
     const mu = std.dot(up, sun);
     // The layer's own shade: what stands towards the sun
     const toward = std.normalize(d.vec3f(sun.x, 0, sun.z)).xz;

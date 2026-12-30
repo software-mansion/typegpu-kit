@@ -44,12 +44,15 @@ export function createAudio() {
   let made: ReturnType<typeof open> | undefined;
   let rang = 0;
   let note = 0;
+  /** When the planet last moved. */
+  let quiet = 0;
 
   return {
     /** Starts the sound, from a touch. */
     wake() {
       if (typeof AudioContext === 'undefined') return;
       made ??= open(new AudioContext());
+      quiet = made.context.currentTime;
       if (made.context.state === 'suspended') void made.context.resume();
     },
     /** Follows the planet's spin in radians a second, and rings when a day begins. */
@@ -57,6 +60,12 @@ export function createAudio() {
       if (!made) return;
       const { context, master, band, air } = made;
       const now = context.currentTime;
+      if (Math.abs(speed) > 0.05 || dawns) quiet = now;
+      if (context.state === 'suspended') return;
+      if (now - quiet > 4) {
+        void context.suspend();
+        return;
+      }
       const rush = Math.min(1, Math.abs(speed) / 25);
       master.gain.setTargetAtTime(on ? LOUDEST : 0, now, 0.05);
       air.gain.setTargetAtTime(rush * 0.22, now, 0.12);

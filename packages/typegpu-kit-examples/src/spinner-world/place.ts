@@ -20,6 +20,8 @@ const NIGHT = d.vec3f(0.1, 0.17, 0.36);
 const BOUND = 56;
 const STEPS = 88;
 const SHADE_STEPS = 24;
+/** Metres a shadow falls. */
+const SHADE_FAR = 40.5;
 
 const [SOIL, JACKET, DENIM, WOOD, SHOE, SKIN, IRON, LAMP, PHONES, LEAF, HAT, BOBBLE] = [
   0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
@@ -29,6 +31,7 @@ const Hit = d.struct({ distance: d.f32, kind: d.i32 });
 const LAMP_AT = d.vec3f(-1.32, 2.79, 0.02);
 const LAMP_LIGHT = d.vec3f(1, 0.6, 0.26);
 const HEAD = d.vec3f(0.02, 1.265, -0.05);
+const NECK = d.vec3f(0, 1.15, 0);
 
 const { cos, sin } = Math;
 const middle = d.vec3f(...PHONE.middle);
@@ -47,7 +50,8 @@ const CORNER = 0.011;
 /**
  * The phone's half size as it is held, and the page it shows, which fills a stretch of its plane
  * `span` metres wide and high with `rows` pixels. `tap` is how far a thumb is down on the glass,
- * and `parted` how far both have left it.
+ * `parted` how far both have left it, and `glance`
+ * how far its reader has looked up at the sun.
  */
 export const Shown = d.struct({
   half: d.vec2f,
@@ -55,6 +59,7 @@ export const Shown = d.struct({
   rows: d.f32,
   tap: d.f32,
   parted: d.f32,
+  glance: d.f32,
 });
 
 /** Whether a ray from the eye, in kilometres, surely ends on the islet's soil. */
@@ -112,7 +117,17 @@ const quilt = (p: d.v3f, a: d.v3f, b: d.v3f, radius: number, every: number) => {
   const way = b - a;
   const share = std.dot(p - a, way) / std.dot(way, way);
   const puff = std.abs(std.sin((share * std.length(way) * Math.PI) / every));
-  return sdCapsule(p, a, b, radius) - std.sqrt(puff) * 0.01 + 0.005;
+  return sdCapsule(p, a, b, radius) - std.sqrt(puff) * 0.008 + 0.004;
+};
+
+/** A point in the head's frame, which looks up at the sun and nods with each tap. */
+const headOf = (p: d.v3f, held: d.Infer<typeof Shown>) => {
+  'use gpu';
+  const angle = 0.16 + held.tap * 0.13 - held.glance * 0.5;
+  const c = std.cos(angle);
+  const s = std.sin(angle);
+  const q = p - NECK;
+  return d.vec3f(q.x, q.y * c - q.z * s, q.y * s + q.z * c) + NECK - HEAD;
 };
 
 /** Somebody in a quilted jacket and a bobble hat, bent over a phone. */
@@ -153,8 +168,7 @@ const person = (p: d.v3f, before: d.Infer<typeof Hit>, held: d.Infer<typeof Show
   jacket = opSmoothUnion(jacket, collar, 0.03);
   hit = nearer(hit, jacket, JACKET);
 
-  // The head nods with each tap, and the bobble after it
-  const head = p - HEAD + d.vec3f(0, 0.4, 1) * (held.tap * 0.012);
+  const head = headOf(p, held);
   hit = nearer(hit, sdSphere(head * d.vec3f(1.1, 0.88, 1), 0.098), SKIN);
   // The hat: ribs, a turned-up brim and its bobble
   const tip = d.vec3f(head.x, head.y - 0.03 - head.z * 0.18, head.z);
@@ -269,7 +283,9 @@ export function createPlace(
       sdCapsule(q, d.vec3f(-1.62, 2.86, 0.3), d.vec3f(LAMP_AT.x, 2.9, LAMP_AT.z), 0.02),
     );
     hit = nearer(hit, post, IRON);
-    hit = nearer(hit, sdSphere(q - LAMP_AT, 0.115), LAMP);
+    hit = nearer(hit, sdSphere(q - LAMP_AT, 0.1), LAMP);
+    const cap = q - LAMP_AT - d.vec3f(0, 0.015, 0);
+    hit = nearer(hit, std.max(std.abs(sdSphere(cap, 0.13)) - 0.008, 0.02 - cap.y), IRON);
 
     const body = std.length(q - d.vec3f(0, 0.8, -0.15)) - 0.85;
     if (body > 0.2) {
@@ -298,7 +314,7 @@ export function createPlace(
     );
   };
 
-  const shadow = (p: d.v3f, sun: d.v3f) => {
+  const shadow = (p: d.v3f, sun: d.v3f, far: number) => {
     'use gpu';
     let light = d.f32(1);
     let t = d.f32(0.03);
@@ -306,7 +322,7 @@ export function createPlace(
       const near = standing(p + sun * t, Hit({ distance: 4, kind: SOIL })).distance;
       light = std.min(light, (18 * near) / t);
       t += std.clamp(near, 0.02, 4);
-      if (light < 0.01 || t > 40) {
+      if (light < 0.01 || t > far) {
         break;
       }
     }
@@ -357,8 +373,13 @@ export function createPlace(
         }
       }
       const cover = std.select(std.saturate(1.2 - closest), 1, found);
+      // The air around the lamp shines at night
+      const bulb = LAMP_AT + d.vec3f(0, BASE, 0) - origin;
+      const past = std.max(std.dot(bulb, dir), 0);
+      const beside = bulb - dir * past;
+      const halo = LAMP_LIGHT * ((0.035 * eye.$.night) / (std.dot(beside, beside) + 0.03));
       if (inside < 0 || cover <= 0 || best > end) {
-        return d.vec4f();
+        return d.vec4f(halo, 0);
       }
 
       const p = origin + dir * best;
@@ -389,7 +410,12 @@ export function createPlace(
         const glass =
           std.saturate(0.5 - edge / (best * pixel)) * std.step(0.5, std.dot(normal, face));
         const frame = d.vec3f(0.003) + air.ambient(0, sun.y) * eye.$.exposure * 0.03;
-        return d.vec4f(std.mix(frame, screen(held.xy, best * pixel), glass), 1) * cover;
+        return (
+          d.vec4f(
+            std.mix(frame, screen(held.xy, best * pixel) * (1.9 - 0.9 * shown.$.parted), glass),
+            1,
+          ) * cover
+        );
       }
       if (kind === LAMP) {
         return d.vec4f(LAMP_LIGHT * (0.35 + 9 * eye.$.night), 1) * cover;
@@ -437,7 +463,7 @@ export function createPlace(
       } else if (kind === SKIN) {
         albedo = d.vec3f(0.5, 0.27, 0.17);
         // Hair under the hat, all but the face
-        const hair = q - HEAD;
+        const hair = headOf(q, shown.$);
         const strand = noise.level(d.vec2f(std.atan2(hair.x, hair.z) * 0.5, hair.y * 0.2), 2).z;
         albedo = std.mix(
           albedo,
@@ -451,7 +477,7 @@ export function createPlace(
       let lit = std.saturate(std.dot(normal, sun));
       let shade = d.f32(0);
       if (sun.y > -0.03) {
-        shade = shadow(p + normal * 0.012, sun);
+        shade = shadow(p + normal * 0.012, sun, SHADE_FAR);
         lit *= shade;
       }
       const direct = air.sunlight(0, sun.y);
@@ -465,12 +491,15 @@ export function createPlace(
         air.along(start, way, 0, air.span(start, way).y, sun, none, 6).light +
         air.ambient(0, sun.y) * 0.35;
       const crease = std.saturate(field(p + normal * 0.14).distance / 0.14) * 0.75 + 0.25;
-      let light = direct * lit + sky * (Math.PI * 0.75 * crease);
+      let light = direct * lit + sky * (Math.PI * 1.5 * crease);
       light += NIGHT * (eye.$.night * lamps * crease * (1.4 + normal.y));
       const toLamp = d.vec3f(LAMP_AT) - q;
       const lampFar = std.dot(toLamp, toLamp);
-      const lamp = std.saturate(std.dot(normal, toLamp) / std.sqrt(lampFar)) * crease;
-      light += LAMP_LIGHT * ((lamp * 22 * eye.$.night * lamps) / (0.4 + lampFar));
+      let lamp = std.saturate(std.dot(normal, toLamp) / std.sqrt(lampFar)) * crease;
+      if (eye.$.night > 0.02 && lamp > 0) {
+        lamp *= shadow(p + normal * 0.012, std.normalize(toLamp), std.sqrt(lampFar) - 0.3);
+      }
+      light += LAMP_LIGHT * ((lamp * 30 * eye.$.night * lamps) / (0.4 + lampFar));
       // The phone's own light on whoever holds it
       const toPhone = middle + face * 0.03 - q;
       const phoneFar = std.dot(toPhone, toPhone);
@@ -491,9 +520,9 @@ export function createPlace(
           d.vec3f(0.75, 1, 0.3) *
           (0.3 * shade * std.pow(std.saturate(std.dot(dir, sun)), 4));
       } else if (kind !== IRON) {
-        color += direct * (albedo * 0.5 + 0.04) * (rim * 0.4 * (0.3 + 0.7 * shade));
+        color += direct * (albedo * 0.5 + 0.04) * (rim * 0.28 * (0.3 + 0.7 * shade));
       }
-      return d.vec4f(color * eye.$.exposure, 1) * cover;
+      return d.vec4f(color * eye.$.exposure, 1) * cover + d.vec4f(halo * std.step(past, best), 0);
     },
     blend: {
       color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },

@@ -203,6 +203,13 @@ const tap = through([
   [TAP, 1],
   [TAP + 0.3, 0],
 ]);
+/** How far whoever waits has looked up at the sun. */
+const glance = through([
+  [6.9, 0],
+  [7.5, 1],
+  [8.1, 1],
+  [8.6, 0],
+]);
 const parted = through([
   [TAP + 0.4, 0],
   [TAP + 1.2, 1],
@@ -329,6 +336,7 @@ export function chart(aspect: number) {
       tilt: tilt(t),
       tap: tap(t),
       parted: parted(t),
+      glance: glance(t),
       glare: glare(t),
       glow: glow(t),
       /** The planet's middle against the picture's half height. */

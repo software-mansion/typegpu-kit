@@ -32,9 +32,9 @@ export function createWords(root: TgpuRoot, font: Font, page: TgpuUniform<typeof
     },
     shade: (fragment) => {
       'use gpu';
-      const share = std.select(page.$.caption, 1, fragment.label === WORD);
+      const share = std.select(page.$.caption, page.$.light, fragment.label === WORD);
       const cover = std.saturate(fragment.distance + 0.5) * share;
-      return d.vec4f(fragment.color.xyz * (cover * page.$.light), cover);
+      return d.vec4f(fragment.color.xyz * cover, cover);
     },
   });
   words.labels.patch({
