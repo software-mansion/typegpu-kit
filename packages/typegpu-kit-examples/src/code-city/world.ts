@@ -18,8 +18,8 @@ export const World = d.struct({
   city: d.f32,
   /** 1 while the city is seen whole, when it stands taller and in plainer light. */
   whole: d.f32,
-  /** How far the city's lights are down, 0 to 1, for something else to be read. */
-  hush: d.f32,
+  /** How far the lights of the city and the sun are down, each 0 to 1, for a word to be read. */
+  hush: d.vec2f,
   /** Lines of source. */
   lines: d.f32,
   /** Where the city was grabbed, so it rises from there outwards: x and z. */

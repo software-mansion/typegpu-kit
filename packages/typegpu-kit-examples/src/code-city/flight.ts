@@ -4,13 +4,9 @@
 import { clock, type cameras } from '@typegpu/kit';
 import { mat4 } from 'wgpu-matrix';
 import { AVENUE, LINE } from './city.ts';
+import { mix, ramp } from './curves.ts';
 import type { Layout } from './layout.ts';
 
-export const mix = (a: number, b: number, t: number) => a + (b - a) * t;
-export const ramp = (from: number, to: number, x: number) => {
-  const t = Math.min(1, Math.max(0, (x - from) / (to - from)));
-  return t * t * (3 - 2 * t);
-};
 const clamp = (x: number, low: number, high: number) => Math.min(high, Math.max(low, x));
 
 /** Vertical fields of view over the page, of the whole city and in it, in radians. */
@@ -144,7 +140,12 @@ export function createFlight(view: cameras.CustomCamera, lines: number) {
     mat4.perspectiveReverseZ(fov, aspect, NEAR, Infinity, projection);
     view.write(viewing, projection);
 
-    // The tab's dot swells into the sun and goes to its place in the sky
+    // The tab's dot, where the tilting page has taken it, swells into the sun and goes to the sky
+    const dot = [layout.dot[0] / width, layout.dot[1] / height, 0];
+    view.projectAt(
+      [(layout.dot[0] - origin[0]) / scale, 0, (layout.dot[1] - origin[1]) / scale],
+      dot,
+    );
     const [sy, sz] = [Math.sin(SUN.height), -Math.cos(SUN.height)];
     const toward = sy * fy + sz * fz;
     const pixels = height / 2 / Math.tan(fov / 2);
@@ -154,8 +155,8 @@ export function createFlight(view: cameras.CustomCamera, lines: number) {
       height / 2 - ((sy * uy + sz * uz) / before) * pixels,
     ] as const;
     const rise = ramp(0.08, 0.56, dive);
-    sun[0] = mix(layout.dot[0], toward < 0.05 && dive > 0.9 ? -9999 : place[0], rise);
-    sun[1] = mix(layout.dot[1], clamp(place[1], -height, 2 * height), rise);
+    sun[0] = mix(dot[0]! * width, toward < 0.05 && dive > 0.9 ? -9999 : place[0], rise);
+    sun[1] = mix(dot[1]! * height, clamp(place[1], -height, 2 * height), rise);
     sun[2] = mix(4.6 * layout.unit, Math.tan(SUN.radius) * pixels, ramp(0.05, 0.56, dive));
   };
 
@@ -257,7 +258,7 @@ export function createFlight(view: cameras.CustomCamera, lines: number) {
     },
 
     /** How many times nearer the map is than flat on the page. */
-    zoom(layout: Layout, height: number) {
+    closeness(layout: Layout, height: number) {
       const above = height / 2 / layout.scale / Math.tan(FOV.page / 2);
       return above / Math.max(1, eye[1]!);
     },

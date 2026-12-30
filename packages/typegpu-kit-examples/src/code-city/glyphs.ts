@@ -125,14 +125,14 @@ export const glyphOf = (character: string) => {
 
 type Point = readonly [number, number];
 /** A straight piece of a stroke: both ends, and how much fatter than the pen it is. */
-type Piece = readonly [number, number, number, number, number];
+type Segment = readonly [number, number, number, number, number];
 
 /** Straight pieces a rounded corner is drawn in. */
 const BENDS = 6;
 /** How much wider than the pen a dot is. */
 const DOT = 0.42;
 
-function strokeOf(spec: string, bends = BENDS): Piece[] {
+function strokeOf(spec: string, bends = BENDS): Segment[] {
   const words = spec.split(' ');
   const [first, ...rest] = words;
   const points = rest

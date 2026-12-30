@@ -133,7 +133,6 @@ export function createPage(
     out = std.mix(out, look.sheet, within(boxAt(p, tab), blur));
     const inCode = within(boxAt(p, m.code), blur);
 
-    // The caret's line, brighter just after landing on it
     const row = (p.y - first.y) / line - m.caret.y;
     const above = first.y + m.caret.y * line;
     const lit = within(boxAt(p, d.vec4f(m.code.x, above, m.code.z, above + line)), blur) * inCode;
@@ -141,7 +140,6 @@ export function createPage(
     const glad = std.mix(look.inks[INK.sun]!, look.inks[INK.right]!, std.saturate(m.righted * 3));
     out = std.mix(out, glad, lit * m.landed * 0.12);
 
-    // The part of the map the window shows
     const top = w.origin.y + m.scroll * LINE * w.scale;
     const seen = d.vec4f(m.code.z, top, m.window.z, top + m.showing * LINE * w.scale);
     out = std.mix(out, look.lit, within(boxAt(p, seen), blur) * 0.55);
@@ -240,7 +238,6 @@ export function createPage(
       seen += color4 * weight;
       if ((shown & SHOWS.shadow) !== 0) shadow += weight;
       if ((shown & SHOWS.solid) === 0) continue;
-      // Buildings come up through the page as they rise
       let there = std.saturate(w.rise * 8);
       const tone = std.saturate(color4.w);
       const wash = std.mix(0.012 + 0.09 * tone * tone, 0.42 * tone, 0.3 + 0.7 * w.whole);

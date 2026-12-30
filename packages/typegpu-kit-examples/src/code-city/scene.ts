@@ -1,3 +1,6 @@
+// A code editor whose minimap stands up as a city: the frame, from the world's picture through its
+// characters to the page
+
 import {
   bloom,
   cameras,
@@ -14,7 +17,8 @@ import { createSounds } from './audio.ts';
 import { createBeasts } from './beasts.ts';
 import { createBug } from './bug.ts';
 import { raise } from './city.ts';
-import { createFlight, ramp } from './flight.ts';
+import { ramp } from './curves.ts';
+import { createFlight } from './flight.ts';
 import { createFace, glyphOf } from './glyphs.ts';
 import { layOut, mapCell } from './layout.ts';
 import { CELLS, createMatcher } from './matcher.ts';
@@ -126,7 +130,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const flank = (pixel.y - w.sun.y) / w.sun.z;
       const disc = d.vec4f(std.mix(p.glow, p.inks[11]!, std.saturate(flank * 0.5 + 0.5)) * 1.25, 1);
       shade = std.mix(shade, disc, inside * over * std.smoothstep(0.02, 0.2, w.city));
-      shade = std.mix(shade, d.vec4f(p.sheet, 0), (0.4 + 0.25 * inside) * w.hush);
+      shade = std.mix(
+        shade,
+        d.vec4f(p.sheet, 0),
+        std.max(0.4 * w.hush.x, 0.48 * inside * w.hush.y),
+      );
       return Shaded({ color: shade, shows: d.u32(0) });
     },
     depthStencil: { depthCompare: 'always', depthWriteEnabled: false },
@@ -201,7 +209,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const setGrid = (dive: number) => {
     const { width, height } = surface;
     const wanted = LETTER * layout.unit * values.letters;
-    const near = layout.scale * flight.zoom(layout, height);
+    const near = layout.scale * flight.closeness(layout, height);
     // In steps, as every character is picked anew when its cell changes size
     const steps = Math.log(wanted / near) / Math.log(SIZES);
     const rising = ramp(0.05, 0.34, dive);
@@ -293,7 +301,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (bug.update(dt, dive, home, state.stirred, state.startled)) play.shake(bug.at);
       beasts.clear(rise > 0.4);
       bug.addTo(beasts, time);
-      if (!bug.alive && state.wrong) {
+      const reading = !bug.alive && state.wrong;
+      if (reading) {
         const eye = {
           at: flight.eye,
           axes: flight.axes,
@@ -318,7 +327,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         rise,
         city: ramp(0.12, 0.6, dive),
         whole,
-        hush: !bug.alive && state.wrong ? spill.shown(bug.squashed) : 0,
+        hush: d.vec2f(...(reading ? spill.hush(bug.squashed, dive) : ([0, 0] as const))),
         lines,
         grab: d.vec2f(state.grab.x, state.grab.z),
         swell: d.vec3f(state.swell.x, state.swell.z, state.swell.by),

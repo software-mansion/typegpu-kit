@@ -112,6 +112,26 @@ describe('a reader', () => {
     expect(play.current().right).not.toBe('heightOf');
   });
 
+  it('finds a bug in the city it lifts by hand, right after another was put right', async () => {
+    const { scene, run, warmUp } = await build();
+    const { play, flight, pointing } = scene;
+    await warmUp();
+    await run(1);
+    while (play.state.score === 0) await run(1);
+    while (flight.dive > 0) {
+      pointing.move(0.5, 0.5);
+      await run(1);
+    }
+    expect(play.state.alive).toBe(false);
+    pointing.drag(MAP.x, MAP.y, true);
+    pointing.drag(MAP.x - 0.4, MAP.y, false);
+    await run(2);
+    pointing.end();
+    await run(1);
+    expect(flight.goal).toBe(1);
+    expect(play.state).toMatchObject({ alive: true, wrong: true });
+  });
+
   it.each([5.6, 6.25, 8.5])('keeps the score of a show it only hovers over at %f s', async (at) => {
     const { scene, run, warmUp } = await build();
     await warmUp();

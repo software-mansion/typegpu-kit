@@ -1,9 +1,10 @@
 // The bug: a slip of the pen in the source, whose squiggle gets up, grows legs and walks the city
 // until someone treads on it
 
+import { clock } from '@typegpu/kit';
 import { AVENUE, LINE, type Building } from './city.ts';
 import { SKIN, type Beasts } from './beasts.ts';
-import { mix, ramp } from './flight.ts';
+import { mix, ramp } from './curves.ts';
 
 /** Words the bug misspells, one after another. */
 const SLIPS = [
@@ -64,6 +65,8 @@ export function createBug(lines: number) {
   let rolled = 0;
   let lay = { x: 0, z: 0, half: 0 };
   let grown = 0;
+  /** How far it is off the ground, 0 to 1 at the top of its leap. */
+  let aloft = 0;
 
   return {
     at,
@@ -83,8 +86,9 @@ export function createBug(lines: number) {
       return LEGROOM * at.size * 1.2;
     },
 
-    squash() {
-      squashed ??= 0;
+    /** Squashes it, or, with seconds enough since, clears it away unseen. */
+    squash(since = 0) {
+      squashed ??= since;
     },
     /** Comes back as the next slip. */
     hatch() {
@@ -114,7 +118,7 @@ export function createBug(lines: number) {
         x: AVENUE.x + Math.sin(swing * 2.3) * 0.5,
         z: (lines / 2) * LINE + Math.sin(swing) * BEAT.reach,
       };
-      wary += ((startled ? 1 : 0) - wary) * Math.min(1, dt * 9);
+      wary += ((startled ? 1 : 0) - wary) * clock.ease(dt, 9);
       rolled = Math.max(ramp(0.005, 0.1, out), ramp(0.05, 0.65, stirred));
       lay = home;
       const go = ramp(0.08, 0.72, out);
@@ -128,7 +132,7 @@ export function createBug(lines: number) {
       at.heading =
         time === 0
           ? mix(crossing, 0, turned)
-          : at.heading + (along - at.heading) * Math.min(1, dt * 1.6);
+          : at.heading + (along - at.heading) * clock.ease(dt, 1.6);
       const walked = Math.min(2, Math.hypot(x - at.x, z - at.z));
       step += (walked * STRIDE.walking + dt * STRIDE.waiting) * (1 - wary);
       const leapt = ramp(0.16, 0.76, out);
@@ -136,6 +140,7 @@ export function createBug(lines: number) {
       const landed = leapt === 1 && at.y > 0;
       at.x = x;
       at.y = high;
+      aloft = Math.sin(Math.PI * leapt);
       at.z = z;
       grown = Math.max(ramp(0.05, 0.13, out), ramp(0.4, 1, stirred));
       at.size = mix(SIZE.page, SIZE.city, ramp(0.45, 0.76, out));
@@ -170,6 +175,14 @@ export function createBug(lines: number) {
           last = bead;
         }
       }
+      const flying = squashed === undefined || gone > 1.1 ? 0 : CRUMBS;
+      for (let i = 0; i < flying; i++) {
+        const turn = i * 2.4;
+        const out = (5 + (i % 5) * 2.6) * (1 - Math.exp(-gone * 1.8));
+        const up = Math.max(0.2, (9 + (i % 7) * 2) * gone - 13 * gone * gone);
+        const spot = [x + Math.cos(turn) * out, up, z + Math.sin(turn) * out];
+        beasts.add(SKIN.shell, spot, (0.18 + (i % 3) * 0.1) * (1 - gone / 1.1));
+      }
       if (size * fade < 0.01) return;
 
       const bob = Math.sin(step * 2) * 0.28 - wary * 0.35;
@@ -192,37 +205,35 @@ export function createBug(lines: number) {
       add(SKIN.shell, place(0, 5.6, -1.9), 3.5, place(0, 5.7, 0.4), 3.3);
       add(SKIN.body, place(0, 4.3, 3 * face), 1.9, place(0, 4.2, 3.6 * face), 1.75);
       for (const side of [-1, 1]) {
-        add(SKIN.eye, place(side * 0.95, 5.3 + wary * 0.12, 4.65), (0.72 + wary * 0.14) * face);
-        add(SKIN.pupil, place(side * 0.9, 5.25 + wary * 0.55, 5.15 + wary * 0.05), 0.36 * face);
+        if (squashed === undefined) {
+          add(SKIN.eye, place(side * 0.95, 5.3 + wary * 0.12, 4.65), (0.72 + wary * 0.14) * face);
+          add(SKIN.pupil, place(side * 0.9, 5.25 + wary * 0.55, 5.15 + wary * 0.05), 0.36 * face);
+        }
         const sway = Math.sin(seconds * 3 + side) * 0.3;
         const tip = place(side * (1.7 + wary * 0.5) + sway, 8.3 - wary * 0.5, 5.4 - wary * 2.2);
         add(SKIN.body, place(side * 0.6, 5.9, 3.9), 0.16 * legs, tip, 0.12 * legs);
         add(SKIN.shell, tip, 0.36 * legs);
         for (let i = 0; i < 3; i++) {
-          // Two sets of three legs take turns
           const turn = step + ((i + (side > 0 ? 1 : 0)) % 2) * Math.PI;
           const swing = Math.sin(turn) * 0.9;
-          const lift = Math.max(0, Math.cos(turn)) * 1.5 * (1 - wary);
-          const ahead = (i - 1) * 2.4;
-          const knee = place(side * (2.1 + 2 * legs), 5.2 + lift * 0.6, ahead + swing * 0.5);
+          const lift = Math.max(0, Math.cos(turn)) * 1.5 * (1 - wary) * (1 - aloft) + 2.4 * aloft;
+          // In the air it throws its legs out
+          const ahead = (i - 1) * 2.4 * (1 + 0.5 * aloft);
+          const foot = 2.8 + 2.2 * aloft;
+          const knee = place(
+            side * (2.1 + (2 + 0.7 * aloft) * legs),
+            5.2 + lift * 0.6,
+            ahead + swing * 0.5,
+          );
           add(SKIN.body, place(side * 2.1, 4, ahead * 0.8), 0.38 * legs, knee, 0.3 * legs);
           add(
             SKIN.body,
             knee,
             0.3 * legs,
-            place(side * (2.1 + 2.8 * legs), lift, ahead * 1.25 + swing),
+            place(side * (2.1 + foot * legs), lift, ahead * 1.25 + swing),
             0.2 * legs,
           );
         }
-      }
-
-      if (squashed === undefined || gone > 1.1) return;
-      for (let i = 0; i < CRUMBS; i++) {
-        const turn = i * 2.4;
-        const out = (5 + (i % 5) * 2.6) * (1 - Math.exp(-gone * 1.8));
-        const up = Math.max(0.2, (9 + (i % 7) * 2) * gone - 13 * gone * gone);
-        const spot = [x + Math.cos(turn) * out, up, z + Math.sin(turn) * out];
-        beasts.add(SKIN.shell, spot, (0.18 + (i % 3) * 0.1) * (1 - gone / 1.1));
       }
     },
   };

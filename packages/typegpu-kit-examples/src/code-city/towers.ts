@@ -178,7 +178,6 @@ export function createTowers(
       const swell = std.length(middle - w.swell.xy) / 6.5;
       const risen = 1 + 2.4 * t * t * t + 1.4 * t * t;
       const swollen = w.swell.z * std.exp(-swell * swell) * 0.12 * (1 - w.city);
-      // A heavy landing shakes the towers like jelly
       const away = std.length(middle - w.quake.xy);
       const since = w.quake.z - away * 0.022;
       const shaking = std.sin(since * 15) * std.exp(-since * 3.2 - away * 0.03);
@@ -288,7 +287,6 @@ export function createTowers(
       const footed = 0.3 + 0.95 * std.saturate(place.y / 11);
       tone *= std.select(footed, d.f32(1), top);
 
-      // Windows, one to a column and storey, some with the lamp on
       const storey = place.y / STOREY;
       const pane = std.abs(std.fract(d.vec2f(place.x, storey)) - 0.5);
       const width = d.vec2f(texel.x, texel.y / STOREY);
@@ -306,7 +304,6 @@ export function createTowers(
       const sill = std.smoothstep(0.1 + width.y, 0.1, std.fract(storey)) * seen;
       tone += sill * 0.3 * std.select(d.f32(0), d.f32(1), paned);
       tone = std.mix(tone, std.mix(0.05, 1, lamps), window);
-      // The word over the windows stands on a dark band
       tone = std.mix(tone, 0.03, std.select(d.f32(0), std.saturate(w.city), token && signed));
       color = std.mix(color, p.lamp, window * lamps);
 
@@ -342,7 +339,7 @@ export function createTowers(
       color = std.mix(color, own, std.max(ink, lined * 0.7));
 
       let shade = air.hazed(d.vec4f(color, tone), v.world);
-      shade = std.mix(shade, d.vec4f(p.sheet, 0), 0.62 * w.hush);
+      shade = std.mix(shade, d.vec4f(p.sheet, 0), 0.7 * w.hush.x);
       let shows = SHOWS.solid | (v.box + 1) | (glyph << SHOWS.glyph);
       if (top) shows = shows | SHOWS.letter;
       return Shaded({ color: shade, shows });

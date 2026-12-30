@@ -6,5 +6,5 @@
   "line": "A minimap that stands up and is a city of its own code.",
   "order": 115,
   "hint": "grab the minimap · steer with the pointer · tread on the bug",
-  "poster": { "seconds": 5.5 }
+  "poster": { "seconds": 5 }
 }
