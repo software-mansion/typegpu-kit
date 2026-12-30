@@ -17,10 +17,10 @@ import { srgbToLinear } from '@typegpu/color';
 import { d } from 'typegpu';
 import type { ExampleScene, Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
-import { castOff, DURATION, mix, SWAP } from './act.ts';
+import { DURATION, SWAP } from './act.ts';
 import { createAudio } from './audio.ts';
 import { createCast } from './cast.ts';
-import { createCloth, STEP } from './cloth.ts';
+import { createCloth } from './cloth.ts';
 import { createCords } from './cords.ts';
 import { createCursor } from './cursor.ts';
 import { createDirector } from './director.ts';
@@ -29,7 +29,10 @@ import { layoutFor } from './layout.ts';
 import { limbsOf } from './limbs.ts';
 import { captionOf } from './captions.ts';
 import { createLight } from './light.ts';
+import { mix } from './math.ts';
+import { castOff } from './offstage.ts';
 import { createPlayer, knobAt } from './player.ts';
+import { STEP } from './rig.ts';
 import { createStage } from './stage.ts';
 import { createStats } from './stats.ts';
 import { createVelvet } from './velvet.ts';
@@ -255,21 +258,36 @@ export async function createScene(
         pulley: d.vec3f(half - 0.03, high * 0.1, -0.2),
         hand: d.vec4f(...state.hand, state.grip),
         knob: d.vec4f(
-          knobAt(layout, state.show / DURATION), layout.scrubber, 0.035, state.scrubbing ? 1 : 0,
+          knobAt(layout, state.show / DURATION),
+          layout.scrubber,
+          0.035,
+          state.scrubbing ? 1 : 0,
         ),
         stroke: d.vec4f(
-          ...strokes, (strokes[0] - stroked[0]) * brush, (strokes[1] - stroked[1]) * brush,
+          ...strokes,
+          (strokes[0] - stroked[0]) * brush,
+          (strokes[1] - stroked[1]) * brush,
         ),
         frame: dt,
         draught: d.vec3f(0, 0, values.draught),
-        limbs: limbsOf(state.beat < SWAP ? cast.magician : cast.rabbit, state.beat >= SWAP, layout.lift),
+        limbs: limbsOf(
+          state.beat < SWAP ? cast.magician : cast.rabbit,
+          state.beat >= SWAP,
+          layout.lift,
+        ),
       });
       stroked[0] = strokes[0];
       stroked[1] = strokes[1];
 
       nerds += ((state.nerds ? 1 : 0) - nerds) * clock.ease(dt, 9);
       const { off } = state;
-      const seen = state.playing || state.changing || state.falling > 0.02 || state.grip > 0 || off.poke > 0.01 || state.stage > 0.01;
+      const seen =
+        state.playing ||
+        state.changing ||
+        state.falling > 0.02 ||
+        state.grip > 0 ||
+        off.poke > 0.01 ||
+        state.stage > 0.01;
       light.mood.patch({
         house: state.house,
         stage: state.stage,

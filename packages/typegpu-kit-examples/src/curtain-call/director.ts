@@ -1,8 +1,9 @@
 import { clock } from '@typegpu/kit';
-import { beatAt, DURATION, SWAP, type Offstage, type V3 } from './act.ts';
+import { beatAt, DURATION, SWAP } from './act.ts';
 import type { Layout } from './layout.ts';
 import { createLoop } from './loop.ts';
-import { between, eased } from './math.ts';
+import { between, eased, type V3 } from './math.ts';
+import type { Offstage } from './offstage.ts';
 import { BIG, BUTTONS, TARGET, VOLUME } from './player.ts';
 
 /** What the pointer or the idle cursor may ask of the player. */
@@ -20,7 +21,18 @@ const SNATCH = 1.25;
 /** Seconds the stagehands take behind the curtain to change the set. */
 const CHANGING = 2.6;
 
-export type Cue = 'press' | 'open' | 'shut' | 'poke' | 'fright' | 'snatch' | 'change' | 'end' | 'slip' | 'gulp' | 'bow';
+export type Cue =
+  | 'press'
+  | 'open'
+  | 'shut'
+  | 'poke'
+  | 'fright'
+  | 'snatch'
+  | 'change'
+  | 'end'
+  | 'slip'
+  | 'gulp'
+  | 'bow';
 
 export interface Heard {
   /** Takes a cue for its sound. `level` scales it. */
@@ -208,9 +220,10 @@ export function createDirector(sound: Heard) {
     const beside = busy ? stride * layout.window[0] * 0.55 : caught;
     off.x += (beside - off.x) * clock.ease(dt, busy ? 5 : 7);
     off.press += ((busy ? 0.75 + 0.25 * Math.sin(time * 11) : 0) - off.press) * clock.ease(dt, 7);
-    const eyes: V3 = seen || peeped
-      ? [state.hand[0] - off.x, state.hand[1] - layout.lift - off.y - 0.05, 0.9]
-      : [Math.sin(time * 0.9) * 0.4, 0.05, 1];
+    const eyes: V3 =
+      seen || peeped
+        ? [state.hand[0] - off.x, state.hand[1] - layout.lift - off.y - 0.05, 0.9]
+        : [Math.sin(time * 0.9) * 0.4, 0.05, 1];
     for (let i = 0; i < 3; i++) off.gaze[i]! += (eyes[i]! - off.gaze[i]!) * clock.ease(dt, 9);
   };
 
@@ -338,7 +351,9 @@ export function createDirector(sound: Heard) {
       state.house += ((playing ? 0 : 1) - state.house) * clock.ease(dt, playing ? 4.5 : 6);
       const working = peeking > 0 ? 0.55 : 0;
       state.stage += ((playing ? 1 : working) - state.stage) * clock.ease(dt, playing ? 3.4 : 7);
-      state.gone += ((playing || changing > 0 || state.grip > 0 ? 1 : 0) - state.gone) * clock.ease(dt, playing ? 13 : 7);
+      state.gone +=
+        ((playing || changing > 0 || state.grip > 0 ? 1 : 0) - state.gone) *
+        clock.ease(dt, playing ? 13 : 7);
       state.knob += ((state.scrubbing ? 1.35 : 1) - state.knob) * clock.ease(dt, 14);
       state.snatched *= Math.exp(-dt * 3);
       state.falling = state.playing ? 0 : state.falling * Math.exp(-dt * 1.6);

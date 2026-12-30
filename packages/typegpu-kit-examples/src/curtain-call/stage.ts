@@ -26,6 +26,14 @@ const LAMPS = 9;
 const Pixel = d.struct({ color: d.vec4f, depth: d.f32 });
 const Corner = d.struct({ position: d.vec4f, world: d.vec3f });
 
+/** How much of the spot's pool of light falls at `p`. */
+const pool = (p: d.v3f) => {
+  'use gpu';
+  const axis = std.normalize(d.vec3f(0.06, -0.5, -0.75) - SPOT);
+  const way = std.normalize(p - SPOT);
+  return std.smoothstep(0.9, 0.965, std.dot(axis, way));
+};
+
 /** The tiny stage behind the window, ray-marched with its performers. */
 export function createStage(players: Players, light: Light) {
   const { mood } = light;
@@ -50,12 +58,21 @@ export function createStage(players: Players, light: Light) {
     if (p.z < -1.28) {
       const sway = std.sin(mood.$.time * 0.7) * 0.02;
       const m = p - d.vec3f(MOON * spread() + sway, 0.36, -1.42);
-      const crescent = std.max(std.length(m.xy) - 0.2, 0.17 - std.length(m.xy - d.vec2f(0.09, 0.04)));
+      const crescent = std.max(
+        std.length(m.xy) - 0.2,
+        0.17 - std.length(m.xy - d.vec2f(0.09, 0.04)),
+      );
       const thread = std.max(std.length(m.xz + d.vec2f(0.1, 0)) - 0.0035, -m.y);
       near.far = std.min(std.max(crescent, std.abs(m.z) - 0.018), thread) * 0.9;
       for (let k = 0; k < 3; k++) {
         const f = d.f32(k);
-        const s = p - d.vec3f((0.12 + f * 0.36) * spread() + std.sin(mood.$.time * 0.8 + f * 2) * 0.015, 0.52 - std.abs(f - 1) * 0.16, -1.35);
+        const s =
+          p -
+          d.vec3f(
+            (0.12 + f * 0.36) * spread() + std.sin(mood.$.time * 0.8 + f * 2) * 0.015,
+            0.52 - std.abs(f - 1) * 0.16,
+            -1.35,
+          );
         const turn = std.atan2(s.y, s.x) + 0.3 * f;
         const star = std.length(s.xy) - 0.042 - 0.018 * std.cos(turn * 5 - Math.PI / 2);
         const string = std.max(std.length(s.xz) - 0.003, -s.y);
@@ -71,7 +88,10 @@ export function createStage(players: Players, light: Light) {
       const q = p - d.vec3f(slot * gap, SILL - 0.006, -0.095);
       // A gilt shell stands between each lamp and the house
       const ribs = std.cos(std.atan2(q.x, q.y) * 14) * 0.0022;
-      const shell = std.max(std.abs(std.length(q * d.vec3f(0.92, 1, 1)) - 0.072 - ribs) - 0.004, -q.z);
+      const shell = std.max(
+        std.abs(std.length(q * d.vec3f(0.92, 1, 1)) - 0.072 - ribs) - 0.004,
+        -q.z,
+      );
       near = Near({ far: shell * 0.85, stuff: GOLD });
     }
     return near;
@@ -111,14 +131,6 @@ export function createStage(players: Players, light: Light) {
     }
     const s = std.saturate(lit);
     return s * s * (3 - 2 * s);
-  };
-
-  /** How much of the spot's pool of light falls at `p`. */
-  const pool = (p: d.v3f) => {
-    'use gpu';
-    const axis = std.normalize(d.vec3f(0.06, -0.5, -0.75) - SPOT);
-    const way = std.normalize(p - SPOT);
-    return std.smoothstep(0.9, 0.965, std.dot(axis, way));
   };
 
   /** Light on a point of the stage. */
@@ -171,15 +183,28 @@ export function createStage(players: Players, light: Light) {
   const night = (p: d.v2f) => {
     'use gpu';
     const h = p.y - FLOOR;
-    let color = std.mix(d.vec3f(0.05, 0.33, 0.36), d.vec3f(0.006, 0.045, 0.1), std.saturate(h / 1.7));
+    let color = std.mix(
+      d.vec3f(0.05, 0.33, 0.36),
+      d.vec3f(0.006, 0.045, 0.1),
+      std.saturate(h / 1.7),
+    );
     const halo = std.length(p - d.vec2f(MOON * spread(), 0.36));
     color += d.vec3f(0.28, 0.3, 0.2) * std.exp(-halo * halo * 7);
-    const brush = perlin2d.sample(p * d.vec2f(3, 11)) * 0.12 + perlin2d.sample(p * d.vec2f(16, 40)) * 0.07;
+    const brush =
+      perlin2d.sample(p * d.vec2f(3, 11)) * 0.12 + perlin2d.sample(p * d.vec2f(16, 40)) * 0.07;
     color *= 1 + brush;
     const far = 0.62 + std.sin(p.x * 2.2 + 0.8) * 0.12 + std.sin(p.x * 5.3) * 0.03;
     const mid = 0.4 + std.sin(p.x * 1.7 - 1.2) * 0.13 + std.sin(p.x * 7.1) * 0.018;
-    color = std.mix(color, d.vec3f(0.022, 0.16, 0.19) * (1 + brush), std.smoothstep(0.006, -0.006, h - far));
-    color = std.mix(color, d.vec3f(0.012, 0.075, 0.1) * (1 + brush), std.smoothstep(0.006, -0.006, h - mid));
+    color = std.mix(
+      color,
+      d.vec3f(0.022, 0.16, 0.19) * (1 + brush),
+      std.smoothstep(0.006, -0.006, h - far),
+    );
+    color = std.mix(
+      color,
+      d.vec3f(0.012, 0.075, 0.1) * (1 + brush),
+      std.smoothstep(0.006, -0.006, h - mid),
+    );
     return color;
   };
 
@@ -216,11 +241,7 @@ export function createStage(players: Players, light: Light) {
       // Taller than the window at its foot, for a nose that hangs out over the controls
       const low = -mood.$.window.y - 0.42;
       const high = mood.$.window.y + 0.02;
-      const world = d.vec3f(
-        x * (mood.$.window.x + 0.02),
-        std.mix(low, high, y * 0.5 + 0.5),
-        0,
-      );
+      const world = d.vec3f(x * (mood.$.window.x + 0.02), std.mix(low, high, y * 0.5 + 0.5), 0);
       return Corner({ position: cameras.toClip(world), world });
     },
     pixelOf: ({ world }) => {

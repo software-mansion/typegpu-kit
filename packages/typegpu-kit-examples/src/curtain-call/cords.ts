@@ -1,6 +1,7 @@
 import { cameras, passes } from '@typegpu/kit';
 import { d, std, tgpu } from 'typegpu';
-import { cordRow, threadAt, type Cloth } from './cloth.ts';
+import type { Cloth } from './cloth.ts';
+import { cordRow, threadAt } from './rig.ts';
 import { COLS, HALVES, HEM } from './layout.ts';
 import type { Velvet } from './velvet.ts';
 
@@ -26,7 +27,10 @@ export function createCords(cloth: Cloth, velvet: Velvet) {
   const { rig } = cloth;
 
   /** A point `t` of the way along cord `index`. */
-  const pointOf = tgpu.fn([d.u32, d.f32], d.vec3f)((index, t) => {
+  const pointOf = tgpu.fn(
+    [d.u32, d.f32],
+    d.vec3f,
+  )((index, t) => {
     'use gpu';
     const half = index % HALVES;
     const kind = std.intdiv(index, HALVES);
@@ -55,7 +59,9 @@ export function createCords(cloth: Cloth, velvet: Velvet) {
       const arc = 4 * t * (1 - t);
       // Out of sight behind the velvet until it hauls
       const slack = std.saturate(1 - rig.$.hauled.x * 1.6);
-      return std.mix(pulley, lead, t) + d.vec3f(0, -0.2 * slack * arc, 0.05 * arc - 0.03 - slack * 0.3);
+      return (
+        std.mix(pulley, lead, t) + d.vec3f(0, -0.2 * slack * arc, 0.05 * arc - 0.03 - slack * 0.3)
+      );
     }
     const behind = std.saturate(1 - rig.$.hauled.x * 1.6) * 0.3;
     return pulley + d.vec3f(0, t * (rig.$.window.y + 0.1 - pulley.y), 0.02 - behind);
@@ -76,7 +82,11 @@ export function createCords(cloth: Cloth, velvet: Velvet) {
       const eye = std.normalize(cameras.current.$.position - here);
       const right = std.normalize(std.cross(along, eye));
       // The hauling cords are out of sight until they pull
-      const shown = std.select(std.smoothstep(0.12, 0.4, rig.$.hauled.x), d.f32(1), instance < HALVES);
+      const shown = std.select(
+        std.smoothstep(0.12, 0.4, rig.$.hauled.x),
+        d.f32(1),
+        instance < HALVES,
+      );
       const world = here + right * (across * RADIUS * shown);
       return Cord({
         position: cameras.toClip(world),
@@ -92,9 +102,14 @@ export function createCords(cloth: Cloth, velvet: Velvet) {
       'use gpu';
       const round = std.sqrt(std.max(1 - across * across, 0));
       const twist = std.sin(length * 260 + across * 1.7);
-      const face = std.normalize(normal * round + right * (across + twist * 0.3) + along * (twist * 0.3));
+      const face = std.normalize(
+        normal * round + right * (across + twist * 0.3) + along * (twist * 0.3),
+      );
       const shade = std.mix(0.5, 1.15, round) * std.mix(0.6, 1.1, twist * 0.5 + 0.5);
-      return d.vec4f(velvet.gold(world, face, std.normalize(along + right * 0.5), d.f32(1)) * shade, 1);
+      return d.vec4f(
+        velvet.gold(world, face, std.normalize(along + right * 0.5), d.f32(1)) * shade,
+        1,
+      );
     },
   });
 }

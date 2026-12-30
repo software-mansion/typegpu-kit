@@ -1,7 +1,8 @@
 import { cameras, passes } from '@typegpu/kit';
 import { perlin2d } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
-import { threadAt, type Cloth } from './cloth.ts';
+import type { Cloth } from './cloth.ts';
+import { BEND, threadAt } from './rig.ts';
 import { COLS, HALVES, HEM, ROWS } from './layout.ts';
 import { TO_LAMP, type Light } from './light.ts';
 
@@ -42,6 +43,17 @@ const Bullion = d.struct({
   seed: d.f32,
 });
 
+/** Braid woven of gold cord between two piped edges, at `row` threads above the fringe. */
+const braid = (thread: d.v2f, up: number) => {
+  'use gpu';
+  const v = up / BRAID;
+  const edge = std.smoothstep(0.32, 0.42, std.abs(v - 0.5));
+  const wave = std.sin(thread.x * 0.9) * 0.22;
+  const one = std.abs(v - 0.5 - wave);
+  const two = std.abs(v - 0.5 + wave);
+  return d.vec2f(std.max(edge, 1 - std.smoothstep(0.05, 0.13, std.min(one, two))), edge);
+};
+
 /** The velvet's two halves, its gold braid and its fringe, drawn from the cloth's threads. */
 export function createVelvet(root: TgpuRoot, cloth: Cloth, light: Light) {
   const now = cloth.now.buffer.as('readonly');
@@ -50,13 +62,13 @@ export function createVelvet(root: TgpuRoot, cloth: Cloth, light: Light) {
 
   const quads = (COLS - 1) * HEM * HALVES;
   const corners = new Uint32Array(quads * 6);
-  let at = 0;
+  let next = 0;
   for (let half = 0; half < HALVES; half++) {
     for (let r = 0; r < HEM; r++) {
       for (let c = 0; c < COLS - 1; c++) {
         const i = (half * ROWS + r) * COLS + c;
-        corners.set([i, i + COLS, i + 1, i + 1, i + COLS, i + COLS + 1], at);
-        at += 6;
+        corners.set([i, i + COLS, i + 1, i + 1, i + COLS, i + COLS + 1], next);
+        next += 6;
       }
     }
   }
@@ -128,9 +140,9 @@ export function createVelvet(root: TgpuRoot, cloth: Cloth, light: Light) {
     color *= std.mix(0.42, 1, open) * (1 + fuzz * 0.3);
     if (mood.$.nerds > 0.01) {
       // The batches of the folds' constraints: blocks of threads that are solved together
-      const block = std.floor(thread / 4);
+      const block = std.floor(thread / BEND);
       const which = d.u32((block.x % 2) + (block.y % 2) * 2);
-      const cell = std.fract(thread / 4) - 0.5;
+      const cell = std.fract(thread / BEND) - 0.5;
       const seam = std.smoothstep(0.5, 0.36, std.max(std.abs(cell.x), std.abs(cell.y)));
       const plain = 0.05 + (lit * 0.5 + tips * 0.35 * past + room.x * 0.4) * open;
       color = std.mix(color, BATCHES.$[which] * (plain * std.mix(0.35, 1.25, seam)), mood.$.nerds);
@@ -146,7 +158,8 @@ export function createVelvet(root: TgpuRoot, cloth: Cloth, light: Light) {
     const lamp = light.lamp() * past;
     const middle = std.normalize(TO_LAMP + view);
     const slant = std.dot(along, middle);
-    const glint = std.pow(std.saturate(1 - slant * slant), 26) * std.saturate(std.dot(normal, middle));
+    const glint =
+      std.pow(std.saturate(1 - slant * slant), 26) * std.saturate(std.dot(normal, middle));
     const metal = d.vec3f(0.95, 0.5, 0.11);
     let color = metal * lamp * (std.saturate(std.dot(normal, TO_LAMP)) * 0.55);
     color += d.vec3f(1, 0.74, 0.34) * lamp * (glint * 0.9);
@@ -154,17 +167,6 @@ export function createVelvet(root: TgpuRoot, cloth: Cloth, light: Light) {
     const room = std.mix(d.vec3f(0.05, 0.04, 0.06), d.vec3f(0.3, 0.27, 0.24), mood.$.house);
     color += metal * room * (0.4 + 0.6 * std.saturate(normal.y * 0.5 + 0.5));
     return color * std.mix(0.25, 1, open);
-  };
-
-  /** Braid woven of gold cord between two piped edges, at `row` threads above the fringe. */
-  const braid = (thread: d.v2f, up: number) => {
-    'use gpu';
-    const v = up / BRAID;
-    const edge = std.smoothstep(0.32, 0.42, std.abs(v - 0.5));
-    const wave = std.sin(thread.x * 0.9) * 0.22;
-    const one = std.abs(v - 0.5 - wave);
-    const two = std.abs(v - 0.5 + wave);
-    return d.vec2f(std.max(edge, 1 - std.smoothstep(0.05, 0.13, std.min(one, two))), edge);
   };
 
   const velvet = passes.drawing({
@@ -258,7 +260,9 @@ export function createVelvet(root: TgpuRoot, cloth: Cloth, light: Light) {
       'use gpu';
       const round = std.sqrt(std.max(1 - at.x * at.x, 0));
       const twist = std.sin((at.y * 26 + at.x * 1.6 + seed) * 2);
-      const face = std.normalize(normal * round + right * (at.x + twist * 0.3) + d.vec3f(0, twist * 0.35, 0));
+      const face = std.normalize(
+        normal * round + right * (at.x + twist * 0.3) + d.vec3f(0, twist * 0.35, 0),
+      );
       const along = std.normalize(d.vec3f(0.35, -1, 0));
       const shade = std.mix(0.45, 1, round) * std.mix(0.62, 1, twist * 0.5 + 0.5);
       return d.vec4f(gold(world, face, along, std.mix(open, 1, 0.35)) * (shade * 1.25), 1);

@@ -2,18 +2,24 @@ import { grid } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { COLS, COUNT, FULLNESS, HALVES, HEM, ROWS, type Layout } from './layout.ts';
 import { createPleats } from './pleats.ts';
-
-/** Seconds of a step, and of each of the solver's substeps in it. */
-export const STEP = 1 / 120;
-const SUBSTEPS = 5;
-const H = STEP / SUBSTEPS;
+import {
+  BEND,
+  cordRow,
+  H,
+  kernel,
+  LIMBS,
+  Rig,
+  SUBSTEPS,
+  Thread,
+  threadAt,
+  type Address,
+} from './rig.ts';
 
 /**
  * How far each kind of thread gives, as XPBD compliance in metres per newton: along the weave,
  * across its diagonal, and against folding tighter than `BEND` threads.
  */
 const COMPLIANCE = { weave: 0, bias: 4e-6, fold: 1.4e-5 };
-const BEND = 4;
 /** Inverse masses of the velvet, and of its gold: the braid at the hem and the fringe's strands. */
 const LIGHT = 1;
 const HEAVY = 0.45;
@@ -28,96 +34,44 @@ const WALL = COLS * 0.4;
 /** Rows of the heading that keep their pleats, stiffened as buckram is. */
 const BUCKRAM = 9;
 
-/** What the solver does, for the stats that players keep for nerds. */
-export const SOLVER = {
-  batches: 14,
-  substeps: SUBSTEPS,
-  rate: Math.round(1 / STEP),
-  constraints:
-    HALVES *
-    ((COLS - 1) * (HEM + 1) + COLS * (ROWS - 1) +
-      2 * (COLS - 1) * HEM +
-      (COLS - BEND) * (HEM + 1) + COLS * (ROWS - BEND) + COLS * (ROWS - 2)),
-};
-
-/** Performer's limbs that push the cloth, as round cones. */
-export const LIMBS = 5;
-export const Limb = d.struct({
-  base: d.vec3f,
-  baseRadius: d.f32,
-  tip: d.vec3f,
-  tipRadius: d.f32,
-});
-
-/** What moves the cloth, written once a frame. */
-export const Rig = d.struct({
-  /** Half the window's size, and the spacing of threads across and down. */
-  window: d.vec2f,
-  spacing: d.vec2f,
-  /** How far the cords have hauled each half up, from 0 to 1. */
-  hauled: d.vec2f,
-  gravity: d.f32,
-  time: d.f32,
-  /** How hard the closing cord draws the halves back together, from 0 to 1. */
-  drawn: d.f32,
-  /** The pulley of the right half's cord. The left one mirrors it. */
-  pulley: d.vec3f,
-  /** How thick the velvet is where it lies on itself. */
-  thick: d.f32,
-  /** A gap a performer holds open between the halves: its middle, half width and half height. */
-  gap: d.vec4f,
-  /** Where the hand holds the velvet, and how hard, from 0 to 1. */
-  hand: d.vec4f,
-  /** The scrubber's knob, and 1 while its reels are locked. */
-  knob: d.vec4f,
-  /** Where the pointer strokes the pile in x and y, and which way. */
-  stroke: d.vec4f,
-  /** Seconds of the frame, which the pile and the light in the folds take to settle. */
-  frame: d.f32,
-  /** Draught from the stage. */
-  draught: d.vec3f,
-  limbs: d.arrayOf(Limb, LIMBS),
-});
-
-/** What the velvet's shading reads of a thread. */
-export const Thread = d.struct({
-  normal: d.vec3f,
-  /** Share of the light around that reaches it past its own folds. */
-  open: d.f32,
-  /** Which way its pile has been stroked. */
-  nap: d.vec2f,
-});
-
-/** A thread's column, row and half, and its place in the buffers. */
-const Address = d.struct({ c: d.u32, r: d.u32, half: d.u32, i: d.u32 });
-
-/** Share of a half's height at which its cord is sewn on, at the wall and at the leading edge. */
-const SEWN = { wall: 0.46, lead: 0.7 };
 /** Threads either side of a leading corner that a reel's cord holds. */
 const CORNER = { cols: 7, rows: 7 };
 
 /** Threads sampled round one for its occlusion: columns, rows. */
 const AROUND = [
-  [3, 0], [-3, 0], [6, 2], [-6, -2], [10, -3], [-10, 3], [15, 1], [-15, -1],
-  [21, 5], [-21, -5], [28, -4], [-28, 4], [36, 2], [-36, -2], [2, 9], [-2, -9],
-  [8, 14], [-8, -14], [13, -11], [-13, 11],
+  [3, 0],
+  [-3, 0],
+  [6, 2],
+  [-6, -2],
+  [10, -3],
+  [-10, 3],
+  [15, 1],
+  [-15, -1],
+  [21, 5],
+  [-21, -5],
+  [28, -4],
+  [-28, 4],
+  [36, 2],
+  [-36, -2],
+  [2, 9],
+  [-2, -9],
+  [8, 14],
+  [-8, -14],
+  [13, -11],
+  [-13, 11],
 ] as const;
 const RINGS = tgpu.const(
   d.arrayOf(d.vec2i, AROUND.length),
   AROUND.map(([c, r]) => d.vec2i(c, r)),
 );
 
-/** The thread at column `c` and row `r` of `half`. Columns run from the wall to the leading edge. */
-export const threadAt = tgpu.fn([d.u32, d.u32, d.u32], d.u32)((c, r, half) => {
+/** Keeps `point` within `reach` of `anchor`, taking `share` of what it is over. */
+const leash = (point: d.v3f, anchor: d.v3f, reach: number, share: number) => {
   'use gpu';
-  return (half * ROWS + r) * COLS + c;
-});
-
-/** The row a half's cord is sewn to at column `c`. */
-export const cordRow = tgpu.fn([d.u32], d.f32)((c) => {
-  'use gpu';
-  return std.mix(SEWN.wall, SEWN.lead, d.f32(c) / (COLS - 1)) * HEM;
-});
+  const from = point - anchor;
+  const length = std.length(from);
+  return point - from * ((std.max(length - reach, 0) / std.max(length, 1e-5)) * share);
+};
 
 /**
  * Both halves of the curtain, as particles held by XPBD constraints: threads down and across that
@@ -138,14 +92,6 @@ export function createCloth(root: TgpuRoot) {
   const reels = root.createMutable(d.arrayOf(d.f32, HALVES));
   const rig = root.createUniform(Rig);
 
-  const kernel = (body: (thread: d.Infer<typeof Address>) => void) =>
-    tgpu.computeFn({ workgroupSize: [16, 8], in: { id: d.builtin.globalInvocationId } })(
-      ({ id }) => {
-        'use gpu';
-        if (id.x >= COLS || id.y >= ROWS) return;
-        body(Address({ c: id.x, r: id.y, half: id.z, i: threadAt(id.x, id.y, id.z) }));
-      },
-    );
   const pipelineOf = (body: (thread: d.Infer<typeof Address>) => void) =>
     root.createComputePipeline({ compute: kernel(body) });
 
@@ -211,9 +157,15 @@ export function createCloth(root: TgpuRoot) {
       const at = d.vec2i(id.xy);
       let first = d.vec2i(at);
       if (byColumn) {
-        first = d.vec2i(std.intdiv(at.x, stride) * stride * 2 + (at.x % stride) + stride * parity, at.y);
+        first = d.vec2i(
+          std.intdiv(at.x, stride) * stride * 2 + (at.x % stride) + stride * parity,
+          at.y,
+        );
       } else {
-        first = d.vec2i(at.x, std.intdiv(at.y, stride) * stride * 2 + (at.y % stride) + stride * parity);
+        first = d.vec2i(
+          at.x,
+          std.intdiv(at.y, stride) * stride * 2 + (at.y % stride) + stride * parity,
+        );
       }
       const second = first + d.vec2i(across, down);
       if (first.x >= COLS || first.y > last) return;
@@ -240,10 +192,12 @@ export function createCloth(root: TgpuRoot) {
       pass.dispatchWorkgroups(Math.ceil(columns / 16), Math.ceil(lines / 8), HALVES);
     };
   };
-  const both = (options: { across: number; down: number; compliance: number; pushes?: boolean }) => [
-    batch({ ...options, parity: 0 }),
-    batch({ ...options, parity: 1 }),
-  ];
+  const both = (options: {
+    across: number;
+    down: number;
+    compliance: number;
+    pushes?: boolean;
+  }) => [batch({ ...options, parity: 0 }), batch({ ...options, parity: 1 })];
   const constraints = [
     ...both({ across: BEND, down: 0, compliance: COMPLIANCE.fold, pushes: true }),
     ...both({ across: 0, down: BEND, compliance: COMPLIANCE.fold, pushes: true }),
@@ -253,14 +207,6 @@ export function createCloth(root: TgpuRoot) {
     ...both({ across: 1, down: 0, compliance: COMPLIANCE.weave }),
     ...both({ across: 0, down: 1, compliance: COMPLIANCE.weave }),
   ];
-
-  /** Keeps `point` within `reach` of `anchor`, taking `share` of what it is over. */
-  const leash = (point: d.v3f, anchor: d.v3f, reach: number, share: number) => {
-    'use gpu';
-    const from = point - anchor;
-    const length = std.length(from);
-    return point - from * ((std.max(length - reach, 0) / std.max(length, 1e-5)) * share);
-  };
 
   /**
    * What holds single threads: the pins above them, the cords, the hand, the scrubber's reels, the
@@ -417,7 +363,10 @@ export function createCloth(root: TgpuRoot) {
   });
 
   /** Thread `c`, `r` of a half, clamped to its edges. */
-  const place = tgpu.fn([d.i32, d.i32, d.u32], d.vec3f)((c, r, half) => {
+  const place = tgpu.fn(
+    [d.i32, d.i32, d.u32],
+    d.vec3f,
+  )((c, r, half) => {
     'use gpu';
     const column = d.u32(std.clamp(d.f32(c), 0, COLS - 1));
     const row = d.u32(std.clamp(d.f32(r), 0, ROWS - 1));
@@ -450,7 +399,11 @@ export function createCloth(root: TgpuRoot) {
     const stroke = rig.$.stroke;
     const touch = 1 - std.smoothstep(0.02, 0.1, std.distance(here.xy, stroke.xy));
     nap += (stroke.zw - nap * std.length(stroke.zw)) * touch * std.saturate(normal.z);
-    threads.$[i] = Thread({ normal, open: std.mix(threads.$[i].open, open, 1 - std.exp(-55 * rig.$.frame)), nap });
+    threads.$[i] = Thread({
+      normal,
+      open: std.mix(threads.$[i].open, open, 1 - std.exp(-55 * rig.$.frame)),
+      nap,
+    });
   });
 
   const over = (pass: TgpuComputePass, pipeline: ReturnType<typeof pipelineOf>) => {

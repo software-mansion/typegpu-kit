@@ -57,16 +57,23 @@ const wedge = (p: d.v2f, r: number) => {
   return std.max(-q.x - r * 0.5, q.x * 0.5 + q.y * 0.866 - r * 0.5);
 };
 
+/** Coverage of a shape at signed distance `far` for pixels `px` wide. */
+const ink = (far: number, px: number) => {
+  'use gpu';
+  return std.saturate(0.5 - far / px);
+};
+
+/** Light of the lamp on the sheet, as a pool that dims towards the corners. */
+const falls = (p: d.v2f, shade: number) => {
+  'use gpu';
+  const pool = std.exp(-std.dot(p - d.vec2f(-0.5, 0.5), p - d.vec2f(-0.5, 0.5)) * 0.045);
+  return std.mix(0.62, 1.08, pool) * std.mix(1, shade, 0.62);
+};
+
 /** The page, the player's card with its window cut out, and the controls under it. */
 export function createPlayer(root: TgpuRoot, light: Light) {
   const controls = root.createUniform(Controls);
   const { mood } = light;
-
-  /** Coverage of a shape at signed distance `far` for pixels `px` wide. */
-  const ink = (far: number, px: number) => {
-    'use gpu';
-    return std.saturate(0.5 - far / px);
-  };
 
   /** Distance to icon `index` drawn round the origin, about 0.09 tall. */
   const icon = (p: d.v2f, index: number) => {
@@ -82,7 +89,10 @@ export function createPlayer(root: TgpuRoot, light: Light) {
     }
     if (index === BUTTONS.volume.index) {
       const back = box(p + d.vec2f(0.032, 0), d.vec2f(0.012, 0.016), 0.003);
-      const cone = std.max(std.max(-p.x - 0.036, p.x - 0.002), std.abs(p.y) - 0.026 - (p.x + 0.02) * 0.9);
+      const cone = std.max(
+        std.max(-p.x - 0.036, p.x - 0.002),
+        std.abs(p.y) - 0.026 - (p.x + 0.02) * 0.9,
+      );
       const angle = std.abs(std.atan2(p.y, p.x));
       const near = std.max(std.abs(std.length(p) - 0.022) - 0.0048, (angle - 0.8) * 0.02);
       const far = std.max(std.abs(std.length(p) - 0.042) - 0.0048, (angle - 0.85) * 0.04);
@@ -124,13 +134,6 @@ export function createPlayer(root: TgpuRoot, light: Light) {
     return d.vec2f(x, controls.$.buttons);
   };
 
-  /** Light of the lamp on the sheet, as a pool that dims towards the corners. */
-  const falls = (p: d.v2f, shade: number) => {
-    'use gpu';
-    const pool = std.exp(-std.dot(p - d.vec2f(-0.5, 0.5), p - d.vec2f(-0.5, 0.5)) * 0.045);
-    return std.mix(0.62, 1.08, pool) * std.mix(1, shade, 0.62);
-  };
-
   const sheet = passes.drawing({
     label: 'player',
     draw: (pass) => pass.draw(6),
@@ -158,7 +161,11 @@ export function createPlayer(root: TgpuRoot, light: Light) {
       const lit = falls(p, past);
       // Down through amber, as a dimmed lamp goes
       const dusk = std.mix(d.vec3f(0.95, 0.5, 0.32), d.vec3f(1), house * house);
-      let page = std.mix(d.vec3f(0.013, 0.007, 0.018), d.vec3f(0.79, 0.665, 0.53) * dusk, house * house);
+      let page = std.mix(
+        d.vec3f(0.013, 0.007, 0.018),
+        d.vec3f(0.79, 0.665, 0.53) * dusk,
+        house * house,
+      );
       // The card's shadow on the page, thrown away from the lamp
       const away = p - d.vec2f(0.05, middle - 0.075);
       const drop = 1 - std.smoothstep(-0.16, 0.2, box(away, half, 0.1));
@@ -172,7 +179,9 @@ export function createPlayer(root: TgpuRoot, light: Light) {
       face += std.mix(0.05, 0.06, house) * edge * std.saturate((p.y - middle) / half.y + 0.4);
       // A dark lip round the window, lighter on the side that faces the lamp
       const lip = 1 - std.smoothstep(0.004, 0.02, hole);
-      const bevel = std.saturate(0.5 - (p.y / mood.$.window.y) * 0.5 + (p.x / mood.$.window.x) * 0.2);
+      const bevel = std.saturate(
+        0.5 - (p.y / mood.$.window.y) * 0.5 + (p.x / mood.$.window.x) * 0.2,
+      );
       face = std.mix(face, face * std.mix(0.3, 0.85, bevel), lip);
 
       // Light the footlights throw out over the controls
@@ -202,10 +211,18 @@ export function createPlayer(root: TgpuRoot, light: Light) {
         face = std.mix(face, dark, ink(icon(q / size, k) * size, px));
       }
       const level = p - d.vec2f(-mood.$.window.x + VOLUME.from, at.buttons);
-      const groove = box(level - d.vec2f(VOLUME.length * 0.5, 0), d.vec2f(VOLUME.length * 0.5, 0.0065), 0.0065);
+      const groove = box(
+        level - d.vec2f(VOLUME.length * 0.5, 0),
+        d.vec2f(VOLUME.length * 0.5, 0.0065),
+        0.0065,
+      );
       const loud = std.step(level.x, VOLUME.length * at.volume);
       face = std.mix(face, std.mix(face, dark, std.mix(0.22, 1, loud)), ink(groove, px));
-      face = std.mix(face, dark, ink(std.length(level - d.vec2f(VOLUME.length * at.volume, 0)) - 0.02, px));
+      face = std.mix(
+        face,
+        dark,
+        ink(std.length(level - d.vec2f(VOLUME.length * at.volume, 0)) - 0.02, px),
+      );
 
       // The knob's shadow on the card
       const knob = d.vec2f(start + long * at.played, at.scrubber);
@@ -251,7 +268,10 @@ export function createPlayer(root: TgpuRoot, light: Light) {
       const lift = std.sqrt(std.max(1 - r * r, 0));
       const n = d.vec3f(local, lift);
       const toLamp = std.saturate(std.dot(n, TO_LAMP));
-      const spark = std.pow(std.saturate(std.dot(n, std.normalize(TO_LAMP + d.vec3f(0, 0, 1)))), 30);
+      const spark = std.pow(
+        std.saturate(std.dot(n, std.normalize(TO_LAMP + d.vec3f(0, 0, 1)))),
+        30,
+      );
       if (kind < 0.5) {
         const ring = std.smoothstep(0.56, 0.62, r);
         const jewel = d.vec3f(0.55, 0.012, 0.03) * (0.25 + toLamp) * lamp;
@@ -260,7 +280,7 @@ export function createPlayer(root: TgpuRoot, light: Light) {
       }
       const face = std.mix(d.vec3f(0.55, 0.47, 0.42), d.vec3f(0.97, 0.93, 0.87), mood.$.house);
       const rim = std.smoothstep(0.86, 1, r) * (local.y * -0.5 + 0.5) * 0.35;
-      const mark = ink((wedge(local + d.vec2f(-0.04, 0), 0.4) - 0.05), px);
+      const mark = ink(wedge(local + d.vec2f(-0.04, 0), 0.4) - 0.05, px);
       const color = std.mix(face * (1 - rim), d.vec3f(0.62, 0.012, 0.03), mark);
       return d.vec4f(color, ink(r - 1, px) * (1 - controls.$.gone));
     },

@@ -1,6 +1,6 @@
 import { cameras, passes, text, type Font } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
-import { SOLVER } from './cloth.ts';
+import { SOLVER } from './rig.ts';
 import { COUNT, type Layout } from './layout.ts';
 import { box } from './light.ts';
 

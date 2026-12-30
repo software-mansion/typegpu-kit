@@ -26,11 +26,7 @@ export function createLabels(root: TgpuRoot, font: Font, light: Light) {
     },
     shade: (fragment) => {
       'use gpu';
-      const ink = std.mix(
-        d.vec3f(0.84, 0.76, 0.7),
-        d.vec3f(0.05, 0.025, 0.04),
-        light.mood.$.house,
-      );
+      const ink = std.mix(d.vec3f(0.84, 0.76, 0.7), d.vec3f(0.05, 0.025, 0.04), light.mood.$.house);
       const fill = std.saturate(fragment.distance + 0.5) * fragment.color.w;
       if (fragment.label === CAPTION) {
         // Captions are read over anything: cream with a dark edge

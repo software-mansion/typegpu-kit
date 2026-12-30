@@ -1,5 +1,6 @@
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
-import { FLOOR, HAT, type Cast, type Figure, type V3 } from './act.ts';
+import { FLOOR, HAT, type Cast, type Figure } from './act.ts';
+import type { V3 } from './math.ts';
 
 /** A performer's joints, with the frame of the head worked out. */
 const Body = d.struct({
@@ -62,7 +63,10 @@ const disc = (p: d.v3f, r: number, h: number, round: number) => {
   return std.length(std.max(q, d.vec2f())) + std.min(std.max(q.x, q.y), 0) - round;
 };
 
-const nearer = tgpu.fn([Near, d.f32, d.f32], Near)((a, far, stuff) => {
+const nearer = tgpu.fn(
+  [Near, d.f32, d.f32],
+  Near,
+)((a, far, stuff) => {
   'use gpu';
   if (far < a.far) {
     return Near({ far, stuff });
@@ -80,40 +84,51 @@ const unit = (v: V3): V3 => {
   return [v[0] / l, v[1] / l, v[2] / l];
 };
 
+const at = (v: V3) => d.vec3f(...v);
+/** A performer's joints as the shader reads them. */
+const bodyOf = (f: Figure) => {
+  const face = unit(f.face);
+  const side = unit(cross([0, 1, 0], face));
+  const up = cross(face, side);
+  const off = (v: V3) => d.vec4f(f.head[0] + v[0], f.head[1] + v[1], f.head[2] + v[2], 0);
+  const joints: V3[] = [f.hips, f.chest, f.head, ...f.hands, ...f.feet];
+  const tips = [f.nose, ...f.ears].map((v): V3 => [
+    f.head[0] + v[0],
+    f.head[1] + v[1],
+    f.head[2] + v[2],
+  ]);
+  const all = [...joints, ...tips];
+  const middle = [0, 1, 2].map((k) => {
+    const values = all.map((v) => v[k]!);
+    return (Math.min(...values) + Math.max(...values)) / 2;
+  }) as V3;
+  const reach = Math.max(
+    ...all.map((v) => Math.hypot(v[0] - middle[0], v[1] - middle[1], v[2] - middle[2])),
+  );
+  return {
+    hips: at(f.hips),
+    scale: f.scale,
+    chest: at(f.chest),
+    wide: f.wide,
+    head: at(f.head),
+    mouth: f.mouth,
+    face: at(face),
+    side: at(side),
+    up: at(up),
+    gaze: at(unit(f.gaze)),
+    nose: off(f.nose).xyz,
+    hands: f.hands.map((v) => d.vec4f(...v, 0)),
+    feet: f.feet.map((v) => d.vec4f(...v, 0)),
+    ears: f.ears.map(off),
+    girth: f.girth,
+    tucked: f.tucked ? 1 : 0,
+    bounds: d.vec4f(...middle, reach + 0.2),
+  };
+};
+
 /** The performers, their hat and its stand, as a distance field posed from the CPU. */
 export function createCast(root: TgpuRoot) {
   const troupe = root.createUniform(Troupe);
-
-  const bodyOf = (f: Figure) => {
-    const face = unit(f.face);
-    const side = unit(cross([0, 1, 0], face));
-    const up = cross(face, side);
-    const at = (v: V3) => d.vec3f(...v);
-    const off = (v: V3) => d.vec4f(f.head[0] + v[0], f.head[1] + v[1], f.head[2] + v[2], 0);
-    const joints: V3[] = [f.hips, f.chest, f.head, ...f.hands, ...f.feet];
-    const tips = [f.nose, ...f.ears].map((v): V3 => [
-      f.head[0] + v[0], f.head[1] + v[1], f.head[2] + v[2],
-    ]);
-    const all = [...joints, ...tips];
-    const middle = [0, 1, 2].map((k) => {
-      const values = all.map((v) => v[k]!);
-      return (Math.min(...values) + Math.max(...values)) / 2;
-    }) as V3;
-    const reach = Math.max(
-      ...all.map((v) => Math.hypot(v[0] - middle[0], v[1] - middle[1], v[2] - middle[2])),
-    );
-    return {
-      hips: at(f.hips), scale: f.scale, chest: at(f.chest), wide: f.wide, head: at(f.head),
-      mouth: f.mouth, face: at(face), side: at(side), up: at(up), gaze: at(unit(f.gaze)),
-      nose: off(f.nose).xyz,
-      hands: f.hands.map((v) => d.vec4f(...v, 0)),
-      feet: f.feet.map((v) => d.vec4f(...v, 0)),
-      ears: f.ears.map(off),
-      girth: f.girth,
-      tucked: f.tucked ? 1 : 0,
-      bounds: d.vec4f(...middle, reach + 0.2),
-    };
-  };
 
   const magician = (p: d.v3f) => {
     'use gpu';
@@ -125,7 +140,11 @@ export function createCast(root: TgpuRoot) {
     const q = p - him.head;
     const local = d.vec3f(std.dot(q, him.side), std.dot(q, him.up), std.dot(q, him.face));
     // Coat: a pear of a man in tails
-    let coat = union(std.length(p - him.hips) - 0.17 * him.girth, std.length(p - him.chest) - 0.125 * him.girth, 0.16);
+    let coat = union(
+      std.length(p - him.hips) - 0.17 * him.girth,
+      std.length(p - him.chest) - 0.125 * him.girth,
+      0.16,
+    );
     const shoulder = him.side * 0.12 + d.vec3f(0, 0.03, 0);
     const l = him.hands[0].xyz;
     const r = him.hands[1].xyz;
@@ -142,16 +161,25 @@ export function createCast(root: TgpuRoot) {
     coat = std.min(coat, limb(p, him.hips + him.side * 0.07, footR, 0.055, 0.042));
     let near = Near({ far: coat, stuff: COAT });
 
-    const shirt = std.length((p - him.chest - d.vec3f(0, 0.02, 0.055)) * d.vec3f(1.25, 0.8, 1)) - 0.085;
+    const shirt =
+      std.length((p - him.chest - d.vec3f(0, 0.02, 0.055)) * d.vec3f(1.25, 0.8, 1)) - 0.085;
     near = nearer(near, shirt, WHITE);
     const toe = d.vec3f(0, 0, 0.07);
-    near = nearer(near, std.min(limb(p, footL, footL + toe, 0.045, 0.04), limb(p, footR, footR + toe, 0.045, 0.04)), BLACK);
+    near = nearer(
+      near,
+      std.min(limb(p, footL, footL + toe, 0.045, 0.04), limb(p, footR, footR + toe, 0.045, 0.04)),
+      BLACK,
+    );
     near = nearer(near, std.min(std.length(p - l), std.length(p - r)) - 0.062, WHITE);
 
     // Bow tie
     const knot = p - him.chest - d.vec3f(0, 0.115, 0.115);
     const wing = d.vec3f(std.abs(knot.x) - 0.045, knot.yz);
-    near = nearer(near, std.length(wing * d.vec3f(0.8, 1 + std.saturate(0.05 - std.abs(knot.x)) * 14, 1.4)) - 0.034, RED);
+    near = nearer(
+      near,
+      std.length(wing * d.vec3f(0.8, 1 + std.saturate(0.05 - std.abs(knot.x)) * 14, 1.4)) - 0.034,
+      RED,
+    );
 
     // Head: a tall egg with ears, tufts of hair, a moustache and the nose
     const skull = std.length(local * d.vec3f(1, 0.86, 1)) - 0.155;
@@ -161,15 +189,27 @@ export function createCast(root: TgpuRoot) {
     skin = union(skin, limb(p, bridge, him.nose, 0.05, 0.036), 0.03);
     skin = union(skin, std.length(p - him.nose) - 0.07, 0.022);
     if (him.mouth > 0.01) {
-      const gape = std.length((local - d.vec3f(0, -0.115, 0.125)) * d.vec3f(1, 1.1 / him.mouth, 1)) - 0.042;
+      const gape =
+        std.length((local - d.vec3f(0, -0.115, 0.125)) * d.vec3f(1, 1.1 / him.mouth, 1)) - 0.042;
       skin = std.max(skin, -gape);
     }
     near = nearer(near, skin, SKIN);
     const tuft = d.vec3f(std.abs(local.x) - 0.15, local.y - 0.075, local.z + 0.03);
-    const curl = std.min(std.length(tuft) - 0.045, std.length(tuft - d.vec3f(0.025, -0.045, -0.01)) - 0.04);
-    const lip = d.vec3f(std.abs(local.x), local.y + 0.075 - std.abs(local.x) ** 2 * 5, local.z - 0.135 + local.x * local.x * 3);
+    const curl = std.min(
+      std.length(tuft) - 0.045,
+      std.length(tuft - d.vec3f(0.025, -0.045, -0.01)) - 0.04,
+    );
+    const lip = d.vec3f(
+      std.abs(local.x),
+      local.y + 0.075 - std.abs(local.x) ** 2 * 5,
+      local.z - 0.135 + local.x * local.x * 3,
+    );
     const whisker = limb(lip, d.vec3f(0.01, 0, 0), d.vec3f(0.105, 0.012, 0), 0.024, 0.006);
-    const brow = d.vec3f(std.abs(local.x) - 0.06, local.y - 0.115 - him.wide * 0.018, local.z - 0.115);
+    const brow = d.vec3f(
+      std.abs(local.x) - 0.06,
+      local.y - 0.115 - him.wide * 0.018,
+      local.z - 0.115,
+    );
     const brows = limb(brow, d.vec3f(-0.03, 0.006, 0), d.vec3f(0.032, -0.006, -0.02), 0.012, 0.008);
     near = nearer(near, std.min(curl, whisker, brows), BLACK);
     const eye = d.vec3f(std.abs(local.x) - 0.057, local.y - 0.048, local.z - 0.118);
@@ -186,7 +226,11 @@ export function createCast(root: TgpuRoot) {
     }
     const q = p - it.head;
     const local = d.vec3f(std.dot(q, it.side), std.dot(q, it.up), std.dot(q, it.face));
-    let fur = union(std.length(p - it.hips) - 0.15 * it.girth, std.length(p - it.chest) - 0.105 * it.girth, 0.12);
+    let fur = union(
+      std.length(p - it.hips) - 0.15 * it.girth,
+      std.length(p - it.chest) - 0.105 * it.girth,
+      0.12,
+    );
     const l = it.hands[0].xyz;
     const r = it.hands[1].xyz;
     fur = union(fur, limb(p, it.chest - it.side * 0.08, l, 0.045, 0.045), 0.03);
@@ -194,7 +238,11 @@ export function createCast(root: TgpuRoot) {
     const footL = it.feet[0].xyz;
     const footR = it.feet[1].xyz;
     const toe = d.vec3f(0, 0, 0.09);
-    fur = union(fur, std.min(limb(p, footL, footL + toe, 0.05, 0.042), limb(p, footR, footR + toe, 0.05, 0.042)), 0.03);
+    fur = union(
+      fur,
+      std.min(limb(p, footL, footL + toe, 0.05, 0.042), limb(p, footR, footR + toe, 0.05, 0.042)),
+      0.03,
+    );
     const skull = std.length(local * d.vec3f(1, 1.02, 1.05)) - 0.135;
     const cheek = d.vec3f(std.abs(local.x) - 0.04, local.y + 0.045, local.z - 0.1);
     fur = union(fur, union(skull, std.length(cheek) - 0.052, 0.03), 0.04);
@@ -217,7 +265,11 @@ export function createCast(root: TgpuRoot) {
     // It takes his bow tie with the stage
     const knot = p - it.chest - d.vec3f(0, 0.1, 0.105);
     const wing = d.vec3f(std.abs(knot.x) - 0.045, knot.yz);
-    return nearer(near, std.length(wing * d.vec3f(0.8, 1 + std.saturate(0.05 - std.abs(knot.x)) * 14, 1.4)) - 0.034, RED);
+    return nearer(
+      near,
+      std.length(wing * d.vec3f(0.8, 1 + std.saturate(0.05 - std.abs(knot.x)) * 14, 1.4)) - 0.034,
+      RED,
+    );
   };
 
   const RIM = d.vec3f(...HAT);
@@ -239,7 +291,11 @@ export function createCast(root: TgpuRoot) {
     const mouth = radial - 0.185;
     let near = Near({ far: std.min(wall, std.max(brim, -mouth)) * 0.85, stuff: BLACK });
     near = nearer(near, disc(q - d.vec3f(0, 0.012, 0), 0.165, 0.012, 0.008), BLACK);
-    near = nearer(near, std.max(std.abs(radial - flare) - 0.018, std.abs(q.y - 0.2) - 0.032) * 0.85, RED);
+    near = nearer(
+      near,
+      std.max(std.abs(radial - flare) - 0.018, std.abs(q.y - 0.2) - 0.032) * 0.85,
+      RED,
+    );
     // A little gilt table
     const top = foot.y - 0.014;
     const stand = std.min(
@@ -263,9 +319,17 @@ export function createCast(root: TgpuRoot) {
     let near = hat(p);
     const behind = hidden(p);
     const him = magician(p);
-    near = nearer(near, std.select(him.far, std.max(him.far, behind), troupe.$.magician.tucked > 0.5), him.stuff);
+    near = nearer(
+      near,
+      std.select(him.far, std.max(him.far, behind), troupe.$.magician.tucked > 0.5),
+      him.stuff,
+    );
     const it = rabbit(p);
-    return nearer(near, std.select(it.far, std.max(it.far, behind), troupe.$.rabbit.tucked > 0.5), it.stuff);
+    return nearer(
+      near,
+      std.select(it.far, std.max(it.far, behind), troupe.$.rabbit.tucked > 0.5),
+      it.stuff,
+    );
   };
 
   /** Linear colour of what a point is made of. */
@@ -275,8 +339,21 @@ export function createCast(root: TgpuRoot) {
     if (stuff < SKIN + 0.5) {
       const nose = 1 - std.smoothstep(0.068, 0.12, std.distance(p, him.nose));
       const q = p - him.head;
-      const cheek = 1 - std.smoothstep(0.02, 0.07, std.distance(d.vec3f(std.abs(std.dot(q, him.side)), std.dot(q, him.up), std.dot(q, him.face)), d.vec3f(0.1, -0.03, 0.12)));
-      return std.mix(d.vec3f(0.86, 0.5, 0.33), d.vec3f(0.9, 0.06, 0.05), std.max(nose, cheek * 0.35));
+      const cheek =
+        1 -
+        std.smoothstep(
+          0.02,
+          0.07,
+          std.distance(
+            d.vec3f(std.abs(std.dot(q, him.side)), std.dot(q, him.up), std.dot(q, him.face)),
+            d.vec3f(0.1, -0.03, 0.12),
+          ),
+        );
+      return std.mix(
+        d.vec3f(0.86, 0.5, 0.33),
+        d.vec3f(0.9, 0.06, 0.05),
+        std.max(nose, cheek * 0.35),
+      );
     }
     if (stuff < COAT + 0.5) return d.vec3f(0.018, 0.075, 0.095);
     if (stuff < WHITE + 0.5) return d.vec3f(0.86, 0.82, 0.74);
@@ -295,8 +372,8 @@ export function createCast(root: TgpuRoot) {
       const wide = std.select(troupe.$.rabbit.wide, him.wide, his);
       const q = p - head;
       const sign = std.select(d.f32(-1), d.f32(1), std.dot(q, side) > 0);
-      const at = std.select(d.vec3f(0.056, 0.035, 0.103), d.vec3f(0.057, 0.048, 0.118), his);
-      const ball = head + side * (at.x * sign) + up * at.y + face * at.z;
+      const place = std.select(d.vec3f(0.056, 0.035, 0.103), d.vec3f(0.057, 0.048, 0.118), his);
+      const ball = head + side * (place.x * sign) + up * place.y + face * place.z;
       const out = std.normalize(p - ball);
       const lid = std.dot(out, up);
       const shut = wide * 1.9 - 1;

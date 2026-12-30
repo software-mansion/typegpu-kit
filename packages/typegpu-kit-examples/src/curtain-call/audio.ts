@@ -194,7 +194,7 @@ export function createAudio(): Heard & {
       rustle.gain.gain.setTargetAtTime(quick * 0.5, at, 0.05);
       rustle.filter.frequency.setTargetAtTime(360 + quick * 900, at, 0.06);
       // The pulley ticks as the rope runs over it
-      turned += Math.min(0.12, Math.abs(state.hauled - hauled) + (drag * dt) * 1.2);
+      turned += Math.min(0.12, Math.abs(state.hauled - hauled) + drag * dt * 1.2);
       if (turned > 0.055 && (state.playing || state.scrubbing)) {
         turned = 0;
         hiss({ band: 1500 + Math.random() * 500, q: 9, seconds: 0.05, gain: 0.5, attack: 0.001 });

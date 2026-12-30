@@ -1,14 +1,25 @@
 // The show as a function of its time, so scrubbing plays it either way. Everything is in world
 // units on the stage, seen from the house: x to the right, z towards the audience
 
-export type V3 = [number, number, number];
+import { add, along, mix, mix3, type V3 } from './math.ts';
 
 /** Seconds the show lasts. */
 export const DURATION = 11;
 /** The show's seconds, and the beats of the act they fall on: it hurries to the nose. */
 const PACE = [
-  [0, 0], [0.7, 1.45], [1.2, 2.3], [2.5, 4.4], [3, 5.2], [3.7, 6.05], [4.6, 6.85], [5.5, 8.1],
-  [6, 8.6], [6.5, 9.4], [7.2, 10.25], [7.7, 10.85], [DURATION, 14],
+  [0, 0],
+  [0.7, 1.45],
+  [1.2, 2.3],
+  [2.5, 4.4],
+  [3, 5.2],
+  [3.7, 6.05],
+  [4.6, 6.85],
+  [5.5, 8.1],
+  [6, 8.6],
+  [6.5, 9.4],
+  [7.2, 10.25],
+  [7.7, 10.85],
+  [DURATION, 14],
 ] as const;
 /** The beat of the act `seconds` into the show. */
 export function beatAt(seconds: number) {
@@ -56,29 +67,6 @@ export interface Cast {
   hat: { lean: number; squash: number };
 }
 
-type Key<N extends number[]> = readonly [time: number, ...value: N];
-
-const smooth = (t: number) => t * t * (3 - 2 * t);
-
-/** Eases between keys, held before the first and after the last. */
-function along<N extends number[]>(time: number, keys: readonly Key<N>[]): N {
-  let k = 0;
-  while (k < keys.length - 1 && keys[k + 1]![0] <= time) k++;
-  const [from, ...a] = keys[k]!;
-  const next = keys[Math.min(k + 1, keys.length - 1)]!;
-  const [until, ...b] = next;
-  const t = until > from ? smooth(Math.min(1, Math.max(0, (time - from) / (until - from)))) : 0;
-  return a.map((v, i) => v + ((b[i] ?? v) - v) * t) as N;
-}
-
-const add = (a: V3, x: number, y: number, z: number): V3 => [a[0] + x, a[1] + y, a[2] + z];
-export const mix = (a: number, b: number, t: number) => a + (b - a) * t;
-export const mix3 = (a: V3, b: V3, t: number): V3 => [
-  mix(a[0], b[0], t),
-  mix(a[1], b[1], t),
-  mix(a[2], b[2], t),
-];
-const TAU = Math.PI * 2;
 /** Stands the magician at `x`, as he waits between his moves. */
 export function standing(x: number, z: number, time: number): Figure {
   const breath = Math.sin(time * 2.4) * 0.006;
@@ -195,22 +183,41 @@ function magicianAt(t: number): Figure {
     right[0] += Math.sin(t * 19) * 0.03;
     right[1] += Math.sin(t * 23) * 0.025;
   }
-  const tug = along<[number]>(t, [[2.25, 0], [2.5, 1], [4.38, 1], [4.5, 0]])[0];
+  const tug = along<[number]>(t, [
+    [2.25, 0],
+    [2.5, 1],
+    [4.38, 1],
+    [4.5, 0],
+  ])[0];
   const [ear, other] = tugged(t);
-  him.hands = [mix3(left, add(other, 0, -0.05, 0.02), tug), mix3(right, add(ear, 0, -0.04, 0.02), tug)];
-  const flung = along<[number]>(t, [[4.4, 0], [4.55, 1], [5, 0.7], [5.4, 0]])[0];
+  him.hands = [
+    mix3(left, add(other, 0, -0.05, 0.02), tug),
+    mix3(right, add(ear, 0, -0.04, 0.02), tug),
+  ];
+  const flung = along<[number]>(t, [
+    [4.4, 0],
+    [4.55, 1],
+    [5, 0.7],
+    [5.4, 0],
+  ])[0];
   him.hands = [
     mix3(him.hands[0], [x - 0.36, y + 0.32, z + 0.1], flung),
     mix3(him.hands[1], [x + 0.24, y + 0.4, z + 0.1], flung),
   ];
-  const leaning = along<[number]>(t, [[5.1, 0], [5.6, 1]])[0];
+  const leaning = along<[number]>(t, [
+    [5.1, 0],
+    [5.6, 1],
+  ])[0];
   him.hands = [
     mix3(him.hands[0], [x - 0.24, y - 0.02, z + 0.16], leaning),
     mix3(him.hands[1], [HAT[0] - 0.2, HAT[1] + 0.02, HAT[2] + 0.12], leaning),
   ];
 
   // The paws have him by the nose: he stretches, then goes in head first
-  const pulled = along<[number]>(t, [[6.05, 0], [6.3, 1]])[0];
+  const pulled = along<[number]>(t, [
+    [6.05, 0],
+    [6.3, 1],
+  ])[0];
   if (pulled > 0) {
     const jerk = Math.sin(t * 31) * 0.012 * pulled;
     const tip: V3 = [HAT[0] - 0.02 + jerk, HAT[1] + 0.05, HAT[2] + 0.02];
@@ -220,7 +227,10 @@ function magicianAt(t: number): Figure {
   } else {
     him.nose = [fx * 0.29, fy * 0.29, fz * 0.29];
   }
-  const down = along<[number]>(t, [[6.85, 0], [7.3, 1]])[0];
+  const down = along<[number]>(t, [
+    [6.85, 0],
+    [7.3, 1],
+  ])[0];
   if (down > 0) {
     const legs = Math.min(1, down * 1.6);
     const sink = Math.max(0, (t - 7.25) / 0.75);
@@ -245,16 +255,27 @@ function magicianAt(t: number): Figure {
   // His nose is what is left of him in the hat
   if (t > 11.2) {
     him.scale = 1;
-    const out = along<[number]>(t, [[11.2, 0], [11.5, 1]])[0];
+    const out = along<[number]>(t, [
+      [11.2, 0],
+      [11.5, 1],
+    ])[0];
     him.nose = [0.02 + Math.sin(t * 9) * 0.02, 0.17 + out * 0.17, 0.02];
-    him.feet = [[HAT[0], HAT[1] - 0.2, HAT[2]], [HAT[0], HAT[1] - 0.2, HAT[2]]];
+    him.feet = [
+      [HAT[0], HAT[1] - 0.2, HAT[2]],
+      [HAT[0], HAT[1] - 0.2, HAT[2]],
+    ];
   }
   return him;
 }
 
 /** Where the rabbit's ear tips are as they are pulled from the hat. */
 function tugged(t: number): [V3, V3] {
-  const [out] = along<[number]>(t, [[2.2, 0], [2.6, 1], [4.38, 1.15], [4.5, 0]]);
+  const [out] = along<[number]>(t, [
+    [2.2, 0],
+    [2.6, 1],
+    [4.38, 1.15],
+    [4.5, 0],
+  ]);
   const strain = Math.sin(t * 27) * 0.008 + Math.sin(t * 5.2) * 0.045;
   const pull = Math.max(0, out);
   return [
@@ -281,9 +302,17 @@ function rabbitAt(t: number): Figure {
     ];
     return it;
   }
-  it.ears = [[-0.06, 0.1, 0], [0.06, 0.1, 0]];
+  it.ears = [
+    [-0.06, 0.1, 0],
+    [0.06, 0.1, 0],
+  ];
   if (t < 8.2) {
-    const [out] = along<[number]>(t, [[5.85, 0], [6.05, 1], [6.85, 1], [7.1, 0]]);
+    const [out] = along<[number]>(t, [
+      [5.85, 0],
+      [6.05, 1],
+      [6.85, 1],
+      [7.1, 0],
+    ]);
     it.hands = [
       [HAT[0] - 0.08, HAT[1] - 0.14 + out * 0.2, HAT[2] + 0.03],
       [HAT[0] + 0.05, HAT[1] - 0.14 + out * 0.2, HAT[2] + 0.05],
@@ -292,7 +321,12 @@ function rabbitAt(t: number): Figure {
   }
 
   // Up out of the hat, a hop to the front, and two bows
-  const [rise] = along<[number]>(t, [[8.2, 0], [8.6, 0.45], [9.1, 0.45], [9.6, 1]]);
+  const [rise] = along<[number]>(t, [
+    [8.2, 0],
+    [8.6, 0.45],
+    [9.1, 0.45],
+    [9.6, 1],
+  ]);
   const [x, y, z] = along<V3>(t, [
     [9.6, HAT[0], HAT[1] - 0.02, HAT[2]],
     [9.95, 0.18, 0.12, -0.7],
@@ -300,7 +334,14 @@ function rabbitAt(t: number): Figure {
   ]);
   const jump = t > 10.25 && t < 10.7 ? Math.sin(((t - 10.25) / 0.45) * Math.PI) * 0.1 : 0;
   const [bow] = along<[number]>(t, [
-    [10.8, 0], [11.15, 1], [11.6, 1], [11.95, 0], [12.4, 0], [12.7, 1], [13.1, 1], [13.45, 0],
+    [10.8, 0],
+    [11.15, 1],
+    [11.6, 1],
+    [11.95, 0],
+    [12.4, 0],
+    [12.7, 1],
+    [13.1, 1],
+    [13.45, 0],
   ]);
   const hips: V3 = [x, y - 0.18 * (1 - rise) + jump, z];
   const landed = t > 10.2;
@@ -310,7 +351,7 @@ function rabbitAt(t: number): Figure {
   it.head = add(hips, 0, 0.4 - bow * 0.2, 0.02 + bow * 0.24);
   it.face = [0, -bow * 0.7, 1];
   it.gaze = t < 9.3 ? [Math.sin(t * 7) * 0.6, 0, 1] : [0, 0, 1];
-  const flop = Math.sin(t * 6.5) * 0.02 + (landed ? 0 : (t > 9.6 ? -0.12 : 0));
+  const flop = Math.sin(t * 6.5) * 0.02 + (landed ? 0 : t > 9.6 ? -0.12 : 0);
   it.ears = [
     [-0.08 - flop * 0.5, 0.38 - bow * 0.16, -0.03 + bow * 0.3],
     [0.09 + flop, 0.36 - bow * 0.18, -0.03 + bow * 0.3],
@@ -337,100 +378,15 @@ function rabbitAt(t: number): Figure {
 /** Everyone's pose at a beat of the act. */
 export function castAt(t: number): Cast {
   const knock =
-    t > 1.5 && t < 2.3 ? Math.sin(t * 21) * 0.05
-    : t > 2.6 && t < 4.4 ? -0.1 + Math.sin(t * 27) * 0.02
-    : t > 4.4 && t < 5.2 ? Math.sin((t - 4.4) * 22) * 0.16 * Math.exp((4.4 - t) * 5)
-    : t > 7 && t < 9.4 ? Math.sin(t * 17) * 0.06 * Math.max(0, Math.sin(t * 2.6))
-    : 0;
-  const gulp = t > 7.9 && t < 8.4 ? Math.sin(((t - 7.9) / 0.5) * TAU) * 0.14 : 0;
+    t > 1.5 && t < 2.3
+      ? Math.sin(t * 21) * 0.05
+      : t > 2.6 && t < 4.4
+        ? -0.1 + Math.sin(t * 27) * 0.02
+        : t > 4.4 && t < 5.2
+          ? Math.sin((t - 4.4) * 22) * 0.16 * Math.exp((4.4 - t) * 5)
+          : t > 7 && t < 9.4
+            ? Math.sin(t * 17) * 0.06 * Math.max(0, Math.sin(t * 2.6))
+            : 0;
+  const gulp = t > 7.9 && t < 8.4 ? Math.sin(((t - 7.9) / 0.5) * Math.PI * 2) * 0.14 : 0;
   return { magician: magicianAt(t), rabbit: rabbitAt(t), hat: { lean: knock, squash: gulp } };
-}
-
-const blend = (a: Figure, b: Figure, t: number): Figure => ({
-  scale: Math.max(a.scale, b.scale),
-  hips: mix3(a.hips, b.hips, t),
-  chest: mix3(a.chest, b.chest, t),
-  head: mix3(a.head, b.head, t),
-  face: mix3(a.face, b.face, t),
-  gaze: mix3(a.gaze, b.gaze, t),
-  hands: [mix3(a.hands[0], b.hands[0], t), mix3(a.hands[1], b.hands[1], t)],
-  feet: [mix3(a.feet[0], b.feet[0], t), mix3(a.feet[1], b.feet[1], t)],
-  nose: mix3(a.nose, b.nose, t),
-  ears: [mix3(a.ears[0], b.ears[0], t), mix3(a.ears[1], b.ears[1], t)],
-  wide: mix(a.wide, b.wide, t),
-  mouth: mix(a.mouth, b.mouth, t),
-  girth: mix(a.girth, b.girth, t),
-  tucked: a.tucked && t < 0.1,
-});
-
-/** What the performer is up to behind a shut curtain. */
-export interface Offstage {
-  /** How far they have left their place in the show for the gap, from 0 to 1. */
-  readonly away: number;
-  /** How far the nose or the ears are out. */
-  readonly poke: number;
-  /** How far the face has followed it out. */
-  readonly peer: number;
-  /** Where along the curtain they stand, and the height of what they poke out. */
-  readonly x: number;
-  readonly y: number;
-  /** Where they look when somebody peeks, and how startled they are. */
-  readonly gaze: V3;
-  readonly fright: number;
-  /** How far they lean on the velvet, to bulge it. */
-  readonly press: number;
-}
-
-/** A performer behind the gap: a nose or two ears find a way out, then the face follows. */
-function lurking(figure: Figure, off: Offstage, time: number, rabbit: boolean): Figure {
-  const { poke, peer, press, fright, gaze } = off;
-  const it = standing(off.x, -0.72 + 0.1 * poke + 0.2 * press, time);
-  const sniff = Math.sin(time * 15) * 0.012 * Math.max(0, Math.sin(time * 2.1)) * poke;
-  const sway = Math.sin(time * 3.1) * 0.025 * poke;
-  const height = off.y + (rabbit ? mix(-0.24, 0, peer) : 0.02) + peer * 0.05 + fright * 0.04;
-  const crouch = Math.max(0, it.head[1] - height);
-  it.head = [off.x + sway * 0.6, height, mix(it.head[2] + 0.04 + press * 0.16, 0.0, peer)];
-  if (!rabbit) it.head[2] = Math.max(it.head[2], mix(-0.68, -0.42, poke));
-  it.chest[1] -= crouch * 0.75;
-  it.hips[1] -= crouch * 0.4;
-  it.chest[2] += press * 0.12 + peer * 0.3;
-  it.gaze = gaze;
-  it.face = mix3([sway * 2, -0.02 + sniff * 3, 1], gaze, 0.55 * fright + 0.25 * peer);
-  it.wide = Math.max(it.wide * (1 - fright), 1 + fright * 0.45);
-  if (it.wide > 1 && fright < 0.1 && Math.sin(time * 1.9) > 0.97) it.wide = 0.05;
-  it.mouth = fright;
-  if (rabbit) {
-    it.ears = [
-      [-0.06 + sway, 0.33 - poke * 0.05 * (1 - peer), 0.58 * poke * (1 - peer * 0.9)],
-      [0.08 - sway, 0.3 + sniff * 2, 0.64 * poke * (1 - peer * 0.8)],
-    ];
-  } else {
-    const out = 0.26 - press * 0.1 + poke * mix(0.3, 0.06, peer);
-    it.nose = [it.face[0] * out + sniff * 0.6, 0.02 + it.face[1] * out + sniff, out];
-  }
-  // Gloves hold the velvet back on either side of a face
-  const grip = Math.max(peer, 0);
-  const raise = 0.42 * fright + 0.12 * press;
-  const beat = Math.sin(time * 5) * 0.06 * press;
-  it.hands = [
-    mix3(
-      add(it.chest, -0.26, raise - 0.05, 0.1 - press * 0.06),
-      [off.x - 0.24, height - 0.17, 0.02],
-      grip,
-    ),
-    mix3(
-      add(it.chest, 0.26, raise - 0.05 + beat, 0.1 - press * 0.06),
-      [off.x + 0.24, height - 0.13, 0.02],
-      grip,
-    ),
-  ];
-  return blend(figure, it, off.away);
-}
-
-/** The pose at a beat of the act, with whoever has the stage slipping off to the gap. */
-export function castOff(beat: number, off: Offstage, clock: number): Cast {
-  const cast = castAt(beat);
-  if (off.away <= 0) return cast;
-  if (beat < SWAP) return { ...cast, magician: lurking(cast.magician, off, clock, false) };
-  return { ...cast, rabbit: lurking(cast.rabbit, off, clock, true) };
 }

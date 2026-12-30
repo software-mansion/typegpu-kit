@@ -1,6 +1,6 @@
 import { d } from 'typegpu';
-import type { Figure, V3 } from './act.ts';
-
+import type { Figure } from './act.ts';
+import type { V3 } from './math.ts';
 
 /**
  * The parts of a performer that push the cloth, as the round cones `Limb` holds, on a stage `lift`

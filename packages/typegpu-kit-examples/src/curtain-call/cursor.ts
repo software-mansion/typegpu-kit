@@ -8,13 +8,22 @@ const SIZE = 0.24;
 
 /** The outline of an arrow pointer, as corners in units of its height from the tip. */
 const ARROW = [
-  [0, 0], [0, -0.82], [0.19, -0.65], [0.315, -0.94], [0.43, -0.89], [0.305, -0.605], [0.565, -0.585],
+  [0, 0],
+  [0, -0.82],
+  [0.19, -0.65],
+  [0.315, -0.94],
+  [0.43, -0.89],
+  [0.305, -0.605],
+  [0.565, -0.585],
 ] as const;
 
 /** The pointer that plays the demo while nobody touches it: an arrow, or a fingertip. */
 export function createCursor(root: TgpuRoot) {
   const pointer = root.createUniform(Pointer);
-  const outline = root.createUniform(d.arrayOf(d.vec4f, ARROW.length), ARROW.map(([x, y]) => d.vec4f(x, y, 0, 0)));
+  const outline = root.createUniform(
+    d.arrayOf(d.vec4f, ARROW.length),
+    ARROW.map(([x, y]) => d.vec4f(x, y, 0, 0)),
+  );
 
   const cursor = passes.drawing({
     label: 'cursor',
