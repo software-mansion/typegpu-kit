@@ -478,6 +478,7 @@ export function createBeaver(root: TgpuRoot, { noise }: { noise: { inject(): Inj
         }
         return Marched({ color: d.vec4f(shadeAt(at, world, m), 1) * alpha, depth });
       },
+      depthStencil: { depthWriteEnabled: true, depthCompare: 'less' },
       depthOf: (marched) => {
         'use gpu';
         return marched.depth;

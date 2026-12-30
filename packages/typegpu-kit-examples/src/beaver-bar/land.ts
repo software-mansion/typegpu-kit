@@ -261,19 +261,24 @@ export function createLand(
       env.skyTop * (env.skyIntensity * 0.8);
     const path = depth / fall + depth * 1.2;
     const through = std.exp(LOSS * -path);
-    const silt = std.saturate(moved.z * 5);
+    const silt = std.saturate(moved.z * 9);
     const milk = std.mix(BLUE, d.vec3f(0.24, 0.3, 0.28), silt * 0.5);
     let color = soil.xyz * bright * through + milk * (d.vec3f(1) - through) * (0.5 + 0.85 * sunlit);
 
     // White water where it is fast, thin or thrown about
     const churn =
-      std.smoothstep(1.15, 2.6, speed) * 0.62 +
+      std.smoothstep(1.2, 3, speed) * 0.5 +
       std.smoothstep(0.4, 1.4, std.length(tilt)) * 0.75 +
       std.smoothstep(0.035, 0.004, deep) * std.smoothstep(0.15, 0.7, speed) * 0.55;
     const lace = broad.x * 0.62 + small.x * 0.75 + 0.42;
     const foam =
       std.smoothstep(0.02, 0.16, churn - (1 - lace) * 0.86) * std.smoothstep(0.002, 0.008, deep);
-    color = std.mix(color, FOAM * (0.34 + 0.72 * sunlit), foam * 0.92);
+    color = std.mix(
+      color,
+      std.mix(FOAM * d.vec3f(0.5, 0.74, 0.9), FOAM, std.saturate(0.55 + small.x * 1.4)) *
+        (0.34 + 0.66 * sunlit),
+      foam * 0.92,
+    );
 
     // The room and the sun on its skin
     const facing = std.saturate(std.dot(normal, view));
@@ -284,7 +289,7 @@ export function createLand(
     color += (mirrored * (fresnel * 0.8) + d.vec3f(1, 0.94, 0.82) * glint) * (1 - foam);
 
     // A bright lip where the water meets the land
-    const lip = std.smoothstep(0.011, 0.004, deep);
+    const lip = std.smoothstep(0.011, 0.004, deep) * std.saturate(0.35 + small.x * 1.6 + broad.x);
     return color + d.vec3f(0.1, 0.24, 0.32) * (lip * (0.3 + sunlit * 0.7));
   };
 
@@ -331,7 +336,9 @@ export function createLand(
         const shine = std.pow(std.saturate(std.dot(normal, half)), 60) * wet * 2.2;
         const sky = std.mix(env.skyBottom, env.skyTop, normal.y * 0.5 + 0.5) * env.skyIntensity;
         let color =
-          soil.xyz * (env.sunColor * (env.sunIntensity * lambert * sunlit * 0.318) + sky * here.w) +
+          soil.xyz *
+            (env.sunColor * (env.sunIntensity * lambert * sunlit * 0.318) +
+              sky * std.max(here.w, 0.42)) +
           d.vec3f(1, 0.95, 0.88) * (shine * sunlit);
         if (covered > 0) {
           color = std.mix(

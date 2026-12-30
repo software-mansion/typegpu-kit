@@ -62,7 +62,7 @@ export function createSigns(root: TgpuRoot, sans: Font) {
       case 'title':
         return {
           at: [left, top - 1.02, z],
-          em: tall ? 0.42 : 0.46,
+          em: tall ? 0.52 : 0.46,
           align: 'left',
           color: INK,
           tracking: -0.02,
@@ -70,7 +70,7 @@ export function createSigns(root: TgpuRoot, sans: Font) {
       case 'wait':
         return {
           at: [left, top - 1.5, z],
-          em: tall ? 0.24 : 0.27,
+          em: tall ? 0.29 : 0.27,
           align: 'left',
           color: FAINT,
           tracking: -0.01,
@@ -78,8 +78,8 @@ export function createSigns(root: TgpuRoot, sans: Font) {
       case 'percent':
         return tall
           ? {
-              at: [left - 0.06, top - 2.45, z],
-              em: 1.3,
+              at: [left - 0.06, top - 2.75, z],
+              em: 1.75,
               align: 'left',
               color: INK,
               tracking: -0.05,

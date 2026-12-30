@@ -32,8 +32,8 @@ export const Edits = d.struct({
   rain: d.arrayOf(d.vec4f, 2),
   /** A stroke of the spade, from xy to zw. */
   dig: d.vec4f,
-  /** Radius of the spade and metres it takes, then a splash's share and the mud round the logs. */
-  spade: d.vec4f,
+  /** Radius of the spade and metres it takes a step. */
+  spade: d.vec2f,
   /** A push down on the water: middle x and z, radius and metres. */
   push: d.vec4f,
   /** Shares a step takes: ground back to where it was, water into thin air. */
@@ -133,7 +133,8 @@ export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Arr
       );
       // No cell gives more than it holds
       const total = (out.x + out.y + out.z + out.w) * (DT / CELL);
-      flux.$[i] = out * std.min(1, here.y / std.max(total, 1e-9));
+      const dried = 1 - edits.$.dry / SUBSTEPS;
+      flux.$[i] = out * (dried * std.min(1, here.y / std.max(total, 1e-9)));
     });
 
     /** Water in from a neighbour and the soil in it. */
@@ -283,7 +284,6 @@ export function createWater(root: TgpuRoot, heights: Float32Array, map: Uint8Arr
     ground = std.mix(ground, base.$[i], edits.$.heal);
     water = water * (1 - edits.$.dry);
     soil = soil * (1 - edits.$.dry);
-    flux.$[i] = flux.$[i] * (1 - edits.$.dry);
     let wet = std.max(cell.w - STEP * 0.09 - edits.$.heal * 0.5, 0);
     if (water > 0.0025) {
       wet = d.f32(1);

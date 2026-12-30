@@ -240,7 +240,6 @@ export function createModels(
   house(0.55, -0.72, 0.17, -0.3, [0.78, 0.7, 0.52], [0.52, 0.13, 0.06]);
   house(1.0, -0.86, 0.15, 0.2, [0.75, 0.55, 0.25], [0.45, 0.12, 0.06]);
   house(0.2, -0.98, 0.16, 0.5, [0.55, 0.62, 0.62], [0.4, 0.1, 0.05]);
-  house(4.45, -0.55, 0.17, -0.5, [0.76, 0.68, 0.5], [0.5, 0.12, 0.06]);
 
   for (let i = 0; i < 420; i++) {
     const x = (spread(i, 0) - 0.5) * (LENGTH - 0.5);
@@ -256,6 +255,8 @@ export function createModels(
       continue;
     const plain = x > -1.1 && z > -0.9;
     if (y > 1.55 || (plain && tint < 0.84) || (!plain && tint < 0.3)) continue;
+    // Where the lake would leave only the crown to float, nothing grows
+    if (plain && y < 0.84) continue;
     const high = x < -1.4 || z < -0.95;
     tree(
       x,
@@ -272,7 +273,7 @@ export function createModels(
   );
   // on a wire that slides along the back of the bar
   const RAIL = -DEPTH / 2 - 0.1;
-  const post = add(rod, STUFF.paint, [0, 0, 0], [0.016, 1, 0.016], [0.5, 0.46, 0.4]);
+  const post = add(rod, STUFF.paint, [0, 0, 0], [0.03, 1, 0.03], [0.62, 0.16, 0.06]);
   const boom = add(
     rod,
     STUFF.paint,
@@ -361,10 +362,10 @@ export function createModels(
           color: [shade, shade * 1.01, shade * 1.05],
         });
       });
-      things.write(post, { position: [x, y / 2 - 0.08, RAIL], scale: [0.016, y - 0.16, 0.016] });
+      things.write(post, { position: [x, y / 2 - 0.08, RAIL], scale: [0.03, y - 0.13, 0.03] });
       things.write(boom, {
         position: [x, y - 0.16, (RAIL + z) / 2],
-        scale: [0.016, z - RAIL, 0.016],
+        scale: [0.03, z - RAIL, 0.03],
       });
     },
 

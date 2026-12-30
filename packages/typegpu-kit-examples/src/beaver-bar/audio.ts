@@ -136,11 +136,13 @@ export function createAudio() {
       );
     },
     hush() {
-      river?.gain.gain.setTargetAtTime(0, context!.currentTime, 0.05);
+      if (context) river?.gain.gain.setTargetAtTime(0, context.currentTime, 0.05);
     },
     close() {
       void context?.close();
       context = undefined;
+      master = undefined;
+      river = undefined;
     },
   };
 }

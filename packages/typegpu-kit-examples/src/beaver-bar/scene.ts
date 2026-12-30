@@ -13,6 +13,7 @@ import {
   type Scope,
   type Surface,
 } from '@typegpu/kit';
+import * as coroutines from '@typegpu/kit/coroutines';
 import { perlin2d, perlin3d } from '@typegpu/noise';
 import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
@@ -23,8 +24,9 @@ import { createBeaver, TALL } from './beaver.ts';
 import { createGauge } from './gauge.ts';
 import { createLand } from './land.ts';
 import { createLogs, type Log } from './logs.ts';
-import { createModels } from './models.ts';
-import { carve, courseAt, DAM, sampler, SOURCE } from './relief.ts';
+import { createModels, DONE } from './models.ts';
+import { carve, courseAt, DAM, FRONT, sampler, SOURCE } from './relief.ts';
+import { createReport } from './report.ts';
 import { createSigns } from './signs.ts';
 import { createSpray } from './spray.ts';
 import { createStage, DIALOG } from './stage.ts';
@@ -70,7 +72,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     fov: FOV,
     near: 1,
     far: 120,
-    damping: 3.2,
+    damping: 5,
   });
   const light = lighting.create(root, {
     shadow: { extent: 13.5, size: 2048, center: [0, 0.6, 0] },
@@ -93,19 +95,22 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   });
   const signs = createSigns(root, text.font(root, options.font));
   const spray = createSpray(root, { time, noise: flat.inject() });
-  const stage = createStage();
+  const stage = createStage(root);
   const gauge = createGauge(root, water);
   const acting = createActing(beaver);
   const logs = createLogs(models, water, height);
   const audio = createAudio();
 
   const values = { rain: 1, sound: true, slow: 1 };
+  const report = createReport(signs);
   const story = createStory({
+    scheduler: root.add(coroutines.create()),
     acting,
     logs,
     gauge,
     spray,
-    signs,
+    report,
+    height,
     hear: (sound, at) => values.sound && audio.play(sound, at),
   });
 
@@ -156,11 +161,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let pouring = 1;
   let opened = false;
   let laid = '';
+  let taller = 0;
+  /** A slap on the water that waits for the next step. */
+  let slap = d.vec4f();
 
   // What the pointer holds: the cloud, a log or the spade
   type Grip = 'cloud' | 'spade' | 'nothing' | Log;
   let grip: Grip = 'nothing';
-  const spade = { from: d.vec2f(9, 9), to: d.vec2f(9, 9), down: 0 };
+  const spade = { from: d.vec2f(9, 9), to: d.vec2f(9, 9), down: 0, deep: 0 };
   const moved: Vec3 = [0, 0, 0];
   const ray = { origin: new Float32Array(3), direction: new Float32Array(3) };
 
@@ -183,6 +191,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const take = (): Grip => {
     if (near(cloud.x, cloud.y, cloud.z, 0.6)) return 'cloud';
+    if (near(DONE.x, DONE.y + DONE.tall, DONE.z, 0.5)) {
+      story.refuse();
+      return 'nothing';
+    }
     const log = logs.under(ray.origin, ray.direction, 0.06);
     if (log) return log;
     const { x, y, z } = acting.now;
@@ -222,7 +234,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         if (!at) return;
         spade.from = d.vec2f(at[0]!, at[2]!);
         spade.to = d.vec2f(at[0]!, at[2]!);
-        spade.down = 8;
+        spade.down = 3;
+        spade.deep = 0.05;
         spray.splash([at[0]!, at[1]! + 0.05, at[2]!], [0, 1.1, 0.3], 0.7, 0.012, 1);
       }
     },
@@ -246,6 +259,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         spade.from = start ? to : spade.to;
         spade.to = to;
         spade.down = 3;
+        spade.deep = 0.12;
       } else if (typeof grip === 'object') pull(grip);
     },
     end() {
@@ -274,14 +288,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const aspect = surface.width / Math.max(surface.height, 1);
     const wide = Math.min(Math.max((aspect - 0.5) / 0.95, 0), 1);
     const { close, shake } = story.stage;
-    const across = (4.9 + wide * 7.9) * (1 - close * 0.1 * wide);
-    const middle = (1 - wide) * 2.9 + wide * close * 0.5;
+    const across = (5.55 + wide * 7.25) * (1 - close * 0.42 * wide);
+    const middle = (1 - wide) * 3.25 + wide * close * 2.3;
     const { goal } = view;
     goal.distance = across / (2 * Math.tan(FOV / 2) * Math.min(Math.max(aspect, 0.42), 1.62));
     const trembling = Math.sin(sim.time * 71) * shake;
     goal.target = [
       middle + trembling * 0.03,
-      1.42 + (1 - wide) * 0.4 - close * wide * 0.12 + Math.sin(sim.time * 53) * shake * 0.035,
+      1.42 + (1 - wide) * 1.2 + close * wide * 0.3 + Math.sin(sim.time * 53) * shake * 0.035,
       0,
     ];
     goal.pitch = 0.46 + Math.sin(sim.time * 0.23) * 0.012;
@@ -293,10 +307,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     if (shape === laid) return;
     laid = shape;
     const tall = shape === 'tall';
+    taller = tall ? 2.6 : 0;
     signs.lay({
       left: tall ? 0.95 : -5.45,
       right: 5.45,
-      top: DIALOG.y + DIALOG.half.y,
+      top: DIALOG.y + DIALOG.half.y + taller,
       tall,
     });
   };
@@ -306,11 +321,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     pointing,
 
     frame(frame: Frame) {
-      const dt = Math.min(frame.dt, 0.1) * values.slow;
+      const { stage: now } = story;
+      const still = now.hold > 0 ? 0.08 : now.tempo;
+      now.hold -= frame.dt;
+      const dt = Math.min(frame.dt, 0.1) * values.slow * still;
       pouring += (story.stage.rain - pouring) * clock.ease(dt, 0.9);
       gauge.update(INFLOW * values.rain * Math.max(pouring, 1), logs.standing > 0);
       story.update(dt);
-      const { stage: now } = story;
       const steps = sim.update(dt);
       time.write(sim.time);
       frameShot(frame.dt);
@@ -320,6 +337,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       models.placeCloud(cloud.x, cloud.y, cloud.z, sim.time, cloud.dark);
       models.placeButton(now.button, now.lit);
       signs.press(now.button, now.lit);
+      stage.panel.write({
+        filled: FRONT.from + (FRONT.to - FRONT.from) * (report.percent / 100),
+        taller,
+      });
       logs.update(dt, (_x, z) => gauge.levelAt(z), 1.5);
       spray.update(dt);
       spray.air.write({
@@ -330,6 +351,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       });
       audio.flow(values.sound ? gauge.out : 0, now.rain);
 
+      if (now.push[3] > 0) slap = d.vec4f(...now.push);
+      now.push[3] = 0;
       const pour = values.rain * now.rain;
       water.edits.write({
         rain: [
@@ -337,8 +360,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           d.vec4f(SOURCE.x + 0.12, courseAt(SOURCE.x + 0.12), CLOUD.rain, SPRING * pour),
         ],
         dig: d.vec4f(spade.from, spade.to),
-        spade: d.vec4f(0.16, spade.down > 0 ? 0.12 : 0, 0, 0),
-        push: d.vec4f(...now.push),
+        spade: d.vec2f(0.16, spade.down > 0 ? spade.deep : 0),
+        push: steps > 0 ? d.vec4f(slap.xyz, slap.w / steps) : d.vec4f(),
         heal: now.heal,
         dry: now.dry,
       });
@@ -354,7 +377,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       water.finish(compute);
       compute.end();
       if (steps > 0) {
-        spade.down -= 1;
+        slap = d.vec4f();
+        spade.down -= steps;
         spade.from = spade.to;
       }
       gauge.capture(frame);

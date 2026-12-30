@@ -14,6 +14,8 @@ export const CORNER = 0.62;
 /** Where the river starts, turns towards the viewer and leaves the bar. */
 export const SOURCE = { x: -4.35, z: -0.35 } as const;
 export const DAM = { x: 3.55, z: 0.55 } as const;
+/** Where the river's front stands at 0 and at 100 %. */
+export const FRONT = { from: SOURCE.x + 0.5, to: DAM.x } as const;
 /** Radius of the last bend. */
 const BEND = 0.55;
 /** The walled basin below the dam: its left wall. */
@@ -76,6 +78,9 @@ export function groundAt(x: number, z: number): number {
   let ground = bed + bank + away * mix(0.045, 0.5, high) + away * lift * mix(0.03, 0.42, high);
   ground += back * (0.2 + 0.15 * lift) * mix(0.75, 1.5, high) * ramp(0.05, 0.6, away);
   ground += 0.012 * lift * ramp(0, 0.2, away);
+
+  // Higher ground keeps the source from standing against the cut
+  ground += 0.4 * ramp(-4.35, -4.95, x);
 
   // The rock walls of the basin, with a gap where the river goes through
   const wall = Math.min(x - BASIN, z - DAM.z);

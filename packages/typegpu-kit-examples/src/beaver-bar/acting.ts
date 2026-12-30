@@ -69,7 +69,7 @@ export const POSES = {
     lids: 0.55,
     smile: 0,
     jaw: 0.5,
-    headPitch: 0.3,
+    headPitch: 0.05,
     tailPitch: -0.2,
   },
   /** Straight at you, with nothing on its face. */

@@ -2,7 +2,7 @@
 
 import { readback, type Frame } from '@typegpu/kit';
 import type { TgpuRoot } from 'typegpu';
-import { DAM, DEPTH, LENGTH, SOURCE } from './relief.ts';
+import { DAM, DEPTH, FRONT, LENGTH } from './relief.ts';
 import { BINS, type Water } from './water.ts';
 
 /** The share of the water coming down from the hills that a place must still pass on to count. */
@@ -34,7 +34,7 @@ const reach = (from: number, to: number, least: number, deepest: number, slots: 
 
 export function createGauge(root: TgpuRoot, water: Water) {
   const reading = readback.create(root, water.gauge.buffer, { as: Float32Array, hz: 60 });
-  const first = columnAt(SOURCE.x + 0.5);
+  const first = columnAt(FRONT.from);
   const last = columnAt(TURN.x);
 
   return {

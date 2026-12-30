@@ -2,9 +2,9 @@
 
 import { cameras, passes, shading } from '@typegpu/kit';
 import { sdRoundedBox2d } from '@typegpu/sdf';
-import { d, std, tgpu } from 'typegpu';
+import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { outlineAt, roomIn } from './land.ts';
-import { DAM, DEPTH } from './relief.ts';
+import { DAM, DEPTH, FRONT } from './relief.ts';
 
 /** Where the dialog stands, its middle, half its size and its corner radius. */
 export const WALL = -DEPTH / 2 - 0.34;
@@ -57,7 +57,12 @@ const lightAt = (world: d.v3f, normal: d.v3f) => {
   );
 };
 
-export function createStage() {
+/** How far the tray's gauge is filled, in world units along x, and how much taller the dialog is. */
+const Panel = d.struct({ filled: d.f32, taller: d.f32 });
+
+export function createStage(root: TgpuRoot) {
+  const panel = root.createUniform(Panel);
+
   const wall = passes.drawing({
     label: 'dialog',
     Vertex: WallCorner,
@@ -75,8 +80,9 @@ export function createStage() {
         return d.vec4f();
       }
       const world = corner.world;
-      const at = corner.at - d.vec2f(DIALOG.x, DIALOG.y);
-      const edge = sdRoundedBox2d(at, DIALOG.half, DIALOG.corner);
+      const half = DIALOG.half + d.vec2f(0, panel.$.taller / 2);
+      const at = corner.at - d.vec2f(DIALOG.x, DIALOG.y + panel.$.taller / 2);
+      const edge = sdRoundedBox2d(at, half, DIALOG.corner);
       const soft = std.fwidth(edge) * 0.75;
       const inside = std.smoothstep(soft, -soft, edge);
       const facing = d.vec3f(0, Math.sin(LEAN), Math.cos(LEAN));
@@ -85,21 +91,21 @@ export function createStage() {
       const light = lightAt(world, facing) * 0.78 + env.sunColor * (env.sunIntensity * 0.056);
 
       // The dialog floats off the wall: a soft shadow down and to the right
-      const drop = sdRoundedBox2d(at - d.vec2f(0.24, -0.34), DIALOG.half, DIALOG.corner);
+      const drop = sdRoundedBox2d(at - d.vec2f(0.24, -0.34), half, DIALOG.corner);
       const shade = std.smoothstep(-0.35, 0.6, drop);
       let color = ROOM * std.mix(0.55, 1, shade);
 
-      const top = DIALOG.half.y - DIALOG.bar - at.y;
+      const top = half.y - DIALOG.bar - at.y;
       const strip = std.smoothstep(soft, -soft, top);
       let paper = std.mix(PAPER, STRIP, strip);
       paper = std.mix(paper, INK * 3, std.smoothstep(soft * 1.5, 0, std.abs(top)) * 0.35);
       // Its rounded edge catches the light above and loses it below
       const rim = std.smoothstep(-0.06, -0.01, edge);
-      paper = paper * (1 + rim * std.clamp(at.y / DIALOG.half.y, -1, 1) * 0.28);
+      paper = paper * (1 + rim * std.clamp(at.y / half.y, -1, 1) * 0.28);
 
       // Close, shrink and grow
       for (const k of tgpu.unroll([0, 1, 2])) {
-        const middle = d.vec2f(DIALOG.half.x - 0.36 - k * 0.38, DIALOG.half.y - DIALOG.bar / 2);
+        const middle = d.vec2f(half.x - 0.36 - k * 0.38, half.y - DIALOG.bar / 2);
         const from = std.length(at - middle);
         const tint = [
           d.vec3f(0.85, 0.12, 0.07),
@@ -151,12 +157,32 @@ export function createStage() {
       const half = std.normalize(view + shading.towardsSun());
       const glint = std.pow(std.saturate(std.dot(normal, half)), 220) * 1.6;
       const light = lightAt(corner.world, normal);
-      return d.vec4f(d.vec3f(0.88, 0.85, 0.78) * light + mirror + glint, 1);
+      let color = d.vec3f(0.88, 0.85, 0.78) * light + mirror + glint;
+
+      // The gauge let into its front, filled as far as the river runs
+      const at = corner.world.xy - d.vec2f((FRONT.from + FRONT.to) / 2, -0.03);
+      const long = (FRONT.to - FRONT.from) / 2;
+      const groove = std.length(d.vec2f(std.max(std.abs(at.x) - long, 0), at.y)) - 0.052;
+      const soft = std.fwidth(groove) * 0.7;
+      const front = std.smoothstep(0.6, 0.9, normal.z);
+      const hollow = d.vec3f(0.36, 0.33, 0.28) * light * std.smoothstep(0.075, -0.05, at.y);
+      const head = std.length(d.vec2f(std.max(corner.world.x - panel.$.filled, 0), at.y)) - 0.052;
+      const shine = std.smoothstep(0.02, 0, std.abs(at.y - 0.022));
+      const fill = d.vec3f(0.0, 0.2, 0.95) * (0.55 + light * 0.6) + shine * 0.45;
+      const inside = std.mix(hollow, fill, std.smoothstep(soft, -soft, head));
+      color = std.mix(color, inside, std.smoothstep(soft, -soft, groove) * front);
+      // A mark at every quarter
+      const quarter = std.abs(std.fract((at.x + long) / (long / 2) + 0.5) - 0.5) * (long / 2);
+      const mark =
+        std.smoothstep(0.013, 0.006, quarter) * std.smoothstep(0.035, 0.03, std.abs(at.y + 0.1));
+      const within = std.step(std.abs(at.x), long + 0.1);
+      color = color * (1 - mark * within * front * 0.6);
+      return d.vec4f(color, 1);
     },
     draw(pass) {
       pass.draw(60, ROUND);
     },
   });
 
-  return { wall, tray };
+  return { wall, tray, panel };
 }
