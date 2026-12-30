@@ -75,7 +75,10 @@ export const cookie: Look = {
     const crack = std.abs(
       std.sin(p.x * 7 + 2.2 * std.sin(p.y * 5)) + std.sin(p.y * 8 + 2 * std.sin(p.x * 4)),
     );
-    const ember = std.smoothstep(0.42, 0.02, crack) * 1.5 + 0.22 + 0.3 * rim;
+    // Hottest at the rim that meets the air
+    const front = std.smoothstep(-0.25, 1, std.dot(p.xy, size.xy));
+    const ember =
+      std.smoothstep(0.42, 0.02, crack) * (0.25 + 1.3 * front) + 2.4 * front * front * rim + 0.06;
     return Skin({
       color,
       gloss,
@@ -88,7 +91,7 @@ export const cookie: Look = {
 // The milk
 
 /** Points of the crown, and drops that fly off it. */
-const SPIKES = 11;
+const SPIKES = 9;
 const DROPS = 7;
 
 /** The glass, in metres: its height, its radius at the foot and the rim, and the milk's level. */
@@ -125,17 +128,17 @@ const crown = (p: d.v3f, splash: number) => {
   const k = std.floor(angle / sector + 0.5);
   const off = angle - k * sector;
   const lively = 0.82 + 0.18 * std.sin(k * 5.3 + 1);
-  const high = std.max(splash * 9.2 - 9.8 * splash * splash, -0.4) * lively;
+  const high = std.max(splash * 10.6 - 9.8 * splash * splash, -0.4) * lively;
   const lean = 0.4 + splash * 0.7;
   const point = std.pow(std.abs(std.cos((off / sector) * Math.PI)), 1.6);
   const top = high * (0.66 + 0.34 * point);
   const wallAcross = out - 0.84 - std.pow(std.max(up - 0.6, 0), 1.25) * lean;
-  const thick = 0.2 * std.exp(-splash * 0.9) * std.mix(1, 0.6, std.saturate(up / 2.4));
+  const thick = 0.24 * std.exp(-splash * 0.9) * std.mix(1, 0.6, std.saturate(up / 2.4));
   const wall = std.max(std.abs(wallAcross) - thick, up - top, -up - 0.3);
   // A bead gathers at each point
   const tip = 0.84 + std.pow(std.max(high - 0.6, 0), 1.25) * lean;
   const bead = d.vec3f(out - tip, up - high, off * out);
-  let gap = opSmoothUnion(wall, std.length(bead) - 0.17 * lively, 0.24);
+  let gap = opSmoothUnion(wall, std.length(bead) - 0.2 * lively, 0.26);
   // More have left it already
   const wide = (2 * Math.PI) / DROPS;
   const n = std.floor(angle / wide + 0.5);
@@ -152,7 +155,8 @@ const crown = (p: d.v3f, splash: number) => {
 export const milk: Look = {
   label: 'glass of milk',
   item: ITEMS.milk,
-  bounds: d.vec3f(5.2, 7.2, 5.2),
+  bounds: d.vec3f(1),
+  sized: 'round',
   field: (p, time) => {
     'use gpu';
     const out = std.length(p.xz);

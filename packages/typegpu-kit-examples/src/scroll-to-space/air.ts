@@ -28,7 +28,7 @@ const FLOORS = 48;
 const FLOOR_POWER = 3;
 const FLOOR_STEPS = 14;
 /** The camera's key, and how far it follows the light: 1 would make every hour as bright. */
-const KEY = 0.5;
+const KEY = 0.56;
 const FOLLOW = 0.88;
 
 const Settings = d.struct({
@@ -48,6 +48,8 @@ export const Light = d.struct({
   side: d.vec3f,
   down: d.vec3f,
 });
+
+const Between = d.struct({ kept: d.vec3f, added: d.vec3f });
 
 const luminance = (color: d.v3f) => {
   'use gpu';
@@ -238,8 +240,6 @@ export function createAir(root: TgpuRoot) {
     std.textureStore(many.into.$, gid.xy, d.vec4f(light / escaped, 1));
   });
 
-  /** Zenith angles of the horizon and of the highest air that the eye can see. */
-
   /** The sky from the eye, by azimuth from the sun, and height packed towards the horizon. */
   const bakeSeen = tgpu.computeFn({
     workgroupSize: [TILE, TILE],
@@ -304,7 +304,7 @@ export function createAir(root: TgpuRoot) {
     }
     const share = 4 / (RINGS * 6);
     const sun = sunAt(h, sunMu);
-    const felt = luminance(sun) * (0.35 / Math.PI) + luminance(up) * share;
+    const felt = luminance(sun) * (0.6 / Math.PI) + luminance(up) * share;
     lightsIn.$[gid.x] = Light({
       sun,
       up: up * share,
@@ -359,11 +359,22 @@ export function createAir(root: TgpuRoot) {
     return std.textureSampleLevel(seen.from.$, smooth.$, uv, 0).xyz;
   };
 
+  /** What `t` kilometres of air along `direction` let through and add. */
+  const between = (direction: d.v3f, t: number) => {
+    'use gpu';
+    const h = settings.$.eye;
+    const mu = direction.y;
+    const kept = clearOver(h, mu, t);
+    const ground = toGround(h, mu);
+    const all = clearOver(h, mu, std.select(throughAir(h, mu).y, ground, ground > 0));
+    const share = std.saturate((1 - kept) / std.max(1 - all, d.vec3f(1e-4)));
+    return Between({ kept, added: sky(direction) * share });
+  };
+
   return {
     sky,
     /** What lights a thing `height` kilometres up. */
     lightAt,
-    clearOver,
     /** A unit vector towards the sun. */
     sun: () => {
       'use gpu';
@@ -379,16 +390,12 @@ export function createAir(root: TgpuRoot) {
       'use gpu';
       return lightAt(settings.$.eye).exposure;
     },
+    between,
     /** `color` seen through `t` kilometres of air along `direction`. */
     through: (color: d.v3f, direction: d.v3f, t: number) => {
       'use gpu';
-      const h = settings.$.eye;
-      const mu = direction.y;
-      const kept = clearOver(h, mu, t);
-      const ground = toGround(h, mu);
-      const all = clearOver(h, mu, std.select(throughAir(h, mu).y, ground, ground > 0));
-      const share = std.saturate((1 - kept) / std.max(1 - all, d.vec3f(1e-4)));
-      return color * kept + sky(direction) * share;
+      const air = between(direction, t);
+      return color * air.kept + air.added;
     },
     /** The sun's disc with its darker rim, through the air. */
     disc: (direction: d.v3f) => {
@@ -397,7 +404,19 @@ export function createAir(root: TgpuRoot) {
       const h = settings.$.eye;
       const rim = std.sqrt(std.max(1 - away * away, 0));
       const shown = std.step(horizonOf(h), direction.y) * std.smoothstep(1, 0.9, away);
-      return clearTo(h, direction.y) * (shown * (0.4 + 0.6 * rim) * 24);
+      return clearTo(h, direction.y) * (shown * (0.4 + 0.6 * rim) * 16);
+    },
+    /** What the sun's light does in a lens: a tight bloom and six thin rays. */
+    glare: (direction: d.v3f) => {
+      'use gpu';
+      const sun = settings.$.sun;
+      const across = std.normalize(std.cross(sun, d.vec3f(0, 1, 0)));
+      const p = d.vec2f(std.dot(direction, across), std.dot(direction, std.cross(across, sun)));
+      const away = std.length(p);
+      const rays = std.pow(std.abs(std.cos(std.atan2(p.y, p.x) * 3 + 0.4)), 60);
+      const light =
+        0.5 * std.exp(-away * 55) + rays * std.exp(-away * 24) * 0.26 + 0.014 * std.exp(-away * 9);
+      return sunAt(settings.$.eye, sun.y) * (light * std.step(0, std.dot(direction, sun)));
     },
     place(sun: d.v3f, haze: number) {
       settings.patch({ sun, haze });

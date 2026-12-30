@@ -202,6 +202,16 @@ export function createTown(air: Air) {
           0.05 + 0.6 * std.pow(1 - std.saturate(std.abs(std.dot(direction, best.normal))), 4);
         light += sky * (shine * glance);
         light += d.vec3f(1, 0.55, 0.22) * (glow * night() * 0.045);
+        // A house under a pixel or two is its quarter's roofs
+        const footprint = best.near * pixel;
+        const merged = std.smoothstep(0.25, 1.1, footprint);
+        if (merged > 0) {
+          randf.seed2(std.floor((point.xz + d.vec2f(0, point.x * 0.12)) / d.vec2f(170, 120)));
+          randf.sample();
+          const roofs = std.mix(d.vec3f(0.27, 0.15, 0.1), d.vec3f(0.33, 0.25, 0.2), randf.sample());
+          const flat = shaded(roofs, d.vec3f(0, 1, 0), d.f32(0.8), d.f32(0.8));
+          light = std.mix(light, flat, merged * std.select(d.f32(0.72), d.f32(0.93), part === 3));
+        }
         return Met({ t: best.near, color: light });
       }
       if (ground > REACH) {

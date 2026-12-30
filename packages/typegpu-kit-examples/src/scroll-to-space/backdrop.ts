@@ -1,5 +1,5 @@
 import { cameras, passes, skies, type targets } from '@typegpu/kit';
-import { d, std, type TgpuRoot, type TgpuUniform } from 'typegpu';
+import { d, std, tgpu, type TgpuRoot, type TgpuUniform } from 'typegpu';
 import type { Air } from './air.ts';
 import { BASE, type createClouds } from './clouds.ts';
 import type { createLand } from './land.ts';
@@ -9,7 +9,7 @@ import type { createTown } from './town.ts';
 type Shot = targets.Target<{ format: 'rgba16float'; sampled: true }>;
 
 /** Sky radiance, exposed, that drowns the stars. */
-const DAZZLE = 0.045;
+const DAZZLE = 0.022;
 
 const starAt = skies.stars({ cells: 74, chance: 0.2, size: 1.05 });
 
@@ -76,8 +76,8 @@ export function createBackdrop(
           color = std.mix(far, color, std.select(d.f32(0), 1 - blend, solid));
         }
       } else if (!solid) {
-        color += air.disc(direction);
         const dark = std.saturate(1 - std.dot(sky, d.vec3f(0.3, 0.6, 0.1)) * (exposure / DAZZLE));
+        color += air.disc(direction) + air.glare(direction) * (0.15 + 0.85 * dark);
         const tint = std.mix(d.vec3f(1, 0.78, 0.6), d.vec3f(0.72, 0.84, 1), star.seed.y);
         color +=
           tint * ((star.disc * dark * dark * (0.12 + 2.6 * std.pow(star.seed.x, 5))) / exposure);
@@ -86,12 +86,16 @@ export function createBackdrop(
 
       // Clouds lie behind the houses for an eye under them
       if (!(solid && height < BASE)) {
-        const texel = 0.75 / d.vec2f(std.textureDimensions(veil.$));
-        let cloud = std.textureSampleLevel(veil.$, smooth.$, uv, 0) * 0.28;
-        cloud += std.textureSampleLevel(veil.$, smooth.$, uv + texel * d.vec2f(1, 0.4), 0) * 0.18;
-        cloud += std.textureSampleLevel(veil.$, smooth.$, uv + texel * d.vec2f(-0.4, 1), 0) * 0.18;
-        cloud += std.textureSampleLevel(veil.$, smooth.$, uv + texel * d.vec2f(-1, -0.4), 0) * 0.18;
-        cloud += std.textureSampleLevel(veil.$, smooth.$, uv + texel * d.vec2f(0.4, -1), 0) * 0.18;
+        const texel = 1 / d.vec2f(std.textureDimensions(veil.$));
+        // Nine texels hold every step of the noise about once
+        let cloud = d.vec4f();
+        for (const x of tgpu.unroll([-1, 0, 1])) {
+          for (const y of tgpu.unroll([-1, 0, 1])) {
+            cloud +=
+              std.textureSampleLevel(veil.$, smooth.$, uv + texel * d.vec2f(x, y), 0) *
+              ((2 - Math.abs(x)) * (2 - Math.abs(y)) * 0.0625);
+          }
+        }
         color = color * cloud.w + cloud.xyz;
       }
       return d.vec4f(color, 1);

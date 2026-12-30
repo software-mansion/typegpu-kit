@@ -99,8 +99,8 @@ export interface Shape {
   readonly count?: number;
   /** Half the sides of a box round the shape, for an item of scale 1. */
   readonly bounds: d.v3f;
-  /** Scales `bounds` by the item's `size`. Default false. */
-  readonly sized?: boolean;
+  /** Scales `bounds` by the item's `size`: width and height, or radius and height. Default neither. */
+  readonly sized?: 'flat' | 'round';
   readonly field: (point: d.v3f, time: number, size: d.v4f) => number;
   readonly skin: (
     point: d.v3f,
@@ -116,11 +116,14 @@ export const GLOW = 0.27;
 
 /** Draws a distance field in the light of its height, marched within its own box. */
 export function createProp(air: Air, items: Items, pixel: { readonly $: number }, shape: Shape) {
-  const { field, skin, bounds, sized = false, count = 1 } = shape;
+  const { field, skin, bounds, sized, count = 1 } = shape;
   const halfOf = (size: d.v4f) => {
     'use gpu';
-    if (sized) {
+    if (sized === 'flat') {
       return bounds * d.vec3f(size.xy, 1) + d.vec3f(0.15);
+    }
+    if (sized === 'round') {
+      return bounds * size.xyx;
     }
     return d.vec3f(bounds);
   };

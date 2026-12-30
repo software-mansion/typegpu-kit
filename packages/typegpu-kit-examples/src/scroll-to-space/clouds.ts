@@ -1,4 +1,4 @@
-import { d, std } from 'typegpu';
+import { d, std, type TgpuRoot } from 'typegpu';
 import type { Air } from './air.ts';
 import { GROUND } from './medium.ts';
 import type { Weather } from './weather.ts';
@@ -43,40 +43,62 @@ const crossing = (h: number, mu: number, shell: number) => {
 };
 
 /** A deck of cumulus over the whole planet: marched near the eye, and a lit map from far away. */
-export function createClouds(air: Air, weather: Weather) {
-  /** How much of the sky is cloud over a point of the ground, by cells that drift together. */
-  const coverAt = (metres: d.v2f, footprint: number) => {
+export function createClouds(root: TgpuRoot, air: Air, weather: Weather) {
+  const wind = root.createUniform(d.vec2f);
+
+  /** How cloudy the weather is over a point of the ground, by systems as wide as countries. */
+  const systemsAt = (metres: d.v2f, footprint: number) => {
     'use gpu';
-    const cells = weather.at(metres, d.f32(41_000), footprint);
-    const small = weather.at(metres, d.f32(9700), footprint);
     const broad = weather.at(metres + d.vec2f(3.1e5, 1.7e5), d.f32(9.3e5), footprint);
     const bend = (broad.xw - 0.5) * 9e5;
     const world = weather.at(metres + bend + d.vec2f(1.3e6, 0), d.f32(7.7e6), footprint);
-    const away = std.length(metres);
-    const home = std.exp(-away / 1.6e5);
-    const systems = std.mix((world.x - 0.5) * 2.6 + (broad.x - 0.5) * 1.5 - 0.06, 0.02, home);
-    const shape = cells.y * 0.62 + small.y * 0.3 + (cells.x - 0.5) * 0.5;
-    const ours = std.exp(-(away * away) / (OURS * OURS)) * 0.75;
-    return std.saturate((shape - 0.46 + systems + ours) * 2.6);
+    const home = std.exp(-std.length(metres) / 1.6e5);
+    return std.mix((world.x - 0.5) * 2.6 + (broad.x - 0.5) * 1.5 - 0.06, 0.02, home);
   };
 
-  const thickness = (metres: d.v2f, height: number, footprint: number, fine: boolean) => {
+  /** How much of the sky is cloud there, by cells that drift on the wind. */
+  const coverAt = (metres: d.v2f, footprint: number, systems: number) => {
     'use gpu';
-    const cover = coverAt(metres, footprint);
+    const blown = metres + wind.$;
+    const cells = weather.at(blown, d.f32(41_000), footprint);
+    const small = weather.at(blown, d.f32(9700), footprint);
+    const shape = cells.y * 0.62 + small.y * 0.3 + (cells.x - 0.5) * 0.5;
+    const ours = std.exp(-std.dot(metres, metres) / (OURS * OURS)) * 0.75;
+    // A far pixel holds many clouds, so its edges are soft
+    const steep = std.mix(2.6, 1.5, std.smoothstep(150, 1500, footprint));
+    return std.saturate((shape - 0.46 + systems + ours) * steep);
+  };
+
+  /** Cloud at a point that a ray meets after `t` metres, cut finer near the eye. */
+  const thickness = (
+    metres: d.v2f,
+    height: number,
+    footprint: number,
+    systems: number,
+    t: number,
+  ) => {
+    'use gpu';
     const share = (height - BASE) / (CEILING - BASE);
-    if (cover <= 0.01 || share <= 0 || share >= 1) {
+    if (share <= 0 || share >= 1) {
+      return d.f32(0);
+    }
+    const cover = coverAt(metres, footprint, systems);
+    if (cover <= 0.01) {
       return d.f32(0);
     }
     // Flat below and heaped above, taller where there is more of it
     const top = 0.25 + 0.75 * cover;
     const body = std.smoothstep(0, 0.09, share) * std.smoothstep(top, top * 0.35, share);
     let dense = cover * body;
-    const point = d.vec3f(metres.x, height, metres.y);
+    const point = d.vec3f(metres.x + wind.$.x, height, metres.y + wind.$.y);
     const puffs = weather.solid(point / 2300);
     dense = dense - (1 - puffs.x) * 0.55;
-    if (fine && dense > 0) {
+    if (t < 9000 && dense > 0) {
       const wisps = weather.solid(point / 520);
       dense -= (1 - wisps.y) * 0.2 * (1 - std.saturate(dense * 1.6));
+      // Within a cloud the eye sees it torn
+      const torn = std.smoothstep(0.5, 0.64, weather.solid(point / d.vec3f(2600, 1100, 2600)).z);
+      dense *= std.mix(1, 0.03 + torn, std.smoothstep(1500, 300, t));
     }
     return std.saturate(dense * 2.4);
   };
@@ -91,11 +113,12 @@ export function createClouds(air: Air, weather: Weather) {
     const up = d.vec3f(bearing * std.sin(angle), std.cos(angle)).xzy;
     const slant = std.max(std.abs(std.dot(direction, up)), 0.02);
     const footprint = (t * 1000 * pixel) / std.sqrt(slant);
-    const cover = coverAt(metres, footprint);
+    const systems = systemsAt(metres, footprint);
+    const cover = coverAt(metres, footprint, systems);
     // Heaps shade each other away from the sun
     const sun = air.sun();
     const reach = std.max(footprint * 2, 700);
-    const beside = coverAt(metres + sun.xz * reach, footprint);
+    const beside = coverAt(metres + sun.xz * reach, footprint, systems);
     const relief = std.saturate(1 + (cover - beside) * 0.9);
     const light = air.lightAt(d.f32(CEILING / 1000));
     const facing = std.saturate(std.dot(up, sun));
@@ -109,6 +132,10 @@ export function createClouds(air: Air, weather: Weather) {
   };
 
   return {
+    /** Blows the clouds along for `time` seconds. */
+    drift(time: number) {
+      wind.write(d.vec2f(time * -26, time * 9));
+    },
     /** The clouds along a ray from the eye. `offset` from 0 to 1 staggers the steps. */
     march: (direction: d.v3f, pixel: number, offset: number) => {
       'use gpu';
@@ -140,10 +167,9 @@ export function createClouds(air: Air, weather: Weather) {
       if (flatShare > 0) {
         const middle = std.select(low.y, high.x, h * 1000 > CEILING);
         const flat = sheet(direction, middle, pixel);
+        const haze = air.between(direction, middle);
         far = Veil({
-          light:
-            air.through(flat.light, direction, middle) -
-            air.through(d.vec3f(), direction, middle) * flat.through,
+          light: flat.light * haze.kept + haze.added * (1 - flat.through),
           through: flat.through,
         });
         if (flatShare >= 1) {
@@ -157,6 +183,7 @@ export function createClouds(air: Air, weather: Weather) {
       const wide = lobe(cosine, d.f32(0.2));
       const above = air.lightAt(d.f32(CEILING / 1000));
       const last = std.min(end, FAR / 1000) * 1000;
+      const systems = systemsAt(direction.xz * ((start + last / 1000) * 500), d.f32(1000));
       let through = d.f32(1);
       let light = d.vec3f();
       let depth = d.f32(0);
@@ -173,7 +200,7 @@ export function createClouds(air: Air, weather: Weather) {
         const height = h * 1000 + mu * t + fall;
         const metres = direction.xz * t;
         const footprint = t * pixel * 2;
-        const dense = thickness(metres, height, footprint, t < 9000);
+        const dense = thickness(metres, height, footprint, systems, t);
         if (dense > 0.005 && close === 0) {
           // Goes back to where the cloud may begin, and looks closer
           t -= step * 0.85;
@@ -190,7 +217,13 @@ export function createClouds(air: Air, weather: Weather) {
           for (let k = 0; k < LIGHT_STEPS; k++) {
             gone += reach;
             shade +=
-              thickness(metres + sun.xz * gone, height + sun.y * gone, footprint, false) * reach;
+              thickness(
+                metres + sun.xz * gone,
+                height + sun.y * gone,
+                footprint,
+                systems,
+                d.f32(FAR),
+              ) * reach;
             reach *= 1.85;
           }
           const optical = shade * EXTINCTION;
@@ -227,9 +260,8 @@ export function createClouds(air: Air, weather: Weather) {
       const shown = 1 - through;
       if (shown > 0.001) {
         const middle = depth / std.max(weight, 1e-4) / 1000;
-        const hazed =
-          air.through(light, direction, middle) -
-          air.through(d.vec3f(), direction, middle) * through;
+        const haze = air.between(direction, middle);
+        const hazed = light * haze.kept + haze.added * (1 - through);
         // The table of the sky is too coarse to tell what little air lies before a near cloud
         light = std.mix(light, hazed, std.smoothstep(0.2, 1.4, middle));
       }

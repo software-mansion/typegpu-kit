@@ -10,8 +10,9 @@ const PALE = d.vec3f(0.95, 0.93, 0.88);
 const WHITE = d.vec3f(1.05, 1.04, 1);
 const INK_Z = THICK + 0.02;
 const ON_BUTTON = THICK + RAISED * 1.02;
-/** Every word on the page. `dark` draws those between the slabs in ink, for a bright sky. */
-export function wordsOf(layout: Layout, dark: boolean): Word[] {
+/** Every word on the page. `dark` draws those between the slabs in ink, for
+ * a bright sky, and `sunny` those over the clouds. */
+export function wordsOf(layout: Layout, dark: boolean, sunny: boolean): Word[] {
   const { narrow, k, half, footer, banner, header } = layout;
   const words: Word[] = [];
   const [fx, fy] = footer.half as [number, number];
@@ -101,9 +102,17 @@ export function wordsOf(layout: Layout, dark: boolean): Word[] {
     low,
     { align: 'center' },
   );
-  page(narrow ? 'Cloud-\nnative.' : 'Cloud-native.', STOPS.clouds, 0, 0, large * 1.35, low, {
-    align: 'center',
-  });
+  page(
+    narrow ? 'Cloud-\nnative.' : 'Cloud-native.',
+    STOPS.clouds,
+    0,
+    0,
+    large * 1.35,
+    sunny ? NAVY : WHITE,
+    {
+      align: 'center',
+    },
+  );
   page(
     narrow ? 'Not a\nlanding\npage.' : 'Not a landing page.',
     STOPS.plane,
@@ -123,8 +132,7 @@ export function wordsOf(layout: Layout, dark: boolean): Word[] {
     WHITE,
     {
       align: 'center',
-      baseline: 'bottom',
-    } as Partial<Word>,
+    },
   );
   page(
     '- - - - - - - - - - - - - - - - - - - - - - -',
@@ -158,7 +166,7 @@ export function wordsOf(layout: Layout, dark: boolean): Word[] {
   on(ITEMS.header, 'Upsy', -hx + 0.55, 0, 0.8);
   if (!narrow) {
     ['Pricing', 'Docs', 'Oxygen'].forEach((text, i) => {
-      on(ITEMS.header, text, hx - 9.4 + i * 1.95, 0, 0.44);
+      on(ITEMS.header, text, hx - 9.3 + [0, 2.35, 4][i]!, 0, 0.44);
     });
   }
   on(ITEMS.header, 'Log in', header.button[0]!, 0, narrow ? 0.4 : 0.46, {

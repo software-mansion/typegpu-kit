@@ -56,19 +56,27 @@ export function createHands(stage: Stage, wake: () => void) {
     wake();
   };
 
+  const press = (x: number, y: number) => {
+    if (ride.at < 1 && ride.mode !== 'climb' && over('top', x, y)) ride.climb();
+    else if (ride.at > TALL - 0.5 && (over('accept', x, y) || over('float', x, y))) ride.accept();
+  };
+  /** How far the stroke has gone up and down, and where it began. */
+  let strokes = 0;
+  let began: readonly [number, number] = [0, 0];
+
   const pointing: Pointing = {
     move() {
       if (!ride.playing) ride.touch();
     },
     press(x, y) {
       touch();
-      if (ride.at < 1 && ride.mode !== 'climb' && over('top', x, y)) ride.climb();
-      else if (ride.at > TALL - 0.5 && (over('accept', x, y) || over('float', x, y))) ride.accept();
+      press(x, y);
     },
     drag(x, y, start) {
       touch();
       if (start) {
-        // A stroke that begins on a button is a press that slipped
+        strokes = 0;
+        began = [x, y];
         grabbed = bar.grabs(x) ? 'thumb' : 'page';
         ride.hold();
         last = y;
@@ -76,10 +84,13 @@ export function createHands(stage: Stage, wake: () => void) {
       }
       if (grabbed === 'thumb') wanted = bar.scrolled(y);
       else wanted = Math.min(Math.max(wanted + (y - last) * 1.35, 0), TALL);
+      strokes += Math.abs(y - last);
       last = y;
       ride.move(wanted);
     },
     end() {
+      // A stroke that hardly moved is a press that slipped
+      if (grabbed === 'page' && strokes < 0.02) press(...began);
       grabbed = undefined;
       ride.release();
     },

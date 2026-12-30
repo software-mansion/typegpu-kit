@@ -1,19 +1,21 @@
 import { TALL } from './page.ts';
 
-/** Seconds into the climb, and the screens scrolled by then: slow where the air runs out. */
+/** Seconds into the climb, and the screens scrolled by then: slow at the frog, and in the black. */
 const CLIMB: readonly (readonly [number, number])[] = [
   [0, 0],
-  [0.55, 0.45],
-  [1.35, 2.1],
-  [2.4, 3.45],
-  [3.5, 5.1],
-  [4.6, 6.6],
-  [5.9, 8.45],
-  [7, 9.7],
-  [8.2, 10.9],
-  [9.5, 12.4],
-  [11, 14.05],
-  [11.9, TALL],
+  [0.5, 0.5],
+  [1.2, 2.1],
+  [2.1, 3.4],
+  [3, 4.9],
+  [3.8, 6.1],
+  [4.8, 7.15],
+  [5.6, 7.85],
+  [6.4, 8.15],
+  [7.1, 8.9],
+  [9, 10.9],
+  [9.8, 11.6],
+  [11, 13.2],
+  [12, TALL],
 ];
 /** Screens a second that gravity adds every second. */
 const PULL = 1.6;
@@ -84,6 +86,10 @@ export function createRide(events: Events) {
     since: 0,
     /** Seconds of the fall that a cookie takes part in, or -1. */
     falling: -1,
+    /** How much of the cookie has come along on the fall, 0 to 1. */
+    company: 0,
+    /** How burnt the cookie is, 0 to 1. */
+    char: 0,
     /** Screens that the last fall started from. */
     from: 0,
     gravity: 1,
@@ -118,6 +124,7 @@ export function createRide(events: Events) {
     accept() {
       if (ride.falling >= 0) return;
       ride.speed = 0;
+      ride.char = 0;
       ride.from = ride.at;
       ride.falling = 0;
       hang = 0;
@@ -130,6 +137,7 @@ export function createRide(events: Events) {
       ride.held = true;
       ride.falling = -1;
       ride.speed = 0;
+      wanted = ride.at;
       ride.enter('free');
     },
     /** Moves a held page to a place. */
@@ -137,10 +145,17 @@ export function createRide(events: Events) {
       if (!ride.held) return;
       wanted = Math.min(Math.max(at, 0), TALL);
     },
+    /** Puts the page back in the street, to rest there `wait` seconds before the show goes on. */
+    settle(wait: number) {
+      ride.falling = -1;
+      ride.company = 0;
+      ride.enter('rest');
+      ride.since = -wait;
+    },
     release() {
       if (!ride.held) return;
       ride.held = false;
-      hang = HANG;
+      if (ride.mode === 'free' && ride.falling < 0) hang = HANG;
     },
     /** Pushes the page by screens, as a wheel does. */
     push(by: number) {
@@ -165,6 +180,11 @@ export function createRide(events: Events) {
         fly(dt);
       }
       if (ride.falling >= 0) ride.falling += dt;
+      if (ride.mode !== 'splash') {
+        const joining = ride.falling >= 0 ? dt / 0.95 : -dt / 0.5;
+        ride.company = Math.min(Math.max(ride.company + joining, 0), 1);
+      }
+      ride.char = ride.company > 0 ? Math.min(ride.char + ride.heat * dt * 1.2, 1) : 0;
     },
   };
   let wanted = 0;
@@ -182,6 +202,8 @@ export function createRide(events: Events) {
     const orbiting = ride.at > ORBIT && ride.falling < 0;
     const drag = ride.falling >= 0 ? 0 : hang > 0 || orbiting ? 3.2 : 0.25;
     ride.speed *= Math.exp(-dt * drag);
+    // In orbit the page drifts up to its header
+    if (hang <= 0 && orbiting) ride.speed += 2.4 * dt;
     if (hang <= 0 && !orbiting) {
       ride.speed -= PULL * ride.gravity * dt;
       if (ride.falling < 0 && ride.speed < -0.6 && ride.at > LOW) {

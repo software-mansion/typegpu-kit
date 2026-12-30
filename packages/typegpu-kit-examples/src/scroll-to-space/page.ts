@@ -62,7 +62,7 @@ const LATITUDE = (48 * Math.PI) / 180;
 const SEASON = (14 * Math.PI) / 180;
 
 /** A unit vector towards the sun at an hour of the day, where the page faces -z. */
-export function sunAt(hour: number) {
+export function towardsSun(hour: number) {
   const turn = ((hour - 12) * Math.PI) / 12;
   const up =
     Math.sin(LATITUDE) * Math.sin(SEASON) + Math.cos(LATITUDE) * Math.cos(SEASON) * Math.cos(turn);
@@ -92,8 +92,8 @@ export const STOPS = {
   geese: 3.35,
   clouds: 5.75,
   plane: 6.85,
-  frog: 8.65,
-  edge: 11.15,
+  frog: 7.95,
+  edge: 11.2,
   station: 12.55,
   top: TALL,
 } as const;

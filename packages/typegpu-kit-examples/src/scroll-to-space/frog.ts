@@ -75,6 +75,10 @@ export const frog: Look = {
     'use gpu';
     const p = point + d.vec3f(0, 4.1, 0);
     const balloon = std.min(envelope(p), cords(p));
+    if (p.y > 3) {
+      // Up here the frog is farther than its height tells
+      return std.min(balloon, p.y - 1.8);
+    }
     const creature = std.min(std.min(frogBody(p, time), eyes(p)), std.min(scarf(p, time), pad(p)));
     return std.min(balloon, creature);
   },

@@ -12,7 +12,7 @@ const LOCAL = 90_000;
 const FIELD = 260;
 
 /** What the ground looks like where the sun and the sky shine on it. */
-export const Surface = d.struct({ color: d.vec3f, wet: d.f32 });
+const Cover = d.struct({ color: d.vec3f, wet: d.f32 });
 
 /** Ground from the pavement to the continents: fields, woods, seas and sand from tiling noise. */
 export function createLand(air: Air, weather: Weather) {
@@ -54,7 +54,7 @@ export function createLand(air: Air, weather: Weather) {
     const shallows = std.smoothstep(0, 0.5, dry);
     const sea = std.mix(d.vec3f(0.006, 0.022, 0.05), d.vec3f(0.02, 0.13, 0.15), shallows);
     const wet = 1 - std.smoothstep(0.45, 0.55, dry);
-    return Surface({ color: std.mix(color, sea, wet), wet });
+    return Cover({ color: std.mix(color, sea, wet), wet });
   };
 
   return {

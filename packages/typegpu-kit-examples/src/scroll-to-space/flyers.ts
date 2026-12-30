@@ -66,7 +66,7 @@ const blade = (x: number, along: number, reach: number, chord: number) => {
   const share = std.saturate(along / reach);
   const wide = chord * std.sqrt(std.max(1 - share * share * 0.92, 0.02));
   // Feathers part at the back edge
-  const fringe = 0.035 * std.abs(std.sin(along * 13));
+  const fringe = 0.022 * std.abs(std.sin(along * 13));
   return std.max(std.abs(x + chord * 0.25 * share) - wide + fringe, along - reach, -along);
 };
 const feathers = (point: d.v3f, time: number) => {
@@ -126,7 +126,7 @@ export const goose: Look = {
     }
     if (feathers(p, time) < goosey(p)) {
       const tip = std.smoothstep(1.35, 1.6, std.abs(p.z)) + std.smoothstep(-0.12, -0.2, p.x) * 0.8;
-      return matte(std.mix(grey, INK * 2, std.saturate(tip)), d.f32(0.05));
+      return matte(std.mix(grey, d.vec3f(0.13, 0.12, 0.12), std.saturate(tip)), d.f32(0.05));
     }
     let color = std.mix(
       d.vec3f(0.86, 0.84, 0.78),

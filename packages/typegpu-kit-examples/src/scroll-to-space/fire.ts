@@ -13,13 +13,15 @@ const Wind = d.struct({
   aspect: d.f32,
   /** Seconds since the milk began to cover the page, below 0 before. */
   milk: d.f32,
+  /** Where the glass stands across the picture, in heights of it from the middle. */
+  glass: d.f32,
 });
 const Spot = d.struct({ position: d.vec4f, local: d.vec2f });
 
 /** What the fall does to the air: glowing gas round the cookie, streaks, and milk over it all. */
 export function createFire(root: TgpuRoot, items: Items, weather: Weather) {
   const wind = root.createUniform(Wind);
-  const values = { time: 0, heat: 0, speed: 0, aspect: 1, milk: -1 };
+  const values = { time: 0, heat: 0, speed: 0, aspect: 1, milk: -1, glass: 0 };
   let first = true;
 
   const plasma = passes.drawing({
@@ -34,8 +36,8 @@ export function createFire(root: TgpuRoot, items: Items, weather: Weather) {
       'use gpu';
       const item = items.uniform.$[ITEMS.cookie];
       const local =
-        d.vec2f(d.f32(vertex & 1) * 2 - 1, d.f32(vertex >>> 1)) * d.vec2f(3.4, 12) -
-        d.vec2f(0, 2.4);
+        d.vec2f(d.f32(vertex & 1) * 2 - 1, d.f32(vertex >>> 1)) * d.vec2f(3.4, 13) -
+        d.vec2f(0, 3.4);
       const world = item.position + d.vec3f(local * item.scale, 0);
       return Spot({ position: cameras.toClip(world), local });
     },
@@ -60,7 +62,10 @@ export function createFire(root: TgpuRoot, items: Items, weather: Weather) {
       const streaks = std.smoothstep(0.3, 0.75, fine * 0.65 + flow * 0.42);
       const body =
         inside * streaks * std.smoothstep(-0.4, 0.8, up) * std.exp(-std.max(up, 0) * 0.27) * 1.7;
-      const edge = std.smoothstep(3.4, 2.2, std.abs(local.x)) * std.smoothstep(9.6, 6.5, up);
+      const edge =
+        std.smoothstep(3.4, 2.2, std.abs(local.x)) *
+        std.smoothstep(9.6, 6.5, up) *
+        std.smoothstep(-3.4, -1.9, up);
       const fire = (shock * 1.7 + halo + body) * heat * edge;
       const hot = std.saturate(fire * 0.55);
       const color = std.mix(d.vec3f(1, 0.16, 0.03), d.vec3f(1, 0.72, 0.42), hot);
@@ -95,7 +100,7 @@ export function createFire(root: TgpuRoot, items: Items, weather: Weather) {
         randf.sample();
         const shown = std.step(0.8, randf.sample());
         const tail = std.smoothstep(0, 0.1, along) * std.smoothstep(0.5, 0.1, along);
-        light += shown * tail * std.exp(-across * across * 26);
+        light += shown * tail * std.exp(-across * across * std.mix(9, 40, randf.sample())) * 0.8;
       }
       const side = std.smoothstep(0.1, 0.75, std.abs(x) / (wind.$.aspect * 0.5));
       const heat = wind.$.heat;
@@ -131,7 +136,10 @@ export function createFire(root: TgpuRoot, items: Items, weather: Weather) {
         0.17 * std.sin(x * 4.1 + 1.3) + 0.12 * std.sin(x * 9.7 + 0.4) + 0.05 * std.sin(x * 17 + 2);
       // The top edge flies up and overshoots; then the bottom edge follows it out, or drips hang
       const rise = 1 - std.pow(std.saturate(t / 0.34), 0.6) * 1.75;
-      const top = rise + lobes * std.saturate(1.4 - t * 2) + 0.05 * std.sin(x * 9 + t * 7);
+      // It wells up over the glass first
+      const spread =
+        std.min(std.length(d.vec2f(x - wind.$.glass, 0.12)) * 1.2, 1) * std.saturate(1 - t * 2.9);
+      const top = rise + spread + lobes * std.saturate(1.4 - t * 2) + 0.05 * std.sin(x * 9 + t * 7);
       const gone = std.max(t - 0.5, 0);
       const fall = gone * gone * 3.6;
       const hem = -0.3 + fall * (1 + drips) + drips * 0.8 * std.saturate(gone * 3);

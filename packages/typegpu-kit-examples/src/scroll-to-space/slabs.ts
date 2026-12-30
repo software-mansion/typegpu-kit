@@ -58,7 +58,7 @@ export const footer: Look = {
   label: 'footer',
   item: ITEMS.footer,
   bounds: d.vec3f(1, 1, 0.75),
-  sized: true,
+  sized: 'flat',
   field: (p, pressed, size) => {
     'use gpu';
     return std.min(
@@ -86,7 +86,7 @@ export const header: Look = {
   label: 'header',
   item: ITEMS.header,
   bounds: d.vec3f(1, 1, 0.6),
-  sized: true,
+  sized: 'flat',
   field: (p, _pressed, size) => {
     'use gpu';
     return std.min(
@@ -106,7 +106,7 @@ export const banner: Look = {
   label: 'cookie banner',
   item: ITEMS.banner,
   bounds: d.vec3f(1, 1, 0.75),
-  sized: true,
+  sized: 'flat',
   field: (p, pressed, size) => {
     'use gpu';
     const half = d.vec2f(size.w, SMALL);

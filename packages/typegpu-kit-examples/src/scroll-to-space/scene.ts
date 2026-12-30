@@ -28,10 +28,10 @@ import { frog } from './frog.ts';
 import { createHands } from './hands.ts';
 import { createLand } from './land.ts';
 import { layOut, place } from './layout.ts';
-import { FOV, heightAt, layerAt, PAGE, readable, shiftAt, sunAt } from './page.ts';
-import { createItems, createProp } from './props.ts';
+import { FOV, heightAt, layerAt, PAGE, readable, shiftAt, towardsSun } from './page.ts';
+import { createItems, createProp, ITEMS } from './props.ts';
 import { createRide } from './ride.ts';
-import { cookie, milk } from './snack.ts';
+import { cookie, GLASS, milk } from './snack.ts';
 import type { Look } from './shapes.ts';
 import { banner, footer, header } from './slabs.ts';
 import { createTown } from './town.ts';
@@ -67,7 +67,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const air = createAir(root);
   const land = createLand(air, weather);
   const town = createTown(air);
-  const clouds = createClouds(air, weather);
+  const clouds = createClouds(root, air, weather);
   const backdrop = createBackdrop(root, { air, land, town, clouds, veil: screen.veil, pixel });
   const items = createItems(root);
   const font = text.font(root, options.font);
@@ -92,6 +92,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   });
   scene.add(
     backdrop.world,
+    fire.streaks,
     seen(station, 5),
     seen(plane, 4),
     seen(kite, 6),
@@ -101,7 +102,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     seen(header, 2),
     seen(banner, 3),
     words.set.drawing,
-    fire.streaks,
     fire.plasma,
     seen(cookie, 2),
     seen(milk, 6),
@@ -139,7 +139,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     splash() {
       state.splash = 1e-3;
       state.shake = 1;
-      poured = -0.75;
+      poured = -0.72;
       pouring = true;
       audio.splash();
     },
@@ -171,8 +171,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let shape = 0;
   let dark = true;
   let time = 0;
-  let sun = sunAt(values.hour);
-  let written = '';
+  let sun = towardsSun(values.hour);
+  /** What the air's tables were last baked for. */
+  let hour = -1;
+  let haze = -1;
+  let eye = -1;
 
   return {
     settings,
@@ -186,7 +189,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       hands.show(dt);
       ride.gravity = values.gravity;
       if (options.page === undefined) ride.update(dt);
-      if (ride.mode === 'splash') state.splash += dt;
+      // Time holds its breath as the cookie lands
+      const slow = ride.mode === 'splash' ? 0.35 + 0.65 * Math.min(ride.since / 0.6, 1) : 1;
+      if (ride.mode === 'splash') state.splash += dt * slow;
       state.shake *= Math.exp(-dt * 6);
       for (const name of ['footer', 'banner'] as const) {
         down[name] -= dt;
@@ -195,7 +200,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
       if (pouring) {
         const before = poured;
-        poured += dt;
+        poured += dt * slow;
         if (before < COVERED && poured >= COVERED) {
           // Behind the milk the page is put back, at another hour when nobody is there
           if (ride.playing) {
@@ -203,32 +208,42 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
             values.hour = HOURS[trip % HOURS.length]!;
           }
           state.splash = 0;
-          ride.falling = -1;
-          ride.enter('rest');
+          ride.settle(WAVE - COVERED - 0.25);
         }
         if (poured > WAVE) pouring = false;
       }
 
-      sun = sunAt(values.hour);
+      sun = towardsSun(values.hour);
       const inked = sun.y > 0.12;
       if (shape !== aspect || dark !== inked || first) {
         shape = aspect;
         dark = inked;
         ray.layout = layOut(aspect);
-        words.write(wordsOf(ray.layout, dark));
+        words.write(wordsOf(ray.layout, dark, sun.y > -0.02));
       }
       place(items, ray.layout, ride, time, state);
       items.write();
 
       const middle = shiftAt(ride.at) + state.shake * 0.45 * Math.sin(time * 47);
+      // The lens closes in on the glass over the last of the fall
+      const { position: glass } = items.values[ITEMS.milk]!;
+      const landing =
+        ride.mode === 'splash' ? 1 : ride.falling >= 0 ? Math.max(1 - ride.at / 1.6, 0) : 0;
+      const zoom = 1 + 0.55 * landing * landing * (3 - 2 * landing);
       const lens = mat4.perspective(FOV, aspect, 0.1, 2000);
-      lens[9] = middle / (PAGE * TAN);
+      const besides = glass.x / (-glass.z * TAN * aspect);
+      const above = (glass.y + GLASS.milk) / (-glass.z * TAN) - middle / (PAGE * TAN);
+      lens[0]! *= zoom;
+      lens[5]! *= zoom;
+      lens[8] = besides * (zoom - 1);
+      lens[9] = (zoom * middle) / (PAGE * TAN) + above * (zoom - 1);
       view.write(mat4.identity(), lens);
-      pixel.write((2 * TAN) / surface.height);
+      pixel.write((2 * TAN) / surface.height / zoom);
       const metres = heightAt(ride.at);
 
       air.place(sun, values.haze);
       air.raise(metres / 1000);
+      clouds.drift(time);
       Object.assign(fire.values, {
         time,
         heat: ride.heat,
@@ -249,10 +264,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
       if (first) weather.bake(frame.encoder);
       const compute = frame.encoder.beginComputePass();
-      const wanted = `${values.hour} ${values.haze}`;
-      if (wanted !== written) air.bake(compute);
-      written = wanted;
-      air.look(compute);
+      if (hour !== values.hour || haze !== values.haze) air.bake(compute);
+      if (hour !== values.hour || haze !== values.haze || eye !== metres) air.look(compute);
+      ({ hour, haze } = values);
+      eye = metres;
       compute.end();
       veil.record(frame);
       scene.record(frame);

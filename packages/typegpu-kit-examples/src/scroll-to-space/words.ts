@@ -6,11 +6,10 @@ import { GLOW, type Items } from './props.ts';
 const COUNT = 32;
 
 const Tag = d.struct({
-  item: d.u32,
+  /** Aligned, since a uniform's rows stand 16 bytes apart. */
+  item: d.align(16, d.u32),
   /** 1 for ink that the light falls on, 0 for letters as bright as their colour. */
   lit: d.f32,
-  /** Metres that the letters stand from the eye's page, for those that belong to no slab. */
-  pad: d.vec2f,
 });
 
 export interface Word {
@@ -20,16 +19,14 @@ export interface Word {
   readonly at: readonly [number, number, number];
   readonly em: number;
   readonly color: d.v3f;
-  readonly alpha?: number;
   readonly lit?: boolean;
   readonly align?: 'left' | 'center' | 'right';
-  readonly wrap?: number;
 }
 
 /** Words that stand on the slabs of the page and between them, and turn with them. */
 export function createWords(root: TgpuRoot, font: Font, air: Air, items: Items) {
   const tags = root.createUniform(d.arrayOf(Tag, COUNT));
-  const values = Array.from({ length: COUNT }, () => ({ item: 0, lit: 1, pad: d.vec2f() }));
+  const values = Array.from({ length: COUNT }, () => ({ item: 0, lit: 1 }));
   const set = text.create(root, font, {
     capacity: COUNT,
     length: 48,
@@ -53,7 +50,7 @@ export function createWords(root: TgpuRoot, font: Font, air: Air, items: Items) 
       // Pale words between the slabs carry a soft shade, to be read over cloud and sea
       const pale = std.step(0.5, fragment.color.x) * (1 - tag.lit) * fragment.color.w;
       const shade =
-        std.smoothstep(-1, 0.1, fragment.round / std.max(fragment.reach, 1)) * 0.42 * pale;
+        std.smoothstep(-1, 0.25, fragment.round / std.max(fragment.reach, 1)) * 0.55 * pale;
       return d.vec4f(
         fragment.color.xyz * std.mix(d.vec3f(1), felt, tag.lit) * ink,
         std.max(ink, shade),
@@ -73,10 +70,9 @@ export function createWords(root: TgpuRoot, font: Font, air: Air, items: Items) 
           em: word.em,
           align: word.align ?? 'left',
           tracking: -0.015,
-          ...(word.wrap && { wrap: word.wrap, leading: 1.02 }),
         });
         set.labels.patch({
-          [k]: { position: [...word.at], color: d.vec4f(word.color, word.alpha ?? 1) },
+          [k]: { position: [...word.at], color: d.vec4f(word.color, 1) },
         });
       });
       for (let k = words.length; k < count; k++) set.write(k, '', { em: 1 });
