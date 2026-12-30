@@ -57,7 +57,6 @@ export function createWind(root: TgpuRoot) {
       drift.z = (drift.z + breeze.z * dt * 0.6 + dt * 0.15) % CELLS;
       weather.write(state);
     },
-    destroy: () => cache.destroy(),
   };
 }
 

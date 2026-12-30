@@ -3,7 +3,8 @@
 import type { meshPool } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
 import { hexToLinearRgb } from './colours.ts';
-import { FINISH, type Street } from './street.ts';
+import { FINISH } from './stone.ts';
+import type { Street } from './street.ts';
 
 type Vec3 = readonly [number, number, number];
 type Rgb = [number, number, number];

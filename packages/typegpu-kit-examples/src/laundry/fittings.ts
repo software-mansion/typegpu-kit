@@ -104,6 +104,11 @@ export function createFittings(
   });
   const BLUE = hexToLinearRgb('#1b4fa3');
   const WHITE = hexToLinearRgb('#fbf8f0');
+  let hushed = false;
+  const write = (i: number, words: string) => {
+    const rows = words.split('\n').length;
+    lettering.write(i, words, { em: rows > 1 ? 0.118 : 0.15, tracking: 0.03, leading: 1.1 });
+  };
   const hung = signs.map((sign, i) => {
     const { width, height } = sign;
     const plate = (grow: number, color: d.v3f) =>
@@ -118,14 +123,19 @@ export function createFittings(
       scale: [0.025, width + 0.6, 0.025],
       color: [0.02, 0.022, 0.026],
     });
-    const rows = sign.words.split('\n').length;
-    lettering.write(i, sign.words, { em: rows > 1 ? 0.118 : 0.15, tracking: 0.03, leading: 1.1 });
+    write(i, sign.words);
     return { sign, rim: plate(0.05, WHITE), face: plate(0.02, BLUE), bar };
   });
 
   return {
     cords: cords.drawing,
     lettering: lettering.drawing,
+    /** Turns the left-hand sign to what a tap on it would do next. */
+    shush(quiet: boolean) {
+      if (quiet === hushed) return;
+      hushed = quiet;
+      write(0, quiet ? 'PLEASE\nDISTURB' : signs[0]!.words);
+    },
     /** Hangs the signs `x` metres either side of the middle of the street. */
     hangSigns({ x, y, z }: Layout['signs']) {
       lettering.labels.patch(

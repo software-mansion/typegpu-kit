@@ -37,23 +37,20 @@ interface Print {
   readonly color: string;
   readonly align?: 'left' | 'center' | 'right';
   readonly tracking?: number;
-  /** An outline, on the number of a jersey. */
-  readonly edge?: boolean;
 }
 
 const NAVY = '#17306b';
-const jersey = (piece: number, calls: string): readonly Print[] => [
+const jersey = (piece: number): readonly Print[] => [
   { piece, words: 'MAMMA', at: [0, -0.25], em: 0.158, color: NAVY, tracking: 0.05 },
-  { piece, words: calls, at: [0, -0.63], em: 0.64, color: '#d3261d', edge: true, tracking: -0.02 },
   { piece, words: 'MISSED CALLS', at: [0, -0.985], em: 0.082, color: NAVY, tracking: 0.08 },
 ];
 
-/** Little sewn labels, as the head of a notification: the app, and when it came. */
+/** Sewn-on labels, the head of each notification: the app, and when it came. */
 const LABELS = [
-  { piece: 2, at: [-0.76, -1.255], app: 'NONNA', when: '2 min', hue: '#d64a3a' },
-  { piece: 6, at: [-0.27, -1.2], app: 'LIDO', when: '06:02', hue: '#f2784b' },
-  { piece: 7, at: [-0.33, -0.63], app: 'SNOOZY', when: '07:10', hue: '#6a5acd' },
-  { piece: 3, at: [0.2, -0.56], app: 'DIARY', when: 'now', hue: '#2f7de1' },
+  { piece: 2, at: [-0.62, -1.19], size: 2.3, words: 'NONNA 2 min', hue: '#d64a3a' },
+  { piece: 3, at: [-0.055, -0.068], size: 1.45, words: 'DIARY now', hue: '#2f7de1' },
+  { piece: 6, at: [-0.08, -1.05], size: 1.95, words: 'LIDO now', hue: '#f2784b' },
+  { piece: 7, at: [-0.07, -0.6], size: 1.75, words: 'SNOOZY 7:10', hue: '#6a5acd' },
 ] as const;
 
 const PRINTS: readonly Print[] = [
@@ -63,12 +60,12 @@ const PRINTS: readonly Print[] = [
   { piece: 6, words: '06:02', at: [0, -0.72], em: 0.25, color: '#ffffff' },
   { piece: 7, words: '4h 12m', at: [0, -0.27], em: 0.215, color: '#4b3f9e', tracking: -0.01 },
   { piece: 7, words: 'NEW LOW', at: [0, -0.45], em: 0.09, color: '#4b3f9e', tracking: 0.18 },
-  ...LABELS.map(({ piece, at: [u, v], app, when }): Print => {
+  ...LABELS.map(({ piece, at: [u, v], size, words }): Print => {
     return {
       piece,
-      words: `${app} ${when}`,
-      at: [u - 0.052, v],
-      em: 0.039,
+      words,
+      at: [u - 0.05 * size, v],
+      em: 0.04 * size,
       color: '#26262b',
       align: 'left',
     };
@@ -90,10 +87,38 @@ const edged = (fragment: text.Fragment) => {
   return d.vec4f(rgb * gap, gap);
 };
 
+/** Metres a digit of a jersey's number is drawn in, and where the number's middle is. */
+export const DIGIT = { width: 0.46, height: 0.56, v: -0.63 };
+/** Half the width of each digit and the gap after it, in metres. */
+const HALVES = [0.2, 0.135, 0.185, 0.19, 0.2, 0.185, 0.195, 0.175, 0.19, 0.195];
+
+/** The digits of a number of two, and how far each stands from the number's middle. */
+export function digitsOf(
+  calls: number,
+): readonly [tens: number, ones: number, u: number, v: number] {
+  const [tens, ones] = [Math.floor(calls / 10) % 10, calls % 10];
+  return [tens, ones, -HALVES[ones]!, HALVES[tens]!];
+}
+
+/** Puts each digit on a layer of its own. */
+const onDigit = (position: d.v3f, offset: d.v2f) => {
+  'use gpu';
+  const at = (position.xy + offset) / d.vec2f(DIGIT.width * 0.5, DIGIT.height * 0.5);
+  const shown = std.abs(position.z - d.f32(passes.layer.$)) < 0.5;
+  return d.vec4f(at, 0.5, 1) * std.select(d.f32(0), d.f32(1), shown);
+};
+
 export function createPrints(root: TgpuRoot, font: Font) {
   const page = targets.create(root, SIZE, {
     dye: { format: 'rgba8unorm-srgb', layers: PIECES.length, mips: 8, sampled: true },
   });
+  const numbers = targets.create(
+    root,
+    { width: 232, height: 280 },
+    {
+      digits: { format: 'rgba8unorm-srgb', layers: 10, mips: 6, sampled: true },
+    },
+  );
   const sizes = root.createReadonly(
     d.arrayOf(Placement, PIECES.length),
     PIECES.map(({ width, height }) => ({ width, height })),
@@ -181,8 +206,8 @@ export function createPrints(root: TgpuRoot, font: Font) {
 
   const labels = root.createReadonly(
     d.arrayOf(d.vec4f, LABELS.length * 2),
-    LABELS.flatMap(({ piece, at, hue }) => [
-      d.vec4f(at[0], at[1], piece, 0),
+    LABELS.flatMap(({ piece, at, size, hue }) => [
+      d.vec4f(at[0], at[1], piece, size),
       d.vec4f(hexToLinearRgb(hue), 0),
     ]),
   );
@@ -215,8 +240,8 @@ export function createPrints(root: TgpuRoot, font: Font) {
       for (let i = d.u32(0); i < LABELS.length; i++) {
         const label = d.vec4f(labels.$[i * 2]);
         if (label.z === d.f32(piece)) {
-          const p = uv - label.xy;
-          const tag = cover(box(p - d.vec2f(0.042, 0), d.vec2f(0.153, 0.036), 0.012));
+          const p = (uv - label.xy) / label.w;
+          const tag = cover(box(p - d.vec2f(0.055, 0), d.vec2f(0.166, 0.036), 0.012));
           dye = std.mix(dye, d.vec4f(WHITE, 0.6), tag);
           const icon = cover(box(p + d.vec2f(0.078, 0), d.vec2f(0.017), 0.006));
           dye = std.mix(dye, d.vec4f(labels.$[i * 2 + 1].xyz, 0.7), icon);
@@ -236,16 +261,8 @@ export function createPrints(root: TgpuRoot, font: Font) {
     return d.vec4f((at.x / size.width) * 2, 1 + (at.y / size.height) * 2, 0.5, 1) * shown;
   };
 
-  const shown = [...PRINTS, ...jersey(0, '14'), ...jersey(1, '15')];
-  const plain = shown.filter(({ edge }) => !edge);
-  const numbers = shown.filter(({ edge }) => edge);
-  const lettered = (prints: readonly Print[], shade: typeof ink) => {
-    const set = text.create(root, font, {
-      capacity: prints.length,
-      length: LONGEST,
-      place: onPiece,
-      shade,
-    });
+  const lettered = (prints: readonly Print[], place: typeof onDigit, shade: typeof ink) => {
+    const set = text.create(root, font, { capacity: prints.length, length: LONGEST, place, shade });
     const labelled: Record<number, { position: d.v3f; color: d.v4f }> = {};
     for (const [i, print] of prints.entries()) {
       labelled[i] = {
@@ -255,27 +272,34 @@ export function createPrints(root: TgpuRoot, font: Font) {
       set.write(i, print.words, print);
     }
     set.labels.patch(labelled);
-    return set;
+    return set.drawing;
   };
-  const inks = lettered(plain, ink);
-  const figures = lettered(numbers, edged);
 
   const paint = passes.create(root, { color: page.dye });
-  paint.add(cloths, inks.drawing, figures.drawing);
+  paint.add(cloths, lettered([...PRINTS, ...jersey(0), ...jersey(1)], onPiece, ink));
+  const count = passes.create(root, { color: numbers.digits });
+  count.add(
+    lettered(
+      Array.from({ length: 10 }, (_, digit): Print => {
+        return { piece: digit, words: String(digit), at: [0, 0], em: 0.64, color: '#d3261d' };
+      }),
+      onDigit,
+      edged,
+    ),
+  );
 
   return {
     dye: page.dye,
-    /** Prints another number of calls on the first or the second jersey. */
-    count(which: number, calls: number) {
-      const print = numbers[which]!;
-      figures.write(which, calls > 99 ? '99' : String(calls), print);
-    },
-    /** Dyes every piece. */
+    /** A jersey's digits, a layer each, in premultiplied colour. */
+    digits: numbers.digits,
+    /** Dyes every piece, once, while the scene is made. */
     record() {
       const encoder = root.createCommandEncoder();
       paint.record(encoder);
+      count.record(encoder);
       encoder.submit();
       page.dye.output.generateMipmaps();
+      numbers.digits.output.generateMipmaps();
     },
   };
 }

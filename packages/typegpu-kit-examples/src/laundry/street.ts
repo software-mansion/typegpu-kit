@@ -1,80 +1,12 @@
 // The street the washing hangs across: two rows of plastered houses with windows, shutters, pots
 // and tiled eaves
 
-import { instances, shading, type meshPool } from '@typegpu/kit';
+import { instances, type meshPool } from '@typegpu/kit';
 import { meshes } from '@typegpu/kit/geometry';
-import { perlin2d } from '@typegpu/noise';
 import { mulberry32 } from 'math/random';
-import { d, std, type TgpuRoot } from 'typegpu';
+import { type d, type TgpuRoot } from 'typegpu';
 import { hexToLinearRgb } from './colours.ts';
-
-/** What `Stone` paints a thing as. */
-export const FINISH = {
-  plain: 0,
-  plaster: 1,
-  slats: 2,
-  tile: 3,
-  leaf: 4,
-  glass: 5,
-  fur: 6,
-  roof: 7,
-} as const;
-
-/** Houses, trims and pots, painted by their finish from where they stand. */
-const Stone = instances.define('Stone', {
-  host: { finish: d.f32 },
-  material: (pixel, base) => {
-    'use gpu';
-    const p = pixel.point.position;
-    const n = pixel.point.normal;
-    const finish = pixel.instance.finish;
-    const made = shading.Material(base);
-    // The wall seen face on, along whichever way it runs
-    const flat = std.select(d.vec2f(p.x, p.y), d.vec2f(p.z, p.y), std.abs(n.x) > 0.5);
-    const blotch = perlin2d.sample(flat * 0.55 + 3) + perlin2d.sample(flat * 1.7) * 0.6;
-    const speck = perlin2d.sample(flat * 9) * 0.5 + perlin2d.sample(flat * 31) * 0.4;
-    const streak = perlin2d.sample(d.vec2f(flat.x * 5.5, flat.y * 0.35 + 9));
-
-    const near = std.saturate(1.4 - std.fwidth(p.y) * 30);
-
-    if (finish === FINISH.plaster) {
-      // Washed out by the rain below the eaves, and patched where the plaster came off
-      let coat = base.color * (1 + blotch * 0.16 + speck * 0.07);
-      coat *= 1 - std.saturate(streak * 0.9 - 0.1) * 0.24;
-      const bare = std.smoothstep(0.62, 0.68, blotch + speck * 0.35);
-      const brick = std.step(0.12, std.fract(flat.y / 0.085)) * 0.35 + 0.65;
-      coat = std.mix(coat, d.vec3f(0.42, 0.21, 0.13) * brick, bare * 0.75);
-      made.color = d.vec3f(coat);
-    } else if (finish === FINISH.slats) {
-      const line = std.fract(p.y / 0.052);
-      const gap = std.smoothstep(0.02, 0.12, line) * (1 - std.smoothstep(0.75, 0.98, line) * 0.6);
-      made.color = base.color * (std.mix(0.75, gap, near) * (1 + speck * 0.2));
-    } else if (finish === FINISH.tile) {
-      const own = perlin2d.sample(pixel.instance.position.zy * 7.3 + pixel.instance.position.x);
-      made.color = base.color * (1 + own * 0.75 + speck * 0.25);
-    } else if (finish === FINISH.leaf) {
-      made.color = base.color * (1 + speck * 0.7 + std.saturate(n.y) * 0.25);
-      // Leaves let the low sun through
-      const past = std.saturate(-std.dot(n, shading.towardsSun()));
-      made.emission = base.color * d.vec3f(1.3, 1.35, 0.4) * past * 0.8;
-    } else if (finish === FINISH.fur) {
-      // The ends of the hairs catch a sun behind them
-      const rim = (1 - std.saturate(std.dot(n, pixel.point.view))) ** 2.2;
-      const behind = std.saturate(0.35 - std.dot(pixel.point.view, shading.towardsSun()));
-      made.color = base.color * (1 + speck * 0.25);
-      made.emission = (base.color + 0.08) * d.vec3f(2.6, 1.9, 1.1) * (rim * behind);
-    } else if (finish === FINISH.roof) {
-      // Rows of half-round tiles down the slope, each its own shade of clay
-      const rib = std.abs(std.fract(p.x / 0.3) - 0.5) * 2;
-      const own = perlin2d.sample(d.vec2f(std.floor(p.x / 0.3) * 1.7, std.floor(p.z / 0.34) * 2.3));
-      const lap = std.smoothstep(0.7, 1, std.fract(p.z / 0.34)) * 0.35;
-      made.color = base.color * ((0.45 + rib * 0.75) * (1 + own * 0.6 - lap));
-    } else if (finish === FINISH.glass) {
-      made.color = base.color * (0.6 + 0.4 * std.saturate(blotch + 0.5));
-    }
-    return made;
-  },
-});
+import { FINISH, Stone } from './stone.ts';
 
 const colour = (hex: string) => hexToLinearRgb(hex);
 const TRIM = colour('#f3e3c6');
@@ -163,6 +95,7 @@ export function createStreet(root: TgpuRoot, { pool, doors }: StreetOptions) {
     hinge: number;
     past: number;
     y: number;
+    door: number;
   }[] = [];
   /** The door that what is added next belongs to, or -1. */
   let door = -1;
@@ -247,7 +180,7 @@ export function createStreet(root: TgpuRoot, { pool, doors }: StreetOptions) {
         turnY(side * end * open),
         0.7,
       );
-      if (door < 0) shutters.push({ id, side, end, open, leaf, hinge, past: face - 0.06, y });
+      shutters.push({ id, side, end, open, leaf, hinge, past: face - 0.06, y, door });
     }
     add(box, side, [face, y + high / 2 + 0.06, z], [0.16, 0.12, wide + 0.28], TRIM, 0);
     add(box, side, [face - 0.05, y - high / 2 - 0.05, z], [0.32, 0.08, wide + 0.34], TRIM, 0);
@@ -342,6 +275,13 @@ export function createStreet(root: TgpuRoot, { pool, doors }: StreetOptions) {
   }
 
   let shut = 0;
+  let moved = doors;
+  /** How far a door stands from where it was built. */
+  const offOf = (through: number): readonly [number, number] => {
+    if (through < 0) return [0, 0];
+    const [to, from] = [moved[through]!, doors[through]!];
+    return [to[0] - from[0], to[1] - from[1]];
+  };
   return {
     renderer: set.renderer(),
     random,
@@ -352,11 +292,9 @@ export function createStreet(root: TgpuRoot, { pool, doors }: StreetOptions) {
     /** Moves the houses to `next` metres from the middle of the street, and the doors to theirs. */
     arrange(next: number, at: Doors) {
       walls = next;
+      moved = at;
       for (const { id, side, past, y, z, door: through } of placed) {
-        const [dy, dz] =
-          through < 0
-            ? [0, 0]
-            : [at[through]![0] - doors[through]![0], at[through]![1] - doors[through]![1]];
+        const [dy, dz] = offOf(through);
         set.write(id, { position: [side * (walls + past), y + dy, z + dz] });
       }
     },
@@ -364,13 +302,14 @@ export function createStreet(root: TgpuRoot, { pool, doors }: StreetOptions) {
     shutter(next: number) {
       if (Math.abs(next - shut) < 0.002) return;
       shut = next;
-      for (const { id, side, end, open, leaf, hinge, past, y } of shutters) {
+      for (const { id, side, end, open, leaf, hinge, past, y, door: through } of shutters) {
+        const [dy, dz] = offOf(through);
         const angle = open + (Math.PI - open) * shut;
         set.write(id, {
           position: [
             side * (walls + past - (Math.sin(angle) * leaf) / 2),
-            y,
-            hinge + end * Math.cos(angle) * (leaf / 2),
+            y + dy,
+            dz + hinge + end * Math.cos(angle) * (leaf / 2),
           ],
           rotation: turnY(side * end * angle),
         });

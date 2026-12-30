@@ -5,7 +5,7 @@ import { perlin2d } from '@typegpu/noise';
 import { d, std, type TgpuRoot } from 'typegpu';
 import type { Cloth } from './cloth.ts';
 import { CUT, outlineOf, PIECES } from './pieces.ts';
-import type { Prints } from './prints.ts';
+import { DIGIT, digitsOf, type Prints } from './prints.ts';
 import { SCARF, SCARF_AT, SOCK_AT } from './stitches.ts';
 import type { Pattern } from './tailor.ts';
 import type { Washing } from './washing.ts';
@@ -27,6 +27,8 @@ const Look = d.struct({
   /** 1 soaked, 0 dry. */
   wet: d.f32,
   sewn: d.f32,
+  /** On a jersey, its two digits and how far each stands from the middle. */
+  digits: d.vec4f,
 });
 
 export function createFabric(
@@ -46,6 +48,7 @@ export function createFabric(
     maxAnisotropy: 8,
   });
   const dyes = prints.dye.output.createView(d.texture2dArray());
+  const figures = prints.digits.output.createView(d.texture2dArray());
   const { points, normals, threads } = cloth;
 
   const cornerAt = (vertexIndex: number) => {
@@ -108,6 +111,24 @@ export function createFabric(
     const at = d.vec2f(uv.x / look.width + 0.5, -uv.y / look.height);
     const dyed = std.textureSample(dyes.$, smooth.$, at, corner.piece);
     let dye = d.vec3f(dyed.xyz);
+    const across = std.dpdx(uv);
+    const downward = std.dpdy(uv);
+    if (look.cut === CUT.jersey) {
+      const size = d.vec2f(DIGIT.width, -DIGIT.height);
+      const right = uv.x > (look.digits.z + look.digits.w) * 0.5;
+      const digit = std.select(look.digits.x, look.digits.y, right);
+      const from = d.vec2f(std.select(look.digits.z, look.digits.w, right), DIGIT.v);
+      const on = (uv - from) / size + 0.5;
+      const figure = std.textureSampleGrad(
+        figures.$,
+        smooth.$,
+        on,
+        d.i32(digit),
+        across / size,
+        downward / size,
+      );
+      dye = dye * (1 - figure.w) + figure.xyz;
+    }
     let thick = dyed.w;
 
     const lit = glint(uv, look.cut);
@@ -154,7 +175,7 @@ export function createFabric(
     // Cotton scatters what passes, so it glows wherever the sun is behind it, most towards the sun
     const past = std.saturate(-facing * 0.85 + 0.15);
     const straight = std.saturate(-std.dot(view, sunward));
-    const glow = past * past * (0.27 + 0.5 * straight ** 10);
+    const glow = past * past * (0.125 + 0.42 * straight ** 26);
     const stained = albedo * (0.25 + 0.75 * albedo) * 1.15;
     let light = stained * sun * (through * glow * weave);
     light += albedo * sun * (std.saturate(facing) * 0.42);
@@ -198,6 +219,7 @@ export function createFabric(
           cut,
           wet: washing.garments[i]!.wet,
           sewn: layers - 1,
+          digits: d.vec4f(...digitsOf(washing.garments[i]!.calls)),
         })),
       );
     },

@@ -5,6 +5,7 @@ import type { Cloth, PegState } from './cloth.ts';
 import type { Layout } from './layout.ts';
 import { PIECES } from './pieces.ts';
 import { createRopes } from './ropes.ts';
+import type { Pattern } from './tailor.ts';
 
 /** Seconds washing takes to dry. */
 const DRYING = 13;
@@ -15,8 +16,13 @@ const INDOORS = 1.15;
 /** Metres a second the pulley hauls at. */
 const HAUL = 3.1;
 const FAR = -500;
+/** How far to the left of the camera the last piece of a gust passes, in metres. */
+const PASSING = 1.15;
 /** How far the cloth's edge stands above its line, in metres. */
 const ABOVE = 0.03;
+
+/** What the cat weighs on its line, against a square metre of dry cotton. */
+const CAT = 1.3;
 
 export type State = 'away' | 'hung' | 'loose';
 /** Where the wind takes a piece: over the roofs, or into the camera. */
@@ -30,6 +36,8 @@ export interface Garment {
   goal: number;
   /** Whether it swings out past pieces that already hang on its line. */
   passes: boolean;
+  /** The calls missed, on a jersey. */
+  calls: number;
   /** 1 as it comes out of the wash, 0 dry. */
   wet: number;
   /** Seconds in its state. */
@@ -38,6 +46,8 @@ export interface Garment {
   /** Pegs still to pop, first one first, and the seconds until it does. */
   popping: number[];
   wait: number;
+  /** Seconds between two pegs. */
+  apart: number;
   way: Way;
   side: number;
   readonly first: number;
@@ -58,7 +68,14 @@ export interface Events {
   readonly land: (x: number, wet: number) => void;
 }
 
-export function createWashing(cloth: Cloth, layout: Layout, events: Events) {
+const whole = (g: Garment) => g.state === 'hung' && g.popping.length === 0;
+
+const setState = (g: Garment, state: State) => {
+  g.state = state;
+  g.since = 0;
+};
+
+export function createWashing(cloth: Cloth, pattern: Pattern, layout: Layout, events: Events) {
   let arranged = layout;
   let ropes = createRopes(layout.ropes);
   const pegs: PegState[] = [];
@@ -72,11 +89,13 @@ export function createWashing(cloth: Cloth, layout: Layout, events: Events) {
       speed: 0,
       goal: 0,
       passes: false,
+      calls: 14,
       wet: 0,
       since: 0,
       fresh: true,
       popping: [],
       wait: 0,
+      apart: 0,
       way: 'roofs',
       side: 1,
       first,
@@ -134,13 +153,6 @@ export function createWashing(cloth: Cloth, layout: Layout, events: Events) {
     }
   };
 
-  const whole = (g: Garment) => g.state === 'hung' && g.popping.length === 0;
-
-  const setState = (g: Garment, state: State) => {
-    g.state = state;
-    g.since = 0;
-  };
-
   const washing = {
     garments,
     pegs,
@@ -196,9 +208,7 @@ export function createWashing(cloth: Cloth, layout: Layout, events: Events) {
       if (g.state !== 'hung' || g.popping.length > 0) return;
       const order = [...PIECES[i]!.pegs.keys()].filter((k) => holding(g, k));
       if (side < 0) order.reverse();
-      Object.assign(g, { popping: order, wait, way, side });
-      g.wait = wait;
-      gaps.set(g, apart);
+      Object.assign(g, { popping: order, wait, way, side, apart });
     },
 
     step(dt: number, gust: number, held: number) {
@@ -229,13 +239,14 @@ export function createWashing(cloth: Cloth, layout: Layout, events: Events) {
           if (g.wait <= 0) {
             pop(g, g.popping.shift()!);
             // The last peg fights the longest
-            g.wait = gaps.get(g)! * (g.popping.length === 1 ? 2.6 : 1);
+            g.wait = g.apart * (g.popping.length === 1 ? 2.6 : 1);
             if (g.popping.length === 0) setState(g, 'loose');
           }
         }
         if (held === i && g.state === 'loose') g.since = 0;
         if (g.state === 'loose' && g.since > FLIGHT && held !== i) washing.vanish(i);
       }
+      ropes.hang(arranged.cat.rope, arranged.cat.x, CAT);
       ropes.step(dt, gust);
       follow();
       for (let i = loose.length - 1; i >= 0; i--) {
@@ -284,6 +295,8 @@ export function createWashing(cloth: Cloth, layout: Layout, events: Events) {
             drag: g.state === 'away' ? 20 : 0.35 / heft + 0.12,
             puff: piece.layers === 2 && g.state !== 'away' ? 2.6 / heft : 0,
             shape: piece.layers === 2 && whole(g) && held !== i ? 34 : 0,
+            middle: pattern.middles[i]!,
+            indoors: g.state === 'hung' && g.x < piece.width - arranged.walls ? 1 : 0,
             firstPeg: g.first,
             pegs: piece.pegs.length,
           };
@@ -293,21 +306,21 @@ export function createWashing(cloth: Cloth, layout: Layout, events: Events) {
       return laid;
     },
   };
-  const gaps = new Map<Garment, number>();
 
   const carryOf = (g: Garment, i: number, eye: d.v3f) => {
     const t = g.since;
+    const from = arranged.places[i]![1];
     if (g.way === 'lens') {
-      // Down on the camera, then over it
-      const from = arranged.places[i]![1];
-      const rise = Math.max(t - 0.75, 0) * 14;
-      return d.vec4f((eye.x - from) * 1.5, (eye.y - 0.35) * 1.2 + rise, 3.5 + t * 13, 9);
+      // Past the camera's shoulder, close enough to feel, leaving the street in sight
+      const rise = 0.4 + Math.max(t - 0.55, 0) * 9;
+      return d.vec4f((eye.x - PASSING - from) * 1.5, rise, 2.6 + t * 9, 6);
     }
     const spin = Math.sin(t * 5 + i * 2);
+    // Up between the houses, then away over the roofs
     return d.vec4f(
-      g.side * (1.1 + (i % 3) * 0.5) + spin * 1.2,
-      3.4 + t * 1.6 + Math.cos(t * 4 + i) * 0.8,
-      -1.5 - t * 4.5,
+      g.side * 0.7 - from * 0.45 + spin * 0.9,
+      2.7 + t * 1.7 + Math.cos(t * 4 + i) * 0.7,
+      -0.8 - t * 3.2,
       2 + Math.min(t, 1) * 1.2,
     );
   };

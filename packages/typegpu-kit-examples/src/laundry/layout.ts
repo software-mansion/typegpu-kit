@@ -52,7 +52,7 @@ const WIDE: Layout = {
     [3, 1.1],
   ],
   shots: {
-    open: { target: [-1.35, 0.5, 0], distance: 3.4, yaw: 0.2, pitch: -0.1 },
+    open: { target: [-1.1, 0.6, 0], distance: 3.9, yaw: 0.2, pitch: -0.1 },
     wide: { target: [0.05, 0.72, 0], distance: 5.1, yaw: 0.03, pitch: -0.1 },
     sock: { target: [1.72, 0.55, 0], distance: 3.1, yaw: -0.2, pitch: -0.1 },
   },
@@ -86,7 +86,7 @@ const TALL: Layout = {
     [3, 0],
   ],
   shots: {
-    open: { target: [-0.3, 0.3, 0], distance: 4.3, yaw: 0.14, pitch: -0.1 },
+    open: { target: [-0.12, 0.5, 0], distance: 5.4, yaw: 0.14, pitch: -0.1 },
     wide: { target: [0, 0.92, 0], distance: 6.7, yaw: 0.02, pitch: -0.1 },
     sock: { target: [0.55, 0.2, 0], distance: 3.8, yaw: -0.14, pitch: -0.1 },
   },

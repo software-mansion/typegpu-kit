@@ -46,6 +46,8 @@ export interface Pattern {
   /** The first peg of each piece in the list of all pegs. */
   readonly firstPeg: readonly number[];
   readonly pegs: number;
+  /** The particle nearest the middle of each piece. */
+  readonly middles: readonly number[];
 }
 
 /** Joins a particle to the one `dx`, `dy` further, in batches chosen by its column and row. */
@@ -79,6 +81,7 @@ export function tailor(pieces: readonly Piece[]): Pattern {
     weaves.map((): [Joint[], Joint[]] => [[], []]),
   );
   let pegs = 0;
+  const middles: number[] = [];
 
   for (const [index, piece] of pieces.entries()) {
     firstPeg.push(pegs);
@@ -89,6 +92,7 @@ export function tailor(pieces: readonly Piece[]): Pattern {
     const down = height / (rows - 1);
     const place = (x: number, y: number) => [x * across - width / 2, -y * down] as const;
     const grids: Int32Array[] = [];
+    const start = particles.length;
 
     for (let layer = 0; layer < layers; layer++) {
       const grid = new Int32Array(columns * rows).fill(-1);
@@ -140,6 +144,14 @@ export function tailor(pieces: readonly Piece[]): Pattern {
       }
     }
 
+    const offCentre = (i: number) => {
+      const [u, v] = particles[i]!.uv;
+      return Math.hypot(u, v + height / 2);
+    };
+    let middle = start;
+    for (let i = start; i < particles.length; i++) if (offCentre(i) < offCentre(middle)) middle = i;
+    middles.push(middle);
+
     const [front, back] = grids;
     if (front && back) {
       for (let y = 0; y < rows; y++) {
@@ -174,5 +186,6 @@ export function tailor(pieces: readonly Piece[]): Pattern {
     indices: new Uint32Array(indices),
     firstPeg,
     pegs,
+    middles,
   };
 }

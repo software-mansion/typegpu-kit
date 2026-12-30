@@ -41,7 +41,7 @@ const LIGHT = {
   sunColor: [1, 0.76, 0.47],
   skyTop: [0.5, 0.68, 1],
   skyBottom: [0.86, 0.56, 0.4],
-  skyIntensity: 0.5,
+  skyIntensity: 0.43,
   fogDensity: 0.006,
   fogFalloff: 0.05,
   fogStart: 6,
@@ -71,12 +71,12 @@ export async function createScene(
   const wind = createWind(root);
   const cloth = createCloth(root, { pieces: PIECES, pattern, wind });
   const sound = createSound();
-  const washing = createWashing(cloth, layout, sound);
+  const washing = createWashing(cloth, pattern, layout, sound);
   const font = text.font(root, options.font);
   const prints = createPrints(root, font);
   const fabric = createFabric(root, { cloth, pattern, prints, washing });
   const drops = createDrops(root, cloth, STEP);
-  const day = createDay({ washing, wind, prints, sound, values });
+  const day = createDay({ washing, wind, sound, values });
 
   const view = cameras.orbit(root, {
     size: surface,
@@ -248,20 +248,26 @@ export async function createScene(
       if (next !== layout) {
         layout = next;
         washing.arrange(next);
+        settled = false;
         arrange();
       }
       pose(frame);
 
       const steps = settled ? sim.update(frame.dt) : SETTLED;
+      const settling = !settled;
       settled = true;
       day.move(frame.dt);
       for (let i = 0; i < steps; i++) {
-        day.step(STEP);
+        day.step(STEP, settling);
         washing.step(STEP, day.blowing * 3 + 0.4, day.held);
       }
+      day.listen();
       mood.gust += (day.blowing - mood.gust) * Math.min(frame.dt * 6, 1);
-      mood.shut += ((values.quiet ? 1 : 0) - mood.shut) * Math.min(frame.dt * 2.6, 1);
+      mood.shut +=
+        ((values.quiet && washing.garments.every((g) => g.state === 'away') ? 1 : 0) - mood.shut) *
+        Math.min(frame.dt * 2.6, 1);
       street.shutter(mood.shut);
+      fittings.shush(values.quiet);
       wind.write(steps * STEP);
       const fresh = washing.write(eye, day.held);
       cloth.hand.write({
@@ -277,7 +283,6 @@ export async function createScene(
       const { bird, awake } = day.mood;
       animals.write(time, {
         cat: catAt(),
-        tilt: 0,
         awake,
         pigeon: [bird.x, bird.y, bird.z],
         facing: bird.away > 4.2 ? -1 : 1,

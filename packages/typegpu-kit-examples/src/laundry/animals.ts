@@ -3,7 +3,8 @@
 import type { meshPool } from '@typegpu/kit';
 import { egg, limb, melt, sculpt } from './sculpt.ts';
 import { hexToLinearRgb } from './colours.ts';
-import { FINISH, type Street } from './street.ts';
+import { FINISH } from './stone.ts';
+import type { Street } from './street.ts';
 
 type Rgb = readonly [number, number, number];
 const rgb = (hex: string): Rgb => {
@@ -165,7 +166,6 @@ function wingField(x: number, y: number, z: number): number {
 /** Where the animals are, and how they feel. */
 export interface Mood {
   readonly cat: readonly [x: number, y: number, z: number];
-  readonly tilt: number;
   /** 0 asleep, 1 with one eye open. */
   readonly awake: number;
   readonly pigeon: readonly [x: number, y: number, z: number];
@@ -215,17 +215,15 @@ export function createAnimals(pool: meshPool.MeshPool, street: Street) {
     write(time: number, mood: Mood) {
       const [x, y, z] = mood.cat;
       const breath = 1 + Math.sin(time * 1.9) * 0.022;
-      const roll = mood.tilt;
-      const lie = [0, 0, Math.sin(roll / 2), Math.cos(roll / 2)] as const;
-      set.write(ids.cat, { position: [x, y, z], rotation: [...lie], scale: [1, breath, breath] });
+      set.write(ids.cat, { position: [x, y, z], scale: [1, breath, breath] });
       const swing = Math.sin(time * 1.25) * 0.22 + mood.wind * Math.sin(time * 11) * 0.35;
       const lift = mood.wind * 0.9;
       set.write(ids.tail, {
-        position: [x - 0.345, y + 0.085 - roll * 0.345, z],
+        position: [x - 0.345, y + 0.085, z],
         rotation: [Math.sin(lift / 2), 0, Math.sin(swing / 2), Math.cos(swing / 2)],
       });
       const open = mood.awake;
-      const [ex, ey] = [x + HEAD[0] + 0.048, y + HEAD[1] + 0.024 + roll * 0.4];
+      const [ex, ey] = [x + HEAD[0] + 0.048, y + HEAD[1] + 0.024];
       set.write(ids.eye, {
         position: [ex, ey, z + HEAD[2] + 0.084],
         scale: open > 0.02 ? [0.056, 0.05 * open, 0.028] : [0, 0, 0],
@@ -252,7 +250,7 @@ export function createAnimals(pool: meshPool.MeshPool, street: Street) {
         const [s, c] = [Math.sin((-beat * side) / 2), Math.cos(beat / 2)];
         set.write(id, {
           position: [px, py + 0.15, pz + side * 0.05],
-          rotation: side > 0 ? [s, 0, 0, c] : [s, 0, 0, c],
+          rotation: [s, 0, 0, c],
           scale: [show, show, show * side],
         });
       }

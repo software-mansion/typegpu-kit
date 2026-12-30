@@ -7,7 +7,8 @@ import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import type { Wind } from './wind.ts';
 import { NONE, type Pattern, type Range } from './tailor.ts';
 import type { Piece } from './pieces.ts';
-import { Hand, Joint, Motion, Peg, Thread } from './records.ts';
+import { createGrip } from './grip.ts';
+import { Joint, Motion, Peg, Thread } from './records.ts';
 
 const WORKGROUP = 64;
 /** Seconds of a step, and the substeps it is solved in. */
@@ -19,6 +20,8 @@ const FASTEST = 16;
 /** The hand's reach on the cloth from the point it took, in metres. */
 const GRIP = 0.09;
 const GRAVITY = 9.8;
+/** How fast a piece carried off by the wind opens, per second. */
+const SPREAD = 2.4;
 
 const Span = tgpu.bindGroupLayout({ span: { uniform: d.vec2u } });
 
@@ -55,13 +58,14 @@ export function createCloth(
   const pairs = root.createReadonly(d.arrayOf(Joint, pattern.pairs.length), [...pattern.pairs]);
   const motions = root.createUniform(d.arrayOf(Motion, pieces.length));
   const pegs = root.createUniform(d.arrayOf(Peg, pattern.pegs));
-  const hand = root.createUniform(Hand);
-  const nearest = root.createMutable(d.atomic(d.u32), NONE);
-  const held = root.createMutable(d.vec4f);
 
   const points = position.as('mutable');
   const normals = normal.as('mutable');
   const velocity = speed.as('mutable');
+  /** The middle of each piece, which one that flies spreads out from. */
+  const middles = root.createMutable(d.arrayOf(d.vec4f, pieces.length));
+  const holding = createGrip(root, { count, points, threads });
+  const { hand, held } = holding;
   const pegUvs = pieces.flatMap((piece) => piece.pegs.map(([u, v]) => d.vec2f(u, v)));
 
   /** Lays a piece out below its line in loose folds. */
@@ -117,6 +121,16 @@ export function createCloth(
     normals.$[gid.x] = d.vec4f(n / std.max(std.length(n), 1e-9), 0);
   });
 
+  const gather = tgpu.computeFn({
+    workgroupSize: [16],
+    in: { gid: d.builtin.globalInvocationId },
+  })(({ gid }) => {
+    'use gpu';
+    if (gid.x < pieces.length) {
+      middles.$[gid.x] = d.vec4f(points.$[motions.$[gid.x].middle]);
+    }
+  });
+
   const move = tgpu.computeFn({
     workgroupSize: [WORKGROUP],
     in: { gid: d.builtin.globalInvocationId },
@@ -138,7 +152,9 @@ export function createCloth(
     // The push grows with the square of the wind, as a sail's does, and stays stable at any speed
     v += n * (facing * (1 - std.exp(-motion.sail * std.abs(facing) * H)));
     v += rushing * (1 - std.exp(-motion.drag * H));
-    v += (motion.carry.xyz - v) * (1 - std.exp(-motion.carry.w * H));
+    // The wind that takes a piece spreads it, so it sails rather than balls up
+    const spread = (here - middles.$[thread.piece].xyz) * SPREAD;
+    v += (motion.carry.xyz + spread - v) * (1 - std.exp(-motion.carry.w * H));
     v += n * (thread.side * motion.puff * H);
     const worn = motion.origin + d.vec3f(thread.uv, 0) - here;
     v += d.vec3f(worn.x, std.min(worn.y, 0), 0) * (motion.shape * H);
@@ -247,7 +263,9 @@ export function createCloth(
         const far = std.length(pull);
         at += pull * (grip * 0.3 * std.min(1, 0.12 / std.max(far, 1e-5)));
       }
-      at.x = std.clamp(at.x, -hand.$.walls, hand.$.walls + std.max(0, at.y - 3) * 9);
+      // Over the roofs there are no walls, nor in a window that washing passes through
+      const past = std.max(0, at.y - 3) * 9 + motion.indoors * 9;
+      at.x = std.clamp(at.x, -hand.$.walls - past, hand.$.walls + past);
     }
     points.$[gid.x] = d.vec4f(at, free);
 
@@ -274,34 +292,18 @@ export function createCloth(
       velocity.$[beside.z].xyz +
       velocity.$[beside.w].xyz;
     const own = velocity.$[gid.x].xyz;
-    velocity.$[gid.x] = d.vec4f(own + (around * 0.25 - own) * 0.35, 0);
+    air.$[gid.x] = d.vec4f(own + (around * 0.25 - own) * 0.35, 0);
   });
 
-  const reach = tgpu.computeFn({
+  /** Keeps the calmed speeds, which `calm` leaves beside those it reads. */
+  const keep = tgpu.computeFn({
     workgroupSize: [WORKGROUP],
     in: { gid: d.builtin.globalInvocationId },
   })(({ gid }) => {
     'use gpu';
-    if (gid.x >= count) {
-      return;
+    if (gid.x < count) {
+      velocity.$[gid.x] = d.vec4f(air.$[gid.x]);
     }
-    if (threads.$[gid.x].piece !== hand.$.piece) {
-      return;
-    }
-    const from = points.$[gid.x].xyz - hand.$.eye;
-    const along = std.dot(from, hand.$.toward);
-    const off = std.length(from - hand.$.toward * along);
-    const key = d.u32(std.min(off * 4000, 65534)) << 16;
-    std.atomicMin(nearest.$, key | gid.x);
-  });
-
-  const grasp = tgpu.computeFn({ workgroupSize: [1] })(() => {
-    'use gpu';
-    const slot = std.atomicLoad(nearest.$) & 0xffff;
-    if (slot < count) {
-      held.$ = d.vec4f(threads.$[slot].uv, 0, 0);
-    }
-    std.atomicStore(nearest.$, NONE);
   });
 
   const blown = root.pipe(wind.inject());
@@ -314,8 +316,8 @@ export function createCloth(
   const sewing = make(sew);
   const settling = make(settle);
   const calming = make(calm);
-  const reaching = make(reach);
-  const grasping = root.createComputePipeline({ compute: grasp });
+  const keeping = make(keep);
+  const gathering = root.createComputePipeline({ compute: gather });
 
   const batchOf = (range: Range) => ({
     group: root.createBindGroup(Span, {
@@ -361,13 +363,10 @@ export function createCloth(
       run(pass, laying);
       run(pass, facing);
     },
-    /** Takes the particle nearest the hand's ray. */
-    grasp(pass: TgpuComputePass) {
-      run(pass, reaching);
-      run(pass, grasping, 1);
-    },
+    grasp: holding.grasp,
     step(pass: TgpuComputePass) {
       run(pass, feeling);
+      run(pass, gathering, 1);
       for (let i = 0; i < SUBSTEPS; i++) {
         run(pass, moving);
         pass.setPipeline(joining);
@@ -377,6 +376,7 @@ export function createCloth(
         run(pass, settling);
       }
       run(pass, calming);
+      run(pass, keeping);
       run(pass, facing);
     },
   };

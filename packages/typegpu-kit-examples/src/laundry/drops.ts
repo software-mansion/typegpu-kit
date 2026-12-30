@@ -18,8 +18,8 @@ export function createDrops(root: TgpuRoot, cloth: Cloth, step: number) {
     settings: { gravity: [0, -9.8, 0], drag: 0.15 },
     place: (drop, corner) => {
       'use gpu';
-      const long = 1 + std.min(std.length(drop.velocity) * 0.55, 3);
-      return particles.facing(drop, corner * d.vec2f(1, long));
+      const long = 1 + std.min(std.length(drop.velocity) * 1.3, 7);
+      return particles.facing(drop, corner * d.vec2f(0.62, long));
     },
     shade: (_drop, local) => {
       'use gpu';
