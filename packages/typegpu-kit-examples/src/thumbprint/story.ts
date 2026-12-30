@@ -21,7 +21,7 @@ const SPREAD = { print: 30, land: 7.5 };
  * The unlock's light, in seconds of the climb and world units: it turns the core into its glyph
  * while the view comes over it, waits for the padlock to open, then runs out over the print.
  */
-const WAVE = { core: 1.5, gathers: [0.5, 1.4], opens: 1.75, sets: 2.1, speed: 5.4, hurried: 14 };
+const WAVE = { core: 1.5, gathers: [0.5, 1.4], opens: 1.75, sets: 2.1, speed: 3.6, hurried: 14 };
 
 type Phase = 'locked' | 'held' | 'open' | 'released' | 'home';
 
@@ -242,6 +242,10 @@ export function createStory() {
           if (idle) wait = WAIT.next;
           turn('locked');
         }
+      }
+      if (phase === 'locked' && spilt) {
+        // The clock runs back to where the press began
+        minutes = lerp(DAWN, NOON, smooth(held / 4) * smooth((2.2 - since) / 0.6));
       }
       if (phase === 'locked' && since > 2.2) {
         spilt = false;

@@ -14,6 +14,7 @@ export function createSound() {
   let water: { gain: GainNode; tone: BiquadFilterNode } | undefined;
   let wind: { gain: GainNode; tone: BiquadFilterNode } | undefined;
   let out: GainNode | undefined;
+  let noise: AudioBuffer | undefined;
   let level = 0.6;
 
   const open = () => {
@@ -27,8 +28,9 @@ export function createSound() {
     out = new GainNode(context, { gain: level });
     out.connect(limiter).connect(context.destination);
     const { sampleRate } = context;
-    const noise = context.createBuffer(1, sampleRate * 3, sampleRate);
-    const data = noise.getChannelData(0);
+    const hiss = context.createBuffer(1, sampleRate * 3, sampleRate);
+    noise = hiss;
+    const data = hiss.getChannelData(0);
     let brown = 0;
     for (let i = 0; i < data.length; i++) {
       brown = (brown + 0.04 * (Math.random() * 2 - 1)) / 1.02;
@@ -36,7 +38,7 @@ export function createSound() {
     }
     const bed = (type: BiquadFilterType, frequency: number, rate: number) => {
       const source = new AudioBufferSourceNode(context!, {
-        buffer: noise,
+        buffer: hiss,
         loop: true,
         playbackRate: rate,
       });
@@ -52,7 +54,23 @@ export function createSound() {
 
   const close = () => {
     void context?.close().catch(() => undefined);
-    context = out = water = wind = undefined;
+    context = undefined;
+    out = water = wind = noise = undefined;
+  };
+
+  /** A burst of noise that falls in pitch, which small speakers play too. */
+  const hush = (loud: number, long: number) => {
+    if (!context || !out || !noise || context.state !== 'running') return;
+    const at = context.currentTime;
+    const tone = new BiquadFilterNode(context, { type: 'bandpass', frequency: 1500, Q: 0.7 });
+    tone.frequency.exponentialRampToValueAtTime(300, at + long);
+    const gain = new GainNode(context, { gain: loud });
+    gain.gain.setValueAtTime(loud, at);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + long);
+    const source = new AudioBufferSourceNode(context, { buffer: noise, playbackRate: 1.8 });
+    source.connect(tone).connect(gain).connect(out);
+    source.start(at);
+    source.stop(at + long);
   };
 
   const strike = (frequency: number, after: number, loud: number, long: number) => {
@@ -96,7 +114,13 @@ export function createSound() {
     /** The dam gives way. */
     burst() {
       strike(41, 0, 0.5, 1.1);
-      strike(58, 0.05, 0.25, 0.7);
+      strike(116, 0.02, 0.2, 0.5);
+      hush(0.9, 0.7);
+    },
+    /** The dam cracks. */
+    crack() {
+      hush(0.5, 0.06);
+      strike(610, 0, 0.05, 0.08);
     },
     unlock() {
       [392, 523.25, 659.25, 783.99].forEach((note, i) => strike(note, i * 0.11, 0.13, 2.6));

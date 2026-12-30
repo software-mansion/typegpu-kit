@@ -137,7 +137,7 @@ export function createCast(
         shape.x - floorAt(p) > 0.24 &&
         slope < std.select(d.f32(0.95), 0.45, housed) &&
         std.distance(p, CORE) > PERIOD * 0.5 &&
-        (i >= CASTED || builtAt(p) < 0.5);
+        builtAt(p) < 0.5;
       placed.$[i] = Prop({
         foot: d.vec4f(p.x, shape.x, p.y, scale * std.select(d.f32(0), d.f32(1), fits)),
         pose: d.vec4f(turn, 0, randf.sample(), 0),
@@ -240,7 +240,7 @@ export function createCast(
       seed.write(its);
       place.with(pass).dispatchWorkgroups(Math.ceil(TOTAL / 64));
     },
-    record(pass: TgpuComputePass, dt: number) {
+    prepare(pass: TgpuComputePass, dt: number) {
       pace.write(dt);
       moor.with(pass).dispatchWorkgroups(1);
       sail.with(pass).dispatchWorkgroups(Math.ceil(CAST.boat.count / 16));

@@ -30,6 +30,9 @@ const COLORS = (() => {
   return tgpu.const(d.arrayOf(d.vec3f, colors.length), colors);
 })();
 
+/** How far the lighthouse's beam shows, and how it dips. */
+const BEAM = { reach: 2.2, dip: 0.2 };
+
 const Body = d.struct({
   position: d.vec4f,
   world: d.vec3f,
@@ -212,10 +215,10 @@ export function createProps(
       const foot = footOf(Prop(seen.$[firsts.lighthouse]));
       const turn = day.uniform.$.swept - 0.72 * Math.PI * 2;
       const along = d.vec2f(std.cos(turn), std.sin(turn));
-      const far = (uv.y * 0.5 + 0.5) * 4.6;
+      const far = (uv.y * 0.5 + 0.5) * BEAM.reach;
       const lantern = foot.xyz + d.vec3f(0, LANTERN * foot.w, 0);
-      // It dips, to land where it lights the country
-      const line = std.normalize(d.vec3f(along.x, -0.34, along.y));
+      // It dips towards the country, and ends before it would cut into it
+      const line = std.normalize(d.vec3f(along.x, -BEAM.dip, along.y));
       // Turned about its own line to face the eye
       const broad = std.normalize(std.cross(line, cameras.current.$.position - lantern));
       const world = lantern + line * far + broad * uv.x;
@@ -229,9 +232,9 @@ export function createProps(
       'use gpu';
       const far = uv.y * 0.5 + 0.5;
       // The card is as wide as the beam's far end, and the beam narrows to the lantern in it
-      const across = std.exp(-((uv.x / (0.012 + far * 0.36)) ** 2));
-      const fade = (1 - far) ** 1.5 * across * (0.1 / (0.06 + far));
-      return d.vec4f(d.vec3f(1, 0.66, 0.3) * (fade * light * 0.6), 0);
+      const across = std.exp(-((uv.x / (0.012 + far * 0.17)) ** 2));
+      const fade = (1 - far * far) ** 2 * across * (0.13 / (0.09 + far * 0.45));
+      return d.vec4f(d.vec3f(1, 0.66, 0.3) * (fade * light), 0);
     },
     blend: {
       color: { srcFactor: 'one', dstFactor: 'one' },

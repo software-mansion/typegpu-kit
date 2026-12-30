@@ -12,7 +12,7 @@ const HOT = d.vec3f(1.5, 0.72, 0.22);
 const CHANNEL = d.vec3f(0.002, 0.24, 0.27);
 const GLASS = d.vec3f(0.0045, 0.0075, 0.011);
 /** The padlock's size. */
-const LOCK = 1.15;
+const PADLOCK = 1.15;
 
 export function createGlyph({ day, surface }: { day: DayLight; surface: LandSurface }) {
   const light = day.uniform;
@@ -37,7 +37,7 @@ export function createGlyph({ day, surface }: { day: DayLight; surface: LandSurf
   const padlockAt = (p: d.v2f) => {
     'use gpu';
     const opened = light.$.opened;
-    const to = (p - CORE) / LOCK - d.vec2f(0, 0.1);
+    const to = (p - CORE) / PADLOCK - d.vec2f(0, 0.1);
     const box = std.abs(to) - d.vec2f(0.23, 0.17);
     const body = std.length(std.max(box, d.vec2f())) + std.min(std.max(box.x, box.y), 0) - 0.045;
     // The hole for its key

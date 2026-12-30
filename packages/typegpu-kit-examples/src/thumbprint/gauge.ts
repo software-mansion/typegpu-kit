@@ -33,7 +33,7 @@ export function createGauge(root: TgpuRoot, surface: LandSurface) {
   });
   const reader = readback.create(root, reading, { hz: 30 });
   return {
-    record: (pass: TgpuComputePass) => measure.with(pass).dispatchWorkgroups(1),
+    prepare: (pass: TgpuComputePass) => measure.with(pass).dispatchWorkgroups(1),
     capture: reader.capture,
     /** Forgets the last print's water. */
     reset: () => reader.reset(),

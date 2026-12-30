@@ -2,6 +2,7 @@
 // the lighthouse beam that lights the lamps as it comes round
 
 import { d, std, type TgpuRoot } from 'typegpu';
+import { lerp } from './flight.ts';
 import { CORE } from './grid.ts';
 
 export const Day = d.struct({
@@ -78,15 +79,13 @@ const HOURS = [
   },
   {
     at: 2,
-    sun: [0.035, 0.06, 0.12],
-    zenith: [0.006, 0.013, 0.035],
-    horizon: [0.02, 0.035, 0.08],
+    sun: [0.09, 0.14, 0.26],
+    zenith: [0.015, 0.032, 0.085],
+    horizon: [0.04, 0.07, 0.16],
     up: 32,
     turn: 250,
   },
 ] as const;
-
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 /** The light at `hour`, from 0 at sunrise to 2 at night. */
 export function lightAt(hour: number) {
@@ -143,9 +142,7 @@ export function createDay(root: TgpuRoot) {
       const its = uniform.$;
       const pressed = (std.distance(p, its.touch) - its.front * 0.8) / width;
       const unlocked = (std.distance(p, CORE) - its.wave + 0.5) / (width * 1.6);
-      return (
-        std.exp(-pressed * pressed) * its.pulse + std.exp(-unlocked * unlocked) * its.surge * 1.4
-      );
+      return std.exp(-pressed * pressed) * its.pulse + std.exp(-unlocked * unlocked) * its.surge;
     },
     /** How tall the land stands at a point, as a share of how it was cut. */
     tall: (p: d.v2f) => {
@@ -157,7 +154,13 @@ export function createDay(root: TgpuRoot) {
       'use gpu';
       // The lighthouse's own rock is lit from all sides
       const near = std.smoothstep(0.42, 0.3, std.distance(p, CORE));
-      return std.max(std.smoothstep(0, 0.45, passed(p)), near * std.saturate(uniform.$.swept));
+      const its = uniform.$;
+      const behind = passed(p);
+      // Until it comes round again, its light fades in from where it set off
+      const start = std.smoothstep(0, 0.5, its.swept - behind);
+      const come =
+        std.smoothstep(0, 0.45, behind) * std.max(start, std.smoothstep(6.3, 6.9, its.swept));
+      return std.max(come, near * std.saturate(its.swept));
     },
     /** The beam's light at a point. */
     beamAt: (p: d.v2f) => {

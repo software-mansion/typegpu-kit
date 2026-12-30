@@ -26,19 +26,19 @@ export function createLabels(root: TgpuRoot, font: Font) {
       return d.vec4f(color.xyz * (alpha * (1 + shown.$.y)), alpha);
     },
   });
-  set.labels.write([place(-6.75, 1), place(-5.5, 0.62), place(5.28, 0.72)]);
+  set.labels.write([place(-6.75, 1), place(-5.5, 0.62), place(5.4, 0.9)]);
   set.write(DATE, 'Thursday 4 June', { em: 0.42, tracking: 0.01 });
   let [clock, hint, alpha, light] = ['', '', 1, 0];
   return {
     drawing: set.drawing,
-    write(next: { clock: string; hint: string; alpha: number; light: number }) {
+    write(next: { clock: string; hint: string; alpha: number; light: number; large: boolean }) {
       if (next.clock !== clock) {
         clock = next.clock;
         set.write(CLOCK, clock, { em: 1.9, tracking: -0.03 });
       }
       if (next.hint !== hint) {
         hint = next.hint;
-        set.write(HINT, hint, { em: 0.42, tracking: 0.01 });
+        set.write(HINT, hint, { em: next.large ? 0.8 : 0.46, tracking: 0.01 });
       }
       if (next.alpha !== alpha || next.light !== light) {
         ({ alpha, light } = next);

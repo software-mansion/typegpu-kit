@@ -91,7 +91,7 @@ export const builtAt = (p: d.v2f) => {
   const radius = std.length(to) / PERIOD;
   const turn = std.atan2(to.y, to.x + 1e-4) - DAM.angle;
   return (
-    std.smoothstep(DAM.half + 0.01, DAM.half - 0.01, std.abs(turn)) *
+    std.smoothstep(DAM.half + 0.004, DAM.half - 0.004, std.abs(turn)) *
     std.smoothstep(DAM.radii.x - 0.02, DAM.radii.x, radius) *
     std.smoothstep(DAM.radii.y + 0.02, DAM.radii.y, radius)
   );
@@ -244,11 +244,15 @@ export function createWater(root: TgpuRoot, print: Print) {
       const near = nearTo(p, flow.$.stroke, flow.$.dig);
       // The dam breaks block by block, and leaves steps
       const course = std.fract(std.sin(std.floor(std.distance(p, CORE) * 14) * 12.9) * 43.7);
-      const torn = nearTo(p, flow.$.breach, flow.$.gap) + course * 0.22;
+      const torn =
+        nearTo(p, flow.$.breach, flow.$.gap) +
+        course * std.smoothstep(0.08, 0.2, flow.$.gap) * 0.22;
       const index = indexOf(gid.x, gid.y);
       const cell = d.vec2f(cells.$[index]);
       const islet = std.distance(p, CORE) / PERIOD;
-      if (std.min(near, torn) > 1 || insideOval(p) <= 0.05 || islet < 0.4) {
+      // A bed that is as low as it gets keeps its gravel, for a stroke to leave no line on it
+      const low = cell.x - floorAt(p) < 0.03;
+      if (std.min(near, torn) > 1 || insideOval(p) <= 0.05 || islet < 0.4 || low) {
         return;
       }
       const steps = std.floor(std.smoothstep(0.6, 1, torn) * 5) / 5;

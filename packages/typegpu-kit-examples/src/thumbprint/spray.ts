@@ -121,7 +121,9 @@ export function createSpray(
       const its = day.uniform.$;
       const alpha = std.smoothstep(1, 0.2, std.length(uv)) * thick;
       const color =
-        its.sunColor * (light * 0.75 * std.max(its.sun.y, 0.15)) + its.zenith + its.horizon * 0.3;
+        its.sunColor * (light * 0.75 * std.max(its.sun.y, 0.15)) +
+        its.zenith * 0.6 +
+        its.horizon * 0.35;
       return d.vec4f(color * alpha, alpha);
     },
     blend: {
@@ -141,7 +143,7 @@ export function createSpray(
       shown = value;
     },
     /** Moves the drops `dt` seconds on, and lets a `share` of them rise. */
-    record(pass: TgpuComputePass, dt: number, share: number) {
+    prepare(pass: TgpuComputePass, dt: number, share: number) {
       pace.write(dt);
       rise.write(share);
       fly.with(pass).dispatchWorkgroups(DROPS / 64);

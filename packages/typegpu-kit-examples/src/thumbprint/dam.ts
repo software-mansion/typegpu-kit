@@ -7,16 +7,16 @@ import { DAM } from './water.ts';
 /**
  * No flood gets to the dam before `soonest`, and one leans on it for good after `sure` seconds. The
  * dam gives way once `depth` of water has leaned on it for `holds` seconds, or after `patience` for
- * a flood that found no way in, and `leaks` through a `crack` just before. The breach opens to `width` in `opens` seconds, and the flood
- * runs at `slow` of its pace while the eye is on it.
+ * a flood that found no way in, and `leaks` through a `crack` just before. The breach opens to
+ * `width` in `opens` seconds, and the flood runs at `slow` of its pace while the eye is on it.
  */
 const BURST = {
   soonest: 1.6,
   sure: 0.12,
   leaks: 0.16,
-  depth: 0.1,
+  depth: 0.04,
   holds: 0.95,
-  patience: 8.5,
+  patience: 7,
   opens: 0.55,
   crack: 0.065,
   width: 0.25,

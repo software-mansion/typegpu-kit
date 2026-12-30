@@ -45,7 +45,13 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
     const eye = cameras.current.$.position;
     const far = std.distance(eye, world);
     const thick = (1 - std.exp(-std.max(0, far - 2.6) * 0.034)) * light.$.relief;
-    return std.mix(color, light.$.horizon * 0.8, thick * std.smoothstep(16, 7, far));
+    // The air is thin straight down
+    const down = std.saturate((eye.y - world.y) / far);
+    return std.mix(
+      color,
+      light.$.horizon * 0.8,
+      thick * std.smoothstep(16, 7, far) * (1 - 0.75 * down * down),
+    );
   };
 
   /** The land as it stands: stone where it is steep, fields where it is level. */
@@ -213,7 +219,7 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
       const first = grain.at(p - flow * (phase / rate), 0.62, dx, dy);
       const second = grain.at(p - flow * (other / rate) + 0.31, 0.62, dx, dy);
       const swell = std.mix(first, second, std.abs(phase * 2 - 1));
-      const rough = 0.022 + std.min(speed, 2) * 0.03;
+      const rough = (0.022 + std.min(speed, 2) * 0.03) * (1 - 0.6 * its.night);
       const tilt = gradient(p, d.vec2f(0, 1)) * 0.8 + swell.zw * rough;
       const face = std.normalize(d.vec3f(-tilt.x, 1, -tilt.y));
       const lit = surface.lightAt(p);
@@ -253,7 +259,11 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
       const spot = std.smoothstep(0.15, 0.75, grain.at(bank * 1.7, 0.9, dx, dy).x);
       const lampwall = LAMP * (its.night * day.lit(p) * (0.1 + spot * 1.5));
       const shore = LIMESTONE * (its.sunColor * 0.16 + its.zenith * 0.4) + lampwall;
-      water = std.mix(water, std.mix(day.sky(mirror), shore, wall), std.min(1, fresnel * 1.3));
+      water = std.mix(
+        water,
+        std.mix(day.sky(mirror), shore, wall * 0.65),
+        std.min(1, fresnel * 1.3),
+      );
       const half = std.normalize(its.sun - view);
       const sparkle = std.pow(std.max(0, std.dot(face, half)), 1400) * 9;
       water += its.sunColor * (std.min(sparkle, 9) * lit.x * cloud);

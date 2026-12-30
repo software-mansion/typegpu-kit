@@ -13,7 +13,7 @@ import { DAM } from './water.ts';
 const COUNT = 128;
 const GRAVITY = 5;
 /** Half a block's length, height and depth in world units, and seconds until the last one falls. */
-const SIZE = d.vec3f(0.032, 0.02, 0.024);
+const BLOCK = d.vec3f(0.032, 0.02, 0.024);
 const LAST = 0.45;
 /** The stones that fall first, and how long before the rest. */
 const LOOSE = { count: 5, early: 0.42 };
@@ -91,7 +91,7 @@ export function createRubble(
         } else {
           block.at = d.vec3f(next);
         }
-        const rest = surface.groundAt(block.at.xz) + SIZE.y * 0.6;
+        const rest = surface.groundAt(block.at.xz) + BLOCK.y * 0.6;
         if (block.at.y < rest) {
           // It slides off what is steep, and stops where the ground is level
           const p = block.at.xz;
@@ -141,7 +141,7 @@ export function createRubble(
       }
       const p = block.at.xz;
       const middle = d.vec3f(p.x, block.at.y * day.tall(p), p.y);
-      const size = SIZE * (block.size * day.risen(p));
+      const size = BLOCK * (block.size * day.risen(p));
       return Solid({
         position: cameras.toClip(middle + turned(corner * size, axis, block.turn)),
         normal: turned(normal, axis, block.turn),
@@ -158,7 +158,7 @@ export function createRubble(
         its.sunColor * (facing * std.max(surface.lightAt(foot).x, 0.35)) +
         sky +
         LAMP * (its.night * day.lit(foot) * 0.3);
-      return d.vec4f(STONE * tone * lit, 1);
+      return d.vec4f(STONE * (tone * 0.88) * lit, 1);
     },
     draw: (pass) => {
       if (shown) pass.draw(36, COUNT);
@@ -168,7 +168,7 @@ export function createRubble(
   return {
     drawing,
     /** Moves the blocks `dt` seconds on, `since` the dam broke, below 0 before it does. */
-    record(pass: TgpuComputePass, dt: number, since: number) {
+    prepare(pass: TgpuComputePass, dt: number, since: number) {
       shown = since > -LOOSE.early;
       pace.write(d.vec2f(dt, since));
       tumble.with(pass).dispatchWorkgroups(1);

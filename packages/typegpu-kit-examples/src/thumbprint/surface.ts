@@ -209,7 +209,7 @@ export function createSurface(root: TgpuRoot, water: Water, print: Print, day: D
       return std.textureSampleLevel(shapeRead.$, linear.$, uvOf(p), 0).x;
     },
     /** Follows the water over `dt` seconds of its flow, from nothing where ground is `laid`. */
-    record(pass: TgpuComputePass, dt: number, laid: boolean) {
+    prepare(pass: TgpuComputePass, dt: number, laid: boolean) {
       pace.write(dt);
       kept.write(laid ? 0 : 1);
       sweep(pass, gather);

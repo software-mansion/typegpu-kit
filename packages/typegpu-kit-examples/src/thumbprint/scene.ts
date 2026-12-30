@@ -46,7 +46,7 @@ const DUSK = 0.75;
 /** Seconds of holding that unlock whatever the water did. */
 const LONGEST = 16;
 /** How far from the middle a press may land, in world units. */
-const REACH = { x: 2.4, z: 3.4 };
+const PRESSED = { x: 2.4, z: 3.4 };
 
 type Point = readonly [x: number, z: number];
 
@@ -124,14 +124,14 @@ export async function createScene(
   const steps = clock.fixedStep({ step: STEP, maxSteps: 24 });
   const combs = clock.fixedStep({ step: COMB.rate, maxSteps: 12 });
   let time = 0;
-  let seed = 1;
+  let seed = 31;
   let fresh = true;
   let turn = 0;
   let open = 0;
   let filled = 1;
   const dam = createDam();
   /** The sounds this print has made. */
-  const heard = { burst: false, unlock: false };
+  const heard = new Set<string>();
 
   /** The finger on the surface, and where it last touched the land. */
   const finger = { x: 0.5, y: 0.6, down: false, moved: false };
@@ -153,7 +153,10 @@ export async function createScene(
   const choose = () => {
     const at = finger.down ? landAt(0) : undefined;
     touch = at
-      ? [Math.max(-REACH.x, Math.min(REACH.x, at[0])), Math.max(-REACH.z, Math.min(REACH.z, at[1]))]
+      ? [
+          Math.max(-PRESSED.x, Math.min(PRESSED.x, at[0])),
+          Math.max(-PRESSED.z, Math.min(PRESSED.z, at[1])),
+        ]
       : [0, 0];
     seed = 1 + random() * 90;
     turn++;
@@ -163,7 +166,7 @@ export async function createScene(
     gauge.reset();
     open = 0;
     dam.reset();
-    heard.burst = heard.unlock = false;
+    heard.clear();
   };
 
   const settings: Settings<typeof values> = {
@@ -199,7 +202,8 @@ export async function createScene(
 
     frame(frame: Frame) {
       const dt = Math.min(frame.dt, 1 / 15);
-      time += dt;
+      // Set back while nothing moves, for the shaders to keep its fractions
+      time = story.still && time > 900 ? 1 : time + dt;
       story.update(dt);
       const { latest } = gauge;
       if (
@@ -252,7 +256,7 @@ export async function createScene(
         if (at) tip = at;
       } else if (!finger.down) dug = undefined;
       glows += ((dig > 0 ? 1 : 0) - glows) * clock.ease(dt, 9);
-      if (story.phase === 'held' || story.phase === 'open' || dam.broken > 0) {
+      if (story.phase === 'held' || dam.broken > 0) {
         dam.update(dt, latest.outside, story.held);
       }
       const { gap } = dam;
@@ -305,12 +309,12 @@ export async function createScene(
       });
       if (moving) {
         const laid = growing || fresh;
-        land.record(pass, flowed, laid);
+        land.prepare(pass, flowed, laid);
         if (laid) cast.place(pass, seed);
-        else cast.record(pass, flowed);
-        spray.record(pass, dt * dam.pace, story.flooding ? dam.spray : 0);
-        rubble.record(pass, flowed / PACE, dam.broken);
-        gauge.record(pass);
+        else cast.prepare(pass, flowed);
+        spray.prepare(pass, dt * dam.pace, story.flooding ? dam.spray : 0);
+        rubble.prepare(pass, flowed / PACE, dam.broken);
+        gauge.prepare(pass);
       }
       pass.end();
       if (moving) gauge.capture(frame);
@@ -331,16 +335,20 @@ export async function createScene(
       labels.write({
         clock: story.clock,
         hint: story.hint,
+        large: story.unlocked > 0,
         alpha: clamp(1 - story.dive * 5),
         light: 1.6 * story.surge * Math.exp(-(((story.wave - 7) / 1.2) ** 2)),
       });
-      if (story.touched && dam.broken > 0 && !heard.burst) {
-        heard.burst = true;
-        sound.burst();
-      }
-      if (story.touched && story.opened > 0 && !heard.unlock) {
-        heard.unlock = true;
-        sound.unlock();
+      for (const [event, happened] of [
+        ['crack', dam.cracked > 0],
+        ['burst', dam.broken > 0],
+        ['unlock', story.phase === 'open' && story.opened > 0],
+      ] as const) {
+        // What the idle screen did stays unheard when a finger takes over
+        if (happened && !heard.has(event)) {
+          heard.add(event);
+          if (story.touched) sound[event]();
+        }
       }
       sound.update(
         story.touched && !story.still ? clamp(latest.speed * 1.1) * clamp(story.dive) : 0,

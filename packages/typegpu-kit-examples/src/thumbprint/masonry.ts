@@ -16,7 +16,7 @@ const crackAt = (x: number, row: number, opened: number, seed: number) => {
   'use gpu';
   const course = std.floor(row);
   const jog = std.mix(hash(course + seed), hash(course + 1 + seed), std.fract(row));
-  const wide = 0.007 + opened * 0.02;
+  const wide = (0.003 + opened * 0.011) * (0.5 + hash(course * 3 + seed));
   const reach = std.smoothstep(0, 2, opened * 17 - row);
   return std.smoothstep(wide, wide * 0.4, std.abs(x - (jog - 0.5) * 0.22)) * reach;
 };
@@ -49,8 +49,8 @@ export const masonry = (
   const block = (0.72 + tone * 0.5) * (1 - 0.55 * std.smoothstep(0.78, 0.9, joint));
   const x = turn * radius;
   const crack = std.max(
-    crackAt(x, row, cracked, d.f32(0)),
-    crackAt(x - 0.09, row * 0.7, std.max(0, cracked * 1.4 - 0.5), d.f32(7)),
+    crackAt(x, row * 1.6, cracked * 1.6, d.f32(0)),
+    crackAt(x - 0.09, row * 1.3, std.max(0, cracked * 1.4 - 0.5), d.f32(7)),
   );
   // Water seeps out of it and darkens the stone around
   const damp = std.exp(-std.abs(x) * 9) * cracked * 0.35;
