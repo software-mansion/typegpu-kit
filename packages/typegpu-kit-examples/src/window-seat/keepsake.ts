@@ -12,7 +12,10 @@ const stroke = (away: number, wide: number) => {
   return std.smoothstep(wide * 0.62, wide * 0.36, away);
 };
 
-/** Colour, and coverage in w, at `q` metres from the drawing's middle. */
+/** Colour with coverage in w, and the paper's soft shadow on the wall. */
+const Drawn = d.struct({ color: d.vec4f, under: d.f32 });
+
+/** The drawing at `q` metres from its middle. */
 export const keepsake = (q: d.v2f) => {
   'use gpu';
   const c = Math.cos(TILT);
@@ -22,7 +25,7 @@ export const keepsake = (q: d.v2f) => {
   const p = flat + d.vec2f(std.sin(flat.y * 71), std.sin(flat.x * 83 + 1)) * 0.0016;
   const sheet = sdRoundedBox2d(flat, PAPER, 0.002);
   const cover = std.smoothstep(0.0008, -0.0008, sheet);
-  let color = d.vec3f(0.93, 0.9, 0.82);
+  let color = d.vec3f(1, 0.98, 0.92);
 
   const pane = sdRoundedBox2d(p - d.vec2f(0, 0.006), d.vec2f(0.078, 0.112), 0.07);
   // Crayon sky, in strokes that miss the edge
@@ -63,5 +66,6 @@ export const keepsake = (q: d.v2f) => {
   const strip = sdRoundedBox2d(d.vec2f(bit.x + bit.y, bit.y - bit.x) * 0.7071, d.vec2f(0.013, 0.032), 0.001);
   const tape = std.smoothstep(0.001, -0.001, strip);
   color = std.mix(color, d.vec3f(0.95, 0.84, 0.52), tape * 0.75);
-  return d.vec4f(color, std.max(cover, tape * 0.85));
+  const under = std.smoothstep(0.02, -0.004, sdRoundedBox2d(flat + d.vec2f(0.003, 0.007), PAPER, 0.006));
+  return Drawn({ color: d.vec4f(color * 1.35, std.max(cover, tape * 0.85)), under });
 };

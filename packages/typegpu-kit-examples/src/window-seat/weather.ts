@@ -206,13 +206,15 @@ export function createWeather(root: TgpuRoot, air: Atmosphere) {
         let lit = sun * (direct * (0.45 + powder * 0.75) * 1.5);
         lit += light.top * (0.3 + 0.85 * level) + light.sky * 0.2;
         if (kind === STORM) {
+          // Its own anvils keep most of the sun off
+          lit *= d.vec3f(0.36, 0.41, 0.52);
           const slot = std.round((flat.x + view.travel.x) / TOWER.apart);
           const off = d.vec3f(
             flat.x + view.travel.x - slot * TOWER.apart - 1.2,
             h - 8.6,
             flat.y + TOWER.ahead + std.abs(slot % 2) * 13 - 3,
           );
-          lit += d.vec3f(0.55, 0.62, 1) * (view.flash * 7 * std.exp(-std.dot(off, off) * 0.07));
+          lit += d.vec3f(0.55, 0.62, 1) * (view.flash * 5 * std.exp(-std.dot(off, off) * 0.07));
         }
         const kept = std.exp(-density * THICK * step);
         // Air between here and there turns the far clouds the colour of the horizon

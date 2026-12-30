@@ -12,7 +12,7 @@ const FAR = 26;
 /** The engine: its axis runs along x at this height and distance, and its fan sits in from the lip. */
 const NACELLE = { y: -0.24, z: -4.4, radius: 0.72, lip: -0.5, fan: -0.12, end: 2.6 };
 /** How far the engine is toed towards the glass, in radians, so its fan shows. */
-const TOE = 0.5;
+const TOE = 0.78;
 const BLADES = 18;
 
 const NOTHING = 0;
@@ -33,6 +33,8 @@ export const Guest = d.struct({
   /** Its raised arm, from 0 to 1, and the arm's swing. */
   wave: d.f32,
   swing: d.f32,
+  /** Where the wing's middle crosses the view, in metres along the plane. */
+  wing: d.f32,
   /** Where the engine stands along the plane, and the turn of its fan in radians. */
   engine: d.f32,
   fan: d.f32,
@@ -71,12 +73,12 @@ const engine = (q: d.v3f) => {
 };
 
 /** The wing's thickness over its chord, swept back and raised towards its tip. */
-const wing = (p: d.v3f) => {
+const wing = (p: d.v3f, middleAt5: number) => {
   'use gpu';
   const out = -p.z;
   const run = std.saturate(out / 17);
   const chord = std.mix(1.9, 0.62, run);
-  const middle = 0.5 + out * 0.3;
+  const middle = middleAt5 + (out - 5) * 0.3;
   const top = -0.98 + out * 0.055 + run * run * run * 0.5;
   const across = (p.x - middle) / chord;
   const camber = std.sqrt(std.max(1 - across * across, 0)) * (0.15 - 0.09 * run);
@@ -130,7 +132,7 @@ export function createFittings(root: TgpuRoot) {
     'use gpu';
     if (kind === ENGINE) return engine(engineSpace(p, guest.$.engine));
     const hit = creature(p);
-    return nearer(hit, wing(p), METAL);
+    return nearer(hit, wing(p, guest.$.wing), METAL);
   };
 
   const normalAt = (kind: number, p: d.v3f, e: number) => {
@@ -210,7 +212,7 @@ export function createFittings(root: TgpuRoot) {
         shine = 0.12;
       }
       if (what === METAL && kind === DUSK) {
-        const middle = 0.5 - p.z * 0.3;
+        const middle = guest.$.wing - (p.z + 5) * 0.3;
         const line = std.min(std.abs(p.x - middle - 0.75), std.abs(std.fract(-p.z * 0.42) - 0.5) * 2);
         base *= 0.72 + 0.28 * std.smoothstep(0.004, 0.02, line);
       }

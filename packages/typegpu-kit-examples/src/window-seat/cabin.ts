@@ -40,8 +40,11 @@ const TICKER = 6;
 const TAG = 7;
 
 export const Cabin = d.struct({
-  /** Metres the windows have slid along the wall. */
-  slide: d.f32,
+  /** Where the wall parts after a sale, and the metres the windows left and right of it slid. */
+  split: d.f32,
+  slides: d.vec2f,
+  /** The last window left of the split. */
+  last: d.i32,
   /** Where the sign's text is centred along the strip. */
   signX: d.f32,
   /** The cabin's own lamps. */
@@ -57,6 +60,9 @@ export const Cabin = d.struct({
   drawingX: d.f32,
   drawing: d.f32,
 });
+
+/** A point on the wall in its window's own axes, and which window it is, or -1 on blank wall. */
+const Place = d.struct({ local: d.vec2f, index: d.i32 });
 
 const Hit = d.struct({ away: d.f32, what: d.u32 });
 
@@ -74,7 +80,7 @@ const wallAt = (y: number) => {
 };
 
 /** The window whose stretch of wall holds `x`. Outside 0 to 5 the wall is blank. */
-export const cellOf = (x: number) => {
+const cellOf = (x: number) => {
   'use gpu';
   return d.i32(std.floor(x / PITCH)) + MIDDLE;
 };
@@ -98,6 +104,19 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
   const cabin = root.createUniform(Cabin);
   const { views, lights } = meter;
 
+  const placeOf = (p: d.v2f) => {
+    'use gpu';
+    const c = cabin.$;
+    const right = p.x > c.split;
+    const along = p.x - std.select(c.slides.x, c.slides.y, right);
+    const index = cellOf(along);
+    const real = index >= 0 && index < WINDOWS && index > c.last === right;
+    return Place({
+      local: d.vec2f(along - PITCH * (std.floor(along / PITCH) + 0.5), p.y),
+      index: std.select(d.i32(-1), index, real),
+    });
+  };
+
   const seats = (p: d.v3f) => {
     'use gpu';
     const x = p.x - PITCH * std.round(p.x / PITCH);
@@ -119,11 +138,10 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
 
   const field = (p: d.v3f) => {
     'use gpu';
-    const along = p.x - cabin.$.slide;
-    const index = cellOf(along);
-    const x = along - PITCH * (std.floor(along / PITCH) + 0.5);
-    const real = index >= 0 && index < WINDOWS;
-    const out = std.select(d.f32(0.2), opening(d.vec2f(x, p.y)), real);
+    const place = placeOf(p.xy);
+    const x = place.local.x;
+    const real = place.index >= 0;
+    const out = std.select(d.f32(0.2), opening(place.local), real);
     const depth = p.z - wallAt(p.y);
     const flare = FLARE * std.smoothstep(-0.05, 0.004, p.z);
     let wall = std.max(depth, flare - out);
@@ -133,7 +151,7 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
     let hit = Hit({ away: wall, what: WALL });
 
     if (real) {
-      const edge = views.$[index].edge;
+      const edge = views.$[place.index].edge;
       const blind = std.max(std.max(std.abs(p.z - SHADE) - 0.005, out - 0.012), edge - p.y);
       hit = nearer(hit, blind, BLIND);
       const lip = sdRoundedBox3d(
@@ -227,7 +245,7 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
         const back = landed - p;
         const reach = std.dot(back, back);
         const cosine = std.saturate(std.dot(n, back / std.sqrt(reach)) * 0.7 + 0.3);
-        light += lamp.sun * d.vec3f(1, 0.84, 0.66) * ((entering * cosine * 0.2) / (reach * reach * 0.9 + 0.28));
+        light += lamp.sun * d.vec3f(1, 0.84, 0.66) * ((entering * cosine * 0.15) / (reach * reach * 0.9 + 0.28));
       }
       // The glow close round an opening
       const around = p - d.vec3f(view.x, 0, 0.25);
@@ -284,9 +302,9 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
   const surface = (what: number, p: d.v3f, n: d.v3f, dir: d.v3f, open: number) => {
     'use gpu';
     const c = cabin.$;
-    const along = p.x - c.slide;
-    const index = std.clamp(cellOf(along), 0, WINDOWS - 1);
-    const local = d.vec2f(along - PITCH * (std.floor(along / PITCH) + 0.5), p.y);
+    const place = placeOf(p.xy);
+    const index = std.max(place.index, 0);
+    const local = place.local;
     const view = views.$[index];
     const grain = sample(p * 6.1).w - 0.5;
     let base = d.vec3f(0.74, 0.7, 0.66);
@@ -297,8 +315,8 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
       base *= 1 - 0.55 * std.smoothstep(0.0032, 0.001, seam);
       base *= 0.97 + grain * 0.1;
       if (c.drawing > 0) {
-        const drawn = keepsake((p.xy - d.vec2f(c.drawingX, -0.02)) / std.max(c.drawing, 0.01));
-        base = std.mix(base, drawn.xyz, drawn.w);
+        const drawn = keepsake((p.xy - d.vec2f(c.drawingX, -0.01)) / std.max(c.drawing, 0.01));
+        base = std.mix(base * (1 - 0.5 * drawn.under), drawn.color.xyz, drawn.color.w);
       }
       const dado = std.smoothstep(-0.52, -0.525, p.y);
       base = std.mix(base, d.vec3f(0.33, 0.19, 0.27) * (0.9 + grain * 0.5), dado);
@@ -374,6 +392,7 @@ export function createRoom(root: TgpuRoot, meter: Meter, signs: Signs, sample: (
 
   return {
     cabin,
+    placeOf,
 
     /** Follows a ray to the first surface. Gives its distance, and 0 for a ray out of a window. */
     trace: (eye: d.v3f, dir: d.v3f) => {

@@ -49,8 +49,10 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
   const roll = clock.spring({ stiffness: 22, damping: 7 });
   const heading = clock.spring({ stiffness: 16, damping: 7 });
   const slide = clock.spring({ stiffness: 60, damping: 12 });
-  /** A drawing of a window, taped where the window was. */
-  const keepsake = { x: 0, size: 0 };
+  /** Where the wall parts at a sale, how far each side slides, and the last window on its left. */
+  const parted = { x: xOf(0) + PITCH / 2, slides: [0, 0] as [number, number], last: 0 };
+  /** Size of the drawing taped where the window was. */
+  let drawing = 0;
   const tape = clock.spring({ stiffness: 260, damping: 19 });
   const steer = { roll: 0, heading: 0, held: false };
   let show = 0;
@@ -73,6 +75,7 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
 
   const buy = (index: number) => {
     sold = index;
+    parted.last = index;
     sale = 0;
     words = 'WINDOW SEAT CONFIRMED';
     sounds.chime('buy');
@@ -90,7 +93,7 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
     if (passed(SHOW.buy)) buy(SUNSET);
     const banking = smooth(SHOW.bank, SHOW.bank + 0.9, show) * smooth(SHOW.buy + 0.4, SHOW.buy - 0.5, show);
     const turn = (show - SHOW.bank) * 2.5;
-    steer.roll = Math.sin(turn) * 0.085 * banking;
+    steer.roll = (Math.sin(turn) * 0.055 - 0.025) * banking;
     steer.heading = Math.sin(turn * 0.8 + 0.4) * 0.22 * banking;
     if (show > SHOW.end) {
       show = 0;
@@ -103,9 +106,17 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
     chosen,
     roll,
     heading,
-    slide,
     steer,
-    keepsake,
+    parted,
+    get drawing() {
+      return drawing;
+    },
+    /** Where the drawing hangs. */
+    get drawingX() {
+      return xOf(parted.last);
+    },
+    /** Where window `index` is now. */
+    windowX: (index: number) => xOf(index) + parted.slides[index > parted.last ? 1 : 0]!,
     get sold() {
       return sold;
     },
@@ -171,11 +182,13 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
           words = idle < PATIENCE ? 'NO REFUNDS. CHOOSE AGAIN' : words;
         }
       }
-      slide.step(sale > SALE.slide && sale < SALE.end ? PITCH / 2 : 0, dt);
+      const open = slide.step(sale > SALE.slide && sale < SALE.end ? 1 : 0, dt);
+      // The sold window leaves to the left and its neighbour to the right, evenly round the seat
+      parted.slides = [-0.75 * PITCH * open, -0.25 * PITCH * open];
+      parted.x = xOf(parted.last) + PITCH * (0.5 - 0.5 * open);
 
-      if (sold >= 0) keepsake.x = xOf(sold);
-      keepsake.size = Math.max(tape.step(sale > SALE.print + 0.25 && sale < SALE.end - 0.25 ? 1 : 0, dt), 0);
-      if (keepsake.size < 0.02) keepsake.size = 0;
+      drawing = Math.max(tape.step(sale > SALE.print + 0.25 && sale < SALE.end - 0.25 ? 1 : 0, dt), 0);
+      if (drawing < 0.02) drawing = 0;
 
       if (!steer.held && idle < PATIENCE) {
         steer.roll *= Math.exp(-dt * 0.7);

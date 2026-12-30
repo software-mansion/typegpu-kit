@@ -2,7 +2,8 @@ import type { cameras } from '@typegpu/kit';
 import type { Pointing } from '../contract.ts';
 import { WINDOWS } from './atmosphere.ts';
 import { HALF, PITCH, PLAQUE } from './cabin.ts';
-import { xOf, type Flight } from './flight.ts';
+import type { Flight } from './flight.ts';
+import type { Sounds } from './audio.ts';
 import type { Shades } from './shades.ts';
 import { DUSK } from './views.ts';
 
@@ -19,12 +20,13 @@ export interface TouchOptions {
   readonly camera: cameras.CustomCamera;
   readonly shades: Shades;
   readonly flight: Flight;
+  readonly sounds: Sounds;
   /** Width of the picture over its height. */
   readonly aspect: () => number;
 }
 
 /** Turns strokes over the picture into hands on shades, the plane and the wall. */
-export function createTouch({ camera, shades, flight, aspect }: TouchOptions) {
+export function createTouch({ camera, shades, flight, sounds, aspect }: TouchOptions) {
   const ray = { origin: new Float32Array(3), direction: new Float32Array(3) };
   let grip: Grip | undefined;
   let wanted = 0;
@@ -36,12 +38,16 @@ export function createTouch({ camera, shades, flight, aspect }: TouchOptions) {
     const t = -ray.origin[2]! / Math.min(ray.direction[2]!, -1e-3);
     return [ray.origin[0]! + ray.direction[0]! * t, ray.origin[1]! + ray.direction[1]! * t];
   };
-  const windowAt = (x: number) => Math.floor((x - flight.slide.value) / PITCH) + WINDOWS / 2;
+  const seatAt = (x: number) => {
+    const index = Math.floor(x / PITCH) + WINDOWS / 2;
+    return index < 0 || index >= WINDOWS ? -1 : index;
+  };
   const inWindow = (x: number, y: number) => {
-    const index = windowAt(x);
-    if (index < 0 || index >= WINDOWS) return -1;
-    const off = Math.abs(x - xOf(index) - flight.slide.value);
-    return off < HALF.x + 0.03 && Math.abs(y) < HALF.y + 0.03 ? index : -1;
+    if (Math.abs(y) > HALF.y + 0.03) return -1;
+    for (let i = 0; i < WINDOWS; i++) {
+      if (Math.abs(x - flight.windowX(i)) < HALF.x + 0.03) return i;
+    }
+    return -1;
   };
 
   const drop = () => {
@@ -62,14 +68,15 @@ export function createTouch({ camera, shades, flight, aspect }: TouchOptions) {
     },
     press(px, py) {
       const [x, y] = onWall(px, py);
+      sounds.open();
       flight.touch();
-      const index = windowAt(x);
-      if (index < 0 || index >= WINDOWS) return;
       if (Math.abs(y - PLAQUE.y) < PLAQUE.half.y + 0.02) {
-        if (!flight.selling) flight.buy(index);
+        const seat = seatAt(x);
+        if (seat >= 0 && !flight.selling) flight.buy(seat);
         return;
       }
-      if (inWindow(x, y) < 0) return;
+      const index = inWindow(x, y);
+      if (index < 0) return;
       shades.set(index, !shades.isOpen(index));
       if (shades.isOpen(index)) flight.tell(index);
     },
@@ -78,6 +85,7 @@ export function createTouch({ camera, shades, flight, aspect }: TouchOptions) {
       pointer = [x, y];
       if (start) {
         drop();
+        sounds.open();
         flight.touch();
         flight.steer.held = true;
         const index = inWindow(x, y);
@@ -123,7 +131,7 @@ export function createTouch({ camera, shades, flight, aspect }: TouchOptions) {
     /** Which way whoever is on the wing looks: at the pointer, or at you. */
     gaze(): [number, number] {
       if (!pointer) return [-0.45, 0.05];
-      const off = pointer[0] - xOf(DUSK) - flight.slide.value;
+      const off = pointer[0] - flight.windowX(DUSK);
       return [clamp(off * 1.4, 1), clamp(pointer[1] * 1.6, 0.8)];
     },
   };

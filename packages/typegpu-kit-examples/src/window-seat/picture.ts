@@ -1,8 +1,8 @@
 import { bindings, cameras, skies } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { common, d, std, tgpu, type TgpuRenderCommands, type TgpuRoot } from 'typegpu';
-import { CRUISE, EARTH, WINDOWS, toSphere, type Atmosphere } from './atmosphere.ts';
-import { cellOf, opening, PANE, PITCH, type Room } from './cabin.ts';
+import { CRUISE, EARTH, toSphere, type Atmosphere } from './atmosphere.ts';
+import { opening, PANE, type Room } from './cabin.ts';
 import type { Fittings } from './fittings.ts';
 import { createGlass } from './glass.ts';
 import { AURORA, outOf, STORM, type Light, type Meter, type View } from './views.ts';
@@ -48,14 +48,17 @@ export function createPicture(root: TgpuRoot, options: PictureOptions) {
     'use gpu';
     const ray = rayAt(uv);
     const p = ray.origin + ray.direction * ((PANE - ray.origin.z) / ray.direction.z);
-    const along = p.x - room.cabin.$.slide;
-    const index = cellOf(along);
-    if (index < 0 || index >= WINDOWS || ray.direction.z > -0.01) return d.vec4f(0, 0, 0, 1);
-    const q = d.vec2f(along - PITCH * (std.floor(along / PITCH) + 0.5), p.y);
+    const place = room.placeOf(p.xy);
+    const index = place.index;
+    if (index < 0 || ray.direction.z > -0.01) return d.vec4f(0, 0, 0, 1);
+    const q = place.local;
     const view = views.$[index];
     if (opening(q) > 0.03 || q.y > view.edge + 0.03) return d.vec4f(0, 0, 0, 1);
-    // Interleaved gradient noise spreads the steps' banding over neighbouring pixels
-    const jitter = std.fract(52.9829189 * std.fract(std.dot(at.xy, d.vec2f(0.06711056, 0.00583715))));
+    // A 4 × 4 ordered dither spreads the steps' banding, and the taps that read it average it out
+    const row = d.u32(at.y);
+    const mixed = d.u32(at.x) ^ row;
+    const rank = (mixed & 1) * 8 + (row & 1) * 4 + (mixed & 2) + ((row & 2) >>> 1);
+    const jitter = (d.f32(rank) + 0.5) / 16;
     const dir = std.normalize(outOf(view, ray.direction));
     return weather.seen(index, view, lights.$[index], dir, room.cabin.$.time, jitter);
   });
@@ -80,10 +83,10 @@ export function createPicture(root: TgpuRoot, options: PictureOptions) {
       const spots = randf.sample();
       const lit = d.vec2f(randf.sample(), randf.sample()) * 0.6 + 0.2;
       const off = (flat / size - cell - lit) * d.vec2f(1, std.max(slant, 0.09));
-      const dot = std.smoothstep(0.2, 0.02, std.length(off));
+      const dot = std.smoothstep(0.17, 0.02, std.length(off));
       const road = std.abs(weather.sample(d.vec3f(flat.x, 31, flat.y) / 160).z - 0.5);
       const lined = std.smoothstep(0.03, 0, road) * 0.5;
-      const lamps = dot * std.step(1 - towns * 0.7 - lined * 0.8 - 0.012, spots) * (0.5 + spots) * 3.4 + towns * 0.06;
+      const lamps = dot * std.step(1 - towns * towns * 0.6 - lined * 0.9 - 0.006, spots) * (0.5 + spots) * 3.4;
       const warm = std.mix(d.vec3f(1, 0.5, 0.16), d.vec3f(1, 0.82, 0.55), spots);
       return warm * (lamps * far * 0.8);
     }
@@ -144,8 +147,7 @@ export function createPicture(root: TgpuRoot, options: PictureOptions) {
     'use gpu';
     const ray = rayAt(uv);
     const p = ray.origin + ray.direction * ((PANE - ray.origin.z) / ray.direction.z);
-    const along = p.x - room.cabin.$.slide;
-    const index = std.clamp(cellOf(along), 0, WINDOWS - 1);
+    const index = std.max(room.placeOf(p.xy).index, 0);
     // Stars read derivatives, so find them before any branch
     const star = starAt(std.normalize(outOf(views.$[AURORA], ray.direction)));
     const tint = std.mix(d.vec3f(1, 0.78, 0.58), d.vec3f(0.7, 0.82, 1), star.seed.y);

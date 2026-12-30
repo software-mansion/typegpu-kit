@@ -15,9 +15,10 @@ import { d, std } from 'typegpu';
 import { mat4 } from 'wgpu-matrix';
 import type { Settings } from '../settings.ts';
 import { createAtmosphere, WINDOWS } from './atmosphere.ts';
+import { createSounds } from './audio.ts';
 import { createRoom } from './cabin.ts';
 import { createFittings } from './fittings.ts';
-import { createFlight, xOf } from './flight.ts';
+import { createFlight } from './flight.ts';
 import { createPicture } from './picture.ts';
 import { createShades } from './shades.ts';
 import { createSigns } from './signs.ts';
@@ -29,6 +30,8 @@ const HDR = 'rgba16float';
 const LDR = 'rgba8unorm';
 /** Vertical field of view in radians: a long-ish lens, as product shots use. */
 const FOV = 0.56;
+/** Size of the clouds' own picture beside the screen's. */
+const CLOUD_SCALE = 0.7;
 /** Kilometres a second past the clouds, faster than life so they move. */
 const SPEED = 0.9;
 /** Where the guest sits each time the shade opens: out on the wing, near, and at the glass. */
@@ -54,14 +57,14 @@ export interface SceneOptions {
 /** A cabin wall whose windows are for sale, each with an atmosphere of its own behind the shade. */
 export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const screen = targets.create(root, surface, {
-    clouds: { format: HDR, sampled: true, scale: 0.5 },
+    clouds: { format: HDR, sampled: true, scale: CLOUD_SCALE },
     hdr: { format: HDR, sampled: true },
     ldr: { format: LDR, sampled: true },
   });
   const values = {
     /** Hours the suns are moved by. */
     sun: 0,
-    lamps: 0.5,
+    lamps: 0.65,
     haze: 1,
     frost: 0.6,
     sound: true,
@@ -85,8 +88,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     format: HDR,
     clouds: (uv) => {
       'use gpu';
-      // Four taps between texels average the march's dither away
-      const texel = 0.8 / d.vec2f(std.textureDimensions(screen.clouds.$));
+      // Four taps between texels average the march's 4 × 4 dither away
+      const texel = 1 / d.vec2f(std.textureDimensions(screen.clouds.$));
       const across = d.vec2f(texel.x, -texel.y);
       return (
         (std.textureSampleLevel(screen.clouds.$, linear.$, uv + texel, 0) +
@@ -99,12 +102,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     shared: [screen.clouds, signs.ink],
   });
 
-  const shades = createShades(() => {});
-  const flight = createFlight(shades, { chime() {} });
+  const sounds = createSounds();
+  const shades = createShades((_, opened, force) => sounds.click(opened, force));
+  const flight = createFlight(shades, sounds);
   const touch = createTouch({
     camera,
     shades,
     flight,
+    sounds,
     aspect: () => surface.width / surface.height,
   });
 
@@ -176,7 +181,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           flash: i === STORM ? flash : 0,
           sun,
           sunIn: [dot(right), dot(up), dot(back)] as const,
-          x: xOf(i) + flight.slide.value,
+          x: flight.windowX(i),
           haze: offer.haze,
           glow: offer.glow,
           pad: 0,
@@ -199,6 +204,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     },
     write() {
       sunsMoved = true;
+      sounds.on = values.sound;
     },
   };
 
@@ -221,10 +227,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const lean = Math.tan(flight.shot.yaw);
       const eye = flight.shot.x - lean * (flight.shot.height / (2 * Math.tan(FOV / 2)));
       const inView = (window: number, away: number, share: number) => {
-        const slope = (xOf(window) + flight.slide.value - eye) / (flight.shot.height / 0.575);
-        return Math.min(Math.max(slope * away * share, -1), 3);
+        const slope = (flight.windowX(window) - eye) / (flight.shot.height / 0.575);
+        return Math.min(Math.max(slope * away * share, -1), 5);
       };
-      const along = flight.stage === 0 ? inView(DUSK, 5, 1) : seat.seat[0];
+      const wing = inView(DUSK, 5, 1);
+      const along = flight.stage === 0 ? wing : seat.seat[0];
       fittings.guest.write({
         seat: [along, seat.seat[1], seat.seat[2]],
         size: seat.size,
@@ -232,11 +239,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         blink: Math.max(0, 1 - Math.abs((t % 3.7) - 3.55) * 12),
         wave: flight.stage === 0 ? 0.5 - 0.5 * Math.cos(Math.min((t % 6) * 1.5, Math.PI * 2)) : 0.9,
         swing: Math.sin(t * 9),
+        wing: wing + 0.35,
         engine: inView(ENGINE, 4.4, 0.85) + 0.1,
         fan: -t * 9,
       });
       room.cabin.write({
-        slide: flight.slide.value,
+        split: flight.parted.x,
+        slides: flight.parted.slides,
+        last: flight.parted.last,
         signX: flight.shot.x,
         lamps: values.lamps,
         time: t,
@@ -244,12 +254,19 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         haze: values.haze,
         sold: flight.sold,
         blink: flight.blink,
-        drawingX: flight.keepsake.x,
-        drawing: flight.keepsake.size,
+        drawingX: flight.drawingX,
+        drawing: flight.drawing,
       });
       signs.say(flight.words);
       for (let i = 0; i < WINDOWS; i++) signs.price(i, `$${flight.price(i)}`);
       signs.record(frame);
+      let running = 0;
+      let open = 0;
+      for (let i = 0; i < WINDOWS; i++) {
+        running = Math.max(running, Math.abs(shades.all[i]!.speed));
+        open += shades.openness(i) / WINDOWS;
+      }
+      sounds.update(running, open);
 
       // The eye opens in the dark and closes a moment after the gold comes in
       let bright = 0.16;
@@ -281,5 +298,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       final.record(frame, screen.ldr);
       smoothed.record(frame, surface.view(frame));
     },
+
+    destroy: () => sounds.destroy(),
   };
 }
