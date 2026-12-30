@@ -2,12 +2,12 @@ import { grid, lists, rows } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { Dot, formTone, Look, measure, paperTone, turned, unturned } from './dots.ts';
-import { distanceTo, outward } from './form.ts';
+import { distanceTo, EYES, outward } from './form.ts';
 
 /** Seconds a simulation step. */
 export const STEP = 1 / 120;
 /** The largest bead's diameter, which is the neighbour grid's cell. */
-const CELL = 0.036;
+const CELL = 0.052;
 /** Beads differ in size by this part either way. */
 const VARIED = 0.2;
 export const BIGGEST = CELL / 2 / (1 + VARIED);
@@ -27,11 +27,13 @@ const CLIMB = 2.1;
 const LATE = 1.5;
 /** The area of dots that covers a place in solid ink, overlaps included. */
 const DARKEST = 1.7;
+/** Seconds the eyes stay after a tap, with nothing around them. */
+export const STARE = 1.95;
 /** The height on the form where its ears begin. */
 const EARS = 1.62;
 /** The height of its chin, and the part of the beads above it that roll about, at what pace. */
 const HEAD = 0.98;
-const ROLLING = 0.14;
+const ROLLING = 0.24;
 const ROLL = 0.11;
 
 const GOLDEN = 0.618034;
@@ -191,9 +193,14 @@ export function createBeads(root: TgpuRoot, { places, look, touch, struck, place
       if (touch.$.kind === SPILL) {
         if (bead.state === PRINTED) {
           bead.release = now + far / SHOCK + luck * 0.1;
+          // The eyes stay behind for a look at what happened
+          if (dotsIn.$[i].paint > 0.5 && home.y > EYES.low) {
+            bead.release = now + STARE + luck * 0.12;
+          }
           bead.velocity = throwing + normal * (0.25 + 0.5 * luck);
         } else {
           bead.velocity += throwing;
+          bead.release = std.select(bead.release, now, hit > 0);
         }
         bead.wake = now + touch.$.hold + queue;
       } else if (hit > 0) {
@@ -202,6 +209,7 @@ export function createBeads(root: TgpuRoot, { places, look, touch, struck, place
           bead.velocity = throwing + normal * 0.5;
         } else {
           bead.velocity += throwing * 0.5;
+          bead.release = now;
         }
         bead.wake = now + touch.$.hold + queue * 0.6;
       }
@@ -209,7 +217,8 @@ export function createBeads(root: TgpuRoot, { places, look, touch, struck, place
 
     if (bead.state === PRINTED) {
       bead.position = d.vec3f(home);
-      bead.radius += (bead.print - bead.radius) * (1 - std.exp(-dt * 14));
+      bead.radius +=
+        (bead.print - bead.radius) * (1 - std.exp(-dt * (14 + 30 * dotsIn.$[i].paint)));
       bead.round = 0;
       if (bead.release > 0 && now >= bead.release) {
         bead.release = now + 0.07 + luck * 0.1;
@@ -219,7 +228,7 @@ export function createBeads(root: TgpuRoot, { places, look, touch, struck, place
         if (high > EARS && luck < 0.4) {
           bead.release += 0.4 + luck * 4.5;
         }
-        if (high > HEAD && luck < std.select(ROLLING * 0.5, ROLLING, high > EARS)) {
+        if (high > HEAD && luck < std.select(ROLLING * 0.25, ROLLING, high > EARS)) {
           bead.release = bead.wake;
         }
         bead.state = BLANK;
@@ -430,7 +439,7 @@ export function createBeads(root: TgpuRoot, { places, look, touch, struck, place
 
   return {
     /** Moves the sampled places onto the form, once, after compiling. */
-    measure(pass: TgpuComputePass) {
+    bake(pass: TgpuComputePass) {
       measuring.dispatch(pass);
     },
     /** Reads the touch, prints the dots and lists what is loose, once a frame. */

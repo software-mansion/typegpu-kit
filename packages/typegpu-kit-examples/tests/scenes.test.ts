@@ -10,6 +10,7 @@ const setups: Record<string, Setup> = {
   forest: { options: { trees: 40 }, gap: 0.05 },
   // Three steps of the embers
   lattice: { gap: 0.05 },
+  'loose-ink': { options: { dots: 4096 } },
   'open-roads': { options: { size: 32 } },
   'quiver-trees': { options: { count: 60 }, gap: 0.05 },
   'robot-arm': { gap: 0.05 },

@@ -125,11 +125,11 @@ export const formTone = (look: Look, dot: d.Infer<typeof Dot>, home: d.v3f, norm
   ink = std.max(ink, edge * edge * edge * 0.62);
   ink = std.saturate(ink * look.depth);
   const lid = std.abs(dot.home.y - EYES.y);
-  const shut = dot.home.y > EYES.low && lid > EYES.half * (1 - look.blink) + 0.014;
+  const shut = dot.home.y > EYES.low && lid > EYES.half * (1 - look.blink) + 0.02;
   const paint = std.select(dot.paint, 0, shut);
   if (look.chalk > 0.5) {
     return (
-      std.saturate(std.max(light * light * 0.85 * look.depth, edge * edge * 0.3)) * (1 - paint)
+      std.saturate(std.max(light * light * 0.62 * look.depth, edge * edge * 0.3)) * (1 - paint)
     );
   }
   return std.max(ink, paint);
@@ -146,7 +146,7 @@ export const paperTone = (look: Look, home: d.v3f) => {
   }
   const shade = 1 - sunlit(at, unturned(look.light, look.turn));
   if (look.chalk > 0.5) {
-    const pool = std.smoothstep(1, 0.2, out);
+    const pool = std.smoothstep(1, 0, out);
     return (1 - shade) * std.smoothstep(0, 0.3, gap) * pool * 0.4 * look.depth;
   }
   const crease = 1 - std.smoothstep(0, 0.22, gap);

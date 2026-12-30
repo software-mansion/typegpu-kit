@@ -103,10 +103,10 @@ export interface Act {
 
 const TAP = 0.3;
 /** The rub: when it starts, how long it takes, and its zigzag's middle, height and width. */
-const RUBBING = { from: 8.5, for: 1.9, x: 0.4, top: 1.0, bottom: 0.3, wide: 0.34, turns: 2.5 };
+const RUBBING = { from: 7.9, for: 1.7, x: 0.4, top: 1.0, bottom: 0.3, wide: 0.34, turns: 2.5 };
 /** Seconds the show takes, and where it picks up again after a visitor leaves. */
-export const SHOW = 14.6;
-export const RESUME = 5.6;
+export const SHOW = 12.2;
+export const RESUME = 5.2;
 
 const ease = (t: number) => {
   const x = Math.min(1, Math.max(0, t));
@@ -124,33 +124,49 @@ const zigzag = (t: number) => {
 /** The nose, in the form's space. */
 const NOSE: Vec = [0, 1.17, 0.92];
 
-/** The form's turn past its first, the camera's part of its distance and the eyelids, by second. */
+/**
+ * The form's turn past its first, and the camera: its part of its distance, the point beside the
+ * form's axis that it looks at, and its angle above the paper, by second.
+ */
 const KEYS = [
-  { at: 0, turn: 0, near: 1 },
-  { at: 1.7, turn: 0.04, near: 1.1 },
-  { at: 5.3, turn: 0.35, near: 1 },
-  { at: 7.0, turn: 1.0, near: 0.62 },
-  { at: 8.4, turn: -0.38, near: 0.86 },
-  { at: 10.5, turn: -0.42, near: 0.86 },
-  { at: 13.4, turn: 0, near: 1 },
-  { at: SHOW, turn: 0, near: 1 },
+  { at: 0, turn: 0, near: 1, x: 0.08, y: 1.06, pitch: 0.21 },
+  { at: 1.1, turn: 0.02, near: 1.05, x: 0.06, y: 1.04, pitch: 0.2 },
+  { at: 2.7, turn: 0.1, near: 0.84, x: 0, y: 0.86, pitch: 0.15 },
+  { at: 5.0, turn: 0.35, near: 0.98, x: 0.04, y: 1.05, pitch: 0.19 },
+  { at: 6.6, turn: 0.86, near: 0.46, x: 0.2, y: 1.3, pitch: 0.16 },
+  { at: 7.9, turn: -0.38, near: 0.92, x: 0.14, y: 1.06, pitch: 0.21 },
+  { at: 9.8, turn: -0.4, near: 0.92, x: 0.14, y: 1.06, pitch: 0.21 },
+  { at: 11.6, turn: 0, near: 1, x: 0.08, y: 1.06, pitch: 0.21 },
+  { at: SHOW, turn: 0, near: 1, x: 0.08, y: 1.06, pitch: 0.21 },
 ];
-const BLINKS = [6.3, 7.9, 14.1];
+type Pose = Omit<(typeof KEYS)[number], 'at'>;
+const BLINKS = [5.6, 7.3, 11.75];
+/** Seconds the eyes take to shut and open. */
+const BLINK = 0.32;
 
 /** The pose of the form and the camera `now` seconds into the show. */
-export function pose(now: number) {
+export function pose(now: number): Pose {
   const next = Math.max(
     1,
     KEYS.findIndex(({ at }) => at >= now),
   );
   const [a, b] = [KEYS[next - 1]!, KEYS[next]!];
   const t = ease((now - a.at) / (b.at - a.at));
-  return { turn: a.turn + (b.turn - a.turn) * t, near: a.near + (b.near - a.near) * t };
+  const between = (key: keyof Pose) => a[key] + (b[key] - a[key]) * t;
+  return {
+    turn: between('turn'),
+    near: between('near'),
+    x: between('x'),
+    y: between('y'),
+    pitch: between('pitch'),
+  };
 }
 
-/** How far the eyes are shut `now` seconds into the show, 0 to 1. */
-export const blink = (now: number) =>
-  Math.max(0, ...BLINKS.map((at) => 1 - Math.abs(now - at) / 0.14));
+/** How far the eyes are shut `since` seconds after they began to, 0 to 1. */
+export const blink = (since: number) =>
+  Math.min(1, Math.max(0, 1.7 - Math.abs(since / BLINK - 0.5) * 3.4));
+/** How far they are shut `now` seconds into the show. */
+export const shut = (now: number) => Math.max(...BLINKS.map((at) => blink(now - at)));
 
 /**
  * The show without a visitor: a tap on the nose that spills everything, a pause for the ink to

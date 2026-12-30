@@ -12,10 +12,10 @@ import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createSound } from './audio.ts';
-import { BIGGEST, createBeads, NOTHING, RUB, SPILL, STEP, Touch } from './beads.ts';
+import { BIGGEST, createBeads, NOTHING, RUB, SPILL, STARE, STEP, Touch } from './beads.ts';
 import { LIGHT, Look, PATCH } from './dots.ts';
 import { createDrawing } from './drawing.ts';
-import { act, blink, createFinger, pose, RESUME, SHOW } from './finger.ts';
+import { act, blink, createFinger, pose, RESUME, SHOW, shut } from './finger.ts';
 import { distanceAt, type Vec } from './form.ts';
 import { spread } from './points.ts';
 
@@ -26,19 +26,22 @@ const INKS = {
   vermilion: { ink: d.vec3f(0.84, 0.19, 0.1), paper: d.vec3f(0.965, 0.945, 0.906) },
   chalk: { ink: d.vec3f(0.945, 0.93, 0.89), paper: d.vec3f(0.085, 0.09, 0.13) },
 };
+/** What a visitor's orbiting and zooming change. */
+const KEPT = ['distance', 'pitch', 'yaw'] as const;
 type Point = [number, number, number];
 type Ink = keyof typeof INKS;
 const TAU = Math.PI * 2;
 
 /** The camera's distance in a landscape picture. */
 const DISTANCE = 7;
-/** The height it looks at and its angle above the paper. */
-const LEVEL = 1.06;
-const PITCH = 0.21;
 /** Below this width to height, the camera steps back to keep the heap in view. */
-const NARROW = 0.76;
+const NARROW = 0.72;
 /** A loose bead's radius beside its printed dot's. */
-const SWELL = 1.55;
+const SWELL = 1.85;
+/** Seconds the beads lie in the show. */
+const REST = 2.4;
+/** When the eyes blink at a tap, as a part of the time they stay. */
+const LOOK = 0.55;
 /** Seconds without a touch before the show goes on. */
 const PATIENCE = 7;
 /** Reach of a tap's blow and of a rub, in world units. */
@@ -68,16 +71,16 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     /** How far the form turns during the show, 1 as directed. */
     turning: 1,
     /** Seconds the beads lie before they climb. */
-    rest: 2.4,
+    rest: REST,
     sound: true,
   };
   const points = spread(options.dots ?? 1 << 17, PATCH);
 
   const view = cameras.orbit(root, {
     size: surface,
-    target: [0.08, LEVEL, 0],
+    target: [0.08, 1.06, 0],
     distance: DISTANCE,
-    pitch: PITCH,
+    pitch: 0.21,
     fov: 0.46,
     pitchRange: [0.04, 1.2],
     distanceRange: [2.2, 18],
@@ -118,9 +121,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   await root.compile();
 
   const first = root.createCommandEncoder();
-  const measuring = first.beginComputePass();
-  beads.measure(measuring);
-  measuring.end();
+  const baking = first.beginComputePass();
+  beads.bake(baking);
+  baking.end();
   first.submit();
 
   const sim = clock.fixedStep({ step: STEP });
@@ -134,11 +137,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   /** How far back a narrow picture puts the camera, 1 in a wide one. */
   let fitted = 1;
   /** Where the show put the camera, to notice that a visitor moved it. */
-  const placed = { distance: view.goal.distance, pitch: PITCH, yaw: 0 };
+  const directing = { distance: view.goal.distance, pitch: view.goal.pitch, yaw: 0 };
   /** Whether the show moves the camera, until a visitor touches. */
   let directed = true;
   /** When the last beads start back. */
   let spilled = -Infinity;
+  let tapped = -Infinity;
   let pending: d.InferInput<typeof Touch> | undefined;
 
   const ray = { origin: [0, 0, 0] as Point, direction: [0, 0, 0] as Point };
@@ -161,7 +165,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     return { at: [ox + dx * down, 0, oz + dz * down], form: false };
   };
 
-  const spill = (x: number, y: number) => {
+  const spill = (x: number, y: number, rest: number) => {
     const found = hit(x, y);
     if (!found) return;
     const [dx, , dz] = ray.direction;
@@ -172,9 +176,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       reach: BLOW,
       blow: 1.6,
       push: found.form ? d.vec3f(dx * -0.7, 0.9, dz * -0.7) : d.vec3f(0, 2.6, 0),
-      hold: values.rest,
+      hold: rest,
     };
-    spilled = sim.time + values.rest + 2;
+    spilled = sim.time + rest + 2;
+    tapped = sim.time;
   };
 
   /** The last place of a stroke that rubs, or `turn` for one that turns the form. */
@@ -210,7 +215,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const pointing: Pointing = {
     press(x, y) {
       touched();
-      spill(x, y);
+      spill(x, y, values.rest);
     },
     drag(x, y, start) {
       touched();
@@ -230,7 +235,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     values,
     knobs: {
       ink: { options: Object.keys(INKS) as Ink[] },
-      dot: { label: 'dot size', min: 1.6, max: 8, step: 0.1 },
+      dot: { label: 'dot size', min: 1.6, max: 6, step: 0.1 },
       shading: { min: 0.4, max: 1.6, step: 0.01 },
       turning: { min: 0, max: 3, step: 0.05 },
       rest: { label: 'seconds on the floor', min: 0.5, max: 8, step: 0.1 },
@@ -242,7 +247,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     actions: {
       spill() {
         touched();
-        spill(0.5, 0.4);
+        spill(0.5, 0.4, values.rest);
       },
     },
   };
@@ -256,11 +261,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     turn += (off - Math.round(off / TAU) * TAU) * clock.ease(dt, 6);
     // A visitor's own zoom and angle stay until the hand is back at the nose
     if (before > shown) directed = true;
-    else if (view.goal.distance !== placed.distance || view.goal.yaw !== 0) directed = false;
+    else if (KEPT.some((key) => view.goal[key] !== directing[key])) directed = false;
     if (directed) {
-      placed.distance = DISTANCE * fitted * goal.near;
-      Object.assign(view.goal, placed);
-      view.goal.target[1] = LEVEL + (1 - goal.near) * 0.55;
+      directing.distance = DISTANCE * fitted * goal.near;
+      directing.pitch = goal.pitch;
+      Object.assign(view.goal, directing);
+      view.goal.target[0] = goal.x;
+      view.goal.target[1] = goal.y;
     }
     const now = act(before, shown, turn);
     const at: number[] = [0, 0, 0];
@@ -270,19 +277,19 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     }
     const [x, y] = at;
     finger.place({ x, y }, surface);
-    if (now.tap) spill(x, y);
+    if (now.tap) spill(x, y, REST);
     if (now.rub) rub(x, y, now.rub === 'start');
     if (now.rub === 'end') stroke = undefined;
   };
 
-  let printed = false;
+  let begun = false;
   /** Steps back in a narrow picture, keeping what a visitor zoomed. */
   const fit = () => {
     const back = Math.max(1, NARROW / (surface.width / surface.height));
     if (back === fitted) return back;
     view.goal.distance *= back / fitted;
     fitted = back;
-    placed.distance = view.goal.distance;
+    directing.distance = view.goal.distance;
     view.jump();
     return back;
   };
@@ -324,12 +331,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         depth: values.shading,
         density: points.density,
         chalk: values.ink === 'chalk' ? 1 : 0,
-        blink: idle > PATIENCE ? blink(shown) : 0,
+        blink: Math.max(blink(sim.time - tapped - STARE * LOOK), idle > PATIENCE ? shut(shown) : 0),
         time: sim.time,
         // Every dot is there in the first frame
-        dt: printed ? dt : 1,
+        dt: begun ? dt : 1,
       });
-      printed = true;
+      begun = true;
       touch.write(
         pending ?? {
           start: d.vec3f(),

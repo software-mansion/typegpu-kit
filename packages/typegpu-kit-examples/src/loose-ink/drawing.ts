@@ -73,7 +73,7 @@ export function createDrawing(root: TgpuRoot, { beads, look, colours, triangles 
       const lean = d.vec2f(std.dot(normal, camera.right), std.dot(normal, camera.up));
       const tilt = std.length(lean);
       const across = lean / std.max(tilt, 1e-4);
-      const narrow = std.mix(std.clamp(std.dot(normal, toEye), 0.42, 1), 1, bead.round);
+      const narrow = std.mix(std.clamp(std.dot(normal, toEye), 0.5, 1), 1, bead.round);
       const along = std.dot(local, across);
       const flat = local + across * (along * (narrow - 1));
       const world =
@@ -97,7 +97,10 @@ export function createDrawing(root: TgpuRoot, { beads, look, colours, triangles 
       const glint = std.saturate(
         (0.22 - std.distance(vertex.at, d.vec2f(-0.32, 0.36))) * soft + 0.5,
       );
-      const bare = std.max(rim, glint) * std.smoothstep(0.25, 0.8, vertex.round);
+      const bare =
+        std.max(rim, glint) *
+        std.smoothstep(0.25, 0.8, vertex.round) *
+        std.smoothstep(1.4, 3, soft);
       return d.vec4f(std.mix(colours.$.ink, colours.$.paper, bare), cover);
     },
     alphaToCoverage: true,
