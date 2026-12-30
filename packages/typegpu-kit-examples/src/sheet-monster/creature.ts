@@ -93,7 +93,7 @@ export function createCreature(root: TgpuRoot, page: TgpuUniform<typeof Page>) {
         t -= near * 0.95;
       }
       if (near < 0.05) {
-        const face = faceAt(q + way * t, d.f32(0));
+        const face = faceAt(q + way * t, way, d.f32(0));
         if (face.y === EYE) {
           light += (1 - face.x) / 4;
           dark += face.x / 4;
@@ -185,7 +185,7 @@ export function createCreature(root: TgpuRoot, page: TgpuUniform<typeof Page>) {
     }
     let painted = d.vec2f(ink, FUR);
     if (std.length(face) < 1.75) {
-      painted = faceAt(face, ink);
+      painted = faceAt(face, ahead, ink);
     }
     if (hair) {
       painted = d.vec2f(0, FUR);

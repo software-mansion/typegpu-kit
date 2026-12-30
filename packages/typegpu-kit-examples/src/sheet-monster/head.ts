@@ -60,7 +60,9 @@ const turned = (p: d.v2f, angle: number) => {
 
 /** Where an eye is on the right of a head of size 1, its size, and how far a whisker reaches. */
 const EYE_AT = d.vec3f(0.66, 0.12, 0.4);
-const EYE_SIZE = 0.27;
+const EYE_SIZE = 0.28;
+/** The way that eye faces. */
+const EYE_WAY = std.normalize(d.vec3f(0.86, 0.1, 0.46));
 
 /** Whiskers, as strokes to either side of the muzzle. Returns the distance in heads. */
 export const whiskersAt = (q: d.v3f) => {
@@ -108,8 +110,27 @@ export function createHead(cat: TgpuUniform<typeof Cat>) {
     return near;
   };
 
-  /** What is painted on the face at `q`: its ink, and which part it is. */
-  const faceAt = (q: d.v3f, ink: number) => {
+  /**
+   * Where the line towards the reader through `q` meets the flat disc of the nearest eye, across and
+   * up in that eye's radii: eyes stay round over the curves of a face.
+   */
+  const inEye = (q: d.v3f, way: d.v3f) => {
+    'use gpu';
+    const flip = d.vec3f(1, 1, std.select(d.f32(-1), d.f32(1), q.z >= 0));
+    const near = q * flip;
+    const along = way * flip;
+    const facing = std.dot(along, EYE_WAY);
+    if (facing < 0.1) {
+      return d.vec2f(9);
+    }
+    const off = near + along * (std.dot(EYE_AT - near, EYE_WAY) / facing) - EYE_AT;
+    const across = std.normalize(d.vec3f(0, 0, 1) - EYE_WAY * EYE_WAY.z);
+    const up = std.normalize(d.vec3f(0, 1, 0) - EYE_WAY * EYE_WAY.y);
+    return d.vec2f(std.dot(off, across), std.dot(off, up)) / EYE_SIZE;
+  };
+
+  /** What is painted on the face at `q`, seen from `way`: its ink, and which part it is. */
+  const faceAt = (q: d.v3f, way: d.v3f, ink: number) => {
     'use gpu';
     const m = d.vec3f(q.xy, std.abs(q.z));
     let shade = d.f32(ink);
@@ -117,7 +138,7 @@ export function createHead(cat: TgpuUniform<typeof Cat>) {
     if (q.x > 0.1) {
       // Eyes: almonds of light with a pupil, under lids
       const side = std.sign(q.z);
-      const e = turned((m.zy - EYE_AT.zy) / EYE_SIZE, -0.16);
+      const e = turned(inEye(q, way), -0.16);
       const lid = std.max(cat.$.eyes, 0.02);
       const almond = std.length(d.vec2f(e.x, e.y / lid)) - 1;
       const rim = std.length(d.vec2f(e.x, e.y / (lid + 0.1)) / 1.11) - 1;
