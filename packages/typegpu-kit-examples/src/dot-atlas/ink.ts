@@ -15,16 +15,18 @@ const GRAZING = 0.12;
 /** Most a dot may reach, in sides of its lattice's cells: the next nearest are not looked at. */
 const REACH = 0.8;
 /** The radius of a dot that prints full light, in the spacing between dots. */
-const MERGED = 0.91;
+const MERGED = 0.835;
 /** Radians between dots of the finest lattice. */
 const FINE = EDGE / 2 ** FINEST;
 /** Doublings of a small world's dots over which its light comes up from nothing. */
-const DAWN = d.vec2f(0.6, 2.4);
+const DAWN = d.vec2f(0.8, 1.9);
+/** Doublings by which the world dived to dawns before those around it. */
+const FIRST = 0.4;
 /**
  * How far apart the three directions start to grow, out of the 3 dots each one gains. At 1 they
  * take turns, which draws bars, and at 0 all are small at once.
  */
-const STAGGER = 0.45;
+const STAGGER = 0.3;
 /** Dots print finer on a world this many pixels in radius, down to a share of their size. */
 const PRINT = { small: 24, large: 280, finest: 0.5 };
 /** Cosine to the sun below which the night of a light world is one flat ink. */
@@ -32,7 +34,7 @@ const NIGHT = 0.07;
 /** Pixels in radius over which a light world gains the rim round its night. */
 const RIM = d.vec2f(14, 50);
 /** Radii of the finest dots, in `DOT`, from where the ground is dark to where it is light. */
-const SIZES = d.vec2f(0.5, 1.25);
+const SIZES = d.vec2f(0.5, 1.1);
 
 /** A world of radius 1 and the camera, in its axes. */
 export const World = d.struct({
@@ -111,13 +113,14 @@ export function createInk(root: TgpuRoot, terrain: Terrain) {
 
   /**
    * The dot of a world where a ray meets it. Dots are as large as the light where their middle is.
-   * With `ends`, the finest are balls.
+   * With `ends`, the finest are balls. The light of a small world comes up `late`, in doublings.
    */
   const dotAt = (
     world: d.Infer<typeof World>,
     ray: d.v3f,
     hit: d.Infer<typeof Hit>,
     ends: boolean,
+    late: number,
   ) => {
     'use gpu';
     const p = hit.point;
@@ -150,7 +153,7 @@ export function createInk(root: TgpuRoot, terrain: Terrain) {
     const splits = std.log2(swell / spread);
     const coarse = std.clamp(std.floor(splits), 0, FINEST - 1);
 
-    const dawn = std.smoothstep(DAWN.x, DAWN.y, std.log2(EDGE / (spacing * hit.distance)));
+    const dawn = std.smoothstep(DAWN.x, DAWN.y, std.log2(EDGE / (spacing * hit.distance)) - late);
 
     let mark = Mark({ cover: 0, middle: d.vec3f(), radius: 0, world: 0 });
     // Past the terminator the dark dots of a light world would all but close, so its night is solid
@@ -218,7 +221,11 @@ export function createInk(root: TgpuRoot, terrain: Terrain) {
       const length = std.length(off);
       const ending = std.select(d.f32(0), std.smoothstep(FINEST - 1.8, FINEST - 0.3, level), ends);
       const largest = std.min(wide * MERGED * std.sqrt(grown), side * REACH);
-      if (length - pixel > std.max(largest, ending)) {
+      // Seen from the side a ball reaches further than the dot it lay as
+      const passing = std.length(away + ray * -std.dot(away, ray));
+      const reach = std.mix(largest, SIZES.y * DOT, ending) + pixel;
+      const ball = ending > 0 && passing < reach;
+      if (length > reach && !ball) {
         continue;
       }
       // Where the lattice ends, the ground still shows in the sizes of the dots
@@ -243,8 +250,8 @@ export function createInk(root: TgpuRoot, terrain: Terrain) {
 
       if (ends && level > FINEST - 1) {
         // Seen from the side, a ball stands where the dot lay
-        const ball = away / radius;
-        const sphere = meet(ball, std.dot(ball, ball) - 1, ray, look.$.pixel);
+        const from = away / radius;
+        const sphere = meet(from, std.dot(from, from) - 1, ray, look.$.pixel);
         inside = std.mix(inside, sphere.inside, std.smoothstep(FINEST - 1, FINEST + 1, level));
       }
       const covered = std.saturate(inside + 0.5);
@@ -281,7 +288,7 @@ export function createInk(root: TgpuRoot, terrain: Terrain) {
       const hit = meet(inner.eye, inner.gap, turned, pixel);
       arrived = std.saturate(hit.inside + 0.5);
       if (arrived > 0) {
-        const mark = dotAt(inner, turned, hit, false);
+        const mark = dotAt(inner, turned, hit, false, d.f32(0));
         ink = std.mix(inner.ink, 1 - inner.ink, mark.cover);
       }
     }
@@ -291,7 +298,7 @@ export function createInk(root: TgpuRoot, terrain: Terrain) {
       const hit = meet(outer.eye, outer.gap, ray, pixel);
       const covered = std.saturate(hit.inside + 0.5);
       if (covered > 0) {
-        const mark = dotAt(outer, ray, hit, true);
+        const mark = dotAt(outer, ray, hit, true, d.f32(0));
         let dot = 1 - outer.ink;
         const eye = look.$.turn * ((outer.eye - mark.middle) / std.max(mark.radius, 1e-9));
         // The goal's own dot is the inner world, drawn above
@@ -304,7 +311,13 @@ export function createInk(root: TgpuRoot, terrain: Terrain) {
             ink: inner.ink,
           });
           const seen = meet(eye, other.gap, turned, pixel);
-          const marks = dotAt(other, turned, seen, false);
+          let late = d.f32(FIRST);
+          if (std.distance(mark.middle, look.$.goal) < DOT) {
+            late *= 1 - look.$.chosen;
+          } else if (std.distance(mark.middle, look.$.last) < DOT) {
+            late *= look.$.chosen;
+          }
+          const marks = dotAt(other, turned, seen, false, late);
           dot = std.mix(dot, 1 - dot, marks.cover);
         }
         const ground = std.mix(outer.ink, dot, mark.cover);

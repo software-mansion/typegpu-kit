@@ -124,7 +124,7 @@ export interface Dot {
 }
 
 const COUNT = 2 ** FINEST;
-/** Lattice steps a chosen dot keeps from a face's edge, whose dots belong to two faces. */
+/** Lattice steps from a face's edge, whose dots belong to two faces, to where a tour's dots start. */
 const INSET = 12;
 
 const dotAt = (face: number, i: number, j: number): Dot => {
@@ -136,8 +136,8 @@ const dotAt = (face: number, i: number, j: number): Dot => {
   };
 };
 
-/** The dot of the finest lattice nearest `direction`, or the nearest holding `world` when given. */
-export function dotNear(direction: Vec, world?: number): Dot {
+/** The face `direction` is on, and its nearest lattice place at least `inset` from the edges. */
+const placeOf = (direction: Vec, inset: number) => {
   let face = 0;
   for (let k = 1; k < FACES; k++) {
     if (vec3d.dot(faces[k].normal, direction) > vec3d.dot(faces[face].normal, direction)) face = k;
@@ -147,9 +147,32 @@ export function dotNear(direction: Vec, world?: number): Dot {
   vec3d.sub(point, origin, point);
   let i = Math.round(vec3d.dot(point, toI) * COUNT);
   let j = Math.round(vec3d.dot(point, toJ) * COUNT);
-  i = Math.min(Math.max(i, INSET), COUNT - 2 * INSET);
-  j = Math.min(Math.max(j, INSET), COUNT - INSET - i);
+  i = Math.min(Math.max(i, inset), COUNT - 2 * inset);
+  j = Math.min(Math.max(j, inset), COUNT - inset - i);
+  return { face, i, j };
+};
 
+/** The dot nearest `direction` that a ray meets, as a ball of `radius`. */
+export function dotOnRay(direction: Vec, eye: Vec, ray: Vec, radius: number): Dot | undefined {
+  const { face, i, j } = placeOf(direction, 1);
+  let best: Dot | undefined;
+  let least = Infinity;
+  for (let di = -4; di <= 4; di++) {
+    for (let dj = -4; dj <= 4; dj++) {
+      if (i + di < 1 || j + dj < 1 || i + di + j + dj > COUNT - 1) continue;
+      const each = dotAt(face, i + di, j + dj);
+      const away = vec3d.sub(each.direction, eye);
+      const distance = vec3d.dot(away, ray);
+      const miss = vec3d.distance(away, vec3d.scale(ray, distance));
+      if (miss < radius && distance < least) [best, least] = [each, distance];
+    }
+  }
+  return best;
+}
+
+/** The dot of the finest lattice nearest `direction`, or the nearest holding `world` when given. */
+export function dotNear(direction: Vec, world?: number): Dot {
+  const { face, i, j } = placeOf(direction, world === undefined ? 1 : INSET);
   let best = dotAt(face, i, j);
   if (world === undefined || best.world === world) return best;
   let least = Infinity;

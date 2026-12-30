@@ -8,7 +8,7 @@ import { createDive, DEPTH, DOT, type Stop } from './dive.ts';
 import type { Vec } from './geodesic.ts';
 import { createHud } from './hud.ts';
 import { createInk } from './ink.ts';
-import { grouped, lengthAt, nameOf, numberOf, STEPS } from './names.ts';
+import { grouped, lengthAt, nameOf, numberOf } from './names.ts';
 import { createSteering } from './steering.ts';
 import { createTerrain } from './terrain.ts';
 
@@ -20,6 +20,8 @@ const LONGEST = 1.9;
 const DOTS = 56;
 /** Width of the rim round a light world's night, as a share of the shorter side. */
 const RIM = 0.0019;
+/** Its least width in points, under which it would break up. */
+const THINNEST = 1.2;
 /** The sun, from the ground under the camera: right, up and towards it. */
 const SUN = vec3d.normalize(vec3d.create(-0.62, 0.42, 0.62));
 const COLORS = {
@@ -31,15 +33,15 @@ const COLORS = {
 /** Where the dive goes by itself. After two worlds it is back where it began, to the pixel. */
 const TOUR: readonly Stop[] = [
   { world: 0, at: [28.5, -18.5] },
-  { world: 31, at: [14, -24] },
+  { world: 31, at: [-18, -14] },
 ];
 
 /** Points the pin rises on its hop from one goal to the next. */
 const HOP = 70;
 /** Seconds a newly chosen dot takes to its size. */
 const CHOOSING = 0.18;
-/** Share of a unit by which the scale bar runs ahead, to be back at 4000 km as a world fills. */
-const AHEAD = 0.75;
+/** Notes of a dive from one world to the next. */
+const STEPS = 11;
 /** It lands once the camera is this near its dot, in radii of the dot. Points it hovers before. */
 const LANDING = { over: 170, hover: 20 };
 
@@ -125,13 +127,16 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   // A new goal's dot takes a moment to grow, or shrink, to the size a dive counts on
   let current = dive.level.goal.direction;
   let last = current;
+  let on = dive.level.depth;
   let chosen = 1;
 
   const writeWorlds = (dt: number) => {
     if (dive.level.goal.direction !== current) {
+      // On another world its goal was there all along
+      chosen = dive.level.depth === on ? 0 : 1;
       last = current;
       current = dive.level.goal.direction;
-      chosen = 0;
+      on = dive.level.depth;
     }
     chosen = Math.min(chosen + dt / CHOOSING, 1);
 
@@ -155,7 +160,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       goal: vec(level.goal.direction),
       chosen,
       last: vec(last),
-      arriving: over < 5 ? 1 : 0,
+      arriving: over < 5 && chosen >= 1 ? 1 : 0,
       turn: d.mat3x3f(
         d.vec3f(turn[0], turn[1], turn[2]),
         d.vec3f(turn[4], turn[5], turn[6]),
@@ -177,7 +182,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       },
       dark,
       light,
-      rim: short() * RIM,
+      rim: Math.max(short() * RIM, THINNEST * surface.pixelRatio),
     });
   };
 
@@ -198,7 +203,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const at = [vec3d.dot(away, right), vec3d.dot(away, upward)].map((x) => (x / depth) * focal);
 
     const settled = chosen >= 1;
-    const down = over < LANDING.over && settled;
+    const low = over < LANDING.over;
+    const down = low && settled;
     if (down && !landed) sound.land();
     landed = down;
     lift.step(down ? 0 : LANDING.hover, dt);
@@ -212,12 +218,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
     const name = nameOf(level.world);
     const address = `Dot ${grouped(numberOf(goal))}`;
-    const { unit, growth } = lengthAt((dive.zoomed / DEPTH) * STEPS + AHEAD);
+    const { unit, growth } = lengthAt(dive.zoomed / DEPTH);
     hud.write({
-      title: here ? nameOf(dive.inner.world) : landed ? address : name,
+      title: here ? nameOf(dive.inner.world) : low ? address : name,
       place: here
         ? `${address}, ${name}`
-        : landed
+        : low
           ? `on ${name}`
           : `a dot on ${nameOf(dive.outer.world)}`,
       unit,

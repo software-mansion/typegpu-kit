@@ -3,7 +3,7 @@
 // start again
 
 import { mat3d, vec3d } from 'wgpu-matrix';
-import { dotNear, type Dot, type Vec } from './geodesic.ts';
+import { dotNear, dotOnRay, type Dot, type Vec } from './geodesic.ts';
 
 /** Radius of a dot of the finest lattice on a world of radius 1. */
 export const DOT = 1 / 1600;
@@ -23,6 +23,12 @@ const TILTED = 0.8;
 const HELD = 3;
 /** How fast a camera strayed too far from a new goal is brought back, a second. */
 const RETURN = 7;
+/** Height over a dot, in its radii, down to which another may still be pressed. */
+const FINAL = 1.3;
+/** Height over the dots, in their radii, below which a ray picks them as balls. */
+const BALLS = 50;
+/** Seconds the camera and the pin take to a dot pressed among the balls. */
+const GLIDE = 0.45;
 /** How a world faces the camera that arrives: straight on, north up. */
 const FRONT = vec3d.create(0, 0, 1);
 const NORTH = vec3d.create(0, 1, 0);
@@ -120,6 +126,14 @@ const turnOf = (front: Vec, up: Vec): Float64Array => {
 const turned = (turn: Float64Array, v: Vec): Vec => vec3d.transformMat3(v, turn);
 const unturned = (turn: Float64Array, v: Vec): Vec => vec3d.transformMat3(v, mat3d.transpose(turn));
 
+/** The point of a world of radius 1 a ray meets, or its closest to the ray. */
+const under = (eye: Vec, ray: Vec): Vec => {
+  const nearest = -vec3d.dot(eye, ray);
+  const depth = nearest * nearest - vec3d.dot(eye, eye) + 1;
+  const distance = depth > 0 ? nearest - Math.sqrt(depth) : nearest;
+  return vec3d.normalize(vec3d.addScaled(eye, ray, distance));
+};
+
 export interface DiveOptions {
   /** Worlds to visit in turn, from the first. */
   readonly tour: readonly Stop[];
@@ -153,6 +167,13 @@ export function createDive({ tour, start }: DiveOptions) {
   let up: Vec = carry(NORTH, FRONT, back);
   let right: Vec = vec3d.cross(up, back);
   let lean = 1;
+  /** Where the camera left for a goal pressed late, and how far it has come, from 0 to 1. */
+  let left: Vec | undefined;
+  let glided = 1;
+  const goalNow = (): Vec => {
+    const goal = level.goal.direction;
+    return left ? towards(left, goal, smooth(0, 1, glided)) : goal;
+  };
 
   const face = (next: Vec) => {
     up = carry(up, back, next);
@@ -166,6 +187,7 @@ export function createDive({ tour, start }: DiveOptions) {
     level.turn ?? turnOf(level.goal.direction, carry(up, back, level.goal.direction));
 
   const enter = () => {
+    left = undefined;
     const turn = (level.turn = turnNow());
     [back, up, right] = [back, up, right].map((axis) => turned(turn, axis));
     level = levelAt(level.depth + 1);
@@ -174,6 +196,7 @@ export function createDive({ tour, start }: DiveOptions) {
     levels.delete(level.depth - 40);
   };
   const leave = () => {
+    left = undefined;
     const inner = level;
     level = levelAt(level.depth - 1);
     level.turn ??= turnOf(
@@ -190,7 +213,7 @@ export function createDive({ tour, start }: DiveOptions) {
   const place = () => {
     const e = Math.exp(height);
     const over = e / DOT;
-    const goal = level.goal.direction;
+    const goal = goalNow();
     const angle = lean * LEAN.most * leaning(e);
     const [c, s] = [Math.cos(angle), Math.sin(angle)];
     const eyeward = vec3d.addScaled(vec3d.scale(back, c), up, -s);
@@ -225,19 +248,24 @@ export function createDive({ tour, start }: DiveOptions) {
     get height() {
       return Math.exp(height);
     },
-    /** Whether another dot can still be chosen. */
-    get choosing() {
-      return Math.exp(height) / DOT > TURNING.from;
-    },
     set lean(value: number) {
       lean = value;
     },
 
-    /** Dives to the dot nearest `direction`, on this world. Ignored once the choice is final. */
-    aim(direction: Vec, world?: number) {
-      if (Math.exp(height) / DOT <= TURNING.from) return;
-      const goal = dotNear(direction, world);
+    /**
+     * Dives to the dot a ray meets on this world, or the nearest to it. Among the balls only a
+     * press chooses another, and none once its world fills the view.
+     */
+    aim(eye: Vec, ray: Vec, pressed: boolean) {
+      const over = Math.exp(height) / DOT;
+      if (over <= (pressed ? FINAL : TURNING.from)) return;
+      const direction = under(eye, ray);
+      const goal = (over < BALLS && dotOnRay(direction, eye, ray, DOT)) || dotNear(direction);
       if (vec3d.distance(goal.direction, level.goal.direction) < 1e-9) return;
+      if (over <= TURNING.from) {
+        left = goalNow();
+        glided = 0;
+      }
       level.goal = goal;
       level.turn = undefined;
       levels.delete(level.depth + 1);
@@ -262,7 +290,7 @@ export function createDive({ tour, start }: DiveOptions) {
      */
     pin() {
       const e = Math.exp(height);
-      const goal = level.goal.direction;
+      const goal = goalNow();
       if (e / DOT > HOP.from) {
         const { tip, hop } = hopped(e, goal);
         // On the ground until its dot is a ball to stand on
@@ -281,21 +309,13 @@ export function createDive({ tour, start }: DiveOptions) {
       return DISTANCE * near + surfacing(near) - 1;
     },
 
-    /** The point of this world a ray meets, or its closest to the ray. */
-    under(eye: Vec, ray: Vec): Vec {
-      const nearest = -vec3d.dot(eye, ray);
-      // Near the finest dots, through the middles of the balls' upper halves
-      const top = 1 + DOT * 0.6 * (1 - smoothLog(7, 50, Math.exp(height) / DOT));
-      const depth = nearest * nearest - vec3d.dot(eye, eye) + top * top;
-      const distance = depth > 0 ? nearest - Math.sqrt(depth) : nearest;
-      return vec3d.normalize(vec3d.addScaled(eye, ray, distance));
-    },
-
     /**
      * Zooms in by `change` e-foldings over `dt` seconds, drawing the goal to the middle on the way
      * down with `pull`, 0 to leave it where it is.
      */
     zoom(change: number, dt: number, pull: number) {
+      glided += dt / GLIDE;
+      if (glided >= 1) left = undefined;
       const over = Math.exp(height) / DOT;
       if (change > 0 && pull > 0) {
         const share = 1 - Math.exp(-change * pull);
@@ -320,8 +340,8 @@ export function createDive({ tour, start }: DiveOptions) {
       const off = vec3d.angle(back, level.goal.direction);
       const free = freedom(Math.exp(height) / DOT);
       if (off > free) {
-        const left = change < 0 ? free : free + (off - free) * Math.exp(-dt * RETURN);
-        face(towards(level.goal.direction, back, left / off));
+        const kept = change < 0 ? free : free + (off - free) * Math.exp(-dt * RETURN);
+        face(towards(level.goal.direction, back, kept / off));
       }
       if (Math.exp(height) / DOT < TURNING.from) level.turn ??= turnNow();
       if (height < edge - DEPTH) enter();
@@ -338,24 +358,26 @@ export function createDive({ tour, start }: DiveOptions) {
 }
 export type Dive = ReturnType<typeof createDive>;
 
-/** The idle dive's speed at a height's logarithm, before scaling to the pace. */
+/** The idle dive's speed at a height's logarithm, before scaling to the pace. The same each world. */
 function speedAt(height: number) {
-  const dip = (at: number, depth: number) => depth * Math.exp(-(((height - at) / PACE.wide) ** 2));
-  const field = Math.log(DOT * FIELD);
-  return (
-    PACE.cruise -
-    dip(0, PACE.world) -
-    dip(-DEPTH, PACE.world) -
-    dip(Math.log(PACE.splitHeight), PACE.split) -
-    dip(field, PACE.field) -
-    dip(field + DEPTH, PACE.field)
-  );
+  let speed = PACE.cruise;
+  for (const world of [-DEPTH, 0, DEPTH]) {
+    const dip = (at: number, depth: number) => {
+      speed -= depth * Math.exp(-(((height - world - at) / PACE.wide) ** 2));
+    };
+    dip(0, PACE.world);
+    dip(Math.log(PACE.splitHeight), PACE.split);
+    dip(Math.log(DOT * FIELD), PACE.field);
+  }
+  return speed;
 }
 
 /** Seconds one world takes at a pace of 1, which scales the idle dive to whole loops. */
 const TRAVEL = (() => {
   const steps = 4000;
   let seconds = 0;
-  for (let k = 0; k < steps; k++) seconds += DEPTH / steps / speedAt((-DEPTH * (k + 0.5)) / steps);
+  for (let k = 0; k < steps; k++) {
+    seconds += DEPTH / steps / speedAt(Math.log(HANDOVER) - (DEPTH * (k + 0.5)) / steps);
+  }
   return seconds;
 })();

@@ -12,26 +12,28 @@ const NAMES = [
 
 export const nameOf = (world: number) => NAMES[world % 4][Math.floor((world % WORLDS) / 4)];
 
-/** What the scale bar measures on the way from one world to the next. */
+/**
+ * What the scale bar measures on the way from one world to the next, and the share of the way at
+ * which each begins. The last ones hold for half a second, long enough to be read twice.
+ */
 const LENGTHS = [
-  '4000 km',
-  '1000 km',
-  '200 km',
-  '20 km',
-  '1 km',
-  '50 m',
-  '1 giraffe',
-  '1 cm',
-  '1 hair',
-  '9 atoms',
-  '1 atom',
-];
-export const STEPS = LENGTHS.length;
+  ['4000 km', -0.1],
+  ['500 km', 0.11],
+  ['20 km', 0.23],
+  ['200 m', 0.33],
+  ['1 giraffe', 0.42],
+  ['1 hair', 0.6],
+  ['1 atom', 0.73],
+  ['4000 km', 0.9],
+  ['500 km', 1.11],
+] as const;
 
-/** The scale bar's unit after `steps` of them, and how far it has grown to the next. */
-export function lengthAt(steps: number) {
-  const step = Math.floor(steps);
-  return { unit: LENGTHS[((step % STEPS) + STEPS) % STEPS], growth: steps - step };
+/** The scale bar's unit `zoomed` worlds down, and how far it has grown to the next. */
+export function lengthAt(zoomed: number) {
+  const share = zoomed - Math.floor(zoomed);
+  const next = LENGTHS.findIndex(([, start]) => start > share);
+  const [unit, start] = LENGTHS[next - 1];
+  return { unit, growth: (share - start) / (LENGTHS[next][1] - start) };
 }
 
 /** A dot's number, as an address would give it: the same for the same place. */

@@ -1,5 +1,6 @@
 // The map's own furniture, drawn over the worlds: where you are, the scale, the zoom buttons, and
-// the pin, which stays one size and is handed down from each world to the dot it stands on
+// the pin, which stays one size and is handed down from each world to the dot it stands on. They
+// are part of the map rather than of the page, so they are not in a `ui.ts`
 
 import { passes, pipelines, quads, text, type Baked, type Surface } from '@typegpu/kit';
 import { opUnion, sdBox2d, sdDisk, sdRoundedBox2d } from '@typegpu/sdf';
@@ -7,17 +8,17 @@ import { d, std, type TgpuRoot } from 'typegpu';
 
 /** Points on a surface whose shorter side is this long. Everything here scales with it. */
 const DESIGN = 640;
-const SCALE = { least: 0.66, most: 1.6 };
+const SCALE = { least: 0.86, most: 1.6 };
 
 const MARGIN = 22;
 const RADIUS = 13;
 const BORDER = 2;
 /** The plates by row: the address at the top left, the scale at the bottom left, the buttons. */
 const [ADDRESS, RULER, BUTTONS] = [0, 1, 2];
-const ADDRESS_SIZE = { height: 54, left: 46, right: 20, least: 190 };
-const RULER_SIZE = { height: 56, side: 16 };
+const ADDRESS_SIZE = { height: 60, left: 48, right: 20, least: 200 };
+const RULER_SIZE = { height: 72, side: 18 };
 /** The scale bar's length in points before and after it takes the next unit. */
-const BAR = { from: 74, to: 148, y: -14, tick: 7 };
+const BAR = { from: 74, to: 148, y: -21, tick: 8 };
 const BUTTON = 44;
 /** Half length and half width of the strokes of + and −. */
 const STROKE = d.vec2f(7.5, 1.4);
@@ -25,9 +26,11 @@ const STROKE = d.vec2f(7.5, 1.4);
 /** The pin: its head's radius and height over the tip, and the hole in it, in points. */
 const PIN = { head: 15, height: 38, hole: 5.6, outline: 2.6 };
 const PIN_SIZE = d.vec2f(48, 68);
+/** Points from the pin's tip to the surface's top edge that it takes up. */
+const PIN_ROOM = 62;
 
 const [TITLE, PLACE, UNIT] = [0, 1, 2];
-const EM = [19, 12.5, 17];
+const EM = [20, 14, 28];
 const LENGTH = 40;
 
 const Hud = d.struct({
@@ -198,9 +201,9 @@ export function createHud(
   });
   const ink = d.vec4f(colors.dark, 1);
   labels.labels.patch({
-    [TITLE]: { position: d.vec3f(ADDRESS_SIZE.left, 32, 0), color: ink },
-    [PLACE]: { position: d.vec3f(ADDRESS_SIZE.left, 13.5, 0), color: ink },
-    [UNIT]: { position: d.vec3f(RULER_SIZE.side, 29, 0), color: ink },
+    [TITLE]: { position: d.vec3f(ADDRESS_SIZE.left, 34.5, 0), color: ink },
+    [PLACE]: { position: d.vec3f(ADDRESS_SIZE.left, 14.5, 0), color: ink },
+    [UNIT]: { position: d.vec3f(RULER_SIZE.side, 36, 0), color: ink },
   });
 
   const written = ['', '', ''];
@@ -254,7 +257,9 @@ export function createHud(
       state.plates[ADDRESS].x = Math.max(wide, ADDRESS_SIZE.least);
       state.bar = BAR.from * (BAR.to / BAR.from) ** next.growth;
       state.pin = d.vec2f(next.pin[0] / surface.pixelRatio, next.pin[1] / surface.pixelRatio);
-      state.lift = next.lift;
+      // It hops no higher than the surface's top
+      const room = surface.height / surface.pixelRatio / 2 - state.pin.y;
+      state.lift = Math.min(next.lift, Math.max(room / state.scale - PIN_ROOM, 0));
       state.squash = next.squash;
       hud.write(state);
     },

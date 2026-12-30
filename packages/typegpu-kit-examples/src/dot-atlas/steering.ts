@@ -8,7 +8,7 @@ import type { Vec } from './geodesic.ts';
 
 /** Seconds after a drag or a zoom before the dive goes on, and to get back up to speed. */
 const REST = { drag: 0.9, zoom: 1.3 };
-const REGAIN = 2.5;
+const REGAIN = { idle: 2.5, pressed: 9 };
 /** Seconds a still pointer goes on steering. */
 const ATTENTION = 4;
 /** How fast a zoom is taken up, a second, and how a thrown world slows. */
@@ -43,9 +43,9 @@ export function createSteering(dive: Dive, options: SteeringOptions) {
   let hurry = false;
   let pending = 0;
 
-  const aimAt = (x: number, y: number) => {
+  const aimAt = (x: number, y: number, pressed = false) => {
     const { eye, ray } = rayAt(x, y);
-    dive.aim(dive.under(eye, ray));
+    dive.aim(eye, ray, pressed);
   };
 
   const pointing: Pointing = {
@@ -64,8 +64,9 @@ export function createSteering(dive: Dive, options: SteeringOptions) {
         wait = REST.zoom;
         return;
       }
-      aimAt(x, y);
+      aimAt(x, y, true);
       pointer = undefined;
+      thrown = [0, 0];
       hurry = true;
       wait = 0;
     },
@@ -81,7 +82,8 @@ export function createSteering(dive: Dive, options: SteeringOptions) {
     },
     end() {
       grip = undefined;
-      wait = REST.drag;
+      // A press may come before the end of its own stroke, or after
+      if (!hurry) wait = Math.max(wait, REST.drag);
     },
     zoom(by) {
       pending -= Math.log(by);
@@ -115,12 +117,13 @@ export function createSteering(dive: Dive, options: SteeringOptions) {
 
       wait = grip ? wait : Math.max(wait - dt, 0);
       const goal = grip || wait > 0 ? 0 : 1;
-      going += (goal - going) * clock.ease(dt, goal ? REGAIN : 12);
+      going += (goal - going) * clock.ease(dt, goal ? REGAIN[hurry ? 'pressed' : 'idle'] : 12);
       if (goal && going > 0.995) going = 1;
 
       // The dot to dive to: the one under a pointer, or after a stroke the one in the middle
       still += dt;
-      if (pointer && still < ATTENTION) aimAt(...pointer);
+      if (hurry) still = ATTENTION;
+      else if (pointer && still < ATTENTION) aimAt(...pointer);
       else if (grip || Math.hypot(...thrown) > 1e-3) aimAt(0.5, 0.5);
 
       const taken = pending * clock.ease(dt, TAKE_UP);
