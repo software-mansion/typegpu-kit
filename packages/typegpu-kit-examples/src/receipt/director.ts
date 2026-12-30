@@ -15,7 +15,7 @@ const FLAT = 0.34;
 /** Seconds after the last touch until the printer carries on by itself. */
 const PATIENCE = 4;
 /** How far a hand must pull past the paper's reach to tear it. */
-const TEAR = 0.13;
+const TEAR = 0.11;
 /** Seconds the tear takes to run from one edge to the other. */
 const RIP = 0.11;
 /** Feed under which a ticket is too short to tear. */
@@ -49,8 +49,16 @@ export interface Ticket {
 
 export type Director = ReturnType<typeof createDirector>;
 
-export function createDirector(options: { slots: number; cue: (cue: Cue, at?: number) => void }) {
-  const { slots, cue } = options;
+export interface DirectorOptions {
+  /** Tickets there can be at once. */
+  readonly slots: number;
+  /** The task it starts with, already printed. */
+  readonly first: number;
+  /** Hears each cue, and which way the head runs. */
+  readonly cue: (cue: Cue, way?: number) => void;
+}
+
+export function createDirector({ slots, first: opening, cue }: DirectorOptions) {
   const sim = clock.fixedStep({ step: STEP, maxSteps: 8 });
   const tickets = Array.from({ length: slots }, (): Ticket => ({
     sheet: createSheet(),
@@ -136,11 +144,7 @@ export function createDirector(options: { slots: number; cue: (cue: Cue, at?: nu
     });
     const tug = smooth(since / 0.42);
     const from = sheet.at(0.2, side * 0.38);
-    grab.target = [
-      from[0] + side * 0.05 * tug,
-      from[1] + 0.05 * tug,
-      from[2] + 0.055 * tug,
-    ];
+    grab.target = [from[0] + side * 0.05 * tug, from[1] + 0.05 * tug, from[2] + 0.055 * tug];
     if (since > 0.42) tear(ticket, side > 0 ? 1 : 0);
   };
 
@@ -149,17 +153,17 @@ export function createDirector(options: { slots: number; cue: (cue: Cue, at?: nu
     const { grab } = ticket.sheet.state;
     if (!grab || ticket === state.held) return;
     const t = ticket.torn;
-    if (t > 1.15) {
+    if (t > 1.35) {
       ticket.sheet.state.grab = undefined;
       return;
     }
-    const go = t * t;
+    // Held up for a moment while the pen strikes it out, then away
+    const go = max(t - 0.55, 0) * 1.7;
     const side = Math.sign(grab.x) || 1;
-    const speed = 1 / 120;
     grab.target = [
-      grab.target[0] + side * (0.35 + go * 5.2) * speed,
-      grab.target[1] + (1.35 - t * 0.55) * speed,
-      grab.target[2] + (0.75 + go * 1.4) * speed,
+      grab.target[0] + side * (0.12 + go * go * 9) * STEP,
+      grab.target[1] + (0.16 + go * 1.1) * STEP,
+      grab.target[2] + (0.4 + go * 2.8) * STEP,
     ];
   };
 
@@ -188,7 +192,7 @@ export function createDirector(options: { slots: number; cue: (cue: Cue, at?: nu
         if (ticket.torn > RIP) sheet.release(ticket.first === 0 ? 1 : 0);
         carry(ticket);
         // The next ticket starts once this one is clear of the blade
-        if (before < 0.3 && ticket.torn >= 0.3 && ticket === state.current) load(state.next);
+        if (before < 0.42 && ticket.torn >= 0.42 && ticket === state.current) load(state.next);
       }
       const open = ticket.finished > FLAT;
       if (open && !ticket.open) cue('open');
@@ -205,7 +209,7 @@ export function createDirector(options: { slots: number; cue: (cue: Cue, at?: nu
       sheet.step(STEP, wind, ticket.torn > 0 ? 1.1 : 1.5);
 
       const [x, y, z] = sheet.middle();
-      if (ticket.torn > 0.6 && (abs(x) > 2.4 || y < -1.6 || y > 3 || z > 3.4 || z < -2.2)) {
+      if (ticket.torn > 1 && (abs(x) > 2.4 || y < -1.6 || y > 3 || z > 3.4 || z < -2.2)) {
         if (ticket !== state.held) ticket.alive = false;
       }
       if (ticket.torn > 7 && ticket !== state.held) ticket.alive = false;
@@ -216,7 +220,7 @@ export function createDirector(options: { slots: number; cue: (cue: Cue, at?: nu
 
   /** Sets off with a ticket already printed. */
   const begin = () => {
-    load(0);
+    load(opening);
     const ticket = state.current;
     ticket.age = printing + 0.16;
     ticket.sheet.state.feed = LENGTH;

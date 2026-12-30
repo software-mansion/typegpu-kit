@@ -25,6 +25,17 @@ const unit = (a: Point): Point => {
   return [a[0] / length, a[1] / length, a[2] / length];
 };
 
+const leafUv = (u: number, v: number): [number, number] => [u * 0.84, v];
+/** One side of a leaf. */
+const leafSide =
+  (side: number): Surface =>
+  (u, v) => {
+    const x = (u * 2 - 1) * side;
+    const wide = 0.42 * Math.sin(Math.PI * Math.min(v, 1) ** 0.72) ** 0.8;
+    const thick = 0.02 * Math.sin(Math.PI * v) * (1 - x * x);
+    return [x * wide, v - 0.12 * v * v, Math.abs(x) * wide * 0.4 - v * v * 0.42 + thick * side];
+  };
+
 function createMesh() {
   const vertices: number[] = [];
   const indices: number[] = [];
@@ -56,10 +67,7 @@ function createMesh() {
         const n = normal
           ? normal(p)
           : unit(
-              cross(
-                minus(at(cu + e, cv), at(cu - e, cv)),
-                minus(at(cu, cv + e), at(cu, cv - e)),
-              ),
+              cross(minus(at(cu + e, cv), at(cu - e, cv)), minus(at(cu, cv + e), at(cu, cv - e))),
             );
         const [across_, along_] = uv(u, v);
         vertices.push(...p, across_, ...n, along_, ...axes, 0, 0);
@@ -98,9 +106,7 @@ const through =
       points[Math.min(Math.max(k, 0), points.length - 1)]![axis];
     const blend = (axis: 0 | 1) => {
       const [a, b, c, e] = [p(i - 1, axis), p(i, axis), p(i + 1, axis), p(i + 2, axis)];
-      return (
-        b + 0.5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - e + f * (3 * (b - c) + e - a)))
-      );
+      return b + 0.5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - e + f * (3 * (b - c) + e - a)));
     };
     return [Math.max(blend(0), 0), blend(1)];
   };
@@ -150,9 +156,7 @@ export function createForms() {
         };
         patch(cells, cells, at, {
           normal: (p) =>
-            unit(
-              minus(p, p.map((c) => Math.min(Math.max(c, -1 + round), 1 - round)) as Point),
-            ),
+            unit(minus(p, p.map((c) => Math.min(Math.max(c, -1 + round), 1 - round)) as Point)),
           uv: (u, v) => [u * 2, v * 2],
           axes: [(axis + 1) % 3, (axis + 2) % 3],
         });
@@ -276,21 +280,8 @@ export function createForms() {
      * toward -z.
      */
     leaf: form(() => {
-      const at =
-        (side: number): Surface =>
-        (u, v) => {
-          const x = (u * 2 - 1) * side;
-          const wide = 0.42 * Math.sin(Math.PI * Math.min(v, 1) ** 0.72) ** 0.8;
-          const thick = 0.02 * Math.sin(Math.PI * v) * (1 - x * x);
-          return [
-            x * wide,
-            v - 0.12 * v * v,
-            Math.abs(x) * wide * 0.4 - v * v * 0.42 + thick * side,
-          ];
-        };
-      const uv = (u: number, v: number): [number, number] => [u * 0.84, v];
-      patch(8, 12, at(1), { uv });
-      patch(8, 12, at(-1), { uv });
+      patch(8, 12, leafSide(1), { uv: leafUv });
+      patch(8, 12, leafSide(-1), { uv: leafUv });
     }),
     /** A drop of radius 1, its tip at y 2.2. */
     drop: form(() =>
@@ -308,19 +299,20 @@ export function createForms() {
       ),
     ),
     /**
-     * The stage: a floor from z 0 to -1 at y 0 that curves up into a wall as high as 1, from
-     * x -1 to 1.
+     * The stage: a step at z 0 from y -0.1 up to 0, a floor back to z -1 and, round a cove, a wall
+     * up to y 1.8, from x -1 to 1.
      */
     stage: form(() =>
       patch(
         24,
-        40,
+        56,
         (u, v) => {
           const x = u * 2 - 1;
           const round = 0.16;
           const floor = 1 - round;
           const bend = (round * Math.PI) / 2;
-          const s = v * (2 * floor + bend);
+          const s = v * (0.1 + 2 * floor + bend + 0.8) - 0.1;
+          if (s < 0) return [x, s, 0];
           if (s < floor) return [x, 0, -s];
           if (s < floor + bend) {
             const a = (s - floor) / round;
@@ -331,8 +323,6 @@ export function createForms() {
         { uv: (u, v) => [u * 3, v * 3] },
       ),
     ),
-    /** A sheet from -1 to 1 in x and y, facing +z. */
-    card: form(() => patch(10, 10, (u, v) => [u * 2 - 1, v * 2 - 1, 0], { uv: (u, v) => [u * 2, v * 2] })),
   };
 
   return {

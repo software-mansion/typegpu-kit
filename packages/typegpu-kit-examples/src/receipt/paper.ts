@@ -1,9 +1,9 @@
 // The paper on the GPU: a smooth surface through each sheet's rows, and what is printed on it
 
-import { cameras, materials, passes, shading } from '@typegpu/kit';
+import { cameras, materials, passes, shading, type Inject } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { BAND, LENGTH, PADDED, SPACING } from './sheet.ts';
-import { createTickets, DOTS } from './ticket.ts';
+import { createTickets, DOTS, WINDOW } from './ticket.ts';
 import { REACH } from './type.ts';
 
 /** Sheets there can be at once: the one being printed and those that fly off. */
@@ -15,6 +15,10 @@ const CELLS = d.vec2u(12, 84);
 const PAPER = d.vec3f(0.93, 0.83, 0.62);
 export const INK = d.vec3f(0.03, 0.032, 0.062);
 const PEN = d.vec3f(0.95, 0.16, 0.05);
+/** The head's light on the paper. */
+const GLOW = d.vec3f(1.6, 0.42, 0.08);
+/** How far a picture's depth runs up the paper, over how far it runs into it. */
+const LEAN = 0.4;
 /** Light that comes through from behind. */
 const THROUGH = 0.2;
 
@@ -23,7 +27,7 @@ export const Sheet = d.struct({
   length: d.f32,
   /** Units from the free end that are printed whole. */
   printed: d.f32,
-  /** Where the head is across the line below, and which way it runs: 1 to the right. */
+  /** Where the head is across the line below, and which way it runs: 1 to the right, 0 parked. */
   head: d.f32,
   way: d.f32,
   /** How deep the picture is: 0 lies in the paper, 1 stands in its room. */
@@ -39,6 +43,58 @@ export const Sheet = d.struct({
 /** The paper around a point: where it is, and its directions right, up and out. */
 const Spot = d.struct({ position: d.vec3f, right: d.vec3f, up: d.vec3f, out: d.vec3f });
 
+const Vertex = d.struct({
+  position: d.vec4f,
+  world: d.vec3f,
+  out: d.vec3f,
+  /** Units right of the middle and from the free end. */
+  at: d.vec2f,
+  sheet: d.u32,
+});
+
+/** Paper in the scene's light, before ink. `out` is its normal on the side the eye sees. */
+export const lit = (position: d.v3f, out: d.v3f) => {
+  'use gpu';
+  const point = shading.pointAt(position, out);
+  const front = shading.shade(materials.matte(PAPER), point);
+  const behind = std.saturate(-std.dot(out, shading.towardsSun()));
+  return front + PAPER * d.vec3f(1, 0.82, 0.55) * (behind * THROUGH);
+};
+
+/** For what is drawn on paper. Its own shadow would streak a sheet this thin. */
+export const unshadowed: Inject = (cfg) =>
+  cfg.with(shading.sunShadow, () => {
+    'use gpu';
+    return d.f32(1);
+  });
+
+/** A corner of a cell of a grid, by its index in two triangles. */
+export const cornerOf = (index: number, cells: d.v2u) => {
+  'use gpu';
+  const which = std.intdiv(index, 6);
+  const cell = d.vec2u(which % cells.x, std.intdiv(which, cells.x));
+  const corner = index % 6;
+  // 0 1 2, 2 1 3, left to right and top to bottom, wound to face out
+  const x = std.select(d.u32(0), 1, corner === 2 || corner === 3 || corner === 5);
+  const y = std.select(d.u32(0), 1, corner === 1 || corner === 4 || corner === 5);
+  return d.vec2f(cell + d.vec2u(x, y)) / d.vec2f(cells);
+};
+
+/** The distance in dots to a stroke that is drawn from its start to `drawn` of its length. */
+const stroke = (p: d.v2f, a: d.v2f, b: d.v2f, drawn: number) => {
+  'use gpu';
+  if (drawn <= 0) return d.f32(1e3);
+  const along = (b - a) * std.saturate(drawn);
+  const t = std.saturate(std.dot(p - a, along) / std.max(std.dot(along, along), 1e-4));
+  return std.length(p - a - along * t);
+};
+
+/** Which cut the blade leaves along a torn end, in units: small teeth. */
+const teeth = (x: number) => {
+  'use gpu';
+  return std.abs(std.fract(x * 26) - 0.5) * 0.022;
+};
+
 export type Paper = ReturnType<typeof createPaper>;
 
 export function createPaper(root: TgpuRoot, titles: readonly string[]) {
@@ -47,10 +103,7 @@ export function createPaper(root: TgpuRoot, titles: readonly string[]) {
     .$usage('storage')
     .$name('rows');
   const rows = rowBuffer.as('readonly');
-  const sheetBuffer = root
-    .createBuffer(d.arrayOf(Sheet, SHEETS))
-    .$usage('storage')
-    .$name('sheets');
+  const sheetBuffer = root.createBuffer(d.arrayOf(Sheet, SHEETS)).$usage('storage').$name('sheets');
   const sheets = sheetBuffer.as('readonly');
   const pages = createTickets(root, titles).createView(d.texture2dArray(d.f32));
   const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
@@ -81,7 +134,8 @@ export function createPaper(root: TgpuRoot, titles: readonly string[]) {
         c * (3 * g * g * g - 6 * g * g + 4) +
         e * (f * f * f)) /
       6;
-    const down = (a * (-g * g) + b * (3 * f * f - 4 * f) + c * (4 * g - 3 * g * g) + e * (f * f)) / 2;
+    const down =
+      (a * (-g * g) + b * (3 * f * f - 4 * f) + c * (4 * g - 3 * g * g) + e * (f * f)) / 2;
     const at = (sheet * PADDED + k + 1) * 2;
     const right = std.normalize(
       std.mix(rows.$[at + 1].xyz - rows.$[at].xyz, rows.$[at + 3].xyz - rows.$[at + 2].xyz, f),
@@ -95,13 +149,25 @@ export function createPaper(root: TgpuRoot, titles: readonly string[]) {
     });
   };
 
-  /** Paper in the scene's light, before ink. `out` is its normal on the side the eye sees. */
-  const lit = (position: d.v3f, out: d.v3f) => {
+  /**
+   * The paper as something `high` units off it sees it. What is far from the paper follows the
+   * middle of the picture instead of the point beside it, since a curl tighter than the room is
+   * deep would fold the room over.
+   */
+  const near = (sheet: number, x: number, s: number, high: number) => {
     'use gpu';
-    const point = shading.pointAt(position, out);
-    const front = shading.shade(materials.matte(PAPER), point);
-    const behind = std.saturate(-std.dot(out, shading.towardsSun()));
-    return front + PAPER * d.vec3f(1, 0.82, 0.55) * (behind * THROUGH);
+    const spot = spotAt(sheet, x, s);
+    const middle = spotAt(sheet, d.f32(0), WINDOW.middle);
+    const far = std.smoothstep(0, 0.22, std.abs(high));
+    const level = middle.position + middle.right * x + middle.up * (WINDOW.middle - s);
+    const up = std.normalize(std.mix(spot.up, middle.up, far));
+    return Spot({
+      // Leaning the room keeps its floor in sight on paper that leans back
+      position: std.mix(spot.position, level, far) - up * (high * LEAN),
+      right: std.normalize(std.mix(spot.right, middle.right, far)),
+      up,
+      out: std.normalize(std.mix(spot.out, middle.out, far)),
+    });
   };
 
   /** How much of what is `s` down and `x` across has been printed, 0 or 1. */
@@ -112,36 +178,6 @@ export function createPaper(root: TgpuRoot, titles: readonly string[]) {
     return std.select(d.f32(0), 1, s < at.printed + BAND && (at.head - x) * at.way > 0);
   };
 
-  const Vertex = d.struct({
-    position: d.vec4f,
-    world: d.vec3f,
-    out: d.vec3f,
-    /** Units right of the middle and from the free end. */
-    at: d.vec2f,
-    sheet: d.u32,
-  });
-
-  /** A corner of a cell of a grid, by its index in two triangles. */
-  const cornerOf = (index: number, cells: d.v2u) => {
-    'use gpu';
-    const which = std.intdiv(index, 6);
-    const cell = d.vec2u(which % cells.x, std.intdiv(which, cells.x));
-    const corner = index % 6;
-    // 0 1 2, 2 1 3, left to right and top to bottom, wound to face out
-    const x = std.select(d.u32(0), 1, corner === 2 || corner === 3 || corner === 5);
-    const y = std.select(d.u32(0), 1, corner === 1 || corner === 4 || corner === 5);
-    return d.vec2f(cell + d.vec2u(x, y)) / d.vec2f(cells);
-  };
-
-  /** The distance in dots to a stroke that is drawn from its start to `drawn` of its length. */
-  const stroke = (p: d.v2f, a: d.v2f, b: d.v2f, drawn: number) => {
-    'use gpu';
-    if (drawn <= 0) return d.f32(1e3);
-    const along = (b - a) * std.saturate(drawn);
-    const t = std.saturate(std.dot(p - a, along) / std.max(std.dot(along, along), 1e-4));
-    return std.length(p - a - along * t);
-  };
-
   const pixelOf = (pixel: d.Infer<typeof Vertex>) => {
     'use gpu';
     const at = pixel.at;
@@ -149,7 +185,7 @@ export function createPaper(root: TgpuRoot, titles: readonly string[]) {
     const view = std.normalize(cameras.current.$.position - pixel.world);
     const normal = std.normalize(pixel.out);
     const facing = std.dot(normal, view) > 0;
-    const color = lit(pixel.world, std.select(normal * -1, normal, facing));
+    let color = lit(pixel.world, std.select(normal * -1, normal, facing));
 
     const uv = d.vec2f(at.x + 0.5, at.y / LENGTH);
     const field = std.textureSample(pages.$, smooth.$, uv, d.i32(sheet.task)).x;
@@ -158,7 +194,8 @@ export function createPaper(root: TgpuRoot, titles: readonly string[]) {
     const inside = (field - 0.5) * 2 * REACH;
     let ink = std.saturate(inside / std.max(sharp, 0.35) + 0.5);
     // Heat fades a little between the head's lines
-    ink *= 1 - 0.16 * std.smoothstep(0.25, 0.5, std.abs(std.fract(dot.y * 0.5) - 0.5)) / (1 + sharp);
+    ink *=
+      1 - (0.1 * std.smoothstep(0.25, 0.5, std.abs(std.fract(dot.y * 0.5) - 0.5))) / (1 + sharp);
     ink *= printedAt(pixel.sheet, at.x, at.y);
 
     // The pen ticks the box and strikes the title
@@ -170,18 +207,18 @@ export function createPaper(root: TgpuRoot, titles: readonly string[]) {
     const third = stroke(q, d.vec2f(12, 441), d.vec2f(388, 430), sheet.done * 2 - 1);
     const pen = std.saturate((3.6 - std.min(std.min(first, second), third)) / sharp + 0.5);
 
+    // The head's glow on the line it burns
+    if (sheet.way !== 0) {
+      const off = d.vec2f((at.x - sheet.head) * 5, (at.y - sheet.printed - BAND * 0.5) * 11);
+      color += PAPER * GLOW * std.exp(-std.dot(off, off));
+    }
+
     if (!facing) {
       // From behind, the print shows faintly through
       return d.vec4f(color * (1 - ink * 0.1), 1);
     }
     const inked = color * std.mix(d.vec3f(1), INK, ink);
     return d.vec4f(std.mix(inked, color * PEN, pen), 1);
-  };
-
-  /** Which cut the blade leaves along a torn end, in units: small teeth. */
-  const teeth = (x: number) => {
-    'use gpu';
-    return std.abs(std.fract(x * 26) - 0.5) * 0.022;
   };
 
   const drawing = passes.drawing({
@@ -222,12 +259,11 @@ export function createPaper(root: TgpuRoot, titles: readonly string[]) {
   const shown = Array.from({ length: SHEETS }, () => false);
 
   return {
-    drawing,
+    drawing: drawing.pipe(unshadowed),
     sheets,
     spotAt,
-    lit,
+    near,
     printedAt,
-    cornerOf,
     points,
     states,
     shown,

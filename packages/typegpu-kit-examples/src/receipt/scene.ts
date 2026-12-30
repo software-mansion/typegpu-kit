@@ -11,7 +11,6 @@ import {
   type Scope,
   type Surface,
 } from '@typegpu/kit';
-import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createAudio } from './audio.ts';
@@ -20,26 +19,34 @@ import { createDirector, type Ticket } from './director.ts';
 import { createPaper, SHEETS } from './paper.ts';
 import { TASKS } from './pictures.ts';
 import { BUTTON, createPrinter } from './printer.ts';
-import { PADDED, type Vec3 } from './sheet.ts';
+import { PADDED, SPACING, type Vec3 } from './sheet.ts';
 
 const HDR = 'rgba16float';
 const SAMPLES = 4;
 const FOV = 0.62;
 /** What the view must hold: from below the printer's button to over the paper, and past its sides. */
-const VIEW = { middle: 0.49, height: 1.78, width: 1.24 };
+const VIEW = { middle: 0.53, height: 1.62, width: 1.24 };
 /** The middle of the picture, where the camera dives. */
 const PICTURE = 0.67;
-/** Share of the picture's height between dots at a middle tone, and the least in pixels. */
-const SPACING = { share: 1 / 150, least: 3.1 };
+/** Width of the paper with a margin, which the camera keeps in view as it dives. */
+const PAPER_WIDE = 1.02;
+/** Share of the view between dots at a middle tone, and the least in pixels. */
+const GRID = { share: 1 / 150, least: 3.1 };
 
-const { sin, min, max, abs, tan, exp } = Math;
+const { sin, min, max, abs, tan, hypot } = Math;
 const smooth = (t: number) => {
   const s = min(max(t, 0), 1);
   return s * s * (3 - 2 * s);
 };
 
+export interface SceneOptions {
+  /** The task on the paper as it starts, from 0. Default 0. */
+  readonly first?: number;
+}
+
 /** A to-do list on a receipt printer, whose 1-bit pictures turn out to be rooms in the paper. */
-export async function createScene(root: Scope, surface: Surface) {
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions = {}) {
+  const { first = 0 } = options;
   const values = {
     /** Size of the dots, over the one that suits the view. */
     dots: 1,
@@ -53,7 +60,7 @@ export async function createScene(root: Scope, surface: Surface) {
   };
 
   const audio = createAudio(() => values.sound);
-  const director = createDirector({ slots: SHEETS, cue: audio.play });
+  const director = createDirector({ slots: SHEETS, first, cue: audio.play });
   root.add({ destroy: audio.destroy });
 
   const screen = targets.create(root, surface, {
@@ -143,11 +150,14 @@ export async function createScene(root: Scope, surface: Surface) {
     const py = pointer.over ? (pointer.y - 0.5) * 2 : 0;
     goal.yaw = swing * mine + px * 0.5 * active;
     goal.pitch = 0.13 + 0.05 * dive * mine + py * 0.16 * active;
-    const near = 1 - 0.42 * dive * mine;
+    // While it prints, the view starts at the blade and backs off as the paper grows
+    const grown = woken > 0 ? 1 : smooth(current.torn > 0 ? 1 : current.sheet.state.feed / 1.1);
+    const deepest = max(0.5, PAPER_WIDE / ((far * wide * width) / height));
+    const near = (1 - (1 - deepest) * dive * mine) * (1 - 0.3 * (1 - grown) * mine);
     if (mine === 1) pointer.zoom += (1 - pointer.zoom) * clock.ease(dt, 0.8);
     goal.distance = far * near * pointer.zoom;
-    const into = max(1 - near * pointer.zoom, 0) * 1.7;
-    goal.target[1] = VIEW.middle + (PICTURE - VIEW.middle) * min(into, 1);
+    const into = min(max(1 - near * pointer.zoom, 0) * 1.7, 1) * grown;
+    goal.target[1] = VIEW.middle + (PICTURE - VIEW.middle) * into - 0.3 * (1 - grown) * mine;
     view.update(dt);
 
     const lx = pointer.over && active > 0 ? px : sin(-view.pose.yaw) * -2;
@@ -157,10 +167,10 @@ export async function createScene(root: Scope, surface: Surface) {
   };
 
   const order = director.tickets.map((_, k) => k);
-  const reach = (ticket: Ticket) => {
-    const [x, y, z] = ticket.sheet.middle();
-    const eye = view.pose;
-    return -(z * Math.cos(eye.yaw) + x * sin(eye.yaw)) - y * 0;
+  /** How far a ticket is toward the eye. */
+  const toEye = ({ sheet }: Ticket) => {
+    const [x, , z] = sheet.middle();
+    return z * Math.cos(view.pose.yaw) + x * sin(view.pose.yaw);
   };
 
   const draw = () => {
@@ -172,21 +182,21 @@ export async function createScene(root: Scope, surface: Surface) {
       const { sheet } = ticket;
       sheet.write(paper.points, k * PADDED * 2 * 4);
       const { printed, way } = director.print(ticket);
-      const length = ticket.torn > 0 ? (sheet.state.rows - 1) * 0.04 : sheet.state.feed + 0.02;
+      const length = ticket.torn > 0 ? (sheet.state.rows - 1) * SPACING : sheet.state.feed + 0.02;
       const o = k * 8;
       paper.states[o] = length;
       paper.states[o + 1] = printed;
       paper.states[o + 2] = state.head;
-      paper.states[o + 3] = way;
+      paper.states[o + 3] = ticket === state.current && director.printing() ? way : 0;
       paper.states[o + 4] = max(ticket.depth.value, 0) * values.depth;
-      paper.states[o + 5] = ticket.torn > 0 && ticket.finished > 0 ? ticket.torn * 2.4 : 0;
+      paper.states[o + 5] = ticket.torn > 0 && ticket.finished > 0 ? (ticket.torn - 0.08) * 2.2 : 0;
       paper.states[o + 6] = ticket.task;
       paper.states[o + 7] = ticket.torn > 0 ? 1 : 0;
       diorama.pen.begin(k);
       TASKS[ticket.task]!.draw(diorama.pen, { time: ticket.finished, look });
       diorama.take(k);
     });
-    order.sort((a, b) => reach(tickets[b]!) - reach(tickets[a]!));
+    order.sort((a, b) => toEye(tickets[a]!) - toEye(tickets[b]!));
     diorama.flush(order);
     paper.flush();
   };
@@ -252,7 +262,7 @@ export async function createScene(root: Scope, surface: Surface) {
       cast(x, y);
       const { origin, direction } = ray;
       const t = (BUTTON.at[1] - origin[1]) / direction[1];
-      const off = Math.hypot(
+      const off = hypot(
         origin[0] + direction[0] * t - BUTTON.at[0],
         origin[2] + direction[2] * t - BUTTON.at[2],
       );
@@ -320,7 +330,7 @@ export async function createScene(root: Scope, surface: Surface) {
         const { width } = surface;
         const across = min(height, width * 1.35);
         diorama.look.write({
-          spacing: max(across * SPACING.share, SPACING.least) * values.dots,
+          spacing: max(across * GRID.share, GRID.least) * values.dots,
           stipple: values.stipple,
           line: max(across / 620, 0.9),
           pixel: (2 * tan(FOV / 2)) / height,
@@ -334,6 +344,3 @@ export async function createScene(root: Scope, surface: Surface) {
     },
   };
 }
-
-void d;
-void exp;

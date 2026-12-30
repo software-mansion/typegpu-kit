@@ -28,7 +28,7 @@ const AIR = 7;
 export type Vec3 = readonly [number, number, number];
 
 /** How far the paper bends away from the eye per unit of length, `s` units from its free end. */
-const curl = (s: number) => 0.34 + 2.1 * Math.exp(-((s / 0.12) ** 2));
+const curl = (s: number) => 0.62 + 3.4 * Math.exp(-((s / 0.16) ** 2));
 
 export interface Hit {
   /** Units from the free end. */
@@ -165,6 +165,14 @@ export function createSheet() {
     return [read(0), read(1), read(2)];
   };
 
+  /** How much farther from the slot a hand pulls the paper than it reaches, in units. */
+  const strain = () => {
+    const { grab, feed } = state;
+    if (!grab) return 0;
+    const [x, y, z] = grab.target;
+    return Math.hypot(x - grab.x, y, z) - (feed - grab.s);
+  };
+
   const pull = () => {
     const { grab } = state;
     if (!grab) return;
@@ -178,13 +186,19 @@ export function createSheet() {
       f * (0.5 - grab.x),
       f * (0.5 + grab.x),
     ];
+    const { target } = grab;
+    // Paper hardly stretches: held by the roll, it stops a little past its reach
+    const over = state.rows === ROWS ? strain() : 0;
+    const from = [grab.x, 0, 0];
+    const reach = over > 0.02 ? (state.feed - grab.s + 0.02) / (state.feed - grab.s + over) : 1;
     const total = shares.reduce((sum, w) => sum + w * w, 0);
     for (let k = 0; k < 4; k++) {
       const b = i * 2 + k;
       if (weights[b] === 0) continue;
       const by = (shares[k]! / total) * grab.grip;
       for (let axis = 0; axis < 3; axis++) {
-        points[b * 3 + axis]! += (grab.target[axis]! - now[axis]!) * by;
+        points[b * 3 + axis]! +=
+          (from[axis]! + (target[axis]! - from[axis]!) * reach - now[axis]!) * by;
       }
     }
   };
@@ -195,14 +209,7 @@ export function createSheet() {
     state,
     reset,
     at,
-
-    /** How far the paper is from where a hand pulls it, in units. */
-    strain() {
-      const { grab } = state;
-      if (!grab) return 0;
-      const now = at(grab.s, grab.x);
-      return Math.hypot(...now.map((v, axis) => v - grab.target[axis]!));
-    },
+    strain,
 
     /** Cuts the ticket from the roll at the slot, still held by its edges until `release`. */
     cut() {
@@ -299,8 +306,7 @@ export function createSheet() {
         const point = a.map((_, k) => origin[k]! + direction[k]! * distance);
         const local = point.map((v, k) => v - a[k]!);
         const x = local.reduce((sum, v, k) => sum + v * right[k]!, 0);
-        const s =
-          local.reduce((sum, v, k) => sum + v * down[k]!, 0) / (SPACING * SPACING);
+        const s = local.reduce((sum, v, k) => sum + v * down[k]!, 0) / (SPACING * SPACING);
         if (x < 0 || x > 1 || s < -0.01 || s > 1.01) continue;
         best = {
           s: (row + s) * SPACING,
@@ -325,7 +331,7 @@ export function createSheet() {
           const o = offset + (k * 2 + column) * 4;
           for (let axis = 0; axis < 3; axis++) {
             const value = points[i + axis]!;
-            out[o + axis] = value + (value - points[j + axis]!) * Math.abs(past);
+            out[o + axis] = past === 0 ? value : 2 * value - points[j + axis]!;
           }
         }
       }

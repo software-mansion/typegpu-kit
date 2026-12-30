@@ -64,6 +64,13 @@ const LINES = Object.fromEntries(
 /** How far from an edge, in dots, the field still tells the distance. */
 export const REACH = 3;
 
+/** How wide a text runs, in dots, `size` dots tall. */
+const measure = (text: string, size: number, spacing: number) =>
+  [...text].reduce(
+    (sum, glyph, k) => sum + (LINES[glyph]!.width * size) / 6 + (k ? spacing : 0),
+    0,
+  );
+
 /**
  * A page of `width × height` dots kept as distances to the ink's edge: 128 on it, more inside.
  * `scale` samples a dot takes along each side.
@@ -96,13 +103,6 @@ export function createPage(width: number, height: number, scale: number) {
     }
   };
 
-  /** How wide a text runs, in dots, `size` dots tall. */
-  const measure = (text: string, size: number, spacing: number) =>
-    [...text].reduce(
-      (sum, glyph, k) => sum + (LINES[glyph]!.width * size) / 6 + (k ? spacing : 0),
-      0,
-    );
-
   /** Sets a line of capitals with its top left at `x` and `y`, stretched across by `wide`. */
   const text = (
     words: string,
@@ -114,11 +114,11 @@ export function createPage(width: number, height: number, scale: number) {
     const unit = size / 6;
     let pen = x;
     for (const glyph of words) {
-      const { lines, width } = LINES[glyph]!;
-      for (const [x0, y0, x1, y1] of lines) {
+      const letter = LINES[glyph]!;
+      for (const [x0, y0, x1, y1] of letter.lines) {
         line(pen + x0 * unit * wide, y + y0 * unit, pen + x1 * unit * wide, y + y1 * unit, weight);
       }
-      pen += width * unit * wide + spacing;
+      pen += letter.width * unit * wide + spacing;
     }
   };
 

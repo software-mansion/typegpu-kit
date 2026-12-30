@@ -10,7 +10,7 @@ const CREAM = [0.86, 0.74, 0.52] as const;
 const DARK = [0.03, 0.026, 0.03] as const;
 const STEEL = [0.5, 0.47, 0.42] as const;
 const OCHRE = d.vec3f(0.8, 0.4, 0.085);
-const LAMP = [6, 1.2, 0.2] as const;
+const LAMP = [1.7, 0.16, 0.012] as const;
 
 /** The printer's button: where its top is, and how far a tap may miss it. */
 export const BUTTON = { at: [0.56, 0.02, 0.36], radius: 0.17 } as const;
@@ -34,7 +34,9 @@ const Backdrop = instances.define('Backdrop', {
 
 export function createPrinter(root: TgpuRoot) {
   const pool = meshPool.create(root);
-  const box = pool.add(meshes.roundedBox({ width: 1, height: 1, depth: 1, radius: 0.08, segments: 6 }));
+  const box = pool.add(
+    meshes.roundedBox({ width: 1, height: 1, depth: 1, radius: 0.08, segments: 6 }),
+  );
   const shell = pool.add(
     meshes.roundedBox({ width: 1.72, height: 0.94, depth: 1.14, radius: 0.15, segments: 12 }),
   );
@@ -55,7 +57,12 @@ export function createPrinter(root: TgpuRoot) {
     color: SHELL,
     roughness: 0.42,
   });
-  things.add(box, { position: [0, -0.03, 0.0], scale: [1.36, 0.05, 0.17], color: DARK, roughness: 0.6 });
+  things.add(box, {
+    position: [0, -0.03, 0.0],
+    scale: [1.36, 0.05, 0.17],
+    color: DARK,
+    roughness: 0.6,
+  });
   // The blade
   things.add(box, {
     position: [0, -0.006, 0.034],
@@ -124,7 +131,9 @@ export function createPrinter(root: TgpuRoot) {
       const emission = LAMP.map((c) => c * glow) as [number, number, number];
       things.write(head, { position: [headAt, HEAD, 0.06] });
       things.write(spark, { position: [headAt, HEAD - 0.012, 0.1], emission });
-      things.write(light, { emission: LAMP.map((c) => c * (0.25 + 0.75 * glow)) as typeof emission });
+      things.write(light, {
+        emission: LAMP.map((c) => c * (0.25 + 0.75 * glow)) as typeof emission,
+      });
       things.write(button, { position: [bx, -pressed * 0.028, bz] });
     },
   };
