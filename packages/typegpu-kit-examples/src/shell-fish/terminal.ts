@@ -36,17 +36,18 @@ const TYPING = 0.055;
 export type Terminal = ReturnType<typeof createTerminal>;
 
 export function createTerminal() {
+  // In the order `ls` gives them
   const files = {
-    kelp: file(DIRECTORY, 128, '12 Mar 09:41', 'kelp/', '#ff8fb4'),
-    tuna: file(PLAIN, 612, '30 Dec 02:14', 'tuna.mov', named('tuna')),
-    sardines: file(DIRECTORY, SARDINE * SARDINES, '30 Dec 02:11', 'sardines/', named('sardine')),
-    koi: file(PLAIN, 64, '18 Nov 16:20', 'koi.json', named('koi')),
-    turtle: file(SCRIPT, 96, ' 1 Jan  1970', 'turtle.sh', '#7fe0b4'),
-    clown: file(PLAIN, 24, ' 4 Jul 11:03', 'clown.gif', named('clown')),
-    puffer: file(PLAIN, 48, '21 Sep 07:55', 'puffer.zip', named('puffer')),
-    angel: file(PLAIN, 32, ' 9 Aug 13:37', 'angel.svg', named('angel')),
     env: file('-rw-------', 8, '30 Dec 01:58', '.env', named('eel')),
+    angel: file(PLAIN, 32, ' 9 Aug 13:37', 'angel.svg', named('angel')),
+    clown: file(PLAIN, 24, ' 4 Jul 11:03', 'clown.gif', named('clown')),
     crab: file(SCRIPT, 12, ' 2 Feb 22:22', 'crab.rs', '#ff7a66'),
+    kelp: file(DIRECTORY, 128, '12 Mar 09:41', 'kelp/', '#ff8fb4'),
+    koi: file(PLAIN, 64, '18 Nov 16:20', 'koi.json', named('koi')),
+    puffer: file(PLAIN, 48, '21 Sep 07:55', 'puffer.zip', named('puffer')),
+    sardines: file(DIRECTORY, SARDINE * SARDINES, '30 Dec 02:11', 'sardines/', named('sardine')),
+    tuna: file(PLAIN, 612, '30 Dec 02:14', 'tuna.mov', named('tuna')),
+    turtle: file(SCRIPT, 96, ' 1 Jan  1970', 'turtle.sh', '#7fe0b4'),
   };
 
   let typing = '';

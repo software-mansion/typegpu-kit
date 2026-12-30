@@ -21,8 +21,10 @@ const Stage = d.struct({
   /** Canvas pixels to a unit. */
   pixels: d.f32,
   time: d.f32,
-  /** 0 while the window is a plain terminal, 1 once it is full of water. */
-  wake: d.f32,
+  /** Height of the water on the glass: under -1 the window is a plain terminal, over 1 it is full. */
+  level: d.f32,
+  /** The canvas in pixels. */
+  canvas: d.vec2f,
   /** The last tap on the glass: where, and the seconds since. */
   tap: d.vec3f,
   /** Deep, middle and lit water, and the light that falls through it, linear. */
@@ -31,6 +33,10 @@ const Stage = d.struct({
   shallow: d.vec3f,
   beam: d.vec3f,
 });
+
+/** The surface's height at `x` on the CPU, as `under` has it. */
+export const surfaceAt = (level: number, x: number, time: number) =>
+  level + Math.sin(x * 3.1 + time * 5.2) * 0.026 + Math.sin(x * 7.3 - time * 7.1) * 0.012;
 
 export type Stage = ReturnType<typeof createStage>;
 
@@ -83,7 +89,23 @@ export function createStage(root: TgpuRoot) {
     return std.mix(low, stage.shallow, std.smoothstep(0.42, 1.08, up));
   };
 
-  return { uniform, project, shafts, caustics, water };
+  /** Canvas pixels to units of the glass. */
+  const glassAt = (pixel: d.v2f) => {
+    'use gpu';
+    const clip = (pixel / uniform.$.canvas) * d.vec2f(2, -2) + d.vec2f(-1, 1);
+    return (clip - uniform.$.centre) / uniform.$.scale;
+  };
+
+  /** How far a point of the glass is under the water's surface, in units. */
+  const under = (glass: d.v2f) => {
+    'use gpu';
+    const x = glass.x;
+    const time = uniform.$.time;
+    const wave = std.sin(x * 3.1 + time * 5.2) * 0.026 + std.sin(x * 7.3 - time * 7.1) * 0.012;
+    return uniform.$.level + wave - glass.y;
+  };
+
+  return { uniform, project, shafts, caustics, water, glassAt, under };
 }
 
 /** The water's colours, in display values from 0 to 255: deep, middle, lit and the light. */

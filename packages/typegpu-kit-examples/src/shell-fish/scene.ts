@@ -24,9 +24,11 @@ import { createListing } from './listing.ts';
 import { createMatcher } from './matcher.ts';
 import { createScenery } from './scenery.ts';
 import { linear } from './species.ts';
-import { createStage, EYE, WATERS, type Water } from './stage.ts';
+import { createStage, EYE, surfaceAt, WATERS, type Water } from './stage.ts';
+import { createFloor } from './floor.ts';
+import { GRIDS } from './kinds.ts';
 import { createStory } from './story.ts';
-import { createTank, GRIDS } from './tank.ts';
+import { createTank } from './tank.ts';
 import { createTerminal, type FileKey } from './terminal.ts';
 
 const HDR = 'rgba16float';
@@ -77,13 +79,14 @@ export async function createScene(root: Scope, surface: Surface) {
     settings: { glowIntensity: 0.16, exposure: 1.18 },
   });
 
-  const room = { aspect: 1.6, time: 0, wake: 0, eye: { x: 0, y: 0 } };
+  const room = { aspect: 1.6, time: 0, wake: 0, level: -9, eye: { x: 0, y: 0 } };
   const audio = root.add(createAudio());
   const terminal = createTerminal();
   const listing = createListing(terminal, letters);
   const tank = createTank(cards, room);
+  const floor = createFloor(cards, room);
   const flecks = createFlecks();
-  const story = createStory({ terminal, listing, tank, flecks, audio, room });
+  const story = createStory({ terminal, listing, tank, floor, flecks, audio, room });
 
   /** The window on the canvas, in pixels, and the glass under its title bar. */
   const layout = { x: 0, y: 0, unit: 1, bar: 0 };
@@ -100,7 +103,6 @@ export async function createScene(root: Scope, surface: Surface) {
     layout.y = height / 2 + bar / 2;
     room.aspect = half.x / unit;
     window.frame.write({
-      canvas: d.vec2f(width, height),
       centre: d.vec2f(width / 2, height / 2),
       half,
       bar,
@@ -110,6 +112,7 @@ export async function createScene(root: Scope, surface: Surface) {
     stage.uniform.patch({
       centre: d.vec2f((layout.x / width) * 2 - 1, 1 - (layout.y / height) * 2),
       scale: d.vec2f((unit / width) * 2, (unit / height) * 2),
+      canvas: d.vec2f(width, height),
       aspect: room.aspect,
       pixels: unit,
     });
@@ -123,6 +126,8 @@ export async function createScene(root: Scope, surface: Surface) {
   const tap = { x: 0, y: 9, age: 9 };
   let hover: FileKey | undefined;
   let crumbs = 0;
+  /** Seconds that everybody still comes for the crumbs. */
+  let fed = 0;
 
   const reach = (x: number, y: number) => {
     hand.x = (x * surface.width - layout.x) / layout.unit;
@@ -151,15 +156,19 @@ export async function createScene(root: Scope, surface: Surface) {
       reach(x, y);
       audio.wake();
       const file = listing.rowAt(hand.x, hand.y);
-      if (file && !terminal.busy && !tank.hunting) {
-        story.remove(file);
+      if (file) {
+        // A command at a time
+        if (!terminal.busy && !tank.hunted) story.remove(file);
         return;
       }
       Object.assign(tap, { x: hand.x, y: hand.y, age: 0 });
       const { x: atX, y: atY } = behind(0.7);
       tank.startle(atX, atY);
       const puffer = tank.swimmers.find((each) => each.file === 'puffer')!;
-      if (Math.hypot(puffer.place.x - atX, puffer.place.y - atY) < 0.6) story.unzip();
+      const away = (EYE + puffer.place.z) / EYE;
+      const across = room.eye.x + (puffer.place.x - room.eye.x) / away - hand.x;
+      const up = room.eye.y + (puffer.place.y - room.eye.y) / away - hand.y;
+      if (Math.hypot(across, up) < puffer.card.size) story.unzip();
       for (let i = 0; i < 6; i++) flecks.bubble(atX, atY, 0.1);
       audio.tap();
     },
@@ -215,7 +224,9 @@ export async function createScene(root: Scope, surface: Surface) {
       hand.since += dt;
       tap.age += dt;
       story.update(dt);
-      const { wake } = story;
+      const { level } = story;
+      const wake = Math.min(1, Math.max(0, (level + 1) / 2));
+      room.level = level;
       room.wake = wake;
 
       // The eye goes with the pointer, and drifts when there is none
@@ -228,8 +239,11 @@ export async function createScene(root: Scope, surface: Surface) {
       room.eye.y += (lookY * values.parallax * wake - room.eye.y) * ease;
 
       hover = hand.over && !hand.dragging ? listing.rowAt(hand.x, hand.y) : undefined;
-      const fed = present && !hover && hand.since < 6 && Math.abs(hand.y) < 1;
-      tank.update(dt, fed ? behind(0.35) : undefined, wake, listing.prompt);
+      fed = hand.dragging ? 2.5 : fed - dt;
+      const here = present && !hover && Math.abs(hand.y) < 1;
+      const food = here ? { ...behind(0.35), crumbs: fed > 0 } : undefined;
+      tank.update(dt, food);
+      floor.update(dt, tank.scale(), wake, listing.prompt);
 
       crumbs -= dt;
       if (hand.dragging && crumbs <= 0) {
@@ -251,12 +265,23 @@ export async function createScene(root: Scope, surface: Surface) {
       }
 
       letters.clear();
-      const { crab } = tank;
+      const { crab } = floor;
       const held = crab.holding
         ? { x: crab.x, y: crab.card.origin.y + crab.card.size * 0.86, z: 0.01 }
         : null;
-      listing.place(room, dt, tank.swimmers, { hover, cursor: held });
-      flecks.update(dt, letters, wake);
+      listing.place(room, dt, tank.swimmers, { hover, cursor: held, hunted: tank.hunted });
+      const { place, card } = tank.tuna;
+      const over = {
+        x: Math.min(room.aspect - 0.35, Math.max(0.3 - room.aspect, place.x * 0.85)),
+        y: Math.min(0.74, place.y * 0.85 + card.size * 0.52),
+      };
+      flecks.update(dt, letters, over, level);
+      if (level > -1.1 && level < 1.1) {
+        const top = (x: number) => surfaceAt(level, x, room.time);
+        flecks.foam(letters, room.aspect, top, room.time);
+        const x = Math.sin(room.time * 37) * room.aspect;
+        flecks.splash(x, top(x));
+      }
       const titleSize = layout.bar * 0.52;
       Array.from(TITLE, (character, i) =>
         letters.add({
@@ -274,13 +299,13 @@ export async function createScene(root: Scope, surface: Surface) {
       stage.uniform.patch({
         eye: d.vec2f(room.eye.x, room.eye.y),
         time: room.time,
-        wake,
+        level,
         tap: d.vec3f(tap.x, tap.y, tap.age),
       });
 
-      glyphs.prepare(frame.encoder);
+      glyphs.bake(frame.encoder);
       if (wake > 0) {
-        const tiles = frame.encoder.beginRenderPass({ colorAttachments: { view: cards.atlas } });
+        const tiles = frame.encoder.beginRenderPass({ colorAttachments: { view: cards.into } });
         for (const picture of pictures) picture.draw(tiles);
         tiles.end();
         const compute = frame.encoder.beginComputePass();
@@ -294,7 +319,7 @@ export async function createScene(root: Scope, surface: Surface) {
       let from = 0;
       if (wake > 0) {
         const shown = cards.states
-          .map(({ shown: visible }, index) => ({ visible, index, depth: tank.depthOf(index) }))
+          .map(({ shown: visible }, index) => ({ visible, index, depth: floor.depthOf(index) }))
           .filter(({ visible }) => visible > 0);
         shown.sort((a, b) => b.depth - a.depth);
         for (const { index, depth } of shown) {

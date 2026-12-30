@@ -2,7 +2,7 @@
 // are sharpened against the neighbouring cells, and the glyph whose ink lies most alike wins
 
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import { FULL, NAMED, type CardGpu, type Cards } from './cards.ts';
+import { FULL, LARGE, NAMED, PART, type CardGpu, type Cards } from './cards.ts';
 import { BLOCK } from './font.ts';
 import { LEFT, RIGHT, SAMPLES, type Glyphs } from './glyphs.ts';
 
@@ -163,20 +163,22 @@ export function createMatcher(root: TgpuRoot, cards: Cards, glyphs: Glyphs) {
 
     // The name lies along the side, wherever there is a side to lie on
     let named = d.u32(0);
-    const letter = cell.x - card.name.z;
-    if (cell.y === card.name.w && cell.x >= card.name.z && letter < card.name.y) {
-      if (self.covered > 0.55) {
-        glyph = cards.names.$[card.name.x + letter];
-        named = NAMED;
-      }
+    const large = card.name.y >>> 8;
+    const from = cell - card.name.zw;
+    const letter = std.intdiv(from.x, std.max(large, 1));
+    // Cells before the name wrap round to large numbers
+    if (from.y < large && letter < (card.name.y & 0xff) && self.covered > 0.5) {
+      glyph = cards.names.$[card.name.x + letter];
+      named = NAMED;
+      if (large === 2) named |= LARGE | ((from.x % 2) << PART) | (from.y << (PART + 1));
     }
 
     const hue = self.color / std.max(self.light, 1e-3);
-    const shine = std.saturate(std.pow(self.light, 0.55));
+    const shine = std.saturate(std.pow(self.light, 0.45));
     const ink = std.saturate(std.pow(hue, d.vec3f(0.9)) * shine);
     cells.$[index] = cards.Cell({
       glyph: glyph | FULL | named,
-      ink: std.pack4x8unorm(d.vec4f(std.sqrt(ink), std.saturate(self.covered * 2.5))),
+      ink: std.pack4x8unorm(d.vec4f(std.sqrt(ink), std.saturate(self.covered))),
     });
   });
 

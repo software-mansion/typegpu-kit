@@ -35,7 +35,10 @@ const Card = d.struct({
   /** How much of its picture shows behind the characters, and how much of the far water's colour. */
   fill: d.f32,
   haze: d.f32,
-  /** Its name: the first letter in `names`, the letters, and the column and row it starts at. */
+  /**
+   * Its name: the first letter in `names`; the letters, and 256 times the cells one is wide; and the
+   * column and row it starts at.
+   */
   name: d.vec4u,
 });
 /** A card as shaders read it. */
@@ -48,8 +51,23 @@ export type CardState = {
 const Cell = d.struct({ glyph: d.u32, ink: d.u32 });
 /** Set on a cell's glyph while its tile has something in it. */
 export const FULL = 0x100;
-/** Set where a cell holds a letter of its card's name. */
+/** Set where a cell holds part of a letter of its card's name. */
 export const NAMED = 0x200;
+/** Set where the letter takes two cells by two; from this bit on, which of them it is, x then y. */
+export const LARGE = 0x400;
+export const PART = 11;
+
+/**
+ * Lays a card's name of `count` letters across the middle, twice as large as the cells where that
+ * fits in `share` of the columns, and hides it where even the small one doesn't.
+ */
+export function fitName({ name, grid }: CardState, count: number, share: number) {
+  const space = grid.x * share;
+  const large = count * 2 <= space && grid.y > 3 ? 2 : 1;
+  name.y = (count <= space ? count : 0) + large * 256;
+  name.z = Math.max(0, Math.round((grid.x - count * large) / 2));
+  name.w = Math.floor((grid.y - large + 1) / 2);
+}
 
 export type Family = 'fish' | 'turtle' | 'crab' | 'weed' | 'wall' | 'sand';
 
@@ -100,7 +118,7 @@ export function createCards(
     cells += columns * rows;
     const start = letters.length;
     letters.push(...Array.from(name, glyphOf));
-    return {
+    const state: CardState = {
       origin: d.vec3f(),
       size: 1,
       right: d.vec3f(1, 0, 0),
@@ -121,13 +139,10 @@ export function createCards(
       lit: 1,
       fill: 0.3,
       haze: 1,
-      name: d.vec4u(
-        start,
-        name.length,
-        Math.max(0, Math.round((columns - name.length) / 2)),
-        Math.floor(rows / 2),
-      ),
+      name: d.vec4u(start, 0, 0, 0),
     };
+    fitName(state, name.length, 0.77);
+    return state;
   });
   const owners = new Uint32Array(cells);
   states.forEach(({ first, grid }, i) => owners.fill(i, first, first + grid.x * grid.y));
@@ -187,6 +202,8 @@ export function createCards(
     cells: buffer,
     Cell,
     atlas,
+    /** The atlas as a pass draws into it. */
+    into: atlas.createView('render'),
     picture: atlas.createView(d.texture2d(d.f32)),
     tileVertex,
     flush() {

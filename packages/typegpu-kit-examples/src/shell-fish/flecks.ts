@@ -1,4 +1,4 @@
-// Small loose characters: bubbles that rise, crumbs that sink, and what a meal weighed
+// Small loose characters: foam and bubbles, crumbs that sink, and what a meal weighed
 
 import { glyphOf } from './font.ts';
 import type { Color, Letters } from './letters.ts';
@@ -11,6 +11,8 @@ interface Fleck {
   y: number;
   z: number;
   rise: number;
+  /** How fast it falls back. */
+  pull?: number;
   drift: number;
   size: number;
   age: number;
@@ -26,6 +28,10 @@ const rgb = (hex: string): Color => {
 const FOAM = rgb('#d8fff6');
 const CRUMB = rgb('#ffd98a');
 const GAIN = rgb('#ffe873');
+const SURF = Array.from('~~o^~*~°~', glyphOf).filter((glyph) => glyph > 0);
+const DROPS = Array.from(".o'*", glyphOf);
+/** Seconds the sum of a meal is shown after the last bite. */
+const SHOWN = 2.1;
 const BUBBLES = Array.from('.oO0', glyphOf);
 const CRUMBS = Array.from(";*,':+", glyphOf);
 const MOST = 220;
@@ -34,6 +40,7 @@ export type Flecks = ReturnType<typeof createFlecks>;
 
 export function createFlecks() {
   const flecks: Fleck[] = [];
+  const sum = { amount: 0, age: 9, x: 0, y: 0 };
   let made = 0;
   const next = () => (++made * 0.61803) % 1;
   const add = (fleck: Omit<Fleck, 'age'>) => {
@@ -44,6 +51,7 @@ export function createFlecks() {
     flecks,
     clear() {
       flecks.length = 0;
+      sum.age = 9;
     },
     bubble(x: number, y: number, z: number, big = next()) {
       add({
@@ -73,22 +81,47 @@ export function createFlecks() {
         crumb: true,
       });
     },
-    /** Writes `text` large in the water, rising from a point. */
-    announce(text: string, x: number, y: number, z: number) {
-      Array.from(text, (character, i) =>
-        add({
-          glyph: glyphOf(character),
-          x: x + (i - (text.length - 1) / 2) * 0.11,
-          y,
-          z,
-          rise: 0.17,
-          drift: -1,
-          size: 0.21,
-          life: 2.4,
-          color: GAIN,
-          crumb: false,
-        }),
-      );
+    /** Drops thrown up from the surface. */
+    splash(x: number, y: number) {
+      add({
+        glyph: DROPS[Math.floor(next() * DROPS.length)]!,
+        x,
+        y,
+        z: 0,
+        rise: 0.5 + next() * 0.8,
+        pull: 3.4,
+        drift: next() * 6.28,
+        size: 0.06 + next() * 0.04,
+        life: 0.7,
+        color: FOAM,
+        crumb: false,
+      });
+    },
+    /** Adds megabytes to the sum shown over the hunter. */
+    gain(amount: number) {
+      sum.amount = sum.age > SHOWN ? amount : sum.amount + amount;
+      sum.age = 0;
+    },
+    /** Foam along the surface while it stands on the glass between `-aspect` and `aspect`. */
+    foam(letters: Letters, aspect: number, surface: (x: number) => number, time: number) {
+      const count = Math.ceil(aspect * 34);
+      for (let i = 0; i < count; i++) {
+        const own = (i * 0.61803) % 1;
+        const x = -aspect + ((i + 0.5) * 2 * aspect) / count;
+        const beat = Math.sin(time * (5 + own * 4) + i * 1.9);
+        letters.add({
+          glyph: SURF[Math.floor((i * 0.37 + time * 3 + own) % SURF.length)]!,
+          x: x + beat * 0.012,
+          y: surface(x) - 0.012 - own * own * 0.09,
+          z: 0,
+          size: 0.075 + own * 0.045,
+          color: FOAM,
+          alpha: 0.95 - own * 0.5,
+          turn: beat * 0.3,
+          weight: 1.2,
+          haze: 0,
+        });
+      }
     },
     /** Eats the crumbs near a mouth, and returns how many. */
     eat(x: number, y: number, reach: number) {
@@ -101,17 +134,40 @@ export function createFlecks() {
       }
       return eaten;
     },
-    update(dt: number, letters: Letters, wake: number) {
+    /**
+     * Moves everything on and adds its letters. `over` is where the sum of a meal is shown, and
+     * `level` the height of the water, past which only drops go.
+     */
+    update(dt: number, letters: Letters, over: { x: number; y: number }, level: number) {
+      sum.age += dt;
+      if (sum.age < SHOWN) {
+        const pop = 1 + 0.5 * Math.exp(-sum.age * 9);
+        const text = `+${sum.amount}M`;
+        Array.from(text, (character, i) =>
+          letters.add({
+            glyph: glyphOf(character),
+            x: over.x + (i - (text.length - 1) / 2) * 0.115 * pop,
+            y: over.y + Math.max(0, sum.age - 1) * 0.1,
+            z: 0.001,
+            size: 0.23 * pop,
+            color: GAIN,
+            alpha: Math.min(1, (SHOWN - sum.age) * 3),
+            weight: 1.45,
+            haze: 0,
+          }),
+        );
+      }
       for (let i = flecks.length - 1; i >= 0; i--) {
         const fleck = flecks[i]!;
         fleck.age += dt;
         const still = fleck.crumb && fleck.y < SAND + 0.03;
+        fleck.rise -= (fleck.pull ?? 0) * dt;
         if (!still) fleck.y += fleck.rise * dt;
-        if (fleck.age > fleck.life || fleck.y > 1.6) {
+        if (fleck.age > fleck.life || fleck.y > (fleck.pull ? 1.6 : level + 0.05)) {
           flecks.splice(i, 1);
           continue;
         }
-        const wobble = fleck.drift < 0 ? 0 : Math.sin(fleck.age * 3.1 + fleck.drift) * 0.018;
+        const wobble = Math.sin(fleck.age * 3.1 + fleck.drift) * 0.018;
         const fade = Math.min(1, fleck.age * 6) * Math.min(1, (fleck.life - fleck.age) * 2);
         letters.add({
           glyph: fleck.glyph,
@@ -120,10 +176,9 @@ export function createFlecks() {
           z: fleck.z,
           size: fleck.size,
           color: fleck.color,
-          alpha: fade * wake,
+          alpha: fade,
           turn: fleck.crumb ? fleck.age * 1.3 + fleck.drift : 0,
-          weight: fleck.drift < 0 ? 1.35 : 1,
-          haze: fleck.drift < 0 ? 0 : 0.8,
+          haze: 0.8,
         });
       }
     },

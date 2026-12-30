@@ -90,7 +90,7 @@ export function createFish(
     const inside = std.max(-w, w - 1) * (kind.dorsal.x - kind.dorsal.y);
     fins = std.min(fins, std.max(p.y - half - kind.dorsal.z * rise, std.max(inside, -p.y)));
     fins = std.min(fins, std.max(-p.y - half - kind.anal * rise, std.max(inside + 0.05, p.y)));
-    fins = std.max(fins * 0.6, std.abs(p.z) - 0.026);
+    fins = std.max(fins, std.abs(p.z) - 0.034) * 0.6;
 
     // A side fin that sculls
     const flap = 0.5 + std.sin(card.phase * 0.7) * 0.25;

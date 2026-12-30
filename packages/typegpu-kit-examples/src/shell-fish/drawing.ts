@@ -3,7 +3,7 @@
 import { sdRoundedBox2d } from '@typegpu/sdf';
 import { pipelines } from '@typegpu/kit';
 import { common, d, std, tgpu, type TgpuRenderCommands, type TgpuRoot } from 'typegpu';
-import { FULL, NAMED, type Cards } from './cards.ts';
+import { FULL, LARGE, NAMED, PART, type Cards } from './cards.ts';
 import { EM } from './font.ts';
 import { SAMPLES, type Glyphs } from './glyphs.ts';
 import { linear } from './species.ts';
@@ -24,7 +24,8 @@ export function createCells(
 
   const between = {
     cell: d.vec2f,
-    /** Where the cell's picture is in the atlas, in texels. */
+    /** Where the cell's picture is in the atlas, in texels, and how thick the pen is. */
+    weight: d.interpolate('flat', d.f32),
     texel: d.vec2f,
     ink: d.vec4f,
     haze: d.vec4f,
@@ -64,32 +65,44 @@ export function createCells(
     const named = (self.glyph & NAMED) !== 0;
     let ink = code.xyz * code.xyz;
     if (named) ink = std.mix(ink, NAME * 1.25, card.lit);
+    // A large letter is spread over four cells
+    let place = d.vec2f(unit);
+    if ((self.glyph & LARGE) !== 0) {
+      const part = d.vec2u((self.glyph >>> PART) & 1, (self.glyph >>> (PART + 1)) & 1);
+      place = (place + d.vec2f(part)) / 2;
+    }
+    const bright = std.max(ink.x, std.max(ink.y, ink.z));
     const far = std.saturate((1 - std.exp(-std.max(point.z, 0) * 0.34)) * card.haze);
     return {
       position: std.select(stage.project(point), d.vec4f(-3, -3, 0, 1), empty),
-      cell: unit,
+      cell: place,
+      weight: std.select(0.95 + bright * 0.5, 1.3, named),
       texel: (d.vec2f(card.tile) + at + unit) * d.vec2f(SAMPLES.across, SAMPLES.down),
-      ink: d.vec4f(ink, card.shown * stage.uniform.$.wake * std.max(code.w, d.f32(named))),
+      ink: d.vec4f(ink, card.shown * std.max(std.saturate(code.w * 2.5), d.f32(named))),
       haze: d.vec4f(stage.water(point.y), far),
       light: std.mix(1, 0.72 + stage.shafts(point) * 1.1, card.haze),
-      fill: card.fill * fill.$ * (1 - std.saturate(gone * 30)) * std.select(1, 0.55, named),
+      fill: card.fill * fill.$ * (1 - std.saturate(gone * 30)) * std.smoothstep(0.35, 0.7, code.w),
       corner: d.vec2f(card.tile) * d.vec2f(SAMPLES.across, SAMPLES.down),
       glyph: self.glyph & 0xff,
     };
   });
 
-  const fragment = tgpu.fragmentFn({ in: between, out: d.vec4f })((input) => {
+  const fragment = tgpu.fragmentFn({
+    in: { position: d.builtin.position, ...between },
+    out: d.vec4f,
+  })((input) => {
     'use gpu';
+    const glass = stage.glassAt(input.position.xy);
     const blur = std.length(std.fwidth(input.cell * d.vec2f(EM.width, EM.height))) * 0.7;
     const uv = input.texel / d.vec2f(std.textureDimensions(cards.picture.$));
     const picture = std.textureSampleLevel(cards.picture.$, smooth.$, uv, 0);
-    const ink = glyphs.ink(input.glyph, input.cell, blur, 1.05) * input.ink.w;
-    const under =
-      std.smoothstep(0.3, 0.7, picture.w) * input.ink.w * std.saturate(input.fill * 3.2);
+    const ink = glyphs.ink(input.glyph, input.cell, blur, input.weight) * input.ink.w;
+    const under = std.smoothstep(0.3, 0.7, picture.w) * input.ink.w * std.saturate(input.fill * 8);
     const tint = (picture.xyz / std.max(picture.w, 1e-3)) * input.fill * input.light;
-    const body = std.mix(tint, input.haze.xyz * 0.62, input.haze.w);
+    const body = std.mix(tint, input.haze.xyz * 0.4, input.haze.w * 0.6 + 0.25);
     const color = std.mix(input.ink.xyz * input.light, input.haze.xyz, input.haze.w);
-    return d.vec4f(body * under * (1 - ink) + color * ink, under * (1 - ink) + ink);
+    const wet = std.saturate(stage.under(glass) * stage.uniform.$.pixels);
+    return d.vec4f(body * under * (1 - ink) + color * ink, under * (1 - ink) + ink) * wet;
   });
 
   const pipeline = root.createRenderPipeline({
@@ -111,8 +124,7 @@ export function createCells(
 }
 
 const Frame = d.struct({
-  /** The canvas in pixels, and the window's centre and half its size there. */
-  canvas: d.vec2f,
+  /** The window's centre on the canvas and half its size, in pixels. */
   centre: d.vec2f,
   half: d.vec2f,
   /** Height of the title bar, radius of the corners, and a point in pixels. */
@@ -121,7 +133,7 @@ const Frame = d.struct({
   point: d.f32,
 });
 
-const DESK = [linear('#ffb48a'), linear('#f07f7a'), linear('#a24a78')] as const;
+const DESK = [linear('#f3a184'), linear('#c9667f'), linear('#5f3069')] as const;
 const BAR = linear('#2a2540');
 const BUTTONS = [linear('#ff6b57'), linear('#ffc043'), linear('#4fcf8a')] as const;
 
@@ -133,22 +145,20 @@ export function createWindow(
   const frame = root.createUniform(Frame);
   const at = { at: d.builtin.position };
 
-  /** Canvas pixels to the glass's units. */
-  const glassAt = (pixel: d.v2f) => {
-    'use gpu';
-    const clip = (pixel / frame.$.canvas) * d.vec2f(2, -2) + d.vec2f(-1, 1);
-    return (clip - stage.uniform.$.centre) / stage.uniform.$.scale;
-  };
-
   const water = tgpu.fragmentFn({ in: at, out: d.vec4f })((input) => {
     'use gpu';
-    const glass = glassAt(input.at.xy);
+    const glass = stage.glassAt(input.at.xy);
     const beams = stage.shafts(d.vec3f(glass * 1.6, 1.2));
     const self = stage.uniform.$;
     let color = stage.water(glass.y);
     color += self.beam * beams * beams * std.saturate(glass.y * 0.5 + 0.6) * 0.3;
     color *= 0.62 + 0.38 * std.smoothstep(1.9, 0.2, std.length(glass / d.vec2f(self.aspect, 1)));
-    return d.vec4f(std.mix(CONSOLE, color, self.wake), 1);
+    // Bright where the surface meets the glass, and darker just under it
+    const depth = stage.under(glass);
+    const wet = std.saturate(depth * self.pixels);
+    color += self.beam * std.exp(-std.max(depth, 0) * 34) * 0.5;
+    color += self.shallow * std.exp(-std.max(depth, 0) * 5) * 0.4;
+    return d.vec4f(std.mix(CONSOLE, color, wet), 1);
   });
 
   const shell = tgpu.fragmentFn({ in: at, out: d.vec4f })((input) => {
@@ -158,7 +168,7 @@ export function createWindow(
     const from = pixel - self.centre;
     const edge = sdRoundedBox2d(from, self.half, self.corner);
     const outside = std.saturate(edge + 0.5);
-    const uv = pixel / self.canvas;
+    const uv = pixel / stage.uniform.$.canvas;
 
     // The desk, with the window's shadow and the water's light on it
     const slope = std.saturate(uv.y * 0.72 + uv.x * 0.28);
@@ -169,7 +179,8 @@ export function createWindow(
     desk *= 1 - 0.55 * shadow;
     const waves = stage.caustics((pixel / self.half.y) * 1.3);
     const reach = std.exp(-std.max(edge, 0) / (60 * self.point));
-    desk += stage.uniform.$.shallow * waves * reach * stage.uniform.$.wake * 0.5;
+    desk +=
+      stage.uniform.$.shallow * waves * reach * std.saturate(stage.uniform.$.level + 1) * 0.28;
 
     // The title bar and its buttons
     const down = from.y + self.half.y;
@@ -186,7 +197,11 @@ export function createWindow(
     const lip = std.exp(-std.abs(edge + 1.2 * self.point) / (1.1 * self.point));
     const shine = lip * (0.1 + 0.22 * std.saturate(0.5 - from.y / self.half.y));
     const inner = std.exp(edge / (16 * self.point)) * 0.35 * (1 - bar);
-    const front = d.vec4f(strip * bar + shine, std.max(bar, inner));
+    // A tap's ring, running out over the glass
+    const tap = stage.uniform.$.tap;
+    const ring = (std.length(stage.glassAt(pixel) - tap.xy) - tap.z * 1.9) * 38;
+    const bright = std.exp(-ring * ring - tap.z * 3.4) * 0.6 * (1 - bar);
+    const front = d.vec4f(strip * bar + shine + bright, std.max(bar, inner));
     return std.mix(front, d.vec4f(desk, 1), outside);
   });
 

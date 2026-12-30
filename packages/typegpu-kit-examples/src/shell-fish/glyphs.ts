@@ -165,7 +165,7 @@ export function createGlyphs(root: TgpuRoot) {
     /** Every glyph's ink by region, for kernels. */
     shapes: shapes.as('readonly'),
     /** Draws and measures the font, once. */
-    prepare(encoder: TgpuCommandEncoder) {
+    bake(encoder: TgpuCommandEncoder) {
       if (measured) return;
       measured = true;
       draw.with(encoder).withColorAttachment({ view: atlas }).draw(3);
