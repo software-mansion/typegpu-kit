@@ -23,6 +23,7 @@ export function createView(wander: number) {
   let word = home;
   let finger: Point | null = null;
   let next: Point | null = null;
+  let letting = false;
   /** Speed at the origin, in disk radii a second. */
   let speed: Point = [Math.cos(HEADING) * wander, Math.sin(HEADING) * wander];
   let idle = REST + RISE;
@@ -44,12 +45,16 @@ export function createView(wander: number) {
     },
 
     drag(at: Point, start: boolean) {
-      if (start) finger = held(at);
+      if (start) {
+        finger = held(at);
+        letting = false;
+      }
       next = held(at);
       idle = 0;
     },
+    /** Lets go, after the last stretch of the stroke. */
     release() {
-      finger = next = null;
+      letting = true;
     },
     touch() {
       idle = 0;
@@ -74,7 +79,7 @@ export function createView(wander: number) {
           speed[0] + (Math.max(-4, Math.min(4, step[0])) - speed[0]) * blend,
           speed[1] + (Math.max(-4, Math.min(4, step[1])) - speed[1]) * blend,
         ];
-        finger = next;
+        finger = letting ? null : next;
       } else {
         idle += dt;
         heading += TURNING * dt;

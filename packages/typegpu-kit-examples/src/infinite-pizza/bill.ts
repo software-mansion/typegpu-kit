@@ -30,7 +30,7 @@ export const infinity = (at: d.v2f) => {
 const middle = (baseline: number, em: number) => baseline - em * 0.36;
 
 const INK = d.vec4f(1, 0.89, 0.66, 1);
-const [SLICES, PRICE, SUM, HINT] = [0, 1, 2, 3];
+const [SLICES, PRICE, SUM] = [0, 1, 2];
 
 /** The letters, less the specks the font's sharp channels leave beside a `$` this large. */
 const inked = (fragment: text.Fragment) => {
@@ -42,7 +42,7 @@ const inked = (fragment: text.Fragment) => {
 
 export function createBill(root: TgpuRoot, font: Font, surface: Surface) {
   const words = text.create(root, font, {
-    capacity: 4,
+    capacity: 3,
     length: 24,
     place: text.screen,
     shade: inked,
@@ -59,8 +59,8 @@ export function createBill(root: TgpuRoot, font: Font, surface: Surface) {
     const key = `${width} ${height} ${pixelRatio} ${eaten}`;
     if (key === laid) return;
     laid = key;
-    const wide = width > height * 1.2;
-    const write = (label: number, line: string, x: number, y: number, em: number, alpha = 1) => {
+    const wide = width > height * 1.35;
+    const write = (label: number, line: string, x: number, y: number, em: number) => {
       const { width: run } = words.write(label, line, {
         em: em / pixelRatio,
         align: 'left',
@@ -70,7 +70,7 @@ export function createBill(root: TgpuRoot, font: Font, surface: Surface) {
       words.labels.patch({
         [label]: {
           position: d.vec3f(x / pixelRatio, y / pixelRatio, 0),
-          color: d.vec4f(INK.xyz, alpha),
+          color: INK,
         },
       });
       return run * pixelRatio;
@@ -96,13 +96,11 @@ export function createBill(root: TgpuRoot, font: Font, surface: Surface) {
     const base = top + em * 2.55;
     const sign = small * 0.6;
     let x = left + sign * 2.25;
-    const line = eaten > 0 ? `- ${eaten} =` : '';
-    x += write(SUM, line, x, base, small) + sign * 0.25;
-    write(HINT, eaten > 0 ? '' : 'Take one. Go on.', left, base, em * 0.6, 0.62);
+    x += write(SUM, `- ${eaten} =`, x, base, small) + sign * 0.25;
     signs = [
       d.vec4f(left + big, middle(top, em), big, 1),
-      d.vec4f(left + sign, middle(base, small), sign, eaten > 0 ? 1 : 0),
-      d.vec4f(x + sign, middle(base, small), sign, eaten > 0 ? 1 : 0),
+      d.vec4f(left + sign, middle(base, small), sign, 1),
+      d.vec4f(x + sign, middle(base, small), sign, 1),
     ];
   };
 

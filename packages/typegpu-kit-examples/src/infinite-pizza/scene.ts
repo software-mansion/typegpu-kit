@@ -16,8 +16,9 @@ const HDR = 'rgba16float';
 /** Half a cut's width at rest, and what a fast drag adds, in hyperbolic length. */
 const CUT = 0.012;
 const PULLED_OPEN = 0.055;
-/** Seconds between slices taken by nobody in particular, and until the first. */
-const HELPING = 2.7;
+/** Seconds between pairs of slices nobody in particular takes, within a pair, and to the first. */
+const HELPING = 3.2;
+const SECOND = 0.75;
 const FIRST = 0.45;
 /** Seconds a hole takes to bake over. */
 const BAKING = 1.6;
@@ -52,7 +53,7 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
   const audio = root.add(createAudio());
   const view = createView(values.wander);
   const pulls = createPulls({ snap: () => audio.snap() });
-  const holes = Array.from({ length: HOLES }, () => ({ name: d.vec3u(PRIME), age: 0 }));
+  const holes = Array.from({ length: HOLES }, () => ({ name: d.vec3u(PRIME), age: 0, baked: 1 }));
   let hole = 0;
   let open = 0;
   let untilNext = FIRST;
@@ -62,11 +63,10 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
     const { map, word } = view.sliceAt(at);
     const name = nameOf(word);
     const gone = holes.some(
-      (h) =>
-        h.name.x === name.x && h.name.y === name.y && h.name.z === name.z && h.age < values.regrow,
+      (h) => h.name.x === name.x && h.name.y === name.y && h.name.z === name.z && h.baked < 1,
     );
     if (gone) return false;
-    holes[hole] = { name, age: 0 };
+    holes[hole] = { name, age: 0, baked: 0 };
     hole = (hole + 1) % HOLES;
     pulls.add(map, word);
     bill.take();
@@ -158,13 +158,21 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
         if (untilNext <= 0) {
           // Round the middle, a different way each time
           const angle = 2.2 + turn * 2.4;
-          untilNext = take([Math.cos(angle) * 0.3, Math.sin(angle) * 0.3]) ? HELPING : 0.2;
+          untilNext = take([Math.cos(angle) * 0.3, Math.sin(angle) * 0.3])
+            ? turn % 2 === 0
+              ? SECOND
+              : HELPING
+            : 0.2;
           turn++;
         }
       }
       const move = view.update(dt, values.wander);
       pulls.update(dt, move);
-      for (const h of holes) h.age += dt;
+      for (const h of holes) {
+        h.age += dt;
+        // Once it starts to grow back it does so, whatever the setting becomes
+        if (h.baked > 0 || h.age > values.regrow) h.baked = Math.min(h.baked + dt / BAKING, 1);
+      }
       const goal = Math.max(view.pace - 0.14, 0) * PULLED_OPEN * values.stretch;
       open += (goal - open) * (1 - Math.exp(-dt * (goal > open ? 14 : 9)));
 
@@ -177,12 +185,9 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
         pulls: pulls.flying.length,
       });
       pizza.holes.write(
-        holes.map(({ name, age }) => {
-          const back = Math.min(Math.max((age - values.regrow) / BAKING, 0), 1);
-          return { name, depth: name.x === PRIME ? 0 : 1 - back * back * (3 - 2 * back) };
-        }),
+        holes.map(({ name, baked }) => ({ name, depth: 1 - baked * baked * (3 - 2 * baked) })),
       );
-      place();
+      if (pulls.flying.length > 0) place();
 
       picture.record(frame);
       final.record(frame.encoder, surface.view(frame));

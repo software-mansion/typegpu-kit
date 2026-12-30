@@ -14,7 +14,7 @@ import {
 
 /** Slices in the air at once, and cheese strings from each. */
 export const PULLS = 5;
-export const STRINGS = 9;
+export const STRINGS = 6;
 /** Seconds a slice hangs by its cheese, and in all. */
 const SNAP = 1.5;
 const LIFE = 2.6;
@@ -40,7 +40,7 @@ const CORNERS: readonly Point[] = [
 ];
 const ROOTS: readonly Point[] = Array.from({ length: STRINGS }, (_, k) => {
   const side = k % 3;
-  const t = 0.2 + 0.3 * Math.floor(k / 3) + 0.045 * side;
+  const t = 0.26 + 0.42 * Math.floor(k / 3) + 0.045 * side;
   if (side === 0) return [CORNER * t, 0];
   if (side === 1) return [CORNER * t * Math.SQRT1_2, CORNER * t * Math.SQRT1_2];
   // Round the far side's arc between the two corners
@@ -84,7 +84,7 @@ export const poseOf = ({ map, age, away }: Pull): Pose => {
   const lifted = spring(age / 0.55);
   const left = Math.max(age - SNAP, 0) / (LIFE - SNAP);
   // It strains against the cheese, then goes
-  const out = 0.52 * smooth(age / SNAP) + 3.1 * left * left;
+  const out = 0.62 * smooth(age / SNAP) + 3.1 * left * left;
   return {
     anchor,
     shift: [Math.cos(away) * out, Math.sin(away) * out],

@@ -185,9 +185,9 @@ export function createPizza(root: TgpuRoot) {
     if (stretch > 0) {
       const name = d.vec2f(sideName(spot, d.u32(side)).xy) * 0.013;
       const drift = perlin2d.sample(d.vec2f(along * 6, 0) + name);
-      const cell = along * 8 + drift * 2.6;
+      const cell = along * 6.5 + drift * 2.6;
       const t = std.saturate(inner / gap);
-      const hold = 0.09 + drift * 0.16 + 0.42 * t * t * t - std.abs(std.fract(cell) - 0.5);
+      const hold = 0.09 + drift * 0.16 + 0.4 * t * t * t * t - std.abs(std.fract(cell) - 0.5);
       const thin = std.smoothstep(-0.02 - foot * 8, 0.02 + foot * 8, hold) * stretch * far;
       const gooey =
         STRING * (0.62 + 0.5 * std.smoothstep(0, 0.12, hold)) +

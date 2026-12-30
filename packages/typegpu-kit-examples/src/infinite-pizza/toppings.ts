@@ -136,7 +136,7 @@ export const slice = (spot: d.Infer<typeof Spot>, foot: number, inner: number) =
   });
 
   const heart = MIDDLE + (luck.zw - 0.5) * 0.09;
-  if (luck.x < 0.62) {
+  if (luck.x < 0.7) {
     look = pepperoni(look, offset(spot.at, heart), foot, grain * 1.4 + fine.x);
   } else {
     look = basil(look, offset(spot.at, heart), luck.y * 6.28, foot);
@@ -145,7 +145,7 @@ export const slice = (spot: d.Infer<typeof Spot>, foot: number, inner: number) =
   for (const i of tgpu.unroll([0, 1, 2])) {
     // Halves on two slices, so the cut goes through the pepperoni as a cutter does
     seed(sideName(spot, i));
-    if (randf.sample() < 0.66) {
+    if (randf.sample() < 0.46) {
       look = pepperoni(look, offset(spot.at, SIDES.$[i]), foot, grain * 1.4 + fine.x);
     }
   }
