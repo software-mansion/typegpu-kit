@@ -20,11 +20,14 @@ const stance = tgpu.bindGroupLayout({
 });
 
 const isArm = CONES.map(({ bone }) => /Arm|forearm/.test(bone));
+/** The feet come last of the cones. */
+const FEET = CONES.findIndex(({ bone }) => bone.startsWith('foot'));
 const ARMS = { first: isArm.indexOf(true), last: isArm.lastIndexOf(true) };
 
 /**
  * What a point at `at` feels of the body, its limbs `filled` to a share of their girth and its
- * arms not there at `armless` 1. A skirt's rests on its `slip` too, at 1.
+ * arms not there at `armless` 1. A skirt's, at `slip` 1, rests on its slip too, and never hooks
+ * over a foot.
  */
 export const drift = (at: d.v3f, filled: number, armless: number, slip: number) => {
   'use gpu';
@@ -47,6 +50,7 @@ export const drift = (at: d.v3f, filled: number, armless: number, slip: number) 
     const arm = i >= ARMS.first && i <= ARMS.last;
     const near = length - std.mix(a.w, b.w, t) * filled + std.select(d.f32(0), armless, arm);
     if (i === CONES.length && slip < 0.5) continue;
+    if (i >= FEET && i < CONES.length && slip > 0.5) continue;
     if (near > 0.09) continue;
     const weight = std.exp(-near * BLEND);
     const step = std.mix(next.a.xyz - last.a.xyz, next.b.xyz - last.b.xyz, t) * (end - start);

@@ -85,6 +85,7 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
   let labels = 0;
   let unit = 1;
   let laid = '';
+  let [across, down] = [1, 1];
 
   const block = (
     x: number,
@@ -188,8 +189,11 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
     return at + 24 + row;
   };
 
-  const button = (x: number, y: number, width: number, bare: boolean) => {
-    block(x, y, width, 52, { fill: INK, round: 3 });
+  const button = (x: number, y: number, width: number, bare: boolean, swell: number) => {
+    // Gulps as a garment goes in
+    const gulp = Math.sin(swell * Math.PI) * 5;
+    page.button = [((x + width / 2) * unit) / across, ((y + 26) * unit) / down];
+    block(x - gulp, y - gulp, width + gulp * 2, 52 + gulp * 2, { fill: INK, round: 3 });
     write(bare ? 'Taken off nobody' : 'Add to bag', x + width / 2, y + 26, 16, WHITE, {
       align: 'center',
       baseline: 'middle',
@@ -221,6 +225,8 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
   const page = {
     /** The photograph, from 0 to 1 on the surface: left, top, right and bottom. */
     photo: d.vec4f(0, 0, 1, 1),
+    /** The middle of the button that fills the bag, from 0 to 1 on the surface. */
+    button: [0.5, 0.5] as readonly [number, number],
     /** Whether the choices lie under the photograph. */
     tall: false,
 
@@ -249,12 +255,13 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
     ],
 
     /** Lays the page out for the surface's size and what is chosen. */
-    lay(choice: Choice, bag: number, bare: boolean) {
+    lay(choice: Choice, bag: number, bare: boolean, swell: number) {
       const ratio = surface.pixelRatio;
       const [w, h] = [surface.width / ratio, surface.height / ratio];
-      const now = JSON.stringify([choice, bag, bare, w, h, ratio]);
+      const now = JSON.stringify([choice, bag, bare, swell, w, h, ratio]);
       if (now === laid) return;
       laid = now;
+      [across, down] = [w, h];
       taps = [];
       drawn = [];
       labels = 0;
@@ -273,7 +280,7 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
         write(title.replace('\n', ' '), m, foot + 20, 27, INK, { tracking: -0.03 });
         write(price, W - m, foot + 24, 17, INK, { align: 'right' });
         const next = controls(choice, m, foot + 58, W - m * 2, 16, false);
-        button(m, next + 2, W - m * 2, bare);
+        button(m, next + 2, W - m * 2, bare, swell);
         write(note, m, H - 20, 12.5, SOFT, { baseline: 'alphabetic' });
       } else {
         unit = Math.min(h / 800, w / 1060);
@@ -292,7 +299,7 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
         write('Taxes included, model not.', x + column, 311, 12.5, SOFT, { align: 'right' });
         block(x, 344, column, 1, { fill: RULE });
         const next = controls(choice, x, 366, column, 27, true);
-        button(x, next + 4, column, bare);
+        button(x, next + 4, column, bare, swell);
         write(note, x, H - m, 13, SOFT, { baseline: 'alphabetic' });
       }
       for (let i = labels; i < said.length; i++) words.write(i, '', { em: 1 });

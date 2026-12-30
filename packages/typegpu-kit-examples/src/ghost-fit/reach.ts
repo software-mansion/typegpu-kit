@@ -3,18 +3,18 @@
 import type { cameras } from '@typegpu/kit';
 import { vec3, type Vec3 } from 'math';
 import { CONES, type Body } from './body.ts';
+import type { GarmentName } from './garments.ts';
 import { mix } from './moves.ts';
 
 /**
- * Metres from `ray` to clothes `girth` times the body's size, with a skirt or without, and into
- * `at` the point of the ray nearest them.
+ * Metres from `ray` to the clothes worn, `girth` times the body's size, and into `at` the point of
+ * the ray nearest them.
  */
 export function nearest(
   at: Vec3,
   body: Body,
   ray: cameras.CpuRay<Vec3>,
-  girth: number,
-  skirt: boolean,
+  { name, girth }: { readonly name: GarmentName; readonly girth: number },
 ) {
   let best = 1e3;
   const point = vec3.create();
@@ -31,6 +31,8 @@ export function nearest(
   };
   for (const { bone, a, b, ra, rb } of CONES) {
     if (bone.startsWith('foot')) continue;
+    // Only a hoodie has a hood, and legs that end in cuffs
+    if (name !== 'hoodie' && (bone === 'head' || bone.startsWith('shin'))) continue;
     body.at(bone, a, start);
     body.at(bone, b, end);
     for (let k = 0; k <= 4; k++) {
@@ -38,11 +40,11 @@ export function nearest(
       test(mix(ra, rb, k / 4));
     }
   }
-  if (!skirt) return best;
+  if (name !== 'dress') return best;
   body.at('pelvis', [0, 1, 0], start);
   for (let k = 0; k <= 6; k++) {
-    vec3.set(point, start[0], mix(1, 0.3, k / 6), start[2]);
-    test(mix(0.14, 0.32, k / 6));
+    vec3.set(point, start[0], mix(1, 0.15, k / 6), start[2]);
+    test(mix(0.15, 0.38, k / 6));
   }
   return best;
 }

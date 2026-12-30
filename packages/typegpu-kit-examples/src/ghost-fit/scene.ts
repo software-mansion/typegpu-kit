@@ -171,8 +171,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     pointing,
 
     frame(frame: Frame) {
-      page.lay(show.choice, show.bag, show.bare);
+      page.lay(show.choice, show.bag, show.bare, show.swell);
       frameUp();
+      view.rayAt(...page.button, show.till);
       if (holding) {
         aim(...at);
         show.drag(at[0], frame.dt);

@@ -79,8 +79,16 @@ export function idle(pose: Pose, t: number) {
   pose.tilt[1] += Math.sin(t * 0.9) * 0.03;
 }
 
-/** A catwalk step, `cycles` full strides in, the feet almost on one line. */
-export function walk(pose: Pose, cycles: number, back = false) {
+/** Ways of walking: on, backwards, or with a kick and a landing in the first step. */
+export type Gait = 'walk' | 'back' | 'strut';
+
+/** A catwalk step, `done` full strides in, the feet almost on one line. */
+export function walk(pose: Pose, done: number, gait: Gait) {
+  const back = gait === 'back';
+  // Sets off as the left foot leaves the floor
+  const cycles = done + 0.55;
+  const kick = gait === 'strut' ? 1 - ramp(0.42, 0.62, done) : 0;
+  const landing = gait === 'strut' ? Math.exp(-(((done - 0.54) / 0.1) ** 2)) : 0;
   const swing = Math.sin(cycles * TAU);
   const feet = (offset: number, side: 1 | -1, out: Vec3) => {
     const p = (((cycles + offset) % 1) + 1) % 1;
@@ -92,8 +100,14 @@ export function walk(pose: Pose, cycles: number, back = false) {
     }
     const s = (p - stance) / (1 - stance);
     const lift = Math.sin(s * Math.PI);
-    set(out, side * (0.035 + lift * 0.035), ANKLE + lift * 0.1, mix(-half, half, ramp(0, 1, s)));
-    return mix(0.6, -0.25, s);
+    set(
+      out,
+      side * (0.035 + lift * 0.035),
+      ANKLE + lift * (0.1 + kick * 0.16),
+      mix(-half, half, ramp(0, 1, s)),
+    );
+    out[2] += lift * ramp(0.25, 0.8, s) * kick * 0.24;
+    return mix(0.6, -0.25 - kick * 0.35, s);
   };
   pose.pitchL = feet(0, 1, pose.footL);
   pose.pitchR = feet(0.5, -1, pose.footR);
@@ -103,13 +117,20 @@ export function walk(pose: Pose, cycles: number, back = false) {
   }
   // Over the leg that bears the weight: p 0.29 is the middle of the left one's stance
   const over = Math.cos((cycles - 0.29) * TAU);
-  set(pose.hips, over * 0.055, -0.034 + Math.cos((cycles - 0.29) * 2 * TAU) * 0.024, 0.01);
-  set(pose.tilt, 0.02, -swing * 0.16 - Math.cos(cycles * TAU) * 0.12, over * 0.13);
+  set(
+    pose.hips,
+    over * 0.055,
+    -0.034 + Math.cos((cycles - 0.29) * 2 * TAU) * 0.024 - landing * 0.05,
+    0.01,
+  );
+  set(pose.tilt, 0.02 - kick * 0.08, -swing * 0.16 - Math.cos(cycles * TAU) * 0.12, over * 0.13);
   set(pose.bend, -0.05, swing * 0.12 + Math.cos(cycles * TAU) * 0.26, -over * 0.15);
   set(pose.nod, 0, 0, 0);
   const arm = Math.cos(cycles * TAU);
-  set(pose.handL, 0.265, -0.25 + Math.abs(arm) * 0.03, 0.03 - arm * 0.2);
-  set(pose.handR, -0.265, -0.25 + Math.abs(arm) * 0.03, 0.03 + arm * 0.2);
+  const reach = 0.2 + kick * 0.12;
+  const rise = Math.abs(arm) * (0.03 + kick * 0.05) - 0.25;
+  set(pose.handL, 0.265 + kick * 0.05, rise, 0.03 - arm * reach);
+  set(pose.handR, -0.265 - kick * 0.05, rise, 0.03 + arm * reach);
   set(pose.elbowL, 0.55, 0, -1);
   set(pose.elbowR, -0.55, 0, -1);
 }
@@ -166,6 +187,17 @@ export function smoothDown(pose: Pose, u: number) {
   set(pose.footL, 0.08, ANKLE, 0.02);
   set(pose.footR, -0.08, ANKLE, -0.02);
   pose.pitchL = pose.pitchR = 0;
+}
+
+/** Waits for an apology: both hands on the hips and a toe tapping, `t` seconds in. */
+export function huff(pose: Pose, t: number) {
+  lean(pose, 1, 1.1);
+  akimbo(pose, 1);
+  akimbo(pose, -1);
+  const tap = Math.max(0, Math.sin(t * TAU * 2.4));
+  pose.pitchR = 0.1 - tap * 0.45;
+  pose.footR[1] += tap * 0.03;
+  set(pose.nod, 0.05, 0.25, 0.1);
 }
 
 /** Takes a coat by its lapels and settles it on the shoulders with two short tugs, `u` through. */

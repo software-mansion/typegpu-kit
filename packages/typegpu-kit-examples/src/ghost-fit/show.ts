@@ -18,26 +18,29 @@ import {
   go,
   HOME,
   indignant,
+  smoothing,
   spin,
   thanks,
   tugAt,
   type Act,
   type Pull,
 } from './wearer.ts';
-import { AWAY, createWardrobe, DRESSING, TO_BAG, type Hand } from './wardrobe.ts';
+import { createWardrobe, DRESSING, type Hand } from './wardrobe.ts';
 
 /** Ticks a second, and the solver's steps in each. */
 export const TICK = 1 / 120;
 const SUBSTEPS = 5;
 /** Seconds without a touch before nobody goes on with the show. */
 const PATIENCE = 6;
-/** Seconds the picture stands empty while a garment goes into the bag. */
-const BARE = 2.5;
+/** Seconds a garment lies before it goes into the bag, goes, and leaves the picture empty. */
+const [LIES, GOES, BARE] = [0.85, 0.95, 0.5];
 /** Seconds the reader can hold on before the cloth is pulled out of their hand. */
 const STAMINA = 3.4;
+/** Metres in front of the floor's middle that garments enter the button. */
+const COUNTER = 0.5;
 /** Where the walk out of the picture ends. */
 const OUT = { x: 0.92, z: 1.15, turn: 0 };
-const OUT_TALL = { x: 0, z: 1.95, turn: 0 };
+const OUT_TALL = { x: 0, z: 1.5, turn: 0 };
 
 export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrapes>, audio: Audio) {
   const limbs = createLimbs(root, SUBSTEPS);
@@ -54,6 +57,7 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
   let bare = false;
   let bag = 0;
   let outside = 0;
+  let swell = 0;
   let changed: (() => void) | undefined;
   const out = () => (tall ? OUT_TALL : OUT);
 
@@ -61,6 +65,7 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
   let pull: (Pull & { readonly home: Vec3; readonly before: Vec3 }) | undefined;
   let dragged = 0;
   const ray: cameras.CpuRay<Vec3> = { origin: vec3.create(), direction: vec3.create() };
+  const till: cameras.CpuRay<Vec3> = { origin: vec3.create(), direction: vec3.create() };
 
   const pullingOn = (name: GarmentName, begin: () => void): Act =>
     act(
@@ -75,18 +80,29 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
   /** Lets what is worn fall, and pulls `name` on. */
   const changing = (name: GarmentName) =>
     pullingOn(name, () => {
-      if (name !== choice.garment) wardrobe.drop(wearer.pose, AWAY);
+      if (name !== choice.garment) wardrobe.drop(wearer.pose);
     });
+  const gone = () => {
+    bag++;
+    swell = 1;
+    audio.tick();
+  };
   /** The garment worn goes into the bag, the picture stands empty, and nobody puts on another. */
   const buying = (): Act[] => [
     act(0.5, (goal) => putOn(goal, 0)),
     act(
-      BARE,
+      LIES + GOES + BARE,
       (goal) => putOn(goal, 0),
       () => {
-        wardrobe.drop(wearer.pose, TO_BAG);
+        const { origin, direction } = till;
+        const into = vec3.scaleAndAdd(
+          vec3.create(),
+          origin,
+          direction,
+          (COUNTER - origin[2]) / direction[2],
+        );
+        wardrobe.drop(wearer.pose, { after: LIES, takes: GOES, into, gone });
         bare = true;
-        bag++;
         changed?.();
       },
     ),
@@ -114,16 +130,16 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
       },
     );
   /** Walks home first, if away. */
-  const homeward = () => (wearer.away ? [go(HOME, 1.4, true)] : []);
+  const homeward = () => (wearer.away ? [go(HOME, 1.4, 'back')] : []);
 
   /** What each garment is for, once it is out of the picture. */
   const turns: Record<GarmentName, () => Act[]> = {
     dress: () => [
       spin(2, 2.7, twirl),
       act(1.25, (goal, u, t) => vogue(goal, t, ramp(0, 0.45, u))),
-      ...indignant,
+      smoothing,
     ],
-    hoodie: () => [act(4.2, groove)],
+    hoodie: () => [act(4.2, (goal, _u, t) => groove(goal, t))],
     coat: () => [
       spin(1, 1.7, twirl),
       act(1.7, lapels),
@@ -133,9 +149,9 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
   const outing = () => [
     ...homeward(),
     act(1.05, (goal, _u, t) => idle(goal, t * 0.8)),
-    go(out(), 1.6),
+    go(out(), 1.75, 'strut'),
     ...turns[choice.garment](),
-    go(HOME, 1.45, true),
+    go(HOME, 1.45, 'back'),
   ];
   const fitting = () => [
     ...homeward(),
@@ -184,7 +200,9 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
 
   return {
     choice,
+    /** The pointer's ray, and the one through the button that fills the bag. */
     ray,
+    till,
     /** Whether nobody has nothing on. */
     get bare() {
       return bare;
@@ -192,6 +210,11 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
     /** Garments in the bag. */
     get bag() {
       return bag;
+    },
+
+    /** From 1 to 0, how lately a garment went into the bag. */
+    get swell() {
+      return swell;
     },
 
     /** Calls `then` whenever the choice changes by itself. */
@@ -234,7 +257,7 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
       touch();
       const at = vec3.create();
       const { worn } = wardrobe;
-      if (worn && nearest(at, body, ray, worn.girth, worn.name === 'dress') < 0.035) {
+      if (worn && nearest(at, body, ray, worn) < 0.035) {
         const taken = inward(at);
         pull = {
           taken,
@@ -299,6 +322,7 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
         chapter++;
       }
 
+      swell = Math.max(0, swell - dt * 3);
       const leaving = wearer.away || wardrobe.dragging || pull !== undefined;
       outside += (Number(leaving) - outside) * (1 - Math.exp(-dt * 5));
 

@@ -22,12 +22,20 @@ const HOLD = 0.09;
 export const DRESSING = 2.1;
 /** Metres above its place that a garment comes from, and up to where its layers are told apart. */
 const [ABOVE, LAYERED] = [2.1, 0.3];
-/** Seconds until a dropped garment's bulk lands, and that its way out takes. */
-const [LANDS, DRAGGED] = [0.5, 1.5];
+/** Seconds until a dropped garment's bulk lands. */
+const LANDS = 0.5;
 
-/** Which way a garment on the floor is dragged off, and after how many seconds. */
-export const AWAY = { side: -1, after: 2.4 } as const;
-export const TO_BAG = { side: 1, after: 0.95 } as const;
+/** How a garment on the floor leaves. */
+export interface Way {
+  /** Seconds it lies there, and then takes. */
+  readonly after: number;
+  readonly takes: number;
+  /** Where it is drawn into, if it is not dragged off to the left. */
+  readonly into?: Readonly<Vec3>;
+  /** Called once it has gone. */
+  readonly gone?: () => void;
+}
+const AWAY: Way = { after: 2.4, takes: 1.7 };
 
 /** What the reader's hand does to the garment worn. */
 export type Hand = Pick<d.InferInput<typeof Orders>, 'grip' | 'eye' | 'along' | 'tug' | 'home'>;
@@ -47,7 +55,7 @@ interface Piece {
   length: number;
   /** Where it was dropped, and how it leaves. */
   readonly where: Vec3;
-  way: typeof AWAY | typeof TO_BAG;
+  way: Way;
   /** What it was last worn in. */
   colour: number;
   fabric: FabricName;
@@ -90,7 +98,7 @@ export function createWardrobe(
     const { outer, inner, trim, second } = COLOURS[piece.name][piece.colour]!;
     const { hang, shine } = FABRICS[piece.fabric];
     piece.cloth.fabric.write(hang);
-    piece.drawn.look.write({ ...shine, outer, inner, trim, second });
+    piece.drawn.look.write({ ...shine, outer, inner, trim, second, into: d.vec4f() });
   };
   dye();
 
@@ -136,24 +144,30 @@ export function createWardrobe(
       if (hand) Object.assign(orders, hand);
     }
     if (piece.state === 'dropped') {
-      const { side, after } = piece.way;
+      const { after, takes, into, gone } = piece.way;
       const [x, , z] = piece.where;
-      const t = (piece.age - after) / DRAGGED;
+      const t = (piece.age - after) / takes;
       if (piece.age - dt <= LANDS && piece.age > LANDS) audio.fall();
       if (piece.age - dt <= after && t > 0) {
         // Nobody takes hold of the heap from above
-        orders.eye = d.vec3f(x + side * 0.2, 2, z + 0.1);
+        orders.eye = d.vec3f(x + (into ? 0.2 : -0.2), 2, z + 0.1);
         orders.along = d.vec3f(0, -1, 0);
         piece.cloth.grab();
       } else if (t > 0) {
         // And drags it off
-        const pulled = x + side * (0.15 + 4.6 * t * t);
+        const up = 0.1 + 0.5 * ramp(0, 0.4, t);
         orders.grip = 0.3;
-        orders.eye = d.vec3f(pulled, 0.1 + 0.5 * ramp(0, 0.4, t), z + 0.1);
+        orders.eye = into
+          ? d.vec3f(mix(x + 0.15, into[0], t * t), up, mix(z + 0.1, into[2], t * t))
+          : d.vec3f(x - 0.15 - 6 * t * t, up, z + 0.1);
+        if (into) piece.drawn.look.patch({ into: d.vec4f(...into, ramp(0.1, 1, t)) });
         orders.along = d.vec3f(0, 1, 0);
         orders.reach = 0.001;
       }
-      if (t > 1.15) piece.state = 'away';
+      if (t >= 1) {
+        piece.state = 'away';
+        gone?.();
+      }
     }
     piece.cloth.orders.write(orders);
     return lift;
@@ -174,7 +188,7 @@ export function createWardrobe(
     },
 
     /** Lets what is worn fall round whoever is at `x`, `z`, to leave by `way`. */
-    drop({ x, z }: Pose, way: Piece['way']) {
+    drop({ x, z }: Pose, way = AWAY) {
       const piece = chosen();
       if (piece.state !== 'worn') return;
       piece.state = 'dropped';

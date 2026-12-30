@@ -2,7 +2,19 @@
 // whoever is wearing it
 
 import { vec3, type Vec3 } from 'math';
-import { stand, ease, idle, mix, ramp, STRIDE, walk, curtsy, smoothDown } from './moves.ts';
+import {
+  curtsy,
+  ease,
+  huff,
+  idle,
+  mix,
+  ramp,
+  smoothDown,
+  stand,
+  STRIDE,
+  walk,
+  type Gait,
+} from './moves.ts';
 import type { Pose } from './body.ts';
 
 const TAU = Math.PI * 2;
@@ -32,8 +44,8 @@ export const act = (
   begin?: () => void,
 ): Act => ({ seconds, play: move, ...(begin && { begin }) });
 
-/** Walks to `to` in `seconds`, ahead or backwards. */
-export const go = (to: Readonly<Place>, seconds: number, back = false): Act => ({
+/** Walks to `to` in `seconds`. */
+export const go = (to: Readonly<Place>, seconds: number, gait: Gait = 'walk'): Act => ({
   seconds,
   play(goal, u, _t, from) {
     const way = Math.hypot(to.x - from.x, to.z - from.z);
@@ -42,9 +54,9 @@ export const go = (to: Readonly<Place>, seconds: number, back = false): Act => (
     goal.x = mix(from.x, to.x, s);
     goal.z = mix(from.z, to.z, s);
     const heading = Math.atan2(to.x - from.x, to.z - from.z) * 0.62;
-    const facing = back ? 0 : heading * ramp(0, 0.2, u) * (1 - ramp(0.7, 1, u));
+    const facing = gait === 'back' ? 0 : heading * ramp(0, 0.2, u) * (1 - ramp(0.7, 1, u));
     goal.turn = mix(from.turn, to.turn, ramp(0.5, 1, u)) + facing;
-    walk(goal, ((back ? -1 : 1) * way * s) / STRIDE + 0.55, back);
+    walk(goal, ((gait === 'back' ? -1 : 1) * way * s) / STRIDE, gait);
   },
 });
 
@@ -125,7 +137,9 @@ export function createWearer() {
     /** Drops what was planned, and walks home if away from it. */
     home() {
       const far = Math.hypot(goal.x - HOME.x, goal.z - HOME.z);
-      this.perform(this.away ? [go(HOME, Math.max(0.7, far * 0.9), goal.z > HOME.z)] : []);
+      this.perform(
+        this.away ? [go(HOME, Math.max(0.7, far * 0.9), goal.z > HOME.z ? 'back' : 'walk')] : [],
+      );
     },
 
     /** Moves on by `dt` seconds, minding `pull` while the cloth is held. */
@@ -171,9 +185,10 @@ const REACH = 0.9;
 /** How far the wearer's hand has pulled the cloth back, `age` seconds into a pull. */
 export function tugAt(age: number) {
   if (age < REACH) return 0;
-  const t = age - REACH;
-  const yank = Math.max(0, Math.sin(t * 5.2)) ** 2;
-  return Math.min(0.85, t * 0.16 + yank * 0.45);
+  // Takes hold, waits a moment, then yanks it back, twice
+  const t = age - REACH - 0.15;
+  const first = ramp(0, 0.14, t) * (0.8 - 0.4 * ramp(0.3, 0.75, t));
+  return first + ramp(1.05, 1.19, t) * 0.5;
 }
 
 /** Bends `goal` to a pull: dragged along at first, then turning to it, then a hand on the cloth. */
@@ -197,12 +212,11 @@ function heed(goal: Pose, { taken, now, age }: Pull) {
   const reach = ramp(REACH - 0.35, REACH, age);
   const hand = side > 0 ? goal.handL : goal.handR;
   const elbow = side > 0 ? goal.elbowL : goal.elbowR;
-  // The hand goes to the cloth between the body and the pointer
-  const grab: Vec3 = [
-    taken[0] + drag[0] * 0.25 + side * 0.06,
-    Math.max(0.72, taken[1] + drag[1] * 0.2) - 1.2,
-    taken[2] + drag[2] * 0.25 + 0.05,
-  ];
+  // The hand goes out to the cloth stretched between the body and the pointer, and pulls it in
+  const root: Vec3 = high ? [...taken] : [side * 0.14, 1.03, taken[2] * 0.5];
+  const grab = vec3.lerp(vec3.create(), root, now, 0.62 - tugAt(age) * 0.5);
+  grab[1] = Math.max(0.72, grab[1]) - 1.2;
+  grab[2] += 0.05;
   for (let k = 0; k < 3; k++) hand[k] = mix(hand[k]!, grab[k]!, reach);
   elbow[0] = mix(elbow[0], side * 0.9, reach);
   elbow[1] = mix(elbow[1], 0.4, reach);
@@ -210,5 +224,6 @@ function heed(goal: Pose, { taken, now, age }: Pull) {
 }
 
 /** What the wearer does once the cloth is let go. */
-export const indignant: readonly Act[] = [act(1.35, smoothDown)];
+export const smoothing = act(1.35, smoothDown);
+export const indignant: readonly Act[] = [smoothing, act(1.5, (goal, _u, t) => huff(goal, t))];
 export const thanks: readonly Act[] = [act(1.5, curtsy)];

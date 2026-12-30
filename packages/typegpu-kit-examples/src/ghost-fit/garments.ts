@@ -103,7 +103,7 @@ function dress(): Pattern {
     tailor.gusset(a, b, i);
     return [a, i];
   });
-  const LENGTH = 1;
+  const LENGTH = 0.95;
   const DOWN = 68;
   const girth = (r: number) => 0.74 + TAU * 0.8 * (r / DOWN) * LENGTH;
   const skirt = [
@@ -247,7 +247,7 @@ function hoodie(): Pattern {
     closed: true,
     girth: (r) => (r > ROWS - 6 ? 1.02 : 1.2),
     drop: () => 0.0113,
-    part: (r) => (r >= ROWS - 6 ? PART.rib : PART.main),
+    part: (r) => (r >= ROWS - 6 ? PART.rib : PART.pouch),
   });
   hold(tailor, trunk.slice(-5), 0.12);
   clear(tailor, trunk.slice(ROWS / 2));

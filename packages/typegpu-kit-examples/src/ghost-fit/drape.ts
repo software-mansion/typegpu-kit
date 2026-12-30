@@ -36,6 +36,8 @@ export const Look = d
     through: d.f32,
     /** Depth of the weave's relief. */
     weave: d.f32,
+    /** Where the garment is drawn into, and how much of it has gone. */
+    into: d.vec4f,
   })
   .$name('Look');
 
@@ -82,6 +84,15 @@ const onto = (flat: d.v3f, at: d.v3f, normal: d.v3f) => {
   return flat - normal * std.dot(flat - at, normal);
 };
 
+/** `world` on its way into the bag, what is nearest going first. */
+const bagged = (world: d.v3f) => {
+  'use gpu';
+  const into = drape.$.look.into;
+  const far = std.saturate(std.distance(world, into.xyz) / 1.7);
+  const gone = std.saturate(into.w * 2 - far);
+  return std.mix(world, into.xyz, gone * gone * (3 - 2 * gone));
+};
+
 /** A face of the cloth: `side` 1 outside and -1 inside, `pieces` quads along each side of one. */
 const face = (side: 1 | -1, pieces: number) => (vertexIndex: number, instanceIndex: number) => {
   'use gpu';
@@ -113,7 +124,7 @@ const face = (side: 1 | -1, pieces: number) => (vertexIndex: number, instanceInd
   const edge = std.mix(above, below, at.y);
   // Two faces only near an opening, where its thickness shows
   const thick = drape.$.look.thick * (1 - std.smoothstep(0.01, 0.03, edge));
-  const world = std.mix(flat, curved, CURVE) + normal * (thick * side);
+  const world = bagged(std.mix(flat, curved, CURVE) + normal * (thick * side));
   return Vertex({
     position: cameras.toClip(world),
     world,
@@ -133,7 +144,7 @@ const hem = (vertexIndex: number, instanceIndex: number) => {
   const turn = (d.f32(std.intdiv(vertexIndex, d.u32(6))) + corner.y) / ROLL - 0.5;
   const second = corner.x > 0.5;
   const point = std.select(ends.x, ends.y, second);
-  const behind = std.select(ends.z, ends.w, second);
+  const behind = std.select(ends.z, ends.w & 0xffff, second);
   const at = drape.$.points[point].xyz;
   const normal = drape.$.normals[point].xyz;
   const along = drape.$.points[ends.y].xyz - drape.$.points[ends.x].xyz + d.vec3f(1e-6, 0, 0);
@@ -141,7 +152,7 @@ const hem = (vertexIndex: number, instanceIndex: number) => {
   const beside = std.normalize(std.cross(normal, along) + d.vec3f(0, 1e-6, 0));
   const out = beside * -std.sign(std.dot(beside, inward) + 1e-9);
   const round = normal * std.sin(turn * Math.PI) + out * std.cos(turn * Math.PI);
-  const world = at + round * (drape.$.look.thick * 1.15);
+  const world = bagged(at + round * (drape.$.look.thick * 1.15));
   return Vertex({
     position: cameras.toClip(world),
     world,
@@ -149,7 +160,7 @@ const hem = (vertexIndex: number, instanceIndex: number) => {
     warp: along,
     uv: d.vec2f(),
     edge: -1,
-    part: PART.main,
+    part: ends.w >>> 16,
   });
 };
 
@@ -181,6 +192,13 @@ const horn = (uv: d.v2f) => {
   return round * holes * std.step(uv.y, 0.55);
 };
 
+/** Metres into the pocket on a hoodie's front, whose sides slant open for the hands. */
+const pouch = (uv: d.v2f) => {
+  'use gpu';
+  const wide = std.mix(d.f32(0.075), d.f32(0.13), std.saturate((uv.y - 0.2) / 0.09));
+  return std.min(wide - std.abs(uv.x - 0.188), uv.y - 0.19);
+};
+
 /** The light of the cloth at a pixel, seen from outside or, at `seen` 1, from in it. */
 const shaded = (vertex: d.Infer<typeof Vertex>, seen: number) => {
   'use gpu';
@@ -204,6 +222,8 @@ const shaded = (vertex: d.Infer<typeof Vertex>, seen: number) => {
   const stitchWide = std.fwidth(vertex.edge);
   const dash = std.smoothstep(-0.2, 0.2, std.cos((vertex.uv.x / 0.007) * Math.PI));
 
+  const pocket = pouch(vertex.uv);
+
   let color = std.mix(look.outer, look.inner, inside);
   let relief = twill * look.weave * 0.5 + slub * look.weave * 0.6;
   let sheen = look.sheen;
@@ -220,9 +240,16 @@ const shaded = (vertex: d.Infer<typeof Vertex>, seen: number) => {
   if (part === PART.label && seen > 0.5) color = label(vertex.uv);
   const button = std.select(d.f32(0), horn(vertex.uv), part === PART.placket && seen < 0.5);
   color = std.mix(color, look.trim * 0.12 + 0.02, button);
+  if (part === PART.pouch && seen < 0.5) {
+    // The pocket lies on the front: its edge casts a little shade, and a seam runs inside it
+    const shade = std.exp(-std.abs(pocket) / 0.0035) * std.step(pocket, 0);
+    const seam = std.smoothstep(0.0011 + stitchWide, 0.0011, std.abs(pocket - 0.006));
+    color *= (1 - shade * 0.5) * (1 - seam * (0.12 + 0.22 * dash));
+    relief += std.smoothstep(0.004, 0, std.abs(pocket)) * std.sign(vertex.uv.x - 0.188) * 1.2;
+  }
   // Velvet drinks the light that meets it head on
   const pile = std.saturate(look.sheen - 1.5) * 0.6;
-  if (vertex.edge < 0) color = std.mix(look.outer, look.trim, 0.5) * 0.9;
+  if (vertex.edge < 0) color *= 0.9;
   // The hem's turned-up cloth pulls at its stitches, and lies thicker below them
   const nearHem = std.exp(-std.abs(vertex.edge - STITCHES) / 0.006) * (1 - inside);
   const line =
@@ -252,6 +279,8 @@ const shaded = (vertex: d.Infer<typeof Vertex>, seen: number) => {
 
   const wrapped = std.saturate((toward + 0.18) / 1.18);
   color *= 1 - pile * facing;
+  // Satin's long floats mirror what a plain weave would scatter
+  color *= 1 - satin * 0.2;
   let light = color * sun * wrapped;
   // Light through a thin cloth takes its colour twice
   light += color * std.sqrt(color) * sun * (std.saturate(-toward + 0.1) * look.through);
@@ -266,18 +295,17 @@ const shaded = (vertex: d.Infer<typeof Vertex>, seen: number) => {
   // A satin's floats gleam in long bands across the warp
   if (look.satin > 0) {
     const turned = std.reflect(eye * -1, std.normalize(normal + warp * (slub * 0.02)));
-    const gleam = softboxes(turned, 0.42) * 0.95 + softboxes(turned, 0.12) * 0.2;
+    const gleam = softboxes(turned, 0.6) * 1.25 + softboxes(turned, 0.24) * 0.3;
     const halfway = std.normalize(toSun + eye);
     const th = std.dot(warp, halfway);
     const bh = std.dot(weft, halfway);
     const nh = std.saturate(std.dot(normal, halfway));
     const lobe = std.exp((-(th * th) / 0.1 - (bh * bh) / 0.018) / std.max(nh * nh, 0.01));
     const fresnel = 0.05 + 0.95 * std.pow(graze, 5);
-    const tint = std.mix(std.pow(color, d.vec3f(0.62)), d.vec3f(1), 0.04 + fresnel * 0.4);
+    const tint = std.mix(std.pow(color, d.vec3f(0.62)), d.vec3f(1), 0.13 + fresnel * 0.5);
     const amount = satin * (0.115 + fresnel * 0.4);
     light +=
-      tint *
-      (gleam * shade * amount * 1.7 + sun * (lobe * satin * 0.34 * std.saturate(toward * 4)));
+      tint * (gleam * shade * amount * 2 + sun * (lobe * satin * 0.4 * std.saturate(toward * 4)));
   }
   return d.vec4f(light, 1);
 };

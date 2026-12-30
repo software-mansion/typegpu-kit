@@ -74,6 +74,7 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
         next += pull * std.min(1, (step * 4) / std.max(std.length(pull), 0.0001));
       }
       cloth.$.points[i] = d.vec4f(next, 1);
+      motion.$.speeds[i] = d.vec4f();
     }),
   });
 
@@ -113,7 +114,7 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
       const friction = cloth.$.fabric.friction;
       const lift = cloth.$.rest[i].worn.w;
       const before = motion.$.before[i].xyz;
-      let at = d.vec3f(cloth.$.points[i].xyz);
+      let at = cloth.$.points[i].xyz + motion.$.speeds[i].xyz;
 
       if (orders.filled > 0.01) {
         const body = drift(
@@ -270,7 +271,8 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
         push += out * (side * layer - over);
         pushed += 1;
       }
-      if (pushed > 0) cloth.$.points[i] = d.vec4f(at + push * (0.5 / pushed), 1);
+      // Moved by the next pass, as its neighbours read where it is now
+      if (pushed > 0) motion.$.speeds[i] = d.vec4f(push * (0.5 / pushed), 0);
     }),
   });
 

@@ -10,7 +10,8 @@ type Kind = (typeof THREAD)[keyof typeof THREAD];
 
 /**
  * Which cloth a quad is cut from: the garment's own, its ribbed bands, a trim, the second piece and
- * its bands, a collar that shows both its faces, the maker's label inside, or a buttoned edge.
+ * its bands, a collar that shows both its faces, the maker's label inside, a buttoned edge, or the
+ * front of a hoodie with its pocket.
  */
 export const PART = {
   main: 0,
@@ -21,10 +22,11 @@ export const PART = {
   collar: 5,
   label: 6,
   placket: 7,
+  pouch: 8,
 } as const;
 export type Part = (typeof PART)[keyof typeof PART];
 /** Added to a part that is a sleeve or a leg, whose lining shows only at its end. */
-export const TUBE = 8;
+export const TUBE = 16;
 
 export interface Panel {
   /** Points in rows down the panel, each row the same points across, in the way of the weft. */
@@ -67,7 +69,7 @@ export interface Pattern {
   /** The cloth's u and v at a quad's first and last corner, in metres. */
   readonly cloth: Float32Array;
   readonly parts: Uint32Array;
-  /** Open edges: two points, and the point behind each. */
+  /** Open edges: two points, and the point behind each, with the edge's `PART` over 16 bits. */
   readonly hems: Uint32Array;
 }
 
@@ -206,27 +208,28 @@ export function createTailor() {
       // An edge of the mesh with a quad on one side only is open
       const sides = new Map<
         number,
-        { a: number; b: number; inA: number; inB: number; n: number }
+        { a: number; b: number; inA: number; inB: number; part: number; n: number }
       >();
-      const side = (a: number, b: number, inA: number, inB: number) => {
+      const side = (a: number, b: number, inA: number, inB: number, piece: number) => {
         if (a === b) return;
         const found = sides.get(key(a, b));
         if (found) found.n++;
-        else sides.set(key(a, b), { a, b, inA, inB, n: 1 });
+        else sides.set(key(a, b), { a, b, inA, inB, part: piece, n: 1 });
       };
       for (let q = 0; q < corners.length; q += 4) {
         const [a, b, c, e] = corners.slice(q, q + 4) as [number, number, number, number];
-        side(a, b, c, e);
-        side(e, c, b, a);
-        side(c, a, e, b);
-        side(b, e, a, c);
+        const piece = parts[q / 4]! % TUBE;
+        side(a, b, c, e, piece);
+        side(e, c, b, a, piece);
+        side(c, a, e, b, piece);
+        side(b, e, a, c, piece);
       }
       const hems: number[] = [];
       const reach = new Float32Array(count).fill(1e3);
       let front: number[] = [];
-      for (const { a, b, inA, inB, n } of sides.values()) {
+      for (const { a, b, inA, inB, part, n } of sides.values()) {
         if (n > 1) continue;
-        hems.push(a, b, inA, inB);
+        hems.push(a, b, inA, inB | (part << 16));
         reach[a] = reach[b] = 0;
         front.push(a, b);
       }
