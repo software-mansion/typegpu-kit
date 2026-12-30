@@ -46,6 +46,8 @@ exports[`ocean > compiles while loading, creates nothing and submits once in a s
 
 exports[`open-roads > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `69`;
 
+exports[`overflow > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `19`;
+
 exports[`platformer > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `27`;
 
 exports[`plume > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `39`;

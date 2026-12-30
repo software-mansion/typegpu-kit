@@ -148,6 +148,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     ]),
   );
 
+  fit();
+
   return {
     settings,
     pointing,
