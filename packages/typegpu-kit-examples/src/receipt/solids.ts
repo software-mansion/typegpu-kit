@@ -3,7 +3,7 @@
 import { cameras } from '@typegpu/kit';
 import { d, std, type TgpuBufferReadonly, type TgpuUniform } from 'typegpu';
 import { dots } from './dots.ts';
-import { INK, lit, Strip, type Paper } from './paper.ts';
+import { INK, lit, PEN, Strip, type Paper } from './paper.ts';
 import { LOOKS } from './pen.ts';
 import { BACK, FLOOR } from './room.ts';
 import { WINDOW } from './ticket.ts';
@@ -166,7 +166,8 @@ export function createSolids(paper: Paper, { corners, parts, look }: SolidOption
       dots(pixel.uv, across, down, inkOf(pixel), look.$.spacing, look.$.stipple) *
       printedAt(pixel.sheet, pixel.local.x, WINDOW.middle - pixel.local.y);
     const color = lit(pixel.world, std.normalize(pixel.out));
-    return d.vec4f(color * std.mix(d.vec3f(1), INK, cover), 1);
+    const ink = std.select(INK, PEN, pixel.look === LOOKS.red);
+    return d.vec4f(color * std.mix(d.vec3f(1), ink, cover), 1);
   };
   const outline = (pixel: d.Infer<typeof Vertex>) => {
     'use gpu';
@@ -189,7 +190,7 @@ export function createSolids(paper: Paper, { corners, parts, look }: SolidOption
     const fall = std.max(from.y - FLOOR - 0.002, 0) / LIGHT.y;
     const back = std.max(from.z + BACK - 0.008, 0) / LIGHT.z;
     let local = from - LIGHT * std.min(fall, back);
-    // Nothing in front of the paper has a floor to fall on
+    // What is too light or thin throws none
     if (part.look !== LOOKS.shaded) local = d.vec3f(0, 0, 9);
     return Vertex({
       position: cameras.toClip(stand(sheet, local)),

@@ -9,12 +9,12 @@ const SCALE = 12;
 
 /**
  * How a part is inked: shaded, in one flat tone, as the stage it all stands on, or `light`, shaded
- * but too light to throw a shadow.
+ * but too light to throw a shadow, which `red` is too, in the pen's ink.
  */
-export const LOOKS = { shaded: 0, flat: 1, stage: 2, light: 3 } as const;
+export const LOOKS = { shaded: 0, flat: 1, stage: 2, light: 3, red: 4 } as const;
 
 export interface Ink {
-  /** How light it is, from 0 for ink to 1 for paper. */
+  /** How light it is, from 0 for ink to 1 for paper, or a little over to stay clear of dots. */
   readonly tone?: number;
   readonly look?: keyof typeof LOOKS;
 }
@@ -170,8 +170,7 @@ export function createPen(forms: Record<FormName, Form>, capacity: number) {
     },
 
     /**
-     * Sorts the parts from `start` on by form into `runs`, one for each form, and returns the
-     * bytes to upload.
+     * Sorts the parts from `start` on by form into `sorted`, and sets the run of each form.
      */
     sort(start: number, into: Run[]) {
       let at = start;

@@ -3,7 +3,7 @@
 import { cameras, materials, passes, shading, type Inject } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { BAND, LENGTH, PADDED, SPACING } from './sheet.ts';
-import { createTickets, DOTS, WINDOW } from './ticket.ts';
+import { createTickets, DOTS, WINDOW, type Page } from './ticket.ts';
 import { REACH } from './type.ts';
 
 /** Sheets there can be at once: the one being printed and those that fly off. */
@@ -14,7 +14,7 @@ const CELLS = d.vec2u(12, 84);
 /** Linear colours: paper, the ink's share of the light paper gives back, and the pen's. */
 const PAPER = d.vec3f(0.93, 0.83, 0.62);
 export const INK = d.vec3f(0.03, 0.032, 0.062);
-const PEN = d.vec3f(0.95, 0.16, 0.05);
+export const PEN = d.vec3f(0.95, 0.16, 0.05);
 /** The head's light on the paper. */
 const GLOW = d.vec3f(1.6, 0.42, 0.08);
 /** How far a picture's depth runs up the paper, over how far it runs into it. */
@@ -97,12 +97,13 @@ const teeth = (x: number) => {
   return std.abs(std.fract(x * 26) - 0.5) * 0.022;
 };
 
-/** Floats per sheet in `states`. */
-export const STATE = d.sizeOf(Strip) / 4;
+/** Floats per sheet, and what each is. */
+const STATE = d.sizeOf(Strip) / 4;
+const FIELDS = Object.keys(Strip.propTypes) as (keyof typeof Strip.propTypes)[];
 
 export type Paper = ReturnType<typeof createPaper>;
 
-export function createPaper(root: TgpuRoot, titles: readonly string[]) {
+export function createPaper(root: TgpuRoot, titles: readonly Page[]) {
   const rowBuffer = root
     .createBuffer(d.arrayOf(d.vec4f, SHEETS * PADDED * 2))
     .$usage('storage')
@@ -270,9 +271,12 @@ export function createPaper(root: TgpuRoot, titles: readonly string[]) {
     near,
     printedAt,
     points,
-    states,
     shown,
-    /** Uploads what was written to `points` and `states`. */
+    /** Sets what is on a sheet, until the next `flush`. */
+    put(sheet: number, strip: d.Infer<typeof Strip>) {
+      FIELDS.forEach((field, k) => (states[sheet * STATE + k] = strip[field]));
+    },
+    /** Uploads the sheets and what was written to `points`. */
     flush() {
       rowBuffer.write(points.buffer);
       sheetBuffer.write(states.buffer);

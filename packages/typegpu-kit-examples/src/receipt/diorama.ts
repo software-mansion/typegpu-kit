@@ -119,7 +119,7 @@ export function createDiorama(root: TgpuRoot, paper: Paper) {
       primitive: cull('back'),
     });
     const indexed = (shaders: Parameters<typeof pass.pipeline<typeof Vertex, d.v4f>>[0]) =>
-      pass.pipeline({ interpolate: FLAT, ...shaders, Vertex }).withIndexBuffer(order);
+      pass.pipeline({ interpolate: FLAT, ...shaders }).withIndexBuffer(order);
     const inside = { ...LESS, ...stencil('equal') };
     const outside = { ...LESS, ...stencil('not-equal') };
     const shadow = { depthWriteEnabled: false, depthCompare: 'less-equal' } as const;

@@ -144,24 +144,24 @@ const mum: Draw = (pen, { time, pull, done, sway }) => {
   // The cord, coiling out of the frame
   pen.apart(() => {
     pen.move(-0.32, FLOOR + 0.05, -0.2);
-    for (let k = 0; k < 13; k++) {
-      pen.move(-0.008, sin(k * 0.6) * 0.004 - 0.002, 0.026);
+    for (let k = 0; k < 9; k++) {
+      pen.move(-0.012, sin(k * 0.6) * 0.004 - 0.002, 0.026);
       pen.apart(() => pen.yaw(0.2).pitch(0.35).draw('ring', 0.03, 0.03, 0.045, { tone: 0.35 }));
     }
   });
   // Love bursts out of the paper once somebody answers, and seeps out before
-  const count = done > 0 ? 12 : 2;
+  const count = done > 0 ? 10 : 2;
   for (let k = 0; k < count; k++) {
     const side = k % 2 ? 1 : -1;
     const rise = done > 0 ? min(max(done - (k % 4) * 0.06, 0) / 1.3, 1) : cycle(time, 0.34, k / 2);
     const size = 0.07 * smooth(rise * 6) * (1 - smooth(rise * 5 - 4)) * (1 + (k % 3) * 0.2);
     if (size < 0.004) continue;
     const out = 1 - (1 - rise) ** 2;
-    const across = done > 0 ? 0.08 + ((k * 5) % 6) * 0.075 : 0.18;
+    const across = done > 0 ? 0.14 + ((k * 3) % 5) * 0.085 : 0.18;
     pen.apart(() => {
       pen.move(
         side * across * (0.4 + out) + sin(time * 2 + k) * 0.02 + sway * rise * 0.16,
-        -0.04 + out * (0.2 + ((k * 7) % 5) * 0.06),
+        -0.04 + out * (0.2 + (((k >> 1) * 3) % 5) * 0.075),
         -0.1 + out * 0.42,
       );
       pen
@@ -175,7 +175,7 @@ const mum: Draw = (pen, { time, pull, done, sway }) => {
 
 /** A heart of radius about 1. */
 function heart(pen: Pen) {
-  const red = { tone: 0.5, look: 'light' } as const;
+  const red = { tone: 0.42, look: 'red' } as const;
   for (const side of [-1, 1]) {
     pen.apart(() => {
       pen.move(side * 0.42, 0.3, 0).roll(-side * 0.72);
@@ -183,6 +183,27 @@ function heart(pen: Pen) {
     });
   }
 }
+
+/** The cat again, fed and loved, once there is nothing left to do. */
+const rest: Draw = (pen, mood) => {
+  const { time, sway } = mood;
+  cat(pen, { ...mood, done: 9 + mood.done });
+  for (let k = 0; k < 6; k++) {
+    const rise = cycle(time, 0.3, k / 6);
+    const size = 0.062 * smooth(rise * 5) * (1 - smooth(rise * 5 - 4)) * (1 + (k % 3) * 0.2);
+    if (size < 0.004) continue;
+    pen.apart(() => {
+      const side = k % 2 ? 1 : -1;
+      const across = 0.24 + (k % 3) * 0.07 + sin(time * 2 + k) * 0.02 + sway * rise * 0.1;
+      pen.move(side * across, -0.2 + rise * 0.62, -0.14 + rise * 0.34);
+      pen
+        .yaw(sin(time * 1.6 + k) * 0.5)
+        .roll(side * -0.2)
+        .scale(size);
+      heart(pen);
+    });
+  }
+};
 
 /** The balls of a puff of steam: where each is and how big, over the puff's size. */
 const CLOUD = [
@@ -270,9 +291,11 @@ const coffee: Draw = (pen, { time, pull, done, sway }) => {
 
 export interface Task {
   readonly title: string;
-  /** Seconds after it wakes when something in it lands on the glass. */
+  /** Seconds after its print is done when something in it lands on the glass. */
   readonly hit?: number;
   readonly draw: Draw;
+  /** Whether it ends the list instead of being a task on it. */
+  readonly finale?: boolean;
 }
 
 /** The to-do list, in the order it prints. */
@@ -282,4 +305,5 @@ export const TASKS: readonly Task[] = [
   { title: 'CALL MUM', draw: mum },
   { title: 'MAKE COFFEE', draw: coffee },
   { title: 'GO FOR A RUN', draw: run },
+  { title: 'ALL DONE', draw: rest, finale: true },
 ];

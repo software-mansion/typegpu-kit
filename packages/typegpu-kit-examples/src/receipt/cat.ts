@@ -14,7 +14,7 @@ export const cat: Draw = (pen, { time, look, pull, done, sway }) => {
 
   // A window behind, and the bowl it wants filled
   pen.apart(() => {
-    pen.move(0.36, 0.2, -BACK + 0.03).draw('block', 0.17, 0.2, 0.02, { tone: 0.95 });
+    pen.move(0.36, 0.2, -BACK + 0.03).draw('block', 0.18, 0.21, 0.02, { tone: 0.7 });
     pen.move(0, 0, 0.012).draw('block', 0.135, 0.165, 0.02, { tone: 0.22, look: 'flat' });
     pen.move(0, 0, 0.012).draw('block', 0.012, 0.165, 0.02, { tone: 0.95 });
     pen.draw('block', 0.135, 0.012, 0.02, { tone: 0.95 });
@@ -28,7 +28,8 @@ export const cat: Draw = (pen, { time, look, pull, done, sway }) => {
   const fed = smooth((done - 0.95) / 0.2);
   const glad = smooth((done - 0.2) / 0.22);
   const down = glad * (1 - fed);
-  const lean = 0.02 + out * (0.2 - tense * 0.16) + sin(time * 1.3) * 0.03 * out * (1 - tense);
+  const lean =
+    0.02 + out * (0.2 - tense * 0.16) + sin(time * 1.3) * 0.03 * out * (1 - tense) - 0.2 * fed;
 
   // Tail, a chain that swishes
   pen.apart(() => {
@@ -63,7 +64,7 @@ export const cat: Draw = (pen, { time, look, pull, done, sway }) => {
       const paw = [
         // Between the words of the title, then back in the room
         (side < 0 ? -0.118 : 0.179 + up * 0.02) + side * tense * 0.03,
-        -0.385 + up * 0.3 + up * sin(time * 15) * 0.03 * (1 - hit) + glad * 0.055,
+        -0.385 + up * 0.26 + up * sin(time * 15) * 0.03 * (1 - hit) + glad * 0.055,
         0.075 + up * (0.38 + 0.08 * hit) - glad * 0.15,
       ] as const;
       pen.move(side * 0.1, FLOOR + 0.17, -0.13);
@@ -141,7 +142,7 @@ export const cat: Draw = (pen, { time, look, pull, done, sway }) => {
           pen.move(side * 0.07, -0.06 + row * 0.012, 0.15);
           pen.limb(
             side * 0.16,
-            row * 0.032 + sin(time * 5 + row) * 0.004 + side * sway * 0.03,
+            row * 0.045 + sin(time * 5 + row) * 0.004 + side * sway * 0.03,
             0.03,
             0.0028,
             0.0018,
@@ -162,7 +163,7 @@ export const cat: Draw = (pen, { time, look, pull, done, sway }) => {
 
   // The bowl is empty until the task is done
   pen.apart(() => {
-    pen.move(-0.3, FLOOR, -0.1).draw('can', 0.135, 0.07, 0.135, { tone: 0.8 });
+    pen.move(-0.29, FLOOR, -0.08).draw('can', 0.135, 0.07, 0.135, { tone: 0.8 });
     pen.move(0, 0.068, 0).draw('can', 0.112, 0.006, 0.112, { tone: 0, look: 'flat' });
     if (done === 0) return;
     for (let k = 0; k < 5; k++) {

@@ -20,6 +20,8 @@ const { sin, min, max } = Math;
 /** How far a ticket is held up, by the seconds since it was torn. */
 const raised = (torn: number) => smooth(torn / 0.3) * (1 - smooth((torn - 1.7) / 0.5));
 
+export type View = ReturnType<typeof createView>;
+
 export function createView(root: Scope, surface: Surface, director: Director) {
   const view = cameras.orbit(root, {
     size: surface,
@@ -45,6 +47,8 @@ export function createView(root: Scope, surface: Surface, director: Director) {
     const woken = current.open && current.torn === 0 ? current.finished : 0;
     const mine = smooth((idle - 1.5) / 1.5);
     const active = 1 - mine;
+    // On a phone held upright the paper has no room to spare
+    const narrow = 1 - smooth((width / height - 0.6) / 0.6);
     // By itself the view swings round the open picture and dives into it
     const side = current.task % 2 ? -1 : 1;
     const swung = 0.4 * min(width / height + 0.1, 1);
@@ -55,13 +59,15 @@ export function createView(root: Scope, surface: Surface, director: Director) {
     const close = woken > 0 ? smooth((t - 0.45) / 0.75) * (1 - smooth((t - 1.55) / 0.7)) : 0;
     // A ticket torn off is held up in view while it is ticked
     let lift = 0;
+    let back = 0;
     let aside = 0;
     for (const ticket of director.tickets) {
       if (!ticket.alive) continue;
       const up = raised(ticket.torn);
+      lift = max(lift, up);
       // One in the hand stays under the hand, so the view backs off instead
       const held = ticket === director.state.held;
-      lift = max(lift, up * (held ? 1.5 : 1));
+      back = max(back, up * (held ? 0.3 : 0.08 + 0.34 * narrow));
       if (!held) aside += up * ticket.sheet.middle()[0];
     }
     // The view recoils as something lands on the glass
@@ -74,13 +80,11 @@ export function createView(root: Scope, surface: Surface, director: Director) {
     // While it prints, the view starts at the blade and backs off as the paper grows
     const grown =
       woken > 0 ? 1 : smooth(current.torn > 0 ? 1 : current.sheet.state.feed / 1.1 + lift);
-    // On a phone held upright the paper has no room to spare
-    const narrow = 1 - smooth((width / height - 0.6) / 0.6);
+
     const deepest = max(0.6, PAPER_WIDE / ((far * TALL * width) / height));
-    const near =
-      (1 - ((1 - deepest) * dive + 0.24 * (1 - 0.4 * narrow) * close) * mine) *
-      (1 - 0.3 * (1 - grown) * mine) *
-      (1 + (0.2 + 0.22 * narrow) * lift + 0.13 * knock * mine);
+    const dived = 1 - ((1 - deepest) * dive + (0.13 - 0.03 * narrow) * close) * mine;
+    const started = 1 - 0.3 * (1 - grown) * mine;
+    const near = dived * started * (1 + back + 0.13 * knock * mine);
     if (mine === 1) pointer.zoom += (1 - pointer.zoom) * clock.ease(dt, 0.8);
     goal.distance = far * near * pointer.zoom;
     const into = min(max(1 - near * pointer.zoom, 0) * 1.7, 1) * grown;
@@ -88,9 +92,10 @@ export function createView(root: Scope, surface: Surface, director: Director) {
     goal.target[1] =
       VIEW.middle +
       (PICTURE - VIEW.middle) * into -
-      0.3 * (1 - grown) * mine +
-      0.06 * close * mine +
-      0.16 * lift;
+      0.3 * (1 - grown) * mine -
+      0.065 * close * mine +
+      0.26 * lift -
+      0.08 * narrow;
     view.update(dt);
 
     const lx = pointer.over && active > 0 ? px : sin(-view.pose.yaw) * -2;

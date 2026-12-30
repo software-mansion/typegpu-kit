@@ -20,7 +20,7 @@ export const cycle = (seconds: number, rate: number, offset = 0) => {
 
 /** What a picture sees of the world. */
 export interface Mood {
-  /** Seconds since it woke. */
+  /** Seconds since its print was done. Its room opens half a second in. */
   readonly time: number;
   /** Where the eye or the pointer is, from -1 to 1. */
   readonly look: readonly [number, number];

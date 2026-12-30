@@ -103,7 +103,7 @@ export const run: Draw = (pen, { time, pull, done }) => {
   for (const side of [-1, 1]) {
     pen.apart(() => {
       pen.move(0.02, FLOOR + 0.38, 0.06).yaw(side > 0 ? 0 : Math.PI);
-      for (let k = 0; k < 9; k++) {
+      for (let k = 0; k < 8; k++) {
         const wave = sin(time * 13 - k * 0.9) * 0.02 * k ** 0.5;
         pen.move(0.05, wave - done * 0.004 * k, 0);
         pen.apart(() => {

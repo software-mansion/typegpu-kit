@@ -4,7 +4,17 @@
 import type { Cue } from './director.ts';
 
 /** Peak loudness of each cue. */
-const LOUD = { pass: 0.05, open: 0.16, rip: 0.3, grab: 0.08, ding: 0.12, tick: 0.09, button: 0.16 };
+const LOUD = {
+  pass: 0.05,
+  open: 0.16,
+  rip: 0.3,
+  grab: 0.08,
+  ding: 0.12,
+  tick: 0.09,
+  button: 0.16,
+} satisfies Record<Cue, number>;
+
+export type Audio = ReturnType<typeof createAudio>;
 
 export function createAudio(on: () => boolean) {
   let context: AudioContext | undefined;

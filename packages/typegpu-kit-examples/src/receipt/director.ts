@@ -44,8 +44,8 @@ export interface Ticket {
   torn: number;
   /** Its age when it was torn, past which nothing more is printed. */
   burnt: number;
-  /** Which edge tears first. */
-  first: 0 | 1;
+  /** The edge that tears first. */
+  edge: 0 | 1;
   /** Whether its picture has woken, and how deep it is, on a spring. */
   open: boolean;
   readonly depth: clock.Spring;
@@ -83,7 +83,7 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
     finished: 0,
     torn: 0,
     burnt: Infinity,
-    first: 0,
+    edge: 0,
     open: false,
     depth: clock.spring({ stiffness: 150, damping: 13 }),
     reach: clock.spring({ stiffness: 190, damping: 12 }),
@@ -149,24 +149,23 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
     return min((pass + through) * BAND + LEAD, LENGTH - 0.02) + rest * 0.02;
   };
 
-  const tear = (ticket: Ticket, first: 0 | 1) => {
+  /** Tears a ticket off from one edge on. A task that never finished printing prints again, unless `skipped`. */
+  const tear = (ticket: Ticket, edge: 0 | 1, skipped = false) => {
     if (ticket.torn > 0 || ticket.sheet.state.feed < SHORT) return;
     ticket.sheet.cut();
-    ticket.first = first;
+    ticket.edge = edge;
     ticket.torn = 1e-4;
     ticket.burnt = ticket.age;
     state.jolt = 1;
-    ticket.side = first === 0 ? 1 : -1;
+    ticket.side = edge === 0 ? 1 : -1;
     flights++;
-    const done = ticket.finished > 0;
+    const done = skipped || ticket.finished > 0;
     state.next = done ? (ticket.task + 1) % TASKS.length : ticket.task;
     cue('rip');
   };
 
-  /** Pulls a finished ticket off along a path of its own. */
-  const tearItself = (ticket: Ticket) => {
-    const { sheet } = ticket;
-    ticket.tug = sheet.state.grab ? ticket.tug + STEP : 0;
+  /** Takes a ticket by a top corner, each flight by the other one, for a hand nobody sees. */
+  const pinch = (sheet: Sheet) => {
     const side = flights % 2 ? -1 : 1;
     const grab = (sheet.state.grab ??= {
       s: 0.2,
@@ -174,6 +173,14 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
       target: sheet.at(0.2, side * 0.38),
       grip: 0.3,
     });
+    return { side, grab };
+  };
+
+  /** Pulls a finished ticket off along a path of its own. */
+  const tearItself = (ticket: Ticket) => {
+    const { sheet } = ticket;
+    ticket.tug = sheet.state.grab ? ticket.tug + STEP : 0;
+    const { side, grab } = pinch(sheet);
     const tug = smooth(ticket.tug / 0.42);
     const from = sheet.at(0.2, side * 0.38);
     grab.target = [from[0] + side * 0.05 * tug, from[1] + 0.05 * tug, from[2] + 0.055 * tug];
@@ -221,10 +228,17 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
       } else {
         const before = ticket.torn;
         ticket.torn += STEP;
-        sheet.release(ticket.first);
-        if (ticket.torn > RIP) sheet.release(ticket.first === 0 ? 1 : 0);
+        sheet.release(ticket.edge);
+        if (ticket.torn > RIP) sheet.release(ticket.edge === 0 ? 1 : 0);
         carry(ticket);
-        if (before < TICK && ticket.torn >= TICK && ticket.finished > 0) cue('tick');
+        if (
+          before < TICK &&
+          ticket.torn >= TICK &&
+          ticket.finished > 0 &&
+          !TASKS[ticket.task]!.finale
+        ) {
+          cue('tick');
+        }
         // The next ticket starts once this one is clear of the blade
         if (before < NEXT && ticket.torn >= NEXT && ticket === state.current) load(state.next);
       }
@@ -261,7 +275,7 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
 
   /** Sets off with a ticket nearly printed. */
   const begin = () => {
-    load(((floor(opening) % TASKS.length) + TASKS.length) % TASKS.length);
+    load((((floor(opening) || 0) % TASKS.length) + TASKS.length) % TASKS.length);
     const ticket = state.current;
     ticket.age = printing - OPENING * PASS;
     ticket.sheet.state.feed = feedAt(ticket.age);
@@ -272,10 +286,10 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
   return {
     state,
     tickets,
-    tear,
 
     update(dt: number) {
-      state.idle += dt;
+      // A hand that holds still is still there
+      state.idle = state.held ? 0 : state.idle + dt;
       state.time += dt;
       for (let steps = sim.update(dt); steps > 0; steps--) step();
       const ticket = state.current;
@@ -317,13 +331,8 @@ export function createDirector({ slots, first: opening, cue }: DirectorOptions) 
       const ticket = state.current;
       if (ticket.torn > 0) return;
       if (ticket.sheet.state.feed < SHORT) return;
-      ticket.sheet.state.grab ??= {
-        s: 0.2,
-        x: flights % 2 ? -0.38 : 0.38,
-        target: ticket.sheet.at(0.2, flights % 2 ? -0.38 : 0.38),
-        grip: 0.3,
-      };
-      tear(ticket, flights % 2 ? 0 : 1);
+      const { side } = pinch(ticket.sheet);
+      tear(ticket, side > 0 ? 1 : 0, true);
     },
   };
 }

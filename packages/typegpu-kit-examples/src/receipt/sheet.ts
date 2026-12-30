@@ -255,7 +255,7 @@ export function createSheet() {
       state.rows = Math.min(Math.max(Math.floor(state.feed / SPACING + 1e-3), 3), LAST) + 1;
     },
 
-    /** Lets an edge go, 0 the left one, with a flick up. */
+    /** Lets an edge go, 0 the left one. */
     release(column: 0 | 1) {
       state.held[column] = false;
     },
