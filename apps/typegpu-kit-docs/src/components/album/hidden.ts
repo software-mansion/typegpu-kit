@@ -22,6 +22,7 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   censer: ['/kit/targets/', 'Render targets', 'textures that share a size'],
   classroom: ['/kit/history/#where-last-frames-value-comes-from', 'History', "last frame's state"],
   cloister: ['/kit/bindings/', 'Shared bindings', 'resources that modules share'],
+  'code-city': ['/kit/passes/#extra-outputs', 'Passes', 'writing more than colour'],
   turntable: ['/kit/splats/', 'Gaussian splats', 'splats sorted on the GPU'],
   'splat-world': ['/kit/sorter/', 'Sorter', 'sorting keys and payloads on the GPU'],
   dominoes: [

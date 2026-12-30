@@ -4,6 +4,7 @@ description: Describe a frame's render targets once, so every renderer writes co
 modules: [kit/passes]
 ---
 
+import Hidden from '../../../components/album/Hidden.astro';
 import Bridge from '../../../components/site/Bridge.astro';
 import Deep from '../../../components/site/Deep.astro';
 import DepthPrecision from '../../../components/viz/DepthPrecision.astro';
@@ -172,6 +173,14 @@ scene.add(beams);
 ```
 
 `write` asks for the vertex fields it reads, and TypeScript rejects a drawing whose vertices lack them. Its third parameter is what the drawing's `pixelOf` returned. For a G-buffer, return a struct of `color` and `roughness`, and give the roughness target `write: (_color: d.v4f, _vertex: unknown, pixel: { roughness: number }) => …`. A drawing with `only: 'color'` goes into any pass: an opaque one, such as a sky, leaves motion and the outputs as where nothing drew, while a blended one leaves what is already in them untouched.
+
+<Hidden card="code-city">
+  <ExampleFigure
+    example="code-city"
+    controls={['match', 'letters']}
+    caption="The city's pass writes which building each pixel shows into an output of its own. A kernel then picks a character for each cell from the shapes in it and that building's word. Switch to brightness to pick without either."
+  />
+</Hidden>
 
 ## Going deeper
 
