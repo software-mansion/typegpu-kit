@@ -269,6 +269,7 @@ export function createMatching(root: TgpuRoot, font: Font, figures: FiguresOf) {
     glyphs,
     printed,
     post,
+    holder,
     slots: SLOTS,
 
     /** Sets where letters live, and which may leave. */
