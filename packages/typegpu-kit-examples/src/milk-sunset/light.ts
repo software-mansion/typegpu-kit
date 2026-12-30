@@ -17,7 +17,7 @@ import {
   type World,
 } from './glass.ts';
 import type { Milk } from './milk.ts';
-import { EYE, GLOBULES, LIQUEUR, MICELLES } from './spectrum.ts';
+import { EYE, GLOBULES, LIQUEUR, MICELLES, VIOLETTE } from './spectrum.ts';
 
 const STEPS = 28;
 /** Directions each cell gathers from a frame, and steps along each. */
@@ -44,6 +44,8 @@ export const FINE = [four(MICELLES, 0), four(MICELLES, 4)] as const;
 export const FATTY = [four(GLOBULES, 0), four(GLOBULES, 4)] as const;
 export const INKY = [four(LIQUEUR, 0), four(LIQUEUR, 4)] as const;
 
+const TINT = [four(VIOLETTE, 0), four(VIOLETTE, 4)] as const;
+
 /** Eight wavelengths, shortest first. */
 export const Bands = d.struct({ low: d.vec4f, high: d.vec4f });
 
@@ -57,12 +59,15 @@ export const seen = (light: d.Infer<typeof Bands>) => {
   );
 };
 
-/** What is left of each wavelength behind `milk` of optical depth and `inky` units of liqueur. */
-export const through = (milk: number, fat: number, inky: number) => {
+/**
+ * What is left of each wavelength behind `milk` of optical depth, `violet` units of violette and
+ * `inky` units of liqueur.
+ */
+export const through = (milk: number, fat: number, violet: number, inky: number) => {
   'use gpu';
   return Bands({
-    low: std.exp(-(FINE[0] + FATTY[0] * fat) * milk - INKY[0] * inky),
-    high: std.exp(-(FINE[1] + FATTY[1] * fat) * milk - INKY[1] * inky),
+    low: std.exp(-(FINE[0] + FATTY[0] * fat) * milk - TINT[0] * violet - INKY[0] * inky),
+    high: std.exp(-(FINE[1] + FATTY[1] * fat) * milk - TINT[1] * violet - INKY[1] * inky),
   });
 };
 
@@ -118,21 +123,21 @@ export function createLight(
     const away = std.length(from);
     const axis = std.normalize(d.vec3f(-world.$.torch.x, 0, -world.$.torch.z));
     const off = std.acos(std.clamp(std.dot(from, axis) / away, -1, 1));
-    const spot = 0.62 * std.exp(-off * off * 9) + 0.38 * (1 - std.smoothstep(0.45, 0.85, off));
+    const spot = 0.45 * std.exp(-off * off * 9) + 0.55 * (1 - std.smoothstep(0.5, 0.9, off));
     return (POWER * spot * REACH * REACH) / (away * away);
   };
 
-  /** Milk towards the torch as optical depth of green, and the light let past in other ways. */
+  /** Milk towards the torch as optical depth of green, the light let past, and the spirit crossed. */
   const towards = (p: d.v3f) => {
     'use gpu';
-    return std.textureSampleLevel(beam.read.$, smooth.$, uvwOf(p), 0).xy;
+    return std.textureSampleLevel(beam.read.$, smooth.$, uvwOf(p), 0).xyz;
   };
 
   /** Each wavelength of the torch's light that reaches a point. */
   const sunAt = (p: d.v3f) => {
     'use gpu';
     const way = towards(p);
-    const left = through(way.x, world.$.fat, d.f32(0));
+    const left = through(way.x, world.$.fat, way.z * world.$.violet, d.f32(0));
     const strength = beamAt(p) * way.y;
     return Bands({ low: left.low * strength, high: left.high * strength });
   };
@@ -159,6 +164,7 @@ export function createLight(
     const len = std.max(toWall(p, dir, INNER), 0) / STEPS;
     let depth = d.f32(0);
     let inky = d.f32(0);
+    let spirit = d.f32(0);
     let open = d.f32(1);
     for (let i = 0; i < STEPS; i++) {
       const q = p + dir * ((d.f32(i) + 0.5) * len);
@@ -166,10 +172,11 @@ export function createLight(
         inky += len;
       } else if (q.y < TOP) {
         depth += milk.at(q) * len;
+        spirit += len;
       }
       open = std.min(open, std.saturate(0.5 + things(q) * 22));
     }
-    std.textureStore(beam.write.$, id, d.vec4f(depth, open * std.exp(-inky * 5), 0, 0));
+    std.textureStore(beam.write.$, id, d.vec4f(depth, open * std.exp(-inky * 5), spirit, 0));
   });
 
   /** Gathers what the milk round a cell scatters its way, one more order every frame. */
@@ -201,9 +208,10 @@ export function createLight(
         const density = milk.at(q);
         const sun = sunAt(q);
         const glow = glowAt(q);
-        const step = through(density * len, world.$.fat, d.f32(0));
-        low += passed.low * (1 - step.low) * (sun.low * 0.0796 + glow.low);
-        high += passed.high * (1 - step.high) * (sun.high * 0.0796 + glow.high);
+        const step = through(density * len, world.$.fat, world.$.violet * len, d.f32(0));
+        const seenBy = density / (density + world.$.violet * 0.5 + 1e-4);
+        low += passed.low * (1 - step.low) * seenBy * (sun.low * 0.0796 + glow.low);
+        high += passed.high * (1 - step.high) * seenBy * (sun.high * 0.0796 + glow.high);
         passed = Bands({ low: passed.low * step.low, high: passed.high * step.high });
       }
       const wall = glowAt(start + dir * (len * GATHER * 0.96));

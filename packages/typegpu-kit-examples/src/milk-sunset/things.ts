@@ -107,10 +107,10 @@ export function createThings(world: TgpuUniform<typeof World>, noise: Noise) {
         const leant = spin(d.vec2f(turned.x, q.y), cube.lean);
         q = d.vec3f(leant.x, leant.y, turned.y);
         // Melting has rounded the faces and left them uneven
-        const melt = noise.at(q * 1.1 + cube.at).xyz - 0.5;
+        const melt = noise.at(q * 0.42 + cube.at).xyz - 0.5;
         nearest = std.min(
           nearest,
-          sdRoundedBox3d(q + melt * 0.1, cube.half, 0.05) * 0.85,
+          sdRoundedBox3d(q + melt * 0.085, cube.half, 0.035) * 0.85,
         );
       } else {
         nearest = std.min(nearest, std.length(q) - 0.36);

@@ -15,7 +15,7 @@ import {
   type Noise,
   type World,
 } from './glass.ts';
-import { Bands, FATTY, FINE, INKY, mie, rayleigh, seen, type Light } from './light.ts';
+import { Bands, FATTY, FINE, INKY, mie, rayleigh, seen, through, type Light } from './light.ts';
 import type { Milk } from './milk.ts';
 import { HULL, ICE, NOTHING, OLIVE, SAIL, type Things } from './things.ts';
 
@@ -27,10 +27,10 @@ const GLASS = 1.5;
  */
 const EASED = 1.09;
 /** Steps through the drink, and the longest of them. */
-const MARCH = 60;
-const STRIDE = 0.062;
+const MARCH = 66;
+const STRIDE = 0.055;
 /** Radiance of the sun, seen through the drink. */
-const SUN = 34;
+const SUN = 21;
 
 const Hit = d.struct({ color: d.vec3f, far: d.f32 });
 
@@ -67,13 +67,9 @@ export function createTumbler(options: {
     return stone * (d.vec3f(0.05, 0.06, 0.085) + d.vec3f(spill) + glow + cast) * foot + cast * 0.012;
   };
 
-  /** Light arriving along a ray outside the glass that misses it. */
-  const around = (from: d.v3f, dir: d.v3f) => {
+  /** Light from the counter and the room, with `sharp` of the lights on the shelves. */
+  const beyond = (from: d.v3f, dir: d.v3f, sharp: number) => {
     'use gpu';
-    const torch = bar.torchAlong(from, dir);
-    if (torch.w >= 0) {
-      return torch.xyz;
-    }
     if (dir.y < -0.001) {
       const far = -from.y / dir.y;
       const p = from + dir * far;
@@ -81,7 +77,17 @@ export function createTumbler(options: {
         return counter(p);
       }
     }
-    return bar.room(from, dir);
+    return bar.room(from, dir, sharp);
+  };
+
+  /** Light arriving along a ray outside the glass that misses it. */
+  const around = (from: d.v3f, dir: d.v3f) => {
+    'use gpu';
+    const torch = bar.torchAlong(from, dir);
+    if (torch.w >= 0) {
+      return torch.xyz;
+    }
+    return beyond(from, dir, d.f32(1));
   };
 
   /** What the liqueur itself sends up: the sky's light, dimmed by the ink above a depth. */
@@ -91,8 +97,8 @@ export function createTumbler(options: {
     const sky = light.glowAt(d.vec3f(p.x, SEA + 0.05, p.z));
     const sun = light.sunAt(d.vec3f(p.x, SEA + 0.03, p.z));
     return Bands({
-      low: (sky.low * 0.5 + sun.low * 0.012) * std.exp(-INKY[0] * (depth * 2.6 + 0.12)),
-      high: (sky.high * 0.5 + sun.high * 0.012) * std.exp(-INKY[1] * (depth * 2.6 + 0.12)),
+      low: (sky.low * 0.6 + sun.low * 0.008) * std.exp(-INKY[0] * (depth * 2.8 + 0.1)),
+      high: (sky.high * 0.34 + sun.high * 0.008) * std.exp(-INKY[1] * (depth * 2.8 + 0.1)),
     });
   };
 
@@ -109,19 +115,19 @@ export function createTumbler(options: {
       // Ice passes most of the light on: the side away from the sun glows
       const inner = light.sunAt(p + toSun * 0.16);
       const cloudy = noise.at(p * 1.7).w;
-      const lets = 0.05 + 0.1 * std.saturate(facing) + 0.05 * cloudy;
+      const lets = 0.008 + 0.03 * std.saturate(facing) + 0.02 * cloudy;
       const glint = std.pow(std.saturate(std.dot(std.reflect(dir, n), toSun)), 60) * 1.4;
       const far = light.glowAt(p + std.reflect(dir, n) * 0.4);
       return Bands({
         low:
           sun.low * (lets + glint) +
-          inner.low * d.vec4f(0.075, 0.075, 0.07, 0.066) +
+          inner.low * d.vec4f(0.03, 0.03, 0.028, 0.026) +
           open.low * 1.15 +
           far.low * edge * 1.2 +
           0.004 + edge * 0.02,
         high:
           sun.high * (lets + glint) +
-          inner.high * d.vec4f(0.06, 0.05, 0.045, 0.04) +
+          inner.high * d.vec4f(0.024, 0.02, 0.018, 0.016) +
           open.high * 0.95 +
           far.high * edge * 1.2 +
           0.003 + edge * 0.014,
@@ -164,6 +170,7 @@ export function createTumbler(options: {
     let high = d.vec4f();
     let start = jitter;
     let met = d.f32(NOTHING);
+    // 1 once the surface above has turned the ray, 2 once the liqueur has
     let mirrored = d.f32(0);
 
     for (let i = 0; i < MARCH; i++) {
@@ -213,6 +220,8 @@ export function createTumbler(options: {
             glow.high * (FINE[1] + FATTY[1] * world.$.fat));
         passed = Bands({ low: passed.low * lostLow, high: passed.high * lostHigh });
       }
+      const kept = through(d.f32(0), d.f32(0), world.$.violet * len, d.f32(0));
+      passed = Bands({ low: passed.low * kept.low, high: passed.high * kept.high });
       p += dir * len;
       left -= len;
 
@@ -228,7 +237,7 @@ export function createTumbler(options: {
         dir = std.normalize(dir);
         p.y = SEA + 0.002;
         left = toWall(p, dir, INNER);
-        mirrored = 1;
+        mirrored = 2;
       }
       if (surface > 0) {
         // Seen from below at this slant the surface is a mirror
@@ -238,6 +247,7 @@ export function createTumbler(options: {
         dir = std.reflect(dir, std.normalize(d.vec3f(outward.x * wave, -1, outward.y * wave)));
         p.y = TOP - 0.002;
         left = toWall(p, dir, INNER);
+        mirrored = std.max(mirrored, 1);
       }
       if (left < 0.0015 || std.max(passed.low.w, passed.high.w) < 0.004) {
         break;
@@ -255,15 +265,18 @@ export function createTumbler(options: {
       const to = world.$.torch - p;
       const away = std.length(to.xz);
       const at = p + dir * (away / std.max(std.length(dir.xz), 0.05));
-      const miss = std.length(at - world.$.torch);
-      const facing = std.step(0, std.dot(dir, to));
-      const disc = std.smoothstep(LENS * 1.03, LENS * 0.9, miss) * (1 - mirrored);
-      const glitter = std.exp(-((miss / (LENS * 1.5)) ** 2)) * mirrored * 0.55;
+      // Even eased, the drink widens what is behind it: narrow the lens to a round sun again
+      const off = at - world.$.torch;
+      const across = std.dot(off, world.$.right);
+      const miss = std.length(off - world.$.right * (across * -0.34));
+      const wide = std.dot(p.xz, world.$.right.xz) / INNER;
+      const facing = std.step(0, std.dot(dir, to)) * std.smoothstep(0.97, 0.85, std.abs(wide));
+      const disc = std.smoothstep(LENS * 1.03, LENS * 0.9, miss) * std.step(mirrored, 0.5);
+      const glitter = std.exp(-((miss / (LENS * 1.5)) ** 2)) * std.step(1.5, mirrored) * 0.6;
       color += clear * (SUN * facing * (disc + glitter));
       if (disc < 0.5) {
-        const wide = std.dot(p.xz, world.$.right.xz) / INNER;
         const bent = std.normalize(dir - world.$.right * (wide * 1.3));
-        color += clear * around(p + dir * 0.08, bent) * std.select(1, 0.2, mirrored > 0);
+        color += clear * beyond(p + dir * 0.08, bent, 0.12) * std.select(d.f32(1), d.f32(0.2), mirrored > 0);
       }
     }
     return color + seen(Bands({ low, high }));
@@ -327,12 +340,12 @@ export function createTumbler(options: {
     // The rim is rounded over, and the heavy base is cut in flutes
     const over = std.saturate((p.y - (RIM - 0.05)) / 0.05);
     n = std.normalize(n + d.vec3f(0, over * over * 2.2, 0));
-    const cut = std.smoothstep(BASE + 0.34, BASE + 0.26, p.y) * std.smoothstep(0.03, 0.08, p.y);
+    const cut = std.smoothstep(BASE + 0.02, BASE - 0.05, p.y) * std.smoothstep(0.03, 0.08, p.y);
     const flute = std.fract((turn / 6.28318) * 26) - 0.5;
     n = std.normalize(n + sideways * (flute * -1.15 * cut));
 
     // Cold drink, warm room: beads gather low on the wall and leave the horizon clear
-    const wet = std.smoothstep(SEA - 0.02, SEA - 0.3, p.y) + std.smoothstep(TOP - 0.5, TOP - 0.1, p.y) * 0.8;
+    const wet = std.smoothstep(SEA - 0.02, SEA - 0.3, p.y);
     const bead = beads(turn, p.y);
     const under = bead.z * std.step(0.12, wet) * (1 - cut) * std.step(p.y, TOP + 0.05);
     n = std.normalize(n + (sideways * bead.x + d.vec3f(0, bead.y, 0)) * (under * 0.75));
@@ -340,7 +353,7 @@ export function createTumbler(options: {
     const facing = std.saturate(-std.dot(n, dir));
     const shine = fresnel(facing, 0.04);
     const mirrored = std.reflect(dir, n);
-    let color = (bar.lamps(mirrored) + bar.room(p, mirrored)) * shine * 1.3;
+    let color = (bar.lamps(mirrored) + bar.room(p, mirrored, d.f32(1))) * shine * 1.3;
     const passes = 1 - shine;
 
     const slow = std.refract(dir, n, 1 / GLASS);
@@ -378,11 +391,11 @@ export function createTumbler(options: {
     } else {
       // Through the wall alone, or the solid base, which gathers what falls into it
       const out = std.normalize(std.reflect(dir, outward) * d.vec3f(-0.55, 1, -0.55) + dir * 0.5);
-      color += bar.room(p, out) * passes * 0.8;
+      color += bar.room(p, out, d.f32(1)) * passes * 0.8;
       const level = std.clamp(p.y, SEA + 0.04, TOP - 0.05);
       const beside = light.glowAt(d.vec3f(p.x * 0.88, level, p.z * 0.88));
       const spread = std.exp(-std.max(SEA - p.y, 0) * 2.2) * std.exp(-std.max(p.y - TOP, 0) * 9);
-      color += seen(beside) * (0.34 * spread * passes);
+      color += seen(beside) * (0.55 * spread * passes);
       if (p.y < BASE + 0.4) {
         const under = std.normalize(std.refract(dir, n, 1 / GLASS));
         const land = p + under * (p.y / std.max(-under.y, 0.12));
@@ -451,7 +464,7 @@ export function createTumbler(options: {
       const torch = bar.torchAlong(from, dir);
       const p = from + dir * (-from.y / dir.y);
       if (torch.w < 0 && p.z > -7.5) {
-        const polish = noise.at(d.vec3f(p.x * 1.3, 0.1, p.z * 1.3)).xy - 0.5;
+        const polish = noise.at(d.vec3f(p.x * 0.24, 0.1, p.z * 0.24)).xy - 0.5;
         const n = std.normalize(d.vec3f(polish.x * 0.012, 1, polish.y * 0.012));
         hit.color = counter(p);
         share = fresnel(-dir.y, 0.05) * 0.9;

@@ -10,28 +10,51 @@ import {
   type Scope,
   type Surface,
 } from '@typegpu/kit';
-import { d } from 'typegpu';
+import { d, std } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
+import { createAudio } from './audio.ts';
 import { createBar } from './bar.ts';
 import { createCaustics } from './caustics.ts';
-import { createNoise, SEA, TOP, World } from './glass.ts';
+import { createNoise, INNER, OUTER, REACH, RIM, SEA, TOP, World } from './glass.ts';
 import { createLight } from './light.ts';
+import { createMenu } from './menu.ts';
 import { createMilk, STEP } from './milk.ts';
 import { createShow, DROP } from './show.ts';
 import { createThings } from './things.ts';
 import { createTumbler } from './tumbler.ts';
 
-const LOOK = { exposure: 1, vignette: 0.35, glowIntensity: 0.1 };
+const LOOK = { exposure: 1, vignette: 0.3, glowIntensity: 0.09 };
+/** Distance from the eye to the glass's axis: the whole bar, and an evening at sea. */
+const AWAY = [8.2, 3.75] as const;
+/** Heights of the eye and of what it looks at, for each. */
+const EYE = [2.1, SEA + 0.46] as const;
+const LOOKS = [1.36, SEA + 0.6] as const;
+/** The least height and width of the bar in view, at the glass. */
+const VIEW = { tall: 4.6, wide: 2.95 };
+/** Density of a fresh drop, and how much wider than the falling one its milk starts. */
+const FRESH = { density: 13, wider: 2.2 };
+/** How much a push of the pointer moves the drink. */
+const SPOON = 0.09;
+
+/** Film for an evening: `neutral` keeps the reds red, and `aces` lets the sun burn to gold. */
+const film = (color: d.v3f) => {
+  'use gpu';
+  return std.mix(tone.neutral(color), tone.aces(color), 0.55);
+};
 
 export interface SceneOptions {
   /** The menu's font. */
-  readonly font?: Baked;
+  readonly font: Baked;
 }
 
-/** A glass with a drop of milk in it, and the sunset that a torch makes there. */
-export async function createScene(root: Scope, surface: Surface, _options: SceneOptions = {}) {
-  const values = { fat: 0.1 };
+/** A bar menu whose glass holds a sunset: a torch's light scattered by a drop of milk. */
+export async function createScene(root: Scope, surface: Surface, { font }: SceneOptions) {
+  const audio = createAudio();
+  root.add(audio);
+  const show = createShow((sound) => audio.play(sound));
+  const { state } = show;
+
   const screen = targets.create(root, surface, { hdr: targets.HDR });
   const world = root.createUniform(World);
   const noise = createNoise(root);
@@ -41,6 +64,7 @@ export async function createScene(root: Scope, surface: Surface, _options: Scene
   const caustics = createCaustics(root, { world, milk, noise });
   const bar = createBar(world, noise);
   const tumbler = createTumbler({ world, noise, milk, light, things, bar, caustics });
+  const menu = createMenu(root, surface, font);
 
   const picture = passes.drawing({
     ...passes.fullScreen,
@@ -57,91 +81,228 @@ export async function createScene(root: Scope, surface: Surface, _options: Scene
     },
   });
   const scene = passes.create(root, { color: screen.hdr });
-  scene.add(picture);
-  const glow = bloom.create(root, { source: screen.hdr, settings: { threshold: 1.6, knee: 0.6 } });
+  scene.add(picture, menu.shapes, menu.text);
+  const glow = bloom.create(root, { source: screen.hdr, settings: { threshold: 1.4, knee: 0.6 } });
   const final = finish.create(root, {
     format: surface.format,
     source: screen.hdr,
     glow,
-    tone: tone.agx,
+    tone: film,
     settings: LOOK,
   });
   await root.compile();
 
-  const show = createShow();
+  const values = { fog: state.fat, violette: state.violet, menu: true, sound: true };
   const sim = clock.fixedStep({ step: STEP, maxSteps: 2 });
+  const pressed = [0, 0, 0];
   let started = false;
+  let menuShown = 1;
 
-  const mix = (a: number, b: number, t: number) => a + (b - a) * t;
-  const place = () => {
-    const { state } = show;
+  const mix = (range: readonly [number, number], t: number) => range[0] + (range[1] - range[0]) * t;
+
+  /** Where the eye stands, for the uniform and for rays under the pointer. */
+  const lens = () => {
     const aspect = surface.height / surface.width;
     const z = state.zoom;
-    // Wide enough for the glass and the counter before it, whatever the picture's shape
-    const tall = Math.max(4.15, 2.75 * aspect);
-    const away = mix(8.2, 4.1, z);
-    const tan = mix(tall / 2 / 8.2, Math.min(0.27, 0.27 * Math.max(1, aspect * 1.05)), z);
-    const eye = d.vec3f(0, mix(1.72, SEA + 0.36, z), away);
-    const look = d.vec3f(0, mix(1.66, SEA + 0.52, z), 0);
-    const forward = d.vec3f(0, look.y - eye.y, -eye.z);
-    const length = Math.hypot(forward.y, forward.z);
-    const f = d.vec3f(0, forward.y / length, forward.z / length);
-    world.write({
+    const tall = Math.max(VIEW.tall, VIEW.wide * aspect);
+    const eye = [mix(EYE, z), mix(AWAY, z)] as const;
+    const down = mix(LOOKS, z) - eye[0];
+    const length = Math.hypot(down, eye[1]);
+    return {
+      aspect,
       eye,
+      forward: [down / length, -eye[1] / length] as const,
+      tan: mix([tall / 2 / AWAY[0], Math.max(0.27, 0.25 * aspect)], z),
+      shift: aspect < 1 ? ([0.27 * (1 - z), 0] as const) : ([0, -0.02 * (1 - z) - 0.16 * z] as const),
+    };
+  };
+  /** How far the last drop has settled, as the camera's eye gets used to the light in it. */
+  const used = () => Math.min(1, Math.max(0, (state.since - 1) / 4));
+
+  const place = () => {
+    const { aspect, eye, forward, tan, shift } = lens();
+    world.write({
+      eye: d.vec3f(0, eye[0], eye[1]),
       time: state.time,
       right: d.vec3f(1, 0, 0),
       aspect,
-      up: d.vec3f(0, -f.z, f.y),
+      up: d.vec3f(0, -forward[1], forward[0]),
       tan,
-      forward: f,
+      forward: d.vec3f(0, forward[0], forward[1]),
       milk: state.milk,
       torch: d.vec3f(...show.torch()),
-      fat: values.fat,
+      fat: state.fat,
+      violet: state.violet,
       drop: d.vec4f(state.drop.x, state.drop.y, state.drop.z, state.drop.radius),
       boat: d.vec4f(state.boat.x, SEA + 0.02, state.boat.z, state.boat.heading),
-      shift: d.vec2f(aspect < 1 ? mix(0.26, 0, z) : 0, 0),
+      shift: d.vec2f(shift[0], shift[1]),
       ripple: state.since,
       swell: state.swell,
       olive: state.olive,
-      gain: 1,
+      gain: 1.05 / (1 + 0.62 * state.milk ** 0.6 * used()),
     });
+  };
+
+  /** The ray under the pointer: a point `far` along it, in the scene. */
+  const under = (x: number, y: number) => {
+    const { aspect, eye, forward, tan, shift } = lens();
+    const across = ((x * 2 - 1 - shift[0]) * tan) / aspect;
+    const up = (1 - y * 2 - shift[1]) * tan;
+    const dir = [across, forward[0] - forward[1] * up, forward[1] + forward[0] * up] as const;
+    return {
+      at: (far: number) =>
+        [dir[0] * far, eye[0] + dir[1] * far, eye[1] + dir[2] * far] as [number, number, number],
+      /** How far the ray goes to the far side of a cylinder about the glass's axis, if it meets it. */
+      to(radius: number) {
+        const a = dir[0] ** 2 + dir[2] ** 2;
+        const b = eye[1] * dir[2];
+        const inside = b * b - a * (eye[1] ** 2 - radius ** 2);
+        return { far: (-b + Math.sqrt(Math.max(inside, 0))) / a, over: Math.max(-inside, 0) };
+      },
+      middle: -eye[1] / dir[2],
+    };
+  };
+
+  /** Stands the torch where the pointer is, round the far side of the glass. */
+  const carry = (x: number, y: number) => {
+    const ray = under(x, y);
+    const { far, over } = ray.to(REACH);
+    const [px, py, pz] = ray.at(far);
+    const round = Math.atan2(px, -pz);
+    show.aim(round + Math.sign(px) * Math.min(0.4, Math.sqrt(over) * 0.12), py);
+  };
+
+  const onGlass = (x: number, y: number) => {
+    const ray = under(x, y);
+    const [px, py] = ray.at(ray.middle);
+    return Math.abs(px) < OUTER && py > 0 && py < RIM + 0.5;
+  };
+  /** Whether the pointer is on the sun, or near enough to take hold of it. */
+  const onSun = (x: number, y: number) => {
+    const ray = under(x, y);
+    const [px, py] = ray.at(ray.to(REACH).far);
+    const [tx, ty] = show.torch();
+    return Math.hypot(px - tx, py - ty) < 0.62;
+  };
+
+  let hold: 'torch' | 'spoon' | undefined;
+  let last: readonly [number, number, number] = [0, 0, 0];
+  const pointing: Pointing = {
+    press(x, y) {
+      audio.wake();
+      const found = state.zoom < 0.5 && values.menu ? menu.hit(x, y) : undefined;
+      show.touch();
+      if (typeof found === 'number') {
+        audio.play('pour');
+        show.serve(found);
+      } else if (found === 'drop') {
+        pressed[0] = 1;
+        show.release((Math.random() - 0.5) * 0.7, (Math.random() - 0.5) * 0.5);
+      } else if (found === 'stir') {
+        pressed[1] = 1;
+        show.stir();
+      } else if (found === 'olive') {
+        pressed[2] = 1;
+        show.toggleOlive();
+      } else if (onGlass(x, y)) {
+        const ray = under(x, y);
+        show.release(Math.min(0.6, Math.max(-0.6, ray.at(ray.middle)[0])), -0.05);
+      } else {
+        carry(x, y);
+      }
+    },
+    drag(x, y, start) {
+      audio.wake();
+      const ray = under(x, y);
+      const at = ray.at(ray.middle);
+      if (start) {
+        hold = onGlass(x, y) && !onSun(x, y) ? 'spoon' : 'torch';
+        last = at;
+      }
+      show.touch();
+      if (hold === 'torch') {
+        carry(x, y);
+      } else {
+        const push = [at[0] - last[0], at[1] - last[1]] as const;
+        const cap = Math.min(1, 0.3 / Math.max(Math.hypot(...push), 1e-4)) * SPOON * 30;
+        const inside = Math.min(1, (INNER * 0.9) / Math.max(Math.abs(at[0]), 1e-3));
+        show.push(at[0] * inside, at[1], 0.05, push[0] * cap, push[1] * cap, 0);
+        last = at;
+      }
+    },
+    end() {
+      hold = undefined;
+    },
   };
 
   const settings: Settings<typeof values> = {
     values,
-    knobs: { fat: { label: 'fog', min: 0, max: 0.6, step: 0.01 } },
+    knobs: {
+      fog: { label: 'fog (fat in the milk)', min: 0, max: 0.6, step: 0.01, live: true },
+      violette: { label: 'violette (ozone)', min: 0, max: 1, step: 0.01, live: true },
+      menu: {},
+      sound: {},
+    },
+    write(key) {
+      if (key === 'fog') show.goal.fat = values.fog;
+      if (key === 'violette') show.goal.violet = values.violette;
+      audio.set(values.sound);
+    },
+    actions: {
+      'drop of milk': () => {
+        show.touch();
+        show.release(0, 0);
+      },
+      stir: () => {
+        show.touch();
+        show.stir();
+      },
+      olive: () => {
+        show.touch();
+        show.toggleOlive();
+      },
+    },
   };
-  const pointing: Pointing = {};
 
   return {
     settings,
     pointing,
+
     frame(frame: Frame) {
-      const { state } = show;
       const compute = frame.encoder.beginComputePass();
       if (!started) {
         started = true;
         noise.bake(compute);
       }
-      for (let steps = sim.update(frame.dt); steps > 0; steps--) {
-        show.update(STEP);
-        const landed = show.take();
+      const steps = sim.update(frame.dt);
+      for (let i = 0; i < steps; i++) show.update(STEP);
+      if (steps > 0) {
+        // One write serves every step of the frame, so a drop's milk is shared among them
         milk.params.write({
-          drop: d.vec4f(state.drop.x, TOP - 0.13, state.drop.z, DROP * 1.7),
-          dropMilk: landed * 7,
-          dropSpeed: state.since < 0.12 ? 1.5 : 0,
+          drop: d.vec4f(state.drop.x, TOP - 0.16, state.drop.z, DROP * FRESH.wider),
+          dropMilk: (show.take() * FRESH.density) / steps,
+          dropSpeed: state.since < 0.14 ? 1.5 : 0,
           milk: state.milk,
           settling: show.settling,
-          stir: d.vec3f(...state.stir.at),
+          stir: d.vec3f(state.stir.x, state.stir.y, state.stir.z),
           time: state.time,
-          push: d.vec3f(...state.stir.push),
+          push: d.vec3f(state.stir.px, state.stir.py, state.stir.pz),
           keep: state.keep,
         });
-        milk.step(compute);
+        for (let i = 0; i < steps; i++) milk.step(compute);
       }
+      values.fog = show.goal.fat;
+      values.violette = show.goal.violet;
       place();
       light.record(compute);
       compute.end();
+
+      const ease = clock.ease(frame.dt, 6);
+      for (let i = 0; i < pressed.length; i++) pressed[i]! *= 1 - ease;
+      menuShown += (Number(values.menu) - menuShown) * ease;
+      const fade = menuShown * Math.max(0, 1 - state.zoom * 3.5);
+      menu.lay({ drink: state.drink, clock: show.hour(), fade, pressed });
+
       caustics.record(frame);
       scene.record(frame);
       glow.record(frame);

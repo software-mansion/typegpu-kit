@@ -222,7 +222,9 @@ const list: Example[] = [
     assets: () => import('./kinetic/assets.ts'),
   }),
   example('lattice', lattice, () => import('./lattice/scene.ts')),
-  example('milk-sunset', milkSunset, () => import('./milk-sunset/scene.ts')),
+  example('milk-sunset', milkSunset, () => import('./milk-sunset/scene.ts'), {
+    assets: () => import('./milk-sunset/assets.ts'),
+  }),
   example('night-market', nightMarket, () => import('./night-market/scene.ts'), {
     assets: () => import('./night-market/assets.ts'),
   }),

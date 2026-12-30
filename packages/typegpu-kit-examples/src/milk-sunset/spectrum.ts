@@ -6,8 +6,9 @@ export const WAVELENGTHS = [430, 465, 495, 525, 560, 595, 630, 670] as const;
 
 /** The wavelength at which the coefficients below are given. */
 const GREEN = 550;
-/** Colour temperature of the torch's filament, in kelvin. */
-const FILAMENT = 5400;
+/** Colour temperatures in kelvin: the torch, and the white the camera is balanced for. */
+const TORCH = 4700;
+const CAMERA = 5600;
 
 /**
  * Casein micelles are far smaller than a wavelength and scatter as air does, by λ⁻⁴. Fat globules
@@ -15,8 +16,13 @@ const FILAMENT = 5400;
  */
 export const MICELLES = WAVELENGTHS.map((nm) => (GREEN / nm) ** 4);
 export const GLOBULES = WAVELENGTHS.map((nm) => (GREEN / nm) ** 0.6);
-/** What the liqueur under the horizon absorbs, an inky blue-green. */
-export const LIQUEUR = [1.25, 0.95, 0.8, 0.85, 1.4, 2.4, 3.2, 3.6];
+/**
+ * Crème de violette, dissolved in the spirit, absorbs green and yellow a unit of path. Ozone does the
+ * same to a real sky, whose blue it keeps from going green and its evenings from going brown.
+ */
+export const VIOLETTE = WAVELENGTHS.map((nm) => Math.exp(-(((nm - 562) / 48) ** 2)));
+/** What the liqueur under the horizon absorbs, which leaves it an inky blue. */
+export const LIQUEUR = [0.75, 0.62, 0.72, 1.15, 2.1, 2.9, 3.3, 3.5];
 
 /** A lobe of the CIE 1931 observer, by Wyman, Sloan and Shirley's fit. */
 const lobe = (nm: number, height: number, peak: number, below: number, above: number) => {
@@ -38,20 +44,26 @@ const TO_RGB = [
   [0.0557, -0.204, 1.057],
 ];
 
-/** Planck's law, up to a factor that `EYE` divides out. */
-const planck = (nm: number) => nm ** -5 / (Math.exp(1.4388e7 / (nm * FILAMENT)) - 1);
+/** Planck's law against its own value in green. */
+const planck = (nm: number, kelvin: number) => {
+  const at = (l: number) => l ** -5 / (Math.exp(1.4388e7 / (l * kelvin)) - 1);
+  return at(nm) / at(GREEN);
+};
 
 /**
- * Linear sRGB for one unit of the torch's own light at each wavelength, balanced as a camera is, so
- * that the bare torch is white.
+ * Linear sRGB for one unit of the torch's own light at each wavelength, balanced as a camera is for
+ * the room, so that the bare torch is a warm white.
  */
 export const EYE = (() => {
-  const raw = WAVELENGTHS.map((nm) => {
-    const xyz = observer(nm);
-    return TO_RGB.map((row) => row.reduce((sum, k, i) => sum + k * xyz[i]!, 0) * planck(nm));
-  });
-  const white = [0, 1, 2].map((c) => raw.reduce((sum, rgb) => sum + rgb[c]!, 0));
-  return raw.map((rgb) => rgb.map((v, c) => v / white[c]!));
+  const lit = (kelvin: number) =>
+    WAVELENGTHS.map((nm) => {
+      const xyz = observer(nm);
+      const power = planck(nm, kelvin);
+      return TO_RGB.map((row) => row.reduce((sum, k, i) => sum + k * xyz[i]!, 0) * power);
+    });
+  const room = lit(CAMERA);
+  const white = [0, 1, 2].map((c) => room.reduce((sum, rgb) => sum + rgb[c]!, 0));
+  return lit(TORCH).map((rgb) => rgb.map((v, c) => v / white[c]!));
 })();
 
 /** Linear sRGB of light with `power` at each wavelength. */

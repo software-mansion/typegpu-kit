@@ -1,85 +1,124 @@
 // What happens when: the evening that plays by itself, and what a hand changes. CPU only
 
 import { clock } from '@typegpu/kit';
-import { REACH, SEA, TOP } from './glass.ts';
+import { DRINKS } from './drinks.ts';
+import { INNER, REACH, SEA, TOP } from './glass.ts';
 
 /** Seconds the evening takes from one clear glass to the next. */
 const EVENING = 15;
+/** When in it the glass is changed, and when the next one is clear. */
+const CHANGE = { from: 12.4, to: 14.7 };
 /** Seconds without a touch before it plays by itself again. */
-const PATIENCE = 7;
+const PATIENCE = 8;
 /** Where a drop starts, its radius and the pull on it. */
-const HIGH = 4.25;
-export const DROP = 0.085;
+const HIGH = 4.05;
+export const DROP = 0.09;
 const FALL = 7.5;
-/** Seconds after a drop lands until its milk begins to settle, and until it has. */
-const SETTLE = { from: 1.5, over: 2.4, rate: 1.1 };
-/** The torch's bearing from straight behind the glass, and its lens's height. */
-export const BEARING = 1.75;
-export const HEIGHTS = [0.8, 2.75] as const;
-export const MOST_MILK = 4;
+/** Seconds after a drop lands until its milk begins to settle, how long it takes, and how fast. */
+const SETTLE = { from: 1.9, over: 2.4, rate: 1.15 };
+/** What a step leaves of the milk while the glass is changed. */
+const RINSE = 0.93;
+/** Seconds between the drops of one drink. */
+const BETWEEN = 0.75;
+/** Seconds a stir lasts, and its turns a second. */
+const STIR = { lasts: 1.7, turns: 1.5 };
+/** The torch's most bearing from straight behind the glass, and its lens's height. */
+const BEARING = 1.85;
+const HEIGHTS = [0.75, 2.8] as const;
+/** Where it stands over a clear glass. */
+const NOON = 1.98;
+const MOST_MILK = 3.6;
+/** How far above the liqueur the olive hangs, and where it waits. */
+const MOON = 1.12;
+const AWAY = 4;
 
 const smooth = (from: number, to: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - from) / (to - from)));
   return t * t * (3 - 2 * t);
 };
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+const clamp = (x: number, low: number, high: number) => Math.min(high, Math.max(low, x));
 
-export function createShow() {
+export type Sound = 'drop' | 'stir' | 'olive' | 'pour';
+
+export function createShow(onSound: (sound: Sound) => void) {
+  const first = DRINKS[0]!;
   const state = {
     time: 0,
-    bearing: -0.1,
-    height: 1.95,
+    bearing: -0.04,
+    height: NOON,
     zoom: 0,
-    /** Drops in the glass. */
+    drink: 0,
+    /** Milk in the glass, in drops, with its fat and the violette in the spirit. */
     milk: 0,
+    fat: first.fat,
+    violet: first.violet,
     drop: { x: 0, y: HIGH, z: 0, radius: 0 },
-    /** Seconds since the last drop landed. */
+    /** Seconds since the last drop landed, and since the milk was last stirred up. */
     since: 60,
+    calm: 60,
     swell: 1,
-    boat: { x: -0.2, z: -0.02, heading: 1.2 },
-    stir: { at: [0, 0, 0] as [number, number, number], push: [0, 0, 0] as [number, number, number] },
+    boat: { x: -0.36, z: -0.02, heading: 1.2 },
+    stir: { x: 0, y: 0, z: 0, px: 0, py: 0, pz: 0 },
     /** What a step leaves of the milk. */
     keep: 1,
-    olive: 5,
+    olive: AWAY,
   };
+  const goal = { bearing: -0.04, height: NOON, zoom: 0, fat: first.fat, violet: first.violet };
   let speed = 0;
   let falling = false;
-  /** Milk that lands with the next step, and the speed it lands at. */
+  let dose = first.dose;
+  /** Milk that lands with the next step. */
   let landing = 0;
   let touched = -1e3;
   let played = 0;
-  let poured = false;
-  let clearing = false;
-  let olive = false;
-  const goal = { bearing: -0.1, height: 1.95, zoom: 0 };
+  let rinsing = 0;
+  let queued = 0;
+  let wait = 0;
+  let moon = false;
+  let stirring = 0;
+  let sailing = 0;
 
   const release = (x: number, z: number) => {
     if (falling) {
       return;
     }
     falling = true;
-    speed = 0.6;
+    speed = 0.4;
     state.drop.x = x;
     state.drop.z = z;
     state.drop.y = HIGH;
   };
 
-  /** The evening at `t` seconds: one drop, the sun going down into it, and the way back out. */
+  /** Changes the glass, then drops the milk of drink `index` into it. */
+  const serve = (index: number) => {
+    const drink = DRINKS[index]!;
+    state.drink = index;
+    dose = drink.dose;
+    goal.fat = drink.fat;
+    goal.violet = drink.violet;
+    queued = drink.drops;
+    wait = state.milk > 0.02 ? 0.95 : 0.05;
+    rinsing = state.milk > 0.02 ? 0.95 : 0;
+  };
+
+  /** The evening at `t` seconds: the milk, the sun going down into it, and the way back out. */
   const play = (t: number) => {
-    if (!poured && t > 0.05) {
-      poured = true;
-      release(-0.04, -0.1);
-    }
-    goal.height = t < 12 ? mix(1.9, 1.17, smooth(0.8, 8.5, t)) : mix(1.17, 1.9, smooth(12, 14.4, t));
-    goal.bearing = mix(-0.16, 0.05, smooth(0, 9, t)) - 0.21 * smooth(12, 14.6, t);
-    goal.zoom = smooth(2.4, 6.4, t) * (1 - smooth(9.2, 11.6, t));
-    state.boat.x = mix(-0.36, 0.02, smooth(0, 13, t)) - 0.38 * smooth(13, 15, t);
-    clearing = t > 12.3 && t < 14.8;
+    const low = DRINKS[state.drink]!.height;
+    goal.height =
+      t < CHANGE.from
+        ? mix(NOON, low, smooth(1.4, 8.6, t))
+        : mix(low, NOON, smooth(CHANGE.from, CHANGE.to, t));
+    goal.bearing = mix(-0.04, 0.06, smooth(0, 9, t)) - 0.1 * smooth(CHANGE.from, CHANGE.to, t);
+    goal.zoom = smooth(2.8, 6.6, t) * (1 - smooth(9.4, 11.8, t));
   };
 
   return {
     state,
-    /** Milk the drop that is landing brings to this step, 0 otherwise. */
+    goal,
+    release,
+    serve,
+    /** Milk the drop that has just landed brings, once, and 0 otherwise. */
     take() {
       const milk = landing;
       landing = 0;
@@ -87,68 +126,130 @@ export function createShow() {
     },
     /** How fast the milk settles now, per second. */
     get settling() {
-      return SETTLE.rate * smooth(SETTLE.from, SETTLE.from + SETTLE.over, state.since);
+      const { from, over, rate } = SETTLE;
+      return rate * smooth(from, from + over, state.since) * smooth(0.3, 2, state.calm);
     },
-    get idle() {
-      return state.time - touched > PATIENCE;
-    },
+    /** A hand is on it: stops the evening that plays by itself. */
     touch() {
       if (state.time - touched > PATIENCE) {
-        clearing = false;
+        rinsing = 0;
+        goal.height = state.height;
+        goal.bearing = state.bearing;
       }
       touched = state.time;
       goal.zoom = 0;
     },
     aim(bearing: number, height: number) {
-      goal.bearing = Math.min(BEARING, Math.max(-BEARING, bearing));
-      goal.height = Math.min(HEIGHTS[1], Math.max(HEIGHTS[0], height));
+      goal.bearing = clamp(bearing, -BEARING, BEARING);
+      goal.height = clamp(height, HEIGHTS[0], HEIGHTS[1]);
     },
-    release,
+    /** Pushes the drink at a point, as a spoon would. */
+    push(x: number, y: number, z: number, px: number, py: number, pz: number) {
+      Object.assign(state.stir, { x, y, z, px, py, pz });
+      const force = Math.hypot(px, py, pz);
+      if (force > 0.004) {
+        state.calm = 0;
+        state.swell = Math.min(2.6, state.swell + force * 0.5);
+      }
+    },
+    stir() {
+      stirring = STIR.lasts;
+      onSound('stir');
+    },
+    /** Drops the olive in, or takes it out. */
     toggleOlive() {
-      olive = !olive;
+      moon = !moon;
+      onSound('olive');
     },
     update(dt: number) {
       state.time += dt;
       if (state.time - touched > PATIENCE) {
         if (touched > 0) {
-          // Back from a hand: change the glass first
+          // A hand has left: change the glass and begin again
           touched = -1e3;
-          played = 12.3;
+          played = CHANGE.from;
+          rinsing = CHANGE.to - CHANGE.from;
+          moon = false;
         }
+        const before = played;
         played += dt;
+        if (before < CHANGE.from && played >= CHANGE.from) {
+          rinsing = CHANGE.to - CHANGE.from;
+        }
         if (played >= EVENING) {
           played -= EVENING;
-          poured = false;
+          serve((state.drink + 1) % DRINKS.length);
+        } else if (before === 0) {
+          serve(state.drink);
         }
         play(played);
       }
+
+      if (queued > 0 && !falling) {
+        wait -= dt;
+        if (wait <= 0) {
+          queued -= 1;
+          wait = BETWEEN;
+          release(queued % 2 === 0 ? 0.03 : -0.22, -0.12);
+        }
+      }
       state.since += dt;
+      state.calm += dt;
+      state.drop.radius = falling ? DROP : 0;
       if (falling) {
         speed += FALL * dt;
         state.drop.y -= speed * dt;
-        state.drop.radius = DROP;
         if (state.drop.y < TOP + 0.02) {
           falling = false;
-          landing = 1;
-          state.milk = Math.min(MOST_MILK, state.milk + 1);
+          landing = dose;
+          state.milk = Math.min(MOST_MILK, state.milk + dose);
           state.since = 0;
-          state.drop.radius = 0;
-          state.swell = Math.min(2, state.swell + 0.25);
+          state.swell = Math.min(2, state.swell + 0.3);
+          onSound('drop');
         }
       }
-      state.keep = clearing ? 0.955 : 1;
-      if (clearing) {
-        state.milk *= 0.955 ** (dt * 60);
-        if (state.milk < 0.01) {
-          state.milk = 0;
-        }
+
+      rinsing = Math.max(0, rinsing - dt);
+      state.keep = rinsing > 0 ? RINSE : 1;
+      state.milk *= state.keep;
+      if (rinsing > 0 && state.milk < 0.004) {
+        state.milk = 0;
       }
-      const quick = clock.ease(dt, 9);
+
+      if (stirring > 0) {
+        stirring -= dt;
+        const turn = state.time * STIR.turns * Math.PI * 2;
+        const strength = 0.16 * smooth(0, 0.4, stirring);
+        const r = INNER * 0.5;
+        this.push(
+          Math.cos(turn) * r,
+          SEA + 0.7 + Math.sin(turn * 0.37) * 0.4,
+          Math.sin(turn) * r,
+          -Math.sin(turn) * strength,
+          Math.sin(turn * 0.7) * strength * 0.5,
+          Math.cos(turn) * strength,
+        );
+      } else {
+        const fade = Math.exp(-dt * 14);
+        state.stir.px *= fade;
+        state.stir.py *= fade;
+        state.stir.pz *= fade;
+      }
+
+      // The boat tacks slowly back and forth across the sun
+      sailing += dt * (0.7 + 0.3 * state.swell);
+      state.boat.x = -0.36 * Math.cos((sailing * Math.PI * 2) / (EVENING * 2));
+      state.boat.z = -0.04 + 0.05 * Math.sin(sailing * 0.31);
+      state.boat.heading = 1.2 + 0.12 * Math.sin(sailing * 0.4);
+
+      const quick = clock.ease(dt, 10);
       state.bearing += (goal.bearing - state.bearing) * quick;
       state.height += (goal.height - state.height) * quick;
+      state.fat += (goal.fat - state.fat) * clock.ease(dt, 3);
+      state.violet += (goal.violet - state.violet) * clock.ease(dt, 3);
       state.zoom += (goal.zoom - state.zoom) * clock.ease(dt, 5);
       state.swell += (1 - state.swell) * clock.ease(dt, 0.7);
-      state.olive += ((olive ? SEA + 1.12 : 5) - state.olive) * clock.ease(dt, 3.4);
+      state.olive += ((moon ? SEA + MOON : AWAY) - state.olive) * clock.ease(dt, 3.4);
     },
     /** The torch's lens in the scene. */
     torch(): [number, number, number] {
@@ -157,6 +258,11 @@ export function createShow() {
         state.height,
         -Math.cos(state.bearing) * REACH,
       ];
+    },
+    /** The hour in the glass, from the sun's height over its horizon. */
+    hour() {
+      const minutes = Math.round((19 * 60 + 58 - (state.height - 1) * 168) / 2) * 2;
+      return `${Math.floor(minutes / 60) - 12}:${String(minutes % 60).padStart(2, '0')} pm`;
     },
   };
 }

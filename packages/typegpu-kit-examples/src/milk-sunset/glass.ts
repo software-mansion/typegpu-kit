@@ -39,6 +39,8 @@ export const World = d.struct({
   torch: d.vec3f,
   /** Fat in the milk, as a share of its fine particles: fog. */
   fat: d.f32,
+  /** Crème de violette in the spirit, as optical depth a unit where it absorbs most. */
+  violet: d.f32,
   /** The falling drop's centre and radius, 0 when there is none. */
   drop: d.vec4f,
   /** The boat's x, height, z and heading. */

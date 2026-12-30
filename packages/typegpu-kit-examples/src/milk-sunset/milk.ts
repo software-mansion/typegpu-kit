@@ -27,7 +27,7 @@ const HEAVIEST = 2.4;
 const VORTICITY = 0.42;
 const DRAG = 0.35;
 /** The settled milk: optical depth a unit at the liqueur for each drop, and its scale height. */
-export const SETTLED = { depth: 1.5, height: 0.46, haze: 0.02 };
+export const SETTLED = { depth: 3.3, height: 0.5, haze: 0.015 };
 
 const Params = d.struct({
   /** The drop entering this step: centre and radius. */
@@ -166,7 +166,7 @@ export function createMilk(root: TgpuRoot, noise: Noise) {
 
     // Eddies too small for the grid, which fray the plume's edge
     const eddy = noise.at(p * 0.62 + d.vec3f(0, params.$.time * 0.05, 0)).xyz - 0.5;
-    v += eddy * (std.saturate(extra) * 2.6 * STEP);
+    v += eddy * (std.saturate(extra) * 4.5 * STEP);
 
     const toDrop = p - params.$.drop.xyz;
     const near = std.exp(-std.dot(toDrop, toDrop) / (params.$.drop.w ** 2 * 1.4 + 1e-4));
