@@ -2,11 +2,11 @@
 // clunk that sends a wave over the land, and flips itself when nobody touches it
 
 /** Waves in flight at once: as many as a hand can clunk out in a wave's life. */
-export const WAVES = 18;
+export const WAVES = 22;
 /** World units a wave runs a second. */
 export const WAVE_SPEED = 27;
-/** Seconds a wave takes to cross everything and settle, after which the land forgets it. */
-const LIFE = 3.6;
+/** Seconds a wave takes to reach the last hills, after which the land forgets it. */
+const LIFE = 4.8;
 const SUBSTEP = 1 / 240;
 
 /** How hard the ball falls towards a stop, a second squared, in lengths of the track. */
@@ -18,10 +18,14 @@ const BOUNCE = 0.16;
 const LOUD = 1.6;
 
 /**
- * Seconds of the unattended show: when it lets go of the ball, starts it back, reaches dusk, lets it
- * fall into day and begins again.
+ * Seconds of the unattended show: when it starts the ball towards dusk, lets it fall into night,
+ * throws it back to day and begins again.
  */
-export const SHOW = { night: 0.14, back: 5.3, dusk: 6.4, day: 7.5, loop: 10.4 };
+export const SHOW = { creep: 0.3, night: 2, day: 7.7, loop: 10.8 };
+/** Seconds the ball takes to reach dusk. */
+const CREEP = 1.2;
+/** How fast a flip starts the ball, in lengths of the track a second. */
+const THROW = 0.7;
 /** Seconds after the last touch until the show goes on. */
 const PATIENCE = 5;
 
@@ -57,6 +61,7 @@ export function createMechanism(listener: Listener) {
   /** The show's clock, and seconds since a touch. */
   let show = 0;
   let idle = Infinity;
+  let touched = false;
   /** The switch's own shudder. */
   let shake = 0;
   let shakeSpeed = 0;
@@ -91,30 +96,32 @@ export function createMechanism(listener: Listener) {
     shake += shakeSpeed * dt;
   };
 
+  const throwTo = (stop: number) => {
+    held = undefined;
+    if (goal === stop) return;
+    goal = stop;
+    speed += stop ? THROW : -THROW;
+  };
+
   /** Runs the unattended show from its clock. */
   const perform = (dt: number) => {
+    // After a touch it goes on from whichever stop the ball rests at
+    if (touched) show = night ? SHOW.day - 1 : 0;
+    touched = false;
     show = (show + dt) % SHOW.loop;
-    if (show < SHOW.night) {
-      held = undefined;
-      goal = 0;
-    } else if (show < SHOW.back) {
-      held = undefined;
-      goal = 1;
-    } else if (show < SHOW.day) {
-      // Creeps back and lingers at dusk
-      const t = Math.min(1, (show - SHOW.back) / (SHOW.dusk - SHOW.back));
-      const eased = t * t * (3 - 2 * t);
-      held = 1 - 0.5 * eased;
+    if (show < SHOW.creep || show >= SHOW.day) {
+      throwTo(0);
+    } else if (show < SHOW.night) {
+      const t = Math.min(1, (show - SHOW.creep) / CREEP);
+      held = 0.5 * t * t * (3 - 2 * t);
     } else {
-      held = undefined;
-      goal = 0;
+      throwTo(1);
     }
   };
 
   const touch = () => {
     idle = 0;
-    // After a touch the show waits for its turn from whichever stop the ball rests at
-    show = 0;
+    touched = true;
   };
 
   return {
@@ -154,18 +161,14 @@ export function createMechanism(listener: Listener) {
     flip() {
       const from = idle > PATIENCE ? night : goal;
       touch();
-      goal = from ? 0 : 1;
-      held = undefined;
-      speed += goal ? 0.7 : -0.7;
+      goal = from;
+      throwTo(from ? 0 : 1);
     },
-    update(dt: number, { performing }: { performing: boolean }) {
+    /** Moves everything on. The show waits while somebody's hand is `busy`. */
+    update(dt: number, busy: boolean) {
       idle += dt;
       if (held !== undefined && idle <= PATIENCE) idle = 0;
-      if (performing && idle > PATIENCE) {
-        // Night's half of the show, when a touch left the ball there
-        if (show === 0 && night === 1 && idle < Infinity) show = SHOW.back - 1;
-        perform(dt);
-      }
+      if (!busy && idle > PATIENCE) perform(dt);
       debt = Math.min(debt + dt, 0.1);
       for (; debt >= SUBSTEP; debt -= SUBSTEP) step(SUBSTEP);
       for (const wave of waves) wave.age += dt;

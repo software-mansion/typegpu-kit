@@ -11,7 +11,7 @@ export const KIND = {
   window: 3,
   leaf: 4,
   lamp: 5,
-  letter: 6,
+  mark: 6,
   body: 7,
   track: 8,
   knob: 9,
@@ -58,7 +58,7 @@ const FLOATS = d.sizeOf(Corner) / 4;
 
 export type V3 = readonly [number, number, number];
 export type V2 = readonly [number, number];
-export type V4 = readonly [number, number, number, number];
+type V4 = readonly [number, number, number, number];
 
 export interface Pen {
   kind: number;
@@ -209,7 +209,7 @@ export function createBuilder() {
   };
 
   /** Turns a profile of radii and heights, from the bottom up, round a vertical axis at `at`. */
-  const lathe = (at: V3, profile: readonly V2[], segments = 14, squash = 1) => {
+  const lathe = (at: V3, profile: readonly V2[], segments: number) => {
     const widest = Math.max(...profile.map(([radius]) => radius));
     let travelled = 0;
     for (let i = 0; i + 1 < profile.length; i++) {
@@ -228,7 +228,7 @@ export function createBuilder() {
         const c = Math.cos(angle);
         const s = Math.sin(angle);
         const normal = unit([n[0] * c, n[1], n[0] * s]);
-        corner([at[0] + r * c, at[1] + y, at[2] + r * s * squash], normal, [-angle * widest, v]);
+        corner([at[0] + r * c, at[1] + y, at[2] + r * s], normal, [-angle * widest, v]);
       };
       for (let k = 0; k < segments; k++) {
         const low = (q: number) => ring(q, r0, y0, n0, travelled);
@@ -255,7 +255,6 @@ export function createBuilder() {
   };
 
   return {
-    pen,
     corner,
     quad,
     triangle,

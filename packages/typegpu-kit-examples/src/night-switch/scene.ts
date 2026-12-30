@@ -16,7 +16,7 @@ import { buildSky } from './sky.ts';
 import { buildBall, buildSwitch } from './switchgear.ts';
 import { buildTown } from './town.ts';
 
-/** Pixels a picture has for each at the scale of a 1280 × 800 one. */
+/** Side of a square as large as a 1280 × 800 picture, whose dots and lines others scale from. */
 const STANDARD = Math.sqrt(1280 * 800);
 
 /** A dark mode switch as big as a building: its ball is the sun, and flipping it turns day to night. */
@@ -88,13 +88,13 @@ export async function createScene(root: Scope, surface: Surface) {
       sound: {},
     },
     write() {
-      resize();
+      fitLook();
       inks.choose(values.inks);
     },
-    actions: { flip: () => mechanism.flip() },
+    actions: { flip: () => pointing.press() },
   };
 
-  const resize = () => {
+  const fitLook = () => {
     const scale = Math.sqrt(surface.width * surface.height) / STANDARD;
     dither.look.write({
       spacing: Math.max(3, values.dots * scale),
@@ -103,7 +103,7 @@ export async function createScene(root: Scope, surface: Surface) {
     });
     drawings.line.write(Math.max(0.8, 1.6 * scale));
   };
-  resize();
+  fitLook();
 
   const pointing = createPointing({ view, mechanism, audio });
   root.add(audio);
@@ -114,8 +114,8 @@ export async function createScene(root: Scope, surface: Surface) {
     pointing,
 
     frame(frame: Frame) {
-      if (screen.fit()) resize();
-      mechanism.update(frame.dt, { performing: !pointing.busy });
+      if (screen.fit()) fitLook();
+      mechanism.update(frame.dt, pointing.busy);
       motion.write(mechanism, frame.time);
       audio.update(frame.dt, Math.abs(mechanism.speed), mechanism.night === 1);
       shot.update(frame.dt, mechanism.show, pointing.rolling);

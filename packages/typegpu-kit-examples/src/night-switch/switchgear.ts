@@ -7,7 +7,7 @@ import { KIND, MOVE, unit, type Builder, type V2, type V3 } from './builder.ts';
 export const BALL = 5;
 export const TRAVEL = 5.6;
 /** Height of the plinth, and of the ball's centre over the ground. */
-export const PLINTH = 3;
+const PLINTH = 3;
 const RIM = 6.45;
 const HOLE = 5.35;
 export const CENTRE = PLINTH + RIM - 0.25;
@@ -17,7 +17,7 @@ const FRONT = 1.7;
 const FLOOR = -2.9;
 /** Where the ball's centre rides, resting against the track's floor. */
 export const RIDE = FLOOR + BALL;
-export const PLINTH_FRONT = 4.6;
+const PLINTH_FRONT = 4.6;
 
 /** Points round the pill's outline at `radius`, with outward normals and the way along it. */
 function outline(radius: number, round = 28) {
@@ -171,7 +171,7 @@ function lettering(build: Builder, words: string, y: number, z: number, unitSize
   const total = [...words].reduce((sum, letter) => sum + wide(letter) + gap, -gap);
   let left = -total / 2;
   [...words].forEach((letter, index) => {
-    use({ kind: KIND.letter, tone: 1, seed: index / words.length, move: MOVE.still });
+    use({ kind: KIND.mark, tone: 1, seed: index / words.length, move: MOVE.still });
     for (const [x0, y0, x1, y1] of STROKES[letter] ?? []) {
       const length = Math.hypot(x1 - x0, y1 - y0);
       const [dx, dy] = [(x1 - x0) / length, (y1 - y0) / length];

@@ -16,7 +16,6 @@ const Vertex = d.struct({
   local: d.vec3f,
   face: d.vec4f,
   uv: d.vec2f,
-  pivot: d.vec2f,
   tone: d.f32,
   seed: d.f32,
   kind: d.u32,
@@ -47,9 +46,7 @@ export function createDrawings(root: Scope, { solids, others, motion, paint, dit
       const inside = std.min(face.xy, face.zw - face.xy) / std.max(slope, d.vec2f(1e-5));
       // Faces a few pixels across would be nothing but outline
       const small = std.min(face.z / std.max(slope.x, 1e-5), face.w / std.max(slope.y, 1e-5));
-      return (
-        std.saturate(line.$ - std.min(inside.x, inside.y) + 0.5) * std.saturate(small / 5 - 0.6)
-      );
+      return std.saturate(line.$ - std.min(inside.x, inside.y) + 0.5) * std.step(5, small);
     }
     return d.f32(0);
   };
@@ -76,8 +73,6 @@ export function createDrawings(root: Scope, { solids, others, motion, paint, dit
         world: vertex.world,
         normal,
         local: vertex.local,
-        uv: vertex.uv,
-        pivot: vertex.pivot,
         tone: vertex.tone,
         seed: vertex.seed,
         kind: vertex.kind,
@@ -111,7 +106,7 @@ export function createDrawings(root: Scope, { solids, others, motion, paint, dit
     const run = wave.near * WAVE_SPEED;
     if (vertex.kind !== KIND.knob && std.abs(run) < FRONT) {
       paper = std.select(wave.brings, 1 - wave.brings, run < 0);
-      if (vertex.kind === KIND.letter) {
+      if (vertex.kind === KIND.mark) {
         paper = 1 - paper;
       }
     }
@@ -136,14 +131,13 @@ export function createDrawings(root: Scope, { solids, others, motion, paint, dit
           local: corner.position,
           face: corner.face,
           uv: corner.uv,
-          pivot: corner.pivot,
           tone: corner.tone,
           seed: corner.seed,
           kind: corner.kind,
         });
       },
       pixelOf,
-      interpolate: { tone: 'flat', seed: 'flat', pivot: 'flat' },
+      interpolate: { tone: 'flat', seed: 'flat' },
       draw: (pass) => pass.draw(count),
     });
   };
@@ -168,7 +162,6 @@ export function createDrawings(root: Scope, { solids, others, motion, paint, dit
         local: d.vec3f(),
         face: d.vec4f(0, 0, -1, -1),
         uv: d.vec2f(at.x, at.y * LEVEL),
-        pivot: at,
         tone: 0.9,
         seed: 0,
         kind: d.u32(KIND.land),

@@ -54,6 +54,8 @@ const read = ({ day, dusk, night }: Set) => ({
   night: [parse(night[0]), parse(night[1])] as const,
 });
 
+const CHANNELS = [0, 1, 2] as const;
+
 const Inks = d.struct({ paper: d.vec3f, ink: d.vec3f });
 
 export function createInks(
@@ -82,7 +84,7 @@ export function createInks(
   /** Writes one ink of the pair: between day's and night's, and towards dusk's. */
   const blend = (into: d.v3f, which: 0 | 1, dusk: number) => {
     const { day, night: late, dusk: middle } = parsed;
-    for (const i of [0, 1, 2] as const) {
+    for (const i of CHANNELS) {
       const calm = day[which][i] + (late[which][i] - day[which][i]) * night;
       into[i] = calm + (middle[which][i] - calm) * dusk;
     }

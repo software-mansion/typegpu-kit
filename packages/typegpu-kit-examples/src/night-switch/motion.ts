@@ -45,7 +45,12 @@ const Placed = d.struct({ position: d.vec3f, normal: d.vec3f });
 /** Seconds a thing stays in the air. */
 const FLIGHT = 0.5;
 
-/** The cyclist crosses the avenue twice a show, first as night reaches it. */
+/** Seconds until land the wave has yet to reach may lose the light, by when it is off the picture. */
+const HOLDING = 2.8;
+/** How far the lamp in the ball shines from before its middle, so the track's wall stays lit. */
+export const AHEAD = 2.4;
+
+/** The cyclist crosses the avenue twice a show, and meets the first wave until someone flips it. */
 const RIDE_PACE = (Math.PI * 2) / SHOW.loop;
 /** How far the cyclist rears up, in radians. */
 const WHEELIE = 0.85;
@@ -195,7 +200,7 @@ export function createMotion(root: Scope) {
       normal = spun(normal, state.$.turn);
     } else if (corner.moves === MOVE.ride) {
       // To and fro across the avenue, turning round out of sight behind the houses
-      const phase = time * RIDE_PACE + 2.27;
+      const phase = time * RIDE_PACE + 1.42;
       const x = std.sin(phase) * 6.4;
       const facing = std.select(d.f32(-1), d.f32(1), std.cos(phase) > 0);
       const thrown = jump(d.vec2f(x, pivot.y));
@@ -261,7 +266,7 @@ export function createMotion(root: Scope) {
       const shine = [Math.sin(turn), 0, Math.cos(turn)] as const;
       light.position[0] = x;
       light.position[1] = CENTRE;
-      light.position[2] = RIDE + 2.4;
+      light.position[2] = RIDE + AHEAD;
       const day = Math.min(1, Math.max(0, (shine[2] + 0.62) / 1.35));
       state.write({
         waves,
@@ -272,7 +277,7 @@ export function createMotion(root: Scope) {
         shake: mechanism.shake * 0.5,
         settled: mechanism.settled,
         day: day * day * (3 - 2 * day),
-        held: last ? Math.min(1, last.age * 8, Math.max(0, 3.4 - last.age)) : 0,
+        held: last ? Math.min(1, last.age * 8, Math.max(0, HOLDING - last.age)) : 0,
       });
     },
   };

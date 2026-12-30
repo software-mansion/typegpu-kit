@@ -18,9 +18,8 @@ interface House {
   readonly size: V3;
   /** Height of the roof's ridge over the walls. */
   readonly roof: number;
-  readonly yaw?: number;
-  readonly tone?: number;
-  readonly roofTone?: number;
+  readonly yaw: number;
+  readonly roofTone: number;
 }
 
 /** The houses along the avenue and behind it, then those up the slopes, as x, z and height. */
@@ -74,14 +73,14 @@ const HOUSES: readonly House[] = PLOTS.map(([x, z, height], i) => ({
 
 function house(build: Builder, spec: House, index: number, glows: Glow[]) {
   const { use, box, quad, triangle, placed } = build;
-  const { size, yaw = 0, roof } = spec;
+  const { size, yaw, roof } = spec;
   const [w, h, l] = size;
   const [x, z] = spec.at;
   const seed = scatter(index + 1, 2);
   const lean = (scatter(index + 1, 3) - 0.5) * 0.2;
   const at: V3 = [x, heightAt(x, z), z];
   const p = placed(at, yaw);
-  use({ kind: KIND.wall, tone: spec.tone ?? 0.92, pivot: [x, z], seed, lift: 0.5, move: MOVE.hop });
+  use({ kind: KIND.wall, tone: 0.92, pivot: [x, z], seed, lift: 0.5, move: MOVE.hop });
   box(p(0, -1.2, 0), [w, h + 1.2, l], { yaw, taper: 1.06, lean });
 
   // The gables, then the roof with its eaves, and a crooked ridge
@@ -90,7 +89,7 @@ function house(build: Builder, spec: House, index: number, glows: Glow[]) {
   const ridge = lean * 1.6;
   triangle(p(-X + lean, h, Z), p(X + lean, h, Z), p(ridge, h + roof, Z));
   triangle(p(X + lean, h, -Z), p(-X + lean, h, -Z), p(ridge, h + roof, -Z));
-  use({ kind: KIND.roof, tone: spec.roofTone ?? 0.5 });
+  use({ kind: KIND.roof, tone: spec.roofTone });
   const eave = 0.2;
   const over = 0.2;
   const drop = (roof * eave) / X;

@@ -6,7 +6,7 @@ import { perlin3d } from '@typegpu/noise';
 import { d, std } from 'typegpu';
 import { KIND } from './builder.ts';
 import { AVENUE } from './land.ts';
-import type { Motion } from './motion.ts';
+import { AHEAD, type Motion } from './motion.ts';
 import { BALL } from './switchgear.ts';
 import type { Glow } from './town.ts';
 
@@ -22,8 +22,6 @@ export const Spot = d.struct({
   normal: d.vec3f,
   /** Place on the ball, from its middle. */
   local: d.vec3f,
-  uv: d.vec2f,
-  pivot: d.vec2f,
   tone: d.f32,
   seed: d.f32,
   kind: d.u32,
@@ -100,7 +98,7 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
       const share = std.saturate(1 - far / (lamp.reach * 1.6));
       const facing = std.saturate(std.dot(spot.normal, to / far) * 0.75 + 0.25);
       sum +=
-        share * share * facing * lamp.power * 2.1 * lit(lamp.seed, spot.night, spot.since, day);
+        share * share * facing * lamp.power * 1.5 * lit(lamp.seed, spot.night, spot.since, day);
     }
     return sum;
   };
@@ -138,7 +136,7 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
     'use gpu';
     const local = std.normalize(spot.local);
     // At dusk the moon is only a stippled dark side, and it brightens as it comes round
-    const risen = std.mix(0.52, 1, std.smoothstep(0.1, 0.8, -state.$.shine.z));
+    const risen = std.mix(0.62, 1, std.smoothstep(0.1, 0.8, -state.$.shine.z));
     const cratered = moon(local, spot.normal) * risen;
     // Bare paper, shaded round its lower rim so it reads as a ball
     const lower = std.dot(spot.normal, std.normalize(d.vec3f(-0.4, 0.55, 0.62)));
@@ -150,7 +148,7 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
   /** Light arriving from the ball: x from its sun, y from its moon, shadows included. */
   const ballLight = (world: d.v3f, normal: d.v3f, wrap: number, night: number, held: number) => {
     'use gpu';
-    const middle = state.$.ball + d.vec3f(0, 0, 2.4);
+    const middle = state.$.ball + d.vec3f(0, 0, AHEAD);
     const to = middle - world;
     const far = std.length(to);
     const towards = to / far;
@@ -208,7 +206,7 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
       const over = std.smoothstep(0.5, 1.15, up);
       const glow = std.saturate(day * 3.4 - 0.1 - over * (2.3 - day * 2.3));
       const late = std.saturate(0.16 - up * 0.9);
-      return std.select(glow, std.max(late, glow - 0.2), night > 0.5);
+      return std.select(glow, std.max(late, glow), night > 0.5);
     }
     if (kind === KIND.star) {
       return d.f32(1);
@@ -219,7 +217,7 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
     if (kind === KIND.figure) {
       return std.select(d.f32(0), spot.tone, night > 0.5);
     }
-    if (kind === KIND.letter) {
+    if (kind === KIND.mark) {
       return std.select(d.f32(0), d.f32(1), night > 0.5);
     }
     if (kind === KIND.sign) {
@@ -254,9 +252,11 @@ export function createPaint(root: Scope, motion: Motion, glows: readonly Glow[])
     // does, so shadows there are solid ink
     const before = std.smoothstep(2, 9, world.z);
     const standing = std.select(d.f32(1), d.f32(0), kind === KIND.land);
+    // Down the avenue, where upright pictures reach, shadows open up again
+    const shade = std.mix(0.08, 0.42, std.smoothstep(14, 26, world.z));
     const airy = std.mix(
       0.94,
-      std.mix(0.08, 0.66 + 0.16 * open, standing),
+      std.mix(shade, 0.66 + 0.16 * open, standing),
       std.max(before, standing),
     );
     // At dusk the hills fall to silhouettes first, and walls keep the last of the light

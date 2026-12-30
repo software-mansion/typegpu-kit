@@ -73,7 +73,7 @@ export type Dither = ReturnType<typeof createDither>;
 
 /** The dots, and the `look` that sizes them. */
 export function createDither(root: Scope) {
-  const look = root.createUniform(Look, { spacing: 4, growth: 0.4, glued: 1 });
+  const look = root.createUniform(Look);
   const pattern = root
     .createTexture({ size: [TEXELS, TEXELS, DOTS], format: 'r8unorm', dimension: '3d' })
     .$usage('sampled');
@@ -95,7 +95,13 @@ export function createDither(root: Scope) {
   const dots = (wanted: number, uv: d.v2f, across: d.v2f, down: d.v2f, pixel: d.v2f) => {
     'use gpu';
     // Holes between crowded dots are specks no pixel can hold, so ink closes over them
-    const coverage = wanted + (1 - wanted) * std.smoothstep(0.6, 0.86, wanted);
+    const closed = wanted + (1 - wanted) * std.smoothstep(0.6, 0.86, wanted);
+    if (closed <= 0.004) {
+      return d.f32(0);
+    }
+    if (closed >= 0.996) {
+      return d.f32(1);
+    }
     const stuck = look.$.glued > 0.5;
     const at = std.select(pixel, uv, stuck);
     const dx = std.select(d.vec2f(1, 0), across, stuck);
@@ -108,6 +114,10 @@ export function createDither(root: Scope) {
     const spread = std.sqrt(std.max(0, sum * sum - 4 * area * area));
     const squeezed = std.sqrt((sum + spread) * 0.5) + 1e-7;
     const stretched = std.sqrt(std.max(0, sum - spread) * 0.5) + 1e-7;
+
+    // Seen nearly edge on, dots would run into hairlines, so tones part into blank and solid
+    const grazing = std.smoothstep(5, 11, squeezed / stretched);
+    const coverage = std.mix(closed, std.smoothstep(0.3, 0.7, closed), grazing);
 
     const share = std.clamp(coverage, FAINTEST, 1);
     const apart = look.$.spacing * std.pow(MIDDLE / share, 0.5 - 0.5 * look.$.growth);
@@ -125,14 +135,7 @@ export function createDither(root: Scope) {
     // How much the pattern's rank changes over one pixel at a dot's edge
     const edge = 2 * std.sqrt(Math.PI * share * count) * (std.sqrt(squeezed * stretched) / side);
     const middle = std.mix(0.5, coverage, std.saturate(edge - 0.4));
-    const inked = std.saturate((depth - (1 - coverage)) / std.max(edge, 0.004) + middle);
-    if (coverage <= 0.004) {
-      return d.f32(0);
-    }
-    if (coverage >= 0.996) {
-      return d.f32(1);
-    }
-    return inked;
+    return std.saturate((depth - (1 - coverage)) / std.max(edge, 0.004) + middle);
   };
 
   return { look, dots };

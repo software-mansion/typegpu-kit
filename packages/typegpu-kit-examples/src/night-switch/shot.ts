@@ -8,14 +8,14 @@ import { CENTRE, TRAVEL } from './switchgear.ts';
 /** The view as it rests: `wide` and `tall` world units fit into it at the switch. */
 const LANDSCAPE = { fov: 0.66, pitch: 0.34, height: 5.1, wide: 35 };
 /** The same on an upright phone, which looks down a longer avenue. */
-const PORTRAIT = { fov: 0.95, pitch: 0.44, height: 1.5, wide: 27 };
+const PORTRAIT = { fov: 0.95, pitch: 0.44, height: 1.2, wide: 29 };
 const TALL = 26.6;
 /** The slow drift that shows the dots stuck to the walls: radians to each side, once a show. */
 const DRIFT = { yaw: 0.17, pace: (Math.PI * 2) / SHOW.loop };
 /** The close-up: its share of the distance, where it looks, and when it comes and goes. */
-const CLOSE = { distance: 0.4, x: TRAVEL * 0.8, y: CENTRE + 0.4, from: 2.7, to: 4.3, back: 1.2 };
+const CLOSE = { distance: 0.4, x: TRAVEL * 0.8, y: CENTRE + 0.4, from: 4.3, to: 5.9, back: 6.7 };
 /** The close-up on an upright phone, where the whole sign fits under the moon. */
-const CLOSE_UPRIGHT = { distance: 0.68, x: 1.5, y: CENTRE - 4 };
+const CLOSE_UPRIGHT = { distance: 0.74, x: 1.6, y: CENTRE - 4 };
 /** How much nearer a clunk throws the view, and how fast it recovers, a second. */
 const PUNCH = { depth: 0.09, recovery: 6 };
 /** Seconds after someone last turned the view until it starts home, and how fast, a second. */
@@ -95,7 +95,7 @@ export function createShot(root: Scope, surface: Surface) {
         show === undefined
           ? 0
           : smooth((show - CLOSE.from) / (CLOSE.to - CLOSE.from)) *
-            (1 - smooth((show - SHOW.back) / CLOSE.back));
+            (1 - smooth((show - CLOSE.back) / (SHOW.day - CLOSE.back)));
       if (!still) {
         close += (near - close) * clock.ease(dt, 6);
         phase += dt * DRIFT.pace;
@@ -108,7 +108,7 @@ export function createShot(root: Scope, surface: Surface) {
       const pitch = shot.pitch * (1 - 0.35 * close);
       const distance =
         shot.distance * (1 + (closer('distance') - 1) * close) * (1 - PUNCH.depth * punch);
-      goal.yaw = Math.sin(phase) * DRIFT.yaw + turned.yaw;
+      goal.yaw = Math.sin(phase) * DRIFT.yaw * (1 - 0.55 * shot.upright) + turned.yaw;
       goal.pitch = clamp(pitch + turned.pitch, PITCH);
       goal.distance = clamp(distance * Math.exp(turned.distance), DISTANCE);
       // What the limits took is not owed back when the hand returns

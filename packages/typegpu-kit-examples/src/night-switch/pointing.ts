@@ -7,7 +7,9 @@ import type { Mechanism } from './mechanism.ts';
 import { BALL, CENTRE, RIDE, TRAVEL } from './switchgear.ts';
 
 /** How far a pointer may slip, as a share of the picture, and still tap. */
-const STILL = 0.008;
+const STILL = 0.004;
+/** Pixels a stroke across the whole picture turns the view by, as `cameras.turn` counts them. */
+const REACH = { x: 420, y: 300 };
 
 interface Stroke {
   x: number;
@@ -73,7 +75,7 @@ export function createPointing({ view, mechanism, audio }: Parts) {
         mechanism.hold(((onTrack(x, y).along - stroke.offset) / TRAVEL + 1) / 2);
         return;
       }
-      cameras.turn(view.goal, (x - stroke.x) * 420, (y - stroke.y) * 300);
+      cameras.turn(view.goal, (x - stroke.x) * REACH.x, (y - stroke.y) * REACH.y);
       stroke.x = x;
       stroke.y = y;
     },

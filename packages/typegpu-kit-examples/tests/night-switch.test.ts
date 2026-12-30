@@ -1,7 +1,7 @@
 import { offscreenSurface, recordingRoot } from '@typegpu/kit/testing';
 import { scope } from '@typegpu/kit';
-import { expect, it } from 'vitest';
-import { createMechanism } from '../src/night-switch/mechanism.ts';
+import { afterEach, expect, it } from 'vitest';
+import { createMechanism, SHOW } from '../src/night-switch/mechanism.ts';
 import { createPointing } from '../src/night-switch/pointing.ts';
 import { createScene } from '../src/night-switch/scene.ts';
 import { createShot } from '../src/night-switch/shot.ts';
@@ -9,10 +9,16 @@ import { building } from './utils/examples.ts';
 
 const build = building('night-switch', createScene);
 
+const freed: (() => void)[] = [];
+afterEach(() => {
+  for (const free of freed.splice(0)) free();
+});
+
 /** The switch and the hand on it, without a picture. */
 function switchgear() {
   const { root } = recordingRoot();
   const owned = scope(root);
+  freed.push(() => owned.destroy());
   const { view } = createShot(
     owned,
     offscreenSurface(root, { width: 1280, height: 800, format: 'bgra8unorm' }),
@@ -24,7 +30,7 @@ function switchgear() {
   const pointing = createPointing({ view, mechanism, audio: { wake: () => {} } });
   const run = (seconds: number) => {
     for (let t = 0; t < seconds; t += 1 / 60) {
-      mechanism.update(1 / 60, { performing: !pointing.busy });
+      mechanism.update(1 / 60, pointing.busy);
     }
   };
   /** A tap as hosts send it, on the ball where it rests by day. */
@@ -35,6 +41,17 @@ function switchgear() {
   };
   return { mechanism, pointing, view, hits, run, tap };
 }
+
+it('shows dusk, night and day once a loop, for whoever only watches', () => {
+  const { mechanism, hits, run } = switchgear();
+  run(SHOW.night - 0.1);
+  expect(mechanism.place).toBeCloseTo(0.5, 1);
+  expect(hits).toEqual([]);
+  run(SHOW.day - SHOW.night);
+  expect(hits).toEqual([1]);
+  run(SHOW.loop - SHOW.day);
+  expect(hits).toEqual([1, 0]);
+});
 
 it('flips on a tap anywhere, the ball included, and back on the next', () => {
   const { mechanism, hits, run, tap } = switchgear();
@@ -71,7 +88,7 @@ it('throws the ball where a flick between two frames went', () => {
 
 it('takes over from the show mid-roll, towards the side the switch has yet to reach', () => {
   const { mechanism, run, tap } = switchgear();
-  run(0.5);
+  run(1.5);
   expect(mechanism.show).toBeGreaterThan(0);
   tap();
   expect(mechanism.show).toBeUndefined();
