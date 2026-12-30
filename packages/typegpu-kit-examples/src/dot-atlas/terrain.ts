@@ -149,8 +149,11 @@ export function createTerrain(root: TgpuRoot) {
       albedo = std.mix(0.13 + 0.26 * shallows, 0.8, land);
       tilt *= land;
     } else if (kind === STORMS) {
-      const band = std.sin((p.y + height * 0.2) * 15);
-      albedo = std.mix(0.3, 0.98, std.smoothstep(-0.55, 0.55, band));
+      // Each has its own axis
+      const spin = d.f32(world) * 1.9;
+      const axis = std.normalize(d.vec3f(std.sin(spin) * 0.6, 1, std.cos(spin) * 0.3));
+      const band = std.sin((std.dot(p, axis) + height * 0.2) * 15);
+      albedo = std.mix(0.17, 0.98, std.smoothstep(-0.55, 0.55, band));
       tilt = 0.08;
     } else if (kind === ICE) {
       const wide = std.abs(noise(p * 2.1 + place.zxy).w);

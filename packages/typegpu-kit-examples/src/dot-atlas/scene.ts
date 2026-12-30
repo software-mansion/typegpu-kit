@@ -1,6 +1,6 @@
 import { clock, passes, type Baked, type Frame, type Scope, type Surface } from '@typegpu/kit';
 import { hexToRgb, srgbToLinear } from '@typegpu/color';
-import { d } from 'typegpu';
+import { d, std } from 'typegpu';
 import { vec3d } from 'wgpu-matrix';
 import type { Settings } from '../settings.ts';
 import { createAudio } from './audio.ts';
@@ -13,13 +13,13 @@ import { createSteering } from './steering.ts';
 import { createTerrain } from './terrain.ts';
 
 /** Tangent of half the view across the surface's shorter side. */
-const VIEW = 0.42;
+export const VIEW = 0.42;
 /** Past this ratio of its sides, a longer surface sees no more along them. */
 const LONGEST = 1.9;
 /** Dots across the surface's shorter side at a dot size of 1. */
 const DOTS = 56;
 /** Width of the rim round a light world's night, as a share of the shorter side. */
-const RIM = 0.0019;
+const RIM = 0.0024;
 /** Its least width in points, under which it would break up. */
 const THINNEST = 1.2;
 /** The sun, from the ground under the camera: right, up and towards it. */
@@ -31,10 +31,17 @@ const COLORS = {
 };
 
 /** Where the dive goes by itself. After two worlds it is back where it began, to the pixel. */
-const TOUR: readonly Stop[] = [
+export const TOUR: readonly Stop[] = [
   { world: 0, at: [28.5, -18.5] },
-  { world: 31, at: [-18, -14] },
+  { world: 9, at: [-4, -14] },
 ];
+
+/** Seconds from one world to the next, left alone. */
+export const PACE = 4.4;
+/** Heights over the goal, in its radii, between which the dots round it draw back out of view. */
+const ALONE = { from: 2.4, to: 1.05, size: 0.55 };
+/** How far the scale plate jumps at a new unit. */
+const POP = 0.16;
 
 /** Points the pin rises on its hop from one goal to the next. */
 const HOP = 70;
@@ -69,8 +76,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   await root.compile();
 
   const values = {
-    /** Seconds from one world to the next, left alone. */
-    pace: 4.4,
+    pace: PACE,
     /** Size of the dots, and with them the space between. */
     dots: 1,
     /** How far the camera leans to the horizon on the way down, from 0 to 1. */
@@ -182,11 +188,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       },
       dark,
       light,
+      others: ALONE.size + (1 - ALONE.size) * std.smoothstep(ALONE.to, ALONE.from, over),
       rim: Math.max(short() * RIM, THINNEST * surface.pixelRatio),
     });
   };
 
   const lift = clock.spring({ stiffness: 420, damping: 20, value: 0 });
+  const pop = clock.spring({ stiffness: 500, damping: 16, value: 0 });
+  let measured = '';
   let landed = true;
   let arrived = true;
   let step = Math.floor((dive.zoomed / DEPTH) * STEPS);
@@ -219,15 +228,22 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const name = nameOf(level.world);
     const address = `Dot ${grouped(numberOf(goal))}`;
     const { unit, growth } = lengthAt(dive.zoomed / DEPTH);
+    if (unit !== measured && measured !== '') pop.value = POP;
+    measured = unit;
+    pop.step(0, dt);
+    const passed = dive.inner.depth;
     hud.write({
       title: here ? nameOf(dive.inner.world) : low ? address : name,
       place: here
-        ? `${address}, ${name}`
+        ? steering.steered && passed !== 0
+          ? `${Math.abs(passed)} ${Math.abs(passed) > 1 ? 'worlds' : 'world'} ${passed > 0 ? 'down' : 'up'}`
+          : `${address}, ${name}`
         : low
           ? `on ${name}`
           : `a dot on ${nameOf(dive.outer.world)}`,
       unit,
       growth,
+      pop: pop.value,
       pin: [at[0], at[1]],
       lift: Math.max(lift.value, 0) + Math.sin(hop * Math.PI) * HOP,
       squash: Math.min(Math.max(-lift.value, 0) * 0.05, 0.3),

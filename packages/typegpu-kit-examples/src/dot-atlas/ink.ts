@@ -5,7 +5,7 @@ import { linearToSrgb } from '@typegpu/color';
 import { passes } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { DOT } from './dive.ts';
-import { EDGE, FINEST, INRADIUS, lattice, NAMING, WORLDS } from './geodesic.ts';
+import { EDGE, FINEST, INRADIUS, lattice } from './geodesic.ts';
 import type { Terrain } from './terrain.ts';
 
 /** Area of a lattice cell whose sides are 1. */
@@ -26,9 +26,9 @@ const FIRST = 0.4;
  * How far apart the three directions start to grow, out of the 3 dots each one gains. At 1 they
  * take turns, which draws bars, and at 0 all are small at once.
  */
-const STAGGER = 0.3;
+const STAGGER = 0.15;
 /** Dots print finer on a world this many pixels in radius, down to a share of their size. */
-const PRINT = { small: 24, large: 280, finest: 0.5 };
+const PRINT = { small: 24, large: 280, finest: 0.42 };
 /** Cosine to the sun below which the night of a light world is one flat ink. */
 const NIGHT = 0.07;
 /** Pixels in radius over which a light world gains the rim round its night. */
@@ -71,6 +71,8 @@ export const Look = d.struct({
   /** Linear colours of the two inks. */
   dark: d.vec3f,
   light: d.vec3f,
+  /** Size of the dots round the goal, against what they are from further out. */
+  others: d.f32,
   /** Pixels across the rim round a light world's night. */
   rim: d.f32,
 });
@@ -235,6 +237,7 @@ export function createInk(root: TgpuRoot, terrain: Terrain) {
       let radius = std.min(wide * std.sqrt((CELL / Math.PI) * covers), side * REACH);
       if (ending > 0) {
         let full = std.mix(SIZES.x, SIZES.y, std.sqrt(std.mix(light, 1 - light, world.ink)));
+        full *= look.$.others;
         if (std.distance(middle, look.$.goal) < DOT) {
           full = std.mix(full, 1, look.$.chosen);
         } else if (std.distance(middle, look.$.last) < DOT) {
@@ -257,12 +260,11 @@ export function createInk(root: TgpuRoot, terrain: Terrain) {
       const covered = std.saturate(inside + 0.5);
       if (covered > mark.cover) {
         const finest = d.vec2u(share * 2 ** FINEST + 0.5);
-        const holds = (face * NAMING.face + finest.x * NAMING.i + finest.y * NAMING.j) % WORLDS;
         mark = Mark({
           cover: covered,
           middle,
           radius: std.select(d.f32(0), radius, ending >= 1),
-          world: holds,
+          world: lattice.worldAt(face, finest.x, finest.y),
         });
         if (covered >= 1) {
           break;

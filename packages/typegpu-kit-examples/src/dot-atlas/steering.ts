@@ -7,8 +7,10 @@ import type { Dive } from './dive.ts';
 import type { Vec } from './geodesic.ts';
 
 /** Seconds after a drag or a zoom before the dive goes on, and to get back up to speed. */
-const REST = { drag: 0.9, zoom: 1.3 };
-const REGAIN = { idle: 2.5, pressed: 9 };
+const REST = { drag: 0.45, zoom: 1 };
+const REGAIN = { idle: 3.5, pressed: 9 };
+/** A press becomes a stroke past this share of the surface, or after this many seconds. */
+const STROKE = { length: 0.012, hold: 0.25 };
 /** Seconds a still pointer goes on steering. */
 const ATTENTION = 4;
 /** How fast a zoom is taken up, a second, and how a thrown world slows. */
@@ -37,16 +39,22 @@ export function createSteering(dive: Dive, options: SteeringOptions) {
   let still = 0;
   let grip: readonly [x: number, y: number] | undefined;
   let stroke = [0, 0];
+  /** How far and how long the grip has moved the world, which tells a stroke from a press. */
+  let travel = 0;
+  let held = 0;
   let thrown = [0, 0];
   let wait = 0;
   let going = 1;
   let hurry = false;
+  let steered = false;
   let pending = 0;
 
   const aimAt = (x: number, y: number, pressed = false) => {
     const { eye, ray } = rayAt(x, y);
     dive.aim(eye, ray, pressed);
   };
+
+  const stroking = () => travel > STROKE.length || held > STROKE.hold;
 
   const pointing: Pointing = {
     move(x, y) {
@@ -58,6 +66,7 @@ export function createSteering(dive: Dive, options: SteeringOptions) {
     },
     press(x, y) {
       touched();
+      steered = true;
       const button = buttonAt(x, y);
       if (button !== 0) {
         pending += button * BUTTON;
@@ -71,21 +80,26 @@ export function createSteering(dive: Dive, options: SteeringOptions) {
       wait = 0;
     },
     drag(x, y, start) {
-      if (start) touched();
-      if (!start && grip) {
+      if (start) {
+        touched();
+        travel = held = 0;
+      } else if (grip) {
         stroke[0] += x - grip[0];
         stroke[1] += y - grip[1];
+        travel += Math.hypot(x - grip[0], y - grip[1]);
       }
       grip = [x, y];
       pointer = undefined;
-      hurry = false;
+      if (travel > STROKE.length) hurry = false;
     },
     end() {
       grip = undefined;
       // A press may come before the end of its own stroke, or after
-      if (!hurry) wait = Math.max(wait, REST.drag);
+      if (!hurry && stroking()) wait = Math.max(wait, REST.drag);
+      travel = held = 0;
     },
     zoom(by) {
+      steered = true;
       pending -= Math.log(by);
       wait = REST.zoom;
       hurry = false;
@@ -101,10 +115,16 @@ export function createSteering(dive: Dive, options: SteeringOptions) {
 
   return {
     pointing,
+    /** Whether anyone has touched the map yet. */
+    get steered() {
+      return steered;
+    },
 
     /** Drives the dive `dt` seconds on, at `seconds` a world. */
     update(dt: number, seconds: number) {
-      if (grip) {
+      if (grip) held += dt;
+      const gripped = grip !== undefined && stroking();
+      if (gripped) {
         turnBy(stroke);
         const blend = clock.ease(dt, 18);
         thrown = thrown.map((speed, k) => speed + (stroke[k] / Math.max(dt, 1e-3) - speed) * blend);
@@ -115,8 +135,8 @@ export function createSteering(dive: Dive, options: SteeringOptions) {
         thrown = thrown.map((speed) => speed * Math.exp(-dt * FRICTION));
       }
 
-      wait = grip ? wait : Math.max(wait - dt, 0);
-      const goal = grip || wait > 0 ? 0 : 1;
+      wait = gripped ? wait : Math.max(wait - dt, 0);
+      const goal = gripped || wait > 0 ? 0 : 1;
       going += (goal - going) * clock.ease(dt, goal ? REGAIN[hurry ? 'pressed' : 'idle'] : 12);
       if (goal && going > 0.995) going = 1;
 
@@ -124,7 +144,7 @@ export function createSteering(dive: Dive, options: SteeringOptions) {
       still += dt;
       if (hurry) still = ATTENTION;
       else if (pointer && still < ATTENTION) aimAt(...pointer);
-      else if (grip || Math.hypot(...thrown) > 1e-3) aimAt(0.5, 0.5);
+      else if (travel > STROKE.length || Math.hypot(...thrown) > 1e-3) aimAt(0.5, 0.5);
 
       const taken = pending * clock.ease(dt, TAKE_UP);
       pending -= taken;

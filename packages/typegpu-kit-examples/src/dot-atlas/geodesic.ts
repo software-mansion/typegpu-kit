@@ -1,7 +1,7 @@
 // The dots' places: an icosahedron whose faces split into finer triangular lattices, each holding
 // every point of the one before it. The CPU half finds the dot a dive ends in, in double precision
 
-import { d, tgpu } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
 import { vec3d } from 'wgpu-matrix';
 
 /** A direction or point in double precision, as `vec3d` makes. */
@@ -12,7 +12,7 @@ export const FINEST = 9;
 /** Different worlds a dot of the finest lattice may hold. */
 export const WORLDS = 64;
 /** How the world in a dot follows from its face and place, alike on the CPU and the GPU. */
-export const NAMING = { face: 11, i: 7, j: 13 };
+const NAMING = { face: 11, i: 7, j: 13 };
 
 const FACES = 20;
 const PHI = (1 + Math.sqrt(5)) / 2;
@@ -124,16 +124,40 @@ export interface Dot {
 }
 
 const COUNT = 2 ** FINEST;
-/** Lattice steps from a face's edge, whose dots belong to two faces, to where a tour's dots start. */
+/** Lattice steps from a face's edge within which no world is searched for by its number. */
 const INSET = 12;
+
+/**
+ * The world in a dot. The ones on an edge are in two faces, or five at a corner, so their number
+ * is the same counted from either end.
+ */
+const worldAt = (face: number, i: number, j: number) => {
+  'use gpu';
+  let along = i;
+  if (i === 0) {
+    along = j;
+  }
+  if (i === 0 || j === 0 || i + j === COUNT) {
+    return (std.min(along, COUNT - along) * NAMING.i) % WORLDS;
+  }
+  return (face * NAMING.face + i * NAMING.i + j * NAMING.j) % WORLDS;
+};
 
 const dotAt = (face: number, i: number, j: number): Dot => {
   const { origin, alongI, alongJ } = faces[face];
   const point = vec3d.addScaled(vec3d.addScaled(origin, alongI, i / COUNT), alongJ, j / COUNT);
   return {
     direction: vec3d.normalize(point, point),
-    world: (face * NAMING.face + i * NAMING.i + j * NAMING.j) % WORLDS,
+    world: worldAt(face, i, j),
   };
+};
+
+/** The lattice steps along a face to the place nearest `direction`, on the face or past its edges. */
+const stepsOf = (direction: Vec, face: number): [i: number, j: number] => {
+  const { normal, origin, toI, toJ } = faces[face];
+  const point = vec3d.scale(direction, INRADIUS / vec3d.dot(normal, direction));
+  vec3d.sub(point, origin, point);
+  return [Math.round(vec3d.dot(point, toI) * COUNT), Math.round(vec3d.dot(point, toJ) * COUNT)];
 };
 
 /** The face `direction` is on, and its nearest lattice place at least `inset` from the edges. */
@@ -142,11 +166,7 @@ const placeOf = (direction: Vec, inset: number) => {
   for (let k = 1; k < FACES; k++) {
     if (vec3d.dot(faces[k].normal, direction) > vec3d.dot(faces[face].normal, direction)) face = k;
   }
-  const { normal, origin, toI, toJ } = faces[face];
-  const point = vec3d.scale(direction, INRADIUS / vec3d.dot(normal, direction));
-  vec3d.sub(point, origin, point);
-  let i = Math.round(vec3d.dot(point, toI) * COUNT);
-  let j = Math.round(vec3d.dot(point, toJ) * COUNT);
+  let [i, j] = stepsOf(direction, face);
   i = Math.min(Math.max(i, inset), COUNT - 2 * inset);
   j = Math.min(Math.max(j, inset), COUNT - inset - i);
   return { face, i, j };
@@ -154,13 +174,15 @@ const placeOf = (direction: Vec, inset: number) => {
 
 /** The dot nearest `direction` that a ray meets, as a ball of `radius`. */
 export function dotOnRay(direction: Vec, eye: Vec, ray: Vec, radius: number): Dot | undefined {
-  const { face, i, j } = placeOf(direction, 1);
   let best: Dot | undefined;
   let least = Infinity;
-  for (let di = -4; di <= 4; di++) {
-    for (let dj = -4; dj <= 4; dj++) {
-      if (i + di < 1 || j + dj < 1 || i + di + j + dj > COUNT - 1) continue;
-      const each = dotAt(face, i + di, j + dj);
+  for (let face = 0; face < FACES; face++) {
+    if (vec3d.dot(faces[face].normal, direction) < 0.7) continue;
+    const [i, j] = stepsOf(direction, face);
+    for (let k = 0; k < 81; k++) {
+      const [ni, nj] = [i + (k % 9) - 4, j + Math.floor(k / 9) - 4];
+      if (ni < 0 || nj < 0 || ni + nj > COUNT) continue;
+      const each = dotAt(face, ni, nj);
       const away = vec3d.sub(each.direction, eye);
       const distance = vec3d.dot(away, ray);
       const miss = vec3d.distance(away, vec3d.scale(ray, distance));
@@ -172,7 +194,7 @@ export function dotOnRay(direction: Vec, eye: Vec, ray: Vec, radius: number): Do
 
 /** The dot of the finest lattice nearest `direction`, or the nearest holding `world` when given. */
 export function dotNear(direction: Vec, world?: number): Dot {
-  const { face, i, j } = placeOf(direction, world === undefined ? 1 : INSET);
+  const { face, i, j } = placeOf(direction, world === undefined ? 0 : INSET);
   let best = dotAt(face, i, j);
   if (world === undefined || best.world === world) return best;
   let least = Infinity;
@@ -193,8 +215,9 @@ const constant = (field: keyof Face) =>
     faces.map((face) => d.vec3f(face[field][0], face[field][1], face[field][2])),
   );
 
-/** The faces on the GPU. */
+/** The faces on the GPU, and which world is in a dot. */
 export const lattice = {
+  worldAt,
   faces: FACES,
   normal: constant('normal'),
   origin: constant('origin'),

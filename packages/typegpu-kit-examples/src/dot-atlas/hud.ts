@@ -7,8 +7,8 @@ import { opUnion, sdBox2d, sdDisk, sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, type TgpuRoot } from 'typegpu';
 
 /** Points on a surface whose shorter side is this long. Everything here scales with it. */
-const DESIGN = 640;
-const SCALE = { least: 0.86, most: 1.6 };
+const DESIGN = 500;
+const SCALE = { least: 0.86, most: 2.1 };
 
 const MARGIN = 22;
 const RADIUS = 13;
@@ -20,6 +20,8 @@ const RULER_SIZE = { height: 72, side: 18 };
 /** The scale bar's length in points before and after it takes the next unit. */
 const BAR = { from: 74, to: 148, y: -21, tick: 8 };
 const BUTTON = 44;
+/** Points round the buttons that still press them. */
+const SLOP = 7;
 /** Half length and half width of the strokes of + and −. */
 const STROKE = d.vec2f(7.5, 1.4);
 
@@ -43,6 +45,8 @@ const Hud = d.struct({
   squash: d.f32,
   bar: d.f32,
   scale: d.f32,
+  /** How much larger the scale plate is as it takes the next unit. */
+  pop: d.f32,
   /** Encoded colours. */
   dark: d.vec3f,
   light: d.vec3f,
@@ -97,14 +101,20 @@ export function createHud(
     squash: 0,
     bar: BAR.from,
     scale: 1,
+    pop: 0,
     ...colors,
   };
   const hud = root.createUniform(Hud, state);
   const font = text.font(root, options.font);
 
+  const scaleOf = (row: number) => {
+    'use gpu';
+    return hud.$.scale * (1 + std.select(d.f32(0), hud.$.pop, row === RULER));
+  };
+
   const plateOf = (row: number) => {
     'use gpu';
-    const scale = hud.$.scale;
+    const scale = scaleOf(row);
     let corner = d.vec2f(0, 0);
     if (row === RULER) {
       corner = d.vec2f(0, 1);
@@ -113,7 +123,7 @@ export function createHud(
       corner = d.vec2f(1, 1);
     }
     const quad = quads.anchored(corner, hud.$.plates[row].xy * scale);
-    return quads.moved(quad, (1 - corner * 2) * d.vec2f(1, -1) * MARGIN * scale);
+    return quads.moved(quad, (1 - corner * 2) * d.vec2f(1, -1) * MARGIN * hud.$.scale);
   };
 
   const plates = passes.drawing({
@@ -126,9 +136,10 @@ export function createHud(
     only: 'color',
     pixelOf: ({ local, row }) => {
       'use gpu';
-      const p = local / hud.$.scale;
+      const scale = scaleOf(row);
+      const p = local / scale;
       const half = hud.$.plates[row].xy / 2;
-      const edge = sdRoundedBox2d(p, half, RADIUS) * hud.$.scale;
+      const edge = sdRoundedBox2d(p, half, RADIUS) * scale;
       let mark = d.f32(1e3);
       let accent = d.f32(1e3);
       if (row === ADDRESS) {
@@ -148,9 +159,9 @@ export function createHud(
         mark = opUnion(mark, sdBox2d(p, d.vec2f(BUTTON / 2, BORDER / 2)));
       }
       let color = d.vec4f(hud.$.light, 1);
-      color = over(color, hud.$.dark, quads.stroke(edge, BORDER * hud.$.scale));
-      color = over(color, hud.$.dark, quads.fill(mark * hud.$.scale));
-      color = over(color, hud.$.accent, quads.fill(accent * hud.$.scale));
+      color = over(color, hud.$.dark, quads.stroke(edge, BORDER * scale));
+      color = over(color, hud.$.dark, quads.fill(mark * scale));
+      color = over(color, hud.$.accent, quads.fill(accent * scale));
       return color * quads.fill(edge);
     },
   });
@@ -195,7 +206,7 @@ export function createHud(
       const row = std.select(d.u32(ADDRESS), d.u32(RULER), glyph.label === UNIT);
       return quads.toClip(
         plateOf(row),
-        (position.xy - hud.$.plates[row].xy / 2 + offset) * hud.$.scale,
+        (position.xy - hud.$.plates[row].xy / 2 + offset) * scaleOf(row),
       );
     },
   });
@@ -228,7 +239,8 @@ export function createHud(
       const points = state.scale * surface.pixelRatio;
       const right = ((1 - x) * surface.width) / points - MARGIN;
       const bottom = ((1 - y) * surface.height) / points - MARGIN;
-      if (right < 0 || right > BUTTON || bottom < 0 || bottom > 2 * BUTTON) return 0;
+      if (right < -SLOP || right > BUTTON + SLOP) return 0;
+      if (bottom < -SLOP || bottom > 2 * BUTTON + SLOP) return 0;
       return bottom > BUTTON ? 1 : -1;
     },
 
@@ -243,6 +255,7 @@ export function createHud(
       readonly unit: string;
       /** How far the scale bar has grown towards the next unit, from 0 to 1. */
       readonly growth: number;
+      readonly pop: number;
       /** The pin's tip on the surface, from its middle, in pixels with y up. */
       readonly pin: readonly [x: number, y: number];
       readonly lift: number;
@@ -259,6 +272,7 @@ export function createHud(
       state.pin = d.vec2f(next.pin[0] / surface.pixelRatio, next.pin[1] / surface.pixelRatio);
       // It hops no higher than the surface's top
       const room = surface.height / surface.pixelRatio / 2 - state.pin.y;
+      state.pop = next.pop;
       state.lift = Math.min(next.lift, Math.max(room / state.scale - PIN_ROOM, 0));
       state.squash = next.squash;
       hud.write(state);

@@ -40,7 +40,7 @@ const LEAN = { most: 0.98, from: 0.4, full: 0.11, until: 20, upright: 4.2 };
  * The idle dive's speed in e-foldings a second before scaling to the pace: slow where a world
  * hangs in view, where its dots split, and where they turn out to be worlds too.
  */
-const PACE = { cruise: 1, world: 0.72, split: 0.4, splitHeight: 0.13, field: 0.45, wide: 0.75 };
+const PACE = { cruise: 1, world: 0.55, split: 0.4, splitHeight: 0.13, field: 0.6, wide: 0.75 };
 /** Height over the dots, in their radii, where they show as worlds. */
 const FIELD = 9;
 
@@ -79,6 +79,9 @@ const PERCH = vec3d.normalize(vec3d.create(0.12, 0.74, 0.66));
 /** Heights over a world between which the pin hops from where it arrived to the next goal. */
 const HOP = { from: 1.5, to: 0.45 };
 
+/** The angle between unit vectors. The arc cosine has none for two that round to the same. */
+const angleOf = (a: Vec, b: Vec) => Math.atan2(vec3d.length(vec3d.cross(a, b)), vec3d.dot(a, b));
+
 /** Rotates `v` from the unit vector `a` towards `b`, by all of the angle between them. */
 const carry = (v: Vec, a: Vec, b: Vec): Vec => {
   const axis = vec3d.cross(a, b);
@@ -90,7 +93,7 @@ const carry = (v: Vec, a: Vec, b: Vec): Vec => {
 
 /** The way from `a` a share `t` of the way to `b`, unit vectors. */
 const towards = (a: Vec, b: Vec, t: number): Vec => {
-  const angle = vec3d.angle(a, b);
+  const angle = angleOf(a, b);
   if (angle < 1e-9) return vec3d.clone(b);
   const mixed = vec3d.scale(a, Math.sin((1 - t) * angle));
   return vec3d.normalize(vec3d.addScaled(mixed, b, Math.sin(t * angle)));
@@ -333,11 +336,11 @@ export function createDive({ tour, start }: DiveOptions) {
         // On the way out the world turns back to the side it was met on, before the one it is a
         // dot of comes into view
         face(towards(back, FRONT, 1 - Math.exp(change * 5)));
-        if (vec3d.angle(back, FRONT) > TILTED) height = Math.min(height, edge);
+        if (angleOf(back, FRONT) > TILTED) height = Math.min(height, edge);
       }
 
       // Above a dot the camera stands over it, however the world in it was turned
-      const off = vec3d.angle(back, level.goal.direction);
+      const off = angleOf(back, level.goal.direction);
       const free = freedom(Math.exp(height) / DOT);
       if (off > free) {
         const kept = change < 0 ? free : free + (off - free) * Math.exp(-dt * RETURN);

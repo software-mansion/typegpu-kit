@@ -17,15 +17,15 @@ export const nameOf = (world: number) => NAMES[world % 4][Math.floor((world % WO
  * which each begins. The last ones hold for half a second, long enough to be read twice.
  */
 const LENGTHS = [
-  ['4000 km', -0.1],
-  ['500 km', 0.11],
-  ['20 km', 0.23],
-  ['200 m', 0.33],
-  ['1 giraffe', 0.42],
-  ['1 hair', 0.6],
-  ['1 atom', 0.73],
-  ['4000 km', 0.9],
-  ['500 km', 1.11],
+  ['4000 km', -0.13],
+  ['500 km', 0.13],
+  ['20 km', 0.24],
+  ['200 m', 0.32],
+  ['1 giraffe', 0.41],
+  ['1 hair', 0.58],
+  ['1 atom', 0.69],
+  ['4000 km', 0.87],
+  ['500 km', 1.13],
 ] as const;
 
 /** The scale bar's unit `zoomed` worlds down, and how far it has grown to the next. */
