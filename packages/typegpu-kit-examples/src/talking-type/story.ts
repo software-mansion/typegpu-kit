@@ -1,18 +1,20 @@
 import { NEVER } from './letters.ts';
-import { BOX, CURSOR, type Chat } from './chat.ts';
+import { ANSWER, BOX, CURSOR, type Chat } from './chat.ts';
 import { TOPICS } from './words.ts';
 
 /** Seconds: a letter typed, the last letters of the first answer, a whole answer, and the wait on its full stop. */
 const TYPED = 0.026;
-const ENDING = 0.42;
+const ENDING = 0.45;
 const ANSWERING = 1.35;
-const BREATH = 0.12;
+const BREATH = 0.4;
 /** How much of the first answer is there as the page opens. */
 const WRITTEN = 0.8;
 /** Seconds the letters are out without a touch, and with one. */
-const OUT = 10;
+const OUT = 11;
 const LED = 7;
 /** Seconds from the call until every letter is back, and what the page rests then. */
+/** Seconds until all of its lines have left the bubble. */
+const LEAVING = 2.4;
 const BACK = 2.5;
 const REST = 0.7;
 
@@ -36,6 +38,8 @@ export function createStory(chat: Chat, opening: number, begin: (topic: number) 
   /** The question in the last bubble, and what is being typed: from when, for how long, how wide. */
   let asked = opening;
   let typing = { from: NEVER, long: 1, width: 0 };
+  /** The question on its way: being typed, or sent and not answered yet. */
+  let coming: number | undefined;
 
   const later = (at: number, run: () => void) => {
     plan.push({ at, run });
@@ -68,6 +72,7 @@ export function createStory(chat: Chat, opening: number, begin: (topic: number) 
     const { question } = TOPICS[next]!;
     plan = [];
     waiting = undefined;
+    coming = next;
     const start = now + 0.35;
     const sent = start + question.length * TYPED + 0.28;
     later(now, () => {
@@ -82,12 +87,13 @@ export function createStory(chat: Chat, opening: number, begin: (topic: number) 
     });
     later(sent + 0.42, () => {
       topic = next;
+      coming = undefined;
       answer(now + 0.25, now + 0.25 + ANSWERING, 0);
     });
   };
 
   const call = () => {
-    if (now > freed + 1 && called === NEVER) called = now;
+    if (now > freed + 1.4 && called === NEVER) called = now;
   };
 
   return {
@@ -113,26 +119,32 @@ export function createStory(chat: Chat, opening: number, begin: (topic: number) 
     },
     /** How present the creature is, from 0 to 1. */
     get present() {
-      const rise = Math.min(1, Math.max(0, (now - freed - 1.15) / 0.9));
+      const rise = Math.min(1, Math.max(0, (now - freed - 0.6) / 1.9));
       const fall = Math.min(1, Math.max(0, (now - called) / 0.8));
-      return freed === NEVER ? 0 : rise * rise * (3 - 2 * rise) * (1 - fall);
+      return rise * (1 - fall);
     },
     call,
     touch() {
       touched = now;
     },
+    /** Whether the creature is there, or about to be. */
+    get near() {
+      return now > freed - 0.9 && now < called + BACK;
+    },
     /** Asks question `next` once the answer is back in its bubble. */
     ask(next: number) {
       touched = now;
-      if (plan.length > 0 || now < freed) return;
-      waiting = next;
-      call();
+      if (next !== coming) waiting = next;
     },
 
     /** Lays the letters out again after a resize. */
     refit(first: boolean) {
       if (first) answer(0.02, ENDING, WRITTEN);
-      else if (freed !== NEVER) length = chat.setAnswer(topic, born);
+      else length = chat.setAnswer(topic, born);
+      if (coming === undefined) return;
+      // What was being typed was laid out for the old size
+      if (asked === coming) chat.hide();
+      else ask(coming);
     },
 
     /** Moves on to `seconds`. Returns whether the answer lets go in this frame. */
@@ -145,10 +157,13 @@ export function createStory(chat: Chat, opening: number, begin: (topic: number) 
       const cursor = chat.things[CURSOR]!;
       const box = chat.things[BOX]!;
       const typed = Math.min(1, Math.max(0, (now - typing.from) / typing.long)) * typing.width;
-      const x = box.goal[0] - box.half[0] + 28 * chat.unit + typed;
+      const x =
+        box.goal[0] - box.half[0] + 28 * chat.unit + typed + (typed > 0 ? 3 * chat.unit : 0);
       cursor.goal = [x, box.goal[1]];
       cursor.haste = 40;
+      chat.things[ANSWER]!.tuck = now > freed + LEAVING && now < called ? 1 : 0;
       if (plan.length > 0) return false;
+      if (waiting !== undefined) call();
 
       const idle = now - touched > LED;
       if (now > freed + OUT && idle) call();

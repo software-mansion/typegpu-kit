@@ -12,7 +12,7 @@ export const Stance = d.struct({
   /** Turn about the vertical, and the nod toward the eye, in radians. */
   yaw: d.f32,
   pitch: d.f32,
-  /** 0 with the body open, 1 as it contracts, and the gesture's phase in radians. */
+  /** 0 open and 1 closed, of a bell, a fist, a jaw or an eye, and the gesture's phase in radians. */
   beat: d.f32,
   stroke: d.f32,
   /** How far the loose ends trail behind, across the picture. */
@@ -26,7 +26,9 @@ const ARMS = 4;
 /** How high the rim of its bell is. */
 const BELL = 0.35;
 /** How much larger a dragon's head is than its body asks for. */
-const HEAD = 1.32;
+const HEAD = 1.7;
+/** How far behind its origin the middle of a whale is. */
+const BEHIND = 0.4;
 
 /** A signed distance that is safe to march for an ellipsoid of half-axes `r`. */
 const ellipsoid = (p: d.v3f, r: d.v3f) => {
@@ -72,10 +74,11 @@ const spineAt = (x: number, stance: d.Infer<typeof Stance>) => {
   'use gpu';
   const c = std.cos(stance.yaw);
   const sign = std.select(d.f32(-1), d.f32(1), c > 0);
-  const along = std.clamp(x / (std.max(std.abs(c), 0.4) * sign), -2.4, 1.8);
-  let bend = whaleBend(along, stance.stroke);
+  const along = std.clamp(x / (std.max(std.abs(c), 0.4) * sign), -2.6, 2.2);
+  let bend = whaleBend(along - BEHIND, stance.stroke);
   if (stance.kind === DRAGON) bend = dragonBend(along, stance.stroke);
-  return bend * std.cos(stance.pitch);
+  // Seen from its end, as it turns round, there is no bend to see
+  return bend * std.cos(stance.pitch) * std.smoothstep(0.1, 0.7, std.abs(c));
 };
 
 /**
@@ -190,15 +193,15 @@ const whale = (p: d.v3f, stance: d.Infer<typeof Stance>) => {
   const belly = std.smoothstep(0.02, -0.12, mouth);
   const pleats = std.smoothstep(0, 0.8, std.sin(std.atan2(q.z, -q.y) * 17)) * belly;
   const jaw = std.smoothstep(0.05, 0.02, std.abs(mouth)) * std.smoothstep(0.3, 0.42, q.x);
-  const look = std.length(d.vec2f(q.x - 0.6, q.y - 0.05));
-  const eye = std.smoothstep(0.085, 0.065, look);
-  const lid = std.smoothstep(0.2, 0.14, look) * (1 - eye);
+  const gaze = d.vec2f(q.x - 0.66, q.y - 0.1);
+  const eye = std.smoothstep(0.12, 0.09, std.length(gaze / d.vec2f(1, 1 - stance.beat * 0.8)));
+  const lid = std.smoothstep(0.27, 0.2, std.length(gaze)) * (1 - eye);
   const back = std.smoothstep(-0.1, 0.3, q.y);
   const marks =
     pleats * std.smoothstep(-0.7, -0.1, q.x) * 0.85 +
     jaw +
     eye * 1.6 -
-    lid * 1.1 -
+    lid * 1.6 -
     belly * 1.05 +
     back * 0.85;
   return d.vec3f(all, std.mix(0.2, 0.95, belly * (1 - pleats)), marks);
@@ -252,61 +255,44 @@ const dragon = (p: d.v3f, stance: d.Infer<typeof Stance>) => {
   const along = std.saturate((p.x + 2.25) / 3.7);
   const crest = std.abs(std.fract(p.x * 3.4) - 0.5) * 2;
   const spine = std.smoothstep(0.35, 0.95, q.y / std.max(std.length(q.yz), 1e-3));
-  const girth = std.mix(0.03, 0.27, std.smoothstep(0, 0.55, along)) + spine * crest * 0.13;
-  const past = std.max(std.max(p.x - 1.45, -2.25 - p.x), 0);
+  const girth = std.mix(0.05, 0.32, std.smoothstep(0, 0.55, along)) + spine * crest * 0.13;
+  const past = std.max(std.max(p.x - 1.1, -2.25 - p.x), 0);
   let all = std.length(d.vec2f(std.max((std.length(q.yz) - girth) / slope, 0), past)) * 0.75;
   if (past <= 0 && std.length(q.yz) < girth) all = (std.length(q.yz) - girth) / slope;
 
-  const tuft = ellipsoid(q - d.vec3f(-2.25, 0.02, 0), d.vec3f(0.34, 0.2, 0.06)) * 0.7;
-  // Two pairs of legs that paddle
-  const leg = std.step(-0.1, p.x);
-  const stand = std.mix(-0.95, 0.65, leg);
-  const kick = std.sin(stance.stroke + leg * 2 + std.sign(q.z)) * 0.1;
-  const side = d.vec3f(q.x - stand, q.y, std.abs(q.z));
-  const knee = d.vec3f(0.08 + kick, -0.36, 0.3);
-  const foot = d.vec3f(0.24 + kick * 1.6, -0.56, 0.32);
-  const legs =
-    std.min(
-      sdCapsule(side, d.vec3f(0, -0.05, 0.12), knee, 0.105),
-      sdCapsule(side, knee, foot, 0.09),
-    ) * 0.6;
+  const tuft = ellipsoid(q - d.vec3f(-2.2, 0.02, 0), d.vec3f(0.36, 0.24, 0.08)) * 0.7;
 
-  const h = d.vec3f(p.x - 1.58, p.y - 0.08, p.z) / HEAD;
+  // The head is large, with its jaw open and its horns swept back, so that it reads in letters
+  const h = d.vec3f(p.x - 1.2, p.y - 0.05, p.z) / HEAD;
   const flat = d.vec3f(h.xy, std.abs(h.z));
-  const skull = ellipsoid(h, d.vec3f(0.38, 0.29, 0.28));
-  const snout = ellipsoid(h - d.vec3f(0.42, 0.02, 0), d.vec3f(0.4, 0.14, 0.2));
-  const drop = spin(d.vec2f(h.x - 0.05, h.y + 0.12), 0.28 + stance.beat * 0.4);
-  const jaw = ellipsoid(d.vec3f(drop.x - 0.3, drop.y, h.z), d.vec3f(0.36, 0.075, 0.15));
+  const skull = ellipsoid(h, d.vec3f(0.36, 0.28, 0.27));
+  const upper = spin(d.vec2f(h.x - 0.12, h.y - 0.02), -0.12);
+  const snout = ellipsoid(d.vec3f(upper.x - 0.34, upper.y, h.z), d.vec3f(0.42, 0.12, 0.18));
+  const nose = std.length(h - d.vec3f(0.8, 0.13, 0)) - 0.085;
+  const drop = spin(d.vec2f(h.x + 0.04, h.y + 0.16), 0.5 + stance.beat * 0.22);
+  const jaw = ellipsoid(d.vec3f(drop.x - 0.34, drop.y, h.z), d.vec3f(0.4, 0.075, 0.15));
   const horns = std.min(
-    sdCapsule(flat, d.vec3f(-0.05, 0.2, 0.12), d.vec3f(-0.42, 0.52, 0.2), 0.055),
-    sdCapsule(flat, d.vec3f(-0.42, 0.52, 0.2), d.vec3f(-0.72, 0.56, 0.26), 0.04),
+    sdCapsule(flat, d.vec3f(-0.02, 0.2, 0.1), d.vec3f(-0.34, 0.5, 0.18), 0.07),
+    sdCapsule(flat, d.vec3f(-0.34, 0.5, 0.18), d.vec3f(-0.74, 0.54, 0.22), 0.05),
   );
-  const mane = ellipsoid(
-    h + d.vec3f(0.34, 0, 0),
-    d.vec3f(0.36, 0.4 + 0.1 * std.sin(std.atan2(h.y, h.z) * 9), 0.36),
+  const beard = std.min(
+    sdCapsule(flat, d.vec3f(-0.12, -0.18, 0.12), d.vec3f(-0.4, -0.5, 0.16), 0.06),
+    sdCapsule(flat, d.vec3f(-0.26, 0, 0.18), d.vec3f(-0.66, 0.02, 0.3), 0.07),
   );
-  const curl = std.sin(h.x * 5 - stance.time * 4) * 0.1;
-  const whisker = std.max(
-    std.length(d.vec2f(h.y - 0.05 - curl - 0.12 * h.x, flat.z - 0.2)) - 0.035,
-    std.abs(h.x - 0.95) - 0.38,
-  );
-  const head = HEAD * opSmoothUnion(opSmoothUnion(skull, snout, 0.12), std.min(jaw, horns), 0.03);
+  const face = opSmoothUnion(opSmoothUnion(skull, snout, 0.12), nose, 0.05);
+  const head = HEAD * std.min(face, opSmoothUnion(jaw, skull, 0.06));
 
   const belly = std.smoothstep(-0.25, -0.65, q.y / std.max(std.length(q.yz), 1e-3));
   const scales = std.smoothstep(0.2, 0.9, std.sin(p.x * 26 + std.abs(q.z) * 9)) * 0.35;
-  let best = d.vec3f(all, std.mix(0.3, 0.95, belly), scales + spine * crest * 0.5);
-  if (std.min(tuft, whisker * HEAD) < best.x)
-    best = d.vec3f(std.min(tuft, whisker * HEAD), 0.95, 0.25);
-  if (legs < best.x) best = d.vec3f(legs, 0.35, 0.2);
-  if (mane * 0.6 * HEAD < best.x) {
-    best = d.vec3f(mane * 0.6 * HEAD, 0.95, 0.4 * std.sin(std.atan2(h.y, h.z) * 9));
-  }
+  let best = d.vec3f(all, std.mix(0.3, 0.6, belly), scales + spine * crest * 0.5 - belly * 0.5);
+  if (tuft < best.x) best = d.vec3f(tuft, 0.95, 0.25);
   if (head * 0.8 < best.x) {
-    const look = std.length(d.vec2f(h.x - 0.16, h.y - 0.1));
-    const eye = std.smoothstep(0.075, 0.055, look) * 2.4 - std.smoothstep(0.17, 0.13, look) * 1.1;
-    const nostril = std.smoothstep(0.06, 0.03, std.length(d.vec2f(h.x - 0.7, h.y - 0.08)));
-    best = d.vec3f(head * 0.8, 0.3, eye + nostril);
+    const gaze = std.length(d.vec2f(h.x - 0.12, h.y - 0.1));
+    const eye = std.smoothstep(0.085, 0.06, gaze) * 2.6 - std.smoothstep(0.19, 0.15, gaze) * 1.4;
+    best = d.vec3f(head * 0.8, 0.3, eye + std.smoothstep(0.02, -0.03, nose) * 0.5);
   }
+  const spikes = std.min(horns, beard) * HEAD * 0.8;
+  if (spikes < best.x) best = d.vec3f(spikes, 0.95, 0.3);
   return best;
 };
 
@@ -317,7 +303,7 @@ export const creature = (p: d.v3f, stance: d.Infer<typeof Stance>) => {
   const turned = spin(d.vec2f(p.x, nodded.y), stance.yaw);
   const q = d.vec3f(turned.x, nodded.x, turned.y);
   if (stance.kind === JELLYFISH) return jellyfish(q, stance);
-  if (stance.kind === WHALE) return whale(q, stance);
+  if (stance.kind === WHALE) return whale(q - d.vec3f(BEHIND, 0, 0), stance);
   if (stance.kind === HAND) return hand(q, stance);
   return dragon(q, stance);
 };

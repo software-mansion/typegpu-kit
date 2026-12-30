@@ -1,9 +1,17 @@
 import { passes, pipelines } from '@typegpu/kit';
 import { sdLine, sdRoundedBox2d } from '@typegpu/sdf';
-import { d, std, type TgpuReadonly, type TgpuRoot, type TgpuUniform } from 'typegpu';
+import {
+  d,
+  std,
+  tgpu,
+  type SampledFlag,
+  type TgpuReadonly,
+  type TgpuRoot,
+  type TgpuTexture,
+  type TgpuUniform,
+} from 'typegpu';
 import { flatAt, type Stance } from './creatures.ts';
 import { CELL, COLUMNS, ROWS } from './grid.ts';
-import type { Cell } from './matching.ts';
 import type { Palette, Pose, Tale } from './letters.ts';
 
 /** Bubbles, chips and the box to write in, each a body the creature can bump. */
@@ -17,11 +25,11 @@ export const Body = d.struct({
   going: d.vec2f,
   /** Cosine and sine of its angle, and the angle in radians. */
   turn: d.vec2f,
-  angle: d.f32,
-  scale: d.f32,
-  /** Half its size and its corner radius, in pixels. */
+  /** Where its shape is drawn from its middle, half its size and its corner radius, in pixels. */
+  shift: d.vec2f,
   half: d.vec2f,
   radius: d.f32,
+  angle: d.f32,
   alpha: d.f32,
   /** Colour in display values, with how much of it there is. */
   fill: d.vec4f,
@@ -45,6 +53,11 @@ const SPREAD = 54;
 /** How far the creature's shadow falls, in units. */
 const DROP = d.vec2f(20, 46);
 
+/** Nine places round a point, with what each counts for. */
+const BLUR = [-1, 0, 1].flatMap((y) =>
+  [-1, 0, 1].map((x) => d.vec3f(x, y, ((x === 0 ? 2 : 1) * (y === 0 ? 2 : 1)) / 16)),
+);
+
 const Vertex = d.struct({ position: d.vec4f, local: d.vec2f, body: d.u32 });
 const Shade = d.struct({ position: d.vec4f, local: d.vec2f });
 
@@ -55,7 +68,8 @@ export interface PageOptions {
   readonly stance: TgpuUniform<typeof Stance>;
   readonly scale: TgpuReadonly<d.F32>;
   readonly palette: TgpuUniform<typeof Palette>;
-  readonly cells: TgpuReadonly<d.WgslArray<typeof Cell>>;
+  /** What the creature covers, a texel to a cell. */
+  readonly coverage: TgpuTexture<{ size: [number, number]; format: 'rgba8unorm' }> & SampledFlag;
 }
 
 const clip = (pixel: d.v2f) => {
@@ -65,8 +79,8 @@ const clip = (pixel: d.v2f) => {
 };
 
 /** The paper, the bubbles on it and the creature's shadow, all under the letters. */
-export function createPage(_root: TgpuRoot, options: PageOptions) {
-  const { bodies, tale, pose, stance, scale, palette, cells } = options;
+export function createPage(root: TgpuRoot, options: PageOptions) {
+  const { bodies, tale, pose, stance, scale, palette, coverage } = options;
 
   const paper = passes.drawing({
     ...passes.fullScreen,
@@ -88,7 +102,7 @@ export function createPage(_root: TgpuRoot, options: PageOptions) {
       const local = corner * (body.half + SPREAD * tale.$.unit);
       const off = std.select(d.f32(0), d.f32(1), body.alpha > 0.004);
       return Vertex({
-        position: clip(body.at + turned(local, body.turn) * body.scale * off),
+        position: clip(body.at + turned(body.shift + local * off, body.turn)),
         local,
         body: instanceIndex,
       });
@@ -130,7 +144,7 @@ export function createPage(_root: TgpuRoot, options: PageOptions) {
       } else if (body.mark === CARET) {
         cover *= std.smoothstep(-0.25, 0.25, std.sin(tale.$.now * 6.4) + 0.35);
       }
-      const dark = shadow * (1 - cover) * body.fill.w * std.step(body.alpha, 2);
+      const dark = shadow * (1 - cover) * body.fill.w;
       const alpha = (cover + dark) * body.alpha;
       return d.vec4f((color * cover + SHADOW * dark) * body.alpha, alpha);
     },
@@ -140,23 +154,26 @@ export function createPage(_root: TgpuRoot, options: PageOptions) {
     draw: (pass) => pass.draw(4, BODIES),
   });
 
+  const covers = coverage.createView(d.texture2d(d.f32));
+  const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   /** How much of the creature is over a place, in em from the grid's middle, softly. */
   const over = (local: d.v2f, spread: number) => {
     'use gpu';
     const flat = flatAt(d.vec2f(local.x, -local.y) / scale.$, stance.$) * scale.$;
-    const at = d.vec2f(flat.x, -flat.y) / CELL + d.vec2f(COLUMNS, ROWS) * 0.5 - 0.5;
-    const first = std.floor(at) - 2;
+    const at = d.vec2f(flat.x, -flat.y);
     let sum = d.f32(0);
-    let weights = d.f32(0);
-    for (let k = d.u32(0); k < 36; k++) {
-      const cell = first + d.vec2f(d.f32(k % 6), d.f32(std.intdiv(k, 6)));
-      const gap = (cell - at) * CELL;
-      const weight = std.exp(-std.dot(gap, gap) / (spread * spread));
-      weights += weight;
-      if (cell.x < 0 || cell.y < 0 || cell.x >= COLUMNS || cell.y >= ROWS) continue;
-      sum += cells.$[d.u32(cell.y) * COLUMNS + d.u32(cell.x)]!.cover * weight;
+    for (const tap of tgpu.unroll(BLUR)) {
+      const uv = (at + tap.xy * spread) / (d.vec2f(COLUMNS, ROWS) * CELL) + 0.5;
+      const on = std.step(std.abs(uv.x - 0.5), 0.5) * std.step(std.abs(uv.y - 0.5), 0.5);
+      sum += std.textureSampleLevel(covers.$, smooth.$, uv, 0).x * tap.z * on;
     }
-    return sum / weights;
+    // It gathers from its lowest letters up, and is called back from its top
+    const front = 0.5 - local.y / (ROWS * CELL.y);
+    const there = std.smoothstep(0, 0.35, tale.$.present * 1.35 - front);
+    // A finger parts it with the letters
+    const gap = pose.$.at + turned(local, pose.$.turn) * pose.$.em - tale.$.pointer;
+    const parted = std.smoothstep(130, 60, std.length(gap) / tale.$.unit) * tale.$.touch;
+    return sum * there * tale.$.whole * (1 - 0.85 * parted);
   };
 
   const shadeAt = (vertexIndex: number, drop: d.v2f) => {
@@ -179,8 +196,7 @@ export function createPage(_root: TgpuRoot, options: PageOptions) {
     },
     pixelOf: ({ local }) => {
       'use gpu';
-      const alpha =
-        std.smoothstep(0, 1, over(local, d.f32(1.7))) * 0.15 * tale.$.present * tale.$.whole;
+      const alpha = std.smoothstep(0, 1, over(local, d.f32(1.5))) * 0.15;
       return d.vec4f(std.mix(SHADOW, palette.$.deep, 0.5) * alpha, alpha);
     },
     blend: pipelines.blend.over,
@@ -197,8 +213,7 @@ export function createPage(_root: TgpuRoot, options: PageOptions) {
     },
     pixelOf: ({ local }) => {
       'use gpu';
-      const alpha =
-        std.smoothstep(0.1, 0.9, over(local, d.f32(0.75))) * 0.13 * tale.$.present * tale.$.whole;
+      const alpha = std.smoothstep(0.1, 0.9, over(local, d.f32(0.6))) * 0.13;
       return d.vec4f(std.mix(palette.$.light, palette.$.mid, 0.4) * alpha, alpha);
     },
     blend: pipelines.blend.over,

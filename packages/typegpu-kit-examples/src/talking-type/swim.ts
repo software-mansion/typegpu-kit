@@ -3,12 +3,13 @@ import { DRAGON, HAND, JELLYFISH, WHALE, type Stance } from './creatures.ts';
 import { ANSWER, type Chat } from './chat.ts';
 import type { Pose } from './letters.ts';
 
-/** A kind's half extent in em, for bumping, and where its head is from its middle. */
+/** A kind's half extent in em, for bumping, where its head is from its middle, and
+ * the units of an em on a narrow page. */
 const BUILDS = {
-  [JELLYFISH!]: { reach: [11.5, 14], head: [0, -12] },
-  [WHALE!]: { reach: [17, 7], head: [15, 0] },
-  [HAND!]: { reach: [9, 13], head: [0, -8] },
-  [DRAGON!]: { reach: [17, 8], head: [15, -1] },
+  [JELLYFISH!]: { reach: [11.5, 14], head: [0, -12], em: 13.6 },
+  [WHALE!]: { reach: [17, 7], head: [15, 0], em: 11.2 },
+  [HAND!]: { reach: [9, 13], head: [0, -8], em: 13.6 },
+  [DRAGON!]: { reach: [21, 9], head: [20, -1], em: 9.6 },
 } as const;
 /** Seconds of a jellyfish's beat, and the part of it that contracts. */
 const BEAT = 2.1;
@@ -18,6 +19,9 @@ const EAGER = 5.5;
 const FASTEST = 620;
 /** How hard it pushes what it bumps. */
 const PUSH = 13000;
+
+/** How far a long creature turns its face to the reader, in radians. */
+const SIDELONG = 0.32;
 
 const smooth = (from: number, to: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - from) / (to - from)));
@@ -59,6 +63,10 @@ export function createSwim(
     get going(): readonly [number, number] {
       return going;
     },
+    /** Whether it is turning round, seen from its end. */
+    get turning() {
+      return (kind === WHALE || kind === DRAGON) && Math.abs(Math.cos(yaw)) < 0.85;
+    },
     /** Whether a point of the page, in pixels, is on the creature. */
     holds(x: number, y: number) {
       const { reach } = buildOf();
@@ -70,11 +78,11 @@ export function createSwim(
       kind = next;
       const card = chat.things[ANSWER]!;
       at[0] = card.goal[0];
-      at[1] = card.goal[1] - card.half[1] + (chat.wide ? 208 : 200) * chat.unit;
+      at[1] = card.goal[1] - card.half[1] + (kind === HAND ? 270 : 322) * chat.unit;
       going[0] = going[1] = lean = 0;
       facing = 1;
       angle = 0;
-      yaw = kind === JELLYFISH ? 0.3 : kind === HAND ? 0 : -0.5;
+      yaw = kind === JELLYFISH ? 0.3 : kind === HAND ? 0 : -SIDELONG;
       pulse = 0;
       stroke = kind === HAND ? 0 : 1.2;
     },
@@ -84,27 +92,30 @@ export function createSwim(
       const { unit } = chat;
       const [width, height] = size;
       const build = buildOf();
-      em = (chat.wide ? 20 : 13.6) * unit;
+      em = (chat.wide ? 20 : build.em) * unit;
       time += dt;
 
-      const free = smooth(1.3, 2.6, out);
+      const free = smooth(2.2, 3.4, out);
       const goal: [number, number] = [at[0], at[1]];
       if (lead.at && !lead.still) {
         goal[0] = lead.at[0] - build.head[0] * em * facing;
         goal[1] = lead.at[1] - build.head[1] * em;
       } else if (!lead.still) {
         // On its own it goes up to the question first, and then round the page
-        const turn = (out - 2.2) * 0.62 * pace;
+        const turn = (out - 3) * 0.62 * pace;
         const long = kind === WHALE || kind === DRAGON;
-        const roam = [width * (width > height ? (long ? 0.13 : 0.2) : 0.1), height * 0.13] as const;
-        const middle = [width / 2, height * 0.55] as const;
+        const roam = [
+          width * (width > height ? (long ? 0.13 : 0.2) : 0.1),
+          height * 0.105,
+        ] as const;
+        const middle = [width / 2, height * (kind === HAND ? 0.53 : 0.585)] as const;
         goal[0] = middle[0] + Math.sin(turn + 0.5) * roam[0];
         goal[1] = middle[1] - Math.cos(turn * 1.3) * roam[1];
       }
 
       let thrust = 1;
       if (kind === JELLYFISH) {
-        // Letters gather into a closed bell, which opens in one long first breath
+        // Its letters gather into a closed bell, which opens in one long first breath
         pulse += (dt / BEAT) * pace * free;
         const phase = pulse % 1;
         thrust = 0.45 + 2.1 * smooth(0, CLOSING * 0.6, phase) * (1 - smooth(CLOSING, 0.75, phase));
@@ -136,13 +147,13 @@ export function createSwim(
         toYaw = clamp(vx * 0.003, 0.6);
         stroke += dt * 5.6 * pace;
         // It waves, once its letters have gathered
-        toAngle = clamp(vx * 0.0012, 0.3) + Math.sin(stroke) * 0.62 * smooth(1.6, 2.4, out);
+        toAngle = clamp(vx * 0.0012, 0.3) + Math.sin(stroke) * 0.62 * smooth(2.1, 2.9, out);
       } else {
-        toYaw = facing > 0 ? -0.5 : Math.PI + 0.5;
+        toYaw = facing > 0 ? -SIDELONG : Math.PI + SIDELONG;
         toAngle = clamp((vy / Math.max(speed, 90)) * 0.55, 0.45) * facing;
         stroke += dt * (kind === WHALE ? 2 + speed * 0.008 : 3.4 + speed * 0.008) * pace;
       }
-      yaw += (toYaw - yaw) * (1 - Math.exp(-dt * 3.2));
+      yaw += (toYaw - yaw) * (1 - Math.exp(-dt * (sideways ? 4.5 : 3.2)));
       angle += (toAngle - angle) * (1 - Math.exp(-dt * 3));
       lean += (clamp(-going[0] / (em * 22), 0.5) - lean) * (1 - Math.exp(-dt * 2.2));
 
@@ -150,18 +161,21 @@ export function createSwim(
       if (kind === JELLYFISH) {
         const phase = pulse % 1;
         beat = smooth(0, CLOSING, phase) * (1 - smooth(CLOSING + 0.08, 0.95, phase));
-        const first = 1 - smooth(1.25, 1.9, out);
+        const first = 1 - smooth(2.05, 2.7, out);
         beat = Math.max(beat, first * 0.95);
+      } else if (kind === WHALE) {
+        // It blinks
+        beat = smooth(0.93, 0.955, (time / 3.4) % 1) * (1 - smooth(0.97, 1, (time / 3.4) % 1));
       } else if (kind === DRAGON) {
         beat = 0.5 + 0.5 * Math.sin(time * 1.7);
       } else if (kind === HAND) {
-        beat = 0.7 * (1 - smooth(1, 1.7, out));
+        beat = 0.7 * (1 - smooth(1.9, 2.6, out));
       }
       stance.write({
         kind,
         time,
         yaw,
-        pitch: kind === JELLYFISH ? -0.24 : kind === WHALE ? 0.42 : kind === DRAGON ? 0.18 : 0.05,
+        pitch: kind === JELLYFISH ? -0.24 : kind === WHALE ? 0.24 : kind === DRAGON ? 0.18 : 0.05,
         beat,
         stroke,
         lean,

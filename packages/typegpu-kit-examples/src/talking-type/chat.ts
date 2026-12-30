@@ -27,7 +27,7 @@ const COLORS = {
   none: d.vec4f(),
 };
 /** Seconds from a line's letting go to that of the one over it, and along a line, per unit. */
-const NEXT = 0.055;
+const NEXT = 0.15;
 const PEEL = 0.42 / 680;
 /** How a bumped body springs back. */
 const STIFF = 95;
@@ -49,6 +49,9 @@ interface Thing {
   edge: d.v4f;
   lift: number;
   mark: number;
+  /** From 0 to 1, how far it has shrunk to the note it holds, and to what. */
+  tucked: number;
+  tuck: number;
   /** The share of a push it takes. */
   give: number;
   /** How fast it moves to a new place, per second. */
@@ -70,6 +73,8 @@ const thing = (): Thing => ({
   edge: COLORS.none,
   lift: 0,
   mark: PLAIN,
+  tucked: 0,
+  tuck: 0,
   give: 1,
   haste: 9,
 });
@@ -103,6 +108,8 @@ export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: F
   let size = [0, 0];
   /** The question whose bubble is up, 0 or 1. */
   let asked = 0;
+  /** Half the size of the answer's bubble round its note alone, in pixels. */
+  let note = [0, 0];
   let dirty = true;
 
   /** Sets `words` into the rows from `first`, clears up to `room`, and returns the text's layout. */
@@ -178,7 +185,7 @@ export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: F
 
   /** The answer's letters, written from `born`, and the order they let go and come back in. */
   const setAnswer = (topic: number, born: (k: number) => number) => {
-    const { answer: string, note } = TOPICS[topic]!;
+    const { answer: string, note: said } = TOPICS[topic]!;
     const pad = (shape === WIDE ? 32 : 20) * unit;
     const wideness = shape.column * unit;
     const em = shape.body * unit;
@@ -199,13 +206,14 @@ export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: F
       born,
     });
     const small = shape.label * unit;
-    set(NOTED, 48, note, {
+    const noted = set(NOTED, 48, said, {
       body: ANSWER,
       em: small,
       tone: NOTE,
       left: -wideness / 2 + 24 * unit,
-      top: tall / 2 - 22 * unit - small,
+      top: -tall / 2 + 15 * unit,
     });
+    note = [noted.width / 2 + 24 * unit, noted.height / 2 + 15 * unit];
     // The full stop lands last. From there the lines let go one after another, each from its end
     let end = 0;
     let line = 0;
@@ -341,7 +349,7 @@ export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: F
     going: d.vec2f(),
     turn: d.vec2f(1, 0),
     angle: 0,
-    scale: 1,
+    shift: d.vec2f(),
     half: d.vec2f(1),
     radius: 0,
     alpha: 0,
@@ -404,13 +412,26 @@ export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: F
       body.haste = 7;
     },
 
+    /** Whether a point of the page, in pixels, is on body `index` as it is drawn. */
+    covers(index: number, [x, y]: readonly [number, number]) {
+      const { at, shift, half, alpha } = staging[index]!;
+      const [right, down] = [x - at.x - shift.x, y - at.y - shift.y];
+      return alpha > 0.5 && Math.abs(right) < half.x && Math.abs(down) < half.y;
+    },
+
+    /** Hides the answer's bubble until the next answer opens it. */
+    hide() {
+      const card = things[ANSWER]!;
+      card.alpha = card.shown = 0;
+    },
+
     /** Moves the last question and answer up and off the page. */
     scroll() {
-      const by = size[1]! * 0.92;
+      const by = size[1]! * 0.3;
       for (const index of [ANSWER, FIRST + asked]) {
         const body = things[index]!;
         body.goal[1] -= by;
-        body.haste = 3;
+        body.haste = 2.5;
         body.alpha = 0;
       }
     },
@@ -419,6 +440,7 @@ export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: F
     open() {
       const card = things[ANSWER]!;
       jump(ANSWER);
+      card.tucked = card.tuck = 0;
       card.shown = 0;
       card.alpha = 1;
       card.haste = 9;
@@ -461,9 +483,16 @@ export function createChat(root: TgpuRoot, surface: Surface, rows: Rows, font: F
         row.turn.x = Math.cos(body.angle);
         row.turn.y = Math.sin(body.angle);
         row.angle = body.angle;
-        row.half.x = body.half[0];
-        row.half.y = body.half[1];
-        row.radius = body.radius;
+        body.tucked += (body.tuck - body.tucked) * (1 - Math.exp(-dt * 7));
+        const less = [
+          (body.half[0] - note[0]) * body.tucked,
+          (body.half[1] - note[1]) * body.tucked,
+        ] as const;
+        row.half.x = body.half[0] - less[0];
+        row.half.y = body.half[1] - less[1];
+        row.shift.x = -less[0];
+        row.shift.y = -less[1];
+        row.radius = Math.min(body.radius, row.half.y);
         row.alpha = body.shown;
         const own = i === FIRST || i === SECOND || i === GO || i === CURSOR;
         row.fill = own ? glow : body.fill;

@@ -15,6 +15,8 @@ import { TOPICS } from './words.ts';
 
 /** The longest a frame counts for, in seconds. */
 const LONGEST = 1 / 30;
+/** The share of the answer's spaces the creature has room for. */
+const SPACED = 0.5;
 /** Seconds the pointer leads the creature after it last moved. */
 const LEADS = 3.5;
 
@@ -64,6 +66,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     bodies: chat.bodies,
     cells,
     places: matching.places.buffer.as('readonly'),
+    held: matching.held.buffer.as('readonly'),
   });
   const page = createPage(root, {
     bodies: chat.bodies,
@@ -72,7 +75,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     stance: rows.stance,
     scale: fitted,
     palette: letters.palette,
-    cells,
+    coverage: matching.coverage,
   });
   const picture = passes.create(root, { color: surface, label: 'talking type' });
   picture.add(...page.drawings, letters.drawing);
@@ -102,10 +105,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let bumping = false;
 
   const at = (x: number, y: number): [number, number] => [x * surface.width, y * surface.height];
-  const within = (index: number, [x, y]: readonly [number, number]) => {
-    const { rest, half, shown } = chat.things[index]!;
-    return shown > 0.5 && Math.abs(x - rest[0]) < half[0] && Math.abs(y - rest[1]) < half[1];
-  };
   const wake = () => {
     story.touch();
     if (values.sound) sound.wake();
@@ -123,17 +122,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     press(x, y) {
       wake();
       pointer = at(x, y);
-      const chip = TOPICS.findIndex((_, i) => within(CHIPS + i, pointer));
+      const chip = TOPICS.findIndex((_, i) => chat.covers(CHIPS + i, pointer));
       if (chip >= 0) {
         chat.things[CHIPS + chip]!.pace[1] += 260 * chat.unit;
         story.ask(chip);
-        sound.tick();
-      } else if (within(GO, pointer) || within(BOX, pointer)) {
+        if (values.sound) sound.tick();
+      } else if (chat.covers(GO, pointer) || chat.covers(BOX, pointer)) {
         story.ask((story.topic + 1) % TOPICS.length);
       } else if (story.out && swim.holds(...pointer)) {
         blow = 1;
-        sound.scatter();
-      } else if (within(ANSWER, pointer)) {
+        if (values.sound) sound.scatter();
+      } else if (chat.covers(ANSWER, pointer)) {
         story.call();
       }
     },
@@ -177,7 +176,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const dt = Math.min(frame.dt, LONGEST);
       now += dt;
       const first = frames === 0;
-      const resized = chat.fit(story.topic);
+      const resized = chat.fit(story.asked);
       if (resized) story.refit(first);
       const letting = story.update(now);
       const { freed, called, length } = story;
@@ -210,24 +209,27 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         whole,
         touch,
         pointer: d.vec2f(...pointer),
-        burst: d.vec2f(...pointer),
         blow,
       });
-      whole = blow > 0 ? 0.1 : whole + (1 - whole) * clock.ease(dt, 1.6);
+      const steady = swim.turning ? 0 : 1;
+      whole = blow > 0 ? 0.1 : whole + (steady - whole) * clock.ease(dt, steady ? 2 : 12);
       blow = 0;
       matching.rule.write({
         frame: frames++,
         length: length.characters,
-        wanted: length.letters,
+        letters: length.letters,
+        wanted: length.letters + (length.characters - length.letters) * SPACED,
         shape: values.shape,
         words: values.words,
         contrast: values.contrast,
+        fit: swim.turning ? 0 : 3.5,
         dt,
       });
 
-      source.record(frame);
+      // While the text rests in its bubble there is no creature to look at
+      if (story.near) source.record(frame);
       const compute = frame.encoder.beginComputePass();
-      matching.look(compute);
+      if (story.near) matching.look(compute);
       if (letting) matching.compose(compute);
       if (story.out) matching.trade(compute);
       letters.fly(compute);
