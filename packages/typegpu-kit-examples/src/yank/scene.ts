@@ -53,7 +53,7 @@ const BARE = 0.004;
 /** A body leaning past this no longer stands: the cosine of its lean. */
 const STANDS = 0.86;
 /** The same for the coin, which leans as it spins. */
-const LEANS = 0.35;
+const LEANS = 0.2;
 
 /** The tablecloth trick: a phone's wallpaper as a real cloth, and its icons standing on it. */
 export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
@@ -252,7 +252,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           const least = k === COIN ? LEANS : STANDS;
           if (k !== DOCK && body.upright > least && body.position.y > -0.05) up++;
         }
-        lies = latest[COIN]!.upright < 0.12;
+        const coin = latest[COIN]!.upright;
+        if (lies !== coin < 0.12) {
+          lies = !lies;
+          if (lies) audio.ring();
+        }
         // What fell stays fallen
         standing = Math.min(standing, up);
       }
@@ -292,7 +296,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const compute = frame.encoder.beginComputePass();
       if (fresh) {
         cloth.drape(compute);
-        for (let k = 0; k < SETTLE; k++) cloth.step(compute, () => solver.step(compute));
+        for (let k = 0; k < SETTLE; k++) cloth.step(compute, true, () => solver.step(compute));
       }
       if (stack) cloth.stack(compute);
       if (take) {
@@ -300,23 +304,27 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           origin: take.by === 'ray' ? d.vec3f(...take.origin) : d.vec3f(),
           direction: take.by === 'ray' ? d.vec3f(...take.direction) : d.vec3f(0, 0, 1),
           chosen: take.by === 'ray' ? -1 : HANDLE,
-          wide: take.by === 'hem' ? 1.15 : 0.62,
+          // Two hands lay a cloth by its corners, a little slack between them
+          wide: take.by === 'hem' ? 0.6 : 0.62,
+          aside: take.by === 'hem' ? 0.46 : 0,
+          apart: take.by === 'hem' ? 0.97 : 1,
           deep: 0.14,
           hand: d.vec3f(...hand),
         });
       }
-      for (let k = 0; k < steps; k++) cloth.step(compute, () => solver.step(compute));
+      const folds = director.cling === 0;
+      for (let k = 0; k < steps; k++) cloth.step(compute, folds, () => solver.step(compute));
       if (steps > 0) director.arrive();
       cloth.survey(compute);
       compute.end();
-      fresh = false;
 
       const over = phase === 'after';
       if (over && director.mine && standing > 0) best = Math.max(best, director.speed);
       lit += ((phase === 'lift' || phase === 'lay' ? 0.35 : 1) - lit) * clock.ease(dt, 4);
       told += ((over ? 1 : 0) - told) * clock.ease(dt, over ? 5 : 8);
-      if (over) verdict.write(frame, standing, director.speed, best);
+      if (over || fresh) verdict.write(frame, standing, director.speed, best);
       verdict.show(told, shot.tall);
+      fresh = false;
       touch.show(
         director.grip > 0 && (phase === 'tug' || phase === 'held' || phase === 'whip'),
         clock.ease(dt, 14),

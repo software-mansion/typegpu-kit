@@ -367,7 +367,15 @@ export function createSolver(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>,
     spin = turned(turn, unturned(turn, world) * shape.ease);
 
     const knock = std.max(std.length(velocity - falling) - GRAVITY * now.dt * 2, 0);
-    const stand = turned(turn, d.vec3f(0, 1, 0)).y;
+    const axle = turned(turn, d.vec3f(0, 0, 1)).y;
+    // A disc stands on any part of its rim
+    const stand = std.select(
+      turned(turn, d.vec3f(0, 1, 0)).y,
+      std.sqrt(std.max(1 - axle * axle, 0)),
+      shape.coin > 0,
+    );
+    // Every thread has read the others by now
+    std.storageBarrier();
     bodies.$[me] = Body({
       position: body.position + velocity * now.dt,
       upright: stand,

@@ -10,7 +10,7 @@ import {
   targets,
   type Surface,
 } from '@typegpu/kit';
-import { d, std, type TgpuMutable, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu, type TgpuMutable, type TgpuRoot } from 'typegpu';
 import { CELLS, cells, GLAZES, type Faces } from './faces.ts';
 import { GLASS, GLASS_HALF, type ScreenUi } from './screen.ts';
 import { createShells, PHONE_ROW } from './shells.ts';
@@ -168,7 +168,8 @@ export function createIcons(root: TgpuRoot, options: IconsOptions) {
     glaze.metallic = skin.metal;
     let lit = shading.shade(glaze, point);
     // A little light runs under the glaze, so the clay never looks flat
-    lit += color * (1 - skin.metal) * 0.05;
+    // and gold keeps some of the room where it would mirror only black glass
+    lit += color * std.mix(0.05, 0.09, skin.metal);
     return lit;
   };
 
@@ -199,12 +200,14 @@ export function createIcons(root: TgpuRoot, options: IconsOptions) {
         0.026;
       const frame = materials.metal(d.vec3f(0.72, 0.62, 0.52), 0.3);
       const steel = shading.shade(frame, point);
-      const mirrored = std.textureSampleLevel(
-        mirror.color.$,
-        smooth.$,
-        at.position.xy / passes.viewport.$.size,
-        0,
-      );
+      // Four taps round off the steps of its lower resolution
+      let mirrored = d.vec4f();
+      for (const x of tgpu.unroll([-1, 1])) {
+        for (const y of tgpu.unroll([-1, 1])) {
+          const spread = (at.position.xy + d.vec2f(x, y)) / passes.viewport.$.size;
+          mirrored += std.textureSampleLevel(mirror.color.$, smooth.$, spread, 0) * 0.25;
+        }
+      }
       const facing = std.saturate(std.dot(point.normal, point.view));
       const fresnel = 0.06 + 0.94 * std.pow(1 - facing, 5);
       let around = environment.reflection(std.reflect(point.view * -1, point.normal), 0.04);
@@ -237,8 +240,9 @@ export function createIcons(root: TgpuRoot, options: IconsOptions) {
       const eye = cameras.current.$.position * d.vec3f(1, -1, 1);
       // It fades with height, as a polished screen's reflection does
       const facing = std.dot(std.normalize(at.normal), std.normalize(eye - at.world));
-      const seen = std.exp(-at.world.y * 2.2) * std.smoothstep(0, 0.3, facing);
-      return d.vec4f(std.min(glazed(at, eye), d.vec3f(1.6)) * seen, seen);
+      const seen = std.exp(-at.world.y * 2.2);
+      const rim = std.smoothstep(0.1, 0.45, facing);
+      return d.vec4f(std.min(glazed(at, eye), d.vec3f(1.6)) * (seen * rim), seen);
     },
     draw: (pass) => pass.drawIndexed(shells.parts[PHONE_ROW].first),
   });

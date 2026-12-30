@@ -15,6 +15,10 @@ const Grab = d.struct({
   hand: d.vec3f,
   /** How far into the cloth the grip reaches. */
   deep: d.f32,
+  /** How far to each side of it two hands hold, or 0 for one. */
+  aside: d.f32,
+  /** How far apart they stay, as a share of the cloth between them. */
+  apart: d.f32,
 });
 
 type Sheet = TgpuMutable<typeof Points>;
@@ -57,9 +61,11 @@ export function createHands(
         d.f32(gid.x) - d.f32(middle % COLUMNS),
         d.f32(gid.y) - d.f32(std.intdiv(middle, COLUMNS)),
       ) * SPACING;
-    const reach = std.length(off / d.vec2f(grab.$.wide, grab.$.deep));
+    const beside = d.vec2f(std.abs(off.x) - grab.$.aside, off.y);
+    const reach = std.length(beside / d.vec2f(grab.$.wide, grab.$.deep));
     const firm = 1 - std.smoothstep(0.4, 1, reach);
-    holds.$[i] = d.vec4f(main.$[i].xyz - grab.$.hand, firm);
+    const from = main.$[i].xyz - grab.$.hand;
+    holds.$[i] = d.vec4f(from * d.vec3f(grab.$.apart, 1, 1), firm);
   });
 
   /** Lays the cloth over the phone, its margins straight down, for the steps to settle. */
@@ -93,8 +99,14 @@ export function createHands(
 
   return {
     held,
-    /** Lays the cloth down flat at once. */
-    drape: (pass: TgpuComputePass) => over(pass, draping),
+    /**
+     * Lays the cloth down flat at once. Runs the other kernels before it, as each makes its bindings
+     * on its first run, which would be in the middle of a pull.
+     */
+    drape(pass: TgpuComputePass) {
+      nearest.write(0);
+      for (const kernel of [seeking, holding, stacking, draping]) over(pass, kernel);
+    },
     /** Folds it away behind the phone, for a hand to draw out. */
     stack: (pass: TgpuComputePass) => over(pass, stacking),
 

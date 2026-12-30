@@ -28,6 +28,16 @@ const ROD_FIRST = COLUMNS / 2 - ROD.reach;
 const CAP = 4;
 const RINGS = ROD_RINGS + CAP * 2;
 
+/** Where it was ironed flat in its drawer: metres between its folds, and how far one softens. */
+const PRESSED = { every: d.vec2f(0.34, 0.41), soft: 0.014 };
+
+/** How far the folds it was kept in tilt the cloth at a point of it. */
+const pressedAt = (at: d.v2f) => {
+  'use gpu';
+  const off = (std.fract(at / PRESSED.every) - 0.5) * PRESSED.every;
+  return std.sign(off) * std.exp(std.abs(off) * (-1 / PRESSED.soft));
+};
+
 /** Satin's gloss, stretched across its threads, which run along `thread`. */
 const gloss = (thread: d.v3f, half: d.v3f, tight: number) => {
   'use gpu';
@@ -103,7 +113,10 @@ export function createVeil(root: TgpuRoot, cloth: Cloth, studio: Studio, print: 
       const ply = weft.at * fine;
       const twill = std.sin(ply.x + ply.y * 0.5) * near;
       const nap = std.sin(ply.y * 1.7 - ply.x * 0.3) * near;
-      const normal = std.normalize(smooth * side + thread * (twill * 0.07) + cross * (nap * 0.05));
+      const crease = pressedAt(weft.at) * 0.16;
+      const normal = std.normalize(
+        smooth * side + thread * (twill * 0.07 + crease.x) + cross * (nap * 0.05 + crease.y),
+      );
 
       const inset = std.min(
         CLOTH_SIZE[0] * 0.5 - std.abs(weft.at.x),
@@ -137,7 +150,7 @@ export function createVeil(root: TgpuRoot, cloth: Cloth, studio: Studio, print: 
 
       const half = std.normalize(toSun + toEye);
       const lit = std.saturate(std.dot(normal, toSun) * 1.5 + 0.1);
-      const shine = gloss(thread, half, d.f32(60)) * 0.15 + gloss(cross, half, d.f32(20)) * 0.08;
+      const shine = gloss(thread, half, d.f32(60)) * 0.12 + gloss(cross, half, d.f32(20)) * 0.05;
       const graze = std.pow(1 - std.saturate(std.dot(normal, toEye)), 3.5);
       const silk = std.mix(dye, d.vec3f(1), 0.35);
       light += silk * sun * (shine * lit * share * look.sheen);

@@ -125,7 +125,7 @@ export const PLAYERS = COUNT - 1;
 /** A thing's motion. */
 export const Body = d.struct({
   position: d.vec3f,
-  /** How far it leans, as the cosine between its up and the world's. */
+  /** How far it leans, as the cosine between its up and the world's, or a disc's plane and it. */
   upright: d.f32,
   /** Its turn from rest, a unit quaternion. */
   turn: d.vec4f,

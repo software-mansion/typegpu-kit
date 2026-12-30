@@ -12,7 +12,8 @@ const LINES = [
   { y: 390, em: 92, ink: 0.9 },
   { y: 510, em: 92, ink: 0.9 },
 ] as const;
-const INK = d.vec3f(1.5, 1.38, 1.2);
+/** How dark the ink is over the backdrop's own light. */
+const INK = 0.13;
 
 const Place = d.struct({
   /** Where it starts from the top left, as a share of the picture, and its width as one. */
@@ -54,7 +55,7 @@ export function createVerdict(root: TgpuRoot, font: Font) {
         (pixel - now.corner * size) / d.vec2f(wide, wide * (SHEET.height / SHEET.width));
       const ink = std.textureSampleLevel(sheet.ink.$, smooth.$, across, 0).x;
       const inside = across.x > 0 && across.y > 0 && across.x < 1 && across.y < 1;
-      return std.mix(light, INK, std.select(d.f32(0), ink * now.share, inside));
+      return light * std.mix(1, INK, std.select(d.f32(0), ink * now.share, inside));
     },
 
     /** Writes the lines when they change. */

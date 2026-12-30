@@ -124,6 +124,9 @@ export function createAudio() {
       }
     },
 
+    /** Rings the coin once it lies down. */
+    ring: () => strike(COIN, 1.6, 1),
+
     close() {
       void desk?.context.close();
       desk = undefined;

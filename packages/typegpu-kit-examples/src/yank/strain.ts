@@ -5,8 +5,8 @@ import { at, COLUMNS, kernelOf, Points, ROWS, SPACING, type Moment } from './wea
 
 /** The strides one step pulls taut, in particles, coarse first: long ones carry a yank across. */
 const STRIDES = [48, 16, 5, 1] as const;
-/** How far one pass moves a particle, over the mean of its corrections. */
-const RELAX = 1.55;
+/** How far one pass moves a particle, over the mean of its corrections. At 1.55 hems buckle into shreds. */
+const RELAX = 1.2;
 
 /** The kernels that take the strain out of `points`, from the first to the second and back again. */
 export function createStrain(

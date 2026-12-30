@@ -5,6 +5,7 @@ import { d, std, tgpu, type TgpuComputePass, type TgpuMutable, type TgpuRoot } f
 import {
   Bodies,
   COUNT,
+  DOCK,
   FLOOR,
   GRAVITY,
   PHONE,
@@ -63,6 +64,8 @@ export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) 
   const holds = root.createMutable(Points);
   /** The unit normal, and how folded the cloth is there. */
   const normals = root.createMutable(Points);
+  /** The same before they are evened out. */
+  const facings = root.createMutable(Points);
   const map = root.createMutable(d.arrayOf(d.atomic(d.i32), CELLS * 3));
   /** Steps run since the frame began. */
   const tick = root.createMutable(d.u32);
@@ -96,7 +99,7 @@ export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) 
     if (now.cling > 0) {
       const flat = flatOf(gid.xy);
       const inside = std.smoothstep(0.1, -0.05, roundRect(flat, PHONE_HALF, PHONE.corner));
-      const drawn = std.min(now.cling * now.dt, 0.2) * (0.25 + 0.75 * inside);
+      const drawn = std.min(now.cling * now.dt, 0.2) * (0.4 + 0.6 * inside);
       next += (laidAt(flat) - start) * drawn;
       // Whatever slipped into the phone comes out on the side it belongs to
       const sunk = roundRect(next.xz, PHONE_HALF, PHONE.corner);
@@ -208,10 +211,21 @@ export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) 
       const shape = shapes.$[k];
       const away = p - body.position;
       if (std.dot(away, away) > std.dot(shape.half, shape.half) + 0.01) continue;
-      const out = slabOut(unturned(body.turn, away), shape.half, shape.corner);
-      const deep = THICK * 0.5 - out.w;
+      let half = d.vec3f(shape.half);
+      if (k === DOCK && now.hover < 0 && body.upright > 0.97 && from.y > body.position.y) {
+        // A flap that flips up beside the low tray slides under it, and is not dragged across it
+        half = d.vec3f(half.x, 1, half.z);
+      }
+      const out = slabOut(unturned(body.turn, away), half, shape.corner);
+      let deep = THICK * 0.5 - out.w;
       if (deep <= -THICK) continue;
-      const normal = turned(body.turn, out.xyz);
+      let normal = turned(body.turn, out.xyz);
+      if (out.w < 0 && normal.y > 0.5 && from.y < body.position.y) {
+        // It came from below, so it goes back there and not up through a thin thing
+        const height = std.abs(std.dot(shape.half, std.abs(unturned(body.turn, normal))));
+        deep = height * 2 - deep + THICK;
+        normal = normal * -1;
+      }
       const drift = (body.velocity + std.cross(body.spin, away)) * now.dt;
       let weight = d.f32(0);
       if (normal.y < -0.7 && p.y < UNDERFOOT) {
@@ -236,8 +250,8 @@ export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) 
       PHONE.corner - PHONE.rim,
     );
     const above = slab.w - PHONE.rim;
-    if (above < THICK * 0.5) {
-      p = rubbed(p, from, slab.xyz, THICK * 0.5 - above, still, pressed);
+    if (above < THICK * 0.9) {
+      p = rubbed(p, from, slab.xyz, THICK * 0.9 - above, still, pressed);
     }
     if (p.y < FLOOR + THICK) {
       p = rubbed(p, from, d.vec3f(0, 1, 0), FLOOR + THICK - p.y, still, 0);
@@ -284,10 +298,30 @@ export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) 
     const normal = facing / std.max(std.length(facing), 1e-9);
     // Above 0 in a hollow and below 0 on a ridge, over a spacing
     const hollow = std.dot((right + left + ahead + back) * 0.25 - p, normal) / (SPACING * 2);
-    normals.$[at(gid.x, gid.y)] = d.vec4f(normal, hollow);
+    facings.$[at(gid.x, gid.y)] = d.vec4f(normal, hollow);
     if (p.y > -0.01 && roundRect(p.xz, PHONE_HALF, PHONE.corner) < 0) {
       std.atomicAdd(covering.$, 1);
     }
+  });
+
+  const facingAt = (column: number, row: number) => {
+    'use gpu';
+    const x = std.clamp(column, 0, COLUMNS - 1);
+    const y = std.clamp(row, 0, ROWS - 1);
+    return d.vec4f(facings.$[at(d.u32(x), d.u32(y))]);
+  };
+  /** Evens the normals out, as the threads of a real cloth bend no finer. */
+  const evening = kernelOf(root, ({ gid }) => {
+    'use gpu';
+    if (gid.x >= COLUMNS || gid.y >= ROWS) return;
+    const x = d.i32(gid.x);
+    const y = d.i32(gid.y);
+    let sum = facingAt(x, y) * 2;
+    for (const k of tgpu.unroll([1, 3])) {
+      sum += facingAt(x - k, y) + facingAt(x + k, y) + facingAt(x, y - k) + facingAt(x, y + k);
+    }
+    const normal = sum.xyz / std.max(std.length(sum.xyz), 1e-6);
+    normals.$[at(gid.x, gid.y)] = d.vec4f(normal, sum.w / 10);
   });
 
   return {
@@ -308,15 +342,15 @@ export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) 
       covering.write(0);
     },
 
-    /** Steps the cloth, with `between` stepping the bodies on it. */
-    step(pass: TgpuComputePass, between: () => void) {
+    /** Steps the cloth, with `between` stepping the bodies on it, its folds kept apart if `folds`. */
+    step(pass: TgpuComputePass, folds: boolean, between: () => void) {
       over(pass, predicting);
       pass.setPipeline(clearing);
       pass.dispatchWorkgroups(Math.ceil((CELLS * 3) / 64));
       over(pass, mapping);
       between();
       // Folds drift slowly against each other, so every other step finds them
-      if (odd++ % 2 === 0) layers.part(pass);
+      if (odd++ % 2 === 0 && folds) layers.part(pass);
       for (const strain of straining) over(pass, strain);
       over(pass, settling);
       pass.setPipeline(counting);
@@ -324,7 +358,10 @@ export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) 
     },
 
     /** Finds the normals once the steps are done. */
-    survey: (pass: TgpuComputePass) => over(pass, surveying),
+    survey(pass: TgpuComputePass) {
+      over(pass, surveying);
+      over(pass, evening);
+    },
   };
 }
 

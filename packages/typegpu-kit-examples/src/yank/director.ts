@@ -15,14 +15,14 @@ export type Take =
 
 /** Seconds of the viewer's time each phase lasts. */
 const LASTS = {
-  rest: 0.45,
-  tug: 1,
+  rest: 0.3,
+  tug: 0.7,
   slack: 5,
   after: 4.6,
   spill: 2.1,
-  lift: 0.7,
-  lay: 1.2,
-  drop: 1,
+  lift: 0.45,
+  lay: 1.05,
+  drop: 0.75,
 };
 /** Seconds after the last touch before the idle hand pulls again. */
 const PATIENCE = 6;
@@ -33,7 +33,9 @@ const SLOW = 1.3;
 /** Of every so many idle rounds, the second is too slow. */
 const FAILS_EVERY = 3;
 /** Seconds of the slow pull. */
-const DRAWN = 1.9;
+const DRAWN = 2;
+/** So many things still standing are as good as none. */
+const FEW = 2;
 /** Seconds a verdict is safe from the next press. */
 const READ = 1.4;
 /** How fast a yank reaches its speed, in metres per second squared, and how far it goes on. */
@@ -47,17 +49,19 @@ const FASTEST = 14;
 /** Metres the things hover over the glass while a cloth is laid. */
 const HOVER = 0.36;
 /** Seconds a verdict stays after the coin has fallen. */
-const LINGERS = 1;
+const LINGERS = 0.9;
 /** The share of the drop in which they come down, before they are let go. */
 const DOWN = 0.62;
 
 /** The hem's way over the phone as the next cloth is laid: share of the time, then the place. */
 const SWEEP: readonly (readonly [number, V3])[] = [
-  [0, [0, -0.06, -PHONE.half[1] - 0.32]],
-  [0.16, [0, 0.17, -PHONE.half[1] - 0.05]],
-  [0.72, [0, 0.21, PHONE.half[1] - 0.15]],
-  [0.84, [0, 0.07, PHONE.half[1] + 0.1]],
-  [1, [0, -0.3, PHONE.half[1] + 0.05]],
+  // Out from under the phone, where the folded cloth waits, then up, over and down in front
+  [0, [0, -0.13, -PHONE.half[1] + 0.06]],
+  [0.1, [0, -0.1, -PHONE.half[1] - 0.13]],
+  [0.2, [0, 0.17, -PHONE.half[1] - 0.05]],
+  [0.74, [0, 0.21, PHONE.half[1] - 0.05]],
+  [0.87, [0, 0.05, PHONE.half[1] + 0.13]],
+  [1, [0, -0.2, PHONE.half[1] + 0.04]],
 ];
 
 const smooth = (t: number) => t * t * (3 - 2 * t);
@@ -95,6 +99,10 @@ export function createDirector(tempo: Tempo) {
   const trail: V3[] = [];
   const heading: V3 = [0, 0, 0];
   let pressed = false;
+  /** Whether the pointer let go since the last frame. */
+  let released = false;
+  /** The fastest the pointer has gone since it took the cloth. */
+  let fastest = 0;
   let mine = false;
   let speed = 0;
   /** The speed a yank was measured at. */
@@ -109,7 +117,7 @@ export function createDirector(tempo: Tempo) {
   /** Whether the cloth was yanked away, and whether it is off the glass. */
   let clear = false;
   let off = false;
-  /** Whether nothing stands any more. */
+  /** Whether next to nothing stands any more. */
   let spilt = false;
   /** Seconds since the coin lay down. */
   let settled = 0;
@@ -124,7 +132,7 @@ export function createDirector(tempo: Tempo) {
     way[0] = velocity[0] / far;
     way[1] = -0.02;
     way[2] = velocity[2] / far;
-    measured = fast;
+    measured = Math.min(fast, FASTEST);
     travelled = 0;
     enter('whip');
   };
@@ -179,9 +187,9 @@ export function createDirector(tempo: Tempo) {
         }
         return;
       }
-      // Two small tugs, then the yank
+      // A tug that the whole cloth feels, then the yank
       const t = since / LASTS.tug;
-      const strain = (t < 0.5 ? 0.045 : 0.085) * Math.sin(clamp(t) * Math.PI * 2) ** 2;
+      const strain = 0.11 * Math.sin(clamp(t) * Math.PI) ** 2;
       for (let i = 0; i < 3; i++) goal[i] = AWAY[i]! * strain;
       if (t >= 1) {
         mine = false;
@@ -192,13 +200,21 @@ export function createDirector(tempo: Tempo) {
       speed = clocked(dt);
       for (let i = 0; i < 3; i++) goal[i] = finger[i]!;
       measured = speed;
-      if (speed > PACE.rides * 1.15 && since > 0.03) {
-        mine = true;
-        whip(heading, speed);
+      fastest = Math.max(fastest, speed);
+      mine = true;
+      if (speed > PACE.rides * 1.15) whip(heading, speed);
+      else if (released) {
+        grip = 0;
+        enter('slack');
       }
+      released = false;
     },
     slack() {
-      if (since > LASTS.slack) enter('lift');
+      // What the pointer dragged off the phone gets its verdict too
+      if (spilt) {
+        measured = fastest;
+        enter('after');
+      } else if (since > LASTS.slack) enter('lift');
     },
     whip(dt) {
       if (pressed && since < MEASURE) {
@@ -212,7 +228,8 @@ export function createDirector(tempo: Tempo) {
     },
     after(dt) {
       if (clear) follow(dt);
-      if (since > (spilt ? LASTS.spill : LASTS.after) || settled > LINGERS) enter('lift');
+      const done = spilt ? since > LASTS.spill : since > LASTS.after || settled > LINGERS;
+      if (done) enter('lift');
     },
     lift(dt) {
       if (!clear && since > 0.3) {
@@ -272,7 +289,7 @@ export function createDirector(tempo: Tempo) {
     },
     /** The idle hand is pulling too slowly, and everything is on its way down. */
     get slipping() {
-      return phase === 'tug' && clumsy() && since > 0.9;
+      return phase === 'tug' && clumsy() && since > 0.3;
     },
     /** Whether the last yank was the pointer's. */
     get mine() {
@@ -286,7 +303,7 @@ export function createDirector(tempo: Tempo) {
     /** How strongly the glass draws the cloth into place. */
     get cling() {
       if (phase === 'lay') return 14 * clamp(since / LASTS.lay - 0.55);
-      if (phase === 'drop') return 9;
+      if (phase === 'drop') return 9 + 40 * clamp(since / LASTS.drop);
       return 0;
     },
     /** How soon the cloth comes to rest: a flutter lasts while it flies, and dies as it lies. */
@@ -308,8 +325,12 @@ export function createDirector(tempo: Tempo) {
       if (phase === 'after' && since > READ) enter('lift');
       if (phase !== 'rest' && phase !== 'tug' && phase !== 'slack') return false;
       for (let i = 0; i < 3; i++) hand[i] = goal[i] = finger[i] = at[i]!;
+      // Where a stroke starts counts, as the next frame may be the last it lasts
       trail.length = 0;
+      trail.push([0, at[0], at[2]]);
       pressed = true;
+      released = false;
+      fastest = 0;
       for (let i = 0; i < 3; i++) way[i] = 0;
       speed = 0;
       reach({ by: 'ray', origin, direction });
@@ -323,9 +344,7 @@ export function createDirector(tempo: Tempo) {
     letGo() {
       quiet = 0;
       pressed = false;
-      if (phase !== 'held') return;
-      grip = 0;
-      enter('slack');
+      released = true;
     },
     /** Lays the next wallpaper now. */
     next() {
@@ -342,7 +361,7 @@ export function createDirector(tempo: Tempo) {
      */
     update(dt: number, bare: boolean, standing: number, lies: boolean) {
       off = bare;
-      spilt = standing === 0;
+      spilt = standing <= FEW;
       settled = lies && phase === 'after' ? settled + dt : 0;
       since += dt;
       quiet += dt;
