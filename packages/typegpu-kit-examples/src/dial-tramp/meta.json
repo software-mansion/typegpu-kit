@@ -1,0 +1,12 @@
+{
+  "title": "Dial tramp",
+  "category": "simulations",
+  "rarity": "legendary",
+  "description": "A toy phone whose keys are trampolines.",
+  "line": "A phone keypad of trampolines, dialled by a bouncing ball.",
+  "order": 130,
+  "hint": "press a key and let go",
+  "poster": {
+    "seconds": 3
+  }
+}
