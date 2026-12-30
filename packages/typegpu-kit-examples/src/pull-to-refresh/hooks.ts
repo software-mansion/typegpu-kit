@@ -23,9 +23,9 @@ export function createHooks(cloth: Cloth, happen: (what: 'hook' | 'pop', how: nu
     get loose() {
       return 1 - holding / HOOKS;
     },
-    /** Whether one hook is all that holds the page. */
-    get last() {
-      return holding === 1;
+    /** Hooks that hold the page. */
+    get holding() {
+      return holding;
     },
     /** Puts every hook back at once. */
     reset() {

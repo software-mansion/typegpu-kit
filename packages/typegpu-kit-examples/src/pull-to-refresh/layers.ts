@@ -17,7 +17,7 @@ const RUB = 0.3;
 
 const Speck = d.struct({ at: d.vec3f, slot: d.u32, was: d.vec3f });
 
-/** Keeps the page's folds from passing through each other, with the kit's neighbour grid. */
+/** Parts the page's folds where they meet, with the kit's neighbour grid. */
 export function createLayers(root: TgpuRoot, cloth: Cloth) {
   const { plan, now, before } = cloth;
   const cells = grid.create(

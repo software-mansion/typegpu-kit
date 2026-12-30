@@ -32,8 +32,9 @@ export function createGrip(root: Scope, cloth: Cloth) {
     const ray = std.normalize(rig.$.handFrom - eye.$.xyz);
     const along = std.dot(off, ray);
     // A little depth decides between two layers under the finger
-    const apart = std.length(off - ray * along) / plan.$.spacing + along * 0.8;
-    const rank = d.u32(std.clamp(apart * FINE, 0, 65_535));
+    const apart = std.length(off - ray * along) / plan.$.spacing;
+    const nearer = (along - std.length(eye.$.xyz)) * 0.8 + 1;
+    const rank = d.u32(std.clamp((apart + nearer) * FINE, 0, 65_535));
     std.atomicMin(nearest.$, (rank << 16) | (gid.y * plan.$.size.x + gid.x));
   });
   const take = tgpu.computeFn({ workgroupSize: [1] })(() => {
@@ -42,7 +43,7 @@ export function createGrip(root: Scope, cloth: Cloth) {
     std.atomicStore(nearest.$, 0xffffffff);
     // On the bare wall there is nothing to hold, which is far off the page
     missed.$ = d.u32(0);
-    if (best >>> 16 > REACH * FINE) {
+    if (best >>> 16 > (REACH + 1) * FINE) {
       missed.$ = 1;
       state.$.grip = d.vec2f(-1e4);
       return;

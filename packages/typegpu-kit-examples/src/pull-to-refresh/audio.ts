@@ -11,6 +11,7 @@ export function createAudio() {
   let noise: AudioBuffer | undefined;
   let strain: { filter: BiquadFilterNode; gain: GainNode } | undefined;
   let on = true;
+  let pulled = 0;
 
   const open = () => {
     if (context || !on || typeof AudioContext === 'undefined') return;
@@ -20,7 +21,7 @@ export function createAudio() {
       ratio: 12,
       release: 0.12,
     });
-    out = new GainNode(context, { gain: on ? 0.7 : 0 });
+    out = new GainNode(context, { gain: 0.7 });
     out.connect(limiter).connect(context.destination);
 
     noise = context.createBuffer(1, context.sampleRate, context.sampleRate);
@@ -76,13 +77,14 @@ export function createAudio() {
     },
     /** How hard the cloth is pulled, from 0. */
     pull(hard: number) {
-      if (!on || !context || !strain) return;
+      if (!on || !context || !strain || hard === pulled) return;
+      pulled = hard;
       const t = context.currentTime;
       strain.gain.gain.setTargetAtTime(Math.min(hard * 0.5, 0.35), t, 0.05);
       strain.filter.frequency.setTargetAtTime(260 + hard * 1500, t, 0.05);
     },
     play(what: Noise, how = 1) {
-      if (!on) return;
+      if (!on || how < 0.02) return;
       if (what === 'click') {
         burst(2600 + how * 500, 1400, 0.035, 0.5, 5);
       } else if (what === 'pop') {

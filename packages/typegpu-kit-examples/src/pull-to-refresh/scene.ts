@@ -33,8 +33,8 @@ const HDR = 'rgba16float';
 /** The view covers 2 world units from top to bottom where the page hangs. */
 const FOV = 0.6;
 const DISTANCE = 1 / Math.tan(FOV / 2);
-/** How far the view leans and backs away while the page is off the flat. */
-const LEAN = { yaw: 0.11, pitch: 0.1, back: 0.05 };
+/** How far the view leans and backs away while the page is off the flat, from the left of its finger. */
+const LEAN = { yaw: 0.11, aside: 0.44, pitch: 0.1, back: 0.05 };
 /** Seconds after the last touch until the page shows itself again. */
 const ALONE = 5;
 /** Steps of the cloth a frame takes at most. */
@@ -118,7 +118,11 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
     settings: { dither: 1 },
   });
 
+  /** Seconds since someone last touched the page, who the show waits for. */
+  let alone = Infinity;
   const happen = (what: Happening, how: number) => {
+    // The show is silent
+    if (alone === Infinity) return;
     if (what === 'slip') audio.play('click', how);
     else if (what === 'pop' || what === 'hook') audio.play('pop', how);
     else if (what === 'off') audio.play('fall');
@@ -150,8 +154,6 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
     return [...ray.origin];
   };
 
-  /** Seconds since someone last touched the page, who the show waits for. */
-  let alone = Infinity;
   let hover: Aim | undefined;
   /** Where the page's own finger is, while it shows itself. */
   let own: Aim | undefined;
@@ -277,12 +279,12 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
       }
       const steps = sim.update(dt);
       rig.update(steps, sim.time, { wind: values.draught, stretch: values.stretch });
-      audio.pull(rig.holding ? rig.strain : 0);
+      audio.pull(rig.holding && alone !== Infinity ? rig.strain : 0);
 
       const off = rig.mode === 'calm' ? 0 : 1;
       stir += (off - stir) * (1 - Math.exp(-dt * (off ? 3 : 1.6)));
       const [hx, hy, hz] = rig.hand;
-      view.goal.yaw = -LEAN.yaw * stir * Math.max(-1, Math.min(1, (hx + 0.7) / layout.half));
+      view.goal.yaw = -LEAN.yaw * stir * Math.max(-1, Math.min(1, hx / layout.half + LEAN.aside));
       view.goal.pitch = LEAN.pitch * stir;
       view.goal.distance = DISTANCE * (1 + LEAN.back * stir);
       view.update(dt);

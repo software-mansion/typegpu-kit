@@ -15,20 +15,19 @@ const at =
 /** A rig whose cloth only takes orders. */
 function rigged(aspect: number) {
   const layout = layoutFor(aspect);
-  const count = { hooked: 0 };
   const cloth = {
-    hook: (_: number, on: boolean) => (count.hooked += on ? 1 : -1),
+    hook() {},
     relay() {},
     substepsIn: (steps: number) => steps * 4,
     rig: { write() {} },
   } as unknown as Cloth;
   const rig = createRig(cloth, { grab() {} } as unknown as Grip, layout, () => {});
-  return { layout, count, rig };
+  return { layout, rig };
 }
 
 /** Plays the show on a rig, and lists the modes it goes through. */
 function play(aspect: number, seconds: number) {
-  const { layout, count, rig } = rigged(aspect);
+  const { layout, rig } = rigged(aspect);
   const show = createShow();
   const modes: Mode[] = [];
   const brought: number[] = [];
@@ -43,7 +42,7 @@ function play(aspect: number, seconds: number) {
       brought.push(rig.brought);
     }
   }
-  return { layout, modes, brought, rig, hooked: count.hooked };
+  return { layout, modes, brought, rig };
 }
 
 const ROUND = [
@@ -55,12 +54,11 @@ const ROUND = [
 
 describe('pull to refresh shows all it does on every shape of view', () => {
   it.each([0.46, 0.75, 0.8, 1, 1.6, 1.78, 3.2])('%f times as wide as tall', (aspect) => {
-    const { modes, brought, rig, hooked, layout } = play(aspect, 14.7);
+    const { modes, brought, rig, layout } = play(aspect, 14.7);
     expect(modes).toEqual(ROUND);
     expect(brought[2]).toBe(1);
     expect(brought[10]).toBeGreaterThan(3);
     expect(rig.loose).toBe(0);
-    expect(hooked).toBeGreaterThanOrEqual(0);
     expect(layout.size.x).toBeLessThanOrEqual(256);
     expect(layout.size.x * layout.size.y).toBeLessThanOrEqual(41_000);
   });

@@ -86,9 +86,11 @@ export function createFabric(cloth: Cloth, cards: Cards, faces: Faces) {
     let color = printAt(print, dx, dy);
     // Stretched jersey shows its white core between the inked stitches
     const pull = std.saturate((std.max(thread.look.y, thread.look.z) - 1.12) * 0.75);
-    color = std.mix(color, PAGE, pull * 0.42);
+    // which dark ink, that of the eyes above all, hides better
+    const pale = std.smoothstep(0.02, 0.3, std.dot(color, d.vec3f(0.21, 0.72, 0.07)));
+    color = std.mix(color, PAGE, pull * std.mix(0.12, 0.42, pale));
     if (behind) {
-      color = std.mix(PAGE * d.vec3f(0.97, 0.94, 0.9), color, 0.34);
+      color = std.mix(PAGE * d.vec3f(0.97, 0.94, 0.9), color, 0.24);
       color = sewnOn(color, print, dx, dy);
     }
 
