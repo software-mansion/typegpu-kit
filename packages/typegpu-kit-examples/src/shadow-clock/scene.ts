@@ -11,10 +11,11 @@ import { hexToRgb } from '@typegpu/color';
 
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
+import { arrange } from './arrange.ts';
 import { createAudio } from './audio.ts';
 import { piecesOf, sizeOf } from './digits.ts';
 import { FORMS, type Form } from './forms.ts';
-import { FOV, LAYOUTS, PITCH, reachOf, type Layout } from './layout.ts';
+import { FOV, LAYOUTS, PITCH, YAW, type Layout } from './layout.ts';
 import { createLight, Look } from './light.ts';
 import { createRoom } from './room.ts';
 import { createSculpture } from './sculpture.ts';
@@ -76,13 +77,13 @@ const ROUND = {
   leaves: 0.7,
   /** The stones fly as the sun is out: at each tenth second of the clock, so with each minute. */
   out: 0.6,
-  waits: 0.35,
-  home: 0.7,
-  turns: [2.9, 1.5],
-  slides: 4.4,
-  returns: [6.1, 1.5],
-  steals: 7.7,
-  lets: 8.5,
+  waits: 0.8,
+  home: 0.24,
+  turns: [3.1, 1.2],
+  slides: 4.9,
+  returns: [6.6, 1.3],
+  steals: 8.1,
+  lets: 9.1,
   ends: 10,
 } as const;
 /** The forms the stones slide into. They fly into a burst. */
@@ -114,12 +115,13 @@ export async function createScene(root: Scope, surface: Surface, options: Option
     size: surface,
     target: [...LAYOUTS.wide.target],
     distance: 16,
-    yaw: LAYOUTS.wide.yaw,
+    yaw: YAW,
     pitch: PITCH,
     fov: FOV,
     near: 0.5,
     far: 120,
     pitchRange: [-0.16, 0.7],
+    floor: () => 0.1,
     distanceRange: [7, 40],
     damping: 9,
   });
@@ -170,17 +172,17 @@ export async function createScene(root: Scope, surface: Surface, options: Option
   const rebuild = (move: 'fly' | 'slide' | 'now') => {
     if (!layout) return;
     const { face, home } = layout;
-    const [wide, high] = sizeOf(face.stacked);
+    const [wide] = sizeOf(face.stacked);
     const minutes = Math.floor(clockNow() / 60);
     // Stones slide only over the time they already show
     const how = move === 'slide' && minutes !== shown ? 'fly' : move;
     shown = minutes;
     const next = how === 'slide' ? SLIDES[seed % SLIDES.length]! : 'burst';
-    sculpture.build(piecesOf(Math.floor(minutes / 60) % 24, minutes % 60, face), {
+    const pieces = piecesOf(Math.floor(minutes / 60) % 24, minutes % 60, face);
+    const form = values.form === 'changing' ? next : values.form;
+    sculpture.build(pieces, arrange(pieces, layout, form, ROUNDABOUT), {
       home,
-      reach: reachOf(layout),
-      at: [...face.center, (wide * face.scale) / 2, (high * face.scale) / 2],
-      form: values.form === 'changing' ? next : values.form,
+      across: [face.center[0], (wide * face.scale) / 2],
       seed,
       move: how,
     });
@@ -216,7 +218,6 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       const first = !layout;
       layout = next;
       goal.target.splice(0, 3, ...next.target);
-      goal.yaw = next.yaw + last;
       sun.hang(next.home, next.limits);
       rebuild(first ? 'now' : 'fly');
     }
@@ -240,11 +241,14 @@ export async function createScene(root: Scope, surface: Surface, options: Option
     const before = round ?? now;
     round = now;
     const back = leaves + out + waits;
-    sun.swing((ease((now - leaves) / out) - ease((now - back) / home)) * layout!.swing);
+    // It drops home faster and faster, so the time comes at a stroke
+    const drops = Math.min(Math.max((now - back) / home, 0), 1) ** 2;
+    sun.swing((ease((now - leaves) / out) - drops) * layout!.swing);
     turned =
       ROUNDABOUT * (ease((now - turns[0]) / turns[1]) - ease((now - returns[0]) / returns[1]));
     const comes = (at: number) => before < at && now >= at;
     if (comes(slides)) rebuild('slide');
+    if (now < before) sculpture.hold(undefined);
     if (comes(steals)) {
       const stone = sculpture.first();
       const [x, y, z] = sculpture.placeOf(stone);
@@ -355,11 +359,12 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       tenth = next;
 
       // The view turns by itself on top of the turns a hand makes
-      turning += (turned - turning) * clock.ease(dt, 5);
-      const sway = turning + SWAY * Math.sin(ran * 0.6);
+      turning += (turned - turning) * clock.ease(dt, 9);
+      const sway = turning + SWAY * Math.sin(ran * 0.6) * (1 - turning / ROUNDABOUT);
       const { goal } = view;
-      goal.yaw = Math.min(Math.max(goal.yaw + sway - last, -TURN), TURN);
-      last = sway;
+      const yaw = Math.min(Math.max(goal.yaw + sway - last, -TURN), TURN);
+      last += yaw - goal.yaw;
+      goal.yaw = yaw;
       view.update(dt);
       if (grabbed) {
         const [px, py] = pointAt(finger.x, finger.y, grabbed.z);

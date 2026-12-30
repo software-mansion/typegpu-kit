@@ -1,7 +1,7 @@
 // Stones knocking together, and the sun dropping into its ring, made with the Web Audio API
 
 /** The seconds from the first knock to the last of one flurry that still sound apart. */
-const APART = 0.018;
+const APART = 0.012;
 const VOLUME = 0.32;
 
 /** Partials of a struck pebble: pitch against its lowest, loudness, and seconds to fade. */

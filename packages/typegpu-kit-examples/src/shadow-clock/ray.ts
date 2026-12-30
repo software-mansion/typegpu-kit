@@ -6,7 +6,7 @@ import type { Look } from './light.ts';
 import type { Vec3 } from './stones.ts';
 
 /** Width of the line, in pixels of a picture 800 high. */
-const LINE = 1.6;
+const LINE = 2.6;
 
 const Ends = d.struct({ sun: d.vec3f, on: d.f32, wall: d.vec3f });
 const Vertex = d.struct({ position: d.vec4f });
@@ -30,7 +30,7 @@ export function createRay(root: TgpuRoot, look: { readonly $: d.Infer<typeof Loo
     },
     pixelOf: () => {
       'use gpu';
-      return d.vec4f(look.$.ink, 1);
+      return d.vec4f(look.$.accent, 1);
     },
     primitive: { topology: 'triangle-strip' },
     draw: (pass) => pass.draw(4),

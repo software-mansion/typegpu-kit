@@ -36,7 +36,7 @@ const SUNLIGHT = 1.1;
 /** Most the sun gains close by, so stones near it keep their dots. */
 const BRIGHTEST = 1.7;
 /** Share of ink in the shadow of the stone in hand. */
-const TORN = 0.3;
+const TORN = 0.15;
 /** How fast light bleaches the ink: a print's response, which never quite reaches bare paper. */
 const BLEACH = 2.5;
 

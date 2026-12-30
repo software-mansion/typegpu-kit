@@ -1,7 +1,10 @@
 import { expect, it } from 'vitest';
 import { PIECES, piecesOf, STONES, type Piece, type Point } from '../src/shadow-clock/digits.ts';
-import { LAYOUTS, reachOf } from '../src/shadow-clock/layout.ts';
+import { reachOf } from '../src/shadow-clock/arrange.ts';
+import { LAYOUTS, YAW } from '../src/shadow-clock/layout.ts';
+import { createScene } from '../src/shadow-clock/scene.ts';
 import { carve, CORNERS, randomFrom, RING, type Vec3 } from '../src/shadow-clock/stones.ts';
+import { building } from './utils/examples.ts';
 
 /** How far `point` lies outside a convex piece, or below 0 how deep inside. */
 const outside = (piece: Piece, [x, y]: Point) =>
@@ -67,3 +70,31 @@ it.each(['wide', 'tall'] as const)(
     expect(Math.max(...rooms)).toBeGreaterThan(0.25);
   },
 );
+
+const build = building('shadow-clock', createScene, { options: { start: '09:41:05' } });
+
+it('goes on with its round after a hand, and keeps the turn the hand gave the view', async () => {
+  const { scene, end, run, warmUp } = await build();
+  await warmUp();
+  await run(2);
+  const { goal } = scene.view;
+  goal.yaw += 0.2;
+  scene.pointing.drag(0.9, 0.9, true);
+  scene.pointing.drag(0.7, 0.8, false);
+  await run(5);
+  scene.pointing.end();
+
+  const turns: number[] = [];
+  for (let i = 0; i < 500; i++) {
+    await run(1);
+    turns.push(goal.yaw);
+  }
+  expect(Math.min(...turns), 'the camera swings round').toBeLessThan(YAW + 0.2 - 0.4);
+  expect(Math.max(...turns)).toBeCloseTo(YAW + 0.2, 1);
+
+  // A long gap in the frames, as from a hidden tab, skips a round's end
+  await run(3, 8);
+  await run(500);
+  expect(scene.settings.readouts?.time()).toBe('09:42');
+  end();
+});

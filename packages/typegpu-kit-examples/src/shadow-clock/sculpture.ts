@@ -5,7 +5,6 @@ import { cameras, clock, passes } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { quatn, vec3n } from 'wgpu-matrix';
 import { PIECES, STONES, type Piece } from './digits.ts';
-import { FORMS, type Form } from './forms.ts';
 import { DRIFT } from './layout.ts';
 import type { Look, Print } from './light.ts';
 import { carve, CORNERS, middleOf, randomFrom, TRIANGLES, type Vec3 } from './stones.ts';
@@ -41,6 +40,8 @@ const HOP = 0.035;
 const JOLT = 0.09;
 /** How much farther than its size a stone can be taken, for fingers, in world units. */
 const SLACK = 0.07;
+/** Farthest from its place that a stone let go still counts as in hand, in world units. */
+const BACK = 0.04;
 /** Width of the line round a stone, in pixels of a picture 800 high. */
 const LINE = 1.5;
 
@@ -61,6 +62,8 @@ interface Stone {
   readonly axis: [number, number, number];
   readonly turns: number;
   landed: boolean;
+  /** Whether it is in hand, or on its way back. */
+  taken: boolean;
   /** Longest way from its middle to a corner. */
   radius: number;
   readonly pull: clock.VectorSpring<number[]>;
@@ -125,6 +128,7 @@ export function createSculpture(
       axis: [axis[0]! / length, axis[1]! / length, axis[2]! / length],
       turns: random() < 0.5 ? -1 : 1,
       landed: true,
+      taken: false,
       radius: 0,
       pull: clock.spring({ value: [0, 0, 0], stiffness: 260, damping: 17 }),
       tone: 0.45 + 0.3 * random(),
@@ -240,17 +244,16 @@ export function createSculpture(
     casting,
 
     /**
-     * Cuts the stones of `pieces` for a sun at `home` and moves every stone to its new place.
-     * `at` is the middle, half-width and half-height of the time on the wall.
+     * Cuts the stones of `pieces` for a sun at `home`, each at its share of the way to the wall, and
+     * moves every stone to its new place.
      */
     build(
       pieces: readonly Piece[],
+      shares: readonly number[],
       options: {
         readonly home: Vec3;
-        readonly at: readonly [x: number, y: number, wide: number, high: number];
-        /** The shares of the way from the sun to the wall a stone may hang at, for its shadow's place. */
-        readonly reach: (y: number) => readonly [near: number, far: number];
-        readonly form: Form;
+        /** Middle of the time across the wall, and half its width. */
+        readonly across: readonly [middle: number, half: number];
         readonly seed: number;
         /** How they get there. A slide keeps each stone's piece, so `pieces` must be the last ones. */
         readonly move: Move | 'now';
@@ -258,7 +261,7 @@ export function createSculpture(
     ) {
       const next = randomFrom(options.seed);
       sun = options.home;
-      const [mx, my, wide, high] = options.at;
+      const [middle, half] = options.across;
       // What shows now, turned as it is, is what a stone leaves
       const point = [0, 0, 0];
       stones.forEach((stone, i) => {
@@ -291,15 +294,9 @@ export function createSculpture(
         const { slot } = stone;
         const piece = pieces[slot]!;
         const [x, y] = middleOf(piece);
-        // Neighbouring pieces keep three steps or more apart along the light
-        const step =
-          slot < 4 * PIECES ? ((slot % PIECES) * 3 + Math.floor(slot / PIECES) * 4) % PIECES : 5;
-        const across = (x - mx) / wide;
-        const along = FORMS[options.form](across, (y - my) / high, (step * 2) / (PIECES - 1) - 1);
-        const [near, far] = options.reach(Math.min(...piece.map(([, py]) => py)));
-        const share = near + (far - near) * Math.min(Math.max(along, 0), 1);
+        const across = (x - middle) / half;
         const at = i * CORNERS * 8 + CORNERS * 4;
-        const center = carve(piece, sun, share, next, shapes, at, slot >= 4 * PIECES);
+        const center = carve(piece, sun, shares[slot]!, next, shapes, at, slot >= 4 * PIECES);
         center.forEach((value, k) => (stone.to[k] = value));
         stone.long = Math.max(...piece.map(([px, py]) => Math.hypot(px - x, py - y)));
         stone.across = across;
@@ -334,8 +331,8 @@ export function createSculpture(
       return best;
     },
 
-    /** The middle of the stone in hand, if any. */
-    inHand: () => (held === undefined ? undefined : stones[held]!.drawn),
+    /** The middle of the stone in hand, or on its way back from it. */
+    inHand: () => stones.find(({ taken }) => taken)?.drawn,
 
     /** Takes a stone in hand, or lets go of it. */
     hold(stone: number | undefined) {
@@ -398,6 +395,7 @@ export function createSculpture(
           pulled[k] = wanted[k]! - stone.drawn[k]!;
         }
         stone.pull.step(held === i ? pulled : rest, dt);
+        stone.taken = held === i || (stone.taken && Math.hypot(...stone.pull.value) > BACK);
         for (let k = 0; k < 3; k++) {
           stone.drawn[k]! += stone.pull.value[k]!;
           rows[row + k] = stone.drawn[k]!;
@@ -411,8 +409,8 @@ export function createSculpture(
         }
         rows.set(turn, row + 4);
         rows[row + 8] = shape;
-        rows[row + 9] = held === i ? 1 : 0;
-        rows[row + 10] = held === i ? 1 : stone.tone;
+        rows[row + 9] = stone.taken ? 1 : 0;
+        rows[row + 10] = stone.taken ? 1 : stone.tone;
       });
       motions.buffer.write(rows.buffer);
     },
