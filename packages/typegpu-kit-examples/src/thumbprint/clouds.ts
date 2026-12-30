@@ -45,7 +45,7 @@ export function createClouds({ day, grain }: { day: DayLight; grain: Grain }) {
         day.risen(p) *
         (1 - its.night) *
         (1 - its.kindled) *
-        std.smoothstep(0.6, 2.4, near) *
+        std.smoothstep(2.2, 5.5, near) *
         std.smoothstep(HEIGHT.x + 0.1, HEIGHT.y, cameras.current.$.position.y);
       return Puff({ position: cameras.toClip(world), uv, at: p + uv * size, alpha });
     },
