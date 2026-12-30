@@ -1,7 +1,7 @@
 // Writes into the field: where a character goes, how big it is and what holds it there
 
 import type { Font } from '@typegpu/kit';
-import { LIP, type Layout, type Point } from './layout.ts';
+import { LIMIT, LIP, type Layout, type Point } from './layout.ts';
 import type { Letters } from './letters.ts';
 import { SLOPE } from './sheet.ts';
 import { KEPT } from './story.ts';
@@ -24,13 +24,13 @@ export function createPen(font: Font, letters: Letters) {
   return {
     /**
      * Writes the last character of `text` and returns where, unless it is a space. It drops onto
-     * the water, `set` it floats there already, and one of the story's first is `pinned`. One
-     * without room falls small and loose `beside`.
+     * the water, or is `set` and floats there already. The story's, `told` or `set`, know their
+     * way. One without room falls small and loose `beside`.
      */
     write(
-      { field, dips, stop }: Layout,
+      { field, dips, stop, size: page }: Layout,
       text: string,
-      how?: 'set' | 'pinned',
+      how?: 'set' | 'told',
       beside: Point = [dips[0]!.x, field.at[1] + field.half[1] * 0.4],
     ): Point | undefined {
       const character = text.at(-1)!;
@@ -60,6 +60,10 @@ export function createPen(font: Font, letters: Letters) {
       let held: 'pinned' | 'free' | undefined;
       if (!fits) held = 'free';
       else if (how && text.length <= KEPT) held = 'pinned';
+      // The story's full stop ends the engraving, and its other letters leave over the page's foot
+      let goal: readonly [number, number, number, number] | undefined;
+      if (how && character === '.') goal = [...stop.at, 1, stop.by];
+      else if (how) goal = [at[0], page[1] + 0.2, 0.25, at[0]];
       letters.add({
         glyph,
         at,
@@ -69,7 +73,8 @@ export function createPen(font: Font, letters: Letters) {
         z: how === 'set' ? afloat : 0.055,
         set: how === 'set',
         held,
-        goal: how === 'pinned' || character !== '.' ? undefined : stop.at,
+        over: text.length > LIMIT,
+        goal,
       });
       return at;
     },

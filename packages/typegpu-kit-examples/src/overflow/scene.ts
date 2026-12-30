@@ -91,17 +91,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let far = 2;
   const fit = () => {
     const aspect = surface.width / Math.max(surface.height, 1);
-    if (aspect === fitted) return;
+    if (aspect === fitted) return false;
     fitted = aspect;
     const next = layoutOf(surface);
     const [width, height] = next.size;
     const tan = Math.tan(FOV / 2);
     far = Math.max((height * 0.52) / tan, (width * 0.525) / (tan * aspect)) + 0.03;
-    if (next === layout) return;
+    if (next === layout) return false;
     layout = next;
     sheet.fit(layout);
-    water.clear();
     director.restart(layout);
+    return true;
   };
 
   const seen = { origin: [0, 0, 0], direction: [0, 0, 0] };
@@ -160,7 +160,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     ui: { keyboard },
 
     frame(frame: Frame) {
-      fit();
+      if (fit()) water.clear(frame.encoder);
       const steps = sim.update(frame.dt * director.pace);
       const span = steps * STEP;
       const { lean, close, weather } = director.update(span, values);

@@ -5,7 +5,7 @@
 // breaks through at one place and runs in rivulets
 
 import { perlin2d } from '@typegpu/noise';
-import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
+import { d, std, type TgpuCommandEncoder, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { roundedBox, type Relief } from './relief.ts';
 import { CELLS, kernel, type SheetState } from './sheet.ts';
 import { createSurface, FILM, fluxesOf } from './surface.ts';
@@ -128,8 +128,9 @@ export function createWater(root: TgpuRoot, options: { sheet: SheetState; relief
       pressed += spot.push * near * (1 - far * far);
     }
     if (deep > FILM * 4) deep = std.max(deep + std.clamp(pressed, -deep * 0.4, 0.02), 0);
-    // Drying is quickest where little is left
-    if (deep < 0.005) deep = std.max(deep - now.dry * now.span, 0);
+    // What is thin dries, and an engraving keeps its water until the page is wiped
+    const keeps = std.step(ground, -0.004) * std.step(now.dry, 0.02);
+    if (deep < std.mix(d.f32(0.02), 0.002, keeps)) deep = std.max(deep - now.dry * now.span, 0);
     const q = std.abs(p - now.field.xy) - now.field.zw;
     if (std.max(q.x, q.y) < 0) deep = std.max(deep + now.swell * now.span, 0);
     if (now.fill > -0.5) {
@@ -294,9 +295,10 @@ export function createWater(root: TgpuRoot, options: { sheet: SheetState; relief
       run(pass, moving);
     },
     prepare: surface.prepare,
-    clear() {
-      for (const buffer of [depth, flux, fresh, share, ridge, mark]) buffer.buffer.clear();
-      surface.clear();
+    /** Takes all water off the page. */
+    clear(encoder: TgpuCommandEncoder) {
+      for (const buffer of [depth, flux, fresh, share, ridge, mark]) buffer.buffer.clear(encoder);
+      surface.clear(encoder);
     },
   };
 }

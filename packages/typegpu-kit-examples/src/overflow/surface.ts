@@ -1,7 +1,14 @@
 // The water as the eye takes it: levels without the grid's own ripples, edges that surface tension
 // rounds, and the textures that rays and letters read
 
-import { d, std, type TgpuComputePass, type TgpuMutable, type TgpuRoot } from 'typegpu';
+import {
+  d,
+  std,
+  type TgpuCommandEncoder,
+  type TgpuComputePass,
+  type TgpuMutable,
+  type TgpuRoot,
+} from 'typegpu';
 import { CELLS, GRID, kernel, type SheetState } from './sheet.ts';
 
 /** Depth under which a cell counts as dry, in units. */
@@ -118,7 +125,9 @@ export function createSurface(
       return;
     }
     const ground = bed.$[i];
-    const wet = depth.$[i] > FILM;
+    // What stood on the rim rides on the lid's walls until they go, out of sight
+    const wall = lean + 0.06;
+    const wet = depth.$[i] > FILM && ground < wall;
     const own = std.select(ground, ground + depth.$[i] - sag[0].$[i], wet);
     // The finest ripples are the grid's own, so near levels are averaged, and an edge follows how
     // much of what lies around it is wet, which hides the cells' corners
@@ -133,7 +142,7 @@ export function createSurface(
         const counts = std.exp(-d.f32(x * x + y * y) * 0.28);
         all += counts;
         lowest = std.min(lowest, bed.$[j]!);
-        if (depth.$[j]! > FILM) {
+        if (depth.$[j]! > FILM && bed.$[j]! < wall) {
           cover += counts;
           const other = bed.$[j]! + depth.$[j]! - sag[0].$[j]!;
           if (wet && std.abs(other - own) > 0.004) continue;
@@ -145,7 +154,7 @@ export function createSurface(
       }
     }
     if (weight <= 0) {
-      surface.$[i] = lowest - 0.002 - lean;
+      surface.$[i] = std.select(lowest - 0.002 - lean, -0.03, lowest > wall);
       return;
     }
     const near = total / weight;
@@ -215,8 +224,8 @@ export function createSurface(
       run(pass, levelling);
       run(pass, showing);
     },
-    clear() {
-      for (const buffer of sag) buffer.buffer.clear();
+    clear(encoder: TgpuCommandEncoder) {
+      for (const buffer of sag) buffer.buffer.clear(encoder);
     },
   };
 }

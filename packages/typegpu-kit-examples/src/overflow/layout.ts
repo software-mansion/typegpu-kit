@@ -56,8 +56,8 @@ export interface Layout {
   readonly plug: Point;
   readonly segments: Readonly<Record<Mode, Rect>>;
   readonly check: Rect;
-  /** The engraving's full stop, a round pit, and its radius. */
-  readonly stop: { readonly at: Point; readonly radius: number };
+  /** The engraving's full stop, a round pit, and the x a letter comes down by to miss the controls. */
+  readonly stop: { readonly at: Point; readonly radius: number; readonly by: number };
   readonly send: Rect;
   /** Grooves the engraved letters stand in. */
   readonly lines: readonly Rect[];
@@ -109,7 +109,7 @@ const wide = furnish({
     scroll: box(0.604, 0.485, 0.07, 0.02),
   },
   check: box(0.872, 0.52, 0.03, 0.03),
-  stop: { at: [1.45, 0.882], radius: 0.034 },
+  stop: { at: [1.45, 0.882], radius: 0.034, by: 1.05 },
   send: box(1.375, 0.52, 0.135, 0.044),
   words: [
     { text: 'How are you?', at: [0.075, 0.124], em: 0.1, tracking: -0.035 },
@@ -140,7 +140,7 @@ const tall = furnish({
     scroll: box(0.549, 0.52, 0.066, 0.02),
   },
   check: box(0.08, 0.612, 0.028, 0.028),
-  stop: { at: [0.6, 1.242], radius: 0.026 },
+  stop: { at: [0.6, 1.242], radius: 0.026, by: 0.372 },
   send: box(0.525, 0.615, 0.105, 0.036),
   words: [
     { text: 'How are you?', at: [0.042, 0.142], em: 0.078, tracking: -0.035 },

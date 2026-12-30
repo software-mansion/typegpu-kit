@@ -266,26 +266,28 @@ export function createGlaze(
     let gloss = 0.12 + 0.6 * damp;
     let floats = d.f32(0);
     if (letter.x > groundAt(q) + 0.0002) {
-      color = d.vec3f(BLACK);
+      color = std.mix(BLACK, ACCENT, letters.tintAt(q));
       gloss = 0.7;
       floats = 1;
     }
 
     const open = std.mix(relief.openAt(q), 1, floats);
     const facing = std.saturate(std.dot(normal, look.$.sun));
-    let sun = SUN * (facing * sunAt(d.vec3f(q, p.z) + d.vec3f(0, 0, 0.0004)));
+    const shone = sunAt(d.vec3f(q, p.z) + d.vec3f(0, 0, 0.0004));
+    let sun = SUN * (facing * shone);
     if (under <= 0) {
       // Water that stands higher towards the sun takes some of its light
-      const near = q + d.vec2f(look.$.sun.x, -look.$.sun.y) * 0.011;
+      const near = q + d.vec2f(look.$.sun.x, -look.$.sun.y) * 0.013;
       const over = water.skin(near).x - std.max(groundAt(near), p.z);
-      sun *= 1 - 0.45 * std.smoothstep(0.0005, 0.009, over);
+      sun *= 1 - 0.62 * std.smoothstep(0.0003, 0.008, over);
     }
     if (under > 0) {
       sun *= caustic(q, under) * std.exp(ABSORB * (-under / look.$.sun.z));
     }
     const sky = SKY * (open * (0.6 + 0.4 * normal.z));
-    // White walls light each other
-    const bounce = PAPER * (0.6 * (1 - open));
+    // White walls light each other, so a dry engraving hardly shows until water darkens it
+    const pit = std.smoothstep(-0.001, -0.014, p.z) * std.exp(-under * 900) * (1 - 0.85 * marks.x);
+    const bounce = PAPER * (0.6 * (1 - open)) + SUN * (0.27 * pit * (1 - shone * facing));
     let light = color * (sun + (sky + bounce) * std.exp(ABSORB * -under));
 
     const mirror = std.reflect(view, normal);

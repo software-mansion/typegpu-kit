@@ -27,8 +27,8 @@ const Letter = d.struct({
   velocity: d.vec2f,
   /** Where it was typed, and how much it is held there. */
   home: d.vec2f,
-  /** Where the water takes it once it is loose, if `z` is 1. */
-  goal: d.vec3f,
+  /** Where the water takes it once it is loose, how surely, and the x it goes down by. */
+  goal: d.vec4f,
   angle: d.f32,
   spin: d.f32,
   /** Height of its middle, and how fast it rises. */
@@ -47,6 +47,8 @@ const Letter = d.struct({
   held: d.f32,
   /** Middle of its ink from the pen, in em. */
   middle: d.vec2f,
+  /** 1 if it takes the accent's colour. */
+  tint: d.f32,
 });
 
 const Drive = d.struct({
@@ -60,6 +62,8 @@ const Drive = d.struct({
   shut: d.f32,
   field: d.vec4f,
 });
+
+const none = Array.from({ length: LETTERS }, () => Letter());
 
 const turned = (v: d.v2f, angle: number) => {
   'use gpu';
@@ -134,8 +138,12 @@ export function createLetters(
     const pin = std.step(1.5, own.held) * drive.$.pinned;
     const hold = std.max(std.min(own.held, 1) * drive.$.held, pin);
     // What pins a letter lets it bob and sway, but the stream can't take it
-    const led = own.goal.z * drive.$.pinned * std.step(hold, 0.5);
-    const goes = (1 - 0.9 * pin) * (1 - led);
+    // Only water and wet paper carry it to its goal, but for the last bit
+    const near = std.step(std.distance(own.at, own.goal.xy), 0.4 - 0.34 * own.goal.z);
+    const slides = own.goal.z * std.saturate(wet / 3 + water.marks(own.at).x * 0.7);
+    const led =
+      drive.$.pinned * std.step(hold, 0.5) * std.max(slides, near * std.step(0.01, own.goal.z));
+    const goes = (1 - 0.9 * pin) * (1 - 0.8 * led);
     let velocity =
       own.velocity + (stream - own.velocity) * std.saturate(dt * (3 + 14 * free) * afloat * goes);
     // Aground it scrapes to a stop
@@ -145,12 +153,16 @@ export function createLetters(
     velocity += (own.home - own.at) * (hold * dt * 60);
     velocity *= std.exp(-hold * dt * 7);
 
-    if (led > 0.5) {
+    if (led > 0.05) {
       // Down past the controls first, then across
       const across = std.step(own.goal.y - 0.22, own.at.y);
-      const way = d.vec2f(std.mix(own.home.x, own.goal.x, across), own.goal.y) - own.at;
+      const way = d.vec2f(std.mix(own.goal.w, own.goal.x, across), own.goal.y) - own.at;
       const far = std.max(std.length(way), 1e-4);
-      velocity = std.mix(velocity, way * (std.min(far * 5, 0.4) / far), std.saturate(dt * 14));
+      velocity = std.mix(
+        velocity,
+        way * (std.min(far * 5, 0.4) / far),
+        std.saturate(dt * 14 * led),
+      );
     }
 
     let spin = own.spin * std.exp(-dt * std.mix(14, 1.6, free));
@@ -210,11 +222,12 @@ export function createLetters(
       scale: std.saturate(own.scale + dt * std.select(9, -2.2, drive.$.shrink > 0 || off)),
       held: own.held,
       middle: own.middle,
+      tint: own.tint,
     });
   });
   const floating = root.createComputePipeline({ compute: float });
 
-  // Drawn from above into a texture the page's rays read: top, bottom and distance to the edge
+  // Drawn from above into a texture the page's rays read: top, tint and distance to the edge
   const sky = root
     .createTexture({ size: [TEXELS, TEXELS], format: 'rgba16float' })
     .$usage('render', 'sampled');
@@ -227,12 +240,12 @@ export function createLetters(
 
   const corner = tgpu.vertexFn({
     in: { vertex: d.builtin.vertexIndex, instance: d.builtin.instanceIndex },
-    out: { position: d.builtin.position, uv: d.vec2f, span: d.f32, top: d.f32 },
+    out: { position: d.builtin.position, uv: d.vec2f, span: d.f32, top: d.f32, tint: d.f32 },
   })(({ vertex, instance }) => {
     'use gpu';
     const letter = Letter(drawn.$[instance]!);
     if (letter.glyph === 0) {
-      return { position: d.vec4f(0, 0, 2, 1), uv: d.vec2f(), span: 0, top: 0 };
+      return { position: d.vec4f(0, 0, 2, 1), uv: d.vec2f(), span: 0, top: 0, tint: 0 };
     }
     const glyph = glyphs.$[letter.glyph - 1]!;
     const side = d.vec2f(d.f32(vertex & 1), d.f32(vertex >>> 1));
@@ -249,17 +262,20 @@ export function createLetters(
         ((glyph.plane.z - glyph.plane.x) / ((glyph.uv.z - glyph.uv.x) * width)) *
         distanceRange,
       top: letter.z + THICKNESS * 0.5 + std.dot(letter.tip, arm),
+      tint: letter.tint,
     };
   });
   const face = tgpu.fragmentFn({
-    in: { uv: d.vec2f, span: d.f32, top: d.f32 },
+    in: { uv: d.vec2f, span: d.f32, top: d.f32, tint: d.f32 },
     out: d.vec4f,
-  })(({ uv, span, top }) => {
+  })(({ uv, span, top, tint }) => {
     'use gpu';
     const texel = std.textureSampleLevel(atlas.$, smooth.$, uv, 0);
     const median = std.max(std.min(texel.x, texel.y), std.min(std.max(texel.x, texel.y), texel.z));
     const deep = std.clamp((median - 0.5) * span, -REACH, REACH);
-    return d.vec4f(top, 0, deep + REACH, 1);
+    // Around its ink a letter leaves its neighbours alone
+    if (deep < -1.5) return d.vec4f(-1, 0, deep + REACH, 1);
+    return d.vec4f(top, tint, deep + REACH, 1);
   });
   const widest: GPUBlendState = {
     color: { operation: 'max', srcFactor: 'one', dstFactor: 'one' },
@@ -274,6 +290,12 @@ export function createLetters(
 
   let next = 0;
   return {
+    /** How much of the accent the letter over a page point has. */
+    tintAt: (p: d.v2f) => {
+      'use gpu';
+      const found = std.textureSampleLevel(seen.$, smooth.$, sheet.uv(p), 0);
+      return std.smoothstep(0.1, 0.4, found.y);
+    },
     /** Top and bottom of the letter over a page point, both -1 where there is none. */
     topAt: (p: d.v2f) => {
       'use gpu';
@@ -296,8 +318,10 @@ export function createLetters(
       /** Pins it, or lets it float at once. Held until the others go by default. */
       held?: 'pinned' | 'free' | undefined;
       set?: boolean;
-      /** Where the water takes it once it is loose. */
-      goal?: readonly [number, number] | undefined;
+      /** One past the limit takes the counter's colour. */
+      over: boolean;
+      /** Where the water takes it once it is loose, how surely, and the x it goes down by. */
+      goal?: readonly [number, number, number, number] | undefined;
     }) {
       const at = d.vec2f(...letter.at);
       letters.patch({
@@ -305,7 +329,7 @@ export function createLetters(
           at,
           velocity: d.vec2f(),
           home: at,
-          goal: d.vec3f(...(letter.goal ?? ([0, 0] as const)), letter.goal ? 1 : 0),
+          goal: d.vec4f(...(letter.goal ?? ([0, 0, 0, 0] as const))),
           angle: letter.set ? 0 : ((next * 7) % 5) * 0.05 - 0.1,
           spin: 0,
           z: letter.z,
@@ -317,6 +341,7 @@ export function createLetters(
           scale: letter.set ? 1 : 0.35,
           held: letter.held === 'pinned' ? 2 : letter.held === 'free' ? 0 : 1,
           middle: d.vec2f(...letter.middle),
+          tint: letter.over ? 1 : 0,
         },
       });
       next = (next + 1) % LETTERS;
@@ -327,7 +352,7 @@ export function createLetters(
       letters.patch({ [next]: { glyph: 0 } });
     },
     clear() {
-      letters.buffer.clear();
+      letters.write(none);
       next = 0;
     },
     write(values: d.InferInput<typeof Drive>) {

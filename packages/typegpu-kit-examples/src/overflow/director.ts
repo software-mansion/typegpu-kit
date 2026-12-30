@@ -9,7 +9,7 @@ import type { Letters } from './letters.ts';
 import { BRIM, createPen } from './pen.ts';
 import type { Relief } from './relief.ts';
 import { SLOPE } from './sheet.ts';
-import { ANSWER, createStory, KEPT, TIPS } from './story.ts';
+import { ANSWER, createStory, TIPS } from './story.ts';
 import { RIDGE, SPOTS, type Weather } from './water.ts';
 
 type Spot = d.InferInput<typeof Weather>['spots'][number];
@@ -23,6 +23,8 @@ const DROP = 0.0001;
 const SURGE = 0.001;
 /** Water a second under a finger. */
 const POUR = 0.003;
+/** Water a second the plug lets out. */
+const DRAIN = 0.02;
 /** Most water the lid keeps in, over a brimming field on a wide page. */
 const SHUT = 0.013;
 /** Seconds what the lid held bursts out for, all around the rim. */
@@ -87,7 +89,7 @@ export function createDirector(parts: {
     });
 
   /** Types a character, or one that is `set` there already. One without room falls `beside`. */
-  const type = (character: string, how?: 'set' | 'pinned', beside?: Point) => {
+  const type = (character: string, how?: 'set' | 'told', beside?: Point) => {
     typed += character;
     if (typed.length > LIMIT) {
       surge += SURGE;
@@ -126,7 +128,7 @@ export function createDirector(parts: {
 
   const story = createStory({
     type(character) {
-      type(character, typed.length < KEPT ? 'pinned' : undefined);
+      type(character, 'told');
       label();
       // The story's flood comes from its own swell
       surge = 0;
@@ -136,6 +138,7 @@ export function createDirector(parts: {
       floats.held = 0;
       hear('spill');
     },
+    land: () => landing.push({ at: layout.stop.at, wait: 0 }),
     sweep: () => (floats.shrink = 1),
     empty,
     mode(to) {
@@ -314,7 +317,7 @@ export function createDirector(parts: {
         type(`${ANSWER} `[typed.length % (ANSWER.length + 1)]!, undefined, finger.at);
         label();
       }
-      if (finger.does === 'pour') spring(finger.at, 0.05, full ? 0 : POUR, -0.0004);
+      if (finger.does === 'pour') spring(finger.at, 0.05, full ? 0 : POUR, -0.024 * dt);
       bursts = Math.max(bursts - dt, 0);
       if (sending > 0) {
         sending -= dt;
@@ -348,7 +351,8 @@ export function createDirector(parts: {
         label();
       }
       if (drained) {
-        spring(plug, 0.03, -0.02);
+        spring(plug, 0.03, -DRAIN);
+        shut = Math.max(shut - DRAIN * dt, 0);
         spring(check.at, 0.03, -0.004);
       }
       if (mode === 'hidden') {

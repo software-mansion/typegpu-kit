@@ -21,19 +21,21 @@ export interface Scene {
   readonly grip: number;
   /** How far it hangs out over the rim's dips, in units. */
   readonly hang: number;
-  /** How fast time goes: slower as the lobe gives way. */
+  /** How fast time goes: slower as the lobe gives way, and quicker after. */
   readonly pace: number;
 }
 
 /** When the water breaks over the rim, and when the engraving is full. */
-const BREAKS = 2.2;
-const FULL = 5.3;
+const BREAKS = 2;
+const FULL = 4.8;
+/** When the full stop falls into the engraving's own. */
+const LANDS = 5.65;
 /** When the page tips everything away, in seconds. */
-export const TIPS = 11;
-const EMPTY = 14;
-const TYPES = 15.1;
+export const TIPS = 10;
+const EMPTY = 13;
+const TYPES = 14.1;
 const PACE = 0.13;
-const LENGTH = 17.6;
+const LENGTH = 16.6;
 
 const clamp01 = (x: number) => Math.min(Math.max(x, 0), 1);
 
@@ -41,6 +43,7 @@ const clamp01 = (x: number) => Math.min(Math.max(x, 0), 1);
 export function createStory(acts: {
   type(character: string): void;
   loosen(): void;
+  land(): void;
   sweep(): void;
   empty(): void;
   mode(to: Mode): void;
@@ -60,8 +63,9 @@ export function createStory(acts: {
     },
     update(dt: number): Scene {
       time += dt;
-      beat(0.6, () => acts.type('.'));
+      beat(0.45, () => acts.type('.'));
       beat(BREAKS + 0.05, acts.loosen);
+      beat(LANDS, acts.land);
       beat(TIPS, () => acts.mode('visible'));
       beat(TIPS + 1.7, acts.sweep);
       beat(EMPTY, acts.empty);
@@ -69,24 +73,28 @@ export function createStory(acts: {
         beat(TYPES + i * PACE, () => acts.type(ANSWER[i]!));
       }
       let swell = 0;
-      if (time > 0.9 && time < BREAKS) swell = 0.0034;
+      if (time > 0.7 && time < BREAKS) swell = 0.0034;
       if (time > BREAKS && time < FULL) swell = 0.0056;
       if (time > EMPTY + 0.2 && time < EMPTY + 2.6) swell = 0.0095;
-      const tip = time > TIPS && time < TIPS + 2.5 ? 0.55 : 0;
-      let dry = time > FULL ? 0.011 : 0.0014;
+      let tip = time > TIPS && time < TIPS + 2.5 ? 0.55 : 0;
+      // Nearly level, the engraving keeps its water up to the letters' tops
+      if (time > FULL && time < TIPS) tip = -0.05;
+      let dry = time > FULL ? 0.016 : 0.0014;
       if (time > TIPS + 0.8) dry = 0.045;
       if (time > EMPTY + 1) dry = 0.0014;
       // A lobe swells over the rim, holds, and gives way before the rest of the rim does
       const grip = 1 + 4 * Math.exp(-Math.max(time - BREAKS, 0) * 1.1);
-      const swells = clamp01((time - 0.9) / 1.2);
+      const swells = clamp01((time - 0.7) / 1.2);
       const hang = time < BREAKS ? 0.022 + 0.05 * swells * (2 - swells) : 9;
       const slow = clamp01((time - BREAKS + 0.2) / 0.12) * clamp01((BREAKS + 0.6 - time) / 0.25);
-      const pace = 1 - 0.66 * slow;
+      // Once it is out, time makes up for the wait
+      const hurry = clamp01((time - BREAKS - 1) / 0.4) * clamp01(TIPS - 1.5 - time);
+      const pace = 1 - 0.66 * slow + 0.35 * hurry;
       if (time > LENGTH) {
         time -= LENGTH;
         told = 0;
       }
-      const near = time > 0.75 && time < BREAKS + 0.35 ? 1 : 0;
+      const near = time > 0.6 && time < BREAKS + 0.35 ? 1 : 0;
       return { swell, tip, dry, near, grip, hang, pace };
     },
   };
