@@ -3,7 +3,7 @@
 
 import { passes, pipelines } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
-import { EYE, INK, STREET, WHITE } from './colors.ts';
+import { INK, SHEEN, STREET, WHITE } from './colors.ts';
 import type { Glyphs } from './glyphs.ts';
 import { LAYER, type createMatcher } from './matcher.ts';
 import type { Source } from './source.ts';
@@ -63,19 +63,13 @@ export function createPrint(
       let color = d.vec4f();
       if (std.all(std.ge(at, d.vec2f())) && place.x < cells.x && place.y < cells.y) {
         const packed = matcher.cells.$[place.y * cells.x + place.x]!;
-        const layer = (packed >>> 8) & 0xff;
         let ink = glyphs.inkAt(packed & 0xff, std.fract(at), cell.y);
-        // No fur over its eyes
-        const eyes = std.textureSampleLevel(source.inks.$, sampler.$, at / d.vec2f(cells), 0).z;
-        if (layer === LAYER.cat) {
-          ink *= 1 - std.smoothstep(0.4, 0.6, eyes);
-        }
         let tint = d.vec3f(STREET);
-        if (layer === LAYER.cat) {
-          tint = d.vec3f(INK);
-        }
-        if (layer === LAYER.eye) {
-          tint = d.vec3f(EYE);
+        if (packed >>> 8 === LAYER.cat) {
+          // Light on the fur stays on it, and out of the eyes
+          const inks = std.textureSampleLevel(source.inks.$, sampler.$, at / d.vec2f(cells), 0);
+          ink *= std.smoothstep(0.4, 0.6, inks.w) * std.smoothstep(0.6, 0.4, inks.z);
+          tint = d.vec3f(SHEEN);
         }
         color = d.vec4f(tint, 1) * ink;
       }

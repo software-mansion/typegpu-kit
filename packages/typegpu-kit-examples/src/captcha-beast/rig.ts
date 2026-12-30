@@ -3,7 +3,7 @@
 
 import { clock } from '@typegpu/kit';
 import { d } from 'typegpu';
-import { SPINE, TAIL } from './cat.ts';
+import { BACK, SPINE, TAIL } from './cat.ts';
 import { createTrail, type Knot } from './trail.ts';
 
 /** How the cat holds itself, in board units over the floor and along the trail. */
@@ -69,23 +69,23 @@ export const POSTURES = {
     wrap: 0,
   },
   perch: {
-    hips: 0.14,
-    middle: 0.22,
+    hips: 0.15,
+    middle: 0.23,
     chest: 0.32,
-    long: 0.21,
+    long: 0.3,
     over: 0.2,
-    ahead: 0.05,
+    ahead: 0.04,
     lift: 0,
-    hang: 1,
-    wrap: 0,
+    hang: 0,
+    wrap: 1,
   },
   sleep: {
     hips: 0.15,
     middle: 0.17,
     chest: 0.14,
     long: 0.32,
-    over: 0.05,
-    ahead: 0.06,
+    over: 0.09,
+    ahead: 0.08,
     lift: 0,
     hang: 0,
     wrap: 1,
@@ -104,7 +104,7 @@ export const POSTURES = {
 } satisfies Record<string, Posture>;
 export type PostureName = keyof typeof POSTURES;
 
-const RADII = { hips: 0.135, middle: 0.12, chest: 0.125, neck: 0.1, head: 0.245, tail: 0.045 };
+const RADII = { hips: 0.15, middle: 0.12, chest: 0.125, neck: 0.1, head: 0.245, tail: 0.045 };
 const LEG = { top: 0.06, middle: 0.046, paw: 0.043, apart: 0.07 };
 /** Length of a tail joint. */
 const LINK = 0.112;
@@ -313,10 +313,12 @@ export function createRig(start: Knot, heading: number) {
   const moveHead = (dt: number) => {
     const from = joint(chest, now.chest);
     const stride = speed > 0.15 ? Math.sin(chest * 24) * 0.012 : Math.sin(time * 1.7) * 0.006;
+    // Asleep, the head lies on the paws, in front of the body
+    const doze = posture === POSTURES.sleep ? 1 : 0;
     const goal: Point = [
       from.point[0] + from.way[0] * now.ahead,
       from.point[1] + now.over * mix(0.35, 1, from.flat) + from.way[1] * now.ahead + stride,
-      from.point[2] + from.way[2] * now.ahead + 0.05,
+      from.point[2] + from.way[2] * now.ahead + 0.05 + doze * 0.15,
     ];
     const rate = placed ? clock.ease(dt, 20) : 1;
     for (let k = 0; k < 3; k++) head[k]! += (goal[k]! - head[k]!) * rate;
@@ -331,7 +333,7 @@ export function createRig(start: Knot, heading: number) {
     for (let k = 0; k < 3; k++) facing[k]! += (wanted[k]! - facing[k]!) * (placed ? pace : 1);
     const long = Math.hypot(...facing);
     const [fx, fy, fz] = [facing[0] / long, facing[1] / long, facing[2] / long];
-    const roll = Math.sin(time * 0.8) * 0.04 + fx * 0.16 + (posture === POSTURES.sleep ? 0.22 : 0);
+    const roll = Math.sin(time * 0.8) * 0.04 + fx * 0.16 + doze * 0.18;
     const level = Math.hypot(fx, fz);
     const [rx, rz] = [fz / level, -fx / level];
     // up = ahead × right, then both rolled about the way ahead
@@ -445,23 +447,25 @@ export function createRig(start: Knot, heading: number) {
       // The body is as thick as it is long, and no thicker
       const long = Math.max(0.2, chest - hips);
       const thin = Math.min(1.08, Math.max(0.74, (0.4 / long) ** 0.15));
-      const heights = [
-        now.hips,
-        mix(now.hips, now.middle, 0.8),
-        mix(now.middle, now.chest, 0.4),
-        now.chest,
-      ];
-      const radii = [RADII.hips, RADII.middle, RADII.middle, RADII.chest];
-      for (let i = 0; i < 4; i++) {
-        const { point } = joint(mix(hips, chest, i / 3), heights[i]!);
+      const arch = Math.min(0.09, Math.max(0, long - 0.55) * 0.06);
+      for (let i = 0; i < BACK; i++) {
+        const share = i / (BACK - 1);
+        const height =
+          share < 0.5
+            ? mix(now.hips, now.middle, share * 2)
+            : mix(now.middle, now.chest, share * 2 - 1);
+        const { point } = joint(mix(hips, chest, share), height + Math.sin(Math.PI * share) * arch);
         const at = body.spine[i]!;
         at.x = point[0];
         at.y = point[1];
         at.z = point[2];
-        at.w = radii[i]! * (i === 0 || i === 3 ? Math.sqrt(thin) : thin);
+        // Haunches and shoulders keep their size, the waist between them stretches thin
+        const ends = Math.abs(share * 2 - 1) ** 3;
+        const full = share < 0.5 ? RADII.hips : RADII.chest;
+        at.w = mix(RADII.middle * thin, full * Math.sqrt(thin), ends);
       }
       moveHead(dt);
-      const [breast, neck, nape] = body.spine.slice(3) as [d.v4f, d.v4f, d.v4f];
+      const [breast, neck, nape] = body.spine.slice(BACK - 1) as [d.v4f, d.v4f, d.v4f];
       for (const [at, t] of [
         [neck, 0.4],
         [nape, 0.75],

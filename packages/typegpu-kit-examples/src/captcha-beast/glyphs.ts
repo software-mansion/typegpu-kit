@@ -41,7 +41,10 @@ const WIDEST = 1.02;
 /** Taps across a region where a character is measured. */
 const TAPS = 9;
 
-const CHARACTERS = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i));
+/** ASCII without the characters so wide that a cell would crush them. */
+const CHARACTERS = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)).filter(
+  (character) => !'@%MWmw'.includes(character),
+);
 
 export const Character = d.struct({
   /** Ink in the six regions, each from 0 to 1 over the whole font. */

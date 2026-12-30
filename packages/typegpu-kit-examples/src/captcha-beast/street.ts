@@ -83,7 +83,7 @@ export const streetInk = (from: d.v3f, way: d.v3f) => {
       const p = from + way * floor;
       // A crossing runs away from us, and the road ends at a kerb
       const stripe = std.step(0.5, std.fract(p.x * 1.55 + 0.25));
-      const crossing = stripe * std.step(-3.1, p.z) * std.step(std.abs(p.x + 0.1), 0.95);
+      const crossing = stripe * std.step(-3.1, p.z) * std.step(std.abs(p.x + 0.1), 0.8);
       const kerb = std.step(std.abs(p.z + 4.75), 0.12);
       return std.max(crossing * 0.62, kerb * 0.5) * std.smoothstep(-9, -4, p.z);
     }
@@ -101,8 +101,7 @@ export const streetInk = (from: d.v3f, way: d.v3f) => {
       e.xxx * solids(p + e.xxx).x,
   );
   const lit = std.saturate(std.dot(normal, LIGHT));
-  // Flat tones with a bare sheen, as a poster prints them
-  let ink = std.select(tone, 0, lit > 0.93);
+  let ink = tone * std.mix(1, 0.3, std.smoothstep(0.3, 0.95, lit));
 
   const l = p - LAMPS;
   if (std.abs(l.x) < 0.26 && std.abs(l.y) < 0.62 && l.z > 0.1) {
@@ -119,9 +118,9 @@ export const streetInk = (from: d.v3f, way: d.v3f) => {
     ink = std.select(0.75, 0, sdBox2d(pane, d.vec2f(0.13, 0.13)) < 0);
   }
   const h = p - HOUSE;
-  if (tone === 0.42 && normal.z > 0.5) {
+  if (tone === 0.42) {
     const at = d.vec2f(std.fract(h.x * 1.45) - 0.5, std.fract(h.y * 1.25 + 0.1) - 0.5);
-    ink = std.select(0, 0.8, sdBox2d(at, d.vec2f(0.22, 0.27)) < 0);
+    ink = std.select(0, 0.8, normal.z > 0.5 && sdBox2d(at, d.vec2f(0.22, 0.27)) < 0);
   }
   return ink;
 };

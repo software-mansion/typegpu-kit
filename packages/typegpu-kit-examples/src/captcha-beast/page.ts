@@ -3,15 +3,13 @@
 import { passes } from '@typegpu/kit';
 import { sdLine, sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
-import { BLUE, EYE, INK, PAPER, SQUARE, WHITE } from './colors.ts';
+import { BLUE, EYE, GREEN, INK, NOSE, PAPER, SQUARE, WHITE } from './colors.ts';
 import type { Source } from './source.ts';
 import { boxAt, type Stage } from './stage.ts';
 
 /** Where the cat's shadow falls, in board units for each unit it stands out. */
 const CAST = d.vec2f(0.17, -0.2);
 const SOFT = 0.035;
-/** How dark the page is under the cat's characters. */
-const FUR = 0.68;
 const RING = Array.from({ length: 8 }, (_, i) => {
   const angle = ((i + 0.5) / 8) * Math.PI * 2;
   return d.vec2f(Math.cos(angle), Math.sin(angle)) as d.v2f;
@@ -68,17 +66,14 @@ export function createPage(root: TgpuRoot, stage: Stage, source: Source) {
     return left * low.x + right * high.x;
   };
 
-  /** The cat's fur at a point in x, and its eyes in y. */
+  /** The cat under its characters at a point: its fur in x, its eyes in y and its nose in z. */
   const furAt = (p: d.v2f) => {
     'use gpu';
     const pixel = p * d.vec2f(1, -1) * board.$.pitch + board.$.centre;
     const uv = (pixel - board.$.origin) / (d.vec2f(board.$.cells) * board.$.cell);
     const inks = smoothAt(uv);
-    return std.smoothstep(
-      d.vec2f(0.4),
-      d.vec2f(0.6),
-      d.vec2f(std.min(inks.w, inks.y * 1.6), inks.z),
-    );
+    const nose = std.textureSampleLevel(source.front.$, sampler.$, uv, 0).y;
+    return std.smoothstep(d.vec3f(0.4), d.vec3f(0.6), d.vec3f(inks.w, inks.z, nose));
   };
 
   return passes.drawing({
@@ -114,7 +109,11 @@ export function createPage(root: TgpuRoot, stage: Stage, source: Source) {
           sdLine(at, d.vec2f(-0.05, -0.12), d.vec2f(0.19, 0.15)),
         );
         const slat = 1 - 0.1 * std.smoothstep(0.8, 1, std.fract((spot.shut * 7) / spot.half.y / 2));
-        const panel = std.mix(BLUE * slat, WHITE, std.saturate(0.5 - (tick - 0.042) / soft));
+        const panel = std.mix(
+          std.mix(BLUE, GREEN, state.$.shutters[spot.square]!.y) * slat,
+          WHITE,
+          std.saturate(0.5 - (tick - 0.042) / soft),
+        );
         color = std.mix(color, panel, edge * inside);
       }
 
@@ -126,15 +125,24 @@ export function createPage(root: TgpuRoot, stage: Stage, source: Source) {
       const round = 0.075;
       const bed = sdRoundedBox2d(q + d.vec2f(0, deep), button.zw, round);
       const top = sdRoundedBox2d(q + d.vec2f(0, pushed), button.zw, round);
-      color = std.mix(color, BLUE * 0.5, std.saturate(0.5 - bed / soft));
-      color = std.mix(color, BLUE, std.saturate(0.5 - top / soft));
+      const paint = std.mix(BLUE, GREEN, state.$.verified);
+      color = std.mix(color, paint * 0.5, std.saturate(0.5 - bed / soft));
+      color = std.mix(color, paint, std.saturate(0.5 - top / soft));
+      const em = board.$.label;
+      const mark = (q + d.vec2f(0, pushed)) / em + d.vec2f(2, 0);
+      const passed = std.min(
+        sdLine(mark, d.vec2f(-0.34, 0), d.vec2f(-0.11, -0.25)),
+        sdLine(mark, d.vec2f(-0.11, -0.25), d.vec2f(0.38, 0.3)),
+      );
+      const ticked = std.saturate(0.5 - ((passed - 0.09) * em) / soft);
+      color = std.mix(color, WHITE, ticked * state.$.verified);
 
       const shaded = std.mix(0.3, 0.12, inside);
       color = std.mix(color, INK, shadowAt(p) * shaded);
-      // Fur is not only its characters
       const fur = furAt(p);
-      color = std.mix(color, INK, fur.x * FUR);
+      color = std.mix(color, INK, fur.x);
       color = std.mix(color, EYE, fur.y);
+      color = std.mix(color, NOSE, fur.z);
       return d.vec4f(color, 1);
     },
   });

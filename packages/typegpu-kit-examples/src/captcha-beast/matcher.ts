@@ -7,8 +7,8 @@ import { AROUND, RADIUS, REGIONS, type Glyphs } from './glyphs.ts';
 import { MOST_CELLS, TEXELS, type Board } from './layout.ts';
 import type { Source } from './source.ts';
 
-/** What a cell draws: the street, the cat, or the coloured parts of its face. */
-export const LAYER = { street: 0, cat: 1, eye: 2, nose: 3 } as const;
+/** What a cell draws: the street or the cat. */
+export const LAYER = { street: 0, cat: 1 } as const;
 
 export const Matching = d.struct({
   /** How much the darker side of an edge pushes the lighter one down. */
@@ -40,7 +40,7 @@ export function createMatcher(
   glyphs: Glyphs,
   source: Source['inks'],
 ) {
-  /** A character's index, its layer from bit 8 and its ink from bit 16. */
+  /** A character's index, and its layer from bit 8. */
   const cells = root.createMutable(d.arrayOf(d.u32, MOST_CELLS));
   const settings = root.createUniform(Matching);
   const sampler = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
@@ -78,16 +78,16 @@ export function createMatcher(
       total += inside[i]! / 6;
     }
 
-    // One thing owns a cell, so that the cat's outline is never blurred by the street behind it
+    // One thing owns a cell, so that the street behind never blurs the cat's outline
     let owner = d.vec4f(1, 0, 0, 0);
     let layer = d.u32(LAYER.street);
-    if (total.w > 0.16) {
+    if (total.w > 0.2) {
       owner = d.vec4f(0, 1, 0, 0);
       layer = LAYER.cat;
-      if (total.z > 0.3 && total.z > total.y) {
-        owner = d.vec4f(0, 0, 1, 0);
-        layer = LAYER.eye;
-      }
+    }
+    if (std.dot(total, owner) < 0.004) {
+      cells.$[index] = 0;
+      return;
     }
 
     const ink = d.arrayOf(d.f32, 6)();
@@ -133,7 +133,7 @@ export function createMatcher(
         best = k;
       }
     }
-    cells.$[index] = best | (layer << 8) | (d.u32(std.saturate(most) * 255) << 16);
+    cells.$[index] = best | (layer << 8);
   });
 
   const pipeline = root.pipe(shared.inject()).createComputePipeline({ compute: match });

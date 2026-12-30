@@ -30,6 +30,8 @@ export const Board = d.struct({
   gutter: d.vec2f,
   /** The button's centre and half size in board units. */
   button: d.vec4f,
+  /** The size of the button's word in board units. */
+  label: d.f32,
 });
 
 export interface Layout {
@@ -38,6 +40,7 @@ export interface Layout {
     readonly gutter: d.v2f;
     readonly button: d.v4f;
     readonly pitch: number;
+    readonly label: number;
   };
   /** The headline's top left corner in pixels, and its size in points. */
   readonly headline: { readonly x: number; readonly y: number; readonly em: number };
@@ -64,16 +67,19 @@ export function layOut({ width, height, pixelRatio = 1 }: SizeSource, detail: nu
   // The words and the grid sit together in the middle of a wide picture
   const words = wide ? Math.min(side * 0.72, width - side - margin * 3) : side;
   const left = (width - (wide ? words + margin + side : side)) / 2;
-  const em = wide ? words / 4.72 : Math.min(side / 6.4, height * 0.062);
+  const em = wide ? words / 4.72 : Math.min(side / 5.6, (height - side) * 0.15);
+  /** Room under a tall picture's grid, for the button with a cat on it. */
+  const room = pitch * 1.3;
+  const spare = height - side - em * 4 - room;
   const centre = wide
     ? d.vec2f(left + words + margin + side / 2, height / 2)
-    : d.vec2f(width / 2, height * 0.5 + em * 0.7);
-  const top = wide ? centre.y - side / 2 + em * 0.02 : centre.y - side / 2 - em * 3.35;
+    : d.vec2f(width / 2, spare * 0.45 + em * 4 + side / 2);
+  const top = wide ? centre.y - side / 2 + em * 0.02 : centre.y - side / 2 - em * 3.85;
 
   const half = d.vec2f((wide ? words : side) / 2 / pitch, wide ? 0.2 : 0.22);
   const middle = wide
     ? d.vec2f((left + words / 2 - centre.x) / pitch, -side / 2 / pitch + half.y)
-    : d.vec2f(0, -side / 2 / pitch - (height * 0.5 - em * 0.7 - side / 2) / pitch / 2 - 0.12);
+    : d.vec2f(0, -side / 2 / pitch - 1.02);
 
   const cell = d.vec2f(pitch / across, pitch / down);
   // Whole cells from the grid's corner, so that a gutter never cuts one
@@ -94,6 +100,7 @@ export function layOut({ width, height, pixelRatio = 1 }: SizeSource, detail: nu
       cells: d.vec2u(cols, rows),
       gutter,
       button: d.vec4f(middle.x, middle.y, half.x, half.y),
+      label: (em * 0.56) / pitch,
     },
     headline: { x: left, y: top, em: em / pixelRatio },
     source: { width: cols * TEXELS.across, height: rows * TEXELS.down },

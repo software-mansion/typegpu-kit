@@ -3,7 +3,7 @@
 import { text, type Font } from '@typegpu/kit';
 import { d, type TgpuRoot } from 'typegpu';
 import { INK, PAPER } from './colors.ts';
-import { OPENING } from './game.ts';
+import { OPENING, type Game } from './game.ts';
 import type { Layout } from './layout.ts';
 
 /** Letters a second, typed and taken back. */
@@ -28,16 +28,20 @@ export function createWords(root: TgpuRoot, font: Font) {
   const shown: string[] = [...OPENING];
   let left = 0;
   let laid: Layout | undefined;
-  let wide = 0;
+  let labelled = '';
   const typesetter = text.typesetter(48);
 
   return {
     drawing: set.drawing,
 
-    update(dt: number, layout: Layout, words: readonly [string, string], pushed: number) {
+    update(
+      dt: number,
+      layout: Layout,
+      { words, pushed, verified }: Pick<Game, 'words' | 'pushed' | 'verified'>,
+    ) {
       const { board, headline } = layout;
       const { em } = headline;
-      wide = Math.min(
+      const wide = Math.min(
         board.size[0]! / board.ratio,
         (board.button.z * 2 * board.pitch) / board.ratio,
       );
@@ -62,6 +66,10 @@ export function createWords(root: TgpuRoot, font: Font) {
         else if (small !== words[0]) shown[0] = words[0].slice(0, small.length + 1);
         else shown[1] = words[1].slice(0, huge.length + 1);
       }
+      const label = verified > 0.5 ? 'Human' : 'Verify';
+      if (label !== labelled) changed = true;
+      labelled = label;
+      const size = board.label * board.pitch;
       if (changed) {
         const small = em * SMALL;
         const at = headline;
@@ -84,18 +92,18 @@ export function createWords(root: TgpuRoot, font: Font) {
           baseline: 'cap',
           tracking: -0.05,
         });
-        const below = (lines * 1.06 * small + small * 0.02) * board.ratio;
-        set.write(LABEL, 'Verify', { em: em * 0.56, baseline: 'cap', tracking: -0.01 });
+        const below = (lines * 1.06 * small + small * 0.16) * board.ratio;
+        set.write(LABEL, label, { em: size / board.ratio, baseline: 'cap', tracking: -0.01 });
         set.labels.patch({
           [SMALL_LINE]: { position: [at.x, at.y, 0] },
           [HUGE_LINE]: { position: [at.x - huge * 0.04 * board.ratio, at.y + below, 0] },
         });
       }
-      const size = em * 0.56 * board.ratio;
       set.labels.patch({
         [LABEL]: {
           position: [
-            board.centre.x + board.button.x * board.pitch,
+            board.centre.x +
+              (board.button.x + (verified > 0.5 ? board.label * 0.45 : 0)) * board.pitch,
             board.centre.y -
               board.button.y * board.pitch -
               size * 0.364 +

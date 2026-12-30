@@ -16,8 +16,6 @@ export const CENTRE = 4;
 const DEPTH = { rest: -0.2, front: 0.3, behind: -0.24 };
 /** Seconds in peace until the cat falls asleep. */
 const DROWSY = 5;
-/** How far a shutter comes down on a tail. */
-const JAM = 0.84;
 
 /** What the headline says as the cat gets away again and again: a small line and a huge word. */
 const DESPAIR = [
@@ -45,7 +43,7 @@ const beside = (square: number) =>
 export function placeAt({ board }: Layout, x: number, y: number): number | undefined {
   const { button } = board;
   if (Math.abs(x - button.x) < button.z && Math.abs(y - button.y) < button.w) return BUTTON;
-  if (Math.abs(x) > 1.5 || Math.abs(y) > 1.5) return undefined;
+  if (Math.abs(x) >= 1.5 || Math.abs(y) >= 1.5) return undefined;
   return Math.floor(y + 1.5) * 3 + Math.floor(x + 1.5);
 }
 
@@ -56,7 +54,7 @@ export function createGame(layout: () => Layout, hear: (sound: Sound) => void) {
   const floorOf = (place: number): Knot => {
     const { gutter, button } = layout().board;
     if (place === BUTTON)
-      return { x: button.x + button.z * 0.5, y: button.y + button.w, z: 0.02, ground: 1 };
+      return { x: button.x + button.z - 0.45, y: button.y + button.w, z: 0.02, ground: 1 };
     return {
       x: columnOf(place) - 1,
       y: rowOf(place) - 1.5 + gutter.y / 2,
@@ -71,20 +69,26 @@ export function createGame(layout: () => Layout, hear: (sound: Sound) => void) {
   /** Whether each shutter is closed, and how far it is down. */
   const ticked = Array.from({ length: SQUARES }, () => false);
   const shutters = Array.from({ length: SQUARES }, () => 0);
+  /** How green each one is, for a win. */
+  const greens = Array.from({ length: SQUARES }, () => 0);
   let words: readonly [string, string] = OPENING;
   let escapes = 0;
   let peace = 0;
   let asleep = false;
   let caught = 0;
   let pushed = 0;
+  /** Seconds since the cat passed as human, or 0. */
+  let passed = 0;
+  let verified = 0;
   let resting = true;
   let pointer: { x: number; y: number } | undefined;
 
   const say = (small: string, big: string) => (words = [small, big]);
   const open = (square: number) => !ticked[square];
 
-  /** The way through open squares from the cat's to `to`, without the first one. */
+  /** The way through open squares from the cat's to `to`, without the first one, if there is one. */
   const wayTo = (to: number) => {
+    if (cat === BUTTON) return open(3) && open(to) ? (to === 3 ? [3] : [3, to]) : undefined;
     const before = new Map([[cat, cat]]);
     const queue = [cat];
     for (const square of queue) {
@@ -96,7 +100,7 @@ export function createGame(layout: () => Layout, hear: (sound: Sound) => void) {
       }
     }
     const way: number[] = [];
-    if (!before.has(to)) return [to];
+    if (!before.has(to)) return undefined;
     for (let at = to; at !== cat; at = before.get(at)!) way.unshift(at);
     return way;
   };
@@ -134,12 +138,15 @@ export function createGame(layout: () => Layout, hear: (sound: Sound) => void) {
         knots.push({ x: (from.x + to.x) / 2, y: to.y, z, ground: 1 });
         front = !front;
       } else if (next === BUTTON || place === BUTTON) {
-        knots.push({
-          x: (at.x + to.x) / 2,
-          y: Math.max(at.y, to.y) + 0.3,
-          z: DEPTH.front,
-          ground: 0,
-        });
+        // A leap, and a step on from where it lands
+        const x = to.x - heading * 0.34;
+        const { button } = layout().board;
+        // Over the grid's edge, in front of its bar, when the button stands beside the grid
+        const over = button.x < -1.5 ? -1.62 : (at.x + x) / 2;
+        knots.push(
+          { x: over, y: Math.max(at.y, to.y) + 0.3, z: DEPTH.front, ground: 0 },
+          { ...to, x },
+        );
       } else {
         // Up or down in front of the bar, and a step on, so that it sits on its own feet
         const x = to.x - heading * 0.3;
@@ -192,10 +199,15 @@ export function createGame(layout: () => Layout, hear: (sound: Sound) => void) {
 
   const reset = () => {
     ticked.fill(false);
+    passed = 0;
     escapes = 0;
     caught = 0;
     say(...OPENING);
-    if (cat === BUTTON) send([0], { rests: 'smug' });
+  };
+  /** Opens every square for a new round, and calls the cat off the button. */
+  const again = () => {
+    reset();
+    if (cat === BUTTON) flee();
   };
 
   const win = () => {
@@ -214,6 +226,7 @@ export function createGame(layout: () => Layout, hear: (sound: Sound) => void) {
     send,
     wayTo,
     reset,
+    again,
     get words() {
       return words;
     },
@@ -231,8 +244,23 @@ export function createGame(layout: () => Layout, hear: (sound: Sound) => void) {
     get pushed() {
       return pushed;
     },
-    get pointer() {
-      return pointer;
+    /** How far the button has turned green, 0 to 1. */
+    get verified() {
+      return verified;
+    },
+    get greens() {
+      return greens;
+    },
+    /** Lets the cat pass as human. */
+    verify() {
+      passed = 1e-3;
+      pushed = 1;
+      say('The cat is', 'human.');
+      hear('press');
+    },
+    /** Where the hand is, until the cat has had peace for a while. */
+    get hand() {
+      return peace < 2.5 ? pointer : undefined;
     },
     tick(square: number, on: boolean) {
       ticked[square] = on;
@@ -250,34 +278,35 @@ export function createGame(layout: () => Layout, hear: (sound: Sound) => void) {
     },
     press(x: number, y: number) {
       if (caught) {
-        if (caught > 0.6) reset();
+        if (caught > 0.6) again();
         return;
       }
       pointer = { x, y };
       const place = placeAt(layout(), x, y);
       if (place === undefined) return;
-      const its = place === cat && rig.arrived;
-      if (its && place !== BUTTON && (asleep || exits(cat).length === 0)) {
+      if (place === cat && place !== BUTTON && (asleep || exits(cat).length === 0)) {
         win();
         return;
       }
       if (place === BUTTON) {
+        if (passed) {
+          again();
+          return;
+        }
+        if (cat === BUTTON) {
+          game.verify();
+          return;
+        }
         pushed = 1;
         hear('press');
-        if (cat === BUTTON) say('Verified. The cat is', 'human.');
-        else {
-          const way = wayTo(0);
-          if (way[way.length - 1] === 0 && open(0) && exits(cat).length > 0) {
-            send([...way, BUTTON], { pace: 3.2, rests: 'perch' });
-            say('The cat says', 'no.');
-          }
+        const way = cat % 3 === 0 ? [] : wayTo(0);
+        if (way) {
+          send([...way, BUTTON], { pace: 3.2, rests: 'perch' });
+          say('The cat says', 'no.');
         }
         return;
       }
-      if (place === cat) {
-        flee();
-        complain();
-      }
+      if (place === cat && flee()) complain();
       peace = 0;
       asleep = false;
       game.tick(place, !ticked[place]);
@@ -285,14 +314,19 @@ export function createGame(layout: () => Layout, hear: (sound: Sound) => void) {
         say('Nowhere left. Tap the', 'cat.');
     },
 
-    update(dt: number, eye: d.v3f) {
+    /**
+     * Moves on by `dt`. The cat looks at `look`, or at us without one, and falls asleep in peace
+     * unless it is `awake`.
+     */
+    update(dt: number, eye: d.v3f, look: { x: number; y: number } | undefined, awake: boolean) {
       if (caught) caught += dt;
+      if (passed) passed += dt;
       if (rig.gathered && !resting) {
         resting = true;
         hear('land');
       }
       if (resting && !caught) peace += dt;
-      if (!asleep && peace > DROWSY && pointer !== undefined && cat !== BUTTON) {
+      if (!asleep && peace > DROWSY && !awake && cat !== BUTTON) {
         asleep = true;
         rig.hold('sleep');
         say('Shh. Tap the', 'cat.');
@@ -302,12 +336,12 @@ export function createGame(layout: () => Layout, hear: (sound: Sound) => void) {
       const cornered = resting && cat !== BUTTON && exits(cat).length === 0;
       const still = rig.speed < 0.15;
       const { mood, target } = rig;
-      mood.lid = asleep ? 1.1 : caught ? 0.95 : cornered ? 0 : still ? 0.42 : 0.12;
+      mood.lid = asleep ? 1.1 : caught ? 1.1 : cornered ? 0 : still ? 0.42 : 0.12;
       mood.pupil = cornered ? 1 : still ? 0.25 : 0.7;
       mood.ears = cornered ? 0.9 : asleep ? 0.25 : still ? 0 : 0.35;
-      if (pointer && peace < 2.5) {
-        target[0] = pointer.x;
-        target[1] = pointer.y;
+      if (look) {
+        target[0] = look.x;
+        target[1] = look.y;
       } else {
         // At us
         target[0] = rig.head[0];
@@ -315,12 +349,19 @@ export function createGame(layout: () => Layout, hear: (sound: Sound) => void) {
       }
       rig.update(dt, eye);
 
+      const verdict = passed || caught ? 1 : 0;
+      verified += (verdict - verified) * clock.ease(dt, 14);
       const weight = cat === BUTTON && rig.arrived ? 0.75 : 0;
       pushed += (weight - pushed) * clock.ease(dt, 9);
-      const tip = placeAt(layout(), rig.tip[0], rig.tip[1]);
+      // A verdict closes every other square, in a wave from the cat
+      const verdictAge = caught || passed;
+      const from = cat === BUTTON ? 0 : cat;
       for (let i = 0; i < SQUARES; i++) {
-        const jammed = tip === i && (cat !== i || !resting);
-        const goal = ticked[i] ? (jammed ? JAM : 1) : 0;
+        const steps = Math.abs(rowOf(i) - rowOf(from)) + Math.abs(columnOf(i) - columnOf(from));
+        const won = verdictAge > 0.1 + steps * 0.12 && i !== cat;
+        const goal = won || ticked[i] ? 1 : 0;
+        const green = won ? 1 : shutters[i]! < 0.05 ? 0 : greens[i]!;
+        greens[i]! += (green - greens[i]!) * clock.ease(dt, 20);
         shutters[i]! += (goal - shutters[i]!) * clock.ease(dt, goal === 1 ? 16 : 11);
       }
     },

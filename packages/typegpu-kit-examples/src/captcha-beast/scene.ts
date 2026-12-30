@@ -16,7 +16,7 @@ import { createStage } from './stage.ts';
 import { createWords } from './words.ts';
 
 /** Seconds without a touch until the show goes on. */
-const PATIENCE = 9;
+const PATIENCE = 14;
 /** Where we look from, and how far the pointer moves us, in board units. */
 const EYE = { y: 0.25, z: 5.2, sway: 0.5 };
 
@@ -26,7 +26,7 @@ export interface SceneOptions {
 
 /** A picture challenge whose cat will not be selected, drawn in characters matched by shape. */
 export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
-  const values = { detail: 28, weight: 0.03, edges: 2, contrast: 1.4, sound: true };
+  const values = { detail: 22, weight: 0.03, edges: 2, contrast: 1.4, sound: true };
   let layout: Layout = layOut(surface, values.detail);
   const stage = createStage(root);
   const font = text.font(root, options.font);
@@ -86,7 +86,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     quiet = 0;
     if (!alone) return;
     alone = false;
-    game.reset();
+    game.again();
   };
   const onBoard = (x: number, y: number) => {
     const { centre, pitch } = layout.board;
@@ -137,28 +137,26 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       quiet += frame.dt;
       if (!alone && quiet > PATIENCE) {
         alone = true;
-        game.reset();
         show.restart();
       }
       if (alone) show.update(frame.dt);
       if (alone || !(game.asleep || game.caught)) voice.hush();
-      const { rig } = game;
-      const toward = alone ? show.cursor : (game.pointer ?? { x: 0, y: 0 });
+      const toward = alone ? show.cursor : (game.hand ?? { x: 0, y: 0 });
       const ease = clock.ease(frame.dt, 2.5);
       eye.x += (Math.max(-1.5, Math.min(1.5, toward.x)) * EYE.sway - eye.x) * ease;
       eye.y += (EYE.y + Math.max(-1.5, Math.min(1.5, toward.y)) * EYE.sway * 0.4 - eye.y) * ease;
-      game.update(frame.dt, eye);
-      if (alone && !show.aside) {
-        rig.target[0] = show.cursor.x;
-        rig.target[1] = show.cursor.y;
-      }
-      words.update(frame.dt, layout, game.words, game.pushed);
+      game.update(frame.dt, eye, alone ? show.look : game.hand, alone);
+      words.update(frame.dt, layout, game);
 
-      cat.body.write(rig.body);
-      shutters.forEach((shutter, i) => (shutter.x = game.shutters[i]!));
+      cat.body.write(game.rig.body);
+      shutters.forEach((shutter, i) => {
+        shutter.x = game.shutters[i]!;
+        shutter.y = game.greens[i]!;
+      });
       stage.state.write({
         eye,
         pushed: game.pushed,
+        verified: game.verified,
         cursor: d.vec4f(show.cursor.x, show.cursor.y, show.cursor.down, alone ? 1 : 0),
         shutters,
       });

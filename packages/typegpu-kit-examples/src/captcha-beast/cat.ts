@@ -3,14 +3,18 @@
 import { opSmoothUnion } from '@typegpu/sdf';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 
-export const SPINE = 6;
+/** Joints from the hips to the chest, and to the top of the neck. */
+export const BACK = 8;
+export const SPINE = BACK + 2;
 export const TAIL = 10;
+/** How far beside the cat its cover fades out, about two texels. */
+const FADE = 0.02;
 const STEPS = 40;
 const LIGHT = std.normalize(d.vec3f(-0.45, 0.8, 0.5));
 
 /** The cat's joints in board units, each with its radius in w. */
 export const Body = d.struct({
-  /** From the hips to the neck. */
+  /** From the hips to the top of the neck. */
   spine: d.arrayOf(d.vec4f, SPINE),
   /** From the hips to the tip. */
   tail: d.arrayOf(d.vec4f, TAIL),
@@ -37,8 +41,10 @@ export const Body = d.struct({
 
 /** What a ray leaves in the source picture. */
 export const Mark = d.struct({
-  ink: d.f32,
+  /** Light on black fur, which its characters are lit by. */
+  light: d.f32,
   eye: d.f32,
+  nose: d.f32,
   covered: d.f32,
   /** How far the cat's surface is in front of the bars. */
   z: d.f32,
@@ -88,7 +94,7 @@ export function createCat(root: TgpuRoot) {
     return near * body.$.head.w * 0.9;
   };
 
-  /** Distance to the cat, and to its far legs alone. */
+  /** Distance to the cat. */
   const catAt = (p: d.v3f) => {
     'use gpu';
     let trunk = d.f32(1e3);
@@ -112,7 +118,7 @@ export function createCat(root: TgpuRoot) {
     return opSmoothUnion(trunk, headAt(p), 0.05);
   };
 
-  /** Whether an eye is at a point of the face, its iris in x and its pupil in y. */
+  /** Whether an eye is at a point of the face, its iris in x, its pupil in y and its socket in z. */
   const eyesAt = (q: d.v3f) => {
     'use gpu';
     const at = d.vec2f((std.abs(q.x) - 0.46) / 0.37, (q.y - 0.06) / 0.42);
@@ -124,11 +130,11 @@ export function createCat(root: TgpuRoot) {
     const wide = std.mix(0.2, 0.62, body.$.pupil);
     const slit = 1 - std.smoothstep(0.85, 1.1, std.length(look / d.vec2f(wide, 0.82)));
     // Shut, it is a line that curves down, for a cat that sleeps or is content
-    const line = std.abs(tilted + 0.35 - at.x * at.x * 0.45) - 0.13;
+    const line = std.abs(tilted + 0.3 - at.x * at.x * 0.55) - 0.2;
     const shut = std.smoothstep(0.85, 1, body.$.lid) * std.step(std.abs(at.x), 0.95);
     const closed = shut * (1 - std.smoothstep(0, 0.08, line));
     const eye = std.max(round * open, closed) * std.step(0.1, q.z);
-    return d.vec2f(eye, eye * slit * (1 - closed));
+    return d.vec3f(eye, eye * slit * (1 - closed), std.max(eye, round * shut));
   };
 
   /** Follows a ray from the eye to the cat. */
@@ -141,11 +147,17 @@ export function createCat(root: TgpuRoot) {
     let t = (body.$.depth.y - from.z) / way.z;
     const last = (body.$.depth.x - from.z) / way.z;
     let hit = false;
+    let closest = d.f32(1);
+    let beside = d.f32(0);
     for (let i = d.u32(0); i < STEPS; i++) {
       const near = catAt(from + way * t);
       if (near < 0.0025) {
         hit = true;
         break;
+      }
+      if (near < closest) {
+        closest = near;
+        beside = from.z + way.z * t;
       }
       t += near;
       if (t > last) {
@@ -153,7 +165,14 @@ export function createCat(root: TgpuRoot) {
       }
     }
     if (!hit) {
-      return Mark();
+      // Rays that pass close fade out, so that the outline is smooth between texels
+      return Mark({
+        light: 0,
+        eye: 0,
+        nose: 0,
+        covered: std.saturate(1 - closest / FADE),
+        z: beside,
+      });
     }
     const p = from + way * t;
     const e = d.vec2f(1, -1) * 0.004;
@@ -163,23 +182,25 @@ export function createCat(root: TgpuRoot) {
         e.yxy * catAt(p + e.yxy) +
         e.xxx * catAt(p + e.xxx),
     );
-    // Black fur: solid ink with a sheen along the back, and lines where one part ends before another
-    const sheen = std.smoothstep(0.55, 1, std.dot(normal, LIGHT));
+    // Black fur shines along the back and the edges, so its characters thin out over the belly
     const facing = std.saturate(-std.dot(normal, way));
-    let ink = 1 - sheen * 0.5 - std.smoothstep(0.35, 0.05, facing) * 0.2;
+    const lit = std.saturate(std.dot(normal, LIGHT) * 0.6 + 0.4);
+    let light = 0.1 + 0.62 * lit ** 3 + 0.42 * std.smoothstep(0.5, 0.1, facing) * lit;
 
     let eye = d.f32(0);
+    let nose = d.f32(0);
     const q = inHead(p);
     if (headAt(p) < 0.006 && q.z > 0) {
       const eyes = eyesAt(q);
       eye = eyes.x - eyes.y;
-      ink = std.mix(ink, eyes.y, eyes.x);
-      const nose = std.length(d.vec2f(q.x, (q.y + 0.27) * 1.3)) - 0.12;
-      ink *= std.smoothstep(-0.02, 0.05, nose);
+      light *= 1 - eyes.z;
+      nose = std.smoothstep(0.03, -0.02, std.length(d.vec2f(q.x, (q.y + 0.27) * 1.3)) - 0.13);
       const mouth = std.abs(std.length(d.vec2f(std.abs(q.x) - 0.17, q.y + 0.45)) - 0.17);
-      ink *= std.select(1, std.smoothstep(0.02, 0.07, mouth), q.y < -0.45);
+      if (q.y < -0.45) {
+        light = std.max(light * 0.4, std.smoothstep(0.08, 0.03, mouth));
+      }
     }
-    return Mark({ ink, eye, covered: 1, z: p.z });
+    return Mark({ light, eye, nose, covered: 1, z: p.z });
   };
 
   return { body, meet };

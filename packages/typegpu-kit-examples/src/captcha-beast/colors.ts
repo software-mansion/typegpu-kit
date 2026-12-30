@@ -10,4 +10,8 @@ export const SQUARE = d.vec3f(1, 0.784, 0.129);
 export const STREET = d.vec3f(0.906, 0.369, 0.055);
 /** Shutters and the button. */
 export const BLUE = d.vec3f(0.153, 0.227, 0.937);
+export const GREEN = d.vec3f(0.02, 0.62, 0.36);
+/** Light on the cat's fur, its eyes and its nose. */
+export const SHEEN = d.vec3f(1, 0.82, 0.36);
 export const EYE = d.vec3f(0.78, 0.95, 0.2);
+export const NOSE = d.vec3f(1, 0.5, 0.52);

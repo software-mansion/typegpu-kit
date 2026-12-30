@@ -8,9 +8,11 @@ export const State = d.struct({
   eye: d.vec3f,
   /** How far the button is down, 0 to 1. */
   pushed: d.f32,
+  /** How far the button has turned to its verdict, 0 to 1. */
+  verified: d.f32,
   /** The drawn cursor on the board, its press and whether it shows. */
   cursor: d.vec4f,
-  /** How far each square's shutter is down, in x. */
+  /** How far each square's shutter is down, in x, and how green it is, in y. */
   shutters: d.arrayOf(d.vec4f, 9),
 });
 
