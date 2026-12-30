@@ -24,7 +24,7 @@ const Hole = d.struct({
   id: d.vec2i,
   /**
    * How far its neighbours have closed in, as a hyperbolic distance, and the page's size, from 0
-   * to 1 and a little past it.
+   * to 1.
    */
   state: d.vec4f,
 });
@@ -217,7 +217,7 @@ export function createDisk(root: TgpuRoot, pages: Pages, format: GPUTextureForma
     const phase = std.fract(far * 0.62 - view.$.time * 0.9335) - 0.5;
     const ring =
       std.exp(-phase * phase * 420) * std.exp(-far * 0.22) * std.smoothstep(0.5, 1.1, far);
-    return std.mix(color, LOUD, std.saturate(ring * view.$.ripples * view.$.loud * 0.62));
+    return std.mix(color, LOUD, std.saturate(ring * view.$.ripples * view.$.loud * 0.5));
   };
 
   const drawing = passes.drawing({
@@ -245,7 +245,7 @@ export function createDisk(root: TgpuRoot, pages: Pages, format: GPUTextureForma
         glass *= 1 - 0.55 * std.smoothstep(0.86, 1, r);
         const facing = std.dot(z / std.max(r, 1e-4), d.vec2f(-0.62, 0.785));
         const rim = std.smoothstep(0.955, 0.985, r) * std.smoothstep(1, 0.99, r);
-        glass += d.vec3f(1, 0.93, 0.85) * (rim * (0.06 + 0.9 * std.max(facing, 0) ** 4));
+        glass += d.vec3f(1, 0.93, 0.85) * (rim * (0.05 + 0.55 * std.max(facing, 0) ** 4));
         glass += d.vec3f(1, 0.55, 0.4) * (rim * 0.35 * std.max(-facing, 0) ** 6);
         color = std.mix(color, glass, inside);
       }

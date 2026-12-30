@@ -1,6 +1,10 @@
 import { expect, it } from 'vitest';
 import { depth, origin, step, type Point } from '../src/tab-hoarder/plane.ts';
+import { createScene } from '../src/tab-hoarder/scene.ts';
 import { createTravel } from '../src/tab-hoarder/travel.ts';
+import { building } from './utils/examples.ts';
+
+const build = building('tab-hoarder', createScene);
 
 it('comes back to the same page, the right way up, round a corner where eight meet', () => {
   let address = origin();
@@ -28,4 +32,21 @@ it('keeps the point under the finger, and knows a page again after a long way ou
   for (let i = 0; i < 7; i++) travel.pull(to!, from!);
   expect(depth(travel.where('home'))).toBeLessThan(1e-3);
   expect([...travel.middle]).toEqual([...origin()]);
+});
+
+it('closes the tab in the middle on a click, as hosts send one', async () => {
+  const { scene, run } = await build();
+  const click = (x: number, y: number) => {
+    scene.pointing.drag!(x, y, true);
+    scene.pointing.press!(x, y);
+    scene.pointing.end!();
+  };
+  const closed = () => scene.settings.readouts!['tabs closed']!();
+  // The page right of the middle one comes to the middle, and the next click closes it
+  click(0.86, 0.5);
+  await run(150, 1 / 60);
+  expect(closed()).toBe(0);
+  click(0.68, 0.5);
+  await run(2);
+  expect(closed()).toBe(1);
 });

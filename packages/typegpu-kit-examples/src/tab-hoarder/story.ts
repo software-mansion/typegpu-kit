@@ -1,9 +1,9 @@
-import { CLOSE, pages } from './pages.ts';
+import { CLOSE, NOISY, pages } from './pages.ts';
 import { CELLS, depth, KLEIN_X, KLEIN_Y, type Point } from './plane.ts';
 import { cell, neighbours, same, type Place, type Travel } from './travel.ts';
 
 /** Seconds of each beat. */
-const BEATS = { dwell: 1.15, close: 0.3, peace: 0.45, open: 0.9 };
+const BEATS = { dwell: 1.15, close: 0.3, peace: 0.5, second: 0.28, open: 1.1 };
 /** How far neighbours close in, as a hyperbolic distance: most of the way, with room to read them. */
 const PULL = 0.5;
 /** Seconds without a touch before the story goes on by itself. */
@@ -21,17 +21,17 @@ const spring = (t: number) => 1 - Math.exp(-8.5 * t) * Math.cos(13 * t);
 
 type Phase = 'seek' | 'dwell' | 'close' | 'peace' | 'open' | 'rest';
 
-/** Where the close button is in the page's own frame of the disk. */
-export const CLOSE_AT = ((): Point => {
-  const [x, y] = [(CLOSE.x * 2 - 1) * (KLEIN_X - 0.03), (1 - CLOSE.y * 2) * (KLEIN_Y - 0.03)];
+/** Where the close button is in the page's own frame of the disk, with `gap` round each page. */
+export function closeAt(gap: number): Point {
+  const [x, y] = [(CLOSE.x * 2 - 1) * (KLEIN_X - gap), (1 - CLOSE.y * 2) * (KLEIN_Y - gap)];
   const half = 1 + Math.sqrt(1 - x * x - y * y);
   return [x / half, y / half];
-})();
+}
 
 /** Which page plays the music, which one is closing, and what happens when nobody touches. */
 export function createStory(
   travel: Travel,
-  options: { speed: () => number; onPop: (open: boolean) => void },
+  options: { speed: () => number; gap: () => number; onPop: (open: boolean) => void },
 ) {
   // A small congruential generator, so the same pages open on every run
   let seed = 20;
@@ -50,6 +50,10 @@ export function createStory(
   let dirty = true;
   /** Whether the page being closed is the one that plays. */
   let caught = false;
+  /** Seconds since the count changed, and whether a second tab has still to open. */
+  let still = 9;
+  let owed = false;
+  let played = 0;
 
   const enter = (next: Phase) => {
     phase = next;
@@ -69,15 +73,19 @@ export function createStory(
   /** Shows no page twice near a place, but leaves the pages in plain sight as they are. */
   const vary = (place: Place, sight: number) => {
     const near = neighbours(place);
+    // Two steps out and back is the page itself, so each cell counts once
+    const spots = new Map(
+      [place, ...near, ...near.flatMap(neighbours)].map((at) => [cell(at), at] as const),
+    );
     const seen = new Set<number>();
-    for (const at of [place, ...near, ...near.flatMap(neighbours)]) {
-      const page = cells[cell(at)]!;
-      if (seen.has(page) && depth(travel.at(at)) > sight) {
+    for (const [at, spot] of spots) {
+      const page = cells[at]!;
+      if (seen.has(page) && depth(travel.at(spot)) > sight) {
         const free = pages.findIndex((_, i) => !seen.has((i + page) % pages.length));
-        cells[cell(at)] = (free + page) % pages.length;
+        cells[at] = (free + page) % pages.length;
         dirty = true;
       }
-      seen.add(cells[cell(at)]!);
+      seen.add(cells[at]!);
     }
   };
   vary(travel.pageAt(REST), 0);
@@ -86,16 +94,41 @@ export function createStory(
     const angle = bearing * 2 * Math.PI;
     const place = travel.pageAt([Math.cos(angle) * FAR_OUT, Math.sin(angle) * FAR_OUT]);
     travel.mark('music', place);
+    cells[cell(place)] = NOISY[played % NOISY.length]!;
+    played += 1;
+    dirty = true;
     vary(place, 2.6);
   };
   playElsewhere();
 
+  const count = (by: number) => {
+    extra += by;
+    still = 0;
+  };
+  /** Opens a page in a place's cell. */
+  const open = (name: string, place: Place) => {
+    travel.mark(name, place);
+    deal(place);
+    count(1);
+    options.onPop(true);
+  };
+  /** The second new tab takes the cell below the first. */
+  const openSecond = () => {
+    if (owed) open('second', neighbours(travel.marked('hole')!)[3]!);
+    owed = false;
+  };
+  /** Ends the opening, however far it got. */
+  const settle = () => {
+    openSecond();
+    travel.forget('hole');
+    travel.forget('second');
+  };
+
   const close = (place: Place) => {
     caught = same(place, travel.marked('music'));
     travel.mark('hole', place);
-    travel.forget('second');
     closed += 1;
-    extra -= 1;
+    count(-1);
     options.onPop(false);
     enter('close');
   };
@@ -116,7 +149,7 @@ export function createStory(
     },
     /** 1 as the count changes, then falling to 0. */
     get flash() {
-      return phase === 'close' || phase === 'open' ? Math.exp(-since * 3.2) : 0;
+      return still < 2 ? Math.exp(-still * 3.2) : 0;
     },
     get loud() {
       return loud;
@@ -124,17 +157,13 @@ export function createStory(
     /** What the headline says about the music. */
     get line() {
       if (caught && (phase === 'close' || phase === 'peace')) return 'Ah. Silence.';
-      if (caught && phase === 'open') return 'Oh no. Another one.';
+      if (caught && phase === 'open') return 'I closed ONE.';
       if (depth(travel.where('music')) < 0.35) return 'Found it!';
       return 'Which one is playing music?';
     },
     /** Tabs opened by closing others. */
     get opened() {
       return extra + closed;
-    },
-    /** Whether the story runs by itself. */
-    get alone() {
-      return idle >= PATIENCE;
     },
     /** Someone touched it. */
     touch() {
@@ -144,9 +173,11 @@ export function createStory(
     /** A tap: closes the page in the middle or by its button, or brings a page to the middle. */
     tap(point: Point) {
       if (phase === 'close' || phase === 'peace') return;
+      if (phase === 'open') settle();
       const { local, ...place } = travel.pageAt(point);
       travel.mark('goal', place);
-      const near = Math.hypot(local[0] - CLOSE_AT[0], local[1] - CLOSE_AT[1]) < 0.07;
+      const [x, y] = closeAt(options.gap());
+      const near = Math.hypot(local[0] - x, local[1] - y) < 0.07;
       const middle = depth(travel.where('goal'));
       if (middle < 0.45 || (near && middle < 2)) close(place);
       else enter('seek');
@@ -155,6 +186,7 @@ export function createStory(
     update(dt: number) {
       idle += dt;
       since += dt;
+      still += dt;
       const goal = idle < PATIENCE ? 'goal' : 'music';
       if (phase === 'rest' && idle >= PATIENCE) enter('seek');
       if (phase === 'seek' && travel.marked(goal)) {
@@ -171,19 +203,19 @@ export function createStory(
       if (phase === 'dwell' && since > BEATS.dwell) close(music);
       if (phase === 'close' && since > BEATS.close) enter('peace');
       if (phase === 'peace' && since > BEATS.peace) {
-        const hole = travel.marked('hole')!;
-        deal(hole);
-        // The second new tab takes the cell below
-        const below = neighbours(hole)[3]!;
-        travel.mark('second', below);
-        deal(below);
-        extra += 2;
-        if (caught) playElsewhere();
-        options.onPop(true);
+        open('hole', travel.marked('hole')!);
+        owed = true;
         enter('open');
       }
-      if (phase === 'open' && since > BEATS.open) enter(idle < PATIENCE ? 'rest' : 'seek');
-      const quiet = caught && (phase === 'close' || phase === 'peace');
+      if (phase === 'open' && owed && since > BEATS.second) {
+        openSecond();
+        if (caught) playElsewhere();
+      }
+      if (phase === 'open' && since > BEATS.open) {
+        settle();
+        enter(idle < PATIENCE ? 'rest' : 'seek');
+      }
+      const quiet = caught && (phase === 'close' || phase === 'peace' || owed);
       loud += ((quiet ? 0 : 1) - loud) * Math.min(1, dt * (quiet ? 14 : 7));
     },
     /** The pages opening and closing now: how far neighbours close in, and the pages' sizes. */
@@ -194,7 +226,8 @@ export function createStory(
       if (phase === 'open') {
         const fade = Math.max(0, 1 - since / BEATS.open);
         const up = 1 + (spring(since) - 1) * Math.min(1, fade * 3);
-        const later = since < 0.12 ? 0 : 1 + (spring(since - 0.12) - 1) * Math.min(1, fade * 3);
+        const after = since - BEATS.second;
+        const later = owed ? 1 : 1 + (spring(Math.max(0, after)) - 1) * Math.min(1, fade * 3);
         return { pull: PULL * (1 - up), grow: up, second: later };
       }
       return { pull: 0, grow: 1, second: 1 };

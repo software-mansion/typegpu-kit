@@ -437,5 +437,5 @@ export const pages: readonly Page[] = [
   sale(),
   game(),
 ];
-/** Pages with a part in the story: a tab just opened, and one that plays music. */
-export const BLANK = 0;
+/** Pages that could well play music, the cat first. */
+export const NOISY = [3, 23, 1, 22] as const;

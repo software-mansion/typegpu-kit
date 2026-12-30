@@ -7,7 +7,7 @@ import { createDisk } from './disk.ts';
 import { createHeadline, layoutOf } from './headline.ts';
 import { apply, carry, depth, inverse, type Point } from './plane.ts';
 import { printPages } from './sheet.ts';
-import { CLOSE_AT, createStory } from './story.ts';
+import { closeAt, createStory } from './story.ts';
 import { createTravel } from './travel.ts';
 
 export interface SceneOptions {
@@ -17,6 +17,8 @@ export interface SceneOptions {
 
 /** How far out a finger can hold the plane. */
 const GRIP = 0.96;
+/** The slowest fling, in the disk's radii per 60th of a second. */
+const SLOW = 2e-4;
 
 /** Every tab you ever opened, in a {4,8} tiling of the Poincaré disk. One of them plays music. */
 export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
@@ -31,7 +33,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const audio = createAudio({ on: () => values.sound });
   const travel = createTravel();
-  const story = createStory(travel, { speed: () => values.speed, onPop: audio.pop });
+  const story = createStory(travel, {
+    speed: () => values.speed,
+    gap: () => values.gap,
+    onPop: audio.pop,
+  });
 
   let finger: Point | undefined;
   /** Where the last stroke let go, and how far it moves in a 60th of a second. */
@@ -55,6 +61,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     press(x, y) {
       audio.wake();
       story.touch();
+      // A host sends a click as a stroke of one point, then the press, then the stroke's end
+      finger = undefined;
       fling = undefined;
       const { middle, radius } = layoutOf(surface);
       const far = Math.hypot(x * surface.width - middle[0], y * surface.height - middle[1]);
@@ -77,7 +85,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     },
     end() {
       audio.wake();
-      if (finger) fling = { at: finger, move: moved };
+      if (finger && Math.hypot(...moved) > SLOW) fling = { at: finger, move: moved };
       finger = undefined;
     },
   };
@@ -111,6 +119,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const id = travel.marked('music')!.address;
     const to = travel.middle;
     const pointer = story.cursor();
+    const button = closeAt(values.gap);
     const away = (1 - pointer.travel) * radius;
     disk.view.write({
       size: d.vec2f(surface.width, surface.height),
@@ -129,8 +138,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       gap: values.gap,
       holes: [holeOf('hole', pull, grow), holeOf('second', 0, second)],
       cursor: d.vec4f(
-        middle[0] + CLOSE_AT[0] * radius + away * 0.35,
-        middle[1] - CLOSE_AT[1] * radius + away * 0.95,
+        middle[0] + button[0] * radius + away * 0.35,
+        middle[1] - button[1] * radius + away * 0.95,
         pointer.press,
         pointer.shown,
       ),
@@ -153,7 +162,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         travel.pull(at, next, dt * 60);
         const keep = Math.exp(-dt * 3.2);
         fling =
-          Math.hypot(...move) > 2e-4 ? { at, move: [move[0] * keep, move[1] * keep] } : undefined;
+          Math.hypot(...move) > SLOW ? { at, move: [move[0] * keep, move[1] * keep] } : undefined;
         story.touch();
       }
       story.update(dt);

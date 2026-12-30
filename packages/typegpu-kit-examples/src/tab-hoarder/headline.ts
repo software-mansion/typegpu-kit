@@ -4,7 +4,7 @@ import { linear } from './sheet.ts';
 
 const [COUNT, OPEN, ASK, LOG] = [0, 1, 2, 3];
 /** The widest count, `4 294 967 296`, in em. */
-const COUNT_WIDTH = 6.5;
+const COUNT_WIDTH = 6.75;
 
 /** Where the disk and the words stand, in pixels and points, for a surface's shape. */
 export function layoutOf({ width, height, pixelRatio = 1 }: SizeSource) {
@@ -27,7 +27,7 @@ export function layoutOf({ width, height, pixelRatio = 1 }: SizeSource) {
   const top = Math.max(height * 0.035, (height - width) * 0.12);
   const room = height - top - em * 3.75;
   const radius = Math.min(width * 0.475, room * 0.485);
-  const middle = [width / 2, top + em * 3.75 + Math.min(room / 2, radius * 1.22)] as const;
+  const middle = [width / 2, top + em * 3.75 + Math.min(room / 2, radius * 1.1)] as const;
   return {
     wide,
     radius,
@@ -81,7 +81,7 @@ export function createHeadline(root: TgpuRoot, font: Font, format: GPUTextureFor
           em: points,
           align,
           baseline: 'cap',
-          tracking: label <= OPEN ? -0.025 : 0,
+          tracking: label <= OPEN ? -0.012 : 0,
         });
         set.labels.patch({ [label]: { position: d.vec3f(left, at, 0), color: colors[label]! } });
       };
