@@ -44,6 +44,8 @@ const FINGERS = 4;
 const HAIRS = 5;
 /** Per hand: an arm, a cuff, a palm, a thumb and the fingers. Then the legs, the hair and the snores. */
 const PER_HAND = 4 + FINGERS;
+/** How much bigger the gloves are than their points below say. */
+const GLOVES = 1.22;
 const SNORES = 3;
 /** The three strokes of a Z, from and to: right and up, in its size. */
 const ZED = [
@@ -96,7 +98,8 @@ export function createNoodles(root: TgpuRoot, quilt: Quilt) {
   const inHand = (p: d.v3f, hand: number) => {
     'use gpu';
     const frame = framesIn.$[hand];
-    return frame.at + frame.side * p.x + frame.back * p.y + frame.along * p.z;
+    const q = p * GLOVES;
+    return frame.at + frame.side * q.x + frame.back * q.y + frame.along * q.z;
   };
 
   const Skin = d.struct({
@@ -153,7 +156,9 @@ export function createNoodles(root: TgpuRoot, quilt: Quilt) {
       const along = std.normalize(
         (b - a) * (s * s) + (c - b) * (2 * s * t) + (e - c) * (t * t) + 1e-6,
       );
-      const radius = std.mix(noodle.a.w, noodle.d.w, t);
+      const radius =
+        std.mix(noodle.a.w, noodle.d.w, t) *
+        std.select(d.f32(1), d.f32(GLOVES), noodle.frame === 1);
       const cap = (end - start) * (Math.PI / 2);
       const spare = std.select(d.vec3f(0, 1, 0), d.vec3f(1, 0, 0), std.abs(along.y) > 0.9);
       const side = std.normalize(std.cross(along, spare));
@@ -248,8 +253,8 @@ export function createNoodles(root: TgpuRoot, quilt: Quilt) {
             [side * bow * 0.6, mix(-0.02, 0.34, over), mix(-0.3, -0.34, over)],
             [0, -0.022, -0.1],
           ],
-          0.034,
-          0.03,
+          0.044,
+          0.04,
         );
         put(
           first + 1,

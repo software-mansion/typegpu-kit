@@ -187,8 +187,6 @@ export function createSleeper(root: TgpuRoot, pool: MeshPool) {
     /** What the duvet lies on, as `pose` left it. */
     shape,
     renderers: [metal.renderer(), dials.renderer(), socks.renderer()],
-    ball: parts.ball,
-    foot: parts.foot,
 
     pose(pose: Pose) {
       const { lean, roll, tilt } = pose;

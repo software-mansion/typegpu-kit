@@ -24,7 +24,7 @@ exports[`fireworks > compiles while loading, creates nothing and submits once in
 
 exports[`fishtank > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `35`;
 
-exports[`five-more-minutes > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `69`;
+exports[`five-more-minutes > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `70`;
 
 exports[`flow-field > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `3`;
 

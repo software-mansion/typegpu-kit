@@ -20,7 +20,7 @@ const BOARDS = paint(0.78, 0.56, 0.41);
 const RUG = paint(0.9, 0.78, 0.66);
 
 /** The clock on the wall: its middle in world x and y, and metres per digit height. */
-export const CLOCK = { x: -0.09, y: 0.99, size: 1.04 };
+export const CLOCK = { x: -0.1, y: 0.99, size: 1.02 };
 /** How far the numerals stand out from the wall. */
 const PLUMP = 0.13;
 
@@ -195,7 +195,7 @@ export function createRoom(root: TgpuRoot, pool: MeshPool, numerals: Numerals) {
       const tilt = perlin2d.sample(world.xy * 30 + 7) * 0.035;
       let normal = std.normalize(d.vec3f(tilt, tilt * 0.7, 1));
       let color = PLASTER * (1 + plaster);
-      let occlusion = 1 - 0.55 * std.exp(-std.max(near, 0) * 16);
+      let occlusion = 1 - 0.38 * std.exp(-std.max(near, 0) * 16);
 
       const bulge = std.normalize(d.vec3f(slope * ((1 - deep) / std.max(high, 0.25)) * 1.15, 1));
       const crinkle = perlin2d.sample(p * 26) * 0.06 * (1 - deep);

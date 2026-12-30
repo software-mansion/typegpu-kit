@@ -44,22 +44,22 @@ const FALL = 0.84;
 /** Share of speed lost a second: filling and air soak up motion. */
 const DRAG = 2.4;
 /** Limits on what a particle moves, in metres a second. */
-const FASTEST = 9;
+const FASTEST = 11;
 /** Share of the way out of a surface of its own that becomes speed. */
 const LEAVES = 0.08;
 /**
- * A billow: how high it lifts the duvet, how much higher the far edge, its share of the way a
- * substep, and its top speed.
+ * A billow: how high it lifts the duvet, how much higher the wave that runs down it, its share of
+ * the way a substep, and its top speed.
  */
-const BILLOW = { high: 0.8, flies: 0.75, gain: 0.006, fastest: 5 };
+const BILLOW = { high: 0.45, flies: 0.5, gain: 0.006, fastest: 5 };
 /** Coulomb friction against the sleeper and the sheet. */
 const FRICTION = { body: 0.5, bed: 0.32 };
 
 /**
  * Hands that can hold the duvet: the pointer, the sleeper's left and right, four that spread it
- * out again, as kicking feet do, and two at the corners of the hem.
+ * out again, as kicking feet do, and four along the hem.
  */
-export const HANDS = 9;
+export const HANDS = 11;
 
 export const Hand = d.struct({
   /** Where the hand takes the fabric it holds. */
@@ -84,6 +84,8 @@ export const Ray = d.struct({
   flies: d.u32,
   /** Metres a freed duvet carries the grip on this frame. */
   carry: d.vec3f,
+  /** Counts the pointer's strokes. */
+  stroke: d.u32,
 });
 
 /** World z past which the pointer carries nothing: the duvet would end up behind the sleeper. */
@@ -121,8 +123,8 @@ export function createDuvet(root: TgpuRoot) {
   const hands = root.createUniform(d.arrayOf(Hand, HANDS));
   const ray = root.createUniform(Ray);
   const steps = root.createUniform(d.f32, 1);
-  /** How strongly the sleeper billows the whole duvet back over the bed, from 0 to 1. */
-  const billow = root.createUniform(d.f32, 0);
+  /** How strongly the sleeper billows the duvet back over the bed, and how far the wave is, from 0 to 1. */
+  const billow = root.createUniform(d.vec2f);
   const tick = root.createMutable(Tick);
   const picked = root.createMutable(Picked);
   const heldBuffer = root.createBuffer(Held).$usage('storage');
@@ -226,20 +228,20 @@ export function createDuvet(root: TgpuRoot) {
     if (gid.x >= PARTICLES) return;
     const at = rowOf(gid.x);
     // Leaving a surface of its own moves a particle and gives it little speed
-    const apart = contacts.push.$[gid.x] * ((1 - billow.$) / SUBSTEPS);
+    const apart = contacts.push.$[gid.x] * ((1 - billow.$.x) / SUBSTEPS);
     const before = settledRW.$[gid.x].xyz + apart * (1 - LEAVES);
     const loft = solvedIn.$[gid.x].w;
     let p = solvedIn.$[gid.x].xyz + apart;
 
-    if (billow.$ > 0) {
-      // The far edge and the corners fly highest, and the layers go back to their own sides
-      const part = d.vec2f(at) / d.vec2f(ACROSS - 1, ALONG - 1);
-      const wing = (part.x - 0.5) * (part.x - 0.5) * part.y;
+    if (billow.$.x > 0) {
+      // The wave runs from the hem to the feet, and the layers go back to their own sides
+      const along = d.f32(at.y) / (ALONG - 1);
+      const wave = std.sin(std.saturate(billow.$.y * 1.7 - along * 0.7) * Math.PI);
       const side = std.select(d.f32(-0.5), d.f32(0.5), gid.x < LAYER);
-      const high = BILLOW.high + BILLOW.flies * (part.y * part.y * 0.6 + wing * 2.4);
+      const high = BILLOW.high + BILLOW.flies * wave;
       const way = bedAt(at, high + loft * side) - p;
       const far = std.max(std.length(way), 1e-6);
-      p += way * (billow.$ * std.min(BILLOW.gain, (BILLOW.fastest * DT) / far));
+      p += way * (billow.$.x * std.min(BILLOW.gain, (BILLOW.fastest * DT) / far));
     }
 
     // Each hand carries the fabric round the particle it holds towards its target
@@ -254,7 +256,8 @@ export function createDuvet(root: TgpuRoot) {
         }
         const from = d.vec2f(rowOf(particle)) - d.vec2f(at);
         const off = (std.length(from) * SPACING) / hand.fist;
-        if (off < 1) {
+        // A stroke that missed the duvet holds no particle
+        if (off < 1 && particle < PARTICLES) {
           const way = target - solvedIn.$[particle].xyz;
           const far = std.max(std.length(way), 1e-6);
           const reach = std.min(far, hand.pull * DT);
@@ -370,9 +373,12 @@ export function createDuvet(root: TgpuRoot) {
     'use gpu';
     if (ray.$.picks === 1) {
       const key = std.atomicLoad(picked.$.key);
-      held.$.particle = key & 0xffff;
-      held.$.at = d.vec3f(settledIn.$[key & 0xffff].xyz);
       std.atomicStore(picked.$.key, 0xffffffff);
+      held.$.particle = PARTICLES;
+      if (key !== 0xffffffff) {
+        held.$.particle = key & 0xffff;
+        held.$.at = d.vec3f(settledIn.$[key & 0xffff].xyz);
+      }
       return;
     }
     if (ray.$.flies === 1) {
@@ -402,8 +408,7 @@ export function createDuvet(root: TgpuRoot) {
     /** Where the last substep left every particle, the top layer first. */
     points: settledIn,
     /** What the pointer holds and where it takes it. */
-    held: heldBuffer,
-    heldAt: heldIn,
+    held: heldIn,
     hands,
     billow,
     ray,

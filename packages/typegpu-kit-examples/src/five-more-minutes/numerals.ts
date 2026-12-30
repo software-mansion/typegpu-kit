@@ -69,8 +69,8 @@ export const Digit = d.struct({
 });
 
 /** Where the hour and the minutes' two digits stand, in digit heights, and the colon between them. */
-const PLACES = [-0.72, 0.17, 0.88];
-const COLON = -0.275;
+const PLACES = [-0.76, 0.22, 0.95];
+const COLON = -0.29;
 
 /** The time in stuffed numerals: distances to every digit baked once, and the time shown. */
 export function createNumerals(root: TgpuRoot) {

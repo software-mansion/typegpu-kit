@@ -16,19 +16,18 @@ import {
   type Surface,
 } from '@typegpu/kit';
 import { d, std } from 'typegpu';
-import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createAudio } from './audio.ts';
 import { createDuvet } from './duvet.ts';
 import { STEP } from './fabric.ts';
-import { createGhost } from './ghost.ts';
 import { graspsOf, gripsOf } from './grips.ts';
-import { HEM, PATCHES } from './layout.ts';
 import { createNoodles } from './noodles.ts';
 import { createNumerals } from './numerals.ts';
 import { createPage } from './page.ts';
+import { createPlayer } from './player.ts';
 import { createQuilt } from './quilt.ts';
 import { createRoom, throughWindow } from './room.ts';
+import { createSense } from './sense.ts';
 import { createSleeper } from './sleeper.ts';
 import { createStory } from './story.ts';
 
@@ -41,18 +40,13 @@ const SAMPLES = 4;
 const HDR = 'rgba16float';
 /** The vertical field of view in radians, and the metres across the view always holds. */
 const FOV = 0.56;
-const HOLDS = 2.75;
+const HOLDS = 2.6;
 /** Metres from the camera to the bed on a wide screen. */
 const NEAREST = 4.65;
-/** Steps the duvet takes to come to rest on the sleeper before the first frame shows. */
-const SETTLING = 130;
-/** Seconds without a pointer until the touch dot comes back. */
-const PATIENCE = 5;
+/** Steps the duvet has fallen towards the sleeper when the first frame shows. */
+const SETTLING = 16;
 /** Seconds from a stroke's start over which the fingers close on the fabric. */
 const CLOSE = 0.12;
-
-/** World z of the row of buttons, near enough for a finger. */
-const BUTTONS = HEM + PATCHES.stop.y - 0.12;
 
 const Dot = d.struct({
   at: d.vec2f,
@@ -81,7 +75,9 @@ const sunAt = (late: number) => {
 const distanceOf = ({ width, height }: { width: number; height: number }) =>
   Math.max(NEAREST, (HOLDS / 2 / Math.tan(FOV / 2) / width) * height);
 
-type Triple = [number, number, number];
+/** How far down it looks: a tall screen has the room to see the bed from above. */
+const pitchOf = ({ width, height }: { width: number; height: number }) =>
+  height > width ? 0.68 : 0.42;
 
 /**
  * An alarm app whose screen is a bed: pull the duvet off to stop the alarm, against a sleeper who
@@ -101,8 +97,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     target: [0, 0.6, 0],
     distance: distanceOf(surface),
     yaw: 0,
-    // A tall screen has the room to look down on the bed
-    pitch: surface.height > surface.width ? 0.6 : 0.42,
+    pitch: pitchOf(surface),
     fov: FOV,
     near: 0.3,
     far: 30,
@@ -176,6 +171,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       return std.mix(color, d.vec3f(1), std.max(disc, rim) * touch.$.shown);
     },
   });
+  const sense = createSense(root, duvet);
   await root.compile();
 
   const values = {
@@ -195,94 +191,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   };
 
   const audio = root.add(createAudio());
-  const sim = clock.fixedStep({ step: STEP });
+  const sim = clock.fixedStep({ step: STEP, maxSteps: 5 });
   const story = createStory((cue) => audio.cue(cue));
+  const player = createPlayer({ view, story, audio, sense });
   let laid = false;
-  const ghost = createGhost();
-  let quiet = PATIENCE;
-  /** Seconds since the pointer took hold, or undefined while it holds nothing. */
-  let holding: number | undefined;
-  let started = false;
+  let wasTall = surface.height > surface.width;
   /** How far the touch dot shows, from 0 to 1. */
   let dot = 0;
-  /** Where on the bed the stroke began and is now, along z. */
-  let from = 0;
-  let to = 0;
   /** The hour the light has reached, in snoozes. */
   let hour = 0;
-  const ray = { origin: [0, 0, 0] as Triple, direction: [0, 0, -1] as Triple };
-  const spot: Triple = [0, 0, 0];
-
-  /** Where the pointer is on the picture, for the touch dot. */
-  const finger = d.vec2f(0.5);
-  const eye: Triple = [0, 0, 0];
-
-  /** Points the ray at `x` and `y` on the picture and returns where it meets the bed, along z. */
-  const reachOf = (x: number, y: number) => {
-    finger.x = x;
-    finger.y = y;
-    view.rayAt(x, y, ray);
-    const point = cameras.hitHeight(ray, 0.25, spot);
-    return point === undefined ? to : Math.min(4, spot[2]);
-  };
-
-  const grab = () => {
-    from = to;
-    holding = 0;
-    started = true;
-  };
-
-  /** Lets the touch dot pull while nobody else does. */
-  const haunt = (dt: number) => {
-    if (quiet < PATIENCE) {
-      if (ghost.now.holds) {
-        ghost.leave();
-        holding = undefined;
-      }
-      return;
-    }
-    ghost.update(dt, story.now.ringing > 0, story.now.exposed);
-    const { at, holds, starts } = ghost.now;
-    if (!holds) {
-      holding = undefined;
-      return;
-    }
-    cameras.eyeOf(view.pose, eye);
-    ray.origin = [...eye];
-    const length = Math.hypot(at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]);
-    for (let k = 0; k < 3; k++) ray.direction[k] = (at[k] - eye[k]) / length;
-    to = at[2];
-    if (view.projectAt(at, spot)) {
-      finger.x = spot[0];
-      finger.y = spot[1];
-    }
-    if (starts) grab();
-  };
-
-  const pointing: Pointing = {
-    move() {},
-    drag(x, y, start) {
-      quiet = 0;
-      audio.wake();
-      to = reachOf(x, y);
-      if (start) {
-        ghost.leave();
-        grab();
-      }
-    },
-    end() {
-      holding = undefined;
-    },
-    press(x, y) {
-      quiet = 0;
-      audio.wake();
-      const z = reachOf(x, y);
-      const onRow = Math.abs(z - BUTTONS) < 0.34 && Math.abs(spot[0]) < 0.95;
-      if (!onRow) story.poke();
-      else if (spot[0] < 0) story.tapSnooze();
-      else story.tapStop();
-    },
-  };
 
   const settledBody = { middle: d.vec4f(), axis: d.vec4f(0, 1, 0, 0), limbs: sleeper.shape.limbs };
   const copyBody = () => ({
@@ -297,20 +214,20 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   return {
     view,
     settings,
-    pointing,
+    pointing: player.pointing,
 
     frame(frame: Frame) {
       const dt = Math.min(frame.dt, 1 / 15);
       seconds += dt;
-      quiet += dt;
-      haunt(dt);
-      if (holding !== undefined) holding += dt;
-      view.goal.distance = distanceOf(surface);
       view.update(dt);
-
-      const pull = holding === undefined ? undefined : to - from;
-      story.update(dt, pull, values.grip);
+      player.update(dt);
+      const { holding, pull, ray } = player.now;
+      story.update(dt, pull, values.grip, sense.latest?.cover ?? 1);
       const { now } = story;
+      view.goal.distance = distanceOf(surface) + now.back * 0.7;
+      const tall = surface.height > surface.width;
+      if (tall !== wasTall) view.goal.pitch = pitchOf(surface);
+      wasTall = tall;
       sleeper.pose(now.pose);
       sleeper.face.write({
         ...now.face,
@@ -325,20 +242,20 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const sun = sunAt(hour);
       light.settings.patch({ sunDirection: sun.direction, sunColor: sun.color });
       light.shadow.aim(sun.direction);
-      numerals.update(dt, (now.snoozes * 5) % 120, now.ringing, seconds);
+      numerals.update(dt, (now.snoozes * 5) % 120, now.shake, seconds);
       page.show(frame, now.snoozes);
       quilt.pressed.write(d.vec2f(...now.pressed));
 
-      const holds = holding === undefined ? 0 : Math.min(1, holding / CLOSE);
-      const grip = now.flying ? 1 : now.exposed ? 0 : holds;
+      const grip = now.flying ? 1 : holding === undefined ? 0 : Math.min(1, holding / CLOSE);
       duvet.ray.write({
         origin: ray.origin,
-        picks: started ? 1 : 0,
+        picks: player.now.starts ? 1 : 0,
+        stroke: player.now.stroke,
         direction: ray.direction,
         flies: now.flying ? 1 : 0,
         carry: [0, now.carry[0] * dt, now.carry[1] * dt],
       });
-      duvet.billow.write(now.toss);
+      duvet.billow.write(d.vec2f(now.toss, now.wave));
       duvet.hands.write(gripsOf(now, grip));
       noodles.grasps.write(graspsOf(now, sleeper.joints.shoulders));
       noodles.update(
@@ -363,8 +280,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         // Runs the kernels a stroke needs once, so that a later one creates nothing
         duvet.follow(compute, true);
       }
-      if (holding !== undefined || now.flying) duvet.follow(compute, started);
-      started = false;
+      if (holding !== undefined || now.flying) duvet.follow(compute, player.now.starts);
+      player.now.starts = false;
       if (steps > 0) {
         const after = copyBody();
         duvet.bodies.write([before, after]);
@@ -374,7 +291,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       }
       quilt.skin(compute);
       noodles.settle(compute);
+      sense.tell(compute);
       compute.end();
+      sense.reader.capture(frame);
 
       light.shadow.record(frame);
       prepass.record(frame);
@@ -384,7 +303,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const pressing = holding === undefined ? 0 : 1;
       dot += (pressing - dot) * clock.ease(dt, 14);
       touch.write({
-        at: finger,
+        at: player.now.finger,
         aspect: surface.height / surface.width,
         shown: dot,
         press: pressing,

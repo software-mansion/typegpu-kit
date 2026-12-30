@@ -19,21 +19,23 @@ const SPREADS = [-1, 1].flatMap((side) => [
     goal: [side * 1.2, 0.05, 0.25] as const,
   },
 ]);
-/** The hem's corners, and where across the bed they are taken. */
-const CORNERS = [-1, 1].map((side) => ({
-  particle: particleAt(side < 0 ? 0.1 : WIDTH - 0.1, 0),
-  x: side * 1.05,
+/** Where else the hem is taken, across the bed in metres: near the hands and at its corners. */
+const HEMS = [-1.24, -0.78, 0.78, 1.24].map((x) => ({
+  particle: particleAt(WIDTH / 2 + x, 0),
+  x,
+  /** The corners trail the hands. */
+  low: Math.abs(x) - 0.7,
 }));
 const BUTTON = vertexAt(PATCHES.snooze.x, PATCHES.snooze.y);
 
 /** Who holds the duvet, for its solver: the pointer by `grip`, the sleeper's hands and its feet. */
 export const gripsOf = (now: Now, grip: number) => [
-  { goal: [0, 0, 0] as Triple, grip, particle: 0, pull: 3.4, fist: 0.22 },
+  { goal: [0, 0, 0] as Triple, grip, particle: 0, pull: 3.6, fist: 0.32 },
   ...now.hands.map((hand, k) => ({
     goal: hand.target,
     grip: hand.on === 'hem' ? hand.grip : 0,
     particle: GRASPS[k].particle,
-    pull: 6,
+    pull: 9,
     fist: 0.13,
   })),
   ...SPREADS.map(({ particle, goal }) => ({
@@ -43,11 +45,11 @@ export const gripsOf = (now: Now, grip: number) => [
     pull: 4.5,
     fist: 0.3,
   })),
-  ...CORNERS.map(({ particle, x }) => ({
-    goal: [x, now.hem.y, now.hem.z] as Triple,
+  ...HEMS.map(({ particle, x, low }) => ({
+    goal: [x, now.hem.y - low * now.hem.drape, now.hem.z] as Triple,
     grip: now.hem.grip,
     particle,
-    pull: 5,
+    pull: 9,
     fist: 0.2,
   })),
 ];
