@@ -94,6 +94,11 @@ export function createSound() {
   let muted = false;
 
   return {
+    /** Whether there is anyone to hear it. */
+    get listening() {
+      return on !== undefined && !muted;
+    },
+
     set muted(value: boolean) {
       muted = value;
       if (!value && on?.context.state === 'suspended') void on.context.resume();

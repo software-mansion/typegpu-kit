@@ -1,15 +1,7 @@
 import { bindings, readback, type Frame, type SizeSource, type Target } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
-import {
-  FIELD_AFTER,
-  FIELD_BEFORE,
-  FLIGHTS,
-  PINNED,
-  typeset,
-  type Grid,
-  type Place,
-} from './flights.ts';
+import { FIELD, FIELDS, FLIGHTS, PINNED, typeset, type Grid, type Place } from './flights.ts';
 import { BLANKS, FLAPS, PITCH, type Reel } from './reel.ts';
 
 /** The most modules a board has. */
@@ -56,6 +48,8 @@ const Wave = d.struct({
 const Board = d.struct({
   size: d.vec2u,
   dt: d.f32,
+  /** Counts the steps. */
+  step: d.u32,
   seed: d.f32,
   /** Flaps a second a reel turns. */
   pace: d.f32,
@@ -71,9 +65,6 @@ const Board = d.struct({
 /** Ink or light per region: a column of four for each of the three across. */
 const Regions = d.arrayOf(d.vec4f, REGIONS.x);
 const Shape = d.struct({ ink: Regions, dense: d.f32 });
-
-/** A number that looks random, the same for an index every time. */
-const scattered = (index: number) => Math.imul(index + 1, 0x9e3779b1) >>> 17;
 
 /** A wave that has not started. */
 const still = () => ({ origin: d.vec2f(), front: -1, before: -1, show: 0 });
@@ -102,6 +93,9 @@ export function createBoard(
   const modules = buffer.as('mutable');
   const words = root.createReadonly(d.arrayOf(d.u32, MOST));
   const shapes = root.createMutable(d.arrayOf(Shape, FLAPS));
+  /** The last step a scene covered each field of the timetable in. */
+  const covered = root.createBuffer(d.arrayOf(d.atomic(d.u32), FIELDS)).$usage('storage');
+  const covering = covered.as('mutable');
   const board = root.createUniform(Board);
   const sampler = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   const heard = readback.counters(root, ['falls', 'across'], { hz: 60 });
@@ -171,9 +165,10 @@ export function createBoard(
   /**
    * The flap whose ink has the shape of the scene in the module. It compares regions, not the
    * average: contrast is first raised within the module and against what lies past its borders, so
-   * an edge picks a character that runs along it. Flaps further round the reel cost more.
+   * an edge picks a character that runs along it. Flaps further round the reel cost more. Notes
+   * which `field` of the timetable the scene covers, but for the amber that falls over them.
    */
-  const matched = (index: number, from: number) => {
+  const matched = (index: number, from: number, field: number) => {
     'use gpu';
     const size = board.$.size;
     const corner = d.vec2i(d.vec2u(index % size.x, std.intdiv(index, size.x)) * TILE);
@@ -195,6 +190,8 @@ export function createBoard(
       }
     }
     if (solid < 0.02) return d.i32(-1);
+    const tinted = amber / total > 0.5;
+    if (!tinted) std.atomicStore(covering.$[field], board.$.step);
     if (most < 0.14) return d.i32(nextBlank(from));
     for (let y = d.i32(0); y < d.i32(REGIONS.y); y++) {
       for (let x = d.i32(0); x < d.i32(REGIONS.x); x++) {
@@ -210,7 +207,7 @@ export function createBoard(
         light[x][y] = std.pow(here / peak, board.$.contrast) * peak * FULL;
       }
     }
-    const wanted = std.select(d.u32(1), d.u32(2), amber / total > 0.5);
+    const wanted = std.select(d.u32(1), d.u32(2), tinted);
 
     let best = from;
     let least = d.f32(1e9);
@@ -222,31 +219,16 @@ export function createBoard(
         off += std.dot(apart, apart);
       }
       const ink = reel.inkOf(flap);
-      const tinted = std.select(d.f32(0), d.f32(1.5), ink !== 0 && ink !== wanted);
+      const wrong = std.select(d.f32(0), d.f32(1.5), ink !== 0 && ink !== wanted);
       // Standing still is free, so a module turns only for a picture worth the clatter
       const turning = std.select(d.f32(0), 0.045 + 0.0045 * d.f32(ahead), ahead > 0);
-      const cost = off + tinted + turning;
+      const cost = off + wrong + turning;
       if (cost < least) {
         least = cost;
         best = flap;
       }
     }
     return d.i32(best);
-  };
-
-  /** Whether a scene covers any of the field of the timetable a module's cell belongs to. */
-  const covered = (index: number, cell: number) => {
-    'use gpu';
-    const before = (cell >>> FIELD_BEFORE) & 0xff;
-    const long = before + ((cell >>> FIELD_AFTER) & 0xff) + 1;
-    const start = index - before;
-    for (let k = d.u32(0); k < long; k++) {
-      const at = d.vec2u((start + k) % board.$.size.x, std.intdiv(index, board.$.size.x));
-      const left = regionAt(d.vec2i(at * TILE), d.vec2i(0, 1));
-      const right = regionAt(d.vec2i(at * TILE), d.vec2i(2, 2));
-      if (std.max(left.z, right.z) > 0.2 && left.y + right.y < 0.5) return true;
-    }
-    return false;
   };
 
   const turn = tgpu.computeFn({
@@ -296,13 +278,12 @@ export function createBoard(
       m.goal = cell & 0xff;
       let match = d.i32(-1);
       if (m.show !== FLIGHTS && cell < PINNED) {
-        match = matched(index, from);
-        if (reel.inkOf(m.goal) !== 0) {
-          // A field shows whole or not at all, but for the amber that falls over it
-          const at = d.vec2u(index % size.x, std.intdiv(index, size.x));
-          if (covered(index, cell)) {
-            if (match < 0) match = d.i32(nextBlank(from));
-          } else if (regionAt(d.vec2i(at * TILE), d.vec2i(1, 2)).y < 0.5) match = -1;
+        const field = (cell >>> FIELD) & 0xff;
+        match = matched(index, from, field);
+        if (field > 0) {
+          // A field shows whole or not at all
+          const hidden = board.$.step - std.atomicLoad(covering.$[field]) <= 1;
+          if (hidden && match < 0) match = d.i32(nextBlank(from));
         }
       }
       if (match >= 0) {
@@ -356,8 +337,11 @@ export function createBoard(
   const breath = { at: d.vec2f(), breadth: 1, strength: 0 };
   const departed = new Set<number>();
 
-  const print = (leaving: number) => {
-    const set = typeset(grid, departed, leaving);
+  let leaving: number = FLIGHTS;
+  let step = 1;
+  const print = (called: number, found = false) => {
+    leaving = called;
+    const set = typeset(grid, { departed, leaving, found });
     places = set.places;
     const cells = new Uint32Array(MOST);
     cells.set(set.cells);
@@ -389,7 +373,9 @@ export function createBoard(
       buffer.write(
         Array.from(cells, (cell, i) => ({
           // Reels rest on any of their blanks, so that they do not turn in step
-          flap: BLANKS.includes(cell & 0xff) ? BLANKS[scattered(i) % BLANKS.length]! : cell & 0xff,
+          flap: BLANKS.includes(cell & 0xff)
+            ? BLANKS[Math.floor(((i * 0.618) % 1) * BLANKS.length)]!
+            : cell & 0xff,
           goal: cell & 0xff,
           fall: 0,
           rest: 9,
@@ -408,6 +394,11 @@ export function createBoard(
       next = (next + 1) % WAVES;
     },
 
+    /** Prints that the face has found its flight. */
+    find() {
+      print(leaving, true);
+    },
+
     /** Calls the flight of a scene and prints that it has left. `FLIGHTS` ends the call. */
     depart(show: number) {
       // Those that left are back once all of them have
@@ -416,19 +407,26 @@ export function createBoard(
       print(show);
     },
 
-    record(frame: Frame, { pace, contrast }: { readonly pace: number; readonly contrast: number }) {
-      const { dt } = frame;
+    record(
+      frame: Frame,
+      { pace, contrast }: { readonly pace: number; readonly contrast: number },
+      /** How fast time passes on the board, and whether anyone hears it. */
+      { tempo, listening }: { readonly tempo: number; readonly listening: boolean },
+    ) {
+      const dt = frame.dt * tempo;
+      step++;
       const across = Math.hypot(grid.columns * PITCH.x, grid.rows) + 4;
       for (const [i, wave] of waves.entries()) {
         if (wave.front < 0) continue;
         const age = (ages[i]! += dt);
         wave.before = wave.front;
-        wave.front = 5 * age + 9 * age * age;
+        wave.front = 5 * age + 12 * age * age;
         if (wave.before > across) Object.assign(wave, still());
       }
       board.write({
         size: d.vec2u(grid.columns, grid.rows),
         dt,
+        step,
         seed: (frame.time * 0.618) % 1,
         pace,
         contrast,
@@ -443,7 +441,7 @@ export function createBoard(
       seen.bind(pass);
       turnPipeline.with(pass).dispatchWorkgroups(Math.ceil((grid.columns * grid.rows) / 64));
       pass.end();
-      heard.capture(frame);
+      if (listening) heard.capture(frame);
     },
   };
 }

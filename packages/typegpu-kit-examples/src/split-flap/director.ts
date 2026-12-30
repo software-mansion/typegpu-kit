@@ -15,17 +15,27 @@ const BETWEEN = 3.8;
 /** Seconds without a touch until the programme goes on. */
 const PATIENCE = 6;
 /** World units across the close shot of a flight, which fits its destination and state. */
-const CLOSE = 26.5;
+const CLOSE = 25.5;
 /** Seconds that shot holds after a flight departs, for its row to be seen falling. */
-const HOLD = 0.35;
+const HOLD = 0.6;
+/** How fast time passes on the board in that shot, for its hinges to be seen. */
+const SLOW = 0.42;
+/** Seconds after the pointer last moved that the face still follows it. */
+const FOLLOWS = 2.5;
 
-/** Where the face looks with hands off: down the destinations, then up at the visitor. */
+/**
+ * What the face does, by the second: where it looks, and how startled it is. It reads down the
+ * destinations, finds its flight, looks again, and looks at the visitor.
+ */
 const READING = [
-  [-0.9, 0.55],
-  [-0.9, 0.1],
-  [-0.85, -0.4],
-  [0, 0],
+  { until: 2.9, look: [-1, 0.5], startled: 0 },
+  { until: 3.9, look: [-1, 0.2], startled: 0 },
+  { until: 5.4, look: [-1, -0.1], startled: 0.35 },
+  { until: Infinity, look: [0, 0], startled: 1 },
 ] as const;
+/** The step of it in which it finds its flight, and when it blinks. */
+const FINDS = 2;
+const BLINKS = [6.7, 7.2] as const;
 
 interface Parts {
   readonly board: SplitFlaps;
@@ -49,8 +59,19 @@ export function createDirector({ board, shows, view, surface, sound }: Parts) {
   /** How far the camera has pulled back, from the opening shot, 0, to the hall, 1. */
   let back = 0;
   let sign = 1;
-  let heardAt = 0;
-  const pointer = { x: 0.5, y: 0.5, over: false, speed: 0, at: [0, 0] as [number, number] };
+  /** When its falls were last heard, unless nobody listened. */
+  let heardAt: number | undefined;
+  let awe = 0;
+  let tempo = 1;
+  let found = false;
+  const pointer = {
+    x: 0.5,
+    y: 0.5,
+    over: false,
+    moved: -Infinity,
+    speed: 0,
+    at: [0, 0] as [number, number],
+  };
   /** The point of the board a zoom closes in on. */
   let focus: readonly [number, number] = [0, 0];
   const parallax = { x: 0, y: 0 };
@@ -81,6 +102,7 @@ export function createDirector({ board, shows, view, surface, sound }: Parts) {
       turn = PROGRAMME.indexOf(which) + 1;
     }
     showing = which;
+    found = false;
     began = time;
     sign = 1.7;
     sound.call(which !== FLIGHTS);
@@ -103,7 +125,7 @@ export function createDirector({ board, shows, view, surface, sound }: Parts) {
     const at = onBoard(x, y);
     const moved = Math.hypot(at[0] - pointer.at[0], at[1] - pointer.at[1]);
     if (pointer.over) pointer.speed = Math.min(pointer.speed + moved * 0.35, 1.6);
-    Object.assign(pointer, { x, y, over: true, at });
+    Object.assign(pointer, { x, y, over: true, moved: time, at });
   };
 
   /** Aims the camera: at a row of flights, or at the whole hall. */
@@ -139,6 +161,14 @@ export function createDirector({ board, shows, view, surface, sound }: Parts) {
     get sign() {
       return sign;
     },
+    /** How struck the people before the board are, from 0 to 1. */
+    get awe() {
+      return awe;
+    },
+    /** How fast time passes on the board. */
+    get tempo() {
+      return tempo;
+    },
 
     /** Opens on the flights again, after the board changed shape. */
     lay() {
@@ -169,30 +199,42 @@ export function createDirector({ board, shows, view, surface, sound }: Parts) {
       back = Math.min(Math.max(back + dt * pulling, 0), 1);
       if (idle) zoomed += (1 - zoomed) * Math.min(dt * 1.5, 1);
       frameUp(dt);
+      tempo = showing === FLIGHTS ? 1 : SLOW + (1 - SLOW) * back;
+      awe += ((showing !== FLIGHTS && since > 1.6 ? 1 : 0) - awe) * Math.min(dt * 3.2, 1);
 
       pointer.speed *= Math.exp(-dt * 4);
       board.breath.at = d.vec2f(...pointer.at);
-      board.breath.breadth = 1.2 + view.goal.distance * 0.055;
+      board.breath.breadth = 1.2 + view.goal.distance * (showing === FACE ? 0.03 : 0.055);
       board.breath.strength = pointer.over ? pointer.speed * draught : 0;
 
-      // The face looks at the pointer, or searches the timetable for its gate
+      // The face follows the pointer while it moves
+      const reading = READING.findIndex(({ until }) => since < until);
+      const { look, startled } = READING[reading]!;
+      if (showing === FACE && reading >= FINDS && !found) {
+        found = true;
+        board.find();
+      }
       const [fx, fy] = shows.noseOf(FACE);
-      const [gx, gy] = pointer.over
-        ? [(pointer.at[0] - fx) / 14, (pointer.at[1] - fy) / 12]
-        : READING[Math.floor(time / 2.2) % READING.length]!;
+      const [gx, gy] =
+        pointer.over && time - pointer.moved < FOLLOWS
+          ? [(pointer.at[0] - fx) / 14, (pointer.at[1] - fy) / 12]
+          : look;
+      const { face } = shows;
       const ease = Math.min(dt * 12, 1);
-      shows.look.x += (Math.max(-1, Math.min(1, gx)) - shows.look.x) * ease;
-      shows.look.y += (Math.max(-1, Math.min(1, gy)) - shows.look.y) * ease;
+      face.look.x += (Math.max(-1, Math.min(1, gx)) - face.look.x) * ease;
+      face.look.y += (Math.max(-1, Math.min(1, gy)) - face.look.y) * ease;
+      face.startled += (startled - face.startled) * ease;
+      face.shut = showing === FACE && since > BLINKS[0] && since < BLINKS[1] ? 1 : 0;
 
       sign += (1 - sign) * Math.min(dt * 2.5, 1);
-      const heard = board.heard.take();
+      const heard = sound.listening ? board.heard.take() : undefined;
+      if (!sound.listening) heardAt = undefined;
       if (heard) {
-        const falls = heard.falls ?? 0;
-        sound.hear(
-          falls,
-          Math.max(time - heardAt, 1 / 240),
-          falls > 0 ? (heard.across ?? 0) / falls / 50 - 1 : 0,
-        );
+        // The first count holds what fell while nobody listened
+        const { falls, across } = heard;
+        if (heardAt !== undefined && falls > 0) {
+          sound.hear(falls, Math.max(time - heardAt, 1 / 240), across / falls / 50 - 1);
+        }
         heardAt = time;
       }
     },

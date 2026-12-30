@@ -30,6 +30,8 @@ const Room = d.struct({
   seconds: d.f32,
   /** How bright the sign burns. */
   sign: d.f32,
+  /** How struck the people are, from 0 to 1. */
+  awe: d.f32,
 });
 
 /** Who stands where: across the hall and out from the board, in world units, and their height. */
@@ -50,7 +52,13 @@ const limb = (p: d.v2f, a: d.v2f, b: d.v2f, ra: number, rb: number) => {
   return std.length(p - a - along * t) - std.mix(ra, rb, t);
 };
 
-const person = (p: d.v2f, kind: number, sway: number) => {
+/** The hand of the one who films it, which rises with the phone. */
+const handOf = (awe: number) => {
+  'use gpu';
+  return std.mix(d.vec2f(0.14, 0.46), d.vec2f(0.17, 0.99), awe);
+};
+
+const person = (p: d.v2f, kind: number, sway: number, awe: number) => {
   'use gpu';
   const q = d.vec2f(p.x - sway * p.y * p.y, p.y);
   let shape = std.length((q - d.vec2f(0.004, 0.925)) * d.vec2f(1.12, 0.92)) - 0.062;
@@ -67,11 +75,20 @@ const person = (p: d.v2f, kind: number, sway: number) => {
     shape = std.min(shape, limb(p, d.vec2f(0.17, 0.46), d.vec2f(0.24, 0.3), 0.008, 0.008));
     shape = std.min(shape, sdRoundedBox2d(p - d.vec2f(0.265, 0.17), d.vec2f(0.085, 0.14), 0.02));
   } else if (kind === 2) {
-    // A child, pointing at it
+    // A child, who points at it
     shape = std.min(shape, std.length(q - d.vec2f(0, 0.9)) - 0.1);
-    shape = std.min(shape, limb(q, d.vec2f(0.09, 0.72), d.vec2f(0.3, 0.98), 0.038, 0.026));
+    shape = std.min(
+      shape,
+      limb(
+        q,
+        d.vec2f(0.09, 0.72),
+        std.mix(d.vec2f(0.15, 0.4), d.vec2f(0.3, 0.98), awe),
+        0.038,
+        0.026,
+      ),
+    );
   } else if (kind === 4) {
-    shape = std.min(shape, limb(q, d.vec2f(0.095, 0.75), d.vec2f(0.14, 0.46), 0.034, 0.024));
+    shape = std.min(shape, limb(q, d.vec2f(0.095, 0.75), handOf(awe), 0.034, 0.024));
     shape = std.min(shape, sdRoundedBox2d(q - d.vec2f(0.02, 0.66), d.vec2f(0.1, 0.13), 0.05));
   } else {
     shape = std.min(shape, limb(q, d.vec2f(0.095, 0.75), d.vec2f(0.12, 0.45), 0.034, 0.024));
@@ -238,13 +255,25 @@ export function createHall(
       'use gpu';
       const w = d.f32(who);
       const sway = 0.012 * std.sin(hall.$.seconds * (0.5 + w * 0.07) + w * 2.1);
-      const shape = person(at, d.u32(crowd.$[who].w), sway);
+      const kind = d.u32(crowd.$[who].w);
+      const awe = std.smoothstep(0, 1, hall.$.awe);
+      const shape = person(at, kind, sway, awe);
       const far = d.f32(mirrored);
       const blur = 0.006 + 0.03 * far * (0.3 + at.y);
       const cover = std.smoothstep(blur, -blur, shape) * (1 - 0.5 * far);
       // The board lights their outlines
       const rim = std.smoothstep(-0.022, 0, shape) * std.smoothstep(0.45, 1, at.y);
       const color = d.vec3f(0.003, 0.004, 0.006) + d.vec3f(0.07, 0.055, 0.036) * rim * (1 - far);
+      if (kind === 4) {
+        // The screen of a phone held up to film it
+        const held = at - handOf(awe) - d.vec2f(0, 0.05);
+        const phone = sdRoundedBox2d(held, d.vec2f(0.05, 0.075), 0.008);
+        if (phone < 0 && awe > 0.3) {
+          const edge = std.smoothstep(-0.004, -0.012, phone);
+          const seen = 0.5 + 0.5 * std.sin(held.x * 160) * std.sin(held.y * 120);
+          return d.vec4f(d.vec3f(0.5, 0.42, 0.28) * edge * (0.35 + seen) * (1 - 0.8 * far), 1);
+        }
+      }
       return d.vec4f(color * cover, cover);
     },
     blend: pipelines.blend.over,
@@ -265,8 +294,8 @@ export function createHall(
       letters.labels.patch({ 0: { position: d.vec3f(0, half.y + SIGN.up, 0) } });
     },
 
-    update(seconds: number, sign: number) {
-      hall.patch({ seconds, sign });
+    update(seconds: number, sign: number, awe: number) {
+      hall.patch({ seconds, sign, awe });
     },
   };
 }

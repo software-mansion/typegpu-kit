@@ -16,6 +16,15 @@ export interface Flight {
   readonly show?: number;
 }
 
+/** The flight the face finds on the board. */
+const EX: Flight = {
+  time: '07:35',
+  number: 'EX 001',
+  to: 'YOUR EX',
+  gate: 'E9',
+  status: 'DO NOT BOARD',
+};
+
 const DEPARTURES: readonly Flight[] = [
   {
     time: '05:55',
@@ -41,10 +50,10 @@ const DEPARTURES: readonly Flight[] = [
     status: 'LAST CALL',
     show: FACE,
   },
-  { time: '06:40', number: 'ZZ 001', to: 'BACK TO BED', gate: 'A1', status: 'DELAYED 5 MINUTES' },
+  { time: '06:40', number: 'ZZ 001', to: 'BACK TO BED', gate: 'A1', status: 'DELAYED 5 MIN' },
   { time: '07:05', number: 'LT 007', to: 'LAST TUESDAY', gate: 'C3', status: 'ALREADY LEFT' },
   { time: '07:20', number: 'MD 075', to: 'MILDLY PARIS', gate: 'D4', status: 'CLOSE ENOUGH' },
-  { time: '07:35', number: 'EX 001', to: 'YOUR EX', gate: 'E9', status: 'DO NOT BOARD' },
+  EX,
   { time: '08:00', number: 'NO 404', to: 'NOWHERE', gate: '--', status: 'NOT FOUND' },
   { time: '08:25', number: 'MO 039', to: 'THE MOON, ONE WAY', gate: 'M1', status: 'BRING A COAT' },
   { time: '08:40', number: 'AT 009', to: 'ATLANTIS', gate: 'H2', status: 'LANDED, SANK' },
@@ -113,32 +122,39 @@ export interface Place {
   readonly lines: number;
 }
 
-/** A module's cell of the timetable, packed: its flap in the low byte, then these. */
-export const FIELD_BEFORE = 8;
-export const FIELD_AFTER = 16;
+/** A module's cell of the timetable: its flap in the low byte, then the number of its field. */
+export const FIELD = 8;
+/** The most fields a board has, with 0 for the modules where nothing is written. */
+export const FIELDS = 256;
 /** Set where the flight now leaving is printed, which no scene covers. */
 export const PINNED = 1 << 24;
 
-/**
- * Sets the flights on a board: what each module shows of the timetable, with how many modules of
- * its field are before and after it, and where every flight is. The flights of the scenes in
- * `departed` have left, and the flight of the scene `leaving` is called out in amber.
- */
+/** What the timetable calls out. */
+export interface Calls {
+  /** The scenes whose flights have left. */
+  readonly departed: ReadonlySet<number>;
+  /** The scene on show, whose flight stays on the board in amber, or `FLIGHTS`. */
+  readonly leaving: number;
+  /** Whether the face has found its flight. */
+  readonly found: boolean;
+}
+
+/** Sets the flights on a board: what each module shows of the timetable, and where they are. */
 export function typeset(
   { columns, rows }: Grid,
-  departed: ReadonlySet<number>,
-  leaving: number,
+  { departed, leaving, found }: Calls,
 ): {
   readonly cells: Uint32Array;
   readonly places: readonly Place[];
 } {
   const cells = new Uint32Array(columns * rows).fill(flapOf(' '));
-  const print = (row: number, column: number, words: string, ink = CREAM, pinned = 0) => {
+  let fields = 0;
+  const print = (row: number, column: number, words: string, ink = CREAM, pinned = false) => {
     if (row >= rows) return;
-    const shown = [...words].slice(0, columns - column);
-    for (const [k, character] of shown.entries()) {
-      const field = (k << FIELD_BEFORE) | ((shown.length - 1 - k) << FIELD_AFTER);
-      cells[row * columns + column + k] = flapOf(character, ink) | field | pinned;
+    fields++;
+    for (const [k, character] of [...words].slice(0, columns - column).entries()) {
+      cells[row * columns + column + k] =
+        flapOf(character, ink) | (fields << FIELD) | (pinned ? PINNED : 0);
     }
   };
   const places: Place[] = [];
@@ -159,17 +175,17 @@ export function typeset(
     const gone = show !== undefined && departed.has(show);
     const calling = show !== undefined && show === leaving;
     const status = gone ? 'DEPARTED' : flight.status;
-    const ink = calling ? AMBER : CREAM;
+    const ink = calling || (found && flight === EX) ? AMBER : CREAM;
     const state = calling || (show !== undefined && !gone) ? AMBER : CREAM;
-    const pinned = calling ? PINNED : 0;
     const at = wide ? COLUMNS : NARROW;
-    print(row, at.time, flight.time, ink, pinned);
-    print(row, at.to, flight.to, ink, pinned);
-    print(row, at.gate, flight.gate);
+    print(row, at.time, flight.time, CREAM, calling);
+    print(row, at.to, flight.to, ink, calling);
+    print(row, at.gate, flight.gate, CREAM, calling && show !== FACE);
     if (wide) {
-      print(row, COLUMNS.number, flight.number, ink, pinned);
-      print(row, COLUMNS.status, status, state);
-    } else print(row + 1, NARROW.to, status, state, pinned);
+      print(row, COLUMNS.number, flight.number, CREAM, calling);
+      // The face stands where its own state is printed
+      print(row, COLUMNS.status, status, state, calling && show !== FACE);
+    } else print(row + 1, NARROW.to, status, state, calling);
     places.push({ flight, column: at.to, row, lines: wide ? 1 : 2 });
   }
   return { cells, places };

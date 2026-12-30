@@ -152,10 +152,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       director.update(frame, values);
       view.update(frame.dt);
       moment.write(frame.time % 1);
-      hall.update(frame.time, director.sign);
+      hall.update(frame.time, director.sign, director.awe);
 
       shows.record(frame);
-      board.record(frame, values);
+      board.record(frame, values, { tempo: director.tempo, listening: sound.listening });
       pass.record(frame, { discard: ['depth'] });
       glow.record(frame);
       final.record(frame, surface.view(frame));
