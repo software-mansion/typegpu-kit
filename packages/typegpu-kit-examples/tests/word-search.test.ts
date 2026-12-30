@@ -1,7 +1,10 @@
 import { text } from '@typegpu/kit';
 import { expect, it } from 'vitest';
+import { createDirector } from '../src/word-search/director.ts';
+import type { Ink } from '../src/word-search/ink.ts';
 import { layPage, LETTERS, spelled, WORDS } from '../src/word-search/layout.ts';
 import { CHARACTERS, letterforms } from '../src/word-search/letterforms.ts';
+import type { Stage } from '../src/word-search/stage.ts';
 
 const font = text.metrics(text.bake(letterforms, CHARACTERS, { pixelRange: 16 }).data);
 
@@ -31,4 +34,66 @@ it('keeps every letter from one edition to the next', () => {
     layPage(font, 1.6, edition).letters.map((each) => each.glyph),
   );
   expect(second).toEqual(first);
+});
+
+/** A director with a page to solve and nothing to draw on. */
+function directed() {
+  let edition = 0;
+  const heard: string[] = [];
+  const director = createDirector({
+    stage: { goal: { x: 0, y: 0, near: 0, atX: 0, atY: 0 }, knock() {} } as unknown as Stage,
+    ink: { trace() {}, show() {}, write() {} } as unknown as Ink,
+    shuffle: () => layPage(font, 1.6, ++edition),
+    release() {},
+    ring() {},
+    burst() {},
+    sound: (name) => heard.push(name),
+  });
+  const page = layPage(font, 1.6);
+  director.lay(page);
+  director.begin();
+  const run = (seconds: number) => {
+    for (let i = 0; i < seconds * 60; i++) director.update(1 / 60);
+  };
+  const stroke = (word: number) => {
+    const { column, row, dx, dy, length } = page.words[word]!;
+    // Backwards, and not quite on the letters
+    const [x, y] = page.middleOf(column + dx * (length - 1), row + dy * (length - 1));
+    director.draw(x + 0.1, y - 0.1, true);
+    const [endX, endY] = page.middleOf(column, row);
+    director.draw(endX - 0.1, endY, false);
+    return director.lift();
+  };
+  return { director, run, stroke, heard, editions: () => edition };
+}
+
+it('solves the puzzle by itself, then sets another', () => {
+  const { director, run, editions } = directed();
+  run(1);
+  expect(director.found).toEqual([true, false, false, false, false]);
+  while (editions() === 0) {
+    run(1);
+    expect(director.troupe.bodies.every((body) => body.origin.every(Number.isFinite))).toBe(true);
+  }
+  expect(director.found).toEqual([false, false, false, false, false]);
+});
+
+it('gives the pen up to a visitor, and waits for them', () => {
+  const { director, run, stroke } = directed();
+  run(1);
+  expect(stroke(3)).toBe(true);
+  expect(stroke(3), 'found already').toBe(false);
+  expect(director.troupe.shown).toEqual(['WHALE', 'UMBRELLA']);
+  director.leave();
+  run(8);
+  expect(director.found).toEqual([true, false, false, true, false]);
+  run(4);
+  expect(director.found[1]).toBe(true);
+});
+
+it('solves on under a pointer left on the page', () => {
+  const { director, run, editions } = directed();
+  director.hover(0, 0);
+  run(50);
+  expect(editions()).toBeGreaterThan(0);
 });

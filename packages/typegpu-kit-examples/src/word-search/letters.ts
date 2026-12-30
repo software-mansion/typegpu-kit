@@ -47,6 +47,9 @@ const Clock = d.struct({
   /** 1 on the frame every loose letter is blown off the page from `source`, for a new home. */
   burst: d.f32,
   source: d.vec2f,
+  /** Seconds since a ring set off from `source`, and how high it throws letters. */
+  since: d.f32,
+  loud: d.f32,
 });
 
 const Vertex = d.struct({
@@ -120,6 +123,19 @@ export function createLetters(
       rate = d.f32(FLIGHT.out);
     }
 
+    // The word that was found hops off the paper letter by letter, then a ring runs out from it
+    let hop = d.f32(0);
+    if (held === 0 && tick.$.since < 3) {
+      const ring = tick.$.since * 10 - 1.5 - std.distance(print.at, tick.$.source);
+      const ringing = std.exp(-ring * ring * 0.9) * tick.$.loud;
+      hop = ringing * std.select(std.max(tick.$.loud - 0.4, 0), d.f32(1), print.kind === LOOSE);
+      if (print.turn > 0) {
+        const share = std.saturate((tick.$.since - d.f32(print.turn - 1) * 0.04) / 0.5);
+        hop = std.max(hop, std.sin(share * Math.PI) * 0.8);
+      }
+      goal.z += hop;
+    }
+
     if (tick.$.start > 0) {
       own.at = d.vec3f(goal);
       own.em = em;
@@ -191,7 +207,7 @@ export function createLetters(
     own.weight += (weight - own.weight) * ease;
     const here = own.at + toward * own.arch;
     own.lift = std.max(here.z - sheet.at(here.xy).x, 0);
-    own.away = std.select(d.f32(0), d.f32(1), held > 0 || far > 0.01);
+    own.away = std.select(d.f32(0), d.f32(1), held > 0 || far > 0.01 || hop > 0.01);
     own.wet = std.select(std.max(own.wet - dt * 0.35, 0), std.max(own.wet, 1), own.away > 0.5);
     // Letters of words still to be found stay as black as they were
     const paling = std.select(
@@ -304,7 +320,7 @@ export function createLetters(
       // The sun is as wide as a thumb: a letter near the paper casts itself, a high one a soft spot
       const blur = 0.03 + vertex.soft * 0.11;
       const sharp = std.smoothstep(-blur, blur, edgeAt(vertex.uv));
-      const spot = std.smoothstep(1, 0, std.length(vertex.local)) * 0.5;
+      const spot = std.smoothstep(1, 0, std.length(vertex.local)) * 0.42;
       const high = std.smoothstep(0.25, 0.95, vertex.soft);
       const dark = (0.62 * std.smoothstep(0, 0.12, vertex.soft)) / (1 + vertex.soft * 0.3);
       const alpha = std.mix(sharp, spot, high) * dark * vertex.heavy;
@@ -314,7 +330,23 @@ export function createLetters(
   });
 
   let started = false;
-  const state = { dt: 0, bold: 1, start: 1, busy: 0, burst: 0, source: d.vec2f() };
+  const state = {
+    dt: 0,
+    bold: 1,
+    start: 1,
+    busy: 0,
+    burst: 0,
+    source: d.vec2f(),
+    since: 9,
+    loud: 0,
+  };
+
+  /** Sends a ring through the print from a point of the page, which throws letters `loud` high. */
+  const ring = (x: number, y: number, loud = 0.3) => {
+    state.source = d.vec2f(x, y);
+    state.since = 0;
+    state.loud = loud;
+  };
 
   return {
     printed: drawing('letters', 0),
@@ -333,12 +365,15 @@ export function createLetters(
     /** Blows every loose letter off the page from a point of it, on the next frame. */
     burst(x: number, y: number) {
       state.burst = 1;
-      state.source = d.vec2f(x, y);
+      ring(x, y, 1.1);
     },
+
+    ring,
 
     /** `busy` is 1 while a figure is up. */
     prepare(pass: TgpuComputePass, dt: number, busy: number) {
       state.busy = busy;
+      state.since += dt;
       state.dt = Math.min(dt, 1 / 30);
       state.start = started ? 0 : 1;
       started = true;

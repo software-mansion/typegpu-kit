@@ -11,6 +11,8 @@ const COUNT = SIZE * SIZE;
 /** Quads of the drawn sheet along each side. */
 const QUADS = 200;
 const STEP = 1 / 120;
+/** Most steps in a frame. */
+const MOST = 5;
 /** Units a second a wave travels, how hard the sheet pulls back flat, and what it loses a second. */
 const PACE = 4.6;
 const STIFF = 26;
@@ -20,8 +22,15 @@ const MARGIN = 3.5;
 export const PUSHES = 8;
 const RULES = 8;
 
-/** Something under the paper: where, how wide, and how high it holds it, or kicks it a second. */
-const Push = d.struct({ at: d.align(16, d.vec2f), radius: d.f32, height: d.f32, kick: d.f32 });
+/** Something under the paper. */
+const Push = d.struct({
+  at: d.align(16, d.vec2f),
+  radius: d.f32,
+  /** How high it holds the paper, how hard it kicks it a second, and for how many more steps. */
+  height: d.f32,
+  kick: d.f32,
+  left: d.f32,
+});
 const Pushes = d.arrayOf(Push, PUSHES);
 const Rules = d.arrayOf(d.vec4f, RULES);
 
@@ -44,7 +53,14 @@ export function createSheet(root: TgpuRoot) {
   const half = root.createUniform(d.vec2f, d.vec2f(8 + MARGIN, 5 + MARGIN));
   const pushes = root.createUniform(Pushes);
   const rules = root.createUniform(Rules);
-  const time = clock.fixedStep({ step: STEP, maxSteps: 5 });
+  const time = clock.fixedStep({ step: STEP, maxSteps: MOST });
+  const layout = tgpu.bindGroupLayout({ step: { uniform: d.f32 } });
+  const counts = Array.from({ length: MOST }, (_, i) => {
+    const step = root.createUniform(d.f32, i);
+    // Buffers are made on first use, and a slow frame should not be what makes one.
+    root.unwrap(step.buffer);
+    return root.createBindGroup(layout, { step });
+  });
 
   const positionOf = (x: number, y: number) => {
     'use gpu';
@@ -75,7 +91,7 @@ export function createSheet(root: TgpuRoot) {
       const away = (p - push.at) / push.radius;
       const near = std.exp(-std.dot(away, away));
       held += push.height * near;
-      kick += push.kick * near;
+      kick += std.select(d.f32(0), push.kick * near, layout.$.step < push.left);
     }
     const speed = speeds.$[i];
     speeds.$[i] = speed + (PACE * PACE * bend + STIFF * (held - h) + kick - LOSS * speed) * STEP;
@@ -202,7 +218,10 @@ export function createSheet(root: TgpuRoot) {
       if (steps === 0) return 0;
       pushes.write(now);
       for (let i = 0; i < steps; i++) {
-        spreading.with(pass).dispatchWorkgroups(SIZE / 8, SIZE / 8);
+        spreading
+          .with(pass)
+          .with(counts[i]!)
+          .dispatchWorkgroups(SIZE / 8, SIZE / 8);
         moving.with(pass).dispatchWorkgroups(Math.ceil(COUNT / 64));
       }
       return steps;

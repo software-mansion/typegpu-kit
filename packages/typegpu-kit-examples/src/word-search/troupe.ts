@@ -31,11 +31,12 @@ const rest = (): Body => ({
   b: [0, 0, 0, 0],
 });
 
-const push = (at: [number, number], radius: number, height: number, kick: number): Push => ({
+const held = (at: [number, number], radius: number, height: number): Push => ({
   at,
   radius,
   height,
-  kick,
+  kick: 0,
+  left: 0,
 });
 
 export function createTroupe({
@@ -46,13 +47,12 @@ export function createTroupe({
 }: Pick<Stagehands, 'toss' | 'sound' | 'pen'> & { readonly stage: Stage }) {
   const bodies = [rest(), rest()];
   const onstage: (Playing | undefined)[] = [undefined, undefined];
-  /** Kicks, and for how many more steps of the sheet. */
-  const kicks: { push: Push; left: number }[] = [];
+  const kicks: Push[] = [];
   const swells: Push[] = [];
   let step = 0;
 
   const kick = (x: number, y: number, radius: number, strength: number) =>
-    void kicks.push({ push: push([x, y], radius, 0, strength), left: KICK });
+    void kicks.push({ at: [x, y], radius, height: 0, kick: strength, left: KICK });
 
   /** What an act may do, with a memory of what it has done. */
   const handsFor = (now: { readonly t: number }): Stagehands => {
@@ -63,7 +63,7 @@ export function createTroupe({
       does();
     };
     return {
-      swell: (x, y, radius, height) => void swells.push(push([x, y], radius, height, 0)),
+      swell: (x, y, radius, height) => void swells.push(held([x, y], radius, height)),
       kick,
       once,
       each(from, gap, count, does) {
@@ -145,7 +145,9 @@ export function createTroupe({
         now.t += dt;
         const { t, long } = now;
         body.time = t;
-        body.reach = t < long ? 1.8 + t * 5 : 0;
+        // The word's own letters first, then all round it
+        const reach = t < 0.2 ? 0.5 : 2.4 + (t - 0.2) * 6.5;
+        body.reach = t < long ? reach : 0;
         now.play(body, t, page, now.hands);
         if (t < long + 0.05) return;
         onstage[slot] = undefined;
@@ -162,9 +164,9 @@ export function createTroupe({
 
     /** What pushes on the paper now: figures, kicks and the pen's own point. */
     pushes(): Push[] {
-      const all = [...swells, ...kicks.map((each) => each.push)];
-      if (pen[2] < 0.03) all.push(push([pen[0], pen[1]], 0.35, -0.16, 0));
-      while (all.length < PUSHES) all.push(push([0, 99], 1, 0, 0));
+      const all = [...swells, ...kicks];
+      if (pen[2] < 0.03) all.push(held([pen[0], pen[1]], 0.35, -0.16));
+      while (all.length < PUSHES) all.push(held([0, 99], 1, 0));
       return all.slice(0, PUSHES);
     },
     /** Tells how many steps the sheet took with them. */

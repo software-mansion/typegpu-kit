@@ -62,8 +62,10 @@ export function createHand() {
             tip[i] = goal[i]!;
             continue;
           }
-          speed[i]! += ((goal[i]! - tip[i]!) * rate * rate - speed[i]! * rate * 2) * dt;
-          tip[i]! += speed[i]! * dt;
+          for (let k = 0; k < 4; k++) {
+            speed[i]! += (((goal[i]! - tip[i]!) * rate * rate - speed[i]! * rate * 2) * dt) / 4;
+            tip[i]! += (speed[i]! * dt) / 4;
+          }
         }
       }
       const drag = loose > 0 ? 0 : 0.018;

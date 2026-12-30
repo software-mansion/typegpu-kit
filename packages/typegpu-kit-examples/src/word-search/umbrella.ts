@@ -45,7 +45,7 @@ const field = (p: d.v3f) => {
   const rain = pose.$.a.w;
   if (rain > 0) {
     const fall = d.vec2f(p.x + p.y * 0.12, p.y + pose.$.time * 2.6);
-    const lattice = d.vec2f(0.21, 0.52);
+    const lattice = d.vec2f(0.29, 0.62);
     const column = std.floor(fall.x / lattice.x);
     const shifted = d.vec2f(fall.x, fall.y + std.fract(column * 0.618) * lattice.y * 3);
     const local = shifted - (std.floor(shifted / lattice) + 0.5) * lattice;
@@ -54,7 +54,7 @@ const field = (p: d.v3f) => {
       d.vec3f(0, 0.09, 0),
       d.vec3f(0, -0.08, 0),
       0.006,
-      0.026 * rain,
+      0.034 * rain,
     );
     // Nothing falls through the cloth
     const dry = std.abs(p.x - std.sin(pose.$.a.z) * -0.4) - wide * 0.98;
@@ -74,7 +74,7 @@ const ink = (p: d.v3f, _normal: d.v3f, part: number) => {
   const turn = (std.atan2(q.z, q.x) / (Math.PI * 2)) * 8 + 0.5 + 8;
   const gore = std.floor(turn) % 2;
   const seam = std.smoothstep(0.42, 0.47, std.abs(std.fract(turn) - 0.5));
-  return std.max(std.mix(0.03, 0.9, gore), seam * 0.9);
+  return std.max(std.mix(0.24, 0.92, gore), seam * 0.9);
 };
 
 export const umbrella: Creature = { field, ink };

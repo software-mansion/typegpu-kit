@@ -303,3 +303,16 @@ export const letterforms: text.Drawer = {
   },
   kerning: (first, second) => (PAIRS.includes(first + second) ? -0.13 * CAPITAL : 0),
 };
+
+/** The letterforms for two readers, each letter drawn once. */
+export function drawnOnce(): text.Drawer {
+  const drawn = new Map<string, ReturnType<text.Drawer['draw']>>();
+  return {
+    ...letterforms,
+    draw(character) {
+      const found = drawn.get(character) ?? letterforms.draw(character);
+      drawn.set(character, found);
+      return found;
+    },
+  };
+}

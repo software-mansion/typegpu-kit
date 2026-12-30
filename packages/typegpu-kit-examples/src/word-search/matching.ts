@@ -2,10 +2,10 @@
 // letter is made, copied or changed, so a cell that needs a V waits for one of the page's
 
 import { randf } from '@typegpu/noise';
-import type { Font } from '@typegpu/kit';
+import type { Font, text } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { Cell, CELL, CELL_EM, CELLS, COLUMNS, ROWS, SLOTS, type FiguresOf } from './figures.ts';
-import { ALPHABET, CHARACTERS, letterforms } from './letterforms.ts';
+import { ALPHABET, CHARACTERS } from './letterforms.ts';
 import { LETTERS, LOOSE, type Page } from './layout.ts';
 
 /** Rounds of the assignment in a frame. */
@@ -28,6 +28,8 @@ export const Printed = d.struct({
   kind: d.u32,
   /** 1 while the word it belongs to has not been found: it may not leave. */
   kept: d.u32,
+  /** Its place in the word found last, from 1, or 0. */
+  turn: d.u32,
 });
 
 /** A letter's outline in the atlas, in em from its middle, and its ink in each region of a cell. */
@@ -47,11 +49,11 @@ const narrowed = (advance: number, cell: d.v2f) =>
   Math.min((cell.x / CELL_EM) * (1.02 / advance), 1);
 
 /** The share of ink in each region of a cell, three across and four down, for each letter. */
-function coverages(cell: d.v2f) {
+function coverages(drawer: text.Drawer, cell: d.v2f) {
   const found = new Map<string, number[]>();
   for (const character of ALPHABET) {
-    const drawn = letterforms.draw(character);
-    const em = letterforms.emSize;
+    const drawn = drawer.draw(character);
+    const em = drawer.emSize;
     const regions = Array.from({ length: 12 }, () => 0);
     const narrow = narrowed(drawn.advance / em, cell);
     const [width, height] = [(cell.x / CELL_EM / narrow) * em, (cell.y / CELL_EM) * em];
@@ -73,9 +75,14 @@ function coverages(cell: d.v2f) {
   return found;
 }
 
-export function createMatching(root: TgpuRoot, font: Font, figures: FiguresOf) {
+export function createMatching(
+  root: TgpuRoot,
+  font: Font,
+  drawer: text.Drawer,
+  figures: FiguresOf,
+) {
   const glyphs = root.createReadonly(d.arrayOf(Glyph, CHARACTERS.length + 1));
-  const inks = coverages(CELL);
+  const inks = coverages(drawer, CELL);
   // As dark as the darkest letter makes any region
   const darkest = Math.max(...[...inks.values()].flat());
   const { width, height } = font.data.atlas;
@@ -153,8 +160,10 @@ export function createMatching(root: TgpuRoot, font: Font, figures: FiguresOf) {
   })(({ gid }) => {
     'use gpu';
     if (gid.x >= CELLS) return;
+    // Cells that want a letter are only written here, by the one they are paired with
+    if (cells.$[gid.x].want > 0) return;
     const own = holder.$[gid.x];
-    if (own === 0 || cells.$[gid.x].want > 0) return;
+    if (own === 0) return;
     const slot = std.intdiv(gid.x, COLUMNS * ROWS);
     const at = gid.x % (COLUMNS * ROWS);
     const place = d.vec2i(d.i32(at % COLUMNS), d.i32(std.intdiv(at, COLUMNS)));
@@ -227,8 +236,6 @@ export function createMatching(root: TgpuRoot, font: Font, figures: FiguresOf) {
   })(({ gid }) => {
     'use gpu';
     if (gid.x >= CELLS) return;
-    const own = holder.$[gid.x];
-    if (own === 0) return;
     const slot = std.intdiv(gid.x, COLUMNS * ROWS);
     const at = gid.x % (COLUMNS * ROWS);
     const x = d.i32(at % COLUMNS);
@@ -241,9 +248,11 @@ export function createMatching(root: TgpuRoot, font: Font, figures: FiguresOf) {
     const other = mirror - d.vec2i(x, y);
     if (other.x < 0 || other.y < 0 || other.x >= COLUMNS || other.y >= ROWS) return;
     const pair = slot * COLUMNS * ROWS + d.u32(other.y) * COLUMNS + d.u32(other.x);
+    // The first of the two sees to both
     if (pair <= gid.x) return;
+    const own = holder.$[gid.x];
     const their = holder.$[pair];
-    if (their === 0) return;
+    if (own === 0 || their === 0) return;
     const here = Cell(cells.$[gid.x]);
     const there = Cell(cells.$[pair]);
     const saved =
@@ -275,20 +284,28 @@ export function createMatching(root: TgpuRoot, font: Font, figures: FiguresOf) {
     slots: SLOTS,
 
     /** Sets where letters live, and which may leave. */
-    print(page: Page, found: readonly boolean[]) {
+    print(page: Page, found: readonly boolean[], latest = -1) {
       printed.write(
         Array.from({ length: LETTERS }, (_, i) => {
           const letter = page.letters[i];
-          if (!letter) return { at: d.vec2f(), em: 0, glyph: CHARACTERS.length, kind: 0, kept: 1 };
+          if (!letter)
+            return { at: d.vec2f(), em: 0, glyph: CHARACTERS.length, kind: 0, kept: 1, turn: 0 };
           return {
             at: d.vec2f(letter.x, letter.y),
             em: letter.em,
             glyph: letter.glyph,
             kind: letter.kind,
             kept: letter.word >= 0 && !found[letter.word] ? 1 : 0,
+            turn: letter.word === latest ? letter.turn : 0,
           };
         }),
       );
+    },
+
+    /** Forgets who went where, for a page whose letters are not the last one's. */
+    clear() {
+      holder.write(new Uint32Array(CELLS));
+      post.write(new Uint32Array(LETTERS));
     },
 
     /** Finds letters for the cells the figures ask with now. */

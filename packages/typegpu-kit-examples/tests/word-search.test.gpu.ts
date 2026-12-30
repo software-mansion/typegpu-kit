@@ -12,7 +12,7 @@ it('sends each letter to one cell at most, and none of a word still to be found'
   const root = await gpuRoot();
   const font = text.font(root, text.bake(letterforms, CHARACTERS, { pixelRange: 16 }));
   const figures = createFigures(root, createSheet(root), CREATURES);
-  const matching = createMatching(root, font, figures);
+  const matching = createMatching(root, font, letterforms, figures);
   const page = layPage(font, 1.6);
   matching.print(
     page,

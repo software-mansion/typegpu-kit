@@ -24,6 +24,8 @@ export interface Letter {
   readonly kind: typeof FIXED | typeof LOOSE;
   /** The word of the puzzle it belongs to, or -1. */
   word: number;
+  /** Its place in that word, from 1. */
+  turn: number;
 }
 
 export interface Rule {
@@ -156,6 +158,7 @@ export function layPage(font: text.Metrics, aspect: number, edition = 0): Page {
         glyph,
         kind,
         word: -1,
+        turn: 0,
       });
     }
     return { width: setter.width, height: setter.height };
@@ -222,6 +225,7 @@ export function layPage(font: text.Metrics, aspect: number, edition = 0): Page {
   // The puzzle: the words first, the same letters as ever in the other cells
   const cells = Array.from<string | undefined>({ length: columns * rows });
   const owner = new Int8Array(columns * rows).fill(-1);
+  const turns = new Uint8Array(columns * rows);
   const places = PLACES[edition % PLACES.length]!;
   const words = WORDS.map((word, index): Placed => {
     const [u, v, dx, dy] = places[word];
@@ -239,6 +243,7 @@ export function layPage(font: text.Metrics, aspect: number, edition = 0): Page {
       }
       cells[at] = word[i];
       owner[at] = index;
+      turns[at] = i + 1;
     }
     return { column, row, dx, dy, length: word.length };
   });
@@ -269,6 +274,7 @@ export function layPage(font: text.Metrics, aspect: number, edition = 0): Page {
       glyph: font.glyphOf(cells[at]!.codePointAt(0)!),
       kind: LOOSE,
       word: owner[at]!,
+      turn: turns[at]!,
     });
   }
 

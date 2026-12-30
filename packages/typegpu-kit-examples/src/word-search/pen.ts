@@ -55,7 +55,7 @@ export function createPen(root: TgpuRoot, sheet: Sheet) {
       const corner = vertexIndex % 6;
       const right = d.u32(corner === 1 || corner === 2 || corner === 4);
       const high = d.u32(corner === 2 || corner === 4 || corner === 5);
-      const angle = (d.f32(std.intdiv(vertexIndex, 6) + right) / SIDES) * Math.PI * 2;
+      const angle = (d.f32(std.intdiv(vertexIndex, 6) + right) / SIDES) * Math.PI * -2;
       const low = profile.$[instanceIndex];
       const top = profile.$[instanceIndex + 1];
       const point = std.mix(low, top, d.f32(high));

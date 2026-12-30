@@ -32,12 +32,14 @@ export function createDirector(options: {
   /** Lays the page out again with new places for the same letters, and returns it. */
   readonly shuffle: () => Page;
   /** Tells the letters which words have been found. */
-  readonly release: (found: readonly boolean[]) => void;
+  readonly release: (found: readonly boolean[], latest?: number) => void;
+  /** Sends a ring through the print from a point of the page. */
+  readonly ring: (x: number, y: number) => void;
   /** Blows every letter off the page from a point of it. */
   readonly burst: (x: number, y: number) => void;
   readonly sound: (name: Sound) => void;
 }) {
-  const { stage, ink, shuffle, release, burst, sound } = options;
+  const { stage, ink, shuffle, release, ring, burst, sound } = options;
   const hand = createHand();
   const found = WORDS.map(() => false);
   const loops: Path[] = [];
@@ -58,12 +60,14 @@ export function createDirector(options: {
   /** Seconds since every word was out, the page about to start again. */
   let closing = 0;
 
+  /** Whether a visitor has the pen: a pointer left lying on the page does not. */
+  const visited = () => idle < PATIENCE && (hover !== undefined || live !== undefined);
   const troupe = createTroupe({
     stage,
     sound,
     pen: hand.tip,
     toss(velocity, turns) {
-      if (!hover && !live) hand.toss(velocity, turns);
+      if (!visited()) hand.toss(velocity, turns);
     },
   });
 
@@ -93,9 +97,11 @@ export function createDirector(options: {
   const answer = (word: number) => {
     found[word] = true;
     latest = word;
-    release(found);
+    release(found, word);
     const [from, to] = endsOf(word);
-    troupe.call(word, [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2], found);
+    const [x, y] = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
+    ring(x, y);
+    troupe.call(word, [x, y], found);
   };
 
   const go = (word: number, does: typeof task.does) => {
@@ -184,7 +190,7 @@ export function createDirector(options: {
     for (const lines of drawn) Object.assign(lines, { loop: 0, strike: 0, alpha: 1 });
     lay(shuffle());
     release(found);
-    if (!hover) hand.toss([-1.2, 1.6, 8.4], 3);
+    if (!visited()) hand.toss([-1.2, 1.6, 8.4], 3);
     go(0, 'reach');
     task.t = -1.6;
   };
@@ -194,7 +200,7 @@ export function createDirector(options: {
     const { goal } = stage;
     const { lead } = troupe;
     // A visitor's stroke needs a page that stays put
-    const share = !lead || live ? 0 : hover ? 0.4 : 1;
+    const share = !lead || live ? 0 : visited() ? 0.4 : 1;
     const k = lead?.share ?? 0.5;
     const [x, y] = lead?.body.origin ?? [0, 0];
     goal.near = 0.03 * share;
@@ -230,7 +236,7 @@ export function createDirector(options: {
 
     /** Draws with the visitor's pen. */
     draw(x: number, y: number, start: boolean) {
-      idle = 0;
+      idle = Math.min(idle, 0);
       hover = [x, y];
       if (start || !live) {
         live = { path: [[x, y]], from: [x, y], fading: 0 };
@@ -258,7 +264,7 @@ export function createDirector(options: {
 
     /** A tap: on a word of the list the pen finds it, elsewhere the paper gives. */
     tap(x: number, y: number) {
-      idle = 0;
+      idle = Math.min(idle, 0);
       const listed = page.list.findIndex(
         (each) => Math.abs(x - each.x) < each.half + 0.15 && Math.abs(y - each.y) < each.em * 0.85,
       );

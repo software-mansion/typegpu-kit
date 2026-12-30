@@ -12,10 +12,10 @@ const [BODY, LEG, EYE] = [0, 1, 2];
 
 /** Where each pair of legs is planted, and its knee, from the middle of the thorax. */
 const FEET = tgpu.const(d.arrayOf(d.vec2f, 4), [
-  d.vec2f(0.5, 0.86),
-  d.vec2f(0.84, 0.4),
-  d.vec2f(0.86, -0.2),
-  d.vec2f(0.56, -0.84),
+  d.vec2f(0.5, 0.92),
+  d.vec2f(0.92, 0.42),
+  d.vec2f(0.94, -0.24),
+  d.vec2f(0.58, -0.92),
 ]);
 
 /** A point in the frame of the page it walks on, which leans away from the view. */
@@ -76,9 +76,7 @@ const ink = (at: d.v3f, _normal: d.v3f, part: number) => {
     return std.smoothstep(0.05, 0.038, std.length(away));
   }
   if (part > 0.5) {
-    // Banded
-    const far = std.length(p.xy);
-    return 0.95 - 0.8 * std.smoothstep(0.45, 0.7, std.sin(far * 17));
+    return 0.95;
   }
   // An hourglass, and a pale rim behind it
   const y = p.y + 0.38;

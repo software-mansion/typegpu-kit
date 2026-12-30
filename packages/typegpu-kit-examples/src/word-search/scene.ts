@@ -8,7 +8,7 @@ import { createDirector, MARKS } from './director.ts';
 import { createFigures } from './figures.ts';
 import { createInk } from './ink.ts';
 import { layPage } from './layout.ts';
-import { CHARACTERS, letterforms } from './letterforms.ts';
+import { CHARACTERS, drawnOnce } from './letterforms.ts';
 import { createLetters } from './letters.ts';
 import { createMatching } from './matching.ts';
 import { createPen } from './pen.ts';
@@ -22,7 +22,8 @@ const RANGE = 16;
 export async function createScene(root: Scope, surface: Surface) {
   const values = { contrast: 1, bold: 1, sound: true };
 
-  const font = text.font(root, text.bake(letterforms, CHARACTERS, { pixelRange: RANGE }));
+  const drawer = drawnOnce();
+  const font = text.font(root, text.bake(drawer, CHARACTERS, { pixelRange: RANGE }));
   const aspectOf = () => surface.width / Math.max(surface.height, 1);
   let edition = 0;
   let page = layPage(font, aspectOf(), edition);
@@ -30,7 +31,7 @@ export async function createScene(root: Scope, surface: Surface) {
   const stage = createStage(root, surface);
   const sheet = createSheet(root);
   const figures = createFigures(root, sheet, CREATURES);
-  const matching = createMatching(root, font, figures);
+  const matching = createMatching(root, font, drawer, figures);
   const letters = createLetters(root, font, { sheet, figures, matching });
   const ink = createInk(root, sheet, MARKS);
   const pen = createPen(root, sheet);
@@ -57,7 +58,8 @@ export async function createScene(root: Scope, surface: Surface) {
       page = layPage(font, aspectOf(), edition);
       return page;
     },
-    release: (found) => matching.print(page, found),
+    release: (found, latest) => matching.print(page, found, latest),
+    ring: letters.ring,
     burst: letters.burst,
     sound: audio.play,
   });
@@ -71,6 +73,7 @@ export async function createScene(root: Scope, surface: Surface) {
     if (width === fitted.width && height === fitted.height) return;
     Object.assign(fitted, { width, height });
     page = layPage(font, aspectOf(), edition);
+    matching.clear();
     stage.fit(page.half);
     sheet.lay(page);
     director.lay(page);

@@ -56,9 +56,9 @@ const field = (p: d.v3f) => {
   const fluke = d.vec3f(
     f.x + side * 0.75 - side * side * 0.5 - 0.03,
     f.y - beat * 0.15,
-    side - 0.2,
+    side - 0.24,
   );
-  let fins = blob(fluke, d.vec3f(std.max(0.135 - side * 0.12, 0.05), 0.034, 0.27));
+  let fins = blob(fluke, d.vec3f(std.max(0.17 - side * 0.14, 0.06), 0.045, 0.33));
   // Arms as long as a third of it, swept back
   const mirrored = d.vec3f(q.x, q.y, std.abs(q.z));
   let arm = mirrored - d.vec3f(0.2, -0.14, 0.24);
@@ -80,7 +80,7 @@ const field = (p: d.v3f) => {
     }
     if (spout < near.x) near = d.vec2f(spout, WATER);
   }
-  const eye = std.length(mirrored - d.vec3f(0.49, 0.0, 0.238)) - 0.062;
+  const eye = std.length(mirrored - d.vec3f(0.49, 0.0, 0.238)) - 0.07;
   if (eye < near.x) near = d.vec2f(eye, EYE);
   return near;
 };
@@ -102,7 +102,7 @@ const ink = (p: d.v3f, _normal: d.v3f, part: number) => {
   const around = std.atan2(q.y + 0.02, std.abs(q.z)) * 13;
   const pleat = std.smoothstep(0.2, 0.6, std.sin(around)) * std.smoothstep(-0.2, 0, q.x);
   const mouth = std.smoothstep(0.024, 0.012, std.abs(q.y - jaw)) * std.smoothstep(0.3, 0.42, q.x);
-  const patch = std.smoothstep(0.135, 0.12, std.length(q.xy - d.vec2f(0.49, 0)));
+  const patch = std.smoothstep(0.16, 0.145, std.length(q.xy - d.vec2f(0.49, 0)));
   let dark = std.mix(0.85, pleat * 0.8, belly);
   dark = std.mix(dark, 0, patch);
   return std.max(dark, mouth);

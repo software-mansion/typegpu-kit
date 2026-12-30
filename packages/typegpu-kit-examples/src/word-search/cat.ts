@@ -101,8 +101,8 @@ const ink = (p: d.v3f, _normal: d.v3f, part: number) => {
     // Round pupils, wide with interest, that slide toward what it watches
     const side = std.sign(q.x);
     const from = q.xy - d.vec2f(0.158 * side, 0.05) - pose.$.a.xy * d.vec2f(0.03, 0.032);
-    const pupil = std.smoothstep(0.082, 0.07, std.length(from * d.vec2f(1.1, 0.92)));
-    const glint = std.smoothstep(0.036, 0.026, std.length(from - d.vec2f(-0.03, 0.035)));
+    const pupil = std.smoothstep(0.092, 0.08, std.length(from * d.vec2f(1.1, 0.92)));
+    const glint = std.smoothstep(0.03, 0.02, std.length(from - d.vec2f(-0.034, 0.038)));
     const lid = std.smoothstep(-0.02, 0.01, q.y - 0.05 - std.mix(0.13, -0.13, pose.$.a.w));
     return std.max(pupil * (1 - glint), lid);
   }

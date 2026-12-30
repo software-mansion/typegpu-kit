@@ -52,7 +52,7 @@ const field = (p: d.v3f) => {
       CRATER + 0.03 + age * 0.86,
       std.cos(d.f32(i) * 1.7) * 0.1 * age,
     );
-    const size = (0.07 + 0.2 * age) * std.smoothstep(1, 0.8, age) * angry;
+    const size = (0.1 + 0.26 * age) * std.smoothstep(1, 0.8, age) * angry;
     smoke = opSmoothUnion(smoke, std.length(q - drift) - size, 0.05);
   }
   if (smoke < near.x) near = d.vec2f(smoke, SMOKE);
@@ -62,7 +62,7 @@ const field = (p: d.v3f) => {
     const way = d.f32(i) * 2.4 + 0.5;
     const out = d.vec3f(std.cos(way) * 1.05 * age, 0, std.sin(way) * 0.5 * age);
     const high = CRATER + 0.1 + 2.35 * age - 2.9 * age * age;
-    bombs = std.min(bombs, std.length(q - out - d.vec3f(0, high, 0)) - 0.05 * angry);
+    bombs = std.min(bombs, std.length(q - out - d.vec3f(0, high, 0)) - 0.075 * angry);
   }
   if (bombs < near.x) near = d.vec2f(bombs, BOMB);
   return near;
@@ -72,7 +72,7 @@ const ink = (p: d.v3f, normal: d.v3f, part: number) => {
   'use gpu';
   if (part > 1.5) return 1;
   // Smoke is drawn by its edges
-  if (part > 0.5) return 0.04 + 0.5 * std.smoothstep(0.1, -0.5, normal.y);
+  if (part > 0.5) return 0.2 + 0.6 * std.smoothstep(0.3, -0.5, normal.y);
   const q = own(p) + d.vec3f(0, (1 - pose.$.a.x) * 0.72, 0);
   const down = CRATER - q.y;
   const angle = std.atan2(q.x, q.z);
