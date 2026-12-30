@@ -6,38 +6,42 @@ modules: [kit/passes]
 
 import Bridge from '../../../components/site/Bridge.astro';
 import Deep from '../../../components/site/Deep.astro';
+import Hidden from '../../../components/album/Hidden.astro';
 import DepthPrecision from '../../../components/viz/DepthPrecision.astro';
 import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 
-<ExampleFigure
-  example="lattice"
-  controls={['view', 'sky', 'beams', 'embers', 'into']}
-  values={{ sky: true, beams: true, embers: true }}
-  steps={[
-    {
-      label: 'Colour',
-      values: { view: 'picture', into: 'scene' },
-      note: 'The beams, sky and embers draw in one pass. Each joins it with one call, which builds its pipeline for the targets of the pass.',
-      code: 'scene.add(embers.drawing)',
-    },
-    {
-      label: 'Motion',
-      values: { view: 'motion', into: 'scene' },
-      note: 'The same pass writes how each pixel moved. Grey means still, colour means motion and black means no motion output, as in the sky. The embers write theirs over the beams.',
-      code: 'motion: screen.motion',
-    },
-    {
-      label: 'Skip embers',
-      values: { view: 'motion', into: 'without motion' },
-      note: 'The embers still draw into colour but leave motion alone, so the motion beneath them stays.',
-      code: "only: 'color'",
-    },
-  ]}
-  says="A sky, beams and embers are drawn in one pass into colour, TAA motion and depth. The pass works out the motion of each drawing, and only the beams appear in depth because the sky and embers test depth without writing it."
->
-  Step from the picture to its motion, then take the embers out of it. Drag horizontally to turn the
-  camera. Open **All controls** to see the depth, or to leave out the sky, the beams or the embers.
-</ExampleFigure>
+<Hidden card="banknote">
+  <ExampleFigure
+    example="lattice"
+    controls={['view', 'sky', 'beams', 'embers', 'into']}
+    values={{ sky: true, beams: true, embers: true }}
+    steps={[
+      {
+        label: 'Colour',
+        values: { view: 'picture', into: 'scene' },
+        note: 'The beams, sky and embers draw in one pass. Each joins it with one call, which builds its pipeline for the targets of the pass.',
+        code: 'scene.add(embers.drawing)',
+      },
+      {
+        label: 'Motion',
+        values: { view: 'motion', into: 'scene' },
+        note: 'The same pass writes how each pixel moved. Grey means still, colour means motion and black means no motion output, as in the sky. The embers write theirs over the beams.',
+        code: 'motion: screen.motion',
+      },
+      {
+        label: 'Skip embers',
+        values: { view: 'motion', into: 'without motion' },
+        note: 'The embers still draw into colour but leave motion alone, so the motion beneath them stays.',
+        code: "only: 'color'",
+      },
+    ]}
+    says="A sky, beams and embers are drawn in one pass into colour, TAA motion and depth. The pass works out the motion of each drawing, and only the beams appear in depth because the sky and embers test depth without writing it."
+  >
+    Step from the picture to its motion, then take the embers out of it. Drag horizontally to turn
+    the camera. Open **All controls** to see the depth, or to leave out the sky, the beams or the
+    embers.
+  </ExampleFigure>
+</Hidden>
 
 Describe a pass once by its targets, pipe in what its shaders read, and it builds a matching pipeline for every drawing you add, so the whole scene writes the same colour, depth and extra targets. You record the pass yourself and choose what runs before, after and inside it.
 
