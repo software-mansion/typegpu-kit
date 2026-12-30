@@ -1,0 +1,303 @@
+// The picture: the page as a height field that a ray per pixel walks into, and the water over it,
+// which bends the ray, colours it by the way it went and mirrors the room
+
+import { cameras, passes } from '@typegpu/kit';
+import { hexToRgb, srgbToLinear } from '@typegpu/color';
+import { d, std, type TgpuRoot } from 'typegpu';
+import type { Letters } from './letters.ts';
+import type { Relief } from './relief.ts';
+import { THICK, type SheetState } from './sheet.ts';
+import type { Water } from './water.ts';
+
+const hex = (rgb: number) => srgbToLinear(hexToRgb(rgb));
+
+const PAPER = hex(0xf6f4ef);
+const BLACK = hex(0x101216);
+const ACCENT = hex(0xf0442c);
+const DESK = hex(0xdfe3e6);
+/** Light each unit of water takes from red, green and blue. */
+const ABSORB = d.vec3f(46, 10.5, 4.2);
+/** What deep water scatters back. */
+const DEEP = hex(0x0a6fae);
+const SUN = d.vec3f(2.5, 2.32, 2.05);
+const SKY = d.vec3f(0.46, 0.53, 0.62);
+/** Highest point a ray can meet. */
+const TOP = 0.05;
+const STEPS = 34;
+const WATER_IOR = 1.33;
+
+export const Look = d.struct({
+  /** Towards the sun, in page space with y up the page. */
+  sun: d.vec3f,
+  ripples: d.f32,
+  time: d.f32,
+  /** How far the glass lid has closed, and how far it bulges. */
+  lid: d.f32,
+  bulge: d.f32,
+});
+
+export function createGlaze(
+  root: TgpuRoot,
+  options: { sheet: SheetState; relief: Relief; water: Water; letters: Letters },
+) {
+  const { sheet, relief, water, letters } = options;
+  const look = root.createUniform(Look);
+  const sheetU = sheet.uniform;
+
+  /** From the world, with the page's middle at 0 and y up, to page units with y down. */
+  const pageOf = (p: d.v3f) => {
+    'use gpu';
+    return d.vec2f(p.x, -p.y) + sheetU.$.size * 0.5;
+  };
+  const onPage = (p: d.v2f) => {
+    'use gpu';
+    return std.all(std.ge(p, d.vec2f(0))) && std.all(std.le(p, sheetU.$.size));
+  };
+
+  /** The dry ground under a page point. */
+  const groundAt = (p: d.v2f) => {
+    'use gpu';
+    if (!onPage(p)) return d.f32(-THICK);
+    return relief.at(p).x + water.marks(p).z;
+  };
+  /** The top of whatever is solid: ground or a letter. */
+  const solidAt = (p: d.v2f) => {
+    'use gpu';
+    if (!onPage(p)) return d.f32(-THICK);
+    return std.max(relief.at(p).x + water.marks(p).z, letters.topAt(p).x);
+  };
+
+  /** Whether a point lies in the ground, in a letter or under the water. */
+  const meets = (p: d.v3f) => {
+    'use gpu';
+    const q = pageOf(p);
+    if (!onPage(q)) return p.z < -THICK;
+    const letter = letters.topAt(q);
+    if (p.z < letter.x && p.z > letter.y) return true;
+    return p.z < std.max(relief.at(q).x + water.marks(q).z, water.skin(q).x);
+  };
+
+  /** Small waves the grid is too coarse for, as a slope. */
+  const ripple = (p: d.v2f) => {
+    'use gpu';
+    const t = look.$.time;
+    let slope = d.vec2f(0);
+    slope += d.vec2f(0.82, 0.57) * std.cos(std.dot(p, d.vec2f(0.82, 0.57)) * 88 + t * 2.3);
+    slope += d.vec2f(-0.45, 0.89) * std.cos(std.dot(p, d.vec2f(-0.45, 0.89)) * 113 + t * 2.9);
+    slope += d.vec2f(0.98, -0.2) * std.cos(std.dot(p, d.vec2f(0.98, -0.2)) * 151 - t * 3.3);
+    slope += d.vec2f(-0.71, -0.7) * std.cos(std.dot(p, d.vec2f(-0.71, -0.7)) * 67 - t * 1.9);
+    return slope * (0.021 * look.$.ripples);
+  };
+  /** Slope of the water's surface along x and y of the page. */
+  const slopeAt = (p: d.v2f) => {
+    'use gpu';
+    const skin = water.skin(p);
+    return skin.yz + ripple(p) * std.smoothstep(0.002, 0.03, skin.w);
+  };
+
+  /** The room water mirrors: a bright window with bars over the page's head, and pale walls. */
+  const room = (way: d.v3f) => {
+    'use gpu';
+    const wall = std.mix(d.vec3f(0.34, 0.4, 0.47), d.vec3f(0.86, 0.93, 1), std.saturate(way.z));
+    const at = way.xy / std.max(way.z, 0.05) - d.vec2f(-0.42, 0.62);
+    const frame = std.abs(at) - d.vec2f(0.34, 0.26);
+    const pane = std.smoothstep(0.03, -0.03, std.max(frame.x, frame.y));
+    const bars = std.smoothstep(0.012, 0.03, std.abs(at.x)) * std.smoothstep(0.012, 0.03, std.abs(at.y));
+    return wall + d.vec3f(3.6, 3.7, 3.8) * pane * bars;
+  };
+
+  /** How much of the sun reaches a point, past the relief and the letters. */
+  const sunAt = (from: d.v3f) => {
+    'use gpu';
+    const way = look.$.sun;
+    const drift = d.vec2f(way.x, -way.y) / way.z;
+    let open = d.f32(1);
+    const rise = std.max(TOP - from.z, 0.004);
+    for (let i = 0; i < 24; i++) {
+      const t = (d.f32(i) + 0.6) / 24;
+      const up = rise * t * std.sqrt(t) + 0.0005;
+      const height = solidAt(from.xy + drift * up);
+      open = std.min(open, 0.5 + (from.z + up - height) / (up * 0.16 + 0.0012));
+    }
+    return std.smoothstep(0, 1, open);
+  };
+
+  /** Light that waves gather on the ground `under` the surface: how much they squeeze a beam. */
+  const caustic = (p: d.v2f, under: number) => {
+    'use gpu';
+    const drift = d.vec2f(look.$.sun.x, -look.$.sun.y) * (under * 0.75);
+    const spot = p + drift;
+    const e = 0.0032;
+    const dx = slopeAt(spot + d.vec2f(e, 0)) - slopeAt(spot - d.vec2f(e, 0));
+    const dy = slopeAt(spot + d.vec2f(0, e)) - slopeAt(spot - d.vec2f(0, e));
+    const k = (under * 0.42) / (2 * e);
+    const area = (1 + dx.x * k) * (1 + dy.y * k) - dx.y * dy.x * k * k;
+    return std.clamp(1 / (std.abs(area) + 0.16), 0.3, 5);
+  };
+
+  const Hit = d.struct({ at: d.vec3f, wet: d.u32 });
+
+  /** Walks a ray down until it meets the relief, a letter or the water. */
+  const walk = (origin: d.v3f, way: d.v3f) => {
+    'use gpu';
+    const start = (TOP - origin.z) / way.z;
+    const end = (-THICK - 0.001 - origin.z) / way.z;
+    let near = start;
+    let far = end;
+    for (let i = 1; i <= STEPS; i++) {
+      // Finer steps near the page's face, where most of the relief lies
+      const s = d.f32(i) / STEPS;
+      const t = std.mix(start, end, s);
+      const p = origin + way * t;
+      if (meets(p)) {
+        far = t;
+        break;
+      }
+      near = t;
+    }
+    for (let i = 0; i < 6; i++) {
+      const t = (near + far) * 0.5;
+      const p = origin + way * t;
+      if (meets(p)) {
+        far = t;
+      } else {
+        near = t;
+      }
+    }
+    const p = origin + way * far;
+    const q = pageOf(p);
+    let wet = d.u32(0);
+    const letter = letters.topAt(q);
+    const solid = std.select(groundAt(q), letter.x, letter.x > p.z && letter.y < p.z);
+    if (onPage(q) && water.skin(q).x > solid + 0.00005) wet = 1;
+    return Hit({ at: p, wet });
+  };
+
+  /** Walks a bent ray through the water to the ground, or to a letter that floats in it. */
+  const dive = (from: d.v3f, way: d.v3f) => {
+    'use gpu';
+    let near = d.f32(0);
+    let far = (from.z + 0.08) / -way.z;
+    const reach = far;
+    for (let i = 1; i <= 14; i++) {
+      const t = (d.f32(i) / 14) * reach;
+      const p = from + way * t;
+      const q = pageOf(p);
+      const letter = letters.topAt(q);
+      if (p.z < groundAt(q) || (p.z < letter.x && p.z > letter.y)) {
+        far = t;
+        break;
+      }
+      near = t;
+    }
+    for (let i = 0; i < 5; i++) {
+      const t = (near + far) * 0.5;
+      const p = from + way * t;
+      const q = pageOf(p);
+      const letter = letters.topAt(q);
+      if (p.z < groundAt(q) || (p.z < letter.x && p.z > letter.y)) {
+        far = t;
+      } else {
+        near = t;
+      }
+    }
+    return far;
+  };
+
+  /** Light off the solid page at a point, `under` units below the water's surface. */
+  const lit = (p: d.v3f, view: d.v3f, under: number) => {
+    'use gpu';
+    const q = pageOf(p);
+    if (!onPage(q)) {
+      const shade = sunAt(d.vec3f(q, p.z));
+      const gap = -std.max(
+        std.max(-q.x, q.x - sheetU.$.size.x),
+        std.max(-q.y, q.y - sheetU.$.size.y),
+      );
+      const close = 1 - 0.55 * std.exp(gap / 0.05);
+      return DESK * (SUN * (0.62 * shade) + SKY * close);
+    }
+    const e = sheetU.$.texel * 1.5;
+    const dx = solidAt(q + d.vec2f(e, 0)) - solidAt(q - d.vec2f(e, 0));
+    const dy = solidAt(q + d.vec2f(0, e)) - solidAt(q - d.vec2f(0, e));
+    const normal = std.normalize(d.vec3f(-dx, dy, 2 * e));
+    const soil = relief.at(q);
+    const marks = water.marks(q);
+    const letter = letters.topAt(q);
+
+    const width = 0.75;
+    let color = std.mix(PAPER, BLACK, std.smoothstep(-width, width, soil.y));
+    color = std.mix(color, ACCENT, std.smoothstep(-width, width, soil.z));
+    // Where water stood the page is darker, and a fine line shows how far it came
+    const damp = marks.x * std.select(d.f32(1), 0, under > 0);
+    color *= std.mix(d.vec3f(1), d.vec3f(0.86, 0.91, 0.95), damp);
+    color *= std.mix(d.vec3f(1), d.vec3f(0.74, 0.84, 0.9), marks.y * 0.8);
+    let gloss = 0.12 + 0.6 * damp;
+    let floats = d.f32(0);
+    if (letter.x > groundAt(q) + 0.0002) {
+      color = d.vec3f(BLACK);
+      gloss = 0.7;
+      floats = 1;
+    }
+
+    const open = std.mix(relief.openAt(q), 1, floats);
+    const facing = std.saturate(std.dot(normal, look.$.sun));
+    let sun = SUN * (facing * sunAt(d.vec3f(q, p.z) + d.vec3f(0, 0, 0.0004)));
+    if (under > 0) {
+      sun *= caustic(q, under) * std.exp(ABSORB * (-under / look.$.sun.z));
+    }
+    const sky = SKY * (open * (0.6 + 0.4 * normal.z));
+    // White walls light each other
+    const bounce = PAPER * (0.34 * (1 - open));
+    let light = color * (sun + (sky + bounce) * std.exp(ABSORB * -under));
+
+    const mirror = std.reflect(view, normal);
+    const rim = (1 - std.saturate(-std.dot(view, normal))) ** 5;
+    if (under <= 0) {
+      light += room(mirror) * (gloss * (0.035 + 0.5 * rim) * open);
+      const glint = std.saturate(std.dot(mirror, look.$.sun)) ** 60;
+      light += SUN * (glint * gloss * 0.5 * facing);
+    }
+    return light;
+  };
+
+  const shade = (origin: d.v3f, way: d.v3f) => {
+    'use gpu';
+    const hit = walk(origin, way);
+    if (hit.wet === 0) return lit(hit.at, way, d.f32(0));
+
+    const q = pageOf(hit.at);
+    const slope = slopeAt(q);
+    const normal = std.normalize(d.vec3f(-slope.x, slope.y, 1));
+    const bent = std.refract(way, normal, 1 / WATER_IOR);
+    const path = dive(hit.at, bent);
+    const floor = hit.at + bent * path;
+    const below = std.max(hit.at.z - floor.z, 0.00005);
+
+    const through = std.exp(ABSORB * -path);
+    let color = lit(floor, bent, below) * through;
+    const cloud = 1 - std.exp(-path * 13);
+    color += DEEP * (SUN * 0.42 + SKY) * (cloud * 0.55);
+
+    const facing = std.saturate(-std.dot(way, normal));
+    const fresnel = 0.03 + 0.97 * (1 - facing) ** 5;
+    const mirror = std.reflect(way, normal);
+    color = std.mix(color, room(mirror), fresnel);
+    const glint = std.saturate(std.dot(mirror, look.$.sun));
+    color += SUN * (glint ** 420 * 9 + glint ** 60 * 0.12);
+    return color;
+  };
+
+  const drawing = passes.drawing({
+    ...passes.fullScreen,
+    pixelOf: ({ uv }) => {
+      'use gpu';
+      const ndc = d.vec2f(uv.x * 2 - 1, 1 - uv.y * 2);
+      const ray = cameras.rayOf(cameras.current.$, ndc);
+      return d.vec4f(shade(ray.origin, ray.direction), 1);
+    },
+    label: 'glaze',
+  });
+
+  return { look, drawing };
+}
