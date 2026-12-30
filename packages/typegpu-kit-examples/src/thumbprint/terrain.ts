@@ -5,9 +5,9 @@ import { d, std } from 'typegpu';
 import type { DayLight } from './day.ts';
 import { createGlyph } from './glyph.ts';
 import type { Grain } from './grain.ts';
-import { CELLS, CORE, floorAt, GRID, insideOval, PERIOD, pointOf, SIZE } from './grid.ts';
+import { CELLS, floorAt, GRID, insideOval, pointOf, SIZE } from './grid.ts';
+import { masonry } from './masonry.ts';
 import type { LandSurface } from './surface.ts';
-import { BLOCKS, builtAt, DAM } from './water.ts';
 
 // Linear colours
 const GRAVEL = d.vec3f(0.36, 0.25, 0.14);
@@ -22,9 +22,10 @@ const FOAM = d.vec3f(0.95, 0.97, 0.94);
 /** What a world unit of water takes from light passing through, and the light it sends back. */
 const ABSORB = d.vec3f(11, 2.3, 2.9);
 const TURQUOISE = d.vec3f(0.01, 0.34, 0.33);
+/** The width a finger digs, in world units. */
+export const DIG = 0.17;
 /** Lamplight. */
 export const LAMP = d.vec3f(1, 0.56, 0.2);
-export const STONE = d.vec3f(0.42, 0.39, 0.35);
 
 const Sheet = d.struct({ position: d.vec4f, world: d.vec3f });
 
@@ -33,32 +34,6 @@ export interface TerrainOptions {
   readonly surface: LandSurface;
   readonly grain: Grain;
 }
-
-/** The dam's built face, block on block between the hills it joins. */
-const masonry = (q: d.v2f, height: number, normal: d.v3f, wide: number, albedo: d.v3f) => {
-  'use gpu';
-  const to = q - CORE;
-  const radius = std.length(to) / PERIOD;
-  const turn = std.atan2(to.y, to.x + 1e-4) - DAM.angle;
-  const row = (height - floorAt(q)) * BLOCKS.rows;
-  // Where the wall is torn open, its blocks run into it
-  const beside = std.abs(to.x * normal.z - to.y * normal.x) / (radius * PERIOD);
-  const run = std.select(
-    turn * radius,
-    radius,
-    beside > 0.6 * std.length(normal.xz) && beside > 0.3,
-  );
-  const along = run * BLOCKS.along + std.floor(row) * 0.5;
-  const joint = std.max(
-    std.abs(std.fract(row) - 0.5) * 2 - 0.12,
-    std.abs(std.fract(along) - 0.5) * 2,
-  );
-  const tone = std.fract(std.sin(std.floor(row) * 12.9 + std.floor(along) * 78.2) * 43.7);
-  // From far up the blocks run together
-  const near = std.smoothstep(0.02, 0.006, wide);
-  const block = (0.72 + tone * 0.5) * (1 - 0.55 * std.smoothstep(0.78, 0.9, joint));
-  return std.mix(albedo, STONE * std.mix(0.85, block, near), builtAt(q));
-};
 
 export function createTerrain({ day, surface, grain }: TerrainOptions) {
   const light = day.uniform;
@@ -201,7 +176,14 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
     // The drawn sheet is truer than the texture where the land is steep
     const height = std.mix(world.y / std.max(day.tall(p), 0.05), under.x, covered);
     const wide = std.length(dx) + std.length(dy);
-    let albedo = masonry(q, height, normal, wide, ground(q, height, traces, normal, dx, dy));
+    let albedo = masonry(
+      q,
+      height,
+      normal,
+      wide,
+      its.cracked,
+      ground(q, height, traces, normal, dx, dy),
+    );
     const reach = surface.lightAt(q);
     const veil = grain.at(p + its.time * d.vec2f(0.09, 0.03), 13, dx, dy).x;
     const cloud = (1 - 0.3 * std.smoothstep(0, 0.7, veil)) * (1 - 0.8 * planeAt(p));
@@ -302,6 +284,11 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
       }
       color = std.mix(color, water, covered);
     }
+    // A fingertip glows where it digs, with a ring about to run out of it
+    const tip = std.distance(p, its.finger.xy) / DIG;
+    const beat = std.fract(its.time * 1.6);
+    const ring = std.exp(-(((tip - 0.7 - beat * 1.3) / 0.16) ** 2)) * (1 - beat);
+    color += LAMP * ((std.exp(-tip * tip * 2.2) * 0.9 + ring * 1.3) * its.finger.z);
     return haze(color, world);
   };
 
@@ -349,13 +336,13 @@ export function createTerrain({ day, surface, grain }: TerrainOptions) {
     Vertex: Sheet,
     at: (vertex) => {
       'use gpu';
-      const corner = d.vec2f(d.f32((vertex << 1) & 2), d.f32(vertex & 2)) * 120 - 60;
+      const corner = d.vec2f(d.f32((vertex << 1) & 2), d.f32(vertex & 2)) * 280 - 140;
       const world = d.vec3f(corner.x, 0, corner.y);
       return Sheet({ position: cameras.toClip(world), world });
     },
     cutout: ({ world }) => {
       'use gpu';
-      const out = std.abs(world.xz) - (SIZE * 0.5 - 1.5 / CELLS);
+      const out = std.abs(world.xz) - (SIZE * 0.5 - 8 / CELLS);
       return std.max(out.x, out.y) < 0;
     },
     pixelOf: ({ world }) => {

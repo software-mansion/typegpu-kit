@@ -27,11 +27,7 @@ export function createClouds({ day, grain }: { day: DayLight; grain: Grain }) {
       const wide = SIZE * 1.25;
       const drift = d.vec2f(0.12, 0.04) * its.time;
       const start = d.vec2f(randf.sample(), randf.sample()) + drift / wide;
-      let middle = (std.fract(start) - 0.5) * wide;
-      // None hides the lighthouse on the way down
-      const away = middle - CORE;
-      const clear = std.max(3.3, std.length(away));
-      middle = CORE + std.normalize(away + 1e-4) * clear;
+      const middle = (std.fract(start) - 0.5) * wide;
       const height = std.mix(HEIGHT.x, HEIGHT.y, randf.sample());
       const large = 0.3 + randf.sample() * 0.4;
       randf.seed2(d.vec2f(d.f32(instance), 9.1));
@@ -42,13 +38,17 @@ export function createClouds({ day, grain }: { day: DayLight; grain: Grain }) {
       const uv = cornerOf(vertex);
       // The cards lie flat like the land, so they pass as the eye tips
       const world = at + d.vec3f(uv.x * size, 0, uv.y * size);
-      const near = std.distance(cameras.current.$.position, at);
+      const eye = cameras.current.$.position;
+      const near = std.distance(eye, at);
+      // What it stands before, as the eye sees it: neither the lighthouse nor the bare glass
+      const over = std.mix(eye, at, eye.y / std.max(eye.y - at.y, 0.1)).xz;
       const alpha =
         day.risen(p) *
         (1 - its.night) *
-        std.smoothstep(0.3, 1, insideOval(middle)) *
+        std.smoothstep(0.1, 0.8, insideOval(over)) *
+        std.smoothstep(1.3, 2.4, std.distance(over, CORE)) *
         std.smoothstep(2.2, 5.5, near) *
-        std.smoothstep(HEIGHT.x + 0.1, HEIGHT.y, cameras.current.$.position.y);
+        std.smoothstep(HEIGHT.x + 0.1, HEIGHT.y, eye.y);
       return Puff({ position: cameras.toClip(world), uv, at: p + uv * size, alpha });
     },
     pixelOf: ({ uv, at, alpha }) => {

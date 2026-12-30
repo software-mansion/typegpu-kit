@@ -25,7 +25,7 @@ export function createGlyph({ day, surface }: { day: DayLight; surface: LandSurf
     const glint = std.max(0, std.dot(d.vec3f(view.x, -view.y, view.z), light.$.sun)) ** 60;
     return (
       GLASS * (1 + std.exp(-std.dot(p, p) * 0.03) * 1.6) +
-      seen * fresnel * light.$.relief * 0.2 +
+      seen * (fresnel * light.$.relief * 0.5) +
       light.$.sunColor * (glint * light.$.relief * 0.02) +
       GLYPH *
         (day.ringAt(p, 0.22) * 0.09 +

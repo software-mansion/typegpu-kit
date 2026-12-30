@@ -34,6 +34,10 @@ export const Day = d.struct({
   opened: d.f32,
   /** The shadow of an aeroplane: its place and heading, of no length when there is none. */
   plane: d.vec4f,
+  /** The fingertip that digs: its place, and its glow in z. */
+  finger: d.vec3f,
+  /** How far the dam has cracked. */
+  cracked: d.f32,
   /** How tall the hills stand, 1 as they were cut. */
   hills: d.f32,
 });
@@ -153,7 +157,7 @@ export function createDay(root: TgpuRoot) {
       'use gpu';
       // The lighthouse's own rock is lit from all sides
       const near = std.smoothstep(0.42, 0.3, std.distance(p, CORE));
-      return std.max(std.smoothstep(0, 0.12, passed(p)), near * std.saturate(uniform.$.swept));
+      return std.max(std.smoothstep(0, 0.45, passed(p)), near * std.saturate(uniform.$.swept));
     },
     /** The beam's light at a point. */
     beamAt: (p: d.v2f) => {

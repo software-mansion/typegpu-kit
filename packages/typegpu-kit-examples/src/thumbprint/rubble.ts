@@ -5,8 +5,9 @@ import { randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import type { DayLight } from './day.ts';
 import { CORE, PERIOD } from './grid.ts';
+import { STONE } from './masonry.ts';
 import type { LandSurface } from './surface.ts';
-import { LAMP, STONE } from './terrain.ts';
+import { LAMP } from './terrain.ts';
 import { DAM } from './water.ts';
 
 const COUNT = 128;
@@ -14,6 +15,8 @@ const GRAVITY = 5;
 /** Half a block's length, height and depth in world units, and seconds until the last one falls. */
 const SIZE = d.vec3f(0.032, 0.02, 0.024);
 const LAST = 0.45;
+/** The stones that fall first, and how long before the rest. */
+const LOOSE = { count: 5, early: 0.42 };
 
 const Block = d.struct({
   at: d.vec3f,
@@ -53,7 +56,9 @@ export function createRubble(
       const block = Block(blocks.$[gid.x]);
       randf.seed2(d.vec2f(d.f32(gid.x), 5.3));
       const across = randf.sample() * 2 - 1;
-      const falls = std.abs(across) * LAST + randf.sample() * 0.12;
+      const waits = std.abs(across) * LAST + randf.sample() * 0.12;
+      const early = -LOOSE.early * (1 - d.f32(gid.x) / LOOSE.count);
+      const falls = std.select(waits, early, gid.x < LOOSE.count);
       if (pace.$.y < falls) {
         block.size = 0;
       } else if (block.size === 0) {
@@ -162,9 +167,9 @@ export function createRubble(
 
   return {
     drawing,
-    /** Moves the blocks `dt` seconds on, `since` the dam broke. */
+    /** Moves the blocks `dt` seconds on, `since` the dam broke, below 0 before it does. */
     record(pass: TgpuComputePass, dt: number, since: number) {
-      shown = since > 0;
+      shown = since > -LOOSE.early;
       pace.write(d.vec2f(dt, since));
       tumble.with(pass).dispatchWorkgroups(1);
     },

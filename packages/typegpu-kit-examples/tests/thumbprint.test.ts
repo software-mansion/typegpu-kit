@@ -51,14 +51,32 @@ it('picks up a print let go too soon, without a jump of the view', () => {
   expect(story.dive).toBe(1);
 });
 
+it('picks a print up from the lock screen while its water still drains', () => {
+  const story = landed();
+  story.release();
+  run(story, 2.6);
+  const { held } = story;
+  expect(story).toMatchObject({ phase: 'locked', draining: true, relief: 0 });
+  story.press();
+  expect(story).toMatchObject({ phase: 'held', held });
+  story.update(STEP);
+  expect(story.relief).toBeLessThan(0.1);
+  expect(run(story, 2.2)).toBeLessThan(0.05);
+  expect(story).toMatchObject({ dive: 1, relief: 1 });
+});
+
 it('leaves an unlocked country before the next print begins', () => {
   const story = landed();
   story.unlock();
   run(story, 1);
   story.press();
   expect(story.takePress()).toBe(false);
-  expect(run(story, 0.7)).toBeLessThan(0.05);
+  expect(run(story, 0.3)).toBeLessThan(0.05);
+  // Lifting and pressing once more on the way out changes nothing
+  story.release();
+  story.press();
   expect(story.takePress()).toBe(false);
+  expect(run(story, 0.4)).toBeLessThan(0.05);
   run(story, 0.2);
   expect(story.phase).toBe('held');
   expect(story.takePress()).toBe(true);

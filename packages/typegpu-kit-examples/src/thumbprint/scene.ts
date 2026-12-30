@@ -20,7 +20,7 @@ import { createDay, lightAt } from './day.ts';
 import { createCast } from './cast.ts';
 import { createClouds } from './clouds.ts';
 import { createDam } from './dam.ts';
-import { clamp, fly, planeAt } from './flight.ts';
+import { clamp, fly, lerp, planeAt } from './flight.ts';
 import { createGauge } from './gauge.ts';
 import { createGrain } from './grain.ts';
 import { createLabels } from './labels.ts';
@@ -30,23 +30,25 @@ import { createStory } from './story.ts';
 import { createRubble } from './rubble.ts';
 import { createSpray } from './spray.ts';
 import { createSurface } from './surface.ts';
-import { createTerrain } from './terrain.ts';
+import { createTerrain, DIG } from './terrain.ts';
 import { createWater, STEP } from './water.ts';
 
 /** Depth of water in the last ring that unlocks. */
 const FULL = 0.24;
 /** Rounds of combing a second while a print grows, and to grow the first. */
-const COMB = { rate: 1 / 180, first: 60 };
+const COMB = { rate: 1 / 240, first: 60 };
 /** Seconds of flood in a second of the story. */
 const PACE = 1.35;
-/** The width a finger digs, in world units. */
-const DIG = 0.17;
+/** The stroke the idle screen digs, in seconds of its press and shares of the surface. */
+const GHOST = { from: 2.15, takes: 0.75, start: [0.3, 0.66], end: [0.56, 0.4] } as const;
 /** Seconds from the unlock until it is dark enough for the beam to set off. */
 const DUSK = 0.75;
 /** Seconds of holding that unlock whatever the water did. */
 const LONGEST = 16;
 /** How far from the middle a press may land, in world units. */
 const REACH = { x: 2.4, z: 3.4 };
+
+type Point = readonly [x: number, z: number];
 
 export interface Options {
   /** Where the prints come from. Default a series that every visit repeats. */
@@ -133,13 +135,17 @@ export async function createScene(
 
   /** The finger on the surface, and where it last touched the land. */
   const finger = { x: 0.5, y: 0.6, down: false, moved: false };
-  let dug: readonly [number, number] | undefined;
-  let touch: readonly [number, number] = [0, 1];
+  let dug: Point | undefined;
+  let touch: Point = [0, 1];
+  /** Where the digging fingertip glows, and how brightly. */
+  let tip: Point = [0, 0];
+  let glows = 0;
+  let aspect = 1;
   const lean: [number, number] = [0, 0];
   const ray = { origin: [0, 0, 0], direction: [0, 0, 0] };
   const under = [0, 0, 0];
-  const landAt = (height: number): readonly [number, number] | undefined => {
-    view.rayAt(finger.x, finger.y, ray);
+  const landAt = (height: number, x = finger.x, y = finger.y): Point | undefined => {
+    view.rayAt(x, y, ray);
     const hit = cameras.hitHeight(ray, height, under);
     return hit ? [under[0]!, under[2]!] : undefined;
   };
@@ -214,7 +220,7 @@ export async function createScene(
       } else if (story.takePress()) {
         choose();
       }
-      const growing = story.growing;
+      const growing = story.growing && !fresh;
       if (growing) {
         print.spread(story.spread, story.held < 0.12 ? 0.35 : 0);
         print.grow(pass, combs.update(dt));
@@ -223,17 +229,32 @@ export async function createScene(
       // Digging follows the finger over the land, once the view has come down to it
       let dig = 0;
       let stroke = d.vec4f();
-      if ((finger.down || finger.moved) && story.phase === 'held' && story.dive > 0.85) {
-        const at = landAt(-0.05);
-        if (at && dug && finger.moved) {
+      const across = surface.width / surface.height;
+      if (across !== aspect) dug = undefined;
+      aspect = across;
+      // The idle screen shows how it is done
+      const shown = (story.held - GHOST.from) / GHOST.takes;
+      const ghost = story.phase === 'held' && !story.touched && shown > 0 && shown < 1;
+      // A stroke that ended since the last frame still counts
+      const digs =
+        (finger.down && story.phase === 'held') || (finger.moved && story.phase === 'released');
+      if (ghost || (digs && story.dive > 0.85)) {
+        const { start, end } = GHOST;
+        const at = ghost
+          ? landAt(-0.05, lerp(start[0], end[0], shown), lerp(start[1], end[1], shown))
+          : landAt(-0.05);
+        if (at && dug && (ghost || finger.moved)) {
           stroke = d.vec4f(dug[0], dug[1], at[0], at[1]);
           dig = DIG;
         }
         dug = at;
         finger.moved = false;
-      }
-      if (story.phase === 'held' || story.phase === 'open')
+        if (at) tip = at;
+      } else if (!finger.down) dug = undefined;
+      glows += ((dig > 0 ? 1 : 0) - glows) * clock.ease(dt, 9);
+      if (story.phase === 'held' || story.phase === 'open' || dam.broken > 0) {
         dam.update(dt, latest.outside, story.held);
+      }
       const { gap } = dam;
       open = story.flooding ? open + dt : 0;
       water.flow.write({
@@ -279,6 +300,8 @@ export async function createScene(
         filled,
         opened: story.opened,
         plane: planeAt(story.held),
+        finger: d.vec3f(tip[0], tip[1], glows),
+        cracked: dam.cracked,
       });
       if (moving) {
         const laid = growing || fresh;
@@ -292,6 +315,7 @@ export async function createScene(
       pass.end();
       if (moving) gauge.capture(frame);
       for (const part of [props, spray, rubble, clouds]) part.show(moving);
+      props.light(hour.night > 0, beam > 0);
       fresh = false;
 
       const [towardsX, towardsY] = finger.down ? [finger.x * 2 - 1, finger.y * 2 - 1] : [0, 0];
@@ -299,7 +323,6 @@ export async function createScene(
       lean[0] += (towardsX - lean[0]) * ease;
       lean[1] += (towardsY - lean[1]) * ease;
       const home = story.unlocked > 0;
-      const aspect = surface.width / surface.height;
       fly(view.goal, story.held, story.dive, dam.watched, home, aspect, lean);
       const { shake } = dam;
       view.goal.target[0] += Math.sin(time * 71) * shake;
@@ -308,7 +331,7 @@ export async function createScene(
       labels.write({
         clock: story.clock,
         hint: story.hint,
-        alpha: clamp(1 - story.dive * 3.4),
+        alpha: clamp(1 - story.dive * 5),
         light: 1.6 * story.surge * Math.exp(-(((story.wave - 7) / 1.2) ** 2)),
       });
       if (story.touched && dam.broken > 0 && !heard.burst) {

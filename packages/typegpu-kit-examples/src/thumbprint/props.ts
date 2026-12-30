@@ -47,7 +47,7 @@ export function createProps(
   const models = buildModels();
   const corners = root.createReadonly(d.arrayOf(Corner, models.corners.length), models.corners);
   const { seen } = cast;
-  let shown = true;
+  let [shown, lamplit, beaming] = [true, false, false];
 
   /** The foot of a prop as the land stands now, with no size once its ground is dug away. */
   const footOf = (prop: d.Infer<typeof Prop>) => {
@@ -176,7 +176,7 @@ export function createProps(
       const clip = cameras.toClip(foot.xyz + d.vec3f(0, 0.03, 0));
       const view = passes.viewport.$;
       const least = (3 * view.pixelRatio) / view.size.y;
-      const size = std.max(0.05 / clip.w, least) * foot.w;
+      const size = std.max(0.038 / clip.w, least) * foot.w;
       const spread = d.vec2f((size * view.size.y) / view.size.x, size) * clip.w;
       const warmth = 0.6 + prop.pose.z * 0.8;
       const light = day.lit(foot.xz) * day.uniform.$.night * warmth;
@@ -198,7 +198,7 @@ export function createProps(
     },
     depthStencil: { depthWriteEnabled: false, depthCompare: 'less-equal' },
     draw: (pass) => {
-      if (shown) pass.draw(6, LAMPS, 0, CASTED);
+      if (shown && lamplit) pass.draw(6, LAMPS, 0, CASTED);
     },
   });
 
@@ -238,7 +238,9 @@ export function createProps(
       alpha: { srcFactor: 'zero', dstFactor: 'one' },
     },
     depthStencil: { depthWriteEnabled: false, depthCompare: 'less-equal' },
-    draw: (pass) => pass.draw(6),
+    draw: (pass) => {
+      if (shown && beaming) pass.draw(6);
+    },
   });
 
   return {
@@ -246,6 +248,10 @@ export function createProps(
     /** Whether any of it stands on the land, which it does not while the glyph lies flat. */
     show(value: boolean) {
       shown = value;
+    },
+    /** Whether the lamps and the beam are on. */
+    light(street: boolean, house: boolean) {
+      [lamplit, beaming] = [street, house];
     },
   };
 }

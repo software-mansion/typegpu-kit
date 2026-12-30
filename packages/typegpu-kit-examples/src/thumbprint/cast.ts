@@ -13,7 +13,7 @@ import { builtAt } from './water.ts';
 export const CAST = {
   tree: { count: 6400, scale: 0.041 },
   cypress: { count: 2000, scale: 0.045 },
-  house: { count: 900, scale: 0.04 },
+  house: { count: 640, scale: 0.04 },
   sheep: { count: 700, scale: 0.015 },
   boat: { count: 44, scale: 0.068 },
   lighthouse: { count: 1, scale: 0.2 },

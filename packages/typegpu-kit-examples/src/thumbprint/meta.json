@@ -2,11 +2,11 @@
   "title": "Thumbprint",
   "category": "simulations",
   "rarity": "legendary",
-  "description": "A fingerprint unlock, seen from an aeroplane. Press and hold the print and the eye falls into it until its ridges are terraced hills with villages on them and its valleys are canyons. Then the water comes in: a shallow-water simulation on 512 × 640 cells keeps every drop, so it dead-ends, backs up, and breaks the last dam into the ring round the lighthouse. Fill that ring and the lamps come on until, from high up, they draw the print again. Let go too soon and it all drains away. Every press grows another print, by combing noise along the field of directions that fingerprint readers use. Drag while you hold to dig a channel of your own.",
+  "description": "A fingerprint unlock, seen from an aeroplane. Press and hold the print and the eye falls into it until its ridges are terraced hills with villages on them and its valleys are canyons. Then the water comes in: a shallow-water simulation on 512 × 640 cells keeps every drop, so it dead-ends, backs up, cracks the last dam and throws its stones into the ring round the lighthouse. Fill that ring and night falls, the beam lights the lamps as it comes round, the padlock opens and its light lays the hills flat into the print again. Let go too soon and it all drains away. Every press grows another print, by combing noise along the field of directions that fingerprint readers use. Drag while you hold to dig a channel of your own.",
   "line": "A fingerprint unlock you can fall into, where a flood finds its way to the core.",
   "order": 133,
   "hint": "press and hold · drag to dig",
   "poster": {
-    "seconds": 5
+    "seconds": 4.6
   }
 }

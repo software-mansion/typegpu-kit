@@ -5,20 +5,20 @@ import { clamp, smooth } from './flight.ts';
 import { DAM } from './water.ts';
 
 /**
- * No flood gets to the dam before `soonest`, and one leans on it for good after `sure` seconds. It
- * `leaks` through a `crack` first. The dam gives way once `depth` of water has leaned on it for `holds` seconds, or after `patience`
- * for a flood that found no way in. The breach opens to `width` in `opens` seconds, and the flood
+ * No flood gets to the dam before `soonest`, and one leans on it for good after `sure` seconds. The
+ * dam gives way once `depth` of water has leaned on it for `holds` seconds, or after `patience` for
+ * a flood that found no way in, and `leaks` through a `crack` just before. The breach opens to `width` in `opens` seconds, and the flood
  * runs at `slow` of its pace while the eye is on it.
  */
 const BURST = {
   soonest: 1.6,
   sure: 0.12,
-  leaks: 0.5,
+  leaks: 0.16,
   depth: 0.1,
   holds: 0.95,
   patience: 8.5,
   opens: 0.55,
-  crack: 0.045,
+  crack: 0.065,
   width: 0.25,
   slow: 0.55,
 };
@@ -33,14 +33,20 @@ export function createDam() {
   return {
     /** The line the breach opens along, from the last ring out. */
     line: [CORE.x + x * 0.72, CORE.y + z * 0.72, CORE.x + x * 1.62, CORE.y + z * 1.62] as const,
+    /** Leans `outside` depth of water on it for `dt` seconds. Once it breaks, it breaks. */
     update(dt: number, outside: number, held: number) {
       // The last print's water may still be on its way from the gauge
       if (held < BURST.soonest) return;
-      if (strain > BURST.sure || outside > BURST.depth || held > BURST.patience) strain += dt;
+      if (strain > BURST.holds) strain += dt;
+      else if (strain > BURST.sure || outside > BURST.depth || held > BURST.patience) strain += dt;
       else strain = 0;
     },
     reset() {
       strain = 0;
+    },
+    /** How far the wall has cracked, until the breach takes the crack with it. */
+    get cracked() {
+      return clamp(strain / BURST.holds) * clamp(1 - (strain - BURST.holds) / 0.15);
     },
     /** Seconds since the dam gave way, below 0 before it. */
     get broken() {

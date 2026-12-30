@@ -59,7 +59,8 @@ export function createSpray(
         if (randf.sample() < AT_DAM) {
           const turn = DAM.angle + (randf.sample() - 0.5) * 1.1;
           p =
-            CORE + d.vec2f(std.cos(turn), std.sin(turn)) * (PERIOD * (0.4 + randf.sample() * 1.6));
+            CORE +
+            d.vec2f(std.cos(turn), std.sin(turn)) * (PERIOD * (0.35 + randf.sample() * 0.95));
         }
         const shape = surface.shapeAt(p);
         const depth = shape.y - shape.x;

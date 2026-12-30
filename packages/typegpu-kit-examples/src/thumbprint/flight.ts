@@ -17,6 +17,8 @@ interface Shot {
 const LOCK = { at: [0, -0.95], yaw: 0, pitch: 1.5707 } as const;
 /** What the lock screen shows, in world units, and what a narrow window must keep. */
 const SCREEN = { height: 14.6, width: 8.6 };
+/** The least the view tips down, so the glass's horizon stays out of it. */
+const LOWEST = 0.31;
 /** The flight, by seconds since the press. */
 const FLIGHT: readonly (Shot & { readonly time: number })[] = [
   { time: 2.05, at: [0.35, 2.55], distance: 2.35, yaw: 0.55, pitch: 0.32 },
@@ -100,10 +102,11 @@ export function fly(
   // The view turns towards the land before it falls, and falls evenly at every height
   pose.distance = Math.exp(lerp(Math.log(lock), Math.log(near), down));
   const level = home ? 0.56 : 0.15;
-  const tip = smooth((dive - level) / (1 - level));
+  // It has tipped before it lands, or its upper edge would cut off the lighthouse
+  const tip = smooth((dive - level) / (home ? 1 - level : 0.72));
   pose.pitch = lerp(
     LOCK.pitch,
-    shot.pitch + (back - 1) * 0.3 * (1 - watched) + lean[1] * 0.12,
+    Math.max(LOWEST, shot.pitch + (back - 1) * 0.3 * (1 - watched) + lean[1] * 0.12),
     tip,
   );
   pose.yaw = lerp(LOCK.yaw, shot.yaw / back ** 2 - lean[0] * 0.25, tip);

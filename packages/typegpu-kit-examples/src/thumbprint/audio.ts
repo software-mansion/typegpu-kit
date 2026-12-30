@@ -50,6 +50,11 @@ export function createSound() {
     wind = bed('lowpass', 300, 0.7);
   };
 
+  const close = () => {
+    void context?.close().catch(() => undefined);
+    context = out = water = wind = undefined;
+  };
+
   const strike = (frequency: number, after: number, loud: number, long: number) => {
     // Notes for a clock that stands still would all sound once it runs
     if (!context || !out || context.state !== 'running') return;
@@ -81,7 +86,7 @@ export function createSound() {
         );
       } catch {
         // The country does without its sound
-        context = undefined;
+        close();
       }
     },
     /** Browsers count a lifted finger as a press where they do not count one that goes down. */
@@ -109,9 +114,6 @@ export function createSound() {
       follow(wind.gain.gain, fall * 0.7, now, 0.12);
       wind.tone.frequency.setTargetAtTime(200 + fall * 900, now, 0.12);
     },
-    destroy() {
-      void context?.close().catch(() => undefined);
-      context = undefined;
-    },
+    destroy: close,
   };
 }
