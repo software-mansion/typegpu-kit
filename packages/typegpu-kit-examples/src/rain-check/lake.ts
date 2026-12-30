@@ -1,0 +1,203 @@
+import { cameras, passes, pipelines, shading, type targets } from '@typegpu/kit';
+import { perlin2d } from '@typegpu/noise';
+import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { DRY, type Water } from './water.ts';
+import { CELL, CELLS, PAGE } from './week.ts';
+
+/** The mesh of the surface: a vertex every other cell. */
+const NET = { x: CELLS.x / 2, z: CELLS.z / 2 };
+/** The corner of a quad each of its six vertices is: bit 0 to the right, bit 1 to the front. */
+const QUAD_CORNERS = tgpu.const(d.arrayOf(d.u32, 6), [0, 2, 1, 1, 2, 3]);
+
+/** What water takes out of light over one day column of it, so that deep water is turquoise. */
+const ABSORB = d.vec3f(4.6, 0.78, 0.5);
+/** Light the water scatters back, per depth. */
+const SCATTER = d.vec3f(0.004, 0.2, 0.25);
+const FOAM = d.vec3f(0.93, 0.97, 1);
+const REFLECTANCE = 0.025;
+
+/** The waterfall: how long it falls, its rows and how fast. */
+const FALLS = { seconds: 0.95, rows: 28, columns: CELLS.x / 2, gravity: 9 };
+
+type Sampled = targets.Target<{ format: 'rgba16float'; sampled: true }>;
+type Far = targets.Target<{ format: 'depth32float'; sampled: true }>;
+
+/**
+ * Draws the water: a surface through its heights that bends, tints and mirrors what the opaque
+ * pass drew behind it, and the sheet that pours over the front edge.
+ */
+export function createLake(
+  root: TgpuRoot,
+  {
+    water,
+    behind,
+    far,
+    sky,
+  }: {
+    readonly water: Water;
+    /** The picture without water, and how far its surfaces are. */
+    readonly behind: Sampled;
+    readonly far: Far;
+    /** The light from a direction above the week. */
+    readonly sky: (direction: d.v3f) => d.v3f;
+  },
+) {
+  const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+
+  /** Where the opaque picture lies at `uv`, as a vector from the eye. */
+  const behindAt = (uv: d.v2f) => {
+    'use gpu';
+    const size = d.vec2f(std.textureDimensions(far.$));
+    const depth = std.textureLoad(far.$, d.vec2i(std.saturate(uv) * (size - 1)), 0);
+    const ndc = (uv * 2 - 1) * d.vec2f(1, -1);
+    return cameras.fromEye(cameras.current.$, ndc, depth);
+  };
+
+  /** Light off the water: the bent picture through it, the sky off it and foam on it. */
+  const shaded = (world: d.v3f, normal: d.v3f, foam: number, thick: number) => {
+    'use gpu';
+    const eye = cameras.current.$;
+    const toEye = eye.position - world;
+    const distance = std.length(toEye);
+    const view = toEye / distance;
+    const clip = cameras.toClip(world);
+    const uv = (clip.xy / clip.w) * d.vec2f(0.5, -0.5) + 0.5;
+
+    const bend = d.vec2f(std.dot(normal, eye.right), -std.dot(normal - d.vec3f(0, 1, 0), eye.up));
+    const reach = std.min(thick, 0.5) * 0.34;
+    let through = uv - bend * (reach / distance);
+    let seen = behindAt(through);
+    if (std.length(seen) < distance) {
+      // What stands in front of the water is not behind it
+      through = d.vec2f(uv);
+      seen = behindAt(uv);
+    }
+    const path = std.clamp(std.length(seen) - distance, 0, std.max(thick * 2.2, 0.02));
+    const deep = std.min(path, 1.2);
+    const picture = std.textureSampleLevel(behind.$, smooth.$, through, 0).xyz;
+    const kept = std.exp(ABSORB * -deep);
+
+    const point = shading.pointAt(world, normal);
+    const sun = shading.settings();
+    const lit = shading.sunShadow.$(point);
+    const bright =
+      sun.sunColor * (sun.sunIntensity * lit * 0.75) + sun.skyTop * sun.skyIntensity * 0.9;
+    let color = picture * kept + SCATTER * bright * (1 - std.exp(-deep * 2.4));
+
+    const cosine = std.saturate(std.dot(normal, view));
+    const fresnel = REFLECTANCE + (1 - REFLECTANCE) * std.pow(1 - cosine, 5);
+    const mirrored = std.reflect(view * -1, normal);
+    color = std.mix(color, sky(mirrored), fresnel);
+    const toSun = std.normalize(sun.sunDirection);
+    const glint = std.pow(std.saturate(std.dot(mirrored, toSun)), 900);
+    const sheen = std.pow(std.saturate(std.dot(mirrored, toSun)), 60);
+    color += sun.sunColor * (sun.sunIntensity * lit * (glint * 26 + sheen * 0.12));
+    return std.mix(color, FOAM * bright * 0.8, foam);
+  };
+
+  const Skin = d.struct({ position: d.vec4f, world: d.vec3f });
+  const surface = passes.drawing({
+    label: 'water surface',
+    Vertex: Skin,
+    at: (vertex, _instance) => {
+      'use gpu';
+      const quad = std.intdiv(vertex, 6);
+      const corner = QUAD_CORNERS.$[vertex % 6]!;
+      const column = (quad % NET.x) + (corner & 1);
+      const row = std.intdiv(quad, NET.x) + (corner >>> 1);
+      const at =
+        (d.vec2f(d.f32(column) / NET.x, d.f32(row) / NET.z) - 0.5) *
+        d.vec2f(PAGE.width, PAGE.depth);
+      const here = water.surfaceAt(at);
+      const world = d.vec3f(at.x, here.x, at.y);
+      return Skin({ position: cameras.toClip(world), world });
+    },
+    blend: pipelines.blend.over,
+    depthStencil: { depthWriteEnabled: false, depthCompare: 'less' },
+    pixelOf: ({ world }) => {
+      'use gpu';
+      const at = world.xz;
+      const here = water.surfaceAt(at);
+      const trace = water.traceAt(at);
+      const soft = std.max(std.fwidth(here.y), 1e-5);
+      const shore = std.saturate((here.y - DRY * 1.6) / soft + 0.5);
+      if (shore <= 0) {
+        std.discard();
+      }
+      const fine =
+        d.vec2f(
+          perlin2d.sample(at * 21 + water.weather.$.seconds * 1.3),
+          perlin2d.sample(at * 23 - 7),
+        ) *
+        (0.02 + std.min(trace.w, 2) * 0.05);
+      const slope = std.clamp(here.zw, d.vec2f(-1.4), d.vec2f(1.4)) + fine;
+      const normal = std.normalize(d.vec3f(-slope.x, 1, -slope.y));
+      const bubbles = perlin2d.sample(at * 34) * 0.5 + perlin2d.sample(at * 71) * 0.3 + 0.5;
+      const foam = std.smoothstep(bubbles * 0.75, bubbles * 0.75 + 0.3, trace.x) * 0.9;
+      return d.vec4f(shaded(world, normal, foam, here.y) * shore, shore);
+    },
+    draw(pass) {
+      pass.draw(NET.x * NET.z * 6);
+    },
+  });
+
+  const Sheet = d.struct({ position: d.vec4f, world: d.vec3f, fall: d.vec4f });
+  const falls = passes.drawing({
+    label: 'waterfall',
+    Vertex: Sheet,
+    at: (vertex, _instance) => {
+      'use gpu';
+      const quad = std.intdiv(vertex, 6);
+      const corner = QUAD_CORNERS.$[vertex % 6]!;
+      const column = d.f32((quad % FALLS.columns) + (corner & 1));
+      const row = d.f32(std.intdiv(quad, FALLS.columns) + (corner >>> 1));
+      const x = (column / FALLS.columns - 0.5) * (PAGE.width - 2 * CELL);
+      const edge = d.vec2f(x, PAGE.depth / 2 - CELL * 1.5);
+      const here = water.surfaceAt(edge);
+      const speed = water.traceAt(edge).w;
+      const t = (row / FALLS.rows) * FALLS.seconds;
+      const out = std.clamp(speed * 0.55, 0.25, 1.7);
+      const world = d.vec3f(
+        x,
+        here.x - 0.5 * FALLS.gravity * t * t - t * 0.3,
+        PAGE.depth / 2 + out * t,
+      );
+      return Sheet({
+        position: cameras.toClip(world),
+        world,
+        fall: d.vec4f(x, t, here.y, out),
+      });
+    },
+    blend: pipelines.blend.over,
+    depthStencil: { depthWriteEnabled: false, depthCompare: 'less' },
+    pixelOf: ({ world, fall }) => {
+      'use gpu';
+      const time = water.weather.$.seconds;
+      const x = fall.x;
+      const t = fall.y;
+      const deep = fall.z;
+      const down = t * t * 4.5 + t;
+      // Strands that stretch as they fall, and tear the sheet
+      const strand =
+        perlin2d.sample(d.vec2f(x * 13, down * 1.5 - time * 7)) * 0.6 +
+        perlin2d.sample(d.vec2f(x * 31, down * 2.6 - time * 9)) * 0.4;
+      const full = std.smoothstep(0.004, 0.05, deep);
+      const torn = std.saturate(full * 1.5 - t * 0.75 + strand * (0.35 + t * 1.6) + 0.1);
+      const cover = std.smoothstep(0.02, 0.3, torn) * std.step(DRY * 2, deep);
+      if (cover <= 0.003) {
+        std.discard();
+      }
+      const lean = perlin2d.sample(d.vec2f(x * 17 + 3, down * 2 - time * 7)) * 0.5;
+      const normal = std.normalize(d.vec3f(lean, 0.5 - t * 0.3, 0.9));
+      const foam = std.saturate(0.12 + t * 0.7 + strand * 0.9);
+      const color = shaded(world, normal, foam * 0.85, 0.1 * full);
+      const fade = std.smoothstep(FALLS.seconds, FALLS.seconds * 0.55, t);
+      return d.vec4f(color, 1) * (cover * fade);
+    },
+    draw(pass) {
+      pass.draw(FALLS.columns * FALLS.rows * 6);
+    },
+  });
+
+  return { surface, falls };
+}
