@@ -68,18 +68,26 @@ export interface Says {
   readonly litres: number;
 }
 
+const inBox = (p: d.v2f, box: d.v4f, round: number) => {
+  'use gpu';
+  return sdRoundedBox2d(p - box.xy - box.zw / 2, box.zw / 2, round);
+};
+
+const middleOf = ([x, y, w, h]: Box): [number, number] => [x + w / 2, y + h / 2];
+
 /** The trading terminal round the chart, drawn flat into a picture that the falls bend. */
-export function createPanel(root: TgpuRoot, stage: StageView, ground: Ground, font: Font, target: Pass) {
+export function createPanel(
+  root: TgpuRoot,
+  stage: StageView,
+  ground: Ground,
+  font: Font,
+  target: Pass,
+) {
   const { uniform } = stage;
   const plan = root.createUniform(Plan);
   let opened = 0;
   let clock = 0;
   const said = new Map<number, string>();
-
-  const inBox = (p: d.v2f, box: d.v4f, round: number) => {
-    'use gpu';
-    return sdRoundedBox2d(p - box.xy - box.zw / 2, box.zw / 2, round);
-  };
 
   const shapes = passes.drawing({
     ...passes.fullScreen,
@@ -111,8 +119,12 @@ export function createPanel(root: TgpuRoot, stage: StageView, ground: Ground, fo
         const tip = std.max(-drop.y / (9 * unit), 0);
         const mark = std.length(d.vec2f(drop.x * (1 + tip * 1.15), drop.y * 0.86)) - 8.5 * unit;
         const inked = cover(mark, thin);
-        const wave = std.sin(drop.x / unit * 0.5 + time * 2.5) * 1.6 * unit;
-        const filled = std.mix(d.vec3f(0.55, 0.9, 1), d.vec3f(0.05, 0.62, 0.85), std.step(wave, drop.y));
+        const wave = std.sin((drop.x / unit) * 0.5 + time * 2.5) * 1.6 * unit;
+        const filled = std.mix(
+          d.vec3f(0.55, 0.9, 1),
+          d.vec3f(0.05, 0.62, 0.85),
+          std.step(wave, drop.y),
+        );
         colour = std.mix(colour, filled, inked);
         alpha = std.max(alpha, inked);
       }
@@ -169,7 +181,8 @@ export function createPanel(root: TgpuRoot, stage: StageView, ground: Ground, fo
           const foot = inBox(p - d.vec2f(0, 4 * unit), box, 14 * unit);
           colour = std.mix(colour, paint * 0.3, cover(foot, thin));
           const shade = 1.12 - ((sunk.y - box.y) / box.w) * 0.32;
-          const bright = std.exp(-std.abs(key + 1.5 * unit) / unit) * std.step(sunk.y, box.y + box.w * 0.4);
+          const bright =
+            std.exp(-std.abs(key + 1.5 * unit) / unit) * std.step(sunk.y, box.y + box.w * 0.4);
           colour = std.mix(colour, paint * (shade + down * 0.35) + bright * 0.16, cover(key, thin));
         }
       }
@@ -184,7 +197,8 @@ export function createPanel(root: TgpuRoot, stage: StageView, ground: Ground, fo
       const held = cover(hold - hot * 1.5 * unit, thin) * kept;
       colour = std.mix(colour, AMBER * (0.92 + hot * 0.3), held);
       alpha = std.max(alpha, held);
-      const ridges = std.abs(std.fract((p.y - tag.y - tag.w / 2) / (5 * unit) + 0.5) - 0.5) * 5 * unit;
+      const ridges =
+        std.abs(std.fract((p.y - tag.y - tag.w / 2) / (5 * unit) + 0.5) - 0.5) * 5 * unit;
       const grip = std.max(
         std.max(ridges - 0.9 * unit, std.abs(p.x - tag.x - 14 * unit) - 5 * unit),
         std.abs(p.y - tag.y - tag.w / 2) - 7 * unit,
@@ -208,7 +222,8 @@ export function createPanel(root: TgpuRoot, stage: StageView, ground: Ground, fo
     // Labels of the book slide away with it
     place: (position, offset, glyph) => {
       'use gpu';
-      const slides = glyph.label === L.bookName || glyph.label === L.middle || glyph.label >= L.axis;
+      const slides =
+        glyph.label === L.bookName || glyph.label === L.middle || glyph.label >= L.axis;
       const book = uniform.$.book;
       const gone = uniform.$.gone;
       const pixelRatio = uniform.$.pixelRatio;
@@ -219,7 +234,12 @@ export function createPanel(root: TgpuRoot, stage: StageView, ground: Ground, fo
   });
   target.add(shapes, words.drawing);
 
-  const say = (label: number, line: string, em: number, options?: Partial<Parameters<text.TextSet['write']>[2]>) => {
+  const say = (
+    label: number,
+    line: string,
+    em: number,
+    options?: Partial<Parameters<text.TextSet['write']>[2]>,
+  ) => {
     const key = `${line}|${em}`;
     if (said.get(label) === key) return;
     said.set(label, key);
@@ -231,8 +251,6 @@ export function createPanel(root: TgpuRoot, stage: StageView, ground: Ground, fo
       [label]: { position: [x * pixelRatio, y * pixelRatio, 0], color: d.vec4f(colour, alpha) },
     });
   };
-  const middleOf = ([x, y, w, h]: Box): [number, number] => [x + w / 2, y + h / 2];
-
   const fit = () => {
     const { layout } = stage;
     const { unit, header, width, volume, buy, sell, field, book, tall } = layout;
@@ -368,7 +386,9 @@ export function createPanel(root: TgpuRoot, stage: StageView, ground: Ground, fo
         say(L.rows + i * 2 + 1, (share * 9400).toFixed(0), 12.5 * unit, { align: 'right' });
       }
       plan.patch({
-        sizes: [0, 4, 8, 12].map((i) => d.vec4f(...(sizes.slice(i, i + 4) as [number, number, number, number]))),
+        sizes: [0, 4, 8, 12].map((i) =>
+          d.vec4f(...(sizes.slice(i, i + 4) as [number, number, number, number])),
+        ),
       });
     },
   };

@@ -56,10 +56,7 @@ export function createSkin(root: TgpuRoot, stage: StageView, ground: Ground, wat
   const load = (at: d.v2i) => {
     'use gpu';
     const from = inside(at);
-    return d.vec2f(
-      std.textureLoad(heights.$, from, 0).x,
-      std.textureLoad(depths.$, from, 0).x,
-    );
+    return d.vec2f(std.textureLoad(heights.$, from, 0).x, std.textureLoad(depths.$, from, 0).x);
   };
 
   const measure = tgpu.computeFn({
@@ -103,11 +100,7 @@ export function createSkin(root: TgpuRoot, stage: StageView, ground: Ground, wat
     std.textureStore(
       slopeOut.$,
       gid.xy,
-      d.vec4f(
-        rise,
-        right.x - left.x,
-        back.x - front.x,
-      ) / (2 * cell),
+      d.vec4f(rise, right.x - left.x, back.x - front.x) / (2 * cell),
     );
   });
 
@@ -185,7 +178,7 @@ export function createSkin(root: TgpuRoot, stage: StageView, ground: Ground, wat
       lit = std.min(lit, 0.5 + ((start + MOON.y * far - topAt(spot)) / far) * 5);
     }
     let shut = d.f32(0);
-    for (const way of tgpu.unroll([
+    for (const side of tgpu.unroll([
       d.vec2f(1, 0),
       d.vec2f(-1, 0),
       d.vec2f(0, 1),
@@ -197,7 +190,7 @@ export function createSkin(root: TgpuRoot, stage: StageView, ground: Ground, wat
     ])) {
       let rise = d.f32(0);
       for (const far of tgpu.unroll([0.07, 0.22, 0.6, 1.3])) {
-        const spot = at + (way * far) / d.vec2f(WIDTH, DEPTH);
+        const spot = at + (side * far) / d.vec2f(WIDTH, DEPTH);
         if (spot.y > 0) {
           rise = std.max(rise, (topAt(spot) - start) / far);
         }

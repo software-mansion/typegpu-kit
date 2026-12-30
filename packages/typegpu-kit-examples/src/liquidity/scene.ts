@@ -179,7 +179,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (start) {
         audio.open();
         if (key(x, y)) dragging = 'key';
-        else dragging = nearSupport(y) || inside(x, y, panel.tagAt(stage.state.support)) ? 'support' : 'pour';
+        else
+          dragging =
+            nearSupport(y) || inside(x, y, panel.tagAt(stage.state.support)) ? 'support' : 'pour';
       }
       if (dragging === 'support') play.support(stage.chartAt(x, y)[1]);
       else if (dragging === 'pour') play.pour(...landUnder(x, y));

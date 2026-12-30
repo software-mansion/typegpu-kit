@@ -19,7 +19,13 @@ const PARTS = 64;
 const LITRES = 42_000;
 
 /** Drops thrown up where water breaks, and the gauge that adds up all the water there is. */
-export function createSpray(root: TgpuRoot, stage: StageView, skin: Skin, water: Water, size: { columns: number; rows: number }) {
+export function createSpray(
+  root: TgpuRoot,
+  stage: StageView,
+  skin: Skin,
+  water: Water,
+  size: { columns: number; rows: number },
+) {
   const { columns, rows } = size;
   const flux = water.flux.createView(d.texture2d(d.f32));
   const depth = water.depth.createView(d.texture2d(d.f32), { sampleType: 'unfilterable-float' });

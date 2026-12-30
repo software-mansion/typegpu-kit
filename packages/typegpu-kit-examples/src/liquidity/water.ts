@@ -89,7 +89,11 @@ export function createWater(root: TgpuRoot, stage: StageView, ground: Ground) {
     }
     // Thin films drag along the rock, deep water hardly
     const drag = 1 / (1 + (DT * 0.09) / (deep * deep + 0.0009) + DT * 0.25);
-    return std.clamp((flux + DT * GRAVITY * std.min(deep, FULL) * (fall / cell)) * drag, 0, deep * RUSH);
+    return std.clamp(
+      (flux + DT * GRAVITY * std.min(deep, FULL) * (fall / cell)) * drag,
+      0,
+      deep * RUSH,
+    );
   };
 
   const surfaceAt = (at: d.v2i) => {
@@ -188,7 +192,8 @@ export function createWater(root: TgpuRoot, stage: StageView, ground: Ground) {
       poured += spring.rate * std.max(1 - std.dot(off, off), 0);
     }
     const before = std.textureLoad(settleLayout.$.before, at, 0).x;
-    const deep = std.max(before + (gain * DT) / cell + (poured + taps.$.rain) * DT, 0) * taps.$.keep;
+    const deep =
+      std.max(before + (gain * DT) / cell + (poured + taps.$.rain) * DT, 0) * taps.$.keep;
     std.textureStore(settleLayout.$.settled, gid.xy, d.vec4f(deep, 0, 0, 1));
   });
 
@@ -279,7 +284,10 @@ export function createWater(root: TgpuRoot, stage: StageView, ground: Ground) {
     carry(pass: TgpuComputePass) {
       const down = Math.ceil(CANDLES / cell / 8);
       for (const group of carried) {
-        carrying.with(pass).with(group).dispatchWorkgroups(Math.ceil(columns / 16), down);
+        carrying
+          .with(pass)
+          .with(group)
+          .dispatchWorkgroups(Math.ceil(columns / 16), down);
       }
     },
     step(pass: TgpuComputePass) {

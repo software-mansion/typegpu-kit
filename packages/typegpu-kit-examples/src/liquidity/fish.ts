@@ -150,7 +150,12 @@ export function createFish(root: TgpuRoot, stage: StageView, ground: Ground, fon
       const rays = 0.75 + 0.25 * std.sin((p.y * 1.3 - p.x * 0.4) * 42);
       base = std.mix(base, FIN * rays, made.y);
       const gill = std.abs(std.length(d.vec2f(p.x + 0.78, p.y * 0.8)) - 0.36);
-      base *= 1 - 0.5 * std.smoothstep(0.035, 0.01, gill) * std.step(-0.62, p.x) * std.step(std.abs(p.y), 0.36);
+      base *=
+        1 -
+        0.5 *
+          std.smoothstep(0.035, 0.01, gill) *
+          std.step(-0.62, p.x) *
+          std.step(std.abs(p.y), 0.36);
 
       const key = std.normalize(d.vec3f(-0.4, 0.75, 0.55));
       const facing = std.saturate(std.dot(n, key) * 0.7 + 0.3);
@@ -168,7 +173,11 @@ export function createFish(root: TgpuRoot, stage: StageView, ground: Ground, fon
       colour = std.mix(colour, d.vec3f(0.95, 0.97, 1) * (0.8 + eye.y), white);
       const look = d.vec2f(std.sin(uniform.$.time * 9) * 0.018, 0.03);
       colour = std.mix(colour, d.vec3f(0.006), std.smoothstep(0.1, 0.085, std.length(eye - look)));
-      colour = std.mix(colour, d.vec3f(1.1), std.smoothstep(0.036, 0.026, std.length(eye - look - d.vec2f(-0.035, 0.04))));
+      colour = std.mix(
+        colour,
+        d.vec3f(1.1),
+        std.smoothstep(0.036, 0.026, std.length(eye - look - d.vec2f(-0.035, 0.04))),
+      );
       const alpha = edge * std.max(hit, edge) * pose.$.shown;
       return d.vec4f(colour * alpha, alpha);
     },
@@ -254,9 +263,12 @@ export function createFish(root: TgpuRoot, stage: StageView, ground: Ground, fon
     },
     pixelOf: ({ local }) => {
       'use gpu';
-      const p = local * 1;
+      const p = local;
       // The head's two sides, and the stem
-      const head = std.max(-p.x, std.max((p.x - p.y) * 0.7071, (p.y + p.x * 0.42 - 17.2) * 0.92));
+      const head = std.max(
+        -p.x,
+        std.max((p.x - p.y) * Math.SQRT1_2, (p.y + p.x * 0.42 - 17.2) * 0.92),
+      );
       const q = d.vec2f(p.x * 0.92 - p.y * 0.39, p.x * 0.39 + p.y * 0.92);
       const stem = std.max(std.abs(q.x + 0.4) - 2, std.max(q.y - 21, 8 - q.y));
       const arrow = std.min(head, stem);
@@ -297,7 +309,11 @@ export function createFish(root: TgpuRoot, stage: StageView, ground: Ground, fon
         turn = Math.sin(first * Math.PI) * -0.22 + Math.sin(hop * Math.PI * 2) * 0.42;
         const still = Math.exp(-(t - LANDS) * 0.5);
         bend = Math.sin(t * 26) * 0.3 * still + Math.sin(hop * Math.PI) * 0.9;
-        const land = Math.min(Math.abs(t - LANDS), Math.abs(t - FLOPS - 0.5), Math.abs(t - LANDS - 0.34));
+        const land = Math.min(
+          Math.abs(t - LANDS),
+          Math.abs(t - FLOPS - 0.5),
+          Math.abs(t - LANDS - 0.34),
+        );
         squash = Math.max(0, 1 - land / 0.1) * 0.16;
       }
       const press = Math.min(Math.max((t - STAMPED) / 0.13, 0), 1);
@@ -310,7 +326,10 @@ export function createFish(root: TgpuRoot, stage: StageView, ground: Ground, fon
         size: [size * (1 + squash), size * (1 - squash - jolt * 0.12)],
         bend,
         mouth: 0.5 + 0.5 * Math.sin(t * 7),
-        stamp: [unit * (stage.layout.tall ? 0.8 : 1.12) * (1 + (1 - press) * 2.4), t > STAMPED ? press * away : 0],
+        stamp: [
+          unit * (stage.layout.tall ? 0.8 : 1.12) * (1 + (1 - press) * 2.4),
+          t > STAMPED ? press * away : 0,
+        ],
         pointer: [cursor.x * width, cursor.y * height, cursor.down, cursor.shown],
       });
     },

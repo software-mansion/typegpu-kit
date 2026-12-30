@@ -124,54 +124,90 @@ export function createPlay(
 
   /** The show, second by second. */
   const cues: readonly (readonly [number, () => void])[] = [
-    [0, () => {
-      market.reset();
-      recover();
-      state.support = SUPPORT;
-      draining = false;
-      dive(0, 0);
-    }],
-    [0.55, () => {
-      announce('BREAKOUT', 0, 1.8);
-      tilt(true);
-    }],
-    [0.75, () => {
-      flood = 1;
-    }],
+    [
+      0,
+      () => {
+        market.reset();
+        recover();
+        state.support = SUPPORT;
+        draining = false;
+        dive(0, 0);
+      },
+    ],
+    [
+      0.55,
+      () => {
+        announce('BREAKOUT', 0, 1.8);
+        tilt(true);
+      },
+    ],
+    [
+      0.75,
+      () => {
+        flood = 1;
+      },
+    ],
     [2.75, () => dive(2.9, 1.5)],
-    [3.0, () => {
-      cursor.shown = 1;
-      way = onSupport(SUPPORT);
-    }],
-    [3.6, () => {
-      held = true;
-      supportAim = 2.95;
-    }],
-    [4.3, () => {
-      flood = 0.45;
-    }],
-    [4.9, () => {
-      held = false;
-      way = { x: 0.5, y: 0.78 };
-    }],
+    [
+      3.0,
+      () => {
+        cursor.shown = 1;
+        way = onSupport(SUPPORT);
+      },
+    ],
+    [
+      3.6,
+      () => {
+        held = true;
+        supportAim = 2.95;
+      },
+    ],
+    [
+      4.3,
+      () => {
+        flood = 0.45;
+      },
+    ],
+    [
+      4.9,
+      () => {
+        held = false;
+        way = { x: 0.5, y: 0.78 };
+      },
+    ],
     [5.1, surfaceWhale],
-    [6.2, () => {
-      flood = 0;
-    }],
-    [6.7, () => {
-      way = at(stage.layout.sell, 0.42);
-    }],
-    [7.35, () => {
-      pressed[1] = 1;
-      crash();
-    }],
-    [8.0, () => {
-      way = { x: 0.86, y: 1.2 };
-    }],
-    [12.6, () => {
-      draining = true;
-      tilt(false);
-    }],
+    [
+      6.2,
+      () => {
+        flood = 0;
+      },
+    ],
+    [
+      6.7,
+      () => {
+        way = at(stage.layout.sell, 0.42);
+      },
+    ],
+    [
+      7.35,
+      () => {
+        pressed[1] = 1;
+        crash();
+      },
+    ],
+    [
+      8.0,
+      () => {
+        way = { x: 0.86, y: 1.2 };
+      },
+    ],
+    [
+      12.6,
+      () => {
+        draining = true;
+        tilt(false);
+      },
+    ],
   ];
 
   return {

@@ -4,9 +4,10 @@ import {
   std,
   tgpu,
   type TgpuCommandEncoder,
-  type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import type { Market } from './market.ts';
-import { SLOT, SLOTS } from './market.ts';
+  type TgpuComputePass,
+  type TgpuRoot,
+} from 'typegpu';
+import { type Market, SLOT, SLOTS } from './market.ts';
 import { CANDLE_DEPTH, DEPTH, type StageView, WIDTH } from './stage.ts';
 import { whaleTop } from './whale.ts';
 
@@ -73,9 +74,7 @@ export function createGround(
   const heights = root
     .createTexture({ size: [columns, rows], format: 'r32float' })
     .$usage('storage', 'sampled');
-  const old = root
-    .createTexture({ size: [columns, rows], format: 'r32float' })
-    .$usage('sampled');
+  const old = root.createTexture({ size: [columns, rows], format: 'r32float' }).$usage('sampled');
   const writing = heights.createView(d.textureStorage2d('r32float', 'write-only'));
   const rough = root
     .createTexture({ size: [columns / 2, rows / 2], format: 'rgba16float' })
@@ -311,11 +310,12 @@ export function createGround(
     },
     /** Keeps the last heights. Call it before `record`, outside passes. */
     keep(encoder: TgpuCommandEncoder) {
-      root.unwrap(encoder).copyTextureToTexture(
-        { texture: root.unwrap(heights) },
-        { texture: root.unwrap(old) },
-        [columns, rows],
-      );
+      root
+        .unwrap(encoder)
+        .copyTextureToTexture({ texture: root.unwrap(heights) }, { texture: root.unwrap(old) }, [
+          columns,
+          rows,
+        ]);
     },
     record(pass: TgpuComputePass) {
       raising.with(pass).dispatchWorkgroups(Math.ceil(columns / 8), Math.ceil(rows / 8));

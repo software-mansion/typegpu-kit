@@ -12,9 +12,9 @@ const HIGH = 5;
 const LOW = -4.6;
 const SPAN = HIGH - LOW;
 const FORMAT = 'rgba16float';
-const PULL = 9;
+const PULL = 15;
 /** Speed a fall reaches, in world units a second. */
-const FASTEST = 6.5;
+const FASTEST = 8.5;
 /** Thickness a sheet keeps, as it creeps down the glass. */
 const LIGHT = d.vec3f(0.62, 0.95, 1.0);
 
@@ -25,6 +25,11 @@ const Keys = d.struct({
   end: d.f32,
   dt: d.f32,
 });
+
+const uvOf = (at: d.v2f) => {
+  'use gpu';
+  return d.vec2f(at.x / WIDTH + 0.5, (HIGH - at.y) / SPAN);
+};
 
 /**
  * What leaves the relief runs down the glass of the app. Each frame takes what the solver let over
@@ -50,11 +55,6 @@ export function createFalls(
   const nextOut = sheets[1].createView(d.textureStorage2d(FORMAT, 'write-only'));
   const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   const flux = water.flux.createView(d.texture2d(d.f32));
-
-  const uvOf = (at: d.v2f) => {
-    'use gpu';
-    return d.vec2f(at.x / WIDTH + 0.5, (HIGH - at.y) / SPAN);
-  };
 
   /** Thickness, speed, foam and drift of the sheet at a point of the glass. */
   const sheetAt = (at: d.v2f) => {
@@ -158,22 +158,30 @@ export function createFalls(
       const time = uniform.$.time;
       const spot = uv * size;
       const at = (spot - origin) * d.vec2f(scale, -scale);
-      const sheet = sheetAt(at);
+      let sheet = sheetAt(at);
+      // Where it runs thin it parts into rivulets
+      const run = ground.grainAt(d.vec2f(at.x * 0.42 + 0.2, at.y * 0.045 + time * 0.09));
+      const parted = std.smoothstep(0.16, -0.12, run.x) * 0.03;
+      sheet = d.vec4f(std.max(sheet.x - parted, 0), sheet.yzw);
       const grain = ground.grainAt(d.vec2f(at.x * 0.95, at.y * 0.24 + time * 0.55));
       const fine = ground.grainAt(d.vec2f(at.x * 2.3, at.y * 0.42 + time * 1.15));
       if (sheet.x < 0.0008) {
         return d.vec4f();
       }
       const e = 0.022;
-      const slope = d.vec2f(
-        sheetAt(at + d.vec2f(e, 0)).x - sheetAt(at - d.vec2f(e, 0)).x,
-        sheetAt(at + d.vec2f(0, e)).x - sheetAt(at - d.vec2f(0, e)).x,
-      ) / (2 * e);
+      const slope =
+        d.vec2f(
+          sheetAt(at + d.vec2f(e, 0)).x - sheetAt(at - d.vec2f(e, 0)).x,
+          sheetAt(at + d.vec2f(0, e)).x - sheetAt(at - d.vec2f(0, e)).x,
+        ) /
+        (2 * e);
       const strong = std.saturate(sheet.x * 9);
-      const streaks = d.vec2f(grain.y, grain.z * 0.3) * 0.085 + d.vec2f(fine.y, fine.z * 0.3) * 0.03;
-      const tilt = slope * 1.5 + streaks * (0.25 + strong);
+      const streaks =
+        d.vec2f(grain.y, grain.z * 0.3) * 0.085 + d.vec2f(fine.y, fine.z * 0.3) * 0.03;
+      const bank = std.smoothstep(0.05, 0.0, sheet.x);
+      const tilt = slope * 1.5 + streaks * (0.25 + strong) + d.vec2f(run.y * 0.16 * bank, 0);
       const n = std.normalize(d.vec3f(tilt * -1, 1));
-      const edge = std.smoothstep(0.0008, 0.0035, sheet.x);
+      const edge = std.smoothstep(0.0008, 0.004, sheet.x);
 
       // Moonlight from behind lights the sheet; a lamp in front catches its bulges
       const lamp = std.normalize(d.vec3f(-0.35, 0.75, 0.6));
@@ -181,23 +189,34 @@ export function createFalls(
       const deep = 1 - std.exp(-sheet.x * 7);
       let body = std.mix(d.vec3f(0.02, 0.5, 0.56), d.vec3f(0.01, 0.2, 0.34), deep);
       body *= 0.75 + n.y * 0.9 + grain.x * 0.5;
-      const lace = std.smoothstep(0.1, 0.62, sheet.z * 1.05 + strong * 0.12 + grain.x * 0.6 - fine.w * 1.1 - 0.1);
+      const lace = std.smoothstep(
+        0.1,
+        0.62,
+        sheet.z * 1.05 + strong * 0.12 + grain.x * 0.6 - fine.w * 1.1 - 0.1,
+      );
       const white = std.saturate(lace * (0.25 + strong));
-      const light = LIGHT * (glint ** 60 * 2.4 + glint ** 9 * 0.1 + (1 - n.z) * 0.6);
+      const light = LIGHT * (glint ** 60 * 2.4 + glint ** 9 * 0.1 + (1 - n.z) * 1.1);
 
       let colour = d.vec3f(body);
       let alpha = std.saturate(0.05 + deep * 0.8);
       if (at.y < 0) {
         const bent = spot - d.vec2f(tilt.x, -tilt.y) * (26 / scale / 80);
-        const under = std.textureLoad(behind.$, d.vec2i(std.clamp(bent, d.vec2f(), size - 1) * pixelRatio), 0);
+        const under = std.textureLoad(
+          behind.$,
+          d.vec2i(std.clamp(bent, d.vec2f(), size - 1) * pixelRatio),
+          0,
+        );
         const kept = std.exp(d.vec3f(-7, -1.6, -1.2) * sheet.x * 2.2);
-        colour = under.xyz * kept * (1.05 + std.max(-tilt.y, 0) * 0.8) + body * (1 - std.exp(-sheet.x * 4)) * 0.7;
+        colour =
+          under.xyz * kept * (1.05 + std.max(-tilt.y, 0) * 0.8) +
+          body * (1 - std.exp(-sheet.x * 4)) * 0.7;
         alpha = d.f32(1);
       }
       colour = std.mix(colour, d.vec3f(0.78, 0.94, 1.0) * (0.72 + fine.x * 0.5), white);
       alpha = std.max(alpha, white);
       colour += light;
-      colour += AMBER * std.exp(-std.abs(at.y - uniform.$.support) * 10) * 0.12 * (1 - uniform.$.broken);
+      colour +=
+        AMBER * std.exp(-std.abs(at.y - uniform.$.support) * 10) * 0.12 * (1 - uniform.$.broken);
       return d.vec4f(colour * alpha * edge, alpha * edge);
     },
   });

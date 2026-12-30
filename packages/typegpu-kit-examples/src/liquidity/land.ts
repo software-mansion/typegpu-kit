@@ -19,6 +19,12 @@ const TOP = 6;
 const Point = d.struct({ position: d.vec4f, world: d.vec3f, uv: d.vec2f });
 const Face = d.struct({ position: d.vec4f, at: d.vec2f });
 
+const gridLine = (y: number, thin: number) => {
+  'use gpu';
+  const off = std.abs(std.fract(y / GRID + 0.5) - 0.5) * GRID;
+  return cover(off - thin * 0.5, thin);
+};
+
 /** The relief, the sky behind it and the cut face in front, which is the chart. */
 export function createLand(stage: StageView, ground: Ground, skin: Skin, look: Look) {
   const { uniform } = stage;
@@ -72,12 +78,6 @@ export function createLand(stage: StageView, ground: Ground, skin: Skin, look: L
     });
   };
 
-  const gridLine = (y: number, thin: number) => {
-    'use gpu';
-    const off = std.abs(std.fract(y / GRID + 0.5) - 0.5) * GRID;
-    return cover(off - thin * 0.5, thin);
-  };
-
   const sky = passes.drawing({
     ...passes.fullScreen,
     label: 'sky',
@@ -104,8 +104,7 @@ export function createLand(stage: StageView, ground: Ground, skin: Skin, look: L
       colour = std.mix(colour, d.vec3f(1.25, 1.06, 0.84) * seas, disc);
       colour = std.mix(NIGHT, colour, lift * lift);
       const lines =
-        gridLine(at.y, scale) +
-        cover(std.abs(std.fract(at.x / 2) - 0.5) * 2 - scale * 0.5, scale);
+        gridLine(at.y, scale) + cover(std.abs(std.fract(at.x / 2) - 0.5) * 2 - scale * 0.5, scale);
       colour += CHALK * std.saturate(lines) * 0.045 * (1 - lift * 0.6) * std.step(0, at.y);
       return d.vec4f(colour, 1);
     },
@@ -202,11 +201,16 @@ export function createLand(stage: StageView, ground: Ground, skin: Skin, look: L
       // The pane that holds the water, up to the support line
       const pane = cover(at.y - support, thin) * (1 - alpha) * (1 - broken) * lifted;
       const sheen = std.smoothstep(0.985, 1, std.sin((at.x - at.y * 0.55) * 1.3));
-      colour = std.mix(d.vec3f(0.3, 0.55, 0.65), colour, std.saturate(alpha / std.max(alpha + pane * 0.06, 1e-4)));
+      colour = std.mix(
+        d.vec3f(0.3, 0.55, 0.65),
+        colour,
+        std.saturate(alpha / std.max(alpha + pane * 0.06, 1e-4)),
+      );
       alpha = std.max(alpha, pane * (0.05 + 0.05 * sheen));
       const off = at.y - support;
       const dash = std.step(std.fract(at.x * 3.6 + time * 0.15), 0.62);
-      const rail = cover(std.abs(off) - scale * (0.9 + hot * 0.7), thin) * std.max(dash, lifted * 0.75);
+      const rail =
+        cover(std.abs(off) - scale * (0.9 + hot * 0.7), thin) * std.max(dash, lifted * 0.75);
       const halo = std.exp(-std.abs(off) * 24) * (0.1 + 0.3 * hot);
       const shown = (rail + halo * lifted) * (1 - broken);
       colour = std.mix(colour, AMBER * (1 + hot * 1.6), std.saturate(shown));
@@ -215,5 +219,11 @@ export function createLand(stage: StageView, ground: Ground, skin: Skin, look: L
     },
   });
 
-  return { sky, near: sheet(1, 0, nearRows), far: sheet(COARSE, nearRows - COARSE, rows), face, cell };
+  return {
+    sky,
+    near: sheet(1, 0, nearRows),
+    far: sheet(COARSE, nearRows - COARSE, rows),
+    face,
+    cell,
+  };
 }

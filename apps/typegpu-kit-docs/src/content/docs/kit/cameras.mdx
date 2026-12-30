@@ -8,6 +8,7 @@ import Hidden from '../../../components/album/Hidden.astro';
 import Bridge from '../../../components/site/Bridge.astro';
 import Deep from '../../../components/site/Deep.astro';
 import Rules from '../../../components/site/Rules.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import OrbitCamera from '../../../components/viz/OrbitCamera.astro';
 
 <Hidden card="ocean">
@@ -216,6 +217,17 @@ Orbit and flat cameras store the replaced view in `update` and `jump`, and the c
 #### Supplying matrices (`cameras.custom`)
 
 `cameras.custom(root)` takes your matrices, for a view that rolls or a projection of your own, and the orbit and flat cameras are built on it. `write(view, projection)` takes a rigid view matrix, such as from `mat4.lookAt`, and a projection, where any shear goes; rays follow off-axis and shifted projections. Until the first `write` nothing shows, and skipping it while still leaves `previous` stale. A mirroring view matrix throws; for a reflection, mirror the image with `mat4.multiply(mat4.scaling([-1, 1, 1]), view)`. Every camera's `inject()` fills `cameras.reversed` from its `reversed` option, the innermost winning.
+
+An off-axis projection also keeps one plane of the world still on the screen while the eye moves. This chart's candles stay on their pixels as the eye rises, and the land behind them opens up:
+
+<Hidden card="liquidity">
+  <ExampleFigure
+    example="liquidity"
+    controls={['pace', 'rain']}
+    says="A trading chart tilts up into a mountain range that fills with water behind the support line. When the support breaks, the water pours down over the app's buttons."
+    caption="Drag the support line, pour water on the land, and sell until it breaks."
+  />
+</Hidden>
 
 #### Defining a camera (`cameras.define`)
 
