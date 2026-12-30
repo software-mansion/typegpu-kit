@@ -26,6 +26,7 @@ export function createAudio(sounding: () => boolean) {
 
   return {
     wake() {
+      if (context?.state === 'suspended') void context.resume();
       if (context || typeof AudioContext === 'undefined') return;
       context = new AudioContext();
       const limiter = context.createDynamicsCompressor();

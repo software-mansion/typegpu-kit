@@ -14,7 +14,7 @@ import { createAir } from './air.ts';
 import { createAudio } from './audio.ts';
 import { layoutOf, riseOf, type Box } from './layout.ts';
 import { createField } from './field.ts';
-import { createMix, GREEN, hexOf } from './mix.ts';
+import { createMix, hexOf } from './mix.ts';
 import { createPage } from './page.ts';
 import { createPick } from './pick.ts';
 import { Sheet } from './sheet.ts';
@@ -58,19 +58,19 @@ export async function createScene(
     stopRadius = stop.r;
     layout = { ...next, stop: stop.at };
     const [x, y] = stop.at;
-    note = next.upright ? [x - 22, y + 34, 316, 72] : [x - 10, y + 20, 234, 50];
-    answer = next.upright ? [x + 22, y + 116, 272, 72] : [x + 18, y + 76, 206, 50];
+    note = next.upright ? [x - 22, y + 27, 316, 72] : [x + 14, y - 45, 224, 50];
+    answer = next.upright ? [x + 22, y + 109, 272, 72] : [x + 32, y + 13, 206, 50];
   };
 
   const audio = createAudio(() => values.sound && !story.alone);
-  const picked = () => {
-    const { x = 0, y = 0, z = 0 } = read.latest ?? {};
+  /** The colour under the dropper as last read, or with `bead` the one that bead left with. */
+  const picked = (bead = -1) => {
+    const { x = 0, y = 0, z = 0 } = read.latest?.[bead + 1] ?? {};
     return [x, y, z] as const;
   };
   const story = createStory({
     air: values,
     layout: () => layout,
-    green: [GREEN.x, GREEN.y, GREEN.z],
     picked,
     left: audio.leave,
     landed: audio.land,
@@ -152,6 +152,7 @@ export async function createScene(
         height: above,
         loupe: story.loupe,
         green: story.green,
+        glass: d.vec4f(...story.glass),
         dropper: d.vec2f(dropper.u, dropper.v),
         knobs: d.vec4f(
           Math.sqrt(air.dust / MOST.dust),
@@ -163,15 +164,14 @@ export async function createScene(
         stop: d.vec4f(...layout.stop, dot.size, dot.on ? Math.min(dot.since / 0.7, 1) % 1 : 0),
         note: d.vec4f(...note),
         answer: d.vec4f(...answer),
+        noted: story.noted,
         answered: story.answered,
         hand: d.vec4f(hand.x, hand.y, hand.shown, hand.pressed),
-        beads: beads.map((bead) =>
-          bead ? d.vec4f(bead.x, bead.y, bead.r, bead.color ? 1 : 0) : d.vec4f(),
-        ),
+        beads: beads.map((bead) => (bead ? d.vec4f(bead.x, bead.y, bead.r, 0) : d.vec4f())),
         ways: beads.map((bead) =>
           bead ? d.vec4f(...bead.way, bead.stretch, 0) : d.vec4f(0, 1, 0, 0),
         ),
-        colors: beads.map((bead) => d.vec4f(...(bead?.color ?? [0, 0, 0]), 1)),
+        taken: beads.map((bead) => (bead?.fresh ? d.vec4f(...bead.at, 1, bead.green) : d.vec4f())),
         rung: story.pins.map(({ rang, on }) =>
           d.vec4f(Math.exp(-rang * 5) * Math.cos(rang * 19) * (rang < 3 ? 1 : 0), on, 0, 0),
         ),
@@ -181,11 +181,9 @@ export async function createScene(
         note,
         answer,
         hex: hexOf(d.vec3f(...picked())),
-        v: sun.v,
+        under: story.under,
         morning: story.morning,
-        sets: story.sets,
         caught: dot.on,
-        answered: story.answered > 0.6,
         air,
       });
 

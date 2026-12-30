@@ -11,8 +11,8 @@ const DEGREE = Math.PI / 180;
 /** Samples along each strip. */
 export const CELLS = 32;
 /**
- * What is left of the sun's last rim once its red has set, linear: green near 520 nm as sRGB comes
- * nearest. The blue that stands higher still was scattered out on the way.
+ * The colour given to what is left of the sun's last rim once its red has set, linear. Its red is
+ * under the horizon by then, and its blue was scattered out on the way.
  */
 export const GREEN = d.vec3f(0.011, 0.74, 0.15);
 /** Inks: on the panel, the poster's top and its foot. */
@@ -67,19 +67,29 @@ export const develop = tgpu.fn(
   return std.saturate(std.mix(d.vec3f(tone.luminance(shown)), shown, 1.2));
 });
 
-/** The ink nearest `wish` with a contrast of at least 4.8 on `ground`. */
-const inkOn = (ground: d.v3f, wish: d.v3f) => {
+/**
+ * The ink on `ground` after `last`: the nearest to its wish with a contrast of 4.8, or white or
+ * black on a middle grey, where neither reaches it. It moves by `soon`, but turns from dark to
+ * light at once, as it could not be read on the way. `w` is the contrast it has to spare.
+ */
+const inkOn = (ground: d.v3f, dark: d.v3f, light: d.v3f, last: d.v4f, soon: number) => {
   'use gpu';
-  const under = tone.luminance(ground) + 0.05;
-  const end = std.select(d.vec3f(1), d.vec3f(0.004, 0.005, 0.008), under > 0.229);
+  const level = tone.luminance(ground);
+  const under = level + 0.05;
+  const was = tone.luminance(last.xyz) > level;
+  const is = level < std.select(d.f32(0.17), 0.19, was);
+  const wish = std.select(dark, light, is);
+  const end = std.select(d.vec3f(0.002), d.vec3f(1), is);
+  const pace = std.select(d.f32(1), soon, was === is);
   for (let i = 0; i < 9; i++) {
     const ink = std.mix(wish, end, d.f32(i) / 8);
     const over = tone.luminance(ink) + 0.05;
-    if (std.max(over, under) / std.min(over, under) >= 4.8) {
-      return d.vec4f(ink, 1);
+    const contrast = std.max(over, under) / std.min(over, under);
+    if (contrast >= 4.8) {
+      return std.mix(last, d.vec4f(ink, ramp(5, 9, contrast)), pace);
     }
   }
-  return d.vec4f(end, 1);
+  return std.mix(last, d.vec4f(end, 0), pace);
 };
 
 export function createMix(root: TgpuRoot, tables: AirTables) {
@@ -125,7 +135,7 @@ export function createMix(root: TgpuRoot, tables: AirTables) {
       const over = std.select(from.y, std.max(riseOf(asked.$.sun.y), 0.035), i === BESIDE);
       let light = tables.sky(from.x, over);
       if (i === 4) {
-        // The sea takes the high sky and gives back a quarter
+        // The sea takes the high sky and gives back a little of it
         light *= d.vec3f(0.13, 0.17, 0.2);
       }
       let color = develop(light, exposure);
@@ -163,17 +173,13 @@ export function createMix(root: TgpuRoot, tables: AirTables) {
     const card = std.min(paper * std.mix(d.f32(1.75), 1.13, dusk), d.vec3f(0.98));
     mixed.$.panel = d.vec3f(card);
 
-    // Inks cross over in a few frames instead of snapping as their ground passes the middle
     const top = mixed.$.palette[0].xyz;
     const foot = mixed.$.palette[4].xyz;
     const bright = std.mix(mixed.$.palette[BESIDE].xyz, d.vec3f(1), 0.3);
     const soon = asked.$.follow;
-    const onCard = std.select(d.vec3f(0.8), card * 0.02, tone.luminance(card) > 0.18);
-    const onTop = std.select(bright, foot * 0.3, tone.luminance(top) > 0.18);
-    const onFoot = std.select(bright, foot * 0.1, tone.luminance(foot) > 0.18);
-    mixed.$.inks[0] = std.mix(mixed.$.inks[0], inkOn(card, onCard), soon);
-    mixed.$.inks[1] = std.mix(mixed.$.inks[1], inkOn(top, onTop), soon);
-    mixed.$.inks[2] = std.mix(mixed.$.inks[2], inkOn(foot, onFoot), soon);
+    mixed.$.inks[0] = inkOn(card, card * 0.02, d.vec3f(0.8), mixed.$.inks[0], soon);
+    mixed.$.inks[1] = inkOn(top, foot * 0.3, bright, mixed.$.inks[1], soon);
+    mixed.$.inks[2] = inkOn(foot, foot * 0.1, bright, mixed.$.inks[2], soon);
   });
 
   const previewing = tgpu.computeFn({

@@ -1,15 +1,13 @@
 import { perlin2d, randf } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuUniform } from 'typegpu';
 import type { AirTables } from './air.ts';
-import { HORIZON, ramp, riseOf, turnOf } from './layout.ts';
+import { CLOSER, flatOf, HORIZON, LOW, ramp, riseOf, turnOf } from './layout.ts';
 import { develop, GREEN, type Mix } from './mix.ts';
 import type { Sheet } from './sheet.ts';
 import { SPLIT } from './story.ts';
 
-/** How far the loupe enlarges, the units of its cells, and its radius over the field's width. */
-const CLOSER = 13;
+/** The units of the loupe's cells. */
 const CELL = 13;
-const LOUPE = 0.36;
 
 /** The square: the sky, its sun as the handle, the sea, and the loupe over the last rim. */
 export function createField(tables: AirTables, mix: Mix, sheet: TgpuUniform<typeof Sheet>) {
@@ -20,7 +18,7 @@ export function createField(tables: AirTables, mix: Mix, sheet: TgpuUniform<type
     'use gpu';
     // Refraction lifts the lower edge more than the upper, which flattens a low sun
     const low = ramp(0.22, 0, sheet.$.rise);
-    const flat = 1 + low * 0.16 + low * ramp(0.2, 1, at.y) * 0.22;
+    const flat = flatOf(sheet.$.rise) + low * ramp(0.2, 1, at.y) * 0.22;
     const near = std.length(d.vec2f(at.x, at.y * flat));
     const parted = SPLIT * sheet.$.loupe;
     const bent = std.length(d.vec2f(at.x, (at.y - parted) * flat));
@@ -75,13 +73,15 @@ export function createField(tables: AirTables, mix: Mix, sheet: TgpuUniform<type
     return std.mix(body, parting, sliver);
   });
 
-  const sea = (at: d.v2f) => {
+  const sea = (at: d.v2f, closer: number) => {
     'use gpu';
     const field = d.vec2f(sheet.$.panel.z, sheet.$.field);
     const deep = (at.y - HORIZON) / (1 - HORIZON);
     const away = turnOf(at.x) - turnOf(sheet.$.sun.x);
     const near = deep * 0.92 + 0.045;
-    const place = d.vec2f((at.x - 0.5) * 9, 4.4) / near;
+    // Long calm bands in the loupe, where the waves would be a hatching
+    const calm = ramp(1, 6, closer);
+    const place = (d.vec2f((at.x - 0.5) * 9, 4.4) / near) * std.mix(1, 0.22, calm);
     const t = sheet.$.time;
     const swell = perlin2d.sample(d.vec2f(place.x * 0.55 + t * 0.1, place.y * 1.5 - t * 0.35));
     const chop = perlin2d.sample(d.vec2f(place.x * 1.7 - t * 0.22, place.y * 4.1 + t * 0.55));
@@ -94,7 +94,7 @@ export function createField(tables: AirTables, mix: Mix, sheet: TgpuUniform<type
     // The sun's path: facets that happen to face it, more scattered nearer the eye
     const spread =
       8 * std.saturate(sheet.$.rim * 1.4 + 0.25) + deep * field.x * (0.1 + sheet.$.rise * 0.22);
-    const off = ((at.x - sheet.$.sun.x) * field.x) / spread;
+    const off = ((at.x - sheet.$.sun.x) * field.x) / std.max(spread, 0.01);
     const facing = std.exp(off * off * -0.8);
     const lit = ramp(0.4, 0.62, facing * 0.62 + slope * 0.85);
     const up = std.saturate(sheet.$.rim * 0.7);
@@ -107,7 +107,7 @@ export function createField(tables: AirTables, mix: Mix, sheet: TgpuUniform<type
     color = std.mix(
       color,
       GREEN,
-      lit * sheet.$.green * 0.85 * ramp(0.05, 0.4, facing) * ramp(0.9, 0, deep),
+      lit * sheet.$.green * 0.3 * ramp(0.05, 0.4, facing) * ramp(0.9, 0, deep),
     );
 
     // From high up the sea is a floor under haze
@@ -126,10 +126,10 @@ export function createField(tables: AirTables, mix: Mix, sheet: TgpuUniform<type
       return above(at, closer);
     }
     if (at.y > HORIZON + edge) {
-      return sea(at);
+      return sea(at, closer);
     }
     const t = (at.y - HORIZON + edge) / (2 * edge);
-    return std.mix(above(at, closer), sea(at), t);
+    return std.mix(above(at, closer), sea(at, closer), t);
   });
 
   /** The field's colour at `p`, in units from its corner, under its handles. */
@@ -143,42 +143,37 @@ export function createField(tables: AirTables, mix: Mix, sheet: TgpuUniform<type
     const sun = sheet.$.sun * field;
     const ring = std.length(p - sun) - sheet.$.disc - 4.5;
     const px = 0.6 / sheet.$.unit;
-    const calm = 1 - sheet.$.loupe;
+    const calm = (1 - sheet.$.loupe) * std.mix(0.4, 1, std.saturate(sheet.$.rim + 1));
     color *= 1 - ramp(5, 0, std.abs(ring)) * 0.16 * calm;
     color = std.mix(color, d.vec3f(1), ramp(1.25 + px, 1.25 - px, std.abs(ring)) * calm);
 
     // The dropper's own small ring
     const drop = std.length(p - sheet.$.dropper * field);
     const small = std.abs(drop - 5.5);
-    const free = ramp(18, 30, std.length((sheet.$.dropper - sheet.$.sun) * field));
+    const free =
+      ramp(18, 30, std.length((sheet.$.dropper - sheet.$.sun) * field)) * (1 - sheet.$.loupe);
     color = std.mix(color, d.vec3f(0), ramp(2.2, 0.8, small) * 0.22 * free);
     color = std.mix(color, d.vec3f(1), ramp(0.75 + px, 0.75 - px, small) * free);
 
     if (sheet.$.loupe > 0.01) {
-      const reach = std.min(LOUPE * field.x, 0.4 * field.y);
-      const shown = ramp(0, 0.3, sheet.$.loupe);
-      const middle = d.vec2f(
-        std.mix(sun.x, field.x * 0.5, 0.55),
-        std.min(field.y * HORIZON, field.y - reach - 14),
-      );
-      const size = reach * sheet.$.loupe;
-      const from = p - middle;
-      const edge = std.length(from) - size;
+      const shown = ramp(0.05, 0.5, sheet.$.loupe);
+      const glass = sheet.$.glass;
+      const from = p - glass.xy;
+      const edge = std.length(from) - glass.z;
       color *= 1 - ramp(16, 0, edge) * 0.35 * sheet.$.loupe;
       if (edge < 1) {
         const horizon = d.vec2f(sun.x, field.y * HORIZON);
         let closeUp = seen(
-          (horizon + (from - d.vec2f(0, reach * 0.14)) / CLOSER) / field,
+          (horizon + (from - d.vec2f(0, glass.w * LOW)) / CLOSER) / field,
           d.f32(CLOSER),
         );
         const cell = std.abs(std.fract(from / CELL) - 0.5);
         const line = ramp(0.5 - 0.09, 0.5, std.max(cell.x, cell.y));
-        closeUp = std.mix(closeUp, d.vec3f(1), line * 0.1);
+        closeUp = std.mix(closeUp, d.vec3f(1), line * 0.09 * std.step(from.y, glass.w * LOW));
         color = std.mix(color, closeUp, ramp(px, -px, edge) * shown);
       }
       const rim = std.abs(edge + 1.5);
-      const tint = std.mix(d.vec3f(1), GREEN, sheet.$.green);
-      color = std.mix(color, tint, ramp(2 + px, 2 - px, rim) * shown);
+      color = std.mix(color, d.vec3f(1), ramp(2 + px, 2 - px, rim) * shown);
     }
     return color;
   };

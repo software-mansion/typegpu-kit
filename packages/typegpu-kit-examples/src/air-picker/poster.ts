@@ -19,7 +19,7 @@ export function createPoster(mix: Mix, sheet: TgpuUniform<typeof Sheet>) {
     const size = sheet.$.poster.zw;
     const shore = size.y * SHORE;
     const high = std.saturate(sheet.$.rise / 0.5);
-    const radius = std.min(size.x * 0.29, size.y * 0.27) * std.mix(d.f32(1), 0.8, high);
+    const radius = std.min(size.x * 0.265, size.y * 0.24) * std.mix(d.f32(1), 0.8, high);
     // Whole over its reflection by day; then both sink towards the shore and close like a lens
     const sunk = 1 - std.saturate(sheet.$.rim * 0.42);
     const middle = d.vec2f(size.x * 0.64, shore + radius * sunk * 1.01);

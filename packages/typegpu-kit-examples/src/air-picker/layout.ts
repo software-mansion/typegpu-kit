@@ -29,6 +29,16 @@ export const turnOf = (u: number) => {
   return (u - 0.5) * ACROSS;
 };
 
+/** How much flatter refraction makes the disc of a low sun, in its upper half. */
+export const flatOf = (rise: number) => {
+  'use gpu';
+  return 1 + ramp(0.22, 0, rise) * 0.16;
+};
+
+/** How far the loupe enlarges, and where its horizon lies under its middle, in its radii. */
+export const CLOSER = 13;
+export const LOW = 0.14;
+
 export const SWATCHES = 5;
 export const STRIPS = 3;
 /** The panel's padding, and the rows under its field, from the field's bottom. */

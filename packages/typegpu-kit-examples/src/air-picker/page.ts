@@ -79,7 +79,7 @@ export function createPage(
   };
 
   /** How much of the sun a card keeps from the page at `p`: a swept shadow that softens as it runs. */
-  const shadowOf = (p: d.v2f, box: d.v4f) => {
+  const shadowOf = (p: d.v2f, box: d.v4f, round: number) => {
     'use gpu';
     const run = std.clamp(THICK / std.tan(std.max(sheet.$.rise, 0.03)), 6, 210);
     const way = d.vec2f((0.5 - sheet.$.sun.x) * 1.7, 1) * run;
@@ -88,7 +88,7 @@ export function createPage(
       // Closer steps near the card, where the edge is sharp
       const t = std.pow((d.f32(i) + 0.5) / SHADOW_STEPS, 1.6);
       const soft = 1.5 + t * run * 0.16;
-      const apart = boxAt(p - way * t, box, ROUND);
+      const apart = boxAt(p - way * t, box, round);
       most = std.max(most, ramp(soft, -soft, apart) * (1 - t * 0.35));
     }
     return most * ramp(-0.012, 0.03, sheet.$.rise);
@@ -105,7 +105,7 @@ export function createPage(
 
     // The picked colour
     const chip = std.length(q - d.vec2f(PAD + 23, ROWS.chip)) - 23;
-    color = std.mix(color, pick.picked.$.xyz, ramp(px, -px, chip));
+    color = std.mix(color, pick.colors.$[0].xyz, ramp(px, -px, chip));
 
     // The dropper, drawn as a drop
     const drop = q - d.vec2f(wide - PAD - 13, ROWS.chip + 4);
@@ -114,7 +114,7 @@ export function createPage(
     const tear = std.select(std.abs(drop.x) - width, std.length(drop) - 8.5, drop.y > 0);
     const inside = ramp(px, -px, tear) * std.step(-15, drop.y);
     color = std.mix(color, ink, inside * 0.9);
-    color = std.mix(color, pick.picked.$.xyz, ramp(px, -px, tear + 2) * std.step(-10, drop.y));
+    color = std.mix(color, pick.colors.$[0].xyz, ramp(px, -px, tear + 2) * std.step(-10, drop.y));
 
     for (let i = 0; i < STRIPS; i++) {
       const y = ROWS.strips + d.f32(i) * ROWS.apart;
@@ -128,7 +128,7 @@ export function createPage(
         const t = std.saturate((q.x - TRACK.from - 5.5) / (track - 11)) * (CELLS - 1);
         const cell = d.u32(std.min(std.floor(t), CELLS - 2));
         const row = d.u32(i) * CELLS + cell;
-        const shown = std.mix(strips.$[row].xyz, strips.$[row + 1].xyz, std.fract(t));
+        const shown = std.mix(strips.$[row].xyz, strips.$[row + 1].xyz, t - d.f32(cell));
         color = std.mix(color, shown, ramp(px, -px, bar));
         const x = TRACK.from + 5.5 + (track - 11) * sheet.$.knobs[i];
         const knob = std.length(q - d.vec2f(x, y)) - 9 - sheet.$.held[i] * 2;
@@ -155,21 +155,22 @@ export function createPage(
     return color;
   };
 
-  /** A comment's bubble over `under`: its sharp corner points at what it is about. */
-  const bubbleOver = (under: d.v3f, p: d.v2f, box: d.v4f, open: number, face: d.v3f) => {
+  /** A comment's bubble over `under`: its sharp corner, low or high, points at what it is about. */
+  const bubbleOver = (under: d.v3f, p: d.v2f, box: d.v4f, open: number, low: boolean) => {
     'use gpu';
     const px = 0.6 / sheet.$.unit;
     const cast = boxAt(p - d.vec2f(0, 6), box, 14);
     if (open < 0.01 || cast > 26) {
       return d.vec3f(under);
     }
-    const corner = std.max(box.x - p.x, box.y - p.y);
-    const sharp = p.x < box.x + 14 && p.y < box.y + 14;
+    const down = std.select(p.y - box.y, box.y + box.w - p.y, low);
+    const corner = std.max(box.x - p.x, -down);
+    const sharp = p.x < box.x + 14 && down < 14;
     const edge = std.select(boxAt(p, box, 14), corner, sharp);
-    let color = under * (1 - ramp(24, -8, cast) * 0.26 * open);
+    let color = under * (1 - ramp(18, -8, cast) * 0.2 * open);
     color = std.mix(color, mixed.$.panel, ramp(px, -px, edge) * open);
     const round = std.length(p - box.xy - d.vec2f(box.w * 0.44, box.w / 2)) - box.w * 0.235;
-    return std.mix(color, face, ramp(px, -px, round) * open);
+    return std.mix(color, mixed.$.inks[0].xyz, ramp(px, -px, round) * open);
   };
 
   const pageAt = (p: d.v2f) => {
@@ -181,7 +182,7 @@ export function createPage(
     const onPoster = boxAt(p, poster, 3);
     let color = d.vec3f(mixed.$.paper);
     if (onPanel > -1 && onPoster > -1) {
-      const shadow = std.max(shadowOf(p, panel), shadowOf(p, poster));
+      const shadow = std.max(shadowOf(p, panel, d.f32(ROUND)), shadowOf(p, poster, d.f32(3)));
       color = std.mix(color, mixed.$.shade, shadow);
       const lift = d.vec2f(0, 7);
       const close = std.max(
@@ -203,8 +204,8 @@ export function createPage(
     if (onPoster < 1) {
       color = std.mix(color, posterAt(p - poster.xy), ramp(px, -px, onPoster));
     }
-    color = bubbleOver(color, p, sheet.$.note, d.f32(1), mixed.$.inks[0].xyz);
-    return bubbleOver(color, p, sheet.$.answer, sheet.$.answered, GREEN);
+    color = bubbleOver(color, p, sheet.$.note, sheet.$.noted, sheet.$.upright < 0.5);
+    return bubbleOver(color, p, sheet.$.answer, sheet.$.answered, false);
   };
 
   const page = passes.drawing({
@@ -255,14 +256,14 @@ export function createPage(
           const q = d.vec2f(along / tail, across * (1 + way.z * 0.35)) / bead.z;
           const near = std.length(q);
           const body = ramp(px, -px, (near - 1) * bead.z);
-          const base = std.mix(pick.picked.$.xyz, sheet.$.colors[i].xyz, bead.w);
+          const base = pick.colors.$[i + 1].xyz;
           // Lit from above, brighter low where the light gathers
           const y = off.y / bead.z;
           let drop =
             base * (0.82 + 0.3 * ramp(-0.4, 0.9, y)) +
             d.vec3f(ramp(0.35, 1, y) * ramp(1.02, 0.7, near) * 0.12);
           const glint = std.length(off / bead.z - d.vec2f(-0.32, -0.42));
-          drop += d.vec3f(ramp(0.24, 0.1, glint) * 0.85);
+          drop += d.vec3f(ramp(0.2, 0.08, glint) * 0.5);
           const cast = ramp(1.5, 0.6, std.length((off - d.vec2f(0, bead.z * 0.35)) / bead.z));
           color = over(color, d.vec3f(0), cast * 0.18);
           color = over(color, std.saturate(drop), body);
@@ -273,7 +274,7 @@ export function createPage(
       const q = p - hand.xy;
       if (hand.z > 0.01 && std.length(q) < 60) {
         if (sheet.$.upright > 0.5) {
-          const size = 1.18 - hand.w * 0.12;
+          const size = 1.12 - hand.w * 0.17;
           const arrow = arrowAt(q / size) * size;
           const cast = arrowAt((q - d.vec2f(0.5, 2.5)) / size) * size;
           color = over(color, d.vec3f(0), ramp(5, -2, cast) * 0.3 * hand.z);

@@ -3,27 +3,40 @@ import type { createField } from './field.ts';
 import { ramp } from './layout.ts';
 import { GREEN } from './mix.ts';
 import type { Sheet } from './sheet.ts';
+import { BEADS } from './story.ts';
 
-/** Reads the colour under the dropper with the field's own shader, so the code is the pixel's. */
+/**
+ * Reads the colour under the dropper with the field's own shader, so the code is the pixel's, and
+ * keeps the colour each bead left with.
+ */
 export function createPick(
   root: TgpuRoot,
   { seen }: ReturnType<typeof createField>,
   sheet: TgpuUniform<typeof Sheet>,
 ) {
-  const buffer = root.createBuffer(d.vec4f).$usage('storage');
-  const under = buffer.as('mutable');
+  const buffer = root.createBuffer(d.arrayOf(d.vec4f, 1 + BEADS)).$usage('storage');
+  const colors = buffer.as('mutable');
   const picking = root.createComputePipeline({
     compute: tgpu.computeFn({ workgroupSize: [1] })(() => {
       'use gpu';
-      // While the last rim is green, the dropper is on it
+      // While the last rim is green, the loupe is the dropper and holds it
       const color = std.saturate(seen(sheet.$.dropper, d.f32(1)));
-      under.$ = d.vec4f(std.mix(color, GREEN, ramp(0.3, 0.9, sheet.$.green)), 1);
+      colors.$[0] = d.vec4f(std.mix(color, GREEN, ramp(0.3, 0.9, sheet.$.green)), 1);
+      for (let i = 0; i < BEADS; i++) {
+        const taken = sheet.$.taken[i];
+        if (taken.z > 0.5) {
+          colors.$[i + 1] = d.vec4f(GREEN, 1);
+          if (taken.w < 0.5) {
+            colors.$[i + 1] = d.vec4f(std.saturate(seen(taken.xy, d.f32(1))), 1);
+          }
+        }
+      }
     }),
   });
   return {
     buffer,
-    /** The colour under the dropper, linear. */
-    picked: buffer.as('readonly'),
+    /** The colour under the dropper, then each bead's, linear. */
+    colors: buffer.as('readonly'),
     record(pass: TgpuComputePass) {
       picking.with(pass).dispatchWorkgroups(1);
     },

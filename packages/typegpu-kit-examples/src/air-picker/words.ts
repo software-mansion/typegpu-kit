@@ -1,7 +1,7 @@
 import { text, type Font } from '@typegpu/kit';
 import { linearToSrgb } from '@typegpu/color';
 import { d, std, tgpu, type TgpuRoot, type TgpuUniform } from 'typegpu';
-import { PAD, riseOf, ROWS, STRIPS, type Box, type Layout } from './layout.ts';
+import { PAD, ROWS, STRIPS, type Box, type Layout } from './layout.ts';
 import { GREEN, hexOf, INKS, type Mix } from './mix.ts';
 import type { Sheet } from './sheet.ts';
 import type { Air } from './story.ts';
@@ -36,13 +36,15 @@ const LABELS = {
   face: [3, 1],
   you: [0, 0.72],
   reply: [0, 1],
-  yourFace: [4, 1],
+  yourFace: [3, 1],
 } as const;
 type Label = keyof typeof LABELS;
 const NAMES = Object.keys(LABELS) as Label[];
 const OPEN = NAMES.indexOf('open');
 /** Em from the label's anchor. */
 const BURR = d.vec2f(1.676, -0.5);
+const NOTE = NAMES.indexOf('who');
+const ANSWER = NAMES.indexOf('you');
 const INK_OF = NAMES.map((name) => d.vec2f(LABELS[name][0], LABELS[name][1]));
 
 /** The answer to what the green is: its code, and when the sky has it. */
@@ -50,9 +52,9 @@ const ONLY = `${hexOf(GREEN)}, only at 21:04`;
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-/** When the sky looks like this: minutes from the sun's rim leaving or touching the horizon. */
-function hourOf(rise: number, sets: number, morning: boolean) {
-  const past = Math.round((sets - rise) / DEGREE / SINKS) * (morning ? -1 : 1);
+/** When the sky looks like this, `under` radians after its sun has set or before it rises. */
+function hourOf(under: number, morning: boolean) {
+  const past = Math.round(under / DEGREE / SINKS) * (morning ? -1 : 1);
   const event = morning ? 'sunrise' : 'sunset';
   const clock = (morning ? RISES : SETS) + past;
   const time = `${String(Math.floor(clock / 60)).padStart(2, '0')}:${String(Math.round(clock) % 60).padStart(2, '0')}`;
@@ -76,7 +78,8 @@ function madeOf({ dust, ozone, altitude }: Air) {
             ? 'dust from the south'
             : 'a dust storm passing',
   ];
-  if (ozone < 90) parts.push('no ozone');
+  if (ozone < 5) parts.push('no ozone');
+  else if (ozone < 150) parts.push('thin ozone');
   if (ozone > 650) parts.push('deep ozone');
   if (altitude >= 0.5) parts.push(`${Math.round(altitude)} km up`);
   return parts.join(', ');
@@ -118,13 +121,18 @@ export function createWords(
       const ink = inks.$[fragment.label];
       const row = d.u32(ink.x);
       let color = d.vec3f(mixed.$.panel);
-      if (row === 4) {
-        color = d.vec3f(0.004);
-      }
+      let strong = d.f32(1);
       if (row < INKS) {
         color = d.vec3f(mixed.$.inks[row].xyz);
+        // A quiet label is quiet only where contrast is to spare
+        strong = std.mix(1, ink.y, mixed.$.inks[row].w);
       }
-      const alpha = std.saturate(edge + 0.5) * ink.y * fragment.color.w;
+      if (fragment.label >= ANSWER) {
+        strong *= sheet.$.answered;
+      } else if (fragment.label >= NOTE) {
+        strong *= sheet.$.noted;
+      }
+      const alpha = std.saturate(edge + 0.5) * strong * fragment.color.w;
       return d.vec4f(linearToSrgb(color) * alpha, alpha);
     },
   });
@@ -148,7 +156,7 @@ export function createWords(
     stopOf({ poster, title, upright }: Layout) {
       metrics.set(font, 'Air', { em: title, tracking: -0.035 });
       const inset = upright ? 32 : 18;
-      const r = title * 0.1;
+      const r = title * 0.108;
       const capital = font.data.capHeight * title;
       return {
         r,
@@ -165,17 +173,15 @@ export function createWords(
       answer: Box;
       hex: string;
       morning: boolean;
-      v: number;
-      sets: number;
+      under: number;
       caught: boolean;
-      answered: boolean;
       air: Air;
     }) {
       const { panel, field, poster, title, upright } = now.layout;
       const [x, y] = [panel[0], panel[1] + field];
       const from = x + PAD + 60;
       const left = { align: 'left', baseline: 'middle' } as const;
-      const hour = hourOf(riseOf(now.v), now.sets, now.morning);
+      const hour = hourOf(now.under, now.morning);
       write('hex', now.hex, from, y + 30, { ...left, em: 25, tracking: -0.01 });
       write('hour', hour.name, from, y + 53, { ...left, em: 13 });
       write('made', madeOf(now.air), from, y + 69, { ...left, em: 13 });
@@ -212,15 +218,14 @@ export function createWords(
       const wish = now.caught ? 'Perfect. What is the hex?' : 'Can we get this dot in green?';
       const said = [
         ['who', 'wish', 'face', 'Nora', wish, now.note],
-        ['you', 'reply', 'yourFace', 'You', now.answered ? ONLY : '', now.answer],
+        ['you', 'reply', 'yourFace', 'You', ONLY, now.answer],
       ] as const;
       for (const [name, words, face, who, says, [atX, atY, , high]] of said) {
         const after = atX + high * 0.8;
-        const shown = says === '' ? '' : who;
-        write(name, shown, after, atY + high * 0.31, { ...left, em: upright ? 13 : 11 });
+        write(name, who, after, atY + high * 0.31, { ...left, em: upright ? 13 : 11 });
         write(words, says, after, atY + high * 0.65, { ...left, em: upright ? 17 : 12.5 });
         const middle = { align: 'center', baseline: 'middle', em: high * 0.23 } as const;
-        write(face, shown.slice(0, 1), atX + high * 0.44, atY + high / 2, middle);
+        write(face, who.slice(0, 1), atX + high * 0.44, atY + high / 2, middle);
       }
     },
   };

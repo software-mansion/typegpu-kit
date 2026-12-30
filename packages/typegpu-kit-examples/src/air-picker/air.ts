@@ -291,7 +291,10 @@ export function createAir(root: TgpuRoot, start: d.InferInput<typeof Air>) {
     return light + std.textureSampleLevel(dustIn.$, linear.$, uv, 0).xyz * dustPhase(mu);
   };
 
-  /** The same light marched without tables, for air with another dust, ozone or height. */
+  /**
+   * The same light marched for air with another dust, ozone or height, near enough for a strip: the
+   * light scattered twice and the sun's height are still this air's.
+   */
   const preview = (away: number, rise: number, dust: number, ozone: number, height: number) => {
     'use gpu';
     const tilt = std.max(rise, 0.002) - dipOf(height);
@@ -342,7 +345,14 @@ export function createAir(root: TgpuRoot, start: d.InferInput<typeof Air>) {
     preview,
     sunSeen,
     /** Changes the air or its sun, and which tables the next `bake` renews. */
-    set(next: d.InferInput<typeof Air>) {
+    set(wanted: d.InferInput<typeof Air>) {
+      // As the GPU holds them, so that a value which has settled there bakes nothing
+      const next = {
+        dust: Math.fround(wanted.dust),
+        ozone: Math.fround(wanted.ozone),
+        height: Math.fround(wanted.height),
+        sun: Math.fround(wanted.sun),
+      };
       const thicker = next.dust !== now.dust || next.ozone !== now.ozone;
       if (!thicker && next.sun === now.sun && next.height === now.height) return;
       stale ||= thicker;

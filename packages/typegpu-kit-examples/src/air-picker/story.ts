@@ -1,5 +1,8 @@
 import {
+  CLOSER,
+  flatOf,
   HORIZON,
+  LOW,
   PAD,
   ramp,
   riseOf,
@@ -13,43 +16,55 @@ import {
 // What moves on the sheet: the sun behind its handle, the beads, the green flash and the hand that
 // plays while nobody touches it. No GPU here
 
-export const BEADS = 4;
+/** Beads in the air at once. The last place is the green's, so it never waits. */
+export const BEADS = 5;
 /** Seconds without a pointer before the hand comes back, and the length of what it plays. */
 const PATIENCE = 8;
 const LOOP = 13;
-/**
- * Radii the sun's green stands over its red, some fifty times what air does so that it can be seen,
- * and the seconds it stays.
- */
+/** Radii the sun's green stands over its red, some fifty times what air does so that it is seen. */
 export const SPLIT = 0.36;
+/**
+ * The last rim, by the radii of sun still up: the loupe opens at `OPENS`, the green can be caught
+ * from `GREENS` on, for `GREEN_LASTS` seconds, and the idle hand takes it at `CATCH`.
+ */
+const OPENS = 1;
+const GREENS = 0.62;
 const GREEN_LASTS = 1.8;
-/** Seconds of green before the idle hand takes it. */
-const CATCH = 1.1;
-/** Seconds from the dot's landing to the answer about its colour. */
-const ANSWER = 1.1;
+const CATCH = 0.2;
+/** Seconds from the dot's landing to the answer about its colour, and to the end of the talk. */
+const ANSWER = 0.8;
+const TALKED = 3.4;
+/** The longest step the last rim is played in, so that every frame rate sees it. */
+const STEP = 1 / 120;
+/** Units a stroke goes before it drags the sun; until then it may be a tap on the sky. */
+const SLOP = 5;
+/** When the idle hand takes a bead of blue, and when it has the sun. */
+const TAKES = 0.35;
+const HOLDS = 0.85;
 
 type Key = readonly [time: number, u: number, v: number];
 /** The sun's way in the idle loop: down in the evening on the right, up in the morning on the left. */
 const WAY: readonly Key[] = [
   [0, 0.74, 0.2],
-  [1, 0.7, 0.56],
-  [1.8, 0.64, 0.73],
-  [2.3, 0.6, 0.8],
-  [2.6, 0.59, 0.85],
-  [5.6, 0.57, 0.87],
-  [7.2, 0.54, 0.915],
-  [8.4, 0.38, 0.9],
-  [9.5, 0.26, 0.77],
-  [10.7, 0.31, 0.62],
-  [12, 0.6, 0.27],
+  [HOLDS, 0.74, 0.2],
+  [1.7, 0.7, 0.56],
+  [2.4, 0.64, 0.73],
+  [2.9, 0.6, 0.8],
+  [3.1, 0.59, 0.86],
+  [6, 0.57, 0.87],
+  [7.8, 0.54, 0.915],
+  [8.9, 0.38, 0.9],
+  [9.9, 0.26, 0.77],
+  [10.9, 0.31, 0.62],
+  [12.2, 0.74, 0.2],
   [LOOP, 0.74, 0.2],
 ];
 /** Dust in the idle morning, by time: 1 at its thickest. */
 const DUSTY = [
-  [7.6, 0],
-  [9.2, 1],
-  [10.6, 1],
-  [12, 0],
+  [8.6, 0],
+  [9.6, 1],
+  [10.9, 1],
+  [12.2, 0],
 ] as const;
 const THICK = 5;
 
@@ -74,8 +89,9 @@ interface Bead {
   readonly from: readonly [number, number];
   /** The swatch it falls to, or -1 for the poster's full stop. */
   readonly slot: number;
-  /** Its linear colour, once the CPU has read it. */
-  color: Color | undefined;
+  /** Where in the field it was taken, and frames since. */
+  readonly at: readonly [number, number];
+  frames: number;
 }
 
 export interface Air {
@@ -91,9 +107,8 @@ export interface Options {
   /** The settings: the air the strips set. */
   readonly air: Air;
   readonly layout: () => Layout & { readonly stop: readonly [number, number] };
-  readonly green: Color;
-  /** The colour under the dropper as the CPU last read it, linear. */
-  readonly picked: () => Color;
+  /** The colour the bead in place `bead` left with as the CPU last read it, linear. */
+  readonly picked: (bead: number) => Color;
   readonly left: () => void;
   readonly landed: (slot: number) => void;
 }
@@ -103,14 +118,26 @@ const discOf = (v: number) => 10.5 + 8.5 * ramp(0.5, 0.05, Math.max(riseOf(v), 0
 
 const inside = (n: number) => Math.min(Math.max(n, 0.012), 0.988);
 
-/** Where a bead is after `time` seconds on its way to `x` and `y`. */
-function flown({ from, lasts, slot }: Bead, [x, y]: readonly [number, number], time: number) {
+/** Radii of the sun over the horizon at `v` down a field so many units high, and the reverse. */
+const rimAt = (v: number, field: number) =>
+  ((HORIZON - v) * field) / discOf(v) + 1 / flatOf(riseOf(v));
+const downTo = (rim: number, field: number) =>
+  HORIZON + ((1 / flatOf(0) - rim) * discOf(HORIZON)) / field;
+
+/** Where a bead is after `time` seconds on its way to `x` and `y`, `bend` units off the straight. */
+function flown(
+  { from, lasts, slot }: Bead,
+  [x, y]: readonly [number, number],
+  bend: readonly [number, number],
+  time: number,
+) {
   const t = Math.min(time / lasts, 1);
   if (slot < 0) {
-    // A throw over the gap: even across, up and over
+    // A swing round the title's letters
     const s = t * t * (3 - 2 * t) * 0.5 + t * 0.5;
-    const lift = 4 * s * (1 - s) * 104;
-    return [from[0] + (x - from[0]) * s, from[1] + (y - from[1]) * s - lift] as const;
+    const curve = (a: number, b: number, c: number) =>
+      (1 - s) * (1 - s) * a + 2 * s * (1 - s) * b + s * s * c;
+    return [curve(from[0], x + bend[0], x), curve(from[1], y + bend[1], y)] as const;
   }
   // Hangs for a moment, then falls
   const s = Math.max(t - 0.22, 0) / 0.78;
@@ -118,10 +145,10 @@ function flown({ from, lasts, slot }: Bead, [x, y]: readonly [number, number], t
 }
 
 /** Runs the sheet's motion over the air its settings hold. */
-export function createStory({ air, layout, green: greenColor, picked, left, landed }: Options) {
+export function createStory({ air, layout, picked, left, landed }: Options) {
   const sun = { u: 0.74, v: 0.2, toU: 0.74, toV: 0.2 };
   const dropper = { u: 0.3, v: 0.6 };
-  const hand = { x: 0, y: 0, shown: 1, pressed: 1 };
+  const hand = { x: 0, y: 0, shown: 1, pressed: 0 };
   const pins = Array.from({ length: SWATCHES }, () => ({
     color: [0, 0, 0] as Color,
     on: 0,
@@ -130,11 +157,15 @@ export function createStory({ air, layout, green: greenColor, picked, left, land
   }));
   const beads: (Bead | undefined)[] = Array.from({ length: BEADS });
   const held = [0, 0, 0];
-  let holding: 'sun' | 'nothing' | 0 | 1 | 2 = 'nothing';
+  /** What a stroke holds: the sky while it may still be a tap, the sun, a strip or nothing. */
+  let holding: 'sky' | 'sun' | 'nothing' | 0 | 1 | 2 = 'nothing';
+  let start: readonly [number, number] = [0, 0];
   let quiet = PATIENCE + 1;
-  let alone = true;
+  let played = false;
   let idle = 0;
   let next = 0;
+  /** The palette a person made, kept while the hand plays with it. */
+  let kept = pins.map(({ color, want }) => ({ color, want }));
   let dusty = 0;
   let clicked = 9;
 
@@ -146,13 +177,39 @@ export function createStory({ air, layout, green: greenColor, picked, left, land
   const way = { morning: false, turn: 0.2 };
   let loupe = 0;
   let green = 0;
+  let noted = 1;
 
-  const rimOf = (v: number) => ((HORIZON - v) * layout().field + discOf(v)) / discOf(v);
+  const isAlone = () => quiet > PATIENCE && holding === 'nothing';
+  const rimOf = (v: number) => rimAt(v, layout().field);
 
   /** A place in the field, from 0 to 1 each way, in units. */
   const inField = (u: number, v: number) => {
     const { panel, field } = layout();
     return [panel[0] + u * panel[2], panel[1] + v * field] as const;
+  };
+
+  /** The loupe in the field: its middle, its radius and its radius once open. It grows from the sun. */
+  const glassOf = () => {
+    const { panel, field } = layout();
+    const reach = Math.min(0.36 * panel[2], 0.4 * field);
+    const open = ramp(0, 1, loupe);
+    const x = sun.u * panel[2];
+    const y = sun.v * field;
+    const toY = Math.min(HORIZON * field, field - reach - 14);
+    return [
+      x + (panel[2] * 0.5 - x) * 0.55 * open,
+      y + (toY - y) * open,
+      reach * loupe,
+      reach,
+    ] as const;
+  };
+
+  /** The middle of the last rim as the loupe shows it, in units. */
+  const rimSpot = () => {
+    const { panel } = layout();
+    const [x, y, , reach] = glassOf();
+    const high = Math.min(Math.max(rimOf(sun.v), 0) * discOf(sun.v) * CLOSER * 0.5, reach * 0.8);
+    return [panel[0] + x, panel[1] + y + reach * LOW - high] as const;
   };
 
   /** A swatch's or the full stop's middle, in units. */
@@ -164,18 +221,24 @@ export function createStory({ air, layout, green: greenColor, picked, left, land
     return [panel[0] + PAD + (slot + 0.5) * each - 4, y];
   };
 
-  const launch = (from: readonly [number, number], slot: number, color?: Color) => {
-    const free = beads.findIndex((bead) => !bead);
-    if (free < 0) return;
-    beads[free] = { time: 0, lasts: slot < 0 ? 1.1 : 0.62, from, slot, color };
-    left();
-  };
-
   const catchGreen = () => {
-    if (green < 0.3 || last.taken) return false;
+    if (last.green === 0 || last.taken || beads[BEADS - 1]) return false;
     last.taken = true;
     clicked = 0;
-    launch(inField(sun.u, HORIZON - 0.03), -1, greenColor);
+    const at = [sun.u, HORIZON] as const;
+    beads[BEADS - 1] = { time: 0, lasts: 1.05, from: rimSpot(), slot: -1, at, frames: 0 };
+    left();
+    return true;
+  };
+
+  /** Lifts a bead from under the dropper into `slot`, unless too many are in the air. */
+  const lift = (slot: number) => {
+    const free = beads.findIndex((bead, i) => !bead && i < BEADS - 1);
+    if (free < 0) return false;
+    const at = [dropper.u, dropper.v] as const;
+    beads[free] = { time: 0, lasts: 0.62, from: inField(...at), slot, at, frames: 0 };
+    clicked = 0;
+    left();
     return true;
   };
 
@@ -193,7 +256,8 @@ export function createStory({ air, layout, green: greenColor, picked, left, land
       return { kind: 'strip', strip: strip as 0 | 1 | 2 } as const;
     }
     const slot = Math.floor(((along - PAD) / (panel[2] - PAD * 2)) * SWATCHES);
-    if (down > ROWS.swatches - 6 && slot >= 0 && slot < SWATCHES) {
+    const onRow = down > ROWS.swatches - 6 && down < ROWS.swatches + ROWS.high + 12;
+    if (onRow && slot >= 0 && slot < SWATCHES) {
       return { kind: 'swatch', slot } as const;
     }
     return undefined;
@@ -217,26 +281,34 @@ export function createStory({ air, layout, green: greenColor, picked, left, land
     if (idle === 0) {
       dot.on = false;
       for (const pin of pins) pin.want = 0;
+      Object.assign(way, { morning: false, turn: sun.v });
     }
+    const before = idle;
     idle += dt;
     if (idle >= LOOP) idle = 0;
+    dropper.u = near(dropper.u, 0.3, 9, dt);
+    dropper.v = near(dropper.v, 0.6, 9, dt);
+    // As any picker does it: a click on the sky, and its blue is in the palette for a while
+    if (before < TAKES && idle >= TAKES) lift(2);
+    if (idle > 2.2) pins[2]!.want = 0;
     sun.toU = between(WAY, idle, 1);
     sun.toV = between(WAY, idle, 2);
     // Under the horizon on a short field too, where the sun is large
-    const down = HORIZON + discOf(HORIZON) / layout().field + 0.012;
-    if (idle > 2.5 && idle < 8) sun.toV = Math.max(sun.toV, down);
-    if (last.green > CATCH) catchGreen();
-    if (idle > 11.2) dot.on = false;
+    if (idle > 3 && idle < 8.4) sun.toV = Math.max(sun.toV, downTo(-0.25, layout().field));
+    if (last.green > 0 && last.rim < CATCH) catchGreen();
+    if (idle > 12) dot.on = false;
   };
 
   /** Moves the sun after its handle, slowly over the last rim, and opens the loupe there. */
   const setSun = (dt: number) => {
+    const { field } = layout();
     sun.u = near(sun.u, sun.toU, 13, dt);
     let to = near(sun.v, sun.toV, 13, dt);
     const before = rimOf(sun.v);
-    if (to > sun.v && before > 0 && before < 1.1) {
-      const pace = before < SPLIT ? SPLIT / GREEN_LASTS : 2;
-      to = Math.min(to, sun.v + (pace * dt * discOf(sun.v)) / layout().field);
+    if (to > sun.v && before > OPENS + 0.01) to = Math.min(to, downTo(OPENS, field));
+    if (to > sun.v && before > 0 && before <= OPENS + 0.01) {
+      const pace = before <= GREENS ? GREENS / GREEN_LASTS : 1.3;
+      to = Math.min(to, sun.v + (pace * dt * discOf(sun.v)) / field);
     }
     sun.v = to;
     const rim = rimOf(to);
@@ -254,10 +326,12 @@ export function createStory({ air, layout, green: greenColor, picked, left, land
     if (rim > 1.1) last.taken = false;
     last.rim = rim;
     const over = last.setting && !last.taken && rim > 0;
-    const flashing = over && rim < SPLIT && last.green < GREEN_LASTS * 1.4;
-    last.green = over && rim < SPLIT ? last.green + dt : 0;
-    green = near(green, flashing ? 1 : 0, flashing ? 16 : 9, dt);
-    const open = flashing || (over && rim < 1 && rim >= SPLIT);
+    // It is over after its time, also under a hand that holds the sun still
+    if (over && rim <= GREENS && last.green >= GREEN_LASTS) last.taken = true;
+    const flashing = over && !last.taken && rim <= GREENS;
+    last.green = flashing ? last.green + dt : 0;
+    green = near(green, flashing ? 1 : 0, flashing ? 14 : 9, dt);
+    const open = flashing || (over && rim <= OPENS + 0.01 && rim > GREENS);
     loupe = near(loupe, open ? 1 : 0, open ? 11 : 9, dt);
   };
 
@@ -265,12 +339,11 @@ export function createStory({ air, layout, green: greenColor, picked, left, land
     for (const [i, bead] of beads.entries()) {
       if (!bead) continue;
       bead.time += dt;
-      // The dropper's new place takes a few frames to come back from the GPU
-      if (!bead.color && bead.time > 0.09) bead.color = picked();
+      bead.frames++;
       if (bead.time < bead.lasts) continue;
       beads[i] = undefined;
       if (bead.slot < 0) Object.assign(dot, { on: true, size: 0.45, speed: 9, since: 0 });
-      else Object.assign(pins[bead.slot]!, { color: bead.color ?? picked(), want: 1, rang: 0 });
+      else Object.assign(pins[bead.slot]!, { color: picked(i), want: 1, rang: 0 });
       landed(bead.slot);
     }
     for (const pin of pins) {
@@ -305,15 +378,19 @@ export function createStory({ air, layout, green: greenColor, picked, left, land
     },
     /** Whether nobody touches the sheet and the hand plays. */
     get alone() {
-      return alone;
+      return isAlone();
     },
     /** Whether the sun is on its way up from the horizon. */
     get morning() {
       return way.morning;
     },
-    /** The angle of the sun's middle as its upper rim leaves the horizon, in radians. */
-    get sets() {
-      return riseOf(HORIZON + discOf(HORIZON) / layout().field);
+    /** Radians the sun is under its setting, 0 while its last rim is green and while a bead of it flies. */
+    get under() {
+      const { field } = layout();
+      if (beads[BEADS - 1]) return 0;
+      const rise = riseOf(sun.v);
+      const [from, to] = [riseOf(downTo(GREENS, field)), riseOf(downTo(0, field))];
+      return rise > from ? from - rise : Math.max(to - rise, 0);
     },
     /** The sun's radius in units, and how much of it is up, in radii. */
     get disc() {
@@ -328,22 +405,31 @@ export function createStory({ air, layout, green: greenColor, picked, left, land
     get green() {
       return green;
     },
-    /** How far the answer about the dot has opened. */
-    get answered() {
-      return dot.on ? ramp(ANSWER, ANSWER + 0.25, dot.since) : 0;
+    get glass() {
+      return glassOf();
     },
-    /** Each bead's middle, radius, way, stretch and colour. */
+    /** How far the comment about the dot has opened, and the answer to it. */
+    get noted() {
+      return noted;
+    },
+    get answered() {
+      return dot.on ? ramp(ANSWER, ANSWER + 0.2, dot.since) * noted : 0;
+    },
+    /** Each bead's middle, radius, way and stretch, and where it was taken. */
     beadAt(i: number) {
       const bead = beads[i];
       if (!bead) return undefined;
       const goal = goalOf(bead.slot);
-      const [x, y] = flown(bead, goal, bead.time);
-      const [thenX, thenY] = flown(bead, goal, bead.time + 0.012);
+      const bend = layout().upright ? ([-96, 158] as const) : ([120, -64] as const);
+      const [x, y] = flown(bead, goal, bend, bead.time);
+      const [thenX, thenY] = flown(bead, goal, bend, bead.time + 0.012);
       const [dx, dy] = [thenX - x, thenY - y];
       const fast = Math.hypot(dx, dy);
       const heading = fast > 1e-3 ? ([dx / fast, dy / fast] as const) : ([0, 1] as const);
       const r = (bead.slot < 0 ? 15 : 11) * ramp(0, 0.18, bead.time);
-      return { x, y, r, way: heading, stretch: Math.min(fast / 11, 1.1), color: bead.color };
+      const { at, slot, frames } = bead;
+      const stretch = Math.min(fast / 11, 1.1);
+      return { x, y, r, way: heading, stretch, at, fresh: frames === 1, green: slot < 0 ? 1 : 0 };
     },
 
     move(x: number, y: number) {
@@ -351,18 +437,20 @@ export function createStory({ air, layout, green: greenColor, picked, left, land
       const point = under(x, y);
       if (point?.kind === 'field') pointAt(point);
     },
-    drag(x: number, y: number, start: boolean) {
+    drag(x: number, y: number, starts: boolean) {
       quiet = 0;
       const point = under(x, y);
-      if (start) {
+      if (starts) {
+        start = [x, y];
         holding =
-          point?.kind === 'field' ? 'sun' : point?.kind === 'strip' ? point.strip : 'nothing';
+          point?.kind === 'field' ? 'sky' : point?.kind === 'strip' ? point.strip : 'nothing';
       }
+      if (holding === 'sky' && Math.hypot(x - start[0], y - start[1]) > SLOP) holding = 'sun';
       if (holding === 'sun') {
         const { panel, field } = layout();
         sun.toU = Math.min(Math.max((x - panel[0]) / panel[2], 0.03), 0.97);
         sun.toV = Math.min(Math.max((y - panel[1]) / field, 0.04), 0.97);
-      } else if (holding !== 'nothing') setStrip(holding, x);
+      } else if (typeof holding === 'number') setStrip(holding, x);
     },
     end() {
       quiet = 0;
@@ -373,9 +461,10 @@ export function createStory({ air, layout, green: greenColor, picked, left, land
       quiet = 0;
       const point = under(x, y);
       if (point?.kind === 'field') {
-        if (catchGreen()) return;
+        // A lift can end a drag and tap, and the green it caught is one bead
+        if (catchGreen() || (beads[BEADS - 1]?.time ?? 1) < 0.2) return;
         pointAt(point);
-        launch(inField(dropper.u, dropper.v), next++ % SWATCHES);
+        if (lift(next)) next = (next + 1) % SWATCHES;
       } else if (point?.kind === 'strip') setStrip(point.strip, x);
       else if (point?.kind === 'swatch') pins[point.slot]!.want = 0;
       else if (Math.hypot(x - layout().stop[0], y - layout().stop[1]) < 30) dot.on = false;
@@ -384,16 +473,28 @@ export function createStory({ air, layout, green: greenColor, picked, left, land
     update(dt: number) {
       quiet += dt;
       clicked += dt;
-      alone = quiet > PATIENCE && holding === 'nothing';
+      const alone = isAlone();
+      if (alone && !played) kept = pins.map(({ color, want }) => ({ color, want }));
+      if (!alone && played) for (const [i, pin] of pins.entries()) Object.assign(pin, kept[i]);
+      played = alone;
       if (alone) playAlone(dt);
       else idle = 0;
       dusty = near(dusty, alone ? between(DUSTY, idle, 1) : 0, alone ? 30 : 5, dt);
-      setSun(dt);
+      const steps = Math.max(1, Math.ceil(dt / STEP));
+      for (let i = 0; i < steps; i++) setSun(dt / steps);
       moveBeads(dt);
       settleDot(dt);
       for (const i of [0, 1, 2] as const) held[i] = near(held[i]!, holding === i ? 1 : 0, 16, dt);
-      [hand.x, hand.y] = inField(sun.u, sun.v);
-      hand.pressed = 1 - ramp(0.25, 0, clicked);
+      noted = near(noted, dot.on && dot.since > TALKED ? 0 : 1, 9, dt);
+      // From the blue it clicks to the sun, over to the green in the loupe, and back
+      const free = Math.max(ramp(HOLDS - 0.05, TAKES + 0.05, idle), ramp(12.3, LOOP, idle));
+      const [sunX, sunY] = inField(sun.u, sun.v);
+      const [skyX, skyY] = inField(dropper.u, dropper.v);
+      const [rimX, rimY] = rimSpot();
+      const over = ramp(0.3, 1, loupe);
+      hand.x = sunX + (rimX - sunX) * over + (skyX - sunX) * free;
+      hand.y = sunY + (rimY - sunY) * over + (skyY - sunY) * free;
+      hand.pressed = ramp(0.3, 0, clicked);
       hand.shown = near(hand.shown, alone ? 1 : 0, 8, dt);
     },
   };
