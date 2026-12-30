@@ -16,9 +16,9 @@ export type Take =
 /** Seconds of the viewer's time each phase lasts. */
 const LASTS = {
   rest: 0.45,
-  tug: 0.75,
+  tug: 1,
   slack: 5,
-  after: 3.3,
+  after: 4.6,
   spill: 2.1,
   lift: 0.7,
   lay: 1.2,
@@ -29,17 +29,25 @@ const PATIENCE = 6;
 /** Where the idle hand tugs and yanks, towards the viewer and to the right. */
 const AWAY: V3 = [0.5, -0.02, 0.866];
 /** The idle hand's slow pull, which takes everything with it, in metres per second. */
-const SLOW = 0.95;
-/** Every so many idle rounds the hand is too slow. */
+const SLOW = 1.3;
+/** Of every so many idle rounds, the second is too slow. */
 const FAILS_EVERY = 3;
+/** Seconds of the slow pull. */
+const DRAWN = 1.9;
+/** Seconds a verdict is safe from the next press. */
+const READ = 1.4;
 /** How fast a yank reaches its speed, in metres per second squared, and how far it goes on. */
 const SNATCH = { rate: 160, reach: 5.5 };
 /** Seconds after a flick begins in which its top speed still counts. */
 const MEASURE = 0.055;
+/** Seconds over which a pointer's speed is measured. */
+const WINDOW = 0.05;
 /** The fastest a pointer pulls, in metres per second. */
 const FASTEST = 14;
 /** Metres the things hover over the glass while a cloth is laid. */
 const HOVER = 0.36;
+/** Seconds a verdict stays after the coin has fallen. */
+const LINGERS = 1;
 /** The share of the drop in which they come down, before they are let go. */
 const DOWN = 0.62;
 
@@ -82,10 +90,12 @@ export function createDirector(tempo: Tempo) {
   const hand: V3 = [0, 0, 0];
   const goal: V3 = [0, 0, 0];
   const way: V3 = [0, 0, 0];
-  /** Where the pointer is on the glass, and where it was a frame ago. */
+  /** Where the pointer is on the glass, and the frames it came through: seconds, x and z. */
   const finger: V3 = [0, 0, 0];
-  const lately: V3 = [0, 0, 0];
+  const trail: V3[] = [];
+  const heading: V3 = [0, 0, 0];
   let pressed = false;
+  let mine = false;
   let speed = 0;
   /** The speed a yank was measured at. */
   let measured = 0;
@@ -101,6 +111,8 @@ export function createDirector(tempo: Tempo) {
   let off = false;
   /** Whether nothing stands any more. */
   let spilt = false;
+  /** Seconds since the coin lay down. */
+  let settled = 0;
 
   const enter = (next: Phase) => {
     phase = next;
@@ -120,8 +132,24 @@ export function createDirector(tempo: Tempo) {
     take = by;
     grip = 1;
   };
+  /**
+   * The pointer's speed over the last `WINDOW` seconds, as its events come unevenly, which leaves
+   * its velocity in `heading`.
+   */
+  const clocked = (dt: number) => {
+    trail.push([dt, finger[0], finger[2]]);
+    let took = 0;
+    let k = trail.length - 1;
+    while (k > 0 && took < WINDOW) took += trail[k--]![0];
+    const [, x, z] = trail[k]!;
+    trail.splice(0, k);
+    if (took === 0) return 0;
+    heading[0] = (finger[0] - x) / took;
+    heading[2] = (finger[2] - z) / took;
+    return Math.hypot(heading[0], heading[2]);
+  };
   /** The idle hand is too slow this round. */
-  const clumsy = () => round % FAILS_EVERY === FAILS_EVERY - 1;
+  const clumsy = () => round % FAILS_EVERY === 1;
 
   /** Carries the hand on the way it was yanked, until the cloth is well out of the picture. */
   const follow = (dt: number) => {
@@ -142,10 +170,10 @@ export function createDirector(tempo: Tempo) {
     },
     tug(dt) {
       if (clumsy()) {
-        const pace = SLOW * smooth(clamp(since / 0.5));
+        const pace = SLOW * smooth(clamp(since / 0.4));
         for (let i = 0; i < 3; i++) goal[i] = goal[i]! + AWAY[i]! * pace * dt;
         measured = pace;
-        if (since > 2.6) {
+        if (since > DRAWN) {
           grip = 0;
           enter('after');
         }
@@ -153,30 +181,28 @@ export function createDirector(tempo: Tempo) {
       }
       // Two small tugs, then the yank
       const t = since / LASTS.tug;
-      const strain = 0.028 * Math.sin(clamp(t * 1.15) * Math.PI) ** 2;
+      const strain = (t < 0.5 ? 0.045 : 0.085) * Math.sin(clamp(t) * Math.PI * 2) ** 2;
       for (let i = 0; i < 3; i++) goal[i] = AWAY[i]! * strain;
-      if (t >= 1) whip(AWAY, tempo.pull);
+      if (t >= 1) {
+        mine = false;
+        whip(AWAY, tempo.pull);
+      }
     },
     held(dt) {
-      const pace: V3 = [0, 0, 0];
-      for (let i = 0; i < 3; i++) {
-        pace[i] = (finger[i]! - lately[i]!) / Math.max(dt, 1e-3);
-        goal[i] = finger[i]!;
-      }
-      const now = Math.hypot(...pace);
-      speed += (now - speed) * clock.ease(dt, 30);
-      const turn = clock.ease(dt, 30);
-      for (let i = 0; i < 3; i++) way[i] = way[i]! + (pace[i]! - way[i]!) * turn;
+      speed = clocked(dt);
+      for (let i = 0; i < 3; i++) goal[i] = finger[i]!;
       measured = speed;
-      if (speed > PACE.rides * 1.15 && since > 0.03) whip([...way], speed);
+      if (speed > PACE.rides * 1.15 && since > 0.03) {
+        mine = true;
+        whip(heading, speed);
+      }
     },
     slack() {
       if (since > LASTS.slack) enter('lift');
     },
     whip(dt) {
       if (pressed && since < MEASURE) {
-        const pace = Math.hypot(finger[0] - lately[0], finger[2] - lately[2]) / Math.max(dt, 1e-3);
-        measured = Math.min(Math.max(measured, pace), FASTEST);
+        measured = Math.min(Math.max(measured, clocked(dt)), FASTEST);
       }
       follow(dt);
       if (grip === 0 || (off && travelled > 0.6)) {
@@ -186,7 +212,7 @@ export function createDirector(tempo: Tempo) {
     },
     after(dt) {
       if (clear) follow(dt);
-      if (since > (spilt ? LASTS.spill : LASTS.after)) enter('lift');
+      if (since > (spilt ? LASTS.spill : LASTS.after) || settled > LINGERS) enter('lift');
     },
     lift(dt) {
       if (!clear && since > 0.3) {
@@ -244,6 +270,14 @@ export function createDirector(tempo: Tempo) {
     get speed() {
       return measured;
     },
+    /** The idle hand is pulling too slowly, and everything is on its way down. */
+    get slipping() {
+      return phase === 'tug' && clumsy() && since > 0.9;
+    },
+    /** Whether the last yank was the pointer's. */
+    get mine() {
+      return mine;
+    },
     /** How fast the cloth runs over the edge now, in metres per second of its own time. */
     get running() {
       if (phase === 'lay') return 2.2;
@@ -253,7 +287,7 @@ export function createDirector(tempo: Tempo) {
     get cling() {
       if (phase === 'lay') return 14 * clamp(since / LASTS.lay - 0.55);
       if (phase === 'drop') return 9;
-      return phase === 'rest' ? 3 : 0;
+      return 0;
     },
     /** How soon the cloth comes to rest: a flutter lasts while it flies, and dies as it lies. */
     get calm() {
@@ -271,9 +305,10 @@ export function createDirector(tempo: Tempo) {
     /** The pointer takes the cloth. Returns whether there is any to take. */
     grab(origin: V3, direction: V3, at: V3) {
       quiet = 0;
-      if (phase === 'after' && since > 0.6) enter('lift');
+      if (phase === 'after' && since > READ) enter('lift');
       if (phase !== 'rest' && phase !== 'tug' && phase !== 'slack') return false;
-      for (let i = 0; i < 3; i++) hand[i] = goal[i] = finger[i] = lately[i] = at[i]!;
+      for (let i = 0; i < 3; i++) hand[i] = goal[i] = finger[i] = at[i]!;
+      trail.length = 0;
       pressed = true;
       for (let i = 0; i < 3; i++) way[i] = 0;
       speed = 0;
@@ -296,28 +331,29 @@ export function createDirector(tempo: Tempo) {
     next() {
       quiet = 0;
       if (phase === 'lift' || phase === 'lay' || phase === 'drop') return;
+      if (phase === 'after' && since < READ) return;
       grip = 0;
       enter('lift');
     },
 
     /**
      * Moves on by `dt` seconds of the viewer's time, with the glass `bare` or not and so many things
-     * `standing`, and says what to do to the cloth.
+     * `standing`, whether the coin `lies` flat, and says what to do to the cloth.
      */
-    update(dt: number, bare: boolean, standing: number) {
+    update(dt: number, bare: boolean, standing: number, lies: boolean) {
       off = bare;
       spilt = standing === 0;
+      settled = lies && phase === 'after' ? settled + dt : 0;
       since += dt;
       quiet += dt;
       phases[phase](dt);
       const gone = Math.hypot(goal[0] - hand[0], goal[2] - hand[2]);
       pulling = gone / Math.max(dt * scale, 1e-3);
-      for (let i = 0; i < 3; i++) lately[i] = finger[i]!;
       // The clock drops as a yank bites, and picks up once the cloth is gone
       const biting = phase === 'whip' && since > MEASURE;
-      const lingering = phase === 'after' && clear && since < 0.35;
+      const lingering = phase === 'after' && clear && since < 1.1;
       const wanted = biting || lingering ? tempo.slow : 1;
-      scale += (wanted - scale) * clock.ease(dt, wanted < scale ? 26 : 2.6);
+      scale += (wanted - scale) * clock.ease(dt, wanted < scale ? 26 : 1.7);
       const said = { take, stack, turnedOver };
       take = undefined;
       stack = false;

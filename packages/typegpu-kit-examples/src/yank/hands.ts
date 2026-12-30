@@ -25,6 +25,8 @@ export function createHands(
 ) {
   const { main, velocities, holds, normals } = sheet;
   const nearest = root.createMutable(d.atomic(d.u32));
+  /** The particle last taken hold of. */
+  const held = root.createMutable(d.u32);
   const grab = root.createUniform(Grab);
 
   const seeking = kernelOf(root, ({ gid }) => {
@@ -49,6 +51,7 @@ export function createHands(
     if (gid.x >= COLUMNS || gid.y >= ROWS) return;
     const i = at(gid.x, gid.y);
     const middle = std.atomicLoad(nearest.$) & 0xffff;
+    if (i === middle) held.$ = i;
     const off =
       d.vec2f(
         d.f32(gid.x) - d.f32(middle % COLUMNS),
@@ -70,7 +73,7 @@ export function createHands(
     normals.$[i] = d.vec4f(0, 1, 0, 0);
   });
 
-  /** Stacks the cloth in pleats behind the phone, out of sight, with its front hem on top. */
+  /** Stacks the cloth in pleats under the phone, which hides them, with its front hem on top. */
   const stacking = kernelOf(root, ({ gid }) => {
     'use gpu';
     if (gid.x >= COLUMNS || gid.y >= ROWS) return;
@@ -79,8 +82,8 @@ export function createHands(
     const pleat = std.abs(std.fract(along / 0.5) - 0.5) * 2;
     main.$[i] = d.vec4f(
       d.f32(gid.x) * SPACING - CLOTH_SIZE[0] * 0.5,
-      -0.06 - along * 0.14,
-      -PHONE.half[1] - 0.08 - pleat * 0.24,
+      -0.13 - along * 0.1,
+      -PHONE.half[1] + 0.3 - pleat * 0.24,
       1,
     );
     velocities.$[i] = d.vec4f();
@@ -89,6 +92,7 @@ export function createHands(
   });
 
   return {
+    held,
     /** Lays the cloth down flat at once. */
     drape: (pass: TgpuComputePass) => over(pass, draping),
     /** Folds it away behind the phone, for a hand to draw out. */

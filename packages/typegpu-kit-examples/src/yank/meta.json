@@ -2,7 +2,7 @@
   "title": "Yank",
   "category": "simulations",
   "rarity": "legendary",
-  "description": "The tablecloth trick on a phone's home screen. The wallpaper is a real cloth of 35,840 particles, simulated on the GPU with extended position-based dynamics, and the icons are rigid bodies standing on it. One compute pass steps both, so each foot feels the friction of the cloth that is really under it. Pull slowly and everything rides along, topples and falls off. Yank it fast enough and the cloth is gone before the icons notice. The glass underneath keeps score.",
+  "description": "The tablecloth trick on a phone's home screen. The wallpaper is a real cloth of 28,672 particles, simulated on the GPU with extended position-based dynamics, and the icons are rigid bodies standing on it. One compute pass steps both, so each foot feels the friction of the cloth that is really under it. Pull slowly and everything rides along, topples and falls off. Yank it fast enough and the cloth is gone before the icons notice. The glass underneath keeps score.",
   "line": "Yank the wallpaper out from under the icons. Fast, or they all come with it.",
   "order": 124,
   "hint": "grab the wallpaper and yank it · right-drag to orbit · wheel to zoom",

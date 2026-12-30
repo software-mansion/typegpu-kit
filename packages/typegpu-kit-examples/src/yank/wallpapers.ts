@@ -22,7 +22,7 @@ export const SETS: Readonly<
     low: d.vec3f(1, 0.55, 0.31),
     high: d.vec3f(0.74, 0.25, 0.13),
     print: d.vec3f(1, 0.93, 0.8),
-    reverse: d.vec3f(0.62, 0.2, 0.12),
+    reverse: d.vec3f(0.3, 0.42, 0.5),
   },
   gingham: {
     low: d.vec3f(0.2, 0.44, 0.42),
@@ -131,7 +131,7 @@ export function createPrint(root: TgpuRoot, font: Font) {
       },
     }),
   );
-  const labelled = THINGS.filter(({ label }) => label);
+  const labelled = THINGS.filter(({ label, half }) => label && half[0] < 0.2);
   const words = text.create(root, font, {
     capacity: labelled.length + 1,
     length: 8,

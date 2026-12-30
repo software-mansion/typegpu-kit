@@ -16,7 +16,7 @@ export const FLOOR = -0.56;
 export const GRAVITY = 9.81;
 
 /** The cloth: particles along its width and length, and metres between two of them. */
-export const CLOTH = { columns: 160, rows: 224, spacing: 0.0112, thick: 0.004 } as const;
+export const CLOTH = { columns: 128, rows: 224, spacing: 0.0112, thick: 0.004 } as const;
 export const PARTICLES = CLOTH.columns * CLOTH.rows;
 export const CLOTH_SIZE = [
   (CLOTH.columns - 1) * CLOTH.spacing,

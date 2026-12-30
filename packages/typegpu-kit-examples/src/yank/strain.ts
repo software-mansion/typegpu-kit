@@ -12,9 +12,14 @@ const RELAX = 1.55;
 export function createStrain(
   root: TgpuRoot,
   points: readonly [TgpuMutable<typeof Points>, TgpuMutable<typeof Points>],
-  parted: TgpuMutable<typeof Points>,
-  moment: TgpuUniform<typeof Moment>,
+  given: {
+    /** How far folds that touch push a particle, found in even steps. */
+    parted: TgpuMutable<typeof Points>;
+    tick: TgpuMutable<d.U32>;
+    moment: TgpuUniform<typeof Moment>;
+  },
 ) {
+  const { parted, tick, moment } = given;
   /** Pulls the cloth straight between particles `stride` apart, from one buffer into the other. */
   return STRIDES.map((stride, pass) => {
     const from = points[pass % 2];
@@ -75,7 +80,8 @@ export function createStrain(
         const share = std.select(d.f32(1), 0.5, inX && inY);
         next += around * (share * moment.$.body * p.w);
       }
-      if (pass === 0) next += parted.$[i].xyz * p.w;
+      // Not while the cloth is being laid, so that no crumple holds itself shut
+      if (pass === 0 && tick.$ % 2 === 0 && moment.$.cling === 0) next += parted.$[i].xyz * p.w;
       to.$[i] = d.vec4f(next, p.w);
     });
   });

@@ -99,7 +99,7 @@ export function createVeil(root: TgpuRoot, cloth: Cloth, studio: Studio, print: 
 
       // Threads, seen until they are finer than two pixels
       const fine = 1100 / look.weave;
-      const near = std.saturate(1.6 - edge * fine * 0.9);
+      const near = std.saturate(1.5 - edge * fine * 1.6);
       const ply = weft.at * fine;
       const twill = std.sin(ply.x + ply.y * 0.5) * near;
       const nap = std.sin(ply.y * 1.7 - ply.x * 0.3) * near;
@@ -114,7 +114,7 @@ export function createVeil(root: TgpuRoot, cloth: Cloth, studio: Studio, print: 
 
       let dye = dyeAt(look.wallpaper, weft.at, edge);
       // A soft shade round the print sets it off from a light dye
-      dye *= 1 - ink.y * 0.6;
+      dye *= 1 - ink.y * 0.78;
       dye = std.mix(dye, look.print, ink.x * 0.96);
       dye = std.mix(std.mix(dye, look.reverse, 0.72), dye, std.select(d.f32(0), 1, facing));
       dye *= 1 - seam * 0.45 - hem * 0.08;
@@ -137,7 +137,7 @@ export function createVeil(root: TgpuRoot, cloth: Cloth, studio: Studio, print: 
 
       const half = std.normalize(toSun + toEye);
       const lit = std.saturate(std.dot(normal, toSun) * 1.5 + 0.1);
-      const shine = gloss(thread, half, d.f32(90)) * 0.24 + gloss(cross, half, d.f32(26)) * 0.1;
+      const shine = gloss(thread, half, d.f32(60)) * 0.15 + gloss(cross, half, d.f32(20)) * 0.08;
       const graze = std.pow(1 - std.saturate(std.dot(normal, toEye)), 3.5);
       const silk = std.mix(dye, d.vec3f(1), 0.35);
       light += silk * sun * (shine * lit * share * look.sheen);

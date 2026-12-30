@@ -84,7 +84,7 @@ export function createIcons(root: TgpuRoot, options: IconsOptions) {
       clay: CLAYS[kind],
       metal: k === COIN ? 1 : 0,
       half: shapes[k].half,
-      rough: k === COIN ? 0.24 : k === DOCK ? 0.28 : 0.2,
+      rough: k === COIN ? 0.32 : k === DOCK ? 0.28 : 0.2,
     })),
   );
   const smooth = root.createSampler({
@@ -126,7 +126,9 @@ export function createIcons(root: TgpuRoot, options: IconsOptions) {
     'use gpu';
     const thing = std.min(d.u32(at.thing + 0.5), COUNT - 1);
     const skin = Skin(skins.$[thing]);
-    const p = at.local.xy / skin.half.xy;
+    // A coin has a face on both sides
+    const turnedSide = std.select(d.f32(1), -1, at.own.z < 0);
+    const p = (at.local.xy * d.vec2f(turnedSide, 1)) / skin.half.xy;
     const reach = d.vec2f(skin.cell.z, 1);
     const uv = (skin.cell.xy + (p * d.vec2f(0.5, -0.5) + 0.5) * reach) / CELLS;
     const across = std.dpdx(uv);
@@ -134,7 +136,7 @@ export function createIcons(root: TgpuRoot, options: IconsOptions) {
     let color = d.vec3f(skin.clay);
     let normal = std.normalize(at.normal);
     let rough = d.f32(skin.rough);
-    if (skin.cell.w > 0 && at.own.z > 0.3) {
+    if (skin.cell.w > 0 && std.abs(at.own.z) > 0.3 && (at.own.z > 0 || skin.metal > 0)) {
       const face = std.textureSampleGrad(faces.sheet.$, smooth.$, uv, across, down);
       const step = 0.0035;
       const right = std.textureSampleGrad(
@@ -153,8 +155,10 @@ export function createIcons(root: TgpuRoot, options: IconsOptions) {
       ).w;
       const body = bodies.$[thing];
       const slope = d.vec2f(face.w - right, face.w - above) * 0.75;
-      const flat = std.smoothstep(0.3, 0.9, at.own.z);
-      normal = std.normalize(normal + turned(body.turn, d.vec3f(slope * flat, 0)));
+      const flat = std.smoothstep(0.3, 0.9, std.abs(at.own.z));
+      normal = std.normalize(
+        normal + turned(body.turn, d.vec3f(slope * d.vec2f(turnedSide, 1) * flat, 0)),
+      );
       color = std.mix(color, face.xyz, flat);
       if (skin.metal > 0) rough = std.mix(0.3, 0.16, face.w);
     }
@@ -232,7 +236,8 @@ export function createIcons(root: TgpuRoot, options: IconsOptions) {
       'use gpu';
       const eye = cameras.current.$.position * d.vec3f(1, -1, 1);
       // It fades with height, as a polished screen's reflection does
-      const seen = std.exp(-at.world.y * 2.2);
+      const facing = std.dot(std.normalize(at.normal), std.normalize(eye - at.world));
+      const seen = std.exp(-at.world.y * 2.2) * std.smoothstep(0, 0.3, facing);
       return d.vec4f(std.min(glazed(at, eye), d.vec3f(1.6)) * seen, seen);
     },
     draw: (pass) => pass.drawIndexed(shells.parts[PHONE_ROW].first),

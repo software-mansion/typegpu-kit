@@ -11,6 +11,7 @@ import {
 } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { FLOOR } from './stage.ts';
+import type { Verdict } from './verdict.ts';
 import { SETS, WALLPAPERS } from './wallpapers.ts';
 
 /** The key light: a big softbox behind the phone, to the left, its size as an angle across. */
@@ -34,6 +35,9 @@ const PANELS = [
   const right = std.normalize(std.cross(d.vec3f(0, 1, 0), front));
   return { ...panel, front, right, up: std.cross(front, right) };
 });
+
+/** What the backdrop passes through between two colours. */
+const PALE = d.vec3f(1.05, 0.95, 0.84);
 
 const room = (direction: d.v3f) => {
   'use gpu';
@@ -70,7 +74,7 @@ export const Set = d.struct({
   weave: d.f32,
 });
 
-export function createStudio(root: TgpuRoot) {
+export function createStudio(root: TgpuRoot, verdict: Verdict) {
   const sky = environment.create(root, { size: 128, settings: { intensity: 0.56 } });
   const light = lighting.create(root, {
     shadow: { extent: 3.4, size: 2048, reach: 3, center: [0, -0.15, 0], format: 'depth32float' },
@@ -100,7 +104,8 @@ export function createStudio(root: TgpuRoot) {
     const uv = pixel / passes.viewport.$.size;
     const off = (uv - d.vec2f(0.46, 0.66)) * d.vec2f(1.1, 1.35);
     const pool = std.exp(-std.dot(off, off) * 2.6);
-    return std.mix(set.$.high, set.$.low, pool) * std.mix(0.62, 1.05, pool);
+    const light = std.mix(set.$.high, set.$.low, pool) * std.mix(0.62, 1.05, pool);
+    return verdict.over(light, pixel);
   };
 
   const backdrop = passes.drawing({
@@ -146,6 +151,10 @@ export function createStudio(root: TgpuRoot) {
 
   const fill: Inject = (cfg) => cfg.pipe(light.inject()).pipe(sky.inject());
   let baked = false;
+  /** The wallpaper the backdrop is easing to, from the one before, and how far it has come. */
+  let to = 0;
+  let from = 0;
+  let come = 1;
 
   return {
     light,
@@ -153,6 +162,27 @@ export function createStudio(root: TgpuRoot) {
     fill,
     backdrop,
     floor,
+    /** Dresses the picture for wallpaper `which`, its cloth as rough, glossy and coarse as given. */
+    dress(which: number, look: { rough: number; sheen: number; weave: number }) {
+      if (which !== to) {
+        from = to;
+        to = which;
+        come = 0;
+      }
+      const { print: ink, reverse: back } = SETS[WALLPAPERS[which]!];
+      set.patch({ print: ink, reverse: back, wallpaper: which, ...look });
+    },
+    /** Eases the backdrop on by `dt` seconds, through a paler light than either end. */
+    ease(dt: number) {
+      if (come === 1) return;
+      come = Math.min(come + dt / 1.1, 1);
+      const t = come * come * (3 - 2 * come);
+      const pale = 0.8 * Math.sin(t * Math.PI);
+      const a = SETS[WALLPAPERS[from]!];
+      const b = SETS[WALLPAPERS[to]!];
+      const between = (x: d.v3f, y: d.v3f) => std.mix(std.mix(x, y, t), PALE, pale);
+      set.patch({ low: between(a.low, b.low), high: between(a.high, b.high) });
+    },
     /** Bakes the softboxes into reflections in the first frame. */
     bake(frame: Frame) {
       if (baked) return;

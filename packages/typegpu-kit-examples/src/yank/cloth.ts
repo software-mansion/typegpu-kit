@@ -73,9 +73,10 @@ export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) 
   const [main] = points;
 
   const hands = createHands(root, { main, velocities, holds, normals });
-  let steps = 0;
+  /** Counts the steps of a frame, as `tick` does on the GPU. */
+  let odd = 0;
   const layers = createLayers(root, main);
-  const straining = createStrain(root, points, layers.parted, moment);
+  const straining = createStrain(root, points, { parted: layers.parted, tick, moment });
 
   const predicting = kernelOf(root, ({ gid }) => {
     'use gpu';
@@ -106,7 +107,7 @@ export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) 
         if (past < -PHONE.rim && next.y < -0.005) {
           next.y = THICK * 0.5;
           start = d.vec3f(next);
-        } else if (past > 0 && next.y < -PHONE.rim && next.y > -PHONE.thick) {
+        } else if (past > -PHONE.rim && sunk < -PHONE.rim - 0.004) {
           const out = std.normalize(outward + d.vec2f(0, 1e-5)) * std.min(THICK * 0.5 - sunk, 0.02);
           next += d.vec3f(out.x, 0, out.y);
           start = d.vec3f(next);
@@ -272,16 +273,17 @@ export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) 
     const x = d.i32(gid.x);
     const y = d.i32(gid.y);
     const p = pointAt(x, y);
-    const right = pointAt(x + 1, y);
-    const left = pointAt(x - 1, y);
-    const ahead = pointAt(x, y + 1);
-    const back = pointAt(x, y - 1);
-    const across = (right - left) * 2 + pointAt(x + 1, y + 1) - pointAt(x - 1, y + 1);
-    const along = (ahead - back) * 2 + pointAt(x + 1, y + 1) - pointAt(x + 1, y - 1);
+    // Over two particles each way, so the shading runs smooth over what the solver leaves
+    const right = pointAt(x + 2, y);
+    const left = pointAt(x - 2, y);
+    const ahead = pointAt(x, y + 2);
+    const back = pointAt(x, y - 2);
+    const across = (right - left) * 2 + pointAt(x + 2, y + 2) - pointAt(x - 2, y + 2);
+    const along = (ahead - back) * 2 + pointAt(x + 2, y + 2) - pointAt(x + 2, y - 2);
     const facing = std.cross(across, along);
     const normal = facing / std.max(std.length(facing), 1e-9);
     // Above 0 in a hollow and below 0 on a ridge, over a spacing
-    const hollow = std.dot((right + left + ahead + back) * 0.25 - p, normal) / SPACING;
+    const hollow = std.dot((right + left + ahead + back) * 0.25 - p, normal) / (SPACING * 2);
     normals.$[at(gid.x, gid.y)] = d.vec4f(normal, hollow);
     if (p.y > -0.01 && roundRect(p.xz, PHONE_HALF, PHONE.corner) < 0) {
       std.atomicAdd(covering.$, 1);
@@ -299,6 +301,13 @@ export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) 
     tick,
     ...hands,
 
+    /** Starts a frame's steps. */
+    begin() {
+      odd = 0;
+      tick.write(0);
+      covering.write(0);
+    },
+
     /** Steps the cloth, with `between` stepping the bodies on it. */
     step(pass: TgpuComputePass, between: () => void) {
       over(pass, predicting);
@@ -307,7 +316,7 @@ export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) 
       over(pass, mapping);
       between();
       // Folds drift slowly against each other, so every other step finds them
-      if (steps++ % 2 === 0) layers.part(pass);
+      if (odd++ % 2 === 0) layers.part(pass);
       for (const strain of straining) over(pass, strain);
       over(pass, settling);
       pass.setPipeline(counting);

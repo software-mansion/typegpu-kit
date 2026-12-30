@@ -76,7 +76,7 @@ export function createLayers(root: TgpuRoot, main: TgpuMutable<typeof Points>) {
         }
       }
     }
-    parted.$[i] = d.vec4f(push * (0.35 / std.max(count, 1)), 0);
+    parted.$[i] = d.vec4f(push * (0.4 / std.max(count, 1)), 0);
   });
 
   return {

@@ -35,7 +35,7 @@ const BOUNCE = { share: 0.22, above: 0.35 };
  * The coin's rim catches the cloth on one side, which twists it: the cloth's speed it takes, and
  * how fast it is spun up and to, in radians per second.
  */
-const TWIST = { above: 1.6, rate: 300, spin: 27 };
+const TWIST = { above: 1.6, rate: 300, spin: 36 };
 /** How strongly the things are drawn to where they hover, and held upright there. */
 const HOVER = { pull: 90, damp: 15, turn: 110, steady: 18 };
 
@@ -344,10 +344,12 @@ export function createSolver(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>,
     if (shape.coin > 0 && !hovering) {
       if (now.twist > 0 && gripped > TWIST.above && spin.y < TWIST.spin && body.upright > 0.8) {
         spin.y += TWIST.rate * now.dt;
+        // It is spun about the upright, so what lean the cloth gave it dies down
+        spin *= d.vec3f(1, 0, 1) * (1 - std.min(40 * now.dt, 0.5)) + d.vec3f(0, 1, 0);
       }
       // Rolling friction stops a coin that stands still, and hardly slows one that spins
       const still = std.length(spin) < 4 && body.upright > 0.97;
-      if (grounded) spin *= 1 - std.min(std.select(d.f32(0.12), 6, still) * now.dt, 0.5);
+      if (grounded) spin *= 1 - std.min(std.select(d.f32(0.08), 6, still) * now.dt, 0.5);
     } else if (grounded) {
       spin *= 1 - std.min(0.8 * now.dt, 0.5);
     }

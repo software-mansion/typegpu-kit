@@ -14,7 +14,7 @@ import {
   type Scope,
   type Surface,
 } from '@typegpu/kit';
-import { d, std } from 'typegpu';
+import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createAudio } from './audio.ts';
@@ -25,10 +25,13 @@ import { createFaces } from './faces.ts';
 import { createIcons } from './icons.ts';
 import { createScreen } from './screen.ts';
 import { COIN, COUNT, DOCK, PARTICLES, PLAYERS, STEPS, type V3 } from './stage.ts';
+import { createShot, REST, type Move } from './shot.ts';
 import { createStudio } from './studio.ts';
+import { createTouch } from './touch.ts';
 import { createVeil } from './veil.ts';
 import { HANDLE } from './weave.ts';
-import { createPrint, SETS, WALLPAPERS } from './wallpapers.ts';
+import { createVerdict } from './verdict.ts';
+import { createPrint, WALLPAPERS } from './wallpapers.ts';
 
 export interface SceneOptions {
   /** The font of the labels and the score, as `text.font` takes it. */
@@ -43,32 +46,21 @@ const FABRICS = {
 } as const;
 type Fabric = keyof typeof FABRICS;
 
-/** The camera at rest, and what a yank adds to it. */
-const SHOT = {
-  rest: { yaw: 0.38, pitch: 0.76, distance: 3.55 },
-  yank: { yaw: 0.14, pitch: -0.24, distance: -0.25, height: 0 },
-  /** While the things hang in the air, and while they lie on the floor. */
-  laying: { yaw: 0.04, pitch: -0.06, distance: 0.55, height: 0.1 },
-  spill: { yaw: 0.1, pitch: 0.06, distance: 1.7, height: -0.42 },
-  still: { yaw: 0, pitch: 0, distance: 0, height: 0 },
-  target: [-0.03, -0.05, 0.1],
-  fov: 0.52,
-} as const;
 /** Steps that settle the first cloth before the first picture. */
-const SETTLE = 260;
+const SETTLE = 60;
 /** The share of the cloth on the glass under which it counts as bare. */
 const BARE = 0.004;
 /** A body leaning past this no longer stands: the cosine of its lean. */
 const STANDS = 0.86;
 /** The same for the coin, which leans as it spins. */
-const LEANS = 0.5;
+const LEANS = 0.35;
 
 /** The tablecloth trick: a phone's wallpaper as a real cloth, and its icons standing on it. */
 export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const values = {
     fabric: 'silk' as Fabric,
     /** Speed of the idle hand's yank, in metres per second. */
-    pull: 8,
+    pull: 7.5,
     /** How fast time runs during a yank. */
     slow: 0.13,
     sound: 0.7,
@@ -76,9 +68,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const view = cameras.orbit(root, {
     size: surface,
-    ...SHOT.rest,
-    target: [...SHOT.target],
-    fov: SHOT.fov,
+    yaw: REST.yaw,
+    pitch: REST.pitch,
+    distance: REST.distance,
+    target: REST.target,
+    fov: 0.52,
     near: 0.2,
     far: 40,
     pitchRange: [0.12, 1.45],
@@ -101,7 +95,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   });
 
   const sans = text.font(root, options.font);
-  const studio = createStudio(root);
+  const verdict = createVerdict(root, sans);
+  const studio = createStudio(root, verdict);
   const bodies = createBodies(root);
   const cloth = createCloth(root, bodies);
   const solver = createSolver(root, bodies, cloth);
@@ -109,6 +104,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const faces = createFaces(root, sans);
   const glass = createScreen(root, sans);
   const veil = createVeil(root, cloth, studio, print);
+  const touch = createTouch(root, cloth);
+  const shot = createShot(view);
   const icons = createIcons(root, { surface, bodies, faces, screen: glass });
 
   const under = passes
@@ -127,10 +124,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       color: screen.color,
       depth: screen.depth,
       resolve: screen.hdr,
-      shared: [occlusion, faces.sheet, print.sheet, glass.sheet, icons.mirror.color],
+      shared: [occlusion, faces.sheet, print.sheet, glass.sheet, verdict.sheet, icons.mirror.color],
     })
     .pipe(studio.fill);
   scene.add(icons.drawing, veil.drawing, veil.handle, studio.floor, studio.backdrop);
+  scene.add(touch.drawing);
   prepass.add(icons.drawing, veil.drawing, studio.floor);
   studio.light.shadow?.add(icons.drawing, veil.drawing, veil.handle);
 
@@ -152,42 +150,23 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   let fresh = true;
   let bare = false;
+  /** Whether the coin has come to lie flat. */
+  let lies = false;
+  /** The fastest yank of the reader's own that left something standing. */
+  let best = 0;
   let standing: number = PLAYERS;
   let time = 0;
   let lit = 0;
+  /** How much of the verdict shows. */
+  let told = 0;
   let wallpaper = 0;
-  /** What the shot adds to the camera now. */
-  const shot = { yaw: 0, pitch: 0, distance: 0, height: 0 };
   const gust = d.vec3f();
 
-  /** The backdrop's colours, easing from one wallpaper's to the next's. */
-  const low = d.vec3f(SETS.swell.low);
-  const high = d.vec3f(SETS.swell.high);
-
   const dress = () => {
-    const name = WALLPAPERS[wallpaper % WALLPAPERS.length]!;
     const { rough, sheen, weave } = FABRICS[values.fabric];
-    studio.set.write({
-      ...SETS[name],
-      low,
-      high,
-      wallpaper: wallpaper % WALLPAPERS.length,
-      rough,
-      sheen,
-      weave,
-    });
+    studio.dress(wallpaper, { rough, sheen, weave });
   };
-
-  const repaint = (dt: number) => {
-    const to = SETS[WALLPAPERS[wallpaper % WALLPAPERS.length]!];
-    if (std.distance(low, to.low) + std.distance(high, to.high) < 1e-3) return;
-    const share = clock.ease(dt, 3.2);
-    for (let k = 0; k < 3; k++) {
-      low[k]! += (to.low[k]! - low[k]!) * share;
-      high[k]! += (to.high[k]! - high[k]!) * share;
-    }
-    studio.set.patch({ low, high });
-  };
+  dress();
 
   const settings: Settings<typeof values> = {
     values,
@@ -233,32 +212,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     },
   };
 
-  /** Moves the camera down and in as the cloth goes, on top of the reader's own orbit. */
-  const film = (dt: number) => {
-    const { phase } = director;
-    let to: Readonly<typeof shot> = SHOT.still;
-    if (phase === 'lift' || phase === 'lay') to = SHOT.laying;
-    else if (phase !== 'rest' && phase !== 'drop' && standing < PLAYERS / 2) to = SHOT.spill;
-    else if (phase === 'whip' || phase === 'after') to = SHOT.yank;
-    const share = clock.ease(dt, 1.7);
-    const by = (part: keyof typeof shot) => {
-      const step = (to[part] - shot[part]) * share;
-      shot[part] += step;
-      return step;
-    };
-    view.goal.yaw += by('yaw');
-    view.goal.pitch += by('pitch');
-    view.goal.distance += by('distance') * fit;
-    view.goal.target[1] += by('height');
-  };
-  /** How much farther the eye stands in a narrow picture. */
-  let fit = 1;
-  const frameUp = () => {
-    const wanted = Math.max(1, 1.12 / (surface.width / surface.height));
-    if (wanted === fit) return;
-    view.goal.distance *= wanted / fit;
-    fit = wanted;
-    view.jump();
+  /** The camera's move for what is going on. */
+  const move = (): Move => {
+    const { phase, since } = director;
+    if (phase === 'lift' || phase === 'lay') return 'laying';
+    if (phase === 'rest' || phase === 'drop') return 'still';
+    if (standing < PLAYERS / 2 || director.slipping) return 'spill';
+    if (phase === 'after') return since > 1.2 ? 'coin' : 'yank';
+    return phase === 'whip' ? 'yank' : 'still';
   };
 
   return {
@@ -267,16 +228,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     pointing,
 
     frame(frame: Frame) {
-      const dt = Math.min(frame.dt, 0.1);
+      // Below 25 frames a second everything slows down together, the hand with the cloth
+      const dt = Math.min(frame.dt, 1 / 25);
       time += dt;
-      frameUp();
-      const { take, stack, turnedOver } = director.update(dt, bare, standing);
+      shot.frameUp(surface.width / surface.height);
+      const { take, stack, turnedOver } = director.update(dt, bare, standing, lies);
       if (turnedOver) {
-        wallpaper++;
+        wallpaper = (wallpaper + 1) % WALLPAPERS.length;
         dress();
       }
-      repaint(dt);
-      film(dt);
+      studio.ease(dt);
+      shot.film(move(), dt);
       view.update(dt);
 
       bare = (covering.take() ?? (bare ? 0 : PARTICLES)) < PARTICLES * BARE;
@@ -290,6 +252,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           const least = k === COIN ? LEANS : STANDS;
           if (k !== DOCK && body.upright > least && body.position.y > -0.05) up++;
         }
+        lies = latest[COIN]!.upright < 0.12;
         // What fell stays fallen
         standing = Math.min(standing, up);
       }
@@ -324,8 +287,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         twist: director.phase === 'whip' ? 1 : 0,
         time,
       });
-      cloth.tick.write(0);
-      cloth.covering.write(0);
+      cloth.begin();
 
       const compute = frame.encoder.beginComputePass();
       if (fresh) {
@@ -338,7 +300,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           origin: take.by === 'ray' ? d.vec3f(...take.origin) : d.vec3f(),
           direction: take.by === 'ray' ? d.vec3f(...take.direction) : d.vec3f(0, 0, 1),
           chosen: take.by === 'ray' ? -1 : HANDLE,
-          wide: take.by === 'hem' ? 6 : 0.62,
+          wide: take.by === 'hem' ? 1.15 : 0.62,
           deep: 0.14,
           hand: d.vec3f(...hand),
         });
@@ -349,8 +311,16 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       compute.end();
       fresh = false;
 
-      const on = director.phase === 'lift' || director.phase === 'lay' ? 0.35 : 1;
-      lit += (on - lit) * clock.ease(dt, 4);
+      const over = phase === 'after';
+      if (over && director.mine && standing > 0) best = Math.max(best, director.speed);
+      lit += ((phase === 'lift' || phase === 'lay' ? 0.35 : 1) - lit) * clock.ease(dt, 4);
+      told += ((over ? 1 : 0) - told) * clock.ease(dt, over ? 5 : 8);
+      if (over) verdict.write(frame, standing, director.speed, best);
+      verdict.show(told, shot.tall);
+      touch.show(
+        director.grip > 0 && (phase === 'tug' || phase === 'held' || phase === 'whip'),
+        clock.ease(dt, 14),
+      );
       glass.reading.write({ speed: director.speed, lit, standing: standing / PLAYERS });
       glass.write(frame, standing, director.speed, 'still standing');
 
