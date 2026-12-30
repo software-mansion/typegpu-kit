@@ -33,6 +33,7 @@ import { ui as emberMirrorUi } from './ember-mirror/ui.ts';
 import flowField from './flow-field/meta.json';
 import forest from './forest/meta.json';
 import hexIsle from './hex-isle/meta.json';
+import infinitePizza from './infinite-pizza/meta.json';
 import jellies from './jellies/meta.json';
 import jellyWorld from './jelly-world/meta.json';
 import jumpFlood from './jump-flood/meta.json';
@@ -211,6 +212,9 @@ const list: Example[] = [
   example('forest', forest, () => import('./forest/scene.ts')),
   example('hex-isle', hexIsle, () => import('./hex-isle/scene.ts'), {
     assets: () => import('./hex-isle/assets.ts'),
+  }),
+  example('infinite-pizza', infinitePizza, () => import('./infinite-pizza/scene.ts'), {
+    assets: () => import('./infinite-pizza/assets.ts'),
   }),
   example('jellies', jellies, () => import('./jellies/scene.ts')),
   example('jelly-world', jellyWorld, () => import('./jelly-world/scene.ts'), {

@@ -1,0 +1,129 @@
+// Slices on their way out: each lifts, trails its cheese, snaps free and flies off to somebody
+
+import {
+  apply,
+  CIRCLE,
+  compose,
+  CORNER,
+  invert,
+  RADIUS,
+  type Isometry,
+  type Point,
+  type Word,
+} from './plane.ts';
+
+/** Slices in the air at once, and cheese strings from each. */
+export const PULLS = 3;
+export const STRINGS = 9;
+/** Seconds a slice hangs by its cheese, and in all. */
+const SNAP = 1.15;
+const LIFE = 2.3;
+/** How far the slice's inside reaches on screen once lifted, in disk radii. */
+const SIZE = 0.3;
+
+const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+const smooth = (t: number) => {
+  const s = Math.min(Math.max(t, 0), 1);
+  return s * s * (3 - 2 * s);
+};
+/** Settles at 1 after swinging a little past it. */
+const spring = (t: number) => 1 - Math.exp(-5.5 * t) * Math.cos(9 * t);
+
+/** The slice's middle, 0.406 from its corner, and points along its three sides. */
+const MIDDLE: Point = [0.406 * Math.cos(Math.PI / 8), 0.406 * Math.sin(Math.PI / 8)];
+const ROOTS: readonly Point[] = Array.from({ length: STRINGS }, (_, k) => {
+  const side = k % 3;
+  const t = 0.2 + 0.3 * Math.floor(k / 3) + 0.045 * side;
+  if (side === 0) return [CORNER * t, 0];
+  if (side === 1) return [CORNER * t * Math.SQRT1_2, CORNER * t * Math.SQRT1_2];
+  // Round the far side's arc between the two corners
+  const angle = (at: Point) => Math.atan2(at[1] - CIRCLE[1], at[0] - CIRCLE[0]);
+  const from = angle([CORNER, 0]);
+  const to = angle([CORNER * Math.SQRT1_2, CORNER * Math.SQRT1_2]);
+  const turn = from + (((to - from + 3 * Math.PI) % (2 * Math.PI)) - Math.PI) * t;
+  return [CIRCLE[0] + RADIUS * Math.cos(turn), CIRCLE[1] + RADIUS * Math.sin(turn)];
+});
+
+export interface Pull {
+  /** From the disk to the triangle, moving with the pizza. */
+  map: Isometry;
+  readonly word: Word;
+  age: number;
+  /** Where it flies, in radians. */
+  readonly away: number;
+  snapped: boolean;
+}
+
+/** A slice as drawn: moved from `anchor` by `shift`, scaled, turned, and `height` over the pizza. */
+export interface Pose {
+  readonly anchor: Point;
+  readonly shift: Point;
+  readonly scale: number;
+  readonly turn: number;
+  readonly height: number;
+}
+
+export const poseOf = ({ map, age, away }: Pull): Pose => {
+  const back = invert(map);
+  const anchor = apply(back, MIDDLE);
+  const tip = apply(back, [0, 0]);
+  const size = Math.max(Math.hypot(tip[0] - anchor[0], tip[1] - anchor[1]), 0.004);
+  const lifted = spring(age / 0.55);
+  const left = Math.max(age - SNAP, 0) / (LIFE - SNAP);
+  // It strains against the cheese, then goes
+  const out = 0.36 * smooth(age / SNAP) + 3.1 * left * left;
+  return {
+    anchor,
+    shift: [Math.cos(away) * out, Math.sin(away) * out],
+    scale: mix(1, Math.max(SIZE / size, 1.12), smooth(age / 0.9) * 0.9) * (1 + 0.08 * (lifted - 1)),
+    turn: 0.12 * Math.sin(age * 5) * smooth(age / 0.3) + left * 1.3,
+    height: smooth(age / 0.5) + left,
+  };
+};
+
+/** Where a point of the disk goes with a posed slice. */
+export const carried = ({ anchor, shift, scale, turn }: Pose, [x, y]: Point): Point => {
+  const [dx, dy] = [(x - anchor[0]) * scale, (y - anchor[1]) * scale];
+  const [c, s] = [Math.cos(turn), Math.sin(turn)];
+  return [anchor[0] + shift[0] + dx * c - dy * s, anchor[1] + shift[1] + dx * s + dy * c];
+};
+
+/** A cheese string's ends on the hole and on the slice, and how much holds, 0 once snapped. */
+export const stringsOf = (pull: Pull, pose: Pose) => {
+  const back = invert(pull.map);
+  return ROOTS.map((root, k) => {
+    const from = apply(back, root);
+    // They give way one after another
+    const gives = SNAP * (0.62 + 0.38 * (((k * 5) % STRINGS) / (STRINGS - 1)));
+    const to = carried(pose, from);
+    const swing = 0.035 * Math.sin(pull.age * 9 + k * 2.4) * smooth(pull.age / 0.4);
+    const run = Math.max(Math.hypot(to[0] - from[0], to[1] - from[1]), 1e-3);
+    const bend: Point = [(-(to[1] - from[1]) / run) * swing, ((to[0] - from[0]) / run) * swing + 0.03];
+    return { from, to, bend, holds: 1 - smooth((pull.age - gives + 0.1) / 0.16) };
+  });
+};
+
+export function createPulls(events: { readonly snap: () => void }) {
+  const flying: Pull[] = [];
+  return {
+    flying,
+    add(map: Isometry, word: Word) {
+      const [x, y] = apply(invert(map), MIDDLE);
+      // Away from the middle, or up and to the right for a slice already there
+      const away = Math.hypot(x, y) > 0.12 ? Math.atan2(y, x) : -0.8;
+      if (flying.length === PULLS) flying.shift();
+      flying.push({ map, word, age: 0, away, snapped: false });
+    },
+    update(dt: number, move: Isometry) {
+      for (const pull of flying) {
+        pull.map = compose(pull.map, move);
+        pull.age += dt;
+        if (pull.age > SNAP && !pull.snapped) {
+          pull.snapped = true;
+          events.snap();
+        }
+      }
+      while (flying[0] && flying[0].age > LIFE) flying.shift();
+    },
+  };
+}

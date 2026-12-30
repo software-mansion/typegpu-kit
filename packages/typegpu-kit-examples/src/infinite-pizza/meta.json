@@ -1,0 +1,10 @@
+{
+  "title": "Infinite pizza",
+  "category": "techniques",
+  "rarity": "rare",
+  "description": "A pizza with infinitely many equal slices. It is cut along straight lines of the hyperbolic plane, drawn in the Poincaré disk: eight slices meet at every tip, all the same size, and the crust is infinitely far away. Mirrors fold each pixel into one slice, whole numbers modulo a prime name it, and a drag is a true hyperbolic move.",
+  "line": "Infinitely many equal slices, and you can never reach the crust.",
+  "order": 154,
+  "hint": "drag the pizza · tap to take a slice",
+  "poster": { "seconds": 2 }
+}
