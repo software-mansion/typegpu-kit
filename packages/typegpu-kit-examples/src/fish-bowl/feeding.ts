@@ -23,10 +23,10 @@ import {
 /** Distance from a fish's middle to the pellet it nibbles at. */
 const MOUTH = 0.6;
 /**
- * Largest |a| of a move worth keeping, 6 from the middle, where a fish is a pixel long. A move's
+ * Largest |a| of a move worth keeping, 4.8 from the middle, where a fish is a few pixels long. A move's
  * numbers grow as e^(distance / 2), so far ones would lose their digits.
  */
-const FAR = Math.cosh(3);
+const FAR = Math.cosh(2.4);
 const RUSH = 1.9;
 /** How far away a fish sees food, and the seconds until a pellet nobody eats is gone. */
 const SIGHT = 2.3;
@@ -50,6 +50,8 @@ export interface Food {
   age: number;
   /** 0 once eaten. */
   size: number;
+  /** Whether lane fish have come for it. */
+  called: boolean;
 }
 
 export function createFeeding(limits: { fish: number; drops: number }) {
@@ -97,17 +99,16 @@ export function createFeeding(limits: { fish: number; drops: number }) {
     drop(at: Complex) {
       // The oldest goes, and the fish after it turn home
       if (drops.length === limits.drops) drops.shift()!.size = 0;
-      const food: Food = { at, age: 0, size: 0.1 };
-      drops.push(food);
-      // Fish on their way home turn round for it first
-      for (const one of fish) one.food ??= food;
+      drops.push({ at, age: 0, size: 0.1, called: false });
     },
 
-    /** Calls the nearest lane fish to food nobody is after, while there are places. */
+    /** Calls the nearest lane fish to food that is new or that nobody is after, while there are places. */
     call(tile: Tile, swum: number, beat: number) {
       for (const food of drops) {
         if (fish.length === limits.fish) return;
-        if (food.size === 0 || fish.some((one) => one.food === food)) continue;
+        if (food.size === 0) continue;
+        if (food.called && fish.some((one) => one.food === food)) continue;
+        food.called = true;
         for (const { fish: one, far } of around(tile, food.at, swum)) {
           if (fish.length === limits.fish || far > SIGHT) break;
           const place = apply(inverse(one.now), [0, 0]);
