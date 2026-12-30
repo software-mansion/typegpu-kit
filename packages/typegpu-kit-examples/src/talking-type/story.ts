@@ -14,6 +14,8 @@ const WRITTEN = 0.8;
 const OUT = 11;
 const LED = 7;
 /** Seconds from the call until every letter is back, and what the page rests then. */
+/** Seconds the creature is there before it is seen, more than the first answer takes to let go. */
+const AHEAD = 1.3;
 /** Seconds until all of its lines have left the bubble. */
 const LEAVING = 2.4;
 const BACK = 2.5;
@@ -130,7 +132,7 @@ export function createStory(chat: Chat, opening: number, begin: (topic: number) 
     },
     /** Whether the creature is there, or about to be. */
     get near() {
-      return now > freed - 0.9 && now < called + 1.3;
+      return now > freed - AHEAD && now < called + 1.3;
     },
     /** Asks question `next` once the answer is back in its bubble. */
     ask(next: number) {
