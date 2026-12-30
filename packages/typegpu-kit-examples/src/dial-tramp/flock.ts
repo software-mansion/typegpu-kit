@@ -51,9 +51,6 @@ export function createFlock(root: TgpuRoot, state: State) {
     set gravity(value: number) {
       gravity = value;
     },
-    get seen() {
-      return report.latest;
-    },
     /** What the GPU last said of `ball`, unless it was placed anew since. */
     at(ball: number) {
       const seen = report.latest?.[ball];

@@ -88,8 +88,8 @@ export function createLcd(): Lcd {
 
   const write = (text: string, x: number, y: number, sx = 1, sy = sx) => {
     for (const letter of text) {
-      const columns = FONT[letter];
-      for (let i = 0; columns && i < 5; i++) {
+      const columns = FONT[letter] ?? '0000000000';
+      for (let i = 0; i < 5; i++) {
         const column = parseInt(columns.slice(i * 2, i * 2 + 2), 16);
         for (let j = 0; j < 7; j++) if ((column >> j) & 1) box(x + i * sx, y + j * sy, sx, sy);
       }
@@ -108,21 +108,28 @@ export function createLcd(): Lcd {
 
   const faces: Record<Caller, (x: number, y: number, mouth: number, blink: boolean) => void> = {
     sheep(x, y, mouth, blink) {
-      // A cloud of wool in outline, with a dark face in its middle between two ears
+      // Seen from the side: a cloud of wool on four legs, with a dark head that bleats
       const wool = (grow: number, on: boolean) => {
         for (let k = 0; k < 9; k++) {
-          const angle = ((k + 0.25) / 9) * Math.PI * 2;
-          disc(x + Math.cos(angle) * 11, y + Math.sin(angle) * 8.6, 4.4 + grow, 4.4 + grow, on);
+          const angle = ((k + 0.5) / 9) * Math.PI * 2;
+          disc(x + 4 + Math.cos(angle) * 8, y - 1 + Math.sin(angle) * 4.6, 4 + grow, 4 + grow, on);
         }
       };
+      for (const leg of [-4, 0, 7, 11]) box(x + leg, y + 7, 2, 7);
       wool(1, true);
       wool(0, false);
-      disc(x, y, 10, 8, false);
-      for (const side of [-1, 1]) disc(x + side * 8.4, y - 2, 3.6, 1.7);
-      disc(x, y - 1, 5.4, 5);
-      disc(x, y + 4, 4.2, 5 + mouth);
-      eyes(x, y - 2, 3, 1.4, blink, false);
-      disc(x, y + 5, 1.4 + mouth, 0.4 + mouth * 2, false);
+      disc(x + 4, y - 1, 7, 4, false);
+      const lift = Math.round(mouth * 2);
+      const top = y - 5 - lift;
+      disc(x - 9, top, 5.6, 6.6, false);
+      disc(x - 9, top, 4.5, 5.6);
+      // The jaw drops away from the snout
+      box(x - 16, top + 1, 7, 3);
+      if (mouth > 0.2) box(x - 15, top + 4 + lift, 7, 2);
+      disc(x - 4, top - 3, 3.4, 1.6);
+      disc(x - 10, top - 6, 3.4, 2, false);
+      if (blink) box(x - 11, top - 1, 3, 1, false);
+      else box(x - 11, top - 2, 2, 2, false);
     },
     ghost(x, y, mouth, blink) {
       disc(x, y - 3, 11, 12);
@@ -156,7 +163,13 @@ export function createLcd(): Lcd {
       eyes(x, y - 4, 5, 1.8, blink, false);
       for (let u = -4; u <= 4; u++) {
         const lip = y + 4 - Math.round((u * u) / 7);
-        box(x + u, lip - Math.round((1 - Math.abs(u) / 5) * mouth * 2), 1, 1 + Math.round(mouth * 3), false);
+        box(
+          x + u,
+          lip - Math.round((1 - Math.abs(u) / 5) * mouth * 2),
+          1,
+          1 + Math.round(mouth * 3),
+          false,
+        );
       }
     },
     cat(x, y, mouth, blink) {

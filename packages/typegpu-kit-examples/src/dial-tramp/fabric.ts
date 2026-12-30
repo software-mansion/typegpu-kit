@@ -56,14 +56,10 @@ export function createFabric(
     const row = Math.floor(quad / across);
     // Quads split along the diagonal that runs to the middle, which keeps the hem round
     const leaning = column < across / 2 === row < across / 2;
-    const turn = leaning
-      ? [0, SIDE, SIDE + 1, 0, SIDE + 1, 1]
-      : [0, SIDE, 1, 1, SIDE, SIDE + 1];
+    const turn = leaning ? [0, SIDE, SIDE + 1, 0, SIDE + 1, 1] : [0, SIDE, 1, 1, SIDE, SIDE + 1];
     return at + turn[i % 6]!;
   });
-  const indices = root
-    .createBuffer(d.arrayOf(d.u32, corners.length), corners)
-    .$usage('index');
+  const indices = root.createBuffer(d.arrayOf(d.u32, corners.length), corners).$usage('index');
   const skin = cloth.skin.buffer.as('readonly');
   const flat = state.flat;
   const balls = state.balls.buffer.as('readonly');
@@ -148,7 +144,7 @@ export function createFabric(
       const ink = printed(vertex.key, disc, blur);
       const base = colours.$[vertex.key].xyz;
       // Stretched threads open up, and the pale core of the knit shows
-      let colour = std.mix(base, base * 0.6 + d.vec3f(0.32, 0.26, 0.24), tight * 0.5);
+      let colour = std.mix(base, base * 0.62 + d.vec3f(0.36, 0.27, 0.24), tight * 0.8);
       colour = std.mix(colour, PAINT.ink, ink);
       colour *= 1 - (1 - loop.x * loop.y) * 0.14 * fine;
       // The hem: a folded band with a line of stitches
@@ -160,11 +156,12 @@ export function createFabric(
       colour = std.mix(colour, PAINT.ink, seam);
 
       const open = shaded(vertex.key, vertex.world, normal);
-      const cloth = materials.glossy(colour * 0.74, 0.62);
-      cloth.occlusion = open;
-      cloth.emission = base * (state.places.$[vertex.key].pulse.y * 0.5 * (1 - hem * 0.7));
+      const satin = materials.glossy(colour * 0.74, 0.62);
+      satin.occlusion = open;
+      satin.emission =
+        base * (state.places.$[vertex.key].pulse.y * 0.75 * (1 - hem * 0.7) * (1 - ink));
       const point = shading.pointAt(vertex.world, normal);
-      const lit = shading.shade(cloth, point);
+      const lit = shading.shade(satin, point);
       // Satin: light caught along the edge of every fold
       const rim = std.pow(1 - std.saturate(std.dot(normal, eye)), 3);
       const sheen = (colour * 0.8 + 0.05) * (rim * 0.4 * open);

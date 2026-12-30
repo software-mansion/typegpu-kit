@@ -27,11 +27,21 @@ const NOTES = [
   261.6, 293.7, 329.6, 392, 440, 523.3, 587.3, 659.3, 784, 880, 220, 246.9, 130.8,
 ] as const;
 
-export function createAudio(): Sounds & { enabled: boolean; wake(): void; destroy(): void } {
+/** The low note of each chord the crowd lands on, home at the last, in hertz. */
+const CHORDS = [174.6, 196, 130.8] as const;
+
+export function createAudio(): Sounds & {
+  enabled: boolean;
+  wake(): void;
+  destroy(): void;
+  readonly awake: boolean;
+} {
   let context: AudioContext | undefined;
   let out: AudioNode | undefined;
   /** When the last tones started, to keep a burst of them quiet. */
   let recent: number[] = [];
+  /** Until when a chord covers the keys' own sounds. */
+  let covered = 0;
 
   /** Starts sound, which browsers allow only after a touch. */
   const wake = () => {
@@ -115,9 +125,13 @@ export function createAudio(): Sounds & { enabled: boolean; wake(): void; destro
   const audio = {
     enabled: true,
     wake,
+    get awake() {
+      return context !== undefined;
+    },
     key(key: number, strength: number) {
       if (!context) return;
       const now = context.currentTime;
+      if (now < covered) return;
       recent = recent.filter((at) => now - at < 0.12);
       recent.push(now);
       const level = (0.35 + 0.65 * strength) / Math.sqrt(recent.length);
@@ -132,6 +146,15 @@ export function createAudio(): Sounds & { enabled: boolean; wake(): void; destro
       voice('sine', note * 3.98, note * 3.98, 0.05 * level, 0.12, { attack: 0.002 });
       const deep = key === CALL ? 70 : 118;
       voice('sine', deep * 1.9, deep, 0.34 * level, key === CALL ? 0.5 : 0.22);
+    },
+    chord(step: number) {
+      if (!context) return;
+      covered = context.currentTime + 0.18;
+      const root = CHORDS[step % CHORDS.length]!;
+      [1, 1.5, 2, 2.52, 3, 4].forEach((share, k) => {
+        voice('triangle', root * share, root * share, 0.13, 1.1, { delay: k * 0.008 });
+      });
+      voice('sine', 150, 48, 0.6, 0.45, { attack: 0.003 });
     },
     ring() {
       for (let k = 0; k < 6; k++) {

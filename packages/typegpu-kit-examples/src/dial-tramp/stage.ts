@@ -58,30 +58,31 @@ const room = (direction: d.v3f) => {
 const Table = d.struct({ position: d.vec4f, world: d.vec3f });
 
 /** A table without an end in the backdrop's colour, showing only what falls on it. */
-const tableUnder = (occlusion: ao.Ao) => passes.drawing({
-  label: 'table',
-  Vertex: Table,
-  at: (vertexIndex) => {
-    'use gpu';
-    const corner = d.vec2f(
-      std.select(-1, 1, vertexIndex === 1 || vertexIndex === 2 || vertexIndex === 4),
-      std.select(-1, 1, vertexIndex === 2 || vertexIndex === 4 || vertexIndex === 5),
-    );
-    const world = d.vec3f(corner.x * 120, HEIGHT.table, corner.y * 120);
-    return Table({ position: cameras.toClip(world), world });
-  },
-  pixelOf: (vertex) => {
-    'use gpu';
-    const point = shading.pointAt(vertex.world, d.vec3f(0, 1, 0));
-    const sun = shading.sunShare(point);
-    const open = occlusion.at(vertex.world);
-    const shade = std.mix(d.vec3f(0.6, 0.4, 0.42), d.vec3f(1), sun * 0.85 + 0.15);
-    return d.vec4f(PAINT.backdrop * shade * (std.mix(0.55, 1, open) * 1.12), 1);
-  },
-  draw(pass) {
-    pass.draw(6);
-  },
-});
+const tableUnder = (occlusion: ao.Ao) =>
+  passes.drawing({
+    label: 'table',
+    Vertex: Table,
+    at: (vertexIndex) => {
+      'use gpu';
+      const corner = d.vec2f(
+        std.select(-1, 1, vertexIndex === 1 || vertexIndex === 2 || vertexIndex === 4),
+        std.select(-1, 1, vertexIndex === 2 || vertexIndex === 4 || vertexIndex === 5),
+      );
+      const world = d.vec3f(corner.x * 120, HEIGHT.table, corner.y * 120);
+      return Table({ position: cameras.toClip(world), world });
+    },
+    pixelOf: (vertex) => {
+      'use gpu';
+      const point = shading.pointAt(vertex.world, d.vec3f(0, 1, 0));
+      const sun = shading.sunShare(point);
+      const open = occlusion.at(vertex.world);
+      const shade = std.mix(d.vec3f(0.6, 0.4, 0.42), d.vec3f(1), sun * 0.85 + 0.15);
+      return d.vec4f(PAINT.backdrop * shade * (std.mix(0.55, 1, open) * 1.12), 1);
+    },
+    draw(pass) {
+      pass.draw(6);
+    },
+  });
 
 export function createStage(root: Scope, surface: Surface) {
   const view = cameras.orbit(root, {
@@ -93,7 +94,7 @@ export function createStage(root: Scope, surface: Surface) {
     near: 0.5,
     far: 160,
     pitchRange: [0.25, 1.45],
-    distanceRange: [4, 60],
+    distanceRange: [2, 60],
     damping: 9,
   });
   const screen = targets.create(root, surface, {

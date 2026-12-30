@@ -10,7 +10,7 @@ const DOWN = 48;
 /** An eye: where it sits on a ball of radius 1, its own radius, and the pupil's half angle. */
 const EYE = { x: 0.3, y: 0.36, z: 0.68, radius: 0.33, pupil: 0.62 };
 /** How far a pupil turns from straight ahead, in radians. */
-const TURN = 0.75;
+const TURN = 0.46;
 
 const Vertex = d.struct({
   position: d.vec4f,
@@ -52,6 +52,12 @@ const outline = (way: d.v3f) => {
   return hit;
 };
 
+/** A direction or offset flattened as the ball is by an impact. */
+const flattened = (v: d.v3f, squash: number) => {
+  'use gpu';
+  return v * d.vec3f(1 + squash * 0.5, 1 - squash, 1 + squash * 0.5);
+};
+
 export function createFaces(root: TgpuRoot, state: State) {
   const corners: number[] = [];
   for (let i = 0; i < DOWN; i++) {
@@ -88,12 +94,6 @@ export function createFaces(root: TgpuRoot, state: State) {
       up: turned(std.cross(ahead, right), axis, angle),
       ahead: turned(ahead, axis, angle),
     });
-  };
-
-  /** A direction or offset flattened as the ball is by an impact. */
-  const flattened = (v: d.v3f, squash: number) => {
-    'use gpu';
-    return v * d.vec3f(1 + squash * 0.5, 1 - squash, 1 + squash * 0.5);
   };
 
   const drawing = passes.drawing({
@@ -144,16 +144,14 @@ export function createFaces(root: TgpuRoot, state: State) {
         );
         const aside = std.length(seen.xy);
         const angle = std.min(std.atan2(aside, seen.z), TURN);
-        const aim = d.vec3f(
-          (seen.xy / std.max(aside, 1e-4)) * std.sin(angle),
-          std.cos(angle),
-        );
+        const aim = d.vec3f((seen.xy / std.max(aside, 1e-4)) * std.sin(angle), std.cos(angle));
         const soft = (blur * 1.2) / EYE.radius;
         const spread = std.acos(std.clamp(std.dot(hit.normal, aim), -1, 1));
         const pupil = std.smoothstep(EYE.pupil + soft, EYE.pupil - soft, spread);
         const beat = std.fract(now.$ * 0.31 + d.f32(vertex.ball) * 0.37);
-        const blink = std.smoothstep(0.03, 0, std.abs(beat - 0.5));
-        const lid = std.mix(std.mix(0.62, 1.4, std.saturate((ball.wide - 1) * 3)), -1.1, blink);
+        // Never while the eyes are wide open
+        const blink = std.smoothstep(0.03, 0, std.abs(beat - 0.5)) * std.step(ball.wide, 1.2);
+        const lid = std.mix(std.mix(0.9, 1.5, std.saturate((ball.wide - 1) * 3)), -1.1, blink);
         const covered = std.smoothstep(lid - soft, lid + soft, hit.normal.y + hit.normal.z * 0.12);
         const inner = std.mix(d.vec3f(0.95), d.vec3f(0.012, 0.012, 0.02), pupil);
         // The seam where the eyeball leaves the ball is soft and a little dark

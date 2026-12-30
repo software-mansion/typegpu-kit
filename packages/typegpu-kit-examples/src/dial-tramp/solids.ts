@@ -27,14 +27,16 @@ export function sweep(
   const indices: number[] = [];
   const quarter = turn / 4;
   /** Each corner's fan of directions, so a corner's first direction repeats the last one's. */
-  const rim = Array.from({ length: 4 }, (_, corner) =>
-    Array.from({ length: quarter + 1 }, (_, i) => {
-      const angle = ((corner + i / quarter) * Math.PI) / 2;
-      const right = corner === 0 || corner === 3 ? 1 : -1;
-      const near = corner < 2 ? 1 : -1;
-      return [Math.cos(angle), Math.sin(angle), (right * w) / 2, (near * d) / 2] as const;
-    }),
-  ).flat();
+  const rim = [0, 1, 2, 3]
+    .map((corner) =>
+      Array.from({ length: quarter + 1 }, (_, i) => {
+        const angle = ((corner + i / quarter) * Math.PI) / 2;
+        const right = corner === 0 || corner === 3 ? 1 : -1;
+        const near = corner < 2 ? 1 : -1;
+        return [Math.cos(angle), Math.sin(angle), (right * w) / 2, (near * d) / 2] as const;
+      }),
+    )
+    .flat();
 
   const slope = (i: number): readonly [number, number] => {
     const a = profile[Math.max(i - 1, 0)]!;

@@ -33,22 +33,20 @@ function ring(radius: number): meshPool.ModelData {
 
 /** The dark well under a key's fabric. */
 const well = (radius: number) =>
-  sweep(
-    [
-      [RING.middle * radius - tubeOf(radius) * 0.4, -0.02],
-      [RING.middle * radius - tubeOf(radius) * 0.4, HEIGHT.floor],
-      [0.001, HEIGHT.floor],
-    ],
-  );
+  sweep([
+    [RING.middle * radius - tubeOf(radius) * 0.4, -0.02],
+    [RING.middle * radius - tubeOf(radius) * 0.4, HEIGHT.floor],
+    [0.001, HEIGHT.floor],
+  ]);
 
-const slab = (w: number, d: number, corner: number, bevel: number, low: number, high: number) =>
+const slab = (w: number, deep: number, corner: number, bevel: number, low: number, high: number) =>
   sweep(
     [
       [corner - bevel, low],
       ...round(corner - bevel, low + bevel, bevel, -90, 0),
       ...round(corner - bevel, high - bevel, bevel, 0, 90),
     ],
-    { w: w - corner * 2, d: d - corner * 2, cap: true },
+    { w: w - corner * 2, d: deep - corner * 2, cap: true },
   );
 
 export function createToy(root: Scope, state: State) {
@@ -89,7 +87,9 @@ export function createToy(root: Scope, state: State) {
       ] as const;
     }),
   );
-  const hole = pool.add(meshes.cylinder({ radius: HOLES.radius, height: 0.02, radialSegments: 24 }));
+  const hole = pool.add(
+    meshes.cylinder({ radius: HOLES.radius, height: 0.02, radialSegments: 24 }),
+  );
   const things = instances.create(root, pool, { capacity: 96 });
 
   return {

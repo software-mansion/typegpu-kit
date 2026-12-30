@@ -2,11 +2,11 @@
 
 import type { Dial } from './dial.ts';
 import { ticksIn, type Flock, type Landing, type Point } from './flock.ts';
-import { HASH, STAR, type Layout } from './layout.ts';
+import { HASH, keyAt, STAR, type Layout } from './layout.ts';
 import { BALLS } from './state.ts';
 
-/** How deep a press pushes, and how much deeper a full pull. */
-const DEPTH = { press: 0.78, pull: 0.3 };
+/** How deep a press pushes, and how much deeper a full pull goes, which leaves the ball in sight. */
+const DEPTH = { press: 0.78, pull: -0.2 };
 /** How far off the middle a ball can be pulled, in radii, and the pull that begins to aim. */
 const PULL = { most: 0.5, aims: 0.5 };
 /** Keys' widths flown for each width pulled. */
@@ -20,6 +20,16 @@ const MOON = 7;
 /** Balls of one flock: the most a player gets by splitting them. */
 const MOST = 12;
 
+/** The key nearest a point of the keys' plane. */
+const keyOf = (layout: Layout, x: number, z: number) =>
+  layout.keys.reduce(
+    (best, key, i) => {
+      const away = Math.hypot(x - key.x, z - key.z) - key.radius;
+      return away < best.away ? { i, away } : best;
+    },
+    { i: 0, away: Infinity },
+  ).i;
+
 export function createPlay(flock: Flock, dial: Dial) {
   /** The ball under the finger, its key, and where the finger is on the plane of the keys. */
   let held: { ball: number; key: number; x: number; z: number; since: number } | undefined;
@@ -28,15 +38,6 @@ export function createPlay(flock: Flock, dial: Dial) {
   /** Seconds since anything was touched. */
   let quiet = 0;
   let turn = 0;
-
-  const keyOf = (layout: Layout, x: number, z: number) =>
-    layout.keys.reduce(
-      (best, key, i) => {
-        const away = Math.hypot(x - key.x, z - key.z) - key.radius;
-        return away < best.away ? { i, away } : best;
-      },
-      { i: 0, away: Infinity },
-    ).i;
 
   /** The ball that rests on `key`, else one that is away, else the next in turn. */
   const pick = (key: number) => {
@@ -92,17 +93,18 @@ export function createPlay(flock: Flock, dial: Dial) {
     get quiet() {
       return quiet;
     },
+    get holding() {
+      return held !== undefined;
+    },
     get moon() {
       return moon > 0;
     },
-    /** Presses the key at a point of the keys' plane, and returns whether there is one. */
+    /** Presses the key at a point of the keys' plane, if there is one. */
     press(layout: Layout, x: number, z: number, tick: number) {
+      const key = keyAt(layout, x, z);
+      if (key < 0) return;
       quiet = 0;
       if (held) release(layout, tick);
-      const key = layout.keys.findIndex(
-        (each) => Math.hypot(x - each.x, z - each.z) < each.radius * 1.25,
-      );
-      if (key < 0) return false;
       const ball = pick(key);
       const { x: kx, z: kz } = layout.keys[key]!;
       if (!flock.at(ball)?.riding || flock.at(ball)?.key !== key) {
@@ -111,7 +113,6 @@ export function createPlay(flock: Flock, dial: Dial) {
       held = { ball, key, x, z, since: 0 };
       releasing = false;
       dial.press(key);
-      return true;
     },
     move(x: number, z: number) {
       if (!held || releasing) return;
@@ -155,6 +156,7 @@ export function createPlay(flock: Flock, dial: Dial) {
       const { at, goal } = aimOf(layout);
       flock.hold(held.ball, at);
       if (goal >= 0) {
+        dial.light(goal, 0.8);
         const { x, z } = layout.keys[goal]!;
         flock.gaze(held.ball, [x, 0.4, z]);
       } else {

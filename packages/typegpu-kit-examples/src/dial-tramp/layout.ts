@@ -68,11 +68,7 @@ export interface Layout {
   };
 }
 
-const grid = (
-  columns: readonly number[],
-  rows: readonly number[],
-  call: Key,
-): readonly Key[] => [
+const grid = (columns: readonly number[], rows: readonly number[], call: Key): readonly Key[] => [
   ...CELLS.map(([column, row]) => ({ x: columns[column]!, z: rows[row]!, radius: 1 })),
   call,
 ];

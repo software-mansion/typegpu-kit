@@ -24,6 +24,8 @@ const BOUNCE = 0.45;
 const TIRED = 3.2;
 /** Where a ball waits while it is away. */
 const NOWHERE = d.vec3f(0, -40, 0);
+/** The `goal` of a ball that leaves for good. */
+const GONE = -2;
 
 export function createBalls(root: TgpuRoot, state: State) {
   const { balls, orders, places, world, near, pushes, ticks } = state;
@@ -73,9 +75,9 @@ export function createBalls(root: TgpuRoot, state: State) {
       return;
     }
     if (go === GO.away) {
-      ball.$.velocity = d.vec3f(ball.$.velocity.x * 0.2, 26, ball.$.velocity.z * 0.2 + 1);
+      ball.$.velocity = d.vec3f(ball.$.velocity.x * 0.2, 33, ball.$.velocity.z * 0.2 + 1);
       ball.$.flip = d.vec4f(-1, 0, 0, 0.8);
-      ball.$.goal = -1;
+      ball.$.goal = GONE;
       ball.$.due = 0;
       ball.$.riding = 0;
       ball.$.air = 0;
@@ -203,7 +205,7 @@ export function createBalls(root: TgpuRoot, state: State) {
         ball.gaze = order.position + d.vec3f(0, 0, 20);
       }
       ball.radius = RADIUS;
-      if (order.live < 0.5 || ball.position.y > 26) {
+      if (order.live < 0.5 || (ball.goal === GONE && ball.position.y > 30)) {
         ball.size = 0;
         ball.position = d.vec3f(NOWHERE);
         ball.velocity = d.vec3f();
@@ -227,7 +229,8 @@ export function createBalls(root: TgpuRoot, state: State) {
         press = std.saturate(-ball.position.y) * 0.16;
       } else {
         ball.velocity += push;
-        ball.velocity.y -= g * STEP;
+        // One that leaves for good flies on, past the viewer
+        ball.velocity.y -= std.select(g, 0, ball.goal === GONE) * STEP;
         const left = (ball.due - d.f32(ticks.$)) * STEP;
         if (ball.riding === 0 && ball.goal >= 0 && left > 0.08) {
           // Knocked off its way, it still finds its key in time

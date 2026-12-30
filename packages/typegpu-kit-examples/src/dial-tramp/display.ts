@@ -43,8 +43,7 @@ export function createDisplay(root: TgpuRoot) {
   /** Whether the pixel at `cell` is on. */
   const on = (cell: d.v2f) => {
     'use gpu';
-    const inside =
-      cell.x >= 0 && cell.y >= 0 && cell.x < LCD.columns && cell.y < LCD.rows;
+    const inside = cell.x >= 0 && cell.y >= 0 && cell.x < LCD.columns && cell.y < LCD.rows;
     const x = d.u32(std.clamp(cell.x, 0, LCD.columns - 1));
     const y = d.u32(std.clamp(cell.y, 0, LCD.rows - 1));
     const words = picture.$[y];
@@ -97,10 +96,11 @@ export function createDisplay(root: TgpuRoot) {
     },
   });
 
+  let up: readonly [number, number, number] = [0, 1, 0];
   return {
     drawing,
     arrange({ display }: Layout) {
-      const up = [0, Math.cos(display.lean), -Math.sin(display.lean)] as const;
+      up = [0, Math.cos(display.lean), -Math.sin(display.lean)];
       // The panel lies a hair in front of its housing
       const lift = 0.04;
       panel.write({
@@ -108,8 +108,10 @@ export function createDisplay(root: TgpuRoot) {
         up: d.vec4f(...up, 0.9),
       });
     },
-    show(bits: Uint32Array) {
+    /** Shows the picture, its panel brighter by `flash`. */
+    show(bits: Uint32Array, flash: number) {
       picture.write(bits);
+      panel.patch({ up: d.vec4f(...up, 0.9 + flash * 0.9) });
     },
   };
 }

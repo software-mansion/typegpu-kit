@@ -47,7 +47,7 @@ export const Ball = d.struct({
   landings: d.u32,
   /** The key it landed on last, or -1. */
   key: d.i32,
-  /** The key it flies to, or -1. */
+  /** The key it flies to, -1 for none, or -2 as it leaves for good. */
   goal: d.i32,
   /** 1 from a landing to the launch that follows. */
   riding: d.u32,
@@ -181,13 +181,15 @@ function evenly(corners: readonly d.v4f[]): number[] {
  * surface curved like a parabola, so that no crease shows where the grid folds along its diagonals.
  */
 function slopesOf(offsets: readonly (readonly [number, number])[]): d.v2f[] {
-  const terms = offsets.map(([x, y]) => [x, y, x * x, x * y, y * y].map((t, i) => (i < 2 ? t : t * 16)));
+  const terms = offsets.map(([x, y]) =>
+    [x, y, x * x, x * y, y * y].map((t, i) => (i < 2 ? t : t * 16)),
+  );
   // The normal equations, solved for the two slopes by Gauss-Jordan elimination
-  const rows = Array.from({ length: 5 }, (_, i) => [
-    ...Array.from({ length: 5 }, (_, j) =>
+  const rows = [0, 1, 2, 3, 4].map((i) => [
+    ...[0, 1, 2, 3, 4].map((j) =>
       terms.reduce((sum, term) => sum + term[i]! * term[j]!, i === j ? 1e-7 : 0),
     ),
-    ...Array.from({ length: 5 }, (_, j) => (i === j ? 1 : 0)),
+    ...[0, 1, 2, 3, 4].map((j) => (i === j ? 1 : 0)),
   ]);
   for (let i = 0; i < 5; i++) {
     const lead = rows[i]!.map((value) => value / rows[i]![i]!);

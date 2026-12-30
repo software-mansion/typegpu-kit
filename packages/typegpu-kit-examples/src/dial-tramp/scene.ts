@@ -11,7 +11,7 @@ import { createFabric } from './fabric.ts';
 import { createFaces } from './faces.ts';
 import { createFlock } from './flock.ts';
 import { createGlyphs } from './glyphs.ts';
-import { CALL, KEYS, TALL, WIDE, type Layout } from './layout.ts';
+import { CALL, keyAt, KEYS, TALL, WIDE, type Layout } from './layout.ts';
 import { createPlay } from './play.ts';
 import { createShow, type Shot } from './show.ts';
 import { createSprings } from './springs.ts';
@@ -27,9 +27,12 @@ const PATIENCE = 8;
 const MOON = 0.22;
 /** World units the whole toy needs across and up the picture, and how the camera looks at it. */
 const FRAMING = {
-  wide: { across: 15.4, up: 13.3, pitch: 0.9, yaw: 0, ahead: -1.4 },
+  wide: { across: 15.4, up: 13.8, pitch: 0.9, yaw: 0, ahead: -1.4 },
   tall: { across: 9.2, up: 16.6, pitch: 1.0, yaw: 0, ahead: -0.55 },
 } as const;
+
+const layoutFor = ({ width, height }: { width: number; height: number }) =>
+  width >= height * 0.95 ? WIDE : TALL;
 
 /** A phone whose keys are trampolines: thirteen fabrics solved on the GPU, dialled by bouncing. */
 export async function createScene(root: Scope, surface: Surface) {
@@ -49,6 +52,8 @@ export async function createScene(root: Scope, surface: Surface) {
   );
   stage.addFlat(display.drawing);
   stage.addTable();
+  // Laid out before compiling, which then knows every mesh
+  toy.arrange(layoutFor(surface));
   await root.compile();
 
   const audio = createAudio();
@@ -91,6 +96,8 @@ export async function createScene(root: Scope, surface: Surface) {
   /** The camera's goal as last set here, which differs from the view's once somebody orbits. */
   let aimed: Shot | undefined;
   let orbited = false;
+  /** Seconds left for the camera to glide back into the show. */
+  let settling = 0;
 
   /** The view of the whole toy that fits the picture. */
   const whole = ({ name, deck }: Layout): Shot => {
@@ -121,7 +128,7 @@ export async function createScene(root: Scope, surface: Surface) {
 
   /** Lays the keys out again when the picture turns from wide to tall or back. */
   const arrange = () => {
-    const next = surface.width >= surface.height * 0.95 ? WIDE : TALL;
+    const next = layoutFor(surface);
     if (next === layout) return;
     layout = next;
     cloth.lay(next);
@@ -133,21 +140,23 @@ export async function createScene(root: Scope, surface: Surface) {
     sim.reset();
     aimed = undefined;
     orbited = false;
-    aim(show.shot(next, whole(next)), true);
+    aim(show.shot(next, whole(next), surface.width / surface.height), true);
     warming = WARM_UP;
   };
   let warming = 0;
 
   const ray = { origin: [0, 0, 0] as cameras.Out3, direction: [0, 0, 1] as cameras.Out3 };
+  /** Where a pointer meets the keys' plane, and the viewer's eye. */
   const spot: [number, number, number] = [0, 0, 0];
+  const seat: [number, number, number] = [0, 0, 0];
   const onKeys = (x: number, y: number) => {
     view.rayAt(x, y, ray);
     return cameras.hitHeight(ray, 0, spot, { grazing: 1e-3 }) !== undefined;
   };
 
   const touch = (x: number, y: number) => {
-    if (!layout || !onKeys(x, y)) return;
     audio.wake();
+    if (!layout || !onKeys(x, y) || keyAt(layout, spot[0], spot[2]) < 0) return;
     if (!playing) {
       playing = true;
       show.stop();
@@ -158,7 +167,8 @@ export async function createScene(root: Scope, surface: Surface) {
 
   const pointing: Pointing = {
     press(x, y) {
-      touch(x, y);
+      // Hosts report a tap after the stroke that began it
+      if (!play.holding) touch(x, y);
       play.end();
     },
     drag(x, y, start) {
@@ -172,13 +182,24 @@ export async function createScene(root: Scope, surface: Surface) {
 
   const pulses = new Float32Array(KEYS);
   /** What throws the fabrics this frame: the caller's voice on the call key, and everything at once. */
-  const throwing = () => {
+  const throwing = (now: Layout) => {
     pulses.fill(0);
     const { call, mouth } = dial;
     if (call === undefined) return;
+    // Each ring runs through the keys as a wave from the call key
+    for (const at of CALLING.rings) {
+      const since = call - at;
+      const { x, z } = now.keys[CALL]!;
+      now.keys.forEach((key, i) => {
+        const late = since - Math.hypot(key.x - x, key.z - z) / 26;
+        if (i === CALL || late < 0 || late > 0.07) return;
+        pulses[i] = 260;
+        dial.light(i, 0.9);
+      });
+    }
     const word = (call - CALLING.loud) % 0.72;
-    if (call > CALLING.loud && call < CALLING.end && word < 0.07) pulses[CALL] = 300;
-    else pulses[CALL] = Math.sin(time * 95) * mouth * 70;
+    if (call > CALLING.loud && call < CALLING.end && word < 0.07) pulses[CALL] = 230;
+    else if (mouth > 0) pulses[CALL] = Math.sin(time * 95) * mouth * 70;
     if (playing && play.throwing) pulses.fill(420);
   };
 
@@ -190,7 +211,7 @@ export async function createScene(root: Scope, surface: Surface) {
     frame(frame: Frame) {
       arrange();
       const now = layout!;
-      const dt = Math.min(frame.dt, 0.1) * values.speed;
+      const dt = Math.min(frame.dt, 1 / 15) * values.speed * (playing ? 1 : show.pace);
       time += dt;
 
       flock.landings((landing) => {
@@ -199,6 +220,7 @@ export async function createScene(root: Scope, surface: Surface) {
       });
       const gravity = 38 * values.gravity * (play.moon ? MOON : 1);
       flock.gravity = gravity;
+      dial.muted = !playing && !audio.awake && values.sound;
       dial.update(dt);
       if (playing) {
         play.update(dt, now, ticks);
@@ -211,18 +233,23 @@ export async function createScene(root: Scope, surface: Surface) {
           show.begin(now, ticks, true);
         }
       } else {
-        show.update(dt, now, spot);
+        show.update(ticks, now, seat);
       }
-      throwing();
+      throwing(now);
 
-      aim(playing ? whole(now) : show.shot(now, whole(now)));
+      // The show's camera is exact, but glides in from wherever a player left it
+      settling = playing ? 1 : Math.max(settling - dt, 0);
+      aim(
+        playing ? whole(now) : show.shot(now, whole(now), surface.width / surface.height),
+        settling === 0,
+      );
       view.update(dt);
-      cameras.eyeOf(view.pose, spot);
+      cameras.eyeOf(view.pose, seat);
 
       const steps = sim.update(dt) + warming;
       warming = 0;
       state.world.write({
-        viewer: d.vec4f(...spot, 1),
+        viewer: d.vec4f(...seat, 1),
         gravity,
         thread: 9e5,
         bend: 8e3,
@@ -236,12 +263,12 @@ export async function createScene(root: Scope, surface: Surface) {
       ticks += steps;
 
       faces.now.write(time);
-      faces.eye.write(d.vec4f(...spot, 1));
-      const target = view.pose.target;
-      const away = Math.hypot(spot[0] - target[0], spot[1] - target[1], spot[2] - target[2]);
+      faces.eye.write(d.vec4f(...seat, 1));
+      const target = (!playing && !orbited && aimed?.focus) || view.pose.target;
+      const away = Math.hypot(seat[0] - target[0], seat[1] - target[1], seat[2] - target[2]);
       // Close by, a shallow focus; with the whole toy in view, all of it sharp
       stage.focus(away, Math.min((7 / away) ** 2, 1));
-      display.show(dial.bits);
+      display.show(dial.bits, dial.flash);
 
       const pass = frame.encoder.beginComputePass();
       for (let i = 0; i < steps; i++) {

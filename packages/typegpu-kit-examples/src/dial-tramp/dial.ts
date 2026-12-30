@@ -4,27 +4,31 @@ import { createLcd, LCD, widthOf, type Caller } from './lcd.ts';
 import { CALL, FACES, HASH, KEYS, STAR } from './layout.ts';
 
 /** Who answers a wrong number, and what they say: at first, then once they get going. */
-const CALLERS: readonly { who: Caller; name: string; first: string; then: string }[] = [
-  { who: 'sheep', name: 'A SHEEP', first: 'BAA?', then: 'BAA!' },
-  { who: 'ghost', name: 'NOBODY', first: 'BOO?', then: 'BOOO!' },
-  { who: 'cat', name: 'THE CAT', first: 'MEW?', then: 'MEOW!' },
-  { who: 'alien', name: 'NOT EARTH', first: 'ZORP', then: 'ZORP!' },
+const CALLERS: readonly { who: Caller; name: string; first: string; shout: string }[] = [
+  { who: 'sheep', name: 'A SHEEP', first: 'BAA?', shout: 'BAA!' },
+  { who: 'ghost', name: 'NOBODY', first: 'BOO?', shout: 'BOOO!' },
+  { who: 'cat', name: 'THE CAT', first: 'MEW?', shout: 'MEOW!' },
+  { who: 'alien', name: 'NOT EARTH', first: 'ZORP', shout: 'ZORP!' },
 ];
 /** The number worth dialling. */
-const MUM = { who: 'heart', name: 'MUM', first: 'HI!', then: 'LOVE!' } as const;
+const MUM = { who: 'heart', name: 'MUM', first: 'HI!', shout: 'LOVE!' } as const;
 export const RIGHT = '5550199';
 
 /** Seconds into a call: when it is picked up, when the caller gets loud, and when it ends. */
-export const CALLING = { answer: 1.45, loud: 2.15, end: 5.2, clear: 6 };
+export const CALLING = { answer: 1.2, loud: 2.15, end: 5.2, clear: 6, rings: [0.12, 0.62] };
 /** Digits the display has room for. */
 const ROOM = 7;
 
 export interface Sounds {
   key(key: number, strength: number): void;
+  /** One chord for many keys struck together, `step` choosing it. */
+  chord(step: number): void;
   ring(): void;
   voice(who: Caller, loud: boolean): void;
   hangUp(): void;
 }
+
+const passed = (at: number, from: number, to: number) => from < at && to >= at;
 
 export function createDial(sounds: Sounds) {
   const lcd = createLcd();
@@ -35,6 +39,10 @@ export function createDial(sounds: Sounds) {
   let call: number | undefined;
   let caller = 0;
   let mum = false;
+  /** Whether the show plays without a sound until somebody taps. */
+  let muted = false;
+  /** How bright the display flashes, from 1 to 0. */
+  let flash = 0;
   /** Seconds since a digit was typed, for the pop it makes. */
   let fresh = 1;
   let time = 0;
@@ -43,16 +51,15 @@ export function createDial(sounds: Sounds) {
   let note = '';
   let noted = 0;
 
-  const passed = (at: number, from: number, to: number) => from < at && to >= at;
   const speaker = () => (mum ? MUM : CALLERS[caller % CALLERS.length]!);
 
-  const spaced = () =>
-    number.length > 3 ? `${number.slice(0, 3)}-${number.slice(3)}` : number;
+  const spaced = () => (number.length > 3 ? `${number.slice(0, 3)}-${number.slice(3)}` : number);
 
   const draw = () => {
     lcd.clear();
     if (call === undefined) {
-      const hint = noted > 0 ? note : number === '' ? 'PRESS A KEY' : 'MUM 555-0199';
+      const hint =
+        noted > 0 ? note : muted ? 'TAP FOR SOUND' : number === '' ? 'PRESS A KEY' : 'MUM 555-0199';
       lcd.write(hint, 0, 0);
       // Signal bars
       for (let k = 0; k < 4; k++) lcd.box(LCD.columns - 14 + k * 4, 5 - k * 2, 2, 2 + k * 2);
@@ -71,20 +78,23 @@ export function createDial(sounds: Sounds) {
       lcd.write('CALL ENDED', (LCD.columns - widthOf('CALL ENDED')) / 2, 12);
       return;
     }
-    const { who, name, first, then } = speaker();
+    const { who, name, first, shout } = speaker();
     const loud = call > CALLING.loud;
     lcd.write(name, 0, 0);
     const shake = loud && mouth > 0.4 ? Math.round(Math.sin(time * 70)) : 0;
-    lcd.write(loud ? then : first, 2 + shake, 10, 2, 3);
+    lcd.write(loud ? shout : first, 2 + shake, 10, 2, 3);
     lcd.face(who, 86 + shake, 14, mouth, time % 2.3 < 0.12);
+  };
+
+  const type = (key: number) => {
+    // A full number drops its first digit
+    number = (number + FACES[key]!).slice(-ROOM);
+    fresh = 0;
   };
 
   return {
     lit,
     bits: lcd.bits,
-    get number() {
-      return number;
-    },
     get calling() {
       return call !== undefined;
     },
@@ -122,10 +132,26 @@ export function createDial(sounds: Sounds) {
         note = 'MULTIBALL';
         noted = 2;
       } else {
-        // A full number drops its first digit
-        number = (number + FACES[key]!).slice(-ROOM);
-        fresh = 0;
+        type(key);
       }
+    },
+    /** Lights a key without a sound, such as the one a pull aims at. */
+    light(key: number, share: number) {
+      lit[key] = Math.max(lit[key]!, share);
+    },
+    /** Types a digit without a sound. */
+    type,
+    /** Everything lands at once: chord number `step`, with every key and the display lit. */
+    burst(step: number) {
+      lit.fill(1.7);
+      flash = 1;
+      sounds.chord(step);
+    },
+    set muted(value: boolean) {
+      muted = value;
+    },
+    get flash() {
+      return flash;
     },
     /** Hangs up and forgets the number. */
     clear() {
@@ -137,11 +163,12 @@ export function createDial(sounds: Sounds) {
       time += dt;
       fresh += dt;
       noted -= dt;
+      flash *= Math.exp(-dt * 9);
       for (let key = 0; key < KEYS; key++) lit[key]! *= Math.exp(-dt * 5);
       if (call !== undefined) {
         const before = call;
         call += dt;
-        for (const at of [0.12, 0.78]) if (passed(at, before, call)) sounds.ring();
+        for (const at of CALLING.rings) if (passed(at, before, call)) sounds.ring();
         const { who } = speaker();
         if (passed(CALLING.answer, before, call)) sounds.voice(who, false);
         for (let at = CALLING.loud; at < CALLING.end - 0.3; at += 0.72) {

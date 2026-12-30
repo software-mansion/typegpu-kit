@@ -38,18 +38,18 @@ export const Skin = d.struct({
 const pull = (offset: d.v3f, rest: number, k: number, w: number) => {
   'use gpu';
   const long = std.max(std.length(offset), 1e-6);
-  const share = w / (2 * w + RATE * RATE / k);
+  const share = w / (2 * w + (RATE * RATE) / k);
   return offset * ((-(long - rest) * share) / long);
+};
+
+const inside = (cell: d.v2i) => {
+  'use gpu';
+  return cell.x >= 0 && cell.y >= 0 && cell.x < SIDE && cell.y < SIDE;
 };
 
 export function createCloth(root: TgpuRoot, state: State) {
   const { count, flat, world, places, nodes, balls, near, pushes } = state;
   const skin = root.createMutable(d.arrayOf(Skin, count));
-
-  const inside = (cell: d.v2i) => {
-    'use gpu';
-    return cell.x >= 0 && cell.y >= 0 && cell.x < SIDE && cell.y < SIDE;
-  };
 
   const step = tgpu.computeFn({
     workgroupSize: [GROUP],
@@ -81,7 +81,12 @@ export function createCloth(root: TgpuRoot, state: State) {
         const rest = std.distance(disc.xy, there.xy) * taut;
         const offset = here - swap.$.from[first + other].xyz;
         const hem = disc.z * there.z;
-        moved += pull(offset, rest, world.$.thread * flat.$[own].threads[thread.index]! * (1 + hem * (WEBBING - 1)), w);
+        moved += pull(
+          offset,
+          rest,
+          world.$.thread * flat.$[own].threads[thread.index]! * (1 + hem * (WEBBING - 1)),
+          w,
+        );
         stretch += std.max(std.length(offset) / rest - 1, 0) * 0.125;
       }
     }
@@ -134,7 +139,7 @@ export function createCloth(root: TgpuRoot, state: State) {
     // Nothing here moves faster than this unless the input is broken
     velocity *= std.min(1, 60 / std.max(std.length(velocity), 1e-3));
     nodes.$[index] = d.vec4f(now, stretch);
-    swap.$.into[index] = d.vec4f(now + velocity * STEP, std.dot(velocity, velocity));
+    swap.$.into[index] = d.vec4f(now + velocity * STEP, 0);
   });
 
   const dress = tgpu.computeFn({
