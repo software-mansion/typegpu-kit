@@ -1,0 +1,230 @@
+import {
+  bloom,
+  clock,
+  finish,
+  passes,
+  pipelines,
+  targets,
+  text,
+  type Baked,
+  type Frame,
+  type Scope,
+  type Surface,
+} from '@typegpu/kit';
+import { d, std } from 'typegpu';
+import type { Pointing } from '../contract.ts';
+import type { Settings } from '../settings.ts';
+import { createFalls } from './falls.ts';
+import { createGround } from './ground.ts';
+import { createLand } from './land.ts';
+import { createLook } from './look.ts';
+import { createMarket } from './market.ts';
+import { createPanel } from './panel.ts';
+import { createPlay } from './play.ts';
+import { createSkin } from './skin.ts';
+import { createStage, DEPTH, FLARE, LAYER } from './stage.ts';
+import { createWater, STEP } from './water.ts';
+
+const HDR = 'rgba16float';
+const SAMPLES = 4;
+/** Steps of the water a frame takes at most. */
+const MOST_STEPS = 4;
+
+/** The interface keeps its colours; what shines brighter than its white rolls off. */
+const KNEE = 0.72;
+const plainly = (colour: d.v3f) => {
+  'use gpu';
+  const over = std.max(colour - KNEE, d.vec3f());
+  return std.min(colour, d.vec3f(KNEE)) + (1 - std.exp(over * (-1 / (1 - KNEE)))) * (1 - KNEE);
+};
+
+export interface SceneOptions {
+  readonly font: Baked;
+  /** Cells of the solver along the chart, half as many away from it. Default 1024. */
+  readonly columns?: number;
+}
+
+/** A trading terminal whose chart is a mountain range, and whose liquidity is water. */
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
+  const { font, columns = 1024 } = options;
+  const values = { pace: 1, rain: 0, sound: true };
+
+  const stage = createStage(root, surface);
+  const market = createMarket();
+  const play = createPlay(stage, market);
+  const screen = targets.create(root, surface, {
+    color: { format: HDR, samples: SAMPLES },
+    depth: { format: 'depth24plus', samples: SAMPLES },
+    ui: { format: HDR, sampled: true },
+    hdr: { format: HDR, sampled: true },
+  });
+  const sans = text.font(root, font);
+  const ground = createGround(root, stage, { columns, rows: columns / 2 });
+  const water = createWater(root, stage, ground);
+  const skin = createSkin(root, stage, ground, water);
+  const look = createLook(stage, ground, skin);
+  const land = createLand(stage, ground, skin, look);
+  const falls = createFalls(root, stage, ground, water, skin, screen.ui);
+
+  const flat = passes.create(root, { color: screen.ui, label: 'terminal' });
+  const panel = createPanel(root, stage, ground, sans, flat);
+  const scene = passes.create(root, {
+    color: screen.color,
+    resolve: screen.hdr,
+    depth: screen.depth,
+    camera: stage.camera,
+    shared: [screen.ui],
+    label: 'landscape',
+  });
+  scene.add(
+    land.sky,
+    land.near,
+    land.far,
+    land.face,
+    passes.drawing({
+      ...passes.fullScreen,
+      label: 'terminal over the land',
+      only: 'color',
+      depthStencil: LAYER,
+      blend: pipelines.blend.over,
+      pixelOf: ({ position }) => {
+        'use gpu';
+        return std.textureLoad(screen.ui.$, d.vec2i(position.xy), 0);
+      },
+    }),
+    falls.drawing,
+  );
+  const glow = bloom.create(root, {
+    source: screen.hdr,
+    settings: { threshold: 1.1, knee: 0.4 },
+  });
+  const final = finish.create(root, {
+    format: surface.format,
+    source: screen.hdr,
+    glow,
+    tone: plainly,
+    settings: { dither: 1, glowIntensity: 0.1 },
+  });
+
+  const sim = clock.fixedStep({ step: STEP, maxSteps: MOST_STEPS });
+  await root.compile();
+  ground.bake();
+  panel.fit();
+  falls.fit();
+
+  const sway: [number, number] = [0, 0];
+  const lean: [number, number] = [0, 0];
+  let dragging: 'support' | 'pour' | 'key' | undefined;
+  const ray = { origin: [0, 0, 0], direction: [0, 0, 1] };
+
+  /** Where the ray through a point of the surface meets the land, along the grid. */
+  const landUnder = (x: number, y: number) => {
+    stage.camera.rayAt(x, y, ray);
+    const [ox, oy, oz] = ray.origin as [number, number, number];
+    const [dx, dy, dz] = ray.direction as [number, number, number];
+    // The land rises to the back; near enough to a tilted plane
+    const far = Math.min(Math.max((1.6 - oz * 0.3 - oy) / (dy + 0.3 * dz), -oz / dz), 60);
+    const z = Math.min(Math.max(-(oz + dz * far), 0.55), DEPTH - 0.4);
+    const wx = ox + ((-z - oz) / dz) * dx;
+    return [wx / (1 + z * FLARE), z] as const;
+  };
+  const inside = (x: number, y: number, [left, top, width, height]: readonly number[]) => {
+    const px = x * stage.layout.width;
+    const py = y * stage.layout.height;
+    return px >= left! && px <= left! + width! && py >= top! && py <= top! + height!;
+  };
+  const key = (x: number, y: number) => {
+    if (inside(x, y, stage.layout.buy)) play.buy();
+    else if (inside(x, y, stage.layout.sell)) play.sell();
+    else return false;
+    return true;
+  };
+  const nearSupport = (y: number) =>
+    Math.abs(stage.chartAt(0, y)[1] - stage.state.support) <
+    24 * stage.layout.unit * stage.layout.scale;
+
+  const pointing: Pointing = {
+    move(x, y) {
+      lean[0] = (x - 0.5) * 3.2;
+      lean[1] = (0.5 - y) * 1.6;
+    },
+    leave() {
+      lean[0] = 0;
+      lean[1] = 0;
+    },
+    press(x, y) {
+      play.touch();
+      if (key(x, y)) return;
+      const [gx, gz] = landUnder(x, y);
+      play.pour(gx, gz);
+    },
+    drag(x, y, start) {
+      play.touch();
+      if (start) {
+        if (key(x, y)) dragging = 'key';
+        else dragging = nearSupport(y) || inside(x, y, panel.tagAt(stage.state.support)) ? 'support' : 'pour';
+      }
+      if (dragging === 'support') play.support(stage.chartAt(x, y)[1]);
+      else if (dragging === 'pour') play.pour(...landUnder(x, y));
+    },
+    end() {
+      dragging = undefined;
+      play.release();
+    },
+  };
+
+  const settings: Settings<typeof values> = {
+    values,
+    knobs: {
+      pace: { label: 'market pace', min: 0.2, max: 4, step: 0.1 },
+      rain: { min: 0, max: 1, step: 0.02 },
+      sound: {},
+    },
+    actions: { whale: play.surfaceWhale, crash: play.crash },
+  };
+
+  return {
+    settings,
+    pointing,
+
+    frame(frame: Frame) {
+      const { dt } = frame;
+      if (screen.fit()) {
+        stage.fit();
+        panel.fit();
+        falls.fit();
+      }
+      const { springs, keep } = play.update(Math.min(dt, STEP * MOST_STEPS), values.pace);
+      const idle = play.idle ? 1 : 0;
+      const time = stage.state.time;
+      for (const i of [0, 1] as const) {
+        const own = i === 0 ? Math.sin(time * 0.35) * 0.9 : Math.sin(time * 0.27) * 0.4;
+        sway[i] += (lean[i] + own * idle - sway[i]) * (1 - Math.exp(-dt * 3));
+      }
+      stage.look(sway);
+      ground.write(market, stage.state.crash);
+      water.pour(springs, keep);
+      const { banner } = play;
+      panel.update(dt, market, stage.state.support, {
+        banner: banner.line,
+        alarm: banner.alarm,
+        shown: banner.left > 0 ? 1 : 0,
+        pressed: play.pressed,
+        litres: 0,
+      });
+
+      const steps = sim.update(dt);
+      const compute = frame.encoder.beginComputePass();
+      ground.record(compute);
+      for (let i = 0; i < steps; i++) water.step(compute);
+      skin.record(compute, dt);
+      falls.record(compute, dt);
+      compute.end();
+
+      flat.record(frame);
+      scene.record(frame, { discard: ['depth'] });
+      glow.record(frame);
+      final.record(frame, surface.view(frame));
+    },
+  };
+}

@@ -1,0 +1,10 @@
+{
+  "title": "Liquidity",
+  "category": "simulations",
+  "rarity": "legendary",
+  "description": "A trading terminal that takes its own words literally. The flat price chart is the cut front edge of a mountain range: tilt it and the candles are glass rock, the dips are valleys, and the liquidity is water. A virtual-pipe solver moves it over 524 288 cells in up to eight substeps a frame, and every drop is accounted for, so pools fill to a level, spill over their lowest saddle and pile up behind the support line, which is the rim of the dam. Drag it, pour more in, or press Sell until it breaks: whatever flows out of the chart runs down the app and over its keys. The token is invented, and so is the whale.",
+  "line": "A trading chart that tilts up into mountains and fills with real water. Support is a dam.",
+  "order": 137,
+  "hint": "drag the support line · pour on the chart · buy · sell until it breaks",
+  "poster": { "seconds": 5 }
+}
