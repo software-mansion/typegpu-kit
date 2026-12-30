@@ -50,6 +50,14 @@ const ReliefVertex = d.struct({
   down: d.f32,
 });
 
+/** Sandstone from its blotches, its pale beds and two rolls of its grain, each 0 to 1. */
+const sand = (blotch: number, bed: number, speck: number, pore: number) => {
+  'use gpu';
+  let color = std.mix(SAND, RUST, std.saturate(blotch + 0.32));
+  color = std.mix(color, PALE, std.saturate(bed + 0.18) * 0.6);
+  return color * (0.78 + 0.44 * speck) * (1 - 0.45 * std.smoothstep(0.72, 0.9, pore));
+};
+
 export interface ReliefOptions {
   readonly stone: Stone;
   readonly growth: Growth;
@@ -98,14 +106,6 @@ export function createRelief(root: TgpuRoot, options: ReliefOptions) {
     const height = stone.form(p, 0).w + std.max(top.x, top.y * PILE * std.step(top.x, 0));
     const world = d.vec3f(p.x - size.x / 2, height * (1 - down), p.y - size.y / 2);
     return ReliefVertex({ position: cameras.toClip(world), world, page: d.vec2f(p), down });
-  };
-
-  /** Sandstone from its blotches, its pale beds and two rolls of its grain, each 0 to 1. */
-  const sand = (blotch: number, bed: number, speck: number, pore: number) => {
-    'use gpu';
-    let color = std.mix(SAND, RUST, std.saturate(blotch + 0.32));
-    color = std.mix(color, PALE, std.saturate(bed + 0.18) * 0.6);
-    return color * (0.78 + 0.44 * speck) * (1 - 0.45 * std.smoothstep(0.72, 0.9, pore));
   };
 
   /** The place just inside the slab's edge that is nearest to `p`. */
@@ -216,15 +216,13 @@ export function createRelief(root: TgpuRoot, options: ReliefOptions) {
     const middle = (control.x + control.y) / 2;
     const orchardSide = std.smoothstep(middle - 0.05, middle + 0.05, q.x);
     const chosen = std.mix(1 - orchard.$, orchard.$, orchardSide);
-    const within = std.max(
-      std.max(control.x - q.x, q.x - control.y),
-      std.abs(q.y - control.z) - control.w,
-    );
-    const segment = std.smoothstep(0.04, -0.12, within);
-    const letters = marks.y * (1 - marks.x);
-    const inlay = std.mix(color, GLAZES.$[APPEARANCE]!, 0.62 * chosen * cut);
-    const words = GLAZE * std.mix(d.f32(0.42), d.f32(1.12), chosen);
-    color = std.mix(color, std.mix(inlay, words, letters), segment);
+    const half = d.vec2f((control.y - control.x) / 4 - 0.12, control.w);
+    const heart = d.vec2f(std.mix(control.x + half.x, control.y - half.x, orchardSide), control.z);
+    const within = sdf.sdRoundedBox2d(q - heart, half, control.w * 0.9);
+    const letters = marks.y * (1 - marks.x) * std.step(within, 0.04);
+    color = std.mix(color, GLAZE * std.mix(d.f32(0.42), d.f32(1.12), chosen), letters);
+    const inlay = std.smoothstep(0.02, -0.2, within) * chosen * cut * (1 - letters);
+    color = std.mix(color, GLAZES.$[APPEARANCE]!, 0.7 * inlay);
 
     const normal = std.normalize(d.vec3f(-slope.x, 1, -slope.y));
     const material = materials.glossy(color, rough);

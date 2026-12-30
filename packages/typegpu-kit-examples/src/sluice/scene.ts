@@ -82,7 +82,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     distanceRange: [8, 60],
   });
   const light = lighting.create(root, {
-    shadow: { extent: 23, size: 4096, reach: 20, filter: 9 },
+    shadow: { extent: 25, size: 4096, reach: 20, filter: 9 },
     shading: { sunShadow: shading.softSun(0.035) },
     settings: {
       sunDirection: [...SUN],
