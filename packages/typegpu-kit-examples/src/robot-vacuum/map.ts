@@ -9,8 +9,8 @@ import { AHEAD, TRAIL } from './robot.ts';
 import type { Frame, Vec } from './plane.ts';
 
 /** The robot's radius, and half the width it sweeps. */
-export const ROBOT = 0.25;
-const SWEEP = 0.27;
+export const ROBOT = 0.285;
+const SWEEP = 0.29;
 const LINKS = TRAIL + AHEAD;
 /** Towards the light, up and to the left. */
 const LIGHT = d.vec2f(-0.6, 0.8);
@@ -122,14 +122,14 @@ export function createMap(root: TgpuRoot) {
     color = std.mix(color, MINT, cover(filled - thick, 1));
 
     const e = (pixel - at.endless) / at.unit;
-    const loops = d.vec2f(std.abs(e.x) - 17.5, e.y);
-    const endless = std.abs(std.length(loops) - 15.5) - 3.6;
+    const loops = d.vec2f(std.abs(e.x) - 25, e.y);
+    const endless = std.abs(std.length(loops) - 22) - 5;
     color = std.mix(color, INK, cover(endless * at.unit, 1));
     // A bead runs round the endless time for ever
     const turn = at.time * 2.2;
     const side = std.sign(std.sin(turn / 2));
-    const run = d.vec2f(side * (17.5 - 15.5 * std.cos(turn)), 15.5 * std.sin(turn) * 1);
-    return std.mix(color, MINT, cover((std.length(e - run) - 5.4) * at.unit, 1));
+    const run = d.vec2f(side * (25 - 22 * std.cos(turn)), 22 * std.sin(turn));
+    return std.mix(color, MINT, cover((std.length(e - run) - 7.5) * at.unit, 1));
   };
 
   const drawing = passes.drawing({
@@ -173,7 +173,7 @@ export function createMap(root: TgpuRoot) {
       if (std.length(near) < 1.8) color = pair(color, near, now.$.pose, size / ROBOT);
 
       // The dish darkens under its rim
-      color *= 1 - 0.32 * std.smoothstep(0.86, 1.0, r) * d.vec3f(0.8, 1, 0.7);
+      color *= 1 - 0.2 * std.smoothstep(0.9, 1.0, r) * d.vec3f(0.8, 1, 0.7);
       return d.vec4f(std.mix(color, back, cover((1 - r) * at.radius, 1.5)), 1);
     },
     only: 'color',

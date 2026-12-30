@@ -187,12 +187,19 @@ export async function createScene(
         centre: d.vec2f(...page.centre),
         radius: page.radius,
         bar: d.vec3f(left + 7 * unit, top + LINES.bar * unit, Math.min(width, 380 * unit) - 14 * unit),
-        endless: d.vec2f(left + 36 * unit, top + LINES.endless * unit + 14 * unit),
+        endless: d.vec2f(left + 50 * unit, top + (LINES.endless + 14) * unit),
         unit,
         progress: Math.min(1, progress),
         time: now,
       });
-      hud.write(page, { cleaned: robot.cleaned, rooms, room: robot.room, sent: !!robot.pin });
+      const cat = !values.cat ? 'Cat  at home' : peek > 0.15 ? 'Cat  one eye open' : 'Cat  asleep';
+      hud.write(page, {
+        cleaned: robot.cleaned,
+        rooms,
+        room: robot.room,
+        sent: !!robot.pin,
+        cat,
+      });
       hud.name(page, middle, robot.room);
 
       screen.record(frame);

@@ -95,8 +95,8 @@ const MIRRORS: readonly Frame[] = NORMALS.map((n) => {
 
 /** Weight of the walls that do not touch, in `step`. Any integer from 2 gives a faithful action. */
 export const WEIGHT = 3;
-/** The first room's name. Any numbers do. */
-const HOME: Name = [0x9e3779b9, 0x243f6a88, 0x85a308d3, 0x13198a2e, 0x03707344, 0xa4093822];
+/** The first room's name. Any numbers do; these put seven kinds of room round the start. */
+const HOME: Name = [0x4f452c81, 0x641bd7ca, 0x78f28313, 0x8dc92e5c, 0xa29fd9a5, 0xb77684ee];
 
 /**
  * The name of the room beyond side `i`. The rooms are the elements of a Coxeter group whose mirrors

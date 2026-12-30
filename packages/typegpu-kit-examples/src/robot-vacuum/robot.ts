@@ -113,7 +113,7 @@ export function createRobot(random: () => number) {
       return pin?.p;
     },
     /** The robot, then the points ahead of it. */
-    ahead: () => [at, ...route.slice(0, AHEAD).map(({ p }) => p)],
+    ahead: () => [at, ...route.slice(0, pin ? AHEAD : 9).map(({ p }) => p)],
 
     /** Counts `room` as clean already. */
     know({ name }: Room, polish: (hash: number, level: number) => void) {

@@ -11,7 +11,7 @@ export const TABLE = 65536;
 const FOLDS = 14;
 /** Half the thickness of a wall and half the width of a door. */
 const THICK = 0.036;
-const DOOR = 0.3;
+const DOOR = 0.31;
 /** How far shadows reach across the floor. */
 const DROP = 0.085;
 
@@ -136,8 +136,8 @@ const FLOORS = tgpu.const(d.arrayOf(d.vec3f, 7), [
   d.vec3f(1.0, 0.6, 0.79), // hall, pink
   d.vec3f(0.5, 0.71, 1.0), // study, sky
 ]);
-const DUST = d.vec3f(0.76, 0.725, 0.69);
-const CRUMB = d.vec3f(0.52, 0.47, 0.43);
+const DUST = d.vec3f(0.835, 0.805, 0.775);
+const CRUMB = d.vec3f(0.62, 0.56, 0.52);
 const SHADE = d.vec3f(0.25, 0.2, 0.38);
 const PAPER = d.vec3f(1, 0.99, 0.97);
 const WOOD = d.vec3f(0.8, 0.55, 0.36);
@@ -245,10 +245,10 @@ export const floorAt = (at: d.Infer<typeof Folded>, clean: number, swept: number
   const polished = std.max(swept, cover(-front, 0.05) * std.step(1e-4, clean));
 
   const cell = d.f32((at.room >>> 8) & 1023) * 1.7;
-  const grains = perlin2d.sample(u * 17 + cell);
+  const grains = perlin2d.sample(u * 24 + cell);
   const drifts = perlin2d.sample(u * 4 - cell);
-  let dusty = std.mix(tint, DUST, 0.8) * (0.93 + 0.1 * drifts * detail);
-  dusty = std.mix(dusty, CRUMB, std.smoothstep(0.3, 0.42, grains + drifts * 0.25) * 0.75 * detail);
+  let dusty = std.mix(tint, DUST, 0.8) * (0.96 + 0.09 * drifts * detail);
+  dusty = std.mix(dusty, CRUMB, std.smoothstep(0.32, 0.44, grains + drifts * 0.3) * 0.7 * detail);
 
   const boards = std.abs(std.fract(u.y * 7) - 0.5) / 7;
   let bright = tint * (1 - 0.09 * cover(0.066 - boards, size) * detail);

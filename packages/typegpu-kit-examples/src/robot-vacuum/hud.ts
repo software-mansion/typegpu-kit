@@ -60,6 +60,8 @@ export interface Layout {
   top: number;
   width: number;
   unit: number;
+  /** Where the last two lines start: under the endless time, or beside it on a tall screen. */
+  aside: readonly [number, number];
 }
 
 /** Places the disk beside the words, or under them on a tall screen. */
@@ -74,15 +76,16 @@ export const layoutOf = (width: number, height: number): Layout => {
       centre: [right, height / 2],
       radius,
       left,
-      top: height / 2 - 205 * unit,
+      top: height / 2 - 215 * unit,
       width: right - radius * 1.04 - left - 24 * unit,
       unit,
+      aside: [0, 352],
     };
   }
   const radius = Math.min(width * 0.47, height * 0.31);
-  const unit = Math.min(width / 460, height / 900);
+  const unit = Math.min(width / 460, height / 980);
   const top = height * 0.055;
-  const under = top + 330 * unit;
+  const under = top + 345 * unit;
   return {
     centre: [width / 2, Math.min(height - radius * 1.1, Math.max(under + radius, height * 0.66))],
     radius,
@@ -90,15 +93,16 @@ export const layoutOf = (width: number, height: number): Layout => {
     top,
     width: radius * 1.9,
     unit,
+    aside: [150, 260],
   };
 };
 
 /** Tops of the lines, in units below the words' top. */
-export const LINES = { status: 0, number: 38, unit: 116, bar: 176, left: 210, endless: 252, place: 330 };
+export const LINES = { status: 0, number: 38, unit: 116, bar: 176, left: 210, endless: 262 };
 
 export function createHud(root: TgpuRoot, font: Font) {
   const big = text.create(root, font, { capacity: 1, length: 32, place: scaled, shade: heavy });
-  const small = text.create(root, font, { capacity: 4, length: 40, place: scaled, shade: plain });
+  const small = text.create(root, font, { capacity: 5, length: 40, place: scaled, shade: plain });
   const tags = text.create(root, font, {
     capacity: LABELS,
     length: 24,
@@ -123,22 +127,26 @@ export function createHud(root: TgpuRoot, font: Font) {
   return {
     drawings: [tags.drawing, big.drawing, small.drawing],
 
-    write(page: Layout, state: { cleaned: number; rooms: number; room: Room; sent: boolean }) {
+    write(page: Layout, state: { cleaned: number; rooms: number; room: Room; sent: boolean; cat: string }) {
       const { left, top, unit, width } = page;
       say(0, `${grouped(state.cleaned)} of ${count(state.rooms)}`);
       say(1, state.sent ? 'On my way' : 'Cleaning');
       say(2, 'rooms cleaned');
       say(3, 'Time left');
-      say(4, nameOf(state.room));
+      say(4, `Now in  ${nameOf(state.room)}`);
+      say(5, state.cat);
       const fit = (line: number, em: number) => Math.min(em * unit, width / Math.max(widths[line]!, 1));
       const at = (y: number, em: number) => d.vec3f(left, top + y * unit, em);
+      const aside = (y: number) =>
+        d.vec3f(left + page.aside[0] * unit, top + (page.aside[1] + y) * unit, 20 * unit);
       const em = fit(0, 68);
       big.labels.patch({ 0: { position: at(LINES.number + (68 - em / unit) * 0.8, em), color: INK } });
       small.labels.patch({
         0: { position: at(LINES.status, 22 * unit), color: GREEN },
         1: { position: at(LINES.unit, 30 * unit), color: SOFT },
         2: { position: at(LINES.left, 22 * unit), color: SOFT },
-        3: { position: at(LINES.place, 22 * unit), color: SOFT },
+        3: { position: aside(0), color: SOFT },
+        4: { position: aside(32), color: SOFT },
       });
     },
 
