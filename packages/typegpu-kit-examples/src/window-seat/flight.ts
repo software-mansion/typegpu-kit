@@ -87,8 +87,8 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
     if (passed(SHOW.buy)) buy(SUNSET);
     const banking = smooth(SHOW.bank, SHOW.bank + 0.9, show) * smooth(SHOW.buy + 0.4, SHOW.buy - 0.5, show);
     const turn = (show - SHOW.bank) * 2.5;
-    steer.roll = Math.sin(turn) * 0.19 * banking;
-    steer.heading = Math.sin(turn * 0.8 + 0.4) * 0.12 * banking;
+    steer.roll = Math.sin(turn) * 0.085 * banking;
+    steer.heading = Math.sin(turn * 0.8 + 0.4) * 0.22 * banking;
     if (show > SHOW.end) {
       show = 0;
       words = PROMPT;

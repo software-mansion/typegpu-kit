@@ -22,7 +22,7 @@ import { createPicture } from './picture.ts';
 import { createShades } from './shades.ts';
 import { createSigns } from './signs.ts';
 import { createTouch } from './touch.ts';
-import { createMeter, DAWN, OFFERS, STORM, sunOf } from './views.ts';
+import { createMeter, DAWN, DUSK, ENGINE, OFFERS, STORM, sunOf } from './views.ts';
 import { createWeather } from './weather.ts';
 
 const HDR = 'rgba16float';
@@ -199,9 +199,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
       const seat = SEATS[flight.stage]!;
       const t = flight.time;
-      // It shuffles along the wing to stay in the window
-      const past = Math.sin(flight.shot.yaw) * (5 / Math.cos(flight.shot.yaw));
-      const along = flight.stage === 0 ? Math.min(Math.max(past * 1.2, 0.3), 2) : seat.seat[0];
+      // The guest shuffles along the wing to stay in its window, and the engine hangs in the other
+      const lean = Math.tan(flight.shot.yaw);
+      const eye = flight.shot.x - lean * (flight.shot.height / (2 * Math.tan(FOV / 2)));
+      const inView = (window: number, away: number, share: number) => {
+        const slope = (xOf(window) + flight.slide.value - eye) / (flight.shot.height / 0.575);
+        return Math.min(Math.max(slope * away * share, -1), 3);
+      };
+      const along = flight.stage === 0 ? inView(DUSK, 5, 0.85) + 0.1 : seat.seat[0];
       fittings.guest.write({
         seat: [along, seat.seat[1], seat.seat[2]],
         size: seat.size,
@@ -209,6 +214,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         blink: Math.max(0, 1 - Math.abs((t % 3.7) - 3.55) * 12),
         wave: flight.stage === 0 ? 0.5 - 0.5 * Math.cos(Math.min((t % 6) * 1.5, Math.PI * 2)) : 0.9,
         swing: Math.sin(t * 9),
+        engine: inView(ENGINE, 4.4, 0.85) + 0.1,
         fan: -t * 9,
       });
       room.cabin.write({

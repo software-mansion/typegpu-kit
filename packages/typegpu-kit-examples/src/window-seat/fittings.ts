@@ -10,7 +10,9 @@ const STEPS = 56;
 const FAR = 26;
 
 /** The engine: its axis runs along x at this height and distance, and its fan sits in from the lip. */
-const NACELLE = { y: -0.5, z: -3.6, radius: 1.12, lip: -0.62, fan: -0.1, end: 3.6 };
+const NACELLE = { y: -0.24, z: -4.4, radius: 0.72, lip: -0.5, fan: -0.12, end: 2.6 };
+/** How far the engine is toed towards the glass, in radians, so its fan shows. */
+const TOE = 0.5;
 const BLADES = 18;
 
 const NOTHING = 0;
@@ -31,7 +33,8 @@ export const Guest = d.struct({
   /** Its raised arm, from 0 to 1, and the arm's swing. */
   wave: d.f32,
   swing: d.f32,
-  /** The turn of the engine's fan, in radians. */
+  /** Where the engine stands along the plane, and the turn of its fan in radians. */
+  engine: d.f32,
   fan: d.f32,
 });
 
@@ -43,18 +46,26 @@ const nearer = (a: d.Infer<typeof Hit>, away: number, what: number) => {
   return Hit(a);
 };
 
-const engine = (p: d.v3f) => {
+/** A point in the engine's own axes, for an engine standing at `x`. */
+const engineSpace = (p: d.v3f, x: number) => {
   'use gpu';
-  const q = p - d.vec3f(0, NACELLE.y, NACELLE.z);
+  const q = p - d.vec3f(x, NACELLE.y, NACELLE.z);
+  const c = Math.cos(TOE);
+  const s = Math.sin(TOE);
+  return d.vec3f(q.x * c - q.z * s, q.y, q.x * s + q.z * c);
+};
+
+const engine = (q: d.v3f) => {
+  'use gpu';
   const across = std.length(q.yz);
   const along = (q.x - NACELLE.lip) / (NACELLE.end - NACELLE.lip);
   // Fullest a third of the way back, with a rounded lip
   const body = NACELLE.radius * (1 - 0.32 * std.pow(std.abs(along - 0.3), 2) - 0.05 * std.exp(-along * 22));
-  const ring = std.length(d.vec2f(q.x - NACELLE.lip - 0.09, across - body + 0.1)) - 0.09;
-  const shell = std.max(std.max(across - body, NACELLE.lip + 0.09 - q.x), q.x - NACELLE.end);
-  const mouth = std.max(across - body + 0.13 + (q.x - NACELLE.lip) * 0.05, q.x - NACELLE.fan);
+  const ring = std.length(d.vec2f(q.x - NACELLE.lip - 0.06, across - body + 0.06)) - 0.06;
+  const shell = std.max(std.max(across - body, NACELLE.lip + 0.06 - q.x), q.x - NACELLE.end);
+  const mouth = std.max(across - body + 0.09 + (q.x - NACELLE.lip) * 0.05, q.x - NACELLE.fan);
   let hit = Hit({ away: std.min(std.max(shell, -mouth), ring), what: METAL });
-  const spinner = std.length(d.vec2f(across, (q.x - NACELLE.fan) * 0.7)) - 0.24;
+  const spinner = std.length(d.vec2f(across, (q.x - NACELLE.fan) * 0.7)) - 0.16;
   hit = nearer(hit, std.max(std.abs(q.x - NACELLE.fan) - 0.02, across - body + 0.1), FAN);
   return nearer(hit, spinner, FAN);
 };
@@ -117,7 +128,7 @@ export function createFittings(root: TgpuRoot) {
 
   const field = (kind: number, p: d.v3f) => {
     'use gpu';
-    if (kind === ENGINE) return engine(p);
+    if (kind === ENGINE) return engine(engineSpace(p, guest.$.engine));
     const hit = creature(p);
     return nearer(hit, wing(p), METAL);
   };
@@ -174,27 +185,27 @@ export function createFittings(root: TgpuRoot) {
       let shine = d.f32(0.5);
       let glow = d.vec3f();
       if (what === METAL && kind === ENGINE) {
-        const q = p - d.vec3f(0, NACELLE.y, NACELLE.z);
+        const q = engineSpace(p, guest.$.engine);
         // A polished lip, a coral band and panel lines
-        const lip = std.smoothstep(NACELLE.lip + 0.24, NACELLE.lip + 0.22, q.x);
+        const lip = std.smoothstep(NACELLE.lip + 0.17, NACELLE.lip + 0.155, q.x);
         base = std.mix(d.vec3f(0.78, 0.76, 0.72), d.vec3f(0.5), lip);
-        const band = std.smoothstep(0.01, 0, std.abs(q.x - 0.75) - 0.16);
+        const band = std.smoothstep(0.01, 0, std.abs(q.x - 0.42) - 0.11);
         base = std.mix(base, d.vec3f(0.75, 0.13, 0.07), band);
-        const seam = std.min(std.abs(q.x - 0.32), std.abs(q.x - 1.6));
+        const seam = std.min(std.abs(q.x - 0.12), std.abs(q.x - 1.1));
         base *= 0.55 + 0.45 * std.smoothstep(0.004, 0.011, seam);
-        const rivet = std.length(d.vec2f(std.abs(q.x - 0.32) - 0.05, (std.fract(std.atan2(q.y, q.z) * 14) - 0.5) * 0.08));
+        const rivet = std.length(d.vec2f(std.abs(q.x - 0.12) - 0.035, (std.fract(std.atan2(q.y, q.z) * 14) - 0.5) * 0.08));
         base *= 0.7 + 0.3 * std.smoothstep(0.005, 0.009, rivet);
         shine = 0.5 + lip * 0.9;
       }
       if (what === FAN) {
-        const q = p.yz - d.vec2f(NACELLE.y, NACELLE.z);
+        const q = engineSpace(p, guest.$.engine).yz;
         const r = std.length(q);
         const turn = std.atan2(q.y, q.x) + guest.$.fan;
         const blade = std.fract((turn / (2 * Math.PI)) * BLADES + r * 1.1);
-        base = d.vec3f(0.05 + 0.2 * blade * blade) * std.smoothstep(1.1, 0.5, r);
+        base = d.vec3f(0.05 + 0.2 * blade * blade) * std.smoothstep(0.75, 0.3, r);
         // The white swirl painted on a spinner
-        const swirl = std.fract(turn / (2 * Math.PI) + r * 2.6);
-        const paint = std.smoothstep(0.24, 0.2, r) * std.smoothstep(0.2, 0.16, std.abs(swirl - 0.5));
+        const swirl = std.fract(turn / (2 * Math.PI) + r * 4);
+        const paint = std.smoothstep(0.16, 0.14, r) * std.smoothstep(0.2, 0.16, std.abs(swirl - 0.5));
         base = std.mix(base, d.vec3f(0.9), paint);
         shine = 0.12;
       }
