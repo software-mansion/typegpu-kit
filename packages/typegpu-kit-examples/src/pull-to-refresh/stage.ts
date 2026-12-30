@@ -28,6 +28,8 @@ const Bar = d.struct({
   gaze: d.vec2f,
   /** The finger, and how plainly it shows. */
   finger: d.vec4f,
+  /** 1 while the finger holds the page. */
+  held: d.f32,
   /** Light of the sweep over the empty wall. */
   loading: d.f32,
 });
@@ -150,6 +152,10 @@ export function createStage(root: TgpuRoot, cloth: Cloth, faces: Faces, cards: C
         cards.sample(11, shown, step, step.yx),
         cover(std.length(own) - 0.05, thin),
       );
+      // The card has no eyes, which are drawn live; these two only smile back
+      const eye = d.vec2f(std.abs(own.x) - 0.025, own.y - 0.018);
+      color = std.mix(color, WHITE, cover(std.length(eye) - 0.0125, thin));
+      color = std.mix(color, INK, cover(std.length(eye + d.vec2f(0.002, 0.001)) - 0.007, thin));
 
       // Its underside falls into the dark towards the wall
       const under = std.smoothstep(-0.5, BAR_FRONT, world.z);
@@ -190,7 +196,7 @@ export function createStage(root: TgpuRoot, cloth: Cloth, faces: Faces, cards: C
       const disc = std.saturate(0.5 - (far - 1) / thin);
       const rim = std.saturate(0.5 - (std.abs(far - 0.94) - 0.07) / thin);
       const shadow = std.smoothstep(1.4, 0.9, std.length(local - d.vec2f(0.06, -0.1))) * 0.35;
-      const white = disc * (0.26 + 0.74 * rim);
+      const white = disc * std.mix(std.mix(0.4, 0.05, bar.$.held), 1, rim);
       const alpha = std.max(white, shadow * (1 - white)) * bar.$.finger.w;
       return d.vec4f(d.vec3f(white * bar.$.finger.w), alpha);
     },

@@ -77,7 +77,7 @@ export const Pull = d.struct({
 export function layoutFor(aspect: number): Layout {
   const half = Math.min(Math.max(aspect, 0.3), 3.2);
   const gap = half < 0.8 ? GAP.narrow : GAP.wide;
-  const columns = Math.min(Math.max(Math.round((half * 2) / COLUMN), 1), MOST_COLUMNS);
+  const columns = Math.min(Math.max(Math.round((half * 2) / COLUMN + 0.1), 1), MOST_COLUMNS);
   const post = (half * 2 - gap * (columns + 1)) / columns;
   const pitch = post * POST.height + gap;
 

@@ -63,7 +63,7 @@ const FACES = tgpu.const(d.arrayOf(Face, ANIMALS.length), [
   face([0.45, 0.06], 0.1, 0.78, 0, [-0.13, 0.27], 0.55, '#ff9db6', 0.7),
   face([0.26, 0.32], 0.115, 0.55, 0.1, [0, 0], 0, '#7282ad', 1),
   face([0.27, 0.07], 0.12, 0.62, 1.05, [-0.27, 0.24], 0.5, '#5b3d2a', 0.15),
-  face([0.43, 0.14], 0.225, 0.5, 0, [-0.3, 0.09], -0.4, '#e8601a', 1.3),
+  face([0.43, 0.14], 0.225, 0.5, 0, [-0.3, 0.09], -0.4, '#e8601a', 1.1),
   face([0.25, 0.22], 0.155, 0.66, 0.1, [-0.31, 0.15], 0.6, '#9a5527', 1),
   face([0.26, 0.17], 0.135, 0.62, 0.75, [-0.26, 0.11], 0.25, '#e3cba9', 0.8),
   face([0.42, 0.39], 0.2, 0.55, 0.5, [-0.16, 0.42], 0.22, '#48a038', 0.2),
@@ -77,6 +77,8 @@ const Mood = d.struct({
   alarm: d.f32,
   /** Rises when it is flung about, and wears off. */
   dizzy: d.f32,
+  /** 1 while its eyes are pulled out of shape, wearing off after. */
+  strain: d.f32,
   /** Where each eye looks, up to 1 long. */
   left: d.vec2f,
   right: d.vec2f,
@@ -91,6 +93,10 @@ export const Notice = d.struct({
   seconds: d.f32,
   /** Rows of posts pulled out since the start. */
   rows: d.i32,
+  /** 1 while the finger holds the page. */
+  held: d.f32,
+  /** How easily a flung face gets dizzy. */
+  whirl: d.f32,
   /** 0 for faces that take no notice. */
   react: d.f32,
 });
@@ -175,12 +181,17 @@ export function createFaces(root: TgpuRoot, cloth: Cloth) {
           std.max((tug - 1.12) * 3.2, (speed - 1.2) * 0.35) + near * notice.$.drawn * 0.5,
         ) * std.min(looks.nerves, 1);
       const quick = 1 - std.exp(-dt * std.select(d.f32(1.4), d.f32(16), wide > old.alarm));
-      const giddy = std.saturate((speed * looks.nerves - 3.2) * 0.4);
       const bulge = std.clamp(
         (d.vec2f(left.stretch, right.stretch) - 1.06) * 1.5,
         d.vec2f(),
         d.vec2f(1),
       );
+      // The face that was held gets it worst, once it flies off
+      const strained = std.smoothstep(0.15, 0.4, std.max(bulge.x, bulge.y));
+      const strain = std.max(strained, old.strain - dt * 2.5);
+      const flung = std.saturate((speed * looks.nerves * notice.$.whirl - 3.2) * 0.4);
+      const loosed = old.strain * looks.nerves * std.saturate((speed - 1) * 2);
+      const giddy = std.max(flung, loosed) * (1 - notice.$.held * strained);
       // Each eye looks for itself, so they cross on a finger between them
       const toLeft = notice.$.at.xy - left.at.xy;
       const toRight = notice.$.at.xy - right.at.xy;
@@ -195,10 +206,15 @@ export function createFaces(root: TgpuRoot, cloth: Cloth) {
       const rove = std.round(idle * 3) / 3;
       const turn = 1 - std.exp(-dt * 22);
       // One that comes off the roll forgets who had its place in the ring before
-      const lasting = std.select(old.dizzy - dt * 0.7, d.f32(0), onPage < 0);
+      const lasting = std.select(
+        old.dizzy - dt * (0.7 + 6 * notice.$.held * strained),
+        d.f32(0),
+        onPage < 0,
+      );
       felt.$[index] = Mood({
         bulge: std.mix(old.bulge, bulge * notice.$.react, 1 - std.exp(-dt * 20)),
         alarm: std.mix(old.alarm, wide * notice.$.react, quick),
+        strain,
         dizzy: std.max(lasting, giddy * notice.$.react),
         left: std.mix(old.left, std.round(wayLeft * 6) / 6 + rove, turn),
         right: std.mix(old.right, std.round(wayRight * 6) / 6 + rove, turn),

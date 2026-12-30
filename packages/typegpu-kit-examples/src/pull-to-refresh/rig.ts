@@ -10,18 +10,20 @@ const LIFT = { least: 0.1, most: 0.5, over: 0.9 };
 const FOLLOW = { rate: 26, most: 16 };
 /** The roll holds up to a strain, then slips by the strain past it, per second. */
 const SLIP = { strain: 0.42, rate: 22, most: 7 };
-/** Share of a row of posts that has to come off the roll to refresh. */
-const ENOUGH = 0.3;
+/** World units of page that have to come off the roll to refresh. */
+const ENOUGH = 0.34;
+/** How dizzy a plain pull makes the animals, for a yank's 1. */
+const PLAIN = 0.42;
 /** Clicks the roll makes for each row of posts. */
 const NOTCHES = 9;
 /** The spring that winds the page to whole rows of posts, and its kick when let go. */
 const WIND = { stiffness: 420, damping: 17, kick: 2.6 };
 /** A finger moving down this fast as it lets go, in units per second, sets the roll spinning. */
-const YANK = { speed: 3.2, spin: 9, friction: 1.15, rows: 9 };
+const YANK = { speed: 3.2, spin: 9, friction: 1.35, rows: 9 };
 /** Sideways pull that starts to take hooks off, as a share of the page's width, and all it takes. */
 const SIDEWAYS = { from: 0.2, over: 0.42, share: 0.72 };
-/** Rows of posts, or height of the finger, past which every hook gives. */
-const TOO_FAR = { rows: 1.35, height: -0.68, least: 0.42 };
+/** Rows of posts, or height of the finger with this much page pulled out, past which every hook gives. */
+const TOO_FAR = { rows: 1.35, height: -0.68, least: 0.45 };
 /** Seconds between hooks as they give, as they all give and the last one holds on, and as they are hooked back up. */
 const PACE = { pop: 0.055, off: 0.03, last: 0.32, zip: 0.05 };
 /** Seconds the page takes to fall out of view, the wall to load, and the pull of a fresh page. */
@@ -86,6 +88,8 @@ export function createRig(
   /** Whether the finger goes more sideways than down, and whether the page is a new one. */
   let askew = false;
   let renewed = false;
+  /** How wildly the page is flung, which makes its animals dizzy: less in a plain pull. */
+  let whirl = 1;
   let poke: [number, number, number, number] = [0, 0, 0, 0];
   const hooks = createHooks(cloth, happen);
   let side = 1;
@@ -133,14 +137,16 @@ export function createRig(
       wait = 0;
     } else if (hooks.loose > 0 || giving) {
       mode = 'hanging';
+      whirl = 1;
       if (!giving) pace = 0.35;
     } else if (speed > YANK.speed && fed > 0) {
       mode = 'spinning';
+      whirl = 1;
       spin = YANK.spin * Math.min(speed / YANK.speed, 1.5);
       happen('let go', 1);
     } else {
       const share = pulled();
-      const whole = share < ENOUGH ? 0 : Math.max(1, Math.floor(share + 0.35));
+      const whole = share * layout.pitch < ENOUGH ? 0 : Math.max(1, Math.floor(share + 0.35));
       goal = (whole - turned) * layout.pitch;
       mode = 'winding';
       spin = -WIND.kick * Math.min(1, share * 2 + strain * 3);
@@ -181,7 +187,8 @@ export function createRig(
     const mostly = Math.abs(hand[0] - start[0]) > Math.abs(hand[1] - start[1]) * 0.9;
     askew = mostly && sideways > -0.25;
     const share = pulled();
-    const far = share > TOO_FAR.rows || (hand[1] < TOO_FAR.height && share > TOO_FAR.least);
+    const low = hand[1] < TOO_FAR.height && share * layout.pitch > TOO_FAR.least;
+    const far = share > TOO_FAR.rows || low;
     if (far && hooks.loose < 1) giving = true;
     give(dt);
     if (!giving && mostly && sideways > 0 && pace <= 0) {
@@ -219,7 +226,10 @@ export function createRig(
       if (click !== notch) happen('slip', 0.4);
       notch = click;
       if (spin < 3.4) {
-        goal = Math.ceil(fed / layout.pitch + 0.25) * layout.pitch;
+        let further = Math.ceil(fed / layout.pitch + 0.25);
+        // Never back to the page it opened with
+        if (((rows + further) * layout.columns) % ANIMALS.length === 0) further++;
+        goal = further * layout.pitch;
         mode = 'winding';
         happen('snap', 1);
       }
@@ -255,6 +265,7 @@ export function createRig(
         spin = 0;
         mode = 'fresh';
         renewed = true;
+        whirl = 1;
         cloth.relay();
         happen('fresh', 1);
       }
@@ -310,6 +321,13 @@ export function createRig(
     get renewed() {
       return renewed;
     },
+    get whirl() {
+      return whirl;
+    },
+    /** Whether letting go now brings new posts. */
+    get enough() {
+      return pulled() * layout.pitch >= ENOUGH;
+    },
     get loose() {
       return hooks.loose;
     },
@@ -321,6 +339,7 @@ export function createRig(
     grab(at: Aim, eye: ArrayLike<number>) {
       if (giving || mode === 'fallen' || mode === 'loading' || mode === 'fresh') return;
       renewed = false;
+      whirl = PLAIN;
       aim = at;
       const [x, y, z] = at(0);
       start = [x, y];

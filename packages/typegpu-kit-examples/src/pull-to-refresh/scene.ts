@@ -37,6 +37,8 @@ const DISTANCE = 1 / Math.tan(FOV / 2);
 const LEAN = { yaw: 0.11, pitch: 0.1, back: 0.05 };
 /** Seconds after the last touch until the page shows itself again. */
 const ALONE = 5;
+/** Steps of the cloth a frame takes at most. */
+const MOST_STEPS = 4;
 
 /** Colours below the knee stay as printed; folds that catch the lamp roll off to white. */
 const KNEE = 0.93;
@@ -124,7 +126,7 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
   };
   const rig = createRig(cloth, grip, layout, happen);
   const show = createShow();
-  const sim = clock.fixedStep({ step: STEP, maxSteps: 4 });
+  const sim = clock.fixedStep({ step: STEP, maxSteps: MOST_STEPS });
 
   const fit = () => {
     stage.fit(layout);
@@ -211,7 +213,7 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
     if (rig.loose > 0) return rig.mode === 'hanging' ? 'Hooking it back up' : 'Down. Not sideways.';
     if (rig.mode === 'held') {
       if (rig.share > 1.05) return 'Easy now…';
-      return rig.share < 0.3 ? 'Pull a little more' : 'Let go!';
+      return !rig.enough ? 'Pull a little more' : 'Let go!';
     }
     if (came > 0) return `${came} new ${came === 1 ? 'face' : 'faces'}`;
     return rig.since < 2.5 && rig.since > 0 && alone < 3 ? 'Nothing new' : 'Pull to refresh';
@@ -241,14 +243,15 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
         show.restart();
       }
       if (alone === Infinity) {
-        const finger = show.update(dt, layout);
+        // No faster than the cloth, which falls behind on slow frames
+        const finger = show.update(Math.min(dt, STEP * MOST_STEPS), layout);
         shown = finger.shown;
+        if (finger.left) rig.letGo();
         if (finger.shown > 0) {
           const at: Aim = (z) => [finger.x, finger.y, z];
           hover = at;
           if (finger.landed) rig.grab(at, eyeOf());
           else if (finger.holds && rig.holding) rig.drag(at);
-          else if (finger.left) rig.letGo();
         } else {
           hover = undefined;
         }
@@ -277,6 +280,8 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
         dt,
         seconds: sim.time,
         rows: rig.rows,
+        held: rig.holding ? 1 : 0,
+        whirl: rig.whirl,
         react: values.faces ? 1 : 0,
       });
       const full = rig.mode === 'loading' || rig.mode === 'fallen' ? 0.3 : Math.min(rig.share, 1);
@@ -286,6 +291,7 @@ export async function createScene(root: Scope, surface: Surface, { font }: Scene
         full,
         gaze:
           hover || rig.holding ? [Math.max(-1, Math.min(1, at[0] + layout.half)), -0.8] : [0, 0],
+        held: rig.holding ? 1 : 0,
         finger: rig.holding ? [hx, hy, hz + 0.03, shown] : [...looking(0.03), shown],
         loading: rig.mode === 'loading' || rig.mode === 'fallen' ? 1 : 0,
       });
