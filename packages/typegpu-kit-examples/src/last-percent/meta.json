@@ -2,7 +2,7 @@
   "title": "Last per cent",
   "category": "techniques",
   "rarity": "rare",
-  "description": "The battery icon as the sun. An enormous glass battery stands on a table with a landscape inside it, and the charge is the height of its sun: noon at 100%, long gold light at 40, a red disc on the horizon at 10, the earth's shadow and the blue hour at 5, and one lit window at 1. The sky is a computed Rayleigh and Mie atmosphere with ozone and multiple scattering, and its light through the glass colours the wall, the table and the number. At 20% the birds spell a warning, and low power mode draws the curtains.",
+  "description": "The battery icon as the sun. An enormous glass battery stands on a table with a landscape inside it, and the charge is the height of its sun: noon at 100%, long gold light at 40, a red disc on the horizon at 10, the earth's shadow and the blue hour at 5, and one lit window at 1. The sky is a computed Rayleigh and Mie atmosphere with ozone and multiple scattering, and its light through the glass colours the wall, the table and the number. At 20% the birds spell a warning, and low power mode draws the curtains. Method: after Sébastien Hillaire's atmosphere (https://sebh.github.io/publications/egsr2020.pdf). Idea sparked by Maxime Heckel's article on rendering skies (https://blog.maximeheckel.com/posts/on-rendering-the-sky-sunsets-and-planets/).",
   "line": "A battery whose charge is the sun, and somebody inside for the last per cent.",
   "order": 145,
   "hint": "drag the sun · drag the plug to the battery · tap the number for low power",
