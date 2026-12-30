@@ -63,6 +63,11 @@ export function createStage(root: TgpuRoot, size: SizeSource) {
       camera.write(viewFrom(far, middle, now), through);
     },
 
+    /** Takes the view the goal asks for at once. */
+    cut() {
+      Object.assign(now, goal);
+    },
+
     /** Knocks the table. */
     knock(by: number) {
       shake = Math.max(shake, by);

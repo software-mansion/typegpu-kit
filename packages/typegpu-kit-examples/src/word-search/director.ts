@@ -16,6 +16,8 @@ const PATIENCE = 4;
 const PRAISE = 5;
 /** Seconds to draw a loop, to cross a word off, and between a word and the next. */
 const PACE = { loop: 0.85, strike: 0.28, reach: 0.55, rest: 0.5 };
+/** How much nearer the view comes for a loop, as a share of the way to the page. */
+const CLOSE = 0.42;
 
 const ease = (t: number) => t * t * (3 - 2 * t);
 
@@ -55,7 +57,7 @@ export function createDirector(options: {
   let idle = PATIENCE;
   let live: { path: Path; from: [number, number]; fading: number } | undefined;
   let hover: [number, number] | undefined;
-  /** The word found last, whose loop stays bright while its figure is up. */
+  /** The word found last. */
   let latest = 0;
   /** Seconds since every word was out, the page about to start again. */
   let closing = 0;
@@ -108,7 +110,7 @@ export function createDirector(options: {
     task = { word, does, t: 0 };
   };
 
-  /** Solves the next word by itself. */
+  /** Solves the next word by itself. Returns how firmly the hand holds the pen, 1 while it writes. */
   const solve = (dt: number) => {
     task.t += dt;
     const { word, does, t } = task;
@@ -192,28 +194,45 @@ export function createDirector(options: {
     release(found);
     if (!visited()) hand.toss([-1.2, 1.6, 8.4], 3);
     go(0, 'reach');
-    task.t = -1.6;
   };
 
-  /** Films what is up: a little nearer, and round it as it moves. */
+  /**
+   * Films the hand's own show: close on the loop as it is drawn, back to let the figure out, and
+   * the whole page for its word to be crossed off. A visitor gets all of the page, which stays put to be drawn on.
+   */
   const film = () => {
     const { goal } = stage;
     const { lead } = troupe;
-    // A visitor's stroke needs a page that stays put
-    const share = !lead || live ? 0 : visited() ? 0.4 : 1;
-    const k = lead?.share ?? 0.5;
-    const [x, y] = lead?.body.origin ?? [0, 0];
-    goal.near = 0.03 * share;
-    goal.atX = x * 0.07 * share;
-    goal.atY = y * 0.08 * share;
-    goal.x = (k - 0.5) * 8 * share;
-    goal.y = Math.sin(k * Math.PI) * -1.6 * share;
+    let near = 0;
+    let [x, y] = [0, 0];
+    let orbit = 0;
+    const alone = !visited();
+    if (alone && (task.does === 'loop' || task.does === 'reach')) {
+      near = CLOSE;
+      const [from, to] = endsOf(task.word);
+      [x, y] = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
+    } else if (alone && lead && lead.t < lead.done) {
+      const shot = lead.film?.(lead.t);
+      near = shot?.near ?? 0;
+      x = lead.body.origin[0];
+      y = lead.body.origin[1] + (shot?.up ?? 0) * lead.body.scale;
+      orbit = 1;
+    }
+    // Never past the edge of the page
+    const [halfX, halfY] = page.half;
+    const within = (at: number, half: number) => Math.min(Math.max(at, -half * near), half * near);
+    goal.near = near;
+    goal.atX = within(x, halfX);
+    goal.atY = within(y, halfY);
+    const k = lead ? Math.min(lead.t / lead.done, 1) : 0.5;
+    goal.x = (k - 0.5) * 8 * orbit;
+    goal.y = Math.sin(k * Math.PI) * -1.6 * orbit;
   };
 
-  /** Loops a word a visitor found, from as much of it as they drew. */
-  const claim = (word: number, from = 0) => {
+  /** Loops a word a visitor found. */
+  const claim = (word: number) => {
     if (found[word]) return false;
-    drawn[word]!.loop = Math.max(drawn[word]!.loop, from, 0.001);
+    drawn[word]!.loop = Math.max(drawn[word]!.loop, 0.001);
     answer(word);
     idle = -PRAISE;
     return true;
@@ -262,13 +281,19 @@ export function createDirector(options: {
       return false;
     },
 
-    /** A tap: on a word of the list the pen finds it, elsewhere the paper gives. */
+    /** A tap: on a word of the list calls its figure, found or not, elsewhere the paper gives. */
     tap(x: number, y: number) {
       idle = Math.min(idle, 0);
       const listed = page.list.findIndex(
         (each) => Math.abs(x - each.x) < each.half + 0.15 && Math.abs(y - each.y) < each.em * 0.85,
       );
-      if (listed >= 0 && claim(listed)) return;
+      if (listed >= 0) {
+        if (claim(listed) || troupe.bodyOf(listed)) return;
+        // One that is crossed off comes back for more
+        answer(listed);
+        idle = -PRAISE;
+        return;
+      }
       troupe.kick(x, y, 0.55, -640);
       sound('tick');
     },
@@ -297,13 +322,14 @@ export function createDirector(options: {
       drawn.forEach((lines, i) => {
         // Marks the hand is not drawing finish by themselves
         const busy = task.word === i && task.does !== 'rest' && task.does !== 'reach';
+        if (!found[i] && visiting) lines.loop = Math.max(lines.loop - dt / 0.2, 0);
         if (found[i] && lines.loop < 1) lines.loop = Math.min(lines.loop + dt / 0.34, 1);
         if (found[i] && !busy && !troupe.performing(i)) {
           if (lines.strike === 0) sound('strike');
           lines.strike = Math.min(lines.strike + dt / PACE.strike, 1);
         }
-        // Old loops step back while something is up
-        const dim = troupe.busy && i !== latest ? 0.3 : 1;
+        // Loops step back while something is up, the last one once its figure is out
+        const dim = troupe.busy && (i !== latest || (troupe.lead?.t ?? 0) > 0.9) ? 0.3 : 1;
         lines.shown += (dim - lines.shown) * (1 - Math.exp(-dt * 5));
         ink.show(i, lines.loop, lines.alpha * lines.shown);
         ink.show(WORDS.length + i, lines.strike, lines.alpha);
@@ -313,7 +339,7 @@ export function createDirector(options: {
         if (live.fading >= 1) live = undefined;
       }
       ink.show(LIVE, live ? 1 : 0, live ? 1 - live.fading : 0);
-      ink.write();
+      ink.flush();
       renew(dt);
       film();
       return hand.update(dt, firm);
@@ -322,7 +348,9 @@ export function createDirector(options: {
     /** Starts with a loop nearly closed. */
     begin() {
       go(0, 'loop');
-      task.t = PACE.loop * 0.62;
+      task.t = PACE.loop * 0.4;
+      film();
+      stage.cut();
     },
   };
 }
