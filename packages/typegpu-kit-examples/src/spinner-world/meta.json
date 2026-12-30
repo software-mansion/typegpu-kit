@@ -2,7 +2,7 @@
   "title": "Spinner World",
   "category": "worlds",
   "rarity": "legendary",
-  "description": "A loading spinner whose ring is the lit air of a small planet, with the sun going round behind it. Fall towards it and the ring turns into a horizon, then a sunrise, then an islet where somebody waits on a bench, looking at a loading spinner. The sky is one Rayleigh and Mie scattering model from space to the ground, after Hillaire's atmosphere, marched once per pixel. The next spinner is drawn into a mipped target that the phone shows, so the loop has no cut. Drag to run the sun round and count the days, or hold still to stop time at sunset.",
+  "description": "A loading spinner whose ring is the lit air of a small planet, with the sun going round behind it. Fall towards it and the ring turns into a horizon, then a sunrise, then an islet where somebody waits on a bench, looking at a loading spinner. The sky is one Rayleigh and Mie scattering model from space to the ground, after Hillaire's atmosphere, marched once per pixel. The next spinner is drawn into a mipped target that the phone shows, so the loop has no cut. Drag to run the sun round and count the days, or hold still to stop time at sunset. Method: after Sébastien Hillaire's atmosphere (https://sebh.github.io/publications/egsr2020.pdf). Idea sparked by Maxime Heckel's article on rendering skies (https://blog.maximeheckel.com/posts/on-rendering-the-sky-sunsets-and-planets/).",
   "line": "A loading spinner that turns out to be a sunrise.",
   "order": 147,
   "hint": "drag to spin the planet · hold to stop time · wheel to travel",
