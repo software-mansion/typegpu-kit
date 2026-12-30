@@ -16,6 +16,8 @@ const GROWN = 1.65;
 const NECK = 0.0435;
 /** Which way the traveller's scarf blows at pace 1, in the head's own coordinates: back and out. */
 const BLOWN = [-0.62, 0.2, 0.76] as const;
+/** Sine and cosine of the traveller's turn from sideways on the headshell. */
+const CHEST = [0.74, 0.67] as const;
 /** Where along the headshell the traveller stands. */
 const STAND = 0.004;
 
@@ -36,8 +38,8 @@ function build() {
   // The head, its nose towards -z: a stylus, its cantilever, the cartridge and the shell over it
   solids.lathe([0, 0, 0], [0, 0.011, 0], [0.0004, 0.0021], paper, head, 6);
   solids.box([0, 0.0135, -0.008], [0.0034, 0.0045, 0.022], ink, head);
-  solids.box([0, 0.026, -0.017], [0.026, 0.02, 0.036], red, head);
-  solids.box([0, 0.0262, 0.0014], [0.018, 0.011, 0.002], paper, head);
+  solids.box([0, 0.026, -0.017], [0.026, 0.02, 0.036], paper, head);
+  solids.box([0, 0.0262, 0.0014], [0.018, 0.011, 0.002], red, head);
   solids.box([0, 0.0385, -0.018], [0.03, 0.005, 0.042], paper, head);
   solids.box([0, 0.0445, -0.022], [0.037, 0.005, 0.062], ink, head, [0.92, 0.97]);
   solids.box([0.028, 0.0455, -0.01], [0.022, 0.0025, 0.006], ink, head);
@@ -59,8 +61,8 @@ function build() {
   solids.lathe([0.002, 0, 0.0095], [0.001, 0.018, 0.0025], [0.0026, 0.0024], ink, rider, 6);
   solids.lathe([0.002, 0, -0.0095], [0.001, 0.018, -0.0025], [0.0026, 0.0024], ink, rider, 6);
   solids.lathe([0, 0.0115, 0], [0, 0.0425, 0], [0.0088, 0.0064, 0.0052, 0.0034], ink, rider, 8);
-  solids.lathe([0, 0.038, 0.002], [0.002, 0.0405, 0.0175], [0.0026, 0.0016], ink, rider, 6);
-  solids.lathe([0, 0.038, -0.002], [0.002, 0.0365, -0.0175], [0.0026, 0.0016], ink, rider, 6);
+  solids.lathe([0, 0.038, 0.002], [0.002, 0.0355, 0.0165], [0.0026, 0.0016], ink, rider, 6);
+  solids.lathe([0, 0.038, -0.002], [0.002, 0.0318, -0.0155], [0.0026, 0.0016], ink, rider, 6);
   solids.lathe([0, 0.0405, 0], [0, 0.0465, 0], [0.0048, 0.0053, 0.0042], red, rider, 8);
   solids.ball([0, 0.0495, 0], 0.0048, paper, rider);
   solids.lathe([0, 0.0525, 0], [0, 0.0536, 0], [0.0108, 0.0104], ink, rider, 14);
@@ -97,10 +99,10 @@ export function createRig(root: TgpuRoot, stage: ReturnType<typeof createStage>)
     'use gpu';
     return leaned(d.vec3f(v.x, v.y * (1 - 0.22 * rig.$.crouch * std.saturate(v.y * 40)), v.z));
   };
-  /** Turns the traveller a little from sideways to three quarters. */
+  /** Turns the traveller's chest to the camera, so that arms and legs show. */
   const posed = (v: d.v3f) => {
     'use gpu';
-    return turned(d.vec3f(v.x * 0.94 + v.z * 0.34, v.y, v.z * 0.94 - v.x * 0.34));
+    return turned(d.vec3f(v.x * CHEST[1] - v.z * CHEST[0], v.y, v.z * CHEST[1] + v.x * CHEST[0]));
   };
 
   const armFrom = () => {
@@ -169,9 +171,9 @@ export function createRig(root: TgpuRoot, stage: ReturnType<typeof createStage>)
       const top = std.saturate(facing.y);
       const red = std.step(1.5, ink);
       const light = std.select(sun * 0.3 + top * 0.05, 0.42 + sun * 0.6 + top * 0.2, ink > 0.5);
-      // The traveller is too small for half tones, but for the coat
-      const small = std.step(2.5, part) * std.step(0.5, ink);
-      const tone = std.max(std.select(light, 0.62 + sun + top * 0.6, ink > 1.5), small);
+      let tone = std.select(light, 0.62 + sun + top * 0.6, ink > 1.5);
+      // The scarf's knot is as red as the scarf, and a face under a hat is in its shadow
+      if (part > 2.5 && ink > 0.5) tone = std.mix(d.f32(0.66), d.f32(1), red);
       const covered = stage.dots(
         faceOf(own, normal),
         faceOf(std.dpdx(own), normal),
@@ -223,7 +225,7 @@ export function createRig(root: TgpuRoot, stage: ReturnType<typeof createStage>)
       // The neck, by the same bends as the shader's
       const tall = NECK * (1 - 0.22 * crouch) * GROWN;
       const [up, over] = [tall * Math.cos(lean), tall * Math.sin(lean)];
-      const neck = aimed(ahead, over * 0.34, DECK + up, STAND + over * 0.94);
+      const neck = aimed(ahead, -over * CHEST[0], DECK + up, STAND + over * CHEST[1]);
       const force = Math.abs(wind);
       scarf.update(
         dt,

@@ -35,6 +35,7 @@ export function createTown(
   const Vertex = d.struct({
     position: d.vec4f,
     own: d.vec3f,
+    side: d.vec3f,
     normal: d.vec3f,
     ink: d.f32,
     glow: d.f32,
@@ -85,6 +86,7 @@ export function createTown(
       return Vertex({
         position: cameras.toClip(world),
         own,
+        side: n,
         normal: d.vec3f(n.x * c - n.z * s, n.y, n.x * s + n.z * c),
         ink: vertex.ink,
         glow: hop,
@@ -94,12 +96,12 @@ export function createTown(
     const body = passes.drawing({
       label,
       Vertex,
-      interpolate: { normal: 'flat', ink: 'flat', glow: 'flat' },
+      interpolate: { side: 'flat', normal: 'flat', ink: 'flat', glow: 'flat' },
       at: (vertexIndex, instanceIndex) => {
         'use gpu';
         return placed(vertexIndex, instanceIndex, d.f32(0));
       },
-      pixelOf: ({ own, normal, ink, glow, distance }) => {
+      pixelOf: ({ own, side, normal, ink, glow, distance }) => {
         'use gpu';
         const sun = std.saturate(std.dot(normal, LIGHT));
         const haze = std.smoothstep(0.7, 2.2, distance) * now.$.country;
@@ -107,9 +109,9 @@ export function createTown(
         const red = std.max(std.step(1.5, ink), std.step(0.5, ink) * std.step(0.04, glow));
         const light = std.mix(std.select(sun * 0.55, 0.72 + sun, ink > 0.5), 0.8 + sun, red);
         const covered = stage.dots(
-          faceOf(own, normal),
-          faceOf(std.dpdx(own), normal),
-          faceOf(std.dpdy(own), normal),
+          faceOf(own, side),
+          faceOf(std.dpdx(own), side),
+          faceOf(std.dpdy(own), side),
           std.mix(light, 0.95, haze * (1 - red)),
           0.6,
         );
@@ -174,7 +176,7 @@ export function createTown(
     ...crowd(
       'churches',
       church,
-      kicks.map(({ at }) => beside(at, 0.19, 0.017)),
+      kicks.map(({ at }) => beside(at, 0.25, 0.017)),
     ),
     ...crowd(
       'huts',

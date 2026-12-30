@@ -48,6 +48,8 @@ export const Stage = d.struct({
   played: d.f32,
   /** World place of the needle's tip. */
   needle: d.vec3f,
+  /** Eighths since the needle struck a note of the melody. */
+  struck: d.f32,
   /** The last beats: flat place, eighths of age and strength. */
   waves: d.arrayOf(d.vec4f, WAVES),
 });

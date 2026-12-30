@@ -5,6 +5,7 @@ import type { Settings } from '../settings.ts';
 import { createNeedle } from './audio.ts';
 import { createDeck } from './deck.ts';
 import { createLand } from './land.ts';
+import { createNotes } from './notes.ts';
 import { createRig } from './rig.ts';
 import { createSheet } from './sheet.ts';
 import { createShots, layout, type Shot } from './shots.ts';
@@ -39,6 +40,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const land = createLand(root, stage);
   const town = createTown(root, stage, land);
   const rig = createRig(root, stage);
+  const notes = createNotes(root, stage);
   const sun = createSun(root, stage, font);
   const sheet = createSheet(root, stage, font);
   const strip = createStrip(root, stage, land, font);
@@ -55,6 +57,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     sun.dome,
     land.edge,
     ...rig.drawings,
+    notes,
     ...sheet.drawings,
     ...strip.drawings,
     sun.print,
@@ -84,11 +87,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const r = Math.hypot(hit[0]!, hit[2]!);
     return { r, angle: Math.atan2(hit[2]!, hit[0]!) };
   };
-  let last: { x: number; angle: number | undefined } | undefined;
+  /** The angle of the record under the pointer, or none where it misses the record. */
+  const held = (x: number, y: number) => {
+    const at = under(x, y);
+    return at && at.r < HOLD.reach && at.r > 0.05 ? at.angle : undefined;
+  };
+  let last: { x: number; y: number } | undefined;
 
   const pointing: Pointing = {
     press(x, y) {
-      needle.start(deck.played);
       shots.touch();
       const at = under(x, y);
       if (shots.country < 0.3 && at && at.r > LABEL + 0.05 && at.r < OUTER) deck.seek(at.r);
@@ -96,23 +103,24 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         values.view = 'auto';
         shots.flip();
       }
+      needle.start(deck.played);
     },
     drag(x, y, start) {
       shots.touch();
-      const at = under(x, y);
-      const angle = at && at.r < HOLD.reach && at.r > 0.05 ? at.angle : undefined;
       if (start) {
         needle.start(deck.played);
         deck.grab();
       } else if (last) {
         let turns = (x - last.x) * -SWIPE;
-        if (angle !== undefined && last.angle !== undefined) {
-          turns = (angle - last.angle) / (Math.PI * 2);
+        // Both by the view of now, as the camera moves while a hand drags
+        const [from, to] = [held(last.x, last.y), held(x, y)];
+        if (from !== undefined && to !== undefined) {
+          turns = (to - from) / (Math.PI * 2);
           turns -= Math.round(turns);
         }
         deck.move(Math.max(-HOLD.most, Math.min(HOLD.most, turns)));
       }
-      last = { x, angle };
+      last = { x, y };
     },
     end() {
       // Some browsers let sound start only as the finger lifts
@@ -149,9 +157,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const { country } = shots;
       const relief = land.height * values.relief * (PRESSED + (1 - PRESSED) * country);
       const tip = deck.needle(relief);
-      const { pose, kick } = deck;
+      const { pose, kick, strain } = deck;
       // Nobody asked for a scratch in the middle of the music
-      if (shots.update(frame.dt, values.view, tip, { kick, lean: pose.lean }) && !needle.started)
+      if (
+        shots.update(frame.dt, values.view, tip, { kick, lean: pose.lean, strain }) &&
+        !needle.started
+      )
         deck.scratch();
       needle.follow(deck.played, deck.pace, values.sound);
 
@@ -165,6 +176,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         time: time % 600,
         played: deck.played,
         needle: d.vec3f(...tip),
+        struck: deck.struck,
         waves: deck.waves,
       });
       rig.update(frame.dt, tip, pose);

@@ -10,7 +10,7 @@ type V3 = [number, number, number];
 
 const LINKS = 20;
 /** World units: the scarf's length, and its half-width at the neck. */
-const LENGTH = 0.21;
+const LENGTH = 0.18;
 const WIDTH = 0.0047;
 const LINK = LENGTH / LINKS;
 /** Rows of the ribbon between two links. */
@@ -120,12 +120,13 @@ export function createScarf(root: TgpuRoot) {
         hung = true;
       }
       const steps = sim.update(dt);
-      const root0 = points[0]!;
+      const held = points[0]!;
+      const from = [...held];
       for (let k = 1; k <= steps; k++) {
-        vec3n.lerp(root0, neck, k / steps, root0);
+        vec3n.lerp(from, neck, k / steps, held);
         step(wind);
       }
-      vec3n.copy(neck, root0);
+      vec3n.copy(neck, held);
       chain.write(points.map((point) => d.vec3f(...point)));
     },
   };

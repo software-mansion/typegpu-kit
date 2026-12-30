@@ -2,7 +2,7 @@
 
 import { clock } from '@typegpu/kit';
 import { d } from 'typegpu';
-import { EIGHTHS, heightAt, hits, ROAD_SHARE, TURN_SECONDS, TURNS } from './score.ts';
+import { EIGHTHS, heightAt, hits, notes, ROAD_SHARE, TURN_SECONDS, TURNS } from './score.ts';
 import { NEEDLE, roadAt, WAVES } from './stage.ts';
 
 /** Seconds the motor needs to bring the record back to speed. */
@@ -27,6 +27,7 @@ export function createDeck() {
   let show = 0;
   let lean = 0;
   let wind = 1;
+  let strain = 0;
 
   const kicks = hits.filter(({ drum }) => drum === 'kick').map(({ at }) => at + 0.5);
   const waves = Array.from({ length: WAVES }, () => d.vec4f());
@@ -93,6 +94,9 @@ export function createDeck() {
 
       const jerk = Math.max(-1, Math.min(1, (pace - motor) / 6));
       lean += (jerk * 0.6 - lean) * clock.ease(dt, 12);
+      // Up at once as the record is pulled, and held through the strokes
+      const pulled = pace < -0.5 || Math.abs(pace - motor) > 2.5;
+      strain += ((pulled ? 1 : 0) - strain) * clock.ease(dt, pulled ? 14 : 1.6);
       wind += (Math.max(-1.6, Math.min(1.6, pace)) - wind) * clock.ease(dt, 7);
     },
 
@@ -107,6 +111,12 @@ export function createDeck() {
       ];
     },
 
+    /** Eighths since the needle struck a note, on top of its hill. */
+    get struck() {
+      const eighth = played * EIGHTHS;
+      const last = notes.findLast(({ at }) => at + 0.5 <= eighth);
+      return last ? eighth - last.at - 0.5 : 100;
+    },
     /** How hard the last kick still shakes, 0 to 1. */
     get kick() {
       const eighth = played * EIGHTHS;
@@ -136,6 +146,10 @@ export function createDeck() {
         wave.w = hit.drum === 'kick' ? 1 : 0.6;
       });
       return waves;
+    },
+    /** How much the record is being scratched, 0 to 1. */
+    get strain() {
+      return strain;
     },
     get pose() {
       return { lean, wind, crouch: Math.min(1, this.kick + Math.abs(lean) * 0.8) };

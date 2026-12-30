@@ -76,4 +76,4 @@ exports[`survey-model > compiles while loading, creates nothing and submits once
 
 exports[`turntable > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `18`;
 
-exports[`vinyl-relief > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `20`;
+exports[`vinyl-relief > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `21`;

@@ -217,7 +217,10 @@ export function createLand(root: TgpuRoot, stage: ReturnType<typeof createStage>
       const turns = std.floor((OUTER - r) / PITCH - along.x) + along.x;
       const since = now.$.played - turns;
       const fresh = std.step(0, since) * std.step(since, PLAYED);
-      const inked = std.saturate((ROAD * 1.5 - groove) / std.max(width, 1e-4) + 0.5) * fresh;
+      // A note swells it behind the needle
+      const struck = std.exp(-now.$.struck * 2.6);
+      const wide = ROAD * (1.5 + 2.2 * struck * std.exp(-std.max(since, 0) * EIGHTHS * 1.4));
+      const inked = std.saturate((wide - groove) / std.max(width, 1e-4) + 0.5) * fresh;
       const color = std.mix(INK, PAPER, stage.dots(uv, dx, dy, beaten, 1));
       return d.vec4f(std.mix(std.mix(color, PAPER, road), RED, inked), 1);
     },

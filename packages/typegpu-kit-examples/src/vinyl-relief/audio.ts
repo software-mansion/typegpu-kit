@@ -111,12 +111,13 @@ export function createNeedle(): Needle {
   let heard = 0;
   let since = 0;
   let rate = 0;
-  /** Grooves pressed so far, and the groove and their number when the sound was last set down. */
-  let grooves = 0;
-  let down = { groove: 0, grooves: 0 };
+  /** The groove under the needle, the ones pressed so far, and those when the sound was set down. */
+  let under = 0;
+  const ready = Array.from({ length: TURNS }, () => false);
+  let known: readonly boolean[] = ready;
 
   /** Presses the side a groove at a time, the one under the needle first. */
-  const cut = async (made: AudioContext, turns: number) => {
+  const cut = async (made: AudioContext) => {
     const length = SECONDS * RATE;
     const side = new Float32Array(length);
     sides = { ahead: made.createBuffer(1, length, RATE), back: made.createBuffer(1, length, RATE) };
@@ -126,8 +127,9 @@ export function createNeedle(): Needle {
       sides?.ahead.copyToChannel(part, 0, from);
       sides?.back.copyToChannel(part.toReversed(), 0, length - to);
     };
-    for (let k = 0; k < TURNS; k++) {
-      const groove = (Math.floor(turns) + k) % TURNS;
+    while (ready.includes(false)) {
+      let groove = under;
+      while (ready[groove]) groove = (groove + 1) % TURNS;
       const pressed = await press(groove);
       if (made.state === 'closed') return;
       const from = groove * TURN_SECONDS * RATE;
@@ -135,7 +137,7 @@ export function createNeedle(): Needle {
       const to = from + pressed.length;
       copy(from, Math.min(to, length));
       if (to > length) copy(0, to - length);
-      grooves++;
+      ready[groove] = true;
     }
   };
 
@@ -158,7 +160,7 @@ export function createNeedle(): Needle {
     source.connect(loud).connect(master);
     source.start(0, Math.min(SECONDS - 0.01, Math.max(0, back ? SECONDS - at : at)));
     playing = { source, loud, back };
-    down = { groove: Math.floor(at / TURN_SECONDS), grooves };
+    known = [...ready];
     heard = at;
     since = context.currentTime;
   };
@@ -185,11 +187,13 @@ export function createNeedle(): Needle {
       limiter.ratio.value = 12;
       master.connect(limiter).connect(made.destination);
       void made.resume();
-      void cut(made, turns);
+      under = Math.floor(turns);
+      void cut(made);
     },
 
     follow(turns, pace, on) {
-      if (context?.state !== 'running' || !master || grooves === 0) return;
+      under = Math.floor(turns);
+      if (context?.state !== 'running' || !master || !ready.includes(true)) return;
       const now = context.currentTime;
       heard += (now - since) * rate;
       since = now;
@@ -205,7 +209,7 @@ export function createNeedle(): Needle {
       }
       const stray = at - heard;
       // A buffer plays as it was when it was set down, so grooves pressed since need another
-      const stale = down.grooves < grooves && down.groove !== Math.floor(turns);
+      const stale = ready[under] && !known[under];
       if (
         !playing ||
         stale ||

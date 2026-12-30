@@ -88,7 +88,7 @@ export function createSheet(root: TgpuRoot, stage: ReturnType<typeof createStage
           [i]: { position: [left, y, top + i * em * LEADING], color: [INK.x, INK.y, INK.z, 1] },
         });
       });
-      const small = em * 0.115;
+      const small = em * 0.155;
       title.write(3, 'Drag the record. Every hill is a note.', {
         em: small,
         align: 'left',

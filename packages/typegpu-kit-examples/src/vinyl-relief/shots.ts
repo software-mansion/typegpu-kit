@@ -10,6 +10,8 @@ const FALL = 1.75;
 const SHOW = { first: 0.35, country: 10, record: 2.4, scratch: 5.2 };
 /** Seconds after the last touch until the show goes on. */
 const PATIENCE = 12;
+/** A scratch takes the camera this share of the way to the needle, and down by this angle. */
+const SCRATCH = { near: 0.26, low: 0.07 };
 const SQUARE = 1.15;
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -97,7 +99,7 @@ export function createShots(root: TgpuRoot, surface: Surface) {
       dt: number,
       shot: Shot,
       needle: readonly [number, number, number],
-      shaken: { readonly kick: number; readonly lean: number },
+      shaken: { readonly kick: number; readonly lean: number; readonly strain: number },
     ) {
       idle += dt;
       let scratch = false;
@@ -125,19 +127,23 @@ export function createShots(root: TgpuRoot, surface: Surface) {
       // Narrow pictures stand further out, where the needle comes before the sun
       const narrow = clamp((1.5 - aspect) / 0.9);
       const at = view.goal;
-      const lens = mix(0.5, mix(0.84, 1.12, narrow), q);
+      const lens = mix(0.5, mix(0.84, 1.06, narrow), q);
       const flat = cover.height / 2 / Math.tan(0.25);
       at.fov = lens;
       at.distance = Math.exp(mix(Math.log(flat), Math.log(mix(0.47, 0.56, narrow)), q));
       at.pitch = mix(Math.PI / 2, mix(0.3, 0.15, narrow), q ** 0.8);
-      at.yaw = mix(0, mix(0.74, 1, narrow), q);
-      at.target[0] = mix(cover.x, reach * 0.98 - mix(0.19, 0.125, narrow), q ** 0.7);
+      at.yaw = mix(0, mix(0.74, 0.86, narrow), q);
+      at.target[0] = mix(cover.x, reach * 0.98 - mix(0.19, 0.1, narrow), q ** 0.7);
       // Halfway down a wide picture leans to the arm, so the traveller is in it all the way
       at.target[0] += 0.34 * Math.sin(Math.PI * q) * (1 - narrow);
-      at.target[1] = mix(0, mix(0.075, 0.09, narrow), q);
+      at.target[1] = mix(0, mix(0.075, 0.12, narrow), q);
       at.target[2] = mix(cover.z, reach * 0.2 + mix(0.06, 0.01, narrow), q ** 0.7);
-      // A beat nudges the view, a scratch pulls it in
-      at.distance *= 1 - (0.012 * shaken.kick + 0.09 * Math.abs(shaken.lean)) * q;
+      // A beat nudges the view, a scratch pulls it in on the needle and down to the road
+      const near = SCRATCH.near * shaken.strain * q;
+      for (let n = 0; n < 3; n++)
+        at.target[n] = mix(at.target[n]!, needle[n]! + (n === 1 ? 0.05 : 0), near);
+      at.distance *= (1 - near) * (1 - 0.012 * shaken.kick * q);
+      at.pitch -= SCRATCH.low * shaken.strain * q;
       at.yaw += 0.05 * shaken.lean * q;
       view.jump();
       return scratch;
