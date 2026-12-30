@@ -36,6 +36,8 @@ export const Look = d
     through: d.f32,
     /** Depth of the weave's relief. */
     weave: d.f32,
+    /** The least of the light that is left deep inside it. */
+    depths: d.f32,
     /** Where the garment is drawn into, and how much of it has gone. */
     into: d.vec4f,
   })
@@ -270,7 +272,7 @@ const shaded = (vertex: d.Infer<typeof Vertex>, seen: number) => {
   let open = std.exp((-std.max(vertex.edge, 0) * inside * 0.69) / DARKENING);
   open = std.mix(
     d.f32(1),
-    0.3 + 0.7 * open,
+    std.mix(look.depths, d.f32(1), open),
     inside * std.select(d.f32(1), d.f32(0), part === PART.collar),
   );
   const ao = shading.occlusion.$ === null ? 1 : shading.occlusion.$(vertex.world);
@@ -294,7 +296,12 @@ const shaded = (vertex: d.Infer<typeof Vertex>, seen: number) => {
 
   // A satin's floats gleam in long bands across the warp
   if (look.satin > 0) {
-    const turned = std.reflect(eye * -1, std.normalize(normal + warp * (slub * 0.02)));
+    // Cloth stretched flat still waves a little, and its threads break the gleam up
+    const wave = perlin3d.sample(d.vec3f(vertex.uv * d.vec2f(9, 4), 9));
+    const turned = std.reflect(
+      eye * -1,
+      std.normalize(normal + weft * (wave * 0.16) + warp * (slub * 0.05)),
+    );
     const gleam = softboxes(turned, 0.6) * 1.25 + softboxes(turned, 0.24) * 0.3;
     const halfway = std.normalize(toSun + eye);
     const th = std.dot(warp, halfway);
@@ -305,7 +312,9 @@ const shaded = (vertex: d.Infer<typeof Vertex>, seen: number) => {
     const tint = std.mix(std.pow(color, d.vec3f(0.62)), d.vec3f(1), 0.13 + fresnel * 0.5);
     const amount = satin * (0.115 + fresnel * 0.4);
     light +=
-      tint * (gleam * shade * amount * 2 + sun * (lobe * satin * 0.4 * std.saturate(toward * 4)));
+      tint *
+      (gleam * shade * std.mix(d.f32(0.4), d.f32(1), share) * amount * 2 +
+        sun * (lobe * satin * 0.4 * std.saturate(toward * 4)));
   }
   return d.vec4f(light, 1);
 };
@@ -355,7 +364,7 @@ export function createDrapes(root: TgpuRoot) {
       look,
     });
     root.unwrap(group);
-    return { look, group, quads, edges, shown: false };
+    return { look, group, quads, edges, shown: false, casts: true };
   };
 
   const faces = (side: 1 | -1, only?: 'depth') =>
@@ -367,8 +376,8 @@ export function createDrapes(root: TgpuRoot) {
       primitive: { cullMode: only ? 'none' : side > 0 ? 'back' : 'front' },
       ...(only && { only }),
       draw(pass) {
-        for (const { shown, group, quads } of hung) {
-          if (!shown) continue;
+        for (const { shown, casts, group, quads } of hung) {
+          if (!shown || (only && !casts)) continue;
           pass.setBindGroup(group);
           pass.draw(only ? 6 : SMOOTH * SMOOTH * 6, quads);
         }

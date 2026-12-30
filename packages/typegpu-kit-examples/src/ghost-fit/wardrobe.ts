@@ -25,6 +25,11 @@ const [ABOVE, LAYERED] = [2.1, 0.3];
 /** Seconds until a dropped garment's bulk lands. */
 const LANDS = 0.5;
 
+/** The light left deep inside each. */
+const DEPTHS: Record<GarmentName, number> = { dress: 0.3, hoodie: 0.62, coat: 0.3 };
+/** Metres above its place from which a garment casts a shadow into the picture. */
+const CASTS = 0.6;
+
 /** How a garment on the floor leaves. */
 export interface Way {
   /** Seconds it lies there, and then takes. */
@@ -98,7 +103,15 @@ export function createWardrobe(
     const { outer, inner, trim, second } = COLOURS[piece.name][piece.colour]!;
     const { hang, shine } = FABRICS[piece.fabric];
     piece.cloth.fabric.write(hang);
-    piece.drawn.look.write({ ...shine, outer, inner, trim, second, into: d.vec4f() });
+    piece.drawn.look.write({
+      ...shine,
+      outer,
+      inner,
+      trim,
+      second,
+      depths: DEPTHS[piece.name],
+      into: d.vec4f(),
+    });
   };
   dye();
 
@@ -121,7 +134,7 @@ export function createWardrobe(
       along: d.vec3f(0, 0, -1),
       tug: 0,
       home: d.vec3f(),
-      hands: pose.hands,
+      hands: piece.state === 'worn' ? pose.hands : 0,
     };
     let lift = 0;
     if (piece.state === 'worn') {
@@ -230,8 +243,9 @@ export function createWardrobe(
         if (piece.state !== 'away') {
           const lift = direct(piece, pose, dt, fan, hand);
           for (let k = 0; k < warming; k++) piece.cloth.step(pass, 0);
-          // Dragged off, or smoothed by hand, cloth passes through itself, and so comes untangled
-          const loose = piece.state === 'dropped' ? piece.age > piece.way.after : pose.hands > 0;
+          // Once landed, or smoothed by hand, cloth passes through itself, and so comes untangled
+          const loose = piece.state === 'dropped' ? piece.age > LANDS * 2 : pose.hands > 0;
+          piece.drawn.casts = lift < CASTS;
           const layered = !loose && lift < LAYERED;
           for (let k = 0; k < ticks; k++) piece.cloth.step(pass, k, layered);
           piece.cloth.settle(pass);

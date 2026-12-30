@@ -7,6 +7,7 @@ import { sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { COLOURS, FABRICS, type FabricName } from './fabrics.ts';
 import type { GarmentName } from './garments.ts';
+import { createJolt, type Box } from './jolt.ts';
 
 /** The sizes: how much wider and longer than an M, and what the page says of the fit. */
 export const SIZES = {
@@ -26,6 +27,14 @@ const STORY: Record<GarmentName, { title: string; price: string; tab: string }> 
   hoodie: { title: 'The Day Off\nHoodie', price: 'EUR 240', tab: 'Hoodie' },
   coat: { title: 'The Long\nCoat', price: 'EUR 890', tab: 'Coat' },
 };
+
+/** What the page says while nobody is up to something. */
+const NEWS = {
+  bare: 'Nobody is getting changed.',
+  held: 'Nobody would like that back.',
+  away: 'Nobody is out for a walk.',
+} as const;
+export type News = keyof typeof NEWS;
 
 export interface Choice {
   garment: GarmentName;
@@ -80,21 +89,45 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
   });
 
   let taps: { x: number; y: number; w: number; h: number; tap: Tap }[] = [];
-  let drawn: d.InferInput<typeof Plate>[] = [];
+  let drawn: (d.InferInput<typeof Plate> & { readonly at: d.v2f })[] = [];
   let said: string[] = [];
   let labels = 0;
   let unit = 1;
   let laid = '';
+  const jolt = createJolt(PLATES + LABELS);
+  /** Where each label belongs, in pixels, and its colour. */
+  let homes: { x: number; y: number; color: d.v4f }[] = [];
   let [across, down] = [1, 1];
+
+  const scaled = ([x, y, w, h]: Box): Box => [x * unit, y * unit, w * unit, h * unit];
+  const settle = (i: number) => {
+    const { x, y, color } = homes[i]!;
+    const ratio = surface.pixelRatio;
+    const position = d.vec3f(x + jolt.x(PLATES + i) * ratio, y + jolt.y(PLATES + i) * ratio, 0);
+    words.labels.patch({ [i]: { position, color } });
+  };
+  const place = () =>
+    plates.write(
+      drawn.map((each, i) => ({
+        ...each,
+        at: d.vec2f(each.at.x + jolt.x(i), each.at.y + jolt.y(i)),
+      })),
+    );
+  const widthOf = (string: string, em: number) => {
+    let wide = 0;
+    for (const letter of string) wide += font.advance(font.glyphOf(letter.codePointAt(0)!)) ?? 0;
+    return wide * em;
+  };
 
   const block = (
     x: number,
     y: number,
     w: number,
     h: number,
-    look: { fill?: d.v4f; line?: d.v4f; round?: number; stroke?: number },
+    look: { fill?: d.v4f; line?: d.v4f; round?: number; stroke?: number; with?: Box },
   ) => {
     const { fill = NONE, line = NONE, round = 0, stroke = 1 } = look;
+    jolt.place(drawn.length, scaled(look.with ?? [x, y, w, h]));
     drawn.push({
       at: d.vec2f(x * unit, y * unit),
       size: d.vec2f(w * unit, h * unit),
@@ -110,22 +143,19 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
     y: number,
     em: number,
     color: d.v4f,
-    look: Partial<Setting> = {},
+    { with: box, ...look }: Partial<Setting> & { with?: Box } = {},
   ) => {
     const i = labels++;
+    const wide = widthOf(string, em);
+    const left = look.align === 'right' ? x - wide : x;
+    jolt.place(PLATES + i, scaled(box ?? [left, y, wide, em * 0.7]));
     const ratio = surface.pixelRatio;
-    words.labels.patch({
-      [i]: { position: d.vec3f(x * unit * ratio, y * unit * ratio, 0), color },
-    });
+    homes[i] = { x: x * unit * ratio, y: y * unit * ratio, color };
+    settle(i);
     const set = JSON.stringify([string, em, unit, look]);
     if (said[i] === set) return;
     said[i] = set;
     words.write(i, string, { em: em * unit, align: 'left', baseline: 'cap', ...look });
-  };
-  const widthOf = (string: string, em: number) => {
-    let wide = 0;
-    for (const letter of string) wide += font.advance(font.glyphOf(letter.codePointAt(0)!)) ?? 0;
-    return wide * em;
   };
   const tappable = (x: number, y: number, w: number, h: number, tap: Tap) =>
     taps.push({ x, y, w, h, tap });
@@ -152,7 +182,12 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
     ways.forEach((way, i) => {
       const left = x + i * 40;
       if (i === colour) {
-        block(left - 4, at - 4, 36, 36, { line: INK, round: 18, stroke: 1.5 });
+        block(left - 4, at - 4, 36, 36, {
+          line: INK,
+          round: 18,
+          stroke: 1.5,
+          with: [left, at, 28, 28],
+        });
       }
       const { x: r, y: g, z: b } = way.outer;
       block(left, at, 28, 28, { fill: d.vec4f(r, g, b, 1), round: 14 });
@@ -170,6 +205,7 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
       write(name, left + (step - 5) / 2, at + 18, 13, chosen ? WHITE : INK, {
         align: 'center',
         baseline: 'middle',
+        with: [left, at, step - 5, 36],
       });
       tappable(left, at - 4, step, 44, { kind: 'size', value: name });
     });
@@ -182,21 +218,35 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
       const chosen = name === fabric;
       const left = x + i * span;
       const word = name[0]!.toUpperCase() + name.slice(1);
-      write(word, left, at + 9, 17, chosen ? INK : SOFT, { baseline: 'middle' });
-      if (chosen) block(left, at + 22, widthOf(word, 17), 1.5, { fill: INK });
+      const box = [left, at, widthOf(word, 17), 22] as const;
+      write(word, left, at + 9, 17, chosen ? INK : SOFT, { baseline: 'middle', with: box });
+      if (chosen) block(left, at + 22, box[2], 1.5, { fill: INK, with: box });
       tappable(left - 6, at - 10, span, 40, { kind: 'fabric', value: name });
     });
     return at + 24 + row;
   };
 
-  const button = (x: number, y: number, width: number, bare: boolean, swell: number) => {
+  const button = (
+    x: number,
+    y: number,
+    width: number,
+    bare: boolean,
+    swell: number,
+    mouth: readonly [number, number],
+  ) => {
+    const box = [x, y, width, 52] as const;
     // Gulps as a garment goes in
     const gulp = Math.sin(swell * Math.PI) * 5;
-    page.button = [((x + width / 2) * unit) / across, ((y + 26) * unit) / down];
-    block(x - gulp, y - gulp, width + gulp * 2, 52 + gulp * 2, { fill: INK, round: 3 });
+    page.button = [((x + mouth[0]) * unit) / across, ((y + mouth[1]) * unit) / down];
+    block(x - gulp, y - gulp, width + gulp * 2, 52 + gulp * 2, {
+      fill: INK,
+      round: 3,
+      with: box,
+    });
     write(bare ? 'Taken off nobody' : 'Add to bag', x + width / 2, y + 26, 16, WHITE, {
       align: 'center',
       baseline: 'middle',
+      with: box,
     });
     tappable(x, y, width, 52, { kind: 'bag' });
   };
@@ -215,8 +265,9 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
       const { tab } = STORY[name];
       const wide = widthOf(tab, 16);
       x -= wide;
-      write(tab, x, y, 16, chosen ? INK : SOFT);
-      if (chosen) block(x, y + 19, wide, 1.5, { fill: INK });
+      const box = [x, y, wide, 19] as const;
+      write(tab, x, y, 16, chosen ? INK : SOFT, { with: box });
+      if (chosen) block(x, y + 19, wide, 1.5, { fill: INK, with: box });
       tappable(x - 8, y - 14, wide + 14, 44, { kind: 'garment', value: name });
       x -= gap;
     }
@@ -225,7 +276,7 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
   const page = {
     /** The photograph, from 0 to 1 on the surface: left, top, right and bottom. */
     photo: d.vec4f(0, 0, 1, 1),
-    /** The middle of the button that fills the bag, from 0 to 1 on the surface. */
+    /** Where the button takes garments in, from 0 to 1 on the surface. */
     button: [0.5, 0.5] as readonly [number, number],
     /** Whether the choices lie under the photograph. */
     tall: false,
@@ -255,10 +306,10 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
     ],
 
     /** Lays the page out for the surface's size and what is chosen. */
-    lay(choice: Choice, bag: number, bare: boolean, swell: number) {
+    lay(choice: Choice, bag: number, news: News | undefined, swell: number) {
       const ratio = surface.pixelRatio;
       const [w, h] = [surface.width / ratio, surface.height / ratio];
-      const now = JSON.stringify([choice, bag, bare, swell, w, h, ratio]);
+      const now = JSON.stringify([choice, bag, news, swell, w, h, ratio]);
       if (now === laid) return;
       laid = now;
       [across, down] = [w, h];
@@ -266,7 +317,8 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
       drawn = [];
       labels = 0;
       const { title, price } = STORY[choice.garment];
-      const note = bare ? 'Nobody is getting changed.' : SIZES[choice.size].note;
+      const note = news ? NEWS[news] : SIZES[choice.size].note;
+      const bare = news === 'bare';
 
       page.tall = w < h * 1.05;
       if (page.tall) {
@@ -280,8 +332,8 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
         write(title.replace('\n', ' '), m, foot + 20, 27, INK, { tracking: -0.03 });
         write(price, W - m, foot + 24, 17, INK, { align: 'right' });
         const next = controls(choice, m, foot + 58, W - m * 2, 16, false);
-        button(m, next + 2, W - m * 2, bare, swell);
-        write(note, m, H - 20, 12.5, SOFT, { baseline: 'alphabetic' });
+        button(m, next + 2, W - m * 2, bare, swell, [W / 2 - m, 3]);
+        write(note, m, H - 18, 15, INK, { baseline: 'alphabetic' });
       } else {
         unit = Math.min(h / 800, w / 1060);
         const [W, H] = [w / unit, h / unit];
@@ -294,20 +346,37 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
         tabs(choice, right, 36, 30, bag);
         const column = Math.min(372, right - left - wide - 60);
         const x = right - column;
-        write(title, left + wide + 40, 88, 96, INK, { tracking: -0.045, leading: 0.92 });
+        title.split('\n').forEach((line, i) => {
+          write(line, left + wide + 40, 88 + i * 88.3, 96, INK, { tracking: -0.045 });
+        });
         write(price, x, 306, 24, INK, { tracking: -0.01 });
         write('Taxes included, model not.', x + column, 311, 12.5, SOFT, { align: 'right' });
         block(x, 344, column, 1, { fill: RULE });
         const next = controls(choice, x, 366, column, 27, true);
-        button(x, next + 4, column, bare, swell);
-        write(note, x, H - m, 13, SOFT, { baseline: 'alphabetic' });
+        button(x, next + 4, column, bare, swell, [3, 26]);
+        write(note, x, next + 82, 17, INK, { tracking: -0.01 });
       }
-      for (let i = labels; i < said.length; i++) words.write(i, '', { em: 1 });
+      for (let i = labels; i < said.length; i++) {
+        words.write(i, '', { em: 1 });
+        jolt.place(PLATES + i);
+      }
+      for (let i = drawn.length; i < PLATES; i++) jolt.place(i);
       said.length = labels;
       while (drawn.length < PLATES) {
         drawn.push({ at: NONE.xy, size: NONE.xy, fill: NONE, line: NONE, round: 0, stroke: 0 });
       }
-      plates.write(drawn);
+      place();
+    },
+
+    /** A foot lands at `x`, `y`, in points. */
+    land: jolt.land,
+    /** The wearer goes by `x`, `y`, in points, at `vx` points a second. */
+    pass: jolt.pass,
+    /** Moves what was jolted on by `dt` seconds. */
+    move(dt: number) {
+      if (!jolt.move(dt)) return;
+      place();
+      for (let i = 0; i < labels; i++) settle(i);
     },
 
     /** What a point of the surface, from 0 to 1, would choose. */

@@ -90,7 +90,7 @@ export const CONES: readonly RestCone[] = [
   across('pelvis', 0.055, 0.91, -0.045, 0.095),
   across('spine', 0.036, 1.1, 0, 0.08),
   across('chest', 0.058, 1.24, 0, 0.102),
-  across('chest', 0.05, 1.29, 0.045, 0.075),
+  across('chest', 0.05, 1.285, 0.034, 0.083),
   across('chest', 0.095, 1.36, -0.015, 0.082),
   ...mirrored(cone('chest', [0, 1.465, -0.025], [0.155, 1.425, -0.012], 0.052, 0.054)),
   cone('head', [0, 1.46, -0.015], [0, 1.57, 0.01], 0.051),

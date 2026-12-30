@@ -313,8 +313,8 @@ function coat(): Pattern {
   tailor.panel({ rows: collar, closed: false, part: PART.collar });
 
   const { body, sleeves } = part(tailor, top.points.at(-1)!, cut);
-  const ROWS = 72;
-  const LONG = 0.86;
+  const ROWS = 84;
+  const LONG = 1.02;
   const trunk = [
     body,
     ...range(ROWS, (k) => {

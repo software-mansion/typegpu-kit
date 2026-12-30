@@ -117,11 +117,18 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   let at: readonly [number, number] = [0, 0];
   let holding = false;
+  /** Where the wearer was seen last, in points from the left. */
+  let passing = 0;
   const aim = (x: number, y: number) => {
     at = [x, y];
     view.rayAt(x, y, show.ray);
   };
   const pointing: Pointing = {
+    move(x, y) {
+      aim(x, y);
+      show.hover(true);
+    },
+    leave: () => show.hover(false),
     press(x, y) {
       audio.wake();
       const tap = page.tapAt(x, y);
@@ -146,14 +153,24 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const looking = mat4.create();
   mat4.fromTranslation(looking, [-EYE[0], -EYE[1], -EYE[2]]);
   const projection = mat4.create();
+  /** The view's left and top, and a pixel, in the tangent of the angle from its middle. */
+  let [left, top, tan] = [0, 0, 1];
+  /** Where on the page, in points, a place in the world is seen. */
+  const seenAt = (x: number, y: number, z: number) => {
+    const pixel = tan * surface.pixelRatio * (EYE[2] - z);
+    return [
+      (x - EYE[0] - left * (EYE[2] - z)) / pixel,
+      (top * (EYE[2] - z) - y + EYE[1]) / pixel,
+    ] as const;
+  };
   /** Shifts the lens so the wearer stands in the photograph, its uprights upright. */
   const frameUp = () => {
     const { photo } = page;
     const { width, height } = surface;
-    const tan = TALL / ((photo.w - photo.y) * height);
+    tan = TALL / ((photo.w - photo.y) * height);
     const middle = ((photo.x + photo.z) / 2) * width;
-    const top = FOOT + photo.w * height * tan;
-    const left = -middle * tan;
+    top = FOOT + photo.w * height * tan;
+    left = -middle * tan;
     mat4.frustumZO(
       projection,
       left * NEAR,
@@ -171,7 +188,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     pointing,
 
     frame(frame: Frame) {
-      page.lay(show.choice, show.bag, show.bare, show.swell);
+      page.lay(show.choice, show.bag, show.news, show.swell);
       frameUp();
       view.rayAt(...page.button, show.till);
       if (holding) {
@@ -189,6 +206,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const compute = frame.encoder.beginComputePass();
       show.advance(compute, sim.update(frame.dt), frame.dt, values.fan, page.tall);
       compute.end();
+
+      for (const [x, y, z] of show.landed()) page.land(...seenAt(x, y, z));
+      const [x, y] = seenAt(show.at.x, 1.2, show.at.z);
+      if (frame.dt > 0 && show.out > 0.5) page.pass(x, y, (x - passing) / frame.dt, frame.dt);
+      passing = x;
+      page.move(frame.dt);
 
       light.shadow.follow(show.middle());
       light.shadow.record(frame);

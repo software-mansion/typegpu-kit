@@ -256,7 +256,7 @@ export function warps(tailor: Tailor, panels: readonly Grid[]) {
   };
   for (const rows of panels) {
     rows[0]!.forEach((first, c) => {
-      if (!ends.has(first)) tailor.along(down(rows, c), false, [2, 5, 12]);
+      if (!ends.has(first)) tailor.along(down(rows, c), false, [2, 5, 12], 0);
     });
   }
 }

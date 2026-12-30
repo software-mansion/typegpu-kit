@@ -61,7 +61,7 @@ export interface Pattern {
   readonly weights: Float32Array;
   /** Neighbours left, right, up and down. */
   readonly around: Uint32Array;
-  /** Two points, a length and a `THREAD` kind each. */
+  /** Two points, a length and a `THREAD` kind each, the weft's share of it from bit 8. */
   readonly threads: ArrayBuffer;
   readonly batches: readonly Batch[];
   /** Four corners each. */
@@ -85,23 +85,31 @@ export function createTailor() {
   const cloth: number[] = [];
   const parts: number[] = [];
   const lengths = new Map<number, number>();
-  const threads: { a: number; b: number; length: number; kind: Kind }[][] = [[], [], [], []];
+  const threads: { a: number; b: number; length: number; kind: number }[][] = [[], [], [], []];
   const around: number[] = [];
   let under = 0;
 
   const apart = (a: number, b: number) => vec3.distance(worn[a]!, worn[b]!);
   const lengthOf = (a: number, b: number) => lengths.get(key(a, b)) ?? apart(a, b);
 
-  /** Adds a thread once, in the group solved `turn`th in a step. */
+  /**
+   * Adds a thread once, in the group solved `turn`th in a step. `weft` is how much of its length
+   * squared runs along the weft, and so grows with the garment's girth.
+   */
   const seen = new Set<number>();
-  const thread = (turn: number, a: number, b: number, length: number, kind: Kind) => {
+  const thread = (turn: number, a: number, b: number, length: number, kind: Kind, weft: number) => {
     if (a === b || seen.has(key(a, b))) return;
     seen.add(key(a, b));
-    threads[turn]!.push({ a, b, length, kind });
+    threads[turn]!.push({ a, b, length, kind: kind | (Math.round(weft * 255) << 8) });
   };
 
   /** Threads along a chain of points, that resist folding over two and stretching over more. */
-  const along = (chain: readonly number[], closed: boolean, strides: readonly number[]) => {
+  const along = (
+    chain: readonly number[],
+    closed: boolean,
+    strides: readonly number[],
+    weft: number,
+  ) => {
     const n = chain.length;
     for (const stride of strides) {
       for (let i = 0; i < n; i++) {
@@ -111,7 +119,7 @@ export function createTailor() {
           length += lengthOf(chain[(i + k) % n]!, chain[(i + k + 1) % n]!);
         }
         const kind = stride === 2 ? THREAD.fold : THREAD.long;
-        thread(stride === 2 ? 1 : 0, chain[i]!, chain[(i + stride) % n]!, length, kind);
+        thread(stride === 2 ? 1 : 0, chain[i]!, chain[(i + stride) % n]!, length, kind, weft);
       }
     }
   };
@@ -151,7 +159,7 @@ export function createTailor() {
           const b = row[(c + 1) % across]!;
           const length = weft ?? apart(a, b) * ease;
           lengths.set(key(a, b), length);
-          thread(3, a, b, length, THREAD.weft);
+          thread(3, a, b, length, THREAD.weft, 1);
           around[a * 4 + 1] = b;
           around[b * 4] = a;
         }
@@ -163,7 +171,7 @@ export function createTailor() {
           const b = below[c]!;
           const length = down ?? apart(a, b) * ease;
           lengths.set(key(a, b), length);
-          thread(3, a, b, length, THREAD.warp);
+          thread(3, a, b, length, THREAD.warp, 0);
           around[a * 4 + 3] = b;
           around[b * 4 + 2] = a;
         }
@@ -183,22 +191,24 @@ export function createTailor() {
           );
           const cut = girth && drop;
           const wide = (lengthOf(a, b) + lengthOf(e, f)) / 2;
-          const slant = Math.hypot(wide, (lengthOf(a, e) + lengthOf(b, f)) / 2);
-          thread(2, a, f, cut ? slant : apart(a, f) * ease, THREAD.shear);
-          thread(2, b, e, cut ? slant : apart(b, e) * ease, THREAD.shear);
+          const high = (lengthOf(a, e) + lengthOf(b, f)) / 2;
+          const slant = Math.hypot(wide, high);
+          const weft = (wide / slant) ** 2;
+          thread(2, a, f, cut ? slant : apart(a, f) * ease, THREAD.shear, weft);
+          thread(2, b, e, cut ? slant : apart(b, e) * ease, THREAD.shear, weft);
         }
         v += tall;
       }
-      for (const row of rows) along(row, closed, [2, 6]);
+      for (const row of rows) along(row, closed, [2, 6], 1);
     },
 
     along,
 
     /** Closes the gap where one row has more points than the one it is sewn to. */
-    gusset(a: number, b: number, middle: number) {
+    gusset(a: number, b: number, middle: number, part: Part = PART.main) {
       corners.push(a, b, middle, middle);
       cloth.push(0, 0, 0.01, 0.01);
-      parts.push(PART.main);
+      parts.push(part);
     },
 
     finish(): Pattern {
@@ -235,7 +245,7 @@ export function createTailor() {
       }
       const near: number[][] = worn.map(() => []);
       for (const { a, b, kind } of threads[3]!) {
-        if (kind > THREAD.warp) continue;
+        if ((kind & 255) > THREAD.warp) continue;
         near[a]!.push(b);
         near[b]!.push(a);
       }
@@ -260,6 +270,7 @@ export function createTailor() {
         const colours: (typeof threads)[number][] = [];
         for (const each of group) {
           const free = ~(taken[each.a]! | taken[each.b]!);
+          if (free === 0) throw new Error('A point of the garment has too many threads.');
           const colour = 31 - Math.clz32(free & -free);
           taken[each.a]! |= 1 << colour;
           taken[each.b]! |= 1 << colour;

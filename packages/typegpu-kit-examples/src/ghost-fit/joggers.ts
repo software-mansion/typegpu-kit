@@ -49,8 +49,8 @@ export function joggers(tailor: Tailor) {
     const at: Vec3 = [0, crotch - 0.035 * Math.sin(turn), 0.115 * Math.cos(turn) - 0.01];
     return tailor.point(at, lift, ['pelvis', 'thighL', 'thighR']);
   });
-  tailor.gusset(left.at(-1)!, right[0]!, under[0]!);
-  tailor.gusset(right.at(-1)!, left[0]!, under.at(-1)!);
+  tailor.gusset(left.at(-1)!, right[0]!, under[0]!, PART.second);
+  tailor.gusset(right.at(-1)!, left[0]!, under.at(-1)!, PART.second);
 
   const DOWN = 56;
   const legs = ([1, -1] as const).map((side) => {

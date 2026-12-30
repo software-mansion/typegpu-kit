@@ -89,10 +89,9 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
       const b = cloth.$.points[thread.b].xyz;
       const between = b - a;
       const now = std.length(between);
-      const kind = thread.kind;
-      let scale = (size.x + size.y) * 0.5;
-      if (kind === THREAD.weft) scale = size.x;
-      if (kind === THREAD.warp) scale = size.y;
+      const kind = thread.kind & 255;
+      const weft = d.f32(thread.kind >>> 8) / 255;
+      const scale = std.sqrt(std.mix(size.y * size.y, size.x * size.x, weft));
       const off = now - thread.length * scale;
       let give = fabric.stretch;
       if (kind === THREAD.shear) give = fabric.shear;

@@ -148,8 +148,11 @@ export type Audio = ReturnType<typeof createAudio>;
 /** Metres a sleeve or a hem swings round the wearer, and an ankle's height as the foot lands. */
 const [SWING, DOWN] = [0.4, 0.1];
 
-/** Hears the wearer move: how fast the clothes go, in metres a second, and each foot landing. */
-export function createEar(audio: Audio) {
+/**
+ * Hears the wearer move: how fast the clothes go, in metres a second, and each foot landing, for
+ * which it calls `landed`.
+ */
+export function createEar(audio: Audio, landed: (foot: Vec3) => void) {
   const limbs = ['handL', 'handR', 'tilt', 'bend', 'footL', 'footR'] as const;
   const last = limbs.map(() => vec3.create());
   const place = vec3.create();
@@ -166,8 +169,11 @@ export function createEar(audio: Audio) {
       const turn = Math.abs(Math.atan2(Math.sin(by), Math.cos(by))) + (tilt! + bend!) * 0.7;
       speed = Math.hypot(now[0] - place[0], now[2] - place[2]) + (handL! + handR!) * 0.5;
       speed = (speed + turn * SWING) / dt;
-      if (pose.footL[1] < DOWN && last[4]![1] >= DOWN) audio.step();
-      if (pose.footR[1] < DOWN && last[5]![1] >= DOWN) audio.step();
+      [pose.footL, pose.footR].forEach((foot, side) => {
+        if (foot[1] >= DOWN || last[4 + side]![1] < DOWN) return;
+        audio.step();
+        landed(foot);
+      });
     }
     limbs.forEach((limb, i) => vec3.copy(last[i]!, pose[limb]));
     vec3.copy(place, now);

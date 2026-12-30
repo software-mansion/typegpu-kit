@@ -142,11 +142,12 @@ export function createWearer() {
       );
     },
 
-    /** Moves on by `dt` seconds, minding `pull` while the cloth is held. */
-    update(dt: number, pull: Pull | undefined) {
+    /** Moves on by `dt` seconds, minding `pull` or else a pointer at `notice`, in its own axes. */
+    update(dt: number, pull: Pull | undefined, notice: Readonly<Vec3> | undefined) {
       clock += dt;
       if (!playing) start();
       goal.hands = 0;
+      goal.breath = Math.sin(clock * 1.9);
       if (playing) {
         since += dt;
         const u = Math.min(1, since / playing.seconds);
@@ -156,9 +157,9 @@ export function createWearer() {
         idle(goal, clock);
         goal.turn *= Math.exp(-dt * 3);
       }
-      goal.breath = Math.sin(clock * 1.9);
 
       if (pull) heed(goal, pull);
+      else if (notice) glance(goal, notice);
       ease(pose, goal, 1 - Math.exp(-dt * SNAP));
       pose.breath = goal.breath;
       pose.x = goal.x;
@@ -221,6 +222,18 @@ function heed(goal: Pose, { taken, now, age }: Pull) {
   elbow[0] = mix(elbow[0], side * 0.9, reach);
   elbow[1] = mix(elbow[1], 0.4, reach);
   elbow[2] = mix(elbow[2], -0.6, reach);
+}
+
+/** Turns `goal` to a pointer beside the clothes, and draws back from it a little. */
+function glance(goal: Pose, [x, y]: Readonly<Vec3>) {
+  const beside = Math.abs(x);
+  const near = (1 - ramp(0.45, 0.95, beside)) * (1 - ramp(1.7, 2, y));
+  const side = Math.tanh(x / 0.2) * near;
+  goal.nod[1] += side * 0.5;
+  goal.nod[0] += near * (1.35 - y) * 0.4;
+  goal.bend[1] += side * 0.38;
+  goal.bend[2] -= side * 0.07;
+  goal.hips[0] -= side * 0.035;
 }
 
 /** What the wearer does once the cloth is let go. */

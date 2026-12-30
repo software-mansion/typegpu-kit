@@ -59,6 +59,7 @@ export const Rest = d
     clear: d.f32,
   })
   .$name('Rest');
+/** A thread of `Pattern.threads`. */
 export const Thread = d.struct({ a: d.u32, b: d.u32, length: d.f32, kind: d.u32 }).$name('Thread');
 export const Taken = d
   .struct({ rank: d.atomic(d.u32), reach: d.f32, middle: d.vec3f })

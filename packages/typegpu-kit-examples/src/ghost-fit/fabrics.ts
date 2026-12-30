@@ -29,7 +29,10 @@ export const FABRICS = {
   string,
   {
     readonly hang: d.InferInput<typeof Fabric>;
-    readonly shine: Omit<d.InferInput<typeof Look>, 'outer' | 'inner' | 'trim' | 'second' | 'into'>;
+    readonly shine: Omit<
+      d.InferInput<typeof Look>,
+      'outer' | 'inner' | 'trim' | 'second' | 'depths' | 'into'
+    >;
   }
 >;
 export type FabricName = keyof typeof FABRICS;

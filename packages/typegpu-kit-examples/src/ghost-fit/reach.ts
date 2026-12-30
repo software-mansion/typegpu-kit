@@ -8,13 +8,14 @@ import { mix } from './moves.ts';
 
 /**
  * Metres from `ray` to the clothes worn, `girth` times the body's size, and into `at` the point of
- * the ray nearest them.
+ * the ray nearest them. A skirt's hem stands `flare` metres further out than at rest.
  */
 export function nearest(
   at: Vec3,
   body: Body,
   ray: cameras.CpuRay<Vec3>,
   { name, girth }: { readonly name: GarmentName; readonly girth: number },
+  flare: number,
 ) {
   let best = 1e3;
   const point = vec3.create();
@@ -44,7 +45,7 @@ export function nearest(
   body.at('pelvis', [0, 1, 0], start);
   for (let k = 0; k <= 6; k++) {
     vec3.set(point, start[0], mix(1, 0.15, k / 6), start[2]);
-    test(mix(0.15, 0.38, k / 6));
+    test(mix(0.15, 0.38 + flare, k / 6));
   }
   return best;
 }

@@ -103,7 +103,7 @@ export function walk(pose: Pose, done: number, gait: Gait) {
     set(
       out,
       side * (0.035 + lift * 0.035),
-      ANKLE + lift * (0.1 + kick * 0.16),
+      ANKLE + lift * (0.1 + kick * 0.22),
       mix(-half, half, ramp(0, 1, s)),
     );
     out[2] += lift * ramp(0.25, 0.8, s) * kick * 0.24;
@@ -124,7 +124,12 @@ export function walk(pose: Pose, done: number, gait: Gait) {
     0.01,
   );
   set(pose.tilt, 0.02 - kick * 0.08, -swing * 0.16 - Math.cos(cycles * TAU) * 0.12, over * 0.13);
-  set(pose.bend, -0.05, swing * 0.12 + Math.cos(cycles * TAU) * 0.26, -over * 0.15);
+  set(
+    pose.bend,
+    -0.05,
+    (swing * 0.12 + Math.cos(cycles * TAU) * 0.26) * (1 - kick * 0.7),
+    -over * 0.15,
+  );
   set(pose.nod, 0, 0, 0);
   const arm = Math.cos(cycles * TAU);
   const reach = 0.2 + kick * 0.12;
@@ -244,14 +249,14 @@ export function putOn(pose: Pose, u: number) {
   set(pose.nod, 0, 0, 0);
   set(
     pose.handL,
-    mix(0.27, 0.2, up),
-    mix(-0.26, 0.7, up),
+    mix(0.27, 0.25, up),
+    mix(-0.26, 0.58, up),
     mix(0.05, 0.02, up) + Math.sin(up * Math.PI) * 0.2,
   );
   set(
     pose.handR,
-    mix(-0.27, -0.2, up),
-    mix(-0.26, 0.7, up),
+    mix(-0.27, -0.25, up),
+    mix(-0.26, 0.58, up),
     mix(0.05, 0.02, up) + Math.sin(up * Math.PI) * 0.2,
   );
   set(pose.elbowL, 1, 0, -0.4);
@@ -276,6 +281,49 @@ export function curtsy(pose: Pose, u: number) {
   set(pose.handR, -0.27 - dip * 0.14, -0.26 + dip * 0.06, 0.05);
   set(pose.elbowL, 0.7, 0.2, -0.8);
   set(pose.elbowR, -0.7, 0.2, -0.8);
+}
+
+/** Looks down at what is worn, arms out of its way, `u` through it. */
+export function looksDown(pose: Pose, u: number, t: number) {
+  idle(pose, 2 + t * 0.4);
+  const look = Math.sin(Math.min(1, u * 1.15) * Math.PI);
+  pose.bend[0] += look * 0.14;
+  pose.nod[0] += look * 0.5;
+  const spread = ramp(0.1, 0.4, u) * (1 - ramp(0.7, 1, u));
+  pose.handL[0] = mix(pose.handL[0], 0.38, spread);
+  pose.handR[0] = mix(pose.handR[0], -0.38, spread);
+  pose.handL[1] = mix(pose.handL[1], -0.12, spread);
+  pose.handR[1] = mix(pose.handR[1], -0.12, spread);
+}
+
+/** Can't breathe in it: elbows in, stiff little wriggles, then a breath let go, `u` through it. */
+export function squeezed(pose: Pose, u: number, t: number) {
+  const on = ramp(0, 0.15, u) * (1 - ramp(0.76, 0.84, u));
+  const gasp = ramp(0.78, 0.84, u) * (1 - ramp(0.9, 1, u));
+  const wriggle = Math.sin(t * 21) * on;
+  idle(pose, 2);
+  set(pose.hips, wriggle * 0.014, on * 0.02 - gasp * 0.05, 0);
+  set(pose.tilt, 0, wriggle * 0.09, 0);
+  set(pose.bend, gasp * 0.3 - on * 0.1, -wriggle * 0.1, wriggle * 0.03);
+  set(pose.handL, 0.2 + gasp * 0.12, -0.3, 0.1);
+  set(pose.handR, -0.2 - gasp * 0.12, -0.3, 0.1);
+  set(pose.elbowL, 0.25, 0, -1);
+  set(pose.elbowR, -0.25, 0, -1);
+  pose.breath = on - gasp;
+}
+
+/** Lost in it: looks down, then holds up one long sleeve and shakes it, `u` through it. */
+export function swamped(pose: Pose, u: number, t: number) {
+  idle(pose, 2 + t * 0.4);
+  const look = Math.sin(Math.min(1, u * 1.15) * Math.PI);
+  pose.bend[0] += look * 0.12;
+  pose.nod[0] += look * 0.5;
+  const up = ramp(0.22, 0.42, u) * (1 - ramp(0.84, 1, u));
+  const shake = Math.sin(t * 19) * ramp(0.45, 0.52, u) * (1 - ramp(0.74, 0.82, u));
+  pose.handL[0] = mix(pose.handL[0], 0.36, up);
+  pose.handL[1] = mix(pose.handL[1], 0.14 + shake * 0.05, up);
+  pose.handL[2] = mix(pose.handL[2], 0.24, up);
+  pose.elbowL[1] = mix(pose.elbowL[1], -0.8, up);
 }
 
 const LIMBS = [
