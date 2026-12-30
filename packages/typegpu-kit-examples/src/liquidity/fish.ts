@@ -15,10 +15,12 @@ const GOLD = hex('#ff9a2e');
 const FIN = hex('#ff5a1f');
 const PALE = hex('#ffe2a8');
 const INK_RED = hex('#f0142f');
+/** Seconds after the crash that it comes over the edge, once the swimmer is through. */
+const COMES = 1.55;
 /** Seconds after the crash that it lands, that it flops, and that the stamp comes down. */
-export const LANDS = 1.75;
-const FLOPS = 2.55;
-export const STAMPED = 3.25;
+export const LANDS = 2.35;
+const FLOPS = 3.15;
+export const STAMPED = 3.85;
 
 const Pose = d.struct({
   /** Middle of the fish on screen, in points, its turn and how plainly it shows. */
@@ -248,10 +250,10 @@ export function createFish(root: TgpuRoot, stage: StageView, ground: Ground, fon
       let squash = 0;
       let bend = Math.sin(t * 22) * 0.12;
       if (t < LANDS) {
-        const u = Math.max((t - 0.95) / (LANDS - 0.95), 0);
+        const u = Math.max((t - COMES) / (LANDS - COMES), 0);
         y = start + (floor - start) * u * u;
         turn = 0.9 * (1 - u);
-        x = middle - (1 - u) * size * 0.9;
+        x = middle + (1 - u) * size * 0.5;
         bend = Math.sin(t * 34) * 0.5;
       } else {
         const hop = Math.max(0, Math.min(1, (t - FLOPS) / 0.5));
@@ -273,7 +275,7 @@ export function createFish(root: TgpuRoot, stage: StageView, ground: Ground, fon
       pose.write({
         at: [x, y + jolt * 5 * unit],
         turn,
-        shown: t > 0.95 ? away : 0,
+        shown: t > COMES ? away : 0,
         size: [size * (1 + squash), size * (1 - squash - jolt * 0.12)],
         bend,
         mouth: 0.5 + 0.5 * Math.sin(t * 7),

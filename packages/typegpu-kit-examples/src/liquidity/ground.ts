@@ -249,7 +249,6 @@ export function createGround(
   const roughening = root.createComputePipeline({ compute: roughen });
   const speckling = root.pipe(cache.inject()).createComputePipeline({ compute: speckle });
   const raising = root.createComputePipeline({ compute: raise });
-  let baked = false;
 
   return {
     columns,
@@ -274,18 +273,15 @@ export function createGround(
       'use gpu';
       return std.textureSampleLevel(roughReading.$, smooth.$, uv, 0);
     },
-    /** Bakes the noise. Call it once, after compiling. */
-    bake() {
-      if (baked) return;
-      baked = true;
-      const encoder = root.createCommandEncoder();
+    /** Bakes the noise, once compiled. Submit it, then call `shrink`. */
+    bake(encoder: TgpuCommandEncoder) {
       const pass = encoder.beginComputePass();
       roughening.with(pass).dispatchWorkgroups(columns / 16, rows / 16);
       speckling.with(pass).dispatchWorkgroups(GRAIN / 8, GRAIN / 8);
       pass.end();
-      encoder.submit();
-      grain.generateMipmaps();
     },
+    /** Makes the smaller sizes of the noise. */
+    shrink: () => grain.generateMipmaps(),
     write({ candles: list, scroll }: Market, crash: number) {
       const last = list.at(-1)!;
       written.forEach((slot, i) => {

@@ -22,7 +22,7 @@ const OPENING = [
   1.3, 2.05, 2.7, 3.25,
 ];
 /** Prices of the candles that come in as the show goes on. */
-const NEXT = [3.0, 3.55, 3.95];
+const NEXT = [3.2, 3.55, 3.95];
 /** Seconds after a crash until the next candle. */
 const PAUSE = 5;
 const HIGHEST = 4.5;
@@ -76,6 +76,11 @@ export function createMarket() {
   reset();
 
   const next = (to: number) => {
+    // No more than the chart has room for, even while it still moves up
+    if (candles.length > SLOTS) {
+      candles.shift();
+      scroll = 0;
+    }
     const { close } = candles.at(-1)!;
     candles.push(make(close, close, 0));
     candles.at(-1)!.high = close;

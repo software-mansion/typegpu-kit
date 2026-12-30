@@ -23,7 +23,14 @@ const Body = d.struct({
   here: d.f32,
   turn: d.f32,
 });
-const Orders = d.struct({ drop: d.vec4f, dt: d.f32 });
+const Orders = d.struct({
+  /** Where to fall in: grid x and distance, whether at all, and whether now. */
+  drop: d.vec4f,
+  dt: d.f32,
+  /** Grid x they keep to, and where they leave. */
+  home: d.f32,
+  exit: d.f32,
+});
 
 /** Someone in a rubber ring, buying the dip. The water carries them where it goes. */
 export function createSwimmer(root: TgpuRoot, stage: StageView, skin: Skin, font: Font) {
@@ -59,10 +66,11 @@ export function createSwimmer(root: TgpuRoot, stage: StageView, skin: Skin, font
         body.$.at.y = std.max(body.$.at.y, 0.55);
       }
       // Once the dam is gone there is one way out
-      body.$.speed.y -= dt * 7 * uniform.$.broken;
-      // They stay in the picture
-      body.$.speed.x -= std.max(body.$.at.x - 3.6, 0) * dt * 14;
-      body.$.speed.x -= (body.$.at.x + 0.6) * dt * 2.5 * uniform.$.broken;
+      body.$.speed.y -= dt * 15 * uniform.$.broken;
+      // They stay where the picture is, and leave by the left fall
+      const home = orders.$.home + (orders.$.exit - orders.$.home) * uniform.$.broken;
+      const pull = std.mix(d.f32(1.2), 6, uniform.$.broken);
+      body.$.speed.x -= (body.$.at.x - home) * dt * pull;
       const under = level + 0.02 - body.$.height;
       body.$.rise += (std.select(d.f32(-8), under * 110, under > 0) - body.$.rise * 7) * dt;
     } else {
@@ -193,9 +201,15 @@ export function createSwimmer(root: TgpuRoot, stage: StageView, skin: Skin, font
       drop = [x, z];
     },
     record(pass: TgpuComputePass, dt: number) {
+      const { tall } = stage.layout;
       const [x, z] = drop ?? [0, 0];
       const there = z > 0 ? 1 : 0;
-      orders.write({ drop: d.vec4f(x, z, there, drop ? 1 : 0), dt: Math.min(dt, 1 / 30) });
+      orders.write({
+        drop: d.vec4f(x, z, there, drop ? 1 : 0),
+        dt: Math.min(dt, 1 / 30),
+        home: tall ? 3.7 : 2.2,
+        exit: tall ? 2 : -2.2,
+      });
       drop = undefined;
       floating.with(pass).dispatchWorkgroups(1);
     },

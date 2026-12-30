@@ -18,7 +18,7 @@ const MOONLIGHT = d.vec3f(2.5, 2.15, 1.75);
 const SKYLIGHT = d.vec3f(0.223, 0.322, 0.484);
 const ROCK = hex('#3a4150');
 const ROCK_DARK = hex('#1a1e28');
-const SKIN = hex('#24425c');
+const SKIN = hex('#2d6590');
 const BELLY = hex('#c9d6da');
 /** Colour water takes from light on its way through, a unit of depth. */
 const ABSORB = d.vec3f(2.1, 0.42, 0.3);
@@ -95,29 +95,36 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
     }
     let shine = d.f32(0.12);
     let sharp = d.f32(24);
+    let front = d.f32(0);
 
     const whale = uniform.$.whale;
     const spot = d.vec2f(grid, back);
-    if (whale.y > AWAY && whaleTop(spot, whale) > p.y - 0.12) {
+    if (
+      whale.y > AWAY &&
+      std.max(whaleTop(spot, whale), whaleTop(spot + d.vec2f(0, 0.12), whale)) > p.y - 0.12
+    ) {
       const on = onWhale(spot, whale.x);
       const above = p.y - whale.y;
-      const belly = std.smoothstep(0.32, 0.18, above + on.x * 0.25);
-      const groove = std.smoothstep(0.25, 0.45, std.abs(std.fract(above * 9) - 0.5));
-      base = std.mix(SKIN * (0.8 + grain.x * 0.5), BELLY * (1 - groove * 0.45), belly);
+      const belly = std.smoothstep(0.52, 0.4, above + on.x * 0.25);
+      const groove = std.smoothstep(0.25, 0.45, std.abs(std.fract(above * 6) - 0.5));
+      base = std.mix(SKIN * (0.8 + grain.x * 0.5), BELLY * (1 - groove * 0.22), belly);
+      // Its bulk fades into the depth
+      base = std.mix(base, SKIN * 0.4, std.smoothstep(-0.05, -0.5, above));
       // An eye on the side that faces the glass, looking worried
-      const eye = d.vec2f(on.x * 2.55 + 1.52, above - 0.52);
+      const eye = d.vec2f(on.x * 2.55 + 1.52, above - 0.62);
       const around = std.length(eye);
       if (on.y < 0) {
-        base = std.mix(base, d.vec3f(0.95), std.smoothstep(0.155, 0.14, around));
+        base = std.mix(base, d.vec3f(1.7), std.smoothstep(0.2, 0.185, around));
         const pupil = std.length(eye - d.vec2f(0.03, -0.025));
-        base = std.mix(base, d.vec3f(0.004), std.smoothstep(0.085, 0.07, pupil));
+        base = std.mix(base, d.vec3f(0.004), std.smoothstep(0.11, 0.095, pupil));
         const spark = std.length(eye - d.vec2f(0.0, 0.03));
-        base = std.mix(base, d.vec3f(1.6), std.smoothstep(0.03, 0.02, spark));
+        base = std.mix(base, d.vec3f(2.4), std.smoothstep(0.04, 0.03, spark));
         const smile = std.abs(above - 0.18 - (on.x + 0.85) ** 2 * 1.6);
         const lip = std.smoothstep(0.035, 0.015, smile) * std.step(on.x, -0.45);
         base = std.mix(base, SKIN * 0.12, lip);
       }
       glow = d.vec3f();
+      front = d.f32(1);
       shine = 0.6;
       sharp = 70;
     } else if (back < CANDLE_DEPTH + 0.02 && found.index >= 0 && found.inside > -0.02) {
@@ -135,6 +142,8 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
     const sky = SKYLIGHT * (0.45 + 0.55 * n.y) * open;
     let colour =
       base * (MOONLIGHT * facing * lights.x + sky) + glow * (0.35 + 0.65 * open) * base * 6;
+    // The screen itself lights what looks out of it
+    colour += base * d.vec3f(0.5, 0.62, 0.7) * front * std.saturate(std.dot(n, toEye) + 0.25);
     colour += glow * 0.12 + SKYLIGHT * rim * 0.12 * open;
     colour += MOONLIGHT * gleam * lights.x * (shine + wet * 0.08) * facing;
     return std.min(colour, d.vec3f(3));
@@ -255,9 +264,12 @@ export function createLook(stage: StageView, ground: Ground, skin: Skin) {
     colour += MOONLIGHT * shining * lights.x * (0.03 + 0.97 * calm);
 
     // A bright line where it meets the rock
+    const level = std.smoothstep(0.4, 0.12, std.length(slopes.xy));
+    // Shallows of a pool keep the colour of water up to its edge; films on rock have none
+    colour += SHALLOW * level * std.exp(-field.y * 5) * (0.07 + 0.16 * lights.x);
     const shelf = std.length(slopes.xy - slopes.zw);
     const ashore = field.y / std.max(shelf, 0.02);
-    const rim = std.smoothstep(0.06, 0.025, ashore) * std.smoothstep(2, 0.9, shelf);
+    const rim = std.smoothstep(0.06, 0.025, ashore) * std.smoothstep(2, 0.9, shelf) * level;
     colour +=
       d.vec3f(0.12, 0.62, 0.7) * rim * std.saturate(1.2 - speed * 0.8) * (0.08 + 0.22 * lights.x);
 

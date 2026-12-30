@@ -53,7 +53,7 @@ export const whaleTop = (at: d.v2f, whale: d.v2f) => {
   const trail = 1.03 + spread * 0.1 + 0.05 * std.sin(std.min(spread * 5, 3.14));
   if (spread < 1 && p.x > lead && p.x < trail) {
     const thick = std.saturate(std.min(p.x - lead, trail - p.x) * 14);
-    top = std.max(top, middle - 0.06 + 0.14 * std.sqrt(thick) + spread * spread * 0.22);
+    top = std.max(top, middle + 0.04 + 0.16 * std.sqrt(thick) + spread * spread * 0.55);
   }
   return top;
 };

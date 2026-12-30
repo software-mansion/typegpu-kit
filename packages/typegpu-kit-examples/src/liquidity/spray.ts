@@ -70,7 +70,7 @@ export function createSpray(
       // Over the rim
       const column = d.i32(uv.x * columns);
       const out = std.textureLoad(flux.$, d.vec2i(column, 0), 0).z;
-      if (out < 0.12 || uv.y > out * 0.6) {
+      if (out < 0.16 || uv.y > out * 0.45) {
         return;
       }
       const field = skin.load(d.vec2i(column, 0));
@@ -165,13 +165,13 @@ export function createSpray(
       const { whaleX, whaleUp } = stage.state;
       if (whaleUp <= 0 || steps === 0) return;
       drops.burst({
-        count: steps * 8,
+        count: steps * 40,
         position: [whaleX - 1.2, whaleUp + 1.05, -1.75],
         area: [0.05, 0.02, 0.05],
-        velocity: [0, 4.4, 0.2],
-        scatter: [0.75, 0.9, 0.6],
-        life: 1.05,
-        size: 0.085,
+        velocity: [0, 6.6, 0.2],
+        scatter: [0.45, 1.1, 0.4],
+        life: 1.35,
+        size: 0.055,
         variance: 0.4,
         color: [0.85, 0.97, 1, 0.75],
       });

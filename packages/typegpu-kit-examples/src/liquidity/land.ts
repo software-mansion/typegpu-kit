@@ -166,10 +166,12 @@ export function createLand(stage: StageView, ground: Ground, skin: Skin, look: L
       stone += SKY_LOW * std.exp(std.min(at.y - top, 0) * 14) * 0.18;
       const flat = NIGHT + CHALK * gridLine(at.y, scale) * 0.045 + SKY_LOW * deep * deep * 0.09;
       colour = std.mix(flat, stone, lifted);
-      alpha = inRock;
+      // Nothing lies under prices still to come, until it proves to be land
+      const past = std.step(ground.candles.$[0].end + 0.1, at.x);
+      alpha = inRock * (1 - past * (1 - lifted));
 
       // Water behind the glass
-      if (at.y > top - thin && field.y > 0.004) {
+      if (at.y > top - thin && at.y < level + thin * 8 && field.y > 0.004) {
         const ray = std.refract(toEye * -1, d.vec3f(0, 0, 1), 1 / 1.33);
         const seen = look.through(p, ray, toEye);
         const inWater = cover(at.y - level, thin) * (1 - inRock);

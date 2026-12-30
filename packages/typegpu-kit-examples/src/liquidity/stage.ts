@@ -99,7 +99,7 @@ export function layoutFor(width: number, height: number): Layout {
     tall,
     scale,
     origin,
-    book: tall ? 0 : Math.round(210 * unit),
+    book: tall ? 0 : Math.round(158 * unit),
     header: 58 * unit,
     volume: [base, base + strip],
     buy: [left, keysTop, key, keys],
@@ -150,7 +150,7 @@ export function createStage(root: TgpuRoot, surface: Surface) {
     support: 2.3,
     broken: 0,
     crash: 0,
-    whaleX: 3.1,
+    whaleX: 2.5,
     whaleUp: AWAY,
     hot: 0,
     moon: [0, 0, 1] as [number, number, number],
@@ -169,6 +169,8 @@ export function createStage(root: TgpuRoot, surface: Surface) {
     },
     fit() {
       layout = layoutFor(surface.width / surface.pixelRatio, surface.height / surface.pixelRatio);
+      // A phone sees less of the lake
+      state.whaleX = layout.tall ? 3.3 : 2.5;
     },
     /** World x and y in the chart's plane under a point of the surface. */
     chartAt(x: number, y: number): [number, number] {

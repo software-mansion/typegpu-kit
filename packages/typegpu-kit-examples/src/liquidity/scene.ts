@@ -105,9 +105,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         return std.textureLoad(screen.ui.$, d.vec2i(position.xy), 0);
       },
     }),
+    falls.drawing,
     swimmer.figure,
     swimmer.words,
-    falls.drawing,
     spray.drops.drawing,
     ...fish.drawings,
     pointer.drawing,
@@ -126,7 +126,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const sim = clock.fixedStep({ step: STEP, maxSteps: MOST_STEPS });
   await root.compile();
-  ground.bake();
+  const encoder = root.createCommandEncoder();
+  ground.bake(encoder);
+  encoder.submit();
+  ground.shrink();
   panel.fit();
   falls.fit();
 
@@ -158,8 +161,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     return true;
   };
   const nearSupport = (y: number) =>
+    stage.state.broken < 0.5 &&
     Math.abs(stage.chartAt(0, y)[1] - stage.state.support) <
-    24 * stage.layout.unit * stage.layout.scale;
+      24 * stage.layout.unit * stage.layout.scale;
 
   const pointing: Pointing = {
     move(x, y) {
@@ -232,7 +236,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       });
       fish.update(play);
       pointer.update(play);
-      swimmer.say(play.sinceCrash > 0.3 ? 'exit liquidity' : 'buying the dip');
+      swimmer.say(play.says);
 
       const steps = sim.update(dt);
       if (play.sinceCrash < 0 && play.whaleSince > 0.7 && play.whaleSince % 2.6 < 1)

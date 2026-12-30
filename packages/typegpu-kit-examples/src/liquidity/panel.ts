@@ -57,11 +57,13 @@ const L = {
   tabs: 18,
   legend: 19,
   times: 20,
-  axis: 25,
-  rows: 31,
+  hero: 25,
+  stats: 26,
+  axis: 28,
+  rows: 34,
 } as const;
 /** Hours named along the chart. */
-const TIMES = L.axis - L.times;
+const TIMES = L.hero - L.times;
 const LABELS = L.rows + DEEP * 4;
 
 export interface Says {
@@ -229,7 +231,7 @@ export function createPanel(
     place: (position, offset, glyph) => {
       'use gpu';
       const slides =
-        glyph.label === L.bookName || glyph.label === L.middle || glyph.label >= L.axis;
+        glyph.label === L.bookName || glyph.label === L.middle || glyph.label >= L.rows;
       const book = uniform.$.book;
       const gone = uniform.$.gone;
       const pixelRatio = uniform.$.pixelRatio;
@@ -285,6 +287,8 @@ export function createPanel(
     say(L.tabs, '1m     5m     1h     1d     1w', 12.5 * unit);
     say(L.legend, 'PUDL perpetual puddle · 1h · mean of 3', 12.5 * unit);
     for (let i = 0; i < TIMES; i++) say(L.times + i, `${9 + i * 3}:00`.padStart(5, '0'), 11 * unit);
+    say(L.stats, '24h high 0.07639    low 0.02014', 13.5 * unit);
+    say(L.stats + 1, 'volume 4 810 220 L    mood damp', 13.5 * unit);
     plain = -1;
 
     const [bx, by] = middleOf(buy);
@@ -301,7 +305,7 @@ export function createPanel(
     if (field) {
       say(L.amountName, 'Amount', 12 * unit);
       put(L.amountName, field[0] + 16 * unit, field[1] + 21 * unit, QUIET);
-      say(L.amount, '1 000 litres', 20 * unit);
+      say(L.amount, '700 000 litres', 20 * unit);
       put(L.amount, field[0] + 16 * unit, field[1] + 48 * unit, INK);
     }
     say(L.advice, 'Not financial advice. Barely plumbing.', 11 * unit);
@@ -319,7 +323,6 @@ export function createPanel(
     for (let i = 0; i < L.rows - L.axis; i++) {
       const y = 0.8 * (i + 1);
       say(L.axis + i, quote(y), 11 * unit, { align: 'right' });
-      put(L.axis + i, edge - 8 * unit, layout.origin[1] - y / layout.scale, QUIET, 0.8 * shown);
     }
     put(L.banner, width / 2, bannerY(), INK);
     clock = 9;
@@ -340,6 +343,21 @@ export function createPanel(
     const top = header + (tall ? 44 : 20) * unit;
     put(L.tabs, 16 * unit, top, INK, shown * 0.75);
     put(L.legend, 16 * unit, top + 24 * unit, QUIET, shown);
+    // A phone has the room to say the price out loud
+    const loud = tall ? shown : 0;
+    put(L.hero, 14 * unit, top + 78 * unit, INK, loud);
+    put(L.stats, 16 * unit, top + 126 * unit, QUIET, loud);
+    put(L.stats + 1, 16 * unit, top + 148 * unit, QUIET, loud);
+    for (let i = 0; i < L.rows - L.axis; i++) {
+      const alpha = layout.book > 0 ? Math.max(1 - stage.state.lift * 5, 0) * 0.8 : 0;
+      put(
+        L.axis + i,
+        layout.width - layout.book - 8 * unit,
+        layout.origin[1] - (0.8 * (i + 1)) / layout.scale,
+        QUIET,
+        alpha,
+      );
+    }
     for (let i = 0; i < TIMES; i++) {
       const x = layout.origin[0] + (-6.6 + i * 3) / layout.scale;
       put(L.times + i, x, layout.origin[1] - 10 * unit, QUIET, shown * 0.8);
@@ -395,6 +413,7 @@ export function createPanel(
       clock = 0;
       const change = (price + 1.2) / (opened + 1.2) - 1;
       say(L.price, quote(price), 21 * unit);
+      say(L.hero, quote(price), 66 * unit, { tracking: -0.03 });
       say(L.change, `${change < 0 ? '-' : '+'}${Math.abs(change * 100).toFixed(1)}%`, 15 * unit);
       words.labels.patch({ [L.change]: { color: d.vec4f(change < 0 ? DOWN : UP, 1) } });
       say(
