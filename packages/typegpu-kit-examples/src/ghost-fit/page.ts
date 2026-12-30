@@ -23,6 +23,8 @@ export type SizeName = keyof typeof SIZES;
 /** What the page says of each garment. */
 const STORY: Record<GarmentName, { title: string; price: string; tab: string }> = {
   dress: { title: 'The Circle\nDress', price: 'EUR 420', tab: 'Dress' },
+  hoodie: { title: 'The Day Off\nHoodie', price: 'EUR 240', tab: 'Hoodie' },
+  coat: { title: 'The Long\nCoat', price: 'EUR 890', tab: 'Coat' },
 };
 
 export interface Choice {

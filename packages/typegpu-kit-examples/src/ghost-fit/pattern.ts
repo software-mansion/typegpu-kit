@@ -8,9 +8,14 @@ import { BONES, CONES, type BoneName } from './body.ts';
 export const THREAD = { weft: 0, warp: 1, shear: 2, fold: 3, long: 4 } as const;
 type Kind = (typeof THREAD)[keyof typeof THREAD];
 
-/** Which cloth a quad is cut from: the garment's own, a ribbed band, a trim, or the second piece. */
-export const PART = { main: 0, rib: 1, trim: 2, second: 3, hood: 4 } as const;
+/**
+ * Which cloth a quad is cut from: the garment's own, its ribbed bands, a trim, the second piece and
+ * its bands, or a collar that shows both its faces.
+ */
+export const PART = { main: 0, rib: 1, trim: 2, second: 3, band: 4, collar: 5 } as const;
 export type Part = (typeof PART)[keyof typeof PART];
+/** Added to a part that is a sleeve or a leg, whose lining shows only at its end. */
+export const TUBE = 8;
 
 export interface Panel {
   /** Points in rows down the panel, each row the same points across, in the way of the weft. */
@@ -24,6 +29,8 @@ export interface Panel {
   /** Multiplies the lengths taken from the garment as worn. */
   readonly ease?: number;
   readonly part?: Part | ((r: number) => Part);
+  /** Whether it is a sleeve or a leg. */
+  readonly tube?: boolean;
 }
 
 export interface Batch {
@@ -36,7 +43,7 @@ export interface Pattern {
   readonly quads: number;
   /** x, y, z as worn in the fitting pose, and how far the point keeps from the body. */
   readonly worn: Float32Array;
-  /** Metres to the nearest opening, and how hard the point is held in place. */
+  /** Metres to the nearest opening, how hard the point is held, and 1 for one worn underneath. */
   readonly edge: Float32Array;
   /** Up to four bones and their weights. */
   readonly bones: Uint32Array;
@@ -68,6 +75,7 @@ export function createTailor() {
   const lengths = new Map<number, number>();
   const threads: { a: number; b: number; length: number; kind: Kind }[][] = [[], [], [], []];
   const around: number[] = [];
+  let under = 0;
 
   const apart = (a: number, b: number) => vec3.distance(worn[a]!, worn[b]!);
   const lengthOf = (a: number, b: number) => lengths.get(key(a, b)) ?? apart(a, b);
@@ -100,6 +108,11 @@ export function createTailor() {
     worn,
     held,
 
+    /** What was sewn so far is worn under what comes next. */
+    layer() {
+      under = worn.length;
+    },
+
     /** A new point as worn, kept `lift` from the body, moving with the bones named. */
     point(at: Vec3, lift: number, limb: readonly BoneName[]) {
       worn.push(vec3.clone(at));
@@ -111,7 +124,7 @@ export function createTailor() {
       return i;
     },
 
-    panel({ rows, closed, girth, drop, ease = 1, part = PART.main }: Panel) {
+    panel({ rows, closed, girth, drop, ease = 1, part = PART.main, tube }: Panel) {
       const across = rows[0]!.length;
       const spans = closed ? across : across - 1;
       // One width of cloth for the whole panel, so its weave runs unbroken
@@ -150,7 +163,7 @@ export function createTailor() {
           const [a, b, e, f] = [row[c]!, row[next]!, below[c]!, below[next]!];
           corners.push(a, b, e, f);
           cloth.push((c / spans) * width, v, ((c + 1) / spans) * width, v + tall);
-          parts.push(typeof part === 'function' ? part(r) : part);
+          parts.push((typeof part === 'function' ? part(r) : part) + (tube ? TUBE : 0));
           const cut = girth && drop;
           const wide = (lengthOf(a, b) + lengthOf(e, f)) / 2;
           const slant = Math.hypot(wide, (lengthOf(a, e) + lengthOf(b, f)) / 2);
@@ -250,7 +263,7 @@ export function createTailor() {
         count,
         quads: corners.length / 4,
         worn: Float32Array.from(worn.flatMap((at, i) => [at[0], at[1], at[2], lifts[i]!])),
-        edge: Float32Array.from(worn.flatMap((_, i) => [reach[i]!, held[i]!])),
+        edge: Float32Array.from(worn.flatMap((_, i) => [reach[i]!, held[i]!, i < under ? 1 : 0])),
         ...skin,
         around: Uint32Array.from(around),
         threads: packed,

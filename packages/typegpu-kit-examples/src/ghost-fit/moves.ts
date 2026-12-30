@@ -166,23 +166,17 @@ export function smoothDown(pose: Pose, u: number) {
   pose.pitchL = pose.pitchR = 0;
 }
 
-/** A slow, wide sway with the arms overhead, for a skirt that swings. */
-export function sway(pose: Pose, t: number) {
-  const beat = t * TAU * 0.9;
-  const s = Math.sin(beat);
-  const c = Math.cos(beat);
-  lean(pose, s * 0.95, 1.2);
-  pose.hips[1] = -0.045 + Math.abs(s) * 0.03;
-  pose.tilt[1] = c * 0.5;
-  pose.bend[1] = -c * 0.35;
-  set(pose.footL, 0.13, ANKLE + Math.max(0, -s) * 0.05, 0.03);
-  set(pose.footR, -0.13, ANKLE + Math.max(0, s) * 0.05, 0.03);
-  pose.pitchL = Math.max(0, -s) * 0.5;
-  pose.pitchR = Math.max(0, s) * 0.5;
-  set(pose.handL, 0.3 + s * 0.08, 0.5 + c * 0.08, 0.1 + c * 0.1);
-  set(pose.handR, -0.3 + s * 0.08, 0.5 - c * 0.08, 0.1 - c * 0.1);
-  set(pose.elbowL, 1, -0.3, 0.1);
-  set(pose.elbowR, -1, -0.3, 0.1);
+/** Takes a coat by its lapels and settles it on the shoulders with two short tugs, `u` through. */
+export function lapels(pose: Pose, u: number) {
+  lean(pose, 1, 0.7);
+  const on = ramp(0, 0.25, u) * (1 - ramp(0.82, 1, u));
+  const tug = Math.max(0, Math.sin(u * TAU * 2 - 1.4)) ** 2 * on;
+  set(pose.handL, mix(0.27, 0.085, on), mix(-0.26, 0.11, on) - tug * 0.05, mix(0.05, 0.175, on));
+  set(pose.handR, mix(-0.27, -0.085, on), mix(-0.26, 0.11, on) - tug * 0.05, mix(0.05, 0.175, on));
+  set(pose.elbowL, 1, -0.5, -0.2);
+  set(pose.elbowR, -1, -0.5, -0.2);
+  pose.bend[0] = -0.06 + tug * 0.05;
+  pose.nod[0] = -0.12 * on;
 }
 
 /** A bounce from foot to foot with pumping arms, for a hoodie. */

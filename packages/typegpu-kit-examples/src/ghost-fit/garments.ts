@@ -1,255 +1,24 @@
-// The three pieces of the collection, cut and sewn: each starts at the neck, spreads over the
-// shoulders in one yoke, and parts into a body and two sleeves, as a raglan jumper is knitted
+// The three pieces of the collection, cut and sewn
 
 import { vec3, type Vec3 } from 'math';
-import { restDistance, type BoneName } from './body.ts';
+import type { BoneName } from './body.ts';
+import {
+  DEGREES,
+  FRONT,
+  hold,
+  mix,
+  part,
+  range,
+  settle,
+  sleeve,
+  smooth,
+  TAU,
+  TORSO,
+  warps,
+  yoke,
+  type YokeCut,
+} from './cut.ts';
 import { createTailor, PART, type Pattern, type Tailor } from './pattern.ts';
-
-const TAU = Math.PI * 2;
-const DEGREES = Math.PI / 180;
-/** Columns across the front and the back, over each sleeve, and under each arm. */
-const [FRONT, SLEEVE, UNDER] = [40, 28, 8];
-
-const TORSO: readonly BoneName[] = ['pelvis', 'spine', 'chest'];
-const ARMS = {
-  L: ['chest', 'upperArmL', 'forearmL'],
-  R: ['chest', 'upperArmR', 'forearmR'],
-} as const satisfies Record<string, readonly BoneName[]>;
-const LEGS = {
-  L: ['pelvis', 'thighL', 'shinL'],
-  R: ['pelvis', 'thighR', 'shinR'],
-} as const satisfies Record<string, readonly BoneName[]>;
-
-const mix = (a: number, b: number, t: number) => a + (b - a) * t;
-const smooth = (a: number, b: number, x: number) => {
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-};
-const range = <T>(n: number, of: (i: number) => T) => Array.from({ length: n }, (_, i) => of(i));
-
-const out = vec3.create();
-/** Moves `at` to `lift` from the body, wholly from inside and by `pull` from outside. */
-const settle = (at: Vec3, lift: number, pull: number) => {
-  const gap = lift - restDistance(at, out);
-  vec3.scaleAndAdd(at, at, out, gap > 0 ? gap : gap * pull);
-};
-
-interface YokeCut {
-  /** Metres it lies off the body. */
-  readonly lift: number;
-  /** The neck's radius across and its height, and how far it dips in front. */
-  readonly neck: { readonly wide: number; readonly deep: number; readonly y: number; readonly dip: number };
-  /** The sleeve's radius where it starts. */
-  readonly arm: number;
-  readonly rows: number;
-  /** The height the body parts from the sleeves. */
-  readonly y: number;
-  readonly ease: number;
-  /** Leaves the front open, each side reaching `open` radians past its middle. */
-  readonly open?: number;
-}
-
-/** The sleeve's axis at rest, a unit vector, and its way up. */
-const axis = (side: 1 | -1): Vec3 => [side * Math.SQRT1_2, -Math.SQRT1_2, 0];
-const above = (side: 1 | -1): Vec3 => [side * Math.SQRT1_2, Math.SQRT1_2, 0];
-/** A point round the arm, `along` it from the shoulder, `angle` from its top toward the front. */
-const roundArm = (side: 1 | -1, along: number, angle: number, radius: number): Vec3 => {
-  const up = above(side);
-  const way = axis(side);
-  const c = Math.cos(angle) * radius;
-  return [
-    side * 0.172 + way[0] * along + up[0] * c,
-    1.42 + way[1] * along + up[1] * c,
-    -0.01 + Math.sin(angle) * radius,
-  ];
-};
-/** Where a sleeve starts along the arm. */
-const ARMHOLE = 0.075;
-/** Half the turn round the arm that the yoke covers; the rest is under the arm. */
-const OVER = 140 * DEGREES;
-
-/** Sews the yoke, and returns the rings the body and the sleeves go on from. */
-function yoke(tailor: Tailor, cut: YokeCut) {
-  const { lift, neck, rows, y } = cut;
-  const open = cut.open !== undefined;
-  // Columns run from the wearer's left round the front to their right, then round the back
-  const columns: { theta: number; end: Vec3; limb: readonly BoneName[] }[] = [];
-  const torso = (theta: number): Vec3 => [0.17 * Math.cos(theta), y, 0.13 * Math.sin(theta)];
-  const spread = (i: number, n: number, from: number, to: number) => mix(from, to, (i + 0.5) / n);
-  const front = (i: number) => {
-    const theta = spread(i, FRONT, 25, 155) * DEGREES;
-    columns.push({ theta, end: torso(spread(i, FRONT, 32, 148) * DEGREES), limb: TORSO });
-  };
-  const sleeve = (side: 1 | -1) => {
-    for (let i = 0; i < SLEEVE; i++) {
-      const theta = side < 0 ? spread(i, SLEEVE, 155, 205) : spread(i, SLEEVE, 335, 385);
-      const angle = spread(i, SLEEVE, OVER, -OVER) * (side < 0 ? 1 : -1);
-      const end = roundArm(side, ARMHOLE, angle, cut.arm);
-      columns.push({ theta: theta * DEGREES, end, limb: side < 0 ? ARMS.R : ARMS.L });
-    }
-  };
-  if (open) for (let i = FRONT / 2; i < FRONT; i++) front(i);
-  else for (let i = 0; i < FRONT; i++) front(i);
-  sleeve(-1);
-  for (let i = 0; i < FRONT; i++) {
-    const theta = spread(i, FRONT, 205, 335) * DEGREES;
-    columns.push({ theta, end: torso(spread(i, FRONT, 212, 328) * DEGREES), limb: TORSO });
-  }
-  sleeve(1);
-  if (open) for (let i = 0; i < FRONT / 2; i++) front(i);
-
-  const count = columns.length;
-  const grid = range(rows + 1, (r) =>
-    columns.map(({ theta, end }): Vec3 => {
-      const t = r / rows;
-      const ahead = Math.max(0, Math.sin(theta)) ** 1.4;
-      const start: Vec3 = [
-        neck.wide * Math.cos(theta),
-        neck.y - neck.dip * ahead,
-        -0.015 + neck.deep * Math.sin(theta),
-      ];
-      const at = vec3.lerp(vec3.create(), start, end, t);
-      at[1] += Math.sin(t * Math.PI) * 0.02;
-      return at;
-    }),
-  );
-  for (const at of grid.flat()) settle(at, lift, 1);
-  // Draws the neckline into one smooth curve
-  for (let pass = 0; pass < 0; pass++) {
-    const row = grid[0]!;
-    row.forEach((at, c) => {
-      if (open && (c === 0 || c === count - 1)) return;
-      const middle = vec3.lerp(
-        vec3.create(),
-        row[(c + count - 1) % count]!,
-        row[(c + 1) % count]!,
-        0.5,
-      );
-      vec3.lerp(at, at, middle, 0.7);
-      settle(at, lift, 0.2);
-    });
-  }
-  // Evens the yoke out over the shoulders, so its threads lie smoothly
-  for (let pass = 0; pass < 50; pass++) {
-    for (let r = 1; r < rows; r++) {
-      for (let c = 0; c < count; c++) {
-        const at = grid[r]![c]!;
-        const last = open ? count - 1 : count;
-        const left = grid[r]![open ? Math.max(0, c - 1) : (c + count - 1) % count]!;
-        const right = grid[r]![open ? Math.min(last, c + 1) : (c + 1) % count]!;
-        for (let k = 0; k < 3; k++) {
-          const middle = (left[k]! + right[k]! + grid[r - 1]![c]![k]! + grid[r + 1]![c]![k]!) / 4;
-          at[k] = mix(at[k]!, middle, 0.6);
-        }
-        settle(at, lift, 0.5);
-      }
-    }
-  }
-  const points = grid.map((row) =>
-    row.map((at, c) => tailor.point(at, lift, columns[c]!.limb)),
-  );
-  return { points, count };
-}
-
-/** The ring under the yoke that goes on as the body, and the points under each arm. */
-function part(tailor: Tailor, last: readonly number[], cut: YokeCut) {
-  const open = cut.open !== undefined;
-  const half = open ? FRONT / 2 : FRONT;
-  const under = (side: 1 | -1) =>
-    range(UNDER, (i) => {
-      const t = (i + 0.5) / UNDER;
-      const turn = mix(OVER, TAU - OVER, t);
-      const arm = roundArm(side, ARMHOLE, side < 0 ? turn : -turn, cut.arm);
-      const theta = (side < 0 ? mix(148, 212, t) : mix(-32, 32, t)) * DEGREES;
-      const torso: Vec3 = [0.17 * Math.cos(theta), cut.y, 0.13 * Math.sin(theta)];
-      const at = vec3.lerp(vec3.create(), arm, torso, 0.5);
-      settle(at, cut.lift, 0);
-      return tailor.point(at, cut.lift, [...TORSO, side < 0 ? 'upperArmR' : 'upperArmL']);
-    });
-  const armR = last.slice(half, half + SLEEVE);
-  const back = last.slice(half + SLEEVE, half + SLEEVE + FRONT);
-  const armL = last.slice(half + SLEEVE + FRONT, half + SLEEVE * 2 + FRONT);
-  const [underR, underL] = [under(-1), under(1)];
-  // The corners where front, sleeve and underarm meet
-  const front = last.slice(0, half);
-  tailor.gusset(front.at(-1)!, armR[0]!, underR[0]!);
-  tailor.gusset(armR.at(-1)!, back[0]!, underR.at(-1)!);
-  tailor.gusset(back.at(-1)!, armL[0]!, underL[0]!);
-  tailor.gusset(armL.at(-1)!, open ? last.at(-half)! : front[0]!, underL.at(-1)!);
-  const body = open
-    ? [...last.slice(0, half), ...underR, ...back, ...underL, ...last.slice(-half)]
-    : [...last.slice(0, half), ...underR, ...back, ...underL];
-  return {
-    body,
-    sleeves: [
-      { side: -1 as const, ring: [...armR, ...underR.slice().reverse()] },
-      { side: 1 as const, ring: [...armL, ...underL.slice().reverse()] },
-    ],
-  };
-}
-
-interface SleeveCut {
-  readonly length: number;
-  readonly rows: number;
-  /** The cut's girth, and the radius as worn, `t` from the armhole at 0 to the wrist at 1. */
-  readonly girth: (t: number) => number;
-  readonly worn: (t: number) => number;
-  readonly lift: number;
-  /** Cut this much longer than the arm, so it gathers. */
-  readonly ease: number;
-  /** Rows of ribbed cuff at the end. */
-  readonly cuff: number;
-  readonly cuffPart?: typeof PART.rib | typeof PART.trim;
-}
-
-function sleeve(tailor: Tailor, side: 1 | -1, ring: readonly number[], cut: SleeveCut) {
-  const { length, rows, lift } = cut;
-  const step = length / rows;
-  const n = ring.length;
-  const limb = side < 0 ? ARMS.R : ARMS.L;
-  // Each point keeps the angle it starts at round the arm, evened out further down
-  const from = ring.map((i) => {
-    const at = vec3.sub(vec3.create(), tailor.worn[i]!, [side * 0.172, 1.42, -0.01]);
-    return Math.atan2(at[2], vec3.dot(at, above(side)));
-  });
-  const grid = [
-    [...ring],
-    ...range(rows, (k) => {
-      const t = (k + 1) / rows;
-      const even = smooth(0, 0.25, t);
-      return ring.map((_, c) => {
-        const start = from[0]!;
-        const regular = start + ((side < 0 ? -1 : 1) * TAU * c) / n;
-        let own = from[c]!;
-        own += Math.round((regular - own) / TAU) * TAU;
-        const angle = mix(own, regular, even);
-        const at = roundArm(side, ARMHOLE + (k + 1) * step, angle, cut.worn(t));
-        settle(at, lift, 0);
-        return tailor.point(at, lift, limb);
-      });
-    }),
-  ];
-  hold(tailor, grid.slice(-2), 0.6);
-  tailor.panel({
-    rows: grid,
-    closed: true,
-    girth: (r) => cut.girth(r / rows),
-    drop: () => step * cut.ease,
-    part: (r) => (r >= rows - cut.cuff ? (cut.cuffPart ?? PART.rib) : PART.main),
-  });
-  return grid;
-}
-
-/** Keeps rows where they were fitted, as elastic would. */
-const hold = (tailor: Tailor, rows: readonly (readonly number[])[], firmly: number) => {
-  for (const i of rows.flat()) tailor.held[i] = firmly;
-};
-const columnOf = (rows: readonly (readonly number[])[], c: number) => rows.map((row) => row[c]!);
-
-/** Threads down every column, from the neck on through the panels it runs into. */
-function warps(tailor: Tailor, chains: readonly (readonly number[])[]) {
-  for (const chain of chains) tailor.along(chain, false, [2, 5, 12]);
-}
 
 /** Folds round a skirt as it is fitted. */
 const PLEATS = 13;
@@ -365,25 +134,275 @@ function dress(): Pattern {
     }),
   );
 
-  warps(tailor, [
-    ...body.map((_, c) => {
-      const down = [...columnOf(bodice, c), ...columnOf(skirt, c * 2).slice(1)];
-      const over = top.points[0]!.length;
-      const above = top.points.at(-1)!.indexOf(body[c]!);
-      return above < 0 || above >= over ? down : [...columnOf(top.points, above).slice(0, -1), ...down];
-    }),
-    ...gathered.flatMap((_, c) => (c % 2 ? [columnOf(skirt, c)] : [])),
-    ...arms.flatMap((rows) =>
-      rows[0]!.map((first, c) => {
-        const above = top.points.at(-1)!.indexOf(first);
-        const down = columnOf(rows, c);
-        return above < 0 ? down : [...columnOf(top.points, above).slice(0, -1), ...down];
-      }),
-    ),
-  ]);
+  warps(tailor, [top.points, bodice, skirt, ...arms]);
   return tailor.finish();
 }
 
-export const GARMENTS = { dress } as const;
+/** Columns round the trousers' waist, and across the crotch from front to back. */
+const [SEAT, CROTCH] = [104, 12];
+const LEGS = {
+  L: ['pelvis', 'thighL', 'shinL'],
+  R: ['pelvis', 'thighR', 'shinR'],
+} as const satisfies Record<string, readonly BoneName[]>;
+
+/** Sews joggers: a waistband, a seat that parts at the crotch, and two legs gathered at the ankle. */
+function joggers(tailor: Tailor) {
+  const lift = 0.011;
+  const [waist, crotch] = [1.05, 0.8];
+  const ROWS = 20;
+  const seat = range(ROWS + 1, (r) => {
+    const t = r / ROWS;
+    return range(SEAT, (c) => {
+      const theta = ((c + 0.5) / SEAT) * TAU - TAU / 4;
+      const wide = mix(0.125, 0.175, smooth(0, 0.6, t));
+      const deep = mix(0.1, 0.13, smooth(0, 0.7, t));
+      const at: Vec3 = [wide * Math.cos(theta), mix(waist, crotch, t), deep * Math.sin(theta) - 0.01];
+      settle(at, lift, 0.4 * (1 - t));
+      return tailor.point(at, lift, ['spine', 'pelvis', 'thighL', 'thighR']);
+    });
+  });
+  hold(tailor, seat.slice(0, 3), 1);
+  tailor.panel({
+    rows: seat,
+    closed: true,
+    ease: 1.05,
+    part: (r) => (r < 4 ? PART.band : PART.second),
+  });
+
+  // Theta runs from the back over the wearer's left to the front, so each leg has half the ring
+  const last = seat.at(-1)!;
+  const half = SEAT / 2;
+  const [left, right] = [last.slice(0, half), last.slice(half)];
+  const under = range(CROTCH, (i) => {
+    const turn = ((i + 0.5) / CROTCH) * Math.PI;
+    const at: Vec3 = [0, crotch - 0.035 * Math.sin(turn), 0.115 * Math.cos(turn) - 0.01];
+    return tailor.point(at, lift, ['pelvis', 'thighL', 'thighR']);
+  });
+  tailor.gusset(left.at(-1)!, right[0]!, under[0]!);
+  tailor.gusset(right.at(-1)!, left[0]!, under.at(-1)!);
+
+  const DOWN = 56;
+  const legs = ([1, -1] as const).map((side) => {
+    const ring = side > 0 ? [...left, ...under] : [...right, ...under.slice().reverse()];
+    const from = ring.map((i) => {
+      const at = tailor.worn[i]!;
+      return Math.atan2(at[2], at[0] - side * 0.09);
+    });
+    const rows = [
+      ring,
+      ...range(DOWN, (k) => {
+        const t = (k + 1) / DOWN;
+        const y = mix(crotch - 0.02, 0.115, t);
+        const start = side > 0 ? -TAU / 4 : TAU / 4;
+        return ring.map((_, c) => {
+          const regular = start + (TAU * (c + 0.5)) / ring.length;
+          const own = from[c]! + Math.round((regular - from[c]!) / TAU) * TAU;
+          const angle = mix(own, regular, smooth(0, 0.3, t));
+          const radius = t > 0.94 ? 0.045 : mix(0.09, 0.066, t);
+          const at: Vec3 = [
+            side * mix(0.094, 0.1, t) + radius * Math.cos(angle),
+            y,
+            radius * 1.1 * Math.sin(angle) + mix(-0.004, -0.018, t),
+          ];
+          settle(at, lift, 0);
+          at[0] = side * Math.max(0.004, side * at[0]);
+          return tailor.point(at, lift, side > 0 ? LEGS.L : LEGS.R);
+        });
+      }),
+    ];
+    hold(tailor, rows.slice(-3), 0.6);
+    tailor.panel({
+      rows,
+      closed: true,
+      tube: true,
+      girth: (r) => (r > DOWN - 6 ? 0.27 : mix(0.6, 0.42, r / DOWN)),
+      drop: () => 0.0131,
+      part: (r) => (r >= DOWN - 6 ? PART.band : PART.second),
+    });
+    return rows;
+  });
+  return [seat, ...legs];
+}
+
+/** Rows up a hood, from the neck to the seam over its crown. */
+const CROWN = 30;
+
+/** Sews a hood that stands up round a head, on to the ring `neck` that starts at its front. */
+function hood(tailor: Tailor, neck: readonly number[]) {
+  const n = neck.length;
+  const lift = 0.02;
+  const rows = [neck.slice()];
+  for (let r = 1; r <= CROWN; r++) {
+    const t = r / CROWN;
+    const arch = Math.min(1, Math.max(0, (t - 0.5) / 0.5));
+    const wide = mix(0.1, 0.128, smooth(0, 0.35, t)) * Math.sqrt(1 - arch * arch);
+    const row = range(r === CROWN ? n / 2 : n, (c) => {
+      // From 1 at the front edges to 0 down the middle of the back
+      const side = c < n / 2 ? -1 : 1;
+      const q = Math.abs((c + 0.5) / n - 0.5) * 2;
+      const angle = q * mix(Math.PI, 0.66 * Math.PI, smooth(0, 0.35, t));
+      const z = -0.01 - 0.135 * Math.cos(angle) * mix(1, 0.9, arch);
+      const top = 1.8 - 0.05 * (1 - q) ** 2;
+      const own = tailor.worn[neck[c]!]!;
+      const y = mix(1.5, top, t < 0.5 ? t * 1.12 : 0.56 + 0.44 * Math.sin((arch * Math.PI) / 2));
+      const at: Vec3 = [side * wide * Math.sin(angle), y, z];
+      vec3.lerp(at, own, at, smooth(0, 0.22, t));
+      settle(at, lift, 0);
+      return tailor.point(at, lift, ['chest', 'head']);
+    });
+    // Its halves are sewn together over the crown
+    rows.push(r === CROWN ? [...row, ...row.slice().reverse()] : row);
+  }
+  rows.reverse();
+  hold(tailor, [rows.flatMap((row) => [row[0]!, row.at(-1)!]), ...rows.slice(0, 3)], 0.4);
+  tailor.panel({ rows, closed: false, ease: 1.04 });
+  return rows;
+}
+
+/** A hoodie with its hood up over nobody's head, and the joggers that go with it. */
+function hoodie(): Pattern {
+  const tailor = createTailor();
+  const trousers = joggers(tailor);
+  tailor.layer();
+  const cut: YokeCut = {
+    lift: 0.02,
+    neck: { wide: 0.088, deep: 0.082, y: 1.5, dip: 0.055 },
+    arm: 0.088,
+    rows: 17,
+    y: 1.27,
+    ease: 1.06,
+  };
+  const top = yoke(tailor, cut);
+  tailor.panel({ rows: top.points, closed: true, ease: cut.ease });
+  hold(tailor, top.points.slice(0, 2), 0.8);
+  const ring = top.points[0]!;
+  const middle = FRONT / 2;
+  const over = hood(tailor, [...ring.slice(middle), ...ring.slice(0, middle)]);
+
+  const { body, sleeves } = part(tailor, top.points.at(-1)!, cut);
+  const ROWS = 36;
+  const trunk = [
+    body,
+    ...range(ROWS, (k) => {
+      const t = (k + 1) / ROWS;
+      return body.map((_, c) => {
+        const theta = (32 + (c * 360) / body.length + 1.5) * DEGREES;
+        const slim = t > 0.86 ? 0.9 : 1;
+        const at: Vec3 = [
+          0.19 * slim * Math.cos(theta),
+          mix(cut.y, 0.89, t),
+          0.155 * slim * Math.sin(theta) - 0.005,
+        ];
+        settle(at, cut.lift, 0);
+        return tailor.point(at, cut.lift, TORSO);
+      });
+    }),
+  ];
+  tailor.panel({
+    rows: trunk,
+    closed: true,
+    girth: (r) => (r > ROWS - 6 ? 1.02 : 1.2),
+    drop: () => 0.0113,
+    part: (r) => (r >= ROWS - 6 ? PART.rib : PART.main),
+  });
+  hold(tailor, trunk.slice(-5), 0.12);
+  const arms = sleeves.map(({ side, ring: hole }) =>
+    sleeve(tailor, side, hole, {
+      length: 0.455,
+      rows: 38,
+      lift: 0.014,
+      ease: 1.12,
+      cuff: 6,
+      girth: (t) => (t > 0.84 ? 0.22 : mix(0.5, 0.44, t)),
+      worn: (t) => (t > 0.84 ? 0.042 : mix(0.082, 0.066, t)),
+    }),
+  );
+  warps(tailor, [over, top.points, trunk, ...arms, ...trousers]);
+  return tailor.finish();
+}
+
+/** A long coat worn open over nothing, so its lining shows, with a turned-down collar. */
+function coat(): Pattern {
+  const tailor = createTailor();
+  const cut: YokeCut = {
+    lift: 0.014,
+    neck: { wide: 0.092, deep: 0.085, y: 1.505, dip: 0.09 },
+    arm: 0.082,
+    rows: 17,
+    y: 1.29,
+    ease: 1.04,
+    open: true,
+  };
+  const top = yoke(tailor, cut);
+  tailor.panel({ rows: top.points, closed: false, ease: cut.ease });
+  hold(tailor, top.points.slice(0, 3), 0.8);
+
+  // The collar stands up from the neck and folds down over the shoulders
+  const neck = top.points[0]!;
+  const [STAND, FALL] = [3, 8];
+  const collar = [
+    ...range(STAND + FALL, (k) => {
+      const down = FALL - k;
+      const fold = Math.max(0, down) * 0.0095;
+      const up = down > 0 ? 0.03 : 0.03 + down * 0.01;
+      return neck.map((i, c) => {
+        const at = tailor.worn[i]!;
+        const away = Math.hypot(at[0], at[2] + 0.015) || 1;
+        const q = Math.abs((c + 0.5) / neck.length - 0.5) * 2;
+        const long = fold * (1 + 0.5 * smooth(0.75, 1, q));
+        const flare = 1 + (long * 0.8 + (down > 0 ? 0.013 : 0.004)) / away;
+        const y = at[1] + up - long * 0.75;
+        const place: Vec3 = [at[0] * flare, y, (at[2] + 0.015) * flare - 0.015];
+        settle(place, down > 0 ? 0.028 : cut.lift, 0);
+        return tailor.point(place, down > 0 ? 0.026 : cut.lift, ['chest']);
+      });
+    }),
+    neck,
+  ];
+  hold(tailor, collar.slice(0, -1), 0.35);
+  tailor.panel({ rows: collar, closed: false, part: PART.collar });
+
+  const { body, sleeves } = part(tailor, top.points.at(-1)!, cut);
+  const ROWS = 72;
+  const LONG = 0.86;
+  const trunk = [
+    body,
+    ...range(ROWS, (k) => {
+      const t = (k + 1) / ROWS;
+      return body.map((_, c) => {
+        const gape = 4 + 10 * t;
+        const theta = (90 + gape + ((c + 0.5) * (360 - gape * 2)) / body.length) * DEGREES;
+        const at: Vec3 = [
+          mix(0.185, 0.25, t) * Math.cos(theta),
+          cut.y - LONG * t,
+          mix(0.145, 0.22, t) * Math.sin(theta),
+        ];
+        settle(at, cut.lift, 0);
+        return tailor.point(at, cut.lift, ['chest', 'spine', 'pelvis', 'thighL', 'thighR']);
+      });
+    }),
+  ];
+  tailor.panel({
+    rows: trunk,
+    closed: false,
+    girth: (r) => mix(1.08, 1.42, r / ROWS),
+    drop: () => LONG / ROWS,
+  });
+  const arms = sleeves.map(({ side, ring }) =>
+    sleeve(tailor, side, ring, {
+      length: 0.47,
+      rows: 38,
+      lift: cut.lift,
+      ease: 1.02,
+      cuff: 5,
+      cuffPart: PART.trim,
+      girth: (t) => mix(0.5, 0.36, t),
+      worn: (t) => mix(0.08, 0.058, t),
+    }),
+  );
+  warps(tailor, [collar, top.points, trunk, ...arms]);
+  return tailor.finish();
+}
+
+export const GARMENTS = { dress, hoodie, coat } as const;
 export type GarmentName = keyof typeof GARMENTS;
-export { LEGS };

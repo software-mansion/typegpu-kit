@@ -5,7 +5,7 @@ import { cameras, passes, shading } from '@typegpu/kit';
 import { perlin3d } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { Rest, type Cloth } from './cloth.ts';
-import { PART, type Pattern } from './pattern.ts';
+import { PART, TUBE, type Pattern } from './pattern.ts';
 import { bounce, softboxes } from './studio.ts';
 
 /** Quads each quad of the mesh is drawn as, along each side. */
@@ -168,8 +168,12 @@ const ribs = (x: number, every: number) => {
 };
 
 /** The light of cloth coloured `color` at a pixel, seen from outside or, at `inside` 1, from in it. */
-const shaded = (vertex: d.Infer<typeof Vertex>, inside: number) => {
+const shaded = (vertex: d.Infer<typeof Vertex>, seen: number) => {
   'use gpu';
+  const part = vertex.part % TUBE;
+  // A sleeve's creases may pass through one another, and must not show its lining there
+  const deep = std.smoothstep(0.05, 0.09, vertex.edge) * std.step(d.f32(TUBE), d.f32(vertex.part));
+  const inside = seen * (1 - deep);
   const look = drape.$.look;
   const env = shading.settings();
   const toSun = shading.towardsSun();
@@ -190,9 +194,11 @@ const shaded = (vertex: d.Infer<typeof Vertex>, inside: number) => {
   let relief = twill * look.weave * 0.5 + slub * look.weave * 0.6;
   let sheen = look.sheen;
   const satin = look.satin * (1 - inside * 0.55) * std.select(d.f32(1), d.f32(0.2), vertex.edge < 0);
-  if (vertex.part === PART.trim) color = std.mix(look.trim, color, inside * 0.7);
-  if (vertex.part === PART.second) color = std.mix(look.second, look.inner, inside);
-  if (vertex.part === PART.rib) {
+  if (part === PART.trim) color = std.mix(look.trim, color, inside * 0.7);
+  if (part === PART.second) color = std.mix(look.second, look.inner, inside);
+  if (part === PART.band) color = std.mix(look.second, look.inner, inside);
+  if (part === PART.collar) color = d.vec3f(look.trim);
+  if (part === PART.rib || part === PART.band) {
     relief = rib * 0.55;
     color *= 0.86 + rib * 0.1;
   }
@@ -215,7 +221,7 @@ const shaded = (vertex: d.Infer<typeof Vertex>, inside: number) => {
   const sun = env.sunColor * (env.sunIntensity * share);
 
   let open = std.exp((-std.max(vertex.edge, 0) * inside * 0.69) / DARKENING);
-  open = std.mix(d.f32(1), 0.16 + 0.84 * open, inside);
+  open = std.mix(d.f32(1), 0.3 + 0.7 * open, inside * std.select(d.f32(1), d.f32(0), part === PART.collar));
   const ao = shading.occlusion.$ === null ? 1 : shading.occlusion.$(vertex.world);
   // A little of the cloth's own colour fills its folds
   const shade = std.pow(d.vec3f(open * ao), 1.15 - color * 0.75);
@@ -301,7 +307,7 @@ export function createDrapes(root: TgpuRoot) {
       Vertex,
       at: face(side, only ? 1 : SMOOTH),
       pixelOf: side > 0 ? outsideOf : insideOf,
-      primitive: { cullMode: only ? 'none' : side > 0 ? 'back' : 'front', frontFace: 'cw' },
+      primitive: { cullMode: only ? 'none' : side > 0 ? 'back' : 'front' },
       ...(only && { only }),
       draw(pass) {
         for (const { shown, group, quads } of hung) {

@@ -61,9 +61,29 @@ const way = (
 
 export const COLOURS: Record<GarmentName, readonly Colourway[]> = {
   dress: [
-    way('Vermilion', '#d81e0c', '#e8543c', '#f3bfc0'),
+    way('Vermilion', '#d81e0c', '#f27d90', '#f3bfc0'),
     way('Cobalt', '#2440c8', '#8fa2f0', '#c3d2ee'),
     way('Moss', '#5c6b2a', '#c3c98a', '#dfd9b4'),
     way('Ink', '#17161c', '#77707f', '#cfc6d6'),
   ],
+  // The hoodie's lining, its ribs, then the joggers
+  hoodie: [
+    way('Lime', '#c2e01c', '#f2f4dc', '#c9d3f2', '#c2e01c', '#9da3a8'),
+    way('Sky', '#6fb1ee', '#e8f2fb', '#f4d9c4', '#6fb1ee', '#2b3550'),
+    way('Marl', '#a7a6a4', '#e9e6e0', '#f0c9cf', '#a7a6a4', '#a7a6a4'),
+    way('Tomato', '#e2452c', '#f7e4da', '#bfe0d6', '#e2452c', '#2a2527'),
+  ],
+  coat: [
+    way('Camel', '#c08a4e', '#b9a2ee', '#d8d0f0', '#a87440'),
+    way('Ink', '#1c1d24', '#f1cf3f', '#efe3b8', '#15161b'),
+    way('Bottle', '#1f4a3a', '#f39ab5', '#cfe0d4', '#17392d'),
+    way('Chalk', '#e4ddd0', '#f0642f', '#f5c7a8', '#d6cdbd'),
+  ],
+};
+
+/** What each garment is cut from when it is first put on. */
+export const CLOTH: Record<GarmentName, FabricName> = {
+  dress: 'silk',
+  hoodie: 'jersey',
+  coat: 'cotton',
 };

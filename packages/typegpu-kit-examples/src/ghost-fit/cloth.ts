@@ -67,8 +67,8 @@ export const Rest = d
     weights: d.vec4f,
     bones: d.vec4u,
     around: d.vec4u,
-    /** Metres to the nearest opening, and how firmly the point is held. */
-    edge: d.vec2f,
+    /** Metres to the nearest opening, how firmly the point is held, and 1 under another layer. */
+    edge: d.vec3f,
   })
   .$name('Rest');
 const Thread = d.struct({ a: d.u32, b: d.u32, length: d.f32, kind: d.u32 }).$name('Thread');
@@ -301,6 +301,7 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
       if (i >= std.arrayLength(cloth.$.points)) return;
       const at = d.vec3f(cloth.$.points[i].xyz);
       const worn = cloth.$.rest[i].worn.xyz;
+      const under = cloth.$.rest[i].edge.z;
       let push = d.vec3f();
       let pushed = d.f32(0);
       const near = d.ref(cells.around(at));
@@ -308,7 +309,18 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
         const other = cells.neighbour(near);
         const away = at - other.at;
         const gap = std.length(away);
-        if (other.id === i || gap >= LAYER || gap < 1e-6) continue;
+        if (other.id === i || gap < 1e-6 || gap > LAYER * 1.8) continue;
+        const beneath = cloth.$.rest[other.id].edge.z;
+        if (beneath !== under) {
+          // Two pieces worn together keep their order, whichever side they are found on
+          const out = std.select(motion.$.normals[i].xyz, motion.$.normals[other.id].xyz, beneath > under);
+          const over = std.dot(away, out) * (beneath - under);
+          if (over >= LAYER) continue;
+          push += out * ((LAYER - over) * (beneath - under));
+          pushed += 1;
+          continue;
+        }
+        if (gap >= LAYER) continue;
         if (std.distance(worn, cloth.$.rest[other.id].worn.xyz) < LAYER * 1.7) continue;
         push += away * ((LAYER - gap) / gap);
         pushed += 1;
@@ -341,7 +353,7 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
       floats.set(pattern.weights.subarray(row, row + 4), at + 4);
       ints.set(pattern.bones.subarray(row, row + 4), at + 8);
       ints.set(pattern.around.subarray(row, row + 4), at + 12);
-      floats.set(pattern.edge.subarray(i * 2, i * 2 + 2), at + 16);
+      floats.set(pattern.edge.subarray(i * 3, i * 3 + 3), at + 16);
     }
     rest.write(packed);
     const threads = root

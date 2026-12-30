@@ -7,10 +7,10 @@ import { d, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { CONES, createBody } from './body.ts';
 import { createLoom, type Cloth, type Orders } from './cloth.ts';
 import type { createDrapes } from './drape.ts';
-import { COLOURS, FABRICS } from './fabrics.ts';
+import { CLOTH, COLOURS, FABRICS } from './fabrics.ts';
 import { GARMENTS, type GarmentName } from './garments.ts';
 import { createLimbs, MAX_TICKS } from './limbs.ts';
-import { groove, idle, mix, putOn, ramp, sway, twirl, vogue } from './moves.ts';
+import { groove, idle, lapels, mix, putOn, ramp, twirl, vogue } from './moves.ts';
 import { SIZES, type Choice, type SizeName, type Tap } from './page.ts';
 import { act, createWearer, go, HOME, indignant, spin, thanks, tugAt, type Act, type Pull } from './wearer.ts';
 
@@ -105,6 +105,7 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
     vec3.set(old.where, wearer.pose.x, 0, wearer.pose.z);
     choice.garment = name;
     choice.colour = 0;
+    choice.fabric = CLOTH[name];
     const next = pieceOf(name);
     next.state = 'worn';
     next.age = 0;
@@ -140,24 +141,33 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
       },
     );
 
-  /** What nobody does with no one there: out of the picture and back, then a longer turn. */
-  const chapters: (() => Act[])[] = [
-    () => [
-      act(0.45, (goal) => idle(goal, 0)),
-      go(out(), 1.6),
+  /** What each garment is for, once it is out of the picture. */
+  const turns: Record<GarmentName, () => Act[]> = {
+    dress: () => [
       spin(2, 2.7, twirl),
       act(1.25, (goal, u, t) => vogue(goal, t, ramp(0, 0.45, u))),
       ...indignant,
-      go(HOME, 1.45, true),
     ],
-    () => [act(0.9, idle), sized('6XL', 2.2), sized('XS', 1.9), sized('M', 1.4)],
-    () => {
-      const names = Object.keys(GARMENTS) as GarmentName[];
-      const next = names[(names.indexOf(choice.garment) + 1) % names.length]!;
-      const dance = next === 'dress' ? sway : groove;
-      return [changing(next), act(0.8, idle), go(out(), 1.7), act(5, dance), go(HOME, 1.6, true)];
-    },
+    hoodie: () => [act(4.2, groove)],
+    coat: () => [
+      spin(1, 1.7, twirl),
+      act(1.7, lapels),
+      act(1.1, (goal, u, t) => vogue(goal, t, ramp(0, 0.45, u))),
+    ],
+  };
+  const outing = () => [
+    act(0.45, (goal) => idle(goal, 0)),
+    go(out(), 1.6),
+    ...turns[choice.garment](),
+    go(HOME, 1.45, true),
   ];
+  const fitting = () => [act(0.9, idle), sized('6XL', 2.2), sized('XS', 1.9), sized('M', 1.4)];
+  const swap = () => {
+    const names = Object.keys(GARMENTS) as GarmentName[];
+    return [changing(names[(names.indexOf(choice.garment) + 1) % names.length]!), act(0.5, idle)];
+  };
+  /** What nobody does with no one there. */
+  const chapters: (() => Act[])[] = [outing, fitting, swap, outing, swap, outing, swap];
 
   /** Metres from the pointer's ray to the body, and the point of the body nearest it. */
   const nearest = (at: Vec3) => {
