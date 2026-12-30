@@ -40,12 +40,13 @@ export const Air = d.struct({
   haze: d.f32,
 });
 
-const extinctionAt = (h: number) => {
+/** Light lost a kilometre at height `h`, with `haze` times the usual dust. */
+const extinctionAt = (h: number, haze: number) => {
   'use gpu';
   const ozone = std.max(1 - std.abs(h - 25) / 15, 0);
   return (
     RAYLEIGH * std.exp(-h / RAYLEIGH_HEIGHT) +
-    d.vec3f(MIE_EXTINCTION * std.exp(-h / MIE_HEIGHT)) +
+    d.vec3f(MIE_EXTINCTION * haze * std.exp(-h / MIE_HEIGHT)) +
     OZONE * ozone
   );
 };
@@ -142,7 +143,7 @@ export function createAtmosphere(root: TgpuRoot) {
     let depth = d.vec3f();
     for (let i = d.u32(0); i < THROUGH.steps; i++) {
       const t = (d.f32(i) + 0.5) * step;
-      depth += extinctionAt(std.sqrt(r * r + t * t + 2 * r * mu * t) - EARTH) * step;
+      depth += extinctionAt(std.sqrt(r * r + t * t + 2 * r * mu * t) - EARTH, d.f32(1)) * step;
     }
     std.textureStore(throughOut.$, gid.xy, d.vec4f(std.exp(depth * -1), 1));
   });
@@ -152,7 +153,8 @@ export function createAtmosphere(root: TgpuRoot) {
     in: { gid: d.builtin.globalInvocationId },
   })(({ gid }) => {
     'use gpu';
-    const uv = (d.vec2f(gid.xy) + 0.5) / MULTI.size;
+    // Texel centres hold the ends of both ranges, as `again` reads them
+    const uv = d.vec2f(gid.xy) / (MULTI.size - 1);
     const sunMu = uv.x * 2 - 1;
     const sunDir = d.vec3f(std.sqrt(std.max(1 - sunMu * sunMu, 0)), sunMu, 0);
     const r = EARTH + 0.02 + uv.y * (TOP - EARTH - 0.04);
@@ -174,7 +176,7 @@ export function createAtmosphere(root: TgpuRoot) {
         const h = radius - EARTH;
         const spread =
           RAYLEIGH * std.exp(-h / RAYLEIGH_HEIGHT) + d.vec3f(MIE * std.exp(-h / MIE_HEIGHT));
-        const lost = extinctionAt(h);
+        const lost = extinctionAt(h, d.f32(1));
         const kept = std.exp(lost * -step);
         const held = (left - left * kept) / lost;
         second += held * spread * sunlight(radius, std.dot(at, sunDir) / radius) * (1 / (4 * PI));
@@ -243,7 +245,7 @@ export function createAtmosphere(root: TgpuRoot) {
       const sunMu = std.dot(at, sunDir) / radius;
       const molecules = RAYLEIGH * std.exp(-h / RAYLEIGH_HEIGHT);
       const dust = MIE * air.haze * std.exp(-h / MIE_HEIGHT);
-      const lost = extinctionAt(h);
+      const lost = extinctionAt(h, air.haze);
       const kept = std.exp(lost * -step);
       const once = (molecules * rayleighPhase + dust * miePhase) * sunlight(radius, sunMu);
       const source = once + (molecules + dust) * again(h, sunMu);

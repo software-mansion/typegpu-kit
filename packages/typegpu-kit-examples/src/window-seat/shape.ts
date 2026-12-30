@@ -6,9 +6,9 @@ import type { Meter } from './views.ts';
 // The cabin's shape in metres: a wall of windows at z = 0, bins over it, pale seats in front of it
 
 /** Metres from window to window, and from a window's middle to its opening's edges. */
-export const PITCH = 0.56;
-export const HALF = d.vec2f(0.185, 0.275);
-const CORNER = 0.165;
+export const PITCH = 0.48;
+export const HALF = d.vec2f(0.198, 0.292);
+const CORNER = 0.176;
 /** The window right of the middle, x = 0. */
 const MIDDLE = WINDOWS / 2;
 /** Where the glass and the shades hang behind the wall. */
@@ -23,9 +23,9 @@ export const OPEN = HALF.y - 0.052;
 /** The nearest the cabin comes to the camera, so rays can start there. */
 export const FRONT = 0.7;
 /** Where the plaques sit over the windows, and their half size. */
-export const PLAQUE = { y: 0.427, half: d.vec2f(0.14, 0.047) };
+export const PLAQUE = { y: 0.452, half: d.vec2f(0.138, 0.052) };
 /** The lit strip under the bins. */
-export const STRIP = { y: 0.6, half: 0.043, z: 0.2 };
+export const STRIP = { y: 0.63, half: 0.05, z: 0.2 };
 /** Metres of strip the sign's text covers. */
 export const SIGN_WIDTH = 1.35;
 
@@ -81,7 +81,7 @@ const wallAt = (y: number) => {
 };
 
 /** The window whose stretch of wall holds `x`. Outside 0 to 5 the wall is blank. */
-export const cellOf = (x: number) => {
+const cellOf = (x: number) => {
   'use gpu';
   return d.i32(std.floor(x / PITCH)) + MIDDLE;
 };
@@ -97,12 +97,12 @@ export const seats = (p: d.v3f) => {
   const lean = x - (p.y + 0.6) * 0.15;
   const wing = (p.z - 0.4) / 0.22;
   const back = sdRoundedBox3d(
-    d.vec3f(lean + wing * wing * 0.03, p.y + 0.76, p.z - 0.4),
+    d.vec3f(lean + wing * wing * 0.03, p.y + 0.9, p.z - 0.4),
     d.vec3f(0.052, 0.52, 0.22),
     0.05,
   );
   const head = sdRoundedBox3d(
-    d.vec3f(lean + 0.014 + wing * wing * 0.05, p.y + 0.165, p.z - 0.4),
+    d.vec3f(lean + 0.014 + wing * wing * 0.05, p.y + 0.305, p.z - 0.4),
     d.vec3f(0.05, 0.1, 0.16),
     0.046,
   );
@@ -133,6 +133,16 @@ export function createShape(root: TgpuRoot, { views }: Meter) {
     });
   };
 
+  /** The plaque that hangs at `x`, and where across it `x` is. */
+  const tagAt = (x: number, place: d.Infer<typeof Place>) => {
+    'use gpu';
+    const last = cabin.$.last;
+    const from = x - PITCH * (d.f32(last - MIDDLE) + 0.5);
+    if (std.abs(from) < PITCH * 0.5) return Place({ local: d.vec2f(from, 0), index: last });
+    const index = std.select(place.index, d.i32(-1), place.index === last);
+    return Place({ local: place.local, index });
+  };
+
   const field = (p: d.v3f) => {
     'use gpu';
     const place = placeOf(p.xy);
@@ -158,14 +168,15 @@ export function createShape(root: TgpuRoot, { views }: Meter) {
       );
       hit = nearer(hit, std.max(lip, out - 0.004), LIP);
     }
-    // Plaques belong to seats, so they stay where they are when the windows slide
-    if (p.x > -PITCH * MIDDLE && p.x < PITCH * MIDDLE) {
-      const tag = sdRoundedBox3d(
-        d.vec3f(p.x - PITCH * (std.floor(p.x / PITCH) + 0.5), p.y - PLAQUE.y, depth - 0.004),
+    // A plaque goes where its window goes, but the sold one stays with its seat
+    const tag = tagAt(p.x, place);
+    if (tag.index >= 0) {
+      const card = sdRoundedBox3d(
+        d.vec3f(tag.local.x, p.y - PLAQUE.y, depth - 0.004),
         d.vec3f(PLAQUE.half, 0.007),
         0.006,
       );
-      hit = nearer(hit, tag, TAG);
+      hit = nearer(hit, card, TAG);
     }
     const strip = sdRoundedBox2d(
       d.vec2f(p.y - STRIP.y, p.z - STRIP.z * 0.5),
@@ -175,7 +186,7 @@ export function createShape(root: TgpuRoot, { views }: Meter) {
     hit = nearer(hit, strip, TICKER);
     const gap =
       0.006 * std.smoothstep(0.006, 0.002, std.abs(p.x - PITCH * 2 * std.round(p.x / (PITCH * 2))));
-    const bin = sdRoundedBox2d(d.vec2f(p.y - 0.99, p.z - 0.2), d.vec2f(0.3, 0.32), 0.09) + gap;
+    const bin = sdRoundedBox2d(d.vec2f(p.y - 1.03, p.z - 0.2), d.vec2f(0.3, 0.32), 0.09) + gap;
     hit = nearer(hit, bin, BIN);
     return nearer(hit, seats(p), SEAT);
   };
@@ -194,6 +205,7 @@ export function createShape(root: TgpuRoot, { views }: Meter) {
   return {
     cabin,
     placeOf,
+    tagAt,
     normalAt,
 
     /** Share of the sky a surface sees past the cabin's corners. */

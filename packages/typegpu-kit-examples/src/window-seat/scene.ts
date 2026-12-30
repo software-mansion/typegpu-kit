@@ -30,6 +30,8 @@ const HDR = 'rgba16float';
 const LDR = 'rgba8unorm';
 /** Vertical field of view in radians: a long-ish lens, as product shots use. */
 const FOV = 0.56;
+/** Height of the view a metre away. */
+const LENS = 2 * Math.tan(FOV / 2);
 /** Size of the clouds' own picture beside the screen's. */
 const CLOUD_SCALE = 0.7;
 /** Metres of wall a letter of the sign needs, with some room at the ends. */
@@ -38,9 +40,9 @@ const LETTER = 0.053;
 const SPEED = 0.9;
 /** Where the guest sits each time the shade opens: out on the wing, near, and at the glass. */
 const SEATS = [
-  { seat: [0.62, -0.42, -5], size: 1.15 },
-  { seat: [0.2, -0.36, -1.9], size: 0.95 },
-  { seat: [0.01, -0.1, -0.5], size: 0.62 },
+  { seat: [0, -0.42, -5], size: 1.15 },
+  { seat: [0, -0.36, -1.9], size: 0.95 },
+  { seat: [0, -0.2, -0.5], size: 0.6 },
 ] as const;
 
 /** Puts back the depth and colour AgX holds off, over its smooth roll into white. */
@@ -90,14 +92,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     format: HDR,
     clouds: (uv) => {
       'use gpu';
-      // Four taps between texels average the march's 4 × 4 dither away
+      // Taps a texel apart weigh the march's 2 × 2 dither evenly wherever they fall
       const texel = 1 / d.vec2f(std.textureDimensions(screen.clouds.$));
-      const across = d.vec2f(texel.x, -texel.y);
+      const a = texel * 0.5;
+      const b = d.vec2f(a.x, -a.y);
       return (
-        (std.textureSampleLevel(screen.clouds.$, linear.$, uv + texel, 0) +
-          std.textureSampleLevel(screen.clouds.$, linear.$, uv - texel, 0) +
-          std.textureSampleLevel(screen.clouds.$, linear.$, uv + across, 0) +
-          std.textureSampleLevel(screen.clouds.$, linear.$, uv - across, 0)) *
+        (std.textureSampleLevel(screen.clouds.$, linear.$, uv + a, 0) +
+          std.textureSampleLevel(screen.clouds.$, linear.$, uv - a, 0) +
+          std.textureSampleLevel(screen.clouds.$, linear.$, uv + b, 0) +
+          std.textureSampleLevel(screen.clouds.$, linear.$, uv - b, 0)) *
         0.25
       );
     },
@@ -131,7 +134,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const look = mat4.create();
   const aim = () => {
     const { shot } = flight;
-    const away = shot.height / (2 * Math.tan(FOV / 2));
+    const away = shot.height / LENS;
     mat4.perspective(FOV, surface.width / surface.height, 0.05, 60, projection);
     mat4.lookAt(
       [shot.x - Math.sin(shot.yaw) * away, shot.y - 0.02, Math.cos(shot.yaw) * away],
@@ -146,6 +149,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let baked = false;
   let sunsMoved = true;
   let strike = 0;
+  let strikes = 0;
   let nextStrike = 0.6;
   /** What the eye has grown used to. */
   let used = 0.1;
@@ -155,7 +159,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     strike += dt;
     if (strike > nextStrike) {
       strike = 0;
-      nextStrike = 1.3 + ((flown * 7.13) % 1) * 2.2;
+      strikes = (strikes + 1) % 32;
+      nextStrike = 0.8 + ((flown * 7.13) % 1) * 1.3;
     }
     const beat = (at: number, size: number) =>
       size * Math.exp(-Math.max(strike - at, 0) * 13) * (strike >= at ? 1 : 0);
@@ -190,7 +195,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           gain: offer.gain,
           deck: offer.deck,
           travel: [flown + i * 31, i * 17] as const,
-          pad2: [0, 0] as const,
+          shed: offer.shed ?? ([0, 0, 0] as const),
+          strike: i === STORM ? strikes : 0,
         };
       }),
     );
@@ -224,17 +230,18 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       aim();
       writeViews(dt);
 
+      const lit = shades.all.reduce((sum, _, i) => sum + shades.openness(i) / WINDOWS, 0);
       const seat = SEATS[flight.stage]!;
       const t = flight.time;
       // The guest shuffles along the wing to stay in its window, and the engine hangs in the other
       const lean = Math.tan(flight.shot.yaw);
-      const eye = flight.shot.x - lean * (flight.shot.height / (2 * Math.tan(FOV / 2)));
+      const eye = flight.shot.x - lean * (flight.shot.height / LENS);
       const inView = (window: number, away: number, share: number) => {
-        const slope = (flight.windowX(window) - eye) / (flight.shot.height / 0.575);
+        const slope = (flight.windowX(window) - eye) / (flight.shot.height / LENS);
         return Math.min(Math.max(slope * away * share, -1), 5);
       };
       const wing = inView(DUSK, 5, 1);
-      const along = flight.stage === 0 ? wing : seat.seat[0];
+      const along = inView(DUSK, -seat.seat[2], 1) + seat.seat[0];
       fittings.guest.write({
         seat: [along, seat.seat[1], seat.seat[2]],
         size: seat.size,
@@ -258,7 +265,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         lamps: values.lamps,
         time: t,
         frost: values.frost,
-        haze: values.haze,
+        // One shaft fills a cabin; six would only fog it
+        haze: values.haze * (1 - 0.55 * lit),
         sold: flight.sold,
         blink: flight.blink,
         drawingX: flight.drawingX,
@@ -267,13 +275,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       signs.say(flight.words);
       for (let i = 0; i < WINDOWS; i++) signs.price(i, `$${flight.price(i)}`);
       signs.record(frame);
-      let running = 0;
-      let open = 0;
-      for (let i = 0; i < WINDOWS; i++) {
-        running = Math.max(running, Math.abs(shades.all[i]!.speed));
-        open += shades.openness(i) / WINDOWS;
-      }
-      sounds.update(running, open);
+      const running = Math.max(...shades.all.map((shade) => Math.abs(shade.speed)));
+      sounds.update(running, lit);
 
       // The eye opens in the dark and closes a moment after the gold comes in
       let bright = 0.16;

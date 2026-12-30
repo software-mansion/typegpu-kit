@@ -34,6 +34,10 @@ export function createShades(clicked: (index: number, open: boolean, force: numb
     set(index: number, open: boolean) {
       all[index]!.goal = open ? OPEN : SHUT;
     },
+    /** Leaves a shade ajar, `share` of the way up. */
+    peek(index: number, share: number) {
+      all[index]!.goal = SHUT + (OPEN - SHUT) * share;
+    },
     grab(index: number) {
       all[index]!.held = true;
       all[index]!.speed = 0;
@@ -43,7 +47,7 @@ export function createShades(clicked: (index: number, open: boolean, force: numb
       const shade = all[index]!;
       const to = Math.min(Math.max(edge, SHUT), OPEN);
       const speed = (to - shade.edge) / Math.max(dt, 1 / 240);
-      shade.speed += (speed - shade.speed) * 0.5;
+      shade.speed += (speed - shade.speed) * (1 - Math.exp(-dt * 42));
       shade.edge = to;
     },
     release(index: number) {

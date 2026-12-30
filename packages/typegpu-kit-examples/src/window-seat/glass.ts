@@ -3,7 +3,7 @@ import { d, std } from 'typegpu';
 // Two sheets of old acrylic: scratches that glint in rings round the sun, a bleed hole, frost
 
 /** The hole's height under the window's middle, in metres. */
-const HOLE = -0.235;
+const HOLE = -0.245;
 
 export interface GlassOptions {
   /** `'use gpu'`: the tiling noise the clouds are made of. */
@@ -38,14 +38,13 @@ export function createGlass({ sample }: GlassOptions) {
       std.smoothstep(0.1, -0.28, q.y);
     const crystal = 0.45 + 0.9 * sample(d.vec3f(q * 19, 0.8)).y;
     const ice = std.saturate((grown + rimmed * 0.7) * crystal) * std.saturate(frost * 3);
-    added += (sky * 0.85 + sun * (0.02 + 0.09 * near)) * (ice * 0.62);
+    added += (std.min(sky, d.vec3f(0.2)) * 0.85 + sun * (0.02 + 0.09 * near)) * (ice * 0.62);
     let kept = 1 - ice * 0.72;
 
     const hole = std.length(q - d.vec2f(0, HOLE));
-    const ring = std.smoothstep(0.0022, 0.0008, std.abs(hole - 0.0042));
-    const dot = std.smoothstep(0.0042, 0.0032, hole);
-    kept *= 1 - dot * 0.75;
-    added += (sky * 0.6 + sun * (0.12 * near)) * ring;
+    const dot = std.smoothstep(0.0034, 0.0018, hole);
+    kept *= 1 - dot * 0.6;
+    added *= 1 - dot * 0.6;
     return d.vec4f(added, kept);
   };
 }

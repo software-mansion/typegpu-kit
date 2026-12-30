@@ -1,5 +1,5 @@
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import { CRUISE, WINDOWS, type Atmosphere } from './atmosphere.ts';
+import { CRUISE, EARTH, WINDOWS, type Atmosphere } from './atmosphere.ts';
 
 // What each window looks at: its sun, its weather, its price, and the light it lets in
 
@@ -27,6 +27,8 @@ export interface Offer {
   readonly gain: number;
   /** Sky light the sun has no part in, such as airglow. */
   readonly glow: readonly [number, number, number];
+  /** Light its weather sends indoors, over what the meter reads. */
+  readonly shed?: readonly [number, number, number];
   /** The cloud deck: its base and top in kilometres, its cover and the width of its billows. */
   readonly deck: readonly [number, number, number, number];
 }
@@ -37,9 +39,9 @@ export const OFFERS: readonly Offer[] = [
     price: 9,
     height: 42,
     azimuth: -38,
-    haze: 1,
-    key: 0.3,
-    gain: 0.7,
+    haze: 0.6,
+    key: 0.2,
+    gain: 0.34,
     glow: [0, 0, 0],
     deck: [1, 3.4, 0.36, 10],
   },
@@ -63,17 +65,19 @@ export const OFFERS: readonly Offer[] = [
     key: 0.05,
     gain: 1,
     glow: [0.0012, 0.0032, 0.0026],
+    shed: [0.01, 0.46, 0.2],
     deck: [1, 2, 0, 10],
   },
   {
     seat: '15A',
     price: 60,
-    height: 9,
-    azimuth: -64,
-    haze: 3,
-    key: 0.12,
-    gain: 0.6,
+    height: 5,
+    azimuth: -74,
+    haze: 1.6,
+    key: 0.1,
+    gain: 0.2,
     glow: [0, 0, 0],
+    shed: [0.005, 0.045, 0.12],
     deck: [3, 7.4, 0.6, 15],
   },
   {
@@ -123,7 +127,10 @@ export const View = d.struct({
   deck: d.vec4f,
   /** Kilometres flown. */
   travel: d.vec2f,
-  pad2: d.vec2f,
+  /** Light its weather sends indoors, such as the aurora's. */
+  shed: d.vec3f,
+  /** Which bolt of lightning this is. */
+  strike: d.f32,
 });
 
 export const Views = d.arrayOf(View, WINDOWS);
@@ -175,11 +182,11 @@ export function createMeter(root: TgpuRoot, air: Atmosphere) {
     const mean = sky / TAPS + view.glow;
     const exposure = view.key / std.max(std.dot(mean, d.vec3f(0.2126, 0.7152, 0.0722)), 1e-7);
     const top = air.skyAt(d.i32(gid.x), std.normalize(d.vec3f(0.1, 1, -0.2)), view.sun);
-    const sun = air.sunlight(d.f32(6360 + CRUISE), view.sun.y);
+    const sun = air.sunlight(d.f32(EARTH + CRUISE), view.sun.y);
     lights.$[gid.x] = Light({
       sun: sun * (exposure * view.gain),
       exposure,
-      sky: mean * exposure,
+      sky: mean * exposure + view.shed,
       top: (top + view.glow) * exposure,
     });
   });

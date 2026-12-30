@@ -1,12 +1,10 @@
 import { sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, type TgpuRoot } from 'typegpu';
-import { WINDOWS } from './atmosphere.ts';
 import { createDaylight } from './daylight.ts';
 import { keepsake } from './keepsake.ts';
 import {
   BIN,
   BLIND,
-  cellOf,
   createShape,
   LIP,
   PITCH,
@@ -37,9 +35,9 @@ export function createRoom(
   sample: (p: d.v3f) => d.v4f,
 ) {
   const shape = createShape(root, meter);
-  const { cabin, placeOf } = shape;
+  const { cabin, placeOf, tagAt } = shape;
   const { views, lights } = meter;
-  const { lightAt, shafts } = createDaylight(shape, meter);
+  const { lightAt, shafts } = createDaylight(shape, meter, sample);
 
   const surface = (what: number, p: d.v3f, n: d.v3f, dir: d.v3f, open: number) => {
     'use gpu';
@@ -53,15 +51,21 @@ export function createRoom(
     let gloss = d.f32(0.12);
     let glow = d.vec3f();
     if (what === WALL) {
+      let paper = d.vec3f();
       const seam = std.abs(std.abs(local.x) - PITCH * 0.5);
       base *= 1 - 0.55 * std.smoothstep(0.0032, 0.001, seam);
       base *= 0.97 + grain * 0.1;
       if (c.drawing > 0) {
-        const drawn = keepsake((p.xy - d.vec2f(c.drawingX, -0.01)) / std.max(c.drawing, 0.01));
+        const drawn = keepsake(
+          (p.xy - d.vec2f(c.drawingX, -0.01)) / std.max(c.drawing * 1.24, 0.01),
+        );
         base = std.mix(base * (1 - 0.5 * drawn.under), drawn.color.xyz, drawn.color.w);
+        // A reading light finds it
+        paper = drawn.color.xyz * (drawn.color.w * 0.16);
       }
       const dado = std.smoothstep(-0.52, -0.525, p.y);
       base = std.mix(base, d.vec3f(0.33, 0.19, 0.27) * (0.9 + grain * 0.5), dado);
+      glow = paper * d.vec3f(1, 0.86, 0.68);
     }
     if (what === BLIND) {
       const rib = std.fract((p.y - view.edge) * 22);
@@ -80,9 +84,9 @@ export function createRoom(
     }
     if (what === SEAT) {
       const x = p.x - PITCH * std.round(p.x / PITCH) - (p.y + 0.6) * 0.15;
-      const cover = std.smoothstep(-0.215, -0.21, p.y);
-      const stitch = std.smoothstep(0.004, 0.0015, std.abs(p.y + 0.218));
-      const cloth = d.vec3f(0.86, 0.79, 0.7);
+      const cover = std.smoothstep(-0.355, -0.35, p.y);
+      const stitch = std.smoothstep(0.004, 0.0015, std.abs(p.y + 0.358));
+      const cloth = d.vec3f(0.5, 0.42, 0.46);
       base = std.mix(
         cloth,
         d.vec3f(0.83, 0.23, 0.15),
@@ -100,7 +104,7 @@ export function createRoom(
       const joint = std.abs(p.x - PITCH * 2 * std.round(p.x / (PITCH * 2)));
       base *= 1 - 0.7 * std.smoothstep(0.005, 0.002, joint);
       const latch = sdRoundedBox2d(
-        d.vec2f(std.abs(joint - PITCH), p.y - 0.755),
+        d.vec2f(std.abs(joint - PITCH), p.y - 0.795),
         d.vec2f(0.06, 0.013),
         0.012,
       );
@@ -119,9 +123,9 @@ export function createRoom(
       }
     }
     if (what === TAG) {
-      const seat = std.clamp(cellOf(p.x), 0, WINDOWS - 1);
-      const from = p.x - PITCH * (std.floor(p.x / PITCH) + 0.5);
-      const uv = d.vec2f(from, PLAQUE.y - p.y) / (PLAQUE.half * 2) + 0.5;
+      const tag = tagAt(p.x, place);
+      const seat = std.max(tag.index, 0);
+      const uv = d.vec2f(tag.local.x, PLAQUE.y - p.y) / (PLAQUE.half * 2) + 0.5;
       const ink = signs.plaque(seat, uv);
       const sold = std.select(d.f32(0), c.blink, std.abs(c.sold - d.f32(seat)) < 0.5);
       const card = std.mix(d.vec3f(0.07, 0.03, 0.09), d.vec3f(0.75, 0.19, 0.1), sold);

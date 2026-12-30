@@ -1,6 +1,6 @@
 import { clock } from '@typegpu/kit';
 import { WINDOWS } from './atmosphere.ts';
-import { PITCH, SHUT } from './shape.ts';
+import { OPEN, PITCH, SHUT } from './shape.ts';
 import type { Shades } from './shades.ts';
 import { DAWN, DUSK, OFFERS, SUNSET } from './views.ts';
 
@@ -11,11 +11,23 @@ import { DAWN, DUSK, OFFERS, SUNSET } from './views.ts';
 export const xOf = (index: number) => (index - WINDOWS / 2 + 0.5) * PITCH;
 
 /** Beats of the show in seconds; it loops at `end`. */
-const SHOW = { lift: 0.3, back: 1.5, wave: 1.75, bank: 3.3, buy: 5.6, shut: 9.5, end: 11.2 };
+const SHOW = {
+  back: 0.95,
+  wave: 1.1,
+  bank: 1.9,
+  buy: 3.3,
+  hide: 5.9,
+  peep: 6.6,
+  shut: 8.6,
+  ajar: 9.4,
+  end: 10.4,
+};
+/** How far up the show leaves its first shade, so that gold shows from the first frame. */
+const AJAR = 0.3;
 /** Seconds after the last touch before the show takes over again. */
 const PATIENCE = 9;
 /** Beats of a sale: the wall slides, the small print appears, and it is over. */
-const SALE = { slide: 0.6, print: 1.7, end: 4.6 };
+const SALE = { slide: 0.35, print: 1.05, end: 4.9 };
 
 const PROMPT = 'CHOOSE YOUR WINDOW SEAT';
 const VIEWS = [
@@ -43,7 +55,7 @@ export interface Shot {
 export type Flight = ReturnType<typeof createFlight>;
 
 export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'print'): void }) {
-  const shot: Shot = { x: xOf(DAWN), y: 0.1, height: 1.2, yaw: 0.2 };
+  const shot: Shot = { x: xOf(DAWN) + 0.06, y: 0.15, height: 1.2, yaw: 0.1 };
   /** Where the camera goes while someone has the controls. */
   const chosen: Shot = { ...shot };
   const roll = clock.spring({ stiffness: 22, damping: 7 });
@@ -53,7 +65,7 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
   const parted = { x: xOf(0) + PITCH / 2, slides: [0, 0] as [number, number], last: 0 };
   /** Size of the drawing taped where the window was. */
   let drawing = 0;
-  const tape = clock.spring({ stiffness: 260, damping: 19 });
+  const tape = clock.spring({ stiffness: 620, damping: 21 });
   const steer = { roll: 0, heading: 0, held: false };
   let show = 0;
   let idle = Infinity;
@@ -65,22 +77,24 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
   let stage = 0;
   let guestShut = true;
   let aspect = 1.6;
+  shades.all[DAWN]!.edge += (OPEN - SHUT) * AJAR;
+  shades.peek(DAWN, AJAR);
 
   const near = (): Shot => ({
     x: xOf(DAWN) + 0.06,
-    y: 0.12,
-    height: Math.max(1.2, 0.74 / aspect),
+    y: 0.15,
+    height: Math.max(1.2, 0.68 / aspect),
     yaw: 0.1,
   });
   const wide = (): Shot =>
     aspect > 1
-      ? { x: -0.12, y: 0.09, height: Math.max(1.6, 3.12 / aspect), yaw: 0.26 }
+      ? { x: -0.06, y: 0.13, height: Math.max(1.45, 2.95 / aspect), yaw: 0.2 }
       : {
           // A phone shows two windows at a time, so it walks the row
-          x: xOf(0) + (xOf(WINDOWS - 1) - xOf(0)) * smooth(SHOW.back, SHOW.buy - 0.4, show),
+          x: xOf(0) + (xOf(WINDOWS - 1) - xOf(0)) * smooth(SHOW.back, SHOW.buy, show),
           y: 0.06,
-          height: 1.7,
-          yaw: 0.42,
+          height: 1.6,
+          yaw: 0.24,
         };
   const seat = (index: number): Shot => ({ ...near(), x: xOf(index) + 0.02, yaw: 0.1 });
 
@@ -96,15 +110,18 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
     const before = show;
     show += dt;
     const passed = (beat: number) => before <= beat && show > beat;
-    if (passed(SHOW.lift)) shades.set(DAWN, true);
+    if (before === 0) shades.set(DAWN, true);
+    if (passed(SHOW.hide)) shades.set(DUSK, false);
+    if (passed(SHOW.peep)) shades.set(DUSK, true);
+    if (passed(SHOW.ajar)) shades.peek(DAWN, AJAR);
     for (let i = 0; i < WINDOWS; i++) {
       if (passed(SHOW.wave + Math.abs(i - DAWN) * 0.17)) shades.set(i, true);
       if (passed(SHOW.shut + (WINDOWS - i) * 0.06)) shades.set(i, false);
     }
     if (passed(SHOW.buy)) buy(SUNSET);
     const banking =
-      smooth(SHOW.bank, SHOW.bank + 0.9, show) * smooth(SHOW.buy + 0.4, SHOW.buy - 0.5, show);
-    const turn = (show - SHOW.bank) * 2.5;
+      smooth(SHOW.bank, SHOW.bank + 0.5, show) * smooth(SHOW.buy + 0.6, SHOW.buy - 0.2, show);
+    const turn = (show - SHOW.bank) * 3;
     steer.roll = (Math.sin(turn) * 0.055 - 0.025) * banking;
     steer.heading = Math.sin(turn * 0.8 + 0.4) * 0.22 * banking;
     if (show > SHOW.end) {
@@ -192,16 +209,16 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
         }
         if (sale >= SALE.end) {
           sold = -1;
-          words = idle < PATIENCE ? 'NO REFUNDS. CHOOSE AGAIN' : words;
+          words = idle < PATIENCE ? 'NO REFUNDS. CHOOSE AGAIN' : PROMPT;
         }
       }
       const open = slide.step(sale > SALE.slide && sale < SALE.end ? 1 : 0, dt);
-      // The sold window leaves to the left and its neighbour to the right, evenly round the seat
-      parted.slides = [-0.75 * PITCH * open, -0.25 * PITCH * open];
+      // Every window up to the sold one moves a seat along
+      parted.slides = [-PITCH * open, 0];
       parted.x = xOf(parted.last) + PITCH * (0.5 - 0.5 * open);
 
       drawing = Math.max(
-        tape.step(sale > SALE.print + 0.25 && sale < SALE.end - 0.25 ? 1 : 0, dt),
+        tape.step(sale > SALE.print + 0.12 && sale < SALE.end - 0.25 ? 1 : 0, dt),
         0,
       );
       if (drawing < 0.02) drawing = 0;
@@ -217,13 +234,16 @@ export function createFlight(shades: Shades, sounds: { chime(kind: 'buy' | 'prin
       if (shades.isOpen(SUNSET)) meter += dt;
       // Whoever is on the wing moves only while nobody can see
       const shut = shades.all[DUSK]!.edge <= SHUT + 0.002;
-      if (shut && !guestShut) stage = (stage + 1) % 3;
+      if (shut && !guestShut) {
+        if (idle < PATIENCE) stage = (stage + 1) % 3;
+        else stage = show < SHOW.shut ? 2 : 0;
+      }
       guestShut = shut;
 
       let to: Shot;
       if (sale > SALE.slide * 0.6 && sale < SALE.end) to = seat(sold);
       else if (idle < PATIENCE) to = chosen;
-      else to = show > SHOW.back && show < SHOW.shut ? wide() : near();
+      else to = show > SHOW.back && show < SHOW.buy + 1 ? wide() : near();
       const pace = clock.ease(dt, time < 0.01 ? 1e3 : idle < PATIENCE ? 7 : 2.6);
       const sway = Math.sin(time * 0.43) * 0.02;
       shot.x += (to.x - shot.x) * pace;

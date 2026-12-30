@@ -3,8 +3,15 @@ import { WINDOWS } from './atmosphere.ts';
 import { HALF, opening, PANE, seats, SHUT, type Shape } from './shape.ts';
 import type { Meter } from './views.ts';
 
+/** Metres a shaft's edge is soft over. */
+const BLUR = 0.035;
+
 /** What six skies and the airline's lamps throw into the cabin. */
-export function createDaylight({ cabin }: Shape, { views, lights }: Meter) {
+export function createDaylight(
+  { cabin }: Shape,
+  { views, lights }: Meter,
+  sample: (p: d.v3f) => d.v4f,
+) {
   /** Share of window `index` open to the sun as seen from `p`, soft at its edges. */
   const sunThrough = (index: number, p: d.v3f) => {
     'use gpu';
@@ -60,11 +67,12 @@ export function createDaylight({ cabin }: Shape, { views, lights }: Meter) {
         light +=
           lamp.sun *
           d.vec3f(1, 0.84, 0.66) *
-          ((entering * cosine * 0.15) / (reach * reach * 0.9 + 0.28));
+          ((entering * cosine * 0.095) / (reach * reach * 0.9 + 0.28));
       }
       // The glow close round an opening
-      const around = p - d.vec3f(view.x, 0, 0.25);
-      light += sky * ((area * 0.05) / (std.dot(around, around) + 0.16));
+      const around = p - d.vec3f(view.x, 0, 0.12);
+      const spread = std.dot(around, around) + 0.05;
+      light += sky * ((area * 0.03) / (spread * std.sqrt(spread)));
     }
     // The airline's mood lighting, from a cove over the bins and under the strip
     const lamps = cabin.$.lamps;
@@ -88,7 +96,7 @@ export function createDaylight({ cabin }: Shape, { views, lights }: Meter) {
       const a = eye.xy + sun.xy * ((eye.z - PANE) / -sun.z) - d.vec2f(view.x, 0);
       const b = dir.xy + sun.xy * (dir.z / -sun.z);
       const middle = d.vec2f(0, (view.edge - HALF.y) * 0.5);
-      const half = d.vec2f(HALF.x, std.max((view.edge + HALF.y) * 0.5, 0.001));
+      const half = d.vec2f(HALF.x, std.max((view.edge + HALF.y) * 0.5, 0.001)) + BLUR;
       const safe = d.vec2f(
         std.select(b.x, d.f32(1e-5), std.abs(b.x) < 1e-5),
         std.select(b.y, d.f32(1e-5), std.abs(b.y) < 1e-5),
@@ -107,11 +115,24 @@ export function createDaylight({ cabin }: Shape, { views, lights }: Meter) {
       const root1 = std.sqrt(disc);
       const start = std.max(std.max(low.x, low.y), std.max((-qb - root1) / qa, 0));
       const stop = std.min(std.min(high.x, high.y), std.min((-qb + root1) / qa, reach));
-      const chord = std.max(stop - start, 0);
-      const z = eye.z + dir.z * (start + stop) * 0.5;
+      // A ray that only grazes a shaft catches less than its length, which softens the edges
+      const length = std.max(stop - start, 0);
+      const chord = (length * length) / (length + 0.22);
+      const mid = (start + stop) * 0.5;
+      // The sun has a width, so a shaft seen along its side fades there
+      const inside = std.smoothstep(
+        d.vec2f(),
+        d.vec2f(BLUR * 2.4),
+        half - std.abs(a + b * mid - middle),
+      );
+      const p = eye + dir * mid;
+      const drift = d.vec3f(0, cabin.$.time * 0.008, cabin.$.time * 0.013);
+      const wisp = 0.5 + sample(p * d.vec3f(0.5, 0.8, 0.5) + drift).x;
       const mu = std.dot(dir, sun);
       const glow = 0.1 + 0.55 / std.pow(std.max(1.3 - 1.1 * mu, 0.1), 1.5);
-      caught += lights.$[i].sun * (chord * glow * std.exp(-std.max(z, 0) * 0.75));
+      caught +=
+        lights.$[i].sun *
+        (chord * inside.x * inside.y * glow * wisp * std.exp(-std.max(p.z, 0) * 0.75));
     }
     return caught * (cabin.$.haze * 0.012);
   };

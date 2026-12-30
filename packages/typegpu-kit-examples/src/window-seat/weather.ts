@@ -16,7 +16,7 @@ const SUN_STEPS = 4;
 const THICK = 5.5;
 
 /** The storm front: how far off its towers stand, how far apart, their feet's radius and height. */
-const TOWER = { ahead: 78, apart: 23, radius: 5.6, base: 3, top: 14.6 };
+const TOWER = { ahead: 78, apart: 18, radius: 5.8, base: 3, top: 14.6 };
 
 /** Where the aurora's curtains hang, in kilometres, and how many samples cross them. */
 const CURTAIN = { low: 96, high: 210, steps: 26 };
@@ -149,7 +149,6 @@ export function createWeather(root: TgpuRoot, air: Atmosphere) {
 
   const clouds = (
     index: number,
-    kind: number,
     view: d.Infer<typeof View>,
     light: d.Infer<typeof Light>,
     dir: d.v3f,
@@ -169,7 +168,7 @@ export function createWeather(root: TgpuRoot, air: Atmosphere) {
       start = root1;
       stop = std.min(FAR, start + (deck.y - deck.x) / std.max(-dir.y, 0.02));
     }
-    if (kind === STORM) {
+    if (index === STORM) {
       const across = std.max(-dir.z, 0.3);
       if (!meets) stop = (TOWER.ahead + 28) / across;
       start = std.min(std.select(d.f32(1e3), start, meets), (TOWER.ahead - 13) / across);
@@ -190,13 +189,13 @@ export function createWeather(root: TgpuRoot, air: Atmosphere) {
       before = t;
       const h = heightAt(dir, t);
       const flat = dir.xz * t;
-      const density = cloudAt(kind, deck, flat, view.travel, h);
+      const density = cloudAt(index, deck, flat, view.travel, h);
       if (density > 0.01) {
         let depth = d.f32(0);
         let reach = d.f32(0.16);
         for (let k = d.u32(0); k < SUN_STEPS; k++) {
           const at = flat + view.sun.xz * reach;
-          depth += cloudAt(kind, deck, at, view.travel, h + view.sun.y * reach) * reach * 0.8;
+          depth += cloudAt(index, deck, at, view.travel, h + view.sun.y * reach) * reach * 0.8;
           reach *= 2.1;
         }
         const level = std.saturate((h - deck.x) / (deck.y - deck.x));
@@ -206,16 +205,16 @@ export function createWeather(root: TgpuRoot, air: Atmosphere) {
         const sun = air.sunlight(d.f32(EARTH) + h, view.sun.y - 0.0001) * light.exposure;
         let lit = sun * (direct * (0.45 + powder * 0.75) * 1.5);
         lit += light.top * (0.3 + 0.85 * level) + light.sky * 0.2;
-        if (kind === STORM) {
+        if (index === STORM) {
           // Its own anvils keep most of the sun off
-          lit *= d.vec3f(0.36, 0.41, 0.52);
+          lit *= d.vec3f(0.11, 0.15, 0.23);
           const slot = std.round((flat.x + view.travel.x) / TOWER.apart);
           const off = d.vec3f(
             flat.x + view.travel.x - slot * TOWER.apart - 1.2,
             h - 8.6,
             flat.y + TOWER.ahead + std.abs(slot % 2) * 13 - 3,
           );
-          lit += d.vec3f(0.55, 0.62, 1) * (view.flash * 5 * std.exp(-std.dot(off, off) * 0.07));
+          lit += d.vec3f(0.55, 0.62, 1) * (view.flash * 2.2 * std.exp(-std.dot(off, off) * 0.07));
         }
         const kept = std.exp(-density * THICK * step);
         // Air between here and there turns the far clouds the colour of the horizon
@@ -242,15 +241,16 @@ export function createWeather(root: TgpuRoot, air: Atmosphere) {
       const at = dir.xz * t + d.vec2f(travel.x * 1.5, 0);
       const bend = sample(d.vec3f(at / 1900, time * 0.012)).z - 0.5;
       const fold = sample(d.vec3f(at.yx / 640, time * 0.02 + 0.4)).z - 0.5;
-      const line = at.y / 340 + bend * 2.6 + fold * 0.7;
+      const line = at.y / 230 + bend * 3 + fold * 0.8;
       const sheet = std.pow(1 - std.abs(std.fract(line) * 2 - 1), 14);
-      const rays = sample(d.vec3f(at.x / 330 + fold * 0.4, 0.3, time * 0.03)).x;
-      const fade = std.exp(-up * 3.1) * std.smoothstep(0, 0.05, up);
+      const ray = sample(d.vec3f(at.x / 420 + fold * 0.25, 0.3, time * 0.02));
+      const rays = ray.x * (0.45 + 1.1 * ray.w);
+      const fade = std.exp(-up * 2.5) * std.smoothstep(0, 0.05, up);
       const tint = std.mix(LOWER, UPPER, std.smoothstep(0.18, 0.75, up));
       color += tint * (sheet * fade * (0.25 + 1.6 * rays * rays));
     }
     const veil = std.smoothstep(-0.02, 0.04, dir.y) * std.smoothstep(1.2, 0.3, dir.y);
-    return d.vec4f((color * (veil * 11)) / CURTAIN.steps, 1);
+    return d.vec4f((color * (veil * 17)) / CURTAIN.steps, 1);
   };
 
   return {
@@ -270,7 +270,7 @@ export function createWeather(root: TgpuRoot, air: Atmosphere) {
     ) => {
       'use gpu';
       if (index === AURORA) return aurora(dir, view.travel, time, jitter);
-      return clouds(index, index, view, light, dir, jitter);
+      return clouds(index, view, light, dir, jitter);
     },
   };
 }

@@ -5,7 +5,7 @@ import { PLAQUE, SIGN_WIDTH, STRIP } from './shape.ts';
 import { OFFERS } from './views.ts';
 
 /** The sheet the cabin's lettering is printed on, in texels: the strip's line, then six plaques. */
-const SHEET = { width: 2048, height: 512, line: 2048 * ((STRIP.half * 2) / SIGN_WIDTH) };
+const SHEET = { width: 2048, height: 640, line: 2048 * ((STRIP.half * 2) / SIGN_WIDTH) };
 const CARD = {
   width: SHEET.width / 3,
   height: (SHEET.width / 3) * (PLAQUE.half.y / PLAQUE.half.x),
@@ -43,7 +43,7 @@ export function createSigns(root: TgpuRoot, font: Font) {
     const { x, y } = cornerOf(i);
     const middle = y + CARD.height * FIT * 0.5;
     cards.write(i * 2, offer.seat, {
-      em: 132 * FIT,
+      em: 138 * FIT,
       align: 'left',
       baseline: 'middle',
       tracking: -0.02,
@@ -71,7 +71,7 @@ export function createSigns(root: TgpuRoot, font: Font) {
     price(index: number, label: string) {
       if (shown[index] === label) return;
       shown[index] = label;
-      cards.write(index * 2 + 1, label, { em: 104 * FIT, align: 'right', baseline: 'middle' });
+      cards.write(index * 2 + 1, label, { em: 114 * FIT, align: 'right', baseline: 'middle' });
       stale = true;
     },
     record(frame: Frame) {

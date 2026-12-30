@@ -81,5 +81,5 @@ export const keepsake = (q: d.v2f) => {
     -0.004,
     sdRoundedBox2d(flat + d.vec2f(0.003, 0.007), PAPER, 0.006),
   );
-  return Drawn({ color: d.vec4f(color * 1.35, std.max(cover, tape * 0.85)), under });
+  return Drawn({ color: d.vec4f(color * 2, std.max(cover, tape * 0.85)), under });
 };

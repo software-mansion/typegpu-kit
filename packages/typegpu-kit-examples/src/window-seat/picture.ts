@@ -55,11 +55,8 @@ export function createPicture(root: TgpuRoot, options: PictureOptions) {
     const q = place.local;
     const view = views.$[index];
     if (opening(q) > 0.03 || q.y > view.edge + 0.03) return d.vec4f(0, 0, 0, 1);
-    // A 4 × 4 ordered dither spreads the steps' banding, and the taps that read it average it out
-    const row = d.u32(at.y);
-    const mixed = d.u32(at.x) ^ row;
-    const rank = (mixed & 1) * 8 + (row & 1) * 4 + (mixed & 2) + ((row & 2) >>> 1);
-    const jitter = (d.f32(rank) + 0.5) / 16;
+    // Each pixel of four marches its own quarter step, and the taps that read them add them up
+    const jitter = (d.f32((d.u32(at.x) & 1) * 2 + (d.u32(at.y) & 1)) + 0.5) / 4;
     const dir = std.normalize(outOf(view, ray.direction));
     return weather.seen(index, view, lights.$[index], dir, room.cabin.$.time, jitter);
   });
@@ -83,20 +80,21 @@ export function createPicture(root: TgpuRoot, options: PictureOptions) {
     if (index === AURORA) {
       const towns = std.smoothstep(0.52, 0.74, weather.sample(d.vec3f(flat.x, 5, flat.y) / 230).z);
       const far = std.exp(-t * 0.0045);
-      // Lamps on a grid that coarsens with distance, so each stays about a pixel wide
-      const size = std.exp2(std.floor(std.log2(std.max(t * 0.012, 0.4))));
+      // Lamps on a grid that coarsens with distance and slant, so each stays a round pixel or two
+      const wide = t * 0.0062;
+      const size = std.exp2(std.floor(std.log2(d.vec2f(wide, wide / std.max(slant, 0.02)))));
       const cell = std.floor(flat / size);
       randf.seed2(cell + size * 3.7);
       const spots = randf.sample();
       const lit = d.vec2f(randf.sample(), randf.sample()) * 0.6 + 0.2;
-      const off = (flat / size - cell - lit) * d.vec2f(1, std.max(slant, 0.09));
-      const dot = std.smoothstep(0.17, 0.02, std.length(off));
+      const off = ((flat - (cell + lit) * size) * d.vec2f(1, slant)) / t;
+      const dot = std.smoothstep(0.0013, 0.0002, std.length(off));
       const road = std.abs(weather.sample(d.vec3f(flat.x, 31, flat.y) / 160).z - 0.5);
       const lined = std.smoothstep(0.03, 0, road) * 0.5;
       const lamps =
-        dot * std.step(1 - towns * towns * 0.6 - lined * 0.9 - 0.006, spots) * (0.5 + spots) * 3.4;
+        dot * std.step(1 - towns * 0.75 - lined * 1.2 - 0.012, spots) * (0.5 + spots) * 4.5;
       const warm = std.mix(d.vec3f(1, 0.5, 0.16), d.vec3f(1, 0.82, 0.55), spots);
-      return warm * (lamps * far * 0.8);
+      return (warm * lamps + d.vec3f(0.05, 0.022, 0.008) * (towns * towns + lined)) * far;
     }
     const chop = weather.sample(d.vec3f(flat.x, 3, flat.y) / 7).w - 0.5;
     const half = std.normalize(view.sun - dir);
@@ -113,6 +111,35 @@ export function createPicture(root: TgpuRoot, options: PictureOptions) {
     const sheen = 0.02 + 0.6 * std.pow(1 - slant, 5);
     const deep = d.vec3f(0.006, 0.026, 0.045) * (sun * std.max(mu, 0) + light.top * 1.2);
     return (path + sky * sheen + deep * (1 + chop * 0.3)) * clear;
+  };
+
+  /** How far a bolt strays at height `y`. */
+  const bend = (y: number, seed: number, lane: number) => {
+    'use gpu';
+    const wide = weather.sample(d.vec3f(y * 2.2, seed, lane)).z - 0.5;
+    const fine = weather.sample(d.vec3f(y * 5.1, seed, lane + 0.3)).w - 0.5;
+    return wide * 0.07 + fine * 0.011;
+  };
+
+  /** A forked bolt in front of the storm, somewhere new each `strike`, and its flash in the air. */
+  const bolt = (dir: d.v3f, strike: number) => {
+    'use gpu';
+    const at = dir.xy / std.max(-dir.z, 0.2);
+    // One stands in every stretch of sky, so any view of the window has one
+    const across = at.x / 0.17 + strike * 0.618;
+    const x = (std.fract(across) - 0.5) * 0.17;
+    const seed = std.floor(across) * 0.37 + strike * 0.21;
+    const trunk = std.abs(x - bend(at.y, seed, 0.1));
+    const fork = std.max(-0.012 - at.y, 0);
+    const arm = std.abs(
+      x - bend(at.y, seed, 0.1) - fork * 0.75 - bend(at.y, seed, 0.6) * std.min(fork * 20, 1),
+    );
+    const reach = std.smoothstep(0.05, 0.02, at.y) * std.smoothstep(-0.13, -0.1, at.y);
+    const split = std.step(at.y, -0.012) * std.smoothstep(-0.085, -0.05, at.y) * 0.6;
+    const core =
+      std.smoothstep(0.0021, 0.0006, trunk) + std.smoothstep(0.0015, 0.0004, arm) * split;
+    const halo = std.exp(-trunk * 70) * 0.3 + std.exp(-trunk * 14) * 0.08;
+    return d.vec3f(0.72, 0.74, 1) * ((core * 5 + halo) * reach + 0.02);
   };
 
   /** Everything beyond the glass of window `index` along the cabin direction `ray`. */
@@ -149,7 +176,7 @@ export function createPicture(root: TgpuRoot, options: PictureOptions) {
       std.smoothstep(-0.09, -0.04, dir.y);
     const cloud = clouds(uv);
     color = color * cloud.w + cloud.xyz;
-    if (index === STORM) color += d.vec3f(0.4, 0.46, 0.75) * (view.flash * 0.16);
+    if (index === STORM) color += bolt(dir, view.strike) * view.flash;
     const bolted = fittings.seen(index, view, light, from, ray);
     return std.mix(color, bolted.xyz, bolted.w);
   };

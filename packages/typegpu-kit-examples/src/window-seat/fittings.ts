@@ -10,7 +10,7 @@ const STEPS = 56;
 const FAR = 26;
 
 /** The engine: its axis runs along x at this height and distance, and its fan sits in from the lip. */
-const NACELLE = { y: -0.24, z: -4.4, radius: 0.72, lip: -0.5, fan: -0.12, end: 2.6 };
+const NACELLE = { y: -0.5, z: -4.4, radius: 0.72, lip: -0.5, fan: -0.12, end: 2.6 };
 /** How far the engine is toed towards the glass, in radians, so its fan shows. */
 const TOE = 0.78;
 const BLADES = 18;
@@ -114,10 +114,10 @@ export function createFittings(root: TgpuRoot) {
     const s = std.sin(lean);
     const h = d.vec3f(q.x * c - q.z * s, q.y - 0.5, q.x * s + q.z * c);
     // Fur in two sizes of tuft, combed downwards
-    const comb = d.vec3f(q.x * 46, q.y * 21 + std.abs(q.x) * 30, q.z * 46);
+    const comb = d.vec3f(q.x * 74, q.y * 30 + std.abs(q.x) * 40, q.z * 74);
     const tuft =
-      std.sin(comb.x + std.sin(comb.y * 1.7) * 1.6) * std.sin(comb.y) * std.sin(comb.z) * 0.006 +
-      std.sin(comb.x * 2.7) * std.sin(comb.y * 1.9 + comb.x) * 0.0028;
+      std.sin(comb.x + std.sin(comb.y * 1.7) * 1.6) * std.sin(comb.y) * std.sin(comb.z) * 0.0036 +
+      std.sin(comb.x * 2.7) * std.sin(comb.y * 1.9 + comb.x) * 0.002;
     let body = std.length(q * d.vec3f(1, 0.82, 1) - d.vec3f(0, 0.09, 0)) - 0.3;
     body = opSmoothUnion(body, std.length(h * d.vec3f(0.94, 1.08, 1)) - 0.29, 0.1);
     const side = d.vec3f(std.abs(h.x), h.y, h.z);
