@@ -62,6 +62,19 @@ const bubble = (p: d.v2f, half: d.v2f, radius: number, tail: number) => {
   return std.mix(box, horn, k) - blend * k * (1 - k);
 };
 
+/** A groove's floor and ridge at `far` radii from its middle. */
+const groove = (far: number, level: number, depth: number, ridge: number) => {
+  'use gpu';
+  const inside = std.saturate(1 - far * far);
+  const floor = LIFT - (level - depth * std.pow(inside, 0.75));
+  const past = (far - 1.32) / 0.5;
+  const raised = LIFT + level + ridge * std.exp(-past * past);
+  return d.vec2f(
+    std.select(d.f32(0), floor, far < 1),
+    std.select(d.f32(0), raised, far < REACH - 0.1),
+  );
+};
+
 export function createStrokes(
   root: TgpuRoot,
   beach: BeachParts,
@@ -96,19 +109,6 @@ export function createStrokes(
     const uv = beach.uvAt(p);
     return { position: d.vec4f(uv.x * 2 - 1, 1 - uv.y * 2, 0, 1), p, index };
   });
-
-  /** A groove's floor and ridge at `far` radii from its middle. */
-  const groove = (far: number, level: number, depth: number, ridge: number) => {
-    'use gpu';
-    const inside = std.saturate(1 - far * far);
-    const floor = LIFT - (level - depth * std.pow(inside, 0.75));
-    const past = (far - 1.32) / 0.5;
-    const raised = LIFT + level + ridge * std.exp(-past * past);
-    return d.vec2f(
-      std.select(d.f32(0), floor, far < 1),
-      std.select(d.f32(0), raised, far < REACH - 0.1),
-    );
-  };
 
   // Red holds how low the sand is cut, green how high a ridge, blue how high a wall or a pad,
   // alpha how far the sand is pressed to that height

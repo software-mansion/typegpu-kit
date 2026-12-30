@@ -5,6 +5,8 @@
   "description": "Disappearing messages, for real: a chat thread is written into wet sand, stroke by stroke, and the sea takes it. A shallow-water solver runs each wave up the beach, round the bubbles and into the letters, which hold it and mirror the evening sky; moving water carries the ridges back into their grooves, so the third wave leaves nothing.",
   "line": "A chat written in wet sand, until the third wave.",
   "order": 134,
-  "hint": "drag to write",
-  "poster": { "seconds": 4 }
+  "hint": "write, wall or dig in the sand",
+  "poster": {
+    "seconds": 5.2
+  }
 }

@@ -54,6 +54,13 @@ export const floating = tgpu.bindGroupLayout({
   drift: { texture: d.texture2d(d.f32) },
 });
 
+/** Water through the face between `a` and `b`, at the depth of the side it comes from. */
+const through = (a: d.v4f, b: d.v4f, speed: number) => {
+  'use gpu';
+  const level = std.select(b.x + b.w, a.x + a.w, speed > 0);
+  return std.max(0, level - std.max(a.w, b.w)) * speed;
+};
+
 /**
  * Shallow water over the sand. Each cell holds its depth, the speeds through its right and upper
  * faces, and the height of the ground. A substep moves the speeds by gravity, their own momentum
@@ -228,13 +235,6 @@ export function createSea(
     }
     std.textureStore(flowing.$.to, gid.xy, d.vec4f(here.x, nextU, nextV, here.w));
   });
-
-  /** Water through the face between `a` and `b`, at the depth of the side it comes from. */
-  const through = (a: d.v4f, b: d.v4f, speed: number) => {
-    'use gpu';
-    const level = std.select(b.x + b.w, a.x + a.w, speed > 0);
-    return std.max(0, level - std.max(a.w, b.w)) * speed;
-  };
 
   const move = tgpu.computeFn({
     workgroupSize: [GROUP, GROUP],

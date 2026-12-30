@@ -1,7 +1,6 @@
 // The app round the beach: who it is, which day, and what became of the message
 
-import { text, type Surface } from '@typegpu/kit';
-import type { Baked } from '@typegpu/kit';
+import { text, type Baked, type Surface } from '@typegpu/kit';
 import { d, type TgpuRoot } from 'typegpu';
 import type { Plan } from './beach.ts';
 import type { Thread } from './thread.ts';

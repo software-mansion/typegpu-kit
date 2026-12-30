@@ -4,9 +4,8 @@ import { d, std, type TgpuBindGroup } from 'typegpu';
 import { GRAIN_METRES, LACE_METRES, type Bakes } from './bakes.ts';
 import { SLOPE, type BeachParts } from './beach.ts';
 import type { EveningParts } from './evening.ts';
-import { standing } from './sand.ts';
+import { standing, type Sand } from './sand.ts';
 import { DRIFT, floating, type Sea } from './sea.ts';
-import type { Sand } from './sand.ts';
 
 const DRY = d.vec3f(0.66, 0.43, 0.27);
 const WET = d.vec3f(0.066, 0.041, 0.037);
@@ -145,9 +144,9 @@ export function createShore(options: {
       std.length(std.fwidth(p + drift.zw)),
     );
     // And where a wave has pulled it into streaks it fades
-    const across = d.vec2f(0, 4 / beach.uniform.$.size);
-    const upper = std.textureSampleLevel(floating.$.drift, bakes.smooth.$, uv + across, 0);
-    const lower = std.textureSampleLevel(floating.$.drift, bakes.smooth.$, uv - across, 0);
+    const up = d.vec2f(0, 4 / beach.uniform.$.size);
+    const upper = std.textureSampleLevel(floating.$.drift, bakes.smooth.$, uv + up, 0);
+    const lower = std.textureSampleLevel(floating.$.drift, bakes.smooth.$, uv - up, 0);
     const change = (upper - lower) / (8 * beach.uniform.$.cell) + d.vec4f(0, 1, 0, 1);
     const pulled = d.vec2f(std.length(change.xy), std.length(change.zw));
     const whole = std.smoothstep(d.vec2f(0.12), d.vec2f(0.5), pulled);

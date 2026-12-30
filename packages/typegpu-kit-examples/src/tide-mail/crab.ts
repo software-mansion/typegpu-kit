@@ -54,6 +54,20 @@ const turn = (p: d.v2f, angle: number) => {
   return d.vec2f(p.x * c + p.y * s, p.y * c - p.x * s);
 };
 
+/** A scallop at `p`, in units of its radius, its hinge down y. */
+const scallop = (p: d.v3f) => {
+  'use gpu';
+  const q = p.xy + d.vec2f(0, 0.75);
+  const angle = std.atan2(q.x, q.y);
+  const reach = 1.62 * std.sqrt(std.saturate(std.cos(angle * 1.45))) + 0.02;
+  const rib = std.cos(angle * 13);
+  const out = std.length(q) / std.max(reach, 0.05);
+  const dome =
+    0.62 * std.sqrt(std.saturate(1 - out * out)) * (0.55 + 0.45 * out) + rib * 0.03 * out;
+  const rim = (std.length(q) - reach) * 0.6;
+  return std.max(std.max((p.z - dome) * 0.5, -p.z - 0.05), rim);
+};
+
 /** A small crab, its shell and their shadows, traced in the sun over the beach. */
 export function createCrab(root: TgpuRoot, beach: BeachParts, evening: EveningParts) {
   const state = root.createUniform(State);
@@ -86,20 +100,6 @@ export function createCrab(root: TgpuRoot, beach: BeachParts, evening: EveningPa
     far = std.min(far, capsule(q, d.vec3f(0.3, 0.6, 0.75), d.vec3f(0.34, 0.78, 1.12), 0.06));
     const eye = std.length(q - d.vec3f(0.34, 0.8, 1.2)) - 0.15;
     return Hit({ far: std.min(far, eye), kind: std.select(d.f32(0), d.f32(1), eye < far) });
-  };
-
-  /** A scallop at `p`, in units of its radius, its hinge down y. */
-  const scallop = (p: d.v3f) => {
-    'use gpu';
-    const q = p.xy + d.vec2f(0, 0.75);
-    const angle = std.atan2(q.x, q.y);
-    const reach = 1.62 * std.sqrt(std.saturate(std.cos(angle * 1.45))) + 0.02;
-    const rib = std.cos(angle * 13);
-    const out = std.length(q) / std.max(reach, 0.05);
-    const dome =
-      0.62 * std.sqrt(std.saturate(1 - out * out)) * (0.55 + 0.45 * out) + rib * 0.03 * out;
-    const rim = (std.length(q) - reach) * 0.6;
-    return std.max(std.max((p.z - dome) * 0.5, -p.z - 0.05), rim);
   };
 
   /** What stands at a point of the beach, in metres. */
