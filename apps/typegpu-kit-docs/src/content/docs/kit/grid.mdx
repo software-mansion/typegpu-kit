@@ -133,13 +133,13 @@ crowded.dispatch(compute);
 
 Values in sorted order last until the next `sort`, and dispatching over `sorted` throws before the first. To work only where items are, let such a kernel mark the tiles they touch and [append each once to a list](/kit/lists/#listing-from-your-own-kernel), as [SPH sculpt](/examples/sph-sculpt/) rebuilds the surface only around the water.
 
-Cloth finds its own folds the same way. Once a step, each of this page's particles walks its neighbours and moves away from those that aren't beside it in the weave:
+Cloth finds its own folds the same way. Once a step, each of this page's particles walks its neighbours and moves away from those that aren't beside it in the weave, which helps keep the folds apart:
 
 <Hidden card="pull-to-refresh">
   <ExampleFigure
     example="pull-to-refresh"
     controls={['stretch', 'draught']}
-    says="A photo feed printed on stretchy cloth is pulled down, sideways and off its hooks. Its folds pile up on each other without passing through, and new posts come off a roll behind the app bar."
+    says="A photo feed printed on stretchy cloth is pulled down, sideways and off its hooks. Its folds pile up on each other, and new posts come off a roll behind the app bar."
     caption="Drag the page sideways off its hooks and pile it onto itself."
   />
 </Hidden>
