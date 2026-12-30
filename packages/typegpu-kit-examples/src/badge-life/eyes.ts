@@ -44,7 +44,9 @@ export function createEyes(
     at: (vertex) => {
       'use gpu';
       const eye = eyes.$;
-      const radius = eye.radius * std.smoothstep(0, 0.6, eye.open);
+      // They widen as a finger comes near
+      const near = std.exp(std.length(gaze.$.at - eye.position) * -9) * gaze.$.pull;
+      const radius = eye.radius * std.smoothstep(0, 0.6, eye.open) * (1 + 0.32 * near);
       const local = (d.vec2f(d.f32(vertex & 1), d.f32(vertex >>> 1)) * 2 - 1) * QUAD;
       const position = toClip(eye.position + local * radius);
       return Face({ position, local, middle: eye.position, radius, open: eye.open });

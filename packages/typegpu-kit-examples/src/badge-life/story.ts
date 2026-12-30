@@ -15,13 +15,20 @@ const HOME = 1.6;
 /** Seconds without a touch before the story goes on. */
 const PATIENCE = 7;
 /** How fast the wave that reads spreads. */
-const WAVE = 0.62;
+const WAVE = 1.15;
 /** Seconds the last dot waits, and between two divisions at first and at last. */
-const WAIT = 1.7;
-const DIVIDE = [0.42, 0.2] as const;
-/** Seconds a called badge pulls, and holds what it swallowed. */
+const WAIT = 0.95;
+const DIVIDE = [0.27, 0.1] as const;
+/** Seconds the giant looks at the reader before it bursts. */
+const STARE = 0.9;
+/** When the last dot blinks, before it divides, and for how long. */
+const NERVES = [0.5, 0.74] as const;
+const BLINK = 0.15;
+
+/** Seconds a called badge pulls. */
 const CALL = 1.5;
-const HOLD = 0.5;
+/** Seconds a tap's ring spreads. */
+const RING = 0.6;
 /** Share of the held dots that leave a badge each second. */
 const RUSH = 7;
 /** The same for the few in the small badges. */
@@ -57,7 +64,8 @@ export function createStory({ life, plan, values, sounds, shuffle }: StoryOption
   let nextDivision = 0;
   let parents = 0;
   const finger = { at: d.vec2f(), pull: 0, near: false };
-  const call = { app: APPS.length, left: 0, hold: 0 };
+  const tap = { at: d.vec2f(), age: RING };
+  const call = { app: APPS.length, left: 0 };
 
   const enter = (next: Act) => {
     act = next;
@@ -99,6 +107,20 @@ export function createStory({ life, plan, values, sounds, shuffle }: StoryOption
       return finger.near ? finger.at : undefined;
     },
 
+    /** A fingertip that drags, and the ring of the last tap, from 0 to 1. */
+    get touch() {
+      return {
+        finger: d.vec3f(finger.at, finger.pull === DRAG ? 1 : 0),
+        ring: d.vec3f(tap.at, Math.min(1, tap.age / RING)),
+      };
+    },
+    /** How far the last dot's lids are down. */
+    get nerves() {
+      if (act !== 'alone') return 0;
+      const since = time - (time < NERVES[1] ? NERVES[0] : NERVES[1]);
+      return since > 0 && since < BLINK ? Math.sin((since / BLINK) * Math.PI) : 0;
+    },
+
     /** A badge's twitch: before the burst, and while it swallows what it called. */
     twitchOf(app: number) {
       if (app === call.app && call.app < APPS.length) {
@@ -123,15 +145,16 @@ export function createStory({ life, plan, values, sounds, shuffle }: StoryOption
       Object.assign(finger, { at: at(x, y), pull: DRAG, near: true });
     },
     end() {
-      finger.pull = 0;
+      Object.assign(finger, { pull: 0, near: false });
     },
     press(x: number, y: number) {
       idle = 0;
-      const hit = hitOf(plan(), at(x, y));
+      Object.assign(tap, { at: at(x, y), age: 0 });
+      const hit = hitOf(plan(), tap.at);
       if (hit === 'button') read();
-      else if (hit === POST && act === 'living') gather();
+      else if (hit === POST && (act === 'living' || (act === 'dividing' && grownUp))) gather();
       else if (hit !== undefined && act === 'living') {
-        Object.assign(call, { app: hit, left: CALL, hold: HOLD });
+        Object.assign(call, { app: hit, left: CALL });
         sounds.call();
       } else sounds.tap();
     },
@@ -141,6 +164,7 @@ export function createStory({ life, plan, values, sounds, shuffle }: StoryOption
       time += dt;
       idle += dt;
       total += dt;
+      tap.age += dt;
       let births = false;
 
       if (act === 'full') {
@@ -172,7 +196,7 @@ export function createStory({ life, plan, values, sounds, shuffle }: StoryOption
       } else if (act === 'homing') {
         if (time > HOME + 0.1) enter('full');
       } else if (grownUp) {
-        if (time > nextDivision + 0.75) {
+        if (time > nextDivision + STARE) {
           enter('living');
           reborn = true;
           sounds.burst();

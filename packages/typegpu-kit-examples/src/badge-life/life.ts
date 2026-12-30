@@ -41,10 +41,10 @@ const FINGER = 0.17;
 const BODY = 0.052;
 const FEWEST = 40;
 /** The fewest neighbours that draw the eyes to a new body. */
-const WORTHY = 110;
+const WORTHY = 80;
 /** An eye's radius on the smallest and the largest body, and on the last dot. */
 const SMALL = 0.0098;
-const LARGE = 0.019;
+const LARGE = 0.0225;
 const LONE = 0.0092;
 const COLONY = 0.036;
 /** Fixed point for summing offsets as integers. */
@@ -197,6 +197,7 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
     const reads = will.$.reading > 0 && i > 0;
     if (dot.state === HELD && i === 0 && will.$.alone > 0) dot.state = LOOSE;
     if (dot.state === HELD) {
+      if (will.$.homing > 0) dot.home = fates.$[i].app;
       dot.position = badgeAt(dot.home);
       dot.size = 0;
       dot.tint = 0;
@@ -275,7 +276,7 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
       const left = std.max(std.length(way), 1e-4);
       const ahead = way / left;
       const swirl = d.vec2f(-ahead.y, ahead.x) * std.min(left * 2.4, 0.8);
-      const eager = 0.95 + 0.6 * std.fract(d.f32(i) * 0.618);
+      const eager = 1.05 + 0.6 * std.fract(d.f32(i) * 0.618);
       push += ((ahead + swirl) * (eager + left) - dot.velocity) * 11;
       if (left < DOOR || will.$.homing > 1) {
         dot.state = HELD;
@@ -386,15 +387,14 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
     const best = std.atomicLoad(tally.$.crowd);
     const most = d.f32(best >>> 13);
     const settled = mass > FEWEST && will.$.reading + will.$.homing === 0;
-    if (will.$.alone > 0 || (will.$.colony > 0 && !settled)) {
+    if (will.$.alone > 0) {
       // The last dot has a face of its own
       const last = Dot(dots.$[0]);
       eye.position = d.vec2f(last.position);
-      const awake = will.$.colony > 0 || last.size > GIANT * 0.7;
-      eye.open = std.select(0, std.min(1, eye.open + 0.06 * time), awake);
+      eye.open = std.select(0, std.min(1, eye.open + 0.08 * time), last.size > GIANT * 0.6);
       eye.velocity = d.vec2f();
-    } else if (settled && mass > most * 0.5) {
-      const move = (sum / FIXED / mass) * 0.3;
+    } else if (will.$.colony > 0 || (settled && mass > most * 0.5)) {
+      const move = (sum / FIXED / std.max(mass, 1)) * 0.3;
       eye.velocity = std.mix(move, eye.velocity, 0.55 ** time);
       eye.position += eye.velocity * time;
       eye.open = std.min(1, eye.open + 0.04 * time);

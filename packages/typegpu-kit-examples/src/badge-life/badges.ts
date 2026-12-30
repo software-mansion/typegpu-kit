@@ -9,7 +9,7 @@ const GROWTH = 0.0024;
 const EM = 1.36;
 /** Room beside the number, as a share of half the height. */
 const PAD = 0.62;
-/** Seconds between two changes of a number, so that it can be read. */
+/** Seconds between two changes of the numbers, so that they can be read. */
 const PACE = 0.07;
 
 const format = (count: number) =>
@@ -31,13 +31,16 @@ export function createBadges(root: TgpuRoot, font: Font, { board }: BoardGpu) {
   });
 
   const states = APPS.map(({ unread }) => ({
-    /** The count on the badge, which waits for `PACE`. */
+    /** The count the number was last written for. */
     shown: 0,
     width: 0,
     half: HALF,
-    since: PACE,
     scale: clock.spring({ stiffness: 420, damping: 22, value: unread > 0 ? 1 : 0 }),
   }));
+
+  /** The counts on the badges, all from one moment so that they add up, and their age. */
+  const latest = APPS.map(({ unread }) => unread);
+  let age = 0;
 
   return {
     plates,
@@ -50,14 +53,18 @@ export function createBadges(root: TgpuRoot, font: Font, { board }: BoardGpu) {
       counts: ArrayLike<number>,
       twitchOf: (app: number) => { readonly turn: number; readonly swell: number },
     ) {
+      age += dt;
+      if (age >= PACE) {
+        age = 0;
+        for (const app of latest.keys()) latest[app] = counts[app];
+      }
       const rows = states.map((state, app) => {
-        state.since += dt;
-        const count = counts[app];
-        if (count > 0 && count !== state.shown && state.since >= PACE) {
+        const count = latest[app];
+        if (count > 0 && count !== state.shown) {
           state.half = HALF + GROWTH * Math.log10(count);
           const style = { em: state.half * EM, baseline: 'middle', tracking: -0.01 } as const;
           state.width = numbers.write(app, format(count), style).width;
-          Object.assign(state, { shown: count, since: 0 });
+          state.shown = count;
         }
         const twitch = twitchOf(app);
         const scale = Math.max(0, state.scale.step(count > 0 ? 1 + twitch.swell : 0, dt));

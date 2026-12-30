@@ -149,7 +149,9 @@ export function createSkin(
       const q = std.max(0, 1 + edge / bevel);
       const height = (1 - q * q) * PROUD;
       const weight = std.exp(FIRM * height) * std.step(-1, height);
-      return d.vec4f(color * weight, weight);
+      // A darker rim tells a badge from the red dots round it
+      const rim = std.mix(0.52, 1, std.smoothstep(0.02, 0.62, height));
+      return d.vec4f(color * rim * weight, weight);
     },
     draw: (pass) => pass.draw(4, APPS.length),
   });

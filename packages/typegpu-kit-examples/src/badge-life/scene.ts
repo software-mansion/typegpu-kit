@@ -22,6 +22,7 @@ import { createLife, STEP } from './life.ts';
 import { createSkin } from './skin.ts';
 import { MATRICES, mutate, NAMES, type MatrixName } from './species.ts';
 import { createStory } from './story.ts';
+import { createTouch } from './touch.ts';
 
 /** Picture pixels per canvas pixel each way, up to 2, while the picture stays below this many. */
 const MOST = 4.3e6;
@@ -81,6 +82,7 @@ export async function createScene(
     shade: screen.shade,
   });
   const eyes = createEyes(root, gpu, life, sharp);
+  const touch = createTouch(root, gpu, sharp);
 
   const home = passes.create(root, { color: screen.home });
   home.add(createHome(root, gpu, sharp).drawing, labels.drawing);
@@ -89,7 +91,7 @@ export async function createScene(
   const shade = passes.create(root, { color: screen.shade });
   shade.add(skin.shadows, skin.plateShadows);
   const lit = passes.create(root, { color: screen.lit });
-  lit.add(skin.lacquer, eyes.drawing, badges.drawing);
+  lit.add(skin.lacquer, eyes.drawing, badges.drawing, touch.drawing);
   const final = finish.create(root, {
     format: surface.format,
     source: screen.lit,
@@ -170,8 +172,12 @@ export async function createScene(
       eyes.gaze.write({
         at: finger ?? d.vec2f(),
         pull,
-        blink: blinking < BLINK.length ? Math.sin((blinking / BLINK.length) * Math.PI) : 0,
+        blink: Math.max(
+          story.nerves,
+          blinking < BLINK.length ? Math.sin((blinking / BLINK.length) * Math.PI) : 0,
+        ),
       });
+      touch.write(story.touch);
 
       field.record(frame);
       shade.record(frame);
