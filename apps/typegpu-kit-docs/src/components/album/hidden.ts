@@ -54,6 +54,7 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   'solar-system': ['/kit/text/', 'Text', 'words on the GPU'],
   'sph-sculpt': ['/kit/readback/', 'Readback', 'answers back from the GPU'],
   spider: ['/kit/lighting/', 'Lighting', 'lamps, the sun and the sky'],
+  'split-flap': ['/kit/readback/#counters', 'Readback', 'counting what thousands do'],
   stampede: ['/kit/machines/', 'State machines', 'states and the ways between them'],
   'star-map': ['/kit/picker/', 'Picker', 'what is under the pointer'],
   'survey-model': ['/kit/lines/', 'Lines', 'strokes with joins and caps'],

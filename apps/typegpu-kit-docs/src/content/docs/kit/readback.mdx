@@ -8,6 +8,7 @@ import Hidden from '../../../components/album/Hidden.astro';
 import Rules from '../../../components/site/Rules.astro';
 import ReadbackTimeline from '../../../components/viz/ReadbackTimeline.astro';
 import CountersTimeline from '../../../components/viz/CountersTimeline.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 
 The GPU runs commands after the CPU records them, so a result such as the object under a cursor reaches the CPU a frame or more later. Where TypeGPU's `buffer.read()` makes a staging buffer, submit and promise per call, a **readback** reuses a ring of staging buffers, records copies into your frame's encoder and maps them after submit.
 
@@ -190,6 +191,16 @@ frames.create(root, (frame) => {
 </Rules>
 
 `{ per: 'frame' }` counts one frame's objects, such as the stampede's skinned horses: `capture`, every frame after the counting passes, clears the counters.
+
+The departures board counts every flap that lands, and where across the board, at 60 Hz. The CPU turns each increase into clacks, so its sound follows thousands of flaps it never sees:
+
+<Hidden card="split-flap">
+  <ExampleFigure
+    example="split-flap"
+    controls={['pace', 'sound']}
+    caption="Click the board to call a flight and hear its flaps, then slow them down. The clatter thins into single clacks as fewer land."
+  />
+</Hidden>
 
 ### Starting again
 
