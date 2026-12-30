@@ -4,11 +4,14 @@ description: Sequences written top to bottom that wait at yield* and go on in a 
 modules: [kit/coroutines]
 ---
 
+import Hidden from '../../../components/album/Hidden.astro';
 import CoroutineSteps from '../../../components/viz/CoroutineSteps.astro';
 
 A door that opens half a second after its switch, a round that ends, flashes and starts again: a frame loop tracks these with flags and timers. A **coroutine** writes them top to bottom. It waits at `yield*` and goes on when your frame calls `run`, so it stops when the game does.
 
-<CoroutineSteps />
+<Hidden card="beaver-bar">
+  <CoroutineSteps />
+</Hidden>
 
 ```ts twoslash
 import type { Frame } from '@typegpu/kit';
