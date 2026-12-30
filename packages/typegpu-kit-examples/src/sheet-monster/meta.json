@@ -1,0 +1,10 @@
+{
+  "title": "Sheet monster",
+  "category": "techniques",
+  "rarity": "legendary",
+  "description": "A budget with a cat in it. The cat is drawn only in the sheet's own digits and signs: a compute pass compares the shape of what is in each slot with every glyph's and takes the nearest. It bends the grid as it moves, stalks the cell under your cursor and eats figures, and the sums follow. Click to feed it a number, or drag a selection around it to cage it.",
+  "line": "There is a cat in the budget, and it eats the totals.",
+  "order": 111,
+  "hint": "click a cell to feed it · drag a selection to cage it",
+  "poster": { "seconds": 2.2 }
+}
