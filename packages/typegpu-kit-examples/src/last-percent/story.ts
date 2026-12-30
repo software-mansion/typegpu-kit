@@ -20,8 +20,8 @@ const DRAIN = [
   [12, 6.2],
   [21, 8],
   [33, 11],
-  [50, 20],
-  [100, 38],
+  [50, 23],
+  [100, 46],
 ] as const;
 /** The charge that is warned about, and the charge the picture opens on. */
 const WARNING = 20;
@@ -31,14 +31,16 @@ export const START = WARNING;
 /** Seconds at 1% before the plug comes, of the plug's way in, at 100%, and after a touch. */
 export const BREATH = 2.9;
 const APPROACH = 1.15;
-const NOON = 1.6;
+const NOON = 1;
 const PATIENCE = 3.5;
 /** How far into the plug's way in the lamp goes out. */
 export const LAMP_OUT = 0.26;
 /** Steps a second of the springs, which a slow frame divides into. */
 const RATE = 240;
 /** Seconds from empty to full. */
-const DAWN = 2.7;
+const DAWN = 3.2;
+/** Seconds of charging before the sun moves, in which the window comes back on. */
+const WAKE = 0.6;
 
 function drainAt(charge: number): number {
   for (let i = 1; i < DRAIN.length; i++) {
@@ -196,14 +198,14 @@ export function createStory(say: (cue: Cue) => void) {
       if (held !== 'sun') {
         if (plugged) {
           climb += dt;
-          const t = smooth(0.12, DAWN, climb);
+          const t = smooth(WAKE, DAWN, climb);
           charge = Math.max(charge, from + (100 - from) * t);
         } else if (warning > 0) {
           warning -= dt;
           if (warning <= 0) say('burst');
         } else {
           const next = Math.max(1, charge - drainAt(charge) * dt);
-          const warned = charge > WARNING && next <= WARNING;
+          const warned = flight >= 0 && charge > WARNING && next <= WARNING;
           if (charge > SENT && next <= SENT) flight = 0;
           if (warned) warning = HELD;
           charge = warned ? WARNING : next;

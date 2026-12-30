@@ -6,5 +6,5 @@
   "line": "A battery whose charge is the sun, and somebody inside at 1%.",
   "order": 145,
   "hint": "drag the sun · drag the plug to the battery · tap the number for low power",
-  "poster": { "seconds": 3.2 }
+  "poster": { "seconds": 5 }
 }

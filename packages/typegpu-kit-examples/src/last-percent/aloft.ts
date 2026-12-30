@@ -23,7 +23,7 @@ export function createAloft({ world, joints, birds, skyLight }: Inside) {
     if (up > 0.02) {
       const hand = shownAt(joints.$[3].xyz);
       const sway = d.vec2f(std.sin(now * 0.9) * 0.05, std.sin(now * 1.7) * 0.03);
-      const at = std.mix(hand, d.vec2f(-0.62, 0.56) + sway, up);
+      const at = std.mix(hand, d.vec2f(-0.8, 0.58) + sway, up);
       const sag = std.mix(hand, at, 0.5) + d.vec2f(0.03, -0.07 * up);
       const line = sdBezier(view, hand, sag, at);
       result = std.mix(result, sky * 0.25, std.smoothstep(0.0028, 0.001, line) * 0.8);
@@ -33,9 +33,9 @@ export function createAloft({ world, joints, birds, skyLight }: Inside) {
         q.x * std.cos(turn) + q.y * std.sin(turn),
         q.y * std.cos(turn) - q.x * std.sin(turn),
       );
-      const cloth = std.abs(local.x) / 0.05 + std.max(local.y / 0.055, -local.y / 0.095) - 1;
-      const tail = std.abs(local.x - std.sin(local.y * 45 + now * 6) * 0.014) - 0.004;
-      const ribbon = std.max(tail, std.max(local.y + 0.08, -local.y - 0.24));
+      const cloth = std.abs(local.x) / 0.08 + std.max(local.y / 0.088, -local.y / 0.15) - 1;
+      const tail = std.abs(local.x - std.sin(local.y * 32 + now * 6) * 0.02) - 0.006;
+      const ribbon = std.max(tail, std.max(local.y + 0.13, -local.y - 0.36));
       result = std.mix(
         result,
         d.vec3f(0.9, 0.8, 0.6) * (sky + light * 0.25),

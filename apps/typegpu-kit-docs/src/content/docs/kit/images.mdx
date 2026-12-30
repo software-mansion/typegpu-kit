@@ -169,7 +169,7 @@ compute.end();
 
 `combine` takes the block's four texels as `vec4f`, left to right then top to bottom, and returns the texel below. `mipmaps.mean` averages, for textures you sample; `mipmaps.largest` and `mipmaps.smallest` keep the extreme per channel, such as the farthest depth. Your own can weigh texels by alpha, so empty texels around a cutout leave its colour alone.
 
-The small levels are also the light a picture gives off. This battery's landscape is drawn into a texture, its `combine` averages all but the sun's glare, and twelve samples of a level 12 texels wide light the wall and the table:
+The small levels are also the light a picture gives off. This battery's landscape is drawn into a texture, its `combine` averages all but the sun's glare, and twelve samples of a level 15 texels wide light the wall and the table:
 
 <Hidden card="last-percent">
   <ExampleFigure

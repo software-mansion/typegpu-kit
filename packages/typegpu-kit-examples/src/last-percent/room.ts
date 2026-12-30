@@ -23,27 +23,27 @@ import {
 
 /** The wall's depth. */
 export const WALL = -1.35;
-/** Blur levels of the picture: the last with whole texels, and its width in texels. */
-const LAST = 7;
-const TEXELS = 1536;
 /** Lamps across and up the picture that stand for its light. */
 const LAMPS = d.vec2i(6, 2);
 
-const PLASTER = d.vec3f(0.44, 0.365, 0.325);
+const PlastER = d.vec3f(0.44, 0.365, 0.325);
 const TABLE = d.vec3f(0.33, 0.235, 0.18);
 
 export interface RoomOptions {
   readonly picture: post.Rendered;
+  /** The picture's width in texels, and its last mip level, whose texels are the room's lamps. */
+  readonly texels: number;
+  readonly last: number;
   /** The sun's light through the air, before exposure. */
   readonly sunlight: () => d.v3f;
   readonly noise: Inject;
-  readonly paintAt: (uv: d.v2f) => number;
+  readonly paintAt: (uv: d.v2f, level: number) => number;
   readonly aspect: number;
   readonly format: GPUTextureFormat;
 }
 
 export function createRoom(root: Scope, options: RoomOptions) {
-  const { paintAt, aspect } = options;
+  const { paintAt, aspect, texels, last } = options;
   const room = root.createUniform(Room);
   const { centre, solids, solidNormal } = createShapes(room);
   const sampler = root.createSampler({
@@ -81,7 +81,7 @@ export function createRoom(root: Scope, options: RoomOptions) {
         const to = away / std.sqrt(square);
         const leaving = 0.25 + 0.75 * std.abs(to.z);
         const meets = std.saturate((std.dot(normal, to) + wrap) / (1 + wrap));
-        const radiance = std.textureSampleLevel(picture.$, sampler.$, uv, LAST).xyz;
+        const radiance = std.textureSampleLevel(picture.$, sampler.$, uv, last).xyz;
         sum += radiance * ((leaving * meets * area) / (Math.PI * (square + 0.12)));
       }
     }
@@ -112,7 +112,7 @@ export function createRoom(root: Scope, options: RoomOptions) {
     for (const x of tgpu.unroll([1, 3, 5])) {
       for (const y of tgpu.unroll([1, 3])) {
         const uv = d.vec2f(x / 6, y / 4);
-        sum += std.min(std.textureSampleLevel(picture.$, sampler.$, uv, LAST).xyz, d.vec3f(4)) / 6;
+        sum += std.min(std.textureSampleLevel(picture.$, sampler.$, uv, last).xyz, d.vec3f(4)) / 6;
       }
     }
     return sum * 0.3 + d.vec3f(0.009, 0.013, 0.024);
@@ -161,10 +161,10 @@ export function createRoom(root: Scope, options: RoomOptions) {
     let paint = d.f32(0);
     let low = d.f32(0);
     if (uv.x > 0 && uv.x < 1 && uv.y > 0 && uv.y < 1) {
-      paint = paintAt(uv);
-      low = paintAt(uv + d.vec2f(0, 0.007));
+      paint = paintAt(uv, room.$.ink.y) * room.$.ink.x;
+      low = paintAt(uv + d.vec2f(0, 0.007), room.$.ink.y) * room.$.ink.x;
     }
-    const albedo = std.mix(PLASTER * (1 + rough * 0.12), room.$.paint.xyz, paint);
+    const albedo = std.mix(PlastER * (1 + rough * 0.12), room.$.paint.xyz, paint);
     const normal = std.normalize(d.vec3f(rough * 0.06, rough * 0.05 - (paint - low) * 0.5, 1));
     const light = lightAt(p, normal, 0.25) * 4 + bounce.$ * 3 + beamAt(p, normal, 0) * 1.3;
     return albedo * light + room.$.paint.xyz * (paint * room.$.paint.w);
@@ -195,7 +195,7 @@ export function createRoom(root: Scope, options: RoomOptions) {
       const blur = 0.015 + t * 0.075;
       const rim = sdRoundedBox2d(at.xy, OUTER.xy, CORNER);
       const pane = sdRoundedBox2d(at.xy, INNER, INNER_CORNER);
-      const level = std.log2(std.max((blur * TEXELS) / (INNER.x * 2), 1));
+      const level = std.log2(std.max((blur * texels) / (INNER.x * 2), 1));
       const inside = std.smoothstep(blur, -blur, pane);
       const seen = std.min(
         pictureAt(std.clamp(at.xy, INNER * -0.98, INNER * 0.98), level),
@@ -306,14 +306,16 @@ export function createRoom(root: Scope, options: RoomOptions) {
     const alarm = d.vec3f(1, 0.1, 0.03) * (room.$.alarm * (0.08 + 0.9 * core));
     // The charge ends in a bright mark, and a new one runs in from the terminal
     const mark = std.exp(-((p.x - sunX) ** 2) * 160) * (0.35 + 0.65 * core);
-    const surge = std.exp(-((p.x - room.$.surge) ** 2) * 7) * (0.25 + 2.6 * core);
+    // A bright head with a long tail, later along the bottom, as current that has farther to go
+    const run = p.x - room.$.surge - 0.9 * std.smoothstep(0.6, -0.6, p.y);
+    const surge = std.exp(-run * run * std.select(d.f32(24), 0.9, run > 0)) * (0.2 + 2.4 * core);
     const rim =
       bent * (0.12 + 0.34 * normal.z) * (0.6 + 0.4 * lit) +
       bodyOf * 0.1 +
       carried +
       alarm +
       std.min(pipe.$ * 2.2, d.vec3f(2.2)) * mark +
-      d.vec3f(0.62, 1, 0.7) * surge +
+      d.vec3f(1, 0.9, 0.7) * surge +
       (bounce.$ * 2.4 + 0.015) * glint +
       d.vec3f(1, 0.86, 0.66) * (flare * (0.12 + 1.5 * core * core));
     const outside = std.smoothstep(-texel, texel, pane);

@@ -40,7 +40,11 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   'jelly-world': ['/kit/profiler/', 'Profiler', 'timing the GPU'],
   'jump-flood': ['/tutorials/write-a-module/', 'Write a module', 'writing your own module'],
   kinetic: ['/kit/images/', 'Textures from images', 'pictures made into textures'],
-  'last-percent': ['/kit/images/#combining', 'Textures from images', 'the light a picture gives off'],
+  'last-percent': [
+    '/kit/images/#combining',
+    'Textures from images',
+    'the light a picture gives off',
+  ],
   lattice: ['/kit/taa/', 'Temporal antialiasing', 'smoothing over several frames'],
   'night-market': ['/kit/dof/', 'Depth of field', 'what the focus leaves soft'],
   ocean: ['/kit/cameras/', 'Cameras', 'where the eye looks from'],

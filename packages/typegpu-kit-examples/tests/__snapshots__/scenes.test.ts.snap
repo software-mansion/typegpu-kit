@@ -38,7 +38,7 @@ exports[`jump-flood > compiles while loading, creates nothing and submits once i
 
 exports[`kinetic > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `17`;
 
-exports[`last-percent > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `14`;
+exports[`last-percent > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `15`;
 
 exports[`lattice > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `18`;
 

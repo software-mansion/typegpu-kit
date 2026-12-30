@@ -27,6 +27,8 @@ export const World = d.struct({
   flock: d.vec4f,
 });
 
+/** Metres above the sea of the eye, and in its own frame. */
+export const EYE_HEIGHT = 60;
 export const EYE = d.vec3f(0.05, 1.5, -2);
 
 /** Light no sun gives: the night's airglow, and the lamp behind the window. */

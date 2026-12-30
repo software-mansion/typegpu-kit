@@ -94,7 +94,7 @@ export function createLife() {
       const falling = dt > 0 && (last - charge) / dt > 1 ? 1 : 0;
       last = charge;
       // Nobody leaves the house before the light has reached it
-      const waiting = dawning && since < 0.55;
+      const waiting = dawning && since < 1;
       const pace = dawning ? RUN : clamp(away * 1.4, WALK, WALK + falling * 2.2);
       const step = waiting ? 0 : Math.min(away, pace * dt);
       const moving = step > 1e-4;
@@ -108,7 +108,7 @@ export function createLife() {
       inside = doing === 'home' && there ? 1 : waiting ? inside : 0;
       const ease = (value: number, goal: number, rate: number) =>
         value + (goal - value) * (1 - Math.exp(-rate * dt));
-      kite = ease(kite, doing === 'kite' && there ? 1 : 0, 2.5);
+      kite = ease(kite, doing === 'kite' && there ? 1 : 0, 4);
       const sits = doing === 'swing' && there;
       swinging = ease(swinging, sits ? 1 : 0.12, sits ? 1.2 : 0.7);
       angle = Math.sin(now * 2.05) * 0.52 * swinging;

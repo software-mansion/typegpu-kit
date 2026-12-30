@@ -1,6 +1,6 @@
 // The charge painted on the wall: typeset into a texture the room's shader reads as paint
 
-import { passes, targets, text, type Font, type Frame, type Scope } from '@typegpu/kit';
+import { mipmaps, passes, targets, text, type Font, type Frame, type Scope } from '@typegpu/kit';
 import { d, std } from 'typegpu';
 
 const SIZE = { width: 1792, height: 512 };
@@ -12,7 +12,9 @@ const TOP = 56;
 
 /** Red, the paint. The texture spans `aspect` times its height. */
 export function createNumber(root: Scope, font: Font) {
-  const screen = targets.create(root, SIZE, { ink: { format: 'rgba8unorm', sampled: true } });
+  const screen = targets.create(root, SIZE, {
+    ink: { format: 'rgba8unorm', sampled: true, mips: 4 },
+  });
   const pass = passes.create(root, { color: screen.ink });
   const label = text.create(root, font, {
     capacity: 2,
@@ -24,10 +26,12 @@ export function createNumber(root: Scope, font: Font) {
     },
   });
   pass.add(label.drawing);
+  const smaller = mipmaps.create(root, screen.ink, { combine: mipmaps.mean });
   const view = screen.ink.output.createView(d.texture2d(d.f32));
   const sampler = root.createSampler({
     magFilter: 'linear',
     minFilter: 'linear',
+    mipmapFilter: 'linear',
     addressModeU: 'clamp-to-edge',
     addressModeV: 'clamp-to-edge',
   });
@@ -35,10 +39,11 @@ export function createNumber(root: Scope, font: Font) {
 
   return {
     aspect: SIZE.width / SIZE.height,
-    /** Paint from 0 to 1 at `uv` of the texture. */
-    paintAt: (uv: d.v2f) => {
+    height: SIZE.height,
+    /** Paint from 0 to 1 at `uv` of the texture, blurred by `level`. */
+    paintAt: (uv: d.v2f, level: number) => {
       'use gpu';
-      return std.textureSampleLevel(view.$, sampler.$, uv, 0).x;
+      return std.textureSampleLevel(view.$, sampler.$, uv, level).x;
     },
     /** Typesets `value` when it changed. */
     record(frame: Frame, value: number) {
@@ -56,6 +61,7 @@ export function createNumber(root: Scope, font: Font) {
         1: { position: [LEFT + width + EM * 0.05, TOP, 0] },
       });
       pass.record(frame);
+      smaller.record(frame);
     },
   };
 }

@@ -38,6 +38,8 @@ export const Room = d.struct({
   paint: d.vec4f,
   /** The number's corner on the wall, and its height. */
   number: d.vec3f,
+  /** How much of the number shows, and its mip level. */
+  ink: d.vec2f,
   charging: d.f32,
   /** A pixel's size at the battery. */
   pixel: d.f32,

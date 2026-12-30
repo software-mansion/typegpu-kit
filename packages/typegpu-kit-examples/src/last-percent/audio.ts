@@ -3,7 +3,7 @@ import type { Cue } from './story.ts';
 
 const LOUD = 0.55;
 /** Seconds into the dawn when the rooster crows, and when birds start and stop. */
-const CROW = 1.05;
+const CROW = 1.35;
 const BIRDS = [0.5, 9] as const;
 /** The rooster's call: seconds in, seconds long, and its pitch in hertz at both ends and the middle. */
 const CALL = [

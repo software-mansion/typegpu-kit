@@ -18,6 +18,7 @@ import type { Settings } from '../settings.ts';
 import { createAudio } from './audio.ts';
 import { BOTTOM, clamp, elevationOf, exposureOf, smooth, sunAlong, sunOf, TOP } from './day.ts';
 import { createFlock, GATHER, HELD } from './flock.ts';
+import { EYE_HEIGHT } from './inside.ts';
 import { createLife } from './life.ts';
 import { createNumber } from './number.ts';
 import { createRoom, WALL } from './room.ts';
@@ -27,10 +28,8 @@ import { createWorld } from './world.ts';
 
 const HDR = 'rgba16float';
 /** The picture inside the battery, in pixels, with mip levels down to the few texels that light the room. */
-const PICTURE = { width: 1536, height: 640 };
+const PICTURE = { width: 1920, height: 768 };
 const LEVELS = 8;
-/** Metres above the sea of the eye inside. */
-const EYE_HEIGHT = 60;
 /** The room's camera: how far back it stands and how much it must see to each side and up. */
 const CAMERA = {
   near: 9,
@@ -38,15 +37,15 @@ const CAMERA = {
   height: 1.72,
   target: 1.36,
   wide: 4.02,
-  narrow: 3.24,
+  narrow: 2.92,
   tall: 2.45,
 };
 /** Closer shots: the middle and half the width of what they show, on the battery's plane. */
 const WINDOW_SHOT = { x: 0.5, y: 0.94, half: 1.2, upright: 1 };
-const PLUG_SHOT = { x: 1.24, y: 1.04, half: 1.9, upright: 1.6 };
+const PLUG_SHOT = { x: 1.34, y: 1.06, half: 1.78, upright: 1.5 };
 /** Seconds the first frame still shows the birds' word. */
 const OPENING = 0.7;
-/** Seconds a pointer has to rest before the camera goes on without it. */
+/** Seconds after a press or a drag before the camera goes on without it. */
 const REST = 2.5;
 /** Stops the camera's exposure adapts by a second, relative to what is left, and its most lag. */
 const ADAPT = { brighten: 6, darken: 2.4, most: 1.7 };
@@ -89,6 +88,8 @@ export async function createScene(root: Scope, surface: Surface, options: Option
   const number = createNumber(root, text.font(root, options.font));
   const { room, draw } = createRoom(root, {
     picture: picture.world,
+    texels: PICTURE.width,
+    last: LEVELS - 1,
     paintAt: number.paintAt,
     aspect: number.aspect,
     sunlight: () => {
@@ -116,7 +117,8 @@ export async function createScene(root: Scope, surface: Surface, options: Option
   const flock = createFlock();
   let clock = 0;
   // The evening before the first frame, so the loop closes on it
-  while (story.charge > START || story.flight < GATHER + HELD - OPENING) {
+  for (let k = 0; k < 60 * 60; k++) {
+    if (story.charge <= START && story.flight >= GATHER + HELD - OPENING) break;
     clock += 1 / 60;
     story.update(1 / 60);
     life.update(clock, 1 / 60, story.charge, story.since);
@@ -190,7 +192,6 @@ export async function createScene(root: Scope, surface: Surface, options: Option
         look.x = x;
         look.y = y;
         look.over = 1;
-        look.rested = 0;
       },
       leave() {
         look.over = 0;
@@ -256,7 +257,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
         smooth(10, 6.5, charge) *
         falter *
         (1 - smooth(LAMP_OUT - 0.06, LAMP_OUT + 0.06, approach)) *
-        (story.plugged ? smooth(1.4, 0.5, since) * smooth(0.22, 0.3, since) : 1);
+        (story.plugged ? smooth(0.22, 0.3, since) : 1);
       flock.update(time, story.flight);
       world.world.write({
         exposure: gain,
@@ -302,7 +303,9 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       const free = look.rested < REST || story.held ? 0 : 1;
       const lean = 0.1 * smooth(5, 1, charge) * (1 - upright);
       const goals = story.plugged
-        ? [0, 0]
+        ? since < 0.75
+          ? [atWindow, atPlug]
+          : [0, 0]
         : [
             (lean + (1 - lean) * smooth(0.5, 1.5, empty)) * free,
             smooth(BREATH - 0.75, BREATH + 0.1, empty) * free,
@@ -323,12 +326,13 @@ export async function createScene(root: Scope, surface: Surface, options: Option
       const through = (of: number, window: number, plugAt: number) =>
         mix(mix(of, window, atWindow), plugAt, atPlug);
       const sway = look.drift * mix(0.55, 0.2, Math.max(atWindow, atPlug));
-      eye[0] = sway + through(0.1 * upright, WINDOW_SHOT.x, PLUG_SHOT.x);
-      const tilt = through(CAMERA.target + 0.75 * upright, WINDOW_SHOT.y, PLUG_SHOT.y);
+      eye[0] = sway + through(-0.28 * upright, WINDOW_SHOT.x, PLUG_SHOT.x);
+      const tilt = through(CAMERA.target + 1.05 * upright, WINDOW_SHOT.y, PLUG_SHOT.y);
       pitch = Math.atan((CAMERA.height - tilt) / eye[2]);
-      sign[0] = -3.28 + upright * 0.08 - atPlug * 0.7;
-      sign[1] = 3.86 + upright * 1.9;
-      sign[2] = 1.4 + upright * 1.35;
+      sign[0] = -3.28 - upright * 0.04;
+      sign[1] = 3.86 + upright * 1.45;
+      sign[2] = 1.4 + upright * 1.05;
+      const pixel = (2 * lens[0] * eye[2]) / surface.width;
       room.write({
         eye: d.vec3f(...eye),
         right: d.vec3f(1, 0, 0),
@@ -348,8 +352,12 @@ export async function createScene(root: Scope, surface: Surface, options: Option
         surge: story.plugged && since < 1 ? INNER.x + 0.4 - since * 7.5 : -99,
         paint: d.vec4f(paint[0]!, paint[1]!, paint[2]!, paint[3]! * pulse * night),
         number: d.vec3f(...sign),
+        ink: d.vec2f(
+          1 - smooth(0.2, 0.55, Math.max(atWindow, atPlug)),
+          Math.max(Math.log2((number.height * pixel * 1.15) / sign[2]), 0),
+        ),
         charging: story.plugged ? smooth(100, 92, charge) : 0,
-        pixel: (2 * lens[0] * eye[2]) / surface.width,
+        pixel,
         time,
       });
 
