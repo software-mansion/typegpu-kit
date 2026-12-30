@@ -15,9 +15,9 @@ import { createView } from './view.ts';
 const HDR = 'rgba16float';
 /** Half a cut's width at rest, and what a fast drag adds, in hyperbolic length. */
 const CUT = 0.012;
-const PULLED_OPEN = 0.055;
+const PULLED_OPEN = 0.042;
 /** Seconds between pairs of slices nobody in particular takes, within a pair, and to the first. */
-const HELPING = 3.2;
+const HELPING = 2.2;
 const SECOND = 0.75;
 const FIRST = 0.45;
 /** Seconds a hole takes to bake over. */
@@ -35,7 +35,7 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
     /** How far a drag opens the cuts. */
     stretch: 1,
     /** Seconds until a taken slice grows back. */
-    regrow: 9,
+    regrow: 4,
     sound: true,
   };
   const screen = targets.create(root, surface, { hdr: { format: HDR, sampled: true } });
@@ -58,8 +58,10 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
   let open = 0;
   let untilNext = FIRST;
   let turn = 0;
+  let helped = 0;
 
   const take = (at: Point) => {
+    if (pulls.flying.length === PULLS) return false;
     const { map, word } = view.sliceAt(at);
     const name = nameOf(word);
     const gone = holes.some(
@@ -103,7 +105,7 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
     knobs: {
       wander: { min: 0, max: 1, step: 0.01 },
       stretch: { label: 'cheese stretch', min: 0, max: 2, step: 0.05 },
-      regrow: { label: 'grows back after (s)', min: 3, max: 30, step: 1 },
+      regrow: { label: 'grows back after (s)', min: 2, max: 30, step: 1 },
       sound: {},
     },
     write() {
@@ -158,11 +160,9 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
         if (untilNext <= 0) {
           // Round the middle, a different way each time
           const angle = 2.2 + turn * 2.4;
-          untilNext = take([Math.cos(angle) * 0.3, Math.sin(angle) * 0.3])
-            ? turn % 2 === 0
-              ? SECOND
-              : HELPING
-            : 0.2;
+          const taken = take([Math.cos(angle) * 0.3, Math.sin(angle) * 0.3]);
+          if (taken) helped++;
+          untilNext = taken ? (helped % 2 === 1 ? SECOND : HELPING) : 0.2;
           turn++;
         }
       }
@@ -173,7 +173,8 @@ export async function createScene(root: Scope, surface: Surface, options: Loaded
         // Once it starts to grow back it does so, whatever the setting becomes
         if (h.baked > 0 || h.age > values.regrow) h.baked = Math.min(h.baked + dt / BAKING, 1);
       }
-      const goal = Math.max(view.pace - 0.14, 0) * PULLED_OPEN * values.stretch;
+      const goal =
+        Math.max(view.pace - values.wander / view.fast - 0.02, 0) * PULLED_OPEN * values.stretch;
       open += (goal - open) * (1 - Math.exp(-dt * (goal > open ? 14 : 9)));
 
       pizza.frame.write({

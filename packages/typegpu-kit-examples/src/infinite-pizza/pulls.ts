@@ -124,11 +124,11 @@ export function createPulls(events: { readonly snap: () => void }) {
   const flying: Pull[] = [];
   return {
     flying,
+    /** Takes a slice. The caller keeps to `PULLS` in the air. */
     add(map: Isometry, word: Word) {
       const [x, y] = apply(invert(map), MIDDLE);
       // Away from the middle, or up and to the right for a slice already there
       const away = Math.hypot(x, y) > 0.12 ? Math.atan2(y, x) : -0.8;
-      if (flying.length === PULLS) flying.shift();
       flying.push({ map, word, age: 0, away, snapped: false });
     },
     update(dt: number, move: Isometry) {

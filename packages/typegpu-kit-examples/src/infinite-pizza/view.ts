@@ -9,6 +9,8 @@ const GLIDE = 0.7;
 const REST = 2.2;
 /** Seconds the wander takes to reach its speed. */
 const RISE = 1.5;
+/** The speed of a fast drag, in disk radii a second. */
+const FAST = 1.6;
 /** The wander's heading in radians, and radians it turns a second. */
 const HEADING = 2.75;
 const TURNING = 0.16;
@@ -41,8 +43,9 @@ export function createView(wander: number) {
     },
     /** 0 at rest to about 1 for a fast drag. */
     get pace() {
-      return Math.min(Math.hypot(...speed) / 1.6, 1);
+      return Math.min(Math.hypot(...speed) / FAST, 1);
     },
+    fast: FAST,
 
     drag(at: Point, start: boolean) {
       if (start) {
