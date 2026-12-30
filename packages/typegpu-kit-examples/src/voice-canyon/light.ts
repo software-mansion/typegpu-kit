@@ -139,7 +139,7 @@ export function createLight(root: TgpuRoot, relief: Relief) {
     'use gpu';
     const up = d.vec3f(0, 1, 0);
     const reach = reaching(d.vec3f(p.x, 0, p.y), up);
-    const wide = 0.012 + shadeOf(p).y * 0.014;
+    const wide = 0.034 + shadeOf(p).y * 0.016;
     let lit = reach.x;
     for (let i = 0; i < 6; i++) {
       const angle = d.f32(i) * 2.4;
