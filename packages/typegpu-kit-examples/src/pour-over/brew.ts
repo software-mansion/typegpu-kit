@@ -11,26 +11,34 @@ export const HIGH = 3.4;
 /** Seconds after the last pour until the bed counts as done, whatever stands on it. */
 const PATIENCE = 6;
 /** Seconds a tasting note stays before the next dose, by itself and after a player's brew. */
-const SAVOUR = 3.6;
+const SAVOUR = 4.8;
 const SAVOUR_PLAYED = 7;
 /** Seconds a fresh dose takes to cover the bed. */
 const DOSING = 1.1;
 
 type Stage = 'waiting' | 'brewing' | 'served' | 'dosing';
 
-/** Where the app pours by itself and how hard, `t` seconds into its brew. */
+/**
+ * Where the app pours by itself and how hard, `t` seconds into its brew. At the end its hand slips
+ * towards the house.
+ */
 const recipe = (t: number) => {
-  if (t < 0.62) return undefined;
-  if (t < 1.75) {
-    const turn = 2.6 + (t - 0.62) * 4.4;
-    return { x: 0.12 + Math.cos(turn) * 0.13, z: 0.1 + Math.sin(turn) * 0.12, flow: 0.85 };
+  if (t < 1.05) return undefined;
+  if (t < 2.2) {
+    const turn = 2.6 + (t - 1.05) * 4.4;
+    return {
+      x: 0.12 + Math.cos(turn) * 0.13,
+      z: 0.1 + Math.sin(turn) * 0.12,
+      flow: 0.85,
+      slips: false,
+    };
   }
-  if (t < 3.7) return undefined;
-  if (t < 7.6) {
-    const s = (t - 3.7) / 3.9;
+  if (t < 3.6) return undefined;
+  if (t < 7.7) {
+    const s = (t - 3.6) / 4.1;
     const turn = 0.6 - s * 9.2;
     const out = 0.2 + 0.34 * Math.sin(s * Math.PI * 0.95);
-    return { x: Math.cos(turn) * out, z: Math.sin(turn) * out, flow: 1 };
+    return { x: Math.cos(turn) * out, z: Math.sin(turn) * out, flow: 1, slips: s > 0.72 };
   }
   return undefined;
 };
@@ -62,7 +70,7 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
     landing: 0,
     /** Heights between which the falling stream shows. */
     front: HIGH,
-    tail: HIGH,
+    tail: -1,
     /** Seconds since the first pour, 0 before it. */
     seconds: 0,
     grams: 0,
@@ -77,6 +85,8 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
     /** Seconds since the note was served. */
     served: 0,
     playing: false,
+    /** Whether the lens is close on the boatman, while nothing pours. */
+    close: true,
   };
   let report: Report = UNTASTED;
   /** Seconds in this stage, and of the app's own brew. */
@@ -85,7 +95,8 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
   /** Seconds since water last left the kettle. */
   let idle = 0;
   let round = 0;
-  let held: { x: number; z: number } | undefined;
+  /** The pointer on the picture while it pours. */
+  let held: readonly [number, number] | undefined;
   let floated = false;
   let launched = false;
   let landed = false;
@@ -102,15 +113,15 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
 
   const pointing: Pointing = {
     drag(x, y, start) {
+      if (start && now.stage === 'served') dose();
       const at = bedAt(x, y);
-      if (start && (now.stage === 'served' || (now.stage === 'dosing' && now.grams > 0))) dose();
       if (!at) return;
       if (!held) {
         now.x = at[0];
         now.z = at[1];
       }
       now.playing = true;
-      held = { x: at[0], z: at[1] };
+      held = [x, y];
     },
     end() {
       held = undefined;
@@ -127,17 +138,19 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
     update(dt: number, measured: Report | undefined) {
       if (measured) report = measured;
       since += dt;
-      if (now.stage === 'waiting' && !now.playing) own += dt;
-      if (now.stage === 'brewing' && !now.playing) own += dt;
+      if ((now.stage === 'waiting' || now.stage === 'brewing') && !now.playing) own += dt;
 
       // Who pours, and where
       const mine = now.playing ? undefined : recipe(own);
+      const { houseAt } = report;
+      const aim = held
+        ? bedAt(held[0], held[1])
+        : mine && (mine.slips ? ([houseAt.x, houseAt.z] as const) : ([mine.x, mine.z] as const));
       const pours = now.stage !== 'served' && now.stage !== 'dosing' && (held ?? mine);
-      const target = held ?? mine;
-      if (target) {
-        const pull = Math.min(1, dt * (now.playing ? 16 : 40));
-        const x = now.x + (target.x - now.x) * pull;
-        const z = now.z + (target.z - now.z) * pull;
+      if (aim) {
+        const pull = Math.min(1, dt * (now.playing ? 16 : mine?.slips ? 5 : 40));
+        const x = now.x + (aim[0] - now.x) * pull;
+        const z = now.z + (aim[1] - now.z) * pull;
         now.movingX = dt > 0 ? (x - now.x) / dt : 0;
         now.movingZ = dt > 0 ? (z - now.z) / dt : 0;
         now.x = x;
@@ -170,15 +183,11 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
       if (now.playing && now.stage === 'waiting' && !held && idle > 2.5) now.playing = false;
 
       // The boatman hears it coming
-      const alarmed = now.stage === 'brewing' || pours || own > 0.3;
-      now.look = ease(
-        now.look,
-        (now.stage === 'waiting' && alarmed) || since < 0.5 ? 1 : 0,
-        dt / 0.22,
-      );
+      const alarmed = now.stage === 'brewing' || pours || own > 0.4;
+      now.look = ease(now.look, now.stage === 'waiting' && alarmed ? 1 : 0, dt / 0.22);
       now.hat = ease(
         now.hat,
-        alarmed && now.stage !== 'dosing' && own + now.seconds > 0.5 ? 1 : 0,
+        alarmed && now.stage !== 'dosing' && own + now.seconds > 0.85 ? 1 : 0,
         dt / 0.34,
       );
 
@@ -194,7 +203,9 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
           cue('launch');
         }
         const drained = idle > 1.1 && report.standing < 0.012;
-        const brewed = now.playing ? idle > 1.6 : own > 8;
+        // A player who has only wet the bed is waiting for it to bloom
+        const rest = now.grams < 120 ? 4.5 : 1.6;
+        const brewed = now.playing ? idle > rest : own > 8;
         if (brewed && (drained || idle > PATIENCE)) {
           now.note = noteOf(report, now.grams, round, now.playing);
           enter('served');
@@ -206,6 +217,7 @@ export function createBrew({ bedAt, cue }: BrewOptions) {
         now.ripe = Math.min(1, since / 1.5);
         if (since > (now.playing ? SAVOUR_PLAYED : SAVOUR)) dose();
       }
+      now.close = (now.stage === 'waiting' && !pours) || (now.stage === 'dosing' && since > 0.3);
       now.home = 0;
       if (now.stage === 'dosing') {
         now.fresh = (since / DOSING) * 1.9;

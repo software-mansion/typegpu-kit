@@ -28,7 +28,8 @@ import { createPage } from './page.ts';
 import { createPicture } from './picture.ts';
 import { overRim, SUN } from './relief.ts';
 import { createSteam } from './steam.ts';
-import { createTaster } from './taste.ts';
+import { createStream } from './stream.ts';
+import { createTaster, UNTASTED } from './taste.ts';
 import { createWater, STEP } from './water.ts';
 
 export interface SceneOptions {
@@ -39,14 +40,27 @@ export interface SceneOptions {
 }
 
 const FOV = 0.5;
+/** Height at which the pointer meets the brew, about where the lake stands. */
+const LAKE = 0.18;
 
-/** Where the camera looks and from how far: the filter beside the type, or between it. */
-const framing = ({ width, height }: { readonly width: number; readonly height: number }) => {
+/**
+ * Where the camera looks and from how far: the filter beside the type, or below it on a tall
+ * screen. `near` goes from 0 for all of the filter to 1, close on the boatman.
+ */
+const framing = (
+  { width, height }: { readonly width: number; readonly height: number },
+  near: number,
+) => {
   const aspect = width / height;
-  if (aspect < 1) return { x: 0, z: -0.5, distance: Math.min(11.5, 5 / aspect) };
-  const distance = 4.85 * Math.max(1, 1.6 / aspect);
+  const mix = (far: number, close: number) => far + (close - far) * near;
+  if (aspect < 1) {
+    const distance = Math.min(11, mix(4.75, 3.2) / aspect);
+    return { x: mix(0, -0.2), z: mix(-0.46, -0.12), distance, pitch: mix(1, 0.86) };
+  }
+  const distance = mix(4.85, 2.9) * Math.max(1, 1.6 / aspect);
   // Beside the column of type on any wide screen
-  return { x: -0.36 * aspect * (distance / 4.85) - 0.1, z: 0.07, distance };
+  const aside = 0.36 * aspect * (distance / 4.85);
+  return { x: mix(-0.1, -0.3) - aside, z: mix(0.07, 0.28), distance, pitch: mix(1, 0.86) };
 };
 
 /** A coffee timer brewed by hand, on a bed of grounds where somebody keeps a boat. */
@@ -63,17 +77,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     hdr: targets.HDR,
     depth: { format: 'depth32float', sampled: true },
   });
-  const framed = framing(surface);
+  /** How close the camera is on the boatman, and how fast it moves in or out. */
+  const zoom = clock.spring({ stiffness: 7, damping: 5.3, value: 1 });
+  const framed = framing(surface, 1);
   const view = cameras.orbit(root, {
     size: surface,
     target: [framed.x, 0.02, framed.z],
     distance: framed.distance,
-    pitch: 1.0,
+    pitch: framed.pitch,
     fov: FOV,
     near: 0.5,
     far: 20,
-    pitchRange: [0.7, 1.3],
-    distanceRange: [3, 12],
   });
   const aa = taa.create(root, {
     source: screen.hdr,
@@ -102,9 +116,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       },
     },
   });
-  const picture = createPicture(root, { water, grounds, aa });
   const pool = meshPool.create(root);
   const afloat = createAfloat(root, pool, water);
+  const stream = createStream(root, water, aa);
+  const picture = createPicture(root, { water, grounds, afloat, stream, aa });
   const farm = createFarm(root, pool, water, afloat);
   const taster = createTaster(root, water, afloat);
 
@@ -112,7 +127,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     .create(root, { color: screen.hdr, depth: screen.depth, camera: view, jitter: aa.jitter })
     .pipe(light.inject());
   const steam = createSteam(root, aa);
-  scene.add(picture.drawing, afloat.renderer, farm.renderer, steam.drawing);
+  scene.add(picture.drawing, afloat.renderer, farm.renderer, stream.drawing, steam.drawing);
   light.shadow.add(afloat.renderer, farm.renderer);
 
   const lens = dof.create(root, {
@@ -134,13 +149,22 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   print.add(...page.drawings);
   await root.compile();
 
+  /** How far a point lies in front of the lens, along its axis. */
+  const depthOf = (point: d.v3f) => {
+    const { target, distance, pitch } = view.pose;
+    const y = point.y - target[1];
+    const z = point.z - target[2];
+    return distance - (y * Math.sin(pitch) + z * Math.cos(pitch));
+  };
+  /** Follows the boat as a hand on the lens would. */
+  const focus = clock.spring({ stiffness: 60, damping: 15, value: framed.distance });
   const sounds = createSounds();
   root.add(sounds);
   const ray = { origin: [0, 0, 0], direction: [0, 0, 0] };
   const brew = createBrew({
     bedAt(x, y) {
       view.rayAt(x, y, ray);
-      const along = (0.08 - (ray.origin[1] ?? 0)) / (ray.direction[1] ?? -1);
+      const along = (LAKE - (ray.origin[1] ?? 0)) / (ray.direction[1] ?? -1);
       const px = (ray.origin[0] ?? 0) + (ray.direction[0] ?? 0) * along;
       const pz = (ray.origin[2] ?? 0) + (ray.direction[2] ?? 0) * along;
       const out = Math.hypot(px, pz);
@@ -152,6 +176,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   });
 
   const sim = clock.fixedStep({ step: STEP, maxSteps: 3 });
+  const tasting = clock.cadence({ hz: 12 });
   let laid = false;
   let warm = 0;
 
@@ -178,18 +203,18 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     },
 
     frame(frame: Frame) {
-      if (screen.fit()) {
-        const next = framing(surface);
-        view.goal.target[0] = next.x;
-        view.goal.target[2] = next.z;
-        view.goal.distance = next.distance;
-        view.jump();
-      }
+      screen.fit();
       const dt = Math.min(frame.dt, STEP * 3);
-      view.update(dt);
       brew.update(dt, taster.reader.latest);
       const { now } = brew;
-      page.update(brew, surface.width, surface.height, surface.pixelRatio);
+      const near = zoom.step(now.close ? 1 : 0, dt);
+      const next = framing(surface, near);
+      view.goal.target[0] = next.x;
+      view.goal.target[2] = next.z;
+      view.goal.distance = next.distance;
+      view.goal.pitch = next.pitch;
+      view.jump();
+      page.update(brew, near, surface.width, surface.height, surface.pixelRatio);
       water.pour.write({
         at: d.vec2f(now.x, now.z),
         moving: d.vec2f(now.movingX, now.movingZ),
@@ -198,7 +223,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         fresh: now.fresh,
         grind: values.grind,
       });
-      picture.stream.write({
+      stream.stream.write({
         at: d.vec2f(now.x, now.z),
         flow: now.flow > 0 || now.tail > 0 ? Math.max(0.3, now.flow) : 0,
         front: now.front,
@@ -216,7 +241,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       farm.season.write({ ripe: now.ripe, dt, time: sim.time });
       lens.settings.patch({
         aperture: 0.09 * values.blur,
-        focus: view.pose.distance - 0.1,
+        focus: focus.step(depthOf(taster.reader.latest?.boatAt ?? UNTASTED.boatAt), dt),
       });
 
       afloat.things.flush(frame);
@@ -225,20 +250,21 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (!laid) {
         grounds.bake(compute);
         water.lay(compute);
-        water.publish(compute);
+        water.prepare(compute);
         laid = true;
       }
       const steps = sim.update(dt);
       for (let k = 0; k < steps; k++) {
         water.step(compute);
-        water.publish(compute);
         afloat.step(compute);
       }
-      afloat.pose(compute);
+      if (steps > 0) water.prepare(compute);
+      afloat.prepare(compute);
       farm.grow(compute);
-      taster.taste(compute);
+      const tastes = tasting.due(dt);
+      if (tastes) taster.taste(compute);
       compute.end();
-      taster.reader.capture(frame);
+      if (tastes) taster.reader.capture(frame);
 
       light.shadow.record(frame);
       scene.record(frame);

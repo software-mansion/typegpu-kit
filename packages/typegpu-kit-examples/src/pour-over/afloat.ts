@@ -37,13 +37,16 @@ const [BOATED, HOUSED] = [0, 1];
 const SIZE = { boat: 1.34, house: 1.24 };
 /** Where each starts, which way it points, half its length, and how deep it sits in water. */
 const HOME = tgpu.const(d.arrayOf(d.vec4f, 2), [
-  d.vec4f(-0.28, 0.3, 0.42, 0),
+  d.vec4f(-0.28, 0.3, -1.02, 0),
   d.vec4f(HOUSE, -0.34, 0),
 ]);
 const BUILD = tgpu.const(d.arrayOf(d.vec2f, 2), [
   d.vec2f(BOAT.half * SIZE.boat, 0.014),
   d.vec2f(0.15 * SIZE.house, 0.06),
 ]);
+
+/** Half the house's length and depth. */
+const WALLS = d.vec2f(0.125 * SIZE.house, 0.095 * SIZE.house);
 
 /** The boat's inside and the strake along its side. */
 const PLANKS = hex(0xc98d52);
@@ -87,6 +90,13 @@ const around = (axis: d.v3f, angle: number) => {
   return d.vec4f(axis * std.sin(angle / 2), std.cos(angle / 2));
 };
 
+/** Turns a way over the ground into a body's own: along it, and across. */
+const intoBody = (way: d.v2f, yaw: number) => {
+  'use gpu';
+  const ahead = d.vec2f(std.cos(yaw), -std.sin(yaw));
+  return d.vec2f(std.dot(way, ahead), way.x * ahead.y - way.y * ahead.x);
+};
+
 /** The boat with its boatman and the farmhouse, moved by the water under them. */
 export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
   const things = instances.create(root, pool, { kind: Thing, capacity: 8 });
@@ -110,10 +120,10 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
   };
 
   const float = root.createComputePipeline({
-    compute: tgpu.computeFn({ workgroupSize: [2], in: { gid: d.builtin.globalInvocationId } })(
-      ({ gid }) => {
-        'use gpu';
-        const k = gid.x;
+    compute: tgpu.computeFn({ workgroupSize: [1] })(() => {
+      'use gpu';
+      const before = [d.vec2f(bodies.$[BOATED].at), d.vec2f(bodies.$[HOUSED].at)];
+      for (let k = 0; k < 2; k++) {
         const body = Body(bodies.$[k]);
         const home = HOME.$[k];
         const half = BUILD.$[k].x;
@@ -121,7 +131,9 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
         if (act.$.home > 0) {
           const back = std.min(1, act.$.home * 0.12);
           body.at = std.mix(body.at, home.xy, back);
-          body.yaw = std.mix(body.yaw, home.z, back);
+          // The short way round, however often it has spun
+          const turns = (body.yaw - home.z) / (2 * Math.PI);
+          body.yaw = home.z + (turns - std.round(turns)) * (2 * Math.PI * (1 - back));
           body.velocity *= 1 - back;
           body.spin *= 1 - back;
           body.sailed *= 1 - back;
@@ -170,12 +182,12 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
         body.rising -= struck * STEP * 5;
 
         // The paper keeps it in, and the two keep apart
-        const edge = 0.97 + std.max(0, here.y) / SLOPE - half * 0.95;
+        const edge = std.min(0.97 + std.max(0, here.y) / SLOPE, 1.05) - half * 0.95;
         const out = std.length(body.at);
         if (out > edge) {
           body.velocity -= (body.at / out) * ((out - edge) * STEP * 40);
         }
-        const other = bodies.$[1 - k].at;
+        const other = before[1 - k];
         const apart = body.at - other;
         const gap = std.length(apart);
         if (gap < 0.5) {
@@ -193,8 +205,8 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
         body.lean +=
           (std.clamp(lean, d.vec2f(-steepest), d.vec2f(steepest)) - body.lean) * (STEP * 7);
         bodies.$[k] = Body(body);
-      },
-    ),
+      }
+    }),
   });
 
   const rows = things.gpu.device;
@@ -223,7 +235,7 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
       const hull = Body(bodies.$[BOATED]);
       hull.lean += d.vec2f(std.sin(time * 1.9), std.sin(time * 2.6 + 1)) * (0.05 * hull.afloat);
       // The keel rests on the ground, so the boat stands as high as its hull is deep
-      hull.height += BOAT.deep * SIZE.boat;
+      hull.height += BOAT.deep * SIZE.boat + 0.014 * (1 - hull.afloat);
       put(BOATROW, hull, d.vec3f(), still, SIZE.boat);
 
       const stroke = time * 4.4;
@@ -263,14 +275,33 @@ export function createAfloat(root: TgpuRoot, pool: MeshPool, water: Water) {
     }),
   });
 
+  /**
+   * How far a place is outside the hull or the walls of whatever floats nearest, in world units,
+   * and how much that floats.
+   */
+  const besideAt = (place: d.v2f) => {
+    'use gpu';
+    const hull = bodies.$[BOATED];
+    const walls = bodies.$[HOUSED];
+    const alongHull = intoBody(place - hull.at, hull.yaw);
+    const pointed = std.length(alongHull / d.vec2f(BOAT.half, BOAT.beam)) / SIZE.boat - 1;
+    const off = std.abs(intoBody(place - walls.at, walls.yaw)) - WALLS;
+    const square = std.length(std.max(off, d.vec2f())) + std.min(0, std.max(off.x, off.y));
+    const nearHull = pointed * (BOAT.beam * SIZE.boat);
+    if (nearHull < square) return d.vec2f(nearHull, hull.afloat);
+    return d.vec2f(square, walls.afloat);
+  };
+
   return {
     act,
+    besideAt,
     bodies,
     renderer: things.renderer(),
     step(pass: TgpuComputePass) {
       float.with(pass).dispatchWorkgroups(1);
     },
-    pose(pass: TgpuComputePass) {
+    /** Stands every part where its body is now. */
+    prepare(pass: TgpuComputePass) {
       pose.with(pass).dispatchWorkgroups(1);
     },
     things,

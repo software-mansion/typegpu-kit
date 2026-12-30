@@ -19,12 +19,13 @@ export function createSteam(root: TgpuRoot, aa: Taa) {
   /** Thickness of the steam at a point: ridges of noise, drawn out upwards as they rise. */
   const wispAt = (point: d.v3f) => {
     'use gpu';
+    const out = std.length(point.xz - d.vec2f(point.y * 0.12, 0)) / (0.8 + point.y * 0.12);
+    if (out > 1) return d.f32(0);
     const time = air.$.time;
     const rise = point.y - time * 0.42;
     const bend = perlin3d.sample(d.vec3f(point.x * 1.3, rise * 0.9, point.z * 1.3 + time * 0.08));
     const at = d.vec3f(point.x * 2.3 + bend * 1.5, rise * 1.15 + 7, point.z * 2.3 - bend * 1.2);
     const ridge = 1 - std.saturate(std.abs(perlin3d.sample(at)) * 4.2);
-    const out = std.length(point.xz - d.vec2f(point.y * 0.12, 0)) / (0.8 + point.y * 0.12);
     const fade = std.smoothstep(LOW, 0.45, point.y) * std.smoothstep(HIGH, 0.6, point.y);
     return ridge * ridge * fade * std.smoothstep(1, 0.25, out);
   };

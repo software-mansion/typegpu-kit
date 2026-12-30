@@ -109,8 +109,6 @@ export const reachOutside = (origin: d.v3f, direction: d.v3f, start: number) => 
 export const colorOutside = (point: d.v3f, direction: d.v3f) => {
   'use gpu';
   const slice = d.vec2f(std.length(point.xz), point.y);
-  const normal = normalAt(point);
-  const sun = std.saturate(std.dot(normal, SUN)) * shadeAt(point + normal * 0.012);
   const glaze = glazeAt(point);
   const paper = shellAt(slice);
   const page = point.y - PAGE;
@@ -120,6 +118,8 @@ export const colorOutside = (point: d.v3f, direction: d.v3f) => {
     const shade = std.mix(0.42, 1, shadeAt(point + d.vec3f(0, 0.01, 0))) * std.mix(0.72, 1, near);
     return PAGE_COLOR * std.mix(d.vec3f(0.86, 0.72, 0.62) * shade, d.vec3f(1), shade);
   }
+  const normal = normalAt(point);
+  const sun = std.saturate(std.dot(normal, SUN)) * shadeAt(point + normal * 0.012);
   if (paper < glaze) {
     return PAPER * (SUNLIGHT * (sun * 0.24) + softLight(normal) * 0.72);
   }

@@ -1,13 +1,12 @@
 import { instances, materials, rows, type MeshPool } from '@typegpu/kit';
 import { d, std, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import { HOUSE } from './grounds.ts';
 import { uvOf } from './relief.ts';
 import { bush, paintOf } from './shapes.ts';
 import type { Afloat } from './afloat.ts';
 import type { Water } from './water.ts';
 
 /** Bushes a well-brewed bed can hold, and the space between them. */
-const MOST = 340;
+const MOST = 390;
 const SPACE = 0.088;
 /** Seconds a bush takes to grow, and to wither when fresh grounds come. */
 const GROWING = 1.1;
@@ -37,7 +36,7 @@ const planted = () => {
     if (out > 0.96) break;
     const x = Math.cos(k * golden) * out;
     const z = Math.sin(k * golden) * out;
-    if (Math.hypot(x - HOUSE.x, z - HOUSE.y) > 0.24) places.push([x, z]);
+    places.push([x, z]);
   }
   return places;
 };

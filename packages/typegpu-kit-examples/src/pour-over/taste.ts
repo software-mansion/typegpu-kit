@@ -1,6 +1,7 @@
 import { readback } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import type { Afloat } from './afloat.ts';
+import { HOUSE } from './grounds.ts';
 import { paperAt, uvOf } from './relief.ts';
 import type { Water } from './water.ts';
 
@@ -19,7 +20,9 @@ const Report = d.struct({
   house: d.f32,
   boatSailed: d.f32,
   houseSailed: d.f32,
-  /** Seconds the stream has spent on each. */
+  /** Where they are, and seconds the stream has spent on each. */
+  boatAt: d.vec3f,
+  houseAt: d.vec3f,
   boatStruck: d.f32,
   houseStruck: d.f32,
 });
@@ -33,6 +36,8 @@ export const UNTASTED: Report = {
   house: 0,
   boatSailed: 0,
   houseSailed: 0,
+  boatAt: d.vec3f(-0.28, 0, 0.3),
+  houseAt: d.vec3f(HOUSE.x, 0, HOUSE.y),
   boatStruck: 0,
   houseStruck: 0,
 };
@@ -73,6 +78,8 @@ export function createTaster(root: TgpuRoot, water: Water, afloat: Afloat) {
         house: house.afloat,
         boatSailed: boat.sailed,
         houseSailed: house.sailed,
+        boatAt: d.vec3f(boat.at.x, boat.height, boat.at.y),
+        houseAt: d.vec3f(house.at.x, house.height, house.at.y),
         boatStruck: boat.struck,
         houseStruck: house.struck,
       });

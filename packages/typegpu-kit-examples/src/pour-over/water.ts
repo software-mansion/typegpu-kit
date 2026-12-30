@@ -86,6 +86,8 @@ export function createWater(
   /** The bed's top, what has drained through, wear, and the fines left on the paper. */
   const land = root.createMutable(d.arrayOf(d.vec4f, cells));
   const slumped = root.createMutable(d.arrayOf(d.vec4f, cells));
+  /** Ground and water levels as shown, finer than a texture of halves holds them for slopes. */
+  const shown = root.createMutable(d.arrayOf(d.vec2f, cells));
   /** Foam, fines in the water, wetness and gas. */
   const matter = texture();
   const carried = texture();
@@ -141,12 +143,12 @@ export function createWater(
       }),
     });
 
-  /** Ground height for a bed whose top, wetness and gas are given. */
-  const groundOf = (place: d.v2f, top: number, wet: number, gas: number) => {
+  /** Ground height for a bed whose top, wetness roundabout and gas are given. */
+  const groundOf = (place: d.v2f, top: number, swollen: number, gas: number) => {
     'use gpu';
     const uv = uvOf(place);
     const lie = grounds.lieAt(uv);
-    const puff = puffOf(wet, gas, place);
+    const puff = puffOf(swollen, gas, place);
     // The crust splits as it rises, and heaves while gas pushes through it
     const split = lie.y * std.min(puff * 0.42, 0.055);
     const heave = std.sin(pour.$.time * 3.1 + lie.w * 40) * puff * 0.05;
@@ -208,7 +210,7 @@ export function createWater(
     push += (away * THRUST + pour.$.moving * 2.2) * (near * STEP);
     const old = sides.$[at];
     // A little of the smoothed speed damps what the cells can't resolve
-    push += (d.vec2f(hereX.x, hereY.y) - old.xy) * 0.06;
+    push += (d.vec2f(hereX.x, hereY.y) - old.xy) * 0.12;
     const speed = std.clamp(old.xy + push, d.vec2f(-fastest), d.vec2f(fastest));
     sides.$[at] = d.vec4f(speed, old.zw);
   });
@@ -333,6 +335,16 @@ export function createWater(
     let depth = level.$[at].y;
     const bed = std.smoothstep(0, 0.03, top - paper);
 
+    // The bed swells behind the wet front in a slope that grounds can lie on, not in a cliff
+    let swollen = wet;
+    for (const k of tgpu.unroll(std.range(6))) {
+      const angle = (k * Math.PI) / 3 + lie.w;
+      const way = d.vec2f(std.cos(angle), std.sin(angle)) / (2 * HALF);
+      swollen += std.textureSampleLevel(carriedIn.$, smooth.$, uvOf(place) + way * 0.075, 0).z;
+      swollen += std.textureSampleLevel(carriedIn.$, smooth.$, uvOf(place) - way * 0.17, 0).z;
+    }
+    swollen /= 13;
+
     // The stream
     const off = place - pour.$.at;
     const ring = std.dot(off, off) / (JET * JET);
@@ -343,7 +355,11 @@ export function createWater(
     const crater = (1 - reach) * std.exp(-reach) * pour.$.flow;
     const room = std.smoothstep(DEEPEST, DEEPEST + 0.25, top);
     top -= crater * DIG * STEP * cushion * room * bed * 0.4;
-    foam += jet * STEP * 3.6 * std.smoothstep(0.02, 0.12, depth);
+    // It froths in a ring where it plunges, and keeps the middle clear
+    const plunge = std.dot(off, off) / (JET * JET * 5);
+    foam +=
+      plunge * std.exp(-plunge) * pour.$.flow * STEP * 5.5 * std.smoothstep(0.02, 0.12, depth);
+    foam *= 1 - STEP * 6 * std.exp(-plunge * 1.6) * pour.$.flow;
     fines += jet * STEP * 4 * bed;
     worn += jet * STEP * 0.8 * bed;
 
@@ -359,7 +375,7 @@ export function createWater(
     // Gas leaves wet grounds as bubbles, which water keeps as foam
     const lost = gas * wet * DEGAS * STEP * bed;
     gas -= lost;
-    if (under) foam += lost * 0.75 * (0.25 + lie.y * 1.5);
+    if (under) foam += lost * 0.55 * (0.25 + lie.y * 1.5);
 
     // Running water picks grounds up, and slow water drops them
     const pick = std.min(0.0012, std.max(0, speed - 0.1) * 0.16 * STEP) * bed * wet;
@@ -375,9 +391,9 @@ export function createWater(
     if (!under) {
       stain += (fines * 0.9 + foam * 0.12) * (1 - bed) * STEP * 10;
       fines *= 1 - STEP * 10;
-      foam *= 1 - STEP * 3.2;
+      foam *= 1 - STEP * 1.1;
     }
-    foam = std.clamp(foam * (1 - STEP * 0.24), 0, 1.2);
+    foam = std.clamp(foam * (1 - STEP * (0.15 + 0.2 * std.smoothstep(0.06, 0.3, depth))), 0, 1.2);
     worn = std.saturate(worn * (1 - STEP * 0.05));
 
     // The drain: thin and worn places let the most through
@@ -401,7 +417,7 @@ export function createWater(
     gas = std.mix(1, gas, keep);
 
     land.$[at] = d.vec4f(top, through, worn, std.min(stain, 1.5));
-    level.$[at] = d.vec2f(groundOf(place, top, wet, gas), depth);
+    level.$[at] = d.vec2f(groundOf(place, top, swollen, gas), depth);
     std.textureStore(matterOut.$, gid.xy, d.vec4f(foam, std.min(fines, 1.5), wet, gas));
   });
 
@@ -416,7 +432,7 @@ export function createWater(
    * Writes the picture's textures. A dry cell beside water takes the water's level, below its
    * own ground, so that the shoreline runs between cells instead of along them.
    */
-  const publish = kernel((gid) => {
+  const show = kernel((gid) => {
     'use gpu';
     const x = d.i32(gid.x);
     const y = d.i32(gid.y);
@@ -431,27 +447,23 @@ export function createWater(
     const mean = sum.x / std.max(sum.y, 1);
     let water = here.x - 0.02;
     if (here.y > FILM) {
-      water = std.mix(here.x + here.y, mean, std.mix(0.35, 0.85, std.saturate(here.y * 20)));
+      water = std.mix(here.x + here.y, mean, std.mix(0.35, 1, std.saturate(here.y * 20)));
     } else if (sum.y > 0) {
       water = std.min(mean, here.x - 0.0005);
     }
     const mixed = std.textureLoad(matterIn.$, gid.xy, 0);
     const ground = land.$[at];
+    shown.$[at] = d.vec2f(here.x, water);
     std.textureStore(shapeOut.$, gid.xy, d.vec4f(here.x, water, mixed.x, mixed.z));
     std.textureStore(pastOut.$, gid.xy, d.vec4f(ground.w, ground.z, mixed.y, ground.y));
   });
 
   const slopes = kernel((gid) => {
     'use gpu';
-    const at = d.vec2i(gid.xy);
-    const last = d.vec2i(size - 1);
-    const none = d.vec2i(0);
-    const left = std.textureLoad(shapeIn.$, std.max(at - d.vec2i(1, 0), none), 0);
-    const right = std.textureLoad(shapeIn.$, std.min(at + d.vec2i(1, 0), last), 0);
-    const above = std.textureLoad(shapeIn.$, std.max(at - d.vec2i(0, 1), none), 0);
-    const below = std.textureLoad(shapeIn.$, std.min(at + d.vec2i(0, 1), last), 0);
-    const across = (right.xy - left.xy) / (2 * cell);
-    const down = (below.xy - above.xy) / (2 * cell);
+    const x = d.i32(gid.x);
+    const y = d.i32(gid.y);
+    const across = (shown.$[indexOf(x + 1, y)] - shown.$[indexOf(x - 1, y)]) / (2 * cell);
+    const down = (shown.$[indexOf(x, y + 1)] - shown.$[indexOf(x, y - 1)]) / (2 * cell);
     std.textureStore(slopeOut.$, gid.xy, d.vec4f(across.x, down.x, across.y, down.y));
   });
 
@@ -466,8 +478,6 @@ export function createWater(
   return {
     size,
     pour,
-    level,
-    land,
     /** Ground height, water level, foam and wetness at texture coordinates. */
     shapeAt: sampled(shapeIn),
     /** Slopes along x and z of the ground, then of the water. */
@@ -494,9 +504,9 @@ export function createWater(
       }
     },
 
-    /** Prepares what the picture reads, once a frame. */
-    publish(pass: TgpuComputePass) {
-      run(pass, publish);
+    /** Writes what the picture reads, once a frame. */
+    prepare(pass: TgpuComputePass) {
+      run(pass, show);
       run(pass, slopes);
     },
   };

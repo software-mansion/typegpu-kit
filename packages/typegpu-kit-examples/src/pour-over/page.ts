@@ -14,7 +14,19 @@ const SPAN = 9.5;
 const LENGTH = 96;
 
 /** The labels. The timer's digits stand in cells of their own, so that they never shift. */
-const LABELS = ['name', 'status', 'm', 'colon', 's', 't', 'grams', 'line', 'flow', 'rate'] as const;
+const LABELS = [
+  'knows',
+  'name',
+  'status',
+  'm',
+  'colon',
+  's',
+  't',
+  'grams',
+  'line',
+  'flow',
+  'rate',
+] as const;
 type Label = (typeof LABELS)[number];
 
 /** The curve's box in pixels, where it has got to, and its line's width in pixels. */
@@ -24,11 +36,16 @@ const Chart = d.struct({
   screen: d.vec2f,
   head: d.f32,
   width: d.f32,
+  /** From 0 to 1. */
+  shown: d.f32,
   flows: d.arrayOf(d.vec4f, SAMPLES / 4),
 });
 const Corner = d.struct({ position: d.vec4f, at: d.vec2f });
 
-/** Sizes in pixels of the page for a screen, a column on wide ones and a band above the filter on tall ones. */
+/**
+ * Sizes in pixels of the page for a screen: a column on wide ones, and a band above the filter on
+ * tall ones.
+ */
 export const layoutOf = (width: number, height: number) => {
   const tall = height > width;
   const u = tall ? Math.min(width / 390, height / 780) : Math.min(height / 800, width / 1280);
@@ -40,6 +57,8 @@ export const layoutOf = (width: number, height: number) => {
         left,
         wide: width - left * 2,
         name: 40 * u,
+        knows: 92 * u,
+        shout: 58 * u,
         status: 84 * u,
         timer: 134 * u,
         digits: 92 * u,
@@ -54,6 +73,8 @@ export const layoutOf = (width: number, height: number) => {
         left,
         wide: 236 * u,
         name: 64 * u,
+        knows: 126 * u,
+        shout: 68 * u,
         status: height / 2 - 132 * u,
         timer: height / 2 - 58 * u,
         digits: 124 * u,
@@ -72,8 +93,17 @@ export function createPage(root: TgpuRoot, font: Font) {
     place: text.screen,
     label: 'pour-over type',
   });
-  const blank = { corner: d.vec2f(), size: d.vec2f(1), screen: d.vec2f(1), head: 0, width: 1 };
+  const blank = {
+    corner: d.vec2f(),
+    size: d.vec2f(1),
+    screen: d.vec2f(1),
+    head: 0,
+    width: 1,
+    shown: 0,
+  };
   const flows = new Float32Array(SAMPLES);
+  /** Seconds that the chart spans, twice as many whenever a brew outgrows it. */
+  let span = SPAN;
   const chart = root.createUniform(Chart, {
     ...blank,
     flows: Array.from({ length: SAMPLES / 4 }, () => d.vec4f()),
@@ -129,7 +159,7 @@ export function createPage(root: TgpuRoot, font: Font) {
         std.saturate(1 - std.abs(at.y)) * 0.3 * std.step(0, at.x) * std.step(at.x, size.x);
       const dot = std.saturate(width * 2.1 - std.length(at - pointAt(head)) + 0.5);
       const accent = std.max(std.max(line, dot), fill);
-      const alpha = std.max(accent, base);
+      const alpha = std.max(accent, base) * chart.$.shown;
       return d.vec4f(std.mix(FAINT.xyz, ACCENT.xyz, accent / std.max(alpha, 1e-3)) * alpha, alpha);
     },
     primitive: { topology: 'triangle-strip' },
@@ -140,7 +170,12 @@ export function createPage(root: TgpuRoot, font: Font) {
   });
 
   const written = new Map<Label, string>();
+  const placed = new Map<Label, string>();
   let size = '';
+  /** How much of the page shows, from 0 while the lens is close on the boatman to 1. */
+  let shown = 0;
+  /** How much of the line that opens the story shows. */
+  let called = 1;
   /** Writes a label when it changed. */
   const print = (
     label: Label,
@@ -152,26 +187,40 @@ export function createPage(root: TgpuRoot, font: Font) {
     color: d.v4f,
     options: Partial<Parameters<typeof labels.write>[2]> = {},
   ) => {
-    const key = `${words}|${x}|${y}|${pixels}|${color.x}`;
-    if (written.get(label) === key) return;
-    written.set(label, key);
     const k = LABELS.indexOf(label);
-    labels.write(k, words, { em: pixels / ratio, align: 'left', baseline: 'middle', ...options });
-    labels.labels.patch({ [k]: { position: d.vec3f(x, y, 0), color } });
+    const key = `${words}|${pixels}|${ratio}`;
+    if (written.get(label) !== key) {
+      written.set(label, key);
+      labels.write(k, words, { em: pixels / ratio, align: 'left', baseline: 'middle', ...options });
+    }
+    const alpha = label === 'name' ? 1 : label === 'knows' ? called : shown;
+    const place = `${x}|${y}|${color.x}|${alpha}`;
+    if (placed.get(label) === place) return;
+    placed.set(label, place);
+    labels.labels.patch({
+      [k]: { position: d.vec3f(x, y, 0), color: d.vec4f(color.x, color.y, color.z, alpha) },
+    });
   };
 
   return {
     drawings: [curve, labels.drawing],
 
-    /** Follows the brew onto a screen of these pixels, `ratio` of them to a point. */
-    update({ now }: Brew, width: number, height: number, ratio: number) {
+    /**
+     * Follows the brew onto a screen of these pixels, `ratio` of them to a point. The page makes
+     * way while the lens is `near` the boatman, from 0 to 1.
+     */
+    update({ now }: Brew, near: number, width: number, height: number, ratio: number) {
+      const from = (start: number, end: number) =>
+        Math.round(Math.min(1, Math.max(0, (near - start) / (end - start))) * 64) / 64;
+      shown = from(0.5, 0.25);
+      called = from(0.6, 0.85);
       const page = layoutOf(width, height);
       const { u, left } = page;
       const served = now.note;
       const counted = Math.floor(now.seconds * HASTE);
       const status =
         now.stage === 'waiting'
-          ? 'He knows.'
+          ? 'Ready'
           : now.stage === 'dosing'
             ? 'Fresh grounds'
             : served
@@ -184,6 +233,7 @@ export function createPage(root: TgpuRoot, font: Font) {
       const clock = [Math.floor(counted / 60) % 10, Math.floor((counted % 60) / 10), counted % 10];
       const tight = { tracking: -0.01 };
       print('name', 'Lower Grounds', left, page.name, 19 * u, ratio, INK, tight);
+      print('knows', 'He knows.', left, page.knows, page.shout, ratio, INK, { tracking: -0.03 });
       print('status', status, left + 3 * u, page.status, 19 * u, ratio, FAINT);
       // The timer, or the score in its place
       const digit = page.digits * 0.61;
@@ -205,7 +255,11 @@ export function createPage(root: TgpuRoot, font: Font) {
         big,
         middle,
       );
-      print('s', `${s}`, x + digit * 1.4, page.timer, page.digits, ratio, INK, middle);
+      if (served) {
+        print('s', '/100', x + digit * 1.72, colon + page.digits * 0.24, 26 * u, ratio, ACCENT);
+      } else {
+        print('s', `${s}`, x + digit * 1.4, page.timer, page.digits, ratio, INK, middle);
+      }
       print('t', `${t}`, x + digit * 2.42, page.timer, page.digits, ratio, INK, middle);
       const grams = Math.round(now.grams);
       print(
@@ -213,7 +267,7 @@ export function createPage(root: TgpuRoot, font: Font) {
         served ? served.title : `${grams} g`,
         left + 3 * u,
         page.grams,
-        (served ? 34 : 30) * u,
+        (served ? 38 : 30) * u,
         ratio,
         INK,
         tight,
@@ -242,7 +296,12 @@ export function createPage(root: TgpuRoot, font: Font) {
         },
       );
 
-      const head = Math.min(SAMPLES - 1, (now.seconds / SPAN) * (SAMPLES - 1));
+      if (now.seconds === 0) span = SPAN;
+      if (now.seconds > span) {
+        span *= 2;
+        for (let k = 0; k < SAMPLES; k++) flows[k] = flows[k * 2] ?? 0;
+      }
+      const head = Math.min(SAMPLES - 1, (now.seconds / span) * (SAMPLES - 1));
       const at = Math.floor(head);
       if (now.seconds === 0) flows.fill(0);
       if (now.stage === 'brewing') {
@@ -251,7 +310,7 @@ export function createPage(root: TgpuRoot, font: Font) {
         flows[at] = now.landing * wobble;
         flows[Math.min(SAMPLES - 1, at + 1)] = flows[at] ?? 0;
       }
-      const key = `${head}|${width}|${height}`;
+      const key = `${head}|${width}|${height}|${shown}`;
       if (key === size) return;
       size = key;
       chart.write({
@@ -259,6 +318,7 @@ export function createPage(root: TgpuRoot, font: Font) {
         size: d.vec2f(page.chart.wide, page.chart.height),
         screen: d.vec2f(width, height),
         head,
+        shown,
         width: (page.tall ? 2 : 3) * u,
         flows: Array.from({ length: SAMPLES / 4 }, (_, k) =>
           d.vec4f(

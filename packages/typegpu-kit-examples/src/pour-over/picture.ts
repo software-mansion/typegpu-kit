@@ -1,9 +1,11 @@
 import { cameras, passes, shading, type Taa } from '@typegpu/kit';
 import { randf } from '@typegpu/noise';
 import { d, std, type TgpuRoot } from 'typegpu';
+import type { Afloat } from './afloat.ts';
 import { PAPER, roomFrom, seenFrom, softLight, SUNLIGHT } from './air.ts';
 import { colorOutside, reachOutside } from './dripper.ts';
 import type { Grounds } from './grounds.ts';
+import type { Stream } from './stream.ts';
 import { GRAIN, hex, paperAt, RIM, RIM_RADIUS, SLOPE, SUN, uvOf } from './relief.ts';
 import type { Water } from './water.ts';
 
@@ -24,19 +26,10 @@ const CREMA = [hex(0x93592c), hex(0xe9c08c)] as const;
 const DARKENS = d.vec3f(0.9, 4.2, 13);
 const DEEP = hex(0x96380c);
 
-/** Radius of the falling stream. */
-const STREAM = 0.021;
+/** Most that a grain stands out of the relief. */
+const ROUGH = 0.012;
 /** Cells of large bubbles per world unit. */
 const BUBBLES = 6.2;
-
-/** The stream, seen: where it lands, its flow from 0 to 1, its top and the time. */
-export const Stream = d.struct({
-  at: d.vec2f,
-  flow: d.f32,
-  front: d.f32,
-  tail: d.f32,
-  time: d.f32,
-});
 
 const Seen = d.struct({ color: d.vec4f, depth: d.f32 });
 const Bubble = d.struct({ normal: d.vec3f, along: d.f32, id: d.f32, life: d.f32 });
@@ -66,13 +59,18 @@ const bubbleColor = (
 interface PictureOptions {
   readonly water: Water;
   readonly grounds: Grounds;
+  readonly afloat: Afloat;
+  readonly stream: Stream;
   /** Undoes the shift that antialiasing gives each frame. */
   readonly aa: Taa;
 }
 
 /** Draws the filter with everything flat enough to be a relief: paper, grounds, water and foam. */
-export function createPicture(root: TgpuRoot, { water, grounds, aa }: PictureOptions) {
-  const stream = root.createUniform(Stream);
+export function createPicture(
+  root: TgpuRoot,
+  { water, grounds, afloat, stream: falling, aa }: PictureOptions,
+) {
+  const { stream } = falling;
 
   /** Ground height with every grain, and the water's level. */
   const surfaceAt = (place: d.v2f) => {
@@ -95,8 +93,13 @@ export function createPicture(root: TgpuRoot, { water, grounds, aa }: PictureOpt
     let along = start;
     for (let i = 0; i < STEPS; i++) {
       const point = origin + direction * along;
-      const surface = surfaceAt(point.xz);
-      const gap = point.y - std.max(surface.x, surface.y);
+      const shape = water.shapeAt(uvOf(point.xz));
+      let gap = point.y - std.max(std.max(paperAt(point.xz), shape.x) + ROUGH, shape.y);
+      // The grains matter only close by
+      if (gap < ROUGH) {
+        const surface = surfaceAt(point.xz);
+        gap = point.y - std.max(surface.x, surface.y);
+      }
       if (gap < 0.0006) break;
       along += std.max(gap * pace, 0.0012);
     }
@@ -231,7 +234,16 @@ export function createPicture(root: TgpuRoot, { water, grounds, aa }: PictureOpt
     const shine = seenFrom(point, mirrored, std.mix(0.3, 0.06, wet)) * (fresnel * gloss);
     const glint = std.pow(std.saturate(std.dot(mirrored, SUN)), std.mix(18, 130, wet));
     const onBed = body + shine + SUNLIGHT * (glint * sun * std.mix(0.03, 0.9, wet));
-    return std.mix(onPaper, onBed, std.max(bed, stuck));
+    let covered = std.mix(onPaper, onBed, std.max(bed, stuck));
+    // Foam that settled on the crust as the water left
+    if (depth <= 0 && shape.z > 0.04) {
+      const froth = grounds.frothAt(place * 2.1);
+      const left = std.smoothstep(0.08, 0.5, shape.z + (froth.x - 0.5) * 0.5);
+      const lace = std.mix(std.smoothstep(0.22, 0.03, froth.y), 1, std.smoothstep(0.5, 1, shape.z));
+      const light = SUNLIGHT * (sun * 0.2) + softLight(normal) * 0.5;
+      covered = std.mix(covered, std.mix(CREMA[0], CREMA[1], froth.x) * light, left * lace * 0.85);
+    }
+    return covered;
   };
 
   /** Colour of the water over the ground, with its foam. */
@@ -250,7 +262,11 @@ export function createPicture(root: TgpuRoot, { water, grounds, aa }: PictureOpt
     const ring = std.length(off);
     const rings = std.sin(ring * 95 - time * 26) * std.exp(-ring * 5.5) * stream.$.flow * 0.17;
     const outward = (off / std.max(ring, 0.01)) * rings;
-    const fine = grounds.frothAt(place * 1.3 + time * 0.03).zw * (0.006 + speed * 0.05);
+    // Two patterns that slide over each other never show their tile
+    const ways = d.vec2f(place.x * 0.8 - place.y * 0.6, place.x * 0.6 + place.y * 0.8);
+    const near = grounds.frothAt(place * 0.62 + time * 0.021).zw;
+    const far = grounds.frothAt(ways * 0.91 - time * 0.027).zw;
+    const fine = (near + far) * (0.004 + speed * 0.03);
     const lip = std.exp(-depth / 0.007);
     const shore = (slopes.xy - slopes.zw) * (lip * 0.35);
     const tilt = std.clamp(slopes.zw, d.vec2f(-0.8), d.vec2f(0.8)) + outward + fine + shore;
@@ -266,7 +282,7 @@ export function createPicture(root: TgpuRoot, { water, grounds, aa }: PictureOpt
       under = point + bent * long;
     }
     const caustic =
-      1 + std.clamp(-(rings * 3 + fine.x * 14 + fine.y * 9), -0.5, 1.4) * std.saturate(depth * 14);
+      1 + std.clamp(-(rings * 3 + fine.x * 4 + fine.y * 3), -0.5, 1.4) * std.saturate(depth * 14);
     const floor = groundColor(under, bent, sun * caustic, depth);
     const strong = 0.32 + std.smoothstep(0, 0.1, past.w) * 0.55;
     const clear = std.exp(-DARKENS * (strong * (long + depth * 0.6)));
@@ -278,7 +294,10 @@ export function createPicture(root: TgpuRoot, { water, grounds, aa }: PictureOpt
     // Foam
     const froth = frothAt(place);
     // Thin foam is lace, only the walls between its bubbles; thick foam is a raft
-    const film = shape.z + (froth.x - 0.5) * 0.4;
+    // It gathers in a collar round whatever floats
+    const beside = afloat.besideAt(place);
+    const collar = std.smoothstep(0.045, 0.012, beside.x) * beside.y;
+    const film = shape.z + collar * 0.55 + (froth.x - 0.5) * 0.4;
     const lace = std.mix(
       std.smoothstep(0.2, 0.03, froth.y) * 0.8,
       1,
@@ -306,40 +325,9 @@ export function createPicture(root: TgpuRoot, { water, grounds, aa }: PictureOpt
     const shine = seenFrom(point, mirrored, 0.02 + cover * 0.08);
     color += shine * (fresnel * (1 - cover * 0.45));
     const glint = std.pow(std.saturate(std.dot(mirrored, SUN)), 900);
-    return color + SUNLIGHT * (glint * sun * 5 * (1 - cover * 0.6));
-  };
-
-  /** Lays the glassy stream from the kettle over what lies behind it. */
-  const withStream = (origin: d.v3f, direction: d.v3f, along: number, behind: d.v3f) => {
-    'use gpu';
-    const from = origin.xz - stream.$.at;
-    const a = std.dot(direction.xz, direction.xz);
-    const nearest = -std.dot(from, direction.xz) / a;
-    const height = origin.y + direction.y * nearest;
-    if (nearest > along || height < stream.$.front || height > stream.$.tail)
-      return d.vec3f(behind);
-    const time = stream.$.time;
-    const beads = std.sin(height * 21 + time * 34) * 0.12 + std.sin(height * 47 + time * 61) * 0.06;
-    const radius =
-      STREAM * std.sqrt(stream.$.flow) * (1 + beads) * (1.35 - 0.25 * std.saturate(height));
-    const side = from + direction.xz * nearest;
-    const across = std.length(side) / std.max(radius, 0.0001);
-    if (across >= 1) return d.vec3f(behind);
-    const sign = std.sign(side.x * direction.z - side.y * direction.x);
-    const bulge = std.sqrt(1 - across * across);
-    const view = std.normalize(direction.xz);
-    const right = d.vec2f(-view.y, view.x);
-    const flat = right * (-sign * across) - view * bulge;
-    const normal = std.normalize(d.vec3f(flat.x, 0.25 * beads, flat.y));
-    const mirrored = std.reflect(direction, normal);
-    const edge = std.pow(across, 5);
-    const through = behind * std.mix(d.vec3f(0.98, 0.95, 0.9), d.vec3f(0.35, 0.28, 0.24), edge);
-    const shine = seenFrom(d.vec3f(0, RIM, 0), std.normalize(mirrored + d.vec3f(0, 0.9, 0)), 0.05);
-    return (
-      through +
-      shine * (0.07 + 0.35 * edge) +
-      d.vec3f(0.5) * std.smoothstep(0.75, 0.95, bulge) * 0.25
-    );
+    color += SUNLIGHT * (glint * sun * 5 * (1 - cover * 0.6));
+    // The dark line where a hull meets the water
+    return color * (1 - 0.6 * std.smoothstep(0.03, -0.01, beside.x) * beside.y);
   };
 
   const drawing = passes.drawing({
@@ -382,7 +370,6 @@ export function createPicture(root: TgpuRoot, { water, grounds, aa }: PictureOpt
         along = reachOutside(origin, direction, std.max(0, rim - 0.05));
         color = colorOutside(origin + direction * along, direction);
       }
-      color = withStream(origin, direction, along, color);
       const clip = camera.viewProjection * d.vec4f(origin + direction * along, 1);
       return Seen({ color: d.vec4f(color, 1), depth: std.saturate(clip.z / clip.w) });
     },
@@ -395,5 +382,5 @@ export function createPicture(root: TgpuRoot, { water, grounds, aa }: PictureOpt
   /** How lively the big bubbles are, from 0 to 1. */
   const bubbling = root.createUniform(d.f32, 0);
 
-  return { drawing, stream, bubbling, overDunes };
+  return { drawing, bubbling };
 }
