@@ -2,7 +2,7 @@ import type { cameras } from '@typegpu/kit';
 import type { Desk } from './desk.ts';
 import { COWARD, HEAVY, HERO, MIDST } from './files.ts';
 import type { Hands } from './hands.ts';
-import { BUTTON_Y, BUTTONS, cellAt, WINDOW, type ButtonName } from './layout.ts';
+import { BOTTOM, BUTTON_Y, BUTTONS, cellAt, WINDOW, type ButtonName } from './layout.ts';
 
 type Vec3 = readonly [number, number, number];
 
@@ -30,7 +30,7 @@ const HOME: Shot = {
   tall: 0.78,
 };
 const SNAP: Shot = { file: HERO, target: [0.5, 1.1, 0], distance: 15.5, yaw: 0.05, pitch: 0.04 };
-const PLUMMET: Shot = { file: HEAVY, target: [0.8, 2.5, 0], distance: 15, yaw: 0.3, pitch: 0.24 };
+const PLUMMET: Shot = { file: HEAVY, target: [0.8, 1.9, 0], distance: 15, yaw: 0.3, pitch: 0.24 };
 const WIDE: Shot = {
   target: [0, 32, 0],
   distance: 50,
@@ -258,8 +258,17 @@ export function createStory(
     update(dt: number, aspect: number) {
       if (!playing) {
         crowded = desk.out > 7 ? crowded + dt : 0;
-        film(crowded === 0 ? HOME : crowded < CROWD ? WIDE : DRIFT, aspect);
-        view.damping = 1.8;
+        const body = desk.body(HEAVY);
+        // The heavy one is worth watching, unless a hand is busy elsewhere
+        const drops =
+          crowded === 0 &&
+          !hands.busy &&
+          desk.files[HEAVY]!.place === 'air' &&
+          body !== undefined &&
+          body.at[2]!.y < BOTTOM &&
+          body.landed < IMPACT.lies;
+        film(drops ? PLUMMET : crowded === 0 ? HOME : crowded < CROWD ? WIDE : DRIFT, aspect);
+        view.damping = crowded === 0 ? 5 : 1.8;
         return;
       }
       // The heavy one is watched until it has hit the ground, however long it falls
