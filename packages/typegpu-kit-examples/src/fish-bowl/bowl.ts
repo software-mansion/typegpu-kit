@@ -168,15 +168,18 @@ export function createBowl(
       const u =
         moved(d.vec4f(d.vec2f(1, 0), drop.xy * -1) / std.sqrt(1 - std.dot(drop.xy, drop.xy)), z) *
         2;
-      const across = std.length(u) / drop.w;
-      const cover = std.smoothstep(1 + soft / drop.w, 1 - soft / drop.w, across);
-      const round = std.saturate(1 - std.length(u / drop.w - SUN * 0.4) * 0.6);
-      color = std.mix(color, d.vec3f(0.55, 0.16, 0.035) * (0.4 + round * 1.5), cover);
+      // It lands from above, smaller as it falls
+      const wide = drop.w * (1 + 1.1 * std.pow(std.saturate(1 - drop.z / 0.28), 2));
+      const cover = std.smoothstep(1 + soft / wide, 1 - soft / wide, std.length(u) / wide);
+      const lit = std.saturate(1 - std.length(u / wide - SUN * 0.4) * 0.62);
+      const glint = std.smoothstep(0.24, 0.16, std.length(u / wide - SUN * 0.45));
+      const pellet = d.vec3f(0.2, 0.075, 0.02) * (0.25 + lit * 1.7) + glint * 0.9;
+      color = std.mix(color, pellet, cover);
     }
 
     // Below a few pixels a fish, the water and its fish become one colour
-    const mean = std.mix(d.vec3f(0.01, 0.16, 0.2), MEAN * 0.55, 0.42);
-    color = std.mix(color, mean, std.smoothstep(0.1, 0.42, soft));
+    const mean = std.mix(d.vec3f(0.006, 0.13, 0.19), MEAN * 0.5, 0.26);
+    color = std.mix(color, mean, std.smoothstep(0.035, 0.24, soft));
     return color + d.vec3f(0.5, 0.7, 0.7) * std.max(crest, 0) * 0.5;
   };
 

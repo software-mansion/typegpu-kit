@@ -115,6 +115,12 @@ export function settle(tile: Tile, z: Complex): Tile {
   return now;
 }
 
+/** The side of a settled tile nearest the middle of the disk. */
+export function nearestSide(tile: Tile) {
+  const [x, y] = place(tile, [0, 0]);
+  return (Math.round(Math.atan2(y, x) / SIXTH) + 6) % 6;
+}
+
 /** Which way a lane runs through a tile: crossing either neighbouring side turns it round. */
 const heading = (sides: number, side: number) =>
   bit(sides, side - 1) === bit(sides, side + 1) ? 1 : -1;

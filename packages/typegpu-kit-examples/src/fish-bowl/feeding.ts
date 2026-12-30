@@ -150,9 +150,9 @@ export function createFeeding(limits: { fish: number; drops: number }) {
         const seen = apply(one.now, goal);
         const far = reach(seen);
         const lost = apart(apply(inverse(one.now), [0, 0]), apply(inverse(place), [0, 0]));
-        if (eaten && lost < 0.7) {
-          // Close to home it eases into place
-          const off = chain(inverse(place), one.now);
+        const off = chain(inverse(place), one.now);
+        if (eaten && lost < 0.7 && Math.abs(off.a[1]) < 0.7) {
+          // Close to home and facing its way, it eases into place
           const sign = off.a[0] < 0 ? -1 : 1;
           const keep = Math.exp(-dt * 4);
           const size = Math.hypot(...off.b) + Math.abs(off.a[1]);

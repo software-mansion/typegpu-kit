@@ -16,16 +16,18 @@ import { createBowl, DROPS, FEEDERS } from './bowl.ts';
 import { createFeeding } from './feeding.ts';
 import { createTag } from './tag.ts';
 import {
+  ahead,
   apply,
   bearing,
   carry,
+  chain,
   CORNER,
-  lane,
   inverse,
+  lane,
+  nearestSide,
   settle,
   SIDE,
   slide,
-  chain,
   type Complex,
   type Move,
   type Tile,
@@ -50,7 +52,7 @@ export interface SceneOptions {
 
 /** A goldfish bowl with a hyperbolic plane of goldfish in it. */
 export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
-  const values = { speed: 0.42, drift: 0.36, lanes: 0.6, meals: true, sound: true };
+  const values = { speed: 0.5, drift: 0.44, lanes: 0.6, meals: true, sound: true };
   const screen = targets.create(root, surface, { hdr: { format: HDR, sampled: true } });
   const tag = createTag(root, text.font(root, options.font));
   const bowl = createBowl(root, { format: HDR, tag });
@@ -69,14 +71,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let centre: Complex = [0, 0];
   const fit = () => {
     const { width, height } = screen;
-    radius = Math.min(width, height) * FILL;
+    radius = Math.min(width, height) * (height > width ? FILL - 0.02 : FILL);
     const wide = width / height > 1.45;
     const tall = height / width > 1.35;
     // The tag lies beside the bowl on a wide surface, below it on a tall one
-    centre = [width * (wide ? 0.595 : 0.5), height * (tall ? 0.44 : 0.5)];
+    centre = [width * (wide ? 0.595 : 0.5), height * (tall ? 0.41 : 0.5)];
     const free = (wide ? centre[0] : height - centre[1]) / radius - 1.07;
-    const half = wide ? Math.min(free * 0.47, 0.52) : Math.min(free * 0.6, 0.52);
-    const at = wide ? d.vec2f(-1.06 - free / 2, -0.5) : d.vec2f(-0.35, -1.16 - free / 2);
+    const half = wide ? Math.min(free * 0.47, 0.52) : Math.min(free * 0.6, 0.62);
+    const at = wide ? d.vec2f(-1.06 - free / 2, -0.5) : d.vec2f(-0.26, -1.2 - half * 0.7);
     bowl.layout.write({
       size: d.vec2f(width, height),
       centre: d.vec2f(...centre),
@@ -92,8 +94,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     move: slide([CORNER * Math.cos(corner), CORNER * Math.sin(corner)]),
     sides: 0,
   };
-  /** Where the water drifts, on the disk. A straight line there is a geodesic of the water. */
-  let course = bearing(lane(tile, 3)) + Math.PI;
+  /**
+   * The lane the idle view follows, along the real axis. It steers back onto it all the time, since
+   * geodesics part exponentially and rounding alone would lose the lane within a minute.
+   */
+  let rail: Move | undefined = lane(tile, 3);
   let time = 0;
   let beat = 0;
   let swum = 0;
@@ -105,7 +110,22 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const glide = (move: Move) => {
     tile = settle({ move: chain(inverse(move), tile.move), sides: tile.sides }, [0, 0]);
+    if (rail) rail = chain(inverse(move), rail);
     feeding.carry(move);
+  };
+
+  /** How far to carry the water to swim `distance` along the rail, and closer to it. */
+  const follow = (distance: number, dt: number): Complex => {
+    rail ??= lane(tile, nearestSide(tile));
+    const [x, y] = apply(rail, [0, 0]);
+    rail = chain(rail, ahead(-Math.atanh((2 * x) / (1 + x * x + y * y))));
+    const aside = apply(rail, [0, 0])[1] * Math.min(1, dt * 1.6);
+    const angle = bearing(rail);
+    const along = -Math.tanh(distance / 2);
+    return [
+      along * Math.cos(angle) - aside * Math.sin(angle),
+      along * Math.sin(angle) + aside * Math.cos(angle),
+    ];
   };
 
   /** A point of the surface on the disk, held inside the rim. */
@@ -118,6 +138,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const most = Math.min(1, 0.94 / Math.max(far, 1e-6));
     return [at[0] * most, at[1] * most];
   };
+
+  /** Whether a point of the surface is on the water, rather than the table. */
+  const wet = (x: number, y: number) =>
+    Math.hypot(x * screen.width - centre[0], y * screen.height - centre[1]) < radius * 1.02;
 
   const settings: Settings<typeof values> = {
     values,
@@ -134,13 +158,16 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let pulled: Complex = [0, 0];
   const pointing: Pointing = {
     press(x, y) {
+      if (!wet(x, y)) return;
       rested = 0;
       coast = [0, 0];
       if (values.sound) sound.plop();
       feeding.drop(diskAt(x, y), tile, swum, beat);
     },
     drag(x, y, start) {
+      if (start ? !wet(x, y) : !held) return;
       const to = diskAt(x, y);
+      rail = undefined;
       if (!start && held) {
         const move = carry(held, to);
         const middle = apply(move, [0, 0]);
@@ -152,7 +179,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     },
     end() {
       held = undefined;
-      if (Math.hypot(...coast) > 0.1) course = Math.atan2(coast[1], coast[0]);
     },
   };
 
@@ -185,17 +211,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         // It rushes along the lane before a meal, then goes with the fish
         const dash = Math.min(1, Math.max(0, 1 - Math.max(0, meal) / DASH.seconds));
         const rush = values.drift * (1 + DASH.speed * 2 * Math.sin(dash * Math.PI) ** 2);
-        const go: Complex = [
-          (coast[0] + (Math.cos(course) * rush * wake) / 2) * dt,
-          (coast[1] + (Math.sin(course) * rush * wake) / 2) * dt,
-        ];
+        const on: Complex = wake > 0 ? follow(rush * wake * dt, wake * dt) : [0, 0];
+        const go: Complex = [coast[0] * dt + on[0], coast[1] * dt + on[1]];
         const most = Math.min(1, 0.2 / Math.max(Math.hypot(...go), 1e-9));
         glide(slide([go[0] * most, go[1] * most]));
-        meal -= dt;
-        if (rested > REST && meal < 0 && values.meals) {
+        meal = Math.max(meal, rested < REST ? DASH.seconds : 0) - dt;
+        if (rested > REST && meal <= 0) {
           meal = ROUND;
-          const at = time * 2.4;
-          feeding.drop([0.2 * Math.cos(at), 0.2 * Math.sin(at)], tile, swum, beat);
+          // Into the open water in the middle of the tile, with lanes all round it
+          if (values.meals) feeding.drop(apply(inverse(tile.move), [0, 0]), tile, swum, beat);
         }
       }
 
