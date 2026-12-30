@@ -36,9 +36,6 @@ const PANELS = [
   return { ...panel, front, right, up: std.cross(front, right) };
 });
 
-/** What the backdrop passes through between two colours. */
-const PALE = d.vec3f(1.05, 0.95, 0.84);
-
 const room = (direction: d.v3f) => {
   'use gpu';
   let light = std.mix(
@@ -59,8 +56,8 @@ const room = (direction: d.v3f) => {
   return light;
 };
 
-/** What the wallpaper sets for the whole picture, eased from one to the next. */
-export const Set = d.struct({
+/** What the wallpaper sets for the whole picture. */
+export const Dress = d.struct({
   low: d.vec3f,
   /** The wallpaper on the cloth, an index in `WALLPAPERS`. */
   wallpaper: d.f32,
@@ -74,6 +71,10 @@ export const Set = d.struct({
   weave: d.f32,
   /** The verdict's letters on the backdrop. */
   letters: d.vec3f,
+  /** How far the backdrop has rolled down over the one before, whose colours follow. */
+  rolled: d.f32,
+  lowBefore: d.vec3f,
+  highBefore: d.vec3f,
 });
 
 export function createStudio(root: TgpuRoot, verdict: Verdict) {
@@ -89,7 +90,7 @@ export function createStudio(root: TgpuRoot, verdict: Verdict) {
   });
   const source = sky.add(room);
   const { low, high, print, reverse, letters } = SETS[WALLPAPERS[0]];
-  const set = root.createUniform(Set, {
+  const set = root.createUniform(Dress, {
     low,
     high,
     print,
@@ -99,6 +100,9 @@ export function createStudio(root: TgpuRoot, verdict: Verdict) {
     rough: 0.5,
     sheen: 1,
     weave: 1,
+    rolled: 1,
+    lowBefore: low,
+    highBefore: high,
   });
 
   /** The backdrop's light at a pixel: a pool of light behind the phone, falling off upwards. */
@@ -107,7 +111,14 @@ export function createStudio(root: TgpuRoot, verdict: Verdict) {
     const uv = pixel / passes.viewport.$.size;
     const off = (uv - d.vec2f(0.46, 0.66)) * d.vec2f(1.1, 1.35);
     const pool = std.exp(-std.dot(off, off) * 2.6);
-    const glow = std.mix(set.$.high, set.$.low, pool) * std.mix(0.62, 1.05, pool);
+    const now = set.$;
+    const come = std.smoothstep(uv.y, uv.y + 0.35, now.rolled * 1.35);
+    const paper = std.mix(
+      std.mix(now.highBefore, now.lowBefore, pool),
+      std.mix(now.high, now.low, pool),
+      come,
+    );
+    const glow = paper * std.mix(0.62, 1.05, pool);
     return verdict.over(glow, pixel, set.$.letters);
   };
 
@@ -154,9 +165,8 @@ export function createStudio(root: TgpuRoot, verdict: Verdict) {
 
   const fill: Inject = (cfg) => cfg.pipe(light.inject()).pipe(sky.inject());
   let baked = false;
-  /** The wallpaper the backdrop is easing to, from the one before, and how far it has come. */
+  /** The wallpaper it is dressed for, and how far its backdrop has rolled down. */
   let to = 0;
-  let from = 0;
   let come = 1;
 
   return {
@@ -168,23 +178,18 @@ export function createStudio(root: TgpuRoot, verdict: Verdict) {
     /** Dresses the picture for wallpaper `which`, its cloth as rough, glossy and coarse as given. */
     dress(which: number, look: { rough: number; sheen: number; weave: number }) {
       if (which !== to) {
-        from = to;
+        const before = SETS[WALLPAPERS[to]!];
+        set.patch({ rolled: 0, lowBefore: before.low, highBefore: before.high });
         to = which;
         come = 0;
       }
-      const { print: ink, reverse: back, letters: lettering } = SETS[WALLPAPERS[which]!];
-      set.patch({ print: ink, reverse: back, letters: lettering, wallpaper: which, ...look });
+      set.patch({ ...SETS[WALLPAPERS[which]!], wallpaper: which, ...look });
     },
-    /** Eases the backdrop on by `dt` seconds, through a paler light than either end. */
-    ease(dt: number) {
+    /** Rolls the new backdrop down by `dt` seconds. */
+    roll(dt: number) {
       if (come === 1) return;
-      come = Math.min(come + dt / 1.1, 1);
-      const t = come * come * (3 - 2 * come);
-      const pale = 0.8 * Math.sin(t * Math.PI);
-      const a = SETS[WALLPAPERS[from]!];
-      const b = SETS[WALLPAPERS[to]!];
-      const between = (x: d.v3f, y: d.v3f) => std.mix(std.mix(x, y, t), PALE, pale);
-      set.patch({ low: between(a.low, b.low), high: between(a.high, b.high) });
+      come = Math.min(come + dt / 0.9, 1);
+      set.patch({ rolled: come * come * (3 - 2 * come) });
     },
     /** Bakes the softboxes into reflections in the first frame. */
     bake(frame: Frame) {

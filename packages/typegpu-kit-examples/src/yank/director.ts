@@ -6,6 +6,29 @@ import { PACE } from './screen.ts';
 import { PLAYERS, type V3 } from './stage.ts';
 import { createStroke } from './stroke.ts';
 import { sweepAt } from './sweep.ts';
+import {
+  AWAY,
+  CLEAN,
+  DOWN,
+  DRAWN,
+  FAILS_EVERY,
+  FALLING,
+  FASTEST,
+  FEW,
+  GATHERS,
+  HOVER,
+  LASTS,
+  LINGERS,
+  MEASURE,
+  PARTLY,
+  PATIENCE,
+  READ,
+  RISE,
+  SLOW,
+  SNATCH,
+  SUSPENSE,
+  TIRES,
+} from './timing.ts';
 
 export type Phase = 'rest' | 'tug' | 'held' | 'slack' | 'whip' | 'after' | 'lift' | 'lay' | 'drop';
 
@@ -15,56 +38,9 @@ export type Take =
   | { readonly by: 'hem' }
   | { readonly by: 'ray'; readonly origin: V3; readonly direction: V3 };
 
-/** Seconds of the viewer's time each phase lasts. */
-const LASTS = {
-  rest: 0.3,
-  tug: 0.62,
-  slack: 5,
-  after: 4.6,
-  spill: 2.1,
-  lift: 0.45,
-  lay: 1.05,
-  drop: 0.75,
-};
-/** Seconds after the last touch before the idle hand pulls again. */
-const PATIENCE = 6;
-/** Where the idle hand tugs and yanks, towards the viewer and to the right. */
-const AWAY: V3 = [0.5, -0.02, 0.866];
-/** The idle hand's slow pull, which takes everything with it, in metres per second. */
-const SLOW = 1.35;
-/** Of every so many idle rounds, the second is too slow. */
-const FAILS_EVERY = 3;
-/** Seconds of its own time the slow pull lasts, and how fast time runs once things fall. */
-const DRAWN = 2.3;
-const FALLING = 0.3;
-/** Seconds in which it gathers speed, slowly enough for the cloth to take everything along. */
-const GATHERS = 1.4;
-/** So many things still standing are as good as none. */
-const FEW = 2;
-/** Seconds after a slow pull that dropped only some of them until its verdict. */
-const PARTLY = 1.6;
-/** Seconds a verdict is safe from the next press. */
-const READ = 1.4;
-/** How fast a yank reaches its speed, in metres per second squared, and how far it goes on. */
-const SNATCH = { rate: 160, reach: 5.5 };
-/** Seconds after a flick begins in which its top speed still counts. */
-const MEASURE = 0.055;
-/** The fastest a pointer pulls, in metres per second. */
-const FASTEST = 14;
-/** Metres the things hover over the glass while a cloth is laid. */
-const HOVER = 0.36;
-/** Seconds after a yank until the coin starts to lean. */
-const TIRES = 1.2;
-/** Seconds a verdict stays after the coin has fallen. */
-const LINGERS = 1.3;
-/** Seconds after a yank by which its verdict is out, whatever the coin does. */
-const SUSPENSE = 3.2;
-/** So fast a pull by the reader's own hand, in metres per second, leaves the coin spinning on. */
-const CLEAN = 10;
-/** The share of the drop in which they come down, before they are let go. */
-const DOWN = 0.62;
-
 const smooth = (t: number) => t * t * (3 - 2 * t);
+/** Metres the hand is flicked up, so far into a yank. */
+const height = (far: number) => Math.sin(far * SNATCH.often * 2 * Math.PI) * SNATCH.flick;
 const clamp = (x: number, low = 0, high = 1) => Math.min(Math.max(x, low), high);
 
 export interface Tempo {
@@ -91,6 +67,8 @@ export function createDirector(tempo: Tempo) {
   const goal: V3 = [0, 0, 0];
   const way: V3 = [0, 0, 0];
   const stroke = createStroke();
+  /** How near the viewer it took the cloth. */
+  let taken = 0;
   let pressed = false;
   /** Whether the pointer let go since the last frame. */
   let released = false;
@@ -139,6 +117,7 @@ export function createDirector(tempo: Tempo) {
   const hold = (origin: V3, direction: V3) => {
     for (let i = 0; i < 3; i++) hand[i] = goal[i] = stroke.at[i]!;
     stroke.start();
+    taken = stroke.at[2];
     released = false;
     fastest = 0;
     for (let i = 0; i < 3; i++) way[i] = 0;
@@ -159,6 +138,7 @@ export function createDirector(tempo: Tempo) {
     if (grip === 0) return;
     speed = Math.min(speed + SNATCH.rate * run, measured);
     for (let i = 0; i < 3; i++) goal[i] = hand[i]! + way[i]! * speed * run;
+    goal[1] += height(travelled + speed * run) - height(travelled);
     travelled += speed * run;
     if (travelled > SNATCH.reach) grip = 0;
   };
@@ -194,6 +174,7 @@ export function createDirector(tempo: Tempo) {
     held(dt) {
       speed = stroke.clock(dt);
       for (let i = 0; i < 3; i++) goal[i] = stroke.at[i]!;
+      goal[1] += clamp((taken - stroke.at[2]) * RISE.by, 0, RISE.most);
       measured = speed;
       fastest = Math.max(fastest, speed);
       mine = true;
@@ -242,6 +223,7 @@ export function createDirector(tempo: Tempo) {
       round++;
       stack = true;
       turnedOver = true;
+      measured = 0;
       sweepAt(0, hand);
       sweepAt(0, goal);
       reach({ by: 'hem' });
@@ -259,7 +241,6 @@ export function createDirector(tempo: Tempo) {
         return;
       }
       if (since > LASTS.drop) {
-        measured = 0;
         speed = 0;
         enter('rest');
       }
@@ -303,6 +284,10 @@ export function createDirector(tempo: Tempo) {
     /** Whether the verdict still waits for the coin. */
     get waiting() {
       return phase === 'after' && clear && settled === 0 && since < SUSPENSE;
+    },
+    /** Whether the idle hand is too slow this round. */
+    get clumsy() {
+      return clumsy();
     },
     /** Whether the last yank was the pointer's. */
     get mine() {
@@ -377,7 +362,7 @@ export function createDirector(tempo: Tempo) {
       const biting = phase === 'whip' && since > MEASURE;
       const lingering = phase === 'after' && clear && since < 1.1;
       const falling =
-        standing < PLAYERS - 2 && !spilt && !clear && (phase === 'tug' || phase === 'after');
+        standing < PLAYERS - 4 && !spilt && !clear && (phase === 'tug' || phase === 'after');
       const wanted = biting || lingering ? tempo.slow : falling ? FALLING : 1;
       scale += (wanted - scale) * clock.ease(dt, wanted < scale ? 26 : 1.7);
       run = stepped * scale;

@@ -5,7 +5,7 @@ import { d, std, type TgpuRoot } from 'typegpu';
 import type { Cloth } from './cloth.ts';
 
 /** Its radius, in metres. */
-const RADIUS = 0.052;
+const RADIUS = 0.078;
 
 const Spot = d.struct({ position: d.vec4f, at: d.vec2f });
 

@@ -41,7 +41,7 @@ export interface SceneOptions {
 
 /** What each fabric rubs, folds and shines like. */
 const FABRICS = {
-  silk: { slip: 0.26, body: 0.5, drape: 1, air: 7, rough: 0.56, sheen: 1, weave: 1 },
+  silk: { slip: 0.42, body: 0.5, drape: 1, air: 7, rough: 0.56, sheen: 1, weave: 1 },
   cotton: { slip: 0.4, body: 0.5, drape: 0.5, air: 5, rough: 0.72, sheen: 0.35, weave: 1.7 },
   velvet: { slip: 0.55, body: 0.6, drape: 0.8, air: 6, rough: 0.9, sheen: 1.5, weave: 1.2 },
 } as const;
@@ -61,7 +61,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const values = {
     fabric: 'silk' as Fabric,
     /** Speed of the idle hand's yank, in metres per second. */
-    pull: 7.5,
+    pull: 9.7,
     /** How fast time runs during a yank. */
     slow: 0.13,
     sound: 0.7,
@@ -80,7 +80,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     distanceRange: [1.6, 12],
     damping: 5,
   });
-  const screen = targets.create(root, surface, {
+  const picture = targets.create(root, surface, {
     color: { format: 'rgba16float', samples: 4 },
     depth: { format: 'depth24plus', samples: 4 },
     hdr: { format: 'rgba16float', sampled: true },
@@ -112,8 +112,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const under = passes
     .create(root, {
-      color: icons.mirror.color,
+      color: icons.mirror.drawn,
       depth: icons.mirror.depth,
+      resolve: icons.mirror.color,
       camera: view,
       label: 'mirror',
       shared: [faces.sheet],
@@ -123,9 +124,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const scene = passes
     .create(root, {
       camera: view,
-      color: screen.color,
-      depth: screen.depth,
-      resolve: screen.hdr,
+      color: picture.color,
+      depth: picture.depth,
+      resolve: picture.hdr,
       shared: [occlusion, faces.sheet, print.sheet, glass.sheet, verdict.sheet, icons.mirror.color],
     })
     .pipe(studio.fill);
@@ -134,7 +135,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   prepass.add(icons.drawing, veil.drawing, studio.floor);
   studio.light.shadow?.add(icons.drawing, veil.drawing, veil.handle);
 
-  const lens = createLens(root, { view, source: screen.hdr, depth: early.depth });
+  const lens = createLens(root, { view, source: picture.hdr, depth: early.depth });
   const glow = bloom.create(root, { source: lens.blur, settings: { threshold: 1.4, knee: 0.6 } });
   const final = finish.create(root, {
     format: surface.format,
@@ -183,7 +184,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     values,
     knobs: {
       fabric: { options: ['silk', 'cotton', 'velvet'] },
-      pull: { label: 'idle yank (m/s)', min: 0.5, max: 10, step: 0.1 },
+      pull: { label: 'idle yank (m/s)', min: 0.5, max: 14, step: 0.1 },
       slow: { label: 'slow motion', min: 0.05, max: 0.35, step: 0.01 },
       sound: { min: 0, max: 1, step: 0.05 },
     },
@@ -248,15 +249,16 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const steps = sim.update(dt);
       const { take, stack, turnedOver } = director.update(dt, steps / STEPS, bare, standing, lies);
       // A record stands once everything has stopped falling
-      if (was === 'after' && director.phase !== was && director.mine) {
+      if (was === 'after' && director.phase !== was && director.mine && bare) {
         best = Math.max(best, standing);
       }
       was = director.phase;
       if (turnedOver) {
+        standing = PLAYERS;
         wallpaper = (wallpaper + 1) % WALLPAPERS.length;
         dress();
       }
-      studio.ease(dt);
+      studio.roll(dt);
       shot.film(move(), dt, coinAt);
       view.update(dt);
 
@@ -269,8 +271,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         coinAt[2] = position.z;
       }
       const { phase } = director;
-      if (phase === 'rest') standing = PLAYERS;
-      else if (latest && phase !== 'lift' && phase !== 'lay' && phase !== 'drop') {
+      if (latest && phase !== 'rest' && phase !== 'lift' && phase !== 'lay' && phase !== 'drop') {
         let up = 0;
         for (let k = 0; k < COUNT; k++) {
           const body = latest[k]!;
@@ -298,11 +299,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       cloth.begin({
         hand: d.vec3f(...hand),
         dt: fresh ? 1 / STEPS : dtStep,
-        pull: d.vec3f(
-          (goal[0] - hand[0]) / span,
-          (goal[1] - hand[1]) / span,
-          (goal[2] - hand[2]) / span,
-        ),
+        // The steps that settle the first cloth would carry a moving hand too far
+        pull: fresh
+          ? d.vec3f()
+          : d.vec3f(
+              (goal[0] - hand[0]) / span,
+              (goal[1] - hand[1]) / span,
+              (goal[2] - hand[2]) / span,
+            ),
         grip: director.grip,
         slip: fabric.slip,
         air: fabric.air,
@@ -341,10 +345,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       cloth.survey(compute);
       compute.end();
 
-      const over = phase === 'after';
+      const said = verdict.says(director, standing, best);
       lit += ((phase === 'lift' || phase === 'lay' ? 0.35 : 1) - lit) * clock.ease(dt, 4);
-      shown += ((over ? 1 : 0) - shown) * clock.ease(dt, over ? 5 : 8);
-      if (over || fresh) verdict.record(frame, standing, director.speed, best, director.waiting);
+      shown += ((said ? 1 : 0) - shown) * clock.ease(dt, said ? 7 : 8);
+      if (said) verdict.record(frame, said);
       verdict.show(shown, shot.tall);
       fresh = false;
       touch.show(

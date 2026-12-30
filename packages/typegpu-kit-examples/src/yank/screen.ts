@@ -14,12 +14,12 @@ export const GLASS = {
 export const GLASS_HALF = d.vec2f(...GLASS.half);
 const TEXELS = 760;
 /** The gauge: its place, half its length, and the speed at its end, in metres per second. */
-const GAUGE = { z: 0.825, half: 0.36, top: 10 } as const;
+const GAUGE = { z: 0.825, half: 0.36, top: 14 } as const;
 /** Ticks along it. */
-const TICKS = 40;
+const TICKS = 42;
 
 /** Speeds the gauge marks: under the first everything rides along, over the second it holds. */
-export const PACE = { rides: 2, holds: 6.5 } as const;
+export const PACE = { rides: 2, holds: 9 } as const;
 
 const amber = d.vec3f(1, 0.5, 0.1);
 const green = d.vec3f(0.12, 0.9, 0.42);
@@ -78,7 +78,7 @@ export function createScreen(root: TgpuRoot, font: Font) {
       const tick = std.floor(along * TICKS);
       const middle = ((tick + 0.5) / TICKS - 0.5) * 2 * GAUGE.half;
       const speed = ((tick + 0.5) / TICKS) * GAUGE.top;
-      const tall = std.select(d.f32(0.016), 0.026, d.i32(tick) % 8 === 0);
+      const tall = std.select(d.f32(0.016), 0.026, d.i32(tick) % 6 === 0);
       const mark = sdRoundedBox2d(at - d.vec2f(middle, GAUGE.z), d.vec2f(0.0042, tall), 0.004);
       const inside = tick >= 0 && tick < TICKS;
       const seen = std.select(d.f32(0), std.smoothstep(0.0014, -0.0014, mark), inside);

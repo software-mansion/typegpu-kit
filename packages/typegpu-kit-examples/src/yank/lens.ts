@@ -5,7 +5,7 @@ import { std, type d, type TgpuRoot } from 'typegpu';
 import type { V3 } from './stage.ts';
 
 /** The opening, in metres, for the whole phone and for the coin. */
-const OPEN = { wide: 0.006, near: 0.026 };
+const OPEN = { wide: 0.006, near: 0.018 };
 /** Metres behind the focus over which the blur ends, as the letters lie on the backdrop. */
 const BACK = [1, 1.45] as const;
 

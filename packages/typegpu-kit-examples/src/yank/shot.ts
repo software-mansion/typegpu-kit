@@ -45,7 +45,7 @@ const MOVES: Readonly<Record<Move, Offset & { readonly rate: number }>> = {
     yaw: 0.12,
     pitch: 0.04,
     distance: 1.5,
-    height: -0.44,
+    height: -0.6,
     ahead: 0.85,
     aside: 0.1,
     rate: 2.2,
@@ -96,7 +96,7 @@ export function createShot(view: ReturnType<typeof cameras.orbit>) {
       const to = MOVES[move];
       const share = clock.ease(dt, to.rate);
       // A tall picture has less room to come nearer in
-      const near = 1 - tall * 0.75;
+      const near = 1 - tall * 0.85;
       const { goal } = view;
       for (const part of PARTS) {
         const nearer = part === 'distance' && to[part] < 0;

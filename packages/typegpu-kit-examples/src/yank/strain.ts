@@ -10,7 +10,7 @@ const STRIDES = [48, 16, 5, 1] as const;
  * for a particle of 1 kg. The stretch along them gives nothing.
  */
 const GIVES = { shear: d.vec2f(0.56e-6, 3.9e-6), bend: d.vec2f(4.2e-6, 2.36e-5) };
-/** How far one pass moves a particle, over the mean of its corrections. At 1.55 hems buckle into shreds. */
+/** How far one stride's kernel moves a particle, over the mean of its corrections. At 1.55 hems buckle into shreds. */
 const RELAX = 1.2;
 
 /** The kernels that take the strain out of `points`, from the first to the second and back again. */
@@ -30,9 +30,9 @@ export function createStrain(
    * short step meets a constraint once, so its multiplier starts at 0 and the compliance over the
    * step squared is all that softens it.
    */
-  return STRIDES.map((stride, pass) => {
-    const from = points[pass % 2];
-    const to = points[(pass + 1) % 2];
+  return STRIDES.map((stride, k) => {
+    const from = points[k % 2];
+    const to = points[(k + 1) % 2];
     const rest = stride * SPACING;
 
     /** The correction towards a neighbour in `xyz`, and in `w` whether there is one. */
@@ -92,7 +92,7 @@ export function createStrain(
         next += around * (share * moment.$.body * p.w);
       }
       // Not while the cloth is being laid, so that no crumple holds itself shut
-      if (pass === 0 && (tick.$ + moment.$.odd) % 2 === 0 && moment.$.cling === 0)
+      if (k === 0 && (tick.$ + moment.$.odd) % 2 === 0 && moment.$.cling === 0)
         next += parted.$[i].xyz * p.w;
       to.$[i] = d.vec4f(next, p.w);
     });

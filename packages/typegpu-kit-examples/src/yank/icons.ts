@@ -95,8 +95,9 @@ export function createIcons(root: TgpuRoot, options: IconsOptions) {
   });
   /** What the glass mirrors, drawn from under it at half the resolution. */
   const mirror = targets.create(root, surface, {
+    drawn: { format: 'rgba16float', scale: 0.5, samples: 4 },
+    depth: { format: 'depth24plus', scale: 0.5, samples: 4 },
     color: { format: 'rgba16float', scale: 0.5, sampled: true },
-    depth: { format: 'depth24plus', scale: 0.5 },
   });
 
   const place = (vertexIndex: number, flip: number) => {

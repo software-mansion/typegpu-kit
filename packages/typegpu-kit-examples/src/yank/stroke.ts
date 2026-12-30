@@ -4,6 +4,8 @@ import type { V3 } from './stage.ts';
 
 /** Seconds over which its speed is measured, as its events come unevenly. */
 const WINDOW = 0.05;
+/** The least it is measured over, as one frame may hold the events of two. */
+const LEAST = 0.025;
 
 export function createStroke() {
   /** The frames it came through: seconds, x and z. */
@@ -31,8 +33,8 @@ export function createStroke() {
       let k = trail.length - 1;
       while (k > 0 && took < WINDOW) took += trail[k--]![0];
       const [, x, z] = trail[k]!;
+      took = Math.max(took, LEAST);
       trail.splice(0, k);
-      if (took === 0) return 0;
       heading[0] = (at[0] - x) / took;
       heading[2] = (at[2] - z) / took;
       return Math.hypot(heading[0], heading[2]);

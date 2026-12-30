@@ -237,6 +237,9 @@ export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) 
       p = rubbed(p, from, normal, std.max(deep, 0), drift, weight);
     }
 
+    // What the hand holds goes where the hand goes, though not into the phone
+    p = std.mix(d.vec3f(point.xyz), p, point.w);
+    pressed *= point.w;
     const still = d.vec3f();
     const plinth = plateOut(
       p - d.vec3f(0, (FLOOR - PHONE.thick) * 0.5, 0),
@@ -257,8 +260,6 @@ export function createCloth(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>) 
       p = rubbed(p, from, d.vec3f(0, 1, 0), FLOOR + THICK - p.y, still, 0);
     }
 
-    // What the hand holds goes where the hand goes
-    p = std.mix(d.vec3f(point.xyz), p, point.w);
     let velocity = (p - from) / now.dt;
     const speed = std.length(velocity);
     velocity *= std.min(1, FASTEST / std.max(speed, 1e-4));

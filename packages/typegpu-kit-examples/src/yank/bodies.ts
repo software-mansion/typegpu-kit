@@ -106,7 +106,7 @@ export function createSolver(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>,
   shapes.write(shapeRows);
 
   /** Adds what one point of a body rests on. */
-  const rest = (position: d.v3f, arm: d.v3f, velocity: d.v3f) => {
+  const rest = (position: d.v3f, arm: d.v3f, velocity: d.v3f, grip: number) => {
     'use gpu';
     const now = moment.$;
     const p = position + arm;
@@ -118,7 +118,7 @@ export function createSolver(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>,
       const deep = under.z - p.y;
       if (deep < -reach) return;
       const drift = d.vec3f(under.x, 0, under.y);
-      keep(arm, deep, up, std.mix(RUB.glass, now.slip, under.w), drift, -1, -velocity.y);
+      keep(arm, deep, up, std.mix(RUB.glass, now.slip * grip, under.w), drift, -1, -velocity.y);
       return;
     }
     const aside = roundRect(p.xz, PHONE_HALF, PHONE.corner);
@@ -172,7 +172,7 @@ export function createSolver(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>,
       const down = unturned(body.turn, d.vec3f(0, -1, 0));
       for (let k = d.u32(0); k < 8; k++) {
         const arm = turned(body.turn, rimAt(shape, down, k));
-        rest(body.position, arm, velocity + std.cross(spin, arm));
+        rest(body.position, arm, velocity + std.cross(spin, arm), shape.grip);
       }
       // The lowest point of each of a disc's rims, which it rolls and rattles on
       if (shape.coin > 0) {
@@ -180,7 +180,7 @@ export function createSolver(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>,
         for (let k = d.u32(0); k < 2; k++) {
           const face = shape.half.z * (d.f32(k) * 2 - 1);
           const arm = turned(body.turn, d.vec3f(low * shape.corner, face));
-          rest(body.position, arm, velocity + std.cross(spin, arm));
+          rest(body.position, arm, velocity + std.cross(spin, arm), shape.grip);
         }
       }
 
@@ -208,7 +208,7 @@ export function createSolver(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>,
           if (normal.y < 0.15 && std.dot(normal.xz, out) < 0.2) continue;
           const closing = -std.dot(velocity + std.cross(spin, arm), normal);
           const drift = d.vec3f(under.x, 0, under.y);
-          const rub = std.mix(RUB.glass, now.slip, under.w);
+          const rub = std.mix(RUB.glass, now.slip * shape.grip, under.w);
           keep(arm, -way.w, normal, rub, drift, -1, closing);
         }
       }
@@ -330,12 +330,13 @@ export function createSolver(root: TgpuRoot, bodies: TgpuMutable<typeof Bodies>,
         spin *= d.vec3f(1, 0, 1) * (1 - std.min(40 * now.dt, 0.5)) + d.vec3f(0, 1, 0);
       }
       // A spin that tires starts to lean, out of the way its face looks
-      if (now.twist < 0 && body.upright > 0.95) {
+      if (now.twist < 0 && body.upright > 0.93) {
         spin += turned(body.turn, d.vec3f(1, 0, 0)) * (TWIST.lean * now.dt);
       }
       // Rolling friction stops a coin that stands still, and hardly slows one that spins
       const still = now.twist === 0 && std.length(spin) < 4 && body.upright > 0.97;
-      if (grounded) spin *= 1 - std.min(std.select(d.f32(0.08), 6, still) * now.dt, 0.5);
+      const tired = std.select(d.f32(0.08), 0.6, now.twist < 0);
+      if (grounded) spin *= 1 - std.min(std.select(tired, 6, still) * now.dt, 0.5);
     } else if (grounded) {
       spin *= 1 - std.min(0.8 * now.dt, 0.5);
     }

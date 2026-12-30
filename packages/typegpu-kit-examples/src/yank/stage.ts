@@ -158,6 +158,8 @@ export const Shape = d.struct({
   mass: d.f32,
   home: d.vec3f,
   coin: d.f32,
+  /** The share of the cloth's friction it feels: a polished dock glides under tiles that grip. */
+  grip: d.f32,
 });
 export const Shapes = d.arrayOf(Shape, COUNT);
 
@@ -183,6 +185,7 @@ export const shapes = THINGS.map((thing) => {
     mass: thing.mass,
     home: d.vec3f(...homeOf(thing)),
     coin: thing.kind === 'coin' ? 1 : 0,
+    grip: thing.kind === 'dock' ? 0.55 : 1,
   };
 });
 
