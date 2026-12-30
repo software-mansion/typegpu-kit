@@ -10,11 +10,7 @@ const BEND = 1 / 1.24;
 export const Print = d.struct({
   /** The two inks, linear, and the two that take over from them. */
   ink: d.vec3f,
-  /** 1 while lightning swaps ink and paper. */
-  flash: d.f32,
   paper: d.vec3f,
-  /** Radians a pixel spans. */
-  pixel: d.f32,
   nextInk: d.vec3f,
   nextPaper: d.vec3f,
 });
@@ -23,7 +19,7 @@ type Picture = targets.Target<{ format: 'rgba8unorm'; sampled: true }>;
 /** A soft window reflected in the glass, for a reflected direction. */
 const windowIn = (direction: d.v3f) => {
   'use gpu';
-  const towards = std.normalize(d.vec3f(-0.86, 0.72, 0.34));
+  const towards = std.normalize(d.vec3f(-1.1, 0.78, 0.3));
   const right = std.normalize(std.cross(d.vec3f(0, 1, 0), towards));
   const up = std.cross(towards, right);
   const ahead = std.dot(direction, towards);
@@ -58,13 +54,12 @@ export function createGlass(
   const inked = (value: number, fresh: number) => {
     'use gpu';
     const p = Print(print.$);
-    const shown = std.mix(value, 1 - value, p.flash);
+    const shown = std.mix(value, 1 - value, stage.$.flash);
     return std.mix(std.mix(p.ink, p.paper, shown), std.mix(p.nextInk, p.nextPaper, shown), fresh);
   };
 
   const fragment = (uv: d.v2f) => {
     'use gpu';
-    const p = Print(print.$);
     const centre = stage.$.centre;
     const ndc = d.vec2f(uv.x * 2 - 1, 1 - uv.y * 2);
     const base = std.textureSampleLevel(outside.$, linear.$, uv, 0);
@@ -75,7 +70,7 @@ export function createGlass(
     const middle = std.dot(toCentre, ray.direction);
     const miss = ray.direction * middle - toCentre;
     const out = std.length(miss);
-    const pixel = middle * p.pixel;
+    const pixel = middle * stage.$.pixel;
     const covered = std.saturate((1 - out) / pixel + 0.5) * (1 - base.y);
     if (covered > 0) {
       const half = std.sqrt(std.max(1 - out * out, 0));

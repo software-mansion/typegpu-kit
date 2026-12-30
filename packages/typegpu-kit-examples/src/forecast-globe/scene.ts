@@ -19,6 +19,7 @@ import { TABLE } from './parts.ts';
 import { createBuilder } from './shapes.ts';
 import { createShow } from './show.ts';
 import { addPlinth, addTable, addTown } from './town.ts';
+import type { Forecast } from './weather.ts';
 import { createWidget } from './widget.ts';
 
 /** Height of the picture the dots are sized for. */
@@ -31,6 +32,8 @@ const PITCH = 0.15;
 const FRAME = { width: 2.7, height: 3.06, middle: -0.41 };
 /** Towards the sun: from the left, above and in front. */
 const SUN = vec3.normalize([-0.62, 0.95, 0.62]);
+/** How much larger the glass shows what is in it. */
+const MAGNIFIES = 1.3;
 const STEP = 1 / 240;
 
 const linear = (hex: number) => srgbToLinear(hexToRgb(hex));
@@ -159,6 +162,7 @@ export async function createScene(
   /** Where the glass was last knocked, and the seconds since. */
   const knocked = vec3.create(0, 0, 1);
   let sinceKnock = 9;
+  let printed: readonly (Forecast | undefined)[] = [];
 
   /** Turns a world direction into the globe's frame. */
   const intoGlobe = (v: ArrayLike<number>, out: Float32Array) =>
@@ -169,7 +173,7 @@ export async function createScene(
     const [dogX = 0, dogY = 0] = actors.dog;
     const follow = 1 - Math.exp(-dt * 3);
     watched[0]! += (dogX * 0.75 + 0.06 - watched[0]!) * follow;
-    watched[1]! += (Math.min(dogY, 0) * 0.6 + 0.04 - watched[1]!) * follow;
+    watched[1]! += (dogY * 0.9 + 0.15 - watched[1]!) * follow;
     const aspect = surface.width / surface.height;
     const tall = Math.tan(FOV / 2);
     const far = Math.max(FRAME.height / 2 / tall, FRAME.width / 2 / (tall * aspect)) + 0.6;
@@ -208,7 +212,7 @@ export async function createScene(
     crops[13] = -cy / half;
     mat4.multiply(crops, projection, cropped);
     close.write(lookAt, cropped);
-    crop.write(1 / half);
+    crop.write(1 / half / MAGNIFIES);
   };
 
   const ray = { origin: [0, 0, 0], direction: [0, 0, 0] };
@@ -245,7 +249,11 @@ export async function createScene(
       audio.wake();
       show.drag(...reachAt(x, y), start);
     },
-    end: () => show.release(),
+    end() {
+      // A browser may allow sound only once a finger lifts
+      audio.wake();
+      show.release();
+    },
     zoom: (by) => show.zoom(by),
   };
 
@@ -301,6 +309,7 @@ export async function createScene(
         centre: d.vec3f(body.centre[0], body.centre[1], body.centre[2]),
         level: look.level,
         up: d.vec3f(up[0], up[1], up[2]),
+        right: d.vec3f(right[0], right[1], right[2]),
         fog: look.fog,
         near: d.vec3f(toEye[0], toEye[1], toEye[2]),
         slope: d.vec2f(slope[0], slope[1]),
@@ -314,6 +323,7 @@ export async function createScene(
         lamps: look.lamps,
         sunUp: look.sunUp,
         spacing: values.dots * 6.4 * (Math.min(surface.height, surface.width * 1.25) / HEIGHT),
+        pixel: (2 * Math.tan(FOV / 2)) / surface.height,
         whirl: body.whirl,
         swimming: show.forecast.dog === 'swim' && !body.loose ? 1 : 0,
         flash,
@@ -343,14 +353,15 @@ export async function createScene(
       inside.record(frame);
       outside.record(frame);
       const [from, to] = show.inks;
-      glass.print.write({
-        ink: linear(from.ink),
-        paper: linear(from.paper),
-        nextInk: linear(to.ink),
-        nextPaper: linear(to.paper),
-        flash,
-        pixel: (2 * Math.tan(FOV / 2)) / surface.height,
-      });
+      if (from !== printed[0] || to !== printed[1]) {
+        printed = [from, to];
+        glass.print.write({
+          ink: linear(from.ink),
+          paper: linear(from.paper),
+          nextInk: linear(to.ink),
+          nextPaper: linear(to.paper),
+        });
+      }
       glass.record(frame, surface.view(frame));
     },
   };

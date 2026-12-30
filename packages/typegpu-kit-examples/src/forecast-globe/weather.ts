@@ -39,6 +39,8 @@ export interface Forecast {
   readonly ink: number;
   readonly paper: number;
   readonly look: Look;
+  /** What changes once the globe has calmed, for all to see. */
+  readonly later?: Partial<Look>;
   readonly dog: Dog;
   /** The glyph on the widget. */
   readonly glyph: number;
@@ -61,8 +63,8 @@ export const forecasts: readonly Forecast[] = [
     look: {
       sun: 0.75,
       ambient: 0.34,
-      zenith: 0.06,
-      horizon: 0.4,
+      zenith: 0.02,
+      horizon: 0.24,
       ground: 0.5,
       snow: 1,
       lamps: 0,
@@ -134,10 +136,11 @@ export const forecasts: readonly Forecast[] = [
   {
     name: 'Fog',
     temperature: '??',
-    feels: ['feels like a rumour', 'church: unconfirmed', 'feels like nothing'],
+    feels: ['church: unconfirmed', 'feels like a rumour', 'feels like nothing'],
     ink: 0x5c1a52,
     paper: 0xf8c3d8,
     dog: 'roof',
+    later: { level: 0.1 },
     glyph: GLYPH.fog,
     look: {
       sun: 0.6,
@@ -147,7 +150,7 @@ export const forecasts: readonly Forecast[] = [
       ground: 0.7,
       snow: 0,
       lamps: 0,
-      level: -0.2,
+      level: -0.3,
       fog: 1,
       flakes: 0,
       fall: 0.1,
@@ -165,6 +168,7 @@ export const forecasts: readonly Forecast[] = [
     ink: 0xb3200f,
     paper: 0xffc487,
     dog: 'shade',
+    later: { melt: 1 },
     glyph: GLYPH.heat,
     look: {
       sun: 1,
@@ -182,7 +186,7 @@ export const forecasts: readonly Forecast[] = [
       sunUp: 1,
       cloudUp: 0,
       cloudTone: 0.9,
-      melt: 1,
+      melt: 0,
     },
   },
 ];
@@ -198,7 +202,7 @@ export const PLEAS = [
 
 const names = Object.keys(forecasts[0]!.look) as (keyof Look)[];
 
-/** Moves each number of `look` a share of the way to `goal`. */
-export function approach(look: Look, goal: Look, share: number) {
-  for (const name of names) look[name] += (goal[name] - look[name]) * share;
+/** Moves each number of `goal` in `look` a share of the way there. */
+export function approach(look: Look, goal: Partial<Look>, share: number) {
+  for (const name of names) look[name] += ((goal[name] ?? look[name]) - look[name]) * share;
 }

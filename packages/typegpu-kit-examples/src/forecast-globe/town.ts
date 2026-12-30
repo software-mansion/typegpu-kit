@@ -219,7 +219,7 @@ export function addTown(build: Builder) {
   addPine(build, -0.62, -0.3, 1.15);
   addPine(build, 0.17, -0.55, 1.25);
   addPine(build, 0.73, -0.12, 0.9);
-  addPine(build, -0.32, 0.5, 0.72);
+  addPine(build, -0.47, 0.47, 0.62);
   return town;
 }
 

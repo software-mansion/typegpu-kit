@@ -13,6 +13,8 @@ export const Stage = d.struct({
   centre: d.vec3f,
   level: d.f32,
   up: d.vec3f,
+  /** The globe's own x axis. */
+  right: d.vec3f,
   fog: d.f32,
   /** Towards the eye. */
   near: d.vec3f,
@@ -28,8 +30,9 @@ export const Stage = d.struct({
   snow: d.f32,
   lamps: d.f32,
   sunUp: d.f32,
-  /** Pixels between dots. */
+  /** Pixels between dots, and radians a pixel spans. */
   spacing: d.f32,
+  pixel: d.f32,
   whirl: d.f32,
   swimming: d.f32,
   /** 1 while lightning swaps ink and paper. */
@@ -172,6 +175,8 @@ export function createModel(root: TgpuRoot, bytes: ArrayBuffer, count: number, d
     const away = point.world - s.centre;
     const height = std.dot(away, s.up);
     const normal = std.normalize(point.normal);
+    /** Its place on the globe's x and z. */
+    const placed = d.vec2f(std.dot(away, s.right), std.dot(away, std.cross(s.right, s.up)));
 
     let bright = d.f32(tone);
     if (point.part === PART.sky) {
@@ -196,7 +201,8 @@ export function createModel(root: TgpuRoot, bytes: ArrayBuffer, count: number, d
       const surface = std.mix(base, 1, cover);
       const direct = std.max(std.dot(normal, s.sun), 0) * sunlit(point.world, normal, 1);
       const light = s.ambient * (0.8 + 0.35 * normal.y) + s.direct * direct;
-      const seen = surface * light * 1.16;
+      // A tone over 1 glows a little
+      const seen = surface * light * 1.16 + std.max(tone - 1, 0) * 0.5;
       // Pushed towards its two inks, so shapes part at a distance
       bright = std.mix(seen, std.smoothstep(0.06, 0.88, seen), 0.85);
     }
@@ -204,14 +210,16 @@ export function createModel(root: TgpuRoot, bytes: ArrayBuffer, count: number, d
     if (point.part >= PART.town) {
       const depth = std.smoothstep(0.7, -0.5, std.dot(away, s.near));
       const under =
-        (1 - s.fog) * std.smoothstep(0.012, -0.012, height - s.level - std.dot(away.xz, s.slope));
-      bright = std.mix(bright, 0.2 - 0.1 * depth, under * (0.5 + 0.4 * depth));
+        (1 - s.fog) * std.smoothstep(0.012, -0.012, height - s.level - std.dot(placed, s.slope));
+      bright = std.mix(bright, 0.2 - 0.1 * depth, under * (0.62 + 0.33 * depth));
     }
     // The fog is thickest at the back, and hides outlines too
-    if (point.part >= PART.town && point.part !== PART.sky) {
+    if (point.part >= PART.town) {
       const deep = std.smoothstep(0.62, 0.1, std.dot(away, s.near));
+      const sunk = std.smoothstep(s.level + 0.02, s.level - 0.08, height);
       const low = std.smoothstep(s.level + 0.1, s.level - 0.06, height);
-      bright = std.mix(bright, 1, s.fog * low * (0.35 + 0.65 * deep));
+      const lost = std.select(low * (0.35 + 0.65 * deep), d.f32(0), point.part === PART.sky);
+      bright = std.mix(bright, 1, s.fog * std.max(lost, sunk));
     }
     const dark = point.part === PART.sky || (tone >= 0 && tone < 0.45);
     const ink = inkOf(point.uv, bright, dark, point.world);

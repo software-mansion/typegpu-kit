@@ -156,8 +156,10 @@ export function createFlakes(
       velocity = std.mix(target, velocity, std.exp(-w.dt * 7));
       position += velocity * w.dt;
       const out = std.length(position);
-      if (out > WALL) {
-        position *= WALL / out;
+      // Each has a wall of its own, so they fill the globe instead of lining it
+      const wall = WALL * (0.72 + 0.28 * std.fract(d.f32(gid.x) * 0.618));
+      if (out > wall) {
+        position *= wall / out;
       }
       const floor = std.max(floorAt(position.xz), w.level) + flake.size * 0.55;
       if (position.y < floor) {

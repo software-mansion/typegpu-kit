@@ -8,7 +8,7 @@ import type { Dog, Look } from './weather.ts';
 
 const DOG = 1.3;
 /** Where lightning shows its bones: side on, a little off the ground. */
-const STRUCK = [-0.07, -0.23, 0.46];
+const STRUCK = [-0.07, -0.19, 0.46];
 const TURN = Math.PI * 2;
 
 /** Something the liquid can carry off, which finds its way home as it calms. */
@@ -120,18 +120,24 @@ export function createActors() {
       const y = landAt(x, z);
       base.step(dt, body, [x, y + 0.085 - 0.065 * m, z]);
       middle.step(dt, body, [x + 0.02 * m, y + 0.225 - 0.175 * m, z + 0.01]);
-      head.step(dt, body, [x - 0.05 * m, y + 0.335 - 0.25 * m, z + 0.03 * m]);
       clockwise += dt * 0.95;
+      const swims = pose === 'swim';
+      // Its head drifts off after the dog in a flood
+      const behind = clockwise - 1.15;
+      const headed = swims
+        ? [Math.cos(behind) * 0.4 + 0.02, look.level + 0.022, 0.45 + Math.sin(behind) * 0.22]
+        : [x - 0.05 * m, y + 0.335 - 0.25 * m, z + 0.03 * m];
+      head.step(dt, body, headed as [number, number, number]);
       let home: readonly [number, number, number];
       let facing = -0.62;
-      if (pose === 'swim') {
+      if (swims) {
         home = [
           Math.cos(clockwise) * 0.33 - 0.06,
           look.level - 0.085,
           0.5 + Math.sin(clockwise) * 0.13,
         ];
         facing = Math.atan2(-Math.cos(clockwise) * 0.13, -Math.sin(clockwise) * 0.33);
-      } else if (pose === 'roof') home = [0.36, -0.045, -0.2];
+      } else if (pose === 'roof') home = [0.3, Math.max(-0.045, look.level - 0.1), -0.05];
       else if (pose === 'shade') home = [-0.12, landAt(-0.12, 0.52) - 0.05 * DOG, 0.52];
       else home = [-0.1, landAt(-0.1, 0.52), 0.52];
       dog.step(dt, body, home);
@@ -145,7 +151,7 @@ export function createActors() {
       const onHead =
         pose === 'shade' && m > 0.6
           ? ([home[0] + 0.1, home[1] + 0.345, home[2] + 0.1] as const)
-          : ([head.position[0]!, y + 0.385 - 0.25 * m, z + 0.03 * m] as const);
+          : ([headed[0]!, headed[1]! + 0.05, headed[2]!] as const);
       hat.step(dt, body, onHead);
     },
 
@@ -165,7 +171,7 @@ export function createActors() {
       set(body, PART.hat, hat.position, 0, hat, [worn, worn, worn]);
 
       const { loose } = body;
-      const swims = pose === 'swim' || loose;
+      const swims = pose === 'swim' || (pose === 'roof' && look.level > 0) || loose;
       const lies = pose === 'shade' && !loose;
       const bob = pose === 'swim' && !loose ? Math.sin(time * 5) * 0.008 : 0;
       const p = vec3.create(dog.position[0], dog.position[1]! + bob, dog.position[2]);
@@ -216,7 +222,7 @@ export function createActors() {
       mat4.multiply(body.matrix, local, at(PART.cloud));
       const b = look.lamps * c * (bones ? 1.15 : 0.95);
       const hung = [0.29 + sway, 0.43 + (1 - c) * 0.4, 0.13];
-      mat4.translation(bones ? [0.23, 0.57, 0.5] : hung, local);
+      mat4.translation(bones ? [0.23, 0.61, 0.5] : hung, local);
       mat4.scale(local, [b, b, b], local);
       mat4.multiply(body.matrix, local, at(PART.bolt));
     },
