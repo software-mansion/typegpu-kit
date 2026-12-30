@@ -4,15 +4,29 @@
 import type { cameras } from '@typegpu/kit';
 import { vec3, type Vec3 } from 'math';
 import { d, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import { CONES, createBody } from './body.ts';
-import { createLoom, type Cloth, type Orders } from './cloth.ts';
+import { createEar, type Audio } from './audio.ts';
+import { createBody } from './body.ts';
+import { createLoom, type Cloth } from './cloth.ts';
+import type { Orders } from './weave.ts';
 import type { createDrapes } from './drape.ts';
 import { CLOTH, COLOURS, FABRICS } from './fabrics.ts';
 import { GARMENTS, type GarmentName } from './garments.ts';
 import { createLimbs, MAX_TICKS } from './limbs.ts';
 import { groove, idle, lapels, mix, putOn, ramp, twirl, vogue } from './moves.ts';
+import { nearest } from './reach.ts';
 import { SIZES, type Choice, type SizeName, type Tap } from './page.ts';
-import { act, createWearer, go, HOME, indignant, spin, thanks, tugAt, type Act, type Pull } from './wearer.ts';
+import {
+  act,
+  createWearer,
+  go,
+  HOME,
+  indignant,
+  spin,
+  thanks,
+  tugAt,
+  type Act,
+  type Pull,
+} from './wearer.ts';
 
 /** Ticks a second, and the solver's steps in each. */
 export const TICK = 1 / 120;
@@ -32,6 +46,8 @@ const ABOVE = 2.1;
 /** Seconds the old garment lies on the floor, and how long it takes to be dragged away. */
 const LYING = 2.4;
 const DRAGGED = 1.5;
+/** Seconds until its bulk lands. */
+const LANDS = 0.5;
 /** Where the walk out of the picture ends. */
 const OUT = { x: 0.92, z: 1.15, turn: 0 };
 const OUT_TALL = { x: 0.1, z: 1.25, turn: -0.1 };
@@ -51,11 +67,12 @@ interface Piece {
   readonly where: Vec3;
 }
 
-export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrapes>) {
+export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrapes>, audio: Audio) {
   const limbs = createLimbs(root, SUBSTEPS);
   const loom = createLoom(root, limbs, TICK / SUBSTEPS);
   const body = createBody();
   const wearer = createWearer();
+  const ear = createEar(audio);
   const choice: Choice = { garment: 'dress', colour: 0, size: 'M', fabric: 'silk' };
 
   const pieces = (Object.keys(GARMENTS) as GarmentName[]).map((name): Piece => {
@@ -88,11 +105,11 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
   let tall = false;
   let quiet = PATIENCE;
   let chapter = 0;
-  let changed = () => {};
+  let changed: (() => void) | undefined;
   const out = () => (tall ? OUT_TALL : OUT);
 
   // The reader's hand
-  let pull: (Pull & { taken: Vec3; now: Vec3; readonly home: Vec3 }) | undefined;
+  let pull: (Pull & { readonly home: Vec3; readonly before: Vec3 }) | undefined;
   let dragged = 0;
   const ray: cameras.CpuRay<Vec3> = { origin: vec3.create(), direction: vec3.create() };
 
@@ -114,11 +131,13 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
     next.length = SIZES[choice.size].length;
     next.cloth.fit();
     dye(next);
-    changed();
+    changed?.();
   };
   const changing = (name: GarmentName): Act =>
-    act(DRESSING + 0.35, (goal, u) => putOn(goal, ramp(0.14, 1, u) === 0 ? 0 : (u - 0.14) / 0.86), () =>
-      change(name),
+    act(
+      DRESSING + 0.35,
+      (goal, u) => putOn(goal, ramp(0.14, 1, u) === 0 ? 0 : (u - 0.14) / 0.86),
+      () => change(name),
     );
   const sized = (size: SizeName, seconds: number): Act =>
     act(
@@ -137,7 +156,7 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
       },
       () => {
         choice.size = size;
-        changed();
+        changed?.();
       },
     );
 
@@ -169,38 +188,6 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
   /** What nobody does with no one there. */
   const chapters: (() => Act[])[] = [outing, fitting, swap, outing, swap, outing, swap];
 
-  /** Metres from the pointer's ray to the body, and the point of the body nearest it. */
-  const nearest = (at: Vec3) => {
-    let best = 1e3;
-    const point = vec3.create();
-    const start = vec3.create();
-    const end = vec3.create();
-    const test = (radius: number) => {
-      const reach = vec3.dot(vec3.sub(vec3.create(), point, ray.origin), ray.direction);
-      const on = vec3.scaleAndAdd(vec3.create(), ray.origin, ray.direction, reach);
-      const gap = vec3.distance(on, point) - radius;
-      if (gap >= best) return;
-      best = gap;
-      vec3.copy(at, on);
-    };
-    const { girth } = pieceOf(choice.garment);
-    for (const { bone, a, b, ra, rb } of CONES) {
-      if (bone === 'head' || bone.startsWith('foot')) continue;
-      body.at(bone, a, start);
-      body.at(bone, b, end);
-      for (let k = 0; k <= 4; k++) {
-        vec3.lerp(point, start, end, k / 4);
-        test(mix(ra, rb, k / 4) * girth);
-      }
-    }
-    // The skirt round the legs
-    body.at('pelvis', [0, 1, 0], start);
-    for (let k = 0; k <= 6; k++) {
-      vec3.set(point, start[0], mix(1, 0.3, k / 6), start[2]);
-      test(mix(0.14, choice.garment === 'dress' ? 0.32 : 0.16, k / 6) * girth);
-    }
-    return best;
-  };
   /** From the world to the wearer's own axes, and back. */
   const inward = (at: Vec3): Vec3 => {
     const { x, z, turn } = wearer.pose;
@@ -226,7 +213,7 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
     along: d.vec3f(0, 0, -1),
     tug: 0,
     home: d.vec3f(),
-    time,
+    hands: wearer.pose.hands,
   });
 
   const direct = (piece: Piece, dt: number, fan: number) => {
@@ -276,6 +263,7 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
         orders.along = d.vec3f(0, 1, 0);
         orders.reach = 0.001;
       }
+      if (piece.age - dt <= LANDS && piece.age > LANDS) audio.fall();
       if (piece.age - dt <= LYING && piece.age > LYING) {
         orders.eye = d.vec3f(piece.where[0] - 0.2, 2, piece.where[2] + 0.1);
         orders.along = d.vec3f(0, -1, 0);
@@ -314,7 +302,7 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
       if (tap.kind === 'colour' || tap.kind === 'fabric') {
         dye(pieceOf(choice.garment));
         wearer.home();
-        wearer.perform([spin(1, 1.25, twirl)], true);
+        wearer.perform([spin(1, 1.7, twirl)], true);
       }
       if (tap.kind === 'size') {
         choice.size = tap.value;
@@ -322,17 +310,29 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
         wearer.perform([sized(tap.value, 1.7)], true);
       }
       if (tap.kind === 'bag') wearer.perform(thanks);
-      changed();
+      changed?.();
     },
 
     /** Takes hold of the cloth under the ray, or of the turntable beside it. */
     hold(x: number) {
       touch();
       const at = vec3.create();
-      const near = nearest(at);
+      const near = nearest(
+        at,
+        body,
+        ray,
+        pieceOf(choice.garment).girth,
+        choice.garment === 'dress',
+      );
       if (near < 0.035 && pieceOf(choice.garment).dressing <= 0) {
         const taken = inward(at);
-        pull = { taken, now: vec3.clone(taken), home: vec3.clone(taken), age: 0 };
+        pull = {
+          taken,
+          now: vec3.clone(taken),
+          home: vec3.clone(taken),
+          before: vec3.clone(taken),
+          age: 0,
+        };
         pieceOf(choice.garment).cloth.grab();
         wearer.perform([]);
         return;
@@ -360,6 +360,7 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
     },
     release() {
       touch();
+      if (pull) audio.snatch();
       if (pull && pull.age > 0.5) wearer.perform(indignant);
       pull = undefined;
       wearer.dial.held = false;
@@ -396,6 +397,9 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
         for (let k = -1; k < MAX_TICKS; k++) limbs.write(body, k);
       }
       limbs.upload();
+      const hauled = pull ? vec3.distance(pull.now, pull.before) / Math.max(dt, TICK) : 0;
+      if (pull) vec3.copy(pull.before, pull.now);
+      audio.stir(ear(wearer.pose, dt) + hauled, choice.fabric);
 
       for (const piece of pieces) {
         piece.age += dt;

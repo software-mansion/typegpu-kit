@@ -22,7 +22,9 @@ export const smooth = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
-export const range = <T>(n: number, of: (i: number) => T) => Array.from({ length: n }, (_, i) => of(i));
+export const backwards = <T>(list: readonly T[]) => list.map((_, i) => list[list.length - 1 - i]!);
+export const range = <T>(n: number, of: (i: number) => T) =>
+  Array.from({ length: n }, (_, i) => of(i));
 
 const out = vec3.create();
 /** Moves `at` to `lift` from the body, wholly from inside and by `pull` from outside. */
@@ -35,7 +37,12 @@ export interface YokeCut {
   /** Metres it lies off the body. */
   readonly lift: number;
   /** The neck's radius across and its height, and how far it dips in front. */
-  readonly neck: { readonly wide: number; readonly deep: number; readonly y: number; readonly dip: number };
+  readonly neck: {
+    readonly wide: number;
+    readonly deep: number;
+    readonly y: number;
+    readonly dip: number;
+  };
   /** The sleeve's radius where it starts. */
   readonly arm: number;
   readonly rows: number;
@@ -65,6 +72,8 @@ const ARMHOLE = 0.075;
 /** Half the turn round the arm that the yoke covers; the rest is under the arm. */
 const OVER = 140 * DEGREES;
 
+const spread = (i: number, n: number, from: number, to: number) => mix(from, to, (i + 0.5) / n);
+
 /** Sews the yoke, and returns the rings the body and the sleeves go on from. */
 export function yoke(tailor: Tailor, cut: YokeCut) {
   const { lift, neck, rows, y } = cut;
@@ -72,12 +81,11 @@ export function yoke(tailor: Tailor, cut: YokeCut) {
   // Columns run from the wearer's left round the front to their right, then round the back
   const columns: { theta: number; end: Vec3; limb: readonly BoneName[] }[] = [];
   const torso = (theta: number): Vec3 => [0.17 * Math.cos(theta), y, 0.13 * Math.sin(theta)];
-  const spread = (i: number, n: number, from: number, to: number) => mix(from, to, (i + 0.5) / n);
   const front = (i: number) => {
     const theta = spread(i, FRONT, 25, 155) * DEGREES;
     columns.push({ theta, end: torso(spread(i, FRONT, 32, 148) * DEGREES), limb: TORSO });
   };
-  const sleeve = (side: 1 | -1) => {
+  const shoulder = (side: 1 | -1) => {
     for (let i = 0; i < SLEEVE; i++) {
       const theta = side < 0 ? spread(i, SLEEVE, 155, 205) : spread(i, SLEEVE, 335, 385);
       const angle = spread(i, SLEEVE, OVER, -OVER) * (side < 0 ? 1 : -1);
@@ -87,12 +95,12 @@ export function yoke(tailor: Tailor, cut: YokeCut) {
   };
   if (open) for (let i = FRONT / 2; i < FRONT; i++) front(i);
   else for (let i = 0; i < FRONT; i++) front(i);
-  sleeve(-1);
+  shoulder(-1);
   for (let i = 0; i < FRONT; i++) {
     const theta = spread(i, FRONT, 205, 335) * DEGREES;
     columns.push({ theta, end: torso(spread(i, FRONT, 212, 328) * DEGREES), limb: TORSO });
   }
-  sleeve(1);
+  shoulder(1);
   if (open) for (let i = 0; i < FRONT / 2; i++) front(i);
 
   const count = columns.length;
@@ -127,9 +135,8 @@ export function yoke(tailor: Tailor, cut: YokeCut) {
       }
     }
   }
-  const points = grid.map((row) =>
-    row.map((at, c) => tailor.point(at, lift, columns[c]!.limb)),
-  );
+  const points = grid.map((row) => row.map((at, c) => tailor.point(at, lift, columns[c]!.limb)));
+  hold(tailor, points, 0.2);
   return { points, count };
 }
 
@@ -164,8 +171,8 @@ export function part(tailor: Tailor, last: readonly number[], cut: YokeCut) {
   return {
     body,
     sleeves: [
-      { side: -1 as const, ring: [...armR, ...underR.slice().reverse()] },
-      { side: 1 as const, ring: [...armL, ...underL.slice().reverse()] },
+      { side: -1 as const, ring: [...armR, ...backwards(underR)] },
+      { side: 1 as const, ring: [...armL, ...backwards(underL)] },
     ],
   };
 }
@@ -211,6 +218,7 @@ export function sleeve(tailor: Tailor, side: 1 | -1, ring: readonly number[], cu
       });
     }),
   ];
+  hold(tailor, grid.slice(1), 0.08);
   hold(tailor, grid.slice(-2), 0.6);
   tailor.panel({
     rows: grid,
@@ -223,11 +231,14 @@ export function sleeve(tailor: Tailor, side: 1 | -1, ring: readonly number[], cu
   return grid;
 }
 
-/** Keeps rows where they were fitted, as elastic would. */
+/** Lets rows hang clear of the arms, so that a hand on a hip does not catch them, `slip` over a slip. */
+export const clear = (tailor: Tailor, rows: readonly (readonly number[])[], slip = false) => {
+  for (const i of rows.flat()) tailor.clear[i] = slip ? 2 : 1;
+};
+/** Keeps rows near where they were fitted, from 1 as elastic would. */
 export const hold = (tailor: Tailor, rows: readonly (readonly number[])[], firmly: number) => {
   for (const i of rows.flat()) tailor.held[i] = firmly;
 };
-
 
 type Grid = readonly (readonly number[])[];
 /** Threads down every column, on through each panel sewn to the last row of the one before. */

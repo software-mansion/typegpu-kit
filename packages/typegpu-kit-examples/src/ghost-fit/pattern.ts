@@ -43,7 +43,7 @@ export interface Pattern {
   readonly quads: number;
   /** x, y, z as worn in the fitting pose, and how far the point keeps from the body. */
   readonly worn: Float32Array;
-  /** Metres to the nearest opening, how hard the point is held, and 1 for one worn underneath. */
+  /** Metres to the nearest opening, how hard the point is held, 1 if worn under another, 1 if clear of the arms. */
   readonly edge: Float32Array;
   /** Up to four bones and their weights. */
   readonly bones: Uint32Array;
@@ -68,6 +68,7 @@ export function createTailor() {
   const worn: Vec3[] = [];
   const lifts: number[] = [];
   const held: number[] = [];
+  const clear: number[] = [];
   const limbs: (readonly BoneName[])[] = [];
   const corners: number[] = [];
   const cloth: number[] = [];
@@ -107,6 +108,7 @@ export function createTailor() {
   return {
     worn,
     held,
+    clear,
 
     /** What was sewn so far is worn under what comes next. */
     layer() {
@@ -118,6 +120,7 @@ export function createTailor() {
       worn.push(vec3.clone(at));
       lifts.push(lift);
       held.push(0);
+      clear.push(0);
       limbs.push(limb);
       const i = worn.length - 1;
       around.push(i, i, i, i);
@@ -189,7 +192,10 @@ export function createTailor() {
       if (count > 32768) throw new Error(`A garment of ${count} points is too large.`);
 
       // An edge of the mesh with a quad on one side only is open
-      const sides = new Map<number, { a: number; b: number; inA: number; inB: number; n: number }>();
+      const sides = new Map<
+        number,
+        { a: number; b: number; inA: number; inB: number; n: number }
+      >();
       const side = (a: number, b: number, inA: number, inB: number) => {
         if (a === b) return;
         const found = sides.get(key(a, b));
@@ -263,7 +269,9 @@ export function createTailor() {
         count,
         quads: corners.length / 4,
         worn: Float32Array.from(worn.flatMap((at, i) => [at[0], at[1], at[2], lifts[i]!])),
-        edge: Float32Array.from(worn.flatMap((_, i) => [reach[i]!, held[i]!, i < under ? 1 : 0])),
+        edge: Float32Array.from(
+          worn.flatMap((_, i) => [reach[i]!, held[i]!, i < under ? 1 : 0, clear[i]!]),
+        ),
         ...skin,
         around: Uint32Array.from(around),
         threads: packed,
@@ -292,7 +300,10 @@ function skinned(worn: readonly Vec3[], limbs: readonly (readonly BoneName[])[])
       const gap = Math.max(0.01, vec3.distance(from, vec3.scale(way, way, t)) - ra);
       best.set(bone, Math.min(best.get(bone) ?? 1e3, gap));
     }
-    const four = [...best].sort((a, b) => a[1] - b[1]).slice(0, 4);
+    const four = [...best];
+    // Sort in place because Hermes has no `toSorted`
+    four.sort((a, b) => a[1] - b[1]);
+    four.splice(4);
     const total = four.reduce((sum, [, gap]) => sum + gap ** -3, 0);
     four.forEach(([bone, gap], k) => {
       bones[i * 4 + k] = BONES.indexOf(bone);

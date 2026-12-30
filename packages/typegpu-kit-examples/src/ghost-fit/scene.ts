@@ -18,6 +18,7 @@ import type { Loaded } from '../assets.ts';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import type { assets } from './assets.ts';
+import { createAudio } from './audio.ts';
 import { createDrapes } from './drape.ts';
 import { COLOURS, FABRICS, type FabricName } from './fabrics.ts';
 import { MAX_TICKS } from './limbs.ts';
@@ -54,8 +55,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     shading: { sunShadow: shading.softSun(0.13, 24) },
     shadow: { extent: 3.6, size: 2048, bias: { constant: 1, slope: 1.5 } },
   });
+  const audio = createAudio();
   const drapes = createDrapes(root);
-  const show = createShow(root, drapes);
+  const show = createShow(root, drapes, audio);
   const page = createPage(root, text.font(root, options.font), surface);
 
   const prepass = passes.create(root, { depth: screen.early, camera: view });
@@ -84,7 +86,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let bag = 0;
   const paper = d.vec3f(COLOURS.dress[0]!.paper);
 
-  const values = { size: 'M' as SizeName, fabric: 'silk' as FabricName, fan: 0 };
+  const values = { size: 'M' as SizeName, fabric: 'silk' as FabricName, fan: 0, sound: true };
   show.onChange(() => {
     values.size = show.choice.size;
     values.fabric = show.choice.fabric;
@@ -95,8 +97,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       size: { options: Object.keys(SIZES) as SizeName[], live: true },
       fabric: { options: Object.keys(FABRICS) as FabricName[], live: true },
       fan: { label: 'studio fan', min: 0, max: 6, step: 0.1 },
+      sound: {},
     },
     write(key) {
+      if (key === 'sound') audio.set(values.sound);
       if (key === 'size') show.choose({ kind: 'size', value: values.size });
       if (key === 'fabric') show.choose({ kind: 'fabric', value: values.fabric });
     },
@@ -112,12 +116,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     press(x, y) {
       const tap = page.tapAt(x, y);
       if (!tap) return;
+      audio.wake();
+      audio.tick();
       if (tap.kind === 'bag') bag++;
       show.choose(tap);
     },
     drag(x, y, start) {
       aim(x, y);
-      if (start) show.hold(x);
+      if (start) {
+        audio.wake();
+        show.hold(x);
+      }
       holding = true;
     },
     end() {
@@ -179,5 +188,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       scene.record(frame);
       final.record(frame, surface.view(frame));
     },
+
+    destroy: () => audio.destroy(),
   };
 }

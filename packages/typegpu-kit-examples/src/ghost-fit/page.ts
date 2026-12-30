@@ -195,7 +195,9 @@ export function createPage(root: TgpuRoot, font: Font, surface: Surface) {
 
   const tabs = (choice: Choice, right: number, y: number, gap: number) => {
     let x = right;
-    for (const name of keys(STORY).reverse()) {
+    const names = keys(STORY);
+    for (let i = names.length - 1; i >= 0; i--) {
+      const name = names[i]!;
       const chosen = name === choice.garment;
       const { tab } = STORY[name];
       const wide = tab.length * 8.6;

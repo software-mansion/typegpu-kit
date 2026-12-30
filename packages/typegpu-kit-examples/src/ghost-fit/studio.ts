@@ -89,7 +89,8 @@ export function createStudio(root: TgpuRoot) {
       const ndc = d.vec2f(uv.x * 2 - 1, 1 - uv.y * 2);
       const ray = cameras.rayOf(cameras.current.$, ndc);
       const inside = uv.x > photo.x && uv.x < photo.z && uv.y > photo.y && uv.y < photo.w;
-      const floorAt = ray.origin + ray.direction * (-ray.origin.y / std.min(ray.direction.y, -1e-4));
+      const floorAt =
+        ray.origin + ray.direction * (-ray.origin.y / std.min(ray.direction.y, -1e-4));
 
       if (inside) {
         const at = roll(ray.origin, ray.direction);
@@ -97,7 +98,9 @@ export function createStudio(root: TgpuRoot) {
         const normal = std.normalize(d.vec3f(0, 1 - wall, wall + 0.01));
         const share = shading.sunShare(shading.pointAt(at, normal));
         // Light pools on the roll behind the wearer and falls off toward its edges
-        const pool = std.exp(-std.dot(at.xy - d.vec2f(-0.25, 1.35), at.xy - d.vec2f(-0.25, 1.35)) * 0.28);
+        const pool = std.exp(
+          -std.dot(at.xy - d.vec2f(-0.25, 1.35), at.xy - d.vec2f(-0.25, 1.35)) * 0.28,
+        );
         const lit = 0.74 + 0.36 * pool * wall + 0.2 * (1 - wall);
         const shadow = std.mix(paper * 0.42 + 0.2, d.vec3f(1), share);
         return d.vec4f(paper * lit * shadow, 1);
@@ -105,7 +108,8 @@ export function createStudio(root: TgpuRoot) {
       // The page is flat white but for the shadow on its floor
       const onFloor = ray.direction.y < -1e-3 && floorAt.z > -WALL && floorAt.z < 3;
       const share = shading.sunShare(shading.pointAt(floorAt, d.vec3f(0, 1, 0)));
-      const fade = std.smoothstep(-WALL, -WALL + 0.8, floorAt.z) * std.select(d.f32(0), d.f32(1), onFloor);
+      const fade =
+        std.smoothstep(-WALL, -WALL + 0.8, floorAt.z) * std.select(d.f32(0), d.f32(1), onFloor);
       const shadow = std.mix(d.vec3f(1), d.vec3f(0.66, 0.65, 0.68), (1 - share) * fade);
       return d.vec4f(studio.$.page * shadow, 1);
     },

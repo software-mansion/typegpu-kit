@@ -103,6 +103,8 @@ export const CONES: readonly RestCone[] = [
   ...mirrored(cone('footL', [0.1, 0.06, -0.02], [0.105, 0.035, 0.13], 0.045, 0.03)),
 ];
 
+/** Radii of the slip worn under a skirt, one more cone after `CONES`, that keeps it from the legs. */
+const SLIP = [0.085, 0.06] as const;
 /** Metres a full breath adds to the ribs. */
 const BREATH = 0.007;
 /** How closely the cones blend into one skin, per metre. */
@@ -157,6 +159,8 @@ export interface Pose {
   footR: Vec3;
   pitchL: number;
   pitchR: number;
+  /** How far the hands are for the cloth, from 0 to 1. */
+  hands: number;
   /** How full the lungs are, from -1 to 1. */
   breath: number;
 }
@@ -182,6 +186,8 @@ function aligned(out: Quat, from: Vec3, bent: Vec3, to: Vec3, pole: Vec3) {
   const angle = Math.atan2(vec3.dot(wanted, side), vec3.dot(wanted, now));
   return quat.multiply(out, quat.setAxisAngle(quat.create(), to, angle), out);
 }
+
+const other = ([x, y, z]: Vec3): Vec3 => [-x, y, z];
 
 /** The body posed: each bone's turn and joint, then the cones and bones packed for the GPU. */
 export function createBody() {
@@ -239,7 +245,6 @@ export function createBody() {
 
   const thighRest = vec3.normalize(vec3.create(), vec3.sub(vec3.create(), REST.shinL, REST.thighL));
   const shinRest = vec3.normalize(vec3.create(), vec3.sub(vec3.create(), REST.footL, REST.shinL));
-  const other = ([x, y, z]: Vec3): Vec3 => [-x, y, z];
   const target = vec3.create();
   const pole = vec3.create();
 
@@ -286,7 +291,7 @@ export function createBody() {
       }
     },
 
-    /** Packs the cones, as `Cone` lays them out, from float `from` of `out`. */
+    /** Packs the cones and the slip, as `Cone` lays them out, from float `from` of `out`. */
     packCones(out: Float32Array, from: number) {
       CONES.forEach(({ bone, a, b, ra, rb }, i) => {
         const base = from + i * CONE_FLOATS;
@@ -296,6 +301,13 @@ export function createBody() {
         out.set(at(bone, b, local), base + 4);
         out[base + 7] = rb + swell;
       });
+      // The slip: from between the thighs to between the ankles, wherever they are
+      const base = from + CONES.length * CONE_FLOATS;
+      out.set(at('pelvis', [0, 0.84, 0], local), base);
+      out[base + 3] = SLIP[0];
+      vec3.lerp(local, joints[index.footL]!, joints[index.footR]!, 0.5);
+      out.set(local, base + 4);
+      out[base + 7] = SLIP[1];
     },
 
     /** Packs the bones, as `Bone` lays them out, from float `from` of `out`. */
@@ -310,4 +322,7 @@ export function createBody() {
   };
 }
 export type Body = ReturnType<typeof createBody>;
-export const FLOATS = { cones: CONES.length * CONE_FLOATS, bones: BONES.length * BONE_FLOATS };
+export const FLOATS = {
+  cones: (CONES.length + 1) * CONE_FLOATS,
+  bones: BONES.length * BONE_FLOATS,
+};

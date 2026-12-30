@@ -128,6 +128,7 @@ export function createWearer() {
     update(dt: number, pull: Pull | undefined) {
       clock += dt;
       if (!playing) start();
+      goal.hands = 0;
       if (playing) {
         since += dt;
         const u = Math.min(1, since / playing.seconds);

@@ -4,7 +4,8 @@
 import { cameras, passes, shading } from '@typegpu/kit';
 import { perlin3d } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
-import { Rest, type Cloth } from './cloth.ts';
+import type { Cloth } from './cloth.ts';
+import { Rest } from './weave.ts';
 import { PART, TUBE, type Pattern } from './pattern.ts';
 import { bounce, softboxes } from './studio.ts';
 
@@ -107,16 +108,8 @@ const face = (side: 1 | -1, pieces: number) => (vertexIndex: number, instanceInd
     onto(flat, pe, ne),
     at,
   );
-  const above = std.mix(
-    drape.$.rest[corners.x].edge.x,
-    drape.$.rest[corners.y].edge.x,
-    at.x,
-  );
-  const below = std.mix(
-    drape.$.rest[corners.z].edge.x,
-    drape.$.rest[corners.w].edge.x,
-    at.x,
-  );
+  const above = std.mix(drape.$.rest[corners.x].edge.x, drape.$.rest[corners.y].edge.x, at.x);
+  const below = std.mix(drape.$.rest[corners.z].edge.x, drape.$.rest[corners.w].edge.x, at.x);
   const edge = std.mix(above, below, at.y);
   // Two faces only near an opening, where its thickness shows
   const thick = drape.$.look.thick * (1 - std.smoothstep(0.01, 0.03, edge));
@@ -193,7 +186,8 @@ const shaded = (vertex: d.Infer<typeof Vertex>, seen: number) => {
   let color = std.mix(look.outer, look.inner, inside);
   let relief = twill * look.weave * 0.5 + slub * look.weave * 0.6;
   let sheen = look.sheen;
-  const satin = look.satin * (1 - inside * 0.55) * std.select(d.f32(1), d.f32(0.2), vertex.edge < 0);
+  const satin =
+    look.satin * (1 - inside * 0.55) * std.select(d.f32(1), d.f32(0.2), vertex.edge < 0);
   if (part === PART.trim) color = std.mix(look.trim, color, inside * 0.7);
   if (part === PART.second) color = std.mix(look.second, look.inner, inside);
   if (part === PART.band) color = std.mix(look.second, look.inner, inside);
@@ -221,7 +215,11 @@ const shaded = (vertex: d.Infer<typeof Vertex>, seen: number) => {
   const sun = env.sunColor * (env.sunIntensity * share);
 
   let open = std.exp((-std.max(vertex.edge, 0) * inside * 0.69) / DARKENING);
-  open = std.mix(d.f32(1), 0.3 + 0.7 * open, inside * std.select(d.f32(1), d.f32(0), part === PART.collar));
+  open = std.mix(
+    d.f32(1),
+    0.3 + 0.7 * open,
+    inside * std.select(d.f32(1), d.f32(0), part === PART.collar),
+  );
   const ao = shading.occlusion.$ === null ? 1 : shading.occlusion.$(vertex.world);
   // A little of the cloth's own colour fills its folds
   const shade = std.pow(d.vec3f(open * ao), 1.15 - color * 0.75);
@@ -249,7 +247,9 @@ const shaded = (vertex: d.Infer<typeof Vertex>, seen: number) => {
     const fresnel = 0.05 + 0.95 * std.pow(graze, 5);
     const tint = std.mix(std.pow(color, d.vec3f(0.62)), d.vec3f(1), 0.04 + fresnel * 0.4);
     const amount = satin * (0.15 + fresnel * 0.5);
-    light += tint * (gleam * shade * amount * 1.7 + sun * (lobe * satin * 0.34 * std.saturate(toward * 4)));
+    light +=
+      tint *
+      (gleam * shade * amount * 1.7 + sun * (lobe * satin * 0.34 * std.saturate(toward * 4)));
   }
   return d.vec4f(light, 1);
 };
@@ -298,6 +298,7 @@ export function createDrapes(root: TgpuRoot) {
       hems: hemBuffer,
       look,
     });
+    root.unwrap(group);
     return { look, group, quads, edges, shown: false };
   };
 

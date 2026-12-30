@@ -3,12 +3,14 @@
 
 import { grid } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
-import type { Limbs } from './limbs.ts';
+import { drift, worn, type Limbs } from './limbs.ts';
 import { THREAD, type Pattern } from './pattern.ts';
+import { cloth, Fabric, motion, Orders, Rest, Taken, taking, Thread, weave } from './weave.ts';
 
 const WORKGROUP = 64;
-/** Metres kept between two layers of cloth. */
-const LAYER = 0.011;
+/** Metres kept between two layers of cloth, and the radius of the patch a point stands for. */
+const LAYER = 0.009;
+const PATCH = 0.014;
 const GRAVITY = 9.81;
 /** No point moves faster, in metres a second, however wild the drag. */
 const FASTEST = 9;
@@ -18,83 +20,7 @@ const HANDFUL = 0.075;
 const POINT_BITS = 15;
 const POINT_MASK = 0x7fff;
 
-/** What a cloth is made of: how it hangs, folds and slides. */
-export const Fabric = d
-  .struct({
-    /** Give of the threads, of the weave on the slant and of a fold, in metres a newton. */
-    stretch: d.f32,
-    shear: d.f32,
-    fold: d.f32,
-    /** Share of its speed across the cloth that the air takes, a second. */
-    air: d.f32,
-    /** Speed lost inside the cloth, a second. */
-    damping: d.f32,
-    friction: d.f32,
-  })
-  .$name('Fabric');
-
-/** What a garment is told each frame. */
-export const Orders = d
-  .struct({
-    /** The size's girth and length over the cut's. */
-    size: d.vec2f,
-    /** How firmly every point follows the body it was fitted on, and how firmly held ones do. */
-    follow: d.f32,
-    hold: d.f32,
-    /** Where the fitting stands off the body while the garment comes or goes. */
-    offset: d.vec3f,
-    /** How far the body fills the garment: 0 for nobody at all. */
-    filled: d.f32,
-    /** The air's own speed. */
-    wind: d.vec3f,
-    /** How firmly the handful follows the pointer. */
-    grip: d.f32,
-    /** The pointer's ray, and how far along it the handful goes, or 0 for as far as it was taken. */
-    eye: d.vec3f,
-    reach: d.f32,
-    along: d.vec3f,
-    /** How far the wearer has pulled the handful back to `home`. */
-    tug: d.f32,
-    home: d.vec3f,
-    time: d.f32,
-  })
-  .$name('Orders');
-
-export const Rest = d
-  .struct({
-    /** Place in the fitting pose, and metres kept from the body. */
-    worn: d.vec4f,
-    weights: d.vec4f,
-    bones: d.vec4u,
-    around: d.vec4u,
-    /** Metres to the nearest opening, how firmly the point is held, and 1 under another layer. */
-    edge: d.vec3f,
-  })
-  .$name('Rest');
-const Thread = d.struct({ a: d.u32, b: d.u32, length: d.f32, kind: d.u32 }).$name('Thread');
 const Near = d.struct({ at: d.vec3f, id: d.u32 }).$name('Near');
-const Taken = d.struct({ rank: d.atomic(d.u32), reach: d.f32, middle: d.vec3f }).$name('Taken');
-
-const cloth = tgpu.bindGroupLayout({
-  points: { storage: d.arrayOf(d.vec4f), access: 'mutable' },
-  rest: { storage: d.arrayOf(Rest), access: 'readonly' },
-  orders: { uniform: Orders },
-  fabric: { uniform: Fabric },
-});
-const motion = tgpu.bindGroupLayout({
-  before: { storage: d.arrayOf(d.vec4f), access: 'mutable' },
-  speeds: { storage: d.arrayOf(d.vec4f), access: 'mutable' },
-  normals: { storage: d.arrayOf(d.vec4f), access: 'mutable' },
-});
-const weave = tgpu.bindGroupLayout({
-  threads: { storage: d.arrayOf(Thread), access: 'readonly' },
-  batch: { uniform: d.vec2u },
-});
-const taking = tgpu.bindGroupLayout({
-  taken: { storage: Taken, access: 'mutable' },
-  /** Where each point of the handful was from its middle, and how firmly it is in hand. */
-  grips: { storage: d.arrayOf(d.vec4f), access: 'mutable' },
-});
 
 const byPoint = tgpu.computeFn({
   workgroupSize: [WORKGROUP],
@@ -103,8 +29,6 @@ const byPoint = tgpu.computeFn({
 
 /** Creates the kernels every garment is stepped with, `step` seconds at a time. */
 export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
-  const { drift } = limbs;
-
   const falling = root.createComputePipeline({
     compute: byPoint(({ gid }) => {
       'use gpu';
@@ -125,14 +49,17 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
       speed *= std.min(1, FASTEST / std.max(std.length(speed), 0.001));
       let next = at + speed * step;
 
-      const follow = std.max(orders.follow, orders.hold * rest.edge.y);
+      const held = rest.edge.y;
+      const holding = orders.hold * (0.4 + held * 0.6) * std.sign(held);
+      const follow = std.max(orders.follow, holding);
       if (follow > 0) {
-        const fitted = limbs.worn(rest.worn.xyz, rest.bones, rest.weights) + orders.offset;
+        const fitted = worn(rest.worn.xyz, rest.bones, rest.weights) + orders.offset;
         const away = fitted - next;
-        // A held point may stray a little, more in a size too large
-        const slack = std.select((orders.size.x - 0.9) * 0.12, d.f32(0), orders.follow > 0);
+        // The less firmly it is held the further it may stray, and in a size too large more so
+        const stray = std.max((orders.size.x - 0.9) * 0.12, 0.002) / std.max(held, 0.01);
+        const slack = std.select(stray, d.f32(0), orders.follow > 0);
         const gap = std.length(away);
-        next += away * ((follow * std.max(gap - std.max(slack, 0), 0)) / std.max(gap, 0.0001));
+        next += away * ((follow * std.max(gap - slack, 0)) / std.max(gap, 0.0001));
       }
       const grip = taking.$.grips[i];
       if (grip.w > 0 && orders.grip > 0) {
@@ -184,7 +111,12 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
       let at = d.vec3f(cloth.$.points[i].xyz);
 
       if (orders.filled > 0.01) {
-        const body = drift(at, orders.filled);
+        const body = drift(
+          at,
+          orders.filled,
+          std.sign(cloth.$.rest[i].clear) * (1 - orders.hands),
+          cloth.$.rest[i].clear - 1,
+        );
         const deep = lift * orders.filled - body.near;
         if (deep > 0) {
           at += body.out * std.min(deep, 0.02);
@@ -224,7 +156,7 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
       const i = gid.x;
       if (i >= std.arrayLength(cloth.$.points)) return;
       const rest = Rest(cloth.$.rest[i]);
-      const at = limbs.worn(rest.worn.xyz, rest.bones, rest.weights) + cloth.$.orders.offset;
+      const at = worn(rest.worn.xyz, rest.bones, rest.weights) + cloth.$.orders.offset;
       cloth.$.points[i] = d.vec4f(at, 1);
       motion.$.before[i] = d.vec4f(at, 0);
       motion.$.speeds[i] = d.vec4f();
@@ -268,7 +200,7 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
     }),
   });
 
-  // Cloth against itself: pushes apart two points that were not neighbours on the cutting table.
+  // Cloth against itself: each point keeps to its side of the patch of cloth round any other near it.
   // The grid sorts whichever garment is bound, just before that garment's steps
   const cells = grid.create(
     root,
@@ -300,29 +232,36 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
       const i = gid.x;
       if (i >= std.arrayLength(cloth.$.points)) return;
       const at = d.vec3f(cloth.$.points[i].xyz);
-      const worn = cloth.$.rest[i].worn.xyz;
-      const under = cloth.$.rest[i].edge.z;
+      const rest = Rest(cloth.$.rest[i]);
+      const normal = d.vec3f(motion.$.normals[i].xyz);
+      // Gathers lie closer together than plain cloth does
+      const left = cloth.$.rest[rest.around.x].worn.xyz;
+      const right = cloth.$.rest[rest.around.y].worn.xyz;
+      const layer = std.min(LAYER, std.distance(left, right) * 0.45);
       let push = d.vec3f();
       let pushed = d.f32(0);
       const near = d.ref(cells.around(at));
       while (cells.next(near)) {
         const other = cells.neighbour(near);
         const away = at - other.at;
-        const gap = std.length(away);
-        if (other.id === i || gap < 1e-6 || gap > LAYER * 1.8) continue;
-        const beneath = cloth.$.rest[other.id].edge.z;
-        if (beneath !== under) {
+        if (other.id === i || std.dot(away, away) > PATCH * PATCH + LAYER * LAYER) continue;
+        const out = motion.$.normals[other.id].xyz;
+        const over = std.dot(away, out);
+        if (std.abs(over) >= layer || std.length(away - out * over) > PATCH) continue;
+        const beneath = cloth.$.rest[other.id].under;
+        let side = std.sign(over);
+        if (beneath !== rest.under) {
           // Two pieces worn together keep their order, whichever side they are found on
-          const out = std.select(motion.$.normals[i].xyz, motion.$.normals[other.id].xyz, beneath > under);
-          const over = std.dot(away, out) * (beneath - under);
-          if (over >= LAYER) continue;
-          push += out * ((LAYER - over) * (beneath - under));
-          pushed += 1;
-          continue;
+          side = beneath - rest.under;
+        } else {
+          // Its own neighbours on the cutting table are no other layer, unless folded on to it
+          const beside = std.distance(rest.worn.xyz, cloth.$.rest[other.id].worn.xyz) < 0.02;
+          if (beside && std.dot(out, normal) > 0) continue;
+          if (std.any(std.eq(rest.around, d.vec4u(other.id)))) continue;
+          // Lying in one plane and facing one way, it is the same sheet drawn together
+          if (std.dot(out, normal) > 0.4 && std.abs(over) < layer * 0.4) continue;
         }
-        if (gap >= LAYER) continue;
-        if (std.distance(worn, cloth.$.rest[other.id].worn.xyz) < LAYER * 1.7) continue;
-        push += away * ((LAYER - gap) / gap);
+        push += out * (side * layer - over);
         pushed += 1;
       }
       if (pushed > 0) cloth.$.points[i] = d.vec4f(at + push * (0.5 / pushed), 1);
@@ -353,7 +292,7 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
       floats.set(pattern.weights.subarray(row, row + 4), at + 4);
       ints.set(pattern.bones.subarray(row, row + 4), at + 8);
       ints.set(pattern.around.subarray(row, row + 4), at + 12);
-      floats.set(pattern.edge.subarray(i * 3, i * 3 + 3), at + 16);
+      floats.set(pattern.edge.subarray(i * 4, i * 4 + 4), at + 16);
     }
     rest.write(packed);
     const threads = root
@@ -376,6 +315,10 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
         batch: root.createUniform(d.vec2u, d.vec2u(first, size)),
       }),
     }));
+    // Made now, not as the garment is first put on
+    for (const each of [group, moving, hands, ...batches.map((batch) => batch.group)]) {
+      root.unwrap(each);
+    }
     const all = Math.ceil(count / WORKGROUP);
     const run = (
       pass: TgpuComputePass,
@@ -424,7 +367,10 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
           run(pass, gripping);
           wanted = false;
         }
-        if (layered) cells.sort(pass);
+        if (layered) {
+          run(pass, facing);
+          cells.sort(pass);
+        }
         for (let k = 0; k < limbs.substeps; k++) {
           limbs.at(pass, tick * limbs.substeps + k);
           run(pass, falling);
@@ -432,7 +378,7 @@ export function createLoom(root: TgpuRoot, limbs: Limbs, step: number) {
             pass.setBindGroup(batch.group);
             run(pass, solving, batch.workgroups);
           }
-          if (layered && k % 2 === 0) run(pass, parting);
+          if (layered) run(pass, parting);
           run(pass, resting);
         }
       },

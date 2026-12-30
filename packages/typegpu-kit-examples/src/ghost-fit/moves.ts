@@ -36,6 +36,7 @@ export const stand = (): Pose => ({
   footR: [-APART, ANKLE, 0],
   pitchL: 0,
   pitchR: 0,
+  hands: 0,
   breath: 0,
 });
 
@@ -152,6 +153,7 @@ export function smoothDown(pose: Pose, u: number) {
   const stroke = ((u * 2) % 1) * 1.15;
   const down = ramp(0.1, 0.8, stroke);
   const bow = ramp(0, 0.12, u) * (1 - ramp(0.86, 1, u));
+  pose.hands = down > 0 && down < 1 ? 1 : 0;
   set(pose.hips, Math.sin(u * TAU) * 0.02, -0.03, -0.05 * bow);
   set(pose.tilt, 0.1 * bow, Math.sin(u * TAU * 2) * 0.1, 0);
   set(pose.bend, 0.24 * bow, 0, Math.sin(u * TAU) * 0.05);
@@ -208,8 +210,18 @@ export function putOn(pose: Pose, u: number) {
   set(pose.tilt, 0, 0, wriggle * 0.14);
   set(pose.bend, 0, wriggle * 0.1, -wriggle * 0.22);
   set(pose.nod, 0, 0, 0);
-  set(pose.handL, mix(0.27, 0.2, up), mix(-0.26, 0.7, up), mix(0.05, 0.02, up) + Math.sin(up * Math.PI) * 0.2);
-  set(pose.handR, mix(-0.27, -0.2, up), mix(-0.26, 0.7, up), mix(0.05, 0.02, up) + Math.sin(up * Math.PI) * 0.2);
+  set(
+    pose.handL,
+    mix(0.27, 0.2, up),
+    mix(-0.26, 0.7, up),
+    mix(0.05, 0.02, up) + Math.sin(up * Math.PI) * 0.2,
+  );
+  set(
+    pose.handR,
+    mix(-0.27, -0.2, up),
+    mix(-0.26, 0.7, up),
+    mix(0.05, 0.02, up) + Math.sin(up * Math.PI) * 0.2,
+  );
   set(pose.elbowL, 1, 0, -0.4);
   set(pose.elbowR, -1, 0, -0.4);
   set(pose.footL, 0.09, ANKLE, 0);
@@ -252,6 +264,7 @@ export function ease(pose: Pose, goal: Pose, by: number) {
   for (const limb of LIMBS) {
     for (let k = 0; k < 3; k++) pose[limb][k] = mix(pose[limb][k]!, goal[limb][k]!, by);
   }
+  pose.hands = goal.hands;
   pose.pitchL = mix(pose.pitchL, goal.pitchL, by);
   pose.pitchR = mix(pose.pitchR, goal.pitchR, by);
 }
