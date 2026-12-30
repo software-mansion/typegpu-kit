@@ -99,6 +99,7 @@ const LINES = [
   'composer',
   'reply',
   'next',
+  'rush',
   'timer',
   'drop',
   'old1',
@@ -370,12 +371,17 @@ export function createThread(root: TgpuRoot, font: Font, options: { light: Light
       timerShown: number;
       /** How freshly the chip was tapped. */
       tapped: number;
+      /** How far the thread above moves back, open, and the seconds since the speed changed. */
+      slide: number;
+      changed: number;
+      /** Seconds since the last word was reached. */
+      arrived: number;
       reply: number;
       drop: readonly [number, number, number] | undefined;
     }) {
       const at = (name: Line) => kept[indexOf(name)]!;
       const { half, top, open } = state;
-      const back = SLIDE * open;
+      const back = state.slide * open;
       at('title').place = d.vec3f(-half + 1.45, 0, top - back + HEADER / 2 - 0.13);
       at('status').place = d.vec3f(-half + 1.45, 0, top - back + HEADER / 2 + 0.2);
       at('question').place = d.vec3f(BUBBLES[0]!.middle.x, 0, BUBBLES[0]!.middle.y - back);
@@ -400,6 +406,13 @@ export function createThread(root: TgpuRoot, font: Font, options: { light: Light
       at('next').place = d.vec3f(state.next - NEXT.half.x + 0.75, 0, NEXT.z);
       at('next').shown = state.recording;
       at('timer').place = d.vec3f(...state.timer);
+      // The new speed jumps off the storm, large enough for a phone
+      const rush = Math.min(state.changed / 0.8, 1);
+      const [timerX, timerY, timerZ] = state.timer;
+      at('rush').place = d.vec3f(timerX + 1.25, timerY + 0.45 * rush, timerZ);
+      at('rush').stands = FACING;
+      at('rush').shown = (1 - rush ** 3) * state.timerShown;
+      at('rush').grown = 1 + 0.5 * Math.exp(-state.changed * 14);
       at('timer').stands = FACING;
       at('timer').shown = state.timerShown;
       for (const [i, word] of words.entries()) {
@@ -413,6 +426,8 @@ export function createThread(root: TgpuRoot, font: Font, options: { light: Light
         const last = i === words.length - 1;
         const after = words.slice(i + 1).find((other) => other.tall > 0.25)?.said ?? 2;
         const past = Math.min(Math.max((state.share - after) / 0.05, 0), 1);
+        if (last)
+          note.grown = 1 + 0.3 * Math.exp(-state.arrived * 6) * Math.cos(state.arrived * 14);
         note.said = last ? said * 1.6 : said * (1 - past * 0.62);
       }
       notes.write(kept);

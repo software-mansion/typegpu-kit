@@ -9,7 +9,6 @@ import type { Relief } from './relief.ts';
 const REGION = { x: -11.5, z: -7.4, wide: 17.5, deep: 10 };
 const MAP = { x: 896, z: 512 };
 const WORKGROUP = 8;
-const SHADOW_STEPS = 88;
 const LONGEST = 6.5;
 const SKY = { turns: 10, steps: 6, reach: 0.9 };
 
@@ -22,6 +21,8 @@ export const Sun = d.struct({
   bounce: d.vec3f,
   /** Where the storm hangs, and how much of the sun it takes. */
   cloud: d.vec4f,
+  /** Steps the shadows take towards the sun. */
+  steps: d.f32,
   /** 0 for a flat, unlit chat, 1 for the desert. */
   desert: d.f32,
 });
@@ -67,13 +68,29 @@ export function createLight(root: TgpuRoot, relief: Relief) {
     const climb = sun.$.direction.y / std.max(std.length(sun.$.direction.xz), 1e-3);
     let needed = d.f32(-1);
     let distance = d.f32(0);
-    for (let i = d.u32(1); i <= SHADOW_STEPS; i++) {
-      const t = d.f32(i) / SHADOW_STEPS;
+    for (let i = d.u32(1); i <= d.u32(sun.$.steps); i++) {
+      const t = d.f32(i) / sun.$.steps;
       const far = 0.02 + LONGEST * t;
       const over = heightAt(p + flat * far) - far * climb;
       if (over > needed) {
         needed = over;
         distance = far;
+      }
+    }
+
+    // Between two steps the ray may enter the block: where it does, its shadow has a clean edge
+    if (distance > 0) {
+      let outside = distance - LONGEST / sun.$.steps;
+      let inside = distance;
+      for (let i = 0; i < 5; i++) {
+        const far = (outside + inside) / 2;
+        const over = heightAt(p + flat * far) - far * climb;
+        if (over > needed) {
+          needed = over;
+          inside = far;
+        } else {
+          outside = far;
+        }
       }
     }
 

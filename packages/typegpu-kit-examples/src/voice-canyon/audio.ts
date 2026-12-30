@@ -25,6 +25,7 @@ export function createAudio() {
   let context: AudioContext | undefined;
   let play: ((heard: Heard) => void) | undefined;
   let plink: (() => void) | undefined;
+  let crack: (() => void) | undefined;
   let master: GainNode | undefined;
   let on = true;
 
@@ -91,6 +92,16 @@ export function createAudio() {
     source.connect(filter(patter, 'highpass', 4200));
     const stone = gain(out);
     source.connect(filter(stone, 'lowpass', 95));
+    // What a phone's speaker can play of falling rock
+    source.connect(filter(gain(stone, 0.22), 'bandpass', 260, 1.2));
+    const sky = gain(out);
+    source.connect(filter(sky, 'lowpass', 240));
+    crack = () => {
+      const now = made.currentTime;
+      sky.gain.cancelScheduledValues(now);
+      sky.gain.setTargetAtTime(1.3, now, 0.012);
+      sky.gain.setTargetAtTime(0, now + 0.07, 0.32);
+    };
 
     play = (heard) => {
       const now = made.currentTime;
@@ -156,6 +167,9 @@ export function createAudio() {
     hear(heard: Heard) {
       play?.(heard);
     },
+    thunder() {
+      crack?.();
+    },
     drop() {
       plink?.();
     },
@@ -164,6 +178,9 @@ export function createAudio() {
       context = undefined;
       play = undefined;
       plink = undefined;
+      crack = undefined;
     },
   };
 }
+
+export type Audio = ReturnType<typeof createAudio>;

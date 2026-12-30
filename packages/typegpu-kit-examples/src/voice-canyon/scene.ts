@@ -13,13 +13,13 @@ import {
   type Surface,
 } from '@typegpu/kit';
 import { d } from 'typegpu';
-import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createAudio } from './audio.ts';
 import { createBlock, gridIndices } from './block.ts';
 import { createCloud } from './cloud.ts';
-import { ANSWER, FLAT, PLATEAU, riverAt, SPRING, xAt } from './layout.ts';
+import { ANSWER, FLAT, riverAt, SPRING, xAt } from './layout.ts';
 import { createDrop } from './drop.ts';
+import { createHands } from './hands.ts';
 import { createLight } from './light.ts';
 import { createRelief } from './relief.ts';
 import { createRiver } from './river.ts';
@@ -33,16 +33,12 @@ import { createWater, STEP } from './water.ts';
 const HDR = 'rgba16float';
 const DEPTH = 'depth24plus';
 const SAMPLES = 4;
+const RUSH = { em: 0.58, align: 'center', color: d.vec4f(1, 0.97, 0.9, 1) } as const;
 /** Water steps a frame at most: a slower device tells the whole story slower. */
 const STEPS = 20;
 const FOV = 0.42;
 /** Half the width of the chat seen straight on, at least, and half its height on a wide screen. */
 const FLAT_HALF = { x: 5.35, z: 4.22 };
-/** How far a stroke moves, as a share of the view, before it is more than a tap. */
-const SLOP = 0.012;
-/** Heights at which the pointer meets the open canyon: the river, the marks, and the cloud. */
-const TOUCH = { river: 1.9, marks: PLATEAU, cloud: 4.4 };
-
 /** The highest fall, which holds the rainbow. */
 const FALL = { x: xAt(0.765), y: riverAt(xAt(0.79)).bed, z: riverAt(xAt(0.77)).middle };
 
@@ -142,12 +138,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let next = 0;
   let lean = 0;
   let flash = 0;
+  /** How much of the storm there is. */
+  let grown = 0;
   let splash = 0;
   /** How much of the 2× flood runs, and a shake as it starts, and as the rock rises. */
   let hurry = 0;
   /** Seconds since the reply landed. */
   let ring = 9;
   let jolt = 0;
+  let dry = true;
 
   const audio = createAudio();
   root.add(audio);
@@ -166,44 +165,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     },
   };
 
-  const ray = { origin: [0, 0, 0], direction: [0, 0, 0] };
-  /** Where the pointer passes `height`, which rises with the canyon. */
-  const touch = (x: number, y: number, height: number): [number, number] => {
-    view.rayAt(x, y, ray);
-    const t = (height * show.open - ray.origin[1]!) / ray.direction[1]!;
-    return [ray.origin[0]! + ray.direction[0]! * t, ray.origin[2]! + ray.direction[2]! * t];
-  };
-  /** Whether a point is on the storm, wherever the canyon stands under it. */
-  const onStorm = (x: number, y: number) => {
-    const [atX, atZ] = touch(x, y, TOUCH.cloud);
-    const [headX, , headZ] = cloudAt(show.share, 0);
-    return show.open > 0.5 && Math.abs(atX - headX) < 1.2 && Math.abs(atZ - headZ) < 0.9;
-  };
-  /**
-   * A stroke: where it began, whether it holds the cloud, and how far from the cloud's middle.
-   * It scrubs once it has moved, as every tap begins as a stroke too.
-   */
-  const stroke = { x: 0, y: 0, storm: false, off: 0, moved: false };
-  const pointing: Pointing = {
-    press(x, y) {
-      audio.wake();
-      // The storm answers a tap with lightning
-      if (onStorm(x, y)) flash = 1;
-      else show.press(touch(x, y, TOUCH.marks), touch(x, y, TOUCH.river));
+  const pointing = createHands({
+    view,
+    surface,
+    show,
+    audio,
+    stormy: () => grown > 0.5,
+    strike() {
+      flash = 1;
+      audio.thunder();
     },
-    drag(x, y, start) {
-      audio.wake();
-      if (start) {
-        const storm = onStorm(x, y);
-        const off = storm ? cloudAt(show.share, 0)[0] - touch(x, y, TOUCH.cloud)[0] : 0;
-        Object.assign(stroke, { x, y, storm, off, moved: false });
-      }
-      stroke.moved ||= Math.hypot(x - stroke.x, y - stroke.y) > SLOP;
-      if (!stroke.moved) return;
-      show.drag(touch(x, y, stroke.storm ? TOUCH.cloud : TOUCH.river)[0] + stroke.off);
-    },
-    end: () => show.release(),
-  };
+  });
 
   return {
     settings,
@@ -245,18 +217,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       lean += (Math.max(Math.min(pace * 0.16, 0.55), -0.55) - lean) * (1 - Math.exp(-dt * 5));
       const loud = loudnessAt(show.share);
       flash *= Math.exp(-dt * 11);
-      if (show.playing && loud > 0.84 && loudest <= 0.84) flash = 1;
+      if (show.playing && loud > 0.84 && loudest <= 0.84) {
+        flash = 1;
+        audio.thunder();
+      }
       loudest = loud;
       const weather = show.weather();
       const fast = show.speed > 1 && show.playing ? 1 : 0;
       if (fast > 0 && hurry < 0.02) jolt = 1;
       hurry += (fast - hurry) * (1 - Math.exp(-dt * 6));
       if (hurry < 1e-3) hurry = 0;
-      const grown =
-        show.phase === 'playing' || show.phase === 'ended'
-          ? smooth((show.opened - 0.8) / 0.55) *
-            (show.phase === 'ended' ? 1 - smooth((show.since - 0.1) / 0.6) : 1)
-          : 0;
+      grown = smooth((show.opened - 0.8) / 0.55) * (1 - smooth(show.settled / 0.43));
       cloud.storm.write({
         at: d.vec3f(at[0], at[1] * open, at[2]),
         grown,
@@ -277,6 +248,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         sky: d.vec3f(0.17, 0.2, 0.36).mul(1 + flash * 1.6),
         bounce: d.vec3f(0.2, 0.075, 0.04),
         cloud: d.vec4f(at[0], at[1] * open, at[2], 0.72 * grown),
+        steps: show.rising ? 56 : 240,
         desert: smooth(open * 1.3),
       });
       if (show.landed) {
@@ -286,13 +258,16 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       }
       audio.hear({
         share: show.share,
-        speaking: show.playing || show.held,
+        // A cloud held still holds her breath
+        speaking: show.playing || (show.held && Math.abs(pace) > 0.2),
         fast: show.speed > 1,
         water: Math.min((weather.spring * open) / 2, 1),
         rain: Math.min(weather.rain * values.rain * 4, 1) * grown,
         rumble: show.rising ? 1 : 0,
       });
       const spring = riverAt(SPRING.x);
+      if (show.phase === 'flat' && !dry) water.clear();
+      dry = show.phase === 'flat';
       water.weather.write({
         rainAt: d.vec2f(at[0] - lean * 0.4, at[2]),
         rain: weather.rain * values.rain * grown,
@@ -302,7 +277,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         drop: splash * 110,
         gravity: 14 + 8 * hurry,
         white: weather.surge,
-        thirst: show.phase === 'folding' || show.phase === 'flat' ? 0.9 : 0.03,
+        thirst: show.phase === 'folding' || show.phase === 'flat' ? 0.9 : 0.015,
         time: frame.time,
         dt,
       });
@@ -319,10 +294,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const front = (x: number) => FLAT + (riverAt(x).lip + 0.27 - FLAT) * open;
       answered += ((show.answered ? 1 : 0) - answered) * (1 - Math.exp(-dt * 12));
       next += ((show.recording ? 1 : 0) - next) * (1 - Math.exp(-dt * 12));
+      // While she talks the question waits above the storm, and comes back for its answer
+      const slide = SLIDE + 1.7 * (1 - show.calm);
       thread.page.write({
         half: flatHalf,
         top: BOTTOM - 2 * flatTall,
-        slide: SLIDE * open,
+        slide: slide * open,
         past: pastAt(BOTTOM - 2 * flatTall),
         reply: answered,
         time: frame.time,
@@ -333,12 +310,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         em: 0.23,
         color: d.vec4f(0.33, 0.17, 0.11, 1),
       });
+      thread.line('rush', show.speed > 1 ? '2x' : '1x', RUSH);
       thread.line('chip', show.speed > 1 ? '2x' : '1x', {
         em: 0.25,
         align: 'center',
         color: d.vec4f(1, 0.97, 0.9, 1),
       });
-      thread.line('length', '4:37', {
+      thread.line('length', stamp(1), {
         em: 0.27,
         align: 'right',
         color: d.vec4f(0.25, 0.1, 0.06, 1),
@@ -349,7 +327,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         color: d.vec4f(1, 0.97, 0.9, 1),
       });
       spray.air.write({
-        time: frame.time,
+        time: frame.time % 61,
         amount: open,
         tries: TRIES * dt,
         bowAt: d.vec3f(FALL.x + 0.95, FALL.y, FALL.z + 0.1),
@@ -367,8 +345,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         recording: next,
         front,
         timer: before([at[0], at[1] * open, at[2]], shot, 1.1),
-        timerShown: show.phase === 'ended' ? 1 - smooth(show.since / 0.3) : grown ** 4,
+        timerShown: grown ** 4 * (1 - smooth(show.settled / 0.2)),
         tapped: show.pressed[1]!,
+        slide,
+        changed: show.changed,
+        arrived: show.arrived,
         reply: answered,
         drop: fallen,
       });

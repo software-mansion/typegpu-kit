@@ -52,7 +52,7 @@ const POOLS = [
 ] as const;
 
 /** The last pool, over the one word that was asked for. */
-export const ANSWER = { x: xAt(0.95), z: 0 };
+export const ANSWER = { x: xAt(0.95), z: riverAt(xAt(0.95)).middle };
 
 /** One column of the relief: the river's bed, the bed without its pools, its middle, and half its width. */
 export const Column = d.struct({ bed: d.f32, lip: d.f32, middle: d.f32, half: d.f32 });
@@ -71,8 +71,6 @@ export function riverAt(x: number) {
   half += 0.16 * bump(0.76, 0.03, s) - 0.05 * bump(0.3, 0.03, s);
   return { bed, lip, middle, half };
 }
-
-ANSWER.z = riverAt(ANSWER.x).middle;
 
 export const columns = () =>
   Array.from({ length: CELLS.x }, (_, i) => riverAt((i + 0.5) * CELL - SIZE.x / 2));

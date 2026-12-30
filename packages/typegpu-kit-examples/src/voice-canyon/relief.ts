@@ -119,7 +119,11 @@ export function createRelief(root: TgpuRoot) {
     const stump = down.lip + 0.28 + 0.2 * tall * (1 - last) + rough * 0.05;
     const low = std.mix(down.lip + 0.25, stump, pillar);
     const reach = std.smoothstep(-0.03, 0.12, 0.62 + 0.62 * tall - p.y);
-    const near = std.mix(down.lip + 0.31 + rough * 0.04 + fine * 0.008, ledged(low, p, 0.6), reach);
+    const near = std.mix(
+      down.lip + 0.29 + 0.12 * std.saturate(bank) + rough * 0.04 + fine * 0.008,
+      ledged(low, p, 0.6),
+      reach,
+    );
 
     const side = std.select(near, far, across < 0);
     const cliff = std.smoothstep(

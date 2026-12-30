@@ -2,7 +2,7 @@
 
 import { cameras, passes } from '@typegpu/kit';
 import { d, std, type TgpuBuffer, type IndexFlag, type TgpuRoot } from 'typegpu';
-import { bubble, CELL, CELLS, CHIP, HALF, outline, PLAY, uvOf } from './layout.ts';
+import { bubble, CELL, CELLS, CHIP, HALF, outline, PLATEAU, PLAY, uvOf } from './layout.ts';
 import type { Light } from './light.ts';
 import type { Relief } from './relief.ts';
 import { INK, PAPER, type Rock } from './rock.ts';
@@ -93,6 +93,12 @@ export function createBlock(
     const chip = std.length(std.max(c, d.vec2f())) - CHIP.half.y * grown;
     shown = std.mix(shown, INK, std.saturate(0.5 - chip / pixel));
     // A tap leaves a ring
+    const start = std.abs(std.length(q) - 0.52 - (1 - look.$.pressed.x) * 0.3) - 0.04;
+    shown = std.mix(
+      shown,
+      INK,
+      std.saturate(0.5 - start / pixel) * std.saturate(look.$.pressed.x * 1.6),
+    );
     const tap = look.$.pressed.y;
     const ring = std.abs(std.length(p - d.vec2f(CHIP.x, CHIP.z)) - 0.42 - (1 - tap) * 0.14) - 0.035;
     return std.mix(shown, PAPER * 1.3, std.saturate(0.5 - ring / pixel) * std.saturate(tap * 1.6));
@@ -131,7 +137,11 @@ export function createBlock(
       const ink = rock.inkAt(world.xz, pixel);
       const paper = std.mix(PAPER, INK, ink);
       const stone = std.smoothstep(0.06, 0.5, up);
-      const color = marked(std.mix(paper, rough.color, stone), world.xz, pixel);
+      // The bars stay printed on the tops they raised
+      const cap =
+        std.smoothstep(0.8, 0.95, smooth.y) * std.smoothstep(0.02, 0.1, world.y - PLATEAU);
+      const printed = std.mix(rough.color, INK * 1.15, ink * cap * 0.8);
+      const color = marked(std.mix(paper, printed, stone), world.xz, pixel);
       const normal = std.normalize(std.mix(smooth, rough.normal, stone));
       const reach = light.reaching(world, smooth);
       const lit = light.falling(normal, reach);

@@ -163,8 +163,9 @@ export function createRiver(
         flow.w * 0.86 +
           steep * std.smoothstep(0.01, 0.03, flow.x) * std.smoothstep(0.5, 1.4, speed) * 0.8,
       );
-      const foam =
-        std.smoothstep(1 - amount, 1.42 - amount, torn) * std.smoothstep(0, 0.012, flow.x);
+      // A fall is never all white: its streaks show the water between them
+      const most = std.min(amount, std.mix(1, 0.7, steep));
+      const foam = std.smoothstep(1 - most, 1.42 - most, torn) * std.smoothstep(0, 0.012, flow.x);
       const froth = FOAM * white * std.mix(0.62, 1.12, std.smoothstep(0.2, 0.95, torn));
       color = std.mix(color, froth, foam);
 

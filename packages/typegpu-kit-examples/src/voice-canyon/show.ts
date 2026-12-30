@@ -1,7 +1,7 @@
 // The story and the hands: a message is played, speeds up, ends in one word, and gets its reply.
 // It knows no GPU. The pointer takes over at any time, and the story goes on from where it left.
 
-import { BARS, DURATION, loudnessAt } from './voice.ts';
+import { BARS, DURATION, loudnessAt, WORDS } from './voice.ts';
 import { CHIP, PLAY, riverAt, shareAt, WAVE, xAt } from './layout.ts';
 
 type Phase = 'flat' | 'playing' | 'ended' | 'folding';
@@ -23,11 +23,20 @@ const BEATS = {
 /** Where the story loses patience and taps 2×. */
 const HURRY = 0.365;
 /** How fast bars rise one after another, and how they swing as they arrive. */
-const RISE = { lag: 0.38, apart: 0.036, stiffness: 6.4, swing: 8.5 };
+const RISE = { lag: 0.38, apart: 0.046, stiffness: 6.4, swing: 8.5 };
 const FAST = 2;
 
 const clamp = (x: number) => Math.min(Math.max(x, 0), 1);
 export const smooth = (x: number) => clamp(x) ** 2 * (3 - 2 * clamp(x));
+
+type Point = readonly [number, number];
+/** The button at a point: as it meets the marks on the plateau, and as it meets the river. */
+function buttonAt([markX, markZ]: Point, [, z]: Point) {
+  if (Math.hypot(markX - PLAY.x, markZ - PLAY.z) < PLAY.radius * 1.4) return 'play';
+  const [x, across] = [Math.abs(markX - CHIP.x), Math.abs(markZ - CHIP.z)];
+  if (x < CHIP.half.x * 1.4 && across < CHIP.half.y * 2.2) return 'speed';
+  return z > 1.75 ? 'chat' : undefined;
+}
 
 export function createShow() {
   let phase: Phase = 'flat';
@@ -46,6 +55,10 @@ export function createShow() {
   /** Whether a hand chose the speed, and the seconds since it last changed. */
   let chosen = false;
   let changed = Infinity;
+  let settled = 0;
+  let arrived = Infinity;
+  /** Whether to play again as soon as the message has folded. */
+  let wish = false;
   let opened = 0;
   const pressed = [0, 0];
   const risen: number[] = Array.from({ length: BARS + 2 }, () => 0);
@@ -65,6 +78,9 @@ export function createShow() {
     answered = false;
     chosen = false;
     changed = Infinity;
+    settled = 0;
+    arrived = Infinity;
+    wish = false;
     reply = -1;
     opened = 0;
     pressed[0] = 1;
@@ -79,6 +95,7 @@ export function createShow() {
   return {
     risen,
     pressed,
+    buttonAt,
     get phase() {
       return phase;
     },
@@ -116,7 +133,18 @@ export function createShow() {
     },
     /** How far the ending has settled, from the last word on. */
     get calm() {
-      return phase === 'ended' ? smooth(since / 1.4) : phase === 'folding' ? 1 : 0;
+      return smooth(settled);
+    },
+    /** `calm` before its easing: a hand that takes over in the end eases it back. */
+    get settled() {
+      return settled;
+    },
+    /** Seconds since the speed last changed, and since the last word was reached. */
+    get changed() {
+      return changed;
+    },
+    get arrived() {
+      return arrived;
     },
     /** Whether the bars moved this frame. */
     get rising() {
@@ -150,7 +178,7 @@ export function createShow() {
       return {
         surge,
         rain: rain * (speed > 1 ? 3 + 5 * surge : 1),
-        spring: phase === 'playing' && opened > 0.7 ? (paused ? 0.25 : 0.46 * flood) + first : 0.32,
+        spring: phase === 'playing' && opened > 0.7 ? (paused ? 0.25 : 0.46 * flood) + first : 0.44,
       };
     },
 
@@ -158,10 +186,13 @@ export function createShow() {
       since += dt;
       idle += dt;
       landed = false;
-      pressed[0] *= Math.exp(-dt * 7);
+      if (phase === 'ended') settled = Math.min(settled + dt / 1.4, 1);
+      else if (phase === 'playing') settled = Math.max(settled - dt * 2.5, 0);
+      arrived = drawn < WORDS.seven.said ? 0 : arrived + dt;
+      pressed[0] *= Math.exp(-dt * 4);
       changed += dt;
       pressed[1] = changed < 0.35 ? 1 : Math.exp(-(changed - 0.35) * 7);
-      if (phase === 'flat' && since > BEATS.flat) play();
+      if (phase === 'flat' && (wish || since > BEATS.flat)) play();
       if (phase === 'playing') {
         opened += dt;
         if (paused && idle > BEATS.patience) paused = false;
@@ -218,27 +249,29 @@ export function createShow() {
     },
 
     /** A hand on the message: where it meets the marks on the plateau, and where the river. */
-    press([markX, markZ]: readonly [number, number], [x, z]: readonly [number, number]) {
+    press(mark: Point, [x, z]: Point) {
       idle = 0;
-      if (phase === 'flat' || phase === 'folding') return play();
-      if (Math.hypot(markX - PLAY.x, markZ - PLAY.z) < PLAY.radius * 1.4) {
+      if (phase === 'flat') return play();
+      if (phase === 'folding') {
+        wish = true;
+        return;
+      }
+      const button = buttonAt(mark, [x, z]);
+      if (button === 'play') {
         pressed[0] = 1;
         if (phase === 'ended') return play();
         paused = !paused;
         return;
       }
-      if (
-        Math.abs(markX - CHIP.x) < CHIP.half.x * 1.4 &&
-        Math.abs(markZ - CHIP.z) < CHIP.half.y * 2.2
-      ) {
+      if (button === 'speed') {
         changed = 0;
         chosen = true;
         speed = speed === 1 ? FAST : 1;
-        back();
         return;
       }
-      if (z > 1.75) return send();
-      if (x > WAVE.from && x < WAVE.to) {
+      if (button === 'chat') return send();
+      // Behind the cliffs there is only the older chat
+      if (z > -4.6 && x > WAVE.from && x < WAVE.to) {
         back();
         share = shareAt(x);
         paused = false;
@@ -246,7 +279,11 @@ export function createShow() {
     },
     drag(x: number) {
       idle = 0;
-      if (phase === 'flat' || phase === 'folding') play();
+      if (phase === 'flat') play();
+      if (phase === 'folding') {
+        wish = true;
+        return;
+      }
       back();
       paused = false;
       grabbed = shareAt(x);
@@ -273,10 +310,10 @@ export function shotAt(show: Show, aspect: number, flatHalf: number, flatMiddle:
   const tall = aspect < 1;
   const travel = smooth(show.share);
   // Tall views are bound by the block's width, wide ones by its height
-  const near = tall ? 3.1 : Math.max(5.65, 3.53 * aspect);
+  const near = tall ? 3.2 : Math.max(5.65, 3.53 * aspect);
   const far = tall ? 3.4 : Math.max(5.9, 3.69 * aspect);
   const last = tall ? Math.max(3.8, 4.2 * aspect) : Math.max(6, 3.86 * aspect);
-  const calm = show.phase === 'ended' || show.phase === 'folding' ? show.calm : 0;
+  const calm = show.calm;
   const mix = (a: number, b: number) => a + (b - a) * open;
   const head = xAt(show.share);
   const follow = tall ? head * 0.72 : -0.35 + travel * 0.65;
@@ -285,7 +322,7 @@ export function shotAt(show: Show, aspect: number, flatHalf: number, flatMiddle:
   const half = Math.exp(Math.log(flatHalf) * (1 - open) + Math.log(wide) * open);
   return {
     halfWidth: half,
-    yaw: mix(0, tall ? 0.95 - calm * 0.87 : -0.14 + travel * 0.3),
+    yaw: mix(0, tall ? 0.68 - calm * 0.6 : -0.14 + travel * 0.3),
     pitch: mix(Math.PI / 2 - 1e-3, (tall ? 0.78 : 0.68) + calm * 0.16),
     target: [
       mix(0, follow + calm * (tall ? -0.72 : 0.75)),
