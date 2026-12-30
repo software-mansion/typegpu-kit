@@ -24,7 +24,6 @@ export function createAudio() {
     place.pan.value = pan;
     place.connect(master!);
 
-    // The knock: a low, short, falling tone
     const knock = context!.createOscillator();
     const body = context!.createGain();
     knock.type = 'triangle';
@@ -37,7 +36,6 @@ export function createAudio() {
     knock.start(at);
     knock.stop(at + 0.12);
 
-    // The click of plastic, dulled
     const click = context!.createBufferSource();
     const dull = context!.createBiquadFilter();
     const edge = context!.createGain();

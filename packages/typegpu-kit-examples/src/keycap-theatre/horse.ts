@@ -45,7 +45,7 @@ const step = (p: V3, angle: number, length: number): V3 => [
 export type Strike = (x: number, y: number) => void;
 
 /** The stride at the start, which has the horse stretched out when the camera has risen. */
-const START = 0.79;
+const START = 0.31;
 
 /** Poses a horse at full gallop, `lift` keys out of the board, and calls `strike` for each hoof. */
 export function createHorse(bones: Bones, strike: Strike) {
@@ -134,10 +134,10 @@ export function createHorse(bones: Bones, strike: Strike) {
         limb(root, 0.17, mid, 0.13, hair, 0.05, 0, lift);
         limb(mid, 0.13, tip, 0.035, hair, 0.03, 0, lift);
       }
-      let last = rock([-1.6, 0.34, 0.05]);
+      let last = rock([-1.5, 0.3, 0.05]);
       for (let i = 0; i < 5; i++) {
         const wave = Math.sin(turn - i * 0.85);
-        const next: V3 = [last[0] - 0.36, last[1] + 0.1 - i * 0.06 + wave * 0.13, 0.05];
+        const next: V3 = [last[0] - 0.36, last[1] + 0.15 - i * 0.12 + wave * 0.12, 0.05];
         const width = [0.12, 0.19, 0.22, 0.19, 0.12, 0.03];
         limb(last, width[i]!, next, width[i + 1]!, hair, 0.05, 0, lift);
         last = next;

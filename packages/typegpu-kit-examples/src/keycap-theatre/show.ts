@@ -17,12 +17,14 @@ const AT = {
   press: 0.15,
   open: 0.25,
   near: 0.85,
-  rise: 1.1,
-  wide: 2.3,
-  dive: 3.1,
-  low: 4.5,
+  rise: 0.95,
+  wide: 1.8,
+  dive: 2.8,
+  low: 3.7,
+  leave: 4.4,
   sea: 5.1,
-  surface: 6,
+  meet: 5.6,
+  surface: 6.3,
   hand: 6.3,
   drowned: 6.7,
   flooded: 7.7,
@@ -57,8 +59,10 @@ export const LENS = 0.5;
 const PRODUCT = { width: 19.6, least: 17.6, tall: 22, pitch: 0.7, yaw: -0.36 };
 /** Low over the horse's mane, and down at the hand's fingertip. */
 const NEAR = { width: 36, least: 27, pitch: 0.66, yaw: -0.1 };
-/** Down beside the horse's shoulder, as shares of the wide view's distance and in keys. */
-const DIVE = { closer: 0.6, pitch: 0.7, yaw: -0.2, right: 9, down: 3 };
+/** Down at the hooves that type, and then back to where the breaker meets the horse: the share of
+ * the wide view's distance, and keys from the horse's middle. */
+const HOOVES = { closer: 0.43, pitch: 0.66, yaw: -0.24, right: 11, down: 14 };
+const MEETING = { closer: 0.76, pitch: 0.8, yaw: -0.1, right: 11, down: 1.5 };
 const REACHING = { closer: 0.58, pitch: 0.82 };
 const THEATRE = { width: 74, least: 60, tall: 92, most: 104, pitch: 0.93, steep: 1.1, yaw: 0.05 };
 
@@ -256,6 +260,8 @@ export function createShow(bones: Bones, options: { readonly onKey: (loud: numbe
       const lean = ease(t, AT.risen + 0.2, AT.tap) * back;
       const dive = ease(t, AT.dive, AT.low) * (1 - ease(t, AT.surface, AT.risen));
       now.dive = dive;
+      const off = ease(t, AT.leave, AT.meet);
+      const between = (key: keyof typeof HOOVES) => mix(HOOVES[key], MEETING[key], off);
       const wide = 2 * Math.tan(LENS / 2) * aspect;
       const near = Math.max(PRODUCT.tall, PRODUCT.least / wide, Math.min(PRODUCT.width / wide, 28));
       const middle = Math.max(NEAR.least / wide, Math.min(NEAR.width / wide, 40));
@@ -268,15 +274,15 @@ export function createShow(bones: Bones, options: { readonly onKey: (loud: numbe
         (middle / near) ** low *
         (far / middle) ** high *
         REACHING.closer ** lean *
-        DIVE.closer ** dive;
+        between('closer') ** dive;
       // A tall picture looks down more steeply, or it would see past the keys there are
       const over = mix(THEATRE.steep, THEATRE.pitch, clamp(aspect * 2 - 0.9));
       const sway = Math.sin(((t - AT.wide) / (AT.home - AT.wide)) * Math.PI * 2) * SWAY;
-      const down = mix(mix(over, DIVE.pitch, dive), REACHING.pitch, lean);
+      const down = mix(mix(over, between('pitch'), dive), REACHING.pitch, lean);
       stand.pitch = mix(mix(PRODUCT.pitch, NEAR.pitch, low), down, high);
       stand.yaw = mix(
         mix(PRODUCT.yaw + Math.sin((t / AT.end) * Math.PI * 2) * 0.03, NEAR.yaw, low),
-        THEATRE.yaw + sway + DIVE.yaw * dive,
+        THEATRE.yaw + sway + between('yaw') * dive,
         high,
       );
       const [ex, ez] = enter();
@@ -285,12 +291,12 @@ export function createShow(bones: Bones, options: { readonly onKey: (loud: numbe
       const by = Math.max(lean * 0.75, ease(t, AT.home - 0.1, AT.home + 0.9));
       stand.target[0] = mix(
         mix(home[0] + COLUMNS / 2, mane, low),
-        mix(stage[0] + DIVE.right * dive, ex, by),
+        mix(stage[0] + between('right') * dive, ex, by),
         high,
       );
       stand.target[2] = mix(
         mix(home[1] + ROWS / 2 + 0.2, maneAt, low),
-        mix(stage[1] + 1.5 + DIVE.down * dive, ez, by),
+        mix(stage[1] + 1.5 + between('down') * dive, ez, by),
         high,
       );
       now.close = 1 - Math.max(low * 0.55, high);

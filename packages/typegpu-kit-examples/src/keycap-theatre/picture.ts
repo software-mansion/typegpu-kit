@@ -94,11 +94,21 @@ export function createPicture(root: TgpuRoot, board: TgpuUniform<typeof Board>, 
     return long + cross + chop;
   };
 
+  /** The breaker from the side, at a height up the board: how far it leans over the land, and
+   * from 0 to 1 how much of it is the foam of its crest. */
+  const curlAt = (y: number) => {
+    'use gpu';
+    const up = std.saturate((y + 18) / 40);
+    const crest = std.smoothstep(0.42, 0.95, up);
+    const hollow = std.sin(std.saturate(up / 0.8) * Math.PI);
+    return d.vec2f(crest * 17 - hollow * 8, crest) * board.$.breaker;
+  };
+
   /** Keys past the sea's edge, which laps unevenly, negative on land. */
   const pastShore = (p: d.v2f) => {
     'use gpu';
     const lap = perlin2d.sample(d.vec2f(p.y * 0.07, board.$.time * 0.5)) * 7;
-    return p.x - board.$.shore - lap - std.sin(p.y * 0.055) * 5;
+    return p.x - board.$.shore - lap + curlAt(p.y).x;
   };
 
   const waterAt = (p: d.v2f, past: number) => {
@@ -113,10 +123,13 @@ export function createPicture(root: TgpuRoot, board: TgpuUniform<typeof Board>, 
     const wall = std.exp(-roll * roll) * board.$.breaker;
     height += wall * RELIEF.breaker;
     const froth = perlin2d.sample(p * 0.42 + board.$.time * 0.9);
-    const wash = std.smoothstep(26, 5, past) * board.$.breaker;
-    if (past < 4) tone = std.mix(tone, 0.12, board.$.breaker);
-    const lip = past > 3.6 + froth * 2 && past < 7.4 + froth * 3;
-    if ((lip && board.$.breaker > 0.3) || froth * 0.9 + wash * 0.95 > 0.78 || sea > 1.12) {
+    const wash = std.smoothstep(34, 14, past) * board.$.breaker;
+    const crest = curlAt(p.y).y;
+    const face = std.smoothstep(15, 9, past) * std.smoothstep(0, 1.5, past);
+    tone = std.mix(tone, 0.1 + std.fract(past * 0.16 + p.y * 0.05) * 0.3, face * board.$.breaker);
+    const lip = past < 1.6 + crest * 9 + froth * (2 + crest * 5);
+    const spent = past > 14 && froth * 0.9 + wash > 0.9;
+    if ((lip && board.$.breaker > 0.3) || spent || sea > 1.12) {
       matter = Matter.foam;
       tone = 0.62 + froth * 0.7;
       height += 0.2;
@@ -125,8 +138,15 @@ export function createPicture(root: TgpuRoot, board: TgpuUniform<typeof Board>, 
     return Scene({ matter, tone, height, line });
   };
 
-  const landAt = (p: d.v2f) => {
+  const landAt = (p: d.v2f, past: number) => {
     'use gpu';
+    // Spray flies ahead of the crest
+    if (past > -11 && curlAt(p.y).y > 0.25) {
+      const spray = perlin2d.sample(p * 0.55 + board.$.time * 2);
+      if (spray > 0.3 - past * 0.03) {
+        return Scene({ matter: Matter.foam, tone: 0.9, height: 1.4 + spray * 3, line: 0 });
+      }
+    }
     const x = p.x + board.$.run;
     const hill = -17.2 + std.sin(x * 0.085) * 1.1 + std.sin(x * 0.21 + 1) * 0.6;
     if (p.y < hill) {
@@ -161,7 +181,7 @@ export function createPicture(root: TgpuRoot, board: TgpuUniform<typeof Board>, 
     if (wet) {
       found = waterAt(p, past);
     } else {
-      found = landAt(p);
+      found = landAt(p, past);
     }
 
     if (past > 5 && board.$.drowns > 0.5) return found;

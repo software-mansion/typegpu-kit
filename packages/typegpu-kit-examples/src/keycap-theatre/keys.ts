@@ -36,13 +36,21 @@ const QUIET = 0.09;
 /** Keys over which the board opens at its front. */
 const FRONT = 5;
 /** What a finger does: the radius it presses, the trench it draws through the picture, and seconds
- * that its words stay and that each letter takes. */
-const FINGER = { radius: 1.05, travel: 0.42, trench: 3.4, hover: 2.4, stays: 3.2, pace: 0.05 };
+ * that its words stay and that each letter takes, and how far typed caps stand out. */
+const FINGER = {
+  radius: 1.05,
+  travel: 0.42,
+  trench: 3.4,
+  hover: 2.4,
+  stays: 3.2,
+  pace: 0.05,
+  pops: 0.5,
+};
 /** Rings of travel, from hooves and from fingers. */
 const RINGS = { speed: 15, length: 3.4, fade: 1.5 };
 
 /** How Enter lies in the open board: the keys it covers across, how much deeper it is, its height. */
-const ENTERED = { left: -3.125, right: 2.875, deeper: 2, height: 2.8, travel: 1.5 };
+const ENTERED = { left: -3.125, right: 2.875, deeper: 2, height: 1.9, travel: 1.2 };
 
 export function createKeys(
   root: TgpuRoot,
@@ -99,6 +107,7 @@ export function createKeys(
       const middle = middleOf(cell);
       const key = Key(keys.$[slot]);
       const open = openAt(middle);
+      const grain = randf.sample();
 
       const inside = middle - board.$.home;
       const spot = cell - d.vec2i(board.$.home);
@@ -172,10 +181,12 @@ export function createKeys(
       } else if (touching.state === 1) {
         push = 0.1 * std.smoothstep(FINGER.hover, 0.2, away) * open;
       }
+      const wet = wanted.matter === Matter.foam || wanted.matter === Matter.water;
       if (touching.state >= 2 && open > 0.5 && isTyped(cell, middle, touching)) {
         const place = letterOf(cell);
-        if (key.typed <= 0) {
-          key.glyph = glyphAt(touching.matter, place);
+        const glyph = glyphAt(touching.matter, place);
+        if (key.typed <= 0 || (touching.state === 2 && key.glyph !== glyph)) {
+          key.glyph = glyph;
           key.typed = FINGER.stays + d.f32(place) * FINGER.pace;
           if (key.glyph !== GAP) {
             key.speed -= STROKES.cap;
@@ -184,8 +195,7 @@ export function createKeys(
         } else {
           key.typed = std.max(key.typed, FINGER.stays * 0.6);
         }
-      } else if (wanted.matter === Matter.foam && board.$.breaker > 0.3) {
-        // The breaker washes words away
+      } else if (wet && board.$.breaker > 0.2) {
         key.typed = 0;
       }
       const held = board.$.source - middle;
@@ -203,7 +213,7 @@ export function createKeys(
         ink = d.vec3f(palette.$.typedInk);
         legend = d.u32(key.glyph);
         shown = 1;
-        push = std.max(push, 0.16);
+        push -= FINGER.pops * std.saturate(key.typed);
       }
 
       let swell = d.f32(0);
@@ -235,7 +245,7 @@ export function createKeys(
         lean -= (out / std.max(far, 0.3)) * std.cos(phase) * fade * 0.16;
       }
 
-      const wake = key.dent > 0.03 && key.dent < 0.72;
+      const wake = key.dent > 0.03 && key.dent < 0.2 + grain * 0.6;
       if (wanted.matter === Matter.water && open > 0.5 && (crest > 0.42 || wake)) {
         if (!typed) {
           worn = Matter.foam * 3 + 2;

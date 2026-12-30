@@ -104,7 +104,7 @@ export function createTouch(
   });
   const finding = root.createComputePipeline({ compute: find });
 
-  const ray: { origin: V3; direction: V3 } = { origin: [0, 0, 0], direction: [0, 0, 1] };
+  const ray: { origin: V3; direction: V3 } = { origin: [0, 0, 0], direction: [0, -1, 0] };
   const written = { origin: ray.origin, way: ray.direction, state: 0, fresh: 0 };
   let place: readonly [number, number] | undefined;
   let down = false;
@@ -125,12 +125,12 @@ export function createTouch(
     },
 
     /**
-     * Finds the keys for this frame, as `view` sees them. While nobody points, `typist` is what in
+     * Finds the keys for this frame, as `view` sees them. While nobody draws, `typist` is what in
      * the picture types, if anything does.
      */
     record(pass: TgpuComputePass, view: cameras.CpuView, typist: Typist) {
-      const types = !place && typist.types;
-      written.state = place ? (down ? 2 : 1) : types ? 3 : 0;
+      const types = !down && typist.types;
+      written.state = types ? 3 : place ? (down ? 2 : 1) : 0;
       written.fresh = fresh ? 1 : 0;
       fresh = !types;
       if (types) {

@@ -2,11 +2,11 @@
   "title": "Keycap theatre",
   "category": "techniques",
   "rarity": "legendary",
-  "description": "An ordinary little keyboard, until someone presses Enter. The board has no edge, and its thousands of keys play a horse, a sea and a hand. A compute shader compares nine regions of the scene under each key with the shape of every legend, after Alex Harri's work on ASCII rendering, so letters follow outlines instead of brightness. Each cap rises to the scene's depth on its own spring. Draw a finger over the board to plough through the picture and type what it is.",
+  "description": "An ordinary little keyboard, until Enter goes down. The board has no edge, and its thousands of keys play a horse, a breaker and a hand. A compute shader compares nine regions of the scene under each key with the shape of every legend, after Alex Harri's work on ASCII rendering, so letters follow outlines instead of brightness. Each cap rises to the scene's depth on its own spring. Draw over the board to plough through the picture and type the names of what you touch.",
   "line": "Press Enter, and a small keyboard turns into an endless one that plays a horse.",
   "order": 119,
   "hint": "press a key · drag to type through the picture",
   "poster": {
-    "seconds": 5.9
+    "seconds": 6
   }
 }

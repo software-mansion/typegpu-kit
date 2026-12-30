@@ -134,13 +134,14 @@ export async function createScene(root: Scope, surface: Surface) {
   let finger: readonly [number, number] | undefined;
   const pointing: Pointing = {
     move(x, y) {
-      if (tapped <= 0) touch.move(x, y, false);
+      if (tapped <= 0 && !finger) touch.move(x, y, false);
     },
     leave() {
       if (tapped <= 0) touch.lift();
     },
     press(x, y) {
-      feel(x, y, true);
+      // A host may have begun the tap as a drag
+      feel(x, y, !finger);
       tapped = 0.14;
     },
     drag(x, y, start) {
@@ -150,7 +151,7 @@ export async function createScene(root: Scope, surface: Surface) {
     },
     end() {
       finger = undefined;
-      touch.lift();
+      if (tapped <= 0) touch.lift();
     },
   };
 
@@ -220,7 +221,7 @@ export async function createScene(root: Scope, surface: Surface) {
           baked ||= outcome === 'submitted';
         });
       }
-      picture.paint(compute, size);
+      if (now.reach > 0) picture.paint(compute, size);
       touch.record(compute, view, now.typist);
       keys.step(compute);
       compute.end();
