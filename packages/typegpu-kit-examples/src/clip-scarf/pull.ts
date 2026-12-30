@@ -31,6 +31,8 @@ export const Pull = d.struct({
   gravity: d.f32,
   time: d.f32,
   breeze: d.f32,
+  /** From 0 to 1, how hard the silk lying about is blown off the stage. */
+  gust: d.f32,
   /** Takes hold this far along the rope from the slot, or under the pointer at 0. */
   close: d.f32,
   /** The most rope the button pays out, for a hand that stops at something. */

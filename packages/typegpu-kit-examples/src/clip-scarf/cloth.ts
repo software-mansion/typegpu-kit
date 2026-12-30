@@ -23,6 +23,7 @@ import {
   PER_HANK,
   ROPE,
   SIDE,
+  SPAN,
   THICKNESS,
   WIDTH,
   within,
@@ -42,8 +43,12 @@ const COMPLIANCE = { thread: 0, bias: 6e-6, bend: 1.2e-4 };
 const DRAG = { across: 7, along: 0.9 };
 /** Pull of the air that fans flying silk open, in world units a second squared. */
 const SPREAD = 46;
+/** Pull of the gust that clears the stage: off the slot, and towards the viewer. */
+const GUST = d.vec3f(15, 0, 17);
 /** Rows of nodes in a waistband. */
-const BAND = 8;
+const BAND = 10;
+/** The way to the camera, from anywhere on the page. */
+const VIEWER = std.normalize(d.vec3f(0, 1, 0.56));
 /** Cloth kept past the cut of what hangs, as a share of the square. */
 const SPARE = 0.09;
 /** Top speed of a node, in world units a second. */
@@ -138,6 +143,21 @@ export function createCloth(root: Scope, rope: Rope, desk: Desk) {
         p = within(p, hank.hold, std.max(std.length(rest - hank.holdAt) - 0.04, 0.02));
       }
     }
+    if (hank.kind === HANGING) {
+      // What hangs across the picture turns its face to the viewer: the waistband at once, and
+      // the legs loosely enough to swing
+      const run = hank.trail - hank.lead;
+      const across = std.abs(run.x) / std.max(std.length(run), 0.1);
+      let fall = std.cross(run, VIEWER);
+      fall *= std.sign(fall.z + 1e-4) / std.max(std.length(fall), 0.1);
+      const flat = hank.lead + run * (along.x / SPAN) + fall * rest.y;
+      const flies = std.smoothstep(0.3, 0.9, std.min(hank.lead.y, hank.trail.y));
+      p +=
+        (flat - p) *
+        (std.select(d.f32(0.035), d.f32(0.15), rest.y < BAND * GAP) *
+          flies *
+          std.smoothstep(0.5, 0.85, across));
+    }
     p = within(p, hand.$.mouth + fold, fromSlot(rest, hank.kind, out, hank.reach));
     p = desk.contact(p, start, THICKNESS * 0.5);
 
@@ -166,6 +186,7 @@ export function createCloth(root: Scope, rope: Rope, desk: Desk) {
         way = d.vec3f(0, 0, 1);
       }
       weight += way * (fan * std.smoothstep(0.12, 0.8, p.y));
+      if (hank.kind !== HANGING && hank.held === 0) weight += GUST * hand.$.gust;
     }
     velocity += weight * DT;
     was.$[node] = d.vec4f(p, 1);

@@ -137,6 +137,16 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   });
 
   const sounds = createSounds();
+  /** Where the rope's state holds what the page reads, in words. */
+  const fields = {
+    feed: d.memoryLayoutOf(State, (s) => s.feed).offset / 4,
+    speed: d.memoryLayoutOf(State, (s) => s.speed).offset / 4,
+    first: d.memoryLayoutOf(State, (s) => s.first).offset / 4,
+    held: d.memoryLayoutOf(State, (s) => s.held).offset / 4,
+    popped: d.memoryLayoutOf(State, (s) => s.popped).offset / 4,
+    hold: d.memoryLayoutOf(State, (s) => s.hold.x).offset / 4,
+    strain: d.memoryLayoutOf(State, (s) => s.strain).offset / 4,
+  };
   const told = readback.create(root, rope.state, {
     hz: 240,
     size: d.memoryLayoutOf(State, (s) => s.knots).offset,
@@ -144,14 +154,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     decode: (bytes) => {
       const f = new Float32Array(bytes);
       const i = new Int32Array(bytes);
+      const { hold } = fields;
       return {
-        feed: f[0]!,
-        speed: f[1]!,
-        first: i[3]!,
-        held: i[4]!,
-        popped: i[5]!,
-        hold: [f[12]!, f[13]!, f[14]!] as const,
-        strain: f[15]!,
+        feed: f[fields.feed]!,
+        speed: f[fields.speed]!,
+        first: i[fields.first]!,
+        held: i[fields.held]!,
+        popped: i[fields.popped]!,
+        hold: [f[hold]!, f[hold + 1]!, f[hold + 2]!] as const,
+        strain: f[fields.strain]!,
       };
     },
   });
@@ -168,8 +179,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   let warm = true;
   let time = 0;
-  // The first silk is out of its card when the picture opens
-  const shown = desk.layout.cards.map((_, i) => (i === 0 ? 1 : 0));
+  // The first card shows its print for a moment, below 0, before it empties
+  const shown = desk.layout.cards.map((_, i) => (i === 0 ? -0.8 : 0));
   const tips: [number, number, number] = [0, 0, 0];
 
   const settings: Settings<typeof values> = {
@@ -225,7 +236,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       }
       const wish = act.update(frame.dt, warm);
       act.cards(shown, frame.dt);
-      page.remark(act.staring);
+      page.remark(act.remark);
       if (desk.flush()) page.place();
       const { ray, held, undo, start, ...rest } = wish;
       rope.hand.write({

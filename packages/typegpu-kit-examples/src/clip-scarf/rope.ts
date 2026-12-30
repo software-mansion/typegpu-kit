@@ -109,7 +109,8 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
       feed += (hand.$.home - feed) * std.min(1, dt * 16);
       speed = 0;
     } else {
-      speed *= std.exp(-dt / std.max(hand.$.momentum, 0.02));
+      // Nothing keeps winding in once the undo is interrupted
+      speed = std.max(speed, 0) * std.exp(-dt / std.max(hand.$.momentum, 0.02));
       if (feed >= hand.$.most) speed = 0;
       feed += speed * dt;
       const slip = std.min(rope.$.slip, 1.6 * dt);

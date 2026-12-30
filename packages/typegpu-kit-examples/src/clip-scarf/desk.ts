@@ -38,10 +38,12 @@ interface Place {
 export interface Line extends Place {
   readonly text: string;
   readonly em: number;
-  readonly tone: 'ink' | 'faint' | 'pale' | 'label';
+  readonly tone: 'ink' | 'faint' | 'pale' | 'label' | 'wine';
   readonly y?: number;
   /** The block it is printed on, which it moves with. */
   readonly on?: number;
+  /** Whether it only shows for what should not have been copied, or only until then. */
+  readonly remark?: boolean;
   readonly align?: 'left' | 'center';
 }
 
@@ -60,8 +62,9 @@ export interface Layout {
   readonly pulls: readonly Place[];
 }
 
-/** Under the app's name, until something deserves a remark. */
-export const SUBTITLE = 'Clipboard';
+const SUBTITLE = 'Clipboard';
+const SLOGAN = 'Nothing up\nmy sleeve.';
+const REMARK = 'Copied\n11 years ago.';
 const NAMES = ['Colour', 'Message', 'Sticker', 'Photo', 'Table', 'Password'];
 const captions = (cards: readonly Place[]): Line[] =>
   cards.map(({ x, z }, i) => ({
@@ -107,9 +110,19 @@ const wide: Layout = (() => {
     aim: { x: 0, z: -0.15 },
     lines: [
       { x: -7.1, z: -4.3, text: 'Tuck', em: 0.78, tone: 'ink', align: 'left' },
-      { x: -5.05, z: -4.24, text: SUBTITLE, em: 0.36, tone: 'faint', align: 'left' },
+      { x: -5.05, z: -4.24, text: SUBTITLE, em: 0.36, tone: 'faint', align: 'left', remark: false },
+      {
+        x: -4.7,
+        y: 2.6,
+        z: -2.1,
+        text: REMARK,
+        em: 0.76,
+        tone: 'wine',
+        align: 'left',
+        remark: true,
+      },
       { x: -6.85, z: 1.92, text: 'Copied today', em: 0.3, tone: 'faint', align: 'left' },
-      { x: -2.5, z: -1.6, text: 'Nothing up\nmy sleeve.', em: 1.75, tone: 'label', align: 'left' },
+      { x: -2.5, z: -1.6, text: SLOGAN, em: 1.75, tone: 'label', align: 'left' },
       ...captions(cards),
       ...buttons(paste, 0.47, undo),
     ],
@@ -143,8 +156,18 @@ const tall: Layout = (() => {
     lines: [
       { x: -3.45, z: -8.1, text: 'Tuck', em: 0.78, tone: 'ink', align: 'left' },
       { x: -1.4, z: -8.04, text: SUBTITLE, em: 0.36, tone: 'faint', align: 'left' },
+      {
+        x: -3.3,
+        y: 2.6,
+        z: -1.1,
+        text: REMARK,
+        em: 0.86,
+        tone: 'wine',
+        align: 'left',
+        remark: true,
+      },
       { x: -3.45, z: 2.35, text: 'Copied today', em: 0.3, tone: 'faint', align: 'left' },
-      { x: -3.4, z: -1.1, text: 'Nothing up\nmy sleeve.', em: 1.3, tone: 'label', align: 'left' },
+      { x: -3.4, z: -1.1, text: SLOGAN, em: 1.3, tone: 'label', align: 'left', remark: false },
       ...captions(cards),
       ...buttons(paste, -0.3, undo),
     ],
@@ -159,12 +182,16 @@ const tall: Layout = (() => {
   };
 })();
 
+/** Half a card's sides, and how much it swells as its silk leaves or returns. */
+const HALF: readonly [number, number] = [1.06, 1.22];
+const SWELL = 0.08;
+
 export const layoutOf = (aspect: number): Layout => (aspect >= 0.9 ? wide : tall);
 
 const blocksOf = (layout: Layout): d.InferInput<typeof Block>[] => [
   ...CARDS.map((design, i) => ({
     middle: [layout.cards[i]!.x, layout.cards[i]!.z] as const,
-    half: [1.06, 1.22] as const,
+    half: HALF,
     radius: 0.24,
     height: CARD_HEIGHT,
     kind: CARD,
@@ -275,6 +302,7 @@ export function createDesk(root: TgpuRoot, aspect: number) {
       if (wanted === layout) return false;
       layout = wanted;
       rows = blocksOf(layout);
+      leant = [0, 0];
       changed = true;
       return true;
     },
@@ -284,6 +312,10 @@ export function createDesk(root: TgpuRoot, aspect: number) {
       if (Math.abs(row.gone! - gone) < 0.002) return;
       changed = true;
       row.gone = gone;
+      if (row.kind === CARD) {
+        const swell = 1 + SWELL * Math.sin(Math.PI * gone);
+        row.half = [HALF[0] * swell, HALF[1] * swell];
+      }
       if (row.kind === PASTE) row.height = PASTE_HEIGHT * (1 - SINK.paste * gone);
       if (row.kind === UNDO) row.height = UNDO_HEIGHT * (1 - SINK.undo * gone);
     },

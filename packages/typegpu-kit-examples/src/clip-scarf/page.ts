@@ -6,7 +6,7 @@ import { perlin2d } from '@typegpu/noise';
 import { sdDisk, sdLine, sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std } from 'typegpu';
 import { clothOf, hex, type Prints } from './designs.ts';
-import { CARD, PASTE, SUBTITLE, type Desk } from './desk.ts';
+import { CARD, PASTE, type Desk } from './desk.ts';
 import { SLOT } from './silk.ts';
 
 const PAPER = hex('#efe6d8');
@@ -16,12 +16,13 @@ const LACQUER = hex('#0e0b12');
 const LINING = hex('#c1121f');
 const BRASS = hex('#e3b25a');
 const INK = hex('#1d1826');
-const BLUSH = hex('#ff9d9a');
+const BLUSH = hex('#ff7f86');
 const TONES = {
   ink: d.vec4f(INK, 1),
   faint: d.vec4f(INK, 0.72),
   pale: d.vec4f(hex('#fff4e2'), 1),
   label: d.vec4f(INK, 0.36),
+  wine: d.vec4f(hex('#891c32'), 1),
 };
 
 /** How much larger a print is than on its card, and the card's window onto it. */
@@ -164,7 +165,7 @@ export function createPage(root: Scope, desk: Desk, prints: Prints, font: Font) 
         const print = std.textureSampleLevel(prints.sheets.$, smooth.$, uv, block.design, 1.2).rgb;
         // Out on the rope, it leaves its window empty: a recess with a shaded upper edge
         const shade = std.smoothstep(0.02, 0.22, WINDOW.half.y - at.y) * 0.16 + 0.84;
-        const inside = std.mix(print, RECESS * shade, block.gone * 0.9);
+        const inside = std.mix(print, RECESS * shade, block.gone * 0.76);
         look = materials.matte(std.mix(CARD_PAPER, inside, cover(window, pixel)));
       } else if (block.kind === PASTE) {
         const at = d.vec2f(v.local.x, v.local.y - block.slot);
@@ -196,6 +197,8 @@ export function createPage(root: Scope, desk: Desk, prints: Prints, font: Font) 
   });
 
   const type = text.create(root, font, { capacity: LINES, length: GLYPHS, place: text.ground });
+  /** How far the page has turned from its slogan to its remark. */
+  let remarked = 0;
   /** Lays the labels where their lines stand, on tops that sink when pressed. */
   const place = () => {
     const { lines } = desk.layout;
@@ -203,26 +206,27 @@ export function createPage(root: Scope, desk: Desk, prints: Prints, font: Font) 
       const line = lines[i];
       const shift = desk.shift(line?.on ?? 0);
       const top = line?.on === undefined ? (line?.y ?? 0) : desk.top(line.on);
+      const tone = TONES[line?.tone ?? 'ink'];
+      let shown = 1;
+      if (line?.remark === true) shown = remarked;
+      if (line?.remark === false) shown = 1 - remarked;
       return {
         position: d.vec3f((line?.x ?? 0) + shift[0], top + 0.008, (line?.z ?? 0) + shift[1]),
-        color: TONES[line?.tone ?? 'ink'],
+        color: d.vec4f(tone.xyz, tone.w * shown),
       };
     });
     type.labels.write(labels);
   };
-  const write = (i: number, content?: string) => {
-    const line = desk.layout.lines[i];
-    type.write(i, content ?? line?.text ?? '', {
-      em: line?.em ?? 1,
-      align: line?.align ?? 'center',
-      leading: 1.02,
-      tracking: line && line.em > 1 ? -0.03 : 0,
-    });
-  };
-  let remarked = false;
   const set = () => {
-    for (let i = 0; i < LINES; i++) write(i);
-    remarked = false;
+    for (let i = 0; i < LINES; i++) {
+      const line = desk.layout.lines[i];
+      type.write(i, line?.text ?? '', {
+        em: line?.em ?? 1,
+        align: line?.align ?? 'center',
+        leading: 1.02,
+        tracking: line && line.em > 0.8 ? -0.03 : 0,
+      });
+    }
     place();
   };
   set();
@@ -268,7 +272,11 @@ export function createPage(root: Scope, desk: Desk, prints: Prints, font: Font) 
       const cuff = sdRoundedBox2d(p - d.vec2f(0, 25), d.vec2f(9.5, 3), 1.6);
       const sleeve = sdRoundedBox2d(p - d.vec2f(0, 36), d.vec2f(11.5, 9), 3);
       const worn = std.min(cuff, sleeve);
-      const white = std.mix(d.vec3f(1.5), BLUSH, hand.$.blush * std.smoothstep(4, 20, p.y));
+      const white = std.mix(
+        d.vec3f(1.5),
+        BLUSH,
+        hand.$.blush * (0.55 + 0.45 * std.smoothstep(4, 18, p.y)),
+      );
       let color = std.mix(white, INK, line);
       // The glove lies over the cuff, and the cuff over the sleeve
       const under = std.saturate(1 - std.max(body, line));
@@ -291,14 +299,11 @@ export function createPage(root: Scope, desk: Desk, prints: Prints, font: Font) 
     /** Lays the type out again after the desk moved. */
     set,
     place,
-    /** Says how old the thing just pasted is, or the app's name again. */
-    remark(on: boolean) {
-      if (on === remarked) return;
-      remarked = on;
-      write(
-        desk.layout.lines.findIndex(({ text: is }) => is === SUBTITLE),
-        on ? 'Copied 11 years ago' : undefined,
-      );
+    /** Turns by `share` from the slogan to how old the thing just pasted is. */
+    remark(share: number) {
+      if (share === remarked) return;
+      remarked = share;
+      place();
     },
   };
 }

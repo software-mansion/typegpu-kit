@@ -9,7 +9,7 @@ import { LONGEST } from './cloth.ts';
 import type { Desk } from './desk.ts';
 import { HISTORY } from './pull.ts';
 import { tuckTime } from './rope.ts';
-import { SPAN, STUB } from './silk.ts';
+import { SPAN, STUB, TAIL } from './silk.ts';
 import { createTrick, ease, LIFT, type Point } from './trick.ts';
 
 /** Seconds without a touch before the hand performs again. */
@@ -18,7 +18,7 @@ const REST = 5;
 const GULP = 0.22;
 const QUEUE = 6;
 /** How far the desk's cards take to empty and fill, per second. */
-const EMPTY = 7;
+const EMPTY = 1 / 0.22;
 /** How far the paste button gives way to a hard pull. */
 const GIVE = 0.3;
 /** More rope than anyone pulls. */
@@ -77,7 +77,7 @@ export function createAct(root: Scope, desk: Desk, view: cameras.OrbitCamera) {
   };
   /** Puts what was copied next in line: in front, or behind what already shows. */
   const remember = () => {
-    const next = told.feed < STUB + 0.3 ? 0 : Math.floor(told.feed / SPAN) + 2;
+    const next = told.feed < STUB + 0.3 ? 0 : Math.ceil((told.feed + TAIL) / SPAN);
     const turned = [...history];
     // Past the end the rope repeats, and the copy takes the place that comes up next
     if (next < HISTORY) turned.splice(next, 0, copy.design);
@@ -101,6 +101,8 @@ export function createAct(root: Scope, desk: Desk, view: cameras.OrbitCamera) {
   let tossing: coroutines.Coroutine | undefined;
   let idle = Infinity;
   let focus = 0;
+  let gust = 0;
+  let remark = 0;
   const lean: [number, number] = [0, 0];
 
   /** Where the performing hand shows: on the silk it holds, however far ahead it pulls. */
@@ -123,13 +125,17 @@ export function createAct(root: Scope, desk: Desk, view: cameras.OrbitCamera) {
     const t = (height - origin[1]) / Math.min(direction[1], -0.05);
     return [origin[0] + direction[0] * t, height, origin[2] + direction[2] * t];
   };
-  /** Takes over from the performing hand, and returns the block under the pointer. */
-  const touch = (x: number, y: number) => {
+  /** Takes over from the performing hand. */
+  const interrupt = () => {
     performing?.cancel();
     tossing?.cancel();
     performing = tossing = undefined;
     trick.drop();
     idle = 0;
+  };
+  /** Takes over with the pointer, and returns the block under it. */
+  const touch = (x: number, y: number) => {
+    interrupt();
     Object.assign(pointer, { x, y });
     view.rayAt(x, y, down);
     const [px, , pz] = over(down, 0.2);
@@ -146,7 +152,10 @@ export function createAct(root: Scope, desk: Desk, view: cameras.OrbitCamera) {
         tossing = routines.start(trick.toss());
       } else if (at >= 0) tap(at);
     },
-    undo,
+    undo() {
+      interrupt();
+      undo();
+    },
     drag(x: number, y: number, start: boolean) {
       if (start) {
         const at = touch(x, y);
@@ -175,6 +184,10 @@ export function createAct(root: Scope, desk: Desk, view: cameras.OrbitCamera) {
     },
     /** Whether knot `n` brings out what it should not. */
     embarrassing: (n: number) => history[n % HISTORY] === BOXERS,
+    /** From 0 to 1 as the page says how old that was, until the hand lets go. */
+    get remark() {
+      return remark;
+    },
     /** Whether the hand is taking in what it pulled out. */
     get staring() {
       return hand.staring;
@@ -198,6 +211,9 @@ export function createAct(root: Scope, desk: Desk, view: cameras.OrbitCamera) {
       routines.run(dt);
       if (tossing && !hand.closed) tossing = undefined;
       focus = Math.min(1, Math.max(0, focus + (hand.staring ? dt * 1.7 : -dt * 2.6)));
+      const speaks = hand.staring && hand.closed && focus > 0.6;
+      remark = Math.min(1, Math.max(0, remark + (speaks ? dt : -dt) / 0.15));
+      gust += ((hand.clearing ? 1 : 0) - gust) * Math.min(1, dt * 8);
       showGhost(dt);
 
       undoing -= dt;
@@ -241,6 +257,7 @@ export function createAct(root: Scope, desk: Desk, view: cameras.OrbitCamera) {
         most: Math.min(hand.most, ENDLESS),
         // The button swallows the corner that shows, and shows the copy's instead
         home: copying() && copy.left <= GULP ? -1.2 : STUB,
+        gust,
         copies: copy.count,
         copied: copy.design,
         card: copy.card,
@@ -254,8 +271,9 @@ export function createAct(root: Scope, desk: Desk, view: cameras.OrbitCamera) {
         for (let n = told.first; n * SPAN < told.feed - STUB; n++) {
           if (history[n % HISTORY] === design) gone = 1;
         }
-        shown[i]! += (gone - shown[i]!) * Math.min(1, dt * EMPTY);
-        desk.show(i, shown[i]!);
+        const step = dt * EMPTY;
+        shown[i]! += Math.min(step, Math.max(-step, gone - shown[i]!));
+        desk.show(i, Math.max(0, shown[i]!));
       });
     },
   };

@@ -12,6 +12,9 @@ const TAKE = 0.75;
 /** How far along the silk from the slot it takes hold. */
 const GRIP = 0.4;
 
+/** The most silks it pulls out before the one that jams. */
+const FARTHEST = 14;
+
 export type Point = [number, number, number];
 
 /** The performing hand and what it wants of the rope. */
@@ -24,6 +27,8 @@ export interface Performer {
   /** The most rope it means to pull out, and how far from the slot it takes hold. */
   most: number;
   reach: number;
+  /** Whether what lies about has to make way for what comes. */
+  clearing: boolean;
   /** Held still by what it sees. */
   staring: boolean;
 }
@@ -52,6 +57,7 @@ export function createTrick({ desk, feed, history, press, undo, copy, copying, r
     start: false,
     most: Infinity,
     reach: GRIP,
+    clearing: false,
     staring: false,
   };
   let tossed = 0;
@@ -110,7 +116,7 @@ export function createTrick({ desk, feed, history, press, undo, copy, copying, r
   /** A tug, and then with everything it has. */
   function* tug(jam: number): coroutines.Routine {
     const [x, , z] = desk.mouth;
-    const far: Point = wide() ? [x + 7.9, 2.2, z - 0.6] : [x + 5.3, 2.5, z + 1.7];
+    const far: Point = wide() ? [x + 7.9, 2.1, z - 0.1] : [x + 5.3, 2.5, z + 1.7];
     const reach = wide() ? 2.6 : 0.6;
     const along = (share: number, aside = 0, lift = 0): Point => [
       x + (far[0] - x) * share,
@@ -118,21 +124,26 @@ export function createTrick({ desk, feed, history, press, undo, copy, copying, r
       z + (far[2] - z) * share + aside,
     ];
     const taut = reach / Math.hypot(far[0] - x, far[2] - z);
-    yield* move(along(taut * 0.6), 0.32, 0.4);
-    grab(reach);
-    yield* move(along(taut), 0.22);
-    yield* move(along(taut + 0.08, 0.9), 0.13);
-    yield* wait(0.2);
-    yield* move(along(taut - 0.06), 0.18);
     const through = () => out() >= jam;
-    hand.most = (jam + 1) * SPAN + (wide() ? 1.9 : 1);
-    for (let k = 0; k < 12 && !through(); k++) {
-      yield* move(along(taut + 0.16 + k * 0.05), 0.2, 0, through);
+    hand.clearing = true;
+    while (!through()) {
+      hand.closed = false;
+      yield* move(along(taut * 0.6), 0.32, 0.4);
+      grab(reach);
+      yield* move(along(taut), 0.22);
+      yield* move(along(taut + 0.08, 0.9), 0.13);
+      yield* wait(0.2);
+      yield* move(along(taut - 0.06), 0.18);
+      hand.most = (jam + 1) * SPAN + (wide() ? 1.9 : 1);
+      for (let k = 0; k < 12 && !through(); k++) {
+        yield* move(along(taut + 0.16 + k * 0.05), 0.2, 0, through);
+      }
     }
     hand.reach = GRIP;
     hand.staring = true;
     yield* move(far, 0.45);
-    yield* wait(1.15);
+    hand.clearing = false;
+    yield* wait(1.3);
   }
 
   /** Mortified, it bolts for Undo, and the last of the rope nearly takes it along. */
@@ -162,6 +173,9 @@ export function createTrick({ desk, feed, history, press, undo, copy, copying, r
       // Whatever a visitor left out goes back in before the trick
       if (!warm) while (!tidy()) yield* coroutines.nextFrame();
       for (let first = warm; ; first = false) {
+        // A visitor's copies may have pushed the point of it out of reach
+        const at = history().indexOf(BOXERS);
+        if (at < 3 || at > FARTHEST) restore();
         const jam = history().indexOf(BOXERS);
         hand.most = jam * SPAN - 0.015;
         yield* pull(first, () => out() >= jam - 1);
@@ -189,8 +203,8 @@ export function createTrick({ desk, feed, history, press, undo, copy, copying, r
     },
     /** Lets go of everything, for a hand that takes over. */
     drop() {
-      Object.assign(hand, { closed: false, start: false, staring: false, reach: GRIP });
-      hand.most = Infinity;
+      Object.assign(hand, { closed: false, start: false, reach: GRIP });
+      Object.assign(hand, { most: Infinity, clearing: false, staring: false });
     },
   };
 }
