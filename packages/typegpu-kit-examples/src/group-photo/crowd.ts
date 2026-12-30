@@ -20,8 +20,15 @@ const REACH = 0.93;
 const REST = 3;
 /** The idle loop: a mood every so many seconds, and the order they come in. */
 const EVERY = 4.2;
-const FIRST = 0.9;
-const ORDER: readonly Mood[] = ['yawn', 'laugh', 'gasp', 'love', 'sulk'];
+const ORDER: readonly Mood[] = ['yawn', 'laugh', 'gasp', 'love'];
+/** Seconds into the first yawn that the scene opens. */
+const OPENING = 0.5;
+/** Seconds into a mood that the photo lunges on to new faces, for how long and how much faster. */
+const LUNGE = { after: 2.1, lasts: 1.2, faster: 3.2 };
+/** Seconds until a mood has passed everyone in sight. */
+const PASSED = 6.5;
+/** How far above the pointer the bee hovers, so that neither hides a face. */
+const ABOVE = 0.15;
 /** Hyperbolic distance a second the photo drifts, and how fast a throw dies down, per second. */
 const DRIFT = 0.34;
 const DRAG = 2.1;
@@ -42,20 +49,18 @@ const within = ([x, y]: Point, most: number): Point => {
 export function createCrowd(values: { drift: number }) {
   let place = START;
   let waves: Wave[] = [];
-  /** The mood everyone was in before the oldest wave. */
-  let before = 0;
   let time = 0;
-  let touched = -REST;
-  let next = FIRST;
+  let touched = -REST - 1;
+  let next = EVERY - OPENING;
   let turn = 0;
   let held: Point | undefined;
   /** A throw: where it was let go, and its speed there. */
   let thrown: { at: Point; speed: Point } | undefined;
   let speed: Point = [0, 0];
-  let since = 0;
+  /** How far the hand went since the last frame, as a hyperbolic distance each way. */
+  let gone: Point = [0, 0];
   let pointer: Point | undefined;
-  let target: Point = [0.35, 0.25];
-  const gaze = { x: 0.2, y: 0.5 };
+  const gaze = { x: 0.3, y: 0.62 };
 
   const move = (by: Isometry) => {
     place = moved(place, by, (turned) => {
@@ -64,48 +69,54 @@ export function createCrowd(values: { drift: number }) {
   };
 
   const start = (mood: Mood, at: Point) => {
-    if (waves.length === WAVES) before = waves.shift()!.mood;
+    if (waves.length === WAVES) waves.shift();
     waves.push({ at: apply(place.view, middleAt(place, at)), age: 0, mood: MOODS.indexOf(mood) });
   };
   const following = () => ORDER[turn++ % ORDER.length]!;
+
+  /** Someone in sight starts the next mood by themselves. */
+  const begin = () => {
+    const angle = 0.5 + turn * 2.4;
+    start(following(), [Math.cos(angle) * 0.42, Math.sin(angle) * 0.42]);
+  };
+  begin();
+  waves[0]!.age = OPENING;
 
   return {
     get place() {
       return place;
     },
-    get before() {
-      return before;
-    },
-    get mood() {
-      return MOODS[waves.at(-1)?.mood ?? before]!;
+    /** The mood going round. */
+    get mood(): Mood {
+      const last = waves.at(-1);
+      return last && last.age < PASSED ? MOODS[last.mood]! : 'calm';
     },
     /** Where everyone looks, on the disk. */
     gaze,
-    /** Whether the photo runs by itself. */
-    get idle() {
-      return time - touched >= REST;
-    },
     /** The waves, oldest first, with their sources on the screen's disk. */
     waves: () => {
       const back = inverse(place.view);
       return waves.map(({ at, age, mood }) => ({ at: apply(back, at), age, mood }));
     },
 
-    /** Someone at `at` starts a mood, `mood` or the next one round. */
+    /** Someone at `at` starts a mood, `mood` or the next one round. Returns it, if they're there. */
     tap(at: Point, mood?: Mood) {
       touched = time;
       thrown = undefined;
-      if (Math.hypot(...at) < 0.985) start(mood ?? following(), at);
+      if (Math.hypot(...at) > 0.985) return undefined;
+      const started = mood ?? following();
+      start(started, at);
+      return started;
     },
     look(at: Point | undefined) {
-      pointer = at && within(at, 0.97);
+      pointer = at && within([at[0], at[1] + ABOVE], 0.97);
       if (at) touched = time;
     },
     grab(at: Point) {
       held = within(at, REACH);
       thrown = undefined;
       speed = [0, 0];
-      since = time;
+      gone = [0, 0];
       touched = time;
     },
     /** Carries what was under the finger to `at`, along the hyperbolic line between them. */
@@ -113,19 +124,13 @@ export function createCrowd(values: { drift: number }) {
       if (!held) return;
       const to = within(at, REACH);
       move(carry(held, to));
-      const dt = Math.max(time - since, 1 / 120);
-      const fresh = Math.min(dt * 14, 1);
       const size = 1 - to[0] * to[0] - to[1] * to[1];
-      // Hyperbolic speed, the same wherever the finger is
-      const x = ((to[0] - held[0]) * 2) / size / dt;
-      const y = ((to[1] - held[1]) * 2) / size / dt;
-      speed = [speed[0] + (x - speed[0]) * fresh, speed[1] + (y - speed[1]) * fresh];
+      gone = [gone[0] + ((to[0] - held[0]) * 2) / size, gone[1] + ((to[1] - held[1]) * 2) / size];
       held = to;
-      since = time;
       touched = time;
     },
     release() {
-      if (held && time - since < 0.1) thrown = { at: held, speed: within(speed, 7) };
+      if (held && Math.hypot(...speed) > 0.1) thrown = { at: held, speed: within(speed, 7) };
       held = undefined;
       touched = time;
     },
@@ -133,7 +138,17 @@ export function createCrowd(values: { drift: number }) {
     update(dt: number) {
       time += dt;
       for (const wave of waves) wave.age += dt;
-      const idle = time - touched >= REST;
+      const rested = time - touched - REST;
+      const idle = rested >= 0;
+      const last = waves.at(-1);
+      if (held && dt > 0) {
+        const fresh = clock.ease(dt, 18);
+        speed = [
+          speed[0] + (gone[0] / dt - speed[0]) * fresh,
+          speed[1] + (gone[1] / dt - speed[1]) * fresh,
+        ];
+        gone = [0, 0];
+      }
       if (thrown) {
         const step = within([thrown.speed[0] * dt * 0.5, thrown.speed[1] * dt * 0.5], 0.5);
         const there = translation(thrown.at);
@@ -143,32 +158,27 @@ export function createCrowd(values: { drift: number }) {
         if (Math.hypot(...thrown.speed) < 0.05) thrown = undefined;
       } else if (idle && !held) {
         const heading = 2.6 + 0.55 * Math.sin(time * 0.31);
-        // Quick at first, so the first second shows that there is no end to them
-        const pace = values.drift * DRIFT * (1 + 2.2 * Math.exp(-time * 1.4)) * dt * 0.5;
+        const into = last ? (last.age - LUNGE.after) / LUNGE.lasts : 0;
+        const lunge = into > 0 && into < 1 ? LUNGE.faster * Math.sin(into * Math.PI) ** 2 : 0;
+        const pace = values.drift * DRIFT * (1 + lunge) * Math.min(rested, 1) * dt * 0.5;
         move(translation([Math.cos(heading) * pace, Math.sin(heading) * pace]));
       }
 
-      if (time >= next && !held) {
+      if (!idle) next = touched + REST + 0.8;
+      else if (time >= next) {
         next = time + EVERY;
-        if (idle) {
-          const angle = 0.5 + turn * 2.4;
-          const at = middleAt(place, [Math.cos(angle) * 0.42, Math.sin(angle) * 0.42]);
-          start(following(), at);
-          target = apply(translation(at), [0.02, 0.27]);
-        }
+        begin();
       }
       // Whoever starts a mood is stared at first; then the bee wanders on
-      const last = waves.at(-1);
+      const newest = waves.at(-1);
       let goal: Point;
       if (pointer) goal = pointer;
-      else if (last && last.age < 1.5) goal = target;
-      else {
+      else if (newest && newest.age < 1.5) {
+        // On their hair rather than on their nose
+        goal = apply(translation(apply(inverse(place.view), newest.at)), [0.02, 0.27]);
+      } else {
         const t = time * 0.9;
         goal = [0.62 * Math.sin(t * 1.1 + 0.6), 0.55 * Math.sin(t * 0.83 + 1.9)];
-      }
-      if (!pointer && last && last.age < 1.5) {
-        // On their hair rather than on their nose
-        target = apply(translation(apply(inverse(place.view), last.at)), [0.02, 0.27]);
       }
       const eased = clock.ease(dt, pointer ? 18 : 5);
       gaze.x += (goal[0] - gaze.x) * eased;

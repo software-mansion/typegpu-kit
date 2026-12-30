@@ -4,7 +4,7 @@ import { d, std, type TgpuRoot } from 'typegpu';
 import { WAVES } from './crowd.ts';
 import { apart, fold, INRADIUS, lifted, seenFrom, View } from './disk.ts';
 import { memberOf, portrait } from './face.ts';
-import { between } from './moods.ts';
+import { calm, Expression, toward, YAWN } from './moods.ts';
 import { cover, ellipse } from './shapes.ts';
 
 const PAPER = d.vec3f(0.965, 0.945, 0.915);
@@ -12,9 +12,13 @@ const INK = d.vec3f(0.13, 0.1, 0.14);
 const ONLINE = d.vec3f(0.16, 0.76, 0.42);
 /** Half the gap between tiles, as a hyperbolic distance. */
 const GAP = 0.022;
-/** Seconds a face takes to change, and how long each mood lasts on it, plus up to a third more. */
+/** Seconds a face takes to change, and to build up to a yawn. */
 const CHANGE = 0.22;
+const YAWNING = 0.75;
+/** Seconds each mood lasts on a face, plus up to a third more. */
 const LASTS = 2.7;
+/** Of all members, the share who never catch a mood unless it starts with them. There's always one. */
+const IMMUNE = 0.07;
 /** Seconds by which neighbours in the same distance may differ. */
 const STAGGER = 0.34;
 /** Pixel widths, in tile inradii, over which a portrait fades into one colour. */
@@ -44,9 +48,6 @@ export const Photo = d.struct({
   waves: d.arrayOf(Wave, WAVES),
 });
 
-/** What a face is doing: a mood, how far into it, and the seconds since it caught it. */
-const Feeling = d.struct({ mood: d.u32, part: d.f32, since: d.f32 });
-
 /** An infinity sign, a stroke round two rings that cross in the middle. */
 const endless = (p: d.v2f, size: number) => {
   'use gpu';
@@ -63,26 +64,38 @@ const endless = (p: d.v2f, size: number) => {
   return (std.select(round, crossing, q.x < touch.x) - 0.045) * size;
 };
 
+/** A face, and the seconds since it caught a mood. */
+const Feeling = d.struct({ face: Expression, since: d.f32 });
+
 /** The page and the round photo, one fold and at most one portrait a pixel. */
 export function createPhoto(root: TgpuRoot) {
   const photo = root.createUniform(Photo);
 
-  /** The last mood to have reached `spot`, whose own `beat` staggers it. */
+  /**
+   * The face of a member at `spot` and the seconds since they caught the last mood, which takes
+   * over from what was left of the one before. Their own `beat` staggers them.
+   */
   const feelingAt = (spot: d.v3f, beat: number) => {
     'use gpu';
-    let mood = d.u32(0);
+    let face = calm();
     let since = d.f32(99);
+    const lasts = LASTS * (1 + beat * 0.33);
     for (const i of std.range(WAVES)) {
       const wave = photo.$.waves[i];
-      const caught = wave.age - apart(spot, wave.source) / photo.$.speed - beat * STAGGER;
-      if (caught > 0 && wave.age > 0) {
-        mood = wave.mood;
+      const away = apart(spot, wave.source);
+      const caught = wave.age - away / photo.$.speed - std.min(away, 1) * beat * STAGGER;
+      if (caught > 0 && wave.age > 0 && (beat > IMMUNE || away < 0.4)) {
+        const change = std.select(d.f32(CHANGE), d.f32(YAWNING), wave.mood === YAWN);
+        const part =
+          std.smoothstep(0, change, caught) * (1 - std.smoothstep(lasts, lasts + 0.5, caught));
+        face = toward(face, wave.mood, part);
         since = caught;
       }
     }
-    const lasts = LASTS * (1 + beat * 0.33);
-    const part = std.smoothstep(0, CHANGE, since) * std.smoothstep(lasts + 0.5, lasts, since);
-    return Feeling({ mood, part, since });
+    // No two mouths open alike
+    face.open *= 0.8 + 0.4 * beat;
+    face.mouth *= 0.88 + 0.24 * std.fract(beat * 7);
+    return Feeling({ face, since });
   };
 
   /** The disk at `z`, where a pixel is `pixel` wide. */
@@ -94,7 +107,7 @@ export function createPhoto(root: TgpuRoot) {
     const stretch = 1 / std.max(1 - std.dot(z, z), 1e-5);
     const wide = (pixel * stretch * (1 - std.dot(own, own))) / INRADIUS;
     const feeling = feelingAt(lifted(tile.middle), who.beat);
-    const mood = between(0, feeling.mood, feeling.part);
+    const mood = Expression(feeling.face);
 
     const flat = who.backdrop + (mood.tint - who.backdrop) * mood.tinted;
     const far = std.smoothstep(COARSE.from, COARSE.to, wide);
@@ -174,6 +187,8 @@ export function createPhoto(root: TgpuRoot) {
       color += (INK + (fuzz - INK) * stripe - color) * cover(body, soft);
 
       // Online
+      const under = std.length(from - d.vec2f(Math.SQRT1_2, Math.SQRT1_2 + 0.012) * radius);
+      color *= 1 - 0.28 * std.exp(-std.max(under - radius * 0.08, 0) / (radius * 0.022));
       const dot = std.length(from - d.vec2f(Math.SQRT1_2) * radius);
       const badge = radius * 0.062;
       color += (PAPER - color) * std.saturate(0.5 - (dot - badge * 1.36));

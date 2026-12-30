@@ -1,4 +1,4 @@
-import { d, tgpu } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
 
 /** What a face does in a mood. Lengths are in tile inradii. */
 export const Expression = d.struct({
@@ -29,6 +29,7 @@ export const Expression = d.struct({
 
 export const MOODS = ['calm', 'yawn', 'laugh', 'love', 'gasp', 'sulk'] as const;
 export type Mood = (typeof MOODS)[number];
+export const YAWN = MOODS.indexOf('yawn');
 
 const FACES: Record<Mood, d.Infer<typeof Expression>> = {
   calm: {
@@ -61,7 +62,7 @@ const FACES: Record<Mood, d.Infer<typeof Expression>> = {
     teeth: 0,
     tip: 1,
     tint: d.vec3f(0.35, 0.34, 0.66),
-    tinted: 0.86,
+    tinted: 0.76,
   },
   laugh: {
     lids: 1,
@@ -77,7 +78,7 @@ const FACES: Record<Mood, d.Infer<typeof Expression>> = {
     teeth: 1,
     tip: 0.3,
     tint: d.vec3f(1, 0.76, 0.16),
-    tinted: 0.88,
+    tinted: 0.76,
   },
   love: {
     lids: 0,
@@ -93,7 +94,7 @@ const FACES: Record<Mood, d.Infer<typeof Expression>> = {
     teeth: 1,
     tip: 0,
     tint: d.vec3f(1, 0.48, 0.56),
-    tinted: 0.86,
+    tinted: 0.76,
   },
   gasp: {
     lids: 0,
@@ -109,14 +110,14 @@ const FACES: Record<Mood, d.Infer<typeof Expression>> = {
     teeth: 0,
     tip: -0.1,
     tint: d.vec3f(0.24, 0.72, 0.86),
-    tinted: 0.86,
+    tinted: 0.76,
   },
   sulk: {
-    lids: 0.42,
+    lids: 0.3,
     cheer: -1,
     eyes: 0.95,
-    brows: -0.05,
-    frown: 0.09,
+    brows: 0,
+    frown: -0.055,
     mouth: 0.13,
     open: 0,
     smile: -0.07,
@@ -124,8 +125,8 @@ const FACES: Record<Mood, d.Infer<typeof Expression>> = {
     hearts: 0,
     teeth: 0,
     tip: -0.35,
-    tint: d.vec3f(0.42, 0.53, 0.5),
-    tinted: 0.88,
+    tint: d.vec3f(0.38, 0.5, 0.68),
+    tinted: 0.76,
   },
 };
 
@@ -134,14 +135,25 @@ const EXPRESSIONS = tgpu.const(
   MOODS.map((mood) => Expression(FACES[mood])),
 );
 
-/** The face `part` of the way from the mood `from` to the mood `to`. */
-export const between = (from: number, to: number, part: number) => {
+/** The face of someone calm. */
+export const calm = () => {
   'use gpu';
-  const p = EXPRESSIONS.$[from];
+  return Expression(EXPRESSIONS.$[0]);
+};
+
+const mixed = (a: number, b: number, t: number) => {
+  'use gpu';
+  return a + (b - a) * t;
+};
+
+/** The face `part` of the way from `p` to the mood `to`. */
+export const toward = (p: d.InferGPU<typeof Expression>, to: number, part: number) => {
+  'use gpu';
   const q = EXPRESSIONS.$[to];
   const t = d.f32(part);
   return Expression({
-    lids: mixed(p.lids, q.lids, t),
+    // Eyes shut at once, or half of them would be all white
+    lids: mixed(p.lids, q.lids, std.saturate(t * 2.5)),
     cheer: mixed(p.cheer, q.cheer, t),
     eyes: mixed(p.eyes, q.eyes, t),
     brows: mixed(p.brows, q.brows, t),
@@ -156,9 +168,4 @@ export const between = (from: number, to: number, part: number) => {
     tint: p.tint + (q.tint - p.tint) * t,
     tinted: mixed(p.tinted, q.tinted, t),
   });
-};
-
-const mixed = (a: number, b: number, t: number) => {
-  'use gpu';
-  return a + (b - a) * t;
 };
