@@ -2,7 +2,7 @@
   "title": "Scroll to Space",
   "category": "worlds",
   "rarity": "legendary",
-  "description": "A web page as tall as the atmosphere. Press Back to top and it scrolls from the street through clouds, blue and stars to its header, 420 km up. The scroll position is the eye's height, and Hillaire's lookup tables compute the sky, the horizon and the light on every object for it. Accept the cookie to fall back down.",
+  "description": "A web page as tall as the atmosphere. Press Back to top and it scrolls from the street through clouds, blue and stars to its header, 420 km up. The scroll position is the eye's height, and Hillaire's lookup tables compute the sky, the horizon and the light on every object for it. Accept the cookie to fall back down. Method: after Sébastien Hillaire's atmosphere (https://sebh.github.io/publications/egsr2020.pdf). Idea sparked by Maxime Heckel's article on rendering skies (https://blog.maximeheckel.com/posts/on-rendering-the-sky-sunsets-and-planets/) and by Neal Agarwal's Space Elevator (https://neal.fun/space-elevator/).",
   "line": "Press Back to top, and the page keeps scrolling into space.",
   "order": 141,
   "hint": "press Back to top · drag or wheel to scroll · let go to fall",
