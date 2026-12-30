@@ -1,48 +1,65 @@
 // The app round the beach: who it is, which day, and what became of the message
 
 import { text, type Baked, type Surface } from '@typegpu/kit';
-import { d, type TgpuRoot } from 'typegpu';
-import type { Plan } from './beach.ts';
+import { d, std, type TgpuRoot } from 'typegpu';
+import type { BeachParts, Plan } from './beach.ts';
+import { standing } from './sand.ts';
 import type { Thread } from './thread.ts';
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+/** What the app says of the thread with so many waves to go. */
 const WAVES = [
   '',
-  'Messages disappear after 1 wave',
-  'Messages disappear after 2 waves',
-  'Messages disappear after 3 waves',
+  'Disappears with the next wave',
+  'Disappears in 2 waves',
+  'Disappears in 3 waves',
 ];
 /** The labels, in order. */
 const [NAME, SEEN, DAY, NOTICE, STATUS] = [0, 1, 2, 3, 4];
+const LABELS = 5;
 const LENGTH = 36;
 /** Picture height in pixels, and its width, that text sizes are given for. */
 const TALL = 800;
 const WIDE = 620;
-const INK = [0.085, 0.035, 0.03] as const;
-const PALE = [0.95, 0.86, 0.78] as const;
+/** The text's colour on dry sand, on wet sand and water, and behind it there. */
+const INK = d.vec3f(0.085, 0.035, 0.03);
+const PALE = d.vec3f(1, 0.9, 0.8);
+const DARK = d.vec3f(0.03, 0.015, 0.016);
 
-export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked) {
+/** Text that is ink where the sand under it is dry, and pale where it is wet. */
+export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked, beach: BeachParts) {
   const font = text.font(root, baked);
+  const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+  /** Each label's anchor in the picture, from 0 to 1, and an em there. */
+  const spots = root.createUniform(d.arrayOf(d.vec4f, LABELS));
+
   const set = text.create(root, font, {
-    capacity: 5,
+    capacity: LABELS,
     length: LENGTH,
     place: text.screen,
     label: 'chrome',
+    shade: ({ label, local, color, distance, round, reach }) => {
+      'use gpu';
+      const spot = spots.$[label];
+      const ground = beach.hit(beach.rayAt(spot.xy + local * spot.zw * d.vec2f(1, -1)));
+      const wet = std.textureSampleLevel(standing.$.sand, smooth.$, beach.uvAt(ground), 0).y;
+      const pale = std.smoothstep(0.3, 0.6, wet);
+      const cover = std.saturate(distance + 0.5) * color.w;
+      const behind = std.smoothstep(-reach, 0, round) * 0.5 * pale * color.w * (1 - cover);
+      return d.vec4f(std.mix(INK, PALE, pale) * cover + DARK * behind, cover + behind);
+    },
   });
   let day = 1;
   let waves = 3;
   let status = '';
-  /** How far the status has gone from ink on dry sand to pale over the water. */
-  let paled = 0;
   let shown = 0;
-  /** The same for the names over the beach, which only the last wave reaches. */
-  let washed = 0;
+  /** How lately the count of waves changed, from 1 down to 0. */
+  let ticked = 0;
   let unit = 1;
   let spot: readonly [number, number] = [0, 0];
 
-  const color = (label: number, alpha: number, pale = 0) => {
-    const mixed = INK.map((ink, i) => ink + (PALE[i]! - ink) * pale) as [number, number, number];
-    set.labels.patch({ [label]: { color: d.vec4f(...mixed, alpha) } });
+  const color = (label: number, alpha: number) => {
+    set.labels.patch({ [label]: { color: d.vec4f(1, 1, 1, alpha) } });
   };
   const put = (
     label: number,
@@ -51,26 +68,26 @@ export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked) {
     size: number,
     align: 'left' | 'center' | 'right',
   ) => {
-    set.labels.patch({ [label]: { position: d.vec3f(at[0] * unit, at[1] * unit, 0) } });
+    const [x, y, em] = [at[0] * unit, at[1] * unit, size * unit];
+    const { width, height } = surface;
+    set.labels.patch({ [label]: { position: d.vec3f(x, y, 0) } });
+    spots.patch({ [label]: d.vec4f(x / width, y / height, em / width, em / height) });
     set.write(label, line, {
-      em: (size * unit) / surface.pixelRatio,
+      em: em / surface.pixelRatio,
       align,
       baseline: 'cap',
-      tracking: size < 20 ? 0.005 : -0.015,
+      tracking: size < 24 ? 0 : -0.012,
     });
-  };
-
-  const tint = () => {
-    for (const label of [NAME, DAY]) color(label, 0.92, washed);
-    for (const label of [SEEN, NOTICE]) color(label, 0.8, washed);
   };
 
   const header = () => {
     const wide = surface.width / unit;
-    put(NAME, 'Mum', [34, 30], 31, 'left');
-    put(SEEN, 'last seen at low tide', [34, 64], 17, 'left');
-    put(DAY, DAYS[day % DAYS.length]!, [wide - 34, 30], 22, 'right');
-    put(NOTICE, WAVES[waves]!, [wide - 34, 60], 17, 'right');
+    // A narrow picture has no room for all three beside each other
+    const below = wide < WIDE * 1.4;
+    put(NAME, 'Mum', [34, 30], 32, 'left');
+    put(SEEN, 'last seen at low tide', [34, 67], 19, 'left');
+    put(DAY, DAYS[day % DAYS.length]!, [wide - 34, 30], 24, 'right');
+    put(NOTICE, WAVES[waves]!, [wide / 2, below ? 116 : 34], 29, 'center');
   };
 
   return {
@@ -80,9 +97,10 @@ export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked) {
     fit(plan: Plan, thread: Thread) {
       unit = Math.min(surface.height / TALL, surface.width / WIDE);
       const { middle, half } = thread.mine;
-      const [x, y] = plan.pictureAt(middle[0] + half[0] - 0.06, middle[1] - half[1] - 0.052);
+      const [x, y] = plan.pictureAt(middle[0] + half[0] - 0.09, middle[1] - half[1] - 0.052);
       spot = [(x * surface.width) / unit, (y * surface.height) / unit];
-      tint();
+      for (const label of [NAME, DAY, NOTICE]) color(label, 0.95);
+      color(SEEN, 0.8);
       header();
       this.say(status);
     },
@@ -90,16 +108,15 @@ export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked) {
     /** The words under the reply. */
     say(words: string) {
       status = words;
-      put(STATUS, words, spot, 17.5, 'right');
+      put(STATUS, words, spot, 27, 'right');
       shown = 0;
-      color(STATUS, 0, paled);
+      color(STATUS, 0);
     },
 
     /** Starts the next day, or the first. */
     dawn(first: boolean) {
       if (!first) day++;
       waves = 3;
-      paled = 0;
       header();
       this.say('');
     },
@@ -107,19 +124,20 @@ export function createChrome(root: TgpuRoot, surface: Surface, baked: Baked) {
     /** One wave fewer until everything is gone. */
     wave() {
       waves = Math.max(0, waves - 1);
+      ticked = 1;
       header();
     },
 
-    /** Fades the status in, and each from ink to pale once the sand under it is dark. */
-    update(dt: number, dark: boolean, darkAbove: boolean) {
-      if (washed !== (darkAbove ? 1 : 0)) {
-        washed = Math.min(1, Math.max(0, washed + (darkAbove ? dt : -dt) * 2));
-        tint();
+    /** Fades the status in, and the count when it changes. */
+    update(dt: number) {
+      if (status && shown < 1) {
+        shown = Math.min(1, shown + dt * 3);
+        color(STATUS, shown * 0.95);
       }
-      if (!status || (shown >= 1 && paled === (dark ? 1 : 0))) return;
-      shown = Math.min(1, shown + dt * 3);
-      paled = Math.min(1, Math.max(0, paled + (dark ? dt : -dt) * 4));
-      color(STATUS, shown * 0.85, paled);
+      if (ticked > 0) {
+        ticked = Math.max(0, ticked - dt * 2.5);
+        color(NOTICE, 0.95 * (1 - ticked));
+      }
     },
   };
 }

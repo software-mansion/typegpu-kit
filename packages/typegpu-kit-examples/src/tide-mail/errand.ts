@@ -7,15 +7,15 @@ import { KIND, type Mark } from './strokes.ts';
 type Point = readonly [number, number];
 
 /** Metres a second it scuttles, and flees. */
-const PACE = 0.62;
+const PACE = 0.75;
 const FLIGHT = 1.05;
 /** Seconds of standing still over the shell. */
 const PAUSE = 0.75;
 /** Metres of a finger that frighten it. */
 const FRIGHT = 0.34;
 /** Metres between the marks its feet leave, and how far to its sides. */
-const STEP = 0.032;
-const SPREAD = 0.08;
+const STEP = 0.05;
+const SPREAD = 0.13;
 
 export function createErrand(events: {
   press(mark: Mark): void;
@@ -40,13 +40,14 @@ export function createErrand(events: {
     place(point: Point | undefined) {
       shell = point;
       carrying = false;
+      goal = undefined;
     },
     /** Sends the crab in from the right for the shell. */
     send(plan: Plan) {
       if (!shell) return;
-      const edge = plan.halfWidthAt(shell[1]) + 0.2;
-      at = [edge, shell[1] - 0.12];
-      goal = [shell[0] + 0.01, shell[1] - 0.066];
+      const edge = plan.halfWidthAt(shell[1]) + 0.3;
+      at = [edge, shell[1] - 0.16];
+      goal = [shell[0] + 0.01, shell[1] - 0.107];
       away = [-edge - 0.1, shell[1] + 0.2];
       pace = PACE;
     },
@@ -96,8 +97,8 @@ export function createErrand(events: {
           events.press({
             a: foot,
             b: foot,
-            radius: 0.0045,
-            depth: 0.0035,
+            radius: 0.0065,
+            depth: 0.0045,
             level: 0,
             kind: KIND.dent,
             tail: 0,
@@ -113,7 +114,7 @@ export function createErrand(events: {
 
     /** What to draw. */
     get state() {
-      const claw: Point = [at[0] - Math.sin(facing) * 0.07, at[1] + Math.cos(facing) * 0.07];
+      const claw: Point = [at[0] - Math.sin(facing) * 0.112, at[1] + Math.cos(facing) * 0.112];
       const held = carrying && goal !== undefined;
       const lying = shell !== undefined && !carrying;
       const spot = held ? claw : (shell ?? [9, 9]);
@@ -122,7 +123,7 @@ export function createErrand(events: {
         facing,
         stride,
         shell: d.vec2f(...spot),
-        lift: held ? 0.046 : 0,
+        lift: held ? 0.074 : 0,
         turned: held ? facing : 0.5,
         shown: d.vec2f(goal ? 1 : 0, held || lying ? 1 : 0),
         cheer,

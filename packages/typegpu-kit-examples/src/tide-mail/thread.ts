@@ -31,17 +31,18 @@ const PEN = { theirs: 3.4, mine: 1.95, lift: 0.035 };
 /** When each thing happens, in seconds from the start of a telling. */
 const SCRIPT = {
   theirs: 0.2,
-  feet: 1.85,
+  /** One foot, then the other. */
+  feet: [1.3, 1.65],
   mine: 2,
   /** Where the first telling starts, with everything before it already in the sand. */
   opening: 3.5,
   waves: [
     { at: 4.45, reach: 0.4 },
-    { at: 9.2, reach: 0.7 },
-    { at: 13, reach: 1.35 },
+    { at: 8.9, reach: 0.7 },
+    { at: 12.2, reach: 1.35 },
   ],
-  crab: 16.4,
-  end: 22,
+  crab: 15.3,
+  end: 20,
 };
 /** Seconds a pad takes to be smoothed out. */
 const SMOOTHING = 0.34;
@@ -104,7 +105,7 @@ export function layThread(plan: Plan, reply: Reply) {
     mine: layMessage(plan, mine, 'mine', top),
     theirs: layMessage(plan, ASKED[shape], 'theirs', over),
     /** How much farther than on a wide picture a wave runs to cover it all. */
-    farther: Math.max(1, (over - plan.shore) / FARTHEST) ** 1.4,
+    farther: Math.max(1, (over - plan.shore) / FARTHEST),
   };
 }
 
@@ -172,36 +173,35 @@ const pad = (bubble: Bubble, grown: number): Mark => {
     a: d.vec2f(x, bubble.middle[1]),
     b: d.vec2f(width, bubble.half[1]),
     radius: bubble.radius,
-    depth: 0,
+    // The groove round it comes once it is flat
+    depth: grown === 1 ? 1 : 0,
     level: RAISED,
     kind: KIND.pad,
     tail: bubble.tail,
   };
 };
 
-/** Two bare feet side by side, small, facing up the beach: the question was read. */
-function feet(at: readonly [number, number], size: number): Mark[] {
+/** A small bare foot, -1 for the left, facing up the beach: the question was read. */
+function foot(at: readonly [number, number], size: number, side: number): Mark[] {
   const marks: Mark[] = [];
-  for (const side of [-1, 1]) {
-    const dent = (x: number, y: number, x2: number, y2: number, radius: number, depth: number) =>
-      marks.push({
-        a: d.vec2f(at[0] + side * (0.62 + x) * size, at[1] + (y + side * 0.28) * size),
-        b: d.vec2f(at[0] + side * (0.62 + x2) * size, at[1] + (y2 + side * 0.28) * size),
-        radius: radius * size,
-        depth,
-        level: 0,
-        kind: KIND.dent,
-        tail: 0,
-      });
-    dent(0.02, -0.95, 0, -0.8, 0.3, 0.0062);
-    dent(0.12, -0.5, 0.1, 0.1, 0.22, 0.004);
-    dent(-0.1, 0.35, 0.18, 0.28, 0.33, 0.0062);
-    dent(-0.24, 0.92, -0.24, 0.98, 0.17, 0.006);
-    dent(-0.02, 1.02, -0.02, 1.03, 0.115, 0.0052);
-    dent(0.17, 0.96, 0.17, 0.97, 0.105, 0.005);
-    dent(0.33, 0.85, 0.33, 0.86, 0.095, 0.0048);
-    dent(0.46, 0.7, 0.46, 0.71, 0.085, 0.0045);
-  }
+  const dent = (x: number, y: number, x2: number, y2: number, radius: number, depth: number) =>
+    marks.push({
+      a: d.vec2f(at[0] + side * (0.62 + x) * size, at[1] + (y + side * 0.28) * size),
+      b: d.vec2f(at[0] + side * (0.62 + x2) * size, at[1] + (y2 + side * 0.28) * size),
+      radius: radius * size,
+      depth,
+      level: 0,
+      kind: KIND.dent,
+      tail: 0,
+    });
+  dent(0.02, -0.95, 0, -0.8, 0.3, 0.0062);
+  dent(0.12, -0.5, 0.1, 0.1, 0.22, 0.004);
+  dent(-0.1, 0.35, 0.18, 0.28, 0.33, 0.0062);
+  dent(-0.24, 0.92, -0.24, 0.98, 0.17, 0.006);
+  dent(-0.02, 1.02, -0.02, 1.03, 0.115, 0.0052);
+  dent(0.17, 0.96, 0.17, 0.97, 0.105, 0.005);
+  dent(0.33, 0.85, 0.33, 0.86, 0.095, 0.0048);
+  dent(0.46, 0.7, 0.46, 0.71, 0.085, 0.0045);
   return marks;
 }
 
@@ -251,12 +251,12 @@ export function createTeller(thread: () => Thread, events: Events) {
         events.written();
       }
     }
-    if (passed(SCRIPT.feet, dt)) {
+    for (const [i, at] of SCRIPT.feet.entries()) {
+      if (!passed(at, dt)) continue;
       const { middle, half } = asked;
-      const size = 0.032;
-      for (const mark of feet([middle[0] + half[0] + 0.12, middle[1] - half[1] + 0.045], size)) {
-        events.press(mark);
-      }
+      const size = 0.05;
+      const spot = [middle[0] + half[0] + 0.15, middle[1] - half[1] + 0.085] as const;
+      for (const mark of foot(spot, size, i * 2 - 1)) events.press(mark);
     }
   };
 
@@ -266,13 +266,6 @@ export function createTeller(thread: () => Thread, events: Events) {
   };
 
   return {
-    /** Seconds into the telling. */
-    get time() {
-      return time;
-    },
-    get visited() {
-      return idle < PATIENCE;
-    },
     /** A visitor touched the sand: the story waits. */
     touch() {
       if (idle >= PATIENCE) {

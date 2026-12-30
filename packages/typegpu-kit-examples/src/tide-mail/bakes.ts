@@ -119,18 +119,32 @@ export function createBakes(root: TgpuRoot) {
           d.vec2f(std.sin(turn.y * 2 + 1), std.sin(turn.x * 2 + 4)) * 0.022 +
           d.vec2f(std.sin(turn.x * 5 + turn.y * 3), std.cos(turn.y * 4 - turn.x * 5)) * 0.011;
         const p = uv + bend;
-        const large = nearest(p * 8, d.f32(8), 1);
-        const small = nearest(p * 23, d.f32(23), 2);
+        // Large holes in some places and small ones in others
+        const patch = std.smoothstep(
+          -0.35,
+          0.5,
+          std.sin(turn.x * 2 - turn.y + 2) * std.sin(turn.y * 3 + turn.x) +
+            std.sin(turn.x * 3 + turn.y * 2) * 0.4,
+        );
+        const wide = nearest(p * 6, d.f32(6), 1);
+        const close = nearest(p * 15, d.f32(15), 4);
+        const small = nearest(p * 29, d.f32(29), 2);
         const tiny = nearest(p * 64, d.f32(64), 5);
         // Holes round out from the middle of each square, and the walls between them hold
-        const walls = 1 - std.smoothstep(0, 0.5, large.y - large.x);
-        const holes = std.smoothstep(0.3, 0.85, large.x);
+        const wall =
+          1 -
+          std.smoothstep(
+            d.vec2f(),
+            d.vec2f(0.4, 0.55),
+            d.vec2f(wide.y - wide.x, close.y - close.x),
+          );
+        const hole = std.smoothstep(d.vec2f(0.3), d.vec2f(0.85), d.vec2f(wide.x, close.x));
+        const webs = std.saturate(wall * 0.72 + hole * 0.34);
         const pores = 1 - std.smoothstep(0, 0.6, small.y - small.x);
         const froth = std.smoothstep(0.12, 0.55, tiny.x);
-        const patch = 0.5 + 0.5 * std.sin(turn.x * 2 - turn.y + 2) * std.sin(turn.y * 3 + turn.x);
         const cover =
-          std.saturate(walls * 0.72 + holes * 0.34) * (0.8 + 0.2 * patch) +
-          pores * 0.24 * (0.3 + 0.7 * holes) +
+          std.mix(webs.x, webs.y * 0.92, patch) +
+          pores * 0.24 * (0.3 + 0.7 * std.mix(hole.x, hole.y, patch)) +
           froth * 0.06;
         return d.vec4f(std.saturate(cover), froth, 0, 1);
       },

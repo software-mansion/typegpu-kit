@@ -4,10 +4,12 @@ import type { BeachParts } from './beach.ts';
 import type { EveningParts } from './evening.ts';
 
 /** Metres of half the crab's back, and of the shell's radius. */
-const CRAB = 0.041;
-const SHELL = 0.023;
+const CRAB = 0.06;
+const SHELL = 0.029;
 /** Metres of ground round each that its drawing covers, for its shadow. */
-const ROOM = 0.24;
+const ROOM = { crab: 0.37, shell: 0.08 };
+/** Metres over the beach that everything stays under. */
+const TALL = 0.14;
 const CORAL = d.vec3f(0.78, 0.13, 0.035);
 const CREAM = d.vec3f(0.9, 0.66, 0.5);
 
@@ -133,21 +135,29 @@ export function createCrab(root: TgpuRoot, beach: BeachParts, evening: EveningPa
         const corner = d.vec2f(d.f32(index & 1), d.f32(index >>> 1)) * 2 - 1;
         const middle = std.select(state.$.shell, state.$.at, instance === 0);
         // One quad holds both while the crab carries the shell
-        const near = std.length(state.$.shell - state.$.at) < ROOM * 0.6 && state.$.shown.x > 0.5;
+        const near =
+          std.length(state.$.shell - state.$.at) < ROOM.crab * 0.6 && state.$.shown.x > 0.5;
         const shown = std.select(
           state.$.shown.y > 0.5 && !near,
           state.$.shown.x > 0.5,
           instance === 0,
         );
-        const p = middle + corner * std.select(d.f32(0), d.f32(ROOM), shown);
+        const p =
+          middle +
+          corner *
+            std.select(
+              d.f32(0),
+              std.select(d.f32(ROOM.shell), d.f32(ROOM.crab), instance === 0),
+              shown,
+            );
         return Vertex({ position: beach.project(d.vec3f(p, 0)), p });
       },
       pixelOf: ({ p }) => {
         'use gpu';
         const eye = d.vec3f(0, beach.uniform.$.eye);
         const ray = std.normalize(d.vec3f(p, 0) - eye);
-        const start = d.vec3f(p, 0) + ray * (0.09 / ray.z);
-        const length = 0.09 / -ray.z;
+        const start = d.vec3f(p, 0) + ray * (TALL / ray.z);
+        const length = TALL / -ray.z;
         let far = d.f32(0);
         let hit = Hit({ far: 1, kind: 0 });
         // How near the ray came to what it missed, and where, to soften the edge by a pixel

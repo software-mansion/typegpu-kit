@@ -32,7 +32,7 @@ export const standing = tgpu.bindGroupLayout({ sand: { texture: d.texture2d(d.f3
 /**
  * The sand over the bed, on a finer grid than the water's: its height, how wet it is, how much
  * water still stands on it as a mirror, and how much of it was pressed smooth. Moving water
- * carries sand down every slope, so ridges fall into their grooves and nothing is lost.
+ * carries sand down every slope, so ridges fall into their grooves, and spreads the rest evenly.
  */
 export function createSand(
   root: TgpuRoot,
@@ -82,7 +82,9 @@ export function createSand(
     'use gpu';
     const steep = REPOSE * cell;
     const slumping = std.max(0, std.abs(drop) - steep) * std.sign(drop) * 0.12;
-    return drop * std.min(washed * weather.$.wash, 0.22) + slumping;
+    // Four neighbours may not take more than a cell holds over them
+    const most = std.abs(drop) * 0.24;
+    return std.clamp(drop * washed * weather.$.wash + slumping, -most, most);
   };
 
   const settle = tgpu.computeFn({

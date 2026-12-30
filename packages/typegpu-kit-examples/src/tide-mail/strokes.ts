@@ -21,7 +21,7 @@ const Mark = d.struct({
   b: d.vec2f,
   /** Half a groove's width, or a pad's corner radius. */
   radius: d.f32,
-  /** How far below or above `level` it goes. */
+  /** How far below or above `level` it goes, or 1 for a pad with its moat. */
   depth: d.f32,
   /** The height round it. */
   level: d.f32,
@@ -126,8 +126,8 @@ export function createStrokes(
       const cut = groove(
         std.abs(far - RIM.out) / RIM.radius,
         d.f32(0),
-        RIM.depth,
-        RIM.ridge * (1 + crumb * 0.25),
+        RIM.depth * mark.depth,
+        RIM.ridge * (1 + crumb * 0.25) * mark.depth,
       );
       const flat = std.smoothstep(0.008, -0.004, far);
       return d.vec4f(
@@ -138,7 +138,10 @@ export function createStrokes(
     }
     const far = segment(p, mark.a, mark.b) / mark.radius + crumb * 0.085;
     if (mark.kind === KIND.wall) {
-      const height = mark.level + mark.depth * std.exp(-far * far * 1.6);
+      // Heaped by hand: lumps along it, and a foot that has slid
+      const heap = perlin2d.sample(p * 17) * 0.24 + perlin2d.sample(askew * 41) * 0.12;
+      const near = std.max(0, far + heap);
+      const height = mark.level + mark.depth * (1 + heap) * std.exp(-near * near * 1.6);
       return d.vec4f(0, 0, std.select(d.f32(0), LIFT + height, far < 2), 0);
     }
     const ridge = std.select(std.min(mark.depth * 0.42, 0.0052), d.f32(0), mark.kind === KIND.dent);

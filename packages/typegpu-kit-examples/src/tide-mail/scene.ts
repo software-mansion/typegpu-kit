@@ -15,7 +15,7 @@ import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createAudio } from './audio.ts';
 import { createBakes } from './bakes.ts';
-import { createBeach, layOut, SLOPE } from './beach.ts';
+import { createBeach, layOut, reframe, SLOPE } from './beach.ts';
 import { createChrome } from './chrome.ts';
 import { createCrab } from './crab.ts';
 import { createErrand } from './errand.ts';
@@ -40,20 +40,24 @@ const HANDS = {
 export interface SceneOptions {
   /** The app's font. */
   readonly font: Baked;
-  /** Water cells along the picture's longer side. The sand has twice as many. Default 768. */
+  /**
+   * Water cells along the picture's longer side. The sand has twice as many. Default 768, or 576
+   * on a picture as small as a phone's.
+   */
   readonly cells?: number;
-  /** Water steps in a sixtieth of a second. Default 18. */
-  readonly substeps?: number;
 }
 
 /** A chat thread on a beach: messages are grooves in wet sand, and the sea takes them. */
 export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
-  const { cells = 768, substeps = 18 } = options;
+  const small = Math.max(surface.width, surface.height) / surface.pixelRatio < 1000;
+  const { cells = small ? 576 : 768 } = options;
+  // The finer the grid, the shorter the steps a wave crosses it in
+  const substeps = Math.ceil(cells / 43);
   const values = {
     reply: 'i do. every day.' as Reply,
     evening: 0.5,
     sea: 1,
-    drying: 7,
+    drying: 5,
     sound: true,
   };
 
@@ -69,7 +73,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const screen = targets.create(root, surface, { hdr: HDR });
   const picture = passes.create(root, { color: screen.hdr });
   const crab = createCrab(root, beach, evening);
-  const chrome = createChrome(root, surface, options.font);
+  const chrome = createChrome(root, surface, options.font, beach);
   picture.add(shore.drawing, crab.drawing, chrome.drawing);
   const glow = bloom.create(root, {
     source: screen.hdr,
@@ -128,10 +132,19 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     strokes.clear();
     fresh = 1;
     since = Infinity;
+    reach = 0;
     chrome.fit(plan, thread);
     teller.open();
   };
   begin();
+
+  /** Keeps the sand through a small change of shape, as when a phone's address bar folds away. */
+  const refit = () => {
+    if (Math.abs(Math.log(surface.width / surface.height / plan.aspect)) > 0.25) return begin();
+    plan = reframe(plan, surface);
+    beach.uniform.write(plan.uniform);
+    chrome.fit(plan, thread);
+  };
 
   /** The sea at the paddle: a surge that rises fast and falls away, over a small swell. */
   const swellNow = () => {
@@ -161,7 +174,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       Math.floor(sim.time / DRIFT + offset) > Math.floor(before / DRIFT + offset) ? 0 : 1;
     sea.swell.write({ ...swellNow(), keep: d.vec2f(turned(0), turned(0.5)) });
     // Each wave that runs farther digs deeper
-    sand.weather.patch({ fresh, wash: 0.02 + 0.42 * (reach / thread.farther) ** 2 });
+    sand.weather.patch({
+      fresh,
+      wash: 0.02 + (0.42 * (reach / thread.farther) ** 2) / thread.farther,
+    });
     strokes.record(frame);
     const pass = frame.encoder.beginComputePass();
     for (let i = 0; i < steps; i++) {
@@ -231,14 +247,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     destroy: audio.destroy,
     ui: { hand: { write: choose('write'), wall: choose('wall'), dig: choose('dig') } },
     frame(frame: Frame) {
-      if (screen.fit()) begin();
+      if (screen.fit()) refit();
       if (!baked) bakes.record(frame.encoder);
       baked = true;
 
       const steps = sim.update(frame.dt);
       // A fresh beach takes one step, or the next would wipe what the first pressed
       if (steps > 0) advance(frame, fresh ? 1 : steps);
-      evening.uniform.patch({ time: sim.time });
+      // The sun runs along the words once each wave has left them full
+      evening.uniform.patch({ time: sim.time, glint: -1.5 + (Math.min(since, 9) - 2.5) * 2.1 });
       scratch *= Math.exp(-frame.dt * 14);
       const run = Math.min(since, 9);
       audio.update({
@@ -253,12 +270,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
       shore.update();
       crab.state.write(errand.state);
-      // The first wave darkens the sand under the reply
-      chrome.update(
-        frame.dt,
-        teller.time > 5 || teller.visited,
-        teller.time > 14 && !teller.visited,
-      );
+      chrome.update(frame.dt);
       picture.record(frame);
       glow.record(frame);
       final.record(frame, surface.view(frame));

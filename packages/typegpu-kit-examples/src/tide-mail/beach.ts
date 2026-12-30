@@ -8,7 +8,7 @@ import { d, std, type TgpuRoot } from 'typegpu';
 export const FINER = 2;
 /** Height gained per metre up the beach, and per metre under the sea. */
 export const SLOPE = 0.046;
-const SEA_SLOPE = 0.13;
+const SEA_SLOPE = 0.2;
 
 /** Radians between straight down and where the camera looks, up the beach. */
 const TILT = 0.47;
@@ -46,61 +46,69 @@ export const Beach = d.struct({
   pixel: d.f32,
 });
 
+/** What a camera at `eye`, by y and z, with half its picture `half`, sees of the ground. */
+const lens = (eye: readonly [number, number], half: readonly [number, number]) => {
+  const depthAt = (y: number) => (y - eye[0]) * SIN + eye[1] * COS;
+  return {
+    eye,
+    half,
+    /** The ground under a point of the picture, from 0 to 1 with y down. */
+    groundAt: (x: number, y: number) => {
+      const across = (x * 2 - 1) * half[0];
+      const up = (1 - y * 2) * half[1];
+      const reach = eye[1] / (COS - SIN * up);
+      return [across * reach, eye[0] + (SIN + COS * up) * reach] as const;
+    },
+    /** Half the width of ground the picture shows at `y`. */
+    halfWidthAt: (y: number) => depthAt(y) * half[0],
+    /** Where a point of the ground lies in the picture, from 0 to 1 with y down. */
+    pictureAt: (x: number, y: number) => {
+      const up = ((y - eye[0]) * COS - eye[1] * SIN) / depthAt(y);
+      return [0.5 + x / depthAt(y) / half[0] / 2, 0.5 - up / half[1] / 2] as const;
+    },
+  };
+};
+
 /** Lays the beach out for a picture's size, on a grid of `size` cells along the longer side. */
 export function layOut(picture: SizeSource, size: number) {
   const aspect = picture.width / picture.height;
   const tall = TALL * Math.max(1, WIDE / aspect) ** TALLER;
   const distance = tall / (2 * HALF);
-  const eye = [-distance * SIN, distance * COS] as const;
-  const half = [HALF * aspect, HALF] as const;
+  const view = lens([-distance * SIN, distance * COS], [HALF * aspect, HALF]);
 
-  /** The ground under a point of the picture, from 0 to 1 with y down. */
-  const groundAt = (x: number, y: number) => {
-    const across = (x * 2 - 1) * half[0];
-    const up = (1 - y * 2) * half[1];
-    const reach = eye[1] / (COS - SIN * up);
-    return [across * reach, eye[0] + (SIN + COS * up) * reach] as const;
-  };
-
-  const [, bottom] = groundAt(0.5, 1);
-  const [right, top] = groundAt(1, 0);
+  const [, bottom] = view.groundAt(0.5, 1);
+  const [right, top] = view.groundAt(1, 0);
   const width = 2 * (right + EDGE);
   const height = top - bottom + OFFSHORE + EDGE;
   const cell = Math.max(width, height) / size;
   const shore = bottom + (top - bottom) * (aspect < 1 ? SHORE.tall : SHORE.wide);
   const cells = [Math.ceil(width / cell), Math.ceil(height / cell)] as const;
-  const origin = [(-cells[0] * cell) / 2, bottom - OFFSHORE] as const;
 
   return {
+    ...view,
     aspect,
     cells,
-    cell,
-    bottom,
-    top,
     shore,
-    groundAt,
-    /** Half the width of ground the picture shows at `y`. */
-    halfWidthAt: (y: number) => {
-      const depth = (y - eye[0]) * SIN + eye[1] * COS;
-      return depth * half[0];
-    },
-    /** Where a point of the ground lies in the picture, from 0 to 1 with y down. */
-    pictureAt: (x: number, y: number) => {
-      const depth = (y - eye[0]) * SIN + eye[1] * COS;
-      const up = ((y - eye[0]) * COS - eye[1] * SIN) / depth;
-      return [0.5 + x / depth / half[0] / 2, 0.5 - up / half[1] / 2] as const;
-    },
     uniform: {
       cells: d.vec2u(...cells),
-      origin: d.vec2f(...origin),
+      origin: d.vec2f((-cells[0] * cell) / 2, bottom - OFFSHORE),
       cell,
       size,
       shore,
-      eye: d.vec2f(...eye),
-      half: d.vec2f(...half),
+      eye: d.vec2f(...view.eye),
+      half: d.vec2f(...view.half),
       pixel: tall / picture.height,
     },
   };
+}
+
+/** The same beach in a picture of another shape, cropped so that it shows nothing past the grid. */
+export function reframe(plan: Plan, picture: SizeSource): Plan {
+  const aspect = picture.width / picture.height;
+  const across = Math.min(HALF * plan.aspect, HALF * aspect);
+  const view = lens(plan.eye, [across, across / aspect]);
+  const pixel = (2 * view.half[1] * Math.hypot(...plan.eye)) / picture.height;
+  return { ...plan, ...view, uniform: { ...plan.uniform, half: d.vec2f(...view.half), pixel } };
 }
 
 export type Plan = ReturnType<typeof layOut>;

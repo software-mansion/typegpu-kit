@@ -94,11 +94,12 @@ export function createShore(options: {
     const slope = lean + (grain.xy - 0.5) * 2.6 * rough;
     const normal = std.normalize(d.vec3f(-slope.x, -slope.y - SLOPE, 1));
     const shade = 1 + (grain.z - 0.5) * 1.5 * (1 - state.w * 0.35);
-    const albedo = std.mix(DRY, WET, wet) * shade * (1 + state.w * 0.08);
+    const albedo = std.mix(DRY, WET, wet) * shade * (1 - state.w * 0.2 * (1 - wet));
     const facing = std.saturate(std.dot(normal, evening.uniform.$.sun));
     const spark = grain.w * sun * (1 - wet) * 1.6;
     // Light the lit sand throws back up warms the shade beside it
-    const bounced = evening.uniform.$.sunlight * d.vec3f(0.05, 0.036, 0.026) * (1.2 - sky);
+    const bounced =
+      evening.uniform.$.sunlight * d.vec3f(0.05, 0.034, 0.02) * (0.24 + 2.6 * (1 - sky));
     return (
       albedo *
       (evening.uniform.$.sunlight * facing * sun +
@@ -129,9 +130,14 @@ export function createShore(options: {
     // Dry and drying sand, with the sky in what water still stands on it
     let color = sandColor(p, state, relief.zw, relief.x, relief.y, state.y);
     const filmed = std.normalize(d.vec3f(relief.zw * -0.7 - d.vec2f(0, SLOPE), 1));
-    const film = evening.sky(std.reflect(toEye * -1, filmed), 2.6);
+    // Its grains spread the mirror toward the open sky overhead
+    const film = evening.sky(std.reflect(toEye * -1, filmed) + d.vec3f(0, -0.45, 0.2), 1.6);
     const grazing = 1 - std.saturate(std.dot(filmed, toEye));
-    const sheen = state.z * (0.11 + 0.8 * grazing ** 3) * (0.35 + 0.65 * relief.y);
+    const sheen =
+      state.z *
+      (0.08 + 0.26 * state.z * state.z + 0.8 * grazing ** 3) *
+      (0.35 + 0.65 * relief.y) *
+      filmed.z ** 6;
     color = std.mix(color, film, sheen);
 
     const time = evening.uniform.$.time;
@@ -216,23 +222,43 @@ export function createShore(options: {
       const murky = foam.y * (1 - std.exp(-depth * 90)) * 0.09;
       seen = std.mix(seen, SILT * light * 1.3, murky);
 
+      // A thin film over open sand mirrors no less than the wet sand it leaves
+      const thin = 1 - std.smoothstep(0.003, 0.015, depth);
+      seen = std.mix(seen, film, sheen * thin * (1 - hollow));
       const facing = std.saturate(std.dot(normal, toEye));
       // Only water that stands still in a hollow turns into a mirror; a film shows its sand
       const still = 1 - std.smoothstep(0.03, 0.3, speed);
       const pooled =
         std.smoothstep(0.0012, 0.0042, depth) * (1 - std.smoothstep(0.014, 0.03, depth));
-      const mirror = 0.05 + still * pooled * (0.08 + 0.66 * hollow) + 0.95 * (1 - facing) ** 4;
+      const mirror =
+        0.05 +
+        still * pooled * (0.08 + 0.66 * hollow) +
+        0.95 * std.saturate(depth * 160) * (1 - facing) ** 4;
       const reflected = evening.sky(std.reflect(toEye * -1, normal), d.f32(0));
       let surface = std.mix(seen, reflected, std.saturate(mirror));
       const halfway = std.normalize(toEye + evening.uniform.$.sun);
       const glint = std.pow(std.saturate(std.dot(normal, halfway)), 90);
       surface += evening.uniform.$.sunlight * glint * 1.4 * (0.3 + 0.7 * relief.x);
+      // A gust tilts the water in the letters into the sun, one after another
+      const passing = (p.x * 0.92 + p.y * 0.3 - evening.uniform.$.glint) / 0.06;
+      const caught = std.exp(-passing * passing) * hollow * still * std.saturate(depth * 500);
+      surface += evening.uniform.$.sunlight * caught * 0.7;
       color = std.mix(color, surface, cover);
     }
 
     // Foam opens into lace as it thins, on the water and left on the sand
+    // The still sea keeps a thin line of it, which breathes
+    const resting = std.saturate((depth - 0.008) / 0.004);
+    const rim =
+      std.exp(-resting * resting * 3) *
+      std.smoothstep(0.001, 0.004, depth) *
+      std.smoothstep(0.012, 0.004, std.abs(beach.bed(p))) *
+      (0.5 + 0.12 * std.sin(evening.uniform.$.time * 1.3 + p.x * 4));
+    const torn = laceAt(p * 0.31 + drift.xy * 0.31, d.f32(4.5)).x;
     const amount =
-      foam.x * std.max(cover, state.z * 0.8) * (1 - 0.7 * std.smoothstep(0.001, -0.005, state.x));
+      std.max(foam.x * (0.5 + 1.1 * torn) * (1 - std.smoothstep(0.03, 0.055, sunk)), rim) *
+      std.max(cover, state.z * 0.8) *
+      (1 - 0.7 * std.smoothstep(0.001, -0.005, state.x));
     if (amount > 0.02) {
       const texels = std.max(
         d.f32(0),

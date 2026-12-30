@@ -15,6 +15,8 @@ export const Evening = d.struct({
   deep: d.vec3f,
   /** Seconds the clouds have drifted. */
   time: d.f32,
+  /** Where along the shore the sun glints off still water, in metres. */
+  glint: d.f32,
 });
 
 type Hue = readonly [number, number, number];
@@ -45,7 +47,7 @@ const HOURS: readonly Hour[] = [
     sunlight: [3.9, 2.02, 0.92],
     skylight: [0.19, 0.18, 0.38],
     low: [1.35, 0.56, 0.2],
-    high: [0.16, 0.2, 0.46],
+    high: [0.2, 0.2, 0.42],
     cloud: [2.3, 1.12, 0.52],
     deep: [0.004, 0.13, 0.17],
   },
