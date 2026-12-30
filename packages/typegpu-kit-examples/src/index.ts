@@ -26,6 +26,7 @@ import { ui as plumeUi } from './plume/ui.ts';
 import benthos from './benthos/meta.json';
 import dominoes from './dominoes/meta.json';
 import { ui as dominoesUi } from './dominoes/ui.ts';
+import dotAtlas from './dot-atlas/meta.json';
 import fallingSand from './falling-sand/meta.json';
 import fireworks from './fireworks/meta.json';
 import emberMirror from './ember-mirror/meta.json';
@@ -199,6 +200,9 @@ const list: Example[] = [
   example('benthos', benthos, () => import('./benthos/scene.ts')),
   example('dominoes', dominoes, () => import('./dominoes/scene.ts'), {
     ui: dominoesUi,
+  }),
+  example('dot-atlas', dotAtlas, () => import('./dot-atlas/scene.ts'), {
+    assets: () => import('./dot-atlas/assets.ts'),
   }),
   example('falling-sand', fallingSand, () => import('./falling-sand/scene.ts')),
   example('fireworks', fireworks, () => import('./fireworks/scene.ts'), {

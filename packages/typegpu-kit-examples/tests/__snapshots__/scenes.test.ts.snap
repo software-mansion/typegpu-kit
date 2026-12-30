@@ -16,6 +16,8 @@ exports[`cloister > compiles while loading, creates nothing and submits once in 
 
 exports[`dominoes > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `26`;
 
+exports[`dot-atlas > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `5`;
+
 exports[`ember-mirror > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `14`;
 
 exports[`falling-sand > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `70`;

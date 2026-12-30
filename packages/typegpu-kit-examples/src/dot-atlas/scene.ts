@@ -1,0 +1,230 @@
+import { clock, passes, type Baked, type Frame, type Scope, type Surface } from '@typegpu/kit';
+import { hexToRgb, srgbToLinear } from '@typegpu/color';
+import { d } from 'typegpu';
+import { vec3d } from 'wgpu-matrix';
+import type { Settings } from '../settings.ts';
+import { createAudio } from './audio.ts';
+import { createDive, DEPTH, DOT, type Stop } from './dive.ts';
+import type { Vec } from './geodesic.ts';
+import { createHud } from './hud.ts';
+import { createInk } from './ink.ts';
+import { grouped, lengthAt, nameOf, numberOf, STEPS } from './names.ts';
+import { createSteering } from './steering.ts';
+import { createTerrain } from './terrain.ts';
+
+/** Tangent of half the view across the surface's shorter side. */
+const VIEW = 0.42;
+/** Dots across the surface's shorter side at a dot size of 1. */
+const DOTS = 64;
+/** The sun, from the ground under the camera: right, up and towards it. */
+const SUN = vec3d.normalize(vec3d.create(-0.62, 0.42, 0.62));
+const COLORS = {
+  dark: hexToRgb('#14121a'),
+  light: hexToRgb('#f3ead8'),
+  accent: hexToRgb('#ff4326'),
+};
+
+/** Where the dive goes by itself. After two worlds it is back where it began, to the pixel. */
+const TOUR: readonly Stop[] = [
+  { world: 0, at: [35.5, -18] },
+  { world: 27, at: [14, -24] },
+];
+
+/** Points the pin rises on its hop from one goal to the next. */
+const HOP = 70;
+/** Seconds a newly chosen dot takes to its size. */
+const CHOOSING = 0.18;
+/** Share of a unit by which the scale bar runs ahead, to be back at 4000 km as a world fills. */
+const AHEAD = 0.75;
+/** It lands once the camera is this near its dot, in radii of the dot. Points it hovers before. */
+const LANDING = { over: 170, hover: 20 };
+
+export interface SceneOptions {
+  /** The map's font. */
+  readonly font: Baked;
+  /** How far down the first dive the scene starts, from 0 at the world to 1 at its dot. */
+  readonly start?: number;
+}
+
+const vec = (v: Vec) => d.vec3f(v[0], v[1], v[2]);
+
+/**
+ * A map to pinch for ever. A world is drawn in dots that keep their size, by splitting as the
+ * ground nears. The last of them are worlds themselves, and the dive goes on into one of those.
+ */
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
+  const { start = 0.05 } = options;
+  const dive = createDive({ tour: TOUR, start: start * DEPTH });
+  const ink = createInk(root, createTerrain(root));
+  const hud = createHud(root, surface, { font: options.font, colors: COLORS });
+  const screen = passes.create(root, { color: surface });
+  screen.add(ink.drawing, ...hud.drawings);
+  const sound = root.add(createAudio());
+  await root.compile();
+
+  const values = {
+    /** Seconds from one world to the next, left alone. */
+    pace: 4.2,
+    /** Size of the dots, and with them the space between. */
+    dots: 1,
+    /** How far the camera leans to the horizon on the way down, from 0 to 1. */
+    lean: 1,
+    /** Height of the mountains. */
+    relief: 1,
+    sound: true,
+  };
+  const settings: Settings<typeof values> = {
+    values,
+    knobs: {
+      pace: { label: 'seconds a world', min: 2, max: 20, step: 0.1 },
+      dots: { label: 'dot size', min: 0.5, max: 2.5, step: 0.05 },
+      lean: { min: 0, max: 1, step: 0.01 },
+      relief: { min: 0, max: 2, step: 0.01 },
+      sound: {},
+    },
+    write() {
+      sound.on = values.sound;
+      dive.lean = values.lean;
+    },
+  };
+
+  /** Tangents of half the view across and down the surface. */
+  const spread = (): [number, number] => {
+    const small = Math.min(surface.width, surface.height);
+    return [(VIEW * surface.width) / small, (VIEW * surface.height) / small];
+  };
+
+  const rayAt = (x: number, y: number) => {
+    const { eye, eyeward, upward, right } = dive.place();
+    const [across, down] = spread();
+    const ray = vec3d.addScaled(vec3d.negate(eyeward), right, (x * 2 - 1) * across);
+    vec3d.addScaled(ray, upward, (1 - y * 2) * down, ray);
+    return { eye, ray: vec3d.normalize(ray, ray) };
+  };
+
+  const steering = createSteering(dive, {
+    buttonAt: hud.buttonAt,
+    rayAt,
+    spread,
+    touched: sound.wake,
+  });
+
+  const [dark, light] = [srgbToLinear(COLORS.dark), srgbToLinear(COLORS.light)];
+
+  // A new goal's dot takes a moment to grow, or shrink, to the size a dive counts on
+  let current = dive.level.goal.direction;
+  let last = current;
+  let chosen = 1;
+
+  const writeWorlds = (dt: number) => {
+    if (dive.level.goal.direction !== current) {
+      last = current;
+      current = dive.level.goal.direction;
+      chosen = 0;
+    }
+    chosen = Math.min(chosen + dt / CHOOSING, 1);
+
+    const { eye, eyeward, upward, right, over } = dive.place();
+    const [across, down] = spread();
+    const turn = dive.turnNow();
+    const into = (v: Vec) => vec3d.transformMat3(v, turn);
+    const sun = vec3d.scale(right, SUN[0]);
+    vec3d.addScaled(sun, upward, SUN[1], sun);
+    vec3d.addScaled(sun, eyeward, SUN[2], sun);
+    const { level, inner } = dive;
+    const within = into(vec3d.scale(vec3d.sub(eye, level.goal.direction), 1 / DOT));
+    const swapped = Math.abs(level.depth % 2);
+    ink.look.write({
+      ahead: vec(vec3d.negate(eyeward)),
+      pixel: (2 * VIEW) / Math.min(surface.width, surface.height),
+      right: vec(vec3d.scale(right, across)),
+      spacing: ((2 * VIEW) / DOTS) * values.dots,
+      up: vec(vec3d.scale(upward, down)),
+      relief: values.relief,
+      goal: vec(level.goal.direction),
+      chosen,
+      last: vec(last),
+      arriving: over < 5 ? 1 : 0,
+      turn: d.mat3x3f(
+        d.vec3f(turn[0], turn[1], turn[2]),
+        d.vec3f(turn[4], turn[5], turn[6]),
+        d.vec3f(turn[8], turn[9], turn[10]),
+      ),
+      outer: {
+        eye: vec(eye),
+        gap: vec3d.dot(eye, eye) - 1,
+        sun: vec(sun),
+        number: level.world,
+        ink: swapped,
+      },
+      inner: {
+        eye: vec(within),
+        gap: vec3d.dot(within, within) - 1,
+        sun: vec(into(sun)),
+        number: inner.world,
+        ink: 1 - swapped,
+      },
+      dark,
+      light,
+    });
+  };
+
+  const lift = clock.spring({ stiffness: 420, damping: 20, value: LANDING.hover });
+  let landed = false;
+  let arrived = true;
+  let step = Math.floor((dive.zoomed / DEPTH) * STEPS);
+
+  const writeHud = (dt: number) => {
+    const { eye, eyeward, upward, right } = dive.place();
+    const { level, over } = dive;
+    const goal = level.goal.direction;
+
+    const { tip, hop } = dive.pin();
+    const away = vec3d.sub(tip, eye);
+    const depth = -vec3d.dot(away, eyeward);
+    const focal = Math.min(surface.width, surface.height) / (2 * VIEW);
+    const at = [vec3d.dot(away, right), vec3d.dot(away, upward)].map((x) => (x / depth) * focal);
+
+    const settled = chosen >= 1;
+    const down = over < LANDING.over && settled;
+    if (down && !landed) sound.land();
+    landed = down;
+    lift.step(down ? 0 : LANDING.hover, dt);
+
+    const now = Math.floor((dive.zoomed / DEPTH) * STEPS);
+    if (now !== step) sound.split(now);
+    step = now;
+    const here = over < 2.5;
+    if (here && !arrived) sound.arrive();
+    arrived = here;
+
+    const name = nameOf(level.world);
+    const address = `Dot ${grouped(numberOf(goal))}`;
+    const { unit, growth } = lengthAt((dive.zoomed / DEPTH) * STEPS + AHEAD);
+    hud.write({
+      title: here ? nameOf(dive.inner.world) : landed ? address : name,
+      place: here
+        ? `${address}, ${name}`
+        : landed
+          ? `on ${name}`
+          : `a dot on ${nameOf(dive.outer.world)}`,
+      unit,
+      growth,
+      pin: [at[0], at[1]],
+      lift: Math.max(lift.value, 0) + Math.sin(hop * Math.PI) * HOP,
+      squash: Math.min(Math.max(-lift.value, 0) * 0.05, 0.3),
+    });
+  };
+
+  return {
+    settings,
+    pointing: steering.pointing,
+
+    frame(frame: Frame) {
+      steering.update(frame.dt, values.pace);
+      writeWorlds(frame.dt);
+      writeHud(frame.dt);
+      screen.record(frame);
+    },
+  };
+}
