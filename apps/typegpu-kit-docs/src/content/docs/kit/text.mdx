@@ -5,6 +5,7 @@ modules: [kit/text, kit/fontBaker]
 ---
 
 import Hidden from '../../../components/album/Hidden.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import Module from '../../../components/site/Module.astro';
 import Rules from '../../../components/site/Rules.astro';
 import Text from '../../../components/viz/Text.astro';
@@ -232,7 +233,15 @@ const [width, height] = [panel.width, panel.height]; // in points, as em is
 
 - A point is the [`passes.viewport`](/kit/passes/#pixels-and-points)'s `pixelRatio` pixels, so labels keep their size across screens and low-resolution targets. `text.screen` takes pixels, so multiply pointer offsets by `pixelRatio` ([picker](/kit/picker/) does it for you), and `position.z` from 0, nearest, to 1 for either depth direction. It needs no camera; the others use the set's or the pass's.
 
-A custom `place` is a `'use gpu'` function of `position`, `offset` and a `text.Placed`: `label`, `glyph`, `pen` and `em`. Read sizes from `passes.viewport.$` and the camera from `cameras.current.$`, and [fill](/concepts/connecting-modules/) other modules on it, as in `place: tgpu.fn(wobble).pipe(noise.inject())`. To make a rising "+1" swell, multiply the offset by a scale read from a buffer by `label`, which the kernel moving it can write.
+A custom `place` is a `'use gpu'` function of `position`, `offset` and a `text.Placed`: `label`, `glyph`, `pen` and `em`. Read sizes from `passes.viewport.$` and the camera from `cameras.current.$`, and [fill](/concepts/connecting-modules/) other modules on it, as in `place: tgpu.fn(wobble).pipe(noise.inject())`. To make a rising "+1" swell, multiply the offset by a scale read from a buffer by `label`, which the kernel moving it can write. The map below passes each name's size in `position.z`, so names shrink with their rooms.
+
+<Hidden card="robot-vacuum">
+  <ExampleFigure
+    example="robot-vacuum"
+    controls={['speed', 'cat']}
+    caption="Drag the flat, or tap a room to send the robot there. Its map grows exponentially, so the progress runs backwards."
+  />
+</Hidden>
 
 ## Shading
 

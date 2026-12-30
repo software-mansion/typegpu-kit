@@ -1,6 +1,7 @@
 // The app's page: the flat in its disk, the swept floor and the route, the pin, the robot, and the
 // progress bar and endless time beside it, in one full-screen pass
 
+import { randf } from '@typegpu/noise';
 import { passes } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { pair, Pose } from './cat.ts';
@@ -142,9 +143,16 @@ export function createMap(root: TgpuRoot) {
       const z = ((pixel - at.centre) * d.vec2f(1, -1)) / at.radius;
       const r = std.length(z);
 
+      randf.seed2(uv);
+      const grain = randf.sample() - 0.5;
+
       // The page, with the disk's rim standing on it
       const drop = std.length(z - d.vec2f(0.012, -0.035));
-      let back = std.mix(d.vec3f(0.975, 0.95, 0.915), d.vec3f(0.94, 0.905, 0.9), std.saturate(r * 0.42));
+      let back = std.mix(
+        d.vec3f(0.975, 0.95, 0.915),
+        d.vec3f(0.94, 0.905, 0.9),
+        std.saturate(r * 0.42 + grain * 0.02),
+      );
       back = std.mix(back, d.vec3f(0.62, 0.53, 0.6), std.smoothstep(1.13, 0.98, drop) * 0.6);
       back = std.mix(back, d.vec3f(1, 0.995, 0.985), cover((r - 1.03) * at.radius, 1));
       if (r > 1.002) return d.vec4f(chrome(back, pixel), 1);
@@ -208,7 +216,8 @@ export function createMap(root: TgpuRoot) {
       chain([...trail, ahead[0]!], (i) => Math.min(1, (i + 1 + TRAIL - trail.length) / 8));
       from = 0;
       // Counted from its far end, so the beads stand still while the robot eats them
-      const route = ahead.toReversed();
+      const route = [...ahead];
+      route.reverse();
       chain(route, (i) => -Math.min(1, (i + 1) / 6) * 0.9);
       const count = Math.min(legs.length, LINKS);
       links.patch(Object.fromEntries(legs.slice(0, count).map((leg, i) => [i, leg])));

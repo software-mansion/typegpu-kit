@@ -76,7 +76,9 @@ export const straighten = (m: Frame): Frame => {
 export const between = (a: Vec, b: Vec, f: number): Vec => {
   const d = distance(a, b);
   if (d < 1e-6) return b;
-  return settle(plus(times(a, Math.sinh((1 - f) * d) / Math.sinh(d)), b, Math.sinh(f * d) / Math.sinh(d)));
+  return settle(
+    plus(times(a, Math.sinh((1 - f) * d) / Math.sinh(d)), b, Math.sinh(f * d) / Math.sinh(d)),
+  );
 };
 
 /** Half a turn about `c`. */

@@ -48,6 +48,7 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   plume: ['/kit/splats/#shader-hooks', 'Gaussian splats', 'shading and reading splats on the GPU'],
   'quiver-trees': ['/kit/impostors/', 'Impostors', 'models as flat cards'],
   raymarch: ['/kit/post/#fxaa', 'Post effects', 'smoothing in one pass'],
+  'robot-vacuum': ['/kit/text/#placing-text', 'Text', 'labels that shrink towards a rim'],
   'robot-arm': ['/kit/lighting/#shadows', 'Lighting', 'where the light does not reach'],
   skeletons: ['/kit/gltf/', 'glTF models', 'models from files'],
   'slime-mould': ['/tutorials/slime-mould/', 'Slime mould', 'growing something from nothing'],

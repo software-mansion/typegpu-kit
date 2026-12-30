@@ -1,9 +1,18 @@
 // The app's words: progress that runs backwards, and the names of the rooms on the map
 
-import { text, type Font } from '@typegpu/kit';
+import { passes, text, type Font } from '@typegpu/kit';
 import { d, std, type TgpuRoot } from 'typegpu';
-import { passes } from '@typegpu/kit';
-import { apply, carry, distance, hash, neighbour, ORIGIN, polar, SIDES, type Room } from './plane.ts';
+import {
+  apply,
+  carry,
+  distance,
+  hash,
+  neighbour,
+  ORIGIN,
+  polar,
+  SIDES,
+  type Room,
+} from './plane.ts';
 
 /** In the order of `FLOORS` in `flat.ts`. */
 const NAMES = ['Bedroom', 'Bathroom', 'Kitchen', 'Living room', 'Garden room', 'Hall', 'Study'];
@@ -127,7 +136,10 @@ export function createHud(root: TgpuRoot, font: Font) {
   return {
     drawings: [tags.drawing, big.drawing, small.drawing],
 
-    write(page: Layout, state: { cleaned: number; rooms: number; room: Room; sent: boolean; cat: string }) {
+    write(
+      page: Layout,
+      state: { cleaned: number; rooms: number; room: Room; sent: boolean; cat: string },
+    ) {
       const { left, top, unit, width } = page;
       say(0, `${grouped(state.cleaned)} of ${count(state.rooms)}`);
       say(1, state.sent ? 'On my way' : 'Cleaning');
@@ -135,12 +147,15 @@ export function createHud(root: TgpuRoot, font: Font) {
       say(3, 'Time left');
       say(4, `Now in  ${nameOf(state.room)}`);
       say(5, state.cat);
-      const fit = (line: number, em: number) => Math.min(em * unit, width / Math.max(widths[line]!, 1));
+      const fit = (line: number, em: number) =>
+        Math.min(em * unit, width / Math.max(widths[line]!, 1));
       const at = (y: number, em: number) => d.vec3f(left, top + y * unit, em);
       const aside = (y: number) =>
         d.vec3f(left + page.aside[0] * unit, top + (page.aside[1] + y) * unit, 20 * unit);
       const em = fit(0, 68);
-      big.labels.patch({ 0: { position: at(LINES.number + (68 - em / unit) * 0.8, em), color: INK } });
+      big.labels.patch({
+        0: { position: at(LINES.number + (68 - em / unit) * 0.8, em), color: INK },
+      });
       small.labels.patch({
         0: { position: at(LINES.status, 22 * unit), color: GREEN },
         1: { position: at(LINES.unit, 30 * unit), color: SOFT },
@@ -163,10 +178,13 @@ export function createHud(root: TgpuRoot, font: Font) {
         }
       }
       found.delete(hash(skip.name));
-      const near = [...found]
-        .map(([key, room]) => ({ key, room, far: distance(ORIGIN, room.frame[2]) }))
-        .toSorted((a, b) => a.far - b.far)
-        .slice(0, LABELS);
+      const near = [...found].map(([key, room]) => ({
+        key,
+        room,
+        far: distance(ORIGIN, room.frame[2]),
+      }));
+      near.sort((a, b) => a.far - b.far);
+      near.length = Math.min(near.length, LABELS);
       const kept = new Set(near.map(({ key }) => key));
       const changes: Record<number, { position: d.v3f; color: d.v4f }> = {};
       shown.forEach((key, i) => {

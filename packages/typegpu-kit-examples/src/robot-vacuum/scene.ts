@@ -186,7 +186,11 @@ export async function createScene(
       map.page.write({
         centre: d.vec2f(...page.centre),
         radius: page.radius,
-        bar: d.vec3f(left + 7 * unit, top + LINES.bar * unit, Math.min(width, 380 * unit) - 14 * unit),
+        bar: d.vec3f(
+          left + 7 * unit,
+          top + LINES.bar * unit,
+          Math.min(width, 380 * unit) - 14 * unit,
+        ),
         endless: d.vec2f(left + 50 * unit, top + (LINES.endless + 14) * unit),
         unit,
         progress: Math.min(1, progress),

@@ -78,14 +78,7 @@ export const fold = (view: d.Infer<typeof View>, point: d.v3f, light: d.v3f) => 
   'use gpu';
   let p = d.vec3f(dot(view.x, point), dot(view.y, point), -dot(view.t, point));
   let l = d.vec3f(dot(view.x, light), dot(view.y, light), -dot(view.t, light));
-  const name = Name([
-    view.low.x,
-    view.low.y,
-    view.low.z,
-    view.high.x,
-    view.high.y,
-    view.high.z,
-  ]);
+  const name = Name([view.low.x, view.low.y, view.low.z, view.high.x, view.high.y, view.high.z]);
   for (let k = 0; k < FOLDS; k++) {
     let worst = d.i32(-1);
     let past = d.f32(1e-5);
@@ -100,7 +93,8 @@ export const fold = (view: d.Infer<typeof View>, point: d.v3f, light: d.v3f) => 
     const n = normals.$[worst]!;
     p -= n * (2 * past);
     l -= n * (2 * dot(l, n));
-    const far = name[(worst + 2) % SIDES]! + name[(worst + 3) % SIDES]! + name[(worst + 4) % SIDES]!;
+    const far =
+      name[(worst + 2) % SIDES]! + name[(worst + 3) % SIDES]! + name[(worst + 4) % SIDES]!;
     name[worst] = far * WEIGHT - name[worst]!;
   }
   return Folded({ p, light: l, room: hashOf(name) });
@@ -181,8 +175,16 @@ const furniture = (u: d.v2f, kind: number, tint: d.v3f, size: number) => {
       // A bath with water and a duck
       const water = box(u, d.vec2f(0.12, 0.21), 0.11);
       color = std.mix(color, d.vec3f(0.36, 0.72, 0.95), cover(water, size));
-      color = std.mix(color, d.vec3f(1, 0.8, 0.15), cover(std.length(u - d.vec2f(0.03, 0.05)) - 0.042, size));
-      color = std.mix(color, d.vec3f(1, 0.5, 0.1), cover(std.length(u - d.vec2f(0.03, 0.095)) - 0.016, size));
+      color = std.mix(
+        color,
+        d.vec3f(1, 0.8, 0.15),
+        cover(std.length(u - d.vec2f(0.03, 0.05)) - 0.042, size),
+      );
+      color = std.mix(
+        color,
+        d.vec3f(1, 0.5, 0.1),
+        cover(std.length(u - d.vec2f(0.03, 0.095)) - 0.016, size),
+      );
       break;
     }
     case 2: {
@@ -219,8 +221,16 @@ const furniture = (u: d.v2f, kind: number, tint: d.v3f, size: number) => {
     default: {
       // A desk with a screen and a chair pushed in
       color = d.vec3f(WOOD);
-      color = std.mix(color, d.vec3f(0.17, 0.19, 0.3), cover(box(u - d.vec2f(0, 0.06), d.vec2f(0.13, 0.03), 0.01), size));
-      color = std.mix(color, PAPER, cover(box(u + d.vec2f(0, 0.05), d.vec2f(0.09, 0.025), 0.01), size));
+      color = std.mix(
+        color,
+        d.vec3f(0.17, 0.19, 0.3),
+        cover(box(u - d.vec2f(0, 0.06), d.vec2f(0.13, 0.03), 0.01), size),
+      );
+      color = std.mix(
+        color,
+        PAPER,
+        cover(box(u + d.vec2f(0, 0.05), d.vec2f(0.09, 0.025), 0.01), size),
+      );
     }
   }
   return color;

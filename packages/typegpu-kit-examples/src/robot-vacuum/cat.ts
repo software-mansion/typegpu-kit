@@ -89,8 +89,16 @@ export const pair = (under: d.v3f, p: d.v2f, pose: d.Infer<typeof Pose>, size: n
 
   // A dark line round the whole cat, then fur
   const line = 0.05;
-  color = std.mix(color, INK, cover(std.min(std.min(tail, loaf), std.min(skull, ears(h, 0.01))) - line, size));
-  color = std.mix(color, std.mix(FUR, STRIPE, cover(std.length(p - tip) - 0.17, size)), cover(tail, size));
+  color = std.mix(
+    color,
+    INK,
+    cover(std.min(std.min(tail, loaf), std.min(skull, ears(h, 0.01))) - line, size),
+  );
+  color = std.mix(
+    color,
+    std.mix(FUR, STRIPE, cover(std.length(p - tip) - 0.17, size)),
+    cover(tail, size),
+  );
   color = std.mix(color, FUR, cover(loaf, size));
   const flank = std.abs(std.fract(std.abs(p.x) * 5 + p.y * 1.2) - 0.5) / 5 - 0.032;
   const sides = std.max(std.max(flank, loaf + 0.02), 0.36 - std.abs(p.x));
@@ -104,12 +112,18 @@ export const pair = (under: d.v3f, p: d.v2f, pose: d.Infer<typeof Pose>, size: n
   color = std.mix(color, FUR, cover(head, size));
   color = std.mix(color, BLUSH, cover(ears(h, -0.055), size));
   color = std.mix(color, FUR, cover(skull, size));
-  const brow = std.max(segment(d.vec2f(std.abs(h.x), h.y), d.vec2f(0.1, 0.38), d.vec2f(0.075, 0.24)), skull) - 0.026;
+  const brow =
+    std.max(segment(d.vec2f(std.abs(h.x), h.y), d.vec2f(0.1, 0.38), d.vec2f(0.075, 0.24)), skull) -
+    0.026;
   const middle = segment(h, d.vec2f(0, 0.4), d.vec2f(0, 0.22)) - 0.026;
   color = std.mix(color, STRIPE, cover(std.min(brow, middle), size));
   const muzzle = ellipse(d.vec2f(std.abs(h.x) - 0.08, h.y + 0.17), d.vec2f(0.13, 0.1));
   color = std.mix(color, CREAM, cover(muzzle, size));
-  color = std.mix(color, BLUSH, cover(ellipse(d.vec2f(std.abs(h.x) - 0.34, h.y + 0.12), d.vec2f(0.08, 0.05)), size) * 0.6);
+  color = std.mix(
+    color,
+    BLUSH,
+    cover(ellipse(d.vec2f(std.abs(h.x) - 0.34, h.y + 0.12), d.vec2f(0.08, 0.05)), size) * 0.6,
+  );
 
   // Asleep: two closed lids. One opens a little when a room is done
   const e = d.vec2f(std.abs(h.x) - 0.22, h.y - 0.02);
@@ -124,6 +138,10 @@ export const pair = (under: d.v3f, p: d.v2f, pose: d.Infer<typeof Pose>, size: n
 
   color = std.mix(color, INK, cover(ellipse(h + d.vec2f(0, 0.1), d.vec2f(0.05, 0.034)), size));
   const smile = d.vec2f(std.abs(h.x) - 0.055, h.y + 0.15);
-  color = std.mix(color, INK, cover(std.max(std.abs(std.length(smile) - 0.055) - 0.014, smile.y), size));
+  color = std.mix(
+    color,
+    INK,
+    cover(std.max(std.abs(std.length(smile) - 0.055) - 0.014, smile.y), size),
+  );
   return color;
 };

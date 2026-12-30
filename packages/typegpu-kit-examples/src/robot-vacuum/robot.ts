@@ -135,6 +135,8 @@ export function createRobot(random: () => number) {
     send(p: Vec) {
       const way = wayTo(room, p);
       route = [];
+      rooms.clear();
+      rooms.add(room);
       const here = apply(invert(room.frame), at);
       const angle = Math.atan2(here[1], here[0]);
       const nearest = Math.round((angle - sideAngle(0)) / (Math.PI / 3));
@@ -169,7 +171,7 @@ export function createRobot(random: () => number) {
           polishing.set(hash(room.name), 0);
           cleaned++;
         }
-        if (pin?.room === room && next.done) pin = undefined;
+        if (pin?.room === room) pin = undefined;
       }
       // Far points leave the disk's last pixel, and their coordinates grow as e^distance
       while (trail.length > TRAIL || (trail.length > 1 && trail[0]![2] > 4e4)) trail.shift();
