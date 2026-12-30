@@ -26,9 +26,11 @@ export const Stroke = d.struct({
   age: d.f32,
 });
 
-const STEPS = 28;
+type V3 = [number, number, number];
+
+const STEPS = 44;
 /** The highest any cap may stand. */
-const HIGHEST = 5;
+const HIGHEST = 9;
 
 export function createTouch(
   root: TgpuRoot,
@@ -81,18 +83,14 @@ export function createTouch(
   });
   const finding = root.createComputePipeline({ compute: find });
 
-  const ray = { origin: [0, 0, 0], direction: [0, 0, 1] };
-  const written = { origin: d.vec3f(), way: d.vec3f(), state: 0, fresh: 0 };
+  const ray: { origin: V3; direction: V3 } = { origin: [0, 0, 0], direction: [0, 0, 1] };
+  const written = { origin: ray.origin, way: ray.direction, state: 0, fresh: 0 };
   let place: readonly [number, number] | undefined;
   let down = false;
   let fresh = true;
 
   return {
     stroke: stroke.buffer.as('readonly'),
-    /** Whether a finger or a button is down. */
-    get down() {
-      return down;
-    },
 
     /** Moves the pointer to a point of the surface. */
     move(x: number, y: number, pressed: boolean, start = false) {
@@ -111,8 +109,6 @@ export function createTouch(
       written.fresh = fresh ? 1 : 0;
       if (place) {
         view.rayAt(place[0], place[1], ray);
-        written.origin = d.vec3f(...(ray.origin as [number, number, number]));
-        written.way = d.vec3f(...(ray.direction as [number, number, number]));
         fresh = false;
       }
       pointer.write(written);

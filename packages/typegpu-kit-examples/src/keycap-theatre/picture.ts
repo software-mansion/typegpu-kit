@@ -17,8 +17,10 @@ const STEP = 0.4;
 /** How deep in the board a figure is cut off, and what depth its relief flattens towards. */
 const CUT = 5;
 const FLATTEN = 9;
+/** Keys around a figure in the sea that are foam. */
+const LAP = 1.5;
 /** Keys the horse, the sea and the ground stand out at most. */
-const RELIEF = { figure: 2.3, sea: 0.85, breaker: 3, ground: 0.45 };
+const RELIEF = { figure: 3.5, sea: 0.85, breaker: 3, ground: 0.45 };
 
 const Figure = d.struct({
   height: d.f32,
@@ -137,8 +139,7 @@ export function createPicture(root: TgpuRoot, board: TgpuUniform<typeof Board>, 
         line: lineAt(p.y * 0.3 + streak * 0.8, 0.3),
       });
     }
-    // Speed lines, long and thin
-    const line = perlin2d.sample(d.vec2f(x * 0.034, p.y * 0.55 + 9));
+    const wind = perlin2d.sample(d.vec2f(x * 0.026, p.y * 0.3 + 9));
     const sun = std.distance(p, d.vec2f(7, 3.5)) < 21.5;
     // The sun is cut into bands towards the ground, as printed suns are
     const low = (p.y + 17) / 26;
@@ -146,7 +147,7 @@ export function createPicture(root: TgpuRoot, board: TgpuUniform<typeof Board>, 
     const lit = sun && !band;
     return Scene({
       matter: std.select(d.f32(Matter.field), Matter.sun, lit),
-      tone: std.select(std.select(d.f32(0.5), 0.3 + low * 0.5, lit), 0.12, line > 0.42),
+      tone: std.select(std.select(d.f32(0.5), 0.3 + low * 0.5, lit), 0.12, wind > 0.34),
       height: 0.1 + std.select(d.f32(0), 0.42, lit),
       line: 0,
     });
@@ -164,6 +165,8 @@ export function createPicture(root: TgpuRoot, board: TgpuUniform<typeof Board>, 
     }
 
     if (past > 5 && board.$.drowns > 0.5) return found;
+    const bounds = board.$.figure;
+    if (std.any(std.lt(p, bounds.xy - LAP)) || std.any(std.gt(p, bounds.zw + LAP))) return found;
     const figure = figureAt(p);
     if (figure.edge < 0 && figure.height > -CUT) {
       const across = figureAt(p + d.vec2f(STEP, 0)).height - figure.height;
@@ -178,7 +181,7 @@ export function createPicture(root: TgpuRoot, board: TgpuUniform<typeof Board>, 
         line: lineAt(p.y * 0.2 + figure.height * 0.26, 0.32),
       });
     }
-    if (wet && figure.edge < 1.5 && figure.height > -CUT - 0.5) {
+    if (wet && figure.edge < LAP && figure.height > -CUT - 0.5) {
       found.matter = Matter.foam;
       found.tone = 0.8;
     }

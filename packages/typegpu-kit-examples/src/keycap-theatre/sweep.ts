@@ -86,7 +86,10 @@ export function createSweep(
       'use gpu';
       // The plate shows between the keys, under the ordinary ones and wherever the board is open
       const open = std.smoothstep(0, 3, board.$.reach - std.distance(at.xz, board.$.source));
-      const plate = std.max(open, std.step(studio.pastKeys(at.xz), CASE.gap));
+      const plate = std.max(
+        open,
+        std.step(studio.pastKeys(at.xz), CASE.gap) * std.smoothstep(0.3, 0.8, board.$.casing),
+      );
       const albedo = std.mix(palette.$.floor, palette.$.floor * PLATE, plate);
       const way = std.normalize(at - cameras.current.$.position);
       const lit = studio.light(albedo, at, d.vec3f(0, 1, 0), way, 1 - plate * 0.5, 0.25);

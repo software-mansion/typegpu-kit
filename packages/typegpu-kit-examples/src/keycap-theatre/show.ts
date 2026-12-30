@@ -15,26 +15,31 @@ export type Act = (typeof ACTS)[number];
 const AT = {
   press: 0.35,
   open: 0.5,
-  wide: 3,
-  sea: 6.3,
-  drowned: 7.7,
-  hand: 7.5,
-  flooded: 8.6,
-  risen: 8.9,
-  point: 9.8,
-  tap: 10.9,
-  home: 11.1,
-  rest: 13.3,
-  end: 13.9,
+  near: 1.9,
+  rise: 2.9,
+  wide: 4.7,
+  sea: 6.7,
+  hand: 7.9,
+  drowned: 8.1,
+  flooded: 9,
+  risen: 9.3,
+  point: 10.1,
+  tap: 11.2,
+  home: 11.45,
+  rest: 13.4,
+  end: 13.65,
 };
 /** Where each act waits while it is chosen, or while someone plays with it. */
-const HOLD: Record<Exclude<Act, 'all'>, number> = { keyboard: 0.2, horse: 6.2, hand: 10.25 };
+const HOLD: Record<Exclude<Act, 'all'>, number> = { keyboard: 0.2, horse: 6.6, hand: 10.5 };
 /** Seconds after a touch that the act stays. */
 const PATIENCE = 2.5;
 
 /** Keys a second that the horse gains on the board, and that the ground runs past it. */
 const DRIFT = 3.2;
 const RUN = 30;
+/** How short of Enter the fingertip waits, and how much nearer it comes to press it. */
+const SHORT = 3;
+const TOUCH = 1.3;
 const SUNK = -17;
 /** How far the open board reaches, in keys. */
 const REACH = 210;
@@ -44,7 +49,13 @@ const SHORE = { away: 78, ashore: -110 };
 /** The camera's fields: how much it sees, how steeply it looks down and where from. */
 export const LENS = 0.5;
 const PRODUCT = { width: 19.6, least: 17.6, tall: 22, pitch: 0.7, yaw: -0.36 };
-const THEATRE = { width: 74, least: 54, tall: 92, most: 104, pitch: 0.93, steep: 1.1, yaw: 0.05 };
+/** Low over the horse's mane, and down at the hand's fingertip. */
+const NEAR = { width: 31, least: 25, pitch: 0.66, yaw: -0.1 };
+const REACHING = { closer: 0.66, pitch: 0.82 };
+const THEATRE = { width: 74, least: 60, tall: 92, most: 104, pitch: 0.93, steep: 1.1, yaw: 0.05 };
+
+/** How far the open board turns under the camera, so that its relief shows. */
+const SWAY = 0.13;
 
 const clamp = (x: number) => Math.min(1, Math.max(0, x));
 /** Eases `t` from 0 at `from` to 1 at `to`. */
@@ -78,7 +89,7 @@ export function createShow(bones: Bones, options: { readonly onKey: (loud: numbe
   let run = 0;
   let touched = Infinity;
   let galloping = false;
-  /** How far the hand is moved so that its finger lands on Enter. */
+  /** How far the hand is moved so that its finger reaches Enter. */
   const reachBy: [number, number] = [0, 0];
 
   const enter = () => [home[0] + ENTER.x, home[1] + ENTER.row + 0.5] as const;
@@ -114,6 +125,7 @@ export function createShow(bones: Bones, options: { readonly onKey: (loud: numbe
     reach: 0,
     casing: 1,
     pressing: 0,
+    enter: 0,
     shore: SHORE.away,
     breaker: 0,
     drowns: 1,
@@ -133,7 +145,6 @@ export function createShow(bones: Bones, options: { readonly onKey: (loud: numbe
 
   return {
     now,
-    ripple,
 
     /** Someone touches the board, which opens a closed one and keeps the act it is in. */
     touch() {
@@ -151,6 +162,8 @@ export function createShow(bones: Bones, options: { readonly onKey: (loud: numbe
       for (const stop of stops) if (from <= stop && t > stop) t = stop;
       if (t >= AT.end) {
         t -= AT.end;
+        time = t;
+        run = 0;
         setStage();
       }
       const passed = (at: number) => from < at && t >= at;
@@ -166,14 +179,15 @@ export function createShow(bones: Bones, options: { readonly onKey: (loud: numbe
       if (passed(AT.tap)) ripple(...enter(), 1.5);
 
       const out = t - AT.open;
-      const back = clamp((t - AT.tap - 0.25) / 1.9);
+      const closing = clamp((t - AT.tap - 0.25) / 1.9);
       if (out <= 0) now.reach = -1;
-      else if (back > 0) now.reach = mix(96, -1, 1 - (1 - back) ** 2.2);
+      else if (closing > 0) now.reach = mix(96, -1, 1 - (1 - closing) ** 2.2);
       else now.reach = Math.min(out * 9 + out * out * 24, REACH);
+      now.enter = ease(t, AT.point - 0.5, AT.point + 0.1);
       now.casing = clamp(1 - (now.reach - 5) / 8) + ease(t, AT.rest - 0.75, AT.rest - 0.2);
 
       // The board drifts past the horse, and the ground races
-      const pace = ease(t, AT.wide - 0.8, AT.wide + 0.6) * (1 - ease(t, AT.sea + 0.3, AT.flooded));
+      const pace = ease(t, AT.near, AT.wide) * (1 - ease(t, AT.sea + 0.3, AT.flooded));
       stage[0] += DRIFT * pace * dt;
       run += RUN * dt;
       now.run = run;
@@ -193,43 +207,56 @@ export function createShow(bones: Bones, options: { readonly onKey: (loud: numbe
         const lift =
           SUNK * (1 - ease(t, AT.hand, AT.risen)) + SUNK * ease(t, AT.tap + 0.4, AT.tap + 1.05);
         const fist = ease(t, AT.risen + 0.1, AT.point);
+        const curl = (finger: number) => {
+          const unfolds = ease(t, AT.hand + 0.4, AT.risen + 0.1 + finger * 0.06);
+          return Math.max(finger === 1 ? 0 : fist, (1 - unfolds) * 0.8);
+        };
+        const tap = ease(t, AT.tap - 0.12, AT.tap) - ease(t, AT.tap - 0.6, AT.tap - 0.25) * 0.6;
         poseHand(
           bones,
-          {
-            curl: [fist, 0, fist, fist, fist].map((c, i) =>
-              Math.max(c, (1 - ease(t, AT.hand + 0.4, AT.risen + 0.1 + i * 0.06)) * 0.8),
-            ) as unknown as Parameters<typeof poseHand>[1]['curl'],
-            spread: 1 - fist,
-            tap: ease(t, AT.tap - 0.12, AT.tap) - ease(t, AT.tap - 0.6, AT.tap - 0.25) * 0.6,
-          },
+          { curl: [curl(0), curl(1), curl(2), curl(3), curl(4)], spread: 1 - fist, tap },
           lift,
           time,
-          reachBy,
+          [reachBy[0], reachBy[1] - SHORT + Math.max(tap, 0) * TOUCH],
         );
       }
       bones.flush();
 
-      // The camera cranes back low over the keys, then up over the whole picture, and home again
-      const open = ease(t, AT.open - 0.1, AT.wide) * (1 - ease(t, AT.home, AT.rest));
+      // The camera follows the opening low over the mane, rises until there is no edge to be seen,
+      // leans in to the fingertip, and goes home by way of Enter, which the board closes onto
+      const back = 1 - ease(t, AT.home, AT.rest);
+      const low = ease(t, AT.open - 0.1, AT.near) * back;
+      const high = ease(t, AT.rise, AT.wide) * back;
+      const lean = ease(t, AT.risen + 0.2, AT.tap) * back;
       const wide = 2 * Math.tan(LENS / 2) * aspect;
       const near = Math.max(PRODUCT.tall, PRODUCT.least / wide, Math.min(PRODUCT.width / wide, 28));
+      const middle = Math.max(NEAR.least / wide, Math.min(NEAR.width / wide, 40));
       const far = Math.max(
         Math.min(Math.max(THEATRE.tall, THEATRE.width / wide / 4), THEATRE.most / wide),
         THEATRE.least / wide,
       );
-      now.distance = near * (far / near) ** open;
+      now.distance =
+        near * (middle / near) ** low * (far / middle) ** high * REACHING.closer ** lean;
       // A tall picture looks down more steeply, or it would see past the keys there are
       const over = mix(THEATRE.steep, THEATRE.pitch, clamp(aspect * 2 - 0.9));
-      const dip = Math.sin(open * Math.PI) * 0.16;
-      now.pitch = mix(PRODUCT.pitch, over, open ** 1.3) - dip;
-      now.yaw = mix(PRODUCT.yaw + Math.sin(time * 0.5) * 0.03, THEATRE.yaw, open);
-      // It goes home by way of Enter, which the board closes onto
+      const sway = Math.sin(((t - AT.wide) / (AT.home - AT.wide)) * Math.PI * 2) * SWAY;
+      now.pitch = mix(mix(mix(PRODUCT.pitch, NEAR.pitch, low), over, high), REACHING.pitch, lean);
+      now.yaw = mix(
+        mix(PRODUCT.yaw + Math.sin((t / AT.end) * Math.PI * 2) * 0.03, NEAR.yaw, low),
+        THEATRE.yaw + sway,
+        high,
+      );
       const [ex, ez] = enter();
-      const by = ease(t, AT.home - 0.1, AT.home + 0.9);
-      const [bx, bz] = [mix(stage[0], ex, by), mix(stage[1] + 1.5, ez, by)];
-      now.target[0] = mix(home[0] + COLUMNS / 2, bx, open);
-      now.target[2] = mix(home[1] + ROWS / 2 + 0.2, bz, open);
-      now.close = 1 - open;
+      const mane = t < AT.drowned ? stage[0] + EYE_AT[0] - 6 : ex;
+      const maneAt = t < AT.drowned ? stage[1] - EYE_AT[1] + 3 : ez;
+      const by = Math.max(lean * 0.75, ease(t, AT.home - 0.1, AT.home + 0.9));
+      now.target[0] = mix(mix(home[0] + COLUMNS / 2, mane, low), mix(stage[0], ex, by), high);
+      now.target[2] = mix(
+        mix(home[1] + ROWS / 2 + 0.2, maneAt, low),
+        mix(stage[1] + 1.5, ez, by),
+        high,
+      );
+      now.close = 1 - Math.max(low * 0.55, high);
     },
   };
 }

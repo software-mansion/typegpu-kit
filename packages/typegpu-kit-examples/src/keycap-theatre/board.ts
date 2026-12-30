@@ -40,20 +40,22 @@ export const Board = d.struct({
   /** Where the sea begins, from the middle of the picture, and how high its breaker stands. */
   shore: d.f32,
   breaker: d.f32,
+  /** The least and the greatest corner of what the figure may touch, from the picture's middle. */
+  figure: d.vec4f,
   /** Whether the sea hides the figure, or the figure stands out of it. */
   drowns: d.f32,
   /** Keys that the ground under the horse has run past. */
   run: d.f32,
-  /** A key held down by nobody: where, and how far. */
-  press: d.vec2f,
+  /** How far Enter is down on its own. */
   pressing: d.f32,
+  /** How far Enter shows in the open board too, from 0 to 1. */
+  enter: d.f32,
   /** How far the case stands around the ordinary keyboard, from 0 to 1. */
   casing: d.f32,
   /** Whether the keys start where they belong, with nothing to move from. */
   fresh: d.f32,
   /** The settings. */
   relief: d.f32,
-  sharpness: d.f32,
   byShape: d.f32,
   ripples: d.align(16, d.arrayOf(Ripple, RIPPLES)),
 });

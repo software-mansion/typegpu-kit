@@ -50,13 +50,14 @@ export function createMatching(options: {
   /** Reads a cell of the picture: its cap, and the shape that is left for the legend. */
   const read = (middle: d.v2f, worn: number) => {
     'use gpu';
+    const last = board.$.size * TEXELS + d.vec2i(TEXELS - 1, -1);
     const corner = d.vec2i(std.round((middle - d.vec2f(board.$.origin) - 0.5) * TEXELS));
     const votes = d.arrayOf(d.f32, MATTERS)();
     const tones = d.arrayOf(d.f32, MATTERS)();
     let height = d.f32(0);
     for (let i = d.u32(0); i < TEXELS * TEXELS; i++) {
       const at = corner + d.vec2i(d.vec2u(i % TEXELS, std.intdiv(i, TEXELS)));
-      const texel = std.textureLoad(picture.view.$, std.max(at, d.vec2i()), 0);
+      const texel = std.textureLoad(picture.view.$, std.clamp(at, d.vec2i(), last), 0);
       const matter = d.u32(texel.x + 0.5);
       votes[matter] += 1;
       tones[matter] += texel.y;
@@ -88,7 +89,7 @@ export function createMatching(options: {
         const inside = d.vec2i(d.vec2u(tap % TAPS, std.intdiv(tap, TAPS)));
         const texel = std.textureLoad(
           picture.view.$,
-          std.max(corner + at * TAPS + inside, d.vec2i()),
+          std.clamp(corner + at * TAPS + inside, d.vec2i(), last),
           0,
         );
         const ramp = d.u32(texel.x + 0.5) * 3;
@@ -132,7 +133,7 @@ export function createMatching(options: {
         }
       }
       if (beyond > 1e-3) {
-        value = beyond * std.pow(value / beyond, 1 + (EDGE_POWER - 1) * board.$.sharpness);
+        value = beyond * std.pow(value / beyond, EDGE_POWER);
       }
       found.shape[k] = value;
       found.most = std.max(found.most, value);
@@ -140,7 +141,7 @@ export function createMatching(options: {
     const strength = std.min(found.most / FULL, 1);
     for (let k = d.u32(0); k < REGIONS; k++) {
       const share = found.shape[k] / std.max(found.most, 1e-3);
-      found.shape[k] = strength * std.pow(share, 1 + (OWN_POWER - 1) * board.$.sharpness);
+      found.shape[k] = strength * std.pow(share, OWN_POWER);
     }
     return found;
   };
@@ -160,12 +161,12 @@ export function createMatching(options: {
   };
 
   /**
-   * The glyph nearest to a shape. `seed` favours other glyphs in each cell among those that are
-   * about as near, so a long edge reads as text and not as one letter over and over.
+   * The glyph nearest to a shape. Each `cell` favours other glyphs among those that are about as
+   * near, so a long edge reads as text and not as one letter over and over.
    */
-  const nearestTo = (wanted: d.Infer<typeof Wanted>, now: number, seed: number) => {
+  const nearestTo = (wanted: d.Infer<typeof Wanted>, now: number, cell: d.v2i) => {
     'use gpu';
-    randf.seed(seed);
+    randf.seed2(d.vec2f(cell));
     let best = d.u32(now);
     let least = d.f32(1e3);
     if (now < legends.choices) {

@@ -6,7 +6,15 @@ const SIZE = 9.6;
 /** Strides a second. */
 const PACE = 1.3;
 /** Where the eye sits, in the horse's units, at rest. */
-const EYE = [2.13, 1.32] as const;
+/** The head's own axes: its poll, then along the face and out of the forehead. */
+const HEAD = { poll: [1.92, 1.2], slope: -0.66 } as const;
+const [ALONG, DROP] = [Math.cos(HEAD.slope), Math.sin(HEAD.slope)];
+const face = (u: number, v: number, z: number): V3 => [
+  HEAD.poll[0] + u * ALONG - v * DROP,
+  HEAD.poll[1] + u * DROP + v * ALONG,
+  z,
+];
+const EYE = face(0.24, 0.08, 0.34);
 export const EYE_AT = [EYE[0] * SIZE, EYE[1] * SIZE] as const;
 
 interface Leg {
@@ -80,15 +88,14 @@ export function createHorse(bones: Bones, strike: Strike) {
         const ankle = step(knee, lower, l1);
         const hoof = step(ankle, foot, l2);
         const thick = leg.hind ? 0.36 : 0.26;
-        limb(hip, thick, knee, 0.135, body, 0.16, tone, lift);
-        limb(knee, 0.13, ankle, 0.085, body, 0.06, tone, lift);
-        limb(ankle, 0.095, hoof, 0.13, dark, 0.02, tone, lift);
+        limb(hip, thick, knee, 0.155, body, 0.16, tone, lift);
+        limb(knee, 0.15, ankle, 0.115, body, 0.06, tone, lift);
+        limb(ankle, 0.115, hoof, 0.15, dark, 0.02, tone, lift);
 
         const last = before - leg.phase - DOWN;
         if (Math.floor(last) !== Math.floor(t - DOWN)) strike(hoof[0] * SIZE, hoof[1] * SIZE);
       }
 
-      // Quarters, the tucked belly and the chest
       limb(rock([-1.18, 0.1, 0]), 0.5, rock([-0.45, 0.06, 0]), 0.4, body, 0.24, 0, lift);
       limb(rock([-0.45, 0.06, 0]), 0.4, rock([0.92, 0.02, 0]), 0.52, body, 0.24, 0, lift);
 
@@ -99,13 +106,17 @@ export function createHorse(bones: Bones, strike: Strike) {
         const [dx, dy] = [x - 1.1, y - 0.3];
         return rock([1.1 + dx * nc - dy * ns, 0.3 + dx * ns + dy * nc, z]);
       };
-      limb(reach([1.08, 0.24, 0]), 0.42, reach([1.86, 1.12, 0.04]), 0.23, body, 0.2, 0, lift);
-      limb(reach([1.98, 1.3, 0.06]), 0.23, reach([2.3, 1.0, 0.06]), 0.185, body, 0.1, 0, lift);
-      limb(reach([2.3, 1.0, 0.06]), 0.17, reach([2.6, 0.68, 0.06]), 0.135, body, 0.06, 0, lift);
-      limb(reach([2.04, 1.1, 0.08]), 0.21, reach([2.2, 0.98, 0.08]), 0.17, body, 0.1, 0, lift);
-      limb(reach([1.9, 1.46, 0.2]), 0.1, reach([1.86, 1.86, 0.24]), 0.03, body, 0.04, 0, lift);
+      limb(reach([1.08, 0.24, 0]), 0.42, reach([1.88, 1.12, 0.04]), 0.25, body, 0.2, 0, lift);
+      const skull = (a: V3, r0: number, b: V3, r1: number, melt: number, tone = 0) =>
+        limb(reach(a), r0, reach(b), r1, body, melt, tone, lift);
+      const ear = face(-0.1, 0.24, 0);
+      skull(ear, 0.11, [ear[0] + 0.16, ear[1] + 0.42, 0], 0.045, 0.04, FAR_TONE);
+      skull(face(0.02, 0.05, 0.06), 0.29, face(0.55, 0.03, 0.06), 0.23, 0.1);
+      skull(face(0.55, 0.03, 0.06), 0.22, face(1.1, -0.02, 0.06), 0.175, 0.06);
+      skull(face(0.1, -0.13, 0.08), 0.27, face(0.36, -0.14, 0.08), 0.19, 0.1);
+      skull(face(1.08, -0.04, 0.08), 0.19, face(1.12, -0.09, 0.08), 0.17, 0.05);
+      skull([ear[0] - 0.12, ear[1], 0.2], 0.12, [ear[0] - 0.1, ear[1] + 0.46, 0.24], 0.045, 0.04);
 
-      // Mane and tail stream behind in waves
       for (let i = 0; i < 6; i++) {
         const k = i / 5;
         const root: V3 = reach([1.84 - k * 0.86, 1.4 - k * 0.8, 0.16]);
@@ -125,8 +136,10 @@ export function createHorse(bones: Bones, strike: Strike) {
         last = next;
       }
 
-      const eye = reach([EYE[0], EYE[1], 0.32]);
-      limb(eye, 0.07, eye, 0.07, dark, 0, 0, lift);
+      const eye = reach(EYE);
+      limb(eye, 0.1, eye, 0.1, dark, 0, 0, lift);
+      const nostril = reach(face(1.12, 0.02, 0.24));
+      limb(nostril, 0.06, nostril, 0.06, dark, 0, 0, lift);
     },
   };
 }

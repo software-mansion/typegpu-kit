@@ -58,7 +58,7 @@ const COLOURWAYS = {
     body: ['#6E1A1C', '#C73B1F', '#F0783A'],
     hair: ['#15131B', '#26212C', '#4A3B45'],
     dark: ['#121017', '#1D1A22', '#332B33'],
-    ground: ['#17424E', '#2A6670', '#6BA29B'],
+    ground: ['#4A5338', '#74794C', '#B0AE7C'],
     water: ['#0E3443', '#1A5767', '#3F8F97'],
     foam: ['#BFD6D0', '#E6EFE6', '#F7F6EC'],
     skin: ['#A33A2C', '#EC8258', '#FBC49B'],

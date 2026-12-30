@@ -163,6 +163,8 @@ export async function createScene(root: Scope, surface: Surface) {
   };
 
   let baked = false;
+  /** The window's shape in the last frame. */
+  let shown: typeof WIDE | typeof TALL | undefined;
   const { now } = show;
 
   return {
@@ -199,15 +201,17 @@ export async function createScene(root: Scope, surface: Surface) {
         breaker: now.breaker,
         drowns: now.drowns,
         run: now.run,
-        press: now.source,
         pressing: now.pressing,
+        enter: now.enter,
+        figure: bones.bounds,
         casing: Math.min(now.casing, 1),
-        fresh: baked ? 0 : 1,
+        fresh: size === shown ? 0 : 1,
         relief: values.relief,
-        sharpness: 1,
         byShape: values.legends === 'by shape' ? 1 : 0,
         ripples: now.ripples,
       });
+
+      shown = size;
 
       const compute = frame.encoder.beginComputePass();
       if (!baked) legends.bake(compute);

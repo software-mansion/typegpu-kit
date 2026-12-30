@@ -30,13 +30,18 @@ export function createBones(root: TgpuRoot) {
     tone: 0,
   }));
   let used = 0;
+  /** Left, bottom, right and top of the bones. */
+  const bounds: [number, number, number, number] = [0, 0, 0, 0];
 
   return {
     buffer,
     count,
+    bounds,
 
     clear() {
       used = 0;
+      bounds.fill(Infinity, 0, 2);
+      bounds.fill(-Infinity, 2, 4);
     },
 
     add(from: V3, r0: number, to: V3, r1: number, matter: number, melt = 1, tone = 0) {
@@ -54,6 +59,11 @@ export function createBones(root: TgpuRoot) {
       bone.matter = matter;
       bone.melt = melt;
       bone.tone = tone;
+      const [reach0, reach1] = [r0 + melt, r1 + melt];
+      bounds[0] = Math.min(bounds[0], from[0] - reach0, to[0] - reach1);
+      bounds[1] = Math.min(bounds[1], from[1] - reach0, to[1] - reach1);
+      bounds[2] = Math.max(bounds[2], from[0] + reach0, to[0] + reach1);
+      bounds[3] = Math.max(bounds[3], from[1] + reach0, to[1] + reach1);
     },
 
     flush() {
