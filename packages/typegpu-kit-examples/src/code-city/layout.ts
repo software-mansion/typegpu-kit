@@ -7,6 +7,8 @@ const FOOT = 26;
 /** Code: a character's width and a line's height, and columns of line numbers. */
 const CODE = { advance: 9.4, line: 21.5 };
 export const GUTTER = 5;
+/** Columns of code that show on any screen: as many as reach the end of every slip. */
+const COLUMNS = 40;
 const SIDEBAR = 176;
 /** Columns of the map, its margins, and the width of one. */
 const MAP = { columns: 64, before: 12, after: 14, column: 4.4 };
@@ -29,6 +31,8 @@ export interface Layout {
   readonly foot: Rect;
   readonly advance: number;
   readonly line: number;
+  /** Top left of the code's first character, unscrolled. */
+  readonly text: Point;
   /** Pixels to a column of the map, and its first character's top left. */
   readonly scale: number;
   readonly origin: Point;
@@ -45,13 +49,18 @@ export function layOut(width: number, height: number, lines: number): Layout {
   const under = top + BAR * unit;
   const above = bottom - FOOT * unit;
   const across = MAP.columns + (MAP.before + MAP.after) / MAP.column;
-  const scale = Math.min(
+  const fits = Math.min(
     MAP.column * unit,
     ((right - left) * 0.42) / across,
     ((above - under - 18 * unit) * SLIM) / lines,
   );
+  // A sliver of a window has no room for a map, but the camera is measured by it
+  const scale = Math.max(fits, 0.1 * unit);
   const mapLeft = right - scale * across;
   const codeLeft = left + (narrow ? 0 : SIDEBAR * unit);
+  const inset = 4 * unit;
+  const room = Math.max(1, mapLeft - codeLeft - inset);
+  const advance = Math.min(CODE.advance * unit, room / (GUTTER + COLUMNS));
   return {
     unit,
     window: [left, top, right, bottom],
@@ -60,8 +69,9 @@ export function layOut(width: number, height: number, lines: number): Layout {
     map: [mapLeft, under, right, above],
     bar: [left, top, right, under],
     foot: [left, above, right, bottom],
-    advance: CODE.advance * unit,
+    advance,
     line: CODE.line * unit,
+    text: [codeLeft + inset + GUTTER * advance, under + 10 * unit],
     scale,
     origin: [mapLeft + (MAP.before / MAP.column) * scale, under + 10 * unit],
     dot: [codeLeft + (12 + 9.7 * 8.2) * unit, (top + under) / 2],

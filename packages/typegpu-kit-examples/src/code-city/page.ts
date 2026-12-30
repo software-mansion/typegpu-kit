@@ -27,6 +27,8 @@ export const Marks = d.struct({
   /** Column and row of the caret, and how lit its line is after a landing. */
   caret: d.vec2f,
   landed: d.f32,
+  /** How green the word at the squiggle's place is, as it has just been put right. */
+  righted: d.f32,
   /** Column, row and length of the squiggle, and how much of it is drawn, 0 to 1. */
   squiggle: d.vec4f,
   /** How restless the squiggle is. */
@@ -136,7 +138,8 @@ export function createPage(
     const above = first.y + m.caret.y * line;
     const lit = within(boxAt(p, d.vec4f(m.code.x, above, m.code.z, above + line)), blur) * inCode;
     out = std.mix(out, look.lit, lit * 0.8);
-    out = std.mix(out, look.inks[INK.sun]!, lit * m.landed * 0.12);
+    const glad = std.mix(look.inks[INK.sun]!, look.inks[INK.right]!, std.saturate(m.righted * 3));
+    out = std.mix(out, glad, lit * m.landed * 0.12);
 
     // The part of the map the window shows
     const top = w.origin.y + m.scroll * LINE * w.scale;
@@ -145,6 +148,12 @@ export function createPage(
 
     const text = wordsAt(p, blur);
     let ink = d.vec3f(text.xyz);
+    const wordX = first.x + (GUTTER + m.squiggle.x) * advance;
+    const wordY = first.y + m.squiggle.y * line;
+    const word = d.vec4f(wordX, wordY, wordX + m.squiggle.z * advance, wordY + line);
+    const right = within(boxAt(p, word) - m.unit * 2, blur) * inCode * m.righted;
+    out = std.mix(out, look.inks[INK.right]!, right * 0.22);
+    ink = std.mix(ink, look.inks[INK.right]!, right);
     const numbers = within(p.x - first.x - (GUTTER - 1) * advance, blur) * inCode;
     if (row >= 0 && row < 1 && numbers > 0.5) ink = d.vec3f(look.inks[INK.plain]!);
     out = std.mix(out, ink, text.w);

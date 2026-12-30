@@ -14,6 +14,8 @@ export const SPILL = { hung: 0.8, swap: 1.75, right: 2.2, going: 2.95 };
  * over its middle and the size of a letter as shares of that, and of the view at most.
  */
 const HANGS = { away: 2.4, over: 0.27, letter: 0.135, share: 0.88 };
+/** Share of the view the word keeps within, until its place on the page is in it. */
+const WITHIN = 0.92;
 
 /** Waves of the squiggle under two letters. */
 const WAVES = 5;
@@ -32,11 +34,16 @@ export interface Eye {
   readonly axes: Axes;
   /** World units seen from side to side for each one away. */
   readonly across: number;
+  /** And from top to bottom. */
+  readonly high: number;
   /** 0 over the page and 1 in the city. */
   readonly dive: number;
 }
 
 const log = (a: number, b: number, t: number) => Math.exp(mix(Math.log(a), Math.log(b), t));
+
+const dot = (a: readonly number[], b: readonly number[]) =>
+  a.reduce((sum, value, k) => sum + value * b[k]!, 0);
 
 export function createSpill() {
   let letters: {
@@ -71,7 +78,9 @@ export function createSpill() {
       const homing = since > SPILL.going ? ramp(0.5, 0.2, eye.dive) : 0;
 
       // A squiggle under the two that are wrong, until they change places
-      const marked = ramp(SPILL.hung, SPILL.hung + 0.3, since) * (1 - swapped);
+      const marked =
+        ramp(SPILL.hung, SPILL.hung + 0.3, since) *
+        (1 - ramp(SPILL.swap, SPILL.swap + 0.16, since));
       const pair = letters.filter(({ place, right }) => place !== right);
       if (marked > 0 && pair.length > 0) {
         const start = pair[0]!.place - count / 2;
@@ -89,14 +98,8 @@ export function createSpill() {
         }
       }
 
-      for (const [i, { rods, place, right }] of letters.entries()) {
-        const slot = place + (right - place) * swapped - (count - 1) / 2;
-        const hop = Math.sin(Math.PI * swapped) * Math.sign(right - place) * hangs * 1.15;
-        const wave = Math.max(0, Math.sin((since - SPILL.right) * 11 - i * 0.5));
-        const cheer = since > SPILL.right && since < SPILL.going ? wave * hangs * 0.4 : 0;
-        const high = HANGS.over * HANGS.away + hop + cheer;
-
-        // From before the eye to its place on the page, evenly in how large it looks
+      /** From before the eye to the page, evenly in how large it looks, for a point of the word. */
+      const carried = (slot: number, high: number) => {
         const hung = [0, 1, 2].map(
           (k) => ahead[k]! * HANGS.away + across[k]! * slot * hangs + up[k]! * high,
         );
@@ -105,8 +108,39 @@ export function createSpill() {
         const away = log(near, far, homing);
         const way = hung.map((to, k) => mix(to / near, page[k]! / far, homing));
         const long = Math.hypot(...way);
-        const wide = log(hangs / near, home.letter / far, homing) * away;
-        const settles = way.map((to, k) => eye.at[k]! + (to / long) * away);
+        return {
+          wide: log(hangs / near, home.letter / far, homing) * away,
+          off: way.map((to) => (to / long) * away),
+        };
+      };
+      // The word stays in view as one, until its place on the page is: how far its ends are out of
+      // it, for each world unit away
+      const kept = (axis: readonly number[], view: number) => {
+        let [low, high] = [Infinity, -Infinity];
+        for (const slot of [(1 - count) / 2, (count - 1) / 2]) {
+          const { wide, off } = carried(slot, HANGS.over * HANGS.away);
+          const depth = Math.max(0.1, dot(off, ahead));
+          low = Math.min(low, (dot(off, axis) - wide * 0.6) / depth);
+          high = Math.max(high, (dot(off, axis) + wide * 0.6) / depth);
+        }
+        const most = (view / 2) * WITHIN;
+        return Math.max(0, -most - low) - Math.max(0, high - most);
+      };
+      const east = kept(across, eye.across);
+      const north = kept(up, eye.high);
+
+      for (const [i, { rods, place, right }] of letters.entries()) {
+        const slot = place + (right - place) * swapped - (count - 1) / 2;
+        const hop = Math.sin(Math.PI * swapped) * Math.sign(right - place) * hangs * 1.15;
+        const wave = Math.max(0, Math.sin((since - SPILL.right) * 11 - i * 0.5));
+        const cheer = since > SPILL.right && since < SPILL.going ? wave * hangs * 0.4 : 0;
+        const high = HANGS.over * HANGS.away + hop + cheer;
+
+        const { wide, off } = carried(slot, high);
+        const depth = dot(off, ahead);
+        const settles = off.map(
+          (to, k) => eye.at[k]! + to + (across[k]! * east + up[k]! * north) * depth,
+        );
 
         // Up and out of the splat, before each is drawn to its place
         const settled = ramp(0.16 + i * 0.03, SPILL.hung - 0.22 + i * 0.03, since);
@@ -123,9 +157,9 @@ export function createSpill() {
         const tumble = (1 - settled) * (4 + i) * (i % 2 === 0 ? 1 : -1) + restless;
         const [sin, cos] = [Math.sin(tumble), Math.cos(tumble)];
         const spot = (x: number, y: number) => {
-          const [east, north] = [(x - CELL.width / 2) * unit, (CELL.height / 2 - y) * unit];
-          const [a, b] = [east * cos - north * sin, east * sin + north * cos];
-          return at.map((middle, k) => middle + across[k]! * a + up[k]! * b);
+          const [dx, dy] = [(x - CELL.width / 2) * unit, (CELL.height / 2 - y) * unit];
+          const [a, b] = [dx * cos - dy * sin, dx * sin + dy * cos];
+          return at.map((centre, k) => centre + across[k]! * a + up[k]! * b);
         };
         for (const [ax, ay, bx, by, fat] of rods) {
           beasts.add(skin, spot(ax, ay), (PEN * 1.25 + fat) * unit, spot(bx, by));

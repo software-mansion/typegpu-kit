@@ -27,8 +27,9 @@ import { createTowers, Shaded } from './towers.ts';
 import { createWords } from './words.ts';
 import { createAir, World } from './world.ts';
 
-/** Rows of pixels the city is rendered in before it is set in type, at least and at most. */
-const PICTURE = { least: 900, most: 1300 };
+/** Rows of pixels the city is rendered in before it is set in type, at least and at most, and at most
+ * how many times as many as a small screen has. */
+const PICTURE = { least: 900, most: 1300, times: 2 };
 /** A cell in the city, in units of the design: a map's character grows to this and no further. */
 const LETTER = 9.2;
 /** How many times larger each size of characters is than the last, as they grow to that. */
@@ -68,10 +69,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const picture = targets.create(
     root,
-    targets.scaled(
-      surface,
-      () => Math.min(PICTURE.most, Math.max(PICTURE.least, surface.height)) / surface.height,
-    ),
+    targets.scaled(surface, () => {
+      const least = Math.min(PICTURE.least, surface.height * PICTURE.times);
+      return Math.min(PICTURE.most, Math.max(least, surface.height)) / surface.height;
+    }),
     {
       color: { format: 'rgba16float', sampled: true },
       shows: { format: 'r32uint', sampled: true },
@@ -125,7 +126,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const flank = (pixel.y - w.sun.y) / w.sun.z;
       const disc = d.vec4f(std.mix(p.glow, p.inks[11]!, std.saturate(flank * 0.5 + 0.5)) * 1.25, 1);
       shade = std.mix(shade, disc, inside * over * std.smoothstep(0.02, 0.2, w.city));
-      shade = std.mix(shade, d.vec4f(p.sheet, 0), 0.4 * w.hush);
+      shade = std.mix(shade, d.vec4f(p.sheet, 0), (0.4 + 0.25 * inside) * w.hush);
       return Shaded({ color: shade, shows: d.u32(0) });
     },
     depthStencil: { depthCompare: 'always', depthWriteEnabled: false },
@@ -218,8 +219,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     }
     const x = (((pinned.x % cell) + cell) % cell) - cell;
     const y = (((pinned.y % tall) + tall) % tall) - tall;
-    const columns = Math.ceil((width - x) / cell);
-    const rows = Math.ceil((height - y) / tall);
+    const columns = Math.min(CELLS, Math.ceil((width - x) / cell));
+    const rows = Math.min(Math.ceil((height - y) / tall), Math.floor(CELLS / columns));
     matcher.grid.write({
       cell: d.vec2f(cell, tall),
       origin: d.vec2f(x, y),
@@ -272,10 +273,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const { state } = play;
       const slip = play.current();
       const wide = slip.right.length;
-      const first = words.write(layout, state.scroll);
+      words.write(layout, state.scroll);
+      const [textX, textY] = layout.text;
       const home = {
-        x: (first.x + (slip.column + wide / 2) * layout.advance - origin[0]) / scale,
-        z: (first.y + (slip.row + 0.9 - state.scroll) * layout.line - origin[1]) / scale,
+        x: (textX + (slip.column + wide / 2) * layout.advance - origin[0]) / scale,
+        z: (textY + (slip.row + 0.9 - state.scroll) * layout.line - origin[1]) / scale,
         half: (wide * layout.advance) / 2 / scale,
       };
       flight.update(dt, layout, surface, play.steer, {
@@ -296,6 +298,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           at: flight.eye,
           axes: flight.axes,
           across: (width / height) * flight.lens,
+          high: flight.lens,
           dive,
         };
         spill.addTo(beasts, bug.squashed, eye, {
@@ -342,7 +345,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         showing: (code[3] - code[1]) / layout.line,
         caret: d.vec2f(state.caret.column, state.caret.row),
         landed: state.landed,
-        squiggle: d.vec4f(slip.column, slip.row, wide, bug.alive && bug.up ? 0 : state.squiggle),
+        righted: Math.min(1, state.righted * 1.6),
+        squiggle: d.vec4f(slip.column, slip.row, wide, bug.alive && !bug.up ? state.squiggle : 0),
         restless: bug.alive ? 0.25 + 1.2 * ramp(0, 0.08, dive) : 0,
         cursor: d.vec4f(cursor.x, cursor.y, cursor.shown > 0.02 ? cursor.shown : 0, cursor.pressed),
         heft: cursor.heft,

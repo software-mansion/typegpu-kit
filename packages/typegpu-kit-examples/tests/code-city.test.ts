@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { slipsOf } from '../src/code-city/bug.ts';
 import { raise } from '../src/code-city/city.ts';
 import { createScene } from '../src/code-city/scene.ts';
+import { layOut } from '../src/code-city/layout.ts';
 import source from '../src/code-city/source.json' with { type: 'json' };
 import { building } from './utils/examples.ts';
 
@@ -59,6 +60,8 @@ describe('a reader', () => {
       scene.pointing.zoom(1.1);
       await run(5);
     }
+    // Until the view no longer leans in on the word
+    await run(40);
     click(scene, 0.4, 0.5);
     await run(5);
     expect(scene.flight.goal).toBe(0);
@@ -80,7 +83,7 @@ describe('a reader', () => {
       return lifted;
     };
     pointing.press(0.4, 0.5);
-    await run(1);
+    await run(50);
     expect(await drag(0.02)).toBeGreaterThan(0);
     expect(flight.goal).toBe(0);
     while (flight.dive > 0) await run(1);
@@ -88,7 +91,7 @@ describe('a reader', () => {
     expect(flight.goal).toBe(1);
   });
 
-  it('puts the word right at once when diving again before it is home', async () => {
+  it('puts the word right and finds another bug when diving again before it is home', async () => {
     const { scene, run, warmUp } = await build();
     const { play, flight, pointing } = scene;
     await warmUp();
@@ -97,12 +100,92 @@ describe('a reader', () => {
     while (flight.goal === 1) await run(1);
     pointing.press(0.4, 0.5);
     while (flight.dive > 0.05) {
+      if (flight.dive > 0.2) expect(play.state.wrong).toBe(true);
       pointing.move(0.5, 0.5);
       await run(1);
     }
-    expect(play.state.wrong).toBe(false);
     click(scene, MAP.x, MAP.y);
     expect(flight.goal).toBe(1);
+    expect(play.state.score).toBe(1);
+    await run(1);
+    expect(play.state.alive).toBe(true);
+    expect(play.current().right).not.toBe('heightOf');
+  });
+
+  it.each([5.6, 6.25, 8.5])('keeps the score of a show it only hovers over at %f s', async (at) => {
+    const { scene, run, warmUp } = await build();
+    await warmUp();
+    await run(at / 0.04);
+    scene.pointing.move(0.5, 0.5);
+    let [deaths, alive] = [0, scene.play.state.alive];
+    for (let i = 0; i < 135; i++) {
+      await run(1);
+      const { state } = scene.play;
+      if (state.alive && !alive) expect(state.score).toBe(1);
+      if (!state.alive && alive) deaths++;
+      alive = state.alive;
+    }
+    expect(scene.play.state.score).toBe(1);
+    expect(deaths).toBeLessThanOrEqual(1);
+  });
+
+  it('leaves no slip behind when a word is clicked right while it is typed', async () => {
+    const { scene, run, warmUp } = await build();
+    const { play, pointing, flight } = scene;
+    await warmUp();
+    await run(1);
+    while (play.state.alive) await run(1);
+    pointing.press(0.4, 0.5);
+    while (!play.state.wrong || !play.state.alive) {
+      pointing.move(0.4, 0.5);
+      await run(1);
+    }
+    expect(flight.dive).toBe(0);
+    const { row, column } = play.current();
+    // The page fills the test's surface, so its own pixels are the surface's
+    const { text, advance, line } = layOut(64, 36, source.length);
+    const x = (text[0] + (column + 1) * advance) / 64;
+    const y = (text[1] + (row + 0.5 - play.state.scroll) * line) / 36;
+    click(scene, x, y);
+    expect(play.state.wrong).toBe(false);
+    await run(10);
+    expect(play.state).toMatchObject({ wrong: false, score: 2, caret: { row } });
+  });
+
+  it('reaches the bug in the air, and stays down once it is in the city', async () => {
+    const { scene, run, warmUp } = await build();
+    const { play, flight } = scene;
+    await warmUp();
+    await run(1);
+    while (flight.dive < 0.6) await run(1);
+    const at = play.bugAt(3)!;
+    click(scene, at.x / 64, at.y / 36);
+    await run(10);
+    expect(play.state.alive).toBe(false);
+    while (flight.dive < 1) await run(1);
+    await run(3);
+    expect(flight.dive).toBe(1);
+  });
+
+  it('keeps the line it is at on screen when the window changes shape', async () => {
+    const { scene, surface, run, warmUp } = await build();
+    const { play } = scene;
+    await warmUp();
+    for (const [width, height] of [
+      [39, 84],
+      [64, 36],
+      [64, 1],
+      [1, 64],
+      [64, 40],
+    ] as const) {
+      surface.setSize({ width, height });
+      await run(2);
+      expect(scene.flight.eye.every(Number.isFinite)).toBe(true);
+      const { code, line } = layOut(width, height, source.length);
+      const down = play.state.caret.row - play.state.scroll;
+      if (height > 30) expect(down).toBeLessThan((code[3] - code[1]) / line);
+      expect(down).toBeGreaterThanOrEqual(0);
+    }
   });
 
   it('is shown each new slip where it can be seen', async () => {
@@ -116,7 +199,7 @@ describe('a reader', () => {
         await run(1);
       }
       expect(play.state.alive).toBe(true);
-      const at = play.bugAt(3);
+      const at = play.bugAt(3)!;
       click(scene, at.x / 64, at.y / 36);
       await run(12);
       expect(play.state.alive).toBe(false);

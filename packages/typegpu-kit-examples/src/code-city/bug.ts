@@ -41,11 +41,11 @@ const STRIDE = { walking: 1.5, waiting: 2.5 };
 /** Its size on the page and in the city. */
 const SIZE = { page: 2, city: 1.12 };
 /** How high it leaps over the towers into the avenue, in world units. */
-const LEAP = 42;
+const LEAP = 34;
 /** How far its middle hangs over the street, in its own size. */
 const LEGROOM = 3.2;
 /** Beads the squiggle is drawn from as it gets up and rolls itself into a shell. */
-const BEADS = 14;
+const BEADS = 28;
 /** Crumbs that fly when it is squashed. */
 const CRUMBS = 14;
 
@@ -115,11 +115,11 @@ export function createBug(lines: number) {
         z: (lines / 2) * LINE + Math.sin(swing) * BEAT.reach,
       };
       wary += ((startled ? 1 : 0) - wary) * Math.min(1, dt * 9);
-      rolled = Math.max(ramp(0.005, 0.1, out), ramp(0.05, 0.6, stirred));
+      rolled = Math.max(ramp(0.005, 0.1, out), ramp(0.05, 0.65, stirred));
       lay = home;
       const go = ramp(0.08, 0.72, out);
       // Up beside the word, so that can still be read
-      const x = mix(home.x + (home.half + 7) * rolled, street.x, go);
+      const x = mix(home.x + (home.half + 10) * rolled, street.x, go);
       const z = mix(home.z, street.z, go) - Math.sin(go * Math.PI) * 6;
       // Faces the way it crosses the page, then down the avenue
       const crossing = Math.PI / 2 + Math.cos(go * Math.PI) * 0.3;
@@ -149,21 +149,24 @@ export function createBug(lines: number) {
       const gone = squashed ?? 0;
       const flat = squashed === undefined ? 1 : Math.max(0.05, 1 - gone * 14);
       const wide = 1 + (1 - flat) * 0.55;
-      const fade = squashed === undefined ? grown : 1 - ramp(0.3, 0.7, gone);
+      const fade = squashed === undefined ? ramp(0, 0.5, grown) : 1 - ramp(0.3, 0.7, gone);
       if (squashed === undefined && rolled > 0 && grown < 1) {
         let last: number[] | undefined;
         for (let i = 0; i <= BEADS; i++) {
           const k = i / BEADS;
-          const turn = (1.15 - 1.3 * k) * Math.PI;
-          const shell = [
-            x + sin * (Math.cos(turn) * 3.8 - 0.8) * size,
-            (5.6 + Math.sin(turn) * 3.6) * size,
-            z + cos * (Math.cos(turn) * 3.8 - 0.8) * size,
+          // Rolls up from its far end, so what is left of the line shortens
+          const curled = ramp(0.6 * (1 - k), 0.6 * (1 - k) + 0.4, rolled);
+          const turn = k * 5 * Math.PI + rolled * 4;
+          const wound = 3.7 - 2.9 * k;
+          const coil = [
+            x + Math.cos(turn) * wound * size,
+            4 * size,
+            z + Math.sin(turn) * wound * size,
           ];
-          const line = [lay.x + (2 * k - 1) * lay.half, 0.3, lay.z + 0.5 * Math.sin(i * 2.6)];
-          const bead = line.map((from, axis) => mix(from, shell[axis]!, rolled));
-          bead[1]! += Math.sin(Math.PI * rolled) * 6 * k;
-          if (last) beasts.add(SKIN.wrong, last, mix(0.35, 1.5, rolled), bead);
+          const line = [lay.x + (2 * k - 1) * lay.half, 0.3, lay.z + 0.5 * Math.sin(i * 1.3)];
+          const bead = line.map((from, axis) => mix(from, coil[axis]!, curled));
+          const thick = mix(0.35, 0.5 * size, curled);
+          if (last) beasts.add(SKIN.wrong, last, thick, bead);
           last = bead;
         }
       }
@@ -183,24 +186,33 @@ export function createBug(lines: number) {
       const add = (skin: number, a: number[], ra: number, b = a, rb = ra) =>
         beasts.add(skin, a, thick(ra), b, thick(rb), flat);
 
+      /** The face comes out after the shell, and the legs last. */
+      const face = ramp(0.3, 0.75, grown);
+      const legs = ramp(0.5, 1, grown);
       add(SKIN.shell, place(0, 5.6, -1.9), 3.5, place(0, 5.7, 0.4), 3.3);
-      add(SKIN.body, place(0, 4.3, 3), 1.9, place(0, 4.2, 3.6), 1.75);
+      add(SKIN.body, place(0, 4.3, 3 * face), 1.9, place(0, 4.2, 3.6 * face), 1.75);
       for (const side of [-1, 1]) {
-        add(SKIN.eye, place(side * 0.95, 5.3 + wary * 0.12, 4.65), 0.72 + wary * 0.14);
-        add(SKIN.pupil, place(side * 0.9, 5.25 + wary * 0.55, 5.15 + wary * 0.05), 0.36);
+        add(SKIN.eye, place(side * 0.95, 5.3 + wary * 0.12, 4.65), (0.72 + wary * 0.14) * face);
+        add(SKIN.pupil, place(side * 0.9, 5.25 + wary * 0.55, 5.15 + wary * 0.05), 0.36 * face);
         const sway = Math.sin(seconds * 3 + side) * 0.3;
         const tip = place(side * (1.7 + wary * 0.5) + sway, 8.3 - wary * 0.5, 5.4 - wary * 2.2);
-        add(SKIN.body, place(side * 0.6, 5.9, 3.9), 0.16, tip, 0.12);
-        add(SKIN.shell, tip, 0.36);
+        add(SKIN.body, place(side * 0.6, 5.9, 3.9), 0.16 * legs, tip, 0.12 * legs);
+        add(SKIN.shell, tip, 0.36 * legs);
         for (let i = 0; i < 3; i++) {
           // Two sets of three legs take turns
           const turn = step + ((i + (side > 0 ? 1 : 0)) % 2) * Math.PI;
           const swing = Math.sin(turn) * 0.9;
           const lift = Math.max(0, Math.cos(turn)) * 1.5 * (1 - wary);
           const ahead = (i - 1) * 2.4;
-          const knee = place(side * 4.1, 5.2 + lift * 0.6, ahead + swing * 0.5);
-          add(SKIN.body, place(side * 2.1, 4, ahead * 0.8), 0.38, knee, 0.3);
-          add(SKIN.body, knee, 0.3, place(side * 4.9, lift, ahead * 1.25 + swing), 0.2);
+          const knee = place(side * (2.1 + 2 * legs), 5.2 + lift * 0.6, ahead + swing * 0.5);
+          add(SKIN.body, place(side * 2.1, 4, ahead * 0.8), 0.38 * legs, knee, 0.3 * legs);
+          add(
+            SKIN.body,
+            knee,
+            0.3 * legs,
+            place(side * (2.1 + 2.8 * legs), lift, ahead * 1.25 + swing),
+            0.2 * legs,
+          );
         }
       }
 

@@ -114,8 +114,7 @@ export function createWords(root: TgpuRoot, source: readonly string[]) {
     },
 
     /**
-     * Writes where the panels are, with the code scrolled down by `scroll` lines, and returns where its first
-     * column is and where its first line would be unscrolled.
+     * Writes where the panels are, with the code scrolled down by `scroll` lines.
      */
     write(layout: Layout, scroll: number) {
       const { unit, advance, line } = layout;
@@ -127,15 +126,14 @@ export function createWords(root: TgpuRoot, source: readonly string[]) {
         grid: d.vec2u(PANELS[name].columns, PANELS[name].rows),
         first: firsts[name],
       });
-      const { side, code, bar, foot } = layout;
+      const { side, code, bar, foot, text } = layout;
       const barY = (bar[1] + bar[3] - line) / 2;
       panels.write([
-        panel('code', code, code[0] + 4 * unit, code[1] + 10 * unit - scroll * line, advance),
+        panel('code', code, text[0] - GUTTER * advance, text[1] - scroll * line, advance),
         panel('side', side, side[0] + 14 * unit, side[1] + 10 * unit, small),
         panel('tab', bar, code[0] + 14 * unit, barY, small),
         panel('foot', foot, foot[0] + 14 * unit, (foot[1] + foot[3] - line) / 2, small * 0.95),
       ]);
-      return { x: code[0] + 4 * unit + GUTTER * advance, y: code[1] + 10 * unit };
     },
   };
 }

@@ -16,7 +16,7 @@ const clamp = (x: number, low: number, high: number) => Math.min(high, Math.max(
 /** Vertical fields of view over the page, of the whole city and in it, in radians. */
 const FOV = { page: 0.95, vista: 0.66, city: 0.98 };
 /** World units the eye keeps over the roofs on its way between the vista and the street. */
-const OVER = 15;
+const OVER = 18;
 /** World units ahead of the eye that the view turns round once in the city. */
 const AHEAD = 14;
 /**
@@ -27,8 +27,8 @@ const AHEAD = 14;
 const VISTA = { x: 25, y: 6, z: 0.5, distance: 150, yaw: 0.26, pitch: 0.29 };
 /** Seconds from page to city, and back. */
 const DIVE = { down: 2.7, up: 2.1 };
-/** How many times nearer the page the view leans in on a word, and how fast. */
-const LEAN = { near: 2.8, rate: 5 };
+/** How many times nearer the page the view leans in on a word, there and when tall, and how fast. */
+const LEAN = { near: 2.8, tall: 1.6, rate: 5 };
 /** World units a second along the avenue, and how near the bug lets anyone come. */
 const PACE = 7;
 const KEEP = 15;
@@ -97,9 +97,16 @@ export function createFlight(view: cameras.CustomCamera, lines: number) {
     // The page fills the screen exactly from here, unless the view leans in
     const { scale, origin } = layout;
     const flat = height / 2 / scale / Math.tan(FOV.page / 2);
-    const above = flat / mix(1, LEAN.near, lean);
-    const across = mix((width / 2 - origin[0]) / scale, leant.x, lean);
-    const down = mix((height / 2 - origin[1]) / scale, leant.z, lean);
+    const near = aspect < 1 ? LEAN.tall : LEAN.near;
+    const above = flat / mix(1, near, lean);
+    // It leans no further than the page goes
+    const within = (at: number, whole: number, start: number) => {
+      const [middle, half] = [(whole / 2 - start) / scale, whole / 2 / scale];
+      const room = half * (1 - 1 / near);
+      return mix(middle, clamp(at, middle - room, middle + room), lean);
+    };
+    const across = within(leant.x, width, origin[0]);
+    const down = within(leant.z, height, origin[1]);
     const far = VISTA.distance * Math.max(1, 1.15 / aspect);
     const distance = Math.exp(blend(Math.log(above), Math.log(far), Math.log(AHEAD)));
     const pitch = blend(Math.PI / 2, VISTA.pitch, pilot.pitch);
@@ -214,7 +221,7 @@ export function createFlight(view: cameras.CustomCamera, lines: number) {
         readonly lean: boolean;
       },
     ) {
-      if (!options.held) {
+      if (!options.held && dive !== goal) {
         const wanted = goal > dive ? 1 / DIVE.down : -1 / DIVE.up;
         speed += (wanted - speed) * clock.ease(dt, 7);
         dive = clamp(dive + speed * dt, 0, 1);

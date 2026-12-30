@@ -62,7 +62,7 @@ const TRAIN = { cars: 6, long: 7.4, gap: 0.5, high: 1.9, wide: 1.5, run: 135 };
 /** Height of the viaduct's deck, and the world units between its piers. */
 const DECK = 9.5;
 /** Where it starts and ends, in columns. */
-const VIADUCT = [-12, 74] as const;
+const VIADUCT = [-12, 64] as const;
 
 type BoxInput = d.InferInput<typeof Box>;
 

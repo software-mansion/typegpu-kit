@@ -62,6 +62,8 @@ export function createBeasts(
   const capsules = root.createReadonly(d.arrayOf(d.vec4f, (count * FLOATS) / 4));
   const floats = new Float32Array(MOVING * FLOATS);
   let used = 0;
+  /** Capsules up to the last one that casts a shadow. */
+  let casting = 0;
   capsules.write(new Float32Array([...floats, ...still.flat()]));
   let planted = false;
 
@@ -100,19 +102,19 @@ export function createBeasts(
     return Vertex({ position: cameras.toClip(shrunk), world: shrunk, normal, local, skin });
   };
 
-  const draw = {
+  const drawing = (moving: () => number) => ({
     draw: (pass: {
       draw(vertices: number, instances: number, first?: number, firstInstance?: number): void;
     }) => {
-      pass.draw(VERTICES, used);
+      pass.draw(VERTICES, moving());
       if (planted) pass.draw(VERTICES, still.length, 0, MOVING);
     },
-  };
+  });
 
   const solids = passes.drawing({
     Vertex,
     at,
-    ...draw,
+    ...drawing(() => used),
     pixelOf: (v) => {
       'use gpu';
       const p = palette.$;
@@ -145,8 +147,8 @@ export function createBeasts(
       } else if (v.skin === SKIN.body) {
         color = std.mix(p.inks[INK.plain]!, p.glow, 0.5 * (1 - p.paper));
         // Black on a dark page is no ink at all, and on a light one all of it
-        tone = std.mix(0.16 + 0.8 * rim + 0.3 * lit, 0.95 - 0.5 * rim, p.paper);
-        color = std.mix(color * 0.42, color, std.saturate(rim * 2.5 + p.paper));
+        tone = std.mix(0.2 + 0.8 * rim + 0.35 * lit, 0.95 - 0.5 * rim, p.paper);
+        color = std.mix(color * 0.48, color, std.saturate(rim * 2.5 + p.paper));
       } else if (v.skin === SKIN.eye) {
         color = std.mix(p.inks[INK.plain], d.vec3f(1), 0.5);
         tone = std.mix(1, 0.04, p.paper);
@@ -160,7 +162,9 @@ export function createBeasts(
         color = d.vec3f(p.inks[INK.right]);
         tone = 1;
       }
-      const shade = air.hazed(d.vec4f(color, tone), v.world);
+      // Half the haze of the streets, as it is what to look at in them
+      const plain = d.vec4f(color, tone);
+      const shade = std.mix(plain, air.hazed(plain, v.world), 0.5);
       return Shaded({ color: shade, shows: d.u32(SHOWS.solid | SHOWS.beast) });
     },
   });
@@ -178,7 +182,7 @@ export function createBeasts(
       const flat = d.vec3f(cast.x, 0, cast.y);
       return Shadow({ position: cameras.toClip(flat), world: flat });
     },
-    ...draw,
+    ...drawing(() => casting),
     cutout: (v) => {
       'use gpu';
       return air.offPage(v.world.xz);
@@ -197,6 +201,7 @@ export function createBeasts(
     /** Starts a frame's capsules, with the trees or, while the city is flat, without. */
     clear(withTrees: boolean) {
       used = 0;
+      casting = 0;
       planted = withTrees;
     },
     /** Adds a capsule for this frame. */
@@ -210,6 +215,7 @@ export function createBeasts(
       floats[from + 8] = skin;
       floats[from + 9] = kept;
       used++;
+      if (skin < SKIN.wrong) casting = used;
     },
     /** Uploads the frame's capsules. */
     flush() {
