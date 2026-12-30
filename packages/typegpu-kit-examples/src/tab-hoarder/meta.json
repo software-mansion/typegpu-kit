@@ -1,0 +1,13 @@
+{
+  "title": "Tab hoarder",
+  "category": "simulations",
+  "rarity": "epic",
+  "description": "A browser's tab overview that never ends: every tab you ever opened, in a tiling of the hyperbolic plane. Each pixel folds back into one page, and a page keeps an exact 32-bit address however far you drag. One tab is playing music. Follow the ripples and close it.",
+  "line": "4 294 967 296 tabs open, and one of them is playing music.",
+  "order": 153,
+  "hint": "drag to look around, tap a tab to open it, tap again to close it",
+  "poster": {
+    "seconds": 2.2,
+    "width": 800
+  }
+}

@@ -54,6 +54,7 @@ import spider from './spider/meta.json';
 import stampede from './stampede/meta.json';
 import starMap from './star-map/meta.json';
 import surveyModel from './survey-model/meta.json';
+import tabHoarder from './tab-hoarder/meta.json';
 
 /** The gallery's sections, in order. */
 export const categories = [
@@ -248,6 +249,9 @@ const list: Example[] = [
     assets: () => import('./star-map/assets.ts'),
   }),
   example('survey-model', surveyModel, () => import('./survey-model/scene.ts')),
+  example('tab-hoarder', tabHoarder, () => import('./tab-hoarder/scene.ts'), {
+    assets: () => import('./tab-hoarder/assets.ts'),
+  }),
   example('open-roads', openRoads, () => import('./open-roads/scene.ts'), {
     assets: () => import('./open-roads/assets.ts'),
     ui: openRoadsUi,
