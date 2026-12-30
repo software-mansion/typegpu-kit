@@ -27,6 +27,7 @@ export function createScarf(root: TgpuRoot) {
   const points: V3[] = Array.from({ length: LINKS + 1 }, () => [0, 0, 0]);
   const before: V3[] = points.map(() => [0, 0, 0]);
   const sim = clock.fixedStep({ step: STEP });
+  const written = points.map(() => d.vec3f());
   const gap = vec3n.create();
   let hung = false;
   let time = 0;
@@ -127,7 +128,8 @@ export function createScarf(root: TgpuRoot) {
         step(wind);
       }
       vec3n.copy(neck, held);
-      chain.write(points.map((point) => d.vec3f(...point)));
+      points.forEach((point, i) => vec3n.copy(point, written[i]!));
+      chain.write(written);
     },
   };
 }

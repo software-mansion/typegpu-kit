@@ -8,7 +8,8 @@ import { createLand } from './land.ts';
 import { createNotes } from './notes.ts';
 import { createRig } from './rig.ts';
 import { createSheet } from './sheet.ts';
-import { createShots, type Shot } from './shots.ts';
+import { EIGHTHS, TURN_SECONDS } from './score.ts';
+import { createShots, FALL, type Shot } from './shots.ts';
 import { createStage, LABEL, OUTER, risenAt, shownAt } from './stage.ts';
 import { createStrip } from './strip.ts';
 import { createSun } from './sun.ts';
@@ -19,6 +20,8 @@ const SAMPLES = 4;
 const HOLD = { reach: 1.25, most: 0.12 };
 /** Turns a stroke across the whole picture gives where the pointer misses the record. */
 const SWIPE = 0.35;
+/** Turns into the side where the show's fall starts, to land on the kick of the second bar. */
+const CUE = (8.5 - (FALL / TURN_SECONDS) * EIGHTHS) / EIGHTHS;
 /** Pixels a side the dots are sized for, and the least of it, in points. */
 const PICTURE = { side: 800, least: 500 };
 
@@ -91,17 +94,20 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     return at && at.r < HOLD.reach && at.r > 0.05 ? at.angle : undefined;
   };
   let last: { x: number; y: number } | undefined;
-  /** Someone asked for the show with its sound, by a tap on the label. */
+  /** The hand has moved, so it holds the record: a tap leaves it turning. */
+  let gripped = false;
+  /** Someone asked for the show with its sound, by a tap on the label, and it waits for its cue. */
   let performing = false;
+  let waiting = false;
 
   const pointing: Pointing = {
     press(x, y) {
       shots.touch();
-      performing = false;
+      performing = waiting = false;
       const at = under(x, y);
       if (shots.country < 0.3 && at && at.r < LABEL) {
         values.view = 'auto';
-        performing = true;
+        performing = waiting = true;
         deck.restart();
         shots.replay();
       } else if (shots.country < 0.3 && at && at.r > LABEL + 0.05 && at.r < OUTER) deck.seek(at.r);
@@ -112,12 +118,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       needle.start(deck.played);
     },
     drag(x, y, start) {
-      shots.touch();
       if (start) {
-        performing = false;
         needle.start(deck.played);
-        deck.grab();
+        gripped = false;
       } else if (last) {
+        shots.touch();
+        performing = waiting = false;
+        if (!gripped) deck.grab();
+        gripped = true;
         let turns = (x - last.x) * -SWIPE;
         // Both by the view of now, as the camera moves while a hand drags
         const [from, to] = [held(last.x, last.y), held(x, y)];
@@ -132,8 +140,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     end() {
       // Some browsers let sound start only as the finger lifts
       needle.start(deck.played);
-      shots.touch();
-      deck.release();
+      if (gripped) {
+        shots.touch();
+        deck.release();
+      }
+      gripped = false;
       last = undefined;
     },
     zoom(by) {
@@ -159,6 +170,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         strip.set(skyline.left, skyline.bottom, skyline.width, skyline.tall);
       }
       deck.update(frame.dt, values.speed);
+      if (waiting && deck.played >= CUE) {
+        waiting = false;
+        shots.fall();
+      }
       const relief = land.height * values.relief;
       const { pose, kick, strain } = deck;
       const tipNow = () => deck.needle(relief * shownAt(risenAt(0, shots.country)));

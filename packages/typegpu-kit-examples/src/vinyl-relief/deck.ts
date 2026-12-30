@@ -124,7 +124,8 @@ export function createDeck() {
       } else {
         pace += (motor - pace) * clock.ease(dt, 1 / MOTOR);
       }
-      const next = played + (pace * dt) / TURN_SECONDS;
+      // Pulled back past its start, the needle waits there
+      const next = Math.max(0, played + (pace * dt) / TURN_SECONDS);
       played = wrapped(next);
       away += next - played;
       away -= away * clock.ease(dt, SEEK.rate);

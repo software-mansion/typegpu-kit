@@ -8,6 +8,7 @@ const TITLE = ['HILLS', 'YOU CAN', 'HEAR'];
 /** Reach of the record's shadow on the desk. Beyond it paper is the sky. */
 const DESK = 1.35;
 const LEADING = 0.86;
+const SMALL = ['Every hill is a note.', 'Tap the label to play, drag to scratch.'];
 
 export function createSheet(root: TgpuRoot, stage: Stage, font: Font) {
   const Desk = d.struct({ position: d.vec4f, flat: d.vec2f });
@@ -29,7 +30,7 @@ export function createSheet(root: TgpuRoot, stage: Stage, font: Font) {
       const fall = (-LIGHT.xz / LIGHT.y) * THICKNESS * 1.6;
       const near = 1 - std.smoothstep(-0.03, 0.09, std.length(flat - fall) - 1);
       // A line of paper keeps the record's edge clean
-      const clear = std.step(1.012, std.length(flat));
+      const clear = std.step(1.018, std.length(flat));
       const shade = stage.dots(flat, std.dpdx(flat), std.dpdy(flat), near * 0.7, 0.9) * clear;
       return d.vec4f(std.mix(PAPER, INK, shade), 1);
     },
@@ -60,7 +61,7 @@ export function createSheet(root: TgpuRoot, stage: Stage, font: Font) {
       const away = std.acos(std.clamp(std.dot(ray, sun), -1, 1));
       // From above the paper is bare
       const high = std.smoothstep(-0.24, -0.06, ray.y) * country;
-      const glow = std.saturate(1 - away / 1.05) ** 2.2 * 0.62 * high;
+      const glow = std.saturate(1 - away / 1.05) ** 2.2 * 0.62 * (1 + 0.3 * stage.beaten()) * high;
       const night = std.smoothstep(0.16, 0.75, ray.y) * 0.34 * high;
       const dx = std.dpdx(around);
       const dy = std.dpdy(around);
@@ -70,8 +71,8 @@ export function createSheet(root: TgpuRoot, stage: Stage, font: Font) {
   });
 
   const title = text.create(root, font, {
-    capacity: 4,
-    length: 64,
+    capacity: 5,
+    length: 44,
     place: text.ground,
     shade: stage.printed,
   });
@@ -88,18 +89,20 @@ export function createSheet(root: TgpuRoot, stage: Stage, font: Font) {
           [i]: { position: [left, y, top + i * em * LEADING], color: [INK.x, INK.y, INK.z, 1] },
         });
       });
-      const small = em * 0.155;
-      title.write(3, 'Every hill is a note. Tap the label to play, drag to scratch.', {
-        em: small,
-        align: 'left',
-        baseline: 'cap',
-        tracking: 0.01,
-      });
-      title.labels.patch({
-        3: {
-          position: [left + em * 0.04, y, top + (TITLE.length * LEADING + 0.02) * em],
-          color: [RED.x, RED.y, RED.z, 1],
-        },
+      const small = em * 0.225;
+      SMALL.forEach((line, i) => {
+        const at = TITLE.length + i;
+        title.write(at, line, { em: small, align: 'left', baseline: 'cap', tracking: 0 });
+        title.labels.patch({
+          [at]: {
+            position: [
+              left + em * 0.03,
+              y,
+              top + (TITLE.length * LEADING + 0.05) * em + i * small * 1.3,
+            ],
+            color: [RED.x, RED.y, RED.z, 1],
+          },
+        });
       });
     },
   };

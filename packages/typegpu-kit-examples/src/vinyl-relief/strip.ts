@@ -55,7 +55,7 @@ export function createStrip(
     pixelOf: ({ shade }) => {
       'use gpu';
       const bar = std.mix(INK, RED, shade.x);
-      return d.vec4f(std.mix(bar, PAPER, std.smoothstep(0.06, 0.2, shade.y)), 1);
+      return d.vec4f(std.mix(bar, PAPER, std.smoothstep(0.02, 0.1, shade.y)), 1);
     },
     draw: (pass) => pass.draw(6, EIGHTHS),
   });

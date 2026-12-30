@@ -6,5 +6,5 @@
   "line": "A 1-bit record whose hills are the tune. Scratch it.",
   "order": 106,
   "hint": "tap the label to play · drag to scratch · wheel to fly",
-  "poster": { "seconds": 5 }
+  "poster": { "seconds": 1.8 }
 }

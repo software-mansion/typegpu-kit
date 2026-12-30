@@ -25,7 +25,8 @@ export function createSun(root: TgpuRoot, stage: Stage, font: Font) {
   const domed = (r: number) => {
     'use gpu';
     const across = std.saturate(r / LABEL);
-    const tall = std.mix(0.03, TALL, now.$.country) * LABEL;
+    // Beats make the sun jump
+    const tall = std.mix(0.03, TALL * (1 + 0.045 * stage.beaten()), now.$.country) * LABEL;
     return std.sqrt(std.max(1 - across * across, 0)) * tall;
   };
 

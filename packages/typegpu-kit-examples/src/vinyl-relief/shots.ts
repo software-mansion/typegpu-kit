@@ -5,9 +5,9 @@ import { cameras, type Surface } from '@typegpu/kit';
 import type { TgpuRoot } from 'typegpu';
 
 /** Seconds the camera takes from one shot to the other. */
-const FALL = 1.25;
+export const FALL = 1.25;
 /** Seconds of each part of the show when nobody touches it. */
-const SHOW = { first: 0.35, again: 0.7, country: 10, record: 2.4, scratch: 5.2 };
+const SHOW = { first: 0.8, country: 10, record: 2.4, scratch: 5.2 };
 /** Seconds after the last touch until the show goes on. */
 const PATIENCE = 12;
 /** A scratch takes the camera this share of the way to the needle, and down by this angle. */
@@ -19,7 +19,7 @@ const smoother = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
 const clamp = (t: number) => Math.min(1, Math.max(0, t));
 
 /** The title's widest line and its height with the line under it, in em. */
-const TITLE = { width: 4.05, height: 2.95 };
+const TITLE = { width: 4.05, height: 3.2 };
 
 /** Where things lie on the desk in the album cover, for a picture of this shape. */
 function layout(aspect: number) {
@@ -93,11 +93,15 @@ export function createShots(root: TgpuRoot, surface: Surface) {
     touch() {
       idle = 0;
     },
-    /** Runs the show from its start, from above. */
+    /** Runs the show from its start, from above, until `fall` or its own time. */
     replay() {
       goal = 0;
-      clock = SHOW.record - SHOW.again;
+      clock = 0;
       idle = Infinity;
+    },
+    fall() {
+      goal = 1;
+      clock = 0;
     },
     flip() {
       goal = goal > 0.5 ? 0 : 1;

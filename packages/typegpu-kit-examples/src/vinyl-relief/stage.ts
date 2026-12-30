@@ -115,11 +115,20 @@ export function createStage(root: TgpuRoot) {
     return std.min(sum, 1);
   };
 
+  /** How hard the last beat still sounds, 0 to 1. */
+  const beaten = () => {
+    'use gpu';
+    const last = now.$.waves[0]!;
+    return last.w * std.exp(-last.z * 2.2);
+  };
+
   /** World height of land that is `height` high on the map, as it rises and as beats lift it. */
   const raised = (height: number, flat: d.v2f) => {
     'use gpu';
     const up = risen(flat);
-    return height * now.$.relief * shownAt(up) + beats(flat) * WAVE.tall * up;
+    // The needle's own place stays, so that it never sinks into a beat
+    const clear = std.smoothstep(0.012, 0.05, std.distance(flat, now.$.needle.xz));
+    return height * now.$.relief * shownAt(up) + beats(flat) * WAVE.tall * up * clear;
   };
 
   /**
@@ -155,7 +164,7 @@ export function createStage(root: TgpuRoot) {
     const bold = std.saturate(fragment.distance + std.min(fragment.reach * 0.32, 2.4));
     // The fourth channel has none of the specks a corner leaves in the others
     const near = std.saturate(fragment.round + 4);
-    const fill = bold * near * (1 - std.smoothstep(0.06, 0.2, now.$.country));
+    const fill = bold * near * (1 - std.smoothstep(0.02, 0.1, now.$.country));
     return d.vec4f(fragment.color.xyz * fill, fill);
   };
 
@@ -167,6 +176,7 @@ export function createStage(root: TgpuRoot) {
     welded,
     risen,
     beats,
+    beaten,
     raised,
     dots,
     write: now.write.bind(now),

@@ -194,7 +194,8 @@ export function createLand(root: TgpuRoot, stage: Stage) {
       const across = std.dot(half, d.vec3f(round.x, 0, round.y));
       const gloss = std.sqrt(std.max(1 - across * across, 0)) ** 90;
       const groove = std.abs(std.fract((OUTER - r) / PITCH - along.x) - 0.5) * 2;
-      const vinyl = 0.02 + gloss * (0.25 + 0.6 * groove) + sun * lit * 0.32 * (0.3 + gloss);
+      const rim = std.step(r, 0.986);
+      const vinyl = rim * (0.02 + gloss * (0.25 + 0.6 * groove) + sun * lit * 0.32 * (0.3 + gloss));
 
       const grown = std.saturate(risen);
       // Haze lies in the valleys far away, once the camera is among them
@@ -207,11 +208,12 @@ export function createLand(root: TgpuRoot, stage: Stage) {
       const beaten = std.mix(tone, 0.92, stage.beats(flat) * (0.35 + 0.5 * grown));
 
       const width = std.fwidth(groove);
+      // Vinyl has no road yet: it widens as the land rises
+      const paved = ROAD * grown;
       const road =
-        std.saturate((ROAD - groove) / std.max(width, 1e-4) + 0.5) *
-        std.saturate(ROAD / width) *
-        std.step(LABEL + 0.1, r) *
-        (0.35 + 0.65 * now.$.country);
+        std.saturate((paved - groove) / std.max(width, 1e-4) + 0.5) *
+        std.saturate(paved / width) *
+        std.step(LABEL + 0.1, r);
       // The road behind the needle is red, as far back as it is fresh
       const turns = std.floor((OUTER - r) / PITCH - along.x) + along.x;
       const since = now.$.played - turns;
