@@ -33,7 +33,7 @@ export const count = (n: number) => {
   if (n < 1e7) return grouped(Math.floor(n));
   const word = Math.floor(Math.log10(n) / 3) - 2;
   if (word >= LARGE.length) return `10^${Math.floor(Math.log10(n))}`;
-  return `${(n / 1000 ** (word + 2)).toPrecision(3)} ${LARGE[word]}`;
+  return `${Math.min(999, n / 1000 ** (word + 2)).toPrecision(3)} ${LARGE[word]}`;
 };
 /** A share that gains zeros as it shrinks. */
 const percent = (share: number) => {
@@ -98,7 +98,7 @@ interface Size {
 
 /** Places the disk beside the words, or under them on a tall screen. */
 export const layoutOf = ({ width, height, pixelRatio }: Size): Layout => {
-  const wide = width / height > 1.1;
+  const wide = width / height > 0.9;
   if (wide) {
     const radius = Math.min(height * 0.455, width * 0.315);
     const unit = Math.min(height / 800, width / 1280);
@@ -190,8 +190,8 @@ export function createHud(root: TgpuRoot, font: Font) {
       });
     },
 
-    /** Names the rooms near the middle, but not the one the robot is in, whose floor it needs. */
-    name(page: Layout, middle: Room, skip: Room) {
+    /** Names the rooms near the middle, but not those in `skip`, whose floors the robot needs. */
+    name(page: Layout, middle: Room, skip: readonly Room[]) {
       const found = new Map<number, Room>([[hash(middle.name), middle]]);
       for (const room of found.values()) {
         for (let i = 0; i < SIDES; i++) {
@@ -202,7 +202,7 @@ export function createHud(root: TgpuRoot, font: Font) {
           }
         }
       }
-      found.delete(hash(skip.name));
+      for (const room of skip) found.delete(hash(room.name));
       const near = [...found].map(([key, room]) => ({
         key,
         room,

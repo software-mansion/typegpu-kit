@@ -204,7 +204,7 @@ export function createMap(root: TgpuRoot) {
       const known = cleaned.$[folded.room & (TABLE - 1)]!;
       const clean = known.level * std.select(d.f32(0), d.f32(1), known.room === folded.room);
       let color = floorAt(folded, clean, marks.x, size);
-      color = std.mix(color, d.vec3f(1), marks.y * (1 - 0.7 * clean));
+      color = std.mix(color, d.vec3f(1), marks.y * (1 - clean));
       color = std.mix(color, INK, marks.z);
 
       // The pin and its ripples

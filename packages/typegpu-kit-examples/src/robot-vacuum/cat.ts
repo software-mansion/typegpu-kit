@@ -175,6 +175,6 @@ export const pair = (under: d.v3f, p: d.v2f, pose: d.Infer<typeof Pose>, size: n
   }
 
   // The cat is a little larger than its seat, and sits up when a room is done
-  const near = p / (1.06 + 0.07 * pose.peek) - d.vec2f(0, 0.05);
+  const near = p / (1.06 + 0.2 * pose.peek) - d.vec2f(0, 0.05);
   return cat(color, near, pose, size / 1.06);
 };

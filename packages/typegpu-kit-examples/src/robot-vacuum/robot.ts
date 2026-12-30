@@ -135,20 +135,27 @@ export function createRobot(random: () => number) {
       return finished;
     },
 
-    /** The robot and the points ahead of it in the view, as far as the pin when there is one. */
+    /**
+     * The robot and the points ahead of it in the view, as far as the pin when there is one, and the
+     * room beyond the next door.
+     */
     ahead() {
       const goal = route.findIndex((s) => s.pin);
       const points = [here()];
       let within = room;
+      let next: Room | undefined;
       let pin: Vec | undefined;
-      for (const s of route.slice(0, goal < 0 ? 9 : Math.min(goal + 1, AHEAD))) {
+      for (const s of route.slice(0, goal < 0 ? 9 : goal + 1)) {
         const p = settle(apply(within.frame, s.p));
-        points.push(p);
+        if (points.length <= AHEAD) points.push(p);
         if (s.pin) pin = p;
-        if (s.door !== undefined) within = neighbour(within, s.door);
+        if (s.door !== undefined) {
+          within = neighbour(within, s.door);
+          next ??= within;
+        }
         if (within.frame[2][2] > BEYOND) break;
       }
-      return { points, pin, sent: goal >= 0 };
+      return { points, pin, next, sent: goal >= 0 };
     },
 
     /** Counts a room as clean already. */

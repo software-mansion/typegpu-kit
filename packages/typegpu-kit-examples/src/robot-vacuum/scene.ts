@@ -35,6 +35,10 @@ const FOLLOW = 1.5;
 const REST = 1.1;
 /** The farthest the robot gets from the view. Coordinates grow as e^distance, and doubles run out. */
 const LEASH = 9;
+/** Share of the way a slower point follows the finger each frame, so a glide outlives a still one. */
+const GRASP = 0.35;
+/** What the app says of itself, whatever the numbers. */
+const BOASTS = ['Almost done', 'Nearly there', 'Just one more room'];
 /** How far out in the disk a finger still holds the floor. */
 const GRIP = 0.96;
 
@@ -149,7 +153,8 @@ export async function createScene(
     destroy: () => audio.destroy(),
 
     frame(frame: Frame) {
-      const { dt } = frame;
+      // A tab that slept wakes with a long frame, which would drive out of reach
+      const dt = Math.min(frame.dt, 0.1);
       now += dt;
       const page = layoutOf(surface);
 
@@ -163,8 +168,8 @@ export async function createScene(
       }
 
       if (held) {
-        glide = { from: before ?? held, to: held, left: 1 };
-        before = held;
+        before = between(before ?? held, held, GRASP);
+        glide = { from: before, to: held, left: GRASP / (1 - GRASP) };
       } else {
         before = undefined;
         if (glide.left > 0.02) {
@@ -192,7 +197,7 @@ export async function createScene(
 
       const since = now - doneAt;
       const peek = Math.min(1, since * 6, Math.max(0, (1.5 - since) * 5));
-      const { points, pin, sent } = robot.ahead();
+      const { points, pin, next, sent } = robot.ahead();
       const stamp = Math.min(1, since * 5) * Math.min(1, Math.max(0, 1.7 - since) * 5);
       const { finished } = robot;
       map.write({
@@ -236,7 +241,10 @@ export async function createScene(
       }
       const found = Math.floor(rooms - known);
       if (now > newsUntil) known = rooms;
-      const news = now < newsUntil && found > 0 ? `+${count(found)} rooms found` : 'Cleaning';
+      const news =
+        now < newsUntil && found > 0
+          ? `+${count(found)} rooms found`
+          : BOASTS[robot.cleaned % BOASTS.length]!;
       const status = sent ? 'On my way' : news;
       hud.write(page, {
         cleaned: robot.cleaned,
@@ -245,7 +253,7 @@ export async function createScene(
         status,
         cat,
       });
-      hud.name(page, middle, robot.room);
+      hud.name(page, middle, next ? [robot.room, next] : [robot.room]);
 
       screen.record(frame);
     },
