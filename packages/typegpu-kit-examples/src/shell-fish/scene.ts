@@ -37,6 +37,8 @@ const TITLE = '~/reef - shell-fish';
 const LETTERS = 1400;
 /** Seconds between crumbs while the pointer is dragged. */
 const CRUMBS = 0.05;
+/** Drops thrown up a second while the surface moves. */
+const SPLASHES = 70;
 
 /** A terminal you can look into: its listing is an aquarium, and the fish are its files. */
 export async function createScene(root: Scope, surface: Surface) {
@@ -126,6 +128,8 @@ export async function createScene(root: Scope, surface: Surface) {
   const tap = { x: 0, y: 9, age: 9 };
   let hover: FileKey | undefined;
   let crumbs = 0;
+  /** Drops the surface still owes. */
+  let splashes = 0;
   /** Seconds that everybody still comes for the crumbs. */
   let fed = 0;
 
@@ -201,14 +205,14 @@ export async function createScene(root: Scope, surface: Surface) {
       });
       matcher.look.patch({ flat: values.matching === 'shape' ? 0 : 1 });
       cells.fill.write(values.fill);
-      audio.mute(values.sound);
+      audio.turn(values.sound);
     },
     actions: {
       'unzip puffer.zip': () => {
         story.visit();
         story.unzip();
       },
-      'ls -la': () => story.relist(),
+      'git reset --hard': () => story.reset(),
     },
   };
   void settings.write?.();
@@ -274,6 +278,7 @@ export async function createScene(root: Scope, surface: Surface) {
         cursor: held,
         hunted: tank.hunted,
         fresh: flecks.fresh,
+        rows: story.rows,
       });
       const { place, card } = tank.tuna;
       const over = {
@@ -285,8 +290,10 @@ export async function createScene(root: Scope, surface: Surface) {
       if (level > -1.1 && level < 1.1) {
         const top = (x: number) => surfaceAt(level, x, room.time);
         flecks.foam(letters, room.aspect, top, room.time);
-        const x = Math.sin(room.time * 37) * room.aspect;
-        flecks.splash(x, top(x));
+        for (splashes += dt * SPLASHES; splashes >= 1; splashes--) {
+          const x = Math.sin((room.time + splashes) * 37) * room.aspect;
+          flecks.splash(x, top(x));
+        }
       }
       const titleSize = layout.bar * 0.52;
       Array.from(TITLE, (character, i) =>

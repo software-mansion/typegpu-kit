@@ -210,16 +210,15 @@ export function createFish(
     const straight = d.vec3f(p.x, p.y, p.z - swung(p.x, card));
     let color = paint(straight, card, kind, parts.y < parts.x);
 
-    // The open mouth is a wedge cut out of the head, red along its edge
-    const jaw = straight.x - 0.6;
+    // The open mouth is a red wedge in the head
+    const jaw = straight.x - 0.58;
     const wedge = std.abs(straight.y + kind.tall * 0.2) - jaw * card.gape * 0.62;
-    const open = std.step(0.05, card.gape) * std.step(0, jaw);
-    color = std.mix(color, d.vec3f(0.9, 0.12, 0.14), open * std.smoothstep(0.06, 0.03, wedge));
-    const bitten = open * std.smoothstep(0.01, -0.01, wedge);
+    const open = std.step(0.05, card.gape) * std.step(0, jaw) * std.smoothstep(0.02, -0.01, wedge);
+    color = std.mix(color, d.vec3f(1.3, 0.1, 0.13), open);
 
     const world = card.origin + d.vec3f(flat * card.size, 0);
     const light = lightOn(normal, stage.caustics(world.xz * 2.2 + world.y));
-    return d.vec4f(color * light, 1) * covered * (1 - bitten);
+    return d.vec4f(color * light, 1) * covered;
   });
 
   const pipeline = root.createRenderPipeline({

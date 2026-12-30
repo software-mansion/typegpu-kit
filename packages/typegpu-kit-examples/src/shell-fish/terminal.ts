@@ -29,8 +29,9 @@ const SCRIPT = '-rwxr-xr-x';
 export const SARDINE = 4;
 export const SARDINES = 9;
 
-/** What a prompt says before its command, and the longest command. */
+/** What a prompt says before its command. */
 export const PROMPT = 'reef $ ';
+/** Seconds between two letters. */
 const TYPING = 0.055;
 
 export type Terminal = ReturnType<typeof createTerminal>;
@@ -58,7 +59,7 @@ export function createTerminal() {
 
   return {
     files,
-    /** Whatever the shell answers, in place of the listing's total. */
+    /** Whatever the shell answers, in place of its prompt. */
     answer: '',
     /** The command so far. */
     get command() {

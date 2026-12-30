@@ -45,7 +45,7 @@ export function createAudio() {
       out.gain.value = 0.7;
       out.connect(limit).connect(context.destination);
     },
-    mute(on: boolean) {
+    turn(on: boolean) {
       this.on = on;
       if (out) out.gain.value = on ? 0.7 : 0;
     },

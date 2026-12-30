@@ -76,11 +76,22 @@ export function createStory(parts: {
     }));
   };
 
+  const answer = (text: string, seconds: number) => {
+    terminal.answer = text;
+    answered = seconds;
+  };
+  /** The tuna grows by what it has gained, up to half as large again. */
+  const gain = (size: number) => {
+    files.tuna.size += size;
+    tank.fatten(
+      Math.min(0.42, ((files.tuna.size - files.tuna.starts) / files.sardines.starts) * 0.4),
+    );
+  };
+
   const remove = (file: FileKey) => {
     const refusal = REFUSALS[file];
     if (refusal) {
-      terminal.answer = refusal;
-      answered = 3.5;
+      answer(refusal, 3.4);
       return;
     }
     tank.chase(file);
@@ -90,7 +101,7 @@ export function createStory(parts: {
     const size = file === 'sardines' ? SARDINE : files[file].size;
     if (file === 'sardines') files.sardines.size -= SARDINE;
     if (last) files[file].present = false;
-    files.tuna.size += size;
+    gain(size);
     const back = removed.find((each) => each.file === file);
     if (back) {
       back.size += size;
@@ -107,7 +118,11 @@ export function createStory(parts: {
   const restore = ({ file, size }: Removed) => {
     files[file].present = true;
     if (file === 'sardines') files.sardines.size += size;
-    files.tuna.size -= size;
+    gain(-size);
+    removed.splice(
+      removed.findIndex((each) => each.file === file),
+      1,
+    );
     tank.restore(file);
   };
   const caught = () => tank.hunted === undefined;
@@ -120,24 +135,31 @@ export function createStory(parts: {
     terminal.answer = '';
     terminal.type(`rm ${folder}${files[file].name}`, () => remove(file), caught);
   };
-  const relist = () => {
-    terminal.type('ls -la', () => {
+  const reset = () => {
+    terminal.answer = '';
+    terminal.type('git reset --hard', () => {
+      answer('HEAD is now at 5eaf00d', 9);
       draining = true;
     });
   };
 
-  /** Each step of the idle story, as its time comes. */
+  /** Each step of the idle story, as its time comes. Time stands still during a command or a hunt. */
   const steps: readonly (readonly [number, () => void])[] = [
     [ENTRANCE, () => (crab.goal = room.aspect * 0.6)],
     [2.9, () => command('sardines')],
-    [6, () => (crab.goal = -room.aspect * 0.25)],
-    [7, () => terminal.type('unzip puffer.zip', inflate)],
-    [9.2, () => (errand = 'fetch')],
-    [12.6, relist],
+    [3.2, () => (crab.goal = room.aspect * 0.4)],
+    [4.4, () => terminal.type('unzip puffer.zip', inflate)],
+    [6.4, () => command('crab')],
+    [7, () => (errand = 'fetch')],
+    [10, reset],
   ];
 
   return {
     begin,
+    /** Rows of the listing printed so far. */
+    get rows() {
+      return clock * 60;
+    },
     /** Height of the water on the glass. */
     get level() {
       return level;
@@ -148,20 +170,22 @@ export function createStory(parts: {
     },
     remove: command,
     unzip: inflate,
-    relist,
+    reset,
 
     update(dt: number) {
       const before = clock;
       const idle = quiet > RESUME;
       quiet += dt;
       // A visitor sees the window fill, and the rest waits until they have gone
-      clock = idle ? clock + dt : Math.max(clock, Math.min(clock + dt, HELD));
+      const held = terminal.busy || tank.hunted !== undefined || draining;
+      if (idle && !held) clock += dt;
+      else if (!idle) clock = Math.max(clock, Math.min(clock + dt, HELD));
       for (const [at, run] of steps) {
         if (before < at && clock >= at && (idle || at === ENTRANCE)) run();
       }
 
       if (draining) level = Math.max(LEVEL.dry, level - dt * LEVEL.fall);
-      else if (clock > 0.25) level = Math.min(LEVEL.full, level + dt * LEVEL.rise);
+      else if (clock > 0.4) level = Math.min(LEVEL.full, level + dt * LEVEL.rise);
       for (const file of keys) if (level > listing.heightOf(file) + 0.1) tank.release(file);
       if (draining && level <= LEVEL.dry) begin();
 
@@ -185,16 +209,17 @@ export function createStory(parts: {
         crab.goal = spot;
         if (near) {
           crab.holding = true;
+          terminal.answer = '';
           crab.goal = room.aspect * 0.7;
           errand = 'none';
         }
       }
 
       for (const each of removed) each.left -= dt;
-      const back = removed.findIndex(({ left }) => left <= 0);
-      if (back >= 0 && !terminal.busy && !tank.hunted) {
-        const [each] = removed.splice(back, 1);
-        terminal.type(`git restore ${files[each!.file].name}`, () => restore(each!));
+      const back = removed.find(({ left }) => left <= 0);
+      if (back && !terminal.busy && !tank.hunted && !draining) {
+        terminal.answer = '';
+        terminal.type(`git restore ${files[back.file].name}`, () => restore(back));
       }
     },
   };

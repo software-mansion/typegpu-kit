@@ -74,22 +74,26 @@ export function createListing(terminal: Terminal, letters: Letters) {
   /** How far each file's row has fallen since it was removed, and its name has left for its fish. */
   const fallen = new Map<FileKey, number>(keys.map((key) => [key, 0]));
   const at = { x: 0, y: 0, z: 0, turn: 0 };
+  /** How far each row has shed its mode and date and closed up, once its file has swum off. */
+  const shed = new Map<FileKey, number>(keys.map((key) => [key, 0]));
   /** How far the rows are dimmed for a hunt, 0 to 1. */
   let dimmed = 0;
+  let grid = layout(1);
   let cursor = { x: 0, y: 0, z: 0 };
 
   /** Rest of the letter in `row` and `column`, moved by the water. */
   const float = (room: Room, row: number, column: number, swimmers: readonly Swimmer[]) => {
-    const { width, left } = layout(room.aspect);
+    const { width, left } = grid;
     const { time } = room;
     const x = left + (column + 0.5) * width;
     const y = 0.965 - (row + 0.5) * LEAD;
     // A row floats once the water has reached it
     const wake = smooth(-0.04, 0.42, room.level - y);
+    const sway = wake * Math.min(1, room.aspect * 0.8);
     const deep = 0.42 + 0.27 * Math.sin(row * 0.46 + 0.6);
     const wave = time * 1.35 - column * 0.15 + row * 0.8;
     const slow = time * 0.62 + row * 1.7;
-    at.x = x + wake * (Math.sin(slow) * 0.075 + Math.sin(time * 1.1 + row * 0.9) * 0.02);
+    at.x = x + sway * (Math.sin(slow) * 0.075 + Math.sin(time * 1.1 + row * 0.9) * 0.02);
     at.y = y + wake * (Math.sin(wave) * 0.03 + Math.sin(slow * 0.7) * 0.02);
     at.z = wake * (deep + Math.sin(slow * 0.8 + column * 0.05) * 0.16);
     at.turn = wake * Math.cos(wave) * -0.16;
@@ -115,7 +119,10 @@ export function createListing(terminal: Terminal, letters: Letters) {
     prompt: 0.965 - (ROWS - 0.5) * LEAD,
     heightOf: (key: FileKey) => 0.965 - (keys.indexOf(key) + 2.5) * LEAD,
     reset() {
-      for (const key of keys) fallen.set(key, 0);
+      for (const key of keys) {
+        fallen.set(key, 0);
+        shed.set(key, 0);
+      }
     },
 
     /** The file whose row is under a point of the glass. */
@@ -142,11 +149,14 @@ export function createListing(terminal: Terminal, letters: Letters) {
         hunted: FileKey | undefined;
         /** How lately the tuna has grown, 0 to 1. */
         fresh: number;
+        /** Rows printed so far, from the top. */
+        rows: number;
       },
     ) {
       dimmed += ((options.hunted ? 1 : 0) - dimmed) * (1 - Math.exp(-dt * 5));
       let dim = 1;
-      const { narrow, height, length } = layout(room.aspect);
+      grid = layout(room.aspect);
+      const { narrow, height, length } = grid;
       /** Adds a text to a row, `scale` times as large as the rest. */
       const line = (
         row: number,
@@ -154,6 +164,7 @@ export function createListing(terminal: Terminal, letters: Letters) {
         text: string,
         { color, alpha = 1, fall = 0, scale = 1 }: Look,
       ) => {
+        if (row >= options.rows || fall >= 1) return;
         for (let i = 0; i < text.length; i++) {
           const glyph = glyphOf(text[i]!);
           if (glyph === 0) continue;
@@ -181,12 +192,7 @@ export function createListing(terminal: Terminal, letters: Letters) {
         const { present, size } = terminal.files[key];
         return sum + (present ? size : 0);
       }, 0);
-      const { answer } = terminal;
-      if (answer) {
-        line(1, 0, answer, { color: ALARM, scale: Math.min(1, length / answer.length) });
-      } else {
-        line(1, 0, `total ${sizeOf(all)}`, { color: QUIET });
-      }
+      line(1, 0, `total ${sizeOf(all)}`, { color: QUIET });
 
       keys.forEach((key, i) => {
         const row = i + 2;
@@ -196,34 +202,39 @@ export function createListing(terminal: Terminal, letters: Letters) {
         const followed = options.hunted && (options.hunted === key || key === 'tuna');
         dim = followed ? 1 : (1 - 0.2 * room.wake) * (1 - 0.6 * dimmed);
         const lit = options.hover === key;
-        const quiet = { color: lit ? TEXT : QUIET, alpha: lit ? 1 : 0.8, fall };
-        let column = 0;
+        const swimmer = swimmers.find((other) => other.file === key && leads(other));
+        const flown = swimmer ? smooth(0, 1, swimmer.named) : 0;
+
+        // Mode and date have nothing to say in the water: they sink, and the rest closes up
+        const loose = swimmer ? flown === 1 : room.wake === 1;
+        const sunk = Math.min(1, shed.get(key)! + (loose ? dt * 0.9 : 0));
+        shed.set(key, sunk);
         if (!narrow) {
+          const quiet = {
+            color: lit ? TEXT : QUIET,
+            alpha: lit ? 1 : 0.8,
+            fall: Math.max(fall, smooth(0, 0.7, sunk)),
+          };
           line(row, 0, each.mode, quiet);
-          column = 11;
+          line(row, 17, each.date, quiet);
         }
+        const open = narrow ? 0 : 1 - smooth(0.3, 1, sunk);
         // Every bite shows in the tuna's size
         const grown = key === 'tuna' && options.fresh > 0;
         const size = sizeOf(each.size);
         const scale = grown ? 1 + options.fresh * 0.45 : 1;
         const color = grown ? GAIN : TEXT;
-        line(row, column + 5 - size.length * scale, size, { color, fall, scale });
-        column += 6;
-        if (!narrow) {
-          line(row, column, each.date, quiet);
-          column += 13;
-        }
+        line(row, 4 + 11 * open - (size.length - 1) * scale, size, { color, fall, scale });
+        const column = 6 + 24 * open;
         // The name's letters fly from the row to the swimmer's side
-        const swimmer = swimmers.find((other) => other.file === key && leads(other));
-        const flown = swimmer ? smooth(0, 1, swimmer.named) : 0;
         line(row, column, each.name, { color: each.color, alpha: 1 - flown * 0.55, fall });
         if (swimmer && flown > 0 && flown < 1) {
-          const { origin, right, up, name, grid } = swimmer.card;
+          const { origin, right, up, name, grid: cells } = swimmer.card;
           for (let c = 0; c < each.name.length; c++) {
             const from = float(room, row, column + c, swimmers);
             const large = name.y >>> 8;
-            const across = name.z + (c + 0.5) * large - grid.x / 2;
-            const down = name.w + 0.5 * large - grid.y / 2;
+            const across = name.z + (c + 0.5) * large - cells.x / 2;
+            const down = name.w + 0.5 * large - cells.y / 2;
             const t = smooth(0, 1, Math.min(1, Math.max(0, flown * 1.5 - (c * 0.5) / 10)));
             const mix = (a: number, b: number) => a + (b - a) * t;
             const cell = Math.hypot(up.x, up.y) * large;
@@ -251,7 +262,9 @@ export function createListing(terminal: Terminal, letters: Letters) {
       // The prompt stays on the glass, and shrinks for a command longer than the window
       const calm = { ...room, level: -9 };
       const row = ROWS - 1;
-      const scale = Math.min(1, length / (PROMPT.length + terminal.length + 1));
+      const { answer, command } = terminal;
+      const longest = answer ? answer.length : PROMPT.length + terminal.length;
+      const scale = Math.min(1, length / (longest + 1));
       const say = (text: string, column: number, color: Rgb) => {
         for (let i = 0; i < text.length; i++) {
           const { x, y } = float(calm, row, (column + i) * scale, []);
@@ -259,15 +272,20 @@ export function createListing(terminal: Terminal, letters: Letters) {
           letters.add({ glyph, x, y, z: 0, size: height * scale, color, weight: 1.15, haze: 0 });
         }
       };
-      say(PROMPT, 0, PATH);
-      say(terminal.command, PROMPT.length, TEXT);
-      const place = float(calm, row, (PROMPT.length + terminal.command.length) * scale, []);
+      if (answer) {
+        say(answer, 0, answer.startsWith('rm') ? ALARM : TEXT);
+      } else {
+        say(PROMPT, 0, PATH);
+        say(command, PROMPT.length, TEXT);
+      }
+      const typed = answer ? answer.length : PROMPT.length + command.length;
+      const place = float(calm, row, typed * scale, []);
       cursor = { x: place.x, y: place.y, z: 0 };
       const { x, y, z } = options.cursor ?? cursor;
       // It blinks in a hurry while the crab has it
       const lit =
         terminal.busy || room.time % (options.cursor ? 0.44 : 1.06) < (options.cursor ? 0.3 : 0.62);
-      const size = height * scale;
+      const size = height * scale * (options.cursor ? 1.5 : 1);
       if (lit) letters.add({ glyph: BLOCK, x, y, z, size, color: PATH, haze: 0 });
     },
   };

@@ -75,7 +75,7 @@ export function createFlecks() {
         z: z + (next() - 0.5) * 0.2,
         rise: -0.13 - next() * 0.1,
         drift: next() * 6.28,
-        size: 0.085,
+        size: 0.12,
         life: 9,
         color: CRUMB,
         crumb: true,
@@ -172,7 +172,7 @@ export function createFlecks() {
         const still = fleck.crumb && fleck.y < SAND + 0.03;
         fleck.rise -= (fleck.pull ?? 0) * dt;
         if (!still) fleck.y += fleck.rise * dt;
-        if (fleck.age > fleck.life || fleck.y > (fleck.pull ? 1.6 : level + 0.05)) {
+        if (fleck.age > fleck.life || fleck.y > level + (fleck.pull ? 0.3 : 0.05)) {
           flecks.splice(i, 1);
           continue;
         }

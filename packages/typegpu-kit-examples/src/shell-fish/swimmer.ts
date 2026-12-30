@@ -88,5 +88,5 @@ export function pose(self: Swimmer, dt: number, chasing: number | undefined) {
   card.up.x = -s * 2;
   card.up.y = c * 2;
   Object.assign(card.origin, place);
-  fitName(card, kind.name.length, Math.abs(Math.cos(card.yaw)));
+  fitName(card, kind.name.length, self.named < 0.93 ? 0 : Math.abs(Math.cos(card.yaw)));
 }

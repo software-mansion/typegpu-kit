@@ -5,7 +5,7 @@ import { CRAB, FLOOR, WALL, WEED, WEEDS } from './kinds.ts';
 import { DEPTH, EYE, SAND } from './stage.ts';
 
 /** How fast the crab walks. */
-const WALK = 0.62;
+const WALK = 0.8;
 
 export type Floor = ReturnType<typeof createFloor>;
 
