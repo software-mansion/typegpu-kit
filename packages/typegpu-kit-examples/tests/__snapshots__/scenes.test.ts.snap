@@ -36,6 +36,8 @@ exports[`jelly-world > compiles while loading, creates nothing and submits once 
 
 exports[`jump-flood > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `6`;
 
+exports[`keycap-theatre > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `24`;
+
 exports[`kinetic > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `17`;
 
 exports[`lattice > compiles while loading, creates nothing and submits once in a steady frame, and frees what it made > pipelines 1`] = `18`;
