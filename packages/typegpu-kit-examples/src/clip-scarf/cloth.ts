@@ -37,7 +37,7 @@ const DRAG = { across: 7, along: 0.9 };
 /** Pull of the air that fans flying silk open, in world units a second squared. */
 const SPREAD = 34;
 /** Rows of nodes in a waistband. */
-const BAND = 5;
+const BAND = 8;
 /** Top speed of a node, in world units a second. */
 const FASTEST = 80;
 /** Neighbours a node keeps for a step, and how far it looks for them. */
@@ -45,11 +45,13 @@ const NEAR = 14;
 const LOOK = THICKNESS * 1.75;
 /** Rest distance from a knot or the slot over which the silk gains its full thickness. */
 const GATHERED = 1.5;
+/** Radius of a knot. */
+const KNOT = 0.24;
 /** Share of sliding that silk on silk loses in a substep. */
 const RUB = 0.05;
 const NOBODY = 0xffffffff;
 /** The space silk collides with itself in. */
-const ROOM = { low: d.vec3f(-13, -0.5, -13), size: d.vec3f(26, 5, 26) };
+const ROOM = { low: d.vec3f(-10.5, -0.1, -10.5), size: d.vec3f(21, 3.2, 21) };
 const WORKGROUP = 64;
 
 /** Pairs of nodes in a 3 × 3 patch, and how far apart they rest: threads, bias and bend. */
@@ -265,7 +267,7 @@ export function createCloth(root: Scope, rope: Rope, desk: Desk) {
         'use gpu';
         const p = nowIn.$[i];
         // Silk in the sleeve waits in a corner nothing visits
-        if (p.w === 0) return d.vec3f(-13, -0.5, -13);
+        if (p.w === 0) return d.vec3f(ROOM.low);
         return d.vec3f(p.xyz);
       },
       itemOf: (i: number) => {
@@ -323,6 +325,18 @@ export function createCloth(root: Scope, rope: Rope, desk: Desk) {
       const normal = away / distance;
       const slide = moved - (q - wasIn.$[other].xyz);
       push += normal * ((apart - distance) * 0.5) - (slide - normal * std.dot(slide, normal)) * RUB;
+      count += 1;
+    }
+    // Knots are solid to all but the silk they tie
+    const mySlot = std.intdiv(node, d.u32(PER_HANK));
+    const ordinal = hanks.$[mySlot].ordinal;
+    for (const k of std.range(ROPE)) {
+      const knot = hanks.$[k];
+      const away = p - knot.lead;
+      const distance = std.length(away);
+      const own = std.abs(knot.ordinal - ordinal) <= 1;
+      if (distance > KNOT || distance < 1e-5 || own || knot.reach < 0) continue;
+      push += (away / distance) * (KNOT - distance);
       count += 1;
     }
     push *= 1.35 / std.max(count, 1.35);

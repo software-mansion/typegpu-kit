@@ -6,7 +6,7 @@ import { perlin2d } from '@typegpu/noise';
 import { sdDisk, sdLine, sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std } from 'typegpu';
 import { clothOf, hex, type Prints } from './designs.ts';
-import { CARD, PASTE, SLOT_BACK, type Desk } from './desk.ts';
+import { CARD, PASTE, type Desk } from './desk.ts';
 import { SLOT } from './silk.ts';
 
 const PAPER = hex('#efe6d8');
@@ -18,9 +18,9 @@ const BRASS = hex('#e3b25a');
 const INK = hex('#1d1826');
 const TONES = {
   ink: d.vec4f(INK, 1),
-  faint: d.vec4f(hex('#8d8071'), 1),
+  faint: d.vec4f(INK, 0.72),
   pale: d.vec4f(hex('#fff4e2'), 1),
-  label: d.vec4f(hex('#d9ccb8'), 1),
+  label: d.vec4f(INK, 0.36),
 };
 
 /** How much larger a print is than on its card, and the card's window onto it. */
@@ -142,8 +142,6 @@ export function createPage(root: Scope, desk: Desk, prints: Prints, font: Font) 
         y = block.height;
         local = d.vec2f();
       }
-      // A pressed button sinks
-      if (block.kind !== CARD) y *= 1 - block.gone * 0.22;
       let normal = d.vec3f(way.x * std.cos(tilt), std.sin(tilt), way.y * std.cos(tilt));
       if (row === ROWS) normal = d.vec3f(0, 1, 0);
       const world = d.vec3f(block.middle.x + local.x, y, block.middle.y + local.y);
@@ -166,7 +164,7 @@ export function createPage(root: Scope, desk: Desk, prints: Prints, font: Font) 
         const inside = std.mix(print, RECESS * shade, block.gone);
         look = materials.matte(std.mix(CARD_PAPER, inside, cover(window, pixel)));
       } else if (block.kind === PASTE) {
-        const at = d.vec2f(v.local.x, v.local.y - SLOT_BACK);
+        const at = d.vec2f(v.local.x, v.local.y - block.slot);
         const slot = sdRoundedBox2d(at, d.vec2f(SLOT + 0.14, 0.15), 0.15);
         rim = cover(std.abs(slot - 0.035) - 0.035, pixel);
         const hole = cover(slot, pixel);

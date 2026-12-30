@@ -14,7 +14,7 @@ const COUNT = 10;
 /** The cards on the desk, newest first, which is the order they come out in. */
 export const CARDS = [COLOUR, MESSAGE, STICKER, PHOTO, TABLE, PASSWORD];
 /** The whole history: the cards, then what should have been cleared long ago. */
-export const PAST: readonly number[] = [...CARDS, OBJECT, DRAFT, BOXERS, CHECKER];
+export const PAST: readonly number[] = [...CARDS, DRAFT, OBJECT, BOXERS, CHECKER];
 
 const SIZE = 1024;
 /** A linear colour, on the CPU or as a constant in a shader. */
@@ -131,6 +131,16 @@ const sticker = (p: d.v2f, ground: d.v3f) => {
   return std.mix(color, INK, cover(mouth - 0.06));
 };
 
+/** The outline of a pair of boxers in the square it is cut from, below 0 inside. */
+export const cutBoxers = (uv: d.v2f) => {
+  'use gpu';
+  const p = d.vec2f(std.abs(uv.x - 0.5), uv.y);
+  // Two short legs, their hems cut on a slant, and the gap between them
+  const side = p.x - (0.46 + 0.07 * uv.y);
+  const gap = std.min(0.012 + (uv.y - 0.4) * 0.5 - p.x, uv.y - 0.4);
+  return std.max(std.max(side, gap), uv.y - 0.74 + p.x * 0.14);
+};
+
 const boxers = (uv: d.v2f) => {
   'use gpu';
   const p = uv * WIDTH;
@@ -143,20 +153,12 @@ const boxers = (uv: d.v2f) => {
   // The seam down the front, and the band
   const seam = std.abs(p.x - WIDTH / 2) - 0.02;
   color = std.mix(color, color * 0.72, cover(seam));
-  const band = 0.52;
+  const hem = std.abs(cutBoxers(uv) * WIDTH + 0.12) - 0.045;
+  color = std.mix(color, hex('#e3122d'), cover(hem));
+  const band = 0.74;
   const elastic = hex('#e3122d') * (0.82 + 0.18 * std.sin(p.x * 60));
   color = std.mix(color, elastic, cover(p.y - band));
-  return std.mix(color, WHITE, cover(std.abs(std.abs(p.y - band * 0.5) - 0.2) - 0.02));
-};
-
-/** The outline of a pair of boxers in the square it is cut from, below 0 inside. */
-export const cutBoxers = (uv: d.v2f) => {
-  'use gpu';
-  const p = d.vec2f(std.abs(uv.x - 0.5), uv.y);
-  // Two legs that flare from the waist, and the gap between them
-  const side = p.x - (0.49 + 0.03 * uv.y);
-  const gap = std.min(0.035 + (uv.y - 0.56) * 0.16 - p.x, uv.y - 0.56);
-  return std.max(std.max(side, gap), uv.y - 0.86);
+  return std.mix(color, WHITE, cover(std.abs(std.abs(p.y - band * 0.5) - 0.31) - 0.018));
 };
 
 const paint = (uv: d.v2f, design: number) => {
@@ -254,7 +256,7 @@ const TYPE: readonly [
   [OBJECT, '[object\nObject]', 0.72, '#7cf2c4', 0.12],
   [DRAFT, 'draft_final_\nFINAL_v7', 0.5, '#171430', 0.1],
   // Along the waistband, whose cloth is not turned
-  [BOXERS, 'TA-DA  TA-DA  TA-DA', 0.27, '#fffaf2', 0],
+  [BOXERS, 'TA-DA!  TA-DA!', 0.5, '#fffaf2', 0],
 ];
 const GLYPHS = 24;
 
@@ -281,7 +283,7 @@ export function createPrints(root: Scope, font: Font) {
       'use gpu';
       let uv = clothOf(position.xy + offset);
       if (position.z > d.f32(BOXERS) - 0.5 && position.z < d.f32(BOXERS) + 0.5) {
-        uv = d.vec2f(0.5 + offset.x / WIDTH, (0.26 - offset.y) / WIDTH);
+        uv = d.vec2f(0.5 + offset.x / WIDTH, (0.37 - offset.y) / WIDTH);
       }
       const shown = d.u32(position.z + 0.5) === passes.layer.$;
       return d.vec4f(uv.x * 2 - 1, 1 - uv.y * 2, 0, std.select(d.f32(-1), d.f32(1), shown));

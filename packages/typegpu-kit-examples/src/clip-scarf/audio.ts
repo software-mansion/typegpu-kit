@@ -4,8 +4,11 @@
 export interface Sounds {
   /** Starts the context, inside a press or a drag. */
   wake(): void;
-  /** Follows the rope's speed in world units a second, and pops for each new knot. */
-  follow(speed: number, knots: number, volume: number): void;
+  /**
+   * Follows the rope's speed in world units a second, pops for each new knot, and plays a fanfare
+   * when `tada` says what came out should not have.
+   */
+  follow(speed: number, knots: number, tada: boolean, volume: number): void;
   destroy(): void;
 }
 
@@ -67,16 +70,45 @@ export function createSounds(): Sounds {
     tone.stop(now + 0.22);
   };
 
+  /** Ta, and a longer da, on a small brass section. */
+  const fanfare = () => {
+    if (!context || !out) return;
+    const now = context.currentTime;
+    for (const [at, length] of [
+      [0.02, 0.11],
+      [0.17, 0.75],
+    ] as const) {
+      for (const pitch of [349, 440, 523, 698]) {
+        const tone = context.createOscillator();
+        const filter = context.createBiquadFilter();
+        const gain = context.createGain();
+        tone.type = 'sawtooth';
+        tone.frequency.value = pitch;
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(500, now + at);
+        filter.frequency.linearRampToValueAtTime(2600, now + at + 0.05);
+        gain.gain.setValueAtTime(0, now + at);
+        gain.gain.linearRampToValueAtTime(0.075, now + at + 0.02);
+        gain.gain.setValueAtTime(0.075, now + at + length * 0.6);
+        gain.gain.linearRampToValueAtTime(0, now + at + length);
+        tone.connect(filter).connect(gain).connect(out);
+        tone.start(now + at);
+        tone.stop(now + at + length);
+      }
+    }
+  };
+
   return {
     wake,
-    follow(speed, knots, volume) {
+    follow(speed, knots, tada, volume) {
       if (!context || !rush || !out) return;
       const now = context.currentTime;
       const share = Math.min(1, Math.abs(speed) / LOUD);
       out.gain.setTargetAtTime(volume, now, 0.03);
       rush.gain.gain.setTargetAtTime(share ** 1.4 * 0.3, now, 0.05);
       rush.filter.frequency.setTargetAtTime(700 + share * 3600, now, 0.05);
-      if (knots !== last) pop(knots, knots > last);
+      if (knots > last && tada) fanfare();
+      else if (knots !== last) pop(knots, knots > last);
       last = knots;
     },
     destroy() {

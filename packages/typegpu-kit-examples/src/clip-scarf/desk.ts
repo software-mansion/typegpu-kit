@@ -16,15 +16,18 @@ export const Block = d.struct({
   height: d.f32,
   kind: d.u32,
   design: d.u32,
+  /** The middle of a paste button's slot, from the button's own. */
+  slot: d.f32,
   /** 1 while its thing is out on the rope, and for a button how far it is pressed. */
-  gone: d.size(16, d.f32),
+  gone: d.size(12, d.f32),
 });
 export type Block = d.Infer<typeof Block>;
 
-/** The slot's middle, towards the back of the paste button. */
-export const SLOT_BACK = -0.3;
 const PASTE_HEIGHT = 0.5;
+const UNDO_HEIGHT = 0.26;
 const CARD_HEIGHT = 0.12;
+/** Share of its height that a pressed button sinks. */
+const SINK = { paste: 0.22, undo: 0.65 };
 
 interface Place {
   readonly x: number;
@@ -42,6 +45,9 @@ export interface Line extends Place {
 
 export interface Layout {
   readonly paste: Place;
+  /** The middle of the slot and of the word, from the paste button's own. */
+  readonly slot: number;
+  readonly word: number;
   readonly undo: Place;
   readonly cards: readonly Place[];
   readonly lines: readonly Line[];
@@ -62,9 +68,9 @@ const captions = (cards: readonly Place[]): Line[] =>
     em: 0.25,
     tone: 'faint',
   }));
-const buttons = (paste: Place, undo: Place): Line[] => [
-  { x: paste.x, z: paste.z + 0.47, y: PASTE_HEIGHT, text: 'Paste', em: 0.72, tone: 'pale' },
-  { x: undo.x + 0.18, z: undo.z, y: 0.26, text: 'Undo', em: 0.42, tone: 'ink' },
+const buttons = (paste: Place, word: number, undo: Place): Line[] => [
+  { x: paste.x, z: paste.z + word, y: PASTE_HEIGHT, text: 'Paste', em: 0.72, tone: 'pale' },
+  { x: undo.x + 0.18, z: undo.z, y: UNDO_HEIGHT, text: 'Undo', em: 0.42, tone: 'ink' },
 ];
 
 const wide: Layout = (() => {
@@ -73,6 +79,8 @@ const wide: Layout = (() => {
   const cards = CARDS.map((_, i) => ({ x: -5.85 + i * 2.34, z: 3.5 }));
   return {
     paste,
+    slot: -0.3,
+    word: 0.47,
     undo,
     cards,
     half: 8,
@@ -83,15 +91,15 @@ const wide: Layout = (() => {
       { x: -6.85, z: 1.92, text: 'Copied today', em: 0.3, tone: 'faint', align: 'left' },
       { x: -2.5, z: -1.6, text: 'Nothing up\nmy sleeve.', em: 1.75, tone: 'label', align: 'left' },
       ...captions(cards),
-      ...buttons(paste, undo),
+      ...buttons(paste, 0.47, undo),
     ],
     pulls: [
       { x: 6.4, z: -2.2 },
-      { x: 5.4, z: 1.8 },
-      { x: 3.6, z: -3.4 },
-      { x: 6.2, z: 0.4 },
-      { x: 1.6, z: 1.6 },
-      { x: 5.6, z: -3 },
+      { x: 4.6, z: 0.9 },
+      { x: 3.2, z: -3.2 },
+      { x: 5.4, z: -0.6 },
+      { x: 1.6, z: 0.8 },
+      { x: 4.8, z: -2.8 },
     ],
   };
 })();
@@ -103,8 +111,11 @@ const tall: Layout = (() => {
     x: (i % 3) * 2.45 - 2.45,
     z: 4 + Math.floor(i / 3) * 2.75,
   }));
+  // Its rope runs down the screen, so the word stands over the slot
   return {
     paste,
+    slot: 0.5,
+    word: -0.3,
     undo,
     cards,
     half: 4,
@@ -115,7 +126,7 @@ const tall: Layout = (() => {
       { x: -3.45, z: 2.35, text: 'Copied today', em: 0.3, tone: 'faint', align: 'left' },
       { x: -3.4, z: -1.1, text: 'Nothing up\nmy sleeve.', em: 1.3, tone: 'label', align: 'left' },
       ...captions(cards),
-      ...buttons(paste, undo),
+      ...buttons(paste, -0.3, undo),
     ],
     pulls: [
       { x: 1.8, z: 4.6 },
@@ -138,6 +149,7 @@ const blocksOf = (layout: Layout): d.InferInput<typeof Block>[] => [
     height: CARD_HEIGHT,
     kind: CARD,
     design,
+    slot: 0,
     gone: 0,
   })),
   {
@@ -147,15 +159,17 @@ const blocksOf = (layout: Layout): d.InferInput<typeof Block>[] => [
     height: PASTE_HEIGHT,
     kind: PASTE,
     design: 0,
+    slot: layout.slot,
     gone: 0,
   },
   {
     middle: [layout.undo.x, layout.undo.z],
     half: [1.05, 0.42],
     radius: 0.42,
-    height: 0.26,
+    height: UNDO_HEIGHT,
     kind: UNDO,
     design: 0,
+    slot: 0,
     gone: 0,
   },
 ];
@@ -163,6 +177,7 @@ const blocksOf = (layout: Layout): d.InferInput<typeof Block>[] => [
 export function createDesk(root: TgpuRoot, aspect: number) {
   let layout = layoutOf(aspect);
   let rows = blocksOf(layout);
+  let changed = false;
   const blocks = root.createUniform(d.arrayOf(Block, BLOCKS), rows);
 
   /** Share of its slide that silk loses on the desk per unit it presses in. */
@@ -221,7 +236,7 @@ export function createDesk(root: TgpuRoot, aspect: number) {
     },
     /** The slot's middle in the world. */
     get mouth(): [number, number, number] {
-      return [layout.paste.x, PASTE_HEIGHT - 0.02, layout.paste.z + SLOT_BACK];
+      return [layout.paste.x, rows[CARDS.length]!.height - 0.02, layout.paste.z + layout.slot];
     },
     /** Lays the desk out for a new aspect ratio, and returns whether that moved anything. */
     fit(next: number) {
@@ -229,14 +244,22 @@ export function createDesk(root: TgpuRoot, aspect: number) {
       if (wanted === layout) return false;
       layout = wanted;
       rows = blocksOf(layout);
-      blocks.write(rows);
+      changed = true;
       return true;
     },
     /** Shows how far card or button `at` is emptied or pressed. */
     show(at: number, gone: number) {
-      if (Math.abs(rows[at]!.gone! - gone) < 0.002) return;
-      rows[at]!.gone = gone;
-      blocks.write(rows);
+      const row = rows[at]!;
+      if (Math.abs(row.gone! - gone) < 0.002) return;
+      changed = true;
+      row.gone = gone;
+      if (row.kind === PASTE) row.height = PASTE_HEIGHT * (1 - SINK.paste * gone);
+      if (row.kind === UNDO) row.height = UNDO_HEIGHT * (1 - SINK.undo * gone);
+    },
+    /** Uploads what changed since the last frame. */
+    flush() {
+      if (changed) blocks.write(rows);
+      changed = false;
     },
     /** The block under a point on the desk, or -1. */
     at(x: number, z: number) {

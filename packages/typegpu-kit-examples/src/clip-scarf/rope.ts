@@ -23,7 +23,7 @@ import {
 } from './silk.ts';
 
 /** Designs the rope repeats, one per handkerchief. */
-export const HISTORY = 32;
+export const HISTORY = 40;
 const KNOTS = ROPE + 1;
 
 /** What the hand and the buttons ask for, written once a frame. */
@@ -49,8 +49,8 @@ export const Hand = d.struct({
   gravity: d.f32,
   time: d.f32,
   breeze: d.f32,
-  /** 1 to take hold right at the slot instead of under the pointer. */
-  close: d.u32,
+  /** Takes hold this far along the rope from the slot, or under the pointer at 0. */
+  close: d.f32,
   /** The most rope the button pays out, for a hand that stops at something. */
   most: d.f32,
   /** The design of handkerchief `n` at `n % HISTORY`, four to a vector. */
@@ -88,7 +88,7 @@ const NEARER = 0.12;
 /** How far the hand gets ahead before a knot pops out of the slot. */
 const CATCH = 0.16;
 /** Before the hanging silk the rope jams, until it has been strained this much: units × seconds. */
-const JAM = 1.3;
+const JAM = 2;
 /** Speeds, in world units a second. */
 const FASTEST = 46;
 const UNDO = { most: 74, gain: 105 };
@@ -353,7 +353,7 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
       hank.fade = 0;
       if (n === first) {
         // The next pop takes this one's silk for the rope's far end
-        hank.fade = std.saturate((feed - d.f32(first + ROPE - 2) * SPAN + 2.6) / 2.4);
+        hank.fade = std.saturate((feed - d.f32(first + ROPE - 1) * SPAN + 2.6) / 2.4);
       }
     }
 
@@ -397,7 +397,7 @@ export function createRope(root: TgpuRoot, desk: Desk, dt: number) {
     const off = std.length(away - hand.$.direction * depth);
     if (off > GRAB && hand.$.close === 0) return;
     let cost = std.max(off - 0.08, 0) + std.max(depth - 5, 0) * NEARER;
-    if (hand.$.close === 1) cost = std.abs(out - 0.4) + std.length(rest - WIDTH / 2) * 0.01;
+    if (hand.$.close > 0) cost = std.abs(out - hand.$.close) + std.length(rest - WIDTH / 2) * 0.01;
     std.atomicMin(best.$, (d.u32(std.min(cost * 6000, 65534)) << 16) | node);
   });
   const take = tgpu.computeFn({ workgroupSize: [1] })(() => {

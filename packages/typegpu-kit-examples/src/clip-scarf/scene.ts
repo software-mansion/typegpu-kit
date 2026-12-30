@@ -23,7 +23,7 @@ import type { Settings } from '../settings.ts';
 import { createAct } from './act.ts';
 import { createSounds } from './audio.ts';
 import { createCloth, DT } from './cloth.ts';
-import { createPrints } from './designs.ts';
+import { BOXERS, createPrints } from './designs.ts';
 import { createDesk } from './desk.ts';
 import { createFabric } from './fabric.ts';
 import { createPage } from './page.ts';
@@ -66,7 +66,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     pitchRange: [0.5, 1.5],
     distanceRange: [8, 120],
   });
-  const act = createAct(desk, view);
+  const act = createAct(root, desk, view);
   /** Fits the desk to the picture: all its width, and at least the height of a 16:10 one. */
   const frameDesk = () => {
     const { half, aim } = desk.layout;
@@ -74,9 +74,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     // Leans in on what should not have come out
     const { focus } = act;
     const [x, , z] = desk.mouth;
-    const near = half > 5 ? [x + 3.6, z + 0.9] : [x + 1.2, z + 3];
+    const near = half > 5 ? [x + 3.7, z + 0.9] : [x + 1.3, z + 5];
+    const closer = half > 5 ? 0.34 : 0.22;
     const to = (from: number, at: number) => from + (at - from) * focus;
-    view.goal.distance = (half / (Math.tan(FOV / 2) * across)) * (1 - 0.34 * focus);
+    view.goal.distance = (half / (Math.tan(FOV / 2) * across)) * (1 - closer * focus);
     view.goal.target = [to(aim.x, near[0]!), 0, to(aim.z, near[1]!)];
     view.jump();
   };
@@ -94,7 +95,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const studio = sky.add(skies.studio);
   const light = lighting.create(root, {
     settings: {
-      sunDirection: [-0.62, 1, -0.5],
+      sunDirection: [-0.42, 1, -0.36],
       sunColor: [1, 0.93, 0.82],
       sunIntensity: 0.95,
     },
@@ -142,7 +143,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     decode: (bytes) => {
       const f = new Float32Array(bytes);
       const i = new Int32Array(bytes);
-      return { feed: f[0]!, speed: f[1]!, held: i[4]!, popped: i[5]!, strain: f[15]! };
+      return { feed: f[0]!, speed: f[1]!, held: i[4]!, popped: i[5]!, hold: [f[12]!, f[13]!, f[14]!] as const, strain: f[15]! };
     },
   });
 
@@ -158,7 +159,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   let warm = true;
   let time = 0;
-  const shown = desk.layout.cards.map(() => 0);
+  // The first silk is out of its card when the picture opens
+  const shown = desk.layout.cards.map((_, i) => (i === 0 ? 1 : 0));
   const tips: [number, number, number] = [0, 0, 0];
 
   const settings: Settings<typeof values> = {
@@ -201,34 +203,34 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const latest = told.latest;
       if (latest) {
         act.tell(latest);
-        sounds.follow(latest.speed, latest.popped, values.sound ? 0.8 : 0);
+        const tada = act.history[latest.popped % HISTORY] === BOXERS;
+        sounds.follow(latest.speed, latest.popped, tada, values.sound ? 0.8 : 0);
       }
       const wish = act.update(frame.dt, warm);
       act.cards(shown, frame.dt);
+      desk.flush();
       rope.hand.write({
-        goal: d.vec3f(...wish.target),
+        goal: wish.target,
         held: wish.held ? 1 : 0,
-        origin: d.vec3f(...wish.ray.origin),
+        origin: wish.ray.origin,
         undo: wish.undo ? 1 : 0,
-        direction: d.vec3f(...wish.ray.direction),
+        direction: wish.ray.direction,
         home: wish.home,
-        mouth: d.vec3f(...desk.mouth),
+        mouth: desk.mouth,
         momentum: values.momentum,
-        card: d.vec3f(...wish.card),
+        card: wish.card,
         copied: wish.copied,
         copies: wish.copies,
         gravity: values.gravity,
         time,
         breeze: values.breeze,
         most: wish.most,
-        close: wish.close ? 1 : 0,
-        history: Array.from({ length: HISTORY / 4 }, (_, i) =>
-          d.vec4u(...(act.history.slice(i * 4, i * 4 + 4) as [number, number, number, number])),
-        ),
+        close: wish.close,
+        history: act.packed,
       });
 
       const { ghost } = act;
-      if (view.projectAt(ghost.at, tips)) {
+      if (view.projectAt(act.seen, tips)) {
         page.hand.write({
           at: d.vec2f(tips[0] * surface.width, tips[1] * surface.height),
           scale: surface.pixelRatio * Math.max(1, surface.height / surface.pixelRatio / 900) * 1.15,
@@ -238,7 +240,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       }
 
       const compute = frame.encoder.beginComputePass();
-      if (warm) cloth.warm(compute, 0.3);
+      if (warm) cloth.warm(compute, 0.15);
       if (wish.start) cloth.pick(compute);
       if (warm) cloth.warm(compute, WARM);
       cloth.update(compute, frame.dt);

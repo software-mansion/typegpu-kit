@@ -2,6 +2,7 @@
 // anisotropic highlights, a second thread colour at grazing angles and light through the cloth
 
 import { cameras, environment, passes, shading, type Scope } from '@typegpu/kit';
+import { perlin2d } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuComputePass } from 'typegpu';
 import { BOXERS, cutBoxers, wefts, type Prints } from './designs.ts';
 import type { Rope } from './rope.ts';
@@ -21,6 +22,9 @@ import {
 const FINE = SIDE * 2 - 1;
 const PER_FINE = FINE * FINE;
 const INDICES = (FINE - 1) ** 2 * 6;
+
+/** How far small creases tilt the silk. */
+const CREASED = 1.1;
 
 const Woven = d.struct({
   /** World position, and the rope outside the slot beyond it. */
@@ -172,11 +176,12 @@ export function createFabric(root: Scope, rope: Rope, prints: Prints) {
         hank: instanceIndex,
       });
     },
+    alphaToCoverage: true,
     cutout: (v) => {
       'use gpu';
       const hank = hanks.$[v.hank];
       if (v.out < 0) return true;
-      if (hank.design === BOXERS && cutBoxers(v.uv) > 0) return true;
+      if (hank.design === BOXERS && cutBoxers(v.uv) > 0.004) return true;
       if (hank.fade <= 0) return false;
       // The oldest silk comes apart in threads
       const grain = std.sin(v.uv.x * 190) * std.sin(v.uv.y * 190) * 0.25 + 0.5;
@@ -196,8 +201,12 @@ export function createFabric(root: Scope, rope: Rope, prints: Prints) {
       let ddy = d.vec2f(dy);
       if (!front) {
         normal = eye.normal * -1;
-        if (hank.kind !== HANGING) {
-          // Printed through, so it reads from either side
+        // Printed through, so it reads from either side
+        if (hank.kind === HANGING) {
+          uv = d.vec2f(1 - v.uv.x, v.uv.y);
+          ddx = d.vec2f(-dx.x, dx.y);
+          ddy = d.vec2f(-dy.x, dy.y);
+        } else {
           uv = v.uv.yx;
           ddx = dx.yx;
           ddy = dy.yx;
@@ -213,7 +222,18 @@ export function createFabric(root: Scope, rope: Rope, prints: Prints) {
       tie = std.min(tie, v.out + 0.1);
       const gather = 1 - std.smoothstep(0.1, 1.25, tie);
       const pleat = std.sin(alongOf(rest, hank.kind).y * 34) * gather * 0.34;
-      normal = std.normalize(normal + (cross - thread) * (pleat * Math.SQRT1_2));
+      // And small creases all over, where pressed silk never lies quite flat
+      const at = rest * 2.6 + d.vec2f(d.f32(hank.design) * 7.3, 0);
+      const here = perlin2d.sample(at);
+      const creased = d.vec2f(
+        perlin2d.sample(at + d.vec2f(0.12, 0)) - here,
+        perlin2d.sample(at + d.vec2f(0, 0.12)) - here,
+      );
+      normal = std.normalize(
+        normal +
+          (cross - thread) * (pleat * Math.SQRT1_2) -
+          (thread * creased.x + cross * creased.y) * CREASED,
+      );
 
       const toSun = shading.towardsSun();
       // Measured just off the cloth, so a single layer lets light through instead of shading itself
@@ -238,7 +258,7 @@ export function createFabric(root: Scope, rope: Rope, prints: Prints) {
       const height = std.saturate(std.dot(half, normal));
       const glint = std.exp((along * along + over * over) * (-2 / (1 + height)));
       const satin = std.mix(d.vec3f(1), base, 0.45) * look.$.sheen;
-      color += satin * light * (glint * std.smoothstep(-0.05, 0.25, facing) * 0.55);
+      color += satin * light * (glint * std.smoothstep(-0.05, 0.25, facing) * 0.46);
 
       let open = d.f32(1);
       if (shading.occlusion.$ !== null) open = shading.occlusion.$(v.world);
@@ -246,7 +266,9 @@ export function createFabric(root: Scope, rope: Rope, prints: Prints) {
       const sky = environment.reflection(mirrored, 0.42);
       color += base * environment.irradiance(normal) * (open * 0.85);
       color += satin * sky * ((0.05 + 0.5 * graze) * open);
-      return d.vec4f(color, 1);
+      const cut = cutBoxers(v.uv);
+      const edge = std.saturate(0.5 - cut / std.max(std.fwidth(cut), 1e-5));
+      return d.vec4f(color, std.select(d.f32(1), edge, hank.design === BOXERS));
     },
   });
 
@@ -254,6 +276,8 @@ export function createFabric(root: Scope, rope: Rope, prints: Prints) {
     position: d.vec4f,
     world: d.vec3f,
     normal: d.vec3f,
+    /** The way round the cord. */
+    round: d.vec3f,
     along: d.vec2f,
     hank: d.u32,
   });
@@ -278,6 +302,7 @@ export function createFabric(root: Scope, rope: Rope, prints: Prints) {
       const side = std.normalize(std.cross(ahead, std.normalize(at + d.vec3f(0, 0.001, 0))));
       const out = std.cross(side, ahead);
       const normal = side * std.cos(turn) + out * std.sin(turn);
+      const round = out * std.cos(turn) - side * std.sin(turn);
       const local = at + normal * (0.066 + 0.008 * std.sin(turn * 5 + t * 6));
       // Turned to lie along the rope
       let x = d.vec3f(hank.axis);
@@ -291,6 +316,7 @@ export function createFabric(root: Scope, rope: Rope, prints: Prints) {
         position: cameras.toClip(world),
         world,
         normal: x * normal.x + y * normal.y + z * normal.z,
+        round: x * round.x + y * round.y + z * round.z,
         along: d.vec2f(t, turn),
         hank: instanceIndex,
       });
@@ -303,8 +329,11 @@ export function createFabric(root: Scope, rope: Rope, prints: Prints) {
       const design = std.select(hanks.$[older].design, hanks.$[v.hank].design, mine);
       const uv = d.vec2f(0.16, 0.16 + 0.03 * std.sin(v.along.y));
       const print = std.textureSampleLevel(prints.sheets.$, smooth.$, uv, design, 4).rgb;
-      const crease = std.sin(v.along.y * 5 + v.along.x * 6);
-      const point = shading.pointAt(v.world, v.normal);
+      // Cloth twisted into a cord, its folds running round it
+      const twist = v.along.y * 5 + v.along.x * 6;
+      const crease = std.sin(twist);
+      const folded = std.normalize(v.normal - v.round * (std.cos(twist) * 0.6));
+      const point = shading.pointAt(v.world, folded);
       const lit = shading.Point(point);
       lit.position = v.world + shading.towardsSun() * 0.05;
       const sun = shading.settings();
@@ -312,10 +341,10 @@ export function createFabric(root: Scope, rope: Rope, prints: Prints) {
       const facing = std.dot(point.normal, shading.towardsSun());
       let color = print * light * std.saturate((facing + 0.2) / 1.2);
       const half = std.normalize(shading.towardsSun() + point.view);
-      const glint = std.saturate(std.dot(half, point.normal)) ** 24;
-      color += std.mix(d.vec3f(1), print, 0.4) * light * (glint * 0.5 * look.$.sheen);
+      const glint = std.saturate(std.dot(half, point.normal)) ** 14;
+      color += std.mix(d.vec3f(1), print, 0.4) * light * (glint * 0.22 * look.$.sheen);
       color += print * environment.irradiance(point.normal) * 0.7;
-      return d.vec4f(color * (0.8 + 0.2 * crease), 1);
+      return d.vec4f(color * (0.74 + 0.26 * crease), 1);
     },
   });
 

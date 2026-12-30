@@ -2,7 +2,8 @@
 // the part of the clipboard it should not have, and undoes everything
 
 import * as coroutines from '@typegpu/kit/coroutines';
-import type { cameras } from '@typegpu/kit';
+import type { cameras, Scope } from '@typegpu/kit';
+import { d } from 'typegpu';
 import { BOXERS, CARDS, COLOUR, PAST } from './designs.ts';
 import type { Desk } from './desk.ts';
 import { HISTORY } from './rope.ts';
@@ -11,6 +12,9 @@ import { SPAN, STUB } from './silk.ts';
 /** Height the hand carries silk at, over the desk, and where it takes hold at the slot. */
 const LIFT = 1.55;
 const TAKE = 0.75;
+/** How far along the silk from the slot it takes hold, and when it means to tug. */
+const GRIP = 0.4;
+const FIRM = 2.6;
 /** Seconds without a touch before the hand performs again. */
 const REST = 5;
 /** Seconds a copied silk flies before the button swallows. */
@@ -24,6 +28,8 @@ type Point = [number, number, number];
 export interface Told {
   readonly feed: number;
   readonly held: number;
+  /** Where the held silk is. */
+  readonly hold: readonly [number, number, number];
   readonly strain: number;
 }
 
@@ -32,18 +38,25 @@ const whole = () => Array.from({ length: HISTORY }, (_, i) => PAST[i % PAST.leng
 
 const ease = (t: number) => t * t * (3 - 2 * t);
 
-export function createAct(desk: Desk, view: cameras.OrbitCamera) {
+const pack = (designs: readonly number[]) =>
+  Array.from({ length: HISTORY / 4 }, (_, i) =>
+    d.vec4u(designs[i * 4]!, designs[i * 4 + 1]!, designs[i * 4 + 2]!, designs[i * 4 + 3]!),
+  );
+
+export function createAct(root: Scope, desk: Desk, view: cameras.OrbitCamera) {
   let history = whole();
-  const ghosts = coroutines.create();
+  /** The same, four to a vector for the rope's kernel. */
+  let packed = pack(history);
+  const ghosts = root.add(coroutines.create());
   let performing: coroutines.Coroutine | undefined;
   /** A tap on Paste, which throws out the next silk by itself. */
   let tossing: coroutines.Coroutine | undefined;
   let tossed = 0;
   let idle = Infinity;
   /** The last rope state read back. */
-  let told: Told = { feed: STUB, held: -1, strain: 0 };
+  let told: Told = { feed: STUB + 1, held: -1, hold: [0, 0, 0], strain: 0 };
 
-  const pointer = { x: 0.5, y: 0.5, held: false, start: false };
+  const pointer = { x: 0.5, y: 0.5, held: false, start: false, inside: false };
   /** Where the performing hand is, in the world. */
   const ghost = { at: [0, LIFT, 0] as Point, closed: false, shown: 0 };
   let undoing = 0;
@@ -55,9 +68,16 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
   let staring = false;
   /** The most rope the hand means to pull out. */
   let most = 1e6;
+  /** How far from the slot the hand takes hold. */
+  let reach = GRIP;
   let focus = 0;
   const pressed = [0, 0];
 
+  const setHistory = (designs: number[]) => {
+    history = designs;
+    packed = pack(history);
+  };
+  const wide = () => desk.layout.half > 5;
   const undo = () => {
     undoing = 0.4;
     pressed[1] = 1;
@@ -72,7 +92,11 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
   /** Puts what was copied next in line: in front, or behind what already shows. */
   const remember = () => {
     const next = told.feed < STUB + 0.3 ? 0 : Math.floor(told.feed / SPAN) + 2;
-    history = [...history.slice(0, next), copied, ...history.slice(next)].slice(0, HISTORY);
+    const turned = [...history];
+    // Past the end the rope repeats, and the copy takes the place that comes up next
+    if (next < HISTORY) turned.splice(next, 0, copied);
+    else turned[next % HISTORY] = copied;
+    setHistory(turned.slice(0, HISTORY));
   };
 
   function* move(to: Point, seconds: number, arc = 0, enough = () => false) {
@@ -84,6 +108,16 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
       ghost.at[1] += Math.sin(k * Math.PI) * arc;
     }
   }
+  /** Where the performing hand shows: on the silk it holds, however far ahead it pulls. */
+  const seen: Point = [0, LIFT, 0];
+  let attached = 0;
+  const show = (dt: number) => {
+    const holds = ghost.closed && told.held >= 0;
+    attached += ((holds ? 0.85 : 0) - attached) * Math.min(1, dt * 14);
+    for (const i of [0, 1, 2] as const) {
+      seen[i] = ghost.at[i] + (told.hold[i] - ghost.at[i]) * attached;
+    }
+  };
   const slot = (): Point => {
     const [x, y, z] = desk.mouth;
     return [x + 0.35, y + TAKE, z + 0.05];
@@ -96,68 +130,90 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
   const out = () => Math.floor(told.feed / SPAN);
 
   function* perform(warm: boolean): coroutines.Routine {
-    const jam = history.indexOf(BOXERS);
     let first = warm;
-    const stuck = () => out() >= jam - 1;
+    // Whatever a visitor left out goes back in before the trick
+    while (!warm && told.feed > STUB + 0.4) yield* coroutines.nextFrame();
     for (;;) {
+      const jam = history.indexOf(BOXERS);
+      const stuck = () => out() >= jam - 1;
+      most = jam * SPAN - 0.015;
       if (!first) {
-        yield* move(slot(), 0.55, 0.3);
-        yield* coroutines.seconds(0.08);
+        yield* move(slot(), 0.4, 0.3);
+        yield* coroutines.seconds(0.06);
       }
       // One long pull shows three of them, then hand over hand
-      for (let k = 0; !stuck() && k < 12; k++) {
+      for (let k = 0; !stuck() && k < 16; k++) {
         if (!first) {
           ghost.at = slot();
           pointer.start = true;
         }
         ghost.closed = true;
-        yield* move(spot(k), k === 0 ? 1.7 : Math.max(0.5, 0.82 - k * 0.07), 0.35, stuck);
+        const to = spot(k);
+        yield* move(to, k === 0 ? 1.45 : Math.max(0.5, 0.82 - k * 0.07), 0.35, stuck);
         first = false;
-        yield* coroutines.seconds(k === 0 ? 0.3 : 0.05);
+        if (k === 0) {
+          // A little slack, so the silks open and can be read
+          const slack: Point = wide() ? [to[0] - 0.9, LIFT - 0.35, to[2]] : [to[0], LIFT, to[2] - 0.9];
+          yield* move(slack, 0.3);
+          yield* coroutines.seconds(0.4);
+        }
         ghost.closed = false;
         if (stuck()) break;
         yield* move(slot(), k === 0 ? 0.36 : 0.26, 0.5);
       }
 
-      // Something is stuck. A tug, a harder tug
-      yield* coroutines.seconds(0.35);
-      yield* move(slot(), 0.4, 0.4);
+      // Something is stuck. A tug, a harder tug, and then with everything it has
+      yield* coroutines.seconds(0.2);
+      const [mx, , mz] = desk.mouth;
+      const far: Point = wide() ? [mx + 7.35, 2.2, mz - 0.6] : [mx + 3.4, 2.1, mz + 6.5];
+      /** A point `share` of the way there. */
+      const tug = (share: number): Point => [
+        mx + (far[0] - mx) * share,
+        LIFT,
+        mz + (far[2] - mz) * share,
+      ];
+      yield* move(tug(0.2), 0.35, 0.4);
       ghost.closed = true;
       pointer.start = true;
-      const wide = desk.layout.half > 5;
-      const [mx, , mz] = desk.mouth;
-      const near: Point = wide ? [mx + 3, LIFT, mz - 0.4] : [mx + 0.6, LIFT, mz + 3];
-      const far: Point = wide ? [mx + 4.45, 1.75, mz - 0.35] : [mx + 2.4, 1.9, mz + 3.7];
-      yield* move(near, 0.45);
-      yield* move([near[0] - 0.5, LIFT, near[2] - 0.1], 0.2);
-      const through = () => out() >= jam;
-      for (let k = 0; k < 6 && !through(); k++) {
-        yield* move([near[0] + 1.4 + k * 0.7, LIFT + 0.4, near[2]], 0.3, 0, through);
-        if (!through()) yield* move([near[0] + 0.5, LIFT, near[2]], 0.18, 0, through);
+      reach = FIRM;
+      yield* move(tug(0.34), 0.25);
+      for (const share of [0.4, 0.46]) {
+        yield* move(tug(share), 0.14);
+        yield* coroutines.seconds(0.16);
+        yield* move(tug(0.3), 0.18);
+        yield* coroutines.seconds(0.08);
       }
+      const through = () => out() >= jam;
+      most = (jam + 1) * SPAN + 1.3;
+      for (let k = 0; k < 12 && !through(); k++) {
+        yield* move(tug(0.52 + k * 0.05), 0.2, 0, through);
+      }
+      reach = GRIP;
       staring = true;
-      most = (jam + 1) * SPAN + 0.35;
-      yield* move(far, 0.55);
-      yield* coroutines.seconds(1.4);
+      yield* move(far, 0.45);
+      yield* coroutines.seconds(1.15);
       staring = false;
 
       // Mortified
       ghost.closed = false;
       const { undo: button } = desk.layout;
-      yield* move([button.x + 0.5, 0.5, button.z + 0.15], 0.42, 0.2);
-      yield* coroutines.seconds(0.1);
+      yield* move([button.x + 0.95, 0.5, button.z + 0.2], 0.4, 0.2);
+      pressed[1] = 1;
+      yield* coroutines.seconds(0.2);
       undo();
       most = 1e6;
       while (told.feed > STUB + 0.4) yield* coroutines.nextFrame();
-      yield* coroutines.seconds(0.5);
+      yield* coroutines.seconds(0.3);
 
       // And copies something decent
-      const at = CARDS.indexOf(COLOUR);
-      const { x, z } = desk.layout.cards[at]!;
-      yield* move([x + 0.3, 0.4, z + 0.2], 0.45, 0.2);
-      copy(at);
-      yield* coroutines.seconds(FLIGHT + GULP + 0.35);
-      history = whole();
+      const { x, z } = desk.layout.cards[CARDS.indexOf(COLOUR)]!;
+      yield* move([x + 0.3, 0.4, z + 0.2], 0.35, 0.2);
+      copy(CARDS.indexOf(COLOUR));
+      yield* coroutines.seconds(0.3);
+      yield* move([desk.mouth[0] + 1.3, LIFT, desk.mouth[2] + 0.9], 0.5, 0.2);
+      while (swallow > 0) yield* coroutines.nextFrame();
+      yield* coroutines.seconds(0.05);
+      setHistory(whole());
     }
   }
 
@@ -179,6 +235,7 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
     tossing = undefined;
     staring = false;
     most = 1e6;
+    reach = GRIP;
     ghost.closed = false;
     idle = 0;
   };
@@ -211,8 +268,10 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
         stop();
         view.rayAt(x, y, ray);
         const [px, , pz] = over(0.2);
-        // A press on undo, or on a card, counts even when the finger slips
-        if (desk.at(px, pz) === CARDS.length + 1) return undo();
+        // A press on Undo counts even when the finger slips, and one on Paste takes what shows
+        const at = desk.at(px, pz);
+        if (at === CARDS.length + 1) return undo();
+        pointer.inside = at === CARDS.length;
         pointer.start = true;
         undoing = 0;
       }
@@ -239,13 +298,15 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
       return ease(focus);
     },
     ghost,
+    /** Where to draw it. */
+    seen,
     /** Moves the act on by `dt` and returns what the rope's kernel should do. */
     update(dt: number, warm: boolean) {
       idle += dt;
       if (!pointer.held && idle > REST && !performing) {
         if (warm) {
           ghost.at = [desk.mouth[0] + 2.6, LIFT, desk.mouth[2] - 0.35];
-          if (desk.layout.half < 5) ghost.at = [desk.mouth[0] + 0.5, LIFT, desk.mouth[2] + 2.4];
+          if (!wide()) ghost.at = [desk.mouth[0] + 0.5, LIFT, desk.mouth[2] + 2.4];
           ghost.closed = true;
           pointer.start = true;
         } else {
@@ -260,8 +321,14 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
       ghost.shown += (shown - ghost.shown) * Math.min(1, dt * 9);
       if (warm) ghost.shown = 1;
 
+      show(dt);
+
       undoing -= dt;
-      if (undoing <= 0 && undoing > -dt && told.feed > STUB + 0.3) undoing = 0.05;
+      if (undoing <= 0 && undoing > -dt) {
+        // It winds until all is in, and the button gulps
+        if (told.feed > STUB + 0.3) undoing = 0.05;
+        else pressed[0] = 1;
+      }
       swallow -= dt;
       home = STUB;
       if (swallow <= GULP && swallow > 0) home = -1.2;
@@ -290,7 +357,7 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
         target,
         ray,
         undo: undoing > 0,
-        close: !!played,
+        close: played || pointer.inside ? reach : 0,
         most,
         home,
         copies,
@@ -310,6 +377,9 @@ export function createAct(desk: Desk, view: cameras.OrbitCamera) {
     },
     get history() {
       return history;
+    },
+    get packed() {
+      return packed;
     },
   };
 }
