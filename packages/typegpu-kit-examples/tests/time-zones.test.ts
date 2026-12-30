@@ -2,7 +2,7 @@
 
 import { d } from 'typegpu';
 import { describe, expect, it } from 'vitest';
-import { CAST, doing, joins, localHour } from '../src/time-zones/cast.ts';
+import { bestOf, CAST, doing, joins, localHour } from '../src/time-zones/cast.ts';
 import { seasonOf, sunOver } from '../src/time-zones/sun.ts';
 
 const JUNE = 170;
@@ -30,12 +30,16 @@ describe('time-zones', () => {
     expect(over('Svalbard', 11, 355).x).toBeLessThan(-10);
   });
 
-  it('finds no hour of any day that works for everyone', () => {
-    for (const day of [1, JUNE]) {
+  it('finds no hour of any day that works for everyone, and one in June that misses one', () => {
+    for (let day = 1; day <= 365; day += 7) {
       for (let hour = 0; hour < 24; hour += 0.25) {
         const free = CAST.filter((who) => joins(doing(who, localHour(who, hour, day))[1]));
-        expect(free.length).toBeLessThan(CAST.length);
+        expect(free.length).toBeLessThanOrEqual(bestOf(day).count);
       }
+      expect(bestOf(day).count).toBeLessThan(CAST.length);
     }
+    const { hour, count, missing } = bestOf(JUNE);
+    expect(count).toBe(CAST.length - 1);
+    expect(joins(doing(CAST[missing]!, localHour(CAST[missing]!, hour, JUNE))[1])).toBe(false);
   });
 });

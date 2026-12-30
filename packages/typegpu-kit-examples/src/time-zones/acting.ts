@@ -110,11 +110,11 @@ function pose(out: Float32Array, { act, night }: Role, t: number, who: number) {
     out[AT.smile] = 1;
   } else if (act === 'party') {
     const hop = abs(sin(t * 4.2));
-    put(AT.head, [sin(t * 4.2) * 0.12, 1.24 + hop * 0.12, -0.26]);
+    put(AT.head, [sin(t * 4.2) * 0.12, 1.14 + hop * 0.1, -0.26]);
     face(sin(t * 2.1) * 0.3, -0.05, sin(t * 4.2) * 0.2);
-    put(AT.chest, [sin(t * 4.2) * 0.05, 0.42 + hop * 0.12, -0.5]);
-    put(AT.left, [-0.86 + sin(t * 4.2) * 0.12, 1.5 + hop * 0.22, -0.2]);
-    put(AT.right, [0.86 + sin(t * 4.2) * 0.12, 1.5 + (1 - hop) * 0.22, -0.2]);
+    put(AT.chest, [sin(t * 4.2) * 0.05, 0.36 + hop * 0.1, -0.5]);
+    put(AT.left, [-0.86 + sin(t * 4.2) * 0.12, 1.42 + hop * 0.22, -0.2]);
+    put(AT.right, [0.86 + sin(t * 4.2) * 0.12, 1.42 + (1 - hop) * 0.22, -0.2]);
     out[AT.mouth] = 0.55 + hop * 0.3;
     out[AT.smile] = 1;
     out[AT.hat] = 1;

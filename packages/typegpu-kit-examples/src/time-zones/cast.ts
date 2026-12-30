@@ -16,8 +16,18 @@ export type Act =
 /** From this local hour on, until the next line. */
 type Line = readonly [from: number, act: Act, says: string];
 
+/** What someone says on days with a midnight sun, by what they say on others. */
+const MIDNIGHT_SUN: Readonly<Record<string, string>> = {
+  'cannot sleep': 'what is night?',
+  'sleeping in': 'asleep in broad day',
+  'still up': 'still sunny',
+  'replied at once': 'next sunset: August',
+};
+
 export interface Colleague {
   readonly city: string;
+  /** The city's three letters, where there is no room for more. */
+  readonly code: string;
   /** Degrees north and east. */
   readonly place: readonly [north: number, east: number];
   /** Hours ahead of UTC in winter and in summer, by the northern months. */
@@ -40,6 +50,7 @@ export interface Colleague {
 export const CAST: readonly Colleague[] = [
   {
     city: 'Honolulu',
+    code: 'HNL',
     place: [21.31, -157.86],
     offset: [-10, -10],
     faces: 264,
@@ -60,6 +71,7 @@ export const CAST: readonly Colleague[] = [
   },
   {
     city: 'New York',
+    code: 'NYC',
     place: [40.71, -74.01],
     offset: [-5, -4],
     faces: 90,
@@ -81,6 +93,7 @@ export const CAST: readonly Colleague[] = [
   },
   {
     city: 'Rio',
+    code: 'RIO',
     place: [-22.91, -43.17],
     offset: [-3, -3],
     faces: 20,
@@ -100,6 +113,7 @@ export const CAST: readonly Colleague[] = [
   },
   {
     city: 'Lisbon',
+    code: 'LIS',
     place: [38.72, -9.14],
     offset: [0, 1],
     faces: 271,
@@ -120,6 +134,7 @@ export const CAST: readonly Colleague[] = [
   },
   {
     city: 'Svalbard',
+    code: 'LYR',
     place: [78.22, 15.65],
     offset: [1, 2],
     faces: 18,
@@ -128,17 +143,18 @@ export const CAST: readonly Colleague[] = [
     shirt: '#e4572e',
     hair: '#e9b44c',
     trim: '#5b8e7d',
-    relieved: ['shades', 'next sunset: August'],
+    relieved: ['shades', 'replied at once'],
     day: [
-      [0, 'shades', 'what is night?'],
-      [4, 'asleep', 'asleep in broad day'],
+      [0, 'shades', 'cannot sleep'],
+      [4, 'asleep', 'sleeping in'],
       [10, 'yawn', 'what day is it?'],
       [11.5, 'work', 'free'],
-      [20, 'shades', 'still sunny'],
+      [20, 'shades', 'still up'],
     ],
   },
   {
     city: 'Nairobi',
+    code: 'NBO',
     place: [-1.29, 36.82],
     offset: [3, 3],
     faces: 263,
@@ -159,6 +175,7 @@ export const CAST: readonly Colleague[] = [
   },
   {
     city: 'Kathmandu',
+    code: 'KTM',
     place: [27.72, 85.32],
     offset: [5.75, 5.75],
     faces: 95,
@@ -179,6 +196,7 @@ export const CAST: readonly Colleague[] = [
   },
   {
     city: 'Tokyo',
+    code: 'TYO',
     place: [35.68, 139.69],
     offset: [9, 9],
     faces: 281,
@@ -199,6 +217,7 @@ export const CAST: readonly Colleague[] = [
   },
   {
     city: 'Auckland',
+    code: 'AKL',
     place: [-36.85, 174.76],
     offset: [13, 12],
     faces: 31,
@@ -236,6 +255,33 @@ export function doing(who: Colleague, local: number): Line {
   let now = who.day[0]!;
   for (const line of who.day) if (local >= line[0]) now = line;
   return now;
+}
+
+/** A caption, which knows whether the sun is up all day. */
+export const saying = (says: string, midnightSun: boolean): string =>
+  (midnightSun ? MIDNIGHT_SUN[says] : undefined) ?? says;
+
+/** The middle of the longest time of a day when the most can join, and someone who can't. */
+export function bestOf(day: number): { hour: number; count: number; missing: number } {
+  const slots = 96;
+  const free = Array.from({ length: slots }, (_, slot) =>
+    CAST.map((who) => joins(doing(who, localHour(who, ((slot + 0.5) * 24) / slots, day))[1])),
+  );
+  const counts = free.map((row) => row.filter(Boolean).length);
+  const count = Math.max(...counts);
+  let from = 0;
+  let long = 0;
+  for (let slot = 0; slot < slots; slot++) {
+    let run = 0;
+    while (run < slots && counts[(slot + run) % slots] === count) run++;
+    if (run > long) [from, long] = [slot, run];
+  }
+  const middle = (from + long / 2) % slots;
+  return {
+    hour: (middle * 24) / slots,
+    count,
+    missing: Math.max(0, free[Math.floor(middle)]!.indexOf(false)),
+  };
 }
 
 const two = (n: number) => String(n).padStart(2, '0');

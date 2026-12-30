@@ -40,6 +40,9 @@ export const Page = d.struct({
   rows: d.arrayOf(Row, COUNT),
   /** Each letter's middle in pixels, its half width, which is 0 while it is away, and its turn. */
   letters: d.arrayOf(d.vec4f, COUNT),
+  /** The speech bubble's middle and half size in pixels, and which side its tail is on. */
+  bubble: d.vec4f,
+  tail: d.f32,
 });
 
 export function createPage(root: Scope, tables: Tables) {
@@ -125,7 +128,9 @@ export function createPage(root: Scope, tables: Tables) {
       string = std.min(string, sdLine(at, first, d.vec2f(first.x, -bar.w - reach)));
       string = std.min(string, sdLine(at, last, d.vec2f(last.x, bar.w + reach)));
       const knob = std.length(at - d.vec2f(first.x, -bar.w - reach)) - 7.5 * scale;
-      const core = std.min(std.min(string - 1.6 * scale, bead), knob);
+      // It lets go of the beads once all are home
+      const loose = page.$.done * 5 * scale;
+      const core = std.min(std.min(string - 1.6 * scale + loose, bead), knob + loose * 3);
       const halo = std.saturate(0.5 - (core - 2 * scale));
       color = std.mix(color, paper, halo);
       alpha = std.max(alpha, halo * std.saturate(0.5 - band));
@@ -227,5 +232,32 @@ export function createPage(root: Scope, tables: Tables) {
     },
   });
 
-  return { page, calendar, button, letters, pointer };
+  /** What someone answers when asked. */
+  const bubble = passes.drawing({
+    label: 'bubble',
+    Vertex,
+    draw: (pass) => pass.draw(4),
+    primitive: { topology: 'triangle-strip' },
+    blend,
+    at: (vertexIndex) => {
+      'use gpu';
+      return cornerOf(page.$.bubble, page.$.bubble.w * 0.9, vertexIndex);
+    },
+    pixelOf: ({ at }) => {
+      'use gpu';
+      const half = page.$.bubble.zw;
+      const rim = 2.2 * page.$.scale;
+      const cloud = sdRoundedBox2d(at, half, half.y * 0.72);
+      // The tail narrows from the bubble's foot towards whoever speaks
+      const p = d.vec2f(at.x * page.$.tail, at.y) / half.y;
+      const along = std.saturate((p.y - 0.6) / 0.8);
+      const tail = sdLine(p, d.vec2f(0.55, 0.6), d.vec2f(1.15, 1.4)) - std.mix(0.36, 0.03, along);
+      const shape = std.min(cloud, tail * half.y);
+      const alpha = std.saturate(0.5 - (shape - rim)) * std.step(1, half.y);
+      const color = std.mix(ink, d.vec3f(1), std.saturate(0.5 - shape));
+      return d.vec4f(color * alpha, alpha);
+    },
+  });
+
+  return { page, calendar, button, letters, bubble, pointer };
 }

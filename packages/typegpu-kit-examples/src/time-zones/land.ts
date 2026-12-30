@@ -147,14 +147,14 @@ export const landAt = (under: d.v3f, p: d.v2f, mark: number, city: number) => {
     }
     case 1: {
       // Towers, one with a stepped crown and a mast
-      color = blocks(color, p, d.vec3f(0.34, 0.33, 0.38), d.vec4f(0.2, 0.15, 0.66, 5), 0.45, 0);
+      color = blocks(color, p, d.vec3f(0.34, 0.33, 0.38), d.vec4f(0.2, 0.15, 0.66, 5), 0.3, 0);
       const x = std.abs(q.x);
       let tower = std.max(x - 0.17, p.y - 0.78);
       tower = std.min(tower, std.max(x - 0.125, p.y - 0.94));
       tower = std.min(tower, std.max(x - 0.08, p.y - 1.05));
       tower = std.min(tower, std.max(x - 0.045 * std.saturate((1.4 - p.y) * 3), p.y - 1.4));
       const strip = std.step(0.5, std.fract(q.x * 21)) * std.step(p.y, 0.94);
-      let stone = lit(d.vec3f(0.5, 0.43, 0.36) * (1 - strip * 0.3), 0.08);
+      let stone = lit(d.vec3f(0.34, 0.29, 0.26) * (1 - strip * 0.3), 0.04);
       const crown = std.smoothstep(0.76, 0.98, p.y) * night;
       stone += d.vec3f(1, 0.72, 0.36) * crown * 0.75;
       randf.seed2(std.floor(d.vec2f(q.x * 21, p.y * 16)));

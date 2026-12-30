@@ -36,6 +36,8 @@ export const POSE_FLOATS = d.sizeOf(Pose) / 4;
 /** The colleague this pixel is about, read once from the buffers. */
 export const who = tgpu.privateVar(Pose);
 export const row = tgpu.privateVar(d.u32);
+/** 1 where the window has room for the lamp. */
+export const roomy = tgpu.privateVar(d.f32);
 
 /** What a surface is made of, as `field` returns beside the distance. */
 export const OF = {
@@ -180,7 +182,13 @@ const headOf = (p: d.v3f) => {
   let near = nearer(
     d.vec2f(skull, OF.skin),
     // Hair is tucked under a hat
-    d.vec2f(std.max(hairOf(p) + tucked * 0.05, p.y - 1.1 + tucked * 0.72), OF.hair),
+    d.vec2f(
+      std.max(
+        hairOf(p) + tucked * 0.05 + who.$.rightElbow.w * 0.09,
+        p.y - 1.1 + who.$.leftElbow.w * 0.72 + who.$.rightElbow.w * 0.6,
+      ),
+      OF.hair,
+    ),
   );
 
   const cap = who.$.leftElbow.w;
@@ -188,7 +196,7 @@ const headOf = (p: d.v3f) => {
     // A nightcap that falls to one side
     // It drops onto the head from above
     const gone = (1 - cap) * 0.28;
-    const c = p - d.vec3f(0, (1 - cap) * 1.1, 0);
+    const c = p - d.vec3f(0, (1 - cap) * 0.7, 0);
     const band =
       std.length(d.vec2f(std.length((c - d.vec3f(0, 0.3, -0.05)).xz) - 0.5, c.y - 0.3)) - 0.1;
     let cloth = std.max(std.length(c - d.vec3f(0, 0.12, -0.05)) - 0.62, 0.3 - c.y);
@@ -208,7 +216,7 @@ const headOf = (p: d.v3f) => {
   }
   const hat = who.$.rightElbow.w;
   if (hat > 0.02) {
-    const at = p - d.vec3f(0.1, 0.5 + (1 - hat) * 1.1, -0.02);
+    const at = p - d.vec3f(0.1, 0.5 + (1 - hat) * 0.7, -0.02);
     near = nearer(near, d.vec2f(cone(at, 0.31, 0.6) + (1 - hat) * 0.25, OF.hat));
   }
   const shades = who.$.right.w;
@@ -264,16 +272,21 @@ export const field = (point: d.v3f) => {
   let near = d.vec2f(desk, OF.desk);
   near = nearer(near, d.vec2f(sdRoundedBox3d(point - KEYS.middle, KEYS.half, 0.04), OF.keyboard));
 
-  // The lamp stands on the side the window's view is
-  const foot = sdCapsule(point, d.vec3f(1.3, 0.02, -0.25), d.vec3f(1.3, 0.05, -0.25), 0.17);
-  const stem = std.min(
-    sdCapsule(point, d.vec3f(1.3, 0, -0.25), d.vec3f(1.42, 0.66, -0.25), 0.028),
-    sdCapsule(point, d.vec3f(1.42, 0.66, -0.25), d.vec3f(1.17, 1.06, -0.12), 0.028),
-  );
-  const tilted = turned(point - (LAMP - d.vec3f(0, 0.03, 0)), d.vec4f(0, 0, -0.17, 0.985));
-  const shade = std.max(cone(tilted, 0.25, 0.32), 0.1 - std.length(tilted - d.vec3f(0, -0.02, 0)));
-  near = nearer(near, d.vec2f(std.min(foot, stem), OF.metal));
-  near = nearer(near, d.vec2f(shade, OF.shade));
+  if (roomy.$ > 0.5) {
+    // The lamp stands on the side the window's view is
+    const foot = sdCapsule(point, d.vec3f(1.3, 0.02, -0.25), d.vec3f(1.3, 0.05, -0.25), 0.17);
+    const stem = std.min(
+      sdCapsule(point, d.vec3f(1.3, 0, -0.25), d.vec3f(1.42, 0.66, -0.25), 0.028),
+      sdCapsule(point, d.vec3f(1.42, 0.66, -0.25), d.vec3f(1.17, 1.06, -0.12), 0.028),
+    );
+    const tilted = turned(point - (LAMP - d.vec3f(0, 0.03, 0)), d.vec4f(0, 0, -0.17, 0.985));
+    const shade = std.max(
+      cone(tilted, 0.25, 0.32),
+      0.1 - std.length(tilted - d.vec3f(0, -0.02, 0)),
+    );
+    near = nearer(near, d.vec2f(std.min(foot, stem), OF.metal));
+    near = nearer(near, d.vec2f(shade, OF.shade));
+  }
 
   // The mug and its handle
   const cup = turned(

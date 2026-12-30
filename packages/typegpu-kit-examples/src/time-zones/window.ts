@@ -6,10 +6,10 @@ import { passes, tone, type Scope } from '@typegpu/kit';
 import { perlin2d, randf } from '@typegpu/noise';
 import { sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, type TgpuBuffer, type TgpuUniform, type UniformFlag } from 'typegpu';
-import { field, KEYS, LAMP, Look, OF, Pose, row, toHead, who } from './body.ts';
+import { field, KEYS, LAMP, Look, OF, Pose, roomy, row, toHead, who } from './body.ts';
 import { dogFace, faceAt } from './paint.ts';
 import { landAt, Outdoors, outdoors } from './land.ts';
-import { DEGREE, falling, NO, YES } from './palette.ts';
+import { DEGREE, falling, NO, PAPER, YES } from './palette.ts';
 import type { Tables } from './tables.ts';
 
 export const COUNT = 9;
@@ -38,6 +38,8 @@ export const Pane = d.struct({
   asleep: d.f32,
   /** Which side of the window the colleague sits on, in units. */
   side: d.f32,
+  /** 1 while the page looks at someone else. */
+  dim: d.f32,
   /** The caption plate's height in pixels. */
   plate: d.f32,
 });
@@ -46,6 +48,7 @@ export const Panes = d.arrayOf(Pane, COUNT);
 
 const yes = d.vec3f(...YES);
 const no = d.vec3f(...NO);
+const paper = d.vec3f(...PAPER);
 
 export interface WindowOptions {
   readonly tables: Tables;
@@ -181,6 +184,7 @@ export function createWindows(root: Scope, options: WindowOptions) {
       row.$ = vertex.row;
       who.$ = Pose(poses.$[vertex.row]);
       const fine = 1 / pane.unit;
+      roomy.$ = std.step(1.6, pane.rect.z * fine);
       const time = seconds.$ + d.f32(vertex.row) * 1.7;
 
       // Units, from the foot of the desk up
@@ -221,7 +225,6 @@ export function createWindows(root: Scope, options: WindowOptions) {
       // Deeper as the sun gets low, so its disc stands out
       const golden = falling(1, 14, pane.sun.x) * std.smoothstep(-5, 2, pane.sun.x);
       const bright = vertex.exposure * (1 - 0.4 * golden);
-      const haze = tables.skyAt(1.2, wrapped, pane.sun.x) * bright;
       const night = falling(-5, 1.5, pane.sun.x);
       const glare = std.max(std.max(vertex.sun.x, vertex.sun.y), vertex.sun.z);
       const behind = std.cos(pane.sun.y * DEGREE);
@@ -272,6 +275,7 @@ export function createWindows(root: Scope, options: WindowOptions) {
         color = std.mix(color, lining, cloud * (1 - share * 0.5));
 
         // The city, lit where the sun stands on this side of it
+        const haze = tables.skyAt(1.2, wrapped, pane.sun.x) * bright;
         const steep = std.sin(std.max(pane.sun.x, 0) * DEGREE);
         outdoors.$ = Outdoors({
           sky: vertex.sky + d.vec3f(0.006, 0.007, 0.012) * night,
@@ -281,7 +285,7 @@ export function createWindows(root: Scope, options: WindowOptions) {
           fine,
           seconds: time,
         });
-        const mark = -std.sign(pane.side) * std.min(1.12, pane.rect.z * fine * 0.62);
+        const mark = -std.sign(pane.side) * std.min(1.12, pane.rect.z * fine * 0.66);
         color = landAt(color, at - d.vec2f(0, VIEW.horizon), mark, d.i32(vertex.row));
       }
 
@@ -300,7 +304,7 @@ export function createWindows(root: Scope, options: WindowOptions) {
         const open = std.saturate(0.35 + field(point + normal * 0.16).x * 4.4);
         // The window lights from behind, and the room gives some of it back
         const pale = d.vec3f(1.12, 1, 0.86) * tone.luminance(vertex.sky);
-        const room = std.mix(vertex.sky, pale, 0.6) * (1.25 + normal.y * 0.35);
+        const room = std.mix(vertex.sky, pale, 0.6) * (1.42 + normal.y * 0.35);
         let light = room + d.vec3f(0.03, 0.032, 0.055);
         const inside = std.smoothstep(-0.05, 0.25, behind);
         let shadow = d.f32(1);
@@ -339,13 +343,15 @@ export function createWindows(root: Scope, options: WindowOptions) {
           body += (looks.$[row.$].trim * 0.5 + warm * 0.5) * lamp * 0.75;
         }
         if (made === OF.dark) {
+          // Dark glasses show the horizon
+          const haze = tables.skyAt(1.2, wrapped, pane.sun.x) * bright;
           body += haze * std.smoothstep(0.55, 0.95, normal.y + normal.x * 0.4) * 0.8;
         }
         color = d.vec3f(body);
       }
       // The bulb's bloom
       const bulb = std.length(at - d.vec2f(LAMP.x + pane.side, LAMP.y + 0.02));
-      color += warm * lamp * (0.05 / (bulb * bulb * 6 + 0.14)) * 0.55;
+      color += warm * lamp * roomy.$ * (0.05 / (bulb * bulb * 6 + 0.14)) * 0.55;
 
       // A little more colour than the eye would see, as film gives
       const grey = d.vec3f(tone.luminance(color));
@@ -371,6 +377,7 @@ export function createWindows(root: Scope, options: WindowOptions) {
 
       // The caption plate on the front of the desk
       shown = std.mix(shown, std.mix(no, yes, pane.joins), std.saturate(plate + 0.5));
+      shown = std.mix(shown, paper, pane.dim * 0.55);
       const corner = std.min(pane.rect.w, pane.rect.z) * 0.12;
       const edge = sdRoundedBox2d(vertex.at, pane.rect.zw, corner);
       return (

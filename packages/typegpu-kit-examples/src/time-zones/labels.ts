@@ -19,6 +19,7 @@ const PAGE = [
   'note',
   'button',
   'clock',
+  'bubble',
   'h0',
   'h6',
   'h12',
@@ -47,6 +48,12 @@ export interface Words {
   readonly head: number;
   readonly pressed: number;
   readonly sent: boolean;
+  /** What the speech bubble says, its middle in pixels and its size against its largest. */
+  readonly bubble: {
+    readonly says: string;
+    readonly at: readonly [x: number, y: number];
+    readonly size: number;
+  };
 }
 
 export function createLabels(root: Scope, baked: text.Baked) {
@@ -124,6 +131,18 @@ export function createLabels(root: Scope, baked: text.Baked) {
         { em: s(wide ? 18.5 : 15), align: 'center', baseline: 'middle', tracking: -0.01 },
         words.sent ? [...PAPER, 1] : DARK,
       );
+      const { bubble } = words;
+      put(
+        own('bubble'),
+        bubble.size > 0.05 ? bubble.says : '',
+        bubble.at,
+        {
+          em: s(wide ? 34 : 22) * Math.max(0.05, bubble.size),
+          align: 'center',
+          baseline: 'middle',
+        },
+        DARK,
+      );
       const headX = bar.x + bar.width * words.head;
       const room = s(wide ? 48 : 40);
       put(
@@ -143,7 +162,7 @@ export function createLabels(root: Scope, baked: text.Baked) {
           FAINT,
         );
       });
-      CAST.forEach(({ city }, i) => {
+      CAST.forEach(({ city, code }, i) => {
         const pane = stage.panes[i]!;
         const { time, says, joins } = words.each[i]!;
         const color: Tint = joins > 0.5 ? INK : PAPER;
@@ -169,9 +188,9 @@ export function createLabels(root: Scope, baked: text.Baked) {
         );
         put(
           label + 2,
-          wide ? city : '',
-          [bar.x - s(10), bar.y + ((i + 0.5) / CAST.length) * bar.height],
-          { em: s(11), align: 'right', baseline: 'middle' },
+          wide ? city : code,
+          [bar.x - s(wide ? 10 : 4), bar.y + ((i + 0.5) / CAST.length) * bar.height],
+          { em: s(wide ? 11 : 8.5), align: 'right', baseline: 'middle' },
           [...INK, 0.75],
         );
       });

@@ -14,11 +14,11 @@ import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
 import { createSound } from './audio.ts';
 import { createActing, type Role } from './acting.ts';
-import { CAST, clockFace, doing, joins, localHour } from './cast.ts';
+import { bestOf, CAST, clockFace, doing, joins, localHour, saying } from './cast.ts';
 import { createLabels } from './labels.ts';
 import { createPage, SLOTS } from './page.ts';
 import { DONE, INK, PAPER } from './palette.ts';
-import { createShow, MISSING, type Aim } from './show.ts';
+import { createShow, type Aim } from './show.ts';
 import { stageOf, type Stage } from './stage.ts';
 import { seasonOf, sunOver } from './sun.ts';
 import { createTables } from './tables.ts';
@@ -76,7 +76,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       trim: linear(trim),
     })),
   });
-  const { page, calendar, button, letters, pointer } = createPage(root, tables);
+  const { page, calendar, button, letters, bubble, pointer } = createPage(root, tables);
   const labels = createLabels(root, options.font);
 
   const screen = targets.create(root, surface, { flat: { format: 'rgba8unorm', sampled: true } });
@@ -84,7 +84,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   wall.add(windows, calendar, button);
   const smooth = post.fxaa(root, { format: surface.format, source: screen.flat });
   const words = passes.create(root, { color: surface });
-  words.add(letters, labels.drawing, pointer);
+  words.add(letters, bubble, labels.drawing, pointer);
   await root.compile();
 
   const places = CAST.map(({ place: [north, east] }) => d.vec2f(north, east));
@@ -104,8 +104,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       }
       return best;
     });
-  const show = createShow(COUNT);
-  show.prefer(golden());
+  const show = createShow(COUNT, bestOf(values.day), golden());
 
   /** The quarters of the day each colleague can join, as bits. */
   const freeOf = (i: number) => {
@@ -125,6 +124,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const snoring = new Float32Array(COUNT);
   const bounce = clock.spring({ stiffness: 260, damping: 15, value: 1 });
   let counted = -1;
+  /** How green the page has gone, from 0 to 1. */
+  let done = 0;
   let sized = [surface.width, surface.height] as const;
   let stage: Stage = stageOf(...sized);
 
@@ -146,7 +147,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         season = seasonOf(values.day);
         sunny = d.vec2f(season.declination, season.ahead);
         open = CAST.map((_, i) => freeOf(i));
-        show.prefer(golden());
+        show.plan(bestOf(values.day), golden());
       }
     },
     actions: { 'make it an email': () => show.send() },
@@ -187,13 +188,14 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let aimed: Aim = 'playhead';
   let short: readonly [x: number, y: number] = [0, 0];
   let grip = 0;
+  let hourWas = show.hour;
   const targetOf = (aim: Aim): readonly [x: number, y: number] => {
     const { bar, button: box } = stage;
     if (aim === 'button') return [box.x + box.width * 0.72, box.y + box.height * 0.5];
     if (aim === 'playhead')
       return [bar.x + (bar.width * show.hour) / 24, bar.y + bar.height * 0.62];
-    const { x, y, width, height, side, unit } = stage.panes[MISSING]!;
-    return [x + width / 2 + side * unit, y + height * 0.56];
+    const { x, y, width, height, side, unit } = stage.panes[show.missing]!;
+    return [x + width / 2 + side * unit + unit * 0.3, y + height * 0.68];
   };
   /** Moves the loop's own pointer by `dt` seconds. */
   const pointerAfter = (dt: number) => {
@@ -204,6 +206,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       short = [short[0] + wasX - x, short[1] + wasY - y];
       aimed = aim;
     }
+    // At midnight the playhead starts over on the left, and the pointer goes after it
+    const jump = hourWas - show.hour;
+    if (aim === 'playhead' && Math.abs(jump) > 12) {
+      short = [short[0] + (jump / 24) * stage.bar.width, short[1]];
+    }
+    hourWas = show.hour;
     const left = Math.exp(-dt * 7);
     short = [short[0] * left, short[1] * left];
     grip += (show.tapping - grip) * clock.ease(dt, 25);
@@ -230,6 +238,20 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     );
   };
 
+  /** The speech bubble's size, from 0 to 1, and its place beside the head of whoever was asked. */
+  const pop = clock.spring({ stiffness: 420, damping: 20, value: 0 });
+  const bubbleAt = () => {
+    const { x, y, width, side, unit } = stage.panes[show.asked]!;
+    const { scale, wide } = stage;
+    const way = side > 0 ? -1 : 1;
+    const room = wide ? 1.28 : 0.42;
+    return {
+      at: [x + width / 2 + side * unit + way * room * unit, y + (wide ? 48 : 26) * scale] as const,
+      half: [(wide ? 44 : 27) * scale, (wide ? 27 : 17) * scale] as const,
+      tail: -way,
+    };
+  };
+
   return {
     settings,
     pointing,
@@ -245,17 +267,19 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       show.update(dt, values.pace);
 
       let count = 0;
+      let answered = 0;
       const soft = counted < 0 ? 1 : clock.ease(dt, 14);
       const each = CAST.map((who, i) => {
         const hour = show.hourOf(i);
         const local = localHour(who, hour, values.day);
         // Nobody changes plans while the skies are on their way
-        const [, planned, saying] = doing(who, localHour(who, show.hour, values.day));
+        const [, planned, says] = doing(who, localHour(who, show.hour, values.day));
         const mailed = show.mailed(i);
         const act = show.actOf(i, planned, who.relieved[0]);
         const sun = sunOver(places[i]!, hour, sunny);
         const free = mailed || joins(planned);
         if (free) count++;
+        if (mailed) answered++;
         if (counted >= 0 && free !== (joining[i] === 1) && !mailed) sound.turn(i, free);
         joining[i] = free ? 1 : 0;
         roles[i] = { act, night: Math.min(1, Math.max(0, (3 - sun.x) / 8)) };
@@ -264,19 +288,23 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         snoring[i]! += ((act === 'asleep' ? 1 : 0) - snoring[i]!) * soft;
         return {
           time: clockFace(local),
-          says: mailed
-            ? who.relieved[1]
-            : show.poked(i)
-              ? joins(planned)
-                ? 'hey!'
-                : 'no.'
-              : saying,
+          says: saying(mailed ? who.relieved[1] : says, who.place[0] + season.declination > 90.5),
           joins: joined[i]!,
           hour,
           sun: d.vec2f(sun.x, turnTo(sun.y, who.faces)),
         };
       });
+      // Everyone is happy only once the last letter is there
+      const happy = answered === COUNT;
+      if (!happy) count = Math.min(count, COUNT - 1);
+      done += ((happy ? 1 : 0) - done) * clock.ease(dt, 12);
       acting.update(roles, frame.time, dt);
+      pop.step(show.asking ? 1 : 0, dt);
+      const size = Math.max(0, pop.value);
+      const { at, half, tail } = bubbleAt();
+      const refused = !joins(
+        doing(CAST[show.asked]!, localHour(CAST[show.asked]!, show.hour, values.day))[1],
+      );
       panes.write(
         stage.panes.map((pane, i) => ({
           rect: d.vec4f(
@@ -291,6 +319,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           party: partying[i]!,
           asleep: snoring[i]!,
           side: pane.side,
+          dim: i === show.asked ? 0 : Math.min(1, size),
           plate: stage.plate,
         })),
       );
@@ -300,9 +329,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         season: sunny,
         scale: stage.scale,
         pressed: show.pressed,
-        done: show.done,
+        done,
         pointer: pointerAfter(dt),
         letters: CAST.map((_, i) => letterAt(i)),
+        bubble: d.vec4f(...at, half[0] * size, half[1] * size),
+        tail,
         rows: each.map(({ hour }, i) => ({
           place: places[i]!,
           hour,
@@ -311,12 +342,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       });
 
       if (count !== counted) {
-        if (counted >= 0) bounce.velocity = count === COUNT ? 5 : 1.6;
-        if (count === COUNT) sound.chord();
+        if (counted >= 0) bounce.velocity = happy ? 5 : 1.6;
+        if (happy) sound.chord();
         counted = count;
       }
       bounce.step(1, dt);
-      const happy = count === COUNT;
       const hour = show.hour;
       labels.update(stage, {
         title: happy ? 'This could have been an email' : 'Find a time that works for everyone',
@@ -325,15 +355,18 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
           ? stage.wide
             ? 'Everyone replies at their own golden hour.'
             : 'Everyone replies later.'
-          : `${clockFace(hour)} UTC${stage.wide ? ` works for ${count}` : ''}. ${NOTES[count]}`,
+          : show.apart > 0
+            ? ''
+            : `${clockFace(hour)} UTC${stage.wide ? ` works for ${count}` : ''}. ${NOTES[count]}`,
         button: happy ? 'Sent' : 'Make it an email',
-        clock: happy ? '' : clockFace(hour),
+        clock: show.apart > 0 ? '' : clockFace(hour),
         each,
         bounce: bounce.value,
         tint: happy ? DONE : INK,
         head: hour / 24,
         pressed: show.pressed,
         sent: happy,
+        bubble: { says: refused ? 'no.' : 'hey!', at, size },
       });
 
       if (stale) {
@@ -341,6 +374,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         tables.bake(pass);
         pass.end();
         stale = false;
+        frame.onSettle((outcome) => {
+          if (outcome === 'discarded') stale = true;
+        });
       }
       wall.record(frame);
       smooth.record(frame.encoder, surface.view(frame));
