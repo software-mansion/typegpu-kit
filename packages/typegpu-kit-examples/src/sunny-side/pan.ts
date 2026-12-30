@@ -12,6 +12,8 @@ import type { White } from './white.ts';
 const SUNLIGHT = 14;
 const STEPS = { white: 110, refine: 6, iron: 56, haze: 18 };
 const FAR = 9;
+/** Places around a point that a run of yolk may light it from. */
+const LAMPS = 16;
 /** The shortest step towards the white, in units of floor. */
 const STRIDE = 0.0065;
 /** A photographer's graduated filter over the bright half of the picture. */
@@ -190,6 +192,8 @@ export function createPan(root: TgpuRoot, parts: Parts) {
     const cloaked = std.exp(-map.z * 1.1);
     const beside = std.exp(-std.max(r - YOLK.radius, 0) * 13) * 0.3;
     const glow = yolkGlow(std.sqrt(std.saturate(1 - (r / YOLK.radius) ** 2))) * SUNLIGHT * 0.5;
+    // A veil about to tear is all but clear
+    color *= 1 - under * (1 - std.saturate(map.z * 1.6)) * 0.9;
     color += glow * std.mix(beside, cloaked * 0.9 + 0.1, under) * shot.$.whole;
 
     // Yolk that ran out: hot where it is deep and fresh, and it lights the white it runs past
@@ -197,21 +201,22 @@ export function createPan(root: TgpuRoot, parts: Parts) {
       const poured = run.at(point.xz);
       const wetness = std.smoothstep(0.0015, 0.006, poured.x);
       const hot = std.saturate(poured.x * 26) * poured.y;
-      const core = std.mix(d.vec3f(0.5, 0.035, 0.002), d.vec3f(1.5, 0.5, 0.045), hot);
+      const core = std.mix(d.vec3f(0.5, 0.035, 0.002), d.vec3f(0.95, 0.27, 0.012), hot);
       const pour =
         core * (shot.$.heat * (0.5 + 0.5 * std.saturate(-std.dot(eye, normal)))) +
         sky * YOLK_SKIN * 0.5 +
         skyIn(d.vec3f(bounce.x, std.abs(bounce.y), bounce.z), d.f32(0)) * SUNLIGHT * shine +
         d.vec3f(1, 0.8, 0.5) * glint(normal, std.normalize(d.vec3f(-0.4, 0.8, 0.3) - eye), d.f32(120)) * 0.04;
       let nearby = d.f32(0);
-      for (const k of tgpu.unroll(std.range(8))) {
-        const turn = k * (Math.PI / 4);
-        const ring = 0.035 + 0.045 * (k % 3);
+      for (const k of tgpu.unroll(std.range(LAMPS))) {
+        // A sunflower's spiral, so that no direction repeats
+        const turn = k * 2.39996;
+        const ring = 0.15 * Math.sqrt((k + 0.5) / LAMPS);
         nearby += std.saturate(
-          run.at(point.xz + d.vec2f(Math.cos(turn), Math.sin(turn)) * ring).x * 30,
+          run.at(point.xz + d.vec2f(Math.cos(turn), Math.sin(turn)) * ring).x * 22,
         );
       }
-      const lamp = d.vec3f(0.9, 0.17, 0.015) * (nearby * 0.05 * shot.$.heat);
+      const lamp = d.vec3f(0.9, 0.2, 0.02) * ((nearby / LAMPS) * 0.42 * shot.$.heat);
       color = std.mix(color + skin * lamp, pour, wetness);
     }
     return color;
