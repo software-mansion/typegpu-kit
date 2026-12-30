@@ -41,12 +41,14 @@ export function createWords(root: TgpuRoot, font: Font, page: TgpuUniform<typeof
     [WORD]: { position: [0, BELOW, 0], color: [0.5, 0.52, 0.56, 1] },
     [CAPTION]: { position: [0, CAPTION_AT, 0], color: [1, 1, 1, 1] },
   });
-  let shown = '';
+  let shown = -1;
   return {
     drawing: words.drawing,
-    say(line: string) {
-      if (line === shown) return;
-      shown = line;
+    /** Says that it loads, and for how many days. */
+    say(days: number) {
+      if (days === shown) return;
+      shown = days;
+      const line = days < 1 ? 'Loading…' : `Loading… day ${days.toLocaleString('en')}`;
       words.write(WORD, line, { em: EM });
       words.write(CAPTION, line, { em: EM });
     },

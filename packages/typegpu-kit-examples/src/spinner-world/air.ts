@@ -157,7 +157,8 @@ export function createAir(root: TgpuRoot, amounts: d.InferInput<typeof Air>) {
     d.vec3f,
   )((height, mu) => {
     'use gpu';
-    const uv = d.vec2f(mu * 0.5 + 0.5, std.saturate(height / DEPTH));
+    // Rows crowd towards the sea, where the haze lies
+    const uv = d.vec2f(mu * 0.5 + 0.5, std.sqrt(std.saturate(height / DEPTH)));
     return std.textureSampleLevel(
       bounced.view.$,
       linear.$,
@@ -247,7 +248,7 @@ export function createAir(root: TgpuRoot, amounts: d.InferInput<typeof Air>) {
     const uv = d.vec2f(gid.xy) / (MULTIPLE - 1);
     const mu = uv.x * 2 - 1;
     const sun = d.vec3f(std.sqrt(std.max(1 - mu * mu, 0)), mu, 0);
-    const eye = d.vec3f(0, std.max(uv.y * DEPTH, 0.01), 0);
+    const eye = d.vec3f(0, std.max(uv.y * uv.y * DEPTH, 0.01), 0);
     let light = d.vec3f();
     let again = d.vec3f();
     for (let a = 0; a < SPHERE; a++) {

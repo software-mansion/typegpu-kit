@@ -28,7 +28,7 @@ const Hit = d.struct({ distance: d.f32, kind: d.i32 });
 
 const LAMP_AT = d.vec3f(-1.32, 2.72, 0.02);
 const LAMP_LIGHT = d.vec3f(1, 0.6, 0.26);
-const HEAD = d.vec3f(0.02, 1.235, -0.045);
+const HEAD = d.vec3f(0.02, 1.265, -0.05);
 
 const { cos, sin } = Math;
 const middle = d.vec3f(...PHONE.middle);
@@ -301,11 +301,11 @@ export function createPlace(
         const corner = std.abs(held.xy) - shown.$.half + CORNER;
         const edge = std.length(std.max(corner, d.vec2f())) - CORNER;
         const glass = std.saturate(0.5 - edge / (best * pixel)) * std.step(0.5, std.dot(normal, face));
-        const frame = d.vec3f(0.012) + air.ambient(0, sun.y) * eye.$.exposure * 0.12;
+        const frame = d.vec3f(0.003) + air.ambient(0, sun.y) * eye.$.exposure * 0.03;
         return d.vec4f(std.mix(frame, screen(held.xy, best * pixel), glass), 1) * cover;
       }
       if (kind === LAMP) {
-        return d.vec4f(LAMP_LIGHT * 9, 1) * cover;
+        return d.vec4f(LAMP_LIGHT * (0.35 + 9 * eye.$.night), 1) * cover;
       }
 
       let albedo = d.vec3f(0.05, 0.055, 0.02);
@@ -319,7 +319,7 @@ export function createPlace(
         const blades = tuft * 0.45 + streak * 1.5;
         const sand = std.smoothstep(0.55, 0.2, p.y + patchy.x * 0.4);
         const green = std.mix(d.vec3f(0.045, 0.08, 0.035), d.vec3f(0.09, 0.115, 0.045), std.saturate(patchy.y + 0.5));
-        albedo = std.mix(green * std.max(1 + blades.z * 1.1 + blades.w * 0.7, 0.16), d.vec3f(0.17, 0.15, 0.125), sand);
+        albedo = std.mix(green * std.max(1 + blades.z * 1.1 + blades.w * 0.7, 0.16), d.vec3f(0.1, 0.095, 0.085) * (1 + patchy.w), sand);
         normal = std.normalize(normal + d.vec3f(blades.x, 0.4, blades.y) * (0.8 * (1 - sand)));
       } else if (kind === JACKET) {
         albedo = d.vec3f(0.62, 0.3, 0.05);
@@ -361,12 +361,12 @@ export function createPlace(
       const toLamp = d.vec3f(LAMP_AT) - q;
       const lampFar = std.dot(toLamp, toLamp);
       const lamp = std.saturate(std.dot(normal, toLamp) / std.sqrt(lampFar)) * crease;
-      light += LAMP_LIGHT * ((lamp * 15 * lamps) / (0.4 + lampFar));
+      light += LAMP_LIGHT * ((lamp * 22 * eye.$.night * lamps) / (0.4 + lampFar));
       // The phone's own light on whoever holds it
       const toPhone = middle + face * 0.03 - q;
       const phoneFar = std.dot(toPhone, toPhone);
       const phone = std.saturate(std.dot(normal, toPhone) / std.sqrt(phoneFar)) * std.saturate(-std.dot(face, toPhone) / std.sqrt(phoneFar));
-      light += d.vec3f(0.75, 0.86, 1) * ((phone * 0.12 * lamps) / (0.015 + phoneFar));
+      light += d.vec3f(0.75, 0.86, 1) * ((phone * 0.3 * lamps) / (0.015 + phoneFar));
       let color = (albedo / Math.PI) * light;
       // Light round the edges of what stands before the sun
       const rim = std.pow(1 - std.saturate(-std.dot(normal, dir)), 3) * std.pow(std.saturate(std.dot(dir, sun)), 5);

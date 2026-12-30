@@ -45,6 +45,10 @@ const MIRROR_STEPS = 8;
 const GLOW_HEIGHT = 30;
 const GLOW_DEPTH = 17;
 const AIRGLOW = d.vec3f(0.78, 0.95, 0.9);
+/** The scene light a tone curve shows as a page's white. */
+const WHITE = 5;
+/** Light of the night sky on clouds, for an eye in space. */
+const NIGHT = d.vec3f(0.55, 0.75, 1.1);
 const CITY = d.vec3f(1, 0.56, 0.2);
 /** Cosines of the sun's edge, as large as a sun at a small planet's sunrise should be. */
 const SUN_EDGE = Math.cos(0.0165);
@@ -100,8 +104,8 @@ export function createPlanet(
     const level = std.log2(std.max(wide / 260, 1e-9) * 1024);
     const web = noise.level(map / 260, level);
     const fine = noise.level(map / 47, std.log2(std.max(wide / 47, 1e-9) * 1024));
-    const towns = std.smoothstep(0.02, 0.62, web.y + fine.x * 0.5);
-    const roads = std.smoothstep(0.42, 0.56, web.z + fine.z * 0.16) * 0.35;
+    const towns = std.smoothstep(0.05, 0.6, web.y * 0.8 + fine.x * 0.75);
+    const roads = std.smoothstep(0.5, 0.62, web.z + fine.z * 0.12) * 0.7;
     const octave = std.max(std.log2(wide * 3.2), -7);
     const whole = std.floor(octave);
     const size = std.exp2(whole);
@@ -110,14 +114,14 @@ export function createPlanet(
       lamps(map, size * 2, whole + 1),
       octave - whole,
     );
-    return (towns * towns * 1.3 + roads) * lit;
+    return (towns * towns * 2.2 + roads) * lit;
   };
 
   /** Clouds over a map point, 0 to 1. */
   const cover = (map: d.v2f, wide: number) => {
     'use gpu';
     const base = noise.level(map / WEATHER + d.vec2f(0.62, 0.17), std.log2(std.max(wide / WEATHER, 1e-9) * 1024));
-    const bend = map + base.xy * 60;
+    const bend = map + base.xy * 16;
     const mid = noise.level(bend / 170, std.log2(std.max(wide / 170, 1e-9) * 1024));
     const fine = noise.level(bend / 23, std.log2(std.max(wide / 23, 1e-9) * 1024));
     // Weather gathers around the islet, which the eye falls through
@@ -155,19 +159,20 @@ export function createPlanet(
     const silver = 0.1 + 0.5 * std.pow(ahead, 6) * (1 - thick * 0.6);
     const light =
       air.sunlight(CLOUD, mu) * ((0.2 + silver) * facing * (0.35 + std.sqrt(std.saturate(mu + 0.1)))) * 0.55 +
-      air.ambient(CLOUD, mu) * 1.3;
+      air.ambient(CLOUD, mu) * 1.3 +
+      NIGHT * (0.0022 * eye.$.cities * (0.4 + facing));
     // Seen edge-on, a thin layer closes up; near the eye it lets the view through
     const opacity = thick * std.saturate(0.94 - 0.2 * slant) * std.smoothstep(0, 3, at + lead);
     return Veil({ at, light, opacity });
   };
 
-  /** Light leaving the sea or the land where a ray ends. */
   /** The night sky over the sea, once the eye has opened to it. */
   const dark = (rise: number) => {
     'use gpu';
     return std.mix(d.vec3f(0.035, 0.07, 0.13), d.vec3f(0.006, 0.013, 0.04), std.sqrt(std.saturate(rise))) * (eye.$.night / eye.$.exposure);
   };
 
+  /** Light leaving the sea or the land where a ray ends. */
   const ground = (origin: d.v3f, dir: d.v3f, at: number, sun: d.v3f, away: number) => {
     'use gpu';
     const p = origin + dir * at;
@@ -183,7 +188,7 @@ export function createPlanet(
     // The sea: a mirror broken by waves, which the pixel blurs with distance
     const near = noise.level(map / 0.09 + eye.$.time * d.vec2f(0.004, 0.011), std.log2(std.max(wide / 0.09, 1e-9) * 1024));
     const swell = noise.level(map / 0.9 - eye.$.time * d.vec2f(0.0016, -0.002), std.log2(std.max(wide / 0.9, 1e-9) * 1024));
-    const tilt = (near.xy * 0.07 + swell.xy * 0.05) * std.saturate(slant * 9 + 0.12);
+    const tilt = (near.xy * 0.1 + swell.xy * 0.03) * std.saturate(slant * 9 + 0.12);
     const wave = std.normalize(up + d.vec3f(tilt.x, 0, tilt.y));
     const mirror = std.reflect(dir, wave);
     const lifted = std.normalize(mirror + up * std.max(0.01 - std.dot(mirror, up), 0));
@@ -192,7 +197,7 @@ export function createPlanet(
     const sky = air.along(start, lifted, 0, air.span(start, lifted).y, sun, Veil({ at: 1e9, light: d.vec3f(), opacity: 0 }), MIRROR_STEPS);
     const half = std.normalize(sun - dir);
     const facet = std.max(std.dot(half, up), 1e-3);
-    const rough = 0.012;
+    const rough = 0.016;
     const spread = (1 - facet * facet) / (facet * facet * rough);
     const glint = std.exp(-spread) / (Math.PI * rough * std.pow(facet, 4) * 4 * std.max(slant, 0.06));
     const broken = std.mix(std.saturate(1 + near.x * 2.4 + swell.x * 2), 1, std.saturate(wide * 12));
@@ -253,8 +258,10 @@ export function createPlanet(
         color += AIRGLOW * (shell * eye.$.airglow) + dark(std.dot(upAt(origin), dir));
       }
     }
-    const seen = std.mix(d.vec3f(tone.luminance(color)), color, eye.$.tint);
-    return d.vec4f(seen * eye.$.exposure + eye.$.page, 1);
+    const lit = color * eye.$.exposure;
+    // A page prints the limb flat, as the white stroke of a spinner
+    const stroke = std.smoothstep(0.12, 1.3, tone.luminance(lit)) * WHITE;
+    return d.vec4f(std.mix(d.vec3f(stroke), lit, eye.$.tint) + eye.$.page, 1);
   },
     label: 'planet',
   });

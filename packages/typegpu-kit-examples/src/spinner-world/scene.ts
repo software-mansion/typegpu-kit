@@ -26,10 +26,12 @@ import { createWords, Page } from './words.ts';
 const HDR = 'rgba16float';
 /** Kilometres from the bench within which it is drawn, and the phone's next page with it. */
 const PLACE_NEAR = 4;
-const PAGE_NEAR = 0.03;
+const PAGE_NEAR = 0.008;
 /** The sine of the sun's depth at which the eye is fully open, and the stops it opens. */
 const DARK = 0.2;
 const NIGHT_STOPS = 4.5;
+/** Most seconds of the way in that the wheel can owe. */
+const FARTHEST = 5;
 /** Saturation and contrast after the tone curve. */
 const LOOK = { saturation: 1.5, contrast: 1.2 };
 
@@ -118,7 +120,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       position: d.vec3f(...pose.position),
       pixel: (2 * pose.half) / screen.height,
       right: d.vec3f(...pose.right),
-      exposure: pose.exposure * 2 ** (values.exposure + adapted * NIGHT_STOPS),
+      exposure: pose.exposure * 2 ** (values.exposure + adapted * pose.grounded * NIGHT_STOPS),
       up: d.vec3f(...pose.up),
       stars: pose.stars,
       forward: d.vec3f(...pose.forward),
@@ -131,10 +133,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       time,
       page: pose.page,
       tint: pose.tint,
-      night: adapted,
+      night: adapted * pose.grounded,
     });
     view.page.write({ size: pose.ring / RING, middle: pose.middle, light: 1, caption });
-    view.words.say(spin.days < 1 ? 'Loading…' : `Loading… day ${spin.days.toLocaleString('en')}`);
+    view.words.say(spin.days);
   };
 
   const settings: Settings<typeof values> = {
@@ -166,7 +168,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       spin.kick();
     },
     zoom(by) {
-      travel -= Math.log(by) * 2.5;
+      travel = Math.max(-FARTHEST, Math.min(FARTHEST, travel - Math.log(by) * 2.5));
     },
   };
 
@@ -195,7 +197,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const pose = way.poseAt(clock);
       // The eye opens as the sun goes under at the bench, as a camera's exposure does
       const [, height] = sunAt(turnAt(clock) + spin.turned, pose.tilt);
-      const dark = pose.grounded * unit((0.01 - height) / DARK);
+      const dark = unit((0.01 - height) / DARK);
       open += (dark - open) * (1 - Math.exp(-frame.dt * 4));
       const caption = spin.shown * unit(pose.ring * 1.6 - 1.2) * unit(pose.km / 0.0012 - 1);
       show(here, pose, clock, caption, open);
@@ -211,7 +213,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       }
       if (pose.km < PAGE_NEAR) {
         const ahead = way.poseAt(clock - TURN);
-        show(next, ahead, clock - TURN, 0, 0);
+        show(next, ahead, clock - TURN, 0, open);
         nextPass.record(frame);
         const pass = frame.encoder.beginComputePass();
         levels.record(pass);

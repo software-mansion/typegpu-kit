@@ -7,7 +7,7 @@ type Key = readonly [at: number, value: number];
 export type Vector = readonly [x: number, y: number, z: number];
 
 /** Seconds from one spinner to the next. */
-export const TURN = 11.8;
+export const TURN = 11.4;
 
 /** Latitude of the bench below the ring's top. */
 const BENCH = 0.27;
@@ -72,35 +72,35 @@ const axis = through([[0, 1], [1.2, 1], [2.6, 0.82], [3.8, 0.4], [5, 0.06], [5.8
 const lens = through([[0, Math.log(0.1)], [0.6, Math.log(0.105)], [3.6, Math.log(0.8)], [5, Math.log(0.86)]]);
 /** Where the eye stands around the phone. */
 const pitch = through([
-  [0, BENCH], [3.8, BENCH], [5.3, 0.22], [6.4, 0.23], [7.3, 0.17], [8.2, 0.13], [9.1, 0.13], [10.2, 0.3],
-  [11.1, PHONE.pitch],
+  [0, BENCH], [3.8, BENCH], [5.2, 0.22], [6, 0.23], [6.7, 0.17], [7.4, 0.13], [8.2, 0.13], [9.4, 0.3],
+  [10.6, PHONE.pitch],
 ]);
 /** Where the planet's edge ahead stands in the picture, in half pictures above its middle. */
 const edge = through([
-  [0, RING], [0.6, RING * 1.09], [1.6, 0.41], [2.6, 0.5], [3.8, 0.42], [5.4, 0.3], [8.2, 0.3],
+  [0, RING], [0.6, RING * 1.09], [1.6, 0.41], [2.6, 0.5], [3.8, 0.42], [5.4, 0.3], [7.4, 0.3],
 ]);
 /** How far the eye has turned from that edge to the phone. */
-const turned = through([[7.4, 0], [9.6, 1]]);
+const turned = through([[6.6, 0], [8.8, 1]]);
 /** Stops of exposure. */
 const stops = through([
-  [0, 7.4], [0.5, 7.2], [1.5, 4.6], [2.6, 3.7], [3.6, 4.7], [4.4, 4.6], [5.2, 3.5], [7, 3.6], [8.4, 3.8],
+  [0, 6.9], [0.5, 6.7], [1.5, 4.6], [2.6, 3.7], [3.6, 4.7], [4.4, 4.6], [5.2, 3.5], [6.4, 3.5], [7.6, 3.75],
 ]);
 /** How far the sun stands from the ring's axis: a wide angle darkens the spinner's tail. */
-const tilt = through([[0, 0.36], [0.8, 0.36], [2.6, 0.3], [8.4, 0.292]]);
+const tilt = through([[0, 0.3], [0.8, 0.32], [2.6, 0.3], [7.6, 0.294]]);
 /** Brightness of the sun's own disc, and how much of its light blooms in the lens. */
-const glare = through([[3, 0], [3.6, 2], [5, 2.5], [6.5, 12], [8.2, 30]]);
-const glow = through([[0.35, 0], [1.6, 0.1], [10.6, 0.1], [11.4, 0]]);
-const grounded = through([[4.6, 0], [6.5, 1]]);
+const glare = through([[3, 0], [3.6, 3], [5, 5], [6, 12], [7.4, 30]]);
+const glow = through([[0.35, 0], [1.6, 0.1], [10, 0.1], [11, 0]]);
+const grounded = through([[4.6, 0], [6.2, 1], [10.6, 1], [11.2, 0]]);
 /** Night's own light: airglow, stars and cities. */
 const track = through([[0, 0.00032], [0.6, 0.00028], [1.8, 0.0008], [4, 0.0005], [6, 0.0001], [7, 0]]);
-const stars = through([[0.4, 0], [1.8, 0.2], [5, 0.3], [7, 0.05]]);
-const cities = through([[0.3, 0], [1.5, 0.35], [2.6, 0.6], [3.6, 0.35], [5, 0.35], [7, 0.1]]);
+const stars = through([[0.4, 0], [1.8, 0.2], [4.2, 0.3], [5.1, 0.06], [7, 0.03]]);
+const cities = through([[0.3, 0], [1.5, 0.35], [2.6, 0.7], [3.6, 0.45], [5, 0.4], [6.4, 0.1]]);
 /** How much weather there is: a page has none. */
 const weather = through([[0.4, 0], [1.6, 1]]);
 /** How much colour shows: a page is grey, its spinner too. */
 const tint = through([[0.25, 0], [1.3, 1]]);
 /** The page's grey behind the spinner. */
-const page = through([[0, 0.0065], [0.5, 0.005], [1.6, 0]]);
+const page = through([[0, 0.02], [0.4, 0.016], [1.5, 0]]);
 
 const facing = (up: number, round: number): Vector => [
   Math.cos(up) * Math.sin(round),
@@ -146,7 +146,7 @@ export function chart(aspect: number) {
   // A narrow picture swings less far round, which keeps the sun in it
   const swing = 0.36 * Math.min(1, 0.2 + 0.6 * aspect);
   const yaw = through([
-    [6.5, 0], [8.2, swing * 0.3], [9.3, swing], [10.3, swing], [11.2, PHONE.yaw],
+    [6, 0], [7.4, swing * 0.3], [8.4, swing], [9.5, swing], [10.7, PHONE.yaw],
   ]);
   /** Kilometres from the phone where its screen just covers the picture. */
   const end = Math.min(width / aspect, height) / (2 * spread(TURN) * 1000) / 1.02;
@@ -159,13 +159,13 @@ export function chart(aspect: number) {
         [1.6, 0.44 * spread(1.6)],
         [2.6, 0.95 * spread(2.6)],
         [3.8, 2.5 * spread(3.8)],
-        [5.3, size(130)],
-        [6.4, size(14)],
-        [7.3, size(1)],
-        [8.2, size(0.075)],
-        [9.1, size(0.0062)],
-        [10.2, size(0.00145)],
-        [11.1, size(end * 2.1)],
+        [5.2, size(130)],
+        [6, size(14)],
+        [6.7, size(1)],
+        [7.4, size(0.075)],
+        [8.2, size(0.0062)],
+        [9.4, size(0.0014)],
+        [10.6, size(end * 2.1)],
         [TURN - 0.35, size(end * 1.05)],
         [TURN, size(end)],
       ] satisfies Key[]

@@ -3,6 +3,8 @@ const TAU = Math.PI * 2;
 const PULL = 1.5;
 /** The ring's size, in half pictures, past which a drag runs along the horizon. */
 const WIDE = 1.2;
+/** Half pictures from the ring's middle within which a drag loses its grip. */
+const GRIP = 0.1;
 /** How fast a flick dies down, a second, and radians a second below which the planet rests. */
 const DRAG = 0.75;
 const RESTS = 0.35;
@@ -36,7 +38,7 @@ export function createSpin() {
     },
     /** Days spun by hand since the planet last rested. */
     get days() {
-      return Math.floor(run / TAU);
+      return Math.floor(Math.abs(run) / TAU);
     },
     /** Radians a second by hand. */
     get speed() {
@@ -55,7 +57,9 @@ export function createSpin() {
         if (rested >= PATIENCE) run = 0;
       } else if (ring < WIDE) {
         const by = Math.atan2(x, y) - Math.atan2(last[0], last[1]);
-        pulled += by - TAU * Math.round(by / TAU);
+        // Near the middle a small move is a wide angle, so it counts for less
+        const grip = Math.min(1, Math.hypot(x, y) / GRIP);
+        pulled += (by - TAU * Math.round(by / TAU)) * grip * grip;
       } else {
         pulled += (x - last[0]) * PULL;
       }
@@ -68,7 +72,7 @@ export function createSpin() {
     /** A tap sends the planet round once or so. */
     kick() {
       if (rested >= PATIENCE) run = 0;
-      speed += KICK;
+      speed = Math.min(FASTEST, speed + KICK);
       rested = 0;
     },
     update(dt: number) {
@@ -87,7 +91,7 @@ export function createSpin() {
         }
       }
       turned += by;
-      run += Math.abs(by);
+      run += by;
       const away = rested < PATIENCE ? 1 : 0;
       if (!away) {
         turned -= TAU * Math.round(turned / TAU);
