@@ -33,6 +33,8 @@ const REST = (['snooze', 'stop'] as const).map((name): Triple => [
 export function createPlayer({ view, story, audio, sense }: Parts) {
   const ghost = createGhost();
   let quiet = PATIENCE;
+  /** Whether a real pointer is down, however still. */
+  let down = false;
   /** Where on the bed the stroke began and is now, across and along. */
   const from = [0, 0];
   const to = [0, 0];
@@ -41,6 +43,8 @@ export function createPlayer({ view, story, audio, sense }: Parts) {
 
   const now = {
     ray: { origin: [0, 0, 0] as Triple, direction: [0, 0, -1] as Triple },
+    /** Whether a finger is on the picture. */
+    touches: false,
     /** Seconds since it took hold, or undefined while it holds nothing. */
     holding: undefined as number | undefined,
     /** Counts the strokes, and whether one starts this frame. */
@@ -52,11 +56,18 @@ export function createPlayer({ view, story, audio, sense }: Parts) {
     finger: d.vec2f(0.5),
   };
 
+  /** Where the pointer has moved to before its stroke's first frame. */
+  const later = { origin: [0, 0, 0] as Triple, direction: [0, 0, -1] as Triple };
+  let moved = false;
+
   const point = (x: number, y: number) => {
     now.finger.x = x;
     now.finger.y = y;
-    view.rayAt(x, y, now.ray);
-    if (cameras.hitHeight(now.ray, HIGH, spot) === undefined) return;
+    // Until the duvet is picked, the ray stays where the stroke began
+    const ray = now.starts ? later : now.ray;
+    view.rayAt(x, y, ray);
+    moved = now.starts;
+    if (cameras.hitHeight(ray, HIGH, spot) === undefined) return;
     to[0] = spot[0];
     to[1] = Math.min(4, spot[2]);
   };
@@ -86,7 +97,13 @@ export function createPlayer({ view, story, audio, sense }: Parts) {
   /** Lets the touch dot pull while nobody else does. */
   const haunt = (dt: number) => {
     ghost.update(dt, story.now.ringing > 0, story.now.torn);
-    const { at, holds, starts } = ghost.now;
+    const { at, holds, starts, taps, presses } = ghost.now;
+    now.touches = holds || presses;
+    if (taps) {
+      const stop = sense.latest?.stop;
+      show(stop ? [stop.x, stop.y, stop.z] : REST[1]);
+      story.tapStop();
+    }
     if (!holds) {
       now.holding = undefined;
       return;
@@ -108,7 +125,9 @@ export function createPlayer({ view, story, audio, sense }: Parts) {
   const pointing: Pointing = {
     drag(x, y, start) {
       quiet = 0;
+      down = true;
       audio.wake();
+      if (start) now.starts = false;
       point(x, y);
       if (start) {
         ghost.leave();
@@ -116,6 +135,7 @@ export function createPlayer({ view, story, audio, sense }: Parts) {
       }
     },
     end() {
+      down = false;
       now.holding = undefined;
     },
     press(x, y) {
@@ -136,8 +156,17 @@ export function createPlayer({ view, story, audio, sense }: Parts) {
     now,
     pointing,
 
+    /** Lets the ray follow the pointer, once the duvet's picking is recorded. */
+    picked() {
+      now.starts = false;
+      if (!moved) return;
+      moved = false;
+      now.ray.origin = [...later.origin];
+      now.ray.direction = [...later.direction];
+    },
+
     update(dt: number) {
-      quiet += dt;
+      quiet = down ? 0 : quiet + dt;
       if (quiet >= PATIENCE) {
         haunt(dt);
       } else {
@@ -147,6 +176,7 @@ export function createPlayer({ view, story, audio, sense }: Parts) {
         }
         // The sleeper has torn the duvet away
         if (story.now.torn) now.holding = undefined;
+        now.touches = now.holding !== undefined;
       }
       if (now.holding === undefined) {
         now.pull = undefined;

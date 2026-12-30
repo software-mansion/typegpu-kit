@@ -6,7 +6,7 @@ import { perlin2d } from '@typegpu/noise';
 import { quat } from 'wgpu-matrix';
 import { d, std, type TgpuRoot } from 'typegpu';
 import { BED, FLOOR, WALL } from './layout.ts';
-import { STROKE, type createNumerals } from './numerals.ts';
+import { REACH, STROKE, type createNumerals } from './numerals.ts';
 import { addThings } from './things.ts';
 
 const paint = (r: number, g: number, b: number) => srgbToLinear(d.vec3f(r, g, b));
@@ -167,29 +167,34 @@ export function createRoom(root: TgpuRoot, pool: MeshPool, numerals: Numerals) {
       'use gpu';
       const world = vertex.world;
       const p = (world.xy - d.vec2f(CLOCK.x, CLOCK.y)) / CLOCK.size;
-      const near = numerals.distance(p);
       const soft = std.length(std.fwidth(p)) * 0.7;
-      const step = d.f32(0.006);
-      const slope =
-        d.vec2f(
-          numerals.distance(p + d.vec2f(step, 0)) - numerals.distance(p - d.vec2f(step, 0)),
-          numerals.distance(p + d.vec2f(0, step)) - numerals.distance(p - d.vec2f(0, step)),
-        ) /
-        (2 * step);
+      const sun = shading.towardsSun();
+      let near = d.f32(0.45);
+      let slope = d.vec2f();
+      let shade = d.f32(1);
+      if (std.all(std.lt(std.abs(p), REACH))) {
+        near = numerals.distance(p);
+        const step = d.f32(0.006);
+        if (near < soft) {
+          slope =
+            d.vec2f(
+              numerals.distance(p + d.vec2f(step, 0)) - numerals.distance(p - d.vec2f(step, 0)),
+              numerals.distance(p + d.vec2f(0, step)) - numerals.distance(p - d.vec2f(0, step)),
+            ) /
+            (2 * step);
+        }
+        // The numerals' soft shadow on the wall and on each other
+        const own = plump(near) * std.smoothstep(soft, -soft, near) * (PLUMP / CLOCK.size);
+        for (const k of std.range(1, 9)) {
+          const lift = (d.f32(k) / 8) * (PLUMP / CLOCK.size);
+          const way = p + (sun.xy / std.max(sun.z, 0.12)) * lift;
+          const over = plump(numerals.distance(way)) * (PLUMP / CLOCK.size) - lift;
+          shade = std.min(shade, 1 - std.smoothstep(-0.02, 0.03, over - own));
+        }
+      }
       const cover = std.smoothstep(soft, -soft, near);
       const deep = std.saturate(-near / STROKE);
       const high = plump(near);
-      const sun = shading.towardsSun();
-
-      // The numerals' soft shadow on the wall and on each other
-      let shade = d.f32(1);
-      for (const k of std.range(1, 9)) {
-        const lift = (d.f32(k) / 8) * (PLUMP / CLOCK.size);
-        const way = p + (sun.xy / std.max(sun.z, 0.12)) * lift;
-        const over = plump(numerals.distance(way)) * (PLUMP / CLOCK.size) - lift;
-        const own = high * cover * (PLUMP / CLOCK.size);
-        shade = std.min(shade, 1 - std.smoothstep(-0.02, 0.03, over - own));
-      }
       const plaster =
         perlin2d.sample(world.xy * 2.2) * 0.05 + perlin2d.sample(world.xy * 11) * 0.02;
       const tilt = perlin2d.sample(world.xy * 30 + 7) * 0.035;

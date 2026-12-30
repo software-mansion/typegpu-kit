@@ -30,10 +30,13 @@ export const Grasp = d.struct({
   /** The drawn vertex of the duvet it holds. */
   vertex: d.u32,
   back: d.vec3f,
-  /** From 0, fingers out, to 1, a fist. */
-  curl: d.f32,
+  /** How big it is drawn, 1 as it was made. */
+  size: d.f32,
+  /** 1 while it slaps the duvet with a flat hand. */
+  slaps: d.f32,
 });
 
+/** Where a hand is, and its directions, as long as it is big. */
 const Frame = d.struct({ at: d.vec3f, along: d.vec3f, back: d.vec3f, side: d.vec3f });
 
 const RINGS = 26;
@@ -46,6 +49,8 @@ const HAIRS = 5;
 const PER_HAND = 4 + FINGERS;
 /** How much bigger the gloves are than their points below say. */
 const GLOVES = 1.22;
+/** How far over the fabric a slapping hand's middle lies, in metres. */
+const LIES = 0.105;
 const SNORES = 3;
 /** The three strokes of a Z, from and to: right and up, in its size. */
 const ZED = [
@@ -87,11 +92,20 @@ export function createNoodles(root: TgpuRoot, quilt: Quilt) {
     const grasp = grasps.$[k];
     const spot = quilt.frameAt(grasp.vertex);
     const held = grasp.held;
-    const at = std.mix(grasp.free, spot.at, held);
-    const along = std.normalize(std.mix(grasp.along, spot.along, held));
-    const raw = std.mix(grasp.back, spot.back, held);
+    // A slap keeps its own direction and lies on the fabric rather than closing round its edge
+    const closes = held * (1 - grasp.slaps);
+    const over = d.vec3f(0, grasp.slaps * LIES, 0);
+    const at = std.mix(grasp.free, spot.at + over, held);
+    const along = std.normalize(std.mix(grasp.along, spot.along, closes));
+    const raw = std.mix(grasp.back, spot.back, closes);
     const back = std.normalize(raw - along * std.dot(raw, along));
-    framesRW.$[k] = Frame({ at, along, back, side: std.cross(along, back) });
+    const size = grasp.size;
+    framesRW.$[k] = Frame({
+      at,
+      along: along * size,
+      back: back * size,
+      side: std.cross(along, back) * size,
+    });
   });
   const settling = root.createComputePipeline({ compute: settle });
 
@@ -156,9 +170,9 @@ export function createNoodles(root: TgpuRoot, quilt: Quilt) {
       const along = std.normalize(
         (b - a) * (s * s) + (c - b) * (2 * s * t) + (e - c) * (t * t) + 1e-6,
       );
+      const size = std.length(framesIn.$[noodle.hand].along) * GLOVES;
       const radius =
-        std.mix(noodle.a.w, noodle.d.w, t) *
-        std.select(d.f32(1), d.f32(GLOVES), noodle.frame === 1);
+        std.mix(noodle.a.w, noodle.d.w, t) * std.select(d.f32(1), size, noodle.frame === 1);
       const cap = (end - start) * (Math.PI / 2);
       const spare = std.select(d.vec3f(0, 1, 0), d.vec3f(1, 0, 0), std.abs(along.y) > 0.9);
       const side = std.normalize(std.cross(along, spare));
@@ -324,7 +338,7 @@ export function createNoodles(root: TgpuRoot, quilt: Quilt) {
       for (let h = 0; h < HAIRS; h++) {
         const lean = (h - (HAIRS - 1) / 2) / HAIRS;
         const wave = Math.sin(seconds * 1.7 + h * 1.9) * 0.012;
-        const long = 0.27 - Math.abs(lean) * 0.12 + ((h * 37) % 5) * 0.01;
+        const long = 0.23 - Math.abs(lean) * 0.1 + ((h * 37) % 5) * 0.01;
         const place = (side: number, high: number, near: number): Dot => [
           crown[0] + right[0] * side + up[0] * high + out[0] * near,
           crown[1] + right[1] * side + up[1] * high + out[1] * near,

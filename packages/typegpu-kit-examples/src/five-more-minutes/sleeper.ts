@@ -64,7 +64,7 @@ const dome = meshes.parametric(
       return d.vec3f(
         std.cos(angle) * std.sin(turn) * flare,
         std.cos(turn) * 0.82,
-        -std.sin(angle) * std.sin(turn) * flare,
+        std.sin(angle) * std.sin(turn) * flare,
       );
     },
   },
@@ -236,20 +236,24 @@ export function createSleeper(root: TgpuRoot, pool: MeshPool) {
         vec3.copy(at(side * HIP.side, HIP.up, 0), joints.hips[k]);
         const hip = joints.hips[k];
         const bent = pose.knees;
-        vec3.set(
-          hip[0] + side * 0.05 + pose.sway * 0.22 * bent,
+        // The legs point where the sleeper faces
+        const step = (from: Vec3, wide: number, ahead: number, high: number, into: Vec3) =>
+          vec3.set(
+            from[0] + right[0] * wide - right[2] * ahead,
+            high,
+            from[2] + right[2] * wide + right[0] * ahead,
+            into,
+          );
+        step(
+          hip,
+          side * 0.05 + pose.sway * 0.22 * bent,
+          0.4 - 0.1 * bent,
           0.1 + 0.3 * bent - Math.abs(pose.sway) * 0.1 * bent,
-          hip[2] + 0.4 - 0.1 * bent,
           joints.knees[k],
         );
-        vec3.set(
-          hip[0] + side * 0.07 + pose.sway * 0.06,
-          0.085,
-          hip[2] + 0.78 - 0.3 * bent,
-          joints.ankles[k],
-        );
         const ankle = joints.ankles[k];
-        const toe = vec3.fromValues(ankle[0] + side * 0.04, ankle[1] + 0.075, ankle[2] + 0.085);
+        step(hip, side * 0.07 + pose.sway * 0.06, 0.78 - 0.3 * bent, 0.085, ankle);
+        const toe = step(ankle, side * 0.04, 0.085, ankle[1] + 0.075, vec3.create());
         vec3.sub(toe, ankle, along);
         quat.rotationTo(Y, vec3.normalize(along, along), turn);
         socks.write(feet[k], {

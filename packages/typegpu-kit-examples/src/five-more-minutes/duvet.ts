@@ -48,10 +48,10 @@ const FASTEST = 11;
 /** Share of the way out of a surface of its own that becomes speed. */
 const LEAVES = 0.08;
 /**
- * A billow: how high it lifts the duvet, how much higher the wave that runs down it, its share of
- * the way a substep, and its top speed.
+ * A billow: how high it lifts the duvet, how much higher the wave that runs down it, how far its
+ * sides hang below its middle, its share of the way a substep, and its top speed.
  */
-const BILLOW = { high: 0.45, flies: 0.5, gain: 0.006, fastest: 5 };
+const BILLOW = { high: 0.45, flies: 0.5, trails: 0.7, gain: 0.006, fastest: 5 };
 /** Coulomb friction against the sleeper and the sheet. */
 const FRICTION = { body: 0.5, bed: 0.32 };
 
@@ -238,7 +238,9 @@ export function createDuvet(root: TgpuRoot) {
       const along = d.f32(at.y) / (ALONG - 1);
       const wave = std.sin(std.saturate(billow.$.y * 1.7 - along * 0.7) * Math.PI);
       const side = std.select(d.f32(-0.5), d.f32(0.5), gid.x < LAYER);
-      const high = BILLOW.high + BILLOW.flies * wave;
+      // Air gathers under the middle, and the sides trail
+      const wide = (d.f32(at.x) / (ACROSS - 1)) * 2 - 1;
+      const high = (BILLOW.high + BILLOW.flies * wave) * (1 - BILLOW.trails * wide * wide);
       const way = bedAt(at, high + loft * side) - p;
       const far = std.max(std.length(way), 1e-6);
       p += way * (billow.$.x * std.min(BILLOW.gain, (BILLOW.fastest * DT) / far));
@@ -391,7 +393,9 @@ export function createDuvet(root: TgpuRoot) {
     const far = std.dot(held.$.at - ray.$.origin, slope) / fall;
     if (far > 0 && far < 12) {
       const to = ray.$.origin + ray.$.direction * far;
-      held.$.at = d.vec3f(to.x, to.y, std.max(to.z, HEADBOARD));
+      // Stopped at the headboard, it stays on the slope
+      const back = std.max(HEADBOARD - to.z, 0);
+      held.$.at = to + d.vec3f(0, (-slope.z / slope.y) * back, back);
     }
   });
 

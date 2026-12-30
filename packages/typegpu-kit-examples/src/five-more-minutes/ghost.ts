@@ -15,8 +15,9 @@ const PULL = [
   [3, 1.5],
   [9, 1.55],
 ] as const;
-/** Seconds the alarm rings before the dot comes. */
-const LATE = 0.3;
+/** Seconds the alarm rings before the dot taps Stop, how long it presses, and when it takes hold. */
+const TAPS = { at: 0.1, for: 0.22 };
+const LATE = 0.62;
 
 const pullAt = (t: number) => {
   const next = PULL.findIndex(([at]) => at > t);
@@ -27,12 +28,22 @@ const pullAt = (t: number) => {
   return a + (b - a) * s * s * (3 - 2 * s);
 };
 
-/** The touch dot that shows what to do while nobody plays: it pulls the duvet by the Stop button. */
+/**
+ * The touch dot that shows what to do while nobody plays: it taps Stop, which the sleeper pulls from
+ * under it, and then pulls the duvet by it.
+ */
 export function createGhost() {
   /** Seconds since it took hold, or undefined between pulls. */
   let t: number | undefined;
-  let ringing = LATE;
-  const now = { at: [...HOLD] as [number, number, number], holds: false, starts: false };
+  let ringing = 0;
+  const now = {
+    at: [...HOLD] as [number, number, number],
+    holds: false,
+    starts: false,
+    /** Whether its finger is on Stop, and whether it comes down this frame. */
+    presses: false,
+    taps: false,
+  };
 
   return {
     now,
@@ -40,11 +51,16 @@ export function createGhost() {
     /** Advances `dt` seconds. It pulls once the alarm `rings` and lets go as the duvet is `torn` from it. */
     update(dt: number, rings: boolean, torn: boolean) {
       now.starts = false;
+      now.taps = false;
       if (t === undefined) {
+        const before = ringing;
         ringing = rings && !torn ? ringing + dt : 0;
+        now.taps = before < TAPS.at && ringing >= TAPS.at;
+        now.presses = ringing >= TAPS.at && ringing < TAPS.at + TAPS.for;
         if (ringing > LATE) {
           t = 0;
           now.starts = true;
+          now.presses = false;
         }
       } else {
         t += dt;
@@ -64,6 +80,7 @@ export function createGhost() {
       t = undefined;
       ringing = 0;
       now.holds = false;
+      now.presses = false;
     },
   };
 }

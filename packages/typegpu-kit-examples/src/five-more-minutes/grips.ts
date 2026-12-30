@@ -1,13 +1,14 @@
 import type { Vec3 } from 'wgpu-matrix';
 import { LENGTH, PATCHES, SPACING, WIDTH } from './layout.ts';
 import { particleAt, vertexAt } from './quilt.ts';
-import type { Story } from './story.ts';
+import { HOLDS, RAISED, type Story } from './story.ts';
 
 type Triple = [number, number, number];
 type Now = Story['now'];
+type Joints = { readonly shoulders: readonly Vec3[]; readonly right: Vec3 };
 
 /** The hem's middle of each hand, in metres on the fabric. */
-const GRASPS = [WIDTH / 2 - 0.3, WIDTH / 2 + 0.3].map((x) => ({
+const GRASPS = [WIDTH / 2 - HOLDS, WIDTH / 2 + HOLDS].map((x) => ({
   particle: particleAt(x, SPACING * 2),
   vertex: vertexAt(x, SPACING * 0.5),
 }));
@@ -26,17 +27,22 @@ const HEMS = [-1.24, -0.78, 0.78, 1.24].map((x) => ({
   /** The corners trail the hands. */
   low: Math.abs(x) - 0.7,
 }));
-const BUTTON = vertexAt(PATCHES.snooze.x, PATCHES.snooze.y);
+const BUTTON = {
+  vertex: vertexAt(PATCHES.snooze.x, PATCHES.snooze.y),
+  particle: particleAt(PATCHES.snooze.x, PATCHES.snooze.y),
+};
+
+/** Where the slap presses Snooze to, in the world. */
+const DENT: Triple = [-0.45, 0.1, 0.82];
 
 /** Who holds the duvet, for its solver: the pointer by `grip`, the sleeper's hands and its feet. */
 export const gripsOf = (now: Now, grip: number) => [
   { goal: [0, 0, 0] as Triple, grip, particle: 0, pull: 3.6, fist: 0.32 },
   ...now.hands.map((hand, k) => ({
-    goal: hand.target,
-    grip: hand.on === 'hem' ? hand.grip : 0,
-    particle: GRASPS[k].particle,
-    pull: 9,
-    fist: 0.13,
+    ...(hand.on === 'hem'
+      ? { goal: hand.target, particle: GRASPS[k].particle, pull: 9, fist: 0.13 }
+      : { goal: DENT, particle: BUTTON.particle, pull: 1.3, fist: 0.4 }),
+    grip: hand.grip,
   })),
   ...SPREADS.map(({ particle, goal }) => ({
     goal,
@@ -54,13 +60,31 @@ export const gripsOf = (now: Now, grip: number) => [
   })),
 ];
 
-/** Where the sleeper's gloves are drawn: on the duvet, or raised beside its `shoulders`. */
-export const graspsOf = (now: Now, shoulders: readonly Vec3[]) =>
-  now.hands.map((hand, k) => ({
-    free: [shoulders[k][0] * 1.25, shoulders[k][1] + 0.14, shoulders[k][2] + 0.24] as Triple,
-    held: hand.held,
-    along: [k === 0 ? 0.35 : -0.35, 0.8, 0.4] as Triple,
-    vertex: hand.on === 'hem' ? GRASPS[k].vertex : BUTTON,
-    back: [0, 0.4, -0.9] as Triple,
-    curl: hand.curl,
-  }));
+/** Where the sleeper's gloves are drawn: on the duvet, or raised beside its shoulders as it turns. */
+export const graspsOf = (now: Now, { shoulders, right }: Joints) => {
+  /** A direction in the sleeper's frame: across it, up, and the way it faces. */
+  const turned = (across: number, up: number, ahead: number): Triple => [
+    right[0] * across - right[2] * ahead,
+    up,
+    right[2] * across + right[0] * ahead,
+  ];
+  return now.hands.map((hand, k) => {
+    const side = k === 0 ? -1 : 1;
+    const slaps = hand.on === 'snooze';
+    const beside = turned(side * 0.08, 0.14, 0.24);
+    return {
+      free: beside.map(
+        (off, axis) => (shoulders[k][axis] + off) * (1 - hand.raised) + RAISED[axis] * hand.raised,
+      ) as Triple,
+      held: hand.held,
+      // Raised it shows its palm, and comes down flat
+      along: slaps
+        ? ([0.12, 0.8 - hand.held * 0.95, 0.4 + hand.held * 0.6] as Triple)
+        : turned(side * -0.35, 0.8, 0.4),
+      vertex: hand.on === 'hem' ? GRASPS[k].vertex : BUTTON.vertex,
+      back: slaps ? ([0, 0.4 + hand.held * 0.6, -0.9 + hand.held] as Triple) : turned(0, 0.4, -0.9),
+      size: hand.size,
+      slaps: slaps ? 1 : 0,
+    };
+  });
+};

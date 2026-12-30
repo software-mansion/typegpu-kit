@@ -9,9 +9,17 @@ const WAKING = {
   reach: 2.4,
   haul: 2.8,
   over: 3.25,
-  slap: 3.85,
-  done: 4.4,
+  raise: 3.35,
+  slap: 3.9,
+  lift: 4.2,
+  done: 4.65,
 };
+/** Seconds the glove takes to come down on Snooze. */
+const STRIKE = 0.09;
+/** Where the glove is raised over Snooze, in the world. */
+export const RAISED = [-0.5, 1.12, 0.3] as const;
+/** Seconds into the waking between which the camera comes close to the caught face. */
+const CLOSE_UP = { from: 0.6, near: 1.05 };
 /** Seconds the sleeper sleeps before the alarm rings again. */
 const DOZE = 2.6;
 /** Metres of pull it takes to expose the sleeper, and the slack before its arms feel any. */
@@ -21,6 +29,8 @@ const SLACK = 0.1;
 const FLIGHT = 0.62;
 /** Seconds between the sleeper's heaves. */
 const BEAT = 0.95;
+/** Metres to either side of its middle at which the sleeper holds the hem. */
+export const HOLDS = 0.34;
 /** Share of the dial under which the sleeper counts as uncovered, and for how many seconds. */
 const BARE = { share: 0.12, for: 0.5 };
 
@@ -47,6 +57,9 @@ const makeHand = () => ({
   on: 'hem' as 'hem' | 'snooze',
   curl: 1,
   slack: 0,
+  /** How far it is raised to strike, from 0 to 1, and how much bigger that makes it. */
+  raised: 0,
+  size: 1,
 });
 
 /**
@@ -60,7 +73,7 @@ export function createStory(tell: (cue: Cue) => void) {
   let seconds = 0;
   let snoozes = 0;
   /** Seconds until the alarm rings, and since a heave began. */
-  let until = 0.5;
+  let until = 0.4;
   let heave = 9;
   let beat = 0;
   /** What is left of the sleeper's strength, from 1 to 0. */
@@ -74,6 +87,7 @@ export function createStory(tell: (cue: Cue) => void) {
   let startled = 9;
   let dodged = 9;
   let snoozed = 9;
+  let slapped = 9;
   /** Metres the hem has come towards the feet. */
   const drawn = clock.spring({ stiffness: 420, damping: 27 });
   const jolt = clock.spring({ stiffness: 420, damping: 16 });
@@ -125,8 +139,9 @@ export function createStory(tell: (cue: Cue) => void) {
     exposed: false,
     /** Whether the sleeper has torn the duvet from whoever holds it. */
     torn: false,
-    /** How far the camera steps back from the flying duvet, and how the wall shakes, from 0 to 1. */
+    /** Metres the camera steps back from the flying duvet, or closer to the caught face below 0. */
     back: 0,
+    /** How hard the wall shakes. */
     shake: 0,
     /** 1 while the left hand is out over the duvet to slap Snooze. */
     slapping: 0,
@@ -219,7 +234,9 @@ export function createStory(tell: (cue: Cue) => void) {
       hand.grip = 1;
       hand.curl = 1;
       hand.slack = Math.max(0, 0.5 - drawn.value);
-      hand.target[0] = side * 0.3 + Math.sin(seconds * 31 + k * 2) * 0.006 * tug;
+      hand.raised = 0;
+      hand.size = 1;
+      hand.target[0] = side * HOLDS + Math.sin(seconds * 31 + k * 2) * 0.006 * tug;
       hand.target[1] = 0.62 - Math.max(0, drawn.value) * 0.05;
       hand.target[2] = -0.62 + drawn.value;
     }
@@ -243,12 +260,16 @@ export function createStory(tell: (cue: Cue) => void) {
     const haul = smooth(w.haul, w.over, t);
     const crouch = smooth(w.reach + 0.1, w.haul, t) * (1 - smooth(w.haul, w.haul + 0.15, t));
     now.torn = t > w.haul + 0.3;
-    now.back = smooth(0, 0.4, t) * (1 - smooth(w.haul, w.over + 0.4, t));
+    const close = smooth(CLOSE_UP.from, CLOSE_UP.near, t) * (1 - smooth(w.reach, w.haul, t));
+    now.back = mix(0.7, -0.5, close) * smooth(0, 0.4, t) * (1 - smooth(w.haul, w.over + 0.4, t));
     const peek = smooth(w.peek, w.peek + 0.2, t);
     const horror = smooth(w.read, w.read + 0.15, t) * (1 - smooth(w.reach, w.haul, t));
     const stare = smooth(w.stare, w.stare + 0.15, t);
-    const hit = bump(t - w.slap + 0.2, 0.2, 0.3);
-    leaning.step(mix(0.78, 0.98, horror) - haul * 0.36 + hit * 0.2 - crouch * 0.3, dt);
+    // The glove goes up over Snooze, waits, and comes down flat
+    const raise = smooth(w.raise, w.raise + 0.2, t) * (1 - smooth(w.lift, w.done, t));
+    const strike = smooth(w.slap - STRIKE, w.slap, t);
+    const hit = strike * (1 - smooth(w.lift, w.lift + 0.2, t));
+    leaning.step(mix(0.78, 0.98, horror) - haul * 0.36 + hit * 0.12 - crouch * 0.3, dt);
     rolling.step(0, dt);
     pose.breath = 0.012 + Math.sin(t * 14) * 0.004;
     pose.knees = mix(1, 0.72, horror);
@@ -274,20 +295,23 @@ export function createStory(tell: (cue: Cue) => void) {
       const side = k === 0 ? -1 : 1;
       const reach = smooth(w.reach, w.haul, t);
       // The left hand lets go of the hem once it is home, for Snooze
-      const off = k === 0 ? smooth(w.slap - 0.45, w.slap - 0.3, t) : 0;
-      const home = k === 0 ? smooth(w.slap + 0.3, w.done, t) : 0;
-      const slapping = k === 0 && t > w.slap - 0.22 && t < w.slap + 0.3;
-      if (k === 0) now.slapping = slapping ? 1 : 0;
+      const slapping = k === 0 && t > w.raise + 0.1 && t < w.lift + 0.25;
+      const away = k === 0 ? raise : 0;
+      if (k === 0) now.slapping = away;
       hand.on = slapping ? 'snooze' : 'hem';
-      hand.held = slapping ? Math.max(0.35, hit) : Math.max(reach * (1 - off), home);
-      hand.grip = slapping ? 0 : smooth(w.haul - 0.1, w.haul + 0.15, t) * (1 - off + home);
-      hand.curl = mix(mix(0.5, 0.1, horror), slapping ? 0 : 1, smooth(w.haul - 0.1, w.haul, t));
+      hand.held = slapping ? hit : reach * (1 - Math.min(1, away * 2));
+      // Its weight dents the patch
+      hand.grip = slapping ? hit : smooth(w.haul - 0.1, w.haul + 0.15, t) * (1 - away);
+      hand.curl = mix(mix(0.5, 0.1, horror), 1 - away, smooth(w.haul - 0.1, w.haul, t));
       hand.slack = 0.35 * (1 - hand.held);
-      hand.target[0] = side * mix(0.36, 0.3, haul);
+      hand.raised = away;
+      hand.size = 1 + away * 0.4;
+      hand.target[0] = side * mix(0.36, HOLDS, haul);
       hand.target[1] = height;
       hand.target[2] = place;
     }
-    now.pressed[0] = bump(t - w.slap + 0.03, 0.06, 0.35);
+    now.pressed[0] = hit;
+    slapped = t - w.slap;
     drawn.value = 0;
     drawn.velocity = 0;
     if (t > w.done) {
@@ -312,6 +336,7 @@ export function createStory(tell: (cue: Cue) => void) {
       startled += dt;
       dodged += dt;
       snoozed += dt;
+      slapped += dt;
       heave += dt;
       now.pressed[1] = bump(dodged, 0.05, 0.25);
       now.pressed[0] = bump(snoozed, 0.06, 0.4);
@@ -335,7 +360,7 @@ export function createStory(tell: (cue: Cue) => void) {
             : 0;
       now.toss = phase === 'asleep' ? smooth(0.3, 0.45, loose) * (1 - smooth(1.3, 1.6, loose)) : 0;
       now.wave = Math.min(1, Math.max(0, (loose - 0.3) / 1.2));
-      now.shake = now.ringing * 0.6 + bump(heave, 0.05, 0.3) * 2;
+      now.shake = now.ringing * 0.6 + (bump(heave, 0.05, 0.3) + bump(slapped, 0.03, 0.4)) * 2;
       const shiver = now.ringing * Math.sin(seconds * 71) * 0.004;
       pose.y = 0.34 + Math.max(0, drawn.value) * 0.13 + jolt.value + shiver * 0.6;
       pose.x = Math.sin(seconds * 0.7) * 0.01 + shiver + Math.sin(rolling.value) * 0.12;

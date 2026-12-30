@@ -45,6 +45,8 @@ const HOLDS = 2.6;
 const NEAREST = 4.65;
 /** Steps the duvet has fallen towards the sleeper when the first frame shows. */
 const SETTLING = 16;
+/** Snoozes until the morning starts over at seven. */
+const MORNING = 24;
 /** Seconds from a stroke's start over which the fingers close on the fabric. */
 const CLOSE = 0.12;
 
@@ -224,26 +226,25 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       const { holding, pull, ray } = player.now;
       story.update(dt, pull, values.grip, sense.latest?.cover ?? 1);
       const { now } = story;
-      view.goal.distance = distanceOf(surface) + now.back * 0.7;
+      view.goal.distance = distanceOf(surface) * (1 + now.back * 0.2);
       const tall = surface.height > surface.width;
       if (tall !== wasTall) view.goal.pitch = pitchOf(surface);
       wasTall = tall;
       sleeper.pose(now.pose);
+      const morning = now.snoozes % MORNING;
+      const minutes = morning * 5;
       sleeper.face.write({
         ...now.face,
         gaze: d.vec2f(...now.face.gaze),
         lids: d.vec2f(...now.face.lids),
-        time: d.vec2f(
-          ((7 + (now.snoozes * 5) / 60) / 12) * Math.PI * 2,
-          ((now.snoozes * 5) / 60) * Math.PI * 2,
-        ),
+        time: d.vec2f(((7 + minutes / 60) / 12) * Math.PI * 2, (minutes / 60) * Math.PI * 2),
       });
-      hour += (now.snoozes + values.late - hour) * clock.ease(dt, 1.6);
+      hour += (morning + values.late - hour) * clock.ease(dt, 1.6);
       const sun = sunAt(hour);
       light.settings.patch({ sunDirection: sun.direction, sunColor: sun.color });
       light.shadow.aim(sun.direction);
-      numerals.update(dt, (now.snoozes * 5) % 120, now.shake, seconds);
-      page.show(frame, now.snoozes);
+      numerals.update(dt, minutes, now.shake, seconds);
+      page.show(frame, morning);
       quilt.pressed.write(d.vec2f(...now.pressed));
 
       const grip = now.flying ? 1 : holding === undefined ? 0 : Math.min(1, holding / CLOSE);
@@ -257,7 +258,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       });
       duvet.billow.write(d.vec2f(now.toss, now.wave));
       duvet.hands.write(gripsOf(now, grip));
-      noodles.grasps.write(graspsOf(now, sleeper.joints.shoulders));
+      noodles.grasps.write(graspsOf(now, sleeper.joints));
       noodles.update(
         sleeper,
         now.hands.map((hand) => hand.curl),
@@ -276,12 +277,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       if (!laid) {
         before = copyBody();
         duvet.bodies.write([before, before]);
+        numerals.bake(compute);
         duvet.lay(compute);
         // Runs the kernels a stroke needs once, so that a later one creates nothing
         duvet.follow(compute, true);
       }
       if (holding !== undefined || now.flying) duvet.follow(compute, player.now.starts);
-      player.now.starts = false;
+      player.picked();
       if (steps > 0) {
         const after = copyBody();
         duvet.bodies.write([before, after]);
@@ -300,7 +302,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       occlusion.record(frame);
       scene.record(frame);
       glow.record(frame);
-      const pressing = holding === undefined ? 0 : 1;
+      const pressing = player.now.touches ? 1 : 0;
       dot += (pressing - dot) * clock.ease(dt, 14);
       touch.write({
         at: player.now.finger,

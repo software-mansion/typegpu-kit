@@ -1,4 +1,4 @@
-import { d, std, tgpu, type TgpuRoot } from 'typegpu';
+import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 
 /** The digits an alarm between seven and nine shows. */
 const DIGITS = '01234578';
@@ -71,6 +71,8 @@ export const Digit = d.struct({
 /** Where the hour and the minutes' two digits stand, in digit heights, and the colon between them. */
 const PLACES = [-0.76, 0.22, 0.95];
 const COLON = -0.29;
+/** Half the box, in digit heights, past which the wall is bare, with room for the shadows. */
+export const REACH = d.vec2f(1.9, 1.1);
 
 /** The time in stuffed numerals: distances to every digit baked once, and the time shown. */
 export function createNumerals(root: TgpuRoot) {
@@ -113,9 +115,7 @@ export function createNumerals(root: TgpuRoot) {
     }
     std.textureStore(target.$, gid.xy, d.vec4f(near - STROKE, 0, 0, 1));
   });
-  root
-    .createComputePipeline({ compute: bake })
-    .dispatchWorkgroups(Math.ceil((TEXELS[0] * KINDS) / 8), TEXELS[1] / 8);
+  const baking = root.createComputePipeline({ compute: bake });
 
   const digits = root.createUniform(d.arrayOf(Digit, 3));
 
@@ -153,6 +153,11 @@ export function createNumerals(root: TgpuRoot) {
 
   return {
     distance,
+
+    /** Bakes the digits, before anything draws them. */
+    bake(pass: TgpuComputePass) {
+      baking.with(pass).dispatchWorkgroups(Math.ceil((TEXELS[0] * KINDS) / 8), TEXELS[1] / 8);
+    },
 
     /** Shows `minutes` past seven, squashing each digit that changes, and rattles by `shake`. */
     update(dt: number, minutes: number, shake: number, seconds: number) {
