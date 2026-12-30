@@ -2,7 +2,7 @@
   "title": "Storage almost full",
   "category": "simulations",
   "rarity": "epic",
-  "description": "The settings page everyone dreads, as a suitcase. Files of eight shapes grow, turn and lean into the gaps until they touch, smaller ones start in the deepest holes left, all swell a little to shut the last slivers, and the number counts the cells they really cover, up to 100%. Then one more photo arrives. Compute kernels list the nearest files per tile, so every cell and pixel knows whose it is and nothing overlaps.",
+  "description": "The settings page everyone dreads, as a suitcase. Files of eight shapes grow, turn and lean into the gaps until they touch, smaller ones start in the deepest holes left, all swell a little to shut the last slivers, and the number counts the cells they really cover, up to 100%. Then one more photo arrives. Compute kernels list the nearest files per tile, so every cell and pixel knows whose it is and nothing overlaps. Method: after Inigo Quilez's heart distance function (https://iquilezles.org/articles/distfunctions2d/). Idea sparked by Filling Arbitrary Shapes with Non-Overlapping Procedural Floral Patterns by Lingdong Huang (https://www.media.mit.edu/projects/non-overlapping-floral-patterns/overview/).",
   "line": "Files squeeze into a suitcase until the last gap closes. Then you add one more photo.",
   "order": 152,
   "hint": "tap to add a file, drag one out",
