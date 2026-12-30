@@ -119,7 +119,8 @@ export function createFeeding(limits: { fish: number; drops: number }) {
       }
       for (let i = fish.length - 1; i >= 0; i--) {
         const { now } = fish[i]!;
-        if (Math.max(Math.hypot(...now.a), Math.hypot(...home(fish[i]!).a)) > FAR) fish.splice(i, 1);
+        if (Math.max(Math.hypot(...now.a), Math.hypot(...home(fish[i]!).a)) > FAR)
+          fish.splice(i, 1);
       }
       for (let i = drops.length - 1; i >= 0; i--) {
         const drop = drops[i]!;

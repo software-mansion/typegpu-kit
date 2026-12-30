@@ -10,10 +10,7 @@ const HALF = d.vec2f(1, PAGE.height / PAGE.width);
 const HOLE = d.vec2f(-0.86, 0.46);
 /** The infinity sign's rings: how far out and their radius. Its lines leave them as tangents. */
 const LOOP = { out: 0.108, radius: 0.071 };
-const CROSS = d.vec2f(
-  Math.sqrt(1 - (LOOP.radius / LOOP.out) ** 2),
-  LOOP.radius / LOOP.out,
-);
+const CROSS = d.vec2f(Math.sqrt(1 - (LOOP.radius / LOOP.out) ** 2), LOOP.radius / LOOP.out);
 const INK = d.vec3f(0.05, 0.12, 0.16);
 const RED = d.vec3f(0.85, 0.09, 0.03);
 

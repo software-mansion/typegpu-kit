@@ -240,7 +240,12 @@ export function createBowl(
       const pane = d.vec2f(std.atan2(at.y, at.x) - 2.25, far - 0.885);
       const box = std.max(std.abs(pane.x) - 0.34, (std.abs(pane.y) - 0.022) * 8);
       const bar = std.smoothstep(0.008, 0.016, std.abs(pane.x));
-      wet = wet + d.vec3f(0.95, 1, 1) * std.smoothstep(0.02, -0.02, box) * bar * (0.42 - std.abs(pane.x + 0.12));
+      wet =
+        wet +
+        d.vec3f(0.95, 1, 1) *
+          std.smoothstep(0.02, -0.02, box) *
+          bar *
+          (0.42 - std.abs(pane.x + 0.12));
       color = std.mix(color, wet, inside);
     }
     return d.vec4f(color, 1);
