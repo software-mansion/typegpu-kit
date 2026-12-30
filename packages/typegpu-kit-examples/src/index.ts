@@ -38,6 +38,7 @@ import jellyWorld from './jelly-world/meta.json';
 import jumpFlood from './jump-flood/meta.json';
 import kinetic from './kinetic/meta.json';
 import lattice from './lattice/meta.json';
+import milkSunset from './milk-sunset/meta.json';
 import nightMarket from './night-market/meta.json';
 import ocean from './ocean/meta.json';
 import openRoads from './open-roads/meta.json';
@@ -221,6 +222,7 @@ const list: Example[] = [
     assets: () => import('./kinetic/assets.ts'),
   }),
   example('lattice', lattice, () => import('./lattice/scene.ts')),
+  example('milk-sunset', milkSunset, () => import('./milk-sunset/scene.ts')),
   example('night-market', nightMarket, () => import('./night-market/scene.ts'), {
     assets: () => import('./night-market/assets.ts'),
   }),
