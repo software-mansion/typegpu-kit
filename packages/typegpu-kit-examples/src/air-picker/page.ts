@@ -106,6 +106,7 @@ export function createPage(
     // The picked colour
     const chip = std.length(q - d.vec2f(PAD + 23, ROWS.chip)) - 23;
     color = std.mix(color, pick.colors.$[0].xyz, ramp(px, -px, chip));
+    color = std.mix(color, ink, ramp(0.5 + px, 0.5 - px, std.abs(chip)) * 0.14);
 
     // The dropper, drawn as a drop
     const drop = q - d.vec2f(wide - PAD - 13, ROWS.chip + 4);
@@ -236,7 +237,7 @@ export function createPage(
         const reach = d.f32(sheet.$.knobs.w);
         const dash = std.sin(std.atan2(from.y, from.x) * 8 + sheet.$.time * 0.9);
         const ring = std.abs(r - reach) - 1.1;
-        const empty = (1 - stop.z) * ramp(px, -px, ring) * ramp(-0.25, 0.05, dash);
+        const empty = std.saturate(1 - stop.z) * ramp(px, -px, ring) * ramp(-0.25, 0.05, dash);
         color = over(color, mixed.$.inks[1].xyz, empty);
         const pulse = std.abs(r - reach - 26 * stop.w) - 1.2 * (1 - stop.w);
         const ripple = ramp(px, -px, pulse) * (1 - stop.w) * std.step(0.001, stop.w);

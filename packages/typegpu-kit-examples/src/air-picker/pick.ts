@@ -19,9 +19,9 @@ export function createPick(
   const picking = root.createComputePipeline({
     compute: tgpu.computeFn({ workgroupSize: [1] })(() => {
       'use gpu';
-      // While the last rim is green, the loupe is the dropper and holds it
+      // From the green rim until its bead lands, the loupe is the dropper and holds it
       const color = std.saturate(seen(sheet.$.dropper, d.f32(1)));
-      colors.$[0] = d.vec4f(std.mix(color, GREEN, ramp(0.3, 0.9, sheet.$.green)), 1);
+      colors.$[0] = d.vec4f(std.mix(color, GREEN, ramp(0.3, 0.9, sheet.$.held.w)), 1);
       for (let i = 0; i < BEADS; i++) {
         const taken = sheet.$.taken[i];
         if (taken.z > 0.5) {

@@ -50,9 +50,9 @@ const WAY: readonly Key[] = [
   [1.7, 0.7, 0.56],
   [2.4, 0.64, 0.73],
   [2.9, 0.6, 0.8],
-  [3.1, 0.59, 0.86],
-  [6, 0.57, 0.87],
-  [7.8, 0.54, 0.915],
+  [3.1, 0.59, 0.84],
+  [6.3, 0.57, 0.842],
+  [7.9, 0.54, 0.915],
   [8.9, 0.38, 0.9],
   [9.9, 0.26, 0.77],
   [10.9, 0.31, 0.62],
@@ -177,6 +177,7 @@ export function createStory({ air, layout, picked, left, landed }: Options) {
   const way = { morning: false, turn: 0.2 };
   let loupe = 0;
   let green = 0;
+  let chosen = 0;
   let noted = 1;
 
   const isAlone = () => quiet > PATIENCE && holding === 'nothing';
@@ -294,7 +295,7 @@ export function createStory({ air, layout, picked, left, landed }: Options) {
     sun.toU = between(WAY, idle, 1);
     sun.toV = between(WAY, idle, 2);
     // Under the horizon on a short field too, where the sun is large
-    if (idle > 3 && idle < 8.4) sun.toV = Math.max(sun.toV, downTo(-0.25, layout().field));
+    if (idle > 3 && idle < 8.4) sun.toV = Math.max(sun.toV, downTo(-0.06, layout().field));
     if (last.green > 0 && last.rim < CATCH) catchGreen();
     if (idle > 12) dot.on = false;
   };
@@ -408,6 +409,10 @@ export function createStory({ air, layout, picked, left, landed }: Options) {
     get glass() {
       return glassOf();
     },
+    /** How far the picked colour is the green's, from the rim until its bead has landed. */
+    get chosen() {
+      return chosen;
+    },
     /** How far the comment about the dot has opened, and the answer to it. */
     get noted() {
       return noted;
@@ -426,9 +431,9 @@ export function createStory({ air, layout, picked, left, landed }: Options) {
       const [dx, dy] = [thenX - x, thenY - y];
       const fast = Math.hypot(dx, dy);
       const heading = fast > 1e-3 ? ([dx / fast, dy / fast] as const) : ([0, 1] as const);
-      const r = (bead.slot < 0 ? 15 : 11) * ramp(0, 0.18, bead.time);
+      const r = (bead.slot < 0 ? 17 : 11) * ramp(0, 0.18, bead.time);
       const { at, slot, frames } = bead;
-      const stretch = Math.min(fast / 11, 1.1);
+      const stretch = Math.min(fast / 13, 0.8);
       return { x, y, r, way: heading, stretch, at, fresh: frames === 1, green: slot < 0 ? 1 : 0 };
     },
 
@@ -485,6 +490,7 @@ export function createStory({ air, layout, picked, left, landed }: Options) {
       moveBeads(dt);
       settleDot(dt);
       for (const i of [0, 1, 2] as const) held[i] = near(held[i]!, holding === i ? 1 : 0, 16, dt);
+      chosen = near(chosen, last.green > 0 || beads[BEADS - 1] ? 1 : 0, 14, dt);
       noted = near(noted, dot.on && dot.since > TALKED ? 0 : 1, 9, dt);
       // From the blue it clicks to the sun, over to the green in the loupe, and back
       const free = Math.max(ramp(HOLDS - 0.05, TAKES + 0.05, idle), ramp(12.3, LOOP, idle));

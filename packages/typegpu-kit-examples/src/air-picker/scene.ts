@@ -160,7 +160,7 @@ export async function createScene(
           Math.sqrt(air.altitude / MOST.altitude),
           stopRadius,
         ),
-        held: d.vec4f(story.held[0]!, story.held[1]!, story.held[2]!, 0),
+        held: d.vec4f(story.held[0]!, story.held[1]!, story.held[2]!, story.chosen),
         stop: d.vec4f(...layout.stop, dot.size, dot.on ? Math.min(dot.since / 0.7, 1) % 1 : 0),
         note: d.vec4f(...note),
         answer: d.vec4f(...answer),

@@ -69,15 +69,23 @@ export const develop = tgpu.fn(
 
 /**
  * The ink on `ground` after `last`: the nearest to its wish with a contrast of 4.8, or white or
- * black on a middle grey, where neither reaches it. It moves by `soon`, but turns from dark to
- * light at once, as it could not be read on the way. `w` is the contrast it has to spare.
+ * black on a middle grey, where neither reaches it. It is light on grounds up to `bar`, and moves
+ * by `soon`, but turns from dark to light at once, as it could not be read on the way. `w` is the
+ * contrast it has to spare.
  */
-const inkOn = (ground: d.v3f, dark: d.v3f, light: d.v3f, last: d.v4f, soon: number) => {
+const inkOn = (
+  ground: d.v3f,
+  dark: d.v3f,
+  light: d.v3f,
+  last: d.v4f,
+  bar: number,
+  soon: number,
+) => {
   'use gpu';
   const level = tone.luminance(ground);
   const under = level + 0.05;
   const was = tone.luminance(last.xyz) > level;
-  const is = level < std.select(d.f32(0.17), 0.19, was);
+  const is = level < bar + std.select(d.f32(-0.01), 0.01, was);
   const wish = std.select(dark, light, is);
   const end = std.select(d.vec3f(0.002), d.vec3f(1), is);
   const pace = std.select(d.f32(1), soon, was === is);
@@ -177,9 +185,10 @@ export function createMix(root: TgpuRoot, tables: AirTables) {
     const foot = mixed.$.palette[4].xyz;
     const bright = std.mix(mixed.$.palette[BESIDE].xyz, d.vec3f(1), 0.3);
     const soon = asked.$.follow;
-    mixed.$.inks[0] = inkOn(card, card * 0.02, d.vec3f(0.8), mixed.$.inks[0], soon);
-    mixed.$.inks[1] = inkOn(top, foot * 0.3, bright, mixed.$.inks[1], soon);
-    mixed.$.inks[2] = inkOn(foot, foot * 0.1, bright, mixed.$.inks[2], soon);
+    mixed.$.inks[0] = inkOn(card, card * 0.02, d.vec3f(0.8), mixed.$.inks[0], d.f32(0.18), soon);
+    // The title is large enough to stay light on a paler sky, at 3 to 1
+    mixed.$.inks[1] = inkOn(top, foot * 0.3, bright, mixed.$.inks[1], d.f32(0.28), soon);
+    mixed.$.inks[2] = inkOn(foot, foot * 0.1, bright, mixed.$.inks[2], d.f32(0.18), soon);
   });
 
   const previewing = tgpu.computeFn({
