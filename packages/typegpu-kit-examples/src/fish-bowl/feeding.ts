@@ -22,6 +22,11 @@ import {
 
 /** Distance from a fish's middle to the pellet it nibbles at. */
 const MOUTH = 0.6;
+/**
+ * Largest |a| of a move worth keeping, 6 from the middle, where a fish is a pixel long. A move's
+ * numbers grow as e^(distance / 2), so far ones would lose their digits.
+ */
+const FAR = Math.cosh(3);
 const RUSH = 1.9;
 const TURNS = 5;
 /** Distance between middles below which feeding fish push each other aside. */
@@ -108,7 +113,15 @@ export function createFeeding(limits: { fish: number; drops: number }) {
         one.now = chain(back, one.now);
         one.track = chain(back, one.track);
       }
-      for (const drop of drops) drop.at = apply(move, drop.at);
+      for (let i = fish.length - 1; i >= 0; i--) {
+        const { now } = fish[i]!;
+        if (Math.max(Math.hypot(...now.a), Math.hypot(...home(fish[i]!).a)) > FAR) fish.splice(i, 1);
+      }
+      for (let i = drops.length - 1; i >= 0; i--) {
+        const drop = drops[i]!;
+        drop.at = apply(move, drop.at);
+        if (Math.hypot(...drop.at) > 0.995) drops.splice(i, 1)[0]!.size = 0;
+      }
     },
 
     /** Swims on, and tells whether the last of a pellet went. */

@@ -32,6 +32,7 @@ const ROWS: Readonly<Record<string, readonly [string, string, string]>> = {
   'ember-mirror': ['/kit/video/', 'Camera and video', 'frames from a camera'],
   'falling-sand': ['/kit/readback/#counters', 'Readback', 'counting what kernels saw'],
   fireworks: ['/kit/trails/', 'Trails', 'what moving things leave behind'],
+  'fish-bowl': ['/kit/web/#pointer-input', 'Web surfaces', 'following the pointer'],
   fishtank: ['/kit/grid/', 'Neighbour grid', 'finding neighbours'],
   'flow-field': ['/kit/pipelines/', 'Pipeline warm-up', 'compiling ahead of time'],
   forest: ['/kit/instances/', 'Instances', 'many copies of one mesh'],

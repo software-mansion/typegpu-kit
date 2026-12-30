@@ -6,6 +6,7 @@ modules: [kit/web, kit/hosting]
 
 import Bridge from '../../../components/site/Bridge.astro';
 import Deep from '../../../components/site/Deep.astro';
+import Hidden from '../../../components/album/Hidden.astro';
 import Module from '../../../components/site/Module.astro';
 import Rules from '../../../components/site/Rules.astro';
 import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
@@ -97,6 +98,15 @@ Managing the root and loop yourself, make it with `web.surface(root, canvas)` an
 ## Pointer input
 
 {/* words: mouse, touch, click, pointer position */}
+
+<Hidden card="fish-bowl">
+  <ExampleFigure
+    example="fish-bowl"
+    controls={['speed', 'drift', 'lanes']}
+    values={{ sound: false }}
+    caption="Drag the water, and the point under the pointer stays there: each move is a translation of the hyperbolic plane from the last point to this one. Tap to drop food."
+  />
+</Hidden>
 
 `web.pointer(element, options)` tracks mouse, touch and pen input in the 0 to 1 coordinates (+y down) that a camera's [`rayAt`](/kit/cameras/) takes. Create it inside [`attach`](#on-the-web) so it disposes with the scene.
 
