@@ -20,7 +20,7 @@ const LIGHT = d.vec4f(1, 0.97, 0.9, 1);
 export const BOTTOM = 4.2;
 const HEADER = 0.92;
 /** How far the canyon pushes the thread above it back as it rises. */
-export const SLIDE = 3;
+export const SLIDE = 3.7;
 
 const Bubble = d.struct({
   middle: d.vec2f,
@@ -334,6 +334,8 @@ export function createThread(
       half: number;
       top: number;
       open: number;
+      /** How far the block's far end, under the chip, has risen. */
+      end: number;
       share: number;
       recording: boolean;
       front: (x: number) => number;
@@ -359,7 +361,7 @@ export function createThread(
       if (state.drop) at('drop').place = d.vec3f(...state.drop);
       at('drop').stands = FACING;
       at('composer').place = d.vec3f(-half + 0.95, 0, BOTTOM - 0.5);
-      const plateau = FLAT + (PLATEAU + 0.03 - FLAT) * open;
+      const plateau = FLAT + (PLATEAU + 0.03 - FLAT) * state.end;
       at('chip').place = d.vec3f(CHIP.x, plateau, CHIP.z);
       at('length').place = d.vec3f(CHIP.x + 0.3, plateau, CHIP.z + 0.5);
       at('reply').place = d.vec3f(REPLY.middle.x, 0, REPLY.middle.y);

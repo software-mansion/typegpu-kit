@@ -37,7 +37,7 @@ const FOV = 0.42;
 /** Half the width of the chat, seen straight on: at least the bubbles, wider on wide screens. */
 const FLAT_HALF = { tall: 5.35, wide: 6.9 };
 /** Height at which the pointer meets the open canyon. */
-const TOUCH = 1.5;
+const TOUCH = 1.9;
 
 /** The highest fall, which holds the rainbow. */
 const FALL = { x: xAt(0.765), y: riverAt(xAt(0.79)).bed, z: riverAt(xAt(0.77)).middle };
@@ -110,6 +110,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     river.surface,
     thread.sheet,
     spray.system.drawing,
+    spray.bow,
     cloud.rain,
     cloud.body,
     drop.body,
@@ -279,7 +280,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         dropAt: d.vec2f(ANSWER.x, ANSWER.z),
         drop: splash * 110,
         gravity: 14 + 8 * hurry,
-        thirst: show.phase === 'folding' || show.phase === 'flat' ? 0.9 : 0.004,
+        thirst: show.phase === 'folding' || show.phase === 'flat' ? 0.9 : 0.03,
         time: frame.time,
         dt,
       });
@@ -324,17 +325,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         align: 'center',
         color: d.vec4f(0.12, 0.045, 0.03, 1),
       });
-      const towards = before([0, 0, 0], shot, 1);
-      const sunny = light.direction;
-      // The bow stands where its fall is, whatever the real angle: 42° would miss it
-      const eye = towards.map((each, i) => view.goal.target[i]! + each * view.goal.distance);
-      const from = [FALL.x - eye[0]!, FALL.y + 0.42 - eye[1]!, FALL.z - eye[2]!];
-      const long = Math.hypot(...from);
-      const facing = -(from[0]! * sunny[0]! + from[1]! * sunny[1]! + from[2]! * sunny[2]!) / long;
       spray.air.write({
         time: frame.time,
         amount: open,
-        bow: Math.acos(Math.min(Math.max(facing, -1), 1)),
+        bowAt: d.vec3f(FALL.x + 0.95, FALL.y, FALL.z + 0.1),
+        bow: smooth((show.share - 0.82) / 0.12) * smooth(open * 4 - 3),
       });
 
       const fallen = drop.fall(show.reply);
@@ -342,10 +337,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         half: flatHalf,
         top: BOTTOM - 2 * flatTall,
         open,
+        end: show.risen.at(-1)!,
         share: show.share,
         recording: show.recording,
         front,
-        timer: before(at, shot, 1.1),
+        timer: before([at[0], at[1] * open, at[2]], shot, 1.1),
         timerShown: grown,
         reply,
         drop: fallen,

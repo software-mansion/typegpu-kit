@@ -136,14 +136,18 @@ export function createRelief(root: TgpuRoot) {
     // The plateau at both ends holds the play button and the speed chip
     const flatAhead = PLATEAU + rough * 0.03 + fine * 0.008;
     const answer = std.smoothstep(-0.12, 0.06, p.y) * std.smoothstep(0, 0.2, p.x);
-    const end = std.mix(flatAhead, down.lip + 0.3 + rough * 0.03, answer);
+    const shelf = std.mix(flatAhead, down.lip + 0.34 + rough * 0.03, answer);
+    // The last pool spills into a channel that leaves by the far end
+    const mouth = std.abs(across) - 0.15;
+    const leaves = std.step(0, p.x) * (1 - std.smoothstep(-0.02, 0.12, mouth));
+    const end = std.mix(shelf, down.lip - 0.03 + rough * 0.02, leaves);
     height = std.mix(end, height, inWave);
 
     // A rounded brow round the cut keeps the water in
     const edge = -bubble(p);
     height = std.max(
       height,
-      std.min(height + 0.02, down.lip + 0.34) * std.smoothstep(0.2, 0.02, edge),
+      std.min(height + 0.02, down.lip + 0.38) * std.smoothstep(0.2, 0.02, edge) * (1 - leaves),
     );
     canyon.$[gid.y * CELLS.x + gid.x] = height;
   });

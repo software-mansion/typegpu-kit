@@ -123,7 +123,7 @@ export function createWater(root: TgpuRoot, relief: Relief) {
     const held = depth.$[index] + (into - (out.x + out.y + out.z + out.w)) * (STEP / CELL);
     const splash = p - weather.$.dropAt;
     const landing = weather.$.drop * std.exp(-std.dot(splash, splash) / DROP_RADIUS ** 2);
-    const drunk = weather.$.thirst / (1 + held * 40);
+    const drunk = weather.$.thirst / (1 + held * 150);
     const next =
       held + (weather.$.rain * rained + weather.$.spring * sprung + landing - drunk) * STEP;
     // Water at the bubble's edge falls off it

@@ -103,7 +103,7 @@ export function createRock(root: TgpuRoot, relief: Relief) {
     // The wash is dark where it is wet, and keeps a pale line of silt where the water stood
     const soaked = std.smoothstep(0.03, 0.55, wet);
     const luma = std.dot(color, d.vec3f(0.3, 0.6, 0.1));
-    color = std.mix(color, std.mix(d.vec3f(luma), color, 1.35) * 0.42, soaked);
+    color = std.mix(color, std.mix(d.vec3f(luma), color, 1.2) * d.vec3f(0.46, 0.38, 0.36), soaked);
     color = std.mix(color, CREAM * 0.8, std.smoothstep(0.004, 0.05, tide) * (1 - soaked) * 0.5);
     // Grain and beds roughen the face
     const relieved = d.vec3f(

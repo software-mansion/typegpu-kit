@@ -236,7 +236,7 @@ export type Show = ReturnType<typeof createShow>;
 /** Where the cloud hangs over the message at `s`. */
 export function cloudAt(s: number, time: number) {
   const x = xAt(s);
-  return [x, 3.95 + Math.sin(time * 1.7) * 0.03, riverAt(x).middle - 0.05] as const;
+  return [x, 4.4 + Math.sin(time * 1.7) * 0.03, riverAt(x).middle - 0.05] as const;
 }
 
 /** The camera: from straight above the chat to low over the canyon, by how far it is open. */
@@ -244,13 +244,13 @@ export function shotAt(show: Show, aspect: number, flatHalf: number, flatMiddle:
   const open = show.open;
   const tall = aspect < 1;
   const travel = smooth(show.share);
-  const near = tall ? 5.6 : 10.6;
-  const far = tall ? 6.4 : 11.6;
+  const near = tall ? 5.6 : 11.3;
+  const far = tall ? 6.4 : 11.8;
   const wide = near + (far - near) * smooth((show.share - 0.25) / 0.6);
   const calm = show.phase === 'ended' || show.phase === 'folding' ? show.calm : 0;
   const mix = (a: number, b: number) => a + (b - a) * open;
   const head = xAt(show.share);
-  const follow = tall ? head * 0.72 : -0.75 + travel * 1.05;
+  const follow = tall ? head * 0.72 : -0.35 + travel * 0.65;
   const half = Math.exp(Math.log(flatHalf) * (1 - open) + Math.log(wide / 2) * open);
   return {
     halfWidth: half,
@@ -258,7 +258,7 @@ export function shotAt(show: Show, aspect: number, flatHalf: number, flatMiddle:
     pitch: mix(Math.PI / 2 - 1e-3, (tall ? 0.78 : 0.68) + calm * 0.2),
     target: [
       mix(0, follow),
-      mix(0, 1.55),
+      mix(0, 1.85),
       mix(flatMiddle, (tall ? 0 : 0.05) - calm * 0.7),
     ] as const,
   };

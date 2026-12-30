@@ -11,7 +11,7 @@ export const HALF = d.vec2f(SIZE.x / 2, SIZE.z / 2);
 
 /** How thick a flat bubble is, and how high the plateau of the open one lies. */
 export const FLAT = 0.07;
-export const PLATEAU = 2.05;
+export const PLATEAU = 2.5;
 
 /** The waveform: from where to where it runs. */
 export const WAVE = { from: -3.45, to: 3.85 } as const;
@@ -40,7 +40,7 @@ export const FALLS = [
   { s: 0.472, drop: 0.036, over: 0.006 },
   { s: 0.508, drop: 0.036, over: 0.006 },
   { s: 0.544, drop: 0.036, over: 0.006 },
-  { s: 0.765, drop: 0.72, over: 0.011 },
+  { s: 0.765, drop: 1.16, over: 0.011 },
 ] as const;
 
 /** Hollows that stay full: how deep, where, how long. The last one is the answer. */
@@ -60,7 +60,7 @@ export const Column = d.struct({ bed: d.f32, lip: d.f32, middle: d.f32, half: d.
 /** The river along the message. Loud words cut gorges, pauses widen into pools. */
 export function riverAt(x: number) {
   const s = (x - WAVE.from) / (WAVE.to - WAVE.from);
-  let bed = 1.8 - 0.1 * smooth(0, 0.09, s) - 0.24 * Math.min(Math.max(s, 0), 1);
+  let bed = PLATEAU - 0.25 - 0.1 * smooth(0, 0.09, s) - 0.24 * Math.min(Math.max(s, 0), 1);
   for (const { s: at, drop, over } of FALLS) bed -= drop * smooth(at - over, at + over, s);
   const lip = bed;
   for (const { s: at, deep, long } of POOLS) bed -= deep * bump(at, long, s);
