@@ -26,6 +26,8 @@ export const Shot = d.struct({
   /** White left over the yolk, in units of floor. Negative tears it open. */
   film: d.f32,
   time: d.f32,
+  /** How far the air has gone from Earth's to that of Venus. */
+  venus: d.f32,
   /** Radians that lay the sky's horizon on the pan's far rim. */
   tilt: d.f32,
   /** Haze in the pan's own air. */

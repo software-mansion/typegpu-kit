@@ -3,7 +3,7 @@ import { finish } from '@typegpu/kit';
 import { d, std, type TgpuRoot, type TgpuUniform } from 'typegpu';
 import { ALTITUDE, type Atmosphere } from './atmosphere.ts';
 import { GRADUATED, type Light, NIGHT, SUNLIGHT } from './light.ts';
-import { type Shot, sunSine } from './shot.ts';
+import { PAN, type Shot, sunSine } from './shot.ts';
 import { type createSign, SIGN } from './sign.ts';
 import type { White } from './white.ts';
 
@@ -47,11 +47,15 @@ export function createBeyond(
     const cloud = seaAt(place);
     // Lit from ahead, by how the tops fall towards the sun, and lost in their own shade below
     const lee = seaAt(place + d.vec2f(0.02, -0.1));
+    // The pan stands between its sun and the clouds under it
+    const shade = std.smoothstep(0.6, 3.6, std.distance(place, PAN.middle));
     const mu = sunSine(shot.$.sun, d.f32(0), d.f32(0.45));
-    const sun = air.sunlight(ALTITUDE, mu) * std.saturate(0.5 + (cloud - lee) * 1.8);
+    const sun =
+      air.sunlight(ALTITUDE, mu) *
+      (std.saturate(0.5 + (cloud - lee) * 1.8) * (0.35 + 0.65 * shade));
     const deep = std.smoothstep(0.1, 0.85, cloud);
     const sky = air.skylight(mu, d.f32(1), d.f32(0)) * (0.35 + 0.65 * deep);
-    const venus = std.smoothstep(0.42, 0.58, shot.$.sun);
+    const venus = d.f32(shot.$.venus);
     const lit =
       std.mix(d.vec3f(1), d.vec3f(0.95, 0.6, 0.2), venus) *
       (sun * (0.16 + 0.42 * deep) + sky * 1.1);
@@ -67,7 +71,7 @@ export function createBeyond(
     'use gpu';
     let color = light.skyIn(eye, shot.$.tilt) * (SUNLIGHT * GRADUATED);
     // Venus has a lid of cloud, combed out by its winds
-    const venus = std.smoothstep(0.42, 0.58, shot.$.sun);
+    const venus = d.f32(shot.$.venus);
     if (venus > 0) {
       const wind = d.vec3f(eye.x * 1.6 + shot.$.time * 0.05, risen * 15 + eye.x * 1.5, 2.5);
       const bands = perlin3d.sample(wind) + perlin3d.sample(wind * d.vec3f(2.3, 2.7, 1)) * 0.5;

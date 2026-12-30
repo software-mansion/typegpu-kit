@@ -46,7 +46,7 @@ export function createSkillet(parts: {
     color += sun * glint(normal, std.normalize(toSun - eye), d.f32(240)) * shine * 2.2;
     // The yolk in the oil, as a low sun in the sea
     color +=
-      yolkIn(point, bounce, d.f32(0)) * (1.6 * shine * home()) + embers(point, bounce) * 0.03;
+      yolkIn(point, bounce, d.f32(0)) * (1.6 * shine * home()) + embers(point, bounce) * 0.016;
     return color;
   };
 
@@ -66,7 +66,10 @@ export function createSkillet(parts: {
       const held = inEgg(point);
       // Brushed along its length, and so far off that the air lies over it
       const brushed = perlin3d.sample(d.vec3f(point.x * 70, point.yz * 1.2)) * 0.13;
-      const n = std.normalize(normal + d.vec3f(brushed, brushed * 0.4, 0));
+      // Pressed a little hollow, so that the whole sky slides across it
+      const on = pitched(point - shot.$.spatula.xyz, shot.$.spatula.w) / shot.$.blade;
+      const n = std.normalize(normal + d.vec3f(brushed + on.x * 0.22, brushed * 0.4, on.z * 0.3));
+      const rim = 1 - std.smoothstep(0.25, 0.75, std.abs(pitched(normal, shot.$.spatula.w).y));
       const back = std.reflect(eye, n);
       const open = std.mix(0.22, 1, std.smoothstep(-0.25, 0.35, back.y));
       const above =
@@ -77,7 +80,8 @@ export function createSkillet(parts: {
           (0.45 + 0.55 * std.saturate(n.y + 0.4)) +
         sun * d.vec3f(0.5, 0.49, 0.47) * (glint(n, half, d.f32(22)) * 0.6 + lit * 0.05) +
         yolkIn(held, pitched(back, shot.$.carried.w), d.f32(1.6)) * 0.3 +
-        NIGHT * (1.6 + brushed * 9);
+        above * (rim * 1.5) +
+        NIGHT * (1.6 + brushed * 5);
       const veil =
         1 - std.exp(std.max(std.distance(point, cameras.current.$.position) - 2.6, 0) * -0.13);
       return std.mix(steel, skyIn(eye, shot.$.tilt) * (SUNLIGHT * GRADUATED), veil);
@@ -106,8 +110,8 @@ export function createSkillet(parts: {
     return (
       d.vec3f(0.022, 0.021, 0.022) * (0.7 + grain * 0.6) * (sun * lit + ambient * 1.4) +
       mirror * fresnel(facing, 0.04) * 0.32 +
-      yolkIn(point, bounce, d.f32(0.9)) * (0.07 * home()) +
-      embers(point, normal) * 0.012 +
+      yolkIn(point, bounce, d.f32(0.9)) * (0.1 * home()) +
+      embers(point, normal) * 0.007 +
       sun * glint(normal, half, d.f32(26)) * fresnel(facing, 0.04) * 0.9
     );
   };

@@ -30,8 +30,8 @@ const SETTING = 0.012;
 
 /**
  * A planet's air after Hillaire 2020: tables of transmittance, of light scattered many times, of
- * the sky from `ALTITUDE` and of the light that sky sheds. The first two bake when the air
- * changes, the others when the sun moves as well.
+ * the sky from `ALTITUDE` and of the light that sky sheds. The sky bakes when the sun moves, the
+ * others only when the air changes.
  */
 export function createAtmosphere(root: TgpuRoot, mix: AirMix) {
   const air = root.createUniform(Air, mixAir(mix));
@@ -233,6 +233,7 @@ export function createAtmosphere(root: TgpuRoot, mix: AirMix) {
   const skyPipeline = root.createComputePipeline({ compute: bakeSky });
   let made = { ...mix };
   let stale = true;
+  let height = Infinity;
 
   return {
     sunlight,
@@ -280,6 +281,8 @@ export function createAtmosphere(root: TgpuRoot, mix: AirMix) {
 
     /** Bakes the sky for a sun whose height has the sine `mu`, and the air's tables if it changed. */
     bake(pass: TgpuComputePass, mu: number) {
+      if (!stale && mu === height) return;
+      height = mu;
       sun.write(mu);
       if (stale) {
         pass.setPipeline(transmittancePipeline);

@@ -2,7 +2,7 @@
   "title": "Sunny side",
   "category": "worlds",
   "rarity": "epic",
-  "description": "An egg timer whose fried egg is a sunrise. The pan holds a real atmosphere, with Rayleigh, Mie and ozone scattering baked into look-up tables on the GPU, and the yolk is its sun. Every part of the white sees the yolk at its own angle, so it is noon beside the yolk while the crust is still at dawn. Drag the yolk up or down to set the minutes, and past hard-boiled the air turns into that of Venus. Click the yolk to break it, and the sun runs out over the clouds.",
+  "description": "An egg timer whose fried egg is a sunrise. The pan holds a real atmosphere, with Rayleigh, Mie and ozone scattering baked into look-up tables on the GPU, and the yolk is its sun. Every part of the white sees the yolk at its own angle, so it is noon beside the yolk while the crust is still at dawn. Drag the yolk up or down to set the minutes, and past hard the air turns into that of Venus. Click the yolk to break it, and the sun runs out over the clouds.",
   "line": "An egg timer whose fried egg is a sunrise. Drag the yolk to set the hour.",
   "order": 143,
   "hint": "drag up or down to raise the yolk · click the yolk to break it · wheel to zoom",

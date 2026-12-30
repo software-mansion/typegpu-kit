@@ -67,7 +67,11 @@ export function createAudio() {
       if (!context || !sizzle || !out) return;
       const now = context.currentTime;
       out.gain.setTargetAtTime(on ? 1 : 0, now, 0.05);
-      sizzle.gain.gain.setTargetAtTime(LEVEL.sizzle * (0.25 + 0.75 * heat), now, 0.3);
+      // It dies away unless the next frame renews it
+      const { gain } = sizzle.gain;
+      gain.cancelScheduledValues(now);
+      gain.setTargetAtTime(LEVEL.sizzle * (0.25 + 0.75 * heat), now, 0.3);
+      gain.setTargetAtTime(0, now + 0.4, 0.1);
       sizzle.filter.frequency.setTargetAtTime(2600 + 4200 * heat, now, 0.3);
       nextPop -= dt * (0.4 + heat);
       if (nextPop < 0) {

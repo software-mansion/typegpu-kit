@@ -1,6 +1,6 @@
 import { perlin3d } from '@typegpu/noise';
 import { d, std, tgpu, type TgpuUniform } from 'typegpu';
-import { EMBER, fresnel, glint, type Light, SUNLIGHT, YOLK_SKIN } from './light.ts';
+import { EMBER, fresnel, glint, type Light, SUNLIGHT } from './light.ts';
 import type { Run } from './run.ts';
 import { type Shot, sunSine, YOLK } from './shot.ts';
 import type { White } from './white.ts';
@@ -19,7 +19,7 @@ export function createEgg(parts: {
   run: Run;
 }) {
   const { shot, light, white, run } = parts;
-  const { sunAt, ambientAt, skyIn, yolkGlow } = light;
+  const { sunAt, ambientAt, skyIn, yolkGlow, yolkSkin } = light;
 
   /** Yolk that ran out, `poured` deep and fresh, on something that faces `normal`. */
   const pourAt = (point: d.v3f, eye: d.v3f, normal: d.v3f, poured: d.v3f) => {
@@ -30,14 +30,18 @@ export function createEgg(parts: {
     const calm = std.normalize(
       std.mix(normal, d.vec3f(0, 1, 0), 0.65) + d.vec3f(fold * 0.22, 0, fold * 0.14),
     );
-    const hot = std.saturate(poured.x * 13) * poured.y * (0.7 + fold * 1.3);
-    const core = std.mix(d.vec3f(0.17, 0.03, 0.001), d.vec3f(0.4, 0.096, 0.003), std.saturate(hot));
+    const hot = std.saturate(poured.x * 13) * poured.y * (0.62 + fold * 1.7);
+    const core = std.mix(
+      d.vec3f(0.1, 0.016, 0.0006),
+      d.vec3f(0.34, 0.08, 0.0028),
+      std.saturate(hot),
+    );
     const above = std.reflect(eye, calm);
     const lampside = std.normalize(d.vec3f(-0.4, 0.8, 0.3) - eye);
     const sky = ambientAt(point, calm, d.vec3f(0, 0, -1));
     return (
       core * (shot.$.heat * (0.5 + 0.5 * std.saturate(-std.dot(eye, calm)))) +
-      sky * YOLK_SKIN * 0.5 +
+      sky * yolkSkin() * 0.5 +
       skyIn(d.vec3f(above.x, std.abs(above.y), above.z), d.f32(0)) *
         (SUNLIGHT * fresnel(-std.dot(eye, calm), 0.05)) +
       d.vec3f(1, 0.8, 0.5) * (glint(calm, lampside, d.f32(90)) * 0.07)
@@ -68,7 +72,9 @@ export function createEgg(parts: {
     let skin = std.mix(WHITE, TOAST, std.saturate(brown * 1.35));
     skin = std.mix(skin, CHAR, std.saturate(brown * shot.$.crisp * 1.1 - 0.75));
 
-    skin *= 1 - sheer * 0.16;
+    // Raw it is clear as water
+    const raw = 1 - std.smoothstep(0.5, 1, shot.$.spread);
+    skin *= (1 - sheer * 0.16) * (1 - raw * 0.75);
 
     // White that lies over the yolk is lit from under, not from the sky's side
     const r = std.length(point.xz);
@@ -79,7 +85,11 @@ export function createEgg(parts: {
     const dawn = 1 - std.smoothstep(0.05, 0.3, shot.$.sun);
     const direct = sunAt(point) / (1 + std.max(day, 0) * dawn * 30);
     const sun =
-      std.mix(direct, d.vec3f(1.12, 0.95, 0.7) * std.dot(direct, d.vec3f(0.4, 0.5, 0.1)), 0.5) *
+      std.mix(
+        direct,
+        d.vec3f(1.12, 0.95, 0.7) * std.dot(direct, d.vec3f(0.4, 0.5, 0.1)),
+        0.5 + thin * 0.4,
+      ) *
       ((1 - under * 0.94) * std.mix(0.06, 1, std.smoothstep(0, 0.6, r - YOLK.radius)));
     const wrap = std.saturate((std.dot(normal, toSun) + 0.38) / 1.38);
     // Light that comes on through a puff towards the eye: the silver lining
@@ -96,7 +106,7 @@ export function createEgg(parts: {
 
     // A wet skin
     const half = std.normalize(toSun - eye);
-    const wet = std.mix(0.9, 0.35, stands) * (1 - brown * 0.6) + sheer * 1.6;
+    const wet = std.mix(0.9, 0.35, stands) * (1 - brown * 0.6) + sheer * 1.6 + raw;
     const bounce = std.reflect(eye, normal);
     const shine = fresnel(-std.dot(eye, normal), 0.03) * wet;
     color += sun * open * glint(normal, half, d.f32(90)) * shine * 1.4;
@@ -139,9 +149,13 @@ export function createEgg(parts: {
     const n = std.normalize(normal + d.vec3f(ripple, 0, ripple));
     const facing = std.saturate(-std.dot(eye, n));
     const bounce = std.reflect(eye, n);
+    // Chalk at hard, and blisters past it
+    const matte = std.smoothstep(0.3, 0.46, shot.$.sun);
     const mirror = skyIn(d.vec3f(bounce.x, std.abs(bounce.y), bounce.z), d.f32(0)) * SUNLIGHT;
-    let color = yolkGlow(facing) * SUNLIGHT * 0.5;
-    color += YOLK_SKIN * ambientAt(point, n, d.vec3f(0, 0, -1)) * 0.6;
+    const spots = perlin3d.sample(point * 26) + perlin3d.sample(point * 11);
+    const scorch = 1 - shot.$.venus * std.smoothstep(-0.25, 0.4, spots) * 0.75;
+    let color = yolkGlow(facing) * (SUNLIGHT * 0.5 * scorch * (1 + matte * 0.35));
+    color += yolkSkin() * ambientAt(point, n, d.vec3f(0, 0, -1)) * 0.6;
     // A window's light on a taut membrane, whatever the hour
     const pane = std.normalize(d.vec3f(-0.5, 0.75, -0.42));
     const across = std.normalize(std.cross(d.vec3f(0, 1, 0), pane));
@@ -152,8 +166,8 @@ export function createEgg(parts: {
     const edge = std.length(std.max(bent, d.vec2f())) - 0.06;
     const window = (1 - std.smoothstep(-0.035, 0.02, edge)) * std.step(0, std.dot(bounce, pane));
     const level = std.max(std.dot(color, d.vec3f(0.3, 0.6, 0.1)), 0.02);
-    color += mirror * fresnel(facing, 0.05) * 0.8;
-    color += d.vec3f(1, 0.93, 0.82) * window * level * 1.6;
+    color += mirror * fresnel(facing, 0.05) * (0.8 - matte * 0.5);
+    color += d.vec3f(1, 0.93, 0.82) * (window * level * (1.6 - matte * 1.15));
     return color;
   };
 

@@ -3,18 +3,19 @@ import { cameras } from '@typegpu/kit';
 import { d, std, tgpu, type TgpuRenderCommands, type TgpuRoot, type TgpuUniform } from 'typegpu';
 import { ALTITUDE, type Atmosphere } from './atmosphere.ts';
 import { Shot, sunSine } from './shot.ts';
+import { OUTLINE } from './white.ts';
 
 const COUNT = 110;
 /** Seconds a droplet flies, and how hard the pan pulls it back. */
 const LIFE = 0.75;
 const PULL = 2.6;
 
-const flight = (index: number, life: number, turn: number) => {
+const flight = (index: number, life: number, turn: number, spread: number) => {
   'use gpu';
   randf.seed2(d.vec2f(index, turn));
   const angle = randf.sample() * 2 * Math.PI;
   const out = d.vec2f(std.cos(angle), std.sin(angle));
-  const from = d.vec2f(0.03, 0.2) + out * (0.68 + randf.sample() * 0.16);
+  const from = (OUTLINE.middle + out * (OUTLINE.radius * (0.86 + randf.sample() * 0.2))) * spread;
   const lean = out * (randf.sample() * 0.4 - 0.08);
   const up = 0.35 + randf.sample() ** 3 * 0.95;
   const t = life * LIFE;
@@ -48,9 +49,11 @@ export function createSparks(
     const clock = shot.$.time / wait + randf.sample();
     const turn = std.floor(clock);
     const life = (std.fract(clock) * wait) / LIFE;
-    const on = life < 1 && k < COUNT * shot.$.spit;
-    const now = flight(k, life, turn);
-    const before = flight(k, std.max(0, life - 0.045), turn);
+    // None from an empty pan
+    const fries = shot.$.spread > 0 && std.length(shot.$.carried.xyz) < 0.01;
+    const on = fries && life < 1 && k < COUNT * shot.$.spit;
+    const now = flight(k, life, turn, shot.$.spread);
+    const before = flight(k, std.max(0, life - 0.045), turn, shot.$.spread);
     const view = cameras.current.$;
     const a = view.viewProjection * d.vec4f(now, 1);
     const b = view.viewProjection * d.vec4f(before, 1);

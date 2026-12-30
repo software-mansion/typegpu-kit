@@ -1,6 +1,6 @@
 /** Heights of the sun over the floor: under the horizon, at each kind of egg, and past them. */
 export const SUN = {
-  night: -0.05,
+  night: -0.04,
   runny: 0.02,
   soft: 0.085,
   medium: 0.17,
@@ -18,13 +18,17 @@ const MARKS = [
 ] as const;
 
 /** Seconds of the loop that runs by itself, and where in it each scene starts. */
-const LOOP = { noon: 6, lift: 6.3, sets: 8.3, set: 10, crack: 10.3, dark: 12, end: 14 };
+const LOOP = { noon: 6, lift: 6.3, sets: 7.7, crack: 9.6, set: 9.8, dark: 11.6, end: 13.6 };
 /** Seconds without a hand on the egg before the loop goes on. */
 const REST = 1.6;
 /** Seconds in which a cracked egg has run as far as it will. */
 const SETTLED = 4.4;
 /** Seconds after which a cracked egg lies in the pan with its yolk whole. */
 const LANDED = 1.3;
+/** Seconds in which what is left of a broken egg clears for a new one. */
+const CLEARS = 0.3;
+/** Share of the lift in which the blade is still on its way, and turns back for a hand. */
+const COMING = 0.5;
 /** Seconds in which a broken yolk runs out, and in which its light dies. */
 const BREAK = { run: 1.8, dies: 6.5 };
 
@@ -39,7 +43,7 @@ const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const sunIn = (t: number, noon: number) => {
   if (t < LOOP.noon) return mix(0.012, SUN.hard, (t / LOOP.noon) ** 1.4);
   if (t < LOOP.sets) return noon;
-  if (t < LOOP.crack) return mix(noon, SUN.night, smooth(LOOP.sets, LOOP.set, t));
+  if (t < LOOP.set) return mix(noon, SUN.night, smooth(LOOP.sets, LOOP.set, t));
   return mix(SUN.night, 0.012, smooth(LOOP.dark - 1, LOOP.end + 0.2, t));
 };
 
@@ -77,6 +81,8 @@ export function createTimer() {
   /** Seconds since the shells came for this egg, or -1 once it has long landed. */
   let cracked = -1;
   let lifting = 0;
+  /** Whether this egg was cracked onto what was left of the last. */
+  let leftover = false;
 
   const crack = () => {
     egg++;
@@ -84,6 +90,7 @@ export function createTimer() {
     spent = false;
     broken = undefined;
     noon = SUN.hard;
+    leftover = false;
   };
 
   /** Moves the loop to where it would have the sun at this height. */
@@ -107,6 +114,7 @@ export function createTimer() {
       if (broken !== undefined || spent) {
         if (!start) return;
         crack();
+        leftover = true;
       }
       if (start || !held) {
         grabbed = { y, sun };
@@ -125,7 +133,7 @@ export function createTimer() {
     /** Breaks the yolk, if there is a whole one to break. */
     pierce() {
       const landed = cracked < 0 || cracked > LANDED;
-      if (broken !== undefined || spent || lifting > 0 || !landed) return false;
+      if (broken !== undefined || spent || lifting > COMING || !landed) return false;
       broken = 0;
       held = false;
       return true;
@@ -160,19 +168,22 @@ export function createTimer() {
         const before = t;
         t += dt;
         if (before < LOOP.crack && t >= LOOP.crack) crack();
+        // Every second egg goes wrong by itself
+        if (egg % 2 === 1 && before < LOOP.noon && t >= LOOP.noon) broken = 0;
         if (t >= LOOP.end) t -= LOOP.end;
         sun += ((spent ? SUN.night : sunIn(t, noon)) - sun) * (1 - Math.exp(-dt * 8));
       }
 
       const free = broken === undefined && resting > REST;
-      if (cracked >= 0) lifting = 0;
+      const clearing = leftover && cracked >= 0 && cracked < CLEARS ? 1 - cracked / CLEARS : 0;
+      if (cracked >= 0) lifting = leftover ? Math.max(0, lifting - dt * 3) : 0;
       else if (free) lifting = clamp01((t - LOOP.lift) / (LOOP.crack - LOOP.lift));
       // A hand on the egg makes the spatula put it back
       else lifting = Math.max(0, lifting - dt * 0.9);
       const landed = cracked < 0 ? 1 : cracked - 0.75;
       return {
         sun,
-        egg,
+        egg: clearing > 0 ? egg - 1 : egg,
         /** How far through the lift, from 0 for none to 1. */
         lifting,
         /** Seconds since the shells came, or -1. */
@@ -181,15 +192,28 @@ export function createTimer() {
         spread:
           cracked < 0
             ? 1
-            : 0.44 + 0.56 * clamp01((1 - Math.exp(-Math.max(0, landed) * 1.9)) * 1.02),
-        gone: cracked >= 0 && landed < 0,
-        whole: spent ? 0 : broken === undefined ? 1 : 1 - smooth(0.15, BREAK.run, broken),
+            : clearing > 0
+              ? clearing
+              : 0.44 + 0.56 * clamp01((1 - Math.exp(-Math.max(0, landed) * 1.9)) * 1.02),
+        gone: cracked >= 0 && landed < 0 && clearing === 0,
+        whole:
+          spent || clearing > 0
+            ? 0
+            : broken === undefined
+              ? 1
+              : 1 - smooth(0.15, BREAK.run, broken),
         wound:
           broken === undefined
             ? 0
             : smooth(0, 0.25, broken) * (1 - smooth(BREAK.run * 0.75, BREAK.run, broken)),
         /** Heat of what ran out. */
-        heat: spent ? 0.25 : broken === undefined ? 0 : 1 - 0.75 * smooth(2.5, BREAK.dies, broken),
+        heat: spent
+          ? 0.25
+          : clearing > 0
+            ? 0.25 * clearing
+            : broken === undefined
+              ? 0
+              : 1 - 0.75 * smooth(2.5, BREAK.dies, broken),
         venus: smooth(0.42, 0.58, sun),
         spit: Math.min(1, 0.25 + spatter + (sun > SUN.medium ? 0.25 : 0)),
         broken: spent || broken !== undefined,

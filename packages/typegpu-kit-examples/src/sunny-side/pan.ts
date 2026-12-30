@@ -54,7 +54,7 @@ export function createPan(root: TgpuRoot, parts: Parts) {
   const { camera, format, shot, air, white, iron, run, ink, exposure } = parts;
   const noise = perlin3d.staticCache({ root, size: d.vec3u(32, 32, 32) });
   const light = createLight(shot, air);
-  const { sunAt, inEgg, home } = light;
+  const { sunAt, yolkGlow, inEgg, home } = light;
   const { seaBelow, heavens } = createBeyond(root, { shot, air, light, white, ink });
   const { shadeWhite, shadeYolk, pourAt } = createEgg({ shot, light, white, run });
   const { shadeOil, shadeIron } = createSkillet({ shot, light, white, iron });
@@ -169,8 +169,15 @@ export function createPan(root: TgpuRoot, parts: Parts) {
     } else if (what === 1) {
       color = shadeOil(point, eye);
       // What ran off the egg stays behind when that goes
-      if (shot.$.heat > 0 && home() < 1) {
-        const poured = run.smoothAt(point.xz) * std.step(white.at(point.xz).w, 0);
+      if (shot.$.heat > 0 && std.length(shot.$.carried.xyz) > 0.001) {
+        const poured =
+          run.smoothAt(point.xz) *
+          (1 -
+            std.smoothstep(
+              -0.035,
+              0.012,
+              white.at(point.xz).w + perlin3d.sample(point * 14) * 0.03,
+            ));
         const wet = std.smoothstep(0.001, 0.004, poured.x);
         color = std.mix(color, pourAt(point, eye, d.vec3f(0, 1, 0), poured), wet);
       }
@@ -194,6 +201,8 @@ export function createPan(root: TgpuRoot, parts: Parts) {
       const sky =
         air.skylight(sunSine(shot.$.sun, d.f32(0), d.f32(0.6)), d.f32(1), d.f32(0)) *
         (SUNLIGHT * 0.2);
+      // The yolk lights the air round it before the sun is anyone else's
+      const halo = yolkGlow(d.f32(1)) * (SUNLIGHT * 0.5 * shot.$.whole * home());
       let glow = d.vec3f();
       let left = d.f32(1);
       for (let i = d.u32(0); i < STEPS.haze; i++) {
@@ -209,7 +218,7 @@ export function createPan(root: TgpuRoot, parts: Parts) {
         const sun =
           sunAt(here) * (home() * white.clears(here) * lobe * std.smoothstep(0, 0.35, lamp));
         const kept = 1 - std.exp(-thick * step);
-        glow += (sun + sky) * (left * kept);
+        glow += (sun + sky + halo * std.exp(lamp * -4.5)) * (left * kept);
         left *= 1 - kept;
       }
       color = color * left + glow;

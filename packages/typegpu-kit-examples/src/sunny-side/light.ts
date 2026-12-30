@@ -10,7 +10,12 @@ export const GRADUATED = 0.17;
 export const NIGHT = d.vec3f(0.0008, 0.0013, 0.0027);
 /** Light of the yolk that ran out. */
 export const EMBER = d.vec3f(0.9, 0.24, 0.02);
-export const YOLK_SKIN = d.vec3f(1, 0.25, 0.008);
+/** The yolk: runny, set to chalk, and burnt. */
+const SKIN = {
+  runny: d.vec3f(1, 0.25, 0.008),
+  hard: d.vec3f(1, 0.43, 0.06),
+  burnt: d.vec3f(0.34, 0.1, 0.012),
+};
 
 /** A highlight `sharp` tight, brighter as it narrows. */
 export const glint = (normal: d.v3f, half: d.v3f, sharp: number) => {
@@ -31,6 +36,13 @@ export function createLight(shot: TgpuUniform<typeof Shot>, air: Atmosphere) {
     'use gpu';
     const mu = sunSine(shot.$.sun, point.y, std.length(point.xz));
     return air.sunlight(ALTITUDE, mu) * SUNLIGHT;
+  };
+
+  /** The yolk's colour, which pales as it sets. */
+  const yolkSkin = () => {
+    'use gpu';
+    const set = std.mix(SKIN.runny, SKIN.hard, std.smoothstep(0.29, 0.46, shot.$.sun));
+    return std.mix(set, SKIN.burnt, shot.$.venus);
   };
 
   /** The egg's own frame, which the spatula carries off. */
@@ -63,7 +75,7 @@ export function createLight(shot: TgpuUniform<typeof Shot>, air: Atmosphere) {
     const low = air.sunlight(ALTITUDE, sunSine(shot.$.sun, d.f32(0), 0.42));
     const limb = 0.22 + 0.78 * std.saturate(facing) ** 0.7;
     // Even before it rises its core is warm
-    return (low * 0.2 + d.vec3f(0.018, 0.012, 0.008)) * YOLK_SKIN * limb;
+    return (low * 0.2 + d.vec3f(0.034, 0.022, 0.015)) * yolkSkin() * limb;
   };
 
   /** The yolk as a glossy thing mirrors it. */
@@ -96,7 +108,7 @@ export function createLight(shot: TgpuUniform<typeof Shot>, air: Atmosphere) {
     );
   };
 
-  return { sunAt, inEgg, home, embers, yolkGlow, yolkIn, ambientAt, skyIn };
+  return { sunAt, yolkSkin, inEgg, home, embers, yolkGlow, yolkIn, ambientAt, skyIn };
 }
 
 export type Light = ReturnType<typeof createLight>;

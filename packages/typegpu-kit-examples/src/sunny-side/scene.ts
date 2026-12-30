@@ -79,7 +79,7 @@ export async function createScene(
   const sign = createSign(root, text.font(root, options.font));
   const eye = finish.exposure(root, {
     source: screen.hdr,
-    settings: { key: 0.085, lowest: 0.03, highest: 20, rise: 1.8, fall: 10 },
+    settings: { key: 0.085, lowest: 0.03, highest: 26, rise: 1.8, fall: 10 },
   });
   const pan = createPan(root, {
     camera: view,
@@ -126,6 +126,7 @@ export async function createScene(
   let placed = false;
   let egg = 0;
   let rung = false;
+  let broke = false;
   let zoom = 1;
   const at = [0, 0, 0];
   const ray = { origin: [0, 0, 0], direction: [0, 0, 0] };
@@ -158,7 +159,7 @@ export async function createScene(
         audio.wake();
         view.rayAt(x, y, ray);
         if (cameras.hitHeight(ray, 0.12, at) && Math.hypot(at[0]!, at[2]!) < YOLK_REACH) {
-          if (timer.pierce()) audio.glug();
+          timer.pierce();
         } else {
           timer.spit();
         }
@@ -178,6 +179,8 @@ export async function createScene(
       }
       if (moment.lifting > 0 && !rung) audio.bell();
       rung = moment.lifting > 0;
+      if (moment.broken && !broke) audio.glug();
+      broke = moment.broken;
       audio.update(dt, Math.min(1, Math.max(0, moment.sun / 0.4)), values.sound);
 
       const lens = filming(moment, surface.width / surface.height);

@@ -38,7 +38,7 @@ const LIFT = [
   { at: 0.45, pose: [0, 0.62, -1.5, -0.35, 0.9] },
   { at: UNDER, pose: [0, 0, 0.2, 0, 0.8] },
   { at: 0.74, pose: [0, 0.6, -0.5, -0.42, 0.8] },
-  { at: 1, pose: [0, -4.2, -5.2, 0.55, 0.8] },
+  { at: 1, pose: [0, -4.4, -5.2, 1, 0.8] },
 ] as const;
 
 /** Where the spatula is, and the egg once it lies on the blade. */
@@ -71,7 +71,7 @@ export function posing(
   const falls = smooth(OPENS, LANDS + 0.1, cracking) ** 1.6;
   const shells = cracking >= 0 && cracking < 1.8;
   // On the spatula the sun sets, and the yolk stays up
-  const rise = moment.lifting > 0 ? Math.max(sun, SUN.medium) : sun;
+  const rise = mix(sun, Math.max(sun, SUN.medium), smooth(0, 0.12, moment.lifting));
   // A sliver behind the clouds at first, and clear of them all by morning
   const top = mix(0.075, 0.24, smooth(-0.015, 0.1, rise));
   const cooked = 0.45 + 0.55 * smooth(0, 0.35, rise);
@@ -97,6 +97,7 @@ export function posing(
     drop: cracking >= OPENS && cracking < LANDS + 0.1 ? [mix(0.5, 0.04, falls), 0.085] : [AWAY, 0],
     wound: moment.wound,
     heat: moment.heat,
+    venus,
     spit: moment.spit,
   };
 }
