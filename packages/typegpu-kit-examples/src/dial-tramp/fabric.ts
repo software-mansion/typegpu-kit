@@ -135,14 +135,14 @@ export function createFabric(
 
       // The knit: ribs of small loops, which fade out before they get finer than the pixels
       const rib = disc * RIBS;
-      const fine = std.smoothstep(0.32, 0.09, blur * RIBS);
+      const fine = std.smoothstep(0.24, 0.08, blur * RIBS);
       const row = std.floor(rib.x * 2);
       const loop = d.vec2f(
         std.cos(rib.x * 4 * Math.PI),
         std.sin((rib.y * 2 + (row % 2) * 0.5) * 2 * Math.PI),
       );
       const bump = d.vec3f(std.sin(rib.x * 4 * Math.PI) * 0.35, 0, loop.y * 0.25) * fine;
-      const tight = std.saturate(vertex.stretch * 2.2);
+      const tight = std.saturate((vertex.stretch - 0.07) * 2.4);
       normal = std.normalize(normal + bump * (1 - tight * 0.4));
 
       const ink = printed(vertex.key, disc, blur);

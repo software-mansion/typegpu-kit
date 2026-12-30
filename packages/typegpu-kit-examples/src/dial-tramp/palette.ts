@@ -21,14 +21,14 @@ export const PAINT = {
 
 /** The balls: the one that dials, then the crowd. */
 export const BODIES: readonly d.v3f[] = [
-  '#fff4e0',
+  '#fff6ec',
   '#ffd23f',
   '#36c5f0',
   '#ff7ab6',
   '#7bdc65',
   '#ff9436',
   '#b28dff',
-  '#fff4e0',
+  '#fff6ec',
   '#ffd23f',
   '#36c5f0',
   '#ff7ab6',

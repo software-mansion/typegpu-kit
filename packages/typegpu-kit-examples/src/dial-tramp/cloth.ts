@@ -2,7 +2,7 @@
 
 import { d, std, tgpu, type TgpuComputePass, type TgpuRoot } from 'typegpu';
 import { HEIGHT, KEYS, RING, type Layout } from './layout.ts';
-import { NODES, RATE, SIDE, STEP, swap, THREADS, type State } from './state.ts';
+import { NODES, RATE, REACH, SIDE, STEP, swap, THREADS, type State } from './state.ts';
 
 const GROUP = 64;
 /** Fixed-point units of a ball's speed in `pushes`. */
@@ -137,12 +137,6 @@ export function createCloth(root: TgpuRoot, state: State) {
     swap.$.into[index] = d.vec4f(now + velocity * STEP, std.dot(velocity, velocity));
   });
 
-  const place = (first: number, cell: d.v2i) => {
-    'use gpu';
-    const held = std.clamp(cell, d.vec2i(0), d.vec2i(SIDE - 1));
-    return nodes.$[first + held.y * SIDE + held.x].xyz;
-  };
-
   const dress = tgpu.computeFn({
     workgroupSize: [GROUP],
     in: { gid: d.builtin.globalInvocationId },
@@ -153,13 +147,23 @@ export function createCloth(root: TgpuRoot, state: State) {
     const own = index % NODES;
     const first = d.i32(index - own);
     const cell = d.vec2i(d.i32(own % SIDE), d.i32(std.intdiv(own, SIDE)));
-    const across = place(first, cell + d.vec2i(2, 0)) - place(first, cell - d.vec2i(2, 0));
-    const down = place(first, cell + d.vec2i(0, 2)) - place(first, cell - d.vec2i(0, 2));
     const node = nodes.$[index];
+    let across = d.vec3f();
+    let down = d.vec3f();
+    let stretch = node.w / 9;
+    for (const thread of tgpu.unroll(LINKS)) {
+      const next = std.clamp(cell + thread.step * REACH, d.vec2i(0), d.vec2i(SIDE - 1));
+      const other = nodes.$[first + next.y * SIDE + next.x];
+      const way = other.xyz - node.xyz;
+      stretch += other.w / 9;
+      const slope = flat.$[own].slopes[thread.index]!;
+      across += way * slope.x;
+      down += way * slope.y;
+    }
     const old = skin.$[index];
     skin.$[index] = Skin({
       position: node.xyz,
-      stretch: std.mix(old.stretch, node.w, 0.5),
+      stretch: std.mix(old.stretch, stretch, 0.5),
       normal: std.normalize(std.cross(down, across)),
     });
   });

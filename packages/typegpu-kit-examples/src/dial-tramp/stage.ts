@@ -145,7 +145,7 @@ export function createStage(root: Scope, surface: Surface) {
     grade: (colour) => {
       'use gpu';
       const grey = std.dot(colour, d.vec3f(0.2126, 0.7152, 0.0722));
-      return std.saturate(std.mix(d.vec3f(grey), colour, 1.16));
+      return std.saturate(std.mix(d.vec3f(grey), colour, 1.13));
     },
     settings: { exposure: 1.08, vignette: 0.14, glowIntensity: 0.05 },
   });

@@ -117,6 +117,8 @@ export const Flat = d.struct({
   /** x and y on the disc, with z 1 on the hem and w 1 at a coil. */
   at: d.vec4f,
   threads: d.arrayOf(d.f32, 8),
+  /** Shares of the ways to the nodes `REACH` threads off that sum to the fabric's two slopes. */
+  slopes: d.arrayOf(d.vec2f, 8),
 });
 
 /** The neighbours that threads run to, as steps along a grid's columns and rows. */
@@ -130,6 +132,9 @@ export const THREADS = [
   [1, -1],
   [-1, -1],
 ].map(([x, y]) => d.vec2i(x!, y!));
+
+/** Threads from a node to those its normal is read from. */
+export const REACH = 2;
 
 /** The ends of a cell's four sides and two diagonals, as corners 0 to 3 in reading order. */
 const LINKS = [
@@ -171,6 +176,32 @@ function evenly(corners: readonly d.v4f[]): number[] {
   return parts.map(({ long }, i) => (share[i]! * area) / (long * long));
 }
 
+/**
+ * Weights that turn the ways to neighbours at `offsets` into slopes along x and y, exact for any
+ * surface curved like a parabola, so that no crease shows where the grid folds along its diagonals.
+ */
+function slopesOf(offsets: readonly (readonly [number, number])[]): d.v2f[] {
+  const terms = offsets.map(([x, y]) => [x, y, x * x, x * y, y * y].map((t, i) => (i < 2 ? t : t * 16)));
+  // The normal equations, solved for the two slopes by Gauss-Jordan elimination
+  const rows = Array.from({ length: 5 }, (_, i) => [
+    ...Array.from({ length: 5 }, (_, j) =>
+      terms.reduce((sum, term) => sum + term[i]! * term[j]!, i === j ? 1e-7 : 0),
+    ),
+    ...Array.from({ length: 5 }, (_, j) => (i === j ? 1 : 0)),
+  ]);
+  for (let i = 0; i < 5; i++) {
+    const lead = rows[i]!.map((value) => value / rows[i]![i]!);
+    rows[i] = lead;
+    for (let j = 0; j < 5; j++) {
+      const share = rows[j]![i]!;
+      if (j !== i) rows[j] = rows[j]!.map((value, k) => value - share * lead[k]!);
+    }
+  }
+  const weight = (term: number[], slope: number) =>
+    term.reduce((sum, value, k) => sum + value * rows[slope]![5 + k]!, 0);
+  return terms.map((term) => d.vec2f(weight(term, 0), weight(term, 1)));
+}
+
 /** The flat unit disc's nodes, with threads of about stiffness 1 along the grid. */
 export function flatDisc(): d.Infer<typeof Flat>[] {
   const last = SIDE - 1;
@@ -181,6 +212,7 @@ export function flatDisc(): d.Infer<typeof Flat>[] {
     const hem = column === 0 || row === 0 || column === last || row === last;
     return { at: d.vec4f(x, z, hem ? 1 : 0, 0), threads: Array.from({ length: 8 }, () => 0) };
   });
+  const within = (x: number) => Math.min(Math.max(x, 0), last);
   for (let k = 0; k < SPRINGS; k++) flat[hemNode(k * SPRING_EVERY)]!.at.w = 1;
 
   for (let row = 0; row < last; row++) {
@@ -201,7 +233,16 @@ export function flatDisc(): d.Infer<typeof Flat>[] {
       });
     }
   }
-  return flat;
+  return flat.map((node, i) => ({
+    ...node,
+    slopes: slopesOf(
+      THREADS.map((step) => {
+        const column = within((i % SIDE) + step.x * REACH);
+        const { at } = flat[within(Math.floor(i / SIDE) + step.y * REACH) * SIDE + column]!;
+        return [at.x - node.at.x, at.y - node.at.y] as const;
+      }),
+    ),
+  }));
 }
 
 /** Predicted positions, read from the last step and written for the next. */
