@@ -33,6 +33,8 @@ export interface Layout {
   /** Height of the curtain's top and of its fringe's tips. */
   readonly top: number;
   readonly tips: number;
+  /** Height of the stage above its place in the wide window. */
+  readonly lift: number;
   /** Width each half hangs in when shut. */
   readonly half: number;
 }
@@ -49,6 +51,7 @@ const layout = (x: number, y: number, fit: readonly [number, number], middle: nu
   middle,
   top: y + 0.07,
   tips: -y + 0.012,
+  lift: 0.9 - y,
   half: x + 0.13,
 });
 

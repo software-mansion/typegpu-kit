@@ -62,7 +62,7 @@ export function createLabels(root: TgpuRoot, font: Font, light: Light) {
       });
       const style = { align: 'left', baseline: 'middle' } as const;
       set.write(TITLE, 'Man pulls rabbit from hat', { em: 0.128, tracking: -0.012, ...style });
-      set.write(LINE, 'The Velvet Player  ·  214 in the stalls', { em: 0.074, ...style });
+      set.write(LINE, 'The Velvet Player   214 in the stalls', { em: 0.074, ...style });
       shown = -1;
       said = '';
     },

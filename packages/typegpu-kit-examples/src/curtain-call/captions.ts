@@ -26,5 +26,5 @@ export function captionOf(state: Director['state']) {
   }
   if (state.hauled < 0.4) return '[pulley squeaks]';
   if (state.show >= DURATION - 0.1) return '';
-  return LINES.findLast(([at]) => state.show >= at)?.[1] ?? '';
+  return LINES.filter(([at]) => state.show >= at).at(-1)?.[1] ?? '';
 }

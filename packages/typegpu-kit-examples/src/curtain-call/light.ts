@@ -27,6 +27,8 @@ export const Mood = d.struct({
   stage: d.f32,
   sheen: d.f32,
   time: d.f32,
+  /** Height of the stage above its place in the wide window. */
+  lift: d.f32,
 });
 
 /** Distance from `p` to a rounded box of half size `half`, negative inside. */
@@ -66,7 +68,7 @@ export function createLight(root: TgpuRoot) {
     let lit = d.f32(0);
     for (let y = -1; y <= 1; y++) {
       for (let x = -1; x <= 1; x++) {
-        const tap = uv + d.vec2f(x + y * 0.35, y - x * 0.35) * (soft / MAP.texels);
+        const tap = uv + d.vec2f(d.f32(x) + d.f32(y) * 0.35, d.f32(y) - d.f32(x) * 0.35) * (soft / MAP.texels);
         lit += std.textureSampleCompareLevel(maps.depth.$, compare.$, tap, at.z);
       }
     }

@@ -1,4 +1,4 @@
-import { d, std, type TgpuRoot } from 'typegpu';
+import tgpu, { d, std, type TgpuRoot } from 'typegpu';
 import { FLOOR, HAT, type Cast, type Figure, type V3 } from './act.ts';
 
 /** A performer's joints, with the frame of the head worked out. */
@@ -19,6 +19,8 @@ const Body = d.struct({
   feet: d.arrayOf(d.vec4f, 2),
   ears: d.arrayOf(d.vec4f, 2),
   girth: d.f32,
+  /** 1 while it is in the hat, which hides all below its brim. */
+  tucked: d.f32,
   /** A sphere that holds all of it. */
   bounds: d.vec4f,
 });
@@ -60,13 +62,13 @@ const disc = (p: d.v3f, r: number, h: number, round: number) => {
   return std.length(std.max(q, d.vec2f())) + std.min(std.max(q.x, q.y), 0) - round;
 };
 
-const nearer = (a: d.Infer<typeof Near>, far: number, stuff: number) => {
+const nearer = tgpu.fn([Near, d.f32, d.f32], Near)((a, far, stuff) => {
   'use gpu';
   if (far < a.far) {
     return Near({ far, stuff });
   }
   return Near(a);
-};
+});
 
 const cross = (a: V3, b: V3): V3 => [
   a[1] * b[2] - a[2] * b[1],
@@ -108,6 +110,7 @@ export function createCast(root: TgpuRoot) {
       feet: f.feet.map((v) => d.vec4f(...v, 0)),
       ears: f.ears.map(off),
       girth: f.girth,
+      tucked: f.tucked ? 1 : 0,
       bounds: d.vec4f(...middle, reach + 0.2),
     };
   };
@@ -247,13 +250,22 @@ export function createCast(root: TgpuRoot) {
     return nearer(near, stand, GOLD);
   };
 
+  /** Distance into what the hat hides of whoever is in it: all below its brim but down its mouth. */
+  const hidden = (p: d.v3f) => {
+    'use gpu';
+    const deep = RIM.y - 0.005 - p.y;
+    const out = std.length(p.xz - RIM.xz) - 0.165;
+    return std.max(std.min(deep, out), deep - 0.24);
+  };
+
   const field = (p: d.v3f) => {
     'use gpu';
     let near = hat(p);
+    const behind = hidden(p);
     const him = magician(p);
-    near = nearer(near, him.far, him.stuff);
+    near = nearer(near, std.select(him.far, std.max(him.far, behind), troupe.$.magician.tucked > 0.5), him.stuff);
     const it = rabbit(p);
-    return nearer(near, it.far, it.stuff);
+    return nearer(near, std.select(it.far, std.max(it.far, behind), troupe.$.rabbit.tucked > 0.5), it.stuff);
   };
 
   /** Linear colour of what a point is made of. */

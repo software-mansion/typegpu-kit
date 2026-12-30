@@ -14,6 +14,10 @@ const STEPS = 72;
 const SHADOW_STEPS = 22;
 /** World units a performer's nose may stand out from the window. */
 const PROUD = 0.75;
+/** Height of the sill, on the stage. */
+const SILL = -0.9;
+/** Depth nothing of the set comes nearer than, for the velvet to hang before it. */
+const CURTAIN = 0.3;
 /** Footlights along the sill, and the gap between them. */
 const LAMPS = 9;
 
@@ -23,6 +27,12 @@ const Corner = d.struct({ position: d.vec4f, world: d.vec3f });
 /** The tiny stage behind the window, ray-marched with its performers. */
 export function createStage(players: Players, light: Light) {
   const { mood } = light;
+
+  /** From the stage's own places to the world's. */
+  const rise = () => {
+    'use gpu';
+    return d.vec3f(0, mood.$.lift, 0);
+  };
 
   /** Moon and stars of gilt card, hung on threads, and the shells of the footlights. */
   const props = (p: d.v3f) => {
@@ -44,13 +54,13 @@ export function createStage(players: Players, light: Light) {
         near.far = std.min(near.far, std.min(std.max(star, std.abs(s.z) - 0.012) * 0.75, string));
       }
     }
-    const sill = std.max(p.y + mood.$.window.y - 0.12, -0.2 - p.z);
+    const sill = std.max(p.y - SILL - 0.12, -0.2 - p.z);
     if (sill > 0.02) {
       near.far = std.min(near.far, sill);
     } else {
       const gap = (mood.$.window.x * 2) / LAMPS;
       const slot = std.clamp(std.floor(p.x / gap + 0.5), -(LAMPS - 1) / 2, (LAMPS - 1) / 2);
-      const q = p - d.vec3f(slot * gap, -mood.$.window.y - 0.006, -0.095);
+      const q = p - d.vec3f(slot * gap, SILL - 0.006, -0.095);
       // A gilt shell stands between each lamp and the house
       const ribs = std.cos(std.atan2(q.x, q.y) * 14) * 0.0022;
       const shell = std.max(std.abs(std.length(q * d.vec3f(0.92, 1, 1)) - 0.072 - ribs) - 0.004, -q.z);
@@ -111,7 +121,7 @@ export function createStage(players: Players, light: Light) {
     let color = base * d.vec3f(1.5, 1.28, 0.98) * (soft * lit * show * std.mix(0.4, 1.35, pool(p)));
 
     // The footlights glow from the sill
-    const down = d.vec3f(0, -mood.$.window.y - 0.02 - p.y, -0.03 - p.z);
+    const down = d.vec3f(0, SILL - 0.02 - p.y, -0.03 - p.z);
     const far = std.length(down);
     const up = std.saturate((std.dot(n, down / far) + 0.3) / 1.3);
     color += base * light.footColor * ((up * mood.$.foot * 0.42) / (0.18 + far * far * 1.9));
@@ -123,11 +133,11 @@ export function createStage(players: Players, light: Light) {
     color += base * d.vec3f(0.12, 0.1, 0.11) * (0.5 + 0.5 * n.y);
 
     // Whatever stands out from the window is in the house's light
-    const out = std.smoothstep(-0.32, -0.12, p.z);
+    const out = std.smoothstep(-0.62, -0.18, p.z);
     if (out > 0) {
-      const past = light.pastVelvet(p, n, 3) * light.throughWindow(p);
+      const past = light.pastVelvet(p + rise(), n, d.f32(3)) * light.throughWindow(p + rise());
       const facing = std.saturate((std.dot(n, TO_LAMP) + 0.2) / 1.2);
-      const room = std.mix(d.vec3f(0.07, 0.05, 0.08), d.vec3f(0.36, 0.33, 0.33), mood.$.house);
+      const room = std.mix(d.vec3f(0.07, 0.05, 0.08), d.vec3f(0.62, 0.55, 0.52), mood.$.house);
       color += base * (light.lamp() * (facing * past) + room * (0.6 + 0.4 * n.y)) * out;
     }
 
@@ -177,7 +187,7 @@ export function createStage(players: Players, light: Light) {
       const grain = 1 + perlin2d.sample(d.vec2f(p.x * 60, p.z * 5)) * 0.18;
       const wood = d.vec3f(0.36, 0.17, 0.065) * (tone * grain * std.smoothstep(0.5, 0.47, seam));
       const lit = shadow(p);
-      return d.vec4f(shade(p, d.vec3f(0, 1, 0), way * -1, wood, 0, lit), toFloor);
+      return d.vec4f(shade(p, d.vec3f(0, 1, 0), way * -1, wood, d.f32(0), lit), toFloor);
     }
     const p = from + way * toBack;
     const wings = std.smoothstep(1.35, 1.8, std.abs(p.x));
@@ -206,9 +216,9 @@ export function createStage(players: Players, light: Light) {
     },
     pixelOf: ({ world }) => {
       'use gpu';
-      const eye = d.vec3f(cameras.current.$.position);
-      const way = std.normalize(world - eye);
-      const toGlass = std.distance(world, eye);
+      const way = std.normalize(world - cameras.current.$.position);
+      const toGlass = std.distance(world, cameras.current.$.position);
+      const eye = cameras.current.$.position - rise();
       const pixel = std.fwidth(world.x) * 0.75;
       const inside = box(world.xy, mood.$.window, WINDOW_CORNER) < 0.004;
       const first = toGlass - PROUD / -way.z;
@@ -245,7 +255,7 @@ export function createStage(players: Players, light: Light) {
       if (!hit) {
         const back = set(eye, way);
         color = d.vec3f(back.xyz);
-        deep = back.w;
+        deep = std.max(back.w, toGlass - CURTAIN / way.z);
         t = grazed;
         stuff = grazedStuff;
       }
@@ -258,7 +268,7 @@ export function createStage(players: Players, light: Light) {
         color = std.mix(color, shade(p, n, way * -1, base, stuff, lit), cover);
         if (cover > 0.5) deep = t;
       }
-      const clip = cameras.toClip(eye + way * deep);
+      const clip = cameras.toClip(eye + rise() + way * deep);
       return Pixel({ color: d.vec4f(color, 1), depth: clip.z / clip.w });
     },
     depthOf: (pixel) => {

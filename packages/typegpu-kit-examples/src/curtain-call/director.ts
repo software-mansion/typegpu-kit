@@ -150,6 +150,7 @@ export function createDirector(sound: Heard) {
   const rewind = () => {
     if (state.playing) pause();
     changing = CHANGING;
+    state.falling = 1;
     resumes = true;
     sound.cue('change');
   };
@@ -249,7 +250,7 @@ export function createDirector(sound: Heard) {
     off.x += (beside - off.x) * clock.ease(dt, busy ? 5 : 7);
     off.press += ((busy ? 0.75 + 0.25 * Math.sin(time * 11) : 0) - off.press) * clock.ease(dt, 7);
     const eyes: V3 = seen || peeped
-      ? [state.hand[0] - off.x, state.hand[1] - off.y - 0.05, 0.9]
+      ? [state.hand[0] - off.x, state.hand[1] - layout.lift - off.y - 0.05, 0.9]
       : [Math.sin(time * 0.9) * 0.4, 0.05, 1];
     for (let i = 0; i < 3; i++) off.gaze[i]! += (eyes[i]! - off.gaze[i]!) * clock.ease(dt, 9);
   };

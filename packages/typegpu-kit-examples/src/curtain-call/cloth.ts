@@ -21,6 +21,8 @@ const HEAVY = 0.45;
 const FASTEST = 9;
 /** Air drag along a thread's normal and in every direction, per second. */
 const DRAG = { broadside: 3.2, all: 0.55 };
+/** Columns by the wall, which always hang behind the card. */
+const WALL = COLS * 0.4;
 /** Rows of the heading that keep their pleats, stiffened as buckram is. */
 const BUCKRAM = 9;
 
@@ -90,16 +92,16 @@ const RINGS = tgpu.const(
 );
 
 /** The thread at column `c` and row `r` of `half`. Columns run from the wall to the leading edge. */
-export const threadAt = (c: number, r: number, half: number) => {
+export const threadAt = tgpu.fn([d.u32, d.u32, d.u32], d.u32)((c, r, half) => {
   'use gpu';
   return (half * ROWS + r) * COLS + c;
-};
+});
 
 /** The row a half's cord is sewn to at column `c`. */
-export const cordRow = (c: number) => {
+export const cordRow = tgpu.fn([d.u32], d.f32)((c) => {
   'use gpu';
   return std.mix(SEWN.wall, SEWN.lead, d.f32(c) / (COLS - 1)) * HEM;
-};
+});
 
 /**
  * Both halves of the curtain, as particles held by XPBD constraints: threads down and across that
@@ -138,7 +140,7 @@ export function createCloth(root: TgpuRoot) {
     const weight = std.select(d.f32(LIGHT), d.f32(HEAVY), r >= HEM - 3);
     const down = d.f32(r) * rig.$.spacing.y;
     // Hung a little askew, so it settles as the curtain is first seen
-    const askew = std.sin(d.f32(c) * 0.09 + d.f32(half) * 2 + down * 1.3) * 0.05 * down;
+    const askew = std.sin(d.f32(c) * 0.09 + d.f32(half) * 2 + down * 1.3) * 0.012 * down;
     const here = pin + d.vec3f(askew, -down, askew * 0.5);
     now.$[i] = d.vec4f(here, std.select(weight, d.f32(0), r === 0));
     before.$[i] = d.vec4f(here, 0);
@@ -280,7 +282,7 @@ export function createCloth(root: TgpuRoot) {
     }
 
     const gap = rig.$.gap;
-    if (gap.z > 0.005 && c > COLS * 0.72) {
+    if (gap.z > 0.005 && d.f32(c) > COLS * 0.72) {
       const up = (point.y - gap.y) / gap.w;
       const wide = gap.z * std.exp(-up * up);
       const past = wide - (point.x - gap.x) * side;
@@ -331,7 +333,8 @@ export function createCloth(root: TgpuRoot) {
     // The card is solid beyond the window: cloth is before it or behind it
     const beyond = std.max(std.abs(point.x) - rig.$.window.x, std.abs(point.y) - rig.$.window.y);
     if (beyond > 0 && point.z > -0.07 && point.z < 0.03) {
-      point.z = std.select(d.f32(-0.07), d.f32(0.03), point.z > -0.03);
+      const front = point.z > -0.03 && d.f32(c) > WALL;
+      point.z = std.select(d.f32(-0.07), d.f32(0.03), front);
     }
 
     // Nothing hangs lower than its own length of velvet
@@ -397,11 +400,12 @@ export function createCloth(root: TgpuRoot) {
   });
 
   /** Thread `c`, `r` of a half, clamped to its edges. */
-  const place = (c: number, r: number, half: number) => {
+  const place = tgpu.fn([d.i32, d.i32, d.u32], d.vec3f)((c, r, half) => {
     'use gpu';
-    return now.$[threadAt(d.u32(std.clamp(c, 0, COLS - 1)), d.u32(std.clamp(r, 0, ROWS - 1)), half)]
-      .xyz;
-  };
+    const column = d.u32(std.clamp(d.f32(c), 0, COLS - 1));
+    const row = d.u32(std.clamp(d.f32(r), 0, ROWS - 1));
+    return now.$[threadAt(column, row, half)].xyz;
+  });
 
   /** Finds each thread's normal, how open its fold is, and which way its pile lies. */
   const dress = pipelineOf(({ c, r, half, i }) => {

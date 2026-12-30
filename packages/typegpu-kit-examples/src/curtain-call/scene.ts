@@ -241,7 +241,7 @@ export async function createScene(
         drawn: state.falling,
         gap: d.vec4f(
           state.off.x,
-          state.off.y - 0.02,
+          state.off.y - 0.02 + layout.lift,
           state.off.poke * (0.06 + state.off.peer * 0.19),
           0.2 + state.off.peer * 0.12,
         ),
@@ -256,7 +256,7 @@ export async function createScene(
           ...strokes, (strokes[0] - stroked[0]) * brush, (strokes[1] - stroked[1]) * brush,
         ),
         draught: d.vec3f(0, 0, values.draught),
-        limbs: limbsOf(state.show < SWAP ? cast.magician : cast.rabbit, state.show >= SWAP),
+        limbs: limbsOf(state.show < SWAP ? cast.magician : cast.rabbit, state.show >= SWAP, layout.lift),
       });
       stroked[0] = strokes[0];
       stroked[1] = strokes[1];
@@ -267,6 +267,7 @@ export async function createScene(
         foot: Math.max(0, state.stage),
         window: d.vec2f(half, high),
         time,
+        lift: layout.lift,
       });
       player.controls.patch({
         played: state.show / DURATION,

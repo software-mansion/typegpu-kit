@@ -32,6 +32,8 @@ export interface Figure {
   mouth: number;
   /** How stout the body is, 1 but for the squeeze into a hat. */
   girth: number;
+  /** Whether it is in the hat. */
+  tucked: boolean;
 }
 
 export interface Cast {
@@ -90,6 +92,7 @@ export function standing(x: number, z: number, time: number): Figure {
     wide: Math.sin(time * 1.7) > 0.985 ? 0.08 : 1,
     mouth: 0,
     girth: 1,
+    tucked: false,
   };
 }
 
@@ -223,6 +226,7 @@ function magicianAt(t: number): Figure {
     for (const foot of him.feet) foot[1] += lift * (1 - down);
     him.nose = mix3(him.nose, [0, -0.1, 0], down);
     him.girth = 1 - 0.75 * Math.max(0, down * 2 - 1);
+    him.tucked = down > 0.85;
     if (sink >= 1) him.scale = 0;
   }
   // His nose is what is left of him in the hat
@@ -250,6 +254,7 @@ function rabbitAt(t: number): Figure {
   const it = standing(HAT[0], HAT[2], t);
   const inside: V3 = [HAT[0], HAT[1] - 0.16, HAT[2]];
   it.girth = 0.25;
+  it.tucked = t < 9.7;
   it.hips = inside;
   it.chest = inside;
   it.head = [...inside];
@@ -343,6 +348,7 @@ const blend = (a: Figure, b: Figure, t: number): Figure => ({
   wide: mix(a.wide, b.wide, t),
   mouth: mix(a.mouth, b.mouth, t),
   girth: mix(a.girth, b.girth, t),
+  tucked: a.tucked && t < 0.1,
 });
 
 /** What the performer is up to behind a shut curtain. */
@@ -387,7 +393,7 @@ function lurking(figure: Figure, off: Offstage, time: number, rabbit: boolean): 
       [0.08 - sway, 0.3 + sniff * 2, 0.64 * poke * (1 - peer * 0.8)],
     ];
   } else {
-    const out = 0.26 + poke * mix(0.3, 0.06, peer);
+    const out = 0.26 - press * 0.1 + poke * mix(0.3, 0.06, peer);
     it.nose = [it.face[0] * out + sniff * 0.6, 0.02 + it.face[1] * out + sniff, out];
   }
   // Gloves hold the velvet back on either side of a face

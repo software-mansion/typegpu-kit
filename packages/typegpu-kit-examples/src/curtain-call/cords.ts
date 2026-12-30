@@ -1,5 +1,5 @@
 import { cameras, passes } from '@typegpu/kit';
-import { d, std } from 'typegpu';
+import tgpu, { d, std } from 'typegpu';
 import { cordRow, threadAt, type Cloth } from './cloth.ts';
 import { COLS, HALVES, HEM } from './layout.ts';
 import type { Velvet } from './velvet.ts';
@@ -26,7 +26,7 @@ export function createCords(cloth: Cloth, velvet: Velvet) {
   const { rig } = cloth;
 
   /** A point `t` of the way along cord `index`. */
-  const pointOf = (index: number, t: number) => {
+  const pointOf = tgpu.fn([d.u32, d.f32], d.vec3f)((index, t) => {
     'use gpu';
     const half = index % HALVES;
     const kind = std.intdiv(index, HALVES);
@@ -50,7 +50,7 @@ export function createCords(cloth: Cloth, velvet: Velvet) {
     }
     const behind = std.saturate(1 - rig.$.hauled.x * 1.6) * 0.3;
     return pulley + d.vec3f(0, t * (rig.$.window.y + 0.1 - pulley.y), 0.02 - behind);
-  };
+  });
 
   return passes.drawing({
     label: 'cords',
@@ -85,7 +85,7 @@ export function createCords(cloth: Cloth, velvet: Velvet) {
       const twist = std.sin(length * 260 + across * 1.7);
       const face = std.normalize(normal * round + right * (across + twist * 0.3) + along * (twist * 0.3));
       const shade = std.mix(0.5, 1.15, round) * std.mix(0.6, 1.1, twist * 0.5 + 0.5);
-      return d.vec4f(velvet.gold(world, face, std.normalize(along + right * 0.5), 1) * shade, 1);
+      return d.vec4f(velvet.gold(world, face, std.normalize(along + right * 0.5), d.f32(1)) * shade, 1);
     },
   });
 }
