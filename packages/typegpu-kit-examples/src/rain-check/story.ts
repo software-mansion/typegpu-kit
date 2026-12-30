@@ -158,7 +158,7 @@ export function createStory() {
 
       if (now.at >= VISIT.books) now.mood = 'back';
       else if (now.at >= VISIT.clears) now.mood = 'check';
-      else if (told.afloat > 0) now.mood = 'afloat';
+      else if (told.afloat > 2) now.mood = 'afloat';
       else now.mood = told.wet ? 'damp' : 'booked';
     },
   };
