@@ -33,7 +33,10 @@ import {
 
 const HDR = 'rgba16float';
 /** The bowl's radius as a share of the surface's shorter side. */
-const FILL = 0.435;
+const FILL = 0.45;
+/** Seconds from one meal to the next, and how fast and long the bowl rushes along before each. */
+const ROUND = 7;
+const DASH = { speed: 2.6, seconds: 1.9 };
 /** Seconds after a touch until the bowl drifts and feeds itself again. */
 const REST = 3.5;
 /** A whole number of every fin's strokes, so the count can start over. */
@@ -58,7 +61,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     glow,
     settings: { glowIntensity: 0.07, vignette: 0.22 },
   });
-  const sound = createSound();
+  const sound = root.add(createSound());
   const feeding = createFeeding({ fish: FEEDERS, drops: DROPS });
   await root.compile();
 
@@ -95,7 +98,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   let beat = 0;
   let swum = 0;
   let rested = REST;
-  let meal = 1.3;
+  let meal = 1.7;
   let held: Complex | undefined;
   /** How far a released drag still carries the water, a second. */
   let coast: Complex = [0, 0];
@@ -156,7 +159,6 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   return {
     settings,
     pointing,
-    destroy: sound.destroy,
 
     frame(frame: Frame) {
       if (screen.fit()) fit();
@@ -166,7 +168,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       swum = (swum + dt * values.speed) % SIDE;
       if (feeding.update(dt, dt * values.speed) && values.sound) sound.nibble();
 
-      if (held) {
+      if (held || pulled[0] !== 0 || pulled[1] !== 0) {
         if (dt > 0) {
           const ease = 1 - Math.exp(-dt * 14);
           coast = [
@@ -180,15 +182,18 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         const slow = Math.exp(-dt * 2.2);
         coast = [coast[0] * slow, coast[1] * slow];
         const wake = Math.min(1, Math.max(0, rested - REST * 0.4));
+        // It rushes along the lane before a meal, then goes with the fish
+        const dash = Math.min(1, Math.max(0, 1 - Math.max(0, meal) / DASH.seconds));
+        const rush = values.drift * (1 + DASH.speed * 2 * Math.sin(dash * Math.PI) ** 2);
         const go: Complex = [
-          (coast[0] + (Math.cos(course) * values.drift * wake) / 2) * dt,
-          (coast[1] + (Math.sin(course) * values.drift * wake) / 2) * dt,
+          (coast[0] + (Math.cos(course) * rush * wake) / 2) * dt,
+          (coast[1] + (Math.sin(course) * rush * wake) / 2) * dt,
         ];
         const most = Math.min(1, 0.2 / Math.max(Math.hypot(...go), 1e-9));
         glide(slide([go[0] * most, go[1] * most]));
         meal -= dt;
         if (rested > REST && meal < 0 && values.meals) {
-          meal = 6.5;
+          meal = ROUND;
           const at = time * 2.4;
           feeding.drop([0.2 * Math.cos(at), 0.2 * Math.sin(at)], tile, swum, beat);
         }

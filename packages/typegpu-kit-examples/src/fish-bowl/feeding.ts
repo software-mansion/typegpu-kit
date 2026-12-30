@@ -28,6 +28,9 @@ const MOUTH = 0.6;
  */
 const FAR = Math.cosh(3);
 const RUSH = 1.9;
+/** How far away a fish sees food, and the seconds until a pellet nobody eats is gone. */
+const SIGHT = 2.3;
+const STALE = 9;
 const TURNS = 5;
 /** Distance between middles below which feeding fish push each other aside. */
 const ROOM = 0.58;
@@ -99,7 +102,7 @@ export function createFeeding(limits: { fish: number; drops: number }) {
       // Fish already out turn round for it first
       for (const one of fish) one.food ??= food;
       for (const { fish: one, far } of around(tile, at, swum)) {
-        if (fish.length === limits.fish || far > 2.3) break;
+        if (fish.length === limits.fish || far > SIGHT) break;
         const place = apply(inverse(one.now), [0, 0]);
         if (fish.some((other) => apart(apply(inverse(home(other)), [0, 0]), place) < 0.05))
           continue;
@@ -128,12 +131,18 @@ export function createFeeding(limits: { fish: number; drops: number }) {
     /** Swims on, and tells whether the last of a pellet went. */
     update(dt: number, swimming: number) {
       let finished = false;
-      for (const drop of drops) drop.age += dt;
+      for (const drop of drops) {
+        drop.age += dt;
+        if (drop.age > STALE) drop.size = 0;
+      }
       for (const one of fish) {
         one.along += swimming;
         const { food } = one;
         const eaten = !food || food.size === 0;
-        if (eaten) one.food = undefined;
+        // One with nothing to eat takes the next pellet in sight, on its way home
+        if (eaten) {
+          one.food = drops.find((drop) => drop.size > 0 && reach(apply(one.now, drop.at)) < SIGHT);
+        }
         const place = home(one);
         // While feeding, the mouth goes to the food; afterwards the fish aims ahead of its place
         const goal = eaten ? apply(inverse(chain(place, ahead(-0.35))), [0, 0]) : food.at;
@@ -162,7 +171,7 @@ export function createFeeding(limits: { fish: number; drops: number }) {
         const angle = Math.atan2(seen[1], seen[0]);
         const swing = Math.max(-TURNS * dt, Math.min(TURNS * dt, angle));
         const facing = Math.max(0.25, Math.cos(angle));
-        const speed = eaten ? RUSH : RUSH * Math.min(1, Math.max(0, (far - MOUTH) * 3) + 0.12);
+        const speed = eaten ? RUSH : RUSH * Math.max(-0.25, Math.min(1, (far - MOUTH) * 3));
         one.now = chain(one.now, chain(turn(-swing), ahead(-speed * facing * dt)));
         one.beat += dt * 17;
         for (const other of fish) {
@@ -175,7 +184,9 @@ export function createFeeding(limits: { fish: number; drops: number }) {
         }
         if (!eaten && far < MOUTH + 0.08) food.size = Math.max(0, food.size - dt * 0.018);
         if (!eaten && food.size > 0 && food.size < 0.03) {
+          // Its last ring runs out from here
           food.size = 0;
+          food.age = 0;
           finished = true;
         }
       }

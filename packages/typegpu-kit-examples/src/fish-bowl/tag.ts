@@ -8,6 +8,12 @@ const PAGE = { width: 768, height: 480 };
 /** Half the tag's size, in units of half its width, and its hole. */
 const HALF = d.vec2f(1, PAGE.height / PAGE.width);
 const HOLE = d.vec2f(-0.86, 0.46);
+/** The infinity sign's rings: how far out and their radius. Its lines leave them as tangents. */
+const LOOP = { out: 0.108, radius: 0.071 };
+const CROSS = d.vec2f(
+  Math.sqrt(1 - (LOOP.radius / LOOP.out) ** 2),
+  LOOP.radius / LOOP.out,
+);
 const INK = d.vec3f(0.05, 0.12, 0.16);
 const RED = d.vec3f(0.85, 0.09, 0.03);
 
@@ -21,7 +27,7 @@ export function createTag(root: TgpuRoot, font: Font) {
   words.write(2, 'Bigger on the inside.', { em: 40, align: 'left' });
   words.labels.patch({
     0: { position: [96, 128, 0.5], color: [1, 1, 1, 1] },
-    1: { position: [252, 258, 0.5], color: [1, 1, 1, 1] },
+    1: { position: [262, 258, 0.5], color: [1, 1, 1, 1] },
     2: { position: [100, 384, 0.5], color: [1, 1, 1, 1] },
   });
   const ink = page.ink.output.createView();
@@ -47,9 +53,12 @@ export function createTag(root: TgpuRoot, font: Font) {
         sdRoundedBox2d(at + d.vec2f(-0.035, 0.05), HALF, 0.07),
       );
       let result = color * (1 - shade * d.vec3f(0.42, 0.5, 0.52));
-      // The figure eight on its side, as the distance to two rings
-      const eight = d.vec2f(std.abs(at.x + 0.562) - 0.083, at.y + 0.055);
-      const loop = std.abs(std.length(eight) - 0.083) - 0.0245;
+      // The figure eight on its side: two rings, and the lines that cross between them
+      const eight = std.abs(at - d.vec2f(-0.562, -0.055));
+      const past = std.dot(eight, CROSS) - Math.sqrt(LOOP.out ** 2 - LOOP.radius ** 2);
+      const line = std.abs(eight.x * CROSS.y - eight.y * CROSS.x);
+      const ring = std.abs(std.distance(eight, d.vec2f(LOOP.out, 0)) - LOOP.radius);
+      const loop = std.select(ring, line, past < 0) - 0.023;
       let paper = d.vec3f(0.98, 0.95, 0.86) * (0.97 + 0.04 * at.y);
       paper = std.mix(paper, INK, letters);
       paper = std.mix(paper, RED, std.smoothstep(pixel, -pixel, loop));

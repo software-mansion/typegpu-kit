@@ -156,6 +156,12 @@ export function createBowl(
       if (!pAway && std.abs(p.y) < 0.45)
         color = over(color, fishAt(p, first.name, water.$.beat, soft, first.light));
     }
+    for (let i = d.u32(0); i < water.$.feeders; i++) {
+      const fish = water.$.fish[i];
+      const at = strip(moved(fish.now, z));
+      if (std.dot(at, at) > 0.75) continue;
+      color = over(color, fishAt(at, fish.name, fish.beat, soft, turned(fish.now, z, SUN)));
+    }
     for (let i = 0; i < DROPS; i++) {
       const drop = water.$.drops[i];
       if (drop.w <= 0) continue;
@@ -166,12 +172,6 @@ export function createBowl(
       const cover = std.smoothstep(1 + soft / drop.w, 1 - soft / drop.w, across);
       const round = std.saturate(1 - std.length(u / drop.w - SUN * 0.4) * 0.6);
       color = std.mix(color, d.vec3f(0.55, 0.16, 0.035) * (0.4 + round * 1.5), cover);
-    }
-    for (let i = d.u32(0); i < water.$.feeders; i++) {
-      const fish = water.$.fish[i];
-      const at = strip(moved(fish.now, z));
-      if (std.dot(at, at) > 0.75) continue;
-      color = over(color, fishAt(at, fish.name, fish.beat, soft, turned(fish.now, z, SUN)));
     }
 
     // Below a few pixels a fish, the water and its fish become one colour
@@ -240,7 +240,7 @@ export function createBowl(
       const pane = d.vec2f(std.atan2(at.y, at.x) - 2.25, far - 0.885);
       const box = std.max(std.abs(pane.x) - 0.34, (std.abs(pane.y) - 0.022) * 8);
       const bar = std.smoothstep(0.008, 0.016, std.abs(pane.x));
-      wet = wet + d.vec3f(0.95, 1, 1) * std.smoothstep(0.014, -0.014, box) * bar * 0.5;
+      wet = wet + d.vec3f(0.95, 1, 1) * std.smoothstep(0.02, -0.02, box) * bar * (0.42 - std.abs(pane.x + 0.12));
       color = std.mix(color, wet, inside);
     }
     return d.vec4f(color, 1);
