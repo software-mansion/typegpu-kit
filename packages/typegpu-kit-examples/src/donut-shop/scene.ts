@@ -213,7 +213,6 @@ export async function createScene(
     },
     write() {
       story.flavour = values.flavour;
-      kitchen.on = values.sound;
     },
     actions: { 'send it': () => hand.send() },
   };
@@ -269,7 +268,8 @@ export async function createScene(
       keep: story.takeWipe() ? 0 : 1,
     });
 
-    const over = state.box.shown && (state.seconds >= CUES.open || (state.planet && !layout.wide));
+    const { box, seconds } = state;
+    const over = box.shown && (state.planet || seconds >= CUES.open || box.walls < 0.9);
     hush += ((over ? 1 : 0) - hush) * clock.ease(dt, 9);
     const centre = onScreen(iris.centre);
     const far = Math.hypot(surface.width, surface.height) * 1.05;
@@ -329,6 +329,8 @@ export async function createScene(
       hand.update(dt);
       story.update(dt);
       if (!state.planet && sprinkles.step(dt, state.pose, story.eaten)) kitchen.play('land');
+      // The shop goes quiet once it has been left alone
+      kitchen.on = values.sound && state.alone < 2;
       kitchen.pour(state.rate > 0 ? 1 : 0);
       point();
       crumbs.step(dt, layout.unit, surface.height);

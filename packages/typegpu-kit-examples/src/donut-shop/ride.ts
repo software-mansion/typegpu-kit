@@ -44,19 +44,19 @@ export function createRide() {
       box.shown = !hands && t > CUES.box && t < CUES.night;
       const opened = land(CUES.open, CUES.open + 0.6, t);
       box.walls = land(CUES.box + 0.1, CUES.shut, t) * (1 - opened);
-      const lifted = smooth(CUES.open - 0.1, CUES.open + 0.2, t);
+      const lifted = smooth(CUES.open, CUES.open + 0.3, t);
       box.lid = smooth(CUES.shut - 0.16, CUES.shut, t) * (1 - lifted);
       quatn.fromEuler(0, -0.7, 0, 'xyz', box.turn);
       const rise = 1 - smooth(CUES.box, CUES.box + 0.22, t);
       vec3n.set(0, -0.68 - rise * 3 + bump * 0.12, 0, box.at);
       // Gone before the night opens behind the crumb
       box.size = 1 - smooth(CUES.night - 0.22, CUES.night, t);
+      scooter.size = SCOOTER * smooth(0.6, 1, riding);
       if (riding <= 0) return 0;
 
       quatn.multiply(flat, upright, scooter.turn);
       vec3n.scale(point, pose.scale, scooter.at);
       vec3n.transformQuat(scooter.at, flat, scooter.at);
-      scooter.size = SCOOTER * smooth(0.6, 1, riding);
       vec3n.transformQuat(vec3n.scale(RACK, SCOOTER, rack), scooter.turn, rack);
       vec3n.add(rack, scooter.at, rack);
       vec3n.lerp(box.at, rack, riding, box.at);

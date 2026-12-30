@@ -82,13 +82,13 @@ export function createApp(root: TgpuRoot, font: Font) {
       const big = wide
         ? Math.min(height * 0.112, width * 0.066)
         : Math.min(width * 0.145, height * 0.085);
-      const small = big * (wide ? 0.36 : 0.38);
+      const small = big * (wide ? 0.42 : 0.38);
       const em = (pixels: number) => pixels / pixelRatio;
       const at = (label: number, x: number, y: number) =>
         set.labels.patch({ [label]: { position: d.vec3f(x, y, 0) } });
 
       set.write(NAME, 'donut.c', {
-        em: em(small * (wide ? 1.05 : 1.1)),
+        em: em(small * (wide ? 0.95 : 1.1)),
         align: 'left',
         baseline: 'cap',
         tracking: -0.02,
@@ -107,8 +107,9 @@ export function createApp(root: TgpuRoot, font: Font) {
         leading: 0.94,
       });
       area.top = title ? foot - small * 1.75 - (lines - 1) * big * 0.94 - big : height;
-      area.margin = margin;
-      area.right = wide ? margin + big * 5 : width;
+      area.margin = wide ? margin : margin * 0.5;
+      const longest = Math.max(...title.split('\n').map((line) => line.length));
+      area.right = wide ? margin + Math.max(longest * big, news.length * small) * 0.48 : width;
       at(TITLE, margin, foot - small * 1.75 - (lines - 1) * big * 0.94);
     },
 

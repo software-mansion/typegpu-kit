@@ -96,6 +96,8 @@ const angleOf = ({ state }: Story) => {
   return 2 * Math.atan2(y!, w!);
 };
 
+type Hand = ReturnType<typeof createHand>;
+
 describe("the hand on the donut shop's order", () => {
   const at: [number, number, number] = [0.9, 0.5, 0];
   /** The donut fills the right half of the screen. */
@@ -107,27 +109,61 @@ describe("the hand on the donut shop's order", () => {
       touched() {},
     });
 
-  it('brings sprinkles, not a bite, with a tap on the delivery', () => {
-    const story = start();
-    const { pointing } = reach(story);
-    run(story, CUES.eating + 0.2);
-    // As hosts send a tap
-    pointing.drag!(0.8, 0.5, true);
-    run(story, 0.05);
-    pointing.end!();
-    pointing.press!(0.8, 0.5);
-    expect(story.bites).toHaveLength(0);
-    expect(story.away).toBe(false);
+  /** A tap, in the order each host sends it, held for a few frames. */
+  const taps = {
+    web({ pointing }: Hand, hold: () => void) {
+      pointing.drag!(0.8, 0.5, true);
+      hold();
+      pointing.move!(0.8, 0.5);
+      pointing.press!(0.8, 0.5);
+      pointing.end!();
+    },
+    native({ pointing }: Hand, hold: () => void) {
+      pointing.drag!(0.8, 0.5, true);
+      hold();
+      pointing.end!();
+      pointing.move!(0.8, 0.5);
+      pointing.press!(0.8, 0.5);
+    },
+  };
+
+  describe.each(['web', 'native'] as const)('tapping as the %s host does', (host) => {
+    const tap = (story: Story) => {
+      const hand = reach(story);
+      let poured = 0;
+      taps[host](hand, () => {
+        for (let k = 0; k < 6; k++) {
+          hand.update(1 / 60);
+          story.update(1 / 60);
+          poured += story.state.rate;
+        }
+      });
+      return poured;
+    };
+
+    it('brings sprinkles, not a bite, on the delivery', () => {
+      const story = start();
+      run(story, CUES.eating + 0.2);
+      tap(story);
+      expect(story.bites).toHaveLength(0);
+      expect(story.away).toBe(false);
+    });
+
+    it('bites the donut, and pours nothing on it', () => {
+      const story = start();
+      run(story, CUES.sprinkles);
+      expect(tap(story)).toBe(0);
+      expect(story.bites).toHaveLength(1);
+    });
   });
 
-  it('bites with a tap on the donut', () => {
+  it('says that a sent order is boxed at once', () => {
     const story = start();
-    const { pointing } = reach(story);
     run(story, 2);
-    pointing.drag!(0.8, 0.5, true);
-    pointing.end!();
-    pointing.press!(0.8, 0.5);
-    expect(story.bites).toHaveLength(1);
+    story.bite(at);
+    story.send();
+    story.update(1 / 60);
+    expect(story.state.says.title).toContain('Boxed');
   });
 
   it('turns the donut as far as the drag, once', () => {

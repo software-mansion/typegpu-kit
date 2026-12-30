@@ -71,6 +71,8 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
   /** How far the donut has settled on the counter, from its tumble. */
   let laid = 0;
   let wipe = true;
+  /** Whether a hand's order is on its way, not the shop's own. */
+  let sent = false;
   let flavour: Flavour = 'strawberry';
   /** The hand's pour, in the world. */
   let poured: Point | undefined;
@@ -112,6 +114,8 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
     runny: 0,
     /** Whether the icing runs at all. */
     flows: false,
+    /** Loops since a hand took the donut. */
+    alone: 0,
     /** Seconds into the order. */
     seconds: 0,
     /** Seconds into the driver's meal, below 0 outside it. */
@@ -158,6 +162,8 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
   /** Starts over, `t` seconds in. */
   const restart = () => {
     t -= CUES.end;
+    sent = false;
+    state.alone++;
     spin = 0;
     spinning = 0.8;
     owed = 0;
@@ -172,11 +178,22 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
     idle = 0;
     if (hands) return;
     hands = true;
+    sent = false;
+    state.alone = 0;
     spinning = 0.5;
     if (t < CUES.hit || t >= CUES.box) {
       if (t >= CUES.box) fresh();
       open(PAGES.mint, false, [0, 0, 0], IRIS.quick);
     }
+  };
+
+  /** Boxes what is on the counter. */
+  const send = () => {
+    hands = false;
+    sent = true;
+    poured = undefined;
+    t = CUES.box;
+    camera.ease();
   };
 
   /** What the pour does on its own. */
@@ -264,7 +281,7 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
     if (t < CUES.hit + 0.15 || t > CUES.night) return SAYS.waiting;
     if (t < CUES.sprinkles) return SAYS.icing;
     if (t < CUES.bite) return SAYS.sprinkles;
-    if (t < CUES.box + 0.2) return SAYS.bites;
+    if (t < CUES.box + 0.2 && !sent) return SAYS.bites;
     if (t < CUES.eating) return SAYS.boxed;
     return t < CUES.open ? SAYS.eating : SAYS.open;
   };
@@ -308,10 +325,7 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
       const before = t;
       if (hands) {
         idle += dt;
-        if (idle > (bites.length === BITES ? 0.9 : PATIENCE)) {
-          hands = false;
-          t = CUES.box;
-        }
+        if (idle > (bites.length === BITES ? 0.9 : PATIENCE)) send();
       } else {
         // The clock runs through a crunch, so a loop is always as long
         t += seconds;
@@ -351,7 +365,7 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
 
       if (last) {
         // One piece is left in the middle of the box; it gets up and turns
-        const up = smooth(CUES.open + 0.55, CUES.open + 1.3, t);
+        const up = smooth(CUES.open + 0.35, CUES.open + 1, t);
         pose.scale = 1.05;
         quatn.fromEuler(0.5 * up, spin + up * 3 * (t - CUES.open), 0.4 * up, 'xyz', pose.turn);
         state.left = [...crumb.point, CRUMB.radius] as typeof state.left;
@@ -428,9 +442,7 @@ export function createStory(sprinkles: Sprinkles, effects: Effects) {
     /** Sends the order off as it is, once there is one on the counter. */
     send() {
       if (!hands && (t < CUES.hit || t >= CUES.box)) return;
-      hands = false;
-      poured = undefined;
-      t = CUES.box;
+      send();
     },
   };
 }

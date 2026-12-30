@@ -7,6 +7,9 @@ import type { Point } from './torus.ts';
 /** Turns, in radians, of a drag across the whole screen. */
 const SPIN = 5;
 
+/** Seconds a hand stays down before it pours, so that a tap does not. */
+const TAP = 0.14;
+
 /** What the hand finds out from the scene. Screen coordinates run from 0 to 1. */
 export interface Sight {
   /** The donut under a point of the screen, in the world. */
@@ -23,6 +26,9 @@ export function createHand(story: Story, sight: Sight) {
   let stroke: 'none' | 'pour' | 'spin' = 'none';
   let lastX = 0;
   let turned = 0;
+  /** Where the pour goes, once the hand has been down for longer than a tap or has moved. */
+  let aim: Point | undefined;
+  let down = 0;
   /** Whether the hand came down on the delivery, with no donut on the counter yet. */
   let ordering = false;
 
@@ -50,9 +56,14 @@ export function createHand(story: Story, sight: Sight) {
         story.take();
         stroke = ordering || sight.under(x, y) ? 'pour' : 'spin';
         lastX = x;
-        if (ordering) return;
+        down = 0;
+        aim = ordering ? undefined : sight.under(x, y);
+        return;
       }
-      if (stroke === 'pour') story.pour(sight.under(x, y));
+      if (stroke === 'pour') {
+        aim = sight.under(x, y);
+        down = TAP;
+      }
       if (stroke === 'spin') turned += (x - lastX) * SPIN;
       lastX = x;
     },
@@ -66,7 +77,9 @@ export function createHand(story: Story, sight: Sight) {
     pointing,
     /** Passes on what the hand did since the last frame. */
     update(dt: number) {
+      down += dt;
       if (stroke !== 'none') story.hold();
+      if (stroke === 'pour' && down >= TAP) story.pour(aim);
       if (stroke === 'spin' || turned) story.spin(turned, dt);
       turned = 0;
     },

@@ -37,7 +37,7 @@ export const Print = d.struct({
   outside: Look,
   /** Raises the contrast between the two sides of an edge. */
   crisp: d.f32,
-  /** How much of the paper behind the characters is coloured, 0 for bare characters. */
+  /** How deep the colour of the paper is, from 0, pale, to 1, the surface's own. */
   tint: d.f32,
   /** The headline's right, its top, how softly the picture ends round it, and how far it does. */
   caption: d.vec4f,

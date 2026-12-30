@@ -42,7 +42,7 @@ function film(t: number, riding: number, out: Shot) {
     vec3n.lerp(focus, [0.08 * meal, mix(1.32, 1.92, meal), -0.6], riding, focus);
     out.zoom = mix(mix(0.8, 1, riding), 1.62, meal);
   }
-  const near = smooth(CUES.open + 0.4, CUES.open + 1.15, t) * (1 - smooth(CUES.night, CUES.end, t));
+  const near = smooth(CUES.open + 0.15, CUES.open + 0.8, t) * (1 - smooth(CUES.night, CUES.end, t));
   vec3n.lerp(focus, [0, 0.1, 0], near, focus);
   out.zoom = mix(out.zoom, 2.1, near);
   // The old donut turns in the middle of its terminal
@@ -62,14 +62,19 @@ export function createCamera() {
   const wanted = shot();
   let held = false;
   let since = TURNOVER;
+  /** Comes over from here, whatever it is to show next. */
+  const ease = () => {
+    since = 0;
+    Object.assign(from, now, { focus: [...now.focus] });
+  };
   return {
     now: now as Readonly<Shot>,
+    ease,
 
     update(dt: number, t: number, hands: boolean, riding: number) {
       if (hands !== held) {
         held = hands;
-        since = 0;
-        Object.assign(from, now, { focus: [...now.focus] });
+        ease();
       }
       if (hands) {
         vec3n.set(0, 0, 0, wanted.focus);

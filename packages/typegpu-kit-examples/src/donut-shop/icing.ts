@@ -122,6 +122,8 @@ export function createIcing(root: TgpuRoot) {
         const away = std.distance(onTorus(ring, tube), flow.$.pour) / flow.$.width;
         const landed = flow.$.rate * flow.$.dt * std.exp(-away * away * 2);
         next = next + d.vec4f(flow.$.color, 1) * landed;
+        // Fresh icing covers what it lands on, rather than mixing with it
+        next = std.mix(next, d.vec4f(flow.$.color, 1) * next.w, std.saturate(landed * 25));
 
         // What hangs too thick lets go
         const hanging = std.saturate(std.dot(normal, g));

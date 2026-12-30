@@ -57,7 +57,7 @@ export const SAYS = {
   bites: { title: 'Quality\ncontrol', news: 'ETA 19 min. Sorry.' },
   boxed: { title: 'Boxed.\nMostly.', news: 'ETA 9 min' },
   eating: { title: 'Driver is\neating it', news: 'ETA, honestly, never' },
-  open: { title: 'Enjoy your\ncrumb', news: 'Delivered. Rate your donut: *....' },
+  open: { title: 'Enjoy your\ncrumb', news: 'Rate your donut: *....' },
   hands: { title: 'Your order', news: 'Drag to pour. Tap to bite.' },
   gone: { title: 'You ate it', news: 'Sending the rest' },
 } satisfies Record<string, Status>;

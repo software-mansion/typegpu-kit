@@ -72,7 +72,7 @@ export function createPrint(root: TgpuRoot, fit: Fit, options: { letters: number
       const beside = std.max(point - d.vec2f(print.caption.x, 0), d.vec2f()).x;
       const above = std.max(print.caption.y - point.y, 0);
       const far = std.length(d.vec2f(beside, above)) / print.caption.z;
-      const hush = (1 - std.smoothstep(0, 2, far)) * print.caption.w;
+      const hush = (1 - std.smoothstep(0, 3.5, far)) * print.caption.w;
       return d.vec4f(std.mix(color, paper, hush), 1);
     },
   });

@@ -10,6 +10,7 @@ export function createKitchen() {
   let out: GainNode | undefined;
   let noise: AudioBuffer | undefined;
   let stream: GainNode | undefined;
+  let flowing = 0;
   let lastLanding = 0;
   let on = true;
 
@@ -115,7 +116,10 @@ export function createKitchen() {
     },
     /** How hard icing pours, from 0 to 1. */
     pour(amount: number) {
-      if (context) stream?.gain.setTargetAtTime(on ? amount * 0.34 : 0, context.currentTime, 0.05);
+      const wanted = on ? amount * 0.34 : 0;
+      if (!context || !stream || wanted === flowing) return;
+      flowing = wanted;
+      stream.gain.setTargetAtTime(wanted, context.currentTime, 0.05);
     },
     set on(value: boolean) {
       on = value;
