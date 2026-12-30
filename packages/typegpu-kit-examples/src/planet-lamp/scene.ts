@@ -133,7 +133,7 @@ export async function createScene(root: Scope, surface: Surface, options: Option
     );
     const ahead = [
       TARGET[0] - aside - eye.x,
-      TARGET[1] + (back - 1) * 0.75 - eye.y,
+      TARGET[1] + (back - 1) * 0.45 - eye.y,
       TARGET[2] - eye.z,
     ];
     const far = Math.hypot(...ahead);

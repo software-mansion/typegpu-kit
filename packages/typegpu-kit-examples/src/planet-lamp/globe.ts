@@ -165,7 +165,10 @@ export function createGlobe(options: {
     const far = std.saturate(std.length(at - d.vec3f(0, HORIZON, 0.95)) / 1.9);
     const thick = std.select(std.select(0.8, 1.7, planet >= TITAN), 0.7, planet === EARTH);
     const haze = 1 - std.exp(-far * far * thick);
-    return std.mix(light, sky, haze);
+    // The glow round the sun stays above the horizon
+    const veil =
+      sky / std.max(luminance(sky) * l.seen * std.select(d.f32(2.2), 5.5, planet === MARS), 1);
+    return std.mix(light, veil, haze);
   };
 
   /** The ground cut by the glass, `deep` below its surface: water over a sea bed, or strata. */
@@ -280,10 +283,12 @@ export function createGlobe(options: {
     }
 
     let light = d.vec3f();
+    let discs = d.vec3f();
     if (hit > 0) {
       light = landLight(o + v * hit, v, sky, craft);
     } else {
-      light = sky + suns(up) * 0.9 + (starsAt(up, sky) * 0.12) / air.lamp.$.seen;
+      discs = suns(up) * air.lamp.$.seen;
+      light = sky + (starsAt(up, sky) * 0.12) / air.lamp.$.seen;
     }
     // The mast's lamp
     const beacon = d.vec3f(LANDER.x, HORIZON + 0.305 + stage.$.hop, LANDER.y);
@@ -294,7 +299,8 @@ export function createGlobe(options: {
     const shown = light * air.lamp.$.seen;
     const level = luminance(shown);
     const rich = std.max(std.mix(d.vec3f(level), shown, 1.25), d.vec3f());
-    return rich / (1 + level * 0.8) + d.vec3f(1, 0.12, 0.06) * glow;
+    const sun = discs / (1 + luminance(discs) * 0.45);
+    return rich / (1 + level * 1.25) + sun + d.vec3f(1, 0.12, 0.06) * glow;
   };
 
   return {

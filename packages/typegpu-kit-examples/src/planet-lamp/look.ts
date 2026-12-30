@@ -194,7 +194,7 @@ export function createLook(options: {
     const bounce = (key + key2) * 0.16 + mean * 0.5;
     light += base * (mean * ((facing * 2) / (0.8 + far2 * 0.3)) + bounce * 0.22) * (open * FILL);
     light += base * NIGHT * open * 2;
-    light += base * wet * (key + mean) * 0.25;
+    light = std.mix(light, base * (key + key2 + mean) * 0.7, wet * 0.95);
 
     // Pale fur close to the lamp keeps its hairs
     if (kind === FUR) light /= 1 + luminance(light) * 0.4;

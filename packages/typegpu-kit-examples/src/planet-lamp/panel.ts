@@ -17,9 +17,8 @@ const Panel = d.struct({
   rects: d.arrayOf(d.vec4f, COUNT + 1),
   /** How chosen each tile is, from 0 to 1. */
   chosen: d.arrayOf(d.vec4f, COUNT),
-  /** Light the room gives the glass. */
+  /** The dimmer, from 0 to 1. */
   level: d.f32,
-  held: d.f32,
 });
 
 const Swatch = d.struct({ lit: d.vec4f, dark: d.vec4f });
@@ -46,7 +45,6 @@ export function createPanel(root: TgpuRoot, surface: Surface, font: Font) {
     rects: Array.from({ length: COUNT + 1 }, () => d.vec4f()),
     chosen: Array.from({ length: COUNT }, () => d.vec4f()),
     level: 0,
-    held: 0,
   };
 
   const plates = passes.drawing({
@@ -128,7 +126,7 @@ export function createPanel(root: TgpuRoot, surface: Surface, font: Font) {
     }
     const slider = Math.min(SLIDER[1], height * 0.3, width * 0.42);
     const x = width - MARGIN - 8 - SLIDER[0] / 2;
-    state.rects[DIMMER] = d.vec4f(x, height * (width < height ? 0.3 : 0.42), SLIDER[0], slider);
+    state.rects[DIMMER] = d.vec4f(x, height * (width < height ? 0.27 : 0.42), SLIDER[0], slider);
     names.labels.patch({
       [TITLE]: { position: [22, 14, 0], color: [1, 0.97, 0.93, 1] },
       [STATUS]: { position: [23, 60, 0], color: [1, 0.97, 0.93, 0.62] },

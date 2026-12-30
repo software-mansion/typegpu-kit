@@ -5,6 +5,9 @@ const TAU = Math.PI * 2;
 const SWAT = 1.25;
 /** Seconds without a touch before the cat takes over again. */
 const PATIENCE = 5;
+/** Seconds after a swat by which the cat is asleep again, and the first swat's wait. */
+const ASLEEP_BY = 2.4;
+const FIRST = 2.2;
 /** Seconds the globe turns to another planet, and when the lamp is dark enough to change it. */
 const TURNING = 0.95;
 const DARK = 0.12;
@@ -71,11 +74,11 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
   let spinTo = 0;
   let held = false;
   let pulled = 0;
-  let sun = mix(...PLANETS[0]!.show, 0.8);
+  let sun = mix(...PLANETS[0]!.show, 0.5);
   let goal = sun;
   let quiet = Infinity;
   /** Seconds from the paw's landing; it swats once as this passes 0. */
-  let swat = -SWAT;
+  let swat = -FIRST;
   let time = 0;
   let awake = 0;
   let poked = false;
@@ -118,13 +121,13 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
     touch() {
       quiet = 0;
       // A paw on its way up thinks better of it
-      if (swat < 0 && !poked) swat = 2;
+      if (swat < 0 && !poked) swat = ASLEEP_BY;
     },
     choose(index: number) {
-      if (index !== planet) change(index, index > planet ? 1 : -1);
+      if (index !== next) change(index, index > next ? 1 : -1);
     },
     step(way: number) {
-      change(wrap(planet + way), way);
+      change(wrap(next + way), way);
     },
     /** Sends the paw, which turns the globe when it lands. */
     poke() {
@@ -174,7 +177,7 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
       }
       rocking += (-rock * 210 - rocking * 5) * dt;
       rock += rocking * dt;
-      if (!show && quiet > PATIENCE && !poked) swat = Math.max(swat, 2);
+      if (!show && quiet > PATIENCE && !poked) swat = Math.max(swat, ASLEEP_BY);
 
       const was = changing;
       changing += dt;
@@ -203,8 +206,8 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
       }
 
       // It opens an eye before it reaches, then sees that you saw
-      const up = smooth((swat + 1.15) / 0.5) * (1 - smooth((swat - 1.4) / 0.5));
-      const glance = smooth((swat - 0.4) / 0.22) * (1 - smooth((swat - 1.45) / 0.3));
+      const up = smooth((swat + 1.15) / 0.5) * (1 - smooth((swat - 1.9) / 0.45));
+      const glance = smooth((swat - 0.4) / 0.22) * (1 - smooth((swat - 1.95) / 0.35));
       // Somebody else at its lamp keeps it up
       const watching = quiet < 1.4 ? 0.85 : 0;
       awake += (Math.max(up, watching) - awake) * (1 - Math.exp(-dt * 14));
@@ -218,10 +221,10 @@ export function createActs(on: { planet(index: number): void; click(): void }) {
       state.paw = paw;
       state.glance = glance;
       state.head = ASLEEP.map((value, i) => mix(value, mix(AWAKE[i]!, SEEN[i]!, glance), awake));
-      const wide = smooth((swat + 1.35) / 0.25) * (1 - smooth((swat - 1.5) / 0.3));
+      const wide = smooth((swat + 1.35) / 0.25) * (1 - smooth((swat - 1.95) / 0.25));
       const seen = smooth((awake - 0.3) / 0.4);
       state.eyes = [
-        Math.max(seen * (1 - smooth((swat - 1.4) / 0.25)), watching && seen),
+        Math.max(seen * (1 - smooth((swat - 1.85) / 0.25)), watching && seen),
         Math.max(wide, watching && seen),
       ];
       state.tail = Math.max(0, Math.sin(time * 1.9)) ** 6 * 0.5;

@@ -10,7 +10,7 @@ export const [WALLS, TABLE, BRASS, FUR, LEAF, POT, LINEN, BOARD, BOOK] = [
   0, 1, 2, 3, 4, 5, 6, 7, 8,
 ];
 
-const CROWN = d.vec3f(2.55, 1.75, -1);
+const CROWN = d.vec3f(2.3, 1.75, -1);
 const CROWN_REACH = 1.75;
 
 /** Leaves: where the blade starts from the pot's middle, and which way it runs and faces. */

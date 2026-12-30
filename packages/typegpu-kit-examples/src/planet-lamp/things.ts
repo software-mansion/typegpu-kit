@@ -5,7 +5,7 @@ import { WALL } from './stage.ts';
 // The still things in the bedroom, as distance fields
 
 /** Where the plant stands. */
-export const POT_AT = d.vec3f(2.5, 0, -1);
+export const POT_AT = d.vec3f(2.25, 0, -1);
 
 /** The plant's pot, hollow above its soil. */
 export const pot = (p: d.v3f) => {
