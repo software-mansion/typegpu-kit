@@ -74,7 +74,15 @@ const scallop = (p: d.v3f) => {
 };
 
 /** A small crab, its shell and their shadows, traced in the sun over the beach. */
-export function createCrab(root: TgpuRoot, beach: BeachParts, evening: EveningParts) {
+export function createCrab(
+  root: TgpuRoot,
+  beach: BeachParts,
+  evening: EveningParts,
+  /** The water's depth in y. */
+  water: { readonly $: d.texture2d<d.F32> },
+) {
+  const smooth = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+
   const state = root.createUniform(State);
 
   /** The crab at `p`, in units of half its back, facing up y. */
@@ -191,9 +199,10 @@ export function createCrab(root: TgpuRoot, beach: BeachParts, evening: EveningPa
             break;
           }
         }
+        const deep = std.textureSampleLevel(water.$, smooth.$, beach.uvAt(p), 0).y;
         if (missed && covered <= 0.02) {
           const under = std.saturate(1 - scene(d.vec3f(p, 0.004)).far / 0.012);
-          const shade = std.max((1 - lit) * 0.66, under * 0.4);
+          const shade = std.max((1 - lit) * 0.6, under * 0.4) * std.exp(-deep * 45);
           return d.vec4f(evening.uniform.$.skylight * 0.05 * shade, shade);
         }
 
@@ -232,7 +241,9 @@ export function createCrab(root: TgpuRoot, beach: BeachParts, evening: EveningPa
             (evening.uniform.$.sunlight * facing * 0.75 + evening.uniform.$.skylight * open * 1.3) +
           evening.uniform.$.sunlight * shine +
           evening.uniform.$.low * edge;
-        const share = std.select(d.f32(1), covered, missed);
+        // Water over it takes it into its own colour
+        const drowned = 0.75 * (1 - std.exp(-std.max(0, deep - at.z) * 40));
+        const share = std.select(d.f32(1), covered, missed) * (1 - drowned);
         return d.vec4f(color * share, share);
       },
       blend: pipelines.blend.over,

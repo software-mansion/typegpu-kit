@@ -5,15 +5,25 @@ import { SLOPE, type Plan } from './beach.ts';
 import { widthOf, write, type Stroke } from './glyphs.ts';
 import { KIND, type Mark } from './strokes.ts';
 
-/** What they ask, and the replies to choose from, each with its line breaks on either shape of picture. */
-const ASKED = { wide: 'you never write.', tall: 'you never\nwrite.' };
-const REPLIES = {
-  'i do. every day.': { wide: 'i do.\nevery day.', tall: 'i do.\nevery\nday.' },
-  'wait for me.': { wide: 'wait\nfor me.', tall: 'wait\nfor\nme.' },
-  'i kept your room.': { wide: 'i kept\nyour room.', tall: 'i kept\nyour\nroom.' },
-  'come home.': { wide: 'come\nhome.', tall: 'come\nhome.' },
-} as const;
-export type Reply = keyof typeof REPLIES;
+/** What each day's thread says, with the line breaks for either shape of picture. */
+const DAYS = [
+  {
+    asked: { wide: 'you never write.', tall: 'you never\nwrite.' },
+    reply: { wide: 'i do.\nevery day.', tall: 'i do.\nevery\nday.' },
+  },
+  {
+    asked: { wide: 'come home.', tall: 'come\nhome.' },
+    reply: { wide: 'wait\nfor me.', tall: 'wait\nfor\nme.' },
+  },
+  {
+    asked: { wide: 'i kept your room.', tall: 'i kept\nyour room.' },
+    reply: { wide: 'i know.\ni know.', tall: 'i know.\ni know.' },
+  },
+  {
+    asked: { wide: 'did you eat?', tall: 'did you\neat?' },
+    reply: { wide: 'yes\nmum.', tall: 'yes\nmum.' },
+  },
+] as const;
 
 /** Height of a small letter, in metres, the most it grows to on a tall picture, and distance between lines. */
 const SMALL = { theirs: 0.062, mine: 0.105 };
@@ -41,8 +51,6 @@ const SCRIPT = {
   /** One foot, then the other. */
   feet: [1.1, 1.4],
   mine: 1.5,
-  /** By when the reply is down to its full stop. */
-  written: 4.4,
   /** Where the first telling starts, with everything before it in the sand and a wave on its way. */
   opening: 3.6,
   waves: [
@@ -62,6 +70,8 @@ const SMOOTHING = 0.34;
 const PATIENCE = 9.6;
 /** Seconds without a touch until a wave clears the visitor's beach for it. */
 const CLEARING = 5;
+/** Seconds that wave takes to sweep it clean. */
+const SWEEPING = 1.8;
 /** And until the crab comes for the shell it leaves. */
 const PICKUP = 7;
 const VISITOR = { every: 3.9, reaches: [0.17, 0.5, 0.9] };
@@ -119,33 +129,33 @@ function layMessage(
 }
 
 /** Both messages with their letters at `scale` of their full size. */
-function layAt(plan: Plan, reply: Reply, scale: number) {
+function layAt(plan: Plan, day: number, scale: number) {
   const shape = plan.aspect < TALL ? 'tall' : 'wide';
-  const mine = REPLIES[reply][shape];
+  const { asked: question, reply } = DAYS[day % DAYS.length]!;
   // The reply stands just over the reach of the still sea, and their question over it
   const near = plan.shore + 0.7;
-  const measured = layMessage(plan, mine, 'mine', near, scale);
+  const measured = layMessage(plan, reply[shape], 'mine', near, scale);
   const top = plan.shore + 0.215 + measured.half[1] * 2;
-  const asked = layMessage(plan, ASKED[shape], 'theirs', near, scale);
+  const asked = layMessage(plan, question[shape], 'theirs', near, scale);
   const over = top + (plan.aspect < STACKED ? 0.135 : 0.055) + asked.half[1] * 2;
   return {
-    mine: layMessage(plan, mine, 'mine', top, scale),
-    theirs: layMessage(plan, ASKED[shape], 'theirs', over, scale),
+    mine: layMessage(plan, reply[shape], 'mine', top, scale),
+    theirs: layMessage(plan, question[shape], 'theirs', over, scale),
     over,
     /** How much farther than on a wide picture a wave runs to cover it all. */
     farther: Math.max(1, (over - plan.shore) / FARTHEST) ** 1.2,
   };
 }
 
-/** Where both messages lie for a picture's shape, as large as fits under its header. */
-export function layThread(plan: Plan, reply: Reply) {
+/** Where both messages of a day lie for a picture's shape, as large as fits under its header. */
+export function layThread(plan: Plan, day: number) {
   const header =
     plan.aspect < STACKED ? Math.min(HEADER.stacked, HEADER.narrow * plan.aspect) : HEADER.beside;
   let scale = 1;
-  let laid = layAt(plan, reply, scale);
+  let laid = layAt(plan, day, scale);
   while (plan.pictureAt(0, laid.over + 0.03)[1] < header && scale > 0.4) {
     scale -= 0.04;
-    laid = layAt(plan, reply, scale);
+    laid = layAt(plan, day, scale);
   }
   return laid;
 }
@@ -319,8 +329,14 @@ export function createTeller(thread: () => Thread, events: Events) {
   return {
     /** A visitor touched the sand: the story waits. */
     touch() {
-      if (idle >= PATIENCE) {
-        visitorNext = Math.min(2.2, visitorNext);
+      const swept = idle >= CLEARING + SWEEPING && idle < PATIENCE;
+      if (swept) {
+        // Someone who plays on gets a thread to save
+        restart();
+        events.day(false);
+      }
+      if (swept || idle >= PATIENCE) {
+        visitorNext = swept ? VISITOR.every : Math.min(2.2, visitorNext);
         visitorWave = 0;
         events.visit();
       }
@@ -343,7 +359,7 @@ export function createTeller(thread: () => Thread, events: Events) {
     step(dt: number) {
       if (idle < PATIENCE) {
         // A thread begun is finished, for the visitor to save
-        if (time < SCRIPT.written) {
+        if (time <= SCRIPT.mine + SMOOTHING + dt) {
           time += dt;
           tell(dt, false);
         } else follow(dt, false);

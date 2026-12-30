@@ -16,7 +16,7 @@ import type { Settings } from '../settings.ts';
 import { createAudio } from './audio.ts';
 import { createBakes } from './bakes.ts';
 import { createBeach, layOut, reframe, SLOPE } from './beach.ts';
-import { createChrome } from './chrome.ts';
+import { createChrome, type Hand } from './chrome.ts';
 import { createCrab } from './crab.ts';
 import { createErrand } from './errand.ts';
 import { createEvening, eveningAt } from './evening.ts';
@@ -24,14 +24,15 @@ import { createSand } from './sand.ts';
 import { createSea, DRIFT, GRAVITY } from './sea.ts';
 import { createShore } from './shore.ts';
 import { createStrokes, KIND } from './strokes.ts';
-import { createTeller, layThread, type Reply } from './thread.ts';
+import { createTeller, layThread } from './thread.ts';
 
 const STEP = 1 / 60;
+/** The days a visitor can start from, each with a thread of its own. */
+const OPENINGS = ['Tuesday', 'Wednesday', 'Thursday', 'Friday'] as const;
 /** Seconds a wave digs in the sand for. */
 const SOAKED = 5;
 const HDR = { format: 'rgba16float', sampled: true } as const;
 
-type Hand = 'write' | 'wall' | 'dig';
 /** What each way to touch the sand does: half the width it presses, and how deep or high. */
 const HANDS = {
   write: { radius: 0.0105, depth: 0.0132, kind: KIND.groove },
@@ -52,11 +53,14 @@ export interface SceneOptions {
 /** A chat thread on a beach: messages are grooves in wet sand, and the sea takes them. */
 export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
   const small = Math.max(surface.width, surface.height) / surface.pixelRatio < 1000;
-  const { cells = small ? 576 : 768 } = options;
+  // A square picture fills more of the square grid, so it takes a coarser one
+  const aspect = surface.width / surface.height;
+  const share = Math.min(1, Math.sqrt(Math.max(aspect, 1 / aspect) / 1.6));
+  const { cells = Math.round((small ? 576 : 768) * share) } = options;
   // The finer the grid, the shorter the steps a wave crosses it in
   const substeps = Math.ceil(cells / 43);
   const values = {
-    reply: 'i do. every day.' as Reply,
+    day: 'Tuesday' as (typeof OPENINGS)[number],
     evening: 0.5,
     sea: 1,
     drying: 5,
@@ -74,7 +78,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const screen = targets.create(root, surface, { hdr: HDR });
   const picture = passes.create(root, { color: screen.hdr });
-  const crab = createCrab(root, beach, evening);
+  const crab = createCrab(root, beach, evening, sea.surface);
   const chrome = createChrome(root, surface, options.font, { beach, water: sea.surface });
   picture.add(shore.drawing, crab.drawing, chrome.drawing);
   const glow = bloom.create(root, {
@@ -91,13 +95,17 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   await root.compile();
 
   let plan = layOut(surface, cells);
-  let thread = layThread(plan, values.reply);
+  /** Days since the first. */
+  let day = 0;
+  let thread = layThread(plan, day);
   let fresh = 1;
   /** Whether the light changed since the sand was last lit. */
   let stale = false;
+  let hand: Hand = 'write';
   /** Seconds since the last wave set out, and how far it means to run. */
   let since = Infinity;
   let reach = 0;
+  let told = true;
   let phase = 0.7;
 
   const audio = createAudio();
@@ -108,14 +116,15 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   });
   const teller = createTeller(() => thread, {
     press: (mark) => strokes.add(mark),
-    wave(to, told) {
+    wave(to, story) {
+      told = story;
       reach = to * values.sea * thread.farther;
       since = 0;
       phase += 1.9;
       if (told) chrome.wave();
       else chrome.spare();
     },
-    visit: () => chrome.visit(),
+    visit: () => chrome.visit(hand),
     scratch: () => (scratch = 0.55),
     written() {
       errand.place(thread.mine.stop);
@@ -124,13 +133,18 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     crab: () => errand.send(plan),
     day(first) {
       errand.place(undefined);
-      chrome.dawn(first);
+      if (!first) {
+        thread = layThread(plan, ++day);
+        chrome.fit(plan, thread);
+      }
+      chrome.dawn(day);
     },
   });
 
   const begin = () => {
     plan = layOut(surface, cells);
-    thread = layThread(plan, values.reply);
+    day = OPENINGS.indexOf(values.day);
+    thread = layThread(plan, day);
     beach.uniform.write(plan.uniform);
     sea.fit(plan);
     sand.fit(plan);
@@ -184,8 +198,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     sand.weather.patch({
       fresh,
       wash:
-        since < SOAKED
-          ? 0.02 + (0.66 * (reach / thread.farther) ** 3) / Math.sqrt(thread.farther)
+        since > 0.7 && since < SOAKED
+          ? Math.min(
+              0.02 + (0.66 * (reach / thread.farther) ** 3) / Math.sqrt(thread.farther),
+              // A visitor's wall may hold what the sea sends against it
+              told ? 1 : 0.14,
+            )
           : 0.02,
     });
     strokes.record(frame);
@@ -197,23 +215,25 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     sand.light(pass);
     chrome.gauge(pass, sand.standing);
     pass.end();
+    stale = false;
     fresh = 0;
   };
 
   /** Lets the sand take a visitor's marks, or a new sun, while time stands still. */
   const settle = (frame: Frame) => {
-    strokes.record(frame);
+    const marked = strokes.waiting;
+    if (marked) strokes.record(frame);
     const pass = frame.encoder.beginComputePass();
-    sand.step(pass);
+    if (marked) sand.step(pass);
     sand.light(pass);
     pass.end();
     stale = false;
   };
 
-  let hand: Hand = 'write';
   const choose = (next: Hand) => ({
     press() {
       hand = next;
+      chrome.advise(next);
     },
     chosen: () => hand === next,
   });
@@ -254,7 +274,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   const settings: Settings<typeof values> = {
     values,
     knobs: {
-      reply: { options: ['i do. every day.', 'wait for me.', 'i kept your room.', 'come home.'] },
+      day: { options: OPENINGS },
       evening: { min: 0, max: 1, step: 0.01 },
       sea: { min: 0.5, max: 1.5, step: 0.05 },
       drying: { min: 2, max: 40, step: 1, label: 'drying (s)' },
@@ -262,7 +282,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     },
     write(key) {
       audio.on = values.sound;
-      if (key === 'reply') begin();
+      if (key === 'day') begin();
       const light = eveningAt(values.evening);
       evening.uniform.patch(light);
       stale = true;

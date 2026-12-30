@@ -143,9 +143,10 @@ export function createStrokes(
     const far = segment(p, mark.a, mark.b) / mark.radius + crumb * 0.085;
     if (mark.kind === KIND.wall) {
       // Heaped by hand: lumps along it, and a foot that has slid
-      const heap = perlin2d.sample(p * 11) * 0.3 + perlin2d.sample(askew * 27) * 0.12;
+      const heap = perlin2d.sample(p * 11) * 0.3 + perlin2d.sample(askew * 27) * 0.08;
       const near = std.max(0, far + heap * 0.8);
-      const height = mark.level + mark.depth * (1 + heap) * std.exp(-near * near * 1.5);
+      const height =
+        mark.level + (mark.depth * (1 + heap) + crumb * 0.0024) * std.exp(-near * near * 1.5);
       return d.vec4f(0, 0, std.select(d.f32(0), REST + height, far < 2.2), 0);
     }
     const ridge = std.select(std.min(mark.depth * 0.42, 0.0052), d.f32(0), mark.kind === KIND.dent);

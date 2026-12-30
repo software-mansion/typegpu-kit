@@ -115,7 +115,7 @@ export function createSand(
     height += crossing(here.x, above, (washed + washing(cell + d.vec2i(0, 1))) * 0.5, wide);
     height += crossing(here.x, below, (washed + washing(cell - d.vec2i(0, 1))) * 0.5, wide);
     // The sea spreads what it carries evenly, which fills what is left
-    height *= std.exp(-washed * weather.$.wash * 1.6 * weather.$.step);
+    height *= std.exp(-washed * weather.$.wash * 3 * weather.$.step);
     // A strong wave soaks what stands high, and leaves no wall behind
     const proud = std.smoothstep(0.008, 0.02, height) * std.smoothstep(0.15, 0.5, weather.$.wash);
     height *= std.exp(-proud * 1.8 * weather.$.step);

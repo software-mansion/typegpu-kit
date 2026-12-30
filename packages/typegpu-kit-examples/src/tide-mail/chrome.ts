@@ -6,7 +6,7 @@ import type { BeachParts, Plan } from './beach.ts';
 import { standing } from './sand.ts';
 import { STACKED, type Thread } from './thread.ts';
 
-const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const DAYS = ['Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday', 'Monday'];
 /** What the app says of the thread with so many waves to go. */
 const WAVES = [
   'Gone with the tide',
@@ -14,7 +14,13 @@ const WAVES = [
   'Disappears in 2 waves',
   'Disappears in 3 waves',
 ];
-const ADVICE = 'Build a wall to save it';
+/** And to a visitor, for each way to touch the sand. */
+const ADVICE = {
+  write: 'Write back before the tide',
+  wall: 'Build a wall to save it',
+  dig: 'Dig the sea a way in',
+};
+export type Hand = keyof typeof ADVICE;
 const SAVED = 'Saved from the sea';
 const TAKEN = 'Out for delivery';
 /** The labels, in order: the header's, the reply's status, the notice when it is saved, and the crab's. */
@@ -77,7 +83,7 @@ export function createChrome(
         );
         const uv = beach.uvAt(beach.hit(beach.rayAt(at)));
         const state = std.textureSampleLevel(standing.$.sand, smooth.$, uv, 0);
-        wet += std.smoothstep(0.38, 0.52, state.y) / 7;
+        wet += std.smoothstep(0.22, 0.42, state.y) / 7;
         const flow = std.textureSampleLevel(water.$, smooth.$, uv, 0);
         reached += (std.step(0.0015, flow.y) * std.step(0.1, std.length(flow.zw))) / 7;
       }
@@ -88,7 +94,7 @@ export function createChrome(
         return;
       }
       // A label turns with most of its sand, and not back and forth
-      const tone = std.step(std.mix(d.f32(0.55), d.f32(0.4), old), wet);
+      const tone = std.step(std.mix(d.f32(0.45), d.f32(0.3), old), wet);
       tones.$[gid.x] = std.mix(old, tone, 0.16);
     }),
   });
@@ -111,13 +117,14 @@ export function createChrome(
         alpha *= std.saturate(saved * 2 - 1);
       }
       const cover = std.saturate(distance + 0.5) * alpha;
-      const behind = std.smoothstep(-reach, 0, round) * 0.6 * pale * alpha * (1 - cover);
+      const behind = std.smoothstep(-reach, 0, round) * 0.8 * pale * alpha * (1 - cover);
       return d.vec4f(std.mix(INK, PALE, pale) * cover + DARK * behind, cover + behind);
     },
   });
-  let day = 1;
+  let day = 0;
   let waves = 3;
-  let visited = false;
+  /** What a visitor's hand does, while one plays. */
+  let visitor: Hand | undefined;
   let status = '';
   let shown = 0;
   /** Seconds since a visitor's last wave set out. */
@@ -153,10 +160,10 @@ export function createChrome(
     set.labels.patch({ [label]: { position: d.vec3f(x, y, 0) } });
     const aside = (line.length * em) / 4;
     const middle = align === 'left' ? x + aside : align === 'right' ? x - aside : x;
-    // A header in one row turns pale all at once
-    const across = label < NOTICE || (label === NOTICE && !below);
-    const row = (40 * unit) / surface.height;
-    lines.patch({ [label]: across ? d.vec4f(0, row, 1, row) : lineUnder(middle, y, em, line) });
+    const under = lineUnder(middle, y, em, line);
+    lines.patch({ [label]: under });
+    // The name turns pale with the line below it
+    if (label === SEEN) lines.patch({ [NAME]: under });
     set.write(label, line, {
       em: em / surface.pixelRatio,
       align,
@@ -170,7 +177,7 @@ export function createChrome(
     put(NAME, 'Mum', [34, 30], 32, 'left');
     put(SEEN, 'last seen at low tide', [34, 67], 19, 'left');
     put(DAY, DAYS[day % DAYS.length]!, [wide - 34, 30], 24, 'right');
-    const notice = visited ? ADVICE : WAVES[waves]!;
+    const notice = visitor ? ADVICE[visitor] : WAVES[waves]!;
     for (const [label, line] of [
       [NOTICE, notice],
       [KEPT, SAVED],
@@ -215,13 +222,13 @@ export function createChrome(
       color(STATUS, 0);
     },
 
-    /** Starts the next day, or the first. */
-    dawn(first: boolean) {
-      if (!first) day++;
+    /** Starts a day, counted from the first. */
+    dawn(next: number) {
+      ticked = next === day ? 0 : 1;
+      day = next;
       waves = 3;
-      visited = false;
+      visitor = undefined;
       since = Infinity;
-      ticked = first ? 0 : 1;
       header();
       crossing = 0;
       this.say('');
@@ -230,7 +237,7 @@ export function createChrome(
     /** One wave fewer until everything is gone. */
     wave() {
       // After a visitor, only the wave that clears the beach is the story's
-      waves = visited ? 0 : Math.max(0, waves - 1);
+      waves = visitor ? 0 : Math.max(0, waves - 1);
       since = Infinity;
       if (waves === 0) {
         crossing = CROSSING;
@@ -241,10 +248,14 @@ export function createChrome(
     },
 
     /** A visitor took over, whose waves are not counted. */
-    visit() {
-      visited = true;
+    visit(hand: Hand) {
+      visitor = hand;
       ticked = 1;
       header();
+    },
+    /** The visitor takes up another way to touch the sand. */
+    advise(hand: Hand) {
+      if (visitor && visitor !== hand) this.visit(hand);
     },
     /** A visitor's wave set out, which may spare the reply. */
     spare() {
@@ -265,7 +276,7 @@ export function createChrome(
       if (crossing > 0) {
         crossing -= dt;
         if (crossing <= 0) {
-          visited = false;
+          visitor = undefined;
           ticked = 1;
           header();
           this.say('');
