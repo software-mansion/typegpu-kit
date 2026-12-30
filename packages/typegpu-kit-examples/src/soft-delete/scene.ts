@@ -131,7 +131,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   const random = mulberry32.create(4);
   const desk = createDesk(entries, fleet, cards, panel, () => mulberry32.sample(random));
-  const steps = clock.fixedStep({ step: STEP, maxSteps: 6 });
+  const steps = clock.fixedStep({ step: STEP, maxSteps: 4 });
   const air: d.Infer<typeof Air> = {
     wind: d.vec3f(),
     time: 0,
@@ -168,7 +168,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       audio.land(panOf(at), mass, strength, inBin);
       if (mass < 5) return;
       jolt = 1.8 * strength;
-      overlay.say(`Hard deleted ${entries[file]!.name}`);
+      overlay.say('Hard deleted', `${entries[file]!.name}, 214,908 files`);
     },
   });
 
@@ -177,13 +177,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   /** Tells of a delete by the only file's name, or by how many there were. */
   const tell = (files: readonly number[]) => {
     const what = files.length === 1 ? entries[files[0]!]!.name : `${files.length} files`;
-    overlay.say(`Soft deleted ${what}`);
+    overlay.say('Soft deleted', `${what}, deleted_at 18:42`);
   };
   const undo = () => {
     const { out } = desk;
     desk.undo();
     audio.recall();
-    overlay.say(`Restored ${out} ${out === 1 ? 'file' : 'files'}`);
+    overlay.say('Restored', `${out} ${out === 1 ? 'file' : 'files'}, deleted_at null`);
   };
   const push = (name: ButtonName) => {
     down[name] = 0.16;
@@ -191,10 +191,13 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     if (name === 'all') return desk.chooseAll();
     const { chosen, shy } = desk.discard();
     if (chosen.length > 0) tell(chosen);
-    else if (shy) overlay.say(`${entries[COWARD]!.name} would rather not`);
+    else if (shy) overlay.say('Not deleted', `${entries[COWARD]!.name} would rather not`);
     else if (desk.out > 0) undo();
   };
   const hands: Hands = createHands(view, desk, fleet, {
+    stir() {
+      untouched = 0;
+    },
     touch() {
       untouched = 0;
       story.stop();
@@ -244,7 +247,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         report.read(taken);
       }
 
-      untouched = hands.busy ? 0 : untouched + passed;
+      // Nobody's files are called back while they fall
+      untouched = hands.busy || desk.falling ? 0 : untouched + passed;
       if (!story.playing && untouched > PATIENCE) story.resume();
       story.update(dt, aspect);
       if (first) view.jump();
@@ -258,11 +262,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         down[name] -= dt;
         pressed[name] += ((down[name] > 0 ? 1 : 0) - pressed[name]) * (1 - Math.exp(-dt * 30));
       }
-      const offered = desk.out > 0 && !desk.files.some(({ choose }) => choose);
+      const offered = desk.away && !desk.files.some(({ choose }) => choose);
       pressed.undo += ((offered ? 1 : 0) - pressed.undo) * (1 - Math.exp(-dt * 12));
       pressed.welcome += ((hands.carrying ? 0.35 : 0) - pressed.welcome) * (1 - Math.exp(-dt * 8));
       const blown = hands.update(passed, air);
-      const { awake, shown } = desk.update(dt, blown > WAKE);
+      const { awake, shown } = desk.update(dt, blown > WAKE, hands.held);
       signs.show(desk.inside, offered);
       // In a crowd only the file that matters keeps its name
       const crowded = desk.out > FEW;
@@ -276,10 +280,12 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
       audio.on = values.sound && !story.playing;
       audio.blow(blown / GUST.most);
       fleet.air.write(air);
-      nylon.show(shown);
+      // The first frame draws one folded away, so that its buffers are bound before one opens
+      nylon.show(first ? 1 : shown);
 
       sky.bake(frame.encoder);
       const compute = frame.encoder.beginComputePass();
+      if (first) sim.warm(compute);
       for (let k = steps.update(dt) + (first ? 1 : 0); k > 0; k--) sim.step(compute, awake);
       sim.prepare(compute, awake);
       seeds.update(compute, view.goal.target, dt);

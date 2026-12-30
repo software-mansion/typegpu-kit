@@ -4,13 +4,26 @@ import { d, std, type TgpuRoot } from 'typegpu';
 import type { Fleet } from './canopy.ts';
 import type { createCards } from './cards.ts';
 import type { Entry } from './files.ts';
-import { BUTTON_Y, BUTTONS, FOOT, HEAD, LEFT, TOP, WINDOW, type ButtonName } from './layout.ts';
+import {
+  BOTTOM,
+  BUTTON_Y,
+  BUTTONS,
+  FOOT,
+  HEAD,
+  LEFT,
+  RIGHT,
+  TOP,
+  WINDOW,
+  type ButtonName,
+} from './layout.ts';
 
 const INK = srgbToLinear(d.vec3f(0.2, 0.2, 0.25));
 const SOFT = srgbToLinear(d.vec3f(0.5, 0.45, 0.4));
 const [TITLE, ALL, DELETE, UNDO, COUNT] = [0, 1, 2, 3, 4] as const;
 const SIGNS = 5;
 const EM = 0.47;
+/** Letters in the longest name. */
+const LONGEST = 16;
 /** Distance within which a name grows no larger. */
 const NEAREST = 15;
 
@@ -35,22 +48,26 @@ export function createSigns(
 
   const names = text.create(root, font, {
     capacity: entries.length,
-    length: 14,
+    length: LONGEST,
     label: 'file names',
     place: (_, offset, glyph) => {
       'use gpu';
       const file = glyph.label;
       const middle = (body.$[file].at[0] + body.$[file].at[1]) * 0.5;
       const down = body.$[file].at[2] - middle;
+      const span = std.normalize(body.$[file].at[1] - body.$[file].at[0]);
       const view = cameras.current.$;
       // No larger in the picture than on a file some way off
       const scale = order.$[file].scale * std.min(1, std.length(view.position - middle) / NEAREST);
-      // Under the file as the picture sees it, whichever way it swings
-      const low = std.max(-std.dot(down, view.up), 0.2);
+      // Under the file as the picture sees it, whichever way it has turned
+      const low =
+        std.abs(std.dot(span, view.up)) * 0.92 +
+        std.abs(std.dot(std.normalize(down), view.up)) * 0.86;
       const at =
         middle +
-        view.right * (std.dot(down, view.right) * 0.5 + offset.x * scale * 1.25) +
-        view.up * (-low - scale * 0.52 + offset.y * scale * 1.25);
+        down * 0.5 +
+        view.right * (offset.x * scale * 1.25) +
+        view.up * (-low * order.$[file].scale - scale * 0.4 + offset.y * scale * 1.25);
       const toEye = std.normalize(view.position - at);
       return cameras.toClip(at + toEye * 0.12);
     },
@@ -58,9 +75,14 @@ export function createSigns(
       'use gpu';
       const file = fragment.label;
       const ink = std.saturate(fragment.distance + 0.5);
-      const parked = moods.$[file].x;
-      const far = std.length(cameras.current.$.position - body.$[file].at[2]);
       const matters = kept.$.file === d.i32(file);
+      // A name over the window keeps its dark ink while its file is carried across
+      const foot = body.$[file].at[2];
+      const before =
+        foot.x < RIGHT && foot.y > BOTTOM && foot.y < TOP && std.abs(foot.z - WINDOW.z) < 2;
+      const shows = std.select(kept.$.others, 1, matters);
+      const parked = std.max(moods.$[file].x, std.select(d.f32(0), shows, before));
+      const far = std.length(cameras.current.$.position - body.$[file].at[2]);
       const aired =
         std.saturate(1 - body.$[file].landed * 1.5) *
         std.select(std.smoothstep(31, 23, far) * kept.$.others, 1, matters);
@@ -75,7 +97,7 @@ export function createSigns(
     },
   });
   for (const [k, { name }] of entries.entries()) {
-    names.write(k, name.length > 14 ? `${name.slice(0, 12)}..` : name, { em: EM });
+    names.write(k, name, { em: EM });
   }
 
   const signs = text.create(root, font, {

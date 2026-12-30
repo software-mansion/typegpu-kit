@@ -36,6 +36,9 @@ const ROOM = 3.4;
 const REACH = 0.6;
 /** Drag of the pack at the head of a falling file, a second, which turns it upright to open. */
 const PILOT = 2.2;
+/** Fastest a file springs back from the ground, and the seconds a blow takes. */
+const SPRING = 1.6;
+const BLOW = 0.12;
 /** Drag on a file in the hand, a second. */
 const STEADIED = 5;
 const FASTEST = 40;
@@ -139,7 +142,7 @@ export function createBodies(root: TgpuRoot, fleet: Fleet) {
     // The hand steadies what it carries, and the pack at the head of a falling file turns it upright
     let drag = d.f32(0.05);
     if (held && hand.$.cloth === 0) drag = STEADIED;
-    else if (!open) drag = PILOT;
+    else if (!open) drag = PILOT / std.max(1, o.mass * 0.4);
     for (let c = 0; c < 3; c++) {
       let v = (b.at[c] - b.was[c]) / DT;
       const arm = b.at[c] - middle;
@@ -220,6 +223,10 @@ export function createBodies(root: TgpuRoot, fleet: Fleet) {
       }
     }
     if (grounded || b.landed > 0) b.landed += DT;
+    // What puts the corners back in place would throw the file up
+    if (!held && (grounded || (b.landed > 0 && b.landed < BLOW))) {
+      for (let c = 0; c < 3; c++) b.was[c].y = std.max(b.was[c].y, b.at[c].y - SPRING * DT);
+    }
     // Blown or lifted clear of the ground, it flies again
     const foot = b.at[2];
     const off = std.length(foot.xz - d.vec2f(BIN.x, BIN.z));

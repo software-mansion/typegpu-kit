@@ -179,7 +179,8 @@ export function createNylon(
     pixelOf: (skin: d.Infer<typeof Skin>) => {
       'use gpu';
       const tint = dyed(skin.file, skin.panel);
-      return d.vec4f(std.mix(tint, d.vec3f(1), 0.08) * 0.72, 1);
+      // The sun crosses the dome twice, by its near side and its far one
+      return d.vec4f(std.sqrt(std.mix(tint, d.vec3f(1), 0.3) * 0.85), 1);
     },
     draw: (pass) => {
       if (shown > 0) pass.drawIndexed(corners.length, shown);
@@ -233,7 +234,8 @@ export function createNylon(
       position: cameras.toClip(place),
       world: place,
       across: side,
-      shade: std.min(1, (THREAD * 1.6) / wide),
+      // Gone with the nylon as it folds away
+      shade: std.min(1, (THREAD * 1.6) / wide) * std.smoothstep(0.28, 0.08, body.$[file].stowed),
     });
   };
 

@@ -11,10 +11,12 @@ const WORDS = ['Loft', 'File', 'Edit', 'View', 'Go'] as const;
 const BIN_NAME = 6;
 const CLOCK = 5;
 const NOTE = 7;
-/** Height of a note at the foot of the desktop, how far up it stands, and the seconds it stays. */
-const NOTE_TALL = 42;
-const NOTE_UP = 46;
+const DETAIL = 8;
+/** A note's height, its margin from the menu bar and the right edge, and the seconds it stays. */
+const NOTE_TALL = 74;
+const MARGIN = 16;
 const STAYS = 3.4;
+const SHOWING = 0.14;
 
 const Screen = d.struct({
   size: d.vec2f,
@@ -88,7 +90,7 @@ export function createOverlay(root: TgpuRoot, font: Font, surface: Surface) {
       const y = position.y / screen.$.scale;
       const share = cover(y - BAR, 1 / screen.$.scale);
       const line = cover(std.abs(y - BAR) - 0.4, 1 / screen.$.scale);
-      const alpha = share * 0.86;
+      const alpha = share * 0.96;
       return d.vec4f(d.vec3f(1, 0.965, 0.91) * alpha * (1 - line * 0.25), alpha);
     },
   });
@@ -106,9 +108,8 @@ export function createOverlay(root: TgpuRoot, font: Font, surface: Surface) {
       'use gpu';
       const p = (position.xy - screen.$.note.xy) / screen.$.scale;
       const half = d.vec2f(screen.$.note.z, NOTE_TALL / 2);
-      const pill = cover(sdRoundedBox2d(p, half, NOTE_TALL / 2), 1 / screen.$.scale);
-      const shadow =
-        std.smoothstep(14, -6, sdRoundedBox2d(p - d.vec2f(0, 4), half, NOTE_TALL / 2)) * 0.28;
+      const pill = cover(sdRoundedBox2d(p, half, 16), 1 / screen.$.scale);
+      const shadow = std.smoothstep(14, -6, sdRoundedBox2d(p - d.vec2f(0, 4), half, 16)) * 0.28;
       const alpha = std.max(pill * 0.9, shadow) * screen.$.note.w;
       return d.vec4f(d.vec3f(0.018, 0.016, 0.024) * alpha, alpha);
     },
@@ -140,7 +141,7 @@ export function createOverlay(root: TgpuRoot, font: Font, surface: Surface) {
   });
 
   const words = text.create(root, font, {
-    capacity: WORDS.length + 3,
+    capacity: WORDS.length + 4,
     length: 36,
     place: text.screen,
     label: 'menu words',
@@ -169,7 +170,7 @@ export function createOverlay(root: TgpuRoot, font: Font, surface: Surface) {
     shown: 0,
     note: d.vec4f(),
   };
-  let said = '';
+  let said: readonly [string, string] = ['', ''];
   /** Seconds the note has left. */
   let left = 0;
   let half = 0;
@@ -178,7 +179,9 @@ export function createOverlay(root: TgpuRoot, font: Font, surface: Surface) {
 
   const write = () => {
     const points = scale / surface.pixelRatio;
-    half = words.write(NOTE, said, { em: 16.5 * points }).width / points / 2 + 22;
+    const title = words.write(NOTE, said[0], { em: 28 * points, align: 'left', tracking: -0.01 });
+    const detail = words.write(DETAIL, said[1], { em: 16 * points, align: 'left' });
+    half = Math.max(title.width, detail.width) / points / 2 + 20;
   };
 
   const layOut = () => {
@@ -207,10 +210,10 @@ export function createOverlay(root: TgpuRoot, font: Font, surface: Surface) {
   };
 
   return {
-    /** Shows a note at the foot of the desktop for a while. */
-    say(line: string) {
-      said = line;
-      left = STAYS;
+    /** Shows a note at the top right of the desktop for a while, in place of the last one. */
+    say(title: string, detail: string) {
+      said = [title, detail];
+      left = left > SHOWING ? STAYS - SHOWING : STAYS;
       write();
     },
     /** Puts the cursor and the bin's name at points of the surface, 0 to 1, `dt` seconds on. */
@@ -226,16 +229,19 @@ export function createOverlay(root: TgpuRoot, font: Font, surface: Surface) {
       state.shown = pointer.shown;
       left -= dt;
       named += ((crowded ? 0 : 1) - named) * (1 - Math.exp(-dt * 5));
-      const fade = Math.min(Math.max(left / 0.3, 0), Math.max((STAYS - left) / 0.14, 0), 1);
-      const y = height - (NOTE_UP - (1 - fade) * 14) * scale;
-      state.note = d.vec4f(width / 2, y, half, fade);
+      const fade = Math.min(Math.max(left / 0.3, 0), Math.max((STAYS - left) / SHOWING, 0), 1);
+      const x = width - (MARGIN + half - (1 - fade) * 24) * scale;
+      const y = (BAR + MARGIN + NOTE_TALL / 2) * scale;
+      const start = x - (half - 20) * scale;
+      state.note = d.vec4f(x, y, half, fade);
       screen.write(state);
       words.labels.patch({
         [BIN_NAME]: {
           position: [bin[0]! * width, bin[1]! * height + 12 * scale, 0],
           color: d.vec4f(1, 1, 1, named),
         },
-        [NOTE]: { position: [width / 2, y, 0], color: d.vec4f(1, 0.96, 0.9, fade) },
+        [NOTE]: { position: [start, y - 12 * scale, 0], color: d.vec4f(1, 0.96, 0.9, fade) },
+        [DETAIL]: { position: [start, y + 18 * scale, 0], color: d.vec4f(1, 0.82, 0.62, fade) },
       });
     },
     record(frame: Frame) {

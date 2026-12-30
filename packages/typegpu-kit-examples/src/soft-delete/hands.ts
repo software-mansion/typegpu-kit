@@ -37,7 +37,13 @@ export function createHands(
   view: View,
   desk: Desk,
   fleet: Fleet,
-  on: { touch(): void; push(button: ButtonName): void; pick(): void; drop(file: number): void },
+  on: {
+    touch(): void;
+    stir(): void;
+    push(button: ButtonName): void;
+    pick(): void;
+    drop(file: number): void;
+  },
 ) {
   const ray = { origin: [0, 0, 0] as Vec3, direction: [0, 0, -1] as Vec3 };
   const hand: d.Infer<typeof Hand> = { ...NOTHING };
@@ -163,6 +169,7 @@ export function createHands(
 
   const pointing: Pointing = {
     move(x, y) {
+      on.stir();
       blow(x, y, GUST.hover, now - moved > 0.2);
     },
     leave() {

@@ -46,6 +46,9 @@ const waveAt = (i: number) => {
   const cell = i % CELLS;
   return (COLUMNS - 1 - (cell % COLUMNS)) * 0.16 + (ROWS - 1 - Math.floor(cell / COLUMNS)) * 0.07;
 };
+const copy = (to: { [k: number]: number }, from: readonly number[]) => {
+  for (let k = 0; k < from.length; k++) to[k] = from[k]!;
+};
 const ease = (t: number) => t * t * (3 - 2 * t);
 const clamp = (x: number) => Math.min(Math.max(x, 0), 1);
 
@@ -93,6 +96,7 @@ export function createDesk(
   let all = false;
 
   const count = () => files.reduce((sum, { place }) => sum + (place === 'air' ? 1 : 0), 0);
+  const aloft = (i: number) => files[i]!.place === 'air' && (seen?.[i]?.landed ?? 0) === 0;
   /** Files in the air and those about to fall. */
   const crowd = () =>
     files.reduce(
@@ -148,6 +152,14 @@ export function createDesk(
     /** Files that are not in the window. */
     get out() {
       return count();
+    },
+    /** Whether a file is still on its way down. */
+    get falling() {
+      return files.some((_, i) => aloft(i) || files[i]!.fallAt < Infinity);
+    },
+    /** Whether files can be called back, or are on their way. */
+    get away() {
+      return files.some(({ place }) => place === 'air' || place === 'back');
     },
     get inside() {
       return files.reduce((sum, { place }) => sum + (place === 'window' ? 1 : 0), 0);
@@ -222,9 +234,9 @@ export function createDesk(
     },
     /**
      * Moves everything on by `dt` seconds and returns how many canopies are out, and how many of
-     * them move. One that has lain on the ground for a while rests unless it is `windy`.
+     * them move. One that has lain on the ground for a while rests unless it is `windy` or `held`.
      */
-    update(dt: number, windy: boolean) {
+    update(dt: number, windy: boolean, held: number) {
       time += dt;
       const settle = (rate: number) => 1 - Math.exp(-dt * rate);
       if (coward.fear > 0) coward.fear = Math.min(coward.fear + dt * 1.6, 1);
@@ -292,22 +304,22 @@ export function createDesk(
         if (waiting && file.chosen > 0.01) cell[2] += file.chosen * 0.25;
 
         const flying = file.place === 'back' && time < file.since;
-        order.cell = d.vec3f(...cell);
+        copy(order.cell, cell);
         order.mode =
           file.place === 'air' || file.place === 'hand' || flying
             ? FREE
             : file.scale < 0.02
               ? HIDDEN
               : PARKED;
-        order.kick = d.vec3f(...file.kick);
-        order.spin = d.vec2f(...file.spin);
+        copy(order.kick, file.kick);
+        copy(order.spin, file.spin);
         order.open = file.open ? 1 : 0;
-        order.goal = d.vec2f(...file.goal);
+        copy(order.goal, file.goal);
         order.mass = entry.mass;
         order.size = entry.size;
         order.scale = file.scale;
         if (file.open || file.openAt - time < PACKING || time - file.foldedAt < FOLDING) {
-          (!windy && (seen?.[i]?.landed ?? 0) > REST ? asleep : awake).push(i);
+          (!windy && i !== held && (seen?.[i]?.landed ?? 0) > REST ? asleep : awake).push(i);
         }
         moods[i]!.x = file.shine;
         if (i === COWARD) {

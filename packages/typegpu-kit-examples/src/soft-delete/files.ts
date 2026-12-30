@@ -111,6 +111,8 @@ export const HERO = 11;
 export const HEAVY = 7;
 export const LATE = 9;
 export const COWARD = 23;
+/** One from the middle of the window. */
+export const MIDST = 16;
 /** Room round the bin that the others keep. */
 const CLEAR = 10;
 /** Files the window shows at once. */

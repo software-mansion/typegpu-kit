@@ -227,7 +227,9 @@ export function createAir(root: TgpuRoot, fleet: Fleet) {
       const far = std.length(d.vec2f(d.f32(du), d.f32(dr))) / FISTFUL;
       if (far < 1) {
         const target = held.start + held.along * grip.$.depth;
-        next = std.mix(next, target + (next - target) * 0.75, (1 - far) * 0.3);
+        // No faster than its neighbours can follow
+        const pull = (target - next) * ((1 - far) * 0.075);
+        next += pull * std.min(1, (FASTEST * DT) / std.max(std.length(pull), 1e-5));
       }
     }
     before.$[i] = d.vec4f(p, 0);

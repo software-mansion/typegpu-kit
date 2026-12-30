@@ -1,6 +1,6 @@
 import type { cameras } from '@typegpu/kit';
 import type { Desk } from './desk.ts';
-import { COWARD, HEAVY, HERO } from './files.ts';
+import { COWARD, HEAVY, HERO, MIDST } from './files.ts';
 import type { Hands } from './hands.ts';
 import { BUTTON_Y, BUTTONS, cellAt, WINDOW, type ButtonName } from './layout.ts';
 
@@ -29,11 +29,11 @@ const HOME: Shot = {
   aside: 7,
   tall: 0.78,
 };
-const GRASP: Shot = { target: [1.6, 33.4, 8], distance: 19, yaw: 0.03, pitch: 0.1 };
+const GRASP: Shot = { target: [1.6, 34.1, 8], distance: 20.5, yaw: 0.03, pitch: 0.1 };
 const SNAP: Shot = { file: HERO, target: [0.5, 1.1, 0], distance: 15.5, yaw: 0.05, pitch: 0.04 };
 const PLUMMET: Shot = { file: HEAVY, target: [0.8, 1.6, 0], distance: 18, yaw: 0.3, pitch: 0.24 };
 const WIDE: Shot = {
-  target: [2.5, 30.5, 0],
+  target: [0, 30.5, 0],
   distance: 50,
   yaw: -0.06,
   pitch: -0.12,
@@ -41,15 +41,16 @@ const WIDE: Shot = {
   tall: 0.62,
 };
 const DRIFT: Shot = {
-  target: [6, 23, -14],
+  target: [1.5, 23.5, -14],
   distance: 62,
   yaw: 0.02,
   pitch: -0.05,
   aside: 5.2,
   tall: 0.62,
 };
-const BULLSEYE: Shot = { target: [11, 9.5, -30], distance: 25, yaw: 0.16, pitch: 0.2 };
-const LEDGE: Shot = { target: [0.6, 32.2, 9], distance: 11, yaw: -0.3, pitch: 0.42 };
+/** Among the crowd, by a file in the middle of it. */
+const FLOCK: Shot = { file: MIDST, target: [1.5, 1.5, 0], distance: 17, yaw: 0.12, pitch: 0.06 };
+const LEDGE: Shot = { target: [1.9, 32.1, 9], distance: 11.5, yaw: -0.42, pitch: 0.42, aside: 2.8 };
 const PLUNGE: Shot = { file: COWARD, target: [0.3, 2, 0], distance: 14.5, yaw: -0.1, pitch: 0.1 };
 const LANDING: Shot = {
   target: [6, 14, -26],
@@ -67,10 +68,10 @@ const SHOTS: readonly (readonly [at: number, shot: Shot, rate: number])[] = [
   [2.9, HOME, 3.6],
   [3.75, PLUMMET, 6],
   [6.35, HOME, 5.5],
-  [8.25, WIDE, 1.9],
+  [8.5, WIDE, 1.25],
   [11, DRIFT, 0.9],
-  [13.4, BULLSEYE, 1.9],
-  [15.7, LEDGE, 2.4],
+  [13.9, FLOCK, 2.6],
+  [16.1, LEDGE, 2.8],
   [19.3, PLUNGE, 3.4],
   [22.6, LANDING, 1.6],
   [24.1, HOME, 3],
@@ -80,6 +81,8 @@ const END = 27.8;
 const AGAIN = 24.7;
 /** Seconds a person's own crowd is seen from below before the view sinks with it. */
 const CROWD = 4;
+/** When the show waits for the heavy one to hit the ground, how long it lies there, and the longest wait. */
+const IMPACT = { at: 6.1, lies: 0.75, most: 2.5 };
 
 const button = (name: ButtonName): readonly [number, number] => [
   WINDOW.x + (BUTTONS[name][0] + BUTTONS[name][1]) / 2 + 0.3,
@@ -149,6 +152,7 @@ export function createStory(
   let playing = true;
   /** Seconds that a crowd has been in the air. */
   let crowded = 0;
+  let waited = 0;
   const done = new Set<string>();
   const point = [0, 0, 0];
   let focus = -1;
@@ -177,7 +181,7 @@ export function createStory(
     const body = shot.file === undefined ? undefined : desk.body(shot.file);
     if (shot.file !== undefined && !body) return;
     const step = body ? 1 - narrow * 0.7 : 1;
-    focus = shot.file ?? -1;
+    focus = shot === FLOCK ? -1 : (shot.file ?? -1);
     const { target } = view.goal;
     for (const k of [0, 1, 2] as const) {
       const from = body ? (body.at[0]![k]! + body.at[1]![k]! + body.at[2]![k]!) / 3 : 0;
@@ -223,7 +227,15 @@ export function createStory(
         view.damping = 1.8;
         return;
       }
-      t += dt;
+      // The heavy one is watched until it has hit the ground, however long it falls
+      const lies = desk.body(HEAVY)?.landed ?? 0;
+      const waits =
+        t >= IMPACT.at && !done.has('all') && lies < IMPACT.lies && waited < IMPACT.most;
+      if (waits) waited += dt;
+      else {
+        t += dt;
+        if (t < IMPACT.at) waited = 0;
+      }
       if (t >= END) {
         t -= END;
         done.clear();
@@ -243,7 +255,7 @@ export function createStory(
       cue('all', () => act.push('all'));
       cue('bin', () => act.push('bin'));
       const { coward } = desk;
-      if (t > PUSH[0] && t < CUES.undo && desk.files[COWARD]!.place === 'window') {
+      if (t > PUSH[0] && t < PUSH[2] + 1 && desk.files[COWARD]!.place === 'window') {
         // It gives a little, jumps back at the cursor, and goes only at the second push
         const back = t > PUSH[1] && t < PUSH[2];
         coward.goal = back ? -0.75 : Math.max(coward.goal, x - SHY_X + 0.95, 0);

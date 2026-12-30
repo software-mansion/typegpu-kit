@@ -9,12 +9,13 @@ import { CELLS, COWARD, createFiles } from '../src/soft-delete/files.ts';
 import { createHands } from '../src/soft-delete/hands.ts';
 import { BUTTON_Y, BUTTONS, cellAt, WINDOW, type ButtonName } from '../src/soft-delete/layout.ts';
 import { createScene } from '../src/soft-delete/scene.ts';
+import { createStory } from '../src/soft-delete/story.ts';
 import { createWindow } from '../src/soft-delete/window.ts';
 import { building } from './utils/examples.ts';
 
 const build = building('soft-delete', createScene, { options: { files: 24 } });
 
-it('allocates nothing after the first canopy, however many fly and whoever plays', async () => {
+it('allocates nothing after its first frame, however many fly and whoever plays', async () => {
   const { log, scene, end, run, warmUp } = await build();
   await warmUp();
   const work = async () => {
@@ -24,11 +25,12 @@ it('allocates nothing after the first canopy, however many fly and whoever plays
   };
   const idle = await work();
 
-  // The show lets go of its first file at 0.66 s, and TypeGPU makes the cloth kernels'
-  // buffers and bind groups when they first run
-  await run(60);
-  expect(await work(), 'passes and dispatches with a canopy out').toBeGreaterThan(idle);
   const counts = log.counts();
+
+  // The show lets go of its first file at 0.66 s
+  await run(100);
+  expect(await work(), 'passes and dispatches with a canopy out').toBeGreaterThan(idle);
+  expect(log.counts()).toEqual(counts);
 
   // A stroke and a tap in the sky, until the show takes over again
   scene.pointing.drag?.(0.6, 0.6, true);
@@ -65,6 +67,7 @@ function desktop(count = 48) {
   };
   const hands = createHands(view as unknown as Parameters<typeof createHands>[0], desk, fleet, {
     touch() {},
+    stir() {},
     push: (name) => pushed.push(name),
     pick() {},
     drop: (file) => dropped.push(file),
@@ -80,16 +83,27 @@ function desktop(count = 48) {
     gravity: 10,
     count: 0,
   };
+  const goal = { target: [0, 0, 0], distance: 1, yaw: 0, pitch: 0 };
+  const story = createStory(
+    { goal, damping: 1, projectAt: () => undefined } as unknown as Parameters<
+      typeof createStory
+    >[0],
+    desk,
+    hands,
+    { push() {}, undo: desk.undo },
+  );
   /** Runs `seconds` and returns how many canopies move in the last frame. */
   const run = (seconds: number) => {
     let awake = 0;
     for (let t = 0; t < seconds; t += 1 / 60) {
+      if (story.playing) story.update(1 / 60, 1.6);
       hands.update(1 / 60, air);
-      ({ awake } = desk.update(1 / 60, false));
+      ({ awake } = desk.update(1 / 60, false, hands.held));
     }
     return awake;
   };
-  return { desk, pointing: hands.pointing, pushed, dropped, run };
+  story.stop();
+  return { desk, story, pointing: hands.pointing, pushed, dropped, run };
 }
 
 /** A click as each host sends it: the web presses before the stroke ends, native after. */
@@ -155,4 +169,13 @@ it('deletes only what is chosen, and the whole list when all of it is', () => {
   desk.discard();
   run(5);
   expect(desk.out, 'all but the coward').toBe(CELLS * 2 - 1);
+});
+
+it('leaves the coward where it is when the show takes over from a person', () => {
+  const { desk, story, run } = desktop();
+  desk.discard();
+  story.resume();
+  run(2);
+  expect(desk.files[COWARD]!.place).toBe('window');
+  expect(desk.out).toBe(0);
 });
