@@ -14,15 +14,16 @@ const AGAIN = 9;
 const HOME = 1.6;
 /** Seconds without a touch before the story goes on. */
 const PATIENCE = 7;
-/** How fast the wave that reads spreads. */
+/** How fast the wave that reads spreads, and the most seconds it takes on a tall screen. */
 const WAVE = 1.15;
+const CROSSING = 0.95;
 /** Seconds the last dot waits, and between two divisions at first and at last. */
-const WAIT = 0.85;
-const DIVIDE = [0.18, 0.06] as const;
+const WAIT = 1;
+const DIVIDE = [0.15, 0.05] as const;
 /** Seconds the giant looks at the reader before it bursts. */
 const STARE = 1.4;
 /** When the last dot blinks, before it divides, and for how long. */
-const NERVES = [0.42, 0.64] as const;
+const NERVOUS = 0.76;
 const BLINK = 0.15;
 
 /** Seconds a called badge pulls. */
@@ -78,6 +79,12 @@ export function createStory({ life, plan, values, sounds, shuffle }: StoryOption
     call.app = APPS.length;
     sounds.wave();
   };
+  /** How far the wave goes to reach every corner, and how far it has come. */
+  const reach = () => {
+    const { half, button } = plan();
+    return Math.hypot(half.x, half.y + button.y) + 0.1;
+  };
+  const crest = () => time * Math.max(WAVE, reach() / CROSSING);
   const at = (x: number, y: number) => {
     const { half } = plan();
     return d.vec2f((x * 2 - 1) * half.x, (y * 2 - 1) * half.y);
@@ -118,7 +125,7 @@ export function createStory({ life, plan, values, sounds, shuffle }: StoryOption
     /** How far the last dot's lids are down. */
     get nerves() {
       if (act !== 'alone') return 0;
-      const since = time - (time < NERVES[1] ? NERVES[0] : NERVES[1]);
+      const since = time - NERVOUS;
       return since > 0 && since < BLINK ? Math.sin((since / BLINK) * Math.PI) : 0;
     },
 
@@ -182,8 +189,7 @@ export function createStory({ life, plan, values, sounds, shuffle }: StoryOption
         }
         if (!reborn && time > LIVE && idle > PATIENCE) read();
       } else if (act === 'reading') {
-        const { half, button } = plan();
-        if (time * WAVE > Math.hypot(half.x, half.y + button.y) + 0.1) {
+        if (crest() > reach()) {
           enter('alone');
           living = 1;
         }
@@ -235,7 +241,7 @@ export function createStory({ life, plan, values, sounds, shuffle }: StoryOption
           ),
         ),
         wave: button,
-        radius: act === 'reading' ? time * WAVE : 0,
+        radius: act === 'reading' ? crest() : 0,
         reading: act === 'reading' ? 1 : 0,
         parents,
         living,

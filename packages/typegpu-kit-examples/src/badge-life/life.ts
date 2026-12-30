@@ -396,7 +396,7 @@ export function createLife(root: TgpuRoot, { board, appAt, badgeAt, iconAt, soli
       // The last dot has a face of its own
       const last = Dot(dots.$[0]);
       eye.position = d.vec2f(last.position);
-      eye.open = std.select(0, std.min(1, eye.open + 0.08 * time), last.size > GIANT * 0.6);
+      eye.open = std.select(0, std.min(1, eye.open + 0.16 * time), last.size > GIANT * 0.6);
       eye.velocity = d.vec2f();
     } else if (will.$.colony > 0 || (settled && mass > most * 0.5)) {
       const move = (sum / FIXED / std.max(mass, 1)) * 0.3;
