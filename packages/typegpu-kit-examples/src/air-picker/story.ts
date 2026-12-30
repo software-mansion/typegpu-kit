@@ -18,6 +18,8 @@ import {
 
 /** Beads in the air at once. The last place is the green's, so it never waits. */
 export const BEADS = 5;
+/** The swatches in the order taps fill them: the poster's stripes first, its ground and foot last. */
+const FILLS = [2, 1, 3, 0, 4] as const;
 /** Seconds without a pointer before the hand comes back, and the length of what it plays. */
 const PATIENCE = 8;
 const LOOP = 13.6;
@@ -29,10 +31,10 @@ export const SPLIT = 0.36;
  * seconds, the first of them at `FAST` radii a second.
  */
 const OPENS = 1;
-const CREEPS = 0.5;
+const CREEPS = 0.62;
 const FAST = 1.3;
 const GREEN_LASTS = 1.8;
-const CATCH = 0.2;
+const CATCH = 0.3;
 /** Seconds from the dot's landing to the answer about its colour, and to the end of the talk. */
 const ANSWER = 0.8;
 const TALKED = 4.2;
@@ -55,9 +57,9 @@ const WAY: readonly Key[] = [
   [2.4, 0.64, 0.73],
   [2.9, 0.6, 0.8],
   [3.1, 0.59, 0.84],
-  [7.4, 0.57, 0.842],
-  [8.7, 0.54, 0.915],
-  [9.6, 0.38, 0.9],
+  [8.1, 0.57, 0.842],
+  [9, 0.54, 0.915],
+  [9.7, 0.38, 0.9],
   [10.6, 0.26, 0.77],
   [11.6, 0.31, 0.62],
   [12.8, 0.74, 0.2],
@@ -297,7 +299,7 @@ export function createStory({ air, layout, picked, left: leaves, landed }: Optio
     dropper.u = near(dropper.u, 0.3, 9, dt);
     dropper.v = near(dropper.v, PALE, 9, dt);
     // As any picker does it: a click on the sky, and its colour is in the palette for a while
-    if (before < TAKES && idle >= TAKES) lift(2);
+    if (before < TAKES && idle >= TAKES) lift(FILLS[0]);
     if (idle > 2.2) pins[2]!.want = 0;
     sun.toU = between(WAY, idle, 1);
     sun.toV = between(WAY, idle, 2);
@@ -335,7 +337,7 @@ export function createStory({ air, layout, picked, left: leaves, landed }: Optio
     last.rim = rim;
     const over = last.setting && !last.taken && rim > 0 && rim <= OPENS + 0.01;
     // It is over after its time, also under a hand that holds the sun still
-    if (over && last.green >= GREEN_LASTS) last.taken = true;
+    if ((over && last.green >= GREEN_LASTS) || rim <= 0) last.taken = true;
     const flashing = over && !last.taken;
     last.green = flashing ? last.green + dt : 0;
     if (flashing) {
@@ -487,12 +489,14 @@ export function createStory({ air, layout, picked, left: leaves, landed }: Optio
     },
     press(x: number, y: number) {
       quiet = 0;
+      const ended = dragged;
+      dragged = false;
       const point = under(x, y);
       if (point?.kind === 'field') {
         // A lift can end a drag and tap, and the green it caught is one bead
-        if (catchGreen() || (beads[BEADS - 1]?.time ?? 1) < 0.2 || dragged) return;
+        if (catchGreen() || (beads[BEADS - 1]?.time ?? 1) < 0.2 || ended) return;
         pointAt(point);
-        if (lift(next)) next = (next + 1) % SWATCHES;
+        if (lift(FILLS[next]!)) next = (next + 1) % FILLS.length;
       } else if (point?.kind === 'strip') setStrip(point.strip, x);
       else if (point?.kind === 'swatch') pins[point.slot]!.want = 0;
       else if (Math.hypot(x - layout().stop[0], y - layout().stop[1]) < 30) dot.on = false;

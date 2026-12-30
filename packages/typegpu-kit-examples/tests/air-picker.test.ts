@@ -54,7 +54,7 @@ describe('air picker', () => {
     story.press(...at(0.2, 0.5));
     expect(story.sun).toMatchObject({ toU, toV });
     run(1);
-    expect(landed).toEqual([0]);
+    expect(landed).toEqual([2]);
   });
 
   it.each(['end first', 'press first'])('takes one bead of green from a tap, %s', (order) => {
@@ -91,12 +91,12 @@ describe('air picker', () => {
     const { story, run, at } = played();
     story.press(...at(0.2, 0.3));
     run(1);
-    expect(story.pins.map(({ want }) => want)).toEqual([1, 0, 0, 0, 0]);
+    expect(story.pins.map(({ want }) => want)).toEqual([0, 0, 1, 0, 0]);
     run(7.5);
-    expect(story.pins[0]!.want).toBe(0);
+    expect(story.pins[2]!.want).toBe(0);
     // The hand's own bead is in the air as they come back
     story.move(...at(0.2, 0.3));
     run(1);
-    expect(story.pins.map(({ want }) => want)).toEqual([1, 0, 0, 0, 0]);
+    expect(story.pins.map(({ want }) => want)).toEqual([0, 0, 1, 0, 0]);
   });
 });

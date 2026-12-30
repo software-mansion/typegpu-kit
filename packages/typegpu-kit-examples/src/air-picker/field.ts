@@ -168,8 +168,8 @@ export function createField(tables: AirTables, mix: Mix, sheet: TgpuUniform<type
           (horizon + (from - d.vec2f(0, glass.w * LOW)) / CLOSER) / field,
           d.f32(CLOSER),
         );
-        // Glass is darker towards its rim
-        closeUp *= 1 - ramp(0.45, 1.05, std.length(from) / glass.w) * d.vec3f(0.3, 0.42, 0.3);
+        // Glass is darker at its rim
+        closeUp *= 1 - ramp(0.8, 1.05, std.length(from) / glass.w) * 0.25;
         color = std.mix(color, closeUp, ramp(px, -px, edge) * shown);
       }
       const rim = std.abs(edge + 1.5);

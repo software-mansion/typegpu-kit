@@ -59,7 +59,7 @@ export interface Layout {
   readonly panel: Box;
   readonly field: number;
   readonly poster: Box;
-  /** The title's size, and 1 where the poster stands upright. */
+  /** The title's size, and whether the poster stands upright beside the panel, as on a desk. */
   readonly title: number;
   readonly upright: boolean;
 }
