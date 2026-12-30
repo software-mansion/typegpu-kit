@@ -132,6 +132,8 @@ export function createShots(root: TgpuRoot, surface: Surface) {
       at.pitch = mix(Math.PI / 2, mix(0.3, 0.15, narrow), q ** 0.8);
       at.yaw = mix(0, mix(0.74, 1, narrow), q);
       at.target[0] = mix(cover.x, reach * 0.98 - mix(0.19, 0.125, narrow), q ** 0.7);
+      // Halfway down a wide picture leans to the arm, so the traveller is in it all the way
+      at.target[0] += 0.34 * Math.sin(Math.PI * q) * (1 - narrow);
       at.target[1] = mix(0, mix(0.075, 0.09, narrow), q);
       at.target[2] = mix(cover.z, reach * 0.2 + mix(0.06, 0.01, narrow), q ** 0.7);
       // A beat nudges the view, a scratch pulls it in
