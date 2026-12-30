@@ -243,7 +243,7 @@ export function createThread(root: TgpuRoot, font: Font, light: Light) {
         const past = Math.min(Math.max((state.share - after) / 0.05, 0), 1);
         if (last)
           note.grown = 1 + 0.3 * Math.exp(-state.arrived * 6) * Math.cos(state.arrived * 14);
-        note.said = last ? said * 1.6 : said * (1 - past * 0.84);
+        note.said = last ? said * 1.6 : said * (1 - past);
       }
       notes.write(kept);
     },

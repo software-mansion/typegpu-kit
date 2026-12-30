@@ -151,7 +151,7 @@ export function createCloud(root: TgpuRoot, options: { light: Light; block: Bloc
     pixelOf: ({ across, along, alpha }) => {
       'use gpu';
       const a = (1 - across * across) * std.smoothstep(-1, 0.2, along * -1) * alpha * 0.36;
-      const color = light.sun.$.sky * 0.9 + light.sun.$.color * 0.22;
+      const color = light.sun.$.sky * 0.9 + light.sun.$.color * 0.4;
       return d.vec4f(color * a, a * 0.8);
     },
     blend: pipelines.blend.over,

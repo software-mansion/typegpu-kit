@@ -5,8 +5,8 @@
   "description": "A chat asks what time dinner is, and the answer is a voice message of 4:37. Play it, and the waveform rises into a sandstone canyon cut by the voice: loud words are gorges with waterfalls, a laugh is a set of rapids, a pause is a still pool. The playhead is a storm cloud, and its rain runs through what was said. The water is a virtual-pipe simulation on a grid of 960 × 336 cells that conserves what it holds, refracts the bed, mirrors the cliffs, and wets and stains the rock. The voice is synthesized from the same score as the waveform.",
   "line": "A four-minute voice message is a canyon, and the playhead rains on it.",
   "order": 139,
-  "hint": "drag the cloud to scrub · tap play, 1x or the chat to reply",
+  "hint": "drag the cloud to scrub · tap play or 1x · tap the chat to reply",
   "poster": {
-    "seconds": 5
+    "seconds": 5.3
   }
 }

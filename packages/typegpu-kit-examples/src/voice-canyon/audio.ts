@@ -28,6 +28,7 @@ export function createAudio() {
   let crack: (() => void) | undefined;
   let master: GainNode | undefined;
   let on = true;
+  let closed = false;
 
   const build = (made: AudioContext) => {
     const gain = (to: AudioNode, value = 0) => {
@@ -153,7 +154,7 @@ export function createAudio() {
   return {
     /** Starts the sound, from a press or a drag, where there is any. */
     wake() {
-      if (typeof AudioContext === 'undefined') return;
+      if (closed || typeof AudioContext === 'undefined') return;
       // A device without a working output stays silent, and playable
       if (!context) {
         try {
@@ -163,7 +164,7 @@ export function createAudio() {
           return;
         }
       }
-      if (context.state === 'suspended') context.resume().catch(() => {});
+      if (context.state !== 'running') context.resume().catch(() => {});
     },
     set(sound: boolean) {
       on = sound;
@@ -179,7 +180,8 @@ export function createAudio() {
       plink?.();
     },
     destroy() {
-      void context?.close();
+      closed = true;
+      context?.close().catch(() => {});
       context = undefined;
       play = undefined;
       plink = undefined;

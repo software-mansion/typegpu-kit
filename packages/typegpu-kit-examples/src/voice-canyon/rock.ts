@@ -98,7 +98,7 @@ export function createRock(root: TgpuRoot, relief: Relief) {
     // Desert varnish runs down the cliffs
     const steep = 1 - std.smoothstep(0.25, 0.7, normal.y);
     const streak = noise(d.vec2f((p.x + p.z * 0.6) * 1.35, p.y * 0.09)).y;
-    color *= 1 - steep * std.smoothstep(0.1, 0.8, streak) * 0.5;
+    color *= 1 - steep * std.smoothstep(0.1, 0.8, streak) * 0.3;
     color *= 1 + fine * 0.12 * (1 - level);
     // The wash is dark where it is wet, and keeps a pale line of silt where the water stood
     const soaked = std.smoothstep(0.03, 0.55, wet);

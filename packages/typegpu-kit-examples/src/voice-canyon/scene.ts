@@ -25,7 +25,7 @@ import { createLight } from './light.ts';
 import { createRelief } from './relief.ts';
 import { createRiver } from './river.ts';
 import { createRock } from './rock.ts';
-import { cloudAt, createShow, shotAt, smooth } from './show.ts';
+import { cloudAt, createShow, shotAt, smooth, type Show } from './show.ts';
 import { createSpray, TRIES } from './spray.ts';
 import { createThread } from './thread.ts';
 import { loudnessAt, stamp } from './voice.ts';
@@ -36,12 +36,16 @@ const DEPTH = 'depth24plus';
 const SAMPLES = 4;
 const RUSH = { em: 0.58, align: 'center', color: d.vec4f(1, 0.97, 0.9, 1) } as const;
 /** Water steps a frame at most: a slower device tells the whole story slower. */
-const STEPS = 20;
+const STEPS = 16;
 const FOV = 0.42;
 /** Half the width of the chat seen straight on, at least, and half its height on a wide screen. */
 const FLAT_HALF = { x: 5.35, z: 4.22 };
 /** The highest fall, which holds the rainbow. */
 const FALL = { x: xAt(0.765), y: riverAt(xAt(0.79)).bed, z: riverAt(xAt(0.77)).middle };
+
+/** How fast the ground drinks: at once under a flat message, and by degrees as one folds. */
+const thirstOf = ({ phase, since }: Show) =>
+  phase === 'flat' ? 14 : phase === 'folding' ? 1 + 60 * Math.min(since, 1) ** 2 : 0.015;
 
 /** `by` in front of `point`, towards the eye. */
 const before = (
@@ -133,6 +137,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
 
   let baked = false;
   let casting = true;
+  let lit = values.sun;
   let late = false;
   let head = 0;
   let loudest = 0;
@@ -163,7 +168,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     },
     write() {
       audio.set(values.sound);
-      casting = true;
+      if (values.sun !== lit) casting = true;
+      lit = values.sun;
     },
   };
 
@@ -283,7 +289,7 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         drop: splash * 110,
         gravity: 14 + 8 * hurry,
         white: weather.surge,
-        thirst: show.phase === 'folding' || show.phase === 'flat' ? 14 : 0.015,
+        thirst: thirstOf(show),
         time: frame.time,
         dt,
       });

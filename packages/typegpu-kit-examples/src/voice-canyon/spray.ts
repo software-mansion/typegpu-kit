@@ -84,7 +84,7 @@ export function createSpray(
       const bands = (d.vec3f(off) - d.vec3f(1.5, 0, -1.5) * BOW.band) / BOW.band;
       const drift = rock.noise(local * 0.06 + d.vec2f(air.$.time * 0.006, 0)).x;
       // Brightest over the fall, where the air is full of water
-      const wet = std.smoothstep(1.15, -0.8, local.x) * std.smoothstep(-0.1, 0.5, local.y);
+      const wet = std.smoothstep(0.7, -0.8, local.x) * std.smoothstep(-0.1, 0.5, local.y);
       const shown = air.$.bow * falling * BOW.strength * wet * (0.8 + drift * 0.7);
       return d.vec4f(std.exp(bands * bands * -0.7) * std.max(shown, 0), 0);
     },

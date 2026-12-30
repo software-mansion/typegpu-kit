@@ -69,6 +69,8 @@ export function createShow() {
   const go = (next: Phase) => {
     phase = next;
     since = 0;
+    // A reply on its way has nothing left to land in
+    if (next === 'folding') reply = -1;
   };
   const play = () => {
     go('playing');
@@ -337,7 +339,7 @@ export function shotAt(show: Show, aspect: number, flatHalf: number, flatMiddle:
     yaw: mix(0, tall ? 0.68 - calm * 0.6 : -0.14 + travel * 0.3),
     pitch: mix(Math.PI / 2 - 1e-3, (tall ? 0.78 : 0.68) + calm * 0.16),
     target: [
-      mix(0, follow + calm * (tall ? -0.72 : 0.75)),
+      mix(0, follow + calm * (tall ? -0.72 : 0.5)),
       mix(0, (tall ? 2.7 : 1.85) - calm * 0.55),
       mix(flatMiddle, (tall ? 0.6 : 0.05) + calm * (tall ? 0.1 : 0.3)),
     ] as const,

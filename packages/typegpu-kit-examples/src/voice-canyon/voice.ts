@@ -80,7 +80,7 @@ export const WORDS = {
   linda: { text: 'so LINDA', at: 0.325, tall: 0.36, high: 0.7, said: 0.24 },
   laugh: { text: 'hahaha', at: 0.38, tall: 0.32, high: 0.2, said: 0.43 },
   anyway: { text: 'ANYWAY', at: 0.54, tall: 0.5, high: 0.54, said: 0.7 },
-  seven: { text: 'seven.', at: 0.94, tall: 0.44, high: 0.5, said: 0.925 },
+  seven: { text: 'seven.', at: 0.925, tall: 0.5, high: 0.52, said: 0.925 },
 } as const satisfies Record<string, Word>;
 
 /** The syllable sounding at `s`, a share of the message, if one is. */

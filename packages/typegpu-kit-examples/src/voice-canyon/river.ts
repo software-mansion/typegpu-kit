@@ -97,8 +97,8 @@ export function createRiver(
       const age = block.look.$.ring.z;
       const away = std.max(std.length(landed), 0.001);
       const front =
-        std.smoothstep(0.02, -0.03, away - age * 0.62) * std.exp(-age * 1.5 - away * 1.2);
-      const rings = std.sin((away - age * 0.62) * 62) * front * std.step(age, 4);
+        std.smoothstep(0.02, -0.03, away - age * 0.62) * std.exp(-age * 1.5 - away * 2.2);
+      const rings = std.sin((away - age * 0.62) * 38) * front * std.step(age, 4);
       const normal = std.normalize(
         smooth + chop + d.vec3f(landed.x / away, 0, landed.y / away) * (rings * 0.5),
       );
@@ -118,7 +118,7 @@ export function createRiver(
         std.sqrt(std.max(1 - found.y * found.y - found.z * found.z, 0.01)),
         found.z,
       );
-      const stone = rock.topAt(bed, floor, 0.55, d.f32(0), pixel);
+      const stone = rock.topAt(bed, floor, 0.3, d.f32(0), pixel);
       const reach = light.reaching(world, smooth);
       // Ripples gather the sun into a net on the bed
       const net = ripplesAt(bed.xz + 1.7, flow.yz * 0.8, 0.4);

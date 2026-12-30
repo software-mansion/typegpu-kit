@@ -6,8 +6,8 @@ import type { Audio } from './audio.ts';
 import { PLATEAU, riverAt } from './layout.ts';
 import { cloudAt, type Show } from './show.ts';
 
-/** How far a stroke moves, in the surface's pixels, before it is more than a tap. */
-const SLOP = 4;
+/** How far a stroke moves, in shares of the shorter side, before it is more than a tap. */
+const SLOP = 0.012;
 
 export function createHands(options: {
   view: Pick<cameras.CpuView, 'rayAt'>;
@@ -63,7 +63,7 @@ export function createHands(options: {
         Object.assign(stroke, { x, y, storm: held, off, scrubs, moved: false });
       }
       const far = Math.hypot((x - stroke.x) * surface.width, (y - stroke.y) * surface.height);
-      stroke.moved ||= far > SLOP;
+      stroke.moved ||= far > SLOP * Math.min(surface.width, surface.height);
       if (!stroke.moved || !stroke.scrubs) return;
       show.drag((stroke.storm ? touch(x, y, storm()[1]) : wade(x, y))[0] + stroke.off);
     },
