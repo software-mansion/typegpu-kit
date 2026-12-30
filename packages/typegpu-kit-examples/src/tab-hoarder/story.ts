@@ -14,6 +14,9 @@ const TURNS = 0.5 + 0.117;
 const FAR_OUT = 0.978;
 const REST: Point = [0, 0];
 
+/** 0 to 1 with a wobble past it. */
+const spring = (t: number) => 1 - Math.exp(-7.5 * t) * Math.cos(13 * t);
+
 type Phase = 'seek' | 'dwell' | 'close' | 'peace' | 'open' | 'rest';
 
 /** Where the close button is in the page's own frame of the disk. */
@@ -24,7 +27,10 @@ export const CLOSE_AT = ((): Point => {
 })();
 
 /** Which page plays the music, which one is closing, and what happens when nobody touches. */
-export function createStory(travel: Travel, options: { speed: () => number; onPop: (open: boolean) => void }) {
+export function createStory(
+  travel: Travel,
+  options: { speed: () => number; onPop: (open: boolean) => void },
+) {
   // A small congruential generator, so the same pages open on every run
   let seed = 20;
   const any = () => {
@@ -50,7 +56,9 @@ export function createStory(travel: Travel, options: { speed: () => number; onPo
   /** Shows another page in a place's cell. */
   const deal = (place: Place) => {
     const near = neighbours(place);
-    const taken = new Set([place, ...near, ...near.flatMap(neighbours)].map((at) => cells[cell(at)]));
+    const taken = new Set(
+      [place, ...near, ...near.flatMap(neighbours)].map((at) => cells[cell(at)]),
+    );
     let next = any();
     while (taken.size < pages.length && taken.has(next)) next = (next + 1) % pages.length;
     cells[cell(place)] = next;
@@ -172,7 +180,6 @@ export function createStory(travel: Travel, options: { speed: () => number; onPo
     },
     /** The pages opening and closing now: how far neighbours close in, and the pages' sizes. */
     holes() {
-      const spring = (t: number) => 1 - Math.exp(-7.5 * t) * Math.cos(13 * t);
       const shut = Math.min(1, since / BEATS.close) ** 2;
       if (phase === 'close') return { pull: PULL * shut, grow: 1 - shut, second: 1 };
       if (phase === 'peace') return { pull: PULL, grow: 0, second: 1 };
@@ -189,7 +196,11 @@ export function createStory(travel: Travel, options: { speed: () => number; onPo
       if (idle < PATIENCE) return { shown: 0, travel: 0, press: 0 };
       if (phase === 'dwell') {
         const t = Math.min(1, since / (BEATS.dwell - 0.2));
-        return { shown: Math.min(1, t * 4), travel: 1 - (1 - t) ** 3, press: since > BEATS.dwell - 0.12 ? 1 : 0 };
+        return {
+          shown: Math.min(1, t * 4),
+          travel: 1 - (1 - t) ** 3,
+          press: since > BEATS.dwell - 0.12 ? 1 : 0,
+        };
       }
       if (phase === 'close') return { shown: 1, travel: 1, press: 1 - since / BEATS.close };
       if (phase === 'peace') return { shown: 1, travel: 1, press: 0 };

@@ -5,6 +5,7 @@ modules: [kit/text, kit/fontBaker]
 ---
 
 import Hidden from '../../../components/album/Hidden.astro';
+import ExampleFigure from '../../../components/viz/ExampleFigure.astro';
 import Module from '../../../components/site/Module.astro';
 import Rules from '../../../components/site/Rules.astro';
 import Text from '../../../components/viz/Text.astro';
@@ -289,6 +290,17 @@ const line = text.create(root, sans, {
 line.write(0, 'The tide is coming in.', { em: 20, align: 'left', baseline: 'alphabetic' });
 typed.write(seconds * 10); // ten glyphs a second
 ```
+
+The headline beside this disk is the shipped font made bolder: its `shade` takes the larger of `distance` and `round` plus a weight in pixels.
+
+<Hidden card="tab-hoarder">
+  <ExampleFigure
+    example="tab-hoarder"
+    controls={['speed', 'ripples', 'gap']}
+    says="A glass disk full of small web pages, large in the middle and ever smaller toward the rim, beside the words 4 294 967 296 tabs open. The view travels to the page that plays music, a cursor closes it, its neighbours close in, and two new pages open."
+    caption="Drag to look around, tap a tab to open it, and tap it again to close it."
+  />
+</Hidden>
 
 Text blends `'over'` the scene, or `'add'` for glow or any `GPUBlendState`, and tests depth without writing it, so draw it after the scene ([target outputs](/kit/passes/#what-each-target-gets)).
 

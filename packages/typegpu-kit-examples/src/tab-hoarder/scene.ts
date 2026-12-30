@@ -41,7 +41,10 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
   /** A point of the surface in the disk, kept off the rim. */
   const inDisk = (x: number, y: number, most = GRIP): Point => {
     const { middle, radius } = layoutOf(surface);
-    const at = [(x * surface.width - middle[0]) / radius, (middle[1] - y * surface.height) / radius] as const;
+    const at = [
+      (x * surface.width - middle[0]) / radius,
+      (middle[1] - y * surface.height) / radius,
+    ] as const;
     const far = Math.hypot(...at);
     return far > most ? [(at[0] * most) / far, (at[1] * most) / far] : at;
   };
@@ -88,7 +91,11 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
     const place = travel.marked(name);
     if (!place) return { at: d.vec2f(), id: d.vec2i(), state: d.vec4f(0, 1, 0, 0) };
     const [x, y] = travel.where(name);
-    return { at: d.vec2f(x, y), id: d.vec2i(place.address[6]!, place.address[7]!), state: d.vec4f(pull, grow, 0, 0) };
+    return {
+      at: d.vec2f(x, y),
+      id: d.vec2i(place.address[6]!, place.address[7]!),
+      state: d.vec4f(pull, grow, 0, 0),
+    };
   };
 
   const write = (time: number) => {
@@ -134,7 +141,8 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         const next = apply(carry([0, 0], at), move);
         travel.pull(at, next, dt * 60);
         const keep = Math.exp(-dt * 3.2);
-        fling = Math.hypot(...move) > 2e-4 ? { at, move: [move[0] * keep, move[1] * keep] } : undefined;
+        fling =
+          Math.hypot(...move) > 2e-4 ? { at, move: [move[0] * keep, move[1] * keep] } : undefined;
         story.touch();
       }
       story.update(dt);
@@ -146,7 +154,9 @@ export async function createScene(root: Scope, surface: Surface, options: SceneO
         surface,
         story.open,
         story.line,
-        story.closed === 0 ? 'Drag to look around' : `Closed ${story.closed}, opened ${story.opened}`,
+        story.closed === 0
+          ? 'Drag to look around'
+          : `Closed ${story.closed}, opened ${story.opened}`,
       );
       write(frame.time);
       canvas.record(frame);

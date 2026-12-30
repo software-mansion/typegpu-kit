@@ -14,14 +14,28 @@ export function layoutOf({ width, height, pixelRatio = 1 }: SizeSource) {
     const middle = [width - radius - Math.min(height * 0.045, width * 0.03), height / 2] as const;
     const left = width * 0.04;
     const em = (middle[0] - radius - left - width * 0.025) / COUNT_WIDTH;
-    return { wide, radius, middle, left: left / pixelRatio, top: height / 2 / pixelRatio, em: em / pixelRatio };
+    return {
+      wide,
+      radius,
+      middle,
+      left: left / pixelRatio,
+      top: height / 2 / pixelRatio,
+      em: em / pixelRatio,
+    };
   }
-  const em = Math.min(width * 0.88 / COUNT_WIDTH, height * 0.11);
-  const top = Math.max(height * 0.035, (height - width) * 0.2);
+  const em = Math.min((width * 0.88) / COUNT_WIDTH, height * 0.09);
+  const top = Math.max(height * 0.035, (height - width) * 0.26);
   const room = height - top - em * 3.1;
   const radius = Math.min(width * 0.475, room * 0.485);
   const middle = [width / 2, top + em * 3.1 + Math.min(room / 2, radius * 1.12)] as const;
-  return { wide, radius, middle, left: width / 2 / pixelRatio, top: top / pixelRatio, em: em / pixelRatio };
+  return {
+    wide,
+    radius,
+    middle,
+    left: width / 2 / pixelRatio,
+    top: top / pixelRatio,
+    em: em / pixelRatio,
+  };
 }
 
 const spaced = (value: number) => String(value).replace(/\B(?=(\d{3})+$)/g, ' ');
@@ -34,10 +48,11 @@ export function createHeadline(root: TgpuRoot, font: Font, format: GPUTextureFor
     capacity: 4,
     length: 48,
     place: text.screen,
-    shade: ({ color, distance, label, reach }) => {
+    // Bolder than the shipped weight, by the rounded distance, which stays smooth away from the edge
+    shade: ({ color, distance, round, label, reach }) => {
       'use gpu';
-      const weight = std.select(heavy.$ * 0.3, heavy.$, label <= OPEN);
-      const alpha = color.w * std.saturate(distance + 0.5 + std.min(weight, reach - 1));
+      const weight = std.min(std.select(heavy.$ * 0.35, heavy.$, label <= OPEN), reach - 1);
+      const alpha = color.w * std.saturate(std.max(distance, round + weight) + 0.5);
       return d.vec4f(color.xyz * alpha, alpha);
     },
   });
@@ -61,8 +76,13 @@ export function createHeadline(root: TgpuRoot, font: Font, format: GPUTextureFor
       const small = wide ? em * 0.4 : em * 0.36;
       const y = wide ? top - em * 1.6 : top;
       heavy.write(em * (size.pixelRatio ?? 1) * 0.021);
-      const place = (label: number, line: string, size: number, at: number) => {
-        set.write(label, line, { em: size, align, baseline: 'cap', tracking: label <= OPEN ? -0.025 : 0 });
+      const place = (label: number, line: string, points: number, at: number) => {
+        set.write(label, line, {
+          em: points,
+          align,
+          baseline: 'cap',
+          tracking: label <= OPEN ? -0.025 : 0,
+        });
         set.labels.patch({ [label]: { position: d.vec3f(left, at, 0), color: colors[label]! } });
       };
       place(COUNT, spaced(open), em, y);

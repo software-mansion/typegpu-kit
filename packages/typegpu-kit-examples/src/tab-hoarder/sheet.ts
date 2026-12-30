@@ -88,11 +88,15 @@ export async function printPages(root: Scope, font: Font) {
       let distance = sdRoundedBox2d(local, shape.half, shape.radius);
       if (shape.peak === 1) {
         const slope = std.normalize(d.vec2f(shape.half.y * 2, shape.half.x));
-        const side = std.dot(d.vec2f(std.abs(local.x), local.y + shape.half.y), d.vec2f(slope.x, -slope.y));
+        const side = std.dot(
+          d.vec2f(std.abs(local.x), local.y + shape.half.y),
+          d.vec2f(slope.x, -slope.y),
+        );
         distance = std.max(side, local.y - shape.half.y);
       }
       const inside = sheet - shape.page;
-      const kept = std.all(std.ge(inside, d.vec2f(0))) && std.all(std.lt(inside, d.vec2f(width, height)));
+      const kept =
+        std.all(std.ge(inside, d.vec2f(0))) && std.all(std.lt(inside, d.vec2f(width, height)));
       const share = std.saturate(local.y / (shape.half.y * 2) + 0.5);
       const alpha = std.select(0, std.saturate(0.5 - distance), kept);
       return d.vec4f(std.mix(shape.upper.xyz, shape.lower.xyz, share) * alpha, alpha);
@@ -118,7 +122,10 @@ export async function printPages(root: Scope, font: Font) {
     const corner = cornerOf(word.page);
     set.write(i, word.text, { em: word.em, align: word.align });
     set.labels.patch({
-      [i]: { position: d.vec3f(corner.x + word.x, corner.y + word.y, 0), color: linear(word.color) },
+      [i]: {
+        position: d.vec3f(corner.x + word.x, corner.y + word.y, 0),
+        color: linear(word.color),
+      },
     });
   });
 

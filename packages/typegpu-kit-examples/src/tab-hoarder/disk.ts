@@ -1,5 +1,6 @@
 import { passes } from '@typegpu/kit';
 import { linearToSrgb } from '@typegpu/color';
+import { randf } from '@typegpu/noise';
 import { sdRoundedBox2d } from '@typegpu/sdf';
 import { d, std, type TgpuRoot, type TgpuTexture } from 'typegpu';
 import { PAGE } from './pages.ts';
@@ -74,6 +75,22 @@ const cellAt = (id: d.v2i) => {
   return h >>> 20;
 };
 
+/** Distance to the cursor's arrow grown by `grow`, `p` in points from its tip, y down. */
+const arrow = (p: d.v2f, grow: number) => {
+  'use gpu';
+  const left = -p.x;
+  const right = std.dot(p, d.vec2f(Math.SQRT1_2, -Math.SQRT1_2));
+  const foot = std.dot(p - d.vec2f(0, 25), d.vec2f(0.39, 0.92));
+  const head = std.max(std.max(left, right), foot);
+  const q = p - d.vec2f(9.5, 23);
+  const tail = sdRoundedBox2d(
+    d.vec2f(q.x * 0.92 - q.y * 0.39, q.x * 0.39 + q.y * 0.92),
+    d.vec2f(3, 9),
+    1,
+  );
+  return std.min(head, tail) - grow;
+};
+
 type Pages = TgpuTexture<{ size: [number, number, number]; format: 'rgba8unorm-srgb' }> & {
   usableAsSampled: true;
 };
@@ -114,7 +131,11 @@ export function createDisk(root: TgpuRoot, pages: Pages, format: GPUTextureForma
     const level = std.log2(std.max((width / (half.x * 2)) * PAGE.width, 1e-3)) - 0.35;
     const layer = shown.$[cellAt(id)];
     let page = std.textureSampleLevel(
-      prints.$, smooth.$, uv, layer, std.clamp(level, 0, LAST_LEVEL),
+      prints.$,
+      smooth.$,
+      uv,
+      layer,
+      std.clamp(level, 0, LAST_LEVEL),
     ).xyz;
 
     if (playing) {
@@ -122,9 +143,13 @@ export function createDisk(root: TgpuRoot, pages: Pages, format: GPUTextureForma
       const bars = d.f32(9);
       const across = (local.x / half.x) * 0.5 + 0.5;
       const bar = std.floor(across * bars);
-      const wave = std.sin(view.$.time * (7 + bar * 1.3) + bar * 2.1) * std.sin(view.$.time * 3.1 + bar);
+      const wave =
+        std.sin(view.$.time * (7 + bar * 1.3) + bar * 2.1) * std.sin(view.$.time * 3.1 + bar);
       const high = (0.16 + 0.24 * std.abs(wave) + 0.1 * beat) * view.$.loud;
-      const from = d.vec2f(((std.fract(across * bars) - 0.5) / bars) * half.x * 2, local.y + half.y - high / 2);
+      const from = d.vec2f(
+        ((std.fract(across * bars) - 0.5) / bars) * half.x * 2,
+        local.y + half.y - high / 2,
+      );
       const lit = std.saturate(0.5 - sdRoundedBox2d(from, d.vec2f(0.048, high / 2), 0.02) / width);
       const dim = std.smoothstep(0.1, -half.y, local.y) * 0.75 * view.$.loud;
       page = std.mix(page, INK, dim);
@@ -190,22 +215,9 @@ export function createDisk(root: TgpuRoot, pages: Pages, format: GPUTextureForma
     // Sound spreads in hyperbolic circles, which the disk also shows as circles
     const far = distanceTo(at, view.$.music);
     const phase = std.fract(far * 0.62 - view.$.time * 0.9335) - 0.5;
-    const ring = std.exp(-phase * phase * 420) * std.exp(-far * 0.22) * std.smoothstep(0.5, 1.1, far);
+    const ring =
+      std.exp(-phase * phase * 420) * std.exp(-far * 0.22) * std.smoothstep(0.5, 1.1, far);
     return std.mix(color, LOUD, std.saturate(ring * view.$.ripples * view.$.loud * 0.62));
-  };
-
-  /** Coverage of the cursor's white and of its outline, `p` in points from its tip, y down. */
-  const arrow = (p: d.v2f, grow: number) => {
-    'use gpu';
-    const left = -p.x;
-    const right = std.dot(p, d.vec2f(0.7071, -0.7071));
-    const foot = std.dot(p - d.vec2f(0, 25), d.vec2f(0.39, 0.92));
-    const head = std.max(std.max(left, right), foot);
-    const q = p - d.vec2f(9.5, 23);
-    const tail = sdRoundedBox2d(
-      d.vec2f(q.x * 0.92 - q.y * 0.39, q.x * 0.39 + q.y * 0.92), d.vec2f(3, 9), 1,
-    );
-    return std.min(head, tail) - grow;
   };
 
   const drawing = passes.drawing({
@@ -214,7 +226,9 @@ export function createDisk(root: TgpuRoot, pages: Pages, format: GPUTextureForma
     pixelOf: ({ uv }) => {
       'use gpu';
       const position = uv * view.$.size;
-      const points = view.$.pixelRatio;
+      // Pixels per point of the pin and the cursor, smaller on a small disk
+      const points =
+        view.$.pixelRatio * std.clamp(view.$.radius / view.$.pixelRatio / 340, 0.55, 1.5);
       const from = (position - view.$.middle) / view.$.radius;
       const z = d.vec2f(from.x, -from.y);
       const r = std.length(z);
@@ -240,7 +254,8 @@ export function createDisk(root: TgpuRoot, pages: Pages, format: GPUTextureForma
       const pinned = std.smoothstep(0.7, 0.86, std.length(view.$.music)) * view.$.loud;
       if (pinned > 0) {
         const beat = std.exp(-std.fract(view.$.time * 1.867) * 5);
-        const spot = d.vec2f(view.$.music.x, -view.$.music.y) * (view.$.radius * 0.95) + view.$.middle;
+        const spot =
+          d.vec2f(view.$.music.x, -view.$.music.y) * (view.$.radius * 0.95) + view.$.middle;
         const q = (position - spot) / points / (1 + beat * 0.14) / std.max(pinned, 0.05);
         const badge = std.length(q) - 19;
         color = std.mix(color, INK, std.saturate(0.5 - (badge - 3) * points) * pinned);
@@ -257,9 +272,20 @@ export function createDisk(root: TgpuRoot, pages: Pages, format: GPUTextureForma
       const p = (position - view.$.cursor.xy) / points / (1 - 0.18 * view.$.cursor.z) / 1.35;
       const drop = std.smoothstep(7, -3, arrow(p - d.vec2f(2, 5), d.f32(0))) * 0.35;
       color = std.mix(color, INK, drop * view.$.cursor.w);
-      color = std.mix(color, d.vec3f(1), std.saturate(0.5 - arrow(p, d.f32(2)) * points) * view.$.cursor.w);
-      color = std.mix(color, INK, std.saturate(0.5 - arrow(p, d.f32(0)) * points) * view.$.cursor.w);
+      color = std.mix(
+        color,
+        d.vec3f(1),
+        std.saturate(0.5 - arrow(p, d.f32(2)) * points) * view.$.cursor.w,
+      );
+      color = std.mix(
+        color,
+        INK,
+        std.saturate(0.5 - arrow(p, d.f32(0)) * points) * view.$.cursor.w,
+      );
       if (encoded) color = linearToSrgb(std.saturate(color));
+      // Half a step of noise hides the bands of the desk's slow gradient
+      randf.seed2(uv);
+      color += (randf.sample() - 0.5) / 255;
       return d.vec4f(color, 1);
     },
   });
