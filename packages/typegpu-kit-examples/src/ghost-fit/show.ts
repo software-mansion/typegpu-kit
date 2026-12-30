@@ -409,7 +409,8 @@ export function createShow(root: TgpuRoot, drapes: ReturnType<typeof createDrape
         }
         direct(piece, dt, fan);
         for (let k = 0; k < (warming || 0); k++) piece.cloth.step(pass, 0);
-        const loose = piece.state === 'dropped' && piece.age > LYING;
+        // Dragged off, or smoothed by hand, cloth passes through itself, and so comes untangled
+        const loose = piece.state === 'dropped' ? piece.age > LYING : wearer.pose.hands > 0;
         for (let k = 0; k < ticks; k++) piece.cloth.step(pass, k, !loose);
         piece.cloth.settle(pass);
       }
