@@ -100,7 +100,7 @@ export function createPage(root: TgpuRoot, cloth: Cloth, layout: Layout) {
       }
     }
     const beside = near(c - 1, r) + near(c + 1, r) + near(c, r - 1) + near(c, r + 1);
-    const corners =
+    const diagonal =
       near(c - 1, r - 1) + near(c + 1, r - 1) + near(c - 1, r + 1) + near(c + 1, r + 1);
     const step = plan.$.spacing;
     measured.$[gid.y * plan.$.size.x + gid.x] = Look({
