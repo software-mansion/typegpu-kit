@@ -24,6 +24,9 @@ const STAGGER = 0.34;
 /** Pixel widths, in tile inradii, over which a portrait fades into one colour. */
 const COARSE = { from: 0.16, to: 0.42 };
 
+/** The colour of a calm crowd from afar. */
+const AVERAGE = d.vec3f(0.79, 0.72, 0.68);
+
 export const Wave = d.struct({
   /** Its source on the hyperboloid. */
   source: d.vec3f,
@@ -111,7 +114,10 @@ export function createPhoto(root: TgpuRoot) {
 
     const flat = who.backdrop + (mood.tint - who.backdrop) * mood.tinted;
     const far = std.smoothstep(COARSE.from, COARSE.to, wide);
-    let color = flat * 0.68 + who.skin * 0.2 + who.hair * 0.12;
+    // Past telling people apart, the mood alone is left, or the rim would shimmer
+    const crowded = AVERAGE + (mood.tint * 0.8 - AVERAGE) * mood.tinted;
+    const one = flat * 0.68 + who.skin * 0.2 + who.hair * 0.12;
+    let color = one + (crowded - one) * std.smoothstep(0.35, 1.2, wide);
     if (far < 1) {
       // Along the geodesic from the face to what it looks at
       const ahead = seenFrom(photo.$.gaze, tile.middle);

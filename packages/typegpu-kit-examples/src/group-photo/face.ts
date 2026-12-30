@@ -233,7 +233,9 @@ export const portrait = (
   const eye = d.vec2f(std.abs(face.x) - 0.235, face.y - 0.05);
   const lids = std.max(mood.lids, shut);
   const size = d.vec2f(0.128, 0.155) * mood.eyes;
-  const white = std.max(ellipse(eye, size), eye.y - size.y * (1 - 2 * lids));
+  // Lids meet a little below the middle, so a half-shut eye keeps its pupil
+  const slit = std.abs(eye.y + 0.25 * size.y * lids) - size.y * (1 - lids);
+  const white = std.max(ellipse(eye, size), slit);
   const seen = cover(white, pixel) * std.saturate((0.93 - lids) * 12);
   const pupil = d.vec2f(eye.x * outward, eye.y) - look * d.vec2f(0.058, 0.07) * mood.eyes;
   let iris = laid(WHITE, INK, cover(sdDisk(pupil, 0.09), pixel) * (1 - mood.hearts));
