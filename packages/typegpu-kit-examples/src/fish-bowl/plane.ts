@@ -8,6 +8,8 @@ import { d, std } from 'typegpu';
 const CENTRE = Math.SQRT2;
 /** Distance in the disk from the middle to the middle of a side. */
 export const MIDDLE = Math.SQRT2 - 1;
+/** Distance in the disk from the middle to a corner, where two lanes cross. */
+export const CORNER = 1 / Math.sqrt(3);
 /** Hyperbolic length of a side of the {6,4} hexagon. */
 export const SIDE = 2 * Math.acosh(Math.cos(Math.PI / 6) / Math.sin(Math.PI / 4));
 const SIXTH = Math.PI / 3;
@@ -84,7 +86,7 @@ export interface Tile {
   readonly sides: number;
 }
 
-const bit = (sides: number, k: number) => (sides >> (((k % 6) + 6) % 6)) & 1;
+export const bit = (sides: number, k: number) => (sides >> (((k % 6) + 6) % 6)) & 1;
 
 export const mirrored = (sides: number) => {
   let odd = 0;
@@ -116,6 +118,9 @@ export function settle(tile: Tile, z: Complex): Tile {
 /** Which way a lane runs through a tile: crossing either neighbouring side turns it round. */
 const heading = (sides: number, side: number) =>
   bit(sides, side - 1) === bit(sides, side + 1) ? 1 : -1;
+
+/** The angle on the disk, at its middle, of what a move turns to the right. */
+export const bearing = ({ a }: Move) => -2 * Math.atan2(a[1], a[0]);
 
 /** Takes the disk to the lane of a tile's side: it runs along the real axis, to the right. */
 export function lane(tile: Tile, side: number): Move {
@@ -207,7 +212,11 @@ export const laneAt = (folded: d.InferGPU<typeof Folded>, side: number) => {
   const u = mul(w - d.vec2f(MIDDLE, 0), under) / size;
   const light = mul(mul(under, under) / size, mul(spin, folded.light));
   const odd = std.countOneBits(folded.sides) & 1;
-  const forward = std.select(d.f32(-1), d.f32(1), sideBit(folded.sides, side - 1) === sideBit(folded.sides, side + 1));
+  const forward = std.select(
+    d.f32(-1),
+    d.f32(1),
+    sideBit(folded.sides, side - 1) === sideBit(folded.sides, side + 1),
+  );
   const facing = d.vec2f(forward, forward * (1 - 2 * d.f32(odd)));
   const name =
     d.u32(side) * 8 +

@@ -5,6 +5,7 @@ import {
   ahead,
   apart,
   apply,
+  bit,
   inverse,
   lane,
   reach,
@@ -19,10 +20,12 @@ import {
   type Tile,
 } from './plane.ts';
 
-/** Distance from a fish's middle to its mouth. */
-const MOUTH = 0.46;
+/** Distance from a fish's middle to the pellet it nibbles at. */
+const MOUTH = 0.6;
 const RUSH = 1.9;
 const TURNS = 5;
+/** Distance between middles below which feeding fish push each other aside. */
+const ROOM = 0.58;
 
 export interface Fish {
   now: Move;
@@ -40,8 +43,6 @@ export interface Food {
   /** 0 once eaten. */
   size: number;
 }
-
-const bit = (sides: number, k: number) => (sides >> (k % 6)) & 1;
 
 export function createFeeding(limits: { fish: number; drops: number }) {
   const fish: Fish[] = [];
@@ -85,15 +86,17 @@ export function createFeeding(limits: { fish: number; drops: number }) {
     home,
 
     drop(at: Complex, tile: Tile, swum: number, beat: number) {
-      const food: Food = { at, age: 0, size: 0.075 };
-      if (drops.length === limits.drops) drops.shift();
+      const food: Food = { at, age: 0, size: 0.1 };
+      // The oldest goes, and the fish after it turn home
+      if (drops.length === limits.drops) drops.shift()!.size = 0;
       drops.push(food);
       // Fish already out turn round for it first
       for (const one of fish) one.food ??= food;
       for (const { fish: one, far } of around(tile, at, swum)) {
         if (fish.length === limits.fish || far > 2.3) break;
         const place = apply(inverse(one.now), [0, 0]);
-        if (fish.some((other) => apart(apply(inverse(home(other)), [0, 0]), place) < 0.05)) continue;
+        if (fish.some((other) => apart(apply(inverse(home(other)), [0, 0]), place) < 0.05))
+          continue;
         fish.push({ ...one, beat, food });
       }
     },
@@ -108,7 +111,9 @@ export function createFeeding(limits: { fish: number; drops: number }) {
       for (const drop of drops) drop.at = apply(move, drop.at);
     },
 
+    /** Swims on, and tells whether the last of a pellet went. */
     update(dt: number, swimming: number) {
+      let finished = false;
       for (const drop of drops) drop.age += dt;
       for (const one of fish) {
         one.along += swimming;
@@ -146,8 +151,19 @@ export function createFeeding(limits: { fish: number; drops: number }) {
         const speed = eaten ? RUSH : RUSH * Math.min(1, Math.max(0, (far - MOUTH) * 3) + 0.12);
         one.now = chain(one.now, chain(turn(-swing), ahead(-speed * facing * dt)));
         one.beat += dt * 17;
-        if (!eaten && far < MOUTH + 0.05) food.size = Math.max(0, food.size - dt * 0.12);
-        if (!eaten && food.size < 0.02) food.size = 0;
+        for (const other of fish) {
+          if (other === one) continue;
+          const near = apply(one.now, apply(inverse(other.now), [0, 0]));
+          const gap = reach(near);
+          if (gap > ROOM || gap < 1e-4) continue;
+          const push = ((ROOM - gap) * 5 * dt) / Math.hypot(...near);
+          one.now = chain(one.now, slide([near[0] * push, near[1] * push]));
+        }
+        if (!eaten && far < MOUTH + 0.08) food.size = Math.max(0, food.size - dt * 0.018);
+        if (!eaten && food.size > 0 && food.size < 0.03) {
+          food.size = 0;
+          finished = true;
+        }
       }
       for (let i = fish.length - 1; i >= 0; i--) {
         const one = fish[i]!;
@@ -155,6 +171,7 @@ export function createFeeding(limits: { fish: number; drops: number }) {
         if (!one.food && Math.hypot(...off.b) + Math.abs(off.a[1]) < 0.005) fish.splice(i, 1);
       }
       while (drops[0] && drops[0].size === 0 && drops[0].age > 3) drops.shift();
+      return finished;
     },
   };
 }

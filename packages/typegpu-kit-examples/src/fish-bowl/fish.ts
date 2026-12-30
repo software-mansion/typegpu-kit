@@ -9,6 +9,8 @@ const NOSE = 0.5;
 const ROOT = -0.16;
 const BODY = NOSE - ROOT;
 const TAIL = 0.52;
+/** How much wider than its drawing a fish swims. */
+const PLUMP = 1.16;
 const EYE = { x: 0.35, y: 0.115, size: 0.043 };
 
 /** Base, patch and tail colours by lane. */
@@ -42,17 +44,25 @@ export const Shape = d.struct({
   fan: d.f32,
 });
 
+const rotated = (at: d.v2f, angle: number) => {
+  'use gpu';
+  const c = std.cos(angle);
+  const s = std.sin(angle);
+  return d.vec2f(at.x * c + at.y * s, at.y * c - at.x * s);
+};
+
 /** The parts of a fish at `at` that cover a pixel `soft` wide. */
 export const shapeAt = (at: d.v2f, name: number, beat: number, soft: number) => {
   'use gpu';
   const phase = beat + d.f32(name) * 2.4;
   const back = std.max(0.42 - at.x, 0);
   const sway = 0.1 * back * (0.45 + back) * std.sin(at.x * 5.5 + phase);
-  const p = d.vec2f(at.x, at.y + sway);
+  const p = d.vec2f(at.x, (at.y + sway) / PLUMP);
   const side = std.abs(p.y);
 
   const t = std.saturate((NOSE - p.x) / BODY);
-  const wide = 0.475 * std.pow(t, 0.52) * std.pow(1 - t, 0.85) + 0.028 * std.smoothstep(0.3, 0.9, t);
+  const wide =
+    0.475 * std.pow(t, 0.52) * std.pow(1 - t, 0.85) + 0.028 * std.smoothstep(0.3, 0.9, t);
   const ends = std.max(p.x - NOSE, ROOT - 0.04 - p.x);
   const body = std.smoothstep(soft, -soft, std.max((side - wide) * 0.8, ends));
 
@@ -62,7 +72,9 @@ export const shapeAt = (at: d.v2f, name: number, beat: number, soft: number) => 
   const fan = p.y / spread;
   const across = std.abs(fan);
   const end =
-    0.52 + 0.46 * std.smoothstep(0, 0.65, across) - 0.3 * std.pow(std.min(across, 1.2), 5) +
+    0.52 +
+    0.46 * std.smoothstep(0, 0.65, across) -
+    0.3 * std.pow(std.min(across, 1.2), 5) +
     0.025 * std.sin(fan * 9 + phase * 1.3);
   const tail =
     std.smoothstep(soft, -soft, (side - spread) * 0.9) *
@@ -72,23 +84,15 @@ export const shapeAt = (at: d.v2f, name: number, beat: number, soft: number) => 
   // Pectoral and pelvic fins, sculling
   const scull = 0.18 * std.sin(phase * 0.8);
   const f = d.vec2f(p.x - 0.2, side - 0.1);
-  const lean = 2.15 + scull;
-  const g = d.vec2f(f.x * std.cos(lean) + f.y * std.sin(lean), f.y * std.cos(lean) - f.x * std.sin(lean));
+  const g = rotated(f, 2.15 + scull);
   const oval = std.length((g - d.vec2f(0.1, 0)) / d.vec2f(0.125, 0.055 + 0.18 * std.max(g.x, 0)));
   const h = d.vec2f(p.x + 0.03, side - 0.08);
-  const small = std.length((mix2(h, 2.4 - scull) - d.vec2f(0.06, 0)) / d.vec2f(0.075, 0.032));
+  const small = std.length((rotated(h, 2.4 - scull) - d.vec2f(0.06, 0)) / d.vec2f(0.075, 0.032));
   const fins = std.max(
     std.smoothstep(soft, -soft, (oval - 1) * 0.06),
     std.smoothstep(soft, -soft, (small - 1) * 0.035),
   );
   return Shape({ at: p, wide, body, tail, fins, fan });
-};
-
-const mix2 = (at: d.v2f, angle: number) => {
-  'use gpu';
-  const c = std.cos(angle);
-  const s = std.sin(angle);
-  return d.vec2f(at.x * c + at.y * s, at.y * c - at.x * s);
 };
 
 /** Its shadow's darkness. */
@@ -111,9 +115,17 @@ export const fishAt = (at: d.v2f, name: number, beat: number, soft: number, ligh
   const blot = perlin2d.sample(p * d.vec2f(4.2, 5) + d.vec2f(seed, seed * 1.7));
   const patched = std.smoothstep(-0.03, 0.03, blot - 0.04) * fine;
   const base = BASE.$[kind];
-  let skin = std.mix(base, PATCH.$[kind], patched * std.select(d.f32(0.6), d.f32(1), kind % 2 === 1));
+  let skin = std.mix(
+    base,
+    PATCH.$[kind],
+    patched * std.select(d.f32(0.6), d.f32(1), kind % 2 === 1),
+  );
   // One kind wears a red cap, to follow from the rim to the middle
-  const cap = std.smoothstep(0.02, -0.02, std.length((p - d.vec2f(0.3, 0)) * d.vec2f(1, 1.15)) - 0.105);
+  const cap = std.smoothstep(
+    0.02,
+    -0.02,
+    std.length((p - d.vec2f(0.3, 0)) * d.vec2f(1, 1.15)) - 0.105,
+  );
   if (kind === 3) skin = std.mix(skin, d.vec3f(0.95, 0.03, 0.015), cap);
 
   // The body's roundness, from its half-width
@@ -134,18 +146,25 @@ export const fishAt = (at: d.v2f, name: number, beat: number, soft: number, ligh
   const half = std.normalize(sun + d.vec3f(0, 0, 1));
   const lit = std.saturate(std.dot(normal, sun));
   const shine = std.saturate(std.dot(normal, half));
-  const gloss = std.pow(shine, 90) * 1.5 + std.pow(shine, 14) * 0.16;
+  const gloss = std.pow(shine, 110) * 2.6 + std.pow(shine, 16) * 0.3;
   let body = skin * (0.3 + 0.95 * lit) + d.vec3f(1, 0.97, 0.9) * gloss;
   body = body + skin * d.vec3f(0.05, 0.3, 0.32) * (1 - up);
   // The dorsal fin, a ridge along the back
-  const ridge = std.smoothstep(0.016, 0.004, std.abs(p.y)) * std.smoothstep(0.2, 0.1, p.x) * std.smoothstep(-0.16, -0.08, p.x);
+  const ridge =
+    std.smoothstep(0.016, 0.004, std.abs(p.y)) *
+    std.smoothstep(0.2, 0.1, p.x) *
+    std.smoothstep(-0.16, -0.08, p.x);
   body = std.mix(body, skin * 0.45, ridge * 0.6 * fine);
 
   // Eyes on the sides of the head
   const e = d.vec2f(p.x - EYE.x, std.abs(p.y) - EYE.y);
   const eye = std.length(e);
   const ball = std.smoothstep(soft, -soft, eye - EYE.size);
-  const pupil = std.smoothstep(soft, -soft, std.length(e - d.vec2f(0.006, 0.006)) - EYE.size * 0.66);
+  const pupil = std.smoothstep(
+    soft,
+    -soft,
+    std.length(e - d.vec2f(0.006, 0.006)) - EYE.size * 0.66,
+  );
   const glint = std.smoothstep(soft, -soft, std.length(e - light * 0.016) - EYE.size * 0.24);
   body = std.mix(body, d.vec3f(1, 0.72, 0.16), ball);
   body = std.mix(body, d.vec3f(0.006, 0.006, 0.012), pupil);

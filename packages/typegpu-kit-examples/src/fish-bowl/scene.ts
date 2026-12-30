@@ -1,23 +1,56 @@
-import { bloom, finish, targets, type Frame, type Scope, type Surface } from '@typegpu/kit';
+import {
+  bloom,
+  finish,
+  targets,
+  text,
+  type Baked,
+  type Frame,
+  type Scope,
+  type Surface,
+} from '@typegpu/kit';
 import { d } from 'typegpu';
 import type { Pointing } from '../contract.ts';
 import type { Settings } from '../settings.ts';
+import { createSound } from './audio.ts';
 import { createBowl, DROPS, FEEDERS } from './bowl.ts';
 import { createFeeding } from './feeding.ts';
-import { carry, inverse, settle, SIDE, slide, STILL, chain, type Complex, type Move, type Tile } from './plane.ts';
+import { createTag } from './tag.ts';
+import {
+  apply,
+  bearing,
+  carry,
+  CORNER,
+  lane,
+  inverse,
+  settle,
+  SIDE,
+  slide,
+  chain,
+  type Complex,
+  type Move,
+  type Tile,
+} from './plane.ts';
 
 const HDR = 'rgba16float';
 /** The bowl's radius as a share of the surface's shorter side. */
 const FILL = 0.435;
 /** Seconds after a touch until the bowl drifts and feeds itself again. */
 const REST = 3.5;
+/** A whole number of every fin's strokes, so the count can start over. */
+const BEATS = 20 * Math.PI;
 const packed = ({ a, b }: Move) => d.vec4f(a[0], a[1], b[0], b[1]);
 
+export interface SceneOptions {
+  /** The tag's font. */
+  readonly font: Baked;
+}
+
 /** A goldfish bowl with a hyperbolic plane of goldfish in it. */
-export async function createScene(root: Scope, surface: Surface) {
-  const values = { speed: 0.3, drift: 0.16, lanes: 0.35, meals: true };
+export async function createScene(root: Scope, surface: Surface, options: SceneOptions) {
+  const values = { speed: 0.42, drift: 0.36, lanes: 0.6, meals: true, sound: true };
   const screen = targets.create(root, surface, { hdr: { format: HDR, sampled: true } });
-  const bowl = createBowl(root, { format: HDR });
+  const tag = createTag(root, text.font(root, options.font));
+  const bowl = createBowl(root, { format: HDR, tag });
   const glow = bloom.create(root, { source: screen.hdr, settings: { threshold: 1.1, knee: 0.4 } });
   const final = finish.create(root, {
     format: surface.format,
@@ -25,6 +58,7 @@ export async function createScene(root: Scope, surface: Surface) {
     glow,
     settings: { glowIntensity: 0.07, vignette: 0.22 },
   });
+  const sound = createSound();
   const feeding = createFeeding({ fish: FEEDERS, drops: DROPS });
   await root.compile();
 
@@ -33,17 +67,35 @@ export async function createScene(root: Scope, surface: Surface) {
   const fit = () => {
     const { width, height } = screen;
     radius = Math.min(width, height) * FILL;
-    centre = [width / 2, height / 2];
-    bowl.layout.write({ size: d.vec2f(width, height), centre: d.vec2f(...centre), radius });
+    const wide = width / height > 1.45;
+    const tall = height / width > 1.35;
+    // The tag lies beside the bowl on a wide surface, below it on a tall one
+    centre = [width * (wide ? 0.595 : 0.5), height * (tall ? 0.44 : 0.5)];
+    const free = (wide ? centre[0] : height - centre[1]) / radius - 1.07;
+    const half = wide ? Math.min(free * 0.47, 0.52) : Math.min(free * 0.6, 0.52);
+    const at = wide ? d.vec2f(-1.06 - free / 2, -0.5) : d.vec2f(-0.35, -1.16 - free / 2);
+    bowl.layout.write({
+      size: d.vec2f(width, height),
+      centre: d.vec2f(...centre),
+      radius,
+      tag: d.vec3f(at, wide || tall ? half : 0),
+    });
   };
   fit();
 
-  let tile: Tile = { move: STILL, sides: 0 };
+  // Opens where the red-capped lane crosses the gold one, and swims along with the red caps
+  const corner = (5 * Math.PI) / 6;
+  let tile: Tile = {
+    move: slide([CORNER * Math.cos(corner), CORNER * Math.sin(corner)]),
+    sides: 0,
+  };
+  /** Where the water drifts, on the disk. A straight line there is a geodesic of the water. */
+  let course = bearing(lane(tile, 3)) + Math.PI;
   let time = 0;
   let beat = 0;
   let swum = 0;
   let rested = REST;
-  let meal = 1.1;
+  let meal = 1.3;
   let held: Complex | undefined;
   /** How far a released drag still carries the water, a second. */
   let coast: Complex = [0, 0];
@@ -71,6 +123,7 @@ export async function createScene(root: Scope, surface: Surface) {
       drift: { min: 0, max: 0.6, step: 0.01 },
       lanes: { min: 0, max: 1, step: 0.01 },
       meals: { label: 'feeds itself' },
+      sound: {},
     },
     actions: { feed: () => feeding.drop([0, 0], tile, swum, beat) },
   };
@@ -80,32 +133,38 @@ export async function createScene(root: Scope, surface: Surface) {
     press(x, y) {
       rested = 0;
       coast = [0, 0];
+      if (values.sound) sound.plop();
       feeding.drop(diskAt(x, y), tile, swum, beat);
     },
     drag(x, y, start) {
       const to = diskAt(x, y);
       if (!start && held) {
-        glide(carry(held, to));
-        pulled = [pulled[0] + to[0] - held[0], pulled[1] + to[1] - held[1]];
+        const move = carry(held, to);
+        const middle = apply(move, [0, 0]);
+        glide(move);
+        pulled = [pulled[0] + middle[0], pulled[1] + middle[1]];
       }
       held = to;
       rested = 0;
     },
     end() {
       held = undefined;
+      if (Math.hypot(...coast) > 0.1) course = Math.atan2(coast[1], coast[0]);
     },
   };
 
   return {
     settings,
     pointing,
+    destroy: sound.destroy,
 
     frame(frame: Frame) {
       if (screen.fit()) fit();
       const { dt } = frame;
       time += dt;
-      beat += dt * (4 + values.speed * 12);
+      beat = (beat + dt * (4 + values.speed * 12)) % BEATS;
       swum = (swum + dt * values.speed) % SIDE;
+      if (feeding.update(dt, dt * values.speed) && values.sound) sound.nibble();
 
       if (held) {
         if (dt > 0) {
@@ -121,10 +180,9 @@ export async function createScene(root: Scope, surface: Surface) {
         const slow = Math.exp(-dt * 2.2);
         coast = [coast[0] * slow, coast[1] * slow];
         const wake = Math.min(1, Math.max(0, rested - REST * 0.4));
-        const angle = -0.6 + time * 0.11;
         const go: Complex = [
-          (coast[0] + Math.cos(angle) * values.drift * wake) * dt,
-          (coast[1] + Math.sin(angle) * values.drift * wake) * dt,
+          (coast[0] + (Math.cos(course) * values.drift * wake) / 2) * dt,
+          (coast[1] + (Math.sin(course) * values.drift * wake) / 2) * dt,
         ];
         const most = Math.min(1, 0.2 / Math.max(Math.hypot(...go), 1e-9));
         glide(slide([go[0] * most, go[1] * most]));
@@ -135,7 +193,6 @@ export async function createScene(root: Scope, surface: Surface) {
           feeding.drop([0.2 * Math.cos(at), 0.2 * Math.sin(at)], tile, swum, beat);
         }
       }
-      feeding.update(dt, dt * values.speed);
 
       const blank = { now: d.vec4f(), home: d.vec4f(), name: 0, beat: 0 };
       bowl.water.write({
@@ -158,6 +215,7 @@ export async function createScene(root: Scope, surface: Surface) {
         }),
       });
 
+      tag.record(frame);
       const pass = frame.encoder.beginRenderPass({ colorAttachments: { view: screen.hdr.view } });
       bowl.draw(pass);
       pass.end();

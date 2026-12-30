@@ -187,7 +187,9 @@ const list: Example[] = [
     assets: () => import('./plume/assets.ts'),
     ui: plumeUi,
   }),
-  example('fish-bowl', fishBowl, () => import('./fish-bowl/scene.ts')),
+  example('fish-bowl', fishBowl, () => import('./fish-bowl/scene.ts'), {
+    assets: () => import('./fish-bowl/assets.ts'),
+  }),
   example('fishtank', fishtank, () => import('./fishtank/scene.ts'), {
     ui: fishtankUi,
   }),

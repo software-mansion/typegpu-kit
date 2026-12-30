@@ -3,16 +3,19 @@
 import { perlin2d, perlin3d } from '@typegpu/noise';
 import { common, d, std, type TgpuRenderCommands, type TgpuRoot } from 'typegpu';
 import { fishAt, MEAN, nearest, shadowAt } from './fish.ts';
+import type { createTag } from './tag.ts';
 import { fold, laneAt, moved, SIDE, strip, turned } from './plane.ts';
 
 /** The most fish out of their lanes at once, and food and rings on the water. */
-export const FEEDERS = 8;
+export const FEEDERS = 5;
 export const DROPS = 6;
 /** Way to the sun, up and left on the screen. */
 const SUN = std.normalize(d.vec2f(-0.62, 0.78));
 /** How far a fish's shadow falls on the bottom, in hyperbolic units. */
 const DEPTH = 0.13;
 const GLASS = 1.055;
+/** The tag's tilt on the table, as a cosine and sine. */
+const TILT = d.vec2f(Math.cos(0.1), Math.sin(0.1));
 
 export const Feeder = d.struct({
   /** Takes the disk to the fish: where it is, and where its lane has kept its place. */
@@ -41,6 +44,8 @@ export const Frame2d = d.struct({
   size: d.vec2f,
   centre: d.vec2f,
   radius: d.f32,
+  /** The tag's middle on the table, in radii, and half its width, 0 for none. */
+  tag: d.vec3f,
 });
 
 const over = (under: d.v3f, top: d.v4f) => {
@@ -48,16 +53,21 @@ const over = (under: d.v3f, top: d.v4f) => {
   return under * (1 - top.w) + top.xyz;
 };
 
-export function createBowl(root: TgpuRoot, options: { format: GPUTextureFormat }) {
+export function createBowl(
+  root: TgpuRoot,
+  options: { format: GPUTextureFormat; tag: ReturnType<typeof createTag> },
+) {
+  const { format, tag } = options;
   const water = root.createUniform(Water);
   const layout = root.createUniform(Frame2d);
 
   /** Whether a lane's fish has left to feed: its place is then a feeder's home. */
-  const away = (z: d.v2f, at: d.v2f, name: number) => {
+  const away = (z: d.v2f, at: d.v2f, name: number, shadow: number) => {
     'use gpu';
     for (let i = d.u32(0); i < water.$.feeders; i++) {
       if (water.$.fish[i].name !== name) continue;
-      const home = strip(moved(water.$.fish[i].home, z));
+      const place = water.$.fish[i].home;
+      const home = strip(moved(place, z)) + turned(place, z, SUN) * shadow;
       if (std.distance(home, at) < 0.05) return true;
     }
     return false;
@@ -72,7 +82,10 @@ export function createBowl(root: TgpuRoot, options: { format: GPUTextureFormat }
     for (let i = 0; i < DROPS; i++) {
       const drop = water.$.drops[i];
       if (drop.z > 3) continue;
-      const u = moved(d.vec4f(d.vec2f(1, 0), drop.xy * -1) / std.sqrt(1 - std.dot(drop.xy, drop.xy)), point);
+      const u = moved(
+        d.vec4f(d.vec2f(1, 0), drop.xy * -1) / std.sqrt(1 - std.dot(drop.xy, drop.xy)),
+        point,
+      );
       const far = 2 * std.atanh(std.min(std.length(u), 0.9999));
       const ring = far - drop.z * 1.5;
       const wave = std.exp(-ring * ring * 26) * std.sin(ring * 17) * std.exp(-drop.z * 1.1);
@@ -94,8 +107,10 @@ export function createBowl(root: TgpuRoot, options: { format: GPUTextureFormat }
     // Caustics live in the hexagon, so its mirrors join them without a seam
     const warp = perlin3d.sample(d.vec3f(folded.at * 5, water.$.time * 0.25));
     const net = perlin3d.sample(d.vec3f(folded.at * 9 + warp * 1.2, water.$.time * 0.4 + 7));
-    const caustic = std.pow(std.saturate(1 - std.abs(net) * 2.6), 7) * (1 - std.smoothstep(0.03, 0.2, soft));
-    color = color + d.vec3f(0.3, 0.75, 0.62) * caustic * 0.5;
+    const caustic =
+      std.pow(std.saturate(1 - std.abs(net) * 2.1), 5) * (1 - std.smoothstep(0.03, 0.2, soft));
+    color =
+      color + d.vec3f(0.3, 0.75, 0.62) * caustic * (0.16 + 0.3 * std.saturate(0.5 + warp * 1.6));
 
     const angle = std.atan2(folded.at.y, folded.at.x) / (Math.PI / 3);
     const side = d.i32(std.round(angle) + 6) % 6;
@@ -103,8 +118,8 @@ export function createBowl(root: TgpuRoot, options: { format: GPUTextureFormat }
     const first = laneAt(folded, side);
     const second = laneAt(folded, beside);
     // Lanes that cross are half a length apart, so their trains pass through each other's gaps
-    const p = nearest(first.at, water.$.swum + d.f32(side % 2) * SIDE * 0.5);
-    const q = nearest(second.at, water.$.swum + d.f32(beside % 2) * SIDE * 0.5);
+    const lead = water.$.swum + d.f32(side % 2) * SIDE * 0.5;
+    const other = water.$.swum + d.f32(beside % 2) * SIDE * 0.5;
 
     // The lanes, faint on the bottom, as Escher drew the backbones of Circle Limit III
     const trace = std.smoothstep(0.012 + soft, 0.004, std.abs(first.at.y));
@@ -112,10 +127,12 @@ export function createBowl(root: TgpuRoot, options: { format: GPUTextureFormat }
 
     const blur = soft + 0.045;
     let shade = d.f32(0);
-    const pAway = away(z, p, first.name);
-    const qAway = away(z, q, second.name);
-    if (!pAway) shade = shadowAt(p + first.light * DEPTH, first.name, water.$.beat, blur);
-    if (!qAway) shade = std.max(shade, shadowAt(q + second.light * DEPTH, second.name, water.$.beat, blur));
+    let p = nearest(first.at + first.light * DEPTH, lead);
+    let q = nearest(second.at + second.light * DEPTH, other);
+    if (!away(z, p, first.name, DEPTH)) shade = shadowAt(p, first.name, water.$.beat, blur);
+    if (!away(z, q, second.name, DEPTH)) {
+      shade = std.max(shade, shadowAt(q, second.name, water.$.beat, blur));
+    }
     for (let i = d.u32(0); i < water.$.feeders; i++) {
       const fish = water.$.fish[i];
       const at = strip(moved(fish.now, z)) + turned(fish.now, z, SUN) * DEPTH * 1.3;
@@ -123,18 +140,28 @@ export function createBowl(root: TgpuRoot, options: { format: GPUTextureFormat }
     }
     color = color * (1 - shade * d.vec3f(0.78, 0.62, 0.52));
 
+    p = nearest(first.at, lead);
+    q = nearest(second.at, other);
+    const pAway = away(z, p, first.name, d.f32(0));
+    const qAway = away(z, q, second.name, d.f32(0));
     // Even lanes swim above odd ones, all along
     if (side % 2 === 1) {
-      if (!pAway) color = over(color, fishAt(p, first.name, water.$.beat, soft, first.light));
-      if (!qAway) color = over(color, fishAt(q, second.name, water.$.beat, soft, second.light));
+      if (!pAway && std.abs(p.y) < 0.45)
+        color = over(color, fishAt(p, first.name, water.$.beat, soft, first.light));
+      if (!qAway && std.abs(q.y) < 0.45)
+        color = over(color, fishAt(q, second.name, water.$.beat, soft, second.light));
     } else {
-      if (!qAway) color = over(color, fishAt(q, second.name, water.$.beat, soft, second.light));
-      if (!pAway) color = over(color, fishAt(p, first.name, water.$.beat, soft, first.light));
+      if (!qAway && std.abs(q.y) < 0.45)
+        color = over(color, fishAt(q, second.name, water.$.beat, soft, second.light));
+      if (!pAway && std.abs(p.y) < 0.45)
+        color = over(color, fishAt(p, first.name, water.$.beat, soft, first.light));
     }
     for (let i = 0; i < DROPS; i++) {
       const drop = water.$.drops[i];
       if (drop.w <= 0) continue;
-      const u = moved(d.vec4f(d.vec2f(1, 0), drop.xy * -1) / std.sqrt(1 - std.dot(drop.xy, drop.xy)), z) * 2;
+      const u =
+        moved(d.vec4f(d.vec2f(1, 0), drop.xy * -1) / std.sqrt(1 - std.dot(drop.xy, drop.xy)), z) *
+        2;
       const across = std.length(u) / drop.w;
       const cover = std.smoothstep(1 + soft / drop.w, 1 - soft / drop.w, across);
       const round = std.saturate(1 - std.length(u / drop.w - SUN * 0.4) * 0.6);
@@ -155,7 +182,8 @@ export function createBowl(root: TgpuRoot, options: { format: GPUTextureFormat }
 
   const table = (at: d.v2f, outside: number) => {
     'use gpu';
-    const grain = perlin2d.sample(at * d.vec2f(3, 22)) * 0.5 + perlin2d.sample(at * d.vec2f(9, 90)) * 0.5;
+    const grain =
+      perlin2d.sample(at * d.vec2f(3, 22)) * 0.5 + perlin2d.sample(at * d.vec2f(9, 90)) * 0.5;
     let color = d.vec3f(0.92, 0.62, 0.42) * (0.93 + 0.1 * grain);
     color = color * (1.02 + 0.13 * std.dot(at, SUN));
     // The shadow falls away from the sun, with the light the water gathers inside it
@@ -164,8 +192,15 @@ export function createBowl(root: TgpuRoot, options: { format: GPUTextureFormat }
     const near = std.exp(-outside * 16);
     color = color * (1 - dark * d.vec3f(0.5, 0.56, 0.56)) * (1 - near * 0.4);
     const spot = std.length(at + SUN * 0.13);
-    const arc = std.exp(-(spot - 1.035) * (spot - 1.035) * 676) * std.smoothstep(0.55, 1, std.dot(std.normalize(at), SUN * -1));
-    return color + d.vec3f(0.9, 0.95, 0.7) * arc * 0.8;
+    const arc =
+      std.exp(-(spot - 1.0) * (spot - 1.0) * 420) *
+      std.smoothstep(0.7, 1, std.dot(std.normalize(at), SUN * -1));
+    color = color + d.vec3f(0.9, 0.95, 0.7) * arc * 0.7;
+    const half = layout.$.tag.z;
+    if (half <= 0) return color;
+    const p = (at - layout.$.tag.xy) / half;
+    const tilted = d.vec2f(p.x * TILT.x + p.y * TILT.y, p.y * TILT.x - p.x * TILT.y);
+    return tag.over(color, tilted, 1 / (layout.$.radius * half));
   };
 
   const paint = ({ uv }: { uv: d.v2f }) => {
@@ -183,10 +218,19 @@ export function createBowl(root: TgpuRoot, options: { format: GPUTextureFormat }
       // The thick rim, dark at its edges and lit on both sides of the sun
       const t = std.saturate((far - 1) / (GLASS - 1));
       const wall = std.smoothstep(GLASS + pixel, GLASS - pixel, far);
-      const tube = std.sin(t * Math.PI);
-      let glass = std.mix(d.vec3f(0.03, 0.22, 0.27), d.vec3f(0.42, 0.75, 0.74), tube);
-      glass = glass + d.vec3f(1.6) * std.pow(tube, 6) * std.smoothstep(0.55, 0.98, facing);
-      glass = glass + d.vec3f(1, 0.95, 0.75) * std.pow(tube, 3) * std.smoothstep(0.7, 1, -facing) * 0.9;
+      // Clear glass: the table shows through its middle, and its edges bend the light away
+      const edge = std.pow(std.abs(t * 2 - 1), 3);
+      let glass = std.mix(
+        color * d.vec3f(0.72, 0.95, 0.93) + d.vec3f(0.05, 0.1, 0.1),
+        d.vec3f(0.02, 0.2, 0.23),
+        edge,
+      );
+      const line = std.exp(-(t - 0.32) * (t - 0.32) * 90);
+      const lip = std.exp(-(t - 0.72) * (t - 0.72) * 160);
+      const angle = std.atan2(out.y, out.x);
+      glass = glass + d.vec3f(1.5) * line * std.smoothstep(0.35, 0.95, facing) + d.vec3f(0.5) * lip;
+      glass = glass + d.vec3f(1.2, 1.1, 0.8) * lip * std.smoothstep(0.72, 1, -facing);
+      glass = glass + d.vec3f(0.35, 0.45, 0.45) * line * (0.5 + 0.5 * std.sin(angle * 5 + 1));
       color = std.mix(color, glass, wall);
     }
     if (inside > 0) {
@@ -194,9 +238,9 @@ export function createBowl(root: TgpuRoot, options: { format: GPUTextureFormat }
       wet = wet * (1 - 0.45 * std.smoothstep(0.93, 1, far) * std.saturate(0.4 + facing));
       // The sky's window on the surface, still while the water moves
       const pane = d.vec2f(std.atan2(at.y, at.x) - 2.25, far - 0.885);
-      const box = std.max(std.abs(pane.x) - 0.42, (std.abs(pane.y) - 0.03) * 8);
+      const box = std.max(std.abs(pane.x) - 0.34, (std.abs(pane.y) - 0.022) * 8);
       const bar = std.smoothstep(0.008, 0.016, std.abs(pane.x));
-      wet = wet + d.vec3f(0.95, 1, 1) * std.smoothstep(0.03, -0.03, box) * bar * 0.32;
+      wet = wet + d.vec3f(0.95, 1, 1) * std.smoothstep(0.014, -0.014, box) * bar * 0.5;
       color = std.mix(color, wet, inside);
     }
     return d.vec4f(color, 1);
@@ -205,7 +249,7 @@ export function createBowl(root: TgpuRoot, options: { format: GPUTextureFormat }
   const pipeline = root.createRenderPipeline({
     vertex: common.fullScreenTriangle,
     fragment: paint,
-    targets: { format: options.format },
+    targets: { format },
   });
 
   return {
