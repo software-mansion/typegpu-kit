@@ -136,6 +136,7 @@ export function createSurface(
     let cover = d.f32(0);
     let all = d.f32(0);
     let lowest = ground;
+    const near = 0.004 + depth.$[i] * 0.4;
     for (let y = -2; y <= 2; y++) {
       for (let x = -2; x <= 2; x++) {
         const j = at(cell + d.vec2i(x, y));
@@ -145,7 +146,7 @@ export function createSurface(
         if (depth.$[j]! > FILM && bed.$[j]! < wall) {
           cover += counts;
           const other = bed.$[j]! + depth.$[j]! - sag[0].$[j]!;
-          if (wet && std.abs(other - own) > 0.004) continue;
+          if (wet && std.abs(other - own) > near) continue;
           total += other * counts;
           weight += counts;
         } else if (bed.$[j]! > own + 0.001) {
@@ -157,14 +158,14 @@ export function createSurface(
       surface.$[i] = std.select(lowest - 0.002 - lean, -0.03, lowest > wall);
       return;
     }
-    const near = total / weight;
+    const mean = total / weight;
     // Against a wall the level goes on into it
-    if (!wet && near < ground) {
-      surface.$[i] = near - lean;
+    if (!wet && mean < ground) {
+      surface.$[i] = mean - lean;
       return;
     }
     const part = cover / all;
-    surface.$[i] = std.min(near, ground + ((part - EDGE) * 0.012) / (1.001 - part)) - lean;
+    surface.$[i] = std.min(mean, ground + ((part - EDGE) * 0.012) / (1.001 - part)) - lean;
   });
 
   const skinStore = skin.createView(d.textureStorage2d('rgba16float', 'write-only'));
